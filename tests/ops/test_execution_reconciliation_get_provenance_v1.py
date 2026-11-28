@@ -84,6 +84,13 @@ NOW = datetime(2026, 11, 11, 12, tzinfo=timezone.utc)
 SESSION = "authenticated-reconciliation-probe"
 
 
+def _pt_subprocess_env():
+    env = os.environ.copy()
+    if env.get("GITHUB_ACTIONS") == "true":
+        env.update(PT_RUNTIME_MODE="provisioned", PT_PROVISIONED_PYTHON=sys.executable)
+    return env
+
+
 class SignedReconciliationHttpFixture:
     def __init__(self, identity):
         self.identity = identity
@@ -740,6 +747,7 @@ print(json.dumps(observe_authenticated_execution_incident_v1(
                     str(gate),
                     json.dumps(link["envelope"]),
                 ],
+                env=_pt_subprocess_env(),
                 check=True,
                 capture_output=True,
                 text=True,
@@ -1043,7 +1051,7 @@ def test_independent_standing_diagnostics_continues_under_kill_and_reopens_after
         return subprocess.Popen(
             plist["ProgramArguments"],
             cwd=plist["WorkingDirectory"],
-            env={**os.environ, **plist["EnvironmentVariables"]},
+            env={**_pt_subprocess_env(), **plist["EnvironmentVariables"]},
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
         )
@@ -2676,9 +2684,6 @@ else:
     raise AssertionError("the old transport claim cannot submit again")
 assert sender.post_count == 0
 """
-    env = os.environ.copy()
-    if env.get("GITHUB_ACTIONS") == "true":
-        env.update(PT_RUNTIME_MODE="provisioned", PT_PROVISIONED_PYTHON=sys.executable)
     payload = {
         "bound": bound.to_dict(),
         "envelope": envelope.to_runtime_json_v1(),
@@ -2698,7 +2703,7 @@ assert sender.post_count == 0
     process = subprocess.run(
         ["./scripts/pt", "-B", "-c", worker, str(tmp_path), json.dumps(payload)],
         cwd=Path(__file__).resolve().parents[2],
-        env=env,
+        env=_pt_subprocess_env(),
         capture_output=True,
         text=True,
         timeout=40,
@@ -3971,6 +3976,7 @@ with closing(PortfolioBudgetHostV1(
     process = subprocess.run(
         ["./scripts/pt", "-c", replay, json.dumps(args)],
         cwd=repo,
+        env=_pt_subprocess_env(),
         capture_output=True,
         text=True,
         timeout=30,
@@ -4358,15 +4364,11 @@ from tests.ops.test_execution_reconciliation_get_provenance_v1 import _run_share
 _run_shared_close_crash_stage(Path(sys.argv[1]), sys.argv[2])
 """
 
-    env = os.environ.copy()
-    if env.get("GITHUB_ACTIONS") == "true":
-        env.update(PT_RUNTIME_MODE="provisioned", PT_PROVISIONED_PYTHON=sys.executable)
-
     def run_stage(stage, expected_status):
         proc = subprocess.run(
             ["./scripts/pt", "-B", "-c", worker, str(tmp_path), stage],
             cwd=Path(__file__).resolve().parents[2],
-            env=env,
+            env=_pt_subprocess_env(),
             capture_output=True,
             text=True,
             timeout=40,
@@ -5052,6 +5054,7 @@ print(json.dumps(asdict(read_authenticated_execution_reconciliation_proof_v1(**a
     launcher = Path(__file__).resolve().parents[2] / "scripts/pt"
     out = subprocess.run(
         [str(launcher), "-c", cold, json.dumps(args, default=str)],
+        env=_pt_subprocess_env(),
         check=True,
         capture_output=True,
         text=True,
