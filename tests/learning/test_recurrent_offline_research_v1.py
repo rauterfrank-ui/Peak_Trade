@@ -2,6 +2,7 @@
 
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
+from itertools import permutations
 import json
 from pathlib import Path
 
@@ -191,6 +192,41 @@ def test_slot_scope_rejects_crosswired_sources_and_end_boundary():
             slot.require_source(**{**valid, key: value})
 
 
+@pytest.mark.parametrize(
+    "expected,offered", permutations(("PAPER_EXCHANGE", "SHADOW", "TESTNET"), 2)
+)
+def test_slot_intake_refuses_a_different_observation_surface(tmp_path, expected, offered):
+    root = tmp_path.resolve()
+    instrument = "okx_eea:linear_dated_future:BTC:USD:USD:btc-usd_um_xperp-310328"
+    # Keep the remaining identity identical so only the observation surface can reject the input.
+    slot = campaign_ops.ResearchSlotScopeV1(
+        lane_id="LANE_3",
+        surface=expected,
+        session_id="scope-fixture",
+        instrument_id=instrument,
+        venue_native_id="BTC-USD_UM_XPERP-310328",
+        starts_at="2026-11-24T20:00:00Z",
+        ends_at="2026-11-24T22:00:00Z",
+    )
+    campaign = campaign_ops.ResearchCampaignV1(
+        state=root / "research",
+        paper_runs=root / "paper",
+        shadow_runs=root / "shadow",
+        shadow_follow_ups=root / "shadow-followups",
+        testnet_root=root / "demo" if expected == "TESTNET" else None,
+        research_inputs={instrument: []},
+        jobs_per_tick=1,
+        history_jobs=1,
+        retry_seconds=300,
+        slot=slot,
+    )
+    source = {"surface": offered, "slot": slot.model_dump(mode="json", exclude_none=True)}
+    workspace = campaign_ops.EvaluationReceiptArchiveV1(campaign.state)
+    with pytest.raises(ValueError, match="RESEARCH_SLOT_SURFACE_MISMATCH"):
+        campaign_ops._read_source(workspace, source, campaign)
+    assert not list(root.rglob("*.json"))
+
+
 def test_demo_decision_join_reaches_isolated_gvef_and_replays_once(tmp_path, monkeypatch):
     instrument = "okx_eea:linear_dated_future:BTC:USD:USD:btc-usd_um_xperp-310328"
     monkeypatch.setattr(policy_inputs, "_INSTRUMENT", instrument)
@@ -240,6 +276,7 @@ def test_demo_decision_join_reaches_isolated_gvef_and_replays_once(tmp_path, mon
     evidence = handoff["learning_evidence"]
     assert evidence["outcome_semantic_class"] == "TESTNET_VENUE_EVIDENCE"
     assert evidence["outcome_evidence_provenance"]["fill_source_type"] == "VENUE_TESTNET"
+    assert evidence["outcome_evidence_provenance"]["evaluation_horizon"] == "IMMEDIATE_POST_EVENT"
     bars, cfg, request = native_research_fixture(instrument, evidence["content_hash"])
     times = {
         key: (datetime(2026, 9, 5, 13, tzinfo=timezone.utc) + timedelta(minutes=index))
@@ -255,6 +292,19 @@ def test_demo_decision_join_reaches_isolated_gvef_and_replays_once(tmp_path, mon
             "times": times,
         }
     )
+    for foreign_surface in ("PAPER_EXCHANGE", "SHADOW"):
+        rejected_root = root / foreign_surface
+        with pytest.raises(ValueError, match="OFFLINE_RESEARCH_TESTNET_HANDOFF_MISMATCH"):
+            run_offline_testnet_ddo_research_cycle_v1(
+                rejected_root,
+                "demo-offline",
+                handoff=handoff,
+                request=request.model_copy(update={"observed_surface": foreign_surface}),
+                bars=bars,
+                cfg=cfg,
+                code=CanonicalCodeProvenanceV1("b" * 40, "CLEAN"),
+            )
+        assert not rejected_root.exists()
     result = run_offline_testnet_ddo_research_cycle_v1(
         output,
         "demo-offline",

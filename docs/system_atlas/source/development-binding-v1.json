@@ -1019,7 +1019,7 @@
     {
       "path": "docs/ops/specs/CURRENT_BWP1_COST_PROVISION_AND_PAPER_SHADOW_V1.md",
       "before_sha256": null,
-      "sha256": "ff7917b46f70ee56adf537d5653f3cff48351350070a22f0331b3dc83c0e40c7"
+      "sha256": "0ea94f6f342f01151440b171d118543e912e27b2d75edbb91862ad531cb9d8eb"
     },
     {
       "path": "docs/ops/specs/CURRENT_CONTINUOUS_DOUBLE_PLAY_ECONOMIC_SEMANTICS_V1.md",
@@ -5124,7 +5124,7 @@
     {
       "path": "tests/learning/test_recurrent_offline_research_v1.py",
       "before_sha256": null,
-      "sha256": "e6828c47d722beba1a724aac1a0943bfcb1b26ef699dab69bee6e9b47c2cb55a"
+      "sha256": "8ac876ef80e0f2130df5b437cfbafaec8a68923634633d34158215e8fe5eab43"
     },
     {
       "path": "tests/learning/test_representation_evaluation_return_binding_v1.py",
@@ -5375,11 +5375,6 @@
       "path": "tests/ops/test_btc_testnet_capital_context_v1.py",
       "before_sha256": null,
       "sha256": "c07d3b28983dd8e4f16d8df8a425c52a5b817a4f5411acbdeac111fba54717ac"
-    },
-    {
-      "path": "tests/ops/test_btc_testnet_entry_episode_scope_v1.py",
-      "before_sha256": null,
-      "sha256": "020faf54c1882dad3ffa7fe1079994fc98c2420fac5ddb8bbc8a182d4fdda0bd"
     },
     {
       "path": "tests/ops/test_btc_testnet_net_reversal_cost_v1.py",
@@ -6274,7 +6269,7 @@
     {
       "path": "tests/ops/test_prepared_five_slot_run_v1.py",
       "before_sha256": null,
-      "sha256": "442383e88159dd3f6780315a44fba53cd22a481898650aa32037613c80564632"
+      "sha256": "76f4fb370f2121be6626684ff1df1192dfb69a23f5341e32d97b8e3e3357930d"
     },
     {
       "path": "tests/ops/test_prepost_original_budget_context_v1.py",

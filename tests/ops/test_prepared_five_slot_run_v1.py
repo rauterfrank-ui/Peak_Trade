@@ -4,6 +4,7 @@ from copy import deepcopy
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
+from itertools import permutations
 import json
 from pathlib import Path
 from threading import local
@@ -15,6 +16,10 @@ from scripts.ops import run_btc_demo_learning_session_v1 as learning
 from src.experiments.canonical_experiment_identity_v1 import CanonicalCodeProvenanceV1
 from src.experiments.canonical_research_prepared_execution_v1 import digest_v1, read_v1
 from tests.learning.test_offline_ddo_research_cycle_v1 import native_research_fixture
+from tests.ops.test_btc_demo_entry_submit_v1 import entry_send as entry_send
+from tests.ops.test_btc_testnet_original_execution_receipt_v1 import (
+    original_testnet_entry as original_testnet_entry,
+)
 from tests.ops.test_btc_demo_bounded_host_v1 import (
     runtime_case as runtime_case,
     demo_entry as demo_entry,
@@ -156,6 +161,47 @@ def test_bounded_host_automatically_reaches_original_ddo_and_gvef(
     original.write_bytes(body)
 
 
+def test_demo_fill_cannot_bind_a_live_position_episode(original_testnet_entry, tmp_path):
+    from src.ops.exit_policy_producer_binding_v1.authenticated_execution_entry_source_v1 import (
+        open_position_episode_from_authenticated_execution_v1,
+    )
+    from src.ops.exit_policy_producer_binding_v1.position_episode_binding_v1 import (
+        PositionEpisodeScopeV1,
+    )
+
+    world = original_testnet_entry
+    host, context, proof = world["host"], world["context"], world["proof"]
+    bound = host.bindings["LANE_3"]
+    assert host.execution_environment == "TESTNET"
+    assert bound.venue_native_id == "BTC-USD_UM_XPERP-310328"
+    scope = PositionEpisodeScopeV1(context.account, "TESTNET")
+    head = host.owner.risk_snapshot_v1()["durable_head"]
+    args = dict(
+        bound=bound,
+        lane_id="LANE_3",
+        proof_root=world["proof_root"],
+        budget_owner_root=host.root / "owner",
+        source_session_id=proof.session_id,
+        reservation_id=proof.reservation_id,
+        revision_ref=proof.revision_ref,
+        repository_sha=host.repository_sha,
+        writer_session_id=host.session_id,
+        config_digest=world["episode"].binding.config_digest,
+        mode="create",
+    )
+    accepted = open_position_episode_from_authenticated_execution_v1(
+        **args, account_scope=scope, state_root=tmp_path / "demo-episode"
+    )
+    assert accepted.identity.episode_id == world["episode"].identity.episode_id
+    live_root = tmp_path / "live-episode"
+    with pytest.raises(ValueError, match="VENUE_ENTRY_BOUND_SCOPE_MISMATCH"):
+        open_position_episode_from_authenticated_execution_v1(
+            **args, account_scope=replace(scope, execution_environment="LIVE"), state_root=live_root
+        )
+    assert not live_root.exists()
+    assert host.owner.risk_snapshot_v1()["durable_head"] == head
+
+
 def test_btc_campaign_refuses_other_session_root_instrument_and_dated_draft(runtime_case, tmp_path):
     runtime, _, venue = runtime_case
     draft = research_draft(tmp_path / "research", runtime.config)
@@ -194,9 +240,7 @@ def test_default_btc_learning_cli_is_offline(runtime_case, tmp_path, monkeypatch
     assert not runtime.root.exists()
 
 
-def test_later_five_slot_bundle_dispatches_offsets_without_waiting_for_other_tails(monkeypatch):
-    code = CanonicalCodeProvenanceV1("a" * 40, "CLEAN")
-    monkeypatch.setattr(five, "inspect_code_provenance_v1", lambda _: code)
+def _prepared_dispatch_plan(code):
     plan = dict(
         repository_sha=code.git_sha,
         input_sha256={},
@@ -214,6 +258,43 @@ def test_later_five_slot_bundle_dispatches_offsets_without_waiting_for_other_tai
         ],
     )
     plan["plan_digest"] = digest_v1(plan)
+    return plan
+
+
+@pytest.mark.parametrize(
+    "original,foreign", permutations(("PAPER_EXCHANGE", "SHADOW", "TESTNET"), 2)
+)
+@pytest.mark.parametrize("swap", ["surface", "producer", "both"])
+def test_fixed_test_slot_refuses_foreign_execution_before_dispatch(
+    original, foreign, swap, monkeypatch
+):
+    code = CanonicalCodeProvenanceV1("a" * 40, "CLEAN")
+    monkeypatch.setattr(five, "inspect_code_provenance_v1", lambda _: code)
+    plan = _prepared_dispatch_plan(code)
+    five.verify_plan_v1(plan, code=code)
+    slot = next(s for s in plan["slots"] if s["surface"] == original)
+    if swap in {"surface", "both"}:
+        slot["surface"] = foreign
+    if swap in {"producer", "both"}:
+        slot["producer"]["module"] = five.MODULES[foreign]
+    # Even an internally consistent digest cannot change which producer owns this slot.
+    del plan["plan_digest"]
+    plan["plan_digest"] = digest_v1(plan)
+    with pytest.raises(ValueError, match="FIVE_SLOT_FIXED_PLAN_CHANGED"):
+        five.run_five_slots_v1(
+            plan, {}, run_slot=lambda *_args, **_kwargs: pytest.fail("foreign producer started")
+        )
+
+
+def test_later_five_slot_bundle_dispatches_offsets_without_waiting_for_other_tails(monkeypatch):
+    code = CanonicalCodeProvenanceV1("a" * 40, "CLEAN")
+    monkeypatch.setattr(five, "inspect_code_provenance_v1", lambda _: code)
+    plan = _prepared_dispatch_plan(code)
+    assert {s["surface"]: s["producer"]["module"] for s in plan["slots"]} == {
+        "PAPER_EXCHANGE": "scripts.ops.run_zkp_lane1_paper_v1",
+        "SHADOW": "scripts.ops.run_i17_shadow_learning_companion_v1",
+        "TESTNET": "scripts.ops.run_btc_demo_learning_session_v1",
+    }
     origin = datetime(2026, 11, 24, tzinfo=timezone.utc)
     bundle = dict(
         action="START_PREPARED_FIVE_SLOT_RUN",
