@@ -122,6 +122,14 @@ Testnet-Fills im eigenen Teststore prüfen, sofern der gewählte Kontrakt und
 der Ausführungspfad in der Testumgebung verfügbar sind.
 Der vorbereitete Originalstore bleibt während solcher Tests gesperrt.
 
+## Geparkte Live-Vorbereitung vom 28. November 2026
+
+Auf dem Merge `fb7243bb2` wurde der Live-Softwarestand in einem eigenen, sauberen Checkout mit eigener Python-Umgebung vorbereitet. Das Siegel für die Betriebsmodi und das N1-/Double-Play-Siegel bestanden. Der originale F1/M9-Consumer las seine Ledger mit `CONTINUATION_COMPLETE`. Der Budget-Reader bestätigte den gespeicherten Head der vorbereiteten ZKP-Zuteilung. Sein Geltungsbereich ist der lokale Buchungsstand vom 18. November. Aktuelle Kontodeckung und Instrumentzulassung brauchen jeweils einen eigenen Beleg. [Betriebsgrenzen](OPERATING_MODE_LEARNING_BOUNDARIES_V1.md) · [Budget-Reader](../../../src/ops/portfolio_capital_reservation_budget_v1/durable_store_v1.py)
+
+Die Prüfung umfasste 27 Offline-Fälle zu Host, Netto-Richtungswechsel und Umgebungstrennung, zehn weitere zur N1-Fortsetzung und 19 zur verwalteten Handelssperre. Alle bestanden. Auf dem geprüften Mac waren die beiden N1-Dienste V1 und V2 ungeladen. Die geparkte Sperre stand auf `KILLED`. Für den vorgesehenen Betriebspunkt fehlten die verwaltete Statusdatei und das gebundene V2-Manifest. [Hostprüfungen](../../../tests/ops/test_n1_mac_host_service_v2.py) · [Fortsetzung und Reconciliation](../../../tests/ops/test_execution_reconciliation_get_provenance_v1.py) · [Filegate-Prüfungen](../../../tests/ops/test_managed_filegate_v1.py)
+
+Zur Bereitstellung des verwalteten Filegates gehören die bestätigten öffentlichen Prüfschlüssel für ISSUER, ACCOUNT, CAUSE und HOST sowie die Bindung an den Einsatzbereich und die Originalstores. Die Erstprovisionierung beginnt in `KILLED`. Für die N1-Fortsetzung prüft der V2-Host unter anderem Auswahl, Zeitfenster und den Checkpoint der gebuchten Position. Mit dem zugehörigen Originalmanifest prüft die Aktion `validate` die Startvoraussetzungen bei geschlossenen Runtime-Ports. Die ausdrückliche Betreiberfreigabe für einen Live-Start steht aus. [Filegate-Owner](../../../src/ops/managed_filegate_v1.py) · [V2-Host](../../../src/ops/n1_mac_host_service_v2.py)
+
 ## Vorsorge bis zur nächsten Fundingabrechnung
 
 Die ausdrückliche [nachfolgende Testpolicy](BOUNDED_MULTISLOT_TEST_ENTRY_BUDGET_V5.json)
