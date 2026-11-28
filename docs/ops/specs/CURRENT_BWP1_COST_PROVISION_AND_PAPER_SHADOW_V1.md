@@ -130,6 +130,12 @@ Die Prüfung umfasste 27 Offline-Fälle zu Host, Netto-Richtungswechsel und Umge
 
 Zur Bereitstellung des verwalteten Filegates gehören die bestätigten öffentlichen Prüfschlüssel für ISSUER, ACCOUNT, CAUSE und HOST sowie die Bindung an den Einsatzbereich und die Originalstores. Die Erstprovisionierung beginnt in `KILLED`. Für die N1-Fortsetzung prüft der V2-Host unter anderem Auswahl, Zeitfenster und den Checkpoint der gebuchten Position. Mit dem zugehörigen Originalmanifest prüft die Aktion `validate` die Startvoraussetzungen bei geschlossenen Runtime-Ports. Die ausdrückliche Betreiberfreigabe für einen Live-Start steht aus. [Filegate-Owner](../../../src/ops/managed_filegate_v1.py) · [V2-Host](../../../src/ops/n1_mac_host_service_v2.py)
 
+### Erstfill und Abnahme je Betriebsmodus
+
+Im geparkten Live-Checkout wurde der Übergang vom ersten vollständigen Fill zur N1-Fortsetzung offline geprüft. Der Versuch auf LANE_1 verwendete einen simulierten Live-Kontobeleg über einen ETH-Kontrakt. Der Originalconsumer las bei vorher gebuchter Position `MATCH` und `CONTINUE`. Mit einem unmittelbar vor dem Fill gespeicherten flachen Portfolio erkannte er dieselbe beobachtete Position als `UNKNOWN_EXTERNAL_POSITION` und hielt an. Ein separater Prozess bestätigte die gespeicherten Mengen und Entscheidungen. Die Positionsepisode bewahrt Preis und Zeitpunkt des ursprünglichen Einstiegs. Die Buchung der aktuellen Live-Position vor N1 bleibt im geprüften Einstiegsfall offen. [Episodenbindung](../../../src/ops/exit_policy_producer_binding_v1/authenticated_execution_entry_source_v1.py) · [Reconciliation](../../../src/ops/productive_reconciliation_runtime_binding_v1/startup_gate_v1.py)
+
+Der BTC-Demo-Host bindet den Erstfill an `BTC-USD_UM_XPERP-310328`, LANE_3 und das Testnet-Konto. Die Offline-Gegenproben prüfen, dass der Live-Episodenpfad einen Demo-Fill und der Testnet-Buchungspfad einen Beleg mit Live-Kontobindung ablehnen. Eine Abnahme mit tatsächlichem Demo-Fill braucht den ursprünglichen Venue-Beleg aus der bezeichneten Demo-Sitzung. Für den ETH-Lernlauf vom 28. November gilt der eigene Abnahmeauftrag. [Testnet-Episodengrenze](../../../tests/ops/test_btc_testnet_entry_episode_scope_v1.py) · [Testnet-Buchungsgrenze](../../../tests/ops/test_execution_reconciliation_get_provenance_v1.py) · [Abnahme des Lernkreislaufs](OFFLINE_DDO_NATIVE_RESEARCH_CYCLE_V1.md)
+
 ## Vorsorge bis zur nächsten Fundingabrechnung
 
 Die ausdrückliche [nachfolgende Testpolicy](BOUNDED_MULTISLOT_TEST_ENTRY_BUDGET_V5.json)

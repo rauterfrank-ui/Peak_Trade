@@ -1019,7 +1019,7 @@
     {
       "path": "docs/ops/specs/CURRENT_BWP1_COST_PROVISION_AND_PAPER_SHADOW_V1.md",
       "before_sha256": null,
-      "sha256": "065f39ae671361aab9f867e147704870bea86aa59f5c14670f1f86c1bb4ecc8a"
+      "sha256": "ff7917b46f70ee56adf537d5653f3cff48351350070a22f0331b3dc83c0e40c7"
     },
     {
       "path": "docs/ops/specs/CURRENT_CONTINUOUS_DOUBLE_PLAY_ECONOMIC_SEMANTICS_V1.md",
@@ -1409,7 +1409,7 @@
     {
       "path": "docs/ops/specs/OFFLINE_DDO_NATIVE_RESEARCH_CYCLE_V1.md",
       "before_sha256": null,
-      "sha256": "ad8d36adce7933b4c65356f2645f4c5c06fbca95b50d6e554dc166d4ace8307d"
+      "sha256": "905109ba45d116f63b8c3d08010c86bc7a0724e13e6b159ec81b1cc640497ad6"
     },
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_BOUNDARIES_V1.md",
@@ -5377,6 +5377,11 @@
       "sha256": "c07d3b28983dd8e4f16d8df8a425c52a5b817a4f5411acbdeac111fba54717ac"
     },
     {
+      "path": "tests/ops/test_btc_testnet_entry_episode_scope_v1.py",
+      "before_sha256": null,
+      "sha256": "020faf54c1882dad3ffa7fe1079994fc98c2420fac5ddb8bbc8a182d4fdda0bd"
+    },
+    {
       "path": "tests/ops/test_btc_testnet_net_reversal_cost_v1.py",
       "before_sha256": null,
       "sha256": "7fa5a3648d39bd1f6894b28b2ebd41a9ea31780a9ff1232d7b2bfc47e76774f6"
@@ -5799,7 +5804,7 @@
     {
       "path": "tests/ops/test_execution_reconciliation_get_provenance_v1.py",
       "before_sha256": null,
-      "sha256": "c4103556c278c481c04439b248e5c2416560b69dfaac280e68276dde40e002b7"
+      "sha256": "4388a381c6c94abb27179217c49ee846cb49e65e42879fc4d2dbcb6d09bbb0df"
     },
     {
       "path": "tests/ops/test_f1_m9_applied_offline_replay_v1.py",

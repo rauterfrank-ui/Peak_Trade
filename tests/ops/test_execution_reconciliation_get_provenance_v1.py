@@ -2069,6 +2069,7 @@ def _receipt_args(host, scope, identity, proof_root, revision_ref):
         ("polled-mark-close-readback-wrong-order", None),
         ("polled-mark-close-readback-stale-residual", None),
         ("polled-mark-close-readback-no-flat-anchor", None),
+        ("live-proof-at-testnet-portfolio", None),
         ("terminal-partial", None),
         ("missing-fills", "VENUE_ENTRY_FILL_POSITION_LINK_UNPROVEN"),
         ("wrong-position-trade", "VENUE_ENTRY_FILL_POSITION_LINK_UNPROVEN"),
@@ -2226,6 +2227,40 @@ def test_owned_entry_proof_reaches_original_position_episode(
             context.bind_current_authenticated_entry_episode_v1(**host_args)
     assert not episode_root.exists()
     episode = context.bind_current_authenticated_entry_episode_v1(**host_args)
+    if fault == "live-proof-at-testnet-portfolio":
+        from src.ops.productive_reconciliation_runtime_binding_v1.models_v1 import (
+            PortfolioTruthSnapshotV1,
+        )
+        from src.ops.productive_reconciliation_runtime_binding_v1.persistence_v1 import (
+            load_persisted_portfolio_state,
+        )
+        from src.ops.productive_reconciliation_runtime_binding_v1.startup_gate_v1 import (
+            run_productive_reconciliation_startup_gate_v1,
+        )
+
+        assert host.execution_environment == "LIVE" and attempt.slot_id == "LANE_1"
+        portfolio = host.root / "reconciliation"
+        gate_args = dict(
+            state_root=portfolio, session_id=host.session_id, repository_sha=host.repository_sha
+        )
+        before_fill = (filled_at - 500) / 1000
+        assert run_productive_reconciliation_startup_gate_v1(
+            **gate_args,
+            observed=PortfolioTruthSnapshotV1(event_time_unix=before_fill, max_age_seconds=5),
+            now_unix=before_fill,
+        ).ok
+        before = load_persisted_portfolio_state(portfolio, require_present=True)
+        head = host.owner.risk_snapshot_v1()["durable_head"]
+        with pytest.raises(ValueError, match="TESTNET_ENTRY_PORTFOLIO_SCOPE_MISMATCH"):
+            run_productive_reconciliation_startup_gate_v1(
+                **gate_args,
+                observed=context.observed,
+                now_unix=host.clock(),
+                authenticated_testnet_entry=(context, proofs[rid]),
+            )
+        assert load_persisted_portfolio_state(portfolio, require_present=True) == before
+        assert host.owner.risk_snapshot_v1()["durable_head"] == head
+        return
     replayed = context.bind_current_authenticated_entry_episode_v1(**host_args)
     assert replayed.input_binding_v1() == episode.input_binding_v1()
     if occupied_mark:
