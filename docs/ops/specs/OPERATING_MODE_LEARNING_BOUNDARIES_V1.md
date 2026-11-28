@@ -6,7 +6,7 @@ runtime_authorization_effect: NONE
 
 # Betriebsmodi und Lernkreislauf
 
-Der fachliche Ausgangspunkt bleibt das [Master Runbook](../../runbooks/canonical/PEAK_TRADE_MASTER_RUNBOOK.md). Diese Zuordnung bündelt dessen vorhandene Owner und Startwege. Die [Quellversiegelung](OPERATING_MODE_LEARNING_SEAL_V1.json) bindet den Stand von Commit `5cffd51e3da216bf8f67fcc702c86c3e70cffad1` sowie statisch aufgelöste lokale Python-Abhängigkeiten, referenzierte vorhandene Konfigurationsdateien und Paketinitialisierungen. Der Schutz gilt für Änderungen über den regulären GitHub-Mergepfad. Runtimekonfiguration, externe Stores und konkrete Ausführungsfreigaben besitzen eigene Originalverträge.
+Der fachliche Ausgangspunkt bleibt das [Master Runbook](../../runbooks/canonical/PEAK_TRADE_MASTER_RUNBOOK.md). Diese Zuordnung bündelt dessen vorhandene Owner und Startwege. Die erste Quellversiegelung bezog sich auf Commit `5cffd51e3da216bf8f67fcc702c86c3e70cffad1`. Das Feld `source_commit` der [Quellversiegelung](OPERATING_MODE_LEARNING_SEAL_V1.json) bezeichnet die Quellrevision für die aufgeführten Dateien, statisch aufgelösten lokalen Python-Abhängigkeiten, Konfigurationsdateien und Paketinitialisierungen. Der Schutz gilt für Änderungen über den regulären GitHub-Mergepfad. Runtimekonfiguration, externe Stores und konkrete Ausführungsfreigaben besitzen eigene Originalverträge.
 
 ## Betriebsmodus Live
 

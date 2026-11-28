@@ -1414,12 +1414,12 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_BOUNDARIES_V1.md",
       "before_sha256": null,
-      "sha256": "d314f121f52a4878a693b4538f4314b19bf7786813a2b088c04aea627cd56dee"
+      "sha256": "d227f5eb667405d477072f538acfec4eab9205937ffc92b6f409c8c27d477978"
     },
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "e6cc5533f222818acbad7150ff0da9a907acb6cacce404b333c5ea73ea34c47f"
+      "sha256": "aafa03942f3aa75d7b1d42ee57311f3896d4d9b3386c03b27887928aab0bab17"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
