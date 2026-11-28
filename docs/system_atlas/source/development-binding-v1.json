@@ -3874,7 +3874,7 @@
     {
       "path": "src/ops/offline_first_entry_position_v2.py",
       "before_sha256": null,
-      "sha256": "323d7ed5fa6ddcb3c43f8490159d13f12142ca06d10fbd747ea90d8ea3cfb32a"
+      "sha256": "d5c93c2cf48cb6cd2ec3bed9222fe5e85b9631edb5496c2a515ee97d48d582ce"
     },
     {
       "path": "src/ops/offline_first_entry_start_v2.py",
@@ -5229,7 +5229,7 @@
     {
       "path": "tests/ops/test_authenticated_net_reversal_booking_v1.py",
       "before_sha256": null,
-      "sha256": "36e96ef40a4493ee4727cbd1f21f06891fa7581bb371b9a8bb8306d9996c95f6"
+      "sha256": "52bdce30565fba0c76e37587a2c77bedd59342cf7b3f795480cf79de3d7ad02c"
     },
     {
       "path": "tests/ops/test_aws_export_smoke_contract.py",
@@ -6269,7 +6269,7 @@
     {
       "path": "tests/ops/test_prepared_five_slot_run_v1.py",
       "before_sha256": null,
-      "sha256": "442383e88159dd3f6780315a44fba53cd22a481898650aa32037613c80564632"
+      "sha256": "afa3c6e65ed596e4b6f1a515d82dac5bff95b555546d14f6db1c1c657cfb9ca4"
     },
     {
       "path": "tests/ops/test_prepost_original_budget_context_v1.py",

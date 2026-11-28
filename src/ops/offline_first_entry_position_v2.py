@@ -20,6 +20,13 @@ from src.ops.full_core_live_path_composition_root_v1.current_productive_sidestat
 from src.ops.offline_first_entry_budget_v2 import OfflineFirstEntryBudgetOwnerV2
 
 
+def _market_timestamp(value: str) -> float:
+    # The original market frame serializes UTC with Z, including on Python 3.10.
+    if isinstance(value, str) and value.endswith("Z"):
+        value = value[:-1] + "+00:00"
+    return datetime.fromisoformat(value).timestamp()
+
+
 def bind_offline_first_entry_position_v2(
     *,
     owner,
@@ -100,11 +107,11 @@ def publish_confirmed_first_entry_c1_v2(
     require_current_cursor_continuity_v1(episode=episode, incoming=raw, store_root=cursor_root)
     frame = read_current_core_entry_assessment_frame_v1(cursor)
     market = json.loads(cursor.entry_assessment_frame["market_context"]["canonical"])
-    mark_event = datetime.fromisoformat(market["market_event_time"]).timestamp()
+    mark_event = _market_timestamp(market["market_event_time"])
     volatility = market["canonical_volatility_estimate"]
     if (
         volatility["source_digest"] != port.estimate.source_digest
-        or datetime.fromisoformat(volatility["as_of_event_time"]).timestamp() != c1_open
+        or _market_timestamp(volatility["as_of_event_time"]) != c1_open
         or last.venue_event_time > mark_event
         or frame["entry"]["decision_outcome"] not in {"enter_" + identity.position_side, "hold"}
     ):

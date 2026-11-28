@@ -424,7 +424,9 @@ def assert_original_net_reversal_booking_v1(
         read_occupied_scope_mark_snapshot_v1,
     )
 
-    socket = datetime.fromisoformat(record["transport_attempt"]["socket_boundary_at_utc"])
+    socket = datetime.fromisoformat(
+        record["transport_attempt"]["socket_boundary_at_utc"].replace("Z", "+00:00")
+    )
     data = {
         "revision": repository_sha,
         "account": reversal.episode.account_scope.account_identity,
@@ -726,7 +728,9 @@ def assert_original_net_reversal_booking_v1(
         finally:
             resumed.close()
 
-    second_socket = datetime.fromisoformat(next_send["transport_attempt"]["socket_boundary_at_utc"])
+    second_socket = datetime.fromisoformat(
+        next_send["transport_attempt"]["socket_boundary_at_utc"].replace("Z", "+00:00")
+    )
     second_gets = SignedNetReversalGetFixture(
         {
             **data,
