@@ -239,6 +239,22 @@ jobs:
           echo "🛡️  Checking economic/diagnostic optimization boundary guard..."
           python scripts/ops/check_economic_diagnostic_optimization_boundary_guard_v0.py --base origin/main
 
+      - name: Verify Live Test and Learning source boundaries
+        if: ${{ steps.reuse_norm.outputs.reuse != 'true' }}
+        env:
+          PT_RUNTIME_MODE: provisioned
+          PT_SKIP_TRADING_PREFLIGHT: "1"
+          EVENT_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          base="${EVENT_BASE:-$(git rev-parse origin/main)}"
+          checker=scripts/ops/check_operating_boundaries_v1.py
+          if git cat-file -e "${base}:${checker}" 2>/dev/null; then
+            git show "${base}:${checker}" > "$RUNNER_TEMP/operating_boundaries.py"
+            checker="$RUNNER_TEMP/operating_boundaries.py"
+          fi
+          ./scripts/pt "$checker" --root "$GITHUB_WORKSPACE" --base "$base"
+
       - name: Verify sealed N1 Double Play source
         if: ${{ steps.reuse_norm.outputs.reuse != 'true' }}
         run: python3 scripts/ops/check_n1_double_play_runtime_seal_v1.py
