@@ -20,6 +20,22 @@ Das Profil verwendet `observed_surface=UNOBSERVED` und eine leere Liste `gap_dim
 
 Der Ausschluss von Paper, Shadow und Testnet gilt für automatische Archivsuche, manuelle Übergaben und die erneute Aufnahme älterer Exporte. Ein gespeicherter simulierter Fill ist auch nach einem früheren Export als LearningEvidence ausgeschlossen. Eine eigene synthetische Kursmessung trägt ausdrücklich `NO_FILL` und `NO_EXECUTION`.
 
+### Wirtschaftlicher Vergleich auf einem zurückgehaltenen Markttag
+
+Der Lernlauf mit wirtschaftlicher Bewertung verwendet dieselbe unabhängige Kampagnendatei. Im eigenen Lernverzeichnis enthält `market-holdout` genau eine archivierte öffentliche ETH-USDT-SWAP-Tageslieferung gemäß `scheduled_research_market_data_v1`. Der Aufrufer gibt den vor der Messung ausgewählten Inhaltsdigest von `source.json` an, berechnet mit `digest_v1` über das gelesene JSON-Objekt. Der Lauf arbeitet vollständig offline.
+
+```bash
+./scripts/pt -m scripts.ops.independent_learning_economics_v1 \
+  --campaign /absoluter/pfad/kampagne.json \
+  --holdout-manifest-digest "$MARKET_MANIFEST_DIGEST"
+```
+
+`independent_learning_paired_economics.v1` bewertet die beiden ursprünglichen MA-Crossover-v1-Versuche in der GVEF-Reihenfolge. Der erste gemessene Suchversuch ist die Referenz, der zweite der Kandidat. Der UTC-Markttag muss nach dem deklarierten Auswahl- und Bewertungszeitpunkt und nach beiden Suchdatensätzen beginnen. Der Lernschritt friert Paar, Quellstand und Marktdigest in `economic-plan.json` ein. Ein Neustart mit denselben Eingängen berechnet den Vergleich erneut und prüft den gespeicherten Beleg. Eine andere Lieferung erfordert einen eigenen Versuchsplan.
+
+Beide Varianten starten flat mit gleichem Anfangskapital und einer Kontraktgröße von einem nativen linearen Kontrakt im Long-Zustand. Die Kontraktmetadaten bestimmen dessen ETH-Menge. Das Originalsignal verbraucht finale Schlusskurse. Ein Zustandswechsel wird zum nächsten Minutenschluss mit modellierter Halbspread-, Slippage- und Takergebühr bewertet. Um 23:59 UTC wird eine noch offene Position geschlossen. Die realisierte Fundingrate wird zum Abrechnungstermin auf die zuvor gehaltene Menge und den finalen Minutenschluss des Markpreises angewendet. V1 setzt drei belegte Achtstundentermine voraus. Das feste Engagement dient dem Parametervergleich und bildet die Produktionsgrößenrechnung nicht ab.
+
+`economic-comparison.json` enthält je Versuch Brutto- und Netto-PnL in USDT, Kosten, Funding, Drawdown und den Nettoertrag relativ zum Anfangskapital. Die primäre Differenz ist Kandidat minus Referenz in USDT. Die beiden Perzentile aus 4.096 gepaarten Ziehungen von Stundenblöcken beschreiben die Empfindlichkeit gegenüber der Zusammensetzung dieses Tages. `COMPARED` bestätigt die Rechnung für das gebundene Paar, auch bei Gleichstand oder Verlust. Aussagen über zukünftige Profitabilität, den generellen Nutzen des Lernens und produktives Apply besitzen eigene Voraussetzungen.
+
 ## Fachliche Zuordnung und historische Nachweise
 
 Das Selbstlern-Universum umfasst DDO-Lernen und Meta-Learning. Das Optimierungsuniversum führt die übergeordnete Parametersuche aus und liefert gemessene Versuchsergebnisse zurück. GVEF prüft den erklärten Vergleich. Maßgeblich für die ursprüngliche Konstruktion sind insbesondere §§ 4, 12, 15, 18, 22 und 25 des [archivierten Learning Master Runbooks](../evidence/self_learning_original_layers_restoration_v1_2026_11_04/originals/self_learning_master_core_bound.original.txt).
