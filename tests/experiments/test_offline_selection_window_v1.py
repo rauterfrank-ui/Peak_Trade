@@ -78,3 +78,34 @@ def test_window_rejects_lookahead_swapped_differences_and_wrong_unit():
         _offline_replication_question(wrong, units, at)
     with pytest.raises(ValueError, match="WINDOW_META_RECEIPT"):
         _offline_replication_question(receipt, units[:1], at)
+
+
+def test_full_meta_record_retains_verified_window_question():
+    from src.experiments.canonical_experiment_memory_v1 import derive_experiment_id_v1
+    from src.experiments.canonical_meta_learning_v1 import (
+        build_canonical_meta_learning_v1,
+        validate_canonical_meta_learning_v1,
+    )
+    from tests.experiments.test_canonical_meta_learning_v1 import _identity, _request, _unit
+
+    receipt, _ = _receipt([2, 3, 1])
+    body = receipt["body"]
+    units = []
+    for role in ("panel_selection", "single_selection"):
+        arm = body["arms"][role]
+        identity = _identity(strategy_params=arm["parameters"])
+        arm["experiment_id"] = derive_experiment_id_v1(identity["identity_digest"])
+        units.append(_unit(identity, parameter_region=arm["parameters"], later_outcome=None))
+    receipt["id"] = binding_digest_v1(WINDOW_KIND, body)
+    request = _request(
+        units=units,
+        created_at=body["known_at"],
+        failure_records=(),
+        reality_gap_records=(),
+        offline_pair_receipt=receipt,
+    )
+    record = build_canonical_meta_learning_v1(request)
+    validate_canonical_meta_learning_v1(record)
+    question = record["questions"][-1]
+    assert question["offline_pair_receipt"]["id"] == receipt["id"]
+    assert question["research_proposals"][0]["authority"] == "RESEARCH_ONLY"
