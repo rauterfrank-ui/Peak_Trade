@@ -1429,7 +1429,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "e6cc5533f222818acbad7150ff0da9a907acb6cacce404b333c5ea73ea34c47f"
+      "sha256": "ba3089d6c607d6812d2cf67807c6572302ce89e4dd8fddb3648a58acdae1f766"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -1469,7 +1469,7 @@
     {
       "path": "docs/ops/specs/PREPARED_FIVE_SLOT_DDO_GVEF_V1.md",
       "before_sha256": null,
-      "sha256": "997cf90383ac7817f0f08f009a90ae9889de3a12ab69a751fc2849360309b7cd"
+      "sha256": "ab20e61adb75a196938676db94d4544c38396a54027fb03fe238b89908aac913"
     },
     {
       "path": "docs/ops/specs/PRE_EXTERNAL_TO_EXTERNAL_EFFECT_BOUNDARY_BOUNDED_WP_V1.md",
@@ -1954,7 +1954,7 @@
     {
       "path": "scripts/ops/prepared_five_slot_run_v1.py",
       "before_sha256": null,
-      "sha256": "e81235056d61deb178bf3c04535c72123714856ecf05bbe6f2ea2c3434b4e9cb"
+      "sha256": "c79d147d7608ff210921f5d1a54bd148faffb8de88aeb6fb0d66e9d712afd3d4"
     },
     {
       "path": "scripts/ops/primary_evidence_retention_v0.py",
@@ -1999,7 +1999,7 @@
     {
       "path": "scripts/ops/run_btc_demo_learning_session_v1.py",
       "before_sha256": null,
-      "sha256": "7502270b47ad5ee9393ab0d0a448a6b6097230516c8cb8b0395319be12485210"
+      "sha256": "a0b9bd2145806ae10d489660fe6ec8b3d9a03317c8aab6d96c09499b00e88cfa"
     },
     {
       "path": "scripts/ops/run_current_productive_actual_venue_post_with_fresh_envelope_bound_single_use_permit_v1.py",
@@ -3894,7 +3894,7 @@
     {
       "path": "src/ops/offline_first_entry_position_v2.py",
       "before_sha256": null,
-      "sha256": "323d7ed5fa6ddcb3c43f8490159d13f12142ca06d10fbd747ea90d8ea3cfb32a"
+      "sha256": "f1145bb9b77d89c5e9436dcdbe306e9cf1359695f1fc1aa8b7f7d2f3c1238b42"
     },
     {
       "path": "src/ops/offline_first_entry_start_v2.py",
@@ -6289,7 +6289,7 @@
     {
       "path": "tests/ops/test_prepared_five_slot_run_v1.py",
       "before_sha256": null,
-      "sha256": "442383e88159dd3f6780315a44fba53cd22a481898650aa32037613c80564632"
+      "sha256": "cfd95bc421581b91ee283be02187aa8c2467703698094c2154e35f6b0d77e600"
     },
     {
       "path": "tests/ops/test_prepost_original_budget_context_v1.py",

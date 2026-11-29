@@ -15,7 +15,6 @@ import subprocess
 import time
 
 from scripts.ops.nonlive_gvef_companion_v1 import research_digest
-from scripts.ops.run_btc_demo_learning_session_v1 import campaign_for_host_v1
 from scripts.ops.run_btc_demo_bounded_host_v1 import prepare_btc_demo_host_v1
 from scripts.ops.run_recurrent_offline_research_v1 import (
     ResearchCampaignV1,
@@ -23,6 +22,7 @@ from scripts.ops.run_recurrent_offline_research_v1 import (
 )
 from src.experiments.canonical_experiment_identity_v1 import inspect_code_provenance_v1
 from src.experiments.canonical_research_prepared_execution_v1 import digest_v1
+from src.ops.btc_demo_bounded_host_v1 import BtcDemoHostStartV1
 from src.ops.bounded_peaktrade_system_composition_v1.paper_episode_outcome_v1 import (
     closed_paper_episode_ids_v1,
 )
@@ -46,7 +46,7 @@ SLOTS = (
 MODULES = {
     "SHADOW": "scripts.ops.run_i17_shadow_learning_companion_v1",
     "PAPER_EXCHANGE": "scripts.ops.run_zkp_lane1_paper_v1",
-    "TESTNET": "scripts.ops.run_btc_demo_learning_session_v1",
+    "TESTNET": "scripts.ops.run_btc_demo_bounded_host_v1",
 }
 
 
@@ -73,6 +73,44 @@ def command(module, arguments, mode=None):
     return result
 
 
+def _testnet_input_paths(slot, config_path, config):
+    return (
+        slot["prepared"],
+        str(config_path),
+        config["fixed_pin"]["instrument_source"],
+        config["entry_budget_policy_path"],
+    )
+
+
+def _prepare_testnet_slot(slot, producer, repository_sha, retain):
+    args = producer["arguments"]
+    # A fresh plan may reuse the host config from an older preparation.
+    # Never dispatch its former learning wrapper or its campaign arguments.
+    valid_template = (producer["module"] == MODULES["TESTNET"] and set(args) == {"--config"}) or (
+        producer["module"] == "scripts.ops.run_btc_demo_learning_session_v1"
+        and set(args) == {"--config", "--campaign-draft"}
+    )
+    require(valid_template and not producer.get("mode"), "FIVE_SLOT_DEMO_HOST_REQUIRED")
+    config_path = Path(args["--config"])
+    config = read(config_path)
+    require(config["repository_sha"] == repository_sha, "FIVE_SLOT_DEMO_REVISION_CHANGED")
+    host = prepare_btc_demo_host_v1(config)
+    require(not host["source_blockers"], "FIVE_SLOT_DEMO_SOURCE_BLOCKED")
+    require(
+        (host["session_id"], host["lane_id"], host["native_id"], host["duration_seconds"])
+        == (slot["session_id"], slot["lane_id"], slot["native_id"], slot["duration_seconds"]),
+        "FIVE_SLOT_DEMO_HOST_SCOPE_MISMATCH",
+    )
+    for path in _testnet_input_paths(slot, config_path, config):
+        retain(path)
+    state = Path(config["testnet_root"]).parent
+    return {
+        **slot,
+        "producer": {"module": MODULES["TESTNET"], "arguments": {"--config": str(config_path)}},
+        "entry_input": str(state / "authorization/start-inputs.json"),
+    }
+
+
 def prepare_v1(folder, *, now=None):
     folder = folder.resolve(strict=True)
     now = now or datetime.now(timezone.utc)
@@ -88,11 +126,6 @@ def prepare_v1(folder, *, now=None):
         lane = folder / f"LANE_{number}"
         prepared = read(lane / "vorbereitung.json")
         producer = prepared["producer"]
-        draft_path = lane / (
-            "gvef-host-PR7418-entwurf.json" if number == 3 else "gvef-entwurf.json"
-        )
-        draft = read(draft_path)
-        scope = draft["slot"]
         require(
             (
                 prepared["slot"],
@@ -105,6 +138,23 @@ def prepare_v1(folder, *, now=None):
             == (number, native, surface, offset, minutes, None),
             "FIVE_SLOT_FIXED_PLAN_CHANGED",
         )
+        slot = dict(
+            number=number,
+            lane_id=f"LANE_{number}",
+            session_id=prepared["sitzung"],
+            native_id=native,
+            surface=surface,
+            offset_seconds=offset * 60,
+            duration_seconds=minutes * 60,
+            prepared=str(lane / "vorbereitung.json"),
+        )
+        if surface == "TESTNET":
+            slots.append(_prepare_testnet_slot(slot, producer, code.git_sha, retain))
+            continue
+        retain(slot["prepared"])
+        draft_path = lane / "gvef-entwurf.json"
+        draft = read(draft_path)
+        scope = draft["slot"]
         require(producer and producer["module"] == MODULES[surface], "FIVE_SLOT_PRODUCER_UNBOUND")
         require(
             (
@@ -119,77 +169,63 @@ def prepare_v1(folder, *, now=None):
             "FIVE_SLOT_CAMPAIGN_SCOPE_MISMATCH",
         )
         args = producer["arguments"]
-        if number == 3:
-            config_path = Path(args["--config"])
-            config = read(config_path)
-            require(config["repository_sha"] == code.git_sha, "FIVE_SLOT_DEMO_REVISION_CHANGED")
-            host = prepare_btc_demo_host_v1(config)
-            require(not host["source_blockers"], "FIVE_SLOT_DEMO_SOURCE_BLOCKED")
-            require(args["--campaign-draft"] == str(draft_path), "FIVE_SLOT_DEMO_DRAFT_CHANGED")
-            campaign = campaign_for_host_v1(config, draft, started_at=now)
-            retain(config_path)
-            retain(config["fixed_pin"]["instrument_source"])
-            retain(config["entry_budget_policy_path"])
+        config_path = Path(
+            args["--ranked-slot-config"] if surface == "SHADOW" else args["--slot-config"]
+        )
+        # The producer template points at the future admission, but its
+        # original assignment stays in the existing unarmed slot template.
+        config = read(lane / "slot.json")
+        original = read_ranked_run_slot_v1(config)
+        require(
+            (original.instrument.venue_native_inst_id, config["session_id"])
+            == (native, prepared["sitzung"]),
+            "FIVE_SLOT_ORIGINAL_ASSIGNMENT_CHANGED",
+        )
+        require(
+            config_path == lane / "slot.json" or config_path.name == "slot-gebunden.json",
+            "FIVE_SLOT_FRESH_ENTRY_PATH_REQUIRED",
+        )
+        args["--ranked-slot-config" if surface == "SHADOW" else "--slot-config"] = str(
+            Path(draft["state"]).parent / "slot-gebunden.json"
+        )
+        scoped = {**scope, "starts_at": now, "ends_at": now + timedelta(minutes=minutes)}
+        if surface == "PAPER_EXCHANGE":
+            scoped["n5_selection_digest"] = original.selection.integrity_digest
+            require(
+                int(args["--duration-seconds"]) == minutes * 60,
+                "FIVE_SLOT_PAPER_DURATION_CHANGED",
+            )
+            require(
+                Path(args["--run-root"]) == Path(draft["paper_runs"]) / config["session_id"],
+                "FIVE_SLOT_PAPER_SOURCE_CHANGED",
+            )
         else:
-            config_path = Path(
-                args["--ranked-slot-config"] if surface == "SHADOW" else args["--slot-config"]
-            )
-            # The producer template points at the future admission, but its
-            # original assignment stays in the existing unarmed slot template.
-            config = read(lane / "slot.json")
-            original = read_ranked_run_slot_v1(config)
             require(
-                (original.instrument.venue_native_inst_id, config["session_id"])
-                == (native, prepared["sitzung"]),
-                "FIVE_SLOT_ORIGINAL_ASSIGNMENT_CHANGED",
+                args["--expected-repository-sha"] == code.git_sha,
+                "FIVE_SLOT_SHADOW_REVISION_CHANGED",
             )
             require(
-                config_path == lane / "slot.json" or config_path.name == "slot-gebunden.json",
-                "FIVE_SLOT_FRESH_ENTRY_PATH_REQUIRED",
+                Path(args["--companion-root"])
+                == Path(draft["shadow_follow_ups"]) / config["session_id"]
+                and Path(args["--evidence-root"])
+                == Path(draft["shadow_runs"]) / config["session_id"] / "evidence",
+                "FIVE_SLOT_SHADOW_SOURCE_CHANGED",
             )
-            args["--ranked-slot-config" if surface == "SHADOW" else "--slot-config"] = str(
-                Path(draft["state"]).parent / "slot-gebunden.json"
+            binding = read(args["--o4-instrument-binding"])
+            require(binding["n5_assignment"] == original.reference(), "FIVE_SLOT_SHADOW_O4_CHANGED")
+            retain(args["--o4-instrument-binding"])
+            prereg = read(lane / "vorregistrierung-entwurf.json")
+            require(
+                not prereg["armed"]
+                and not prereg["enabled"]
+                and prereg["fixture_non_authoritative"]
+                and prereg["planned_duration_seconds"] == minutes * 60
+                and prereg["earliest_start"] == prereg["expires_at"] == 0,
+                "FIVE_SLOT_DRAFT_MUST_REMAIN_UNARMED",
             )
-            scoped = {**scope, "starts_at": now, "ends_at": now + timedelta(minutes=minutes)}
-            if surface == "PAPER_EXCHANGE":
-                scoped["n5_selection_digest"] = original.selection.integrity_digest
-                require(
-                    int(args["--duration-seconds"]) == minutes * 60,
-                    "FIVE_SLOT_PAPER_DURATION_CHANGED",
-                )
-                require(
-                    Path(args["--run-root"]) == Path(draft["paper_runs"]) / config["session_id"],
-                    "FIVE_SLOT_PAPER_SOURCE_CHANGED",
-                )
-            else:
-                require(
-                    args["--expected-repository-sha"] == code.git_sha,
-                    "FIVE_SLOT_SHADOW_REVISION_CHANGED",
-                )
-                require(
-                    Path(args["--companion-root"])
-                    == Path(draft["shadow_follow_ups"]) / config["session_id"]
-                    and Path(args["--evidence-root"])
-                    == Path(draft["shadow_runs"]) / config["session_id"] / "evidence",
-                    "FIVE_SLOT_SHADOW_SOURCE_CHANGED",
-                )
-                binding = read(args["--o4-instrument-binding"])
-                require(
-                    binding["n5_assignment"] == original.reference(), "FIVE_SLOT_SHADOW_O4_CHANGED"
-                )
-                retain(args["--o4-instrument-binding"])
-                prereg = read(lane / "vorregistrierung-entwurf.json")
-                require(
-                    not prereg["armed"]
-                    and not prereg["enabled"]
-                    and prereg["fixture_non_authoritative"]
-                    and prereg["planned_duration_seconds"] == minutes * 60
-                    and prereg["earliest_start"] == prereg["expires_at"] == 0,
-                    "FIVE_SLOT_DRAFT_MUST_REMAIN_UNARMED",
-                )
-                retain(lane / "vorregistrierung-entwurf.json")
-            campaign = ResearchCampaignV1.model_validate({**draft, "slot": scoped})
-            retain(lane / "slot.json")
+            retain(lane / "vorregistrierung-entwurf.json")
+        campaign = ResearchCampaignV1.model_validate({**draft, "slot": scoped})
+        retain(lane / "slot.json")
         require(
             set(campaign.research_inputs) == {scope["instrument_id"]}
             and bool(campaign.research_inputs[scope["instrument_id"]]),
@@ -202,25 +238,17 @@ def prepare_v1(folder, *, now=None):
             )
             for path in (item.template, item.bars, item.config):
                 retain(path)
-        for path in (lane / "vorbereitung.json", draft_path):
-            retain(path)
+        retain(draft_path)
         slots.append(
-            dict(
-                number=number,
-                lane_id=f"LANE_{number}",
-                session_id=prepared["sitzung"],
-                native_id=native,
-                surface=surface,
-                offset_seconds=offset * 60,
-                duration_seconds=minutes * 60,
-                producer=producer,
-                campaign_draft=str(draft_path),
-                research_input_digests=input_digests,
-                entry_input=str(Path(draft["state"]).parent / "authorization/start-inputs.json"),
-                prepared=str(lane / "vorbereitung.json"),
-            )
+            {
+                **slot,
+                "producer": producer,
+                "campaign_draft": str(draft_path),
+                "research_input_digests": input_digests,
+                "entry_input": str(Path(draft["state"]).parent / "authorization/start-inputs.json"),
+            }
         )
-    roots = [str(Path(read(s["campaign_draft"])["state"]).parent) for s in slots]
+    roots = [Path(slot["entry_input"]).parent.parent for slot in slots]
     require(
         len(set(roots)) == len(set(s["session_id"] for s in slots)) == 5,
         "FIVE_SLOT_SESSION_ISOLATION_REQUIRED",
@@ -246,16 +274,19 @@ def prepare_v1(folder, *, now=None):
             "Shadow time-bound original preregistration, GO and confirmation; tick Cap24 and G17",
             "BTC original explicit start, existing signer, account and public data at runtime",
         ],
-        follow_up="Shadow O4 waits for two final hourly bars after its decision; Paper closed simulated episodes; BTC confirmed first fill IMMEDIATE_POST_EVENT. GVEF follows each original handoff; economic BLOCKED stays BLOCKED.",
+        follow_up="Shadow O4 waits for two final hourly bars after its decision; Paper closed simulated episodes; BTC Testnet reports the bounded trading host outcome. GVEF follows the Paper and Shadow handoffs.",
     )
     result["plan_digest"] = digest_v1(result)
     return result
 
 
-def verify_input_files_v1(plan):
-    for path, expected in plan.get("input_sha256", {}).items():
+def verify_input_files_v1(plan, *, paths=None):
+    hashes = plan.get("input_sha256", {})
+    if paths is None:
+        paths = hashes
+    for path in paths:
         require(
-            sha256(Path(path).read_bytes()).hexdigest() == expected,
+            sha256(Path(path).read_bytes()).hexdigest() == hashes[path],
             "FIVE_SLOT_INPUT_CHANGED:" + path,
         )
 
@@ -309,8 +340,6 @@ def admit_entry_v1(plan, slot, entry, *, now):
     )
     args = dict(slot["producer"]["arguments"])
     if slot["surface"] == "TESTNET":
-        from src.ops.btc_demo_bounded_host_v1 import BtcDemoHostStartV1
-
         config = read(args["--config"])
         start = BtcDemoHostStartV1(**read(entry["operator_start"]))
         start.validate_v1(config=config, now_unix=now)
@@ -353,7 +382,12 @@ def admit_entry_v1(plan, slot, entry, *, now):
 
 
 def run_slot_v1(plan, slot, *, wait_until, clock=time.time, pause=time.sleep, execute=_run_command):
-    verify_input_files_v1(plan)
+    paths = None
+    if slot.get("surface") == "TESTNET":
+        config_path = slot["producer"]["arguments"]["--config"]
+        config = read(config_path)
+        paths = _testnet_input_paths(slot, config_path, config)
+    verify_input_files_v1(plan, paths=paths)
     while True:
         try:
             entry = read(slot["entry_input"])
@@ -363,6 +397,29 @@ def run_slot_v1(plan, slot, *, wait_until, clock=time.time, pause=time.sleep, ex
             if clock() >= wait_until:
                 return dict(lane_id=slot["lane_id"], status="ENTRY_NOT_ADMITTED", reason=str(exc))
             pause(min(5, wait_until - clock()))
+    if slot["surface"] == "TESTNET":
+        root = Path(config["testnet_root"])
+        start = BtcDemoHostStartV1(**read(args["--operator-start"]))
+        rc = execute(command(MODULES["TESTNET"], args), root.parent / "producer.log")
+        verify_input_files_v1(plan, paths=paths)
+        receipt_path = root / "bounded-host-progress.json"
+        receipt = read(receipt_path) if receipt_path.is_file() else {}
+        require(
+            not receipt
+            or (
+                receipt.get("session_id") == slot["session_id"] == config["session_id"]
+                and receipt.get("operator_start_digest") == start.digest_v1()
+            ),
+            "FIVE_SLOT_DEMO_FOREIGN_HOST_RECEIPT",
+        )
+        host_status = receipt.get("status")
+        closed = host_status in {"CONFIRMED_CLOSED", "CONFIRMED_NO_ENTRY"}
+        return dict(
+            lane_id=slot["lane_id"],
+            status="COMPLETED" if rc == 0 and closed else "PRODUCER_OPEN",
+            producer_exit_code=rc,
+            host_status=host_status,
+        )
     draft = read(slot["campaign_draft"])
     state = Path(draft["state"]).parent
     if slot["surface"] == "SHADOW":
@@ -412,20 +469,12 @@ def run_slot_v1(plan, slot, *, wait_until, clock=time.time, pause=time.sleep, ex
             path.mkdir(mode=0o700, parents=True, exist_ok=True)
         research = tick_research_campaign_v1(campaign, code=inspect_code_provenance_v1(REPO))
         atomic_write_json(path=state / "paper-learning-tail.json", payload=research)
-    if slot["surface"] == "TESTNET":
-        research = read(state / "btc-learning-tail.json")
-        learning_ok = research["status"] in {"PROCESSED", "NO_CONFIRMED_ENTRY"}
-    elif slot["surface"] == "SHADOW":
+    if slot["surface"] == "SHADOW":
         research = read(Path(args["--companion-root"]) / "gvef/closeout.json")
-        learning_ok = not any(
-            row["status"] in {"BLOCKED", "MECHANISM_INCOMPLETE", "WAITING_FOR_RESEARCH_INPUT"}
-            for row in research["jobs"]
-        )
-    else:
-        learning_ok = not any(
-            row["status"] in {"BLOCKED", "MECHANISM_INCOMPLETE", "WAITING_FOR_RESEARCH_INPUT"}
-            for row in research["jobs"]
-        )
+    learning_ok = not any(
+        row["status"] in {"BLOCKED", "MECHANISM_INCOMPLETE", "WAITING_FOR_RESEARCH_INPUT"}
+        for row in research["jobs"]
+    )
     return dict(
         lane_id=slot["lane_id"],
         status="COMPLETED" if rc == 0 and learning_ok else "FOLLOW_UP_OR_PRODUCER_OPEN",
