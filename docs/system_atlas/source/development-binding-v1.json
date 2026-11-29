@@ -1029,7 +1029,7 @@
     {
       "path": "docs/ops/specs/CURRENT_BWP1_COST_PROVISION_AND_PAPER_SHADOW_V1.md",
       "before_sha256": null,
-      "sha256": "0ea94f6f342f01151440b171d118543e912e27b2d75edbb91862ad531cb9d8eb"
+      "sha256": "b037b8b207feb57f78c937a2555c8a6a3bca54ad227fd74d6e0d0406c8691dad"
     },
     {
       "path": "docs/ops/specs/CURRENT_CONTINUOUS_DOUBLE_PLAY_ECONOMIC_SEMANTICS_V1.md",
@@ -6289,7 +6289,7 @@
     {
       "path": "tests/ops/test_prepared_five_slot_run_v1.py",
       "before_sha256": null,
-      "sha256": "76f4fb370f2121be6626684ff1df1192dfb69a23f5341e32d97b8e3e3357930d"
+      "sha256": "27a63a3190af38c81e380efd4dcd2e630cef474c325b841a717e44335e33ef14"
     },
     {
       "path": "tests/ops/test_prepost_original_budget_context_v1.py",

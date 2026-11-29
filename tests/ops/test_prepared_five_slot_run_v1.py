@@ -88,7 +88,9 @@ def test_bounded_host_automatically_reaches_original_ddo_and_gvef(
 
     def pause(seconds):
         if venue.net_count >= net_switches and venue.post_count and runtime.portfolio is not None:
-            venue.clock = venue.start + 3600
+            # Skip to this demo session's close, then advance through confirmation polls.
+            session_end = datetime.fromisoformat(runtime.registration.deadline_utc).timestamp()
+            venue.clock = max(session_end, venue.clock + seconds)
         else:
             venue.clock += seconds
             if venue.position is None:
@@ -129,9 +131,9 @@ def test_bounded_host_automatically_reaches_original_ddo_and_gvef(
     assert tail["campaign"]["slot"]["starts_at"] == runtime.registration.started_at_utc.replace(
         "+00:00", "Z"
     )
-    assert datetime.fromisoformat(tail["campaign"]["slot"]["ends_at"]) - datetime.fromisoformat(
-        tail["campaign"]["slot"]["starts_at"]
-    ) == timedelta(hours=1)
+    assert tail["campaign"]["slot"]["ends_at"] == runtime.registration.deadline_utc.replace(
+        "+00:00", "Z"
+    )
     lane = runtime.root / "testnet-state/LANE_3"
     before = {
         str(p): p.read_bytes()

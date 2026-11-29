@@ -146,6 +146,14 @@ Ein Testauftrag bindet Ausführungsart, Instrument, Sitzung, Lane und Messfenste
 
 Die getrennten Prüfungen von Start und Belegannahme decken alle sechs Verwechslungen dieser drei Arten ab. Ein eigens für den Lernkreis angesetzter ETH-Lauf behält seinen eigenen Abnahmezweck, auch wenn er dieselben Messverfahren nutzt.
 
+### Sitzungsende im BTC-Erstfill-Test und Fristen der Instrumentauswahl
+
+Der BTC-Erstfill-Test verwendet ein fest gebundenes Instrument. Die Demo-Registrierung setzt das Sitzungsende auf Start plus 3.600 Sekunden. Der Host versucht anschließend bis zu 120 Sekunden lang, den Abschluss zu bestätigen. Im Offline-Test springt die simulierte Uhr zum registrierten Sitzungsende und läuft bei jeder weiteren Abfrage um die angeforderte Zeit weiter. Der Test prüft Erstfill, Abschluss und Übergabe an DDO und GVEF. [Demo-Registrierung](../../../src/ops/btc_demo_session_control_v1.py) · [Abschlussbestätigung](../../../src/ops/btc_demo_bounded_host_v1.py)
+
+Cap23 verwendet 3.600 Sekunden für die Gültigkeit des Auswahlbelegs ab dem stützenden Ereignis. Die nominierte Slotrotation besitzt eine eigene Beobachtungsfrist von 1.800 Sekunden ab Nominierung. Für den Wechsel bei belegtem Slot muss der Herausforderer weiterhin qualifiziert sein. Erst nach bestätigtem Close, Flat-Abgleich und verbuchter Abrechnung kann der Slot das neue Instrument binden. Diese Entscheidungen liegen außerhalb des Erstfill-Tests. [Auswahlbeleg](../../../src/ops/single_selected_future_policy_v1/selection_v1.py) · [Rotation](../../../src/ops/full_core_live_path_composition_root_v1/current_productive_rotation_close_v1.py) · [Historische Änderung #7313](https://github.com/rauterfrank-ui/Peak_Trade/pull/7313)
+
+**Ziel für den BTC-Testnetpfad.** Im belegten Live-N1-Pfad führen eine Stop-Anforderung, eine geänderte Sicherheitsfreigabe oder erschöpfte Laufgrenzen zu einem gespeicherten Hoststatus. Für Positionsänderungen zählen die ursprüngliche Handelsentscheidung, ihre Ausführungsfreigabe und die bestätigte Ausführung. Diese Trennung soll auch für den BTC-Testnetpfad gelten. Bei weiterhin gültiger Freigabe und unveränderter Handelsentscheidung soll eine offene Demoposition die Marke von 3.600 Sekunden ohne zeitgesteuerten Close passieren. Bei abgelaufener Freigabe muss der Host anhalten und eine offene Position mit ihrer tatsächlichen Demo-Konto-, Fill- und Budgetbindung erhalten. Für die Abnahme sind beide Fälle am Demo-Host über einen Wiederanlauf zu prüfen. Der bestehende Stundenlauf bildet diese Abnahme noch nicht ab. [Live-N1-Host](../../../src/ops/n1_occupied_net_reversal_host_v2.py) · [Derzeitiger Demo-Close](../../../src/ops/btc_demo_session_close_v1.py)
+
 ## Vorsorge bis zur nächsten Fundingabrechnung
 
 Die ausdrückliche [nachfolgende Testpolicy](BOUNDED_MULTISLOT_TEST_ENTRY_BUDGET_V5.json)
