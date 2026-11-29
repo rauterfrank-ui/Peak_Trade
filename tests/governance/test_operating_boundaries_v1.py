@@ -74,6 +74,73 @@ def test_unrelated_work_preserves_all_three_scopes(sealed):
     assert boundary.verify_content(root) == boundary.verify_base(root, "HEAD") == []
 
 
+@pytest.fixture
+def first_fill_transition(sealed, monkeypatch):
+    root, write, git, manifest = sealed
+    source = "src/shared.py"
+    original = (root / source).read_bytes()
+    old_manifest = (root / boundary.MANIFEST).read_bytes()
+    successor = b"parameter = 2\n"
+    for scope in manifest["scopes"].values():
+        scope["files"][source] = hashlib.sha256(successor).hexdigest()
+    new_manifest = json.dumps(manifest).encode()
+    transition = {
+        source: (original, successor),
+        boundary.MANIFEST: (old_manifest, new_manifest),
+    }
+    monkeypatch.setattr(
+        boundary,
+        "FIRST_FILL_TRANSITION",
+        {
+            path: (hashlib.sha256(old).hexdigest(), hashlib.sha256(new).hexdigest())
+            for path, (old, new) in transition.items()
+        },
+    )
+    for path, (_, new) in transition.items():
+        (root / path).write_bytes(new)
+    return root, write, git, transition
+
+
+def test_exact_first_fill_transition_still_protects_other_files(first_fill_transition):
+    root, write, _, _ = first_fill_transition
+    assert boundary.verify_base(root, "HEAD") == []
+    write(boundary.CHECKER, "changed control\n")
+    assert boundary.verify_base(root, "HEAD") == [
+        f"PROTECTED_CHANGE [BOUNDARY_CONTROL]: {boundary.CHECKER}"
+    ]
+
+
+@pytest.mark.parametrize("path", ["src/shared.py", boundary.MANIFEST])
+def test_first_fill_transition_requires_exact_pair(first_fill_transition, path):
+    root, _, _, transition = first_fill_transition
+    target = root / path
+    old, new = transition[path]
+    for content in (old, new + b" "):
+        target.write_bytes(content)
+        assert boundary.verify_base(root, "HEAD")
+    target.write_bytes(new)
+    target.chmod(0o755)
+    assert boundary.verify_base(root, "HEAD")
+
+
+def test_first_fill_transition_cannot_be_reversed(first_fill_transition):
+    root, _, git, transition = first_fill_transition
+    git("add", ".")
+    git(
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.test",
+        "commit",
+        "-qm",
+        "adopt reviewed source and manifest",
+    )
+    assert boundary.verify_base(root, "HEAD") == []
+    for path, (old, _) in transition.items():
+        (root / path).write_bytes(old)
+    assert boundary.verify_base(root, "HEAD")
+
+
 def test_explicit_checkout_does_not_inherit_a_foreign_worktree(sealed, monkeypatch, tmp_path):
     root, _, _, _ = sealed
     foreign = tmp_path / "foreign"

@@ -1814,7 +1814,7 @@
     {
       "path": "scripts/ops/check_operating_boundaries_v1.py",
       "before_sha256": null,
-      "sha256": "c8186626d7a79140fc330e25a590519e58402e1673f2d03a4ae684139456e225"
+      "sha256": "333d8c770eb17b8d27d4c1ae78df16cc2b95a07cc2fb6ab1205b6c17693c9ea2"
     },
     {
       "path": "scripts/ops/ci_test_selection_v1.py",
@@ -4874,7 +4874,7 @@
     {
       "path": "tests/governance/test_operating_boundaries_v1.py",
       "before_sha256": null,
-      "sha256": "e5b7751e1837d144702ac1d6aaced21c0e5df3422a297603fe29af0fb9ca50ea"
+      "sha256": "470ee0af509a230c1ede7399e9c1e51e9726855aa9dc9db879c79b930fa13b0a"
     },
     {
       "path": "tests/governance/test_optimization_proposal_governance_ingress_v1.py",
