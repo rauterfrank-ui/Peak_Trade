@@ -356,3 +356,62 @@ def test_modeled_pair_only_requests_replication_after_receipt_availability():
     assert meta["input_lineage"]["reality_gap_record_ids"] == []
     body["within_day_interval_usdt"] = [1.0, 2.0]
     assert not analyze("2026-08-18T16:01:00Z")["questions"][-1]["research_proposals"]
+
+
+def test_three_day_question_consumes_day_omissions_and_preserves_original_pair():
+    from src.evaluation.golden_vectors.integration.domain_result_binding_v1 import binding_digest_v1
+    from src.evaluation.golden_vectors.integration.evaluation_receipt_v1 import (
+        offline_pair_panel_assessment_v1,
+    )
+
+    units = [_source(seed)[0] for seed in (12, 13)]
+    reference, candidate = [u.research_loop_record["selected_experiment_id"] for u in units]
+
+    def member(day, delta, cost=10):
+        result = {
+            "terms": {"fee_bps": cost},
+            "arms": {"reference": {"net_pnl_usdt": -4}, "candidate": {"net_pnl_usdt": -4 + delta}},
+        }
+        stamp = f"2026-08-{day:02d}"
+        body = {
+            "schema_version": "gvef_offline_pair_assessment.v1",
+            "claim": "RETROSPECTIVE_MODELED_NET_PNL_ON_ONE_HELD_OUT_WINDOW",
+            "authority": "NONE",
+            "known_at": stamp + "T23:59:01Z",
+            "first_close_utc": stamp + "T00:01:00Z",
+            "liquidation_utc": stamp + "T23:59:00Z",
+            "system_receipt_id": "a" * 64,
+            "reference": reference,
+            "candidate": candidate,
+            "instrument": "fixture",
+            "strategy": "ma_crossover.v1",
+            "delta_usdt": delta,
+            "within_day_interval_usdt": [-10, 10],
+            "comparison_digest": binding_digest_v1("offline_pair_comparison.v1", result),
+        }
+        return {"id": binding_digest_v1("offline_pair", body), "body": body}, result
+
+    at = "2026-08-21T00:01:00Z"
+    days = [member(18, -1), member(19, -1), member(20, 4)]
+    panel = offline_pair_panel_assessment_v1(days, at)
+    assert offline_pair_panel_assessment_v1(days[::-1], at) == panel
+    assert panel["body"]["delta_usdt"] == 2
+    assert list(panel["body"]["net_delta_omitting_day_usdt"].values()) == [3, 3, -2]
+
+    def question(receipt):
+        return build_meta_learning_from_research_results_v1(
+            units,
+            created_at=at,
+            policy=canonical_meta_learning_policy_v1(),
+            offline_pair_receipt=receipt,
+        )["meta_learning_record"]["questions"][-1]
+
+    assert question(panel)["research_proposals"][0]["authority"] == "RESEARCH_ONLY"
+    consistent = offline_pair_panel_assessment_v1([member(n, 2) for n in (18, 19, 20)], at)
+    assert question(consistent)["research_proposals"] == []
+    with pytest.raises(ValueError, match="DISTINCT_OFFLINE_PAIR_DAYS"):
+        offline_pair_panel_assessment_v1([*days[:2], days[1]], at)
+    with pytest.raises(ValueError, match="INCOMPARABLE"):
+        offline_pair_panel_assessment_v1([*days[:2], member(20, 4, cost=0)], at)
+    with pytest.raises(ValueError, match="MEMBER_MISMATCH"):
+        offline_pair_panel_assessment_v1(days, "2026-08-20T23:59:00Z")

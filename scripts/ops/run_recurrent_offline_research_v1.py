@@ -205,6 +205,13 @@ def _select_input(campaign, instrument, evidence, now):
     return available[max(available)] if available else None
 
 
+class AdditionalPairDayV1(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    state: Path
+    cycle: str = Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")
+    offline_pair_receipt_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
 class PriorResearchPairV1(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     state: Path
@@ -212,6 +219,16 @@ class PriorResearchPairV1(BaseModel):
     system_receipt_id: str = Field(pattern=r"^[0-9a-f]{64}$")
     meta_at: str
     offline_pair_receipt_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+
+    additional_days: tuple[AdditionalPairDayV1, ...] = ()
+
+    @model_validator(mode="after")
+    def validate_days(self):
+        if self.additional_days and (
+            len(self.additional_days) != 2 or self.offline_pair_receipt_id is None
+        ):
+            raise ValueError("THREE_EXPLICIT_OFFLINE_PAIR_DAYS_REQUIRED")
+        return self
 
 
 class IndependentLearningCampaignV1(BaseModel):
@@ -226,7 +243,7 @@ class IndependentLearningCampaignV1(BaseModel):
     prior_pair: PriorResearchPairV1 | None = None
 
 
-def _prior_research_inputs(prior, profile, bars, cfg):
+def _verified_prior_pair(prior, profile, bars, cfg):
     import pandas as pd
     from scripts.ops.independent_learning_economics_v1 import compare_learning_pair_v1
     from src.evaluation.golden_vectors.integration.evaluation_receipt_v1 import (
@@ -285,6 +302,7 @@ def _prior_research_inputs(prior, profile, bars, cfg):
         if measurement["instrument_id"] != profile.instrument_id:
             raise ValueError("PRIOR_INSTRUMENT_MISMATCH")
         units.append(packets.get(ref["original_artifact_id"]).next_meta_input)
+    reproduced = None
     feedback = None
     if prior.offline_pair_receipt_id is not None:
         body = archive.get_v1("offline_pair", prior.offline_pair_receipt_id)
@@ -301,7 +319,23 @@ def _prior_research_inputs(prior, profile, bars, cfg):
         ):
             raise ValueError("OFFLINE_REPLICATION_CONTEXT_MISMATCH")
         feedback = {"id": prior.offline_pair_receipt_id, "body": body}
-    return tuple(units), feedback
+    return tuple(units), feedback, reproduced
+
+
+def _prior_research_inputs(prior, profile, bars, cfg):
+    from src.evaluation.golden_vectors.integration.evaluation_receipt_v1 import (
+        offline_pair_panel_assessment_v1,
+    )
+
+    units, receipt, comparison = _verified_prior_pair(prior, profile, bars, cfg)
+    if not prior.additional_days:
+        return units, receipt
+    days = [(receipt, comparison)]
+    for day in prior.additional_days:
+        source = prior.model_copy(update={**day.model_dump(), "additional_days": ()})
+        _, verified, result = _verified_prior_pair(source, profile, bars, cfg)
+        days.append((verified, result))
+    return units, offline_pair_panel_assessment_v1(days, prior.meta_at)
 
 
 def tick_research_campaign_v1(campaign, *, code, now=None):

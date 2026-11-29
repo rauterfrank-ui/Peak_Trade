@@ -754,6 +754,14 @@ def _execute(
         meta_policy=canonical_meta_learning_policy_v1() if campaign_history else None,
         **step_args,
     )
+    if (
+        offline_pair_receipt
+        and offline_pair_receipt["body"]["schema_version"] == "gvef_offline_pair_panel.v1"
+    ):
+        evidence = EvaluationReceiptArchiveV1(workspace.safe_path_v1("gvef/evidence"))
+        ident = evidence.append_v1("offline_pair_panel", offline_pair_receipt["body"])
+        if ident != offline_pair_receipt["id"]:
+            raise ValueError("OFFLINE_PAIR_PANEL_BINDING_MISMATCH")
     result = {
         "schema_version": "offline_ddo_research_result.v1",
         "request_digest": digest_v1(bound),
