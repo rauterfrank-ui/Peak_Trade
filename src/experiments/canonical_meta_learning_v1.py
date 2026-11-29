@@ -242,6 +242,7 @@ class CanonicalMetaLearningRequestV1:
 
 _REPLICATION_QUESTION = "REPLICATE_UNRESOLVED_MODELED_PAIR"
 _PANEL_REPLICATION_QUESTION = "REPLICATE_DAY_SENSITIVE_MODELED_PAIR"
+_WINDOW_REPLICATION_QUESTION = "REPLICATE_SELECTION_ABOVE_COMMON_REFERENCE_ON_DISTINCT_WINDOW"
 
 
 def _window_replication_question(receipt, units, created_at):
@@ -271,7 +272,7 @@ def _window_replication_question(receipt, units, created_at):
         raise MetaLearningValidationError("WINDOW_META_RECEIPT_MISMATCH")
     # One observed research window supports a replication hypothesis only.
     # Compare the winner independently with the common reference, also when the single selection wins.
-    question = "REPLICATE_SELECTION_ABOVE_COMMON_REFERENCE_ON_DISTINCT_WINDOW"
+    question = _WINDOW_REPLICATION_QUESTION
     proposals = []
     delta = differences["panel_minus_single_usdt"]
     winner = arms["panel_selection" if delta > 0 else "single_selection"]
@@ -555,6 +556,7 @@ def validate_canonical_meta_learning_v1(record: Mapping[str, Any]) -> None:
         list(CANONICAL_QUESTIONS),
         [*CANONICAL_QUESTIONS, _REPLICATION_QUESTION],
         [*CANONICAL_QUESTIONS, _PANEL_REPLICATION_QUESTION],
+        [*CANONICAL_QUESTIONS, _WINDOW_REPLICATION_QUESTION],
     ):
         raise MetaLearningValidationError("canonical questions must be complete and ordered")
     for question in questions:
