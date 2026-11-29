@@ -1,0 +1,21 @@
+name: Learning owner approval probe
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+permissions: {}
+concurrency:
+  group: learning-owner-probe-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  approval:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/learning-owner-environment-probe'
+    name: Owner-Go für ${{ github.event.pull_request.head.sha }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    environment: learning-owner-go
+    steps:
+      - name: Geprüften PR-Stand protokollieren
+        env:
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: echo "Freigegebener PR-Commit $PR_HEAD" >> "$GITHUB_STEP_SUMMARY"
