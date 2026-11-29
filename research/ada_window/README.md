@@ -14,6 +14,6 @@ Im [Quellarchiv](source/) stehen die Quellen der lokalen Aufzeichnung, des Repla
 
 Die letzten Regeln in `.github/CODEOWNERS` binden den Lernumfang, seine versiegelten Abhängigkeiten und die Kontrollpfade an den Repository-Owner. Der verpflichtende Lint Gate prüft die Abdeckung gegen den Lernumfang des bestehenden Siegels. Die bestehenden Quellschutzprüfungen gelten zusätzlich. Ein Owner-Review hebt eine vom Siegel abgewiesene Änderung nicht auf.
 
-Der bisherige Codeowner-Schutz verlangt bei geschützten Änderungen einen anderen PR-Autor. Der vorbereitete Ein-Konto-Freigabeweg bestimmt den Umfang aus der CODEOWNERS-Datei des Zielstands. Bei geschützten Änderungen gibt der Owner den PR-Commit in der GitHub-Umgebung `learning-owner-go` frei. Ein eigener Statusaussteller meldet das Ergebnis für diese Revision. Verbindlich wird dieses Verfahren durch die aktive Hauptbranch-Regel mit der zugehörigen App-ID. Die zwölf bisherigen Pflichtchecks gelten zusätzlich.
+Der vorbereitete Ein-Konto-Freigabeweg gilt für jeden Pull Request nach main. Der Owner genehmigt den aktuellen Stand in der GitHub-Umgebung `learning-owner-go`. Der Job protokolliert die PR-Revision. Verbindlich wird dieses Verfahren mit der GitHub-Regel für ein erfolgreiches Deployment in diese Umgebung. Bis zur Umstellung gilt die bisherige Codeowner-Reviewpflicht. Die zwölf bisherigen Pflichtchecks gelten zusätzlich.
 
 Lokale Laufdaten und der Obsidian-Vault bleiben außerhalb der GitHub-Branchregeln.
