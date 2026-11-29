@@ -4,6 +4,9 @@ from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 
+from src.learning.deterministic_decision_outcome_v0.self_learning_provenance_eligibility_v1 import (
+    require_learning_surface_v1,
+)
 from src.experiments.canonical_advanced_search_v1 import canonical_record_payload_v1 as plain
 from src.experiments.canonical_failure_memory_store_v1 import CanonicalFailureMemoryStoreV1
 from src.experiments.canonical_failure_memory_v1 import (
@@ -21,6 +24,7 @@ from src.evaluation.golden_vectors.integration.evaluation_receipt_v1 import (
 
 
 def publish_gap_return_v1(state, plan, dimensions):
+    require_learning_surface_v1(dimensions["observed_surface"])
     workspace = EvaluationReceiptArchiveV1(state)
     digest = plan["learning_digest"]
     completed = read_v1(workspace.safe_path_v1(Path("completed") / (digest + ".json")))
@@ -137,6 +141,7 @@ def with_returns_v1(unit, root, keys):
             raise ValueError("INVALID_RETURN_DIGEST")
         base = root / "late-observations" / key
         dimensions = read_v1(base / "dimensions.json")
+        require_learning_surface_v1(dimensions["observed_surface"])
         if digest_v1(dimensions) != key:
             raise ValueError("GAP_RETURN_SOURCE_CHANGED")
         for row in read_v1(base / "ready.json")["records"]:

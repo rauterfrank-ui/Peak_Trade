@@ -28,11 +28,9 @@ Die Shadow-Slots 1 und 4 starten die autorisierte I17-Beobachtung mit `observe`.
 
 Die Paper-Slots 2 und 5 verwenden den ursprünglichen Paperdriver. Für den Abschluss zählen dessen erfolgreiches Prozessende, die vorgesehene Dauer in `window.json` und der Beleg `closeout.json`. `WINDOW_ENDED_BEFORE_FIRST_FILL` bezeichnet ein beendetes Fenster ohne simulierten Fill. Bei `WINDOW_ENDED_OCCUPIED` endet das Fenster mit offener simulierter Position. Ein gesetztes STOP-Signal oder ein blockierter Producer hält den Slot offen. Das Ergebnis pro Slot enthält den Archivpfad und den Abschlussstatus des Producers.
 
-### Optionale spätere Auswertung
+### Aufbewahrung der Testbelege
 
-Für Paper liest `./scripts/pt -m scripts.ops.run_recurrent_offline_research_v1 --campaign <gebundene Kampagne>` die manifestgebundenen abgeschlossenen Episoden aus dem Paper-Archiv. Die Kampagne verwendet das tatsächliche Beobachtungsfenster, die ursprüngliche Sitzung und die N5-Zuweisung. Ein Fenster ohne abgeschlossene Episode liefert keinen Trade zur Auswertung.
-
-Für Shadow liest `./scripts/pt -m scripts.ops.run_i17_shadow_learning_companion_v1 evaluate --evidence-root <Shadow-Archiv> --companion-root <separater Lernordner> --o4-instrument-binding <Originalbindung>` die ursprüngliche Entscheidung und das passende Markpreisarchiv unter `<Lernordner>/o4`. Mit archivierten O4-Daten funktioniert die Auswertung offline, auch Tage später. Bei ausdrücklicher Freigabe für öffentliche Marktdaten kann der Lernprozess das Archiv innerhalb der bestehenden Erfassungsfrist selbst anlegen. Die zwei finalen Stundenbars, ihre tatsächliche Verfügbarkeit und die Instrumentbindung bleiben Voraussetzungen für die Messung. Ausgewertet wird die spätere Preisbewegung zur Shadow-Entscheidung. Das Ergebnis steht der separaten Forschung als `completion.json` zur Verfügung.
+Die Belege verbleiben bei den jeweiligen Test-Slots. Der eigenständige Lernkreislauf sperrt die automatische und manuelle Übernahme dieser Belege. Sein Start und seine eigenen Eingänge sind im [Forschungsvertrag](OFFLINE_DDO_NATIVE_RESEARCH_CYCLE_V1.md) beschrieben.
 
 Slot 3 gehört zum Testbetriebssystem. Die Steuerung startet den BTC-Handel über `scripts.ops.run_btc_demo_bounded_host_v1`. Dafür braucht sie die Hostkonfiguration und einen gültigen Operatorstart für diese Sitzung. Bei der Erstellung eines neuen Plans kann sie die Hostkonfiguration aus einer älteren Vorbereitung lesen. Ein früherer Plan mit kombiniertem Lern- und Handelsstart ist für diesen Aufruf ungültig.
 

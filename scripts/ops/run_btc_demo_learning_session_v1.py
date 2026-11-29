@@ -10,6 +10,9 @@ from scripts.ops.run_recurrent_offline_research_v1 import (
     ResearchCampaignV1,
     tick_research_campaign_v1,
 )
+from src.learning.deterministic_decision_outcome_v0.self_learning_provenance_eligibility_v1 import (
+    require_learning_surface_v1,
+)
 from src.ops.btc_demo_session_control_v1 import utc_v1
 from src.ops.canonical_durable_authorization_lifecycle_and_revocation_v1.atomic_io_v1 import (
     atomic_write_json,
@@ -63,6 +66,7 @@ def campaign_for_host_v1(config, draft, *, started_at):
 
 def finish_btc_learning_v1(config, draft, registration, *, code, now=None, expected_inputs=None):
     """Read originals through the existing consumer; never change host custody or clocks."""
+    require_learning_surface_v1("TESTNET")
     registration.validate_v1()
     if (registration.session_id, registration.instrument_id, registration.native_id) != (
         config["session_id"],

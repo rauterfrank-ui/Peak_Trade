@@ -2,6 +2,9 @@
 
 from pathlib import Path
 
+from src.learning.deterministic_decision_outcome_v0.self_learning_provenance_eligibility_v1 import (
+    require_learning_surface_v1,
+)
 from src.evaluation.golden_vectors.integration.evaluation_receipt_v1 import (
     EvaluationReceiptArchiveV1,
 )
@@ -215,6 +218,7 @@ def paper_episode_learning_handoff_v1(
     require_measurement=None,
 ) -> dict:
     """Persist or reverify a Paper episode using the original archive and DDO."""
+    require_learning_surface_v1("PAPER_EXCHANGE")
     source = archive_root.resolve()
     if (
         not output_root.is_absolute()

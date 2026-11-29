@@ -16,6 +16,9 @@ from datetime import datetime, timezone
 from types import MappingProxyType
 from typing import Any, Final, Mapping, Sequence
 
+from src.learning.deterministic_decision_outcome_v0.self_learning_provenance_eligibility_v1 import (
+    require_learning_surface_v1,
+)
 from src.experiments.canonical_comparison_ssot_v1 import (
     CanonicalComparisonRequestV1,
     ComparisonCandidateV1,
@@ -34,13 +37,11 @@ from src.experiments.canonical_failure_memory_v1 import (
     validate_canonical_failure_memory_record_v1,
 )
 from src.experiments.canonical_reality_gap_store_v1 import (
-    DIMENSION_EXCEEDS_THRESHOLD,
     SCHEMA_VERSION as REALITY_GAP_VERSION,
     validate_canonical_reality_gap_record_v1,
 )
 from src.meta.learning_loop.contract_safety_v1 import (
     compute_content_sha256,
-    is_valid_sha256_hex,
 )
 
 SCHEMA_VERSION: Final[str] = "canonical_meta_learning_v1"
@@ -273,6 +274,14 @@ def build_canonical_meta_learning_v1(
     gap_records = _canonicalize_gap_records(
         request.reality_gap_records, bound_units, created_at=created_at
     )
+    for failure in failure_records:
+        if failure["failure_class"] == "REJECTED_REALITY_GAP" and not any(
+            gap["experiment_id"] == failure["experiment_id"]
+            and gap["overall_disposition"] == failure["failure_class"]
+            and gap["evidence_refs"] == failure["evidence_refs"]
+            for gap in gap_records
+        ):
+            raise MetaLearningValidationError("REALITY_GAP_FAILURE_REQUIRES_BOUND_OBSERVATION")
     pair_results, cohorts = _partition_comparable_cohorts(
         bound_units, request.compatibility_contract, created_at
     )
@@ -547,6 +556,7 @@ def _canonicalize_later_outcome(
 ) -> dict[str, Any] | None:
     if outcome is None:
         return None
+    require_learning_surface_v1(outcome.observed_surface)
     observed_at = _require_created_at(outcome.observed_at)
     if not (
         _utc_order_key(evidence_created_at)
@@ -605,6 +615,7 @@ def _canonicalize_gap_records(
     for record in records:
         payload = _plain_mapping(record)
         validate_canonical_reality_gap_record_v1(payload)
+        require_learning_surface_v1(payload["observed_surface"])
         validate_research_evidence_known_at_v1(
             evidence_created_at=payload["created_at"], consumer_created_at=created_at
         )

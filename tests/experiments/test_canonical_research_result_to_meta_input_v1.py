@@ -117,6 +117,9 @@ def _source(seed=12, *, fail_oos=True):
             selected_hypothesis_id=hypothesis.hypothesis_id,
             created_at="2026-08-18T15:30:00Z",
             experiment_observations=observations,
+            observed_surface="UNOBSERVED",
+            gap_dimensions=(),
+            allow_unmeasured_reality_gap=True,
             champion=_candidate(
                 identity=build_canonical_experiment_identity_v1(replace(template, seed=1000)),
                 time_horizon=_HORIZON,

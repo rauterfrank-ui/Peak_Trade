@@ -167,6 +167,7 @@ def reduce_learning_state_transition_v1(
     outcome_scalar_kind = prov_block.get("outcome_scalar_kind")
 
     if prior_state is not None:
+        require_self_learning_provenance_eligibility_v1(prior_state)
         if prior_state.get("config_hash") != config_hash or prior_state.get("code_sha") != code_sha:
             raise DdoValidationError("LEARNING_INGEST_CONFIGURATION_POOL_MISMATCH")
         if str(prior_state.get("evaluation_bundle_fingerprint")) == fingerprint:

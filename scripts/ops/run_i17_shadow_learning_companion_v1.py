@@ -17,6 +17,9 @@ from time import sleep, time
 from scripts.ops.run_integrated_paper_shadow_productive_authorization_issuance_and_real_network_v1 import (
     _load_token,
 )
+from src.learning.deterministic_decision_outcome_v0.self_learning_provenance_eligibility_v1 import (
+    require_learning_surface_v1,
+)
 from src.experiments.canonical_research_prepared_execution_v1 import digest_v1, publish_v1, read_v1
 from src.ops.full_core_live_path_composition_root_v1.natural_enter_cross_session_outcome_closure_v1.retention_v1 import (
     durable_bytes_v1,
@@ -265,6 +268,7 @@ def _capture_o4(root, profile, plan, *, clock, pause, capture):
 
 def finish_companion_v1(*, root, clock=time, pause=sleep, capture=None):
     """Resume from the sealed original, and verify the LearningState after ingestion."""
+    require_learning_surface_v1("SHADOW")
     from scripts.ops.capture_offline_learning_mark_window_v1 import capture_public_mark_window_v1
     from scripts.ops.run_integrated_paper_shadow_observation_wallclock_session_v1 import (
         _shadow_outcome_receipt,
@@ -314,6 +318,7 @@ def finish_companion_v1(*, root, clock=time, pause=sleep, capture=None):
 
 def evaluate_retained_shadow_v1(*, root, evidence, binding_path, allow_public_capture=False):
     """Evaluate the sealed observation without starting or resuming its producer."""
+    require_learning_surface_v1("SHADOW")
     from scripts.ops.capture_offline_learning_mark_window_v1 import capture_public_mark_window_v1
 
     _source_roots(root, evidence)
@@ -444,6 +449,8 @@ def main(argv=None):
             check = inspect_ranked_shadow_entry_selection_v1(args.ranked_slot_config, now=time())
             print(json.dumps(check, sort_keys=True, indent=2))
             return 2 if check["blockers"] else 0
+        if args.mode in {"run", "resume", "evaluate"}:
+            require_learning_surface_v1("SHADOW")
         if args.mode == "evaluate":
             handoff = evaluate_retained_shadow_v1(
                 root=args.companion_root,

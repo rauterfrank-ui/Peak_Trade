@@ -23,6 +23,10 @@ from src.learning.deterministic_decision_outcome_v0.outcome_evidence_provenance_
     OutcomeSemanticClassV1,
 )
 
+from src.learning.deterministic_decision_outcome_v0.self_learning_provenance_eligibility_v1 import (
+    require_self_learning_provenance_eligibility_v1,
+)
+
 EXPORT_ID: Final[str] = "peak_trade.learning.ddo.learning_evidence_export_v1"
 EXTERNAL_EFFECT_AUTHORIZED: Final[bool] = False
 PRODUCTIVE_OPTIMIZATION_JOIN_AUTHORIZED: Final[bool] = False
@@ -58,6 +62,7 @@ def export_learning_evidence_from_state_v1(
         UNKNOWN,
     }:
         raise DdoValidationError("LEARNING_EXPORT_LEGACY_OR_UNKNOWN_PROVENANCE")
+    require_self_learning_provenance_eligibility_v1(state)
     fingerprint = str(state["evaluation_bundle_fingerprint"])
     source_ref = str(state["record_id"])
     evidence_id = record_id or derive_learning_evidence_record_id_v1(

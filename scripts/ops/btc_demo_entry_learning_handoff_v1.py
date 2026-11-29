@@ -3,6 +3,9 @@
 from datetime import datetime
 from pathlib import Path
 
+from src.learning.deterministic_decision_outcome_v0.self_learning_provenance_eligibility_v1 import (
+    require_learning_surface_v1,
+)
 from src.evaluation.golden_vectors.integration.evaluation_receipt_v1 import (
     EvaluationReceiptArchiveV1,
 )
@@ -34,6 +37,7 @@ from src.learning.deterministic_decision_outcome_v0.outcome_evidence_provenance_
 
 
 def btc_demo_entry_learning_handoff_v1(*, measurement, decision_ledger: Path, output_root: Path):
+    require_learning_surface_v1("TESTNET")
     if not decision_ledger.is_absolute() or decision_ledger.resolve() != decision_ledger:
         raise ValueError("BTC_DEMO_ORIGINAL_DECISION_LEDGER_REQUIRED")
     if not decision_ledger.is_file():

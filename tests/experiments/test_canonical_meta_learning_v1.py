@@ -61,7 +61,7 @@ from src.experiments.canonical_meta_learning_v1 import (
 )
 from src.experiments.canonical_reality_gap_store_v1 import (
     CanonicalRealityGapRecordRequestV1,
-    OBSERVED_SURFACE_SHADOW,
+    OBSERVED_SURFACE_LIVE,
     RealityGapDimensionV1,
     build_canonical_reality_gap_record_v1,
     canonical_record_payload as reality_gap_record_payload,
@@ -130,6 +130,7 @@ def _policy(**overrides: Any) -> MetaLearningPolicyV1:
 def _unit(
     identity: Mapping[str, Any] | None = None, **overrides: Any
 ) -> MetaLearningExperimentUnitV1:
+    # Constructed comparison fixture. No trading session or archived receipt is used.
     payload: dict[str, Any] = {
         "experiment_identity": identity or _identity(),
         "evidence_created_at": _EVIDENCE_AT,
@@ -150,7 +151,7 @@ def _unit(
         "research_path_id": "path.offline.v1",
         "parameter_stability": 0.9,
         "later_outcome": MetaLearningLaterOutcomeV1(
-            observed_surface=OBSERVED_SURFACE_SHADOW,
+            observed_surface=OBSERVED_SURFACE_LIVE,
             metric_name="sharpe",
             value=0.8,
             observed_at=_LATER_AT,
@@ -210,7 +211,7 @@ def _gap(
     return build_canonical_reality_gap_record_v1(
         CanonicalRealityGapRecordRequestV1(
             experiment_identity=identity,
-            observed_surface=OBSERVED_SURFACE_SHADOW,
+            observed_surface=OBSERVED_SURFACE_LIVE,
             metric_definitions="canonical_robustness_metrics_v1",
             threshold_policy_digest=_digest("threshold-policy"),
             gap_dimensions=(
@@ -520,7 +521,7 @@ def test_lookahead_later_outcome_fails_closed() -> None:
                     _unit(
                         _identity(seed=11),
                         later_outcome=MetaLearningLaterOutcomeV1(
-                            observed_surface=OBSERVED_SURFACE_SHADOW,
+                            observed_surface=OBSERVED_SURFACE_LIVE,
                             metric_name="sharpe",
                             value=0.8,
                             observed_at="2026-08-18T11:00:00Z",
@@ -638,3 +639,30 @@ def test_phase_0_to_10_authority_invariants_remain_fail_closed() -> None:
     assert AUTOMATED_RUNTIME_AUTHORITY is False
     assert AUTONOMOUS_ALLOCATION_APPLY is False
     assert PORTFOLIO_LEARNING_CAN_PROMOTE is False
+
+
+@pytest.mark.parametrize("surface", ["PAPER_EXCHANGE", "SHADOW", "TESTNET"])
+def test_test_observations_are_excluded_from_meta(surface):
+    unit = _unit()
+    with pytest.raises(ValueError, match="TEST_MODE_EVIDENCE_EXCLUDED"):
+        build_canonical_meta_learning_v1(
+            _request(
+                units=(
+                    replace(
+                        unit, later_outcome=replace(unit.later_outcome, observed_surface=surface)
+                    ),
+                )
+            )
+        )
+
+
+def test_archived_gap_failure_cannot_enter_without_its_observation():
+    identity = _identity()
+    with pytest.raises(ValueError, match="REALITY_GAP_FAILURE_REQUIRES_BOUND_OBSERVATION"):
+        build_canonical_meta_learning_v1(
+            _request(
+                (identity,),
+                failure_records=(_failure(identity, failure_class="REJECTED_REALITY_GAP"),),
+                reality_gap_records=(),
+            )
+        )

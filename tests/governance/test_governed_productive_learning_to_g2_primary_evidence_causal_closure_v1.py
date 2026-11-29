@@ -96,8 +96,9 @@ def test_paper_archive_reference_requires_original_outcome_before_m4(tmp_path: P
         classification="FIXTURE_CLASSIFIED_PAPER_PRIMARY_EVIDENCE",
     )
     assert ref.g2_result.status == "REJECTED"
-    assert ref.g2_result.decision_code == "G2_ORIGINAL_OUTCOME_EVIDENCE_REQUIRED"
-    assert ref.g2_result.projection.status == "PROJECTED"
+    assert ref.g2_result.decision_code == "G2_PROJECTION_NOT_PROJECTED"
+    assert ref.g2_result.projection.status == "REJECTED"
+    assert "TEST_MODE_EVIDENCE_EXCLUDED_FROM_LEARNING" in ref.g2_result.projection.blocking_reasons
     assert ref.g2_result.learning_evidence is None
     assert ref.m8_reached is False
     assert ref.productive_apply_reached is False

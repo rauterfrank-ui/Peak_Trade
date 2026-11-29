@@ -14,6 +14,11 @@ from src.learning.deterministic_decision_outcome_v0.learning_outcome_evidence_in
 )
 from src.learning.deterministic_decision_outcome_v0.ledger_v0 import AppendOnlyDdoLedgerV0
 
+from src.learning.deterministic_decision_outcome_v0.self_learning_provenance_eligibility_v1 import (
+    TEST_SOURCE_EXCLUDED,
+    evaluate_self_learning_provenance_eligibility_v1,
+)
+
 BINDING_ID: Final[str] = (
     "peak_trade.ops.wallclock_bridge.ddo_learning_outcome_evidence_ingest_host_binding_v1"
 )
@@ -49,7 +54,9 @@ def apply_learning_state_feedback_to_next_cycle_v1(state: Any) -> None:
     binding = getattr(state, "ddo_capture_binding", None)
     expected_config = getattr(binding, "capture_scope_config_hash", None)
     if (
-        not expected_config
+        evaluate_self_learning_provenance_eligibility_v1(snapshot).reason_code
+        == TEST_SOURCE_EXCLUDED
+        or not expected_config
         or snapshot.get("config_hash") != expected_config
         or snapshot.get("code_sha") in (None, "UNKNOWN")
     ):
@@ -103,6 +110,16 @@ def invoke_productive_learning_outcome_evidence_ingest_v1(
             "ok": True,
             "skipped": True,
             "reason": "EVALUATION_BUNDLE_INCOMPLETE",
+            "external_effect_authorized": EXTERNAL_EFFECT_AUTHORIZED,
+        }
+    if (
+        evaluate_self_learning_provenance_eligibility_v1(outcome).reason_code
+        == TEST_SOURCE_EXCLUDED
+    ):
+        return {
+            "ok": True,
+            "skipped": True,
+            "reason": TEST_SOURCE_EXCLUDED,
             "external_effect_authorized": EXTERNAL_EFFECT_AUTHORIZED,
         }
     scope_id = _scope_id_from_state(state, session_id=session_id, outcome=outcome)

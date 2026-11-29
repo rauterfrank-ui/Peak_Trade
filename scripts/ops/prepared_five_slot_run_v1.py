@@ -261,7 +261,7 @@ def prepare_v1(folder, *, now=None):
             "Shadow time-bound original preregistration, GO and confirmation; tick Cap24 and G17",
             "BTC original explicit start, existing signer, account and public data at runtime",
         ],
-        follow_up="Optional offline research can read retained Paper episodes and Shadow observations after completion.",
+        follow_up="Test evidence is retained in its original slot archive.",
     )
     result["plan_digest"] = digest_v1(result)
     return result

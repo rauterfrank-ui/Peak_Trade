@@ -58,110 +58,23 @@ pytest_plugins = [
 
 
 @pytest.mark.parametrize("expected_lane_id", [None, "LANE_1"])
-def test_g2_passes_the_verified_paper_episode_and_its_original_learning_evidence(
-    tmp_path, monkeypatch, expected_lane_id
-):
+def test_g2_rejects_import_of_paper_episode(tmp_path, monkeypatch, expected_lane_id):
     source = GovernedPaperEpisodeProjectionRequestV1(
         primary_evidence_root=durable_archive_root(tmp_path),
         episode_id="simulated-accounting:" + "a" * 64,
         learning_handoff_root=tmp_path.resolve() / "paper-learning",
         expected_lane_id=expected_lane_id,
     )
-    entry_time = "2026-11-14T13:02:03Z"
-    closed_at = "2026-11-14T13:07:05Z"
-    measurement = {
-        "authority": "NONE",
-        "archive_manifest_sha256": "b" * 64,
-        "episode_id": source.episode_id,
-        "session_id": "paper-test",
-        "instrument_id": "ETH-USD_UM_XPERP-310404",
-        "venue_native_id": "ETH-USD_UM_XPERP-310404",
-        "execution_environment": "INTERNAL_SIMULATED_EXECUTION",
-        "source_tree_sha256": "c" * 64,
-        "observed_at_utc": closed_at,
-        "currency": "USD",
-        "simulated_net_pnl": "0.021929180",
-        "fill_bindings": [
-            {
-                "decision_id": "paper-entry-decision",
-                "decision_sha256": "d" * 64,
-                "decision_config_sha256": "e" * 64,
-                "decision_observed_at_utc": entry_time,
-                "cycle_id": "paper-test:108",
-                "trading_epoch": "108",
-            }
-        ],
-    }
-    measurement["outcome_digest"] = digest_v1(measurement)
-
-    def read_episode(
-        archive_root, episode_id, *, expected_lane_id=None, include_decision_evidence=False
-    ):
-        assert archive_root == source.primary_evidence_root and episode_id == source.episode_id
-        if expected_lane_id not in (None, "LANE_1"):
-            raise ValueError("paper episode lane mismatch")
-        return measurement
-
-    monkeypatch.setattr(paper_handoff, "read_paper_episode_outcome_v1", read_episode)
-    saved = paper_handoff.paper_episode_learning_handoff_v1(
-        archive_root=source.primary_evidence_root,
-        episode_id=source.episode_id,
-        output_root=source.learning_handoff_root,
-        expected_lane_id=expected_lane_id,
-    )
+    with pytest.raises(ValueError, match="TEST_MODE_EVIDENCE_EXCLUDED"):
+        paper_handoff.paper_episode_learning_handoff_v1(
+            archive_root=source.primary_evidence_root,
+            episode_id=source.episode_id,
+            output_root=source.learning_handoff_root,
+            expected_lane_id=expected_lane_id,
+        )
     projection = run_governed_runtime_primary_to_offline_observation_projection_v1(source)
-    assert projection.status == "PROJECTED"
-    binding = bind_from_g2_projection_result_v1(projection)
-    assert binding.status == "BOUND"
-    assert binding.paper_episode_handoff == saved
-    assert binding.learning_evidence == saved["learning_evidence"]
-    assert binding.canonical_optimization_ack == saved["optimization_admission"]
-    assert (
-        binding.canonical_optimization_ack["learning_evidence_digest"]
-        == (binding.learning_evidence["content_hash"])
-    )
-    assert binding.learning_evidence["decision_event_ref"] == "paper-entry-decision"
-    assert binding.learning_evidence["outcome_semantic_class"] == "PAPER_SIMULATED_POSITION_OUTCOME"
-    assert binding.learning_evidence["evaluation_horizon"] == "SIMULATED_POSITION_LIFECYCLE"
-    assert binding.learning_evidence["observed_at_utc"] == closed_at
-    assert_original_g2_evidence_reaches_offline_feedback(binding.learning_evidence)
-    assert (
-        bind_from_g2_projection_result_v1(projection, requested_productive_join=True).decision_code
-        == "FORBIDDEN_PRODUCTIVE_OR_SEARCH_REQUEST"
-    )
-    assert (
-        bind_from_g2_projection_result_v1(
-            replace(projection, projection_record_digest="f" * 64)
-        ).decision_code
-        == "G2_PAPER_EPISODE_PROJECTION_DIGEST_MISMATCH"
-    )
-    foreign_source = replace(source, expected_lane_id="LANE_2")
-    foreign_projection = run_governed_runtime_primary_to_offline_observation_projection_v1(
-        foreign_source
-    )
-    assert foreign_projection.status == "REJECTED"
-    assert (
-        bind_from_g2_projection_result_v1(replace(projection, source=foreign_source)).decision_code
-        == "PAPER_EPISODE_HANDOFF_REJECTED"
-    )
-    other_expectation = replace(
-        source, expected_lane_id=None if expected_lane_id is not None else "LANE_1"
-    )
-    assert (
-        bind_from_g2_projection_result_v1(
-            replace(projection, source=other_expectation)
-        ).decision_code
-        == "G2_PAPER_EPISODE_PROJECTION_DIGEST_MISMATCH"
-    )
-
-    # A locally resealed copy still has to match the measured original.
-    path = source.learning_handoff_root / "paper-episodes" / source.episode_id / "result.json"
-    changed = read_v1(path)
-    changed["measurement"]["currency"] = "USDT"
-    path.write_text(json.dumps({"body": changed, "sha256": digest_v1(changed)}))
-    assert bind_from_g2_projection_result_v1(projection).decision_code == (
-        "PAPER_EPISODE_HANDOFF_REJECTED"
-    )
+    assert projection.status == "REJECTED"
+    assert not source.learning_handoff_root.exists()
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -181,22 +94,25 @@ def _cleanup_archives():
         RuntimePrimarySourceModeV1.TESTNET,
     ],
 )
-def test_positive_projection_learning_ingress_and_artifact(tmp_path: Path, mode) -> None:
+def test_rejected_learning_ingress_preserves_archive_identity(tmp_path: Path, mode) -> None:
     root = build_mode_bundle(tmp_path, mode)
     result = run_governed_runtime_primary_to_offline_observation_projection_v1(
         projection_request(source_mode=mode, primary_root=root)
     )
-    assert result.status == "PROJECTED", result.blocking_reasons
+    assert result.status == "REJECTED", result.blocking_reasons
     assert result.provenance is not None
     assert result.provenance.primary_evidence_manifest_digest
     assert result.offline_observations is not None
     assert result.identity_binding_status == "BOUND"
     assert result.runtime_learning_input is not None
-    assert result.runtime_learning_input.get("decision_code") == "LEARNING_INPUT_VALID"
+    assert (
+        result.runtime_learning_input["decision_code"]
+        == "TEST_MODE_EVIDENCE_EXCLUDED_FROM_LEARNING"
+    )
     out = tmp_path / "projection_out"
-    produce_governed_runtime_primary_projection_artifact_v1(result=result, output_dir=out)
-    assert (out / "governed_runtime_primary_offline_observation_projection_v1.json").is_file()
-    assert (out / "MANIFEST.sha256").is_file()
+    with pytest.raises(ValueError, match="artifact refused"):
+        produce_governed_runtime_primary_projection_artifact_v1(result=result, output_dir=out)
+    assert not out.exists()
 
 
 @pytest.mark.parametrize(
@@ -212,8 +128,8 @@ def test_bounded_observation_reconstruction_stops_before_optimization(tmp_path: 
     summary = run_g2_bounded_end_to_end_with_projection_v1(
         projection_request=projection_request(source_mode=mode, primary_root=root)
     )
-    assert summary["projection_status"] == "PROJECTED"
-    assert summary["learning_ingress_status"] == "PROVEN"
+    assert summary["projection_status"] == "REJECTED"
+    assert summary["learning_ingress_status"] == "REJECTED"
     assert summary["canonical_optimization_input_status"] == "REJECTED"
     assert summary["runtime_mechanical_path_status"] == "NOT_PROVEN"
     assert summary["m4_m8_fixture_harness_status"] == "PROVEN_FIXTURE_BOUNDED"
@@ -298,7 +214,7 @@ def test_external_archive_artifacts_resolve_against_the_bound_primary_store() ->
         result = run_governed_runtime_primary_to_offline_observation_projection_v1(
             projection_request(source_mode=mode, primary_root=root)
         )
-        assert result.status == "PROJECTED", result.blocking_reasons
+        assert result.status == "REJECTED", result.blocking_reasons
         assert result.provenance.source_archive_root_ref == str(root)
         artifacts = result.offline_observations.artifacts
         assert {a["ref"] for a in artifacts} == {

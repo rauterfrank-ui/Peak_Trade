@@ -1,7 +1,7 @@
 """Offline joins: signed Demo fixture -> original DDO -> GVEF, and fixed sequencing."""
 
 from copy import deepcopy
-from dataclasses import asdict, replace
+from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
@@ -13,9 +13,8 @@ import pytest
 from scripts.ops import prepared_five_slot_run_v1 as five
 from scripts.ops import run_btc_demo_learning_session_v1 as learning
 from src.ops.btc_demo_bounded_host_v1 import run_btc_demo_bounded_host_v1
-from src.ops.btc_demo_session_control_v1 import utc_v1
 from src.experiments.canonical_experiment_identity_v1 import CanonicalCodeProvenanceV1
-from src.experiments.canonical_research_prepared_execution_v1 import digest_v1, read_v1
+from src.experiments.canonical_research_prepared_execution_v1 import digest_v1
 from tests.learning.test_offline_ddo_research_cycle_v1 import native_research_fixture
 from tests.ops.test_btc_demo_bounded_host_v1 import (
     runtime_case as runtime_case,
@@ -77,7 +76,7 @@ def research_draft(root, config):
 
 
 @pytest.mark.parametrize("net_switches", [0, 2])
-def test_offline_reader_can_evaluate_retained_host_originals(runtime_case, tmp_path, net_switches):
+def test_host_retains_originals_without_admission_to_learning(runtime_case, tmp_path, net_switches):
     runtime, start, venue = runtime_case
     draft = research_draft(tmp_path / "research", runtime.config)
 
@@ -107,41 +106,14 @@ def test_offline_reader_can_evaluate_retained_host_originals(runtime_case, tmp_p
     assert host["status"] == "CONFIRMED_CLOSED", host
     assert venue.net_count == net_switches
     assert not Path(draft["state"]).exists()
-    tail = learning.finish_btc_learning_v1(
-        runtime.config,
-        draft,
-        runtime.registration,
-        code=CanonicalCodeProvenanceV1(runtime.config["repository_sha"], "CLEAN"),
-    )
-    assert tail["status"] == "PROCESSED", tail
-    assert tail["original_first_fill_count"] == 1
-    assert tail["research"]["jobs"][0]["status"] == "MECHANISM_PASS"
-    completed = list((Path(draft["state"]) / "completed").glob("*.json"))
-    assert len(completed) == 1
-    digest = read_v1(completed[0])["learning_digest"]
-    research = read_v1(Path(draft["state"]) / "offline-ddo-research" / digest / "result.json")
-    assert research["evaluation"]["economic_status"] == "BLOCKED"
-    assert tail["campaign"]["slot"]["starts_at"] == runtime.registration.started_at_utc.replace(
-        "+00:00", "Z"
-    )
-    assert utc_v1(tail["campaign"]["slot"]["ends_at"]) - utc_v1(
-        tail["campaign"]["slot"]["starts_at"]
-    ) == timedelta(hours=1)
-    lane = runtime.root / "testnet-state/LANE_3"
-    before = {
-        str(p): p.read_bytes()
-        for name in ("ddo", "research-first-fills")
-        for p in (lane / name).rglob("*")
-        if p.is_file()
-    }
-    again = learning.finish_btc_learning_v1(
-        runtime.config,
-        draft,
-        runtime.registration,
-        code=CanonicalCodeProvenanceV1(runtime.config["repository_sha"], "CLEAN"),
-    )
-    assert again["status"] == "PROCESSED" and again["research"]["jobs"] == []
-    assert all(Path(p).read_bytes() == body for p, body in before.items())
+    with pytest.raises(ValueError, match="TEST_MODE_EVIDENCE_EXCLUDED"):
+        learning.finish_btc_learning_v1(
+            runtime.config,
+            draft,
+            runtime.registration,
+            code=CanonicalCodeProvenanceV1(runtime.config["repository_sha"], "CLEAN"),
+        )
+    assert not Path(draft["state"]).exists()
     from scripts.ops.btc_demo_bounded_learning_source_v1 import (
         read_bounded_btc_entry_measurement_v1,
     )

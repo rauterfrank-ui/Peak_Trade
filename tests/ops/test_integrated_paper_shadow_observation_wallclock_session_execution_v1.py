@@ -9,7 +9,7 @@ from datetime import datetime
 from hashlib import sha256
 from math import ceil
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Mapping
 
 import pytest
 
@@ -65,7 +65,6 @@ from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.
     SESSION_EXECUTION_SCOPE,
 )
 from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.eea_public_md_transport_v1 import (
-    EeaPublicMdTransportError,
     EeaPublicMdTransportV1,
 )
 from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.import_surface_guard_v1 import (
@@ -91,9 +90,6 @@ from src.ops.okx_native_instrument_and_mark_price_runtime_binding_fail_closed_v1
     ETH_I17,
     RANKED_SWAP_SCOPES,
     SOPH_I17,
-)
-from src.ops.paper_shadow_observation_operator_go_session_preregistration_v1.authorization_artifact_v1 import (
-    build_authorization_artifact_v1,
 )
 from src.ops.paper_shadow_observation_operator_go_session_preregistration_v1.operator_go_contract_v1 import (
     load_operator_go_contract_dict_v1,
@@ -1219,188 +1215,10 @@ def test_offline_o4_receipt_binds_the_original_shadow_decision(
         str(stored),
     ]
     learning_args = ["--root", str(offline_root), "--cycle", "i17", "complete-shadow"]
-    assert learning_main([*learning_args, *sources]) == 0
-    handoff = json.loads(capsys.readouterr().out)
-    evidence = handoff["learning_evidence"]
-    provenance = evidence["outcome_evidence_provenance"]
-    assert provenance["lineage_digest"] == receipt["exact_content_digest"]
-    assert provenance["decision_event_ref"] == decision["record_id"]
-    assert provenance["market_observation_source"] == "PUBLIC_MD"
-    assert provenance["fill_source_type"] == "NO_FILL"
-    assert evidence["evidence_pool_class"] == "SHADOW_COUNTERFACTUAL"
-    assert evidence["economic_score_label"] == "UNKNOWN"
-    assert handoff["source_class"] == "TEST_ONLY_SYNTHETIC"
-    learning_ledger = offline_root / "shadow-ddo-learning" / "i17" / "ddo_ledger_v0.jsonl"
-    learning_bytes = learning_ledger.read_bytes()
-    assert learning_main([*learning_args, *sources]) == 0
-    assert json.loads(capsys.readouterr().out) == handoff
-    assert learning_ledger.read_bytes() == learning_bytes
-
-    from src.governance import governed_runtime_primary_to_offline_observation_projection_v1 as g2
-
-    shadow_g2_args = [
-        *learning_args[:-1],
-        "verify-shadow-g2",
-        *sources,
-        "--shadow-handoff-digest",
-        handoff["handoff_digest"],
-    ]
-    # The fixture is temporary. Exercise the separate source-class check.
-    monkeypatch.setattr(g2, "is_under_tmp", lambda _: False)
     with pytest.raises(SystemExit, match="2"):
-        learning_main(shadow_g2_args)
-    assert "I17_SHADOW_DURABLE_PUBLIC_SOURCE_REQUIRED" in capsys.readouterr().err
-
-    verify = g2.shadow_ddo_learning_handoff_v1
-
-    def reverify_declared_public_handoff(**kwargs):
-        return {**verify(**kwargs), "source_class": "DECLARED_OFFLINE_DATA"}
-
-    monkeypatch.setattr(g2, "shadow_ddo_learning_handoff_v1", reverify_declared_public_handoff)
-    assert learning_main(shadow_g2_args) == 0
-    bound_g2 = json.loads(capsys.readouterr().out)
-    assert bound_g2["g2"]["binding_status"] == "BOUND"
-    assert bound_g2["learning_evidence"] == evidence
-    assert bound_g2["shadow_outcome_receipt"] == receipt
-    assert (
-        bound_g2["optimization_admission"]["learning_evidence_digest"] == evidence["content_hash"]
-    )
-    from tests.experiments.test_canonical_m4_m8_evidence_return_loop_v1 import (
-        assert_original_g2_evidence_reaches_offline_feedback,
-    )
-
-    assert_original_g2_evidence_reaches_offline_feedback(bound_g2["learning_evidence"])
-    with pytest.raises(SystemExit, match="2"):
-        learning_main([*shadow_g2_args[:-1], ""])
-    assert "I17_SHADOW_HANDOFF_DIGEST_REQUIRED" in capsys.readouterr().err
-    assert learning_ledger.read_bytes() == learning_bytes
-
-    from scripts.ops import run_i17_shadow_learning_companion_v1 as companion
-
-    companion_root = tmp_path / "companion"
-    companion.prepare_companion_v1(
-        root=companion_root,
-        evidence=root,
-        prereg=companion._load_prereg(root / "prereg.json"),
-        binding_path=binding_path,
-    )
-    current = end.timestamp() - 20
-    requests = []
-
-    def pause(seconds):
-        nonlocal current
-        assert not (companion_root / "learning").exists()
-        current += seconds
-
-    def fetch_for_companion(query):
-        assert current >= end.timestamp() + 15
-        requests.append((current, query))
-        status, raw = fetch(query)
-        if len(requests) == 1:
-            # Venue briefly returns a provisional last minute after the cut.
-            payload = json.loads(raw)
-            payload["data"][0][-1] = "0"
-            raw = json.dumps(payload).encode()
-        return status, raw
-
-    def capture_for_companion(**kwargs):
-        return capture.capture_public_mark_window_v1(**kwargs, fetch_page=fetch_for_companion)
-
-    run_follow_up = dict(
-        root=companion_root, clock=lambda: current, pause=pause, capture=capture_for_companion
-    )
-    publish = companion.publish_v1
-
-    def interrupt_at_completion(path, body):
-        if path.name == "completion.json":
-            raise InterruptedError("after durable DDO readback")
-        publish(path, body)
-
-    with monkeypatch.context() as fault:
-        fault.setattr(
-            capture, "_utc_now", lambda: datetime.fromtimestamp(current, timezone.utc).isoformat()
-        )
-        fault.setattr(companion, "publish_v1", interrupt_at_completion)
-        with pytest.raises(InterruptedError, match="after durable DDO readback"):
-            companion.finish_companion_v1(**run_follow_up)
-    assert len(requests) == 4
-    assert requests[2][0] > requests[0][0]
-    assert not (companion_root / "completion.json").exists()
-    auto_ledger = companion_root / "learning/shadow-ddo-learning/i17/ddo_ledger_v0.jsonl"
-    book = auto_ledger.read_bytes()
-    automatic = companion.finish_companion_v1(**run_follow_up)
-    assert automatic["source_class"] == "TEST_ONLY_SYNTHETIC"
-    auto_evidence = automatic["learning_evidence"]
-    assert (
-        auto_evidence["outcome_evidence_provenance"]["decision_event_ref"] == decision["record_id"]
-    )
-    assert auto_evidence["evidence_pool_class"] == "SHADOW_COUNTERFACTUAL"
-    assert companion.read_v1(companion_root / "completion.json") == automatic
-    plan = companion.read_v1(companion_root / "window-plan.json")
-    assert plan["shadow_decision"] == selected and plan["n_bars"] == 2
-    assert plan["window_end_utc"] == end.strftime("%Y-%m-%dT%H:%M:%SZ")
-    assert companion.finish_companion_v1(**run_follow_up) == automatic
-    assert len(requests) == 4 and auto_ledger.read_bytes() == book
-    assert archive_digests() == original_digests
-
-    import pandas as pd
-
-    from src.experiments.canonical_experiment_identity_v1 import CanonicalCodeProvenanceV1
-    from src.experiments.canonical_native_research_measurements_v1 import (
-        native_research_input_hashes_v1,
-    )
-    from src.experiments.canonical_research_prepared_execution_v1 import read_v1
-    from tests.learning.test_offline_ddo_research_cycle_v1 import native_research_fixture
-
-    bars, config, request = native_research_fixture(native, evidence["content_hash"])
-    research_clock = max(received, bars.index[-1].to_pydatetime()) + timedelta(days=1)
-    bars_path, config_path, request_path = (
-        tmp_path / name for name in ("bars.csv", "config.json", "request.json")
-    )
-    bars.to_csv(bars_path)
-    config_path.write_text(json.dumps(config))
-    loaded = pd.read_csv(bars_path, index_col=0, float_precision="round_trip")
-    loaded.index = pd.to_datetime(loaded.index, utc=True, format="ISO8601")
-    raw = request.model_dump(mode="json")
-    raw.update(native_research_input_hashes_v1(loaded, config))
-    raw["times"] = {
-        key: (research_clock + timedelta(minutes=i)).isoformat().replace("+00:00", "Z")
-        for i, key in enumerate(raw["times"])
-    }
-    request_path.write_text(json.dumps(raw))
-    monkeypatch.setattr(
-        "src.experiments.canonical_experiment_identity_v1.inspect_code_provenance_v1",
-        lambda _: CanonicalCodeProvenanceV1(SHA, "CLEAN"),
-    )
-    research_args = [
-        *learning_args[:-1],
-        "research",
-        *sources,
-        "--shadow-handoff-digest",
-        handoff["handoff_digest"],
-        "--request",
-        str(request_path),
-        "--bars",
-        str(bars_path),
-        "--config",
-        str(config_path),
-    ]
-    request_path.write_text(json.dumps({**raw, "evidence_source_class": "DECLARED_OFFLINE_DATA"}))
-    with pytest.raises(SystemExit, match="2"):
-        learning_main(research_args)
-    assert "OFFLINE_RESEARCH_I17_SHADOW_HANDOFF_MISMATCH" in capsys.readouterr().err
-    assert not (offline_root / "offline-ddo-research" / "i17").exists()
-    request_path.write_text(json.dumps(raw))
-    assert learning_main(research_args) == 0
-    result = json.loads(capsys.readouterr().out)
-    assert result["status"] == "MECHANISM_PASS", result
-    assert result["evaluation"]["economic_status"] == "BLOCKED"
-    research = offline_root / "offline-ddo-research" / "i17"
-    bound = read_v1(research / "request.json")
-    assert bound["learning_evidence"] == evidence
-    assert bound["shadow_handoff_digest"] == handoff["handoff_digest"]
-    assert bound["optimization_admission"]["status"] == "ACCEPTED_OFFLINE_RESEARCH_INPUT"
-    assert bound["request"]["instrument_id"] == native
+        learning_main([*learning_args, *sources])
+    assert "TEST_MODE_EVIDENCE_EXCLUDED" in capsys.readouterr().err
+    assert not offline_root.exists()
     assert archive_digests() == original_digests
 
     def fails(ref, at, reason):
@@ -1430,29 +1248,19 @@ def test_offline_o4_receipt_binds_the_original_shadow_decision(
     )
     with pytest.raises(SystemExit, match="2"):
         learning_main([*learning_args, *sources])
-    assert "SOURCE_SHA256_MISMATCH" in capsys.readouterr().err
-    assert learning_ledger.read_bytes() == learning_bytes
-    with pytest.raises(SystemExit, match="2"):
-        learning_main(research_args)
-    assert "SOURCE_SHA256_MISMATCH" in capsys.readouterr().err
+    assert "TEST_MODE_EVIDENCE_EXCLUDED" in capsys.readouterr().err
+    assert not offline_root.exists()
 
 
 @pytest.mark.parametrize(
     "instrument", (SOPH_I17, *RANKED_SWAP_SCOPES), ids=lambda scope: scope.native_id
 )
-def test_instrument_shadow_reaches_self_learning_after_two_final_o4_bars(
+def test_sealed_instrument_shadow_stays_in_test_operation(
     run_two_hour_shadow, tmp_path, monkeypatch, instrument
 ):
-    from datetime import timedelta, timezone
-    from math import log
     import socket
 
-    from scripts.ops import capture_offline_learning_mark_window_v1 as capture
     from scripts.ops import run_i17_shadow_learning_companion_v1 as companion
-    from scripts.ops import run_recurrent_offline_research_v1 as campaign_worker
-    from src.learning.deterministic_decision_outcome_v0.learning_evidence_record_v1 import (
-        UNIVERSE_CLASS_SELF_LEARNING,
-    )
 
     def no_network(*args, **kwargs):
         pytest.fail("SOPH Shadow must use replay data")
@@ -1541,187 +1349,12 @@ def test_instrument_shadow_reaches_self_learning_after_two_final_o4_bars(
 
     if ref:
         assert decision["n5_assignment"] == ref
-    binding = {
-        **({"n5_assignment": ref} if ref else {}),
-        "lane_id": instrument.lane_id,
-        "canonical_instrument_id": instrument.canonical_id,
-        "native_instrument_id": instrument.native_id,
-        "venue": "OKX",
-        "instrument_metadata": _instrument_metadata(instrument),
-        "mapping_digest": decision["mapping_digest"],
-    }
-    binding_path = tmp_path / "soph-binding.json"
-    binding_path.write_text(json.dumps({**binding, "lane_id": "LANE_5"}))
-    follow_up_parent = tmp_path / "shadow-follow-ups"
-    follow_up_parent.mkdir()
-    root = follow_up_parent / decision["session_id"]
-    prereg = companion._load_prereg(shadow / "prereg.json")
-    with pytest.raises(ValueError, match="PILOT_INSTRUMENT_BINDING_MISMATCH"):
-        companion.prepare_companion_v1(
-            root=root, evidence=shadow, prereg=prereg, binding_path=binding_path
+    root = tmp_path / "separate-learning"
+    with pytest.raises(ValueError, match="TEST_MODE_EVIDENCE_EXCLUDED"):
+        companion.evaluate_retained_shadow_v1(
+            root=root, evidence=shadow, binding_path=tmp_path / "absent-binding"
         )
     assert not root.exists()
-    binding_path.write_text(json.dumps(binding))
-    companion.prepare_companion_v1(
-        root=root, evidence=shadow, prereg=prereg, binding_path=binding_path
-    )
-
-    from scripts.ops.run_integrated_paper_shadow_observation_wallclock_session_v1 import (
-        shadow_o4_window_start_v1,
-    )
-
-    start = shadow_o4_window_start_v1(decision["decision_event_time_utc"]).replace(
-        tzinfo=timezone.utc
-    )
-    end = start + timedelta(hours=2)
-    clock = FakeClock(wall=end.timestamp() - 20)
-    receipts = []
-    monkeypatch.setattr(
-        capture, "_utc_now", lambda: datetime.fromtimestamp(clock.time(), timezone.utc).isoformat()
-    )
-
-    def pause(seconds):
-        assert not (root / "learning").exists()
-        assert not (root / "completion.json").exists()
-        clock.sleep(seconds)
-
-    def fetch(query):
-        assert query["instId"] == instrument.native_id
-        assert clock.time() >= end.timestamp() + 15
-        receipts.append(query)
-        rows = []
-        for index in range(int(query["limit"])):
-            minute = int(query["after"]) - (index + 1) * 60_000
-            price = (
-                "0.00101" if minute < (start + timedelta(hours=1)).timestamp() * 1000 else "0.00104"
-            )
-            final = "0" if len(receipts) == 1 and index == 0 else "1"
-            rows.append([str(minute), price, price, price, price, final])
-        return 200, json.dumps({"code": "0", "data": rows}).encode()
-
-    def capture_archive(**kwargs):
-        return capture.capture_public_mark_window_v1(**kwargs, fetch_page=fetch)
-
-    follow_up = dict(root=root, clock=clock.time, pause=pause, capture=capture_archive)
-    result = companion.finish_companion_v1(**follow_up)
-    assert len(receipts) == 4
-    assert result["source_class"] == "TEST_ONLY_SYNTHETIC"
-    learning = result["learning_evidence"]
-    assert learning["universe_class"] == UNIVERSE_CLASS_SELF_LEARNING
-    assert learning["state_version"] == 1
-    assert learning["decision_event_ref"] == decision["decision_event_ref"]
-    ledger_path = root / "learning/shadow-ddo-learning/i17" / LEDGER_FILENAME_DEFAULT
-    rows = AppendOnlyDdoLedgerV0(ledger_path).read_all()
-    (state,) = [
-        row for row in rows if row["record_id"] == learning["source_learning_state_record_ref"]
-    ]
-    assert state["decision_event_ref"] == decision["decision_event_ref"]
-    saved = ledger_path.read_bytes()
-
-    # A separate offline learner can start days later from the retained originals.
-    from shutil import copytree
-
-    later = tmp_path / "later" / decision["session_id"]
-    copytree(root / "o4", later / "o4")
-    clock.sleep(7 * 86400)
-    assert not (later / "companion.json").exists()
-    monkeypatch.delenv(companion.REAL_NETWORK_ENV, raising=False)
-    learn_args = [
-        "evaluate",
-        "--evidence-root",
-        str(shadow),
-        "--companion-root",
-        str(later),
-        "--o4-instrument-binding",
-        str(binding_path),
-    ]
-    for _ in range(2):
-        assert companion.main(learn_args) == 0
-        assert companion.read_v1(later / "completion.json")["learning_evidence"] == learning
-    assert len(receipts) == 4
-
-    # GVEF reads the companion completion for this exact slot and market.
-    slot = campaign_worker.ResearchSlotScopeV1(
-        lane_id=instrument.lane_id,
-        surface="SHADOW",
-        n5_selection_digest=ref.get("selection_digest"),
-        session_id=decision["session_id"],
-        instrument_id=instrument.canonical_id,
-        venue_native_id=instrument.native_id,
-        starts_at=datetime.fromtimestamp(NOW, timezone.utc),
-        ends_at=datetime.fromtimestamp(NOW + 7200, timezone.utc),
-    )
-    campaign = campaign_worker.ResearchCampaignV1(
-        state=tmp_path / "gvef",
-        paper_runs=tmp_path / "paper",
-        shadow_follow_ups=follow_up_parent,
-        shadow_runs=tmp_path / "shadow-runs",
-        research_inputs={instrument.canonical_id: []},
-        jobs_per_tick=1,
-        history_jobs=1,
-        retry_seconds=300,
-        slot=slot,
-    )
-    (source,) = campaign_worker._discover_shadow(campaign)
-    received, context = campaign_worker._read_source(
-        None, {**source, "slot": slot.model_dump(mode="json")}, campaign
-    )
-    assert received == result
-    measured = context["shadow_measurement"]["market_observation"]
-    assert measured["request"]["n_bars"] == 2
-    assert (
-        measured["request"]["price_unit"]
-        == f"{instrument.settlement_currency} per {instrument.base}"
-    )
-    assert measured["measurement"]["log_return"] == pytest.approx(log(104 / 101))
-    if ref:
-        from tests.learning.test_offline_ddo_research_cycle_v1 import native_research_fixture
-        from src.experiments.canonical_experiment_identity_v1 import CanonicalCodeProvenanceV1
-
-        wrong_slot = slot.model_copy(update={"n5_selection_digest": "e" * 64})
-        wrong_campaign = campaign.model_copy(update={"slot": wrong_slot})
-        with pytest.raises(ValueError, match="RESEARCH_SHADOW_N5_SCOPE_MISMATCH"):
-            campaign_worker._read_source(
-                None, {**source, "slot": wrong_slot.model_dump(mode="json")}, wrong_campaign
-            )
-        bars, cfg, request = native_research_fixture(
-            instrument.canonical_id, learning["content_hash"]
-        )
-        csv, config, descriptor = (
-            tmp_path / name for name in ("bars.csv", "backtest.json", "research-input.json")
-        )
-        bars.to_csv(csv)
-        config.write_text(json.dumps(cfg))
-        profile = request.model_dump(mode="json", exclude={"learning_evidence_digest", "times"})
-        profile.update(schema_version="offline_ddo_research_profile.v1", gap_dimensions=[])
-        descriptor.write_text(
-            json.dumps(
-                dict(
-                    schema_version="offline_research_input.v1",
-                    instrument_id=instrument.canonical_id,
-                    bars_csv_sha256=sha256(csv.read_bytes()).hexdigest(),
-                    backtest_json_sha256=sha256(config.read_bytes()).hexdigest(),
-                    profile=profile,
-                )
-            )
-        )
-        research_input = campaign_worker.ResearchInputV1(
-            template=descriptor, bars=csv, config=config
-        )
-        with_inputs = campaign.model_copy(
-            update={"research_inputs": {instrument.canonical_id: [research_input]}}
-        )
-        campaign.paper_runs.mkdir()
-        (job,) = campaign_worker.tick_research_campaign_v1(
-            with_inputs,
-            code=CanonicalCodeProvenanceV1("f" * 40, "CLEAN"),
-            now=datetime(2026, 11, 18, tzinfo=timezone.utc),
-        )["jobs"]
-        assert job["status"] == "MECHANISM_PASS", job
-
-    assert companion.finish_companion_v1(**follow_up) == result
-    assert ledger_path.read_bytes() == saved
-    assert len(receipts) == 4
 
 
 @pytest.mark.parametrize("mode", ["observe", "run"])
@@ -1783,6 +1416,10 @@ def test_i17_companion_follows_the_existing_observation_gate(
     monkeypatch.delenv(companion.REAL_NETWORK_ENV, raising=False)
     with pytest.raises(SystemExit, match="2"):
         companion.main(args)
+    if mode == "run":
+        assert "TEST_MODE_EVIDENCE_EXCLUDED" in capsys.readouterr().err
+        assert not calls
+        return
     assert "REAL_PUBLIC_MD_OPT_IN_REQUIRED" in capsys.readouterr().err
     assert calls == []
     monkeypatch.setenv(companion.REAL_NETWORK_ENV, "1")
