@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from scripts.ops.run_scheduled_offline_research_v1 import INSTRUMENT, ROOT, read_delivery
+from scripts.ops.run_scheduled_offline_research_v1 import ROOT, read_delivery
 from scripts.ops.run_recurrent_offline_research_v1 import (
     IndependentLearningCampaignV1,
     tick_research_campaign_v1,
@@ -24,6 +24,10 @@ from src.evaluation.golden_vectors.integration.evaluation_receipt_v1 import (
 )
 from src.experiments.canonical_experiment_identity_v1 import inspect_code_provenance_v1
 from src.experiments.canonical_research_prepared_execution_v1 import digest_v1, publish_v1, read_v1
+from src.research.instrument_id_canonicalization_v1 import (
+    InstrumentIdCanonicalizationInputV1,
+    canonicalize_instrument_id_v1,
+)
 from src.strategies.ma_crossover import MACrossoverStrategy
 
 
@@ -62,7 +66,40 @@ def _market_inputs(folder, manifest):
     quantity = float(contract["ctVal"]) * float(contract["ctMult"])
     if not math.isfinite(quantity) or quantity <= 0:
         raise ValueError("INVALID_CONTRACT_MULTIPLIER")
-    return quantity, events
+    if (contract["instId"], contract["uly"], contract["settleCcy"]) != (
+        "ETH-USDT-SWAP",
+        "ETH-USDT",
+        "USDT",
+    ):
+        raise ValueError("ETH_USDT_SETTLED_SWAP_REQUIRED")
+    instrument = canonicalize_instrument_id_v1(
+        InstrumentIdCanonicalizationInputV1(
+            venue_id="okx_eea",
+            market_type="perpetual",
+            contract_type="linear_perpetual",
+            base_asset=contract["ctValCcy"],
+            quote_asset="USDT",
+            settlement_asset=contract["settleCcy"],
+            venue_symbol=contract["instId"],
+            native_instrument_id=contract["instId"].lower(),
+        )
+    )
+    if not instrument.success:
+        raise ValueError("INVALID_CANONICAL_RESEARCH_INSTRUMENT")
+    return quantity, events, instrument.instrument_id
+
+
+def _require_minute_measurement(original):
+    timeline = pd.DatetimeIndex([pd.Timestamp(row["timestamp"]) for row in original["equity"]])
+    # The engine records initial equity and the first bar under the first stamp.
+    if len(timeline) > 1 and timeline[0] == timeline[1]:
+        timeline = timeline[1:]
+    if (
+        len(timeline) < 2
+        or timeline.tz is None
+        or not (timeline[1:] - timeline[:-1] == pd.Timedelta(minutes=1)).all()
+    ):
+        raise ValueError("RESEARCH_AND_HOLDOUT_REQUIRE_THE_SAME_MINUTE_CADENCE")
 
 
 def _measure(bars, target, quantity, events, terms):
@@ -158,7 +195,13 @@ def compare_learning_pair_v1(workspace, cycle, job, market_digest):
     verified, bars = read_delivery(folder, manifest["run_id"], manifest["revision"])
     if verified != manifest:
         raise ValueError("ECONOMIC_MARKET_MANIFEST_CHANGED")
-    quantity, settlements = _market_inputs(folder, manifest)
+    quantity, settlements, instrument_id = _market_inputs(folder, manifest)
+    provenance = bound["learning_evidence"]["outcome_evidence_provenance"]
+    if (provenance["instrument_id"], provenance["venue_native_id"]) != (
+        instrument_id,
+        manifest["instrument"],
+    ):
+        raise ValueError("LEARNING_TO_PUBLIC_INSTRUMENT_MISMATCH")
     # The next midnight belongs to the next funding day. Liquidate at 23:59 UTC.
     bars = bars.iloc[:-1]
     config = json.loads(
@@ -192,10 +235,11 @@ def compare_learning_pair_v1(workspace, cycle, job, market_digest):
     for role, ref in zip(("reference", "candidate"), refs):
         measured = validate_numeric_packet_v1(archive, ref)
         original = measured["runs"][0]
+        _require_minute_measurement(original)
         params = measured["parameters"]
         provenance = original["strategy_provenance"]
         if (
-            measured["instrument_id"] != INSTRUMENT
+            measured["instrument_id"] != instrument_id
             or measured["strategy_id"] != "ma_crossover"
             or measured["strategy_version"] != "v1"
             or original["split"] != "full"
@@ -224,7 +268,9 @@ def compare_learning_pair_v1(workspace, cycle, job, market_digest):
         "plan_digest": digest_v1(plan),
         "status": "COMPARED",
         "claim": "RETROSPECTIVE_MODELED_NET_PNL_ON_ONE_HELD_OUT_WINDOW",
-        "instrument": INSTRUMENT,
+        "instrument": instrument_id,
+        "public_native_instrument": manifest["instrument"],
+        "bar_interval": "PT1M",
         "strategy": "ma_crossover.v1",
         "receipt_id": evaluation["receipt_id"],
         "research_request_digest": job["request_digest"],

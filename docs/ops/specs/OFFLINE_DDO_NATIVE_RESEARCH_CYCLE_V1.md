@@ -34,6 +34,8 @@ Der Lernlauf mit wirtschaftlicher Bewertung verwendet dieselbe unabhängige Kamp
 
 Beide Varianten starten flat mit gleichem Anfangskapital und einer Kontraktgröße von einem nativen linearen Kontrakt im Long-Zustand. Die Kontraktmetadaten bestimmen dessen ETH-Menge. Das Originalsignal verbraucht finale Schlusskurse. Ein Zustandswechsel wird zum nächsten Minutenschluss mit modellierter Halbspread-, Slippage- und Takergebühr bewertet. Um 23:59 UTC wird eine noch offene Position geschlossen. Die realisierte Fundingrate wird zum Abrechnungstermin auf die zuvor gehaltene Menge und den finalen Minutenschluss des Markpreises angewendet. V1 setzt drei belegte Achtstundentermine voraus. Das feste Engagement dient dem Parametervergleich und bildet die Produktionsgrößenrechnung nicht ab.
 
+Die Zeitreihe jedes Originalversuchs muss dieselbe Minutenauflösung haben. Ein gleitender Durchschnitt über 100 Stunden und einer über 100 Minuten bewerten verschiedene Horizonte. Die nativen Instrumentmetadaten und die kanonische Identität im Lernbeleg müssen auf denselben linearen ETH-Kontrakt mit USDT-Abrechnung führen.
+
 `economic-comparison.json` enthält je Versuch Brutto- und Netto-PnL in USDT, Kosten, Funding, Drawdown und den Nettoertrag relativ zum Anfangskapital. Die primäre Differenz ist Kandidat minus Referenz in USDT. Die beiden Perzentile aus 4.096 gepaarten Ziehungen von Stundenblöcken beschreiben die Empfindlichkeit gegenüber der Zusammensetzung dieses Tages. `COMPARED` bestätigt die Rechnung für das gebundene Paar, auch bei Gleichstand oder Verlust. Aussagen über zukünftige Profitabilität, den generellen Nutzen des Lernens und produktives Apply besitzen eigene Voraussetzungen.
 
 ## Fachliche Zuordnung und historische Nachweise

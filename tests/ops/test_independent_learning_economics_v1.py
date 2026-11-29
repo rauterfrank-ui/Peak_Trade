@@ -7,7 +7,12 @@ import json
 import pandas as pd
 import pytest
 
-from scripts.ops.independent_learning_economics_v1 import _market_inputs, _measure, _pair_delta
+from scripts.ops.independent_learning_economics_v1 import (
+    _market_inputs,
+    _measure,
+    _pair_delta,
+    _require_minute_measurement,
+)
 
 
 def test_previous_position_owns_return_and_settlement_and_both_sides_pay_costs():
@@ -46,6 +51,9 @@ def test_settled_rates_and_native_multiplier_are_bound(tmp_path):
         for stamp in pd.date_range(start, periods=3, freq="8h")
     ]
     instrument = {
+        "instId": "ETH-USDT-SWAP",
+        "uly": "ETH-USDT",
+        "settleCcy": "USDT",
         "ctType": "linear",
         "ctValCcy": "ETH",
         "ctVal": "0.1",
@@ -62,7 +70,8 @@ def test_settled_rates_and_native_multiplier_are_bound(tmp_path):
             pages.append({"name": name, "sha256": hashlib.sha256(raw).hexdigest()})
         return {"start": str(start), "pages": pages}
 
-    quantity, events = _market_inputs(tmp_path, write(rates))
+    quantity, events, instrument_id = _market_inputs(tmp_path, write(rates))
+    assert instrument_id == "okx_eea:linear_perpetual:ETH:USDT:USDT:eth-usdt-swap"
     assert quantity == 0.1 and list(events.values()) == [0.01] * 3
     with pytest.raises(ValueError, match="SCHEDULE"):
         _market_inputs(tmp_path, write(rates[1:]))
@@ -76,3 +85,10 @@ def test_settled_rates_and_native_multiplier_are_bound(tmp_path):
     (tmp_path / "funding_p0000.json").write_text("{}")
     with pytest.raises(ValueError, match="MARKET_PAGE_CHANGED"):
         _market_inputs(tmp_path, manifest)
+
+
+@pytest.mark.parametrize("freq", ["h", "2min"])
+def test_rejects_a_different_window_unit(freq):
+    stamps = pd.date_range("2026-09-01", periods=4, freq=freq, tz="UTC")
+    with pytest.raises(ValueError, match="SAME_MINUTE_CADENCE"):
+        _require_minute_measurement({"equity": [{"timestamp": str(ts)} for ts in stamps]})
