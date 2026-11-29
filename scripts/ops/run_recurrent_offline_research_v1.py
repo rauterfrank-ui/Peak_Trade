@@ -253,6 +253,8 @@ def _prior_research_inputs(prior, profile, bars, cfg):
     )
     if (
         ddo != bound["learning_evidence"]
+        or original["observed_surface"] != "UNOBSERVED"
+        or pd.Timestamp(prior.meta_at) <= pd.Timestamp(original["times"]["evaluation"])
         or original["gap_dimensions"]
         or job["request_digest"] != digest_v1(bound)
         or job["status"] != "MECHANISM_PASS"
@@ -269,7 +271,8 @@ def _prior_research_inputs(prior, profile, bars, cfg):
     domain = archive.get_v1("domain", system["domains"]["self_learning"]["receipt_id"])
     refs = domain["numeric_evidence"]
     if (
-        system["mechanism_status"] != "PASS"
+        system["plan"]["change_id"] != "offline-ddo-research:" + job["request_digest"]
+        or system["mechanism_status"] != "PASS"
         or domain["status"] != "PASS"
         or [r["original_artifact_id"] for r in refs]
         != [job["first_artifact_id"], job["next_artifact_id"]]

@@ -281,6 +281,8 @@ def offline_pair_assessment_v1(archive, result, known_at):
         or result["status"] != "COMPARED"
         or result["claim"] != claim
         or result["authority"] != "NONE"
+        or system["plan"]["change_id"]
+        != "offline-ddo-research:" + result["research_request_digest"]
         or system["mechanism_status"] != "PASS"
         or domain["status"] != "PASS"
         or result["profitability_established"] is not False
