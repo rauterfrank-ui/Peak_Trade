@@ -1419,7 +1419,7 @@
     {
       "path": "docs/ops/specs/OFFLINE_DDO_NATIVE_RESEARCH_CYCLE_V1.md",
       "before_sha256": null,
-      "sha256": "29c964800299cc055bf9b56e15759258bd843150398f87bec842f80f4b93f3bc"
+      "sha256": "402531ac8de52aed678ec405578ebfcd61ebcdcceb5fd98395886546ca44dc7f"
     },
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_BOUNDARIES_V1.md",
@@ -1429,7 +1429,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "0a77e9d9777e1575f363d9aa7c40109de3370b0ef920c027f2900ef97bc4ee97"
+      "sha256": "f9b20dd7f57a0e5e5aefc103c460ed9ed55a7aa0318b86b0b414c9c2e341a478"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2199,7 +2199,7 @@
     {
       "path": "scripts/ops/run_recurrent_offline_research_v1.py",
       "before_sha256": null,
-      "sha256": "c1260462e1b25948fabf329c87697b7279276d5fa5c9cc49faf801d49e7e3ba6"
+      "sha256": "cd280ae6adb1c0a57c4a5d8e3d03e059bdced99dab619b7d914e4912fe7cacb0"
     },
     {
       "path": "scripts/ops/run_research_candidate_shadow_v1.py",
@@ -2289,7 +2289,7 @@
     {
       "path": "src/evaluation/golden_vectors/integration/evaluation_receipt_v1.py",
       "before_sha256": "db8e42e683bd4cdecc3230b64b0b99f45487e00066b2423d1d67d482bc2db852",
-      "sha256": "e0b58d04ae4423bcedb5a6afc8a437eeca8be3dcbf698b59bb09f4eaa3e8e65c"
+      "sha256": "c66f46b48ceb8dd420ef3890dc077ca739ba9e82a856236df573bffdd8388f3d"
     },
     {
       "path": "src/evaluation/golden_vectors/integration/offline_native_learning_replay_v1.py",
@@ -2359,7 +2359,7 @@
     {
       "path": "src/experiments/canonical_meta_learning_v1.py",
       "before_sha256": "31282fcd81e1fc844a43c4482390a9a1f00944509ee50402fa5bc1b7eed8292e",
-      "sha256": "8b35e4c0dc9d789cb8924bdefb6dad32ab57594102e8f021b4c338523ad47f5e"
+      "sha256": "08defdb2413da5df729a9c6214753c2c12cecb1ecff16bc032ffad7f338eda25"
     },
     {
       "path": "src/experiments/canonical_meta_to_learning_research_adaptation_input_v1.py",
@@ -2424,7 +2424,7 @@
     {
       "path": "src/experiments/offline_ddo_research_cycle_v1.py",
       "before_sha256": null,
-      "sha256": "a2d53c8cf6f3d15971849e0a96eecddc682602b2ef4eb24462f03f745cf236cd"
+      "sha256": "91e16d53fcda9679aff3a73602d0d3f566bc44ffe748a33fd5731d734eb2302e"
     },
     {
       "path": "src/features/canonical_alt_data_consumer_boundary_v1/verifier_v1.py",
@@ -4674,7 +4674,7 @@
     {
       "path": "tests/experiments/test_canonical_research_result_to_meta_input_v1.py",
       "before_sha256": "ffc1373da345b2b6d3dd9502ad0beb675bd1aee75cc990b1249f60e9d1fd4751",
-      "sha256": "7aad7e7fa86ca2d49c6f571b9de020411f15f269aa3139957f49f79825786669"
+      "sha256": "ea8a1d0ea108ee17132778759c3546d93b9b38f706343ffd562ceeb53eb2f262"
     },
     {
       "path": "tests/experiments/test_f2_meta_cost_model_follow_up_v1.py",
@@ -8637,5 +8637,6 @@
   "learning_research_readback_scope": "Bounded offline campaign readback of DDO lineage, native measurements, Meta research proposals, GVEF receipts and follow-up. Restore the recorded ETH Mark serializer at two identified revisions and retain the original Core decision clock in Shadow evidence. No operational schedule or trading policy change.",
   "late_observation_return_scope": "Research-only late paired observation readback through original SL07, failure memory, Meta and subsequent campaign or cost investigation. No productive apply.",
   "increment_reason_operating_mode_learning_boundaries": "Additive source protection for the accepted Live, Test and Learning owners and their static dependencies; existing required Lint Gate, no runtime source, parameter, service or authorization change.",
-  "offline_pair_research_feedback_scope": "GVEF binds the modeled one-day paired net result and its within-day sensitivity. Meta can prioritize an independent repeat of the candidate when the interval includes zero. This changes research selection only. The MA target remains flat between downward and upward crossings. Shared source approval is separate."
+  "offline_pair_research_feedback_scope": "GVEF binds the modeled one-day paired net result and its within-day sensitivity. Meta can prioritize an independent repeat of the candidate when the interval includes zero. This changes research selection only. The MA target remains flat between downward and upward crossings. Shared source approval is separate.",
+  "offline_pair_panel_research_scope": "GVEF reproduces three separate daily comparisons of the same research pair under identical terms. Meta may request another offline measurement when the sign depends on omitting a day. Runtime authority is NONE."
 }
