@@ -245,6 +245,89 @@ _PANEL_REPLICATION_QUESTION = "REPLICATE_DAY_SENSITIVE_MODELED_PAIR"
 _WINDOW_REPLICATION_QUESTION = "REPLICATE_SELECTION_ABOVE_COMMON_REFERENCE_ON_DISTINCT_WINDOW"
 
 
+ADA_EXECUTION_STUDY = "measure_signal_to_eligible_order_book"
+ADA_REPLICATION = "repeat_double_play_vs_continuous_long"
+
+
+def select_ada_offline_study_v1(*, agenda, source_class, decision_ns, next_start_ns, receipt=None):
+    """Select a research path from the caller's ordered agenda, with a budget of one."""
+    from src.evaluation.golden_vectors.integration.ada_window_receipt_v1 import (
+        CONTROL,
+        MARKET,
+        DURATION_NS,
+        INSTRUMENT,
+        KIND,
+        MEASUREMENT_TERMS,
+        PROTOCOL,
+        validate_measurement_v1,
+    )
+    from src.evaluation.golden_vectors.integration.domain_result_binding_v1 import binding_digest_v1
+
+    if (
+        not agenda
+        or len(set(agenda)) != len(agenda)
+        or not set(agenda) <= {ADA_EXECUTION_STUDY, ADA_REPLICATION}
+        or source_class not in {CONTROL, MARKET}
+        or type(decision_ns) is not int
+        or type(next_start_ns) is not int
+        or not 0 < decision_ns < next_start_ns
+    ):
+        raise MetaLearningValidationError("ADA_FOLLOW_UP_PLAN_INVALID")
+    plan = dict(
+        instrument=INSTRUMENT,
+        protocol=PROTOCOL,
+        source_class=source_class,
+        start_ns=next_start_ns,
+        end_ns=next_start_ns + DURATION_NS,
+    )
+    candidates = [dict(**plan, research_path=path) for path in agenda]
+    for candidate in candidates:
+        candidate["experiment_request_id"] = binding_digest_v1("ada_offline_study", candidate)
+
+    proposal = None
+    observed_difference = None
+    if receipt is not None:
+        body = receipt["body"]
+        measurement = body["measurement"]
+        if (
+            binding_digest_v1(KIND, body) != receipt["id"]
+            or body["authority"] != "NONE"
+            or body["schema_version"] != "gvef_ada_double_play_window.v1"
+            or body["protocol"] != PROTOCOL
+            or body["measurement_terms"] != MEASUREMENT_TERMS
+            or body["instrument"] != INSTRUMENT
+            or body["source"]["class"] != source_class
+            or not measurement["ende_ns"] <= body["known_ns"] <= decision_ns
+        ):
+            raise MetaLearningValidationError("ADA_FOLLOW_UP_RECEIPT_MISMATCH")
+        validate_measurement_v1(measurement, body["source"])
+        if measurement["status"] == "ausgewertet":
+            observed_difference = measurement["differenz_double_play_minus_long_usdt"]
+            proposal = _proposal(
+                PROPOSAL_PRIORITIZE_RESEARCH,
+                target_kind="research_path",
+                target=ADA_REPLICATION,
+                reason="REMEASURE_ONE_MODELED_ADA_PAIR",
+                question_id="REPLICATE_ADA_NET_DIFFERENCE_ON_DISTINCT_WINDOW",
+                claim_type=CLAIM_TYPE_NONE,
+            )
+    # Scope is the declared ADA agenda. Stable ordering preserves other priorities.
+    ordered = sorted(
+        candidates, key=lambda c: not (proposal and c["research_path"] == proposal["target"])
+    )
+    return dict(
+        schema_version="ada_offline_study_selection.v1",
+        authority="RESEARCH_ONLY",
+        decision_ns=decision_ns,
+        receipt_id=receipt["id"] if receipt else None,
+        observed_double_play_minus_long_usdt=observed_difference,
+        economic_proposal=proposal,
+        input_agenda=list(agenda),
+        ordered_candidates=ordered,
+        selected=ordered[0],
+    )
+
+
 def _window_replication_question(receipt, units, created_at):
     from src.evaluation.golden_vectors.integration.domain_result_binding_v1 import binding_digest_v1
     from src.evaluation.golden_vectors.integration.offline_window_receipt_v1 import (

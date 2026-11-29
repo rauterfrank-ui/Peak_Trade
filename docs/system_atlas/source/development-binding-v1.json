@@ -1429,7 +1429,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "154ddb3c3093f192058974358ae160126e4a73f0bd4cc071006d40ee5829dc07"
+      "sha256": "106ebf7faff37d9ebed4832643e4772743ee5d44f7c18c1f7494a30bad5ef8bd"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2287,6 +2287,11 @@
       "sha256": "bdcd05d92b5ab71ab91a82f8f4bbd07085c68117e44559b2b9b9244bd4c356b9"
     },
     {
+      "path": "src/evaluation/golden_vectors/integration/ada_window_receipt_v1.py",
+      "before_sha256": null,
+      "sha256": "b13417abfea2a9e1cd52c8b51d079a7c78f3b99924dc082d397e2e7fb137fb3b"
+    },
+    {
       "path": "src/evaluation/golden_vectors/integration/bounded_required_domain_fanout_v1.py",
       "before_sha256": "9936a96e98ed5b38b95f9f668c67164d061d0095ecf6e7dbf796ca69dc2191fa",
       "sha256": "5b8e0d121818f1f352a1ff3fbf9559d279d49d7797c6436ae673ce3330f5bbb2"
@@ -2294,7 +2299,7 @@
     {
       "path": "src/evaluation/golden_vectors/integration/evaluation_receipt_v1.py",
       "before_sha256": "db8e42e683bd4cdecc3230b64b0b99f45487e00066b2423d1d67d482bc2db852",
-      "sha256": "6031673086c6d22e88a21ccb0132f2f5fe219ad7e6f882503c23354488032b8f"
+      "sha256": "34d8a23014d4642996567b7607dd981c2be138e6fd97b40b8cc1732bb82f669f"
     },
     {
       "path": "src/evaluation/golden_vectors/integration/offline_native_learning_replay_v1.py",
@@ -2369,7 +2374,7 @@
     {
       "path": "src/experiments/canonical_meta_learning_v1.py",
       "before_sha256": "31282fcd81e1fc844a43c4482390a9a1f00944509ee50402fa5bc1b7eed8292e",
-      "sha256": "e144d48c4b1bf1f294a4921d42e54733d51ce2b50f9347b0a1bf9c38c4d78a22"
+      "sha256": "2cb27de939ca9356af0c0cbe11fd52ced3a69ebe2fa10e71e76ae71ba076b88c"
     },
     {
       "path": "src/experiments/canonical_meta_to_learning_research_adaptation_input_v1.py",
@@ -4615,6 +4620,11 @@
       "path": "tests/evaluation/golden_vectors/test_gvef_protected_semantic_digest_bwp0d_v1.py",
       "before_sha256": "e18c9828f96ce987d9d39842dffd62be8f118ddf2ff1c9955ab0deba7305aadc",
       "sha256": "4a63fa949f99ea640c02f835dcfbdba74cb931016766f71cae1335753a6e8490"
+    },
+    {
+      "path": "tests/experiments/test_ada_window_followup_v1.py",
+      "before_sha256": null,
+      "sha256": "4dac5ce44178947e9642854972e76fcd44c2b31f87a3cec77f60770d3b82c3ff"
     },
     {
       "path": "tests/experiments/test_canonical_advanced_search_v1.py",
@@ -8654,5 +8664,6 @@
   "increment_reason_operating_mode_learning_boundaries": "Additive source protection for the accepted Live, Test and Learning owners and their static dependencies; existing required Lint Gate, no runtime source, parameter, service or authorization change.",
   "offline_pair_research_feedback_scope": "GVEF binds the modeled one-day paired net result and its within-day sensitivity. Meta can prioritize an independent repeat of the candidate when the interval includes zero. This changes research selection only. The MA target remains flat between downward and upward crossings. Shared source approval is separate.",
   "offline_pair_panel_research_scope": "GVEF reproduces three separate daily comparisons of the same research pair under identical terms. Meta may request another offline measurement when the sign depends on omitting a day. Runtime authority is NONE.",
-  "offline_selection_window_research_scope": "GVEF replays one subsequent 400-minute ETH-USDT-SWAP research window and records the two selections and their common reference under identical modeled costs. Meta can prioritize an independent replication when a selection leads both comparisons. Runtime authorization effect is NONE."
+  "offline_selection_window_research_scope": "GVEF replays one subsequent 400-minute ETH-USDT-SWAP research window and records the two selections and their common reference under identical modeled costs. Meta can prioritize an independent replication when a selection leads both comparisons. Runtime authorization effect is NONE.",
+  "ada_window_research_scope": "GVEF binds the modeled difference in marked equity (USDT) between ADA Double Play and continuous Long on one 400-minute window after fees and funding. A measured receipt can prioritize independent offline replication. An open result preserves economic priority. Runtime authority is NONE."
 }
