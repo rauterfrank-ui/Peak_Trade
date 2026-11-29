@@ -314,3 +314,10 @@ jobs:
         run: |
           echo "✅ Lint Gate: Not applicable (no Python files changed)"
           exit 0
+
+      - name: Verify sole-owner coverage of the learning cycle
+        if: ${{ steps.reuse_norm.outputs.reuse != 'true' }}
+        env:
+          PT_RUNTIME_MODE: provisioned
+          PT_SKIP_TRADING_PREFLIGHT: "1"
+        run: ./scripts/pt scripts/ci/check_learning_owner_coverage.py

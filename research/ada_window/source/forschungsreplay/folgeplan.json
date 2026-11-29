@@ -1,0 +1,7 @@
+{
+  "start_ns": 1796108400000000000,
+  "agenda": [
+    "measure_signal_to_eligible_order_book",
+    "repeat_double_play_vs_continuous_long"
+  ]
+}

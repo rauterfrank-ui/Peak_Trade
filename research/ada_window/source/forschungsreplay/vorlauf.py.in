@@ -1,0 +1,1551 @@
+"""Einmaliger öffentlicher ADA-Replay. Liest ausschließlich lokale Recorder-Dateien."""
+
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+from dataclasses import asdict, fields
+from datetime import datetime, timezone
+from decimal import Decimal as D
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+
+def local_only(event, args):
+    if event.startswith("socket.") and event not in {"socket.__new__"}:
+        raise PermissionError("Offline-Forschungsprozess: Netzwerkzugriff gesperrt")
+
+
+sys.addaudithook(local_only)
+
+import pandas as pd
+from trading.master_v2.canonical_volatility_estimate_materializer_v1 import (
+    compute_canonical_volatility_estimate_from_mark_prices_v1,
+)
+from trading.master_v2.golden_geometry_engine_v1 import (
+    compute_canonical_base_geometry_magnitude_from_mark_and_volatility_v1,
+)
+from trading.master_v2.layered_core_authority_seal_v1 import (
+    LayeredCoreAuthoritySealV1,
+    validate_layered_core_authority_seal_v1,
+)
+from trading.market_state.observation_identity_v1 import InstrumentObservationKeyV1
+from trading.market_state.distinct_market_observation_acceptor_v1 import ObservationCandidateV1
+from trading.master_v2.canonical_scope_initialization_v1 import (
+    PRODUCTIVE_RAW_SCOPE_DISTANCE_PRODUCER_ID,
+)
+from trading.master_v2.naked_mv2_dp_explicit_layered_core_v1.contracts_v1 import (
+    SelectedFutureInputV1,
+)
+from trading.master_v2.naked_mv2_dp_explicit_layered_core_v1.durable_state_v1 import (
+    MANIFEST_FILENAME,
+    SNAPSHOT_FILENAME,
+)
+from src.ops.p4_l6_explicit_d_t_proposal_v1.models_v1 import (
+    ExplicitDtProposalV1,
+    P4ExplicitDtProposalIdentityContextV1,
+)
+from src.ops.stateful_confirmation_and_c1_productive_binding_v1.constants_v1 import DEFAULT_VENUE
+from src.ops.p5_productive_layered_core_authority_seam_v1.seam_v1 import (
+    run_p5_layered_core_authority_seam_v1,
+)
+from src.ops.p5_productive_layered_core_authority_seam_v1.occupied_mark_state_v1 import (
+    persist_layered_core_episode_v1,
+    restore_layered_core_episode_v1,
+    read_occupied_scope_mark_snapshot_v1,
+)
+from src.ops.productive_futures_accounting_runtime_binding_v1.accounting_engine_v1 import (
+    ProductiveFuturesAccountingSessionV1,
+)
+from src.ops.productive_futures_accounting_runtime_binding_v1.models_v1 import (
+    ContractMetadataV1,
+    SimulatedFillInputV1,
+)
+from src.ops.productive_futures_accounting_runtime_binding_v1.persistence_v1 import (
+    load_accounting_session,
+    persist_accounting_bundle_atomic_v1,
+)
+from src.ops.productive_futures_accounting_runtime_binding_v1.single_writer_v1 import (
+    ProductiveFuturesAccountingSingleWriterV1,
+)
+
+BASE = Path(__file__).resolve().parent
+INST = "ADA-USDT-SWAP"
+MISSING_OPENING_STATE = "Kein zulässiger gespeicherter Anfangsstand"
+NS = 10**9
+CUTOFF = int(datetime(2026, 11, 30, 7, tzinfo=timezone.utc).timestamp()) * NS
+REV = "be44b8d193c45a0e18e8720e96a9276208d17954"
+SOURCES = {
+    "mark": "public/mark-price",
+    "buch": "market/books",
+    "kerzen": "market/candles",
+    "markminuten": "market/history-mark-price-candles",
+    "kontrakt": "public/instruments",
+}
+KEY = InstrumentObservationKeyV1(
+    venue=DEFAULT_VENUE, canonical_instrument_id=INST, venue_instrument_id=INST
+)
+
+
+def check(value, detail):
+    if not value:
+        raise ValueError(detail)
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def put(path, data):
+    with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False) as file:
+        json.dump(data, file, indent=2, sort_keys=True)
+        file.write("\n")
+        file.flush()
+        os.fsync(file.fileno())
+    os.replace(file.name, path)
+
+
+def read(path):
+    return json.loads(path.read_bytes())
+
+
+class Feeds:
+    def __init__(self, root, earliest, cutoff):
+        self.root, self.earliest, self.cutoff = root, earliest, cutoff
+        self.offsets = {}
+        self.frontier = {key: 0 for key in SOURCES}
+        self.rows = {key: [] for key in SOURCES}
+
+    def poll(self):
+        for key, endpoint in SOURCES.items():
+            for path in sorted(self.root.glob("segment-*/" + key + ".jsonl")):
+                with path.open("rb") as file:
+                    file.seek(self.offsets.get(path, 0))
+                    while (line := file.readline()).endswith(b"\n"):
+                        rec = json.loads(line)
+                        self.offsets[path] = file.tell()
+                        t = rec.get("receive_ns", 0)
+                        self.frontier[key] = max(self.frontier[key], t or rec.get("error_ns", 0))
+                        if not rec.get("valid") or not self.earliest <= t < self.cutoff:
+                            continue
+                        url = urlsplit(rec["url"])
+                        check(
+                            rec["source"] == key
+                            and url.netloc == "eea.okx.com"
+                            and url.path == "/api/v5/" + endpoint
+                            and parse_qs(url.query)["instId"] == [INST]
+                            and sha(rec["raw"].encode()) == rec["sha256"],
+                            "Quellenbindung/Prüfsumme",
+                        )
+                        data = json.loads(rec["raw"])
+                        check(data["code"] == "0" and rec["start_ns"] <= t, "Rohantwort/Zeit")
+                        row = data["data"][0]
+                        if isinstance(row, dict):
+                            check(row.get("instId", INST) == INST, "Instrument")
+                        if key in ("mark", "buch"):
+                            ex = int(row["ts"])
+                            check(
+                                ex == rec["exchange_ms"] and 0 <= t - ex * 10**6 <= 5 * NS,
+                                "Börsenuhr",
+                            )
+                        rec["data"] = data["data"]
+                        rec["file"] = str(path.relative_to(self.root))
+                        self.rows[key].append(rec)
+            self.rows[key].sort(key=lambda r: r["receive_ns"])
+
+    def last(self, key, t):
+        return next((r for r in reversed(self.rows[key]) if r["receive_ns"] <= t), None)
+
+
+def ref(r):
+    return {k: r[k] for k in ("sha256", "receive_ns", "file", "exchange_ms") if k in r}
+
+
+def minutes(rec, t):
+    values = sorted((int(x[0]), float(x[4])) for x in rec["data"] if x[-1] == "1")
+    check(
+        len(values) >= 61
+        and values[-1][0] * 10**6 + 60 * NS <= rec["receive_ns"] <= t
+        and t - values[-1][0] * 10**6 <= 200 * NS,
+        "Minutenhistorie veraltet/unvollständig",
+    )
+    check(
+        all(b[0] - a[0] == 60000 for a, b in zip(values, values[1:]))
+        and all(v > 0 for _, v in values),
+        "Minutengitter",
+    )
+    return values
+
+
+def reversal_target(seal, position):
+    check(
+        position is not None and position.qty > 0 and position.symbol == INST,
+        "Gebuchter ADA-Bestand fehlt",
+    )
+    if seal.switch_condition_met and seal.cm_t >= seal.d_t:
+        if position.side.value == "long" and (seal.regime_pre, seal.regime_post) == (
+            "bull",
+            "bear",
+        ):
+            return "short"
+        if position.side.value == "short" and (seal.regime_pre, seal.regime_post) == (
+            "bear",
+            "bull",
+        ):
+            return "long"
+    return None
+
+
+def take_scope(root, feeds, mark, episode_id, first, position):
+    t = mark["receive_ns"]
+    hist = feeds.last("markminuten", t)
+    candles = feeds.last("kerzen", t)
+    prices = minutes(hist, t)[-61:]
+    closes = minutes(candles, t)
+    series = pd.Series(
+        [p for _, p in prices], index=pd.to_datetime([s for s, _ in prices], unit="ms", utc=True)
+    )
+    vol = float(compute_canonical_volatility_estimate_from_mark_prices_v1(series).iloc[-1])
+    price = float(mark["data"][0]["markPx"])
+    lineage = sha((hist["sha256"] + mark["sha256"]).encode())
+    gge = compute_canonical_base_geometry_magnitude_from_mark_and_volatility_v1(
+        instrument_id=INST,
+        mark_price=price,
+        volatility_estimate=vol,
+        observation_lineage_id=lineage,
+        reference_timestamp=str(mark["exchange_ms"]),
+    )
+    check(gge.ok, str(gge.failure_codes))
+    geometry = gge.output
+    proposal = ExplicitDtProposalV1(
+        geometry.magnitude,
+        PRODUCTIVE_RAW_SCOPE_DISTANCE_PRODUCER_ID,
+        INST,
+        DEFAULT_VENUE,
+        INST,
+        lineage,
+        "ada-" + lineage,
+        parameter_provenance=asdict(geometry),
+    )
+    init = [
+        ObservationCandidateV1(
+            venue=DEFAULT_VENUE,
+            canonical_instrument_id=INST,
+            venue_instrument_id=INST,
+            venue_event_time=stamp / 1000,
+            mark_price=close,
+        )
+        for stamp, close in closes
+    ]
+    seam = run_p5_layered_core_authority_seam_v1(
+        store_root=root,
+        selected=SelectedFutureInputV1(INST, KEY),
+        mark_price_m_t=price,
+        explicit_dt_proposal=proposal,
+        p4_identity_context=P4ExplicitDtProposalIdentityContextV1(INST, DEFAULT_VENUE, INST),
+        initialization_observations=init if first else None,
+        restore_existing=not first,
+        occupied_mark=None
+        if first
+        else (mark["exchange_ms"] / 1000, episode_id, lineage, mark["sha256"]),
+    )
+    check(
+        seam.ok and validate_layered_core_authority_seal_v1(seam.seal, instrument_id=INST).ok,
+        "Scope: " + str(seam.failure_codes),
+    )
+    target = None if first else reversal_target(seam.seal, position)
+    if not first and seam.seal.switch_condition_met and target is None:
+        # The shared core seals every regime change. In the unpublished replay
+        # generation, only an adverse switch may occupy the reversal slot.
+        occupied = read_occupied_scope_mark_snapshot_v1(root)
+        recorded = occupied["mark"]
+        check(
+            recorded["position_episode_id"] == recorded["pending_reversal_episode_id"] == episode_id
+            and recorded["seal_id"] == seam.seal.seal_id
+            and recorded["mark_payload_sha256"] == mark["sha256"]
+            and occupied["snapshot"]["snapshot_id"] == seam.episode.snapshot_id,
+            "Regimewechsel gehört nicht zur gebuchten Episode",
+        )
+        digest = persist_layered_core_episode_v1(
+            root, seam.episode, occupied_mark={**recorded, "pending_reversal_episode_id": None}
+        )
+        check(digest == seam.seal.store_manifest_digest, "Mechanischer Scope wurde verändert")
+    return {
+        "umkehrziel": target,
+        "geometry": asdict(geometry),
+        "seal": seam.seal.to_dict(),
+        "mark": ref(mark),
+        "markminuten": ref(hist),
+        "kerzen": ref(candles),
+    }
+
+
+def create_long(rec, book, mark, identity):
+    spec = rec["data"][0]
+    check(
+        spec["ctType"] == "linear"
+        and spec["ctValCcy"] == "ADA"
+        and spec["settleCcy"] == "USDT"
+        and spec["state"] == "live"
+        and D(spec["minSz"]) <= 1
+        and D(1) % D(spec["lotSz"]) == 0,
+        "ADA-Kontrakt für +1 ungeeignet",
+    )
+    contract = ContractMetadataV1(
+        INST,
+        D(spec["ctVal"]) * D(spec["ctMult"]),
+        D(spec["tickSz"]),
+        D(spec["lotSz"]),
+        "USDT",
+        D(".5"),
+        D(".25"),
+        D(2),
+    )
+    qty_left = D(1)
+    paid = D(0)
+    asks = book["data"][0]["asks"]
+    check(len(asks) == 20 and len(book["data"][0]["bids"]) == 20, "Orderbuchtiefe")
+    for level in asks:
+        price, volume = map(D, level[:2])
+        check(min(price, volume) > 0, "Briefstufe ungültig")
+        used = min(volume, qty_left)
+        paid += used * price
+        qty_left -= used
+        if qty_left == 0:
+            break
+    notional = paid * contract.contract_size
+    check(qty_left == 0 and notional * D("1.0005") <= 100, "Kapital oder Briefmenge unzureichend")
+    m = D(mark["data"][0]["markPx"])
+    fill = SimulatedFillInputV1(
+        identity,
+        INST,
+        "BUY",
+        D(1),
+        m,
+        paid,
+        notional * D(".0005"),
+        max(D(0), paid - m) * contract.contract_size,
+        notional,
+        event_time_unix=book["receive_ns"] / NS,
+    )
+    acct = ProductiveFuturesAccountingSessionV1(contract, initial_equity=D(100))
+    result = acct.apply_fill(fill)
+    check(
+        result.ok and acct.position.side.value == "long" and acct.position.qty == 1,
+        "Keine Long-Buchung",
+    )
+    return acct, fill
+
+
+def save_account(path, acct, episode):
+    writer = ProductiveFuturesAccountingSingleWriterV1(path, session_id=episode)
+    writer.acquire()
+    try:
+        persist_accounting_bundle_atomic_v1(state_root=path, session=acct, writer=writer)
+    finally:
+        writer.release()
+
+
+def read_fill(fill):
+    numeric = {"quantity", "mark_price", "fill_price", "fee", "slippage_cost", "notional"}
+    return SimulatedFillInputV1(
+        **{key: D(value) if key in numeric else value for key, value in fill.items()}
+    )
+
+
+def verify(path):
+    payload = read(path / "beleg.json")
+    check(
+        (path / "beleg.sha256").read_text().strip() == sha((path / "beleg.json").read_bytes()),
+        "Belegdigest",
+    )
+    acct = load_accounting_session(path / "konto", require_present=True)
+    ep = restore_layered_core_episode_v1(path / "core", expected_instrument_id=INST)
+    scope = payload["scope"]
+    seal = scope["seal"]
+    ident = payload["episode"]
+    fill = payload["fill"]
+    typed_fill = read_fill(fill)
+    check(
+        typed_fill.digest() == payload["fill_digest"]
+        and typed_fill.fill_id == ident
+        and typed_fill.instrument_id == INST
+        and payload["decision"]["episode"] == ident
+        and payload["decision"]["decision_ns"] + 250_000_000
+        <= min(payload["book"]["exchange_ms"] * 10**6, payload["book"]["receive_ns"])
+        < payload["cutoff_ns"],
+        "Zeit oder Identität des Einstiegs",
+    )
+    native_seal = LayeredCoreAuthoritySealV1(
+        **{f.name: seal[f.name] for f in fields(LayeredCoreAuthoritySealV1)}
+    )
+    check(
+        validate_layered_core_authority_seal_v1(native_seal, instrument_id=INST).ok,
+        "Siegel des Core",
+    )
+    check(
+        acct.fill_order == [ident]
+        and acct.position.symbol == INST
+        and acct.position.side.value == "long"
+        and acct.position.qty == 1
+        and acct.position.entry_price == D(fill["fill_price"])
+        and acct.cumulative_fees == D(fill["fee"])
+        and acct.applied_fill_results[ident].fill_input_digest == payload["fill_digest"]
+        and acct.portfolio_state().digest() == payload["portfolio_digest"],
+        "Buchhaltung beim Wiederlesen",
+    )
+    repeated = acct.apply_fill(typed_fill)
+    check(
+        repeated.idempotent_replay
+        and acct.portfolio_state().digest() == payload["portfolio_digest"],
+        "Buchung beim Neustart doppelt angewendet",
+    )
+    check(
+        ep.snapshot_id == seal["episode_snapshot_id"]
+        and ep.scope.valid
+        and ep.scope.d_t == seal["d_t"] == scope["geometry"]["magnitude"]
+        and ep.regime.value == seal["regime_post"]
+        and ep.running_reference.reference_price_r_t == seal["r_t"],
+        "Scope beim Wiederlesen",
+    )
+    occupied = read_occupied_scope_mark_snapshot_v1(path / "core")
+    if occupied is not None:
+        m = occupied["mark"]
+        check(
+            m["position_episode_id"] == ident
+            and m["mark_payload_sha256"] == scope["mark"]["sha256"]
+            and m["seal_id"] == seal["seal_id"]
+            and bool(m["pending_reversal_episode_id"]) == payload["umkehr_offen"],
+            "Fremde Position oder Scope-Bindung",
+        )
+        if "umkehrziel" in scope:
+            check(
+                scope["umkehrziel"] == reversal_target(native_seal, acct.position)
+                and payload["umkehr_offen"] == (scope["umkehrziel"] is not None),
+                "Umkehr passt nicht zum gebuchten Bestand",
+            )
+    else:
+        check(
+            payload["generation"] == 1 and not payload["umkehr_offen"],
+            "Beleg für belegten Slot fehlt",
+        )
+    return payload
+
+
+def last_state(out):
+    gens = sorted(out.glob("stand-[0-9]*"))
+    return gens[-1] if gens else None
+
+
+def commit(out, previous, feeds, mark, intent, book, cutoff, trial):
+    first = previous is None
+    ident = intent["episode"]
+    generation = 1 if first else previous[1]["generation"] + 1
+    with tempfile.TemporaryDirectory(dir=out) as tmp:
+        path = Path(tmp) / "stand"
+        path.mkdir()
+        if first:
+            spec = feeds.last("kontrakt", intent["decision_ns"])
+            acct, fill = create_long(spec, book, mark, ident)
+            payload = {
+                "episode": ident,
+                "revision": REV,
+                "instrument": INST,
+                "slot": "ADA-Forschungsreplay",
+                "decision": intent,
+                "book": ref(book),
+                "contract": ref(spec),
+                "fill": fill.to_dict(),
+                "fill_digest": fill.digest(),
+                "probe": trial,
+                "cutoff_ns": cutoff,
+            }
+        else:
+            prior, payload = previous
+            payload = dict(payload)
+            shutil.copytree(prior / "core", path / "core")
+            acct = load_accounting_session(prior / "konto", require_present=True)
+        scope = take_scope(path / "core", feeds, mark, ident, first, acct.position)
+        if scope["umkehrziel"] is not None:
+            scope["entscheidung_ns"] = mark["receive_ns"] if trial else time.time_ns()
+        acct.mark_to_market(D(mark["data"][0]["markPx"]))
+        save_account(path / "konto", acct, ident)
+        payload.update(
+            generation=generation,
+            scope=scope,
+            portfolio_digest=acct.portfolio_state().digest(),
+            equity_usdt=str(acct.portfolio_state().equity),
+            umkehr_offen=scope["umkehrziel"] is not None,
+            written_ns=time.time_ns(),
+        )
+        put(path / "beleg.json", payload)
+        (path / "beleg.sha256").write_text(sha((path / "beleg.json").read_bytes()) + "\n")
+        verify(path)
+        if not trial and time.time_ns() >= cutoff:
+            return previous
+        dest = out / f"stand-{generation:05d}"
+        os.rename(path, dest)
+        return dest, verify(dest)
+
+
+def advance(feeds, out, begin, cutoff, now, trial):
+    path = last_state(out)
+    previous = (path, verify(path)) if path else None
+    if previous and previous[1]["umkehr_offen"]:
+        return previous
+    intent_file = out / "kaufentscheid.json"
+    if intent_file.exists():
+        intent = read(intent_file)
+    else:
+        mark = feeds.last("mark", now)
+        if (
+            now < begin
+            or not mark
+            or mark["receive_ns"] < begin
+            or now - mark["exchange_ms"] * 10**6 > 5 * NS
+        ):
+            return previous
+        if not all(
+            feeds.last(k, mark["receive_ns"]) for k in ("markminuten", "kerzen", "kontrakt")
+        ):
+            return previous
+        if not trial and time.time_ns() >= cutoff:
+            return previous
+        intent = {
+            "decision_ns": now if trial else time.time_ns(),
+            "episode": ("probe" if trial else "20261130") + "-ADA-Long-01",
+            "source": "vorgegebener Forschungsstart +1",
+            "mark": ref(mark),
+        }
+        put(intent_file, intent)
+    if not previous:
+        due = intent["decision_ns"] + 250_000_000
+        book = next(
+            (
+                r
+                for r in feeds.rows["buch"]
+                if due <= r["receive_ns"] <= now and r["exchange_ms"] * 10**6 >= due
+            ),
+            None,
+        )
+        if not book:
+            return None
+        mark = feeds.last("mark", book["receive_ns"])
+        check(
+            book["receive_ns"] - mark["exchange_ms"] * 10**6 <= 5 * NS, "Mark bei Buchung veraltet"
+        )
+        previous = commit(out, None, feeds, mark, intent, book, cutoff, trial)
+        if previous is None:
+            return None
+    cursor = max(previous[1]["book"]["receive_ns"], previous[1]["scope"]["mark"]["receive_ns"])
+    for mark in feeds.rows["mark"]:
+        if not cursor < mark["receive_ns"] <= now:
+            continue
+        last = previous[1]["scope"]
+        if mark["exchange_ms"] < last["mark"]["exchange_ms"]:
+            continue
+        if (
+            mark["exchange_ms"] == last["mark"]["exchange_ms"]
+            and float(mark["data"][0]["markPx"]) == last["geometry"]["mark_price"]
+        ):
+            continue
+        previous = commit(out, previous, feeds, mark, intent, None, cutoff, trial)
+        if previous[1]["umkehr_offen"]:
+            break
+    return previous
+
+
+def pack_window_core(core):
+    return {name: (core / name).read_text() for name in (SNAPSHOT_FILENAME, MANIFEST_FILENAME)}
+
+
+def save_window_state(db, state):
+    raw = json.dumps(state, sort_keys=True, separators=(",", ":"))
+    db.execute("INSERT OR REPLACE INTO checkpoint VALUES (1, ?, ?)", (raw, sha(raw.encode())))
+
+
+def read_window_state(db):
+    row = db.execute("SELECT body, digest FROM checkpoint WHERE id=1").fetchone()
+    if row is None:
+        return None
+    body, digest = row
+    check(sha(body.encode()) == digest, "Prüfsumme des Fensterstands")
+    return json.loads(body)
+
+
+def open_window(window, source, start, end):
+    window.mkdir(exist_ok=True)
+    original = verify(source)
+    check(
+        original["cutoff_ns"] == start and original["scope"]["mark"]["receive_ns"] < start,
+        "Vorlauf gehört zu einer anderen Fenstergrenze",
+    )
+    parent = sha((source / "beleg.json").read_bytes())
+    db = sqlite3.connect(window / "replay.sqlite", isolation_level="IMMEDIATE")
+    try:
+        db.execute("PRAGMA synchronous=FULL")
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS checkpoint (id INTEGER PRIMARY KEY CHECK(id=1), body TEXT, digest TEXT)"
+        )
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS buchungen (signal TEXT PRIMARY KEY, fill_id TEXT UNIQUE NOT NULL, beleg TEXT NOT NULL)"
+        )
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            state = read_window_state(db)
+            if state is None:
+                scope = original["scope"]
+                if original["umkehr_offen"]:
+                    check(
+                        scope.get("umkehrziel") == "short"
+                        and scope["mark"]["receive_ns"] <= scope.get("entscheidung_ns", 0) < start,
+                        "Offene Umkehr ohne ursprüngliche Entscheidungszeit oder Short-Ziel",
+                    )
+                account = load_accounting_session(source / "konto", require_present=True)
+                state = dict(
+                    start=start,
+                    end=end,
+                    vorlauf_sha256=parent,
+                    cursor=start - 1,
+                    episode=original["episode"],
+                    scope=scope,
+                    offen=original["umkehr_offen"],
+                    letzte_buchung=None,
+                    konto=account.to_durable_dict(),
+                    core=pack_window_core(source / "core"),
+                )
+                save_window_state(db, state)
+            check(
+                (state["start"], state["end"], state["vorlauf_sha256"]) == (start, end, parent),
+                "Fensterstand und Vorlauf passen nicht zusammen",
+            )
+        return db
+    except BaseException:
+        db.close()
+        raise
+
+
+def depth_price(book, side, quantity):
+    rows = book["data"][0]
+    bids = [(D(row[0]), D(row[1])) for row in rows["bids"]]
+    asks = [(D(row[0]), D(row[1])) for row in rows["asks"]]
+    for levels, descending in ((bids, True), (asks, False)):
+        prices = [price for price, size in levels]
+        check(
+            len(levels) == 20
+            and prices == sorted(set(prices), reverse=descending)
+            and all(
+                price.is_finite() and size.is_finite() and min(price, size) > 0
+                for price, size in levels
+            ),
+            "Orderbuch ungültig",
+        )
+    check(bids[0][0] < asks[0][0], "Orderbuch gekreuzt")
+    remaining, value = quantity, D(0)
+    for price, size in bids if side == "SELL" else asks:
+        used = min(remaining, size)
+        remaining -= used
+        value += used * price
+        if remaining == 0:
+            return value / quantity
+    return None
+
+
+def settle_window_book(db, core, state, acct, book):
+    scope = state["scope"]
+    decision = scope["entscheidung_ns"]
+    earliest = max(state["start"], decision + 250_000_000)
+    if min(book["receive_ns"], book["exchange_ms"] * 10**6) < earliest:
+        return
+    target_side = scope["umkehrziel"]
+    old = acct.position.qty if acct.position.side.value == "long" else -acct.position.qty
+    target = -old
+    side = "SELL" if target < 0 else "BUY"
+    check(target_side == ("short" if target < 0 else "long"), "Ziel und gebuchter Bestand")
+    qty = abs(target - old)
+    price = depth_price(book, side, qty)
+    if price is None:
+        return
+    record = read_occupied_scope_mark_snapshot_v1(core)
+    mark = record["mark"]
+    seal = scope["seal"]
+    check(
+        mark["pending_reversal_episode_id"] == mark["position_episode_id"] == state["episode"]
+        and mark["seal_id"] == seal["seal_id"]
+        and record["snapshot"]["snapshot_id"] == seal["episode_snapshot_id"]
+        and mark["mark_payload_sha256"] == scope["mark"]["sha256"],
+        "Umkehrbeleg gehört nicht zur Position",
+    )
+    signal = seal["seal_digest"]
+    fill_id = "ada-fenster-" + signal
+    reference = D(str(scope["geometry"]["mark_price"]))
+    notional = qty * price * acct.contract.contract_size
+    slip = price - reference if side == "BUY" else reference - price
+    fill = SimulatedFillInputV1(
+        fill_id,
+        INST,
+        side,
+        qty,
+        reference,
+        price,
+        notional * D(".0005"),
+        max(D(0), slip) * qty * acct.contract.contract_size,
+        notional,
+        event_time_unix=book["receive_ns"] / NS,
+    )
+    result = acct.apply_simulated_net_reversal_v1(
+        fill, current_contracts=old, target_contracts=target
+    )
+    check(
+        result.ok
+        and not result.idempotent_replay
+        and acct.position.side.value == target_side
+        and acct.position.qty == abs(target),
+        "Umkehrbuchung fehlgeschlagen",
+    )
+    ep = restore_layered_core_episode_v1(core, expected_instrument_id=INST)
+    digest = persist_layered_core_episode_v1(
+        core, ep, occupied_mark={**mark, "pending_reversal_episode_id": None}
+    )
+    check(digest == seal["store_manifest_digest"], "Scope bei Buchung verändert")
+    receipt = dict(
+        episode_vorher=state["episode"],
+        episode_nachher=fill_id,
+        entscheidung_ns=decision,
+        fruehestens_ns=earliest,
+        signal=signal,
+        book=ref(book),
+        fill=fill.to_dict(),
+        vorher=str(old),
+        nachher=str(target),
+        buchungsdigest=result.accounting_output_digest,
+    )
+    db.execute("INSERT INTO buchungen VALUES (?,?,?)", (signal, fill_id, json.dumps(receipt)))
+    state.update(episode=fill_id, offen=False, letzte_buchung=ref(book))
+
+
+def window_batch(db, feeds, through):
+    # One transaction binds ledger, accounting, scope and the input watermark.
+    # A crash discards the temporary native store and rolls back the entire batch.
+    with db, tempfile.TemporaryDirectory() as tmp:
+        db.execute("BEGIN IMMEDIATE")
+        state = read_window_state(db)
+        through = min(through, state["end"] - 1)
+        if through <= state["cursor"]:
+            return
+        core = Path(tmp)
+        for name in (SNAPSHOT_FILENAME, MANIFEST_FILENAME):
+            (core / name).write_text(state["core"][name])
+        ep = restore_layered_core_episode_v1(core, expected_instrument_id=INST)
+        check(
+            ep.snapshot_id == state["scope"]["seal"]["episode_snapshot_id"],
+            "Fenster-Scope beim Wiederlesen",
+        )
+        acct = ProductiveFuturesAccountingSessionV1.from_durable_dict(state["konto"])
+        check(acct.fill_order[-1] == state["episode"], "Fenster-Episode beim Wiederlesen")
+        events = [
+            (r["receive_ns"], key, r)
+            for key in ("buch", "mark")
+            for r in feeds.rows[key]
+            if state["cursor"] < r["receive_ns"] <= through
+        ]
+        for ts, key, row in sorted(events, key=lambda entry: entry[:2]):
+            if key == "buch":
+                if state["offen"]:
+                    settle_window_book(db, core, state, acct, row)
+                continue
+            if state["offen"]:
+                continue
+            booking = state["letzte_buchung"]
+            if booking and (
+                ts <= booking["receive_ns"] or row["exchange_ms"] < booking["exchange_ms"]
+            ):
+                continue
+            last = state["scope"]
+            if row["exchange_ms"] < last["mark"]["exchange_ms"]:
+                continue
+            if row["exchange_ms"] == last["mark"]["exchange_ms"]:
+                occupied = read_occupied_scope_mark_snapshot_v1(core)
+                seen = occupied["mark"]["prices"] if occupied else [last["geometry"]["mark_price"]]
+                if float(row["data"][0]["markPx"]) in seen:
+                    continue
+            scope = take_scope(core, feeds, row, state["episode"], False, acct.position)
+            if scope["umkehrziel"]:
+                # In the offline window the replay clock advances to local receipt.
+                scope["entscheidung_ns"] = ts
+            acct.mark_to_market(D(row["data"][0]["markPx"]))
+            state.update(scope=scope, offen=scope["umkehrziel"] is not None)
+        state.update(cursor=through, core=pack_window_core(core), konto=acct.to_durable_dict())
+        save_window_state(db, state)
+
+
+def comparison_rows(root, channel, start, end):
+    """Read the closed local archive, retaining only the rows needed by the valuation."""
+    endpoint = {
+        **SOURCES,
+        "funding": "public/funding-rate",
+        "fundinghistorie": "public/funding-rate-history",
+    }[channel]
+    for path in sorted(root.glob("segment-*/" + channel + ".jsonl")):
+        with path.open("rb") as stream:
+            for line in stream:
+                check(line.endswith(b"\n"), f"{channel}: unvollständige Archivzeile")
+                row = json.loads(line)
+                ts = row.get("receive_ns") or row.get("error_ns")
+                if not start <= ts < end:
+                    continue
+                check(row.get("valid"), f"{channel}: ungültige Beobachtung bei {ts}")
+                url = urlsplit(row["url"])
+                check(
+                    row["source"] == channel
+                    and url.netloc == "eea.okx.com"
+                    and url.path == "/api/v5/" + endpoint
+                    and parse_qs(url.query)["instId"] == [INST]
+                    and sha(row["raw"].encode()) == row["sha256"],
+                    f"{channel}: Quellenbindung",
+                )
+                data = json.loads(row["raw"])
+                check(
+                    data["code"] == "0" and data["data"] and row["start_ns"] <= ts,
+                    f"{channel}: Rohantwort",
+                )
+                row["file"] = str(path.relative_to(root))
+                yield row, data["data"]
+
+
+def market_coverage(root, channel, start, end, fills_by_time):
+    records = []
+    for row, data in comparison_rows(root, channel, start - 5 * NS, end):
+        tick = data[0]
+        ts = row["receive_ns"]
+        exchange = int(tick["ts"])
+        check(
+            tick.get("instId", INST) == INST
+            and row["exchange_ms"] == exchange
+            and 0 <= ts - exchange * 10**6 <= 5 * NS,
+            f"{channel}: Börsenzeit/Instrument",
+        )
+        price = None
+        if channel == "mark":
+            price = D(tick["markPx"])
+            check(price.is_finite() and price > 0 and tick["instId"] == INST, "Markpreis ungültig")
+        elif ts in fills_by_time:
+            booking = fills_by_time[ts]
+            fill = booking["fill"]
+            check(
+                ref(row) == booking["book"]
+                and depth_price({"data": data}, fill["side"], D(fill["quantity"]))
+                == D(fill["fill_price"]),
+                "Buchungsbeleg und Orderbuch weichen ab",
+            )
+        records.append((ts, row["start_ns"], ref(row), price))
+    records.sort(key=lambda v: v[0])
+    pre = [v for v in records if v[0] < start]
+    check(pre, f"{channel}: Anfangsbeobachtung fehlt")
+    if channel == "mark":
+        check(
+            pre[-1][2]["exchange_ms"] == max(v[2]["exchange_ms"] for v in pre),
+            "Anfangsmark zeitlich mehrdeutig",
+        )
+    records = [pre[-1]] + [v for v in records if v[0] >= start]
+
+    def deadline(v):
+        # Recorder waits one second from request start, or sends again after a slow response.
+        return max(v[1] + NS, v[0]) + NS // 2
+
+    for prev, cur in zip(records, records[1:]):
+        check(
+            cur[0] > prev[0]
+            and cur[1] <= deadline(prev)
+            and cur[0] - prev[2]["exchange_ms"] * 10**6 <= 5 * NS,
+            f"{channel}: Beobachtungslücke bei {cur[0]}",
+        )
+    last = records[-1]
+    check(
+        last[0] >= start and end - last[2]["exchange_ms"] * 10**6 <= 5 * NS,
+        f"{channel}: Schlussbeobachtung fehlt oder ist veraltet",
+    )
+    # A request sent on time can return after cutoff. Its price is never used.
+    if end > deadline(last):
+        tail = [row["start_ns"] for row, _ in comparison_rows(root, channel, end, end + 7 * NS)]
+        check(tail and min(tail) <= deadline(last), f"{channel}: Abdeckung am Ende ungeklärt")
+    if channel == "buch":
+        check(fills_by_time.keys() <= {v[0] for v in records}, "Orderbuch zu einer Buchung fehlt")
+    return records
+
+
+def check_span(stamps, start, end, limit, channel):
+    before = [ts for ts in stamps if ts <= start]
+    check(before, f"{channel}: Anfang fehlt")
+    series = [max(before), *sorted(ts for ts in stamps if ts > start), end]
+    check(all(b - a <= limit for a, b in zip(series, series[1:])), f"{channel}: Datenlücke")
+
+
+def check_context(root, start, end, contract):
+    for channel in ("markminuten", "kerzen", "kontrakt"):
+        stamps = []
+        interval = (300 if channel == "kontrakt" else 30) * NS
+        for row, data in comparison_rows(root, channel, start - interval - 5 * NS, end):
+            ts = row["receive_ns"]
+            if channel == "kontrakt":
+                item = data[0]
+                check(
+                    item["instId"] == INST
+                    and item["ctType"] == "linear"
+                    and item["ctValCcy"] == "ADA"
+                    and item["settleCcy"] == "USDT"
+                    and item["state"] == "live"
+                    and item["groupId"] == "4"
+                    and D(item["ctVal"]) * D(item["ctMult"]) == contract.contract_size,
+                    "Kontrakt- oder Gebührenbasis geändert",
+                )
+            else:
+                minutes({"data": data, "receive_ns": ts}, ts)
+            stamps.append(ts)
+        check_span(stamps, start, end, interval + 5 * NS, channel)
+
+
+def funding_schedule(root, start, end):
+    # prevFundingTime and fundingTime bracket consecutive settlements. Overlapping
+    # observations must cover the entire interval without skipping a settlement.
+    intervals = set()
+    stamps = []
+    for row, data in comparison_rows(root, "funding", start - 65 * NS, end):
+        stamps.append(row["receive_ns"])
+        item = data[0]
+        prev, due = (int(item[k]) * 10**6 for k in ("prevFundingTime", "fundingTime"))
+        quote = int(item["ts"]) * 10**6
+        check(
+            item["instId"] == INST and prev <= quote <= due and quote <= row["receive_ns"],
+            "Funding: Terminbezug unklar",
+        )
+        if due >= start and prev < end:
+            intervals.add((prev, due))
+    check_span(stamps, start, end, 65 * NS, "Funding-Terminplan")
+    covered = start
+    last_due = None
+    expected = set()
+    for prev, due in sorted(intervals):
+        check(prev <= covered and due > prev, "Funding: Lücke im Terminplan")
+        check(last_due is None or prev == last_due, "Funding: widersprüchliche Terminintervalle")
+        last_due = due
+        if start <= prev < end:
+            expected.add(prev)
+        if start <= due < end:
+            expected.add(due)
+        covered = max(covered, due)
+    check(covered >= end, "Funding: Terminplan deckt Fenster nicht ab")
+    settled = {}
+    stamps = []
+    for row, data in comparison_rows(root, "fundinghistorie", start - 185 * NS, end):
+        stamps.append(row["receive_ns"])
+        for item in data:
+            when = int(item["fundingTime"]) * 10**6
+            if start <= when < end:
+                rate = D(item["realizedRate"])
+                check(
+                    item["instId"] == INST
+                    and rate.is_finite()
+                    and when <= row["receive_ns"]
+                    and (when not in settled or settled[when][0] == rate),
+                    "Funding: widersprüchliche Abrechnung",
+                )
+                settled.setdefault(when, (rate, ref(row)))
+    check_span(stamps, start, end, 185 * NS, "Funding-Historie")
+    check(set(settled) == expected, "Funding: endgültiger Satz oder Terminbeleg fehlt")
+    return settled
+
+
+def complete_comparison(source, db, root, start, end):
+    from bisect import bisect_right
+
+    state = read_window_state(db)
+    parent = sha((source / "beleg.json").read_bytes())
+    check(
+        end - start == 24000 * NS
+        and state["cursor"] == end - 1
+        and state["vorlauf_sha256"] == parent,
+        "400 Minuten oder gemeinsamer Ausgangsstand unbelegt",
+    )
+    held = load_accounting_session(source / "konto", require_present=True)
+    dp = ProductiveFuturesAccountingSessionV1.from_durable_dict(state["konto"])
+    trades = [
+        json.loads(raw) for (raw,) in db.execute("SELECT beleg FROM buchungen ORDER BY rowid")
+    ]
+    fills = {b["book"]["receive_ns"]: b for b in trades}
+    check(
+        list(fills) == sorted(fills)
+        and len(fills) == len(trades)
+        and dp.fill_order == held.fill_order + [b["fill"]["fill_id"] for b in trades],
+        "Fensterbuchungen passen nicht zum Konto",
+    )
+    markets = market_coverage(root, "mark", start, end, {})
+    books = market_coverage(root, "buch", start, end, fills)
+    times = [v[0] for v in markets]
+
+    def mark_at(ts):
+        # Latest exchange mark already received at the valuation time.
+        i = bisect_right(times, ts) - 1
+        check(i >= 0, "Zeitlich verfügbarer Bewertungsmark fehlt")
+        candidates = []
+        while i >= 0 and ts - times[i] <= 5 * NS:
+            candidates.append(markets[i])
+            i -= 1
+        check(candidates, "Bewertungsmark veraltet")
+        v = max(candidates, key=lambda row: (row[2]["exchange_ms"], row[0]))
+        check(ts - v[2]["exchange_ms"] * 10**6 <= 5 * NS, "Bewertungsmark veraltet")
+        return v
+
+    opening = markets[0]
+    check(
+        start - opening[2]["exchange_ms"] * 10**6 <= 5 * NS and held.mark_to_market(opening[3]).ok,
+        "Anfangsmark fehlt",
+    )
+    initial = held.portfolio_state()
+    size = held.contract.contract_size
+    check_context(root, start, end, held.contract)
+    signed = held.position.qty
+    check(
+        signed == 1 and held.position.side.value == "long" and dp.contract == held.contract,
+        "Gebundener Long-Ausgangsbestand fehlt",
+    )
+    positions = []
+    fees = D(0)
+    for b in trades:
+        f = b["fill"]
+        digest = dp.applied_fill_results[f["fill_id"]].fill_input_digest
+        check(read_fill(f).digest() == digest, "Fensterfill und bestätigte Buchhaltung weichen ab")
+        ts = b["book"]["receive_ns"]
+        qty, price = D(f["quantity"]), D(f["fill_price"])
+        target = D(b["nachher"])
+        check(
+            start <= ts < end
+            and D(b["vorher"]) == signed
+            and target == -signed
+            and qty == abs(target - signed)
+            and f["instrument_id"] == INST
+            and f["side"] == ("BUY" if target > signed else "SELL")
+            and D(f["fee"]) == qty * price * size * D(".0005"),
+            "Umkehrmenge oder Gebühr unbelegt",
+        )
+        signed = target
+        positions.append((ts, signed))
+        fees += D(f["fee"])
+    check(
+        fees == dp.cumulative_fees - held.cumulative_fees
+        and abs(signed) == dp.position.qty
+        and dp.position.side.value == ("long" if signed > 0 else "short"),
+        "Fensterkonto widerspricht Buchungen",
+    )
+    funding = []
+    cash = {"Double Play": D(0), "Durchgehend Long": D(0)}
+    for ts, (rate, proof) in sorted(funding_schedule(root, start, end).items()):
+        check(ts not in fills, "Funding und Umkehr zeitgleich: Positionsreihenfolge ungeklärt")
+        quantity = next((q for when, q in reversed(positions) if when < ts), D(1))
+        _, _, receipt, mark = mark_at(ts)
+        flows = {}
+        for arm, q in (("Double Play", quantity), ("Durchgehend Long", D(1))):
+            amount = -q * size * mark * rate
+            flows[arm] = dict(kontrakte=str(q), betrag_usdt=str(amount))
+            cash[arm] += amount
+        funding.append(
+            dict(
+                termin_ns=ts,
+                satz=str(rate),
+                historie=proof,
+                modellmark=str(mark),
+                markbeleg=receipt,
+                zahlungen=flows,
+            )
+        )
+    _, _, closing, price = mark_at(end - 1)
+    arms = {}
+    for arm, account in (("Double Play", dp), ("Durchgehend Long", held)):
+        fill_ids = list(account.fill_order)
+        check(
+            account.mark_to_market(price).ok and account.fill_order == fill_ids,
+            "Schlussbewertung fehlgeschlagen",
+        )
+        p = account.portfolio_state()
+        check(p.funding_pnl == initial.funding_pnl, "Funding bereits im Handelskonto enthalten")
+        equity = p.equity + cash[arm]
+        arms[arm] = dict(
+            seite=account.position.side.value,
+            kontrakte=str(account.position.qty),
+            einstand=str(account.position.entry_price),
+            anfang_usdt=str(initial.equity),
+            realisiert_im_fenster=str(p.realized_pnl - initial.realized_pnl),
+            offen_am_anfang=str(initial.unrealized_pnl),
+            offen_am_ende=str(p.unrealized_pnl),
+            gebuehren_usdt=str(p.cumulative_fees - initial.cumulative_fees),
+            funding_usdt=str(cash[arm]),
+            ende_usdt=str(equity),
+            netto_usdt=str(equity - initial.equity),
+            fills_im_fenster=len(fill_ids) - 1,
+        )
+    return dict(
+        status="ausgewertet",
+        instrument=INST,
+        start_ns=start,
+        ende_ns=end,
+        ausgangsbeleg_sha256=parent,
+        anfangsmark=opening[2],
+        schlussmark=closing,
+        schlusspreis=str(price),
+        schlussmarkalter_ns=end - closing["exchange_ms"] * 10**6,
+        markbeobachtungen=len(markets) - 1,
+        buchbeobachtungen=len(books) - 1,
+        umkehr_offen=state["offen"],
+        gebuehr_basispunkte=5,
+        funding=funding,
+        verlaeufe=arms,
+        differenz_double_play_minus_long_usdt=str(
+            D(arms["Double Play"]["netto_usdt"]) - D(arms["Durchgehend Long"]["netto_usdt"])
+        ),
+    )
+
+
+def open_comparison(window, start, end, reason):
+    put(window / "vergleich.json", dict(status="offen", start_ns=start, ende_ns=end, grund=reason))
+
+
+def continue_window(source_dir, feeds_root, window, start, end):
+    window.mkdir(exist_ok=True)
+    open_comparison(window, start, end, "Fenster oder Recorder-Abschluss ausstehend")
+    try:
+        process_window(source_dir, feeds_root, window, start, end)
+    except (
+        ValueError,
+        ArithmeticError,
+        KeyError,
+        TypeError,
+        IndexError,
+        RuntimeError,
+        OSError,
+        sqlite3.Error,
+    ) as exc:
+        open_comparison(window, start, end, str(exc))
+        if time.time_ns() < end:
+            raise
+    if time.time_ns() >= end:
+        # Seal the comparison only once the terminal diagnostic or measurement exists.
+        receipt = attest_current_ada()
+        put(
+            window / "gvef-beleg.json",
+            {
+                "receipt_id": receipt["id"],
+                "status": receipt["body"]["measurement"]["status"],
+                "known_ns": receipt["body"]["known_ns"],
+            },
+        )
+
+
+def process_window(source_dir, feeds_root, window, start, end):
+    status = read(source_dir / "dienststatus.json")
+    window.mkdir(exist_ok=True)
+    if not status.get("vor_stichtag_gespeichert") or not (
+        status.get("umkehr_offen") or status.get("letzter_frischer_mark_im_scope")
+    ):
+        put(
+            window / "status.json",
+            {"status": MISSING_OPENING_STATE, "start_ns": start},
+        )
+        open_comparison(window, start, end, MISSING_OPENING_STATE)
+        # The opening state is final. Keep the service alive until GVEF may attest the window.
+        while (remaining_ns := end - time.time_ns()) > 0:
+            time.sleep(min(60, remaining_ns / NS))
+        return
+    source = source_dir / status["letzter_stand"]
+    db = open_window(window, source, start, end)
+    try:
+        feeds = Feeds(
+            feeds_root, max(start - 360 * NS, read_window_state(db)["cursor"] - 360 * NS), end
+        )
+        while True:
+            done = (feeds_root.parent / "ende.json").is_file()
+            feeds.poll()
+            # Both market streams must have progressed beyond an event before
+            # replay commits their relative order. Final receipts close the streams.
+            frontier = min(feeds.frontier["mark"], feeds.frontier["buch"]) - 1
+            through = min(time.time_ns(), end - 1 if done else frontier)
+            cursor = read_window_state(db)["cursor"]
+            if through > cursor:
+                # Bound transaction length on catch-up after downtime.
+                horizon = through
+                for channel in ("mark", "buch"):
+                    pending = (
+                        row["receive_ns"]
+                        for row in feeds.rows[channel]
+                        if row["receive_ns"] > cursor
+                    )
+                    for index, stamp in enumerate(pending):
+                        if index == 63:
+                            horizon = min(horizon, stamp)
+                            break
+                window_batch(db, feeds, horizon)
+                for key, rows in feeds.rows.items():
+                    before = feeds.last(key, horizon)
+                    feeds.rows[key] = ([before] if before is not None else []) + [
+                        r for r in rows if r["receive_ns"] > horizon
+                    ]
+                if horizon < through:
+                    continue
+            state = read_window_state(db)
+            if state["cursor"] >= end - 1 or (time.time_ns() > end + 60 * NS and not done):
+                phase = (
+                    "Fenster beendet"
+                    if state["cursor"] >= end - 1 and done
+                    else "Recorder-Abschluss ausstehend"
+                )
+                put(
+                    window / "status.json",
+                    dict(
+                        status=phase,
+                        cursor_ns=state["cursor"],
+                        episode=state["episode"],
+                        seite=state["konto"]["position"]["side"],
+                        umkehr_offen=state["offen"],
+                    ),
+                )
+                if phase == "Fenster beendet":
+                    result = complete_comparison(source, db, feeds_root, start, end)
+                    put(window / "vergleich.json", result)
+                    return
+                if time.time_ns() > end + 3600 * NS:
+                    return
+            time.sleep(0.5)
+    finally:
+        db.close()
+
+
+def ada_source_class():
+    from src.evaluation.golden_vectors.integration.ada_window_receipt_v1 import CONTROL, MARKET
+
+    scheduled = Path(
+        "@OPERATOR_HOME@/Peak_Trade_Run_Evidence/runs/20261130-ada-400m/forschungsreplay"
+    )
+    return MARKET if BASE.resolve() == scheduled and CUTOFF == 1796022000000000000 else CONTROL
+
+
+def file_digest(path):
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def ada_evidence_inputs():
+    from src.evaluation.golden_vectors.integration.ada_window_receipt_v1 import (
+        DURATION_NS,
+        MARKET,
+    )
+
+    window = BASE / "fensterlauf"
+    report = window / "vergleich.json"
+    result = read(report)
+    start, end = CUTOFF, CUTOFF + DURATION_NS
+    check((result["start_ns"], result["ende_ns"]) == (start, end), "Fremdes ADA-Fenster")
+    source = {
+        "class": ada_source_class(),
+        "vergleich_sha256": file_digest(report),
+        "replay_sha256": file_digest(Path(__file__)),
+        "core_revision": REV,
+    }
+    if result["status"] == "ausgewertet":
+        root = BASE.parent / "marktdaten"
+        status = read(BASE / "fensterstart/dienststatus.json")
+        check(status["vor_stichtag_gespeichert"], "ADA-Anfangsstand fehlt")
+        snapshot = BASE / "fensterstart" / status["letzter_stand"]
+        initial = verify(snapshot)
+        close = BASE.parent / "ende.json"
+        if source["class"] == MARKET:
+            check(
+                initial["probe"] is False
+                and read(close)["phase"].startswith("Aufzeichnung beendet"),
+                "Öffentliches ADA-Archiv nicht bestätigt",
+            )
+        files = [
+            p
+            for key in (*SOURCES, "funding", "fundinghistorie")
+            for p in sorted(root.glob("segment-*/" + key + ".jsonl"))
+        ]
+        source["marktdaten_sha256"] = {str(p.relative_to(root)): file_digest(p) for p in files}
+        source["recorder_abschluss_sha256"] = file_digest(close)
+        db = sqlite3.connect((window / "replay.sqlite").as_uri() + "?mode=ro", uri=True)
+        try:
+            db.execute("BEGIN")
+            reproduced = complete_comparison(snapshot, db, root, start, end)
+            check(reproduced == result, "ADA-Vergleich nicht reproduzierbar")
+            source["checkpoint_sha256"] = db.execute(
+                "SELECT digest FROM checkpoint WHERE id=1"
+            ).fetchone()[0]
+            source["buchungen_sha256"] = sha(
+                json.dumps(
+                    [
+                        json.loads(v)
+                        for (v,) in db.execute("SELECT beleg FROM buchungen ORDER BY rowid")
+                    ],
+                    sort_keys=True,
+                ).encode()
+            )
+        finally:
+            db.close()
+    return result, source
+
+
+def attest_current_ada():
+    from src.evaluation.golden_vectors.integration.ada_window_receipt_v1 import attest_ada_window_v1
+    from src.evaluation.golden_vectors.integration.domain_result_binding_v1 import binding_digest_v1
+    from src.evaluation.golden_vectors.integration.evaluation_receipt_v1 import EvaluationReceiptArchiveV1
+
+    result, source = ada_evidence_inputs()
+    root = BASE / "fensterlauf/gvef-ada"
+    now_ns = time.time_ns()
+    check(now_ns >= result["ende_ns"], "ADA-Fenster noch offen")
+    # Persist the first knowledge time before publishing either the receipt or its index.
+    key = binding_digest_v1("ada_window_first_confirmation", {"source": source, "result": result})
+    archive = EvaluationReceiptArchiveV1(root)
+    relative = Path("erstbestaetigung") / (key + ".json")
+    stamp = archive.safe_path_v1(relative)
+    if not stamp.exists():
+        archive.publish_v1(relative, {"known_ns": now_ns})
+    known_ns = read(stamp)["known_ns"]
+    check(result["ende_ns"] <= known_ns <= now_ns, "Ungültige ADA-Erstbestätigung")
+    return attest_ada_window_v1(root, result, source, known_ns)
+
+
+def read_receipt_json(path, label):
+    def unique_fields(pairs):
+        fields = {}
+        for name, value in pairs:
+            check(
+                name not in fields,
+                f"ADA-Auswahl mit Beleg offen: {name} im {label} mehrfach vorhanden",
+            )
+            fields[name] = value
+        return fields
+
+    return json.loads(path.read_bytes(), object_pairs_hook=unique_fields)
+
+
+def select_ada_followup(next_start_ns, agenda, with_receipt):
+    from src.evaluation.golden_vectors.integration.ada_window_receipt_v1 import KIND
+    from src.evaluation.golden_vectors.integration.domain_result_binding_v1 import (
+        binding_digest_v1,
+        exact_bytes_v1,
+    )
+    from src.evaluation.golden_vectors.integration.evaluation_receipt_v1 import (
+        EvaluationReceiptArchiveV1,
+    )
+    from src.experiments.canonical_meta_learning_v1 import select_ada_offline_study_v1
+
+    receipt = None
+    if with_receipt:
+        result, source = ada_evidence_inputs()
+        root = BASE / "fensterlauf/gvef-ada"
+        pointer = read_receipt_json(BASE / "fensterlauf/gvef-beleg.json", "Fensterverweis")
+        check(
+            isinstance(pointer, dict) and pointer.keys() == {"receipt_id", "status", "known_ns"},
+            "ADA-Auswahl mit Beleg offen: Unerwartete Felder im Fensterverweis",
+        )
+        check(
+            type(pointer["known_ns"]) is int,
+            "ADA-Auswahl mit Beleg offen: known_ns im Fensterverweis muss eine JSON-Ganzzahl sein",
+        )
+        ident = pointer["receipt_id"]
+        archive = EvaluationReceiptArchiveV1(root)
+        body = archive.get_v1(KIND, ident)
+        record_path = archive.safe_path_v1(Path("records") / KIND / (ident + ".json"))
+        record = read_receipt_json(record_path, "archivierten GVEF-Beleg")
+        # Bind the duplicate-aware read to the same record verified by the archive.
+        check(
+            exact_bytes_v1(record) == exact_bytes_v1({"kind": KIND, "digest": ident, "body": body}),
+            "ADA-Auswahl mit Beleg offen: Archivbeleg beim Einlesen verändert",
+        )
+        # Fields issued by attest_ada_window_v1 for gvef_ada_double_play_window.v1.
+        body_fields = {
+            "schema_version", "authority", "protocol", "measurement_terms",
+            "instrument", "source", "measurement", "known_ns",
+        }
+        check(
+            isinstance(body, dict) and body.keys() == body_fields,
+            "ADA-Auswahl mit Beleg offen: Feldmenge im body des Archivbelegs ungültig",
+        )
+        check(
+            type(body.get("known_ns")) is int,
+            "ADA-Auswahl mit Beleg offen: known_ns im Archivbeleg muss eine JSON-Ganzzahl sein",
+        )
+        check(
+            body["source"] == source
+            and body["measurement"] == result
+            and pointer["known_ns"] == body["known_ns"]
+            and pointer["status"] == result["status"],
+            "Aktueller ADA-Vergleich passt nicht zum eingefrorenen GVEF-Beleg",
+        )
+        # GVEF indexes the attested input before adding the first knowledge time.
+        evidence = body.copy()
+        del evidence["known_ns"]
+        key = binding_digest_v1("ada_attestation_input", evidence)
+        index_path = archive.safe_path_v1(Path("by_input") / (key + ".json"))
+        check(index_path.is_file(), "ADA-Auswahl mit Beleg offen: Archivindex fehlt")
+        index = read_receipt_json(index_path, "Archivindex")
+        check(
+            index == {"receipt_id": ident},
+            "ADA-Auswahl mit Beleg offen: Fensterverweis und Archivindex widersprechen sich",
+        )
+        receipt = {"id": ident, "body": body}
+    decision = time.time_ns()
+    check(decision >= CUTOFF + 24000 * NS, "Auswahl vor Ende des ADA-Fensters")
+    selected = select_ada_offline_study_v1(
+        agenda=agenda,
+        source_class=ada_source_class(),
+        decision_ns=decision,
+        next_start_ns=next_start_ns,
+        receipt=receipt,
+    )
+    ident = binding_digest_v1("ada_follow_up_selection", selected)
+    archive = EvaluationReceiptArchiveV1(BASE / "folgeversuche")
+    archive.publish_v1(Path(ident + ".json"), selected)
+    return selected
+
+
+def main():
+    os.umask(0o077)
+    cli = argparse.ArgumentParser()
+    cli.add_argument("mode", choices=["dienst", "probe", "lesen", "probe-lesen", "folgeversuch"])
+    cli.add_argument(
+        "--plan", type=Path, help="JSON mit start_ns und geordneten Forschungsfragen (agenda)"
+    )
+    cli.add_argument("--ohne-beleg", action="store_true")
+    args = cli.parse_args()
+    mode = args.mode
+    check(
+        subprocess.check_output(["/usr/bin/git", "rev-parse", "HEAD"], text=True).strip() == REV,
+        "Unerwartete Replay-Codeversion",
+    )
+    trial = mode in ("probe", "probe-lesen")
+    if mode == "folgeversuch":
+        if args.plan is None:
+            cli.error("--plan fehlt")
+        plan = read(args.plan)
+        with (BASE / "fensterstart/sperre").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            selection = select_ada_followup(plan["start_ns"], plan["agenda"], not args.ohne_beleg)
+        print(json.dumps(selection, indent=2))
+        return
+    out = BASE / ("einrichtungsprobe" if trial else "fensterstart")
+    if mode in ("lesen", "probe-lesen"):
+        p = last_state(out)
+        check(p is not None, "Kein gespeicherter Stand")
+        v = verify(p)
+        print(
+            json.dumps(
+                {
+                    k: v[k]
+                    for k in (
+                        "episode",
+                        "generation",
+                        "fill",
+                        "scope",
+                        "equity_usdt",
+                        "umkehr_offen",
+                        "probe",
+                    )
+                },
+                indent=2,
+            )
+        )
+        return
+    out.mkdir(exist_ok=True)
+    with (out / "sperre").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if trial:
+            feeds = Feeds(BASE.parent / "einrichtungsprobe", 0, 2**63 - 1)
+            feeds.poll()
+            ticks = [r["receive_ns"] for r in feeds.rows["mark"]]
+            begin = ticks[0]
+            for now in sorted(r["receive_ns"] for rows in feeds.rows.values() for r in rows):
+                advance(feeds, out, begin, 2**63 - 1, now, True)
+            verify(last_state(out))
+            return
+        begin = CUTOFF - 20 * NS
+        if (out / "dienststatus.json").exists() and read(out / "dienststatus.json").get(
+            "status"
+        ) == "Prüfung nach Stichtag":
+            continue_window(
+                out,
+                BASE.parent / "marktdaten",
+                BASE / "fensterlauf",
+                CUTOFF,
+                CUTOFF + 400 * 60 * NS,
+            )
+            return
+        if time.time_ns() < begin:
+            from src.evaluation.golden_vectors.integration import ada_window_receipt_v1
+            from src.experiments import canonical_meta_learning_v1
+
+            put(
+                out / "dienststatus.json",
+                {
+                    "status": "bereit",
+                    "kauf_ab_ns": begin,
+                    "stichtag_ns": CUTOFF,
+                    "revision": REV,
+                    "replay_sha256": sha(Path(__file__).read_bytes()),
+                    "gvef_sha256": file_digest(Path(ada_window_receipt_v1.__file__)),
+                    "meta_sha256": file_digest(Path(canonical_meta_learning_v1.__file__)),
+                },
+            )
+        while time.time_ns() < begin - 15 * NS:
+            time.sleep(min(60, max(0, (begin - 15 * NS - time.time_ns()) / NS)))
+        feeds = Feeds(BASE.parent / "marktdaten", begin - 360 * NS, CUTOFF)
+        while time.time_ns() < CUTOFF:
+            feeds.poll()
+            now = time.time_ns()
+            if now < CUTOFF:
+                advance(feeds, out, begin, CUTOFF, now - 100_000_000, False)
+            time.sleep(0.08)
+        latest = last_state(out)
+        state = verify(latest) if latest else None
+        timely = bool(
+            latest and latest.stat().st_ctime_ns < CUTOFF and state["written_ns"] < CUTOFF
+        )
+        feeds.poll()
+        final_mark = feeds.last("mark", CUTOFF - 1)
+        tail_confirmed = bool(
+            state
+            and final_mark
+            and final_mark["exchange_ms"] == state["scope"]["mark"]["exchange_ms"]
+            and float(final_mark["data"][0]["markPx"]) == state["scope"]["geometry"]["mark_price"]
+            and CUTOFF - final_mark["exchange_ms"] * 10**6 <= 5 * NS
+        )
+        put(
+            out / "dienststatus.json",
+            {
+                "status": "Prüfung nach Stichtag",
+                "vor_stichtag_gespeichert": timely,
+                "letzter_stand": latest.name if latest else None,
+                "umkehr_offen": state["umkehr_offen"] if state else None,
+                "letzter_frischer_mark_im_scope": tail_confirmed,
+                "regime": state["scope"]["seal"]["regime_post"] if state else None,
+                "letzter_gespeicherter_mark": state["scope"]["mark"] if state else None,
+                "letzter_aufgezeichneter_mark": ref(final_mark) if final_mark else None,
+                "geprueft_ns": time.time_ns(),
+            },
+        )
+
+        continue_window(
+            out, BASE.parent / "marktdaten", BASE / "fensterlauf", CUTOFF, CUTOFF + 400 * 60 * NS
+        )
+
+
+if __name__ == "__main__":
+    main()

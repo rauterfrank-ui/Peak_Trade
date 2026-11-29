@@ -1,0 +1,162 @@
+"""Übergabe einer archivierten ADA-Meta-Auswahl an zwei getrennte lokale Dienste."""
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import plistlib
+import runpy
+import subprocess
+import sys
+import tempfile
+import time
+
+from src.evaluation.golden_vectors.integration.ada_window_receipt_v1 import CONTROL, MARKET, KIND
+from src.evaluation.golden_vectors.integration.domain_result_binding_v1 import binding_digest_v1, exact_bytes_v1
+from src.evaluation.golden_vectors.integration.evaluation_receipt_v1 import EvaluationReceiptArchiveV1
+from src.experiments.canonical_meta_learning_v1 import ADA_REPLICATION, select_ada_offline_study_v1
+
+HERE = Path(__file__).resolve().parent
+PARENT = HERE.parent
+REPO = Path("@PINNED_CHECKOUT@")
+REV = "be44b8d193c45a0e18e8720e96a9276208d17954"
+REPLAY_SHA = "3d7299fce65903d6820f03a58bfee7d9e3361f1c409f8d3a4187ca257493851f"
+RECORDER_SHA = "e38377ae16a3f6cc691e15c0f4222437adffef287cc2c123f8b66ea214b2e8ac"
+AGENTS = Path.home() / "Library/LaunchAgents"
+DOMAIN = f"gui/{os.getuid()}"
+BOOT = 'import runpy,sys; p=sys.argv.pop(1); runpy.run_path(p,run_name="__main__")'
+
+
+def require(value, message):
+    if not value:
+        raise ValueError(message)
+
+
+def checked_source(path, digest):
+    raw = path.read_bytes()
+    require(hashlib.sha256(raw).hexdigest() == digest, f"Revision geändert: {path}")
+    return raw.decode()
+
+
+def immutable(path, raw):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent) as stream:
+        stream.write(raw)
+        stream.flush()
+        os.fsync(stream.fileno())
+        try:
+            os.link(stream.name, path)
+        except FileExistsError:
+            require(path.read_bytes() == raw, f"Bestehender Inhalt weicht ab: {path}")
+
+
+def register(job, role, script, args):
+    label = f"local.peaktrade.ada.{job.name}.{role}"
+    plist = AGENTS / (label + ".plist")
+    payload = dict(Label=label, WorkingDirectory=str(REPO),
+                   ProgramArguments=[str(REPO / "scripts/pt"), "-B", "-c", BOOT, str(script), *args],
+                   StandardErrorPath=str(job / (role + ".stderr")),
+                   StandardOutPath=str(job / (role + ".stdout")),
+                   RunAtLoad=True, KeepAlive={"SuccessfulExit": False}, ThrottleInterval=5)
+    immutable(plist, plistlib.dumps(payload))
+    service = DOMAIN + "/" + label
+    if subprocess.run(["launchctl", "print", service], capture_output=True).returncode:
+        subprocess.run(["launchctl", "bootstrap", DOMAIN, str(plist)], check=True)
+    return service
+
+
+def stage(job, candidate):
+    # Make the dated parent inputs immutable for this request. Only the window,
+    # episode identity, isolated paths and observation of window entry vary.
+    replay = checked_source(PARENT / "vorlauf.py", REPLAY_SHA)
+    recorder = checked_source(PARENT.parent / "aufzeichnen.py", RECORDER_SHA)
+    base = job / "forschungsreplay"
+    study = candidate["experiment_request_id"]
+    start = candidate["start_ns"]
+    end = candidate["end_ns"]
+    replay = replay.replace('CUTOFF = int(datetime(2026, 11, 30, 7, tzinfo=timezone.utc).timestamp()) * NS',
+                            f'CUTOFF = {start}')
+    replay = replay.replace('("probe" if trial else "20261130")', f'("probe" if trial else "{study}")')
+    a = replay.index('    scheduled = Path(', replay.index('def ada_source_class'))
+    b = replay.index('\n\n', a)
+    replay = replay[:a] + (f'    check(BASE == Path({str(base)!r}) and CUTOFF == {start}, "Fremdes Folgefenster")\n'
+                           f'    return {candidate["source_class"]!r}') + replay[b:]
+    line = '    status = read(source_dir / "dienststatus.json")'
+    entry = '''    status = read(source_dir / "dienststatus.json")
+    from src.evaluation.golden_vectors.integration.evaluation_receipt_v1 import EvaluationReceiptArchiveV1
+    proof = window / "versuchsstart.json"
+    if not proof.exists():
+        actual = time.time_ns()
+        check(start <= actual < end, "Kein beobachteter Start im Folgefenster")
+        EvaluationReceiptArchiveV1(window).publish_v1(Path(proof.name), dict(
+            experiment_request_id=STUDY_ID, planned_start_ns=start, actual_start_ns=actual,
+            pid=os.getpid(), revision=REV, source_class=ada_source_class(),
+            research_path="repeat_double_play_vs_continuous_long"))
+'''
+    anchor = 'def process_window(source_dir, feeds_root, window, start, end):\n' + line
+    require(replay.count(anchor) == 1, "Replay-Einstieg unklar")
+    replay = replay.replace(anchor, anchor.split('\n')[0] + '\n' + entry.replace("STUDY_ID", repr(study)))
+    immutable(base / "vorlauf.py", replay.encode())
+    first = recorder.index("WARMUP = ")
+    last = recorder.index("# Independent", first)
+    recorder = recorder[:first] + f"START = {start} / 10**9\nWARMUP = START - 4800\nEND = {end} / 10**9\n" + recorder[last:]
+    immutable(job / "aufzeichnen.py", recorder.encode())
+
+
+def dispatch(selection, source_class):
+    require(selection["receipt_id"] and selection["authority"] == "RESEARCH_ONLY", "Keine operative Belegauswahl")
+    c = selection["selected"]
+    require(c["research_path"] == ADA_REPLICATION and c["source_class"] == source_class, "Keine ADA-Wiederholung dieser Quellklasse")
+    ident = binding_digest_v1("ada_offline_study", {k: v for k, v in c.items() if k != "experiment_request_id"})
+    require(c["experiment_request_id"] == ident, "Falsche Versuchs-ID")
+    job = HERE / ("versuche" if source_class == MARKET else "kontrollen") / ident
+    job.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with (job / "sperre").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        immutable(job / "auswahl.json", exact_bytes_v1(selection))
+        proof = job / "forschungsreplay/fensterlauf/versuchsstart.json"
+        if proof.exists():
+            return job
+        require(time.time_ns() < c["start_ns"], "Geplanter Start verstrichen")
+        stage(job, c)
+        if source_class == MARKET:
+            register(job, "markt", job / "aufzeichnen.py", [])
+        register(job, "replay", job / "forschungsreplay/vorlauf.py", ["dienst"])
+    return job
+
+
+def submit(path):
+    checked_source(PARENT / "vorlauf.py", REPLAY_SHA)
+    r = runpy.run_path(str(PARENT / "vorlauf.py"))
+    s = r["read_receipt_json"](path, "Auswahl")
+    ident = binding_digest_v1("ada_follow_up_selection", s)
+    require(path.resolve() == (PARENT / "folgeversuche" / (ident + ".json")), "Fremde Auswahldatei")
+    result, source = r["ada_evidence_inputs"]()
+    require(source["class"] == MARKET and source["core_revision"] == REV, "Falsche Laufquelle")
+    root = PARENT / "fensterlauf"
+    archive = EvaluationReceiptArchiveV1(root / "gvef-ada")
+    rid = s["receipt_id"]
+    body = archive.get_v1(KIND, rid)
+    strict = r["read_receipt_json"]
+    record = strict(archive.safe_path_v1(Path("records") / KIND / (rid + ".json")), "Archivbeleg")
+    require(exact_bytes_v1(record) == exact_bytes_v1(dict(kind=KIND, digest=rid, body=body)), "Archivbeleg uneindeutig")
+    known = body["known_ns"]
+    evidence = {k: v for k, v in body.items() if k != "known_ns"}
+    require(set(evidence) == {"schema_version","authority","protocol","measurement_terms","instrument","source","measurement"}
+            and type(known) is int and exact_bytes_v1(body["source"]) == exact_bytes_v1(source)
+            and exact_bytes_v1(body["measurement"]) == exact_bytes_v1(result), "Beleg passt nicht zum Fenster")
+    key = binding_digest_v1("ada_attestation_input", evidence)
+    pointer = strict(root / "gvef-beleg.json", "Fensterverweis")
+    require(exact_bytes_v1(pointer) == exact_bytes_v1(dict(known_ns=known, status=result["status"], receipt_id=rid))
+            and strict(archive.safe_path_v1(Path("by_input") / (key + ".json")), "Archivindex") == {"receipt_id":rid}, "Belegzuordnung offen")
+    require(s["decision_ns"] <= time.time_ns(), "Entscheidung in der Zukunft")
+    expected = select_ada_offline_study_v1(agenda=s["input_agenda"], source_class=MARKET,
+                 decision_ns=s["decision_ns"], next_start_ns=s["selected"]["start_ns"], receipt={"id":rid,"body":body})
+    require(exact_bytes_v1(expected) == exact_bytes_v1(s), "Auswahl nicht reproduzierbar")
+    return dispatch(s, MARKET)
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    require(subprocess.check_output(["/usr/bin/git","rev-parse","HEAD"], cwd=REPO, text=True).strip() == REV, "Revision abweichend")
+    print(submit(Path(sys.argv[1])))

@@ -1,0 +1,159 @@
+"""Zeitlich begrenzte, öffentliche ADA-Forschungsaufzeichnung. Nur Python-Standardbibliothek."""
+import concurrent.futures
+import fcntl
+import hashlib
+import json
+import os
+import tempfile
+import time
+from datetime import datetime, timezone
+from decimal import Decimal
+from pathlib import Path
+from urllib.parse import urlencode
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+ROOT = Path(__file__).resolve().parent
+NATIVE = "ADA-USDT-SWAP"
+HOST = "https://eea.okx.com"
+UTC = timezone.utc
+WARMUP = datetime(2026, 11, 30, 5, 40, tzinfo=UTC).timestamp()
+START = datetime(2026, 11, 30, 7, 0, tzinfo=UTC).timestamp()
+END = datetime(2026, 11, 30, 13, 40, tzinfo=UTC).timestamp()
+# Independent public snapshots. Every observation retains its own clocks.
+SOURCES = {
+    "mark": ("/api/v5/public/mark-price", {"instType": "SWAP", "instId": NATIVE}, 1),
+    "buch": ("/api/v5/market/books", {"instId": NATIVE, "sz": 20}, 1),
+    "index": ("/api/v5/market/index-tickers", {"instId": "ADA-USDT"}, 1),
+    "markminuten": ("/api/v5/market/history-mark-price-candles", {"instId": NATIVE, "bar": "1m", "limit": 100}, 30),
+    "kerzen": ("/api/v5/market/candles", {"instId": NATIVE, "bar": "1m", "limit": 100}, 30),
+    "kontrakt": ("/api/v5/public/instruments", {"instType": "SWAP", "instId": NATIVE}, 300),
+    "funding": ("/api/v5/public/funding-rate", {"instId": NATIVE}, 60),
+    "fundinghistorie": ("/api/v5/public/funding-rate-history", {"instId": NATIVE, "limit": 10}, 180),
+    "uhr": ("/api/v5/public/time", {}, 60),
+}
+
+def utc(t):
+    return datetime.fromtimestamp(t, UTC).isoformat()
+
+def phase(t):
+    if t < START:
+        return "Vorlauf"
+    return "Messfenster" if t <= END else "Nachlauf"
+
+def publish(path, data):
+    with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False) as f:
+        json.dump(data, f, indent=2, ensure_ascii=False)
+        f.write("\n")
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(f.name, path)
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+def observe(key, opener):
+    path, params, _ = SOURCES[key]
+    url = HOST + path + ("?" + urlencode(params) if params else "")
+    headers = {"User-Agent": "PeakTrade-Offline-Research/1", "Accept": "application/json", "Cache-Control": "no-cache"}
+    req = Request(url, headers=headers, method="GET")
+    rec = {"source": key, "url": url, "start_ns": time.time_ns(), "start_mono_ns": time.monotonic_ns()}
+    try:
+        with opener.open(req, timeout=6) as response:
+            raw = response.read(500001)
+            rec.update(receive_ns=time.time_ns(), receive_mono_ns=time.monotonic_ns(), http=response.status)
+            if response.geturl() != url or len(raw) > 500000:
+                raise ValueError("Antwort-URL oder Größe unerwartet")
+        rec.update(raw=raw.decode("utf-8"), sha256=hashlib.sha256(raw).hexdigest())
+        data = json.loads(raw)
+        if data.get("code") != "0" or not data.get("data"):
+            raise ValueError("Unvollständige öffentliche OKX-Antwort")
+        row = data["data"][0]
+        if isinstance(row, dict) and "instId" in row and row["instId"] != params.get("instId"):
+            raise ValueError("Instrument stimmt nicht überein")
+        if key in ("mark", "buch", "index"):
+            stamp = int(row["ts"])
+            age_ms = (rec["receive_ns"] - stamp * 1000000) / 1000000
+            rec.update(exchange_ms=stamp, age_at_receive_ms=age_ms)
+            if not 0 <= age_ms <= 5000:
+                raise ValueError("Marktdaten außerhalb des Frischefensters")
+            if key == "buch":
+                for side in ("bids", "asks"):
+                    levels = [(Decimal(v[0]), Decimal(v[1])) for v in row[side]]
+                    prices = [price for price, _ in levels]
+                    if (len(levels) != 20 or any(min(level) <= 0 for level in levels)
+                            or prices != sorted(set(prices), reverse=side=="bids")):
+                        raise ValueError("Orderbuchtiefe oder Sortierung unvollständig")
+                if Decimal(row["bids"][0][0]) >= Decimal(row["asks"][0][0]):
+                    raise ValueError("Gekreuztes Orderbuch")
+            elif Decimal(row["markPx" if key == "mark" else "idxPx"]) <= 0:
+                raise ValueError("Preis ungültig")
+        if key in ("kerzen", "markminuten"):
+            finals = sorted(int(r[0]) for r in data["data"] if r[-1]=="1" and Decimal(r[4])>0)
+            if len(finals)<61 or any(b-a!=60000 for a,b in zip(finals[-61:],finals[-60:])):
+                raise ValueError("Vorlauf ohne 61 zusammenhängende finale Minuten")
+            rec["last_final_open_ms"] = finals[-1]
+        rec["valid"] = True
+    except Exception as exc:
+        rec.update(valid=False, error=f"{type(exc).__name__}: {exc}", error_ns=time.time_ns())
+    rec["phase_by_receive"] = phase(rec.get("receive_ns", rec.get("error_ns", rec["start_ns"]))/1e9)
+    return rec
+
+def collect(key, folder, until, probe):
+    opener = build_opener(NoRedirect())
+    n = good = 0
+    started = time.monotonic()
+    interval = SOURCES[key][2]
+    with (folder/(key+".jsonl")).open("x", buffering=1) as log:
+        while time.time() < until:
+            begin = time.monotonic()
+            rec = observe(key, opener)
+            n += 1
+            good += int(rec["valid"])
+            log.write(json.dumps(rec, separators=(",", ":"))+"\n")
+            if n == 1 or time.monotonic()-started >= 10:
+                log.flush()
+                os.fsync(log.fileno())
+                started = time.monotonic()
+            if probe and n >= (4 if key in ("mark","buch","index") else 1):
+                break
+            delay = interval - (time.monotonic()-begin) if rec["valid"] else min(interval, 2)
+            time.sleep(max(0,min(until-time.time(),delay)))
+        log.flush()
+        os.fsync(log.fileno())
+    return {"samples":n, "valid":good}
+
+def capture(parent, until, probe=False):
+    parent.mkdir(exist_ok=True)
+    folder = Path(tempfile.mkdtemp(prefix="segment-", dir=parent))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(SOURCES)) as workers:
+        tasks = {key:workers.submit(collect,key,folder,until,probe) for key in SOURCES}
+        summary = {key:future.result() for key,future in tasks.items()}
+    publish(folder/"bilanz.json",summary)
+    return folder,summary
+
+def run():
+    os.umask(0o077)
+    with (ROOT/"recorder.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if (ROOT/"ende.json").exists():
+            return
+        if time.time() < WARMUP:
+            if not (ROOT/"starttest.json").exists():
+                folder, results = capture(ROOT/"einrichtungsprobe", time.time()+20, probe=True)
+                if any(v["valid"] < (3 if k in ("mark","buch","index") else 1) for k,v in results.items()):
+                    raise RuntimeError(f"Vorprüfung unvollständig: {folder}")
+                publish(ROOT/"starttest.json", {"ordner":folder.name, "ergebnis":results, "utc":utc(time.time())})
+            publish(ROOT/"status.json",{"phase":"Scharf","vorlauf_utc":utc(WARMUP),"start_utc":utc(START),"ende_utc":utc(END)})
+            while time.time() < WARMUP:
+                time.sleep(min(30,max(0,WARMUP-time.time())))
+        if time.time() >= END:
+            publish(ROOT/"ende.json", {"phase":"Zeitfenster beendet; Datenabdeckung prüfen","utc":utc(time.time())})
+            return
+        actual = time.time()
+        publish(ROOT/"status.json",{"phase":"Aufzeichnung","start_des_segments_utc":utc(actual),"start_utc":utc(START),"ende_utc":utc(END)})
+        # Short post-roll is flagged and cannot be used for an earlier decision.
+        folder,summary = capture(ROOT/"marktdaten", END+7)
+        publish(ROOT/"ende.json",{"phase":"Aufzeichnung beendet; Datenabdeckung prüfen","letztes_segment":folder.name,"utc":utc(time.time()),"bilanz_letztes_segment":summary})
+if __name__ == "__main__":
+    run()
