@@ -84,7 +84,7 @@
     {
       "path": ".github/workflows/scheduled-offline-research.yml",
       "before_sha256": null,
-      "sha256": "945a4c59c2a71b9ec79d632b63acb3d283bef4d0fb6bc4199603b08f894686e7"
+      "sha256": "a75278320a251e6f8cc8e2cbea30ecf7c6914f1b254d678ac05e8174ee25e6dc"
     },
     {
       "path": ".github/workflows/test-health-automation.yml",
