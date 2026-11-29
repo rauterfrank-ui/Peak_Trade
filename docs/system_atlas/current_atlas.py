@@ -212,6 +212,7 @@ OWNER_ADJUDICATION_CONFIG_DELTA = {
     "config/governance/current_productive_bounded_continuous_run_and_fresh_c1_get_owner_go_v1_decision.json": "efc3a5f485d93573a1aa55332ff6fb782103138acc1601bc6138258b0db2808d",
     "config/governance/explicit_owner_adjudicated_nonproductive_contract_change_authorization_v1.json": "a3528a9f935658292498db899187c936c177fe91cf51048f466e71bbc18a185a",
 }
+SCHEDULED_OFFLINE_RESEARCH_PROFILE = "config/research/github_scheduled_offline_research_v1.json"
 CAP23_SELECTION_VALIDITY_CONFIG = "config/ops/single_selected_future_policy_v1.toml"
 CAP23_CONSTANTS = "src/ops/single_selected_future_policy_v1/constants_v1.py"
 
@@ -263,6 +264,7 @@ def validate_development_binding(root, model, frozen, changed, extras, cleanup):
             or rel in RETIRED_AUTOMATION_CONFIG_DELTAS
             or rel in WALLCLOCK_DURATION_CONFIG_DELTA
             or rel in OWNER_ADJUDICATION_CONFIG_DELTA
+            or rel == SCHEDULED_OFFLINE_RESEARCH_PROFILE
             or rel == CAP23_SELECTION_VALIDITY_CONFIG
         ), rel
         expected_before = frozen.get(rel, {}).get("sha256")
