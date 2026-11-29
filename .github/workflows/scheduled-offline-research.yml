@@ -15,6 +15,9 @@ concurrency:
 jobs:
   delivery:
     runs-on: ubuntu-latest
+    outputs:
+      market-name: ${{ steps.delivery.outputs.name }}
+      created: ${{ steps.clock.outputs.created }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
@@ -39,9 +42,11 @@ jobs:
           pythonLocation: ${{ github.workspace }}/.venv
           PT_SKIP_TRADING_PREFLIGHT: "1"
         run: ./scripts/pt -m scripts.ops.scheduled_research_market_data_v1 --output "$RUNNER_TEMP/input" --run-created-at "$RUN_CREATED"
+      - id: delivery
+        run: echo "name=market-input-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: market-input-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ${{ steps.delivery.outputs.name }}
           path: ${{ runner.temp }}/input
           if-no-files-found: error
           retention-days: 90
@@ -61,15 +66,37 @@ jobs:
       - run: uv sync --locked --dev --python "$pythonLocation/bin/python"
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: market-input-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ${{ needs.delivery.outputs.market-name }}
           path: ${{ runner.temp }}/input
+      - name: Restore the previous successful scheduled campaign
+        id: history
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CREATED: ${{ needs.delivery.outputs.created }}
+        run: |
+          set -euo pipefail
+          previous=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/scheduled-offline-research.yml/runs" \
+            -f event=schedule -f branch=main -f status=success -f "created=<$CREATED" -F per_page=1 \
+            --jq '.workflow_runs[0] | select(. != null) | [.id, .run_attempt] | @tsv')
+          if [[ -n "$previous" ]]; then
+            read -r prior_id prior_attempt <<< "$previous"
+            gh run download "$prior_id" -n "offline-research-$prior_id-$prior_attempt" -D "$RUNNER_TEMP/previous"
+            echo "id=$prior_id" >> "$GITHUB_OUTPUT"
+          fi
       - name: Measure the hypotheses and read their lineage
         env:
           PT_RUNTIME_MODE: provisioned
           pythonLocation: ${{ github.workspace }}/.venv
           PT_SKIP_TRADING_PREFLIGHT: "1"
-        run: ./scripts/pt -m scripts.ops.run_scheduled_offline_research_v1 --delivery "$RUNNER_TEMP/input" --output "$RUNNER_TEMP/research"
+          PREVIOUS: ${{ steps.history.outputs.id }}
+        run: |
+          args=()
+          if [[ -n "$PREVIOUS" ]]; then
+            args+=(--previous "$RUNNER_TEMP/previous" --previous-run "$PREVIOUS")
+          fi
+          ./scripts/pt -m scripts.ops.run_scheduled_offline_research_v1 --delivery "$RUNNER_TEMP/input" --output "$RUNNER_TEMP/research" "${args[@]}"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ !cancelled() }}
         with:
           name: offline-research-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/research
