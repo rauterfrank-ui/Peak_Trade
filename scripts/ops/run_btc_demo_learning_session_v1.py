@@ -1,24 +1,15 @@
-"""Prepare offline, or explicitly run the original bounded host and its DDO/GVEF tail."""
+"""Historical offline research helpers for previously retained BTC originals."""
 
 import argparse
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 import json
 from pathlib import Path
-import time
 
 from scripts.ops.nonlive_gvef_companion_v1 import research_digest
-from scripts.ops.run_btc_demo_bounded_host_v1 import (
-    BtcDemoHostStartV1,
-    BtcDemoRuntimeV1,
-    macos_demo_signer_v1,
-    prepare_btc_demo_host_v1,
-    run_btc_demo_bounded_host_v1,
-)
 from scripts.ops.run_recurrent_offline_research_v1 import (
     ResearchCampaignV1,
     tick_research_campaign_v1,
 )
-from src.experiments.canonical_experiment_identity_v1 import inspect_code_provenance_v1
 from src.ops.btc_demo_session_control_v1 import utc_v1
 from src.ops.canonical_durable_authorization_lifecycle_and_revocation_v1.atomic_io_v1 import (
     atomic_write_json,
@@ -124,68 +115,12 @@ def finish_btc_learning_v1(config, draft, registration, *, code, now=None, expec
     return receipt
 
 
-def run_session_v1(config, draft, start, *, runtime, code, clock=time.time, pause=time.sleep):
-    initial = campaign_for_host_v1(
-        config, draft, started_at=datetime.fromtimestamp(clock(), timezone.utc)
-    )
-    inputs = [
-        research_digest(
-            selected, initial.slot.instrument_id, "TESTNET", initial.slot.starts_at.timestamp()
-        )
-        for selected in initial.research_inputs[initial.slot.instrument_id]
-    ]
-    # A research failure is reported separately after the bounded host has
-    # completed its close/reconciliation attempt; it cannot suppress that attempt.
-    host = run_btc_demo_bounded_host_v1(
-        runtime=runtime, operator_start=start, clock=clock, sleep=pause
-    )
-    try:
-        learning = finish_btc_learning_v1(
-            config, draft, runtime.registration, code=code, expected_inputs=inputs
-        )
-    except (OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
-        learning = dict(status="FOLLOW_UP_OPEN", reason=type(exc).__name__ + ":" + str(exc))
-    return dict(host=host, learning=learning, authority="NONE")
-
-
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", required=True, type=Path)
-    parser.add_argument("--campaign-draft", required=True, type=Path)
-    parser.add_argument("--run", action="store_true")
-    parser.add_argument("--operator-start", type=Path)
-    args = parser.parse_args(argv)
-    config = json.loads(args.config.read_bytes())
-    draft = json.loads(args.campaign_draft.read_bytes())
-    prepared = prepare_btc_demo_host_v1(config, require_integrated_source=args.run)
-    campaign_for_host_v1(config, draft, started_at=datetime.now(timezone.utc))
-    if not args.run:
-        if args.operator_start:
-            parser.error("--operator-start requires --run")
-        print(json.dumps({**prepared, "learning_tail": "ORIGINAL_FIRST_FILL_DDO_AND_GVEF"}))
-        return 0
-    if not args.operator_start:
-        parser.error("--run requires --operator-start")
-    start = BtcDemoHostStartV1(**json.loads(args.operator_start.read_bytes()))
-    if not (
-        Path(config["testnet_root"]) / "testnet-state/budget-owner/owner/reservations.sqlite3"
-    ).is_file():
-        start.validate_v1(config=config, now_unix=time.time())
-    code = inspect_code_provenance_v1(REPO)
-    if code.working_tree_status != "CLEAN" or code.git_sha != config["repository_sha"]:
-        raise ValueError("BTC_DDO_GVEF_CLEAN_PREPARED_REVISION_REQUIRED")
-    with macos_demo_signer_v1(config) as handle:
-        runtime = BtcDemoRuntimeV1(config=config, signing_handle=handle)
-        try:
-            result = run_session_v1(config, draft, start, runtime=runtime, code=code)
-        finally:
-            runtime.close()
-    print(json.dumps(result, sort_keys=True))
-    return (
-        0
-        if result["host"]["status"] in {"CONFIRMED_CLOSED", "CONFIRMED_NO_ENTRY"}
-        and result["learning"]["status"] != "FOLLOW_UP_OPEN"
-        else 2
+    parser.parse_known_args(argv)
+    parser.error(
+        "The combined Testnet and learning start is retired. "
+        "Use scripts.ops.run_btc_demo_bounded_host_v1 for Slot 3."
     )
 
 
