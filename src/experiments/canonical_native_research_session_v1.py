@@ -309,6 +309,7 @@ def run_native_research_session_step_v1(
     meta_created_at: str | None = None,
     meta_policy: MetaLearningPolicyV1 | None = None,
     continuation_artifact_ids: Sequence[str] = (),
+    offline_pair_receipt: Mapping[str, Any] | None = None,
     campaign_history: Sequence[ResearchResultMetaInputV1] = (),
     campaign_regions: Sequence[Mapping[str, Any]] = (),
 ) -> NativeResearchSessionStepV1:
@@ -323,6 +324,7 @@ def run_native_research_session_step_v1(
         meta_created_at=meta_created_at,
         meta_policy=meta_policy,
         continuation_artifact_ids=continuation_artifact_ids,
+        offline_pair_receipt=offline_pair_receipt,
         campaign_history=campaign_history,
         campaign_regions=campaign_regions,
     )
@@ -352,6 +354,7 @@ def _run_native_research_session_step_locked_v1(
     meta_created_at: str | None = None,
     meta_policy: MetaLearningPolicyV1 | None = None,
     continuation_artifact_ids: Sequence[str] = (),
+    offline_pair_receipt: Mapping[str, Any] | None = None,
     campaign_history: Sequence[ResearchResultMetaInputV1] = (),
     campaign_regions: Sequence[Mapping[str, Any]] = (),
 ) -> NativeResearchSessionStepV1:
@@ -394,6 +397,10 @@ def _run_native_research_session_step_locked_v1(
     intent = intent_digest_v1(
         search_request, prior_artifact_ids, provider_ref, evidence_source_class, meta_policy
     )
+    if offline_pair_receipt is not None:
+        if not campaign_history:
+            raise NativeResearchSessionError("OFFLINE_PAIR_REQUIRES_BOUND_HISTORY")
+        intent = digest_v1({"base_intent": intent, "offline_pair_receipt": offline_pair_receipt})
     if campaign_history or campaign_regions:
         intent = digest_v1(
             {
@@ -507,6 +514,7 @@ def _run_native_research_session_step_locked_v1(
         ]
         feedback = run_research_result_meta_search_feedback_v1(
             inputs,
+            offline_pair_receipt=offline_pair_receipt,
             created_at=meta_created_at,
             policy=meta_policy,
             next_search_request=request,

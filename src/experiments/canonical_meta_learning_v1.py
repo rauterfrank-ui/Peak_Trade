@@ -236,7 +236,51 @@ class CanonicalMetaLearningRequestV1:
     reality_gap_records: Sequence[Mapping[str, Any]] = ()
     compatibility_contract: ComparisonCompatibilityContractV1 | None = None
     metric_definitions: str = METRIC_DEFINITION_VERSION
+    offline_pair_receipt: Mapping[str, Any] | None = None
     robustness_suite_version: str = ROBUSTNESS_SUITE_VERSION
+
+
+_REPLICATION_QUESTION = "REPLICATE_UNRESOLVED_MODELED_PAIR"
+
+
+def _offline_replication_question(receipt, units, created_at):
+    from src.evaluation.golden_vectors.integration.domain_result_binding_v1 import binding_digest_v1
+
+    body = receipt["body"]
+    by_id = {unit["experiment_id"]: unit for unit in units}
+    if (
+        receipt["id"] != binding_digest_v1("offline_pair", body)
+        or body["schema_version"] != "gvef_offline_pair_assessment.v1"
+        or body["claim"] != "RETROSPECTIVE_MODELED_NET_PNL_ON_ONE_HELD_OUT_WINDOW"
+        or body["authority"] != "NONE"
+        or _utc_order_key(_require_created_at(body["known_at"])) > _utc_order_key(created_at)
+        or body["reference"] == body["candidate"]
+        or not {body["reference"], body["candidate"]} <= by_id.keys()
+    ):
+        raise MetaLearningValidationError("OFFLINE_PAIR_RECEIPT_BINDING_MISMATCH")
+    low, high = body["within_day_interval_usdt"]
+    proposals = []
+    if low <= 0 <= high:
+        proposals.append(
+            _proposal(
+                PROPOSAL_PRIORITIZE_RESEARCH,
+                target_kind="parameter_region",
+                target=derive_meta_parameter_region_digest_v1(
+                    by_id[body["candidate"]]["parameter_region"]
+                ),
+                reason="REPLICATE_ON_DISTINCT_MARKET_WINDOW",
+                question_id=_REPLICATION_QUESTION,
+                claim_type=CLAIM_TYPE_DESCRIPTIVE,
+            )
+        )
+    return {
+        "question_id": _REPLICATION_QUESTION,
+        "claim_type": CLAIM_TYPE_DESCRIPTIVE,
+        "claim_strength": CLAIM_STRENGTH_NONE,
+        "causal_claim": False,
+        "offline_pair_receipt": dict(receipt),
+        "research_proposals": proposals,
+    }
 
 
 def canonical_meta_learning_policy_v1() -> MetaLearningPolicyV1:
@@ -292,6 +336,10 @@ def build_canonical_meta_learning_v1(
         gap_records=gap_records,
         policy=policy,
     )
+    if request.offline_pair_receipt is not None:
+        questions.append(
+            _offline_replication_question(request.offline_pair_receipt, bound_units, created_at)
+        )
     research_proposals = _collect_proposals(questions)
     input_lineage = {
         "contract_versions": {
@@ -425,8 +473,10 @@ def validate_canonical_meta_learning_v1(record: Mapping[str, Any]) -> None:
     if payload.get("phase_12_started") is not False:
         raise MetaLearningValidationError("phase_12_started must be false")
     questions = payload.get("questions")
-    if not isinstance(questions, list) or [item.get("question_id") for item in questions] != list(
-        CANONICAL_QUESTIONS
+    question_ids = [q.get("question_id") for q in questions] if isinstance(questions, list) else []
+    if question_ids not in (
+        list(CANONICAL_QUESTIONS),
+        [*CANONICAL_QUESTIONS, _REPLICATION_QUESTION],
     ):
         raise MetaLearningValidationError("canonical questions must be complete and ordered")
     for question in questions:

@@ -38,6 +38,12 @@ Die Zeitreihe jedes Originalversuchs muss dieselbe Minutenauflösung haben. Ein 
 
 `economic-comparison.json` enthält je Versuch Brutto- und Netto-PnL in USDT, Kosten, Funding, Drawdown und den Nettoertrag relativ zum Anfangskapital. Die primäre Differenz ist Kandidat minus Referenz in USDT. Die beiden Perzentile aus 4.096 gepaarten Ziehungen von Stundenblöcken beschreiben die Empfindlichkeit gegenüber der Zusammensetzung dieses Tages. `COMPARED` bestätigt die Rechnung für das gebundene Paar, auch bei Gleichstand oder Verlust. Aussagen über zukünftige Profitabilität, den generellen Nutzen des Lernens und produktives Apply besitzen eigene Voraussetzungen.
 
+### Rückführung eines modellierten wirtschaftlichen Vergleichs
+
+Der wirtschaftliche Aufruf speichert einen eigenen GVEF-Beleg unter `gvef/offline-pair.json`. Für ein abgeschlossenes Archiv reproduziert derselbe Aufruf mit `--attest-archived` die Rechnung aus dem ursprünglichen Paar und den archivierten Marktseiten. Die erste Bestätigung legt ihre Kenntniszeit fest. Der Systembeleg und sein wirtschaftliches Gesamturteil behalten ihren ursprünglichen Inhalt.
+
+Eine neue unabhängige Kampagne kann in `prior_pair` den absoluten Lernzustandspfad `state`, den ursprünglichen `cycle`, die `system_receipt_id` und die UTC-Zeit `meta_at` vor der neuen Suche angeben. Dadurch erhält Meta die beiden ursprünglichen Versuchsmessungen. Mit der zusätzlichen `offline_pair_receipt_id` erhält Meta auch die nachgerechnete Tagesbewertung. Der neue Versuch verwendet einen späteren Minuten-Datensatz, dasselbe Instrument, dieselbe Strategieversion und die Referenzparameter als gemeinsamen Vergleich. Umfasst das Intervall aus Stundenblöcken die Null, priorisiert Meta eine erneute Untersuchung der ursprünglichen Kandidatenparameter im deklarierten Suchraum. Das Intervall beschreibt ausschließlich die Variation innerhalb des untersuchten Tages. Das Ergebnis trägt die Bedeutung eines modellierten Offline-Vergleichs. Die externe Ausführungsbeobachtung bleibt offen.
+
 ## Fachliche Zuordnung und historische Nachweise
 
 Das Selbstlern-Universum umfasst DDO-Lernen und Meta-Learning. Das Optimierungsuniversum führt die übergeordnete Parametersuche aus und liefert gemessene Versuchsergebnisse zurück. GVEF prüft den erklärten Vergleich. Maßgeblich für die ursprüngliche Konstruktion sind insbesondere §§ 4, 12, 15, 18, 22 und 25 des [archivierten Learning Master Runbooks](../evidence/self_learning_original_layers_restoration_v1_2026_11_04/originals/self_learning_master_core_bound.original.txt).

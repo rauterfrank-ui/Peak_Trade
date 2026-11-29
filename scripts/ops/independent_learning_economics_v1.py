@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
 from decimal import Decimal
 import hashlib
 import json
@@ -21,6 +22,7 @@ from src.backtest.cost_config_v0 import resolve_economic_research_execution_cost
 from src.evaluation.golden_vectors.integration.evaluation_receipt_v1 import (
     EvaluationReceiptArchiveV1,
     validate_numeric_packet_v1,
+    offline_pair_assessment_v1,
 )
 from src.experiments.canonical_experiment_identity_v1 import inspect_code_provenance_v1
 from src.experiments.canonical_research_prepared_execution_v1 import digest_v1, publish_v1, read_v1
@@ -155,7 +157,7 @@ def _pair_delta(reference, candidate):
     }
 
 
-def compare_learning_pair_v1(workspace, cycle, job, market_digest):
+def compare_learning_pair_v1(workspace, cycle, job, market_digest, *, verify_only=False):
     """Use the exact ordered pair of the completed learning evaluation."""
     run = EvaluationReceiptArchiveV1(workspace.safe_path_v1(Path("offline-ddo-research") / cycle))
     bound = read_v1(run.safe_path_v1("request.json"))
@@ -191,7 +193,12 @@ def compare_learning_pair_v1(workspace, cycle, job, market_digest):
         "market_manifest_digest": market_digest,
         "code_sha": bound["identity"]["fields"]["git_sha"],
     }
-    publish_v1(run.safe_path_v1("economic-plan.json"), plan)
+    plan_path = run.safe_path_v1("economic-plan.json")
+    if verify_only:
+        if read_v1(plan_path) != plan:
+            raise ValueError("ECONOMIC_PLAN_MISMATCH")
+    else:
+        publish_v1(plan_path, plan)
     verified, bars = read_delivery(folder, manifest["run_id"], manifest["revision"])
     if verified != manifest:
         raise ValueError("ECONOMIC_MARKET_MANIFEST_CHANGED")
@@ -289,23 +296,67 @@ def compare_learning_pair_v1(workspace, cycle, job, market_digest):
         "authority": "NONE",
     }
     path = run.safe_path_v1("economic-comparison.json")
-    publish_v1(path, result)
+    if verify_only:
+        if read_v1(path) != result:
+            raise ValueError("ECONOMIC_COMPARISON_REPLAY_MISMATCH")
+    else:
+        publish_v1(path, result)
     return read_v1(path)
+
+
+def attest_offline_pair_v1(run, result):
+    archive = EvaluationReceiptArchiveV1(run.safe_path_v1("gvef/evidence"))
+    pointer = run.safe_path_v1("gvef/offline-pair.json")
+    with archive.lease_v1():
+        if pointer.exists():
+            receipt_id = read_v1(pointer)["receipt_id"]
+            body = archive.get_v1("offline_pair", receipt_id)
+            if body != offline_pair_assessment_v1(archive, result, body["known_at"]):
+                raise ValueError("ECONOMIC_RECEIPT_REPLAY_MISMATCH")
+            return receipt_id
+        known_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        receipt_id = archive.append_v1(
+            "offline_pair", offline_pair_assessment_v1(archive, result, known_at)
+        )
+        publish_v1(pointer, {"receipt_id": receipt_id})
+        return receipt_id
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--campaign", required=True, type=Path)
     parser.add_argument("--holdout-manifest-digest", required=True)
+    parser.add_argument(
+        "--attest-archived",
+        action="store_true",
+        help="Reproduce a completed archived comparison and issue its scoped GVEF receipt.",
+    )
     args = parser.parse_args(argv)
     campaign = IndependentLearningCampaignV1.model_validate_json(args.campaign.read_bytes())
     workspace = EvaluationReceiptArchiveV1(campaign.state)
-    code = inspect_code_provenance_v1(ROOT)
-    report = tick_research_campaign_v1(campaign, code=code)
-    (job,) = report["jobs"]
-    if job["status"] != "MECHANISM_PASS":
-        parser.exit(2, f"No completed comparison pair: {job['status']}\n")
-    result = compare_learning_pair_v1(workspace, campaign.cycle, job, args.holdout_manifest_digest)
+    workspace = EvaluationReceiptArchiveV1(campaign.state)
+    run = EvaluationReceiptArchiveV1(
+        workspace.safe_path_v1(Path("offline-ddo-research") / campaign.cycle)
+    )
+    if args.attest_archived:
+        job = read_v1(run.safe_path_v1("result.json"))
+        if read_v1(run.safe_path_v1("request.json")).get("plan_digest") != campaign.plan_digest:
+            raise ValueError("ECONOMIC_CAMPAIGN_PLAN_MISMATCH")
+    else:
+        code = inspect_code_provenance_v1(ROOT)
+        report = tick_research_campaign_v1(campaign, code=code)
+        (job,) = report["jobs"]
+        if job["status"] != "MECHANISM_PASS":
+            parser.exit(2, f"No completed comparison pair: {job['status']}")
+    result = compare_learning_pair_v1(
+        workspace,
+        campaign.cycle,
+        job,
+        args.holdout_manifest_digest,
+        verify_only=args.attest_archived,
+    )
+    receipt_id = attest_offline_pair_v1(run, result)
+    result = {**result, "offline_pair_receipt_id": receipt_id}
     print(json.dumps(result, allow_nan=False, indent=2))
 
 
