@@ -37,6 +37,11 @@
       "sha256": "83c91d0b70b0c5ec0d54dc20f4a6c7cd977671bf8b04d4183c546ef62e6cbd96"
     },
     {
+      "path": ".github/workflows/learning-owner-go.yml",
+      "before_sha256": null,
+      "sha256": "8466cb332813b79166fa8b388f541fef52cf6082a801c1e45726930456f4c2b6"
+    },
+    {
       "path": ".github/workflows/lint_gate.yml",
       "before_sha256": "5c6a9aba55c92e32b3257f89fd9b42dc5a414e459befcd08436050cd9d162323",
       "sha256": "aaed87a6cb0aafa351942b6307a08b938894a860b8053cba9651be76952a473e"
@@ -1679,7 +1684,7 @@
     {
       "path": "research/ada_window/README.md",
       "before_sha256": null,
-      "sha256": "3625bdf2984ef0d43ac1e1252a546e0cf1f5d7041ef08230b0bcdbc013d5ce3d"
+      "sha256": "50da9d307949b5cc67ef17046bb8cb3382519069c88b088bd87467ef8ae0d743"
     },
     {
       "path": "research/ada_window/original.sha256",
@@ -1720,6 +1725,11 @@
       "path": "scripts/ci/check_ruff_frozen_format_v1.py",
       "before_sha256": null,
       "sha256": "b6422dd084a82f6f5cf8c709d7751298d7302b306c1dbe920b3c51af596fc179"
+    },
+    {
+      "path": "scripts/ci/learning_owner_scope.sh",
+      "before_sha256": null,
+      "sha256": "b01704eff07c1c712be3ff2fc52c0d0a0e45e5f4aa161358219e02dbe9751adb"
     },
     {
       "path": "scripts/ci/live_pilot_scorecard.py",

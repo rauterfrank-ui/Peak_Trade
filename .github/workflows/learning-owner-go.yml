@@ -1,0 +1,94 @@
+name: Learning owner approval
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+permissions: {}
+concurrency:
+  group: learning-owner-go-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  scope:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      scope: ${{ steps.paths.outputs.scope }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      - id: paths
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          endpoint="repos/$GITHUB_REPOSITORY/pulls/$PR"
+          snapshot() {
+            gh api "$endpoint" | jq -er --arg head "$HEAD_SHA" --arg base "$BASE_SHA" \
+              'select(.state=="open" and .base.ref=="main" and .head.sha==$head and .base.sha==$base) | .changed_files'
+          }
+          count=$(snapshot)
+          scope=protected
+          if (( count > 0 && count <= 3000 )); then
+            gh api --paginate --slurp "$endpoint/files?per_page=100" > "$RUNNER_TEMP/files.json"
+            jq -e --argjson n "$count" 'flatten | length == $n' "$RUNNER_TEMP/files.json" >/dev/null
+            jq -j 'flatten[] | (.filename, .previous_filename // empty) | ., "\u0000"' \
+              "$RUNNER_TEMP/files.json" > "$RUNNER_TEMP/paths"
+            scope=$(bash scripts/ci/learning_owner_scope.sh .github/CODEOWNERS < "$RUNNER_TEMP/paths")
+          fi
+          [[ "$(snapshot)" == "$count" ]]
+          echo "scope=$scope" >> "$GITHUB_OUTPUT"
+  owner:
+    needs: scope
+    if: needs.scope.outputs.scope == 'protected'
+    name: Owner-Go für ${{ github.event.pull_request.head.sha }}
+    runs-on: ubuntu-latest
+    environment: learning-owner-go
+    steps:
+      - run: echo "Owner approval received for $HEAD_SHA" >> "$GITHUB_STEP_SUMMARY"
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+  publish:
+    needs: [scope, owner]
+    if: >-
+      always() && !cancelled() && needs.scope.result == 'success' &&
+      ((needs.scope.outputs.scope == 'protected' && needs.owner.result == 'success') ||
+       (needs.scope.outputs.scope == 'unrelated' && needs.owner.result == 'skipped'))
+    runs-on: ubuntu-latest
+    environment: learning-owner-status-main
+    permissions:
+      pull-requests: read
+    steps:
+      - name: Verify current PR revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" |
+            jq -e --arg h "$HEAD_SHA" --arg b "$BASE_SHA" \
+              '.state=="open" and .base.ref=="main" and .head.sha==$h and .base.sha==$b'
+      - id: issuer
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349
+        with:
+          app-id: ${{ vars.LEARNING_STATUS_APP_ID }}
+          private-key: ${{ secrets.LEARNING_STATUS_PRIVATE_KEY }}
+          permission-statuses: write
+      - name: Record the decision on the exact PR head
+        env:
+          GH_TOKEN: ${{ steps.issuer.outputs.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          SCOPE: ${{ needs.scope.outputs.scope }}
+        run: |
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" \
+            -f state=success -f context='Learning owner decision' \
+            -f description="Verified learning scope: $SCOPE" \
+            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
