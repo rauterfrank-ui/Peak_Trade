@@ -82,6 +82,11 @@
       "sha256": "b83984c0c72b8ab6d8360fc46cada3652ce64a5d3e73166a8a375b758ab566a6"
     },
     {
+      "path": ".github/workflows/scheduled-offline-research.yml",
+      "before_sha256": null,
+      "sha256": "945a4c59c2a71b9ec79d632b63acb3d283bef4d0fb6bc4199603b08f894686e7"
+    },
+    {
       "path": ".github/workflows/test-health-automation.yml",
       "before_sha256": "6f8f1b4d501574228f91891b7ba9735552438ec2f247ae474119eecffde21aca",
       "sha256": "dfb2cef949cb7dc19f65ca0dc8ed39978744ce456616584efac11c30a99411bb"
@@ -130,6 +135,11 @@
       "path": "config/research/cross_sectional_funding_rate_extreme_carry_reversion_v0_binding_readiness_v0.json",
       "before_sha256": "e955cd2dd122526880c7266f6e4d2f27d5a41d87326aef3e4029de8578ac879f",
       "sha256": "a8ee51e50e49d3843f56bbf9c4ddca21258e96e56dfdadbd20bb3ee278b213dc"
+    },
+    {
+      "path": "config/research/github_scheduled_offline_research_v1.json",
+      "before_sha256": null,
+      "sha256": "2de7eabf787965fe1c547797d09532fa2ae9592505074958c8813b5b5a9b124e"
     },
     {
       "path": "config/scheduler/jobs.toml",
@@ -1579,7 +1589,7 @@
     {
       "path": "docs/system_atlas/current_atlas.py",
       "before_sha256": "833614d3139b5470ee79f5e45d482d42eaf9de75a5c6193d394d7952c950f13d",
-      "sha256": "a44e58b33b0a7dff58a36444b51b92d9e2fd07327ac60f63d8b94b19b35db01d"
+      "sha256": "ed5042226b3915c4a8356e2bc562dba328a1ebcc9b995a7c1e40ef8d7be23f75"
     },
     {
       "path": "docs/system_atlas/generated/SOURCE_INDEX.md",
@@ -2192,9 +2202,19 @@
       "sha256": "ab12fef3a40614c98c0c104fa908c7666ba96ddcf1483614b60d1e1b2721b716"
     },
     {
+      "path": "scripts/ops/run_scheduled_offline_research_v1.py",
+      "before_sha256": null,
+      "sha256": "f83caa7ade3fe452c9aade17ec981170ae5a04f7a11c8f7a41f376a093400712"
+    },
+    {
       "path": "scripts/ops/run_zkp_lane1_paper_v1.py",
       "before_sha256": null,
       "sha256": "c548e0b882e7878891e4ea35dee61d358ff1ea7e63d59ee4bde86e8fc3a72b93"
+    },
+    {
+      "path": "scripts/ops/scheduled_research_market_data_v1.py",
+      "before_sha256": null,
+      "sha256": "fa0259bb71aa54c082ae3bf830fe8a53b8164690a65e07a233abe4a3c2ab39a8"
     },
     {
       "path": "scripts/ops/shadow_ddo_learning_handoff_v1.py",
@@ -6390,6 +6410,11 @@
       "path": "tests/ops/test_runtime_recovery_email_v1.py",
       "before_sha256": "ce09ef4fadcd0fb75c9eea5bf7745149d29955453dc953270412f221b75936a3",
       "sha256": "3a7b4e25c2613f30c28b214aa0271c76a477b7cb71c485a3b68b4c3db0bc6ef3"
+    },
+    {
+      "path": "tests/ops/test_scheduled_offline_research_v1.py",
+      "before_sha256": null,
+      "sha256": "82a461f13453d61c8421f93a0b6c2ed10da9f59f2691af5c214ab4ca6da70914"
     },
     {
       "path": "tests/ops/test_section_11_13_5_productive_flatten_post_and_reconciliation_v1.py",
