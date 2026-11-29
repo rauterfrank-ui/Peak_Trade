@@ -39,7 +39,14 @@ def evaluation_receipt_binding_v1(body):
 
 
 _RECEIPT_KINDS = frozenset(
-    {"domain", "system", "offline_pair", "offline_pair_panel", "offline_selection_window"}
+    {
+        "domain",
+        "system",
+        "offline_pair",
+        "offline_pair_panel",
+        "offline_selection_window",
+        "ada_double_play_window",
+    }
 )
 
 
