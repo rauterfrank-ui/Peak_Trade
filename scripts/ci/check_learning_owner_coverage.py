@@ -24,6 +24,8 @@ DIRECTORIES = {
 }
 CONTROLS = {
     SEAL,
+    "docs/system_atlas/current_atlas.py",
+    "docs/system_atlas/source/development-binding-v1.json",
     "scripts/ops/check_operating_boundaries_v1.py",
     "docs/ops/specs/OPERATING_MODE_LEARNING_BOUNDARIES_V1.md",
     "docs/ops/specs/OFFLINE_DDO_NATIVE_RESEARCH_CYCLE_V1.md",

@@ -250,6 +250,8 @@
 /docs/ops/specs/V32_NAKED_MV2_DOUBLE_PLAY_BASELINE_FIRST_AUTHORITY_AND_LIFECYCLE_RESOLUTION_V1.md @rauterfrank-ui
 /docs/ops/specs/V32_POST_D27_TEST_ENTRY_LIFECYCLE_GLOBAL_CLOSURE_ADJUDICATION_V1.md @rauterfrank-ui
 /docs/runbooks/canonical/ @rauterfrank-ui
+/docs/system_atlas/current_atlas.py @rauterfrank-ui
+/docs/system_atlas/source/development-binding-v1.json @rauterfrank-ui
 /pyproject.toml @rauterfrank-ui
 /research/ada_window/ @rauterfrank-ui
 /scripts/__init__.py @rauterfrank-ui
