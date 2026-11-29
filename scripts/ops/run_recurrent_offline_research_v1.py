@@ -17,6 +17,7 @@ if str(REPO) not in sys.path:
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator  # noqa: E402
 
+from scripts.ops.independent_learning_window_v1 import PriorWindowV1, window_inputs_v1  # noqa: E402
 from scripts.ops.run_offline_ddo_learning_follow_up_v1 import load_offline_research_bars_v1  # noqa: E402
 from src.evaluation.golden_vectors.integration.evaluation_receipt_v1 import (  # noqa: E402
     EvaluationReceiptArchiveV1,
@@ -241,6 +242,13 @@ class IndependentLearningCampaignV1(BaseModel):
     bars: Path
     config: Path
     prior_pair: PriorResearchPairV1 | None = None
+    prior_window: PriorWindowV1 | None = None
+
+    @model_validator(mode="after")
+    def unique_history(self):
+        if self.prior_pair is not None and self.prior_window is not None:
+            raise ValueError("ONE_EXPLICIT_RESEARCH_HISTORY_REQUIRED")
+        return self
 
 
 def _verified_prior_pair(prior, profile, bars, cfg):
@@ -356,9 +364,13 @@ def tick_research_campaign_v1(campaign, *, code, now=None):
     bars = load_offline_research_bars_v1(bars_path.read_bytes())
     cfg = _read_json(config_path)
     continuation = {}
-    if campaign.prior_pair is not None:
-        history, receipt = _prior_research_inputs(campaign.prior_pair, profile, bars, cfg)
-        profile = profile.model_copy(update={"campaign_meta": campaign.prior_pair.meta_at})
+    prior = campaign.prior_window or campaign.prior_pair
+    if prior is not None:
+        if isinstance(prior, PriorWindowV1):
+            history, receipt = window_inputs_v1(prior, profile, bars, cfg)
+        else:
+            history, receipt = _prior_research_inputs(prior, profile, bars, cfg)
+        profile = profile.model_copy(update={"campaign_meta": prior.meta_at})
         continuation = {"campaign_history": history, "offline_pair_receipt": receipt}
     result = run_offline_ddo_research_cycle_v1(
         root,
