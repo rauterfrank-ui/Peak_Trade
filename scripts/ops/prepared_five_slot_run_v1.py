@@ -6,7 +6,7 @@ are consumed at each offset through their original owners, never relabelled.
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from hashlib import sha256
 import json
 import os
@@ -14,20 +14,12 @@ from pathlib import Path
 import subprocess
 import time
 
-from scripts.ops.nonlive_gvef_companion_v1 import research_digest
 from scripts.ops.run_btc_demo_bounded_host_v1 import prepare_btc_demo_host_v1
-from scripts.ops.run_recurrent_offline_research_v1 import (
-    ResearchCampaignV1,
-    tick_research_campaign_v1,
-)
 from src.experiments.canonical_experiment_identity_v1 import inspect_code_provenance_v1
 from src.experiments.canonical_research_prepared_execution_v1 import digest_v1
 from src.ops.btc_demo_bounded_host_v1 import BtcDemoHostStartV1
-from src.ops.bounded_peaktrade_system_composition_v1.paper_episode_outcome_v1 import (
-    closed_paper_episode_ids_v1,
-)
-from src.ops.canonical_durable_authorization_lifecycle_and_revocation_v1.atomic_io_v1 import (
-    atomic_write_json,
+from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.bundle_verifier_v1 import (
+    verify_wallclock_evidence_bundle_v1,
 )
 from src.ops.ranked_slot_run_source_v1 import (
     read_ranked_run_slot_v1,
@@ -48,6 +40,9 @@ MODULES = {
     "PAPER_EXCHANGE": "scripts.ops.run_zkp_lane1_paper_v1",
     "TESTNET": "scripts.ops.run_btc_demo_bounded_host_v1",
 }
+
+
+MODES = {"SHADOW": "observe", "PAPER_EXCHANGE": "run", "TESTNET": None}
 
 
 def read(path):
@@ -111,9 +106,37 @@ def _prepare_testnet_slot(slot, producer, repository_sha, retain):
     }
 
 
+def shadow_observation_producer_v1(producer):
+    require(
+        producer["module"] == MODULES["SHADOW"] and producer["mode"] in {"run", "observe"},
+        "FIVE_SLOT_SHADOW_OBSERVATION_REQUIRED",
+    )
+    follow_up = {"--companion-root", "--o4-instrument-binding", "--gvef-campaign"}
+    return {
+        "module": producer["module"],
+        "mode": "observe",
+        "arguments": {k: v for k, v in producer["arguments"].items() if k not in follow_up},
+    }
+
+
+def session_state_v1(archive, session, surface):
+    suffix = Path("sources") / ("paper" if surface == "PAPER_EXCHANGE" else "shadow") / session
+    if surface == "SHADOW":
+        suffix /= "evidence"
+    require(
+        session
+        and Path(session).name == session
+        and archive == archive.resolve()
+        and archive.parts[-len(suffix.parts) :] == suffix.parts,
+        "FIVE_SLOT_SESSION_ARCHIVE_MISMATCH",
+    )
+    state = archive.parents[len(suffix.parts) - 1]
+    require(state.name == session, "FIVE_SLOT_SESSION_ARCHIVE_MISMATCH")
+    return state
+
+
 def prepare_v1(folder, *, now=None):
     folder = folder.resolve(strict=True)
-    now = now or datetime.now(timezone.utc)
     code = inspect_code_provenance_v1(REPO)
     slots, hashes = [], {}
 
@@ -152,22 +175,11 @@ def prepare_v1(folder, *, now=None):
             slots.append(_prepare_testnet_slot(slot, producer, code.git_sha, retain))
             continue
         retain(slot["prepared"])
-        draft_path = lane / "gvef-entwurf.json"
-        draft = read(draft_path)
-        scope = draft["slot"]
         require(producer and producer["module"] == MODULES[surface], "FIVE_SLOT_PRODUCER_UNBOUND")
-        require(
-            (
-                scope["lane_id"],
-                scope["surface"],
-                scope["session_id"],
-                scope["venue_native_id"],
-                scope["starts_at"],
-                scope["ends_at"],
-            )
-            == (f"LANE_{number}", surface, prepared["sitzung"], native, None, None),
-            "FIVE_SLOT_CAMPAIGN_SCOPE_MISMATCH",
-        )
+        if surface == "SHADOW":
+            producer = shadow_observation_producer_v1(producer)
+        else:
+            require(producer["mode"] == "run", "FIVE_SLOT_PAPER_RUN_REQUIRED")
         args = producer["arguments"]
         config_path = Path(
             args["--ranked-slot-config"] if surface == "SHADOW" else args["--slot-config"]
@@ -177,43 +189,34 @@ def prepare_v1(folder, *, now=None):
         config = read(lane / "slot.json")
         original = read_ranked_run_slot_v1(config)
         require(
-            (original.instrument.venue_native_inst_id, config["session_id"])
-            == (native, prepared["sitzung"]),
+            (
+                original.instrument.venue_native_inst_id,
+                config["session_id"],
+                config["lane"],
+                config["surface"],
+            )
+            == (native, prepared["sitzung"], slot["lane_id"], surface),
             "FIVE_SLOT_ORIGINAL_ASSIGNMENT_CHANGED",
         )
         require(
             config_path == lane / "slot.json" or config_path.name == "slot-gebunden.json",
             "FIVE_SLOT_FRESH_ENTRY_PATH_REQUIRED",
         )
+        archive = Path(args["--evidence-root" if surface == "SHADOW" else "--run-root"])
+        state = session_state_v1(archive, config["session_id"], surface)
         args["--ranked-slot-config" if surface == "SHADOW" else "--slot-config"] = str(
-            Path(draft["state"]).parent / "slot-gebunden.json"
+            state / "slot-gebunden.json"
         )
-        scoped = {**scope, "starts_at": now, "ends_at": now + timedelta(minutes=minutes)}
         if surface == "PAPER_EXCHANGE":
-            scoped["n5_selection_digest"] = original.selection.integrity_digest
             require(
                 int(args["--duration-seconds"]) == minutes * 60,
                 "FIVE_SLOT_PAPER_DURATION_CHANGED",
-            )
-            require(
-                Path(args["--run-root"]) == Path(draft["paper_runs"]) / config["session_id"],
-                "FIVE_SLOT_PAPER_SOURCE_CHANGED",
             )
         else:
             require(
                 args["--expected-repository-sha"] == code.git_sha,
                 "FIVE_SLOT_SHADOW_REVISION_CHANGED",
             )
-            require(
-                Path(args["--companion-root"])
-                == Path(draft["shadow_follow_ups"]) / config["session_id"]
-                and Path(args["--evidence-root"])
-                == Path(draft["shadow_runs"]) / config["session_id"] / "evidence",
-                "FIVE_SLOT_SHADOW_SOURCE_CHANGED",
-            )
-            binding = read(args["--o4-instrument-binding"])
-            require(binding["n5_assignment"] == original.reference(), "FIVE_SLOT_SHADOW_O4_CHANGED")
-            retain(args["--o4-instrument-binding"])
             prereg = read(lane / "vorregistrierung-entwurf.json")
             require(
                 not prereg["armed"]
@@ -224,28 +227,12 @@ def prepare_v1(folder, *, now=None):
                 "FIVE_SLOT_DRAFT_MUST_REMAIN_UNARMED",
             )
             retain(lane / "vorregistrierung-entwurf.json")
-        campaign = ResearchCampaignV1.model_validate({**draft, "slot": scoped})
         retain(lane / "slot.json")
-        require(
-            set(campaign.research_inputs) == {scope["instrument_id"]}
-            and bool(campaign.research_inputs[scope["instrument_id"]]),
-            "FIVE_SLOT_RESEARCH_REQUIRED",
-        )
-        input_digests = []
-        for item in campaign.research_inputs[scope["instrument_id"]]:
-            input_digests.append(
-                research_digest(item, scope["instrument_id"], surface, now.timestamp())
-            )
-            for path in (item.template, item.bars, item.config):
-                retain(path)
-        retain(draft_path)
         slots.append(
             {
                 **slot,
                 "producer": producer,
-                "campaign_draft": str(draft_path),
-                "research_input_digests": input_digests,
-                "entry_input": str(Path(draft["state"]).parent / "authorization/start-inputs.json"),
+                "entry_input": str(state / "authorization/start-inputs.json"),
             }
         )
     roots = [Path(slot["entry_input"]).parent.parent for slot in slots]
@@ -274,7 +261,7 @@ def prepare_v1(folder, *, now=None):
             "Shadow time-bound original preregistration, GO and confirmation; tick Cap24 and G17",
             "BTC original explicit start, existing signer, account and public data at runtime",
         ],
-        follow_up="Shadow O4 waits for two final hourly bars after its decision; Paper closed simulated episodes; BTC Testnet reports the bounded trading host outcome. GVEF follows the Paper and Shadow handoffs.",
+        follow_up="Optional offline research can read retained Paper episodes and Shadow observations after completion.",
     )
     result["plan_digest"] = digest_v1(result)
     return result
@@ -310,8 +297,9 @@ def verify_plan_v1(plan, *, code):
                 slot["offset_seconds"],
                 slot["duration_seconds"],
                 slot["producer"]["module"],
+                slot["producer"].get("mode"),
             )
-            == (n, native, surface, offset * 60, minutes * 60, MODULES[surface])
+            == (n, native, surface, offset * 60, minutes * 60, MODULES[surface], MODES[surface])
             for slot, (n, native, surface, offset, minutes) in zip(plan["slots"], SLOTS)
         ),
         "FIVE_SLOT_FIXED_PLAN_CHANGED",
@@ -391,7 +379,7 @@ def run_slot_v1(plan, slot, *, wait_until, clock=time.time, pause=time.sleep, ex
     while True:
         try:
             entry = read(slot["entry_input"])
-            args, original = admit_entry_v1(plan, slot, entry, now=clock())
+            args, _ = admit_entry_v1(plan, slot, entry, now=clock())
             break
         except (FileNotFoundError, ValueError, KeyError) as exc:
             if clock() >= wait_until:
@@ -420,66 +408,55 @@ def run_slot_v1(plan, slot, *, wait_until, clock=time.time, pause=time.sleep, ex
             producer_exit_code=rc,
             host_status=host_status,
         )
-    draft = read(slot["campaign_draft"])
-    state = Path(draft["state"]).parent
-    if slot["surface"] == "SHADOW":
-        start = datetime.fromtimestamp(clock(), timezone.utc)
-        campaign = ResearchCampaignV1.model_validate(
-            {
-                **draft,
-                "slot": {
-                    **draft["slot"],
-                    "starts_at": start,
-                    "ends_at": start + timedelta(seconds=slot["duration_seconds"]),
-                    "n5_selection_digest": original.selection.integrity_digest,
-                },
-            }
-        )
-        path = Path(args["--gvef-campaign"])
-        require(not path.exists(), "FIVE_SLOT_CAMPAIGN_ALREADY_EXISTS")
-        atomic_write_json(path=path, payload=campaign.model_dump(mode="json", exclude_none=True))
-    rc = execute(
-        command(slot["producer"]["module"], args, slot["producer"].get("mode")),
-        state / "producer.log",
-    )
+    shadow = slot["surface"] == "SHADOW"
+    archive = Path(args["--evidence-root" if shadow else "--run-root"])
+    state = session_state_v1(archive, slot["session_id"], slot["surface"])
+    mode = MODES[slot["surface"]]
+    require(slot["producer"]["mode"] == mode, "FIVE_SLOT_PRODUCER_MODE_CHANGED")
+    rc = execute(command(MODULES[slot["surface"]], args, mode), state / "producer.log")
     verify_input_files_v1(plan)
-    research = None
-    if slot["surface"] == "PAPER_EXCHANGE":
-        archive = Path(args["--run-root"])
+    producer_status = None
+    closed = False
+    if shadow and (archive / "terminal_verdict.json").is_file():
+        verification = verify_wallclock_evidence_bundle_v1(evidence_root=archive)
+        producer_status = verification.verdict
+        if verification.verified and producer_status == "PASS" and not verification.incomplete:
+            prereg_path = archive / "prereg.json"
+            pins = read(archive / "integrity_manifest.json")["digests"]
+            require(prereg_path == prereg_path.resolve(), "FIVE_SLOT_CANONICAL_PATH_REQUIRED")
+            raw = prereg_path.read_bytes()
+            require(
+                sha256(raw).hexdigest() == pins.get("prereg.json"),
+                "FIVE_SLOT_SHADOW_PREREG_UNSEALED",
+            )
+            prereg = json.loads(raw)
+            require(
+                prereg["fixture_non_authoritative"] is False
+                and prereg["session_id"] == slot["session_id"]
+                and prereg["planned_duration_seconds"] == slot["duration_seconds"]
+                and prereg["expected_repository_sha"] == plan["repository_sha"]
+                and prereg["instrument_allowlist"] == [slot["native_id"]]
+                and Path(prereg["evidence_root"]) == archive,
+                "FIVE_SLOT_SHADOW_RECEIPT_SCOPE_MISMATCH",
+            )
+            closed = True
+    elif not shadow and (archive / "closeout.json").is_file():
         window = read(archive / "window.json")
         require(
             window["duration_seconds"] == slot["duration_seconds"],
             "FIVE_SLOT_ORIGINAL_WINDOW_CHANGED",
         )
-        start = datetime.fromtimestamp(window["started_at"], timezone.utc)
-        count = len(closed_paper_episode_ids_v1(archive))
-        campaign = ResearchCampaignV1.model_validate(
-            {
-                **draft,
-                "jobs_per_tick": max(1, count),
-                "slot": {
-                    **draft["slot"],
-                    "starts_at": start,
-                    "ends_at": start + timedelta(seconds=window["duration_seconds"]),
-                    "n5_selection_digest": original.selection.integrity_digest,
-                },
-            }
+        producer_status = read(archive / "closeout.json")["status"]
+        closed = (
+            producer_status in {"WINDOW_ENDED_BEFORE_FIRST_FILL", "WINDOW_ENDED_OCCUPIED"}
+            and not (archive / "STOP").exists()
         )
-        for path in (campaign.paper_runs, campaign.shadow_runs, campaign.shadow_follow_ups):
-            path.mkdir(mode=0o700, parents=True, exist_ok=True)
-        research = tick_research_campaign_v1(campaign, code=inspect_code_provenance_v1(REPO))
-        atomic_write_json(path=state / "paper-learning-tail.json", payload=research)
-    if slot["surface"] == "SHADOW":
-        research = read(Path(args["--companion-root"]) / "gvef/closeout.json")
-    learning_ok = not any(
-        row["status"] in {"BLOCKED", "MECHANISM_INCOMPLETE", "WAITING_FOR_RESEARCH_INPUT"}
-        for row in research["jobs"]
-    )
     return dict(
         lane_id=slot["lane_id"],
-        status="COMPLETED" if rc == 0 and learning_ok else "FOLLOW_UP_OR_PRODUCER_OPEN",
+        status="COMPLETED" if rc == 0 and closed else "PRODUCER_OPEN",
         producer_exit_code=rc,
-        research=research,
+        producer_status=producer_status,
+        evidence_root=str(archive),
     )
 
 

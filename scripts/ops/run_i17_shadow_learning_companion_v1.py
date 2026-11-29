@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from contextlib import nullcontext
 from datetime import timedelta
+from functools import partial
 from hashlib import sha256
 from http.client import HTTPException
 import json
@@ -13,19 +14,10 @@ from pathlib import Path
 import re
 from time import sleep, time
 
-from scripts.ops.capture_offline_learning_mark_window_v1 import capture_public_mark_window_v1
-from scripts.ops.run_integrated_paper_shadow_observation_wallclock_session_v1 import (
-    _shadow_outcome_receipt,
-    shadow_o4_window_start_v1,
-)
 from scripts.ops.run_integrated_paper_shadow_productive_authorization_issuance_and_real_network_v1 import (
     _load_token,
 )
-from scripts.ops.shadow_ddo_learning_handoff_v1 import shadow_ddo_learning_handoff_v1
 from src.experiments.canonical_research_prepared_execution_v1 import digest_v1, publish_v1, read_v1
-from src.learning.market_intelligence_forecast_calibration_offline_stack_v1.integration_contracts_v1 import (
-    strict_json_v1,
-)
 from src.ops.full_core_live_path_composition_root_v1.natural_enter_cross_session_outcome_closure_v1.retention_v1 import (
     durable_bytes_v1,
     exclusive_v1,
@@ -53,10 +45,7 @@ from src.ops.paper_shadow_observation_operator_go_session_preregistration_v1.pre
     load_preregistration_contract_dict_v1,
     parse_preregistration_contract_v1,
 )
-from src.research.offline_recorded_mark_horizon_source_v1 import (
-    recorded_mark_price_unit_v1,
-    utc_seconds,
-)
+
 
 REPO = Path(__file__).resolve().parents[2]
 _HOURS = 2
@@ -88,6 +77,11 @@ def _load_prereg(path):
 
 
 def _instrument_binding(data, *, instrument):
+    from src.learning.market_intelligence_forecast_calibration_offline_stack_v1.integration_contracts_v1 import (
+        strict_json_v1,
+    )
+    from src.research.offline_recorded_mark_horizon_source_v1 import recorded_mark_price_unit_v1
+
     binding = strict_json_v1(data)
     if not isinstance(binding, dict):
         raise ValueError("I17_COMPANION_O4_INSTRUMENT_BINDING_REQUIRED")
@@ -101,7 +95,7 @@ def _instrument_binding(data, *, instrument):
     return binding
 
 
-def prepare_companion_v1(*, root, evidence, prereg, binding_path):
+def prepare_companion_v1(*, root, evidence, prereg, binding_path, retained=False):
     """Pin the future observation and keep its follow-up outside the source archive."""
     _source_roots(root, evidence)
     instrument = require_i17_shadow_instrument_v1(prereg.instrument_allowlist)
@@ -111,24 +105,36 @@ def prepare_companion_v1(*, root, evidence, prereg, binding_path):
         raise ValueError("I17_COMPANION_CANONICAL_PREREGISTRATION_REQUIRED")
     data = binding_path.read_bytes()
     _instrument_binding(data, instrument=instrument)
-    root.mkdir(mode=0o700)
-    durable_bytes_v1(root / "instrument-binding.json", data)
-    publish_v1(
-        root / "companion.json",
-        {
-            "schema": _PROFILE,
-            "authority": "NONE",
-            "evidence_root": str(evidence),
-            "session_id": prereg.session_id,
-            "repository_sha": prereg.expected_repository_sha,
-            "preregistration_digest": digest_v1(prereg.to_dict()),
-            "fixture_non_authoritative": prereg.fixture_non_authoritative,
-            "instrument_binding_sha256": sha256(data).hexdigest(),
-        },
-    )
+    root.mkdir(mode=0o700, parents=retained, exist_ok=retained)
+    with exclusive_v1(root / ".companion.lock"):
+        binding = root / "instrument-binding.json"
+        if binding.is_symlink() or (binding.exists() and binding.read_bytes() != data):
+            raise ValueError("I17_COMPANION_INSTRUMENT_BINDING_CHANGED")
+        if not binding.exists():
+            durable_bytes_v1(binding, data)
+        publish_v1(
+            root / "companion.json",
+            {
+                "schema": _PROFILE,
+                "authority": "NONE",
+                "evidence_root": str(evidence),
+                "session_id": prereg.session_id,
+                "repository_sha": prereg.expected_repository_sha,
+                "preregistration_digest": digest_v1(prereg.to_dict()),
+                "fixture_non_authoritative": prereg.fixture_non_authoritative,
+                "instrument_binding_sha256": sha256(data).hexdigest(),
+            },
+        )
 
 
 def _verified_plan(root, profile):
+    from scripts.ops.run_integrated_paper_shadow_observation_wallclock_session_v1 import (
+        shadow_o4_window_start_v1,
+    )
+    from src.learning.market_intelligence_forecast_calibration_offline_stack_v1.integration_contracts_v1 import (
+        strict_json_v1,
+    )
+
     evidence = Path(profile["evidence_root"])
     _source_roots(root, evidence)
     verification = verify_wallclock_evidence_bundle_v1(
@@ -213,6 +219,8 @@ def _verified_plan(root, profile):
 
 
 def _capture_o4(root, profile, plan, *, clock, pause, capture):
+    from src.research.offline_recorded_mark_horizon_source_v1 import utc_seconds
+
     archive = root / "o4"
     if archive.is_symlink():
         raise ValueError("I17_COMPANION_O4_ARCHIVE_SYMLINK_FORBIDDEN")
@@ -255,8 +263,17 @@ def _capture_o4(root, profile, plan, *, clock, pause, capture):
     raise ValueError("I17_COMPANION_O4_CAPTURE_DEADLINE_REACHED") from latest_error
 
 
-def finish_companion_v1(*, root, clock=time, pause=sleep, capture=capture_public_mark_window_v1):
+def finish_companion_v1(*, root, clock=time, pause=sleep, capture=None):
     """Resume from the sealed original, and verify the LearningState after ingestion."""
+    from scripts.ops.capture_offline_learning_mark_window_v1 import capture_public_mark_window_v1
+    from scripts.ops.run_integrated_paper_shadow_observation_wallclock_session_v1 import (
+        _shadow_outcome_receipt,
+    )
+    from scripts.ops.shadow_ddo_learning_handoff_v1 import shadow_ddo_learning_handoff_v1
+
+    if capture is None:
+        capture = capture_public_mark_window_v1
+
     _isolated(root)
     if not root.is_dir():
         raise ValueError("I17_COMPANION_ORIGINAL_ROOT_REQUIRED")
@@ -293,6 +310,38 @@ def finish_companion_v1(*, root, clock=time, pause=sleep, capture=capture_public
         )
         publish_v1(completion, handoff)
         return handoff
+
+
+def evaluate_retained_shadow_v1(*, root, evidence, binding_path, allow_public_capture=False):
+    """Evaluate the sealed observation without starting or resuming its producer."""
+    from scripts.ops.capture_offline_learning_mark_window_v1 import capture_public_mark_window_v1
+
+    _source_roots(root, evidence)
+    prereg = _load_prereg(evidence / "prereg.json")
+    if (allow_public_capture and prereg.fixture_non_authoritative) or Path(
+        prereg.evidence_root
+    ) != evidence:
+        raise ValueError("I17_COMPANION_RECORDED_PUBLIC_SHADOW_REQUIRED")
+    verified = verify_wallclock_evidence_bundle_v1(
+        evidence_root=evidence, select_first_typed_shadow_decision=True
+    )
+    if not verified.typed_ddo_requirement_met:
+        raise ValueError("I17_COMPANION_COMPLETE_TYPED_SHADOW_EVIDENCE_REQUIRED")
+    if not allow_public_capture and not (root / "o4").is_dir():
+        raise ValueError("I17_COMPANION_RETAINED_O4_REQUIRED")
+    prepare_companion_v1(
+        root=root, evidence=evidence, prereg=prereg, binding_path=binding_path, retained=True
+    )
+
+    def offline_only(_query):
+        raise ValueError("I17_COMPANION_RETAINED_O4_REQUIRED")
+
+    capture = (
+        capture_public_mark_window_v1
+        if allow_public_capture
+        else partial(capture_public_mark_window_v1, fetch_page=offline_only)
+    )
+    return finish_companion_v1(root=root, capture=capture)
 
 
 def shadow_gvef(path, root, evidence, prereg, selection):
@@ -342,44 +391,49 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_subparsers(dest="mode", required=True)
     run = modes.add_parser("run", help="Run an explicitly authorized I17 Shadow and its follow-up")
+    observe = modes.add_parser("observe", help="Run only the authorized Shadow observation")
+    evaluate = modes.add_parser("evaluate", help="Evaluate a retained Shadow observation")
+    evaluate.add_argument("--evidence-root", type=Path, required=True)
+    evaluate.add_argument("--o4-instrument-binding", type=Path, required=True)
     resume = modes.add_parser("resume", help="Continue the DDO follow-up of a sealed Shadow only")
     inspect = modes.add_parser(
         "check-entry-selection", help="Read the ranked Shadow slot and its Cap24 receipt offline"
     )
     inspect.add_argument("--ranked-slot-config", required=True, type=Path)
-    for mode in (run, resume):
+    for mode in (run, resume, evaluate):
         mode.add_argument("--companion-root", type=Path, required=True)
     run.add_argument(
         "--gvef-campaign", type=Path, help="Run the scoped GVEF companion alongside Shadow DDO"
     )
-    run.add_argument("--preregistration", type=Path, required=True)
-    run.add_argument("--operator-go", type=Path, required=True)
-    run.add_argument("--authorization-artifact", type=Path, required=True)
-    run.add_argument("--confirm-token-file", type=Path)
-    run.add_argument("--evidence-root", type=Path, required=True)
-    run.add_argument("--fingerprint-ledger", type=Path, required=True)
-    run.add_argument("--expected-repository-sha", required=True)
     run.add_argument("--o4-instrument-binding", type=Path, required=True)
-    run.add_argument(
-        "--card-cap24-evidence-root",
-        type=Path,
-        help="Carry an existing verified Cap24 selection into the SOPH card",
-    )
-    run.add_argument(
-        "--card-selection-root",
-        type=Path,
-        help="Legacy input. A new SOPH entry requires --card-lane-sources.",
-    )
-    run.add_argument(
-        "--card-lane-sources",
-        nargs=3,
-        type=Path,
-        metavar=("TOPOLOGY", "RANKING", "UNIVERSE"),
-        help="Read the committed N5 slot assignment and its original ranking and universe",
-    )
-    run.add_argument(
-        "--ranked-slot-config", type=Path, help="Published N5 scope for a swap observation"
-    )
+    for mode in (run, observe):
+        mode.add_argument("--preregistration", type=Path, required=True)
+        mode.add_argument("--operator-go", type=Path, required=True)
+        mode.add_argument("--authorization-artifact", type=Path, required=True)
+        mode.add_argument("--confirm-token-file", type=Path)
+        mode.add_argument("--evidence-root", type=Path, required=True)
+        mode.add_argument("--fingerprint-ledger", type=Path, required=True)
+        mode.add_argument("--expected-repository-sha", required=True)
+        mode.add_argument(
+            "--card-cap24-evidence-root",
+            type=Path,
+            help="Carry an existing verified Cap24 selection into the SOPH card",
+        )
+        mode.add_argument(
+            "--card-selection-root",
+            type=Path,
+            help="Legacy input. A new SOPH entry requires --card-lane-sources.",
+        )
+        mode.add_argument(
+            "--card-lane-sources",
+            nargs=3,
+            type=Path,
+            metavar=("TOPOLOGY", "RANKING", "UNIVERSE"),
+            help="Read the committed N5 slot assignment and its original ranking and universe",
+        )
+        mode.add_argument(
+            "--ranked-slot-config", type=Path, help="Published N5 scope for a swap observation"
+        )
     args = parser.parse_args(argv)
     try:
         if args.mode == "check-entry-selection":
@@ -390,10 +444,21 @@ def main(argv=None):
             check = inspect_ranked_shadow_entry_selection_v1(args.ranked_slot_config, now=time())
             print(json.dumps(check, sort_keys=True, indent=2))
             return 2 if check["blockers"] else 0
+        if args.mode == "evaluate":
+            handoff = evaluate_retained_shadow_v1(
+                root=args.companion_root,
+                evidence=args.evidence_root,
+                binding_path=args.o4_instrument_binding,
+                allow_public_capture=os.environ.get(REAL_NETWORK_ENV) == "1",
+            )
+            print(json.dumps(handoff, sort_keys=True, indent=2))
+            return 0
         if os.environ.get(REAL_NETWORK_ENV) != "1":
             raise ValueError("I17_COMPANION_REAL_PUBLIC_MD_OPT_IN_REQUIRED")
-        root = _isolated(args.companion_root)
-        if args.mode == "run":
+        if args.mode != "observe":
+            root = _isolated(args.companion_root)
+        if args.mode in {"run", "observe"}:
+            _isolated(args.evidence_root)
             prereg = _load_prereg(args.preregistration)
             assignment = None
             card_bound = None
@@ -445,23 +510,22 @@ def main(argv=None):
                 raise ValueError("I17_COMPANION_AUTHORIZED_NEW_SHADOW_SOURCE_REQUIRED")
             token = _load_token(args)
             go = parse_operator_go_contract_v1(load_operator_go_contract_dict_v1(args.operator_go))
-            prepare_companion_v1(
-                root=root,
-                evidence=args.evidence_root,
-                prereg=prereg,
-                binding_path=args.o4_instrument_binding,
-            )
-            research = (
-                shadow_gvef(
-                    args.gvef_campaign,
-                    root,
-                    args.evidence_root,
-                    prereg,
-                    assignment if args.ranked_slot_config else None,
+            research = nullcontext()
+            if args.mode == "run":
+                prepare_companion_v1(
+                    root=root,
+                    evidence=args.evidence_root,
+                    prereg=prereg,
+                    binding_path=args.o4_instrument_binding,
                 )
-                if args.gvef_campaign
-                else nullcontext()
-            )
+                if args.gvef_campaign:
+                    research = shadow_gvef(
+                        args.gvef_campaign,
+                        root,
+                        args.evidence_root,
+                        prereg,
+                        assignment if args.ranked_slot_config else None,
+                    )
             with research:
                 result = run_productive_wallclock_session_v1(
                     prereg=prereg,
@@ -481,6 +545,9 @@ def main(argv=None):
                     raise ValueError(
                         "I17_COMPANION_OBSERVATION_FAILED:" + ",".join(result.blockers)
                     )
+                if args.mode == "observe":
+                    print(json.dumps(result.to_dict(), sort_keys=True, indent=2))
+                    return 0
                 handoff = finish_companion_v1(root=root)
         elif read_v1(root / "companion.json")["fixture_non_authoritative"] is not False:
             raise ValueError("I17_COMPANION_RECORDED_PUBLIC_SHADOW_REQUIRED")

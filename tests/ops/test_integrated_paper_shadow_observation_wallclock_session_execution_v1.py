@@ -890,8 +890,15 @@ def run_two_hour_shadow(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         selection_root=None,
         funding_stale_on_first_poll=False,
     ):
+        base = _load_wallclock_prereg()
+        root = (
+            tmp_path / "shadow-runs" / base.session_id / "evidence"
+            if instrument.lane_id is not None
+            else tmp_path / "shadow-evidence"
+        )
         prereg = replace(
-            _load_wallclock_prereg(),
+            base,
+            evidence_root=str(root),
             planned_duration_seconds=7200,
             instrument_allowlist=(instrument.native_id,),
         )
@@ -918,11 +925,6 @@ def run_two_hour_shadow(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
                 return status, json.dumps(payload).encode(), headers
             return response
 
-        root = (
-            tmp_path / "shadow-runs" / prereg.session_id / "evidence"
-            if instrument.lane_id is not None
-            else tmp_path / "shadow-evidence"
-        )
         transport = EeaPublicMdTransportV1(
             fetcher=fetch, sleep=clock.sleep, environ={}, venue_instrument_id=instrument.native_id
         )
@@ -1564,7 +1566,11 @@ def test_instrument_shadow_reaches_self_learning_after_two_final_o4_bars(
         root=root, evidence=shadow, prereg=prereg, binding_path=binding_path
     )
 
-    start = companion.shadow_o4_window_start_v1(decision["decision_event_time_utc"]).replace(
+    from scripts.ops.run_integrated_paper_shadow_observation_wallclock_session_v1 import (
+        shadow_o4_window_start_v1,
+    )
+
+    start = shadow_o4_window_start_v1(decision["decision_event_time_utc"]).replace(
         tzinfo=timezone.utc
     )
     end = start + timedelta(hours=2)
@@ -1611,6 +1617,28 @@ def test_instrument_shadow_reaches_self_learning_after_two_final_o4_bars(
     ]
     assert state["decision_event_ref"] == decision["decision_event_ref"]
     saved = ledger_path.read_bytes()
+
+    # A separate offline learner can start days later from the retained originals.
+    from shutil import copytree
+
+    later = tmp_path / "later" / decision["session_id"]
+    copytree(root / "o4", later / "o4")
+    clock.sleep(7 * 86400)
+    assert not (later / "companion.json").exists()
+    monkeypatch.delenv(companion.REAL_NETWORK_ENV, raising=False)
+    learn_args = [
+        "evaluate",
+        "--evidence-root",
+        str(shadow),
+        "--companion-root",
+        str(later),
+        "--o4-instrument-binding",
+        str(binding_path),
+    ]
+    for _ in range(2):
+        assert companion.main(learn_args) == 0
+        assert companion.read_v1(later / "completion.json")["learning_evidence"] == learning
+    assert len(receipts) == 4
 
     # GVEF reads the companion completion for this exact slot and market.
     slot = campaign_worker.ResearchSlotScopeV1(
@@ -1696,9 +1724,10 @@ def test_instrument_shadow_reaches_self_learning_after_two_final_o4_bars(
     assert len(receipts) == 4
 
 
+@pytest.mark.parametrize("mode", ["observe", "run"])
 @pytest.mark.parametrize("admitted", [False, True])
 def test_i17_companion_follows_the_existing_observation_gate(
-    tmp_path, monkeypatch, capsys, admitted
+    tmp_path, monkeypatch, capsys, admitted, mode
 ):
     from types import SimpleNamespace
 
@@ -1720,7 +1749,9 @@ def test_i17_companion_follows_the_existing_observation_gate(
         assert kwargs["prereg"] is prereg and kwargs["evidence_root"] == evidence
         assert kwargs["use_real_network"] is True
         calls.append("canonical I17")
-        return SimpleNamespace(ok=admitted, blockers=["INJECTED_GATE_DENIAL"])
+        return SimpleNamespace(
+            ok=admitted, blockers=["INJECTED_GATE_DENIAL"], to_dict=lambda: {"ok": admitted}
+        )
 
     monkeypatch.setattr(companion, "run_productive_wallclock_session_v1", canonical_gate)
 
@@ -1731,9 +1762,12 @@ def test_i17_companion_follows_the_existing_observation_gate(
 
     monkeypatch.setattr(companion, "finish_companion_v1", finish)
     args = [
-        "run",
-        "--companion-root",
-        str(root),
+        mode,
+        *(
+            ["--companion-root", str(root), "--o4-instrument-binding", str(tmp_path / "binding")]
+            if mode == "run"
+            else []
+        ),
         "--evidence-root",
         str(evidence),
         "--expected-repository-sha",
@@ -1744,7 +1778,6 @@ def test_i17_companion_follows_the_existing_observation_gate(
         "operator-go",
         "authorization-artifact",
         "fingerprint-ledger",
-        "o4-instrument-binding",
     ):
         args.extend(("--" + flag, str(tmp_path / flag)))
     monkeypatch.delenv(companion.REAL_NETWORK_ENV, raising=False)
@@ -1755,12 +1788,14 @@ def test_i17_companion_follows_the_existing_observation_gate(
     monkeypatch.setenv(companion.REAL_NETWORK_ENV, "1")
     if admitted:
         assert companion.main(args) == 0
-        assert calls == ["prepare", "canonical I17", "follow-up"]
+        assert calls == (
+            ["prepare", "canonical I17", "follow-up"] if mode == "run" else ["canonical I17"]
+        )
     else:
         with pytest.raises(SystemExit, match="2"):
             companion.main(args)
         assert "INJECTED_GATE_DENIAL" in capsys.readouterr().err
-        assert calls == ["prepare", "canonical I17"]
+        assert calls == (["prepare", "canonical I17"] if mode == "run" else ["canonical I17"])
 
 
 def test_flat_shadow_mark_window_seals_abort_without_completed_decision(run_two_hour_shadow):

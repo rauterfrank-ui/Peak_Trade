@@ -4,9 +4,9 @@ status: active
 runtime_authorization_effect: NONE
 ---
 
-# Gemeinsame Fünferlauf-Vorbereitung mit DDO und GVEF
+# Fünferlauf im Testbetrieb und spätere Belegauswertung
 
-Der Offlineaufruf `./scripts/pt -m scripts.ops.prepared_five_slot_run_v1 --preparation-folder <Ordner>` prüft die ursprünglichen Zuweisungen, die fünf Producer und ihre getrennten Sitzungen. Für Paper und Shadow prüft er auch die Forschungsdaten, für BTC die Konfiguration des Testnet-Handelshosts. Er erzeugt JSON auf stdout. T0 bleibt ungebunden; kein Schlüsselbund-, Konto-, Netzwerk- oder Orderzugriff und kein angelegtes BTC-Laufziel gehören zur Vorbereitung. Ein schmutziger Checkout wird als `SOURCE_INTEGRATION_PENDING` ausgewiesen.
+Der Offlineaufruf `./scripts/pt -m scripts.ops.prepared_five_slot_run_v1 --preparation-folder <Ordner>` prüft die ursprünglichen Zuweisungen, die fünf Producer und ihre getrennten Sitzungen. Für Paper und Shadow prüft er die zugewiesenen Sitzungen und Archivpfade, für BTC die Konfiguration des Testnet-Handelshosts. Er erzeugt JSON auf stdout. T0 bleibt ungebunden; kein Schlüsselbund-, Konto-, Netzwerk- oder Orderzugriff und kein angelegtes BTC-Laufziel gehören zur Vorbereitung. Ein schmutziger Checkout wird als `SOURCE_INTEGRATION_PENDING` ausgewiesen.
 
 Die feste Folge ist UP-USDT-SWAP Shadow ab Minute 0 für 120 Minuten, UP-USD_UM_XPERP-310919 Paper ab Minute 20 für 120 Minuten, BTC-USD_UM_XPERP-310328 TESTNET ab Minute 40 für 60 Minuten, PIEVERSE-USDT-SWAP Shadow ab Minute 60 für 120 Minuten und OL-USD_UM_XPERP-310912 Paper ab Minute 80 für 60 Minuten. Die Versätze sind früheste Aufrufzeiten. Fehlende gültige Einstiegszulassung führt zum Warten bis zur ausdrücklich angegebenen Aufnahmefrist; weder Ersatzinstrument noch PENDING-Zuweisung entstehen. Verzögerungen verschieben den tatsächlichen Sitzungsbeginn und werden nicht als nachgewiesene gemeinsame Belegung ausgegeben.
 
@@ -24,9 +24,15 @@ Der spätere gemeinsame Aufruf lautet `./scripts/pt -m scripts.ops.prepared_five
 
 ## Tatsächliche Übergaben
 
-Shadow läuft über seinen bestehenden I17-Lernbegleiter mit `--gvef-campaign`. Dieser wartet nach der ursprünglichen Entscheidung auf zwei finale Stundenbars, führt den ursprünglichen DDO-Handoff aus und übergibt dessen LearningEvidence an GVEF. Diese O4-Messfrist ist von der 120-Minuten-Beobachtungsdauer getrennt und kann einen Nachlauf erfordern.
+Die Shadow-Slots 1 und 4 starten die autorisierte I17-Beobachtung mit `observe`. Der Fünferlauf bestätigt den Abschluss nach erfolgreichem Prozessende, wenn das geprüfte Belegarchiv ein vollständiges `PASS` für dieselbe Sitzung, Revision, Beobachtungsdauer und dasselbe Instrument enthält. Ein versiegelter Abbruch zählt als offener Slot.
 
-Paper läuft über den ursprünglichen Paperdriver. Nach dessen Ende liest die gemeinsame Steuerung sein tatsächliches `window.json` und sämtliche abgeschlossenen simulierten Episoden des manifestgebundenen Archivs. Der bestehende Kampagnenconsumer führt den ursprünglichen Paper-DDO-Handoff und den Forschungs-/GVEF-Kreis aus. Noch offene Episoden werden nicht zu abgeschlossenen Trades erklärt; fehlende oder blockierte Ergebnisse bleiben offen.
+Die Paper-Slots 2 und 5 verwenden den ursprünglichen Paperdriver. Für den Abschluss zählen dessen erfolgreiches Prozessende, die vorgesehene Dauer in `window.json` und der Beleg `closeout.json`. `WINDOW_ENDED_BEFORE_FIRST_FILL` bezeichnet ein beendetes Fenster ohne simulierten Fill. Bei `WINDOW_ENDED_OCCUPIED` endet das Fenster mit offener simulierter Position. Ein gesetztes STOP-Signal oder ein blockierter Producer hält den Slot offen. Das Ergebnis pro Slot enthält den Archivpfad und den Abschlussstatus des Producers.
+
+### Optionale spätere Auswertung
+
+Für Paper liest `./scripts/pt -m scripts.ops.run_recurrent_offline_research_v1 --campaign <gebundene Kampagne>` die manifestgebundenen abgeschlossenen Episoden aus dem Paper-Archiv. Die Kampagne verwendet das tatsächliche Beobachtungsfenster, die ursprüngliche Sitzung und die N5-Zuweisung. Ein Fenster ohne abgeschlossene Episode liefert keinen Trade zur Auswertung.
+
+Für Shadow liest `./scripts/pt -m scripts.ops.run_i17_shadow_learning_companion_v1 evaluate --evidence-root <Shadow-Archiv> --companion-root <separater Lernordner> --o4-instrument-binding <Originalbindung>` die ursprüngliche Entscheidung und das passende Markpreisarchiv unter `<Lernordner>/o4`. Mit archivierten O4-Daten funktioniert die Auswertung offline, auch Tage später. Bei ausdrücklicher Freigabe für öffentliche Marktdaten kann der Lernprozess das Archiv innerhalb der bestehenden Erfassungsfrist selbst anlegen. Die zwei finalen Stundenbars, ihre tatsächliche Verfügbarkeit und die Instrumentbindung bleiben Voraussetzungen für die Messung. Ausgewertet wird die spätere Preisbewegung zur Shadow-Entscheidung. Das Ergebnis steht der separaten Forschung als `completion.json` zur Verfügung.
 
 Slot 3 gehört zum Testbetriebssystem. Die Steuerung startet den BTC-Handel über `scripts.ops.run_btc_demo_bounded_host_v1`. Dafür braucht sie die Hostkonfiguration und einen gültigen Operatorstart für diese Sitzung. Bei der Erstellung eines neuen Plans kann sie die Hostkonfiguration aus einer älteren Vorbereitung lesen. Ein früherer Plan mit kombiniertem Lern- und Handelsstart ist für diesen Aufruf ungültig.
 

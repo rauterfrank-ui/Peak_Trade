@@ -17,12 +17,19 @@ from src.ops.full_core_live_path_composition_root_v1.current_productive_sidestat
     load_current_productive_sidestate_confirmation_cursor_v1,
     parse_current_productive_sidestate_confirmation_cursor_v1,
 )
-from src.ops.offline_first_entry_budget_v2 import OfflineFirstEntryBudgetOwnerV2
+from src.ops.offline_first_entry_budget_v2 import (
+    SIMULATED_ENVIRONMENT,
+    OfflineFirstEntryBudgetOwnerV2,
+)
 
 
 def _frame_timestamp(value: str, environment: str) -> float:
-    # TESTNET's canonical frame uses UTC Z, which Python 3.10 cannot parse directly.
-    if environment == "TESTNET" and isinstance(value, str) and value.endswith("Z"):
+    # Paper and Testnet frames store UTC as Z, which Python 3.10 cannot parse directly.
+    if (
+        environment in ("TESTNET", SIMULATED_ENVIRONMENT)
+        and isinstance(value, str)
+        and value.endswith("Z")
+    ):
         value = value[:-1] + "+00:00"
     return datetime.fromisoformat(value).timestamp()
 

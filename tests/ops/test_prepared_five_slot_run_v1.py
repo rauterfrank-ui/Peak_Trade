@@ -315,6 +315,118 @@ def test_slot_three_accepts_only_its_own_host_outcome(tmp_path, status, rc, expe
         )
 
 
+def test_fresh_plan_uses_only_test_inputs_even_for_legacy_templates(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    code = CanonicalCodeProvenanceV1("a" * 40, "CLEAN")
+    monkeypatch.setattr(five, "inspect_code_provenance_v1", lambda _: code)
+    monkeypatch.setattr(
+        five,
+        "read_ranked_run_slot_v1",
+        lambda config: SimpleNamespace(
+            instrument=SimpleNamespace(venue_native_inst_id=config["native_instrument_id"])
+        ),
+    )
+    for number, native, surface, offset, minutes in five.SLOTS:
+        lane = tmp_path / f"LANE_{number}"
+        lane.mkdir()
+        session = f"session_{number}"
+        state = tmp_path / session
+        args = {}
+        producer = dict(module=five.MODULES[surface], arguments=args)
+        if surface == "TESTNET":
+            config = lane / "host.json"
+            source = lane / "policy.json"
+            source.write_text("{}")
+            config.write_text(
+                json.dumps(
+                    dict(
+                        repository_sha=code.git_sha,
+                        testnet_root=str(state / "testnet"),
+                        fixed_pin=dict(instrument_source=str(source)),
+                        entry_budget_policy_path=str(source),
+                    )
+                )
+            )
+            args["--config"] = str(config)
+            host = dict(
+                session_id=session,
+                native_id=native,
+                lane_id=lane.name,
+                duration_seconds=minutes * 60,
+                source_blockers=[],
+            )
+            monkeypatch.setattr(five, "prepare_btc_demo_host_v1", lambda _: host)
+        else:
+            config = lane / "slot.json"
+            config.write_text(
+                json.dumps(
+                    dict(
+                        lane=lane.name,
+                        session_id=session,
+                        native_instrument_id=native,
+                        surface=surface,
+                    )
+                )
+            )
+            producer["mode"] = "run"
+            if surface == "SHADOW":
+                args.update(
+                    {
+                        "--evidence-root": str(state / "sources/shadow" / session / "evidence"),
+                        "--ranked-slot-config": str(config),
+                        "--expected-repository-sha": code.git_sha,
+                        "--companion-root": "/absent/learning",
+                        "--gvef-campaign": "/absent/campaign",
+                        "--o4-instrument-binding": "/absent/binding",
+                    }
+                )
+                (lane / "vorregistrierung-entwurf.json").write_text(
+                    json.dumps(
+                        dict(
+                            armed=False,
+                            enabled=False,
+                            fixture_non_authoritative=True,
+                            planned_duration_seconds=minutes * 60,
+                            earliest_start=0,
+                            expires_at=0,
+                        )
+                    )
+                )
+            else:
+                args.update(
+                    {
+                        "--run-root": str(state / "sources/paper" / session),
+                        "--slot-config": str(config),
+                        "--duration-seconds": minutes * 60,
+                    }
+                )
+        (lane / "vorbereitung.json").write_text(
+            json.dumps(
+                dict(
+                    slot=number,
+                    instrument=native,
+                    modus=surface,
+                    versatz_min=offset,
+                    laufzeit_min=minutes,
+                    startzeit=None,
+                    sitzung=session,
+                    producer=producer,
+                )
+            )
+        )
+    plan = five.prepare_v1(tmp_path)
+    five.verify_plan_v1(plan, code=code)
+    for slot in plan["slots"]:
+        assert slot["producer"].get("mode") == five.MODES[slot["surface"]]
+        assert all(
+            flag not in slot["producer"]["arguments"]
+            for flag in ("--o4-instrument-binding", "--companion-root", "--gvef-campaign")
+        )
+        assert "campaign_draft" not in slot
+    assert not list(tmp_path.glob("session_*"))
+
+
 def test_later_five_slot_bundle_dispatches_offsets_without_waiting_for_other_tails(monkeypatch):
     code = CanonicalCodeProvenanceV1("a" * 40, "CLEAN")
     monkeypatch.setattr(five, "inspect_code_provenance_v1", lambda _: code)
@@ -329,7 +441,7 @@ def test_later_five_slot_bundle_dispatches_offsets_without_waiting_for_other_tai
                 surface=surface,
                 offset_seconds=offset * 60,
                 duration_seconds=minutes * 60,
-                producer=dict(module=five.MODULES[surface]),
+                producer=dict(module=five.MODULES[surface], mode=five.MODES[surface]),
             )
             for n, native, surface, offset, minutes in five.SLOTS
         ],
@@ -462,105 +574,121 @@ def test_cross_revision_admission_keeps_historical_occupancy_and_replays_policy(
 
 
 @pytest.mark.parametrize("number", [1, 2, 4, 5])
-def test_common_driver_passes_same_session_originals_and_actual_paper_window(
-    tmp_path, monkeypatch, number
-):
+@pytest.mark.parametrize(
+    "outcome",
+    ["complete", "no-fill", "blocked", "missing", "interrupted", "failed-exit", "foreign"],
+)
+def test_slot_closes_from_its_own_producer_only(tmp_path, monkeypatch, number, outcome):
     from types import SimpleNamespace
 
-    native, surface, minutes = next(
-        (native, surface, minutes) for n, native, surface, _, minutes in five.SLOTS if n == number
-    )
+    _, native, surface, _, minutes = five.SLOTS[number - 1]
+    shadow = surface == "SHADOW"
     session = f"session_lane_{number}"
     state = tmp_path / session
     state.mkdir()
-    paper, shadow, follow = (state / k for k in ("paper", "shadow", "follow"))
-    archive = paper / session
-    original = SimpleNamespace(selection=SimpleNamespace(integrity_digest="a" * 64))
-    args = (
-        {
-            "--run-root": str(archive),
-            "--slot-config": str(state / "fresh.json"),
-            "--duration-seconds": minutes * 60,
-        }
-        if surface == "PAPER_EXCHANGE"
-        else {
-            "--companion-root": str(follow / session),
-            "--gvef-campaign": str(state / "campaign.json"),
-            "--ranked-slot-config": str(state / "fresh.json"),
-        }
-    )
-    monkeypatch.setattr(five, "admit_entry_v1", lambda *_, **__: (args, original))
+    archive = state / "sources" / ("shadow" if shadow else "paper") / session
+    if shadow:
+        archive /= "evidence"
+    args = {"--evidence-root" if shadow else "--run-root": str(archive)}
     entry = state / "entry.json"
     entry.write_text("{}")
-    start = datetime(2026, 11, 24, tzinfo=timezone.utc)
-    draft = dict(
-        state=str(state / "gvef"),
-        paper_runs=str(paper),
-        shadow_runs=str(shadow),
-        shadow_follow_ups=str(follow),
-        jobs_per_tick=1,
-        history_jobs=4,
-        retry_seconds=1,
-        research_inputs={native: []},
-        slot=dict(
-            lane_id=f"LANE_{number}",
-            surface=surface,
-            session_id=session,
-            instrument_id=native,
-            venue_native_id=native,
-            starts_at=None,
-            ends_at=None,
-        ),
-    )
-    draft_path = state / "draft.json"
-    draft_path.write_text(json.dumps(draft))
     slot = dict(
         lane_id=f"LANE_{number}",
+        session_id=session,
+        native_id=native,
         entry_input=str(entry),
-        campaign_draft=str(draft_path),
         duration_seconds=minutes * 60,
         surface=surface,
-        producer=dict(module=five.MODULES[surface], mode="run"),
+        producer=dict(module=five.MODULES[surface], mode=five.MODES[surface]),
     )
-    calls = []
+    monkeypatch.setattr(five, "admit_entry_v1", lambda *_, **__: (args, None))
 
     def execute(argv, output):
-        assert argv[:4] == [str(five.REPO / "scripts/pt"), "-m", five.MODULES[surface], "run"]
-        assert str(state / "fresh.json") in argv
-        if surface == "PAPER_EXCHANGE":
-            archive.mkdir(parents=True)
-            (archive / "window.json").write_text(
-                json.dumps(dict(started_at=start.timestamp() + 7, duration_seconds=minutes * 60))
-            )
-        else:
-            campaign = five.read(Path(args["--gvef-campaign"]))
-            assert campaign["slot"]["session_id"] == session
-            close = follow / session / "gvef"
-            close.mkdir(parents=True)
-            (close / "closeout.json").write_text('{"jobs":[{"status":"BLOCKED"}]}')
-        return 0
+        assert argv == [
+            str(five.REPO / "scripts/pt"),
+            "-m",
+            five.MODULES[surface],
+            five.MODES[surface],
+            *args,
+            str(archive),
+        ]
+        assert output == state / "producer.log"
+        archive.mkdir(parents=True)
+        if outcome != "missing":
+            if shadow:
+                (archive / "terminal_verdict.json").write_text("{}")
+                (archive / "prereg.json").write_text(
+                    json.dumps(
+                        dict(
+                            session_id="other" if outcome == "foreign" else session,
+                            planned_duration_seconds=minutes * 60,
+                            fixture_non_authoritative=False,
+                            expected_repository_sha="a" * 40,
+                            evidence_root=str(archive),
+                            instrument_allowlist=[native],
+                        )
+                    )
+                )
+                pin = sha256((archive / "prereg.json").read_bytes()).hexdigest()
+                (archive / "integrity_manifest.json").write_text(
+                    json.dumps({"digests": {"prereg.json": pin}})
+                )
+            else:
+                (archive / "closeout.json").write_text(
+                    json.dumps(
+                        dict(
+                            status=(
+                                "BLOCKED"
+                                if outcome == "blocked"
+                                else "WINDOW_ENDED_BEFORE_FIRST_FILL"
+                                if outcome == "no-fill"
+                                else "WINDOW_ENDED_OCCUPIED"
+                            )
+                        )
+                    )
+                )
+                (archive / "window.json").write_text(
+                    json.dumps(
+                        dict(
+                            started_at=1,
+                            duration_seconds=1 if outcome == "foreign" else minutes * 60,
+                        )
+                    )
+                )
+                if outcome == "interrupted":
+                    (archive / "STOP").touch()
+        return 2 if outcome == "failed-exit" else 0
 
-    def tick(campaign, **_):
-        calls.append(campaign)
-        assert campaign.slot.starts_at.timestamp() == start.timestamp() + 7
-        assert campaign.slot.session_id == session and campaign.paper_runs / session == archive
-        assert campaign.jobs_per_tick == 3
-        return dict(jobs=[dict(status="BLOCKED")])
+    def verify(*, evidence_root):
+        assert evidence_root == archive
+        return SimpleNamespace(
+            verified=True,
+            verdict="ABORT" if outcome == "blocked" else "PASS",
+            incomplete=outcome == "interrupted",
+        )
 
-    monkeypatch.setattr(
-        five, "closed_paper_episode_ids_v1", lambda p: ["original-a", "original-b", "original-c"]
-    )
-    monkeypatch.setattr(five, "tick_research_campaign_v1", tick)
-    result = five.run_slot_v1(
-        {}, slot, wait_until=start.timestamp() + 100, clock=start.timestamp, execute=execute
-    )
-    assert result["status"] == "FOLLOW_UP_OR_PRODUCER_OPEN"
-    assert len(calls) == (1 if surface == "PAPER_EXCHANGE" else 0)
+    monkeypatch.setattr(five, "verify_wallclock_evidence_bundle_v1", verify)
+
+    def run():
+        return five.run_slot_v1({"repository_sha": "a" * 40}, slot, wait_until=0, execute=execute)
+
+    if outcome == "foreign":
+        with pytest.raises(
+            ValueError, match="SHADOW_RECEIPT_SCOPE_MISMATCH|ORIGINAL_WINDOW_CHANGED"
+        ):
+            run()
+    else:
+        result = run()
+        assert result["status"] == (
+            "COMPLETED" if outcome in {"complete", "no-fill"} else "PRODUCER_OPEN"
+        )
+        assert result["evidence_root"] == str(archive)
+        assert "research" not in result
 
 
 @pytest.mark.parametrize(
     "status,expected",
-    [("COMPLETED", 0), ("ENTRY_NOT_ADMITTED", 2), ("FOLLOW_UP_OR_PRODUCER_OPEN", 2)],
+    [("COMPLETED", 0), ("ENTRY_NOT_ADMITTED", 2), ("PRODUCER_OPEN", 2)],
 )
 def test_common_cli_keeps_incomplete_runs_nonzero(tmp_path, monkeypatch, capsys, status, expected):
     plan = tmp_path / "plan.json"

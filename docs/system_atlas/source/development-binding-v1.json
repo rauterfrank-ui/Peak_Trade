@@ -1469,7 +1469,7 @@
     {
       "path": "docs/ops/specs/PREPARED_FIVE_SLOT_DDO_GVEF_V1.md",
       "before_sha256": null,
-      "sha256": "ab20e61adb75a196938676db94d4544c38396a54027fb03fe238b89908aac913"
+      "sha256": "bdb640daa112ecf4de10e29a1952c58c4285d1297775cd1af63d433fe578527c"
     },
     {
       "path": "docs/ops/specs/PRE_EXTERNAL_TO_EXTERNAL_EFFECT_BOUNDARY_BOUNDED_WP_V1.md",
@@ -1944,17 +1944,17 @@
     {
       "path": "scripts/ops/prepare_ranked_paper_entry_v1.py",
       "before_sha256": null,
-      "sha256": "8ee17a6dc4d60f6fe2b04cce2bdb684713684905c3d96aa4969b068e88b2eee9"
+      "sha256": "8051985726923c0fdcb42417af2f2add56bf7a6eeedb9a31b5e4988113e720c7"
     },
     {
       "path": "scripts/ops/prepare_ranked_shadow_entry_v1.py",
       "before_sha256": null,
-      "sha256": "13a8fa6c73b0791772a71524a8b6d826f0e177c2fc722c4eeeafc17a3dbee81c"
+      "sha256": "92a7f1abd37c8f531d62b73fa592d9f57b683d73a2d08e5c0a1df32fcbb47bb0"
     },
     {
       "path": "scripts/ops/prepared_five_slot_run_v1.py",
       "before_sha256": null,
-      "sha256": "c79d147d7608ff210921f5d1a54bd148faffb8de88aeb6fb0d66e9d712afd3d4"
+      "sha256": "fb59affeefc2a65f788868cc65e887c2cbafe19f468a61fbe19b72040c261f2c"
     },
     {
       "path": "scripts/ops/primary_evidence_retention_v0.py",
@@ -2069,7 +2069,7 @@
     {
       "path": "scripts/ops/run_i17_shadow_learning_companion_v1.py",
       "before_sha256": null,
-      "sha256": "bc67e73d914ddcf8bd4ecafbf46d8b79be5a8c47a98d3a164cc2429dd3ec7400"
+      "sha256": "f2a3f5c52ba8cf43f23fe822fe197b906cfc370ca595fe420bfc7d62dbbb473f"
     },
     {
       "path": "scripts/ops/run_integrated_paper_shadow_observation_wallclock_session_v1.py",
@@ -3894,7 +3894,7 @@
     {
       "path": "src/ops/offline_first_entry_position_v2.py",
       "before_sha256": null,
-      "sha256": "f1145bb9b77d89c5e9436dcdbe306e9cf1359695f1fc1aa8b7f7d2f3c1238b42"
+      "sha256": "388c0c6a17db881cacdbeeaa943232ec1cf207b8b557e280de89820e2351b1a0"
     },
     {
       "path": "src/ops/offline_first_entry_start_v2.py",
@@ -6014,7 +6014,7 @@
     {
       "path": "tests/ops/test_integrated_paper_shadow_observation_wallclock_session_execution_v1.py",
       "before_sha256": "0647863030595cabf9cc496508a0fe0169029939a902e1824f4fea72437922b6",
-      "sha256": "318993c418b294edab2d8261d1611913e245e5af8ea8d257268024d0dbd3f756"
+      "sha256": "b5feee55b34944e6d739e082553d228f88cc9a359e57bcd93fa32c3b1a5aa363"
     },
     {
       "path": "tests/ops/test_integrated_paper_shadow_productive_authorization_issuance_and_real_network_execution_v1.py",
@@ -6289,7 +6289,7 @@
     {
       "path": "tests/ops/test_prepared_five_slot_run_v1.py",
       "before_sha256": null,
-      "sha256": "cfd95bc421581b91ee283be02187aa8c2467703698094c2154e35f6b0d77e600"
+      "sha256": "6a785fef4374359f9e1675289e48d47f86f5a8c335e0912c63974eef2a96f2d6"
     },
     {
       "path": "tests/ops/test_prepost_original_budget_context_v1.py",
