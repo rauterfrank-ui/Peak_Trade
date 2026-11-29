@@ -1,0 +1,62 @@
+{
+  "search_seed": 42,
+  "first_fast_windows": [
+    5
+  ],
+  "next_fast_windows": [
+    5,
+    20,
+    30
+  ],
+  "engine": {
+    "backtest": {
+      "cost_model_version": "backtest_cost_v0",
+      "dataset_admissibility": {
+        "bind": true,
+        "dataset_profile": "economic_research_v1",
+        "execution_cost_binding": {
+          "conservative_half_spread_bps": 5.0,
+          "execution_price_observation_source": "MODELLED_NOT_OBSERVED",
+          "spread_model_version": "research_conservative_bps_v1"
+        },
+        "profile_binding": {
+          "dataset_profile": "economic_research_v1",
+          "execution_cost_binding": {
+            "conservative_half_spread_bps": 5.0,
+            "execution_price_observation_source": "MODELLED_NOT_OBSERVED",
+            "spread_model_version": "research_conservative_bps_v1"
+          },
+          "l1_observation_status": "EXECUTION_MODEL_BOUND_NOT_OBSERVED"
+        }
+      },
+      "economic_research_execution_cost": {
+        "conservative_half_spread_bps": 5.0,
+        "execution_price_observation_source": "MODELLED_NOT_OBSERVED",
+        "fee_bps": 10.0,
+        "slippage_bps": 5.0,
+        "spread_model_version": "research_conservative_bps_v1"
+      },
+      "fee_bps": 10.0,
+      "fee_model_version": "backtest_fee_taker_symmetric_v0",
+      "funding": {
+        "bind": true,
+        "model_version": "backtest_funding_perpetual_interval_v1"
+      },
+      "initial_cash": 10000.0,
+      "slippage_bps": 5.0,
+      "slippage_model_version": "backtest_slippage_symmetric_v0"
+    },
+    "risk": {
+      "max_position_size": 0.25,
+      "min_position_value": 10.0,
+      "min_stop_distance": 0.0001,
+      "risk_per_trade": 0.02
+    },
+    "economic_evaluation_v1": {
+      "strategy_params": {
+        "fast_window": 10,
+        "slow_window": 50
+      }
+    }
+  }
+}

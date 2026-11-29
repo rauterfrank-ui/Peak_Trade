@@ -1,0 +1,78 @@
+name: Scheduled independent offline research
+
+on:
+  schedule:
+    - cron: "23 16 * * *"
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: scheduled-independent-offline-research
+  cancel-in-progress: false
+
+jobs:
+  delivery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.11"
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86
+      - run: uv sync --locked --dev --python "$pythonLocation/bin/python"
+      - name: Resolve the original run time
+        id: clock
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          created=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)
+          echo "created=$created" >> "$GITHUB_OUTPUT"
+      - name: Capture public ETH perpetual observations
+        env:
+          RUN_CREATED: ${{ steps.clock.outputs.created }}
+          PT_RUNTIME_MODE: provisioned
+          pythonLocation: ${{ github.workspace }}/.venv
+          PT_SKIP_TRADING_PREFLIGHT: "1"
+        run: ./scripts/pt -m scripts.ops.scheduled_research_market_data_v1 --output "$RUNNER_TEMP/input" --run-created-at "$RUN_CREATED"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: market-input-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/input
+          if-no-files-found: error
+          retention-days: 90
+
+  research:
+    needs: delivery
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.11"
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86
+      - run: uv sync --locked --dev --python "$pythonLocation/bin/python"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: market-input-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/input
+      - name: Measure the hypotheses and read their lineage
+        env:
+          PT_RUNTIME_MODE: provisioned
+          pythonLocation: ${{ github.workspace }}/.venv
+          PT_SKIP_TRADING_PREFLIGHT: "1"
+        run: ./scripts/pt -m scripts.ops.run_scheduled_offline_research_v1 --delivery "$RUNNER_TEMP/input" --output "$RUNNER_TEMP/research"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: offline-research-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/research
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 90
