@@ -1,0 +1,20 @@
+name: Owner approval for main
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, edited]
+permissions: {}
+concurrency:
+  group: learning-owner-go-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  owner:
+    name: Owner-Go für ${{ github.event.pull_request.head.sha }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    environment: learning-owner-go
+    steps:
+      - name: Freigegebenen PR-Commit protokollieren
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: echo "Freigegebener PR-Commit $HEAD_SHA" >> "$GITHUB_STEP_SUMMARY"

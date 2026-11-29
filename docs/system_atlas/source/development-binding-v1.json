@@ -37,6 +37,11 @@
       "sha256": "83c91d0b70b0c5ec0d54dc20f4a6c7cd977671bf8b04d4183c546ef62e6cbd96"
     },
     {
+      "path": ".github/workflows/learning-owner-go.yml",
+      "before_sha256": null,
+      "sha256": "fe298db470efd168d6e49e9f9d0fe6e80491d6dd3223c33a9ad151054fff927b"
+    },
+    {
       "path": ".github/workflows/lint_gate.yml",
       "before_sha256": "5c6a9aba55c92e32b3257f89fd9b42dc5a414e459befcd08436050cd9d162323",
       "sha256": "aaed87a6cb0aafa351942b6307a08b938894a860b8053cba9651be76952a473e"
@@ -1679,7 +1684,7 @@
     {
       "path": "research/ada_window/README.md",
       "before_sha256": null,
-      "sha256": "3625bdf2984ef0d43ac1e1252a546e0cf1f5d7041ef08230b0bcdbc013d5ce3d"
+      "sha256": "83abacb9ca6478657ab86f600b2e64cc58e66fd302ca6f25e1aeaa29e18d1ce6"
     },
     {
       "path": "research/ada_window/original.sha256",
