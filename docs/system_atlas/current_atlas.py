@@ -217,6 +217,17 @@ CAP23_SELECTION_VALIDITY_CONFIG = "config/ops/single_selected_future_policy_v1.t
 CAP23_CONSTANTS = "src/ops/single_selected_future_policy_v1/constants_v1.py"
 
 
+LEARNING_OWNER_ARCHIVE_PATHS = {
+    ".github/CODEOWNERS",
+    "research/ada_window/README.md",
+    "research/ada_window/original.sha256",
+    "research/ada_window/source/aufzeichnen.py.in",
+    "research/ada_window/source/forschungsreplay/folgeauftrag/uebergabe.py.in",
+    "research/ada_window/source/forschungsreplay/folgeplan.json",
+    "research/ada_window/source/forschungsreplay/vorlauf.py.in",
+}
+
+
 def validate_development_binding(root, model, frozen, changed, extras, cleanup):
     """Bind an explicit development delta without rewriting the frozen inventory."""
     unexpected = {p for p in changed + extras if not allowed(p, cleanup)}
@@ -259,6 +270,7 @@ def validate_development_binding(root, model, frozen, changed, extras, cleanup):
             == "config/governance/governed_runtime_learning_input_to_optimization_universe_learning_input_binding_v1_field_mapping_ledger_v1.json"
             or rel == "config/governance/technical_canonical_wiring_authorization_v1.json"
             or rel == "static/js/market_surface_greenfield_v1/surface_app_v1.js"
+            or rel in LEARNING_OWNER_ARCHIVE_PATHS
             or rel in FILEGATE_DEPENDENCY_DELTA
             or rel in JSON_SYNTAX_REPAIRS
             or rel in RETIRED_AUTOMATION_CONFIG_DELTAS
