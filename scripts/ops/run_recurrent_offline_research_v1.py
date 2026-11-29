@@ -205,6 +205,15 @@ def _select_input(campaign, instrument, evidence, now):
     return available[max(available)] if available else None
 
 
+class PriorResearchPairV1(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    state: Path
+    cycle: str = Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")
+    system_receipt_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+    meta_at: str
+    offline_pair_receipt_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+
+
 class IndependentLearningCampaignV1(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     schema_version: Literal["independent_learning_campaign.v1"]
@@ -214,6 +223,85 @@ class IndependentLearningCampaignV1(BaseModel):
     profile: Path
     bars: Path
     config: Path
+    prior_pair: PriorResearchPairV1 | None = None
+
+
+def _prior_research_inputs(prior, profile, bars, cfg):
+    import pandas as pd
+    from scripts.ops.independent_learning_economics_v1 import compare_learning_pair_v1
+    from src.evaluation.golden_vectors.integration.evaluation_receipt_v1 import (
+        offline_pair_assessment_v1,
+        validate_numeric_packet_v1,
+    )
+    from src.experiments.canonical_native_research_session_v1 import (
+        NativeResearchExecutionArchiveV1,
+    )
+    from src.learning.deterministic_decision_outcome_v0.offline_learning_follow_up_v1 import (
+        export_completed_offline_learning_evidence_v1,
+    )
+
+    source = EvaluationReceiptArchiveV1(_absolute(prior.state))
+    run = EvaluationReceiptArchiveV1(
+        source.safe_path_v1(Path("offline-ddo-research") / prior.cycle)
+    )
+    job = read_v1(run.safe_path_v1("result.json"))
+    bound = read_v1(run.safe_path_v1("request.json"))
+    original = bound["request"]
+    require_learning_surface_v1(original["observed_surface"])
+    ddo = export_completed_offline_learning_evidence_v1(
+        source.root, prior.cycle, plan_digest=bound["plan_digest"]
+    )
+    if (
+        ddo != bound["learning_evidence"]
+        or original["observed_surface"] != "UNOBSERVED"
+        or pd.Timestamp(prior.meta_at) <= pd.Timestamp(original["times"]["evaluation"])
+        or original["gap_dimensions"]
+        or job["request_digest"] != digest_v1(bound)
+        or job["status"] != "MECHANISM_PASS"
+        or prior.system_receipt_id != job["evaluation"]["receipt_id"]
+        or any(
+            original[k] != getattr(profile, k)
+            for k in ("instrument_id", "strategy_id", "strategy_version")
+        )
+        or pd.Timedelta(bars["bar_interval"].iloc[0]) != pd.Timedelta(minutes=1)
+    ):
+        raise ValueError("PRIOR_INDEPENDENT_RESEARCH_PAIR_MISMATCH")
+    archive = EvaluationReceiptArchiveV1(run.safe_path_v1("gvef/evidence"))
+    system = archive.get_v1("system", prior.system_receipt_id)
+    domain = archive.get_v1("domain", system["domains"]["self_learning"]["receipt_id"])
+    refs = domain["numeric_evidence"]
+    if (
+        system["plan"]["change_id"] != "offline-ddo-research:" + job["request_digest"]
+        or system["mechanism_status"] != "PASS"
+        or domain["status"] != "PASS"
+        or [r["original_artifact_id"] for r in refs]
+        != [job["first_artifact_id"], job["next_artifact_id"]]
+    ):
+        raise ValueError("PRIOR_GVEF_PAIR_MISMATCH")
+    packets = NativeResearchExecutionArchiveV1(run.safe_path_v1("native-archive"))
+    units = []
+    for ref in refs:
+        measurement = validate_numeric_packet_v1(archive, ref)
+        if measurement["instrument_id"] != profile.instrument_id:
+            raise ValueError("PRIOR_INSTRUMENT_MISMATCH")
+        units.append(packets.get(ref["original_artifact_id"]).next_meta_input)
+    feedback = None
+    if prior.offline_pair_receipt_id is not None:
+        body = archive.get_v1("offline_pair", prior.offline_pair_receipt_id)
+        comparison = read_v1(run.safe_path_v1("economic-comparison.json"))
+        reproduced = compare_learning_pair_v1(
+            source, prior.cycle, job, comparison["public_delivery_digest"], verify_only=True
+        )
+        if (
+            body != offline_pair_assessment_v1(archive, reproduced, body["known_at"])
+            or pd.Timestamp(body["known_at"]) > pd.Timestamp(prior.meta_at)
+            or bars.index.min() <= pd.Timestamp(body["liquidation_utc"])
+            or cfg["economic_evaluation_v1"]["strategy_params"]
+            != reproduced["arms"]["reference"]["parameters"]
+        ):
+            raise ValueError("OFFLINE_REPLICATION_CONTEXT_MISMATCH")
+        feedback = {"id": prior.offline_pair_receipt_id, "body": body}
+    return tuple(units), feedback
 
 
 def tick_research_campaign_v1(campaign, *, code, now=None):
@@ -231,13 +319,21 @@ def tick_research_campaign_v1(campaign, *, code, now=None):
     profile_path, bars_path, config_path = inputs
     profile = OfflineDdoResearchProfileV1.model_validate_json(profile_path.read_bytes())
     require_learning_surface_v1(profile.observed_surface)
+    bars = load_offline_research_bars_v1(bars_path.read_bytes())
+    cfg = _read_json(config_path)
+    continuation = {}
+    if campaign.prior_pair is not None:
+        history, receipt = _prior_research_inputs(campaign.prior_pair, profile, bars, cfg)
+        profile = profile.model_copy(update={"campaign_meta": campaign.prior_pair.meta_at})
+        continuation = {"campaign_history": history, "offline_pair_receipt": receipt}
     result = run_offline_ddo_research_cycle_v1(
         root,
         campaign.cycle,
         plan_digest=campaign.plan_digest,
         request=profile,
-        bars=load_offline_research_bars_v1(bars_path.read_bytes()),
-        cfg=_read_json(config_path),
+        bars=bars,
+        cfg=cfg,
+        **continuation,
         code=code,
     )
     return {"authority": "NONE", "jobs": [result]}

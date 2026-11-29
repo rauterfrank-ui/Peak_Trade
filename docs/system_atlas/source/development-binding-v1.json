@@ -1419,7 +1419,7 @@
     {
       "path": "docs/ops/specs/OFFLINE_DDO_NATIVE_RESEARCH_CYCLE_V1.md",
       "before_sha256": null,
-      "sha256": "d9aad3dcb57e94c89cb56f8ef11c7e981c7c8c28c54d23c2f692a1fa1c5bb375"
+      "sha256": "29c964800299cc055bf9b56e15759258bd843150398f87bec842f80f4b93f3bc"
     },
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_BOUNDARIES_V1.md",
@@ -1429,7 +1429,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "f1b5bdaa072aad1e61b676c03cce9215cc01ecc93e414a06c0febda979cdebf7"
+      "sha256": "0a77e9d9777e1575f363d9aa7c40109de3370b0ef920c027f2900ef97bc4ee97"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -1872,6 +1872,11 @@
       "sha256": "94772d04b697f6a7f90856fc0c6bdf78bd8d719d9ba2a0faaf05405ae18393be"
     },
     {
+      "path": "scripts/ops/independent_learning_economics_v1.py",
+      "before_sha256": null,
+      "sha256": "c8fd3bb7707418b9769b78ca862b87f4745257ebeefc4caebe55ee248f28b65e"
+    },
+    {
       "path": "scripts/ops/inspect_btc_demo_account_v1.py",
       "before_sha256": null,
       "sha256": "2759cd4fbdd94278887f4d4f4be1f79168916b4ddcc4f1a9507cc1162d322db9"
@@ -2194,7 +2199,7 @@
     {
       "path": "scripts/ops/run_recurrent_offline_research_v1.py",
       "before_sha256": null,
-      "sha256": "a9b065438d80adf6fca03bfafb3033323de6e65ad1c53465ed1586b200e2de7d"
+      "sha256": "c1260462e1b25948fabf329c87697b7279276d5fa5c9cc49faf801d49e7e3ba6"
     },
     {
       "path": "scripts/ops/run_research_candidate_shadow_v1.py",
@@ -2282,6 +2287,11 @@
       "sha256": "5b8e0d121818f1f352a1ff3fbf9559d279d49d7797c6436ae673ce3330f5bbb2"
     },
     {
+      "path": "src/evaluation/golden_vectors/integration/evaluation_receipt_v1.py",
+      "before_sha256": "db8e42e683bd4cdecc3230b64b0b99f45487e00066b2423d1d67d482bc2db852",
+      "sha256": "e0b58d04ae4423bcedb5a6afc8a437eeca8be3dcbf698b59bb09f4eaa3e8e65c"
+    },
+    {
       "path": "src/evaluation/golden_vectors/integration/offline_native_learning_replay_v1.py",
       "before_sha256": null,
       "sha256": "14027702f7d32eec8dd0f9c64e0ab505c65fc758f52c6f9300e3a1ec5b6eaffb"
@@ -2349,7 +2359,7 @@
     {
       "path": "src/experiments/canonical_meta_learning_v1.py",
       "before_sha256": "31282fcd81e1fc844a43c4482390a9a1f00944509ee50402fa5bc1b7eed8292e",
-      "sha256": "65894c83a05141c508783ced9dc00a48d4eb124329482c65f6dee44946d6e7b9"
+      "sha256": "8b35e4c0dc9d789cb8924bdefb6dad32ab57594102e8f021b4c338523ad47f5e"
     },
     {
       "path": "src/experiments/canonical_meta_to_learning_research_adaptation_input_v1.py",
@@ -2369,7 +2379,7 @@
     {
       "path": "src/experiments/canonical_native_research_session_v1.py",
       "before_sha256": "4b9b45a07df4c18c5b6e11bf197c42d5226a07fe75a21cb42790d7ea8a81b31b",
-      "sha256": "21ea7f68816f44f7c880ff776b529f30efbd0b68bce56d4f477de65898419946"
+      "sha256": "b84c7e4f0ccb3ca03e8579f408c65d684419d2c122f8ef8021e346fa77ff8f22"
     },
     {
       "path": "src/experiments/canonical_optimization_experiment_evidence_v1.py",
@@ -2389,7 +2399,7 @@
     {
       "path": "src/experiments/canonical_research_result_to_meta_input_v1.py",
       "before_sha256": "26e183dbb85a23a9e93077c828a4913240df4cb9ce50693082bcfc9ed13da67b",
-      "sha256": "10bcf8dc93ed730eabb873dbc5abe9b0cefec76f1c97e11d6563060712e6e37e"
+      "sha256": "11729829fc73ae5501856e40f4f87030196b6ae6f0dde7f032463c0c4205f7b6"
     },
     {
       "path": "src/experiments/canonical_self_learning_optimization_return_input_v1.py",
@@ -2414,7 +2424,7 @@
     {
       "path": "src/experiments/offline_ddo_research_cycle_v1.py",
       "before_sha256": null,
-      "sha256": "1e9adaebc6a9e06860460c1447a2db1a1535f726681db02bb07e0efbe5714726"
+      "sha256": "a2d53c8cf6f3d15971849e0a96eecddc682602b2ef4eb24462f03f745cf236cd"
     },
     {
       "path": "src/features/canonical_alt_data_consumer_boundary_v1/verifier_v1.py",
@@ -4397,6 +4407,11 @@
       "sha256": "00b467776cdcec3c7fe32b075a03a89989d819d4684d6b6beaed6f83707dadc2"
     },
     {
+      "path": "src/strategies/ma_crossover.py",
+      "before_sha256": "eedb2570d8c01c8f179942d91da0767650859a96f92ba3ec3f2b5b5561a208ef",
+      "sha256": "41ab2a4ff8199ba12506641dfa91e42c7173c2bfc81603869b6af08de0d99687"
+    },
+    {
       "path": "src/trading/master_v2/canonical_order_intent_offline_replay_binding_adapter_v0.py",
       "before_sha256": "7d66acfcd6db53fec0efb4de6f794f77f4608d35af36fbeff3ca083d3e41ac0a",
       "sha256": "78c9d0b8d546906920c496ba88d455e48d89106377aeb512cc8ec791def3cf7d"
@@ -4659,7 +4674,7 @@
     {
       "path": "tests/experiments/test_canonical_research_result_to_meta_input_v1.py",
       "before_sha256": "ffc1373da345b2b6d3dd9502ad0beb675bd1aee75cc990b1249f60e9d1fd4751",
-      "sha256": "7f656b1de2f8d647e99a1c79c174ec8ead4ed94b8b046b2b7301d532b4c8ab7f"
+      "sha256": "7aad7e7fa86ca2d49c6f571b9de020411f15f269aa3139957f49f79825786669"
     },
     {
       "path": "tests/experiments/test_f2_meta_cost_model_follow_up_v1.py",
@@ -6012,6 +6027,11 @@
       "sha256": "a33946e18ad98e9307db6cc26ecc5a7a08e2409d672b4f79baacd4675bbc9a2d"
     },
     {
+      "path": "tests/ops/test_independent_learning_economics_v1.py",
+      "before_sha256": null,
+      "sha256": "01225cb5ac48f6a636e302349088b7ab6fa60335bebd3abe18272c2cdedec772"
+    },
+    {
       "path": "tests/ops/test_inspect_btc_demo_account_v1.py",
       "before_sha256": null,
       "sha256": "47724ab69363a883d55151139002337a55af37afbcc056d55b1d6418a16b85b7"
@@ -6555,6 +6575,11 @@
       "path": "tests/scripts/test_run_market_scan_load_strategy_v1.py",
       "before_sha256": "c0c97f12c6b7b015ae125322416e32b16c7ffae850ced594b33d51410ca72def",
       "sha256": "6280911fac996deb7b3dddd66420e6cf6a5debd2cb4369abfa45553d4934b24e"
+    },
+    {
+      "path": "tests/strategies/test_ma_crossover_state.py",
+      "before_sha256": null,
+      "sha256": "5df30725bc740a2a522a193f23afc0b728a0f4e270d7344ac35ccd9727228bc6"
     },
     {
       "path": "tests/test_b05_preselection_only_semantic_boundary_enforcement_v1.py",
@@ -8611,5 +8636,6 @@
   "five_slot_ddo_gvef_preparation_scope": "Fixed five-slot offset procedure with explicitly later fresh admission. Original N5 occupancy keeps its historical revision; explicit successor Cap21/22/23 originals replay the original policy. BTC bounded original registration, retained Core/G17 source, authenticated budget reconciliation and original DDO now feed the existing GVEF consumer after the original host close attempt. One-hour original source window; idempotent first-entry IMMEDIATE_POST_EVENT only, no full-account profit claim. Existing sealed host and policies unchanged. No T0, credentials, actual venue run, orders, promotion or activation.",
   "learning_research_readback_scope": "Bounded offline campaign readback of DDO lineage, native measurements, Meta research proposals, GVEF receipts and follow-up. Restore the recorded ETH Mark serializer at two identified revisions and retain the original Core decision clock in Shadow evidence. No operational schedule or trading policy change.",
   "late_observation_return_scope": "Research-only late paired observation readback through original SL07, failure memory, Meta and subsequent campaign or cost investigation. No productive apply.",
-  "increment_reason_operating_mode_learning_boundaries": "Additive source protection for the accepted Live, Test and Learning owners and their static dependencies; existing required Lint Gate, no runtime source, parameter, service or authorization change."
+  "increment_reason_operating_mode_learning_boundaries": "Additive source protection for the accepted Live, Test and Learning owners and their static dependencies; existing required Lint Gate, no runtime source, parameter, service or authorization change.",
+  "offline_pair_research_feedback_scope": "GVEF binds the modeled one-day paired net result and its within-day sensitivity. Meta can prioritize an independent repeat of the candidate when the interval includes zero. This changes research selection only. The MA target remains flat between downward and upward crossings. Shared source approval is separate."
 }

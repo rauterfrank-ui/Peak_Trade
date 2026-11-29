@@ -322,3 +322,37 @@ def test_existing_next_meta_input_cannot_be_silently_replaced():
             policy=canonical_meta_learning_policy_v1(),
             next_search_request=replace(request, meta_learning_identity="a" * 64),
         )
+
+
+def test_modeled_pair_only_requests_replication_after_receipt_availability():
+    from src.evaluation.golden_vectors.integration.domain_result_binding_v1 import binding_digest_v1
+
+    inputs = [_source(seed)[0] for seed in (12, 13)]
+    reference, candidate = [x.research_loop_record["selected_experiment_id"] for x in inputs]
+    body = {
+        "schema_version": "gvef_offline_pair_assessment.v1",
+        "claim": "RETROSPECTIVE_MODELED_NET_PNL_ON_ONE_HELD_OUT_WINDOW",
+        "authority": "NONE",
+        "known_at": "2026-08-18T16:00:00Z",
+        "reference": reference,
+        "candidate": candidate,
+        "within_day_interval_usdt": [-1.0, 2.0],
+    }
+
+    def analyze(at):
+        return build_meta_learning_from_research_results_v1(
+            inputs,
+            created_at=at,
+            policy=canonical_meta_learning_policy_v1(),
+            offline_pair_receipt={"id": binding_digest_v1("offline_pair", body), "body": body},
+        )["meta_learning_record"]
+
+    with pytest.raises(ValueError, match="OFFLINE_PAIR_RECEIPT"):
+        analyze("2026-08-18T15:59:59Z")
+    meta = analyze("2026-08-18T16:01:00Z")
+    (proposal,) = meta["questions"][-1]["research_proposals"]
+    assert proposal["reason"] == "REPLICATE_ON_DISTINCT_MARKET_WINDOW"
+    assert proposal["authority"] == "RESEARCH_ONLY"
+    assert meta["input_lineage"]["reality_gap_record_ids"] == []
+    body["within_day_interval_usdt"] = [1.0, 2.0]
+    assert not analyze("2026-08-18T16:01:00Z")["questions"][-1]["research_proposals"]

@@ -168,24 +168,11 @@ class MACrossoverStrategy(BaseStrategy):
         cross_up = (ma_diff > 0) & (ma_diff.shift(1) <= 0)
         cross_down = (ma_diff < 0) & (ma_diff.shift(1) >= 0)
 
-        # Event-Signale
-        events = pd.Series(0, index=df.index, dtype=int)
-        events[cross_up] = 1
-        events[cross_down] = -1
-
-        # Event → State (1=long, 0=flat)
-        # -1 = Exit → 0
-        state = events.replace({-1: 0})
-
-        # Initiale Nullen nicht wegfüllen, nur "im Trade bleiben"
-        # Fix für Pandas FutureWarning: verwende mask + ffill statt replace(0, NA)
-        mask = state == 0
-        state = state.where(~mask, other=pd.NA)
-        state = state.ffill()
-        # Explizit als int casten nach fillna(0) um Downcasting-Warning zu vermeiden
-        state = state.fillna(0).astype(int)
-
-        return state
+        # Nur eine Kreuzung setzt ein neues Positionsziel. Dazwischen gilt das letzte Ziel.
+        target = pd.Series(pd.NA, index=df.index, dtype="Int8")
+        target.loc[cross_up] = 1
+        target.loc[cross_down] = 0
+        return target.ffill().fillna(0).astype(int)
 
 
 # ============================================================================

@@ -279,6 +279,8 @@ def run_offline_ddo_research_cycle_v1(
     bars: pd.DataFrame,
     cfg: dict[str, Any],
     code: CanonicalCodeProvenanceV1,
+    campaign_history=(),
+    offline_pair_receipt=None,
 ) -> dict[str, Any]:
     """Consume one completed DDO cycle and a bounded request or research profile."""
     require_learning_surface_v1(request.observed_surface)
@@ -291,6 +293,8 @@ def run_offline_ddo_research_cycle_v1(
         root,
         cycle_key,
         binding={"plan_digest": plan_digest},
+        campaign_history=campaign_history,
+        offline_pair_receipt=offline_pair_receipt,
         evidence=evidence,
         allow_unmeasured_reality_gap=True,
         request=request,
@@ -512,6 +516,7 @@ def _run_research(
     bars,
     cfg,
     code,
+    offline_pair_receipt=None,
     campaign_history=(),
     campaign_regions=(),
     allow_unmeasured_reality_gap=False,
@@ -633,6 +638,8 @@ def _run_research(
     if profile is not None:
         bound["profile_digest"] = digest_v1(profile.model_dump(mode="json"))
         bound["follow_up_times"] = profile.follow_up_times.model_dump(mode="json")
+    if offline_pair_receipt is not None:
+        bound["offline_pair_receipt"] = offline_pair_receipt
     if campaign_history:
         bound["campaign_meta_at"] = campaign_meta
         bound["campaign_history"] = [
@@ -671,6 +678,7 @@ def _run_research(
             follow_up_times=profile.follow_up_times if profile is not None else None,
             campaign_history=campaign_history,
             campaign_meta=campaign_meta,
+            offline_pair_receipt=offline_pair_receipt,
             campaign_regions=campaign_regions,
             allow_unmeasured_reality_gap=allow_unmeasured_reality_gap and not gaps,
         )
@@ -693,6 +701,7 @@ def _execute(
     follow_up_times,
     campaign_history,
     campaign_meta,
+    offline_pair_receipt,
     campaign_regions,
     allow_unmeasured_reality_gap,
 ):
@@ -739,6 +748,7 @@ def _execute(
         search_request=first_search,
         provider=provider,
         prior_artifact_ids=(),
+        offline_pair_receipt=offline_pair_receipt,
         campaign_history=campaign_history,
         meta_created_at=campaign_meta,
         meta_policy=canonical_meta_learning_policy_v1() if campaign_history else None,

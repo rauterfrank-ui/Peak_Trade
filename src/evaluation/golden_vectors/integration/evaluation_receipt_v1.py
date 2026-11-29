@@ -87,7 +87,7 @@ class EvaluationReceiptArchiveV1:
             os.unlink(tmp)
 
     def append_v1(self, kind, body):
-        if kind not in {"domain", "system"}:
+        if kind not in {"domain", "system", "offline_pair"}:
             raise EvaluationBindingError("UNKNOWN_RECEIPT_KIND")
         ident = binding_digest_v1(kind, body)
         self.publish_v1(
@@ -97,7 +97,7 @@ class EvaluationReceiptArchiveV1:
         return ident
 
     def get_v1(self, kind, ident):
-        if kind not in {"domain", "system"}:
+        if kind not in {"domain", "system", "offline_pair"}:
             raise EvaluationBindingError("UNKNOWN_RECEIPT_KIND")
         if (
             not isinstance(ident, str)
@@ -265,4 +265,70 @@ def assess_economic_quality_v1(request):
         "requested_claim": request.get("claim"),
         "profitability_established": False,
         "natural_learning_usefulness_established": False,
+    }
+
+
+def offline_pair_assessment_v1(archive, result, known_at):
+    """Qualify one reproduced modeled comparison, independently of the system verdict."""
+    from datetime import datetime
+    from math import isclose, isfinite
+
+    system = archive.get_v1("system", result["receipt_id"])
+    domain = archive.get_v1("domain", system["domains"]["self_learning"]["receipt_id"])
+    claim = "RETROSPECTIVE_MODELED_NET_PNL_ON_ONE_HELD_OUT_WINDOW"
+    if (
+        result["contract"] != "independent_learning_paired_economics.v1"
+        or result["status"] != "COMPARED"
+        or result["claim"] != claim
+        or result["authority"] != "NONE"
+        or system["plan"]["change_id"]
+        != "offline-ddo-research:" + result["research_request_digest"]
+        or system["mechanism_status"] != "PASS"
+        or domain["status"] != "PASS"
+        or result["profitability_established"] is not False
+        or result["natural_learning_usefulness_established"] is not False
+        or datetime.fromisoformat(known_at.replace("Z", "+00:00"))
+        < datetime.fromisoformat(result["liquidation_utc"])
+    ):
+        raise EvaluationBindingError("INCOMPATIBLE_MODELED_PAIR")
+    arms = result["arms"]
+    for role, ref in zip(("reference", "candidate"), domain["numeric_evidence"], strict=True):
+        arm = arms[role]
+        measured = validate_numeric_packet_v1(archive, ref)
+        if (
+            arm["original_artifact_id"] != ref["original_artifact_id"]
+            or arm["experiment_id"] != ref["experiment_id"]
+            or arm["parameters"] != measured["parameters"]
+            or result["instrument"] != measured["instrument_id"]
+        ):
+            raise EvaluationBindingError("MODELED_PAIR_ORIGINAL_MISMATCH")
+    paired = result["paired_difference"]
+    delta = paired["candidate_minus_reference_usdt"]
+    low, high = paired["paired_hour_bootstrap_95pct_usdt"]
+    if not (
+        all(map(isfinite, (low, delta, high)))
+        and low <= high
+        and isclose(
+            delta,
+            arms["candidate"]["net_pnl_usdt"] - arms["reference"]["net_pnl_usdt"],
+            rel_tol=1e-10,
+            abs_tol=1e-8,
+        )
+    ):
+        raise EvaluationBindingError("MODELED_PAIR_NUMERIC_MISMATCH")
+    return {
+        "schema_version": "gvef_offline_pair_assessment.v1",
+        "claim": claim,
+        "authority": "NONE",
+        "known_at": known_at,
+        "system_receipt_id": result["receipt_id"],
+        "comparison_digest": binding_digest_v1("offline_pair_comparison.v1", result),
+        "instrument": result["instrument"],
+        "strategy": result["strategy"],
+        "first_close_utc": result["first_close_utc"],
+        "liquidation_utc": result["liquidation_utc"],
+        "reference": arms["reference"]["experiment_id"],
+        "candidate": arms["candidate"]["experiment_id"],
+        "delta_usdt": delta,
+        "within_day_interval_usdt": [low, high],
     }

@@ -183,6 +183,7 @@ def build_meta_learning_from_research_results_v1(
     *,
     created_at: str,
     policy: MetaLearningPolicyV1,
+    offline_pair_receipt: Mapping[str, Any] | None = None,
     compatibility_contract: ComparisonCompatibilityContractV1 | None = None,
 ) -> Mapping[str, Any]:
     """Consume bound results, including failed research; do not execute research."""
@@ -195,6 +196,7 @@ def build_meta_learning_from_research_results_v1(
             failure_records=tuple(record for row in bound for record in row[1]),
             reality_gap_records=tuple(record for row in bound for record in row[2]),
             compatibility_contract=compatibility_contract,
+            offline_pair_receipt=offline_pair_receipt,
         )
     )
     body = {
@@ -216,6 +218,7 @@ def run_research_result_meta_search_feedback_v1(
     created_at: str,
     policy: MetaLearningPolicyV1,
     next_search_request: CanonicalAdvancedSearchRequestV1,
+    offline_pair_receipt: Mapping[str, Any] | None = None,
     compatibility_contract: ComparisonCompatibilityContractV1 | None = None,
     archived_experiment_artifacts: Mapping[str, str] | None = None,
 ) -> Mapping[str, Any]:
@@ -223,7 +226,11 @@ def run_research_result_meta_search_feedback_v1(
     if next_search_request.meta_learning_signals or next_search_request.meta_learning_identity:
         raise ResearchResultMetaBindingError("NEXT_SEARCH_META_INPUT_ALREADY_BOUND")
     binding = build_meta_learning_from_research_results_v1(
-        inputs, created_at=created_at, policy=policy, compatibility_contract=compatibility_contract
+        inputs,
+        created_at=created_at,
+        policy=policy,
+        compatibility_contract=compatibility_contract,
+        offline_pair_receipt=offline_pair_receipt,
     )
     meta = binding["meta_learning_record"]
     search = build_canonical_advanced_search_v1(
