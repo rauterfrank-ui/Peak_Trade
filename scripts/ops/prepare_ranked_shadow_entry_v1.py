@@ -58,7 +58,9 @@ def prepare(folder, source_root):
         "SHADOW",
     ):
         raise ValueError("SHADOW_PRODUCER_SCOPE_MISMATCH")
-    producer = prepared["producer"]
+    from scripts.ops.prepared_five_slot_run_v1 import shadow_observation_producer_v1
+
+    producer = shadow_observation_producer_v1(prepared["producer"])
     args = producer["arguments"]
     if args["--ranked-slot-config"] != str(folder / "slot.json"):
         raise ValueError("SHADOW_PRODUCER_SOURCE_MISMATCH")

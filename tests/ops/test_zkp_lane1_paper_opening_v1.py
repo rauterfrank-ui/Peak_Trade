@@ -14,7 +14,6 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 import pytest
 
 from scripts.ops import run_zkp_lane1_paper_v1 as paper_cli
-from scripts.ops import run_recurrent_offline_research_v1 as research
 from scripts.ops.run_zkp_lane1_paper_v1 import preflight_zkp_paper_v1
 from src.ops.bounded_peaktrade_system_composition_v1 import (
     zkp_paper_continuation_v1 as continuation,
@@ -23,8 +22,6 @@ from src.ops.bounded_peaktrade_system_composition_v1.paper_episode_outcome_v1 im
     closed_paper_episode_ids_v1,
     read_paper_episode_outcome_v1,
 )
-from src.experiments.canonical_experiment_identity_v1 import CanonicalCodeProvenanceV1
-from tests.learning.test_offline_ddo_research_cycle_v1 import native_research_fixture
 from src.ops.bounded_peaktrade_system_composition_v1.paper_market_liquidity_v1 import (
     collect_bound_paper_liquidity_v1,
 )
@@ -912,31 +909,6 @@ def test_bounded_driver_continues_after_opening_and_leaves_position_at_end(
     assert Decimal(measurement["fees"]) < Decimal(booking["accounting"]["cumulative_fees"])
 
     from scripts.ops import paper_episode_learning_handoff_v1 as learning
-    from src.learning.deterministic_decision_outcome_v0.ledger_v0 import (
-        LEDGER_FILENAME_DEFAULT,
-        AppendOnlyDdoLedgerV0,
-    )
-
-    handoff_args = dict(archive_root=root, episode_id=episode_id, expected_lane_id=slot.lane_id)
-    # A prior import must retain its original ledger/measurement identities.
-    legacy_root = tmp_path / "legacy-learning"
-    original_reader = learning.read_paper_episode_outcome_v1
-    with monkeypatch.context() as patch:
-
-        def legacy_reader(*args, **kwargs):
-            return original_reader(*args, **{**kwargs, "include_decision_evidence": False})
-
-        patch.setattr(learning, "read_paper_episode_outcome_v1", legacy_reader)
-        legacy = learning.paper_episode_learning_handoff_v1(output_root=legacy_root, **handoff_args)
-    legacy_bytes = {p: p.read_bytes() for p in legacy_root.rglob("*") if p.is_file()}
-    for verify in (True, False):
-        assert (
-            learning.paper_episode_learning_handoff_v1(
-                output_root=legacy_root, verify=verify, **handoff_args
-            )
-            == legacy
-        )
-    assert {p: p.read_bytes() for p in legacy_bytes} == legacy_bytes
 
     if ranked:
         assert (
@@ -946,144 +918,21 @@ def test_bounded_driver_continues_after_opening_and_leaves_position_at_end(
             == assignment.selection_integrity_digest
         )
 
-    bars, config, request = native_research_fixture(slot.instrument_id, "b" * 64)
-    csv_path, cfg_path, template_path = (
-        tmp_path / name for name in ("bars.csv", "config.json", "input.json")
-    )
-    bars.to_csv(csv_path)
-    cfg_path.write_text(json.dumps(config))
-    profile = request.model_dump(mode="json", exclude={"learning_evidence_digest", "times"})
-    profile.update(schema_version="offline_ddo_research_profile.v1", gap_dimensions=[])
-    template_path.write_text(
-        json.dumps(
-            {
-                "schema_version": "offline_research_input.v1",
-                "instrument_id": slot.instrument_id,
-                "bars_csv_sha256": sha256(csv_path.read_bytes()).hexdigest(),
-                "backtest_json_sha256": sha256(cfg_path.read_bytes()).hexdigest(),
-                "profile": profile,
-            }
-        )
-    )
-    scope = research.ResearchSlotScopeV1(
-        lane_id=slot.lane_id,
-        n5_selection_digest=assignment.selection_integrity_digest if ranked else None,
-        surface="PAPER_EXCHANGE",
-        session_id=root.name,
-        instrument_id=slot.instrument_id,
-        venue_native_id=slot.native_id,
-        starts_at=datetime.fromtimestamp(C1, timezone.utc),
-        ends_at=datetime.fromtimestamp(C1, timezone.utc) + timedelta(hours=2),
-    )
-    campaign = research.ResearchCampaignV1(
-        state=tmp_path / "gvef",
-        paper_runs=root.parent,
-        shadow_runs=tmp_path / "shadow",
-        shadow_follow_ups=tmp_path / "followups",
-        slot=scope,
-        jobs_per_tick=2,
-        history_jobs=1,
-        retry_seconds=1,
-        research_inputs={
-            slot.instrument_id: [
-                research.ResearchInputV1(template=template_path, bars=csv_path, config=cfg_path)
-            ]
-        },
-    )
-    campaign.shadow_runs.mkdir()
-    campaign.shadow_follow_ups.mkdir()
-    tick_args = dict(
-        code=CanonicalCodeProvenanceV1("f" * 40, "CLEAN"),
-        now=datetime(2026, 11, 18, tzinfo=timezone.utc),
-    )
-    other = IRYS_PAPER_SLOT if slot == ZKP_PAPER_SLOT else ZKP_PAPER_SLOT
-    for name, update in (
-        *([("selection", {"n5_selection_digest": "0" * 64})] if ranked else []),
-        ("lane", {"lane_id": other.lane_id}),
-        ("instrument", {"venue_native_id": other.native_id}),
-        ("window", {"starts_at": scope.starts_at - timedelta(hours=2), "ends_at": scope.starts_at}),
-    ):
-        wrong = campaign.model_copy(
-            update={"slot": scope.model_copy(update=update), "state": tmp_path / name}
-        )
-        (rejected,) = research.tick_research_campaign_v1(wrong, **tick_args)["jobs"]
-        assert rejected["status"] == "BLOCKED" and "SCOPE_MISMATCH" in rejected["reason"]
-        assert not (wrong.state / "paper-learning").exists()
-
-    (job,) = research.tick_research_campaign_v1(campaign, **tick_args)["jobs"]
-    assert job["status"] == "MECHANISM_PASS", job
-    assert job["source"]["slot"] == scope.model_dump(mode="json")
-    (receipt_path,) = (campaign.state / "completed").glob("*.json")
-    receipt = research.read_v1(receipt_path)
-    assert receipt["source"]["episode"] == episode_id
-    assert receipt["instrument_id"] == slot.instrument_id
-    learning_root = campaign.state / "paper-learning" / "paper-episodes" / episode_id
-    handoff = research.read_v1(learning_root / "result.json")
-    enriched = handoff["measurement"]
-    for field in ("simulated_net_pnl", "realized_pnl", "fees", "funding_pnl"):
-        assert enriched[field] == measurement[field]
-    original_cursor = json.loads((root / "opening-plan.json").read_bytes())["decision_cursor"]
-    original_frame = original_cursor["entry_assessment_frame"]
-    assert enriched["fill_bindings"][0]["decision_evidence"]["cursor"] == original_cursor
-    assert "decision_evidence" in enriched["fill_bindings"][-1]
-    ledger = AppendOnlyDdoLedgerV0(learning_root / LEDGER_FILENAME_DEFAULT)
-    # Follow the actual LearningState -> decision link, not just the result JSON.
-    state = next(row for row in ledger.read_all() if row["schema_name"] == "learning_state_record")
-    decision = ledger.get(state["decision_event_ref"])
-    market_ref = f"paper.archive.market:{original_frame['market_context']['input_digest']}"
-    assert decision["market_snapshot_ref"] == market_ref
-    assert market_ref in decision["evidence_source_refs"]
-    assert (
-        f"paper.archive.assessment:{original_frame['digest']}" in decision["evidence_source_refs"]
-    )
-    assert decision["decision_type"] == decision["decision_result"] == "UNKNOWN"
-    assert decision["decision_time_information_set_ref"] is None
-    assert state["last_decision_score"] == state["last_economic_score"] == "UNKNOWN"
-    assert (
-        learning.paper_episode_learning_handoff_v1(
-            output_root=campaign.state / "paper-learning", verify=True, **handoff_args
-        )
-        == handoff
-    )
-    measurement_path = learning_root / "measurement.json"
-    saved_measurement = measurement_path.read_bytes()
-    ledger_path = learning_root / LEDGER_FILENAME_DEFAULT
-    saved_ledger = ledger_path.read_bytes()
-    for fault in ("changed_original", "downgrade"):
-        bad = json.loads(saved_measurement)["body"]
-        if fault == "changed_original":
-            bad["fill_bindings"][0]["decision_evidence"]["cursor"]["entry_assessment_frame"][
-                "market_context"
-            ]["input_digest"] = "0" * 64
-        else:
-            for binding in bad["fill_bindings"]:
-                del binding["decision_evidence"]
-        bad["outcome_digest"] = research.digest_v1(
-            {key: value for key, value in bad.items() if key != "outcome_digest"}
-        )
-        # A new transport hash cannot replace the original source or remove
-        # references already bound into the LearningState's decision.
-        measurement_path.write_text(json.dumps({"body": bad, "sha256": research.digest_v1(bad)}))
-        try:
-            with pytest.raises(ValueError, match="PAPER_LEARNING_.*MISMATCH"):
-                learning.paper_episode_learning_handoff_v1(
-                    output_root=campaign.state / "paper-learning", verify=True, **handoff_args
-                )
-            assert ledger_path.read_bytes() == saved_ledger
-        finally:
-            measurement_path.write_bytes(saved_measurement)
-    evaluation = research.read_v1(
-        campaign.state / "offline-ddo-research" / receipt["learning_digest"] / "result.json"
-    )
-    assert evaluation["evaluation"]["economic_status"] == "BLOCKED"
-    assert research.tick_research_campaign_v1(campaign, **tick_args)["jobs"] == []
+    for verify in (False, True):
+        with pytest.raises(ValueError, match="TEST_MODE_EVIDENCE_EXCLUDED"):
+            learning.paper_episode_learning_handoff_v1(
+                archive_root=root,
+                episode_id=episode_id,
+                expected_lane_id=slot.lane_id,
+                output_root=tmp_path / "learning",
+                verify=verify,
+            )
+    assert not (tmp_path / "learning").exists()
     assert manifest.read_bytes() == original
-    (reversal_path,) = (root / "reversals").glob("*.json")
+    reversal_path = next((root / "reversals").glob("*.json"))
     reversal_path.write_bytes(reversal_path.read_bytes() + b"\n")
-    tainted = campaign.model_copy(update={"state": tmp_path / "tampered"})
-    (rejected,) = research.tick_research_campaign_v1(tainted, **tick_args)["jobs"]
-    assert rejected["status"] == "BLOCKED" and "MANIFEST_INVALID" in rejected["reason"]
-    assert not (tainted.state / "paper-learning").exists()
+    with pytest.raises(ValueError, match="MANIFEST_INVALID"):
+        read_paper_episode_outcome_v1(root, episode_id, expected_lane_id=slot.lane_id)
 
 
 @pytest.mark.parametrize("direction", [1, -1])

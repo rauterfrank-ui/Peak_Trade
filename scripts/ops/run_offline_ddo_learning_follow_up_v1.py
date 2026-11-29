@@ -179,6 +179,14 @@ def main(argv: list[str] | None = None) -> int:
         if args.plan_digest is not None and any(sources):
             parser.error("Shadow sources require --shadow-handoff-digest")
     try:
+        if args.action in {"complete-shadow", "verify-shadow-g2"} or getattr(
+            args, "shadow_handoff_digest", None
+        ):
+            from src.learning.deterministic_decision_outcome_v0.self_learning_provenance_eligibility_v1 import (
+                require_learning_surface_v1,
+            )
+
+            require_learning_surface_v1("SHADOW")
         if args.action == "plan":
             result = prepare_offline_learning_follow_up_v1(
                 args.root, args.cycle, json.loads(args.request.read_bytes())

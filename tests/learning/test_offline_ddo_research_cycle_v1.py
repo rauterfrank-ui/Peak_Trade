@@ -57,6 +57,7 @@ def offline_cycle(tmp_path, monkeypatch):
         root, "first", plan_digest=plan_digest
     )
     bars, cfg, request = native_research_fixture(instrument, learning["content_hash"])
+    request = request.model_copy(update={"observed_surface": "UNOBSERVED", "gap_dimensions": []})
     return root, ledger, completion, plan_digest, bars, cfg, request
 
 

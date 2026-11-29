@@ -66,7 +66,8 @@ def test_observation_archive_does_not_reach_optimization_without_an_outcome(
     projection = run_governed_runtime_primary_to_offline_observation_projection_v1(
         projection_request(source_mode=mode, primary_root=root)
     )
-    assert projection.status == "PROJECTED"
+    assert projection.status == "REJECTED"
+    assert "TEST_MODE_EVIDENCE_EXCLUDED_FROM_LEARNING" in projection.blocking_reasons
 
     def unexpected_optimization_input(_request):
         pytest.fail("Observation-only archive reached canonical optimization")
@@ -78,7 +79,7 @@ def test_observation_archive_does_not_reach_optimization_without_an_outcome(
     )
     binding = bind_from_g2_projection_result_v1(projection)
     assert binding.status == "REJECTED"
-    assert binding.decision_code == "G2_ORIGINAL_OUTCOME_EVIDENCE_REQUIRED"
+    assert binding.decision_code == "G2_PROJECTION_NOT_PROJECTED"
     assert binding.learning_evidence is None
     assert binding.canonical_optimization_ack is None
     assert binding.binding_record_digest is None
@@ -106,7 +107,8 @@ def test_observation_keeps_its_archive_lineage(tmp_path: Path) -> None:
     projection = run_governed_runtime_primary_to_offline_observation_projection_v1(
         projection_request(source_mode=RuntimePrimarySourceModeV1.PAPER, primary_root=root)
     )
-    assert projection.status == "PROJECTED"
+    assert projection.status == "REJECTED"
+    assert "TEST_MODE_EVIDENCE_EXCLUDED_FROM_LEARNING" in projection.blocking_reasons
     assert projection.provenance is not None
     body = projection.runtime_learning_input
     assert body is not None
@@ -179,7 +181,7 @@ def test_observation_input_cannot_supply_its_own_outcome_class_or_fixture(tmp_pa
     )
     assert projection.runtime_learning_input is not None
     assert projection.provenance is not None
-    assert projection.projection_record_digest is not None
+    assert projection.projection_record_digest is None
     binding = bind_runtime_to_learning_input_to_canonical_optimization_universe_learning_input_v1(
         RuntimeLearningInputOptimizationBindingRequestV1(
             runtime_learning_input={
@@ -188,10 +190,11 @@ def test_observation_input_cannot_supply_its_own_outcome_class_or_fixture(tmp_pa
                 "learning_evidence": fixture_evidence,
             },
             provenance=projection.provenance,
-            projection_record_digest=projection.projection_record_digest,
+            projection_record_digest="f" * 64,
         )
     )
-    assert binding.decision_code == "G2_ORIGINAL_OUTCOME_EVIDENCE_REQUIRED"
+    assert binding.status == "REJECTED"
+    assert "RUNTIME_LEARNING_INPUT_NOT_VALID" in binding.blocking_reasons
     assert binding.learning_evidence is None
     assert binding.canonical_optimization_ack is None
 

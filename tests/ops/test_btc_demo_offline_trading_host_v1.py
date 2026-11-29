@@ -220,21 +220,12 @@ def test_original_btc_core_and_g17_reach_real_first_fill_publication(
             / LEDGER_FILENAME_DEFAULT,
             output_root=tmp_path / "entry-learning",
         )
-        for field in ("decision_id", "config_digest", "cycle_id", "repository_sha"):
-            with pytest.raises(ValueError, match="ORIGINAL_DOUBLE_PLAY_DECISION_MISMATCH"):
-                btc_demo_entry_learning_handoff_v1(
-                    **dict(args, measurement={**research, field: "foreign"})
-                )
-        handoff = btc_demo_entry_learning_handoff_v1(**args)
-        assert handoff == btc_demo_entry_learning_handoff_v1(**args)
-        assert handoff["measurement"]["decision_id"] == entry.cycle.replay.evidence.decision_id
+        with pytest.raises(ValueError, match="TEST_MODE_EVIDENCE_EXCLUDED"):
+            btc_demo_entry_learning_handoff_v1(**args)
+        assert not args["output_root"].exists()
         assert (
             fill["decision_source"]["policy_decision_id"]
             == entry.cycle.replay.evidence.entry_exit_policy_ref
-        )
-        assert (
-            handoff["learning_evidence"]["outcome_evidence_provenance"]["fill_source_type"]
-            == "VENUE_TESTNET"
         )
 
     finally:

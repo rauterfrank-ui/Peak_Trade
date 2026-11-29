@@ -17,14 +17,51 @@ from src.learning.deterministic_decision_outcome_v0.outcome_evidence_provenance_
 GATE_ID: Final[str] = "peak_trade.learning.ddo.self_learning_provenance_eligibility_v1"
 SELF_LEARNING_TRADING_AUTHORITY: Final[str] = "NONE"
 
+TEST_SOURCE_EXCLUDED = "TEST_MODE_EVIDENCE_EXCLUDED_FROM_LEARNING"
+
+
+def is_test_surface_v1(surface: str) -> bool:
+    return surface.upper() in {
+        "PAPER",
+        "PAPER_EXCHANGE",
+        "SHADOW",
+        "TESTNET",
+        "INTERNAL_SIMULATED_EXECUTION",
+        "PAPER_BOUNDED_OBSERVATION",
+        "SHADOW_BOUNDED_OBSERVATION",
+        "TESTNET_BOUNDED_OBSERVATION",
+    }
+
+
+def require_learning_surface_v1(surface: str) -> None:
+    if is_test_surface_v1(surface):
+        raise ValueError(TEST_SOURCE_EXCLUDED)
+
+
+def is_test_operation_provenance_v1(provenance: Mapping[str, Any]) -> bool:
+    return (
+        provenance["ddo_ledger_environment"] in {"shadow", "testnet"}
+        or is_test_surface_v1(provenance["order_environment_label"])
+        or provenance["market_observation_source"] == "TESTNET_BOUNDED"
+        or provenance["execution_mode_label"]
+        in {"SIMULATED", "INTERNAL_SIMULATED_EXECUTION", "TESTNET"}
+        or provenance["decision_source"]
+        in {"INTERNAL_SIM_BRIDGE", "I67_PAPER_SIM", "I17_SHADOW_OBS", "TESTNET_COMPLETION"}
+        or provenance["outcome_semantic_class"]
+        in {
+            OutcomeSemanticClassV1.I67_PAPER_SIM_OUTCOME.value,
+            OutcomeSemanticClassV1.PAPER_SIMULATED_POSITION_OUTCOME.value,
+            OutcomeSemanticClassV1.SHADOW_COUNTERFACTUAL.value,
+            OutcomeSemanticClassV1.TESTNET_VENUE_EVIDENCE.value,
+        }
+        or provenance["fill_source_type"] in {"SIMULATED", "VENUE_TESTNET"}
+    )
+
+
 _ADMITTED_CLASSES: Final[frozenset[str]] = frozenset(
     {
         OutcomeSemanticClassV1.OBSERVED_PRODUCTIVE_PRE_EXTERNAL.value,
         OutcomeSemanticClassV1.INTERNAL_SIMULATED_OUTCOME.value,
-        OutcomeSemanticClassV1.I67_PAPER_SIM_OUTCOME.value,
-        OutcomeSemanticClassV1.PAPER_SIMULATED_POSITION_OUTCOME.value,
-        OutcomeSemanticClassV1.SHADOW_COUNTERFACTUAL.value,
-        OutcomeSemanticClassV1.TESTNET_VENUE_EVIDENCE.value,
         OutcomeSemanticClassV1.REPLAY_HISTORICAL.value,
         OutcomeSemanticClassV1.DDO_OBSERVATION_ONLY.value,
         OutcomeSemanticClassV1.CANARY_EVIDENCE.value,
@@ -88,6 +125,8 @@ def evaluate_self_learning_provenance_eligibility_v1(
             outcome_semantic_class=oclass,
             provenance_digest=digest,
         )
+    if is_test_operation_provenance_v1(provenance):
+        return SelfLearningEligibilityResultV1(False, TEST_SOURCE_EXCLUDED, oclass, digest)
     if oclass not in _ADMITTED_CLASSES:
         return SelfLearningEligibilityResultV1(
             admitted=False,

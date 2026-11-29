@@ -160,28 +160,17 @@ def test_resealed_locally_valid_packets_cannot_cross_causal_edges(measured_chain
 
 
 @pytest.mark.parametrize("observed,rejected", [(0.0, False), (-0.02, True)])
-def test_late_shadow_gap_enters_next_meta_once(measured_chain, observed, rejected):
-    from datetime import datetime, timedelta, timezone
-
+def test_late_shadow_gap_cannot_enter_meta(measured_chain, observed, rejected):
     from src.experiments.campaign_reality_gap_return_v1 import (
-        known_returns_v1,
         publish_gap_return_v1,
-        with_returns_v1,
     )
     from src.experiments.canonical_native_research_session_v1 import (
         NativeResearchExecutionArchiveV1,
     )
-    from src.experiments.canonical_meta_learning_v1 import canonical_meta_learning_policy_v1
-    from src.experiments.canonical_research_result_to_meta_input_v1 import (
-        build_meta_learning_from_research_results_v1,
-    )
 
     root, run, digest = measured_chain
     artifact = read_v1(run / "result.json")["next_artifact_id"]
-    execution, measurement = NativeResearchExecutionArchiveV1(run / "native-archive")._read_packet(
-        artifact
-    )
-    unit = execution.next_meta_input
+    _, measurement = NativeResearchExecutionArchiveV1(run / "native-archive")._read_packet(artifact)
     profile = {
         "packet": artifact,
         "experiment_id": measurement["experiment_id"],
@@ -203,21 +192,6 @@ def test_late_shadow_gap_enters_next_meta_once(measured_chain, observed, rejecte
         "metric_definitions": "NET_RETURN_ON_BEGINNING_EQUITY_V1",
         "threshold_policy_digest": "a" * 64,
     }
-    before = datetime.now(timezone.utc) - timedelta(seconds=1)
-    key = publish_gap_return_v1(root, plan, dimensions)
-    assert publish_gap_return_v1(root, plan, dimensions) == key
-    assert not known_returns_v1(root, [digest], before)
-    now = datetime.now(timezone.utc)
-    keys = known_returns_v1(root, [digest], now)
-    assert keys == [key] and not known_returns_v1(root, [], now)
-    updated = with_returns_v1(unit, root, keys)
-    assert len(updated.late_gaps) == 1 and len(updated.late_failures) == int(rejected)
-    result = build_meta_learning_from_research_results_v1(
-        [updated],
-        created_at=now.isoformat().replace("+00:00", "Z"),
-        policy=canonical_meta_learning_policy_v1(),
-    )
-    lineage = result["meta_learning_record"]["input_lineage"]
-    assert updated.late_gaps[0]["reality_gap_record_id"] in lineage["reality_gap_record_ids"]
-    if rejected:
-        assert updated.late_failures[0]["failure_record_id"] in lineage["failure_record_ids"]
+    with pytest.raises(ValueError, match="TEST_MODE_EVIDENCE_EXCLUDED"):
+        publish_gap_return_v1(root, plan, dimensions)
+    assert not (root / "late-observations").exists()

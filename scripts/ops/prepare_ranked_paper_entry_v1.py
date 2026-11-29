@@ -82,17 +82,25 @@ def prepare(check, *, folder=None, evidence_base=None):
         )
     admission = read_paper_entry_admission_v1(cfg, origin)
     admission.require_current_v1(time())
-    campaign = read(folder / "gvef-entwurf.json")
+    from scripts.ops.prepared_five_slot_run_v1 import MODULES, session_state_v1
+
+    prepared = read(folder / "vorbereitung.json")
     session = cfg["session_id"]
-    state = Path(campaign["state"]).parent
-    require(state.name == session and state.is_dir(), "SESSION_ROOT")
-    target = Path(campaign["paper_runs"]) / session
+    producer = prepared["producer"]
     require(
-        campaign["slot"]["session_id"] == session
-        and campaign["slot"]["venue_native_id"] == slot.native_id
-        and Path(campaign["paper_runs"]) == state / "sources" / "paper",
-        "GVEF_SESSION_ROOT",
+        (
+            prepared["sitzung"],
+            prepared["instrument"],
+            prepared["modus"],
+            producer["module"],
+            producer["mode"],
+        )
+        == (session, slot.native_id, "PAPER_EXCHANGE", MODULES["PAPER_EXCHANGE"], "run"),
+        "PAPER_PRODUCER_SCOPE_MISMATCH",
     )
+    target = Path(producer["arguments"]["--run-root"])
+    state = session_state_v1(target, session, "PAPER_EXCHANGE")
+    require(state.is_dir(), "SESSION_ROOT")
     # Zulassungsgenerationen haben getrennte Cap24- und Kontoeröffnungsbelege.
     # Bei der späteren Sitzung konsumiert der Runner exakt das gewählte Profil.
     binding_state = state

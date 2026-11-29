@@ -10,6 +10,9 @@ from pathlib import Path
 from scripts.ops.run_integrated_paper_shadow_observation_wallclock_session_v1 import (
     reverify_shadow_outcome_receipt_v1,
 )
+from src.learning.deterministic_decision_outcome_v0.self_learning_provenance_eligibility_v1 import (
+    require_learning_surface_v1,
+)
 from src.evaluation.golden_vectors.integration.evaluation_receipt_v1 import (
     EvaluationReceiptArchiveV1,
 )
@@ -190,6 +193,7 @@ def shadow_ddo_learning_handoff_v1(
     verified_receipt_sink: list[dict] | None = None,
 ):
     """Ingest once or reverify a completed transition using both source archives."""
+    require_learning_surface_v1("SHADOW")
     if (
         not root.is_absolute()
         or root.resolve() != root

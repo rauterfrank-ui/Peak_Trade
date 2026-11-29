@@ -10,6 +10,9 @@ from typing import Any, Literal
 import pandas as pd
 from pydantic import BaseModel, ConfigDict, Field
 
+from src.learning.deterministic_decision_outcome_v0.self_learning_provenance_eligibility_v1 import (
+    require_learning_surface_v1,
+)
 from src.backtest.mv2_research_wiring_v1 import (
     STEP29L_INSTRUMENT_ADMISSION_BTC_DEMO_V1,
     STEP29L_INSTRUMENT_ADMISSION_CURRENT_SELECTED_INSTRUMENT_V1,
@@ -153,7 +156,7 @@ class _ResearchInputsV1(_RequestModel):
     search_space_cardinality_limit: int = Field(ge=1, le=128)
     market_universe: list[str] = Field(min_length=1)
     gap_dimensions: list[ResearchGapDimensionV1]
-    observed_surface: Literal["SHADOW", "PAPER_EXCHANGE", "TESTNET"]
+    observed_surface: Literal["UNOBSERVED", "SHADOW", "PAPER_EXCHANGE", "TESTNET"]
     threshold_policy_digest: str
     protected_digest_baseline: ProtectedSemanticDigestsV1
     times: ResearchCycleTimesV1
@@ -278,8 +281,9 @@ def run_offline_ddo_research_cycle_v1(
     code: CanonicalCodeProvenanceV1,
 ) -> dict[str, Any]:
     """Consume one completed DDO cycle and a bounded request or research profile."""
-    if request.observed_surface == "TESTNET":
-        raise ValueError("OFFLINE_RESEARCH_TESTNET_CONFIRMED_ENTRY_REQUIRED")
+    require_learning_surface_v1(request.observed_surface)
+    if request.gap_dimensions:
+        raise ValueError("OFFLINE_RESEARCH_UNOBSERVED_EXTERNAL_GAP_REQUIRED_EMPTY")
     evidence = export_completed_offline_learning_evidence_v1(
         root, cycle_key, plan_digest=plan_digest
     )
@@ -288,6 +292,7 @@ def run_offline_ddo_research_cycle_v1(
         cycle_key,
         binding={"plan_digest": plan_digest},
         evidence=evidence,
+        allow_unmeasured_reality_gap=True,
         request=request,
         bars=bars,
         cfg=cfg,
@@ -309,6 +314,7 @@ def run_offline_shadow_ddo_research_cycle_v1(
     campaign_regions: tuple[dict[str, Any], ...] = (),
 ) -> dict[str, Any]:
     """Run the existing search and GVEF from a reverified I17 handoff."""
+    require_learning_surface_v1("SHADOW")
     evidence = handoff["learning_evidence"]
     provenance = evidence["outcome_evidence_provenance"]
     if (
@@ -382,6 +388,7 @@ def run_offline_paper_ddo_research_cycle_v1(
     campaign_regions: tuple[dict[str, Any], ...] = (),
 ) -> dict[str, Any]:
     """Connect the verified Paper owner to the existing offline research worker."""
+    require_learning_surface_v1("PAPER_EXCHANGE")
     evidence = handoff["learning_evidence"]
     measurement = handoff["measurement"]
     provenance = evidence["outcome_evidence_provenance"]
@@ -462,6 +469,7 @@ def run_offline_testnet_ddo_research_cycle_v1(
     campaign_regions: tuple[dict[str, Any], ...] = (),
 ) -> dict[str, Any]:
     """Connect confirmed Demo-entry evidence to the bounded GVEF replay."""
+    require_learning_surface_v1("TESTNET")
     evidence = handoff["learning_evidence"]
     fill = handoff["measurement"]
     provenance = evidence["outcome_evidence_provenance"]

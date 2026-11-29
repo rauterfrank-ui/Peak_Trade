@@ -37,6 +37,7 @@ from src.learning.deterministic_decision_outcome_v0.outcome_evidence_provenance_
 )
 from src.learning.deterministic_decision_outcome_v0.optimization_provenance_eligibility_v1 import (
     assert_optimization_pool_compatible_v1,
+    evaluate_optimization_provenance_eligibility_v1,
 )
 from src.learning.deterministic_decision_outcome_v0.real_outcome_horizon_productive_host_v1 import (
     produce_real_outcome_horizon_evaluation_observation_v1,
@@ -142,7 +143,9 @@ def test_c12_incompatible_pool_classes_fail_closed() -> None:
         decision_event_ref="ddo.dec.1",
         producer_id="test",
     )
-    sim = resolve_provenance_for_binding_v1(ProvenanceProducerBindingV1.INTERNAL_SIM_BRIDGE, ctx)
+    sim = resolve_provenance_for_binding_v1(
+        ProvenanceProducerBindingV1.EXPLICIT_OFFLINE_SYNTHETIC_N_BARS, ctx
+    )
     prod = resolve_provenance_for_binding_v1(
         ProvenanceProducerBindingV1.PRODUCTIVE_PRE_EXTERNAL_N_BARS, ctx
     )
@@ -158,6 +161,103 @@ def test_c12_incompatible_pool_classes_fail_closed() -> None:
     }
     with pytest.raises(DdoValidationError, match="OPTIMIZATION_INCOMPATIBLE"):
         assert_optimization_pool_compatible_v1(left, right)
+
+
+@pytest.mark.parametrize(
+    "binding",
+    [
+        ProvenanceProducerBindingV1.INTERNAL_SIM_BRIDGE,
+        ProvenanceProducerBindingV1.I67_PAPER_SIM,
+        ProvenanceProducerBindingV1.BOUNDED_PAPER_POSITION,
+        ProvenanceProducerBindingV1.I17_SHADOW_COUNTERFACTUAL,
+        ProvenanceProducerBindingV1.TESTNET_BOUNDED_OBSERVATION,
+        ProvenanceProducerBindingV1.TESTNET_CONFIRMED_ENTRY,
+    ],
+)
+def test_test_sources_are_ineligible_even_after_export(binding):
+    ctx = ProvenanceBindingContextV1(decision_event_ref="ddo.dec.archived", producer_id="archive")
+    provenance = resolve_provenance_for_binding_v1(binding, ctx)
+    exported = {
+        "outcome_evidence_provenance": provenance,
+        "outcome_evidence_provenance_digest": provenance["provenance_digest"],
+        "outcome_semantic_class": provenance["outcome_semantic_class"],
+        "evidence_pool_class": provenance["outcome_semantic_class"],
+    }
+    for gate in (
+        evaluate_self_learning_provenance_eligibility_v1,
+        evaluate_optimization_provenance_eligibility_v1,
+    ):
+        decision = gate(exported)
+        assert not decision.admitted
+        assert decision.reason_code == "TEST_MODE_EVIDENCE_EXCLUDED_FROM_LEARNING"
+
+
+def test_fill_source_alone_excludes_an_otherwise_native_measurement():
+    ctx = ProvenanceBindingContextV1(
+        decision_event_ref="ddo.dec.offline", producer_id="measurement"
+    )
+    native = resolve_provenance_for_binding_v1(
+        ProvenanceProducerBindingV1.EXPLICIT_OFFLINE_SYNTHETIC_N_BARS, ctx
+    )
+    assert native["fill_source_type"] == "NO_FILL"
+    assert evaluate_self_learning_provenance_eligibility_v1(
+        {"outcome_evidence_provenance": native}
+    ).admitted
+    fields = dict(native, fill_source_type="SIMULATED")
+    fields.pop("provenance_digest")
+    contaminated = build_outcome_evidence_provenance_v1(fields)
+    result = evaluate_self_learning_provenance_eligibility_v1(
+        {"outcome_evidence_provenance": contaminated}
+    )
+    assert not result.admitted
+    assert result.reason_code == "TEST_MODE_EVIDENCE_EXCLUDED_FROM_LEARNING"
+
+
+def test_archived_simulated_fill_cannot_be_exported_or_feed_a_later_cycle(tmp_path):
+    from types import SimpleNamespace
+    from src.learning.deterministic_decision_outcome_v0.learning_state_record_v0 import (
+        build_learning_state_record_v0,
+    )
+    from src.ops.wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_v1.ddo_learning_outcome_evidence_ingest_host_binding_v1 import (
+        apply_learning_state_feedback_to_next_cycle_v1,
+    )
+
+    ledger, bundle = _productive_bundle(tmp_path)
+    outcome = bundle["outcome_record"]
+    state = ingest_evaluation_bundle_into_learning_state_v1(
+        ledger,
+        state_scope_id="ddo.lscope.archive-fixture",
+        outcome=outcome,
+        attribution=bundle["attribution_record"],
+        counterfactual=bundle["counterfactual_record"],
+        event_time_utc=outcome["event_time_utc"],
+        correlation_id=outcome["record_id"],
+    )["learning_state_record"]
+    provenance = resolve_provenance_for_binding_v1(
+        ProvenanceProducerBindingV1.INTERNAL_SIM_BRIDGE,
+        ProvenanceBindingContextV1(
+            decision_event_ref=state["decision_event_ref"], producer_id="historical-simulator"
+        ),
+    )
+    archived = dict(
+        state,
+        outcome_evidence_provenance=dict(provenance),
+        outcome_evidence_provenance_digest=provenance["provenance_digest"],
+        outcome_semantic_class=provenance["outcome_semantic_class"],
+        code_sha="b" * 64,
+        config_hash="a" * 64,
+    )
+    archived.pop("content_hash")
+    original = build_learning_state_record_v0(archived)
+    with pytest.raises(DdoValidationError, match="TEST_MODE_EVIDENCE_EXCLUDED"):
+        export_learning_evidence_from_state_v1(original)
+    host = SimpleNamespace(
+        last_ddo_learning_state=original,
+        ddo_capture_binding=SimpleNamespace(capture_scope_config_hash=original["config_hash"]),
+        ddo_n_bars_economic_score=original["next_cycle_economic_score_label"],
+    )
+    apply_learning_state_feedback_to_next_cycle_v1(host)
+    assert host.ddo_n_bars_economic_score == "UNKNOWN"
 
 
 def test_c13_external_capital_rejected_at_learning_ingest(tmp_path: Path) -> None:

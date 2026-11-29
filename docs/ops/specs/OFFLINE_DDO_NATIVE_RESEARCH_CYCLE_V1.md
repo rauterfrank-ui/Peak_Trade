@@ -1,6 +1,26 @@
 # Offline DDO and native research cycle
 
-## Fachliche Zuordnung und Nachweis am Consumer
+## Regulärer Lernstart
+
+`./scripts/pt -m scripts.ops.run_recurrent_offline_research_v1 --campaign <Kampagnendatei>` verarbeitet einen im eigenen Lernverzeichnis gespeicherten DDO-Plan. Der Lernprozess benötigt die ursprüngliche Entscheidung, ihre spätere Messung, das Forschungsprofil, Kursdaten und die Backtest-Konfiguration. Das Instrument stammt aus der gebundenen Entscheidung. Die Suche bewertet Forschungshypothesen innerhalb dieses Auftrags.
+
+```json
+{
+  "schema_version": "independent_learning_campaign.v1",
+  "state": "/absoluter/pfad/zum/lernverzeichnis",
+  "cycle": "fall-01",
+  "plan_digest": "<SHA-256 des eigenen DDO-Plans>",
+  "profile": "eingang/forschungsprofil.json",
+  "bars": "eingang/bars.csv",
+  "config": "eingang/backtest.json"
+}
+```
+
+Das Profil verwendet `observed_surface=UNOBSERVED` und eine leere Liste `gap_dimensions`. Damit bleibt der externe Vergleich offen. Die eigene N-Bars-Messung, die native Versuchsmessung und die anschließende Meta-Auswahl behalten ihre eigene Bedeutung. Der DDO-Offline-Supplier kennzeichnet seine Evidenz als synthetisch. Netzwerkbetrieb und echter Handel benötigen eigene Betriebsnachweise.
+
+Der Ausschluss von Paper, Shadow und Testnet gilt für automatische Archivsuche, manuelle Übergaben und die erneute Aufnahme älterer Exporte. Ein gespeicherter simulierter Fill ist auch nach einem früheren Export als LearningEvidence ausgeschlossen. Eine eigene synthetische Kursmessung trägt ausdrücklich `NO_FILL` und `NO_EXECUTION`.
+
+## Fachliche Zuordnung und historische Nachweise
 
 Das Selbstlern-Universum umfasst DDO-Lernen und Meta-Learning. Das Optimierungsuniversum führt die übergeordnete Parametersuche aus und liefert gemessene Versuchsergebnisse zurück. GVEF prüft den erklärten Vergleich. Maßgeblich für die ursprüngliche Konstruktion sind insbesondere §§ 4, 12, 15, 18, 22 und 25 des [archivierten Learning Master Runbooks](../evidence/self_learning_original_layers_restoration_v1_2026_11_04/originals/self_learning_master_core_bound.original.txt).
 
@@ -14,7 +34,7 @@ Das Selbstlern-Universum umfasst DDO-Lernen und Meta-Learning. Das Optimierungsu
 
 Die Paper- und Shadow-Läufe vom 14. November 2026 lieferten jeweils drei native Messungen und einen gemessenen Folgeversuch. Die Versuche umfassten die MA-Parameter 10/30, 10/40 und 10/20. Meta gab in beiden Jobs null Parameterempfehlungen aus. Die gespeicherte Suchabdeckung führte zu weiteren Versuchen. Ein separater [Kontrolltest](../../../tests/experiments/test_canonical_research_result_to_meta_input_v1.py) prüft bei gemessener Überanpassung, dass ein Vorschlag die tatsächliche Auswahl des Parameterbereichs ändert. Die Wirtschaftlichkeitsbewertung blieb gesperrt. Der separate Vergleich vom 15.–16. November lieferte technische Vergleichsevidenz bei null Fills. [Rekurrente Forschung #7276](https://github.com/rauterfrank-ui/Peak_Trade/pull/7276) · [Kandidatenvergleich #7277](https://github.com/rauterfrank-ui/Peak_Trade/pull/7277) · [Unabhängiger Shadow und Futures-Abrechnung #7281](https://github.com/rauterfrank-ui/Peak_Trade/pull/7281)
 
-Der lokale LaunchAgent `de.peaktrade.offline-research.v1` ruft den Forschungsworker alle 300 Sekunden mit seiner gebundenen Kampagne auf. Eine isolierte Slotkampagne hat ihren eigenen Quell- und Zustandsbereich. Der GitHub-Workflow PR-J läuft laut Cron täglich um 16:23 UTC und prüft mit Fixtures die Shadow-/Paper-Bereitschaft. Beide Takte haben unterschiedliche Eingaben und Ergebnisse. [Workflow](../../../.github/workflows/prj-scheduled-shadow-paper-features-smoke.yml) · [Einrichtung #7286](https://github.com/rauterfrank-ui/Peak_Trade/pull/7286)
+Für den damaligen Kampagneneingang war der lokale LaunchAgent `de.peaktrade.offline-research.v1` mit einem Intervall von 300 Sekunden eingerichtet. Eine isolierte Slotkampagne hat ihren eigenen Quell- und Zustandsbereich. Der GitHub-Workflow PR-J läuft laut Cron täglich um 16:23 UTC und prüft mit Fixtures die Shadow-/Paper-Bereitschaft. Beide Takte haben unterschiedliche Eingaben und Ergebnisse. [Workflow](../../../.github/workflows/prj-scheduled-shadow-paper-features-smoke.yml) · [Einrichtung #7286](https://github.com/rauterfrank-ui/Peak_Trade/pull/7286)
 
 The entry point consumes a completed offline DDO plan and a bounded research
 profile or request. It verifies the original DDO state and O4 measurement, exports
@@ -99,6 +119,10 @@ native measurement whose original prepared request is missing stays fenced
 by the native research owner.
 
 ## Recurring offline research
+
+Der frühere Kampagneneingang für Testarchive ist stillgelegt. Der reguläre Aufruf und das Eingabeformat stehen am Anfang dieses Dokuments.
+
+### Historischer Kampagnenvertrag vor der Entkopplung
 
 The [campaign command](../../../scripts/ops/run_recurrent_offline_research_v1.py)
 performs one bounded tick. Schedule it with the host scheduler at the desired

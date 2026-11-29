@@ -7,7 +7,7 @@ import shutil
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any, Mapping
 
 from scripts.ops.primary_evidence_retention_v0 import (
     is_under_tmp,
@@ -742,6 +742,13 @@ def evaluate_runtime_to_learning_input_v1(
         completeness_block = "SOURCE_OBSERVATION_INCOMPLETE"
 
     source_env = str(obs.get("environment", ""))
+    from src.learning.deterministic_decision_outcome_v0.self_learning_provenance_eligibility_v1 import (
+        TEST_SOURCE_EXCLUDED,
+        is_test_surface_v1,
+    )
+
+    if is_test_surface_v1(source_env):
+        blocking.append(TEST_SOURCE_EXCLUDED)
     source_venue = str(obs.get("venue", ""))
     source_instrument = str(obs.get("instrument", ""))
     source_session = str(obs.get("runtime_session_id", ""))
