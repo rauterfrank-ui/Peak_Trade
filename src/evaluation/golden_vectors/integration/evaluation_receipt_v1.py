@@ -87,7 +87,7 @@ class EvaluationReceiptArchiveV1:
             os.unlink(tmp)
 
     def append_v1(self, kind, body):
-        if kind not in {"domain", "system", "offline_pair"}:
+        if kind not in {"domain", "system", "offline_pair", "offline_pair_panel"}:
             raise EvaluationBindingError("UNKNOWN_RECEIPT_KIND")
         ident = binding_digest_v1(kind, body)
         self.publish_v1(
@@ -97,7 +97,7 @@ class EvaluationReceiptArchiveV1:
         return ident
 
     def get_v1(self, kind, ident):
-        if kind not in {"domain", "system", "offline_pair"}:
+        if kind not in {"domain", "system", "offline_pair", "offline_pair_panel"}:
             raise EvaluationBindingError("UNKNOWN_RECEIPT_KIND")
         if (
             not isinstance(ident, str)
@@ -332,3 +332,92 @@ def offline_pair_assessment_v1(archive, result, known_at):
         "delta_usdt": delta,
         "within_day_interval_usdt": [low, high],
     }
+
+
+def offline_pair_panel_totals_v1(rows):
+    from math import fsum, isclose, isfinite
+
+    if (
+        len(rows) != 3
+        or len({r["day_utc"] for r in rows}) != 3
+        or len({r["receipt_id"] for r in rows}) != 3
+    ):
+        raise EvaluationBindingError("THREE_DISTINCT_OFFLINE_PAIR_DAYS_REQUIRED")
+    for row in rows:
+        if not all(
+            isfinite(row[k]) for k in ("candidate_net_usdt", "reference_net_usdt", "delta_usdt")
+        ) or not isclose(
+            row["delta_usdt"], row["candidate_net_usdt"] - row["reference_net_usdt"], abs_tol=1e-8
+        ):
+            raise EvaluationBindingError("OFFLINE_PAIR_PANEL_NUMERIC_MISMATCH")
+    return {
+        "candidate_net_usdt": fsum(r["candidate_net_usdt"] for r in rows),
+        "reference_net_usdt": fsum(r["reference_net_usdt"] for r in rows),
+        "delta_usdt": fsum(r["delta_usdt"] for r in rows),
+        "net_delta_omitting_day_usdt": {
+            omit["day_utc"]: fsum(r["delta_usdt"] for r in rows if r["day_utc"] != omit["day_utc"])
+            for omit in rows
+        },
+    }
+
+
+def offline_pair_panel_assessment_v1(days, assessed_at):
+    """Combine three separately replayed UTC windows of one original GVEF pair."""
+    from datetime import datetime, timezone, timedelta
+
+    def utc(value):
+        stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if stamp.utcoffset() != timedelta(0):
+            raise EvaluationBindingError("UTC_OFFLINE_PAIR_PANEL_REQUIRED")
+        return stamp.astimezone(timezone.utc)
+
+    if len(days) != 3:
+        raise EvaluationBindingError("THREE_EXPLICIT_OFFLINE_PAIR_DAYS_REQUIRED")
+    common = None
+    rows = []
+    for receipt, comparison in days:
+        day = receipt["body"]
+        if (
+            receipt["id"] != binding_digest_v1("offline_pair", day)
+            or day["comparison_digest"]
+            != binding_digest_v1("offline_pair_comparison.v1", comparison)
+            or day["claim"] != "RETROSPECTIVE_MODELED_NET_PNL_ON_ONE_HELD_OUT_WINDOW"
+            or day["schema_version"] != "gvef_offline_pair_assessment.v1"
+            or day["authority"] != "NONE"
+            or utc(day["known_at"]) > utc(assessed_at)
+        ):
+            raise EvaluationBindingError("OFFLINE_PAIR_PANEL_MEMBER_MISMATCH")
+        identity = {
+            k: day[k]
+            for k in ("system_receipt_id", "reference", "candidate", "instrument", "strategy")
+        }
+        identity["terms"] = comparison["terms"]
+        if common is not None and identity != common:
+            raise EvaluationBindingError("INCOMPARABLE_OFFLINE_PAIR_PANEL")
+        common = identity
+        start, end = utc(day["first_close_utc"]), utc(day["liquidation_utc"])
+        midnight = start.replace(hour=0, minute=0, second=0, microsecond=0)
+        if start != midnight + timedelta(minutes=1) or end != midnight + timedelta(minutes=1439):
+            raise EvaluationBindingError("FULL_UTC_OFFLINE_PAIR_DAY_REQUIRED")
+        rows.append(
+            {
+                "day_utc": start.date().isoformat(),
+                "receipt_id": receipt["id"],
+                "known_at": day["known_at"],
+                "comparison_digest": day["comparison_digest"],
+                "reference_net_usdt": comparison["arms"]["reference"]["net_pnl_usdt"],
+                "candidate_net_usdt": comparison["arms"]["candidate"]["net_pnl_usdt"],
+                "delta_usdt": day["delta_usdt"],
+            }
+        )
+    rows.sort(key=lambda r: r["day_utc"])
+    body = {
+        **common,
+        "schema_version": "gvef_offline_pair_panel.v1",
+        "claim": "RETROSPECTIVE_MODELED_NET_PNL_ON_THREE_DISTINCT_UTC_DAYS",
+        "authority": "NONE",
+        "known_at": assessed_at,
+        "days": rows,
+        **offline_pair_panel_totals_v1(rows),
+    }
+    return {"id": binding_digest_v1("offline_pair_panel", body), "body": body}

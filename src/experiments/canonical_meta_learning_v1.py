@@ -241,24 +241,45 @@ class CanonicalMetaLearningRequestV1:
 
 
 _REPLICATION_QUESTION = "REPLICATE_UNRESOLVED_MODELED_PAIR"
+_PANEL_REPLICATION_QUESTION = "REPLICATE_DAY_SENSITIVE_MODELED_PAIR"
 
 
 def _offline_replication_question(receipt, units, created_at):
     from src.evaluation.golden_vectors.integration.domain_result_binding_v1 import binding_digest_v1
 
     body = receipt["body"]
+    panel = body["schema_version"] == "gvef_offline_pair_panel.v1"
+    kind = "offline_pair_panel" if panel else "offline_pair"
+    expected_claim = (
+        "RETROSPECTIVE_MODELED_NET_PNL_ON_THREE_DISTINCT_UTC_DAYS"
+        if panel
+        else "RETROSPECTIVE_MODELED_NET_PNL_ON_ONE_HELD_OUT_WINDOW"
+    )
     by_id = {unit["experiment_id"]: unit for unit in units}
     if (
-        receipt["id"] != binding_digest_v1("offline_pair", body)
-        or body["schema_version"] != "gvef_offline_pair_assessment.v1"
-        or body["claim"] != "RETROSPECTIVE_MODELED_NET_PNL_ON_ONE_HELD_OUT_WINDOW"
+        receipt["id"] != binding_digest_v1(kind, body)
+        or (not panel and body["schema_version"] != "gvef_offline_pair_assessment.v1")
+        or body["claim"] != expected_claim
         or body["authority"] != "NONE"
         or _utc_order_key(_require_created_at(body["known_at"])) > _utc_order_key(created_at)
         or body["reference"] == body["candidate"]
         or not {body["reference"], body["candidate"]} <= by_id.keys()
     ):
         raise MetaLearningValidationError("OFFLINE_PAIR_RECEIPT_BINDING_MISMATCH")
-    low, high = body["within_day_interval_usdt"]
+    question = _REPLICATION_QUESTION
+    if panel:
+        from src.evaluation.golden_vectors.integration.evaluation_receipt_v1 import (
+            offline_pair_panel_totals_v1,
+        )
+
+        for key, value in offline_pair_panel_totals_v1(body["days"]).items():
+            if body[key] != value:
+                raise MetaLearningValidationError("OFFLINE_PAIR_PANEL_TOTAL_MISMATCH")
+        question = _PANEL_REPLICATION_QUESTION
+        deltas = body["net_delta_omitting_day_usdt"].values()
+        low, high = min(deltas), max(deltas)
+    else:
+        low, high = body["within_day_interval_usdt"]
     proposals = []
     if low <= 0 <= high:
         proposals.append(
@@ -269,12 +290,12 @@ def _offline_replication_question(receipt, units, created_at):
                     by_id[body["candidate"]]["parameter_region"]
                 ),
                 reason="REPLICATE_ON_DISTINCT_MARKET_WINDOW",
-                question_id=_REPLICATION_QUESTION,
+                question_id=question,
                 claim_type=CLAIM_TYPE_DESCRIPTIVE,
             )
         )
     return {
-        "question_id": _REPLICATION_QUESTION,
+        "question_id": question,
         "claim_type": CLAIM_TYPE_DESCRIPTIVE,
         "claim_strength": CLAIM_STRENGTH_NONE,
         "causal_claim": False,
@@ -477,6 +498,7 @@ def validate_canonical_meta_learning_v1(record: Mapping[str, Any]) -> None:
     if question_ids not in (
         list(CANONICAL_QUESTIONS),
         [*CANONICAL_QUESTIONS, _REPLICATION_QUESTION],
+        [*CANONICAL_QUESTIONS, _PANEL_REPLICATION_QUESTION],
     ):
         raise MetaLearningValidationError("canonical questions must be complete and ordered")
     for question in questions:
