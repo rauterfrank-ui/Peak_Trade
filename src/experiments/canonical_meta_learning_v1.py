@@ -242,12 +242,69 @@ class CanonicalMetaLearningRequestV1:
 
 _REPLICATION_QUESTION = "REPLICATE_UNRESOLVED_MODELED_PAIR"
 _PANEL_REPLICATION_QUESTION = "REPLICATE_DAY_SENSITIVE_MODELED_PAIR"
+_WINDOW_REPLICATION_QUESTION = "REPLICATE_SELECTION_ABOVE_COMMON_REFERENCE_ON_DISTINCT_WINDOW"
+
+
+def _window_replication_question(receipt, units, created_at):
+    from src.evaluation.golden_vectors.integration.domain_result_binding_v1 import binding_digest_v1
+    from src.evaluation.golden_vectors.integration.offline_window_receipt_v1 import (
+        WINDOW_CLAIM,
+        WINDOW_KIND,
+        window_differences_v1,
+    )
+
+    body = receipt["body"]
+    arms = body["arms"]
+    differences = window_differences_v1(arms)
+    by_id = {u["experiment_id"]: u for u in units}
+    if (
+        receipt["id"] != binding_digest_v1(WINDOW_KIND, body)
+        or body["claim"] != WINDOW_CLAIM
+        or body["authority"] != "NONE"
+        or _utc_order_key(_require_created_at(body["known_at"])) > _utc_order_key(created_at)
+        or body["differences"] != differences
+        or any(
+            by_id.get(arms[role]["experiment_id"], {}).get("parameter_region")
+            != arms[role]["parameters"]
+            for role in ("panel_selection", "single_selection")
+        )
+    ):
+        raise MetaLearningValidationError("WINDOW_META_RECEIPT_MISMATCH")
+    # One observed research window supports a replication hypothesis only.
+    # Compare the winner independently with the common reference, also when the single selection wins.
+    question = _WINDOW_REPLICATION_QUESTION
+    proposals = []
+    delta = differences["panel_minus_single_usdt"]
+    winner = arms["panel_selection" if delta > 0 else "single_selection"]
+    if delta != 0 and winner["net_pnl_usdt"] > arms["reference"]["net_pnl_usdt"]:
+        proposals.append(
+            _proposal(
+                PROPOSAL_PRIORITIZE_RESEARCH,
+                target_kind="parameter_region",
+                target=derive_meta_parameter_region_digest_v1(winner["parameters"]),
+                reason="REMEASURE_WINDOW_SELECTION_ABOVE_REFERENCE",
+                question_id=question,
+                claim_type=CLAIM_TYPE_NONE,
+            )
+        )
+    return {
+        "question_id": question,
+        "claim_type": CLAIM_TYPE_NONE,
+        "window_sample_size": 1,
+        "generalization_established": False,
+        "claim_strength": CLAIM_STRENGTH_NONE,
+        "causal_claim": False,
+        "offline_pair_receipt": dict(receipt),
+        "research_proposals": proposals,
+    }
 
 
 def _offline_replication_question(receipt, units, created_at):
     from src.evaluation.golden_vectors.integration.domain_result_binding_v1 import binding_digest_v1
 
     body = receipt["body"]
+    if body["schema_version"] == "gvef_offline_selection_window.v1":
+        return _window_replication_question(receipt, units, created_at)
     panel = body["schema_version"] == "gvef_offline_pair_panel.v1"
     kind = "offline_pair_panel" if panel else "offline_pair"
     expected_claim = (
@@ -499,6 +556,7 @@ def validate_canonical_meta_learning_v1(record: Mapping[str, Any]) -> None:
         list(CANONICAL_QUESTIONS),
         [*CANONICAL_QUESTIONS, _REPLICATION_QUESTION],
         [*CANONICAL_QUESTIONS, _PANEL_REPLICATION_QUESTION],
+        [*CANONICAL_QUESTIONS, _WINDOW_REPLICATION_QUESTION],
     ):
         raise MetaLearningValidationError("canonical questions must be complete and ordered")
     for question in questions:

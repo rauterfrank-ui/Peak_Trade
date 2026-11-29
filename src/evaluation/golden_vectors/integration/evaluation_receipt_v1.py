@@ -38,6 +38,11 @@ def evaluation_receipt_binding_v1(body):
     )
 
 
+_RECEIPT_KINDS = frozenset(
+    {"domain", "system", "offline_pair", "offline_pair_panel", "offline_selection_window"}
+)
+
+
 class EvaluationReceiptArchiveV1:
     def __init__(self, root: Path):
         self.root = Path(root).resolve()
@@ -87,7 +92,7 @@ class EvaluationReceiptArchiveV1:
             os.unlink(tmp)
 
     def append_v1(self, kind, body):
-        if kind not in {"domain", "system", "offline_pair", "offline_pair_panel"}:
+        if kind not in _RECEIPT_KINDS:
             raise EvaluationBindingError("UNKNOWN_RECEIPT_KIND")
         ident = binding_digest_v1(kind, body)
         self.publish_v1(
@@ -97,7 +102,7 @@ class EvaluationReceiptArchiveV1:
         return ident
 
     def get_v1(self, kind, ident):
-        if kind not in {"domain", "system", "offline_pair", "offline_pair_panel"}:
+        if kind not in _RECEIPT_KINDS:
             raise EvaluationBindingError("UNKNOWN_RECEIPT_KIND")
         if (
             not isinstance(ident, str)
