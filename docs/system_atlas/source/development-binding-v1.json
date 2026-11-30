@@ -1449,7 +1449,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "091eab334dda3dd53785b60babe8e41c30e5f4913e5ea7659b95099883fe3433"
+      "sha256": "3ebd593bd97afc16348aa4a42dca37931962c867565a1a94f4bccff56d01e226"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -1964,12 +1964,17 @@
     {
       "path": "scripts/ops/n1_first_r03_cap24_transition.py",
       "before_sha256": null,
-      "sha256": "e3578576c6c94a5429f307db80d0a49cb777a5e9aca678c87222b9a360180306"
+      "sha256": "d39b77d5a842b47df525ef0baa52a3500aa98462b287ba46e80a672607b1e9f4"
     },
     {
       "path": "scripts/ops/n1_first_r03_checkout_successor.py",
       "before_sha256": null,
       "sha256": "852577c93f8c2ca5dc8113e32c13d9e82aad37fda46e17ecab439b1361a3c272"
+    },
+    {
+      "path": "scripts/ops/n1_first_r03_released_cap24.py",
+      "before_sha256": null,
+      "sha256": "7d19fd1ad1f0d72b3feec2df3296f632fea18ea7cdd21e525976c6fde7afc742"
     },
     {
       "path": "scripts/ops/nonlive_gvef_companion_v1.py",
@@ -4019,7 +4024,7 @@
     {
       "path": "src/ops/n1_first_r03_successor_v1.py",
       "before_sha256": null,
-      "sha256": "a3dd6769f57c329a9e211fe391410fc66d8440485cf352171c42355961fe2f95"
+      "sha256": "a9e5ccd2d8601e527b52ead93a6f04ee513eb43f419ca99dd12c87b578e4438b"
     },
     {
       "path": "src/ops/n1_mac_host_service_v2.py",
@@ -6499,7 +6504,7 @@
     {
       "path": "tests/ops/test_n1_first_r03_checkout_successor.py",
       "before_sha256": null,
-      "sha256": "9f41fc3373bb2172c2587555c8ae482eda41d55639a3504aaedd0ecde60d5477"
+      "sha256": "0731cc4735e9d4501795886e2bca2dd6bf51a2947d3e9470791309d82598f837"
     },
     {
       "path": "tests/ops/test_n1_mac_host_service_v2.py",

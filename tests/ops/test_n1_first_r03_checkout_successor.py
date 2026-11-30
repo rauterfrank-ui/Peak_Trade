@@ -1,5 +1,8 @@
 """Cross-revision registration against a disposable first R03 and its original portfolio."""
 
+from dataclasses import replace
+from uuid import UUID
+import time
 import json
 from pathlib import Path
 import shutil
@@ -21,7 +24,20 @@ from tests.ops.test_full_core_current_productive_29p_cap24_bound_instrument_prov
 
 
 def test_register_one_scoped_checkout(tmp_path, monkeypatch):
-    writer, keys, stop, origin, _ = registered_portfolio(tmp_path, monkeypatch)
+    from tests.ops import test_first_r03_portfolio_v1 as portfolio_fixture
+    from tests.ops import test_n1_first_host_v1 as host_fixture
+    from src.ops import managed_filegate_v1
+
+    bound = replace(
+        MAC_BOUND,
+        venue_native_id="ZKP-USD_UM_XPERP-310905",
+        instrument_id=MAC_BOUND.instrument_id.replace("310404", "310905"),
+    )
+    monkeypatch.setattr(portfolio_fixture, "MAC_BOUND", bound)
+    monkeypatch.setattr(host_fixture, "MAC_BOUND", bound)
+    with monkeypatch.context() as ids:
+        ids.setattr(managed_filegate_v1, "uuid4", lambda: UUID("369a6323215d4e2ab67419bc03665435"))
+        writer, keys, stop, origin, _ = registered_portfolio(tmp_path, monkeypatch)
     old = json.loads(origin.read_bytes())
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     source = old["bounds"]["repository_sha"]
@@ -36,7 +52,7 @@ def test_register_one_scoped_checkout(tmp_path, monkeypatch):
             repository_sha=sha,
             instrument_rows=[
                 _dated(
-                    MAC_BOUND.venue_native_id,
+                    bound.venue_native_id,
                     base="ZKP",
                     quote="USD",
                     settle="USD",
@@ -123,3 +139,78 @@ def test_register_one_scoped_checkout(tmp_path, monkeypatch):
     foreign.write_text(json.dumps(altered))
     with pytest.raises(ValueError, match="OWNER_SCOPE_MISMATCH"):
         mac.mac_host_service_v2(action="validate", manifest_path=foreign)
+
+    from src.ops.filegate_recovery_authority_v1 import attest_filegate_owner_evidence_v1
+    from scripts.ops import n1_first_r03_released_cap24 as released
+    from src.ops import n1_first_r03_successor_v1 as owner_scope
+
+    assert sid == "369a6323215d4e2ab67419bc03665435"
+    now = time.time()
+    evidence = {
+        role: attest_filegate_owner_evidence_v1(
+            role=role,
+            stop=stop,
+            evidence_sha256="a" * 64,
+            observed_at=now,
+            expires_at=now + 60,
+            key=keys[role],
+        )
+        for role in ("ACCOUNT", "CAUSE")
+    }
+    m = mac.load_mac_host_manifest_v2(path)
+    evidence["HOST"] = host_fixture.host.attest_managed_n1_wait_checkpoint_v1(
+        writer=writer,
+        stop=stop,
+        state_root=m.state_root,
+        bounds=m.bounds,
+        expires_at=now + 60,
+        key=keys["HOST"],
+    )
+    writer.release_v1(
+        release=writer.issue_release_v1(evidence=evidence, issuer_key=keys["ISSUER"]),
+        evidence=evidence,
+    )
+    active = json.loads(path.read_bytes())
+    active["filegate"]["revision"] = host_fixture.host._filegate_revision(writer.state_path)
+    start = tmp_path / "active.json"
+    start.write_text(json.dumps(active))
+    publish("renew", revision, cap_root.parent / ("cap24-" + revision))
+
+    def renew(**kw):
+        return released.transition(start, stop_id=sid, **kw)
+
+    expected = renew()["transition_digest"]
+    with pytest.raises(ValueError, match="PLAN_CHANGED"):
+        renew(expected="0" * 64, host_seed_path=seed)
+    with monkeypatch.context() as fault:
+        fault.setattr(type(writer), "_publish_json", staticmethod(interrupted))
+        with pytest.raises(OSError, match="interrupted"):
+            renew(expected=expected, host_seed_path=seed)
+    assert json.loads(marker.read_bytes()) != writer.first_host_registration_v1()
+    with pytest.raises(ValueError, match="OWNER_SCOPE_MISMATCH"):
+        mac.mac_host_service_v2(action="validate", manifest_path=start)
+    done = renew(expected=expected, host_seed_path=seed)
+    assert renew(expected=expected, host_seed_path=seed) == done
+    renewed_path = Path(done["manifest"])
+    rebuilt = mac.load_mac_host_manifest_v2(renewed_path)
+    registration = writer.first_host_registration_v1()
+    assert json.loads(marker.read_bytes()) == registration
+    assert registration["selection_id"] == rebuilt.runtime_config["bound"]["selection_id"]
+    assert registration["bounds_digest"] == first_host_digest(
+        json.loads(renewed_path.read_bytes())["bounds"]
+    )
+    with writer._database(readonly=True) as conn:
+        binding, head = writer._head(conn)
+        assert head["generation"] == 2 and head["stop"] is None
+        assert (
+            binding[owner_scope.G2_RECORD]["body"]["to_selection"] == registration["selection_id"]
+        )
+        assert not conn.execute("SELECT 1 FROM events WHERE kind='FIRST_ATTEMPT'").fetchone()
+    checks = mac.mac_host_service_v2(action="validate", manifest_path=renewed_path)
+    assert {"owner_go", "cap24", "request", "checkpoint", "filegate"}.isdisjoint(
+        checks["blockers"]
+    ), checks
+    assert checks["runtime_ports_opened"] is False
+    with pytest.raises(ValueError, match="OWNER_SCOPE_MISMATCH"):
+        mac.mac_host_service_v2(action="validate", manifest_path=start)
+    assert budget.read_bytes() == budget_bytes
