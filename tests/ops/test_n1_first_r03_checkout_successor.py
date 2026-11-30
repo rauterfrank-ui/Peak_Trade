@@ -9,6 +9,7 @@ import shutil
 import subprocess
 
 import pytest
+from nacl.signing import SigningKey
 
 from scripts.ops import n1_first_r03_cap24_transition as cap
 from scripts.ops import n1_first_r03_checkout_successor as successor
@@ -198,7 +199,6 @@ def test_register_one_scoped_checkout(tmp_path, monkeypatch, revision_changes):
                 keys["HOST"],
                 decision,
                 json.loads(start.read_bytes()),
-                target=change.SECOND_TARGET,
                 second=True,
             )
             assert budget.read_bytes() == budget_bytes
@@ -322,6 +322,29 @@ def check_released_revision(
         ["git", "clone", "-q", "--shared", "--no-checkout", str(mac.REPO), str(root)], check=True
     )
     subprocess.run(["git", "-C", root, "checkout", "-q", "--detach", target], check=True)
+    if second:
+        owner_key = SigningKey.generate()
+        (root / change.OWNER_KEY).write_text(bytes(owner_key.verify_key).hex() + "\n")
+        subprocess.run(["git", "-C", root, "add", change.OWNER_KEY], check=True)
+        subprocess.run(
+            [
+                "git",
+                "-C",
+                root,
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "commit",
+                "-qm",
+                "Pin disposable Owner test key",
+            ],
+            check=True,
+        )
+        target = subprocess.check_output(
+            ["git", "-C", root, "rev-parse", "HEAD"], text=True
+        ).strip()
+
     subprocess.run(
         ["git", "-C", root, "update-ref", "refs/remotes/origin/main", target], check=True
     )
@@ -395,6 +418,27 @@ def check_released_revision(
         runtime_config=digest(cfg),
     )
 
+    if second:
+        owner_body = dict(
+            purpose=change.OWNER_PURPOSE,
+            status="OWNER_APPROVED",
+            runtime_authorization_effect="NONE",
+            stop_id=body["stop_id"],
+            generation=2,
+            source=body["source"],
+            target=target,
+            target_tree=body["tree"],
+            release=body["release"],
+            previous_host_signature_digest=body["previous_signature"],
+            source_registration_digest=body["previous_registration"],
+            source_manifest_digest=body["source_manifest"],
+            owner_decision_digest=body["owner_decision"],
+            budget_revision=body["budget"],
+            selection_history_only=body["selection_history_only"],
+        )
+        owner_path = writer.root / change.OWNER_APPROVAL
+        owner_path.write_text(json.dumps(_signed(owner_body, owner_key)))
+
     record = change.SECOND_RECORD if second else change.RECORD
 
     def persist(payload, registration, *, chain=None):
@@ -455,6 +499,20 @@ def check_released_revision(
             )
         with pytest.raises(ValueError, match="CHAIN_REQUIRED"):
             readback()
+        persist(body, reg)
+        saved = owner_path.read_bytes()
+        owner_path.unlink()
+        with pytest.raises(ValueError, match="OWNER_APPROVAL_REQUIRED"):
+            readback()
+        for bad in (
+            _signed(owner_body, SigningKey.generate()),
+            _signed({**owner_body, "generation": 1}, owner_key),
+            _signed({**owner_body, "target_tree": "0" * 40}, owner_key),
+        ):
+            owner_path.write_text(json.dumps(bad))
+            with pytest.raises(ValueError, match="SIGNATURE_UNPROVEN|OWNER_APPROVAL_MISMATCH"):
+                readback()
+        owner_path.write_bytes(saved)
         persist({**body, "previous_signature": digest(successor_record)}, reg)
         with pytest.raises(ValueError, match="REVISION_OWNER_SCOPE_MISMATCH"):
             readback()
