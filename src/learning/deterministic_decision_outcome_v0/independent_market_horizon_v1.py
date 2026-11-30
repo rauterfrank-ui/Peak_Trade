@@ -12,9 +12,7 @@ import json
 import math
 from types import SimpleNamespace
 
-from src.ops.peak_trade_public_market_data_runtime_v1.canonical_fact_decoder_v1 import (
-    capture_order_key_v1,
-)
+from src.capture_timestamp_v1 import capture_order_key_v1
 
 from .o4_n_bars_bar_evidence_bridge_contracts_v1 import (
     _normalize_o4_interval_id,

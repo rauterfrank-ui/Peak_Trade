@@ -16,9 +16,6 @@ from types import MappingProxyType
 from typing import Any, Final, Mapping
 
 from src.backtest.economic_validity_policy_v1 import canonical_economic_validity_policy_v1
-from src.governance.observation_proposal_contract_layers_v1 import (
-    CONTRACT_LAYERS as CONTRACT_LAYERS,
-)
 from src.governance.promotion_loop.engine import apply_proposals_to_live_overrides
 from src.governance.promotion_loop.models import (
     DecisionStatus,
@@ -111,6 +108,15 @@ LIVE_AUTHORIZED: Final[bool] = False
 CANARY_AUTHORIZED: Final[bool] = False
 TESTNET_AUTHORIZED: Final[bool] = False
 ORDERS_ALLOWED: Final[bool] = False
+
+CONTRACT_LAYERS: Final[tuple[str, ...]] = (
+    "OBSERVATION",
+    "COMPARISON",
+    "PROPOSAL",
+    "PROMOTION_ELIGIBILITY",
+    "PRODUCTIVE_MUTATION",
+    "PRODUCTIVE_PROMOTION",
+)
 
 LEARNING_LOOP_ALLOWED_ROLE: Final[str] = "OFFLINE_OBSERVATION_COMPARISON_PROPOSAL_CONTRACTS_ONLY"
 SURFACE_O_ROLE: Final[str] = "OBSERVATION_ONLY"

@@ -1001,6 +1001,24 @@ TESTNET_BOUNDED_HOST_REVIEW_DELTAS = {
 }
 
 
+LIVE_MODE_ISOLATION_DELTAS = {
+    "src/ops/full_core_live_path_composition_root_v1/current_productive_master_v2_runtime_cycle_v1.py": (
+        "082c697efc5953d68c11e4217554bc07a4ca8bc15e94a9365daa7edd4629337f",
+        "e1652f2d9b9ba6e3e3a6388a8eb977392cbb5c7869ddd78c4b717dd32eb5836e",
+    ),
+    "src/ops/full_core_live_path_composition_root_v1/current_productive_enter_live_29p_join_v1.py": (
+        "1c2b5cf741f390ecfca216cb2517ef994e5206d8a1f432b9ea7af7584076602f",
+        "5e351b04d92c525c7ad833774c8b6e334beceecdaf96d5e19e92ce8422f227c4",
+    ),
+}
+
+
+def _live_mode_isolation_successor(root, parent):
+    if (root / "src/ops/sidestate_restore_v1.py").is_file():
+        return _exact_double_play_successor(parent, LIVE_MODE_ISOLATION_DELTAS)
+    return parent
+
+
 def _reviewed_testnet_successor(root, parent):
     expected = _exact_double_play_successor(parent, TESTNET_PREPARATION_REVIEW_DELTAS)
     if (root / "src/ops/btc_demo_entry_submit_v1.py").is_file():
@@ -1009,7 +1027,7 @@ def _reviewed_testnet_successor(root, parent):
         expected = _exact_double_play_successor(expected, TESTNET_SESSION_CLOSE_REVIEW_DELTAS)
     if (root / "src/ops/btc_demo_bounded_host_v1.py").is_file():
         expected = _exact_double_play_successor(expected, TESTNET_BOUNDED_HOST_REVIEW_DELTAS)
-    return expected
+    return _live_mode_isolation_successor(root, expected)
 
 
 def _is_testnet_preparation_candidate(root):
@@ -1076,6 +1094,7 @@ def _uses_double_play_policy_bundle(root: Path) -> bool:
             for path, (before, _) in TESTNET_BOUNDED_HOST_REVIEW_DELTAS.items():
                 expected.setdefault(path, before)
             expected = _exact_double_play_successor(expected, TESTNET_BOUNDED_HOST_REVIEW_DELTAS)
+    expected = _live_mode_isolation_successor(root, expected)
     actual = {}
     for path in expected:
         source = root / path
@@ -1512,9 +1531,15 @@ def validate_policy_inventory(root: Path, doc: dict) -> dict:
     actual_opt_handoff = {
         path: hashlib.sha256((root / path).read_bytes()).hexdigest() for path in opt_handoff
     }
+    retired_handoff = {path: after for path, (_, after) in opt_handoff.items()}
+    isolated_ingress = {
+        **retired_handoff,
+        "src/governance/optimization_proposal_governance_ingress_v1.py": "720a6bfabd571059f1a6729cae307033fa28f206b4275b93ab189bbcfafb49be",
+    }
     if actual_opt_handoff not in (
         {path: before for path, (before, _) in opt_handoff.items()},
-        {path: after for path, (_, after) in opt_handoff.items()},
+        retired_handoff,
+        isolated_ingress,
     ):
         raise ValueError("OPT_GOVERNANCE_HANDOFF_BUNDLE_DRIFT")
     if {p["path"] for p in policies} != {p for p in frozen if policy_scope_kind(p)}:

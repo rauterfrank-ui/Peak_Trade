@@ -1,6 +1,7 @@
 """Live contracts and the live HTTP client can load without test execution."""
 
 import subprocess
+import sys
 from pathlib import Path
 from textwrap import dedent
 
@@ -46,7 +47,7 @@ def test_live_contracts_import_without_test_execution():
         )
         """
     )
-    subprocess.run([str(root / "scripts/pt"), "-B", "-c", probe], cwd=root, check=True)
+    subprocess.run([sys.executable, "-B", "-c", probe], cwd=root, check=True)
 
 
 def test_native_instrument_mapping_runs_without_test_modes():
@@ -73,4 +74,23 @@ def test_native_instrument_mapping_runs_without_test_modes():
         assert (mapping.venue_instrument_id, mapping.settlement_currency) == (native, "USD")
         """
     )
-    subprocess.run([str(root / "scripts/pt"), "-B", "-c", probe], cwd=root, check=True)
+    subprocess.run([sys.executable, "-B", "-c", probe], cwd=root, check=True)
+
+
+def test_proposal_ingress_uses_the_economic_gate_refusal_vocabulary():
+    from src.governance import promotion_economic_gate_contract_v1 as ingress
+    from src.governance.promotion_loop import promotion_economic_gate_v1 as gate
+
+    for name in (
+        "AUTHORITY_EFFECT_NONE",
+        "REASON_DEPLOYMENT_ACTIVATION_FORBIDDEN",
+        "REASON_RUNTIME_AUTHORITY_REQUEST_FORBIDDEN",
+    ):
+        assert getattr(ingress, name) == getattr(gate, name)
+
+
+def test_ingress_contract_layers_match_offline_fences():
+    from src.governance import observation_proposal_contract_layers_v1 as ingress
+    from src.governance import offline_observation_proposal_contract_fences_v1 as fences
+
+    assert ingress.CONTRACT_LAYERS == fences.CONTRACT_LAYERS
