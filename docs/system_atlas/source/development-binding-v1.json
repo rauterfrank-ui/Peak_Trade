@@ -6474,12 +6474,12 @@
     {
       "path": "tests/ops/test_n1_first_host_v1.py",
       "before_sha256": null,
-      "sha256": "bd880bde32eb42f84dcc4c86dc72d68242993255c6d78b31ac06be5f208f63fa"
+      "sha256": "f0b2592e53629e43f8a70d14493675ec8286d7786fa928a938d5743770ef2e20"
     },
     {
       "path": "tests/ops/test_n1_first_r03_cap24_transition.py",
       "before_sha256": null,
-      "sha256": "c72ef7f3560078f0c45dde455619114421b518d877ebd1b1d7aa07d749b7c38d"
+      "sha256": "c2ee3cf32fd6f54db864a4aa86569ca1c3cfc82d48fb37e38773cf6af2fb6738"
     },
     {
       "path": "tests/ops/test_n1_mac_host_service_v2.py",

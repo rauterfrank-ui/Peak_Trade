@@ -1,13 +1,17 @@
+from functools import partial
 import json
 from pathlib import Path
 import shutil
 import time
+from types import SimpleNamespace
 
 import pytest
 
 from scripts.ops import n1_first_r03_cap24_transition as handoff
 from tests.ops.test_first_r03_portfolio_v1 import registered_portfolio
-from tests.ops.test_n1_first_host_v1 import MAC_BOUND, exercise_mac, host, mac
+from tests.ops.test_n1_first_host_v1 import MAC_BOUND, host, mac
+from src.ops.n1_standing_pre_external_runtime_supervisor_v1 import startup_binding_v1
+from tests.ops.test_k1_account_observation_source_v1 import _FakeKeychainBackend
 from src.ops.filegate_recovery_authority_v1 import attest_filegate_owner_evidence_v1
 from tests.ops.test_full_core_current_productive_29p_cap24_bound_instrument_provenance_handoff_v1 import (
     _build_fresh_chain,
@@ -130,7 +134,37 @@ def test_parked_cap24_transition(tmp_path, monkeypatch):
     )
     start = json.loads(Path(result["manifest"]).read_bytes())
     start["filegate"]["revision"] = host._filegate_revision(writer.state_path)
-    exercise_mac(tmp_path, start, monkeypatch, "mac-flat", persisted_cap24=True)
+    attempt = tmp_path / "attempt.json"
+    attempt.write_text(json.dumps(start))
+    factory = mac.startup_factory_v1
+    monkeypatch.setattr(
+        factory,
+        "open_governed_live_c1_get_only_fresh_pretrade_transport_v1",
+        partial(
+            factory.open_governed_live_c1_get_only_fresh_pretrade_transport_v1,
+            k1_lookup_backend=_FakeKeychainBackend(),
+        ),
+    )
+    monkeypatch.setattr(
+        mac,
+        "run_governed_f1_m9_productive_runtime_threshold_consumer_wiring_continuation_v1",
+        lambda _: SimpleNamespace(status="CONTINUATION_COMPLETE", to_dict=lambda: {}),
+    )
+    acquire = startup_binding_v1.acquire_current_productive_29p_cap24_bound_instrument_provenance_handoff_v1
+
+    def verify_handoff(**kwargs):
+        admitted = acquire(**kwargs)
+        assert not kwargs["observed_portfolio"].positions
+        assert admitted.bound_instrument == checked_bound
+        raise RuntimeError("OFFLINE_CAP24_HANDOFF_VERIFIED")
+
+    monkeypatch.setattr(
+        startup_binding_v1,
+        "acquire_current_productive_29p_cap24_bound_instrument_provenance_handoff_v1",
+        verify_handoff,
+    )
+    with pytest.raises(RuntimeError, match="OFFLINE_CAP24_HANDOFF_VERIFIED"):
+        mac.mac_host_service_v2(action="run", manifest_path=attempt)
     writer.require_first_host_claim_v1("FIRST_ATTEMPT:" + stop["stop_id"])
 
 
