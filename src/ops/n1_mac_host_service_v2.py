@@ -565,16 +565,7 @@ def preflight_mac_host_v2(manifest, *, clock=time.time):
     }
 
 
-def _capture_first_portfolio(manifest, clock):
-    from uuid import uuid4
-    from src.ops.okx_eea_private_account_state_runtime_v1.k1_source_v1 import (
-        FUTURES_INVENTORY_REQUEST_COUNT,
-        open_k1_account_observation_source_v1,
-    )
-    from src.ops.productive_reconciliation_runtime_binding_v1.first_r03_portfolio_v1 import (
-        capture_first_r03_portfolio_v1,
-    )
-
+def _first_r03_context(manifest, clock):
     writer = configured_filegate_writer_v1(manifest.filegate_path)
     if (
         manifest.checkpoint is not None
@@ -601,13 +592,32 @@ def _capture_first_portfolio(manifest, clock):
         or stop["scope"]["instruments"] != [bound.venue_native_id]
     ):
         raise ValueError("FIRST_R03_DEPLOYMENT_MISMATCH")
-    with open_k1_account_observation_source_v1(
-        expected_account_identity=config.expected_account_identity,
+    return writer, stop, bound
+
+
+def _first_r03_source(stop):
+    from uuid import uuid4
+    from src.ops.okx_eea_private_account_state_runtime_v1.k1_source_v1 import (
+        FUTURES_INVENTORY_REQUEST_COUNT,
+        open_k1_account_observation_source_v1,
+    )
+
+    return open_k1_account_observation_source_v1(
+        expected_account_identity=stop["scope"]["account"],
         session_id=uuid4().hex,
         max_request_count=FUTURES_INVENTORY_REQUEST_COUNT,
         account_inventory_guard=True,
         inventory_inst_type="FUTURES",
-    ) as source:
+    )
+
+
+def _capture_first_portfolio(manifest, clock):
+    from src.ops.productive_reconciliation_runtime_binding_v1.first_r03_portfolio_v1 import (
+        capture_first_r03_portfolio_v1,
+    )
+
+    writer, stop, bound = _first_r03_context(manifest, clock)
+    with _first_r03_source(stop) as source:
         evidence = capture_first_r03_portfolio_v1(
             writer=writer,
             source=source,
@@ -621,8 +631,81 @@ def _capture_first_portfolio(manifest, clock):
     }
 
 
-def mac_host_service_v2(*, action, manifest_path, output_path=None, clock=time.time):
+def _publish_first_account(manifest, clock, proof_root, seed_path):
+    from contextlib import closing
+    from src.ops.managed_account_recovery_v1 import attest_managed_stopped_account_v1
+    from src.ops.managed_fault_recovery_v1 import (
+        _read_managed_signing_key,
+        publish_managed_owner_proof_v1,
+    )
+    from src.ops.n1_first_host_v1 import require_initial_sources
+    from src.ops.portfolio_capital_reservation_budget_v1.host_v1 import PortfolioBudgetHostV1
+
+    if proof_root is None or seed_path is None:
+        raise ValueError("FIRST_R03_ACCOUNT_PUBLISHER_INPUTS_REQUIRED")
+    writer, stop, bound = _first_r03_context(manifest, clock)
+    registration = writer.first_host_registration_v1()
+    require_initial_sources(registration, stop["scope"])
+    host_root = Path(stop["scope"]["host"])
+    reserved = (
+        manifest.state_root,
+        Path(registration["lane_root"]),
+        Path(registration["lock_root"]),
+        host_root.parent,
+        writer.root,
+        writer.state_path.parent,
+    )
+    if any(proof_root.is_relative_to(path) or path.is_relative_to(proof_root) for path in reserved):
+        raise ValueError("FIRST_R03_ACCOUNT_PROOF_ROOT_OVERLAP")
+    key = _read_managed_signing_key(seed_path)
+    with (
+        _first_r03_source(stop) as source,
+        closing(
+            PortfolioBudgetHostV1(
+                root=host_root,
+                private_rest_fetch=source,
+                repository_sha=manifest.bounds.repository_sha,
+                session_id=source.session_id,
+                expected_account_identity=stop["scope"]["account"],
+                reconciliation_transport=source.transport._transport,
+                execution_incident_state_path=writer.state_path,
+            )
+        ) as host,
+    ):
+        proof = attest_managed_stopped_account_v1(
+            writer=writer,
+            stop=stop,
+            host=host,
+            bindings={LANE: bound},
+            transport_scope=host_root.parent,
+            key=key,
+        )
+    with writer.first_r03_portfolio_commit_v1(stop):
+        if clock() >= manifest.bounds.expires_at_unix:
+            raise ValueError("FIRST_R03_DEPLOYMENT_EXPIRED")
+        writer.validate_owner_publication_v1(proof=proof, stop=stop, role="ACCOUNT")
+        publish_managed_owner_proof_v1(root=proof_root, proof=proof)
+    return {
+        "ok": True,
+        "stop_id": stop["stop_id"],
+        "generation": stop["generation"],
+        "role": "ACCOUNT",
+        "service_activated": False,
+    }
+
+
+def mac_host_service_v2(
+    *,
+    action,
+    manifest_path,
+    output_path=None,
+    clock=time.time,
+    proof_root=None,
+    account_seed_path=None,
+):
     manifest = load_mac_host_manifest_v2(manifest_path)
+    if action == "publish-first-account":
+        return _publish_first_account(manifest, clock, proof_root, account_seed_path)
     if action == "capture-first-portfolio":
         return _capture_first_portfolio(manifest, clock)
     if action == "prepare":
@@ -718,15 +801,22 @@ def mac_host_service_v2(*, action, manifest_path, output_path=None, clock=time.t
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("prepare", "validate", "run", "capture-first-portfolio"))
+    parser.add_argument(
+        "action",
+        choices=("prepare", "validate", "run", "capture-first-portfolio", "publish-first-account"),
+    )
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--output-path", type=Path)
+    parser.add_argument("--proof-root", type=Path)
+    parser.add_argument("--account-seed-path", type=Path)
     args = parser.parse_args()
     try:
         result = mac_host_service_v2(
             action=args.action,
             manifest_path=args.manifest,
             output_path=args.output_path,
+            proof_root=args.proof_root,
+            account_seed_path=args.account_seed_path,
         )
     except (OSError, TypeError, ValueError, RuntimeError) as exc:
         result = {"ok": False, "error": str(exc), "service_activated": False}
