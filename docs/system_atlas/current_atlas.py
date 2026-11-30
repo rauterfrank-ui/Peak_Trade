@@ -212,6 +212,8 @@ OWNER_ADJUDICATION_CONFIG_DELTA = {
     "config/governance/current_productive_bounded_continuous_run_and_fresh_c1_get_owner_go_v1_decision.json": "f7041eeef5a45a7cfcaa1394f187ae5cf7f52f4a930168637d172de48955bd91",
     "config/governance/explicit_owner_adjudicated_nonproductive_contract_change_authorization_v1.json": "a3528a9f935658292498db899187c936c177fe91cf51048f466e71bbc18a185a",
 }
+R03_OWNER_PUBLIC_KEY = "config/governance/n1_first_r03_revision_owner_ed25519.pub"
+R03_OWNER_PUBLIC_KEY_SHA256 = "04952190c277005c57b78167f70e80d856f7871da9970115d344a0f0aeee4c5a"
 SCHEDULED_OFFLINE_RESEARCH_PROFILE = "config/research/github_scheduled_offline_research_v1.json"
 CAP23_SELECTION_VALIDITY_CONFIG = "config/ops/single_selected_future_policy_v1.toml"
 CAP23_CONSTANTS = "src/ops/single_selected_future_policy_v1/constants_v1.py"
@@ -231,6 +233,15 @@ LEARNING_OWNER_ARCHIVE_PATHS = {
 def validate_development_binding(root, model, frozen, changed, extras, cleanup):
     """Bind an explicit development delta without rewriting the frozen inventory."""
     unexpected = {p for p in changed + extras if not allowed(p, cleanup)}
+    # The Atlas change may land before the independently reviewed public key.
+    if R03_OWNER_PUBLIC_KEY in unexpected:
+        key = root / R03_OWNER_PUBLIC_KEY
+        assert (
+            key.resolve() == key
+            and key.is_file()
+            and digest(key.read_bytes()) == R03_OWNER_PUBLIC_KEY_SHA256
+        ), ["R03_OWNER_PUBLIC_KEY_DRIFT", R03_OWNER_PUBLIC_KEY]
+        unexpected.remove(R03_OWNER_PUBLIC_KEY)
     path = root / DEVELOPMENT_BINDING
     if not path.is_file():
         assert not unexpected, ["UNSCOPED_CHANGE", *sorted(unexpected)]

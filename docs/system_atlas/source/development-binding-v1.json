@@ -1614,7 +1614,7 @@
     {
       "path": "docs/system_atlas/current_atlas.py",
       "before_sha256": "833614d3139b5470ee79f5e45d482d42eaf9de75a5c6193d394d7952c950f13d",
-      "sha256": "9e489956723a0ad336a17f7ffacc929b169a1f366d496fa3a19a6e49f03dd41a"
+      "sha256": "6c9365e3a9d486c35302fc64f4cc2ad52de552c0de5c71a6ba8d2c9098337091"
     },
     {
       "path": "docs/system_atlas/generated/SOURCE_INDEX.md",
