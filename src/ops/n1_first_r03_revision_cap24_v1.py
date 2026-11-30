@@ -21,9 +21,32 @@ THIRD_RECORD = "first_r03_third_revision_cap24"
 THIRD_PURPOSE = "n1.first_r03.third_released_revision.cap24.v1"
 
 
+FOLLOW_RECORD = "first_r03_following_revision_cap24"
+FOLLOW_PURPOSE = "n1.first_r03.following_revision.cap24.v1"
+
+
+def revision_envelope(binding, parent):
+    if parent == revision.FOLLOW_RECORD:
+        return binding[parent][-1]
+    return binding[parent]
+
+
 def renewal_contract(binding):
     if revision.FOLLOW_RECORD in binding:
-        raise ValueError("FIRST_R03_CAP24_UNSUPPORTED_REVISION")
+        links = binding[revision.FOLLOW_RECORD]
+        if (
+            not isinstance(links, list)
+            or not links
+            or not all(
+                k in binding
+                for k in (revision.RECORD, revision.SECOND_RECORD, revision.THIRD_RECORD)
+            )
+            or any(k in binding for k in (RECORD, SECOND_RECORD, THIRD_RECORD))
+        ):
+            raise ValueError("FIRST_R03_FOLLOW_REVISION_CHAIN_REQUIRED")
+        return revision.FOLLOW_RECORD, FOLLOW_RECORD, FOLLOW_PURPOSE
+    if FOLLOW_RECORD in binding:
+        raise ValueError("FIRST_R03_FOLLOW_REVISION_CHAIN_REQUIRED")
     if revision.THIRD_RECORD in binding:
         if (
             revision.RECORD not in binding
@@ -107,7 +130,7 @@ def archived_manifest(writer, manifest_digest):
 def archived_revision(binding, head, conn, root, decision, writer, parent):
     from src.ops import n1_first_r03_successor_v1 as owner, n1_mac_host_service_v2 as mac
 
-    signed = _verify(binding[parent], binding["owners"]["HOST"])
+    signed = _verify(revision_envelope(binding, parent), binding["owners"]["HOST"])
     doc = archived_manifest(writer, signed["manifest"])
     previous = {
         **binding[owner.RECORD]["previous"],
@@ -120,6 +143,7 @@ def archived_revision(binding, head, conn, root, decision, writer, parent):
         revision.RECORD: revision.checked_revision,
         revision.SECOND_RECORD: revision.checked_second_revision,
         revision.THIRD_RECORD: revision.checked_third_revision,
+        revision.FOLLOW_RECORD: revision.checked_following_revisions,
     }[parent]
     policy, old = check(
         {**binding, "first_host": previous}, head, conn, manifest, root, decision, writer
@@ -160,7 +184,7 @@ def checked_renewal(binding, head, conn, manifest, root, decision, writer, *, no
         stop_id=previous["registration_id"],
         release=head["projection"]["filegate_release_sha256"],
         projection=source["filegate"]["revision"],
-        successor=digest(binding[parent]),
+        successor=digest(revision_envelope(binding, parent)),
         registration=digest(previous),
         from_selection=before.selection_id,
         to_selection=fresh.selection_id,

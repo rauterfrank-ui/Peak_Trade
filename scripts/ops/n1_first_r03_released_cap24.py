@@ -136,7 +136,7 @@ def transition(manifest_path, *, stop_id, expected=None, host_seed_path=None, cl
                 reg["bound_digest"] = digest(config["bound"])
                 body.update(
                     purpose=purpose,
-                    successor=digest(binding[parent]),
+                    successor=digest(revision_cap24.revision_envelope(binding, parent)),
                     revision=old["revision"],
                     previous_manifest=digest(source_doc),
                     new_registration=digest(reg),

@@ -141,7 +141,8 @@ def registered_owner_scope(manifest, root, decision):
             ):
                 raise ValueError("FIRST_R03_SECOND_REVISION_CHAIN_REQUIRED")
             if (
-                released_revision.FOLLOW_RECORD in binding
+                revision_cap24.FOLLOW_RECORD in binding
+                or released_revision.FOLLOW_RECORD in binding
                 or revision_cap24.THIRD_RECORD in binding
                 or released_revision.THIRD_RECORD in binding
                 or released_revision.SECOND_RECORD in binding
@@ -150,7 +151,11 @@ def registered_owner_scope(manifest, root, decision):
                 or revision_cap24.SECOND_RECORD in binding
                 or revision_cap24.RECORD in binding
             ):
-                if released_revision.FOLLOW_RECORD in binding:
+                if revision_cap24.FOLLOW_RECORD in binding:
+                    policy, body = revision_cap24.checked_renewal(
+                        binding, head, conn, manifest, root, decision, writer
+                    )
+                elif released_revision.FOLLOW_RECORD in binding:
                     policy, body = released_revision.checked_following_revisions(
                         binding, head, conn, manifest, root, decision, writer
                     )
