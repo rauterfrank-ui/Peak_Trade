@@ -50,12 +50,14 @@ def capture_managed_stopped_account_v1(
             raise FilegateAuthorityError("FAULT_ACCOUNT_STOP_SUPERSEDED")
 
     require_stop()
+    first_host = writer.first_host_registration_v1() if stop["generation"] == 1 else None
     observation = _inspect_original_futures_account(
         host=host,
         bindings=bindings,
         require_stop=require_stop,
         transport_scope=transport_scope,
         required_execution_attempts=required_execution_attempts,
+        first_r03_stop=stop if first_host is not None else None,
     )
     if (
         observation["account"] != scope["account"]

@@ -1399,7 +1399,7 @@
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "b7def2f65ea69e3930cd6eb319d2b0204205adb923587105d4d26e811d98da19"
+      "sha256": "c635923ebd39f0bae1520c56f03286912bda16a9492e747fef4b9ea723b6c6b8"
     },
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.md",
@@ -1444,7 +1444,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "de8c7c92de0a51f06dc630b4d58552f930571c1fa92c75ee09ff33b4d55cdd62"
+      "sha256": "15903a87919f3c06366240e75db5adff07a3f7c441ce8e75279bd549187cd1ee"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -3934,7 +3934,7 @@
     {
       "path": "src/ops/managed_account_recovery_v1.py",
       "before_sha256": null,
-      "sha256": "ffb8c67091e561b9fdba420401bf3eb41a54bd379fbf9e6db3373f05b461986b"
+      "sha256": "43f5c2f63cbe6536a5fcae230f80e5d9825ea9af55691f952a2c6becb967f4db"
     },
     {
       "path": "src/ops/managed_authorization_recovery_v1.py",
@@ -3949,7 +3949,7 @@
     {
       "path": "src/ops/managed_filegate_v1.py",
       "before_sha256": null,
-      "sha256": "36ec121eb98935a7bfb653f2a44f96299c0aae35aed1eb7ca3b2cab02b636676"
+      "sha256": "ba30fa62d4e4f66cef10ad1030f859558ede299578101ab16eeb62a01257f22b"
     },
     {
       "path": "src/ops/managed_public_feed_recovery_v1.py",
@@ -3999,7 +3999,7 @@
     {
       "path": "src/ops/n1_mac_host_service_v2.py",
       "before_sha256": null,
-      "sha256": "308776c9fe439c9c82a174fc9cda46bdaf2b116eec0fc757998ad7c1c831c562"
+      "sha256": "71620f63e043809ce039d0dbd6203125ca2000fd10e95aa62714851ea41b4cd8"
     },
     {
       "path": "src/ops/n1_occupied_net_reversal_host_v2.py",
@@ -4109,7 +4109,7 @@
     {
       "path": "src/ops/offline_public_feed_account_reconciliation_v1.py",
       "before_sha256": null,
-      "sha256": "7b1d9138ba3392b6a5ca54e62714fe4ff91a9568bb76bea951db9f384678fa2d"
+      "sha256": "9dde96da22d954ee2afeb981a7feb717cec4f564e5f2ad3f574850dd86876f76"
     },
     {
       "path": "src/ops/offline_public_feed_recovery_v1.py",
@@ -4410,6 +4410,16 @@
       "path": "src/ops/productive_reconciliation_runtime_binding_v1/classifier_v1.py",
       "before_sha256": "b67f91e302c445a01d7fe85b7a2dfb19a0d260bc57c10f41336f9d68ff871083",
       "sha256": "bad2b42a7dbec19129ab95b3787a1667623c5d3438bba9869f0460bfe68a2d20"
+    },
+    {
+      "path": "src/ops/productive_reconciliation_runtime_binding_v1/first_r03_portfolio_v1.py",
+      "before_sha256": null,
+      "sha256": "d6381ee9930407293cc5de20402f59560383bdb31d04adafe94d618170010a37"
+    },
+    {
+      "path": "src/ops/productive_reconciliation_runtime_binding_v1/persistence_v1.py",
+      "before_sha256": "ef0d797cf122dca64ca64853f9dc307b566436aed4c2183e7d585f56971ab89d",
+      "sha256": "8cfa71908b0ce8d817df93dd6c241e8cd02f5ca4b32b2ed03cfbb98624e71015"
     },
     {
       "path": "src/ops/productive_reconciliation_runtime_binding_v1/startup_gate_v1.py",
@@ -6205,6 +6215,11 @@
       "path": "tests/ops/test_first_entry_mark_clock_v2.py",
       "before_sha256": null,
       "sha256": "6c2d0b4197b71ecd678563c2ac6747410eae48c8d19f52f213144e439d10d564"
+    },
+    {
+      "path": "tests/ops/test_first_r03_portfolio_v1.py",
+      "before_sha256": null,
+      "sha256": "3e93636e36c1a513a4381b6a50c630f272a6fc02331adbb9bb9707884ec35d48"
     },
     {
       "path": "tests/ops/test_full_core_current_productive_29p_cap24_bound_instrument_provenance_handoff_v1.py",

@@ -200,3 +200,28 @@ def config_digest_for_binding(*, repository_sha: str, max_open_positions: int = 
         "ORDERS_AUTHORIZED": False,
     }
     return sha256_hex(canonical_json_dumps(payload))
+
+
+def read_verified_portfolio_v1(repository_sha, root, *, error_type=PersistenceVerificationError):
+    paths = [
+        root / name for name in (PORTFOLIO_STATE_FILENAME, EVIDENCE_FILENAME, MANIFEST_FILENAME)
+    ]
+    if detect_duplicate_portfolio_state(root) or any(
+        path.resolve() != path or not path.is_file() for path in paths
+    ):
+        raise error_type("FEED_ACCOUNT_PORTFOLIO_SCOPE_UNPROVEN")
+    portfolio_path, evidence_path, manifest_path = paths
+    manifest = manifest_path.read_text(encoding="utf-8")
+    files = [line.split(None, 1)[-1] for line in manifest.splitlines() if line.strip()]
+    if sorted(files) != sorted((portfolio_path.name, evidence_path.name)):
+        raise error_type("FEED_ACCOUNT_PORTFOLIO_MANIFEST_UNPROVEN")
+    verify_manifest(root)
+    persisted = load_persisted_portfolio_state(root, require_present=True)
+    evidence = json.loads(evidence_path.read_text(encoding="utf-8"))
+    if (
+        persisted.missing
+        or evidence.get("post_state_digest") != persisted.digest()
+        or evidence.get("config_digest") != config_digest_for_binding(repository_sha=repository_sha)
+    ):
+        raise error_type("FEED_ACCOUNT_ORIGINAL_PORTFOLIO_UNPROVEN")
+    return persisted, sha256_hex(manifest)

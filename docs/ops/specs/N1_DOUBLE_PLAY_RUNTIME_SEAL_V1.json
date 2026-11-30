@@ -84,7 +84,7 @@
     "src/ops/full_core_live_path_composition_root_v1/productive_read_only_get_transport_v1.py": "80f2bc998febe351e1e8d50462932c4392ccaa5b9f53c3a8e950fab1f9d7763d",
     "src/ops/governed_productive_account_equity_authority_producer_v1/current_productive_29p_common_epoch_handoff_v1.py": "f6834f5074195b5cb11082f49b318c029e6966b53f7806201ae6ebf0ecea3294",
     "src/ops/governed_productive_account_equity_authority_producer_v1/current_productive_common_epoch_to_enter_live_29p_handoff_v1.py": "30089d1c6f4044e5744586bd278f9b3020711f824d0aed5bccaa4ac63d06e8ca",
-    "src/ops/managed_filegate_v1.py": "36ec121eb98935a7bfb653f2a44f96299c0aae35aed1eb7ca3b2cab02b636676",
+    "src/ops/managed_filegate_v1.py": "ba30fa62d4e4f66cef10ad1030f859558ede299578101ab16eeb62a01257f22b",
     "src/ops/master_v2_replay_configuration_v1.py": "d7ecce299023b3fc60280f9bfa2ad9b7f6c203f6a932884b8718dbff4c857311",
     "src/ops/n1_first_host_v1.py": "776e15c22688f28377c2f1e59c3a415cb89ded22de3a042b69cc770cc2d4aa88",
     "src/ops/n1_standing_pre_external_runtime_supervisor_v1/__init__.py": "bafa2d70a7ac18308c02b67eaff9d9e410d6a357bfc4ffe38b444d92f64c04ae",

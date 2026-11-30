@@ -1,7 +1,6 @@
 """Join the stopped offline feed to the original FUTURES account and budget owners."""
 
 from datetime import datetime
-from hashlib import sha256
 import json
 from pathlib import Path
 
@@ -31,16 +30,8 @@ from src.ops.portfolio_capital_reservation_budget_v1.test_phase_limits_v1 import
 from src.ops.productive_reconciliation_runtime_binding_v1.classifier_v1 import (
     classify_productive_reconciliation_v1,
 )
-from src.ops.productive_reconciliation_runtime_binding_v1.constants_v1 import (
-    EVIDENCE_FILENAME,
-    MANIFEST_FILENAME,
-    PORTFOLIO_STATE_FILENAME,
-)
 from src.ops.productive_reconciliation_runtime_binding_v1.persistence_v1 import (
-    config_digest_for_binding,
-    detect_duplicate_portfolio_state,
-    load_persisted_portfolio_state,
-    verify_manifest,
+    read_verified_portfolio_v1,
 )
 from src.ops.productive_reconciliation_runtime_binding_v1.single_writer_v1 import (
     ProductivePortfolioSingleWriterV1,
@@ -49,32 +40,6 @@ from src.ops.productive_reconciliation_runtime_binding_v1.taxonomy_v1 import (
     ProductiveReconciliationClass,
 )
 from src.ops.single_selected_future_runtime_binding_v1.models_v1 import BoundInstrumentV1
-
-
-def _read_original_portfolio(host, root):
-    paths = [
-        root / name for name in (PORTFOLIO_STATE_FILENAME, EVIDENCE_FILENAME, MANIFEST_FILENAME)
-    ]
-    if detect_duplicate_portfolio_state(root) or any(
-        path.resolve() != path or not path.is_file() for path in paths
-    ):
-        raise OfflinePublicFeedRecoveryError("FEED_ACCOUNT_PORTFOLIO_SCOPE_UNPROVEN")
-    portfolio_path, evidence_path, manifest_path = paths
-    manifest = manifest_path.read_text(encoding="utf-8")
-    files = [line.split(None, 1)[-1] for line in manifest.splitlines() if line.strip()]
-    if sorted(files) != sorted((portfolio_path.name, evidence_path.name)):
-        raise OfflinePublicFeedRecoveryError("FEED_ACCOUNT_PORTFOLIO_MANIFEST_UNPROVEN")
-    verify_manifest(root)
-    persisted = load_persisted_portfolio_state(root, require_present=True)
-    evidence = json.loads(evidence_path.read_text(encoding="utf-8"))
-    if (
-        persisted.missing
-        or evidence.get("post_state_digest") != persisted.digest()
-        or evidence.get("config_digest")
-        != config_digest_for_binding(repository_sha=host.repository_sha)
-    ):
-        raise OfflinePublicFeedRecoveryError("FEED_ACCOUNT_ORIGINAL_PORTFOLIO_UNPROVEN")
-    return persisted, sha256(manifest.encode()).hexdigest()
 
 
 def _read_owned_submit_barrier(link, *, scope_root):
@@ -179,6 +144,7 @@ def _inspect_original_futures_account(
     transport_scope,
     feed_verified_at=None,
     required_execution_attempts=None,
+    first_r03_stop=None,
 ):
     source = host.fetch
     portfolio_root = host.root / "reconciliation"
@@ -223,11 +189,24 @@ def _inspect_original_futures_account(
     )
     writer.acquire(now_unix=host.clock())
     try:
-        persisted, manifest_digest = _read_original_portfolio(host, portfolio_root)
+        persisted, manifest_digest = read_verified_portfolio_v1(
+            host.repository_sha, portfolio_root, error_type=OfflinePublicFeedRecoveryError
+        )
+        if first_r03_stop is not None:
+            from src.ops.productive_reconciliation_runtime_binding_v1.first_r03_portfolio_v1 import (
+                require_first_portfolio,
+            )
+
+            require_first_portfolio(portfolio_root, first_r03_stop, persisted, host.repository_sha)
         require_stop()
         initial_reads = source.transport.read_count
         context = host.observe_v1(bindings, required_execution_attempts=required_execution_attempts)
         observed = context.observed
+        if first_r03_stop is not None:
+            if observed.event_time_unix <= persisted.wall_time_unix:
+                raise OfflinePublicFeedRecoveryError("FIRST_R03_FRESH_OBSERVATION_REQUIRED")
+            if any(position.signed_quantity != 0 for position in observed.positions):
+                raise OfflinePublicFeedRecoveryError("FIRST_R03_ACCOUNT_POSITION_CHANGED")
         read_count = source.transport.read_count
         if (
             context.account_inventory_source is not source

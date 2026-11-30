@@ -565,8 +565,66 @@ def preflight_mac_host_v2(manifest, *, clock=time.time):
     }
 
 
+def _capture_first_portfolio(manifest, clock):
+    from uuid import uuid4
+    from src.ops.okx_eea_private_account_state_runtime_v1.k1_source_v1 import (
+        FUTURES_INVENTORY_REQUEST_COUNT,
+        open_k1_account_observation_source_v1,
+    )
+    from src.ops.productive_reconciliation_runtime_binding_v1.first_r03_portfolio_v1 import (
+        capture_first_r03_portfolio_v1,
+    )
+
+    writer = configured_filegate_writer_v1(manifest.filegate_path)
+    if (
+        manifest.checkpoint is not None
+        or clock() >= manifest.bounds.expires_at_unix
+        or writer is None
+        or writer.root != manifest.filegate_authority_root
+    ):
+        raise ValueError("N1_MAC_V2_REGISTERED_FLAT_BINDING_REQUIRED")
+    stop = writer.inspect_stop_v1()
+    registration = writer.first_host_registration_v1()
+    prepared = manifest.prepare_request(1, manifest.state_root / "attempts/1")
+    config = prepared.request["config"]
+    bound = prepared.request["bound"]
+    if (
+        not registration
+        or registration["registration_id"] != stop["stop_id"]
+        or stop["causes"] != ["R03"]
+        or stop["generation"] != 1
+        or registration["bounds_digest"] != first_host_digest(asdict(manifest.bounds))
+        or registration["state_root"] != str(manifest.state_root)
+        or unattended_request_digest_v1(prepared) != manifest.bounds.runtime_config_digest
+        or stop["scope"]["host"] != str(budget_owner_root_for_config_v1(config))
+        or stop["scope"]["account"] != config.expected_account_identity
+        or stop["scope"]["instruments"] != [bound.venue_native_id]
+    ):
+        raise ValueError("FIRST_R03_DEPLOYMENT_MISMATCH")
+    with open_k1_account_observation_source_v1(
+        expected_account_identity=config.expected_account_identity,
+        session_id=uuid4().hex,
+        max_request_count=FUTURES_INVENTORY_REQUEST_COUNT,
+        account_inventory_guard=True,
+        inventory_inst_type="FUTURES",
+    ) as source:
+        evidence = capture_first_r03_portfolio_v1(
+            writer=writer,
+            source=source,
+            instrument_id=bound.instrument_id,
+            repository_sha=manifest.bounds.repository_sha,
+        )
+    return {
+        "ok": True,
+        "portfolio_digest": evidence["post_state_digest"],
+        "service_activated": False,
+    }
+
+
 def mac_host_service_v2(*, action, manifest_path, output_path=None, clock=time.time):
     manifest = load_mac_host_manifest_v2(manifest_path)
+    if action == "capture-first-portfolio":
+        return _capture_first_portfolio(manifest, clock)
     if action == "prepare":
         if output_path is None:
             raise ValueError("N1_MAC_V2_PLIST_OUTPUT_REQUIRED")
@@ -660,7 +718,7 @@ def mac_host_service_v2(*, action, manifest_path, output_path=None, clock=time.t
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("prepare", "validate", "run"))
+    parser.add_argument("action", choices=("prepare", "validate", "run", "capture-first-portfolio"))
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--output-path", type=Path)
     args = parser.parse_args()
