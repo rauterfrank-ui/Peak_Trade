@@ -1504,7 +1504,7 @@
     {
       "path": "docs/ops/specs/PR_7437_SOURCE_TRANSITION_V1.json",
       "before_sha256": null,
-      "sha256": "30297d93f99a5f257476ad8952560d19ef57af435db9030bd58bd27af02f53de"
+      "sha256": "0ced62e3437bd212dc26fbe55fd59d515503c83187e8eff232ec9c7503a18f63"
     },
     {
       "path": "docs/ops/specs/REAL_KEYCHAIN_ACCESS_OR_CREDENTIAL_MATERIAL_LOAD_POLICY_V1.md",
