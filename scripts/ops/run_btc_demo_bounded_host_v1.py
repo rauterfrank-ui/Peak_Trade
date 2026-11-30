@@ -14,6 +14,7 @@ import subprocess
 import sys
 import time
 
+from src.ops.nonlive_write_paths_v1 import require_nonlive_write_paths_v1
 from src.ops.btc_demo_bounded_host_v1 import (
     BtcDemoHostStartV1,
     run_btc_demo_bounded_host_v1,
@@ -132,6 +133,7 @@ def main(argv=None):
         return 0
     if args.operator_start is None:
         parser.error("--run requires an explicit --operator-start record")
+    require_nonlive_write_paths_v1(config["testnet_root"])
     prepare_btc_demo_host_v1(config, require_integrated_source=True)
     start = BtcDemoHostStartV1(**json.loads(args.operator_start.read_bytes()))
     # Recovery validates this same original start against the registered writer.

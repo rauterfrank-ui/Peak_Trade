@@ -1359,6 +1359,7 @@ def test_sealed_instrument_shadow_stays_in_test_operation(
 
 @pytest.mark.parametrize("mode", ["observe", "run"])
 @pytest.mark.parametrize("admitted", [False, True])
+@pytest.mark.usefixtures("n1_path_reservation")
 def test_i17_companion_follows_the_existing_observation_gate(
     tmp_path, monkeypatch, capsys, admitted, mode
 ):

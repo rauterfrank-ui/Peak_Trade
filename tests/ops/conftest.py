@@ -77,3 +77,64 @@ def _current_productive_pre_external_process_isolation_v1(
     yield
 
     reset_current_productive_pre_external_shared_test_process_state_v1()
+
+
+@pytest.fixture
+def n1_path_reservation(tmp_path, monkeypatch):
+    """Park a service descriptor for the offline account without loading a service."""
+    import json
+    import plistlib
+    from src.ops import nonlive_write_paths_v1 as boundary
+
+    home = tmp_path / "offline-account"
+    monkeypatch.setattr(boundary, "_account_home", lambda: home)
+    live = home / "live"
+    descriptor = home / ".config/peak_trade/de.peaktrade.n1-host.v2.plist"
+    descriptor.parent.mkdir(parents=True)
+    manifest = home / "manifest.json"
+    repo = Path(__file__).resolve().parents[2]
+    gate = str(live / "projection/state.json")
+    roots = {
+        key: str(live / key)
+        for key in (
+            "lane_state_root",
+            "lock_root",
+            "private_store_root",
+            "public_store_root",
+            "cap24_productivity_root",
+            "f1_m9_ledger_root",
+            "occupied_mark_proof_root",
+        )
+    }
+    manifest.write_text(
+        json.dumps(
+            {
+                "schema": "n1_unattended_host_service.v2",
+                "repository_root": str(repo),
+                "state_root": str(live / "host"),
+                "runtime_request_config": {"roots": roots},
+                "filegate": {"path": gate, "authority_root": str(live / "authority")},
+            }
+        )
+    )
+    descriptor.write_bytes(
+        plistlib.dumps(
+            {
+                "Label": "de.peaktrade.n1-host.v2",
+                "WorkingDirectory": str(repo),
+                "ProgramArguments": [
+                    str(repo / "scripts/pt"),
+                    "-m",
+                    "src.ops.n1_mac_host_service_v2",
+                    "run",
+                    "--manifest",
+                    str(manifest),
+                ],
+                "EnvironmentVariables": {
+                    "PEAK_KILL_SWITCH_STATE_PATH": gate,
+                    "PEAK_FILEGATE_AUTHORITY_ROOT": str(live / "authority"),
+                },
+            }
+        )
+    )
+    return live

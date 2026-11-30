@@ -440,6 +440,7 @@ def test_liquidity_rejects_adverse_book_impact_and_volume_participation():
 
 
 @pytest.mark.parametrize("slot", [ZKP_PAPER_SLOT, UP_PAPER_SLOT, IRYS_PAPER_SLOT])
+@pytest.mark.usefixtures("n1_path_reservation")
 def test_operator_preflight_stays_outside_paper_state(tmp_path, monkeypatch, capsys, slot):
     root = tmp_path.resolve() / "input-evidence"
 
@@ -508,6 +509,7 @@ def _persist_cap24_selection(root, *, alternate=False):
     return bound
 
 
+@pytest.mark.usefixtures("n1_path_reservation")
 def test_cap24_preflight_measures_the_new_contract_after_selection(tmp_path, monkeypatch, capsys):
     cap24 = tmp_path / "cap24"
     requests = []
@@ -582,6 +584,7 @@ def test_cap24_preflight_measures_the_new_contract_after_selection(tmp_path, mon
     assert len(requests) == 8 and requests[0][2] != requests[4][2]
 
 
+@pytest.mark.usefixtures("n1_path_reservation")
 def test_cap24_preflight_discards_measurement_if_binding_changes_during_capture(
     tmp_path, monkeypatch, capsys
 ):
@@ -754,6 +757,7 @@ def test_occupied_paper_books_one_net_fill_and_cold_resumes(tmp_path, direction,
         XperpPaperSlotV1("LANE_5", "OL", "310912"),
     ],
 )
+@pytest.mark.usefixtures("n1_path_reservation")
 def test_bounded_driver_continues_after_opening_and_leaves_position_at_end(
     tmp_path, monkeypatch, slot
 ):

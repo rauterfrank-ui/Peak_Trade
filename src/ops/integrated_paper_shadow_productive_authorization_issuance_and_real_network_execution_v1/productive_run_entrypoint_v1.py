@@ -283,6 +283,17 @@ def run_productive_wallclock_session_v1(
     if o7_blocker is not None:
         return ProductiveRunGateResultV1(ok=False, blockers=[o7_blocker], notes=notes)
 
+    from src.ops.nonlive_write_paths_v1 import require_nonlive_write_paths_v1, shadow_write_paths_v1
+
+    try:
+        outputs = shadow_write_paths_v1(
+            evidence_root, fingerprint_ledger_path, artifact_path, session=prereg.session_id
+        )
+        journal = candidate_observation.journal.root if candidate_observation is not None else None
+        require_nonlive_write_paths_v1(*outputs, journal)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        return ProductiveRunGateResultV1(ok=False, blockers=[str(exc)], notes=notes)
+
     if transport is None:
         if not use_real_network:
             return ProductiveRunGateResultV1(

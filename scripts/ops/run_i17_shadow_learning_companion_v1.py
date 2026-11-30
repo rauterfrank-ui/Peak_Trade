@@ -21,6 +21,7 @@ from src.learning.deterministic_decision_outcome_v0.self_learning_provenance_eli
     require_learning_surface_v1,
 )
 from src.experiments.canonical_research_prepared_execution_v1 import digest_v1, publish_v1, read_v1
+from src.ops.nonlive_write_paths_v1 import require_nonlive_write_paths_v1, shadow_write_paths_v1
 from src.ops.full_core_live_path_composition_root_v1.natural_enter_cross_session_outcome_closure_v1.retention_v1 import (
     durable_bytes_v1,
     exclusive_v1,
@@ -451,6 +452,7 @@ def main(argv=None):
             return 2 if check["blockers"] else 0
         if args.mode in {"run", "resume", "evaluate"}:
             require_learning_surface_v1("SHADOW")
+            require_nonlive_write_paths_v1(args.companion_root)
         if args.mode == "evaluate":
             handoff = evaluate_retained_shadow_v1(
                 root=args.companion_root,
@@ -465,6 +467,11 @@ def main(argv=None):
         if args.mode != "observe":
             root = _isolated(args.companion_root)
         if args.mode in {"run", "observe"}:
+            require_nonlive_write_paths_v1(
+                *shadow_write_paths_v1(
+                    args.evidence_root, args.fingerprint_ledger, args.authorization_artifact
+                )
+            )
             _isolated(args.evidence_root)
             prereg = _load_prereg(args.preregistration)
             assignment = None

@@ -41,3 +41,9 @@ Der Testnet-Slot benötigt keinen Forschungsentwurf und startet keine DDO-/GVEF-
 ## Quellen und begrenzte Verifikation
 
 Der [Handelshost](../../../scripts/ops/run_btc_demo_bounded_host_v1.py) und sein [Hostvertrag](BTC_DEMO_BOUNDED_HOST_V1.md) beschreiben den BTC-Start und den bestätigten Abschluss. Die [gemeinsame Steuerung](../../../scripts/ops/prepared_five_slot_run_v1.py) und ihre [Offline-Tests](../../../tests/ops/test_prepared_five_slot_run_v1.py) zeigen die Zuordnung aller fünf Slots.
+
+### N1 live storage at test startup and recovery
+
+The bounded BTC Demo, XPERP Paper and I17 Shadow observation starters compare their write destinations with the N1 V2 deployment manifest before opening their writers. The five-slot dispatcher also checks the producer log before creating it. The test-side reader uses the service descriptor `de.peaktrade.n1-host.v2.plist` in the account's `Library/LaunchAgents` or the same descriptor parked under `.config/peak_trade`. Both descriptors reserve their manifest paths when both are present. A parked descriptor references the intended deployment manifest and has no launch effect. Keep this binding present while the live service is stopped or restarting. A missing or inconsistent binding blocks the test start. The operating account's home is resolved from its UID.
+
+Use disjoint directories for each test session and all of its side outputs. An equal path, a descendant or an ancestor of reserved N1 storage blocks startup. These checks apply at start and resume. A change of deployment paths during an already running test session requires separate operational coordination.

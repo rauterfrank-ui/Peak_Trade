@@ -9,6 +9,7 @@ import re
 import time
 from uuid import uuid4
 
+from src.ops.nonlive_write_paths_v1 import require_nonlive_write_paths_v1
 from src.ops.portfolio_capital_reservation_budget_v1.durable_store_v1 import digest
 from src.ops.full_core_live_path_composition_root_v1.natural_enter_cross_session_outcome_closure_v1.retention_v1 import (
     exclusive_v1,
@@ -121,6 +122,7 @@ def run_btc_demo_bounded_host_v1(*, runtime, operator_start, clock=time.time, sl
         raise ValueError("BTC_DEMO_ORIGINAL_BOUNDED_RUNTIME_REQUIRED")
     config = validate_btc_demo_host_config_v1(runtime.config)
     root = Path(config["testnet_root"])
+    require_nonlive_write_paths_v1(root)
     if not root.exists():
         operator_start.validate_v1(config=config, now_unix=clock())
         root.mkdir(mode=0o700, parents=True)

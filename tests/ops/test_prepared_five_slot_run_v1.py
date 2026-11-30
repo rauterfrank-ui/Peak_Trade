@@ -208,6 +208,7 @@ def test_prepare_slot_three_binds_only_the_host_inputs(tmp_path, monkeypatch, le
         ("FOREIGN", 0, "REJECT"),
     ],
 )
+@pytest.mark.usefixtures("n1_path_reservation")
 def test_slot_three_accepts_only_its_own_host_outcome(tmp_path, status, rc, expected):
     from src.ops.portfolio_capital_reservation_budget_v1.durable_store_v1 import digest
 
@@ -550,6 +551,7 @@ def test_cross_revision_admission_keeps_historical_occupancy_and_replays_policy(
     "outcome",
     ["complete", "no-fill", "blocked", "missing", "interrupted", "failed-exit", "foreign"],
 )
+@pytest.mark.usefixtures("n1_path_reservation")
 def test_slot_closes_from_its_own_producer_only(tmp_path, monkeypatch, number, outcome):
     from types import SimpleNamespace
 

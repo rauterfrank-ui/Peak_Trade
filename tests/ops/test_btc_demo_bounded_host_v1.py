@@ -304,7 +304,7 @@ class DemoVenue:
 
 
 @pytest.fixture
-def runtime_case(demo_entry, tmp_path, monkeypatch):
+def runtime_case(demo_entry, tmp_path, monkeypatch, n1_path_reservation):
     host, entry, _, _, instant, _ = demo_entry
     direction = 1 if entry.cycle.decision_outcome == "enter_long" else -1
     venue = DemoVenue(demo_entry, direction)
