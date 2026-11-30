@@ -1,4 +1,4 @@
-"""Reopen an exhausted N1 allowance after process loss at AWAITING_BOOKING."""
+"""Reopen an exhausted N1 allowance after process loss before or after durable booking."""
 
 from contextlib import closing
 from functools import partial
@@ -99,34 +99,69 @@ class RestartProbe:
             host.run_occupied_n1_net_reversal_host_v2(**args)
             pytest.fail("host did not reach the durable waiting checkpoint")
 
-        resume = self.phase == "resume"
         before = json.loads(receipt.read_bytes())
         pending = self.registration["pending"]
-        assert before["status"] == ("AWAITING_BOOKING" if resume else "BOUNDS_EXHAUSTED")
-        if resume:
+        witness = self.path.with_name("confirmed-booking.json")
+        expected_status = {
+            "resume": "AWAITING_BOOKING",
+            "interrupt_completion": "AWAITING_BOOKING",
+            "recover_completion": "RUNNING",
+            "reread": "BOUNDS_EXHAUSTED",
+        }
+        assert before["status"] == expected_status[self.phase]
+        if self.phase != "reread":
             assert before["awaiting"] == pending
-        assert len(booking_rows(budget_db, pending)) == (0 if resume else 1)
+        if self.phase in {"resume", "interrupt_completion"}:
+            assert not booking_rows(budget_db, pending)
+        else:
+            (row,) = booking_rows(budget_db, pending)
+            if self.phase == "recover_completion" or witness.exists():
+                assert row == json.loads(witness.read_bytes())
+
+        writes = []
+        write = host._write
+
+        def observe_checkpoint(path, state):
+            if state["status"] == "BOUNDS_EXHAUSTED" and self.phase == "interrupt_completion":
+                persisted = json.loads(receipt.read_bytes())
+                assert persisted["status"] == "RUNNING" and persisted["awaiting"] == pending
+                (row,) = booking_rows(budget_db, pending)
+                assert row["booking_digest"] == state["last_booking"]["booking_digest"]
+                (result,) = runs
+                assert (
+                    not orders and result.trace.post_count == result.trace.governed_cycle_count == 0
+                )
+                witness.write_text(json.dumps(row))
+                os.kill(os.getpid(), signal.SIGKILL)
+            write(path, state)
+            writes.append(state["status"])
+
+        monkeypatch.setattr(host, "_write", observe_checkpoint)
         state = host.run_occupied_n1_net_reversal_host_v2(**args)
         assert state == json.loads(receipt.read_bytes())
         assert state["status"] == "BOUNDS_EXHAUSTED" and state["awaiting"] is None
-        assert state["cycles_used"] == 1 and state["attempt"] == 3
+        assert state["cycles_used"] == 1 and state["attempt"] == (4 if witness.exists() else 3)
         (row,) = booking_rows(budget_db, pending)
         assert row["booking_digest"] == state["last_booking"]["booking_digest"]
+        if witness.exists():
+            assert row == json.loads(witness.read_bytes())
         for key in ("episode_id", "envelope_digest", "reservation_id"):
             assert state["last_booking"][key] == pending[key]
         assert cursor.read_bytes().hex() == self.registration["cursor"]
         assert _claim_rows(authorization) == [tuple(r) for r in self.registration["claims"]]
         assert not orders
-        if resume:
+        if self.phase != "reread":
+            assert writes.count("BOUNDS_EXHAUSTED") == 1
             (result,) = runs
             assert result.trace.governed_cycle_count == result.trace.post_count == 0
             assert (
                 result.trace.extra["startup_account_bound"]
                 and result.trace.pretrade_truth_refreshed
             )
-            assert any("/fills" in url and "after=" in url for url in fixtures[-1].calls)
+            if self.phase == "resume":
+                assert any("/fills" in url and "after=" in url for url in fixtures[-1].calls)
         else:
-            assert not runs and state == before
+            assert not writes and not runs and state == before
 
 
 def worker(directory, phase):
@@ -194,11 +229,19 @@ def worker(directory, phase):
 
 
 def test_exhausted_budget_reopens_after_waiting_for_the_original_booking(tmp_path):
+    run_phases(tmp_path, ("wait", "resume", "reread"))
+
+
+def test_exhausted_budget_reopens_after_booking_before_host_completion(tmp_path):
+    run_phases(tmp_path, ("wait", "interrupt_completion", "recover_completion", "reread"))
+
+
+def run_phases(tmp_path, phases):
     root = Path(__file__).resolve().parents[2]
     env = os.environ.copy()
     if env.get("GITHUB_ACTIONS") == "true":
         env.update(PT_RUNTIME_MODE="provisioned", PT_PROVISIONED_PYTHON=sys.executable)
-    for phase in ("wait", "resume", "reread"):
+    for phase in phases:
         result = subprocess.run(
             [
                 str(root / "scripts/pt"),
@@ -214,7 +257,9 @@ def test_exhausted_budget_reopens_after_waiting_for_the_original_booking(tmp_pat
             capture_output=True,
             text=True,
         )
-        assert result.returncode == (-signal.SIGKILL if phase == "wait" else 0), (
+        assert result.returncode == (
+            -signal.SIGKILL if phase in {"wait", "interrupt_completion"} else 0
+        ), (
             phase,
             result.stdout,
             result.stderr,
