@@ -10,6 +10,8 @@ from src.ops.managed_filegate_v1 import configured_filegate_writer_v1
 from src.ops.n1_first_host_v1 import HOST_MARKER, first_host_digest
 
 RECORD = "first_r03_checkout_successor"
+G2_RECORD = "first_r03_released_cap24"
+G2_PURPOSE = "n1.first_r03.released_cap24.v1"
 PURPOSE = "n1.first_r03.checkout_successor.v1"
 _scope = ContextVar("registered_first_r03_owner_scope", default=None)
 
@@ -43,6 +45,27 @@ def checked_record(binding, decision):
     body = _verify(record["approval"], binding["owners"]["HOST"])
     old = record["previous"]
     current = binding["first_host"]
+    if G2_RECORD in binding:
+        renewal = _verify(binding[G2_RECORD], binding["owners"]["HOST"])
+        previous = {**old, "bounds_digest": body["bounds"]}
+        if (
+            renewal["purpose"] != G2_PURPOSE
+            or renewal["generation"] != 2
+            or renewal["portfolio"] != body["portfolio"]
+            or renewal["registration"] != first_host_digest(previous)
+            or renewal["successor"] != first_host_digest(record["approval"])
+            or renewal["stop_id"] != previous["registration_id"]
+            or renewal["from_selection"] != body["selection"]
+            or renewal["to_selection"] == body["selection"]
+            or current
+            != {
+                **previous,
+                "bounds_digest": renewal["bounds"],
+                "selection_id": renewal["to_selection"],
+            }
+        ):
+            raise ValueError("FIRST_R03_RELEASED_CAP24_REGISTRATION_MISMATCH")
+        current = previous
     if (
         body["purpose"] != PURPOSE
         or body["predecessor"] != policy["signed_predecessor"]
@@ -79,6 +102,21 @@ def original_portfolio_record(writer, revision, stop):
         return body
 
 
+def released_generation(conn, head, stop_id):
+    release = head["projection"].get("filegate_release_sha256")
+    events = conn.execute(
+        "SELECT generation,kind,id FROM events WHERE generation IN (1,2) AND kind IN ('KILL','RELEASE') ORDER BY generation"
+    ).fetchall()
+    if (
+        head["generation"] != 2
+        or head["stop"] is not None
+        or not release
+        or events != [(1, "KILL", stop_id), (2, "RELEASE", release)]
+    ):
+        raise ValueError("FIRST_R03_RELEASED_CAP24_RELEASE_MISMATCH")
+    return release
+
+
 @contextmanager
 def registered_owner_scope(manifest, root, decision):
     """Install the reviewed baseline only inside dispatch for the registered flat request."""
@@ -91,6 +129,21 @@ def registered_owner_scope(manifest, root, decision):
             if RECORD in binding:
                 policy, body = checked_record(binding, decision)
                 reg = binding["first_host"]
+                if G2_RECORD in binding:
+                    renewal = binding[G2_RECORD]["body"]  # verified by checked_record
+                    if (
+                        renewal["release"]
+                        != released_generation(conn, head, reg["registration_id"])
+                        or manifest.filegate_revision != renewal["projection"]
+                        or manifest.runtime_config["bound"]["selection_id"]
+                        != renewal["to_selection"]
+                    ):
+                        raise ValueError("FIRST_R03_SUCCESSOR_OWNER_SCOPE_MISMATCH")
+                    body = {
+                        **body,
+                        "bounds": renewal["bounds"],
+                        "runtime_config": renewal["runtime_config"],
+                    }
                 state = manifest.state_root
                 marker = state / HOST_MARKER
                 if (

@@ -321,7 +321,10 @@ def main():
     parser.add_argument("--expected-transition")
     parser.add_argument("--host-seed-path", type=Path)
     parser.add_argument("--inspect-origin-revision", help="Read the signed historical portfolio")
+    parser.add_argument("--released-generation-two", action="store_true")
     args = parser.parse_args()
+    if args.released_generation_two and args.inspect_origin_revision:
+        parser.error("choose one transition mode")
     if args.inspect_origin_revision is not None:
         if args.expected_transition is not None or args.host_seed_path is not None:
             parser.error("--inspect-origin-revision cannot be combined with commit arguments")
@@ -329,7 +332,10 @@ def main():
             args.manifest, stop_id=args.stop_id, source_revision=args.inspect_origin_revision
         )
     else:
-        result = transition(
+        handler = transition
+        if args.released_generation_two:
+            from scripts.ops.n1_first_r03_released_cap24 import transition as handler
+        result = handler(
             args.manifest,
             stop_id=args.stop_id,
             expected=args.expected_transition,
