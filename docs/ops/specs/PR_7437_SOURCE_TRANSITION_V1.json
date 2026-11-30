@@ -1,20 +1,30 @@
 {
   "schema": "peaktrade.exact_source_transition.v1",
-  "pull_request": 7439,
-  "candidate_source_commit": "6f3e4d8d53d6dba727d93b75796fbe1073f06931",
+  "pull_request": 7442,
+  "candidate_source_commit": "ac5401ada3c7001bea875c7c23f1bb1c7885b5f3",
   "runtime_authorization_effect": "NONE",
-  "source_path": "src/ops/n1_standing_pre_external_runtime_supervisor_v1/supervisor_v1.py",
-  "before_sha256": "43468165e58ad7e0ea2f56be1f08d52716b3afddb48462055345f910f460539f",
-  "after_sha256": "0ab840d097c6e4c5a2196053a6411b240517d532430746a11c457aa91fda2e25",
-  "operating_delta_sha256": "0948eaba5ba2fe81b324914fb056db5e29b4de6467d401118b3014a58cd19638",
+  "source_path": "scripts/ops/run_btc_demo_bounded_host_v1.py",
+  "before_sha256": "a55e3c30a701e184929484567105226c0afe1687f01d92f4dd4a1b66b1a8c362",
+  "after_sha256": "dd101befb70d3713653a47160cedc0d3a61ec69880088f9202bad7c894a62e39",
+  "operating_delta_sha256": "e2f64c297ce4b8072e7677080d37e6bd177466dd17b01d84b1ead54c029e5857",
   "operating_paths": [
     "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
     "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
-    "src/ops/n1_standing_pre_external_runtime_supervisor_v1/supervisor_v1.py"
+    "docs/system_atlas/policy_projection.py",
+    "scripts/ops/prepared_five_slot_run_v1.py",
+    "scripts/ops/run_btc_demo_bounded_host_v1.py",
+    "scripts/ops/run_i17_shadow_learning_companion_v1.py",
+    "scripts/ops/run_zkp_lane1_paper_v1.py",
+    "src/ops/btc_demo_bounded_host_v1.py",
+    "src/ops/integrated_paper_shadow_productive_authorization_issuance_and_real_network_execution_v1/productive_run_entrypoint_v1.py",
+    "tests/ops/test_btc_demo_bounded_host_v1.py"
   ],
-  "n1_delta_sha256": "974438bdbfd530fdef44c44eb5fd94e1ceb930a9a4c6c2587d0e0061876e8be1",
+  "n1_delta_sha256": "b57c635ec00bb7c52004085c02cad52f6f36ee25a0c4184d5437c696235b9671",
   "n1_paths": [
     "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
-    "src/ops/n1_standing_pre_external_runtime_supervisor_v1/supervisor_v1.py"
+    "docs/system_atlas/policy_projection.py",
+    "scripts/ops/run_btc_demo_bounded_host_v1.py",
+    "src/ops/btc_demo_bounded_host_v1.py",
+    "tests/ops/test_btc_demo_bounded_host_v1.py"
   ]
 }
