@@ -2,6 +2,10 @@
   "workpackage_id": "CURRENT_PRODUCTIVE_PERSISTENT_NATURAL_ENTER_POLICY_GOVERNED_LIVE_C1_CONTINUOUS_RUN_V1",
   "owner_go": true,
   "baseline_origin_main_sha": "98976dc93ba5bf7aff3723472be3bb111e020303",
+  "first_r03_successor": {
+    "signed_predecessor": "3da0c88283986140b0979e0d272382a554280fc07230467c8833baec81fabe94",
+    "reviewed_baseline": "741e79d0a41ca1a78b8a12f5695ed0323894a579"
+  },
   "owner_go_tokens": [
     "OWNER_GO_CURRENT_PRODUCTIVE_GOVERNED_CONTINUOUS_CYCLE_RUN_V1",
     "OWNER_GO_S4A_EH_EXACTLY_ONE_PUBLIC_READONLY_FRESH_C1_GET_V1"

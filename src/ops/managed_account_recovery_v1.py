@@ -51,6 +51,8 @@ def capture_managed_stopped_account_v1(
 
     require_stop()
     first_host = writer.first_host_registration_v1() if stop["generation"] == 1 else None
+    from src.ops.n1_first_r03_successor_v1 import original_portfolio_record
+
     observation = _inspect_original_futures_account(
         host=host,
         bindings=bindings,
@@ -58,6 +60,9 @@ def capture_managed_stopped_account_v1(
         transport_scope=transport_scope,
         required_execution_attempts=required_execution_attempts,
         first_r03_stop=stop if first_host is not None else None,
+        first_r03_origin=original_portfolio_record(writer, host.repository_sha, stop)
+        if first_host
+        else None,
     )
     if (
         observation["account"] != scope["account"]

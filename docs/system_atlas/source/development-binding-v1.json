@@ -107,9 +107,14 @@
       "sha256": "8eb672a313aa3601ed4843778d5d950c057c92d55ea33627b3cb5574a925e01e"
     },
     {
+      "path": "config/governance/current_law_impact_map_v1/impact_adjudication_v1.json",
+      "before_sha256": "04bfc72f7ded45fb94b82a441107c314823362b91c0a98af3ad67263092fc5d4",
+      "sha256": "0ca366336e359c0e60c5275cca7d3946f66984b71ac72c68a1f70dbe3891fd10"
+    },
+    {
       "path": "config/governance/current_productive_bounded_continuous_run_and_fresh_c1_get_owner_go_v1_decision.json",
       "before_sha256": "a68d5a7d3b3eb1f096c41c6ac6e9033f6d8cc5197f0a227f6cffc4f978317e41",
-      "sha256": "efc3a5f485d93573a1aa55332ff6fb782103138acc1601bc6138258b0db2808d"
+      "sha256": "f7041eeef5a45a7cfcaa1394f187ae5cf7f52f4a930168637d172de48955bd91"
     },
     {
       "path": "config/governance/explicit_owner_adjudicated_nonproductive_contract_change_authorization_v1.json",
@@ -814,7 +819,7 @@
     {
       "path": "docs/ops/runbooks/N1_R03_RECOVERY_PROOFS.md",
       "before_sha256": null,
-      "sha256": "3ca714972a0f41fb8d1104f73eeb499c48efea96a8b9fb52e8a3e63298d7ce35"
+      "sha256": "b92215259a2b64a96e8f59566e271a365fb56b10bcbd2699817ada04847befe1"
     },
     {
       "path": "docs/ops/runbooks/PAPER_SHADOW_247_PREFLIGHT_CONTRACT_V0.md",
@@ -1449,7 +1454,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "15903a87919f3c06366240e75db5adff07a3f7c441ce8e75279bd549187cd1ee"
+      "sha256": "46d8c0c49c7369e5ea82c498da0b76ca1721b551aad7166b1f41783fac55d785"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -1614,7 +1619,7 @@
     {
       "path": "docs/system_atlas/current_atlas.py",
       "before_sha256": "833614d3139b5470ee79f5e45d482d42eaf9de75a5c6193d394d7952c950f13d",
-      "sha256": "37ba82698a469f3a6b23574830789e450ff68e7d24c68dad549d9284b6df97e3"
+      "sha256": "9e489956723a0ad336a17f7ffacc929b169a1f366d496fa3a19a6e49f03dd41a"
     },
     {
       "path": "docs/system_atlas/generated/SOURCE_INDEX.md",
@@ -1634,7 +1639,7 @@
     {
       "path": "docs/system_atlas/policy_projection.py",
       "before_sha256": "b5ff5f54be5d0318df986e8569f233f8b09149822fe9c4e1f2fdaa922f2163ac",
-      "sha256": "69eba186d499ace3ce2aae0efde2967d3a70e0c4f59d4226193b3c9135254825"
+      "sha256": "8567642351be4f934894ac60db48cfdc2d4177198ab9b52b74c49fa5f8e07fad"
     },
     {
       "path": "docs/system_atlas/source/current-files.jsonl.gz",
@@ -1964,7 +1969,12 @@
     {
       "path": "scripts/ops/n1_first_r03_cap24_transition.py",
       "before_sha256": null,
-      "sha256": "b868050f74da52672ad10e02972fbe9ab5fc73ba5674315b79e2fab3590a99f6"
+      "sha256": "e3578576c6c94a5429f307db80d0a49cb777a5e9aca678c87222b9a360180306"
+    },
+    {
+      "path": "scripts/ops/n1_first_r03_checkout_successor.py",
+      "before_sha256": null,
+      "sha256": "852577c93f8c2ca5dc8113e32c13d9e82aad37fda46e17ecab439b1361a3c272"
     },
     {
       "path": "scripts/ops/nonlive_gvef_companion_v1.py",
@@ -3482,6 +3492,11 @@
       "sha256": "1ed52014e040a467be5a313f6f9738f045d40c8b9fcea1a25e426d0e7581846d"
     },
     {
+      "path": "src/ops/full_core_live_path_composition_root_v1/current_productive_bounded_continuous_run_owner_go_wiring_v1.py",
+      "before_sha256": "2bf754e472d7d266873df13194a76a49e5712d21c7bb238d598a692e8498ea81",
+      "sha256": "117c70fb80e5a06b9f22f2535508608554ad9f4ac8947d021734d5ecfca89842"
+    },
+    {
       "path": "src/ops/full_core_live_path_composition_root_v1/current_productive_canonical_price_provenance_v1.py",
       "before_sha256": "cb7cd9839850753c39decd59c405d38159d1f8fd0de5862ebd5b49eeaad6adf0",
       "sha256": "a880bff184cb6f675328c741f568a1ea24eeeb6e0e36c29d9b8521e728b75a6e"
@@ -3944,7 +3959,7 @@
     {
       "path": "src/ops/managed_account_recovery_v1.py",
       "before_sha256": null,
-      "sha256": "43f5c2f63cbe6536a5fcae230f80e5d9825ea9af55691f952a2c6becb967f4db"
+      "sha256": "fe98459aa6badb9ae67b2f11b658214b4cf871cf23043283cbef52059b912a02"
     },
     {
       "path": "src/ops/managed_authorization_recovery_v1.py",
@@ -4007,9 +4022,14 @@
       "sha256": "776e15c22688f28377c2f1e59c3a415cb89ded22de3a042b69cc770cc2d4aa88"
     },
     {
+      "path": "src/ops/n1_first_r03_successor_v1.py",
+      "before_sha256": null,
+      "sha256": "a3dd6769f57c329a9e211fe391410fc66d8440485cf352171c42355961fe2f95"
+    },
+    {
       "path": "src/ops/n1_mac_host_service_v2.py",
       "before_sha256": null,
-      "sha256": "ce1afb012dbad891ca92042697a3459cc89acfe831a4e86bed321e6b2e414ef5"
+      "sha256": "ebd597088e5d5b2168b61c0ecb307e7780d0496f76b570023bf474398e4d9bd4"
     },
     {
       "path": "src/ops/n1_occupied_net_reversal_host_v2.py",
@@ -4119,7 +4139,7 @@
     {
       "path": "src/ops/offline_public_feed_account_reconciliation_v1.py",
       "before_sha256": null,
-      "sha256": "9dde96da22d954ee2afeb981a7feb717cec4f564e5f2ad3f574850dd86876f76"
+      "sha256": "308a51b9845405697da9075d0b53087fcb7ad129c1c032fa217529dcec9be504"
     },
     {
       "path": "src/ops/offline_public_feed_recovery_v1.py",
@@ -6480,6 +6500,11 @@
       "path": "tests/ops/test_n1_first_r03_cap24_transition.py",
       "before_sha256": null,
       "sha256": "f7a897c9f01309b46eb9615c2340b772e9ec509ebaf6fdb3b71e73aa30dec316"
+    },
+    {
+      "path": "tests/ops/test_n1_first_r03_checkout_successor.py",
+      "before_sha256": null,
+      "sha256": "9f41fc3373bb2172c2587555c8ae482eda41d55639a3504aaedd0ecde60d5477"
     },
     {
       "path": "tests/ops/test_n1_mac_host_service_v2.py",

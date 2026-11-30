@@ -145,6 +145,7 @@ def _inspect_original_futures_account(
     feed_verified_at=None,
     required_execution_attempts=None,
     first_r03_stop=None,
+    first_r03_origin=None,
 ):
     source = host.fetch
     portfolio_root = host.root / "reconciliation"
@@ -189,15 +190,23 @@ def _inspect_original_futures_account(
     )
     writer.acquire(now_unix=host.clock())
     try:
+        origin_revision = (
+            first_r03_origin["origin_revision"] if first_r03_origin else host.repository_sha
+        )
         persisted, manifest_digest = read_verified_portfolio_v1(
-            host.repository_sha, portfolio_root, error_type=OfflinePublicFeedRecoveryError
+            origin_revision, portfolio_root, error_type=OfflinePublicFeedRecoveryError
         )
         if first_r03_stop is not None:
             from src.ops.productive_reconciliation_runtime_binding_v1.first_r03_portfolio_v1 import (
                 require_first_portfolio,
             )
 
-            require_first_portfolio(portfolio_root, first_r03_stop, persisted, host.repository_sha)
+            require_first_portfolio(portfolio_root, first_r03_stop, persisted, origin_revision)
+            if first_r03_origin and (
+                manifest_digest != first_r03_origin["portfolio_manifest"]
+                or persisted.digest() != first_r03_origin["portfolio"]
+            ):
+                raise OfflinePublicFeedRecoveryError("FIRST_R03_SUCCESSOR_PORTFOLIO_CHANGED")
         require_stop()
         initial_reads = source.transport.read_count
         context = host.observe_v1(bindings, required_execution_attempts=required_execution_attempts)

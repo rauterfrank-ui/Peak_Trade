@@ -51,3 +51,9 @@ Für einen lesenden Vorabtest im Nachfolge-Checkout übernimmt man die beiden Fi
 ```
 
 Der Leser hält den ersten R03-Stopp während der Prüfung gesperrt. Er vergleicht die HOST-Signatur mit dem registrierten Schlüssel, die Bounds mit dem Host-Marker und die Erstaufnahme mit dem signierten Portfolio-Digest. Der zurückgegebene Manifest-Digest kennzeichnet das beim Lesen geprüfte Portfoliobündel. Die Aktualität der Marktauswahl und die Startzulassung des Nachfolgers werden beim jeweiligen Lauf gesondert geprüft.
+
+### Registrierten Checkout am ersten R03-Stopp wechseln
+
+Der begrenzte Owner-Entscheid bindet die Signatur der geprüften Cap24-Übergabe und die geprüfte Master-V2-Baseline. Der bestehende Owner-GO-Prüfer verwendet diese Baseline ausschließlich während der Mac-V2-Verarbeitung des registrierten flachen Hosts mit passendem Checkout, Revision, Bounds, Konfiguration und Host-Marker. Die übrigen Prüfungen des Owners sowie die getrennten Filegate-, Laufzeit- und Erstversuchsprüfungen bleiben wirksam.
+
+Der neue Checkout benötigt eine eigene aktuelle ZKP-Publikation. Ihre Wurzel liegt neben der bisherigen Cap24-Wurzel und heißt `cap24-<vollständige Zielrevision>`. Der [Registrierungsaufruf](../../../scripts/ops/n1_first_r03_checkout_successor.py) übernimmt die bisherige Hostfrist und die bisherigen Zyklusgrenzen. Mit den Filegate-Pfaden des Deployments, `--stop-id` und `--revision` liefert er den Plan. Zum Festschreiben benötigt er denselben Digest in `--expected-transition` und den registrierten HOST-Schlüssel über `--host-seed-path`. Nach einer Unterbrechung zwischen Journal und Marker vervollständigt derselbe Auftrag den festgeschriebenen Übergang. Die Erstaufnahme bleibt an die Ursprungsrevision und ihr gespeichertes Manifest gebunden.
