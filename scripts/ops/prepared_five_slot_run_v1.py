@@ -17,6 +17,11 @@ import time
 from scripts.ops.run_btc_demo_bounded_host_v1 import prepare_btc_demo_host_v1
 from src.experiments.canonical_experiment_identity_v1 import inspect_code_provenance_v1
 from src.experiments.canonical_research_prepared_execution_v1 import digest_v1
+from src.ops.nonlive_write_paths_v1 import (
+    paper_write_paths_v1,
+    require_nonlive_write_paths_v1,
+    shadow_write_paths_v1,
+)
 from src.ops.btc_demo_bounded_host_v1 import BtcDemoHostStartV1
 from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.bundle_verifier_v1 import (
     verify_wallclock_evidence_bundle_v1,
@@ -388,6 +393,7 @@ def run_slot_v1(plan, slot, *, wait_until, clock=time.time, pause=time.sleep, ex
     if slot["surface"] == "TESTNET":
         root = Path(config["testnet_root"])
         start = BtcDemoHostStartV1(**read(args["--operator-start"]))
+        require_nonlive_write_paths_v1(root, root.parent / "producer.log")
         rc = execute(command(MODULES["TESTNET"], args), root.parent / "producer.log")
         verify_input_files_v1(plan, paths=paths)
         receipt_path = root / "bounded-host-progress.json"
@@ -413,6 +419,17 @@ def run_slot_v1(plan, slot, *, wait_until, clock=time.time, pause=time.sleep, ex
     state = session_state_v1(archive, slot["session_id"], slot["surface"])
     mode = MODES[slot["surface"]]
     require(slot["producer"]["mode"] == mode, "FIVE_SLOT_PRODUCER_MODE_CHANGED")
+    targets = (
+        shadow_write_paths_v1(
+            archive,
+            args.get("--fingerprint-ledger"),
+            args.get("--authorization-artifact"),
+            session=slot["session_id"],
+        )
+        if shadow
+        else paper_write_paths_v1(archive, opening=True)
+    )
+    require_nonlive_write_paths_v1(state / "producer.log", *targets)
     rc = execute(command(MODULES[slot["surface"]], args, mode), state / "producer.log")
     verify_input_files_v1(plan)
     producer_status = None

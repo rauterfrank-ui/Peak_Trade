@@ -22,6 +22,7 @@ REPO = Path(__file__).resolve().parents[2]
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
+from src.ops.nonlive_write_paths_v1 import paper_write_paths_v1, require_nonlive_write_paths_v1  # noqa: E402
 from src.ops.bounded_peaktrade_system_composition_v1.paper_market_liquidity_v1 import (  # noqa: E402
     collect_bound_paper_liquidity_v1,
     collect_public_paper_sources_v1,
@@ -320,6 +321,7 @@ def _run(
     ranked_config=None,
     occupied_capture=None,
 ):
+    require_nonlive_write_paths_v1(root)
     session = ZkpPaperEntryV1(
         root=root,
         repo=REPO,
@@ -502,6 +504,7 @@ def _resume(
     card_assignment=None,
     occupied_capture=None,
 ):
+    require_nonlive_write_paths_v1(root)
     if not _isolated_root(root).is_dir():
         raise ValueError("ZKP_PAPER_ORIGINAL_RUN_ROOT_REQUIRED")
     with exclusive_v1(root / ".paper-driver.lock"):
@@ -587,6 +590,12 @@ def main(argv=None):
     args = parser.parse_args(argv)
     resources = ExitStack()
     try:
+        if args.mode == "preflight":
+            require_nonlive_write_paths_v1(args.evidence_root)
+        else:
+            require_nonlive_write_paths_v1(
+                *paper_write_paths_v1(args.run_root, opening=args.mode == "run")
+            )
         policy = load_paper_liquidity_policy_v1(REPO)
         slot = (
             ZKP_PAPER_SLOT

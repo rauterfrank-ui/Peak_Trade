@@ -993,6 +993,7 @@ def test_soph_ranked_shadow_books_only_the_bound_first_purchase(
 @pytest.mark.parametrize(
     "carry_ranking", [False, True], ids=["consumer-binding", "existing-ranking"]
 )
+@pytest.mark.usefixtures("n1_path_reservation")
 def test_interrupted_paper_driver_resumes_cards_with_original_opening_and_cursor(
     tmp_path, monkeypatch, slot, carry_ranking
 ):

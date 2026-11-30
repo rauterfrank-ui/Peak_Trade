@@ -1001,6 +1001,28 @@ TESTNET_BOUNDED_HOST_REVIEW_DELTAS = {
 }
 
 
+NONLIVE_PATH_ISOLATION_DELTAS = {
+    "scripts/ops/run_btc_demo_bounded_host_v1.py": (
+        "a55e3c30a701e184929484567105226c0afe1687f01d92f4dd4a1b66b1a8c362",
+        "dd101befb70d3713653a47160cedc0d3a61ec69880088f9202bad7c894a62e39",
+    ),
+    "src/ops/btc_demo_bounded_host_v1.py": (
+        "df92a4e2d07ba511d5802b7c1f2c5a18e57d967a4f5e74c2933c611058b8f510",
+        "d8e51f048fb9971544e1c35b2fc8655baf88473b1789c406ddfc6901d7c998a5",
+    ),
+    "tests/ops/test_btc_demo_bounded_host_v1.py": (
+        "bac79fa2edf2da95c15950e747228e495b083d49ebce97ae56edad0dd32a58ad",
+        "2f90f856bea2f7a794a67b0a741606da75362046d482ef3c6b90c80a1054dd2c",
+    ),
+}
+
+
+def _nonlive_path_isolation_successor(root, parent):
+    if (root / "src/ops/nonlive_write_paths_v1.py").is_file():
+        return _exact_double_play_successor(parent, NONLIVE_PATH_ISOLATION_DELTAS)
+    return parent
+
+
 LIVE_MODE_ISOLATION_DELTAS = {
     "src/ops/full_core_live_path_composition_root_v1/current_productive_master_v2_runtime_cycle_v1.py": (
         "082c697efc5953d68c11e4217554bc07a4ca8bc15e94a9365daa7edd4629337f",
@@ -1027,7 +1049,7 @@ def _reviewed_testnet_successor(root, parent):
         expected = _exact_double_play_successor(expected, TESTNET_SESSION_CLOSE_REVIEW_DELTAS)
     if (root / "src/ops/btc_demo_bounded_host_v1.py").is_file():
         expected = _exact_double_play_successor(expected, TESTNET_BOUNDED_HOST_REVIEW_DELTAS)
-    return _live_mode_isolation_successor(root, expected)
+    return _nonlive_path_isolation_successor(root, _live_mode_isolation_successor(root, expected))
 
 
 def _is_testnet_preparation_candidate(root):
@@ -1095,6 +1117,7 @@ def _uses_double_play_policy_bundle(root: Path) -> bool:
                 expected.setdefault(path, before)
             expected = _exact_double_play_successor(expected, TESTNET_BOUNDED_HOST_REVIEW_DELTAS)
     expected = _live_mode_isolation_successor(root, expected)
+    expected = _nonlive_path_isolation_successor(root, expected)
     actual = {}
     for path in expected:
         source = root / path

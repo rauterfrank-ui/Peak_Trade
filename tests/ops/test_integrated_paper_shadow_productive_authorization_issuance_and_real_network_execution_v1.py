@@ -486,6 +486,7 @@ def test_candidate_last_boundary_requires_exact_hour_and_bound_instrument():
 
 
 @pytest.mark.parametrize("last_status", [200, 403])
+@pytest.mark.usefixtures("n1_path_reservation")
 def test_candidate_public_start_enforces_plan_then_reads_last_before_mark(
     tmp_path, monkeypatch, last_status
 ):
@@ -692,6 +693,7 @@ def test_productive_start_refuses_o7_without_state_root(
     assert not evidence_root.exists() and not fingerprint_ledger.exists()
 
 
+@pytest.mark.usefixtures("n1_path_reservation")
 def test_consumption_before_network_and_single_use(tmp_path: Path) -> None:
     prereg, go, _artifact, token, _art_path = _issue_bundle(tmp_path, duration=30)
     art_path = _write_v2_for_prereg(tmp_path, prereg=prereg, token=token)
@@ -828,6 +830,7 @@ def test_wallclock_cli_no_longer_hard_blocks_with_enabled_message() -> None:
     assert "run_productive_wallclock_session_from_paths_v1" in text
 
 
+@pytest.mark.usefixtures("n1_path_reservation")
 def test_canonical_7200_is_productive_qualification_without_test_flag(
     tmp_path: Path,
 ) -> None:
