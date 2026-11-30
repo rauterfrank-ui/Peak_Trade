@@ -38,7 +38,8 @@ def transition(manifest_path, *, stop_id, expected=None, host_seed_path=None, cl
     with writer._lock(), writer._database(readonly=expected is None) as conn:
         binding, head = writer._head(conn)
         after_revision = revision.RECORD in binding
-        record = revision_cap24.RECORD if after_revision else owner.G2_RECORD
+        parent, renewal, purpose = revision_cap24.renewal_contract(binding)
+        record = renewal if after_revision else owner.G2_RECORD
         if after_revision:
             _, old, previous, source_doc = revision_cap24.predecessor(
                 binding, head, conn, mac.REPO, decision, writer
@@ -134,8 +135,8 @@ def transition(manifest_path, *, stop_id, expected=None, host_seed_path=None, cl
             if after_revision:
                 reg["bound_digest"] = digest(config["bound"])
                 body.update(
-                    purpose=revision_cap24.PURPOSE,
-                    successor=digest(binding[revision.RECORD]),
+                    purpose=purpose,
+                    successor=digest(binding[parent]),
                     revision=old["revision"],
                     previous_manifest=digest(source_doc),
                     new_registration=digest(reg),
