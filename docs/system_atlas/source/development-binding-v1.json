@@ -814,7 +814,7 @@
     {
       "path": "docs/ops/runbooks/N1_R03_RECOVERY_PROOFS.md",
       "before_sha256": null,
-      "sha256": "c6077e6e85419b99064775d29c746dbb26040cbf7d4cd674ca670c06a0e01443"
+      "sha256": "e346a64d1c112aa7df26a94dc8382f617a8ed2c5a0f24a744674c27efb9cb4cc"
     },
     {
       "path": "docs/ops/runbooks/PAPER_SHADOW_247_PREFLIGHT_CONTRACT_V0.md",
@@ -1960,6 +1960,11 @@
       "path": "scripts/ops/merge_status_dashboard.sh",
       "before_sha256": "c71e7c6ed26d1de27ee9106a98636a99d584b42cd215767c90f3ae7abc187fa4",
       "sha256": "d7db3bdb2b91ee54ba948508945c53c8589f2736536b20ac42416c17bf8f9bf0"
+    },
+    {
+      "path": "scripts/ops/n1_first_r03_cap24_transition.py",
+      "before_sha256": null,
+      "sha256": "458f615e23d16954c57126631f5cd1fa905fdfda49ce73d8922a5a49d4eee723"
     },
     {
       "path": "scripts/ops/nonlive_gvef_companion_v1.py",
@@ -6224,7 +6229,7 @@
     {
       "path": "tests/ops/test_first_r03_portfolio_v1.py",
       "before_sha256": null,
-      "sha256": "29f637ba755177de2fc4a5bb6df2601eddd84f4c8594ce30e66eff8705cc289c"
+      "sha256": "408e85a6b45d34d6f623a2df58ad2e82717f80afc00084b367826859d084b5b1"
     },
     {
       "path": "tests/ops/test_full_core_current_productive_29p_cap24_bound_instrument_provenance_handoff_v1.py",
@@ -6470,6 +6475,11 @@
       "path": "tests/ops/test_n1_first_host_v1.py",
       "before_sha256": null,
       "sha256": "f0b2592e53629e43f8a70d14493675ec8286d7786fa928a938d5743770ef2e20"
+    },
+    {
+      "path": "tests/ops/test_n1_first_r03_cap24_transition.py",
+      "before_sha256": null,
+      "sha256": "c2ee3cf32fd6f54db864a4aa86569ca1c3cfc82d48fb37e38773cf6af2fb6738"
     },
     {
       "path": "tests/ops/test_n1_mac_host_service_v2.py",

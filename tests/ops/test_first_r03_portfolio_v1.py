@@ -26,8 +26,7 @@ from src.ops.okx_eea_private_account_state_runtime_v1 import k1_source_v1
 from src.ops import managed_account_recovery_v1
 
 
-@pytest.mark.parametrize("later_position", [False, True])
-def test_independent_observation(tmp_path, monkeypatch, later_position):
+def registered_portfolio(tmp_path, monkeypatch):
     root = tmp_path.resolve()
     _, _, _, pin, scope, _ = create_origin(root, bound=MAC_BOUND)
     for name in ("projection", "authority", "host", "lanes", "locks"):
@@ -110,7 +109,14 @@ def test_independent_observation(tmp_path, monkeypatch, later_position):
         assert source.transport.read_count == 0
         assert first["alpha_enabled"] is False
         assert capture_first_r03_portfolio_v1(**args) == first
-    directory = Path(scope.host) / "reconciliation"
+    return writer, keys, stop, manifest_path, open_source
+
+
+@pytest.mark.parametrize("later_position", [False, True])
+def test_independent_observation(tmp_path, monkeypatch, later_position):
+    root = tmp_path.resolve()
+    writer, keys, stop, manifest_path, open_source = registered_portfolio(root, monkeypatch)
+    directory = Path(stop["scope"]["host"]) / "reconciliation"
     before = {p.name: p.read_bytes() for p in directory.iterdir()}
     positions = (
         [{"instId": MAC_BOUND.venue_native_id, "instType": "FUTURES", "posSide": "net", "pos": "1"}]
