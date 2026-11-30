@@ -195,7 +195,10 @@ def build_mac_host_manifest_v2(
 
 
 def load_mac_host_manifest_v2(path: Path) -> MacHostManifestV2:
-    value = json.loads(_canonical_path(path).read_bytes())
+    return _parse_mac_host_manifest_v2(json.loads(_canonical_path(path).read_bytes()), REPO)
+
+
+def _parse_mac_host_manifest_v2(value, checkout):
     if (
         not isinstance(value, dict)
         or set(value) - {"start_mode"}
@@ -213,7 +216,7 @@ def load_mac_host_manifest_v2(path: Path) -> MacHostManifestV2:
         raise ValueError("N1_MAC_V2_MANIFEST_INVALID")
     bounds = UnattendedHostBoundsV1(**value["bounds"])
     bounds.validate_v1()
-    if _canonical_path(value["repository_root"]) != REPO:
+    if _canonical_path(value["repository_root"]) != checkout:
         raise ValueError("N1_MAC_V2_CHECKOUT_MISMATCH")
     config = value["runtime_request_config"]
     if (

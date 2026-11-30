@@ -54,7 +54,7 @@ def candidate_from_root(root, revision, bound, now):
     ), end.timestamp()
 
 
-def predecessor(binding, head, conn, root, decision, writer):
+def predecessor(binding, head, conn, root, decision, writer, *, historical=False):
     from src.ops import n1_first_r03_successor_v1 as owner, n1_mac_host_service_v2 as mac
 
     signed = _verify(binding[revision.RECORD], binding["owners"]["HOST"])
@@ -70,7 +70,10 @@ def predecessor(binding, head, conn, root, decision, writer):
         "repository_sha": signed["target"],
         "bounds_digest": signed["bounds"],
     }
-    manifest = mac.load_mac_host_manifest_v2(path)
+    if historical:
+        manifest = mac._parse_mac_host_manifest_v2(doc, root)
+    else:
+        manifest = mac.load_mac_host_manifest_v2(path)
     policy, old = revision.checked_revision(
         {**binding, "first_host": previous}, head, conn, manifest, root, decision, writer
     )

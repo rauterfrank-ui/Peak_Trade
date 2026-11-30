@@ -130,11 +130,24 @@ def registered_owner_scope(manifest, root, decision):
             conn.execute("BEGIN")
             binding, head = writer._head(conn)
             if (
-                RECORD in binding
+                manifest.bounds.repository_sha == released_revision.SECOND_TARGET
+                and binding.get("first_host", {}).get("registration_id")
+                == "369a6323215d4e2ab67419bc03665435"
+                and head["generation"] == 2
+                and released_revision.SECOND_RECORD not in binding
+            ):
+                raise ValueError("FIRST_R03_SECOND_REVISION_CHAIN_REQUIRED")
+            if (
+                released_revision.SECOND_RECORD in binding
+                or RECORD in binding
                 or released_revision.RECORD in binding
                 or revision_cap24.RECORD in binding
             ):
-                if revision_cap24.RECORD in binding:
+                if released_revision.SECOND_RECORD in binding:
+                    policy, body = released_revision.checked_second_revision(
+                        binding, head, conn, manifest, root, decision, writer
+                    )
+                elif revision_cap24.RECORD in binding:
                     policy, body = revision_cap24.checked_renewal(
                         binding, head, conn, manifest, root, decision, writer
                     )
