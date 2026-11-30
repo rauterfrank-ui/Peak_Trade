@@ -467,6 +467,18 @@ class ManagedFilegateV1:
         path.unlink(missing_ok=True)
         return head["stop"]
 
+    @contextmanager
+    def first_r03_portfolio_commit_v1(self, stop):
+        """Fence the short portfolio publication against release or a superseding stop."""
+        from src.ops.n1_first_host_v1 import require_first_stop
+
+        with self._lock(), self._database(readonly=True) as conn:
+            binding, head = self._head(conn)
+            if head["stop"] != stop or not self._matches(head) or self._has_pending_kill():
+                raise FilegateAuthorityError("FIRST_R03_STOP_CHANGED")
+            require_first_stop(binding, head)
+            yield
+
     def first_host_registration_v1(self):
         self._validate_paths()
         with self._database(readonly=True) as conn:
