@@ -17,11 +17,22 @@ PURPOSE = "n1.first_r03.released_revision.cap24.v1"
 
 SECOND_RECORD = "first_r03_second_revision_cap24"
 SECOND_PURPOSE = "n1.first_r03.second_released_revision.cap24.v1"
+THIRD_RECORD = "first_r03_third_revision_cap24"
+THIRD_PURPOSE = "n1.first_r03.third_released_revision.cap24.v1"
 
 
 def renewal_contract(binding):
     if revision.THIRD_RECORD in binding:
-        raise ValueError("FIRST_R03_CAP24_UNSUPPORTED_REVISION")
+        if (
+            revision.RECORD not in binding
+            or revision.SECOND_RECORD not in binding
+            or RECORD in binding
+            or SECOND_RECORD in binding
+        ):
+            raise ValueError("FIRST_R03_THIRD_REVISION_CHAIN_REQUIRED")
+        return revision.THIRD_RECORD, THIRD_RECORD, THIRD_PURPOSE
+    if THIRD_RECORD in binding:
+        raise ValueError("FIRST_R03_THIRD_REVISION_CHAIN_REQUIRED")
     if revision.SECOND_RECORD in binding:
         if RECORD in binding or revision.RECORD not in binding:
             raise ValueError("FIRST_R03_SECOND_REVISION_CHAIN_REQUIRED")
@@ -92,11 +103,11 @@ def archived_revision(binding, head, conn, root, decision, writer, parent):
         "bounds_digest": signed["bounds"],
     }
     manifest = mac._parse_mac_host_manifest_v2(doc, root)
-    check = (
-        revision.checked_second_revision
-        if parent == revision.SECOND_RECORD
-        else revision.checked_revision
-    )
+    check = {
+        revision.RECORD: revision.checked_revision,
+        revision.SECOND_RECORD: revision.checked_second_revision,
+        revision.THIRD_RECORD: revision.checked_third_revision,
+    }[parent]
     policy, old = check(
         {**binding, "first_host": previous}, head, conn, manifest, root, decision, writer
     )

@@ -207,7 +207,7 @@ def test_register_one_scoped_checkout(tmp_path, monkeypatch, revision_changes):
             source = json.loads(start.read_bytes())
             # The disposable Owner key changes the Git ID of this fixture's second checkout.
             monkeypatch.setattr(change, "THIRD_SOURCE", source["bounds"]["repository_sha"])
-            check_released_revision(
+            start = check_released_revision(
                 tmp_path,
                 monkeypatch,
                 writer,
@@ -216,8 +216,6 @@ def test_register_one_scoped_checkout(tmp_path, monkeypatch, revision_changes):
                 source,
                 third_owner=test_owner,
             )
-            assert budget.read_bytes() == budget_bytes
-            return
         revision = mac.load_mac_host_manifest_v2(start).bounds.repository_sha
     publish("renew", revision, cap_root.parent / ("cap24-" + revision))
 
@@ -290,9 +288,8 @@ def test_register_one_scoped_checkout(tmp_path, monkeypatch, revision_changes):
         from src.ops.filegate_recovery_authority_v1 import _signed
         from src.ops.managed_filegate_v1 import canonical_json_text
 
-        wrong_parent = (
-            first_host_digest(binding[change.RECORD]) if revision_changes == 2 else "0" * 64
-        )
+        earlier_parent = {2: change.RECORD, 3: change.SECOND_RECORD}.get(revision_changes)
+        wrong_parent = first_host_digest(binding[earlier_parent]) if earlier_parent else "0" * 64
         bad = {**binding, record: _signed({**signed, "successor": wrong_parent}, keys["HOST"])}
         with writer._database() as conn, conn:
             conn.execute(
