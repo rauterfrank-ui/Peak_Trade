@@ -29,6 +29,8 @@ Diese Map vermittelt ausschließlich die Navigation für den fixierten Repositor
 
 ## Atlas und vollständige Kataloge
 
+Die Importgrenze der Auftragsadapter ist in der [Governance- und Sicherheitsübersicht](../GOVERNANCE_AND_SAFETY_OVERVIEW.md#canonical-vocabulary--authority--provenance-v0) beschrieben.
+
 - [System Atlas](../system_atlas/generated/SYSTEM_ATLAS.md): Fachräume mit Eingängen, Verarbeitung, Ausgängen, Zustand, Grenzen und inneren Modulen.
 - [Quellenindex](../system_atlas/generated/SOURCE_INDEX.md): Verteilung des vollständigen fixierten Dateibestands.
 - [Dateien](../system_atlas/source/current-files.jsonl.gz): Pfad, Git-Objekt, Größe und SHA256 jeder Datei im Fixpunkt.
