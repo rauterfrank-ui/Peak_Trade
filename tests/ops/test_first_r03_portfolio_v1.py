@@ -1,4 +1,5 @@
-from contextlib import closing
+import subprocess
+import sys
 from pathlib import Path
 import json
 from functools import partial
@@ -6,13 +7,12 @@ from functools import partial
 from nacl.signing import SigningKey
 import pytest
 
-from src.ops.managed_account_recovery_v1 import attest_managed_stopped_account_v1
 from src.ops.managed_filegate_v1 import ManagedFilegateV1
 from src.ops.okx_eea_private_account_state_runtime_v1.k1_source_v1 import (
     FUTURES_INVENTORY_REQUEST_COUNT,
     open_k1_account_observation_source_v1,
 )
-from src.ops.portfolio_capital_reservation_budget_v1.host_v1 import PortfolioBudgetHostV1
+from src.ops.managed_fault_recovery_v1 import build_standing_managed_fault_recovery_v1
 from src.ops.productive_reconciliation_runtime_binding_v1.first_r03_portfolio_v1 import (
     capture_first_r03_portfolio_v1,
 )
@@ -117,28 +117,35 @@ def test_independent_observation(tmp_path, monkeypatch, later_position):
         if later_position
         else []
     )
-    with (
-        open_source("later", positions) as source,
-        closing(
-            PortfolioBudgetHostV1(
-                root=Path(scope.host),
-                private_rest_fetch=source,
-                repository_sha=revision,
-                session_id=source.session_id,
-                expected_account_identity=ACCOUNT,
-                reconciliation_transport=source.transport._transport,
-                execution_incident_state_path=writer.state_path,
-            )
-        ) as host,
-    ):
-        args = dict(
-            writer=writer,
-            stop=stop,
-            host=host,
-            bindings={"LANE_1": MAC_BOUND},
-            transport_scope=root,
-            key=keys["ACCOUNT"],
+    proof_root = root / "recovery-proofs"
+    proof_root.mkdir(mode=0o700)
+    for role in ("ACCOUNT", "ISSUER"):
+        seed = root / role
+        seed.write_bytes(bytes(keys[role]))
+        seed.chmod(0o600)
+
+    def issuer_after_restart():
+        run = subprocess.run(
+            [str(mac.REPO / "scripts/pt"), "-m", __name__, str(root)],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=30,
         )
+        return json.loads(run.stdout.strip().splitlines()[-1])
+
+    assert "ACCOUNT" in issuer_after_restart()["missing_proofs"]
+    # Install the offline GET responder. The Mac action opens its own fresh K1 session.
+    with open_source("later", positions):
+
+        def publish():
+            return mac.mac_host_service_v2(
+                action="publish-first-account",
+                manifest_path=manifest_path,
+                proof_root=proof_root,
+                account_seed_path=root / "ACCOUNT",
+            )
+
         if later_position:
             monkeypatch.setattr(
                 managed_account_recovery_v1,
@@ -146,10 +153,40 @@ def test_independent_observation(tmp_path, monkeypatch, later_position):
                 lambda **kwargs: pytest.fail("ACCOUNT signed after position changed"),
             )
             with pytest.raises(ValueError, match="FIRST_R03_ACCOUNT_POSITION_CHANGED"):
-                attest_managed_stopped_account_v1(**args)
+                publish()
+            assert list(proof_root.iterdir()) == []
         else:
-            proof = attest_managed_stopped_account_v1(**args)
+            assert publish()["stop_id"] == stop["stop_id"]
+            path = proof_root / f"1-{stop['stop_id']}-ACCOUNT.json"
+            assert list(proof_root.iterdir()) == [path]
+            proof = json.loads(path.read_bytes())
+            assert proof["body"]["stop"] == stop
             writer.validate_owner_publication_v1(proof=proof, stop=stop, role="ACCOUNT")
-        assert source.transport.read_count == FUTURES_INVENTORY_REQUEST_COUNT
+    result = issuer_after_restart()
+    assert result["stop"] == stop
+    assert result["status"] == "BLOCKED_OBSERVING"
+    assert result["missing_proofs"] == (
+        ["ACCOUNT", "CAUSE", "HOST"] if later_position else ["CAUSE", "HOST"]
+    )
     assert {p.name: p.read_bytes() for p in directory.iterdir()} == before
     assert writer.inspect_stop_v1() == stop
+    if not later_position:
+        successor = writer.kill_v1(cause="R03", reason="independent second stop")
+        assert successor["stop_id"] != stop["stop_id"]
+        restarted = issuer_after_restart()
+        assert restarted["stop"] == successor
+        assert "ACCOUNT" in restarted["missing_proofs"]
+        assert list(proof_root.iterdir()) == [path]
+
+
+if __name__ == "__main__":
+    deployment = Path(sys.argv[1])
+    service = build_standing_managed_fault_recovery_v1(
+        state_root=deployment / "host",
+        runtime_config=dict(
+            proof_root=str(deployment / "recovery-proofs"),
+            issuer_seed_path=str(deployment / "ISSUER"),
+            interval_seconds=1,
+        ),
+    )
+    print(json.dumps(service.poll_v1(allow_release=False)))

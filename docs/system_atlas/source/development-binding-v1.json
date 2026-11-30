@@ -3999,7 +3999,7 @@
     {
       "path": "src/ops/n1_mac_host_service_v2.py",
       "before_sha256": null,
-      "sha256": "71620f63e043809ce039d0dbd6203125ca2000fd10e95aa62714851ea41b4cd8"
+      "sha256": "ce1afb012dbad891ca92042697a3459cc89acfe831a4e86bed321e6b2e414ef5"
     },
     {
       "path": "src/ops/n1_occupied_net_reversal_host_v2.py",
@@ -6219,7 +6219,7 @@
     {
       "path": "tests/ops/test_first_r03_portfolio_v1.py",
       "before_sha256": null,
-      "sha256": "3e93636e36c1a513a4381b6a50c630f272a6fc02331adbb9bb9707884ec35d48"
+      "sha256": "29f637ba755177de2fc4a5bb6df2601eddd84f4c8594ce30e66eff8705cc289c"
     },
     {
       "path": "tests/ops/test_full_core_current_productive_29p_cap24_bound_instrument_provenance_handoff_v1.py",
