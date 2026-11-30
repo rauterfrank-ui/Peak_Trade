@@ -37,6 +37,7 @@ from src.ops.n1_standing_pre_external_runtime_supervisor_v1.constants_v1 import 
     TRANSPORT_SCOPE_SCOPED_READONLY_GET,
 )
 from src.ops.n1_standing_pre_external_runtime_supervisor_v1.supervisor_v1 import (
+    NET_REVERSAL_BOOKING_CONFIRMED,
     budget_owner_root_for_config_v1,
     run_n1_standing_pre_external_supervisor_v1,
 )
@@ -293,6 +294,8 @@ def run_occupied_n1_net_reversal_host_v2(
                 ),
                 max_run_duration_seconds=min(authorization.max_run_duration_seconds, seconds),
             )
+            if settlement_only:
+                request["net_reversal_booking_only"] = True
             request["cancel_requested"] = cancel
             state["attempt"] = attempt
             state["attempt_limit"] = request["authorization"].max_cycles_per_run
@@ -325,10 +328,18 @@ def run_occupied_n1_net_reversal_host_v2(
                     return save("AWAITING_BOOKING")
                 state["last_booking"] = readback
                 state.pop("reconciliation_blocker", None)
+            if settlement_only and (
+                not result.ok or trace.terminal_disposition != NET_REVERSAL_BOOKING_CONFIRMED
+            ):
+                return save("GOVERNED_RUNTIME_STOPPED")
             state["awaiting"] = None
             if settlement_only:
                 if trace.governed_cycle_count or trace.post_count:
                     raise ValueError("N1_V2_SETTLEMENT_ONLY_MARK_EFFECT")
+                if (root / "STOP").exists():
+                    return save("STOPPED")
+                if blocked():
+                    return save("FILEGATE_BLOCKED")
                 return save("BOUNDS_EXHAUSTED")
             if trace.terminal_disposition != _REVERSAL_TERMINAL or trace.post_count != 1:
                 state["cycles_used"] += trace.governed_cycle_count

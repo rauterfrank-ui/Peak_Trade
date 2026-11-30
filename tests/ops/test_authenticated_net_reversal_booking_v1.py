@@ -791,7 +791,17 @@ def assert_original_net_reversal_booking_v1(
 
 
 def _assert_n1_continuation_v2(
-    root, monkeypatch, data, bound, closes, first_authorization, signer, *, crash, end_budget
+    root,
+    monkeypatch,
+    data,
+    bound,
+    closes,
+    first_authorization,
+    signer,
+    *,
+    crash,
+    end_budget,
+    restart_probe=None,
 ):
     from src.ops import n1_occupied_net_reversal_host_v2 as continuation
     from src.ops import n1_post_authority_startup_v1
@@ -817,6 +827,8 @@ def _assert_n1_continuation_v2(
 
     first = SignedNetReversalGetFixture(data, "complete")
     fixtures = [first]
+    if restart_probe and restart_probe.venue is not None:
+        fixtures.append(SignedNetReversalGetFixture(restart_probe.venue, "complete"))
     orders = []
     runs = []
     root_v2 = root / "continuous-net-reversal"
@@ -829,7 +841,7 @@ def _assert_n1_continuation_v2(
             return fixtures[-1].clock if tz is None else fixtures[-1].clock.astimezone(tz)
 
     def signed_authorization(envelope):
-        assert not orders
+        assert not orders and (restart_probe is None or restart_probe.venue is None)
         grant = replace(
             first_authorization.grant,
             grant_id="automatic-return",
@@ -866,7 +878,7 @@ def _assert_n1_continuation_v2(
                         "closing_trade_id": "125",
                         "opening_trade_id": "126",
                     },
-                    "complete",
+                    "missing-page" if restart_probe else "complete",
                 )
             )
             raise TimeoutError("second simulated POST")
@@ -1048,6 +1060,20 @@ def _assert_n1_continuation_v2(
         "portfolio_budget_host_v1/owner/reservations.sqlite3"
     )
     original_inode = budget_db.stat().st_ino
+    if restart_probe:
+        restart_probe.run(
+            args=args,
+            root=root,
+            monkeypatch=monkeypatch,
+            fixtures=fixtures,
+            runs=runs,
+            orders=orders,
+            authority=first_authorization.authority,
+            closes=closes,
+            cursor=cursor,
+            budget_db=budget_db,
+        )
+        return
     if crash:
         (root / "v2-test-registration.json").write_text(
             json.dumps(
@@ -1111,6 +1137,13 @@ def _assert_n1_continuation_v2(
     assert first_book["reservation_id"] == second_book["reservation_id"]
     assert second_book["episode_id"] == first_book["envelope_digest"]
     assert [run.trace.post_count for run in runs] == [1, 0]
+    if end_budget:
+        final = runs[-1]
+        assert final.ok and final.trace.terminal_disposition == "NET_REVERSAL_BOOKING_CONFIRMED"
+        assert final.policy_result is None and not final.owner_go_consumed
+        assert final.trace.governed_cycle_count == 0
+        assert final.trace.extra["startup_account_bound"]
+        assert final.trace.observation_recovery_completed and final.trace.pretrade_truth_refreshed
     persisted_cursor = json.loads(cursor.read_bytes())
     prior_cursor = json.loads(original_cursor)
     assert persisted_cursor["instrument_id"] == bound.instrument_id

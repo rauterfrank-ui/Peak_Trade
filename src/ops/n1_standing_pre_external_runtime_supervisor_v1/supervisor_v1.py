@@ -108,6 +108,9 @@ from src.ops.runtime_health_recovery_and_failure_injection_closure_v1.runtime_no
 )
 
 
+NET_REVERSAL_BOOKING_CONFIRMED = "NET_REVERSAL_BOOKING_CONFIRMED"
+
+
 def _record_supervisor_outcome_v1(run):
     @wraps(run)
     def observed(**kwargs):
@@ -159,8 +162,12 @@ def _record_supervisor_outcome_v1(run):
             reason, action = terminal.reason_code, terminal.next_required_owner_decision
         elif "net_reversal_readback" in result.trace.extra:
             extra["net_reversal_readback"] = result.trace.extra["net_reversal_readback"]
-            reason = "NET_REVERSAL_RECONCILIATION_REQUIRED"
-            action = "Reconcile the original net order and retain its slot reservation."
+            if result.trace.terminal_disposition == NET_REVERSAL_BOOKING_CONFIRMED:
+                reason = NET_REVERSAL_BOOKING_CONFIRMED
+                action = "Retain the confirmed booking and original slot reservation."
+            else:
+                reason = "NET_REVERSAL_RECONCILIATION_REQUIRED"
+                action = "Reconcile the original net order and retain its slot reservation."
         elif result.counter_order_sizing is not None:
             sizing = result.counter_order_sizing
             reason = sizing.first_blocker
@@ -200,7 +207,10 @@ def _record_supervisor_outcome_v1(run):
             run_id=result.run_id,
             reason_code=reason,
             action=action,
-            owner_action_required=terminal is None or terminal.disposition != DISPOSITION_CANCELLED,
+            owner_action_required=(
+                result.trace.terminal_disposition != NET_REVERSAL_BOOKING_CONFIRMED
+                and (terminal is None or terminal.disposition != DISPOSITION_CANCELLED)
+            ),
             extra=extra,
         )
         return result
@@ -383,6 +393,7 @@ def run_n1_standing_pre_external_supervisor_v1(
     sleep_fn: Callable[[float], None] | None = None,
     skip_owner_go_validation: bool = False,
     cancel_requested: Callable[[], bool] | None = None,
+    net_reversal_booking_only: bool = False,
     post_close_startup_recovery: Any | None = None,
     occupied_mark_proof_root: Path | None = None,
     net_reversal_post_port: OccupiedNetReversalPostPortV1 | None = None,
@@ -398,6 +409,10 @@ def run_n1_standing_pre_external_supervisor_v1(
         or net_reversal_post_port.k1_backend is None
     ):
         raise StandingSupervisorError("N1_NET_REVERSAL_EXPLICIT_OCCUPIED_POST_PORT_REQUIRED")
+    if net_reversal_booking_only and (
+        occupied_mark_proof_root is None or authorization.native_id != bound.venue_native_id
+    ):
+        raise StandingSupervisorError("N1_BOOKING_ONLY_BOUND_OCCUPIED_PROOF_REQUIRED")
     if occupied_mark_proof_root is not None:
         if config.transport_scope != TRANSPORT_SCOPE_SCOPED_READONLY_GET:
             raise StandingSupervisorError("OCCUPIED_MARK_SCOPED_READONLY_HOST_REQUIRED")
@@ -495,7 +510,9 @@ def run_n1_standing_pre_external_supervisor_v1(
             recovered_reversal = (
                 net_reversal is not None and net_reversal.booking_digest is not None
             )
-            if net_reversal is not None and not (recovered_reversal and occupied_mark_proof_root):
+            if (net_reversal_booking_only and net_reversal is None) or (
+                net_reversal is not None and not (recovered_reversal and occupied_mark_proof_root)
+            ):
                 trace.terminal_disposition = DISPOSITION_FAIL_CLOSED
                 return StandingSupervisorRunResultV1(
                     ok=False,
@@ -756,6 +773,18 @@ def run_n1_standing_pre_external_supervisor_v1(
             expected_account_identity=config.expected_account_identity,
         )
         trace.pretrade_truth_refreshed = True
+
+        if net_reversal_booking_only:
+            trace.terminal_disposition = NET_REVERSAL_BOOKING_CONFIRMED
+            return StandingSupervisorRunResultV1(
+                ok=True,
+                run_id=run_id,
+                trace=trace,
+                recovery=recovery,
+                policy_result=None,
+                owner_go_consumed=False,
+                authority_invariants_ok=auth_proof.ok,
+            )
 
         policy_result = run_policy_governed_persistent_natural_enter_live_c1_continuous_run_v1(
             authorization=authorization,

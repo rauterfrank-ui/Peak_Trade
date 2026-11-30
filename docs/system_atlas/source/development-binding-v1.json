@@ -3994,7 +3994,7 @@
     {
       "path": "src/ops/n1_occupied_net_reversal_host_v2.py",
       "before_sha256": null,
-      "sha256": "516d314c694012c49bda22ceb3ad37ee046efa9eb4241e4c8d125b01f0c23848"
+      "sha256": "be0a7dda3936206fecf6183ee20c2006c03354243e243d69a6e7819e4b7657dd"
     },
     {
       "path": "src/ops/n1_post_authority_startup_v1.py",
@@ -4019,7 +4019,7 @@
     {
       "path": "src/ops/n1_standing_pre_external_runtime_supervisor_v1/supervisor_v1.py",
       "before_sha256": "8d2d948c2aa772a952f446c8bb707223f9b1c4e9dd13037290516a89573f10bb",
-      "sha256": "43468165e58ad7e0ea2f56be1f08d52716b3afddb48462055345f910f460539f"
+      "sha256": "0ab840d097c6e4c5a2196053a6411b240517d532430746a11c457aa91fda2e25"
     },
     {
       "path": "src/ops/n1_standing_pre_external_runtime_supervisor_v1/trace_v1.py",
@@ -5594,7 +5594,7 @@
     {
       "path": "tests/ops/test_authenticated_net_reversal_booking_v1.py",
       "before_sha256": null,
-      "sha256": "849a10f668883fd274639285fb3f43fac6976fdbf8b3b48e2a197a67ed97df45"
+      "sha256": "3ff8807b89fce49cc14805704e4c3f263e2975996bf8343e9ee953c82d1c3216"
     },
     {
       "path": "tests/ops/test_aws_export_smoke_contract.py",
@@ -6420,6 +6420,11 @@
       "path": "tests/ops/test_n1_consumer_completion_readback_v1.py",
       "before_sha256": null,
       "sha256": "b31c832944ff9d1439c7c6ed1c28c6bebf4ae7cb90f9fc42f534a5f704afbe36"
+    },
+    {
+      "path": "tests/ops/test_n1_exhausted_budget_process_restart_v1.py",
+      "before_sha256": null,
+      "sha256": "4a0851d0da5d8c1a402744b7ff7ef1fae67689f5e3bbc352c95cece940473cd5"
     },
     {
       "path": "tests/ops/test_n1_mac_host_service_v2.py",
