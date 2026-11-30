@@ -1,18 +1,29 @@
 {
   "schema": "peaktrade.exact_source_transition.v1",
-  "pull_request": 7447,
-  "candidate_source_commit": "a25ce8b9e1463a9e7b7d9e246cf2f458a5029d23",
+  "pull_request": 7449,
+  "candidate_source_commit": "0d224769e194def66d4993b67d69673b9d250f18",
   "runtime_authorization_effect": "NONE",
-  "operating_delta_sha256": "6830a5eb36faa8481fca52174c6ca9affe7aee32328ae4005516c23d4ff6989d",
+  "operating_delta_sha256": "aad86fee8c7e74b5d4f06d617c34113ea6bbb4f53d6730a7809424ffefafe7f1",
   "operating_paths": [
     "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
     "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
     "src/ops/managed_filegate_v1.py",
-    "src/ops/n1_standing_pre_external_runtime_supervisor_v1/unattended_v1.py"
+    "src/ops/n1_standing_pre_external_runtime_supervisor_v1/startup_factory_v1.py",
+    "src/ops/n1_standing_pre_external_runtime_supervisor_v1/supervisor_v1.py",
+    "src/ops/n1_standing_pre_external_runtime_supervisor_v1/unattended_v1.py",
+    "src/ops/portfolio_capital_reservation_budget_v1/durable_store_v1.py",
+    "tests/ops/test_n1_filegate_original_stores_v1.py",
+    "tests/ops/test_n1_first_host_v1.py"
   ],
-  "n1_delta_sha256": "9cf516001416cde8ed74ea6049c4d1009a9ad32d75a55019a207c8c316975bdc",
+  "n1_delta_sha256": "fe2b716ebc8322d88531e283c086b0712c305af15d13904e8ef3df35f5d376ef",
   "n1_paths": [
     "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
-    "src/ops/n1_standing_pre_external_runtime_supervisor_v1/unattended_v1.py"
+    "src/ops/managed_filegate_v1.py",
+    "src/ops/n1_standing_pre_external_runtime_supervisor_v1/startup_factory_v1.py",
+    "src/ops/n1_standing_pre_external_runtime_supervisor_v1/supervisor_v1.py",
+    "src/ops/n1_standing_pre_external_runtime_supervisor_v1/unattended_v1.py",
+    "src/ops/portfolio_capital_reservation_budget_v1/durable_store_v1.py",
+    "tests/ops/test_n1_filegate_original_stores_v1.py",
+    "tests/ops/test_n1_first_host_v1.py"
   ]
 }
