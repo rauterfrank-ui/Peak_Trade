@@ -1,22 +1,18 @@
 {
   "schema": "peaktrade.exact_source_transition.v1",
-  "pull_request": 7444,
-  "candidate_source_commit": "96c3bbba0ebfaf54cfbd4aec4d791d55b2e96eca",
+  "pull_request": 7447,
+  "candidate_source_commit": "a25ce8b9e1463a9e7b7d9e246cf2f458a5029d23",
   "runtime_authorization_effect": "NONE",
-  "source_path": "src/ops/nonlive_write_paths_v1.py",
-  "before_sha256": "efc1943854b22f6cc12c816160aefcc33d5cac4f9eb09f5aebdfe55995aafe5b",
-  "after_sha256": "81c699cb180ad1d807aebfbb09c4d6066a5fb1c210610a84b73b86f3375c9cb3",
-  "operating_delta_sha256": "9dada43d1a07089ff217cd84984fb556e5f51429bcd0e0b8a6b8b22ac0539c86",
+  "operating_delta_sha256": "6830a5eb36faa8481fca52174c6ca9affe7aee32328ae4005516c23d4ff6989d",
   "operating_paths": [
     "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
     "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
-    "src/ops/nonlive_write_paths_v1.py",
-    "tests/ops/test_nonlive_write_paths_v1.py"
+    "src/ops/managed_filegate_v1.py",
+    "src/ops/n1_standing_pre_external_runtime_supervisor_v1/unattended_v1.py"
   ],
-  "n1_delta_sha256": "3d6862cefbd3a8dfabf588e37db1616ef79599faa533a8f50e042e838ff467ac",
+  "n1_delta_sha256": "9cf516001416cde8ed74ea6049c4d1009a9ad32d75a55019a207c8c316975bdc",
   "n1_paths": [
     "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
-    "src/ops/nonlive_write_paths_v1.py",
-    "tests/ops/test_nonlive_write_paths_v1.py"
+    "src/ops/n1_standing_pre_external_runtime_supervisor_v1/unattended_v1.py"
   ]
 }
