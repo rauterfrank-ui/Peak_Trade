@@ -373,6 +373,23 @@ def _refresh_pretrade_truth_v1(
     return str(evidence.pretrade_freshness_status)
 
 
+def _require_flat_start_observation(observation, source, account):
+    from src.ops.okx_eea_private_account_state_runtime_v1.k1_source_v1 import (
+        K1AccountObservationSourceV1,
+    )
+
+    if (
+        type(source) is not K1AccountObservationSourceV1
+        or observation.account_inventory_source is not source
+        or source.closed
+        or source.credential.execution_environment != "LIVE"
+        or observation.account != account
+        or observation.pending_orders
+        or any(row.signed_quantity != 0 for row in observation.observed.positions)
+    ):
+        raise StandingSupervisorError("N1_FIRST_HOST_FLAT_ACCOUNT_UNPROVEN")
+
+
 @_record_supervisor_outcome_v1
 def run_n1_standing_pre_external_supervisor_v1(
     *,
@@ -397,11 +414,19 @@ def run_n1_standing_pre_external_supervisor_v1(
     post_close_startup_recovery: Any | None = None,
     occupied_mark_proof_root: Path | None = None,
     net_reversal_post_port: OccupiedNetReversalPostPortV1 | None = None,
+    registered_flat_start: bool = False,
 ) -> StandingSupervisorRunResultV1:
     """Single standing supervisor session: recovery → supply → pretrade → continuous PRE_EXTERNAL run."""
 
     root = repo_root or Path(__file__).resolve().parents[3]
     assert_supervisor_authority_boundary_v1()
+    if registered_flat_start and (
+        occupied_mark_proof_root is None
+        or net_reversal_post_port is not None
+        or net_reversal_booking_only
+        or post_close_startup_recovery is not None
+    ):
+        raise StandingSupervisorError("N1_FIRST_HOST_ENTRY_SCOPE_REQUIRED")
     if net_reversal_post_port is not None and (
         type(net_reversal_post_port) is not OccupiedNetReversalPostPortV1
         or occupied_mark_proof_root is None
@@ -419,6 +444,10 @@ def run_n1_standing_pre_external_supervisor_v1(
         from src.ops.execution_reconciliation_proof_store_v1 import require_private_proof_root_v1
 
         require_private_proof_root_v1(occupied_mark_proof_root)
+        if registered_flat_start:
+            # The private root is bound for subsequent booking readback. An empty
+            # slot uses the ordinary entry cycle, which has no occupied Mark cursor.
+            occupied_mark_proof_root = None
 
     if not skip_owner_go_validation:
         ok_go, reasons = validate_bounded_continuous_run_owner_go_decision_v1(
@@ -498,10 +527,14 @@ def run_n1_standing_pre_external_supervisor_v1(
             lane_pair = build_s8_occupied_lane_pairs_v1(
                 lane_state_root=config.lane_state_root, bound=bound
             )["LANE_1"]
-            net_reversal = recover_submitted_net_reversal_v1(
-                lane_pair=lane_pair,
-                get_budget_host=get_budget_host,
-                proof_root=occupied_mark_proof_root,
+            net_reversal = (
+                None
+                if registered_flat_start
+                else recover_submitted_net_reversal_v1(
+                    lane_pair=lane_pair,
+                    get_budget_host=get_budget_host,
+                    proof_root=occupied_mark_proof_root,
+                )
             )
             if net_reversal is not None:
                 trace.extra["net_reversal_readback"] = {
@@ -610,6 +643,10 @@ def run_n1_standing_pre_external_supervisor_v1(
                 raise StandingSupervisorError("N1_START_ACCOUNT_AND_SELECTION_ROOT_REQUIRED")
 
             def reconcile_startup_observation(observation):
+                if registered_flat_start:
+                    _require_flat_start_observation(
+                        observation, private_rest_fetch, config.expected_account_identity
+                    )
                 get_budget_host().reconcile_standing_startup_observation_v1(
                     {"LANE_1": bound},
                     observation,
@@ -688,7 +725,7 @@ def run_n1_standing_pre_external_supervisor_v1(
         trace.public_supply_refreshed = True
 
         wp02_chain_error: type[Exception] | None = None
-        if occupied_mark_proof_root is not None:
+        if occupied_mark_proof_root is not None or registered_flat_start:
             hook = noop_wp02_hook_v1
         elif wp02_hook is not None:
             hook = wp02_hook
@@ -755,7 +792,7 @@ def run_n1_standing_pre_external_supervisor_v1(
             if wp02_chain_error is not None and isinstance(exc, wp02_chain_error):
                 raise StandingSupervisorError(getattr(exc, "code", "WP02_FAIL"), str(exc)) from exc
             raise
-        trace.wp02_hook_invoked = occupied_mark_proof_root is None
+        trace.wp02_hook_invoked = occupied_mark_proof_root is None and not registered_flat_start
         chain_result = wp02_result_sink.get("chain_result")
         if chain_result is not None:
             trace.wp02_cap21_refresh_invoked = bool(chain_result.cap21_refresh_invoked)

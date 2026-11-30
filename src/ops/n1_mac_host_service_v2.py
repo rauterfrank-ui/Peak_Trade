@@ -1,4 +1,4 @@
-"""Prepare or dispatch the occupied N1 V2 Mac service through its scoped GET port."""
+"""Prepare or dispatch a registered first entry or occupied N1 Mac service."""
 
 import argparse
 from dataclasses import asdict, dataclass, replace
@@ -38,7 +38,13 @@ from src.ops.full_core_live_path_composition_root_v1.current_productive_sidestat
 from src.ops.governed_productive_account_equity_authority_producer_v1.current_productive_29p_cap24_bound_instrument_provenance_handoff_v1 import (
     inspect_selection_v1,
 )
-from src.ops.managed_filegate_v1 import ROOT_ENV, managed_filegate_configured_v1
+from src.ops.managed_filegate_v1 import (
+    ROOT_ENV,
+    ManagedFilegateV1,
+    configured_filegate_writer_v1,
+    managed_filegate_configured_v1,
+)
+from src.ops.n1_first_host_v1 import first_host_digest
 from src.ops.n1_occupied_net_reversal_host_v2 import run_occupied_n1_net_reversal_host_v2
 from src.ops.n1_standing_pre_external_runtime_supervisor_v1 import startup_factory_v1
 from src.ops.n1_standing_pre_external_runtime_supervisor_v1.supervisor_v1 import (
@@ -47,6 +53,7 @@ from src.ops.n1_standing_pre_external_runtime_supervisor_v1.supervisor_v1 import
 from src.ops.n1_standing_pre_external_runtime_supervisor_v1.unattended_v1 import (
     UnattendedHostBoundsV1,
     _filegate_revision,
+    run_unattended_n1_host_v1,
     unattended_request_digest_v1,
 )
 from src.ops.p5_productive_layered_core_authority_seam_v1.occupied_mark_state_v1 import (
@@ -54,6 +61,7 @@ from src.ops.p5_productive_layered_core_authority_seam_v1.occupied_mark_state_v1
 )
 from src.ops.portfolio_capital_reservation_budget_v1.durable_store_v1 import (
     read_budget_revision_read_only_v1,
+    read_latest_budget_revision_read_only_v1,
     require_budget_head_read_only_v1,
 )
 
@@ -106,7 +114,7 @@ class MacHostManifestV2:
     bounds: UnattendedHostBoundsV1
     state_root: Path
     runtime_config: dict
-    checkpoint: OccupiedCheckpoint
+    checkpoint: OccupiedCheckpoint | None
     filegate_path: Path
     filegate_revision: str
     filegate_authority_root: Path | None = None
@@ -116,6 +124,7 @@ class MacHostManifestV2:
             attempt_index=attempt,
             evidence_root=evidence,
             runtime_config=self.runtime_config,
+            **({"registered_flat_start": True} if self.checkpoint is None else {}),
         )
 
 
@@ -129,10 +138,15 @@ def build_mac_host_manifest_v2(
     filegate_path,
     filegate_revision,
     filegate_authority_root=None,
+    registered_flat_start=False,
 ):
     """Build explicitly bound deployment inputs without opening the prepared ports."""
     state = _canonical_path(state_root)
-    checkpoint.validate()
+    if registered_flat_start:
+        if checkpoint is not None or filegate_authority_root is None:
+            raise ValueError("N1_MAC_V2_REGISTERED_FLAT_BINDING_REQUIRED")
+    else:
+        checkpoint.validate()
     _require_digest(filegate_revision)
     projection = _canonical_path(filegate_path)
     filegate = {"path": str(projection), "revision": filegate_revision}
@@ -141,7 +155,10 @@ def build_mac_host_manifest_v2(
             _filegate_authority_path(projection, filegate_authority_root)
         )
     prepared = startup_factory_v1._prepare_occupied_n1_request(
-        attempt_index=1, evidence_root=state / "attempts/1", runtime_config=runtime_config
+        attempt_index=1,
+        evidence_root=state / "attempts/1",
+        runtime_config=runtime_config,
+        registered_flat_start=registered_flat_start,
     )
     # The service will read the projection path from its launchd environment.
     # Bind the digest to that path while leaving the builder's environment alone.
@@ -170,7 +187,8 @@ def build_mac_host_manifest_v2(
         "bounds": asdict(bounds),
         "state_root": str(state),
         "runtime_request_config": runtime_config,
-        "checkpoint": asdict(checkpoint),
+        "checkpoint": asdict(checkpoint) if checkpoint is not None else None,
+        **({"start_mode": "REGISTERED_FLAT"} if registered_flat_start else {}),
         "filegate": filegate,
     }
 
@@ -179,7 +197,7 @@ def load_mac_host_manifest_v2(path: Path) -> MacHostManifestV2:
     value = json.loads(_canonical_path(path).read_bytes())
     if (
         not isinstance(value, dict)
-        or set(value)
+        or set(value) - {"start_mode"}
         != {
             "schema",
             "repository_root",
@@ -231,8 +249,19 @@ def load_mac_host_manifest_v2(path: Path) -> MacHostManifestV2:
         if "authority_root" in filegate
         else None
     )
-    checkpoint = OccupiedCheckpoint(**value["checkpoint"])
-    checkpoint.validate()
+    if "start_mode" in value:
+        if (
+            value["start_mode"] != "REGISTERED_FLAT"
+            or value["checkpoint"] is not None
+            or authority is None
+        ):
+            raise ValueError("N1_MAC_V2_REGISTERED_FLAT_BINDING_REQUIRED")
+        checkpoint = None
+    else:
+        if not isinstance(value["checkpoint"], dict):
+            raise ValueError("N1_MAC_V2_OCCUPIED_CHECKPOINT_REQUIRED")
+        checkpoint = OccupiedCheckpoint(**value["checkpoint"])
+        checkpoint.validate()
     return MacHostManifestV2(
         bounds,
         state_root,
@@ -281,7 +310,7 @@ def _require_cap24(config, bound, revision, *, now):
         raise ValueError("N1_MAC_V2_CAP24_BINDING_MISMATCH")
 
 
-def _require_checkpoint(config, bound, proof_root, checkpoint):
+def _require_checkpoint(config, bound, proof_root, checkpoint, *, first_entry=False):
     owner_root = budget_owner_root_for_config_v1(config) / "owner"
     account = config.expected_account_identity
     rid = checkpoint.reservation_id
@@ -320,15 +349,30 @@ def _require_checkpoint(config, bound, proof_root, checkpoint):
         raise ValueError("N1_MAC_V2_CURSOR_DIGEST_MISMATCH")
     cursor = parse_current_productive_sidestate_confirmation_cursor_v1(payload)
     scope = read_occupied_scope_mark_snapshot_v1(cursor_root)
-    if (
-        (cursor.instrument_id, cursor.venue_native_id)
-        != (bound.instrument_id, bound.venue_native_id)
-        or scope is None
-        or scope["mark"]["position_episode_id"] != checkpoint.episode_id
-    ):
+    if (cursor.instrument_id, cursor.venue_native_id) != (
+        bound.instrument_id,
+        bound.venue_native_id,
+    ) or (scope is not None and scope["mark"]["position_episode_id"] != checkpoint.episode_id):
         raise ValueError("N1_MAC_V2_CURSOR_EPISODE_MISMATCH")
     reversals = snapshot.get("live_net_reversal_bookings", {}).get(rid, [])
+    if scope is None:
+        # Before the first occupied Mark, only the original entry cursor
+        # retained by the order plan can anchor the first booked position.
+        link = snapshot.get("execution_links", {}).get(rid, {})
+        parent = link.get("plan_origin", {}).get("core_cursor_source") or {}
+        identity = link.get("identity") or {}
+        if (
+            reversals
+            or parent.get("cursor_root") != str(cursor_root)
+            or parent.get("source_cursor_digest") != checkpoint.cursor_digest
+            or not parent.get("decision_id")
+            or parent["decision_id"] != identity.get("canonical_decision_id")
+        ):
+            raise ValueError("N1_MAC_V2_CURSOR_EPISODE_MISMATCH")
+        first_entry = True
     if reversals:
+        if first_entry:
+            raise ValueError("N1_MAC_V2_ORIGINAL_ENTRY_REQUIRED")
         last = reversals[-1]
         if (
             last["slot_id"] != LANE
@@ -363,6 +407,7 @@ def _require_checkpoint(config, bound, proof_root, checkpoint):
         and source.reconciliation.get("matched") is True
         and source.reconciliation.get("reservation_released") is False
         and source.reconciliation.get("decision", {}).get("reconciliation_complete") is True
+        and (not first_entry or _confirmed_first_fill(source, bound))
         for source in find_authenticated_entry_sources_v1(
             root=proof_root,
             budget_owner_root=owner_root,
@@ -373,6 +418,91 @@ def _require_checkpoint(config, bound, proof_root, checkpoint):
     ):
         raise ValueError("N1_MAC_V2_AUTHENTICATED_ENTRY_REQUIRED")
     return cursor.trading_epoch
+
+
+def _confirmed_first_fill(source, bound):
+    from src.ops.exit_policy_producer_binding_v1.authenticated_execution_entry_source_v1 import (
+        _entry_anchors_v1,
+    )
+
+    identity = source.identity
+    side = identity.selected_side.upper()
+    if (
+        (identity.slot_id, identity.instrument_id) != (LANE, bound.instrument_id)
+        or side not in {"LONG", "SHORT"}
+        or identity.decision_outcome.upper() != "ENTER_" + side
+    ):
+        return False
+    _entry_anchors_v1(source, side=side.lower())
+    return True
+
+
+def _registered_attempt(manifest, request):
+    writer = configured_filegate_writer_v1(manifest.filegate_path)
+    if writer is None or writer.root != manifest.filegate_authority_root:
+        raise ValueError("N1_MAC_V2_REGISTERED_FLAT_BINDING_REQUIRED")
+    return writer.inspect_first_host_attempt_v1(
+        state_root=manifest.state_root,
+        bounds_digest=first_host_digest(asdict(manifest.bounds)),
+        config=request["config"],
+        native_id=request["bound"].venue_native_id,
+        revision=manifest.filegate_revision,
+    )
+
+
+def _first_checkpoint(request, reservation):
+    """Reconstruct from the current original stores for this attempt's reservation."""
+    _require_digest(reservation)
+    config, bound = request["config"], request["bound"]
+    head = read_latest_budget_revision_read_only_v1(
+        budget_owner_root_for_config_v1(config) / "owner",
+        account_identity=config.expected_account_identity,
+    )
+    lane = build_s8_occupied_lane_pairs_v1(lane_state_root=config.lane_state_root, bound=bound)[
+        LANE
+    ][0]
+    root = Path(lane.lane_state_root)
+    cursor = load_current_productive_sidestate_confirmation_cursor_v1(root)
+    link = head["state"].get("execution_links", {}).get(reservation, {})
+    reconciliation = link.get("reconciliation") or {}
+    if not reconciliation.get("matched") or cursor is None:
+        return None
+    checkpoint = OccupiedCheckpoint(
+        reservation,
+        reconciliation["identity_digest"],
+        head["sequence"],
+        head["digest"],
+        current_productive_cursor_digest_v1(cursor),
+    )
+    checkpoint.validate()
+    _require_checkpoint(
+        config, bound, request["occupied_mark_proof_root"], checkpoint, first_entry=True
+    )
+    return checkpoint
+
+
+def _booked_first_attempt(manifest, state, claim, request):
+    if (
+        state.get("first_host_claim") != claim
+        or type(state.get("attempts")) is not int
+        or state["attempts"] != 1
+        or state.get("binding") != first_host_digest(asdict(manifest.bounds))
+    ):
+        raise ValueError("N1_MAC_V2_FIRST_ATTEMPT_RECEIPT_UNPROVEN")
+    reservation = state.get("first_entry_reservation")
+    if not reservation:
+        return None
+    checkpoint = _first_checkpoint(request, reservation)
+    if checkpoint is None:
+        return None
+    path = manifest.state_root / "first_occupied_checkpoint_v2.json"
+    payload = {"claim": claim, "binding": state["binding"], "checkpoint": asdict(checkpoint)}
+    try:
+        ManagedFilegateV1._publish_json(path, payload, create_only=True)
+    except FileExistsError:
+        if path.is_symlink() or json.loads(path.read_bytes()) != payload:
+            raise ValueError("N1_MAC_V2_FIRST_CHECKPOINT_CHANGED")
+    return asdict(checkpoint)
 
 
 def preflight_mac_host_v2(manifest, *, clock=time.time):
@@ -416,12 +546,12 @@ def preflight_mac_host_v2(manifest, *, clock=time.time):
         except (ValueError, RuntimeError, OSError) as exc:
             blocks["cap24"] = [str(exc)]
         try:
-            cursor_epoch = _require_checkpoint(
-                config,
-                bound,
-                request["occupied_mark_proof_root"],
-                manifest.checkpoint,
-            )
+            if manifest.checkpoint is None:
+                _registered_attempt(manifest, request)
+            else:
+                cursor_epoch = _require_checkpoint(
+                    config, bound, request["occupied_mark_proof_root"], manifest.checkpoint
+                )
         except (ValueError, KeyError, OSError, sqlite3.Error) as exc:
             blocks["checkpoint"] = [str(exc)]
     return {
@@ -479,15 +609,42 @@ def mac_host_service_v2(*, action, manifest_path, output_path=None, clock=time.t
             _require_cap24(
                 request["config"], request["bound"], manifest.bounds.repository_sha, now=clock()
             )
-            _require_checkpoint(
-                request["config"],
-                request["bound"],
-                request["occupied_mark_proof_root"],
-                manifest.checkpoint,
-            )
+            if manifest.checkpoint is None:
+                if _registered_attempt(manifest, request) is not None:
+                    raise ValueError("N1_FIRST_HOST_ALREADY_CLAIMED")
+            else:
+                _require_checkpoint(
+                    request["config"],
+                    request["bound"],
+                    request["occupied_mark_proof_root"],
+                    manifest.checkpoint,
+                )
             first_request = False
         return prepared
 
+    if manifest.checkpoint is None:
+        request = manifest.prepare_request(1, manifest.state_root / "attempts/1").request
+        claim = _registered_attempt(manifest, request)
+        if claim is None:
+            state = run_unattended_n1_host_v1(
+                bounds=manifest.bounds,
+                state_root=manifest.state_root,
+                request_factory=prepare_request,
+                clock=clock,
+            )
+            claim = _registered_attempt(manifest, request)
+        else:
+            receipt = manifest.state_root / "host_restart_state_v1.json"
+            if not receipt.is_file() or receipt.is_symlink():
+                raise ValueError("N1_MAC_V2_FIRST_ATTEMPT_RECEIPT_UNPROVEN")
+            state = json.loads(receipt.read_bytes())
+        checkpoint = _booked_first_attempt(manifest, state, claim, request) if claim else None
+        return {
+            "ok": state["status"] == "COMPLETED",
+            "host_state": state,
+            "occupied_checkpoint": checkpoint,
+            "external_effect_authorized": False,
+        }
     state = run_occupied_n1_net_reversal_host_v2(
         bounds=manifest.bounds,
         state_root=manifest.state_root,

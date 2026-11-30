@@ -4,6 +4,7 @@ from dataclasses import replace
 import json
 import os
 from pathlib import Path
+from types import SimpleNamespace
 import signal
 import subprocess
 import sys
@@ -15,6 +16,7 @@ import pytest
 
 from src.ops.filegate_recovery_authority_v1 import attest_filegate_owner_evidence_v1
 from src.ops.managed_filegate_v1 import ROOT_ENV, ManagedFilegateV1
+from src.ops import n1_mac_host_service_v2 as mac
 from src.ops.n1_first_host_v1 import first_host_digest
 from src.ops.n1_standing_pre_external_runtime_supervisor_v1 import unattended_v1 as host
 from tests.ops._n1_standing_supervisor_offline_inject_harness_v1 import (
@@ -81,10 +83,185 @@ def worker(root, phase):
     return 3
 
 
-@pytest.mark.parametrize("phase", ["parallel", "before", "after"])
+MAC_BOUND = replace(
+    BOUND,
+    instrument_id="okx_eea:linear_dated_future:ZKP:USD:USD:zkp-usd_um_xperp-310404",
+    venue_native_id="ZKP-USD_UM_XPERP-310404",
+)
+
+
+def mac_manifest(root, filegate):
+    roots = dict(
+        public_store_root=root / "public",
+        private_store_root=root / "deployment",
+        lane_state_root=root / "lanes",
+        lock_root=root / "locks",
+        occupied_mark_proof_root=root / "proof",
+        cap24_productivity_root=root / "cap24",
+    )
+    for directory in roots.values():
+        directory.mkdir(mode=0o700, exist_ok=True)
+    roots["f1_m9_ledger_root"] = (
+        mac.ledger_paths.resolve_canonical_f1_m9_productive_apply_ledger_paths_v1(
+            repo_root=mac.REPO
+        ).apply_ledger_path.parent
+    )
+    return mac.build_mac_host_manifest_v2(
+        host_id="offline-first",
+        state_root=root / "host",
+        expires_at_unix=time.time() + 120,
+        checkpoint=None,
+        registered_flat_start=True,
+        filegate_path=filegate,
+        filegate_revision="a" * 64,
+        filegate_authority_root=root / "authority",
+        runtime_config=dict(
+            repository_sha=OWNER_GO_BASELINE_SHA,
+            bound=MAC_BOUND.to_dict(),
+            expected_account_identity=ACCOUNT,
+            roots={k: str(v) for k, v in roots.items()},
+            authorization=dict(
+                max_cycles_per_run=1,
+                max_run_duration_seconds=60,
+                wait_interval_seconds=1,
+                max_wait_for_next_c1_seconds=10,
+                stall_seconds=15,
+            ),
+        ),
+    )
+
+
+def exercise_mac(root, doc, monkeypatch, phase):
+    from functools import partial
+    from src.ops.n1_standing_pre_external_runtime_supervisor_v1 import startup_binding_v1
+    from tests.ops.test_k1_account_observation_source_v1 import (
+        InjectedOpener,
+        wire,
+        _FakeKeychainBackend,
+    )
+
+    factory = mac.startup_factory_v1
+    monkeypatch.setattr(
+        factory, "assert_current_productive_29p_execution_identity_v1", lambda **_: None
+    )
+    selection = SimpleNamespace(
+        instrument_id=MAC_BOUND.instrument_id,
+        venue_native_id=MAC_BOUND.venue_native_id,
+        selection_id=MAC_BOUND.selection_id,
+        integrity_digest=MAC_BOUND.selection_integrity_digest,
+    )
+    inspection = SimpleNamespace(
+        selection=selection,
+        ranking=SimpleNamespace(
+            ranking_snapshot_id=MAC_BOUND.ranking_snapshot_id,
+            integrity_digest=MAC_BOUND.ranking_integrity_digest,
+        ),
+        universe=SimpleNamespace(snapshot_id=MAC_BOUND.universe_snapshot_id),
+    )
+    monkeypatch.setattr(mac, "inspect_selection_v1", lambda **_: inspection)
+    monkeypatch.setattr(startup_binding_v1, "inspect_selection_v1", lambda **_: inspection)
+    monkeypatch.setattr(
+        mac,
+        "run_governed_f1_m9_productive_runtime_threshold_consumer_wiring_continuation_v1",
+        lambda _: SimpleNamespace(status="CONTINUATION_COMPLETE", to_dict=lambda: {}),
+    )
+    positions = (
+        [{"instId": MAC_BOUND.venue_native_id, "instType": "FUTURES", "posSide": "net", "pos": "1"}]
+        if phase == "mac-position"
+        else []
+    )
+    opener = InjectedOpener(
+        account=ACCOUNT, positions=positions, algo_pending=phase == "mac-pending"
+    )
+    monkeypatch.setattr(wire, "build_opener", lambda *_: opener)
+    monkeypatch.setattr(
+        factory,
+        "open_governed_live_c1_get_only_fresh_pretrade_transport_v1",
+        partial(
+            factory.open_governed_live_c1_get_only_fresh_pretrade_transport_v1,
+            k1_lookup_backend=_FakeKeychainBackend(),
+        ),
+    )
+    reached = []
+
+    def after_reconciliation(**kwargs):
+        assert not kwargs["observed_portfolio"].positions
+        reached.append(True)
+        raise ValueError("OFFLINE_ACCOUNT_RECONCILED")
+
+    monkeypatch.setattr(
+        startup_binding_v1,
+        "acquire_current_productive_29p_cap24_bound_instrument_provenance_handoff_v1",
+        after_reconciliation,
+    )
+    manifest_path = root / "mac.json"
+    manifest_path.write_text(json.dumps(doc))
+
+    def run():
+        return mac.mac_host_service_v2(action="run", manifest_path=manifest_path)
+
+    if phase == "mac-planned":
+        # Keep the real Mac controller, account check and claim. Supply a bounded
+        # PRE_EXTERNAL return at the market-cycle seam with one rejected hold
+        # and the distinct reservation of the selected order plan.
+        supervisor = host.run_n1_standing_pre_external_supervisor_v1
+        reservation = "b" * 64
+
+        def planned(**kwargs):
+            with pytest.raises(ValueError, match="OFFLINE_ACCOUNT_RECONCILED"):
+                supervisor(**kwargs)
+            records = [
+                SimpleNamespace(portfolio_reservation_id="a" * 64, final_order_envelope=None),
+                SimpleNamespace(
+                    portfolio_reservation_id=reservation, final_order_envelope=object()
+                ),
+            ]
+            return SimpleNamespace(
+                ok=True,
+                close_readback=None,
+                policy_result=SimpleNamespace(
+                    orchestrator_result=SimpleNamespace(cycle_records=records)
+                ),
+                trace=SimpleNamespace(
+                    governed_cycle_count=1, terminal_disposition="PRE_EXTERNAL_EFFECT", extra={}
+                ),
+            )
+
+        monkeypatch.setattr(host, "run_n1_standing_pre_external_supervisor_v1", planned)
+        first = run()
+        assert first["ok"] and first["host_state"]["first_entry_reservation"] == reservation
+        assert first["occupied_checkpoint"] is None
+        assert run() == first and reached == [True]
+        assert not (root / "host/first_occupied_checkpoint_v2.json").exists()
+        return
+
+    with pytest.raises(
+        ValueError,
+        match={
+            "mac-flat": "OFFLINE_ACCOUNT_RECONCILED",
+            "mac-position": "N1_FIRST_HOST_FLAT_ACCOUNT_UNPROVEN",
+            "mac-pending": "PENDING_ALGO",
+        }[phase],
+    ):
+        run()
+    assert reached == ([True] if phase == "mac-flat" else [])
+    count = len(opener.requests)
+    assert count > 0
+    second = run()
+    assert second["host_state"]["attempts"] == 1 and second["occupied_checkpoint"] is None
+    assert len(opener.requests) == count
+    assert not (root / "host/first_occupied_checkpoint_v2.json").exists()
+
+
+@pytest.mark.parametrize(
+    "phase",
+    ["parallel", "before", "after", "mac-flat", "mac-position", "mac-pending", "mac-planned"],
+)
 def test_first_attempt(tmp_path, monkeypatch, phase):
     root = tmp_path.resolve()
-    _, _, _, pin, scope, _ = create_origin(root)
+    _, _, _, pin, scope, _ = create_origin(
+        root, bound=MAC_BOUND if phase.startswith("mac-") else BOUND
+    )
     for name in ("projection", "authority", "host", "lanes", "locks"):
         (root / name).mkdir(mode=0o700)
     path = root / "projection/state.json"
@@ -101,6 +278,9 @@ def test_first_attempt(tmp_path, monkeypatch, phase):
         60,
         1,
     )
+    if phase.startswith("mac-"):
+        doc = mac_manifest(root, path)
+        bounds = host.UnattendedHostBoundsV1(**doc["bounds"])
     (root / "bounds").write_text(json.dumps(bounds.__dict__))
     reg = dict(
         state_root=str(root / "host"),
@@ -162,6 +342,11 @@ def test_first_attempt(tmp_path, monkeypatch, phase):
         release()
     stale_lock.unlink()
     release()
+    if phase.startswith("mac-"):
+        doc["filegate"]["revision"] = host._filegate_revision(path)
+        exercise_mac(root, doc, monkeypatch, phase)
+        writer.require_first_host_claim_v1("FIRST_ATTEMPT:" + stop["stop_id"])
+        return
 
     def spawn(when):
         return subprocess.Popen(

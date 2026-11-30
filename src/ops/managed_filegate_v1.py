@@ -507,32 +507,54 @@ class ManagedFilegateV1:
             ).fetchone() != (2, "FIRST_ATTEMPT"):
                 raise FilegateAuthorityError("N1_FIRST_HOST_CLAIM_UNPROVEN")
 
-    def claim_first_host_v1(self, *, state_root, bounds_digest, config, native_id, revision):
+    def _registered_first_attempt(
+        self, conn, *, state_root, bounds_digest, config, native_id, revision
+    ):
+        binding, head = self._head(conn)
+        reg = binding.get("first_host")
+        scope = binding["scope"]
+        if (
+            reg is None
+            or head["generation"] != 2
+            or head["stop"] is not None
+            or not self._matches(head)
+            or self._has_pending_kill()
+            or os.environ.get("PEAK_KILL_SWITCH") == "1"
+            or sha256(self._raw()).hexdigest() != revision
+            or reg["authority_root"] != str(self.root)
+            or reg["state_root"] != str(state_root)
+            or reg["bounds_digest"] != bounds_digest
+            or reg["lane_root"] != str(config.lane_state_root)
+            or reg["lock_root"] != str(config.lock_root)
+            or scope["account"] != config.expected_account_identity
+            or scope["instruments"] != [native_id]
+            or Path(scope["host"]).parent != config.private_store_root
+        ):
+            raise FilegateAuthorityError("N1_FIRST_HOST_CLAIM_MISMATCH")
+        return reg, scope, "FIRST_ATTEMPT:" + reg["registration_id"]
+
+    def inspect_first_host_attempt_v1(self, **kwargs):
+        """Inspect the same release and registration as the atomic claim without consuming it."""
+        from src.ops.n1_first_host_v1 import require_initial_sources
+
+        with self._database(readonly=True) as conn:
+            reg, scope, event = self._registered_first_attempt(conn, **kwargs)
+            row = conn.execute(
+                "SELECT generation, kind FROM events WHERE id = ?", (event,)
+            ).fetchone()
+            if row is None:
+                require_initial_sources(reg, scope, starting=True)
+                return None
+            if row != (2, "FIRST_ATTEMPT"):
+                raise FilegateAuthorityError("N1_FIRST_HOST_CLAIM_UNPROVEN")
+            return event
+
+    def claim_first_host_v1(self, **kwargs):
         from src.ops.n1_first_host_v1 import require_initial_sources
 
         with self._lock(), self._database() as conn, conn:
-            binding, head = self._head(conn)
-            reg = binding["first_host"]
-            scope = binding["scope"]
-            if (
-                head["generation"] != 2
-                or head["stop"] is not None
-                or not self._matches(head)
-                or self._has_pending_kill()
-                or os.environ.get("PEAK_KILL_SWITCH") == "1"
-                or sha256(self._raw()).hexdigest() != revision
-                or reg["authority_root"] != str(self.root)
-                or reg["state_root"] != str(state_root)
-                or reg["bounds_digest"] != bounds_digest
-                or reg["lane_root"] != str(config.lane_state_root)
-                or reg["lock_root"] != str(config.lock_root)
-                or scope["account"] != config.expected_account_identity
-                or scope["instruments"] != [native_id]
-                or Path(scope["host"]).parent != config.private_store_root
-            ):
-                raise FilegateAuthorityError("N1_FIRST_HOST_CLAIM_MISMATCH")
+            reg, scope, event = self._registered_first_attempt(conn, **kwargs)
             require_initial_sources(reg, scope, starting=True)
-            event = "FIRST_ATTEMPT:" + reg["registration_id"]
             if not conn.execute(
                 "INSERT OR IGNORE INTO events VALUES (?, 2, 'FIRST_ATTEMPT')", (event,)
             ).rowcount:

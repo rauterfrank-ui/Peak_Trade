@@ -26,7 +26,7 @@ from tests.ops.test_durable_portfolio_budget_recovery_v1 import (
 )
 
 
-def create_origin(tmp_path):
+def create_origin(tmp_path, *, bound=BOUND):
     root = tmp_path.resolve() / "deployment"
     root.mkdir()
     source = root / "initial-slot-allocation-owner-source.json"
@@ -35,8 +35,8 @@ def create_origin(tmp_path):
             {
                 "account_identity_sha256": sha256(ACCOUNT.encode()).hexdigest(),
                 "approved_usdc_by_slot": {"LANE_1": "25"},
-                "instrument": BOUND.venue_native_id,
-                "selection_id": BOUND.selection_id,
+                "instrument": bound.venue_native_id,
+                "selection_id": bound.selection_id,
                 "orders_allowed": False,
                 "permits_allowed": False,
             }
@@ -49,7 +49,7 @@ def create_origin(tmp_path):
     owner = Owner(
         durable_root=root / owner_path,
         durable_account_identity=ACCOUNT,
-        durable_lane_bindings=BINDINGS,
+        durable_lane_bindings={"LANE_1": bound},
         durable_mode="create",
         live_slot_capital_allocation=allocation,
     )
@@ -64,7 +64,7 @@ def create_origin(tmp_path):
     scope = read_n1_filegate_origin_v1(
         root,
         account_identity=ACCOUNT,
-        native_instrument_id=BOUND.venue_native_id,
+        native_instrument_id=bound.venue_native_id,
         expected_revision_one_digest=revision_digest,
     )
     return root, owner_path, source, revision_digest, scope, head
