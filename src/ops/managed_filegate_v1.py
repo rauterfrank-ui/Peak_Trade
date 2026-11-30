@@ -183,7 +183,7 @@ class ManagedFilegateV1:
         self._publish_json(self.state_path, projection)
 
     @staticmethod
-    def _publish_json(path, payload):
+    def _publish_json(path, payload, *, create_only=False):
         raw = canonical_json_text(payload).encode()
         with NamedTemporaryFile(dir=path.parent, delete=False) as stream:
             temp = Path(stream.name)
@@ -191,7 +191,10 @@ class ManagedFilegateV1:
                 stream.write(raw)
                 stream.flush()
                 os.fsync(stream.fileno())
-                os.replace(temp, path)
+                if create_only:
+                    os.link(temp, path)
+                else:
+                    os.replace(temp, path)
                 fd = os.open(path.parent, os.O_RDONLY)
                 try:
                     os.fsync(fd)
@@ -241,6 +244,7 @@ class ManagedFilegateV1:
         issuer_public_key,
         owner_public_keys,
         recoverable_causes,
+        first_host=None,
         protection_public_key=None,
         cause_public_keys=None,
     ):
@@ -284,8 +288,25 @@ class ManagedFilegateV1:
             marker = _scope_marker(self.state_path)
             if marker.exists() or marker.is_symlink():
                 raise FilegateAuthorityError("FILEGATE_AUTHORITY_ALREADY_PROVISIONED")
-            self._publish_json(marker, {"schema": "managed_filegate_scope.v1"})
             event = uuid4().hex
+            if first_host is not None:
+                from src.ops.n1_first_host_v1 import require_initial_sources
+
+                if (
+                    set(first_host)
+                    != {"state_root", "lane_root", "lock_root", "bounds_digest", "budget_revision"}
+                    or causes != {"R03"}
+                    or not is_digest_v1(first_host["bounds_digest"])
+                ):
+                    raise FilegateAuthorityError("N1_FIRST_HOST_REGISTRATION_INVALID")
+                binding["first_host"] = {
+                    **first_host,
+                    "registration_id": event,
+                    "authority_root": str(self.root),
+                    "state_path": str(self.state_path),
+                }
+                require_initial_sources(binding["first_host"], binding["scope"], registering=True)
+            self._publish_json(marker, {"schema": "managed_filegate_scope.v1"})
             head = self._stop(binding, None, event, "R03", "FILEGATE_PROVISIONED_BLOCKED")
             with self._database(create=True) as conn, conn:
                 conn.execute(
@@ -305,6 +326,14 @@ class ManagedFilegateV1:
                     ),
                 )
                 conn.execute("INSERT INTO events VALUES (?, 1, 'KILL')", (event,))
+            if first_host is not None:
+                from src.ops.n1_first_host_v1 import HOST_MARKER
+
+                self._publish_json(
+                    Path(first_host["state_root"]) / HOST_MARKER,
+                    binding["first_host"],
+                    create_only=True,
+                )
             self._publish(head["projection"])
             return head["stop"]
 
@@ -437,6 +466,78 @@ class ManagedFilegateV1:
             self._publish(head["projection"])
         path.unlink(missing_ok=True)
         return head["stop"]
+
+    def first_host_registration_v1(self):
+        self._validate_paths()
+        with self._database(readonly=True) as conn:
+            binding, _ = self._head(conn)
+            return binding.get("first_host")
+
+    def attest_first_host_v1(self, *, state_root, bounds_digest, stop, expires_at, key):
+        from src.ops.filegate_recovery_authority_v1 import attest_filegate_owner_evidence_v1
+        from src.ops.n1_first_host_v1 import require_first_stop
+
+        with self._lock(), self._database(readonly=True) as conn:
+            binding, head = self._head(conn)
+            reg = binding["first_host"]
+            if (
+                head["stop"] != stop
+                or not self._matches(head)
+                or self._has_pending_kill()
+                or reg["state_root"] != str(state_root)
+                or reg["bounds_digest"] != bounds_digest
+                or reg["authority_root"] != str(self.root)
+            ):
+                raise FilegateAuthorityError("N1_FIRST_HOST_REGISTRATION_MISMATCH")
+            return attest_filegate_owner_evidence_v1(
+                role="HOST",
+                stop=stop,
+                evidence_sha256=require_first_stop(binding, head),
+                observed_at=self._clock(),
+                expires_at=expires_at,
+                key=key,
+            )
+
+    def require_first_host_claim_v1(self, claim):
+        with self._database(readonly=True) as conn:
+            binding, _ = self._head(conn)
+            expected = "FIRST_ATTEMPT:" + binding["first_host"]["registration_id"]
+            if claim != expected or conn.execute(
+                "SELECT generation, kind FROM events WHERE id = ?", (expected,)
+            ).fetchone() != (2, "FIRST_ATTEMPT"):
+                raise FilegateAuthorityError("N1_FIRST_HOST_CLAIM_UNPROVEN")
+
+    def claim_first_host_v1(self, *, state_root, bounds_digest, config, native_id, revision):
+        from src.ops.n1_first_host_v1 import require_initial_sources
+
+        with self._lock(), self._database() as conn, conn:
+            binding, head = self._head(conn)
+            reg = binding["first_host"]
+            scope = binding["scope"]
+            if (
+                head["generation"] != 2
+                or head["stop"] is not None
+                or not self._matches(head)
+                or self._has_pending_kill()
+                or os.environ.get("PEAK_KILL_SWITCH") == "1"
+                or sha256(self._raw()).hexdigest() != revision
+                or reg["authority_root"] != str(self.root)
+                or reg["state_root"] != str(state_root)
+                or reg["bounds_digest"] != bounds_digest
+                or reg["lane_root"] != str(config.lane_state_root)
+                or reg["lock_root"] != str(config.lock_root)
+                or scope["account"] != config.expected_account_identity
+                or scope["instruments"] != [native_id]
+                or Path(scope["host"]).parent != config.private_store_root
+            ):
+                raise FilegateAuthorityError("N1_FIRST_HOST_CLAIM_MISMATCH")
+            require_initial_sources(reg, scope, starting=True)
+            event = "FIRST_ATTEMPT:" + reg["registration_id"]
+            if not conn.execute(
+                "INSERT OR IGNORE INTO events VALUES (?, 2, 'FIRST_ATTEMPT')", (event,)
+            ).rowcount:
+                raise FilegateAuthorityError("N1_FIRST_HOST_ALREADY_CLAIMED")
+            return event
 
     def inspect_stop_v1(self):
         self._validate_paths()
@@ -624,6 +725,13 @@ class ManagedFilegateV1:
                 trust=binding,
             )
             verify_filegate_release_v1(**kwargs, now=self._clock())
+            if old["generation"] == 1 and "first_host" in binding:
+                from src.ops.n1_first_host_v1 import require_first_stop
+
+                if binding["first_host"]["authority_root"] != str(self.root) or evidence["HOST"][
+                    "body"
+                ]["evidence_sha256"] != require_first_stop(binding, old):
+                    raise FilegateAuthorityError("N1_FIRST_HOST_EVIDENCE_MISMATCH")
             projection = self._original_projection(state="ACTIVE", previous=old["projection"])
             verify_filegate_release_v1(**kwargs, now=self._clock())
             if (

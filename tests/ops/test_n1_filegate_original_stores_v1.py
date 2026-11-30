@@ -26,7 +26,7 @@ from tests.ops.test_durable_portfolio_budget_recovery_v1 import (
 )
 
 
-def test_origin_after_budget_commit_on_relocated_copy(tmp_path):
+def create_origin(tmp_path):
     root = tmp_path.resolve() / "deployment"
     root.mkdir()
     source = root / "initial-slot-allocation-owner-source.json"
@@ -67,6 +67,11 @@ def test_origin_after_budget_commit_on_relocated_copy(tmp_path):
         native_instrument_id=BOUND.venue_native_id,
         expected_revision_one_digest=revision_digest,
     )
+    return root, owner_path, source, revision_digest, scope, head
+
+
+def test_origin_after_budget_commit_on_relocated_copy(tmp_path):
+    root, owner_path, source, revision_digest, scope, head = create_origin(tmp_path)
     replica = tmp_path.resolve() / "replica"
     copytree(root, replica)
 

@@ -303,6 +303,20 @@ def attest_managed_n1_wait_checkpoint_v1(
     ):
         raise FilegateAuthorityError("HOST_RECOVERY_SCOPE_UNPROVEN")
     bounds.validate_v1()
+    if (
+        cause is None
+        and stop["generation"] == 1
+        and writer.first_host_registration_v1() is not None
+    ):
+        if expires_at > bounds.expires_at_unix:
+            raise FilegateAuthorityError("HOST_RECOVERY_SCOPE_UNPROVEN")
+        return writer.attest_first_host_v1(
+            state_root=state_root,
+            bounds_digest=sha256(json.dumps(bounds.__dict__, sort_keys=True).encode()).hexdigest(),
+            stop=stop,
+            expires_at=expires_at,
+            key=key,
+        )
     path = state_root / "host_restart_state_v1.json"
     if path.resolve() != path or not path.is_file():
         raise FilegateAuthorityError("HOST_RECOVERY_SCOPE_UNPROVEN")
@@ -388,11 +402,36 @@ def run_unattended_n1_host_v1(
     bounds.validate_v1()
     root = Path(state_root).resolve()
     existing_root = root.exists()
-    root.mkdir(parents=True, exist_ok=True)
     binding = sha256(json.dumps(bounds.__dict__, sort_keys=True).encode()).hexdigest()
     receipt = root / "host_restart_state_v1.json"
-    if existing_root and not receipt.is_file():
+    from src.ops.managed_filegate_v1 import configured_filegate_writer_v1
+
+    from src.ops.n1_first_host_v1 import HOST_MARKER
+
+    writer = configured_filegate_writer_v1(Path(canonical_kill_switch_state_path()).resolve())
+
+    first = writer.first_host_registration_v1() if writer is not None else None
+    marker = root / HOST_MARKER
+    if first is not None or marker.exists() or marker.is_symlink():
+        if (
+            first is None
+            or not marker.is_file()
+            or marker.is_symlink()
+            or json.loads(marker.read_bytes()) != first
+        ):
+            raise ValueError("N1_FIRST_HOST_MARKER_MISMATCH")
+    if first is not None:
+        if (
+            first["state_root"] != str(root)
+            or first["authority_root"] != str(writer.root)
+            or first["bounds_digest"] != binding
+        ):
+            raise ValueError("N1_FIRST_HOST_REGISTRATION_MISMATCH")
+        if not receipt.exists() and _filegate_revision(writer.state_path) is None:
+            raise ValueError("HOST_RESTART_FILEGATE_BLOCKED")
+    if existing_root and not receipt.is_file() and first is None:
         raise ValueError("HOST_RESTART_REGISTERED_STATE_MISSING")
+    root.mkdir(parents=True, exist_ok=True)
     with (root / "host_controller.lock").open("a") as lock:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         boot_identity = read_local_boot_identity_v1()
@@ -432,6 +471,8 @@ def run_unattended_n1_host_v1(
                 }
             ):
                 raise ValueError("HOST_RESTART_RECEIPT_UNPROVEN")
+            if first is not None and state["attempts"]:
+                writer.require_first_host_claim_v1(state.get("first_host_claim"))
         else:
             state = {
                 "binding": binding,
@@ -594,6 +635,19 @@ def run_unattended_n1_host_v1(
                 process = capture_process_identity(os.getpid()).to_dict()
             except ProcessIdentityMismatchError:
                 process = None  # First run still follows the original admission.
+            if first is not None and state["attempts"] == 0:
+                if (
+                    Path(request.get("repo_root") or repo).resolve() != repo
+                    or clock() >= bounds.expires_at_unix
+                ):
+                    raise ValueError("N1_FIRST_HOST_REQUEST_UNPROVEN")
+                state["first_host_claim"] = writer.claim_first_host_v1(
+                    state_root=root,
+                    bounds_digest=binding,
+                    config=config,
+                    native_id=authorization.native_id,
+                    revision=filegate_revision,
+                )
             state["shared_lock"] = str(Path(shared_lock).resolve())
             state["attempts"] += 1
             state["cycles_used"] = cycles_used
