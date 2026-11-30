@@ -1,4 +1,4 @@
-"""Read the single HOST-signed revision transition after release of the first R03."""
+"""Verify the HOST-signed checkout changes after release of the first R03."""
 
 from dataclasses import asdict
 from hashlib import sha256
@@ -20,6 +20,49 @@ from src.ops.n1_first_host_v1 import first_host_digest as digest
 
 RECORD = "first_r03_released_revision"
 PURPOSE = "n1.first_r03.released_revision.v1"
+
+
+SECOND_RECORD = "first_r03_second_released_revision"
+SECOND_PURPOSE = "n1.first_r03.second_released_revision.v1"
+SECOND_SOURCE = "e9ac50ffec1915891c9fe898201a3163441a1e51"
+SECOND_TARGET = "623587367039334e1b8197f75b607ecbc64aafca"
+
+
+def checked_second_revision(binding, head, conn, manifest, root, decision, writer):
+    from src.ops import n1_first_r03_revision_cap24_v1 as cap24
+    from src.ops import n1_first_r03_successor_v1 as owner
+
+    if (
+        RECORD not in binding
+        or owner.G2_RECORD in binding
+        or cap24.RECORD in binding
+        or manifest.bounds.repository_sha != SECOND_TARGET
+    ):
+        raise ValueError("FIRST_R03_SECOND_REVISION_CHAIN_REQUIRED")
+    parent = binding[RECORD]
+    signed = _verify(parent, binding["owners"]["HOST"])
+    if signed["target"] != SECOND_SOURCE:
+        raise ValueError("FIRST_R03_SECOND_REVISION_SOURCE_MISMATCH")
+    source_root = Path(signed["checkout"])
+    policy, prior, previous, source = cap24.predecessor(
+        binding, head, conn, source_root, decision, writer, historical=True
+    )
+    approval = _verify(binding[SECOND_RECORD], binding["owners"]["HOST"])
+    return _checked_target(
+        binding,
+        head,
+        manifest,
+        root,
+        decision,
+        policy,
+        prior,
+        previous,
+        source,
+        approval,
+        SECOND_PURPOSE,
+        parent,
+        signed["release"],
+    )
 
 
 def checked_revision(binding, head, conn, manifest, root, decision, writer):
@@ -45,6 +88,38 @@ def checked_revision(binding, head, conn, manifest, root, decision, writer):
     source = json.loads(source_path.read_bytes())
     if digest(source) != prior["manifest"]:
         raise ValueError("FIRST_R03_REVISION_SOURCE_MANIFEST_MISMATCH")
+    return _checked_target(
+        binding,
+        head,
+        manifest,
+        root,
+        decision,
+        policy,
+        prior,
+        previous,
+        source,
+        approval,
+        PURPOSE,
+        successor["approval"],
+        release,
+    )
+
+
+def _checked_target(
+    binding,
+    head,
+    manifest,
+    root,
+    decision,
+    policy,
+    prior,
+    previous,
+    source,
+    approval,
+    purpose,
+    parent,
+    release,
+):
     target = manifest.bounds.repository_sha
     assert_current_productive_29p_execution_identity_v1(
         declared_origin_main_sha=target,
@@ -97,13 +172,13 @@ def checked_revision(binding, head, conn, manifest, root, decision, writer):
         "bounds_digest": digest(bounds),
     }
     expected = dict(
-        purpose=PURPOSE,
-        stop_id=stop_id,
+        purpose=purpose,
+        stop_id=previous["registration_id"],
         stop_digest=prior["stop"],
         generation=2,
         release=release,
         projection=projection,
-        previous_signature=digest(successor["approval"]),
+        previous_signature=digest(parent),
         previous_registration=digest(previous),
         source_manifest=digest(active_source),
         source=prior["revision"],

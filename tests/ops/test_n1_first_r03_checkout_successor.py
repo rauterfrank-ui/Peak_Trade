@@ -12,6 +12,7 @@ import pytest
 
 from scripts.ops import n1_first_r03_cap24_transition as cap
 from scripts.ops import n1_first_r03_checkout_successor as successor
+from src.ops import n1_first_r03_released_revision_v1 as change
 from src.ops import n1_mac_host_service_v2 as mac
 from src.ops.n1_first_host_v1 import first_host_digest
 from tests.ops.test_first_r03_portfolio_v1 import registered_portfolio
@@ -23,8 +24,8 @@ from tests.ops.test_full_core_current_productive_29p_cap24_bound_instrument_prov
 )
 
 
-@pytest.mark.parametrize("revision_change", [False, True])
-def test_register_one_scoped_checkout(tmp_path, monkeypatch, revision_change):
+@pytest.mark.parametrize("revision_changes", [0, 1, 2])
+def test_register_one_scoped_checkout(tmp_path, monkeypatch, revision_changes):
     from tests.ops import test_first_r03_portfolio_v1 as portfolio_fixture
     from tests.ops import test_n1_first_host_v1 as host_fixture
     from src.ops import managed_filegate_v1
@@ -41,8 +42,10 @@ def test_register_one_scoped_checkout(tmp_path, monkeypatch, revision_change):
         writer, keys, stop, origin, _ = registered_portfolio(tmp_path, monkeypatch)
     old = json.loads(origin.read_bytes())
     revision = subprocess.check_output(
-        ["git", "rev-parse", "HEAD^" if revision_change else "HEAD"], text=True
+        ["git", "rev-parse", "HEAD^" if revision_changes else "HEAD"], text=True
     ).strip()
+    if revision_changes == 2:
+        revision = "7f232c3363b41ba86827d123d6323cebe8c65b00"
     source = old["bounds"]["repository_sha"]
     if revision == source:
         pytest.skip("requires a distinct checkout revision")
@@ -177,10 +180,29 @@ def test_register_one_scoped_checkout(tmp_path, monkeypatch, revision_change):
     active["filegate"]["revision"] = host_fixture.host._filegate_revision(writer.state_path)
     start = tmp_path / "active.json"
     start.write_text(json.dumps(active))
-    if revision_change:
+    if revision_changes:
         start = check_released_revision(
-            tmp_path, monkeypatch, writer, keys["HOST"], decision, active
+            tmp_path,
+            monkeypatch,
+            writer,
+            keys["HOST"],
+            decision,
+            active,
+            target=change.SECOND_SOURCE if revision_changes == 2 else None,
         )
+        if revision_changes == 2:
+            check_released_revision(
+                tmp_path,
+                monkeypatch,
+                writer,
+                keys["HOST"],
+                decision,
+                json.loads(start.read_bytes()),
+                target=change.SECOND_TARGET,
+                second=True,
+            )
+            assert budget.read_bytes() == budget_bytes
+            return
         revision = mac.load_mac_host_manifest_v2(start).bounds.repository_sha
     publish("renew", revision, cap_root.parent / ("cap24-" + revision))
 
@@ -215,12 +237,11 @@ def test_register_one_scoped_checkout(tmp_path, monkeypatch, revision_change):
         binding, head = writer._head(conn)
         assert head["generation"] == 2 and head["stop"] is None
         from src.ops import n1_first_r03_revision_cap24_v1 as follow
-        from src.ops import n1_first_r03_released_revision_v1 as change
 
-        record = follow.RECORD if revision_change else owner_scope.G2_RECORD
+        record = follow.RECORD if revision_changes else owner_scope.G2_RECORD
         signed = binding[record]["body"]
         assert signed["to_selection"] == registration["selection_id"]
-        if revision_change:
+        if revision_changes:
             _, owner_record = follow.checked_renewal(
                 binding, head, conn, rebuilt, mac.REPO, decision, writer
             )
@@ -248,7 +269,7 @@ def test_register_one_scoped_checkout(tmp_path, monkeypatch, revision_change):
     assert checks["runtime_ports_opened"] is False
     with pytest.raises(ValueError, match="OWNER_SCOPE_MISMATCH"):
         mac.mac_host_service_v2(action="validate", manifest_path=start)
-    if revision_change:
+    if revision_changes:
         from src.ops.filegate_recovery_authority_v1 import _signed
         from src.ops.managed_filegate_v1 import canonical_json_text
 
@@ -287,15 +308,16 @@ def test_register_one_scoped_checkout(tmp_path, monkeypatch, revision_change):
     assert budget.read_bytes() == budget_bytes
 
 
-def check_released_revision(tmp_path, monkeypatch, writer, key, decision, source):
+def check_released_revision(
+    tmp_path, monkeypatch, writer, key, decision, source, *, target=None, second=False
+):
     from src.ops import n1_first_r03_successor_v1 as owner
-    from src.ops import n1_first_r03_released_revision_v1 as change
     from src.ops.filegate_recovery_authority_v1 import _signed
     from src.ops.managed_filegate_v1 import canonical_json_text
     from src.ops.n1_first_host_v1 import HOST_MARKER, first_host_digest as digest
 
-    root = tmp_path / "target"
-    target = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    root = tmp_path / ("second-target" if second else "target")
+    target = target or subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     subprocess.run(
         ["git", "clone", "-q", "--shared", "--no-checkout", str(mac.REPO), str(root)], check=True
     )
@@ -332,7 +354,8 @@ def check_released_revision(tmp_path, monkeypatch, writer, key, decision, source
         filegate_authority_root=writer.root,
         filegate_revision=source["filegate"]["revision"],
     )
-    manifest_path = writer.root / ("first-released-revision-" + digest(doc) + ".json")
+    prefix = "second-released-revision-" if second else "first-released-revision-"
+    manifest_path = writer.root / (prefix + digest(doc) + ".json")
     manifest_path.write_text(json.dumps(doc))
     with writer._database(readonly=True) as conn:
         binding, head = writer._head(conn)
@@ -346,16 +369,16 @@ def check_released_revision(tmp_path, monkeypatch, writer, key, decision, source
         "repository_sha": target,
     }
     body = dict(
-        purpose=change.PURPOSE,
+        purpose=change.SECOND_PURPOSE if second else change.PURPOSE,
         stop_id=previous["registration_id"],
         stop_digest=prior["stop"],
         generation=2,
         release=head["projection"]["filegate_release_sha256"],
         projection=doc["filegate"]["revision"],
-        previous_signature=digest(successor_record),
+        previous_signature=digest(binding[change.RECORD] if second else successor_record),
         previous_registration=digest(previous),
         source_manifest=digest(source),
-        source=prior["revision"],
+        source=source["bounds"]["repository_sha"],
         target=target,
         checkout=str(root),
         tree=subprocess.check_output(
@@ -372,8 +395,14 @@ def check_released_revision(tmp_path, monkeypatch, writer, key, decision, source
         runtime_config=digest(cfg),
     )
 
-    def persist(payload, registration):
-        stored = {**binding, change.RECORD: _signed(payload, key), "first_host": registration}
+    record = change.SECOND_RECORD if second else change.RECORD
+
+    def persist(payload, registration, *, chain=None):
+        stored = {
+            **(binding if chain is None else chain),
+            record: _signed(payload, key),
+            "first_host": registration,
+        }
         with writer._database() as conn, conn:
             conn.execute(
                 "UPDATE authority SET binding=? WHERE singleton=1", (canonical_json_text(stored),)
@@ -415,9 +444,54 @@ def check_released_revision(tmp_path, monkeypatch, writer, key, decision, source
     persist(body, {**reg, "repository_sha": prior["revision"]})
     with pytest.raises(ValueError, match="REVISION_OWNER_SCOPE_MISMATCH"):
         readback()
+    if second:
+        persist(body, reg, chain={k: v for k, v in binding.items() if k != change.RECORD})
+        with pytest.raises(ValueError, match="CHAIN_REQUIRED"):
+            readback()
+        with writer._database() as conn, conn:
+            conn.execute(
+                "UPDATE authority SET binding=? WHERE singleton=1",
+                (canonical_json_text({**binding, "first_host": reg}),),
+            )
+        with pytest.raises(ValueError, match="CHAIN_REQUIRED"):
+            readback()
+        persist({**body, "previous_signature": digest(successor_record)}, reg)
+        with pytest.raises(ValueError, match="REVISION_OWNER_SCOPE_MISMATCH"):
+            readback()
+        swapped = _signed({**binding[change.RECORD]["body"], "budget": "0" * 64}, key)
+        persist(body, reg, chain={**binding, change.RECORD: swapped})
+        with pytest.raises(ValueError, match="REVISION_OWNER_SCOPE_MISMATCH"):
+            readback()
     persist(body, reg)
     assert readback() == target
     checks = mac.mac_host_service_v2(action="validate", manifest_path=manifest_path)
     assert "owner_go" not in checks["blockers"] and "request" not in checks["blockers"], checks
     assert "cap24" in checks["blockers"] and checks["runtime_ports_opened"] is False
+    if second:
+        with writer._database(readonly=True) as conn:
+            stored, head = writer._head(conn)
+            assert not conn.execute("SELECT 1 FROM events WHERE kind='FIRST_ATTEMPT'").fetchone()
+        result = dict(
+            stop=reg["registration_id"],
+            generation=head["generation"],
+            source=stored[change.RECORD]["body"]["target"],
+            previous_signature=digest(stored[change.RECORD]),
+            checkout=subprocess.check_output(
+                ["git", "-C", root, "rev-parse", "HEAD"], text=True
+            ).strip(),
+            owner_go=readback(),
+            registration=stored["first_host"]["repository_sha"],
+            marker=json.loads(marker.read_bytes())["repository_sha"],
+            historical_selection=body["selection_history_only"],
+            blockers=checks["blockers"],
+            runtime_ports_opened=checks["runtime_ports_opened"],
+        )
+        assert (
+            result["previous_signature"]
+            == stored[change.SECOND_RECORD]["body"]["previous_signature"]
+        )
+        assert not any(caproot.iterdir())
+        report = tmp_path / "second-revision-readback.json"
+        report.write_text(json.dumps(result, indent=2))
+        assert json.loads(report.read_bytes()) == result
     return manifest_path
