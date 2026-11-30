@@ -34,16 +34,6 @@ from .base import (
     OrderExecutionResult,
     OrderExecutor,
 )
-from .paper import PaperMarketContext, PaperOrderExecutor
-from .shadow import (
-    ShadowOrderExecutor,
-    ShadowMarketContext,
-    ShadowOrderLog,
-    create_shadow_executor,
-    EXECUTION_MODE_SHADOW,
-    EXECUTION_MODE_SHADOW_RUN,
-)
-
 # Exchange-Module werden NICHT hier importiert um zirkulaere Imports zu vermeiden.
 # Direkter Import: from src.orders.exchange import TestnetOrderExecutor, ...
 
@@ -61,7 +51,22 @@ EXECUTION_MODE_SIMULATED = "simulated"
 
 
 def __getattr__(name: str):
-    """Lazy-Loading fuer Exchange-Module, um zirkulaere Imports zu vermeiden."""
+    """Load an execution adapter only when a caller requests its exports."""
+    if name in {"PaperMarketContext", "PaperOrderExecutor"}:
+        from . import paper
+
+        return getattr(paper, name)
+    if name in {
+        "ShadowOrderExecutor",
+        "ShadowMarketContext",
+        "ShadowOrderLog",
+        "create_shadow_executor",
+        "EXECUTION_MODE_SHADOW",
+        "EXECUTION_MODE_SHADOW_RUN",
+    }:
+        from . import shadow
+
+        return getattr(shadow, name)
     _exchange_exports = {
         "TestnetOrderExecutor",
         "LiveOrderExecutor",

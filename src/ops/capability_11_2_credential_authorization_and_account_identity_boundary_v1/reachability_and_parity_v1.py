@@ -34,9 +34,6 @@ from src.ops.capability_11_2_credential_authorization_and_account_identity_bound
     CredentialLoadGateError,
     CredentialLoadGateV1,
 )
-from src.ops.single_future_stateful_no_order_runtime_activation_v1.simulated_execution_port_v1 import (
-    refuse_real_execution_adapter_construction_v1,
-)
 
 _PACKAGE_ROOT = Path(__file__).resolve().parent
 _FORBIDDEN_CALL_ATTRS = frozenset(
@@ -72,6 +69,10 @@ def _scan_package_for_forbidden_calls() -> list[str]:
 
 
 def prove_negative_reachability_v1() -> dict[str, Any]:
+    from src.ops.single_future_stateful_no_order_runtime_activation_v1.simulated_execution_port_v1 import (
+        refuse_real_execution_adapter_construction_v1,
+    )
+
     predecessor = prove_cap_11_1_negative_reachability_v1()
 
     testnet_blocked = False

@@ -31,6 +31,8 @@ import logging
 import numpy as np
 import pandas as pd
 
+from src.core.log_returns import compute_log_returns as _compute_log_returns
+
 try:
     import tomllib
 except ImportError:
@@ -256,11 +258,6 @@ def load_regime_config(path: Optional[Path] = None) -> RegimeConfig:
 # =============================================================================
 # REGIME-ERKENNUNG
 # =============================================================================
-
-
-def _compute_log_returns(prices: pd.Series) -> pd.Series:
-    """Berechnet Log-Returns aus einer Preisreihe."""
-    return np.log(prices / prices.shift(1))
 
 
 def _compute_rolling_volatility(

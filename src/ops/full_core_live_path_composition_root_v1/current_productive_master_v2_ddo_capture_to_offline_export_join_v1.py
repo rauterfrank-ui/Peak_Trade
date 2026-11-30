@@ -15,18 +15,17 @@ from dataclasses import dataclass
 from typing import Any, Mapping, Sequence
 
 from src.learning.deterministic_decision_outcome_v0.capture_v0 import DdoCaptureBindingV0
+from src.learning.deterministic_decision_outcome_v0.captured_decision_event_v1 import (
+    decision_event_unix_v1 as _decision_event_unix_v1,
+    resolve_decision_event_from_capture_binding_v1,
+)
 from src.ops.canonical_public_md_and_ohlcv_transport_reconciliation_v1.canonical_bar_producer_v1 import (
     CanonicalPublicMdBarProducerV1,
 )
 from src.ops.okx_native_instrument_and_mark_price_runtime_binding_fail_closed_v1.normalized_market_data_v1 import (
     NormalizedPublicMarketDataV1,
 )
-from src.ops.wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_v1.ddo_n_bars_horizon_upstream_from_cycle_capture_v1 import (
-    resolve_decision_event_from_capture_binding_v1,
-)
-from src.ops.wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_v1.ddo_o4_n_bars_snapshot_materialization_v1 import (
-    _decision_event_unix_v1,
-)
+
 
 JOIN_SEAM_ID = "CURRENT_PRODUCTIVE_MASTER_V2_DDO_CAPTURE_TO_OFFLINE_EXPORT_JOIN_V1"
 HANDOFF_ARTIFACT_BASENAME = "ddo_offline_export_handoff_v1.json"

@@ -22,6 +22,12 @@ from src.learning.deterministic_decision_outcome_v0.capture_v0 import (
     record_productive_cycle_capture_v0,
     with_ddo_capture_session_v0,
 )
+from src.ops.master_v2_replay_configuration_v1 import (
+    _component_versions,
+    _default_policies,
+    _policy_versions,
+    _strategy_registry,
+)
 from src.ops.capability_11_2_credential_authorization_and_account_identity_boundary_v1.account_identity_boundary_v1 import (
     AccountIdentityRecordV1,
 )
@@ -145,7 +151,7 @@ from src.ops.stateful_confirmation_and_c1_productive_binding_v1.host_binding_v1 
     evaluate_host_observation_acceptance_v1,
 )
 from src.ops.decision_config_ownership_and_consumer_closure_v1.canonical_values_v1 import (
-    CANONICAL_CONFIRMATION_EPOCHS,
+    CANONICAL_CONFIRMATION_EPOCHS as CANONICAL_CONFIRMATION_EPOCHS,
 )
 from src.ops.decision_config_ownership_and_consumer_closure_v1.constants_v1 import (
     CALL_GRAPH_CONFIG_BIND_STEP,
@@ -171,7 +177,7 @@ from src.ops.exit_policy_producer_binding_v1.host_binding_v1 import (
     commit_host_exit_policy_state_v1,
     ensure_host_exit_policy_binding_v1,
     evaluate_host_exit_policy_producers_v1,
-    exit_policy_config_digest_v1,
+    exit_policy_config_digest_v1 as exit_policy_config_digest_v1,
 )
 from src.ops.single_future_stateful_no_order_runtime_activation_v1.host_binding_v1 import (
     HostActivationBindingV1,
@@ -194,7 +200,7 @@ from src.ops.dynamic_scope_persistence_binding_v1.host_binding_v1 import (
     ensure_host_dynamic_scope_binding_v1,
 )
 from src.ops.wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_v1.intended_action_mapper_v1 import (
-    IntendedAnalyticalActionV1,
+    IntendedAnalyticalActionV1 as IntendedAnalyticalActionV1,
     map_replay_result_to_intended_analytical_action_v1,
 )
 from src.ops.wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_v1.sidestate_restore_v1 import (
@@ -202,7 +208,7 @@ from src.ops.wallclock_full_canonical_decision_to_simulated_economics_runtime_br
     parse_persisted_side_state_v1,
 )
 from trading.master_v2.canonical_market_context_v1 import (
-    CANONICAL_MARKET_CONTEXT_LAYER_VERSION,
+    CANONICAL_MARKET_CONTEXT_LAYER_VERSION as CANONICAL_MARKET_CONTEXT_LAYER_VERSION,
     FEATURE_CONTRACT_VERSION,
     BarFinalityStatus,
     CanonicalMarketContextBindingStateV1,
@@ -213,13 +219,13 @@ from trading.master_v2.canonical_market_context_v1 import (
     with_computed_input_digest,
 )
 from trading.master_v2.canonical_scope_initialization_v1 import (
-    CANONICAL_SCOPE_INITIALIZATION_LAYER_VERSION,
-    CanonicalScopeInitializationPolicyV1,
-    SCOPE_INITIALIZATION_POLICY_INSTRUMENT_RELATIVE_VERSION,
-    SCOPE_INITIALIZATION_POLICY_VERSION,
+    CANONICAL_SCOPE_INITIALIZATION_LAYER_VERSION as CANONICAL_SCOPE_INITIALIZATION_LAYER_VERSION,
+    CanonicalScopeInitializationPolicyV1 as CanonicalScopeInitializationPolicyV1,
+    SCOPE_INITIALIZATION_POLICY_INSTRUMENT_RELATIVE_VERSION as SCOPE_INITIALIZATION_POLICY_INSTRUMENT_RELATIVE_VERSION,
+    SCOPE_INITIALIZATION_POLICY_VERSION as SCOPE_INITIALIZATION_POLICY_VERSION,
     ScopeInitializationPrerequisitesV1,
     ScopeReinitializationGuardV1,
-    default_instrument_relative_scope_initialization_policy_v1,
+    default_instrument_relative_scope_initialization_policy_v1 as default_instrument_relative_scope_initialization_policy_v1,
 )
 from trading.master_v2.layer_c_scope_event_distance_binding_v1 import (
     layer_c_derived_dynamic_scope_persistence_config_digest_v1,
@@ -231,33 +237,33 @@ from trading.master_v2.canonical_volatility_default_quarantine_v1 import (
     require_admitted_legacy_volatility_float_v1,
 )
 from trading.master_v2.canonical_trading_decision_evidence_v1 import (
-    CANONICAL_TRADING_DECISION_EVIDENCE_LAYER_VERSION,
+    CANONICAL_TRADING_DECISION_EVIDENCE_LAYER_VERSION as CANONICAL_TRADING_DECISION_EVIDENCE_LAYER_VERSION,
 )
 from trading.master_v2.deterministic_scope_event_generator_v1 import (
-    DETERMINISTIC_SCOPE_EVENT_GENERATOR_LAYER_VERSION,
+    DETERMINISTIC_SCOPE_EVENT_GENERATOR_LAYER_VERSION as DETERMINISTIC_SCOPE_EVENT_GENERATOR_LAYER_VERSION,
     SCOPE_EVENT_GENERATOR_POLICY_VERSION,
     ScopeConfirmationStateV1,
     ScopeCooldownStateV1,
     ScopeDirectionState,
-    ScopeEventGeneratorPolicyV1,
+    ScopeEventGeneratorPolicyV1 as ScopeEventGeneratorPolicyV1,
 )
 from trading.master_v2.directional_assessment_v1 import (
-    DIRECTIONAL_ASSESSMENT_POLICY_VERSION,
-    DirectionalAssessmentPolicyV1,
-    DirectionalAssessmentSide,
+    DIRECTIONAL_ASSESSMENT_POLICY_VERSION as DIRECTIONAL_ASSESSMENT_POLICY_VERSION,
+    DirectionalAssessmentPolicyV1 as DirectionalAssessmentPolicyV1,
+    DirectionalAssessmentSide as DirectionalAssessmentSide,
     DirectionalConfirmationStateV1,
 )
 from trading.master_v2.double_play_composition_matrix_v1 import (
-    DOUBLE_PLAY_COMPOSITION_MATRIX_POLICY_VERSION,
-    BothCandidateOutcome,
-    BothInvalidOutcome,
+    DOUBLE_PLAY_COMPOSITION_MATRIX_POLICY_VERSION as DOUBLE_PLAY_COMPOSITION_MATRIX_POLICY_VERSION,
+    BothCandidateOutcome as BothCandidateOutcome,
+    BothInvalidOutcome as BothInvalidOutcome,
     CompositionDirectionState,
-    DoublePlayCompositionPolicyV1,
+    DoublePlayCompositionPolicyV1 as DoublePlayCompositionPolicyV1,
     PositionManagementContext,
 )
 from trading.master_v2.double_play_entry_exit_policy_v0 import (
-    ENTRY_EXIT_POLICY_VERSION,
-    DoublePlayEntryExitPolicyV0,
+    ENTRY_EXIT_POLICY_VERSION as ENTRY_EXIT_POLICY_VERSION,
+    DoublePlayEntryExitPolicyV0 as DoublePlayEntryExitPolicyV0,
     EntryExitDirectionState,
     ExistingPositionSide,
     PositionState,
@@ -267,24 +273,24 @@ from trading.master_v2.double_play_entry_exit_policy_v0 import (
 from trading.master_v2.double_play_futures_input import FuturesMarketType
 from trading.master_v2.double_play_state import SideState
 from trading.master_v2.integrated_offline_trading_logic_replay_v1 import (
-    INTEGRATED_OFFLINE_TRADING_LOGIC_REPLAY_LAYER_VERSION,
-    IntegratedOfflineReplayPoliciesV1,
+    INTEGRATED_OFFLINE_TRADING_LOGIC_REPLAY_LAYER_VERSION as INTEGRATED_OFFLINE_TRADING_LOGIC_REPLAY_LAYER_VERSION,
+    IntegratedOfflineReplayPoliciesV1 as IntegratedOfflineReplayPoliciesV1,
     _side_state_to_entry_exit_direction,
     build_integrated_offline_replay_input_v1,
     run_integrated_offline_trading_logic_replay_v1,
     scope_direction_from_side_state_v1,
 )
 from trading.master_v2.suitability_binding_v1 import (
-    SUITABILITY_RANKING_POLICY_VERSION,
-    SuitabilityBindingStatus,
-    SuitabilityRankingPolicyV1,
+    SUITABILITY_RANKING_POLICY_VERSION as SUITABILITY_RANKING_POLICY_VERSION,
+    SuitabilityBindingStatus as SuitabilityBindingStatus,
+    SuitabilityRankingPolicyV1 as SuitabilityRankingPolicyV1,
     SuitabilityRegimeStatus,
-    SuitabilityStrategyEntryV1,
-    SuitabilityStrategyRegistryV1,
+    SuitabilityStrategyEntryV1 as SuitabilityStrategyEntryV1,
+    SuitabilityStrategyRegistryV1 as SuitabilityStrategyRegistryV1,
 )
 from trading.master_v2.survival_assessment_v1 import (
-    SURVIVAL_ASSESSMENT_POLICY_VERSION,
-    SurvivalAssessmentPolicyV1,
+    SURVIVAL_ASSESSMENT_POLICY_VERSION as SURVIVAL_ASSESSMENT_POLICY_VERSION,
+    SurvivalAssessmentPolicyV1 as SurvivalAssessmentPolicyV1,
 )
 
 _IMPL_DIGEST = hashlib.sha256(
@@ -304,90 +310,6 @@ def _resolve_layer_c_volatility_estimate_v1(raw_volatility_estimate: float) -> f
     if vol > 0.0 and vol == vol:
         return vol
     return require_admitted_legacy_volatility_float_v1(_LAYER_C_VOL_QUARANTINE)
-
-
-def _default_policies() -> IntegratedOfflineReplayPoliciesV1:
-    return IntegratedOfflineReplayPoliciesV1(
-        scope_initialization=default_instrument_relative_scope_initialization_policy_v1(),
-        scope_event_generator=ScopeEventGeneratorPolicyV1(
-            hard_max_scope_distance=1000.0,
-            hard_max_adverse_distance=500.0,
-            hard_max_reversal_distance=800.0,
-            policy_version=SCOPE_EVENT_GENERATOR_POLICY_VERSION,
-        ),
-        directional=DirectionalAssessmentPolicyV1(
-            observe_signal_threshold=0.001,
-            candidate_signal_threshold=0.005,
-            confirmation_signal_threshold=0.01,
-            confirmation_epochs=int(CANONICAL_CONFIRMATION_EPOCHS),
-            validity_epochs=3,
-            policy_version=DIRECTIONAL_ASSESSMENT_POLICY_VERSION,
-        ),
-        survival=SurvivalAssessmentPolicyV1(
-            min_net_edge=0.001,
-            min_volatility_survival_ratio=0.5,
-            min_sequence_survival_ratio=0.5,
-            min_drawdown_survival_ratio=0.5,
-            min_liquidation_buffer_ratio=0.1,
-            validity_epochs=3,
-            policy_version=SURVIVAL_ASSESSMENT_POLICY_VERSION,
-        ),
-        suitability=SuitabilityRankingPolicyV1(
-            validity_epochs=3,
-            no_match_status=SuitabilityBindingStatus.FAIL,
-            policy_version=SUITABILITY_RANKING_POLICY_VERSION,
-        ),
-        composition=DoublePlayCompositionPolicyV1(
-            validity_epochs=3,
-            both_candidate_outcome=BothCandidateOutcome.OBSERVE,
-            both_invalid_outcome=BothInvalidOutcome.BLOCKED,
-            policy_version=DOUBLE_PLAY_COMPOSITION_MATRIX_POLICY_VERSION,
-        ),
-        entry_exit=DoublePlayEntryExitPolicyV0(policy_version=ENTRY_EXIT_POLICY_VERSION),
-    )
-
-
-def _component_versions() -> dict[str, str]:
-    return {
-        "canonical_market_context": CANONICAL_MARKET_CONTEXT_LAYER_VERSION,
-        "canonical_scope_initialization": CANONICAL_SCOPE_INITIALIZATION_LAYER_VERSION,
-        "deterministic_scope_event_generator": DETERMINISTIC_SCOPE_EVENT_GENERATOR_LAYER_VERSION,
-        "directional_assessment": "v1",
-        "survival_assessment": "v1",
-        "suitability_binding": "v1",
-        "double_play_composition_matrix": "v1",
-        "double_play_entry_exit_policy": "v0",
-        "double_play_state": "v0",
-        "integrated_offline_trading_logic_replay": INTEGRATED_OFFLINE_TRADING_LOGIC_REPLAY_LAYER_VERSION,
-        "canonical_trading_decision_evidence": CANONICAL_TRADING_DECISION_EVIDENCE_LAYER_VERSION,
-    }
-
-
-def _policy_versions() -> dict[str, str]:
-    return {
-        "scope_initialization": SCOPE_INITIALIZATION_POLICY_INSTRUMENT_RELATIVE_VERSION,
-        "scope_event_generator": SCOPE_EVENT_GENERATOR_POLICY_VERSION,
-        "directional": DIRECTIONAL_ASSESSMENT_POLICY_VERSION,
-        "survival": SURVIVAL_ASSESSMENT_POLICY_VERSION,
-        "suitability": SUITABILITY_RANKING_POLICY_VERSION,
-        "composition": DOUBLE_PLAY_COMPOSITION_MATRIX_POLICY_VERSION,
-        "entry_exit": ENTRY_EXIT_POLICY_VERSION,
-    }
-
-
-def _strategy_registry() -> SuitabilityStrategyRegistryV1:
-    return SuitabilityStrategyRegistryV1(
-        entries=(
-            SuitabilityStrategyEntryV1(
-                strategy_id="strat-momentum-v1",
-                supported_regime_ids=("trending", "ranging", "volatile"),
-                supported_sides=(DirectionalAssessmentSide.LONG, DirectionalAssessmentSide.SHORT),
-                priority_rank=10,
-                disabled=False,
-                confidence_score=0.75,
-            ),
-        )
-    )
 
 
 def _iso_now(ts: float) -> str:

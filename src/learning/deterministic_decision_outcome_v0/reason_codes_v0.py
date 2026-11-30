@@ -122,10 +122,7 @@ EXISTING_SOURCE_TAXONOMY_REFS_V0: Final[tuple[dict[str, str], ...]] = (
     },
     {
         "taxonomy_ref_id": "existing.ops.feature_regime_pipeline",
-        "source_path": (
-            "src/ops/wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_v1/"
-            "feature_regime_pipeline_v1.py"
-        ),
+        "source_path": "src/ops/feature_regime_pipeline_v1.py",
         "status": "NOT_NORMALIZED",
         "integration": "REFERENCE_ONLY",
         "codes_copied": "false",

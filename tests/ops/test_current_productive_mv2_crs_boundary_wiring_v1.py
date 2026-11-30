@@ -96,20 +96,15 @@ def test_wire_helper_producer_failure_fail_closed(
     assert wired.current_instrument_capital_risk_sizing_boundary_state_file is None
 
 
-def test_master_v2_cycle_passes_boundary_into_integrated_replay(
+@pytest.mark.parametrize("simulated", [False, True])
+def test_flat_cycle_only_passes_boundary_for_simulated_entry(
     monkeypatch: pytest.MonkeyPatch,
+    simulated: bool,
 ) -> None:
-    from tests.ops.test_current_productive_g17_typed_vol_cmc_bind_v1 import (
-        _bound,
-        _closes,
+    from tests.ops.test_full_core_current_productive_oneshot_sidestate_confirmation_cursor_join_v1 import (
+        _produced_g17_producer,
     )
-    from tests.ops._current_productive_reconciliation_admission_test_helpers_v1 import (
-        non_productive_test_master_v2_reconciliation_admission_v1,
-    )
-    from src.ops.full_core_live_path_composition_root_v1.current_productive_canonical_price_provenance_v1 import (
-        build_provenance_from_governed_synthetic_close_mark_and_index_v1,
-    )
-    from trading.master_v2.double_play_entry_exit_policy_v0 import ExistingPositionSide
+    from tests.ops.test_current_productive_g17_typed_vol_cmc_bind_v1 import _cycle_kwargs
 
     captured: list[IntegratedOfflineReplayInputV1] = []
     original = run_integrated_offline_trading_logic_replay_v1
@@ -122,38 +117,19 @@ def test_master_v2_cycle_passes_boundary_into_integrated_replay(
         "src.ops.full_core_live_path_composition_root_v1.current_productive_master_v2_runtime_cycle_v1.run_integrated_offline_trading_logic_replay_v1",
         _capture,
     )
-    closes = _closes()
-    last = float(closes[-1])
-    index_px = last * 0.995
-    bound = _bound()
-    run_current_productive_master_v2_runtime_cycle_v1(
-        bound_instrument=bound,
-        cycle_id="crs-boundary-capture",
-        observed_unix=1_700_000_100.0,
-        mark_px=last,
-        index_px=index_px,
-        bid_px=last - 0.5,
-        ask_px=last + 0.5,
-        volume=12_345.0,
-        open_interest=1_000.0,
-        funding_rate=0.0001,
-        finalized_closes=closes,
-        last_finalized_event_ts_unix=1_700_000_000.0,
-        venue_flat=True,
-        existing_position_side=ExistingPositionSide.NONE,
-        canonical_price_provenance=build_provenance_from_governed_synthetic_close_mark_and_index_v1(
-            venue_native_id=str(bound.venue_native_id or bound.instrument_id),
-            mark_px=float(last),
-            index_px=float(index_px),
-        ),
-        master_v2_reconciliation_admission=non_productive_test_master_v2_reconciliation_admission_v1(
-            bound=bound
-        ),
+    kwargs = _cycle_kwargs("crs-boundary-capture")
+    bound = kwargs["bound_instrument"]
+    producer = _produced_g17_producer(
+        instrument_id=bound.instrument_id, venue_native_id=bound.venue_native_id
     )
+    kwargs["g17_typed_vol_producer"] = producer
+    run_current_productive_master_v2_runtime_cycle_v1(**kwargs, simulated_entry_sizing=simulated)
     assert len(captured) == 1
     boundary = captured[0].current_instrument_capital_risk_sizing_boundary_state_file
-    assert boundary is not None
-    assert boundary.instrument_id == bound.instrument_id
+    if simulated:
+        assert boundary.instrument_id == bound.instrument_id
+    else:
+        assert boundary is None
 
 
 def test_wiring_owner_is_mv2_host_only() -> None:

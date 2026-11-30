@@ -16,8 +16,8 @@ from src.ops.full_core_live_path_composition_root_v1.final_order_envelope_v1 imp
     build_final_order_envelope_v1,
 )
 from src.ops.full_core_live_path_composition_root_v1.models_v1 import VenuePlanCandidateV1
-from src.ops.okx_europe_adapter_lifecycle_contract_v0 import build_client_order_id
-from src.ops.section_11_12_8_actual_productive_testnet_campaign_run_start_v1.okx_response_mapper_v1 import (
+from src.ops.okx_client_order_id_v1 import build_client_order_id
+from src.ops.okx_order_body_v1 import (
     OkxResponseMapperError,
     build_venue_native_order_body_v1,
 )

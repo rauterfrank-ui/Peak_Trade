@@ -78,19 +78,17 @@ from src.ops.stateful_confirmation_and_c1_productive_binding_v1.persistence_v1 i
 from src.ops.full_core_live_path_composition_root_v1.current_productive_venue_plan_v1 import (
     CURRENT_MASTER_V2_RUNTIME_CYCLE_ABSENT,
 )
-from src.ops.wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_v1.constants_v1 import (
+from src.ops.feature_regime_pipeline_v1 import (
     FEATURE_WINDOW_MIN,
+    compute_feature_regime_from_mid_prices_v1,
 )
-from src.ops.wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_v1.decision_economics_cycle_bridge_v1 import (
+from src.ops.master_v2_replay_configuration_v1 import (
     _component_versions,
     _default_policies,
     _policy_versions,
     _strategy_registry,
 )
-from src.ops.wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_v1.feature_regime_pipeline_v1 import (
-    compute_feature_regime_from_mid_prices_v1,
-)
-from src.ops.wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_v1.sidestate_restore_v1 import (
+from src.ops.sidestate_restore_v1 import (
     SideStateRestoreError,
     parse_persisted_side_state_v1,
 )
@@ -656,6 +654,7 @@ def run_current_productive_master_v2_runtime_cycle_v1(
     rotation_exit_request: object | None = None,
     rotation_time_exit_only: bool = False,
     occupied_scope_mark: bool = False,
+    simulated_entry_sizing: bool = False,
 ) -> CurrentProductiveMasterV2CycleResultV1:
     # Candidate admission only. Never turn an occupied-position cycle into a
     # discarded candidate or bypass its existing risk/exit/reconciliation path.
@@ -1294,10 +1293,17 @@ def run_current_productive_master_v2_runtime_cycle_v1(
                     (bind_input.input_digest + ":" + seal.seal_digest).encode()
                 ).hexdigest(),
             )
-    bind_input = _wire_simulated_economics_crs_boundary_onto_replay_input_v1(
-        bind_input,
-        instrument_id=instrument_id,
+    # prepare_for_cycle_v1 has matched the open side, instrument and account scope.
+    # Live reversals size the target against the reconciled position downstream.
+    occupied_live = (
+        position_episode_binding is not None
+        and position_episode_binding.identity.account_scope.execution_environment == "LIVE"
     )
+    if not occupied_live and (not checking_new_candidate or simulated_entry_sizing is True):
+        bind_input = _wire_simulated_economics_crs_boundary_onto_replay_input_v1(
+            bind_input,
+            instrument_id=instrument_id,
+        )
     from src.ops.full_core_live_path_composition_root_v1.productive_real_carrier_passive_capture_v1 import (
         enforce_real_carrier_passive_capture_before_replay_v1,
     )

@@ -198,10 +198,7 @@ SRC_RANKING: str = "src/ops/productive_futures_ranking_producer_v1/reason_codes_
 SRC_SELECTION: str = "src/ops/single_selected_future_policy_v1/reason_codes_v1.py"
 SRC_BINDING: str = "src/ops/single_selected_future_runtime_binding_v1/reason_codes_v1.py"
 SRC_C1: str = "src/trading/market_state/distinct_market_observation_acceptor_v1.py"
-SRC_FEATURE: str = (
-    "src/ops/wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_v1/"
-    "feature_regime_pipeline_v1.py"
-)
+SRC_FEATURE: str = "src/ops/feature_regime_pipeline_v1.py"
 SRC_MASTER_V2: str = "src/trading/master_v2/canonical_trading_decision_evidence_v1.py"
 SRC_DIRECTIONAL: str = "src/trading/master_v2/directional_assessment_v1.py"
 SRC_DOUBLE_PLAY: str = "src/trading/master_v2/double_play_entry_exit_policy_v0.py"

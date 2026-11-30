@@ -18,7 +18,7 @@ from typing import Any, Mapping, Sequence
 import numpy as np
 import pandas as pd
 
-from src.analytics.regimes import _compute_log_returns
+from src.core.log_returns import compute_log_returns as _compute_log_returns
 from src.trading.master_v2 import canonical_volatility_estimate_feature_contract_v1 as contract
 
 MATERIALIZER_VERSION = "canonical_volatility_estimate_materializer_v1"

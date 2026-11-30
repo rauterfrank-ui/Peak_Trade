@@ -25,9 +25,17 @@ from research.canonical_volatility_numeric_max_age_parameter_research_execution_
     bind_split_and_embargo_contract_v1,
     verify_preregistration_digest_v1,
 )
-from research.canonical_volatility_numeric_max_age_parameter_research_execution_v1.runner_v1 import (
-    run_max_age_parameter_research_execution_v1,
-)
+
+
+def __getattr__(name: str):
+    if name == "run_max_age_parameter_research_execution_v1":
+        from research.canonical_volatility_numeric_max_age_parameter_research_execution_v1.runner_v1 import (
+            run_max_age_parameter_research_execution_v1,
+        )
+
+        return run_max_age_parameter_research_execution_v1
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 __all__ = [
     "CAPABILITY_ID",
