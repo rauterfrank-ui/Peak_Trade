@@ -1399,7 +1399,7 @@
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "57543944eaa6967e25fab71c52e9eef6904fe143bbd3bbe7e1ac3f44b71ac0c5"
+      "sha256": "81f2f186a1a5d9f0fb40abf3d4cf2a80a2d368ed0e44917a6f52db64b13d5860"
     },
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.md",
@@ -1444,7 +1444,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "d282ec6705be1f20203f46976f9da2cc671d230daa8bfe9e1b530ff4c26c30d8"
+      "sha256": "88916308611f23359ce8ae731ccef3e1b253dfb21cc20e579417c3be987c3d2c"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
