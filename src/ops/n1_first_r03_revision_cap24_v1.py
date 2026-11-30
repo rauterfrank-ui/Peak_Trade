@@ -1,0 +1,137 @@
+"""One same-contract Cap24 renewal following the signed generation-two revision."""
+
+from dataclasses import asdict, replace
+from datetime import datetime, timezone
+from pathlib import Path
+import json
+import time
+
+from src.ops import n1_first_r03_released_revision_v1 as revision
+from src.ops.filegate_recovery_authority_v1 import _verify
+from src.ops.n1_first_host_v1 import first_host_digest as digest
+from src.ops.single_selected_future_runtime_binding_v1.models_v1 import BoundInstrumentV1
+
+RECORD = "first_r03_revision_cap24"
+PURPOSE = "n1.first_r03.released_revision.cap24.v1"
+
+
+def candidate_from_root(root, revision, bound, now):
+    from src.ops import n1_mac_host_service_v2 as mac
+
+    epoch = datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    publication = mac.inspect_selection_v1(
+        productivity_root=root,
+        repository_sha=revision,
+        binding_epoch=epoch,
+    )
+    selected = publication.selection
+    start, end = (
+        datetime.strptime(t, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        for t in (selected.valid_from, selected.valid_until)
+    )
+    if not start.timestamp() <= now < end.timestamp():
+        raise ValueError("FIRST_R03_CAP24_OUTSIDE_WINDOW")
+    if (
+        selected.venue_native_id != bound.venue_native_id
+        or selected.instrument_id != bound.instrument_id
+        or selected.selection_id == bound.selection_id
+        or selected.open_position_present
+        or selected.selected_future_count != 1
+        or selected.max_positions_effective != 1
+    ):
+        raise ValueError("FIRST_R03_CAP24_SUCCESSOR_INVALID")
+    return replace(
+        bound,
+        selection_id=selected.selection_id,
+        selection_integrity_digest=selected.integrity_digest,
+        selection_state=selected.state,
+        ranking_snapshot_id=publication.ranking.ranking_snapshot_id,
+        ranking_integrity_digest=publication.ranking.integrity_digest,
+        ranking_policy_id=selected.ranking_policy_id,
+        ranking_policy_version=selected.ranking_policy_version,
+        upstream_rank_order_witness=selected.upstream_rank_order_witness,
+        universe_snapshot_id=publication.universe.snapshot_id,
+    ), end.timestamp()
+
+
+def predecessor(binding, head, conn, root, decision, writer):
+    from src.ops import n1_first_r03_successor_v1 as owner, n1_mac_host_service_v2 as mac
+
+    signed = _verify(binding[revision.RECORD], binding["owners"]["HOST"])
+    path = writer.root / ("first-released-revision-" + signed["manifest"] + ".json")
+    if path.resolve(strict=True) != path:
+        raise ValueError("FIRST_R03_REVISION_MANIFEST_REDIRECTED")
+    doc = json.loads(path.read_bytes())
+    if digest(doc) != signed["manifest"]:
+        raise ValueError("FIRST_R03_REVISION_MANIFEST_CHANGED")
+    previous = {
+        **binding[owner.RECORD]["previous"],
+        "checkout": signed["checkout"],
+        "repository_sha": signed["target"],
+        "bounds_digest": signed["bounds"],
+    }
+    manifest = mac.load_mac_host_manifest_v2(path)
+    policy, old = revision.checked_revision(
+        {**binding, "first_host": previous}, head, conn, manifest, root, decision, writer
+    )
+    return policy, old, previous, doc
+
+
+def checked_renewal(binding, head, conn, manifest, root, decision, writer, *, now=None):
+    policy, old, previous, source = predecessor(binding, head, conn, root, decision, writer)
+    approval = _verify(binding[RECORD], binding["owners"]["HOST"])
+    prior = source["runtime_request_config"]
+    before = BoundInstrumentV1(**prior["bound"])
+    now = time.time() if now is None else now
+    fresh, end = candidate_from_root(
+        Path(prior["roots"]["cap24_productivity_root"]), old["revision"], before, now
+    )
+    used = {
+        entry["approval"]["body"][field]
+        for entry in binding["first_cap24_transitions"]
+        for field in ("original_selection", "from_selection", "to_selection")
+    }
+    if fresh.selection_id in used or now >= min(end, source["bounds"]["expires_at_unix"]):
+        raise ValueError("FIRST_R03_REVISION_CAP24_HISTORY_OR_WINDOW")
+    config = {**prior, "bound": fresh.to_dict()}
+    bounds = {**source["bounds"], "runtime_config_digest": manifest.bounds.runtime_config_digest}
+    doc = {**source, "runtime_request_config": config, "bounds": bounds}
+    reg = {
+        **previous,
+        "bounds_digest": digest(bounds),
+        "selection_id": fresh.selection_id,
+        "bound_digest": digest(config["bound"]),
+    }
+    expected = dict(
+        purpose=PURPOSE,
+        generation=2,
+        portfolio=old["portfolio"],
+        stop_id=previous["registration_id"],
+        release=head["projection"]["filegate_release_sha256"],
+        projection=source["filegate"]["revision"],
+        successor=digest(binding[revision.RECORD]),
+        registration=digest(previous),
+        from_selection=before.selection_id,
+        to_selection=fresh.selection_id,
+        bounds=digest(bounds),
+        runtime_config=digest(config),
+        manifest=digest(doc),
+        revision=old["revision"],
+        previous_manifest=digest(source),
+        new_registration=digest(reg),
+        valid_until=min(end, bounds["expires_at_unix"]),
+    )
+    if (
+        digest(approval) != digest(expected)
+        or binding["first_host"] != reg
+        or manifest.runtime_config != config
+        or asdict(manifest.bounds) != bounds
+        or manifest.filegate_revision != expected["projection"]
+    ):
+        raise ValueError("FIRST_R03_REVISION_CAP24_OWNER_SCOPE_MISMATCH")
+    return policy, {
+        **old,
+        "selection": fresh.selection_id,
+        "bounds": digest(bounds),
+        "runtime_config": digest(config),
+    }

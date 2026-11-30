@@ -1449,7 +1449,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "a54b3aa359c1123f79d2b7b453c485210fbe4bdb75d3416242169b6c82bdee83"
+      "sha256": "d23303bc8e3d0ae388b9b9e894206866babeef3a628db6b978b6a0773e8f7720"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -1964,7 +1964,7 @@
     {
       "path": "scripts/ops/n1_first_r03_cap24_transition.py",
       "before_sha256": null,
-      "sha256": "d39b77d5a842b47df525ef0baa52a3500aa98462b287ba46e80a672607b1e9f4"
+      "sha256": "76e1dad6cbef44920657a35e1a028959a197fefd80bd9233de0bdcfb2353ad3e"
     },
     {
       "path": "scripts/ops/n1_first_r03_checkout_successor.py",
@@ -1974,7 +1974,7 @@
     {
       "path": "scripts/ops/n1_first_r03_released_cap24.py",
       "before_sha256": null,
-      "sha256": "7d19fd1ad1f0d72b3feec2df3296f632fea18ea7cdd21e525976c6fde7afc742"
+      "sha256": "187bacae3b70a196379ea926e9d614cad9813b501bb1b6a333d16b41795f729d"
     },
     {
       "path": "scripts/ops/nonlive_gvef_companion_v1.py",
@@ -4027,9 +4027,14 @@
       "sha256": "1c62b331668320b1d8097f9385867d17061bfb0caa8807cdc3477986f012c762"
     },
     {
+      "path": "src/ops/n1_first_r03_revision_cap24_v1.py",
+      "before_sha256": null,
+      "sha256": "fa598e7c186acdad0689cc45bc943feeaa305e690bd261ff5ec0a2a837e17139"
+    },
+    {
       "path": "src/ops/n1_first_r03_successor_v1.py",
       "before_sha256": null,
-      "sha256": "efdb6b991ecef3cd21aff7a1fdadd067af2bbe521302597ab1bf788f3c8a9d38"
+      "sha256": "e35a074b73096f094098ca0fc7ceb34f87aa706adb5ed853d6c6d20cb1ccedcd"
     },
     {
       "path": "src/ops/n1_mac_host_service_v2.py",
@@ -6509,7 +6514,7 @@
     {
       "path": "tests/ops/test_n1_first_r03_checkout_successor.py",
       "before_sha256": null,
-      "sha256": "89531bc1215727584bf8aa232195ac4788d6f442041e054c52f4492e6a8c8060"
+      "sha256": "952ddc971267bb64e2b2fd5928294f7af9d42438b65962aec1f404be3507f2f3"
     },
     {
       "path": "tests/ops/test_n1_mac_host_service_v2.py",
