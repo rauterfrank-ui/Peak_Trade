@@ -22,6 +22,8 @@ THIRD_PURPOSE = "n1.first_r03.third_released_revision.cap24.v1"
 
 
 def renewal_contract(binding):
+    if revision.FOLLOW_RECORD in binding:
+        raise ValueError("FIRST_R03_CAP24_UNSUPPORTED_REVISION")
     if revision.THIRD_RECORD in binding:
         if (
             revision.RECORD not in binding
@@ -86,16 +88,27 @@ def predecessor(binding, head, conn, root, decision, writer, *, historical=False
     return archived_revision(binding, head, conn, root, decision, writer, parent)
 
 
+def archived_manifest(writer, manifest_digest):
+    if (
+        not isinstance(manifest_digest, str)
+        or len(manifest_digest) != 64
+        or any(c not in "0123456789abcdef" for c in manifest_digest)
+    ):
+        raise ValueError("FIRST_R03_REVISION_MANIFEST_CHANGED")
+    path = writer.root / ("first-released-revision-" + manifest_digest + ".json")
+    if path.resolve(strict=True) != path:
+        raise ValueError("FIRST_R03_REVISION_MANIFEST_REDIRECTED")
+    doc = json.loads(path.read_bytes())
+    if digest(doc) != manifest_digest:
+        raise ValueError("FIRST_R03_REVISION_MANIFEST_CHANGED")
+    return doc
+
+
 def archived_revision(binding, head, conn, root, decision, writer, parent):
     from src.ops import n1_first_r03_successor_v1 as owner, n1_mac_host_service_v2 as mac
 
     signed = _verify(binding[parent], binding["owners"]["HOST"])
-    path = writer.root / ("first-released-revision-" + signed["manifest"] + ".json")
-    if path.resolve(strict=True) != path:
-        raise ValueError("FIRST_R03_REVISION_MANIFEST_REDIRECTED")
-    doc = json.loads(path.read_bytes())
-    if digest(doc) != signed["manifest"]:
-        raise ValueError("FIRST_R03_REVISION_MANIFEST_CHANGED")
+    doc = archived_manifest(writer, signed["manifest"])
     previous = {
         **binding[owner.RECORD]["previous"],
         "checkout": signed["checkout"],

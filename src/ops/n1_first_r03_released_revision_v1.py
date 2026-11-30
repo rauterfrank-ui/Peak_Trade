@@ -42,6 +42,12 @@ THIRD_OWNER_APPROVAL = "first-r03-third-revision-owner.json"
 THIRD_OWNER_PURPOSE = "n1.first_r03.third_revision_owner_approval.v1"
 
 
+FOLLOW_RECORD = "first_r03_following_revisions"
+FOLLOW_SOURCE = "fc348dfe5d11edcc61711bda71d69d064f5e47be"
+FOLLOW_PURPOSE = "n1.first_r03.following_revision.v1"
+FOLLOW_OWNER_PURPOSE = "n1.first_r03.following_revision_owner_approval.v1"
+
+
 def verified_second_owner_target(binding, head, conn, root, decision, writer):
     from src.ops import n1_first_r03_revision_cap24_v1 as cap24
     from src.ops import n1_first_r03_successor_v1 as owner
@@ -72,11 +78,26 @@ def verified_second_owner_target(binding, head, conn, root, decision, writer):
 
 
 def _owner_target(
-    binding, root, key_root, writer, decision, parent, prior, previous, source, filename, purpose
+    binding,
+    root,
+    key_root,
+    writer,
+    decision,
+    parent,
+    prior,
+    previous,
+    source,
+    filename,
+    purpose,
+    *,
+    expected_target=None,
 ):
     third = filename == THIRD_OWNER_APPROVAL
     code = "FIRST_R03_THIRD_REVISION" if third else "FIRST_R03_SECOND_REVISION"
     key_revision = prior["revision"] if third else "HEAD"
+    if expected_target is not None:
+        code = "FIRST_R03_FOLLOW_REVISION"
+        key_revision = FOLLOW_SOURCE
     key = subprocess.run(
         ["git", "-C", key_root, "show", key_revision + ":" + OWNER_KEY],
         capture_output=True,
@@ -95,6 +116,8 @@ def _owner_target(
     target = body.get("target")
     if not isinstance(target, str) or not re.fullmatch("[0-9a-f]{40}", target):
         raise ValueError(code + "_OWNER_TARGET_INVALID")
+    if expected_target is not None and target != expected_target:
+        raise ValueError(code + "_OWNER_TARGET_MISMATCH")
     tree = _checkout_tree(root, prior["revision"], target)
     expected = dict(
         purpose=purpose,
@@ -198,6 +221,77 @@ def checked_third_revision(binding, head, conn, manifest, root, decision, writer
         signed["release"],
         owner_approval=owner_digest,
     )
+
+
+def checked_following_revisions(binding, head, conn, manifest, root, decision, writer):
+    from src.ops import n1_first_r03_revision_cap24_v1 as cap24, n1_mac_host_service_v2 as mac
+
+    links = binding[FOLLOW_RECORD]
+    if (
+        not isinstance(links, list)
+        or not links
+        or THIRD_RECORD not in binding
+        or cap24.THIRD_RECORD in binding
+    ):
+        raise ValueError("FIRST_R03_FOLLOW_REVISION_CHAIN_REQUIRED")
+    parent = binding[THIRD_RECORD]
+    anchor = _verify(parent, binding["owners"]["HOST"])
+    if anchor["target"] != FOLLOW_SOURCE:
+        raise ValueError("FIRST_R03_FOLLOW_REVISION_SOURCE_MISMATCH")
+    key_root = Path(anchor["checkout"])
+    policy, prior, previous, source = cap24.archived_revision(
+        binding, head, conn, key_root, decision, writer, THIRD_RECORD
+    )
+    for envelope in links:
+        body = _verify(envelope, binding["owners"]["HOST"])
+        if (
+            body.get("previous_signature") != digest(parent)
+            or body.get("source") != prior["revision"]
+        ):
+            raise ValueError("FIRST_R03_FOLLOW_REVISION_CHAIN_REQUIRED")
+        checkout = Path(body["checkout"])
+        doc = cap24.archived_manifest(writer, body["manifest"])
+        current = mac._parse_mac_host_manifest_v2(doc, checkout)
+        target, owner_digest = _owner_target(
+            binding,
+            checkout,
+            key_root,
+            writer,
+            decision,
+            parent,
+            prior,
+            previous,
+            source,
+            "first-r03-follow-owner-" + digest(parent) + ".json",
+            FOLLOW_OWNER_PURPOSE,
+            expected_target=current.bounds.repository_sha,
+        )
+        reg = {
+            **previous,
+            "checkout": str(checkout),
+            "repository_sha": target,
+            "bounds_digest": digest(asdict(current.bounds)),
+        }
+        policy, prior = _checked_target(
+            {**binding, "first_host": reg},
+            head,
+            current,
+            checkout,
+            decision,
+            policy,
+            prior,
+            previous,
+            source,
+            body,
+            FOLLOW_PURPOSE,
+            parent,
+            anchor["release"],
+            owner_approval=owner_digest,
+        )
+        parent, previous, source = envelope, reg, doc
+    if current != manifest or checkout != root or previous != binding["first_host"]:
+        raise ValueError("FIRST_R03_FOLLOW_REVISION_OWNER_SCOPE_MISMATCH")
+    return policy, prior
 
 
 def checked_revision(binding, head, conn, manifest, root, decision, writer):

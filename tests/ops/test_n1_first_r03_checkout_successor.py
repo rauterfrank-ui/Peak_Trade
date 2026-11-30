@@ -25,7 +25,7 @@ from tests.ops.test_full_core_current_productive_29p_cap24_bound_instrument_prov
 )
 
 
-@pytest.mark.parametrize("revision_changes", [0, 1, 2, 3])
+@pytest.mark.parametrize("revision_changes", [0, 1, 2, 3, 5])
 def test_register_one_scoped_checkout(tmp_path, monkeypatch, revision_changes):
     from tests.ops import test_first_r03_portfolio_v1 as portfolio_fixture
     from tests.ops import test_n1_first_host_v1 as host_fixture
@@ -203,7 +203,7 @@ def test_register_one_scoped_checkout(tmp_path, monkeypatch, revision_changes):
                 second=True,
                 owner_key=test_owner,
             )
-        if revision_changes == 3:
+        if revision_changes >= 3:
             source = json.loads(start.read_bytes())
             # The disposable Owner key changes the Git ID of this fixture's second checkout.
             monkeypatch.setattr(change, "THIRD_SOURCE", source["bounds"]["repository_sha"])
@@ -216,6 +216,22 @@ def test_register_one_scoped_checkout(tmp_path, monkeypatch, revision_changes):
                 source,
                 third_owner=test_owner,
             )
+        if revision_changes == 5:
+            source = json.loads(start.read_bytes())
+            monkeypatch.setattr(change, "FOLLOW_SOURCE", source["bounds"]["repository_sha"])
+            for index in (1, 2):
+                start = check_released_revision(
+                    tmp_path,
+                    monkeypatch,
+                    writer,
+                    keys["HOST"],
+                    decision,
+                    json.loads(start.read_bytes()),
+                    owner_key=test_owner,
+                    follow=index,
+                )
+            assert budget.read_bytes() == budget_bytes
+            return
         revision = mac.load_mac_host_manifest_v2(start).bounds.repository_sha
     publish("renew", revision, cap_root.parent / ("cap24-" + revision))
 
@@ -337,6 +353,7 @@ def check_released_revision(
     second=False,
     owner_key=None,
     third_owner=None,
+    follow=0,
 ):
     from src.ops import n1_first_r03_successor_v1 as owner
     from src.ops.filegate_recovery_authority_v1 import _signed
@@ -345,14 +362,16 @@ def check_released_revision(
 
     third = third_owner is not None
     root = tmp_path / ("third-target" if third else "second-target" if second else "target")
+    if follow:
+        root = tmp_path / f"follow-{follow}"
     target = target or subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     subprocess.run(
         ["git", "clone", "-q", "--shared", "--no-checkout", str(mac.REPO), str(root)], check=True
     )
-    if third:
+    if third or follow:
         target = source["bounds"]["repository_sha"]
     subprocess.run(["git", "-C", root, "checkout", "-q", "--detach", target], check=True)
-    if second or third:
+    if second or third or follow:
         if third:
             owner_key = third_owner
         (root / change.OWNER_KEY).write_text(bytes(owner_key.verify_key).hex() + "\n")
@@ -423,6 +442,9 @@ def check_released_revision(
         "checkout": str(root),
         "repository_sha": target,
     }
+    if follow:
+        parents = binding.get(change.FOLLOW_RECORD, [])
+        immediate = parents[-1] if parents else binding[change.THIRD_RECORD]
     body = dict(
         purpose=change.THIRD_PURPOSE
         if third
@@ -460,7 +482,10 @@ def check_released_revision(
         runtime_config=digest(cfg),
     )
 
-    if second or third:
+    if follow:
+        body.update(purpose=change.FOLLOW_PURPOSE, previous_signature=digest(immediate))
+
+    if second or third or follow:
         owner_body = dict(
             purpose=change.THIRD_OWNER_PURPOSE if third else change.OWNER_PURPOSE,
             status="OWNER_APPROVED",
@@ -479,17 +504,23 @@ def check_released_revision(
             selection_history_only=body["selection_history_only"],
         )
         owner_path = writer.root / (change.THIRD_OWNER_APPROVAL if third else change.OWNER_APPROVAL)
+        if follow:
+            owner_path = writer.root / ("first-r03-follow-owner-" + digest(immediate) + ".json")
+            owner_body["purpose"] = change.FOLLOW_OWNER_PURPOSE
         envelope = _signed(owner_body, owner_key)
         owner_path.write_text(json.dumps(envelope))
-        if third:
+        if third or follow:
             body["owner_approval"] = digest(envelope)
 
     record = change.THIRD_RECORD if third else change.SECOND_RECORD if second else change.RECORD
 
+    if follow:
+        record = change.FOLLOW_RECORD
+
     def persist(payload, registration, *, chain=None):
         stored = {
             **(binding if chain is None else chain),
-            record: _signed(payload, key),
+            record: [*parents, _signed(payload, key)] if follow else _signed(payload, key),
             "first_host": registration,
         }
         with writer._database() as conn, conn:
@@ -519,6 +550,59 @@ def check_released_revision(
         == target
     )
     assert owner.scoped_baseline(root, target, decision) == decision["baseline_origin_main_sha"]
+    if follow:
+        from src.ops import n1_first_r03_revision_cap24_v1 as cap24
+
+        with pytest.raises(ValueError, match="UNSUPPORTED_REVISION"):
+            cap24.renewal_contract({**binding, change.FOLLOW_RECORD: [immediate]})
+        owner_path.unlink()
+        with pytest.raises(ValueError, match="OWNER_APPROVAL_REQUIRED"):
+            readback()
+        # The fixture makes an empty commit, so its parent has the same tree.
+        assert (
+            subprocess.check_output(
+                ["git", "-C", root, "rev-parse", "HEAD^^{tree}"], text=True
+            ).strip()
+            == body["tree"]
+        )
+        for field, value in (("target", body["source"]), ("target_tree", "0" * 40)):
+            bad = _signed({**owner_body, field: value}, owner_key)
+            owner_path.write_text(json.dumps(bad))
+            persist({**body, "owner_approval": digest(bad)}, reg)
+            with pytest.raises(ValueError, match="OWNER_(TARGET|APPROVAL)_MISMATCH"):
+                readback()
+        owner_path.write_text(json.dumps(envelope))
+        persist(body, reg, chain={k: v for k, v in binding.items() if k != change.THIRD_RECORD})
+        with pytest.raises(ValueError, match="CHAIN_REQUIRED"):
+            readback()
+        persist({**body, "previous_signature": digest(binding[change.SECOND_RECORD])}, reg)
+        with pytest.raises(ValueError, match="CHAIN_REQUIRED"):
+            readback()
+        persist(body, reg)
+        assert readback() == target
+        report = tmp_path / f"follow-{follow}-readback.json"
+        report.write_text(
+            json.dumps(
+                dict(
+                    owner_go=readback(),
+                    registration=writer.first_host_registration_v1()["repository_sha"],
+                    marker=json.loads(marker.read_bytes())["repository_sha"],
+                    checkout=target,
+                    tree=body["tree"],
+                    parent=digest(immediate),
+                )
+            )
+        )
+        assert (
+            len(
+                {
+                    json.loads(report.read_bytes())[k]
+                    for k in ("owner_go", "registration", "marker", "checkout")
+                }
+            )
+            == 1
+        )
+        return manifest_path
     for field in (
         "target",
         "stop_id",
