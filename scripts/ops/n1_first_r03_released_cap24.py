@@ -9,7 +9,9 @@ from scripts.ops.n1_first_r03_cap24_transition import _candidate, _publish_once
 from scripts.ops.n1_first_r03_checkout_successor import _document
 from src.ops import n1_mac_host_service_v2 as mac
 from src.ops import n1_first_r03_successor_v1 as owner
-from src.ops.filegate_recovery_authority_v1 import _signed
+from src.ops import n1_first_r03_revision_cap24_v1 as revision_cap24
+from src.ops import n1_first_r03_released_revision_v1 as revision
+from src.ops.filegate_recovery_authority_v1 import _signed, _verify
 from src.ops.managed_fault_recovery_v1 import _read_managed_signing_key
 from src.ops.managed_filegate_v1 import canonical_json_text
 from src.ops.productive_reconciliation_runtime_binding_v1.persistence_v1 import (
@@ -35,7 +37,19 @@ def transition(manifest_path, *, stop_id, expected=None, host_seed_path=None, cl
     decision = mac.load_bounded_continuous_run_owner_go_decision_v1()
     with writer._lock(), writer._database(readonly=expected is None) as conn:
         binding, head = writer._head(conn)
-        _, old = owner.checked_record(binding, decision)
+        after_revision = revision.RECORD in binding
+        record = revision_cap24.RECORD if after_revision else owner.G2_RECORD
+        if after_revision:
+            _, old, previous, source_doc = revision_cap24.predecessor(
+                binding, head, conn, mac.REPO, decision, writer
+            )
+            if record not in binding and binding["first_host"] != previous:
+                raise ValueError("FIRST_R03_RELEASED_CAP24_PREDECESSOR_MISMATCH")
+        else:
+            if revision_cap24.RECORD in binding:
+                raise ValueError("FIRST_R03_CAP24_MISSING_REVISION")
+            _, old = owner.checked_record(binding, decision)
+            previous = {**binding[owner.RECORD]["previous"], "bounds_digest": old["bounds"]}
         release = owner.released_generation(conn, head, stop_id)
         reg = binding["first_host"]
         marker = m.state_root / HOST_MARKER
@@ -56,10 +70,9 @@ def transition(manifest_path, *, stop_id, expected=None, host_seed_path=None, cl
             key = _read_managed_signing_key(host_seed_path)
             if bytes(key.verify_key).hex() != binding["owners"]["HOST"]:
                 raise ValueError("FIRST_R03_CAP24_HOST_SIGNER_MISMATCH")
-        previous = {**binding[owner.RECORD]["previous"], "bounds_digest": old["bounds"]}
-        stored = binding.get(owner.G2_RECORD)
+        stored = binding.get(record)
         if stored:
-            body = stored["body"]
+            body = _verify(stored, binding["owners"]["HOST"])
             if (
                 expected != digest(body)
                 or body["release"] != release
@@ -117,6 +130,17 @@ def transition(manifest_path, *, stop_id, expected=None, host_seed_path=None, cl
                 runtime_config=digest(config),
                 manifest=digest(doc),
             )
+            reg = {**previous, "bounds_digest": body["bounds"], "selection_id": fresh.selection_id}
+            if after_revision:
+                reg["bound_digest"] = digest(config["bound"])
+                body.update(
+                    purpose=revision_cap24.PURPOSE,
+                    successor=digest(binding[revision.RECORD]),
+                    revision=old["revision"],
+                    previous_manifest=digest(source_doc),
+                    new_registration=digest(reg),
+                    valid_until=min(end, m.bounds.expires_at_unix),
+                )
             if clock() >= min(end, m.bounds.expires_at_unix):
                 raise ValueError("FIRST_R03_CAP24_OUTSIDE_WINDOW")
             if expected is None:
@@ -132,10 +156,14 @@ def transition(manifest_path, *, stop_id, expected=None, host_seed_path=None, cl
             mac._require_cap24(
                 request.request["config"], request.request["bound"], old["revision"], now=clock()
             )
-            binding[owner.G2_RECORD] = _signed(body, key)
-            reg = {**previous, "bounds_digest": body["bounds"], "selection_id": fresh.selection_id}
+            binding[record] = _signed(body, key)
             binding["first_host"] = reg
-            owner.checked_record(binding, decision)
+            if after_revision:
+                revision_cap24.checked_renewal(
+                    binding, head, conn, reloaded, mac.REPO, decision, writer, now=clock()
+                )
+            else:
+                owner.checked_record(binding, decision)
             if clock() >= min(end, m.bounds.expires_at_unix) or writer._has_pending_kill():
                 raise ValueError("FIRST_R03_CAP24_PLAN_EXPIRED")
             with conn:
@@ -145,6 +173,17 @@ def transition(manifest_path, *, stop_id, expected=None, host_seed_path=None, cl
                 )
         path = writer.root / ("first-released-cap24-" + body["manifest"] + ".json")
         _document(path, body["manifest"])
+        if after_revision and stored:
+            revision_cap24.checked_renewal(
+                binding,
+                head,
+                conn,
+                mac.load_mac_host_manifest_v2(path),
+                mac.REPO,
+                decision,
+                writer,
+                now=clock(),
+            )
         if not marker.is_symlink() and json.loads(marker.read_bytes()) == previous:
             require_initial_sources(previous, binding["scope"])
             writer._publish_json(marker, reg)

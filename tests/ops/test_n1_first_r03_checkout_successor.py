@@ -178,15 +178,17 @@ def test_register_one_scoped_checkout(tmp_path, monkeypatch, revision_change):
     start = tmp_path / "active.json"
     start.write_text(json.dumps(active))
     if revision_change:
-        check_released_revision(tmp_path, monkeypatch, writer, keys["HOST"], decision, active)
-        assert budget.read_bytes() == budget_bytes
-        return
+        start = check_released_revision(
+            tmp_path, monkeypatch, writer, keys["HOST"], decision, active
+        )
+        revision = mac.load_mac_host_manifest_v2(start).bounds.repository_sha
     publish("renew", revision, cap_root.parent / ("cap24-" + revision))
 
     def renew(**kw):
         return released.transition(start, stop_id=sid, **kw)
 
-    expected = renew()["transition_digest"]
+    plan = renew()
+    expected = plan["transition_digest"]
     with pytest.raises(ValueError, match="PLAN_CHANGED"):
         renew(expected="0" * 64, host_seed_path=seed)
     with monkeypatch.context() as fault:
@@ -194,6 +196,9 @@ def test_register_one_scoped_checkout(tmp_path, monkeypatch, revision_change):
         with pytest.raises(OSError, match="interrupted"):
             renew(expected=expected, host_seed_path=seed)
     assert json.loads(marker.read_bytes()) != writer.first_host_registration_v1()
+    pending_manifest = writer.root / ("first-released-cap24-" + plan["plan"]["manifest"] + ".json")
+    with pytest.raises(ValueError, match="OWNER_SCOPE_MISMATCH"):
+        mac.mac_host_service_v2(action="validate", manifest_path=pending_manifest)
     with pytest.raises(ValueError, match="OWNER_SCOPE_MISMATCH"):
         mac.mac_host_service_v2(action="validate", manifest_path=start)
     done = renew(expected=expected, host_seed_path=seed)
@@ -209,9 +214,32 @@ def test_register_one_scoped_checkout(tmp_path, monkeypatch, revision_change):
     with writer._database(readonly=True) as conn:
         binding, head = writer._head(conn)
         assert head["generation"] == 2 and head["stop"] is None
-        assert (
-            binding[owner_scope.G2_RECORD]["body"]["to_selection"] == registration["selection_id"]
-        )
+        from src.ops import n1_first_r03_revision_cap24_v1 as follow
+        from src.ops import n1_first_r03_released_revision_v1 as change
+
+        record = follow.RECORD if revision_change else owner_scope.G2_RECORD
+        signed = binding[record]["body"]
+        assert signed["to_selection"] == registration["selection_id"]
+        if revision_change:
+            _, owner_record = follow.checked_renewal(
+                binding, head, conn, rebuilt, mac.REPO, decision, writer
+            )
+            request = rebuilt.prepare_request(1, rebuilt.state_root / "attempts/1")
+            host_bound = request.request["bound"]
+            mac._require_cap24(request.request["config"], host_bound, revision, now=time.time())
+            selections = dict(
+                host=host_bound.selection_id,
+                owner_go=owner_record["selection"],
+                registration=registration["selection_id"],
+                marker=json.loads(marker.read_bytes())["selection_id"],
+            )
+            assert set(selections.values()) == {signed["to_selection"]}
+            assert signed["from_selection"] != signed["to_selection"]
+            assert signed["successor"] == first_host_digest(binding[change.RECORD])
+            assert signed["revision"] == revision == registration["repository_sha"]
+            assert registration["bound_digest"] == first_host_digest(
+                rebuilt.runtime_config["bound"]
+            )
         assert not conn.execute("SELECT 1 FROM events WHERE kind='FIRST_ATTEMPT'").fetchone()
     checks = mac.mac_host_service_v2(action="validate", manifest_path=renewed_path)
     assert {"owner_go", "cap24", "request", "checkpoint", "filegate"}.isdisjoint(
@@ -220,6 +248,42 @@ def test_register_one_scoped_checkout(tmp_path, monkeypatch, revision_change):
     assert checks["runtime_ports_opened"] is False
     with pytest.raises(ValueError, match="OWNER_SCOPE_MISMATCH"):
         mac.mac_host_service_v2(action="validate", manifest_path=start)
+    if revision_change:
+        from src.ops.filegate_recovery_authority_v1 import _signed
+        from src.ops.managed_filegate_v1 import canonical_json_text
+
+        bad = {**binding, record: _signed({**signed, "successor": "0" * 64}, keys["HOST"])}
+        with writer._database() as conn, conn:
+            conn.execute(
+                "UPDATE authority SET binding=? WHERE singleton=1", (canonical_json_text(bad),)
+            )
+        with pytest.raises(ValueError, match="REVISION_CAP24_OWNER_SCOPE_MISMATCH"):
+            mac.mac_host_service_v2(action="validate", manifest_path=renewed_path)
+        with writer._database() as conn, conn:
+            conn.execute(
+                "UPDATE authority SET binding=? WHERE singleton=1", (canonical_json_text(binding),)
+            )
+        report = tmp_path / "cap24-readback.json"
+        report.write_text(
+            json.dumps(
+                dict(
+                    offline=True,
+                    revision=revision,
+                    stop_id=sid,
+                    generation=2,
+                    release=signed["release"],
+                    signed_revision_parent=signed["successor"],
+                    selection=selections,
+                    native=host_bound.venue_native_id,
+                    ranking=host_bound.ranking_snapshot_id,
+                    universe=host_bound.universe_snapshot_id,
+                    owner_go_accepted="owner_go" not in checks["blockers"],
+                    runtime_ports_opened=checks["runtime_ports_opened"],
+                ),
+                indent=2,
+            )
+        )
+        assert json.loads(report.read_bytes())["selection"] == selections
     assert budget.read_bytes() == budget_bytes
 
 
@@ -268,7 +332,7 @@ def check_released_revision(tmp_path, monkeypatch, writer, key, decision, source
         filegate_authority_root=writer.root,
         filegate_revision=source["filegate"]["revision"],
     )
-    manifest_path = tmp_path / "revision-manifest.json"
+    manifest_path = writer.root / ("first-released-revision-" + digest(doc) + ".json")
     manifest_path.write_text(json.dumps(doc))
     with writer._database(readonly=True) as conn:
         binding, head = writer._head(conn)
@@ -356,3 +420,4 @@ def check_released_revision(tmp_path, monkeypatch, writer, key, decision, source
     checks = mac.mac_host_service_v2(action="validate", manifest_path=manifest_path)
     assert "owner_go" not in checks["blockers"] and "request" not in checks["blockers"], checks
     assert "cap24" in checks["blockers"] and checks["runtime_ports_opened"] is False
+    return manifest_path

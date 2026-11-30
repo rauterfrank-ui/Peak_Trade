@@ -8,8 +8,7 @@ ordinary Mac host entry point and all its existing admission checks.
 """
 
 import argparse
-from dataclasses import asdict, replace
-from datetime import datetime, timezone
+from dataclasses import asdict
 import json
 from pathlib import Path
 import sys
@@ -24,6 +23,7 @@ if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(checkout))
 
 from src.ops import n1_mac_host_service_v2 as mac
+from src.ops.n1_first_r03_revision_cap24_v1 import candidate_from_root as _candidate_from_root
 from src.ops.filegate_recovery_authority_v1 import _signed, _verify
 from src.ops.gates.risk_gate import canonical_kill_switch_state_path
 from src.ops.managed_fault_recovery_v1 import _read_managed_signing_key
@@ -44,43 +44,6 @@ def _candidate(manifest, bound, now):
         bound,
         now,
     )
-
-
-def _candidate_from_root(root, revision, bound, now):
-    epoch = datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    publication = mac.inspect_selection_v1(
-        productivity_root=root,
-        repository_sha=revision,
-        binding_epoch=epoch,
-    )
-    selected = publication.selection
-    start, end = (
-        datetime.strptime(t, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
-        for t in (selected.valid_from, selected.valid_until)
-    )
-    if not start.timestamp() <= now < end.timestamp():
-        raise ValueError("FIRST_R03_CAP24_OUTSIDE_WINDOW")
-    if (
-        selected.venue_native_id != bound.venue_native_id
-        or selected.instrument_id != bound.instrument_id
-        or selected.selection_id == bound.selection_id
-        or selected.open_position_present
-        or selected.selected_future_count != 1
-        or selected.max_positions_effective != 1
-    ):
-        raise ValueError("FIRST_R03_CAP24_SUCCESSOR_INVALID")
-    return replace(
-        bound,
-        selection_id=selected.selection_id,
-        selection_integrity_digest=selected.integrity_digest,
-        selection_state=selected.state,
-        ranking_snapshot_id=publication.ranking.ranking_snapshot_id,
-        ranking_integrity_digest=publication.ranking.integrity_digest,
-        ranking_policy_id=selected.ranking_policy_id,
-        ranking_policy_version=selected.ranking_policy_version,
-        upstream_rank_order_witness=selected.upstream_rank_order_witness,
-        universe_snapshot_id=publication.universe.snapshot_id,
-    ), end.timestamp()
 
 
 def _plan(manifest, stop, registration, journal, clock):

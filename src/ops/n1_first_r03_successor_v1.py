@@ -6,6 +6,7 @@ from dataclasses import asdict
 import json
 
 from src.ops import n1_first_r03_released_revision_v1 as released_revision
+from src.ops import n1_first_r03_revision_cap24_v1 as revision_cap24
 from src.ops.filegate_recovery_authority_v1 import _verify
 from src.ops.managed_filegate_v1 import configured_filegate_writer_v1
 from src.ops.n1_first_host_v1 import HOST_MARKER, first_host_digest
@@ -128,8 +129,16 @@ def registered_owner_scope(manifest, root, decision):
         with writer._database(readonly=True) as conn:
             conn.execute("BEGIN")
             binding, head = writer._head(conn)
-            if RECORD in binding or released_revision.RECORD in binding:
-                if released_revision.RECORD in binding:
+            if (
+                RECORD in binding
+                or released_revision.RECORD in binding
+                or revision_cap24.RECORD in binding
+            ):
+                if revision_cap24.RECORD in binding:
+                    policy, body = revision_cap24.checked_renewal(
+                        binding, head, conn, manifest, root, decision, writer
+                    )
+                elif released_revision.RECORD in binding:
                     policy, body = released_revision.checked_revision(
                         binding, head, conn, manifest, root, decision, writer
                     )
