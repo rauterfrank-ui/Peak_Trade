@@ -7,12 +7,12 @@ from dataclasses import dataclass
 from decimal import Decimal, ROUND_DOWN, InvalidOperation
 from typing import Any, Mapping
 
-from src.ops.okx_europe_adapter_lifecycle_contract_v0 import (
+from src.ops.okx_client_order_id_v1 import (
     CLIENT_ORDER_ID_ALLOWED_PATTERN,
     CLIENT_ORDER_ID_MAX_LENGTH,
     build_client_order_id,
 )
-from src.ops.section_11_12_8_actual_productive_testnet_campaign_run_start_v1.okx_response_mapper_v1 import (
+from src.ops.okx_order_body_v1 import (
     OkxResponseMapperError,
     build_venue_native_order_body_v1,
 )

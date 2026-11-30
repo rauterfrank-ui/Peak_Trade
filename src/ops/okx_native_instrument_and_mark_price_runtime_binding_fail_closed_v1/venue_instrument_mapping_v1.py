@@ -7,7 +7,7 @@ import json
 from dataclasses import asdict, dataclass
 from typing import Any, Mapping, Sequence
 
-from src.ops.bounded_futures_testnet_venue_binding_v0 import (
+from src.ops.okx_europe_xperp_production_binding_v0 import (
     PRODUCTION_INSTRUMENT_TYPE,
     PRODUCTION_RULE_TYPE,
     PRODUCTION_SETTLEMENT_ASSET,
@@ -21,12 +21,7 @@ from src.ops.okx_native_instrument_and_mark_price_runtime_binding_fail_closed_v1
 from src.ops.okx_native_instrument_and_mark_price_runtime_binding_fail_closed_v1.error_classes_v1 import (
     MarketDataBindingErrorV1,
 )
-from src.ops.okx_native_instrument_and_mark_price_runtime_binding_fail_closed_v1.i17_shadow_instrument_v1 import (
-    SOPH_I17,
-    RANKED_SWAP_SCOPES,
-    SOPH_I17_ARCHIVED_SLOT5,
-    I17ShadowInstrumentV1,
-)
+from .instrument_scope_v1 import I17ShadowInstrumentV1
 from src.ops.okx_native_instrument_and_mark_price_runtime_binding_fail_closed_v1.public_instruments_validation_v1 import (
     validate_venue_instrument_in_public_inventory_v1,
 )
@@ -69,7 +64,10 @@ def resolve_okx_venue_instrument_mapping_v1(
     if venue != AUTHORIZED_VENUE:
         raise MarketDataBindingErrorV1("CANONICAL_INSTRUMENT_MAPPING_MISSING", f"venue={venue}")
 
-    if i17_scope in RANKED_SWAP_SCOPES:
+    if i17_scope is not None:
+        from . import i17_shadow_instrument_v1 as i17
+
+    if i17_scope is not None and i17_scope in i17.RANKED_SWAP_SCOPES:
         scope = i17_scope
         row = validate_venue_instrument_in_public_inventory_v1(
             venue_instrument_id=scope.native_id,
@@ -97,13 +95,13 @@ def resolve_okx_venue_instrument_mapping_v1(
             "CANONICAL_INSTRUMENT_MAPPING_MISSING", "binding_instrument_empty"
         )
 
-    if i17_scope in (SOPH_I17, SOPH_I17_ARCHIVED_SLOT5):
-        if canonical_instrument_id != SOPH_I17.canonical_id:
+    if i17_scope is not None and i17_scope in (i17.SOPH_I17, i17.SOPH_I17_ARCHIVED_SLOT5):
+        if canonical_instrument_id != i17.SOPH_I17.canonical_id:
             raise MarketDataBindingErrorV1(
                 "CANONICAL_INSTRUMENT_MAPPING_MISSING", canonical_instrument_id
             )
         row = validate_venue_instrument_in_public_inventory_v1(
-            venue_instrument_id=SOPH_I17.native_id,
+            venue_instrument_id=i17.SOPH_I17.native_id,
             instruments_inventory=instruments_inventory,
             expected_inst_type="FUTURES",
         )
@@ -119,10 +117,12 @@ def resolve_okx_venue_instrument_mapping_v1(
                 "settleCcy",
             )
         ) != ("FUTURES", "SOPH-USD_UM_XPERP", "SOPH-USD", "xperp", "linear", "SOPH", "USD"):
-            raise MarketDataBindingErrorV1("VENUE_INSTRUMENT_RESPONSE_MISMATCH", SOPH_I17.native_id)
+            raise MarketDataBindingErrorV1(
+                "VENUE_INSTRUMENT_RESPONSE_MISMATCH", i17.SOPH_I17.native_id
+            )
         return _build_mapping(
-            canonical_instrument_id=SOPH_I17.canonical_id,
-            venue_instrument_id=SOPH_I17.native_id,
+            canonical_instrument_id=i17.SOPH_I17.canonical_id,
+            venue_instrument_id=i17.SOPH_I17.native_id,
             mapping_source=f"I17_SHADOW_{i17_scope.lane_id}_INSTRUMENT_SCOPE",
         )
 

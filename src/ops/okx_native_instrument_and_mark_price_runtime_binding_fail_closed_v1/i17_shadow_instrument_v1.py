@@ -1,22 +1,12 @@
 """The exact instrument scopes of the existing I17 observation path."""
 
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import replace
 
 from src.ops.okx_native_instrument_and_mark_price_runtime_binding_fail_closed_v1.constants_v1 import (
     CANONICAL_INSTRUMENT_ID,
 )
-
-
-@dataclass(frozen=True)
-class I17ShadowInstrumentV1:
-    canonical_id: str
-    native_id: str
-    base: str
-    lane_id: str | None = None
-    instrument_type: str = "FUTURES"
-    settlement_currency: str = "USD"
-    contract_family: str = "xperp"
+from .instrument_scope_v1 import I17ShadowInstrumentV1
 
 
 ETH_I17 = I17ShadowInstrumentV1(CANONICAL_INSTRUMENT_ID, CANONICAL_INSTRUMENT_ID, "ETH")

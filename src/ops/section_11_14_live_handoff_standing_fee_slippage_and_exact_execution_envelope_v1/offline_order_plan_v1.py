@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Mapping
 
-from src.ops.section_11_12_8_actual_productive_testnet_campaign_run_start_v1.okx_response_mapper_v1 import (
+from src.ops.okx_order_body_v1 import (
     OkxResponseMapperError,
     build_venue_native_order_body_v1,
 )

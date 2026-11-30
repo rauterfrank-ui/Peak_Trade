@@ -137,7 +137,7 @@ def canonical_graph_nodes_v1() -> tuple[GraphNodeV1, ...]:
         GraphNodeV1(
             node_id="CLIENT_ORDER_ID",
             role="CLIENT_ORDER_ID",
-            path="src/ops/okx_europe_adapter_lifecycle_contract_v0.py",
+            path="src/ops/okx_client_order_id_v1.py",
             symbol="build_client_order_id",
             required_name_tokens=("CLIENT_ORDER_ID",),
             classification="INTEGRATED_COMPONENT",

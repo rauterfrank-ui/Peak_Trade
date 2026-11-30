@@ -125,6 +125,7 @@ from src.governance.capital_risk_sizing_v1 import (
     evaluate_capital_risk_sizing_v1,
 )
 from trading.master_v2.capital_risk_sizing_historical_default_deauthorization_v1 import (
+    REASON_CAPITAL_RISK_CONTEXT_UNRESOLVED,
     REASON_PRODUCTIVE_CAPITAL_RISK_LIMITS_UNRESOLVED,
 )
 from trading.master_v2.capital_risk_sizing_offline_replay_binding_adapter_v0 import (
@@ -417,6 +418,9 @@ def _rebound_replay_with_sizing_decision_v1(
     quantity_status = _quantity_status_from_sizing_v1(sizing_decision)
     bound_evidence = replace(
         evidence,
+        reason_codes=tuple(
+            code for code in evidence.reason_codes if code != REASON_CAPITAL_RISK_CONTEXT_UNRESOLVED
+        ),
         quantity_status=quantity_status,
         quantity_provenance_ref=quantity_provenance_ref,
         risk_sizing_ref=risk_sizing_ref,

@@ -11,11 +11,16 @@ only unless separately ratified.
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Mapping
 
+from src.ops.okx_client_order_id_v1 import (
+    CLIENT_ORDER_ID_ALLOWED_PATTERN,
+    CLIENT_ORDER_ID_MAX_LENGTH,
+    build_client_order_id as build_client_order_id,
+    environment_namespace,
+)
 from src.ops.bounded_futures_testnet_venue_binding_v0 import (
     DEMO_REFERENCE_INSTRUMENT_ID,
     PRODUCTION_INSTRUMENT_ID,
@@ -47,8 +52,6 @@ AUTOMATIC_ORDER_RESEND_ALLOWED = False
 AUTOMATIC_INSTRUMENT_ROLLOVER_ALLOWED = False
 UNKNOWN_REMOTE_STATE_FAIL_CLOSED = True
 
-CLIENT_ORDER_ID_MAX_LENGTH = 32
-CLIENT_ORDER_ID_ALLOWED_PATTERN = re.compile(r"^[A-Za-z0-9]+$")
 
 OKX_DOCUMENTED_ORDER_STATES: frozenset[str] = frozenset(
     {
@@ -405,35 +408,6 @@ def validate_auth_capability(contract: AuthCapabilityContract) -> list[str]:
         if contract.runtime_go_required:
             reasons.append("TRADE_CAPABILITY must not imply runtime GO")
     return reasons
-
-
-def environment_namespace(environment: str) -> str:
-    normalized = environment.strip().lower()
-    if normalized in {"production", "prod", "live"}:
-        return "prod"
-    if normalized in {"shadow", "paper", "testnet", "demo"}:
-        return "demo"
-    return normalized or "unknown"
-
-
-def build_client_order_id(
-    *,
-    run_id: str,
-    session_id: str,
-    intent_id: str,
-    environment: str,
-    instrument_id: str,
-    sequence: int = 0,
-) -> str:
-    run_short = re.sub(r"[^a-f0-9]", "", run_id.lower())[:8] or "00000000"
-    intent_short = re.sub(r"[^a-f0-9]", "", intent_id.lower())[:8] or "00000000"
-    env_ns = environment_namespace(environment)
-    seq = format(sequence, "02x")[-2:]
-    candidate = f"ptokxe{env_ns}{run_short}{intent_short}{seq}"
-    if len(candidate) > CLIENT_ORDER_ID_MAX_LENGTH:
-        overflow = len(candidate) - CLIENT_ORDER_ID_MAX_LENGTH
-        candidate = candidate[overflow:]
-    return candidate[:CLIENT_ORDER_ID_MAX_LENGTH]
 
 
 def validate_client_order_id_contract(contract: ClientOrderIdContract) -> list[str]:

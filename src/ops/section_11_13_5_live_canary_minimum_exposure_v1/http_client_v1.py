@@ -11,9 +11,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
-from src.ops.section_11_13_3_live_shadow_with_exchange_reconciliation_v1.binding_v1 import (
-    normalize_rest_host,
-)
+from src.ops.rest_host_v1 import normalize_rest_host
 from src.ops.section_11_13_5_live_canary_minimum_exposure_v1.constants_v1 import (
     ENDPOINT_CANCEL,
     ENDPOINT_SUBMIT,

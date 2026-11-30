@@ -29,7 +29,7 @@ from src.ops.full_core_live_path_composition_root_v1.models_v1 import VenuePlanC
 from src.ops.full_core_live_path_composition_root_v1.current_productive_venue_plan_td_mode_and_order_environment_authority_v1 import (
     resolve_current_productive_order_environment_v1,
 )
-from src.ops.section_11_12_8_actual_productive_testnet_campaign_run_start_v1.okx_response_mapper_v1 import (
+from src.ops.okx_order_body_v1 import (
     build_venue_native_order_body_v1,
 )
 

@@ -319,10 +319,10 @@ def test_cycle_b_downstream_enter_29p_29q_venue_plan_envelope_without_permit() -
     )
     assert cycle_b.decision_outcome == "enter_long"
     assert cycle_b.replay is not None
-    # MV2 host wires simulated-economics CRS boundary before integrated replay.
-    assert cycle_b.replay.intermediate.capital_risk_sizing_decision is not None
+    assert cycle_b.replay.intermediate.capital_risk_sizing_decision is None
+    assert cycle_b.replay.intermediate.canonical_order_intent is None
     assert str(cycle_b.replay.intermediate.capital_risk_mode) == CAPITAL_RISK_MODE_OFFLINE_ALGEBRA
-    assert REASON_CAPITAL_RISK_CONTEXT_UNRESOLVED not in cycle_b.replay.evidence.reason_codes
+    assert REASON_CAPITAL_RISK_CONTEXT_UNRESOLVED in cycle_b.replay.evidence.reason_codes
 
     join = _join(
         replay=cycle_b.replay,
@@ -334,6 +334,7 @@ def test_cycle_b_downstream_enter_29p_29q_venue_plan_envelope_without_permit() -
     assert join.capital_risk_mode == CAPITAL_RISK_MODE_LIVE_ACCOUNT_BOUND
     rebound = join.replay
     assert rebound is not None
+    assert REASON_CAPITAL_RISK_CONTEXT_UNRESOLVED not in rebound.evidence.reason_codes
     sizing = rebound.intermediate.capital_risk_sizing_decision
     assert sizing is not None
     assert str(getattr(sizing.outcome, "value", sizing.outcome)) == "PASS"
@@ -376,7 +377,8 @@ def test_natural_enter_via_live_29p_join_reaches_envelope_without_permit() -> No
     )
     assert cycle_b.decision_outcome == "enter_long"
     assert cycle_b.replay is not None
-    assert cycle_b.replay.intermediate.capital_risk_sizing_decision is not None
+    assert cycle_b.replay.intermediate.capital_risk_sizing_decision is None
+    assert cycle_b.replay.intermediate.canonical_order_intent is None
     assert cycle_b.replay.intermediate.capital_risk_mode == CAPITAL_RISK_MODE_OFFLINE_ALGEBRA
     join = _join(
         replay=cycle_b.replay,
@@ -386,6 +388,7 @@ def test_natural_enter_via_live_29p_join_reaches_envelope_without_permit() -> No
     assert join.status == STATUS_PASS
     rebound = join.replay
     assert rebound is not None
+    assert REASON_CAPITAL_RISK_CONTEXT_UNRESOLVED not in rebound.evidence.reason_codes
     sizing = rebound.intermediate.capital_risk_sizing_decision
     assert sizing is not None
     assert str(getattr(sizing.outcome, "value", sizing.outcome)) == "PASS"

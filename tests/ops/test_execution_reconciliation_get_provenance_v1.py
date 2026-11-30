@@ -2143,10 +2143,9 @@ def test_owned_entry_proof_reaches_original_position_episode(
     }
     if with_history:
         position.update(posId="8923", cTime=str(filled_at), ccy="USDT")
-    if fault in {
-        "occupied-mark-direct-funded-booked",
-        "occupied-mark-direct-funded-exception-close",
-    }:
+    if (fault or "").startswith("occupied-mark-direct-funded-booked") or (
+        fault == "occupied-mark-direct-funded-exception-close"
+    ):
         position.update(posId="8923", cTime=str(filled_at), ccy="USDT", fee="-0.03")
     host.fetch = _fetch(uid=scope.account, positions=(position,))
 
@@ -3096,6 +3095,9 @@ def _assert_authenticated_occupied_mark_close(
         authenticated_entry=AuthenticatedEntryEpisodeRequestV1(proof_root, proof),
     )
     if direct:
+        from src.ops.full_core_live_path_composition_root_v1 import (
+            current_productive_master_v2_runtime_cycle_v1 as mv2_host,
+        )
         from src.ops.full_core_live_path_composition_root_v1.envelope_bound_external_effect_send_seam_v1 import (
             _payload_from_envelope_v1,
         )
@@ -3104,6 +3106,15 @@ def _assert_authenticated_occupied_mark_close(
             assert_envelope_unmodified_v1,
         )
         from tests.ops.test_bounded_multislot_connected_cycle_v1 import ports
+
+        def reject_simulated_sizing(*args, **kwargs):
+            pytest.fail("occupied live cycle requested simulated capital")
+
+        monkeypatch.setattr(
+            mv2_host,
+            "_wire_simulated_economics_crs_boundary_onto_replay_input_v1",
+            reject_simulated_sizing,
+        )
 
         def pretrade_inputs(decision_epoch, pretrade_cycle_id):
             observed_at = NOW.isoformat()
@@ -3174,10 +3185,9 @@ def _assert_authenticated_occupied_mark_close(
             assert Decimal(body["sz"]) == abs(
                 reversal.target_contracts - reversal.current_contracts
             )
-            if funding_case in {
+            if funding_case.startswith("-funded-booked") or funding_case in {
                 "-funded-timeout",
                 "-funded-revoked",
-                "-funded-booked",
                 "-funded-exception-close",
             }:
 

@@ -59,10 +59,7 @@ EXPOSURE = REPO_ROOT / "src/ops/section_11_13_5_live_canary_minimum_exposure_v1/
 SUBMIT_TRANSPORT = (
     REPO_ROOT / "src/ops/section_11_13_5_live_canary_minimum_exposure_v1/submit_transport_v1.py"
 )
-MAPPER = (
-    REPO_ROOT
-    / "src/ops/section_11_12_8_actual_productive_testnet_campaign_run_start_v1/okx_response_mapper_v1.py"
-)
+MAPPER = REPO_ROOT / "src/ops/okx_order_body_v1.py"
 OWNER_GO = "PEAK_TRADE_POST_6149_MAX_SIZE_NORMALIZATION_ADJUDICATION_V1"
 SEE_ALSO = (
     "SEE_ALSO_POST_6149_MAX_SIZE_NORMALIZATION_ADJUDICATION="

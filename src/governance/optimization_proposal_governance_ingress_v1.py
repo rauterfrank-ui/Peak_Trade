@@ -22,8 +22,8 @@ from src.experiments.canonical_optimizable_envelope_v1 import (
     OptimizableEnvelopeResolveRequestV1,
     resolve_optimizable_envelope_v1,
 )
-from src.governance.offline_observation_proposal_contract_fences_v1 import CONTRACT_LAYERS
-from src.governance.promotion_loop.promotion_economic_gate_v1 import (
+from src.governance.observation_proposal_contract_layers_v1 import CONTRACT_LAYERS
+from src.governance.promotion_economic_gate_contract_v1 import (
     AUTHORITY_EFFECT_NONE as ECONOMIC_GATE_AUTHORITY_EFFECT_NONE,
     REASON_DEPLOYMENT_ACTIVATION_FORBIDDEN,
     REASON_RUNTIME_AUTHORITY_REQUEST_FORBIDDEN,

@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 from typing import Any, Final, Mapping, Sequence
 
-from src.learning.deterministic_decision_outcome_v0.common_v0 import require_event_time_utc
+from src.learning.deterministic_decision_outcome_v0.captured_decision_event_v1 import (
+    decision_event_unix_v1 as _decision_event_unix_v1,
+)
 from src.learning.deterministic_decision_outcome_v0.errors_v0 import DdoValidationError
 from src.learning.deterministic_decision_outcome_v0.o4_n_bars_bar_evidence_bridge_contracts_v1 import (
     O4_SNAPSHOT_SCHEMA_NAME,
@@ -21,14 +22,6 @@ from src.ops.peak_trade_public_market_data_runtime_v1.o4_pt1h_bar_fact_v1 import
 MATERIALIZATION_ID: Final[str] = (
     "peak_trade.ops.wallclock_bridge.ddo_o4_n_bars_snapshot_materialization_v1"
 )
-
-
-def _decision_event_unix_v1(decision_event: Mapping[str, Any]) -> float:
-    text = require_event_time_utc(decision_event.get("event_time_utc"), "event_time_utc")
-    dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return dt.timestamp()
 
 
 def select_gapless_o4_bar_chain_v1(

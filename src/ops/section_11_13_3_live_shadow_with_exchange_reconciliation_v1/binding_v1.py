@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Any, Mapping
-from urllib.parse import urlparse
 
+from src.ops.rest_host_v1 import LiveShadowReconBindingError, normalize_rest_host
 from src.ops.section_11_13_3_live_shadow_with_exchange_reconciliation_v1.constants_v1 import (
     FORBIDDEN_ENVIRONMENTS,
     FORBIDDEN_HOST_MARKERS,
@@ -13,10 +13,6 @@ from src.ops.section_11_13_3_live_shadow_with_exchange_reconciliation_v1.constan
     OWNER_SUPPLIED_LIVE_HOST_REQUIRED,
     REQUIRED_ENVIRONMENT,
 )
-
-
-class LiveShadowReconBindingError(RuntimeError):
-    """Fail-closed Live shadow reconciliation binding violation."""
 
 
 @dataclass(frozen=True)
@@ -47,20 +43,6 @@ class LiveShadowReconVenueBindingV1:
             "demo_simulation_header_forbidden": self.demo_simulation_header_forbidden,
             "cross_binding_demo_testnet_forbidden": (self.cross_binding_demo_testnet_forbidden),
         }
-
-
-def normalize_rest_host(rest_base_or_host: str) -> str:
-    raw = str(rest_base_or_host or "").strip().lower()
-    if not raw:
-        raise LiveShadowReconBindingError("REST_HOST_REQUIRED")
-    if "://" in raw:
-        parsed = urlparse(raw)
-        host = (parsed.hostname or "").lower()
-    else:
-        host = raw.split("/")[0].split(":")[0]
-    if not host:
-        raise LiveShadowReconBindingError("REST_HOST_UNPARSEABLE")
-    return host
 
 
 def _assert_not_forbidden_host(host: str) -> None:

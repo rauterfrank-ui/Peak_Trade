@@ -32,6 +32,9 @@ _FORBIDDEN_CALL_NAMES = frozenset(
 )
 
 CAPABILITY_SOURCE_RELPATHS: tuple[str, ...] = (
+    "src/ops/feature_regime_pipeline_v1.py",
+    "src/ops/feature_window_v1.py",
+    "src/ops/master_v2_replay_configuration_v1.py",
     "src/ops/integrated_paper_shadow_observation_wallclock_session_execution_v1/__init__.py",
     "src/ops/integrated_paper_shadow_observation_wallclock_session_execution_v1/constants_v1.py",
     "src/ops/integrated_paper_shadow_observation_wallclock_session_execution_v1/network_boundary_guard_v1.py",

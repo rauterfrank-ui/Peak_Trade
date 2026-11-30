@@ -19,18 +19,11 @@ from src.ops.capability_11_1_execution_domain_and_order_lifecycle_contracts_v1.c
     TESTNET_EXECUTION_REACHABLE,
 )
 from src.ops.capability_11_1_execution_domain_and_order_lifecycle_contracts_v1.execution_ports_v1 import (
-    bind_simulated_execution_port_v1,
     construct_live_execution_port_v1,
     construct_testnet_execution_port_v1,
     declare_live_execution_port_v1,
     declare_testnet_execution_port_v1,
     ExecutionPortConstructionForbiddenError,
-)
-from src.ops.single_future_stateful_no_order_runtime_activation_v1.simulated_execution_port_v1 import (
-    SimulatedExecutionPortV1,
-    prove_execution_port_separation_v1,
-    prove_no_polymorphic_real_port_switch_v1,
-    refuse_real_execution_adapter_construction_v1,
 )
 
 _PACKAGE_ROOT = Path(__file__).resolve().parent
@@ -82,6 +75,16 @@ def _scan_package_for_forbidden_calls() -> list[str]:
 
 
 def prove_negative_reachability_v1() -> dict[str, Any]:
+    from .simulated_port_proof_v1 import (
+        SimulatedExecutionPortV1,
+        bind_simulated_execution_port_v1,
+        prove_execution_port_separation_v1,
+        refuse_real_execution_adapter_construction_v1,
+    )
+    from src.ops.single_future_stateful_no_order_runtime_activation_v1.simulated_execution_port_v1 import (
+        prove_no_polymorphic_real_port_switch_v1,
+    )
+
     testnet_decl = declare_testnet_execution_port_v1()
     live_decl = declare_live_execution_port_v1()
     simulated = bind_simulated_execution_port_v1()
@@ -154,6 +157,11 @@ def prove_negative_reachability_v1() -> dict[str, Any]:
 
 
 def prove_core_logic_parity_with_simulated_port_v1() -> dict[str, Any]:
+    from .simulated_port_proof_v1 import (
+        bind_simulated_execution_port_v1,
+        prove_execution_port_separation_v1,
+    )
+
     before = prove_execution_port_separation_v1()
     after_port = bind_simulated_execution_port_v1()
     after = {

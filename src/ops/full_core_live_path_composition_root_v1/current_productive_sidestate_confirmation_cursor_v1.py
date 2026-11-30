@@ -37,7 +37,7 @@ from src.ops.dynamic_scope_persistence_binding_v1.models_v1 import (
 from src.ops.stateful_confirmation_and_c1_productive_binding_v1.models_v1 import (
     CanonicalConfirmationStateV1,
 )
-from src.ops.wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_v1.sidestate_restore_v1 import (
+from src.ops.sidestate_restore_v1 import (
     SideStateRestoreError,
     parse_persisted_side_state_v1,
 )

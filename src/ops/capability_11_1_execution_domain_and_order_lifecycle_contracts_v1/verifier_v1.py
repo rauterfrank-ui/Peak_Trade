@@ -22,17 +22,14 @@ from src.ops.capability_11_1_execution_domain_and_order_lifecycle_contracts_v1.c
     LIVE_AUTHORIZED,
     TESTNET_AUTHORIZED,
 )
-from src.ops.capability_11_1_execution_domain_and_order_lifecycle_contracts_v1.execution_ports_v1 import (
-    prove_mode_specific_execution_boundary_v1,
-)
-from src.ops.capability_11_1_execution_domain_and_order_lifecycle_contracts_v1.order_lifecycle_state_machine_v1 import (
-    prove_order_lifecycle_state_machine_v1,
-)
-from src.ops.capability_11_1_execution_domain_and_order_lifecycle_contracts_v1.reachability_and_parity_v1 import (
+from .reachability_and_parity_v1 import (
     CALL_GRAPH_AFTER,
     CALL_GRAPH_BEFORE,
     prove_core_logic_parity_with_simulated_port_v1,
     prove_negative_reachability_v1,
+)
+from src.ops.capability_11_1_execution_domain_and_order_lifecycle_contracts_v1.order_lifecycle_state_machine_v1 import (
+    prove_order_lifecycle_state_machine_v1,
 )
 from src.ops.capability_11_1_execution_domain_and_order_lifecycle_contracts_v1.submission_semantics_v1 import (
     prove_client_order_id_and_submission_semantics_v1,
@@ -40,6 +37,8 @@ from src.ops.capability_11_1_execution_domain_and_order_lifecycle_contracts_v1.s
 
 
 def verify_capability_11_1_v1() -> dict[str, Any]:
+    from .simulated_port_proof_v1 import prove_mode_specific_execution_boundary_v1
+
     proofs = {
         "intent_schema": prove_one_canonical_intent_schema_v1(),
         "execution_event_schema": prove_one_canonical_execution_event_schema_v1(),

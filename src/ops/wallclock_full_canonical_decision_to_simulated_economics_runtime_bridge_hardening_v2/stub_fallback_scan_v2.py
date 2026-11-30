@@ -62,6 +62,7 @@ def run_stub_fallback_scan_v2(*, repo_root: Path) -> StubFallbackScanResultV2:
 
     # Regime default scan in feature pipelines.
     for rel in (
+        "src/ops/feature_regime_pipeline_v1.py",
         f"{BRIDGE_PKG}/feature_regime_pipeline_v1.py",
         f"{HARDENING_PKG}/feature_regime_pipeline_v2.py",
     ):

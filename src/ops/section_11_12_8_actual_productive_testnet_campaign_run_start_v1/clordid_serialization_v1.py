@@ -9,7 +9,7 @@ from __future__ import annotations
 import hashlib
 import re
 
-from src.ops.okx_europe_adapter_lifecycle_contract_v0 import (
+from src.ops.okx_client_order_id_v1 import (
     CLIENT_ORDER_ID_ALLOWED_PATTERN,
     CLIENT_ORDER_ID_MAX_LENGTH,
     build_client_order_id,

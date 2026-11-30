@@ -795,6 +795,9 @@ def _assert_n1_continuation_v2(
 ):
     from src.ops import n1_occupied_net_reversal_host_v2 as continuation
     from src.ops import n1_post_authority_startup_v1
+    from src.ops.current_mf_n5_full_autonomy_occupied_lane_governed_cycle_n1_consumer_join_v1 import (
+        invoke_join_v1 as occupied,
+    )
     from src.ops.full_core_live_path_composition_root_v1 import (
         current_productive_governed_continuous_cycle_orchestrator_v1 as s6,
         current_productive_persistent_natural_enter_convergence_v1 as convergence,
@@ -872,39 +875,48 @@ def _assert_n1_continuation_v2(
         prepared = startup_factory_v1.prepare_occupied_n1_request_v1(
             attempt_index=attempt, evidence_root=evidence, runtime_config=runtime_config
         )
-        active = fixtures[-1]
-        now = active.clock.timestamp()
-        cursor = Path(runtime_config["roots"]["lane_state_root"]) / "LANE_1"
-        core = restore_layered_core_episode_v1(cursor, expected_instrument_id=bound.instrument_id)
-        mark = core.running_reference.reference_price_r_t
-        if active is first:
-            mark += 1.5 * core.scope.d_t
-        inputs = market({"LANE_1": bound}, closes, now - 1, f"v2-{attempt}", root / "v2-g17")
-        source = s6.ScriptedContinuousObservationSourceV1(
-            [
-                s6.InjectedContinuousObservationV1(
-                    candles_payload=inputs["candles_payload_by_lane"]["LANE_1"],
-                    occupancy_payloads={},
-                    mark_price_payload={
-                        "code": "0",
-                        "data": [
-                            {
-                                "instId": bound.venue_native_id,
-                                "markPx": str(mark),
-                                "idxPx": str(mark * 0.995),
-                                "ts": str(int((now - 0.125) * 1000)),
-                            }
-                        ],
-                    },
-                    mark_acquired_at_utc=active.clock.isoformat(),
-                )
-            ]
-        )
-        if end_budget and active is not first:
-            source.poll = lambda: pytest.fail("mark polling exceeded the registered cycle budget")
 
         @contextmanager
         def open_ports(_):
+            active = fixtures[-1]
+            now = active.clock.timestamp()
+            cursor = Path(runtime_config["roots"]["lane_state_root"]) / "LANE_1"
+            core = restore_layered_core_episode_v1(
+                cursor, expected_instrument_id=bound.instrument_id
+            )
+            mark = core.running_reference.reference_price_r_t
+            if active is first:
+                mark += 1.5 * core.scope.d_t
+            inputs = market(
+                {"LANE_1": bound}, closes, int(now) - 1, f"v2-{attempt}", root / "v2-g17"
+            )
+            source = s6.ScriptedContinuousObservationSourceV1(
+                [
+                    s6.InjectedContinuousObservationV1(
+                        candles_payload=inputs["candles_payload_by_lane"]["LANE_1"],
+                        occupancy_payloads={},
+                        mark_price_payload={
+                            "code": "0",
+                            "data": [
+                                {
+                                    "instId": bound.venue_native_id,
+                                    "markPx": str(mark),
+                                    "idxPx": str(mark * 0.995),
+                                    "ts": str(int((now - 0.125) * 1000)),
+                                }
+                            ],
+                        },
+                        mark_acquired_at_utc=active.clock.isoformat(),
+                    )
+                ]
+            )
+            if active.scenario == "partial":
+                source.poll = lambda: pytest.fail("mark polling before confirmed booking")
+            elif end_budget and active is not first:
+                source.poll = lambda: pytest.fail(
+                    "mark polling exceeded the registered cycle budget"
+                )
+
             with active.port() as transport:
                 yield {
                     "pretrade_transport": transport,
@@ -980,7 +992,9 @@ def _assert_n1_continuation_v2(
         startup_factory_v1, "assert_current_productive_29p_execution_identity_v1", lambda **_: None
     )
     monkeypatch.setattr(
-        owner_go, "load_bounded_continuous_run_owner_go_decision_v1", lambda: local_go
+        owner_go,
+        "load_bounded_continuous_run_owner_go_decision_v1",
+        lambda *, repo_root=None: local_go,
     )
     monkeypatch.setattr(
         supervisor,
@@ -998,6 +1012,7 @@ def _assert_n1_continuation_v2(
     monkeypatch.setattr(supervisor, "public_instrument_ref_for_binding_v1", lambda _: None)
     monkeypatch.setattr(startup_binding_v1, "acquire_account_bound_n1_startup_v1", startup)
     monkeypatch.setattr(convergence, "datetime", ReplayDateTime)
+    monkeypatch.setattr(occupied, "datetime", ReplayDateTime)
     monkeypatch.setattr(
         convergence, "resolve_live_29p_injected_for_productive_s5_cycle_v1", pretrade
     )
@@ -1061,6 +1076,8 @@ def _assert_n1_continuation_v2(
         waiting = continuation.run_occupied_n1_net_reversal_host_v2(**args)
         assert waiting["status"] == "AWAITING_BOOKING" and waiting["cycles_used"] == 0
         assert waiting["awaiting"]["envelope_digest"] == data["envelope"]["envelope_digest"]
+        assert "CANCELED_AFTER_PARTIAL" in waiting["reconciliation_blocker"]
+        assert cursor.read_bytes() == original_cursor
         assert not orders and runs.pop().policy_result is None
         first.scenario = "complete"
     state = continuation.run_occupied_n1_net_reversal_host_v2(**args)
@@ -1075,7 +1092,16 @@ def _assert_n1_continuation_v2(
     )
     assert state["interrupted_retries"] == int(crash)
     if crash:
-        assert not first.calls
+        # The booked reversal is read locally. Startup still checks current inventory.
+        assert first.calls and all(
+            path.split("?")[0]
+            in {
+                "/api/v5/account/config",
+                "/api/v5/account/positions",
+                "/api/v5/trade/orders-pending",
+            }
+            for path in first.calls
+        )
         assert state["started_at"] == interrupted["started_at"]
     assert len(orders) == 1
     first_book = runs[0].trace.extra["net_reversal_readback"]
@@ -1085,12 +1111,18 @@ def _assert_n1_continuation_v2(
     assert first_book["reservation_id"] == second_book["reservation_id"]
     assert second_book["episode_id"] == first_book["envelope_digest"]
     assert [run.trace.post_count for run in runs] == [1, 0]
-    assert cursor.read_bytes() == original_cursor
+    persisted_cursor = json.loads(cursor.read_bytes())
+    prior_cursor = json.loads(original_cursor)
+    assert persisted_cursor["instrument_id"] == bound.instrument_id
+    assert persisted_cursor["cap61_confirmation_state"] == prior_cursor["cap61_confirmation_state"]
+    assert persisted_cursor["trading_epoch"] == prior_cursor["trading_epoch"] + state["cycles_used"]
+    assert runs[0].policy_result.orchestrator_result.cycle_records[0].mark_venue_event_time == (
+        int((first.clock.timestamp() - 0.125) * 1000) / 1000
+    )
     assert budget_db.stat().st_ino == original_inode
-    assert _claim_rows(first_authorization) == [
-        (first_authorization.grant.grant_id, 1),
-        ("automatic-return", 1),
-    ]
+    assert _claim_rows(first_authorization) == sorted(
+        [(first_authorization.grant.grant_id, 1), ("automatic-return", 1)]
+    )
     assert continuation.run_occupied_n1_net_reversal_host_v2(**args) == state
     assert len(runs) == 2
 

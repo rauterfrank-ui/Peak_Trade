@@ -21,7 +21,7 @@ WALLCLOCK_RUNTIME = (
     "src/ops/integrated_paper_shadow_observation_wallclock_session_execution_v1/"
     "session_runtime_v1.py"
 )
-VENUE_BINDING = "src/ops/bounded_futures_testnet_venue_binding_v0.py"
+VENUE_BINDING = "src/ops/okx_europe_xperp_production_binding_v0.py"
 MAPPING_MODULE = (
     "src/ops/okx_native_instrument_and_mark_price_runtime_binding_fail_closed_v1/"
     "venue_instrument_mapping_v1.py"

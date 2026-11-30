@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from src.ops.okx_order_body_v1 import build_venue_native_order_body_v1
 from src.ops.pre_submit_open_position_cap_v1 import (
     PreSubmitOpenPositionCapErrorV1,
     assert_pre_submit_open_position_cap_allows_v1,
@@ -26,7 +27,6 @@ from src.ops.section_11_12_8_actual_productive_testnet_campaign_run_start_v1.fin
 )
 from src.ops.section_11_12_8_actual_productive_testnet_campaign_run_start_v1.okx_response_mapper_v1 import (
     build_venue_native_cancel_body_v1,
-    build_venue_native_order_body_v1,
     parse_okx_order_response_v1,
 )
 from src.ops.section_11_12_8_actual_productive_testnet_campaign_run_start_v1.testnet_transport_v1 import (
