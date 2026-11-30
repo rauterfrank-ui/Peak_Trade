@@ -812,6 +812,11 @@
       "sha256": "df133a0489b7de674a3bd4be5a59d4aa178a887de81d4b8b7f5129894f5e3655"
     },
     {
+      "path": "docs/ops/runbooks/N1_R03_RECOVERY_PROOFS.md",
+      "before_sha256": null,
+      "sha256": "c6077e6e85419b99064775d29c746dbb26040cbf7d4cd674ca670c06a0e01443"
+    },
+    {
       "path": "docs/ops/runbooks/PAPER_SHADOW_247_PREFLIGHT_CONTRACT_V0.md",
       "before_sha256": "4828d64c782e1ebed17a80aadb1d20eaba2e81ccc24310440062659f5c3a4f95",
       "sha256": "f0a94176840119e6b20e496f457099b2d806d417e1ceb711782b7e4fc3ff96d8"
