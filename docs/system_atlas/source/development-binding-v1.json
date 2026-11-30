@@ -814,7 +814,7 @@
     {
       "path": "docs/ops/runbooks/N1_R03_RECOVERY_PROOFS.md",
       "before_sha256": null,
-      "sha256": "ade587db455131916c6c77ce7d99d1ed7924e7a3982712903ce59b316fc6d332"
+      "sha256": "3ca714972a0f41fb8d1104f73eeb499c48efea96a8b9fb52e8a3e63298d7ce35"
     },
     {
       "path": "docs/ops/runbooks/PAPER_SHADOW_247_PREFLIGHT_CONTRACT_V0.md",
@@ -1964,7 +1964,7 @@
     {
       "path": "scripts/ops/n1_first_r03_cap24_transition.py",
       "before_sha256": null,
-      "sha256": "458f615e23d16954c57126631f5cd1fa905fdfda49ce73d8922a5a49d4eee723"
+      "sha256": "b868050f74da52672ad10e02972fbe9ab5fc73ba5674315b79e2fab3590a99f6"
     },
     {
       "path": "scripts/ops/nonlive_gvef_companion_v1.py",
@@ -6479,7 +6479,7 @@
     {
       "path": "tests/ops/test_n1_first_r03_cap24_transition.py",
       "before_sha256": null,
-      "sha256": "c2ee3cf32fd6f54db864a4aa86569ca1c3cfc82d48fb37e38773cf6af2fb6738"
+      "sha256": "f7a897c9f01309b46eb9615c2340b772e9ec509ebaf6fdb3b71e73aa30dec316"
     },
     {
       "path": "tests/ops/test_n1_mac_host_service_v2.py",

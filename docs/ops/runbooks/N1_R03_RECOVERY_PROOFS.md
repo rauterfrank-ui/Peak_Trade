@@ -39,3 +39,15 @@ Der Mac-V2-Aufruf `validate` prüft die Voraussetzungen für den Start. Für die
 Frank hat die geprüfte Änderung für den ersten ZKP-R03-Stopp `369a6323215d4e2ab67419bc03665435` und die Revision `28344b41f5ea92fb3478f27175593975f057e86a` fachlich freigegeben. Das Go betrifft die bestehenden begrenzten Owner-GO-Rechte für PRE_EXTERNAL und den öffentlichen Fresh-C1-Lesezugriff. Der Betriebsauftrag hält Filegate auf `KILLED` und N1-Live aus.
 
 Beim Wiederlesen des registrierten Checkouts galt dort weiterhin die Baseline `98976dc93`. Der Host liest den [versionierten Entscheid](../../../config/governance/current_productive_bounded_continuous_run_and_fresh_c1_get_owner_go_v1_decision.json) aus seinem eigenen Checkout. Die [Live-Quellversiegelung](../specs/OPERATING_MODE_LEARNING_BOUNDARIES_V1.md) bindet dessen Dateiinhalt. Für die technische Übernahme ist ein geschützter Quellübergang erforderlich. Beim Übergang muss die Bindung von Checkout, Cap24 und Hostregistrierung an den ersten Stopp nachgewiesen werden.
+
+### Historische Erstaufnahme aus einem Nachfolge-Checkout prüfen
+
+Für einen lesenden Vorabtest im Nachfolge-Checkout übernimmt man die beiden Filegate-Pfade aus der bekannten Deployment-Konfiguration in `PEAK_KILL_SWITCH_STATE_PATH` und `PEAK_FILEGATE_AUTHORITY_ROOT`. Der Aufruf benötigt das zuletzt HOST-signierte Cap24-Folgemanifest, die erwartete Stopp-ID und die vollständige ursprüngliche Git-Revision.
+
+```sh
+./scripts/pt scripts/ops/n1_first_r03_cap24_transition.py \
+  --manifest "$signiertes_folgemanifest" --stop-id "$erster_stopp" \
+  --inspect-origin-revision "$ursprungsrevision"
+```
+
+Der Leser hält den ersten R03-Stopp während der Prüfung gesperrt. Er vergleicht die HOST-Signatur mit dem registrierten Schlüssel, die Bounds mit dem Host-Marker und die Erstaufnahme mit dem signierten Portfolio-Digest. Der zurückgegebene Manifest-Digest kennzeichnet das beim Lesen geprüfte Portfoliobündel. Die Aktualität der Marktauswahl und die Startzulassung des Nachfolgers werden beim jeweiligen Lauf gesondert geprüft.

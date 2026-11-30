@@ -87,6 +87,20 @@ def test_parked_cap24_transition(tmp_path, monkeypatch):
     assert writer.first_host_registration_v1() != old_reg
     result = run(expected=digest, host_seed_path=tmp_path / "HOST.seed")
     assert run(expected=digest, host_seed_path=tmp_path / "HOST.seed") == result
+    signed_path = Path(result["manifest"])
+    inspect = partial(handoff.inspect_predecessor, signed_path, stop_id=stop["stop_id"])
+    with monkeypatch.context() as other_checkout:
+        other_checkout.setattr(mac, "REPO", tmp_path / "successor-checkout")
+        origin = inspect(source_revision=revision)
+        assert origin["transition_digest"] == digest and origin["source_revision"] == revision
+        with pytest.raises(ValueError, match="ORIGIN_MANIFEST_MISMATCH"):
+            inspect(source_revision="f" * 40)
+        with pytest.raises(ValueError, match="PREDECESSOR_MISMATCH"):
+            handoff.inspect_predecessor(
+                manifest_path, stop_id=stop["stop_id"], source_revision=revision
+            )
+        with pytest.raises(ValueError, match="STOP_MISMATCH"):
+            handoff.inspect_predecessor(signed_path, stop_id="foreign", source_revision=revision)
     successor = mac.load_mac_host_manifest_v2(Path(result["manifest"]))
     _, checked_stop, checked_bound = mac._first_r03_context(successor, time.time)
     assert checked_stop == stop and checked_bound.selection_id == chain["selection"].selection_id
