@@ -130,7 +130,10 @@ def registered_owner_scope(manifest, root, decision):
             conn.execute("BEGIN")
             binding, head = writer._head(conn)
             if (
-                manifest.bounds.repository_sha == released_revision.SECOND_TARGET
+                binding.get(RECORD, {}).get("approval", {}).get("body", {}).get("revision")
+                == released_revision.FIRST_SUCCESSOR
+                and manifest.bounds.repository_sha
+                not in (released_revision.FIRST_SUCCESSOR, released_revision.SECOND_SOURCE)
                 and binding.get("first_host", {}).get("registration_id")
                 == "369a6323215d4e2ab67419bc03665435"
                 and head["generation"] == 2
