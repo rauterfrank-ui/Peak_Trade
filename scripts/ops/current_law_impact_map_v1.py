@@ -462,6 +462,21 @@ def validate_repository(repo_root: Path, diff_base: str | None) -> list[str]:
         adj = repo_root / ADJUDICATION_PATH.relative_to(REPO_ROOT)
         if adj.is_file():
             declaration = _load_json(adj)
+            key_path = "config/governance/n1_first_r03_revision_owner_ed25519.pub"
+            if key_path in changed and "r03_owner_key_transition" in declaration:
+                transition = declaration["r03_owner_key_transition"]
+                key = repo_root / key_path
+                if (
+                    key.resolve() != key
+                    or not key.is_file()
+                    or hashlib.sha256(key.read_bytes()).hexdigest() != transition["file_sha256"]
+                ):
+                    errors.append("R03 owner public key bytes differ from the impact declaration")
+                declaration = {
+                    **declaration,
+                    "changed_paths": sorted([*declaration["changed_paths"], key_path]),
+                    "changed_paths_sha256": transition["changed_paths_sha256"],
+                }
         source_rel = SOURCE_PATH.relative_to(REPO_ROOT).as_posix()
         errors.extend(
             evaluate_impact(
