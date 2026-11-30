@@ -1399,7 +1399,7 @@
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "ea32d624dd00645c2373d5825705db2212fe6b7d1f57cf7e22725dcabee6dfa6"
+      "sha256": "a9d86f41d9c4f233638ee001679821f8b7f5b7bb9f6081ee704ddd524548605f"
     },
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.md",
@@ -1444,7 +1444,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "09997eea1a15e123019ed610a81a85a0b4901cedea4f929b2b1bb870a429c032"
+      "sha256": "b69665b2ee992789c4a932c65e080993094d6ea20023004b9ad67ba5029736be"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -1484,7 +1484,7 @@
     {
       "path": "docs/ops/specs/PREPARED_FIVE_SLOT_DDO_GVEF_V1.md",
       "before_sha256": null,
-      "sha256": "4bd6895204b4336443b830f7e48da675089bbb9774b51345b26475067bbb1e5e"
+      "sha256": "065578ec6fa3419d832836b92762c088094435e7744f65eaa5f8950f52b2f9ed"
     },
     {
       "path": "docs/ops/specs/PRE_EXTERNAL_TO_EXTERNAL_EFFECT_BOUNDARY_BOUNDED_WP_V1.md",
@@ -1629,7 +1629,7 @@
     {
       "path": "docs/system_atlas/policy_projection.py",
       "before_sha256": "b5ff5f54be5d0318df986e8569f233f8b09149822fe9c4e1f2fdaa922f2163ac",
-      "sha256": "c08495c94069db4a0a8cd9e8425939952ffb3a7d1c7f319b41551c00fc10a501"
+      "sha256": "69eba186d499ace3ce2aae0efde2967d3a70e0c4f59d4226193b3c9135254825"
     },
     {
       "path": "docs/system_atlas/source/current-files.jsonl.gz",
