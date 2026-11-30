@@ -20,6 +20,8 @@ SECOND_PURPOSE = "n1.first_r03.second_released_revision.cap24.v1"
 
 
 def renewal_contract(binding):
+    if revision.THIRD_RECORD in binding:
+        raise ValueError("FIRST_R03_CAP24_UNSUPPORTED_REVISION")
     if revision.SECOND_RECORD in binding:
         if RECORD in binding or revision.RECORD not in binding:
             raise ValueError("FIRST_R03_SECOND_REVISION_CHAIN_REQUIRED")
@@ -69,10 +71,13 @@ def candidate_from_root(root, revision, bound, now):
 
 
 def predecessor(binding, head, conn, root, decision, writer, *, historical=False):
+    parent = revision.RECORD if historical else renewal_contract(binding)[0]
+    return archived_revision(binding, head, conn, root, decision, writer, parent)
+
+
+def archived_revision(binding, head, conn, root, decision, writer, parent):
     from src.ops import n1_first_r03_successor_v1 as owner, n1_mac_host_service_v2 as mac
 
-    # The second revision verifier revisits the first, archived revision.
-    parent = revision.RECORD if historical else renewal_contract(binding)[0]
     signed = _verify(binding[parent], binding["owners"]["HOST"])
     path = writer.root / ("first-released-revision-" + signed["manifest"] + ".json")
     if path.resolve(strict=True) != path:
@@ -86,10 +91,7 @@ def predecessor(binding, head, conn, root, decision, writer, *, historical=False
         "repository_sha": signed["target"],
         "bounds_digest": signed["bounds"],
     }
-    if historical:
-        manifest = mac._parse_mac_host_manifest_v2(doc, root)
-    else:
-        manifest = mac.load_mac_host_manifest_v2(path)
+    manifest = mac._parse_mac_host_manifest_v2(doc, root)
     check = (
         revision.checked_second_revision
         if parent == revision.SECOND_RECORD
