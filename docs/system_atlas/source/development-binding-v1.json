@@ -814,7 +814,7 @@
     {
       "path": "docs/ops/runbooks/N1_R03_RECOVERY_PROOFS.md",
       "before_sha256": null,
-      "sha256": "28ae83d034d2c2a0256d92119246d25621e694a04a463373f94badb894595b78"
+      "sha256": "ade587db455131916c6c77ce7d99d1ed7924e7a3982712903ce59b316fc6d332"
     },
     {
       "path": "docs/ops/runbooks/PAPER_SHADOW_247_PREFLIGHT_CONTRACT_V0.md",
