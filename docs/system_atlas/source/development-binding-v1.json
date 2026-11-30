@@ -1399,7 +1399,7 @@
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "193f1a3d8838f64f3948be042564ecf65a6ea1a381fbba4c78ded300998feadf"
+      "sha256": "57543944eaa6967e25fab71c52e9eef6904fe143bbd3bbe7e1ac3f44b71ac0c5"
     },
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.md",
@@ -1444,7 +1444,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "c23872cf111e4b545e8f0f005ab1469008061acf7d59ce4c58941efb97eb5a4f"
+      "sha256": "d282ec6705be1f20203f46976f9da2cc671d230daa8bfe9e1b530ff4c26c30d8"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -1495,6 +1495,11 @@
       "path": "docs/ops/specs/PRODUCTIVE_N1_POST_CLOSE_CONTINUATION_V1.md",
       "before_sha256": null,
       "sha256": "58830cd2f2ee64f15c2a48dce31016feba80b7a82610d1c1241b87b9867c8785"
+    },
+    {
+      "path": "docs/ops/specs/PR_7437_SOURCE_TRANSITION_V1.json",
+      "before_sha256": null,
+      "sha256": "3a428cfaa8c5ea51a3779362afcbfa5551dfccf4c308f8c04a6088fcb063cadf"
     },
     {
       "path": "docs/ops/specs/REAL_KEYCHAIN_ACCESS_OR_CREDENTIAL_MATERIAL_LOAD_POLICY_V1.md",
@@ -1859,12 +1864,12 @@
     {
       "path": "scripts/ops/check_n1_double_play_runtime_seal_v1.py",
       "before_sha256": null,
-      "sha256": "32c81270b0a20bc6b38ccb0792bcec5e49b2ee1d6873da61e4a27c8ec092344d"
+      "sha256": "1ce08d5635eb1aa29ee9062c4cf7aa7329458bc506b6c4dfe45dd947eb86e295"
     },
     {
       "path": "scripts/ops/check_operating_boundaries_v1.py",
       "before_sha256": null,
-      "sha256": "c8186626d7a79140fc330e25a590519e58402e1673f2d03a4ae684139456e225"
+      "sha256": "6da24a80b304ce98a2f5957041348b85f48e4cd52c3254666448de6a04f55659"
     },
     {
       "path": "scripts/ops/ci_test_selection_v1.py",

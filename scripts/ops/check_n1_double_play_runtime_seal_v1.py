@@ -18,6 +18,9 @@ LINT_STEP = "      - name: Verify sealed N1 Double Play source"
 CONTROL_PATHS = (MANIFEST, POLICY, CHECKER, REFERENCE_WORKFLOW)
 
 
+TRANSITION = "docs/ops/specs/PR_7437_SOURCE_TRANSITION_V1.json"
+
+
 def _git(root, *args):
     return subprocess.check_output(["git", "--literal-pathspecs", *args], cwd=root)
 
@@ -98,13 +101,37 @@ def verify_base_policy(root, base):
             return ["initial seal requires its Lint Gate integration"]
         return []
     seal = _load_manifest(_git(root, "show", f"{base_commit}:{MANIFEST}"))
-    paths = [*CONTROL_PATHS, *seal["files"], *seal["directories"]]
+    paths = [TRANSITION, *CONTROL_PATHS, *seal["files"], *seal["directories"]]
     changed = _git(root, "diff", "--name-only", "--no-renames", "-z", base_commit, "--", *paths)
     errors = [
         f"protected path changed against {base_commit[:12]}: {p.decode()}"
         for p in changed.split(b"\0")
         if p
     ]
+    # Only the target branch can declare this exact, one-way Git tree transition.
+    # Index and worktree edits must also agree with the commit being evaluated.
+    if errors and _git(root, "ls-tree", base_commit, "--", TRANSITION):
+        reference = base_commit
+        scope = sorted(paths)
+        receipt = json.loads(_git(root, "show", f"{reference}:{TRANSITION}"))
+        delta = _git(
+            root,
+            "diff",
+            "--no-ext-diff",
+            "--raw",
+            "--no-abbrev",
+            "--no-renames",
+            "-z",
+            reference,
+            "HEAD",
+            "--",
+            *scope,
+        )
+        if hashlib.sha256(delta).hexdigest() == receipt["n1_delta_sha256"] and not _git(
+            root, "diff", "--name-only", "HEAD", "--", *scope
+        ):
+            errors = []
+            errors.extend(verify_content(root))
     previous_step = _lint_step(_git(root, "show", f"{base_commit}:{LINT_WORKFLOW}"))
     lint = root / LINT_WORKFLOW
     if not lint.is_file() or not previous_step or _lint_step(lint.read_bytes()) != previous_step:
