@@ -209,7 +209,7 @@ WALLCLOCK_DURATION_CONFIG_DELTA = {
     "config/ops/canonical_wallclock_authorization_consumption_authority_and_mandatory_bindings_v1.toml": "be7be51d93c921a315c7bc981b90c9686b6a245a47d6408cb659b5d31a0c7796",
 }
 OWNER_ADJUDICATION_CONFIG_DELTA = {
-    "config/governance/current_productive_bounded_continuous_run_and_fresh_c1_get_owner_go_v1_decision.json": "efc3a5f485d93573a1aa55332ff6fb782103138acc1601bc6138258b0db2808d",
+    "config/governance/current_productive_bounded_continuous_run_and_fresh_c1_get_owner_go_v1_decision.json": "f7041eeef5a45a7cfcaa1394f187ae5cf7f52f4a930168637d172de48955bd91",
     "config/governance/explicit_owner_adjudicated_nonproductive_contract_change_authorization_v1.json": "a3528a9f935658292498db899187c936c177fe91cf51048f466e71bbc18a185a",
 }
 SCHEDULED_OFFLINE_RESEARCH_PROFILE = "config/research/github_scheduled_offline_research_v1.json"

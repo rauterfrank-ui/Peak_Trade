@@ -22,6 +22,7 @@ from src.ops.execution_reconciliation_proof_store_v1 import (
     require_booked_net_reversal_readback_v1,
 )
 from src.ops.full_core_live_path_composition_root_v1.current_productive_bounded_continuous_run_owner_go_wiring_v1 import (
+    load_bounded_continuous_run_owner_go_decision_v1,
     validate_bounded_continuous_run_owner_go_decision_v1,
 )
 from src.ops.full_core_live_path_composition_root_v1.current_productive_double_play_reversal_v1 import (
@@ -617,6 +618,30 @@ def _capture_first_portfolio(manifest, clock):
     )
 
     writer, stop, bound = _first_r03_context(manifest, clock)
+    from src.ops.n1_first_r03_successor_v1 import original_portfolio_record
+    from src.ops.productive_reconciliation_runtime_binding_v1.first_r03_portfolio_v1 import (
+        require_first_portfolio,
+    )
+    from src.ops.productive_reconciliation_runtime_binding_v1.persistence_v1 import (
+        read_verified_portfolio_v1,
+    )
+
+    record = original_portfolio_record(writer, manifest.bounds.repository_sha, stop)
+    if record:
+        with writer.first_r03_portfolio_commit_v1(stop):
+            portfolio_root = Path(stop["scope"]["host"]) / "reconciliation"
+            portfolio, digest = read_verified_portfolio_v1(
+                record["origin_revision"], portfolio_root
+            )
+            evidence = require_first_portfolio(
+                portfolio_root, stop, portfolio, record["origin_revision"]
+            )
+            if (evidence["post_state_digest"], digest) != (
+                record["portfolio"],
+                record["portfolio_manifest"],
+            ):
+                raise ValueError("FIRST_R03_SUCCESSOR_PORTFOLIO_CHANGED")
+            return {"ok": True, "portfolio_digest": portfolio.digest(), "service_activated": False}
     with _first_r03_source(stop) as source:
         evidence = capture_first_r03_portfolio_v1(
             writer=writer,
@@ -735,6 +760,15 @@ def mac_host_service_v2(
         return {"ok": True, "plist_path": str(output_path), "service_activated": False}
     if action not in {"validate", "run"}:
         raise ValueError("N1_MAC_V2_ACTION_INVALID")
+    from src.ops.n1_first_r03_successor_v1 import registered_owner_scope
+
+    with registered_owner_scope(
+        manifest, REPO, load_bounded_continuous_run_owner_go_decision_v1(repo_root=REPO)
+    ):
+        return _validated_dispatch(action, manifest, clock)
+
+
+def _validated_dispatch(action, manifest, clock):
     checks = preflight_mac_host_v2(manifest, clock=clock)
     if action == "validate" or not checks["ok"]:
         return checks

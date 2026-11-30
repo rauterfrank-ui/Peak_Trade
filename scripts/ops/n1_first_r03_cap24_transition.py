@@ -38,10 +38,19 @@ from src.ops.productive_reconciliation_runtime_binding_v1.persistence_v1 import 
 
 
 def _candidate(manifest, bound, now):
+    return _candidate_from_root(
+        Path(manifest.runtime_config["roots"]["cap24_productivity_root"]),
+        manifest.bounds.repository_sha,
+        bound,
+        now,
+    )
+
+
+def _candidate_from_root(root, revision, bound, now):
     epoch = datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     publication = mac.inspect_selection_v1(
-        productivity_root=Path(manifest.runtime_config["roots"]["cap24_productivity_root"]),
-        repository_sha=manifest.bounds.repository_sha,
+        productivity_root=root,
+        repository_sha=revision,
         binding_epoch=epoch,
     )
     selected = publication.selection
@@ -157,7 +166,16 @@ def inspect_predecessor(manifest_path, *, stop_id, source_revision):
             raise ValueError("FIRST_R03_CAP24_SIGNED_PREDECESSOR_REQUIRED")
         entry = journal[-1]
         body = _verify(entry["approval"], binding["owners"]["HOST"])
+        from src.ops.n1_first_r03_successor_v1 import RECORD, checked_record
+
         registered = binding["first_host"]
+        if RECORD in binding:
+            _, successor = checked_record(
+                binding, mac.load_bounded_continuous_run_owner_go_decision_v1()
+            )
+            if successor["origin_revision"] != source_revision:
+                raise ValueError("FIRST_R03_SUCCESSOR_ORIGIN_REVISION_MISMATCH")
+            registered = binding[RECORD]["previous"]
         if (
             body.get("purpose") != "n1.first_r03.same_contract_cap24.v1"
             or body["stop"] != first_host_digest(stop)

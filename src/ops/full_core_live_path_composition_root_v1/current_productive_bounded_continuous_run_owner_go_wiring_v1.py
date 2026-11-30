@@ -124,7 +124,9 @@ def validate_bounded_continuous_run_owner_go_decision_v1(
     if decision.get("workpackage_id") != WORKPACKAGE_ID:
         reasons.append("WORKPACKAGE_ID_MISMATCH")
     if baseline_origin_main_sha:
-        bound = str(decision.get("baseline_origin_main_sha") or "").strip().lower()
+        from src.ops.n1_first_r03_successor_v1 import scoped_baseline
+
+        bound = str(scoped_baseline(root, baseline_origin_main_sha, decision) or "").strip().lower()
         live = str(baseline_origin_main_sha or "").strip().lower()
         if bound != live:
             if not bound or not live:
@@ -192,6 +194,9 @@ def persist_bounded_continuous_run_owner_go_consume_v1(
     path = root / CONTINUOUS_RUN_CONSUME_FILENAME
     if path.is_file():
         raise BoundedContinuousRunOwnerGoWiringError("CONTINUOUS_RUN_OWNER_GO_ALREADY_CONSUMED")
+    from src.ops.n1_first_r03_successor_v1 import scoped_baseline
+
+    decision = load_bounded_continuous_run_owner_go_decision_v1(repo_root=_REPO_ROOT)
     record = {
         "consumed": True,
         "owner_go_token": RUNTIME_OWNER_GO,
@@ -200,10 +205,7 @@ def persist_bounded_continuous_run_owner_go_consume_v1(
         "binding_digest": str(binding_digest),
         "baseline_origin_main_sha": str(baseline_origin_main_sha),
         "owner_go_decision_baseline_origin_main_sha": str(
-            load_bounded_continuous_run_owner_go_decision_v1(repo_root=_REPO_ROOT).get(
-                "baseline_origin_main_sha"
-            )
-            or ""
+            scoped_baseline(_REPO_ROOT, baseline_origin_main_sha, decision) or ""
         ),
         "consumed_at_utc": _utc_now_iso_v1(),
         "external_effect_authorized": False,
