@@ -131,7 +131,7 @@ def mac_manifest(root, filegate):
     )
 
 
-def exercise_mac(root, doc, monkeypatch, phase):
+def exercise_mac(root, doc, monkeypatch, phase, *, persisted_cap24=False):
     from functools import partial
     from src.ops.n1_standing_pre_external_runtime_supervisor_v1 import startup_binding_v1
     from tests.ops.test_k1_account_observation_source_v1 import (
@@ -144,22 +144,23 @@ def exercise_mac(root, doc, monkeypatch, phase):
     monkeypatch.setattr(
         factory, "assert_current_productive_29p_execution_identity_v1", lambda **_: None
     )
-    selection = SimpleNamespace(
-        instrument_id=MAC_BOUND.instrument_id,
-        venue_native_id=MAC_BOUND.venue_native_id,
-        selection_id=MAC_BOUND.selection_id,
-        integrity_digest=MAC_BOUND.selection_integrity_digest,
-    )
-    inspection = SimpleNamespace(
-        selection=selection,
-        ranking=SimpleNamespace(
-            ranking_snapshot_id=MAC_BOUND.ranking_snapshot_id,
-            integrity_digest=MAC_BOUND.ranking_integrity_digest,
-        ),
-        universe=SimpleNamespace(snapshot_id=MAC_BOUND.universe_snapshot_id),
-    )
-    monkeypatch.setattr(mac, "inspect_selection_v1", lambda **_: inspection)
-    monkeypatch.setattr(startup_binding_v1, "inspect_selection_v1", lambda **_: inspection)
+    if not persisted_cap24:
+        selection = SimpleNamespace(
+            instrument_id=MAC_BOUND.instrument_id,
+            venue_native_id=MAC_BOUND.venue_native_id,
+            selection_id=MAC_BOUND.selection_id,
+            integrity_digest=MAC_BOUND.selection_integrity_digest,
+        )
+        inspection = SimpleNamespace(
+            selection=selection,
+            ranking=SimpleNamespace(
+                ranking_snapshot_id=MAC_BOUND.ranking_snapshot_id,
+                integrity_digest=MAC_BOUND.ranking_integrity_digest,
+            ),
+            universe=SimpleNamespace(snapshot_id=MAC_BOUND.universe_snapshot_id),
+        )
+        monkeypatch.setattr(mac, "inspect_selection_v1", lambda **_: inspection)
+        monkeypatch.setattr(startup_binding_v1, "inspect_selection_v1", lambda **_: inspection)
     monkeypatch.setattr(
         mac,
         "run_governed_f1_m9_productive_runtime_threshold_consumer_wiring_continuation_v1",
@@ -186,6 +187,10 @@ def exercise_mac(root, doc, monkeypatch, phase):
 
     def after_reconciliation(**kwargs):
         assert not kwargs["observed_portfolio"].positions
+        assert (
+            kwargs["expected_selection_integrity_digest"]
+            == doc["runtime_request_config"]["bound"]["selection_integrity_digest"]
+        )
         reached.append(True)
         raise ValueError("OFFLINE_ACCOUNT_RECONCILED")
 
@@ -194,7 +199,7 @@ def exercise_mac(root, doc, monkeypatch, phase):
         "acquire_current_productive_29p_cap24_bound_instrument_provenance_handoff_v1",
         after_reconciliation,
     )
-    manifest_path = root / "mac.json"
+    manifest_path = root / "attempt-manifest.json"
     manifest_path.write_text(json.dumps(doc))
 
     def run():
