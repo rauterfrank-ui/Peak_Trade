@@ -9,7 +9,7 @@
     {
       "path": ".github/CODEOWNERS",
       "before_sha256": "8149d957b862f61f5c6b75514e4dfe68959114a723d6a549c6ccacf473f36f08",
-      "sha256": "3b08bf04fe3dbc12aa0777f58c085aa149e9bce6f06d4cd2bf91770938df9967"
+      "sha256": "9e4138bd4ae517ac9e280c60dca787377866f2f0546021794f42556566ac2fd9"
     },
     {
       "path": ".github/workflows/ai-model-cards-validate.yml",
@@ -1399,7 +1399,7 @@
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "8633b7e6863839b5418df96760776596544bc93bca2fe0032ef20b019e8e905c"
+      "sha256": "193f1a3d8838f64f3948be042564ecf65a6ea1a381fbba4c78ded300998feadf"
     },
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.md",
@@ -1444,7 +1444,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "106ebf7faff37d9ebed4832643e4772743ee5d44f7c18c1f7494a30bad5ef8bd"
+      "sha256": "c23872cf111e4b545e8f0f005ab1469008061acf7d59ce4c58941efb97eb5a4f"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",

@@ -1722,3 +1722,16 @@
 /tests/experiments/ @rauterfrank-ui
 /tests/learning/ @rauterfrank-ui
 /uv.lock @rauterfrank-ui
+/src/capture_timestamp_v1.py @rauterfrank-ui
+/src/governance/observation_proposal_contract_layers_v1.py @rauterfrank-ui
+/src/governance/promotion_economic_gate_contract_v1.py @rauterfrank-ui
+/src/ops/capability_11_1_execution_domain_and_order_lifecycle_contracts_v1/simulated_port_proof_v1.py @rauterfrank-ui
+/src/ops/feature_regime_pipeline_v1.py @rauterfrank-ui
+/src/ops/feature_window_v1.py @rauterfrank-ui
+/src/ops/master_v2_replay_configuration_v1.py @rauterfrank-ui
+/src/ops/okx_client_order_id_v1.py @rauterfrank-ui
+/src/ops/okx_europe_xperp_production_binding_v0.py @rauterfrank-ui
+/src/ops/okx_native_instrument_and_mark_price_runtime_binding_fail_closed_v1/instrument_scope_v1.py @rauterfrank-ui
+/src/ops/okx_order_body_v1.py @rauterfrank-ui
+/src/ops/rest_host_v1.py @rauterfrank-ui
+/src/ops/sidestate_restore_v1.py @rauterfrank-ui
