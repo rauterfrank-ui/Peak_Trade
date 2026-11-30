@@ -34,6 +34,14 @@ OWNER_PURPOSE = "n1.first_r03.second_revision_owner_approval.v1"
 FIRST_SUCCESSOR = "7f232c3363b41ba86827d123d6323cebe8c65b00"
 
 
+THIRD_RECORD = "first_r03_third_released_revision"
+THIRD_SOURCE = "1ff401afdc98cc28b45590fec7fb4c7d66560682"
+THIRD_BASE = "ff6ff1de5b068c813c1c40471a67f604787b0f89"
+THIRD_PURPOSE = "n1.first_r03.third_released_revision.v1"
+THIRD_OWNER_APPROVAL = "first-r03-third-revision-owner.json"
+THIRD_OWNER_PURPOSE = "n1.first_r03.third_revision_owner_approval.v1"
+
+
 def verified_second_owner_target(binding, head, conn, root, decision, writer):
     from src.ops import n1_first_r03_revision_cap24_v1 as cap24
     from src.ops import n1_first_r03_successor_v1 as owner
@@ -47,32 +55,57 @@ def verified_second_owner_target(binding, head, conn, root, decision, writer):
     policy, prior, previous, source = cap24.predecessor(
         binding, head, conn, Path(signed["checkout"]), decision, writer, historical=True
     )
+    target, _ = _owner_target(
+        binding,
+        root,
+        root,
+        writer,
+        decision,
+        parent,
+        prior,
+        previous,
+        source,
+        OWNER_APPROVAL,
+        OWNER_PURPOSE,
+    )
+    return target, policy, prior, previous, source
+
+
+def _owner_target(
+    binding, root, key_root, writer, decision, parent, prior, previous, source, filename, purpose
+):
+    third = filename == THIRD_OWNER_APPROVAL
+    code = "FIRST_R03_THIRD_REVISION" if third else "FIRST_R03_SECOND_REVISION"
+    key_revision = prior["revision"] if third else "HEAD"
     key = subprocess.run(
-        ["git", "-C", root, "show", "HEAD:" + OWNER_KEY], capture_output=True, check=False
+        ["git", "-C", key_root, "show", key_revision + ":" + OWNER_KEY],
+        capture_output=True,
+        check=False,
     )
     if key.returncode or not re.fullmatch(rb"[0-9a-f]{64}\n?", key.stdout):
-        raise ValueError("FIRST_R03_SECOND_REVISION_OWNER_KEY_REQUIRED")
+        raise ValueError(code + "_OWNER_KEY_REQUIRED")
     public = key.stdout.decode("ascii").strip()
     if public in (*binding["owners"].values(), binding["issuer"]):
-        raise ValueError("FIRST_R03_SECOND_REVISION_INDEPENDENT_OWNER_REQUIRED")
-    path = writer.root / OWNER_APPROVAL
+        raise ValueError(code + "_INDEPENDENT_OWNER_REQUIRED")
+    path = writer.root / filename
     if path.resolve() != path or not path.is_file():
-        raise ValueError("FIRST_R03_SECOND_REVISION_OWNER_APPROVAL_REQUIRED")
-    body = _verify(json.loads(path.read_bytes()), public)
+        raise ValueError(code + "_OWNER_APPROVAL_REQUIRED")
+    envelope = json.loads(path.read_bytes())
+    body = _verify(envelope, public)
     target = body.get("target")
     if not isinstance(target, str) or not re.fullmatch("[0-9a-f]{40}", target):
-        raise ValueError("FIRST_R03_SECOND_REVISION_OWNER_TARGET_INVALID")
+        raise ValueError(code + "_OWNER_TARGET_INVALID")
     tree = _checkout_tree(root, prior["revision"], target)
     expected = dict(
-        purpose=OWNER_PURPOSE,
+        purpose=purpose,
         status="OWNER_APPROVED",
         runtime_authorization_effect="NONE",
         stop_id=previous["registration_id"],
         generation=2,
-        source=SECOND_SOURCE,
+        source=prior["revision"],
         target=target,
         target_tree=tree,
-        release=signed["release"],
+        release=parent["body"]["release"],
         previous_host_signature_digest=digest(parent),
         source_manifest_digest=digest(source),
         source_registration_digest=digest(previous),
@@ -81,8 +114,8 @@ def verified_second_owner_target(binding, head, conn, root, decision, writer):
         selection_history_only=prior["selection"],
     )
     if digest(body) != digest(expected):
-        raise ValueError("FIRST_R03_SECOND_REVISION_OWNER_APPROVAL_MISMATCH")
-    return target, policy, prior, previous, source
+        raise ValueError(code + "_OWNER_APPROVAL_MISMATCH")
+    return target, digest(envelope)
 
 
 def checked_second_revision(binding, head, conn, manifest, root, decision, writer):
@@ -107,6 +140,63 @@ def checked_second_revision(binding, head, conn, manifest, root, decision, write
         SECOND_PURPOSE,
         parent,
         parent["body"]["release"],
+    )
+
+
+def checked_third_revision(binding, head, conn, manifest, root, decision, writer):
+    from src.ops import n1_first_r03_revision_cap24_v1 as cap24
+
+    if (
+        RECORD not in binding
+        or SECOND_RECORD not in binding
+        or cap24.SECOND_RECORD in binding
+        or cap24.RECORD in binding
+    ):
+        raise ValueError("FIRST_R03_THIRD_REVISION_CHAIN_REQUIRED")
+    parent = binding[SECOND_RECORD]
+    signed = _verify(parent, binding["owners"]["HOST"])
+    if signed["target"] != THIRD_SOURCE or signed["source"] != SECOND_SOURCE:
+        raise ValueError("FIRST_R03_THIRD_REVISION_SOURCE_MISMATCH")
+    source_root = Path(signed["checkout"])
+    policy, prior, previous, source = cap24.archived_revision(
+        binding, head, conn, source_root, decision, writer, SECOND_RECORD
+    )
+    target, owner_digest = _owner_target(
+        binding,
+        root,
+        source_root,
+        writer,
+        decision,
+        parent,
+        prior,
+        previous,
+        source,
+        THIRD_OWNER_APPROVAL,
+        THIRD_OWNER_PURPOSE,
+    )
+    if (
+        manifest.bounds.repository_sha != target
+        or subprocess.run(
+            ["git", "-C", root, "merge-base", "--is-ancestor", THIRD_BASE, target], check=False
+        ).returncode
+    ):
+        raise ValueError("FIRST_R03_THIRD_REVISION_OWNER_TARGET_MISMATCH")
+    approval = _verify(binding[THIRD_RECORD], binding["owners"]["HOST"])
+    return _checked_target(
+        binding,
+        head,
+        manifest,
+        root,
+        decision,
+        policy,
+        prior,
+        previous,
+        source,
+        approval,
+        THIRD_PURPOSE,
+        parent,
+        signed["release"],
+        owner_approval=owner_digest,
     )
 
 
@@ -184,6 +274,8 @@ def _checked_target(
     purpose,
     parent,
     release,
+    *,
+    owner_approval=None,
 ):
     target = manifest.bounds.repository_sha
     tree = _checkout_tree(root, prior["revision"], target)
@@ -244,6 +336,8 @@ def _checked_target(
         bounds=digest(bounds),
         runtime_config=digest(config),
     )
+    if owner_approval is not None:
+        expected["owner_approval"] = owner_approval
     if (
         digest(approval) != digest(expected)
         or binding["first_host"] != reg
