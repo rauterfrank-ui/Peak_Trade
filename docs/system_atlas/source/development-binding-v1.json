@@ -1449,7 +1449,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "01b2c4d2fc2b34d8066fc7aa9dc02c9e0686d07b0bfeef72b5cedd79e11efb10"
+      "sha256": "4484567f03af8a5f333adad8fcad8e1e74f53afbbf48a3b220658b1521ed2a10"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -4029,12 +4029,12 @@
     {
       "path": "src/ops/n1_first_r03_revision_cap24_v1.py",
       "before_sha256": null,
-      "sha256": "9697745b83e97a81b1410e54154139f23ada5d3b55195312ff2cbcee401af9ab"
+      "sha256": "bcb2b0113de1ff8f7e71632ec23d126cde8e37a5070eec1c33ec76e3543e1102"
     },
     {
       "path": "src/ops/n1_first_r03_successor_v1.py",
       "before_sha256": null,
-      "sha256": "57cc0f0c47c23913193c81078e963a19a516018147d9e9972155adfc45c43c95"
+      "sha256": "86a8dc6a60ab8f9def5fcb7c68eb2bf2074ee7fe96f95d479f625ac2dfccb6f4"
     },
     {
       "path": "src/ops/n1_mac_host_service_v2.py",
@@ -6514,7 +6514,7 @@
     {
       "path": "tests/ops/test_n1_first_r03_checkout_successor.py",
       "before_sha256": null,
-      "sha256": "6f2e1d304eefe1a063a3bc0ef237a767ac1ef1c187979a07bc6774296a7a46dc"
+      "sha256": "2f50387b6ec2cec8a1f80b97124a9a3081a612428cef4f399d1cf9ed73d5e1c2"
     },
     {
       "path": "tests/ops/test_n1_mac_host_service_v2.py",
