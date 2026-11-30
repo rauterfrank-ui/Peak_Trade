@@ -23,7 +23,8 @@ from tests.ops.test_full_core_current_productive_29p_cap24_bound_instrument_prov
 )
 
 
-def test_register_one_scoped_checkout(tmp_path, monkeypatch):
+@pytest.mark.parametrize("revision_change", [False, True])
+def test_register_one_scoped_checkout(tmp_path, monkeypatch, revision_change):
     from tests.ops import test_first_r03_portfolio_v1 as portfolio_fixture
     from tests.ops import test_n1_first_host_v1 as host_fixture
     from src.ops import managed_filegate_v1
@@ -39,7 +40,9 @@ def test_register_one_scoped_checkout(tmp_path, monkeypatch):
         ids.setattr(managed_filegate_v1, "uuid4", lambda: UUID("369a6323215d4e2ab67419bc03665435"))
         writer, keys, stop, origin, _ = registered_portfolio(tmp_path, monkeypatch)
     old = json.loads(origin.read_bytes())
-    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    revision = subprocess.check_output(
+        ["git", "rev-parse", "HEAD^" if revision_change else "HEAD"], text=True
+    ).strip()
     source = old["bounds"]["repository_sha"]
     if revision == source:
         pytest.skip("requires a distinct checkout revision")
@@ -174,6 +177,10 @@ def test_register_one_scoped_checkout(tmp_path, monkeypatch):
     active["filegate"]["revision"] = host_fixture.host._filegate_revision(writer.state_path)
     start = tmp_path / "active.json"
     start.write_text(json.dumps(active))
+    if revision_change:
+        check_released_revision(tmp_path, monkeypatch, writer, keys["HOST"], decision, active)
+        assert budget.read_bytes() == budget_bytes
+        return
     publish("renew", revision, cap_root.parent / ("cap24-" + revision))
 
     def renew(**kw):
@@ -214,3 +221,138 @@ def test_register_one_scoped_checkout(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="OWNER_SCOPE_MISMATCH"):
         mac.mac_host_service_v2(action="validate", manifest_path=start)
     assert budget.read_bytes() == budget_bytes
+
+
+def check_released_revision(tmp_path, monkeypatch, writer, key, decision, source):
+    from src.ops import n1_first_r03_successor_v1 as owner
+    from src.ops import n1_first_r03_released_revision_v1 as change
+    from src.ops.filegate_recovery_authority_v1 import _signed
+    from src.ops.managed_filegate_v1 import canonical_json_text
+    from src.ops.n1_first_host_v1 import HOST_MARKER, first_host_digest as digest
+
+    root = tmp_path / "target"
+    target = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    subprocess.run(
+        ["git", "clone", "-q", "--shared", "--no-checkout", str(mac.REPO), str(root)], check=True
+    )
+    subprocess.run(["git", "-C", root, "checkout", "-q", "--detach", target], check=True)
+    subprocess.run(
+        ["git", "-C", root, "update-ref", "refs/remotes/origin/main", target], check=True
+    )
+    monkeypatch.setattr(mac, "REPO", root)
+    monkeypatch.setattr(mac.startup_factory_v1, "_REPO", root)
+    old = source["runtime_request_config"]
+    ledger = mac.ledger_paths.resolve_canonical_f1_m9_productive_apply_ledger_paths_v1(
+        repo_root=root
+    )
+    caproot = Path(old["roots"]["cap24_productivity_root"]).parent / ("cap24-" + target)
+    caproot.mkdir()
+    ledger.apply_ledger_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg = {
+        **old,
+        "repository_sha": target,
+        "roots": {
+            **old["roots"],
+            "cap24_productivity_root": str(caproot),
+            "f1_m9_ledger_root": str(ledger.apply_ledger_path.parent),
+        },
+    }
+    doc = mac.build_mac_host_manifest_v2(
+        host_id=source["bounds"]["host_id"],
+        state_root=Path(source["state_root"]),
+        expires_at_unix=source["bounds"]["expires_at_unix"],
+        runtime_config=cfg,
+        checkpoint=None,
+        registered_flat_start=True,
+        filegate_path=writer.state_path,
+        filegate_authority_root=writer.root,
+        filegate_revision=source["filegate"]["revision"],
+    )
+    manifest_path = tmp_path / "revision-manifest.json"
+    manifest_path.write_text(json.dumps(doc))
+    with writer._database(readonly=True) as conn:
+        binding, head = writer._head(conn)
+    previous = binding["first_host"]
+    successor_record = binding[owner.RECORD]["approval"]
+    prior = successor_record["body"]
+    reg = {
+        **previous,
+        "bounds_digest": digest(doc["bounds"]),
+        "checkout": str(root),
+        "repository_sha": target,
+    }
+    body = dict(
+        purpose=change.PURPOSE,
+        stop_id=previous["registration_id"],
+        stop_digest=prior["stop"],
+        generation=2,
+        release=head["projection"]["filegate_release_sha256"],
+        projection=doc["filegate"]["revision"],
+        previous_signature=digest(successor_record),
+        previous_registration=digest(previous),
+        source_manifest=digest(source),
+        source=prior["revision"],
+        target=target,
+        checkout=str(root),
+        tree=subprocess.check_output(
+            ["git", "-C", root, "rev-parse", "HEAD^{tree}"], text=True
+        ).strip(),
+        owner_decision=digest(decision),
+        baseline=decision["first_r03_successor"]["reviewed_baseline"],
+        portfolio=prior["portfolio"],
+        budget=previous["budget_revision"],
+        selection_history_only=prior["selection"],
+        registration=digest(reg),
+        manifest=digest(doc),
+        bounds=digest(doc["bounds"]),
+        runtime_config=digest(cfg),
+    )
+
+    def persist(payload, registration):
+        stored = {**binding, change.RECORD: _signed(payload, key), "first_host": registration}
+        with writer._database() as conn, conn:
+            conn.execute(
+                "UPDATE authority SET binding=? WHERE singleton=1", (canonical_json_text(stored),)
+            )
+
+    def readback():
+        manifest = mac.load_mac_host_manifest_v2(manifest_path)
+        with owner.registered_owner_scope(manifest, root, decision):
+            assert owner.scoped_baseline(root, target, decision) == body["baseline"]
+            ok, reasons = successor.owner.validate_bounded_continuous_run_owner_go_decision_v1(
+                repo_root=root, baseline_origin_main_sha=target
+            )
+            assert ok, reasons
+            return manifest.bounds.repository_sha
+
+    marker = Path(source["state_root"]) / HOST_MARKER
+    persist(body, reg)
+    with pytest.raises(ValueError, match="OWNER_SCOPE_MISMATCH"):
+        readback()
+    marker.write_text(json.dumps(reg))
+    assert (
+        readback()
+        == writer.first_host_registration_v1()["repository_sha"]
+        == json.loads(marker.read_bytes())["repository_sha"]
+        == target
+    )
+    assert owner.scoped_baseline(root, target, decision) == decision["baseline_origin_main_sha"]
+    for field in (
+        "target",
+        "stop_id",
+        "release",
+        "previous_signature",
+        "owner_decision",
+        "purpose",
+    ):
+        persist({**body, field: "foreign"}, reg)
+        with pytest.raises(ValueError, match="REVISION_OWNER_SCOPE_MISMATCH"):
+            readback()
+    persist(body, {**reg, "repository_sha": prior["revision"]})
+    with pytest.raises(ValueError, match="REVISION_OWNER_SCOPE_MISMATCH"):
+        readback()
+    persist(body, reg)
+    assert readback() == target
+    checks = mac.mac_host_service_v2(action="validate", manifest_path=manifest_path)
+    assert "owner_go" not in checks["blockers"] and "request" not in checks["blockers"], checks
+    assert "cap24" in checks["blockers"] and checks["runtime_ports_opened"] is False
