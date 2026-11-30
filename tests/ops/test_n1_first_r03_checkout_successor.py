@@ -192,7 +192,7 @@ def test_register_one_scoped_checkout(tmp_path, monkeypatch, revision_changes):
             target=change.SECOND_SOURCE if revision_changes == 2 else None,
         )
         if revision_changes == 2:
-            check_released_revision(
+            start = check_released_revision(
                 tmp_path,
                 monkeypatch,
                 writer,
@@ -201,8 +201,6 @@ def test_register_one_scoped_checkout(tmp_path, monkeypatch, revision_changes):
                 json.loads(start.read_bytes()),
                 second=True,
             )
-            assert budget.read_bytes() == budget_bytes
-            return
         revision = mac.load_mac_host_manifest_v2(start).bounds.repository_sha
     publish("renew", revision, cap_root.parent / ("cap24-" + revision))
 
@@ -238,7 +236,9 @@ def test_register_one_scoped_checkout(tmp_path, monkeypatch, revision_changes):
         assert head["generation"] == 2 and head["stop"] is None
         from src.ops import n1_first_r03_revision_cap24_v1 as follow
 
-        record = follow.RECORD if revision_changes else owner_scope.G2_RECORD
+        parent, record, _ = follow.renewal_contract(binding)
+        if not revision_changes:
+            record = owner_scope.G2_RECORD
         signed = binding[record]["body"]
         assert signed["to_selection"] == registration["selection_id"]
         if revision_changes:
@@ -256,7 +256,7 @@ def test_register_one_scoped_checkout(tmp_path, monkeypatch, revision_changes):
             )
             assert set(selections.values()) == {signed["to_selection"]}
             assert signed["from_selection"] != signed["to_selection"]
-            assert signed["successor"] == first_host_digest(binding[change.RECORD])
+            assert signed["successor"] == first_host_digest(binding[parent])
             assert signed["revision"] == revision == registration["repository_sha"]
             assert registration["bound_digest"] == first_host_digest(
                 rebuilt.runtime_config["bound"]
@@ -273,7 +273,10 @@ def test_register_one_scoped_checkout(tmp_path, monkeypatch, revision_changes):
         from src.ops.filegate_recovery_authority_v1 import _signed
         from src.ops.managed_filegate_v1 import canonical_json_text
 
-        bad = {**binding, record: _signed({**signed, "successor": "0" * 64}, keys["HOST"])}
+        wrong_parent = (
+            first_host_digest(binding[change.RECORD]) if revision_changes == 2 else "0" * 64
+        )
+        bad = {**binding, record: _signed({**signed, "successor": wrong_parent}, keys["HOST"])}
         with writer._database() as conn, conn:
             conn.execute(
                 "UPDATE authority SET binding=? WHERE singleton=1", (canonical_json_text(bad),)
@@ -377,7 +380,7 @@ def check_released_revision(
         filegate_authority_root=writer.root,
         filegate_revision=source["filegate"]["revision"],
     )
-    prefix = "second-released-revision-" if second else "first-released-revision-"
+    prefix = "first-released-revision-"
     manifest_path = writer.root / (prefix + digest(doc) + ".json")
     manifest_path.write_text(json.dumps(doc))
     with writer._database(readonly=True) as conn:

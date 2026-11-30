@@ -144,9 +144,14 @@ def registered_owner_scope(manifest, root, decision):
                 released_revision.SECOND_RECORD in binding
                 or RECORD in binding
                 or released_revision.RECORD in binding
+                or revision_cap24.SECOND_RECORD in binding
                 or revision_cap24.RECORD in binding
             ):
-                if released_revision.SECOND_RECORD in binding:
+                if revision_cap24.SECOND_RECORD in binding:
+                    policy, body = revision_cap24.checked_renewal(
+                        binding, head, conn, manifest, root, decision, writer
+                    )
+                elif released_revision.SECOND_RECORD in binding:
                     policy, body = released_revision.checked_second_revision(
                         binding, head, conn, manifest, root, decision, writer
                     )

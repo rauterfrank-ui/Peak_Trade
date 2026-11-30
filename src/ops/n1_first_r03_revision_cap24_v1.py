@@ -15,6 +15,20 @@ RECORD = "first_r03_revision_cap24"
 PURPOSE = "n1.first_r03.released_revision.cap24.v1"
 
 
+SECOND_RECORD = "first_r03_second_revision_cap24"
+SECOND_PURPOSE = "n1.first_r03.second_released_revision.cap24.v1"
+
+
+def renewal_contract(binding):
+    if revision.SECOND_RECORD in binding:
+        if RECORD in binding or revision.RECORD not in binding:
+            raise ValueError("FIRST_R03_SECOND_REVISION_CHAIN_REQUIRED")
+        return revision.SECOND_RECORD, SECOND_RECORD, SECOND_PURPOSE
+    if SECOND_RECORD in binding:
+        raise ValueError("FIRST_R03_SECOND_REVISION_CHAIN_REQUIRED")
+    return revision.RECORD, RECORD, PURPOSE
+
+
 def candidate_from_root(root, revision, bound, now):
     from src.ops import n1_mac_host_service_v2 as mac
 
@@ -57,7 +71,9 @@ def candidate_from_root(root, revision, bound, now):
 def predecessor(binding, head, conn, root, decision, writer, *, historical=False):
     from src.ops import n1_first_r03_successor_v1 as owner, n1_mac_host_service_v2 as mac
 
-    signed = _verify(binding[revision.RECORD], binding["owners"]["HOST"])
+    # The second revision verifier revisits the first, archived revision.
+    parent = revision.RECORD if historical else renewal_contract(binding)[0]
+    signed = _verify(binding[parent], binding["owners"]["HOST"])
     path = writer.root / ("first-released-revision-" + signed["manifest"] + ".json")
     if path.resolve(strict=True) != path:
         raise ValueError("FIRST_R03_REVISION_MANIFEST_REDIRECTED")
@@ -74,7 +90,12 @@ def predecessor(binding, head, conn, root, decision, writer, *, historical=False
         manifest = mac._parse_mac_host_manifest_v2(doc, root)
     else:
         manifest = mac.load_mac_host_manifest_v2(path)
-    policy, old = revision.checked_revision(
+    check = (
+        revision.checked_second_revision
+        if parent == revision.SECOND_RECORD
+        else revision.checked_revision
+    )
+    policy, old = check(
         {**binding, "first_host": previous}, head, conn, manifest, root, decision, writer
     )
     return policy, old, previous, doc
@@ -82,7 +103,8 @@ def predecessor(binding, head, conn, root, decision, writer, *, historical=False
 
 def checked_renewal(binding, head, conn, manifest, root, decision, writer, *, now=None):
     policy, old, previous, source = predecessor(binding, head, conn, root, decision, writer)
-    approval = _verify(binding[RECORD], binding["owners"]["HOST"])
+    parent, record, purpose = renewal_contract(binding)
+    approval = _verify(binding[record], binding["owners"]["HOST"])
     prior = source["runtime_request_config"]
     before = BoundInstrumentV1(**prior["bound"])
     now = time.time() if now is None else now
@@ -106,13 +128,13 @@ def checked_renewal(binding, head, conn, manifest, root, decision, writer, *, no
         "bound_digest": digest(config["bound"]),
     }
     expected = dict(
-        purpose=PURPOSE,
+        purpose=purpose,
         generation=2,
         portfolio=old["portfolio"],
         stop_id=previous["registration_id"],
         release=head["projection"]["filegate_release_sha256"],
         projection=source["filegate"]["revision"],
-        successor=digest(binding[revision.RECORD]),
+        successor=digest(binding[parent]),
         registration=digest(previous),
         from_selection=before.selection_id,
         to_selection=fresh.selection_id,
