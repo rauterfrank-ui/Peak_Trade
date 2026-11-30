@@ -146,6 +146,8 @@ def unattended_request_digest_v1(request):
     }
     if prepared is not None:
         value["runtime_config_digest"] = prepared.runtime_config_digest
+    if request.get("registered_flat_start"):
+        value["registered_flat_start"] = True
     proof_root = request.get("occupied_mark_proof_root")
     if proof_root is not None:
         from src.ops.execution_reconciliation_proof_store_v1 import require_private_proof_root_v1
@@ -583,6 +585,8 @@ def run_unattended_n1_host_v1(
             prepared = supplied if isinstance(supplied, PreparedN1RequestV1) else None
             request = dict(prepared.request) if prepared is not None else supplied
             config, authorization = request["config"], request["authorization"]
+            if request.get("registered_flat_start") and (first is None or state["attempts"] != 0):
+                raise ValueError("N1_MAC_V2_REGISTERED_FIRST_ATTEMPT_REQUIRED")
             if (
                 request["origin_main_sha"] != bounds.repository_sha
                 or Path(config.evidence_root).resolve() != evidence
@@ -738,6 +742,16 @@ def run_unattended_n1_host_v1(
             state["cycles_used"] += result.trace.governed_cycle_count
             state["previous"] = None
             state["last_disposition"] = result.trace.terminal_disposition
+            if request.get("registered_flat_start") and result.policy_result is not None:
+                records = result.policy_result.orchestrator_result.cycle_records
+                entries = {
+                    row.portfolio_reservation_id
+                    for row in records
+                    if row.final_order_envelope is not None and row.portfolio_reservation_id
+                }
+                if len(entries) > 1:
+                    raise ValueError("N1_MAC_V2_FIRST_RESERVATION_AMBIGUOUS")
+                state["first_entry_reservation"] = next(iter(entries), None)
             if "net_reversal_post" in result.trace.extra:
                 state["net_reversal_post"] = result.trace.extra["net_reversal_post"]
             if (root / "STOP").exists():

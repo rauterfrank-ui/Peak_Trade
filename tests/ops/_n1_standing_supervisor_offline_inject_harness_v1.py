@@ -5,6 +5,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from src.ops.full_core_live_path_composition_root_v1.current_productive_bounded_continuous_run_owner_go_wiring_v1 import (
+    load_bounded_continuous_run_owner_go_decision_v1,
+)
+
 from src.governance.current_productive_activation_policy_v1 import (
     RUNTIME_SURFACE_F1_M9_HARDENING_V2_BRIDGE,
 )
@@ -73,8 +77,10 @@ from tests.trading.master_v2.test_double_play_runtime_typed_volatility_presence_
     _valid_estimate,
 )
 
-# Owner-GO decision pins this baseline; descendant SHAs fail immutable-surface drift check.
-OWNER_GO_BASELINE_SHA = "8da476238040545d2c1e5c1bf2e950d4388dba68"
+# Present the checked-in decision's own revision to the real admission validator.
+OWNER_GO_BASELINE_SHA = load_bounded_continuous_run_owner_go_decision_v1()[
+    "baseline_origin_main_sha"
+]
 BASE_TS = 1_757_631_540_000
 
 

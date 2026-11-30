@@ -326,6 +326,7 @@ def authenticated_host(tmp_path, monkeypatch, request):
     fault = getattr(request.node, "callspec", SimpleNamespace(params={})).params.get("fault")
     supervised_reversal = (fault or "").startswith("polled-mark-direct-funded")
     funded = supervised_reversal or fault in {
+        "mac-first-booked",
         "occupied-mark-direct-funded",
         "occupied-mark-direct-funded-timeout",
         "occupied-mark-direct-funded-revoked",
@@ -343,10 +344,11 @@ def authenticated_host(tmp_path, monkeypatch, request):
             def funded_host(root, fetch, clock, expected_account):
                 return PortfolioBudgetHostV1(
                     root=(
-                        root / "private" / "portfolio_budget_host_v1"
+                        tmp_path / "private" / "portfolio_budget_host_v1"
                         if supervised_reversal
                         or fault
                         in {
+                            "mac-first-booked",
                             "occupied-mark-direct-funded-timeout",
                             "occupied-mark-direct-funded-booked",
                             "occupied-mark-direct-funded-booked-continuation",
@@ -368,7 +370,19 @@ def authenticated_host(tmp_path, monkeypatch, request):
                 )
 
             patch.setattr(original, "_host", funded_host)
-        seeded, rid, _, envelope, _, _ = seed_with_origin(tmp_path, patch)
+        if fault == "mac-first-booked":
+            from src.ops.n1_mac_host_service_v2 import build_s8_occupied_lane_pairs_v1
+            from tests.ops.test_current_post_original_core_cursor_v1 import seed_core
+
+            lane = build_s8_occupied_lane_pairs_v1(
+                lane_state_root=tmp_path / "scope", bound=_bound()
+            )
+            seeded, entry, _ = seed_core(
+                tmp_path, patch, True, cursor_root=Path(lane["LANE_1"][0].lane_state_root)
+            )
+            rid, envelope = entry["portfolio_reservation_id"], entry["envelope"]
+        else:
+            seeded, rid, _, envelope, _, _ = seed_with_origin(tmp_path, patch)
     try:
         identity = seeded.owner.begin_execution_submit_v2(
             rid, envelope, seeded.owner.execution_plan_context_v1(rid, envelope), _permit(envelope)
@@ -2015,6 +2029,7 @@ def _receipt_args(host, scope, identity, proof_root, revision_ref):
     [
         (None, None),
         ("occupied-mark-direct", None),
+        ("mac-first-booked", None),
         ("polled-mark-direct", None),
         ("occupied-mark-direct-funded", None),
         ("occupied-mark-direct-funded-timeout", None),
@@ -2093,6 +2108,37 @@ def test_owned_entry_proof_reaches_original_position_episode(
         if fault and fault.startswith("polled-mark-close-")
         else None
     )
+    if fault == "mac-first-booked":
+        from src.ops import n1_mac_host_service_v2 as mac
+        from src.ops.n1_standing_pre_external_runtime_supervisor_v1.supervisor_v1 import (
+            StandingSupervisorConfigV1,
+        )
+
+        mac_config = StandingSupervisorConfigV1(
+            public_store_root=tmp_path / "public",
+            private_store_root=tmp_path / "private",
+            lane_state_root=tmp_path / "scope",
+            evidence_root=tmp_path / "attempts/1",
+            expected_account_identity=scope.account,
+        )
+        req = dict(config=mac_config, bound=_bound(), occupied_mark_proof_root=proof_root)
+        manifest = SimpleNamespace(
+            state_root=tmp_path,
+            bounds=mac.UnattendedHostBoundsV1(
+                "offline", "a" * 40, "b" * 64, NOW.timestamp() + 120, 1, 60, 1
+            ),
+        )
+        claim = "FIRST_ATTEMPT:offline"
+        state = dict(
+            first_host_claim=claim,
+            binding=mac.first_host_digest(asdict(manifest.bounds)),
+            attempts=1,
+            first_entry_reservation=attempt.portfolio_reservation_id,
+        )
+        receipt = tmp_path / "first_occupied_checkpoint_v2.json"
+        # SUBMIT was already claimed in the budget fixture. No venue booking yet.
+        assert mac._booked_first_attempt(manifest, state, claim, req) is None
+        assert not receipt.exists()
     supervised_reversal = (fault or "").startswith("polled-mark-direct-funded")
     direct = supervised_reversal or fault in {
         "occupied-mark-direct",
@@ -2181,6 +2227,16 @@ def test_owned_entry_proof_reaches_original_position_episode(
     )
     rid = attempt.portfolio_reservation_id
     account_scope = PositionEpisodeScopeV1(scope.account, "LIVE")
+    if fault == "mac-first-booked":
+        checkpoint = mac._booked_first_attempt(manifest, state, claim, req)
+        assert checkpoint["episode_id"] == attempt.identity_digest()
+        assert checkpoint["reservation_id"] == rid
+        assert json.loads(receipt.read_bytes())["checkpoint"] == checkpoint
+        inode = receipt.stat().st_ino
+        assert mac._booked_first_attempt(manifest, state, claim, req) == checkpoint
+        assert receipt.stat().st_ino == inode
+        assert mac._first_checkpoint(req, "0" * 64) is None
+        return
     episode_root = host.root / "position-episodes" / attempt.identity_digest()
     from src.ops.exit_policy_producer_binding_v1.constants_v1 import (
         FROZEN_PROFIT_PROTECTION_DISTANCE,

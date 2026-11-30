@@ -49,14 +49,13 @@ def _read_revision(connection, account, sequence, expected_digest):
 
 
 @contextmanager
-def _read_budget_v1(root, *, account_identity, expected_digest):
+def _read_budget_v1(root, *, account_identity):
     database = root / "reservations.sqlite3"
     if (
         not root.is_absolute()
         or root.resolve() != root
         or database.is_symlink()
         or not database.is_file()
-        or not expected_digest
     ):
         raise DurableBudgetStoreError("DURABLE_BUDGET_READ_SCOPE_UNPROVEN")
     with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=0)) as db:
@@ -69,20 +68,26 @@ def _read_budget_v1(root, *, account_identity, expected_digest):
 
 def read_budget_revision_read_only_v1(root: Path, *, account_identity, sequence, expected_digest):
     """Read a digest-pinned original revision without acquiring the writer lock."""
-    with _read_budget_v1(
-        root, account_identity=account_identity, expected_digest=expected_digest
-    ) as db:
+    if not expected_digest:
+        raise DurableBudgetStoreError("DURABLE_BUDGET_READ_SCOPE_UNPROVEN")
+    with _read_budget_v1(root, account_identity=account_identity) as db:
         return _read_revision(db, account_identity, sequence, expected_digest)
 
 
 def require_budget_head_read_only_v1(root: Path, *, account_identity, expected_digest):
     """Check the latest original durable revision without opening a budget writer."""
-    with _read_budget_v1(
+    if not expected_digest:
+        raise DurableBudgetStoreError("DURABLE_BUDGET_READ_SCOPE_UNPROVEN")
+    return read_latest_budget_revision_read_only_v1(
         root, account_identity=account_identity, expected_digest=expected_digest
-    ) as db:
+    )["digest"]
+
+
+def read_latest_budget_revision_read_only_v1(root, *, account_identity, expected_digest=None):
+    with _read_budget_v1(root, account_identity=account_identity) as db:
         db.execute("BEGIN")
         row = db.execute("SELECT MAX(seq) FROM states").fetchone()
-        return _read_revision(db, account_identity, row[0], expected_digest)["digest"]
+        return _read_revision(db, account_identity, row[0], expected_digest)
 
 
 class DurableBudgetStoreV1:

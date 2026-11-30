@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import asdict
 from functools import lru_cache, partial
 from hashlib import sha256
@@ -131,6 +131,7 @@ def _open_ports(
     apply_ledger_paths,
     threshold_ledger_paths,
     repository_sha,
+    registered_flat_start=False,
 ):
     from scripts.ops.run_current_productive_policy_governed_live_c1_pre_external_convergence_v1 import (
         _build_f1_m9_evaluator_for_ledger_paths,
@@ -153,6 +154,7 @@ def _open_ports(
         ThreadPoolExecutor(
             max_workers=1, thread_name_prefix="n1-pending-outcomes"
         ) as outcome_executor,
+        ExitStack() as resources,
     ):
 
         @lru_cache(maxsize=1)
@@ -182,6 +184,28 @@ def _open_ports(
             native_id=bound.venue_native_id,
             transport=transport,
         )
+        private_fetch = partial(_fresh_rest, transport, True)
+        if registered_flat_start:
+            from src.ops.execution_reconciliation_get_provenance_v1 import (
+                resolve_reconciliation_query_options_v1,
+            )
+            from src.ops.okx_eea_private_account_state_runtime_v1.k1_source_v1 import (
+                K1AccountObservationSourceV1,
+            )
+
+            product = resolve_reconciliation_query_options_v1(
+                instrument_id=bound.instrument_id, native_id=bound.venue_native_id
+            ).inst_type
+            private_fetch = K1AccountObservationSourceV1(
+                credential=transport._handle,
+                transport=transport,
+                expected_account_identity=config.expected_account_identity,
+                session_id=mint_continuous_run_id_v1(authorization),
+                account_inventory_guard=True,
+                inventory_inst_type=product,
+                parallel_pending_reads=product == "FUTURES",
+            )
+            resources.callback(private_fetch.close)
         yield {
             "observation_source": wrap_observation_source_for_pending_outcome_advance_v1(
                 source,
@@ -195,15 +219,20 @@ def _open_ports(
             "g17_producers": producers,
             "f1_m9_cycle_evaluator": lambda cycle: evaluator()(cycle),
             "public_rest_fetch": partial(_fresh_rest, transport, False),
-            "private_rest_fetch": partial(_fresh_rest, transport, True),
+            "private_rest_fetch": private_fetch,
             "pretrade_transport": transport,
         }
 
 
-def prepare_occupied_n1_request_v1(*, attempt_index, evidence_root, runtime_config):
+def prepare_occupied_n1_request_v1(
+    *, attempt_index, evidence_root, runtime_config, registered_flat_start=False
+):
     """Prepare an admitted checkout's request before the host opens its ports."""
     prepared = _prepare_occupied_n1_request(
-        attempt_index=attempt_index, evidence_root=evidence_root, runtime_config=runtime_config
+        attempt_index=attempt_index,
+        evidence_root=evidence_root,
+        runtime_config=runtime_config,
+        registered_flat_start=registered_flat_start,
     )
     assert_current_productive_29p_execution_identity_v1(
         declared_origin_main_sha=prepared.request["origin_main_sha"]
@@ -211,10 +240,14 @@ def prepare_occupied_n1_request_v1(*, attempt_index, evidence_root, runtime_conf
     return prepared
 
 
-def _prepare_occupied_n1_request(*, attempt_index, evidence_root, runtime_config):
+def _prepare_occupied_n1_request(
+    *, attempt_index, evidence_root, runtime_config, registered_flat_start=False
+):
     """Load explicit startup inputs without opening credentials, sockets or a writer."""
     if type(attempt_index) is not int or attempt_index < 1:
         raise ValueError("N1_STANDING_ATTEMPT_INVALID")
+    if registered_flat_start and attempt_index != 1:
+        raise ValueError("N1_FIRST_HOST_ALREADY_CLAIMED")
     if not isinstance(runtime_config, dict) or runtime_config.keys() != {
         "repository_sha",
         "roots",
@@ -301,6 +334,8 @@ def _prepare_occupied_n1_request(*, attempt_index, evidence_root, runtime_config
         repo_root=_REPO,
         occupied_mark_proof_root=proof_root,
     )
+    if registered_flat_start:
+        request["registered_flat_start"] = True
     digest = sha256(json.dumps(runtime_config, sort_keys=True, allow_nan=False).encode())
     digest.update(json.dumps([str(path) for path in ledger_paths]).encode())
     digest.update((_REPO / _STARTER).read_bytes())
@@ -315,6 +350,7 @@ def _prepare_occupied_n1_request(*, attempt_index, evidence_root, runtime_config
             apply_ledger_paths=apply_paths,
             threshold_ledger_paths=threshold_paths,
             repository_sha=revision,
+            registered_flat_start=registered_flat_start,
         ),
     )
 
