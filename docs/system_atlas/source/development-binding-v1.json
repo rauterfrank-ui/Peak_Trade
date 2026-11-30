@@ -6424,7 +6424,7 @@
     {
       "path": "tests/ops/test_n1_exhausted_budget_process_restart_v1.py",
       "before_sha256": null,
-      "sha256": "4a0851d0da5d8c1a402744b7ff7ef1fae67689f5e3bbc352c95cece940473cd5"
+      "sha256": "d38856eb57f081bf6275db73d2c0228fc5fd6e7f925dbcc74dec268e7076b761"
     },
     {
       "path": "tests/ops/test_n1_mac_host_service_v2.py",
