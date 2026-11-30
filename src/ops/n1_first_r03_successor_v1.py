@@ -5,6 +5,7 @@ from contextvars import ContextVar
 from dataclasses import asdict
 import json
 
+from src.ops import n1_first_r03_released_revision_v1 as released_revision
 from src.ops.filegate_recovery_authority_v1 import _verify
 from src.ops.managed_filegate_v1 import configured_filegate_writer_v1
 from src.ops.n1_first_host_v1 import HOST_MARKER, first_host_digest
@@ -125,9 +126,15 @@ def registered_owner_scope(manifest, root, decision):
     if writer and manifest.checkpoint is None and writer.root == manifest.filegate_authority_root:
         writer._validate_paths()
         with writer._database(readonly=True) as conn:
+            conn.execute("BEGIN")
             binding, head = writer._head(conn)
-            if RECORD in binding:
-                policy, body = checked_record(binding, decision)
+            if RECORD in binding or released_revision.RECORD in binding:
+                if released_revision.RECORD in binding:
+                    policy, body = released_revision.checked_revision(
+                        binding, head, conn, manifest, root, decision, writer
+                    )
+                else:
+                    policy, body = checked_record(binding, decision)
                 reg = binding["first_host"]
                 if G2_RECORD in binding:
                     renewal = binding[G2_RECORD]["body"]  # verified by checked_record
