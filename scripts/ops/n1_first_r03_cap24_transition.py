@@ -25,6 +25,7 @@ if __name__ == "__main__" and not __package__:
 
 from src.ops import n1_mac_host_service_v2 as mac
 from src.ops.filegate_recovery_authority_v1 import _signed, _verify
+from src.ops.gates.risk_gate import canonical_kill_switch_state_path
 from src.ops.managed_fault_recovery_v1 import _read_managed_signing_key
 from src.ops.managed_filegate_v1 import canonical_json_text
 from src.ops.n1_first_host_v1 import HOST_MARKER, first_host_digest, require_initial_sources
@@ -141,6 +142,60 @@ def _publish_once(writer, path, document):
             raise ValueError("FIRST_R03_CAP24_EXISTING_FILE_MISMATCH")
 
 
+def inspect_predecessor(manifest_path, *, stop_id, source_revision):
+    """Read the signed parked portfolio from another checkout without admitting it for startup."""
+    writer = mac.configured_filegate_writer_v1(Path(canonical_kill_switch_state_path()))
+    if writer is None:
+        raise ValueError("FIRST_R03_CAP24_REGISTERED_HOST_REQUIRED")
+    stop = writer.inspect_stop_v1()
+    if stop["stop_id"] != stop_id:
+        raise ValueError("FIRST_R03_CAP24_STOP_MISMATCH")
+    with writer.first_r03_portfolio_commit_v1(stop), writer._database(readonly=True) as conn:
+        binding, _ = writer._head(conn)
+        journal = binding.get("first_cap24_transitions")
+        if not journal:
+            raise ValueError("FIRST_R03_CAP24_SIGNED_PREDECESSOR_REQUIRED")
+        entry = journal[-1]
+        body = _verify(entry["approval"], binding["owners"]["HOST"])
+        registered = binding["first_host"]
+        if (
+            body.get("purpose") != "n1.first_r03.same_contract_cap24.v1"
+            or body["stop"] != first_host_digest(stop)
+            or body["previous_registration"] != first_host_digest(entry["previous"])
+            or registered != {**entry["previous"], "bounds_digest": body["bounds"]}
+            or manifest_path != writer.root / ("first-cap24-" + body["manifest"] + ".json")
+            or manifest_path.resolve(strict=True) != manifest_path
+        ):
+            raise ValueError("FIRST_R03_CAP24_PREDECESSOR_MISMATCH")
+        doc = json.loads(manifest_path.read_bytes())
+        if (
+            first_host_digest(doc) != body["manifest"]
+            or first_host_digest(doc["bounds"]) != body["bounds"]
+            or doc["bounds"]["repository_sha"] != source_revision
+            or doc["runtime_request_config"]["repository_sha"] != source_revision
+            or doc["runtime_request_config"]["bound"]["selection_id"] != body["to_selection"]
+            or doc["filegate"]["authority_root"] != str(writer.root)
+            or doc["filegate"]["path"] != str(writer.state_path)
+        ):
+            raise ValueError("FIRST_R03_CAP24_ORIGIN_MANIFEST_MISMATCH")
+        portfolio_root = Path(stop["scope"]["host"]) / "reconciliation"
+        portfolio, manifest_digest = read_verified_portfolio_v1(source_revision, portfolio_root)
+        evidence = require_first_portfolio(portfolio_root, stop, portfolio, source_revision)
+        if (
+            evidence["post_state_digest"] != body["portfolio"]
+            or evidence["repository_sha"] != source_revision
+            or writer.inspect_stop_v1() != stop
+        ):
+            raise ValueError("FIRST_R03_CAP24_ORIGIN_PORTFOLIO_MISMATCH")
+        return {
+            "stop_id": stop_id,
+            "source_revision": source_revision,
+            "portfolio_digest": body["portfolio"],
+            "portfolio_manifest_digest": manifest_digest,
+            "transition_digest": first_host_digest(body),
+        }
+
+
 def transition(manifest_path, *, stop_id, expected=None, host_seed_path=None, clock=time.time):
     """Compare-and-swap under the same writer lock as release and first claim."""
     if (expected is None) != (host_seed_path is None):
@@ -247,13 +302,21 @@ def main():
     parser.add_argument("--stop-id", required=True)
     parser.add_argument("--expected-transition")
     parser.add_argument("--host-seed-path", type=Path)
+    parser.add_argument("--inspect-origin-revision", help="Read the signed historical portfolio")
     args = parser.parse_args()
-    result = transition(
-        args.manifest,
-        stop_id=args.stop_id,
-        expected=args.expected_transition,
-        host_seed_path=args.host_seed_path,
-    )
+    if args.inspect_origin_revision is not None:
+        if args.expected_transition is not None or args.host_seed_path is not None:
+            parser.error("--inspect-origin-revision cannot be combined with commit arguments")
+        result = inspect_predecessor(
+            args.manifest, stop_id=args.stop_id, source_revision=args.inspect_origin_revision
+        )
+    else:
+        result = transition(
+            args.manifest,
+            stop_id=args.stop_id,
+            expected=args.expected_transition,
+            host_seed_path=args.host_seed_path,
+        )
     print(json.dumps(result, indent=2, sort_keys=True))
 
 
