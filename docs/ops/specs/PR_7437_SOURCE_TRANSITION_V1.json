@@ -1,17 +1,19 @@
 {
   "schema": "peaktrade.exact_source_transition.v1",
   "pull_request": 7458,
-  "candidate_source_commit": "e398ecf3f57335c8c91e22e99139128c35f4989c",
+  "candidate_source_commit": "31bef742cc4d1220598d7d581a293d63acf7e1da",
   "runtime_authorization_effect": "NONE",
-  "operating_delta_sha256": "f180e70bcf9ac63f7a253d568534cfb8f002a03df022a32513eb2d3356fd7227",
+  "operating_delta_sha256": "b6721d9af9e20b9c0db0f72af498e4e317cba28c2b0ad3308622150fab16b29b",
   "operating_paths": [
     "config/governance/current_productive_bounded_continuous_run_and_fresh_c1_get_owner_go_v1_decision.json",
+    "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
     "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
     "docs/system_atlas/policy_projection.py",
     "src/ops/full_core_live_path_composition_root_v1/current_productive_bounded_continuous_run_owner_go_wiring_v1.py"
   ],
-  "n1_delta_sha256": "3c627c1826ebfd63b4c70fc7d5c8ec54722234e1030c9022326f1757adb15a6d",
+  "n1_delta_sha256": "c7784fd5994b56739329cdff0fb9cd694ae532ef67623b662220c82b5f280286",
   "n1_paths": [
+    "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
     "docs/system_atlas/policy_projection.py"
   ]
 }
