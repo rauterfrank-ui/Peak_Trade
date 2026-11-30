@@ -1399,7 +1399,7 @@
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "57543944eaa6967e25fab71c52e9eef6904fe143bbd3bbe7e1ac3f44b71ac0c5"
+      "sha256": "81f2f186a1a5d9f0fb40abf3d4cf2a80a2d368ed0e44917a6f52db64b13d5860"
     },
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.md",
@@ -1444,7 +1444,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "d282ec6705be1f20203f46976f9da2cc671d230daa8bfe9e1b530ff4c26c30d8"
+      "sha256": "88916308611f23359ce8ae731ccef3e1b253dfb21cc20e579417c3be987c3d2c"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -3994,7 +3994,7 @@
     {
       "path": "src/ops/n1_occupied_net_reversal_host_v2.py",
       "before_sha256": null,
-      "sha256": "516d314c694012c49bda22ceb3ad37ee046efa9eb4241e4c8d125b01f0c23848"
+      "sha256": "be0a7dda3936206fecf6183ee20c2006c03354243e243d69a6e7819e4b7657dd"
     },
     {
       "path": "src/ops/n1_post_authority_startup_v1.py",
@@ -4019,7 +4019,7 @@
     {
       "path": "src/ops/n1_standing_pre_external_runtime_supervisor_v1/supervisor_v1.py",
       "before_sha256": "8d2d948c2aa772a952f446c8bb707223f9b1c4e9dd13037290516a89573f10bb",
-      "sha256": "43468165e58ad7e0ea2f56be1f08d52716b3afddb48462055345f910f460539f"
+      "sha256": "0ab840d097c6e4c5a2196053a6411b240517d532430746a11c457aa91fda2e25"
     },
     {
       "path": "src/ops/n1_standing_pre_external_runtime_supervisor_v1/trace_v1.py",
@@ -5594,7 +5594,7 @@
     {
       "path": "tests/ops/test_authenticated_net_reversal_booking_v1.py",
       "before_sha256": null,
-      "sha256": "849a10f668883fd274639285fb3f43fac6976fdbf8b3b48e2a197a67ed97df45"
+      "sha256": "3ff8807b89fce49cc14805704e4c3f263e2975996bf8343e9ee953c82d1c3216"
     },
     {
       "path": "tests/ops/test_aws_export_smoke_contract.py",
@@ -6420,6 +6420,11 @@
       "path": "tests/ops/test_n1_consumer_completion_readback_v1.py",
       "before_sha256": null,
       "sha256": "b31c832944ff9d1439c7c6ed1c28c6bebf4ae7cb90f9fc42f534a5f704afbe36"
+    },
+    {
+      "path": "tests/ops/test_n1_exhausted_budget_process_restart_v1.py",
+      "before_sha256": null,
+      "sha256": "4a0851d0da5d8c1a402744b7ff7ef1fae67689f5e3bbc352c95cece940473cd5"
     },
     {
       "path": "tests/ops/test_n1_mac_host_service_v2.py",
