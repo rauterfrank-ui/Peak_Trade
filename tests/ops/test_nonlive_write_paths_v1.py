@@ -220,3 +220,29 @@ def test_installed_and_parked_manifests_both_reserve_storage(n1_path_reservation
     second.unlink()
     with pytest.raises(FileNotFoundError):
         require_nonlive_write_paths_v1(tmp_path / "separate")
+
+
+def test_parked_reservation_combines_with_service_and_survives_its_removal(n1_path_reservation):
+    home = n1_path_reservation.parent
+    checkout = home / ".local/share/peak_trade/n1-live-checkout"
+    deployment = home / ".local/state/peak_trade/deployments/original"
+    for root in (checkout, deployment):
+        root.mkdir(parents=True)
+    config = home / ".config/peak_trade"
+    parked = config / "n1-live-path-reservation-v1.json"
+    record = {
+        "schema": "n1.nonlive_path_reservation.v1",
+        "checkout": str(checkout),
+        "deployment_root": str(deployment),
+    }
+    parked.write_text(json.dumps(record))
+    for target in (deployment / "future", checkout, parked, n1_path_reservation / "host"):
+        with pytest.raises(ValueError, match="OVERLAP"):
+            require_nonlive_write_paths_v1(target)
+    (config / "de.peaktrade.n1-host.v2.plist").unlink()
+    require_nonlive_write_paths_v1(home / "test-output")
+    with pytest.raises(ValueError, match="OVERLAP"):
+        require_nonlive_write_paths_v1(deployment.parent)
+    parked.write_text(json.dumps({**record, "deployment_root": str(home / "test-output")}))
+    with pytest.raises(ValueError, match="RESERVATION_INVALID"):
+        require_nonlive_write_paths_v1(home / "test-output")

@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import plistlib
 import pwd
+import stat
 import sys
 
 
@@ -44,14 +45,47 @@ def _unique(pairs):
     return result
 
 
+def _parked_roots(home, reservation):
+    try:
+        info = reservation.lstat()
+    except FileNotFoundError:
+        return set()
+    if (
+        not stat.S_ISREG(info.st_mode)
+        or info.st_uid != os.getuid()
+        or info.st_mode & 0o022
+        or info.st_nlink != 1
+    ):
+        raise ValueError("N1_PARKED_PATH_RESERVATION_INVALID")
+    record = json.loads(_canonical(reservation).read_bytes(), object_pairs_hook=_unique)
+    if (
+        not isinstance(record, dict)
+        or set(record) != {"schema", "checkout", "deployment_root"}
+        or record["schema"] != "n1.nonlive_path_reservation.v1"
+    ):
+        raise ValueError("N1_PARKED_PATH_RESERVATION_INVALID")
+    checkout = _canonical(record["checkout"])
+    deployment = _canonical(record["deployment_root"])
+    if (
+        checkout != home / ".local/share/peak_trade/n1-live-checkout"
+        or deployment.parent != home / ".local/state/peak_trade/deployments"
+        or not checkout.is_dir()
+        or not deployment.is_dir()
+    ):
+        raise ValueError("N1_PARKED_PATH_RESERVATION_INVALID")
+    return {checkout, deployment}
+
+
 def _reserved_paths():
     home = _account_home()
     descriptors = [
         home / folder / (_LABEL + ".plist")
         for folder in ("Library/LaunchAgents", ".config/peak_trade")
     ]
-    reserved = set(descriptors)
-    found = False
+    reservation = home / ".config/peak_trade/n1-live-path-reservation-v1.json"
+    parked = _parked_roots(home, reservation)
+    reserved = {*descriptors, reservation, *parked}
+    found = bool(parked)
     for descriptor in descriptors:
         try:
             descriptor.lstat()

@@ -1399,7 +1399,7 @@
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "a9d86f41d9c4f233638ee001679821f8b7f5b7bb9f6081ee704ddd524548605f"
+      "sha256": "9489b825baf9052cf46dea9d6570ff3649da342960a9c646df425463012ffeed"
     },
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.md",
@@ -1444,7 +1444,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "b69665b2ee992789c4a932c65e080993094d6ea20023004b9ad67ba5029736be"
+      "sha256": "74b56e9c427d66c4b904b69a1b0e56599b81cad4da7828afee2c49f6b149cc74"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -1484,7 +1484,7 @@
     {
       "path": "docs/ops/specs/PREPARED_FIVE_SLOT_DDO_GVEF_V1.md",
       "before_sha256": null,
-      "sha256": "065578ec6fa3419d832836b92762c088094435e7744f65eaa5f8950f52b2f9ed"
+      "sha256": "11cefb8b342688c810012a2465c02197143a227ae1204d0c390b010782681638"
     },
     {
       "path": "docs/ops/specs/PRE_EXTERNAL_TO_EXTERNAL_EFFECT_BOUNDARY_BOUNDED_WP_V1.md",
@@ -4059,7 +4059,7 @@
     {
       "path": "src/ops/nonlive_write_paths_v1.py",
       "before_sha256": null,
-      "sha256": "efc1943854b22f6cc12c816160aefcc33d5cac4f9eb09f5aebdfe55995aafe5b"
+      "sha256": "81c699cb180ad1d807aebfbb09c4d6066a5fb1c210610a84b73b86f3375c9cb3"
     },
     {
       "path": "src/ops/offline_execution_permission_and_position_creation_producer_wiring_v1/action_identity_v1.py",
@@ -6499,7 +6499,7 @@
     {
       "path": "tests/ops/test_nonlive_write_paths_v1.py",
       "before_sha256": null,
-      "sha256": "295e20c1efe43deaa493640199e5b4bfd664d393a83791097d183ddd4320ae65"
+      "sha256": "212e41b56ec5a39ed7f80ef4379fa4ac89fcab8620fe1773fc0cfaee293be3e1"
     },
     {
       "path": "tests/ops/test_occupied_sidestate_cursor_readback_v1.py",
