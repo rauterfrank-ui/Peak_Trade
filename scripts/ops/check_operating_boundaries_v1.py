@@ -17,6 +17,9 @@ CONTROLS = (MANIFEST, POLICY, CHECKER)
 SCOPES = {"LIVE", "TEST", "LEARNING"}
 
 
+TRANSITION = "docs/ops/specs/PR_7437_SOURCE_TRANSITION_V1.json"
+
+
 def _git(root, *args):
     return subprocess.check_output(
         ["git", "--work-tree=" + str(root), "--literal-pathspecs", *args], cwd=root
@@ -100,7 +103,7 @@ def verify_base(root, base):
             errors.append("MISSING_REQUIRED_LINT_STEP")
         return errors
     manifest = _manifest(_git(root, "show", f"{commit}:{MANIFEST}"))
-    paths = set(CONTROLS)
+    paths = {*CONTROLS, TRANSITION}
     for scope in manifest["scopes"].values():
         paths.update(scope["files"])
         paths.update(scope["directories"])
@@ -116,6 +119,29 @@ def verify_base(root, base):
             if path in scope["files"] or any(path.startswith(d + "/") for d in scope["directories"])
         ]
         errors.append(f"PROTECTED_CHANGE [{','.join(owners) or 'BOUNDARY_CONTROL'}]: {path}")
+    # Only the target branch can declare this exact, one-way Git tree transition.
+    # Index and worktree edits must also agree with the commit being evaluated.
+    if errors and _git(root, "ls-tree", commit, "--", TRANSITION):
+        reference = commit
+        scope = sorted(paths)
+        receipt = json.loads(_git(root, "show", f"{reference}:{TRANSITION}"))
+        delta = _git(
+            root,
+            "diff",
+            "--no-ext-diff",
+            "--raw",
+            "--no-abbrev",
+            "--no-renames",
+            "-z",
+            reference,
+            "HEAD",
+            "--",
+            *scope,
+        )
+        if hashlib.sha256(delta).hexdigest() == receipt["operating_delta_sha256"] and not _git(
+            root, "diff", "--name-only", "HEAD", "--", *scope
+        ):
+            errors = []
     # Also catch untracked files and filesystem redirection before local publication.
     errors.extend(verify_content(root))
     previous_step = _lint_step(_git(root, "show", f"{commit}:{WORKFLOW}"))
