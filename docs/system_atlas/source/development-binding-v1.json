@@ -1399,7 +1399,7 @@
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "9489b825baf9052cf46dea9d6570ff3649da342960a9c646df425463012ffeed"
+      "sha256": "ef8d663d67524b9370ddfc8bfc8f5cfd18b3cabb6fd961cf3a2ed5da62cf9b99"
     },
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.md",
@@ -1444,7 +1444,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "74b56e9c427d66c4b904b69a1b0e56599b81cad4da7828afee2c49f6b149cc74"
+      "sha256": "d41c0587a3b6baa2d464ae7df581514d6de5c67d5617bf1b6f6c6fa981f254ca"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -3949,7 +3949,7 @@
     {
       "path": "src/ops/managed_filegate_v1.py",
       "before_sha256": null,
-      "sha256": "a0ccd23eb0ad89d8e487b866bb76215828cbfa77ae5d1947f8f76ee59c4cbe6a"
+      "sha256": "9becddb8a432bed596843af945f14bfb54ec5a6959d6e9ae539425f8e69d601d"
     },
     {
       "path": "src/ops/managed_public_feed_recovery_v1.py",
@@ -3990,6 +3990,11 @@
       "path": "src/ops/n1_filegate_original_stores_v1.py",
       "before_sha256": null,
       "sha256": "e984069902a16b6ec7002fff29190afb9390c539478a9df42975ae6c46996cb4"
+    },
+    {
+      "path": "src/ops/n1_first_host_v1.py",
+      "before_sha256": null,
+      "sha256": "776e15c22688f28377c2f1e59c3a415cb89ded22de3a042b69cc770cc2d4aa88"
     },
     {
       "path": "src/ops/n1_mac_host_service_v2.py",
@@ -4034,7 +4039,7 @@
     {
       "path": "src/ops/n1_standing_pre_external_runtime_supervisor_v1/unattended_v1.py",
       "before_sha256": "810da1d3ed28b604f141206fdc412ccdf2e15547e3976ae90f4bccc4cde17c18",
-      "sha256": "9be79aac6ba47231248512d9a3c70893b212c6a6921e229af579575b08d85003"
+      "sha256": "ca3c544e06c3140c6889a71f5fc18f25e17e1f60b18b298610a7297a5f17c5c8"
     },
     {
       "path": "src/ops/n1_whole_system_hard_facts_integration_wp_v1/pre_external_autonomy_admission_v1.py",
@@ -6439,7 +6444,12 @@
     {
       "path": "tests/ops/test_n1_filegate_original_stores_v1.py",
       "before_sha256": null,
-      "sha256": "0640fd956683458156d47e903abec077cafb6e830be35ca21ebc3e44b033f743"
+      "sha256": "77da6cedb068b50d2695faf70a08686f8ca295d75a0042a26a98b192e8868b8e"
+    },
+    {
+      "path": "tests/ops/test_n1_first_host_v1.py",
+      "before_sha256": null,
+      "sha256": "87ce842e79796d561600dee03dbfd86ce7ecf25df600a9c7a4055a63bbe9c12f"
     },
     {
       "path": "tests/ops/test_n1_mac_host_service_v2.py",
