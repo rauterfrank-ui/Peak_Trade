@@ -206,4 +206,10 @@ def test_ws_switch_only_plans_reversal_against_held_position(
             assert retry.accounting_output_digest == booking["accounting_output_digest"]
             assert restored.fill_order.count(original_fill.fill_id) == 1
             assert restored.to_durable_dict() == snapshot
+
+        with pytest.raises(AccountingEngineError, match=r":FILL_ID_CONFLICT$"):
+            restored.apply_simulated_net_reversal_v1(
+                conflicting_fill, current_contracts=current, target_contracts=target
+            )
+        assert restored.to_durable_dict() == snapshot
     assert session.accounting.to_durable_dict() == checkpoint
