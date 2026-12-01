@@ -57,6 +57,15 @@ from src.ops.full_core_live_path_composition_root_v1.current_productive_canonica
 from src.ops.full_core_live_path_composition_root_v1.current_productive_g17_dk_mv2_typed_vol_hot_path_join_v1 import (
     prepare_current_productive_g17_dk_mv2_typed_vol_hot_path_v1,
 )
+from src.ops.full_core_live_path_composition_root_v1.current_productive_g17_pt1m_mark_sample_adapter_v1 import (
+    extract_full_core_g17_pt1m_mark_ingest_fields_v1,
+)
+from src.ops.full_core_live_path_composition_root_v1.current_productive_g17_typed_vol_mark_history_checkpoint_v1 import (
+    DISPOSITION_RESTORED,
+)
+from trading.master_v2.canonical_volatility_typed_runtime_producer_scaffold_v1 import (
+    CanonicalVolatilityTypedRuntimeProducerScaffoldV1,
+)
 from src.ops.full_core_live_path_composition_root_v1.current_productive_master_v2_reconciliation_admission_v1 import (
     build_explicit_non_productive_bounded_harness_master_v2_reconciliation_admission_v1,
 )
@@ -83,6 +92,29 @@ from src.ops.portfolio_capital_reservation_budget_v1.test_phase_limits_v1 import
     require_btc_testnet_slot_scope_v1,
 )
 from src.ops.single_selected_future_runtime_binding_v1.models_v1 import BoundInstrumentV1
+
+
+def _replay_verified_demo_g17_window_v1(history, receipt):
+    """Recompute the cold estimate only for the window confirmed by this GET."""
+    identity = dict(
+        venue=history.venue,
+        canonical_instrument_id=history.canonical_instrument_id,
+        venue_instrument_id=history.venue_instrument_id,
+    )
+    extracted = extract_full_core_g17_pt1m_mark_ingest_fields_v1(
+        receipt.payload, receive_or_capture_timestamp=receipt.acquired_at_utc, **identity
+    )
+    records = history.trailing_window_records_v1()
+    if extracted.failure_codes or [
+        (sample.event_time_unix_seconds, sample.mark_price) for sample in extracted.samples
+    ] != [(record.event_time.unix_seconds, record.mark_price) for record in records]:
+        raise ValueError("BTC_DEMO_G17_RESTART_WINDOW_MISMATCH")
+
+    # This producer is in-memory. The original checkpoint owns future appends.
+    producer = CanonicalVolatilityTypedRuntimeProducerScaffoldV1.create(**identity)
+    for record in records:
+        producer.ingest_finalized_pt1m_mark_sample_v1(sample=record.market_sample_identity)
+    return producer
 
 
 def fixed_demo_pin_v1(pin):
@@ -349,9 +381,19 @@ class BtcDemoRuntimeV1:
                 mark_candles_payload=rows["g17"].payload,
                 receive_or_capture_timestamp=rows["g17"].acquired_at_utc,
             )
-            if g17.fail_closed or g17.producer is None or not g17.estimate_present:
+            if g17.fail_closed or g17.producer is None:
                 raise ValueError("BTC_DEMO_G17_UNAVAILABLE:" + g17.reason_code)
-            self.first.g17 = g17.producer
+            producer = g17.producer
+            if not g17.estimate_present:
+                if (
+                    self._g17_final_window is not None
+                    or g17.checkpoint_disposition != DISPOSITION_RESTORED
+                ):
+                    raise ValueError("BTC_DEMO_G17_UNAVAILABLE:ESTIMATE_MISSING")
+                producer = _replay_verified_demo_g17_window_v1(producer.history, rows["g17"])
+                if producer.output_port_v1().estimate is None:
+                    raise ValueError("BTC_DEMO_G17_UNAVAILABLE:ESTIMATE_MISSING")
+            self.first.g17 = producer
             self._g17_final_window = final_window
         obs = BtcDemoMarketObservationV1(
             "USD",

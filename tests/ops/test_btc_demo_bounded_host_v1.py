@@ -516,6 +516,7 @@ def test_restart_after_unknown_entry_reconciles_then_continues_same_budget(runti
         venue.clock += 2
         venue.mark += venue.direction * Decimal(600)
     assert venue.post_count == 1
+    warm_estimate = runtime.first.g17.output_port_v1().estimate
     held = runtime.owner.local_commitment_readback_v1().active_commitment_sum
     runtime.close()
     cold = BtcDemoRuntimeV1(
@@ -528,8 +529,10 @@ def test_restart_after_unknown_entry_reconciles_then_continues_same_budget(runti
     try:
         assert cold.start_or_recover_v1(operator_start=start) == registration
         assert cold.owner.local_commitment_readback_v1().active_commitment_sum == held
-        with pytest.raises(ValueError, match="G17_UNAVAILABLE"):
-            cold.step_v1()
+        venue.clock += 0.25
+        result = cold.step_v1()
+        assert result["status"] == "OCCUPIED", result
+        assert cold.first.g17.output_port_v1().estimate == warm_estimate
         assert venue.post_count == 1
         assert all(
             row["reconciliation"]["matched"] for row in cold.owner.execution_links_v1().values()
@@ -559,3 +562,195 @@ def test_restart_after_unknown_entry_reconciles_then_continues_same_budget(runti
         assert venue.post_count == 3
     finally:
         cold.close()
+
+
+def test_cold_g17_rejects_revised_close_in_same_finalized_window(runtime_case, monkeypatch):
+    runtime, start, venue = runtime_case
+    runtime.start_or_recover_v1(operator_start=start)
+    runtime._market_v1()
+    expected = runtime.first.g17.output_port_v1().estimate
+    runtime.close()
+    cold = BtcDemoRuntimeV1(
+        config=runtime.config,
+        signing_handle=runtime.handle,
+        clock=lambda: venue.clock,
+        execution_integrity_backend=runtime.integrity,
+        opener_factory=lambda: venue,
+    )
+    try:
+        cold.start_or_recover_v1(operator_start=start)
+        candles = venue.candles
+
+        def revised(mark=False):
+            rows = candles(mark)
+            if mark:
+                rows[2][1:5] = [str(Decimal(rows[2][4]) + 1)] * 4
+            return rows
+
+        with monkeypatch.context() as patch:
+            patch.setattr(venue, "candles", revised)
+            with pytest.raises(ValueError, match="BTC_DEMO_G17_RESTART_WINDOW_MISMATCH"):
+                cold._market_v1()
+        assert cold.first.g17 is None
+        cold._market_v1()
+        assert cold.first.g17.output_port_v1().estimate == expected
+    finally:
+        cold.close()
+
+
+def _book_second_reversal_and_exit(runtime, start, venue, handoff):
+    """Stop the writer after reconciliation, before it can consume another mark."""
+    import os
+    from src.ops.p5_productive_layered_core_authority_seam_v1.occupied_mark_state_v1 import (
+        restore_layered_core_episode_v1,
+    )
+
+    runtime.start_or_recover_v1(operator_start=start)
+    for _ in range(8):
+        runtime.step_v1()
+        if venue.position is not None:
+            break
+        venue.clock += 2
+        venue.mark += venue.direction * Decimal(600)
+    assert venue.post_count == 1
+
+    # Deliver holds up to #8, switch at #9, hold #10, then switch back at #11.
+    for number in range(2, 12):
+        before = restore_layered_core_episode_v1(runtime.cursor)
+        side = 1 if Decimal(venue.position["pos"]) > 0 else -1
+        reference = Decimal(str(before.running_reference.reference_price_r_t))
+        distance = Decimal(str(before.scope.d_t))
+        offset = Decimal("-1.5") if number in (9, 11) else Decimal("0.1")
+        venue.mark = reference + side * distance * offset
+        venue.clock += 0.25
+        runtime.step_v1()
+        assert venue.net_count == int(number >= 9) + int(number >= 11)
+    recovery, request = runtime._recovery_v1()
+    rid = request.proof.reservation_id
+    booking = runtime.owner.read_authenticated_net_reversal_v1(rid)
+    assert booking["envelope_digest"] == request.proof.identity_digest
+    history = runtime.owner.risk_snapshot_v1()["state"]["live_net_reversal_bookings"][rid]
+    assert len(history) == 2
+    snapshot = restore_layered_core_episode_v1(runtime.cursor)
+    # Only the simulated exchange and test expectations travel to the reader.
+    # The BTC runtime must reopen its own cursor, journal and position proofs.
+    packet = dict(
+        config=runtime.config,
+        start=asdict(start),
+        rid=rid,
+        booking=booking["booking_digest"],
+        episode=request.proof.identity_digest,
+        snapshot=snapshot.snapshot_id,
+        steps=snapshot.mechanical_step_count,
+        window=venue.candles(mark=True),
+        clock=venue.clock,
+        mark=str(venue.mark),
+        position=venue.position,
+        orders=venue.orders,
+        fills=venue.fills,
+        histories=venue.histories,
+    )
+    handoff.write_text(json.dumps(packet))
+    os._exit(73)
+
+
+def test_process_restart_after_second_booked_fill_consumes_next_mark_once(
+    runtime_case, tmp_path, tmp_path_factory, request, monkeypatch
+):
+    import os
+    from pathlib import Path
+    import subprocess
+    from src.ops.p5_productive_layered_core_authority_seam_v1.occupied_mark_state_v1 import (
+        read_occupied_scope_mark_snapshot_v1,
+        restore_layered_core_episode_v1,
+    )
+
+    runtime, start, venue = runtime_case
+    if os.environ.get("PEAKTRADE_TEST_SECOND_FILL_WRITER") == "1":
+        handoff = tmp_path_factory.getbasetemp().parent / "synthetic-venue.json"
+        _book_second_reversal_and_exit(runtime, start, venue, handoff)
+
+    handoff = tmp_path / "synthetic-venue.json"
+    repo = Path(__file__).resolve().parents[2]
+    writer = subprocess.run(
+        [
+            str(repo / "scripts/pt"),
+            "-B",
+            "-m",
+            "pytest",
+            "-q",
+            "-p",
+            "no:cacheprovider",
+            "--basetemp",
+            str(tmp_path / "writer"),
+            request.node.nodeid,
+        ],
+        cwd=repo,
+        env={**os.environ, "PEAKTRADE_TEST_SECOND_FILL_WRITER": "1"},
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert writer.returncode == 73, writer.stdout + writer.stderr
+    saved = json.loads(handoff.read_text())
+    venue.position, venue.orders, venue.fills, venue.histories = (
+        saved[key] for key in ("position", "orders", "fills", "histories")
+    )
+    venue.clock, venue.mark = saved["clock"], Decimal(saved["mark"])
+    position = Decimal(venue.position["pos"])
+    assert venue.direction * position > 0 and venue.position["instId"] == demo._NATIVE
+    resume = BtcDemoRuntimeV1(
+        config=saved["config"],
+        signing_handle=runtime.handle,
+        clock=lambda: venue.clock,
+        execution_integrity_backend=runtime.integrity,
+        opener_factory=lambda: venue,
+    )
+    try:
+        resume.start_or_recover_v1(operator_start=BtcDemoHostStartV1(**saved["start"]))
+        before = restore_layered_core_episode_v1(resume.cursor)
+        assert (before.snapshot_id, before.mechanical_step_count) == (
+            saved["snapshot"],
+            saved["steps"],
+        )
+        assert venue.candles(mark=True) == saved["window"]
+        # Freeze the exchange event while GET acquisition time advances.
+        response = venue.response
+        tick = dict(response("/api/v5/public/mark-price", {})[0])
+
+        def exchange_response(path, query):
+            return [dict(tick)] if path.endswith("/mark-price") else response(path, query)
+
+        monkeypatch.setattr(venue, "response", exchange_response)
+        for number in (12, 12, 13):
+            previous = restore_layered_core_episode_v1(resume.cursor)
+            previous_mark = read_occupied_scope_mark_snapshot_v1(resume.cursor)
+            if number == 13:
+                tick["ts"] = str(int(venue.clock * 1000))
+            result = resume.step_v1()
+            core = restore_layered_core_episode_v1(resume.cursor)
+            record = read_occupied_scope_mark_snapshot_v1(resume.cursor)
+            if number == 12 and previous.mechanical_step_count == before.mechanical_step_count + 1:
+                assert core == previous and record == previous_mark
+                continue
+            assert result == dict(status="OCCUPIED", blocker="")
+            assert core.mechanical_step_count == previous.mechanical_step_count + 1
+            assert core.instrument_id == resume.bound.instrument_id == before.instrument_id
+            assert core.regime.value == ("bull" if position > 0 else "bear")
+            mark = record["mark"]
+            assert mark["previous_snapshot_id"] == previous.snapshot_id
+            assert mark["position_episode_id"] == saved["episode"]
+            assert mark["event_unix"] == int(tick["ts"]) / 1000
+            assert mark["prices"][-1] == float(tick["markPx"])
+        booking = resume.owner.read_authenticated_net_reversal_v1(saved["rid"])
+        assert booking["booking_digest"] == saved["booking"]
+        assert Decimal(booking["position_contracts"]) == position
+        assert (
+            len(
+                resume.owner.risk_snapshot_v1()["state"]["live_net_reversal_bookings"][saved["rid"]]
+            )
+            == 2
+        )
+        assert venue.post_count == 0
+    finally:
+        resume.close()
