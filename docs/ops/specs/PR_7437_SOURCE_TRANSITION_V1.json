@@ -1,19 +1,17 @@
 {
   "schema": "peaktrade.exact_source_transition.v1",
-  "pull_request": 7484,
-  "candidate_source_commit": "75593a664ffd2fdad3a44597dd75801bde78b948",
+  "pull_request": 7486,
+  "candidate_source_commit": "bd15a35c87cba696dd49769fddcd45b06f1f7848",
   "runtime_authorization_effect": "NONE",
-  "operating_delta_sha256": "8fea0ccc6b8082189a373d1eb59497048d865c5bdfca41ab13ded9d9ca42292c",
+  "operating_delta_sha256": "e9cfdc3454c548a1bfb35b7a575836dccbf7486070e535491798be2a7b707925",
   "operating_paths": [
-    "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
     "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
-    "src/ops/nonlive_write_paths_v1.py",
-    "tests/ops/test_nonlive_write_paths_v1.py"
+    "scripts/ops/run_zkp_lane1_paper_v1.py",
+    "src/ops/bounded_peaktrade_system_composition_v1/paper_public_mark_input_v1.py",
+    "src/ops/bounded_peaktrade_system_composition_v1/zkp_paper_continuation_v1.py",
+    "src/ops/bounded_peaktrade_system_composition_v1/zkp_paper_market_v1.py",
+    "src/ops/instrument_card_stream_v1.py"
   ],
-  "n1_delta_sha256": "6a7ab5daac1180965597cbe763a5491b79c6a6190a0d45f0992487d92548ea84",
-  "n1_paths": [
-    "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
-    "src/ops/nonlive_write_paths_v1.py",
-    "tests/ops/test_nonlive_write_paths_v1.py"
-  ]
+  "n1_delta_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "n1_paths": []
 }
