@@ -60,7 +60,7 @@ def plain(value):
     return value
 
 
-def validate_card_market_v1(market, *, bound, lane_id, now):
+def validate_card_market_v1(market, *, bound, lane_id, now, previous_market=None):
     """Same complete source contract, regardless of Paper or Shadow origin."""
     if (
         lane_id not in _LANES
@@ -93,6 +93,7 @@ def validate_card_market_v1(market, *, bound, lane_id, now):
         observed_unix=market.observed_unix,
         slot=market.slot,
         original_bodies=bodies,
+        previous_market=previous_market,
     )
     if rebuilt != market:
         raise ValueError("CARD_TRANSFORMED_SOURCE_VALUES_MISMATCH")
@@ -103,6 +104,7 @@ def validate_card_market_v1(market, *, bound, lane_id, now):
         observed_unix=now,
         slot=market.slot,
         original_bodies=bodies,
+        previous_market=previous_market,
     )
     return market
 
@@ -317,7 +319,13 @@ class InstrumentCardStreamV1:
 
     def update_v1(self, market, *, now):
         try:
-            validate_card_market_v1(market, bound=self.bound, lane_id=self.lane_id, now=now)
+            validate_card_market_v1(
+                market,
+                bound=self.bound,
+                lane_id=self.lane_id,
+                now=now,
+                previous_market=self.market if self.source_mode == "PAPER" else None,
+            )
             if (
                 self.last_market_event is not None
                 and market.market_event_unix < self.last_market_event
@@ -372,7 +380,13 @@ class InstrumentCardStreamV1:
                 else self._base(status="BLOCKED", now=now, reason="AWAITING_FRESH_SOURCE")
             )
         try:
-            validate_card_market_v1(self.market, bound=self.bound, lane_id=self.lane_id, now=now)
+            validate_card_market_v1(
+                self.market,
+                bound=self.bound,
+                lane_id=self.lane_id,
+                now=now,
+                previous_market=self.market if self.source_mode == "PAPER" else None,
+            )
         except (ValueError, TypeError, KeyError) as exc:
             return self.unavailable_v1(exc, now=now)
         body = deepcopy(self.current)

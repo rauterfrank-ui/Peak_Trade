@@ -6,6 +6,9 @@ from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
+from src.ops.instrument_card_stream_v1 import validate_card_market_v1
 from scripts.ops import paper_replay_double_play_v1 as dp
 from scripts.ops import replay_paper_public_marks_v1 as replay
 from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_market_v1 import (
@@ -75,7 +78,8 @@ def test_rest_24_admission_and_predecessors_at_25_and_26(tmp_path):
     )
     p5.persist_layered_core_episode_v1(core, seed)
     snapshot_events = {seed.snapshot_id: paper.last_event}
-    paper_previous, n1_previous, blocked = {}, {}, {}
+    paper_previous, n1_previous = {}, {}
+    previous_market = None
     previous_c1 = 0
     for number, (capture, expected) in enumerate(
         zip(archive["captures"], series["rest"], strict=True), 1
@@ -90,16 +94,34 @@ def test_rest_24_admission_and_predecessors_at_25_and_26(tmp_path):
             assert event_ms < paper.last_event
             continue
         now = capture["end_wall_ns"] / 1e9
-        try:
-            market = replay.bind_zkp_paper_market_v1(
-                inputs, policy=policy, slot=slot, observed_unix=now
+        if number == 24:
+            with pytest.raises(ValueError, match="^ZKP_PAPER_G17_AND_C1_CLOCK_MISMATCH$"):
+                replay.bind_zkp_paper_market_v1(inputs, policy=policy, slot=slot, observed_unix=now)
+        bodies = {
+            name: archive["bodies"][receipt.body_sha256].encode()
+            for name, receipt in inputs.items()
+        }
+        market = replay.bind_zkp_paper_market_v1(
+            inputs,
+            policy=policy,
+            slot=slot,
+            observed_unix=now,
+            original_bodies=bodies,
+            previous_market=previous_market,
+        )
+        if number == 24:
+            assert market.g17_window_digest == previous_market.g17_window_digest
+            validate_card_market_v1(
+                market,
+                bound=paper.bound,
+                lane_id=slot.lane_id,
+                now=now,
+                previous_market=previous_market,
             )
-        except ValueError as exc:
-            blocked[number] = str(exc)
-        else:
-            assert market.market_event_unix == event_ms / 1000
-            decision = paper.advance(_fact(event_ms, str(market.mark), mark.body_sha256), market)
-            paper_previous[number] = decision["previous_event_ms"]
+        previous_market = market
+        assert market.market_event_unix == event_ms / 1000
+        decision = paper.advance(_fact(event_ms, str(market.mark), mark.body_sha256), market)
+        paper_previous[number] = decision["previous_event_ms"]
 
         obs = s6.InjectedContinuousObservationV1(
             inputs["trade-candles"].payload,
@@ -153,18 +175,17 @@ def test_rest_24_admission_and_predecessors_at_25_and_26(tmp_path):
         assert step.ok and step.episode.mechanical_step_count == prior.mechanical_step_count + 1
         n1_previous[number] = snapshot_events[prior.snapshot_id]
         snapshot_events[step.episode.snapshot_id] = event_ms
-        if number in paper_previous:
-            assert (step.seal.regime_pre, step.seal.regime_post, step.seal.d_t) == (
-                decision["state_pre"],
-                decision["state_post"],
-                decision["d_t"],
-            )
-        elif number == 24:
+        assert (step.seal.regime_pre, step.seal.regime_post, step.seal.d_t) == (
+            decision["state_pre"],
+            decision["state_post"],
+            decision["d_t"],
+        )
+        if number == 24:
             assert step.seal.regime_pre == step.seal.regime_post == "bull"
 
-    assert blocked == {24: "ZKP_PAPER_G17_AND_C1_CLOCK_MISMATCH"}
-    assert list(paper_previous) == [*range(2, 24), 25, 26]
+    assert paper_previous == n1_previous
     assert list(n1_previous) == list(range(2, 27))
     mark23, mark24, mark25 = [row[0] for row in series["rest"][22:25]]
-    assert (paper_previous[25], n1_previous[25]) == (mark23, mark24)
+    assert paper_previous[24] == n1_previous[24] == mark23
+    assert paper_previous[25] == n1_previous[25] == mark24
     assert paper_previous[26] == n1_previous[26] == mark25
