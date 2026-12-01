@@ -192,17 +192,18 @@ def test_ws_switch_only_plans_reversal_against_held_position(
         assert restored.to_durable_dict() == snapshot
 
         checkpoint_path = tmp_path / "accounting-after-conflict.json"
-        checkpoint_path.write_text(json.dumps(restored.to_durable_dict()))
-        recovered = ProductiveFuturesAccountingSessionV1.from_durable_dict(
-            json.loads(checkpoint_path.read_bytes())
-        )
-        assert recovered.to_durable_dict() == snapshot
-        original_fill = _fill(json.loads(booking_path.read_bytes())["fill"])
-        retry = recovered.apply_simulated_net_reversal_v1(
-            original_fill, current_contracts=current, target_contracts=target
-        )
-        assert retry.action_code == "IDEMPOTENT_REPLAY" and retry.idempotent_replay
-        assert retry.accounting_output_digest == booking["accounting_output_digest"]
-        assert recovered.fill_order.count(original_fill.fill_id) == 1
-        assert recovered.to_durable_dict() == snapshot
+        for _ in range(2):
+            checkpoint_path.write_text(json.dumps(restored.to_durable_dict()))
+            restored = ProductiveFuturesAccountingSessionV1.from_durable_dict(
+                json.loads(checkpoint_path.read_bytes())
+            )
+            assert restored.to_durable_dict() == snapshot
+            original_fill = _fill(json.loads(booking_path.read_bytes())["fill"])
+            retry = restored.apply_simulated_net_reversal_v1(
+                original_fill, current_contracts=current, target_contracts=target
+            )
+            assert retry.action_code == "IDEMPOTENT_REPLAY" and retry.idempotent_replay
+            assert retry.accounting_output_digest == booking["accounting_output_digest"]
+            assert restored.fill_order.count(original_fill.fill_id) == 1
+            assert restored.to_durable_dict() == snapshot
     assert session.accounting.to_durable_dict() == checkpoint
