@@ -1,0 +1,157 @@
+"""Offline WS replay matrix with synthetic ranked-slot metadata and Paper opening fills."""
+
+from dataclasses import asdict
+from decimal import Decimal
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from scripts.ops import replay_paper_public_marks_v1 as driver
+from scripts.ops.paper_replay_reversal_v1 import ArchivedPaperReversal
+from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_entry_v1 import ZkpPaperEntryV1
+from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_continuation_v1 import (
+    ZkpPaperContinuationV1,
+)
+from src.ops.peak_trade_public_market_data_runtime_v1.facts_v1 import fact_digest
+from tests.ops.test_zkp_lane1_paper_opening_v1 import REPO, UP_PAPER_SLOT, _market
+
+
+def _occupied_fixture(root, direction):
+    slot = UP_PAPER_SLOT
+    args = dict(root=root, repo=REPO, revision="f" * 40, slot=slot)
+    opening = ZkpPaperEntryV1(
+        **args, initial_market=_market(slot=slot, direction=direction), duration=7200
+    )
+    for i in range(7):
+        market = _market(i, slot=slot, direction=direction)
+        result = opening.step_v1(market, clock=lambda: market.observed_unix + 0.01)
+        if result["status"] == "FIRST_FILL_BOOKED":
+            break
+    assert result["status"] == "FIRST_FILL_BOOKED"
+    return ZkpPaperContinuationV1(**args), _market(
+        i + 1, slot=slot, direction=direction, depth=1000
+    )
+
+
+@pytest.mark.parametrize(
+    ("position", "before", "after", "order_side"),
+    [
+        ("long", "bull", "bear", "SELL"),
+        ("long", "bear", "bull", None),
+        ("short", "bear", "bull", "BUY"),
+        ("short", "bull", "bear", None),
+    ],
+)
+def test_ws_switch_only_plans_reversal_against_held_position(
+    tmp_path, monkeypatch, position, before, after, order_side
+):
+    session, market = _occupied_fixture(
+        tmp_path.resolve() / "paper", 1 if position == "long" else -1
+    )
+    episode = session.episode.identity
+    assert episode.position_side == session.accounting.position.side.value == position
+    checkpoint = session.accounting.to_durable_dict()
+    slot, bound = session.slot, session.bound
+    selection = SimpleNamespace(
+        **{**bound.to_dict(), "integrity_digest": bound.selection_integrity_digest}
+    )
+    identity = dict(
+        mode="PAPER",
+        session=session.root.name,
+        lane=slot.lane_id,
+        native_id=slot.native_id,
+        canonical_id=slot.instrument_id,
+        binding_digest=selection.integrity_digest,
+    )
+    monkeypatch.setattr(driver, "reference_identity", lambda args: identity)
+    monkeypatch.setattr(driver, "_read_paper_slot", lambda path: slot)
+    monkeypatch.setattr(
+        driver,
+        "read_ranked_run_slot_v1",
+        lambda config: SimpleNamespace(selection=selection, universe_id=bound.universe_snapshot_id),
+    )
+
+    # Substitute only the archival lookup. Consume the real opening fill's episode and checkpoint.
+    class FixtureArchive(ArchivedPaperReversal):
+        def __init__(self, root, header, repo):
+            assert root == session.root and header == identity
+            self.archive = SimpleNamespace(root=root, slot=slot, episode=self.read_episode)
+            self.ws_selection = selection.integrity_digest
+            self.bound, self.budget = bound, session.budget
+            self.intervals = [
+                (
+                    session.accounting.last_fill_time,
+                    market.funding_time_unix,
+                    session.funding_time,
+                    episode,
+                )
+            ]
+
+        def read_episode(self, requested):
+            assert requested == episode
+            return session.episode, {"accounting_checkpoint": checkpoint}
+
+    monkeypatch.setattr(driver, "ArchivedPaperReversal", FixtureArchive)
+    config = tmp_path / "slot.json"
+    config.write_text("{}")
+    now_ns = round(market.observed_unix * 1000) * 1_000_000
+    folder = tmp_path / "public-rest" / "1"
+    folder.mkdir(parents=True)
+    metadata = {}
+    for name, receipt in market.source_observations.items():
+        fields = asdict(receipt)
+        (folder / (name + ".json")).write_text(json.dumps(fields.pop("payload")))
+        metadata[name] = fields
+    (folder / "receipts.json").write_text(json.dumps(metadata))
+    (tmp_path / "public-rest.jsonl").write_text(
+        json.dumps(dict(i=1, ok=True, start_mono_ns=1, end_mono_ns=2, end_wall_ns=now_ns))
+    )
+    messages = [
+        dict(
+            kind="start",
+            schema="nonlive_mark_reference.v1",
+            endpoint=driver.load_ratified_eea_public_ws_binding_v1().ws_base_url,
+            **identity,
+        )
+    ]
+    swing = Decimal("0.001") if before == "bull" else Decimal("-0.001")
+    for i, price in enumerate([market.mark + swing, market.mark + 2 * swing, market.mark]):
+        event = now_ns // 1_000_000 + i * 20
+        row = dict(ts=str(event), markPx=str(price), instType="FUTURES", instId=slot.native_id)
+        messages.append(
+            dict(
+                kind="mark",
+                raw_row=row,
+                mark_px=str(price),
+                event_ms=event,
+                received_ns=(event + 2) * 1_000_000,
+                received_mono_ns=3 + i,
+                duplicate=False,
+                corrected=False,
+                out_of_order=False,
+            )
+        )
+    messages.append(dict(kind="end", complete=True))
+    (tmp_path / "public-ws.jsonl").write_text("".join(json.dumps(m) + "\n" for m in messages))
+
+    first, second, switch = driver.replay(tmp_path, config, position_archive=session.root)
+    assert "paper_reversal" not in first and "paper_reversal" not in second
+    decision = switch["double_play_decision"]
+    assert decision["switch_condition_met"]
+    assert (decision["state_pre"], decision["state_post"]) == (before, after)
+    result = switch["paper_reversal"]
+    if order_side is None:
+        assert result == {
+            "status": "REVERSAL_BLOCKED",
+            "reason": "PAPER_REPLAY_POSITION_SIDE_MISMATCH",
+        }
+    else:
+        assert result["status"] == "OFFLINE_REVERSAL_PLAN" and result["side"] == order_side
+        assert result["episode_id"] == episode.episode_id
+        assert result["decision_id"] == decision["decision_id"]
+        assert result["ws_mark_digest"] == fact_digest(messages[-2]["raw_row"])
+        current, target = Decimal(result["current_contracts"]), Decimal(result["target_contracts"])
+        assert abs(current) == session.accounting.position.qty
+        assert current * target < 0 and (target > 0) == (order_side == "BUY")
+        assert Decimal(result["net_contracts"]) == abs(target - current)
