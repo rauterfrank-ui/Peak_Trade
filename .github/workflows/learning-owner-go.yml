@@ -1,20 +1,66 @@
-name: Owner approval for main
+name: Live and Learning owner approval
 on:
   pull_request:
     branches: [main]
-    types: [opened, synchronize, reopened, edited]
-permissions: {}
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+permissions:
+  contents: read
 concurrency:
   group: learning-owner-go-pr-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 jobs:
+  scope:
+    runs-on: ubuntu-latest
+    outputs:
+      manual: ${{ steps.scope.outputs.manual }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.11"
+      - id: scope
+        env:
+          PT_RUNTIME_MODE: provisioned
+          PT_SKIP_TRADING_PREFLIGHT: "1"
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "refs/pull/$PR/head"
+          test "$(git rev-parse FETCH_HEAD)" = "$HEAD"
+          # The migration PR itself must use the existing personal approval.
+          if ! grep -Fq 'def needs_review(' scripts/ci/check_learning_owner_coverage.py; then
+            echo manual=true >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          manual=$(./scripts/pt -B -I scripts/ci/check_learning_owner_coverage.py --compare "$BASE" "$HEAD")
+          case "$manual" in true|false) ;; *) exit 1 ;; esac
+          echo "manual=$manual" >> "$GITHUB_OUTPUT"
   owner:
+    needs: scope
+    if: needs.scope.outputs.manual == 'true'
     name: Owner-Go für ${{ github.event.pull_request.head.sha }}
     runs-on: ubuntu-latest
-    timeout-minutes: 2
     environment: learning-owner-go
     steps:
-      - name: Freigegebenen PR-Commit protokollieren
+      - run: echo "Persönliche Freigabe für $HEAD_SHA" >> "$GITHUB_STEP_SUMMARY"
         env:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: echo "Freigegebener PR-Commit $HEAD_SHA" >> "$GITHUB_STEP_SUMMARY"
+  result:
+    name: Live and Learning owner scope
+    if: always()
+    needs: [scope, owner]
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          CLASSIFIED: ${{ needs.scope.result }}
+          MANUAL: ${{ needs.scope.outputs.manual }}
+          APPROVAL: ${{ needs.owner.result }}
+        run: |
+          test "$CLASSIFIED" = success
+          case "$MANUAL/$APPROVAL" in true/success|false/skipped) ;; *) exit 1 ;; esac

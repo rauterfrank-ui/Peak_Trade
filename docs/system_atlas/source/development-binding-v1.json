@@ -9,7 +9,7 @@
     {
       "path": ".github/CODEOWNERS",
       "before_sha256": "8149d957b862f61f5c6b75514e4dfe68959114a723d6a549c6ccacf473f36f08",
-      "sha256": "9e4138bd4ae517ac9e280c60dca787377866f2f0546021794f42556566ac2fd9"
+      "sha256": "6d019ab4772ac6e46fa3999f306c56d76168143cdccb891531d89161b7d8a413"
     },
     {
       "path": ".github/workflows/ai-model-cards-validate.yml",
@@ -39,7 +39,7 @@
     {
       "path": ".github/workflows/learning-owner-go.yml",
       "before_sha256": null,
-      "sha256": "fe298db470efd168d6e49e9f9d0fe6e80491d6dd3223c33a9ad151054fff927b"
+      "sha256": "f9a25edd78cd0bbdb7c3f79663a5b1dbab005ce59f9ef951e2c20db7b9c957b5"
     },
     {
       "path": ".github/workflows/lint_gate.yml",
@@ -1734,7 +1734,7 @@
     {
       "path": "scripts/ci/check_learning_owner_coverage.py",
       "before_sha256": null,
-      "sha256": "e1d6312a103b066668aef3e29668fe045094f2bf98c25c9cdaa81f2551c451ef"
+      "sha256": "9e1f2e1d5123eca011b0994a88adc6ff7a15eeb78250d4b8cdab058dd36d5a49"
     },
     {
       "path": "scripts/ci/check_ruff_frozen_format_v1.py",

@@ -1,19 +1,28 @@
-"""Verify the final, sole-owner CODEOWNERS rules against the sealed learning inventory."""
+"""Classify a PR against the Live and Learning inventories on its trusted base."""
 
+import argparse
+import fnmatch
+import hashlib
 import json
+import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SEAL = "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json"
-OWNER = "@rauterfrank-ui"
-MARKER = "# Learning cycle: sole owner (last matching rules take precedence)."
+N1 = "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json"
+ATLAS = "docs/system_atlas/source/development-binding-v1.json"
+# GitHub enforces these paths independently of the workflow being reviewed.
+OWNERS = ("/.github/", "/scripts/ci/check_learning_owner_coverage.py")
 DIRECTORIES = {
-    ".github",
-    "scripts/ci",
-    "scripts/governance",
+    "src/live",
+    "src/execution",
+    "src/risk",
+    "src/governance",
     "src/research",
     "src/meta",
     "src/evaluation",
+    "scripts/ci",
+    "scripts/governance",
     "tests/learning",
     "tests/experiments",
     "tests/evaluation",
@@ -24,10 +33,14 @@ DIRECTORIES = {
 }
 CONTROLS = {
     SEAL,
+    N1,
     "docs/system_atlas/current_atlas.py",
-    "docs/system_atlas/source/development-binding-v1.json",
+    "docs/system_atlas/policy_projection.py",
+    "docs/ops/specs/PR_7437_SOURCE_TRANSITION_V1.json",
     "scripts/ops/check_operating_boundaries_v1.py",
+    "scripts/ops/check_n1_double_play_runtime_seal_v1.py",
     "docs/ops/specs/OPERATING_MODE_LEARNING_BOUNDARIES_V1.md",
+    "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.md",
     "docs/ops/specs/OFFLINE_DDO_NATIVE_RESEARCH_CYCLE_V1.md",
     "docs/LEARNING_PROMOTION_LOOP_V1_ARCHITECTURE.md",
     "AGENTS.md",
@@ -36,41 +49,85 @@ CONTROLS = {
     "scripts/pt",
     "scripts/pt-bootstrap",
 }
-# Cover both existing and newly introduced named contracts across packages.
 TERMS = ("learning", "gvef", "ddo", "golden_vector", "offline_research", "ada_window")
 
 
-def required_rules():
-    scope = json.loads((ROOT / SEAL).read_text())["scopes"]["LEARNING"]
-    directories = DIRECTORIES.union(scope["directories"])
-    paths = set(scope["files"]).union(CONTROLS)
-    rules = {f"/{directory}/" for directory in directories}
-    rules.update(
-        f"/{path}"
-        for path in paths
-        if not any(path.startswith(directory + "/") for directory in directories)
+def git(*args):
+    return subprocess.check_output(["git", *args], cwd=ROOT)
+
+
+def read(revision, path):
+    return json.loads(git("show", f"{revision}:{path}"))
+
+
+def protected_paths(base):
+    scopes = read(base, SEAL)["scopes"]
+    paths = set(CONTROLS)
+    directories = DIRECTORIES | {".github"}
+    for scope in (scopes["LIVE"], scopes["LEARNING"], read(base, N1)):
+        paths.update(scope["files"])
+        directories.update(scope["directories"])
+    return paths, directories
+
+
+def protected(path, files, directories):
+    return (
+        path in files
+        or any(parent.as_posix() in directories for parent in Path(path).parents)
+        or any(term in path.lower() for term in TERMS)
+        or any(fnmatch.fnmatchcase(path, rule.lstrip("/")) for rule in OWNERS)
     )
-    for term in TERMS:
-        rules.update((f"*{term}*", f"*{term.upper()}*"))
-    return rules
+
+
+def only_companion_hashes(base, head, changes):
+    """Allow only hash rows for unprotected files actually changed by this PR."""
+    before, after = read(base, ATLAS), read(head, ATLAS)
+    old_rows, new_rows = before.pop("files"), after.pop("files")
+    if before != after:
+        return False
+
+    def indexed(rows):
+        result = {row["path"]: row for row in rows}
+        if len(result) != len(rows):
+            raise ValueError("Duplicate Atlas path")
+        return result
+
+    old, new = indexed(old_rows), indexed(new_rows)
+    for path in old.keys() | new.keys():
+        if old.get(path) == new.get(path):
+            continue
+        if path not in changes or path == ATLAS or path not in new:
+            return False
+        previous = old.get(path, {"path": path, "before_sha256": None})
+        expected = dict(previous, sha256=hashlib.sha256(git("show", f"{head}:{path}")).hexdigest())
+        if new[path] != expected:
+            return False
+    return True
+
+
+def needs_review(base, head):
+    ancestor = git("merge-base", base, head).decode().strip()
+    raw = git("diff", "--no-renames", "--name-only", "-z", ancestor, head)
+    changes = {name.decode() for name in raw.split(b"\0") if name}
+    files, directories = protected_paths(base)
+    if any(protected(path, files, directories) for path in changes - {ATLAS}):
+        return True
+    return ATLAS in changes and not only_companion_hashes(ancestor, head, changes)
 
 
 def verify():
-    content = (ROOT / ".github/CODEOWNERS").read_text()
-    if content.count(MARKER) != 1:
-        raise ValueError("Missing or ambiguous sole-owner section")
-    protected = content.split(MARKER)[1].splitlines()
-    rules = set()
-    for line in filter(str.strip, protected):
-        pattern, *owners = line.split()
-        if owners != [OWNER]:
-            raise ValueError(f"Invalid learning owner for {pattern}")
-        rules.add(pattern)
-    missing = required_rules() - rules
-    if missing:
-        raise ValueError(f"Missing owner rules: {sorted(missing)}")
-    print(f"Verified {len(rules)} sole-owner patterns")
+    lines = (ROOT / ".github/CODEOWNERS").read_text().splitlines()
+    rules = [line.split() for line in lines if line.strip() and not line.startswith("#")]
+    if rules != [[path, "@rauterfrank-ui"] for path in OWNERS]:
+        raise ValueError("Owner gate controls must require Frank's review")
+    protected_paths("HEAD")
 
 
 if __name__ == "__main__":
-    verify()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--compare", nargs=2, metavar=("BASE", "HEAD"))
+    args = parser.parse_args()
+    if args.compare:
+        print("true" if needs_review(*args.compare) else "false")
+    else:
+        verify()
