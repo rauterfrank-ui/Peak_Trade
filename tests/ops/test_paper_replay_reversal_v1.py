@@ -1,6 +1,6 @@
 """Offline WS replay matrix with synthetic ranked-slot metadata and Paper opening fills."""
 
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from decimal import Decimal
 import json
 from types import SimpleNamespace
@@ -10,6 +10,7 @@ import pytest
 from scripts.ops import replay_paper_public_marks_v1 as driver
 from scripts.ops.paper_replay_reversal_v1 import ArchivedPaperReversal
 from src.ops.productive_futures_accounting_runtime_binding_v1.accounting_engine_v1 import (
+    AccountingEngineError,
     ProductiveFuturesAccountingSessionV1,
 )
 from src.ops.portfolio_capital_reservation_budget_v1.slot_economic_source_v1 import _fill
@@ -179,5 +180,12 @@ def test_ws_switch_only_plans_reversal_against_held_position(
         )
         assert duplicate.idempotent_replay
         assert duplicate.accounting_output_digest == booking["accounting_output_digest"]
+        assert restored.to_durable_dict() == snapshot
+
+        conflicting_fill = replace(fill, fill_price=fill.fill_price + restored.contract.tick_size)
+        with pytest.raises(AccountingEngineError, match=r":FILL_ID_CONFLICT$"):
+            restored.apply_simulated_net_reversal_v1(
+                conflicting_fill, current_contracts=current, target_contracts=target
+            )
         assert restored.to_durable_dict() == snapshot
     assert session.accounting.to_durable_dict() == checkpoint
