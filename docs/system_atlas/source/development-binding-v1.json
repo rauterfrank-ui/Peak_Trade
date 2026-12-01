@@ -5814,7 +5814,7 @@
     {
       "path": "tests/ops/test_btc_demo_second_submit_restart_v1.py",
       "before_sha256": null,
-      "sha256": "ca367e710be422d10a7d2338ffb1ede27bfc3dcc6c9dada337f512505ca57b5f"
+      "sha256": "88be299079665262612679ec9819692700bf3238eb5311414e83b87d054b400f"
     },
     {
       "path": "tests/ops/test_btc_demo_session_close_v1.py",
