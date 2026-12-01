@@ -219,12 +219,20 @@ def test_ws_switch_only_plans_reversal_against_held_position(
             )
         assert restored.to_durable_dict() == snapshot
 
-        fee_conflict_retry = restored.apply_simulated_net_reversal_v1(
-            fill, current_contracts=current, target_contracts=target
+        fee_checkpoint_path = tmp_path / "accounting-after-fee-conflict.json"
+        fee_checkpoint_path.write_text(json.dumps(restored.to_durable_dict()))
+        recovered = ProductiveFuturesAccountingSessionV1.from_durable_dict(
+            json.loads(fee_checkpoint_path.read_bytes())
         )
-        assert fee_conflict_retry.action_code == "IDEMPOTENT_REPLAY"
-        assert fee_conflict_retry.idempotent_replay
-        assert fee_conflict_retry.accounting_output_digest == booking["accounting_output_digest"]
-        assert restored.fill_order.count(fill.fill_id) == 1
-        assert restored.to_durable_dict() == snapshot
+        assert recovered.to_durable_dict() == snapshot
+        original_fill = _fill(json.loads(booking_path.read_bytes())["fill"])
+        for accounting in (restored, recovered):
+            fee_conflict_retry = accounting.apply_simulated_net_reversal_v1(
+                original_fill, current_contracts=current, target_contracts=target
+            )
+            assert fee_conflict_retry.action_code == "IDEMPOTENT_REPLAY"
+            assert fee_conflict_retry.idempotent_replay
+            assert fee_conflict_retry.accounting_output_digest == booking["accounting_output_digest"]
+            assert accounting.fill_order.count(original_fill.fill_id) == 1
+            assert accounting.to_durable_dict() == snapshot
     assert session.accounting.to_durable_dict() == checkpoint
