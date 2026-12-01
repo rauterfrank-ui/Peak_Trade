@@ -4494,12 +4494,12 @@
     {
       "path": "src/ops/ranked_shadow_entry_selection_v1.py",
       "before_sha256": null,
-      "sha256": "f0fe9b844d2b03a7c5539bb86e44299fa38ddcbef0163c36ee7dcf73524d34b7"
+      "sha256": "5719baff89a94293295e14d682725bd34d2a01edb552a8e3422255d93770cf32"
     },
     {
       "path": "src/ops/ranked_shadow_first_purchase_v1.py",
       "before_sha256": null,
-      "sha256": "66f314534e049c32981c3c33330869a5cdb00df6010a63e5a13dd87843b9fe5f"
+      "sha256": "d543b7f44f3dfed9687fad4fe13b3baac899e8db79200721d7c4c7f861195827"
     },
     {
       "path": "src/ops/ranked_shadow_slot4_nomination_v1.py",
@@ -4524,7 +4524,7 @@
     {
       "path": "src/ops/ranked_slot_run_source_v1.py",
       "before_sha256": null,
-      "sha256": "2a404573f0dbfa35a8808f28eaec498cfecd4f6ad057bb5297c36fe4f04aeab5"
+      "sha256": "02eacf0e5e871b08f2cbf424cd180dc22a2d6e1372f90271436b5428713b45ce"
     },
     {
       "path": "src/ops/ranked_swap_shadow_observation_v1.py",
@@ -6864,7 +6864,7 @@
     {
       "path": "tests/ops/test_ranked_shadow_first_purchase_v1.py",
       "before_sha256": null,
-      "sha256": "d241eebedb73bda746678efd1679a94fde5bb5040e6419bcb4dd3ad742d77b75"
+      "sha256": "f1643e7bbbbccafdc21af5ecb76d9c2278237c6a6b96ac7fb566ffecb8c5a4c5"
     },
     {
       "path": "tests/ops/test_ranked_shadow_slot4_pre_tick_v1.py",

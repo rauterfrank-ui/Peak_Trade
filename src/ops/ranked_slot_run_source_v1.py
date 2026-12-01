@@ -1,6 +1,6 @@
 """Read an immutable N5 assignment and its published Cap21–23 originals for a prepared run."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 import json
@@ -199,7 +199,11 @@ def read_ranked_shadow_profile_v1(path, instrument, session_id):
         config["canonical_instrument_id"],
     ) != ("SHADOW", session_id, instrument.lane_id, instrument.native_id, instrument.canonical_id):
         raise ValueError("I17_RANKED_SWAP_SESSION_SCOPE_MISMATCH")
-    return read_ranked_run_slot_v1(config)
+    original = read_ranked_run_slot_v1(config)
+    admission = read_shadow_entry_admission_v1(config, original)
+    # Keep the published N5 occupancy reference. Interpret this session's market
+    # and portfolio quantities with the instrument from its verified Cap21 source.
+    return replace(original, instrument=admission.instrument)
 
 
 def read_ranked_paper_slot_v1(config):

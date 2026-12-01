@@ -210,7 +210,7 @@ def resolve_ranked_shadow_entry_selection_v1(
         return dict(result, blockers=["SHADOW_ENTRY_SELECTION_NOT_YET_OBSERVED"]), None
     if result["blockers"] and result["blockers"] != ["SHADOW_ENTRY_CAP24_MISSING"]:
         return result, None
-    observed = observe_ranked_shadow_positions_v1(state, current, session_id=session_id, now=now)
+    observed = observe_ranked_shadow_positions_v1(state, admission, session_id=session_id, now=now)
     if any(p.signed_quantity != 0 for p in observed.positions):
         return dict(result, blockers=["SHADOW_FIRST_PURCHASE_REQUIRES_FLAT_SLOT"]), None
     if not result["blockers"]:
