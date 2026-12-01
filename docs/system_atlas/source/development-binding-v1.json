@@ -5812,6 +5812,11 @@
       "sha256": "10981d089c9e110c3f44bf3456b4a0092037e627bff61778e09e0580550d1a60"
     },
     {
+      "path": "tests/ops/test_btc_demo_second_submit_restart_v1.py",
+      "before_sha256": null,
+      "sha256": "ca367e710be422d10a7d2338ffb1ede27bfc3dcc6c9dada337f512505ca57b5f"
+    },
+    {
       "path": "tests/ops/test_btc_demo_session_close_v1.py",
       "before_sha256": null,
       "sha256": "a6ebeecaad9d1fce6cbeb7bedcb83c1dd621540be13e60ea65fe653271ac9a73"
