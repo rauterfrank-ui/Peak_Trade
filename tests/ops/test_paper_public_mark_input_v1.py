@@ -45,3 +45,14 @@ def test_paper_binds_original_mark_and_rejects_repeated_or_misattributed_updates
     assert correction[0].quality.corrected
     with pytest.raises(ValueError, match="DUPLICATE_CORRECTION_OR_REORDER"):
         ingress.check_context(*correction, context=market, now=now)
+
+
+def test_recorded_microsecond_receipt_is_not_in_the_future_at_receive_time():
+    market = _market()
+    ingress = PaperPublicMarkInputV1(slot=market.slot, session="paper", binding_digest="a" * 64)
+    received_ns = 1795434484598997000
+    row = {**market.mark_payload["data"][0], "ts": "1795434484421", "instType": "FUTURES"}
+    frame = {"arg": {"instId": market.slot.native_id, "channel": "mark-price"}, "data": [row]}
+    (update,) = ingress.receive(frame, received_ns=received_ns)
+    with pytest.raises(ValueError, match="CONTEXT_MISSING"):
+        ingress.check_context(*update, context=None, now=received_ns / 1_000_000_000)

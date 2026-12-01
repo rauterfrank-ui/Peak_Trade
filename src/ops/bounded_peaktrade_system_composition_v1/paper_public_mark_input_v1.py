@@ -52,7 +52,7 @@ class PaperPublicMarkInputV1:
             or received_ns <= 0
         ):
             raise ValueError("PAPER_WS_MARK_SUBSCRIPTION_OR_RECEIPT_INVALID")
-        captured = datetime.fromtimestamp(received_ns / 1e9, timezone.utc).isoformat()
+        captured = datetime.fromtimestamp(received_ns / 1_000_000_000, timezone.utc).isoformat()
         facts = []
         # Validate all rows before advancing the stream cursor for this frame.
         for row in message["data"]:

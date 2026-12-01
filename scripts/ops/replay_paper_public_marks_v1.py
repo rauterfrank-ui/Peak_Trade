@@ -40,7 +40,7 @@ def read_context(folder, *, record, slot, policy):
             payload=json.loads(body), **{k: v for k, v in metadata.items() if k != "file"}
         )
     return bind_zkp_paper_market_v1(
-        inputs, slot=slot, policy=policy, observed_unix=record["end_wall_ns"] / 1e9
+        inputs, slot=slot, policy=policy, observed_unix=record["end_wall_ns"] / 1_000_000_000
     )
 
 
@@ -125,7 +125,7 @@ def replay(archive, slot_config):
                         fact,
                         envelope,
                         context=context,
-                        now=row["received_ns"] / 1e9,
+                        now=row["received_ns"] / 1_000_000_000,
                         record_input=checked_input.update,
                     )
                 except ValueError as exc:
