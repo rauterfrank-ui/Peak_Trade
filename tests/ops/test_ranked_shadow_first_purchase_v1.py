@@ -711,6 +711,36 @@ def ranked_config(tmp_path, monkeypatch, row, scope):
     return config, assignment
 
 
+def test_pieverse_book_uses_grid_from_renewed_admission(tmp_path, monkeypatch):
+    from src.ops import ranked_slot_run_source_v1 as slots
+
+    scope = next(s for s in RANKED_SWAP_SCOPES if s.native_id == "PIEVERSE-USDT-SWAP")
+    row = dict(_perp(scope.native_id, base=scope.base), tickSz="0.0001", lotSz="1", minSz="1")
+    config, original = ranked_config(tmp_path, monkeypatch, row, scope)
+    instrument = replace(original.instrument, lot_size="0.1", minimum_order_size="0.1")
+    admission = replace(original, instrument=instrument, universe_id="renewed-universe")
+    monkeypatch.setattr(slots, "read_ranked_run_slot_v1", lambda config: original)
+    monkeypatch.setattr(slots, "read_shadow_entry_admission_v1", lambda config, slot: admission)
+    slot = slots.read_ranked_shadow_profile_v1(config, scope, "ranked-test")
+    assert slot.reference() == original.reference()
+    quotes = RecordedQuotes(instrument, OBSERVED_UNIX)
+    quotes.mark = D("3.409")
+    quotes.depth = [(1, "1.5")]
+    with pytest.raises(ValueError, match="ZKP_PAPER_BOOK_DEPTH_OR_GRID_INVALID"):
+        collect_ranked_swap_observation_v1(
+            original, tmp_path / "historical-grid", lambda: quotes.now, transport=quotes
+        )
+    market = collect_ranked_swap_observation_v1(
+        slot, tmp_path / "accepted", lambda: quotes.now, transport=quotes
+    )
+    assert market.book.asks[0][1] == D("1.5")
+    quotes.depth = [(1, "1.55")]
+    with pytest.raises(ValueError, match="ZKP_PAPER_BOOK_DEPTH_OR_GRID_INVALID"):
+        collect_ranked_swap_observation_v1(
+            slot, tmp_path / "rejected", lambda: quotes.now, transport=quotes
+        )
+
+
 @pytest.mark.parametrize("short", [False, True], ids=["long", "short"])
 @pytest.mark.parametrize(
     "scope,fault",

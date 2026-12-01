@@ -287,7 +287,7 @@ class RankedShadowFirstPurchaseV1:
             current, admission = _selection_context(config, state.session_id, self.assignment)
             now = self.clock()
             observed = observe_ranked_shadow_positions_v1(
-                state, current, session_id=state.session_id, now=now
+                state, admission, session_id=state.session_id, now=now
             )
             (position,) = observed.positions
             native = _native_constraints(self.inventory, admission.instrument)
