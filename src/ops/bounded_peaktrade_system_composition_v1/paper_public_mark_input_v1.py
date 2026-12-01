@@ -75,7 +75,7 @@ class PaperPublicMarkInputV1:
             observed.append((replace(fact, quality=quality), envelope))
         return observed
 
-    def check_context(self, fact, envelope, *, context, now):
+    def check_context(self, fact, envelope, *, context, now, record_input=None):
         """Check an already bound REST context at use and the unchanged WS row at the Core seam."""
         if envelope.duplicate or envelope.corrected or envelope.out_of_order:
             raise ValueError("PAPER_WS_DUPLICATE_CORRECTION_OR_REORDER")
@@ -84,7 +84,11 @@ class PaperPublicMarkInputV1:
             or fact.instrument.canonical_instrument_id != self.slot.instrument_id
             or fact.instrument.mapping_provenance_digest != self.ref["mapping_provenance_digest"]
             or fact.provenance.session_id != self.session
+            or fact.provenance.transport != "ws"
+            or fact.provenance.endpoint_or_channel != "mark-price"
             or set(envelope.payload) != {"arg", "data"}
+            or envelope.payload["arg"] != {"channel": "mark-price", "instId": self.slot.native_id}
+            or len(envelope.payload["data"]) != 1
             or fact_digest(envelope.payload["data"][0]) != fact.provenance.raw_payload_digest
             or envelope.payload["data"][0].get("markPx") != fact.mark_px
             or envelope.event_ts_ms != fact.timestamps.venue_event_time_ms
@@ -103,7 +107,7 @@ class PaperPublicMarkInputV1:
         queries = zkp_public_queries_v1(context.policy.adv_days, slot=self.slot)
         del queries["mark"]
         inputs = {k: context.source_observations[k] for k in queries}
-        payloads, captures, _ = validate_public_paper_sources_v1(
+        payloads, captures, hashes = validate_public_paper_sources_v1(
             inputs, queries=queries, observed_unix=now
         )
         for name in ("book", "index", "usdc-index", "ticker", "open-interest"):
@@ -117,6 +121,24 @@ class PaperPublicMarkInputV1:
             raise ValueError("PAPER_WS_FINALIZED_CONTEXT_MINUTE_MISMATCH")
         if not context.previous_funding_unix <= now < context.funding_time_unix:
             raise ValueError("PAPER_WS_FUNDING_WINDOW_EXPIRED")
+        if record_input is not None:
+            record_input(
+                dict(
+                    mode="PAPER",
+                    lane=self.slot.lane_id,
+                    fact=fact.to_dict(),
+                    mark_row=dict(envelope.payload["data"][0]),
+                    context_observed_unix=context.observed_unix,
+                    checked_at_unix=now,
+                    context_sources={
+                        name: {
+                            "sha256": hashes[name],
+                            "acquired_at_utc": inputs[name].acquired_at_utc,
+                        }
+                        for name in inputs
+                    },
+                )
+            )
         # No invented REST response code. The sealed price owner alone decides
         # whether this WS observation can supply the original current Mark.
         prices = build_cmc_mark_provenance_from_okx_mark_price_payload_v1(

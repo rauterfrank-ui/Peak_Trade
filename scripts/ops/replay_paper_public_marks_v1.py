@@ -118,10 +118,15 @@ def replay(archive, slot_config):
             ):
                 raise ValueError("PAPER_WS_ARCHIVED_EVENT_MISMATCH")
             reason = context_reason
+            checked_input = {}
             if reason is None:
                 try:
                     ingress.check_context(
-                        fact, envelope, context=context, now=row["received_ns"] / 1e9
+                        fact,
+                        envelope,
+                        context=context,
+                        now=row["received_ns"] / 1e9,
+                        record_input=checked_input.update,
                     )
                 except ValueError as exc:
                     reason = str(exc)
@@ -135,6 +140,7 @@ def replay(archive, slot_config):
                 mark_px=fact.mark_px,
                 source_sha256=fact.provenance.raw_payload_digest,
                 context_index=i or None,
+                paper_input=checked_input or None,
                 mark_clock_admitted=reason is None,
                 reason=reason,
             )

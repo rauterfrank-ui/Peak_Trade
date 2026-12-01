@@ -26,10 +26,15 @@ def test_paper_binds_original_mark_and_rejects_repeated_or_misattributed_updates
     fact, envelope = update
     assert fact.mark_px == row["markPx"] and not envelope.duplicate
     assert fact.provenance.transport == "ws"
+    receipts = []
     with pytest.raises(ValueError, match="CONTEXT_MISSING"):
-        ingress.check_context(*update, context=None, now=now)
+        ingress.check_context(*update, context=None, now=now, record_input=receipts.append)
+    assert not receipts
     with pytest.raises(ValueError, match="original mark payload invalid"):
-        ingress.check_context(*update, context=market, now=now)
+        ingress.check_context(*update, context=market, now=now, record_input=receipts.append)
+    (receipt,) = receipts
+    assert receipt["fact"] == fact.to_dict() and receipt["mark_row"] == row
+    assert set(receipt["context_sources"]) == market.source_hashes.keys() - {"mark"}
     (again,) = ingress.receive(frame, received_ns=received_ns)
     assert again[0].quality.duplicate
     with pytest.raises(ValueError, match="DUPLICATE_CORRECTION_OR_REORDER"):
