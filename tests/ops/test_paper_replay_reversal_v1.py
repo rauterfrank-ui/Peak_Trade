@@ -242,4 +242,19 @@ def test_ws_switch_only_plans_reversal_against_held_position(
             )
         assert recovered.fill_order.count(original_fill.fill_id) == 1
         assert recovered.to_durable_dict() == snapshot
+
+        second_checkpoint = tmp_path / "accounting-after-second-fee-conflict.json"
+        second_checkpoint.write_text(json.dumps(recovered.to_durable_dict()))
+        reopened = ProductiveFuturesAccountingSessionV1.from_durable_dict(
+            json.loads(second_checkpoint.read_bytes())
+        )
+        assert reopened.to_durable_dict() == snapshot
+        original_fill = _fill(json.loads(booking_path.read_bytes())["fill"])
+        retry = reopened.apply_simulated_net_reversal_v1(
+            original_fill, current_contracts=current, target_contracts=target
+        )
+        assert retry.action_code == "IDEMPOTENT_REPLAY" and retry.idempotent_replay
+        assert retry.accounting_output_digest == booking["accounting_output_digest"]
+        assert reopened.fill_order.count(original_fill.fill_id) == 1
+        assert reopened.to_durable_dict() == snapshot
     assert session.accounting.to_durable_dict() == checkpoint
