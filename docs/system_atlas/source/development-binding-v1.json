@@ -3039,7 +3039,7 @@
     {
       "path": "src/ops/btc_demo_runtime_v1.py",
       "before_sha256": null,
-      "sha256": "84060c04c50d875914c698d76e1ff2b42e579c1348a9c017307910f63b6ce207"
+      "sha256": "47cb239c1f56f4814188daa93565802cb80ba615612129b3b162dec5f1401ee2"
     },
     {
       "path": "src/ops/btc_demo_session_close_reconciliation_v1.py",
@@ -5759,7 +5759,7 @@
     {
       "path": "tests/ops/test_btc_demo_bounded_host_v1.py",
       "before_sha256": null,
-      "sha256": "2f90f856bea2f7a794a67b0a741606da75362046d482ef3c6b90c80a1054dd2c"
+      "sha256": "a1337d73cafd136807d5351236dac85dc0529162cf60725903c19098943ba158"
     },
     {
       "path": "tests/ops/test_btc_demo_budget_readback_v1.py",
