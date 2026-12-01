@@ -154,7 +154,7 @@ def _occupied_market_reader(
         ThreadPoolExecutor(max_workers=1, thread_name_prefix="paper-market")
     )
 
-    def capture(*, label, output):
+    def capture(*, label, output, previous_market=None):
         observations, bodies = {}, {}
         with retain_public_paper_sources_v1(output) as retain:
 
@@ -182,7 +182,12 @@ def _occupied_market_reader(
         if bodies.keys() != queries.keys():
             raise ValueError("PAPER_ORIGINAL_PUBLIC_BODIES_REQUIRED")
         return bind_zkp_paper_market_v1(
-            observations, policy=policy, observed_unix=clock(), slot=slot, original_bodies=bodies
+            observations,
+            policy=policy,
+            observed_unix=clock(),
+            slot=slot,
+            original_bodies=bodies,
+            previous_market=previous_market,
         )
 
     return capture
@@ -471,7 +476,9 @@ def _drive(
         folder = root / "public" / poll
         try:
             if occupied is not None and occupied_capture is not None:
-                market = occupied_capture(label=f"{root.name}:{poll}", output=folder)
+                market = occupied_capture(
+                    label=f"{root.name}:{poll}", output=folder, previous_market=cards.market
+                )
             else:
                 market = capture(policy, label=f"{root.name}:{poll}", output=folder)
         except (OSError, ValueError, TypeError, KeyError, DecimalException) as exc:

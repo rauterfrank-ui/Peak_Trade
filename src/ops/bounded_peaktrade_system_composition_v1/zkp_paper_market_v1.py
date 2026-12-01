@@ -247,7 +247,50 @@ def collect_zkp_paper_market_v1(
 
 
 def bind_zkp_paper_market_v1(
-    observations, *, policy, observed_unix, slot=ZKP_PAPER_SLOT, original_bodies=None
+    observations,
+    *,
+    policy,
+    observed_unix,
+    slot=ZKP_PAPER_SLOT,
+    original_bodies=None,
+    previous_market=None,
+):
+    return _bind_paper_market(
+        observations,
+        policy=policy,
+        observed_unix=observed_unix,
+        slot=slot,
+        original_bodies=original_bodies,
+        candle_age_limit=60,
+        previous_market=previous_market,
+    )
+
+
+def bind_replay_candle_pair_v1(observations, *, policy, observed_unix, slot):
+    """Allow one previous finalized pair while the replay awaits the next pair."""
+    return _bind_paper_market(
+        observations,
+        policy=policy,
+        observed_unix=observed_unix,
+        slot=slot,
+        original_bodies=None,
+        candle_age_limit=120,
+    )
+
+
+def _finalized_rows(payload):
+    return [row for row in payload["data"] if row and row[-1] == "1"]
+
+
+def _bind_paper_market(
+    observations,
+    *,
+    policy,
+    observed_unix,
+    slot,
+    original_bodies,
+    candle_age_limit,
+    previous_market=None,
 ):
     payloads, acquired, hashes = validate_public_paper_sources_v1(
         observations,
@@ -357,10 +400,24 @@ def bind_zkp_paper_market_v1(
         venue_instrument_id=slot.native_id,
         receive_or_capture_timestamp=g17_at,
     )
+    # At rollover the new public receipts can still confirm the preceding pair.
+    # Compare finalized rows only: the open candles may already have changed.
+    if (
+        c1 is not None
+        and 60 <= mark_event - (c1 + 60) < 120
+        and previous_market is not None
+        and previous_market.slot == slot
+        and previous_market.observed_unix <= observed_unix
+        and previous_market.market_event_unix <= mark_event
+        and previous_market.g17_c1_open_unix == c1
+        and _finalized_rows(candles) == _finalized_rows(previous_market.candles_payload)
+        and _finalized_rows(mark_candles) == _finalized_rows(previous_market.g17_payload)
+    ):
+        candle_age_limit = 120
     if (
         c1 is None
         or c1 % 60
-        or not 0 <= mark_event - (c1 + 60) < 60
+        or not 0 <= mark_event - (c1 + 60) < candle_age_limit
         or c1 + 60 > acquired["trade-candles"]
         or c1 + 60 > acquired["mark-candles"]
         or g17.failure_codes
