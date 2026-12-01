@@ -56,3 +56,40 @@ def test_recorded_microsecond_receipt_is_not_in_the_future_at_receive_time():
     (update,) = ingress.receive(frame, received_ns=received_ns)
     with pytest.raises(ValueError, match="CONTEXT_MISSING"):
         ingress.check_context(*update, context=None, now=received_ns / 1_000_000_000)
+
+
+def test_replay_exposes_candles_as_a_pair_only_after_both_receipts(tmp_path):
+    import json
+    from dataclasses import asdict
+    from datetime import datetime, timezone
+
+    from scripts.ops.replay_paper_public_marks_v1 import _ReplayReceipts
+
+    market = _market()
+    names = ("trade-candles", "mark-candles", "book")
+    records = []
+    for capture, start in ((1, 10), (2, 20)):
+        records.append(dict(i=capture, start_mono_ns=start))
+        folder = tmp_path / "public-rest" / str(capture)
+        folder.mkdir(parents=True)
+        meta = {}
+        for offset, name in enumerate(names):
+            source = asdict(market.source_observations[name])
+            body = json.dumps(source.pop("payload")).encode()
+            (folder / (name + ".json")).write_bytes(body)
+            source["acquired_at_utc"] = datetime.fromtimestamp(
+                start + offset, timezone.utc
+            ).isoformat()
+            meta[name] = source
+        (folder / "receipts.json").write_text(json.dumps(meta))
+    receipts = _ReplayReceipts(tmp_path, records, names)
+
+    def observed(second):
+        available = receipts.at(dict(received_ns=second * 10**9, received_mono_ns=second))
+        return {
+            k: datetime.fromisoformat(v.acquired_at_utc).timestamp() for k, v in available.items()
+        }
+
+    assert observed(20) == {"trade-candles": 10, "mark-candles": 11, "book": 12}
+    assert observed(21) == {"trade-candles": 20, "mark-candles": 21, "book": 12}
+    assert observed(22)["book"] == 22

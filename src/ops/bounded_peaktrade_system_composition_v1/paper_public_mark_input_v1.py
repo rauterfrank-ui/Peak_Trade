@@ -77,6 +77,22 @@ class PaperPublicMarkInputV1:
 
     def check_context(self, fact, envelope, *, context, now, record_input=None):
         """Check an already bound REST context at use and the unchanged WS row at the Core seam."""
+        receipt = self.checked_ws_input(fact, envelope, context=context, now=now)
+        if record_input is not None:
+            record_input(receipt)
+        # No invented REST response code. The sealed price owner alone decides
+        # whether this WS observation can supply the original current Mark.
+        prices = build_cmc_mark_provenance_from_okx_mark_price_payload_v1(
+            mark_price_payload=envelope.payload,
+            venue_native_id=self.slot.native_id,
+            index_from_index_tickers=context.index_payload,
+            mark_acquired_at_utc=fact.timestamps.captured_at,
+        )
+        return prices.require_current_mark_clock_v1(observed_unix=now)
+
+    def checked_ws_input(self, fact, envelope, *, context, now, previous_minute=False):
+        """Return the checked WS evidence for Paper consumers."""
+        candle_age_limit = 120 if previous_minute else 60
         if envelope.duplicate or envelope.corrected or envelope.out_of_order:
             raise ValueError("PAPER_WS_DUPLICATE_CORRECTION_OR_REORDER")
         if (
@@ -117,34 +133,22 @@ class PaperPublicMarkInputV1:
                 else classify_live_mark_price_freshness_v1
             )
             _fresh(payloads[name]["data"][0], captures[name], now, classify)
-        if not 0 <= event - (context.g17_c1_open_unix + 60) < 60:
+        if not 0 <= event - (context.g17_c1_open_unix + 60) < candle_age_limit:
             raise ValueError("PAPER_WS_FINALIZED_CONTEXT_MINUTE_MISMATCH")
         if not context.previous_funding_unix <= now < context.funding_time_unix:
             raise ValueError("PAPER_WS_FUNDING_WINDOW_EXPIRED")
-        if record_input is not None:
-            record_input(
-                dict(
-                    mode="PAPER",
-                    lane=self.slot.lane_id,
-                    fact=fact.to_dict(),
-                    mark_row=dict(envelope.payload["data"][0]),
-                    context_observed_unix=context.observed_unix,
-                    checked_at_unix=now,
-                    context_sources={
-                        name: {
-                            "sha256": hashes[name],
-                            "acquired_at_utc": inputs[name].acquired_at_utc,
-                        }
-                        for name in inputs
-                    },
-                )
-            )
-        # No invented REST response code. The sealed price owner alone decides
-        # whether this WS observation can supply the original current Mark.
-        prices = build_cmc_mark_provenance_from_okx_mark_price_payload_v1(
-            mark_price_payload=envelope.payload,
-            venue_native_id=self.slot.native_id,
-            index_from_index_tickers=context.index_payload,
-            mark_acquired_at_utc=fact.timestamps.captured_at,
+        return dict(
+            mode="PAPER",
+            lane=self.slot.lane_id,
+            fact=fact.to_dict(),
+            mark_row=dict(envelope.payload["data"][0]),
+            context_observed_unix=context.observed_unix,
+            checked_at_unix=now,
+            context_sources={
+                name: {
+                    "sha256": hashes[name],
+                    "acquired_at_utc": inputs[name].acquired_at_utc,
+                }
+                for name in inputs
+            },
         )
-        return prices.require_current_mark_clock_v1(observed_unix=now)

@@ -249,6 +249,31 @@ def collect_zkp_paper_market_v1(
 def bind_zkp_paper_market_v1(
     observations, *, policy, observed_unix, slot=ZKP_PAPER_SLOT, original_bodies=None
 ):
+    return _bind_paper_market(
+        observations,
+        policy=policy,
+        observed_unix=observed_unix,
+        slot=slot,
+        original_bodies=original_bodies,
+        candle_age_limit=60,
+    )
+
+
+def bind_replay_candle_pair_v1(observations, *, policy, observed_unix, slot):
+    """Allow one previous finalized pair while the replay awaits the next pair."""
+    return _bind_paper_market(
+        observations,
+        policy=policy,
+        observed_unix=observed_unix,
+        slot=slot,
+        original_bodies=None,
+        candle_age_limit=120,
+    )
+
+
+def _bind_paper_market(
+    observations, *, policy, observed_unix, slot, original_bodies, candle_age_limit
+):
     payloads, acquired, hashes = validate_public_paper_sources_v1(
         observations,
         queries=zkp_public_queries_v1(policy.adv_days, slot=slot),
@@ -360,7 +385,7 @@ def bind_zkp_paper_market_v1(
     if (
         c1 is None
         or c1 % 60
-        or not 0 <= mark_event - (c1 + 60) < 60
+        or not 0 <= mark_event - (c1 + 60) < candle_age_limit
         or c1 + 60 > acquired["trade-candles"]
         or c1 + 60 > acquired["mark-candles"]
         or g17.failure_codes

@@ -6,11 +6,14 @@ Run with scripts/pt -m scripts.ops.replay_paper_public_marks_v1.
 
 import argparse
 import json
+from collections import deque
 from datetime import datetime, timezone
 from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
 
+from scripts.ops.paper_replay_double_play_v1 import PaperReplayDoublePlay
+from src.ops.ranked_slot_run_source_v1 import read_ranked_run_slot_v1
 from scripts.ops.measure_nonlive_mark_path_v1 import reference_identity
 from scripts.ops.run_zkp_lane1_paper_v1 import REPO, _read_paper_slot
 from src.ops.bounded_peaktrade_system_composition_v1.paper_public_mark_input_v1 import (
@@ -18,6 +21,7 @@ from src.ops.bounded_peaktrade_system_composition_v1.paper_public_mark_input_v1 
 )
 from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_market_v1 import (
     bind_zkp_paper_market_v1,
+    bind_replay_candle_pair_v1,
     load_paper_liquidity_policy_v1,
     zkp_public_queries_v1,
 )
@@ -83,6 +87,54 @@ def _compare_pending_capture(folder, previous, row, ingress, fact, envelope):
     return dict(paper_input=checked or None, reason=reason, mark_clock_admitted=reason is None)
 
 
+class _ReplayReceipts:
+    """Expose each REST source on receipt, and both candles together on the later receipt."""
+
+    def __init__(self, archive, captures, names):
+        self.archive = archive
+        self.captures = iter(captures)
+        self.next_capture = next(self.captures, None)
+        self.pending = deque()
+        self.latest = {}
+        self.names = set(names)
+
+    def at(self, row):
+        while self.next_capture and self.next_capture["start_mono_ns"] <= row["received_mono_ns"]:
+            record = self.next_capture
+            folder = self.archive / "public-rest" / str(record["i"])
+            manifest = folder / "receipts.json"
+            if manifest.exists():
+                metadata = json.loads(manifest.read_bytes())
+                times = {}
+                for name in self.names.intersection(metadata):
+                    stamp = datetime.fromisoformat(
+                        metadata[name]["acquired_at_utc"].replace("Z", "+00:00")
+                    )
+                    if stamp.utcoffset() is None:
+                        raise ValueError("PAPER_WS_CONTEXT_TIMEZONE_REQUIRED")
+                    times[name] = stamp
+                candles = {"trade-candles", "mark-candles"}
+                if candles <= times.keys():
+                    pair_time = max(times[name] for name in candles)
+                    for name in candles:
+                        times[name] = pair_time
+                else:
+                    for name in candles:
+                        times.pop(name, None)
+                self.pending.extend(
+                    (stamp, record["i"], name, folder, metadata[name])
+                    for name, stamp in times.items()
+                )
+                self.pending = deque(sorted(self.pending))
+            self.next_capture = next(self.captures, None)
+        sec, ns = divmod(row["received_ns"], 1_000_000_000)
+        now = datetime.fromtimestamp(sec, timezone.utc).replace(microsecond=ns // 1000)
+        while self.pending and self.pending[0][0] <= now:
+            _, _, name, folder, metadata = self.pending.popleft()
+            self.latest[name] = _read_receipt(folder, name, metadata)
+        return self.latest
+
+
 def replay(archive, slot_config, *, compare_pending=False):
     slot = _read_paper_slot(slot_config)
     identity = reference_identity(SimpleNamespace(slot_config=slot_config, demo_bound=None))
@@ -110,6 +162,18 @@ def replay(archive, slot_config, *, compare_pending=False):
                 or (i and captures[i - 1]["end_mono_ns"] > record["start_mono_ns"])
             ):
                 raise ValueError("PAPER_WS_CONTEXT_TIMELINE_INVALID")
+        receipts = _ReplayReceipts(
+            archive, captures, zkp_public_queries_v1(policy.adv_days, slot=slot)
+        )
+        mechanics = PaperReplayDoublePlay(
+            read_ranked_run_slot_v1(json.loads(slot_config.read_bytes()))
+        )
+        if (
+            mechanics.bound.instrument_id,
+            mechanics.bound.venue_native_id,
+            mechanics.bound.selection_integrity_digest,
+        ) != (slot.instrument_id, slot.native_id, identity["binding_digest"]):
+            raise ValueError("PAPER_REPLAY_SELECTION_MISMATCH")
         i = 0
         prior_receipt = 0
         context = None
@@ -183,6 +247,24 @@ def replay(archive, slot_config, *, compare_pending=False):
                 mark_clock_admitted=reason is None,
                 reason=reason,
             )
+            # This replay consumes the WS fact directly. The original REST mark in
+            # the context remains an independent control for the REST source bundle.
+            inputs = receipts.at(row)
+            result.update(ws_replay_input=None, double_play_decision=None, double_play_reason=None)
+            try:
+                now = row["received_ns"] / 1_000_000_000
+                replay_context = bind_replay_candle_pair_v1(
+                    inputs, policy=policy, slot=slot, observed_unix=now
+                )
+                result["ws_replay_input"] = ingress.checked_ws_input(
+                    fact, envelope, context=replay_context, now=now, previous_minute=True
+                )
+                decision = mechanics.advance(fact, replay_context)
+                result["double_play_decision"] = decision
+                if decision is None:
+                    result["double_play_reason"] = "PAPER_REPLAY_INITIALIZATION"
+            except ValueError as exc:
+                result["double_play_reason"] = str(exc)
             if compare_pending:
                 comparison = None
                 if (
