@@ -230,8 +230,6 @@ def test_register_one_scoped_checkout(tmp_path, monkeypatch, revision_changes):
                     owner_key=test_owner,
                     follow=index,
                 )
-            assert budget.read_bytes() == budget_bytes
-            return
         revision = mac.load_mac_host_manifest_v2(start).bounds.repository_sha
     publish("renew", revision, cap_root.parent / ("cap24-" + revision))
 
@@ -287,7 +285,10 @@ def test_register_one_scoped_checkout(tmp_path, monkeypatch, revision_changes):
             )
             assert set(selections.values()) == {signed["to_selection"]}
             assert signed["from_selection"] != signed["to_selection"]
-            assert signed["successor"] == first_host_digest(binding[parent])
+            expected_parent = (
+                binding[change.FOLLOW_RECORD][-1] if revision_changes == 5 else binding[parent]
+            )
+            assert signed["successor"] == first_host_digest(expected_parent)
             assert signed["revision"] == revision == registration["repository_sha"]
             assert registration["bound_digest"] == first_host_digest(
                 rebuilt.runtime_config["bound"]
@@ -306,6 +307,8 @@ def test_register_one_scoped_checkout(tmp_path, monkeypatch, revision_changes):
 
         earlier_parent = {2: change.RECORD, 3: change.SECOND_RECORD}.get(revision_changes)
         wrong_parent = first_host_digest(binding[earlier_parent]) if earlier_parent else "0" * 64
+        if revision_changes == 5:
+            wrong_parent = first_host_digest(binding[change.FOLLOW_RECORD][-2])
         bad = {**binding, record: _signed({**signed, "successor": wrong_parent}, keys["HOST"])}
         with writer._database() as conn, conn:
             conn.execute(
@@ -553,8 +556,8 @@ def check_released_revision(
     if follow:
         from src.ops import n1_first_r03_revision_cap24_v1 as cap24
 
-        with pytest.raises(ValueError, match="UNSUPPORTED_REVISION"):
-            cap24.renewal_contract({**binding, change.FOLLOW_RECORD: [immediate]})
+        with pytest.raises(ValueError, match="CHAIN_REQUIRED"):
+            cap24.renewal_contract({**binding, change.FOLLOW_RECORD: []})
         owner_path.unlink()
         with pytest.raises(ValueError, match="OWNER_APPROVAL_REQUIRED"):
             readback()
