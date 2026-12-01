@@ -6,6 +6,7 @@ Run with scripts/pt -m scripts.ops.replay_paper_public_marks_v1.
 
 import argparse
 import json
+from datetime import datetime, timezone
 from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
@@ -28,23 +29,61 @@ from src.ops.peak_trade_public_market_data_runtime_v1.ws_binding_v1 import (
 )
 
 
+def _read_receipt(folder, name, metadata):
+    body = (folder / (name + ".json")).read_bytes()
+    if sha256(body).hexdigest() != metadata["body_sha256"]:
+        raise ValueError(f"PAPER_WS_CONTEXT_DIGEST_MISMATCH:{name}")
+    return FreshPretradeGetTransportResultV1(
+        payload=json.loads(body), **{k: v for k, v in metadata.items() if k != "file"}
+    )
+
+
 def read_context(folder, *, record, slot, policy):
     receipts = json.loads((folder / "receipts.json").read_bytes())
-    inputs = {}
-    for name in zkp_public_queries_v1(policy.adv_days, slot=slot):
-        metadata = receipts[name]
-        body = (folder / (name + ".json")).read_bytes()
-        if sha256(body).hexdigest() != metadata["body_sha256"]:
-            raise ValueError(f"PAPER_WS_CONTEXT_DIGEST_MISMATCH:{name}")
-        inputs[name] = FreshPretradeGetTransportResultV1(
-            payload=json.loads(body), **{k: v for k, v in metadata.items() if k != "file"}
-        )
+    inputs = {
+        name: _read_receipt(folder, name, receipts[name])
+        for name in zkp_public_queries_v1(policy.adv_days, slot=slot)
+    }
     return bind_zkp_paper_market_v1(
         inputs, slot=slot, policy=policy, observed_unix=record["end_wall_ns"] / 1_000_000_000
     )
 
 
-def replay(archive, slot_config):
+def _compare_pending_capture(folder, previous, row, ingress, fact, envelope):
+    """Compare only contemporaneous non-mark sources. Preserve the baseline result."""
+    manifest = folder / "receipts.json"
+    if not manifest.is_file():
+        return None
+    metadata = json.loads(manifest.read_bytes())
+    names = zkp_public_queries_v1(previous.policy.adv_days, slot=previous.slot)
+    del names["mark"]
+    # Archive receipts carry microseconds; floor the cutoff to that precision.
+    sec, ns = divmod(row["received_ns"], 1_000_000_000)
+    cutoff = datetime.fromtimestamp(sec, timezone.utc).replace(microsecond=ns // 1000)
+    for name in names:
+        if name not in metadata:
+            return None
+        acquired = datetime.fromisoformat(metadata[name]["acquired_at_utc"].replace("Z", "+00:00"))
+        if acquired.utcoffset() is None:
+            raise ValueError("PAPER_WS_CONTEXT_TIMEZONE_REQUIRED")
+        if acquired > cutoff:
+            return None
+    inputs = {name: _read_receipt(folder, name, metadata[name]) for name in names}
+    inputs["mark"] = previous.source_observations["mark"]
+    now = row["received_ns"] / 1_000_000_000
+    checked = {}
+    reason = None
+    try:
+        context = bind_zkp_paper_market_v1(
+            inputs, slot=previous.slot, policy=previous.policy, observed_unix=now
+        )
+        ingress.check_context(fact, envelope, context=context, now=now, record_input=checked.update)
+    except ValueError as exc:
+        reason = str(exc)
+    return dict(paper_input=checked or None, reason=reason, mark_clock_admitted=reason is None)
+
+
+def replay(archive, slot_config, *, compare_pending=False):
     slot = _read_paper_slot(slot_config)
     identity = reference_identity(SimpleNamespace(slot_config=slot_config, demo_bound=None))
     with (archive / "public-ws.jsonl").open() as stream:
@@ -130,7 +169,7 @@ def replay(archive, slot_config):
                     )
                 except ValueError as exc:
                     reason = str(exc)
-            yield dict(
+            result = dict(
                 session=identity["session"],
                 lane=slot.lane_id,
                 instrument=slot.native_id,
@@ -144,6 +183,21 @@ def replay(archive, slot_config):
                 mark_clock_admitted=reason is None,
                 reason=reason,
             )
+            if compare_pending:
+                comparison = None
+                if (
+                    reason == "ZKP_PAPER_SOURCE_STALE_OR_FUTURE"
+                    and context is not None
+                    and i < len(captures)
+                    and captures[i]["start_mono_ns"] <= prior_receipt
+                ):
+                    comparison = _compare_pending_capture(
+                        archive / "public-rest" / str(i + 1), context, row, ingress, fact, envelope
+                    )
+                    if comparison is not None:
+                        comparison.update(context_capture=i + 1, rest_control_capture=i)
+                result["pending_capture_comparison"] = comparison
+            yield result
     raise ValueError("PAPER_WS_REFERENCE_INCOMPLETE")
 
 
@@ -151,8 +205,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--archive", required=True, type=Path)
     parser.add_argument("--slot-config", required=True, type=Path)
+    parser.add_argument(
+        "--compare-pending",
+        action="store_true",
+        help="Compare stale contexts with fully received non-mark sources from the next capture",
+    )
     args = parser.parse_args()
-    for result in replay(args.archive, args.slot_config):
+    for result in replay(args.archive, args.slot_config, compare_pending=args.compare_pending):
         print(json.dumps(result, allow_nan=False))
 
 
