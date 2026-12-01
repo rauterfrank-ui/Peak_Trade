@@ -9,6 +9,11 @@ import pytest
 
 from scripts.ops import replay_paper_public_marks_v1 as driver
 from scripts.ops.paper_replay_reversal_v1 import ArchivedPaperReversal
+from src.ops.productive_futures_accounting_runtime_binding_v1.accounting_engine_v1 import (
+    ProductiveFuturesAccountingSessionV1,
+)
+from src.ops.portfolio_capital_reservation_budget_v1.slot_economic_source_v1 import _fill
+from src.ops.exit_policy_producer_binding_v1.position_episode_binding_v1 import canonical_digest_v1
 from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_entry_v1 import ZkpPaperEntryV1
 from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_continuation_v1 import (
     ZkpPaperContinuationV1,
@@ -79,6 +84,7 @@ def test_ws_switch_only_plans_reversal_against_held_position(
             self.archive = SimpleNamespace(root=root, slot=slot, episode=self.read_episode)
             self.ws_selection = selection.integrity_digest
             self.bound, self.budget = bound, session.budget
+            self.filled_episodes = set()
             self.intervals = [
                 (
                     session.accounting.last_fill_time,
@@ -142,6 +148,7 @@ def test_ws_switch_only_plans_reversal_against_held_position(
     assert (decision["state_pre"], decision["state_post"]) == (before, after)
     result = switch["paper_reversal"]
     if order_side is None:
+        assert "paper_simulated_booking" not in switch
         assert result == {
             "status": "REVERSAL_BLOCKED",
             "reason": "PAPER_REPLAY_POSITION_SIDE_MISMATCH",
@@ -155,3 +162,22 @@ def test_ws_switch_only_plans_reversal_against_held_position(
         assert abs(current) == session.accounting.position.qty
         assert current * target < 0 and (target > 0) == (order_side == "BUY")
         assert Decimal(result["net_contracts"]) == abs(target - current)
+        booking = json.loads(json.dumps(switch["paper_simulated_booking"]))
+        fill = _fill(booking["fill"])
+        assert fill.fill_id == "direct-reversal:" + canonical_digest_v1(result)
+        assert fill.side == order_side and fill.quantity == abs(target - current)
+        restored = ProductiveFuturesAccountingSessionV1.from_durable_dict(booking["accounting"])
+        assert restored.position.side.value == ("long" if target > 0 else "short")
+        assert (
+            restored.position.qty == abs(target)
+            and restored.position.entry_price == fill.fill_price
+        )
+        assert restored.fill_order == session.accounting.fill_order + [fill.fill_id]
+        snapshot = restored.to_durable_dict()
+        duplicate = restored.apply_simulated_net_reversal_v1(
+            fill, current_contracts=current, target_contracts=target
+        )
+        assert duplicate.idempotent_replay
+        assert duplicate.accounting_output_digest == booking["accounting_output_digest"]
+        assert restored.to_durable_dict() == snapshot
+    assert session.accounting.to_durable_dict() == checkpoint

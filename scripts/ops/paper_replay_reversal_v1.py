@@ -1,4 +1,4 @@
-"""Plan-only replay against the original, sealed Paper accounting history."""
+"""Simulate net fills on isolated copies of sealed Paper episode checkpoints."""
 
 from dataclasses import replace
 from decimal import Decimal
@@ -11,6 +11,7 @@ from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_continuation_v1 i
     load_slot_entry_budget_v1,
     ProductiveFuturesAccountingSessionV1,
 )
+from src.ops.productive_futures_accounting_runtime_binding_v1.models_v1 import SimulatedFillInputV1
 from src.ops.ranked_slot_run_source_v1 import read_paper_entry_admission_v1, read_ranked_run_slot_v1
 from src.ops.single_selected_future_runtime_binding_v1.models_v1 import BoundInstrumentV1
 
@@ -52,7 +53,8 @@ class ArchivedPaperReversal:
         self.budget = load_slot_entry_budget_v1(repo / _BUDGET_POLICY)
         if self.budget.to_dict_v1() != archive.profile["entry_budget"]:
             raise ValueError("PAPER_REPLAY_POSITION_BUDGET_MISMATCH")
-        # Use the archived position only over its own interval. No replay plan books a fill.
+        # Consume each archived parent at most once within this replay.
+        self.filled_episodes = set()
         self.intervals = []
         window_start = archive.window["started_at"]
         window_end = window_start + archive.window["duration_seconds"]
@@ -68,7 +70,7 @@ class ArchivedPaperReversal:
         if archive.read("closeout.json")["status"] == "WINDOW_ENDED_OCCUPIED":
             self.intervals.append((start, window_end, funding, successor))
 
-    def plan(self, fact, context, decision):
+    def simulate(self, fact, context, decision):
         if (
             fact.provenance.session_id != self.archive.root.name
             or fact.provenance.transport != "ws"
@@ -95,6 +97,8 @@ class ArchivedPaperReversal:
         expected = ("bear", "bull") if identity.position_side == "short" else ("bull", "bear")
         if (step["state_pre"], step["state_post"]) != expected:
             raise ValueError("PAPER_REPLAY_POSITION_SIDE_MISMATCH")
+        if identity.episode_id in self.filled_episodes:
+            raise ValueError("PAPER_REPLAY_EPISODE_ALREADY_REVERSED")
         if now >= funding or context.funding_time_unix != funding:
             raise ValueError("PAPER_REPLAY_POSITION_FUNDING_CHECKPOINT_REQUIRED")
         episode, source = self.archive.episode(identity)
@@ -137,9 +141,9 @@ class ArchivedPaperReversal:
             assessment_digest=canonical_digest_v1(binding),
         )
         if "fill_terms" not in prepared:
-            return dict(status="REVERSAL_BLOCKED", **binding, **prepared)
+            return dict(status="REVERSAL_BLOCKED", **binding, **prepared), None
         terms = prepared.pop("fill_terms")
-        return dict(
+        plan = dict(
             status="OFFLINE_REVERSAL_PLAN",
             **binding,
             **prepared,
@@ -147,3 +151,16 @@ class ArchivedPaperReversal:
             net_contracts=str(terms["quantity"]),
             source_hashes=market.source_hashes,
         )
+        fill = SimulatedFillInputV1(fill_id="direct-reversal:" + canonical_digest_v1(plan), **terms)
+        applied = accounting.apply_simulated_net_reversal_v1(
+            fill,
+            current_contracts=Decimal(plan["current_contracts"]),
+            target_contracts=Decimal(plan["target_contracts"]),
+        )
+        booking = dict(
+            fill=fill.to_dict(),
+            accounting=accounting.to_durable_dict(),
+            accounting_output_digest=applied.accounting_output_digest,
+        )
+        self.filled_episodes.add(identity.episode_id)
+        return plan, booking

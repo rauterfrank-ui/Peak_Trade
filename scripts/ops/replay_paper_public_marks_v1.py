@@ -278,7 +278,10 @@ def replay(archive, slot_config, *, compare_pending=False, position_archive=None
                 decision["decision_id"] = replay_switch_id(fact, replay_context, decision)
                 if orders is not None:
                     try:
-                        result["paper_reversal"] = orders.plan(fact, replay_context, decision)
+                        plan, booking = orders.simulate(fact, replay_context, decision)
+                        result["paper_reversal"] = plan
+                        if booking is not None:
+                            result["paper_simulated_booking"] = booking
                     except ValueError as exc:
                         result["paper_reversal"] = dict(status="REVERSAL_BLOCKED", reason=str(exc))
             if compare_pending:
@@ -311,7 +314,7 @@ def main():
     parser.add_argument(
         "--position-archive",
         type=Path,
-        help="Sealed Paper session to evaluate offline reversal plans; no bookings",
+        help="Sealed Paper session for isolated simulated fills; archive is read-only",
     )
     args = parser.parse_args()
     for result in replay(
