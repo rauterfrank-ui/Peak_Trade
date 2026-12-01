@@ -218,4 +218,13 @@ def test_ws_switch_only_plans_reversal_against_held_position(
                 higher_fee_fill, current_contracts=current, target_contracts=target
             )
         assert restored.to_durable_dict() == snapshot
+
+        fee_conflict_retry = restored.apply_simulated_net_reversal_v1(
+            fill, current_contracts=current, target_contracts=target
+        )
+        assert fee_conflict_retry.action_code == "IDEMPOTENT_REPLAY"
+        assert fee_conflict_retry.idempotent_replay
+        assert fee_conflict_retry.accounting_output_digest == booking["accounting_output_digest"]
+        assert restored.fill_order.count(fill.fill_id) == 1
+        assert restored.to_durable_dict() == snapshot
     assert session.accounting.to_durable_dict() == checkpoint
