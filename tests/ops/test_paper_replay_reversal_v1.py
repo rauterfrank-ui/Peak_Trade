@@ -232,7 +232,9 @@ def test_ws_switch_only_plans_reversal_against_held_position(
             )
             assert fee_conflict_retry.action_code == "IDEMPOTENT_REPLAY"
             assert fee_conflict_retry.idempotent_replay
-            assert fee_conflict_retry.accounting_output_digest == booking["accounting_output_digest"]
+            assert (
+                fee_conflict_retry.accounting_output_digest == booking["accounting_output_digest"]
+            )
             assert accounting.fill_order.count(original_fill.fill_id) == 1
             assert accounting.to_durable_dict() == snapshot
 

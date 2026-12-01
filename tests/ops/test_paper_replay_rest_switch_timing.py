@@ -54,8 +54,8 @@ def test_up_rest_switch_occurs_8209_venue_milliseconds_after_paper():
     # REST #1 predates the shared initialized state at Paper #61.
     assert rest[0][0] < mechanics.last_event == paper[60][0] < rest[1][0]
     rest_mechanics = deepcopy(mechanics)
-    paper_switch, = _switches(mechanics, paper[61:], 62, windows)
-    rest_switch, = _switches(rest_mechanics, rest[1:], 2, windows)
+    (paper_switch,) = _switches(mechanics, paper[61:], 62, windows)
+    (rest_switch,) = _switches(rest_mechanics, rest[1:], 2, windows)
     assert paper_switch == (204, 1795434511590)
     assert rest_switch == (15, 1795434519799)
     assert rest_switch[1] - paper_switch[1] == 8209

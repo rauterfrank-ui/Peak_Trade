@@ -1449,7 +1449,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "99b15173525ea8612189d18f4baf41bd446948fd63f87e940899fa537478514e"
+      "sha256": "8c1659f70c4b6cdc5ff4e4323789586bf53845d6a57ab660508a69d8e5f7104e"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2012,6 +2012,16 @@
       "sha256": "d17a208b44120f4187b684b937eab0eb73b44f11e660a27bdee64bc67566d8b6"
     },
     {
+      "path": "scripts/ops/paper_replay_double_play_v1.py",
+      "before_sha256": null,
+      "sha256": "0ca948a251568a3325858b55479a19e7ca9c1dce6fab9fd265e8d5c018ef89ce"
+    },
+    {
+      "path": "scripts/ops/paper_replay_reversal_v1.py",
+      "before_sha256": null,
+      "sha256": "046b0c871052683adacc46b7ca1aa16c6838078dca3bc635580142967b524a98"
+    },
+    {
       "path": "scripts/ops/pre_external_convergence_natural_enter_reporting_v1.py",
       "before_sha256": "768fab5f51709f5990c36770030ca9ef084c850f3ff6750ccb005ffb942dbad2",
       "sha256": "406515395e84ac653b558a815be7b72604331eb9e21fbdbe215ef0fcdc661799"
@@ -2070,6 +2080,11 @@
       "path": "scripts/ops/replay_ol_slot4_handoff_v1.py",
       "before_sha256": null,
       "sha256": "a59dd0709b7132827536db76de0b1efa3daecf8a0ef502ac03ef871d0d7c12f8"
+    },
+    {
+      "path": "scripts/ops/replay_paper_public_marks_v1.py",
+      "before_sha256": null,
+      "sha256": "aec73b057548cb38153336542525eb0075e8363bc8daff56d287b29359a2e5af"
     },
     {
       "path": "scripts/ops/route_offline_paired_market_representation_meta_v1.py",
@@ -2294,7 +2309,7 @@
     {
       "path": "scripts/ops/run_zkp_lane1_paper_v1.py",
       "before_sha256": null,
-      "sha256": "7ac3ebdd27b6e117955129a2c1169d5eadc5f7c93f3650a9207491370b6d33ab"
+      "sha256": "a17eaceca7c17281f28968354e021bfc9ea09c7fa559c654f07bfd92b0be5a2a"
     },
     {
       "path": "scripts/ops/scheduled_research_market_data_v1.py",
@@ -2917,6 +2932,11 @@
       "sha256": "b65caa7600213d06534fbd057b33697def2cbe18dd4ed1feafacdb45bedbbc44"
     },
     {
+      "path": "src/ops/bounded_peaktrade_system_composition_v1/paper_public_mark_input_v1.py",
+      "before_sha256": null,
+      "sha256": "ca80d082987c15ca735e571816e5005ba09a8151b40b4a9d7879343831827e61"
+    },
+    {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/up_paper_depth_case_v1.py",
       "before_sha256": null,
       "sha256": "14269121c5393041d94754c2e5a714ab2f737502420940a241b3289dddad652d"
@@ -2934,7 +2954,7 @@
     {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/zkp_paper_continuation_v1.py",
       "before_sha256": null,
-      "sha256": "ff3f323abac6aabe9c179d2af6f54e1d1bfc4a304238669dd199fdbc595136f9"
+      "sha256": "da5c07693a8753862a37cf7ab0a4a9d0daf3f2075584a21c83084fddec96b2a2"
     },
     {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/zkp_paper_entry_v1.py",
@@ -2944,7 +2964,7 @@
     {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/zkp_paper_market_v1.py",
       "before_sha256": null,
-      "sha256": "06094ff8d871d9d7dbcd0af209525fe4a762a3f515979b4fadf4b529e9e28118"
+      "sha256": "aa89b9b0607c98608090014d5faf4f6d96ccd3ebbec760e7d6c1d4a35725034c"
     },
     {
       "path": "src/ops/btc_demo_bounded_host_v1.py",
@@ -3869,7 +3889,7 @@
     {
       "path": "src/ops/instrument_card_stream_v1.py",
       "before_sha256": null,
-      "sha256": "2a9764a46ad5e88f188b23d27ac9fb13f381c283875be59f7d1867a138e39d97"
+      "sha256": "0f9b6ea8b88987115887e9958cf88a36a9dc1319e2d751f58f53742e8743fc24"
     },
     {
       "path": "src/ops/integrated_offline_economic_evidence_v1/productive_replay_baseline_v1.py",
@@ -5120,6 +5140,16 @@
       "path": "tests/fixtures/learning/ddo_document_history_v1.json.gz",
       "before_sha256": null,
       "sha256": "aff32d60094afeb469110125021dd8b61588f505e13f42fe3d0005ea71c1e6e8"
+    },
+    {
+      "path": "tests/fixtures/up_paper_rest_marks_20261123.json",
+      "before_sha256": null,
+      "sha256": "ea23238f6ece81d70a77880eec7eec3885cdbd69968cf6fcc592158ad9bacbd6"
+    },
+    {
+      "path": "tests/fixtures/up_public_rest_receipts_20261123.json.gz",
+      "before_sha256": null,
+      "sha256": "b0ae72442648307b79ce2e3b506adf0ed57d9644d88e8cd26121f779409e6c62"
     },
     {
       "path": "tests/governance/test_checkout_independent_credential_access_policy_v1.py",
@@ -6687,6 +6717,21 @@
       "sha256": "829f3d6db782eb2f22e6f450a62d71e4d312a9b2cd81486dc2dc0ba7d5e70c09"
     },
     {
+      "path": "tests/ops/test_paper_public_mark_input_v1.py",
+      "before_sha256": null,
+      "sha256": "37fe0983ff6d80885e4eb3a728b6b779d7a8bbe60a7d77662df9d2e19c0190bf"
+    },
+    {
+      "path": "tests/ops/test_paper_replay_rest_switch_timing.py",
+      "before_sha256": null,
+      "sha256": "c0e2a7774b84bfb68f743e8ee2dd562a974ca0cdcaddb7fdce87a000c35acd1a"
+    },
+    {
+      "path": "tests/ops/test_paper_replay_reversal_v1.py",
+      "before_sha256": null,
+      "sha256": "deed142bbb23ede382d0cc04a91fdb0a23f04eb1a3ccad4328687f2904dcf3c5"
+    },
+    {
       "path": "tests/ops/test_paper_shadow_mark_clock_offline_v1.py",
       "before_sha256": null,
       "sha256": "eefb5aa355d31e8ad5412313b5155c5ac6df4d5abfbeb976188a392b2a4bf9c3"
@@ -6965,6 +7010,11 @@
       "path": "tests/ops/test_up_paper_ws_depth_v1.py",
       "before_sha256": null,
       "sha256": "24ab29ef3692418e35d070e5d9bfc6431f1bc532f845522f1593ecd96b6465e8"
+    },
+    {
+      "path": "tests/ops/test_up_rest_decision_input_order.py",
+      "before_sha256": null,
+      "sha256": "7315146bac7cea42efcb34c0f87e08b5eaa8f7c4ae5516287bb46b815dd62d99"
     },
     {
       "path": "tests/ops/test_verify_registry_pointer_artifacts_smoke.py",
