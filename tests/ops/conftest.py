@@ -92,7 +92,7 @@ def n1_path_reservation(tmp_path, monkeypatch):
     descriptor = home / ".config/peak_trade/de.peaktrade.n1-host.v2.plist"
     descriptor.parent.mkdir(parents=True)
     manifest = home / "manifest.json"
-    repo = Path(__file__).resolve().parents[2]
+    repo = live / "checkout"
     gate = str(live / "projection/state.json")
     roots = {
         key: str(live / key)

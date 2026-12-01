@@ -1404,7 +1404,7 @@
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "c559320b1ba184d1fdcbaf572f01405cd6a0b25b729ac4bd7f94a54967638d30"
+      "sha256": "6c2ad1f74af497c78437ed4b6696f1a2adf6d0043c0ad32ce1477234a54b2c7f"
     },
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.md",
@@ -1449,7 +1449,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "3cb5d9bc58afb4c6a4d7732a5a79e3684f1b657a6139057547df5a77510ea9f6"
+      "sha256": "99b15173525ea8612189d18f4baf41bd446948fd63f87e940899fa537478514e"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -4109,7 +4109,7 @@
     {
       "path": "src/ops/nonlive_write_paths_v1.py",
       "before_sha256": null,
-      "sha256": "81c699cb180ad1d807aebfbb09c4d6066a5fb1c210610a84b73b86f3375c9cb3"
+      "sha256": "dbc55687d7c461954425cac3b5939e8920d59589051d2af6f3e70e9cb77647dc"
     },
     {
       "path": "src/ops/offline_execution_permission_and_position_creation_producer_wiring_v1/action_identity_v1.py",
@@ -5634,7 +5634,7 @@
     {
       "path": "tests/ops/conftest.py",
       "before_sha256": "f07b06b59fdcc603c6d71e5cd9b93e5708fea6cd7cc3f1c9a85c09bec839ef80",
-      "sha256": "0425d2b1a76a7169a7ed1a8d333dcb773c779cf9a5ac0ee6444751d5631698f7"
+      "sha256": "17f7fd0fcce776ec8330c5416a03265285bf6d323511e5f5c313a6cd48e83999"
     },
     {
       "path": "tests/ops/full_core_live_path_composition_root_v1/test_golden_happy_fresh_c1_dynamic_get_cache_repair_v1.py",
@@ -6584,7 +6584,7 @@
     {
       "path": "tests/ops/test_nonlive_write_paths_v1.py",
       "before_sha256": null,
-      "sha256": "212e41b56ec5a39ed7f80ef4379fa4ac89fcab8620fe1773fc0cfaee293be3e1"
+      "sha256": "d264df3908cd71524828cf6a670960d2587181319d493bcde1b7799cf3206279"
     },
     {
       "path": "tests/ops/test_occupied_sidestate_cursor_readback_v1.py",
