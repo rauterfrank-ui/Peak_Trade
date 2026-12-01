@@ -1,6 +1,6 @@
 """Continue the occupied ZKP Paper slot on its original Master V2 state."""
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from decimal import Decimal
 import json
 import logging
@@ -87,6 +87,7 @@ from src.ops.p5_productive_layered_core_authority_seam_v1.occupied_mark_state_v1
 )
 from src.ops.portfolio_capital_reservation_budget_v1.slot_economic_source_v1 import _fill
 from src.ops.portfolio_capital_reservation_budget_v1.test_phase_limits_v1 import (
+    BoundedSlotEntryBudgetV1,
     load_slot_entry_budget_v1,
 )
 from src.ops.productive_futures_accounting_runtime_binding_v1.accounting_engine_v1 import (
@@ -718,7 +719,9 @@ class ZkpPaperContinuationV1:
             or mark["counter_move"] < snapshot["scope"]["d_t"]
         ):
             raise ValueError("ZKP_PAPER_ORIGINAL_L10_SWITCH_REQUIRED")
-        prepared = self._prepare_fill(
+        prepared = PaperReversalPlannerV1(
+            self.accounting, self.budget, self.bound, self.funding_time
+        ).prepare(
             market,
             clock,
             old_side,
@@ -785,7 +788,17 @@ class ZkpPaperContinuationV1:
                 )
         return result
 
-    def _prepare_fill(self, market, clock, old_side, distance, *, decision_id, assessment_digest):
+
+@dataclass(frozen=True)
+class PaperReversalPlannerV1:
+    """Size and price a Paper reversal; callers own the decision and any booking."""
+
+    accounting: ProductiveFuturesAccountingSessionV1
+    budget: BoundedSlotEntryBudgetV1
+    bound: BoundInstrumentV1
+    funding_time: float
+
+    def prepare(self, market, clock, old_side, distance, *, decision_id, assessment_digest):
         position = self.accounting.position
         current = position.qty if old_side == "long" else -position.qty
         side = "short" if current > 0 else "long"
@@ -896,7 +909,7 @@ class ZkpPaperContinuationV1:
             "protective_stop": str(stop),
             "scope_distance": str(distance),
             "fill_terms": dict(
-                instrument_id=self.slot.native_id,
+                instrument_id=self.bound.venue_native_id,
                 side=fill_side,
                 quantity=net,
                 mark_price=market.mark,

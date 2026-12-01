@@ -12,6 +12,7 @@ from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
 
+from scripts.ops.paper_replay_reversal_v1 import ArchivedPaperReversal, replay_switch_id
 from scripts.ops.paper_replay_double_play_v1 import PaperReplayDoublePlay
 from src.ops.ranked_slot_run_source_v1 import read_ranked_run_slot_v1
 from scripts.ops.measure_nonlive_mark_path_v1 import reference_identity
@@ -135,7 +136,7 @@ class _ReplayReceipts:
         return self.latest
 
 
-def replay(archive, slot_config, *, compare_pending=False):
+def replay(archive, slot_config, *, compare_pending=False, position_archive=None):
     slot = _read_paper_slot(slot_config)
     identity = reference_identity(SimpleNamespace(slot_config=slot_config, demo_bound=None))
     with (archive / "public-ws.jsonl").open() as stream:
@@ -174,6 +175,11 @@ def replay(archive, slot_config, *, compare_pending=False):
             mechanics.bound.selection_integrity_digest,
         ) != (slot.instrument_id, slot.native_id, identity["binding_digest"]):
             raise ValueError("PAPER_REPLAY_SELECTION_MISMATCH")
+        orders = (
+            ArchivedPaperReversal(position_archive, identity, REPO)
+            if position_archive is not None
+            else None
+        )
         i = 0
         prior_receipt = 0
         context = None
@@ -265,6 +271,16 @@ def replay(archive, slot_config, *, compare_pending=False):
                     result["double_play_reason"] = "PAPER_REPLAY_INITIALIZATION"
             except ValueError as exc:
                 result["double_play_reason"] = str(exc)
+            if (
+                result["double_play_decision"]
+                and result["double_play_decision"]["switch_condition_met"]
+            ):
+                decision["decision_id"] = replay_switch_id(fact, replay_context, decision)
+                if orders is not None:
+                    try:
+                        result["paper_reversal"] = orders.plan(fact, replay_context, decision)
+                    except ValueError as exc:
+                        result["paper_reversal"] = dict(status="REVERSAL_BLOCKED", reason=str(exc))
             if compare_pending:
                 comparison = None
                 if (
@@ -292,8 +308,18 @@ def main():
         action="store_true",
         help="Compare stale contexts with fully received non-mark sources from the next capture",
     )
+    parser.add_argument(
+        "--position-archive",
+        type=Path,
+        help="Sealed Paper session to evaluate offline reversal plans; no bookings",
+    )
     args = parser.parse_args()
-    for result in replay(args.archive, args.slot_config, compare_pending=args.compare_pending):
+    for result in replay(
+        args.archive,
+        args.slot_config,
+        compare_pending=args.compare_pending,
+        position_archive=args.position_archive,
+    ):
         print(json.dumps(result, allow_nan=False))
 
 
