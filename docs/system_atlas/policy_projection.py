@@ -1017,9 +1017,27 @@ NONLIVE_PATH_ISOLATION_DELTAS = {
 }
 
 
+BTC_TESTNET_G17_RESTART_DELTAS = {
+    "src/ops/btc_demo_runtime_v1.py": (
+        "84060c04c50d875914c698d76e1ff2b42e579c1348a9c017307910f63b6ce207",
+        "47cb239c1f56f4814188daa93565802cb80ba615612129b3b162dec5f1401ee2",
+    ),
+    "tests/ops/test_btc_demo_bounded_host_v1.py": (
+        "2f90f856bea2f7a794a67b0a741606da75362046d482ef3c6b90c80a1054dd2c",
+        "a1337d73cafd136807d5351236dac85dc0529162cf60725903c19098943ba158",
+    ),
+}
+
+
 def _nonlive_path_isolation_successor(root, parent):
     if (root / "src/ops/nonlive_write_paths_v1.py").is_file():
-        return _exact_double_play_successor(parent, NONLIVE_PATH_ISOLATION_DELTAS)
+        parent = _exact_double_play_successor(parent, NONLIVE_PATH_ISOLATION_DELTAS)
+        if any(
+            (root / path).is_file()
+            and hashlib.sha256((root / path).read_bytes()).hexdigest() == after
+            for path, (_, after) in BTC_TESTNET_G17_RESTART_DELTAS.items()
+        ):
+            return _exact_double_play_successor(parent, BTC_TESTNET_G17_RESTART_DELTAS)
     return parent
 
 
