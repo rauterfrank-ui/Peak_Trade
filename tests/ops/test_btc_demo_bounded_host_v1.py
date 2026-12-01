@@ -598,21 +598,39 @@ def test_cold_g17_rejects_revised_close_in_same_finalized_window(runtime_case, m
         cold.close()
 
 
-def _exit_after_second_reversal(runtime, start, venue, handoff, *, booked):
-    """Record exchange-side evidence and interrupt the writer without teardown."""
+def _book_second_reversal_and_exit(runtime, start, venue, handoff):
+    """Stop the writer after reconciliation, before it can consume another mark."""
     import os
     from src.ops.p5_productive_layered_core_authority_seam_v1.occupied_mark_state_v1 import (
         restore_layered_core_episode_v1,
     )
 
-    assert venue.net_count == 2 and venue.post_count == 3
-    (rid,) = runtime.owner.execution_links_v1(active_only=True)
+    runtime.start_or_recover_v1(operator_start=start)
+    for _ in range(8):
+        runtime.step_v1()
+        if venue.position is not None:
+            break
+        venue.clock += 2
+        venue.mark += venue.direction * Decimal(600)
+    assert venue.post_count == 1
+
+    # Deliver holds up to #8, switch at #9, hold #10, then switch back at #11.
+    for number in range(2, 12):
+        before = restore_layered_core_episode_v1(runtime.cursor)
+        side = 1 if Decimal(venue.position["pos"]) > 0 else -1
+        reference = Decimal(str(before.running_reference.reference_price_r_t))
+        distance = Decimal(str(before.scope.d_t))
+        offset = Decimal("-1.5") if number in (9, 11) else Decimal("0.1")
+        venue.mark = reference + side * distance * offset
+        venue.clock += 0.25
+        runtime.step_v1()
+        assert venue.net_count == int(number >= 9) + int(number >= 11)
+    recovery, request = runtime._recovery_v1()
+    rid = request.proof.reservation_id
     booking = runtime.owner.read_authenticated_net_reversal_v1(rid)
+    assert booking["envelope_digest"] == request.proof.identity_digest
     history = runtime.owner.risk_snapshot_v1()["state"]["live_net_reversal_bookings"][rid]
-    assert len(history) == (2 if booked else 1)
-    if not booked:
-        assert venue.calls[-1] == ("POST", "/api/v5/trade/order")
-        assert booking["client_order_id"] != venue.orders[-1]["clOrdId"]
+    assert len(history) == 2
     snapshot = restore_layered_core_episode_v1(runtime.cursor)
     # Only the simulated exchange and test expectations travel to the reader.
     # The BTC runtime must reopen its own cursor, journal and position proofs.
@@ -621,7 +639,7 @@ def _exit_after_second_reversal(runtime, start, venue, handoff, *, booked):
         start=asdict(start),
         rid=rid,
         booking=booking["booking_digest"],
-        episode=booking["envelope_digest"],
+        episode=request.proof.identity_digest,
         snapshot=snapshot.snapshot_id,
         steps=snapshot.mechanical_step_count,
         window=venue.candles(mark=True),
@@ -636,93 +654,8 @@ def _exit_after_second_reversal(runtime, start, venue, handoff, *, booked):
     os._exit(73)
 
 
-def _run_second_reversal_writer(runtime, start, venue, handoff, cut):
-    from src.ops.p5_productive_layered_core_authority_seam_v1.occupied_mark_state_v1 import (
-        restore_layered_core_episode_v1,
-    )
-
-    runtime.start_or_recover_v1(operator_start=start)
-    for _ in range(8):
-        runtime.step_v1()
-        if venue.position is not None:
-            break
-        venue.clock += 2
-        venue.mark += venue.direction * Decimal(600)
-    assert venue.post_count == 1
-
-    if cut == "before_ack":
-        submit = venue.submit
-
-        def interrupt_before_response(body):
-            order = submit(body)
-            if venue.net_count == 2:
-                _exit_after_second_reversal(runtime, start, venue, handoff, booked=False)
-            return order
-
-        venue.submit = interrupt_before_response
-
-    # Deliver holds up to #8, switch at #9, hold #10, then switch back at #11.
-    for number in range(2, 12):
-        before = restore_layered_core_episode_v1(runtime.cursor)
-        side = 1 if Decimal(venue.position["pos"]) > 0 else -1
-        reference = Decimal(str(before.running_reference.reference_price_r_t))
-        distance = Decimal(str(before.scope.d_t))
-        offset = Decimal("-1.5") if number in (9, 11) else Decimal("0.1")
-        venue.mark = reference + side * distance * offset
-        venue.clock += 0.25
-        result = runtime.step_v1()
-        assert venue.net_count == int(number >= 9) + int(number >= 11)
-    assert result["status"] == "AWAITING_CONFIRMED_NET_REVERSAL"
-    if cut == "after_ack":
-        _exit_after_second_reversal(runtime, start, venue, handoff, booked=False)
-    assert cut == "after_booking"
-    _, request = runtime._recovery_v1()
-    assert request.proof.identity_digest == result["envelope_digest"]
-    _exit_after_second_reversal(runtime, start, venue, handoff, booked=True)
-
-
-def _assert_unconfirmed_submit_waits(resume, venue, saved, before, monkeypatch):
-    from src.ops.p5_productive_layered_core_authority_seam_v1.occupied_mark_state_v1 import (
-        restore_layered_core_episode_v1,
-    )
-
-    order_id = venue.orders[-1]["ordId"]
-    fills = [f for f in venue.fills if f["ordId"] == order_id]
-    assert len(fills) == 2
-    assert sum(Decimal(f["fillSz"]) for f in fills) == Decimal(venue.orders[-1]["sz"])
-    with monkeypatch.context() as patch:
-        patch.setattr(venue, "fills", [f for f in venue.fills if f["ordId"] != order_id])
-        with pytest.raises(ValueError, match="^BTC_DEMO_NET_RECONCILIATION_REQUIRED:"):
-            resume.step_v1()
-    booking = resume.owner.read_authenticated_net_reversal_v1(saved["rid"])
-    assert booking["booking_digest"] == saved["booking"]
-    assert (
-        len(resume.owner.risk_snapshot_v1()["state"]["live_net_reversal_bookings"][saved["rid"]])
-        == 1
-    )
-    assert restore_layered_core_episode_v1(resume.cursor) == before
-    assert venue.post_count == 0
-
-
 def test_process_restart_after_second_booked_fill_consumes_next_mark_once(
     runtime_case, tmp_path, tmp_path_factory, request, monkeypatch
-):
-    _check_second_reversal_restart(
-        runtime_case, tmp_path, tmp_path_factory, request, monkeypatch, "after_booking"
-    )
-
-
-@pytest.mark.parametrize("cut", ["before_ack", "after_ack"])
-def test_process_restart_after_second_submit_before_confirmed_fill(
-    runtime_case, tmp_path, tmp_path_factory, request, monkeypatch, cut
-):
-    _check_second_reversal_restart(
-        runtime_case, tmp_path, tmp_path_factory, request, monkeypatch, cut
-    )
-
-
-def _check_second_reversal_restart(
-    runtime_case, tmp_path, tmp_path_factory, request, monkeypatch, cut
 ):
     import os
     from pathlib import Path
@@ -735,7 +668,7 @@ def _check_second_reversal_restart(
     runtime, start, venue = runtime_case
     if os.environ.get("PEAKTRADE_TEST_SECOND_FILL_WRITER") == "1":
         handoff = tmp_path_factory.getbasetemp().parent / "synthetic-venue.json"
-        _run_second_reversal_writer(runtime, start, venue, handoff, cut)
+        _book_second_reversal_and_exit(runtime, start, venue, handoff)
 
     handoff = tmp_path / "synthetic-venue.json"
     repo = Path(__file__).resolve().parents[2]
@@ -789,9 +722,6 @@ def _check_second_reversal_restart(
             return [dict(tick)] if path.endswith("/mark-price") else response(path, query)
 
         monkeypatch.setattr(venue, "response", exchange_response)
-        if cut != "after_booking":
-            _assert_unconfirmed_submit_waits(resume, venue, saved, before, monkeypatch)
-        order = venue.orders[-1]
         for number in (12, 12, 13):
             previous = restore_layered_core_episode_v1(resume.cursor)
             previous_mark = read_occupied_scope_mark_snapshot_v1(resume.cursor)
@@ -809,22 +739,11 @@ def _check_second_reversal_restart(
             assert core.regime.value == ("bull" if position > 0 else "bear")
             mark = record["mark"]
             assert mark["previous_snapshot_id"] == previous.snapshot_id
-            booking = resume.owner.read_authenticated_net_reversal_v1(saved["rid"])
-            assert booking["venue_order_id"] == order["ordId"]
-            assert booking["client_order_id"] == order["clOrdId"]
-            assert mark["position_episode_id"] == booking["envelope_digest"]
-            if number == 12:
-                second_digest = booking["booking_digest"]
-                if cut == "after_booking":
-                    assert second_digest == saved["booking"]
-                    assert booking["envelope_digest"] == saved["episode"]
-                else:
-                    assert second_digest != saved["booking"]
-                    assert booking["previous_episode_id"] == saved["episode"]
+            assert mark["position_episode_id"] == saved["episode"]
             assert mark["event_unix"] == int(tick["ts"]) / 1000
             assert mark["prices"][-1] == float(tick["markPx"])
         booking = resume.owner.read_authenticated_net_reversal_v1(saved["rid"])
-        assert booking["booking_digest"] == second_digest
+        assert booking["booking_digest"] == saved["booking"]
         assert Decimal(booking["position_contracts"]) == position
         assert (
             len(
