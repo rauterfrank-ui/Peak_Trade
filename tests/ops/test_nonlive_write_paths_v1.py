@@ -12,7 +12,9 @@ def snapshot(root):
     return {p.relative_to(root): (p.read_bytes() if p.is_file() else None) for p in root.rglob("*")}
 
 
-@pytest.mark.parametrize("reserved", ["host", "lane_state_root", "private_store_root", "lock_root"])
+@pytest.mark.parametrize(
+    "reserved", ["checkout", "host", "lane_state_root", "private_store_root", "lock_root"]
+)
 @pytest.mark.parametrize("relation", ["equal", "parent", "child"])
 @pytest.mark.parametrize("mode", ["testnet", "paper", "paper-resume", "shadow"])
 def test_start_refuses_before_writing(

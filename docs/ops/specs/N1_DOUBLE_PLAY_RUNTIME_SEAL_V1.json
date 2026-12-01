@@ -97,7 +97,7 @@
     "src/ops/n1_standing_pre_external_runtime_supervisor_v1/trace_v1.py": "9555f1944e28983db7f0eae524d7a0ce01815d4c3e04277f9b82a738222294c4",
     "src/ops/n1_standing_pre_external_runtime_supervisor_v1/unattended_v1.py": "f009651c0a704db1b509cd5705f346c94e985a883b3028c139ae17cfbf67b439",
     "src/ops/n1_standing_pre_external_runtime_supervisor_v1/wp02_insertion_v1.py": "fcfcc563b6caf1f7425ef77b62fd9764f26d59934e603cae3206d4f21580ce4b",
-    "src/ops/nonlive_write_paths_v1.py": "81c699cb180ad1d807aebfbb09c4d6066a5fb1c210610a84b73b86f3375c9cb3",
+    "src/ops/nonlive_write_paths_v1.py": "dbc55687d7c461954425cac3b5939e8920d59589051d2af6f3e70e9cb77647dc",
     "src/ops/okx_eea_private_account_state_runtime_v1/constants_v1.py": "e301f0d2e680a93196cd75d96a4d9888baf643f717d22af5a093042efbf9f560",
     "src/ops/okx_eea_private_account_state_runtime_v1/k1_source_v1.py": "d966938308b6b6c8dfab113e3fe171c8e1090ec073efbe3c61cc9d1c19411359",
     "src/ops/okx_eea_private_account_state_runtime_v1/startup_source_v1.py": "069298b0194890416ba2390df9c8d773abaffb0f04f0b4a96323dc1a0e2b1227",
@@ -164,7 +164,7 @@
     "tests/ops/test_durable_portfolio_budget_recovery_v1.py": "b7636ed30129fef155aa76e6128924c9ed093424795e89bc547a66a682c03803",
     "tests/ops/test_n1_filegate_original_stores_v1.py": "b811450a2382740f07a1d5de9d3519aae26ea43afbe88906337ccb5befc9cda8",
     "tests/ops/test_n1_first_host_v1.py": "f0b2592e53629e43f8a70d14493675ec8286d7786fa928a938d5743770ef2e20",
-    "tests/ops/test_nonlive_write_paths_v1.py": "212e41b56ec5a39ed7f80ef4379fa4ac89fcab8620fe1773fc0cfaee293be3e1",
+    "tests/ops/test_nonlive_write_paths_v1.py": "d264df3908cd71524828cf6a670960d2587181319d493bcde1b7799cf3206279",
     "tests/ops/test_portfolio_budget_host_v1.py": "9224ac1c13a983d30e39179a09ce194580817f9711a4f1ff18f9202818acd32c",
     "tests/ops/test_portfolio_execution_recovery_v1.py": "9f71f9b79e83c8a1c33b30dab2c8fe7f5589441d1ff466eca269fc490298dec6",
     "tests/ops/test_portfolio_sizing_learning_semantic_join_v1.py": "957281bc9c01a69c419396928584feadb6fc7ef242e3f93ec89aaa291c8a09ab"

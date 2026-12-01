@@ -115,7 +115,7 @@ def _reserved_paths():
         ):
             raise ValueError("N1_LIVE_SERVICE_MANIFEST_MISMATCH")
         reserved.update(
-            (_canonical(record["state_root"]), manifest, _canonical(gate["path"]).parent)
+            (checkout, _canonical(record["state_root"]), manifest, _canonical(gate["path"]).parent)
         )
         reserved.update(_canonical(path) for path in roots.values())
         if "authority_root" in gate:
