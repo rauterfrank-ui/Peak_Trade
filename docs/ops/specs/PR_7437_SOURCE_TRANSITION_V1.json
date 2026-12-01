@@ -1,15 +1,19 @@
 {
   "schema": "peaktrade.exact_source_transition.v1",
-  "pull_request": 7482,
-  "candidate_source_commit": "9a5f4d73001375cd0a6396d2d1dc3d9d356b6d03",
+  "pull_request": 7484,
+  "candidate_source_commit": "75593a664ffd2fdad3a44597dd75801bde78b948",
   "runtime_authorization_effect": "NONE",
-  "operating_delta_sha256": "9b1ad43eb0d2e4ab6e9b6c7bccc953d1b3bc9c1d717f6fbdb8c56b5aea23479f",
+  "operating_delta_sha256": "8fea0ccc6b8082189a373d1eb59497048d865c5bdfca41ab13ded9d9ca42292c",
   "operating_paths": [
+    "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
     "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
-    "scripts/ops/n1_first_r03_released_cap24.py",
-    "src/ops/n1_first_r03_revision_cap24_v1.py",
-    "src/ops/n1_first_r03_successor_v1.py"
+    "src/ops/nonlive_write_paths_v1.py",
+    "tests/ops/test_nonlive_write_paths_v1.py"
   ],
-  "n1_delta_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-  "n1_paths": []
+  "n1_delta_sha256": "6a7ab5daac1180965597cbe763a5491b79c6a6190a0d45f0992487d92548ea84",
+  "n1_paths": [
+    "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
+    "src/ops/nonlive_write_paths_v1.py",
+    "tests/ops/test_nonlive_write_paths_v1.py"
+  ]
 }
