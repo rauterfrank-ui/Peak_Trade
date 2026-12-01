@@ -212,4 +212,10 @@ def test_ws_switch_only_plans_reversal_against_held_position(
                 conflicting_fill, current_contracts=current, target_contracts=target
             )
         assert restored.to_durable_dict() == snapshot
+        higher_fee_fill = replace(fill, fee=fill.fee + Decimal("0.01"))
+        with pytest.raises(AccountingEngineError, match=r":FILL_ID_CONFLICT$"):
+            restored.apply_simulated_net_reversal_v1(
+                higher_fee_fill, current_contracts=current, target_contracts=target
+            )
+        assert restored.to_durable_dict() == snapshot
     assert session.accounting.to_durable_dict() == checkpoint
