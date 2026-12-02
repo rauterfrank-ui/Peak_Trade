@@ -65,12 +65,13 @@ from src.ops.single_selected_future_runtime_binding_v1.models_v1 import BoundIns
 from src.ops.master_v2_card_precheck_v1 import review_entry_cards_v1  # noqa: E402
 from src.ops.instrument_card_stream_v1 import InstrumentCardStreamV1, paper_budget_source_v1  # noqa: E402
 
+_CARD_ENTRY_NATIVE_IDS = (UP_PAPER_SLOT.native_id, "OL-USD_UM_XPERP-310912")
 _POLL_SECONDS = 5
 _ACTIVE_POLL_PERIOD_SECONDS = 0.2
 
 
 def _next_poll_delay(slot, *, captured, elapsed, occupied=False):
-    if elapsed is None and (occupied or slot.native_id == UP_PAPER_SLOT.native_id):
+    if elapsed is None and (occupied or slot.native_id in _CARD_ENTRY_NATIVE_IDS):
         return 0.0  # Read the first post-restart market immediately.
     if occupied or (slot.lane_id == "LANE_2" and slot.native_id == UP_PAPER_SLOT.native_id):
         # Start-to-start pacing. Acquisition and the decision already consume part of the period.
@@ -408,10 +409,7 @@ def _drive(
                 review = None
                 opening_kwargs = {}
                 if occupied is None:
-                    if session.slot.native_id in (
-                        UP_PAPER_SLOT.native_id,
-                        "OL-USD_UM_XPERP-310912",
-                    ):
+                    if session.slot.native_id in _CARD_ENTRY_NATIVE_IDS:
                         opening_kwargs["paper_card"] = (cards, current_card["version"])
                     else:
                         review = review_entry_cards_v1(
@@ -518,7 +516,7 @@ def _drive(
     return result
 
 
-def _restore_flat_up(root, *, slot, policy, revision, duration, assignment):
+def _restore_flat_paper_entry(root, *, slot, policy, revision, duration, assignment):
     from src.ops.bounded_peaktrade_system_composition_v1 import paper_card_deferral_v1
     from src.ops.first_entry_mark_clock_v2 import ENTRY_OUTCOMES
     from src.ops.full_core_live_path_composition_root_v1.current_core_entry_assessment_frame_v1 import (
@@ -657,8 +655,8 @@ def _resume(
             return result
         deadline = monotonic() + max(0, started + duration - now)
         opening = occupied = None
-        if slot.native_id == UP_PAPER_SLOT.native_id and not (root / "opening-fill.json").exists():
-            opening = _restore_flat_up(
+        if slot.native_id in _CARD_ENTRY_NATIVE_IDS and not (root / "opening-fill.json").exists():
+            opening = _restore_flat_paper_entry(
                 root,
                 slot=slot,
                 policy=policy,
@@ -700,7 +698,7 @@ def main(argv=None):
     run.add_argument("--run-root", required=True, type=Path)
     run.add_argument("--duration-seconds", type=int, default=7200)
     resume = modes.add_parser(
-        "resume", help="Resume the original Paper slot (UP also before the first fill)"
+        "resume", help="Resume the original Paper slot (UP and OL also before the first fill)"
     )
     resume.add_argument("--run-root", required=True, type=Path)
     for mode in (run, resume):

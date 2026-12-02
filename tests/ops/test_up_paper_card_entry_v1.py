@@ -10,6 +10,7 @@ import pytest
 from src.ops.instrument_card_stream_v1 import InstrumentCardStreamV1, paper_budget_source_v1
 from src.ops.master_v2_card_precheck_v1 import review_entry_cards_v1
 from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_entry_v1 import ZkpPaperEntryV1
+from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_market_v1 import XperpPaperSlotV1
 from tests.ops.test_zkp_lane1_paper_opening_v1 import REPO, _market, UP_PAPER_SLOT
 
 
@@ -175,11 +176,19 @@ def test_up_paper_driver_binds_first_fill_to_reviewed_market_card(tmp_path, monk
     "direction,carrier", [(1, "bull_confirmation_state"), (-1, "bear_confirmation_state")]
 )
 @pytest.mark.usefixtures("n1_path_reservation")
-def test_flat_up_driver_resumes_deferred_mark_once(tmp_path, monkeypatch, direction, carrier):
+@pytest.mark.parametrize(
+    "slot,offset,blocked_step",
+    [
+        pytest.param(UP_PAPER_SLOT, Decimal("0.0015"), 2, id="up"),
+        pytest.param(XperpPaperSlotV1("LANE_5", "OL", "310912"), Decimal("0.00025"), 1, id="ol"),
+    ],
+)
+def test_flat_paper_driver_resumes_deferred_mark_once(
+    tmp_path, monkeypatch, direction, carrier, slot, offset, blocked_step
+):
     from scripts.ops import run_zkp_lane1_paper_v1 as driver
 
-    root = tmp_path.resolve() / "up-before-fill"
-    slot = UP_PAPER_SLOT
+    root = tmp_path.resolve() / f"{slot.base_currency.lower()}-before-fill"
     revision = "f" * 40
 
     def market(step):
@@ -188,7 +197,7 @@ def test_flat_up_driver_resumes_deferred_mark_once(tmp_path, monkeypatch, direct
             slot=slot,
             direction=direction,
             depth=1000,
-            book_offset=Decimal(direction) * Decimal("0.0015") if step == 2 else Decimal(0),
+            book_offset=Decimal(direction) * offset if step == blocked_step else Decimal(0),
         )
 
     first = market(0)
@@ -218,7 +227,7 @@ def test_flat_up_driver_resumes_deferred_mark_once(tmp_path, monkeypatch, direct
             "distinct_confirmation_observation_count"
         ]
 
-    requested = iter([1, 2])
+    requested = iter(range(1, blocked_step + 1))
     last = first
     now = first.observed_unix + 0.01
 
@@ -237,10 +246,15 @@ def test_flat_up_driver_resumes_deferred_mark_once(tmp_path, monkeypatch, direct
     def stop_after_reset(seconds):
         if last == first:
             return
-        if last == market(1):
+        if last != market(blocked_step):
             assert count() == 1
         else:
             assert count() == 0
+            blocked = json.loads(result_paths[-1].read_bytes())
+            assert blocked["status"] == "CARD_MARKET_SIDE_NOT_RELEASED"
+            assert {
+                side for side, row in blocked["entry_review"]["sides"].items() if row["eligible"]
+            } == {"SELL" if direction == 1 else "BUY"}
             assert (
                 json.loads(cursor.read_bytes())["entry_assessment_frame"]["schema"]
                 == "flat_paper_card_entry_deferred.v1"
@@ -290,17 +304,17 @@ def test_flat_up_driver_resumes_deferred_mark_once(tmp_path, monkeypatch, direct
         resume(forbid)
     plan.unlink()
     assert cursor.read_bytes() == reset
-    assert market(2).g17_window_digest == market(4).g17_window_digest
+    assert market(blocked_step).g17_window_digest == market(blocked_step + 2).g17_window_digest
 
-    requested = iter([2, 3, 3, 4])
+    requested = iter([blocked_step, blocked_step + 1, blocked_step + 1, blocked_step + 2])
     hits = []
 
     def observe(seconds):
         if (root / "opening-fill.json").exists():
             raise Interruption
-        if last == market(2):
+        if last == market(blocked_step):
             assert cursor.read_bytes() == reset
-        elif last == market(3):
+        elif last == market(blocked_step + 1):
             assert count() == 1
             hits.append(cursor.read_bytes())
         assert not plan.exists()
@@ -316,7 +330,7 @@ def test_flat_up_driver_resumes_deferred_mark_once(tmp_path, monkeypatch, direct
         "FIRST_FILL_BOOKED",
     ]
     result = json.loads(plan.read_bytes())
-    assert result["mark_event_unix"] == market(4).market_event_unix
+    assert result["mark_event_unix"] == market(blocked_step + 2).market_event_unix
     assert result["decision_outcome"] == ("enter_long" if direction == 1 else "enter_short")
     assert (
         result["entry_review"]["card_version"]
