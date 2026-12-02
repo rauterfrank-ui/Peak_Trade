@@ -1763,7 +1763,30 @@ def test_ol_resume_after_first_mark_of_new_minute(tmp_path, monkeypatch, directi
     monkeypatch.setattr(paper_cli, "time", lambda: now)
     monkeypatch.setattr(paper_cli, "monotonic", lambda: 0)
     monkeypatch.setattr(paper_cli, "sleep", lambda seconds: None)
-    marks = iter([first, following, following])
+
+    def resumed_marks():
+        yield first
+        yield following
+        yield following
+        restored = continuation.ZkpPaperContinuationV1(
+            root=root, repo=REPO, revision=revision, slot=slot
+        )
+        assert restored.bound.venue_native_id == slot.native_id
+        assert restored.episode.identity.episode_id == minute_result["episode_id"]
+        assert restored.episode.identity.position_side == ("long" if target > 0 else "short")
+        assert restored.accounting.position.qty == abs(target)
+        assert restored.accounting.fill_order == [
+            row["fill"]["fill_id"] for row in (opening, first_booking, second_booking)
+        ]
+        assert {p: p.read_bytes() for p in (root / "reversals").glob("*.json")} == journal
+
+        switch_price = _against_position(cursor.parent, direction)
+        yield _market(31, slot=slot, direction=direction, depth=1000, price=switch_price)
+        post_booking = _market(32, slot=slot, direction=direction, depth=1000, price=switch_price)
+        yield post_booking
+        yield post_booking
+
+    marks = resumed_marks()
     snapshots = []
     paths = []
 
@@ -1793,7 +1816,9 @@ def test_ol_resume_after_first_mark_of_new_minute(tmp_path, monkeypatch, directi
             occupied_capture=occupied_capture,
         )
 
-    replay, next_result, duplicate = (json.loads(p.read_bytes()) for p in paths)
+    replay, next_result, duplicate, reversal, after, repeated = (
+        json.loads(p.read_bytes()) for p in paths
+    )
     assert replay["status"] == duplicate["status"] == "WAITING_FOR_NEW_MARK"
     assert snapshots[0] == snapshots[1] == committed
     assert next_result["status"] == "WAIT" and next_result["decision_outcome"] == "hold"
@@ -1801,14 +1826,39 @@ def test_ol_resume_after_first_mark_of_new_minute(tmp_path, monkeypatch, directi
     assert next_result["trading_epoch"] == epoch + 1 == json.loads(snapshots[2][0])["trading_epoch"]
     assert snapshots[2] == snapshots[3]
     assert all(checkpoint == committed[1] for _, checkpoint in snapshots)
+    assert reversal["status"] == "NET_REVERSAL_BOOKED"
+    records = {p: p.read_bytes() for p in (root / "reversals").glob("*.json")}
+    assert all(records[path] == data for path, data in journal.items())
+    (new_path,) = records.keys() - journal.keys()
+    booking = json.loads(records[new_path])
+    plan, fill = booking["plan"], booking["fill"]
+    assert plan["episode_id"] == reversal["previous_episode_id"] == next_result["episode_id"]
+    assert reversal["fill"] == fill
+    assert Decimal(plan["current_contracts"]) == target
+    assert Decimal(plan["target_contracts"]) == -target
+    assert (
+        Decimal(plan["liquidity"]["quantity_contracts"])
+        == Decimal(fill["quantity"])
+        == 2 * abs(target)
+    )
+    assert plan["liquidity"]["side"] == fill["side"] == ("SELL" if target > 0 else "BUY")
+    assert after["status"] == "WAIT" and after["decision_outcome"] == "hold"
+    assert after["episode_id"] == reversal["episode_id"] != next_result["episode_id"]
+    assert reversal["trading_epoch"] == next_result["trading_epoch"] + 1
+    assert (
+        after["trading_epoch"]
+        == reversal["trading_epoch"] + 1
+        == json.loads(snapshots[-1][0])["trading_epoch"]
+    )
+    assert repeated["status"] == "WAITING_FOR_NEW_MARK"
+    assert snapshots[-2] == snapshots[-1]
     restored = continuation.ZkpPaperContinuationV1(
         root=root, repo=REPO, revision=revision, slot=slot
     )
-    assert restored.bound.venue_native_id == slot.native_id
-    assert restored.episode.identity.episode_id == next_result["episode_id"]
-    assert restored.episode.identity.position_side == ("long" if target > 0 else "short")
+    assert restored.bound.venue_native_id == fill["instrument_id"] == slot.native_id
+    assert restored.episode.identity.episode_id == after["episode_id"]
+    assert restored.episode.identity.position_side == ("short" if target > 0 else "long")
     assert restored.accounting.position.qty == abs(target)
     assert restored.accounting.fill_order == [
-        row["fill"]["fill_id"] for row in (opening, first_booking, second_booking)
+        row["fill"]["fill_id"] for row in (opening, first_booking, second_booking, booking)
     ]
-    assert {p: p.read_bytes() for p in (root / "reversals").glob("*.json")} == journal
