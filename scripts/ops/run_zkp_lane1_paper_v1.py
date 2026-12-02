@@ -70,9 +70,9 @@ _ACTIVE_POLL_PERIOD_SECONDS = 0.2
 
 
 def _next_poll_delay(slot, *, captured, elapsed, occupied=False):
+    if elapsed is None and (occupied or slot.native_id == UP_PAPER_SLOT.native_id):
+        return 0.0  # Read the first post-restart market immediately.
     if occupied or (slot.lane_id == "LANE_2" and slot.native_id == UP_PAPER_SLOT.native_id):
-        if elapsed is None:  # No acquisition has been attempted since this process resumed.
-            return 0.0
         # Start-to-start pacing. Acquisition and the decision already consume part of the period.
         if captured:
             return max(0.0, _ACTIVE_POLL_PERIOD_SECONDS - elapsed)
@@ -515,6 +515,97 @@ def _drive(
     return result
 
 
+def _restore_flat_up(root, *, slot, policy, revision, duration, assignment):
+    from src.ops.bounded_peaktrade_system_composition_v1 import paper_card_deferral_v1
+    from src.ops.first_entry_mark_clock_v2 import ENTRY_OUTCOMES
+    from src.ops.full_core_live_path_composition_root_v1.current_core_entry_assessment_frame_v1 import (
+        read_current_core_entry_assessment_frame_v1,
+    )
+    from src.ops.full_core_live_path_composition_root_v1.current_productive_sidestate_confirmation_cursor_v1 import (
+        load_current_productive_sidestate_confirmation_cursor_v1,
+        parse_current_productive_sidestate_confirmation_cursor_v1,
+    )
+    from src.ops.full_core_live_path_composition_root_v1.current_productive_g17_typed_vol_mark_history_checkpoint_v1 import (
+        CHECKPOINT_FILENAME,
+        CHECKPOINT_PER_RUN_DIRNAME,
+    )
+    from src.ops.full_core_live_path_composition_root_v1.fresh_pretrade_runtime_get_v1 import (
+        FreshPretradeGetTransportResultV1,
+    )
+
+    if any(
+        (root / artifact).exists()
+        for artifact in (
+            "opening-plan.json",
+            "opening-fill.json",
+            "episodes",
+            "episode-sources",
+            "reversals",
+        )
+    ):
+        raise ValueError("UP_PAPER_OPENING_RECONCILIATION_REQUIRED")
+    profile = json.loads((root / "paper-profile.json").read_bytes())
+    original = json.loads((root / "initial-result.json").read_bytes())
+    folder = root.with_name(root.name + "-inputs")
+    records = json.loads((folder / "receipts.json").read_bytes())
+    receipts, bodies = {}, {}
+    for name in zkp_public_queries_v1(policy.adv_days, slot=slot):
+        metadata = dict(records[name])
+        path = folder / (name + ".json")
+        if (
+            path.resolve() != path
+            or metadata.pop("file") != str(path)
+            or metadata["pretrade_decision_id"] != f"{root.name}:0:{name}"
+        ):
+            raise ValueError("UP_PAPER_ORIGINAL_INPUT_PATH_MISMATCH")
+        body = path.read_bytes()
+        if sha256(body).hexdigest() != metadata["body_sha256"]:
+            raise ValueError("UP_PAPER_ORIGINAL_INPUT_HASH_MISMATCH")
+        bodies[name] = body
+        receipts[name] = FreshPretradeGetTransportResultV1(**metadata, payload=json.loads(body))
+    market = bind_zkp_paper_market_v1(
+        receipts,
+        slot=slot,
+        policy=policy,
+        observed_unix=original["observed_unix"],
+        original_bodies=bodies,
+    )
+    if market.source_hashes != original["source_hashes"]:
+        raise ValueError("UP_PAPER_ORIGINAL_INPUT_HASH_MISMATCH")
+    ranked = profile.get("ranked_config")
+    opening = ZkpPaperEntryV1(
+        root=root,
+        repo=REPO,
+        revision=revision,
+        duration=duration,
+        slot=slot,
+        initial_market=market,
+        ranked_config=ranked,
+        entry_bound=assignment if ranked else None,
+        resume_flat=True,
+    )
+    raw = load_current_productive_sidestate_confirmation_cursor_v1(opening.cursor_root)
+    if raw is None or not (root / CHECKPOINT_PER_RUN_DIRNAME / CHECKPOINT_FILENAME).is_file():
+        raise ValueError("UP_PAPER_ORIGINAL_FLAT_STATE_REQUIRED")
+    cursor = parse_current_productive_sidestate_confirmation_cursor_v1(raw)
+    if (cursor.instrument_id, cursor.venue_native_id) != (slot.instrument_id, slot.native_id):
+        raise ValueError("UP_PAPER_ORIGINAL_FLAT_CURSOR_MISMATCH")
+    if json.loads((opening.cursor_root / "first_entry_budget_v2.json").read_bytes()) != [
+        str(root),
+        opening.scope.account_identity,
+        root.name,
+    ]:
+        raise ValueError("UP_PAPER_ORIGINAL_FLAT_BUDGET_MISMATCH")
+    if (cursor.entry_assessment_frame or {}).get("schema") == paper_card_deferral_v1.SCHEMA:
+        paper_card_deferral_v1.verify_deferred_paper_cursor_v1(cursor, root=root, lane=slot.lane_id)
+    elif (
+        read_current_core_entry_assessment_frame_v1(cursor)["entry"]["decision_outcome"]
+        in ENTRY_OUTCOMES
+    ):
+        raise ValueError("UP_PAPER_OPENING_RECONCILIATION_REQUIRED")
+    return opening
+
+
 def _resume(
     root,
     *,
@@ -561,14 +652,25 @@ def _resume(
             result = json.loads(closeout.read_bytes())
             seal_xperp_paper_archive_v1(root, result)
             return result
-        occupied = ZkpPaperContinuationV1(root=root, repo=REPO, revision=revision, slot=slot)
-        if duration != occupied.profile["duration_seconds"]:
-            raise ValueError("ZKP_PAPER_ORIGINAL_WINDOW_INVALID")
         deadline = monotonic() + max(0, started + duration - now)
+        opening = occupied = None
+        if slot.native_id == UP_PAPER_SLOT.native_id and not (root / "opening-fill.json").exists():
+            opening = _restore_flat_up(
+                root,
+                slot=slot,
+                policy=policy,
+                revision=revision,
+                duration=duration,
+                assignment=original_assignment,
+            )
+        else:
+            occupied = ZkpPaperContinuationV1(root=root, repo=REPO, revision=revision, slot=slot)
+            if duration != occupied.profile["duration_seconds"]:
+                raise ValueError("ZKP_PAPER_ORIGINAL_WINDOW_INVALID")
         return _drive(
             root,
             None,
-            None,
+            opening,
             occupied,
             policy,
             deadline,
@@ -594,7 +696,9 @@ def main(argv=None):
     run = modes.add_parser("run", help="Explicitly start the bounded Paper slot")
     run.add_argument("--run-root", required=True, type=Path)
     run.add_argument("--duration-seconds", type=int, default=7200)
-    resume = modes.add_parser("resume", help="Resume the original occupied Paper slot")
+    resume = modes.add_parser(
+        "resume", help="Resume the original Paper slot (UP also before the first fill)"
+    )
     resume.add_argument("--run-root", required=True, type=Path)
     for mode in (run, resume):
         mode.add_argument(

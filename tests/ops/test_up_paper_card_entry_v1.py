@@ -1,5 +1,6 @@
 """Offline checks for the card consumed by the flat UP Paper entry."""
 
+from dataclasses import replace
 from decimal import Decimal
 import json
 import socket
@@ -168,3 +169,160 @@ def test_up_paper_driver_binds_first_fill_to_reviewed_market_card(tmp_path, monk
     assert plan["entry_review"] == decision["entry_review"]
     assert card["version"] == version and card["mark_event_unix"] == plan["mark_event_unix"]
     assert decision["status"] == "FIRST_FILL_BOOKED" and decision["orders_sent"] == 0
+
+
+@pytest.mark.parametrize(
+    "direction,carrier", [(1, "bull_confirmation_state"), (-1, "bear_confirmation_state")]
+)
+@pytest.mark.usefixtures("n1_path_reservation")
+def test_flat_up_driver_resumes_deferred_mark_once(tmp_path, monkeypatch, direction, carrier):
+    from scripts.ops import run_zkp_lane1_paper_v1 as driver
+
+    root = tmp_path.resolve() / "up-before-fill"
+    slot = UP_PAPER_SLOT
+    revision = "f" * 40
+
+    def market(step):
+        return _market(
+            step,
+            slot=slot,
+            direction=direction,
+            depth=1000,
+            book_offset=Decimal(direction) * Decimal("0.0015") if step == 2 else Decimal(0),
+        )
+
+    first = market(0)
+    inputs = root.with_name(root.name + "-inputs")
+    with driver.retain_public_paper_sources_v1(inputs) as retain:
+        for name, receipt in first.source_observations.items():
+            retain(
+                name,
+                replace(receipt, pretrade_decision_id=f"{root.name}:0:{name}"),
+                json.dumps(receipt.payload).encode(),
+            )
+
+    def forbid(*args, **kwargs):
+        pytest.fail("unexpected capture or network connection")
+
+    monkeypatch.setattr(socket.socket, "connect", forbid)
+    cursor = (
+        root
+        / "flat-entry-mark-v2"
+        / slot.lane_id
+        / "current_productive_sidestate_confirmation_cursor_v1.json"
+    )
+
+    def count():
+        state = json.loads(cursor.read_bytes())["cap61_confirmation_state"]
+        return state["confirmation_side_carrier"][carrier][
+            "distinct_confirmation_observation_count"
+        ]
+
+    requested = iter([1, 2])
+    last = first
+    now = first.observed_unix + 0.01
+
+    result_paths = []
+
+    def capture(policy, *, label, output):
+        nonlocal last, now
+        result_paths.append(output / "result.json")
+        last = market(next(requested))
+        now = max(now + 0.01, last.observed_unix + 0.01)
+        return last
+
+    class Interruption(Exception):
+        pass
+
+    def stop_after_reset(seconds):
+        if last == first:
+            return
+        if last == market(1):
+            assert count() == 1
+        else:
+            assert count() == 0
+            assert (
+                json.loads(cursor.read_bytes())["entry_assessment_frame"]["schema"]
+                == "flat_paper_card_entry_deferred.v1"
+            )
+            raise Interruption
+
+    monkeypatch.setattr(driver, "monotonic", lambda: 0)
+    monkeypatch.setattr(driver, "time", lambda: now)
+    monkeypatch.setattr(driver, "sleep", stop_after_reset)
+    with pytest.raises(Interruption):
+        driver._run(
+            root,
+            first,
+            policy=first.policy,
+            duration=60,
+            started_at=first.observed_unix,
+            deadline=60,
+            revision=revision,
+            capture=capture,
+        )
+    reset = cursor.read_bytes()
+    originals = {
+        p: p.read_bytes()
+        for p in (root / "paper-profile.json", root / "window.json", root / "initial-result.json")
+    }
+
+    def resume(capture_fn, revision=revision):
+        return driver._resume(
+            root, policy=first.policy, revision=revision, capture=capture_fn, slot=slot
+        )
+
+    with pytest.raises(ValueError, match="ORIGINAL_FLAT_PROFILE"):
+        resume(forbid, "0" * 40)
+    fx_source = inputs / "usdc-index.json"
+    original_fx = fx_source.read_bytes()
+    fx_source.write_bytes(original_fx + b" ")
+    with pytest.raises(ValueError, match="ORIGINAL_INPUT_HASH"):
+        resume(forbid)
+    fx_source.write_bytes(original_fx)
+    cursor.unlink()
+    with pytest.raises(ValueError, match="ORIGINAL_FLAT_STATE_REQUIRED"):
+        resume(forbid)
+    cursor.write_bytes(reset)
+    plan = root / "opening-plan.json"
+    plan.write_text("{}")
+    with pytest.raises(ValueError, match="RECONCILIATION_REQUIRED"):
+        resume(forbid)
+    plan.unlink()
+    assert cursor.read_bytes() == reset
+    assert market(2).g17_window_digest == market(4).g17_window_digest
+
+    requested = iter([2, 3, 3, 4])
+    hits = []
+
+    def observe(seconds):
+        if (root / "opening-fill.json").exists():
+            raise Interruption
+        if last == market(2):
+            assert cursor.read_bytes() == reset
+        elif last == market(3):
+            assert count() == 1
+            hits.append(cursor.read_bytes())
+        assert not plan.exists()
+
+    monkeypatch.setattr(driver, "sleep", observe)
+    with pytest.raises(Interruption):
+        resume(capture)
+    assert len(hits) == 2 and hits[0] == hits[1]
+    assert [json.loads(p.read_bytes())["status"] for p in result_paths[-4:]] == [
+        "WAITING_FOR_NEW_MARK",
+        "EVALUATED",
+        "WAITING_FOR_NEW_MARK",
+        "FIRST_FILL_BOOKED",
+    ]
+    result = json.loads(plan.read_bytes())
+    assert result["mark_event_unix"] == market(4).market_event_unix
+    assert result["decision_outcome"] == ("enter_long" if direction == 1 else "enter_short")
+    assert (
+        result["entry_review"]["card_version"]
+        == json.loads((root / "instrument-cards" / slot.lane_id / "latest.json").read_bytes())[
+            "body"
+        ]["version"]
+    )
+    assert originals == {p: p.read_bytes() for p in originals}
+    assert list(root.rglob(cursor.name)) == [cursor]
