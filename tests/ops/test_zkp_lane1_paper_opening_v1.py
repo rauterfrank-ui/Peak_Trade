@@ -1176,3 +1176,135 @@ def test_flat_ol_checks_card_side_before_confirmation(
             capture=capture,
         )
     assert list(root.rglob(cursor.name)) == [cursor]
+
+
+@pytest.mark.parametrize("cut", ["after_fill_receipt", "after_completed_poll"])
+@pytest.mark.parametrize("direction,side", [(1, "long"), (-1, "short")], ids=["long", "short"])
+@pytest.mark.usefixtures("n1_path_reservation")
+def test_ol_paper_resumes_first_fill_once(tmp_path, monkeypatch, direction, side, cut):
+    from src.ops.bounded_peaktrade_system_composition_v1 import zkp_paper_entry_v1 as entry
+
+    slot = XperpPaperSlotV1("LANE_5", "OL", "310912")
+    root = tmp_path.resolve() / "ol-first-fill"
+    revision = "f" * 40
+    fill = root / "opening-fill.json"
+    plan = root / "opening-plan.json"
+
+    def market(step):
+        return _market(
+            step,
+            slot=slot,
+            direction=direction,
+            depth=1000,
+            book_offset=Decimal(direction) * Decimal("0.00025") if step == 1 else Decimal(0),
+        )
+
+    first = market(0)
+    now = first.observed_unix + 0.01
+    monkeypatch.setattr(paper_cli, "monotonic", lambda: 0)
+    monkeypatch.setattr(paper_cli, "time", lambda: now)
+
+    def interrupted_opening():
+        steps = iter([1, 2, 3])
+
+        def capture(policy, *, label, output):
+            nonlocal now
+            observation = market(next(steps))
+            now = observation.observed_unix + 0.01
+            return observation
+
+        retain = entry.immutable_json_v1
+
+        def persist(path, value):
+            result = retain(path, value)
+            if path == fill and cut == "after_fill_receipt":
+                os._exit(73)
+            return result
+
+        def end_poll(seconds):
+            if cut == "after_completed_poll" and fill.exists():
+                os._exit(73)
+
+        monkeypatch.setattr(entry, "immutable_json_v1", persist)
+        monkeypatch.setattr(paper_cli, "sleep", end_poll)
+        paper_cli._run(
+            root,
+            first,
+            policy=first.policy,
+            duration=60,
+            started_at=first.observed_unix,
+            deadline=60,
+            revision=revision,
+            capture=capture,
+        )
+
+    process = multiprocessing.get_context("fork").Process(target=interrupted_opening)
+    process.start()
+    process.join(20)
+    if process.is_alive():
+        process.kill()
+        process.join()
+    assert process.exitcode == 73
+    completed_fills = [
+        path
+        for path in (root / "public").glob("*/result.json")
+        if json.loads(path.read_bytes())["status"] == "FIRST_FILL_BOOKED"
+    ]
+    assert len(completed_fills) == (1 if cut == "after_completed_poll" else 0)
+    receipt = json.loads(fill.read_bytes())
+    assert receipt["status"] == "FIRST_FILL_BOOKED"
+    assert receipt["fill"]["instrument_id"] == slot.native_id
+    assert json.loads(plan.read_bytes())["decision_outcome"] == "enter_" + side
+    originals = {
+        p: p.read_bytes() for p in (fill, plan, root / "window.json", root / "paper-profile.json")
+    }
+    (cursor,) = root.rglob("current_productive_sidestate_confirmation_cursor_v1.json")
+    initial_epoch = json.loads(cursor.read_bytes())["trading_epoch"]
+
+    # Reopen through the occupied driver, then repeat its first distinct Mark.
+    following = market(4)
+    now = following.observed_unix + 0.01
+    results = []
+    snapshots = []
+
+    class ReplayComplete(Exception):
+        pass
+
+    def occupied_capture(*, label, output, previous_market):
+        if results:
+            snapshots.append(cursor.read_bytes())
+        if len(results) == 2:
+            raise ReplayComplete
+        results.append(output / "result.json")
+        return following
+
+    def unexpected_flat_capture(*args, **kwargs):
+        pytest.fail("booked OL slot returned to flat capture")
+
+    monkeypatch.setattr(paper_cli, "sleep", lambda seconds: None)
+    with pytest.raises(ReplayComplete):
+        paper_cli._resume(
+            root,
+            slot=slot,
+            policy=first.policy,
+            revision=revision,
+            capture=unexpected_flat_capture,
+            occupied_capture=occupied_capture,
+        )
+
+    distinct, duplicate = (json.loads(path.read_bytes()) for path in results)
+    assert distinct["status"] == "WAIT" and distinct["decision_outcome"] == "hold"
+    assert distinct["episode_id"] == receipt["episode_id"]
+    assert distinct["trading_epoch"] == initial_epoch + 1
+    assert json.loads(snapshots[0])["trading_epoch"] == distinct["trading_epoch"]
+    assert duplicate["status"] == "WAITING_FOR_NEW_MARK"
+    assert snapshots[0] == snapshots[1]
+    assert list(root.rglob(cursor.name)) == [cursor]
+    assert originals == {p: p.read_bytes() for p in originals}
+    restored = continuation.ZkpPaperContinuationV1(
+        root=root, repo=REPO, revision=revision, slot=slot
+    )
+    assert restored.episode.identity.episode_id == receipt["episode_id"]
+    assert restored.episode.identity.position_side == side
+    assert restored.bound.venue_native_id == slot.native_id
+    assert restored.accounting.fill_order == [receipt["fill"]["fill_id"]]
