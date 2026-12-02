@@ -7049,7 +7049,7 @@
     {
       "path": "tests/ops/test_zkp_lane1_paper_opening_v1.py",
       "before_sha256": null,
-      "sha256": "48fa79c580a0b8d99ad99a7adf08c3bc3c0d863fb577cab47c72670e7a39a283"
+      "sha256": "84b7c53e9cabf5637933a79db7c6f054d77ac36a003dc64dbe63dd51ac4194ef"
     },
     {
       "path": "tests/research/test_canonical_volatility_numeric_max_age_additional_evidence_session_authorization_v2.py",

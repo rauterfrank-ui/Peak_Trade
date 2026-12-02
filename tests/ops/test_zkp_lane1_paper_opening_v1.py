@@ -1311,7 +1311,15 @@ def test_ol_paper_resumes_first_fill_once(tmp_path, monkeypatch, direction, side
 
 
 def _run_ol_reversals(
-    root, slot, revision, direction, monkeypatch, *, include_return=False, after_return_marks=None
+    root,
+    slot,
+    revision,
+    direction,
+    monkeypatch,
+    *,
+    include_return=False,
+    after_return_marks=None,
+    duration=60,
 ):
     def market(step, **kwargs):
         return _market(
@@ -1372,9 +1380,9 @@ def _run_ol_reversals(
             root,
             first,
             policy=first.policy,
-            duration=60,
+            duration=duration,
             started_at=first.observed_unix,
-            deadline=60,
+            deadline=duration,
             revision=revision,
             capture=capture,
             occupied_capture=occupied_capture,
@@ -1686,3 +1694,121 @@ def test_ol_first_mark_of_new_minute_after_second_booking(tmp_path, monkeypatch,
     assert restored.episode.identity.position_side == ("long" if target > 0 else "short")
     assert restored.accounting.position.qty == abs(target)
     assert restored.accounting.fill_order == [row["fill"]["fill_id"] for row in bookings]
+
+
+@pytest.mark.parametrize("direction,target", [(1, 70), (-1, -75)], ids=["long", "short"])
+@pytest.mark.usefixtures("n1_path_reservation")
+def test_ol_resume_after_first_mark_of_new_minute(tmp_path, monkeypatch, direction, target):
+    slot = XperpPaperSlotV1("LANE_5", "OL", "310912")
+    root = tmp_path.resolve() / "ol-minute-restart"
+    revision = "f" * 40
+    cursor = (
+        root
+        / "flat-entry-mark-v2"
+        / slot.lane_id
+        / "current_productive_sidestate_confirmation_cursor_v1.json"
+    )
+
+    def snapshot():
+        (checkpoint,) = root.rglob(
+            "current_productive_g17_typed_vol_mark_history_checkpoint_v1.json"
+        )
+        return cursor.read_bytes(), checkpoint.read_bytes()
+
+    def cut_after_minute_mark(market, price):
+        for step in range(9, 29):
+            yield market(step, price=price)
+        previous_cursor, previous_checkpoint = snapshot()
+        first = market(29, price=price)
+        assert first.market_event_unix % 60 == 0
+        yield first
+        committed_cursor, committed_checkpoint = snapshot()
+        assert (
+            json.loads(committed_cursor)["trading_epoch"]
+            == json.loads(previous_cursor)["trading_epoch"] + 1
+        )
+        assert committed_checkpoint != previous_checkpoint
+        os._exit(73)
+
+    process = multiprocessing.get_context("fork").Process(
+        target=_run_ol_reversals,
+        args=(root, slot, revision, direction, monkeypatch),
+        kwargs=dict(include_return=True, after_return_marks=cut_after_minute_mark, duration=120),
+    )
+    process.start()
+    process.join(60)
+    if process.is_alive():
+        process.kill()
+        process.join()
+    assert process.exitcode == 73
+
+    committed = snapshot()
+    epoch = json.loads(committed[0])["trading_epoch"]
+    journal = {p: p.read_bytes() for p in (root / "reversals").glob("*.json")}
+    first_booking, second_booking = sorted(
+        map(json.loads, journal.values()), key=lambda record: record["plan"]["trading_epoch"]
+    )
+    opening = json.loads((root / "opening-fill.json").read_bytes())
+    original_results = [json.loads(p.read_bytes()) for p in (root / "public").glob("*/result.json")]
+    (minute_result,) = [
+        row for row in original_results if row["status"] == "WAIT" and row["trading_epoch"] == epoch
+    ]
+    price = Decimal(second_booking["plan"]["reference_mark"])
+    first, following = [
+        _market(i, slot=slot, direction=direction, depth=1000, price=price) for i in (29, 30)
+    ]
+    assert following.market_event_unix == first.market_event_unix + 2
+    assert following.g17_window_digest == first.g17_window_digest
+    now = first.observed_unix + 0.02
+    monkeypatch.setattr(paper_cli, "time", lambda: now)
+    monkeypatch.setattr(paper_cli, "monotonic", lambda: 0)
+    monkeypatch.setattr(paper_cli, "sleep", lambda seconds: None)
+    marks = iter([first, following, following])
+    snapshots = []
+    paths = []
+
+    class ReplayComplete(Exception):
+        pass
+
+    def occupied_capture(*, label, output, previous_market):
+        nonlocal now
+        snapshots.append(snapshot())
+        mark = next(marks, None)
+        if mark is None:
+            raise ReplayComplete
+        now = max(now + 0.01, mark.observed_unix + 0.01)
+        paths.append(output / "result.json")
+        return mark
+
+    def unexpected_flat_capture(*args, **kwargs):
+        pytest.fail("occupied OL minute resumed as flat")
+
+    with pytest.raises(ReplayComplete):
+        paper_cli._resume(
+            root,
+            slot=slot,
+            policy=first.policy,
+            revision=revision,
+            capture=unexpected_flat_capture,
+            occupied_capture=occupied_capture,
+        )
+
+    replay, next_result, duplicate = (json.loads(p.read_bytes()) for p in paths)
+    assert replay["status"] == duplicate["status"] == "WAITING_FOR_NEW_MARK"
+    assert snapshots[0] == snapshots[1] == committed
+    assert next_result["status"] == "WAIT" and next_result["decision_outcome"] == "hold"
+    assert next_result["episode_id"] == minute_result["episode_id"]
+    assert next_result["trading_epoch"] == epoch + 1 == json.loads(snapshots[2][0])["trading_epoch"]
+    assert snapshots[2] == snapshots[3]
+    assert all(checkpoint == committed[1] for _, checkpoint in snapshots)
+    restored = continuation.ZkpPaperContinuationV1(
+        root=root, repo=REPO, revision=revision, slot=slot
+    )
+    assert restored.bound.venue_native_id == slot.native_id
+    assert restored.episode.identity.episode_id == next_result["episode_id"]
+    assert restored.episode.identity.position_side == ("long" if target > 0 else "short")
+    assert restored.accounting.position.qty == abs(target)
+    assert restored.accounting.fill_order == [
+        row["fill"]["fill_id"] for row in (opening, first_booking, second_booking)
+    ]
+    assert {p: p.read_bytes() for p in (root / "reversals").glob("*.json")} == journal
