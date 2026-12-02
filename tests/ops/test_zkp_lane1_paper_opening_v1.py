@@ -1308,3 +1308,120 @@ def test_ol_paper_resumes_first_fill_once(tmp_path, monkeypatch, direction, side
     assert restored.episode.identity.position_side == side
     assert restored.bound.venue_native_id == slot.native_id
     assert restored.accounting.fill_order == [receipt["fill"]["fill_id"]]
+
+
+@pytest.mark.parametrize(
+    "direction,current,target,order_side",
+    [
+        pytest.param(1, 72, -70, "SELL", id="long-to-short"),
+        pytest.param(-1, -76, 75, "BUY", id="short-to-long"),
+    ],
+)
+@pytest.mark.usefixtures("n1_path_reservation")
+def test_ol_driver_books_first_net_reversal_and_continues(
+    tmp_path, monkeypatch, direction, current, target, order_side
+):
+    slot = XperpPaperSlotV1("LANE_5", "OL", "310912")
+    root = tmp_path.resolve() / "ol-first-reversal"
+    revision = "f" * 40
+
+    def market(step, **kwargs):
+        return _market(
+            step,
+            slot=slot,
+            direction=direction,
+            depth=1000,
+            book_offset=Decimal(direction) * Decimal("0.00025") if step == 1 else Decimal(0),
+            **kwargs,
+        )
+
+    first = market(0)
+    now = first.observed_unix + 0.01
+    monkeypatch.setattr(paper_cli, "time", lambda: now)
+    monkeypatch.setattr(paper_cli, "monotonic", lambda: 0)
+    monkeypatch.setattr(paper_cli, "sleep", lambda seconds: None)
+    paths = []
+
+    def deliver(observation, output):
+        nonlocal now
+        now = max(now + 0.01, observation.observed_unix + 0.01)
+        paths.append(output / "result.json")
+        return observation
+
+    opening_marks = iter([1, 2, 3])
+
+    def capture(policy, *, label, output):
+        return deliver(market(next(opening_marks)), output)
+
+    class ReplayComplete(Exception):
+        pass
+
+    def occupied_marks():
+        yield market(4)
+        switch_price = _against_position(root / "flat-entry-mark-v2" / slot.lane_id, direction)
+        yield market(5, price=switch_price)
+        following = market(6, price=switch_price)
+        yield following
+        yield following
+        raise ReplayComplete
+
+    occupied = occupied_marks()
+
+    def occupied_capture(*, label, output, previous_market):
+        return deliver(next(occupied), output)
+
+    with pytest.raises(ReplayComplete):
+        paper_cli._run(
+            root,
+            first,
+            policy=first.policy,
+            duration=60,
+            started_at=first.observed_unix,
+            deadline=60,
+            revision=revision,
+            capture=capture,
+            occupied_capture=occupied_capture,
+        )
+
+    results = [json.loads(path.read_bytes()) for path in paths]
+    assert [row["status"] for row in results] == [
+        "CARD_MARKET_SIDE_NOT_RELEASED",
+        "EVALUATED",
+        "FIRST_FILL_BOOKED",
+        "WAIT",
+        "NET_REVERSAL_BOOKED",
+        "WAIT",
+        "WAITING_FOR_NEW_MARK",
+    ]
+    opening, hold, reversal, following = results[2:6]
+    (booking_path,) = (root / "reversals").glob("*.json")
+    booking = json.loads(booking_path.read_bytes())
+    plan, fill = booking["plan"], booking["fill"]
+    assert direction * Decimal(opening["fill"]["quantity"]) == current
+    assert Decimal(plan["current_contracts"]) == current
+    assert Decimal(plan["target_contracts"]) == target
+    assert plan["liquidity"]["side"] == fill["side"] == order_side
+    assert (
+        Decimal(plan["liquidity"]["quantity_contracts"])
+        == Decimal(fill["quantity"])
+        == abs(target - current)
+    )
+    assert reversal["fill"] == fill
+    assert plan["episode_id"] == hold["episode_id"] == opening["episode_id"]
+    assert reversal["previous_episode_id"] == opening["episode_id"]
+    assert following["episode_id"] == reversal["episode_id"] != opening["episode_id"]
+    assert following["decision_outcome"] == "hold"
+    assert following["trading_epoch"] == reversal["trading_epoch"] + 1
+    restored = continuation.ZkpPaperContinuationV1(
+        root=root, repo=REPO, revision=revision, slot=slot
+    )
+    assert (
+        restored.bound.venue_native_id
+        == opening["fill"]["instrument_id"]
+        == fill["instrument_id"]
+        == slot.native_id
+    )
+    assert restored.episode.identity.episode_id == following["episode_id"]
+    assert restored.episode.identity.position_side == ("short" if target < 0 else "long")
+    assert restored.accounting.position.qty == abs(target)
+    assert restored.accounting.fill_order == [opening["fill"]["fill_id"], fill["fill_id"]]
