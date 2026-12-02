@@ -7014,7 +7014,7 @@
     {
       "path": "tests/ops/test_up_paper_card_entry_v1.py",
       "before_sha256": null,
-      "sha256": "6f8ec339211b7ee48bd162b77fc2e16a679c77c32bc6404aa262883087233199"
+      "sha256": "79f3d6b410be56809943eaa5ce2342c01b6e5aaa1a6ef6cbd4db2e51bdc80437"
     },
     {
       "path": "tests/ops/test_up_paper_measurement_v1.py",
