@@ -1439,27 +1439,40 @@ def test_ol_driver_books_first_net_reversal_and_continues(
 
 
 @pytest.mark.parametrize(
-    "direction,target", [(1, -70), (-1, 75)], ids=["long-to-short", "short-to-long"]
+    "direction,booking_number,target,following_step",
+    [
+        pytest.param(1, 1, -70, 6, id="long-to-short"),
+        pytest.param(-1, 1, 75, 6, id="short-to-long"),
+        pytest.param(1, 2, 70, 8, id="long-short-long"),
+        pytest.param(-1, 2, -75, 8, id="short-long-short"),
+    ],
 )
 @pytest.mark.usefixtures("n1_path_reservation")
 def test_ol_driver_resumes_committed_reversal_before_successor(
-    tmp_path, monkeypatch, direction, target
+    tmp_path, monkeypatch, direction, booking_number, target, following_step
 ):
     slot = XperpPaperSlotV1("LANE_5", "OL", "310912")
     root = tmp_path.resolve() / "ol-reversal-restart"
     revision = "f" * 40
+
+    journal = root / "reversals"
+
+    def journal_bytes():
+        return {p: p.read_bytes() for p in journal.glob("*.json")}
 
     def interrupt_after_booking():
         retain = continuation.immutable_json_v1
 
         def persist(path, value):
             result = retain(path, value)
-            if path.parent == root / "reversals":
+            if path.parent == journal and len(list(journal.glob("*.json"))) == booking_number:
                 os._exit(73)
             return result
 
         monkeypatch.setattr(continuation, "immutable_json_v1", persist)
-        _run_ol_reversals(root, slot, revision, direction, monkeypatch)
+        _run_ol_reversals(
+            root, slot, revision, direction, monkeypatch, include_return=booking_number == 2
+        )
 
     process = multiprocessing.get_context("fork").Process(target=interrupt_after_booking)
     process.start()
@@ -1470,16 +1483,24 @@ def test_ol_driver_resumes_committed_reversal_before_successor(
     assert process.exitcode == 73
 
     opening = json.loads((root / "opening-fill.json").read_bytes())
-    assert [p.name for p in (root / "episodes").iterdir()] == [opening["episode_id"]]
-    (booking_path,) = (root / "reversals").glob("*.json")
-    booked = booking_path.read_bytes()
-    record = json.loads(booked)
-    plan, fill = record["plan"], record["fill"]
-    assert plan["episode_id"] == opening["episode_id"]
+    booked = journal_bytes()
+    assert len(booked) == booking_number
+    records = sorted(
+        (json.loads(raw) for raw in booked.values()), key=lambda r: r["plan"]["trading_epoch"]
+    )
+    prior_episodes = {r["plan"]["episode_id"] for r in records}
+    assert len(prior_episodes) == booking_number
+    assert {p.name for p in (root / "episodes").iterdir()} == prior_episodes
+    assert records[0]["plan"]["episode_id"] == opening["episode_id"]
+    plan, fill = records[-1]["plan"], records[-1]["fill"]
     assert Decimal(plan["target_contracts"]) == target
     assert fill["instrument_id"] == slot.native_id
     mark = _market(
-        6, slot=slot, direction=direction, depth=1000, price=Decimal(plan["reference_mark"])
+        following_step,
+        slot=slot,
+        direction=direction,
+        depth=1000,
+        price=Decimal(plan["reference_mark"]),
     )
     monkeypatch.setattr(paper_cli, "time", lambda: mark.observed_unix + 0.01)
     monkeypatch.setattr(paper_cli, "monotonic", lambda: 0)
@@ -1527,13 +1548,14 @@ def test_ol_driver_resumes_committed_reversal_before_successor(
         root=root, repo=REPO, revision=revision, slot=slot
     )
     assert restored.bound.venue_native_id == slot.native_id
-    assert restored.last_receipt["previous_episode_id"] == opening["episode_id"]
-    assert restored.episode.identity.episode_id == first["episode_id"] != opening["episode_id"]
+    assert restored.last_receipt["previous_episode_id"] == plan["episode_id"]
+    assert restored.last_receipt["fill"] == fill
+    assert restored.episode.identity.episode_id == first["episode_id"]
+    assert first["episode_id"] not in prior_episodes
     assert restored.episode.identity.position_side == ("short" if target < 0 else "long")
     assert restored.accounting.position.qty == abs(target)
-    assert restored.accounting.fill_order == [opening["fill"]["fill_id"], fill["fill_id"]]
-    assert list((root / "reversals").glob("*.json")) == [booking_path]
-    assert booking_path.read_bytes() == booked
+    assert restored.accounting.fill_order == [r["fill"]["fill_id"] for r in [opening, *records]]
+    assert journal_bytes() == booked
 
 
 @pytest.mark.parametrize(
