@@ -1457,6 +1457,8 @@ def test_ol_driver_books_first_net_reversal_and_continues(
         pytest.param(-1, 1, 75, 6, id="short-to-long"),
         pytest.param(1, 2, 70, 8, id="long-short-long"),
         pytest.param(-1, 2, -75, 8, id="short-long-short"),
+        pytest.param(1, 3, -70, 32, id="new-minute-long-to-short"),
+        pytest.param(-1, 3, 75, 32, id="new-minute-short-to-long"),
     ],
 )
 @pytest.mark.usefixtures("n1_path_reservation")
@@ -1482,13 +1484,16 @@ def test_ol_driver_resumes_committed_reversal_before_successor(
             return result
 
         monkeypatch.setattr(continuation, "immutable_json_v1", persist)
-        _run_ol_reversals(
-            root, slot, revision, direction, monkeypatch, include_return=booking_number == 2
-        )
+        if booking_number == 3:
+            _run_ol_minute_restart(root, slot, revision, direction, -target, monkeypatch)
+        else:
+            _run_ol_reversals(
+                root, slot, revision, direction, monkeypatch, include_return=booking_number == 2
+            )
 
     process = multiprocessing.get_context("fork").Process(target=interrupt_after_booking)
     process.start()
-    process.join(20)
+    process.join(120 if booking_number == 3 else 20)
     if process.is_alive():
         process.kill()
         process.join()
@@ -1700,8 +1705,12 @@ def test_ol_first_mark_of_new_minute_after_second_booking(tmp_path, monkeypatch,
 @pytest.mark.usefixtures("n1_path_reservation")
 def test_ol_resume_after_first_mark_of_new_minute(tmp_path, monkeypatch, direction, target):
     slot = XperpPaperSlotV1("LANE_5", "OL", "310912")
-    root = tmp_path.resolve() / "ol-minute-restart"
-    revision = "f" * 40
+    _run_ol_minute_restart(
+        tmp_path.resolve() / "ol-minute-restart", slot, "f" * 40, direction, target, monkeypatch
+    )
+
+
+def _run_ol_minute_restart(root, slot, revision, direction, target, monkeypatch):
     cursor = (
         root
         / "flat-entry-mark-v2"
