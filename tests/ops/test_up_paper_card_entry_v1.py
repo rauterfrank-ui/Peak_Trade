@@ -340,3 +340,129 @@ def test_flat_paper_driver_resumes_deferred_mark_once(
     )
     assert originals == {p: p.read_bytes() for p in originals}
     assert list(root.rglob(cursor.name)) == [cursor]
+
+
+@pytest.mark.parametrize(
+    "direction,carrier,outcome",
+    [
+        pytest.param(1, "bull_confirmation_state", "enter_long", id="long-long"),
+        pytest.param(-1, "bear_confirmation_state", "enter_short", id="short-short"),
+    ],
+)
+@pytest.mark.usefixtures("n1_path_reservation")
+def test_ol_paper_resumes_first_hit_and_books_once(
+    tmp_path, monkeypatch, direction, carrier, outcome
+):
+    from scripts.ops import run_zkp_lane1_paper_v1 as driver
+
+    root = tmp_path.resolve() / "ol-first-hit"
+    slot = XperpPaperSlotV1("LANE_5", "OL", "310912")
+    revision = "f" * 40
+
+    def market(step):
+        return _market(
+            step,
+            slot=slot,
+            direction=direction,
+            depth=1000,
+            book_offset=Decimal(direction) * Decimal("0.00025") if step == 1 else Decimal(0),
+        )
+
+    def forbid_network(*args):
+        pytest.fail("unexpected network connection in offline OL restart")
+
+    monkeypatch.setattr(socket.socket, "connect", forbid_network)
+    first = market(0)
+    with driver.retain_public_paper_sources_v1(root.with_name(root.name + "-inputs")) as retain:
+        for name, receipt in first.source_observations.items():
+            retain(
+                name,
+                replace(receipt, pretrade_decision_id=f"{root.name}:0:{name}"),
+                json.dumps(receipt.payload).encode(),
+            )
+
+    now = first.observed_unix + 0.01
+    steps = iter([1, 2])
+    results = []
+
+    class Interruption(Exception):
+        pass
+
+    def capture(policy, *, label, output):
+        nonlocal now
+        observation = market(next(steps))
+        results.append(output / "result.json")
+        now = max(now + 0.01, observation.observed_unix + 0.01)
+        return observation
+
+    def stop_after_first_hit(seconds):
+        if len(results) == 2:
+            raise Interruption
+
+    monkeypatch.setattr(driver, "time", lambda: now)
+    monkeypatch.setattr(driver, "monotonic", lambda: 0)
+    monkeypatch.setattr(driver, "sleep", stop_after_first_hit)
+    with pytest.raises(Interruption):
+        driver._run(
+            root,
+            first,
+            policy=first.policy,
+            duration=60,
+            started_at=first.observed_unix,
+            deadline=60,
+            revision=revision,
+            capture=capture,
+        )
+
+    cursor = (
+        root
+        / "flat-entry-mark-v2"
+        / slot.lane_id
+        / "current_productive_sidestate_confirmation_cursor_v1.json"
+    )
+    first_hit = cursor.read_bytes()
+    sides = json.loads(first_hit)["cap61_confirmation_state"]["confirmation_side_carrier"]
+    assert sides[carrier]["distinct_confirmation_observation_count"] == 1
+    assert [json.loads(p.read_bytes())["status"] for p in results] == [
+        "CARD_MARKET_SIDE_NOT_RELEASED",
+        "EVALUATED",
+    ]
+    plan, fill = root / "opening-plan.json", root / "opening-fill.json"
+    assert not plan.exists() and not fill.exists()
+    originals = {p: p.read_bytes() for p in (root / "window.json", root / "paper-profile.json")}
+
+    # Replay the first hit, deliver the distinct confirmation, then replay the fill Mark.
+    steps = iter([2, 3, 3])
+    booked = {}
+
+    def inspect_resume(seconds):
+        if len(results) == 3:
+            assert cursor.read_bytes() == first_hit
+            assert not plan.exists() and not fill.exists()
+        elif len(results) == 4:
+            booked.update({p: p.read_bytes() for p in (plan, fill)})
+        elif len(results) == 5:
+            raise Interruption
+
+    monkeypatch.setattr(driver, "sleep", inspect_resume)
+    with pytest.raises(Interruption):
+        driver._resume(root, policy=first.policy, revision=revision, slot=slot, capture=capture)
+
+    assert [json.loads(p.read_bytes())["status"] for p in results[2:]] == [
+        "WAITING_FOR_NEW_MARK",
+        "FIRST_FILL_BOOKED",
+        "WAITING_FOR_NEW_MARK",
+    ]
+    assert booked == {p: p.read_bytes() for p in (plan, fill)}
+    assert originals == {p: p.read_bytes() for p in originals}
+    assert list(root.rglob(cursor.name)) == [cursor]
+    entry = json.loads(plan.read_bytes())
+    assert entry["decision_outcome"] == outcome
+    assert entry["mark_event_unix"] == market(3).market_event_unix
+    version = entry["entry_review"]["card_version"]
+    card_dir = root / "instrument-cards" / slot.lane_id / "versions" / version
+    decision = json.loads((card_dir / "decision.json").read_bytes())["body"]["master_v2"][
+        "decision"
+    ]
+    assert decision["status"] == "FIRST_FILL_BOOKED"
+    assert decision["entry_review"] == entry["entry_review"]
