@@ -408,7 +408,10 @@ def _drive(
                 review = None
                 opening_kwargs = {}
                 if occupied is None:
-                    if session.slot.native_id == UP_PAPER_SLOT.native_id:
+                    if session.slot.native_id in (
+                        UP_PAPER_SLOT.native_id,
+                        "OL-USD_UM_XPERP-310912",
+                    ):
                         opening_kwargs["paper_card"] = (cards, current_card["version"])
                     else:
                         review = review_entry_cards_v1(

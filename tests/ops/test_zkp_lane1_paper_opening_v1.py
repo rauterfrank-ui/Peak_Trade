@@ -1079,3 +1079,100 @@ def test_occupied_reads_overlap_with_original_inputs_for_each_mark(tmp_path):
             for k, v in json.loads((tmp_path / "second/receipts.json").read_bytes()).items()
         } == second.source_hashes
     assert paper_cli._next_poll_delay(IRYS_PAPER_SLOT, captured=True, elapsed=1, occupied=True) == 0
+
+
+@pytest.mark.parametrize(
+    "allowed, direction, carrier",
+    [("BUY", -1, "bear_confirmation_state"), ("SELL", 1, "bull_confirmation_state")],
+)
+@pytest.mark.usefixtures("n1_path_reservation")
+def test_flat_ol_checks_card_side_before_confirmation(
+    tmp_path, monkeypatch, allowed, direction, carrier
+):
+    slot = XperpPaperSlotV1("LANE_5", "OL", "310912")
+    root = tmp_path.resolve() / "ol-card"
+    first = _market(slot=slot, direction=direction, depth=1000)
+    steps = iter([1, 1, 2, 3])
+    step = 0
+    now = first.observed_unix + 0.01
+    result_path = root / "initial-result.json"
+    cursor = (
+        root
+        / "flat-entry-mark-v2"
+        / slot.lane_id
+        / "current_productive_sidestate_confirmation_cursor_v1.json"
+    )
+    cards = root / "instrument-cards" / slot.lane_id
+    blocked_cursor = None
+
+    def capture(policy, *, label, output):
+        nonlocal step, now, result_path
+        step = next(steps)
+        market = _market(
+            step,
+            slot=slot,
+            direction=direction,
+            depth=1000,
+            book_offset=Decimal(direction) * Decimal("0.00025") if step == 1 else Decimal(0),
+        )
+        now = max(now + 0.01, market.observed_unix + 0.01)
+        result_path = output / "result.json"
+        return market
+
+    class EndAfterFill(Exception):
+        pass
+
+    def inspect(seconds):
+        nonlocal blocked_cursor
+        if step == 0:
+            return
+        raw = cursor.read_bytes()
+        saved = json.loads(raw)
+        result = json.loads(result_path.read_bytes())
+        state = saved["cap61_confirmation_state"]
+        confirmations = state["confirmation_side_carrier"]
+        if step == 1 and blocked_cursor is None:
+            review = result["entry_review"]
+            assert [side for side, row in review["sides"].items() if row["eligible"]] == [allowed]
+            assert result["status"] == "CARD_MARKET_SIDE_NOT_RELEASED"
+            version = saved["entry_assessment_frame"]["card_version"]
+            assert version == review["card_version"]
+            card = json.loads((cards / "versions" / version / "market.json").read_bytes())["body"]
+            last = state["observation_acceptance_state"]["last_accepted_observation_identity"]
+            assert (last["venue_event_time"], last["mark_price"]) == (
+                card["mark_event_unix"],
+                card["market"]["mark_price"],
+            )
+            for side in ("bull_confirmation_state", "bear_confirmation_state"):
+                assert confirmations[side]["distinct_confirmation_observation_count"] == 0
+            blocked_cursor = raw
+        elif step == 1:
+            assert result["status"] == "WAITING_FOR_NEW_MARK"
+            assert raw == blocked_cursor
+        elif step == 2:
+            assert result["status"] == "EVALUATED"
+            assert confirmations[carrier]["distinct_confirmation_observation_count"] == 1
+        else:
+            assert result["status"] == "FIRST_FILL_BOOKED"
+            plan = json.loads((root / "opening-plan.json").read_bytes())
+            assert plan["decision_outcome"] == ("enter_long" if direction == 1 else "enter_short")
+            assert plan["entry_review"]["card_version"] == result["entry_review"]["card_version"]
+            raise EndAfterFill
+        assert not (root / "opening-plan.json").exists()
+        assert not (root / "opening-fill.json").exists()
+
+    monkeypatch.setattr(paper_cli, "monotonic", lambda: 0)
+    monkeypatch.setattr(paper_cli, "time", lambda: now)
+    monkeypatch.setattr(paper_cli, "sleep", inspect)
+    with pytest.raises(EndAfterFill):
+        paper_cli._run(
+            root,
+            first,
+            policy=first.policy,
+            duration=60,
+            started_at=first.observed_unix,
+            deadline=60,
+            revision="f" * 40,
+            capture=capture,
+        )
+    assert list(root.rglob(cursor.name)) == [cursor]
