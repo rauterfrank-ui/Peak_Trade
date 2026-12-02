@@ -47,6 +47,7 @@ from src.ops.full_core_live_path_composition_root_v1.current_productive_master_v
     build_explicit_non_productive_bounded_harness_master_v2_reconciliation_admission_v1,
 )
 from src.ops.full_core_live_path_composition_root_v1.natural_enter_cross_session_outcome_closure_v1.retention_v1 import (
+    canonical_bytes_v1,
     exclusive_v1,
     immutable_json_v1,
 )
@@ -66,6 +67,9 @@ from src.ops.productive_futures_accounting_runtime_binding_v1.models_v1 import S
 from src.ops.single_selected_future_runtime_binding_v1.models_v1 import BoundInstrumentV1
 from trading.master_v2.capital_risk_sizing_offline_replay_binding_adapter_v0 import (
     derive_protective_stop_price_from_adverse_exit_v0,
+)
+from trading.master_v2.canonical_volatility_typed_runtime_producer_scaffold_v1 import (
+    CanonicalVolatilityTypedRuntimeProducerScaffoldV1,
 )
 from trading.master_v2.layer_c_scope_event_distance_binding_v1 import (
     layer_c_derived_exit_policy_adverse_config_digest_v1,
@@ -165,6 +169,35 @@ def paper_fill_fresh_v1(market, now):
     )
 
 
+def verified_paper_g17_producer_v1(g17, market):
+    """Read or rematerialize the estimate for this exact finalized Paper window."""
+    window = (market.g17_c1_open_unix, market.g17_window_digest)
+    producer = g17.producer
+    records = producer.history.trailing_window_records_v1()
+    if (
+        not records
+        or records[-1].event_time.unix_seconds != window[0]
+        or canonical_digest_v1(
+            [(record.event_time.unix_seconds, record.mark_price) for record in records]
+        )
+        != window[1]
+    ):
+        return None
+    if not g17.estimate_present:
+        # Cold restore leaves the estimate empty for duplicate candles.
+        # Replay the verified original window through the same G17 producer.
+        producer = CanonicalVolatilityTypedRuntimeProducerScaffoldV1.create(
+            venue=producer.history.venue,
+            canonical_instrument_id=market.slot.instrument_id,
+            venue_instrument_id=market.slot.native_id,
+        )
+        for record in records:
+            producer.ingest_finalized_pt1m_mark_sample_v1(sample=record.market_sample_identity)
+        if producer.output_port_v1().estimate is None:
+            return None
+    return producer
+
+
 class ZkpPaperEntryV1:
     """One writer for the flat slot and its opening evidence."""
 
@@ -179,6 +212,7 @@ class ZkpPaperEntryV1:
         slot=ZKP_PAPER_SLOT,
         ranked_config=None,
         entry_bound=None,
+        resume_flat=False,
     ):
         if not root.is_absolute() or root.resolve() != root or root.is_relative_to(repo):
             raise ValueError("ZKP_PAPER_NEW_ISOLATED_ROOT_REQUIRED")
@@ -212,6 +246,7 @@ class ZkpPaperEntryV1:
         )
         self.scope = PositionEpisodeScopeV1(root.name, _MODE)
         self.liquidity_policy = initial_market.policy
+        self._resume_flat = resume_flat
         self._g17_window = None
         self._g17_producer = None
         identity = {
@@ -271,45 +306,47 @@ class ZkpPaperEntryV1:
         self.episode_config_digest = layer_c_derived_exit_policy_adverse_config_digest_v1(
             profit_protection_distance=FROZEN_PROFIT_PROTECTION_DISTANCE
         )
-        # Exclusive creation keeps a second start from reopening this slot.
-        root.mkdir(mode=0o700)
-        immutable_json_v1(
-            root / "paper-profile.json",
-            {
-                "schema": "bounded_single_instrument_paper_profile.v1",
-                "execution_environment": _MODE,
-                "instrument_binding": self.bound.to_dict(),
-                **(
-                    {
-                        "ranked_config": ranked_config,
-                        "n5_assignment": self.ranked_assignment.reference(),
-                        **(
-                            {"paper_entry_admission": self.entry_admission.reference()}
-                            if "paper_entry_admission" in ranked_config
-                            else {}
-                        ),
-                    }
-                    if ranked_config is not None
-                    else {}
-                ),
-                "duration_seconds": duration,
-                "repository_sha": revision,
-                "source_tree_sha256": repository_source_digest_v1(),
-                "initial_equity_usd": str(self.initial_equity),
-                "opening_allocation_usdc": str(PAPER_ALLOCATION_USDC),
-                "allocation_fx": str(allocation_fx),
-                "allocation_fx_source": fx_source,
-                "entry_budget": self.budget.to_dict_v1(),
-                "contract": self.contract.to_dict(),
-                "fee_rate": str(PAPER_FEE_RATE),
-                "fee_model_source": "https://www.okx.com/en-eu/help/okx-x-perps-eea-fees-overview",
-                "fee_model": "PUBLIC_EEA_BASE_TAKER",
-                "funding_model": "OKX_REALIZED_RATE_PRECEDING_FINAL_MARK_CLOSE",
-                "venue_order_transport": False,
-                "authority": "NONE",
-                "binding": identity,
-            },
-        )
+        profile = {
+            "schema": "bounded_single_instrument_paper_profile.v1",
+            "execution_environment": _MODE,
+            "instrument_binding": self.bound.to_dict(),
+            **(
+                {
+                    "ranked_config": ranked_config,
+                    "n5_assignment": self.ranked_assignment.reference(),
+                    **(
+                        {"paper_entry_admission": self.entry_admission.reference()}
+                        if "paper_entry_admission" in ranked_config
+                        else {}
+                    ),
+                }
+                if ranked_config is not None
+                else {}
+            ),
+            "duration_seconds": duration,
+            "repository_sha": revision,
+            "source_tree_sha256": repository_source_digest_v1(),
+            "initial_equity_usd": str(self.initial_equity),
+            "opening_allocation_usdc": str(PAPER_ALLOCATION_USDC),
+            "allocation_fx": str(allocation_fx),
+            "allocation_fx_source": fx_source,
+            "entry_budget": self.budget.to_dict_v1(),
+            "contract": self.contract.to_dict(),
+            "fee_rate": str(PAPER_FEE_RATE),
+            "fee_model_source": "https://www.okx.com/en-eu/help/okx-x-perps-eea-fees-overview",
+            "fee_model": "PUBLIC_EEA_BASE_TAKER",
+            "funding_model": "OKX_REALIZED_RATE_PRECEDING_FINAL_MARK_CLOSE",
+            "venue_order_transport": False,
+            "authority": "NONE",
+            "binding": identity,
+        }
+        profile_path = root / "paper-profile.json"
+        if resume_flat:
+            if profile_path.read_bytes() != canonical_bytes_v1(profile):
+                raise ValueError("UP_PAPER_ORIGINAL_FLAT_PROFILE_REQUIRED")
+        else:
+            root.mkdir(mode=0o700)
+            immutable_json_v1(profile_path, profile)
 
     def step_v1(self, market, *, clock=time, paper_card=None):
         with exclusive_v1(self.root / ".paper-opening.lock"):
@@ -354,13 +391,19 @@ class ZkpPaperEntryV1:
                     mark_candles_payload=market.g17_payload,
                     receive_or_capture_timestamp=market.g17_acquired_at,
                 )
-                if g17.fail_closed or not g17.estimate_present or g17.producer is None:
+                producer = g17.producer
+                if self._resume_flat and producer is not None and not g17.fail_closed:
+                    producer = verified_paper_g17_producer_v1(g17, market)
+                elif not g17.estimate_present:
+                    producer = None
+                if g17.fail_closed or producer is None:
                     return {
                         **evidence,
                         "status": "BLOCKED",
                         "reason": g17.reason_code or "ZKP_PAPER_G17_ABSENT",
                     }
-                self._g17_window, self._g17_producer = window, g17.producer
+                self._g17_window, self._g17_producer = window, producer
+                self._resume_flat = False
             # Distinct Marks in one minute share the in-process finalized estimate.
             # Restoring a checkpoint alone cannot rematerialize that estimate.
             cycle_id = f"{self.root.name}:paper:{int(market.market_event_unix * 1000)}"

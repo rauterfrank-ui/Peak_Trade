@@ -24,6 +24,7 @@ from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_entry_v1 import (
     paper_constraints_v1,
     paper_fill_fresh_v1,
     paper_sizing_v1,
+    verified_paper_g17_producer_v1,
 )
 from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_market_v1 import (
     PAPER_ALLOCATION_USDC,
@@ -97,9 +98,6 @@ from src.ops.productive_futures_accounting_runtime_binding_v1.models_v1 import S
 from src.ops.single_selected_future_runtime_binding_v1.models_v1 import BoundInstrumentV1
 from trading.master_v2.capital_risk_sizing_offline_replay_binding_adapter_v0 import (
     derive_protective_stop_price_from_adverse_exit_v0,
-)
-from trading.master_v2.canonical_volatility_typed_runtime_producer_scaffold_v1 import (
-    CanonicalVolatilityTypedRuntimeProducerScaffoldV1,
 )
 from trading.master_v2.double_play_entry_exit_policy_v0 import ExistingPositionSide
 from trading.master_v2.layer_c_scope_event_distance_binding_v1 import (
@@ -639,29 +637,9 @@ class ZkpPaperContinuationV1:
         )
         if g17.fail_closed or g17.producer is None:
             return None
-        producer = g17.producer
-        records = producer.history.trailing_window_records_v1()
-        if (
-            not records
-            or records[-1].event_time.unix_seconds != window[0]
-            or canonical_digest_v1(
-                [(record.event_time.unix_seconds, record.mark_price) for record in records]
-            )
-            != window[1]
-        ):
+        producer = verified_paper_g17_producer_v1(g17, market)
+        if producer is None:
             return None
-        if not g17.estimate_present:
-            # Cold restore leaves the estimate empty for duplicate candles.
-            # Replay the verified original window through the same G17 producer.
-            producer = CanonicalVolatilityTypedRuntimeProducerScaffoldV1.create(
-                venue=producer.history.venue,
-                canonical_instrument_id=self.slot.instrument_id,
-                venue_instrument_id=self.slot.native_id,
-            )
-            for record in records:
-                producer.ingest_finalized_pt1m_mark_sample_v1(sample=record.market_sample_identity)
-            if producer.output_port_v1().estimate is None:
-                return None
         self._g17_window, self._g17_producer = window, producer
         return self._g17_producer
 
