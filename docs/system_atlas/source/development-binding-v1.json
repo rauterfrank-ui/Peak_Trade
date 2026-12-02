@@ -1449,7 +1449,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "09df132980c8e45b5fb1fc17c81a3e29c3403df54be954513a4fb9c5dce6dcdd"
+      "sha256": "dad68c56bef6bb5670c96dfb88a7b1edb09bc64da50a014c1d6c362d86442aa4"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2309,7 +2309,7 @@
     {
       "path": "scripts/ops/run_zkp_lane1_paper_v1.py",
       "before_sha256": null,
-      "sha256": "b46bcefbaaa45cb0d25bc3795339705743e5833eb9e3a56002b941272e2c2412"
+      "sha256": "9cd5f3eec80220bc11bd1e81cde7985edd8d82b068eb4f80e040f814c664e86b"
     },
     {
       "path": "scripts/ops/scheduled_research_market_data_v1.py",
@@ -7049,7 +7049,7 @@
     {
       "path": "tests/ops/test_zkp_lane1_paper_opening_v1.py",
       "before_sha256": null,
-      "sha256": "987a9a544411bf95aa081d819224429bf77550ead54575508e729fb5785d527c"
+      "sha256": "6409b6b8c08496f75df5faf8553bebba550772ad52281dd1f0beaa3b7ef352ef"
     },
     {
       "path": "tests/research/test_canonical_volatility_numeric_max_age_additional_evidence_session_authorization_v2.py",
