@@ -1310,7 +1310,9 @@ def test_ol_paper_resumes_first_fill_once(tmp_path, monkeypatch, direction, side
     assert restored.accounting.fill_order == [receipt["fill"]["fill_id"]]
 
 
-def _run_ol_reversals(root, slot, revision, direction, monkeypatch, *, include_return=False):
+def _run_ol_reversals(
+    root, slot, revision, direction, monkeypatch, *, include_return=False, after_return_marks=None
+):
     def market(step, **kwargs):
         return _market(
             step,
@@ -1356,6 +1358,8 @@ def _run_ol_reversals(root, slot, revision, direction, monkeypatch, *, include_r
             after_return = market(8, price=return_price)
             yield after_return
             yield after_return
+            if after_return_marks is not None:
+                yield from after_return_marks(market, return_price)
         raise ReplayComplete
 
     occupied = occupied_marks()
@@ -1607,3 +1611,78 @@ def test_ol_driver_books_return_from_first_reversal_and_continues(
     receipts = (opening, first, second)
     assert all(row["fill"]["instrument_id"] == slot.native_id for row in receipts)
     assert restored.accounting.fill_order == [row["fill"]["fill_id"] for row in receipts]
+
+
+@pytest.mark.parametrize("direction,target", [(1, 70), (-1, -75)], ids=["long", "short"])
+@pytest.mark.usefixtures("n1_path_reservation")
+def test_ol_first_mark_of_new_minute_after_second_booking(tmp_path, monkeypatch, direction, target):
+    slot = XperpPaperSlotV1("LANE_5", "OL", "310912")
+    root = tmp_path.resolve() / "ol-return-minute"
+    revision = "f" * 40
+    cursor = (
+        root
+        / "flat-entry-mark-v2"
+        / slot.lane_id
+        / "current_productive_sidestate_confirmation_cursor_v1.json"
+    )
+    snapshots = []
+
+    def through_minute_boundary(market, price):
+        for step in range(9, 29):
+            previous = market(step, price=price)
+            yield previous
+        first = market(29, price=price)
+        assert previous.market_event_unix % 60 == 58
+        assert first.market_event_unix % 60 == 0
+        assert first.market_event_unix - previous.market_event_unix == 2
+        assert first.g17_c1_open_unix == previous.g17_c1_open_unix + 60
+        assert first.g17_window_digest != previous.g17_window_digest
+        (checkpoint,) = root.rglob(
+            "current_productive_g17_typed_vol_mark_history_checkpoint_v1.json"
+        )
+        snapshots.append((cursor.read_bytes(), checkpoint.read_bytes()))
+        for _ in range(2):
+            yield first
+            snapshots.append((cursor.read_bytes(), checkpoint.read_bytes()))
+
+    rows = _run_ol_reversals(
+        root,
+        slot,
+        revision,
+        direction,
+        monkeypatch,
+        include_return=True,
+        after_return_marks=through_minute_boundary,
+    )
+    bookings = [
+        row for row in rows if row["status"] in ("FIRST_FILL_BOOKED", "NET_REVERSAL_BOOKED")
+    ]
+    assert [row["status"] for row in bookings] == [
+        "FIRST_FILL_BOOKED",
+        "NET_REVERSAL_BOOKED",
+        "NET_REVERSAL_BOOKED",
+    ]
+    second = bookings[-1]
+    assert Decimal(second["target_contracts"]) == target
+    previous, first, duplicate = rows[-3:]
+    for row in (previous, first):
+        assert row["episode_id"] == second["episode_id"]
+        assert row["status"] == "WAIT" and row["decision_outcome"] == "hold"
+    before, after, repeated = snapshots
+    assert previous["trading_epoch"] == json.loads(before[0])["trading_epoch"]
+    assert (
+        first["trading_epoch"]
+        == previous["trading_epoch"] + 1
+        == json.loads(after[0])["trading_epoch"]
+    )
+    assert before[1] != after[1]
+    assert duplicate["status"] == "WAITING_FOR_NEW_MARK"
+    assert repeated == after
+    restored = continuation.ZkpPaperContinuationV1(
+        root=root, repo=REPO, revision=revision, slot=slot
+    )
+    assert restored.bound.venue_native_id == slot.native_id
+    assert restored.episode.identity.episode_id == second["episode_id"]
+    assert restored.episode.identity.position_side == ("long" if target > 0 else "short")
+    assert restored.accounting.position.qty == abs(target)
+    assert restored.accounting.fill_order == [row["fill"]["fill_id"] for row in bookings]
