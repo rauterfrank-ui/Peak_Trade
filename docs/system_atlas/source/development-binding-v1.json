@@ -1449,7 +1449,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "dad68c56bef6bb5670c96dfb88a7b1edb09bc64da50a014c1d6c362d86442aa4"
+      "sha256": "26e632d6e4cf885438707ef4dcf3a4b5ff40c3e393d1f90fc69376eda9455353"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2309,7 +2309,7 @@
     {
       "path": "scripts/ops/run_zkp_lane1_paper_v1.py",
       "before_sha256": null,
-      "sha256": "9cd5f3eec80220bc11bd1e81cde7985edd8d82b068eb4f80e040f814c664e86b"
+      "sha256": "4b48177102e6cab76981ed9bab7e0041c4be2cf0dd44431976fbe464671391bf"
     },
     {
       "path": "scripts/ops/scheduled_research_market_data_v1.py",
@@ -7014,7 +7014,7 @@
     {
       "path": "tests/ops/test_up_paper_card_entry_v1.py",
       "before_sha256": null,
-      "sha256": "01300b912f8b3270135b5a0a34260f239d5c94584ac67d1214a66e6ccad94bf0"
+      "sha256": "6f8ec339211b7ee48bd162b77fc2e16a679c77c32bc6404aa262883087233199"
     },
     {
       "path": "tests/ops/test_up_paper_measurement_v1.py",
