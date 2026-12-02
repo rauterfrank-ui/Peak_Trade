@@ -1449,7 +1449,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "c91b0205b2f0ceabc4fe27fea28ccb90c4b025bf458cfcb3173a22dbd6229c53"
+      "sha256": "3a741eeb2712cc369dee02937d76471a5b0a660336fc851b895e29f2aba07b3a"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2309,7 +2309,7 @@
     {
       "path": "scripts/ops/run_zkp_lane1_paper_v1.py",
       "before_sha256": null,
-      "sha256": "a17eaceca7c17281f28968354e021bfc9ea09c7fa559c654f07bfd92b0be5a2a"
+      "sha256": "eed8708873ae079a17a95618a72139a5a03b16c6288a0f2eb1abae7edf47290c"
     },
     {
       "path": "scripts/ops/scheduled_research_market_data_v1.py",
@@ -2922,6 +2922,11 @@
       "sha256": "4fd78d2ffbea442b2eeccf8e8f3318aea1e3211f084bffe837bcd7626202b007"
     },
     {
+      "path": "src/ops/bounded_peaktrade_system_composition_v1/paper_card_deferral_v1.py",
+      "before_sha256": null,
+      "sha256": "56e7890d1be9151d4215d5a6ff4cf42857c4280239986f52a9e1ff9be71b0489"
+    },
+    {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/paper_episode_outcome_v1.py",
       "before_sha256": null,
       "sha256": "62827d37c2c9d452c03cc89e925fb52c8877b5d7fd6ce8e2f4003d42d2986447"
@@ -2959,7 +2964,7 @@
     {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/zkp_paper_entry_v1.py",
       "before_sha256": null,
-      "sha256": "5f4de04c2e2e0aed2a41b7946bd009cfa2f40c51c13159afb77d9ec6097c420d"
+      "sha256": "e1afaf7a09f11df24f61a9cfd7e9327f95f82c2bce550e38d0f5ed8bd2415066"
     },
     {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/zkp_paper_market_v1.py",
@@ -3459,7 +3464,7 @@
     {
       "path": "src/ops/first_entry_mark_clock_v2.py",
       "before_sha256": null,
-      "sha256": "143c4897c20390ccb8851877b4ca462fb1ca37a3c59357197ce1519d973841d2"
+      "sha256": "4279eeb171871c002fe751e2a170b040b95ec4ccb7cdacb476b303187f8d7d17"
     },
     {
       "path": "src/ops/full_core_live_path_composition_root_v1/capital_admission_v1.py",
@@ -7005,6 +7010,11 @@
       "path": "tests/ops/test_unattended_n1_host_v1.py",
       "before_sha256": "3e857f51b9b43a362351025458d5815bce229faebfbc9dbd3aa254bba1ba8e94",
       "sha256": "0bbe9c81efbd3435ae59855d8f16b42411cbc3a94b4732b7431926515650a210"
+    },
+    {
+      "path": "tests/ops/test_up_paper_card_entry_v1.py",
+      "before_sha256": null,
+      "sha256": "4b6c93b5539bda61904cb712c447ea28ab888e322bf0987965d53a3d6c0f14af"
     },
     {
       "path": "tests/ops/test_up_paper_measurement_v1.py",

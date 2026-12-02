@@ -33,6 +33,7 @@ from src.ops.full_core_live_path_composition_root_v1.current_productive_master_v
     run_current_productive_master_v2_runtime_cycle_v1,
 )
 from src.ops.full_core_live_path_composition_root_v1.current_productive_sidestate_confirmation_cursor_v1 import (
+    current_productive_cursor_digest_v1,
     load_current_productive_sidestate_confirmation_cursor_v1,
     parse_current_productive_sidestate_confirmation_cursor_v1,
     persist_current_productive_sidestate_confirmation_cursor_v1,
@@ -95,6 +96,7 @@ def run_first_entry_mark_cycle_v2(
     reconciliation: ProductiveMasterV2ReconciliationAdmissionV1,
     budget_binding: FirstEntryBudgetBindingV2 | None = None,
     prepare_pretrade: Callable[[str, str], None] | None = None,
+    review_paper_card: Callable[[float, float], Mapping[str, Any]] | None = None,
     lane_id: str = LANE_ID,
     cursor_store_root: Path | None = None,
     capture_demo_decision: bool = False,
@@ -188,6 +190,7 @@ def run_first_entry_mark_cycle_v2(
             )
             if stored_budget is not None and stored_budget != budget_identity:
                 raise ValueError("FIRST_ENTRY_ORIGINAL_BUDGET_BINDING_MISMATCH")
+        cursor = None
         if prior is not None:
             cursor = parse_current_productive_sidestate_confirmation_cursor_v1(prior)
             if (cursor.instrument_id, cursor.venue_native_id) != (
@@ -195,22 +198,36 @@ def run_first_entry_mark_cycle_v2(
                 bound.venue_native_id,
             ):
                 raise ValueError("FIRST_ENTRY_MARK_CURSOR_BINDING_MISMATCH")
-            frame = read_current_core_entry_assessment_frame_v1(cursor)
+            frame_body = cursor.entry_assessment_frame
+            deferred = False
+            if review_paper_card is not None and isinstance(frame_body, dict):
+                from src.ops.bounded_peaktrade_system_composition_v1 import paper_card_deferral_v1
+
+                deferred = frame_body.get("schema") == paper_card_deferral_v1.SCHEMA
+            if deferred:
+                paper_card_deferral_v1.verify_deferred_paper_cursor_v1(
+                    cursor, root=base, lane=lane_id
+                )
+                prior_outcome = None
+            else:
+                frame = read_current_core_entry_assessment_frame_v1(cursor)
+                prior_outcome = frame["entry"]["decision_outcome"]
             accepted = cursor.cap61_confirmation_state.observation_acceptance_state
             last = accepted.last_accepted_observation_identity
-            market_ref = cursor.entry_assessment_frame.get("market_context")
-            if market_ref is None:
-                raise ValueError("FIRST_ENTRY_MARK_CURSOR_CLOCK_MISMATCH")
-            market = json.loads(market_ref["canonical"])
-            if (
-                last is None
-                or last.venue_event_time
-                != datetime.fromisoformat(
-                    market["market_event_time"].replace("Z", "+00:00")
-                ).timestamp()
-            ):
-                raise ValueError("FIRST_ENTRY_MARK_CURSOR_CLOCK_MISMATCH")
-            if frame["entry"]["decision_outcome"] in ENTRY_OUTCOMES:
+            if not deferred:
+                market_ref = cursor.entry_assessment_frame.get("market_context")
+                if market_ref is None:
+                    raise ValueError("FIRST_ENTRY_MARK_CURSOR_CLOCK_MISMATCH")
+                market = json.loads(market_ref["canonical"])
+                if (
+                    last is None
+                    or last.venue_event_time
+                    != datetime.fromisoformat(
+                        market["market_event_time"].replace("Z", "+00:00")
+                    ).timestamp()
+                ):
+                    raise ValueError("FIRST_ENTRY_MARK_CURSOR_CLOCK_MISMATCH")
+            if prior_outcome in ENTRY_OUTCOMES:
                 if (
                     budget_binding is None
                     or stored_budget != budget_identity
@@ -234,8 +251,7 @@ def run_first_entry_mark_cycle_v2(
             if mark_event <= last.venue_event_time:
                 return FirstEntryMarkCycleV2(mark_event, candle_open, None, "WAITING_FOR_NEW_MARK")
             prepare_candidate = (
-                frame["entry"]["decision_outcome"] == DecisionOutcome.OBSERVE.value
-                or frame["entry"]["decision_outcome"] in ENTRY_OUTCOMES
+                prior_outcome == DecisionOutcome.OBSERVE.value or prior_outcome in ENTRY_OUTCOMES
             )
 
         if budget_identity is not None and stored_budget is None:
@@ -257,6 +273,30 @@ def run_first_entry_mark_cycle_v2(
         # distinct-observation acceptor). Its identity is the venue Mark here.
         # The finalized bar/price series retains its separate input and clock.
         lane_cycle_id = f"{cycle_id}:{lane_id}"
+        if review_paper_card is not None:
+            from src.ops.bounded_peaktrade_system_composition_v1.paper_card_deferral_v1 import (
+                deferred_paper_cursor_v1,
+            )
+
+            review = review_paper_card(mark_event, provenance.mark_px)
+            if cursor is None:
+                if not any(row["eligible"] for row in review["sides"].values()):
+                    return FirstEntryMarkCycleV2(
+                        mark_event, candle_open, None, "WAITING_FOR_LIQUID_MARKET"
+                    )
+            else:
+                reset = deferred_paper_cursor_v1(
+                    cursor, review=review, event=mark_event, price=provenance.mark_px
+                )
+                if reset is not None:
+                    persist_current_productive_sidestate_confirmation_cursor_v1(
+                        reset,
+                        store_root=lane_root,
+                        expected_prior_digest=current_productive_cursor_digest_v1(prior),
+                    )
+                    return FirstEntryMarkCycleV2(
+                        mark_event, candle_open, None, "CARD_MARKET_SIDE_NOT_RELEASED"
+                    )
         predecessor = begin_current_core_entry_attempt_v1(
             bound_instrument=bound, store_root=lane_root, cycle_id=lane_cycle_id
         )
