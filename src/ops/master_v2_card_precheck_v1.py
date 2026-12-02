@@ -22,9 +22,31 @@ class CardEntryDeferredV1(ValueError):
     """No new entry evaluation for this observation; other cards remain independent."""
 
 
+def matches_entry_card_version_v1(body, version, event, price):
+    return (
+        body is not None
+        and body["version"] == version
+        and canonical_digest_v1(dict(body, version=None)) == version
+        and body["mark_event_unix"] == event
+        and body["market"]["mark_price"] == price
+    )
+
+
 def _review(lane, card, now):
-    market, budget = card.market, card.budget
-    validate_card_market_v1(market, bound=card.bound, lane_id=lane, now=now)
+    if isinstance(card, EntryCardV1) and isinstance(card.bound, BoundInstrumentV1):
+        market = card.market
+        validate_card_market_v1(market, bound=card.bound, lane_id=lane, now=now)
+        budget, observed = card.budget, market.observed_unix
+        version = None
+    else:
+        from src.ops.ranked_shadow_first_purchase_v1 import RankedShadowEntryCardV1
+
+        if not isinstance(card, RankedShadowEntryCardV1):
+            raise ValueError("CARD_UNAVAILABLE")
+        market = card.market
+        card.validate_market_v1(lane, now)
+        budget, observed = card.body["budget"], card.body["observed_unix"]
+        version = card.body["version"]
     if (
         budget["status"] != "BOUND"
         or not budget.get("owner")
@@ -33,7 +55,7 @@ def _review(lane, card, now):
         or budget["lane_id"] != lane
         or budget["instrument_id"] != card.bound.instrument_id
         or budget["currency"] != "USDC"
-        or not market.observed_unix <= budget["observed_unix"] <= now
+        or not observed <= budget["observed_unix"] <= now
         or budget["source_digest"] != canonical_digest_v1(budget["original_snapshot"])
     ):
         raise ValueError("CARD_ENTRY_BUDGET_BINDING_INVALID")
@@ -41,6 +63,25 @@ def _review(lane, card, now):
     amount = Decimal(budget["available_amount"])
     if not available.is_finite() or not amount.is_finite() or not 0 <= available <= amount:
         raise ValueError("CARD_ENTRY_FREE_AMOUNT_INVALID")
+    sides = card.measure_sides_v1() if version is not None else _measure_sides(market, available)
+    return dict(
+        **({"card_version": version} if version is not None else {}),
+        lane_id=lane,
+        binding=card.bound.to_dict(),
+        instrument_id=card.bound.instrument_id,
+        venue_native_id=card.bound.venue_native_id,
+        observed_unix=now,
+        budget_digest=budget["source_digest"],
+        available_usdc=str(available),
+        mark_digest=market.source_hashes["mark"],
+        book_digest=market.source_hashes["book"],
+        sides=sides,
+        reasons=[],
+        authority="ANALYTICAL_CARD_REVIEW_ONLY",
+    )
+
+
+def _measure_sides(market, available):
     sides = {}
     for side in ("BUY", "SELL"):
         # Capacity is an upper bound before costs. A smaller original sizing
@@ -60,20 +101,7 @@ def _review(lane, card, now):
             capacity_admitted=capacity["measurement_admitted"],
             capacity_reasons=capacity["reason_codes"],
         )
-    return dict(
-        lane_id=lane,
-        binding=card.bound.to_dict(),
-        instrument_id=card.bound.instrument_id,
-        venue_native_id=card.bound.venue_native_id,
-        observed_unix=now,
-        budget_digest=budget["source_digest"],
-        available_usdc=str(available),
-        mark_digest=market.source_hashes["mark"],
-        book_digest=market.source_hashes["book"],
-        sides=sides,
-        reasons=[],
-        authority="ANALYTICAL_CARD_REVIEW_ONLY",
-    )
+    return sides
 
 
 def review_entry_cards_v1(cards, *, now):
@@ -81,8 +109,6 @@ def review_entry_cards_v1(cards, *, now):
     reviews = {}
     for lane, card in cards.items():
         try:
-            if not isinstance(card, EntryCardV1) or not isinstance(card.bound, BoundInstrumentV1):
-                raise ValueError("CARD_UNAVAILABLE")
             reviews[lane] = _review(lane, card, now)
         except (ValueError, KeyError, TypeError, ArithmeticError, AttributeError) as exc:
             reviews[lane] = dict(

@@ -822,6 +822,9 @@ class WallclockSessionRuntimeV1:
                     reconciliation_root=self.evidence_root.parent
                     / "entry-reconciliation"
                     / session_id,
+                    card_stream_root=self.evidence_root.parent
+                    / "instrument-card-stream"
+                    / session_id,
                     transport=self.transport,
                     clock=self.clock_wall,
                 )

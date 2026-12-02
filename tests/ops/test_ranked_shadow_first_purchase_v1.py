@@ -504,6 +504,8 @@ class RecordedQuotes:
         self.book_mid_offset = D(0)
         self.usdt_per_usdc = "1.04"
         self.now = now
+        self.before_card_fx = False
+        self.card_requests = []
         self.fx_requests = 0
         self.after_fx = lambda: None
         self.depth = [(1, "100000")]
@@ -513,8 +515,12 @@ class RecordedQuotes:
         row = dict(instId=query["instId"], instType="SWAP", ts=str(int(self.now * 1000)))
         if row["instId"] == "USDC-USDT":
             row.update(idxPx=self.usdt_per_usdc)
-            self.fx_requests += 1
-            self.after_fx()
+            if self.before_card_fx:
+                self.card_requests.append("fx")
+                self.before_card_fx = False
+            else:
+                self.fx_requests += 1
+                self.after_fx()
         elif path.endswith("/books"):
             if self.other_book:
                 row.pop("instId")
@@ -535,7 +541,18 @@ class RecordedQuotes:
                 minFundingRate="-0.01",
                 maxFundingRate="0.01",
             )
+        if path.endswith("/mark-price") and self.base in {"UP", "PIEVERSE"}:
+            self.before_card_fx = True
         payload = dict(code="0", data=[row])
+        if "candles" in path:
+            self.card_requests.append(path)
+            last = int(self.now // 60) * 60 - 60
+            bars = []
+            for j in range(100):
+                close = str(D("2") + ((last // 60 - j) % 3) * self.tick)
+                volume = [] if "mark-price" in path else ["1", "1", "1"]
+                bars.append([str((last - j * 60) * 1000), close, close, close, close, *volume, "1"])
+            payload["data"] = bars
         return SimpleNamespace(
             payload=payload,
             body=json.dumps(payload).encode(),
@@ -560,6 +577,7 @@ def exercise_ranked_entry(
     followup_interval=0.2,
     initial_equity=None,
     transport=None,
+    observations=None,
 ):
     from src.ops.full_core_live_path_composition_root_v1.current_productive_g17_dk_mv2_typed_vol_hot_path_join_v1 import (
         prepare_current_productive_g17_dk_mv2_typed_vol_hot_path_v1,
@@ -638,7 +656,7 @@ def exercise_ranked_entry(
 
     def observe(j):
         market = collect_ranked_swap_observation_v1(
-            assignment, root / str(j), lambda: transport.now, transport=transport
+            assignment, root / sid / str(j), lambda: transport.now, transport=transport
         )
         event = ObservationMarketTickV1(
             i.canonical_instrument_id,
@@ -660,6 +678,16 @@ def exercise_ranked_entry(
             ranked_swap_observation=market,
             ranked_entry=handoff,
         )
+        if observations is not None:
+            carrier = state.card_confirmation
+            count = (
+                0
+                if carrier is None
+                else (
+                    carrier.bear_confirmation_state if short else carrier.bull_confirmation_state
+                ).distinct_confirmation_observation_count
+            )
+            observations.append((out, count))
         if out.bridge_cycle is not None:
             cycles.append(out.bridge_cycle)
 
@@ -793,6 +821,16 @@ def test_ranked_analytical_first_purchase(tmp_path, monkeypatch, scope, short, f
         verify_full_economic_reconstruction_v2,
     )
 
+    if scope.base in {"UP", "PIEVERSE"} and fault in {"below_minimum", "zero", "before_selection"}:
+        # The published card already excludes an unaffordable minimum lot before confirmation.
+        assert (
+            not cycles
+            and not requests
+            and state.card_confirmation is None
+            and not state.fill_ledger
+        )
+        assert bool(list(tmp_path.rglob("versions/*/market.json"))) == (fault != "before_selection")
+        return
     proof = verify_full_economic_reconstruction_v2(
         cycle_ledger=cycles,
         fill_ledger=state.fill_ledger,
@@ -891,3 +929,245 @@ def test_ranked_analytical_first_purchase(tmp_path, monkeypatch, scope, short, f
         assert D(fill["fill_price"]) == D(fill["mark_price"]) * (1 - slip if short else 1 + slip)
     cycle["ranked_shadow_first_purchase"]["entry"]["nominal_usdc"] = "0.01"
     assert not verify_ranked_first_purchase_v1(cycle)
+
+
+@pytest.mark.parametrize("base", ["UP", "PIEVERSE"])
+@pytest.mark.parametrize(
+    "fault", ["trade-gap", "wrong-mark-minute", "missing-fx", "stale-fx", "foreign-window", None]
+)
+def test_ranked_card_sources_gate_first_confirmation(tmp_path, monkeypatch, base, fault):
+    from hashlib import sha256
+    from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.network_boundary_guard_v1 import (
+        assert_url_allowed_v1,
+    )
+
+    scope = next(scope for scope in RANKED_SWAP_SCOPES if scope.base == base)
+    row = dict(
+        _perp(scope.native_id, base=base, ct_val="2"), maxMktSz="1000", lotSz="0.1", minSz="0.2"
+    )
+    config, assignment = ranked_config(tmp_path, monkeypatch, row, scope)
+
+    class CardQuotes(RecordedQuotes):
+        def get_json(self, path, query):
+            response = super().get_json(path, query)
+            assert not assert_url_allowed_v1(response.url, venue_instrument_id=scope.native_id)
+            if path.endswith("/candles") and fault == "trade-gap":
+                response.payload["data"].pop(3)
+            elif path.endswith("mark-price-candles") and fault == "wrong-mark-minute":
+                response.payload["data"].pop(0)
+            elif query["instId"] == "USDC-USDT" and fault == "missing-fx":
+                response.payload["data"] = []
+            elif query["instId"] == "USDC-USDT" and fault == "stale-fx":
+                response.payload["data"][0]["ts"] = str(int((self.now - 60) * 1000))
+            elif path.endswith("/candles") and fault == "foreign-window":
+                response.url = response.url.replace(scope.native_id, "OTHER-USDT-SWAP")
+            response.body = json.dumps(response.payload).encode()
+            return response
+
+    quotes = CardQuotes(assignment.instrument, OBSERVED_UNIX)
+    cycles, state, _ = exercise_ranked_entry(
+        tmp_path,
+        config,
+        assignment,
+        row,
+        short=False,
+        start=OBSERVED_UNIX,
+        price=D("2"),
+        transport=quotes,
+    )
+    if fault:
+        assert not cycles and state.card_confirmation is None and not state.fill_ledger
+        assert not list(tmp_path.rglob("card-inputs.json"))
+        return
+    assert state.fill_ledger
+    assert quotes.card_requests.count("/api/v5/market/candles") == 1
+    assert quotes.card_requests.count("/api/v5/market/history-mark-price-candles") == 1
+    reviewed = [c["ranked_card_inputs"] for c in cycles if "ranked_card_inputs" in c]
+    assert len(reviewed) >= 2
+    for proof in reviewed:
+        assert proof["assignment"] == assignment.reference()
+        assert proof["session_id"] == state.session_id
+        assert D(proof["usdc_per_usdt"]) == D(1) / D(quotes.usdt_per_usdc)
+        assert proof["finalized_close_count"] == 100
+        assert (
+            proof["mark_event_unix"] <= proof["fx"]["received_at_unix"] <= proof["reviewed_at_unix"]
+        )
+        directory = tmp_path / state.session_id / proof["window_directory"]
+        for label, receipt in proof["windows"].items():
+            assert receipt["query"]["instId"] == scope.native_id
+            assert (
+                sha256((directory / (label + ".json")).read_bytes()).hexdigest()
+                == receipt["sha256"]
+            )
+
+
+@pytest.mark.parametrize("base", ["UP", "PIEVERSE"])
+def test_ranked_card_window_rolls_on_next_closed_minute(tmp_path, monkeypatch, base):
+    from src.ops.ranked_swap_shadow_observation_v1 import prepare_ranked_card_inputs_v1
+
+    scope = next(scope for scope in RANKED_SWAP_SCOPES if scope.base == base)
+    row = _perp(scope.native_id, base=base)
+    _, slot = ranked_config(tmp_path, monkeypatch, row, scope)
+    now = int(OBSERVED_UNIX // 60) * 60 + 59
+    quotes = RecordedQuotes(slot.instrument, now)
+    quotes.mark = D("2.00")
+    entry = SimpleNamespace(
+        assignment=slot,
+        transport=quotes,
+        reconciliation_root=tmp_path / "reconciliation",
+        clock=lambda: quotes.now,
+        card_window=None,
+    )
+    receipts = []
+    for step in (0, 0.2, 1):
+        quotes.now = now + step
+        market = collect_ranked_swap_observation_v1(
+            slot, tmp_path / "ranked-test" / str(step), entry.clock, transport=quotes
+        )
+        receipt = prepare_ranked_card_inputs_v1(entry, market, "ranked-test")
+        receipts.append(receipt)
+    first, same, advanced = receipts
+    assert same["windows"] == first["windows"]
+    assert advanced["c1_open_unix"] == first["c1_open_unix"] + 60
+    assert advanced["window_directory"] != first["window_directory"]
+    assert (
+        quotes.card_requests.count("/api/v5/market/candles")
+        == quotes.card_requests.count("/api/v5/market/history-mark-price-candles")
+        == 2
+    )
+    assert quotes.card_requests.count("fx") == 3
+
+    (market.receipt_path.parent / "mark-candles.json").write_bytes(b"{}")
+    quotes.now += 0.2
+    following = collect_ranked_swap_observation_v1(
+        slot, tmp_path / "ranked-test" / "following", entry.clock, transport=quotes
+    )
+    with pytest.raises(ValueError, match="SHADOW_CARD_WINDOW_SOURCE_CHANGED"):
+        prepare_ranked_card_inputs_v1(entry, following, "ranked-test")
+    assert not (following.receipt_path.parent / "card-inputs.json").exists()
+
+
+@pytest.mark.parametrize("base", ["UP", "PIEVERSE"])
+@pytest.mark.parametrize("short", [False, True], ids=["long-long", "short-short"])
+@pytest.mark.parametrize(
+    "fault", ["previous-version", "side-withheld", "market-replaced", "missing-review"]
+)
+def test_ranked_confirmation_requires_this_published_card(
+    tmp_path, monkeypatch, base, short, fault
+):
+    from src.ops import master_v2_card_precheck_v1 as owner
+    from src.ops.exit_policy_producer_binding_v1.models_v1 import canonical_digest_v1
+
+    scope = next(scope for scope in RANKED_SWAP_SCOPES if scope.base == base)
+    row = dict(_perp(scope.native_id, base=base), maxMktSz="1000")
+    config, assignment = ranked_config(tmp_path, monkeypatch, row, scope)
+    original = owner.review_entry_cards_v1
+    observations, versions, interrupted = [], [], []
+    side = "SELL" if short else "BUY"
+
+    def review(cards, *, now):
+        result = original(cards, now=now)
+        card = cards[scope.lane_id]
+        checked = result[scope.lane_id]
+        assert "card_version" in checked, checked
+        versions.append(checked["card_version"])
+        # Intervene on the mark that would otherwise complete the two hits.
+        if observations and observations[-1][1] == 1 and not interrupted:
+            interrupted.append(len(observations))
+            if fault == "missing-review":
+                return {}
+            if fault == "previous-version":
+                checked["card_version"] = versions[-2]
+            elif fault == "side-withheld":
+                checked["sides"][side]["eligible"] = False
+            else:
+                (card.root / "latest.json").write_bytes(
+                    (card.root / "versions" / versions[-2] / "market.json").read_bytes()
+                )
+        return result
+
+    monkeypatch.setattr(owner, "review_entry_cards_v1", review)
+    cycles, state, _ = exercise_ranked_entry(
+        tmp_path,
+        config,
+        assignment,
+        row,
+        short=short,
+        start=OBSERVED_UNIX,
+        price=D("2"),
+        observations=observations,
+    )
+    (index,) = interrupted
+    blocked, count = observations[index]
+    assert blocked.bridge_cycle is None and blocked.labels["deferred_card"] and count == 0
+    assert observations[index + 1][1] == 1
+    filled = observations[index + 2][0].bridge_cycle
+    assert filled["fill"]["side"] == side and len(state.fill_ledger) == 1
+    assert len(set(versions)) == len(versions)
+    for index in (index - 1, index + 1, index + 2):
+        cycle = observations[index][0].bridge_cycle
+        checked = cycle["instrument_card_entry_review"]
+        assert checked["card_version"] == versions[index]
+        assert checked["opening_order_side"] == side and checked["sides"][side]["eligible"]
+        path = (
+            tmp_path
+            / state.session_id
+            / "instrument-cards"
+            / scope.lane_id
+            / "versions"
+            / versions[index]
+            / "market.json"
+        )
+        body = json.loads(path.read_bytes())["body"]
+        assert canonical_digest_v1(dict(body, version=None)) == versions[index]
+        assert body["market"]["inputs"] == cycle["ranked_card_inputs"]
+        assert body["original_n5_assignment"] == assignment.reference()
+
+
+@pytest.mark.parametrize("base", ["UP", "PIEVERSE"])
+@pytest.mark.parametrize("short", [False, True], ids=["long-long", "short-short"])
+def test_ranked_one_sided_card_blocks_only_unaffordable_direction(
+    tmp_path, monkeypatch, base, short
+):
+    scope = next(scope for scope in RANKED_SWAP_SCOPES if scope.base == base)
+    row = dict(_perp(scope.native_id, base=base, ct_val="2"), maxMktSz="1000", lotSz="1", minSz="1")
+    config, assignment = ranked_config(tmp_path, monkeypatch, row, scope)
+
+    config.write_text(
+        json.dumps(dict(json.loads(config.read_bytes()), shadow_entry_cost_limit_usdc="4.12"))
+    )
+
+    class AsymmetricFunding(RecordedQuotes):
+        def get_json(self, path, query):
+            response = super().get_json(path, query)
+            if path.endswith("/funding-rate"):
+                # The native lot fits the nominal budget. Only the tested side's
+                # funding allowance exceeds the original entry cost limit.
+                funding = response.payload["data"][0]
+                funding["minFundingRate" if short else "maxFundingRate"] = (
+                    "-0.1" if short else "0.1"
+                )
+                response.body = json.dumps(response.payload).encode()
+            return response
+
+    observations = []
+    _, state, _ = exercise_ranked_entry(
+        tmp_path,
+        config,
+        assignment,
+        row,
+        short=short,
+        start=OBSERVED_UNIX,
+        price=D("2"),
+        transport=AsymmetricFunding(assignment.instrument, OBSERVED_UNIX),
+        observations=observations,
+    )
+    side, other = ("SELL", "BUY") if short else ("BUY", "SELL")
+    denials = [
+        out.labels["deferred_card"] for out, _ in observations if "deferred_card" in out.labels
+    ]
+    assert denials
+    for denial in denials:
+        assert denial["card_version"] and denial["sides"][other]["eligible"]
+        assert not denial["sides"][side]["eligible"]
+    assert not any(count for _, count in observations) and not state.fill_ledger

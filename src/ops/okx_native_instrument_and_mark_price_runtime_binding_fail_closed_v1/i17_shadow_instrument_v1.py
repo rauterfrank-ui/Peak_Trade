@@ -68,3 +68,25 @@ def swap_queries_v1(native, underlying):
         "book": ("/api/v5/market/books", {"instId": native, "sz": "5"}),
         "mark": ("/api/v5/public/mark-price", exact),
     }
+
+
+RANKED_CARD_NATIVE_IDS = frozenset({"UP-USDT-SWAP", "PIEVERSE-USDT-SWAP"})
+
+
+def ranked_card_window_queries_v1(native):
+    if native not in RANKED_CARD_NATIVE_IDS:
+        return {}
+    from src.ops.full_core_live_path_composition_root_v1.current_productive_g17_pt1m_mark_sample_adapter_v1 import (
+        mark_history_get_query_v1,
+    )
+
+    return {
+        "trade-candles": (
+            "/api/v5/market/candles",
+            {"instId": native, "bar": "1m", "limit": "105"},
+        ),
+        "mark-candles": (
+            "/api/v5/market/history-mark-price-candles",
+            mark_history_get_query_v1(venue_native_id=native),
+        ),
+    }

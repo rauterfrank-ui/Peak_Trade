@@ -61,7 +61,7 @@ from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.
 from trading.master_v2.canonical_core_runtime_integration_intent_pipeline_bridge_v0 import (
     build_capital_risk_sizing_input_from_decision_v0,
 )
-from src.ops.ranked_swap_shadow_observation_v1 import observe_ranked_entry_fx_v1
+from src.ops.ranked_swap_shadow_observation_v1 import RankedCardWindowV1, observe_ranked_entry_fx_v1
 from trading.master_v2.capital_risk_sizing_offline_replay_binding_adapter_v0 import (
     bind_capital_risk_sizing_offline_replay_evidence_v0,
     default_offline_replay_capital_context_v0,
@@ -253,6 +253,226 @@ def _check_book_fill(entry, native, now):
     return price
 
 
+def _entry_limit_usdc(config, available, policy, book_fill):
+    raw = config.get("shadow_entry_cost_limit_usdc")
+    if raw is not None and (not isinstance(raw, str) or _decimal(raw) < 0):
+        raise ValueError("SHADOW_FIRST_PURCHASE_COST_LIMIT_INVALID")
+    limit = min(available, policy.per_entry_notional_limit)
+    if book_fill:
+        limit = min(limit, Decimal("10"))
+    if raw is not None:
+        limit = min(limit, Decimal(raw))
+    return raw, limit
+
+
+@dataclass(frozen=True)
+class RankedShadowEntryCardV1:
+    """One published N5 Shadow observation, reviewed with the native SWAP cost owner."""
+
+    entry: object
+    state: object
+    market: object
+    inputs: dict
+    distance: Decimal
+    body: dict
+    bound: object
+    root: Path
+
+    def market_fields_v1(self):
+        entry, market = self.entry, self.market
+        slot = entry.assignment
+        ref = slot.reference()
+        lane = slot.lane_id
+        from src.ops.ranked_shadow_entry_selection_v1 import (
+            _selection_context,
+            ranked_selection_not_yet_observed_v1,
+        )
+
+        config = json.loads(entry.config.read_bytes())
+        current, admission = _selection_context(config, self.state.session_id, slot)
+        now = entry.clock()
+        if ranked_selection_not_yet_observed_v1(current, admission, now):
+            raise ValueError("SHADOW_ENTRY_SELECTION_NOT_YET_OBSERVED")
+        admission.require_current_v1(now)
+        if admission.instrument != slot.instrument:
+            raise ValueError("SHADOW_ENTRY_CARD_ADMISSION_CHANGED")
+        inputs = self.inputs
+        if (
+            inputs["assignment"] != ref
+            or inputs["session_id"] != self.state.session_id
+            or inputs["mark_sha256"] != market.source_hashes["mark"]
+            or inputs["mark_event_unix"] != market.market_event_unix
+            or json.loads((market.receipt_path.parent / "card-inputs.json").read_bytes()) != inputs
+        ):
+            raise ValueError("SHADOW_CARD_INPUT_BINDING_MISMATCH")
+        valuation = dict(
+            card_inputs_digest=canonical_digest_v1(inputs),
+            usdc_per_usdt=inputs["usdc_per_usdt"],
+            status="OBSERVED",
+            lane_id=lane,
+            instrument_id=market.canonical_id,
+            venue_native_id=market.native_id,
+        )
+        budget = ranked_shadow_slot_budget_v1(self.state, lane, entry.policy, valuation)
+        available = Decimal(budget["available_amount"])
+        _, limit = _entry_limit_usdc(config, available, entry.policy, False)
+        return dict(
+            original_n5_assignment=ref,
+            entry_admission=admission.reference(),
+            source_directory=market.receipt_path.parent.name,
+            mark_event_unix=market.market_event_unix,
+            market=dict(
+                mark_price=market.mark,
+                source_hashes=market.source_hashes,
+                inventory_digest=canonical_digest_v1(entry.inventory),
+                inputs=inputs,
+            ),
+            budget=dict(
+                budget, observed_unix=inputs["reviewed_at_unix"], available_for_new_entry=str(limit)
+            ),
+            valid_until_unix=self.source_deadline_v1(),
+            entry_limit_usdc=str(limit),
+            adverse_exit_distance=str(self.distance),
+            observed_unix=inputs["reviewed_at_unix"],
+            runtime_authorization_effect="NONE",
+        )
+
+    def source_deadline_v1(self):
+        from src.ops.peak_trade_public_market_data_runtime_v1.constants_v1 import (
+            PUBLIC_V1_BEST_BID_ASK_MAX_AGE_SECONDS,
+            PUBLIC_V1_MARK_PRICE_MAX_AGE_SECONDS,
+        )
+
+        sources = self.market.source_observations
+        receipts = json.loads(self.market.receipt_path.read_bytes())
+        deadlines = [self.inputs["c1_open_unix"] + 120]
+        for label in ("mark", "index", "book", "ticker", "oi"):
+            age = (
+                PUBLIC_V1_BEST_BID_ASK_MAX_AGE_SECONDS
+                if label == "book"
+                else PUBLIC_V1_MARK_PRICE_MAX_AGE_SECONDS
+            )
+            deadlines.append(
+                min(
+                    _timestamp(_one(sources[label].payload)) / 1000,
+                    receipts[label]["received_at_unix"],
+                )
+                + age
+            )
+        fx = json.loads((self.market.receipt_path.parent / "card-fx.json").read_bytes())
+        deadlines.append(
+            min(_timestamp(_one(fx)) / 1000, self.inputs["fx"]["received_at_unix"])
+            + PUBLIC_V1_MARK_PRICE_MAX_AGE_SECONDS
+        )
+        funding = _one(sources["funding"].payload)
+        return min(
+            *deadlines, _timestamp(funding) / 1000 + 180, _timestamp(funding, "fundingTime") / 1000
+        )
+
+    def validate_market_v1(self, lane, now):
+        from src.ops.master_v2_card_precheck_v1 import matches_entry_card_version_v1
+
+        body, market, entry = self.body, self.market, self.entry
+        version = body["version"]
+        current = self.market_fields_v1()
+        if (
+            lane != entry.assignment.lane_id
+            or any(body.get(k) != value for k, value in current.items())
+            or not matches_entry_card_version_v1(
+                body, version, market.market_event_unix, market.mark
+            )
+            or not self.distance.is_finite()
+            or self.distance <= 0
+        ):
+            raise ValueError("SHADOW_ENTRY_CARD_REVIEW_MISMATCH")
+        self.check_publication_v1(now)
+
+    def measure_sides_v1(self):
+        body, market, entry = self.body, self.market, self.entry
+        native = _native_constraints(entry.inventory, entry.assignment.instrument)
+        mark = _decimal(
+            market.source_observations["mark"].payload["data"][0]["markPx"], positive=True
+        )
+        fx = _decimal(self.inputs["usdc_per_usdt"], positive=True)
+        available = Decimal(body["budget"]["available_amount"]) / fx
+        sides = {}
+        for side in ("BUY", "SELL"):
+            try:
+                capacity, _ = _cost_limit(
+                    self.state,
+                    market,
+                    native,
+                    mark,
+                    side,
+                    self.distance,
+                    Decimal(body["entry_limit_usdc"]) / fx,
+                    min(available, entry.policy.per_slot_test_loss_limit / fx),
+                )
+                sides[side] = dict(eligible=True, capacity_contracts=str(capacity), reasons=[])
+            except ValueError as exc:
+                sides[side] = dict(eligible=False, reasons=[str(exc)])
+        return sides
+
+    def check_publication_v1(self, now):
+        body = self.body
+        record = dict(body=body, sha256=canonical_digest_v1(body))
+        for path in (
+            self.root / "latest.json",
+            self.root / "versions" / body["version"] / "market.json",
+        ):
+            if json.loads(path.read_bytes()) != record:
+                raise ValueError("SHADOW_ENTRY_CARD_PUBLICATION_CHANGED")
+        if (
+            not self.inputs["reviewed_at_unix"] <= now < body["valid_until_unix"]
+            or int(now // 60) * 60 - 60 != self.inputs["c1_open_unix"]
+        ):
+            raise ValueError("SHADOW_ENTRY_CARD_REVIEW_CLOCK_CHANGED")
+        receipts = json.loads(self.market.receipt_path.read_bytes())
+        for label, digest in self.market.source_hashes.items():
+            raw = (self.market.receipt_path.parent / (label + ".json")).read_bytes()
+            if (
+                sha256(raw).hexdigest() != digest
+                or receipts[label]["sha256"] != digest
+                or raw != self.market.source_observations[label].body
+                or json.loads(raw) != self.market.source_observations[label].payload
+            ):
+                raise ValueError("SHADOW_ENTRY_CARD_SOURCE_CHANGED")
+        window = self.entry.card_window
+        if window is None or window.sources != self.inputs["windows"]:
+            raise ValueError("SHADOW_ENTRY_CARD_WINDOW_CHANGED")
+        for label, source in window.sources.items():
+            if (
+                sha256((window.directory / (label + ".json")).read_bytes()).hexdigest()
+                != source["sha256"]
+            ):
+                raise ValueError("SHADOW_ENTRY_CARD_WINDOW_CHANGED")
+        funding = _one(self.market.source_observations["funding"].payload)
+        if not (
+            0 <= now - _timestamp(funding) / 1000 <= 180
+            and now < _timestamp(funding, "fundingTime") / 1000
+        ):
+            raise ValueError("I17_SWAP_FUNDING_OUTSIDE_WINDOW")
+        for label in ("mark", "index", "book", "ticker", "oi"):
+            _fresh(
+                _one(self.market.source_observations[label].payload),
+                receipts[label]["received_at_unix"],
+                now,
+                classify_live_best_bid_ask_freshness_v1
+                if label == "book"
+                else classify_live_mark_price_freshness_v1,
+            )
+        fx = self.inputs["fx"]
+        raw = (self.market.receipt_path.parent / "card-fx.json").read_bytes()
+        if sha256(raw).hexdigest() != fx["sha256"]:
+            raise ValueError("SHADOW_ENTRY_CARD_FX_CHANGED")
+        _fresh(
+            _one(json.loads(raw), "USDC-USDT"),
+            fx["received_at_unix"],
+            now,
+            classify_live_mark_price_freshness_v1,
+        )
+
+
 @dataclass
 class RankedShadowFirstPurchaseV1:
     config: Path
@@ -263,6 +483,35 @@ class RankedShadowFirstPurchaseV1:
     transport: object
     clock: Callable[[], float]
     transport_error: EeaPublicMdTransportError | None = None
+    card_window: RankedCardWindowV1 | None = None
+    card_stream_root: Path | None = None
+
+    def publish_entry_card_v1(self, state, market, inputs, distance):
+        from src.ops.instrument_card_stream_v1 import InstrumentCardStreamV1
+        from src.ops.single_selected_future_runtime_binding_v1.models_v1 import BoundInstrumentV1
+
+        ref = self.assignment.reference()
+        bound = BoundInstrumentV1(
+            instrument_id=market.canonical_id,
+            venue_native_id=market.native_id,
+            ranking_snapshot_id=ref["ranking_snapshot_id"],
+            ranking_integrity_digest=ref["ranking_digest"],
+            universe_snapshot_id=ref["universe_snapshot_id"],
+            selection_id=ref["selection_id"],
+            selection_integrity_digest=ref["selection_digest"],
+            selection_state="EXPLICIT_RANKED_SHADOW_OBSERVATION",
+        )
+        stream = InstrumentCardStreamV1(
+            root=self.card_stream_root or market.receipt_path.parent.parent,
+            bound=bound,
+            source_mode="SHADOW",
+            session_id=state.session_id,
+            lane_id=self.assignment.lane_id,
+        )
+        card = RankedShadowEntryCardV1(
+            self, state, market, inputs, Decimal(str(distance)), {}, bound, stream.root
+        )
+        return replace(card, body=stream.publish_ranked_market_v1(card.market_fields_v1()))
 
     @property
     def manages_position(self):
@@ -447,16 +696,11 @@ class RankedShadowFirstPurchaseV1:
         fx, mark = map(Decimal, (valuation["usdc_per_usdt"], valuation["mark_usdt_per_base"]))
         slot = self.assignment.lane_id
         budget = ranked_shadow_slot_budget_v1(state, slot, self.policy, valuation)
-        raw_limit = config.get("shadow_entry_cost_limit_usdc")
-        if raw_limit is not None and (not isinstance(raw_limit, str) or _decimal(raw_limit) < 0):
-            raise ValueError("SHADOW_FIRST_PURCHASE_COST_LIMIT_INVALID")
         available_usdc = Decimal(budget["available_amount"])
-        entry_limit = min(available_usdc, self.policy.per_entry_notional_limit)
         use_book_fill = (slot, market.native_id) == BOOK_FILL_SCOPE
-        if use_book_fill:
-            entry_limit = min(entry_limit, Decimal("10"))
-        if raw_limit is not None:
-            entry_limit = min(entry_limit, Decimal(raw_limit))
+        raw_limit, entry_limit = _entry_limit_usdc(
+            config, available_usdc, self.policy, use_book_fill
+        )
         receipt["capacity"] = dict(
             slot_available_usdc=str(available_usdc),
             configured_entry_limit_usdc=raw_limit,
