@@ -1310,7 +1310,7 @@ def test_ol_paper_resumes_first_fill_once(tmp_path, monkeypatch, direction, side
     assert restored.accounting.fill_order == [receipt["fill"]["fill_id"]]
 
 
-def _run_ol_first_reversal(root, slot, revision, direction, monkeypatch):
+def _run_ol_reversals(root, slot, revision, direction, monkeypatch, *, include_return=False):
     def market(step, **kwargs):
         return _market(
             step,
@@ -1344,11 +1344,18 @@ def _run_ol_first_reversal(root, slot, revision, direction, monkeypatch):
 
     def occupied_marks():
         yield market(4)
-        switch_price = _against_position(root / "flat-entry-mark-v2" / slot.lane_id, direction)
+        cursor_root = root / "flat-entry-mark-v2" / slot.lane_id
+        switch_price = _against_position(cursor_root, direction)
         yield market(5, price=switch_price)
         following = market(6, price=switch_price)
         yield following
         yield following
+        if include_return:
+            return_price = _against_position(cursor_root, -direction)
+            yield market(7, price=return_price)
+            after_return = market(8, price=return_price)
+            yield after_return
+            yield after_return
         raise ReplayComplete
 
     occupied = occupied_marks()
@@ -1387,7 +1394,7 @@ def test_ol_driver_books_first_net_reversal_and_continues(
     root = tmp_path.resolve() / "ol-first-reversal"
     revision = "f" * 40
 
-    results = _run_ol_first_reversal(root, slot, revision, direction, monkeypatch)
+    results = _run_ol_reversals(root, slot, revision, direction, monkeypatch)
     assert [row["status"] for row in results] == [
         "CARD_MARKET_SIDE_NOT_RELEASED",
         "EVALUATED",
@@ -1452,7 +1459,7 @@ def test_ol_driver_resumes_committed_reversal_before_successor(
             return result
 
         monkeypatch.setattr(continuation, "immutable_json_v1", persist)
-        _run_ol_first_reversal(root, slot, revision, direction, monkeypatch)
+        _run_ol_reversals(root, slot, revision, direction, monkeypatch)
 
     process = multiprocessing.get_context("fork").Process(target=interrupt_after_booking)
     process.start()
@@ -1527,3 +1534,54 @@ def test_ol_driver_resumes_committed_reversal_before_successor(
     assert restored.accounting.fill_order == [opening["fill"]["fill_id"], fill["fill_id"]]
     assert list((root / "reversals").glob("*.json")) == [booking_path]
     assert booking_path.read_bytes() == booked
+
+
+@pytest.mark.parametrize(
+    "direction,current,target,side",
+    [
+        pytest.param(1, -70, 70, "BUY", id="long-short-long"),
+        pytest.param(-1, 75, -75, "SELL", id="short-long-short"),
+    ],
+)
+@pytest.mark.usefixtures("n1_path_reservation")
+def test_ol_driver_books_return_from_first_reversal_and_continues(
+    tmp_path, monkeypatch, direction, current, target, side
+):
+    slot = XperpPaperSlotV1("LANE_5", "OL", "310912")
+    root = tmp_path.resolve() / "ol-return"
+    revision = "f" * 40
+    results = _run_ol_reversals(root, slot, revision, direction, monkeypatch, include_return=True)
+    opening, first = results[2], results[4]
+    second, following, duplicate = results[-3:]
+    assert opening["status"] == "FIRST_FILL_BOOKED"
+    assert first["status"] == second["status"] == "NET_REVERSAL_BOOKED"
+    records = [json.loads(p.read_bytes()) for p in (root / "reversals").glob("*.json")]
+    assert len(records) == 2
+    (booking,) = [row for row in records if row["plan"]["episode_id"] == first["episode_id"]]
+    plan, fill = booking["plan"], booking["fill"]
+    assert Decimal(first["target_contracts"]) == Decimal(plan["current_contracts"]) == current
+    assert Decimal(plan["target_contracts"]) == target
+    assert plan["liquidity"]["side"] == fill["side"] == side
+    assert (
+        Decimal(plan["liquidity"]["quantity_contracts"])
+        == Decimal(fill["quantity"])
+        == abs(target - current)
+    )
+    assert second["fill"] == fill
+    assert second["previous_episode_id"] == first["episode_id"]
+    assert following["episode_id"] == second["episode_id"]
+    assert len({row["episode_id"] for row in (opening, first, second)}) == 3
+    assert following["status"] == "WAIT" and following["decision_outcome"] == "hold"
+    assert following["trading_epoch"] == second["trading_epoch"] + 1
+    assert duplicate["status"] == "WAITING_FOR_NEW_MARK"
+    restored = continuation.ZkpPaperContinuationV1(
+        root=root, repo=REPO, revision=revision, slot=slot
+    )
+    assert restored.last_receipt == second
+    assert restored.episode.identity.episode_id == following["episode_id"]
+    assert restored.episode.identity.position_side == ("long" if target > 0 else "short")
+    assert restored.accounting.position.qty == abs(target)
+    assert restored.bound.venue_native_id == slot.native_id
+    receipts = (opening, first, second)
+    assert all(row["fill"]["instrument_id"] == slot.native_id for row in receipts)
+    assert restored.accounting.fill_order == [row["fill"]["fill_id"] for row in receipts]
