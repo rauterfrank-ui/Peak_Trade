@@ -403,13 +403,17 @@ def _drive(
                 card_start = (
                     perf_counter_ns() if os.environ.get("PEAK_TRADE_NONLIVE_TIMING_DIR") else None
                 )
-                cards.update_v1(market, now=fill_clock())
+                current_card = cards.update_v1(market, now=fill_clock())
                 card_times = (card_start, perf_counter_ns()) if card_start is not None else None
                 review = None
+                opening_kwargs = {}
                 if occupied is None:
-                    review = review_entry_cards_v1(
-                        {session.slot.lane_id: cards.entry_card_v1()}, now=fill_clock()
-                    )[session.slot.lane_id]
+                    if session.slot.native_id == UP_PAPER_SLOT.native_id:
+                        opening_kwargs["paper_card"] = (cards, current_card["version"])
+                    else:
+                        review = review_entry_cards_v1(
+                            {session.slot.lane_id: cards.entry_card_v1()}, now=fill_clock()
+                        )[session.slot.lane_id]
                 if review is not None and not any(
                     side["eligible"] for side in review["sides"].values()
                 ):
@@ -433,10 +437,20 @@ def _drive(
                             else None,
                         ),
                     ):
-                        result = (occupied or opening).step_v1(market, clock=fill_clock)
+                        result = (occupied or opening).step_v1(
+                            market, clock=fill_clock, **opening_kwargs
+                        )
                     if review is not None:
                         result = dict(result, entry_review=review)
-                    cards.complete_v1(result)
+                    if (
+                        result["status"]
+                        in ("CARD_MARKET_SIDE_NOT_RELEASED", "WAITING_FOR_LIQUID_MARKET")
+                        and "entry_review" in result
+                        and opening_kwargs
+                    ):
+                        cards.defer_entry_v1(result["entry_review"])
+                    else:
+                        cards.complete_v1(result)
             except _WindowEnded:
                 break
             except (ValueError, TypeError, KeyError, DecimalException) as exc:

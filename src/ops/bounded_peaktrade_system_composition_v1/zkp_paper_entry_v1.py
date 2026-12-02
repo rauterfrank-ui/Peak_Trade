@@ -311,7 +311,7 @@ class ZkpPaperEntryV1:
             },
         )
 
-    def step_v1(self, market, *, clock=time):
+    def step_v1(self, market, *, clock=time, paper_card=None):
         with exclusive_v1(self.root / ".paper-opening.lock"):
             if (self.root / "opening-plan.json").exists():
                 raise ValueError("ZKP_PAPER_OPENING_ALREADY_RETAINED")
@@ -336,7 +336,9 @@ class ZkpPaperEntryV1:
                     "status": "BLOCKED",
                     "reason": "ZKP_PAPER_MARKET_EXPIRED_AT_CHECK",
                 }
-            if not any(check["risk_admitted"] for check in market_checks.values()):
+            if paper_card is None and not any(
+                check["risk_admitted"] for check in market_checks.values()
+            ):
                 return {**evidence, "status": "WAITING_FOR_LIQUID_MARKET"}
             window = (market.g17_c1_open_unix, market.g17_window_digest)
             if window != self._g17_window:
@@ -362,6 +364,25 @@ class ZkpPaperEntryV1:
             # Distinct Marks in one minute share the in-process finalized estimate.
             # Restoring a checkpoint alone cannot rematerialize that estimate.
             cycle_id = f"{self.root.name}:paper:{int(market.market_event_unix * 1000)}"
+            card_check = None
+            if paper_card is not None:
+                from .paper_card_deferral_v1 import review_paper_entry_mark_v1
+
+                cards, version = paper_card
+                if (
+                    cards.root != self.root / "instrument-cards" / self.slot.lane_id
+                    or cards.session_id != self.root.name
+                    or cards.bound != self.bound
+                ):
+                    raise ValueError("PAPER_ENTRY_CARD_SESSION_MISMATCH")
+
+                def card_check(event, price):
+                    review = review_paper_entry_mark_v1(
+                        cards, version, event, price, market=market, clock=clock
+                    )
+                    evidence["entry_review"] = review
+                    return review
+
             entry = run_first_entry_mark_cycle_v2(
                 offline_state_root=self.root,
                 lane_id=self.slot.lane_id,
@@ -383,6 +404,7 @@ class ZkpPaperEntryV1:
                 budget_binding=FirstEntryBudgetBindingV2(
                     str(self.root), self.scope.account_identity, self.root.name, False
                 ),
+                review_paper_card=card_check,
             )
             if entry.cycle is None:
                 return {**evidence, "status": entry.status}
@@ -420,7 +442,10 @@ class ZkpPaperEntryV1:
                 "decision_cursor": cycle.outgoing_cursor.to_dict(),
             }
             immutable_json_v1(self.root / "opening-plan.json", opening)
-            return self._book_opening(cycle, self._g17_producer, opening, fill)
+            booked = self._book_opening(cycle, self._g17_producer, opening, fill)
+            if "entry_review" in evidence:
+                booked = dict(booked, entry_review=evidence["entry_review"])
+            return booked
 
     def _prepare_fill(self, cycle, market, market_checks, clock):
         replay = cycle.replay
