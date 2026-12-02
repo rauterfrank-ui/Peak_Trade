@@ -84,6 +84,8 @@ def test_up_deferral_keeps_mark_and_clears_confirmation(tmp_path, direction, mon
     else:
         pytest.fail("fixture did not reach the first confirmation")
     before = path.read_bytes()
+    versions = cards.root / "versions"
+    first_hit_card = (versions / cards.current["version"] / "market.json").read_bytes()
     for fault in ("expired", "version", "budget"):
         with pytest.raises(ValueError, match="PAPER_ENTRY_CARD"):
             tick(i + 1, fault=fault)
@@ -102,6 +104,15 @@ def test_up_deferral_keeps_mark_and_clears_confirmation(tmp_path, direction, mon
     saved = path.read_bytes()
     assert tick(i + 1, block=True)["status"] == "WAITING_FOR_NEW_MARK"
     assert path.read_bytes() == saved
+    version = json.loads(saved)["entry_assessment_frame"]["card_version"]
+    blocked_card = versions / version / "market.json"
+    original = blocked_card.read_bytes()
+    blocked_card.write_bytes(first_hit_card)
+    with pytest.raises(ValueError, match="PAPER_DEFERRED_CARD_MISMATCH"):
+        tick(i + 2)
+    assert path.read_bytes() == saved
+    assert not (root / "opening-plan.json").exists()
+    blocked_card.write_bytes(original)
     tick(i + 2)
     assert (
         state()["confirmation_side_carrier"][state_name]["distinct_confirmation_observation_count"]
