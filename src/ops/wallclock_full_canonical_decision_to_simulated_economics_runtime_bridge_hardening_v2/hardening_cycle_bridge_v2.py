@@ -15,6 +15,9 @@ from typing import TYPE_CHECKING, Any, Mapping, Optional, Sequence
 if TYPE_CHECKING:
     from src.ops.soph_slot_assignment_v1 import SophSlotSourcesV1
 
+from src.ops.okx_native_instrument_and_mark_price_runtime_binding_fail_closed_v1.i17_shadow_instrument_v1 import (
+    RANKED_CARD_NATIVE_IDS,
+)
 from src.learning.deterministic_decision_outcome_v0.capture_v0 import DdoCaptureBindingV0
 from src.governance.canonical_order_intent_v1 import canonical_order_intent_to_semantic_dict
 from src.ops.bounded_futures_testnet_venue_binding_v0 import PRODUCTION_INSTRUMENT_ID
@@ -1010,6 +1013,13 @@ def run_hardened_bridge_cycle_v2(
     instrument_card_budget: Any = None,
     instrument_card_execution_clock: Any = None,
 ) -> dict[str, Any]:
+    if (
+        state.venue_flat
+        and state.venue_instrument_id in RANKED_CARD_NATIVE_IDS
+        and (ranked_swap_observation is None or ranked_entry is None)
+    ):
+        state.card_confirmation = None
+        raise ValueError("SHADOW_ENTRY_CARD_REQUIRED")
     if ranked_swap_observation is not None and ranked_swap_observation.funding_rate is None:
         raise ValueError("I17_SWAP_FUNDING_OUTSIDE_WINDOW")
     if ranked_swap_observation is not None and (
@@ -1108,6 +1118,7 @@ def run_hardened_bridge_cycle_v2(
         key = card_acceptance.observation_identity.instrument_key()
 
     swap_acceptance = None
+    ranked_inputs = ranked_review = None
     manage_ranked_position = ranked_entry is not None and ranked_entry.manages_position
     if ranked_entry is not None:
         if ranked_swap_observation is None:
@@ -1123,6 +1134,31 @@ def run_hardened_bridge_cycle_v2(
             event_ts_unix,
             {"lane_id": ranked_entry.assignment.reference()["lane_id"]},
         )
+        if state.venue_flat and ranked_swap_observation.native_id in RANKED_CARD_NATIVE_IDS:
+            from src.ops.ranked_swap_shadow_observation_v1 import prepare_ranked_card_inputs_v1
+
+            from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.network_boundary_guard_v1 import (
+                NetworkBoundaryError,
+            )
+            from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.eea_public_md_transport_v1 import (
+                EeaPublicMdTransportError,
+            )
+
+            try:
+                ranked_inputs = prepare_ranked_card_inputs_v1(
+                    ranked_entry, ranked_swap_observation, session_id
+                )
+            except (NetworkBoundaryError, EeaPublicMdTransportError, OSError):
+                state.card_confirmation = None
+                raise
+            except (ValueError, KeyError, TypeError, ArithmeticError, IndexError) as exc:
+                _defer_flat_card_entry(
+                    state,
+                    {"lane_id": ranked_entry.assignment.lane_id, "reasons": []},
+                    swap_acceptance,
+                    str(exc),
+                )
+            event_ts_unix = ranked_inputs["reviewed_at_unix"]
         if state.venue_flat:
             from trading.market_state.elementary_direction_v1 import (
                 evaluate_elementary_direction_from_observation_acceptance_v1,
@@ -1132,12 +1168,11 @@ def run_hardened_bridge_cycle_v2(
             direction = evaluate_elementary_direction_from_observation_acceptance_v1(
                 swap_acceptance, bound_instrument_key=key, current_mark=mid_price
             ).direction
-            entry_side_state = _arm_observed_direction(
-                state,
-                {ElementaryDirectionV1.BULL: "long", ElementaryDirectionV1.BEAR: "short"}.get(
-                    direction
-                ),
-            )
+            market_direction = {
+                ElementaryDirectionV1.BULL: "long",
+                ElementaryDirectionV1.BEAR: "short",
+            }.get(direction)
+            entry_side_state = _arm_observed_direction(state, market_direction)
 
     state.session_id = session_id
     ensure_hardened_bridge_session_governed_productive_parameter_seam_bound_v1(
@@ -1147,7 +1182,8 @@ def run_hardened_bridge_cycle_v2(
     )
     cycle_index = state.cycle_index + 1
     if card_review is None:
-        state.cycle_index = cycle_index
+        if ranked_inputs is None:
+            state.cycle_index = cycle_index
         state.append_mid(mid_price)
     cycle_id = make_scoped_id("cycle", session_id, cycle_index)
 
@@ -1434,6 +1470,37 @@ def run_hardened_bridge_cycle_v2(
     cycle_adverse_exit_distance = float(layer_c_event_distances.adverse_exit_distance)
     cycle_reversal_distance = float(layer_c_event_distances.reversal_distance)
 
+    if ranked_inputs is not None:
+        from src.ops.master_v2_card_precheck_v1 import review_entry_cards_v1
+        from src.ops.portfolio_capital_reservation_budget_v1.sizing_binding_v1 import (
+            opening_order_side_v1,
+        )
+
+        lane = ranked_entry.assignment.lane_id
+        ranked_review = {"lane_id": lane, "reasons": []}
+        try:
+            ranked_card = ranked_entry.publish_entry_card_v1(
+                state, ranked_swap_observation, ranked_inputs, cycle_adverse_exit_distance
+            )
+            checked = review_entry_cards_v1({lane: ranked_card}, now=ranked_entry.clock()).get(lane)
+            if not isinstance(checked, dict) or not isinstance(checked.get("reasons"), list):
+                raise ValueError("SHADOW_ENTRY_CARD_REVIEW_REQUIRED")
+            ranked_review = checked
+            side = opening_order_side_v1(market_direction) if market_direction else None
+            if (
+                ranked_review.get("card_version") != ranked_card.body["version"]
+                or ranked_review.get("binding") != ranked_card.body["binding"]
+                or ranked_review.get("mark_digest") != ranked_swap_observation.source_hashes["mark"]
+                or ranked_review.get("book_digest") != ranked_swap_observation.source_hashes["book"]
+                or ranked_review.get("budget_digest") != ranked_card.body["budget"]["source_digest"]
+                or not any(row["eligible"] is True for row in ranked_review["sides"].values())
+                or (side and ranked_review["sides"][side]["eligible"] is not True)
+            ):
+                raise ValueError("CARD_MARKET_SIDE_NOT_RELEASED")
+            ranked_review["opening_order_side"] = side
+        except (ValueError, KeyError, TypeError, ArithmeticError, IndexError) as exc:
+            _defer_flat_card_entry(state, ranked_review, swap_acceptance, str(exc))
+
     ensure_host_exit_policy_binding_v1(
         state.exit_policy_binding,
         instrument_id=state.instrument_id,
@@ -1608,7 +1675,7 @@ def run_hardened_bridge_cycle_v2(
         input_digest=input_digest,
         expected_component_contracts=_component_versions(),
         context_reference=f"hardening-v2-context-epoch-{state.trading_epoch}",
-        now_tick=state.cycle_index,
+        now_tick=cycle_index,
         require_productive_typed_volatility_presence_gate=True,
         productive_typed_volatility_binding_eligibility=(typed_binding.typed_binding_eligibility),
         governed_authorized_productive_parameter_seam_record=(
@@ -1692,6 +1759,14 @@ def run_hardened_bridge_cycle_v2(
         from src.ops.instrument_card_input_observation_v1 import record_instrument_card_input_v1
 
         record_instrument_card_input_v1(replay_input)
+    if ranked_inputs is not None:
+        try:
+            if ranked_review["card_version"] != ranked_card.body["version"]:
+                raise ValueError("SHADOW_ENTRY_CARD_REVIEW_MISMATCH")
+            ranked_card.validate_market_v1(lane, ranked_entry.clock())
+        except (ValueError, KeyError, TypeError, ArithmeticError, IndexError) as exc:
+            _defer_flat_card_entry(state, ranked_review, swap_acceptance, str(exc))
+        state.cycle_index = cycle_index
     ddo_capture = None
     if ddo_capture_binding is not None and ddo_repository_sha is not None:
         # The full-core package also imports the wallclock entrypoint during startup.
@@ -2136,6 +2211,11 @@ def run_hardened_bridge_cycle_v2(
         "feature_digest": features.feature_digest,
         "regime_digest": features.regime_digest,
         # Diagnostic only: no decision/config/persistence/timing effect.
+        **(
+            {"ranked_card_inputs": ranked_inputs, "instrument_card_entry_review": ranked_review}
+            if ranked_inputs is not None
+            else {}
+        ),
         "mid_prices_len": len(state.mid_prices),
         "feature_window_min": int(FEATURE_WINDOW_MIN),
         "required_window_complete": bool(required_window_complete),

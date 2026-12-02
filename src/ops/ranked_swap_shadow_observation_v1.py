@@ -181,6 +181,25 @@ def collect_ranked_swap_observation_v1(assignment, output: Path, clock, *, trans
     )
 
 
+def _fx_edge(payload, epoch, digest):
+    from src.ops.governed_productive_monetary_normalization_v1.usdt_usdc_index_observation_v1 import (
+        build_usdt_usdc_conversion_edge_from_index_tickers_v1,
+    )
+    from src.ops.full_core_live_path_composition_root_v1.execution_admission_contract_v1 import (
+        FreshPretradeGetStatusV1,
+    )
+
+    return build_usdt_usdc_conversion_edge_from_index_tickers_v1(
+        index_tickers_payload=payload,
+        decision_epoch=epoch,
+        observed_at=epoch,
+        fresh_pretrade_get_status=FreshPretradeGetStatusV1.TRUSTED_PRESENT.value,
+        pair_base_currency="USDC",
+        pair_quote_currency="USDT",
+        provenance_ref=digest,
+    )
+
+
 def observe_ranked_entry_fx_v1(assignment, market, cycle, *, transport, clock, admission=None):
     """Value the original native mark for this entry decision only. Never mutate a portfolio."""
     from urllib.parse import parse_qs, urlsplit
@@ -192,12 +211,6 @@ def observe_ranked_entry_fx_v1(assignment, market, cycle, *, transport, clock, a
     from src.ops.governed_productive_monetary_normalization_v1.contracts_v1 import (
         MonetaryNormalizationError,
         conversion_edge_digest_v1,
-    )
-    from src.ops.governed_productive_monetary_normalization_v1.usdt_usdc_index_observation_v1 import (
-        build_usdt_usdc_conversion_edge_from_index_tickers_v1,
-    )
-    from src.ops.full_core_live_path_composition_root_v1.execution_admission_contract_v1 import (
-        FreshPretradeGetStatusV1,
     )
     from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.constants_v1 import (
         CANONICAL_HOST,
@@ -274,15 +287,7 @@ def observe_ranked_entry_fx_v1(assignment, market, cycle, *, transport, clock, a
         _fresh(mark_row, market.mark_acquired_unix, received, classify_live_mark_price_freshness_v1)
         mark = _decimal(mark_row["markPx"], positive=True)
         epoch = datetime.fromtimestamp(received, timezone.utc).isoformat()
-        edge = build_usdt_usdc_conversion_edge_from_index_tickers_v1(
-            index_tickers_payload=response.payload,
-            decision_epoch=epoch,
-            observed_at=epoch,
-            fresh_pretrade_get_status=FreshPretradeGetStatusV1.TRUSTED_PRESENT.value,
-            pair_base_currency="USDC",
-            pair_quote_currency="USDT",
-            provenance_ref=digest,
-        )
+        edge = _fx_edge(response.payload, epoch, digest)
         if not getattr(instrument, "base_currency", None) or (
             getattr(instrument, "contract_value_currency", None) != instrument.base_currency
         ):
@@ -309,3 +314,180 @@ def observe_ranked_entry_fx_v1(assignment, market, cycle, *, transport, clock, a
         )
     except (MonetaryNormalizationError, KeyError, ValueError, TypeError, DecimalException) as exc:
         return dict(ref, status="UNAVAILABLE", original_fx_sha256=digest, reason=str(exc))
+
+
+@dataclass(frozen=True)
+class RankedCardWindowV1:
+    key: tuple
+    finalized_close_count: int
+    sources: dict
+    directory: Path
+
+
+def _card_source(market, label, route, transport, clock):
+    from urllib.parse import parse_qs, urlsplit
+    from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.constants_v1 import (
+        CANONICAL_HOST,
+    )
+
+    path, query = route
+    started = clock()
+    response = transport.get_json(path, query)
+    received = clock()
+    url = urlsplit(response.url)
+    if (
+        response.status != 200
+        or response.path != path
+        or (url.scheme, url.netloc, url.path) != ("https", CANONICAL_HOST, path)
+        or parse_qs(url.query, keep_blank_values=True) != {k: [v] for k, v in query.items()}
+        or not isinstance(response.payload, dict)
+        or response.payload.get("code") != "0"
+        or json.loads(response.body) != response.payload
+        or not market.mark_acquired_unix <= started <= received
+    ):
+        raise ValueError("SHADOW_CARD_SOURCE_MISMATCH:" + label)
+    digest = sha256(response.body).hexdigest()
+    durable_bytes_v1(market.receipt_path.parent / (label + ".json"), response.body)
+    return response.payload, dict(
+        path=path, query=query, requested_at_unix=started, received_at_unix=received, sha256=digest
+    )
+
+
+def prepare_ranked_card_inputs_v1(entry, market, session_id):
+    """Prepare a session-local finalized minute pair and a mark-bound preconfirmation valuation."""
+    from src.ops.okx_native_instrument_and_mark_price_runtime_binding_fail_closed_v1.i17_shadow_instrument_v1 import (
+        ranked_card_window_queries_v1,
+    )
+    from src.ops.full_core_live_path_composition_root_v1.current_productive_candidate_input_gate_v1 import (
+        finalized_candidate_candle_history_rejection_codes_v1,
+    )
+    from src.ops.full_core_live_path_composition_root_v1.current_productive_master_v2_runtime_cycle_v1 import (
+        extract_finalized_candle_closes_v1,
+    )
+    from src.ops.full_core_live_path_composition_root_v1.current_productive_g17_dk_mv2_typed_vol_hot_path_join_v1 import (
+        prepare_current_productive_g17_dk_mv2_typed_vol_hot_path_v1,
+    )
+    from src.ops.full_core_live_path_composition_root_v1.current_productive_g17_pt1m_mark_sample_adapter_v1 import (
+        extract_full_core_g17_pt1m_mark_ingest_fields_v1,
+    )
+    from src.ops.governed_productive_monetary_normalization_v1.constants_v1 import (
+        USDT_USDC_ENDPOINT,
+        USDT_USDC_SOURCE_IDENTITY,
+    )
+    from src.ops.governed_productive_monetary_normalization_v1.contracts_v1 import (
+        MonetaryNormalizationError,
+    )
+
+    slot = entry.assignment
+    selection = slot.selection
+    if market.receipt_path.parent.parent.name != session_id:
+        raise ValueError("SHADOW_CARD_SESSION_MISMATCH")
+    if (
+        selection.instrument_id,
+        selection.venue_native_id,
+        entry.transport.venue_instrument_id,
+    ) != (market.canonical_id, market.native_id, market.native_id):
+        raise ValueError("SHADOW_CARD_SLOT_MISMATCH")
+    c1 = int(market.market_event_unix // 60) * 60 - 60
+    key = (session_id, slot.lane_id, selection.integrity_digest, market.native_id, c1)
+    window = entry.card_window
+    if window is None or window.key != key:
+        sources = {}
+        payloads = {}
+        for label, route in ranked_card_window_queries_v1(market.native_id).items():
+            payloads[label], sources[label] = _card_source(
+                market, label, route, entry.transport, entry.clock
+            )
+        candles = payloads["trade-candles"]
+        failures = finalized_candidate_candle_history_rejection_codes_v1(candles)
+        if failures:
+            raise ValueError("SHADOW_CARD_TRADE_WINDOW:" + ",".join(failures))
+        closes, trade_c1 = extract_finalized_candle_closes_v1(candles)
+        received = datetime.fromtimestamp(
+            sources["mark-candles"]["received_at_unix"], timezone.utc
+        ).isoformat()
+        marks = payloads["mark-candles"]
+        extracted = extract_full_core_g17_pt1m_mark_ingest_fields_v1(
+            marks,
+            venue="OKX",
+            canonical_instrument_id=market.canonical_id,
+            venue_instrument_id=market.native_id,
+            receive_or_capture_timestamp=received,
+        )
+        if (
+            extracted.failure_codes
+            or extracted.samples[-1].event_time_unix_seconds != c1
+            or trade_c1 != c1
+            or any(r["received_at_unix"] < c1 + 60 for r in sources.values())
+        ):
+            raise ValueError("SHADOW_CARD_WINDOW_MINUTE_MISMATCH")
+        g17 = prepare_current_productive_g17_dk_mv2_typed_vol_hot_path_v1(
+            evidence_store_root=entry.reconciliation_root / "card-window",
+            bound_instrument=selection,
+            mark_candles_payload=marks,
+            receive_or_capture_timestamp=received,
+        )
+        if g17.fail_closed or not g17.estimate_present or g17.producer is None:
+            raise ValueError("SHADOW_CARD_G17_UNAVAILABLE")
+        window = RankedCardWindowV1(key, len(closes), sources, market.receipt_path.parent)
+        entry.card_window = window
+
+    else:
+        for label, receipt in window.sources.items():
+            source_path = window.directory / (label + ".json")
+            if (
+                not source_path.is_file()
+                or sha256(source_path.read_bytes()).hexdigest() != receipt["sha256"]
+            ):
+                entry.card_window = None
+                raise ValueError("SHADOW_CARD_WINDOW_SOURCE_CHANGED")
+
+    payload, fx = _card_source(
+        market,
+        "card-fx",
+        (USDT_USDC_ENDPOINT, {"instId": USDT_USDC_SOURCE_IDENTITY}),
+        entry.transport,
+        entry.clock,
+    )
+    now = entry.clock()
+    row = _one(payload, USDT_USDC_SOURCE_IDENTITY)
+    if int(now // 60) * 60 - 60 != c1:
+        raise ValueError("SHADOW_CARD_WINDOW_MINUTE_MISMATCH")
+    _fresh(row, fx["received_at_unix"], now, classify_live_mark_price_freshness_v1)
+    _fresh(
+        _one(market.source_observations["mark"].payload, market.native_id),
+        market.mark_acquired_unix,
+        now,
+        classify_live_mark_price_freshness_v1,
+    )
+    _fresh(
+        _one(market.source_observations["book"].payload),
+        datetime.fromisoformat(market.book_acquired_at_utc).timestamp(),
+        now,
+        classify_live_best_bid_ask_freshness_v1,
+    )
+    try:
+        edge = _fx_edge(
+            payload, datetime.fromtimestamp(now, timezone.utc).isoformat(), fx["sha256"]
+        )
+    except MonetaryNormalizationError as exc:
+        raise ValueError(str(exc)) from exc
+    receipt = dict(
+        reviewed_at_unix=now,
+        finalized_close_count=window.finalized_close_count,
+        session_id=session_id,
+        assignment=slot.reference(),
+        mark_sha256=market.source_hashes["mark"],
+        mark_event_unix=market.market_event_unix,
+        c1_open_unix=c1,
+        window_directory=window.directory.name,
+        windows=window.sources,
+        fx=fx,
+        usdc_per_usdt=str(edge.normalized_rate),
+        mark_usdc_per_base=str(
+            _decimal(market.source_observations["mark"].payload["data"][0]["markPx"], positive=True)
+            * edge.normalized_rate
+        ),
+    )
+    immutable_json_v1(market.receipt_path.parent / "card-inputs.json", receipt)
+    return receipt

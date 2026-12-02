@@ -181,6 +181,11 @@ def _instrument_metadata(instrument):
             "ctType": "linear",
             "ctValCcy": instrument.base,
             "settleCcy": "USDT",
+            "tickSz": "0.01",
+            "lotSz": "1",
+            "minSz": "1",
+            "ctVal": "0.001",
+            "maxMktSz": "10000",
         }
     if instrument == SOPH_I17:
         return {
@@ -209,6 +214,28 @@ def _fake_ticker_fetcher(
             parsed = urlparse(url)
             native = instrument.native_id
             ts = int(clock.time() * 1000)
+            route = parsed.path.rsplit("/", 1)[-1]
+            requested = parse_qs(parsed.query)["instId"][0]
+            if route in {"candles", "history-mark-price-candles"}:
+                assert requested == native
+                bars = []
+                for j in range(1, 101):
+                    minute = ts // 60_000 - j
+                    close = str(3500 + (minute % 17) * 0.73 + (minute % 5) * 0.19)
+                    volumes = ["1", "1", "1"] if route == "candles" else []
+                    bars.append([str(minute * 60_000), close, close, close, close, *volumes, "1"])
+                return 200, json.dumps({"code": "0", "data": bars}).encode(), {}
+            if route == "index-tickers" and requested == "USDC-USDT":
+                return (
+                    200,
+                    json.dumps(
+                        {
+                            "code": "0",
+                            "data": [{"instId": requested, "idxPx": "1.01", "ts": str(ts)}],
+                        }
+                    ).encode(),
+                    {},
+                )
             rows = {
                 "instruments": _instrument_metadata(instrument),
                 "mark-price": {"markPx": price},
@@ -216,7 +243,12 @@ def _fake_ticker_fetcher(
                 "ticker": {"last": price, "vol24h": "12345"},
                 "open-interest": {"oi": "6789"},
                 "books": {"bids": [["3400", "10"]], "asks": [["3600", "10"]]},
-                "funding-rate": {"fundingRate": "0.000013", "fundingTime": str(ts + 3600000)},
+                "funding-rate": {
+                    "fundingRate": "0.000013",
+                    "minFundingRate": "-0.01",
+                    "maxFundingRate": "0.01",
+                    "fundingTime": str(ts + 3600000),
+                },
             }
             row = {
                 "instId": native,
@@ -1295,13 +1327,35 @@ def test_sealed_instrument_shadow_stays_in_test_operation(
             settlement_currency="USDT",
             tick_size="0.01",
             lot_size="1",
+            contract_value="0.001",
+            minimum_order_size="1",
         )
         monkeypatch.setattr(
             owner,
             "read_ranked_run_slot_v1",
-            lambda config: SimpleNamespace(
-                lane_id=instrument.lane_id, instrument=row, reference=lambda: ref
+            lambda config: owner.RankedRunSlotV1(
+                lane_id=instrument.lane_id,
+                instrument=row,
+                universe_id=ref["universe_snapshot_id"],
+                transition_id=ref["transition_id"],
+                selection=SimpleNamespace(
+                    valid_from="2023-01-01T00:00:00Z",
+                    selected_at_wall_time="2023-01-01T00:00:00Z",
+                    valid_until="2030-01-01T00:00:00Z",
+                    instrument_id=instrument.canonical_id,
+                    venue_native_id=instrument.native_id,
+                    selected_rank=ref["selected_rank"],
+                    selection_id=ref["selection_id"],
+                    integrity_digest=ref["selection_digest"],
+                    ranking_snapshot_id=ref["ranking_snapshot_id"],
+                    ranking_integrity_digest=ref["ranking_digest"],
+                ),
             ),
+        )
+        from src.ops import ranked_shadow_entry_selection_v1 as entry_selection
+
+        monkeypatch.setattr(
+            entry_selection, "read_ranked_run_slot_v1", owner.read_ranked_run_slot_v1
         )
         selection_root = tmp_path / "ranked-slot.json"
         selection_root.write_text(

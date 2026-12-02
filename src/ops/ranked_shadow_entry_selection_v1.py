@@ -47,6 +47,14 @@ def _selection_context(config, session_id, assignment):
     return current, read_shadow_entry_admission_v1(config, current)
 
 
+def ranked_selection_not_yet_observed_v1(current, admission, now):
+    selected_at = [
+        datetime.fromisoformat(slot.selection.selected_at_wall_time.replace("Z", "+00:00"))
+        for slot in (current, admission)
+    ]
+    return any(timestamp.timestamp() > now for timestamp in selected_at)
+
+
 def _inspect(config, now, current, admission, *, include_bound=False):
     ref = current.reference()
     blockers = []
@@ -202,11 +210,7 @@ def resolve_ranked_shadow_entry_selection_v1(
     now = clock()
     current, admission = _selection_context(config, session_id, assignment)
     result = _inspect(config, now, current, admission)
-    selected_at = [
-        datetime.fromisoformat(slot.selection.selected_at_wall_time.replace("Z", "+00:00"))
-        for slot in (current, admission)
-    ]
-    if any(timestamp.timestamp() > now for timestamp in selected_at):
+    if ranked_selection_not_yet_observed_v1(current, admission, now):
         return dict(result, blockers=["SHADOW_ENTRY_SELECTION_NOT_YET_OBSERVED"]), None
     if result["blockers"] and result["blockers"] != ["SHADOW_ENTRY_CAP24_MISSING"]:
         return result, None

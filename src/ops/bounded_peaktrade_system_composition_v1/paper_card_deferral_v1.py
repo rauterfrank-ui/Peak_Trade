@@ -22,17 +22,17 @@ SCHEMA = "flat_paper_card_entry_deferred.v1"
 
 def review_paper_entry_mark_v1(cards, version, event, price, *, market, clock):
     """Review the exact published flat Paper card under the entry cursor lock."""
-    from src.ops.master_v2_card_precheck_v1 import review_entry_cards_v1
+    from src.ops.master_v2_card_precheck_v1 import (
+        matches_entry_card_version_v1,
+        review_entry_cards_v1,
+    )
 
     body = cards.current
     if (
         cards.source_mode != "PAPER"
         or body is None
         or cards.market != market
-        or body["version"] != version
-        or canonical_digest_v1(dict(body, version=None)) != version
-        or body["mark_event_unix"] != event
-        or body["market"]["mark_price"] != price
+        or not matches_entry_card_version_v1(body, version, event, price)
     ):
         raise ValueError("PAPER_ENTRY_CARD_REVIEW_MISMATCH")
     # A fresh accounting read has its own observation time. All economic

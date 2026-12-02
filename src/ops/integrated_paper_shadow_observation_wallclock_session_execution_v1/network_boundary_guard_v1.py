@@ -11,6 +11,7 @@ from urllib.parse import parse_qs, urlparse
 from src.ops.okx_native_instrument_and_mark_price_runtime_binding_fail_closed_v1.i17_shadow_instrument_v1 import (
     RANKED_SWAP_SCOPES,
     swap_queries_v1,
+    ranked_card_window_queries_v1,
     require_i17_shadow_instrument_v1,
 )
 
@@ -115,7 +116,11 @@ def allowed_paths_v1(
     for scope in RANKED_SWAP_SCOPES:
         if scope.native_id == venue_instrument_id:
             return ALLOWED_PATHS | {
-                path for path, _ in swap_queries_v1(scope.native_id, f"{scope.base}-USDT").values()
+                path
+                for path, _ in (
+                    swap_queries_v1(scope.native_id, f"{scope.base}-USDT")
+                    | ranked_card_window_queries_v1(scope.native_id)
+                ).values()
             }
     return ALLOWED_PATHS | {CANDIDATE_LAST_CANDLE_PATH} if candidate_last else ALLOWED_PATHS
 
@@ -178,8 +183,9 @@ def assert_url_allowed_v1(
     if instrument_type == "SWAP":
         expected = {
             path: {k: [v] for k, v in query.items()}
-            for path, query in swap_queries_v1(
-                instrument.native_id, f"{instrument.base}-USDT"
+            for path, query in (
+                swap_queries_v1(instrument.native_id, f"{instrument.base}-USDT")
+                | ranked_card_window_queries_v1(instrument.native_id)
             ).values()
         }
         expected["/api/v5/public/instruments"] = {

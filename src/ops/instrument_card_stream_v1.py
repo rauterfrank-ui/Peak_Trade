@@ -317,6 +317,25 @@ class InstrumentCardStreamV1:
             **self.assignment_fields,
         )
 
+    def publish_ranked_market_v1(self, fields):
+        body = self._base(status="OBSERVING", now=fields["observed_unix"])
+        if (
+            self.source_mode != "SHADOW"
+            or fields["original_n5_assignment"]["lane_id"] != self.lane_id
+            or fields["original_n5_assignment"]["canonical_instrument_id"]
+            != self.bound.instrument_id
+            or fields["original_n5_assignment"]["venue_native_id"] != self.bound.venue_native_id
+            or (
+                self.last_market_event is not None
+                and fields["mark_event_unix"] < self.last_market_event
+            )
+        ):
+            raise ValueError("CARD_RANKED_SOURCE_MISMATCH")
+        body.update(fields)
+        body["version"] = canonical_digest_v1(body)
+        self.last_market_event = body["mark_event_unix"]
+        return self._write(body, stage="market")
+
     def update_v1(self, market, *, now):
         try:
             validate_card_market_v1(
