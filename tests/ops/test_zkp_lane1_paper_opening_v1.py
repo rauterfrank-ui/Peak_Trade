@@ -1310,21 +1310,7 @@ def test_ol_paper_resumes_first_fill_once(tmp_path, monkeypatch, direction, side
     assert restored.accounting.fill_order == [receipt["fill"]["fill_id"]]
 
 
-@pytest.mark.parametrize(
-    "direction,current,target,order_side",
-    [
-        pytest.param(1, 72, -70, "SELL", id="long-to-short"),
-        pytest.param(-1, -76, 75, "BUY", id="short-to-long"),
-    ],
-)
-@pytest.mark.usefixtures("n1_path_reservation")
-def test_ol_driver_books_first_net_reversal_and_continues(
-    tmp_path, monkeypatch, direction, current, target, order_side
-):
-    slot = XperpPaperSlotV1("LANE_5", "OL", "310912")
-    root = tmp_path.resolve() / "ol-first-reversal"
-    revision = "f" * 40
-
+def _run_ol_first_reversal(root, slot, revision, direction, monkeypatch):
     def market(step, **kwargs):
         return _market(
             step,
@@ -1383,7 +1369,25 @@ def test_ol_driver_books_first_net_reversal_and_continues(
             occupied_capture=occupied_capture,
         )
 
-    results = [json.loads(path.read_bytes()) for path in paths]
+    return [json.loads(path.read_bytes()) for path in paths]
+
+
+@pytest.mark.parametrize(
+    "direction,current,target,order_side",
+    [
+        pytest.param(1, 72, -70, "SELL", id="long-to-short"),
+        pytest.param(-1, -76, 75, "BUY", id="short-to-long"),
+    ],
+)
+@pytest.mark.usefixtures("n1_path_reservation")
+def test_ol_driver_books_first_net_reversal_and_continues(
+    tmp_path, monkeypatch, direction, current, target, order_side
+):
+    slot = XperpPaperSlotV1("LANE_5", "OL", "310912")
+    root = tmp_path.resolve() / "ol-first-reversal"
+    revision = "f" * 40
+
+    results = _run_ol_first_reversal(root, slot, revision, direction, monkeypatch)
     assert [row["status"] for row in results] == [
         "CARD_MARKET_SIDE_NOT_RELEASED",
         "EVALUATED",
@@ -1425,3 +1429,101 @@ def test_ol_driver_books_first_net_reversal_and_continues(
     assert restored.episode.identity.position_side == ("short" if target < 0 else "long")
     assert restored.accounting.position.qty == abs(target)
     assert restored.accounting.fill_order == [opening["fill"]["fill_id"], fill["fill_id"]]
+
+
+@pytest.mark.parametrize(
+    "direction,target", [(1, -70), (-1, 75)], ids=["long-to-short", "short-to-long"]
+)
+@pytest.mark.usefixtures("n1_path_reservation")
+def test_ol_driver_resumes_committed_reversal_before_successor(
+    tmp_path, monkeypatch, direction, target
+):
+    slot = XperpPaperSlotV1("LANE_5", "OL", "310912")
+    root = tmp_path.resolve() / "ol-reversal-restart"
+    revision = "f" * 40
+
+    def interrupt_after_booking():
+        retain = continuation.immutable_json_v1
+
+        def persist(path, value):
+            result = retain(path, value)
+            if path.parent == root / "reversals":
+                os._exit(73)
+            return result
+
+        monkeypatch.setattr(continuation, "immutable_json_v1", persist)
+        _run_ol_first_reversal(root, slot, revision, direction, monkeypatch)
+
+    process = multiprocessing.get_context("fork").Process(target=interrupt_after_booking)
+    process.start()
+    process.join(20)
+    if process.is_alive():
+        process.kill()
+        process.join()
+    assert process.exitcode == 73
+
+    opening = json.loads((root / "opening-fill.json").read_bytes())
+    assert [p.name for p in (root / "episodes").iterdir()] == [opening["episode_id"]]
+    (booking_path,) = (root / "reversals").glob("*.json")
+    booked = booking_path.read_bytes()
+    record = json.loads(booked)
+    plan, fill = record["plan"], record["fill"]
+    assert plan["episode_id"] == opening["episode_id"]
+    assert Decimal(plan["target_contracts"]) == target
+    assert fill["instrument_id"] == slot.native_id
+    mark = _market(
+        6, slot=slot, direction=direction, depth=1000, price=Decimal(plan["reference_mark"])
+    )
+    monkeypatch.setattr(paper_cli, "time", lambda: mark.observed_unix + 0.01)
+    monkeypatch.setattr(paper_cli, "monotonic", lambda: 0)
+    monkeypatch.setattr(paper_cli, "sleep", lambda seconds: None)
+    cursor = (
+        root
+        / "flat-entry-mark-v2"
+        / slot.lane_id
+        / "current_productive_sidestate_confirmation_cursor_v1.json"
+    )
+    snapshots = []
+    results = []
+
+    class ReplayComplete(Exception):
+        pass
+
+    def occupied_capture(*, label, output, previous_market):
+        snapshots.append(cursor.read_bytes())
+        if len(results) == 2:
+            raise ReplayComplete
+        results.append(output / "result.json")
+        return mark
+
+    def unexpected_flat_capture(*args, **kwargs):
+        pytest.fail("booked reversal returned to flat capture")
+
+    with pytest.raises(ReplayComplete):
+        paper_cli._resume(
+            root,
+            slot=slot,
+            policy=mark.policy,
+            revision=revision,
+            capture=unexpected_flat_capture,
+            occupied_capture=occupied_capture,
+        )
+
+    first, duplicate = (json.loads(p.read_bytes()) for p in results)
+    epoch = plan["trading_epoch"]
+    assert first["status"] == "WAIT" and first["decision_outcome"] == "hold"
+    assert first["trading_epoch"] == epoch + 1
+    assert [json.loads(raw)["trading_epoch"] for raw in snapshots] == [epoch, epoch + 1, epoch + 1]
+    assert duplicate["status"] == "WAITING_FOR_NEW_MARK"
+    assert snapshots[1] == snapshots[2]
+    restored = continuation.ZkpPaperContinuationV1(
+        root=root, repo=REPO, revision=revision, slot=slot
+    )
+    assert restored.bound.venue_native_id == slot.native_id
+    assert restored.last_receipt["previous_episode_id"] == opening["episode_id"]
+    assert restored.episode.identity.episode_id == first["episode_id"] != opening["episode_id"]
+    assert restored.episode.identity.position_side == ("short" if target < 0 else "long")
+    assert restored.accounting.position.qty == abs(target)
+    assert restored.accounting.fill_order == [opening["fill"]["fill_id"], fill["fill_id"]]
+    assert list((root / "reversals").glob("*.json")) == [booking_path]
+    assert booking_path.read_bytes() == booked
