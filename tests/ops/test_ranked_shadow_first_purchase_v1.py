@@ -1626,7 +1626,20 @@ def check_prepared_slot4_position(root, path, assigned, row, now, incumbents):
             final_portfolio_snapshot=state.portfolio.snapshot(),
             economic_metrics=state.portfolio.economic_metrics().to_dict(),
         ).ok
-        return state.fill_ledger, state.portfolio.snapshot()
+        # Compare decisions and their evidence even on cycles that produce no fill.
+        causal_fields = (
+            "cycle_index",
+            "feature_regime",
+            "intended_action",
+            "instrument_card_entry_review",
+            "ranked_shadow_first_purchase",
+            "ranked_shadow_reversal",
+            "ranked_shadow_exit",
+            "fill_id",
+        )
+        decisions = [tuple(c.get(field) for field in causal_fields) for c in cycles]
+        assert len(decisions) == 34
+        return decisions, state.fill_ledger, state.portfolio.snapshot()
 
     source = profile["n5_source"]
     peer_lane = Path(source["topology_root"]) / "LANE_1"

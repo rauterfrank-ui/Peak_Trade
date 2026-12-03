@@ -1589,7 +1589,7 @@
     {
       "path": "docs/ops/testbetrieb/README.md",
       "before_sha256": null,
-      "sha256": "1027b5e7dcb7cf53f5d26432c15359d7f7021aa7927456bcb240c8d45f752155"
+      "sha256": "2d5ac9e131ccf07298a8c1f5ef0e1ab84114f4ee6818065664c8ff52098538ea"
     },
     {
       "path": "docs/ops/testbetrieb/shadow/slot-1/v1/Slot-1-Abnahme.json",
@@ -1600,6 +1600,11 @@
       "path": "docs/ops/testbetrieb/shadow/slot-1/v1/Slot-1-Referenz.md",
       "before_sha256": null,
       "sha256": "fd5c9d67304d83a4c3c81267c6953430a802aa0d6ae4c272d678135657ee9d9b"
+    },
+    {
+      "path": "docs/ops/testbetrieb/shadow/slot-4/v1/Slot-4-Referenz.md",
+      "before_sha256": null,
+      "sha256": "aa9619b1f39183f2c34659f09d8ac56724aee6a8997b1265fb09c3b0530f1504"
     },
     {
       "path": "docs/research/FULL_CANONICAL_SYSTEM_BACKTEST_PARITY_GAP_ASSESSMENT_EXECUTION_V0.md",
@@ -6969,7 +6974,7 @@
     {
       "path": "tests/ops/test_ranked_shadow_first_purchase_v1.py",
       "before_sha256": null,
-      "sha256": "984acad207af25060f6466e36d36c784b0a43c8218a6626484e1672762c07d0a"
+      "sha256": "449cd34c38d0c6679823df890f6e0cdbb18eb946c0e18f6e38a1398ff7653567"
     },
     {
       "path": "tests/ops/test_ranked_shadow_slot4_pre_tick_v1.py",
