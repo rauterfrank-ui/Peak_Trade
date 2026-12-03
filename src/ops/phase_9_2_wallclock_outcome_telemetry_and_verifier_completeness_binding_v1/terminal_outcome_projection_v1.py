@@ -142,7 +142,7 @@ def matching_terminal_outcome_predicates_v1(cycle: Mapping[str, Any]) -> list[st
         matches.append("EXIT_FILL")
     if fill and action not in ENTRY_INTENT_ACTIONS | REDUCE_INTENT_ACTIONS | EXIT_INTENT_ACTIONS:
         matches.append(
-            "NET_REVERSAL_FILL" if _slot1_reversal_fill(cycle) else "SIMULATED_FILL_OTHER"
+            "NET_REVERSAL_FILL" if _shadow_reversal_fill(cycle) else "SIMULATED_FILL_OTHER"
         )
     if (not fill) and action in ENTRY_INTENT_ACTIONS:
         matches.append("ENTRY_INTENT_NO_FILL")
@@ -159,7 +159,7 @@ def matching_terminal_outcome_predicates_v1(cycle: Mapping[str, Any]) -> list[st
     return matches
 
 
-def _slot1_reversal_fill(cycle):
+def _shadow_reversal_fill(cycle):
     receipt = cycle.get("ranked_shadow_reversal") or {}
     fill = cycle.get("fill") or {}
     return (
@@ -168,7 +168,7 @@ def _slot1_reversal_fill(cycle):
         and cycle.get("live_authorized") is False
         and cycle.get("orders_authorized") is False
         and receipt.get("status") == "FILLED"
-        and receipt.get("budget", {}).get("lane_id") == "LANE_1"
+        and receipt.get("budget", {}).get("lane_id") in {"LANE_1", "LANE_4"}
         and bool(cycle.get("fill_id"))
         and cycle["fill_id"] == receipt.get("fill_id") == fill.get("fill_id")
         and bool(fill.get("reversal_decision_id"))
@@ -201,7 +201,7 @@ def project_terminal_outcome_class_v1(cycle: Mapping[str, Any]) -> str | None:
     if fill and action in EXIT_INTENT_ACTIONS:
         return "EXIT_FILL"
     if fill:
-        return "NET_REVERSAL_FILL" if _slot1_reversal_fill(cycle) else "SIMULATED_FILL_OTHER"
+        return "NET_REVERSAL_FILL" if _shadow_reversal_fill(cycle) else "SIMULATED_FILL_OTHER"
     if action in ENTRY_INTENT_ACTIONS:
         return "ENTRY_INTENT_NO_FILL"
     if action in REDUCE_INTENT_ACTIONS:

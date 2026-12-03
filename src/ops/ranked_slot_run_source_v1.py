@@ -42,6 +42,18 @@ class RankedRunSlotV1:
     independent_shadow_session: str | None = None
     prepared_slot4_session: str | None = None
 
+    def supports_net_reversal(self, session_id):
+        return bool(
+            self.global_assignment
+            and session_id
+            and (
+                self.lane_id == "LANE_1"
+                and self.independent_shadow_session == session_id
+                or self.lane_id == "LANE_4"
+                and self.prepared_slot4_session == session_id
+            )
+        )
+
     def reference(self):
         s = self.selection
         return dict(

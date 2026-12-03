@@ -15,6 +15,7 @@ from src.ops.ranked_shadow_first_purchase_v1 import (
     _entry_limit_usdc,
     _executable_book_price,
     _independent_entry,
+    _prepared_slot4_entry,
     _native_constraints,
     _require_fresh_execution,
     _require_new_book,
@@ -63,15 +64,23 @@ def occupied_switch(instrument, quantity, anchor, mark, distance):
     )
 
 
-def replacement_capital_quote(snapshot, instrument, mark, limit_usdc, fx):
+def replacement_capital_quote(snapshot, instrument, mark, limit_usdc, fx, *, close_price=None):
     """Charge the old leg's modeled closing shortfall before sizing its replacement."""
     position = snapshot["state"]["positions"][instrument]
     base = Decimal(position["quantity"])
     slip = Decimal(snapshot["params"]["slippage_bps"]) / 10000
     fee = Decimal(snapshot["params"]["fee_rate_bps"]) / 10000
     price = mark * (1 - slip if base > 0 else 1 + slip)
+    if close_price is not None:
+        price = close_price
     closing_net = base * (price - Decimal(position["avg_entry_price"])) - abs(base) * price * fee
     return limit_usdc / fx + min(Decimal(0), closing_net)
+
+
+def affordable_book_target(snapshot, instrument, mark, limit, fx, price, target_base):
+    capital = replacement_capital_quote(snapshot, instrument, mark, limit, fx, close_price=price)
+    fee = Decimal(snapshot["params"]["fee_rate_bps"]) / 10000
+    return target_base * price * (1 + fee) <= capital
 
 
 def eligible_exit_policy(bundle):
@@ -101,9 +110,16 @@ def prepare_reversal(owner, state, market, distance, cycle_id):
     opening = state.cycle_ledger[prior["opening_cycle_index"] - 1] if prior else previous
     purchase = opening["ranked_shadow_first_purchase"]
     entry = purchase["entry"]
+    lane = selection.lane_id
+    slot_label = "SLOT4" if lane == "LANE_4" else "SLOT1"
+    book_fill = "fill_book" in entry
     if (
-        not signed
-        or not _independent_entry(entry, state.session_id)
+        not selection.supports_net_reversal(state.session_id)
+        or not signed
+        or not (
+            _independent_entry(entry, state.session_id)
+            or _prepared_slot4_entry(entry, state.session_id)
+        )
         or previous["fill"] != last
         or last["fill_id"] not in state.portfolio.applied_fill_ids
         or entry != state.ranked_confirmed_entry_budget
@@ -112,13 +128,13 @@ def prepare_reversal(owner, state, market, distance, cycle_id):
         or (market.canonical_id, market.native_id)
         != (entry["instrument_id"], entry["venue_native_id"])
     ):
-        raise ValueError("SLOT1_REVERSAL_OPENING_MISMATCH")
+        raise ValueError(f"{slot_label}_REVERSAL_OPENING_MISMATCH")
     native = _native_constraints(owner.inventory, admission.instrument, global_assignment=True)
     if (
         native
         != ReservationSizingBindingV1.from_dict_v1(purchase["sizing"]).applied_input.instrument
     ):
-        raise ValueError("SLOT1_REVERSAL_NATIVE_CONTRACT_CHANGED")
+        raise ValueError(f"{slot_label}_REVERSAL_NATIVE_CONTRACT_CHANGED")
     direction = "short" if signed > 0 else "long"
     side = "SELL" if signed > 0 else "BUY"
     parent = dict(
@@ -145,19 +161,21 @@ def prepare_reversal(owner, state, market, distance, cycle_id):
     if valuation["status"] != "OBSERVED":
         raise ValueError(valuation["reason"])
     budget = ranked_shadow_slot_budget_v1(
-        state, "LANE_1", owner.policy, valuation, assignment=selection
+        state, lane, owner.policy, valuation, assignment=selection
     )
     fx = Decimal(valuation[ranked_quote_key_v1("usdc_per_usdt", market.quote_currency)])
     mark = Decimal(str(market.mark))
     distance = Decimal(str(distance))
-    _, limit = _entry_limit_usdc(config, Decimal(budget["available_amount"]), owner.policy, False)
+    _, limit = _entry_limit_usdc(
+        config, Decimal(budget["available_amount"]), owner.policy, book_fill
+    )
     available = replacement_capital_quote(
         state.portfolio.snapshot(), market.canonical_id, mark, limit, fx
     )
     if available <= 0:
-        raise ValueError("SLOT1_REVERSAL_BUDGET_EXHAUSTED")
+        raise ValueError(f"{slot_label}_REVERSAL_BUDGET_EXHAUSTED")
     cap, _ = _cost_limit(
-        state, market, native, mark, side, distance, available, available, lane="LANE_1"
+        state, market, native, mark, side, distance, available, available, lane=lane
     )
     stop = mark + distance if signed > 0 else mark - distance
     context = default_offline_replay_capital_context_v0(
@@ -182,27 +200,40 @@ def prepare_reversal(owner, state, market, distance, cycle_id):
     request = bind_double_play_sizing_input_v1(decision=decision, capital_context=context)
     size = evaluate_capital_risk_sizing_v1(request)
     if size.outcome.value != "PASS" or not size.final_quantity:
-        raise ValueError("SLOT1_REVERSAL_SIZING_DENIED")
+        raise ValueError(f"{slot_label}_REVERSAL_SIZING_DENIED")
     target = -size.final_quantity if signed > 0 else size.final_quantity
     delta = abs(target - signed)
     if not native.minimum_quantity <= delta <= native.maximum_quantity or delta % native.lot_size:
-        raise ValueError("SLOT1_REVERSAL_NET_QUANTITY_INVALID")
+        raise ValueError(f"{slot_label}_REVERSAL_NET_QUANTITY_INVALID")
     book = _retained_book(market)
-    _require_new_book(prior["fill_book"] if prior else entry["liquidity_book"], book)
+    _require_new_book(
+        prior["fill_book"] if prior else (entry.get("fill_book") or entry["liquidity_book"]), book
+    )
     current, renewed = _selection_context(
         json.loads(owner.config.read_bytes()), state.session_id, owner.assignment
     )
     if current.reference() != selection.reference() or renewed.reference() != admission.reference():
-        raise ValueError("SLOT1_REVERSAL_GENERATION_CHANGED")
+        raise ValueError(f"{slot_label}_REVERSAL_GENERATION_CHANGED")
     now = owner.clock()
     renewed.require_current_v1(now)
     _require_fresh_execution(market, valuation, now, retained_book=book)
     liquidity_price = _executable_book_price(
-        book, "LANE_1", market.native_id, native, side, delta, now, assignment=selection.reference()
+        book, lane, market.native_id, native, side, delta, now, assignment=selection.reference()
     )
+    if book_fill and not affordable_book_target(
+        state.portfolio.snapshot(),
+        market.canonical_id,
+        mark,
+        limit,
+        fx,
+        liquidity_price,
+        abs(target) * native.contract_multiplier,
+    ):
+        raise ValueError("SLOT4_REVERSAL_BOOK_BUDGET_EXCEEDED")
     return dict(
         **parent,
         status="PRICED",
+        **({"price": str(liquidity_price)} if book_fill else {}),
         decision_id=decision_id,
         side=side,
         position_before_contracts=str(signed),
@@ -288,11 +319,14 @@ def verify_reversal(cycle, opening, first, previous_book, before, previous_cycle
     )
     last_id = previous_book["fill_id"] if previous_book else opening["fill_id"]
     _require_new_book(
-        previous_book["fill_book"] if previous_book else entry["liquidity_book"], r["fill_book"]
+        previous_book["fill_book"]
+        if previous_book
+        else (entry.get("fill_book") or entry["liquidity_book"]),
+        r["fill_book"],
     )
     price = _executable_book_price(
         r["fill_book"],
-        "LANE_1",
+        entry["lane_id"],
         entry["venue_native_id"],
         native,
         side,
@@ -317,7 +351,11 @@ def verify_reversal(cycle, opening, first, previous_book, before, previous_cycle
         and valuation["instrument_id"] == instrument
         and valuation["venue_native_id"] == entry["venue_native_id"]
         and valuation["decision_outcome"] == "net_reversal"
-        and _independent_entry(entry, cycle["session_id"])
+        and (
+            _independent_entry(entry, cycle["session_id"])
+            or _prepared_slot4_entry(entry, cycle["session_id"])
+        )
+        and budget["lane_id"] == valuation["lane_id"] == entry["lane_id"]
     )
     parent_valid = (
         r["status"] == "FILLED"
@@ -373,6 +411,26 @@ def verify_reversal(cycle, opening, first, previous_book, before, previous_cycle
             for k in ("quantity_unit", "quote_currency", "settlement_currency")
         )
     )
+    limit = min(
+        available,
+        Decimal(
+            purchase["capacity"]["configured_entry_limit_usdc"]
+            or snap["policy"]["per_entry_notional_limit"]
+        ),
+        Decimal(snap["policy"]["per_entry_notional_limit"]),
+    )
+    if "fill_book" in entry:
+        limit = min(limit, Decimal("10"))
+        if (
+            r.get("price") != str(price)
+            or Decimal(fill["fill_price"]) != price
+            or not affordable_book_target(
+                before, instrument, mark, limit, fx, price, abs(target) * native.contract_multiplier
+            )
+        ):
+            return False
+    elif "price" in r:
+        return False
     budget_valid = (
         budget["source_digest"] == canonical_digest_v1(snap) == size.applied_input.config_digest
         and size.applied_input.account_equity
@@ -380,14 +438,7 @@ def verify_reversal(cycle, opening, first, previous_book, before, previous_cycle
             before,
             instrument,
             mark,
-            min(
-                available,
-                Decimal(
-                    purchase["capacity"]["configured_entry_limit_usdc"]
-                    or snap["policy"]["per_entry_notional_limit"]
-                ),
-                Decimal(snap["policy"]["per_entry_notional_limit"]),
-            ),
+            limit,
             fx,
         )
         and before == snap["original_portfolio"]

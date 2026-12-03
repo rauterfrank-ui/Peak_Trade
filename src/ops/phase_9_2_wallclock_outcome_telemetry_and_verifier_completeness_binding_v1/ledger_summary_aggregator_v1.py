@@ -21,7 +21,7 @@ from src.ops.phase_9_2_wallclock_outcome_telemetry_and_verifier_completeness_bin
 )
 from src.ops.phase_9_2_wallclock_outcome_telemetry_and_verifier_completeness_binding_v1.terminal_outcome_projection_v1 import (
     classify_intent_bucket_v1,
-    _slot1_reversal_fill,
+    _shadow_reversal_fill,
     cycle_decision_outcome_v1,
     cycle_fill_present_v1,
     cycle_intent_action_v1,
@@ -235,7 +235,7 @@ def aggregate_wallclock_outcome_telemetry_from_cycles_v1(
                 reduce_fill_count += 1
             elif bucket == "EXIT":
                 exit_fill_count += 1
-            elif _slot1_reversal_fill(cycle):
+            elif _shadow_reversal_fill(cycle):
                 reversal_fill_count += 1
 
         if is_alpha_blocked_v1(cycle):

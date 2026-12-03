@@ -847,6 +847,10 @@ def test_slot1_independent_card_close_and_reentry(tmp_path, monkeypatch, kind, q
     _check_rotated_global_slot(tmp_path, monkeypatch, 1, kind, quote, settle, solo=True)
 
 
+def test_prepared_slot4_matches_frozen_six_river_switches(tmp_path, monkeypatch):
+    _check_rotated_global_slot(tmp_path, monkeypatch, 4, "SWAP", "USDT", "USDT", base="RIVER")
+
+
 def test_prepared_slot4_retains_csop_execution_terms(tmp_path, monkeypatch):
     _check_rotated_global_slot(
         tmp_path, monkeypatch, 4, "SWAP", "USDT", "USDT", base="CSOPSKHYNIX2L"
@@ -893,7 +897,7 @@ def _check_rotated_global_slot(
         _perp(
             native,
             base=native.split("-")[0],
-            ct_val="0.1" if solo else "2",
+            ct_val="0.1" if solo or base == "RIVER" else "2",
             exp="" if kind == "SWAP" else "1947542400000",
         ),
         instType=kind,
@@ -904,6 +908,8 @@ def _check_rotated_global_slot(
         lotSz="0.1",
         minSz="0.2",
     )
+    if count == 4 and base == "RIVER":
+        row.update(lotSz="1", minSz="1", tickSz="0.0001", maxMktSz="780000")
     row["ctMult"] = "2" if quote == "USD" else "1"
     paper = count in (2, 5)
     if paper:
@@ -1218,6 +1224,10 @@ def _check_rotated_global_slot(
         ):
             with pytest.raises(ValueError, match="SLOT4_PREPARED_POSITION_BINDING_MISMATCH"):
                 selection.read_ranked_run_slot_v1(wrong)
+        if base == "RIVER":
+            check_six_river_switches(tmp_path / "river-reversals", path, assigned, row, now)
+            check_prepared_position_cycle(tmp_path / "protection", path, assigned, row, now)
+            return
     with ranked_shadow_observation_scope_v1(path) as binding:
         prereg, go, _, token, issued = auth._issue_bundle(
             tmp_path,
@@ -1491,7 +1501,7 @@ def _check_rotated_global_slot(
     with pytest.raises(ValueError):
         require_shadow_preregistration_scope_v1(prereg)
     if solo:
-        check_slot1_position_cycle(tmp_path / "independent", path, assigned, row, now + 3660)
+        check_prepared_position_cycle(tmp_path / "independent", path, assigned, row, now + 3660)
         if kind == "SWAP" and quote == "USDT":
             from src.ops.ranked_shadow_first_purchase_v1 import IndependentShadowSessionEnded
 
@@ -1567,13 +1577,37 @@ def check_prepared_slot4_position(root, path, assigned, row, now, incumbents):
                 peer_step(j)
             quotes.now = now + j * 0.2
             quotes.mark = D("2") + (j if j < 8 else 16 - j) * move
+            if j == 22:
+                state.exit_policy_binding.time_exit_max_hold_seconds = 0.1
+            if j == 23:
+                state.exit_policy_binding.time_exit_max_hold_seconds = 3600
             step(j)
         booked = [c for c in cycles if c.get("fill_id")]
-        assert len(booked) == 3
-        opening, closing, reentry = booked
+        assert len(booked) == 4, [
+            (c["cycle_index"], c["intended_action"]["intent_action"]) for c in booked
+        ]
+        opening, reversal, closing, reentry = booked
+        receipt = reversal["ranked_shadow_reversal"]
+        assert receipt["opening_fill_id"] == opening["fill_id"]
+        assert D(receipt["position_before_contracts"]) * D(receipt["position_after_contracts"]) < 0
+        assert reversal.get("instrument_card_entry_review") is None
+        assert closing["cap65_exit_producers"]["time_exit"]["triggered"]
+        for c in (opening, reentry):
+            assert (
+                c["ranked_shadow_first_purchase"]["confirmation"]["progress"][
+                    "distinct_confirmation_observation_count"
+                ]
+                >= 2
+            )
         first = opening["ranked_shadow_first_purchase"]["entry"]
         if row["instId"] == "CSOPSKHYNIX2L-USDT-SWAP":
             assert "fill_book" in first and D(first["entry_limit_usdc"]) <= 10
+            price = D(receipt["price"])
+            assert price == D(receipt["liquidity_price"]) == D(reversal["fill"]["fill_price"])
+            target_base = abs(D(receipt["position_after_contracts"])) * D(
+                first["base_per_contract"]
+            )
+            assert target_base * price * D(receipt["valuation"]["usdc_per_usdt"]) <= 10
         else:
             assert "liquidity_book" in first and "fill_book" not in first
         assert (
@@ -1718,10 +1752,42 @@ def check_six_river_switches(root, path, assigned, row, now):
         quotes.now = now + step * 0.2
         quotes.mark = D("2") + offset * move
         observe(sequence)
+    from src.ops.phase_9_2_wallclock_outcome_telemetry_and_verifier_completeness_binding_v1.ledger_summary_aggregator_v1 import (
+        aggregate_wallclock_outcome_telemetry_from_cycles_v1,
+    )
+
+    totals = aggregate_wallclock_outcome_telemetry_from_cycles_v1(cycles)
+    assert (totals.entry_fill_count, totals.reversal_fill_count, totals.productive_fill_count) == (
+        1,
+        6,
+        7,
+    )
     assert len(cycles) == 85
     booked = [c for c in cycles if c.get("fill_id")]
     assert len(set(state.portfolio.applied_fill_ids)) == len(booked) == 7
     assert [c["cycle_index"] for c in booked[1:]] == [11, 20, 36, 52, 67, 77]
+    reference = json.loads(
+        (REPO / "docs/ops/testbetrieb/shadow/slot-1/v1/Slot-1-Abnahme.json").read_bytes()
+    )
+    for cycle, expected in zip(booked[1:], reference["wechsel"], strict=True):
+        r = cycle["ranked_shadow_reversal"]
+        if assigned.lane_id == "LANE_4":
+            assert (r["position_before_contracts"], r["position_after_contracts"]) == (
+                expected["position_vorher"],
+                expected["position_nachher"],
+            )
+        assert cycle["feature_regime"]["mark_price"] == expected["n1_mark"]
+    from src.ops.wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_hardening_v2.full_economic_reconstruction_verifier_v2 import (
+        verify_full_economic_reconstruction_v2,
+    )
+
+    proof = verify_full_economic_reconstruction_v2(
+        cycle_ledger=cycles,
+        fill_ledger=state.fill_ledger,
+        final_portfolio_snapshot=state.portfolio.snapshot(),
+        economic_metrics=state.portfolio.economic_metrics().to_dict(),
+    )
+    assert proof.ok, proof
     last = booked[0]
     for cycle in booked[1:]:
         receipt = cycle["ranked_shadow_reversal"]
@@ -1735,7 +1801,7 @@ def check_six_river_switches(root, path, assigned, row, now):
         last = cycle
 
 
-def check_slot1_position_cycle(root, path, assigned, row, now):
+def check_prepared_position_cycle(root, path, assigned, row, now):
     from copy import deepcopy
     from src.ops.ranked_shadow_first_purchase_v1 import verify_ranked_first_purchase_v1
     from src.ops.wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_hardening_v2.full_economic_reconstruction_verifier_v2 import (

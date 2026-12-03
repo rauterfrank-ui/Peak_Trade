@@ -345,12 +345,8 @@ def observe_ranked_entry_fx_v1(
         CANONICAL_HOST,
     )
 
-    reversal = (
-        cycle["decision_outcome"] == "net_reversal"
-        and assignment.lane_id == "LANE_1"
-        and getattr(assignment, "global_assignment", False)
-        and bool(assignment.independent_shadow_session)
-        and assignment.independent_shadow_session == cycle.get("session_id")
+    reversal = cycle["decision_outcome"] == "net_reversal" and assignment.supports_net_reversal(
+        cycle.get("session_id")
     )
     if not reversal and cycle["decision_outcome"] not in {"enter_long", "enter_short"}:
         return None
