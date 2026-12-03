@@ -26,6 +26,23 @@ Nach Abschluss liest dieser Offline-Aufruf die versiegelten Buchungen, die Best�
 
 ## Datenherkunft und Zuständigkeit
 
+### Einzelstart von Paper auf Ranking-Slot 2
+
+Für einen instrumentoffenen Einzelstart liest die Vorbereitung die bereits veröffentlichte N5-Belegung von `LANE_2`. Topologie, Ranking und Universum müssen zusammengehören und zur Revision des Checkouts passen. Das neue Sitzungsziel liegt unter einem bestehenden isolierten Ordner. Der letzte Pfadbestandteil ist die Sitzungs-ID. Bei der Vorbereitung liest der Paper-Producer öffentliche Marktdaten und erstellt den virtuellen Kontoeröffnungsbeleg und die Cap24-Bindung dieser Sitzung.
+
+```sh
+./scripts/pt -m scripts.ops.slot2_paper_v1 prepare --run-root "$SITZUNGSZIEL" \
+  --topology-root "$N5_TOPOLOGIE" --ranking-root "$CAP22" --universe-root "$CAP21"
+```
+
+Der gesonderte Start liest die Belege aus dem zum Sitzungsziel gehörenden Vorbereitungsordner und prüft die Auswahlfrist erneut. Er startet ausschließlich den Paper-Host auf Slot 2. Die Dauer wird in Sekunden angegeben.
+
+```sh
+./scripts/pt -m scripts.ops.slot2_paper_v1 start --run-root "$SITZUNGSZIEL" --duration-seconds 3600
+```
+
+### Quellen des UP-Messlaufs
+
 Der UP-Paper-Messlauf gehört zum Testbetrieb. Der Paper-Treiber liest die öffentlichen OKX-Daten selbst. Der parallele WebSocket-Recorder liefert die unabhängige Zeitreferenz. Buchungen, Accounting und Messbericht bleiben im Sitzungsverzeichnis beziehungsweise im zugehörigen Messverzeichnis.
 
 Der [geplante GitHub-Forschungslauf](../../../.github/workflows/scheduled-offline-research.yml) liefert öffentliche ETH-Marktdaten als `market-input` an die eigenständige Offline-Forschung. Das Ergebnisartefakt `offline-research` gehört zum Lernkreislauf. Modellierte Paper-Messungen eines Forschungsversuchs behalten dort ihre Forschungsherkunft. Die [Bereichsgrenze](../specs/OPERATING_MODE_LEARNING_BOUNDARIES_V1.md) schließt gewöhnliche Slotarchive als Eingang aus.

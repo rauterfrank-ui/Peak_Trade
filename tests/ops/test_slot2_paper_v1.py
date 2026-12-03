@@ -1,0 +1,321 @@
+import json
+import shutil
+import socket
+from dataclasses import replace
+from datetime import datetime
+from decimal import Decimal
+from hashlib import sha256
+from pathlib import Path
+
+import pytest
+
+from scripts.ops import prepare_ranked_paper_entry_v1 as entry
+from scripts.ops import run_zkp_lane1_paper_v1 as paper
+from scripts.ops import slot2_paper_v1 as solo
+from src.ops.bounded_peaktrade_system_composition_v1.paper_market_liquidity_v1 import (
+    retain_public_paper_sources_v1,
+)
+from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_market_v1 import (
+    bind_zkp_paper_market_v1,
+)
+from src.ops.productive_futures_ranking_producer_v1.persistence_v1 import (
+    load_and_validate_ranking_snapshot_v1,
+)
+from tests.ops import test_single_selected_future_runtime_binding_v1 as originals
+from tests.ops import test_zkp_lane1_paper_opening_v1 as markets
+from tests.ops.test_checked_lane_selection_publication_v1 import (
+    DurableLaneAssignmentSingleWriterV1,
+    _membership,
+    checkpoint_root_for,
+    publication,
+)
+
+
+def files(root):
+    return {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+
+
+@pytest.mark.usefixtures("n1_path_reservation")
+def test_slot2_alone_from_published_n5_through_paper_host(tmp_path, monkeypatch, capsys):
+    def forbid_network(*args):
+        pytest.fail("unexpected network connection")
+
+    monkeypatch.setattr(socket.socket, "connect", forbid_network)
+    tmp_path = tmp_path.resolve()
+    revision = solo.inspect_code_provenance_v1(paper.REPO).git_sha
+    monkeypatch.setattr(originals, "REPO_SHA", revision)
+    source = tmp_path / "n5"
+    source.mkdir()
+    rows = [
+        dict(
+            originals._perp(base + "-USDT-SWAP", base=base, ct_val="10"),
+            tickSz="0.00001",
+            maxMktSz="400000",
+        )
+        for base in ("ETH", "AKE")
+    ]
+    chain = originals._build_chain(source, rows)
+    ranking = load_and_validate_ranking_snapshot_v1(
+        chain["ranking_root"], expected_repository_sha=revision
+    ).snapshot
+    ids = {c.venue_native_id: c.canonical_instrument_id for c in ranking.ranked_candidates}
+    topology = source / "topology"
+    writer = DurableLaneAssignmentSingleWriterV1(checkpoint_root_for(topology))
+    writer.acquire()
+    try:
+        published = publication.publish_checked_lane_selections_v1(
+            membership=_membership(ranking.to_dict(), [ids["ETH-USDT-SWAP"], ids["AKE-USDT-SWAP"]]),
+            ranking_snapshot=ranking.to_dict(),
+            topology_state_root_base=topology,
+            writer=writer,
+            repository_sha=revision,
+            producer_observed_at_unix=originals.OBSERVED_UNIX,
+        )
+    finally:
+        writer.release()
+    n5_before = files(source)
+    selection = published.selections["LANE_2"]
+    sessions = tmp_path / "paper"
+    sessions.mkdir()
+    root = sessions / "ake-session"
+    other = sessions / "another-ake-session"
+    assert selection.venue_native_id == "AKE-USDT-SWAP"
+    monkeypatch.setattr(markets, "C1", int(originals.OBSERVED_UNIX // 60) * 60)
+    captures = []
+    now = markets.C1 + 62.2
+    step = 0
+
+    def capture(policy, *, label, output, slot):
+        nonlocal step, now
+        assert (slot.lane_id, slot.native_id) == ("LANE_2", "AKE-USDT-SWAP")
+        captures.append(label)
+        preparing = "-opening-" in label
+        if not preparing:
+            step += 1
+        receipts, _, now = markets._observations(step, slot=slot, funding_cut=markets.C1 + 1200)
+        # Deliberately separate account-opening FX, current FX, contract mark and spot index.
+        for key, price in (("usdc-index", "0.99" if preparing else "1.01"), ("index", "0.03331")):
+            response = receipts[key]
+            payload = dict(response.payload, data=[dict(response.payload["data"][0], idxPx=price)])
+            receipts[key] = replace(
+                response,
+                payload=payload,
+                body_sha256=sha256(json.dumps(payload).encode()).hexdigest(),
+            )
+        with retain_public_paper_sources_v1(output) as retain:
+            for name, response in receipts.items():
+                retain(name, response, json.dumps(response.payload).encode())
+        return bind_zkp_paper_market_v1(receipts, policy=policy, observed_unix=now, slot=slot)
+
+    monkeypatch.setattr(entry, "_capture", capture)
+    monkeypatch.setattr(paper, "_capture", capture)
+    monkeypatch.setattr(entry, "time", lambda: now)
+    monkeypatch.setattr(paper, "time", lambda: now)
+    elapsed = [0]
+    monkeypatch.setattr(paper, "monotonic", lambda: elapsed[0])
+
+    def sleep(seconds):
+        elapsed[0] += seconds
+        if (root / "opening-fill.json").exists():
+            (root / "STOP").touch()
+
+    monkeypatch.setattr(paper, "sleep", sleep)
+
+    def prepare(session):
+        assert (
+            solo.main(
+                [
+                    "prepare",
+                    "--run-root",
+                    str(session),
+                    "--topology-root",
+                    str(topology),
+                    "--ranking-root",
+                    str(chain["ranking_root"]),
+                    "--universe-root",
+                    str(chain["universe_root"]),
+                ]
+            )
+            == 0
+        )
+        return sessions / (session.name + "-entry") / session.name / "slot-gebunden.json"
+
+    path = prepare(root)
+    assert prepare(root) == path and len(captures) == 1
+    foreign = json.loads(prepare(other).read_bytes())
+    cfg = json.loads(path.read_bytes())
+    start = ["start", "--run-root", str(root), "--duration-seconds", "60"]
+    before_attempts = list(captures)
+
+    def denied(reason):
+        with pytest.raises(SystemExit) as exc:
+            solo.main(start)
+        assert exc.value.code == 2 and reason in capsys.readouterr().err
+        assert not root.exists() and not root.with_name(root.name + "-inputs").exists()
+        assert captures == before_attempts
+
+    for key in ("paper_entry_admission", "paper_cap24", "paper_account_opening"):
+        path.write_text(json.dumps({k: v for k, v in cfg.items() if k != key}))
+        denied("SLOT2_PAPER_SESSION_EVIDENCE_REQUIRED")
+    path.write_text(json.dumps(dict(cfg, paper_account_opening=foreign["paper_account_opening"])))
+    denied("PAPER_ACCOUNT_OPENING_SESSION")
+    path.write_text(json.dumps(dict(cfg, lane="LANE_5")))
+    denied("SLOT2_PAPER_N5_ASSIGNMENT_REQUIRED")
+    path.write_text(json.dumps(cfg))
+    opening = Path(cfg["paper_account_opening"]["path"])
+    opening_bytes = opening.read_bytes()
+    opening.unlink()
+    denied("paper-opening.json")
+    foreign_account = foreign["paper_account_opening"]
+    opening.write_bytes(Path(foreign_account["path"]).read_bytes())
+    path.write_text(
+        json.dumps(
+            dict(
+                cfg,
+                paper_account_opening=dict(
+                    cfg["paper_account_opening"], digest=foreign_account["digest"]
+                ),
+            )
+        )
+    )
+    denied("PAPER_ACCOUNT_OPENING_SCOPE")
+    opening.write_bytes(opening_bytes)
+    path.write_text(json.dumps(cfg))
+    # Replace even the manifest and the declared result digest with the other
+    # session's genuine Cap24 for the same instrument and identical selection.
+    cap = Path(cfg["paper_cap24"]["root"])
+    saved = cap.with_name("saved-cap24")
+    cap.rename(saved)
+    denied("MANIFEST")
+    shutil.copytree(foreign["paper_cap24"]["root"], cap)
+    path.write_text(json.dumps(dict(cfg, paper_cap24=dict(foreign["paper_cap24"], root=str(cap)))))
+    denied("PAPER_ENTRY_CAP24_SCOPE")
+    shutil.rmtree(cap)
+    saved.rename(cap)
+    path.write_text(json.dumps(cfg))
+
+    with monkeypatch.context() as expired:
+        expired.setattr(
+            paper,
+            "time",
+            lambda: datetime.fromisoformat(selection.valid_until.replace("Z", "+00:00")).timestamp()
+            + 1,
+        )
+        denied("RANKED_SLOT_CAP23_OUTSIDE_SELECTION_WINDOW")
+
+    assert solo.main(start) == 0
+    profile = json.loads((root / "paper-profile.json").read_bytes())
+    assert profile["ranked_config"] == cfg
+    assert profile["instrument_binding"]["selection_integrity_digest"] == selection.integrity_digest
+    decision = json.loads((root / "initial-result.json").read_bytes())
+    assert decision["entry_review"]["lane_id"] == "LANE_2"
+    assert decision["entry_review"]["venue_native_id"] == "AKE-USDT-SWAP"
+    assert sorted(p.name for p in (root / "instrument-cards").iterdir()) == ["LANE_2"]
+    assert {p.name for p in sessions.iterdir()} == {
+        root.name,
+        root.name + "-entry",
+        root.name + "-inputs",
+        other.name + "-entry",
+    }
+    assert files(source) == n5_before
+    verify_paper_delivery(root, profile, selection)
+
+
+def verify_paper_delivery(root, profile, selection):
+    cfg = profile["ranked_config"]
+    opening = json.loads(Path(cfg["paper_account_opening"]["path"]).read_bytes())
+    cap = Path(cfg["paper_cap24"]["root"])
+    result = json.loads(
+        (cap / "single_selected_future_runtime_binding_result_v1.json").read_bytes()
+    )
+    assert result["gate"]["reconciliation_result"]["classification"] == "MATCH"
+    assert result["gate"]["bound"] == profile["instrument_binding"]
+    assert result["n5_assignment"] == result["entry_admission"] == profile["n5_assignment"]
+    bound = result["gate"]["bound"]
+    assert (
+        bound["venue_native_id"],
+        bound["instrument_id"],
+        bound["ranking_snapshot_id"],
+        bound["selection_id"],
+        bound["selection_integrity_digest"],
+    ) == (
+        selection.venue_native_id,
+        selection.instrument_id,
+        selection.ranking_snapshot_id,
+        selection.selection_id,
+        selection.integrity_digest,
+    )
+    assert (
+        result["observed_portfolio"]["cash"]
+        == opening["portfolio"]["equity"]
+        == profile["initial_equity_usdt"]
+    )
+    assert not result["observed_portfolio"]["positions"] and opening["portfolio"]["fill_count"] == 0
+    assert Decimal(profile["initial_equity_usdt"]) == Decimal("24.75")
+    assert profile["opening_allocation_usdc"] == "25" and profile["allocation_fx"] == "0.99"
+    assert profile["allocation_fx_source"] == opening["fx_source_sha256"]
+    assert (
+        sha256(Path(result["mark_source"]).read_bytes()).hexdigest() == result["mark_body_sha256"]
+    )
+    decision = json.loads((root / "initial-result.json").read_bytes())
+    review = decision["entry_review"]
+    version = root / "instrument-cards/LANE_2/versions" / review["card_version"]
+    card = json.loads((version / "decision.json").read_bytes())["body"]
+    assert card["session_id"] == root.name and card["binding"] == review["binding"] == bound
+    assert card["source_mode"] == "PAPER" and card["master_v2"]["decision"] == decision
+    inputs = root.with_name(root.name + "-inputs")
+    receipts = json.loads((inputs / "receipts.json").read_bytes())
+    assert set(receipts) == {
+        "instrument",
+        "tiers",
+        "mark",
+        "index",
+        "book",
+        "usdc-index",
+        "trade-candles",
+        "mark-candles",
+        "open-interest",
+        "ticker",
+        "adv",
+        "funding",
+        "funding-history",
+    }
+    assert (
+        decision["source_hashes"]
+        == {key: sha256((inputs / (key + ".json")).read_bytes()).hexdigest() for key in receipts}
+        == {key: value["body_sha256"] for key, value in card["sources"].items()}
+    )
+    market = card["market"]
+    mark = json.loads((inputs / "mark.json").read_bytes())["data"][0]
+    book = json.loads((inputs / "book.json").read_bytes())["data"][0]
+    assert mark["instId"] == bound["venue_native_id"] and market["mark_price"] == float(
+        mark["markPx"]
+    )
+    assert market["mark_event_unix"] == int(mark["ts"]) / 1000 == decision["mark_event_unix"]
+    assert market["index_price"] == 0.03331 and market["index_price"] != market["mark_price"]
+    assert (market["best_bid"], market["best_ask"]) == (
+        float(book["bids"][0][0]),
+        float(book["asks"][0][0]),
+    )
+    assert review["budget_digest"] == card["budget"]["source_digest"]
+    assert market["usdt_per_usdc"] == "1.01" and card["budget"]["currency"] == "USDC"
+    assert Decimal(review["available_usdc"]) == Decimal("24.75") / Decimal("1.01")
+    finalized = [int(row[0]) / 1000 for row in market["finalized_c1"]["data"] if row[-1] == "1"]
+    assert decision["c1_open_unix"] == max(finalized)
+    assert decision["c1_open_unix"] + 60 <= decision["mark_event_unix"] <= review["observed_unix"]
+    booking = json.loads((root / "opening-fill.json").read_bytes())
+    assert booking["status"] == "FIRST_FILL_BOOKED" and booking["lane_id"] == "LANE_2"
+    fill = booking["fill"]
+    assert fill["instrument_id"] == selection.venue_native_id and fill["side"] == "BUY"
+    assert Decimal(fill["notional"]) == Decimal(fill["quantity"]) * Decimal(
+        profile["contract"]["contract_size"]
+    ) * Decimal(fill["fill_price"])
+    assert booking["accounting"]["fill_count"] == 1
+    (position,) = booking["accounting"]["positions"]
+    assert (position["symbol"], position["side"], position["quantity"]) == (
+        selection.venue_native_id,
+        "long",
+        fill["quantity"],
+    )
+    closeout = json.loads((root / "closeout.json").read_bytes())
+    assert closeout["orders_sent"] == closeout["permits_created"] == 0

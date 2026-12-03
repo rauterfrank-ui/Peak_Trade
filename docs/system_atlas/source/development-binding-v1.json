@@ -869,7 +869,7 @@
     {
       "path": "docs/ops/runbooks/UP_PAPER_MEASUREMENT_V1.md",
       "before_sha256": null,
-      "sha256": "e22be12d7af1ac4b40d44d30203fb90eb653a63b932ae114ab2963c124aded0a"
+      "sha256": "cf8483285168c47147fe441386e398899a3fe704b3766ffff2118d100cb94f8d"
     },
     {
       "path": "docs/ops/runbooks/aws_export_smoke.md",
@@ -2079,7 +2079,7 @@
     {
       "path": "scripts/ops/prepare_ranked_paper_entry_v1.py",
       "before_sha256": null,
-      "sha256": "d3556efcb6de86001a027856076157e4121d309f0dfc1d5f59a038c97330231f"
+      "sha256": "8b366ae22d4705b9866bdbe8b5e17015f732ab4c98df1dc511344ad1761f7ee3"
     },
     {
       "path": "scripts/ops/prepare_ranked_shadow_entry_v1.py",
@@ -2364,7 +2364,7 @@
     {
       "path": "scripts/ops/run_zkp_lane1_paper_v1.py",
       "before_sha256": null,
-      "sha256": "d6b35d0040a8b64a5af77a905d22c308fc3b0dd85e4e76df6ca71a5d2d9133ba"
+      "sha256": "b39b2c3fb3fa4b873c070035078e8c5ddb681fb069cedaadb4ca9ec8d0a65a18"
     },
     {
       "path": "scripts/ops/scheduled_research_market_data_v1.py",
@@ -2405,6 +2405,11 @@
       "path": "scripts/ops/shadow_slot4_mark_price_v1.py",
       "before_sha256": null,
       "sha256": "36027ffe09d3f2f5eb21bf425e38822561c4ae3b9c0db308fe5edcc1e89ab552"
+    },
+    {
+      "path": "scripts/ops/slot2_paper_v1.py",
+      "before_sha256": null,
+      "sha256": "d6a8d8cf791380579968af10696fd59a58ad3d0f965ebb07d9becb1e368a6ceb"
     },
     {
       "path": "scripts/ops/up_paper_measurement_v1.py",
@@ -3034,7 +3039,7 @@
     {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/paper_account_opening_v1.py",
       "before_sha256": null,
-      "sha256": "f3f0d0458e0170afa497d251d8277caa1c19ff27f7e0b4ed5c3ea239a3903208"
+      "sha256": "16c45fe0940ed8d5f197f92f5bfd5ff5ff8f87f7471d47fad8a956655510b368"
     },
     {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/paper_card_deferral_v1.py",
@@ -7150,6 +7155,11 @@
       "path": "tests/ops/test_single_selected_future_selection_freshness_v1.py",
       "before_sha256": null,
       "sha256": "7940d037793682577524785af160afda6db8e0db566923c55001a9bb5a0812fa"
+    },
+    {
+      "path": "tests/ops/test_slot2_paper_v1.py",
+      "before_sha256": null,
+      "sha256": "4c81a8a2fcea8e5581488839a21d181a1d5845cedb820aa940df0b53be2568de"
     },
     {
       "path": "tests/ops/test_soph_shadow_capital_risk_binding_v1.py",

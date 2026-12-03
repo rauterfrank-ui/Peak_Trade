@@ -16,6 +16,7 @@ from scripts.ops.run_zkp_lane1_paper_v1 import (
 from src.ops.bounded_peaktrade_system_composition_v1.paper_account_opening_v1 import (
     paper_account_opening_v1,
     read_paper_account_opening_v1,
+    read_paper_opening_receipt_v1,
 )
 from src.ops.exit_policy_producer_binding_v1.models_v1 import canonical_digest_v1
 from src.ops.full_core_live_path_composition_root_v1.natural_enter_cross_session_outcome_closure_v1.retention_v1 import (
@@ -94,8 +95,6 @@ def prepare(check, *, folder=None, evidence_base=None):
             repository_sha=data["repository_sha"],
             original_repository_sha=origin.selection.repository_sha,
         )
-    admission = read_paper_entry_admission_v1(cfg, origin)
-    admission.require_current_v1(time())
     from scripts.ops.prepared_five_slot_run_v1 import MODULES, session_state_v1
 
     prepared = read(folder / "vorbereitung.json")
@@ -126,10 +125,19 @@ def prepare(check, *, folder=None, evidence_base=None):
     binding_state = state
     if evidence_base is not None:
         binding_state = evidence_base.resolve(strict=True) / session
-        binding_state.mkdir(mode=0o700, exist_ok=True)
     if origin.global_assignment:
         binding_state = binding_state / "generations" / origin.selection.integrity_digest / session
-        binding_state.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return bind_paper_entry(
+        cfg, origin, slot, target=target, state=state, binding_state=binding_state
+    )
+
+
+def bind_paper_entry(cfg, origin, slot, *, target, state, binding_state):
+    source = cfg["paper_entry_admission"]
+    lane, session = cfg["lane"], cfg["session_id"]
+    admission = read_paper_entry_admission_v1(cfg, origin)
+    admission.require_current_v1(time())
+    binding_state.mkdir(mode=0o700, parents=True, exist_ok=True)
     output = binding_state / "cap24" / lane
     account_file = binding_state / "paper-opening.json"
     pointer = binding_state / "paper-opening-source.json"
@@ -143,6 +151,8 @@ def prepare(check, *, folder=None, evidence_base=None):
 
             existing = read(binding_state / "slot-gebunden.json")
             require(all(existing.get(k) == v for k, v in cfg.items()), "BINDING_GENERATION_CHANGED")
+            if lane == "LANE_2":
+                read_paper_opening_receipt_v1(existing)
             bound = _read_cap24_binding(
                 output, entry_repository_sha=admission.selection.repository_sha
             )

@@ -50,7 +50,7 @@ def paper_account_opening_v1(*, config, market):
     }
 
 
-def read_paper_account_opening_v1(config, market):
+def read_paper_opening_receipt_v1(config):
     source = config["paper_account_opening"]
     path = Path(source["path"])
     if path != path.resolve() or path.parent.name != config["session_id"]:
@@ -58,6 +58,29 @@ def read_paper_account_opening_v1(config, market):
     initial = json.loads(path.read_bytes())
     if canonical_digest_v1(initial) != source["digest"]:
         raise ValueError("PAPER_ACCOUNT_OPENING_DIGEST")
+    if config["lane"] == "LANE_2" and (
+        initial["session"],
+        initial["lane"],
+        initial["surface"],
+        initial["instrument"],
+        initial["native_id"],
+        initial["n5_selection_digest"],
+    ) != (
+        config["session_id"],
+        config["lane"],
+        config["surface"],
+        config["canonical_instrument_id"],
+        config["native_instrument_id"],
+        config["n5_source"]["selection_digest"],
+    ):
+        raise ValueError("PAPER_ACCOUNT_OPENING_SCOPE")
+    return initial
+
+
+def read_paper_account_opening_v1(config, market):
+    source = config["paper_account_opening"]
+    path = Path(source["path"])
+    initial = read_paper_opening_receipt_v1(config)
     market_dir = Path(source["market_dir"])
     if (
         market_dir != market_dir.resolve()

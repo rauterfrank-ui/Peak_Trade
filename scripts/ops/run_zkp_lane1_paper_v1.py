@@ -112,7 +112,10 @@ def _new_root(path):
 
 
 def _read_paper_slot(path, *, resume=False):
-    config = json.loads(path.read_bytes())
+    return _paper_slot_from_config(json.loads(path.read_bytes()), resume=resume)
+
+
+def _paper_slot_from_config(config, *, resume=False):
     # Historical local preparations used environment=PAPER. Preserve their
     # original files; accept only this explicit equivalent declaration.
     surface = config.get("surface")
@@ -701,7 +704,7 @@ def _resume(
         )
 
 
-def main(argv=None):
+def main(argv=None, *, slot2_only=False):
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_subparsers(dest="mode", required=True)
     preflight = modes.add_parser(
@@ -742,12 +745,21 @@ def main(argv=None):
                 *paper_write_paths_v1(args.run_root, opening=args.mode == "run")
             )
         policy = load_paper_liquidity_policy_v1(REPO)
+        ranked_config = json.loads(args.slot_config.read_bytes()) if args.slot_config else None
+        if slot2_only and not (
+            args.mode == "run"
+            and ranked_config
+            and ranked_config.get("lane") == "LANE_2"
+            and ranked_config.get("surface") == "PAPER_EXCHANGE"
+            and ranked_config.get("assignment_policy") == INITIAL_ASSIGNMENT_POLICY
+            and ranked_config.get("n5_source")
+        ):
+            raise ValueError("SLOT2_PAPER_N5_ASSIGNMENT_REQUIRED")
         slot = (
             ZKP_PAPER_SLOT
-            if args.slot_config is None
-            else _read_paper_slot(args.slot_config, resume=args.mode == "resume")
+            if ranked_config is None
+            else _paper_slot_from_config(ranked_config, resume=args.mode == "resume")
         )
-        ranked_config = json.loads(args.slot_config.read_bytes()) if args.slot_config else None
         if ranked_config is not None and "n5_source" not in ranked_config:
             ranked_config = None
         capture = _capture if args.slot_config is None else partial(_capture, slot=slot)
@@ -786,6 +798,21 @@ def main(argv=None):
                     or args.card_cap24_evidence_root is None
                 ):
                     raise ValueError("RANKED_PAPER_SESSION_AND_CAP24_REQUIRED")
+                if assignment.lane_id == "LANE_2":
+                    from src.ops.bounded_peaktrade_system_composition_v1.paper_account_opening_v1 import (
+                        read_paper_opening_receipt_v1,
+                    )
+
+                    if not all(
+                        ranked_config.get(key)
+                        for key in (
+                            "paper_entry_admission",
+                            "paper_account_opening",
+                            "paper_cap24",
+                        )
+                    ):
+                        raise ValueError("SLOT2_PAPER_SESSION_EVIDENCE_REQUIRED")
+                    read_paper_opening_receipt_v1(ranked_config)
                 admission = read_paper_entry_admission_v1(ranked_config, assignment)
                 card_assignment = _read_cap24_binding(
                     args.card_cap24_evidence_root,
@@ -811,6 +838,8 @@ def main(argv=None):
                 cwd=REPO,
                 text=True,
             ).strip()
+            if slot2_only and ranked_config["n5_source"]["repository_sha"] != revision:
+                raise ValueError("SLOT2_PAPER_PREPARATION_REVISION_CHANGED")
             occupied_capture = _occupied_market_reader(resources, policy, slot)
             if args.mode == "resume":
                 result = _resume(
@@ -834,6 +863,8 @@ def main(argv=None):
                 market = capture(policy, label=f"{root.name}:0", output=initial_root)
                 if monotonic() >= deadline:
                     raise ValueError("ZKP_PAPER_WINDOW_ENDED_DURING_PREFLIGHT")
+                if ranked_config is not None and slot.lane_id == "LANE_2":
+                    admission.require_current_v1(time())
                 result = _run(
                     root,
                     market,
