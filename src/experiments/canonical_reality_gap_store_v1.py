@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any, Final, Mapping, Sequence
 
+from src.experiments import research_quote_evidence_v1 as quote
 from src.experiments.canonical_experiment_identity_v1 import (
     CanonicalExperimentIdentityError,
     validate_canonical_experiment_identity_v1,
@@ -70,6 +71,7 @@ OBSERVED_SURFACE_PAPER_EXCHANGE: Final[str] = "PAPER_EXCHANGE"
 OBSERVED_SURFACE_TESTNET: Final[str] = "TESTNET"
 OBSERVED_SURFACE_LIVE: Final[str] = "LIVE"
 CANONICAL_OBSERVED_SURFACES: Final[tuple[str, ...]] = (
+    quote.SURFACE,
     OBSERVED_SURFACE_SHADOW,
     OBSERVED_SURFACE_PAPER_EXCHANGE,
     OBSERVED_SURFACE_TESTNET,
@@ -167,6 +169,7 @@ class CanonicalRealityGapRecordRequestV1:
     created_at: str
     expected_surface: str = EXPECTED_SURFACE_RESEARCH
     experiment_id: str | None = None
+    research_quote_evidence: Mapping[str, Any] | None = None
 
 
 def build_canonical_reality_gap_record_v1(
@@ -234,6 +237,8 @@ def build_canonical_reality_gap_record_v1(
         "self_learning_self_authorizing_separation": (SELF_LEARNING_SELF_AUTHORIZING_SEPARATION),
         "threshold_policy_digest": threshold_policy_digest,
     }
+    if request.research_quote_evidence is not None:
+        body["research_quote_evidence"] = _plain_mapping(request.research_quote_evidence)
     reality_gap_record_id = derive_reality_gap_record_id_v1(body)
     record = dict(body)
     record["reality_gap_record_id"] = reality_gap_record_id
@@ -337,6 +342,13 @@ def validate_canonical_reality_gap_record_v1(record: Mapping[str, Any]) -> None:
         _require_sha256(field_name, identity.get(field_name))
     dimension_results = _require_dimension_results(record.get("dimension_results"), identity)
     exceeds = any(item["status"] == DIMENSION_EXCEEDS_THRESHOLD for item in dimension_results)
+    if record["observed_surface"] == quote.SURFACE:
+        try:
+            quote.validate_quote_record(_plain_mapping(record))
+        except (ValueError, KeyError, TypeError, ArithmeticError, IndexError, OverflowError) as exc:
+            raise RealityGapValidationError("RESEARCH_QUOTE_INVALID") from exc
+    elif "research_quote_evidence" in record:
+        raise RealityGapValidationError("RESEARCH_QUOTE_SURFACE_MISMATCH")
     overall = record.get("overall_disposition")
     failed_gate = record.get("failed_gate")
     if exceeds:

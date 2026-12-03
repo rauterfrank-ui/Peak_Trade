@@ -23,6 +23,33 @@ from src.evaluation.golden_vectors.integration.evaluation_receipt_v1 import (
 )
 
 
+def persist_gap_failure_v1(base, loop, gap, refs, stamp):
+    memory = loop["experiment_record"]
+    failure_id = None
+    if gap["overall_disposition"] == sl.DISPOSITION_REJECTED_REALITY_GAP:
+        failure = build_canonical_failure_memory_record_v1(
+            CanonicalFailureMemoryRecordRequestV1(
+                experiment_identity=memory["experiment_identity"],
+                experiment_id=memory["experiment_id"],
+                hypothesis_id=memory["hypothesis_id"],
+                failure_class=gap["overall_disposition"],
+                failed_gate=FAILURE_CLASS_TO_FAILED_GATE[gap["overall_disposition"]],
+                rejection_reason=gap["overall_disposition"],
+                regime=loop["robustness_evidence"]["regime"],
+                parameter_region=loop["robustness_evidence"]["parameter_region"],
+                cost_sensitivity={},
+                instability_indicators={},
+                evidence_refs=refs,
+                created_at=stamp,
+                robustness_policy_digest=loop["robustness_evidence"]["robustness_policy_digest"],
+            )
+        )
+        failure_id = CanonicalFailureMemoryStoreV1(base / "failures").append(failure)[
+            "failure_record_id"
+        ]
+    return failure_id
+
+
 def publish_gap_return_v1(state, plan, dimensions):
     require_learning_surface_v1(dimensions["observed_surface"])
     workspace = EvaluationReceiptArchiveV1(state)
@@ -87,30 +114,7 @@ def publish_gap_return_v1(state, plan, dimensions):
                 )
             )
             gap = CanonicalRealityGapStoreV1(base / "gaps").append(gap)
-            failure_id = None
-            if gap["overall_disposition"] == sl.DISPOSITION_REJECTED_REALITY_GAP:
-                failure = build_canonical_failure_memory_record_v1(
-                    CanonicalFailureMemoryRecordRequestV1(
-                        experiment_identity=memory["experiment_identity"],
-                        experiment_id=memory["experiment_id"],
-                        hypothesis_id=memory["hypothesis_id"],
-                        failure_class=gap["overall_disposition"],
-                        failed_gate=FAILURE_CLASS_TO_FAILED_GATE[gap["overall_disposition"]],
-                        rejection_reason=gap["overall_disposition"],
-                        regime=loop["robustness_evidence"]["regime"],
-                        parameter_region=loop["robustness_evidence"]["parameter_region"],
-                        cost_sensitivity={},
-                        instability_indicators={},
-                        evidence_refs=refs,
-                        created_at=stamp,
-                        robustness_policy_digest=loop["robustness_evidence"][
-                            "robustness_policy_digest"
-                        ],
-                    )
-                )
-                failure_id = CanonicalFailureMemoryStoreV1(base / "failures").append(failure)[
-                    "failure_record_id"
-                ]
+            failure_id = persist_gap_failure_v1(base, loop, gap, refs, stamp)
             rows.append(
                 dict(
                     experiment_id=memory["experiment_id"],
