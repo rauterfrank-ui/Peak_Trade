@@ -101,7 +101,7 @@ def _original(run):
             cost=holdout["cost_binding"]["config_digest"],
             first=holdout["period_start"],
             last=holdout["period_end"],
-            count=len(equity),
+            count=len(holdout["mapped_signal_values"]),
             initial=initial,
             expected=expected,
         )
@@ -241,7 +241,7 @@ def _measure(plan, tape, known):
         )
         equity = wiring.backtest_result.equity_curve
         if (
-            not equity.index.equals(frame.index)
+            not equity.index.equals(frame.index.insert(0, frame.index[0]))
             or equity.iloc[0] != profile["initial"]
             or not all(math.isfinite(x) and x > 0 for x in equity)
             or wiring.strategy_signal_provenance.to_dict()["effective_strategy_params"]
