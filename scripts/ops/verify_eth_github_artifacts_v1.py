@@ -204,6 +204,7 @@ def main():
     registration.add_argument(
         "--daily-revision", help="Precommitted daily workflow SHA (default: plan revision)"
     )
+    registration.add_argument("--export", type=Path, help="Export the registered runner packet")
     check = actions.add_parser("verify")
     check.add_argument("--github-plan", required=True)
     for role in ("minute", "daily"):
@@ -220,7 +221,15 @@ def main():
         args.original_run.resolve(), args.root.resolve(), args.plan_digest
     )
     if args.action == "bind":
-        print(bind(loc, args.minute_run_id, args.daily_revision))
+        binding_id = bind(loc, args.minute_run_id, args.daily_revision)
+        if args.export:
+            owner = eth._owner(loc.original_run, loc.root)
+            binding = read_v1(owner.safe_path_v1("github-plan.json"))
+            _, plan, _ = eth._open(loc)
+            if digest_v1(binding) != binding_id:
+                raise ValueError("ETH_GITHUB_PLAN_BINDING")
+            publish_v1(args.export, dict(plan=plan, binding=binding))
+        print(binding_id)
         return
     if args.metadata or args.metadata_sha256:
         if not (args.metadata and args.metadata_sha256):

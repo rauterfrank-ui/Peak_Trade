@@ -10,6 +10,7 @@ import zipfile
 import pandas as pd
 import pytest
 
+from scripts.ops import collect_eth_github_minutes_v1 as collector
 from scripts.ops import scheduled_research_market_data_v1 as market
 from scripts.ops import verify_eth_github_artifacts_v1 as checker
 from src.experiments import eth_swap_shadow_research_v1 as eth
@@ -56,7 +57,7 @@ def metadata(workflow, prefix, run_id, start, end, blob):
 
 
 @pytest.fixture
-def pair(tmp_path, monkeypatch):
+def pair(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(eth, "OWNER_ROOT", tmp_path / "registry")
     run, root = tmp_path / "original", tmp_path / "plan"
     run.mkdir()
@@ -77,7 +78,27 @@ def pair(tmp_path, monkeypatch):
     monkeypatch.setattr(eth, "_now", lambda: (FIRST - 2 * eth.MINUTE).isoformat())
     digest = eth.register_v1(run, root, "original", FIRST.isoformat(), 0.001)
     loc = eth.ShadowResearchArchiveV1(run, root, digest)
-    binding = checker.bind(loc, 11)
+    packet = tmp_path / "run-11.json"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "verify",
+            "--original-run",
+            str(run),
+            "--root",
+            str(root),
+            "--plan-digest",
+            digest,
+            "bind",
+            "--minute-run-id",
+            "11",
+            "--export",
+            str(packet),
+        ],
+    )
+    checker.main()
+    binding = capsys.readouterr().out.strip()
     minutes = tmp_path / "minute"
     daily = tmp_path / "daily"
     monkeypatch.setattr(market, "read_page", synthetic_public_page)
@@ -86,22 +107,29 @@ def pair(tmp_path, monkeypatch):
     for page in manifest["pages"]:
         page.update(requested=DAY.isoformat(), received=(DAY + pd.Timedelta(seconds=1)).isoformat())
     (daily / "source.json").write_text(json.dumps(manifest))
-    for close in pd.date_range(FIRST, periods=150, freq="min"):
-        responses = {}
-        for role, (endpoint, _) in market.SERIES.items():
-            raw, rows = synthetic_public_page(
-                endpoint, dict(after=str(close.value // 1000000)), None
-            )
-            row = eth._session_row(role, json.loads(raw), close)
-            responses[role] = json.dumps(dict(data=[row], code="0"))
-        sample = dict(
-            plan=digest,
-            close=close.isoformat(),
-            requested=close.isoformat(),
-            received=(close + pd.Timedelta(seconds=2)).isoformat(),
-            responses=responses,
-        )
-        eth.publish_v1(minutes / f"observations/{close.value}.json", sample)
+    # Use the same CLI and run context as the scheduled workflow. Only the clock,
+    # original research fixture, GitHub service and public exchange are simulated.
+    now = FIRST - 2 * eth.MINUTE
+
+    def advance(seconds):
+        nonlocal now
+        now += pd.Timedelta(seconds=seconds)
+
+    monkeypatch.setattr(eth, "_now", lambda: now.isoformat())
+    monkeypatch.setattr(collector.time, "sleep", advance)
+    for k, v in dict(
+        GITHUB_REPOSITORY=checker.REPO,
+        GITHUB_REF="refs/heads/main",
+        GITHUB_SHA=SHA,
+        GITHUB_WORKFLOW_REF=f"{checker.REPO}/{checker.MINUTES}@refs/heads/main",
+        GITHUB_EVENT_NAME="schedule",
+        GITHUB_RUN_ID="11",
+        GITHUB_RUN_ATTEMPT="1",
+    ).items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.setattr(sys, "argv", ["collect", "--packet", str(packet), "--output", str(minutes)])
+    collector.main()
+    assert capsys.readouterr().out.strip() == f"eth-minutes-{binding}-11-1"
     monkeypatch.setattr(eth, "_now", lambda: (DAY + 10 * eth.MINUTE).isoformat())
     minute_zip, daily_zip = zipped(minutes), zipped(daily)
     meta = dict(
@@ -247,3 +275,35 @@ def test_late_binding_cannot_adopt_running_plan(pair, tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="PREREGISTRATION_REQUIRED"):
         checker.bind(loc, 11)
     assert not owner.safe_path_v1("github-plan.json").exists()
+
+
+def test_collector_rejects_foreign_run_and_late_start(pair, tmp_path, monkeypatch):
+    import os
+
+    packet = eth.read_v1(tmp_path / "run-11.json")
+    out = tmp_path / "rejected"
+    for overrides, reason in [
+        ({"GITHUB_RUN_ID": "99"}, "COLLECTOR_BINDING"),
+        ({"GITHUB_RUN_ATTEMPT": "2"}, "COLLECTOR_BINDING"),
+        ({}, "COLLECTOR_START"),
+    ]:
+        with pytest.raises(ValueError, match=reason):
+            collector.collect(packet, out, dict(os.environ, **overrides))
+        assert not out.exists()
+
+
+def test_collector_stops_on_missed_minute(pair, tmp_path, monkeypatch):
+    import os
+
+    now = FIRST - 2 * eth.MINUTE
+
+    def jump(seconds):
+        nonlocal now
+        now = FIRST + eth.MINUTE
+
+    monkeypatch.setattr(collector.time, "sleep", jump)
+    monkeypatch.setattr(eth, "_now", lambda: now.isoformat())
+    out = tmp_path / "missed"
+    with pytest.raises(ValueError, match="MINUTE_MISSED"):
+        collector.collect(eth.read_v1(tmp_path / "run-11.json"), out, os.environ)
+    assert not list(out.rglob("*.json"))
