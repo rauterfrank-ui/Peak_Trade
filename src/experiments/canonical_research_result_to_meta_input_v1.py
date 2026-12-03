@@ -198,6 +198,7 @@ def build_meta_learning_from_research_results_v1(
     *,
     created_at: str,
     policy: MetaLearningPolicyV1,
+    shadow_research_archive=None,
     offline_pair_receipt: Mapping[str, Any] | None = None,
     compatibility_contract: ComparisonCompatibilityContractV1 | None = None,
 ) -> Mapping[str, Any]:
@@ -212,6 +213,7 @@ def build_meta_learning_from_research_results_v1(
             reality_gap_records=tuple(record for row in bound for record in row[2]),
             compatibility_contract=compatibility_contract,
             offline_pair_receipt=offline_pair_receipt,
+            shadow_research_archive=shadow_research_archive,
         )
     )
     body = {

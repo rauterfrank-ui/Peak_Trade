@@ -238,6 +238,7 @@ class CanonicalMetaLearningRequestV1:
     metric_definitions: str = METRIC_DEFINITION_VERSION
     offline_pair_receipt: Mapping[str, Any] | None = None
     robustness_suite_version: str = ROBUSTNESS_SUITE_VERSION
+    shadow_research_archive: object | None = None
 
 
 _REPLICATION_QUESTION = "REPLICATE_UNRESOLVED_MODELED_PAIR"
@@ -478,7 +479,10 @@ def build_canonical_meta_learning_v1(
         request.failure_records, bound_units, created_at=created_at
     )
     gap_records = _canonicalize_gap_records(
-        request.reality_gap_records, bound_units, created_at=created_at
+        request.reality_gap_records,
+        bound_units,
+        created_at=created_at,
+        shadow_research_archive=request.shadow_research_archive,
     )
     for failure in failure_records:
         if failure["failure_class"] == "REJECTED_REALITY_GAP" and not any(
@@ -833,6 +837,7 @@ def _canonicalize_gap_records(
     bound_units: Sequence[Mapping[str, Any]],
     *,
     created_at: str,
+    shadow_research_archive=None,
 ) -> list[dict[str, Any]]:
     known_ids = {item["experiment_id"] for item in bound_units}
     bound: list[dict[str, Any]] = []
@@ -840,7 +845,12 @@ def _canonicalize_gap_records(
     for record in records:
         payload = _plain_mapping(record)
         validate_canonical_reality_gap_record_v1(payload)
-        require_learning_surface_v1(payload["observed_surface"])
+        if shadow_research_archive is not None and payload["observed_surface"] == "SHADOW":
+            from src.experiments.eth_swap_shadow_research_v1 import require_verified_gap_v1
+
+            require_verified_gap_v1(shadow_research_archive, payload)
+        else:
+            require_learning_surface_v1(payload["observed_surface"])
         validate_research_evidence_known_at_v1(
             evidence_created_at=payload["created_at"], consumer_created_at=created_at
         )
