@@ -843,8 +843,14 @@ def test_slot1_independent_card_close_and_reentry(tmp_path, monkeypatch, kind, q
     _check_rotated_global_slot(tmp_path, monkeypatch, 1, kind, quote, settle, solo=True)
 
 
+def test_prepared_slot4_retains_csop_execution_terms(tmp_path, monkeypatch):
+    _check_rotated_global_slot(
+        tmp_path, monkeypatch, 4, "SWAP", "USDT", "USDT", base="CSOPSKHYNIX2L"
+    )
+
+
 def _check_rotated_global_slot(
-    tmp_path, monkeypatch, count, kind, quote, settle, *, delayed_mark=False, solo=False
+    tmp_path, monkeypatch, count, kind, quote, settle, *, delayed_mark=False, solo=False, base="SOL"
 ):
     from src.ops.current_mf_n5_durable_lane_assignment_persistence_v1.persistence_v1 import (
         load_completed_selection_publication_v1,
@@ -874,7 +880,7 @@ def _check_rotated_global_slot(
     xperp = kind == "XPERP"
     if xperp:
         kind = "FUTURES"
-    native = f"SOL-{quote}-SWAP" if kind == "SWAP" else f"SOL-{quote}-310919"
+    native = f"{base}-{quote}-SWAP" if kind == "SWAP" else f"{base}-{quote}-310919"
     if xperp:
         native = "SOL-USD_UM_XPERP-310919"
     if solo and native == "SOL-USDT-SWAP":
@@ -1195,6 +1201,19 @@ def _check_rotated_global_slot(
     )
     assert admit(prepared_path, now)["--ranked-slot-config"] == str(prepared_path)
     path = prepared_path
+    if count == 4:
+        profile = json.loads(path.read_bytes())
+        assigned = selection.read_ranked_run_slot_v1(profile)
+        assert assigned.prepared_slot4_session == session_id
+        for wrong in (
+            dict(profile, session_id="foreign"),
+            dict(
+                profile,
+                slot4_position_binding=dict(session_id=session_id, assignment=previous.reference()),
+            ),
+        ):
+            with pytest.raises(ValueError, match="SLOT4_PREPARED_POSITION_BINDING_MISMATCH"):
+                selection.read_ranked_run_slot_v1(wrong)
     with ranked_shadow_observation_scope_v1(path) as binding:
         prereg, go, _, token, issued = auth._issue_bundle(
             tmp_path,
@@ -1456,6 +1475,98 @@ def _check_rotated_global_slot(
         state.fill_ledger[0]["quote_currency"] == quote
         and state.fill_ledger[0]["settlement_currency"] == settle
     )
+
+    if count == 4:
+        check_prepared_slot4_position(tmp_path, path, assigned, row, now, incumbents)
+
+
+def check_prepared_slot4_position(root, path, assigned, row, now, incumbents):
+    from src.ops.ranked_slot_run_source_v1 import current_global_run_config_v1
+    from src.ops.wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_hardening_v2.full_economic_reconstruction_verifier_v2 import (
+        verify_full_economic_reconstruction_v2,
+    )
+
+    runtime = root / "slot4-comparison"
+    profile = json.loads(path.read_bytes())
+
+    # The N5 publication is held fixed. Only the existence and activity of the
+    # other runtime changes, so both executions retain identical source paths.
+    def run(peer=None):
+        step, cycles, state, quotes, move = prepare_ranked_entry(
+            runtime, path, assigned, row, short=False, start=now, price=D("2"), move=D("0.01")
+        )
+        for j in range(34):
+            if peer:
+                peer_step, _, _, peer_quotes, peer_move = peer
+                peer_quotes.now = now + j * 0.2
+                peer_quotes.mark = D("2") + j * peer_move
+                peer_step(j)
+            quotes.now = now + j * 0.2
+            quotes.mark = D("2") + (j if j < 8 else 16 - j) * move
+            step(j)
+        booked = [c for c in cycles if c.get("fill_id")]
+        assert len(booked) == 3
+        opening, closing, reentry = booked
+        first = opening["ranked_shadow_first_purchase"]["entry"]
+        if row["instId"] == "CSOPSKHYNIX2L-USDT-SWAP":
+            assert "fill_book" in first and D(first["entry_limit_usdc"]) <= 10
+        else:
+            assert "liquidity_book" in first and "fill_book" not in first
+        assert (
+            opening["ranked_shadow_first_purchase"]["entry"]["slot4_position_session"]
+            == state.session_id
+        )
+        assert closing["ranked_shadow_exit"]["opening_fill_id"] == opening["fill_id"]
+        assert D(closing["ranked_shadow_exit"]["position_after_contracts"]) == 0
+        assert (
+            reentry["ranked_shadow_first_purchase"]["entry"]["previous_exit_fill_id"]
+            == closing["fill_id"]
+        )
+        assert verify_full_economic_reconstruction_v2(
+            cycle_ledger=cycles,
+            fill_ledger=state.fill_ledger,
+            final_portfolio_snapshot=state.portfolio.snapshot(),
+            economic_metrics=state.portfolio.economic_metrics().to_dict(),
+        ).ok
+        return state.fill_ledger, state.portfolio.snapshot()
+
+    source = profile["n5_source"]
+    peer_lane = Path(source["topology_root"]) / "LANE_1"
+    parked = root / "parked-peer-selection"
+    peer_lane.rename(parked)
+    try:
+        solo = run()
+        assert not peer_lane.exists()
+    finally:
+        parked.rename(peer_lane)
+    runtime.rename(root / "solo-result")
+    template = dict(profile, lane="LANE_1", session_id="other-shadow-session")
+    del template["slot4_position_binding"]
+    cfg = current_global_run_config_v1(
+        template,
+        topology_root=Path(source["topology_root"]),
+        ranking_root=Path(source["ranking_root"]),
+        universe_root=Path(source["universe_root"]),
+        revision=source["repository_sha"],
+    )
+    other = root / "other-slot.json"
+    other.write_text(json.dumps(cfg))
+    peer_slot = selection.read_ranked_run_slot_v1(cfg)
+    inventory = next(
+        r for r in incumbents if r["instId"] == peer_slot.instrument.venue_native_inst_id
+    )
+    peer = prepare_ranked_entry(
+        root / "other-runtime",
+        other,
+        peer_slot,
+        dict(inventory, maxMktSz="1000", ctMult="1"),
+        short=False,
+        start=now,
+        price=D("2"),
+        move=D("0.01"),
+    )
+    assert run(peer) == solo
+    assert peer[2].fill_ledger
 
 
 def check_independent_preparation(root, source, assigned, row, now, monkeypatch):

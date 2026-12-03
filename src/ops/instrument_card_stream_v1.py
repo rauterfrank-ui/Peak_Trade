@@ -814,9 +814,14 @@ def ranked_shadow_slot_budget_v1(state, lane, policy, valuation, *, assignment=N
     opening_basis = {}
     if snap["applied_fill_ids"]:
         if (
-            lane == "LANE_1"
-            and assignment is not None
-            and assignment.independent_shadow_session == state.session_id
+            assignment is not None
+            and bool(state.session_id)
+            and (
+                lane == "LANE_1"
+                and assignment.independent_shadow_session == state.session_id
+                or lane == "LANE_4"
+                and assignment.prepared_slot4_session == state.session_id
+            )
         ):
             first = state.fill_ledger[0]
             opening = state.cycle_ledger[first["cycle_index"] - 1]

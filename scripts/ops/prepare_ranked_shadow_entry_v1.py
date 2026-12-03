@@ -52,6 +52,10 @@ def prepare(folder, source_root):
         )
     admission = read_shadow_entry_admission_v1(config, assignment)
     admission.require_current_v1(time())
+    if lane == "LANE_4" and assignment.global_assignment:
+        config["slot4_position_binding"] = dict(
+            session_id=session, assignment=assignment.reference()
+        )
     base = source_root / "Shadowbindung"
     if assignment.global_assignment:
         base = base / assignment.selection.integrity_digest
