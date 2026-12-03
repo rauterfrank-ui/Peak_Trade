@@ -1,22 +1,24 @@
 {
   "schema": "peaktrade.exact_source_transition.v1",
-  "pull_request": 7514,
-  "candidate_source_commit": "108795a0f6b33e1bc88a64c978f2877406196f2a",
+  "pull_request": 7516,
+  "candidate_source_commit": "ee33fd9fde9a05889eca73dc411ea8b99a78b76c",
   "runtime_authorization_effect": "NONE",
-  "operating_delta_sha256": "c33a512c78757aec4beeef7de17bdeb3163a67a90bd3049ded519747ca05e7b1",
+  "operating_delta_sha256": "903498c631754dc63eb1da1c075399326d9f7832fefb74b81a9b1289139778e2",
   "operating_paths": [
+    "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
     "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
+    "docs/system_atlas/policy_projection.py",
     "src/ops/bounded_peaktrade_system_composition_v1/paper_card_deferral_v1.py",
-    "src/ops/instrument_card_stream_v1.py",
-    "src/ops/integrated_paper_shadow_observation_wallclock_session_execution_v1/network_boundary_guard_v1.py",
-    "src/ops/integrated_paper_shadow_observation_wallclock_session_execution_v1/session_runtime_v1.py",
-    "src/ops/master_v2_card_precheck_v1.py",
-    "src/ops/okx_native_instrument_and_mark_price_runtime_binding_fail_closed_v1/i17_shadow_instrument_v1.py",
-    "src/ops/ranked_shadow_entry_selection_v1.py",
-    "src/ops/ranked_shadow_first_purchase_v1.py",
-    "src/ops/ranked_swap_shadow_observation_v1.py",
-    "src/ops/wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_hardening_v2/hardening_cycle_bridge_v2.py"
+    "src/ops/btc_demo_offline_trading_host_v1.py",
+    "src/ops/btc_demo_runtime_v1.py",
+    "src/ops/first_entry_mark_clock_v2.py",
+    "src/ops/master_v2_card_precheck_v1.py"
   ],
-  "n1_delta_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-  "n1_paths": []
+  "n1_delta_sha256": "a060220e34d2b5997cf2b09259f171a2b7594aeafa2051367a274aa5fb591be8",
+  "n1_paths": [
+    "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
+    "docs/system_atlas/policy_projection.py",
+    "src/ops/btc_demo_offline_trading_host_v1.py",
+    "src/ops/btc_demo_runtime_v1.py"
+  ]
 }
