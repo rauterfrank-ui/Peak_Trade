@@ -1587,6 +1587,21 @@
       "sha256": "9885e7554c76535ee18f85eeb6de9872a74b6950e36cf72fd3068681bacfecdd"
     },
     {
+      "path": "docs/ops/testbetrieb/README.md",
+      "before_sha256": null,
+      "sha256": "1027b5e7dcb7cf53f5d26432c15359d7f7021aa7927456bcb240c8d45f752155"
+    },
+    {
+      "path": "docs/ops/testbetrieb/shadow/slot-1/v1/Slot-1-Abnahme.json",
+      "before_sha256": null,
+      "sha256": "505747234fef7d1117d52f639e48f924f895a3a9cf47e7693bb90cf09aa11f90"
+    },
+    {
+      "path": "docs/ops/testbetrieb/shadow/slot-1/v1/Slot-1-Referenz.md",
+      "before_sha256": null,
+      "sha256": "fd5c9d67304d83a4c3c81267c6953430a802aa0d6ae4c272d678135657ee9d9b"
+    },
+    {
       "path": "docs/research/FULL_CANONICAL_SYSTEM_BACKTEST_PARITY_GAP_ASSESSMENT_EXECUTION_V0.md",
       "before_sha256": "e8f894f27cbb0b3e27b7eb776e8cf1c4c56a641b3712b57384a43c579b246595",
       "sha256": "34a81c24753f2fa408a7e4522bd28f30455b95725d6347ed9e8ff8f11bfeeb4e"
