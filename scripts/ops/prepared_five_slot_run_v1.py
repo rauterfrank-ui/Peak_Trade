@@ -154,7 +154,13 @@ def _planned_native_id(number, fixed_native, prepared_path):
     return read_ranked_run_slot_v1(config).instrument.venue_native_inst_id
 
 
-def prepare_v1(folder, *, now=None, global_sources=None, fixed_test_cohort=False):
+def _planned_slots(ranking_slots_only):
+    return tuple(s for s in SLOTS if not ranking_slots_only or s[0] != 3)
+
+
+def prepare_v1(
+    folder, *, now=None, global_sources=None, fixed_test_cohort=False, ranking_slots_only=False
+):
     folder = folder.resolve(strict=True)
     code = inspect_code_provenance_v1(REPO)
     slots, hashes = [], {}
@@ -164,7 +170,9 @@ def prepare_v1(folder, *, now=None, global_sources=None, fixed_test_cohort=False
         read(path) if path.suffix == ".json" else path.read_bytes()
         hashes[str(path)] = sha256(path.read_bytes()).hexdigest()
 
-    for number, native, surface, offset, minutes in SLOTS:
+    require(not ranking_slots_only or fixed_test_cohort, "FOUR_SLOT_FIXED_COHORT_REQUIRED")
+    schedule = _planned_slots(ranking_slots_only)
+    for number, native, surface, offset, minutes in schedule:
         lane = folder / f"LANE_{number}"
         prepared = read(lane / "vorbereitung.json")
         global_config = None
@@ -296,11 +304,12 @@ def prepare_v1(folder, *, now=None, global_sources=None, fixed_test_cohort=False
         )
     roots = [Path(slot["entry_input"]).parent.parent for slot in slots]
     require(
-        len(set(roots)) == len(set(s["session_id"] for s in slots)) == 5,
+        len(set(roots)) == len(set(s["session_id"] for s in slots)) == len(schedule),
         "FIVE_SLOT_SESSION_ISOLATION_REQUIRED",
     )
     result = dict(
         schema="prepared_five_slot_run.v1",
+        **({"slot_scope": "RANKING_SLOTS_ONLY"} if ranking_slots_only else {}),
         **({"instrument_selection": "FIXED_PREPARED_TEST_COHORT"} if fixed_test_cohort else {}),
         authority="NONE",
         status="PREPARED_NO_START"
@@ -321,7 +330,11 @@ def prepare_v1(folder, *, now=None, global_sources=None, fixed_test_cohort=False
             else "current Cap21/22/23 per entry, original fixed N5 occupancy retained",
             "Paper opening account, public USDC conversion and Cap24",
             "Shadow time-bound original preregistration, GO and confirmation; tick Cap24 and G17",
-            "BTC original explicit start, existing signer, account and public data at runtime",
+            *(
+                ["BTC original explicit start, existing signer, account and public data at runtime"]
+                if not ranking_slots_only
+                else []
+            ),
         ],
         follow_up="Test evidence is retained in its original slot archive.",
     )
@@ -349,8 +362,14 @@ def verify_plan_v1(plan, *, code):
         code.git_sha == plan["repository_sha"] and code.working_tree_status == "CLEAN",
         "FIVE_SLOT_CLEAN_PREPARED_REVISION_REQUIRED",
     )
+    ranking_slots_only = plan.get("slot_scope") == "RANKING_SLOTS_ONLY"
     require(
-        len(plan["slots"]) == 5
+        not ranking_slots_only or plan.get("instrument_selection") == "FIXED_PREPARED_TEST_COHORT",
+        "FOUR_SLOT_FIXED_COHORT_REQUIRED",
+    )
+    schedule = _planned_slots(ranking_slots_only)
+    require(
+        len(plan["slots"]) == len(schedule)
         and all(
             (
                 slot["number"],
@@ -374,7 +393,7 @@ def verify_plan_v1(plan, *, code):
                 MODULES[surface],
                 MODES[surface],
             )
-            for slot, (n, native, surface, offset, minutes) in zip(plan["slots"], SLOTS)
+            for slot, (n, native, surface, offset, minutes) in zip(plan["slots"], schedule)
         ),
         "FIVE_SLOT_FIXED_PLAN_CHANGED",
     )
@@ -635,6 +654,11 @@ def main(argv=None):
         action="store_true",
         help="Keep the four instruments in the source templates as the test subjects across ranking and code revisions.",
     )
+    parser.add_argument(
+        "--ranking-slots-only",
+        action="store_true",
+        help="Prepare exactly slots 1, 2, 4 and 5 of the fixed test cohort.",
+    )
     parser.add_argument("--run", action="store_true")
     parser.add_argument("--start-bundle", type=Path)
     for source in ("topology", "ranking", "universe"):
@@ -652,6 +676,7 @@ def main(argv=None):
             not args.plan
             or not args.start_bundle
             or args.preparation_folder
+            or args.ranking_slots_only
             or args.fixed_test_cohort
         ):
             parser.error("--run requires --plan and --start-bundle")
@@ -678,6 +703,7 @@ def main(argv=None):
             args.preparation_folder,
             global_sources=sources or None,
             fixed_test_cohort=args.fixed_test_cohort,
+            ranking_slots_only=args.ranking_slots_only,
         )
     print(json.dumps(result, indent=2, ensure_ascii=False, allow_nan=False))
     return 2 if args.run and any(slot["status"] != "COMPLETED" for slot in result["slots"]) else 0

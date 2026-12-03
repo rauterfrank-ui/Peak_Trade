@@ -375,3 +375,64 @@ def test_shared_generation_expires_and_changes_during_last_binding(
             r["current_global_rank"] is None
             for r in report(source)["prepared_instruments"].values()
         )
+
+
+def test_four_slot_scheduler_keeps_offsets_and_never_dispatches_btc(monkeypatch):
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+
+    five = companion.runner
+    code = SimpleNamespace(git_sha="offline", working_tree_status="CLEAN")
+    monkeypatch.setattr(five, "inspect_code_provenance_v1", lambda repo: code)
+    slots = [
+        dict(
+            number=n,
+            lane_id=f"LANE_{n}",
+            native_id=native,
+            surface=surface,
+            offset_seconds=offset * 60,
+            duration_seconds=duration * 60,
+            global_slot_config={"native_instrument_id": native},
+            producer=dict(module=five.MODULES[surface], mode=five.MODES[surface]),
+        )
+        for n, native, surface, offset, duration in five.SLOTS
+        if n != 3
+    ]
+    plan = dict(
+        repository_sha=code.git_sha,
+        slot_scope="RANKING_SLOTS_ONLY",
+        instrument_selection="FIXED_PREPARED_TEST_COHORT",
+        slots=slots,
+    )
+    plan["plan_digest"] = five.digest_v1(plan)
+    now = 1700000100.0
+
+    def iso(t):
+        return datetime.fromtimestamp(t, timezone.utc).isoformat()
+
+    bundle = dict(
+        action="START_PREPARED_FIVE_SLOT_RUN",
+        plan_digest=plan["plan_digest"],
+        t0=iso(now),
+        expires_at_utc=iso(now + 60),
+        admission_wait_until_utc=iso(now + 11000),
+    )
+    with pytest.raises(ValueError, match="COHORT_SUPPLIER_REQUIRED"):
+        five.run_five_slots_v1(plan, bundle)
+
+    def drive(plan, slot, scheduled, until, *, run_slot):
+        return dict(slot=slot["number"], offset=scheduled - now)
+
+    result = five.run_five_slots_v1(
+        plan,
+        bundle,
+        clock=lambda: now,
+        ranked_companion=SimpleNamespace(drive=drive),
+        run_slot=lambda *a, **kw: pytest.fail("Unexpected ordinary dispatch"),
+    )
+    assert [(s["slot"], s["offset"]) for s in result["slots"]] == [
+        (1, 0),
+        (2, 1200),
+        (4, 3600),
+        (5, 4800),
+    ]
