@@ -428,9 +428,11 @@ def run_command(args, argv):
         ]
         return supervise(
             root,
-            lambda post: subprocess.run(
-                [*command, "--restart-worker", "successor" if post else "original"], cwd=REPO
-            ).returncode,
+            lambda post: (
+                subprocess.run(
+                    [*command, "--restart-worker", "successor" if post else "original"], cwd=REPO
+                ).returncode
+            ),
         )
     recovering = args.restart_worker == "successor"
     prereg = parse_preregistration_contract_v1(_read(args.preregistration.resolve()))
@@ -442,9 +444,11 @@ def run_command(args, argv):
         profile=args.ranked_slot_config.resolve(),
         grant=args.restart_authorization.resolve(),
         recovering=recovering,
-        token_loader=lambda: load_confirm_token_from_file_v1(args.restart_confirm_token_file)
-        if recovering
-        else _load_token(args),
+        token_loader=lambda: (
+            load_confirm_token_from_file_v1(args.restart_confirm_token_file)
+            if recovering
+            else _load_token(args)
+        ),
         original_prereg=prereg,
         original_go=parse_operator_go_contract_v1(_read(args.operator_go.resolve())),
         runtime_options=dict(environ=os.environ, repo_root=REPO),
