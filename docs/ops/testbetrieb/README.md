@@ -23,6 +23,16 @@ Slot 2 startet als eigenständige Paper-Sitzung mit seiner veröffentlichten N5-
 
 Das lokale Prüfarchiv `ake-slot2-neustart-pVo1ma5d` unter `offline-replays` enthält den Prüfablauf und die Sitzungsbelege. Der SHA-256 des Umkehrbuchungsbelegs ist `20e4d077d48c1cb3c63ff665f8a922ab039b895e8077d4e1764a858ec3438bf0`. Geprüft wurde die Wiederaufnahme einer vor der Ausführung zurückgestellten Umkehr.
 
+### Prozessabbruch an der Umkehrbuchung
+
+Drei weitere Offline-Läufe am Quellstand `57723d228` verwendeten dieselbe AKE-Paketfolge und den beschriebenen Tiefenengpass. Die Paketnummern sind die nullbasierten Indizes der zeitlich sortierten Aufnahmen im Replay.
+
+- **Abbruch unmittelbar nach dem Schreiben.** Im Archiv `ake-slot2-buchungsabbruch-QJ0fv6Rn` existierte beim Abbruch der Umkehrbeleg, aber erst die ursprüngliche Short-Episode. Beim Neustart stellte Paper die Long-Folgeepisode aus dem Beleg her. Die erneute Lieferung des gebuchten Ticks ergab zwei Fills einschließlich Ersteinstieg und 330 Long.
+- **Abbruch unmittelbar vor dem Schreiben, gleicher Tick.** Im Archiv `ake-slot2-vor-buchung-u9u2c5Ny` existierte beim Abbruch noch kein Umkehrbeleg. Bei erneuter Lieferung von Paket 117 entsprach der gespeicherte Beleg vollständig der vor dem Abbruch berechneten Buchung. Eine weitere Lieferung desselben Ticks ließ Position, Buchungsbeleg und Fill-Anzahl unverändert.
+- **Abbruch unmittelbar vor dem Schreiben, neuer Tick.** Im Archiv `ake-slot2-neuer-tick-oBnORDor` wurde Paket 117 nach dem Neustart übersprungen. Die Funding-Prüfung wies Paket 118 ab. Nach einem weiteren Prozessstart buchte Paket 119 unter derselben Entscheidungs-ID und demselben Siegel 669 Kontrakte zu 0,0007317 USDT. Alle 13 Quellenprüfsummen im Buchungsbeleg gehörten zu Paket 119. Der abschließende Wiederholungstick ergab `WAITING_FOR_NEW_MARK`, zwei Fills und 24,919842915 USDT Equity.
+
+Jedes dieser lokalen Prüfarchive unter `offline-replays` enthält den Prüfablauf und die SHA-256-Prüfsumme der bestätigten Buchung in `first-booking.sha256`.
+
 ## Shadow-Test auf Slot 4
 
 [Eigenständige Kette und Offline-Prüfung](shadow/slot-4/v1/Slot-4-Referenz.md) für das in der Sitzung vorbereitete Ranking-Instrument.
