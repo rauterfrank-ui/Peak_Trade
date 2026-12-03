@@ -279,10 +279,9 @@ def _verify_typed_cycle_bindings(
                 if (
                     session["lane_id"] not in ("LANE_1", "LANE_4")
                     or native.lower() != native_key
-                    or (exchange, quote, expected_type, contract_type, settlement)
+                    or (exchange, expected_type, contract_type, settlement)
                     != (
                         "okx_eea",
-                        settlement,
                         venue["instrument_type"],
                         venue["contract_family"],
                         venue["settlement_currency"],
@@ -365,6 +364,16 @@ def _verify_typed_cycle_bindings(
                 )
             ):
                 raise ValueError("DDO_SHADOW_SESSION_SCOPE_MISMATCH")
+        for cycle in typed_cycles:
+            purchase = cycle.get("ranked_shadow_first_purchase")
+            if purchase is not None and (
+                session.get("ranked_shadow_component") is not None
+                or "global_assignment" in purchase
+            ):
+                if not session.get("ranked_shadow_component") or purchase.get(
+                    "global_assignment"
+                ) != session.get("n5_assignment"):
+                    raise ValueError("DDO_SHADOW_PREREGISTRATION_SCOPE_MISMATCH")
         marks = {}
         for mark in load_bridge_cycle_ledger_v1(root / "market_data_sequence.jsonl"):
             seq = mark["sequence"]

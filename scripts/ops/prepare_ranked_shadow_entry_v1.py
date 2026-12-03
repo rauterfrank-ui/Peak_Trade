@@ -12,6 +12,7 @@ from src.ops.ranked_shadow_entry_selection_v1 import inspect_ranked_shadow_entry
 from src.ops.ranked_slot_run_source_v1 import (
     read_ranked_run_slot_v1,
     read_shadow_entry_admission_v1,
+    validated_global_entry_config_v1,
 )
 
 
@@ -24,12 +25,18 @@ def prepare(folder, source_root):
     config = read(folder / "slot.json")
     lane, session = config["lane"], config["session_id"]
     inputs = read(source_root / "zulassungspruefung.json")
-    rows = [row for row in inputs["shadow_slots"] if row["zuweisung"]["lane_id"] == lane]
+    rows = [
+        row
+        for row in inputs["shadow_slots"]
+        if row.get("lane", row.get("zuweisung", {}).get("lane_id")) == lane
+    ]
     if len(rows) != 1 or rows[0]["session"] != session or config["surface"] != "SHADOW":
         raise ValueError("SHADOW_SESSION_MISMATCH")
     row = rows[0]
     if row["status"] != "CAP23_ACTIVE":
         raise ValueError(row.get("reason") or row["status"])
+    template_native = config["native_instrument_id"]
+    config = validated_global_entry_config_v1(config, inputs, row)
     config["shadow_entry_admission"] = dict(
         occupancy=row["zuweisung"],
         selection_root=row["selection_root"],
@@ -45,16 +52,25 @@ def prepare(folder, source_root):
         )
     admission = read_shadow_entry_admission_v1(config, assignment)
     admission.require_current_v1(time())
-    path = source_root / "Shadowbindung" / session / "slot-gebunden.json"
+    base = source_root / "Shadowbindung"
+    if assignment.global_assignment:
+        base = base / assignment.selection.integrity_digest
+    path = base / session / "slot-gebunden.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     immutable_json_v1(path, config)
     check = inspect_ranked_shadow_entry_selection_v1(path, now=time())
     if check["blockers"] != ["SHADOW_ENTRY_CAP24_MISSING"]:
         raise ValueError(str(check["blockers"]))
     prepared = read(folder / "vorbereitung.json")
-    if (prepared["sitzung"], prepared["instrument"], prepared["modus"]) != (
+    if (
+        prepared["sitzung"],
+        prepared["instrument"],
+        prepared["modus"],
+    ) != (
         session,
-        assignment.instrument.venue_native_inst_id,
+        template_native
+        if assignment.global_assignment
+        else assignment.instrument.venue_native_inst_id,
         "SHADOW",
     ):
         raise ValueError("SHADOW_PRODUCER_SCOPE_MISMATCH")

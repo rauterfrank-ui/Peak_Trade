@@ -28,6 +28,7 @@ from src.ops.current_mf_n5_isolated_lane_instance_topology_v1.constants_v1 impor
 from src.ops.ranked_slot_run_source_v1 import (
     read_paper_entry_admission_v1,
     read_ranked_paper_slot_v1,
+    validated_global_entry_config_v1,
 )
 from src.ops.productive_reconciliation_runtime_binding_v1.models_v1 import PortfolioTruthSnapshotV1
 from src.ops.single_selected_future_runtime_binding_v1.binding_gate_v1 import (
@@ -58,6 +59,17 @@ def prepare(check, *, folder=None, evidence_base=None):
         raise ValueError("PAPER_ENTRY_SLOT_FOLDER_REQUIRED")
     cfg = read(folder / "slot.json")
     lane = cfg["lane"]
+    template_native = cfg["native_instrument_id"]
+    data = read(check / "zulassungspruefung.json")
+    rows = [
+        r
+        for r in data["paper_slots"]
+        if r.get("lane", r.get("zuweisung", {}).get("lane_id")) == lane
+    ]
+    require(len(rows) == 1 and rows[0]["session"] == cfg["session_id"], "FOREIGN_CAP23_SESSION")
+    row = rows[0]
+    require(row["status"] == "CAP23_ACTIVE", "NO_CAP23")
+    cfg = validated_global_entry_config_v1(cfg, data, row)
     expected = {"LANE_2": "UP-USD_UM_XPERP-310919", "LANE_5": "OL-USD_UM_XPERP-310912"}
     require(
         lane in expected
@@ -68,10 +80,6 @@ def prepare(check, *, folder=None, evidence_base=None):
         ),
         "RANKED_PAPER_SCOPE",
     )
-    data = read(check / "zulassungspruefung.json")
-    row = next(row for row in data["paper_slots"] if row["zuweisung"]["lane_id"] == lane)
-    require(row["session"] == cfg["session_id"], "FOREIGN_CAP23_SESSION")
-    require(row["status"] == "CAP23_ACTIVE", "NO_CAP23")
     source = dict(
         occupancy=row["zuweisung"],
         selection_root=row["selection_root"],
@@ -101,7 +109,13 @@ def prepare(check, *, folder=None, evidence_base=None):
             producer["module"],
             producer["mode"],
         )
-        == (session, slot.native_id, "PAPER_EXCHANGE", MODULES["PAPER_EXCHANGE"], "run"),
+        == (
+            session,
+            template_native if origin.global_assignment else slot.native_id,
+            "PAPER_EXCHANGE",
+            MODULES["PAPER_EXCHANGE"],
+            "run",
+        ),
         "PAPER_PRODUCER_SCOPE_MISMATCH",
     )
     target = Path(producer["arguments"]["--run-root"])
@@ -113,6 +127,9 @@ def prepare(check, *, folder=None, evidence_base=None):
     if evidence_base is not None:
         binding_state = evidence_base.resolve(strict=True) / session
         binding_state.mkdir(mode=0o700, exist_ok=True)
+    if origin.global_assignment:
+        binding_state = binding_state / "generations" / origin.selection.integrity_digest / session
+        binding_state.mkdir(mode=0o700, parents=True, exist_ok=True)
     output = binding_state / "cap24" / lane
     account_file = binding_state / "paper-opening.json"
     pointer = binding_state / "paper-opening-source.json"
@@ -132,7 +149,7 @@ def prepare(check, *, folder=None, evidence_base=None):
             admission.require_binding_v1(bound)
             _verify_renewed_paper_cap24(existing, output, origin, admission, bound)
             print(lane, slot.native_id, "Vorhandene Einstiegsbindung geprüft")
-            return
+            return binding_state / "slot-gebunden.json"
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
         capture = binding_state / ("opening-market-" + stamp)
         capture.mkdir(mode=0o700)
@@ -211,6 +228,11 @@ def prepare(check, *, folder=None, evidence_base=None):
             reconciliation_state_root=recon,
             observed_portfolio=observed,
             expected_selection_integrity_digest=source["selection_digest"],
+            **(
+                {"expected_selection_config_digest": admission.selection.config_digest}
+                if origin.global_assignment
+                else {}
+            ),
             mark_price_by_native_id={slot.native_id: str(market.mark)},
         )
         require(gate.ok and gate.alpha_enabled and gate.bound is not None, str(gate.blockers))
@@ -250,6 +272,8 @@ def prepare(check, *, folder=None, evidence_base=None):
             gate.reconciliation_result["classification"],
             admission.selection.valid_until,
         )
+
+        return binding_state / "slot-gebunden.json"
 
 
 if __name__ == "__main__":

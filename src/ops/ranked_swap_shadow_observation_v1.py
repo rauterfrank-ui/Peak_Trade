@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from hashlib import sha256
 import json
 from math import isfinite
-from decimal import DecimalException
+from decimal import Decimal, DecimalException
 from pathlib import Path
 from trading.master_v2.canonical_volatility_typed_runtime_producer_scaffold_v1 import (
     CanonicalVolatilityTypedRuntimeProducerScaffoldV1,
@@ -54,6 +54,12 @@ class RankedSwapObservationV1:
     source_observations: dict
     instrument_type: str = "SWAP"
     expiry_unix: float | None = None
+    quote_currency: str = "USDT"
+    settlement_currency: str = "USDT"
+
+    @property
+    def fx_source_pair(self):
+        return ranked_fx_source_v1(self.canonical_id.split(":")[2], self.quote_currency)
 
     def cost_context_deadline(self):
         if self.expiry_unix is not None:
@@ -218,6 +224,42 @@ def collect_ranked_swap_observation_v1(assignment, output: Path, clock, *, trans
         observations,
         i.instrument_type,
         expiry,
+        i.quote_currency,
+        i.settlement_currency,
+    )
+
+
+def ranked_quote_key_v1(legacy_key, quote):
+    # Existing USDT archives retain their original field names.
+    return legacy_key if quote == "USDT" else legacy_key.replace("usdt", "quote")
+
+
+def ranked_fx_source_v1(base, quote):
+    # For equal currencies the fresh underlying index witnesses the quote identity.
+    return f"{base}-{quote}" if quote == "USDC" else f"USDC-{quote}"
+
+
+def _quote_fx_v1(payload, epoch, digest, base, quote):
+    from src.ops.governed_productive_monetary_normalization_v1.contracts_v1 import (
+        conversion_edge_digest_v1,
+    )
+    from src.ops.exit_policy_producer_binding_v1.models_v1 import canonical_digest_v1
+
+    if quote == "USDT":
+        edge = _fx_edge(payload, epoch, digest)
+        return edge.normalized_rate, conversion_edge_digest_v1(edge)
+    row = _one(payload, ranked_fx_source_v1(base, quote))
+    price = _decimal(row["idxPx"], positive=True)
+    rate = Decimal(1) if quote == "USDC" else Decimal(1) / price
+    return rate, canonical_digest_v1(
+        dict(
+            source=digest,
+            epoch=epoch,
+            pair=row["instId"],
+            source_currency=quote,
+            target_currency="USDC",
+            rate=str(rate),
+        )
     )
 
 
@@ -240,17 +282,17 @@ def _fx_edge(payload, epoch, digest):
     )
 
 
-def observe_ranked_entry_fx_v1(assignment, market, cycle, *, transport, clock, admission=None):
+def observe_ranked_entry_fx_v1(
+    assignment, market, cycle, *, transport, clock, admission=None, base_per_contract=None
+):
     """Value the original native mark for this entry decision only. Never mutate a portfolio."""
     from urllib.parse import parse_qs, urlsplit
 
     from src.ops.governed_productive_monetary_normalization_v1.constants_v1 import (
         USDT_USDC_ENDPOINT,
-        USDT_USDC_SOURCE_IDENTITY,
     )
     from src.ops.governed_productive_monetary_normalization_v1.contracts_v1 import (
         MonetaryNormalizationError,
-        conversion_edge_digest_v1,
     )
     from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.constants_v1 import (
         CANONICAL_HOST,
@@ -260,6 +302,9 @@ def observe_ranked_entry_fx_v1(assignment, market, cycle, *, transport, clock, a
         return None
     selected = assignment if admission is None else admission
     instrument = selected.instrument
+    global_slot = getattr(assignment, "global_assignment", False)
+    quote = instrument.quote_currency
+    source_pair = ranked_fx_source_v1(instrument.base_currency, quote)
     if (
         (
             instrument.venue_native_inst_id,
@@ -267,7 +312,12 @@ def observe_ranked_entry_fx_v1(assignment, market, cycle, *, transport, clock, a
             instrument.quote_currency,
             instrument.settlement_currency,
         )
-        != (market.native_id, market.canonical_id, "USDT", "USDT")
+        != (
+            market.native_id,
+            market.canonical_id,
+            market.quote_currency if global_slot else "USDT",
+            market.settlement_currency if global_slot else "USDT",
+        )
         or transport.venue_instrument_id != market.native_id
         or selected.lane_id != assignment.lane_id
         or (
@@ -289,7 +339,7 @@ def observe_ranked_entry_fx_v1(assignment, market, cycle, *, transport, clock, a
         mark_sha256=market.source_hashes["mark"],
         market_event_unix=market.market_event_unix,
     )
-    query = {"instId": USDT_USDC_SOURCE_IDENTITY}
+    query = {"instId": source_pair}
     started = clock()
     response = transport.get_json(USDT_USDC_ENDPOINT, query)
     received = clock()
@@ -314,25 +364,29 @@ def observe_ranked_entry_fx_v1(assignment, market, cycle, *, transport, clock, a
             response.status != 200
             or response.path != USDT_USDC_ENDPOINT
             or (url.scheme, url.netloc, url.path) != ("https", CANONICAL_HOST, USDT_USDC_ENDPOINT)
-            or parse_qs(url.query, keep_blank_values=True)
-            != {"instId": [USDT_USDC_SOURCE_IDENTITY]}
+            or parse_qs(url.query, keep_blank_values=True) != {"instId": [source_pair]}
             or json.loads(raw) != response.payload
             or response.payload.get("code") != "0"
             or not market.mark_acquired_unix <= started <= received
         ):
             raise ValueError("I17_SWAP_ENTRY_FX_GET_MISMATCH")
-        row = _one(response.payload, USDT_USDC_SOURCE_IDENTITY)
+        row = _one(response.payload, source_pair)
         _fresh(row, received, received, classify_live_mark_price_freshness_v1)
         mark_row = _one(market.source_observations["mark"].payload, market.native_id)
         _fresh(mark_row, market.mark_acquired_unix, received, classify_live_mark_price_freshness_v1)
         mark = _decimal(mark_row["markPx"], positive=True)
         epoch = datetime.fromtimestamp(received, timezone.utc).isoformat()
-        edge = _fx_edge(response.payload, epoch, digest)
+        rate, edge_digest = _quote_fx_v1(
+            response.payload, epoch, digest, instrument.base_currency, quote
+        )
         if not getattr(instrument, "base_currency", None) or (
             getattr(instrument, "contract_value_currency", None) != instrument.base_currency
         ):
             raise ValueError("I17_SWAP_NATIVE_CONTRACT_UNIT_UNPROVEN")
-        contract_value = _decimal(getattr(instrument, "contract_value", None), positive=True)
+        contract_value = _decimal(
+            base_per_contract if base_per_contract is not None else instrument.contract_value,
+            positive=True,
+        )
         minimum = _decimal(getattr(instrument, "minimum_order_size", None), positive=True)
         lot = _decimal(getattr(instrument, "lot_size", None), positive=True)
         if minimum % lot:
@@ -342,15 +396,22 @@ def observe_ranked_entry_fx_v1(assignment, market, cycle, *, transport, clock, a
             status="OBSERVED",
             valuation_epoch=epoch,
             original_fx_sha256=digest,
-            edge_digest=conversion_edge_digest_v1(edge),
-            usdc_per_usdt=str(edge.normalized_rate),
-            mark_usdt_per_base=str(mark),
-            mark_usdc_per_base=str(mark * edge.normalized_rate),
+            edge_digest=edge_digest,
+            **{
+                ranked_quote_key_v1("usdc_per_usdt", quote): str(rate),
+                ranked_quote_key_v1("mark_usdt_per_base", quote): str(mark),
+            },
+            **(
+                {"quote_currency": quote, "settlement_currency": instrument.settlement_currency}
+                if quote != "USDT" or instrument.settlement_currency != quote
+                else {}
+            ),
+            mark_usdc_per_base=str(mark * rate),
             base_currency=instrument.base_currency,
             base_per_contract=str(contract_value),
             minimum_contracts=str(minimum),
             lot_size_contracts=str(lot),
-            minimum_mark_notional_usdc=str(mark * contract_value * minimum * edge.normalized_rate),
+            minimum_mark_notional_usdc=str(mark * contract_value * minimum * rate),
         )
     except (MonetaryNormalizationError, KeyError, ValueError, TypeError, DecimalException) as exc:
         return dict(ref, status="UNAVAILABLE", original_fx_sha256=digest, reason=str(exc))
@@ -413,7 +474,6 @@ def prepare_ranked_card_inputs_v1(entry, market, session_id):
     )
     from src.ops.governed_productive_monetary_normalization_v1.constants_v1 import (
         USDT_USDC_ENDPOINT,
-        USDT_USDC_SOURCE_IDENTITY,
     )
     from src.ops.governed_productive_monetary_normalization_v1.contracts_v1 import (
         MonetaryNormalizationError,
@@ -487,15 +547,17 @@ def prepare_ranked_card_inputs_v1(entry, market, session_id):
                 entry.card_window = None
                 raise ValueError("SHADOW_CARD_WINDOW_SOURCE_CHANGED")
 
+    quote = slot.instrument.quote_currency
+    source_pair = ranked_fx_source_v1(slot.instrument.base_currency, quote)
     payload, fx = _card_source(
         market,
         "card-fx",
-        (USDT_USDC_ENDPOINT, {"instId": USDT_USDC_SOURCE_IDENTITY}),
+        (USDT_USDC_ENDPOINT, {"instId": source_pair}),
         entry.transport,
         entry.clock,
     )
     now = entry.clock()
-    row = _one(payload, USDT_USDC_SOURCE_IDENTITY)
+    row = _one(payload, source_pair)
     if int(now // 60) * 60 - 60 != c1:
         raise ValueError("SHADOW_CARD_WINDOW_MINUTE_MISMATCH")
     _fresh(row, fx["received_at_unix"], now, classify_live_mark_price_freshness_v1)
@@ -512,8 +574,12 @@ def prepare_ranked_card_inputs_v1(entry, market, session_id):
         classify_live_best_bid_ask_freshness_v1,
     )
     try:
-        edge = _fx_edge(
-            payload, datetime.fromtimestamp(now, timezone.utc).isoformat(), fx["sha256"]
+        rate, _ = _quote_fx_v1(
+            payload,
+            datetime.fromtimestamp(now, timezone.utc).isoformat(),
+            fx["sha256"],
+            slot.instrument.base_currency,
+            quote,
         )
     except MonetaryNormalizationError as exc:
         raise ValueError(str(exc)) from exc
@@ -528,10 +594,10 @@ def prepare_ranked_card_inputs_v1(entry, market, session_id):
         window_directory=window.directory.name,
         windows=window.sources,
         fx=fx,
-        usdc_per_usdt=str(edge.normalized_rate),
+        **{ranked_quote_key_v1("usdc_per_usdt", quote): str(rate)},
         mark_usdc_per_base=str(
             _decimal(market.source_observations["mark"].payload["data"][0]["markPx"], positive=True)
-            * edge.normalized_rate
+            * rate
         ),
     )
     immutable_json_v1(market.receipt_path.parent / "card-inputs.json", receipt)

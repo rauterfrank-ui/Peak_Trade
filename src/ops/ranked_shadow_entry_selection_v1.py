@@ -145,11 +145,17 @@ def observe_ranked_shadow_positions_v1(state, assignment, *, session_id, now):
     ):
         raise ValueError("SHADOW_PORTFOLIO_SCOPE_MISMATCH")
     return ranked_shadow_positions_from_snapshot_v1(
-        state.portfolio.snapshot(), assignment, session_id=session_id, now=now
+        state.portfolio.snapshot(),
+        assignment,
+        session_id=session_id,
+        now=now,
+        entry_budget=getattr(state, "ranked_confirmed_entry_budget", None),
     )
 
 
-def ranked_shadow_positions_from_snapshot_v1(snapshot, assignment, *, session_id, now):
+def ranked_shadow_positions_from_snapshot_v1(
+    snapshot, assignment, *, session_id, now, entry_budget=None
+):
     from src.ops.productive_reconciliation_runtime_binding_v1 import (
         PortfolioTruthSnapshotV1,
         PositionTruthV1,
@@ -188,6 +194,14 @@ def ranked_shadow_positions_from_snapshot_v1(snapshot, assignment, *, session_id
             size, lot, base = map(
                 Decimal, (instrument.contract_value, instrument.lot_size, row["quantity"])
             )
+            if getattr(assignment, "global_assignment", False) and base:
+                if (
+                    not entry_budget
+                    or entry_budget["n5_assignment"] != assignment.reference()
+                    or entry_budget["session_id"] != session_id
+                ):
+                    raise ValueError("SHADOW_POSITION_NATIVE_CONTRACT_BINDING_MISSING")
+                size = Decimal(entry_budget["base_per_contract"])
             if not all(n.is_finite() for n in (size, lot, base)) or min(size, lot) <= 0:
                 raise ValueError("SHADOW_POSITION_CONTRACT_UNIT")
             if base % (size * lot):

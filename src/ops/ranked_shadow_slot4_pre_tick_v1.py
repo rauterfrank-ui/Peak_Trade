@@ -81,7 +81,11 @@ class Slot4PreTickCheckpointV1:
             raise ValueError("SHADOW_SLOT4_CHECKPOINT_CLOCK_INVALID")
         economic = state.portfolio.snapshot()
         portfolio = ranked_shadow_positions_from_snapshot_v1(
-            economic, self.slot, session_id=self.session, now=now
+            economic,
+            self.slot,
+            session_id=self.session,
+            now=now,
+            entry_budget=state.ranked_confirmed_entry_budget,
         )
         budget = state.ranked_confirmed_entry_budget
         if budget is not None:

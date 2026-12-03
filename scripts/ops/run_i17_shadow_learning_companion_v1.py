@@ -486,13 +486,13 @@ def main(argv=None):
         with ranked_shadow_observation_scope_v1(
             args.ranked_slot_config if args.mode == "observe" else None
         ):
-            return _dispatch(args, argv)
+            return _dispatch(args, argv, parser)
     except (ValueError, KeyError, OSError) as exc:
         print(str(exc))
         return 2
 
 
-def _dispatch(args, argv):
+def _dispatch(args, argv, parser):
     try:
         if args.mode == "observe" and (
             args.restart_authorization or args.restart_confirm_token_file or args.restart_worker

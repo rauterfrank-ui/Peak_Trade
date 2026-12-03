@@ -101,6 +101,8 @@ def _observations(
     spread_ticks=1,
     book_offset=Decimal(0),
     funding_cut=C1 + 1200,
+    ct_mult=1,
+    minimum=1,
     settled_rate=None,
     slot=ZKP_PAPER_SLOT,
 ):
@@ -128,13 +130,15 @@ def _observations(
         "ctValCcy": slot.base_currency,
         "ctVal": str(contract_size),
         "ctMult": "1",
-        "settleCcy": slot.quote_currency,
+        "settleCcy": slot.settlement_currency,
         "state": "live",
         "lotSz": "1",
         "minSz": "1",
         "tickSz": str(tick),
         "maxMktSz": "400000",
     }
+    inst.update(ctMult=str(ct_mult), minSz=str(minimum))
+    contract_size *= ct_mult
     if slot.delivery_future:
         inst["expTime"] = "1947542400000"
     minute = (int(now) - C1 - 60) // 60
@@ -226,7 +230,15 @@ def _observations(
                 "volCcy24h": str(10000 * contract_size),
             }
         ],
-        "usdc-index": [{"instId": f"USDC-{slot.quote_currency}", "ts": event, "idxPx": "1"}],
+        "usdc-index": [
+            {
+                "instId": slot.index_id
+                if slot.quote_currency == "USDC"
+                else f"USDC-{slot.quote_currency}",
+                "ts": event,
+                "idxPx": "1",
+            }
+        ],
         "index": [{"instId": slot.index_id, "ts": event, "idxPx": str(mark)}],
         "book": [
             {
@@ -545,6 +557,8 @@ def test_cap24_preflight_measures_the_new_contract_after_selection(tmp_path, mon
             row = payload["data"][0]
             if key in {"instrument", "mark", "book"}:
                 row["instId"] = native
+            if native != NATIVE_ID and key == "mark":
+                row["instType"] = parse_qs(url.query)["instType"][0]
             if native != NATIVE_ID and key == "instrument":
                 assert parse_qs(url.query)["instType"] == ["SWAP"]
                 row.update(

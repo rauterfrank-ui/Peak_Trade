@@ -53,6 +53,7 @@ class XperpPaperSlotV1:
     base_currency: str
     expiry_code: str
     quote_currency = "USD"
+    settlement_currency = "USD"
     instrument_type = "FUTURES"
     delivery_future = False
 
@@ -81,6 +82,10 @@ class RankedPaperSlotV1:
     base_currency: str
     quote_currency: str
     instrument_type: str
+
+    @property
+    def settlement_currency(self):
+        return self.instrument_id.split(":")[4]
 
     @property
     def delivery_future(self):
@@ -113,7 +118,7 @@ _MARK = classify_live_mark_price_freshness_v1
 class ZkpPaperFundingSettlementV1:
     event_unix: float
     realized_rate: Decimal
-    preceding_mark_close_usd: Decimal
+    preceding_mark_close_quote: Decimal
 
 
 def _settled_funding(
@@ -191,6 +196,11 @@ class ZkpPaperMarketV1:
     native_quote_per_usdc: Decimal | None = None
     native_adv_quote: Decimal | None = None
     expiry_unix: float | None = None
+    venue_minimum: Decimal | None = None
+
+    @property
+    def minimum_order_quantity(self):
+        return self.native_contract.min_qty if self.venue_minimum is None else self.venue_minimum
 
     @property
     def trade_deadline(self):
@@ -215,7 +225,7 @@ class ZkpPaperMarketV1:
 
     def _liquidity_snapshot(self) -> PaperLiquiditySnapshotV1:
         return PaperLiquiditySnapshotV1(
-            minimum_contracts=self.native_contract.min_qty,
+            minimum_contracts=self.minimum_order_quantity,
             maximum_contracts=self.maximum_contracts,
             lot_size=self.lot_size,
             tick_size=self.native_contract.tick_size,
@@ -293,6 +303,15 @@ def build_paper_mark_provenance_v1(
     )
 
 
+def paper_fx_source_v1(slot):
+    return slot.index_id if slot.quote_currency == "USDC" else f"USDC-{slot.quote_currency}"
+
+
+def paper_fx_rate_v1(slot, row):
+    observed = _decimal(row["idxPx"], positive=True)
+    return Decimal(1) if slot.quote_currency == "USDC" else observed
+
+
 def zkp_public_queries_v1(days, *, slot=ZKP_PAPER_SLOT):
     exact = {"instType": slot.instrument_type, "instId": slot.native_id}
     queries = {
@@ -320,7 +339,7 @@ def zkp_public_queries_v1(days, *, slot=ZKP_PAPER_SLOT):
         ),
         "open-interest": ("/api/v5/public/open-interest", exact),
         "ticker": ("/api/v5/market/ticker", {"instId": slot.native_id}),
-        "usdc-index": ("/api/v5/market/index-tickers", {"instId": f"USDC-{slot.quote_currency}"}),
+        "usdc-index": ("/api/v5/market/index-tickers", {"instId": paper_fx_source_v1(slot)}),
         "index": ("/api/v5/market/index-tickers", {"instId": slot.index_id}),
         "book": ("/api/v5/market/books", {"instId": slot.native_id, "sz": "50"}),
         "mark": ("/api/v5/public/mark-price", exact),
@@ -422,7 +441,7 @@ def _bind_paper_market(
         slot.index_id,
         "linear",
         slot.base_currency,
-        slot.quote_currency,
+        slot.settlement_currency,
         "live",
     ):
         raise ValueError("ZKP_PAPER_CONTRACT_SCOPE_INVALID")
@@ -435,13 +454,15 @@ def _bind_paper_market(
     lot, minimum, tick = (
         _decimal(inst[key], positive=True) for key in ("lotSz", "minSz", "tickSz")
     )
-    if lot != minimum:
+    if lot != minimum and (
+        not isinstance(slot, RankedPaperSlotV1) or minimum < lot or minimum % lot
+    ):
         raise ValueError("ZKP_PAPER_ACCOUNTING_LOT_MISMATCH")
     contract = ContractMetadataV1(
         slot.native_id,
         size,
         tick,
-        minimum,
+        lot,  # The accounting owner uses this field as the native fill quantum.
         slot.quote_currency,
         _decimal(tier["imr"], positive=True),
         _decimal(tier["mmr"], positive=True),
@@ -481,13 +502,13 @@ def _bind_paper_market(
     depth = PaperBookV1.from_okx_v1(book, tick=tick, lot=lot)
     for name, native in (
         ("index", slot.index_id),
-        ("usdc-index", f"USDC-{slot.quote_currency}"),
+        ("usdc-index", paper_fx_source_v1(slot)),
         ("ticker", slot.native_id),
         ("open-interest", slot.native_id),
     ):
         row = _one(payloads[name], native)
         _fresh(row, acquired[name], observed_unix, _MARK)
-    fx = _decimal(_one(payloads["usdc-index"])["idxPx"], positive=True)
+    fx = paper_fx_rate_v1(slot, _one(payloads["usdc-index"], paper_fx_source_v1(slot)))
     mark_payload = payloads["mark"]
     mark = _decimal(_one(mark_payload, slot.native_id)["markPx"], positive=True)
     prices = build_paper_mark_provenance_v1(
@@ -590,4 +611,5 @@ def _bind_paper_market(
         native_quote_per_usdc=None if in_usd else fx,
         native_adv_quote=None if in_usd else adv,
         expiry_unix=expiry,
+        venue_minimum=minimum if lot != minimum else None,
     )

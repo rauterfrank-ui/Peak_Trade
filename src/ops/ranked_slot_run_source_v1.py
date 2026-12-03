@@ -96,6 +96,84 @@ def read_ranked_run_slot_v1(config):
     return _read_ranked_run_slot_v1(config, fixed_original_only=False)
 
 
+def current_global_run_config_v1(template, *, topology_root, ranking_root, universe_root, revision):
+    """Build fresh slot inputs from the published lane. Prior admission files stay in their generation."""
+    from src.ops.current_mf_n5_isolated_lane_instance_topology_v1.topology_v1 import (
+        lane_state_root_for,
+    )
+
+    lane = template["lane"]
+    surfaces = {
+        "LANE_1": "SHADOW",
+        "LANE_2": "PAPER_EXCHANGE",
+        "LANE_4": "SHADOW",
+        "LANE_5": "PAPER_EXCHANGE",
+    }
+    if (
+        lane not in surfaces
+        or template["surface"] != surfaces[lane]
+        or template["authority"] != "NONE"
+    ):
+        raise ValueError("RANKED_SLOT_SCOPE_INVALID")
+    receipt = load_completed_selection_publication_v1(topology_root)
+    if not receipt or receipt["topology"]["initial_assignment_policy"] != INITIAL_ASSIGNMENT_POLICY:
+        raise ValueError("RANKED_SLOT_GLOBAL_PUBLICATION_REQUIRED")
+    selected = load_and_validate_selection_v1(
+        Path(lane_state_root_for(topology_state_root_base=topology_root, lane_id=lane)),
+        expected_repository_sha=revision,
+    )
+    if not selected.ok or lane not in receipt["selection_digests"]:
+        raise ValueError("RANKED_SLOT_NOT_OCCUPIED")
+    sel = selected.selection
+    config = dict(
+        template,
+        assignment_policy=INITIAL_ASSIGNMENT_POLICY,
+        native_instrument_id=sel.venue_native_id,
+        canonical_instrument_id=sel.instrument_id,
+        n5_source=dict(
+            topology_root=str(topology_root),
+            ranking_root=str(ranking_root),
+            universe_root=str(universe_root),
+            repository_sha=revision,
+            transition_id=receipt["transition_id"],
+            selection_id=sel.selection_id,
+            selection_digest=sel.integrity_digest,
+        ),
+    )
+    for key in (
+        "paper_entry_admission",
+        "paper_account_opening",
+        "paper_cap24",
+        "shadow_entry_admission",
+        "shadow_cap24",
+    ):
+        config.pop(key, None)
+    read_ranked_run_slot_v1(config)
+    return config
+
+
+def validated_global_entry_config_v1(template, report, row):
+    config = row.get("slot_config")
+    if config is None:
+        return template
+    source = config["n5_source"]
+    if (
+        template.get("assignment_policy") == INITIAL_ASSIGNMENT_POLICY
+        and template["n5_source"]["topology_root"] != source["topology_root"]
+    ):
+        raise ValueError("RANKED_SLOT_FOREIGN_TOPOLOGY")
+    current = current_global_run_config_v1(
+        template,
+        topology_root=source["topology_root"],
+        ranking_root=report["cap22_root"],
+        universe_root=report["cap21_root"],
+        revision=report["repository_sha"],
+    )
+    if current != config:
+        raise ValueError("RANKED_SLOT_GLOBAL_PUBLICATION_CHANGED")
+    return current
+
+
 def _read_ranked_run_slot_v1(config, *, fixed_original_only):
     lane = config["lane"]
     if lane not in ("LANE_1", "LANE_2", "LANE_4", "LANE_5") or config["authority"] != "NONE":
@@ -230,7 +308,7 @@ def _global_paper_slot(lane, canonical, native):
         lane not in ("LANE_2", "LANE_5")
         or venue != "okx_eea"
         or contract not in types
-        or quote != settlement
+        or not settlement
         or native_key != native.lower()
         or not base
         or not quote
@@ -251,8 +329,9 @@ def read_ranked_paper_slot_v1(config):
         if config["surface"] != "PAPER_EXCHANGE" or (
             slot.base_currency,
             slot.quote_currency,
+            slot.settlement_currency,
             slot.instrument_type,
-        ) != (row.base_currency, row.quote_currency, row.instrument_type):
+        ) != (row.base_currency, row.quote_currency, row.settlement_currency, row.instrument_type):
             raise ValueError("RANKED_PAPER_CONTRACT_IDENTITY_MISMATCH")
         return assignment, slot
     if (

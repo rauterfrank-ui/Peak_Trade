@@ -145,7 +145,7 @@ def apply_paper_funding_v1(terms, accounting, *, identity, binding_digest, settl
         or Decimal(terms["contract_size"]) != accounting.contract.contract_size
     ):
         raise ValueError("ZKP_PAPER_FUNDING_BOOKING_BINDING_MISMATCH")
-    mark = Decimal(terms["preceding_mark_close_usd"])
+    mark = Decimal(terms[f"preceding_mark_close_{terms['currency'].lower()}"])
     rate = Decimal(terms["realized_rate"])
     if not mark.is_finite() or mark <= 0 or not rate.is_finite():
         raise ValueError("ZKP_PAPER_FUNDING_BOOKING_TERMS_INVALID")
@@ -164,7 +164,7 @@ def apply_paper_funding_v1(terms, accounting, *, identity, binding_digest, settl
     return {
         "terms": terms,
         "event_id": event_id,
-        "amount_usd": str(amount),
+        f"amount_{terms['currency'].lower()}": str(amount),
         "accounting_digest": canonical_digest_v1(applied["portfolio"]),
     }
 
@@ -494,7 +494,9 @@ class ZkpPaperContinuationV1:
                 "observed_unix": market.observed_unix,
                 "next_funding_unix": following,
                 "realized_rate": str(row.realized_rate),
-                "preceding_mark_close_usd": str(row.preceding_mark_close_usd),
+                f"preceding_mark_close_{market.slot.quote_currency.lower()}": str(
+                    row.preceding_mark_close_quote
+                ),
                 "position_side": position.side.value,
                 "position_contracts": str(position.qty),
                 "contract_size": str(self.accounting.contract.contract_size),
@@ -536,6 +538,8 @@ class ZkpPaperContinuationV1:
     def _step(self, market, clock):
         if (
             market.slot != self.slot
+            or market.minimum_order_quantity
+            != Decimal(self.profile.get("venue_minimum", self.accounting.contract.min_qty))
             or market.native_contract != self.accounting.contract
             or market.policy != self.policy
         ):
@@ -794,7 +798,7 @@ class PaperReversalPlannerV1:
             selected_side=side, reference_price=market.mark, adverse_exit_distance=distance
         )
         maximum = market.maximum_contracts - abs(current)
-        if stop is None or maximum < self.accounting.contract.min_qty:
+        if stop is None or maximum < market.minimum_order_quantity:
             return {"reason_codes": ["ZKP_PAPER_REVERSAL_STOP_OR_NET_LIMIT"]}
         from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_entry_v1 import (
             current_paper_slot_capital_v1,
@@ -872,6 +876,11 @@ class PaperReversalPlannerV1:
         costs = fee + slippage + exit_fee + exit_slippage + funding
         result["costs"] = {
             "currency": market.slot.quote_currency,
+            **(
+                {"settlement_currency": market.slot.settlement_currency}
+                if market.slot.settlement_currency != market.slot.quote_currency
+                else {}
+            ),
             "net_fee": str(fee),
             "net_slippage": str(slippage),
             "exit_fee_allowance": str(exit_fee),

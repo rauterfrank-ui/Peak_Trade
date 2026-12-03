@@ -501,6 +501,7 @@ class RecordedQuotes:
         self.venue_instrument_id = instrument.venue_native_inst_id
         self.instrument_type = instrument.instrument_type
         self.base = instrument.base_currency
+        self.quote = instrument.quote_currency
         self.tick = D(instrument.tick_size)
         self.book_mid_offset = D(0)
         self.usdt_per_usdc = "1.04"
@@ -516,7 +517,7 @@ class RecordedQuotes:
         row = dict(
             instId=query["instId"], instType=self.instrument_type, ts=str(int(self.now * 1000))
         )
-        if row["instId"] == "USDC-USDT":
+        if row["instId"] == f"USDC-{self.quote}":
             row.update(idxPx=self.usdt_per_usdc)
             if self.before_card_fx:
                 self.card_requests.append("fx")
@@ -779,8 +780,20 @@ def ranked_config(tmp_path, monkeypatch, row, scope):
 
 
 @pytest.mark.parametrize("count", [1, 2, 4, 5])
-@pytest.mark.parametrize("kind", ["SWAP", "FUTURES"])
-def test_rotated_global_slot_requires_fresh_card_before_booking(tmp_path, monkeypatch, count, kind):
+@pytest.mark.parametrize(
+    ("kind", "quote", "settle"),
+    [
+        *(
+            (kind, quote, settle)
+            for kind in ("SWAP", "FUTURES")
+            for quote, settle in (("USDT", "USDT"), ("USD", "USDC"), ("USDC", "USDC"))
+        ),
+        ("XPERP", "USD", "USDC"),
+    ],
+)
+def test_rotated_global_slot_requires_fresh_card_before_booking(
+    tmp_path, monkeypatch, count, kind, quote, settle
+):
     from src.ops.current_mf_n5_durable_lane_assignment_persistence_v1.persistence_v1 import (
         load_completed_selection_publication_v1,
     )
@@ -805,17 +818,26 @@ def test_rotated_global_slot_requires_fresh_card_before_booking(tmp_path, monkey
         _replacement,
     )
 
-    native = "SOL-USDT-SWAP" if kind == "SWAP" else "SOL-USDT-310919"
+    xperp = kind == "XPERP"
+    if xperp:
+        kind = "FUTURES"
+    native = f"SOL-{quote}-SWAP" if kind == "SWAP" else f"SOL-{quote}-310919"
+    if xperp:
+        native = "SOL-USD_UM_XPERP-310919"
     row = dict(
         _perp(native, base="SOL", ct_val="2", exp="" if kind == "SWAP" else "1947542400000"),
         instType=kind,
+        quoteCcy=quote,
+        settleCcy=settle,
+        uly=f"SOL-{quote}",
         maxMktSz="1000",
         lotSz="0.1",
         minSz="0.2",
     )
+    row["ctMult"] = "2" if quote == "USD" else "1"
     paper = count in (2, 5)
     if paper:
-        row.update(ctVal="10", tickSz="0.00001", lotSz="1", minSz="1")
+        row.update(ctVal="10", tickSz="0.00001", lotSz="1", minSz="2" if quote == "USD" else "1")
     incumbents = [
         _perp(f"{base}-USDT-SWAP", base=base)
         for base in ["ADA", "LINK", "APT", "XRP", "DOT"][:count]
@@ -907,17 +929,96 @@ def test_rotated_global_slot_requires_fresh_card_before_booking(tmp_path, monkey
         rank_writer.release()
     with pytest.raises(ValueError, match="PUBLICATION_MISMATCH"):
         selection.read_ranked_run_slot_v1(old_config)
-    cfg = config(updated.selections[lane], rank_root)
+    from src.ops.ranked_slot_run_source_v1 import current_global_run_config_v1
+
+    cfg = current_global_run_config_v1(
+        dict(old_config, shadow_cap24={"stale": True}, paper_cap24={"stale": True}),
+        topology_root=topology,
+        ranking_root=rank_root,
+        universe_root=chain["universe_root"],
+        revision=REPO_SHA,
+    )
+    assert cfg == config(updated.selections[lane], rank_root)
     path = tmp_path / "slot.json"
     path.write_text(json.dumps(cfg))
     assigned = selection.read_ranked_run_slot_v1(cfg)
     assert assigned.selection.venue_native_id == native
     assert assigned.transition_id != previous.transition_id
+    from scripts.ops import prepared_five_slot_run_v1 as five
+
+    session_id = cfg["session_id"]
+    folder = tmp_path / lane
+    folder.mkdir()
+    (folder / "slot.json").write_text(json.dumps(old_config))
+    session_state = tmp_path / "run" / session_id
+    target = session_state / "sources" / ("paper" if paper else "shadow") / session_id
+    args = (
+        {"--run-root": str(target)}
+        if paper
+        else {
+            "--evidence-root": str(target / "evidence"),
+            "--ranked-slot-config": str(folder / "slot.json"),
+        }
+    )
+    producer = dict(module=five.MODULES[cfg["surface"]], mode="run", arguments=args)
+    (folder / "vorbereitung.json").write_text(
+        json.dumps(
+            dict(
+                sitzung=session_id,
+                instrument=old_config["native_instrument_id"],
+                modus=cfg["surface"],
+                producer=producer,
+            )
+        )
+    )
+    target.parent.mkdir(parents=True)
+    check = tmp_path / "entry-check"
+    check.mkdir()
+    source = dict(
+        zuweisung=assigned.reference(),
+        session=session_id,
+        slot_config=cfg,
+        status="CAP23_ACTIVE",
+        selection_root=str(assigned.selection_root),
+        selection_digest=assigned.selection.integrity_digest,
+    )
+    (check / "zulassungspruefung.json").write_text(
+        json.dumps(
+            dict(
+                repository_sha=REPO_SHA,
+                cap22_root=str(rank_root),
+                cap21_root=str(chain["universe_root"]),
+                paper_slots=[source] if paper else [],
+                shadow_slots=[] if paper else [source],
+            )
+        )
+    )
+    plan_slot = dict(
+        global_slot_config=old_config,
+        prepared=str(folder / "vorbereitung.json"),
+        lane_id=lane,
+        session_id=session_id,
+        native_id=old_config["native_instrument_id"],
+        surface=cfg["surface"],
+        producer=producer,
+    )
+
+    def admit(path, clock):
+        return five.admit_entry_v1(
+            dict(repository_sha=REPO_SHA, plan_digest="prepared"),
+            plan_slot,
+            dict(
+                plan_digest="prepared", session_id=session_id, lane_id=lane, slot_config=str(path)
+            ),
+            now=clock,
+        )[0]
+
     if paper:
         from tests.ops import test_zkp_lane1_paper_opening_v1 as markets
-        from tests.ops.test_single_selected_future_runtime_binding_v1 import (
-            _empty_portfolio,
-            _run_gate,
+        from scripts.ops import prepare_ranked_paper_entry_v1 as prep
+        from scripts.ops.run_zkp_lane1_paper_v1 import _read_cap24_binding
+        from src.ops.bounded_peaktrade_system_composition_v1.paper_market_liquidity_v1 import (
+            retain_public_paper_sources_v1,
         )
         from src.ops.ranked_slot_run_source_v1 import read_ranked_paper_slot_v1
         from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_entry_v1 import (
@@ -929,24 +1030,35 @@ def test_rotated_global_slot_requires_fresh_card_before_booking(tmp_path, monkey
         monkeypatch.setattr(markets, "C1", int(now // 60) * 60)
 
         def market(tick):
-            return markets._market(tick, slot=slot, depth=50, funding_cut=markets.C1 + 1200)
+            return markets._market(
+                tick,
+                slot=slot,
+                depth=50,
+                funding_cut=markets.C1 + 1200,
+                ct_mult=int(row["ctMult"]),
+                minimum=int(row["minSz"]),
+            )
 
         first = market(0)
-        if kind == "FUTURES":
+        if kind == "FUTURES" and not xperp:
             assert {"funding", "funding-history"}.isdisjoint(first.source_observations)
             assert first.funding_time_unix is None and first.funding_rate == 0
-        gate = _run_gate(
-            chain,
-            selection_state_root=assigned.selection_root,
-            ranking_state_root=rank_root,
-            session_id=cfg["session_id"],
-            now_unix=first.observed_unix,
-            observed_portfolio=_empty_portfolio(first.observed_unix),
-            mark_price_by_native_id={native: str(first.mark)},
-            expected_selection_config_digest=assigned.selection.config_digest,
+
+        def capture(_, *, label, output, slot):
+            with retain_public_paper_sources_v1(output) as retain:
+                for name, response in first.source_observations.items():
+                    retain(name, response, json.dumps(response.payload).encode())
+            return first
+
+        monkeypatch.setattr(prep, "_capture", capture)
+        monkeypatch.setattr(prep, "time", lambda: first.observed_unix)
+        bound_path = prep.prepare(check, folder=folder)
+        run_args = admit(bound_path, first.observed_unix)
+        bound = _read_cap24_binding(
+            Path(run_args["--card-cap24-evidence-root"]), entry_repository_sha=REPO_SHA
         )
-        assert gate.ok
-        root = tmp_path / cfg["session_id"]
+        cfg = json.loads(Path(run_args["--slot-config"]).read_bytes())
+        root = target
         session = ZkpPaperEntryV1(
             root=root,
             repo=REPO,
@@ -955,7 +1067,7 @@ def test_rotated_global_slot_requires_fresh_card_before_booking(tmp_path, monkey
             duration=120,
             slot=slot,
             ranked_config=cfg,
-            entry_bound=gate.bound,
+            entry_bound=bound,
         )
         cards = InstrumentCardStreamV1(
             root=root,
@@ -964,7 +1076,7 @@ def test_rotated_global_slot_requires_fresh_card_before_booking(tmp_path, monkey
             source_mode="PAPER",
             session_id=root.name,
             budget_source=paper_budget_source_v1(lambda: session),
-            ranking_bound=gate.bound,
+            ranking_bound=bound,
         )
         for tick in range(10):
             observed = market(tick)
@@ -975,7 +1087,9 @@ def test_rotated_global_slot_requires_fresh_card_before_booking(tmp_path, monkey
             )
             if result["status"] == "FIRST_FILL_BOOKED":
                 break
-        assert result["status"] == "FIRST_FILL_BOOKED", result.get("reason_codes")
+        assert result["status"] == "FIRST_FILL_BOOKED", result.get(
+            "entry_review", result.get("reason")
+        )
         assert result["accounting"]["fill_count"] == 1
         assert result["fill"]["instrument_id"] == native
         assert result["costs"]["currency"] == assigned.instrument.quote_currency
@@ -997,6 +1111,19 @@ def test_rotated_global_slot_requires_fresh_card_before_booking(tmp_path, monkey
 
     monkeypatch.setattr(auth, "NOW", int(now))
     monkeypatch.setattr(auth, "REPO_SHA", REPO_SHA)
+    from scripts.ops import prepare_ranked_shadow_entry_v1 as prep
+
+    monkeypatch.setattr(prep, "time", lambda: now)
+    prep.prepare(folder, check)
+    prepared_path = (
+        check
+        / "Shadowbindung"
+        / assigned.selection.integrity_digest
+        / session_id
+        / "slot-gebunden.json"
+    )
+    assert admit(prepared_path, now)["--ranked-slot-config"] == str(prepared_path)
+    path = prepared_path
     with ranked_shadow_observation_scope_v1(path) as binding:
         prereg, go, _, token, _ = auth._issue_bundle(
             tmp_path, session_id=cfg["session_id"], venue_instrument_id=native
@@ -1015,9 +1142,10 @@ def test_rotated_global_slot_requires_fresh_card_before_booking(tmp_path, monkey
             require_shadow_preregistration_scope_v1(
                 replace(prereg, strategy_component_identities=("unbound",))
             )
+        fresh_contents = path.read_bytes()
         path.write_text(json.dumps(old_config))
         assert assert_url_allowed_v1(url, venue_instrument_id=native)
-        path.write_text(json.dumps(cfg))
+        path.write_bytes(fresh_contents)
         from tests.ops.test_integrated_paper_shadow_observation_wallclock_session_execution_v1 import (
             FakeClock,
         )
@@ -1032,7 +1160,9 @@ def test_rotated_global_slot_requires_fresh_card_before_booking(tmp_path, monkey
             if request.path.endswith("/instruments"):
                 return (
                     200,
-                    json.dumps(dict(code="0", data=[dict(row, instFamily="SOL-USDT")])).encode(),
+                    json.dumps(
+                        dict(code="0", data=[dict(row, instFamily=native.rsplit("-", 1)[0])])
+                    ).encode(),
                     {},
                 )
             quotes.now = clock.time()
@@ -1091,7 +1221,15 @@ def test_rotated_global_slot_requires_fresh_card_before_booking(tmp_path, monkey
     purchase = next(c["ranked_shadow_first_purchase"] for c in cycles if c.get("fill_id"))
     assert purchase["entry"]["n5_assignment"] == assigned.reference()
     assert purchase["entry"]["selection_integrity_digest"] != previous.selection.integrity_digest
+    from src.ops.ranked_shadow_first_purchase_v1 import verify_ranked_first_purchase_v1
+
+    assert verify_ranked_first_purchase_v1(next(c for c in cycles if c.get("fill_id")))
+    assert D(purchase["entry"]["base_per_contract"]) == D(row["ctVal"]) * D(row["ctMult"])
     assert state.fill_ledger[0]["instrument_id"] == assigned.selection.instrument_id
+    assert (
+        state.fill_ledger[0]["quote_currency"] == quote
+        and state.fill_ledger[0]["settlement_currency"] == settle
+    )
 
 
 def test_pieverse_book_uses_grid_from_renewed_admission(tmp_path, monkeypatch):

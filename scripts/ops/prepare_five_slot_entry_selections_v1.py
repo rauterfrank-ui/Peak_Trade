@@ -30,7 +30,11 @@ from src.ops.productive_futures_ranking_producer_v1.persistence_v1 import (
 from src.ops.productive_futures_ranking_producer_v1.producer_v1 import (
     run_productive_futures_ranking_producer_v1,
 )
-from src.ops.ranked_slot_run_source_v1 import read_ranked_run_slot_v1
+from src.ops.ranked_slot_run_source_v1 import (
+    current_global_run_config_v1,
+    read_ranked_run_slot_v1,
+    INITIAL_ASSIGNMENT_POLICY,
+)
 from src.ops.single_selected_future_policy_v1.producer_v1 import (
     run_single_selected_future_policy_v1,
 )
@@ -39,6 +43,7 @@ from src.ops.single_selected_future_policy_v1.persistence_v1 import load_and_val
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--preparation-folder", required=True, type=Path)
 parser.add_argument("--quellordner", required=True, type=Path)
+parser.add_argument("--global-topology", type=Path)
 args = parser.parse_args()
 base = args.preparation_folder.resolve(strict=True)
 root = args.quellordner.resolve(strict=True)
@@ -132,6 +137,20 @@ findings = {
 }
 for lane in ("LANE_1", "LANE_2", "LANE_4", "LANE_5"):
     cfg = read(base / lane / "slot.json")
+    if args.global_topology or cfg.get("assignment_policy") == INITIAL_ASSIGNMENT_POLICY:
+        try:
+            cfg = current_global_run_config_v1(
+                cfg,
+                topology_root=args.global_topology or Path(cfg["n5_source"]["topology_root"]),
+                ranking_root=ranking_root,
+                universe_root=universe_root,
+                revision=revision,
+            )
+        except (ValueError, KeyError, OSError) as exc:
+            findings["shadow_slots" if cfg["surface"] == "SHADOW" else "paper_slots"].append(
+                dict(lane=lane, session=cfg["session_id"], status="CAP23_DENIED", reason=str(exc))
+            )
+            continue
     assignment = read_ranked_run_slot_v1(cfg)
     orig = assignment.selection
     croot = root / "cap23" / cfg["session_id"] / lane
@@ -165,6 +184,7 @@ for lane in ("LANE_1", "LANE_2", "LANE_4", "LANE_5"):
             else:
                 entry.update(
                     status="CAP23_ACTIVE",
+                    slot_config=cfg,
                     current_rank=orig.selected_rank,
                     selection_root=str(assignment.selection_root),
                     selection_id=orig.selection_id,

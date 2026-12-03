@@ -105,7 +105,7 @@ def paper_constraints_v1(market):
         contract_kind="LINEAR",
         contract_multiplier=contract.contract_size,
         lot_size=market.lot_size,
-        minimum_quantity=contract.min_qty,
+        minimum_quantity=market.minimum_order_quantity,
         maximum_quantity=market.maximum_contracts,
         minimum_notional=None,
         tick_size=contract.tick_size,
@@ -223,6 +223,7 @@ class ZkpPaperEntryV1:
         self.root = root
         self.revision = revision
         self.budget = load_slot_entry_budget_v1(repo / _BUDGET_POLICY)
+        self.minimum_order_quantity = initial_market.minimum_order_quantity
         self.contract = initial_market.native_contract
         if (
             initial_market.slot != slot
@@ -304,7 +305,7 @@ class ZkpPaperEntryV1:
                     Decimal(inventory[0]["ctVal"]),
                     self.contract.tick_size,
                     initial_market.lot_size,
-                    self.contract.min_qty,
+                    self.minimum_order_quantity,
                 ):
                     raise ValueError("RANKED_PAPER_ADMISSION_CONTRACT_GRID_CHANGED")
             self.entry_admission.require_binding_v1(entry_bound)
@@ -357,6 +358,11 @@ class ZkpPaperEntryV1:
             "allocation_fx_source": fx_source,
             "entry_budget": self.budget.to_dict_v1(),
             "contract": self.contract.to_dict(),
+            **(
+                {"venue_minimum": str(self.minimum_order_quantity)}
+                if initial_market.venue_minimum is not None
+                else {}
+            ),
             "fee_rate": str(PAPER_FEE_RATE),
             "fee_model_source": (
                 "ISOLATED_PAPER_FEE_ASSUMPTION"
@@ -406,6 +412,7 @@ class ZkpPaperEntryV1:
                 raise ValueError("ZKP_PAPER_OPENING_ALREADY_RETAINED")
             if (
                 market.slot != self.slot
+                or market.minimum_order_quantity != self.minimum_order_quantity
                 or market.native_contract != self.contract
                 or market.policy != self.liquidity_policy
             ):
@@ -652,7 +659,12 @@ class ZkpPaperEntryV1:
         )
         reserved_costs = fee + slip + closing_slip + closing_fee + funding_reserve
         result["costs"] = {
-            "currency": self.slot.quote_currency,
+            "currency": market.slot.quote_currency,
+            **(
+                {"settlement_currency": market.slot.settlement_currency}
+                if market.slot.settlement_currency != market.slot.quote_currency
+                else {}
+            ),
             "entry_notional": str(notional),
             "entry_fee": str(fee),
             "entry_slippage": str(slip),

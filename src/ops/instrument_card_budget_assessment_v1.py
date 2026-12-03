@@ -53,7 +53,7 @@ def assess_instrument_budget_v1(*, market, available_usdc, side, quantity_contra
     quantity = capacity if quantity_contracts is None else _amount(quantity_contracts)
     reasons = []
     liquidity = None
-    if quantity < contract.min_qty:
+    if quantity < getattr(market, "minimum_order_quantity", contract.min_qty):
         reasons.append("CARD_BUDGET_BELOW_MINIMUM_CONTRACT")
     else:
         # Original owner validates venue maximum, native lot grid, both book

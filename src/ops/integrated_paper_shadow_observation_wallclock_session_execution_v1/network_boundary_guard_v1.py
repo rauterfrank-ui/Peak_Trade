@@ -114,7 +114,7 @@ def assert_method_allowed_v1(method: str) -> list[str]:
 def _ranked_queries(scope, assignment=None):
     return swap_queries_v1(
         scope.native_id,
-        f"{scope.base}-{scope.settlement_currency}",
+        f"{scope.base}-{assignment.instrument.quote_currency if assignment is not None else scope.settlement_currency}",
         instrument_type=scope.instrument_type,
     ) | ranked_card_window_queries_v1(scope.native_id, assignment=assignment)
 
@@ -180,6 +180,8 @@ def assert_url_allowed_v1(
         blockers.append("URL_FRAGMENT_FORBIDDEN")
     # Query binding checks
     qs = parse_qs(parsed.query, keep_blank_values=True)
+    if candidate_last and ranked_shadow_scope_v1() is not None:
+        blockers.append("I17_RANKED_SHADOW_CANDIDATE_SCOPE_CONFLICT")
     if candidate_last and path == CANDIDATE_LAST_CANDLE_PATH:
         close = qs.get("after", [""])[0]
         if (
@@ -220,7 +222,14 @@ def assert_url_allowed_v1(
             USDT_USDC_SOURCE_IDENTITY,
         )
 
-        entry_fx = path == USDT_USDC_ENDPOINT and qs == {"instId": [USDT_USDC_SOURCE_IDENTITY]}
+        pair = USDT_USDC_SOURCE_IDENTITY
+        if bound is not None:
+            from src.ops.ranked_swap_shadow_observation_v1 import ranked_fx_source_v1
+
+            pair = ranked_fx_source_v1(
+                bound.instrument.base, bound.assignment.instrument.quote_currency
+            )
+        entry_fx = path == USDT_USDC_ENDPOINT and qs == {"instId": [pair]}
         if not entry_fx and expected.get(path) != qs:
             blockers.append("I17_SWAP_EXACT_PUBLIC_QUERY_REQUIRED")
         return sorted(set(blockers))

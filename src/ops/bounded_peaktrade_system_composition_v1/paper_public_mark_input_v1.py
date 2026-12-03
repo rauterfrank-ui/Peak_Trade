@@ -36,7 +36,7 @@ class PaperPublicMarkInputV1:
             canonical_instrument_id=slot.instrument_id,
             venue_native_id=slot.native_id,
             instrument_type=slot.instrument_type,
-            settlement_asset=slot.quote_currency,
+            settlement_asset=slot.settlement_currency,
             mapping_provenance_digest=binding_digest,
         )
         self.sequence = EventSequenceStateV1()

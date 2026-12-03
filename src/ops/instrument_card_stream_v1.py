@@ -40,6 +40,8 @@ from src.ops.peak_trade_public_market_data_runtime_v1.constants_v1 import (
 )
 
 
+from src.ops.ranked_swap_shadow_observation_v1 import ranked_quote_key_v1
+
 SCHEMA = "master_v2_instrument_card_stream.v1"
 _LANES = {"LANE_1", "LANE_2", "LANE_4", "LANE_5"}
 
@@ -615,7 +617,8 @@ def _global_shadow_budget_scope(assignment, lane, state):
         != (lane, state.instrument_id, state.venue_instrument_id)
         or (assignment.selection.instrument_id, assignment.selection.venue_native_id)
         != (state.instrument_id, state.venue_instrument_id)
-        or (i.quote_currency, i.settlement_currency) != ("USDT", "USDT")
+        or tuple(i.canonical_instrument_id.split(":")[3:5])
+        != (i.quote_currency, i.settlement_currency)
     ):
         raise ValueError("SHADOW_FIRST_PURCHASE_BUDGET_SCOPE_MISMATCH")
     return True
@@ -701,7 +704,8 @@ def validate_ranked_sized_amount_v1(budget, entry, sizing):
 
     if not isinstance(sizing, ReservationSizingBindingV1):
         raise ValueError("SHADOW_FIRST_PURCHASE_ORIGINAL_SIZING_REQUIRED")
-    amount = Decimal(entry["nominal_usdt"])
+    quote = entry["instrument_id"].split(":")[3]
+    amount = Decimal(entry[ranked_quote_key_v1("nominal_usdt", quote)])
     sizing.validate_v1(amount=amount, decision_id=entry["decision_id"])
     request = sizing.applied_input
     snapshot = budget["original_snapshot"]
@@ -711,14 +715,17 @@ def validate_ranked_sized_amount_v1(budget, entry, sizing):
         or request.config_digest != budget["source_digest"]
         or sizing.request_digest != entry["sizing_request_digest"]
         or request_digest_v1(request) != sizing.request_digest
-        or request.reference_price != Decimal(valuation["mark_usdt_per_base"])
+        or request.reference_price
+        != Decimal(valuation[ranked_quote_key_v1("mark_usdt_per_base", quote)])
         or request.instrument.contract_multiplier != Decimal(entry["base_per_contract"])
         or request.instrument_id != entry["instrument_id"]
         or request.selected_side.lower() != entry["direction"]
         or sizing.decision.quantity_provenance.sizing_ref != entry["sizing_ref"]
         or sizing.decision.final_quantity != Decimal(entry["quantity_contracts"])
-        or amount * Decimal(valuation["usdc_per_usdt"]) != Decimal(entry["nominal_usdc"])
-        or (amount + Decimal(entry["cost_allowance_usdt"])) * Decimal(valuation["usdc_per_usdt"])
+        or amount * Decimal(valuation[ranked_quote_key_v1("usdc_per_usdt", quote)])
+        != Decimal(entry["nominal_usdc"])
+        or (amount + Decimal(entry[ranked_quote_key_v1("cost_allowance_usdt", quote)]))
+        * Decimal(valuation[ranked_quote_key_v1("usdc_per_usdt", quote)])
         > Decimal(entry["entry_limit_usdc"])
         or Decimal(entry["entry_limit_usdc"]) > Decimal(budget["available_amount"])
         or entry["fx_sha256"] != valuation["original_fx_sha256"]
@@ -749,7 +756,12 @@ def ranked_shadow_slot_budget_v1(state, lane, policy, valuation, *, assignment=N
     )
 
     snap = plain(state.portfolio.snapshot())
-    fx = Decimal(valuation["usdc_per_usdt"])
+    quote = (
+        assignment.instrument.quote_currency
+        if getattr(assignment, "global_assignment", False)
+        else "USDT"
+    )
+    fx = Decimal(valuation[ranked_quote_key_v1("usdc_per_usdt", quote)])
     if (
         (
             not _global_shadow_budget_scope(assignment, lane, state)
@@ -792,7 +804,7 @@ def ranked_shadow_slot_budget_v1(state, lane, policy, valuation, *, assignment=N
         original_portfolio=snap,
         policy=policy.to_dict_v1(),
         valuation=valuation,
-        portfolio_currency="USDT",
+        portfolio_currency=quote,
         test_allocation_usdc=str(PAPER_ALLOCATION_USDC),
     )
     return dict(

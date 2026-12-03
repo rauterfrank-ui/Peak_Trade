@@ -80,7 +80,8 @@ def resolve_okx_venue_instrument_mapping_v1(
             instruments_inventory=instruments_inventory,
             expected_inst_type=scope.instrument_type,
         )
-        underlying = f"{scope.base}-{scope.settlement_currency}"
+        quote = scope.canonical_id.split(":")[3]
+        underlying = f"{scope.base}-{quote}"
         family = scope.native_id.rsplit("-", 1)[0]
         if canonical_instrument_id != scope.canonical_id or tuple(
             row.get(k) for k in ("instType", "ctType", "ctValCcy", "settleCcy", "uly", "instFamily")

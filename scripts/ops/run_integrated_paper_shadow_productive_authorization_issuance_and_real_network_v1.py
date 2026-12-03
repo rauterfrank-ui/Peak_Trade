@@ -210,6 +210,8 @@ def main(argv: list[str] | None = None) -> int:
         with ranked_shadow_observation_scope_v1(getattr(args, "ranked_slot_config", None)) as bound:
             if hasattr(args, "instrument") and args.instrument is None:
                 args.instrument = bound.instrument.native_id if bound else ETH_I17.native_id
+            if bound and args.command == "preregister" and args.session_id is None:
+                args.session_id = bound.session
             return _dispatch(args)
     except (ValueError, KeyError, OSError) as exc:
         print(str(exc), file=sys.stderr)
