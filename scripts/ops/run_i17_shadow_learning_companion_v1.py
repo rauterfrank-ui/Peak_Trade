@@ -416,7 +416,11 @@ def main(argv=None):
         type=Path,
         help="Compare a separately reproduced host stopped at this first hit",
     )
-    first_hit.add_argument("--market-sequence", required=True, type=int)
+    first_hit.add_argument(
+        "--market-sequence",
+        type=int,
+        help="Inspect a specific sequence. By default verify the complete prefix and inspect its last tick.",
+    )
     for mode in (run, resume, evaluate):
         mode.add_argument("--companion-root", type=Path, required=True)
     run.add_argument(

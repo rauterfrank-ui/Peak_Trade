@@ -1625,6 +1625,19 @@ def test_ranked_host_first_hit_survives_process_loss(
     assert report["receipt"] == cycle["ranked_first_hit"]
     assert report["runtime_authorization_effect"] == "NONE"
 
+    auto_args = args[:-2]
+    assert cli.main(auto_args) == 0
+    assert json.loads(capsys.readouterr().out) == report
+    market_log = root / "market_data_sequence.jsonl"
+    original_log = market_log.read_bytes()
+    pending = dict(json.loads(original_log.splitlines()[-1]), sequence=seq + 1)
+    with market_log.open("a") as log:
+        log.write(json.dumps(pending) + "\n")
+    with pytest.raises(SystemExit) as stopped:
+        cli.main(auto_args)
+    assert stopped.value.code == 2 and "PREFIX_INCOMPLETE" in capsys.readouterr().err
+    market_log.write_bytes(original_log)
+
     # Rebuild the stopped host from the originally captured GET bodies in a separate
     # fixture session directory. The regular entrypoint still consumes its own test token.
     from src.ops import ranked_swap_shadow_observation_v1 as swaps
@@ -1695,7 +1708,7 @@ def test_ranked_host_first_hit_survives_process_loss(
             nonlocal verified
             append(writer, name, payload)
             if replay and name == "bridge_cycle_ledger.jsonl" and payload.get("ranked_first_hit"):
-                compare = [*args, "--replay-evidence-root", str(dest)]
+                compare = [*auto_args, "--replay-evidence-root", str(dest)]
                 earlier_mark = (
                     dest.parent / archived[0]["swap_public_facts"]["relative_receipt"]
                 ).with_name("mark.json")

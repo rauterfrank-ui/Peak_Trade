@@ -602,14 +602,8 @@ def _verified_ranked_cycle_card(evidence_root, slot, session, tick, cycle):
     return card
 
 
-def inspect_ranked_first_hit_v1(evidence_root, slot, session, sequence):
+def inspect_ranked_first_hit_v1(evidence_root, slot, session, sequence=None):
     """Read one historical completed tick. No current portfolio or start admission is implied."""
-    from trading.market_state.distinct_market_observation_acceptor_v1 import (
-        ObservationAcceptanceStateV1,
-    )
-    from trading.master_v2.directional_assessment_confirmation_integration_v1 import (
-        DirectionalConfirmationSideStateCarrierV1,
-    )
 
     def row(name, select):
         found = None
@@ -624,6 +618,11 @@ def inspect_ranked_first_hit_v1(evidence_root, slot, session, sequence):
             raise ValueError("SHADOW_FIRST_HIT_INCOMPLETE_SEQUENCE")
         return found
 
+    if sequence is None:
+        marks, cycles = _ranked_first_hit_prefix(evidence_root, slot, session)
+        return _inspect_ranked_first_hit_tick(
+            evidence_root, slot, session, len(marks), marks[-1], cycles[-1]
+        )
     if type(sequence) is not int or sequence < 1:
         raise ValueError("SHADOW_FIRST_HIT_INVALID_SEQUENCE")
     tick = row("market_data_sequence.jsonl", lambda r: r["sequence"])
@@ -631,6 +630,17 @@ def inspect_ranked_first_hit_v1(evidence_root, slot, session, sequence):
         "bridge_cycle_ledger.jsonl",
         lambda r: r.get("shadow_decision_timing", {}).get("market_sequence"),
     )
+    return _inspect_ranked_first_hit_tick(evidence_root, slot, session, sequence, tick, cycle)
+
+
+def _inspect_ranked_first_hit_tick(evidence_root, slot, session, sequence, tick, cycle):
+    from trading.market_state.distinct_market_observation_acceptor_v1 import (
+        ObservationAcceptanceStateV1,
+    )
+    from trading.master_v2.directional_assessment_confirmation_integration_v1 import (
+        DirectionalConfirmationSideStateCarrierV1,
+    )
+
     record = cycle.get("ranked_first_hit")
     if record is None:
         raise ValueError("SHADOW_FIRST_HIT_NOT_RECORDED")
@@ -685,42 +695,51 @@ def inspect_ranked_first_hit_v1(evidence_root, slot, session, sequence):
     )
 
 
-def verify_ranked_first_hit_replay_v1(original, replay, slot, session, sequence):
+def _ranked_first_hit_prefix(root, slot, session):
+    manifest = json.loads((root / "session_manifest.json").read_bytes())
+    if (manifest["session_id"], manifest["n5_assignment"]) != (session, slot.reference()):
+        raise ValueError("SHADOW_FIRST_HIT_REPLAY_SCOPE_CHANGED")
+    fills = root / "bridge_fill_ledger.jsonl"
+    if fills.exists() and fills.stat().st_size:
+        raise ValueError("SHADOW_FIRST_HIT_REPLAY_ALREADY_FILLED")
+
+    def rows(name):
+        return [json.loads(line) for line in (root / name).read_bytes().splitlines()]
+
+    marks = rows("market_data_sequence.jsonl")
+    cycles = rows("bridge_cycle_ledger.jsonl")
+    if (
+        not marks
+        or any(type(m["sequence"]) is not int or m["sequence"] != i for i, m in enumerate(marks, 1))
+        or [c["shadow_decision_timing"]["market_sequence"] for c in cycles]
+        != [m["sequence"] for m in marks]
+        or any(c["fill"] is not None for c in cycles)
+    ):
+        raise ValueError("SHADOW_FIRST_HIT_REPLAY_PREFIX_INCOMPLETE")
+    for tick, cycle in zip(marks, cycles, strict=True):
+        _verified_ranked_cycle_card(root, slot, session, tick, cycle)
+    return marks, cycles
+
+
+def verify_ranked_first_hit_replay_v1(original, replay, slot, session, sequence=None):
     """Compare two stopped, isolated host prefixes before feeding the next offline mark."""
     if original.parent.resolve() == replay.parent.resolve():
         raise ValueError("SHADOW_FIRST_HIT_SEPARATE_REPLAY_REQUIRED")
-    for root in (original, replay):
-        manifest = json.loads((root / "session_manifest.json").read_bytes())
-        if (manifest["session_id"], manifest["n5_assignment"]) != (session, slot.reference()):
-            raise ValueError("SHADOW_FIRST_HIT_REPLAY_SCOPE_CHANGED")
-        if (root / "bridge_fill_ledger.jsonl").exists() and (
-            root / "bridge_fill_ledger.jsonl"
-        ).stat().st_size:
-            raise ValueError("SHADOW_FIRST_HIT_REPLAY_ALREADY_FILLED")
-
-    def prefix(root):
-        def rows(name):
-            return [json.loads(line) for line in (root / name).read_bytes().splitlines()]
-
-        marks = rows("market_data_sequence.jsonl")
-        cycles = rows("bridge_cycle_ledger.jsonl")
-        if (
-            len(marks) != sequence
-            or any(m["sequence"] != i for i, m in enumerate(marks, 1))
-            or [c["shadow_decision_timing"]["market_sequence"] for c in cycles]
-            != [m["sequence"] for m in marks]
-            or any(c["fill"] is not None for c in cycles)
-        ):
-            raise ValueError("SHADOW_FIRST_HIT_REPLAY_PREFIX_INCOMPLETE")
-        for tick, cycle in zip(marks, cycles, strict=True):
-            _verified_ranked_cycle_card(root, slot, session, tick, cycle)
-        return marks, cycles
-
-    expected = inspect_ranked_first_hit_v1(original, slot, session, sequence)
-    actual = inspect_ranked_first_hit_v1(replay, slot, session, sequence)
-    if actual != expected or prefix(original) != prefix(replay):
+    marks, cycles = _ranked_first_hit_prefix(original, slot, session)
+    if sequence is not None and (type(sequence) is not int or sequence != len(marks)):
+        raise ValueError("SHADOW_FIRST_HIT_REPLAY_PREFIX_INCOMPLETE")
+    replay_marks, replay_cycles = _ranked_first_hit_prefix(replay, slot, session)
+    if marks != replay_marks or cycles != replay_cycles:
         raise ValueError("SHADOW_FIRST_HIT_REPLAY_CHANGED")
-    return dict(actual, replay_verified_through=sequence)
+    sequence = len(marks)
+    report = _inspect_ranked_first_hit_tick(
+        original, slot, session, sequence, marks[-1], cycles[-1]
+    )
+    if report != _inspect_ranked_first_hit_tick(
+        replay, slot, session, sequence, replay_marks[-1], replay_cycles[-1]
+    ):
+        raise ValueError("SHADOW_FIRST_HIT_REPLAY_CHANGED")
+    return dict(report, replay_verified_through=sequence)
 
 
 class RankedShadowOfflineReplayV1:
