@@ -461,6 +461,81 @@ def _prepare_predecessor_card_probe(root, profile, slot, monkeypatch, short):
     return check_old_review, check_next_mark
 
 
+def _check_successor_entry(root, profile, slot, inventory, start, short):
+    from decimal import Decimal
+    from tests.ops.test_ranked_shadow_first_purchase_v1 import prepare_ranked_entry
+
+    step, _, state, quotes, move = prepare_ranked_entry(
+        root,
+        profile,
+        slot,
+        inventory,
+        start=start,
+        price=Decimal("2"),
+        short=short,
+    )
+    state.typed_volatility_cmc_binding_host = None
+    state.mid_prices = []
+    assert state.card_confirmation is None and not state.fill_ledger
+    side = "SELL" if short else "BUY"
+    direction = -1 if short else 1
+    first = None
+    for sequence in range(1, 13):
+        index = sequence - 1
+        quotes.now = start + index * 0.2
+        quotes.mark = Decimal("2") + direction * index * move
+        # A directional pair without a usable card must earn no confirmation.
+        quotes.usdt_per_usdc = "0" if sequence <= 3 else "1.04"
+        outcome = step(index)
+        cycle = outcome.bridge_cycle
+        if sequence <= 3:
+            assert cycle is None and outcome.labels["deferred_card"]["reasons"] == [
+                "NON_POSITIVE_RATE"
+            ]
+            assert state.card_confirmation is None and not state.fill_ledger
+            continue
+        if cycle is None:
+            continue
+        if cycle.get("ranked_first_hit"):
+            assert first is None and not state.fill_ledger
+            first = cycle["ranked_first_hit"]["body"]
+            assert first["assignment"] == slot.reference()
+            assert first["session_id"] == state.session_id == "new-shadow"
+            assert first["card_version"] == cycle["instrument_card_entry_review"]["card_version"]
+            candidate = first["confirmation"][
+                "bear_confirmation_state" if short else "bull_confirmation_state"
+            ]
+            assert candidate["distinct_confirmation_observation_count"] == 1
+            assert candidate["session_id"] == state.session_id
+        if cycle.get("fill"):
+            assert first is not None, (
+                "successor opened without its own card and first direction confirmation"
+            )
+            assert sequence == first["market_sequence"] + 1
+            review = cycle["instrument_card_entry_review"]
+            assert review["sides"][side]["eligible"] and review["opening_order_side"] == side
+            assert review["card_version"] != first["card_version"]
+            for version in (first["card_version"], review["card_version"]):
+                publication = (
+                    root
+                    / state.session_id
+                    / "instrument-cards"
+                    / slot.lane_id
+                    / "versions"
+                    / version
+                    / "market.json"
+                )
+                body = json.loads(publication.read_bytes())["body"]
+                assert body["session_id"] == state.session_id
+                assert body["original_n5_assignment"] == slot.reference()
+            assert cycle["fill"]["side"] == side and state.fill_ledger == [cycle["fill"]]
+            assert (
+                cycle["ranked_shadow_first_purchase"]["entry"]["n5_assignment"] == slot.reference()
+            )
+            return
+    pytest.fail("No successor opening fill")
+
+
 @pytest.mark.parametrize("short", [False, True], ids=["long", "short"])
 def test_scoped_shadow_rotation(tmp_path, monkeypatch, short):
     original_dir = tmp_path / "original"
@@ -812,6 +887,17 @@ def test_scoped_shadow_rotation(tmp_path, monkeypatch, short):
     )
     assert gate.ok
     selected.require_binding_v1(gate.bound)
+    _check_successor_entry(
+        tmp_path / "successor-entry",
+        path,
+        selected,
+        dict(
+            sample._perp(successor.TARGET.native_id, base=successor.TARGET.base, ct_val="1"),
+            maxMktSz="1000",
+        ),
+        now,
+        short,
+    )
     assert successor.recorded_shadow_rank_matches_v1(selected.reference(), successor.TARGET)
     assert not successor.recorded_shadow_rank_matches_v1(
         dict(selected.reference(), selected_rank=4), successor.TARGET

@@ -73,8 +73,25 @@ def swap_queries_v1(native, underlying):
 RANKED_CARD_NATIVE_IDS = frozenset({"UP-USDT-SWAP", "PIEVERSE-USDT-SWAP"})
 
 
+SLOT4_SUCCESSOR_CARD_NATIVE_ID = "CSOPSKHYNIX2L-USDT-SWAP"
+
+
+def requires_ranked_shadow_card_v1(native, ranked_entry, ranked_swap_observation):
+    if native in RANKED_CARD_NATIVE_IDS:
+        return True
+    if native != SLOT4_SUCCESSOR_CARD_NATIVE_ID:
+        return False
+    # Without the ranked handoff the host cannot establish which generation owns the mark.
+    if ranked_entry is None:
+        return ranked_swap_observation is not None
+    return (
+        ranked_entry.assignment.lane_id == "LANE_4"
+        and ranked_entry.assignment.predecessor is not None
+    )
+
+
 def ranked_card_window_queries_v1(native):
-    if native not in RANKED_CARD_NATIVE_IDS:
+    if native not in RANKED_CARD_NATIVE_IDS and native != SLOT4_SUCCESSOR_CARD_NATIVE_ID:
         return {}
     from src.ops.full_core_live_path_composition_root_v1.current_productive_g17_pt1m_mark_sample_adapter_v1 import (
         mark_history_get_query_v1,
