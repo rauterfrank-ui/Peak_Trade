@@ -1366,7 +1366,9 @@ class RankedShadowFirstPurchaseV1:
             signed = position.signed_quantity
             last = state.fill_ledger[-1]
             previous = state.cycle_ledger[last["cycle_index"] - 1]
-            prior_exit = previous.get("ranked_shadow_exit")
+            prior_exit = previous.get("ranked_shadow_exit") or previous.get(
+                "ranked_shadow_reversal"
+            )
             opening_index = prior_exit["opening_cycle_index"] if prior_exit else last["cycle_index"]
             opening = state.cycle_ledger[opening_index - 1]
             if (
@@ -1912,7 +1914,7 @@ def verified_exit_price_v1(cycle, opening, snapshot, previous_exit):
     return None if model_price else price
 
 
-def _require_fresh_execution(market, valuation, now):
+def _require_fresh_execution(market, valuation, now, *, retained_book=None):
     base = market.receipt_path.parent
     raw = (base / "entry-fx.json").read_bytes()
     ref = json.loads((base / "entry-fx-receipt.json").read_bytes())
@@ -1944,7 +1946,9 @@ def _require_fresh_execution(market, valuation, now):
         ("mark", market.mark_acquired_unix, classify_live_mark_price_freshness_v1),
         (
             "book",
-            datetime.fromisoformat(market.book_acquired_at_utc).timestamp(),
+            retained_book["received_at_unix"]
+            if retained_book is not None
+            else datetime.fromisoformat(market.book_acquired_at_utc).timestamp(),
             classify_live_best_bid_ask_freshness_v1,
         ),
     ):

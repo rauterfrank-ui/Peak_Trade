@@ -762,6 +762,17 @@ def ranked_shadow_slot_budget_v1(state, lane, policy, valuation, *, assignment=N
         else "USDT"
     )
     fx = Decimal(valuation[ranked_quote_key_v1("usdc_per_usdt", quote)])
+    occupied = (
+        valuation.get("decision_outcome") == "net_reversal"
+        and lane == "LANE_1"
+        and getattr(assignment, "global_assignment", False)
+        and bool(state.session_id)
+        and assignment.independent_shadow_session == state.session_id
+        and state.ranked_confirmed_entry_budget is not None
+        and state.ranked_confirmed_entry_budget["n5_assignment"] == assignment.reference()
+        and set(snap["state"]["positions"]) == {state.instrument_id}
+        and Decimal(snap["state"]["positions"][state.instrument_id]["quantity"]) != 0
+    )
     if (
         (
             not _global_shadow_budget_scope(assignment, lane, state)
@@ -777,16 +788,20 @@ def ranked_shadow_slot_budget_v1(state, lane, policy, valuation, *, assignment=N
         != (lane, state.instrument_id, state.venue_instrument_id, "OBSERVED")
         or not fx.is_finite()
         or fx <= 0
+        or (valuation.get("decision_outcome") == "net_reversal" and not occupied)
         or policy.currency != "USDC"
         or lane not in policy.allowed_slot_ids
         or not snap["params"].get("linear_futures_collateral")
         or snap["orders_submitted"] is not False
         or snap["broker_writes"] is not False
-        or state.ranked_confirmed_entry_budget is not None
-        or any(Decimal(p["quantity"]) != 0 for p in snap["state"]["positions"].values())
+        or not occupied
+        and (
+            state.ranked_confirmed_entry_budget is not None
+            or any(Decimal(p["quantity"]) != 0 for p in snap["state"]["positions"].values())
+        )
     ):
         raise ValueError("SHADOW_FIRST_PURCHASE_FLAT_BUDGET_REQUIRED")
-    if snap["applied_fill_ids"]:
+    if snap["applied_fill_ids"] and not occupied:
         from src.ops.ranked_shadow_first_purchase_v1 import closed_ranked_cycle_v1
 
         closed_ranked_cycle_v1(state, lane, assignment=assignment)

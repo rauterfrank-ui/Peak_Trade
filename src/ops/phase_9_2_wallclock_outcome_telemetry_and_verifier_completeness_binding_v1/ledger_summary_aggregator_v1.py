@@ -21,6 +21,7 @@ from src.ops.phase_9_2_wallclock_outcome_telemetry_and_verifier_completeness_bin
 )
 from src.ops.phase_9_2_wallclock_outcome_telemetry_and_verifier_completeness_binding_v1.terminal_outcome_projection_v1 import (
     classify_intent_bucket_v1,
+    _slot1_reversal_fill,
     cycle_decision_outcome_v1,
     cycle_fill_present_v1,
     cycle_intent_action_v1,
@@ -75,8 +76,14 @@ class WallclockOutcomeTelemetrySummaryV1:
     summary_counts_match_ledger: bool = True
     notes: list[str] = field(default_factory=list)
 
+    reversal_fill_count: int = 0
+
     def to_dict(self) -> dict[str, Any]:
         payload = asdict(self)
+        if self.reversal_fill_count:
+            payload["NET_REVERSAL_FILL_COUNT"] = self.reversal_fill_count
+        else:
+            del payload["reversal_fill_count"]
         # Stable uppercase aliases for machine status blocks.
         payload.update(
             {
@@ -180,6 +187,7 @@ def aggregate_wallclock_outcome_telemetry_from_cycles_v1(
     exit_intent_count = 0
     entry_fill_count = 0
     reduce_fill_count = 0
+    reversal_fill_count = 0
     exit_fill_count = 0
     productive_fill_count = 0
     alpha_blocked_count = 0
@@ -227,6 +235,8 @@ def aggregate_wallclock_outcome_telemetry_from_cycles_v1(
                 reduce_fill_count += 1
             elif bucket == "EXIT":
                 exit_fill_count += 1
+            elif _slot1_reversal_fill(cycle):
+                reversal_fill_count += 1
 
         if is_alpha_blocked_v1(cycle):
             alpha_blocked_count += 1
@@ -274,6 +284,7 @@ def aggregate_wallclock_outcome_telemetry_from_cycles_v1(
         entry_fill_count=entry_fill_count,
         reduce_fill_count=reduce_fill_count,
         exit_fill_count=exit_fill_count,
+        reversal_fill_count=reversal_fill_count,
         productive_fill_count=productive_fill_count,
         alpha_blocked_count=alpha_blocked_count,
         entry_blocked_count=entry_blocked_count,
@@ -322,6 +333,8 @@ def compare_declared_summary_to_ledger_v1(
         "reduce_fill_count": ledger_summary.reduce_fill_count,
         "EXIT_FILL_COUNT": ledger_summary.exit_fill_count,
         "exit_fill_count": ledger_summary.exit_fill_count,
+        "NET_REVERSAL_FILL_COUNT": ledger_summary.reversal_fill_count,
+        "reversal_fill_count": ledger_summary.reversal_fill_count,
         "SESSION_CYCLE_COUNT": ledger_summary.session_cycle_count,
         "session_cycle_count": ledger_summary.session_cycle_count,
         "TERMINAL_OUTCOME_SUM": ledger_summary.terminal_outcome_sum,

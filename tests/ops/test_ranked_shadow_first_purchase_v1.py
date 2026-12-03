@@ -1377,7 +1377,7 @@ def _check_rotated_global_slot(
         purchases = [
             c for c in host_cycles if c.get("ranked_shadow_first_purchase") and c.get("fill_id")
         ]
-        assert len(purchases) == (2 if solo else 1), result.session_result
+        assert len(purchases) == (2 if full_window else 1), result.session_result
         if solo:
             from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.bundle_verifier_v1 import (
                 verify_wallclock_evidence_bundle_v1,
@@ -1389,25 +1389,30 @@ def _check_rotated_global_slot(
                 and not verification.incomplete
                 and verification.verdict == "PASS"
             ), (verification, result.session_result)
-            first, close, again = [c for c in host_cycles if c.get("fill_id")]
             if full_window:
+                first, close, again = [c for c in host_cycles if c.get("fill_id")]
                 assert len(host_cycles) == 800 and clock.time() == now + 7200
                 booked_at = [
                     c["shadow_decision_timing"]["decision_cycle_ts_unix"]
                     for c in (first, close, again)
                 ]
                 assert now < booked_at[0] < now + 3600 < booked_at[1] < booked_at[2] < clock.time()
-            assert close["ranked_shadow_exit"]["opening_fill_id"] == first["fill_id"]
-            assert (
-                again["ranked_shadow_first_purchase"]["entry"]["previous_exit_fill_id"]
-                == close["fill_id"]
-            )
+                assert close["ranked_shadow_exit"]["opening_fill_id"] == first["fill_id"]
+                assert (
+                    again["ranked_shadow_first_purchase"]["entry"]["previous_exit_fill_id"]
+                    == close["fill_id"]
+                )
+            else:
+                first, switched = [c for c in host_cycles if c.get("fill_id")]
+                assert switched["ranked_shadow_reversal"]["opening_fill_id"] == first["fill_id"]
     with pytest.raises(ValueError):
         require_shadow_preregistration_scope_v1(prereg)
     if solo:
         check_slot1_position_cycle(tmp_path / "independent", path, assigned, row, now + 3660)
         if kind == "SWAP" and quote == "USDT":
             from src.ops.ranked_shadow_first_purchase_v1 import IndependentShadowSessionEnded
+
+            check_six_river_switches(tmp_path / "river-reversals", path, assigned, row, now)
 
             end = now + 7200
             observer, _, state, market, move = prepare_ranked_entry(
@@ -1508,6 +1513,53 @@ def check_independent_preparation(root, source, assigned, row, now, monkeypatch)
     assert ("funding" in payloads) == (row["instType"] == "SWAP" or "_UM_XPERP-" in row["instId"])
 
 
+def check_six_river_switches(root, path, assigned, row, now):
+    """The 85 accepted marks and six N1 crossings of the December 3 RIVER comparison."""
+    from unittest.mock import patch
+
+    class RiverQuotes(RecordedQuotes):
+        def get_json(self, path, query):
+            if "candles" in path:
+                with patch.object(self, "tick", D("0.01")):
+                    return super().get_json(path, query)
+            return super().get_json(path, query)
+
+    transport = RiverQuotes(assigned.instrument, now)
+    observe, cycles, state, quotes, move = prepare_ranked_entry(
+        root,
+        path,
+        assigned,
+        row,
+        short=False,
+        start=now,
+        price=D("2"),
+        move=D("0.01"),
+        transport=transport,
+    )
+    accepted = (*range(12), *range(19, 60), *range(61, 76), *range(82, 99))
+    for sequence, step in enumerate(accepted):
+        phase = step % 32
+        offset = phase if phase <= 8 else 16 - phase if phase <= 24 else phase - 32
+        quotes.now = now + step * 0.2
+        quotes.mark = D("2") + offset * move
+        observe(sequence)
+    assert len(cycles) == 85
+    booked = [c for c in cycles if c.get("fill_id")]
+    assert len(set(state.portfolio.applied_fill_ids)) == len(booked) == 7
+    assert [c["cycle_index"] for c in booked[1:]] == [11, 20, 36, 52, 67, 77]
+    last = booked[0]
+    for cycle in booked[1:]:
+        receipt = cycle["ranked_shadow_reversal"]
+        assert receipt["previous_fill_id"] == last["fill_id"]
+        assert receipt["opening_fill_id"] == booked[0]["fill_id"]
+        assert cycle.get("instrument_card_entry_review") is None
+        assert D(receipt["position_after_contracts"]) * D(receipt["position_before_contracts"]) < 0
+        assert abs(
+            D(receipt["position_after_contracts"]) - D(receipt["position_before_contracts"])
+        ) == D(cycle["fill"]["quantity_contracts"])
+        last = cycle
+
+
 def check_slot1_position_cycle(root, path, assigned, row, now):
     from copy import deepcopy
     from src.ops.ranked_shadow_first_purchase_v1 import verify_ranked_first_purchase_v1
@@ -1515,8 +1567,7 @@ def check_slot1_position_cycle(root, path, assigned, row, now):
         verify_full_economic_reconstruction_v2,
     )
 
-    steps = [(D(k) / 100, [(1, row["lotSz"])] if k < 5 else [(3, "100000")]) for k in range(1, 15)]
-    cycles, state, _ = exercise_ranked_entry(
+    observe, cycles, state, quotes, move = prepare_ranked_entry(
         root,
         path,
         assigned,
@@ -1525,9 +1576,46 @@ def check_slot1_position_cycle(root, path, assigned, row, now):
         start=now,
         price=D("1.83"),
         move=D("0.01"),
-        after_opening=steps,
     )
-    opened, closed, reopened = [c for c in cycles if c.get("fill")]
+    for i in range(8):
+        quotes.now = now + i * 0.2
+        quotes.mark = D("1.83") + i * move
+        observe(i)
+        if state.fill_ledger:
+            break
+    opened_mark = quotes.mark
+    for step in range(1, 15):
+        quotes.now += 0.2
+        quotes.mark = opened_mark - step * move
+        quotes.depth = [(1, row["lotSz"])] if step < 5 else [(3, "100000")]
+        observe(i + step)
+        if len(state.fill_ledger) == 2:
+            break
+    opened, switched = [c for c in cycles if c.get("fill")]
+    reversal = switched["ranked_shadow_reversal"]
+    assert reversal["opening_fill_id"] == opened["fill_id"]
+    assert D(reversal["position_before_contracts"]) > 0 > D(reversal["position_after_contracts"])
+    assert D(reversal["quantity_contracts"]) == D(reversal["position_before_contracts"]) - D(
+        reversal["position_after_contracts"]
+    )
+    assert switched.get("instrument_card_entry_review") is None
+    blocked_net = [
+        c for c in cycles if (c.get("ranked_shadow_reversal") or {}).get("status") == "BLOCKED"
+    ]
+    assert blocked_net and all(c["fill"] is None for c in blocked_net)
+    # A genuine time exit takes precedence, even on an opposing mark.
+    state.exit_policy_binding.time_exit_max_hold_seconds = 0.1
+    quotes.now += 0.2
+    quotes.mark += move * 4
+    observe(i + step + 1)
+    state.exit_policy_binding.time_exit_max_hold_seconds = 3600
+    for offset in range(2, 10):
+        quotes.now += 0.2
+        quotes.mark -= move
+        observe(i + step + offset)
+        if len(state.fill_ledger) == 4:
+            break
+    _, _, closed, reopened = [c for c in cycles if c.get("fill")]
     assert verify_ranked_first_purchase_v1(opened) and verify_ranked_first_purchase_v1(reopened)
     first, again = [c["ranked_shadow_first_purchase"] for c in (opened, reopened)]
     assert (
@@ -1542,8 +1630,7 @@ def check_slot1_position_cycle(root, path, assigned, row, now):
     assert opened["fill"]["side"] == "BUY" and reopened["fill"]["side"] == "SELL"
     assert D(first["capacity"]["entry_limit_usdc"]) == 25
     assert 0 < D(again["capacity"]["entry_limit_usdc"]) < 25
-    blocked = [c for c in cycles if (c.get("ranked_shadow_exit") or {}).get("status") == "BLOCKED"]
-    assert blocked and all(c["fill"] is None for c in blocked)
+    assert closed["cap65_exit_producers"]["time_exit"]["triggered"]
     assert reopened["cycle_index"] >= closed["cycle_index"] + 2
     for c in (opened, closed, reopened):
         f = c["fill"]
@@ -1567,6 +1654,10 @@ def check_slot1_position_cycle(root, path, assigned, row, now):
 
     proof = verify(cycles)
     assert proof.ok, proof
+    for key in ("position_after_contracts", "previous_fill_id", "distance", "liquidity_price"):
+        bad = deepcopy(cycles)
+        bad[switched["cycle_index"] - 1]["ranked_shadow_reversal"][key] = "0"
+        assert not verify(bad).ok, key
     bad = deepcopy(cycles)
     bad[closed["cycle_index"] - 1]["ranked_shadow_exit"]["opening_fill_id"] = "foreign"
     assert not verify(bad).ok

@@ -229,7 +229,25 @@ def verify_full_economic_reconstruction_v2(
             continue
         exit_receipt = cycle.get("ranked_shadow_exit")
         recorded_fill = cycle.get("fill") or {}
-        if (
+        if cycle.get("ranked_shadow_reversal") is not None:
+            from src.ops.shadow_slot1_net_reversal_v1 import verify_reversal
+
+            try:
+                if not verify_reversal(
+                    cycle,
+                    active_book_opening,
+                    slot1_first_opening,
+                    last_book_exit,
+                    model.snapshot(),
+                    cycle_ledger[i - 2],
+                ):
+                    raise ValueError("SLOT1_REVERSAL_PROOF_MISMATCH")
+                if recorded_fill:
+                    last_book_exit = cycle["ranked_shadow_reversal"]
+                    book_fill_prices[i] = None
+            except (TypeError, KeyError, ValueError, ArithmeticError, IndexError):
+                blockers.append(f"RANKED_SHADOW_REVERSAL_LINKAGE_BREAK_{i}")
+        elif (
             exit_receipt is not None
             or recorded_fill.get("closing_opening_fill_id")
             or active_book_opening is not None
