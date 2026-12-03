@@ -488,6 +488,7 @@ def _check_successor_entry(root, profile, slot, inventory, start, short):
         quotes.mark = Decimal("2") + direction * index * move
         # A directional pair without a usable card must earn no confirmation.
         quotes.usdt_per_usdc = "0" if sequence <= 3 else "1.04"
+        assert state.card_position_scope is None
         outcome = step(index)
         cycle = outcome.bridge_cycle
         if sequence <= 3:
@@ -534,8 +535,42 @@ def _check_successor_entry(root, profile, slot, inventory, start, short):
             assert (
                 cycle["ranked_shadow_first_purchase"]["entry"]["n5_assignment"] == slot.reference()
             )
-            return quotes.now
-    pytest.fail("No successor opening fill")
+            assert state.card_position_scope.anchor_price == float(cycle["fill"]["fill_price"])
+            break
+    else:
+        pytest.fail("No successor opening fill")
+
+    # Entry FX becomes unusable while the booked position still has a fresh mark and book.
+    opening = cycle["fill"]
+    quotes.usdt_per_usdc = "0"
+    adverse_move = Decimal("0.01") * direction
+    for next_index in range(index + 1, index + 13):
+        quotes.now = start + next_index * 0.2
+        quotes.mark -= adverse_move
+        managed = step(next_index).bridge_cycle
+        assert managed is not None and "instrument_card_entry_review" not in managed
+        assert managed["ranked_shadow_position_scope"]["anchor_before"] == float(
+            opening["fill_price"]
+        )
+        if managed.get("fill"):
+            break
+        assert state.fill_ledger == [opening]
+    else:
+        pytest.fail("Slot 4 did not close the open position during the entry FX outage")
+
+    closing = managed["fill"]
+    exit_receipt = managed["ranked_shadow_exit"]
+    assert exit_receipt["opening_fill_id"] == opening["fill_id"]
+    assert Decimal(exit_receipt["position_after_contracts"]) == 0
+    assert closing["side"] == ("BUY" if short else "SELL")
+    assert state.venue_flat and state.card_position_scope is None
+    quotes.now += 0.2
+    quotes.mark -= adverse_move
+    blocked = step(next_index + 1)
+    assert blocked.bridge_cycle is None
+    assert blocked.labels["deferred_card"]["reasons"] == ["NON_POSITIVE_RATE"]
+    assert state.card_confirmation is None and state.fill_ledger == [opening, closing]
+    return quotes.now
 
 
 def _check_successor_future_fx(root, profile, slot, inventory, start, short):
@@ -1142,7 +1177,9 @@ def test_scoped_shadow_rotation(tmp_path, monkeypatch, short, up_waiting):
         maxMktSz="1000",
     )
     entry_root = tmp_path / "successor-entry"
-    filled_at = _check_successor_entry(entry_root, path, selected, inventory, now, short)
+    last_successor_update = _check_successor_entry(
+        entry_root, path, selected, inventory, now, short
+    )
     if up_waiting:
         successor_card = (
             entry_root
@@ -1152,7 +1189,7 @@ def test_scoped_shadow_rotation(tmp_path, monkeypatch, short, up_waiting):
             / "latest.json"
         )
         before_up_fill = successor_card.read_bytes()
-        resume_up(filled_at)
+        resume_up(last_successor_update)
         assert successor_card.read_bytes() == before_up_fill
     _check_successor_future_fx(tmp_path / "future-fx", path, selected, inventory, now, short)
     assert successor.recorded_shadow_rank_matches_v1(selected.reference(), successor.TARGET)
