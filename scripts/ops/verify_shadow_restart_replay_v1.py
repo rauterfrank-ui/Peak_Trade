@@ -139,7 +139,7 @@ def read_archived_poll(root, slot, session, tick, cycle):
     return responses
 
 
-def _restart_grant(root, path, session, consumption):
+def _restart_grant(root, path, session, consumption, *, now=None):
     from src.ops.integrated_paper_shadow_productive_authorization_issuance_and_real_network_execution_v1.productive_preregistration_producer_v1 import (
         read_shadow_restart_grant,
         RESTART_COMPONENT_PREFIX,
@@ -149,7 +149,7 @@ def _restart_grant(root, path, session, consumption):
     )
 
     pre = parse_preregistration_contract_v1(json.loads((root / "prereg.json").read_bytes()))
-    now = time()
+    now = time() if now is None else now
     grant, post = read_shadow_restart_grant(
         path, session=session, repository_sha=consumption["expected_repository_sha"], now=now
     )

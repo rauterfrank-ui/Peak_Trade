@@ -1449,7 +1449,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "77ce161c2af17ae3ee6013b79f98ea6bc3f81bcbbae8c0d261d6a97d90ed8f6a"
+      "sha256": "e3b3f829eece19e0bdafffa1cd283a80239d6ad2b09695fc2752618bfd1a5752"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2169,7 +2169,7 @@
     {
       "path": "scripts/ops/run_i17_shadow_learning_companion_v1.py",
       "before_sha256": null,
-      "sha256": "3011c283228828a540335f103525ea6f736db5a68f934d7071bb38bf2ea258ec"
+      "sha256": "e94aee701b0cdcbbcd2c3703eecdb865b75888a634b472b0cc35f320f9634365"
     },
     {
       "path": "scripts/ops/run_integrated_paper_shadow_observation_wallclock_session_v1.py",
@@ -2322,6 +2322,11 @@
       "sha256": "d52b07fbcfb07a3cd3c4cf09b511923f6e91dfeac600e2f51ed6784476068ecb"
     },
     {
+      "path": "scripts/ops/shadow_restart_process_v1.py",
+      "before_sha256": null,
+      "sha256": "1f8a83cca4ca89c68b361dba5b9eab2fe88c3d13954617017423312c4381d6af"
+    },
+    {
       "path": "scripts/ops/up_paper_measurement_v1.py",
       "before_sha256": null,
       "sha256": "c078d11bed77194e22b0a4b44309b286f2316eaa58d1a7b3d31df0f2071c53c7"
@@ -2339,7 +2344,7 @@
     {
       "path": "scripts/ops/verify_shadow_restart_replay_v1.py",
       "before_sha256": null,
-      "sha256": "274372b8dd05fe24896694432bec6e9ea6eaa50857f902a3f1245fd0301d096a"
+      "sha256": "cf756e4a00d7e0e08bf62496b9592fc8f9b9d5345a2f6fe3b03fe146049bd2d8"
     },
     {
       "path": "scripts/paper_trade_from_orders.py",
@@ -3954,7 +3959,7 @@
     {
       "path": "src/ops/integrated_paper_shadow_observation_wallclock_session_execution_v1/session_runtime_v1.py",
       "before_sha256": "7594d921bb5b54ff628713d602a06c91c6406fd409f119718ab131c88335e7a6",
-      "sha256": "c16630781c54b957bc60e93b4ecd225a24967c7101fd3a32dff82d414365b3d1"
+      "sha256": "f60d2e32eaeab556efa61751872d738b0f0743056540dd2796c4397ed616fb4d"
     },
     {
       "path": "src/ops/integrated_paper_shadow_observation_wallclock_session_execution_v1/wallclock_evidence_v1.py",
@@ -6894,7 +6899,7 @@
     {
       "path": "tests/ops/test_ranked_shadow_first_purchase_v1.py",
       "before_sha256": null,
-      "sha256": "f63171fc5e152b24fb8027437ab671d90c4040b03fd3a24511ba3744ddf62bb1"
+      "sha256": "49a1bd4d08603d1b112d4d95419f04087f5a369c15ac8be603a01a0957ab16e5"
     },
     {
       "path": "tests/ops/test_ranked_shadow_slot4_pre_tick_v1.py",
