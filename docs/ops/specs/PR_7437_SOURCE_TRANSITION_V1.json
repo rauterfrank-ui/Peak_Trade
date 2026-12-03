@@ -1,16 +1,11 @@
 {
   "schema": "peaktrade.exact_source_transition.v1",
-  "pull_request": 7528,
-  "candidate_source_commit": "bcf7408c69fe9a9be23ef39b77115b1fbb2a680e",
+  "pull_request": 7530,
+  "candidate_source_commit": "7fa9f6bf1f5a7a8c906d7376ce54d6a60a3249cf",
   "runtime_authorization_effect": "NONE",
-  "operating_delta_sha256": "d09bbfae16d9ed307071a2b3cdac4529e638ae43345ddacc5ba3329565dd1ff2",
+  "operating_delta_sha256": "0875aec42dddf7dba1f15322e5d46715210bc5b4f8ee8e2fc5b2209ece05ec2a",
   "operating_paths": [
     "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
-    "scripts/ops/run_integrated_paper_shadow_productive_authorization_issuance_and_real_network_v1.py",
-    "scripts/ops/shadow_restart_process_v1.py",
-    "src/ops/integrated_paper_shadow_observation_wallclock_session_execution_v1/session_runtime_v1.py",
-    "src/ops/integrated_paper_shadow_productive_authorization_issuance_and_real_network_execution_v1/productive_preregistration_producer_v1.py",
-    "src/ops/integrated_paper_shadow_productive_authorization_issuance_and_real_network_execution_v1/productive_run_entrypoint_v1.py",
     "src/ops/ranked_shadow_first_purchase_v1.py"
   ],
   "n1_delta_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
