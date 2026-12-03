@@ -733,6 +733,7 @@ def test_consumption_before_network_and_single_use(tmp_path: Path) -> None:
         sleep=clock.sleep,
         repo_root=REPO_ROOT,
     )
+    assert result.ok is True and result.session_result["consumed"] is True
     assert result.network_opened is True
     assert len(calls) >= 1
     consumption = json.loads(
@@ -766,6 +767,8 @@ def test_consumption_before_network_and_single_use(tmp_path: Path) -> None:
         sleep=clock2.sleep,
         repo_root=REPO_ROOT,
     )
+    assert replay.ok is False and replay.session_result["consumed"] is False
+    assert replay.session_result["terminal_verdict"] == "ABORT"
     assert replay.network_opened is False
     assert any(
         "CONFIRM_TOKEN_REPLAY" in b or "ALREADY_CONSUMED" in b or "REVOKED" in b

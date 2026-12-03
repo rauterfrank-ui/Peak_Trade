@@ -3974,7 +3974,7 @@
     {
       "path": "src/ops/integrated_paper_shadow_productive_authorization_issuance_and_real_network_execution_v1/productive_run_entrypoint_v1.py",
       "before_sha256": "6573921fe3e81d08ec04caff74c1cd6446916f03074f79e7c8d0cd69aecce66a",
-      "sha256": "73cc4b28a60d9a8734ff0d53362c7378ac71f4b754eb5629d9702f22aeaafce5"
+      "sha256": "e2677ca1006c06e92a7259de7a0d49acfa2a8b1b309e61b088631fc69c2e75b9"
     },
     {
       "path": "src/ops/integrated_paper_shadow_productive_authorization_issuance_and_real_network_execution_v1/real_http_fetcher_v1.py",
@@ -6499,7 +6499,7 @@
     {
       "path": "tests/ops/test_integrated_paper_shadow_productive_authorization_issuance_and_real_network_execution_v1.py",
       "before_sha256": "a047c136438e4a496910ffbbf8478d5e048056da843f165c5cbe3c0d85706246",
-      "sha256": "4bde073ec66dbad10e0207a93d6f62bf30eb1ace407bbc3d502a6887c99d3630"
+      "sha256": "9d643671d3a05adf46338f8ac581fcdd2e87af88c3fe49cca23a056368c12625"
     },
     {
       "path": "tests/ops/test_k1_account_observation_source_v1.py",
