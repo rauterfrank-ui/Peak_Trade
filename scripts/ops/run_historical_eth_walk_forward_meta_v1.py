@@ -14,6 +14,7 @@ from src.experiments.canonical_experiment_identity_v1 import build_canonical_exp
 from src.experiments.canonical_experiment_memory_v1 import derive_experiment_id_v1
 from src.experiments.canonical_meta_learning_v1 import (
     CanonicalMetaLearningRequestV1,
+    HISTORICAL_ETH_FUNCTIONAL_WALK_FORWARD_V1,
     MetaLearningExperimentUnitV1,
     build_canonical_meta_learning_v1,
     canonical_meta_learning_policy_v1,
@@ -100,7 +101,7 @@ def consume(report_path, expected_sha256, output):
         build_canonical_experiment_identity_v1(
             replace(
                 template,
-                strategy_identity="historical_eth_adaptive_ma_walk_forward.v1",
+                strategy_identity=HISTORICAL_ETH_FUNCTIONAL_WALK_FORWARD_V1,
                 strategy_params=protocol,
                 split_policy_digest=digest_v1(binding["sizes"]),
             )
@@ -110,7 +111,7 @@ def consume(report_path, expected_sha256, output):
     statuses = {row["test_id"]: row["status"] for row in evaluations}
     archive = EvaluationReceiptArchiveV1(output)
     with archive.lease_v1():
-        path = archive.safe_path_v1(Path(expected_sha256 + ".json"))
+        path = archive.safe_path_v1(Path("functional-v2") / (expected_sha256 + ".json"))
         # A retry reuses the actual first intake time, never the simulated market clock.
         when = (
             read_v1(path)["received_at"]
@@ -122,7 +123,7 @@ def consume(report_path, expected_sha256, output):
             evidence_created_at=when,
             strategy_family="adaptive_ma_walk_forward",
             hypothesis_kind="adaptive_parameter_selection",
-            hypothesis_id="historical_eth_adaptive_ma_walk_forward.v1",
+            hypothesis_id=HISTORICAL_ETH_FUNCTIONAL_WALK_FORWARD_V1,
             search_space_id=declaration["search_space_id"],
             parameter_region={"protocol_digest": digest_v1(protocol)},
             regime=declaration["regime"],
@@ -139,7 +140,8 @@ def consume(report_path, expected_sha256, output):
             )
         )
         payload = dict(
-            schema="historical_eth_walk_forward_meta_v1",
+            schema="historical_eth_walk_forward_meta_v2",
+            evidence_purpose="FUNCTIONAL_ONLY",
             received_at=when,
             report_sha256=expected_sha256,
             protocol=protocol,
