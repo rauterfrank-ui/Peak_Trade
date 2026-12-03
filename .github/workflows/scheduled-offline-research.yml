@@ -35,7 +35,7 @@ jobs:
         run: |
           created=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)
           echo "created=$created" >> "$GITHUB_OUTPUT"
-      - name: Capture public ETH perpetual observations
+      - name: Capture public ETH market input for the learning cycle
         env:
           RUN_CREATED: ${{ steps.clock.outputs.created }}
           PT_RUNTIME_MODE: provisioned
@@ -83,7 +83,7 @@ jobs:
             gh run download "$prior_id" -n "offline-research-$prior_id-$prior_attempt" -D "$RUNNER_TEMP/previous"
             echo "id=$prior_id" >> "$GITHUB_OUTPUT"
           fi
-      - name: Measure the hypotheses and read their lineage
+      - name: Measure learning-cycle hypotheses and read their lineage
         env:
           PT_RUNTIME_MODE: provisioned
           pythonLocation: ${{ github.workspace }}/.venv
