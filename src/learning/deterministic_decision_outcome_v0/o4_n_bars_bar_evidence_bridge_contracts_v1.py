@@ -30,6 +30,8 @@ O4_SNAPSHOT_SCHEMA_VERSION: Final[str] = "o4_n_bars_bar_evidence_snapshot_v1"
 BRIDGE_TRANSLATION_SCHEMA_NAME: Final[str] = "ddo_n_bars_bridge_translation"
 BRIDGE_TRANSLATION_SCHEMA_VERSION: Final[str] = "ddo_n_bars_bridge_translation_v1"
 
+ARCHIVED_MARK_SESSION: Final[str] = "offline-archived-mark-aggregation-v1"
+
 O4_STATE_FINALIZED: Final[str] = "FINALIZED_BAR"
 O4_STATE_CORRECTED: Final[str] = "CORRECTED_BAR"
 O4_STATE_MISSING: Final[str] = "MISSING_BAR"
@@ -132,6 +134,21 @@ def validate_o4_bar_snapshot_element_v1(raw: Any, index: int) -> Mapping[str, An
     identity = bar.get("last_observation_identity")
     if not isinstance(identity, Mapping):
         raise DdoValidationError(f"O4_BAR_INVALID_OBSERVATION_IDENTITY:{index}")
+    if bar["session_id"] == ARCHIVED_MARK_SESSION:
+        if bar.get("price_family", "MARK_PRICE") != "MARK_PRICE" or (
+            "last_price" in identity or "index_price" in identity
+        ):
+            raise DdoValidationError(f"O4_ARCHIVED_MARK_FAMILY_MISMATCH:{index}")
+        mark = identity.get("mark_price")
+        close = bar["close"]
+        if (
+            type(mark) not in (int, float)
+            or type(close) not in (int, float)
+            or not math.isfinite(mark)
+            or mark <= 0
+            or close != mark
+        ):
+            raise DdoValidationError(f"O4_ARCHIVED_MARK_CLOSE_MISMATCH:{index}")
     return bar
 
 
