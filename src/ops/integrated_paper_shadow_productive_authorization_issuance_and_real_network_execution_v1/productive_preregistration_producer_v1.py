@@ -120,7 +120,7 @@ def read_shadow_restart_grant(path, *, session, repository_sha, now):
         or not go.network_authorized
         or post.fixture_non_authoritative
         or go.fixture_non_authoritative
-        or post.instrument_allowlist != ("PIEVERSE-USDT-SWAP",)
+        or post.instrument_allowlist not in (("PIEVERSE-USDT-SWAP",), ("CSOPSKHYNIX2L-USDT-SWAP",))
         or post.session_id == session
         or grant.confirm_token_binding_sha256 != post.confirm_token_binding_sha256
         or not grant.single_use
@@ -210,9 +210,10 @@ def build_productive_preregistration_dict_v1(
             raise ValueError("I17_CANDIDATE_PLAN_DIGEST_INVALID")
         components.append(CANDIDATE_COMPONENT_PREFIX + candidate_plan_digest)
     if restart_authorization_digest is not None:
-        if instrument.native_id != "PIEVERSE-USDT-SWAP" or not re.fullmatch(
-            r"[0-9a-f]{64}", restart_authorization_digest
-        ):
+        if instrument.native_id not in (
+            "PIEVERSE-USDT-SWAP",
+            "CSOPSKHYNIX2L-USDT-SWAP",
+        ) or not re.fullmatch(r"[0-9a-f]{64}", restart_authorization_digest):
             raise ValueError("SHADOW_RESTART_SCOPE_INVALID")
         components.append(RESTART_COMPONENT_PREFIX + restart_authorization_digest)
     provisional = {
@@ -333,7 +334,7 @@ def issue_productive_preregistration_v1(
             ok=False, blockers=["I17_CANDIDATE_INSTRUMENT_SCOPE_MISMATCH"], notes=notes
         )
     if restart_authorization_digest is not None and (
-        instrument.native_id != "PIEVERSE-USDT-SWAP"
+        instrument.native_id not in ("PIEVERSE-USDT-SWAP", "CSOPSKHYNIX2L-USDT-SWAP")
         or not re.fullmatch(r"[0-9a-f]{64}", restart_authorization_digest)
     ):
         return ProductivePreregistrationIssueResultV1(

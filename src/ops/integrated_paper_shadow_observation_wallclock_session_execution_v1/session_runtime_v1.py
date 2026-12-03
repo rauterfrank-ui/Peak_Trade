@@ -665,8 +665,14 @@ class WallclockSessionRuntimeV1:
             if instrument.instrument_type == "SWAP":
                 from src.ops.ranked_slot_run_source_v1 import read_ranked_shadow_profile_v1
 
+                restart = getattr(self.transport, "ranked_shadow_restart", None)
+                profile_session = (
+                    restart.profile_session(session_id)
+                    if restart is not None and instrument.native_id == "CSOPSKHYNIX2L-USDT-SWAP"
+                    else session_id
+                )
                 ranked_slot = read_ranked_shadow_profile_v1(
-                    self.instrument_card_selection_root, instrument, session_id
+                    self.instrument_card_selection_root, instrument, profile_session
                 )
                 if (
                     entry_limit is not None

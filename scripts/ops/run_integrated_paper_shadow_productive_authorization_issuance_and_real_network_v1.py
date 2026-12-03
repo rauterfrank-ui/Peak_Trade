@@ -215,14 +215,14 @@ def main(argv: list[str] | None = None) -> int:
         )
 
         try:
-            if args.instrument != "PIEVERSE-USDT-SWAP":
-                raise ValueError("SHADOW_RESTART_SCOPE_INVALID")
-            grant, _ = read_shadow_restart_grant(
+            grant, post = read_shadow_restart_grant(
                 restart_path,
                 session=args.session_id,
                 repository_sha=args.expected_repository_sha,
                 now=now,
             )
+            if post.instrument_allowlist != (args.instrument,):
+                raise ValueError("SHADOW_RESTART_SCOPE_INVALID")
             restart_digest = grant.integrity_digest
         except (OSError, ValueError, KeyError, TypeError) as exc:
             print(json.dumps({"ok": False, "blockers": [str(exc)]}))

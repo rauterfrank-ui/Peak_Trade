@@ -21,7 +21,10 @@ from src.ops.ranked_slot_run_source_v1 import read_ranked_shadow_profile_v1
 from src.ops.okx_native_instrument_and_mark_price_runtime_binding_fail_closed_v1.i17_shadow_instrument_v1 import (
     require_i17_shadow_instrument_v1,
 )
-from src.ops.ranked_shadow_first_purchase_v1 import prepare_interrupted_ranked_session_v1
+from src.ops.ranked_shadow_first_purchase_v1 import (
+    is_slot4_reentry_generation_v1,
+    prepare_interrupted_ranked_session_v1,
+)
 from src.ops.paper_shadow_observation_operator_go_session_preregistration_v1.preregistration_contract_v1 import (
     parse_preregistration_contract_v1,
 )
@@ -36,6 +39,13 @@ def _read(path):
     if path != path.resolve() or not path.is_file():
         raise ValueError(f"SHADOW_RESTART_INVALID_FILE:{path.name}")
     return json.loads(path.read_bytes())
+
+
+def _restart_slot(slot):
+    return (slot.lane_id, slot.instrument.venue_native_inst_id) == (
+        "LANE_4",
+        "PIEVERSE-USDT-SWAP",
+    ) or is_slot4_reentry_generation_v1(slot)
 
 
 class ShadowRestartProcess:
@@ -97,6 +107,11 @@ class ShadowRestartProcess:
             raise ValueError("SHADOW_RESTART_INVALID_POLL_DIRECTORY")
         return name
 
+    def profile_session(self, process_session):
+        if self.recovering and self.proof and process_session == self.proof["successor_session_id"]:
+            return self.preparation["session_id"]
+        return process_session
+
     def bind(self, runtime, slot, prereg, go):
         # Called by the ranked observer only after the canonical gate has consumed
         # this process's artifact. The logical session and both grants stay distinct.
@@ -104,7 +119,7 @@ class ShadowRestartProcess:
             RESTART_COMPONENT_PREFIX,
         )
 
-        if slot.lane_id != "LANE_4" or slot.instrument.venue_native_inst_id != "PIEVERSE-USDT-SWAP":
+        if not _restart_slot(slot):
             raise ValueError("SHADOW_RESTART_SCOPE_INVALID")
         root = self.root
         if self.recovering:
@@ -197,11 +212,16 @@ class ShadowRestartProcess:
             self.stream = self.input_path.open("xb")
             append = runtime.writer.append_event
 
+            fills_remaining = 3 if is_slot4_reentry_generation_v1(slot) else 1
+
             def append_original(name, record):
+                nonlocal fills_remaining
                 append(name, record)
                 if name == "bridge_fill_ledger.jsonl" and self.stream is not None:
-                    self.stream.close()
-                    self.stream = None
+                    fills_remaining -= 1
+                    if fills_remaining == 0:
+                        self.stream.close()
+                        self.stream = None
 
             runtime.writer.append_event = append_original
 
@@ -330,11 +350,7 @@ def _run_worker(
         require_i17_shadow_instrument_v1(original_prereg.instrument_allowlist),
         original_prereg.session_id,
     )
-    if (
-        slot.lane_id != "LANE_4"
-        or slot.instrument.venue_native_inst_id != "PIEVERSE-USDT-SWAP"
-        or os.environ.get("PEAK_TRADE_O7_LIVE_OHLCV_BRIDGE_ENABLED") == "1"
-    ):
+    if not _restart_slot(slot) or os.environ.get("PEAK_TRADE_O7_LIVE_OHLCV_BRIDGE_ENABLED") == "1":
         raise ValueError("SHADOW_RESTART_OBSERVER_ONLY")
     if recovering:
         if post_root.exists() or (root / "shadow_restart_successor.json").exists():
@@ -350,7 +366,9 @@ def _run_worker(
         prereg, go, artifact, scope_root = original_prereg, original_go, original_artifact, root
     transport.ranked_shadow_restart = ctx
     try:
-        with process_profile(profile, prereg.session_id, recovering) as effective_profile:
+        with process_profile(
+            profile, prereg.session_id, recovering and slot.predecessor is None
+        ) as effective_profile:
             result = run_productive_wallclock_session_v1(
                 prereg=prereg,
                 go=go,
@@ -437,7 +455,8 @@ def run_command(args, argv):
     recovering = args.restart_worker == "successor"
     prereg = parse_preregistration_contract_v1(_read(args.preregistration.resolve()))
     transport, _ = build_real_eea_public_md_transport_v1(
-        environ=os.environ, venue_instrument_id="PIEVERSE-USDT-SWAP"
+        environ=os.environ,
+        venue_instrument_id=require_i17_shadow_instrument_v1(prereg.instrument_allowlist).native_id,
     )
     result = run_worker(
         root=root,

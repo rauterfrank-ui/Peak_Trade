@@ -491,7 +491,13 @@ def _first_hit_side(carrier):
 
 def ranked_first_hit_evidence_v1(state, cycle, sequence):
     side = _first_hit_side(state.card_confirmation)
-    if side is None or state.fill_ledger or not state.venue_flat or cycle["fill"] is not None:
+    if side is None or not state.venue_flat or cycle["fill"] is not None:
+        return None
+    if state.fill_ledger and not (
+        state.venue_instrument_id == BOOK_FILL_SCOPE[1]
+        and len(state.fill_ledger) == 2
+        and cycle["ranked_card_inputs"]["assignment"].get("slot4_successor")
+    ):
         return None
     review = cycle["instrument_card_entry_review"]
     if review["opening_order_side"] != {"long": "BUY", "short": "SELL"}[side.side.value]:
@@ -506,6 +512,8 @@ def ranked_first_hit_evidence_v1(state, cycle, sequence):
         observations=state.card_observations.to_dict(),
         confirmation=state.card_confirmation.to_dict(),
     )
+    if state.fill_ledger:
+        body["prior_fill_ids"] = [fill["fill_id"] for fill in state.fill_ledger]
     return dict(body=body, sha256=canonical_digest_v1(body))
 
 
@@ -716,12 +724,20 @@ def _inspect_ranked_first_hit_tick(evidence_root, slot, session, sequence, tick,
     )
 
 
+def is_slot4_reentry_generation_v1(slot):
+    return (
+        slot.lane_id,
+        slot.instrument.venue_native_inst_id,
+    ) == BOOK_FILL_SCOPE and slot.predecessor is not None
+
+
 def _ranked_first_hit_prefix(root, slot, session, *, pending_mark=False):
     manifest = json.loads((root / "session_manifest.json").read_bytes())
     if (manifest["session_id"], manifest["n5_assignment"]) != (session, slot.reference()):
         raise ValueError("SHADOW_FIRST_HIT_REPLAY_SCOPE_CHANGED")
     fills = root / "bridge_fill_ledger.jsonl"
-    if fills.exists() and fills.stat().st_size:
+    reentry = is_slot4_reentry_generation_v1(slot)
+    if not reentry and fills.exists() and fills.stat().st_size:
         raise ValueError("SHADOW_FIRST_HIT_REPLAY_ALREADY_FILLED")
 
     def rows(name):
@@ -729,19 +745,52 @@ def _ranked_first_hit_prefix(root, slot, session, *, pending_mark=False):
 
     marks = rows("market_data_sequence.jsonl")
     cycles = rows("bridge_cycle_ledger.jsonl")
+    if reentry:
+        booked = [c for c in cycles if c.get("fill")]
+        if len(booked) != 2 or not cycles:
+            raise ValueError("SHADOW_REENTRY_FILL_HISTORY_REQUIRED")
+        opened, closed = booked
+        expected = [opened["fill"], closed["fill"]]
+        last_exit = closed.get("ranked_shadow_exit") or {}
+        if (
+            not verify_ranked_first_purchase_v1(opened)
+            or opened["ranked_shadow_first_purchase"]["entry"]["n5_assignment"] != slot.reference()
+            or not closed["fill_id"]
+            or closed["fill_id"] == opened["fill_id"]
+            or last_exit.get("status") != "FILLED"
+            or last_exit.get("opening_fill_id") != opened["fill_id"]
+            or Decimal(last_exit["position_after_contracts"]) != 0
+            or cycles[-1].get("ranked_first_hit", {}).get("body", {}).get("prior_fill_ids")
+            != [f["fill_id"] for f in expected]
+            or any(
+                (root / name).is_symlink() or rows(name) != expected
+                for name in ("bridge_fill_ledger.jsonl", "simulated_fills.jsonl")
+            )
+        ):
+            raise ValueError("SHADOW_REENTRY_FILL_HISTORY_CHANGED")
+    sequences = [c["shadow_decision_timing"]["market_sequence"] for c in cycles]
     if pending_mark is None:
-        pending_mark = len(marks) == len(cycles) + 1
+        pending_mark = not reentry and len(marks) == len(cycles) + 1
     completed_marks = marks[:-1] if pending_mark else marks
     if (
         not completed_marks
+        or not sequences
         or any(type(m["sequence"]) is not int or m["sequence"] != i for i, m in enumerate(marks, 1))
-        or [c["shadow_decision_timing"]["market_sequence"] for c in cycles]
-        != [m["sequence"] for m in completed_marks]
-        or any(c["fill"] is not None for c in cycles)
+        or sequences != sorted(set(sequences))
+        or sequences[0] < 1
+        or sequences[-1] != len(completed_marks)
+        or (not reentry and sequences != list(range(1, len(completed_marks) + 1)))
+        or (not reentry and any(c["fill"] is not None for c in cycles))
+        or (reentry and pending_mark)
     ):
         raise ValueError("SHADOW_FIRST_HIT_REPLAY_PREFIX_INCOMPLETE")
-    for tick, cycle in zip(completed_marks, cycles, strict=True):
-        _verified_ranked_cycle_card(root, slot, session, tick, cycle)
+    by_sequence = dict(zip(sequences, cycles, strict=True))
+    for tick in completed_marks:
+        cycle = by_sequence.get(tick["sequence"])
+        if reentry and (cycle is None or "ranked_card_inputs" not in cycle):
+            _verified_ranked_swap_sources(root, slot, session, tick)
+        else:
+            _verified_ranked_cycle_card(root, slot, session, tick, cycle)
     if pending_mark:
         tick = marks[-1]
         relative, hashes = _verified_ranked_swap_sources(root, slot, session, tick)
@@ -772,6 +821,73 @@ def _ranked_first_hit_prefix(root, slot, session, *, pending_mark=False):
     return marks, cycles
 
 
+def _reentry_opening_proof(root, slot, session, tick, cycle):
+    """Verify local Cap24 and reconciliation readbacks before comparing relocated receipts."""
+    from src.ops.single_selected_future_runtime_binding_v1.constants_v1 import (
+        BINDING_RESULT_FILENAME,
+        EVIDENCE_FILENAME,
+        MANIFEST_FILENAME,
+    )
+    from src.ops.productive_reconciliation_runtime_binding_v1 import persistence_v1 as recon
+    from src.ops.productive_reconciliation_runtime_binding_v1.models_v1 import (
+        ProductiveReconciliationEvidenceV1,
+    )
+
+    parent = Path(tick["swap_public_facts"]["relative_receipt"]).parent / "cap24"
+    selection = cycle["shadow_entry_selection"]
+    pointer = selection["shadow_cap24"]
+    raw_receipt = _read_ranked_source(root, parent / BINDING_RESULT_FILENAME)
+    receipt = json.loads(raw_receipt)
+    evidence = _read_ranked_source(root, parent / EVIDENCE_FILENAME)
+    if (
+        pointer
+        != dict(
+            root=str(root.parent / parent),
+            result_digest=canonical_digest_v1(receipt),
+            evidence_sha256=sha256(evidence).hexdigest(),
+        )
+        or set(_read_ranked_source(root, parent / MANIFEST_FILENAME).decode().splitlines())
+        != {
+            f"{sha256(raw_receipt).hexdigest()}  {BINDING_RESULT_FILENAME}",
+            f"{sha256(evidence).hexdigest()}  {EVIDENCE_FILENAME}",
+        }
+        or receipt["n5_assignment"] != slot.reference()
+        or receipt["gate"]["evidence"] != json.loads(evidence)
+        or selection != cycle["ranked_shadow_first_purchase"]["selection"]
+    ):
+        raise ValueError("SHADOW_REENTRY_CAP24_CHANGED")
+    folder = Path("entry-reconciliation") / session
+    stored = ProductiveReconciliationEvidenceV1(
+        **json.loads(_read_ranked_source(root, folder / recon.EVIDENCE_FILENAME))
+    )
+    portfolio = recon.snapshot_from_payload(
+        json.loads(_read_ranked_source(root, folder / recon.PORTFOLIO_STATE_FILENAME))
+    )
+    manifest = _read_ranked_source(root, folder / recon.MANIFEST_FILENAME).decode().splitlines()
+    if set(manifest) != {
+        f"{sha256(_read_ranked_source(root, folder / name)).hexdigest()}  {name}"
+        for name in (recon.PORTFOLIO_STATE_FILENAME, recon.EVIDENCE_FILENAME)
+    }:
+        raise ValueError("SHADOW_REENTRY_RECONCILIATION_CHANGED")
+    verified = dict(
+        ok=True,
+        crashed_before_verify=False,
+        verification=dict(
+            ok=True, manifest_path=str(root.parent / folder / recon.MANIFEST_FILENAME)
+        ),
+        post_state_digest=portfolio.digest(),
+        evidence_digest=stored.digest(),
+        reloaded_digest=portfolio.digest(),
+    )
+    stored.verification_result = verified
+    if stored.digest() != receipt["gate"]["reconciliation_result"]["evidence_digest"]:
+        raise ValueError("SHADOW_REENTRY_RECONCILIATION_CHANGED")
+    # Only the manifest pathname differs between two independently verified roots.
+    del verified["verification"]["manifest_path"]
+    receipt["gate"]["reconciliation_result"]["evidence_digest"] = stored.digest()
+    return receipt
+
+
 def verify_ranked_first_hit_replay_v1(
     original, replay, slot, session, sequence=None, *, pending_mark=False
 ):
@@ -779,14 +895,30 @@ def verify_ranked_first_hit_replay_v1(
     if original.parent.resolve() == replay.parent.resolve():
         raise ValueError("SHADOW_FIRST_HIT_SEPARATE_REPLAY_REQUIRED")
     marks, cycles = _ranked_first_hit_prefix(original, slot, session, pending_mark=pending_mark)
-    if sequence is not None and (type(sequence) is not int or sequence != len(cycles)):
+    if sequence is not None and (
+        type(sequence) is not int
+        or sequence != cycles[-1]["shadow_decision_timing"]["market_sequence"]
+    ):
         raise ValueError("SHADOW_FIRST_HIT_REPLAY_PREFIX_INCOMPLETE")
     replay_marks, replay_cycles = _ranked_first_hit_prefix(
         replay, slot, session, pending_mark=pending_mark
     )
+    if is_slot4_reentry_generation_v1(slot):
+        opening = next(c for c in cycles if c.get("fill"))
+        replay_opening = next(c for c in replay_cycles if c.get("fill"))
+
+        def proof(root, ticks, cycle):
+            tick = ticks[cycle["shadow_decision_timing"]["market_sequence"] - 1]
+            return _reentry_opening_proof(root, slot, session, tick, cycle)
+
+        if proof(original, marks, opening) != proof(replay, replay_marks, replay_opening):
+            raise ValueError("SHADOW_REENTRY_CAP24_CHANGED")
+        pointer = opening["shadow_entry_selection"]["shadow_cap24"]
+        replay_opening["shadow_entry_selection"]["shadow_cap24"] = pointer
+        replay_opening["ranked_shadow_first_purchase"]["selection"]["shadow_cap24"] = pointer
     if marks != replay_marks or cycles != replay_cycles:
         raise ValueError("SHADOW_FIRST_HIT_REPLAY_CHANGED")
-    sequence = len(cycles)
+    sequence = cycles[-1]["shadow_decision_timing"]["market_sequence"]
     report = _inspect_ranked_first_hit_tick(
         original, slot, session, sequence, marks[sequence - 1], cycles[-1]
     )
@@ -817,6 +949,11 @@ def prepare_interrupted_ranked_session_v1(root, slot, session):
     )
 
     with SessionLockV1(root / "session.lock", session, CAPABILITY_ID).hold_interrupted():
+        empty_journals = (
+            ("killstate_events.jsonl",)
+            if is_slot4_reentry_generation_v1(slot)
+            else ("killstate_events.jsonl", "simulated_fills.jsonl")
+        )
         if any(
             (root / name).exists()
             for name in (
@@ -825,10 +962,7 @@ def prepare_interrupted_ranked_session_v1(root, slot, session):
                 "integrity_manifest.json",
                 "evidence_manifest.sha256",
             )
-        ) or any(
-            (root / name).stat().st_size
-            for name in ("killstate_events.jsonl", "simulated_fills.jsonl")
-        ):
+        ) or any((root / name).stat().st_size for name in empty_journals):
             raise ValueError("SHADOW_RESTART_SESSION_TERMINAL_OR_FILLED")
         checkpoint = read_slot4_pre_tick_checkpoint_v1(root, slot, session)
         prereg = parse_preregistration_contract_v1(json.loads((root / "prereg.json").read_bytes()))
@@ -857,7 +991,7 @@ def prepare_interrupted_ranked_session_v1(root, slot, session):
             raise ValueError("SHADOW_RESTART_ORIGINAL_SESSION_UNPROVEN")
 
         marks, cycles = _ranked_first_hit_prefix(root, slot, session, pending_mark=None)
-        sequence = len(cycles)
+        sequence = cycles[-1]["shadow_decision_timing"]["market_sequence"]
         hit = _inspect_ranked_first_hit_tick(
             root, slot, session, sequence, marks[sequence - 1], cycles[-1]
         )

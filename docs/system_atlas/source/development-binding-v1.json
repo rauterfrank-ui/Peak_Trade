@@ -1449,7 +1449,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "c3eb5a5ec7a2ba8be448c5ef9559d22759338251ef85ec3ac09b8c17c4512b04"
+      "sha256": "a0d0ee6717f682567da93d83bd09cef9ff31708374ed0ec6c97a907df0e02edc"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2179,7 +2179,7 @@
     {
       "path": "scripts/ops/run_integrated_paper_shadow_productive_authorization_issuance_and_real_network_v1.py",
       "before_sha256": "8277c1cbda1c5c2d23873cb631b69cee4849159894cdc428b50cfdb2cf87d568",
-      "sha256": "d7e3746f2a78ae3f5b0b491254b40c7b152ae1b3b0f24cbca9d1a4f33e01064e"
+      "sha256": "053263ece1414b722528034427a06b2385454ebc289dfe9a3d0fadce76461af4"
     },
     {
       "path": "scripts/ops/run_k1_account_observation_readiness_v1.py",
@@ -2324,7 +2324,7 @@
     {
       "path": "scripts/ops/shadow_restart_process_v1.py",
       "before_sha256": null,
-      "sha256": "768487ae1d740c2c2bca21cca4330510e1a57733013ba90998459a77e803b92f"
+      "sha256": "58fe7271efced7bd64f252ea760a531c66c3665a627b5ed77ff8c868b82c8c9e"
     },
     {
       "path": "scripts/ops/up_paper_measurement_v1.py",
@@ -2344,7 +2344,7 @@
     {
       "path": "scripts/ops/verify_shadow_restart_replay_v1.py",
       "before_sha256": null,
-      "sha256": "cf756e4a00d7e0e08bf62496b9592fc8f9b9d5345a2f6fe3b03fe146049bd2d8"
+      "sha256": "0a53adec502ae472f647fd00a4d9bde7a09c0f27b28db776d7e10d9def5e8139"
     },
     {
       "path": "scripts/paper_trade_from_orders.py",
@@ -3959,7 +3959,7 @@
     {
       "path": "src/ops/integrated_paper_shadow_observation_wallclock_session_execution_v1/session_runtime_v1.py",
       "before_sha256": "7594d921bb5b54ff628713d602a06c91c6406fd409f119718ab131c88335e7a6",
-      "sha256": "f60d2e32eaeab556efa61751872d738b0f0743056540dd2796c4397ed616fb4d"
+      "sha256": "7121cde2cdd1e2321b35ecae7d1748e2f2ed89da16714628cfce71fe139bb91f"
     },
     {
       "path": "src/ops/integrated_paper_shadow_observation_wallclock_session_execution_v1/wallclock_evidence_v1.py",
@@ -3984,12 +3984,12 @@
     {
       "path": "src/ops/integrated_paper_shadow_productive_authorization_issuance_and_real_network_execution_v1/productive_preregistration_producer_v1.py",
       "before_sha256": "4ab8bfc4df7909c80456d9285c24db8723b5cab7a4cb85b91653f4f57c9a4406",
-      "sha256": "fab73cb625e38b648b88b22d2daff6be8de028c2fd4b6f7a5b1704512696a02b"
+      "sha256": "b9f55eaaa84b6857bdaf9948e024f82ca076281dba28b114d0e8d67b4c01e12c"
     },
     {
       "path": "src/ops/integrated_paper_shadow_productive_authorization_issuance_and_real_network_execution_v1/productive_run_entrypoint_v1.py",
       "before_sha256": "6573921fe3e81d08ec04caff74c1cd6446916f03074f79e7c8d0cd69aecce66a",
-      "sha256": "e2677ca1006c06e92a7259de7a0d49acfa2a8b1b309e61b088631fc69c2e75b9"
+      "sha256": "225e05f9c367a3a16d33632654406299f8c0eebdde1d795265314a339b0a2f80"
     },
     {
       "path": "src/ops/integrated_paper_shadow_productive_authorization_issuance_and_real_network_execution_v1/real_http_fetcher_v1.py",
@@ -4524,7 +4524,7 @@
     {
       "path": "src/ops/ranked_shadow_first_purchase_v1.py",
       "before_sha256": null,
-      "sha256": "621b692958f168b2dc425033746ceda62ea5867aae6a0bb49a0e1e5ed1e678e9"
+      "sha256": "f1b5f59da605da291016091f1de71c216057673abe33c410244abdf71e47efb8"
     },
     {
       "path": "src/ops/ranked_shadow_slot4_nomination_v1.py",
@@ -6514,7 +6514,7 @@
     {
       "path": "tests/ops/test_integrated_paper_shadow_productive_authorization_issuance_and_real_network_execution_v1.py",
       "before_sha256": "a047c136438e4a496910ffbbf8478d5e048056da843f165c5cbe3c0d85706246",
-      "sha256": "b32a9a56beb495269212352f7939629a3aecda3d279c9b5b2b86cc0a7401033b"
+      "sha256": "6a715b6a0d06e286758d1c99bcef34ec9eae870f9ae36c5e588cf519b6c20de4"
     },
     {
       "path": "tests/ops/test_k1_account_observation_source_v1.py",
@@ -6909,7 +6909,7 @@
     {
       "path": "tests/ops/test_ranked_shadow_slot4_successor_v1.py",
       "before_sha256": null,
-      "sha256": "c72df2f0a0836b0ef15653169e03c5174889b5861765bfa71c59aefd7ed619c4"
+      "sha256": "31c558c91d0afa1a980aac54049a0814d08b312e3e7972ab69fbcdd23f9cb913"
     },
     {
       "path": "tests/ops/test_recommend_manual_only_workflows.py",
