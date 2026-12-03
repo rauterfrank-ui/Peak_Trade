@@ -1449,7 +1449,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "a0d0ee6717f682567da93d83bd09cef9ff31708374ed0ec6c97a907df0e02edc"
+      "sha256": "830a1f2d7d4cf111e994b2b1df6b05185111c9e2e85e1ec306a3542efc5cda97"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2344,7 +2344,7 @@
     {
       "path": "scripts/ops/verify_shadow_restart_replay_v1.py",
       "before_sha256": null,
-      "sha256": "0a53adec502ae472f647fd00a4d9bde7a09c0f27b28db776d7e10d9def5e8139"
+      "sha256": "6031b9167c974acbcc1effb2721ec2c035fc72cd9c7cdd0a96869e8c10637822"
     },
     {
       "path": "scripts/paper_trade_from_orders.py",
@@ -4524,7 +4524,7 @@
     {
       "path": "src/ops/ranked_shadow_first_purchase_v1.py",
       "before_sha256": null,
-      "sha256": "f1b5f59da605da291016091f1de71c216057673abe33c410244abdf71e47efb8"
+      "sha256": "4e43ac3236deed638ad62de3c2332ac0750c611c8b95ce7e84413c11a4552961"
     },
     {
       "path": "src/ops/ranked_shadow_slot4_nomination_v1.py",
@@ -6909,7 +6909,7 @@
     {
       "path": "tests/ops/test_ranked_shadow_slot4_successor_v1.py",
       "before_sha256": null,
-      "sha256": "31c558c91d0afa1a980aac54049a0814d08b312e3e7972ab69fbcdd23f9cb913"
+      "sha256": "d04fdb97dfe8d9617c08aff1abeeeaab003a73109e1256d6d2732aa3a1e537e9"
     },
     {
       "path": "tests/ops/test_recommend_manual_only_workflows.py",
