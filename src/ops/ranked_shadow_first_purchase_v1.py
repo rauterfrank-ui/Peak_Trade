@@ -478,6 +478,196 @@ class RankedShadowEntryCardV1:
         )
 
 
+def _first_hit_side(carrier):
+    if carrier is not None:
+        for side in (carrier.bull_confirmation_state, carrier.bear_confirmation_state):
+            if (
+                side.assessment_state.value == "candidate"
+                and side.distinct_confirmation_observation_count == 1
+            ):
+                return side
+    return None
+
+
+def ranked_first_hit_evidence_v1(state, cycle, sequence):
+    side = _first_hit_side(state.card_confirmation)
+    if side is None or state.fill_ledger or not state.venue_flat or cycle["fill"] is not None:
+        return None
+    review = cycle["instrument_card_entry_review"]
+    if review["opening_order_side"] != {"long": "BUY", "short": "SELL"}[side.side.value]:
+        return None
+    body = dict(
+        session_id=state.session_id,
+        assignment=cycle["ranked_card_inputs"]["assignment"],
+        market_sequence=sequence,
+        decision_id=cycle["decision_id"],
+        card_version=review["card_version"],
+        budget_digest=review["budget_digest"],
+        observations=state.card_observations.to_dict(),
+        confirmation=state.card_confirmation.to_dict(),
+    )
+    return dict(body=body, sha256=canonical_digest_v1(body))
+
+
+def inspect_ranked_first_hit_v1(evidence_root, slot, session, sequence):
+    """Read one historical completed tick. No current portfolio or start admission is implied."""
+    from trading.market_state.distinct_market_observation_acceptor_v1 import (
+        ObservationAcceptanceStateV1,
+    )
+    from trading.master_v2.directional_assessment_confirmation_integration_v1 import (
+        DirectionalConfirmationSideStateCarrierV1,
+    )
+
+    from src.ops.okx_native_instrument_and_mark_price_runtime_binding_fail_closed_v1.i17_shadow_instrument_v1 import (
+        ranked_card_window_queries_v1,
+        swap_queries_v1,
+    )
+
+    def component(value):
+        if not isinstance(value, str) or not value or Path(value).name != value or value == "..":
+            raise ValueError("SHADOW_FIRST_HIT_SOURCE_PATH_INVALID")
+        return value
+
+    component(session)
+
+    def row(name, select):
+        found = None
+        with (evidence_root / name).open("rb") as stream:
+            for line in stream:
+                item = json.loads(line)
+                if select(item) == sequence:
+                    if found is not None:
+                        raise ValueError("SHADOW_FIRST_HIT_AMBIGUOUS_SEQUENCE")
+                    found = item
+        if found is None:
+            raise ValueError("SHADOW_FIRST_HIT_INCOMPLETE_SEQUENCE")
+        return found
+
+    if type(sequence) is not int or sequence < 1:
+        raise ValueError("SHADOW_FIRST_HIT_INVALID_SEQUENCE")
+    tick = row("market_data_sequence.jsonl", lambda r: r["sequence"])
+    cycle = row(
+        "bridge_cycle_ledger.jsonl",
+        lambda r: r.get("shadow_decision_timing", {}).get("market_sequence"),
+    )
+    record = cycle.get("ranked_first_hit")
+    if record is None:
+        raise ValueError("SHADOW_FIRST_HIT_NOT_RECORDED")
+    body = record["body"]
+    review = cycle["instrument_card_entry_review"]
+    inputs = cycle["ranked_card_inputs"]
+    ref = slot.reference()
+    if (
+        record["sha256"] != canonical_digest_v1(body)
+        or body["session_id"] != session
+        or cycle["session_id"] != session
+        or inputs["session_id"] != session
+        or inputs["assignment"] != ref
+        or body["assignment"] != ref
+        or body["decision_id"] != cycle["decision_id"]
+        or body["market_sequence"] != sequence
+        or cycle["fill"] is not None
+        or body["card_version"] != review["card_version"]
+        or body["budget_digest"] != review["budget_digest"]
+        or (tick["canonical_instrument_id"], tick["venue_instrument_id"])
+        != (ref["canonical_instrument_id"], ref["venue_native_id"])
+    ):
+        raise ValueError("SHADOW_FIRST_HIT_BINDING_CHANGED")
+
+    def read_original(relative):
+        parent = evidence_root.parent.resolve()
+        path = parent / relative
+        if relative.is_absolute() or not path.is_relative_to(parent) or path != path.resolve():
+            raise ValueError("SHADOW_FIRST_HIT_SOURCE_PATH_INVALID")
+        return path.read_bytes()
+
+    relative = Path(tick["swap_public_facts"]["relative_receipt"])
+    if (
+        relative.parent.parent != Path("swap-public-facts") / session
+        or relative.name != "receipts.json"
+    ):
+        raise ValueError("SHADOW_FIRST_HIT_SOURCE_PATH_INVALID")
+    receipts = json.loads(read_original(relative))
+    hashes = tick["swap_public_facts"]["source_sha256"]
+    version = body["card_version"]
+    if (
+        not isinstance(version, str)
+        or len(version) != 64
+        or any(c not in "0123456789abcdef" for c in version)
+    ):
+        raise ValueError("SHADOW_FIRST_HIT_CARD_VERSION_INVALID")
+    card_dir = Path("instrument-card-stream") / session / "instrument-cards" / slot.lane_id
+    publication = json.loads(read_original(card_dir / "versions" / version / "market.json"))
+    card = publication["body"]
+    if (
+        publication["sha256"] != canonical_digest_v1(card)
+        or card["version"] != version
+        or canonical_digest_v1(dict(card, version=None)) != version
+        or card["original_n5_assignment"] != ref
+        or card["source_directory"] != relative.parent.name
+        or card["market"]["inputs"] != inputs
+        or card["market"]["source_hashes"] != hashes
+        or json.loads(read_original(relative.parent / "card-inputs.json")) != inputs
+        or card["budget"]["source_digest"] != body["budget_digest"]
+        or canonical_digest_v1(card["budget"]["original_snapshot"]) != body["budget_digest"]
+        or review["mark_digest"] != hashes["mark"]
+        or review["book_digest"] != hashes["book"]
+    ):
+        raise ValueError("SHADOW_FIRST_HIT_CARD_CHANGED")
+    instrument = slot.instrument
+    expected = swap_queries_v1(
+        instrument.venue_native_inst_id, f"{instrument.base_currency}-{instrument.quote_currency}"
+    )
+    windows = ranked_card_window_queries_v1(instrument.venue_native_inst_id)
+    if hashes.keys() != expected.keys() or inputs["windows"].keys() != windows.keys():
+        raise ValueError("SHADOW_FIRST_HIT_SOURCE_CHANGED")
+    window_dir = relative.parent.parent / component(inputs["window_directory"])
+    for label in windows:
+        if (
+            sha256(read_original(window_dir / (label + ".json"))).hexdigest()
+            != inputs["windows"][label]["sha256"]
+        ):
+            raise ValueError("SHADOW_FIRST_HIT_WINDOW_CHANGED")
+    if (
+        sha256(read_original(relative.parent / "card-fx.json")).hexdigest()
+        != inputs["fx"]["sha256"]
+    ):
+        raise ValueError("SHADOW_FIRST_HIT_FX_CHANGED")
+    for label, digest in hashes.items():
+        if (
+            receipts[label]["sha256"] != digest
+            or sha256(read_original(relative.parent / (label + ".json"))).hexdigest() != digest
+        ):
+            raise ValueError("SHADOW_FIRST_HIT_SOURCE_CHANGED")
+    obs = ObservationAcceptanceStateV1.from_dict(body["observations"])
+    side = _first_hit_side(
+        DirectionalConfirmationSideStateCarrierV1.from_dict(body["confirmation"])
+    )
+    identity = obs.last_accepted_observation_identity
+    if (
+        side is None
+        or identity is None
+        or side.session_id != session
+        or identity.instrument_key() != side.instrument
+        or side.instrument.canonical_instrument_id != ref["canonical_instrument_id"]
+        or side.instrument.venue_instrument_id != ref["venue_native_id"]
+        or identity.venue_event_time != tick["event_ts_unix"]
+        or identity.mark_price != tick["mid_price"]
+        or float(card["market"]["mark_price"]) != identity.mark_price
+        or card["mark_event_unix"] != identity.venue_event_time
+        or side.latest_accepted_market_observation_epoch != obs.market_observation_epoch
+        or review["sides"][review["opening_order_side"]]["eligible"] is not True
+        or review["opening_order_side"] != {"long": "BUY", "short": "SELL"}[side.side.value]
+    ):
+        raise ValueError("SHADOW_FIRST_HIT_CURSOR_CHANGED")
+    return dict(
+        status="HISTORICAL_FIRST_HIT",
+        side=side.side.value,
+        receipt=record,
+        runtime_authorization_effect="NONE",
+    )
+
+
 class RankedShadowOfflineReplayV1:
     """Pass the original ordered ticks from sequence one, using a separate replay output root.
 
@@ -600,11 +790,7 @@ class RankedShadowOfflineReplayV1:
             cycle = out.bridge_cycle or {}
             review = cycle.get("instrument_card_entry_review")
             carrier = bridge_state.card_confirmation
-            first_hit = carrier is not None and any(
-                side.assessment_state.value == "candidate"
-                and side.distinct_confirmation_observation_count == 1
-                for side in (carrier.bull_confirmation_state, carrier.bear_confirmation_state)
-            )
+            first_hit = _first_hit_side(carrier) is not None
             # A duplicate keeps the previous card and budget; it grants no new release.
             if first_hit and review is not None:
                 body = json.loads((directory / "latest.json").read_bytes())["body"]

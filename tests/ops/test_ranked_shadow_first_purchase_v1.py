@@ -1505,3 +1505,152 @@ def test_offline_ranked_shadow_restart(tmp_path, monkeypatch, base, short):
     assert control.fill_ledger == state.fill_ledger
     with pytest.raises(ValueError, match="FIRST_HIT_UNAVAILABLE"):
         RankedShadowOfflineReplayV1(journal, resume=pin)
+
+
+def test_ranked_host_first_hit_survives_process_loss(tmp_path, monkeypatch, capsys):
+    import os
+    from urllib.parse import parse_qsl, urlsplit
+    from scripts.ops import run_i17_shadow_learning_companion_v1 as cli
+    from tests.ops import (
+        test_integrated_paper_shadow_productive_authorization_issuance_and_real_network_execution_v1 as auth,
+    )
+    from tests.ops.test_integrated_paper_shadow_observation_wallclock_session_execution_v1 import (
+        FakeClock,
+    )
+    from tests.ops.test_ranked_shadow_slot4_successor_v1 import _fixed_shadow_sources
+    from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.wallclock_evidence_v1 import (
+        WallclockEvidenceWriterV1,
+    )
+    from src.ops.ranked_slot_run_source_v1 import read_ranked_run_slot_v1
+
+    monkeypatch.setattr(auth, "NOW", OBSERVED_UNIX)
+    scope = next(s for s in RANKED_SWAP_SCOPES if s.base == "PIEVERSE")
+    prereg, go, _, material, _ = auth._issue_bundle(tmp_path, venue_instrument_id=scope.native_id)
+    artifact = auth._write_v2_for_prereg(tmp_path, prereg=prereg, token=material)
+    _, _, _, make_config = _fixed_shadow_sources(tmp_path / "sources")
+    config = dict(make_config("LANE_4"), session_id=go.session_id)
+    slot = read_ranked_run_slot_v1(config)
+    profile = tmp_path / "slot.json"
+    profile.write_text(json.dumps(config))
+    root = Path(prereg.evidence_root)
+    clock = FakeClock(wall=OBSERVED_UNIX)
+    quotes = RecordedQuotes(slot.instrument, OBSERVED_UNIX)
+    row = dict(
+        _perp(scope.native_id, base=scope.base), maxMktSz="1000", instFamily=f"{scope.base}-USDT"
+    )
+
+    def fetch(url, method, headers, timeout):
+        parts = urlsplit(url)
+        assert method == "GET"
+        if parts.path.endswith("/instruments"):
+            return 200, json.dumps(dict(code="0", data=[row])).encode(), {}
+        quotes.now = clock.time()
+        quotes.mark = D("2") + round((quotes.now - OBSERVED_UNIX) / 0.2) * quotes.tick
+        response = quotes.get_json(parts.path, dict(parse_qsl(parts.query)))
+        return 200, response.body, {}
+
+    # Give this recovery fixture a warmed decision host from the actual card candle payload.
+    from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.session_runtime_v1 import (
+        WallclockSessionRuntimeV1,
+    )
+    from src.ops.full_core_live_path_composition_root_v1 import (
+        current_productive_g17_dk_mv2_typed_vol_hot_path_join_v1 as join,
+    )
+    from trading.master_v2.canonical_volatility_productive_runtime_cmc_typed_binding_v1 import (
+        CanonicalVolatilityProductiveRuntimeCmcTypedBindingHostV1,
+    )
+
+    initialize = WallclockSessionRuntimeV1._initialize_ranked_shadow_account
+    prepare = join.prepare_current_productive_g17_dk_mv2_typed_vol_hot_path_v1
+
+    def initialize_with_card_history(runtime, slot):
+        initialize(runtime, slot)
+
+        def warm_from_card(**kwargs):
+            result = prepare(**kwargs)
+            assert result.estimate_present and not result.fail_closed
+            runtime.bridge_state.typed_volatility_cmc_binding_host = (
+                CanonicalVolatilityProductiveRuntimeCmcTypedBindingHostV1(producer=result.producer)
+            )
+            return result
+
+        monkeypatch.setattr(
+            join, "prepare_current_productive_g17_dk_mv2_typed_vol_hot_path_v1", warm_from_card
+        )
+
+    monkeypatch.setattr(
+        WallclockSessionRuntimeV1, "_initialize_ranked_shadow_account", initialize_with_card_history
+    )
+    append = WallclockEvidenceWriterV1.append_event
+
+    def crash_after_append(writer, name, payload):
+        append(writer, name, payload)
+        if name == "bridge_cycle_ledger.jsonl" and payload.get("ranked_first_hit"):
+            os._exit(73)
+
+    pid = os.fork()
+    if pid == 0:
+        try:
+            monkeypatch.setattr(WallclockEvidenceWriterV1, "append_event", crash_after_append)
+            result = auth.run_productive_wallclock_session_v1(
+                prereg=prereg,
+                go=go,
+                confirm_token=material,
+                artifact_path=artifact,
+                evidence_root=root,
+                expected_repository_sha=auth.REPO_SHA,
+                fingerprint_ledger_path=tmp_path / "ledger",
+                transport=auth.EeaPublicMdTransportV1(
+                    fetcher=fetch,
+                    sleep=clock.sleep,
+                    environ={},
+                    venue_instrument_id=scope.native_id,
+                ),
+                instrument_card_selection_root=profile,
+                runtime_config=auth.WallclockRuntimeConfigV1(
+                    max_cycles=18, max_session_duration_seconds=6, min_quality_window_seconds=0
+                ),
+                clock_wall=clock.time,
+                clock_mono=clock.monotonic,
+                sleep=clock.sleep,
+                repo_root=REPO,
+            )
+            (tmp_path / "failure").write_text(repr(result.blockers))
+        except Exception as exc:
+            (tmp_path / "failure").write_text(repr(exc))
+        os._exit(1)
+    assert os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]) == 73, (
+        tmp_path / "failure"
+    ).read_text()
+    assert not (root / "evidence_manifest.sha256").exists()
+    cycle = json.loads((root / "bridge_cycle_ledger.jsonl").read_bytes().splitlines()[-1])
+    seq = cycle["shadow_decision_timing"]["market_sequence"]
+    args = [
+        "inspect-ranked-first-hit",
+        "--ranked-slot-config",
+        str(profile),
+        "--evidence-root",
+        str(root),
+        "--market-sequence",
+        str(seq),
+    ]
+    assert cli.main(args) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["side"] == "long" and report["status"] == "HISTORICAL_FIRST_HIT"
+    assert report["receipt"] == cycle["ranked_first_hit"]
+    assert report["runtime_authorization_effect"] == "NONE"
+
+    # Tampering with the archived mark or duplicating the completed cycle invalidates readback.
+    tick = json.loads((root / "market_data_sequence.jsonl").read_bytes().splitlines()[-1])
+    mark = (root.parent / tick["swap_public_facts"]["relative_receipt"]).with_name("mark.json")
+    original = mark.read_bytes()
+    mark.write_bytes(original + b" ")
+    with pytest.raises(SystemExit) as stopped:
+        cli.main(args)
+    assert stopped.value.code == 2 and "SOURCE_CHANGED" in capsys.readouterr().err
+    mark.write_bytes(original)
+    with (root / "bridge_cycle_ledger.jsonl").open("a") as ledger:
+        ledger.write(json.dumps(cycle) + "\n")
+    with pytest.raises(SystemExit) as stopped:
+        cli.main(args)
+    assert stopped.value.code == 2 and "AMBIGUOUS_SEQUENCE" in capsys.readouterr().err

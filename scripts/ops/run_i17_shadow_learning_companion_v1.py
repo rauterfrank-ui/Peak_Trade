@@ -406,6 +406,12 @@ def main(argv=None):
         "check-entry-selection", help="Read the ranked Shadow slot and its Cap24 receipt offline"
     )
     inspect.add_argument("--ranked-slot-config", required=True, type=Path)
+    first_hit = modes.add_parser(
+        "inspect-ranked-first-hit", help="Read one completed ranked Shadow first hit offline"
+    )
+    first_hit.add_argument("--ranked-slot-config", required=True, type=Path)
+    first_hit.add_argument("--evidence-root", required=True, type=Path)
+    first_hit.add_argument("--market-sequence", required=True, type=int)
     for mode in (run, resume, evaluate):
         mode.add_argument("--companion-root", type=Path, required=True)
     run.add_argument(
@@ -442,6 +448,19 @@ def main(argv=None):
         )
     args = parser.parse_args(argv)
     try:
+        if args.mode == "inspect-ranked-first-hit":
+            from src.ops.ranked_shadow_first_purchase_v1 import inspect_ranked_first_hit_v1
+            from src.ops.ranked_slot_run_source_v1 import read_ranked_shadow_profile_v1
+
+            config = json.loads(args.ranked_slot_config.read_bytes())
+            scope = require_i17_shadow_instrument_v1((config["native_instrument_id"],))
+            session = config["session_id"]
+            slot = read_ranked_shadow_profile_v1(args.ranked_slot_config, scope, session)
+            receipt = inspect_ranked_first_hit_v1(
+                _isolated(args.evidence_root), slot, session, args.market_sequence
+            )
+            print(json.dumps(receipt, sort_keys=True, indent=2))
+            return 0
         if args.mode == "check-entry-selection":
             from src.ops.ranked_shadow_entry_selection_v1 import (
                 inspect_ranked_shadow_entry_selection_v1,
