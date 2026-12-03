@@ -463,6 +463,17 @@ def _prepare_predecessor_card_probe(root, profile, slot, monkeypatch, short):
     return check_old_review, check_next_mark
 
 
+def _market_observations(root):
+    ticks = [
+        json.loads(row) for row in (root / "market_data_sequence.jsonl").read_bytes().splitlines()
+    ]
+    for tick in ticks:
+        # Each independent capture allocates its own receipt directory. Compare every
+        # source hash and market field, excluding only that local storage address.
+        tick["swap_public_facts"].pop("relative_receipt")
+    return ticks
+
+
 def _check_reentry_worker(
     tmp_path, profile, slot, start, short, redeliver, monkeypatch, *, pending_mark
 ):
@@ -544,7 +555,7 @@ def _check_reentry_worker(
             tick = json.loads((root / "market_data_sequence.jsonl").read_bytes().splitlines()[-1])
             receipt = root.parent / tick["swap_public_facts"]["relative_receipt"]
             hit_mark.write_bytes(receipt.with_name("mark.json").read_bytes())
-            if not pending_mark:
+            if pending_mark is False:
                 os._exit(73)
 
     stages = []
@@ -637,6 +648,9 @@ def _check_reentry_worker(
 
     assert not root.exists()
     assert supervise(root, launch) == 0
+    if pending_mark is None:  # Uninterrupted reference run.
+        assert [code for _, _, code in stages] == [0]
+        return root
     assert [code for _, _, code in stages] == [73, 0]
     link = json.loads((root / "shadow_restart_successor.json").read_bytes())
     segment = Path(link["observation_root"])
@@ -687,6 +701,7 @@ def _check_reentry_worker(
     assert (
         len(list((Path(post.evidence_root) / "authorization_consumptions_v1").glob("*.json"))) == 1
     )
+    return segment
 
 
 def _check_successor_entry(root, profile, slot, inventory, start, short, repeat_reentry_mark):
@@ -1457,8 +1472,18 @@ def test_scoped_shadow_rotation(tmp_path, monkeypatch, short, up_waiting, repeat
         maxMktSz="1000",
     )
     if not up_waiting:
+        reference = _check_reentry_worker(
+            tmp_path / "uninterrupted",
+            path,
+            selected,
+            now,
+            short,
+            repeat_reentry_mark,
+            monkeypatch,
+            pending_mark=None,
+        )
         for pending_mark in (False, True):
-            _check_reentry_worker(
+            resumed = _check_reentry_worker(
                 tmp_path / ("pending" if pending_mark else "worker"),
                 path,
                 selected,
@@ -1468,6 +1493,11 @@ def test_scoped_shadow_rotation(tmp_path, monkeypatch, short, up_waiting, repeat
                 monkeypatch,
                 pending_mark=pending_mark,
             )
+            assert _market_observations(resumed) == _market_observations(reference)
+            for journal in ("decision_trace.jsonl", "bridge_fill_ledger.jsonl"):
+                assert (resumed / journal).read_bytes() == (reference / journal).read_bytes(), (
+                    journal
+                )
     entry_root = tmp_path / "successor-entry"
     last_successor_update = _check_successor_entry(
         entry_root, path, selected, inventory, now, short, repeat_reentry_mark
