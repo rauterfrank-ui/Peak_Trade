@@ -114,7 +114,7 @@
     {
       "path": "config/governance/economic_diagnostic_optimization_boundary_canonical_owner_map_v0.json",
       "before_sha256": "092e73dff0a0e4cf06112887e004b45f12350c4ef36bf3de4e91d5e018610cb0",
-      "sha256": "f04414943f68e739590ca43d6500092a2b23b9b55fba0b64898e768036ac77bf"
+      "sha256": "1f201d23a56530871705e3791ae05f1dcc8392a9ff09676dea727c3d207d6ee4"
     },
     {
       "path": "config/governance/explicit_owner_adjudicated_nonproductive_contract_change_authorization_v1.json",
@@ -1409,7 +1409,7 @@
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "fe1226a6fd0c0307d12c3e78a9563d69fdaf088c5be794b31e06fafa7e7e9e80"
+      "sha256": "b0608f42ed36400f9e3c1a550575efcb5255d9b589aa15a3b0c33792dbea1792"
     },
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.md",
@@ -1454,7 +1454,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "41596169dfd6dcae57860f9528002ab28a028ee0aeb6afe4522f29a9c9a6328a"
+      "sha256": "1cf48ecd02a31d5d275d1c32df67b8561aa8a89c4243e7da3b42c4575e535d54"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -1639,7 +1639,7 @@
     {
       "path": "docs/system_atlas/current_atlas.py",
       "before_sha256": "833614d3139b5470ee79f5e45d482d42eaf9de75a5c6193d394d7952c950f13d",
-      "sha256": "2752471651b3f4d80de0e701e5d3b72847ed50dcb42f322742b6deeca0da2704"
+      "sha256": "18670b602c151a1289cf0ead8905a96a737d77e9a35135267d6e59100728b3c8"
     },
     {
       "path": "docs/system_atlas/generated/SOURCE_INDEX.md",
@@ -1659,7 +1659,7 @@
     {
       "path": "docs/system_atlas/policy_projection.py",
       "before_sha256": "b5ff5f54be5d0318df986e8569f233f8b09149822fe9c4e1f2fdaa922f2163ac",
-      "sha256": "87a8eb812f4681568fb8964dd9b3f8fd9a1053e5d2548d767643cce14af2cfbb"
+      "sha256": "d7b269f30c5542a19247b8e2ec4de5911a2bfd8e689e084ab55ca7be17b9bda9"
     },
     {
       "path": "docs/system_atlas/source/current-files.jsonl.gz",

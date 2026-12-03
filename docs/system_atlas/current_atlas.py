@@ -209,7 +209,7 @@ WALLCLOCK_DURATION_CONFIG_DELTA = {
     "config/ops/canonical_wallclock_authorization_consumption_authority_and_mandatory_bindings_v1.toml": "be7be51d93c921a315c7bc981b90c9686b6a245a47d6408cb659b5d31a0c7796",
 }
 OWNER_ADJUDICATION_CONFIG_DELTA = {
-    "config/governance/economic_diagnostic_optimization_boundary_canonical_owner_map_v0.json": "f04414943f68e739590ca43d6500092a2b23b9b55fba0b64898e768036ac77bf",
+    "config/governance/economic_diagnostic_optimization_boundary_canonical_owner_map_v0.json": "1f201d23a56530871705e3791ae05f1dcc8392a9ff09676dea727c3d207d6ee4",
     "config/governance/current_productive_bounded_continuous_run_and_fresh_c1_get_owner_go_v1_decision.json": "f7041eeef5a45a7cfcaa1394f187ae5cf7f52f4a930168637d172de48955bd91",
     "config/governance/explicit_owner_adjudicated_nonproductive_contract_change_authorization_v1.json": "a3528a9f935658292498db899187c936c177fe91cf51048f466e71bbc18a185a",
 }
