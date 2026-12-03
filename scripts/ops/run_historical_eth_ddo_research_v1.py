@@ -7,6 +7,11 @@ from pathlib import Path
 
 import pandas as pd
 
+from src.research.historical_eth_walk_forward_v1 import prepare_windows, measure_windows
+from src.evaluation.golden_vectors.integration.evaluation_receipt_v1 import (
+    EvaluationReceiptArchiveV1,
+)
+from src.experiments.canonical_research_prepared_execution_v1 import publish_v1, read_v1
 from scripts.ops import run_scheduled_offline_research_v1 as scheduled
 from src.backtest.mv2_research_wiring_v1 import (
     STEP29L_INSTRUMENT_ADMISSION_LEGACY_RESEARCH_SINGLETON_V0,
@@ -161,7 +166,10 @@ def run(args):
     cfg = json.loads(
         (scheduled.ROOT / "config/research/github_scheduled_offline_research_v1.json").read_bytes()
     )["engine"]
-    return _run_research(
+    sizes = getattr(args, "walk_forward", None)
+    if sizes is not None:
+        splits, candidates = prepare_windows(bars, sizes, request.next_axes)
+    result = _run_research(
         args.root.resolve(),
         args.cycle,
         binding=dict(
@@ -178,6 +186,43 @@ def run(args):
         allow_unmeasured_reality_gap=True,
         admission_mode=STEP29L_INSTRUMENT_ADMISSION_LEGACY_RESEARCH_SINGLETON_V0,
     )
+    if sizes is None:
+        return result
+    workspace = EvaluationReceiptArchiveV1(args.root)
+    binding = dict(
+        schema="historical_eth_adaptive_walk_forward_v1",
+        request_digest=result["request_digest"],
+        research_result_digest=scheduled.digest_v1(result),
+        dataset_sha256=request.dataset_sha256,
+        learning_evidence_digest=evidence["content_hash"],
+        instrument=request.instrument_id,
+        sizes=dict(zip(("train", "test", "step"), sizes)),
+        candidates=candidates,
+        selection_metric="NONANNUAL_TRAIN_SHARPE",
+        scope="RETROSPECTIVE_ADAPTIVE_MA_GRID",
+    )
+    relative = (
+        Path("offline-ddo-research")
+        / args.cycle
+        / "walk-forward"
+        / (scheduled.digest_v1(binding) + ".json")
+    )
+    path = workspace.safe_path_v1(relative)
+    if not path.exists():
+        publish_v1(
+            path,
+            {
+                "binding": binding,
+                **measure_windows(bars, cfg, request.instrument_id, splits, candidates),
+            },
+        )
+    report = read_v1(path)
+    if report["binding"] != binding:
+        raise ValueError("WALK_FORWARD_BINDING_MISMATCH")
+    return {
+        **result,
+        "walk_forward_report": {"path": str(relative), "sha256": scheduled.digest_v1(report)},
+    }
 
 
 def main():
@@ -186,6 +231,13 @@ def main():
         parser.add_argument("--" + name, type=Path, required=True)
     for name in ("cycle", "state-ref", "plan-digest", "source-revision", "run-id", "start", "end"):
         parser.add_argument("--" + name, required=True)
+    parser.add_argument(
+        "--walk-forward",
+        nargs=3,
+        type=int,
+        metavar=("TRAIN", "TEST", "STEP"),
+        help="Publish adaptive MA selection windows (minute bars) for the request next_axes grid",
+    )
     print(json.dumps(run(parser.parse_args()), sort_keys=True))
 
 
