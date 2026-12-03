@@ -1,24 +1,13 @@
 {
   "schema": "peaktrade.exact_source_transition.v1",
-  "pull_request": 7537,
-  "candidate_source_commit": "a07b5241450d910d5b6fcda5ef25d80ed47b334f",
+  "pull_request": 7539,
+  "candidate_source_commit": "45d95e88582fdd153bfd020a4d4be6098d2eb5f3",
   "runtime_authorization_effect": "NONE",
-  "operating_delta_sha256": "ef9354874b5c190ca4baa2f34693152e0fa4acb573bf40668123c11176a1c86e",
+  "operating_delta_sha256": "96c2018da9cb56bca8d51178654b4728fd6891e04bde34e4f7607d111a8964c8",
   "operating_paths": [
     "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
-    "scripts/ops/prepare_ranked_shadow_entry_v1.py",
-    "src/ops/instrument_card_stream_v1.py",
-    "src/ops/integrated_paper_shadow_observation_wallclock_session_execution_v1/session_runtime_v1.py",
-    "src/ops/phase_9_2_wallclock_outcome_telemetry_and_verifier_completeness_binding_v1/ledger_summary_aggregator_v1.py",
-    "src/ops/phase_9_2_wallclock_outcome_telemetry_and_verifier_completeness_binding_v1/terminal_outcome_projection_v1.py",
-    "src/ops/ranked_shadow_entry_selection_v1.py",
-    "src/ops/ranked_shadow_first_purchase_v1.py",
-    "src/ops/ranked_slot_run_source_v1.py",
-    "src/ops/ranked_swap_shadow_observation_v1.py",
-    "src/ops/shadow_slot1_capture_deadline_v1.py",
-    "src/ops/shadow_slot1_net_reversal_v1.py",
-    "src/ops/wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_hardening_v2/full_economic_reconstruction_verifier_v2.py",
-    "src/ops/wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_hardening_v2/hardening_cycle_bridge_v2.py"
+    "src/experiments/canonical_meta_learning_v1.py",
+    "src/experiments/offline_ddo_research_cycle_v1.py"
   ],
   "n1_delta_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "n1_paths": []
