@@ -280,6 +280,15 @@ def assess_economic_quality_v1(request):
     }
 
 
+def _require_cost_value(fields, key, *, signed=False):
+    from math import isfinite
+
+    value = fields.get(key) if isinstance(fields, dict) else None
+    if type(value) not in (int, float) or not isfinite(value) or (not signed and value < 0):
+        raise EvaluationBindingError(f"MODELED_PAIR_COST_BASIS_INVALID:{key}")
+    return value
+
+
 def _validate_arm_pnl_units(arm, equity_usdt):
     from math import isfinite
 
@@ -319,7 +328,12 @@ def offline_pair_assessment_v1(archive, result, known_at):
         raise EvaluationBindingError("INCOMPATIBLE_MODELED_PAIR")
     arms = result["arms"]
     terms = result.get("terms")
-    equity_usdt = terms.get("initial_equity_usdt") if isinstance(terms, dict) else None
+    fee = _require_cost_value(terms, "fee_bps")
+    slippage = _require_cost_value(terms, "slippage_bps")
+    spread = _require_cost_value(terms, "half_spread_bps")
+    if fee >= 10000 or slippage + spread >= 10000:
+        raise EvaluationBindingError("MODELED_PAIR_COST_RATES_OUT_OF_RANGE")
+    equity_usdt = terms.get("initial_equity_usdt")
     for role, ref in zip(("reference", "candidate"), domain["numeric_evidence"], strict=True):
         arm = arms[role]
         measured = validate_numeric_packet_v1(archive, ref)
@@ -330,6 +344,9 @@ def offline_pair_assessment_v1(archive, result, known_at):
             or result["instrument"] != measured["instrument_id"]
         ):
             raise EvaluationBindingError("MODELED_PAIR_ORIGINAL_MISMATCH")
+        for key in ("fees_usdt", "slippage_usdt", "half_spread_cost_usdt"):
+            _require_cost_value(arm, key)
+        _require_cost_value(arm, "funding_usdt", signed=True)
         _validate_arm_pnl_units(arm, equity_usdt)
     paired = result["paired_difference"]
     delta = paired["candidate_minus_reference_usdt"]

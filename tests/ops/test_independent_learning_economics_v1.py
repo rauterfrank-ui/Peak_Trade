@@ -108,3 +108,18 @@ def test_direct_assessment_rejects_return_fraction_in_usdt_field(pnl):
     arm["net_pnl_usdt"] = fraction
     with pytest.raises(EvaluationBindingError, match="MODELED_PAIR_PNL_UNIT_MISMATCH"):
         _validate_arm_pnl_units(arm, equity)
+
+
+def test_cost_evidence_distinguishes_zero_signed_funding_and_missing_values():
+    from src.evaluation.golden_vectors.integration.evaluation_receipt_v1 import (
+        EvaluationBindingError,
+        _require_cost_value,
+    )
+
+    assert _require_cost_value({"fees_usdt": 0}, "fees_usdt") == 0
+    assert _require_cost_value({"funding_usdt": -1}, "funding_usdt", signed=True) == -1
+    for fields in ({}, {"fees_usdt": None}, {"fees_usdt": False}, {"fees_usdt": float("nan")}):
+        with pytest.raises(
+            EvaluationBindingError, match="MODELED_PAIR_COST_BASIS_INVALID:fees_usdt"
+        ):
+            _require_cost_value(fields, "fees_usdt")
