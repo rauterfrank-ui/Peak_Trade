@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
@@ -156,6 +157,88 @@ def paper_sizing_v1(
         instrument=instrument,
         decision_outcome="enter_" + side.lower(),
     )
+
+
+def _opening_costs(
+    market, fill_side, quantity, price, close_price, stop, distance, cap, equity, loss_limit
+):
+    base = quantity * market.native_contract.contract_size
+    direction = 1 if fill_side == "BUY" else -1
+    notional = base * price
+    fee = notional * PAPER_FEE_RATE
+    slip = base * max(_ZERO, direction * (price - market.mark))
+    closing_slip = base * max(_ZERO, direction * (market.mark - close_price))
+    worst_price = max(market.mark, stop, price, close_price)
+    closing_fee = base * worst_price * PAPER_FEE_RATE
+    funding = (
+        base * worst_price * (market.funding_cap if fill_side == "BUY" else -market.funding_floor)
+    )
+    reserve = fee + slip + closing_slip + closing_fee + funding
+    loss = base * distance + reserve
+    covered = (
+        notional <= cap
+        and max(notional, base * market.mark) + reserve <= min(cap, equity)
+        and loss <= loss_limit
+    )
+    return {
+        "entry_notional": notional,
+        "entry_fee": fee,
+        "entry_slippage": slip,
+        "closing_slippage_allowance": closing_slip,
+        "closing_fee_allowance": closing_fee,
+        "funding_allowance": funding,
+        "loss_with_costs": loss,
+    }, covered
+
+
+def _slot2_opening_quantity_cap(market, sizing, fill_side, proposed):
+    """Find the largest covered native lot up to the canonical, liquidity-capped proposal."""
+    lot = market.lot_size
+    minimum = int(market.minimum_order_quantity // lot)
+    upper = int(proposed // lot)
+    close_side = "SELL" if fill_side == "BUY" else "BUY"
+
+    def prices(units):
+        quantity = units * lot
+        tick = market.native_contract.tick_size
+        return (
+            market.book.executable_price_v1(fill_side, quantity, tick),
+            market.book.executable_price_v1(close_side, quantity, tick),
+        )
+
+    def covered(units, pair):
+        _, fits = _opening_costs(
+            market,
+            fill_side,
+            units * lot,
+            *pair,
+            sizing.protective_stop_price,
+            sizing.stop_distance,
+            sizing.scope_capital_limit,
+            sizing.account_equity,
+            sizing.per_trade_risk_limit,
+        )
+        return fits
+
+    while upper >= minimum:
+        pair = prices(upper)
+        if None in pair:
+            # Contradicts the quantity-bound opening liquidity precheck.
+            return None
+        if covered(upper, pair):
+            return upper * lot
+        # Both rounded VWAPs move in one direction on their respective sides.
+        # At a fixed pair all costs scale with quantity. Skip only lots proven
+        # over budget at that pair; reprice at the next tick boundary.
+        lower, rejected = minimum - 1, upper
+        while rejected - lower > 1:
+            mid = (lower + rejected) // 2
+            if covered(mid, pair) or prices(mid) != pair:
+                lower = mid
+            else:
+                rejected = mid
+        upper = lower
+    return None
 
 
 def paper_fill_fresh_v1(market, now):
@@ -587,6 +670,30 @@ class ZkpPaperEntryV1:
             quantity_cap=Decimal(check["quantity_cap_contracts"]),
         )
         size = evaluate_capital_risk_sizing_v1(sizing)
+        sizing_evidence = {}
+        if (
+            self.slot.lane_id == "LANE_2"
+            and size.final_quantity > 0
+            and size.canonical_position_sizing is not None
+        ):
+            quantity_cap = _slot2_opening_quantity_cap(
+                market, sizing, fill_side, size.final_quantity
+            )
+            sizing_evidence = {
+                "opening_sizing_contracts": {
+                    "before_cost_reserve": str(size.final_quantity),
+                    "cost_covered_cap": str(quantity_cap) if quantity_cap is not None else None,
+                }
+            }
+            if quantity_cap is None:
+                return {
+                    "status": "BLOCKED",
+                    **sizing_evidence,
+                    "reason_codes": ["ZKP_PAPER_ENTRY_NOTIONAL_OR_COST_LIMIT"],
+                }
+            if quantity_cap < size.final_quantity:
+                sizing = replace(sizing, configured_quantity_cap=quantity_cap)
+                size = evaluate_capital_risk_sizing_v1(sizing)
         plan = build_canonical_order_intent_v1(
             CanonicalOrderIntentBuildInputV1(
                 sizing_input=sizing,
@@ -608,6 +715,7 @@ class ZkpPaperEntryV1:
         if intent is None:
             return {
                 "status": "BLOCKED",
+                **sizing_evidence,
                 "reason_codes": list(size.reason_codes) + list(plan.reason_codes),
             }
         if (
@@ -632,6 +740,7 @@ class ZkpPaperEntryV1:
         result = {
             "status": "BLOCKED",
             "decision_id": parent.decision_id,
+            **sizing_evidence,
             "intent": canonical_order_intent_to_semantic_dict(intent),
             "liquidity": liquidity,
             "budget_assessment": budget_assessment,
@@ -646,18 +755,18 @@ class ZkpPaperEntryV1:
             Decimal(liquidity[f"open_price_{self.slot.quote_currency.lower()}"]),
             Decimal(liquidity[f"close_price_{self.slot.quote_currency.lower()}"]),
         )
-        base = intent.quantity * self.contract.contract_size
-        direction = 1 if side == "LONG" else -1
-        notional = base * price
-        fee = notional * PAPER_FEE_RATE
-        slip = base * max(_ZERO, direction * (price - market.mark))
-        closing_slip = base * max(_ZERO, direction * (market.mark - close_price))
-        worst_price = max(market.mark, stop, price, close_price)
-        closing_fee = base * worst_price * PAPER_FEE_RATE
-        funding_reserve = (
-            base * worst_price * (market.funding_cap if side == "LONG" else -market.funding_floor)
+        costs, covered = _opening_costs(
+            market,
+            fill_side,
+            intent.quantity,
+            price,
+            close_price,
+            stop,
+            distance,
+            cap,
+            equity,
+            loss_limit,
         )
-        reserved_costs = fee + slip + closing_slip + closing_fee + funding_reserve
         result["costs"] = {
             "currency": market.slot.quote_currency,
             **(
@@ -665,22 +774,12 @@ class ZkpPaperEntryV1:
                 if market.slot.settlement_currency != market.slot.quote_currency
                 else {}
             ),
-            "entry_notional": str(notional),
-            "entry_fee": str(fee),
-            "entry_slippage": str(slip),
-            "closing_slippage_allowance": str(closing_slip),
-            "closing_fee_allowance": str(closing_fee),
-            "funding_allowance": str(funding_reserve),
+            **{name: str(amount) for name, amount in costs.items()},
             **market.cost_deadlines,
-            "loss_with_costs": str(base * distance + reserved_costs),
             "notional_limit": str(cap),
             "loss_limit": str(loss_limit),
         }
-        if (
-            notional > cap
-            or max(notional, base * market.mark) + reserved_costs > min(cap, equity)
-            or base * distance + reserved_costs > loss_limit
-        ):
+        if not covered:
             return {**result, "reason_codes": ["ZKP_PAPER_ENTRY_NOTIONAL_OR_COST_LIMIT"]}
         return {
             **result,
@@ -692,9 +791,9 @@ class ZkpPaperEntryV1:
                 quantity=intent.quantity,
                 mark_price=market.mark,
                 fill_price=price,
-                fee=fee,
-                slippage_cost=slip,
-                notional=notional,
+                fee=costs["entry_fee"],
+                slippage_cost=costs["entry_slippage"],
+                notional=costs["entry_notional"],
                 event_time_unix=now,
             ),
         }

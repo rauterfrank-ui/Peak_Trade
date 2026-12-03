@@ -4,12 +4,16 @@ from dataclasses import replace
 from decimal import Decimal
 import json
 import socket
+from types import SimpleNamespace
 
 import pytest
 
 from src.ops.instrument_card_stream_v1 import InstrumentCardStreamV1, paper_budget_source_v1
 from src.ops.master_v2_card_precheck_v1 import review_entry_cards_v1
-from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_entry_v1 import ZkpPaperEntryV1
+from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_entry_v1 import (
+    ZkpPaperEntryV1,
+    _slot2_opening_quantity_cap,
+)
 from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_market_v1 import (
     RankedPaperSlotV1,
     XperpPaperSlotV1,
@@ -46,7 +50,8 @@ from tests.ops.test_zkp_lane1_paper_opening_v1 import REPO, _market, UP_PAPER_SL
         ),
         (UP_PAPER_SLOT, 1000, False),
         (XperpPaperSlotV1("LANE_2", "SOL", "310919"), 50, False),
-        (XperpPaperSlotV1("LANE_2", "SOL", "310919"), 1000, True),
+        (XperpPaperSlotV1("LANE_2", "SOL", "310919"), 1000, False),
+        (XperpPaperSlotV1("LANE_5", "SOL", "310919"), 1000, True),
     ],
 )
 @pytest.mark.parametrize("direction", [1, -1])
@@ -164,6 +169,39 @@ def test_up_deferral_keeps_mark_and_clears_confirmation(
         assert not (root / "opening-fill.json").exists()
     else:
         assert result["status"] == "FIRST_FILL_BOOKED", result.get("reason_codes")
+        if slot.lane_id == "LANE_2" and depth == 1000:
+            plan = json.loads((root / "opening-plan.json").read_bytes())
+            limits = plan["opening_sizing_contracts"]
+            assert Decimal(result["fill"]["quantity"]) == Decimal(limits["cost_covered_cap"])
+            assert Decimal(limits["cost_covered_cap"]) < Decimal(limits["before_cost_reserve"])
+
+
+@pytest.mark.parametrize("fill_side", ["BUY", "SELL"])
+def test_slot2_cost_cap_obeys_minimum_fractional_lot_and_loss_limit(fill_side):
+    market = _market(slot=XperpPaperSlotV1("LANE_2", "SOL", "310919"))
+    market = replace(market, lot_size=Decimal("0.5"), venue_minimum=Decimal("2"))
+    distance = Decimal("0.001")
+    stop = market.mark + (distance if fill_side == "SELL" else -distance)
+    sizing = SimpleNamespace(
+        protective_stop_price=stop,
+        stop_distance=distance,
+        scope_capital_limit=Decimal("25"),
+        account_equity=Decimal("25"),
+        per_trade_risk_limit=Decimal("25"),
+    )
+    proposed = Decimal("10")
+    assert _slot2_opening_quantity_cap(market, sizing, fill_side, proposed) == proposed
+    # The book has five contracts at the first level. This limit crosses
+    # into the second level and requires sizing on the half-contract grid.
+    sizing.scope_capital_limit = Decimal("2.24")
+    assert _slot2_opening_quantity_cap(market, sizing, fill_side, proposed) == Decimal("6.5")
+    sizing.per_trade_risk_limit = Decimal("0.001")
+    assert _slot2_opening_quantity_cap(market, sizing, fill_side, proposed) is None
+    sizing.per_trade_risk_limit = Decimal("25")
+    sizing.account_equity = (
+        market.minimum_order_quantity * market.native_contract.contract_size * market.mark
+    )
+    assert _slot2_opening_quantity_cap(market, sizing, fill_side, proposed) is None
 
 
 @pytest.mark.usefixtures("n1_path_reservation")
