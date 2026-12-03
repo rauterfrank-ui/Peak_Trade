@@ -6879,7 +6879,7 @@
     {
       "path": "tests/ops/test_ranked_shadow_first_purchase_v1.py",
       "before_sha256": null,
-      "sha256": "ebc59a29d9a5ba354b843f3b1a4918bb1963bbab8d0bc02fcc8599afc8c243b2"
+      "sha256": "9751a2feda116aa208d9518307ca431555949de3797f4238b6888030d2996141"
     },
     {
       "path": "tests/ops/test_ranked_shadow_slot4_pre_tick_v1.py",

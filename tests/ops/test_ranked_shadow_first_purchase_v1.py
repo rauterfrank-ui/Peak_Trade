@@ -1316,3 +1316,71 @@ def test_waiting_up_allows_pieverse_entry_then_resumes(tmp_path, monkeypatch, sh
         )
         body = json.loads(record.read_bytes())["body"]
         assert body["session_id"] == base and body["market"]["inputs"] == inputs
+
+
+@pytest.mark.parametrize("base", ["UP", "PIEVERSE"])
+@pytest.mark.parametrize("short", [False, True], ids=["long-long", "short-short"])
+def test_redelivered_ranked_mark_preserves_first_hit(tmp_path, monkeypatch, base, short):
+    scope = next(s for s in RANKED_SWAP_SCOPES if s.base == base)
+    row = dict(_perp(scope.native_id, base=base), maxMktSz="1000")
+    config, assignment = ranked_config(tmp_path, monkeypatch, row, scope)
+
+    class RedeliveredMark(RecordedQuotes):
+        repeat_mark = False
+
+        def get_json(self, path, query):
+            response = super().get_json(path, query)
+            if path.endswith("/mark-price"):
+                if self.repeat_mark:
+                    response.body = self.last_mark_body
+                    response.payload = json.loads(response.body)
+                else:
+                    self.last_mark_body = response.body
+            return response
+
+    quotes = RedeliveredMark(assignment.instrument, OBSERVED_UNIX)
+    observations = []
+    step, _, state, _, move = prepare_ranked_entry(
+        tmp_path,
+        config,
+        assignment,
+        row,
+        short=short,
+        start=OBSERVED_UNIX,
+        price=D("2"),
+        transport=quotes,
+        observations=observations,
+    )
+    direction = -1 if short else 1
+    for j in range(8):
+        quotes.now = OBSERVED_UNIX + j * 0.2
+        quotes.mark = D("2") + direction * j * move
+        step(j)
+        if observations[-1][1] == 1:
+            break
+    else:
+        pytest.fail("first hit missing")
+
+    assert not state.fill_ledger
+    first = state.card_confirmation
+    accepted = state.card_observations
+    latest = tmp_path / state.session_id / "instrument-cards" / scope.lane_id / "latest.json"
+    first_card = latest.read_bytes()
+    quotes.repeat_mark = True
+    quotes.now += 0.2
+    duplicate = step(j + 1)
+    assert duplicate.bridge_cycle is None
+    assert "duplicate" in duplicate.labels["deferred_card"]["reasons"][0]
+    assert state.card_confirmation is first and state.card_observations is accepted
+    assert observations[-1][1] == 1 and not state.fill_ledger
+    assert latest.read_bytes() == first_card
+
+    quotes.repeat_mark = False
+    quotes.now += 0.2
+    quotes.mark += direction * move
+    confirmed = step(j + 2).bridge_cycle
+    assert len(state.fill_ledger) == 1
+    assert confirmed["fill"]["side"] == ("SELL" if short else "BUY")
+    review = confirmed["instrument_card_entry_review"]
+    assert review["card_version"] == json.loads(latest.read_bytes())["body"]["version"]
+    assert review["card_version"] != json.loads(first_card)["body"]["version"]
