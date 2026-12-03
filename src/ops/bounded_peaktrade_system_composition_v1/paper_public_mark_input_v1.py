@@ -35,8 +35,8 @@ class PaperPublicMarkInputV1:
             venue="okx_eea",
             canonical_instrument_id=slot.instrument_id,
             venue_native_id=slot.native_id,
-            instrument_type="FUTURES",
-            settlement_asset="USD",
+            instrument_type=slot.instrument_type,
+            settlement_asset=slot.quote_currency,
             mapping_provenance_digest=binding_digest,
         )
         self.sequence = EventSequenceStateV1()
@@ -56,7 +56,7 @@ class PaperPublicMarkInputV1:
         facts = []
         # Validate all rows before advancing the stream cursor for this frame.
         for row in message["data"]:
-            if not isinstance(row, dict) or row.get("instType") != "FUTURES":
+            if not isinstance(row, dict) or row.get("instType") != self.slot.instrument_type:
                 raise ValueError("PAPER_WS_FUTURE_REQUIRED")
             facts.append(
                 normalize_ticker_row_to_mark_price_fact_v1(
@@ -135,7 +135,9 @@ class PaperPublicMarkInputV1:
             _fresh(payloads[name]["data"][0], captures[name], now, classify)
         if not 0 <= event - (context.g17_c1_open_unix + 60) < candle_age_limit:
             raise ValueError("PAPER_WS_FINALIZED_CONTEXT_MINUTE_MISMATCH")
-        if not context.previous_funding_unix <= now < context.funding_time_unix:
+        if now >= context.trade_deadline or (
+            not self.slot.delivery_future and now < context.previous_funding_unix
+        ):
             raise ValueError("PAPER_WS_FUNDING_WINDOW_EXPIRED")
         return dict(
             mode="PAPER",

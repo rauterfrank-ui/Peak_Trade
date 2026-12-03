@@ -162,6 +162,7 @@ def _occupied_market_reader(
 ):
     queries = zkp_public_queries_v1(policy.adv_days, slot=slot)
     history = ("instrument", "tiers", "adv", "trade-candles", "mark-candles", "funding-history")
+    history = tuple(name for name in history if name in queries)
     latest = ("book", "mark")
     context = tuple(name for name in queries if name not in (*history, *latest))
     worker = stack.enter_context(

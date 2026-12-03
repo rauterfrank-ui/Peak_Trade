@@ -135,6 +135,8 @@ def _observations(
         "tickSz": str(tick),
         "maxMktSz": "400000",
     }
+    if slot.delivery_future:
+        inst["expTime"] = "1947542400000"
     minute = (int(now) - C1 - 60) // 60
     closes = [
         str(start_mark * (1 + direction * Decimal("0.002") * (i - 99 + minute))) for i in range(100)

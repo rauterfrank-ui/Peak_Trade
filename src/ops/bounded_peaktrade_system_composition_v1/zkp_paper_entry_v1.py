@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 from time import time
@@ -159,7 +160,7 @@ def paper_sizing_v1(
 
 def paper_fill_fresh_v1(market, now):
     return (
-        market.observed_unix <= now < market.funding_time_unix
+        market.observed_unix <= now < market.trade_deadline
         and classify_live_mark_price_freshness_v1(
             age_seconds=now - market.market_event_unix
         ).publishable
@@ -285,6 +286,12 @@ class ZkpPaperEntryV1:
             )
             if self.ranked_assignment.global_assignment:
                 i = self.entry_admission.instrument
+                if slot.delivery_future and (
+                    i.expiry_time is None
+                    or initial_market.expiry_unix
+                    != datetime.fromisoformat(i.expiry_time.replace("Z", "+00:00")).timestamp()
+                ):
+                    raise ValueError("RANKED_PAPER_ADMISSION_EXPIRY_CHANGED")
                 inventory = initial_market.source_observations["instrument"].payload["data"]
                 if len(inventory) != 1 or (
                     i.contract_value_currency,
@@ -361,7 +368,11 @@ class ZkpPaperEntryV1:
                 if "_UM_XPERP-" not in self.slot.native_id
                 else "PUBLIC_EEA_BASE_TAKER"
             ),
-            "funding_model": "OKX_REALIZED_RATE_PRECEDING_FINAL_MARK_CLOSE",
+            "funding_model": (
+                "NO_PERIODIC_FUNDING"
+                if self.slot.delivery_future
+                else "OKX_REALIZED_RATE_PRECEDING_FINAL_MARK_CLOSE"
+            ),
             "venue_order_transport": False,
             "authority": "NONE",
             "binding": identity,
@@ -476,8 +487,7 @@ class ZkpPaperEntryV1:
                 candles_payload=market.candles_payload,
                 mark_price_payload=market.mark_payload,
                 index_tickers_payload=market.index_payload,
-                dated_paper_contract=self.slot.instrument_type == "FUTURES"
-                and self.slot.quote_currency != "USD",
+                dated_paper_contract=self.slot.delivery_future,
                 mark_acquired_at_utc=market.mark_acquired_at,
                 bid_px=float(market.book.bids[0][0]),
                 ask_px=float(market.book.asks[0][0]),
@@ -649,7 +659,7 @@ class ZkpPaperEntryV1:
             "closing_slippage_allowance": str(closing_slip),
             "closing_fee_allowance": str(closing_fee),
             "funding_allowance": str(funding_reserve),
-            "next_funding_unix": market.funding_time_unix,
+            **market.cost_deadlines,
             "loss_with_costs": str(base * distance + reserved_costs),
             "notional_limit": str(cap),
             "loss_limit": str(loss_limit),

@@ -54,6 +54,7 @@ class XperpPaperSlotV1:
     expiry_code: str
     quote_currency = "USD"
     instrument_type = "FUTURES"
+    delivery_future = False
 
     @property
     def index_id(self):
@@ -80,6 +81,10 @@ class RankedPaperSlotV1:
     base_currency: str
     quote_currency: str
     instrument_type: str
+
+    @property
+    def delivery_future(self):
+        return self.instrument_type == "FUTURES" and "_UM_XPERP-" not in self.native_id
 
     @property
     def index_id(self):
@@ -170,12 +175,12 @@ class ZkpPaperMarketV1:
     funding_rate: Decimal
     funding_floor: Decimal
     funding_cap: Decimal
-    funding_time_unix: float
+    funding_time_unix: float | None
     usd_per_usdc: Decimal | None
     adv_usd: Decimal | None
     policy: PaperLiquidityPolicyV1
     source_hashes: dict[str, str]
-    previous_funding_unix: float
+    previous_funding_unix: float | None
     funding_history_times: tuple[float, ...]
     funding_settlements: tuple[ZkpPaperFundingSettlementV1, ...]
     slot: XperpPaperSlotV1 = ZKP_PAPER_SLOT
@@ -185,6 +190,18 @@ class ZkpPaperMarketV1:
     # Non-USD observations carry the rate and volume in their actual quote.
     native_quote_per_usdc: Decimal | None = None
     native_adv_quote: Decimal | None = None
+    expiry_unix: float | None = None
+
+    @property
+    def trade_deadline(self):
+        return self.expiry_unix if self.slot.delivery_future else self.funding_time_unix
+
+    @property
+    def cost_deadlines(self):
+        dates = {"next_funding_unix": self.funding_time_unix}
+        if self.slot.delivery_future:
+            dates["contract_expiry_unix"] = self.expiry_unix
+        return dates
 
     @property
     def quote_per_usdc(self):
@@ -278,7 +295,7 @@ def build_paper_mark_provenance_v1(
 
 def zkp_public_queries_v1(days, *, slot=ZKP_PAPER_SLOT):
     exact = {"instType": slot.instrument_type, "instId": slot.native_id}
-    return {
+    queries = {
         "instrument": ("/api/v5/public/instruments", exact),
         "tiers": (
             "/api/v5/public/position-tiers",
@@ -308,6 +325,9 @@ def zkp_public_queries_v1(days, *, slot=ZKP_PAPER_SLOT):
         "book": ("/api/v5/market/books", {"instId": slot.native_id, "sz": "50"}),
         "mark": ("/api/v5/public/mark-price", exact),
     }
+    if slot.delivery_future:
+        del queries["funding"], queries["funding-history"]
+    return queries
 
 
 def collect_zkp_paper_market_v1(
@@ -429,22 +449,30 @@ def _bind_paper_market(
     )
     maximum = min(_decimal(inst["maxMktSz"], positive=True), _decimal(tier["maxSz"], positive=True))
 
-    funding = _one(payloads["funding"], slot.native_id)
-    floor, rate, cap = (
-        _decimal(funding[key]) for key in ("minFundingRate", "fundingRate", "maxFundingRate")
-    )
-    funding_time = _timestamp(funding, "fundingTime") / 1000
-    previous_funding = _timestamp(funding, "prevFundingTime") / 1000
-    if (
-        funding["instType"] != slot.instrument_type
-        or funding["method"] != "current_period"
-        or not floor <= min(rate, Decimal(0)) <= max(rate, Decimal(0)) <= cap
-        or not previous_funding < funding_time
-        or not previous_funding <= observed_unix < funding_time
-        or _timestamp(funding, "nextFundingTime") / 1000 <= funding_time
-        or not 0 <= acquired["funding"] - _timestamp(funding) / 1000 <= 180
-    ):
-        raise ValueError("ZKP_PAPER_FUNDING_CLOCK_OR_BOUNDS_INVALID")
+    expiry = None
+    if slot.delivery_future:
+        expiry = _timestamp(inst, "expTime") / 1000
+        if observed_unix >= expiry:
+            raise ValueError("RANKED_PAPER_CONTRACT_EXPIRED")
+        floor = rate = cap = Decimal(0)
+        funding_time = previous_funding = None
+    else:
+        funding = _one(payloads["funding"], slot.native_id)
+        floor, rate, cap = (
+            _decimal(funding[key]) for key in ("minFundingRate", "fundingRate", "maxFundingRate")
+        )
+        funding_time = _timestamp(funding, "fundingTime") / 1000
+        previous_funding = _timestamp(funding, "prevFundingTime") / 1000
+        if (
+            funding["instType"] != slot.instrument_type
+            or funding["method"] != "current_period"
+            or not floor <= min(rate, Decimal(0)) <= max(rate, Decimal(0)) <= cap
+            or not previous_funding < funding_time
+            or not previous_funding <= observed_unix < funding_time
+            or _timestamp(funding, "nextFundingTime") / 1000 <= funding_time
+            or not 0 <= acquired["funding"] - _timestamp(funding) / 1000 <= 180
+        ):
+            raise ValueError("ZKP_PAPER_FUNDING_CLOCK_OR_BOUNDS_INVALID")
 
     book = _one(payloads["book"])
     if book.get("instId", slot.native_id) != slot.native_id:
@@ -466,7 +494,7 @@ def _bind_paper_market(
         mark_price_payload=mark_payload,
         venue_native_id=slot.native_id,
         index_from_index_tickers=payloads["index"],
-        dated_paper_contract=slot.instrument_type == "FUTURES" and slot.quote_currency != "USD",
+        dated_paper_contract=slot.delivery_future,
         mark_acquired_at_utc=observations["mark"].acquired_at_utc,
     )
     mark_event = prices.require_current_mark_clock_v1(observed_unix=observed_unix)
@@ -514,14 +542,16 @@ def _bind_paper_market(
         or g17.samples[-1].event_time_unix_seconds != c1
     ):
         raise ValueError("ZKP_PAPER_G17_AND_C1_CLOCK_MISMATCH")
-    funding_history_times, funding_settlements = _settled_funding(
-        payloads["funding-history"],
-        mark_candles,
-        native_id=slot.native_id,
-        previous=previous_funding,
-        instrument_type=slot.instrument_type,
-        acquired_unix=acquired["funding-history"],
-    )
+    funding_history_times, funding_settlements = (), ()
+    if not slot.delivery_future:
+        funding_history_times, funding_settlements = _settled_funding(
+            payloads["funding-history"],
+            mark_candles,
+            native_id=slot.native_id,
+            previous=previous_funding,
+            instrument_type=slot.instrument_type,
+            acquired_unix=acquired["funding-history"],
+        )
     adv = _adv(payloads["adv"], now=observed_unix, days=policy.adv_days, contract_size=size)
     in_usd = slot.quote_currency == "USD"
     return ZkpPaperMarketV1(
@@ -559,4 +589,5 @@ def _bind_paper_market(
         None if original_bodies is None else dict(original_bodies),
         native_quote_per_usdc=None if in_usd else fx,
         native_adv_quote=None if in_usd else adv,
+        expiry_unix=expiry,
     )

@@ -932,6 +932,9 @@ def test_rotated_global_slot_requires_fresh_card_before_booking(tmp_path, monkey
             return markets._market(tick, slot=slot, depth=50, funding_cut=markets.C1 + 1200)
 
         first = market(0)
+        if kind == "FUTURES":
+            assert {"funding", "funding-history"}.isdisjoint(first.source_observations)
+            assert first.funding_time_unix is None and first.funding_rate == 0
         gate = _run_gate(
             chain,
             selection_state_root=assigned.selection_root,

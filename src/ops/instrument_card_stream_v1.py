@@ -134,7 +134,7 @@ def market_values_v1(market):
 
 
 def _source_deadline(market):
-    limits = [market.funding_time_unix]
+    limits = [market.trade_deadline]
     for label in ("mark", "book", "index", "usdc-index", "ticker", "open-interest"):
         receipt = market.source_observations[label]
         age = float(

@@ -364,6 +364,8 @@ class _Archive:
     def verify_booking(self, identity, before, after, funding, funding_time, booking):
         replay = ProductiveFuturesAccountingSessionV1.from_durable_dict(before)
         plan, close = booking["plan"], _fill(booking["fill"])
+        if self.slot.delivery_future and funding:
+            raise ValueError("RANKED_PAPER_DELIVERY_FUNDING_INVALID")
         try:
             for event in funding:
                 stamp = event["value"]["event_time_unix"]
@@ -461,7 +463,9 @@ def read_xperp_paper_episode_outcome_v1(
             or opening.fill_id != f"paper:{intent.semantic_digest}"
         ):
             raise ValueError("XPERP_PAPER_OPENING_LINEAGE_MISMATCH")
-        funding_time = plan["costs"]["next_funding_unix"]
+        funding_time = plan["costs"][
+            "contract_expiry_unix" if archive.slot.delivery_future else "next_funding_unix"
+        ]
     else:
         previous = archive.identity(_fill(before["fills"][-2]))
         prior_episode, _ = archive.episode(previous)
@@ -473,7 +477,9 @@ def read_xperp_paper_episode_outcome_v1(
         ):
             raise ValueError("XPERP_PAPER_PRIOR_REVERSAL_MISMATCH")
         opened = archive.reversal(prior_episode, prior_booking, opening)
-        funding_time = prior_booking["plan"]["costs"]["next_funding_unix"]
+        funding_time = prior_booking["plan"]["costs"][
+            "contract_expiry_unix" if archive.slot.delivery_future else "next_funding_unix"
+        ]
     closed_by = archive.reversal(episode, booking, close)
     archive.verify_booking(
         identity,

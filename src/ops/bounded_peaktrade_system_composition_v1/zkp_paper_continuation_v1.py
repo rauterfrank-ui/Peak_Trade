@@ -342,13 +342,17 @@ class ZkpPaperContinuationV1:
         ):
             raise ValueError("ZKP_PAPER_ORIGINAL_OPENING_REQUIRED")
         self.fills = (fill,)
-        self.funding_time = plan["costs"]["next_funding_unix"]
+        self.funding_time = plan["costs"][
+            "contract_expiry_unix" if self.slot.delivery_future else "next_funding_unix"
+        ]
         self.last_receipt = opening
         self.last_funding = None
         while True:
             reversal = _read(self._booking_path) if self._booking_path.is_file() else None
-            while self._funding_path.is_file() and (
-                reversal is None or self.funding_time <= reversal["fill"]["event_time_unix"]
+            while (
+                not self.slot.delivery_future
+                and self._funding_path.is_file()
+                and (reversal is None or self.funding_time <= reversal["fill"]["event_time_unix"])
             ):
                 self._publish_funding(_read(self._funding_path))
             if reversal is None:
@@ -414,7 +418,9 @@ class ZkpPaperContinuationV1:
         ] != [row.to_dict() for row in self.fills]:
             raise ValueError("ZKP_PAPER_SUCCESSOR_ACCOUNTING_MISMATCH")
         self.episode = successor
-        self.funding_time = plan["costs"]["next_funding_unix"]
+        self.funding_time = plan["costs"][
+            "contract_expiry_unix" if self.slot.delivery_future else "next_funding_unix"
+        ]
         self.last_receipt = {
             "status": "NET_REVERSAL_BOOKED",
             "lane_id": self.slot.lane_id,
@@ -516,7 +522,11 @@ class ZkpPaperContinuationV1:
         with exclusive_v1(self.root / ".paper-opening.lock"):
             # A failed write or a second process may have advanced the original owners.
             # Reopen explicitly after any interrupted step.
-            if self._recover_required or self._booking_path.exists() or self._funding_path.exists():
+            if (
+                self._recover_required
+                or self._booking_path.exists()
+                or (not self.slot.delivery_future and self._funding_path.exists())
+            ):
                 raise ValueError("ZKP_PAPER_REOPEN_REQUIRED")
             self._recover_required = True
             result = self._step(market, clock)
@@ -544,12 +554,11 @@ class ZkpPaperContinuationV1:
             and current_productive_cursor_digest_v1(raw) != self.last_receipt["cursor_digest"]
         ):
             raise ValueError("ZKP_PAPER_SUCCESSOR_CURSOR_MISMATCH")
-        if market.previous_funding_unix >= self.funding_time:
+        if not self.slot.delivery_future and market.previous_funding_unix >= self.funding_time:
             return self._settle_due_funding(market, raw, clock)
-        if (
-            market.observed_unix >= self.funding_time
-            or market.funding_time_unix != self.funding_time
-        ):
+        if market.observed_unix >= self.funding_time or market.trade_deadline != self.funding_time:
+            if self.slot.delivery_future:
+                raise ValueError("RANKED_PAPER_CONTRACT_EXPIRY_CHANGED_OR_REACHED")
             return {"status": "FUNDING_WAIT", "reason": "ZKP_PAPER_FUNDING_SCHEDULE_UNCONFIRMED"}
         if mark and mark["position_episode_id"] == self.episode.identity.episode_id:
             frame = _scope_frame(
@@ -578,8 +587,7 @@ class ZkpPaperContinuationV1:
             mark_price_payload=market.mark_payload,
             venue_native_id=self.slot.native_id,
             index_from_index_tickers=market.index_payload,
-            dated_paper_contract=self.slot.instrument_type == "FUTURES"
-            and self.slot.quote_currency != "USD",
+            dated_paper_contract=self.slot.delivery_future,
             mark_acquired_at_utc=market.mark_acquired_at,
         )
         if (
@@ -847,7 +855,7 @@ class PaperReversalPlannerV1:
         if not liquidity["risk_admitted"]:
             return result
         qty = abs(target)
-        price = Decimal(liquidity[f"open_price_{self.slot.quote_currency.lower()}"])
+        price = Decimal(liquidity[f"open_price_{market.slot.quote_currency.lower()}"])
         close_price = market.book.executable_price_v1(
             "SELL" if side == "long" else "BUY", qty, market.native_contract.tick_size
         )
@@ -863,13 +871,13 @@ class PaperReversalPlannerV1:
         funding = base * worst_price * reserve_rate
         costs = fee + slippage + exit_fee + exit_slippage + funding
         result["costs"] = {
-            "currency": self.slot.quote_currency,
+            "currency": market.slot.quote_currency,
             "net_fee": str(fee),
             "net_slippage": str(slippage),
             "exit_fee_allowance": str(exit_fee),
             "exit_slippage_allowance": str(exit_slippage),
             "funding_allowance": str(funding),
-            "next_funding_unix": market.funding_time_unix,
+            **market.cost_deadlines,
             "target_notional_limit": str(cap),
             "loss_limit": str(loss_limit),
         }
