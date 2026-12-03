@@ -234,7 +234,7 @@ def _session_row(role, payload, close):
     return selected[0]
 
 
-def observe_minute_v1(loc):
+def observe_minute_v1(loc, *, expected_close=None):
     """Record only the minute that has just closed. A missed minute cannot be backfilled."""
     _, plan, _ = _open(loc)
     owner = _owner(loc.original_run, loc.root)
@@ -242,6 +242,8 @@ def observe_minute_v1(loc):
         first, last, _ = _check_window(plan)
         started = pd.Timestamp(_now())
         close = started.floor("min")
+        if expected_close is not None and close != expected_close:
+            raise ValueError("ETH_SHADOW_MINUTE_CHANGED")
         if not first <= close <= last:
             raise ValueError("ETH_SHADOW_OUTSIDE_OBSERVATION_WINDOW")
         path = owner.safe_path_v1(Path("observations") / f"{close.value}.json")
@@ -270,6 +272,19 @@ def observe_minute_v1(loc):
         return record
 
 
+def _check_sample_binding(sample, plan_digest, close):
+    if (
+        sample["plan"] != plan_digest
+        or sample["close"] != close.isoformat()
+        or set(sample["responses"]) != set(scheduled.source.SERIES)
+        or not close
+        <= pd.Timestamp(sample["requested"])
+        <= pd.Timestamp(sample["received"])
+        < close + MINUTE
+    ):
+        raise ValueError("ETH_SHADOW_SESSION_BINDING_MISMATCH")
+
+
 def _check_session(owner, plan, manifest, tape, first, last):
     indexed = {role: {} for role in scheduled.source.SERIES}
     for page in manifest["pages"]:
@@ -285,16 +300,7 @@ def _check_session(owner, plan, manifest, tape, first, last):
         if not path.exists():
             raise ValueError("ETH_SHADOW_ORIGINAL_MINUTE_MISSING")
         sample = read_v1(path)
-        if (
-            sample["plan"] != digest_v1(plan)
-            or sample["close"] != close.isoformat()
-            or set(sample["responses"]) != set(indexed)
-            or not close
-            <= pd.Timestamp(sample["requested"])
-            <= pd.Timestamp(sample["received"])
-            < close + MINUTE
-        ):
-            raise ValueError("ETH_SHADOW_SESSION_BINDING_MISMATCH")
+        _check_sample_binding(sample, digest_v1(plan), close)
         minute = close.value // 1_000_000 - 60000
         for role, raw in sample["responses"].items():
             row = _session_row(role, json.loads(raw), close)

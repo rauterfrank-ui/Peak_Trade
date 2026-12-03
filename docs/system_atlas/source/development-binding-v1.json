@@ -1454,7 +1454,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "1cf48ecd02a31d5d275d1c32df67b8561aa8a89c4243e7da3b42c4575e535d54"
+      "sha256": "ffb481266af339d41f99912eb024fc1b4fb5ef71c849658f0614b16243071727"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -1910,6 +1910,11 @@
       "path": "scripts/ops/collect_docs_reference_targets_fullscan.py",
       "before_sha256": "78fd88a26432e5d7fa96c72d67a8097019f0443ae114a54b07f070b478ebb4f5",
       "sha256": "fbc730abb166f631a20af54d06efa43d631426a858bab9e06a93238208aec2ab"
+    },
+    {
+      "path": "scripts/ops/eth_shadow_launchagent_v1.py",
+      "before_sha256": null,
+      "sha256": "d3b406ac000d464504a6eede3d9c23ae5fb3e8cbfe96b9794d61103b2c64bd7b"
     },
     {
       "path": "scripts/ops/ghv_forensic_whole_system_crosswalk_v1/compose_v1.py",
@@ -2609,7 +2614,7 @@
     {
       "path": "src/experiments/eth_swap_shadow_research_v1.py",
       "before_sha256": null,
-      "sha256": "2f8f5c37e87047e4d6a9658b3387643f1e72aa3f10b64738ab37515372f112dd"
+      "sha256": "4615147a238d44a54c203a1e4f747209ca858bc51e11521a8738ce3c69c6b3d5"
     },
     {
       "path": "src/experiments/f2_meta_cost_model_follow_up_v1.py",
@@ -6425,6 +6430,11 @@
       "path": "tests/ops/test_durable_portfolio_budget_recovery_v1.py",
       "before_sha256": "12e0f4d576927d96d761a125ead6b982ee73eb0ade9f941b03df778637167a76",
       "sha256": "b7636ed30129fef155aa76e6128924c9ed093424795e89bc547a66a682c03803"
+    },
+    {
+      "path": "tests/ops/test_eth_shadow_launchagent_v1.py",
+      "before_sha256": null,
+      "sha256": "843e0b8523c533b662fd2ff3400c43faa66f3d4c41b064eecfc7d278cda98fa7"
     },
     {
       "path": "tests/ops/test_execution_incident_safety_v1.py",
