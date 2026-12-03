@@ -280,6 +280,20 @@ def assess_economic_quality_v1(request):
     }
 
 
+def _validate_arm_pnl_units(arm, equity_usdt):
+    from math import isfinite
+
+    amount = arm.get("net_pnl_usdt")
+    fraction = arm.get("net_return_fraction")
+    if (
+        not all(type(v) in (int, float) and isfinite(v) for v in (amount, fraction, equity_usdt))
+        or equity_usdt <= 0
+        # The producer stores this same binary float quotient, including its sign.
+        or amount / equity_usdt != fraction
+    ):
+        raise EvaluationBindingError("MODELED_PAIR_PNL_UNIT_MISMATCH")
+
+
 def offline_pair_assessment_v1(archive, result, known_at):
     """Qualify one reproduced modeled comparison, independently of the system verdict."""
     from datetime import datetime
@@ -304,6 +318,8 @@ def offline_pair_assessment_v1(archive, result, known_at):
     ):
         raise EvaluationBindingError("INCOMPATIBLE_MODELED_PAIR")
     arms = result["arms"]
+    terms = result.get("terms")
+    equity_usdt = terms.get("initial_equity_usdt") if isinstance(terms, dict) else None
     for role, ref in zip(("reference", "candidate"), domain["numeric_evidence"], strict=True):
         arm = arms[role]
         measured = validate_numeric_packet_v1(archive, ref)
@@ -314,6 +330,7 @@ def offline_pair_assessment_v1(archive, result, known_at):
             or result["instrument"] != measured["instrument_id"]
         ):
             raise EvaluationBindingError("MODELED_PAIR_ORIGINAL_MISMATCH")
+        _validate_arm_pnl_units(arm, equity_usdt)
     paired = result["paired_difference"]
     delta = paired["candidate_minus_reference_usdt"]
     low, high = paired["paired_hour_bootstrap_95pct_usdt"]

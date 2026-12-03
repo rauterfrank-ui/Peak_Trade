@@ -92,3 +92,19 @@ def test_rejects_a_different_window_unit(freq):
     stamps = pd.date_range("2026-09-01", periods=4, freq=freq, tz="UTC")
     with pytest.raises(ValueError, match="SAME_MINUTE_CADENCE"):
         _require_minute_measurement({"equity": [{"timestamp": str(ts)} for ts in stamps]})
+
+
+@pytest.mark.parametrize("pnl", [-12.5, 1e-12])
+def test_direct_assessment_rejects_return_fraction_in_usdt_field(pnl):
+    from src.evaluation.golden_vectors.integration.evaluation_receipt_v1 import (
+        EvaluationBindingError,
+        _validate_arm_pnl_units,
+    )
+
+    equity = 10000.0
+    fraction = pnl / equity
+    arm = {"net_pnl_usdt": pnl, "net_return_fraction": fraction}
+    _validate_arm_pnl_units(arm, equity)
+    arm["net_pnl_usdt"] = fraction
+    with pytest.raises(EvaluationBindingError, match="MODELED_PAIR_PNL_UNIT_MISMATCH"):
+        _validate_arm_pnl_units(arm, equity)
