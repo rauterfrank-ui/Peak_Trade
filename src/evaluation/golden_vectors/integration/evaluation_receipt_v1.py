@@ -308,6 +308,23 @@ def offline_pair_assessment_v1(archive, result, known_at):
     from datetime import datetime
     from math import isclose, isfinite
 
+    from src.experiments.canonical_research_prepared_execution_v1 import digest_v1, read_v1
+
+    # Paired economics stores its immutable plan beside the comparison, before measurement.
+    # Resolve it from the caller's run archive, never from a locator in the report.
+    if archive.root.parts[-2:] != ("gvef", "evidence"):
+        raise EvaluationBindingError("MODELED_PAIR_RUN_ARCHIVE_REQUIRED")
+    run = EvaluationReceiptArchiveV1(archive.root.parent.parent)
+    plan = read_v1(run.safe_path_v1("economic-plan.json"))
+    if (
+        digest_v1(plan) != result["plan_digest"]
+        or plan["receipt_id"] != result["receipt_id"]
+        or any(
+            result["arms"][role]["original_artifact_id"] != plan[role]
+            for role in ("reference", "candidate")
+        )
+    ):
+        raise EvaluationBindingError("MODELED_PAIR_GENERATION_MISMATCH")
     system = archive.get_v1("system", result["receipt_id"])
     domain = archive.get_v1("domain", system["domains"]["self_learning"]["receipt_id"])
     claim = "RETROSPECTIVE_MODELED_NET_PNL_ON_ONE_HELD_OUT_WINDOW"

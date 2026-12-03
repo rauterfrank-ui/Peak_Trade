@@ -123,3 +123,22 @@ def test_cost_evidence_distinguishes_zero_signed_funding_and_missing_values():
             EvaluationBindingError, match="MODELED_PAIR_COST_BASIS_INVALID:fees_usdt"
         ):
             _require_cost_value(fields, "fees_usdt")
+
+
+@pytest.mark.parametrize("role", ["reference", "candidate"])
+def test_direct_assessment_pins_each_artifact_to_archived_plan(tmp_path, role):
+    from src.evaluation.golden_vectors.integration.evaluation_receipt_v1 import (
+        EvaluationBindingError,
+        EvaluationReceiptArchiveV1,
+        offline_pair_assessment_v1,
+    )
+    from src.experiments.canonical_research_prepared_execution_v1 import digest_v1, publish_v1
+
+    plan = {"receipt_id": "original", "reference": "first", "candidate": "next"}
+    publish_v1(tmp_path / "economic-plan.json", plan)
+    archive = EvaluationReceiptArchiveV1(tmp_path / "gvef/evidence")
+    arms = {key: {"original_artifact_id": plan[key]} for key in ("reference", "candidate")}
+    report = {"plan_digest": digest_v1(plan), "receipt_id": plan["receipt_id"], "arms": arms}
+    arms[role]["original_artifact_id"] = "foreign"
+    with pytest.raises(EvaluationBindingError, match="MODELED_PAIR_GENERATION_MISMATCH"):
+        offline_pair_assessment_v1(archive, report, "2026-12-03T00:00:00Z")
