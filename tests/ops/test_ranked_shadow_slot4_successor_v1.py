@@ -570,6 +570,41 @@ def _check_successor_entry(root, profile, slot, inventory, start, short):
     assert blocked.bridge_cycle is None
     assert blocked.labels["deferred_card"]["reasons"] == ["NON_POSITIVE_RATE"]
     assert state.card_confirmation is None and state.fill_ledger == [opening, closing]
+    # Continue the same session and book the opposite side only after fresh confirmation.
+    quotes.usdt_per_usdc = "1.04"
+    first_reentry_hit = None
+    for recovery_index in range(next_index + 2, next_index + 10):
+        quotes.now = start + recovery_index * 0.2
+        quotes.mark -= adverse_move
+        recovered = step(recovery_index).bridge_cycle
+        assert recovered is not None
+        new_review = recovered["instrument_card_entry_review"]
+        assert recovered["ranked_card_inputs"]["assignment"] == slot.reference()
+        assert new_review["card_version"] != review["card_version"]
+        if recovered.get("fill"):
+            break
+        assert state.card_position_scope is None and state.fill_ledger == [opening, closing]
+        carrier = state.card_confirmation
+        if carrier:
+            candidate = (
+                carrier.bull_confirmation_state if short else carrier.bear_confirmation_state
+            )
+            if candidate.distinct_confirmation_observation_count == 1:
+                assert first_reentry_hit is None
+                first_reentry_hit = (recovery_index, new_review["card_version"])
+    else:
+        pytest.fail("No successor reentry after entry FX recovered")
+
+    reopened = recovered["fill"]
+    assert first_reentry_hit is not None and first_reentry_hit[0] == recovery_index - 1
+    assert first_reentry_hit[1] != new_review["card_version"]
+    assert new_review["opening_order_side"] == reopened["side"] == closing["side"]
+    receipt = recovered["ranked_shadow_first_purchase"]
+    assert receipt["entry"]["entry_action"] == "REENTRY"
+    assert receipt["entry"]["previous_exit_fill_id"] == closing["fill_id"]
+    assert receipt["confirmation"]["progress"]["distinct_confirmation_observation_count"] >= 2
+    assert state.fill_ledger == [opening, closing, reopened]
+    assert state.card_position_scope.anchor_price == float(reopened["fill_price"])
     return quotes.now
 
 
