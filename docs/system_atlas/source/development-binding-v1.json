@@ -4674,7 +4674,7 @@
     {
       "path": "src/ops/stateful_confirmation_and_c1_productive_binding_v1/cycle_harness_v1.py",
       "before_sha256": "25f9527bc0ab03aa79d3708c8b6f1c5cddc3066f241fcde43be9e7e20b3f32f3",
-      "sha256": "59c94c0a1b03437c5cb5dafcde1b77c9389f59eb2c54271a36fe2e9c3216a8b9"
+      "sha256": "2387a4d0d75497785fb1737202200d6383f55ac686773504b195c6cc85b56127"
     },
     {
       "path": "src/ops/treasury_capital_admission_to_account_equity_orchestration_productive_host_join_v1/join_v1.py",
@@ -6984,7 +6984,7 @@
     {
       "path": "tests/ops/test_stateful_confirmation_and_c1_productive_binding_v1.py",
       "before_sha256": "114dcb0e940cb0cf5ee4128a4ba358150c05798046ad23ba04565a2b7669b2fb",
-      "sha256": "e03dc68b2434eea75fb07fbaf4f83f1345dfa0e0aef53e73de1435b61053eba5"
+      "sha256": "73e37603e537f40686d8edce9e661d7ceee784a06d29749f9e3f595420bdfda1"
     },
     {
       "path": "tests/ops/test_system_atlas_impact_v1.py",

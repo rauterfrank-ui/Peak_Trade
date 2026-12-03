@@ -22,6 +22,7 @@ from src.ops.stateful_confirmation_and_c1_productive_binding_v1.constants_v1 imp
 from src.ops.stateful_confirmation_and_c1_productive_binding_v1.cycle_harness_v1 import (
     ConfirmationHarnessEventV1,
     build_capability_evidence_v1,
+    confirmation_evidence_events_v1,
     prove_restart_confirmation_continuity_v1,
     run_confirmation_harness_v1,
     run_failure_injections_v1,
@@ -198,6 +199,18 @@ def test_restart_after_confirmation_phase(tmp_path: Path) -> None:
     assert out["ok"] is True
     assert out["CONFIRMATION_RESTART_PROVEN"] is True
     assert out["CONFIRMATION_SESSION_ID_STABLE"] is True
+
+
+@pytest.mark.parametrize("cut", range(1, len(confirmation_evidence_events_v1())))
+def test_confirmation_digests_at_each_restart_cut(tmp_path, cut):
+    result = prove_restart_confirmation_continuity_v1(
+        confirmation_evidence_events_v1(),
+        instrument_id=PRODUCTION_INSTRUMENT_ID,
+        repository_sha=REPO_SHA,
+        confirmation_state_root=tmp_path,
+        checkpoint_after=cut,
+    )
+    assert result["ok"] and result["all_cycle_state_digests_match"]
 
 
 def test_changed_pre_scope_inputs_refuse_restart(tmp_path, monkeypatch):

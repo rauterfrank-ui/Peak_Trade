@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 import json
 from tempfile import TemporaryDirectory
 from pathlib import Path
@@ -10,7 +10,8 @@ from typing import Any, Mapping, Optional, Sequence
 
 from src.ops.bounded_futures_testnet_venue_binding_v0 import PRODUCTION_INSTRUMENT_ID
 from src.ops.dynamic_scope_persistence_binding_v1.persistence_v1 import (
-    prior_commit_exists as scope_commit_exists,
+    load_dynamic_scope_state_v1,
+    verify_manifest as verify_scope_manifest,
 )
 from src.ops.full_core_live_path_composition_root_v1.natural_enter_cross_session_outcome_closure_v1.retention_v1 import (
     immutable_json_v1,
@@ -24,7 +25,10 @@ from src.ops.stateful_confirmation_and_c1_productive_binding_v1.constants_v1 imp
     REQUIRED_GATE_FLAGS,
 )
 from src.ops.stateful_confirmation_and_c1_productive_binding_v1.host_binding_v1 import (
+    HostConfirmationBindingV1,
     ObservationCycleKindV1,
+    ensure_host_confirmation_binding_v1,
+    evaluate_host_observation_acceptance_v1,
     confirmation_config_digest_v1,
 )
 from src.ops.stateful_confirmation_and_c1_productive_binding_v1.models_v1 import (
@@ -50,6 +54,9 @@ from src.ops.stateful_confirmation_and_c1_productive_binding_v1.single_writer_v1
 from src.ops.wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_v1.decision_economics_cycle_bridge_v1 import (
     BridgeSessionStateV1,
     run_bridge_cycle_v1,
+)
+from trading.market_state.distinct_market_observation_acceptor_v1 import (
+    commit_observation_acceptance_v1,
 )
 from trading.market_state.directional_confirmation_progress_v1 import (
     ConfirmationAssessmentStateV1,
@@ -217,6 +224,45 @@ def _run_confirmation_segment(
     )
 
 
+def _restore_confirmation_transport(binding, archived, loaded, root, classifications):
+    """Recover the omitted transport metadata using only the verified offline C1 inputs."""
+    identity = dict(
+        instrument_id=loaded.instrument_id,
+        repository_sha=loaded.repository_sha,
+        config_digest=loaded.config_digest,
+        venue=loaded.venue,
+        venue_instrument_id=loaded.observation_acceptance_state.bound_instrument_key.venue_instrument_id,
+    )
+    replay = HostConfirmationBindingV1()
+    ensure_host_confirmation_binding_v1(replay, **identity)
+    for i, raw in enumerate(archived["events"]):
+        event = ConfirmationHarnessEventV1.from_input(raw)
+        accepted = evaluate_host_observation_acceptance_v1(
+            replay,
+            mid_price=100.0 if event.mid_price is None else event.mid_price,
+            event_ts_unix=1_700_000_000.0 + i
+            if event.event_ts_unix is None
+            else event.event_ts_unix,
+            cycle_index=i + 1,
+            kind=event.kind,
+            force_event_time=event.force_event_time,
+        )
+        if accepted.classification.value != classifications[i]:
+            raise ValueError("CONFIRMATION_RESTART_OBSERVATION_CHANGED")
+        replay.observation_acceptance_state = commit_observation_acceptance_v1(
+            current_state=accepted.state_before,
+            result=accepted,
+        )
+    recovered = replay.observation_acceptance_state
+    ensure_host_confirmation_binding_v1(binding, state_root=root, **identity)
+    if replace(recovered, last_accepted_transport=None) != binding.observation_acceptance_state:
+        raise ValueError("CONFIRMATION_RESTART_OBSERVATION_CHANGED")
+    binding.observation_acceptance_state = replace(
+        binding.observation_acceptance_state,
+        last_accepted_transport=recovered.last_accepted_transport,
+    )
+
+
 def prove_restart_confirmation_continuity_v1(
     events: Sequence[ConfirmationHarnessEventV1 | Mapping[str, Any]],
     *,
@@ -259,11 +305,24 @@ def prove_restart_confirmation_continuity_v1(
     assert loaded is not None
     resumed = BridgeSessionStateV1(instrument_id=instrument_id, require_selection_binding=False)
     scope_root = root / "run_a" / "dynamic_scope"
-    early_restart = not scope_commit_exists(scope_root)
-    if early_restart:
-        archived = json.loads(prefix_path.read_bytes())
-        if canonical_digest_v1(archived) != prefix_digest:
-            raise ValueError("CONFIRMATION_RESTART_PREFIX_CHANGED")
+    archived = json.loads(prefix_path.read_bytes())
+    if canonical_digest_v1(archived) != prefix_digest or len(first) != loaded.commit_sequence:
+        raise ValueError("CONFIRMATION_RESTART_PREFIX_CHANGED")
+    scope = load_dynamic_scope_state_v1(
+        scope_root, expected_repository_sha=repository_sha, expected_instrument_id=instrument_id
+    )
+    early_restart = scope is None
+    if scope is not None:
+        verify_scope_manifest(scope_root)
+        if (
+            scope.runtime_scope_state is None
+            or scope.runtime_scope_state.now_tick > checkpoint_after
+        ):
+            raise ValueError("CONFIRMATION_RESTART_SCOPE_TICK_INVALID")
+    lagging_scope = scope is not None and scope.runtime_scope_state.now_tick < checkpoint_after
+    if early_restart or lagging_scope:
+        if any(cycle["fill"] is not None for cycle in a.cycles):
+            raise ValueError("CONFIRMATION_RESTART_HOST_REPLAY_AFTER_FILL_FORBIDDEN")
         # Reconstruct only the transient host inputs. The fresh bridge still
         # loads the committed C1/C2 state through its regular persistence owner.
         warmup = BridgeSessionStateV1(instrument_id=instrument_id, require_selection_binding=False)
@@ -276,9 +335,10 @@ def prove_restart_confirmation_continuity_v1(
                 dynamic_scope_state_root=Path(scratch) / "scope",
                 session_id="cap61-restart-a",
             )
+            replay_scope = load_dynamic_scope_state_v1(Path(scratch) / "scope")
             if (
                 not observed.ok
-                or scope_commit_exists(Path(scratch) / "scope")
+                or replay_scope != scope
                 or warmup.fill_ledger
                 or warmup.cycle_index != loaded.commit_sequence
                 or observed.state_digests != a.state_digests
@@ -288,6 +348,11 @@ def prove_restart_confirmation_continuity_v1(
         resumed.mid_prices = list(warmup.mid_prices)
         resumed.cycle_index = warmup.cycle_index
         resumed.trading_epoch = warmup.trading_epoch
+        resumed.side_state = warmup.side_state
+        resumed.scope_direction_state = warmup.scope_direction_state
+    _restore_confirmation_transport(
+        resumed.confirmation_binding, archived, loaded, root / "run_a", a.classifications
+    )
     b = _run_confirmation_segment(
         resumed,
         rest,
@@ -305,8 +370,10 @@ def prove_restart_confirmation_continuity_v1(
         dynamic_scope_state_root=root / "uninterrupted" / "dynamic_scope",
         session_id="cap61-uninterrupted",
     )
+    digests_match = a.state_digests + b.state_digests == uninterrupted.state_digests
     match = (
-        b.final_binding_digest == uninterrupted.final_binding_digest
+        digests_match
+        and b.final_binding_digest == uninterrupted.final_binding_digest
         and a.classifications + b.classifications == uninterrupted.classifications
         and a.confirmation_phases + b.confirmation_phases == uninterrupted.confirmation_phases
         and b.session_ids[-1] == uninterrupted.session_ids[-1]
@@ -317,9 +384,7 @@ def prove_restart_confirmation_continuity_v1(
         "CONFIRMATION_RESTART_PROVEN": bool(match),
         "CONFIRMATION_SESSION_ID_STABLE": a.session_ids[0] == b.session_ids[-1],
         "replayed_pre_scope_prefix": early_restart,
-        "all_cycle_state_digests_match": (
-            a.state_digests + b.state_digests == uninterrupted.state_digests
-        ),
+        "all_cycle_state_digests_match": digests_match,
         "checkpoint_phase": a.confirmation_phases[-1] if a.confirmation_phases else "",
         "final_phase_restart": b.confirmation_phases[-1] if b.confirmation_phases else "",
         "final_phase_uninterrupted": (
@@ -458,13 +523,7 @@ def run_failure_injections_v1(
     return results
 
 
-def build_capability_evidence_v1(
-    *,
-    repository_sha: str,
-    work_root: Path,
-    instrument_id: str = PRODUCTION_INSTRUMENT_ID,
-) -> ConfirmationBindingEvidenceV1:
-    root = Path(work_root)
+def confirmation_evidence_events_v1() -> list[ConfirmationHarnessEventV1]:
     events = [
         ConfirmationHarnessEventV1(
             kind=ObservationCycleKindV1.MARKET_SAMPLE, mid_price=100.0 + i * 0.5
@@ -472,7 +531,7 @@ def build_capability_evidence_v1(
         for i in range(6)
     ]
     # Insert duplicate / no-sample / missing / out-of-order around progression.
-    scripted = [
+    return [
         events[0],
         ConfirmationHarnessEventV1(kind=ObservationCycleKindV1.DUPLICATE_SAMPLE, mid_price=100.0),
         ConfirmationHarnessEventV1(kind=ObservationCycleKindV1.NO_SAMPLE),
@@ -485,6 +544,16 @@ def build_capability_evidence_v1(
         events[4],
         events[5],
     ]
+
+
+def build_capability_evidence_v1(
+    *,
+    repository_sha: str,
+    work_root: Path,
+    instrument_id: str = PRODUCTION_INSTRUMENT_ID,
+) -> ConfirmationBindingEvidenceV1:
+    root = Path(work_root)
+    scripted = confirmation_evidence_events_v1()
     primary = run_confirmation_harness_v1(
         scripted,
         instrument_id=instrument_id,
