@@ -1510,7 +1510,7 @@ def test_offline_ranked_shadow_restart(tmp_path, monkeypatch, base, short):
 @pytest.mark.parametrize("seconds_into_minute", [0, 59.8])
 @pytest.mark.parametrize("pending_mark", [False, True], ids=["after-first-hit", "after-next-mark"])
 def test_ranked_host_first_hit_survives_process_loss(
-    tmp_path, monkeypatch, capsys, seconds_into_minute, pending_mark
+    tmp_path, monkeypatch, capsys, seconds_into_minute, pending_mark, n1_path_reservation
 ):
     import os
     from scripts.ops.verify_shadow_restart_replay_v1 import read_archived_poll
@@ -1883,6 +1883,41 @@ def test_ranked_host_first_hit_survives_process_loss(
                             missing_cycle_evidence(root, go.session_id, cycles, pending_mark=True)
                     finally:
                         first_path.write_bytes(original_rows[0])
+                complete = [*restart_compare, "--complete-cycle-journals"]
+                if missing:
+                    risk_file = root / "risk_telemetry.jsonl"
+                    before = risk_file.read_bytes()
+                    try:
+                        risk_file.write_bytes(before + b"{}\n")
+                        with pytest.raises(SystemExit) as stopped:
+                            verify_restart(complete)
+                        assert "PRE_CYCLE_JOURNAL_CHANGED" in capsys.readouterr().err
+                        assert first_path.read_bytes() == original_rows[0]
+                    finally:
+                        risk_file.write_bytes(before)
+                    pid = os.fork()
+                    if pid == 0:
+
+                        def stop_after_first(writer, name, record):
+                            append(writer, name, record)
+                            os._exit(74)
+
+                        try:
+                            monkeypatch.setattr(
+                                WallclockEvidenceWriterV1, "append_event", stop_after_first
+                            )
+                            verify_restart(complete)
+                        finally:
+                            os._exit(1)
+                    assert os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]) == 74
+                assert verify_restart(complete) == 0
+                assert json.loads(capsys.readouterr().out) == dict(
+                    expected, completed_cycle_evidence=missing[1:], missing_cycle_evidence=[]
+                )
+                saved = {name: (root / name).read_bytes() for name in last_records}
+                assert verify_restart(complete) == 0
+                assert json.loads(capsys.readouterr().out)["completed_cycle_evidence"] == []
+                assert all((root / name).read_bytes() == raw for name, raw in saved.items())
                 assert preparation_file.stat().st_ino == initial.st_ino
                 verified = True
 

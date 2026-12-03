@@ -18,8 +18,10 @@ from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.
     SessionLockV1,
 )
 from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.wallclock_evidence_v1 import (
+    WallclockEvidenceWriterV1,
     _canonical_json,
 )
+from src.ops.nonlive_write_paths_v1 import require_nonlive_write_paths_v1
 from src.ops.okx_native_instrument_and_mark_price_runtime_binding_fail_closed_v1.i17_shadow_instrument_v1 import (
     ranked_card_window_queries_v1,
     require_i17_shadow_instrument_v1,
@@ -135,7 +137,7 @@ def read_archived_poll(root, slot, session, tick, cycle):
     return responses
 
 
-def verify_prepared_replay(profile, root, replay):
+def verify_prepared_replay(profile, root, replay, *, complete_journals=False):
     config = json.loads(profile.read_bytes())
     session = config["session_id"]
     instrument = require_i17_shadow_instrument_v1((config["native_instrument_id"],))
@@ -188,12 +190,41 @@ def verify_prepared_replay(profile, root, replay):
             read_archived_poll(
                 root, slot, session, tick, cycles[index] if index < len(cycles) else None
             )
-        return dict(
-            report,
-            missing_cycle_evidence=missing_cycle_evidence(
-                root, session, cycles, pending_mark=pending is not None
-            ),
-        )
+        missing = missing_cycle_evidence(root, session, cycles, pending_mark=pending is not None)
+        if complete_journals:
+            require_nonlive_write_paths_v1(root)
+            # These two journals precede the cycle ledger in the original writer.
+            for name, binding in (
+                ("decision_trace.jsonl", "decision_id"),
+                ("risk_telemetry.jsonl", "risk_decision_id"),
+            ):
+                journal = (root / name).read_bytes()
+                other = replay / name
+                if (
+                    other.is_symlink()
+                    or not journal.endswith(b"\n")
+                    or journal != other.read_bytes()
+                    or [
+                        (row["cycle"], row[binding])
+                        for row in map(json.loads, journal.splitlines())
+                    ]
+                    != [(index, cycle[binding]) for index, cycle in enumerate(cycles, 1)]
+                ):
+                    raise ValueError(f"SHADOW_RESTART_PRE_CYCLE_JOURNAL_CHANGED:{name}")
+            if missing:
+                writer = WallclockEvidenceWriterV1(root)
+
+                def append_missing(name, record):
+                    if name in missing:
+                        writer.append_event(name, record)
+
+                append_productive_cycle_evidence_streams_v2(
+                    append_event=append_missing, session_id=session, cycle=cycles[-1]
+                )
+                if missing_cycle_evidence(root, session, cycles, pending_mark=False):
+                    raise ValueError("SHADOW_RESTART_CYCLE_JOURNAL_INCOMPLETE")
+            return dict(report, missing_cycle_evidence=[], completed_cycle_evidence=missing)
+        return dict(report, missing_cycle_evidence=missing)
 
 
 def main(argv=None):
@@ -201,10 +232,18 @@ def main(argv=None):
     parser.add_argument("--ranked-slot-config", required=True, type=Path)
     parser.add_argument("--evidence-root", required=True, type=Path)
     parser.add_argument("--replay-evidence-root", required=True, type=Path)
+    parser.add_argument(
+        "--complete-cycle-journals",
+        action="store_true",
+        help="Append the verified missing cycle records in the original interrupted Shadow session",
+    )
     args = parser.parse_args(argv)
     try:
         report = verify_prepared_replay(
-            args.ranked_slot_config, args.evidence_root, args.replay_evidence_root
+            args.ranked_slot_config,
+            args.evidence_root,
+            args.replay_evidence_root,
+            complete_journals=args.complete_cycle_journals,
         )
     except (OSError, KeyError, TypeError, ValueError, RuntimeError) as exc:
         parser.exit(2, f"Shadow restart replay stopped: {exc}\n")
