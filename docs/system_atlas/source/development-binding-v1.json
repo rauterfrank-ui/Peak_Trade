@@ -94,7 +94,7 @@
     {
       "path": ".github/workflows/scheduled-offline-research.yml",
       "before_sha256": null,
-      "sha256": "a75278320a251e6f8cc8e2cbea30ecf7c6914f1b254d678ac05e8174ee25e6dc"
+      "sha256": "7a79ec0c08a3a5d3ac688570785a01f180274f7d844a46823a609bce8299d247"
     },
     {
       "path": ".github/workflows/test-health-automation.yml",
@@ -814,7 +814,7 @@
     {
       "path": "docs/ops/runbooks/INTEGRATED_PAPER_SHADOW_OBSERVATION_WALLCLOCK_SESSION_EXECUTION_CAPABILITY_V1.md",
       "before_sha256": "db485656928e6653ef2d6db4e95b1317d9af7d3d8dea1397560048cebdb8f66b",
-      "sha256": "df133a0489b7de674a3bd4be5a59d4aa178a887de81d4b8b7f5129894f5e3655"
+      "sha256": "a6ebc13f8d2179f474f2ae6ca8666c45face66c7243229da98b4013b6398e439"
     },
     {
       "path": "docs/ops/runbooks/N1_R03_RECOVERY_PROOFS.md",
@@ -864,7 +864,7 @@
     {
       "path": "docs/ops/runbooks/UP_PAPER_MEASUREMENT_V1.md",
       "before_sha256": null,
-      "sha256": "28bca424a5d0846ac6093b78ded2ab64c3bb4be280b3f8b48ab42b267e7cbe36"
+      "sha256": "e22be12d7af1ac4b40d44d30203fb90eb653a63b932ae114ab2963c124aded0a"
     },
     {
       "path": "docs/ops/runbooks/aws_export_smoke.md",
@@ -2394,7 +2394,7 @@
     {
       "path": "scripts/ops/up_paper_measurement_v1.py",
       "before_sha256": null,
-      "sha256": "c078d11bed77194e22b0a4b44309b286f2316eaa58d1a7b3d31df0f2071c53c7"
+      "sha256": "5b8d23db7f2a3334fa5e551c9850bc9f93bfaf7aa8ed2c0c263530a24723a78f"
     },
     {
       "path": "scripts/ops/up_paper_ws_depth_v1.py",
@@ -7189,7 +7189,7 @@
     {
       "path": "tests/ops/test_up_paper_measurement_v1.py",
       "before_sha256": null,
-      "sha256": "e2fb251059a65520d5a0d5c6c2540edc4882260be34ae94ad449eca82562b26c"
+      "sha256": "7526a5657cf28243677884b70e61f8c56e151a663984057b0ed272ee4f318600"
     },
     {
       "path": "tests/ops/test_up_paper_ws_depth_v1.py",

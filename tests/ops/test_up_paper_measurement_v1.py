@@ -14,7 +14,6 @@ def args(tmp_path, slot=None):
         session="up_next",
         seconds=3600,
         slot_config=slot,
-        research_input=None,
     )
 
 
@@ -37,14 +36,11 @@ def test_bound_plan_selects_same_session_and_preserves_driver_gates(tmp_path, mo
 
     monkeypatch.setattr(study, "preparation", preparation)
     a = args(tmp_path, slot)
-    assert study.prepare(a, now=123)["status"] == "AWAITING_GVEF_RESEARCH_INPUT"
-    a.research_input = slot
-    monkeypatch.setattr(
-        study, "verified_input", lambda *_: (SimpleNamespace(model_dump=lambda **_: {}), "digest")
-    )
     plan = study.prepare(a, now=123)
     assert plan["session_started"] is False and plan["recorder_seconds"] == 3660
+    assert plan["status"] == "OFFLINE_INPUTS_BOUND" and "gvef" not in plan
     cmds = plan["parallel_commands"]
+    assert set(cmds) == {"paper", "recorder", "paper_environment"}
     assert cmds["paper"][-4:] == [
         "--card-cap24-evidence-root",
         "original-cap24",
@@ -181,44 +177,36 @@ def test_ready_requires_the_bound_connection_and_both_streams(tmp_path, good):
             )
 
 
-def test_research_worker_covers_producer_and_uses_actual_final_window(tmp_path, monkeypatch):
-    from scripts.ops import nonlive_gvef_companion_v1 as companion
-
-    log = []
+def test_paper_start_only_runs_recorder_and_paper(tmp_path, monkeypatch):
+    cfg = tmp_path / "slot.json"
+    cfg.write_text(json.dumps(dict(session_id="up_next", paper_cap24={"root": "cap24"})))
+    monkeypatch.setattr(study, "preparation", lambda *a, **kw: {"identity": {"session": "up_next"}})
+    instrument = SimpleNamespace(tick_size="0.1", lot_size="1")
     monkeypatch.setattr(
-        companion, "_tick", lambda c, o, phase: log.append((phase, c.slot.starts_at.timestamp()))
+        study, "read_ranked_paper_slot_v1", lambda _: (SimpleNamespace(instrument=instrument), None)
     )
-    identity = dict(
-        session="test",
-        lane="LANE_2",
-        canonical_id="UP",
-        native_id="UP-FUT",
-        occupancy_digest="c" * 64,
+    monkeypatch.setattr(study, "subscription_plan", lambda identity: identity)
+    calls = []
+
+    def recorder(command, **kwargs):
+        calls.append(command[1].split("/")[-1])
+        (tmp_path / "up_next-measurement" / "public.jsonl").touch()
+        return SimpleNamespace(wait=lambda **kw: 0, poll=lambda: 0)
+
+    monkeypatch.setattr(study.subprocess, "Popen", recorder)
+    monkeypatch.setattr(study, "await_public_pair", lambda *a: calls.append("market-ready"))
+    monkeypatch.setattr(
+        study.subprocess, "run", lambda command, **kw: calls.append(command[1].split("/")[-1])
     )
-    packet = dict(
-        identity=identity,
-        paper_root=str(tmp_path / "paper" / "test"),
-        evidence_root=str(tmp_path / "measure"),
-        paper_seconds=3600,
-        gvef={"research": {"input": dict(template="/t", bars="/b", config="/c")}},
-    )
-    root = tmp_path / "paper" / "test"
-    root.mkdir(parents=True)
-    (root / "window.json").write_text(json.dumps(dict(started_at=42, duration_seconds=3600)))
-    packet["gvef"]["research"]["digest"] = "original"
-    monkeypatch.setattr(study, "research_digest", lambda *_: "original")
-    campaign = study.paper_campaign(packet, 38)
-    assert campaign.slot.n5_selection_digest == identity["occupancy_digest"]
-    assert not campaign.state.is_relative_to(campaign.paper_runs)
-    with companion.paired_gvef(
-        campaign, tmp_path / "worker", final_campaign=lambda: study.closed_paper_campaign(packet)
-    ):
-        log.append(("paper", 40))
-    assert log == [("start", 38), ("paper", 40), ("closeout", 42)]
-    with pytest.raises(ValueError, match="abort"):
-        with companion.paired_gvef(campaign, tmp_path / "failed"):
-            raise ValueError("abort")
-    assert log[-1] == ("start", 38)
+    result = study.start_prepared(args(tmp_path, cfg))
+    assert result["status"] == "PROCESSES_EXITED"
+    assert calls == ["up_paper_ws_depth_v1.py", "market-ready", "run_zkp_lane1_paper_v1.py"]
+    assert sorted(p.name for p in (tmp_path / "up_next-measurement").iterdir()) == [
+        "bound-plan.json",
+        "paper.log",
+        "public.jsonl",
+        "recorder.log",
+    ]
 
 
 def test_shadow_gvef_requires_original_decision_session_and_lane(tmp_path, monkeypatch):
