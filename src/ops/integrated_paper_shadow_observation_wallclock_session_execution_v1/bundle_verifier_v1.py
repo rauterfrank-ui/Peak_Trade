@@ -45,6 +45,8 @@ from src.ops.okx_native_instrument_and_mark_price_runtime_binding_fail_closed_v1
     SOPH_I17,
     RANKED_SWAP_SCOPES,
     recorded_i17_shadow_instrument_v1,
+    ranked_shadow_component_v1,
+    I17ShadowInstrumentV1,
 )
 from src.ops.phase_9_2_wallclock_outcome_telemetry_and_verifier_completeness_binding_v1.constants_v1 import (
     BRIDGE_CYCLE_LEDGER_FILENAME,
@@ -260,13 +262,59 @@ def _verify_typed_cycle_bindings(
             in {s.native_id for s in (SOPH_I17, *RANKED_SWAP_SCOPES)}
             or session.get("lane_id") is not None
         ):
-            scope = recorded_i17_shadow_instrument_v1(
-                (session.get("venue_instrument_id"),), session.get("lane_id")
-            )
             if "venue_instrument_binding.json" not in manifest_names:
                 raise ValueError("DDO_SHADOW_SESSION_SCOPE_MISMATCH")
             venue = json.loads((root / "venue_instrument_binding.json").read_bytes())
-            if scope.instrument_type == "SWAP":
+            component = session.get("ranked_shadow_component")
+            if component is not None:
+                if "prereg.json" not in manifest_names:
+                    raise ValueError("DDO_SHADOW_PREREGISTRATION_REQUIRED")
+                prereg = json.loads((root / "prereg.json").read_bytes())
+                native = session["venue_instrument_id"]
+                canonical = session["canonical_instrument_id"]
+                exchange, contract_type, base, quote, settlement, native_key = canonical.split(":")
+                expected_type = {"linear_perpetual": "SWAP", "linear_dated_future": "FUTURES"}.get(
+                    contract_type
+                )
+                if (
+                    session["lane_id"] not in ("LANE_1", "LANE_4")
+                    or native.lower() != native_key
+                    or (exchange, expected_type, contract_type, settlement)
+                    != (
+                        "okx_eea",
+                        venue["instrument_type"],
+                        venue["contract_family"],
+                        venue["settlement_currency"],
+                    )
+                    or expected_type is None
+                    or component != venue.get("ranked_shadow_component")
+                    or component
+                    != ranked_shadow_component_v1(
+                        session["session_id"], session_revision, session["n5_assignment"]
+                    )
+                    or (
+                        prereg["session_id"],
+                        prereg["expected_repository_sha"],
+                        prereg["instrument_allowlist"],
+                    )
+                    != (session["session_id"], session_revision, [native])
+                    or component not in prereg["strategy_component_identities"]
+                ):
+                    raise ValueError("DDO_SHADOW_PREREGISTRATION_SCOPE_MISMATCH")
+                scope = I17ShadowInstrumentV1(
+                    canonical,
+                    native,
+                    base,
+                    session["lane_id"],
+                    expected_type,
+                    settlement,
+                    contract_type,
+                )
+            else:
+                scope = recorded_i17_shadow_instrument_v1(
+                    (session.get("venue_instrument_id"),), session.get("lane_id")
+                )
+            if scope.instrument_type == "SWAP" or component is not None:
                 from src.ops.ranked_shadow_slot4_successor_v1 import recorded_shadow_rank_matches_v1
 
                 original = session.get("n5_assignment")
@@ -274,7 +322,12 @@ def _verify_typed_cycle_bindings(
                     not isinstance(original, dict)
                     or original != venue.get("n5_assignment")
                     or original.get("lane_id") != scope.lane_id
-                    or not recorded_shadow_rank_matches_v1(original, scope)
+                    or not (
+                        recorded_shadow_rank_matches_v1(original, scope)
+                        if component is None
+                        else type(original.get("selected_rank")) is int
+                        and original["selected_rank"] >= 1
+                    )
                     or original.get("venue_native_id") != scope.native_id
                     or original.get("canonical_instrument_id") != scope.canonical_id
                     or not all(
@@ -293,7 +346,11 @@ def _verify_typed_cycle_bindings(
                 ):
                     raise ValueError("DDO_SHADOW_N5_ORIGINAL_MISMATCH")
             if (
-                scope.native_id not in {s.native_id for s in (SOPH_I17, *RANKED_SWAP_SCOPES)}
+                (
+                    component is None
+                    and scope.native_id
+                    not in {s.native_id for s in (SOPH_I17, *RANKED_SWAP_SCOPES)}
+                )
                 or session.get("canonical_instrument_id") != scope.canonical_id
                 or venue.get("mapping_source") != f"I17_SHADOW_{scope.lane_id}_INSTRUMENT_SCOPE"
                 or any(
@@ -307,6 +364,16 @@ def _verify_typed_cycle_bindings(
                 )
             ):
                 raise ValueError("DDO_SHADOW_SESSION_SCOPE_MISMATCH")
+        for cycle in typed_cycles:
+            purchase = cycle.get("ranked_shadow_first_purchase")
+            if purchase is not None and (
+                session.get("ranked_shadow_component") is not None
+                or "global_assignment" in purchase
+            ):
+                if not session.get("ranked_shadow_component") or purchase.get(
+                    "global_assignment"
+                ) != session.get("n5_assignment"):
+                    raise ValueError("DDO_SHADOW_PREREGISTRATION_SCOPE_MISMATCH")
         marks = {}
         for mark in load_bridge_cycle_ledger_v1(root / "market_data_sequence.jsonl"):
             seq = mark["sequence"]

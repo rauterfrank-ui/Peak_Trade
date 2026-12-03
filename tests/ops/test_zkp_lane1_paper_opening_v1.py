@@ -101,6 +101,8 @@ def _observations(
     spread_ticks=1,
     book_offset=Decimal(0),
     funding_cut=C1 + 1200,
+    ct_mult=1,
+    minimum=1,
     settled_rate=None,
     slot=ZKP_PAPER_SLOT,
 ):
@@ -121,20 +123,24 @@ def _observations(
     ask = mark + book_offset + spread_ticks * tick
     inst = {
         "instId": slot.native_id,
-        "instType": "FUTURES",
+        "instType": slot.instrument_type,
         "instFamily": slot.family,
         "uly": slot.index_id,
         "ctType": "linear",
         "ctValCcy": slot.base_currency,
         "ctVal": str(contract_size),
         "ctMult": "1",
-        "settleCcy": "USD",
+        "settleCcy": slot.settlement_currency,
         "state": "live",
         "lotSz": "1",
         "minSz": "1",
         "tickSz": str(tick),
         "maxMktSz": "400000",
     }
+    inst.update(ctMult=str(ct_mult), minSz=str(minimum))
+    contract_size *= ct_mult
+    if slot.delivery_future:
+        inst["expTime"] = "1947542400000"
     minute = (int(now) - C1 - 60) // 60
     closes = [
         str(start_mark * (1 + direction * Decimal("0.002") * (i - 99 + minute))) for i in range(100)
@@ -184,7 +190,7 @@ def _observations(
         "funding": [
             {
                 "instId": slot.native_id,
-                "instType": "FUTURES",
+                "instType": slot.instrument_type,
                 "method": "current_period",
                 "minFundingRate": "-0.003",
                 "maxFundingRate": "0.003",
@@ -198,7 +204,7 @@ def _observations(
         "funding-history": [
             {
                 "instId": slot.native_id,
-                "instType": "FUTURES",
+                "instType": slot.instrument_type,
                 "fundingTime": str(funding_cut * 1000),
                 "fundingRate": "0.0001",
                 "realizedRate": settled_rate,
@@ -224,7 +230,15 @@ def _observations(
                 "volCcy24h": str(10000 * contract_size),
             }
         ],
-        "usdc-index": [{"instId": "USDC-USD", "ts": event, "idxPx": "1"}],
+        "usdc-index": [
+            {
+                "instId": slot.index_id
+                if slot.quote_currency == "USDC"
+                else f"USDC-{slot.quote_currency}",
+                "ts": event,
+                "idxPx": "1",
+            }
+        ],
         "index": [{"instId": slot.index_id, "ts": event, "idxPx": str(mark)}],
         "book": [
             {
@@ -233,7 +247,14 @@ def _observations(
                 "asks": [[str(ask), "5"]] + ([[str(ask + tick), str(depth)]] if depth else []),
             }
         ],
-        "mark": [{"instId": slot.native_id, "ts": event, "markPx": str(mark)}],
+        "mark": [
+            {
+                "instId": slot.native_id,
+                "instType": slot.instrument_type,
+                "ts": event,
+                "markPx": str(mark),
+            }
+        ],
     }
     receipts = {}
     for name, (path, query) in zkp_public_queries_v1(policy.adv_days, slot=slot).items():
@@ -536,6 +557,8 @@ def test_cap24_preflight_measures_the_new_contract_after_selection(tmp_path, mon
             row = payload["data"][0]
             if key in {"instrument", "mark", "book"}:
                 row["instId"] = native
+            if native != NATIVE_ID and key == "mark":
+                row["instType"] = parse_qs(url.query)["instType"][0]
             if native != NATIVE_ID and key == "instrument":
                 assert parse_qs(url.query)["instType"] == ["SWAP"]
                 row.update(

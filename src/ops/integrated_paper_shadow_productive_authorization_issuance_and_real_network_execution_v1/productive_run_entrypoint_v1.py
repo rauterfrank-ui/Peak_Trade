@@ -44,7 +44,8 @@ from src.ops.paper_shadow_observation_operator_go_session_preregistration_v1.con
 from src.ops.okx_native_instrument_and_mark_price_runtime_binding_fail_closed_v1.i17_shadow_instrument_v1 import (
     ETH_I17,
     SOPH_I17,
-    require_i17_shadow_instrument_v1,
+    require_shadow_preregistration_scope_v1,
+    ranked_shadow_scope_v1,
 )
 from src.ops.integrated_paper_shadow_productive_authorization_issuance_and_real_network_execution_v1.issuance_evidence_v1 import (
     write_issuance_runtime_evidence_v1,
@@ -239,12 +240,12 @@ def run_productive_wallclock_session_v1(
         return ProductiveRunGateResultV1(ok=False, blockers=blockers, notes=notes)
 
     try:
-        instrument = require_i17_shadow_instrument_v1(prereg.instrument_allowlist)
+        instrument = require_shadow_preregistration_scope_v1(prereg)
         if tuple(go.instrument_allowlist) != (instrument.native_id,) or (
             transport is not None and transport.venue_instrument_id != instrument.native_id
         ):
             raise ValueError("I17_SHADOW_INSTRUMENT_SCOPE_MISMATCH")
-        if instrument.instrument_type == "SWAP":
+        if instrument.instrument_type == "SWAP" or ranked_shadow_scope_v1() is not None:
             from src.ops.ranked_slot_run_source_v1 import read_ranked_shadow_profile_v1
 
             restart = getattr(transport, "ranked_shadow_restart", None)
@@ -253,9 +254,14 @@ def run_productive_wallclock_session_v1(
                 if restart is not None and instrument.native_id == "CSOPSKHYNIX2L-USDT-SWAP"
                 else prereg.session_id
             )
-            read_ranked_shadow_profile_v1(
+            published_slot = read_ranked_shadow_profile_v1(
                 instrument_card_selection_root, instrument, profile_session
             )
+            binding = ranked_shadow_scope_v1()
+            if published_slot.global_assignment and (
+                binding is None or published_slot.reference() != binding.assignment.reference()
+            ):
+                raise ValueError("I17_RANKED_SHADOW_N5_SOURCE_REQUIRED")
         if instrument == SOPH_I17 and (
             instrument_card_ranking_bound is not None or instrument_card_selection_root is not None
         ):

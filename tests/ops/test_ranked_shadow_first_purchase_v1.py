@@ -499,7 +499,9 @@ def check_csop_slot4_sequence(
 class RecordedQuotes:
     def __init__(self, instrument, now):
         self.venue_instrument_id = instrument.venue_native_inst_id
+        self.instrument_type = instrument.instrument_type
         self.base = instrument.base_currency
+        self.quote = instrument.quote_currency
         self.tick = D(instrument.tick_size)
         self.book_mid_offset = D(0)
         self.usdt_per_usdc = "1.04"
@@ -512,8 +514,10 @@ class RecordedQuotes:
         self.other_book = False
 
     def get_json(self, path, query):
-        row = dict(instId=query["instId"], instType="SWAP", ts=str(int(self.now * 1000)))
-        if row["instId"] == "USDC-USDT":
+        row = dict(
+            instId=query["instId"], instType=self.instrument_type, ts=str(int(self.now * 1000))
+        )
+        if row["instId"] == f"USDC-{self.quote}":
             row.update(idxPx=self.usdt_per_usdc)
             if self.before_card_fx:
                 self.card_requests.append("fx")
@@ -773,6 +777,459 @@ def ranked_config(tmp_path, monkeypatch, row, scope):
         )
     )
     return config, assignment
+
+
+@pytest.mark.parametrize("count", [1, 2, 4, 5])
+@pytest.mark.parametrize(
+    ("kind", "quote", "settle"),
+    [
+        *(
+            (kind, quote, settle)
+            for kind in ("SWAP", "FUTURES")
+            for quote, settle in (("USDT", "USDT"), ("USD", "USDC"), ("USDC", "USDC"))
+        ),
+        ("XPERP", "USD", "USDC"),
+    ],
+)
+def test_rotated_global_slot_requires_fresh_card_before_booking(
+    tmp_path, monkeypatch, count, kind, quote, settle
+):
+    from src.ops.current_mf_n5_durable_lane_assignment_persistence_v1.persistence_v1 import (
+        load_completed_selection_publication_v1,
+    )
+    from src.ops.current_mf_n5_isolated_lane_instance_topology_v1.constants_v1 import (
+        INITIAL_ASSIGNMENT_POLICY,
+    )
+    from src.ops.productive_futures_ranking_producer_v1.models_v1 import (
+        ProductiveFuturesRankingSnapshotV1,
+    )
+    from src.ops.productive_futures_ranking_producer_v1.persistence_v1 import (
+        load_and_validate_ranking_snapshot_v1,
+        persist_ranking_bundle_atomic_v1,
+    )
+    from src.ops.productive_futures_ranking_producer_v1.single_writer_v1 import (
+        ProductiveRankingSingleWriterV1,
+    )
+    from tests.ops.test_checked_lane_selection_publication_v1 import (
+        DurableLaneAssignmentSingleWriterV1,
+        checkpoint_root_for,
+        publication,
+        _membership,
+        _replacement,
+    )
+
+    xperp = kind == "XPERP"
+    if xperp:
+        kind = "FUTURES"
+    native = f"SOL-{quote}-SWAP" if kind == "SWAP" else f"SOL-{quote}-310919"
+    if xperp:
+        native = "SOL-USD_UM_XPERP-310919"
+    row = dict(
+        _perp(native, base="SOL", ct_val="2", exp="" if kind == "SWAP" else "1947542400000"),
+        instType=kind,
+        quoteCcy=quote,
+        settleCcy=settle,
+        uly=f"SOL-{quote}",
+        maxMktSz="1000",
+        lotSz="0.1",
+        minSz="0.2",
+    )
+    row["ctMult"] = "2" if quote == "USD" else "1"
+    paper = count in (2, 5)
+    if paper:
+        row.update(ctVal="10", tickSz="0.00001", lotSz="1", minSz="2" if quote == "USD" else "1")
+    incumbents = [
+        _perp(f"{base}-USDT-SWAP", base=base)
+        for base in ["ADA", "LINK", "APT", "XRP", "DOT"][:count]
+    ]
+    chain = _build_chain(tmp_path, [*incumbents, row])
+    snapshot = load_and_validate_ranking_snapshot_v1(
+        chain["ranking_root"], expected_repository_sha=REPO_SHA
+    ).snapshot
+    rank = snapshot.to_dict()
+    members = [
+        c.canonical_instrument_id for c in snapshot.ranked_candidates if c.venue_native_id != native
+    ]
+    topology = tmp_path / "topology"
+    lane = f"LANE_{count}"
+    writer = DurableLaneAssignmentSingleWriterV1(checkpoint_root_for(topology))
+
+    def config(selected, rank_root):
+        receipt = load_completed_selection_publication_v1(topology)
+        return dict(
+            session_id="rotation-test",
+            lane=lane,
+            surface="PAPER_EXCHANGE" if paper else "SHADOW",
+            authority="NONE",
+            assignment_policy=INITIAL_ASSIGNMENT_POLICY,
+            native_instrument_id=selected.venue_native_id,
+            canonical_instrument_id=selected.instrument_id,
+            n5_source=dict(
+                topology_root=str(topology),
+                ranking_root=str(rank_root),
+                universe_root=str(chain["universe_root"]),
+                repository_sha=REPO_SHA,
+                transition_id=receipt["transition_id"],
+                selection_id=selected.selection_id,
+                selection_digest=selected.integrity_digest,
+            ),
+        )
+
+    now = OBSERVED_UNIX + 4000
+    writer.acquire()
+    try:
+        initial = publication.publish_checked_lane_selections_v1(
+            membership=_membership(rank, members),
+            ranking_snapshot=rank,
+            topology_state_root_base=topology,
+            writer=writer,
+            repository_sha=REPO_SHA,
+            producer_observed_at_unix=OBSERVED_UNIX,
+        )
+        old_config = config(initial.selections[lane], chain["ranking_root"])
+        previous = selection.read_ranked_run_slot_v1(old_config)
+        options, changed, _, _ = _replacement((topology, writer, rank), initial, now)
+        assert changed == lane
+        from datetime import datetime, timezone
+
+        replacement_rank = (
+            replace(
+                ProductiveFuturesRankingSnapshotV1.from_dict(options["ranking_snapshot"]),
+                event_time=datetime.fromtimestamp(now, timezone.utc).isoformat(),
+            )
+            .with_integrity_digest()
+            .to_dict()
+        )
+        options.update(
+            ranking_snapshot=replacement_rank,
+            membership=_membership(
+                replacement_rank,
+                list(options["membership"].ordered_instrument_ids),
+                bootstrap=False,
+                prior=initial.topology.membership_instance_id,
+            ),
+            repository_sha=REPO_SHA,
+        )
+        updated = publication.publish_checked_lane_selections_v1(**options)
+    finally:
+        writer.release()
+    rank_root = tmp_path / "successor-ranking"
+    rank_writer = ProductiveRankingSingleWriterV1(
+        state_root=rank_root, writer_identity="test_rank", session_id="rotation-test"
+    )
+    rank_writer.acquire(now_unix=now)
+    try:
+        persist_ranking_bundle_atomic_v1(
+            state_root=rank_root,
+            writer=rank_writer,
+            snapshot=ProductiveFuturesRankingSnapshotV1.from_dict(options["ranking_snapshot"]),
+            evidence={"ok": True, "capability_id": "CAPABILITY_2_2"},
+        )
+    finally:
+        rank_writer.release()
+    with pytest.raises(ValueError, match="PUBLICATION_MISMATCH"):
+        selection.read_ranked_run_slot_v1(old_config)
+    from src.ops.ranked_slot_run_source_v1 import current_global_run_config_v1
+
+    cfg = current_global_run_config_v1(
+        dict(old_config, shadow_cap24={"stale": True}, paper_cap24={"stale": True}),
+        topology_root=topology,
+        ranking_root=rank_root,
+        universe_root=chain["universe_root"],
+        revision=REPO_SHA,
+    )
+    assert cfg == config(updated.selections[lane], rank_root)
+    path = tmp_path / "slot.json"
+    path.write_text(json.dumps(cfg))
+    assigned = selection.read_ranked_run_slot_v1(cfg)
+    assert assigned.selection.venue_native_id == native
+    assert assigned.transition_id != previous.transition_id
+    from scripts.ops import prepared_five_slot_run_v1 as five
+
+    session_id = cfg["session_id"]
+    folder = tmp_path / lane
+    folder.mkdir()
+    (folder / "slot.json").write_text(json.dumps(old_config))
+    session_state = tmp_path / "run" / session_id
+    target = session_state / "sources" / ("paper" if paper else "shadow") / session_id
+    args = (
+        {"--run-root": str(target)}
+        if paper
+        else {
+            "--evidence-root": str(target / "evidence"),
+            "--ranked-slot-config": str(folder / "slot.json"),
+        }
+    )
+    producer = dict(module=five.MODULES[cfg["surface"]], mode="run", arguments=args)
+    (folder / "vorbereitung.json").write_text(
+        json.dumps(
+            dict(
+                sitzung=session_id,
+                instrument=old_config["native_instrument_id"],
+                modus=cfg["surface"],
+                producer=producer,
+            )
+        )
+    )
+    target.parent.mkdir(parents=True)
+    check = tmp_path / "entry-check"
+    check.mkdir()
+    source = dict(
+        zuweisung=assigned.reference(),
+        session=session_id,
+        slot_config=cfg,
+        status="CAP23_ACTIVE",
+        selection_root=str(assigned.selection_root),
+        selection_digest=assigned.selection.integrity_digest,
+    )
+    (check / "zulassungspruefung.json").write_text(
+        json.dumps(
+            dict(
+                repository_sha=REPO_SHA,
+                cap22_root=str(rank_root),
+                cap21_root=str(chain["universe_root"]),
+                paper_slots=[source] if paper else [],
+                shadow_slots=[] if paper else [source],
+            )
+        )
+    )
+    plan_slot = dict(
+        global_slot_config=old_config,
+        prepared=str(folder / "vorbereitung.json"),
+        lane_id=lane,
+        session_id=session_id,
+        native_id=old_config["native_instrument_id"],
+        surface=cfg["surface"],
+        producer=producer,
+    )
+
+    def admit(path, clock):
+        return five.admit_entry_v1(
+            dict(repository_sha=REPO_SHA, plan_digest="prepared"),
+            plan_slot,
+            dict(
+                plan_digest="prepared", session_id=session_id, lane_id=lane, slot_config=str(path)
+            ),
+            now=clock,
+        )[0]
+
+    if paper:
+        from tests.ops import test_zkp_lane1_paper_opening_v1 as markets
+        from scripts.ops import prepare_ranked_paper_entry_v1 as prep
+        from scripts.ops.run_zkp_lane1_paper_v1 import _read_cap24_binding
+        from src.ops.bounded_peaktrade_system_composition_v1.paper_market_liquidity_v1 import (
+            retain_public_paper_sources_v1,
+        )
+        from src.ops.ranked_slot_run_source_v1 import read_ranked_paper_slot_v1
+        from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_entry_v1 import (
+            ZkpPaperEntryV1,
+        )
+        from src.ops.instrument_card_stream_v1 import InstrumentCardStreamV1, paper_budget_source_v1
+
+        _, slot = read_ranked_paper_slot_v1(cfg)
+        monkeypatch.setattr(markets, "C1", int(now // 60) * 60)
+
+        def market(tick):
+            return markets._market(
+                tick,
+                slot=slot,
+                depth=50,
+                funding_cut=markets.C1 + 1200,
+                ct_mult=int(row["ctMult"]),
+                minimum=int(row["minSz"]),
+            )
+
+        first = market(0)
+        if kind == "FUTURES" and not xperp:
+            assert {"funding", "funding-history"}.isdisjoint(first.source_observations)
+            assert first.funding_time_unix is None and first.funding_rate == 0
+
+        def capture(_, *, label, output, slot):
+            with retain_public_paper_sources_v1(output) as retain:
+                for name, response in first.source_observations.items():
+                    retain(name, response, json.dumps(response.payload).encode())
+            return first
+
+        monkeypatch.setattr(prep, "_capture", capture)
+        monkeypatch.setattr(prep, "time", lambda: first.observed_unix)
+        bound_path = prep.prepare(check, folder=folder)
+        run_args = admit(bound_path, first.observed_unix)
+        bound = _read_cap24_binding(
+            Path(run_args["--card-cap24-evidence-root"]), entry_repository_sha=REPO_SHA
+        )
+        cfg = json.loads(Path(run_args["--slot-config"]).read_bytes())
+        root = target
+        session = ZkpPaperEntryV1(
+            root=root,
+            repo=REPO,
+            revision=REPO_SHA,
+            initial_market=first,
+            duration=120,
+            slot=slot,
+            ranked_config=cfg,
+            entry_bound=bound,
+        )
+        cards = InstrumentCardStreamV1(
+            root=root,
+            bound=session.bound,
+            lane_id=lane,
+            source_mode="PAPER",
+            session_id=root.name,
+            budget_source=paper_budget_source_v1(lambda: session),
+            ranking_bound=bound,
+        )
+        for tick in range(10):
+            observed = market(tick)
+            clock = observed.observed_unix + 0.01
+            card = cards.update_v1(observed, now=clock)
+            result = session.step_v1(
+                observed, clock=lambda: clock, paper_card=(cards, card["version"])
+            )
+            if result["status"] == "FIRST_FILL_BOOKED":
+                break
+        assert result["status"] == "FIRST_FILL_BOOKED", result.get(
+            "entry_review", result.get("reason")
+        )
+        assert result["accounting"]["fill_count"] == 1
+        assert result["fill"]["instrument_id"] == native
+        assert result["costs"]["currency"] == assigned.instrument.quote_currency
+        assert (
+            cards.entry_card_v1().bound.selection_integrity_digest
+            == assigned.selection.integrity_digest
+        )
+        return
+    from src.ops.okx_native_instrument_and_mark_price_runtime_binding_fail_closed_v1.i17_shadow_instrument_v1 import (
+        ranked_shadow_observation_scope_v1,
+        require_shadow_preregistration_scope_v1,
+    )
+    from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.network_boundary_guard_v1 import (
+        assert_url_allowed_v1,
+    )
+    from tests.ops import (
+        test_integrated_paper_shadow_productive_authorization_issuance_and_real_network_execution_v1 as auth,
+    )
+
+    monkeypatch.setattr(auth, "NOW", int(now))
+    monkeypatch.setattr(auth, "REPO_SHA", REPO_SHA)
+    from scripts.ops import prepare_ranked_shadow_entry_v1 as prep
+
+    monkeypatch.setattr(prep, "time", lambda: now)
+    prep.prepare(folder, check)
+    prepared_path = (
+        check
+        / "Shadowbindung"
+        / assigned.selection.integrity_digest
+        / session_id
+        / "slot-gebunden.json"
+    )
+    assert admit(prepared_path, now)["--ranked-slot-config"] == str(prepared_path)
+    path = prepared_path
+    with ranked_shadow_observation_scope_v1(path) as binding:
+        prereg, go, _, token, _ = auth._issue_bundle(
+            tmp_path, session_id=cfg["session_id"], venue_instrument_id=native
+        )
+        assert require_shadow_preregistration_scope_v1(prereg) == binding.instrument
+        assert prereg.instrument_allowlist == go.instrument_allowlist == (native,)
+        url = f"https://eea.okx.com/api/v5/public/mark-price?instId={native}&instType={kind}"
+        assert not assert_url_allowed_v1(url, venue_instrument_id=native)
+        assert assert_url_allowed_v1(
+            url.replace(native, previous.selection.venue_native_id), venue_instrument_id=native
+        )
+        assert assert_url_allowed_v1(
+            url.replace("/public/mark-price", "/trade/order"), venue_instrument_id=native
+        )
+        with pytest.raises(ValueError):
+            require_shadow_preregistration_scope_v1(
+                replace(prereg, strategy_component_identities=("unbound",))
+            )
+        fresh_contents = path.read_bytes()
+        path.write_text(json.dumps(old_config))
+        assert assert_url_allowed_v1(url, venue_instrument_id=native)
+        path.write_bytes(fresh_contents)
+        from tests.ops.test_integrated_paper_shadow_observation_wallclock_session_execution_v1 import (
+            FakeClock,
+        )
+        from urllib.parse import urlsplit, parse_qsl
+
+        clock = FakeClock(wall=now)
+        quotes = RecordedQuotes(assigned.instrument, now)
+
+        def fetch(url, method, headers, timeout):
+            request = urlsplit(url)
+            assert method == "GET"
+            if request.path.endswith("/instruments"):
+                return (
+                    200,
+                    json.dumps(
+                        dict(code="0", data=[dict(row, instFamily=native.rsplit("-", 1)[0])])
+                    ).encode(),
+                    {},
+                )
+            quotes.now = clock.time()
+            quotes.mark = D("2") + round((quotes.now - now) / 0.2) * quotes.tick
+            return 200, quotes.get_json(request.path, dict(parse_qsl(request.query))).body, {}
+
+        artifact = auth._write_v2_for_prereg(tmp_path, prereg=prereg, token=token)
+        root = Path(prereg.evidence_root)
+        result = auth.run_productive_wallclock_session_v1(
+            prereg=prereg,
+            go=go,
+            confirm_token=token,
+            artifact_path=artifact,
+            evidence_root=root,
+            expected_repository_sha=REPO_SHA,
+            fingerprint_ledger_path=root.parent / "ledger",
+            transport=auth.EeaPublicMdTransportV1(
+                fetcher=fetch, sleep=clock.sleep, environ={}, venue_instrument_id=native
+            ),
+            instrument_card_selection_root=path,
+            runtime_config=auth.WallclockRuntimeConfigV1(
+                max_cycles=18, max_session_duration_seconds=6, min_quality_window_seconds=0
+            ),
+            clock_wall=clock.time,
+            clock_mono=clock.monotonic,
+            sleep=clock.sleep,
+            repo_root=REPO,
+        )
+        assert result.session_result is not None, result.blockers
+        assert (root / "venue_instrument_binding.json").is_file(), result.session_result
+        host_cycles = [
+            json.loads(line)
+            for line in (root / "bridge_cycle_ledger.jsonl").read_bytes().splitlines()
+        ]
+        assert (
+            sum(
+                bool(c.get("ranked_shadow_first_purchase") and c.get("fill_id"))
+                for c in host_cycles
+            )
+            == 1
+        ), result.session_result
+    with pytest.raises(ValueError):
+        require_shadow_preregistration_scope_v1(prereg)
+    observations = []
+    cycles, state, _ = exercise_ranked_entry(
+        tmp_path,
+        path,
+        assigned,
+        row,
+        short=False,
+        start=now,
+        price=D("2.00"),
+        observations=observations,
+    )
+    assert len(state.fill_ledger) == 1, str(observations[-1][0])
+    purchase = next(c["ranked_shadow_first_purchase"] for c in cycles if c.get("fill_id"))
+    assert purchase["entry"]["n5_assignment"] == assigned.reference()
+    assert purchase["entry"]["selection_integrity_digest"] != previous.selection.integrity_digest
+    from src.ops.ranked_shadow_first_purchase_v1 import verify_ranked_first_purchase_v1
+
+    assert verify_ranked_first_purchase_v1(next(c for c in cycles if c.get("fill_id")))
+    assert D(purchase["entry"]["base_per_contract"]) == D(row["ctVal"]) * D(row["ctMult"])
+    assert state.fill_ledger[0]["instrument_id"] == assigned.selection.instrument_id
+    assert (
+        state.fill_ledger[0]["quote_currency"] == quote
+        and state.fill_ledger[0]["settlement_currency"] == settle
+    )
 
 
 def test_pieverse_book_uses_grid_from_renewed_admission(tmp_path, monkeypatch):

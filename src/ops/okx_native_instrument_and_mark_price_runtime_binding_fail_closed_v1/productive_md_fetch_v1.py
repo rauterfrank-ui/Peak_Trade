@@ -16,6 +16,7 @@ from src.ops.okx_native_instrument_and_mark_price_runtime_binding_fail_closed_v1
     ETH_I17,
     SOPH_I17,
     RANKED_SWAP_SCOPES,
+    ranked_shadow_scope_v1,
     I17ShadowInstrumentV1,
 )
 from src.ops.okx_native_instrument_and_mark_price_runtime_binding_fail_closed_v1.mark_price_contract_v1 import (
@@ -53,7 +54,12 @@ def resolve_mapping_with_transport_inventory_v1(
     i17_scope: I17ShadowInstrumentV1 | None = None,
 ) -> VenueInstrumentMappingV1:
     if i17_scope is not None and (
-        i17_scope not in (ETH_I17, SOPH_I17, *RANKED_SWAP_SCOPES)
+        (
+            i17_scope not in (ETH_I17, SOPH_I17, *RANKED_SWAP_SCOPES)
+            and (
+                ranked_shadow_scope_v1() is None or ranked_shadow_scope_v1().instrument != i17_scope
+            )
+        )
         or canonical_instrument_id != i17_scope.canonical_id
     ):
         raise MarketDataBindingErrorV1(

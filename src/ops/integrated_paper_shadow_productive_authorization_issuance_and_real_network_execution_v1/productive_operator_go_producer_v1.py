@@ -46,7 +46,7 @@ from src.ops.paper_shadow_observation_operator_go_session_preregistration_v1.con
     fingerprint_confirm_token,
 )
 from src.ops.okx_native_instrument_and_mark_price_runtime_binding_fail_closed_v1.i17_shadow_instrument_v1 import (
-    require_i17_shadow_instrument_v1,
+    require_shadow_preregistration_scope_v1,
 )
 from src.ops.paper_shadow_observation_operator_go_session_preregistration_v1.constants_v1 import (
     CAPABILITY_ID as GO_CAPABILITY_ID,
@@ -200,7 +200,7 @@ def issue_productive_authorization_v1(
     now = float(time.time() if now_unix is None else now_unix)
     blockers: list[str] = []
     try:
-        require_i17_shadow_instrument_v1(prereg.instrument_allowlist)
+        require_shadow_preregistration_scope_v1(prereg)
     except ValueError as exc:
         return ProductiveAuthorizationIssueResultV1(ok=False, blockers=[str(exc)], notes=notes)
 

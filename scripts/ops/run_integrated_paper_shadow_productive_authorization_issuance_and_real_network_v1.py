@@ -69,8 +69,7 @@ from src.ops.paper_shadow_observation_operator_go_session_preregistration_v1.pre
 )
 from src.ops.okx_native_instrument_and_mark_price_runtime_binding_fail_closed_v1.i17_shadow_instrument_v1 import (  # noqa: E402
     ETH_I17,
-    SOPH_I17,
-    RANKED_SWAP_SCOPES,
+    ranked_shadow_observation_scope_v1,
 )
 
 
@@ -159,8 +158,7 @@ def build_parser() -> argparse.ArgumentParser:
 
         mode.add_argument(
             "--instrument",
-            choices=tuple(s.native_id for s in (ETH_I17, SOPH_I17, *RANKED_SWAP_SCOPES)),
-            default=ETH_I17.native_id,
+            default=None,
         )
 
     auth = sub.add_parser(
@@ -201,11 +199,26 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--json", action="store_true")
     run.add_argument("--candidate-plan", type=Path)
     run.add_argument("--candidate-journal", type=Path)
+    for mode in (pr, tok, auth, ver):
+        mode.add_argument("--ranked-slot-config", type=Path)
     return p
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    try:
+        with ranked_shadow_observation_scope_v1(getattr(args, "ranked_slot_config", None)) as bound:
+            if hasattr(args, "instrument") and args.instrument is None:
+                args.instrument = bound.instrument.native_id if bound else ETH_I17.native_id
+            if bound and args.command == "preregister" and args.session_id is None:
+                args.session_id = bound.session
+            return _dispatch(args)
+    except (ValueError, KeyError, OSError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+
+
+def _dispatch(args):
     now = time.time()
     restart_digest = None
     restart_path = getattr(args, "shadow_restart_authorization", None)

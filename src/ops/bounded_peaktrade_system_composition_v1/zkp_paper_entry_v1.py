@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 from time import time
@@ -91,7 +92,7 @@ def current_paper_slot_capital_v1(accounting, budget, market):
             budget.per_entry_notional_limit,
             budget.per_slot_reserved_notional_limit,
         )
-        * market.usd_per_usdc
+        * market.quote_per_usdc
     )
     return capital, capital.portfolio_state(), cap
 
@@ -104,7 +105,7 @@ def paper_constraints_v1(market):
         contract_kind="LINEAR",
         contract_multiplier=contract.contract_size,
         lot_size=market.lot_size,
-        minimum_quantity=contract.min_qty,
+        minimum_quantity=market.minimum_order_quantity,
         maximum_quantity=market.maximum_contracts,
         minimum_notional=None,
         tick_size=contract.tick_size,
@@ -159,7 +160,7 @@ def paper_sizing_v1(
 
 def paper_fill_fresh_v1(market, now):
     return (
-        market.observed_unix <= now < market.funding_time_unix
+        market.observed_unix <= now < market.trade_deadline
         and classify_live_mark_price_freshness_v1(
             age_seconds=now - market.market_event_unix
         ).publishable
@@ -222,22 +223,23 @@ class ZkpPaperEntryV1:
         self.root = root
         self.revision = revision
         self.budget = load_slot_entry_budget_v1(repo / _BUDGET_POLICY)
+        self.minimum_order_quantity = initial_market.minimum_order_quantity
         self.contract = initial_market.native_contract
         if (
             initial_market.slot != slot
             or self.contract.symbol != self.slot.native_id
-            or self.contract.quote_currency != "USD"
+            or self.contract.quote_currency != slot.quote_currency
             or self.budget.currency != "USDC"
             or self.slot.lane_id not in self.budget.allowed_slot_ids
         ):
             raise ValueError("ZKP_PAPER_CONTRACT_OR_BUDGET_SCOPE_INVALID")
-        allocation_fx = initial_market.usd_per_usdc
+        allocation_fx = initial_market.quote_per_usdc
         fx_source = initial_market.source_hashes["usdc-index"]
         if ranked_config is not None and "paper_entry_admission" in ranked_config:
             from .paper_account_opening_v1 import read_paper_account_opening_v1
 
             opening_account = read_paper_account_opening_v1(ranked_config, initial_market)
-            allocation_fx = Decimal(opening_account["usd_per_usdc"])
+            allocation_fx = Decimal(opening_account[f"{slot.quote_currency.lower()}_per_usdc"])
             fx_source = opening_account["fx_source_sha256"]
         self.initial_equity = PAPER_ALLOCATION_USDC * allocation_fx
         self.accounting = ProductiveFuturesAccountingSessionV1(
@@ -264,6 +266,7 @@ class ZkpPaperEntryV1:
             "adv_days": self.liquidity_policy.adv_days,
         }
         self.binding_digest = canonical_digest_v1(identity)
+        self.ranked_config = ranked_config
         self.ranked_assignment = None
         self.entry_admission = None
         if ranked_config is not None:
@@ -282,6 +285,29 @@ class ZkpPaperEntryV1:
             self.entry_admission = read_paper_entry_admission_v1(
                 ranked_config, self.ranked_assignment
             )
+            if self.ranked_assignment.global_assignment:
+                i = self.entry_admission.instrument
+                if slot.delivery_future and (
+                    i.expiry_time is None
+                    or initial_market.expiry_unix
+                    != datetime.fromisoformat(i.expiry_time.replace("Z", "+00:00")).timestamp()
+                ):
+                    raise ValueError("RANKED_PAPER_ADMISSION_EXPIRY_CHANGED")
+                inventory = initial_market.source_observations["instrument"].payload["data"]
+                if len(inventory) != 1 or (
+                    i.contract_value_currency,
+                    Decimal(i.contract_value),
+                    Decimal(i.tick_size),
+                    Decimal(i.lot_size),
+                    Decimal(i.minimum_order_size),
+                ) != (
+                    slot.base_currency,
+                    Decimal(inventory[0]["ctVal"]),
+                    self.contract.tick_size,
+                    initial_market.lot_size,
+                    self.minimum_order_quantity,
+                ):
+                    raise ValueError("RANKED_PAPER_ADMISSION_CONTRACT_GRID_CHANGED")
             self.entry_admission.require_binding_v1(entry_bound)
         elif entry_bound is not None:
             raise ValueError("RANKED_PAPER_N5_SOURCE_REQUIRED")
@@ -326,16 +352,33 @@ class ZkpPaperEntryV1:
             "duration_seconds": duration,
             "repository_sha": revision,
             "source_tree_sha256": repository_source_digest_v1(),
-            "initial_equity_usd": str(self.initial_equity),
+            f"initial_equity_{slot.quote_currency.lower()}": str(self.initial_equity),
             "opening_allocation_usdc": str(PAPER_ALLOCATION_USDC),
             "allocation_fx": str(allocation_fx),
             "allocation_fx_source": fx_source,
             "entry_budget": self.budget.to_dict_v1(),
             "contract": self.contract.to_dict(),
+            **(
+                {"venue_minimum": str(self.minimum_order_quantity)}
+                if initial_market.venue_minimum is not None
+                else {}
+            ),
             "fee_rate": str(PAPER_FEE_RATE),
-            "fee_model_source": "https://www.okx.com/en-eu/help/okx-x-perps-eea-fees-overview",
-            "fee_model": "PUBLIC_EEA_BASE_TAKER",
-            "funding_model": "OKX_REALIZED_RATE_PRECEDING_FINAL_MARK_CLOSE",
+            "fee_model_source": (
+                "ISOLATED_PAPER_FEE_ASSUMPTION"
+                if "_UM_XPERP-" not in self.slot.native_id
+                else "https://www.okx.com/en-eu/help/okx-x-perps-eea-fees-overview"
+            ),
+            "fee_model": (
+                "SIMULATED_BASE_TAKER"
+                if "_UM_XPERP-" not in self.slot.native_id
+                else "PUBLIC_EEA_BASE_TAKER"
+            ),
+            "funding_model": (
+                "NO_PERIODIC_FUNDING"
+                if self.slot.delivery_future
+                else "OKX_REALIZED_RATE_PRECEDING_FINAL_MARK_CLOSE"
+            ),
             "venue_order_transport": False,
             "authority": "NONE",
             "binding": identity,
@@ -348,12 +391,28 @@ class ZkpPaperEntryV1:
             root.mkdir(mode=0o700)
             immutable_json_v1(profile_path, profile)
 
+    def _require_current_global_assignment(self):
+        if self.ranked_assignment is None or not self.ranked_assignment.global_assignment:
+            return
+        from src.ops.ranked_slot_run_source_v1 import read_ranked_run_slot_v1
+
+        if read_ranked_run_slot_v1(self.ranked_config) != self.ranked_assignment:
+            raise ValueError("RANKED_PAPER_GENERATION_CHANGED")
+
     def step_v1(self, market, *, clock=time, paper_card=None):
         with exclusive_v1(self.root / ".paper-opening.lock"):
+            self._require_current_global_assignment()
+            if (
+                self.ranked_assignment is not None
+                and self.ranked_assignment.global_assignment
+                and paper_card is None
+            ):
+                raise ValueError("RANKED_PAPER_CURRENT_CARD_REQUIRED")
             if (self.root / "opening-plan.json").exists():
                 raise ValueError("ZKP_PAPER_OPENING_ALREADY_RETAINED")
             if (
                 market.slot != self.slot
+                or market.minimum_order_quantity != self.minimum_order_quantity
                 or market.native_contract != self.contract
                 or market.policy != self.liquidity_policy
             ):
@@ -435,6 +494,7 @@ class ZkpPaperEntryV1:
                 candles_payload=market.candles_payload,
                 mark_price_payload=market.mark_payload,
                 index_tickers_payload=market.index_payload,
+                dated_paper_contract=self.slot.delivery_future,
                 mark_acquired_at_utc=market.mark_acquired_at,
                 bid_px=float(market.book.bids[0][0]),
                 ask_px=float(market.book.asks[0][0]),
@@ -484,6 +544,7 @@ class ZkpPaperEntryV1:
                 "authority": "NONE",
                 "decision_cursor": cycle.outgoing_cursor.to_dict(),
             }
+            self._require_current_global_assignment()
             immutable_json_v1(self.root / "opening-plan.json", opening)
             booked = self._book_opening(cycle, self._g17_producer, opening, fill)
             if "entry_review" in evidence:
@@ -509,7 +570,7 @@ class ZkpPaperEntryV1:
             return {"status": "BLOCKED", "reason_codes": ["ZKP_PAPER_PROTECTIVE_STOP_INVALID"]}
         _, portfolio, cap = current_paper_slot_capital_v1(self.accounting, self.budget, market)
         equity = portfolio.equity
-        loss_limit = min(self.budget.per_slot_test_loss_limit * market.usd_per_usdc, equity)
+        loss_limit = min(self.budget.per_slot_test_loss_limit * market.quote_per_usdc, equity)
         sizing = paper_sizing_v1(
             decision_id=parent.decision_id,
             input_digest=parent.input_digest,
@@ -563,7 +624,7 @@ class ZkpPaperEntryV1:
 
         budget_assessment = assess_instrument_budget_v1(
             market=market,
-            available_usdc=max(_ZERO, min(cap, equity)) / market.usd_per_usdc,
+            available_usdc=max(_ZERO, min(cap, equity)) / market.quote_per_usdc,
             side=fill_side,
             quantity_contracts=intent.quantity,
         )
@@ -582,8 +643,8 @@ class ZkpPaperEntryV1:
         if not paper_fill_fresh_v1(market, now):
             return {**result, "reason_codes": ["ZKP_PAPER_MARKET_EXPIRED_AT_FILL"]}
         price, close_price = (
-            Decimal(liquidity["open_price_usd"]),
-            Decimal(liquidity["close_price_usd"]),
+            Decimal(liquidity[f"open_price_{self.slot.quote_currency.lower()}"]),
+            Decimal(liquidity[f"close_price_{self.slot.quote_currency.lower()}"]),
         )
         base = intent.quantity * self.contract.contract_size
         direction = 1 if side == "LONG" else -1
@@ -598,14 +659,19 @@ class ZkpPaperEntryV1:
         )
         reserved_costs = fee + slip + closing_slip + closing_fee + funding_reserve
         result["costs"] = {
-            "currency": "USD",
+            "currency": market.slot.quote_currency,
+            **(
+                {"settlement_currency": market.slot.settlement_currency}
+                if market.slot.settlement_currency != market.slot.quote_currency
+                else {}
+            ),
             "entry_notional": str(notional),
             "entry_fee": str(fee),
             "entry_slippage": str(slip),
             "closing_slippage_allowance": str(closing_slip),
             "closing_fee_allowance": str(closing_fee),
             "funding_allowance": str(funding_reserve),
-            "next_funding_unix": market.funding_time_unix,
+            **market.cost_deadlines,
             "loss_with_costs": str(base * distance + reserved_costs),
             "notional_limit": str(cap),
             "loss_limit": str(loss_limit),

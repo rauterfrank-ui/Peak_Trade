@@ -1,9 +1,9 @@
-"""Decision-bound first purchase for the two ranked, analytical USDT swap slots."""
+"""Decision-bound first purchase for ranked Shadow swaps and dated futures."""
 
 from dataclasses import asdict, dataclass, replace
 from hashlib import sha256
 from datetime import datetime, timezone
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from collections.abc import Callable
 import json
 from pathlib import Path
@@ -79,10 +79,12 @@ from trading.master_v2.mv2_offline_boundary_dynamic_price_context_v1 import (
 )
 
 
+from src.ops.ranked_swap_shadow_observation_v1 import ranked_quote_key_v1
+
 BOOK_FILL_SCOPE = ("LANE_4", "CSOPSKHYNIX2L-USDT-SWAP")
 
 
-def _native_constraints(inventory, instrument):
+def _native_constraints(inventory, instrument, *, global_assignment=False):
     native = instrument.venue_native_inst_id
     row = _one(inventory, native)
     if (
@@ -93,17 +95,30 @@ def _native_constraints(inventory, instrument):
         row["ctValCcy"],
         row["uly"],
     ) != (
-        "SWAP",
+        instrument.instrument_type if global_assignment else "SWAP",
         "linear",
         "live",
-        "USDT",
+        instrument.settlement_currency if global_assignment else "USDT",
         instrument.base_currency,
-        f"{instrument.base_currency}-USDT",
+        f"{instrument.base_currency}-{instrument.quote_currency}"
+        if global_assignment
+        else f"{instrument.base_currency}-USDT",
     ):
         raise ValueError("SHADOW_FIRST_PURCHASE_NATIVE_METADATA_MISMATCH")
+    if (
+        global_assignment
+        and instrument.instrument_type == "FUTURES"
+        and (
+            _timestamp(row, "expTime") / 1000
+            != datetime.fromisoformat(instrument.expiry_time.replace("Z", "+00:00")).timestamp()
+        )
+    ):
+        raise ValueError("SHADOW_FIRST_PURCHASE_CONTRACT_EXPIRY_MISMATCH")
     size, lot, minimum, tick = (
         _decimal(row[k], positive=True) for k in ("ctVal", "lotSz", "minSz", "tickSz")
     )
+    if global_assignment and (instrument.contract_value_currency != instrument.base_currency):
+        raise ValueError("SHADOW_FIRST_PURCHASE_CONTRACT_UNIT_MISMATCH")
     if (size, lot, minimum, tick) != tuple(
         map(
             Decimal,
@@ -116,6 +131,11 @@ def _native_constraints(inventory, instrument):
         )
     ):
         raise ValueError("SHADOW_FIRST_PURCHASE_NATIVE_GRID_CHANGED")
+    if global_assignment:
+        try:
+            size *= _decimal(row.get("ctMult"), positive=True)
+        except (InvalidOperation, ValueError) as exc:
+            raise ValueError("SHADOW_FIRST_PURCHASE_CONTRACT_MULTIPLIER_INVALID") from exc
     return InstrumentQuantityConstraintsV1(
         instrument_id=instrument.canonical_instrument_id,
         market_type="futures",
@@ -130,12 +150,12 @@ def _native_constraints(inventory, instrument):
     )
 
 
-def _cost_limit(state, market, native, mark, side, stop_distance, available, loss):
+def _cost_limit(state, market, native, mark, side, stop_distance, available, loss, *, lane):
     """Find the largest lot affordable on both sides of this book, before original CRS."""
     return ranked_shadow_book_cost_limit_v1(
         state.portfolio.model.params,
         market.book,
-        market.source_observations["funding"].payload,
+        market.source_observations["funding"].payload if market.expiry_unix is None else None,
         market.native_id,
         native,
         mark,
@@ -143,11 +163,27 @@ def _cost_limit(state, market, native, mark, side, stop_distance, available, los
         stop_distance,
         available,
         loss,
+        lane=lane,
+        delivery_future=market.expiry_unix is not None,
+        quote_currency=market.quote_currency,
     )
 
 
 def ranked_shadow_book_cost_limit_v1(
-    params, book, funding_payload, native_id, native, mark, side, stop_distance, available, loss
+    params,
+    book,
+    funding_payload,
+    native_id,
+    native,
+    mark,
+    side,
+    stop_distance,
+    available,
+    loss,
+    *,
+    lane,
+    delivery_future=False,
+    quote_currency="USDT",
 ):
     fee, slip = (
         v / 10000
@@ -156,12 +192,16 @@ def ranked_shadow_book_cost_limit_v1(
             params.slippage_bps,
         )
     )
-    opening_fee = fee if native_id == BOOK_FILL_SCOPE[1] else Decimal(0)
-    funding = _one(funding_payload, native_id)
-    floor, ceiling = map(_decimal, (funding["minFundingRate"], funding["maxFundingRate"]))
-    if not floor <= _decimal(funding["fundingRate"]) <= ceiling or not (0 <= fee and 0 <= slip < 1):
+    opening_fee = fee if (lane, native_id) == BOOK_FILL_SCOPE else Decimal(0)
+    if not (0 <= fee and 0 <= slip < 1):
         raise ValueError("SHADOW_FIRST_PURCHASE_COST_INPUT_INVALID")
-    funding_rate = max(Decimal(0), ceiling if side == "BUY" else -floor)
+    funding_rate = Decimal(0)
+    if not delivery_future:
+        funding = _one(funding_payload, native_id)
+        floor, ceiling = map(_decimal, (funding["minFundingRate"], funding["maxFundingRate"]))
+        if not floor <= _decimal(funding["fundingRate"]) <= ceiling:
+            raise ValueError("SHADOW_FIRST_PURCHASE_COST_INPUT_INVALID")
+        funding_rate = max(Decimal(0), ceiling if side == "BUY" else -floor)
 
     def costs(count):
         opening, closing = (
@@ -186,11 +226,11 @@ def ranked_shadow_book_cost_limit_v1(
             or base * stop_distance + allowance > loss
         ):
             return None
-        return dict(
-            cost_allowance_usdt=str(allowance),
-            opening_book_usdt_per_base=str(opening),
-            closing_book_usdt_per_base=str(closing),
-        )
+        return {
+            ranked_quote_key_v1("cost_allowance_usdt", quote_currency): str(allowance),
+            ranked_quote_key_v1("opening_book_usdt_per_base", quote_currency): str(opening),
+            ranked_quote_key_v1("closing_book_usdt_per_base", quote_currency): str(closing),
+        }
 
     lot = native.lot_size
     high = int(min(native.maximum_quantity, available / (mark * native.contract_multiplier)) // lot)
@@ -312,13 +352,19 @@ class RankedShadowEntryCardV1:
             raise ValueError("SHADOW_CARD_INPUT_BINDING_MISMATCH")
         valuation = dict(
             card_inputs_digest=canonical_digest_v1(inputs),
-            usdc_per_usdt=inputs["usdc_per_usdt"],
+            **{
+                ranked_quote_key_v1("usdc_per_usdt", market.quote_currency): inputs[
+                    ranked_quote_key_v1("usdc_per_usdt", market.quote_currency)
+                ]
+            },
             status="OBSERVED",
             lane_id=lane,
             instrument_id=market.canonical_id,
             venue_native_id=market.native_id,
         )
-        budget = ranked_shadow_slot_budget_v1(self.state, lane, entry.policy, valuation)
+        budget = ranked_shadow_slot_budget_v1(
+            self.state, lane, entry.policy, valuation, assignment=admission
+        )
         available = Decimal(budget["available_amount"])
         _, limit = _entry_limit_usdc(config, available, entry.policy, False)
         return dict(
@@ -369,10 +415,7 @@ class RankedShadowEntryCardV1:
             min(_timestamp(_one(fx)) / 1000, self.inputs["fx"]["received_at_unix"])
             + PUBLIC_V1_MARK_PRICE_MAX_AGE_SECONDS
         )
-        funding = _one(sources["funding"].payload)
-        return min(
-            *deadlines, _timestamp(funding) / 1000 + 180, _timestamp(funding, "fundingTime") / 1000
-        )
+        return min(*deadlines, self.market.cost_context_deadline())
 
     def validate_market_v1(self, lane, now):
         from src.ops.master_v2_card_precheck_v1 import matches_entry_card_version_v1
@@ -394,11 +437,17 @@ class RankedShadowEntryCardV1:
 
     def measure_sides_v1(self):
         body, market, entry = self.body, self.market, self.entry
-        native = _native_constraints(entry.inventory, entry.assignment.instrument)
+        native = _native_constraints(
+            entry.inventory,
+            entry.assignment.instrument,
+            global_assignment=entry.assignment.global_assignment,
+        )
         mark = _decimal(
             market.source_observations["mark"].payload["data"][0]["markPx"], positive=True
         )
-        fx = _decimal(self.inputs["usdc_per_usdt"], positive=True)
+        fx = _decimal(
+            self.inputs[ranked_quote_key_v1("usdc_per_usdt", market.quote_currency)], positive=True
+        )
         available = Decimal(body["budget"]["available_amount"]) / fx
         sides = {}
         for side in ("BUY", "SELL"):
@@ -412,6 +461,7 @@ class RankedShadowEntryCardV1:
                     self.distance,
                     Decimal(body["entry_limit_usdc"]) / fx,
                     min(available, entry.policy.per_slot_test_loss_limit / fx),
+                    lane=entry.assignment.lane_id,
                 )
                 sides[side] = dict(eligible=True, capacity_contracts=str(capacity), reasons=[])
             except ValueError as exc:
@@ -451,12 +501,7 @@ class RankedShadowEntryCardV1:
                 != source["sha256"]
             ):
                 raise ValueError("SHADOW_ENTRY_CARD_WINDOW_CHANGED")
-        funding = _one(self.market.source_observations["funding"].payload)
-        if not (
-            0 <= now - _timestamp(funding) / 1000 <= 180
-            and now < _timestamp(funding, "fundingTime") / 1000
-        ):
-            raise ValueError("I17_SWAP_FUNDING_OUTSIDE_WINDOW")
+        self.market.require_cost_context(now)
         for label in ("mark", "index", "book", "ticker", "oi"):
             _fresh(
                 _one(self.market.source_observations[label].payload),
@@ -471,7 +516,7 @@ class RankedShadowEntryCardV1:
         if sha256(raw).hexdigest() != fx["sha256"]:
             raise ValueError("SHADOW_ENTRY_CARD_FX_CHANGED")
         _fresh(
-            _one(json.loads(raw), "USDC-USDT"),
+            _one(json.loads(raw), self.market.fx_source_pair),
             fx["received_at_unix"],
             now,
             classify_live_mark_price_freshness_v1,
@@ -532,7 +577,9 @@ def _verified_ranked_swap_sources(evidence_root, slot, session, tick):
     hashes = tick["swap_public_facts"]["source_sha256"]
     instrument = slot.instrument
     expected = swap_queries_v1(
-        instrument.venue_native_inst_id, f"{instrument.base_currency}-{instrument.quote_currency}"
+        instrument.venue_native_inst_id,
+        f"{instrument.base_currency}-{instrument.quote_currency}",
+        instrument_type=instrument.instrument_type,
     )
     if hashes.keys() != expected.keys() or receipts.keys() != expected.keys():
         raise ValueError("SHADOW_FIRST_HIT_SOURCE_CHANGED")
@@ -613,7 +660,7 @@ def _verified_ranked_cycle_card(evidence_root, slot, session, tick, cycle):
     ):
         raise ValueError("SHADOW_FIRST_HIT_CARD_CHANGED")
     instrument = slot.instrument
-    windows = ranked_card_window_queries_v1(instrument.venue_native_inst_id)
+    windows = ranked_card_window_queries_v1(instrument.venue_native_inst_id, assignment=slot)
     if inputs["windows"].keys() != windows.keys():
         raise ValueError("SHADOW_FIRST_HIT_SOURCE_CHANGED")
     window_dir = relative.parent.parent / component(inputs["window_directory"])
@@ -1196,7 +1243,11 @@ class RankedShadowFirstPurchaseV1:
             budget["available_for_new_entry"],
             budget["available_amount"],
             budget["currency"],
-            budget["original_snapshot"]["valuation"]["usdc_per_usdt"],
+            budget["original_snapshot"]["valuation"][
+                ranked_quote_key_v1(
+                    "usdc_per_usdt", budget["original_snapshot"]["portfolio_currency"]
+                )
+            ],
         )
 
     def publish_entry_card_v1(self, state, market, inputs, distance):
@@ -1271,7 +1322,9 @@ class RankedShadowFirstPurchaseV1:
                 state, admission, session_id=state.session_id, now=now
             )
             (position,) = observed.positions
-            native = _native_constraints(self.inventory, admission.instrument)
+            native = _native_constraints(
+                self.inventory, admission.instrument, global_assignment=admission.global_assignment
+            )
             side = action["intended_side"]
             quantity = Decimal(action["intended_quantity"]) / native.contract_multiplier
             signed = position.signed_quantity
@@ -1342,6 +1395,11 @@ class RankedShadowFirstPurchaseV1:
         parent = replay.evidence
         receipt = dict(
             status="BLOCKED",
+            **(
+                {"global_assignment": self.assignment.reference()}
+                if self.assignment.global_assignment
+                else {}
+            ),
             session_id=state.session_id,
             lane_id=self.assignment.reference()["lane_id"],
             cycle_id=cycle_id,
@@ -1416,20 +1474,32 @@ class RankedShadowFirstPurchaseV1:
         if admission is None:
             receipt["reason_codes"] = selection["blockers"]
             return
+        native = _native_constraints(
+            self.inventory, admission.instrument, global_assignment=admission.global_assignment
+        )
         valuation = observe_ranked_entry_fx_v1(
             self.assignment,
             market,
             dict(decision_id=parent.decision_id, decision_outcome=parent.decision_outcome),
             admission=admission,
+            base_per_contract=native.contract_multiplier,
             transport=self.transport,
             clock=self.clock,
         )
         receipt["valuation"] = valuation
         if valuation["status"] != "OBSERVED":
             raise ValueError(valuation["reason"])
-        fx, mark = map(Decimal, (valuation["usdc_per_usdt"], valuation["mark_usdt_per_base"]))
+        fx, mark = map(
+            Decimal,
+            (
+                valuation[ranked_quote_key_v1("usdc_per_usdt", market.quote_currency)],
+                valuation[ranked_quote_key_v1("mark_usdt_per_base", market.quote_currency)],
+            ),
+        )
         slot = self.assignment.lane_id
-        budget = ranked_shadow_slot_budget_v1(state, slot, self.policy, valuation)
+        budget = ranked_shadow_slot_budget_v1(
+            state, slot, self.policy, valuation, assignment=admission
+        )
         available_usdc = Decimal(budget["available_amount"])
         use_book_fill = (slot, market.native_id) == BOOK_FILL_SCOPE
         raw_limit, entry_limit = _entry_limit_usdc(
@@ -1445,7 +1515,7 @@ class RankedShadowFirstPurchaseV1:
         available = available_usdc / fx
         loss = min(available, self.policy.per_slot_test_loss_limit / fx)
         side = opening_order_side_v1(direction)
-        native = _native_constraints(self.inventory, admission.instrument)
+
         prices = build_mv2_offline_boundary_dynamic_price_context_v1(
             mark_price=mark,
             selected_side=direction.upper(),
@@ -1464,6 +1534,7 @@ class RankedShadowFirstPurchaseV1:
             abs(mark - prices.protective_stop_price),
             entry_limit / fx,
             loss,
+            lane=slot,
         )
         context = default_offline_replay_capital_context_v0(
             instrument_id=state.instrument_id,
@@ -1560,7 +1631,7 @@ class RankedShadowFirstPurchaseV1:
             sizing_decision_ref=sizing.risk_sizing_ref,
             quantity_contracts=str(qty),
             base_per_contract=str(native.contract_multiplier),
-            nominal_usdt=str(nominal),
+            **{ranked_quote_key_v1("nominal_usdt", market.quote_currency): str(nominal)},
             nominal_usdc=str(nominal * fx),
             budget_owner=budget["owner"],
             budget_source_digest=budget["source_digest"],
@@ -1591,7 +1662,9 @@ class RankedShadowFirstPurchaseV1:
             _check_book_fill(entry, native, now)
         if json.loads(self.config.read_bytes()) != config:
             raise ValueError("SHADOW_FIRST_PURCHASE_CONFIG_CHANGED")
-        if budget != ranked_shadow_slot_budget_v1(state, slot, self.policy, valuation):
+        if budget != ranked_shadow_slot_budget_v1(
+            state, slot, self.policy, valuation, assignment=admission
+        ):
             raise ValueError("SHADOW_FIRST_PURCHASE_BUDGET_CHANGED")
         envelope = bind_final_order_envelope_from_venue_plan_v1(
             plan,
@@ -1600,7 +1673,12 @@ class RankedShadowFirstPurchaseV1:
             creation_epoch=epoch,
         )
         bound_entry = bind_shadow_slot_entry_budget_v1(
-            state=state, bound=bound, budget=budget, entry=entry, sizing=sizing_binding
+            state=state,
+            bound=bound,
+            budget=budget,
+            entry=entry,
+            sizing=sizing_binding,
+            assignment=admission,
         )
         receipt.update(
             status="PLAN_BOUND",
@@ -1696,7 +1774,7 @@ def verified_exit_price_v1(cycle, opening, snapshot, previous_exit):
         or not native.minimum_quantity <= contracts <= native.maximum_quantity
         or contracts % native.lot_size
         or contracts != Decimal(fill["quantity_contracts"])
-        or fill["quote_currency"] != "USDT"
+        or fill["quote_currency"] != opening["fill"]["quote_currency"]
         or fill["quantity_unit"] != opening["fill"]["quantity_unit"]
         or size != Decimal(fill["quantity"])
         or size != Decimal(action["intended_quantity"])
@@ -1752,7 +1830,12 @@ def _require_fresh_execution(market, valuation, now):
         )
     ):
         raise ValueError("SHADOW_FIRST_PURCHASE_FX_CHANGED")
-    _fresh(_one(json.loads(raw), "USDC-USDT"), received, now, classify_live_mark_price_freshness_v1)
+    _fresh(
+        _one(json.loads(raw), market.fx_source_pair),
+        received,
+        now,
+        classify_live_mark_price_freshness_v1,
+    )
     for name, acquired, classify in (
         ("mark", market.mark_acquired_unix, classify_live_mark_price_freshness_v1),
         (
@@ -1762,12 +1845,7 @@ def _require_fresh_execution(market, valuation, now):
         ),
     ):
         _fresh(_one(market.source_observations[name].payload), acquired, now, classify)
-    funding = _one(market.source_observations["funding"].payload, market.native_id)
-    if (
-        not 0 <= now - _timestamp(funding) / 1000 <= 180
-        or now >= _timestamp(funding, "fundingTime") / 1000
-    ):
-        raise ValueError("I17_SWAP_FUNDING_OUTSIDE_WINDOW")
+    market.require_cost_context(now)
 
 
 def verify_ranked_first_purchase_v1(cycle):
@@ -1788,7 +1866,39 @@ def verify_ranked_first_purchase_v1(cycle):
     try:
         p = cycle["ranked_shadow_first_purchase"]
         action, fill = cycle["intended_action"], cycle["fill"]
-        scope = next(s for s in RANKED_SWAP_SCOPES if s.canonical_id == cycle["instrument_id"])
+        if "global_assignment" in p:
+            from src.ops.okx_native_instrument_and_mark_price_runtime_binding_fail_closed_v1.instrument_scope_v1 import (
+                I17ShadowInstrumentV1,
+            )
+
+            ref = p["global_assignment"]
+            venue, family, base, quote, settlement, native_key = ref[
+                "canonical_instrument_id"
+            ].split(":")
+            if (
+                venue != "okx_eea"
+                or cycle["instrument_id"] != ref["canonical_instrument_id"]
+                or native_key != ref["venue_native_id"].lower()
+                or ref["lane_id"] not in ("LANE_1", "LANE_4")
+                or type(ref["selected_rank"]) is not int
+                or ref["selected_rank"] < 1
+            ):
+                return False
+            scope = I17ShadowInstrumentV1(
+                cycle["instrument_id"],
+                ref["venue_native_id"],
+                base,
+                ref["lane_id"],
+                {"linear_perpetual": "SWAP", "linear_dated_future": "FUTURES"}[family],
+                settlement,
+                family,
+            )
+            if p["status"] != "BLOCKED" and (
+                ref != p["entry"]["n5_assignment"] or fill["settlement_currency"] != settlement
+            ):
+                return False
+        else:
+            scope = next(s for s in RANKED_SWAP_SCOPES if s.canonical_id == cycle["instrument_id"])
         if (p["cycle_id"], p["host_decision_id"], p["session_id"], p["lane_id"]) != (
             cycle["cycle_id"],
             cycle["decision_id"],
@@ -1883,7 +1993,7 @@ def verify_ranked_first_purchase_v1(cycle):
             == entry["first_purchase_side"]
             == action["intended_side"]
             and envelope.quantity_unit == "CONTRACTS"
-            and fill["quote_currency"] == "USDT"
+            and fill["quote_currency"] == scope.canonical_id.split(":")[3]
             and fill["quantity_unit"] == p["base_currency"] == scope.base
             and Decimal(envelope.quantity)
             == Decimal(entry["quantity_contracts"])

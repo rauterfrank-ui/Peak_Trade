@@ -16,6 +16,7 @@ from src.ops.current_mf_n5_durable_lane_assignment_persistence_v1.persistence_v1
 from src.ops.governed_futures_universe_producer_v1.models_v1 import GovernedUniverseInstrumentV1
 from src.ops.current_mf_n5_isolated_lane_instance_topology_v1.constants_v1 import (
     FIXED_RANK_ASSIGNMENT_POLICY,
+    INITIAL_ASSIGNMENT_POLICY,
     SHADOW_SLOT4_SUCCESSOR_POLICY,
 )
 from src.ops.governed_futures_universe_producer_v1.persistence_v1 import (
@@ -37,6 +38,7 @@ class RankedRunSlotV1:
     transition_id: str
     selection_root: Path | None = None
     predecessor: dict | None = None
+    global_assignment: bool = False
 
     def reference(self):
         s = self.selection
@@ -94,6 +96,84 @@ def read_ranked_run_slot_v1(config):
     return _read_ranked_run_slot_v1(config, fixed_original_only=False)
 
 
+def current_global_run_config_v1(template, *, topology_root, ranking_root, universe_root, revision):
+    """Build fresh slot inputs from the published lane. Prior admission files stay in their generation."""
+    from src.ops.current_mf_n5_isolated_lane_instance_topology_v1.topology_v1 import (
+        lane_state_root_for,
+    )
+
+    lane = template["lane"]
+    surfaces = {
+        "LANE_1": "SHADOW",
+        "LANE_2": "PAPER_EXCHANGE",
+        "LANE_4": "SHADOW",
+        "LANE_5": "PAPER_EXCHANGE",
+    }
+    if (
+        lane not in surfaces
+        or template["surface"] != surfaces[lane]
+        or template["authority"] != "NONE"
+    ):
+        raise ValueError("RANKED_SLOT_SCOPE_INVALID")
+    receipt = load_completed_selection_publication_v1(topology_root)
+    if not receipt or receipt["topology"]["initial_assignment_policy"] != INITIAL_ASSIGNMENT_POLICY:
+        raise ValueError("RANKED_SLOT_GLOBAL_PUBLICATION_REQUIRED")
+    selected = load_and_validate_selection_v1(
+        Path(lane_state_root_for(topology_state_root_base=topology_root, lane_id=lane)),
+        expected_repository_sha=revision,
+    )
+    if not selected.ok or lane not in receipt["selection_digests"]:
+        raise ValueError("RANKED_SLOT_NOT_OCCUPIED")
+    sel = selected.selection
+    config = dict(
+        template,
+        assignment_policy=INITIAL_ASSIGNMENT_POLICY,
+        native_instrument_id=sel.venue_native_id,
+        canonical_instrument_id=sel.instrument_id,
+        n5_source=dict(
+            topology_root=str(topology_root),
+            ranking_root=str(ranking_root),
+            universe_root=str(universe_root),
+            repository_sha=revision,
+            transition_id=receipt["transition_id"],
+            selection_id=sel.selection_id,
+            selection_digest=sel.integrity_digest,
+        ),
+    )
+    for key in (
+        "paper_entry_admission",
+        "paper_account_opening",
+        "paper_cap24",
+        "shadow_entry_admission",
+        "shadow_cap24",
+    ):
+        config.pop(key, None)
+    read_ranked_run_slot_v1(config)
+    return config
+
+
+def validated_global_entry_config_v1(template, report, row):
+    config = row.get("slot_config")
+    if config is None:
+        return template
+    source = config["n5_source"]
+    if (
+        template.get("assignment_policy") == INITIAL_ASSIGNMENT_POLICY
+        and template["n5_source"]["topology_root"] != source["topology_root"]
+    ):
+        raise ValueError("RANKED_SLOT_FOREIGN_TOPOLOGY")
+    current = current_global_run_config_v1(
+        template,
+        topology_root=source["topology_root"],
+        ranking_root=report["cap22_root"],
+        universe_root=report["cap21_root"],
+        revision=report["repository_sha"],
+    )
+    if current != config:
+        raise ValueError("RANKED_SLOT_GLOBAL_PUBLICATION_CHANGED")
+    return current
+
+
 def _read_ranked_run_slot_v1(config, *, fixed_original_only):
     lane = config["lane"]
     if lane not in ("LANE_1", "LANE_2", "LANE_4", "LANE_5") or config["authority"] != "NONE":
@@ -106,13 +186,23 @@ def _read_ranked_run_slot_v1(config, *, fixed_original_only):
     receipt = load_completed_selection_publication_v1(topology)
     policy = receipt["topology"]["initial_assignment_policy"] if receipt else None
     successor = policy == SHADOW_SLOT4_SUCCESSOR_POLICY
+    global_assignment = policy == INITIAL_ASSIGNMENT_POLICY
+    if global_assignment and (fixed_original_only or config.get("assignment_policy") != policy):
+        raise ValueError("RANKED_SLOT_GLOBAL_PUBLICATION_NOT_REQUESTED")
+    if config.get("assignment_policy") == INITIAL_ASSIGNMENT_POLICY and not global_assignment:
+        raise ValueError("RANKED_SLOT_GLOBAL_PUBLICATION_REQUIRED")
     if successor and fixed_original_only:
         raise ValueError("SHADOW_SLOT4_FIXED_PREDECESSOR_REQUIRED")
     recovered = recover_durable_lane_assignment_v1(
         topology_state_root_base=topology, recovery_mode=RECOVERY_MODE_RESTART
     )
     if (
-        policy not in (FIXED_RANK_ASSIGNMENT_POLICY, SHADOW_SLOT4_SUCCESSOR_POLICY)
+        policy
+        not in (
+            INITIAL_ASSIGNMENT_POLICY,
+            FIXED_RANK_ASSIGNMENT_POLICY,
+            SHADOW_SLOT4_SUCCESSOR_POLICY,
+        )
         or not recovered
         or receipt["transition_id"] != source["transition_id"]
         or receipt["topology_digest"] != topology_integrity_digest_v1(recovered.to_dict())
@@ -151,7 +241,7 @@ def _read_ranked_run_slot_v1(config, *, fixed_original_only):
         or (s.instrument_id, s.venue_native_id) != identity
         or slot.canonical_instrument_id != s.instrument_id
         or ranks != [s.selected_rank]
-        or (not successor and ranks != [int(lane.split("_")[1])])
+        or (policy == FIXED_RANK_ASSIGNMENT_POLICY and ranks != [int(lane.split("_")[1])])
         or len(rows) != 1
         or (s.selection_id, s.integrity_digest)
         != (source["selection_id"], source["selection_digest"])
@@ -168,7 +258,7 @@ def _read_ranked_run_slot_v1(config, *, fixed_original_only):
         or load_pending_selection_publication_v1(topology)
     ):
         raise ValueError("RANKED_SLOT_ORIGINAL_REFERENCE_MISMATCH")
-    if not fixed_original_only and not successor and lane == "LANE_4":
+    if not fixed_original_only and policy == FIXED_RANK_ASSIGNMENT_POLICY and lane == "LANE_4":
         from src.ops.ranked_shadow_slot4_successor_v1 import successor_root_v1
 
         child = successor_root_v1(topology)
@@ -184,6 +274,7 @@ def _read_ranked_run_slot_v1(config, *, fixed_original_only):
         receipt["transition_id"],
         Path(slot.lane_state_root),
         predecessor,
+        global_assignment,
     )
 
 
@@ -206,11 +297,43 @@ def read_ranked_shadow_profile_v1(path, instrument, session_id):
     return replace(original, instrument=admission.instrument)
 
 
+def _global_paper_slot(lane, canonical, native):
+    from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_market_v1 import (
+        RankedPaperSlotV1,
+    )
+
+    venue, contract, base, quote, settlement, native_key = canonical.split(":")
+    types = {"linear_perpetual": "SWAP", "linear_dated_future": "FUTURES"}
+    if (
+        lane not in ("LANE_2", "LANE_5")
+        or venue != "okx_eea"
+        or contract not in types
+        or not settlement
+        or native_key != native.lower()
+        or not base
+        or not quote
+    ):
+        raise ValueError("RANKED_PAPER_CONTRACT_IDENTITY_MISMATCH")
+    return RankedPaperSlotV1(lane, native, canonical, base, quote, types[contract])
+
+
 def read_ranked_paper_slot_v1(config):
     from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_market_v1 import XperpPaperSlotV1
 
     assignment = read_ranked_run_slot_v1(config)
     row = assignment.instrument
+    if assignment.global_assignment:
+        slot = _global_paper_slot(
+            assignment.lane_id, row.canonical_instrument_id, row.venue_native_inst_id
+        )
+        if config["surface"] != "PAPER_EXCHANGE" or (
+            slot.base_currency,
+            slot.quote_currency,
+            slot.settlement_currency,
+            slot.instrument_type,
+        ) != (row.base_currency, row.quote_currency, row.settlement_currency, row.instrument_type):
+            raise ValueError("RANKED_PAPER_CONTRACT_IDENTITY_MISMATCH")
+        return assignment, slot
     if (
         config["surface"],
         row.instrument_type,
@@ -257,6 +380,21 @@ def _read_ranked_entry_admission_v1(config, original, *, field, surface):
 
     prior = original.selection
     lane_root = Path(source["selection_root"])
+    if original.global_assignment:
+        publication = config["n5_source"]
+        if (
+            config["surface"] != surface
+            or source["occupancy"] != original.reference()
+            or lane_root != original.selection_root
+            or source["selection_digest"] != prior.integrity_digest
+            or source.get("repository_sha", prior.repository_sha) != prior.repository_sha
+            or any(
+                Path(source[k]).resolve(strict=True) != Path(publication[k]).resolve(strict=True)
+                for k in ("ranking_root", "universe_root")
+            )
+        ):
+            raise ValueError(f"{field.upper()}_GLOBAL_GENERATION_MISMATCH")
+        return original
     if (
         config["surface"] != surface
         or source["occupancy"] != original.reference()
@@ -333,7 +471,12 @@ def _read_ranked_entry_admission_v1(config, original, *, field, surface):
     ):
         raise ValueError(f"{field.upper()}_POLICY_MISMATCH")
     return RankedRunSlotV1(
-        original.lane_id, s, rows[0], universe.snapshot_id, original.transition_id, lane_root
+        original.lane_id,
+        s,
+        rows[0],
+        universe.snapshot_id,
+        original.transition_id,
+        lane_root,
     )
 
 
@@ -346,18 +489,29 @@ def read_recorded_paper_slot_v1(profile):
     bound = profile["instrument_binding"]
     lane = config["lane"]
     native = config["native_instrument_id"]
-    match = re.fullmatch(r"([A-Z0-9]+)-USD_UM_XPERP-([0-9]{6})", native)
-    if lane not in ("LANE_1", "LANE_2", "LANE_4", "LANE_5") or match is None:
-        raise ValueError("RANKED_PAPER_ARCHIVE_IDENTITY_MISMATCH")
-    slot = XperpPaperSlotV1(lane, *match.groups())
+    if config.get("assignment_policy") == INITIAL_ASSIGNMENT_POLICY:
+        slot = _global_paper_slot(lane, config["canonical_instrument_id"], native)
+    else:
+        match = re.fullmatch(r"([A-Z0-9]+)-USD_UM_XPERP-([0-9]{6})", native)
+        if lane not in ("LANE_1", "LANE_2", "LANE_4", "LANE_5") or match is None:
+            raise ValueError("RANKED_PAPER_ARCHIVE_IDENTITY_MISMATCH")
+        slot = XperpPaperSlotV1(lane, *match.groups())
     source = config["n5_source"]
     admission = config.get("paper_entry_admission")
     entry = profile.get("paper_entry_admission")
     if (entry is None) != (admission is None):
         raise ValueError("RANKED_PAPER_ENTRY_ARCHIVE_INCOMPLETE")
+    global_assignment = config.get("assignment_policy") == INITIAL_ASSIGNMENT_POLICY
+    original_rank = original["selected_rank"] if global_assignment else int(lane.split("_")[1])
+    if global_assignment and (
+        type(original_rank) is not int
+        or original_rank < 1
+        or (entry is not None and entry != original)
+    ):
+        raise ValueError("RANKED_PAPER_ARCHIVE_IDENTITY_MISMATCH")
     expected = dict(
         lane_id=lane,
-        selected_rank=int(lane.split("_")[1]) if entry is None else entry["selected_rank"],
+        selected_rank=original_rank if entry is None else entry["selected_rank"],
         canonical_instrument_id=slot.instrument_id,
         venue_native_id=slot.native_id,
         selection_id=bound["selection_id"],
@@ -374,7 +528,7 @@ def read_recorded_paper_slot_v1(profile):
             and (
                 original != admission["occupancy"]
                 or original["lane_id"] != lane
-                or original["selected_rank"] != int(lane.split("_")[1])
+                or original["selected_rank"] != original_rank
                 or original["canonical_instrument_id"] != slot.instrument_id
                 or original["venue_native_id"] != native
                 or original["transition_id"] != source["transition_id"]

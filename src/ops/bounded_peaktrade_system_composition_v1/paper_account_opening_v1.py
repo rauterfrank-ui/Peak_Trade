@@ -1,13 +1,14 @@
 """Opening observation of a new, isolated USD Paper account before the Cap24 check."""
 
 from dataclasses import replace
-from decimal import Decimal
 from hashlib import sha256
 import json
 from pathlib import Path
 
 from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_market_v1 import (
     PAPER_ALLOCATION_USDC,
+    paper_fx_source_v1,
+    paper_fx_rate_v1,
 )
 from src.ops.exit_policy_producer_binding_v1.models_v1 import canonical_digest_v1
 from src.ops.productive_futures_accounting_runtime_binding_v1.accounting_engine_v1 import (
@@ -21,11 +22,12 @@ def paper_account_opening_v1(*, config, market):
         config["surface"] != "PAPER_EXCHANGE"
         or (market.slot.lane_id, market.slot.instrument_id, market.slot.native_id)
         != (config["lane"], config["canonical_instrument_id"], config["native_instrument_id"])
-        or market.native_contract.quote_currency != "USD"
+        or market.native_contract.quote_currency != market.slot.quote_currency
     ):
         raise ValueError("PAPER_ACCOUNT_OPENING_SCOPE")
     account = ProductiveFuturesAccountingSessionV1(
-        contract=market.native_contract, initial_equity=PAPER_ALLOCATION_USDC * market.usd_per_usdc
+        contract=market.native_contract,
+        initial_equity=PAPER_ALLOCATION_USDC * market.quote_per_usdc,
     )
     return {
         "schema": "isolated_paper_account_opening.v1",
@@ -37,8 +39,11 @@ def paper_account_opening_v1(*, config, market):
         "quote": market.native_contract.quote_currency,
         "n5_selection_digest": config["n5_source"]["selection_digest"],
         "contract_digest": market.native_contract.digest(),
+        **(
+            {"venue_minimum": str(market.venue_minimum)} if market.venue_minimum is not None else {}
+        ),
         "allocation_usdc": str(PAPER_ALLOCATION_USDC),
-        "usd_per_usdc": str(market.usd_per_usdc),
+        f"{market.slot.quote_currency.lower()}_per_usdc": str(market.quote_per_usdc),
         "fx_source_sha256": market.source_hashes["usdc-index"],
         "observed_at_unix": market.observed_unix,
         "portfolio": account.portfolio_state().to_dict(),
@@ -65,7 +70,8 @@ def read_paper_account_opening_v1(config, market):
     receipt = json.loads((fx_path.parent / "receipts.json").read_bytes())["usdc-index"]
     if (
         receipt["file"] != str(fx_path)
-        or receipt["endpoint"] != "/api/v5/market/index-tickers?instId=USDC-USD"
+        or receipt["endpoint"]
+        != f"/api/v5/market/index-tickers?instId={paper_fx_source_v1(market.slot)}"
         or receipt["method"] != "GET"
         or receipt["auth_header_sent"] is not False
         or receipt["venue_live_contact"] is not True
@@ -77,14 +83,22 @@ def read_paper_account_opening_v1(config, market):
         raise ValueError("PAPER_ACCOUNT_OPENING_FX_SOURCE")
     payload = json.loads(fx_bytes)
     rows = payload["data"]
-    if payload["code"] != "0" or len(rows) != 1 or rows[0]["instId"] != "USDC-USD":
+    if (
+        payload["code"] != "0"
+        or len(rows) != 1
+        or rows[0]["instId"] != paper_fx_source_v1(market.slot)
+    ):
         raise ValueError("PAPER_ACCOUNT_OPENING_FX_ID")
-    fx = Decimal(rows[0]["idxPx"])
+    fx = paper_fx_rate_v1(market.slot, rows[0])
     # Recreate this same initial ledger from the retained original FX. Today's
     # market still supplies current risk valuation and live liquidity.
     opening_market = replace(
         market,
-        usd_per_usdc=fx,
+        **(
+            {"usd_per_usdc": fx}
+            if market.slot.quote_currency == "USD"
+            else {"native_quote_per_usdc": fx}
+        ),
         observed_unix=initial["observed_at_unix"],
         source_hashes={**market.source_hashes, "usdc-index": receipt["body_sha256"]},
     )

@@ -26,8 +26,12 @@ from src.ops.btc_demo_bounded_host_v1 import BtcDemoHostStartV1
 from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.bundle_verifier_v1 import (
     verify_wallclock_evidence_bundle_v1,
 )
+from src.ops.current_mf_n5_isolated_lane_instance_topology_v1.constants_v1 import (
+    INITIAL_ASSIGNMENT_POLICY,
+)
 from src.ops.ranked_slot_run_source_v1 import (
     read_ranked_run_slot_v1,
+    current_global_run_config_v1,
     read_paper_entry_admission_v1,
     read_shadow_entry_admission_v1,
 )
@@ -140,7 +144,17 @@ def session_state_v1(archive, session, surface):
     return state
 
 
-def prepare_v1(folder, *, now=None):
+def _planned_native_id(number, fixed_native, prepared_path):
+    if number == 3 or prepared_path is None:
+        return fixed_native
+    config = read(Path(prepared_path).parent / "slot.json")
+    if config.get("assignment_policy") != INITIAL_ASSIGNMENT_POLICY:
+        return fixed_native
+    require(config["lane"] == f"LANE_{number}", "FIVE_SLOT_FOREIGN_RANKING_LANE")
+    return read_ranked_run_slot_v1(config).instrument.venue_native_inst_id
+
+
+def prepare_v1(folder, *, now=None, global_sources=None):
     folder = folder.resolve(strict=True)
     code = inspect_code_provenance_v1(REPO)
     slots, hashes = [], {}
@@ -153,6 +167,28 @@ def prepare_v1(folder, *, now=None):
     for number, native, surface, offset, minutes in SLOTS:
         lane = folder / f"LANE_{number}"
         prepared = read(lane / "vorbereitung.json")
+        global_config = None
+        if number != 3:
+            template = read(lane / "slot.json")
+            sources = global_sources
+            if (
+                sources is None
+                and template.get("assignment_policy") == INITIAL_ASSIGNMENT_POLICY
+                and "n5_source" in template
+            ):
+                sources = {
+                    key: template["n5_source"][key]
+                    for key in ("topology_root", "ranking_root", "universe_root")
+                }
+            if sources is not None:
+                global_config = current_global_run_config_v1(
+                    template, **sources, revision=code.git_sha
+                )
+        native = (
+            global_config["native_instrument_id"]
+            if global_config is not None
+            else _planned_native_id(number, native, lane / "vorbereitung.json")
+        )
         producer = prepared["producer"]
         require(
             (
@@ -163,7 +199,14 @@ def prepare_v1(folder, *, now=None):
                 prepared["laufzeit_min"],
                 prepared["startzeit"],
             )
-            == (number, native, surface, offset, minutes, None),
+            == (
+                number,
+                template["native_instrument_id"] if global_config is not None else native,
+                surface,
+                offset,
+                minutes,
+                None,
+            ),
             "FIVE_SLOT_FIXED_PLAN_CHANGED",
         )
         slot = dict(
@@ -175,6 +218,7 @@ def prepare_v1(folder, *, now=None):
             offset_seconds=offset * 60,
             duration_seconds=minutes * 60,
             prepared=str(lane / "vorbereitung.json"),
+            **({"global_slot_config": global_config} if global_config is not None else {}),
         )
         if surface == "TESTNET":
             slots.append(_prepare_testnet_slot(slot, producer, code.git_sha, retain))
@@ -191,7 +235,7 @@ def prepare_v1(folder, *, now=None):
         )
         # The producer template points at the future admission, but its
         # original assignment stays in the existing unarmed slot template.
-        config = read(lane / "slot.json")
+        config = global_config if global_config is not None else read(lane / "slot.json")
         original = read_ranked_run_slot_v1(config)
         require(
             (
@@ -261,7 +305,9 @@ def prepare_v1(folder, *, now=None):
         slots=slots,
         input_sha256=hashes,
         fresh_inputs=[
-            "current Cap21/22/23 per entry, original fixed N5 occupancy retained",
+            "current Cap21/22/23 and fresh card for each published N5 generation"
+            if any("global_slot_config" in slot for slot in slots)
+            else "current Cap21/22/23 per entry, original fixed N5 occupancy retained",
             "Paper opening account, public USDC conversion and Cap24",
             "Shadow time-bound original preregistration, GO and confirmation; tick Cap24 and G17",
             "BTC original explicit start, existing signer, account and public data at runtime",
@@ -304,7 +350,19 @@ def verify_plan_v1(plan, *, code):
                 slot["producer"]["module"],
                 slot["producer"].get("mode"),
             )
-            == (n, native, surface, offset * 60, minutes * 60, MODULES[surface], MODES[surface])
+            == (
+                n,
+                (
+                    slot["global_slot_config"]["native_instrument_id"]
+                    if n != 3 and "global_slot_config" in slot
+                    else _planned_native_id(n, native, slot.get("prepared"))
+                ),
+                surface,
+                offset * 60,
+                minutes * 60,
+                MODULES[surface],
+                MODES[surface],
+            )
             for slot, (n, native, surface, offset, minutes) in zip(plan["slots"], SLOTS)
         ),
         "FIVE_SLOT_FIXED_PLAN_CHANGED",
@@ -341,13 +399,31 @@ def admit_entry_v1(plan, slot, entry, *, now):
     config_path = Path(entry["slot_config"])
     config = read(config_path)
     original = read_ranked_run_slot_v1(config)
+    global_template = slot.get("global_slot_config")
+    if global_template is not None:
+        source = config["n5_source"]
+        require(
+            original.global_assignment
+            and source["topology_root"] == global_template["n5_source"]["topology_root"],
+            "FIVE_SLOT_FOREIGN_RANKING_LANE",
+        )
+        template = current_global_run_config_v1(
+            global_template,
+            **{key: source[key] for key in ("topology_root", "ranking_root", "universe_root")},
+            revision=plan["repository_sha"],
+        )
+    else:
+        template = read(Path(slot["prepared"]).parent / "slot.json")
     require(
         (config["lane"], config["session_id"], config["native_instrument_id"], config["surface"])
-        == (slot["lane_id"], slot["session_id"], slot["native_id"], slot["surface"]),
+        == (
+            slot["lane_id"],
+            slot["session_id"],
+            template["native_instrument_id"] if global_template is not None else slot["native_id"],
+            slot["surface"],
+        ),
         "FIVE_SLOT_ENTRY_SCOPE_CHANGED",
     )
-    template_path = Path(slot["prepared"]).parent / "slot.json"
-    template = read(template_path)
     require(
         all(config.get(k) == v for k, v in template.items()), "FIVE_SLOT_ORIGINAL_OCCUPANCY_CHANGED"
     )
@@ -384,7 +460,7 @@ def run_slot_v1(plan, slot, *, wait_until, clock=time.time, pause=time.sleep, ex
     while True:
         try:
             entry = read(slot["entry_input"])
-            args, _ = admit_entry_v1(plan, slot, entry, now=clock())
+            args, original = admit_entry_v1(plan, slot, entry, now=clock())
             break
         except (FileNotFoundError, ValueError, KeyError) as exc:
             if clock() >= wait_until:
@@ -452,7 +528,12 @@ def run_slot_v1(plan, slot, *, wait_until, clock=time.time, pause=time.sleep, ex
                 and prereg["session_id"] == slot["session_id"]
                 and prereg["planned_duration_seconds"] == slot["duration_seconds"]
                 and prereg["expected_repository_sha"] == plan["repository_sha"]
-                and prereg["instrument_allowlist"] == [slot["native_id"]]
+                and prereg["instrument_allowlist"]
+                == [
+                    original.selection.venue_native_id
+                    if slot.get("global_slot_config")
+                    else slot["native_id"]
+                ]
                 and Path(prereg["evidence_root"]) == archive,
                 "FIVE_SLOT_SHADOW_RECEIPT_SCOPE_MISMATCH",
             )
@@ -518,7 +599,16 @@ def main(argv=None):
     parser.add_argument("--plan", type=Path)
     parser.add_argument("--run", action="store_true")
     parser.add_argument("--start-bundle", type=Path)
+    for source in ("topology", "ranking", "universe"):
+        parser.add_argument("--global-" + source, type=Path)
     args = parser.parse_args(argv)
+    sources = {
+        k + "_root": getattr(args, "global_" + k)
+        for k in ("topology", "ranking", "universe")
+        if getattr(args, "global_" + k) is not None
+    }
+    if sources and (len(sources) != 3 or args.run):
+        parser.error("global preparation requires topology, ranking and universe roots together")
     if args.run:
         if not args.plan or not args.start_bundle or args.preparation_folder:
             parser.error("--run requires --plan and --start-bundle")
@@ -526,7 +616,7 @@ def main(argv=None):
     else:
         if not args.preparation_folder or args.plan or args.start_bundle:
             parser.error("offline preparation requires only --preparation-folder")
-        result = prepare_v1(args.preparation_folder)
+        result = prepare_v1(args.preparation_folder, global_sources=sources or None)
     print(json.dumps(result, indent=2, ensure_ascii=False, allow_nan=False))
     return 2 if args.run and any(slot["status"] != "COMPLETED" for slot in result["slots"]) else 0
 

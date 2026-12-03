@@ -62,9 +62,7 @@ from src.ops.first_entry_mark_clock_v2 import ENTRY_MARK_STATE_DIRECTORY
 from src.ops.full_core_live_path_composition_root_v1.current_core_entry_assessment_frame_v1 import (
     read_current_core_entry_assessment_frame_v1,
 )
-from src.ops.full_core_live_path_composition_root_v1.current_productive_canonical_price_provenance_v1 import (
-    build_cmc_mark_provenance_from_okx_mark_price_payload_v1,
-)
+from .zkp_paper_market_v1 import build_paper_mark_provenance_v1
 from src.ops.full_core_live_path_composition_root_v1.current_productive_g17_dk_mv2_typed_vol_hot_path_join_v1 import (
     prepare_current_productive_g17_dk_mv2_typed_vol_hot_path_v1,
 )
@@ -147,7 +145,7 @@ def apply_paper_funding_v1(terms, accounting, *, identity, binding_digest, settl
         or Decimal(terms["contract_size"]) != accounting.contract.contract_size
     ):
         raise ValueError("ZKP_PAPER_FUNDING_BOOKING_BINDING_MISMATCH")
-    mark = Decimal(terms["preceding_mark_close_usd"])
+    mark = Decimal(terms[f"preceding_mark_close_{terms['currency'].lower()}"])
     rate = Decimal(terms["realized_rate"])
     if not mark.is_finite() or mark <= 0 or not rate.is_finite():
         raise ValueError("ZKP_PAPER_FUNDING_BOOKING_TERMS_INVALID")
@@ -166,7 +164,7 @@ def apply_paper_funding_v1(terms, accounting, *, identity, binding_digest, settl
     return {
         "terms": terms,
         "event_id": event_id,
-        "amount_usd": str(amount),
+        f"amount_{terms['currency'].lower()}": str(amount),
         "accounting_digest": canonical_digest_v1(applied["portfolio"]),
     }
 
@@ -336,20 +334,25 @@ class ZkpPaperContinuationV1:
             or source["fills"] != [opening["fill"]]
             or plan["fill"] != opening["fill"]
             or self.accounting.contract.to_dict() != self.profile["contract"]
-            or self.accounting.initial_equity != Decimal(self.profile["initial_equity_usd"])
+            or self.accounting.initial_equity
+            != Decimal(self.profile[f"initial_equity_{self.slot.quote_currency.lower()}"])
             or self.accounting.portfolio_state().to_dict() != opening["accounting"]
             or self.accounting.applied_fill_results[fill.fill_id].accounting_output_digest
             != opening["accounting_output_digest"]
         ):
             raise ValueError("ZKP_PAPER_ORIGINAL_OPENING_REQUIRED")
         self.fills = (fill,)
-        self.funding_time = plan["costs"]["next_funding_unix"]
+        self.funding_time = plan["costs"][
+            "contract_expiry_unix" if self.slot.delivery_future else "next_funding_unix"
+        ]
         self.last_receipt = opening
         self.last_funding = None
         while True:
             reversal = _read(self._booking_path) if self._booking_path.is_file() else None
-            while self._funding_path.is_file() and (
-                reversal is None or self.funding_time <= reversal["fill"]["event_time_unix"]
+            while (
+                not self.slot.delivery_future
+                and self._funding_path.is_file()
+                and (reversal is None or self.funding_time <= reversal["fill"]["event_time_unix"])
             ):
                 self._publish_funding(_read(self._funding_path))
             if reversal is None:
@@ -415,7 +418,9 @@ class ZkpPaperContinuationV1:
         ] != [row.to_dict() for row in self.fills]:
             raise ValueError("ZKP_PAPER_SUCCESSOR_ACCOUNTING_MISMATCH")
         self.episode = successor
-        self.funding_time = plan["costs"]["next_funding_unix"]
+        self.funding_time = plan["costs"][
+            "contract_expiry_unix" if self.slot.delivery_future else "next_funding_unix"
+        ]
         self.last_receipt = {
             "status": "NET_REVERSAL_BOOKED",
             "lane_id": self.slot.lane_id,
@@ -489,7 +494,9 @@ class ZkpPaperContinuationV1:
                 "observed_unix": market.observed_unix,
                 "next_funding_unix": following,
                 "realized_rate": str(row.realized_rate),
-                "preceding_mark_close_usd": str(row.preceding_mark_close_usd),
+                f"preceding_mark_close_{market.slot.quote_currency.lower()}": str(
+                    row.preceding_mark_close_quote
+                ),
                 "position_side": position.side.value,
                 "position_contracts": str(position.qty),
                 "contract_size": str(self.accounting.contract.contract_size),
@@ -517,7 +524,11 @@ class ZkpPaperContinuationV1:
         with exclusive_v1(self.root / ".paper-opening.lock"):
             # A failed write or a second process may have advanced the original owners.
             # Reopen explicitly after any interrupted step.
-            if self._recover_required or self._booking_path.exists() or self._funding_path.exists():
+            if (
+                self._recover_required
+                or self._booking_path.exists()
+                or (not self.slot.delivery_future and self._funding_path.exists())
+            ):
                 raise ValueError("ZKP_PAPER_REOPEN_REQUIRED")
             self._recover_required = True
             result = self._step(market, clock)
@@ -527,6 +538,8 @@ class ZkpPaperContinuationV1:
     def _step(self, market, clock):
         if (
             market.slot != self.slot
+            or market.minimum_order_quantity
+            != Decimal(self.profile.get("venue_minimum", self.accounting.contract.min_qty))
             or market.native_contract != self.accounting.contract
             or market.policy != self.policy
         ):
@@ -545,12 +558,11 @@ class ZkpPaperContinuationV1:
             and current_productive_cursor_digest_v1(raw) != self.last_receipt["cursor_digest"]
         ):
             raise ValueError("ZKP_PAPER_SUCCESSOR_CURSOR_MISMATCH")
-        if market.previous_funding_unix >= self.funding_time:
+        if not self.slot.delivery_future and market.previous_funding_unix >= self.funding_time:
             return self._settle_due_funding(market, raw, clock)
-        if (
-            market.observed_unix >= self.funding_time
-            or market.funding_time_unix != self.funding_time
-        ):
+        if market.observed_unix >= self.funding_time or market.trade_deadline != self.funding_time:
+            if self.slot.delivery_future:
+                raise ValueError("RANKED_PAPER_CONTRACT_EXPIRY_CHANGED_OR_REACHED")
             return {"status": "FUNDING_WAIT", "reason": "ZKP_PAPER_FUNDING_SCHEDULE_UNCONFIRMED"}
         if mark and mark["position_episode_id"] == self.episode.identity.episode_id:
             frame = _scope_frame(
@@ -575,10 +587,11 @@ class ZkpPaperContinuationV1:
             )
         ):
             return {"status": "WAITING_FOR_NEW_MARK"}
-        provenance = build_cmc_mark_provenance_from_okx_mark_price_payload_v1(
+        provenance = build_paper_mark_provenance_v1(
             mark_price_payload=market.mark_payload,
             venue_native_id=self.slot.native_id,
             index_from_index_tickers=market.index_payload,
+            dated_paper_contract=self.slot.delivery_future,
             mark_acquired_at_utc=market.mark_acquired_at,
         )
         if (
@@ -785,7 +798,7 @@ class PaperReversalPlannerV1:
             selected_side=side, reference_price=market.mark, adverse_exit_distance=distance
         )
         maximum = market.maximum_contracts - abs(current)
-        if stop is None or maximum < self.accounting.contract.min_qty:
+        if stop is None or maximum < market.minimum_order_quantity:
             return {"reason_codes": ["ZKP_PAPER_REVERSAL_STOP_OR_NET_LIMIT"]}
         from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_entry_v1 import (
             current_paper_slot_capital_v1,
@@ -797,7 +810,7 @@ class PaperReversalPlannerV1:
         equity = portfolio.equity
         marked_net = equity - capital.initial_equity
         loss_limit = min(
-            self.budget.per_slot_test_loss_limit * market.usd_per_usdc + min(_ZERO, marked_net),
+            self.budget.per_slot_test_loss_limit * market.quote_per_usdc + min(_ZERO, marked_net),
             equity,
         )
         # Reserve closing costs for the old leg before sizing the new exposure.
@@ -846,7 +859,7 @@ class PaperReversalPlannerV1:
         if not liquidity["risk_admitted"]:
             return result
         qty = abs(target)
-        price = Decimal(liquidity["open_price_usd"])
+        price = Decimal(liquidity[f"open_price_{market.slot.quote_currency.lower()}"])
         close_price = market.book.executable_price_v1(
             "SELL" if side == "long" else "BUY", qty, market.native_contract.tick_size
         )
@@ -862,13 +875,18 @@ class PaperReversalPlannerV1:
         funding = base * worst_price * reserve_rate
         costs = fee + slippage + exit_fee + exit_slippage + funding
         result["costs"] = {
-            "currency": "USD",
+            "currency": market.slot.quote_currency,
+            **(
+                {"settlement_currency": market.slot.settlement_currency}
+                if market.slot.settlement_currency != market.slot.quote_currency
+                else {}
+            ),
             "net_fee": str(fee),
             "net_slippage": str(slippage),
             "exit_fee_allowance": str(exit_fee),
             "exit_slippage_allowance": str(exit_slippage),
             "funding_allowance": str(funding),
-            "next_funding_unix": market.funding_time_unix,
+            **market.cost_deadlines,
             "target_notional_limit": str(cap),
             "loss_limit": str(loss_limit),
         }

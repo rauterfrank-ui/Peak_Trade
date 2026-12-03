@@ -95,7 +95,9 @@ def _measure_sides(market, available):
             market=market,
             available_usdc=available,
             side=side,
-            quantity_contracts=market.native_contract.min_qty,
+            quantity_contracts=getattr(
+                market, "minimum_order_quantity", market.native_contract.min_qty
+            ),
         )
         sides[side] = dict(
             eligible=minimum["measurement_admitted"],

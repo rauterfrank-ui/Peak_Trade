@@ -2135,7 +2135,12 @@ def run_hardened_bridge_cycle_v2(
             fill_dict.update(
                 quantity_contracts=swap_purchase["entry"]["quantity_contracts"],
                 quantity_unit=swap_purchase["base_currency"],
-                quote_currency="USDT",
+                quote_currency=ranked_entry.assignment.instrument.quote_currency,
+                **(
+                    {"settlement_currency": ranked_entry.assignment.instrument.settlement_currency}
+                    if ranked_entry.assignment.global_assignment
+                    else {}
+                ),
                 opening_envelope_digest=swap_purchase["envelope"]["envelope_digest"],
             )
             swap_purchase.update(status="FILLED", fill_id=fill_id)
@@ -2143,11 +2148,16 @@ def run_hardened_bridge_cycle_v2(
             contracts = Decimal(swap_exit["quantity_contracts"])
             booked_position = state.portfolio.snapshot()["state"]["positions"][state.instrument_id]
             remaining = Decimal(booked_position["quantity"]) / Decimal(
-                ranked_entry.assignment.instrument.contract_value
+                state.ranked_confirmed_entry_budget["base_per_contract"]
             )
             fill_dict.update(
                 quantity_contracts=str(contracts),
-                quote_currency="USDT",
+                quote_currency=ranked_entry.assignment.instrument.quote_currency,
+                **(
+                    {"settlement_currency": ranked_entry.assignment.instrument.settlement_currency}
+                    if ranked_entry.assignment.global_assignment
+                    else {}
+                ),
                 quantity_unit=ranked_entry.assignment.instrument.base_currency,
                 closing_opening_fill_id=swap_exit["opening_fill_id"],
             )

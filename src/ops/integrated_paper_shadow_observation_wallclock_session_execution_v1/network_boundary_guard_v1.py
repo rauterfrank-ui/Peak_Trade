@@ -13,6 +13,7 @@ from src.ops.okx_native_instrument_and_mark_price_runtime_binding_fail_closed_v1
     swap_queries_v1,
     ranked_card_window_queries_v1,
     require_i17_shadow_instrument_v1,
+    ranked_shadow_scope_v1,
 )
 
 from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.constants_v1 import (
@@ -110,9 +111,24 @@ def assert_method_allowed_v1(method: str) -> list[str]:
     return []
 
 
+def _ranked_queries(scope, assignment=None):
+    return swap_queries_v1(
+        scope.native_id,
+        f"{scope.base}-{assignment.instrument.quote_currency if assignment is not None else scope.settlement_currency}",
+        instrument_type=scope.instrument_type,
+    ) | ranked_card_window_queries_v1(scope.native_id, assignment=assignment)
+
+
 def allowed_paths_v1(
     *, candidate_last: bool = False, venue_instrument_id: str = CANONICAL_INSTRUMENT_ID
 ) -> frozenset[str]:
+    bound = ranked_shadow_scope_v1()
+    if bound is not None:
+        if bound.instrument.native_id != venue_instrument_id:
+            return frozenset()
+        return ALLOWED_PATHS | {
+            p for p, _ in _ranked_queries(bound.instrument, bound.assignment).values()
+        }
     for scope in RANKED_SWAP_SCOPES:
         if scope.native_id == venue_instrument_id:
             return ALLOWED_PATHS | {
@@ -164,6 +180,8 @@ def assert_url_allowed_v1(
         blockers.append("URL_FRAGMENT_FORBIDDEN")
     # Query binding checks
     qs = parse_qs(parsed.query, keep_blank_values=True)
+    if candidate_last and ranked_shadow_scope_v1() is not None:
+        blockers.append("I17_RANKED_SHADOW_CANDIDATE_SCOPE_CONFLICT")
     if candidate_last and path == CANDIDATE_LAST_CANDLE_PATH:
         close = qs.get("after", [""])[0]
         if (
@@ -180,16 +198,23 @@ def assert_url_allowed_v1(
         ):
             blockers.append("I17_CANDIDATE_LAST_QUERY_FORBIDDEN")
         return sorted(set(blockers))
-    if instrument_type == "SWAP":
+    bound = ranked_shadow_scope_v1()
+    if bound is not None:
+        try:
+            bound.check_generation()
+        except (ValueError, KeyError, OSError):
+            blockers.append("I17_RANKED_SHADOW_GENERATION_CHANGED")
+        if blockers:
+            return sorted(set(blockers))
+    if instrument_type == "SWAP" or bound is not None:
         expected = {
             path: {k: [v] for k, v in query.items()}
-            for path, query in (
-                swap_queries_v1(instrument.native_id, f"{instrument.base}-USDT")
-                | ranked_card_window_queries_v1(instrument.native_id)
+            for path, query in _ranked_queries(
+                instrument, bound.assignment if bound else None
             ).values()
         }
         expected["/api/v5/public/instruments"] = {
-            "instType": ["SWAP"],
+            "instType": [instrument.instrument_type],
             "instId": [instrument.native_id],
         }
         from src.ops.governed_productive_monetary_normalization_v1.constants_v1 import (
@@ -197,7 +222,14 @@ def assert_url_allowed_v1(
             USDT_USDC_SOURCE_IDENTITY,
         )
 
-        entry_fx = path == USDT_USDC_ENDPOINT and qs == {"instId": [USDT_USDC_SOURCE_IDENTITY]}
+        pair = USDT_USDC_SOURCE_IDENTITY
+        if bound is not None:
+            from src.ops.ranked_swap_shadow_observation_v1 import ranked_fx_source_v1
+
+            pair = ranked_fx_source_v1(
+                bound.instrument.base, bound.assignment.instrument.quote_currency
+            )
+        entry_fx = path == USDT_USDC_ENDPOINT and qs == {"instId": [pair]}
         if not entry_fx and expected.get(path) != qs:
             blockers.append("I17_SWAP_EXACT_PUBLIC_QUERY_REQUIRED")
         return sorted(set(blockers))

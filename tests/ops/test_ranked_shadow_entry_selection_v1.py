@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 from hashlib import sha256
 from types import SimpleNamespace
 from decimal import Decimal
@@ -16,7 +17,7 @@ from src.ops.single_selected_future_runtime_binding_v1.persistence_v1 import (
 )
 
 
-@pytest.mark.parametrize("scope", RANKED_SWAP_SCOPES)
+@pytest.mark.parametrize("scope", [*RANKED_SWAP_SCOPES, "SWAP", "FUTURES"])
 def test_ranked_shadow_uses_native_positions_and_real_cap24(tmp_path, monkeypatch, scope):
     from src.ops.governed_futures_universe_producer_v1.persistence_v1 import (
         load_and_validate_universe_snapshot_v1,
@@ -31,10 +32,23 @@ def test_ranked_shadow_uses_native_positions_and_real_cap24(tmp_path, monkeypatc
         REPO_SHA,
     )
 
-    chain = _build_chain(tmp_path, [_perp(scope.native_id, base=scope.base, ct_val="10")])
+    global_assignment = isinstance(scope, str)
+    if global_assignment:
+        native = "SOL-USDT-SWAP" if scope == "SWAP" else "SOL-USDT-310919"
+        row = _perp(native, base="SOL", ct_val="10", exp="" if scope == "SWAP" else "1947542400000")
+        row["instType"] = scope
+    else:
+        row = _perp(scope.native_id, base=scope.base, ct_val="10")
+    chain = _build_chain(tmp_path, [row])
     universe = load_and_validate_universe_snapshot_v1(
         chain["universe_root"], expected_repository_sha=REPO_SHA
     ).snapshot
+    if global_assignment:
+        scope = SimpleNamespace(
+            lane_id="LANE_1",
+            native_id=native,
+            canonical_id=universe.instruments[0].canonical_instrument_id,
+        )
     assignment = RankedRunSlotV1(
         scope.lane_id,
         chain["selection"],
@@ -42,8 +56,10 @@ def test_ranked_shadow_uses_native_positions_and_real_cap24(tmp_path, monkeypatc
         universe.snapshot_id,
         "test-transition",
         chain["selection_root"],
+        global_assignment=global_assignment,
     )
-    monkeypatch.setattr(selection, "read_ranked_run_slot_v1", lambda config: assignment)
+    if not global_assignment:
+        monkeypatch.setattr(selection, "read_ranked_run_slot_v1", lambda config: assignment)
     state = HardenedBridgeSessionStateV2(
         instrument_id=scope.canonical_id,
         venue_instrument_id=scope.native_id,
@@ -57,6 +73,95 @@ def test_ranked_shadow_uses_native_positions_and_real_cap24(tmp_path, monkeypatc
         canonical_instrument_id=scope.canonical_id,
         n5_source={k: str(chain[k]) for k in ("ranking_root", "universe_root")},
     )
+    if global_assignment:
+        from src.ops.current_mf_n5_isolated_lane_instance_topology_v1.constants_v1 import (
+            INITIAL_ASSIGNMENT_POLICY,
+        )
+        from src.ops.productive_futures_ranking_producer_v1.persistence_v1 import (
+            load_and_validate_ranking_snapshot_v1,
+        )
+        from tests.ops.test_checked_lane_selection_publication_v1 import (
+            DurableLaneAssignmentSingleWriterV1,
+            checkpoint_root_for,
+            publication,
+            _membership,
+        )
+
+        topology = tmp_path / "topology"
+        rank = load_and_validate_ranking_snapshot_v1(
+            chain["ranking_root"], expected_repository_sha=REPO_SHA
+        ).snapshot.to_dict()
+        writer = DurableLaneAssignmentSingleWriterV1(checkpoint_root_for(topology))
+        writer.acquire()
+        try:
+            published = publication.publish_checked_lane_selections_v1(
+                membership=_membership(rank, [scope.canonical_id]),
+                ranking_snapshot=rank,
+                topology_state_root_base=topology,
+                writer=writer,
+                repository_sha=REPO_SHA,
+                producer_observed_at_unix=OBSERVED_UNIX,
+            )
+        finally:
+            writer.release()
+        selected = published.selections[scope.lane_id]
+        from src.ops.current_mf_n5_durable_lane_assignment_persistence_v1.persistence_v1 import (
+            load_completed_selection_publication_v1,
+        )
+
+        cfg.update(assignment_policy=INITIAL_ASSIGNMENT_POLICY, authority="NONE")
+        cfg["n5_source"].update(
+            topology_root=str(topology),
+            repository_sha=REPO_SHA,
+            transition_id=load_completed_selection_publication_v1(topology)["transition_id"],
+            selection_id=selected.selection_id,
+            selection_digest=selected.integrity_digest,
+        )
+        assignment = selection.read_ranked_run_slot_v1(cfg)
+        from src.ops.ranked_shadow_first_purchase_v1 import _native_constraints
+
+        inventory = {"data": [{**row, "maxMktSz": "1000", "ctMult": "1"}]}
+        constraints = _native_constraints(inventory, assignment.instrument, global_assignment=True)
+        assert constraints.instrument_id == scope.canonical_id
+        assert constraints.contract_multiplier == Decimal("10")
+        assert constraints.minimum_quantity == constraints.lot_size == Decimal("1")
+        doubled = _native_constraints(
+            {"data": [{**inventory["data"][0], "ctMult": "2"}]},
+            assignment.instrument,
+            global_assignment=True,
+        )
+        assert doubled.contract_multiplier == Decimal("20")
+        for invalid in (None, "0", "unknown"):
+            with pytest.raises(ValueError, match="CONTRACT_MULTIPLIER_INVALID"):
+                _native_constraints(
+                    {"data": [{**inventory["data"][0], "ctMult": invalid}]},
+                    assignment.instrument,
+                    global_assignment=True,
+                )
+        with pytest.raises(ValueError, match="CONTRACT_UNIT_MISMATCH"):
+            _native_constraints(
+                inventory,
+                replace(assignment.instrument, contract_value_currency="USDT"),
+                global_assignment=True,
+            )
+        cfg["shadow_entry_admission"] = dict(
+            selection_root=str(assignment.selection_root),
+            ranking_root=str(chain["ranking_root"]),
+            universe_root=str(chain["universe_root"]),
+            occupancy=assignment.reference(),
+            selection_digest=selected.integrity_digest,
+        )
+        with pytest.raises(ValueError, match="GLOBAL_GENERATION_MISMATCH"):
+            selection.read_shadow_entry_admission_v1(
+                {
+                    **cfg,
+                    "shadow_entry_admission": {
+                        **cfg["shadow_entry_admission"],
+                        "selection_digest": "0" * 64,
+                    },
+                },
+                assignment,
+            )
     path = tmp_path / "slot.json"
     path.write_text(json.dumps(cfg))
     payload = {
@@ -64,7 +169,7 @@ def test_ranked_shadow_uses_native_positions_and_real_cap24(tmp_path, monkeypatc
         "data": [
             {
                 "instId": scope.native_id,
-                "instType": "SWAP",
+                "instType": row["instType"],
                 "markPx": "2",
                 "ts": str(int(OBSERVED_UNIX * 1000)),
             }
@@ -76,7 +181,7 @@ def test_ranked_shadow_uses_native_positions_and_real_cap24(tmp_path, monkeypatc
     receipt_path = tmp_path / "receipts.json"
     mark_receipt = dict(
         path=mark_path,
-        query={"instType": "SWAP", "instId": scope.native_id},
+        query={"instType": row["instType"], "instId": scope.native_id},
         sha256=sha256(body).hexdigest(),
         received_at_unix=OBSERVED_UNIX,
     )
@@ -140,6 +245,16 @@ def test_ranked_shadow_uses_native_positions_and_real_cap24(tmp_path, monkeypatc
             intent_id=str(step),
             fill_id=str(step),
         )
+        if global_assignment and step == 0:
+            with pytest.raises(ValueError, match="NATIVE_CONTRACT_BINDING_MISSING"):
+                selection.observe_ranked_shadow_positions_v1(
+                    state, assignment, session_id=state.session_id, now=OBSERVED_UNIX
+                )
+            state.ranked_confirmed_entry_budget = {
+                "n5_assignment": assignment.reference(),
+                "session_id": state.session_id,
+                "base_per_contract": str(constraints.contract_multiplier),
+            }
         observed = selection.observe_ranked_shadow_positions_v1(
             state, assignment, session_id=state.session_id, now=OBSERVED_UNIX
         )

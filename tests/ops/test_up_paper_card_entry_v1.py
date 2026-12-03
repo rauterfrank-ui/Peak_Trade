@@ -10,18 +10,54 @@ import pytest
 from src.ops.instrument_card_stream_v1 import InstrumentCardStreamV1, paper_budget_source_v1
 from src.ops.master_v2_card_precheck_v1 import review_entry_cards_v1
 from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_entry_v1 import ZkpPaperEntryV1
-from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_market_v1 import XperpPaperSlotV1
+from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_market_v1 import (
+    RankedPaperSlotV1,
+    XperpPaperSlotV1,
+)
 from tests.ops.test_zkp_lane1_paper_opening_v1 import REPO, _market, UP_PAPER_SLOT
 
 
+@pytest.mark.parametrize(
+    "slot, depth, exceeds_cost_limit",
+    [
+        (
+            RankedPaperSlotV1(
+                "LANE_2",
+                "SOL-USDT-SWAP",
+                "okx_eea:linear_perpetual:SOL:USDT:USDT:sol-usdt-swap",
+                "SOL",
+                "USDT",
+                "SWAP",
+            ),
+            50,
+            False,
+        ),
+        (
+            RankedPaperSlotV1(
+                "LANE_5",
+                "SOL-USDT-310919",
+                "okx_eea:linear_dated_future:SOL:USDT:USDT:sol-usdt-310919",
+                "SOL",
+                "USDT",
+                "FUTURES",
+            ),
+            50,
+            False,
+        ),
+        (UP_PAPER_SLOT, 1000, False),
+        (XperpPaperSlotV1("LANE_2", "SOL", "310919"), 50, False),
+        (XperpPaperSlotV1("LANE_2", "SOL", "310919"), 1000, True),
+    ],
+)
 @pytest.mark.parametrize("direction", [1, -1])
-def test_up_deferral_keeps_mark_and_clears_confirmation(tmp_path, direction, monkeypatch):
+def test_up_deferral_keeps_mark_and_clears_confirmation(
+    tmp_path, direction, slot, depth, exceeds_cost_limit, monkeypatch
+):
     def offline(*args):
         pytest.fail("Offline Paper fixture opened a connection")
 
     monkeypatch.setattr(socket.socket, "connect", offline)
     root = tmp_path.resolve() / "up-paper"
-    slot = UP_PAPER_SLOT
     session = ZkpPaperEntryV1(
         root=root,
         repo=REPO,
@@ -47,7 +83,7 @@ def test_up_deferral_keeps_mark_and_clears_confirmation(tmp_path, direction, mon
             n,
             slot=slot,
             direction=direction,
-            depth=1000,
+            depth=depth,
             book_offset=Decimal(direction) * Decimal("0.0015") if block else Decimal(0),
         )
         now = market.observed_unix + 0.01
@@ -121,7 +157,13 @@ def test_up_deferral_keeps_mark_and_clears_confirmation(tmp_path, direction, mon
         == 1
     )
     assert not (root / "opening-plan.json").exists()
-    assert tick(i + 3)["status"] == "FIRST_FILL_BOOKED"
+    result = tick(i + 3)
+    if exceeds_cost_limit:
+        assert result["status"] == "BLOCKED"
+        assert result["reason_codes"] == ["ZKP_PAPER_ENTRY_NOTIONAL_OR_COST_LIMIT"]
+        assert not (root / "opening-fill.json").exists()
+    else:
+        assert result["status"] == "FIRST_FILL_BOOKED", result.get("reason_codes")
 
 
 @pytest.mark.usefixtures("n1_path_reservation")

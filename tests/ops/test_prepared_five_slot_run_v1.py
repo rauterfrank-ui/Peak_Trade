@@ -288,7 +288,10 @@ def test_slot_three_accepts_only_its_own_host_outcome(tmp_path, status, rc, expe
         )
 
 
-def test_fresh_plan_uses_only_test_inputs_even_for_legacy_templates(tmp_path, monkeypatch):
+@pytest.mark.parametrize("global_assignment", [False, True])
+def test_fresh_plan_uses_only_test_inputs_even_for_legacy_templates(
+    tmp_path, monkeypatch, global_assignment
+):
     from types import SimpleNamespace
 
     code = CanonicalCodeProvenanceV1("a" * 40, "CLEAN")
@@ -301,6 +304,8 @@ def test_fresh_plan_uses_only_test_inputs_even_for_legacy_templates(tmp_path, mo
         ),
     )
     for number, native, surface, offset, minutes in five.SLOTS:
+        if global_assignment and number != 3:
+            native = "ETH-USDT-SWAP" if number % 2 == 0 else "ETH-USD_UM_XPERP-310919"
         lane = tmp_path / f"LANE_{number}"
         lane.mkdir()
         session = f"session_{number}"
@@ -335,6 +340,9 @@ def test_fresh_plan_uses_only_test_inputs_even_for_legacy_templates(tmp_path, mo
             config.write_text(
                 json.dumps(
                     dict(
+                        assignment_policy=five.INITIAL_ASSIGNMENT_POLICY
+                        if global_assignment
+                        else None,
                         lane=lane.name,
                         session_id=session,
                         native_instrument_id=native,
@@ -397,6 +405,13 @@ def test_fresh_plan_uses_only_test_inputs_even_for_legacy_templates(tmp_path, mo
             for flag in ("--o4-instrument-binding", "--companion-root", "--gvef-campaign")
         )
         assert "campaign_draft" not in slot
+    if global_assignment:
+        rotated = tmp_path / "LANE_1" / "slot.json"
+        config = json.loads(rotated.read_bytes())
+        config["native_instrument_id"] = "SOL-USDT-SWAP"
+        rotated.write_text(json.dumps(config))
+        with pytest.raises(ValueError, match="FIVE_SLOT_FIXED_PLAN_CHANGED"):
+            five.verify_plan_v1(plan, code=code)
     assert not list(tmp_path.glob("session_*"))
 
 

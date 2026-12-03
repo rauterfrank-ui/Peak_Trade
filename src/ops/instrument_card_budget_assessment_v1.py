@@ -32,27 +32,28 @@ def assess_instrument_budget_v1(*, market, available_usdc, side, quantity_contra
     if (
         side not in {"BUY", "SELL"}
         or contract.symbol != market.slot.native_id
-        or contract.quote_currency != "USD"
+        or contract.quote_currency != market.slot.quote_currency
         or contract.contract_type != "linear"
     ):
         raise ValueError("CARD_BUDGET_INSTRUMENT_OR_SIDE_INVALID")
+    quote = contract.quote_currency.lower()
     available = _amount(available_usdc)
-    fx = _amount(market.usd_per_usdc, positive=True)
+    fx = _amount(market.quote_per_usdc, positive=True)
     mark = _amount(market.mark, positive=True)
     multiplier = _amount(contract.contract_size, positive=True)
     lot = _amount(market.lot_size, positive=True)
-    adv = _amount(market.adv_usd, positive=True)
+    adv = _amount(market.adv_quote, positive=True)
     limit = _amount(market.policy.adv_participation_limit, positive=True)
     if limit > 1:
         raise ValueError("CARD_BUDGET_ADV_PROFILE_INVALID")
-    budget_usd = available * fx
+    budget_quote = available * fx
     capacity = (
-        min(budget_usd / (mark * multiplier), market.maximum_contracts) / lot
+        min(budget_quote / (mark * multiplier), market.maximum_contracts) / lot
     ).to_integral_value(rounding=ROUND_FLOOR) * lot
     quantity = capacity if quantity_contracts is None else _amount(quantity_contracts)
     reasons = []
     liquidity = None
-    if quantity < contract.min_qty:
+    if quantity < getattr(market, "minimum_order_quantity", contract.min_qty):
         reasons.append("CARD_BUDGET_BELOW_MINIMUM_CONTRACT")
     else:
         # Original owner validates venue maximum, native lot grid, both book
@@ -60,9 +61,9 @@ def assess_instrument_budget_v1(*, market, available_usdc, side, quantity_contra
         liquidity = market.assess_quantity_v1(side=side, quantity=quantity)
         reasons.extend(liquidity["reason_codes"])
     mark_notional = quantity * multiplier * mark
-    price = None if liquidity is None else liquidity["open_price_usd"]
+    price = None if liquidity is None else liquidity[f"open_price_{quote}"]
     book_notional = None if price is None else quantity * multiplier * Decimal(price)
-    if max(mark_notional, book_notional or mark_notional) > budget_usd:
+    if max(mark_notional, book_notional or mark_notional) > budget_quote:
         reasons.append("CARD_ORDER_NOTIONAL_EXCEEDS_AVAILABLE_BUDGET")
     adverse_slippage = None
     if price is not None:
@@ -78,13 +79,13 @@ def assess_instrument_budget_v1(*, market, available_usdc, side, quantity_contra
         "side": side,
         "observed_unix": market.observed_unix,
         "available_budget_usdc": str(available),
-        "available_budget_usd": str(budget_usd),
-        "usd_per_usdc": str(fx),
-        "adv_usd": str(adv),
+        f"available_budget_{quote}": str(budget_quote),
+        f"{quote}_per_usdc": str(fx),
+        f"adv_{quote}": str(adv),
         "adv_days": market.policy.adv_days,
-        "budget_to_adv_fraction": str(budget_usd / adv),
+        "budget_to_adv_fraction": str(budget_quote / adv),
         "adv_participation_limit": str(limit),
-        "adv_order_value_cap_usd": str(adv * limit),
+        f"adv_order_value_cap_{quote}": str(adv * limit),
         "budget_capacity_contracts_before_costs": str(capacity),
         "quantity_contracts": str(quantity),
         "quantity_source": (
@@ -92,8 +93,8 @@ def assess_instrument_budget_v1(*, market, available_usdc, side, quantity_contra
             if quantity_contracts is None
             else "EXPLICIT_ORIGINAL_SIZING_QUANTITY"
         ),
-        "mark_notional_usd": str(mark_notional),
-        "book_notional_usd": None if book_notional is None else str(book_notional),
+        f"mark_notional_{quote}": str(mark_notional),
+        f"book_notional_{quote}": None if book_notional is None else str(book_notional),
         "adverse_slippage_usdc": (None if adverse_slippage is None else str(adverse_slippage / fx)),
         "liquidity": liquidity,
         "measurement_admitted": not reasons,

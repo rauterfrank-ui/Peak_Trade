@@ -67,17 +67,32 @@ def resolve_okx_venue_instrument_mapping_v1(
     if i17_scope is not None:
         from . import i17_shadow_instrument_v1 as i17
 
-    if i17_scope is not None and i17_scope in i17.RANKED_SWAP_SCOPES:
+    if i17_scope is not None and (
+        i17_scope in i17.RANKED_SWAP_SCOPES
+        or (
+            i17.ranked_shadow_scope_v1() is not None
+            and i17.ranked_shadow_scope_v1().instrument == i17_scope
+        )
+    ):
         scope = i17_scope
         row = validate_venue_instrument_in_public_inventory_v1(
             venue_instrument_id=scope.native_id,
             instruments_inventory=instruments_inventory,
-            expected_inst_type="SWAP",
+            expected_inst_type=scope.instrument_type,
         )
-        family = f"{scope.base}-USDT"
+        quote = scope.canonical_id.split(":")[3]
+        underlying = f"{scope.base}-{quote}"
+        family = scope.native_id.rsplit("-", 1)[0]
         if canonical_instrument_id != scope.canonical_id or tuple(
             row.get(k) for k in ("instType", "ctType", "ctValCcy", "settleCcy", "uly", "instFamily")
-        ) != ("SWAP", "linear", scope.base, "USDT", family, family):
+        ) != (
+            scope.instrument_type,
+            "linear",
+            scope.base,
+            scope.settlement_currency,
+            underlying,
+            family,
+        ):
             raise MarketDataBindingErrorV1("VENUE_INSTRUMENT_RESPONSE_MISMATCH", scope.native_id)
         return _build_mapping(
             canonical_instrument_id=scope.canonical_id,

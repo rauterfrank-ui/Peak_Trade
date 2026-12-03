@@ -173,6 +173,7 @@ def require_slot4_nomination_v1(path, approved_digest, *, target, rank, universe
             Decimal(0),
             10 / fx,
             10 / fx,
+            lane=target.lane_id,
         )
         minimum = quote(native.minimum_quantity)
         required = (
