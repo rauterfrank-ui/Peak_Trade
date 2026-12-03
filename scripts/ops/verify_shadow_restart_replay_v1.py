@@ -2,9 +2,14 @@
 
 import argparse
 import json
+from hashlib import sha256
 from pathlib import Path
 
 from src.ops.exit_policy_producer_binding_v1.models_v1 import canonical_digest_v1
+from src.ops.governed_productive_monetary_normalization_v1.constants_v1 import (
+    USDT_USDC_ENDPOINT,
+    USDT_USDC_SOURCE_IDENTITY,
+)
 from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.constants_v1 import (
     CAPABILITY_ID,
 )
@@ -12,10 +17,81 @@ from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.
     SessionLockV1,
 )
 from src.ops.okx_native_instrument_and_mark_price_runtime_binding_fail_closed_v1.i17_shadow_instrument_v1 import (
+    ranked_card_window_queries_v1,
     require_i17_shadow_instrument_v1,
+    swap_queries_v1,
 )
-from src.ops.ranked_shadow_first_purchase_v1 import verify_ranked_first_hit_replay_v1
+from src.ops.ranked_shadow_first_purchase_v1 import (
+    _read_ranked_source,
+    _verified_ranked_swap_sources,
+    verify_ranked_first_hit_replay_v1,
+)
+from src.ops.ranked_shadow_slot4_pre_tick_v1 import read_slot4_pre_tick_checkpoint_v1
 from src.ops.ranked_slot_run_source_v1 import read_ranked_shadow_profile_v1
+
+
+def read_archived_poll(root, slot, session, tick, cycle):
+    """Return original public response bytes keyed by the expected path and query."""
+    if (
+        not session
+        or Path(session).name != session
+        or session == ".."
+        or tick["venue_instrument_id"] != slot.instrument.venue_native_inst_id
+        or tick["canonical_instrument_id"] != slot.instrument.canonical_instrument_id
+    ):
+        raise ValueError("SHADOW_FIRST_HIT_BINDING_CHANGED")
+    relative, hashes = _verified_ranked_swap_sources(root, slot, session, tick)
+    folder = relative.parent
+    instrument = slot.instrument
+    native = instrument.venue_native_inst_id
+    routes = swap_queries_v1(native, f"{instrument.base_currency}-{instrument.quote_currency}")
+    responses = {}
+
+    def add(label, directory, route, digest):
+        body = _read_ranked_source(root, directory / (label + ".json"))
+        if sha256(body).hexdigest() != digest:
+            raise ValueError("SHADOW_FIRST_HIT_SOURCE_CHANGED")
+        path, query = route
+        responses[path, tuple(sorted(query.items()))] = body
+
+    for label, route in routes.items():
+        add(label, folder, route, hashes[label])
+    if cycle is None:
+        if set(p.name for p in (root.parent / folder).iterdir()) != {
+            relative.name,
+            *(label + ".json" for label in routes),
+        }:
+            raise ValueError("SHADOW_PENDING_MARK_DECISION_PROGRESS")
+        return responses
+
+    inputs = json.loads(_read_ranked_source(root, folder / "card-inputs.json"))
+    if (
+        inputs != cycle["ranked_card_inputs"]
+        or inputs["assignment"] != slot.reference()
+        or inputs["session_id"] != session
+        or cycle["shadow_decision_timing"]["market_sequence"] != tick["sequence"]
+    ):
+        raise ValueError("SHADOW_FIRST_HIT_BINDING_CHANGED")
+    window = inputs["window_directory"]
+    expected = ranked_card_window_queries_v1(native)
+    if (
+        not window
+        or Path(window).name != window
+        or window == ".."
+        or expected.keys() != inputs["windows"].keys()
+    ):
+        raise ValueError("SHADOW_FIRST_HIT_WINDOW_CHANGED")
+
+    def add_card(label, directory, route, receipt):
+        if (receipt["path"], receipt["query"]) != route:
+            raise ValueError("SHADOW_REPLAY_ARCHIVED_REQUEST_CHANGED")
+        add(label, directory, route, receipt["sha256"])
+
+    for label, route in expected.items():
+        add_card(label, folder.parent / window, route, inputs["windows"][label])
+    fx_route = USDT_USDC_ENDPOINT, {"instId": USDT_USDC_SOURCE_IDENTITY}
+    add_card("card-fx", folder, fx_route, inputs["fx"])
+    return responses
 
 
 def verify_prepared_replay(profile, root, replay):
@@ -27,6 +103,21 @@ def verify_prepared_replay(profile, root, replay):
         path = root / "ranked_shadow_restart_preparation_v1.json"
         if path != path.resolve() or replay != replay.resolve():
             raise ValueError("SHADOW_RESTART_PREPARATION_PATH_INVALID")
+        terminal_files = (
+            "shutdown_reason.json",
+            "terminal_verdict.json",
+            "integrity_manifest.json",
+            "evidence_manifest.sha256",
+        )
+        if any((root / name).exists() or (root / name).is_symlink() for name in terminal_files):
+            raise ValueError("SHADOW_RESTART_SESSION_TERMINAL_OR_FILLED")
+        for name in ("killstate_events.jsonl", "simulated_fills.jsonl"):
+            journal = root / name
+            if journal.is_symlink() or not journal.is_file() or journal.stat().st_size:
+                raise ValueError("SHADOW_RESTART_SESSION_TERMINAL_OR_FILLED")
+
+        checkpoint = read_slot4_pre_tick_checkpoint_v1(root, slot, session)
+        consumption = json.loads((root / "authorization_consumption_record.json").read_bytes())
         preparation = json.loads(path.read_bytes())
         marks, cycles = (
             [json.loads(row) for row in (root / name).read_bytes().splitlines()]
@@ -36,6 +127,9 @@ def verify_prepared_replay(profile, root, replay):
             preparation["schema"] != "ranked_shadow_restart_preparation_v1"
             or preparation["session_id"] != session
             or preparation["original_evidence_root"] != str(root)
+            or checkpoint["phase"] != "FIRST_MARK"
+            or preparation["origin"] != checkpoint["origin"]
+            or preparation["consumption_id"] != consumption["consumption_id"]
             or preparation["assignment"] != slot.reference()
             or preparation["runtime_authorization_effect"] != "NONE"
             or preparation["prefix_sha256"] != canonical_digest_v1(dict(marks=marks, cycles=cycles))
@@ -49,6 +143,10 @@ def verify_prepared_replay(profile, root, replay):
             "pending_market_sequence"
         ):
             raise ValueError("SHADOW_RESTART_PREPARATION_CHANGED")
+        for index, tick in enumerate(marks):
+            read_archived_poll(
+                root, slot, session, tick, cycles[index] if index < len(cycles) else None
+            )
         return report
 
 

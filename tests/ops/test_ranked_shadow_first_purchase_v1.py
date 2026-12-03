@@ -1513,7 +1513,7 @@ def test_ranked_host_first_hit_survives_process_loss(
     tmp_path, monkeypatch, capsys, seconds_into_minute, pending_mark
 ):
     import os
-    from hashlib import sha256
+    from scripts.ops.verify_shadow_restart_replay_v1 import read_archived_poll
     from urllib.parse import parse_qsl, urlsplit
     from scripts.ops import run_i17_shadow_learning_companion_v1 as cli
     from tests.ops import (
@@ -1652,6 +1652,7 @@ def test_ranked_host_first_hit_survives_process_loss(
     assert prepared["pending_market_sequence"] == (seq + 1 if pending_mark else None)
     assert prepared["runtime_authorization_effect"] == "NONE"
     initial = preparation_file.stat()
+    preparation_bytes = preparation_file.read_bytes()
     assert cli.main(restart_args) == 0
     assert (
         json.loads(capsys.readouterr().out) == prepared == json.loads(preparation_file.read_bytes())
@@ -1702,6 +1703,21 @@ def test_ranked_host_first_hit_survives_process_loss(
         return [json.loads(line) for line in path.read_bytes().splitlines()]
 
     archived = rows(root / "market_data_sequence.jsonl")
+    first_inputs = (root.parent / archived[0]["swap_public_facts"]["relative_receipt"]).with_name(
+        "card-inputs.json"
+    )
+    original_inputs = first_inputs.read_bytes()
+    altered = json.loads(original_inputs)
+    altered["fx"]["query"] = {"instId": scope.native_id}
+    first_inputs.write_text(json.dumps(altered))
+    try:
+        with pytest.raises(ValueError, match="ARCHIVED_REQUEST_CHANGED"):
+            read_archived_poll(
+                root, slot, go.session_id, archived[0], dict(cycles[0], ranked_card_inputs=altered)
+            )
+    finally:
+        first_inputs.write_bytes(original_inputs)
+
     collect = swaps.collect_ranked_swap_observation_v1
 
     def replay_or_control(directory, replay):
@@ -1725,25 +1741,11 @@ def test_ranked_host_first_hit_survives_process_loss(
                 folder = original.parent
                 name = folder.name
                 if replay:
-                    receipts = json.loads(original.read_bytes())
-                    inputs = {"windows": {}}
-                    if poll <= seq:
-                        inputs = json.loads((folder / "card-inputs.json").read_bytes())
-                        receipts["card-fx"] = inputs["fx"]
-                    else:
-                        assert not (folder / "card-inputs.json").exists()
-                    for label, receipt in {
-                        **receipts,
-                        **inputs["windows"],
-                    }.items():
-                        source_dir = (
-                            folder.parent / inputs["window_directory"]
-                            if label in inputs["windows"]
-                            else folder
-                        )
-                        raw = (source_dir / (label + ".json")).read_bytes()
-                        assert sha256(raw).hexdigest() == receipt["sha256"]
-                        sources[receipt["path"], tuple(sorted(receipt["query"].items()))] = raw
+                    tick = archived[poll - 1]
+                    cycle_at_poll = cycles[poll - 1] if poll <= seq else None
+                    sources.update(
+                        read_archived_poll(root, assignment, go.session_id, tick, cycle_at_poll)
+                    )
             else:
                 name = f"follow-{poll}"
                 if replay:
@@ -1809,6 +1811,27 @@ def test_ranked_host_first_hit_survives_process_loss(
                 if pending_mark:
                     expected["pending_market_sequence"] = seq + 1
                 assert json.loads(capsys.readouterr().out) == expected
+                for field, foreign in (("origin", {}), ("consumption_id", "foreign")):
+                    preparation_file.write_text(json.dumps(dict(prepared, **{field: foreign})))
+                    with pytest.raises(SystemExit) as stopped:
+                        verify_restart(restart_compare)
+                    assert "PREPARATION_CHANGED" in capsys.readouterr().err
+                preparation_file.write_bytes(preparation_bytes)
+                for name in (
+                    "killstate_events.jsonl",
+                    "simulated_fills.jsonl",
+                    "shutdown_reason.json",
+                ):
+                    stale = root / name
+                    existing = stale.read_bytes() if stale.exists() else None
+                    stale.write_bytes(b"{}\n")
+                    with pytest.raises(SystemExit) as stopped:
+                        verify_restart(restart_compare)
+                    assert "SESSION_TERMINAL_OR_FILLED" in capsys.readouterr().err
+                    if existing is None:
+                        stale.unlink()
+                    else:
+                        stale.write_bytes(existing)
                 assert verify_restart(restart_compare) == 0
                 assert json.loads(capsys.readouterr().out) == expected
                 assert preparation_file.stat().st_ino == initial.st_ino

@@ -2339,7 +2339,7 @@
     {
       "path": "scripts/ops/verify_shadow_restart_replay_v1.py",
       "before_sha256": null,
-      "sha256": "d5f8f75865919ae5eb9cfd5a130ca50f31f254cd7ed7ef350f292a7d78677922"
+      "sha256": "da300f13f1e630a6ac1c4931e7af6d6da595b8a040e1074ba10ae60dffae7cde"
     },
     {
       "path": "scripts/paper_trade_from_orders.py",
@@ -6894,7 +6894,7 @@
     {
       "path": "tests/ops/test_ranked_shadow_first_purchase_v1.py",
       "before_sha256": null,
-      "sha256": "c192625f9a886acbf7a61a97b69c550c335e0cffc9d75b57a98c26c3d09d476b"
+      "sha256": "5bda6acd63f15c8df9a033048819e87c2259885d6574462dab73b7ccc736ecf3"
     },
     {
       "path": "tests/ops/test_ranked_shadow_slot4_pre_tick_v1.py",
