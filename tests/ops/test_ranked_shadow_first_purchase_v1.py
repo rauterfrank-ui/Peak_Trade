@@ -1512,6 +1512,7 @@ def test_ranked_host_first_hit_survives_process_loss(
     tmp_path, monkeypatch, capsys, seconds_into_minute
 ):
     import os
+    from hashlib import sha256
     from urllib.parse import parse_qsl, urlsplit
     from scripts.ops import run_i17_shadow_learning_companion_v1 as cli
     from tests.ops import (
@@ -1553,6 +1554,31 @@ def test_ranked_host_first_hit_survives_process_loss(
         response = quotes.get_json(parts.path, dict(parse_qsl(parts.query)))
         return 200, response.body, {}
 
+    def run_host(prereg, go, material, artifact, root, fetch):
+        return auth.run_productive_wallclock_session_v1(
+            prereg=prereg,
+            go=go,
+            confirm_token=material,
+            artifact_path=artifact,
+            evidence_root=root,
+            expected_repository_sha=auth.REPO_SHA,
+            fingerprint_ledger_path=root.parent / "ledger",
+            transport=auth.EeaPublicMdTransportV1(
+                fetcher=fetch,
+                sleep=clock.sleep,
+                environ={},
+                venue_instrument_id=scope.native_id,
+            ),
+            instrument_card_selection_root=profile,
+            runtime_config=auth.WallclockRuntimeConfigV1(
+                max_cycles=18, max_session_duration_seconds=6, min_quality_window_seconds=0
+            ),
+            clock_wall=clock.time,
+            clock_mono=clock.monotonic,
+            sleep=clock.sleep,
+            repo_root=REPO,
+        )
+
     append = WallclockEvidenceWriterV1.append_event
 
     def crash_after_append(writer, name, payload):
@@ -1564,29 +1590,7 @@ def test_ranked_host_first_hit_survives_process_loss(
     if pid == 0:
         try:
             monkeypatch.setattr(WallclockEvidenceWriterV1, "append_event", crash_after_append)
-            result = auth.run_productive_wallclock_session_v1(
-                prereg=prereg,
-                go=go,
-                confirm_token=material,
-                artifact_path=artifact,
-                evidence_root=root,
-                expected_repository_sha=auth.REPO_SHA,
-                fingerprint_ledger_path=tmp_path / "ledger",
-                transport=auth.EeaPublicMdTransportV1(
-                    fetcher=fetch,
-                    sleep=clock.sleep,
-                    environ={},
-                    venue_instrument_id=scope.native_id,
-                ),
-                instrument_card_selection_root=profile,
-                runtime_config=auth.WallclockRuntimeConfigV1(
-                    max_cycles=18, max_session_duration_seconds=6, min_quality_window_seconds=0
-                ),
-                clock_wall=clock.time,
-                clock_mono=clock.monotonic,
-                sleep=clock.sleep,
-                repo_root=REPO,
-            )
+            result = run_host(prereg, go, material, artifact, root, fetch)
             (tmp_path / "failure").write_text(repr(result.blockers))
         except Exception as exc:
             (tmp_path / "failure").write_text(repr(exc))
@@ -1620,6 +1624,116 @@ def test_ranked_host_first_hit_survives_process_loss(
     assert report["side"] == "long" and report["status"] == "HISTORICAL_FIRST_HIT"
     assert report["receipt"] == cycle["ranked_first_hit"]
     assert report["runtime_authorization_effect"] == "NONE"
+
+    # Rebuild the stopped host from the originally captured GET bodies in a separate
+    # fixture session directory. The regular entrypoint still consumes its own test token.
+    from src.ops import ranked_swap_shadow_observation_v1 as swaps
+
+    def rows(path):
+        return [json.loads(line) for line in path.read_bytes().splitlines()]
+
+    archived = rows(root / "market_data_sequence.jsonl")
+    collect = swaps.collect_ranked_swap_observation_v1
+
+    def replay_or_control(directory, replay):
+        nonlocal clock, quotes
+        clock = FakeClock(wall=start)
+        quotes = RecordedQuotes(slot.instrument, start)
+        directory.mkdir()
+        reg, grant, _, token, _ = auth._issue_bundle(directory, venue_instrument_id=scope.native_id)
+        attestation = auth._write_v2_for_prereg(directory, prereg=reg, token=token)
+        dest = Path(reg.evidence_root)
+        poll = 0
+        sources = {}
+        verified = False
+
+        def collect_poll(assignment, output, clock, *, transport):
+            nonlocal poll
+            poll += 1
+            sources.clear()
+            if poll <= seq:
+                original = root.parent / archived[poll - 1]["swap_public_facts"]["relative_receipt"]
+                folder = original.parent
+                name = folder.name
+                if replay:
+                    receipts = json.loads(original.read_bytes())
+                    inputs = json.loads((folder / "card-inputs.json").read_bytes())
+                    for label, receipt in {
+                        **receipts,
+                        "card-fx": inputs["fx"],
+                        **inputs["windows"],
+                    }.items():
+                        source_dir = (
+                            folder.parent / inputs["window_directory"]
+                            if label in inputs["windows"]
+                            else folder
+                        )
+                        raw = (source_dir / (label + ".json")).read_bytes()
+                        assert sha256(raw).hexdigest() == receipt["sha256"]
+                        sources[receipt["path"], tuple(sorted(receipt["query"].items()))] = raw
+            else:
+                name = f"follow-{poll}"
+                if replay:
+                    assert verified
+            return collect(assignment, output.with_name(name), clock, transport=transport)
+
+        def fetch_follow(url, method, headers, timeout):
+            parts = urlsplit(url)
+            if replay and 0 < poll <= seq:
+                return 200, sources[parts.path, tuple(sorted(parse_qsl(parts.query)))], {}
+            if poll == seq + 1:
+                # The exchange redelivers the hit while the receipt clock advances.
+                saved = clock.wall
+                clock.wall = archived[-1]["event_ts_unix"]
+                try:
+                    return fetch(url, method, headers, timeout)
+                finally:
+                    clock.wall = saved
+            return fetch(url, method, headers, timeout)
+
+        def verify_boundary(writer, name, payload):
+            nonlocal verified
+            append(writer, name, payload)
+            if replay and name == "bridge_cycle_ledger.jsonl" and payload.get("ranked_first_hit"):
+                compare = [*args, "--replay-evidence-root", str(dest)]
+                earlier_mark = (
+                    dest.parent / archived[0]["swap_public_facts"]["relative_receipt"]
+                ).with_name("mark.json")
+                raw = earlier_mark.read_bytes()
+                earlier_mark.write_bytes(raw + b" ")
+                with pytest.raises(SystemExit) as stopped:
+                    cli.main(compare)
+                assert stopped.value.code == 2 and "SOURCE_CHANGED" in capsys.readouterr().err
+                earlier_mark.write_bytes(raw)
+                assert cli.main(compare) == 0
+                assert json.loads(capsys.readouterr().out) == dict(
+                    report, replay_verified_through=seq
+                )
+                verified = True
+
+        with monkeypatch.context() as local:
+            local.setattr(swaps, "collect_ranked_swap_observation_v1", collect_poll)
+            local.setattr(WallclockEvidenceWriterV1, "append_event", verify_boundary)
+            run_host(reg, grant, token, attestation, dest, fetch_follow)
+        assert not replay or verified
+        market = rows(dest / "market_data_sequence.jsonl")
+        completed = rows(dest / "bridge_cycle_ledger.jsonl")
+        assert market[seq]["event_ts_unix"] == market[seq - 1]["event_ts_unix"]
+        assert all(c["shadow_decision_timing"]["market_sequence"] != seq + 1 for c in completed)
+        following = next(
+            c for c in completed if c["shadow_decision_timing"]["market_sequence"] == seq + 2
+        )
+        assert following["fill"]["side"] == "BUY"
+        assert rows(dest / "bridge_fill_ledger.jsonl").count(following["fill"]) == 1
+        return following["decision_id"], following["fill"]
+
+    assert replay_or_control(tmp_path / "replay", True) == replay_or_control(
+        tmp_path / "control", False
+    )
+
+    with pytest.raises(SystemExit) as stopped:
+        cli.main([*args, "--replay-evidence-root", str(tmp_path / "replay/evidence")])
+    assert stopped.value.code == 2 and "ALREADY_FILLED" in capsys.readouterr().err
 
     # Tampering with the archived mark or duplicating the completed cycle invalidates readback.
     tick = json.loads((root / "market_data_sequence.jsonl").read_bytes().splitlines()[-1])
