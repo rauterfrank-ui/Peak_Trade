@@ -16,6 +16,7 @@ from src.ops.current_mf_n5_durable_lane_assignment_persistence_v1.persistence_v1
 from src.ops.governed_futures_universe_producer_v1.models_v1 import GovernedUniverseInstrumentV1
 from src.ops.current_mf_n5_isolated_lane_instance_topology_v1.constants_v1 import (
     FIXED_RANK_ASSIGNMENT_POLICY,
+    INITIAL_ASSIGNMENT_POLICY,
     SHADOW_SLOT4_SUCCESSOR_POLICY,
 )
 from src.ops.governed_futures_universe_producer_v1.persistence_v1 import (
@@ -106,13 +107,23 @@ def _read_ranked_run_slot_v1(config, *, fixed_original_only):
     receipt = load_completed_selection_publication_v1(topology)
     policy = receipt["topology"]["initial_assignment_policy"] if receipt else None
     successor = policy == SHADOW_SLOT4_SUCCESSOR_POLICY
+    global_assignment = policy == INITIAL_ASSIGNMENT_POLICY
+    if global_assignment and (fixed_original_only or config.get("assignment_policy") != policy):
+        raise ValueError("RANKED_SLOT_GLOBAL_PUBLICATION_NOT_REQUESTED")
+    if config.get("assignment_policy") == INITIAL_ASSIGNMENT_POLICY and not global_assignment:
+        raise ValueError("RANKED_SLOT_GLOBAL_PUBLICATION_REQUIRED")
     if successor and fixed_original_only:
         raise ValueError("SHADOW_SLOT4_FIXED_PREDECESSOR_REQUIRED")
     recovered = recover_durable_lane_assignment_v1(
         topology_state_root_base=topology, recovery_mode=RECOVERY_MODE_RESTART
     )
     if (
-        policy not in (FIXED_RANK_ASSIGNMENT_POLICY, SHADOW_SLOT4_SUCCESSOR_POLICY)
+        policy
+        not in (
+            INITIAL_ASSIGNMENT_POLICY,
+            FIXED_RANK_ASSIGNMENT_POLICY,
+            SHADOW_SLOT4_SUCCESSOR_POLICY,
+        )
         or not recovered
         or receipt["transition_id"] != source["transition_id"]
         or receipt["topology_digest"] != topology_integrity_digest_v1(recovered.to_dict())
@@ -151,7 +162,7 @@ def _read_ranked_run_slot_v1(config, *, fixed_original_only):
         or (s.instrument_id, s.venue_native_id) != identity
         or slot.canonical_instrument_id != s.instrument_id
         or ranks != [s.selected_rank]
-        or (not successor and ranks != [int(lane.split("_")[1])])
+        or (policy == FIXED_RANK_ASSIGNMENT_POLICY and ranks != [int(lane.split("_")[1])])
         or len(rows) != 1
         or (s.selection_id, s.integrity_digest)
         != (source["selection_id"], source["selection_digest"])
@@ -168,7 +179,7 @@ def _read_ranked_run_slot_v1(config, *, fixed_original_only):
         or load_pending_selection_publication_v1(topology)
     ):
         raise ValueError("RANKED_SLOT_ORIGINAL_REFERENCE_MISMATCH")
-    if not fixed_original_only and not successor and lane == "LANE_4":
+    if not fixed_original_only and policy == FIXED_RANK_ASSIGNMENT_POLICY and lane == "LANE_4":
         from src.ops.ranked_shadow_slot4_successor_v1 import successor_root_v1
 
         child = successor_root_v1(topology)

@@ -1449,7 +1449,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "830a1f2d7d4cf111e994b2b1df6b05185111c9e2e85e1ec306a3542efc5cda97"
+      "sha256": "3705bc904adb5b89f3866d2a39487c88d11f6ea38b6b89eb1484f79255b2926d"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -4549,7 +4549,7 @@
     {
       "path": "src/ops/ranked_slot_run_source_v1.py",
       "before_sha256": null,
-      "sha256": "02eacf0e5e871b08f2cbf424cd180dc22a2d6e1372f90271436b5428713b45ce"
+      "sha256": "b77928d28c0cf797d77cbe82694d2b7e2094510dbb97c2c389e0c0dd9fb8d7ff"
     },
     {
       "path": "src/ops/ranked_swap_shadow_observation_v1.py",
