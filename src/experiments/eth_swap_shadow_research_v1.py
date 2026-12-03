@@ -213,7 +213,101 @@ def _open(loc):
     return ws, plan, units
 
 
-def _measure(plan, tape, known):
+def _session_row(role, payload, close):
+    rows = payload["data"]
+    if payload["code"] != "0" or not rows:
+        raise ValueError("ETH_SHADOW_SESSION_RESPONSE_INVALID")
+    close_ms = close.value // 1_000_000
+    if role == "funding":
+        eligible = [
+            row
+            for row in rows
+            if row["instId"] == scheduled.source.NATIVE
+            and int(row["fundingTime"]) <= close_ms - 60000
+        ]
+        if not eligible:
+            raise ValueError("ETH_SHADOW_FUNDING_NOT_KNOWN")
+        return max(eligible, key=lambda row: int(row["fundingTime"]))
+    selected = [row for row in rows if int(row[0]) == close_ms - 60000]
+    if len(selected) != 1 or not scheduled.source.okx._candle_is_final(selected[0]):
+        raise ValueError("ETH_SHADOW_FINAL_MINUTE_REQUIRED")
+    return selected[0]
+
+
+def observe_minute_v1(loc):
+    """Record only the minute that has just closed. A missed minute cannot be backfilled."""
+    _, plan, _ = _open(loc)
+    owner = _owner(loc.original_run, loc.root)
+    with owner.lease_v1():
+        first, last, _ = _check_window(plan)
+        started = pd.Timestamp(_now())
+        close = started.floor("min")
+        if not first <= close <= last:
+            raise ValueError("ETH_SHADOW_OUTSIDE_OBSERVATION_WINDOW")
+        path = owner.safe_path_v1(Path("observations") / f"{close.value}.json")
+        if path.exists():
+            return read_v1(path)
+        responses = {}
+        limiter = scheduled.source.okx.RateLimiter()
+        for role, (endpoint, instrument) in scheduled.source.SERIES.items():
+            query = {"instId": instrument, "limit": "3", "after": str(close.value // 1_000_000)}
+            if role != "funding":
+                query["bar"] = "1m"
+            raw, _ = scheduled.source.read_page(endpoint, query, limiter)
+            _session_row(role, json.loads(raw), close)
+            responses[role] = raw.decode("utf-8")
+        received = _now()
+        if not started <= pd.Timestamp(received) < close + MINUTE:
+            raise ValueError("ETH_SHADOW_OBSERVATION_TOO_LATE")
+        record = dict(
+            plan=loc.plan_digest,
+            close=close.isoformat(),
+            requested=started.isoformat(),
+            received=received,
+            responses=responses,
+        )
+        publish_v1(path, record)
+        return record
+
+
+def _check_session(owner, plan, manifest, tape, first, last):
+    indexed = {role: {} for role in scheduled.source.SERIES}
+    for page in manifest["pages"]:
+        role = page["name"].split("_")[0]
+        if role not in indexed:
+            continue
+        for row in json.loads((tape / page["name"]).read_bytes())["data"]:
+            stamp = int(row["fundingTime"] if role == "funding" else row[0])
+            indexed[role][stamp] = row
+    ids = []
+    for close in pd.date_range(first, last, freq="min"):
+        path = owner.safe_path_v1(Path("observations") / f"{close.value}.json")
+        if not path.exists():
+            raise ValueError("ETH_SHADOW_ORIGINAL_MINUTE_MISSING")
+        sample = read_v1(path)
+        if (
+            sample["plan"] != digest_v1(plan)
+            or sample["close"] != close.isoformat()
+            or set(sample["responses"]) != set(indexed)
+            or not close
+            <= pd.Timestamp(sample["requested"])
+            <= pd.Timestamp(sample["received"])
+            < close + MINUTE
+        ):
+            raise ValueError("ETH_SHADOW_SESSION_BINDING_MISMATCH")
+        minute = close.value // 1_000_000 - 60000
+        for role, raw in sample["responses"].items():
+            row = _session_row(role, json.loads(raw), close)
+            key = minute
+            if role == "funding":
+                key = max((t for t in indexed[role] if t <= minute), default=None)
+            if indexed[role].get(key) != row:
+                raise ValueError("ETH_SHADOW_SESSION_AND_DELIVERY_DIFFER")
+        ids.append(digest_v1(sample))
+    return digest_v1(ids)
+
+
+def _measure(owner, plan, tape, known):
     start, end, midnight = _check_window(plan)
     manifest, bars = scheduled.read_delivery(tape, digest_v1(plan), plan["revision"])
     if pd.Timestamp(manifest["run_created_at"]) != midnight or any(
@@ -224,6 +318,7 @@ def _measure(plan, tape, known):
         for p in manifest["pages"]
     ):
         raise ValueError("ETH_SHADOW_TAPE_CLOCK_MISMATCH")
+    session_digest = _check_session(owner, plan, manifest, tape, start, end)
     frame = bars.loc[start:end].copy()
     if not frame.index.equals(pd.date_range(start, end, freq="min")):
         raise ValueError("ETH_SHADOW_TAPE_WINDOW_MISMATCH")
@@ -257,7 +352,9 @@ def _measure(plan, tape, known):
             trades=0 if trades is None else len(trades),
             net_return=float((equity.iloc[-1] - equity.iloc[0]) / profile["initial"]),
         )
-    return dict(plan=digest_v1(plan), tape=digest_v1(manifest), profiles=measured)
+    return dict(
+        plan=digest_v1(plan), tape=digest_v1(manifest), session=session_digest, profiles=measured
+    )
 
 
 def capture_v1(loc):
@@ -285,7 +382,7 @@ def capture_v1(loc):
                 )
                 scheduled.read_delivery(staged, loc.plan_digest, plan["revision"])
                 staged.rename(tape)
-        measured = _measure(plan, tape, _now())
+        measured = _measure(owner, plan, tape, _now())
         receipt = dict(measured, known_at=_now())
         publish_v1(sealed, receipt)
         publish_v1(path, receipt)
@@ -299,7 +396,7 @@ def _verified_gap(loc):
     sealed = owner.safe_path_v1("receipt.json")
     if not sealed.exists() or read_v1(sealed) != receipt:
         raise ValueError("ETH_SHADOW_UNVERIFIED_RECEIPT")
-    measured = _measure(plan, owner.safe_path_v1("public-market-pages"), receipt["known_at"])
+    measured = _measure(owner, plan, owner.safe_path_v1("public-market-pages"), receipt["known_at"])
     if receipt != dict(measured, known_at=receipt["known_at"]) or pd.Timestamp(
         receipt["known_at"]
     ) > pd.Timestamp(_now()):
@@ -374,7 +471,7 @@ def return_to_meta_v1(loc):
 
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("action", choices=("register", "capture", "meta"))
+    cli.add_argument("action", choices=("register", "observe", "capture", "meta"))
     cli.add_argument("--run", type=Path, required=True)
     cli.add_argument("--root", type=Path, required=True)
     cli.add_argument("--experiment-id")
@@ -390,6 +487,7 @@ if __name__ == "__main__":
         if not args.plan_digest:
             cli.error("capture and meta require --plan-digest")
         loc = ShadowResearchArchiveV1(args.run, args.root, args.plan_digest)
-        print(
-            json.dumps(dict((capture_v1 if args.action == "capture" else return_to_meta_v1)(loc)))
-        )
+        action = {"observe": observe_minute_v1, "capture": capture_v1, "meta": return_to_meta_v1}[
+            args.action
+        ]
+        print(json.dumps(dict(action(loc))))
