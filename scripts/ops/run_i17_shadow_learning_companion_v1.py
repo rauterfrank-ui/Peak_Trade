@@ -466,8 +466,28 @@ def main(argv=None):
         mode.add_argument(
             "--ranked-slot-config", type=Path, help="Published N5 scope for a swap observation"
         )
+    observe.add_argument(
+        "--restart-authorization",
+        type=Path,
+        help="Supervise this observation using the advance-bound successor grant",
+    )
+    observe.add_argument(
+        "--restart-confirm-token-file",
+        type=Path,
+        help="File containing the successor confirmation token",
+    )
+    observe.add_argument(
+        "--restart-worker", choices=("original", "successor"), help=argparse.SUPPRESS
+    )
     args = parser.parse_args(argv)
     try:
+        if args.mode == "observe" and (
+            args.restart_authorization or args.restart_confirm_token_file or args.restart_worker
+        ):
+            import sys
+            from scripts.ops.shadow_restart_process_v1 import run_command
+
+            return run_command(args, sys.argv[1:] if argv is None else argv)
         if args.mode in {"inspect-ranked-first-hit", "prepare-ranked-restart"}:
             from src.ops.ranked_shadow_first_purchase_v1 import (
                 inspect_ranked_first_hit_v1,

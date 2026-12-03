@@ -152,6 +152,12 @@ def build_parser() -> argparse.ArgumentParser:
     tok.add_argument("--candidate-plan", type=Path)
     for mode in (pr, tok):
         mode.add_argument(
+            "--shadow-restart-authorization",
+            type=Path,
+            help="Pin a separately issued one-use authorization for Slot 4 crash recovery before start.",
+        )
+
+        mode.add_argument(
             "--instrument",
             choices=tuple(s.native_id for s in (ETH_I17, SOPH_I17, *RANKED_SWAP_SCOPES)),
             default=ETH_I17.native_id,
@@ -201,6 +207,26 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     now = time.time()
+    restart_digest = None
+    restart_path = getattr(args, "shadow_restart_authorization", None)
+    if restart_path is not None:
+        from src.ops.integrated_paper_shadow_productive_authorization_issuance_and_real_network_execution_v1.productive_preregistration_producer_v1 import (
+            read_shadow_restart_grant,
+        )
+
+        try:
+            if args.instrument != "PIEVERSE-USDT-SWAP":
+                raise ValueError("SHADOW_RESTART_SCOPE_INVALID")
+            grant, _ = read_shadow_restart_grant(
+                restart_path,
+                session=args.session_id,
+                repository_sha=args.expected_repository_sha,
+                now=now,
+            )
+            restart_digest = grant.integrity_digest
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            print(json.dumps({"ok": False, "blockers": [str(exc)]}))
+            return 2
     candidate_digest = None
     candidate_path = getattr(args, "candidate_plan", None)
     if candidate_path is not None and args.command in {"issue-confirm-token", "preregister"}:
@@ -254,6 +280,7 @@ def main(argv: list[str] | None = None) -> int:
             approval_identity=args.approval_identity,
             confirm_token=placeholder,
             candidate_plan_digest=candidate_digest,
+            restart_authorization_digest=restart_digest,
             venue_instrument_id=args.instrument,
         )
         scope_digest = parse_preregistration_contract_v1(provisional).scope_digest()
@@ -300,6 +327,7 @@ def main(argv: list[str] | None = None) -> int:
                 approval_identity=args.approval_identity,
                 confirm_token=placeholder,
                 candidate_plan_digest=candidate_digest,
+                restart_authorization_digest=restart_digest,
                 venue_instrument_id=args.instrument,
             )
             scope_digest = parse_preregistration_contract_v1(provisional).scope_digest()
@@ -335,6 +363,7 @@ def main(argv: list[str] | None = None) -> int:
             now_unix=now,
             allow_noncanonical_duration=bool(args.allow_noncanonical_duration),
             candidate_plan_digest=candidate_digest,
+            restart_authorization_digest=restart_digest,
             venue_instrument_id=args.instrument,
         )
         print(json.dumps(redact_mapping_for_logs(result.to_dict()), sort_keys=True, indent=2))

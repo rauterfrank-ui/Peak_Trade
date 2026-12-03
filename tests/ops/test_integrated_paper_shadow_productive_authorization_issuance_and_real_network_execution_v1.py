@@ -178,6 +178,8 @@ def _issue_bundle(
     *,
     duration: int = 120,
     candidate_plan_digest=None,
+    restart_authorization_digest=None,
+    session_id="pso_wallclock_prod_test_session_01",
     venue_instrument_id=CANONICAL_INSTRUMENT_ID,
 ):
     from src.ops.integrated_paper_shadow_productive_authorization_issuance_and_real_network_execution_v1.constants_v1 import (
@@ -195,7 +197,7 @@ def _issue_bundle(
     )
 
     # expires_at window must satisfy MIN_TTL_SECONDS (60) independently of session duration
-    sid = "pso_wallclock_prod_test_session_01"
+    sid = session_id
     start = NOW
     end = NOW + max(float(duration), 600.0)
     placeholder = mint_productive_confirm_token_v1()
@@ -210,6 +212,7 @@ def _issue_bundle(
         approval_identity="approver_test",
         confirm_token=placeholder,
         candidate_plan_digest=candidate_plan_digest,
+        restart_authorization_digest=restart_authorization_digest,
         venue_instrument_id=venue_instrument_id,
     )
     scope = parse_preregistration_contract_v1(provisional).scope_digest()
@@ -239,6 +242,7 @@ def _issue_bundle(
         now_unix=NOW,
         allow_noncanonical_duration=duration not in ALLOWED_PRODUCTIVE_DURATIONS,
         candidate_plan_digest=candidate_plan_digest,
+        restart_authorization_digest=restart_authorization_digest,
         venue_instrument_id=venue_instrument_id,
     )
     assert prereg_res.ok, prereg_res.blockers
@@ -1098,3 +1102,53 @@ def test_soph_cannot_reuse_a_lane_free_selection_after_slot_change(tmp_path, mon
     )
     assert result.blockers == ["I17_CARD_SOPH_ORIGINAL_LANE_SOURCES_REQUIRED"]
     assert not evidence.exists()
+
+
+def test_shadow_restart_grant_bound_through_preregistration_cli(tmp_path, monkeypatch, capsys):
+    from scripts.ops import (
+        run_integrated_paper_shadow_productive_authorization_issuance_and_real_network_v1 as cli,
+    )
+
+    successor = tmp_path / "successor"
+    successor.mkdir()
+    _, _, grant, _, path = _issue_bundle(successor, venue_instrument_id="PIEVERSE-USDT-SWAP")
+    monkeypatch.setattr(cli.time, "time", lambda: NOW)
+    out = tmp_path / "original"
+    args = [
+        "preregister",
+        "--session-id",
+        "pso_wallclock_prod_original",
+        "--expected-repository-sha",
+        REPO_SHA,
+        "--planned-duration-seconds",
+        "7200",
+        "--earliest-start-unix",
+        str(NOW),
+        "--expires-at-unix",
+        str(NOW + 7300),
+        "--operator-identity",
+        "operator_test",
+        "--approval-identity",
+        "approver_test",
+        "--output-dir",
+        str(out),
+        "--mint-token-out",
+        str(tmp_path / "original-token"),
+        "--evidence-root",
+        str(tmp_path / "original-evidence"),
+        "--shadow-restart-authorization",
+        str(path),
+        "--instrument",
+        "PIEVERSE-USDT-SWAP",
+    ]
+    assert cli.main([*args[:-1], CANONICAL_INSTRUMENT_ID]) == 2
+    assert not out.exists()
+    assert cli.main(args) == 0
+    contract = parse_preregistration_contract_v1(
+        json.loads((out / "preregistration.json").read_bytes())
+    )
+    assert (
+        "shadow-slot4-restart-v1:" + grant.integrity_digest
+        in contract.strategy_component_identities
+    )
+    assert grant.to_dict() == json.loads(path.read_bytes())

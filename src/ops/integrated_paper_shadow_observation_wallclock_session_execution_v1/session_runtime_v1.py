@@ -749,6 +749,17 @@ class WallclockSessionRuntimeV1:
             self._abort("ABORT_AFTER_CONSUMPTION", str(exc))
             return self._finalize_result(session_id=session_id, incomplete=True)
 
+        shadow_restart = getattr(self.transport, "ranked_shadow_restart", None)
+        if shadow_restart is not None:
+            if (
+                ranked_slot is None
+                or o7_state_root is not None
+                or self.candidate_observation is not None
+            ):
+                raise ValueError("SHADOW_RESTART_OBSERVER_ONLY")
+            prereg, go = shadow_restart.bind(self, ranked_slot, prereg, go)
+            session_id = self.session_id = go.session_id
+
         if o7_state_root is not None:
             self._init_o7_live_ohlcv_bridge_v1(
                 session_id=session_id,
@@ -1049,7 +1060,11 @@ class WallclockSessionRuntimeV1:
                                 self.evidence_root.parent
                                 / "swap-public-facts"
                                 / session_id
-                                / uuid4().hex,
+                                / (
+                                    shadow_restart.directory()
+                                    if shadow_restart is not None
+                                    else uuid4().hex
+                                ),
                                 self.clock_wall,
                                 transport=self.transport,
                             )

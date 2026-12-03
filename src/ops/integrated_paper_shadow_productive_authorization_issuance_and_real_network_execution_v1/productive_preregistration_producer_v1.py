@@ -63,6 +63,75 @@ from src.ops.paper_shadow_observation_operator_go_session_preregistration_v1.pre
 )
 
 
+RESTART_COMPONENT_PREFIX = "shadow-slot4-restart-v1:"
+
+
+def read_shadow_restart_grant(path, *, session, repository_sha, now):
+    """Read the separate, unconsumed successor grant and its issuer-bound scope."""
+    from src.ops.canonical_durable_authorization_lifecycle_and_revocation_v1.authorization_artifact_v2 import (
+        parse_authorization_artifact_v2,
+        validate_authorization_artifact_v2,
+    )
+    from src.ops.paper_shadow_observation_operator_go_session_preregistration_v1.operator_go_contract_v1 import (
+        parse_operator_go_contract_v1,
+        validate_operator_go_contract_v1,
+    )
+
+    from src.ops.canonical_durable_authorization_lifecycle_and_revocation_v1.revocation_registry_v1 import (
+        assert_authorization_consumable_v1,
+    )
+
+    grant = parse_authorization_artifact_v2(json.loads(path.read_bytes()))
+    post = parse_preregistration_contract_v1(
+        json.loads((path.parent / "preregistration.json").read_bytes())
+    )
+    go = parse_operator_go_contract_v1(json.loads((path.parent / "operator_go.json").read_bytes()))
+    checks = (
+        assert_authorization_consumable_v1(
+            evidence_root=Path(post.evidence_root),
+            authorization_id=grant.authorization_id,
+            authorization_digest=grant.integrity_digest,
+            declared_state=grant.state.value,
+            preregistration_id=grant.preregistration_id,
+            preregistration_digest=grant.preregistration_digest,
+            capability=grant.capability,
+            repository_sha=grant.repository_sha,
+            expected_repository_sha=repository_sha,
+            expected_preregistration_id=post.session_id,
+            expected_preregistration_digest=post.scope_digest(),
+        ),
+        validate_preregistration_contract_v1(
+            post, now_unix=now, expected_repository_sha=repository_sha
+        ),
+        validate_operator_go_contract_v1(
+            go, prereg=post, now_unix=now, expected_repository_sha=repository_sha
+        ),
+        validate_authorization_artifact_v2(
+            grant,
+            expected_repository_sha=repository_sha,
+            expected_preregistration_id=post.session_id,
+            expected_preregistration_digest=post.scope_digest(),
+            now_unix=now,
+        ),
+    )
+    if (
+        not all(item.ok for item in checks)
+        or not go.session_execution_authorized
+        or not go.network_authorized
+        or post.fixture_non_authoritative
+        or go.fixture_non_authoritative
+        or post.instrument_allowlist != ("PIEVERSE-USDT-SWAP",)
+        or post.session_id == session
+        or grant.confirm_token_binding_sha256 != post.confirm_token_binding_sha256
+        or not grant.single_use
+        or not grant.no_implicit_resume
+        or grant.confirm_token_digest != post.confirm_token_hash_reference
+        or any(c.startswith(RESTART_COMPONENT_PREFIX) for c in post.strategy_component_identities)
+    ):
+        raise ValueError("SHADOW_RESTART_AUTHORIZATION_INVALID")
+    return grant, post
+
+
 class ProductivePreregistrationError(ValueError):
     """Fail-closed productive preregistration error."""
 
@@ -129,6 +198,7 @@ def build_productive_preregistration_dict_v1(
     config_identity: str = WALLCLOCK_CONFIG_IDENTITY,
     code_identity: str = WALLCLOCK_CODE_IDENTITY,
     candidate_plan_digest: str | None = None,
+    restart_authorization_digest: str | None = None,
     venue_instrument_id: str = CANONICAL_INSTRUMENT_ID,
 ) -> dict[str, Any]:
     instrument = require_i17_shadow_instrument_v1((venue_instrument_id,))
@@ -139,6 +209,12 @@ def build_productive_preregistration_dict_v1(
         if re.fullmatch(r"[0-9a-f]{64}", candidate_plan_digest) is None:
             raise ValueError("I17_CANDIDATE_PLAN_DIGEST_INVALID")
         components.append(CANDIDATE_COMPONENT_PREFIX + candidate_plan_digest)
+    if restart_authorization_digest is not None:
+        if instrument.native_id != "PIEVERSE-USDT-SWAP" or not re.fullmatch(
+            r"[0-9a-f]{64}", restart_authorization_digest
+        ):
+            raise ValueError("SHADOW_RESTART_SCOPE_INVALID")
+        components.append(RESTART_COMPONENT_PREFIX + restart_authorization_digest)
     provisional = {
         "contract_version": "v1",
         "schema_version": PREREGISTRATION_SCHEMA_VERSION,
@@ -238,6 +314,7 @@ def issue_productive_preregistration_v1(
     allow_noncanonical_duration: bool = False,
     purpose: str = "PRODUCTIVE_PAPER_SHADOW_WALLCLOCK_MD_OBSERVE",
     candidate_plan_digest: str | None = None,
+    restart_authorization_digest: str | None = None,
     venue_instrument_id: str = CANONICAL_INSTRUMENT_ID,
 ) -> ProductivePreregistrationIssueResultV1:
     notes = [
@@ -254,6 +331,13 @@ def issue_productive_preregistration_v1(
     if candidate_plan_digest is not None and instrument != ETH_I17:
         return ProductivePreregistrationIssueResultV1(
             ok=False, blockers=["I17_CANDIDATE_INSTRUMENT_SCOPE_MISMATCH"], notes=notes
+        )
+    if restart_authorization_digest is not None and (
+        instrument.native_id != "PIEVERSE-USDT-SWAP"
+        or not re.fullmatch(r"[0-9a-f]{64}", restart_authorization_digest)
+    ):
+        return ProductivePreregistrationIssueResultV1(
+            ok=False, blockers=["SHADOW_RESTART_SCOPE_INVALID"], notes=notes
         )
     now = float(time.time() if now_unix is None else now_unix)
     sid = session_id or new_session_id_v1()
@@ -298,6 +382,7 @@ def issue_productive_preregistration_v1(
         confirm_token=confirm_token,
         purpose=purpose,
         candidate_plan_digest=candidate_plan_digest,
+        restart_authorization_digest=restart_authorization_digest,
         venue_instrument_id=instrument.native_id,
     )
     contract = parse_preregistration_contract_v1(raw)

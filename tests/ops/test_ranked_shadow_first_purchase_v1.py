@@ -1507,13 +1507,20 @@ def test_offline_ranked_shadow_restart(tmp_path, monkeypatch, base, short):
         RankedShadowOfflineReplayV1(journal, resume=pin)
 
 
+@pytest.mark.parametrize("supervised", [False, True], ids=["readback", "supervised"])
 @pytest.mark.parametrize("seconds_into_minute", [0, 59.8])
 @pytest.mark.parametrize("pending_mark", [False, True], ids=["after-first-hit", "after-next-mark"])
 def test_ranked_host_first_hit_survives_process_loss(
-    tmp_path, monkeypatch, capsys, seconds_into_minute, pending_mark
+    tmp_path,
+    monkeypatch,
+    capsys,
+    seconds_into_minute,
+    pending_mark,
+    n1_path_reservation,
+    supervised,
 ):
     import os
-    from hashlib import sha256
+    from scripts.ops.verify_shadow_restart_replay_v1 import read_archived_poll
     from urllib.parse import parse_qsl, urlsplit
     from scripts.ops import run_i17_shadow_learning_companion_v1 as cli
     from tests.ops import (
@@ -1531,7 +1538,20 @@ def test_ranked_host_first_hit_survives_process_loss(
     start = int(OBSERVED_UNIX // 60) * 60 + seconds_into_minute
     monkeypatch.setattr(auth, "NOW", int(start))
     scope = next(s for s in RANKED_SWAP_SCOPES if s.base == "PIEVERSE")
-    prereg, go, _, material, _ = auth._issue_bundle(tmp_path, venue_instrument_id=scope.native_id)
+    successor_root = tmp_path / "successor"
+    successor_root.mkdir()
+    post, _, successor_grant, successor_token, grant_path = auth._issue_bundle(
+        successor_root,
+        venue_instrument_id=scope.native_id,
+        session_id="pso_wallclock_prod_successor_01",
+    )
+    prereg, go, _, material, _ = auth._issue_bundle(
+        tmp_path,
+        venue_instrument_id=scope.native_id,
+        restart_authorization_digest=successor_grant.integrity_digest
+        if supervised or not pending_mark
+        else None,
+    )
     artifact = auth._write_v2_for_prereg(tmp_path, prereg=prereg, token=material)
     _, _, _, make_config = _fixed_shadow_sources(tmp_path / "sources")
     config = dict(make_config("LANE_4"), session_id=go.session_id)
@@ -1604,6 +1624,134 @@ def test_ranked_host_first_hit_survives_process_loss(
         if seen_hit and name == "market_data_sequence.jsonl":
             os._exit(73)
 
+    if supervised:
+        import traceback
+        from scripts.ops.shadow_restart_process_v1 import run_worker, supervise
+
+        stages = []
+
+        def launch(recovering):
+            pid = os.fork()
+            if pid == 0:
+                try:
+                    if not recovering:
+                        monkeypatch.setattr(
+                            WallclockEvidenceWriterV1, "append_event", crash_after_append
+                        )
+                    else:
+                        # Advance the independent fixture clock exactly as the original did.
+                        for line in (
+                            (root / "shadow_restart_inputs.jsonl").read_bytes().splitlines()
+                        ):
+                            key, _ = json.loads(line)
+                            if isinstance(key, list) and key[0] == "sleep":
+                                clock.sleep(key[1])
+
+                    def feeds(*args):
+                        if recovering:
+                            assert json.loads(grant_path.read_bytes())["state"] == "CONSUMED"
+                            assert (root / "shadow_restart_successor.json").is_file()
+                        return fetch(*args)
+
+                    result = run_worker(
+                        root=root,
+                        profile=profile,
+                        grant=grant_path,
+                        recovering=recovering,
+                        original_prereg=prereg,
+                        original_go=go,
+                        original_artifact=artifact,
+                        token_loader=lambda: successor_token if recovering else material,
+                        ledger=tmp_path / "ledger",
+                        revision=auth.REPO_SHA,
+                        transport=auth.EeaPublicMdTransportV1(
+                            fetcher=feeds,
+                            environ={},
+                            sleep=clock.sleep,
+                            venue_instrument_id=scope.native_id,
+                        ),
+                        now=clock.time,
+                        real_network=False,
+                        runtime_options=dict(
+                            runtime_config=auth.WallclockRuntimeConfigV1(
+                                max_cycles=18,
+                                max_session_duration_seconds=6,
+                                min_quality_window_seconds=0,
+                            ),
+                            clock_wall=clock.time,
+                            clock_mono=clock.monotonic,
+                            sleep=clock.sleep,
+                            repo_root=REPO,
+                        ),
+                    )
+                    assert result.ok
+                except BaseException:
+                    (tmp_path / "worker-error").write_text(traceback.format_exc())
+                    os._exit(1)
+                os._exit(0)
+            code = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
+            stages.append((recovering, pid, code))
+            if code == 1:
+                pytest.fail((tmp_path / "worker-error").read_text())
+            return code
+
+        from src.ops.full_core_live_path_composition_root_v1.natural_enter_cross_session_outcome_closure_v1.retention_v1 import (
+            exclusive_v1,
+            OutcomeRetentionError,
+        )
+
+        with exclusive_v1(root.with_name(root.name + ".shadow-restart.lock")):
+            with pytest.raises(OutcomeRetentionError, match="RETENTION_WRITER_BUSY"):
+                run_worker(root=root)
+        assert not root.exists()
+        assert supervise(root, launch) == 0
+        assert [code for _, _, code in stages] == [73, 0]
+        link = json.loads((root / "shadow_restart_successor.json").read_bytes())
+        segment = Path(link["observation_root"])
+        cycles = [
+            json.loads(row)
+            for row in (segment / "bridge_cycle_ledger.jsonl").read_bytes().splitlines()
+        ]
+        fills = [
+            json.loads(row)
+            for row in (segment / "bridge_fill_ledger.jsonl").read_bytes().splitlines()
+        ]
+        assert len(fills) == 1 and fills[0]["side"] == "BUY"
+        assert all(c["session_id"] == go.session_id for c in cycles)
+        assert (
+            len(list((Path(post.evidence_root) / "authorization_consumptions_v1").glob("*.json")))
+            == 1
+        )
+        control = tmp_path / "uninterrupted"
+        control.mkdir()
+        control_pre, control_go, _, control_token, _ = auth._issue_bundle(
+            control,
+            venue_instrument_id=scope.native_id,
+            restart_authorization_digest=successor_grant.integrity_digest,
+        )
+        control_artifact = auth._write_v2_for_prereg(
+            control, prereg=control_pre, token=control_token
+        )
+        control_root = Path(control_pre.evidence_root)
+        assert run_host(
+            control_pre, control_go, control_token, control_artifact, control_root, fetch
+        ).ok
+
+        def ledger_fields(folder, name, fields):
+            return [
+                tuple(json.loads(line)[k] for k in fields)
+                for line in (folder / name).read_bytes().splitlines()
+            ]
+
+        for name, fields in (
+            ("market_data_sequence.jsonl", ("sequence", "event_ts_unix")),
+            ("bridge_fill_ledger.jsonl", ("cycle_index", "side", "quantity", "fill_price", "fee")),
+        ):
+            assert ledger_fields(segment, name, fields) == ledger_fields(control_root, name, fields)
+        with pytest.raises(ValueError, match="NO_INTERRUPTED_SESSION"):
+            supervise(root, launch)
+        return
+
     pid = os.fork()
     if pid == 0:
         try:
@@ -1652,6 +1800,7 @@ def test_ranked_host_first_hit_survives_process_loss(
     assert prepared["pending_market_sequence"] == (seq + 1 if pending_mark else None)
     assert prepared["runtime_authorization_effect"] == "NONE"
     initial = preparation_file.stat()
+    preparation_bytes = preparation_file.read_bytes()
     assert cli.main(restart_args) == 0
     assert (
         json.loads(capsys.readouterr().out) == prepared == json.loads(preparation_file.read_bytes())
@@ -1702,6 +1851,21 @@ def test_ranked_host_first_hit_survives_process_loss(
         return [json.loads(line) for line in path.read_bytes().splitlines()]
 
     archived = rows(root / "market_data_sequence.jsonl")
+    first_inputs = (root.parent / archived[0]["swap_public_facts"]["relative_receipt"]).with_name(
+        "card-inputs.json"
+    )
+    original_inputs = first_inputs.read_bytes()
+    altered = json.loads(original_inputs)
+    altered["fx"]["query"] = {"instId": scope.native_id}
+    first_inputs.write_text(json.dumps(altered))
+    try:
+        with pytest.raises(ValueError, match="ARCHIVED_REQUEST_CHANGED"):
+            read_archived_poll(
+                root, slot, go.session_id, archived[0], dict(cycles[0], ranked_card_inputs=altered)
+            )
+    finally:
+        first_inputs.write_bytes(original_inputs)
+
     collect = swaps.collect_ranked_swap_observation_v1
 
     def replay_or_control(directory, replay):
@@ -1725,25 +1889,11 @@ def test_ranked_host_first_hit_survives_process_loss(
                 folder = original.parent
                 name = folder.name
                 if replay:
-                    receipts = json.loads(original.read_bytes())
-                    inputs = {"windows": {}}
-                    if poll <= seq:
-                        inputs = json.loads((folder / "card-inputs.json").read_bytes())
-                        receipts["card-fx"] = inputs["fx"]
-                    else:
-                        assert not (folder / "card-inputs.json").exists()
-                    for label, receipt in {
-                        **receipts,
-                        **inputs["windows"],
-                    }.items():
-                        source_dir = (
-                            folder.parent / inputs["window_directory"]
-                            if label in inputs["windows"]
-                            else folder
-                        )
-                        raw = (source_dir / (label + ".json")).read_bytes()
-                        assert sha256(raw).hexdigest() == receipt["sha256"]
-                        sources[receipt["path"], tuple(sorted(receipt["query"].items()))] = raw
+                    tick = archived[poll - 1]
+                    cycle_at_poll = cycles[poll - 1] if poll <= seq else None
+                    sources.update(
+                        read_archived_poll(root, assignment, go.session_id, tick, cycle_at_poll)
+                    )
             else:
                 name = f"follow-{poll}"
                 if replay:
@@ -1797,12 +1947,148 @@ def test_ranked_host_first_hit_survives_process_loss(
                 with pytest.raises(SystemExit) as stopped:
                     cli.main(compare)
                 assert stopped.value.code == 2 and "SOURCE_CHANGED" in capsys.readouterr().err
+                from scripts.ops.verify_shadow_restart_replay_v1 import main as verify_restart
+
+                restart_compare = [*restart_args[1:], "--replay-evidence-root", str(dest)]
+                with pytest.raises(SystemExit) as stopped:
+                    verify_restart(restart_compare)
+                assert stopped.value.code == 2 and "SOURCE_CHANGED" in capsys.readouterr().err
                 earlier_mark.write_bytes(raw)
                 assert cli.main(compare) == 0
                 expected = dict(report, replay_verified_through=seq)
                 if pending_mark:
                     expected["pending_market_sequence"] = seq + 1
                 assert json.loads(capsys.readouterr().out) == expected
+                for field, foreign in (("origin", {}), ("consumption_id", "foreign")):
+                    preparation_file.write_text(json.dumps(dict(prepared, **{field: foreign})))
+                    with pytest.raises(SystemExit) as stopped:
+                        verify_restart(restart_compare)
+                    assert "PREPARATION_CHANGED" in capsys.readouterr().err
+                preparation_file.write_bytes(preparation_bytes)
+                for name in (
+                    "killstate_events.jsonl",
+                    "simulated_fills.jsonl",
+                    "shutdown_reason.json",
+                ):
+                    stale = root / name
+                    existing = stale.read_bytes() if stale.exists() else None
+                    stale.write_bytes(b"{}\n")
+                    with pytest.raises(SystemExit) as stopped:
+                        verify_restart(restart_compare)
+                    assert "SESSION_TERMINAL_OR_FILLED" in capsys.readouterr().err
+                    if existing is None:
+                        stale.unlink()
+                    else:
+                        stale.write_bytes(existing)
+                from scripts.ops.verify_shadow_restart_replay_v1 import missing_cycle_evidence
+                from src.ops.wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_hardening_v2.evidence_streams_v2 import (
+                    append_productive_cycle_evidence_streams_v2,
+                )
+
+                last_records = {}
+                append_productive_cycle_evidence_streams_v2(
+                    append_event=last_records.__setitem__,
+                    session_id=go.session_id,
+                    cycle=cycles[-1],
+                )
+                missing = [] if pending_mark else list(last_records)
+                assert verify_restart(restart_compare) == 0
+                assert json.loads(capsys.readouterr().out) == dict(
+                    expected, missing_cycle_evidence=missing
+                )
+                # The writer fsyncs each row separately. Reproduce a valid partial
+                # suffix and a hole using only the isolated process-loss fixture.
+                first, second = list(last_records)[:2]
+                first_path, second_path = root / first, root / second
+                original_rows = first_path.read_bytes(), second_path.read_bytes()
+                if not pending_mark:
+
+                    def append_row(path, name):
+                        with path.open("ab") as stream:
+                            stream.write(
+                                json.dumps(
+                                    last_records[name], sort_keys=True, separators=(",", ":")
+                                ).encode()
+                                + b"\n"
+                            )
+
+                    try:
+                        append_row(second_path, second)
+                        with pytest.raises(ValueError, match="OUT_OF_ORDER"):
+                            missing_cycle_evidence(root, go.session_id, cycles, pending_mark=False)
+                        append_row(first_path, first)
+                        assert (
+                            missing_cycle_evidence(root, go.session_id, cycles, pending_mark=False)
+                            == missing[2:]
+                        )
+                    finally:
+                        first_path.write_bytes(original_rows[0])
+                        second_path.write_bytes(original_rows[1])
+                else:
+                    first_path.write_bytes(original_rows[0].removesuffix(b"\n"))
+                    try:
+                        with pytest.raises(ValueError, match="PARTIAL_LINE"):
+                            missing_cycle_evidence(root, go.session_id, cycles, pending_mark=True)
+                    finally:
+                        first_path.write_bytes(original_rows[0])
+                from scripts.ops import verify_shadow_restart_replay_v1 as restart_tool
+
+                with monkeypatch.context() as simulated:
+                    simulated.setattr(restart_tool, "time", lambda: start + 5)
+                    check_grant = [
+                        *restart_compare,
+                        "--shadow-restart-authorization",
+                        str(grant_path),
+                    ]
+                    if pending_mark:
+                        with pytest.raises(SystemExit):
+                            verify_restart(check_grant)
+                        assert "ADVANCE_GRANT_MISMATCH" in capsys.readouterr().err
+                    else:
+                        assert verify_restart(check_grant) == 0
+                        proof = json.loads(capsys.readouterr().out)["advance_restart_grant"]
+                        assert proof["successor_session_id"] == post.session_id
+                        assert proof["authorization_id"] == successor_grant.authorization_id
+                        simulated.setattr(restart_tool, "time", lambda: proof["original_deadline"])
+                        with pytest.raises(SystemExit):
+                            verify_restart(check_grant)
+                        assert "ADVANCE_GRANT_MISMATCH" in capsys.readouterr().err
+                complete = [*restart_compare, "--complete-cycle-journals"]
+                if missing:
+                    risk_file = root / "risk_telemetry.jsonl"
+                    before = risk_file.read_bytes()
+                    try:
+                        risk_file.write_bytes(before + b"{}\n")
+                        with pytest.raises(SystemExit) as stopped:
+                            verify_restart(complete)
+                        assert "PRE_CYCLE_JOURNAL_CHANGED" in capsys.readouterr().err
+                        assert first_path.read_bytes() == original_rows[0]
+                    finally:
+                        risk_file.write_bytes(before)
+                    pid = os.fork()
+                    if pid == 0:
+
+                        def stop_after_first(writer, name, record):
+                            append(writer, name, record)
+                            os._exit(74)
+
+                        try:
+                            monkeypatch.setattr(
+                                WallclockEvidenceWriterV1, "append_event", stop_after_first
+                            )
+                            verify_restart(complete)
+                        finally:
+                            os._exit(1)
+                    assert os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]) == 74
+                assert verify_restart(complete) == 0
+                assert json.loads(capsys.readouterr().out) == dict(
+                    expected, completed_cycle_evidence=missing[1:], missing_cycle_evidence=[]
+                )
+                saved = {name: (root / name).read_bytes() for name in last_records}
+                assert verify_restart(complete) == 0
+                assert json.loads(capsys.readouterr().out)["completed_cycle_evidence"] == []
+                assert all((root / name).read_bytes() == raw for name, raw in saved.items())
+                assert preparation_file.stat().st_ino == initial.st_ino
                 verified = True
 
         with monkeypatch.context() as local:

@@ -1,0 +1,462 @@
+"""Supervise the opted-in Slot 4 observer and cold-replay its inputs in a successor."""
+
+import base64
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import tempfile
+from time import time
+from uuid import UUID, uuid4
+
+from src.ops.full_core_live_path_composition_root_v1.natural_enter_cross_session_outcome_closure_v1.retention_v1 import (
+    exclusive_v1,
+    immutable_json_v1,
+)
+from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.wallclock_evidence_v1 import (
+    WallclockEvidenceWriterV1,
+)
+from src.ops.nonlive_write_paths_v1 import require_nonlive_write_paths_v1
+from src.ops.ranked_slot_run_source_v1 import read_ranked_shadow_profile_v1
+from src.ops.okx_native_instrument_and_mark_price_runtime_binding_fail_closed_v1.i17_shadow_instrument_v1 import (
+    require_i17_shadow_instrument_v1,
+)
+from src.ops.ranked_shadow_first_purchase_v1 import prepare_interrupted_ranked_session_v1
+from src.ops.paper_shadow_observation_operator_go_session_preregistration_v1.preregistration_contract_v1 import (
+    parse_preregistration_contract_v1,
+)
+from src.ops.paper_shadow_observation_operator_go_session_preregistration_v1.operator_go_contract_v1 import (
+    parse_operator_go_contract_v1,
+)
+
+from scripts.ops.verify_shadow_restart_replay_v1 import _restart_grant, verify_prepared_replay
+
+
+def _read(path):
+    if path != path.resolve() or not path.is_file():
+        raise ValueError(f"SHADOW_RESTART_INVALID_FILE:{path.name}")
+    return json.loads(path.read_bytes())
+
+
+class ShadowRestartProcess:
+    def __init__(self, *, root, profile, grant, recovering, now=time):
+        self.root = root
+        self.profile = profile
+        self.grant = grant
+        self.recovering = recovering
+        self.now = now
+        self.input_path = root / "shadow_restart_inputs.jsonl"
+        self.replaying = recovering
+        self.verified = False
+        self.fresh_mark = False
+        self.continued_cycle = False
+        self.preparation = None
+        self.proof = None
+        self.stream = None
+
+    def prepare(self):
+        scope = _read(self.profile)
+        session = scope["session_id"]
+        slot = read_ranked_shadow_profile_v1(
+            self.profile,
+            require_i17_shadow_instrument_v1((scope["native_instrument_id"],)),
+            session,
+        )
+        self.preparation = prepare_interrupted_ranked_session_v1(self.root, slot, session)
+        self.proof = _restart_grant(
+            self.root,
+            self.grant,
+            session,
+            _read(self.root / "authorization_consumption_record.json"),
+            now=self.now(),
+        )
+        if self.input_path != self.input_path.resolve() or not self.input_path.is_file():
+            raise ValueError("SHADOW_RESTART_INPUTS_MISSING")
+
+    def exchange(self, key, get):
+        if self.replaying:
+            line = self.stream.readline()
+            if not line.endswith(b"\n"):
+                raise ValueError("SHADOW_RESTART_INPUTS_INCOMPLETE")
+            recorded_key, value = json.loads(line)
+            if recorded_key != key:
+                raise ValueError("SHADOW_RESTART_INPUT_SEQUENCE_CHANGED")
+            return value
+        value = get()
+        if not self.recovering and self.stream is not None:
+            self.stream.write(
+                json.dumps([key, value], separators=(",", ":"), allow_nan=False).encode() + b"\n"
+            )
+            self.stream.flush()
+            os.fsync(self.stream.fileno())
+        return value
+
+    def directory(self):
+        name = self.exchange("poll-directory", lambda: uuid4().hex)
+        if UUID(name).hex != name:
+            raise ValueError("SHADOW_RESTART_INVALID_POLL_DIRECTORY")
+        return name
+
+    def bind(self, runtime, slot, prereg, go):
+        # Called by the ranked observer only after the canonical gate has consumed
+        # this process's artifact. The logical session and both grants stay distinct.
+        from src.ops.integrated_paper_shadow_productive_authorization_issuance_and_real_network_execution_v1.productive_preregistration_producer_v1 import (
+            RESTART_COMPONENT_PREFIX,
+        )
+
+        if slot.lane_id != "LANE_4" or slot.instrument.venue_native_inst_id != "PIEVERSE-USDT-SWAP":
+            raise ValueError("SHADOW_RESTART_SCOPE_INVALID")
+        root = self.root
+        if self.recovering:
+            post_root = runtime.evidence_root
+            successor_duration = go.planned_duration_seconds
+            used = _read(post_root / "authorization_consumption_record.json")
+            audit = _read(
+                post_root / "authorization_consumptions_v1" / (used["consumption_id"] + ".json")
+            )
+            prereg = parse_preregistration_contract_v1(_read(root / "prereg.json"))
+            go = parse_operator_go_contract_v1(_read(root / "operator_go.json"))
+            if (
+                used["authorization_id"] != self.proof["authorization_id"]
+                or self.proof["successor_session_id"] != used["session_id"]
+                or RESTART_COMPONENT_PREFIX + audit["authorization_digest_before"]
+                not in prereg.strategy_component_identities
+                or self.now() >= self.proof["original_deadline"]
+            ):
+                raise ValueError("SHADOW_RESTART_CONSUMPTION_CHANGED")
+            self.proof["original_deadline"] = min(
+                self.proof["original_deadline"], used["consumed_at"] + successor_duration
+            )
+            self.segment = post_root / "observation" / "evidence"
+            self.segment.mkdir(parents=True, exist_ok=False)
+            runtime.evidence_root = self.segment
+            runtime.writer = WallclockEvidenceWriterV1(self.segment)
+            runtime.writer.ensure_append_files()
+            # Preserve the three immutable origin inputs required by the logical
+            # Slot 4 checkpoint. Active consumption remains in the POST root.
+            for name in (
+                "authorization_consumption.json",
+                "authorization_consumption_record.json",
+                "repo_sha.txt",
+            ):
+                (self.segment / name).write_bytes((root / name).read_bytes())
+            runtime.instrument_card_selection_root = self.profile
+            self.stream = self.input_path.open("rb")
+            append = runtime.writer.append_event
+
+            def append_replay(name, record):
+                append(name, record)
+                if self.verified:
+                    if name == "market_data_sequence.jsonl":
+                        self.fresh_mark = True
+                    elif self.fresh_mark and name == "bridge_cycle_ledger.jsonl":
+                        self.continued_cycle = True
+                    return
+                if self.replaying and (
+                    (
+                        self.preparation["pending_market_sequence"] is not None
+                        and name == "market_data_sequence.jsonl"
+                        and record["sequence"] == self.preparation["pending_market_sequence"]
+                    )
+                    or (
+                        self.preparation["pending_market_sequence"] is None
+                        and name == "bridge_cycle_ledger.jsonl"
+                        and record.get("ranked_first_hit") == self.preparation["first_hit"]
+                    )
+                ):
+                    verify_prepared_replay(self.profile, root, self.segment, complete_journals=True)
+                    now = self.now()
+                    if self.stream.read(1):
+                        raise ValueError("SHADOW_RESTART_INPUTS_BEYOND_BOUNDARY")
+                    if (
+                        self.preparation["pending_market_sequence"] is not None
+                        and not 0
+                        <= now - record["event_ts_unix"]
+                        <= runtime.config.max_stale_seconds
+                    ):
+                        raise ValueError("SHADOW_RESTART_STALE_PENDING_MARK")
+                    if now >= self.proof["original_deadline"]:
+                        raise ValueError("SHADOW_RESTART_WINDOW_EXPIRED")
+                    immutable_json_v1(
+                        root / "shadow_restart_successor.json",
+                        dict(
+                            self.proof,
+                            consumption_id=used["consumption_id"],
+                            observation_root=str(self.segment),
+                            original_session=prereg.session_id,
+                        ),
+                    )
+                    self.replaying = False
+                    self.verified = True
+
+            runtime.writer.append_event = append_replay
+        else:
+            pinned = RESTART_COMPONENT_PREFIX + _read(self.grant)["integrity_digest"]
+            if runtime.evidence_root != root or pinned not in prereg.strategy_component_identities:
+                raise ValueError("SHADOW_RESTART_NOT_PREREGISTERED")
+            self.stream = self.input_path.open("xb")
+            append = runtime.writer.append_event
+
+            def append_original(name, record):
+                append(name, record)
+                if name == "bridge_fill_ledger.jsonl" and self.stream is not None:
+                    self.stream.close()
+                    self.stream = None
+
+            runtime.writer.append_event = append_original
+
+        wall, mono, sleep = runtime.clock_wall, runtime.clock_mono, runtime.sleep
+        runtime.clock_wall = lambda: self.exchange("wall", wall)
+        runtime.clock_mono = lambda: self.exchange("mono", mono)
+        runtime.sleep = lambda seconds: self.exchange(["sleep", seconds], lambda: sleep(seconds))
+        transport = runtime.transport
+        transport_wall, transport_mono, transport_sleep = (
+            transport.wall_clock,
+            transport.monotonic_clock,
+            transport.sleep,
+        )
+        transport.wall_clock = lambda: self.exchange("transport-wall", transport_wall)
+        transport.monotonic_clock = lambda: self.exchange("transport-mono", transport_mono)
+        transport.sleep = lambda seconds: self.exchange(
+            ["transport-sleep", seconds], lambda: transport_sleep(seconds)
+        )
+        fetch = transport.fetcher
+
+        def fetch_recorded(url, method, headers, timeout):
+            def get():
+                if self.recovering and (
+                    not self.verified or self.now() >= self.proof["original_deadline"]
+                ):
+                    raise ValueError("SHADOW_RESTART_WINDOW_OR_REPLAY_INVALID")
+                status, body, response_headers = fetch(url, method, headers, timeout)
+                return [
+                    status,
+                    base64.b64encode(body).decode(),
+                    {
+                        k: v
+                        for k, v in response_headers.items()
+                        if k.lower() in {"content-type", "retry-after"}
+                    },
+                ]
+
+            status, body, response_headers = self.exchange(["fetch", method, url], get)
+            return status, base64.b64decode(body, validate=True), response_headers
+
+        runtime.transport.fetcher = fetch_recorded
+        if self.recovering:
+            stop = runtime.stop_flag
+            runtime.stop_flag = lambda: stop() or self.now() >= self.proof["original_deadline"]
+        return prereg, go
+
+    def close(self):
+        if self.stream is not None:
+            self.stream.close()
+
+
+@contextmanager
+def process_profile(original, session, recovering):
+    if not recovering:
+        yield original
+        return
+    with tempfile.TemporaryDirectory(prefix="shadow-restart-profile-") as directory:
+        path = Path(directory) / "slot.json"
+        path.write_text(json.dumps(dict(_read(original), session_id=session)))
+        yield path
+
+
+def run_worker(*, root, **options):
+    if root != root.resolve():
+        raise ValueError("SHADOW_RESTART_SCOPE_INVALID")
+    lock = root.with_name(root.name + ".shadow-restart.lock")
+    require_nonlive_write_paths_v1(lock)
+    with exclusive_v1(lock):
+        return _run_worker(root=root, **options)
+
+
+def _run_worker(
+    *,
+    root,
+    profile,
+    grant,
+    recovering,
+    token_loader,
+    original_prereg,
+    original_go,
+    original_artifact,
+    ledger,
+    revision,
+    transport,
+    real_network,
+    runtime_options=None,
+    now=time,
+):
+    from src.ops.integrated_paper_shadow_productive_authorization_issuance_and_real_network_execution_v1.productive_run_entrypoint_v1 import (
+        run_productive_wallclock_session_v1,
+    )
+    from src.ops.integrated_paper_shadow_productive_authorization_issuance_and_real_network_execution_v1.productive_preregistration_producer_v1 import (
+        read_shadow_restart_grant,
+        RESTART_COMPONENT_PREFIX,
+    )
+
+    ctx = ShadowRestartProcess(
+        root=root, profile=profile, grant=grant, recovering=recovering, now=now
+    )
+    post_grant, post = read_shadow_restart_grant(
+        grant, session=original_prereg.session_id, repository_sha=revision, now=now()
+    )
+    post_root = Path(post.evidence_root)
+    if (
+        root != Path(original_prereg.evidence_root)
+        or root != root.resolve()
+        or post_root != post_root.resolve()
+        or original_prereg.fixture_non_authoritative
+        or post.fixture_non_authoritative
+        or root.is_relative_to(post_root)
+        or post_root.is_relative_to(root)
+        or original_prereg.instrument_allowlist != post.instrument_allowlist
+        or original_prereg.expected_repository_sha != revision
+        or RESTART_COMPONENT_PREFIX + post_grant.integrity_digest
+        not in original_prereg.strategy_component_identities
+        or (original_prereg.operator_identity, original_prereg.approval_identity)
+        != (post.operator_identity, post.approval_identity)
+    ):
+        raise ValueError("SHADOW_RESTART_SCOPE_INVALID")
+    from scripts.ops.run_i17_shadow_learning_companion_v1 import _isolated
+
+    _isolated(post_root)
+    require_nonlive_write_paths_v1(root, post_root, grant, ledger)
+    slot = read_ranked_shadow_profile_v1(
+        profile,
+        require_i17_shadow_instrument_v1(original_prereg.instrument_allowlist),
+        original_prereg.session_id,
+    )
+    if (
+        slot.lane_id != "LANE_4"
+        or slot.instrument.venue_native_inst_id != "PIEVERSE-USDT-SWAP"
+        or os.environ.get("PEAK_TRADE_O7_LIVE_OHLCV_BRIDGE_ENABLED") == "1"
+    ):
+        raise ValueError("SHADOW_RESTART_OBSERVER_ONLY")
+    if recovering:
+        if post_root.exists() or (root / "shadow_restart_successor.json").exists():
+            raise ValueError("SHADOW_RESTART_SUCCESSOR_ALREADY_STARTED")
+        ctx.prepare()
+        prereg = post
+        go = parse_operator_go_contract_v1(_read(grant.parent / "operator_go.json"))
+        artifact = grant
+        scope_root = post_root
+    else:
+        if root.exists() or post_root.exists():
+            raise ValueError("SHADOW_RESTART_FRESH_SESSION_REQUIRED")
+        prereg, go, artifact, scope_root = original_prereg, original_go, original_artifact, root
+    transport.ranked_shadow_restart = ctx
+    try:
+        with process_profile(profile, prereg.session_id, recovering) as effective_profile:
+            result = run_productive_wallclock_session_v1(
+                prereg=prereg,
+                go=go,
+                confirm_token=token_loader(),
+                artifact_path=artifact,
+                evidence_root=scope_root,
+                expected_repository_sha=revision,
+                fingerprint_ledger_path=ledger,
+                instrument_card_selection_root=effective_profile,
+                transport=transport,
+                use_real_network=real_network,
+                **(runtime_options or {}),
+            )
+        if recovering and not ctx.continued_cycle:
+            raise ValueError("SHADOW_RESTART_CONTINUATION_UNVERIFIED:" + ",".join(result.blockers))
+        if (
+            not result.ok
+            or result.blockers
+            or (result.session_result or {}).get("terminal_verdict") != "PASS"
+        ):
+            raise ValueError("SHADOW_OBSERVATION_FAILED:" + ",".join(result.blockers))
+        return result
+    finally:
+        ctx.close()
+
+
+def supervise(root, launch):
+    """Cold dispatch: a clean or sealed observation is never run a second time."""
+    if not root.exists():
+        code = launch(False)
+        if code == 0:
+            return 0
+    if not (root / "session.lock").is_file() or any(
+        (root / name).exists()
+        for name in (
+            "terminal_verdict.json",
+            "shutdown_reason.json",
+            "shadow_restart_successor.json",
+        )
+    ):
+        raise ValueError("SHADOW_RESTART_NO_INTERRUPTED_SESSION")
+    return launch(True)
+
+
+def run_command(args, argv):
+    import subprocess
+    from scripts.ops.run_i17_shadow_learning_companion_v1 import REPO, _isolated, _load_token
+    from src.ops.integrated_paper_shadow_productive_authorization_issuance_and_real_network_execution_v1.real_http_fetcher_v1 import (
+        build_real_eea_public_md_transport_v1,
+    )
+    from src.ops.integrated_paper_shadow_productive_authorization_issuance_and_real_network_execution_v1.constants_v1 import (
+        REAL_NETWORK_ENV,
+    )
+    from src.ops.integrated_paper_shadow_productive_authorization_issuance_and_real_network_execution_v1.productive_confirm_token_producer_v1 import (
+        load_confirm_token_from_file_v1,
+    )
+
+    if (
+        args.ranked_slot_config is None
+        or args.restart_authorization is None
+        or args.restart_confirm_token_file is None
+        or os.environ.get(REAL_NETWORK_ENV) != "1"
+        or args.card_selection_root
+        or args.card_lane_sources
+        or args.card_cap24_evidence_root
+    ):
+        raise ValueError("SHADOW_RESTART_OBSERVER_INPUTS_REQUIRED")
+    root = _isolated(args.evidence_root)
+    if args.restart_worker is None:
+        command = [
+            str(REPO / "scripts/pt"),
+            "-m",
+            "scripts.ops.run_i17_shadow_learning_companion_v1",
+            *argv,
+        ]
+        return supervise(
+            root,
+            lambda post: (
+                subprocess.run(
+                    [*command, "--restart-worker", "successor" if post else "original"], cwd=REPO
+                ).returncode
+            ),
+        )
+    recovering = args.restart_worker == "successor"
+    prereg = parse_preregistration_contract_v1(_read(args.preregistration.resolve()))
+    transport, _ = build_real_eea_public_md_transport_v1(
+        environ=os.environ, venue_instrument_id="PIEVERSE-USDT-SWAP"
+    )
+    result = run_worker(
+        root=root,
+        profile=args.ranked_slot_config.resolve(),
+        grant=args.restart_authorization.resolve(),
+        recovering=recovering,
+        token_loader=lambda: (
+            load_confirm_token_from_file_v1(args.restart_confirm_token_file)
+            if recovering
+            else _load_token(args)
+        ),
+        original_prereg=prereg,
+        original_go=parse_operator_go_contract_v1(_read(args.operator_go.resolve())),
+        runtime_options=dict(environ=os.environ, repo_root=REPO),
+        original_artifact=args.authorization_artifact,
+        ledger=args.fingerprint_ledger,
+        revision=args.expected_repository_sha,
+        transport=transport,
+        real_network=True,
+    )
+    print(json.dumps(result.to_dict(), sort_keys=True))
+    return 0
