@@ -463,9 +463,215 @@ def _prepare_predecessor_card_probe(root, profile, slot, monkeypatch, short):
     return check_old_review, check_next_mark
 
 
-def _check_successor_entry(root, profile, slot, inventory, start, short):
+def _check_reentry_worker(tmp_path, profile, slot, start, short, redeliver, monkeypatch):
+    import os
+    import traceback
+    from decimal import Decimal as D
+    from pathlib import Path
+    from urllib.parse import parse_qsl, urlsplit
+    from scripts.ops.shadow_restart_process_v1 import run_worker, supervise
+    from tests.ops import (
+        test_integrated_paper_shadow_productive_authorization_issuance_and_real_network_execution_v1 as auth,
+    )
+    from tests.ops.test_integrated_paper_shadow_observation_wallclock_session_execution_v1 import (
+        FakeClock,
+    )
+    from tests.ops.test_ranked_shadow_first_purchase_v1 import RecordedQuotes, REPO
+    from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.wallclock_evidence_v1 import (
+        WallclockEvidenceWriterV1,
+    )
+
+    tmp_path.mkdir()
+    scope = successor.TARGET
+    monkeypatch.setattr(auth, "NOW", int(start))
+    opposite = "BUY" if short else "SELL"
+    successor_root = tmp_path / "successor"
+    successor_root.mkdir()
+    post, _, successor_grant, successor_token, grant_path = auth._issue_bundle(
+        successor_root,
+        venue_instrument_id=scope.native_id,
+        session_id="pso_wallclock_prod_successor_01",
+    )
+    prereg, go, _, material, _ = auth._issue_bundle(
+        tmp_path,
+        venue_instrument_id=scope.native_id,
+        session_id="new-shadow",
+        restart_authorization_digest=successor_grant.integrity_digest,
+    )
+    artifact = auth._write_v2_for_prereg(tmp_path, prereg=prereg, token=material)
+    root = Path(prereg.evidence_root)
+    clock = FakeClock(wall=start)
+    quotes = RecordedQuotes(slot.instrument, start)
+    row = dict(
+        sample._perp(scope.native_id, base=scope.base, ct_val="1"),
+        maxMktSz="1000",
+        instFamily=f"{scope.base}-USDT",
+    )
+
+    move = -quotes.tick if short else quotes.tick
+    expected_side = "SELL" if short else "BUY"
+
+    # Redeliver the archived candidate mark on the first fresh poll of the successor.
+    hit_mark = tmp_path / "exchange-redelivery.json"
+
+    def fetch(url, method, headers, timeout):
+        parts = urlsplit(url)
+        assert method == "GET"
+        if parts.path.endswith("/instruments"):
+            return 200, json.dumps(dict(code="0", data=[row])).encode(), {}
+        quotes.now = clock.time()
+        poll = round((quotes.now - start) / 0.2)
+        quotes.mark = D("2") + min(poll, 16 - poll) * move
+        if redeliver and parts.path.endswith("/mark-price") and hit_mark.exists():
+            body = hit_mark.read_bytes()
+            event_time = int(json.loads(body)["data"][0]["ts"]) / 1000
+            if round((quotes.now - event_time) / 0.2) == 1:
+                return 200, body, {}
+        response = quotes.get_json(parts.path, dict(parse_qsl(parts.query)))
+        return 200, response.body, {}
+
+    append = WallclockEvidenceWriterV1.append_event
+
+    def crash_after_append(writer, name, payload):
+        append(writer, name, payload)
+        if name == "bridge_cycle_ledger.jsonl" and payload.get("ranked_first_hit", {}).get(
+            "body", {}
+        ).get("prior_fill_ids"):
+            tick = json.loads((root / "market_data_sequence.jsonl").read_bytes().splitlines()[-1])
+            receipt = root.parent / tick["swap_public_facts"]["relative_receipt"]
+            hit_mark.write_bytes(receipt.with_name("mark.json").read_bytes())
+            os._exit(73)
+
+    stages = []
+
+    def launch(recovering):
+        pid = os.fork()
+        if pid == 0:
+            try:
+                if not recovering:
+                    monkeypatch.setattr(
+                        WallclockEvidenceWriterV1, "append_event", crash_after_append
+                    )
+                else:
+                    # Advance the independent fixture clock exactly as the original did.
+                    for line in (root / "shadow_restart_inputs.jsonl").read_bytes().splitlines():
+                        key, _ = json.loads(line)
+                        if isinstance(key, list) and key[0] == "sleep":
+                            clock.sleep(key[1])
+
+                def feeds(*args):
+                    if recovering:
+                        assert json.loads(grant_path.read_bytes())["state"] == "CONSUMED"
+                        assert (root / "shadow_restart_successor.json").is_file()
+                    return fetch(*args)
+
+                result = run_worker(
+                    root=root,
+                    profile=profile,
+                    grant=grant_path,
+                    recovering=recovering,
+                    original_prereg=prereg,
+                    original_go=go,
+                    original_artifact=artifact,
+                    token_loader=lambda: successor_token if recovering else material,
+                    ledger=tmp_path / "ledger",
+                    revision=auth.REPO_SHA,
+                    transport=auth.EeaPublicMdTransportV1(
+                        fetcher=feeds,
+                        environ={},
+                        sleep=clock.sleep,
+                        venue_instrument_id=scope.native_id,
+                    ),
+                    now=clock.time,
+                    real_network=False,
+                    runtime_options=dict(
+                        runtime_config=auth.WallclockRuntimeConfigV1(
+                            max_cycles=22,
+                            max_session_duration_seconds=8,
+                            min_quality_window_seconds=0,
+                        ),
+                        clock_wall=clock.time,
+                        clock_mono=clock.monotonic,
+                        sleep=clock.sleep,
+                        repo_root=REPO,
+                    ),
+                )
+                assert result.ok
+            except BaseException:
+                (tmp_path / "worker-error").write_text(traceback.format_exc())
+                os._exit(1)
+            os._exit(0)
+        code = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
+        stages.append((recovering, pid, code))
+        if not recovering and code == 73:
+            from src.ops.ranked_shadow_first_purchase_v1 import (
+                prepare_interrupted_ranked_session_v1,
+            )
+
+            journal = root / "simulated_fills.jsonl"
+            history = journal.read_bytes()
+            journal.write_bytes(history + history.splitlines(keepends=True)[0])
+            with pytest.raises(ValueError, match="SHADOW_REENTRY_FILL_HISTORY_CHANGED"):
+                prepare_interrupted_ranked_session_v1(root, slot, go.session_id)
+            assert not (root / "ranked_shadow_restart_preparation_v1.json").exists()
+            journal.write_bytes(history)
+
+        if code == 1:
+            pytest.fail((tmp_path / "worker-error").read_text())
+        return code
+
+    assert not root.exists()
+    assert supervise(root, launch) == 0
+    assert [code for _, _, code in stages] == [73, 0]
+    link = json.loads((root / "shadow_restart_successor.json").read_bytes())
+    segment = Path(link["observation_root"])
+    cycles = [
+        json.loads(row) for row in (segment / "bridge_cycle_ledger.jsonl").read_bytes().splitlines()
+    ]
+    fills = [
+        json.loads(row) for row in (segment / "bridge_fill_ledger.jsonl").read_bytes().splitlines()
+    ]
+    original_fills = list(
+        map(json.loads, (root / "bridge_fill_ledger.jsonl").read_bytes().splitlines())
+    )
+    assert len(original_fills) == 2 and fills[:2] == original_fills
+    assert len(fills) == len({fill["fill_id"] for fill in fills}) == 3
+    assert [f["side"] for f in fills] == [expected_side, opposite, opposite]
+    (hit,) = [
+        c for c in cycles if c.get("ranked_first_hit", {}).get("body", {}).get("prior_fill_ids")
+    ]
+    (reentry,) = [c for c in cycles if c.get("fill_id") == fills[-1]["fill_id"]]
+    assert (
+        reentry["ranked_shadow_first_purchase"]["entry"]["previous_exit_fill_id"]
+        == fills[1]["fill_id"]
+    )
+    assert reentry["shadow_decision_timing"]["market_sequence"] == hit["ranked_first_hit"]["body"][
+        "market_sequence"
+    ] + (2 if redeliver else 1)
+    state_key = "bull_confirmation_state" if short else "bear_confirmation_state"
+    assert (
+        hit["ranked_first_hit"]["body"]["confirmation"][state_key][
+            "distinct_confirmation_observation_count"
+        ]
+        == 1
+    )
+    assert (
+        reentry["ranked_shadow_first_purchase"]["confirmation"]["progress"][
+            "distinct_confirmation_observation_count"
+        ]
+        == 2
+    )
+    assert json.loads(grant_path.read_bytes())["state"] == "CONSUMED"
+    with pytest.raises(ValueError, match="SHADOW_RESTART_NO_INTERRUPTED_SESSION"):
+        supervise(root, lambda _: pytest.fail("Consumed restart grant was dispatched twice"))
+    assert (
+        len(list((Path(post.evidence_root) / "authorization_consumptions_v1").glob("*.json"))) == 1
+    )
+
+
+def _check_successor_entry(root, profile, slot, inventory, start, short, repeat_reentry_mark):
     from decimal import Decimal
-    from tests.ops.test_ranked_shadow_first_purchase_v1 import prepare_ranked_entry
+    from tests.ops.test_ranked_shadow_first_purchase_v1 import RedeliveredMark, prepare_ranked_entry
 
     step, _, state, quotes, move = prepare_ranked_entry(
         root,
@@ -475,6 +681,7 @@ def _check_successor_entry(root, profile, slot, inventory, start, short):
         start=start,
         price=Decimal("2"),
         short=short,
+        transport=RedeliveredMark(slot.instrument, start),
     )
     state.typed_volatility_cmc_binding_host = None
     state.mid_prices = []
@@ -570,6 +777,55 @@ def _check_successor_entry(root, profile, slot, inventory, start, short):
     assert blocked.bridge_cycle is None
     assert blocked.labels["deferred_card"]["reasons"] == ["NON_POSITIVE_RATE"]
     assert state.card_confirmation is None and state.fill_ledger == [opening, closing]
+    # Continue the same session and book the opposite side only after fresh confirmation.
+    quotes.usdt_per_usdc = "1.04"
+    first_reentry_hit = None
+    for recovery_index in range(next_index + 2, next_index + 10):
+        quotes.now = start + recovery_index * 0.2
+        if quotes.repeat_mark:
+            latest = root / state.session_id / "instrument-cards" / slot.lane_id / "latest.json"
+            card_before = latest.read_bytes()
+            confirmation_before = state.card_confirmation.to_dict()
+            repeated = step(recovery_index)
+            assert repeated.bridge_cycle is None
+            assert "duplicate" in repeated.labels["deferred_card"]["reasons"][0]
+            assert state.card_confirmation.to_dict() == confirmation_before
+            assert latest.read_bytes() == card_before
+            assert state.card_position_scope is None and state.fill_ledger == [opening, closing]
+            quotes.repeat_mark = False
+            continue
+        quotes.mark -= adverse_move
+        recovered = step(recovery_index).bridge_cycle
+        assert recovered is not None
+        new_review = recovered["instrument_card_entry_review"]
+        assert recovered["ranked_card_inputs"]["assignment"] == slot.reference()
+        assert new_review["card_version"] != review["card_version"]
+        if recovered.get("fill"):
+            break
+        assert state.card_position_scope is None and state.fill_ledger == [opening, closing]
+        carrier = state.card_confirmation
+        if carrier:
+            candidate = (
+                carrier.bull_confirmation_state if short else carrier.bear_confirmation_state
+            )
+            if candidate.distinct_confirmation_observation_count == 1:
+                assert first_reentry_hit is None
+                first_reentry_hit = (recovery_index, new_review["card_version"])
+                quotes.repeat_mark = repeat_reentry_mark
+    else:
+        pytest.fail("No successor reentry after entry FX recovered")
+
+    reopened = recovered["fill"]
+    assert first_reentry_hit is not None
+    assert recovery_index - first_reentry_hit[0] == (2 if repeat_reentry_mark else 1)
+    assert first_reentry_hit[1] != new_review["card_version"]
+    assert new_review["opening_order_side"] == reopened["side"] == closing["side"]
+    receipt = recovered["ranked_shadow_first_purchase"]
+    assert receipt["entry"]["entry_action"] == "REENTRY"
+    assert receipt["entry"]["previous_exit_fill_id"] == closing["fill_id"]
+    assert receipt["confirmation"]["progress"]["distinct_confirmation_observation_count"] >= 2
+    assert state.fill_ledger == [opening, closing, reopened]
+    assert state.card_position_scope.anchor_price == float(reopened["fill_price"])
     return quotes.now
 
 
@@ -814,7 +1070,11 @@ def _wait_with_up_first_hit(root, config, start, short):
 
 @pytest.mark.parametrize("up_waiting", [False, True], ids=["original", "up-waiting"])
 @pytest.mark.parametrize("short", [False, True], ids=["long", "short"])
-def test_scoped_shadow_rotation(tmp_path, monkeypatch, short, up_waiting):
+@pytest.mark.parametrize(
+    "repeat_reentry_mark", [False, True], ids=["fresh-reentry", "duplicate-reentry"]
+)
+@pytest.mark.usefixtures("n1_path_reservation")
+def test_scoped_shadow_rotation(tmp_path, monkeypatch, short, up_waiting, repeat_reentry_mark):
     original_dir = tmp_path / "original"
     if up_waiting:
         base, original, receipt, original_config = _publish_up_and_pieverse_sources(
@@ -1176,9 +1436,13 @@ def test_scoped_shadow_rotation(tmp_path, monkeypatch, short, up_waiting):
         sample._perp(successor.TARGET.native_id, base=successor.TARGET.base, ct_val="1"),
         maxMktSz="1000",
     )
+    if not up_waiting:
+        _check_reentry_worker(
+            tmp_path / "worker", path, selected, now, short, repeat_reentry_mark, monkeypatch
+        )
     entry_root = tmp_path / "successor-entry"
     last_successor_update = _check_successor_entry(
-        entry_root, path, selected, inventory, now, short
+        entry_root, path, selected, inventory, now, short, repeat_reentry_mark
     )
     if up_waiting:
         successor_card = (

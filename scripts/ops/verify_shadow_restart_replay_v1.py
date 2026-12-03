@@ -33,6 +33,7 @@ from src.ops.ranked_shadow_first_purchase_v1 import (
     _read_ranked_source,
     _verified_ranked_swap_sources,
     verify_ranked_first_hit_replay_v1,
+    is_slot4_reentry_generation_v1,
 )
 from src.ops.ranked_shadow_slot4_pre_tick_v1 import read_slot4_pre_tick_checkpoint_v1
 from src.ops.ranked_slot_run_source_v1 import read_ranked_shadow_profile_v1
@@ -41,13 +42,15 @@ from src.ops.wallclock_full_canonical_decision_to_simulated_economics_runtime_br
 )
 
 
-def missing_cycle_evidence(root, session, cycles, *, pending_mark):
+def missing_cycle_evidence(root, session, cycles, *, pending_mark, reentry=False):
     """Identify the unwritten suffix of the last committed cycle, in writer order."""
     expected = defaultdict(list)
     last_streams = []
 
     def collect(name, record):
-        if name in {"killstate_events.jsonl", "simulated_fill_trace.jsonl"}:
+        if name == "killstate_events.jsonl" or (
+            name == "simulated_fill_trace.jsonl" and not reentry
+        ):
             raise ValueError("SHADOW_RESTART_SESSION_TERMINAL_OR_FILLED")
         expected[name].append(_canonical_json(record).encode())
         last_streams.append(name)
@@ -59,6 +62,9 @@ def missing_cycle_evidence(root, session, cycles, *, pending_mark):
             append_event=collect, session_id=session, cycle=cycle
         )
     missing = []
+    for name in expected.keys() - set(last_streams):
+        if (root / name).is_symlink() or (root / name).read_bytes().splitlines() != expected[name]:
+            raise ValueError(f"SHADOW_CYCLE_STREAM_OUT_OF_ORDER:{name}")
     for name in last_streams:
         path = root / name
         if path.is_symlink() or not path.is_file():
@@ -109,6 +115,8 @@ def read_archived_poll(root, slot, session, tick, cycle):
             raise ValueError("SHADOW_PENDING_MARK_DECISION_PROGRESS")
         return responses
 
+    if is_slot4_reentry_generation_v1(slot) and "ranked_card_inputs" not in cycle:
+        return responses
     inputs = json.loads(_read_ranked_source(root, folder / "card-inputs.json"))
     if (
         inputs != cycle["ranked_card_inputs"]
@@ -199,7 +207,12 @@ def verify_prepared_replay(profile, root, replay, *, complete_journals=False, re
         )
         if any((root / name).exists() or (root / name).is_symlink() for name in terminal_files):
             raise ValueError("SHADOW_RESTART_SESSION_TERMINAL_OR_FILLED")
-        for name in ("killstate_events.jsonl", "simulated_fills.jsonl"):
+        reentry = is_slot4_reentry_generation_v1(slot)
+        for name in (
+            ("killstate_events.jsonl",)
+            if reentry
+            else ("killstate_events.jsonl", "simulated_fills.jsonl")
+        ):
             journal = root / name
             if journal.is_symlink() or not journal.is_file() or journal.stat().st_size:
                 raise ValueError("SHADOW_RESTART_SESSION_TERMINAL_OR_FILLED")
@@ -225,17 +238,26 @@ def verify_prepared_replay(profile, root, replay, *, complete_journals=False, re
             raise ValueError("SHADOW_RESTART_PREPARATION_CHANGED")
         pending = preparation["pending_market_sequence"]
         report = verify_ranked_first_hit_replay_v1(
-            root, replay, slot, session, len(cycles), pending_mark=pending is not None
+            root,
+            replay,
+            slot,
+            session,
+            cycles[-1]["shadow_decision_timing"]["market_sequence"],
+            pending_mark=pending is not None,
         )
         if preparation["first_hit"] != report["receipt"] or pending != report.get(
             "pending_market_sequence"
         ):
             raise ValueError("SHADOW_RESTART_PREPARATION_CHANGED")
-        for index, tick in enumerate(marks):
-            read_archived_poll(
-                root, slot, session, tick, cycles[index] if index < len(cycles) else None
-            )
-        missing = missing_cycle_evidence(root, session, cycles, pending_mark=pending is not None)
+        by_sequence = {c["shadow_decision_timing"]["market_sequence"]: c for c in cycles}
+        for tick in marks:
+            cycle = by_sequence.get(tick["sequence"])
+            if reentry and cycle is None:
+                continue  # Both cold prefixes verified this observation and produced no cycle.
+            read_archived_poll(root, slot, session, tick, cycle)
+        missing = missing_cycle_evidence(
+            root, session, cycles, pending_mark=pending is not None, reentry=reentry
+        )
         if restart_grant is not None:
             report = dict(
                 report,
@@ -271,7 +293,9 @@ def verify_prepared_replay(profile, root, replay, *, complete_journals=False, re
                 append_productive_cycle_evidence_streams_v2(
                     append_event=append_missing, session_id=session, cycle=cycles[-1]
                 )
-                if missing_cycle_evidence(root, session, cycles, pending_mark=False):
+                if missing_cycle_evidence(
+                    root, session, cycles, pending_mark=False, reentry=reentry
+                ):
                     raise ValueError("SHADOW_RESTART_CYCLE_JOURNAL_INCOMPLETE")
             return dict(report, missing_cycle_evidence=[], completed_cycle_evidence=missing)
         return dict(report, missing_cycle_evidence=missing)

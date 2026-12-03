@@ -247,8 +247,14 @@ def run_productive_wallclock_session_v1(
         if instrument.instrument_type == "SWAP":
             from src.ops.ranked_slot_run_source_v1 import read_ranked_shadow_profile_v1
 
+            restart = getattr(transport, "ranked_shadow_restart", None)
+            profile_session = (
+                restart.profile_session(prereg.session_id)
+                if restart is not None and instrument.native_id == "CSOPSKHYNIX2L-USDT-SWAP"
+                else prereg.session_id
+            )
             read_ranked_shadow_profile_v1(
-                instrument_card_selection_root, instrument, prereg.session_id
+                instrument_card_selection_root, instrument, profile_session
             )
         if instrument == SOPH_I17 and (
             instrument_card_ranking_bound is not None or instrument_card_selection_root is not None

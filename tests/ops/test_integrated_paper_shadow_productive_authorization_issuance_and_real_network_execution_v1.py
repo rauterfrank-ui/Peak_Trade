@@ -1104,14 +1104,23 @@ def test_soph_cannot_reuse_a_lane_free_selection_after_slot_change(tmp_path, mon
     assert not evidence.exists()
 
 
-def test_shadow_restart_grant_bound_through_preregistration_cli(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize(
+    "native, other",
+    [
+        ("PIEVERSE-USDT-SWAP", "CSOPSKHYNIX2L-USDT-SWAP"),
+        ("CSOPSKHYNIX2L-USDT-SWAP", "PIEVERSE-USDT-SWAP"),
+    ],
+)
+def test_shadow_restart_grant_bound_through_preregistration_cli(
+    tmp_path, monkeypatch, capsys, native, other
+):
     from scripts.ops import (
         run_integrated_paper_shadow_productive_authorization_issuance_and_real_network_v1 as cli,
     )
 
     successor = tmp_path / "successor"
     successor.mkdir()
-    _, _, grant, _, path = _issue_bundle(successor, venue_instrument_id="PIEVERSE-USDT-SWAP")
+    _, _, grant, _, path = _issue_bundle(successor, venue_instrument_id=native)
     monkeypatch.setattr(cli.time, "time", lambda: NOW)
     out = tmp_path / "original"
     args = [
@@ -1139,9 +1148,10 @@ def test_shadow_restart_grant_bound_through_preregistration_cli(tmp_path, monkey
         "--shadow-restart-authorization",
         str(path),
         "--instrument",
-        "PIEVERSE-USDT-SWAP",
+        native,
     ]
     assert cli.main([*args[:-1], CANONICAL_INSTRUMENT_ID]) == 2
+    assert cli.main([*args[:-1], other]) == 2
     assert not out.exists()
     assert cli.main(args) == 0
     contract = parse_preregistration_contract_v1(
