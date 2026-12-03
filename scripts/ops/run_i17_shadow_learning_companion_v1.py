@@ -409,6 +409,11 @@ def main(argv=None):
     first_hit = modes.add_parser(
         "inspect-ranked-first-hit", help="Read one completed ranked Shadow first hit offline"
     )
+    first_hit.add_argument(
+        "--compare-pending-mark",
+        action="store_true",
+        help="Also compare the next archived mark before its cycle is recorded in either replay prefix",
+    )
     first_hit.add_argument("--ranked-slot-config", required=True, type=Path)
     first_hit.add_argument("--evidence-root", required=True, type=Path)
     first_hit.add_argument(
@@ -470,10 +475,17 @@ def main(argv=None):
             slot = read_ranked_shadow_profile_v1(args.ranked_slot_config, scope, session)
             root = _isolated(args.evidence_root)
             if args.replay_evidence_root is None:
+                if args.compare_pending_mark:
+                    raise ValueError("SHADOW_PENDING_MARK_REPLAY_REQUIRED")
                 receipt = inspect_ranked_first_hit_v1(root, slot, session, args.market_sequence)
             else:
                 receipt = verify_ranked_first_hit_replay_v1(
-                    root, _isolated(args.replay_evidence_root), slot, session, args.market_sequence
+                    root,
+                    _isolated(args.replay_evidence_root),
+                    slot,
+                    session,
+                    args.market_sequence,
+                    pending_mark=args.compare_pending_mark,
                 )
             print(json.dumps(receipt, sort_keys=True, indent=2))
             return 0
