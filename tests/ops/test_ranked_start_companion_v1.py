@@ -157,9 +157,9 @@ def test_shared_generation_expires_and_changes_during_last_binding(
             m.setattr(
                 production,
                 "build_cap22_feature_production_snapshot_for_cap21_universe_only_v1",
-                lambda *,
-                universe_snapshot,
-                **kwargs: market.synthesize_ready_feature_production_snapshot_v1(universe_snapshot),
+                lambda *, universe_snapshot, **kwargs: (
+                    market.synthesize_ready_feature_production_snapshot_v1(universe_snapshot)
+                ),
             )
             if len(captured) == 1:
                 from src.ops.mf_membership_context_artifact_contract_v1 import (

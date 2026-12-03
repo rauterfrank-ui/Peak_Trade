@@ -6964,7 +6964,7 @@
     {
       "path": "tests/ops/test_ranked_start_companion_v1.py",
       "before_sha256": null,
-      "sha256": "ba405142f1e6eba9292eb5f479f516243325588b3c7be216bbaf0381a160f897"
+      "sha256": "d650ac342311ce571a8f6f2adb15b15393165228cef984e5263ca6c57397552e"
     },
     {
       "path": "tests/ops/test_recommend_manual_only_workflows.py",
