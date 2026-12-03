@@ -1507,8 +1507,13 @@ def test_offline_ranked_shadow_restart(tmp_path, monkeypatch, base, short):
         RankedShadowOfflineReplayV1(journal, resume=pin)
 
 
-def test_ranked_host_first_hit_survives_process_loss(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize("seconds_into_minute", [0, 59.8])
+@pytest.mark.parametrize("pending_mark", [False, True], ids=["after-first-hit", "after-next-mark"])
+def test_ranked_host_first_hit_survives_process_loss(
+    tmp_path, monkeypatch, capsys, seconds_into_minute, pending_mark
+):
     import os
+    from hashlib import sha256
     from urllib.parse import parse_qsl, urlsplit
     from scripts.ops import run_i17_shadow_learning_companion_v1 as cli
     from tests.ops import (
@@ -1523,7 +1528,8 @@ def test_ranked_host_first_hit_survives_process_loss(tmp_path, monkeypatch, caps
     )
     from src.ops.ranked_slot_run_source_v1 import read_ranked_run_slot_v1
 
-    monkeypatch.setattr(auth, "NOW", OBSERVED_UNIX)
+    start = int(OBSERVED_UNIX // 60) * 60 + seconds_into_minute
+    monkeypatch.setattr(auth, "NOW", int(start))
     scope = next(s for s in RANKED_SWAP_SCOPES if s.base == "PIEVERSE")
     prereg, go, _, material, _ = auth._issue_bundle(tmp_path, venue_instrument_id=scope.native_id)
     artifact = auth._write_v2_for_prereg(tmp_path, prereg=prereg, token=material)
@@ -1533,8 +1539,8 @@ def test_ranked_host_first_hit_survives_process_loss(tmp_path, monkeypatch, caps
     profile = tmp_path / "slot.json"
     profile.write_text(json.dumps(config))
     root = Path(prereg.evidence_root)
-    clock = FakeClock(wall=OBSERVED_UNIX)
-    quotes = RecordedQuotes(slot.instrument, OBSERVED_UNIX)
+    clock = FakeClock(wall=start)
+    quotes = RecordedQuotes(slot.instrument, start)
     row = dict(
         _perp(scope.native_id, base=scope.base), maxMktSz="1000", instFamily=f"{scope.base}-USDT"
     )
@@ -1545,76 +1551,64 @@ def test_ranked_host_first_hit_survives_process_loss(tmp_path, monkeypatch, caps
         if parts.path.endswith("/instruments"):
             return 200, json.dumps(dict(code="0", data=[row])).encode(), {}
         quotes.now = clock.time()
-        quotes.mark = D("2") + round((quotes.now - OBSERVED_UNIX) / 0.2) * quotes.tick
+        quotes.mark = D("2") + round((quotes.now - start) / 0.2) * quotes.tick
         response = quotes.get_json(parts.path, dict(parse_qsl(parts.query)))
         return 200, response.body, {}
 
-    # Give this recovery fixture a warmed decision host from the actual card candle payload.
-    from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.session_runtime_v1 import (
-        WallclockSessionRuntimeV1,
-    )
-    from src.ops.full_core_live_path_composition_root_v1 import (
-        current_productive_g17_dk_mv2_typed_vol_hot_path_join_v1 as join,
-    )
-    from trading.master_v2.canonical_volatility_productive_runtime_cmc_typed_binding_v1 import (
-        CanonicalVolatilityProductiveRuntimeCmcTypedBindingHostV1,
-    )
-
-    initialize = WallclockSessionRuntimeV1._initialize_ranked_shadow_account
-    prepare = join.prepare_current_productive_g17_dk_mv2_typed_vol_hot_path_v1
-
-    def initialize_with_card_history(runtime, slot):
-        initialize(runtime, slot)
-
-        def warm_from_card(**kwargs):
-            result = prepare(**kwargs)
-            assert result.estimate_present and not result.fail_closed
-            runtime.bridge_state.typed_volatility_cmc_binding_host = (
-                CanonicalVolatilityProductiveRuntimeCmcTypedBindingHostV1(producer=result.producer)
-            )
-            return result
-
-        monkeypatch.setattr(
-            join, "prepare_current_productive_g17_dk_mv2_typed_vol_hot_path_v1", warm_from_card
+    def run_host(prereg, go, material, artifact, root, fetch):
+        return auth.run_productive_wallclock_session_v1(
+            prereg=prereg,
+            go=go,
+            confirm_token=material,
+            artifact_path=artifact,
+            evidence_root=root,
+            expected_repository_sha=auth.REPO_SHA,
+            fingerprint_ledger_path=root.parent / "ledger",
+            transport=auth.EeaPublicMdTransportV1(
+                fetcher=fetch,
+                sleep=clock.sleep,
+                environ={},
+                venue_instrument_id=scope.native_id,
+            ),
+            instrument_card_selection_root=profile,
+            runtime_config=auth.WallclockRuntimeConfigV1(
+                max_cycles=18, max_session_duration_seconds=6, min_quality_window_seconds=0
+            ),
+            clock_wall=clock.time,
+            clock_mono=clock.monotonic,
+            sleep=clock.sleep,
+            repo_root=REPO,
         )
 
-    monkeypatch.setattr(
-        WallclockSessionRuntimeV1, "_initialize_ranked_shadow_account", initialize_with_card_history
-    )
+    restart_args = [
+        "prepare-ranked-restart",
+        "--ranked-slot-config",
+        str(profile),
+        "--evidence-root",
+        str(root),
+    ]
     append = WallclockEvidenceWriterV1.append_event
 
+    seen_hit = False
+
     def crash_after_append(writer, name, payload):
+        nonlocal seen_hit
         append(writer, name, payload)
         if name == "bridge_cycle_ledger.jsonl" and payload.get("ranked_first_hit"):
+            with pytest.raises(SystemExit) as stopped:
+                cli.main(restart_args)
+            assert stopped.value.code == 2 and "SESSION_WRITER_ACTIVE" in capsys.readouterr().err
+            seen_hit = True
+            if not pending_mark:
+                os._exit(73)
+        if seen_hit and name == "market_data_sequence.jsonl":
             os._exit(73)
 
     pid = os.fork()
     if pid == 0:
         try:
             monkeypatch.setattr(WallclockEvidenceWriterV1, "append_event", crash_after_append)
-            result = auth.run_productive_wallclock_session_v1(
-                prereg=prereg,
-                go=go,
-                confirm_token=material,
-                artifact_path=artifact,
-                evidence_root=root,
-                expected_repository_sha=auth.REPO_SHA,
-                fingerprint_ledger_path=tmp_path / "ledger",
-                transport=auth.EeaPublicMdTransportV1(
-                    fetcher=fetch,
-                    sleep=clock.sleep,
-                    environ={},
-                    venue_instrument_id=scope.native_id,
-                ),
-                instrument_card_selection_root=profile,
-                runtime_config=auth.WallclockRuntimeConfigV1(
-                    max_cycles=18, max_session_duration_seconds=6, min_quality_window_seconds=0
-                ),
-                clock_wall=clock.time,
-                clock_mono=clock.monotonic,
-                sleep=clock.sleep,
-                repo_root=REPO,
-            )
+            result = run_host(prereg, go, material, artifact, root, fetch)
             (tmp_path / "failure").write_text(repr(result.blockers))
         except Exception as exc:
             (tmp_path / "failure").write_text(repr(exc))
@@ -1623,7 +1617,16 @@ def test_ranked_host_first_hit_survives_process_loss(tmp_path, monkeypatch, caps
         tmp_path / "failure"
     ).read_text()
     assert not (root / "evidence_manifest.sha256").exists()
-    cycle = json.loads((root / "bridge_cycle_ledger.jsonl").read_bytes().splitlines()[-1])
+    cycles = [
+        json.loads(line) for line in (root / "bridge_cycle_ledger.jsonl").read_bytes().splitlines()
+    ]
+    assert cycles[0]["required_window_complete"] is False
+    assert cycles[0]["canonical_market_context_typed_estimate_present"] is False
+    cycle = cycles[-1]
+    assert cycle["required_window_complete"] is True
+    if seconds_into_minute:
+        assert cycle["price_basis"]["event_ts_unix"] // 60 == start // 60 + 1
+    assert cycle["canonical_market_context_typed_estimate_present"] is True
     seq = cycle["shadow_decision_timing"]["market_sequence"]
     args = [
         "inspect-ranked-first-hit",
@@ -1640,8 +1643,203 @@ def test_ranked_host_first_hit_survives_process_loss(tmp_path, monkeypatch, caps
     assert report["receipt"] == cycle["ranked_first_hit"]
     assert report["runtime_authorization_effect"] == "NONE"
 
+    preparation_file = root / "ranked_shadow_restart_preparation_v1.json"
+    assert not preparation_file.exists()
+    assert cli.main(restart_args) == 0
+    prepared = json.loads(capsys.readouterr().out)
+    assert prepared["first_hit"] == report["receipt"]
+    assert prepared["original_evidence_root"] == str(root.resolve())
+    assert prepared["pending_market_sequence"] == (seq + 1 if pending_mark else None)
+    assert prepared["runtime_authorization_effect"] == "NONE"
+    initial = preparation_file.stat()
+    assert cli.main(restart_args) == 0
+    assert (
+        json.loads(capsys.readouterr().out) == prepared == json.loads(preparation_file.read_bytes())
+    )
+    assert preparation_file.stat().st_ino == initial.st_ino
+    # A previous protocol cannot prove writer death. A killstate also fences retries.
+    lock_path = root / "session.lock"
+    lock_bytes = lock_path.read_bytes()
+    legacy = json.loads(lock_bytes)
+    del legacy["locking_protocol"]
+    lock_path.write_text(json.dumps(legacy))
+    with pytest.raises(SystemExit) as stopped:
+        cli.main(restart_args)
+    assert stopped.value.code == 2 and "LOCK_UNPROVEN" in capsys.readouterr().err
+    lock_path.write_bytes(lock_bytes)
+    kills = root / "killstate_events.jsonl"
+    assert kills.read_bytes() == b""
+    kills.write_bytes(b'{"active":true}\n')
+    with pytest.raises(SystemExit) as stopped:
+        cli.main(restart_args)
+    assert stopped.value.code == 2 and "SESSION_TERMINAL_OR_FILLED" in capsys.readouterr().err
+    kills.write_bytes(b"")
+    assert json.loads(preparation_file.read_bytes()) == prepared
+
+    auto_args = args[:-2]
+    if pending_mark:
+        with pytest.raises(SystemExit) as stopped:
+            cli.main(auto_args)
+        assert stopped.value.code == 2 and "PREFIX_INCOMPLETE" in capsys.readouterr().err
+    else:
+        assert cli.main(auto_args) == 0
+        assert json.loads(capsys.readouterr().out) == report
+        market_log = root / "market_data_sequence.jsonl"
+        original_log = market_log.read_bytes()
+        pending = dict(json.loads(original_log.splitlines()[-1]), sequence=seq + 1)
+        with market_log.open("a") as log:
+            log.write(json.dumps(pending) + "\n")
+        with pytest.raises(SystemExit) as stopped:
+            cli.main(auto_args)
+        assert stopped.value.code == 2 and "PREFIX_INCOMPLETE" in capsys.readouterr().err
+        market_log.write_bytes(original_log)
+
+    # Rebuild the stopped host from the originally captured GET bodies in a separate
+    # fixture session directory. The regular entrypoint still consumes its own test token.
+    from src.ops import ranked_swap_shadow_observation_v1 as swaps
+
+    def rows(path):
+        return [json.loads(line) for line in path.read_bytes().splitlines()]
+
+    archived = rows(root / "market_data_sequence.jsonl")
+    collect = swaps.collect_ranked_swap_observation_v1
+
+    def replay_or_control(directory, replay):
+        nonlocal clock, quotes
+        clock = FakeClock(wall=start)
+        quotes = RecordedQuotes(slot.instrument, start)
+        directory.mkdir()
+        reg, grant, _, token, _ = auth._issue_bundle(directory, venue_instrument_id=scope.native_id)
+        attestation = auth._write_v2_for_prereg(directory, prereg=reg, token=token)
+        dest = Path(reg.evidence_root)
+        poll = 0
+        sources = {}
+        verified = False
+
+        def collect_poll(assignment, output, clock, *, transport):
+            nonlocal poll
+            poll += 1
+            sources.clear()
+            if poll <= len(archived):
+                original = root.parent / archived[poll - 1]["swap_public_facts"]["relative_receipt"]
+                folder = original.parent
+                name = folder.name
+                if replay:
+                    receipts = json.loads(original.read_bytes())
+                    inputs = {"windows": {}}
+                    if poll <= seq:
+                        inputs = json.loads((folder / "card-inputs.json").read_bytes())
+                        receipts["card-fx"] = inputs["fx"]
+                    else:
+                        assert not (folder / "card-inputs.json").exists()
+                    for label, receipt in {
+                        **receipts,
+                        **inputs["windows"],
+                    }.items():
+                        source_dir = (
+                            folder.parent / inputs["window_directory"]
+                            if label in inputs["windows"]
+                            else folder
+                        )
+                        raw = (source_dir / (label + ".json")).read_bytes()
+                        assert sha256(raw).hexdigest() == receipt["sha256"]
+                        sources[receipt["path"], tuple(sorted(receipt["query"].items()))] = raw
+            else:
+                name = f"follow-{poll}"
+                if replay:
+                    assert verified
+            return collect(assignment, output.with_name(name), clock, transport=transport)
+
+        def fetch_follow(url, method, headers, timeout):
+            parts = urlsplit(url)
+            if replay and pending_mark and poll == seq + 1 and not verified:
+                return 200, sources[parts.path, tuple(sorted(parse_qsl(parts.query)))], {}
+            if replay and 0 < poll <= seq:
+                return 200, sources[parts.path, tuple(sorted(parse_qsl(parts.query)))], {}
+            if not pending_mark and poll == seq + 1:
+                # The exchange redelivers the hit while the receipt clock advances.
+                saved = clock.wall
+                clock.wall = archived[-1]["event_ts_unix"]
+                try:
+                    return fetch(url, method, headers, timeout)
+                finally:
+                    clock.wall = saved
+            return fetch(url, method, headers, timeout)
+
+        def verify_boundary(writer, name, payload):
+            nonlocal verified
+            append(writer, name, payload)
+            at_boundary = (
+                name == "market_data_sequence.jsonl" and payload["sequence"] == seq + 1
+                if pending_mark
+                else name == "bridge_cycle_ledger.jsonl" and payload.get("ranked_first_hit")
+            )
+            if replay and at_boundary:
+                compare = [*auto_args, "--replay-evidence-root", str(dest)]
+                if pending_mark:
+                    compare.append("--compare-pending-mark")
+                    partial = (
+                        dest.parent / archived[-1]["swap_public_facts"]["relative_receipt"]
+                    ).with_name("card-inputs.json")
+                    partial.write_text("{}")
+                    with pytest.raises(SystemExit) as stopped:
+                        cli.main(compare)
+                    assert (
+                        stopped.value.code == 2 and "DECISION_PROGRESS" in capsys.readouterr().err
+                    )
+                    partial.unlink()
+                earlier_mark = (
+                    dest.parent
+                    / archived[-1 if pending_mark else 0]["swap_public_facts"]["relative_receipt"]
+                ).with_name("mark.json")
+                raw = earlier_mark.read_bytes()
+                earlier_mark.write_bytes(raw + b" ")
+                with pytest.raises(SystemExit) as stopped:
+                    cli.main(compare)
+                assert stopped.value.code == 2 and "SOURCE_CHANGED" in capsys.readouterr().err
+                earlier_mark.write_bytes(raw)
+                assert cli.main(compare) == 0
+                expected = dict(report, replay_verified_through=seq)
+                if pending_mark:
+                    expected["pending_market_sequence"] = seq + 1
+                assert json.loads(capsys.readouterr().out) == expected
+                verified = True
+
+        with monkeypatch.context() as local:
+            local.setattr(swaps, "collect_ranked_swap_observation_v1", collect_poll)
+            local.setattr(WallclockEvidenceWriterV1, "append_event", verify_boundary)
+            run_host(reg, grant, token, attestation, dest, fetch_follow)
+        assert not replay or verified
+        market = rows(dest / "market_data_sequence.jsonl")
+        completed = rows(dest / "bridge_cycle_ledger.jsonl")
+        if pending_mark:
+            assert market[seq] == archived[-1]
+            assert market[seq]["event_ts_unix"] > market[seq - 1]["event_ts_unix"]
+        else:
+            assert market[seq]["event_ts_unix"] == market[seq - 1]["event_ts_unix"]
+            assert all(c["shadow_decision_timing"]["market_sequence"] != seq + 1 for c in completed)
+        following = next(
+            c
+            for c in completed
+            if c["shadow_decision_timing"]["market_sequence"] == seq + (1 if pending_mark else 2)
+        )
+        assert following["fill"]["side"] == "BUY"
+        assert rows(dest / "bridge_fill_ledger.jsonl").count(following["fill"]) == 1
+        return following["decision_id"], following["fill"]
+
+    assert replay_or_control(tmp_path / "replay", True) == replay_or_control(
+        tmp_path / "control", False
+    )
+
+    with pytest.raises(SystemExit) as stopped:
+        compare = [*args, "--replay-evidence-root", str(tmp_path / "replay/evidence")]
+        if pending_mark:
+            compare.append("--compare-pending-mark")
+        cli.main(compare)
+    assert stopped.value.code == 2 and "ALREADY_FILLED" in capsys.readouterr().err
+
     # Tampering with the archived mark or duplicating the completed cycle invalidates readback.
-    tick = json.loads((root / "market_data_sequence.jsonl").read_bytes().splitlines()[-1])
+    tick = archived[seq - 1]
     mark = (root.parent / tick["swap_public_facts"]["relative_receipt"]).with_name("mark.json")
     original = mark.read_bytes()
     mark.write_bytes(original + b" ")

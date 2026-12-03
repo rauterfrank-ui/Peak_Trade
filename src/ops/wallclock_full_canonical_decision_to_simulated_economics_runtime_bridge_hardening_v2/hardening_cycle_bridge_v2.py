@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from copy import deepcopy
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -578,6 +579,7 @@ class HardenedBridgeSessionStateV2:
     typed_volatility_cmc_binding_host: (
         CanonicalVolatilityProductiveRuntimeCmcTypedBindingHostV1 | None
     ) = None
+    ranked_card_history_pending: bool = field(default=False, init=False)
     typed_volatility_persistence_path: Path | None = None
     last_typed_volatility_binding_telemetry: dict[str, Any] | None = None
     pt1m_mark_observation_finalizer: CanonicalVolatilityPt1mMarkObservationFinalizerV1 | None = None
@@ -625,6 +627,7 @@ class HardenedBridgeSessionStateV2:
         persistence_path: Path,
     ) -> CanonicalVolatilityProductiveRuntimeCmcTypedBindingHostV1:
         """Restart path: restore mark history only; estimate remains fail-closed until PRODUCED."""
+        self.ranked_card_history_pending = False
         self.typed_volatility_persistence_path = persistence_path
         self.typed_volatility_cmc_binding_host = (
             CanonicalVolatilityProductiveRuntimeCmcTypedBindingHostV1.restore_from_persistence_v1(
@@ -1348,10 +1351,38 @@ def run_hardened_bridge_cycle_v2(
         )
     )
 
-    typed_host = _ensure_typed_volatility_binding_host_v1(state)
     ingest_sample = finalized_pt1m_mark_sample is not None or (
         finalized_pt1m_mark_price is not None and finalized_pt1m_event_time_unix_seconds is not None
     )
+    if ranked_inputs is not None:
+        if state.typed_volatility_cmc_binding_host is None:
+            state.ranked_card_history_pending = True
+            key = ranked_entry.card_window.producer.history.bound_instrument_key
+            state.typed_volatility_cmc_binding_host = (
+                CanonicalVolatilityProductiveRuntimeCmcTypedBindingHostV1.create(
+                    venue=key.venue,
+                    canonical_instrument_id=key.canonical_instrument_id,
+                    venue_instrument_id=key.venue_instrument_id,
+                    persistence_path=state.typed_volatility_persistence_path,
+                )
+            )
+        if state.ranked_card_history_pending and features.warmup_complete:
+            # Bootstrap the decision host once its own feature window is ready.
+            # Keep subsequent observed marks independent of the card's checkpoint.
+            producer = deepcopy(ranked_entry.card_window.producer)
+            producer.persistence_path = state.typed_volatility_persistence_path
+            state.typed_volatility_cmc_binding_host = (
+                CanonicalVolatilityProductiveRuntimeCmcTypedBindingHostV1(producer=producer)
+            )
+            state.ranked_card_history_pending = False
+            if (
+                finalized_pt1m_mark_sample is None
+                and finalized_pt1m_venue == producer.history.bound_instrument_key.venue
+                and finalized_pt1m_event_time_unix_seconds == ranked_inputs["c1_open_unix"]
+            ):
+                # The initial exchange candle already covers this observed minute.
+                ingest_sample = False
+    typed_host = _ensure_typed_volatility_binding_host_v1(state)
     typed_binding = typed_host.apply_to_market_context_v1(
         market_context,
         sample=finalized_pt1m_mark_sample,

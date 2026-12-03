@@ -509,18 +509,51 @@ def ranked_first_hit_evidence_v1(state, cycle, sequence):
     return dict(body=body, sha256=canonical_digest_v1(body))
 
 
-def inspect_ranked_first_hit_v1(evidence_root, slot, session, sequence):
-    """Read one historical completed tick. No current portfolio or start admission is implied."""
-    from trading.market_state.distinct_market_observation_acceptor_v1 import (
-        ObservationAcceptanceStateV1,
-    )
-    from trading.master_v2.directional_assessment_confirmation_integration_v1 import (
-        DirectionalConfirmationSideStateCarrierV1,
+def _verified_ranked_swap_sources(evidence_root, slot, session, tick):
+    from src.ops.okx_native_instrument_and_mark_price_runtime_binding_fail_closed_v1.i17_shadow_instrument_v1 import (
+        swap_queries_v1,
     )
 
+    relative = Path(tick["swap_public_facts"]["relative_receipt"])
+    if (
+        relative.parent.parent != Path("swap-public-facts") / session
+        or relative.name != "receipts.json"
+    ):
+        raise ValueError("SHADOW_FIRST_HIT_SOURCE_PATH_INVALID")
+    receipts = json.loads(_read_ranked_source(evidence_root, relative))
+    hashes = tick["swap_public_facts"]["source_sha256"]
+    instrument = slot.instrument
+    expected = swap_queries_v1(
+        instrument.venue_native_inst_id, f"{instrument.base_currency}-{instrument.quote_currency}"
+    )
+    if hashes.keys() != expected.keys() or receipts.keys() != expected.keys():
+        raise ValueError("SHADOW_FIRST_HIT_SOURCE_CHANGED")
+    for label, digest in hashes.items():
+        path, query = expected[label]
+        if (
+            receipts[label]["path"] != path
+            or receipts[label]["query"] != query
+            or receipts[label]["sha256"] != digest
+            or sha256(
+                _read_ranked_source(evidence_root, relative.parent / (label + ".json"))
+            ).hexdigest()
+            != digest
+        ):
+            raise ValueError("SHADOW_FIRST_HIT_SOURCE_CHANGED")
+    return relative, hashes
+
+
+def _read_ranked_source(evidence_root, relative):
+    parent = evidence_root.parent.resolve()
+    path = parent / relative
+    if relative.is_absolute() or not path.is_relative_to(parent) or path != path.resolve():
+        raise ValueError("SHADOW_FIRST_HIT_SOURCE_PATH_INVALID")
+    return path.read_bytes()
+
+
+def _verified_ranked_cycle_card(evidence_root, slot, session, tick, cycle):
     from src.ops.okx_native_instrument_and_mark_price_runtime_binding_fail_closed_v1.i17_shadow_instrument_v1 import (
         ranked_card_window_queries_v1,
-        swap_queries_v1,
     )
 
     def component(value):
@@ -529,6 +562,69 @@ def inspect_ranked_first_hit_v1(evidence_root, slot, session, sequence):
         return value
 
     component(session)
+
+    ref = slot.reference()
+    review = cycle["instrument_card_entry_review"]
+    inputs = cycle["ranked_card_inputs"]
+    if (
+        inputs["assignment"] != ref
+        or inputs["session_id"] != session
+        or cycle["session_id"] != session
+        or (tick["canonical_instrument_id"], tick["venue_instrument_id"])
+        != (ref["canonical_instrument_id"], ref["venue_native_id"])
+    ):
+        raise ValueError("SHADOW_FIRST_HIT_BINDING_CHANGED")
+
+    relative, hashes = _verified_ranked_swap_sources(evidence_root, slot, session, tick)
+    version = review["card_version"]
+    if (
+        not isinstance(version, str)
+        or len(version) != 64
+        or any(c not in "0123456789abcdef" for c in version)
+    ):
+        raise ValueError("SHADOW_FIRST_HIT_CARD_VERSION_INVALID")
+    card_dir = Path("instrument-card-stream") / session / "instrument-cards" / slot.lane_id
+    publication = json.loads(
+        _read_ranked_source(evidence_root, card_dir / "versions" / version / "market.json")
+    )
+    card = publication["body"]
+    if (
+        publication["sha256"] != canonical_digest_v1(card)
+        or card["version"] != version
+        or canonical_digest_v1(dict(card, version=None)) != version
+        or card["original_n5_assignment"] != ref
+        or card["source_directory"] != relative.parent.name
+        or card["market"]["inputs"] != inputs
+        or card["market"]["source_hashes"] != hashes
+        or json.loads(_read_ranked_source(evidence_root, relative.parent / "card-inputs.json"))
+        != inputs
+        or card["budget"]["source_digest"] != review["budget_digest"]
+        or canonical_digest_v1(card["budget"]["original_snapshot"]) != review["budget_digest"]
+        or review["mark_digest"] != hashes["mark"]
+        or review["book_digest"] != hashes["book"]
+    ):
+        raise ValueError("SHADOW_FIRST_HIT_CARD_CHANGED")
+    instrument = slot.instrument
+    windows = ranked_card_window_queries_v1(instrument.venue_native_inst_id)
+    if inputs["windows"].keys() != windows.keys():
+        raise ValueError("SHADOW_FIRST_HIT_SOURCE_CHANGED")
+    window_dir = relative.parent.parent / component(inputs["window_directory"])
+    for label in windows:
+        if (
+            sha256(_read_ranked_source(evidence_root, window_dir / (label + ".json"))).hexdigest()
+            != inputs["windows"][label]["sha256"]
+        ):
+            raise ValueError("SHADOW_FIRST_HIT_WINDOW_CHANGED")
+    if (
+        sha256(_read_ranked_source(evidence_root, relative.parent / "card-fx.json")).hexdigest()
+        != inputs["fx"]["sha256"]
+    ):
+        raise ValueError("SHADOW_FIRST_HIT_FX_CHANGED")
+    return card
+
+
+def inspect_ranked_first_hit_v1(evidence_root, slot, session, sequence=None):
+    """Read one historical completed tick. No current portfolio or start admission is implied."""
 
     def row(name, select):
         found = None
@@ -543,6 +639,11 @@ def inspect_ranked_first_hit_v1(evidence_root, slot, session, sequence):
             raise ValueError("SHADOW_FIRST_HIT_INCOMPLETE_SEQUENCE")
         return found
 
+    if sequence is None:
+        marks, cycles = _ranked_first_hit_prefix(evidence_root, slot, session)
+        return _inspect_ranked_first_hit_tick(
+            evidence_root, slot, session, len(marks), marks[-1], cycles[-1]
+        )
     if type(sequence) is not int or sequence < 1:
         raise ValueError("SHADOW_FIRST_HIT_INVALID_SEQUENCE")
     tick = row("market_data_sequence.jsonl", lambda r: r["sequence"])
@@ -550,6 +651,17 @@ def inspect_ranked_first_hit_v1(evidence_root, slot, session, sequence):
         "bridge_cycle_ledger.jsonl",
         lambda r: r.get("shadow_decision_timing", {}).get("market_sequence"),
     )
+    return _inspect_ranked_first_hit_tick(evidence_root, slot, session, sequence, tick, cycle)
+
+
+def _inspect_ranked_first_hit_tick(evidence_root, slot, session, sequence, tick, cycle):
+    from trading.market_state.distinct_market_observation_acceptor_v1 import (
+        ObservationAcceptanceStateV1,
+    )
+    from trading.master_v2.directional_assessment_confirmation_integration_v1 import (
+        DirectionalConfirmationSideStateCarrierV1,
+    )
+
     record = cycle.get("ranked_first_hit")
     if record is None:
         raise ValueError("SHADOW_FIRST_HIT_NOT_RECORDED")
@@ -574,71 +686,7 @@ def inspect_ranked_first_hit_v1(evidence_root, slot, session, sequence):
     ):
         raise ValueError("SHADOW_FIRST_HIT_BINDING_CHANGED")
 
-    def read_original(relative):
-        parent = evidence_root.parent.resolve()
-        path = parent / relative
-        if relative.is_absolute() or not path.is_relative_to(parent) or path != path.resolve():
-            raise ValueError("SHADOW_FIRST_HIT_SOURCE_PATH_INVALID")
-        return path.read_bytes()
-
-    relative = Path(tick["swap_public_facts"]["relative_receipt"])
-    if (
-        relative.parent.parent != Path("swap-public-facts") / session
-        or relative.name != "receipts.json"
-    ):
-        raise ValueError("SHADOW_FIRST_HIT_SOURCE_PATH_INVALID")
-    receipts = json.loads(read_original(relative))
-    hashes = tick["swap_public_facts"]["source_sha256"]
-    version = body["card_version"]
-    if (
-        not isinstance(version, str)
-        or len(version) != 64
-        or any(c not in "0123456789abcdef" for c in version)
-    ):
-        raise ValueError("SHADOW_FIRST_HIT_CARD_VERSION_INVALID")
-    card_dir = Path("instrument-card-stream") / session / "instrument-cards" / slot.lane_id
-    publication = json.loads(read_original(card_dir / "versions" / version / "market.json"))
-    card = publication["body"]
-    if (
-        publication["sha256"] != canonical_digest_v1(card)
-        or card["version"] != version
-        or canonical_digest_v1(dict(card, version=None)) != version
-        or card["original_n5_assignment"] != ref
-        or card["source_directory"] != relative.parent.name
-        or card["market"]["inputs"] != inputs
-        or card["market"]["source_hashes"] != hashes
-        or json.loads(read_original(relative.parent / "card-inputs.json")) != inputs
-        or card["budget"]["source_digest"] != body["budget_digest"]
-        or canonical_digest_v1(card["budget"]["original_snapshot"]) != body["budget_digest"]
-        or review["mark_digest"] != hashes["mark"]
-        or review["book_digest"] != hashes["book"]
-    ):
-        raise ValueError("SHADOW_FIRST_HIT_CARD_CHANGED")
-    instrument = slot.instrument
-    expected = swap_queries_v1(
-        instrument.venue_native_inst_id, f"{instrument.base_currency}-{instrument.quote_currency}"
-    )
-    windows = ranked_card_window_queries_v1(instrument.venue_native_inst_id)
-    if hashes.keys() != expected.keys() or inputs["windows"].keys() != windows.keys():
-        raise ValueError("SHADOW_FIRST_HIT_SOURCE_CHANGED")
-    window_dir = relative.parent.parent / component(inputs["window_directory"])
-    for label in windows:
-        if (
-            sha256(read_original(window_dir / (label + ".json"))).hexdigest()
-            != inputs["windows"][label]["sha256"]
-        ):
-            raise ValueError("SHADOW_FIRST_HIT_WINDOW_CHANGED")
-    if (
-        sha256(read_original(relative.parent / "card-fx.json")).hexdigest()
-        != inputs["fx"]["sha256"]
-    ):
-        raise ValueError("SHADOW_FIRST_HIT_FX_CHANGED")
-    for label, digest in hashes.items():
-        if (
-            receipts[label]["sha256"] != digest
-            or sha256(read_original(relative.parent / (label + ".json"))).hexdigest() != digest
-        ):
-            raise ValueError("SHADOW_FIRST_HIT_SOURCE_CHANGED")
+    card = _verified_ranked_cycle_card(evidence_root, slot, session, tick, cycle)
     obs = ObservationAcceptanceStateV1.from_dict(body["observations"])
     side = _first_hit_side(
         DirectionalConfirmationSideStateCarrierV1.from_dict(body["confirmation"])
@@ -666,6 +714,170 @@ def inspect_ranked_first_hit_v1(evidence_root, slot, session, sequence):
         receipt=record,
         runtime_authorization_effect="NONE",
     )
+
+
+def _ranked_first_hit_prefix(root, slot, session, *, pending_mark=False):
+    manifest = json.loads((root / "session_manifest.json").read_bytes())
+    if (manifest["session_id"], manifest["n5_assignment"]) != (session, slot.reference()):
+        raise ValueError("SHADOW_FIRST_HIT_REPLAY_SCOPE_CHANGED")
+    fills = root / "bridge_fill_ledger.jsonl"
+    if fills.exists() and fills.stat().st_size:
+        raise ValueError("SHADOW_FIRST_HIT_REPLAY_ALREADY_FILLED")
+
+    def rows(name):
+        return [json.loads(line) for line in (root / name).read_bytes().splitlines()]
+
+    marks = rows("market_data_sequence.jsonl")
+    cycles = rows("bridge_cycle_ledger.jsonl")
+    if pending_mark is None:
+        pending_mark = len(marks) == len(cycles) + 1
+    completed_marks = marks[:-1] if pending_mark else marks
+    if (
+        not completed_marks
+        or any(type(m["sequence"]) is not int or m["sequence"] != i for i, m in enumerate(marks, 1))
+        or [c["shadow_decision_timing"]["market_sequence"] for c in cycles]
+        != [m["sequence"] for m in completed_marks]
+        or any(c["fill"] is not None for c in cycles)
+    ):
+        raise ValueError("SHADOW_FIRST_HIT_REPLAY_PREFIX_INCOMPLETE")
+    for tick, cycle in zip(completed_marks, cycles, strict=True):
+        _verified_ranked_cycle_card(root, slot, session, tick, cycle)
+    if pending_mark:
+        tick = marks[-1]
+        relative, hashes = _verified_ranked_swap_sources(root, slot, session, tick)
+        if any(
+            str(relative) == mark["swap_public_facts"]["relative_receipt"]
+            for mark in completed_marks
+        ):
+            raise ValueError("SHADOW_PENDING_MARK_RECEIPT_REUSED")
+        # At this crash boundary the poll has written only its original swap sources.
+        directory = root.parent / relative.parent
+        if {path.name for path in directory.iterdir()} != {
+            relative.name,
+            *(f"{label}.json" for label in hashes),
+        } or [d["decision_id"] for d in rows("decision_trace.jsonl")] != [
+            c["decision_id"] for c in cycles
+        ]:
+            raise ValueError("SHADOW_PENDING_MARK_DECISION_PROGRESS")
+        native = slot.instrument.venue_native_inst_id
+        mark = _one(json.loads(_read_ranked_source(root, relative.with_name("mark.json"))), native)
+        if (
+            tick["venue_instrument_id"] != native
+            or tick["canonical_instrument_id"] != slot.instrument.canonical_instrument_id
+            or tick["event_ts_unix"] != _timestamp(mark) / 1000
+            or tick["mid_price"] != float(_decimal(mark["markPx"], positive=True))
+            or tick["price_basis_quote"]["body_sha256"] != hashes["book"]
+        ):
+            raise ValueError("SHADOW_PENDING_MARK_BINDING_CHANGED")
+    return marks, cycles
+
+
+def verify_ranked_first_hit_replay_v1(
+    original, replay, slot, session, sequence=None, *, pending_mark=False
+):
+    """Compare two stopped, isolated host prefixes before feeding the next offline mark."""
+    if original.parent.resolve() == replay.parent.resolve():
+        raise ValueError("SHADOW_FIRST_HIT_SEPARATE_REPLAY_REQUIRED")
+    marks, cycles = _ranked_first_hit_prefix(original, slot, session, pending_mark=pending_mark)
+    if sequence is not None and (type(sequence) is not int or sequence != len(cycles)):
+        raise ValueError("SHADOW_FIRST_HIT_REPLAY_PREFIX_INCOMPLETE")
+    replay_marks, replay_cycles = _ranked_first_hit_prefix(
+        replay, slot, session, pending_mark=pending_mark
+    )
+    if marks != replay_marks or cycles != replay_cycles:
+        raise ValueError("SHADOW_FIRST_HIT_REPLAY_CHANGED")
+    sequence = len(cycles)
+    report = _inspect_ranked_first_hit_tick(
+        original, slot, session, sequence, marks[sequence - 1], cycles[-1]
+    )
+    if report != _inspect_ranked_first_hit_tick(
+        replay, slot, session, sequence, replay_marks[sequence - 1], replay_cycles[-1]
+    ):
+        raise ValueError("SHADOW_FIRST_HIT_REPLAY_CHANGED")
+    if pending_mark:
+        report = dict(report, pending_market_sequence=marks[-1]["sequence"])
+    return dict(report, replay_verified_through=sequence)
+
+
+def prepare_interrupted_ranked_session_v1(root, slot, session):
+    """Pin the original Slot 4 crash boundary while holding the abandoned writer lock."""
+    from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.constants_v1 import (
+        CAPABILITY_ID,
+    )
+    from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.session_lock_v1 import (
+        SessionLockV1,
+    )
+    from src.ops.ranked_shadow_slot4_pre_tick_v1 import read_slot4_pre_tick_checkpoint_v1
+    from src.ops.paper_shadow_observation_operator_go_session_preregistration_v1.preregistration_contract_v1 import (
+        parse_preregistration_contract_v1,
+    )
+    from src.ops.canonical_durable_authorization_lifecycle_and_revocation_v1.authorization_artifact_v2 import (
+        parse_authorization_artifact_v2,
+        validate_authorization_artifact_v2,
+    )
+
+    with SessionLockV1(root / "session.lock", session, CAPABILITY_ID).hold_interrupted():
+        if any(
+            (root / name).exists()
+            for name in (
+                "shutdown_reason.json",
+                "terminal_verdict.json",
+                "integrity_manifest.json",
+                "evidence_manifest.sha256",
+            )
+        ) or any(
+            (root / name).stat().st_size
+            for name in ("killstate_events.jsonl", "simulated_fills.jsonl")
+        ):
+            raise ValueError("SHADOW_RESTART_SESSION_TERMINAL_OR_FILLED")
+        checkpoint = read_slot4_pre_tick_checkpoint_v1(root, slot, session)
+        prereg = parse_preregistration_contract_v1(json.loads((root / "prereg.json").read_bytes()))
+        artifact = parse_authorization_artifact_v2(
+            json.loads((root / "authorization_artifact.json").read_bytes())
+        )
+        execution = json.loads((root / "authorization_consumption_record.json").read_bytes())
+        validated = validate_authorization_artifact_v2(
+            artifact,
+            expected_repository_sha=checkpoint["origin"]["repository_sha"],
+            expected_preregistration_digest=prereg.scope_digest(),
+        )
+        if (
+            checkpoint["phase"] != "FIRST_MARK"
+            or prereg.session_id != session
+            or Path(prereg.evidence_root) != root.resolve()
+            or tuple(prereg.instrument_allowlist) != (slot.instrument.venue_native_inst_id,)
+            or validated.blockers != ["ALREADY_CONSUMED"]
+            or not artifact.no_implicit_resume
+            or not artifact.single_use
+            or artifact.session_start_authorized
+            or artifact.consumption_id != execution["consumption_id"]
+            or artifact.authorization_id != execution["authorization_id"]
+            or prereg.scope_digest() != execution["scope_digest"]
+        ):
+            raise ValueError("SHADOW_RESTART_ORIGINAL_SESSION_UNPROVEN")
+
+        marks, cycles = _ranked_first_hit_prefix(root, slot, session, pending_mark=None)
+        sequence = len(cycles)
+        hit = _inspect_ranked_first_hit_tick(
+            root, slot, session, sequence, marks[sequence - 1], cycles[-1]
+        )
+        preparation = dict(
+            schema="ranked_shadow_restart_preparation_v1",
+            session_id=session,
+            original_evidence_root=str(root.resolve()),
+            assignment=slot.reference(),
+            origin=checkpoint["origin"],
+            consumption_id=artifact.consumption_id,
+            first_hit=hit["receipt"],
+            prefix_sha256=canonical_digest_v1(dict(marks=marks, cycles=cycles)),
+            pending_market_sequence=marks[-1]["sequence"] if len(marks) > sequence else None,
+            runtime_authorization_effect="NONE",
+        )
+        path = root / "ranked_shadow_restart_preparation_v1.json"
+        if path.is_symlink():
+            raise ValueError("SHADOW_RESTART_PREPARATION_PATH_INVALID")
+        immutable_json_v1(path, preparation)
+        return preparation
 
 
 class RankedShadowOfflineReplayV1:
