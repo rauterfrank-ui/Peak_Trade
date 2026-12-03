@@ -443,7 +443,8 @@ def run_productive_wallclock_session_v1(
         },
     )
     return ProductiveRunGateResultV1(
-        ok=result.terminal_verdict in {"PASS", "ABORT"} or result.consumed,
+        # This gate reports start admission. The session carries its own terminal verdict.
+        ok=result.consumed,
         blockers=list(result.blockers),
         notes=notes + list(result.notes),
         network_opened=bool(result.network_opened),

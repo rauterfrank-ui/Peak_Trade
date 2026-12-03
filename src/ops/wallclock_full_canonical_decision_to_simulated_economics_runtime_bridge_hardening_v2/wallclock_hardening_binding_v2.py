@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from decimal import Decimal
+from functools import wraps
 from typing import Any, Optional, Sequence
 
 from src.learning.deterministic_decision_outcome_v0.capture_v0 import DdoCaptureBindingV0
@@ -63,6 +64,18 @@ class HardenedWallclockBridgeOutcomeV2:
         }
 
 
+def with_ranked_shadow_offline_replay_v1(evaluate):
+    @wraps(evaluate)
+    def run(**kwargs):
+        journal = getattr(kwargs.get("ranked_entry"), "offline_replay", None)
+        if journal is None:
+            return evaluate(**kwargs)
+        return journal.observe(evaluate, **kwargs)
+
+    return run
+
+
+@with_ranked_shadow_offline_replay_v1
 def run_hardened_wallclock_bridge_observation_cycle_v2(
     *,
     bridge_state: HardenedBridgeSessionStateV2,
@@ -192,6 +205,12 @@ def run_hardened_wallclock_bridge_observation_cycle_v2(
         )
     except CardEntryDeferredV1 as exc:
         return HardenedWallclockBridgeOutcomeV2(ok=True, labels={"deferred_card": exc.args[0]})
+    if cycle.get("ranked_card_inputs") is not None:
+        from src.ops.ranked_shadow_first_purchase_v1 import ranked_first_hit_evidence_v1
+
+        first_hit = ranked_first_hit_evidence_v1(bridge_state, cycle, ticks[-1].sequence)
+        if first_hit is not None:
+            cycle["ranked_first_hit"] = first_hit
     labels = {
         "execution_class": EXECUTION_CLASS_ANALYTICAL,
         "paper_execution": False,

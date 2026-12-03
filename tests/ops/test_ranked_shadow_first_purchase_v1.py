@@ -562,7 +562,7 @@ class RecordedQuotes:
         )
 
 
-def exercise_ranked_entry(
+def prepare_ranked_entry(
     root,
     config,
     assignment,
@@ -573,11 +573,10 @@ def exercise_ranked_entry(
     price,
     fault=None,
     move=None,
-    after_opening=(),
-    followup_interval=0.2,
     initial_equity=None,
     transport=None,
     observations=None,
+    journal=None,
 ):
     from src.ops.full_core_live_path_composition_root_v1.current_productive_g17_dk_mv2_typed_vol_hot_path_join_v1 import (
         prepare_current_productive_g17_dk_mv2_typed_vol_hot_path_v1,
@@ -640,6 +639,7 @@ def exercise_ranked_entry(
         root / "recon",
         transport,
         lambda: transport.now + 0.05,
+        offline_replay=journal,
     )
     if fault == "selection":
 
@@ -691,6 +691,42 @@ def exercise_ranked_entry(
         if out.bridge_cycle is not None:
             cycles.append(out.bridge_cycle)
 
+        return out
+
+    return observe, cycles, state, transport, move
+
+
+def exercise_ranked_entry(
+    root,
+    config,
+    assignment,
+    inventory,
+    *,
+    short,
+    start,
+    price,
+    fault=None,
+    move=None,
+    after_opening=(),
+    followup_interval=0.2,
+    initial_equity=None,
+    transport=None,
+    observations=None,
+):
+    observe, cycles, state, transport, move = prepare_ranked_entry(
+        root,
+        config,
+        assignment,
+        inventory,
+        short=short,
+        start=start,
+        price=price,
+        fault=fault,
+        move=move,
+        initial_equity=initial_equity,
+        transport=transport,
+        observations=observations,
+    )
     for j in range(8):
         transport.now = start + j * 0.2
         transport.mark = price + (-1 if short else 1) * j * move
@@ -1171,3 +1207,450 @@ def test_ranked_one_sided_card_blocks_only_unaffordable_direction(
         assert denial["card_version"] and denial["sides"][other]["eligible"]
         assert not denial["sides"][side]["eligible"]
     assert not any(count for _, count in observations) and not state.fill_ledger
+
+
+@pytest.mark.parametrize("short", [False, True], ids=["long-long", "short-short"])
+@pytest.mark.parametrize("missing_fx", [False, True], ids=["waiting-card", "invalid-card"])
+def test_waiting_up_allows_pieverse_entry_then_resumes(tmp_path, monkeypatch, short, missing_fx):
+    """Interleave real bridge cycles from two ranked Shadow sessions on one event clock."""
+    assignments = {}
+    lanes = {}
+    for base in ("UP", "PIEVERSE"):
+        scope = next(s for s in RANKED_SWAP_SCOPES if s.base == base)
+        root = tmp_path / base
+        root.mkdir()
+        row = dict(_perp(scope.native_id, base=base), maxMktSz="1000")
+        config, assignment = ranked_config(root, monkeypatch, row, scope)
+        config.write_text(json.dumps(dict(json.loads(config.read_bytes()), session_id=base)))
+        assignments[scope.lane_id] = assignment
+        lanes[base] = prepare_ranked_entry(
+            root, config, assignment, row, short=short, start=OBSERVED_UNIX, price=D("2")
+        )
+    monkeypatch.setattr(selection, "read_ranked_run_slot_v1", lambda cfg: assignments[cfg["lane"]])
+    up_transport = lanes["UP"][3]
+    get_quote = up_transport.get_json
+    block_fx = missing_fx
+
+    def up_quote(path, query):
+        reply = get_quote(path, query)
+        if block_fx and query["instId"] == "USDC-USDT":
+            reply.payload["data"] = []
+            reply.body = json.dumps(reply.payload).encode()
+        return reply
+
+    monkeypatch.setattr(up_transport, "get_json", up_quote)
+    sequences = {"UP": 0, "PIEVERSE": 0}
+    side = "SELL" if short else "BUY"
+
+    def step(base, price_steps):
+        observe, _, _, transport, move = lanes[base]
+        transport.now = OBSERVED_UNIX + sum(sequences.values()) * 0.2
+        transport.mark = D("2") + (-1 if short else 1) * price_steps * move
+        index = sequences[base]
+        sequences[base] += 1
+        return observe(index)
+
+    def hits(base):
+        carrier = lanes[base][2].card_confirmation
+        if carrier is None:
+            return 0
+        state = carrier.bear_confirmation_state if short else carrier.bull_confirmation_state
+        return state.distinct_confirmation_observation_count
+
+    for j in range(8):
+        up_out = step("UP", 0)
+        assert hits("UP") == 0
+        if missing_fx:
+            assert up_out.bridge_cycle is None and up_out.labels["deferred_card"]
+        else:
+            review = up_out.bridge_cycle["instrument_card_entry_review"]
+            assert review["sides"][side]["eligible"]
+        assert not lanes["UP"][2].fill_ledger
+        previous_hits = hits("PIEVERSE")
+        pieverse_out = step("PIEVERSE", j)
+        if lanes["PIEVERSE"][2].fill_ledger:
+            assert previous_hits == 1
+            break
+    else:
+        pytest.fail("PIEVERSE did not open while UP waited")
+
+    assert sequences["UP"] >= 3
+    assert pieverse_out.bridge_cycle["fill"]["side"] == side
+    pieverse_state = lanes["PIEVERSE"][2]
+    pieverse_before = json.dumps(
+        [pieverse_state.fill_ledger, pieverse_state.portfolio.snapshot()], sort_keys=True
+    )
+    block_fx = False
+    for j in range(1, 8):
+        previous_hits = hits("UP")
+        up_out = step("UP", j)
+        if lanes["UP"][2].fill_ledger:
+            assert previous_hits == 1
+            break
+    else:
+        pytest.fail("UP did not resume after PIEVERSE opened")
+
+    assert up_out.bridge_cycle["fill"]["side"] == side
+    assert (
+        json.dumps(
+            [pieverse_state.fill_ledger, pieverse_state.portfolio.snapshot()], sort_keys=True
+        )
+        == pieverse_before
+    )
+    for base, out in (("UP", up_out), ("PIEVERSE", pieverse_out)):
+        state = lanes[base][2]
+        assert len(state.fill_ledger) == 1
+        cycle = out.bridge_cycle
+        inputs = cycle["ranked_card_inputs"]
+        lane = cycle["instrument_card_entry_review"]["lane_id"]
+        assert inputs["session_id"] == base
+        assert inputs["assignment"] == assignments[lane].reference()
+        version = cycle["instrument_card_entry_review"]["card_version"]
+        record = (
+            tmp_path
+            / base
+            / base
+            / "instrument-cards"
+            / lane
+            / "versions"
+            / version
+            / "market.json"
+        )
+        body = json.loads(record.read_bytes())["body"]
+        assert body["session_id"] == base and body["market"]["inputs"] == inputs
+
+
+@pytest.mark.parametrize("base", ["UP", "PIEVERSE"])
+@pytest.mark.parametrize("short", [False, True], ids=["long-long", "short-short"])
+def test_redelivered_ranked_mark_preserves_first_hit(tmp_path, monkeypatch, base, short):
+    scope = next(s for s in RANKED_SWAP_SCOPES if s.base == base)
+    row = dict(_perp(scope.native_id, base=base), maxMktSz="1000")
+    config, assignment = ranked_config(tmp_path, monkeypatch, row, scope)
+
+    class RedeliveredMark(RecordedQuotes):
+        repeat_mark = False
+
+        def get_json(self, path, query):
+            response = super().get_json(path, query)
+            if path.endswith("/mark-price"):
+                if self.repeat_mark:
+                    response.body = self.last_mark_body
+                    response.payload = json.loads(response.body)
+                else:
+                    self.last_mark_body = response.body
+            return response
+
+    quotes = RedeliveredMark(assignment.instrument, OBSERVED_UNIX)
+    observations = []
+    step, _, state, _, move = prepare_ranked_entry(
+        tmp_path,
+        config,
+        assignment,
+        row,
+        short=short,
+        start=OBSERVED_UNIX,
+        price=D("2"),
+        transport=quotes,
+        observations=observations,
+    )
+    direction = -1 if short else 1
+    for j in range(8):
+        quotes.now = OBSERVED_UNIX + j * 0.2
+        quotes.mark = D("2") + direction * j * move
+        step(j)
+        if observations[-1][1] == 1:
+            break
+    else:
+        pytest.fail("first hit missing")
+
+    assert not state.fill_ledger
+    first = state.card_confirmation
+    accepted = state.card_observations
+    latest = tmp_path / state.session_id / "instrument-cards" / scope.lane_id / "latest.json"
+    first_card = latest.read_bytes()
+    quotes.repeat_mark = True
+    quotes.now += 0.2
+    duplicate = step(j + 1)
+    assert duplicate.bridge_cycle is None
+    assert "duplicate" in duplicate.labels["deferred_card"]["reasons"][0]
+    assert state.card_confirmation is first and state.card_observations is accepted
+    assert observations[-1][1] == 1 and not state.fill_ledger
+    assert latest.read_bytes() == first_card
+
+    quotes.repeat_mark = False
+    quotes.now += 0.2
+    quotes.mark += direction * move
+    confirmed = step(j + 2).bridge_cycle
+    assert len(state.fill_ledger) == 1
+    assert confirmed["fill"]["side"] == ("SELL" if short else "BUY")
+    review = confirmed["instrument_card_entry_review"]
+    assert review["card_version"] == json.loads(latest.read_bytes())["body"]["version"]
+    assert review["card_version"] != json.loads(first_card)["body"]["version"]
+
+
+@pytest.mark.parametrize("base", ["UP", "PIEVERSE"])
+@pytest.mark.parametrize("short", [False, True])
+def test_offline_ranked_shadow_restart(tmp_path, monkeypatch, base, short):
+    import os
+    import shutil
+
+    from src.ops.ranked_shadow_first_purchase_v1 import RankedShadowOfflineReplayV1
+
+    scope = next(s for s in RANKED_SWAP_SCOPES if s.base == base)
+    row = dict(_perp(scope.native_id, base=base), maxMktSz="1000")
+    config, assignment = ranked_config(tmp_path, monkeypatch, row, scope)
+    journal = tmp_path / "journal"
+    receipt = tmp_path / "receipt.json"
+
+    def prepare(root, log, *, slot=assignment, **options):
+        observed = []
+        step, _, state, quotes, move = prepare_ranked_entry(
+            root,
+            config,
+            slot,
+            row,
+            start=OBSERVED_UNIX,
+            price=D("2"),
+            short=short,
+            observations=observed,
+            journal=log,
+            **options,
+        )
+
+        def tick(index, event=None):
+            event = index if event is None else event
+            quotes.now = OBSERVED_UNIX + event * 0.2
+            quotes.mark = D("2") + (-1 if short else 1) * event * move
+            return step(index)
+
+        return tick, state, observed, quotes
+
+    pid = os.fork()
+    if pid == 0:
+        try:
+            log = RankedShadowOfflineReplayV1(journal)
+            tick, state, observed, _ = prepare(tmp_path / "capture", log)
+            for i in range(8):
+                tick(i)
+                if observed[-1][1] == 1:
+                    assert not state.fill_ledger
+                    receipt.write_text(json.dumps(log.receipt))
+                    os._exit(73)
+        except BaseException:
+            import traceback
+
+            traceback.print_exc()
+        os._exit(1)
+    assert os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]) == 73
+    pin = json.loads(receipt.read_bytes())
+    wrong = RankedShadowOfflineReplayV1(journal, resume=pin)
+    changed, _, _, _ = prepare(tmp_path / "wrong-budget", wrong, initial_equity=D("123"))
+    with pytest.raises(ValueError, match="SOURCE_CHANGED"):
+        changed(0)
+    other = RankedShadowOfflineReplayV1(journal, resume=pin)
+    rotated, _, _, _ = prepare(
+        tmp_path / "rotation", other, slot=replace(assignment, transition_id="new")
+    )
+    with pytest.raises(ValueError, match="SOURCE_CHANGED"):
+        rotated(0)
+
+    for fault in ("card", "budget", "pending"):
+        clone = tmp_path / ("journal-" + fault)
+        shutil.copytree(journal, clone)
+        if fault == "pending":
+            (clone / f"{pin[0] + 1}.json").write_text('{"pending": true}')
+            with pytest.raises(ValueError, match="FIRST_HIT_UNAVAILABLE"):
+                RankedShadowOfflineReplayV1(clone, resume=pin)
+            continue
+        recovery = RankedShadowOfflineReplayV1(clone, resume=pin)
+        scratch = tmp_path / fault
+        replay_tick, restored, _, transport = prepare(scratch, recovery)
+        for i in range(pin[0]):
+            replay_tick(i)
+        if fault == "card":
+            latest = (
+                scratch / restored.session_id / "instrument-cards" / scope.lane_id / "latest.json"
+            )
+            record = json.loads(latest.read_bytes())
+            record["body"]["version"] = "changed"
+            latest.write_text(json.dumps(record))
+        else:
+            transport.usdt_per_usdc = "1.03"
+        refused = replay_tick(pin[0])
+        assert refused.bridge_cycle is None and not restored.fill_ledger
+        assert refused.labels["deferred_card"]["reasons"] == [
+            "CARD_STREAM_DURABLE_DIGEST_MISMATCH"
+            if fault == "card"
+            else "SHADOW_REPLAY_BUDGET_CHANGED"
+        ]
+    log = RankedShadowOfflineReplayV1(journal, resume=pin)
+    tick, state, observed, _ = prepare(tmp_path / "replay", log)
+    for i in range(pin[0]):
+        tick(i)
+    assert list(log.receipt) == pin and observed[-1][1] == 1 and not state.fill_ledger
+    with pytest.raises(ValueError, match="SEQUENCE_INVALID"):
+        tick(pin[0] + 7)
+    duplicate = tick(pin[0], event=pin[0] - 1)
+    assert "duplicate" in duplicate.labels["deferred_card"]["reasons"][0]
+    assert observed[-1][1] == 1 and not state.fill_ledger
+    confirmed = tick(pin[0] + 1, event=pin[0]).bridge_cycle
+    assert len(state.fill_ledger) == 1
+    assert confirmed["fill"]["side"] == ("SELL" if short else "BUY")
+    uninterrupted, control, _, _ = prepare(tmp_path / "uninterrupted", None)
+    for i in range(pin[0]):
+        uninterrupted(i)
+    uninterrupted(pin[0], event=pin[0] - 1)
+    reference = uninterrupted(pin[0] + 1, event=pin[0]).bridge_cycle
+    assert reference["decision_id"] == confirmed["decision_id"]
+    assert control.fill_ledger == state.fill_ledger
+    with pytest.raises(ValueError, match="FIRST_HIT_UNAVAILABLE"):
+        RankedShadowOfflineReplayV1(journal, resume=pin)
+
+
+def test_ranked_host_first_hit_survives_process_loss(tmp_path, monkeypatch, capsys):
+    import os
+    from urllib.parse import parse_qsl, urlsplit
+    from scripts.ops import run_i17_shadow_learning_companion_v1 as cli
+    from tests.ops import (
+        test_integrated_paper_shadow_productive_authorization_issuance_and_real_network_execution_v1 as auth,
+    )
+    from tests.ops.test_integrated_paper_shadow_observation_wallclock_session_execution_v1 import (
+        FakeClock,
+    )
+    from tests.ops.test_ranked_shadow_slot4_successor_v1 import _fixed_shadow_sources
+    from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.wallclock_evidence_v1 import (
+        WallclockEvidenceWriterV1,
+    )
+    from src.ops.ranked_slot_run_source_v1 import read_ranked_run_slot_v1
+
+    monkeypatch.setattr(auth, "NOW", OBSERVED_UNIX)
+    scope = next(s for s in RANKED_SWAP_SCOPES if s.base == "PIEVERSE")
+    prereg, go, _, material, _ = auth._issue_bundle(tmp_path, venue_instrument_id=scope.native_id)
+    artifact = auth._write_v2_for_prereg(tmp_path, prereg=prereg, token=material)
+    _, _, _, make_config = _fixed_shadow_sources(tmp_path / "sources")
+    config = dict(make_config("LANE_4"), session_id=go.session_id)
+    slot = read_ranked_run_slot_v1(config)
+    profile = tmp_path / "slot.json"
+    profile.write_text(json.dumps(config))
+    root = Path(prereg.evidence_root)
+    clock = FakeClock(wall=OBSERVED_UNIX)
+    quotes = RecordedQuotes(slot.instrument, OBSERVED_UNIX)
+    row = dict(
+        _perp(scope.native_id, base=scope.base), maxMktSz="1000", instFamily=f"{scope.base}-USDT"
+    )
+
+    def fetch(url, method, headers, timeout):
+        parts = urlsplit(url)
+        assert method == "GET"
+        if parts.path.endswith("/instruments"):
+            return 200, json.dumps(dict(code="0", data=[row])).encode(), {}
+        quotes.now = clock.time()
+        quotes.mark = D("2") + round((quotes.now - OBSERVED_UNIX) / 0.2) * quotes.tick
+        response = quotes.get_json(parts.path, dict(parse_qsl(parts.query)))
+        return 200, response.body, {}
+
+    # Give this recovery fixture a warmed decision host from the actual card candle payload.
+    from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.session_runtime_v1 import (
+        WallclockSessionRuntimeV1,
+    )
+    from src.ops.full_core_live_path_composition_root_v1 import (
+        current_productive_g17_dk_mv2_typed_vol_hot_path_join_v1 as join,
+    )
+    from trading.master_v2.canonical_volatility_productive_runtime_cmc_typed_binding_v1 import (
+        CanonicalVolatilityProductiveRuntimeCmcTypedBindingHostV1,
+    )
+
+    initialize = WallclockSessionRuntimeV1._initialize_ranked_shadow_account
+    prepare = join.prepare_current_productive_g17_dk_mv2_typed_vol_hot_path_v1
+
+    def initialize_with_card_history(runtime, slot):
+        initialize(runtime, slot)
+
+        def warm_from_card(**kwargs):
+            result = prepare(**kwargs)
+            assert result.estimate_present and not result.fail_closed
+            runtime.bridge_state.typed_volatility_cmc_binding_host = (
+                CanonicalVolatilityProductiveRuntimeCmcTypedBindingHostV1(producer=result.producer)
+            )
+            return result
+
+        monkeypatch.setattr(
+            join, "prepare_current_productive_g17_dk_mv2_typed_vol_hot_path_v1", warm_from_card
+        )
+
+    monkeypatch.setattr(
+        WallclockSessionRuntimeV1, "_initialize_ranked_shadow_account", initialize_with_card_history
+    )
+    append = WallclockEvidenceWriterV1.append_event
+
+    def crash_after_append(writer, name, payload):
+        append(writer, name, payload)
+        if name == "bridge_cycle_ledger.jsonl" and payload.get("ranked_first_hit"):
+            os._exit(73)
+
+    pid = os.fork()
+    if pid == 0:
+        try:
+            monkeypatch.setattr(WallclockEvidenceWriterV1, "append_event", crash_after_append)
+            result = auth.run_productive_wallclock_session_v1(
+                prereg=prereg,
+                go=go,
+                confirm_token=material,
+                artifact_path=artifact,
+                evidence_root=root,
+                expected_repository_sha=auth.REPO_SHA,
+                fingerprint_ledger_path=tmp_path / "ledger",
+                transport=auth.EeaPublicMdTransportV1(
+                    fetcher=fetch,
+                    sleep=clock.sleep,
+                    environ={},
+                    venue_instrument_id=scope.native_id,
+                ),
+                instrument_card_selection_root=profile,
+                runtime_config=auth.WallclockRuntimeConfigV1(
+                    max_cycles=18, max_session_duration_seconds=6, min_quality_window_seconds=0
+                ),
+                clock_wall=clock.time,
+                clock_mono=clock.monotonic,
+                sleep=clock.sleep,
+                repo_root=REPO,
+            )
+            (tmp_path / "failure").write_text(repr(result.blockers))
+        except Exception as exc:
+            (tmp_path / "failure").write_text(repr(exc))
+        os._exit(1)
+    assert os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]) == 73, (
+        tmp_path / "failure"
+    ).read_text()
+    assert not (root / "evidence_manifest.sha256").exists()
+    cycle = json.loads((root / "bridge_cycle_ledger.jsonl").read_bytes().splitlines()[-1])
+    seq = cycle["shadow_decision_timing"]["market_sequence"]
+    args = [
+        "inspect-ranked-first-hit",
+        "--ranked-slot-config",
+        str(profile),
+        "--evidence-root",
+        str(root),
+        "--market-sequence",
+        str(seq),
+    ]
+    assert cli.main(args) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["side"] == "long" and report["status"] == "HISTORICAL_FIRST_HIT"
+    assert report["receipt"] == cycle["ranked_first_hit"]
+    assert report["runtime_authorization_effect"] == "NONE"
+
+    # Tampering with the archived mark or duplicating the completed cycle invalidates readback.
+    tick = json.loads((root / "market_data_sequence.jsonl").read_bytes().splitlines()[-1])
+    mark = (root.parent / tick["swap_public_facts"]["relative_receipt"]).with_name("mark.json")
+    original = mark.read_bytes()
+    mark.write_bytes(original + b" ")
+    with pytest.raises(SystemExit) as stopped:
+        cli.main(args)
+    assert stopped.value.code == 2 and "SOURCE_CHANGED" in capsys.readouterr().err
+    mark.write_bytes(original)
+    with (root / "bridge_cycle_ledger.jsonl").open("a") as ledger:
+        ledger.write(json.dumps(cycle) + "\n")
+    with pytest.raises(SystemExit) as stopped:
+        cli.main(args)
+    assert stopped.value.code == 2 and "AMBIGUOUS_SEQUENCE" in capsys.readouterr().err

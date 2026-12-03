@@ -1449,7 +1449,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "d7ac20a800e9505cde08fe7f7e3326680c06928554cb98b5d0fef9b8b631d63f"
+      "sha256": "ab9825a2d322fe6e55b4cd52a61f5c28bad534ff679e1129d420d99001b64a9f"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2169,7 +2169,7 @@
     {
       "path": "scripts/ops/run_i17_shadow_learning_companion_v1.py",
       "before_sha256": null,
-      "sha256": "79afae4ec44d63fdc5fbecff40673d8ca147b28ca95fe0ee4b47c2e7fb57f6ea"
+      "sha256": "5233f9b44a2d404e692c65521738555f52d4db4aa5b9815ffe04194666ff5e5b"
     },
     {
       "path": "scripts/ops/run_integrated_paper_shadow_observation_wallclock_session_v1.py",
@@ -3974,7 +3974,7 @@
     {
       "path": "src/ops/integrated_paper_shadow_productive_authorization_issuance_and_real_network_execution_v1/productive_run_entrypoint_v1.py",
       "before_sha256": "6573921fe3e81d08ec04caff74c1cd6446916f03074f79e7c8d0cd69aecce66a",
-      "sha256": "73cc4b28a60d9a8734ff0d53362c7378ac71f4b754eb5629d9702f22aeaafce5"
+      "sha256": "e2677ca1006c06e92a7259de7a0d49acfa2a8b1b309e61b088631fc69c2e75b9"
     },
     {
       "path": "src/ops/integrated_paper_shadow_productive_authorization_issuance_and_real_network_execution_v1/real_http_fetcher_v1.py",
@@ -4509,7 +4509,7 @@
     {
       "path": "src/ops/ranked_shadow_first_purchase_v1.py",
       "before_sha256": null,
-      "sha256": "41f65126348e0d4608fdd212633bb894106cabd6045af4fb1c4b1d30fc1a8315"
+      "sha256": "b4d37a431ec7334fd13ceb06d2ece7e4a66395d6da03a8865171618b96217c38"
     },
     {
       "path": "src/ops/ranked_shadow_slot4_nomination_v1.py",
@@ -4672,6 +4672,11 @@
       "sha256": "4dadf7c98a064e8212ea2f2ad5e7ba56356b5e835fd83f150afc865877919e9e"
     },
     {
+      "path": "src/ops/stateful_confirmation_and_c1_productive_binding_v1/cycle_harness_v1.py",
+      "before_sha256": "25f9527bc0ab03aa79d3708c8b6f1c5cddc3066f241fcde43be9e7e20b3f32f3",
+      "sha256": "2387a4d0d75497785fb1737202200d6383f55ac686773504b195c6cc85b56127"
+    },
+    {
       "path": "src/ops/treasury_capital_admission_to_account_equity_orchestration_productive_host_join_v1/join_v1.py",
       "before_sha256": "ef493dfcab6d9266a2b89ca92e77c6a226def55c2597b26807dc422eff28ece5",
       "sha256": "372c7d9f0a6a58d9f2eca11269e3dd5422d366f3e8c96e8033feb26d5141e13c"
@@ -4739,7 +4744,7 @@
     {
       "path": "src/ops/wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_hardening_v2/wallclock_hardening_binding_v2.py",
       "before_sha256": "3f80fd045d5a2ae1220892a95bb721ec1feba5e9b629343dcf63f1178d211398",
-      "sha256": "1ac8cfff73b3c3105cc7ae01193a574655d7b8cb21827ced51cfc083a062c071"
+      "sha256": "e4f16673b54d25ab03c60d66b7cbdb73b2c74a940201a1a61908d06ffa925eca"
     },
     {
       "path": "src/ops/wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_v1/constants_v1.py",
@@ -6494,7 +6499,7 @@
     {
       "path": "tests/ops/test_integrated_paper_shadow_productive_authorization_issuance_and_real_network_execution_v1.py",
       "before_sha256": "a047c136438e4a496910ffbbf8478d5e048056da843f165c5cbe3c0d85706246",
-      "sha256": "4bde073ec66dbad10e0207a93d6f62bf30eb1ace407bbc3d502a6887c99d3630"
+      "sha256": "9d643671d3a05adf46338f8ac581fcdd2e87af88c3fe49cca23a056368c12625"
     },
     {
       "path": "tests/ops/test_k1_account_observation_source_v1.py",
@@ -6879,7 +6884,7 @@
     {
       "path": "tests/ops/test_ranked_shadow_first_purchase_v1.py",
       "before_sha256": null,
-      "sha256": "5ab98141f6e6e864b3754f5b429ff63c0fae678f2603de1fdd439aa6f2d11e5f"
+      "sha256": "4f07acf1367aee58dcd067b5225cf6cb998d28f2e89c00264a2e2b42cddc0c7d"
     },
     {
       "path": "tests/ops/test_ranked_shadow_slot4_pre_tick_v1.py",
@@ -6975,6 +6980,11 @@
       "path": "tests/ops/test_soph_shadow_slot2_bootstrap_v1.py",
       "before_sha256": null,
       "sha256": "7fb483710a9d68b5eb4a5dfa4bf341f8cfda431d6a707aa4ba6f2d670079d1f4"
+    },
+    {
+      "path": "tests/ops/test_stateful_confirmation_and_c1_productive_binding_v1.py",
+      "before_sha256": "114dcb0e940cb0cf5ee4128a4ba358150c05798046ad23ba04565a2b7669b2fb",
+      "sha256": "73e37603e537f40686d8edce9e661d7ceee784a06d29749f9e3f595420bdfda1"
     },
     {
       "path": "tests/ops/test_system_atlas_impact_v1.py",
