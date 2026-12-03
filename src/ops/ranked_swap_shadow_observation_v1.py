@@ -119,10 +119,17 @@ def invalid_swap_observation_v1(exc):
 
 
 def collect_ranked_swap_observation_v1(assignment, output: Path, clock, *, transport):
-    if getattr(assignment, "global_assignment", False) and assignment.lane_id == "LANE_1":
-        from src.ops.shadow_slot1_capture_deadline_v1 import CaptureExpired, Slot1Capture
+    slot4_session = (
+        getattr(assignment, "prepared_slot4_session", None)
+        if assignment.lane_id == "LANE_4"
+        else None
+    )
+    if getattr(assignment, "global_assignment", False) and (
+        assignment.lane_id == "LANE_1" or slot4_session
+    ):
+        from src.ops.shadow_slot1_capture_deadline_v1 import CaptureExpired, RankedShadowCapture
 
-        window = Slot1Capture()
+        window = RankedShadowCapture(slot4_session)
         try:
             observation = _collect_public_facts(assignment, output, clock, transport, window)
             window.remaining()

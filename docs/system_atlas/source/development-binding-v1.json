@@ -1449,7 +1449,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "93332ad5312725ec5118398b84757e502026028584cd0992ae09c14a385d1af4"
+      "sha256": "e66614448249e2265b03ed08efd0bed310c67d1557e644f216b1738cc31cc667"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2365,6 +2365,11 @@
       "path": "scripts/ops/shadow_slot1_single_run_v1/selection.py",
       "before_sha256": null,
       "sha256": "7d48e7838543189d5781fcc16fc761e75372506454c8981f6011a18020b218ec"
+    },
+    {
+      "path": "scripts/ops/shadow_slot4_mark_price_v1.py",
+      "before_sha256": null,
+      "sha256": "36027ffe09d3f2f5eb21bf425e38822561c4ae3b9c0db308fe5edcc1e89ab552"
     },
     {
       "path": "scripts/ops/up_paper_measurement_v1.py",
@@ -3999,7 +4004,7 @@
     {
       "path": "src/ops/integrated_paper_shadow_observation_wallclock_session_execution_v1/session_runtime_v1.py",
       "before_sha256": "7594d921bb5b54ff628713d602a06c91c6406fd409f119718ab131c88335e7a6",
-      "sha256": "d1a5055cb8db66462d3f3e6f95b36a76340855563a815bbe8e3b4db971209ea7"
+      "sha256": "839afe46cb52291f6daa8abab810e193044756276d2c233e7d351049b73cc4d9"
     },
     {
       "path": "src/ops/integrated_paper_shadow_observation_wallclock_session_execution_v1/wallclock_evidence_v1.py",
@@ -4609,7 +4614,7 @@
     {
       "path": "src/ops/ranked_swap_shadow_observation_v1.py",
       "before_sha256": null,
-      "sha256": "434d23d1a9a6664b88522cb053ac5e48ccb4d374b643112e8f3b90d7e2b971c5"
+      "sha256": "ff05d692b46cd61ee6c0a36a24a06d1cfcfc039b1c5839a6b953971654169236"
     },
     {
       "path": "src/ops/rest_host_v1.py",
@@ -4684,7 +4689,7 @@
     {
       "path": "src/ops/shadow_slot1_capture_deadline_v1.py",
       "before_sha256": null,
-      "sha256": "7b88e314953317f7a6bb8a1f29b2d79d8590c21377281c37b9a6b1bb52badda1"
+      "sha256": "306114c74f4947dc2ac4a953af1b8dc91ab5a8f41b8a491d077840bbefa9ff4e"
     },
     {
       "path": "src/ops/shadow_slot1_net_reversal_v1.py",
@@ -6964,7 +6969,7 @@
     {
       "path": "tests/ops/test_ranked_shadow_first_purchase_v1.py",
       "before_sha256": null,
-      "sha256": "c3b0989aef3ba078fc054c0e1c3ad014da2b44f7544071faaf44c3854eecb602"
+      "sha256": "9e128cdb9e23f9242c1d06b1df6c7ce67e75ffd17dd62285379c4dff0271bd67"
     },
     {
       "path": "tests/ops/test_ranked_shadow_slot4_pre_tick_v1.py",

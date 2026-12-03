@@ -799,7 +799,7 @@ def test_rotated_global_slot_requires_fresh_card_before_booking(
     _check_rotated_global_slot(tmp_path, monkeypatch, count, kind, quote, settle)
 
 
-def _delayed_offline_mark_worker(connection, options, profile, component):
+def _delayed_offline_mark_worker(connection, options, profile, component, slot4_session=None):
     """Run the actual isolated HTTP path with a stalled socket substitute."""
     import os
     from time import sleep
@@ -820,11 +820,15 @@ def _delayed_offline_mark_worker(connection, options, profile, component):
         patch.object(wire, "_build_no_redirect_opener", return_value=DelayedMark()),
         patch.object(wire, "_is_private_or_loopback", return_value=False),
     ):
-        capture._network_worker(connection, options, profile, component)
+        capture._network_worker(connection, options, profile, component, slot4_session)
 
 
 def test_slot1_discards_late_mark_and_rechecks_booked_position(tmp_path, monkeypatch):
     _check_rotated_global_slot(tmp_path, monkeypatch, 1, "SWAP", "USDT", "USDT", delayed_mark=True)
+
+
+def test_prepared_slot4_discards_late_mark_and_updates_status(tmp_path, monkeypatch):
+    _check_rotated_global_slot(tmp_path, monkeypatch, 4, "SWAP", "USDT", "USDT", delayed_mark=True)
 
 
 @pytest.mark.parametrize(
@@ -924,7 +928,7 @@ def _check_rotated_global_slot(
         receipt = load_completed_selection_publication_v1(topology)
         return dict(
             session_id=f"solo-{native}" if solo else "rotation-test",
-            **({"independent_shadow_cycle": True} if solo or delayed_mark else {}),
+            **({"independent_shadow_cycle": True} if solo or (delayed_mark and count == 1) else {}),
             lane=lane,
             surface="PAPER_EXCHANGE" if paper else "SHADOW",
             authority="NONE",
@@ -1256,6 +1260,7 @@ def _check_rotated_global_slot(
 
         from time import monotonic
 
+        stale_retry_events = []
         started_stall = []
         retry_started = []
         if delayed_mark:
@@ -1282,6 +1287,8 @@ def _check_rotated_global_slot(
                 and fills.is_file()
                 and fills.stat().st_size
             ):
+                if count == 4:
+                    clock.sleep(5.1)
                 started_stall.append(monotonic())
                 return bounded_fetch(url, method, headers, timeout)
             assert method == "GET"
@@ -1292,7 +1299,12 @@ def _check_rotated_global_slot(
                 and request.path.endswith("/index-tickers")
             ):
                 retry_started.append(monotonic())
-                clock.sleep(5)
+                if count == 4:
+                    from scripts.ops.shadow_slot4_mark_price_v1 import market_price
+
+                    assert market_price(path, root, clock=clock.time)["status"] == "VERALTET"
+                else:
+                    clock.sleep(5)
             if request.path.endswith("/instruments"):
                 return (
                     200,
@@ -1315,7 +1327,21 @@ def _check_rotated_global_slot(
                     reversal_at = elapsed
                 displacement = elapsed if reversal_at is None else 2 * reversal_at - elapsed
                 quotes.mark = D("2") + displacement * quotes.tick
-            return 200, quotes.get_json(request.path, dict(parse_qsl(request.query))).body, {}
+            response = quotes.get_json(request.path, dict(parse_qsl(request.query)))
+            if (
+                delayed_mark
+                and count == 4
+                and retry_started
+                and not stale_retry_events
+                and request.path.endswith("/mark-price")
+            ):
+                stale_retry_events.append(clock.time())
+                # A completed retry can still carry the mark from the discard instant.
+                response.payload["data"][0].update(
+                    ts=str(int(clock.time() * 1000)), markPx="919191"
+                )
+                return 200, json.dumps(response.payload).encode(), {}
+            return 200, response.body, {}
 
         artifact = (
             issued
@@ -1362,7 +1388,7 @@ def _check_rotated_global_slot(
             (discarded,) = [
                 json.loads(line)
                 for line in (root / "stale_events.jsonl").read_bytes().splitlines()
-                if json.loads(line).get("event") == "slot1_capture_deadline"
+                if json.loads(line).get("event") == f"slot{count}_capture_deadline"
             ]
             assert discarded["last_accepted_sequence"] is not None
             marks = [
@@ -1385,6 +1411,44 @@ def _check_rotated_global_slot(
             )
             (failure,) = (root.parent / "swap-public-facts").rglob("capture-deadline.json")
             audit = json.loads(failure.read_bytes())
+            if count == 4:
+                from scripts.ops.shadow_slot4_mark_price_v1 import market_price
+
+                assert stale_retry_events and all(row["mark_px"] != 919191 for row in marks)
+                current = market_price(path, root, clock=clock.time)
+                assert current["status"] == "AKTUELL"
+                assert current["instrument"] == native and current["sitzung"] == session_id
+                assert current["markPx"] == marks[-1]["mark_px"]
+                assert current["boersenzeit_unix"] == marks[-1]["event_ts_unix"]
+                assert current["empfangszeit_unix"] == marks[-1]["mark_receive_ts_unix"]
+                assert (
+                    market_price(path, root, clock=lambda: clock.time() + 10)["status"]
+                    == "VERALTET"
+                )
+                display = tmp_path / "status-readback"
+                display.mkdir()
+                assert market_price(path, display, clock=clock.time)["status"] == "KEINE_AUFNAHME"
+                manifest = json.loads((root / "session_manifest.json").read_bytes())
+                manifest_path = display / "session_manifest.json"
+                manifest_path.write_text(json.dumps(manifest))
+                sequence = display / "market_data_sequence.jsonl"
+                sequence.write_text(json.dumps(marks[-1]) + '\n{"mark_px":')
+                assert market_price(path, display, clock=clock.time) == current
+                manifest_path.write_text(json.dumps(dict(manifest, session_id="foreign")))
+                assert market_price(path, display, clock=clock.time)["status"] == "BELEG_UNLESBAR"
+                manifest_path.write_text(json.dumps(manifest))
+                sequence.write_text(
+                    json.dumps(dict(marks[-1], venue_instrument_id="foreign")) + "\n"
+                )
+                assert market_price(path, display, clock=clock.time)["status"] == "BELEG_UNLESBAR"
+                assert any(
+                    c["cycle_index"] > fill["cycle_index"]
+                    for c in (
+                        json.loads(line)
+                        for line in (root / "bridge_cycle_ledger.jsonl").read_bytes().splitlines()
+                    )
+                    if c["shadow_decision_timing"]["decision_cycle_ts_unix"] > discarded["wall_ts"]
+                )
             assert audit["requests"][-1]["source"] == "mark"
             assert not (failure.parent / "receipts.json").exists()
         assert result.session_result is not None, result.blockers
