@@ -463,6 +463,57 @@ def _prepare_predecessor_card_probe(root, profile, slot, monkeypatch, short):
     return check_old_review, check_next_mark
 
 
+def _check_interrupted_reentry(root, slot, state, first_cycle):
+    import multiprocessing
+    from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.constants_v1 import (
+        CAPABILITY_ID,
+    )
+    from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.session_lock_v1 import (
+        SessionLockV1,
+    )
+    from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.wallclock_evidence_v1 import (
+        WallclockEvidenceWriterV1,
+    )
+    from src.ops.ranked_shadow_first_purchase_v1 import prepare_interrupted_ranked_session_v1
+
+    assert state.venue_flat and first_cycle.get("ranked_first_hit") is None
+    assert len(state.fill_ledger) == 2
+
+    def write_interrupted_prefix():
+        # Leave the original lock inode behind when the isolated writer exits.
+        lock = SessionLockV1(root / "session.lock", state.session_id, CAPABILITY_ID)
+        lock.acquire()
+        writer = WallclockEvidenceWriterV1(root)
+        writer.ensure_append_files()
+        for cycle in state.cycle_ledger:
+            writer.append_event("bridge_cycle_ledger.jsonl", cycle)
+            if cycle["fill"] is not None:
+                for name in ("bridge_fill_ledger.jsonl", "simulated_fills.jsonl"):
+                    writer.append_event(name, cycle["fill"])
+
+    process = multiprocessing.get_context("fork").Process(target=write_interrupted_prefix)
+    process.start()
+    process.join(10)
+    assert process.exitcode == 0
+    journals = [
+        root / name
+        for name in (
+            "bridge_cycle_ledger.jsonl",
+            "bridge_fill_ledger.jsonl",
+            "simulated_fills.jsonl",
+        )
+    ]
+    prefix = [journal.read_bytes() for journal in journals]
+    assert json.loads(prefix[0].splitlines()[-1])["decision_id"] == first_cycle["decision_id"]
+    for raw in prefix[1:]:
+        assert list(map(json.loads, raw.splitlines())) == state.fill_ledger
+    for _ in range(2):
+        with pytest.raises(ValueError, match="^SHADOW_RESTART_SESSION_TERMINAL_OR_FILLED$"):
+            prepare_interrupted_ranked_session_v1(root, slot, state.session_id)
+        assert not (root / "ranked_shadow_restart_preparation_v1.json").exists()
+        assert [journal.read_bytes() for journal in journals] == prefix
+
+
 def _check_successor_entry(root, profile, slot, inventory, start, short, repeat_reentry_mark):
     from decimal import Decimal
     from tests.ops.test_ranked_shadow_first_purchase_v1 import RedeliveredMark, prepare_ranked_entry
@@ -605,6 +656,7 @@ def _check_successor_entry(root, profile, slot, inventory, start, short, repeat_
             if candidate.distinct_confirmation_observation_count == 1:
                 assert first_reentry_hit is None
                 first_reentry_hit = (recovery_index, new_review["card_version"])
+                _check_interrupted_reentry(root / "interrupted-reentry", slot, state, recovered)
                 quotes.repeat_mark = repeat_reentry_mark
     else:
         pytest.fail("No successor reentry after entry FX recovered")
