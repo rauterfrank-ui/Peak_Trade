@@ -92,6 +92,11 @@
       "sha256": "b83984c0c72b8ab6d8360fc46cada3652ce64a5d3e73166a8a375b758ab566a6"
     },
     {
+      "path": ".github/workflows/scheduled-eth-research-minutes.yml",
+      "before_sha256": null,
+      "sha256": "b727d035b36a06b230c3919e3ee599f276bd9a776ad648ccaacb9e5da2af6022"
+    },
+    {
       "path": ".github/workflows/scheduled-offline-research.yml",
       "before_sha256": null,
       "sha256": "7a79ec0c08a3a5d3ac688570785a01f180274f7d844a46823a609bce8299d247"
@@ -1912,6 +1917,11 @@
       "sha256": "fbc730abb166f631a20af54d06efa43d631426a858bab9e06a93238208aec2ab"
     },
     {
+      "path": "scripts/ops/collect_eth_github_minutes_v1.py",
+      "before_sha256": null,
+      "sha256": "9f9389b7382126228f8f4d0c3791363b46ee16b34612a40b68820cb1435b02ef"
+    },
+    {
       "path": "scripts/ops/eth_shadow_launchagent_v1.py",
       "before_sha256": null,
       "sha256": "d3b406ac000d464504a6eede3d9c23ae5fb3e8cbfe96b9794d61103b2c64bd7b"
@@ -2405,6 +2415,11 @@
       "path": "scripts/ops/up_paper_ws_depth_v1.py",
       "before_sha256": null,
       "sha256": "bdf2c0f788b165195624ddd19ce2dc882d4555d3ec589ea526b78552137558e9"
+    },
+    {
+      "path": "scripts/ops/verify_eth_github_artifacts_v1.py",
+      "before_sha256": null,
+      "sha256": "e9a5f6b7174d1a56eb8a6bcac28022e09f1a20d37d4cf6d36a5411a34cd76310"
     },
     {
       "path": "scripts/ops/verify_from_registry.sh",
@@ -7210,6 +7225,11 @@
       "path": "tests/ops/test_up_rest_decision_input_order.py",
       "before_sha256": null,
       "sha256": "7315146bac7cea42efcb34c0f87e08b5eaa8f7c4ae5516287bb46b815dd62d99"
+    },
+    {
+      "path": "tests/ops/test_verify_eth_github_artifacts_v1.py",
+      "before_sha256": null,
+      "sha256": "981e312bcd8d80d381869b3ba3438b3a6f434114203ab826e52ae5ecf2cc3cd5"
     },
     {
       "path": "tests/ops/test_verify_registry_pointer_artifacts_smoke.py",
