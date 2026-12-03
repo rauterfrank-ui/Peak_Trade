@@ -1,24 +1,16 @@
 {
   "schema": "peaktrade.exact_source_transition.v1",
-  "pull_request": 7516,
-  "candidate_source_commit": "b757c6a4c99ab355ba3ca968afc315e138de0e22",
+  "pull_request": 7518,
+  "candidate_source_commit": "83fdc70f7d2a3db793ecfdad0fd25f3294368eb6",
   "runtime_authorization_effect": "NONE",
-  "operating_delta_sha256": "903498c631754dc63eb1da1c075399326d9f7832fefb74b81a9b1289139778e2",
+  "operating_delta_sha256": "3a8cf3dd2d0aa2d43cd10f5bc892aea35b97c51aff93c63896d348d570490f36",
   "operating_paths": [
-    "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
     "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
-    "docs/system_atlas/policy_projection.py",
-    "src/ops/bounded_peaktrade_system_composition_v1/paper_card_deferral_v1.py",
-    "src/ops/btc_demo_offline_trading_host_v1.py",
-    "src/ops/btc_demo_runtime_v1.py",
-    "src/ops/first_entry_mark_clock_v2.py",
-    "src/ops/master_v2_card_precheck_v1.py"
+    "scripts/ops/run_i17_shadow_learning_companion_v1.py",
+    "src/ops/integrated_paper_shadow_productive_authorization_issuance_and_real_network_execution_v1/productive_run_entrypoint_v1.py",
+    "src/ops/ranked_shadow_first_purchase_v1.py",
+    "src/ops/wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_hardening_v2/wallclock_hardening_binding_v2.py"
   ],
-  "n1_delta_sha256": "a060220e34d2b5997cf2b09259f171a2b7594aeafa2051367a274aa5fb591be8",
-  "n1_paths": [
-    "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
-    "docs/system_atlas/policy_projection.py",
-    "src/ops/btc_demo_offline_trading_host_v1.py",
-    "src/ops/btc_demo_runtime_v1.py"
-  ]
+  "n1_delta_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "n1_paths": []
 }
