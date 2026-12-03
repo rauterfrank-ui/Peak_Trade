@@ -1580,6 +1580,13 @@ def test_ranked_host_first_hit_survives_process_loss(
             repo_root=REPO,
         )
 
+    restart_args = [
+        "prepare-ranked-restart",
+        "--ranked-slot-config",
+        str(profile),
+        "--evidence-root",
+        str(root),
+    ]
     append = WallclockEvidenceWriterV1.append_event
 
     seen_hit = False
@@ -1588,6 +1595,9 @@ def test_ranked_host_first_hit_survives_process_loss(
         nonlocal seen_hit
         append(writer, name, payload)
         if name == "bridge_cycle_ledger.jsonl" and payload.get("ranked_first_hit"):
+            with pytest.raises(SystemExit) as stopped:
+                cli.main(restart_args)
+            assert stopped.value.code == 2 and "SESSION_WRITER_ACTIVE" in capsys.readouterr().err
             seen_hit = True
             if not pending_mark:
                 os._exit(73)
@@ -1632,6 +1642,39 @@ def test_ranked_host_first_hit_survives_process_loss(
     assert report["side"] == "long" and report["status"] == "HISTORICAL_FIRST_HIT"
     assert report["receipt"] == cycle["ranked_first_hit"]
     assert report["runtime_authorization_effect"] == "NONE"
+
+    preparation_file = root / "ranked_shadow_restart_preparation_v1.json"
+    assert not preparation_file.exists()
+    assert cli.main(restart_args) == 0
+    prepared = json.loads(capsys.readouterr().out)
+    assert prepared["first_hit"] == report["receipt"]
+    assert prepared["original_evidence_root"] == str(root.resolve())
+    assert prepared["pending_market_sequence"] == (seq + 1 if pending_mark else None)
+    assert prepared["runtime_authorization_effect"] == "NONE"
+    initial = preparation_file.stat()
+    assert cli.main(restart_args) == 0
+    assert (
+        json.loads(capsys.readouterr().out) == prepared == json.loads(preparation_file.read_bytes())
+    )
+    assert preparation_file.stat().st_ino == initial.st_ino
+    # A previous protocol cannot prove writer death. A killstate also fences retries.
+    lock_path = root / "session.lock"
+    lock_bytes = lock_path.read_bytes()
+    legacy = json.loads(lock_bytes)
+    del legacy["locking_protocol"]
+    lock_path.write_text(json.dumps(legacy))
+    with pytest.raises(SystemExit) as stopped:
+        cli.main(restart_args)
+    assert stopped.value.code == 2 and "LOCK_UNPROVEN" in capsys.readouterr().err
+    lock_path.write_bytes(lock_bytes)
+    kills = root / "killstate_events.jsonl"
+    assert kills.read_bytes() == b""
+    kills.write_bytes(b'{"active":true}\n')
+    with pytest.raises(SystemExit) as stopped:
+        cli.main(restart_args)
+    assert stopped.value.code == 2 and "SESSION_TERMINAL_OR_FILLED" in capsys.readouterr().err
+    kills.write_bytes(b"")
+    assert json.loads(preparation_file.read_bytes()) == prepared
 
     auto_args = args[:-2]
     if pending_mark:

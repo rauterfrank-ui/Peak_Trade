@@ -406,6 +406,12 @@ def main(argv=None):
         "check-entry-selection", help="Read the ranked Shadow slot and its Cap24 receipt offline"
     )
     inspect.add_argument("--ranked-slot-config", required=True, type=Path)
+    prepare_restart = modes.add_parser(
+        "prepare-ranked-restart",
+        help="Recover the verified Slot 4 boundary in the original interrupted session offline",
+    )
+    prepare_restart.add_argument("--ranked-slot-config", required=True, type=Path)
+    prepare_restart.add_argument("--evidence-root", required=True, type=Path)
     first_hit = modes.add_parser(
         "inspect-ranked-first-hit", help="Read one completed ranked Shadow first hit offline"
     )
@@ -462,9 +468,10 @@ def main(argv=None):
         )
     args = parser.parse_args(argv)
     try:
-        if args.mode == "inspect-ranked-first-hit":
+        if args.mode in {"inspect-ranked-first-hit", "prepare-ranked-restart"}:
             from src.ops.ranked_shadow_first_purchase_v1 import (
                 inspect_ranked_first_hit_v1,
+                prepare_interrupted_ranked_session_v1,
                 verify_ranked_first_hit_replay_v1,
             )
             from src.ops.ranked_slot_run_source_v1 import read_ranked_shadow_profile_v1
@@ -474,7 +481,9 @@ def main(argv=None):
             session = config["session_id"]
             slot = read_ranked_shadow_profile_v1(args.ranked_slot_config, scope, session)
             root = _isolated(args.evidence_root)
-            if args.replay_evidence_root is None:
+            if args.mode == "prepare-ranked-restart":
+                receipt = prepare_interrupted_ranked_session_v1(root, slot, session)
+            elif args.replay_evidence_root is None:
                 if args.compare_pending_mark:
                     raise ValueError("SHADOW_PENDING_MARK_REPLAY_REQUIRED")
                 receipt = inspect_ranked_first_hit_v1(root, slot, session, args.market_sequence)

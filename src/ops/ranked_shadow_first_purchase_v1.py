@@ -729,6 +729,8 @@ def _ranked_first_hit_prefix(root, slot, session, *, pending_mark=False):
 
     marks = rows("market_data_sequence.jsonl")
     cycles = rows("bridge_cycle_ledger.jsonl")
+    if pending_mark is None:
+        pending_mark = len(marks) == len(cycles) + 1
     completed_marks = marks[:-1] if pending_mark else marks
     if (
         not completed_marks
@@ -795,6 +797,87 @@ def verify_ranked_first_hit_replay_v1(
     if pending_mark:
         report = dict(report, pending_market_sequence=marks[-1]["sequence"])
     return dict(report, replay_verified_through=sequence)
+
+
+def prepare_interrupted_ranked_session_v1(root, slot, session):
+    """Pin the original Slot 4 crash boundary while holding the abandoned writer lock."""
+    from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.constants_v1 import (
+        CAPABILITY_ID,
+    )
+    from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.session_lock_v1 import (
+        SessionLockV1,
+    )
+    from src.ops.ranked_shadow_slot4_pre_tick_v1 import read_slot4_pre_tick_checkpoint_v1
+    from src.ops.paper_shadow_observation_operator_go_session_preregistration_v1.preregistration_contract_v1 import (
+        parse_preregistration_contract_v1,
+    )
+    from src.ops.canonical_durable_authorization_lifecycle_and_revocation_v1.authorization_artifact_v2 import (
+        parse_authorization_artifact_v2,
+        validate_authorization_artifact_v2,
+    )
+
+    with SessionLockV1(root / "session.lock", session, CAPABILITY_ID).hold_interrupted():
+        if any(
+            (root / name).exists()
+            for name in (
+                "shutdown_reason.json",
+                "terminal_verdict.json",
+                "integrity_manifest.json",
+                "evidence_manifest.sha256",
+            )
+        ) or any(
+            (root / name).stat().st_size
+            for name in ("killstate_events.jsonl", "simulated_fills.jsonl")
+        ):
+            raise ValueError("SHADOW_RESTART_SESSION_TERMINAL_OR_FILLED")
+        checkpoint = read_slot4_pre_tick_checkpoint_v1(root, slot, session)
+        prereg = parse_preregistration_contract_v1(json.loads((root / "prereg.json").read_bytes()))
+        artifact = parse_authorization_artifact_v2(
+            json.loads((root / "authorization_artifact.json").read_bytes())
+        )
+        execution = json.loads((root / "authorization_consumption_record.json").read_bytes())
+        validated = validate_authorization_artifact_v2(
+            artifact,
+            expected_repository_sha=checkpoint["origin"]["repository_sha"],
+            expected_preregistration_digest=prereg.scope_digest(),
+        )
+        if (
+            checkpoint["phase"] != "FIRST_MARK"
+            or prereg.session_id != session
+            or Path(prereg.evidence_root) != root.resolve()
+            or tuple(prereg.instrument_allowlist) != (slot.instrument.venue_native_inst_id,)
+            or validated.blockers != ["ALREADY_CONSUMED"]
+            or not artifact.no_implicit_resume
+            or not artifact.single_use
+            or artifact.session_start_authorized
+            or artifact.consumption_id != execution["consumption_id"]
+            or artifact.authorization_id != execution["authorization_id"]
+            or prereg.scope_digest() != execution["scope_digest"]
+        ):
+            raise ValueError("SHADOW_RESTART_ORIGINAL_SESSION_UNPROVEN")
+
+        marks, cycles = _ranked_first_hit_prefix(root, slot, session, pending_mark=None)
+        sequence = len(cycles)
+        hit = _inspect_ranked_first_hit_tick(
+            root, slot, session, sequence, marks[sequence - 1], cycles[-1]
+        )
+        preparation = dict(
+            schema="ranked_shadow_restart_preparation_v1",
+            session_id=session,
+            original_evidence_root=str(root.resolve()),
+            assignment=slot.reference(),
+            origin=checkpoint["origin"],
+            consumption_id=artifact.consumption_id,
+            first_hit=hit["receipt"],
+            prefix_sha256=canonical_digest_v1(dict(marks=marks, cycles=cycles)),
+            pending_market_sequence=marks[-1]["sequence"] if len(marks) > sequence else None,
+            runtime_authorization_effect="NONE",
+        )
+        path = root / "ranked_shadow_restart_preparation_v1.json"
+        if path.is_symlink():
+            raise ValueError("SHADOW_RESTART_PREPARATION_PATH_INVALID")
+        immutable_json_v1(path, preparation)
+        return preparation
 
 
 class RankedShadowOfflineReplayV1:
