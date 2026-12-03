@@ -96,6 +96,7 @@ def run_first_entry_mark_cycle_v2(
     reconciliation: ProductiveMasterV2ReconciliationAdmissionV1,
     budget_binding: FirstEntryBudgetBindingV2 | None = None,
     prepare_pretrade: Callable[[str, str], None] | None = None,
+    dated_paper_contract=False,
     review_testnet_card=None,
     review_paper_card: Callable[[float, float], Mapping[str, Any]] | None = None,
     lane_id: str = LANE_ID,
@@ -133,10 +134,18 @@ def run_first_entry_mark_cycle_v2(
     closes, candle_open = extract_finalized_candle_closes_v1(candles_payload)
     if candle_open is None:
         raise ValueError("FIRST_ENTRY_MARK_FINALIZED_CANDLE_REQUIRED")
-    provenance = build_cmc_mark_provenance_from_okx_mark_price_payload_v1(
+    builder = build_cmc_mark_provenance_from_okx_mark_price_payload_v1
+    if dated_paper_contract:
+        from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_market_v1 import (
+            build_paper_mark_provenance_v1,
+        )
+
+        builder = build_paper_mark_provenance_v1
+    provenance = builder(
         mark_price_payload=mark_price_payload,
         venue_native_id=bound.venue_native_id,
         index_from_index_tickers=index_tickers_payload,
+        **({"dated_paper_contract": True} if dated_paper_contract else {}),
         mark_acquired_at_utc=mark_acquired_at_utc,
     )
     mark_event = provenance.require_current_mark_clock_v1(observed_unix=observed_unix)

@@ -121,14 +121,14 @@ def _observations(
     ask = mark + book_offset + spread_ticks * tick
     inst = {
         "instId": slot.native_id,
-        "instType": "FUTURES",
+        "instType": slot.instrument_type,
         "instFamily": slot.family,
         "uly": slot.index_id,
         "ctType": "linear",
         "ctValCcy": slot.base_currency,
         "ctVal": str(contract_size),
         "ctMult": "1",
-        "settleCcy": "USD",
+        "settleCcy": slot.quote_currency,
         "state": "live",
         "lotSz": "1",
         "minSz": "1",
@@ -184,7 +184,7 @@ def _observations(
         "funding": [
             {
                 "instId": slot.native_id,
-                "instType": "FUTURES",
+                "instType": slot.instrument_type,
                 "method": "current_period",
                 "minFundingRate": "-0.003",
                 "maxFundingRate": "0.003",
@@ -198,7 +198,7 @@ def _observations(
         "funding-history": [
             {
                 "instId": slot.native_id,
-                "instType": "FUTURES",
+                "instType": slot.instrument_type,
                 "fundingTime": str(funding_cut * 1000),
                 "fundingRate": "0.0001",
                 "realizedRate": settled_rate,
@@ -224,7 +224,7 @@ def _observations(
                 "volCcy24h": str(10000 * contract_size),
             }
         ],
-        "usdc-index": [{"instId": "USDC-USD", "ts": event, "idxPx": "1"}],
+        "usdc-index": [{"instId": f"USDC-{slot.quote_currency}", "ts": event, "idxPx": "1"}],
         "index": [{"instId": slot.index_id, "ts": event, "idxPx": str(mark)}],
         "book": [
             {
@@ -233,7 +233,14 @@ def _observations(
                 "asks": [[str(ask), "5"]] + ([[str(ask + tick), str(depth)]] if depth else []),
             }
         ],
-        "mark": [{"instId": slot.native_id, "ts": event, "markPx": str(mark)}],
+        "mark": [
+            {
+                "instId": slot.native_id,
+                "instType": slot.instrument_type,
+                "ts": event,
+                "markPx": str(mark),
+            }
+        ],
     }
     receipts = {}
     for name, (path, query) in zkp_public_queries_v1(policy.adv_days, slot=slot).items():

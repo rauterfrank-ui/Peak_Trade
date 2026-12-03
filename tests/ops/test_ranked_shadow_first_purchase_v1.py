@@ -778,9 +778,9 @@ def ranked_config(tmp_path, monkeypatch, row, scope):
     return config, assignment
 
 
-@pytest.mark.parametrize("count", [1, 4])
+@pytest.mark.parametrize("count", [1, 2, 4, 5])
 @pytest.mark.parametrize("kind", ["SWAP", "FUTURES"])
-def test_rotated_global_shadow_requires_fresh_card_before_booking(tmp_path, count, kind):
+def test_rotated_global_slot_requires_fresh_card_before_booking(tmp_path, monkeypatch, count, kind):
     from src.ops.current_mf_n5_durable_lane_assignment_persistence_v1.persistence_v1 import (
         load_completed_selection_publication_v1,
     )
@@ -813,8 +813,12 @@ def test_rotated_global_shadow_requires_fresh_card_before_booking(tmp_path, coun
         lotSz="0.1",
         minSz="0.2",
     )
+    paper = count in (2, 5)
+    if paper:
+        row.update(ctVal="10", tickSz="0.00001", lotSz="1", minSz="1")
     incumbents = [
-        _perp(f"{base}-USDT-SWAP", base=base) for base in ["ADA", "LINK", "APT", "XRP"][:count]
+        _perp(f"{base}-USDT-SWAP", base=base)
+        for base in ["ADA", "LINK", "APT", "XRP", "DOT"][:count]
     ]
     chain = _build_chain(tmp_path, [*incumbents, row])
     snapshot = load_and_validate_ranking_snapshot_v1(
@@ -833,7 +837,7 @@ def test_rotated_global_shadow_requires_fresh_card_before_booking(tmp_path, coun
         return dict(
             session_id="rotation-test",
             lane=lane,
-            surface="SHADOW",
+            surface="PAPER_EXCHANGE" if paper else "SHADOW",
             authority="NONE",
             assignment_policy=INITIAL_ASSIGNMENT_POLICY,
             native_instrument_id=selected.venue_native_id,
@@ -909,6 +913,74 @@ def test_rotated_global_shadow_requires_fresh_card_before_booking(tmp_path, coun
     assigned = selection.read_ranked_run_slot_v1(cfg)
     assert assigned.selection.venue_native_id == native
     assert assigned.transition_id != previous.transition_id
+    if paper:
+        from tests.ops import test_zkp_lane1_paper_opening_v1 as markets
+        from tests.ops.test_single_selected_future_runtime_binding_v1 import (
+            _empty_portfolio,
+            _run_gate,
+        )
+        from src.ops.ranked_slot_run_source_v1 import read_ranked_paper_slot_v1
+        from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_entry_v1 import (
+            ZkpPaperEntryV1,
+        )
+        from src.ops.instrument_card_stream_v1 import InstrumentCardStreamV1, paper_budget_source_v1
+
+        _, slot = read_ranked_paper_slot_v1(cfg)
+        monkeypatch.setattr(markets, "C1", int(now // 60) * 60)
+
+        def market(tick):
+            return markets._market(tick, slot=slot, depth=50, funding_cut=markets.C1 + 1200)
+
+        first = market(0)
+        gate = _run_gate(
+            chain,
+            selection_state_root=assigned.selection_root,
+            ranking_state_root=rank_root,
+            session_id=cfg["session_id"],
+            now_unix=first.observed_unix,
+            observed_portfolio=_empty_portfolio(first.observed_unix),
+            mark_price_by_native_id={native: str(first.mark)},
+            expected_selection_config_digest=assigned.selection.config_digest,
+        )
+        assert gate.ok
+        root = tmp_path / cfg["session_id"]
+        session = ZkpPaperEntryV1(
+            root=root,
+            repo=REPO,
+            revision=REPO_SHA,
+            initial_market=first,
+            duration=120,
+            slot=slot,
+            ranked_config=cfg,
+            entry_bound=gate.bound,
+        )
+        cards = InstrumentCardStreamV1(
+            root=root,
+            bound=session.bound,
+            lane_id=lane,
+            source_mode="PAPER",
+            session_id=root.name,
+            budget_source=paper_budget_source_v1(lambda: session),
+            ranking_bound=gate.bound,
+        )
+        for tick in range(10):
+            observed = market(tick)
+            clock = observed.observed_unix + 0.01
+            card = cards.update_v1(observed, now=clock)
+            result = session.step_v1(
+                observed, clock=lambda: clock, paper_card=(cards, card["version"])
+            )
+            if result["status"] == "FIRST_FILL_BOOKED":
+                break
+        assert result["status"] == "FIRST_FILL_BOOKED", result.get("reason_codes")
+        assert result["accounting"]["fill_count"] == 1
+        assert result["fill"]["instrument_id"] == native
+        assert result["costs"]["currency"] == assigned.instrument.quote_currency
+        assert (
+            cards.entry_card_v1().bound.selection_integrity_digest
+            == assigned.selection.integrity_digest
+        )
+        return
     observations = []
     cycles, state, _ = exercise_ranked_entry(
         tmp_path,

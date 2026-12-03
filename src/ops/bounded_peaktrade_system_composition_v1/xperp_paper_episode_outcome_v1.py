@@ -246,7 +246,7 @@ class _Archive:
             or source["content_digest"] != ref.split(":", 2)[1]
             or payload["accounting_checkpoint"]["contract"] != self.profile["contract"]
             or Decimal(payload["accounting_checkpoint"]["initial_equity"])
-            != Decimal(self.profile["initial_equity_usd"])
+            != Decimal(self.profile[f"initial_equity_{self.slot.quote_currency.lower()}"])
         ):
             raise ValueError("XPERP_PAPER_ACCOUNTING_DOMAIN_MISMATCH")
         return episode, payload

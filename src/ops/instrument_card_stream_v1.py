@@ -126,8 +126,10 @@ def market_values_v1(market):
         asks=plain(market.book.asks),
         book_event_unix=market.book_event_unix,
         mark_event_unix=market.market_event_unix,
-        adv_usd=str(market.adv_usd),
-        usd_per_usdc=str(market.usd_per_usdc),
+        **{
+            f"adv_{market.slot.quote_currency.lower()}": str(market.adv_quote),
+            f"{market.slot.quote_currency.lower()}_per_usdc": str(market.quote_per_usdc),
+        },
     )
 
 
@@ -914,8 +916,10 @@ def paper_budget_source_v1(session):
             accounting=current.accounting.to_durable_dict(),
             entry_budget=current.budget.to_dict_v1(),
             marked_portfolio=portfolio.to_dict(),
-            cap_usd=str(cap),
-            usd_per_usdc=str(market.usd_per_usdc),
+            **{
+                f"cap_{market.slot.quote_currency.lower()}": str(cap),
+                f"{market.slot.quote_currency.lower()}_per_usdc": str(market.quote_per_usdc),
+            },
         )
         available = max(Decimal(0), min(cap, portfolio.equity))
         return dict(
@@ -924,8 +928,8 @@ def paper_budget_source_v1(session):
             instrument_id=current.bound.instrument_id,
             currency="USDC",
             observed_unix=now,
-            available_amount=str(available / market.usd_per_usdc),
-            available_for_new_entry=str(available / market.usd_per_usdc)
+            available_amount=str(available / market.quote_per_usdc),
+            available_for_new_entry=str(available / market.quote_per_usdc)
             if capital.position is None
             else "0",
             reserved_amount=None,

@@ -318,7 +318,9 @@ def preflight_zkp_paper_v1(*, market):
         "observed_unix": market.observed_unix,
         "source_hashes": market.source_hashes,
         "allocation_usdc": str(PAPER_ALLOCATION_USDC),
-        "valuation_usd": str(PAPER_ALLOCATION_USDC * market.usd_per_usdc),
+        f"valuation_{market.slot.quote_currency.lower()}": str(
+            PAPER_ALLOCATION_USDC * market.quote_per_usdc
+        ),
         "fee_rate": str(PAPER_FEE_RATE),
         "liquidity_at_minimum_quantity": checks,
         "current_book_admitted_on_both_sides": all(row["risk_admitted"] for row in checks.values()),

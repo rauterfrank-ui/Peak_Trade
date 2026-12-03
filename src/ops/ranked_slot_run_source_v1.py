@@ -219,11 +219,42 @@ def read_ranked_shadow_profile_v1(path, instrument, session_id):
     return replace(original, instrument=admission.instrument)
 
 
+def _global_paper_slot(lane, canonical, native):
+    from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_market_v1 import (
+        RankedPaperSlotV1,
+    )
+
+    venue, contract, base, quote, settlement, native_key = canonical.split(":")
+    types = {"linear_perpetual": "SWAP", "linear_dated_future": "FUTURES"}
+    if (
+        lane not in ("LANE_2", "LANE_5")
+        or venue != "okx_eea"
+        or contract not in types
+        or quote != settlement
+        or native_key != native.lower()
+        or not base
+        or not quote
+    ):
+        raise ValueError("RANKED_PAPER_CONTRACT_IDENTITY_MISMATCH")
+    return RankedPaperSlotV1(lane, native, canonical, base, quote, types[contract])
+
+
 def read_ranked_paper_slot_v1(config):
     from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_market_v1 import XperpPaperSlotV1
 
     assignment = read_ranked_run_slot_v1(config)
     row = assignment.instrument
+    if assignment.global_assignment:
+        slot = _global_paper_slot(
+            assignment.lane_id, row.canonical_instrument_id, row.venue_native_inst_id
+        )
+        if config["surface"] != "PAPER_EXCHANGE" or (
+            slot.base_currency,
+            slot.quote_currency,
+            slot.instrument_type,
+        ) != (row.base_currency, row.quote_currency, row.instrument_type):
+            raise ValueError("RANKED_PAPER_CONTRACT_IDENTITY_MISMATCH")
+        return assignment, slot
     if (
         config["surface"],
         row.instrument_type,
@@ -379,10 +410,13 @@ def read_recorded_paper_slot_v1(profile):
     bound = profile["instrument_binding"]
     lane = config["lane"]
     native = config["native_instrument_id"]
-    match = re.fullmatch(r"([A-Z0-9]+)-USD_UM_XPERP-([0-9]{6})", native)
-    if lane not in ("LANE_1", "LANE_2", "LANE_4", "LANE_5") or match is None:
-        raise ValueError("RANKED_PAPER_ARCHIVE_IDENTITY_MISMATCH")
-    slot = XperpPaperSlotV1(lane, *match.groups())
+    if config.get("assignment_policy") == INITIAL_ASSIGNMENT_POLICY:
+        slot = _global_paper_slot(lane, config["canonical_instrument_id"], native)
+    else:
+        match = re.fullmatch(r"([A-Z0-9]+)-USD_UM_XPERP-([0-9]{6})", native)
+        if lane not in ("LANE_1", "LANE_2", "LANE_4", "LANE_5") or match is None:
+            raise ValueError("RANKED_PAPER_ARCHIVE_IDENTITY_MISMATCH")
+        slot = XperpPaperSlotV1(lane, *match.groups())
     source = config["n5_source"]
     admission = config.get("paper_entry_admission")
     entry = profile.get("paper_entry_admission")

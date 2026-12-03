@@ -62,9 +62,7 @@ from src.ops.first_entry_mark_clock_v2 import ENTRY_MARK_STATE_DIRECTORY
 from src.ops.full_core_live_path_composition_root_v1.current_core_entry_assessment_frame_v1 import (
     read_current_core_entry_assessment_frame_v1,
 )
-from src.ops.full_core_live_path_composition_root_v1.current_productive_canonical_price_provenance_v1 import (
-    build_cmc_mark_provenance_from_okx_mark_price_payload_v1,
-)
+from .zkp_paper_market_v1 import build_paper_mark_provenance_v1
 from src.ops.full_core_live_path_composition_root_v1.current_productive_g17_dk_mv2_typed_vol_hot_path_join_v1 import (
     prepare_current_productive_g17_dk_mv2_typed_vol_hot_path_v1,
 )
@@ -336,7 +334,8 @@ class ZkpPaperContinuationV1:
             or source["fills"] != [opening["fill"]]
             or plan["fill"] != opening["fill"]
             or self.accounting.contract.to_dict() != self.profile["contract"]
-            or self.accounting.initial_equity != Decimal(self.profile["initial_equity_usd"])
+            or self.accounting.initial_equity
+            != Decimal(self.profile[f"initial_equity_{self.slot.quote_currency.lower()}"])
             or self.accounting.portfolio_state().to_dict() != opening["accounting"]
             or self.accounting.applied_fill_results[fill.fill_id].accounting_output_digest
             != opening["accounting_output_digest"]
@@ -575,10 +574,12 @@ class ZkpPaperContinuationV1:
             )
         ):
             return {"status": "WAITING_FOR_NEW_MARK"}
-        provenance = build_cmc_mark_provenance_from_okx_mark_price_payload_v1(
+        provenance = build_paper_mark_provenance_v1(
             mark_price_payload=market.mark_payload,
             venue_native_id=self.slot.native_id,
             index_from_index_tickers=market.index_payload,
+            dated_paper_contract=self.slot.instrument_type == "FUTURES"
+            and self.slot.quote_currency != "USD",
             mark_acquired_at_utc=market.mark_acquired_at,
         )
         if (
@@ -797,7 +798,7 @@ class PaperReversalPlannerV1:
         equity = portfolio.equity
         marked_net = equity - capital.initial_equity
         loss_limit = min(
-            self.budget.per_slot_test_loss_limit * market.usd_per_usdc + min(_ZERO, marked_net),
+            self.budget.per_slot_test_loss_limit * market.quote_per_usdc + min(_ZERO, marked_net),
             equity,
         )
         # Reserve closing costs for the old leg before sizing the new exposure.
@@ -846,7 +847,7 @@ class PaperReversalPlannerV1:
         if not liquidity["risk_admitted"]:
             return result
         qty = abs(target)
-        price = Decimal(liquidity["open_price_usd"])
+        price = Decimal(liquidity[f"open_price_{self.slot.quote_currency.lower()}"])
         close_price = market.book.executable_price_v1(
             "SELL" if side == "long" else "BUY", qty, market.native_contract.tick_size
         )
@@ -862,7 +863,7 @@ class PaperReversalPlannerV1:
         funding = base * worst_price * reserve_rate
         costs = fee + slippage + exit_fee + exit_slippage + funding
         result["costs"] = {
-            "currency": "USD",
+            "currency": self.slot.quote_currency,
             "net_fee": str(fee),
             "net_slippage": str(slippage),
             "exit_fee_allowance": str(exit_fee),
