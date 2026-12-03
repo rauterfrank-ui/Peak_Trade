@@ -1832,8 +1832,57 @@ def test_ranked_host_first_hit_survives_process_loss(
                         stale.unlink()
                     else:
                         stale.write_bytes(existing)
+                from scripts.ops.verify_shadow_restart_replay_v1 import missing_cycle_evidence
+                from src.ops.wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_hardening_v2.evidence_streams_v2 import (
+                    append_productive_cycle_evidence_streams_v2,
+                )
+
+                last_records = {}
+                append_productive_cycle_evidence_streams_v2(
+                    append_event=last_records.__setitem__,
+                    session_id=go.session_id,
+                    cycle=cycles[-1],
+                )
+                missing = [] if pending_mark else list(last_records)
                 assert verify_restart(restart_compare) == 0
-                assert json.loads(capsys.readouterr().out) == expected
+                assert json.loads(capsys.readouterr().out) == dict(
+                    expected, missing_cycle_evidence=missing
+                )
+                # The writer fsyncs each row separately. Reproduce a valid partial
+                # suffix and a hole using only the isolated process-loss fixture.
+                first, second = list(last_records)[:2]
+                first_path, second_path = root / first, root / second
+                original_rows = first_path.read_bytes(), second_path.read_bytes()
+                if not pending_mark:
+
+                    def append_row(path, name):
+                        with path.open("ab") as stream:
+                            stream.write(
+                                json.dumps(
+                                    last_records[name], sort_keys=True, separators=(",", ":")
+                                ).encode()
+                                + b"\n"
+                            )
+
+                    try:
+                        append_row(second_path, second)
+                        with pytest.raises(ValueError, match="OUT_OF_ORDER"):
+                            missing_cycle_evidence(root, go.session_id, cycles, pending_mark=False)
+                        append_row(first_path, first)
+                        assert (
+                            missing_cycle_evidence(root, go.session_id, cycles, pending_mark=False)
+                            == missing[2:]
+                        )
+                    finally:
+                        first_path.write_bytes(original_rows[0])
+                        second_path.write_bytes(original_rows[1])
+                else:
+                    first_path.write_bytes(original_rows[0].removesuffix(b"\n"))
+                    try:
+                        with pytest.raises(ValueError, match="PARTIAL_LINE"):
+                            missing_cycle_evidence(root, go.session_id, cycles, pending_mark=True)
+                    finally:
+                        first_path.write_bytes(original_rows[0])
                 assert preparation_file.stat().st_ino == initial.st_ino
                 verified = True
 

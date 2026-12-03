@@ -1,6 +1,7 @@
 """Read back a prepared Slot 4 observation against a separate offline replay."""
 
 import argparse
+from collections import defaultdict
 import json
 from hashlib import sha256
 from pathlib import Path
@@ -16,6 +17,9 @@ from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.
 from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.session_lock_v1 import (
     SessionLockV1,
 )
+from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.wallclock_evidence_v1 import (
+    _canonical_json,
+)
 from src.ops.okx_native_instrument_and_mark_price_runtime_binding_fail_closed_v1.i17_shadow_instrument_v1 import (
     ranked_card_window_queries_v1,
     require_i17_shadow_instrument_v1,
@@ -28,6 +32,43 @@ from src.ops.ranked_shadow_first_purchase_v1 import (
 )
 from src.ops.ranked_shadow_slot4_pre_tick_v1 import read_slot4_pre_tick_checkpoint_v1
 from src.ops.ranked_slot_run_source_v1 import read_ranked_shadow_profile_v1
+from src.ops.wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_hardening_v2.evidence_streams_v2 import (
+    append_productive_cycle_evidence_streams_v2,
+)
+
+
+def missing_cycle_evidence(root, session, cycles, *, pending_mark):
+    """Identify the unwritten suffix of the last committed cycle, in writer order."""
+    expected = defaultdict(list)
+    last_streams = []
+
+    def collect(name, record):
+        if name in {"killstate_events.jsonl", "simulated_fill_trace.jsonl"}:
+            raise ValueError("SHADOW_RESTART_SESSION_TERMINAL_OR_FILLED")
+        expected[name].append(_canonical_json(record).encode())
+        last_streams.append(name)
+
+    for cycle in cycles:
+        last_streams.clear()
+
+        append_productive_cycle_evidence_streams_v2(
+            append_event=collect, session_id=session, cycle=cycle
+        )
+    missing = []
+    for name in last_streams:
+        path = root / name
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(f"SHADOW_CYCLE_STREAM_MISSING:{name}")
+        raw = path.read_bytes()
+        if raw and not raw.endswith(b"\n"):
+            raise ValueError(f"SHADOW_CYCLE_STREAM_PARTIAL_LINE:{name}")
+        actual = raw.split(b"\n")[:-1]
+        records = expected[name]
+        if not pending_mark and actual == records[:-1]:
+            missing.append(name)
+        elif actual != records or missing:
+            raise ValueError(f"SHADOW_CYCLE_STREAM_OUT_OF_ORDER:{name}")
+    return missing
 
 
 def read_archived_poll(root, slot, session, tick, cycle):
@@ -147,7 +188,12 @@ def verify_prepared_replay(profile, root, replay):
             read_archived_poll(
                 root, slot, session, tick, cycles[index] if index < len(cycles) else None
             )
-        return report
+        return dict(
+            report,
+            missing_cycle_evidence=missing_cycle_evidence(
+                root, session, cycles, pending_mark=pending is not None
+            ),
+        )
 
 
 def main(argv=None):
