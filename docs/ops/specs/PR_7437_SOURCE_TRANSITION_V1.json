@@ -1,28 +1,13 @@
 {
   "schema": "peaktrade.exact_source_transition.v1",
-  "pull_request": 7543,
-  "candidate_source_commit": "4680b04dc7e4964bbc638982f96cd37e6e7bc4db",
+  "pull_request": 7546,
+  "candidate_source_commit": "d16d1c6e1b6383a9aa311d5dc85a830b219b77f8",
   "runtime_authorization_effect": "NONE",
-  "operating_delta_sha256": "babf0bc2a4b714912b4c1badc9bbfc4f36581dc0e64ebcbd453ac79501a0c002",
+  "operating_delta_sha256": "0c5a1b9d61efece9f582c6d232c456338fcd71859696da29d64b7609735c55aa",
   "operating_paths": [
-    "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
     "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
-    "docs/system_atlas/policy_projection.py",
-    "src/evaluation/golden_vectors/integration/evaluation_receipt_v1.py",
-    "src/experiments/campaign_reality_gap_return_v1.py",
-    "src/experiments/canonical_meta_learning_v1.py",
-    "src/experiments/canonical_reality_gap_store_v1.py",
-    "src/experiments/canonical_research_result_to_meta_input_v1.py",
-    "src/experiments/eth_swap_shadow_research_v1.py",
-    "src/experiments/research_public_spread_return_v1.py",
-    "src/experiments/research_quote_evidence_v1.py",
-    "src/learning/deterministic_decision_outcome_v0/o4_n_bars_bar_evidence_bridge_contracts_v1.py",
-    "src/ops/peak_trade_public_market_data_runtime_v1/o4_pt1h_bar_fact_v1.py",
-    "src/research/offline_recorded_mark_horizon_source_v1.py"
+    "src/experiments/eth_swap_shadow_research_v1.py"
   ],
-  "n1_delta_sha256": "c5844a4c6f5c2caaceb5dfb52a3ace64a3b3d67ce0a1f9e4ef5b807c9491abe6",
-  "n1_paths": [
-    "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
-    "docs/system_atlas/policy_projection.py"
-  ]
+  "n1_delta_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "n1_paths": []
 }
