@@ -10,3 +10,7 @@ Der eigenständige Einzeltest ist auf dem Merge-Commit `d0a7f95a125b1473e3746d66
 - [Abnahme der sechs Netto-Umkehrungen mit Quell- und Belegprüfsummen](shadow/slot-1/v1/Slot-1-Abnahme.json)
 
 Die relativen Belegnamen im Abnahme-JSON bezeichnen Dateien im ursprünglichen Offline-Archiv. Das Release enthält die zusammengefasste Abnahme und ihre Prüfsummen.
+
+## Shadow-Test auf Slot 4
+
+[Eigenständige Kette und Offline-Prüfung](shadow/slot-4/v1/Slot-4-Referenz.md) für das in der Sitzung vorbereitete Ranking-Instrument.

@@ -1017,7 +1017,7 @@ class WallclockSessionRuntimeV1:
         last_tick: ObservationMarketTickV1 | None = None
         last_market_event = None
         ranked_event_prices = set()
-        slot1_discarded_at = None
+        discarded_capture_at = None
         poll_interval = self.config.poll_interval_seconds
         if poll_interval is None:
             poll_interval = 0.2 if ranked_slot is not None else DEFAULT_POLL_INTERVAL_SECONDS
@@ -1109,17 +1109,25 @@ class WallclockSessionRuntimeV1:
                                 transport=self.transport,
                             )
                         except CaptureExpired:
-                            if not ranked_slot.global_assignment or ranked_slot.lane_id != "LANE_1":
+                            slot4_capture = (
+                                ranked_slot.lane_id == "LANE_4"
+                                and ranked_slot.prepared_slot4_session == session_id
+                            )
+                            if not ranked_slot.global_assignment or (
+                                ranked_slot.lane_id != "LANE_1" and not slot4_capture
+                            ):
                                 raise
-                            slot1_discarded_at = self.clock_wall()
+                            discarded_capture_at = self.clock_wall()
                             self.bridge_state.card_confirmation = None
                             self.bridge_state.card_scope_confirmation = None
                             self.bridge_state.offline_confirmation_progress = None
                             self.writer.append_event(
                                 "stale_events.jsonl",
                                 {
-                                    "event": "slot1_capture_deadline",
-                                    "wall_ts": slot1_discarded_at,
+                                    "event": "slot4_capture_deadline"
+                                    if slot4_capture
+                                    else "slot1_capture_deadline",
+                                    "wall_ts": discarded_capture_at,
                                     "last_accepted_sequence": last_tick.sequence
                                     if last_tick
                                     else None,
@@ -1131,7 +1139,8 @@ class WallclockSessionRuntimeV1:
                                 },
                             )
                             self.stale_gate_activation_count += 1
-                            pace(poll_started)
+                            if not slot4_capture:
+                                pace(poll_started)
                             continue
                         except NetworkBoundaryError:
                             raise
@@ -1147,11 +1156,11 @@ class WallclockSessionRuntimeV1:
                             DecimalException,
                         ) as exc:
                             raise invalid_swap_observation_v1(exc) from exc
-                        if slot1_discarded_at is not None:
-                            if swap_market.market_event_unix <= slot1_discarded_at:
+                        if discarded_capture_at is not None:
+                            if swap_market.market_event_unix <= discarded_capture_at:
                                 pace(poll_started)
                                 continue
-                            slot1_discarded_at = None
+                            discarded_capture_at = None
                         normalized_transport = swap_market
                     if self.instrument_card_stream is not None:
                         if self.instrument_card_source is not None:

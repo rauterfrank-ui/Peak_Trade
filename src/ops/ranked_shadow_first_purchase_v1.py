@@ -95,6 +95,17 @@ def _independent_entry(entry, session):
     )
 
 
+def _prepared_slot4_entry(entry, session):
+    ref = entry.get("n5_assignment") or {}
+    return (
+        bool(session)
+        and entry.get("slot4_position_session") == entry.get("session_id") == session
+        and entry["lane_id"] == ref.get("lane_id") == "LANE_4"
+        and entry["instrument_id"] == ref.get("canonical_instrument_id")
+        and entry["venue_native_id"] == ref.get("venue_native_id")
+    )
+
+
 def _native_constraints(inventory, instrument, *, global_assignment=False):
     native = instrument.venue_native_inst_id
     row = _one(inventory, native)
@@ -278,7 +289,7 @@ def _executable_book_price(book, lane, instrument, native, side, quantity, now, 
         (
             (lane, instrument) != BOOK_FILL_SCOPE
             and not (
-                lane == "LANE_1"
+                lane in {"LANE_1", "LANE_4"}
                 and assignment
                 and assignment["lane_id"] == lane
                 and assignment["venue_native_id"] == instrument
@@ -1332,6 +1343,8 @@ class RankedShadowFirstPurchaseV1:
         ) == BOOK_FILL_SCOPE
 
     def manages_position_for_session(self, session_id):
+        if self.assignment.prepared_slot4_session is not None:
+            return self.assignment.prepared_slot4_session == session_id
         return self.manages_position or (
             self.assignment.global_assignment
             and self.assignment.lane_id == "LANE_1"
@@ -1424,7 +1437,7 @@ class RankedShadowFirstPurchaseV1:
                 fill_book=book,
                 **(
                     {"liquidity_price": str(price)}
-                    if current.lane_id == "LANE_1"
+                    if "liquidity_book" in entry
                     else {"price": str(price)}
                 ),
                 checked_at_unix=now,
@@ -1698,6 +1711,8 @@ class RankedShadowFirstPurchaseV1:
         now = self.clock()
         admission.require_current_v1(now)
         _require_fresh_execution(market, valuation, now)
+        if self.assignment.prepared_slot4_session == state.session_id and state.session_id:
+            entry["slot4_position_session"] = state.session_id
         if self.manages_position_for_session(state.session_id):
             book = _retained_book(market)
             if use_book_fill:
@@ -1775,9 +1790,14 @@ def _require_new_book(previous, current):
 def closed_ranked_cycle_v1(state, slot, *, assignment=None):
     """Re-admit the flat budget only after its own booked, fully closing exit."""
     independent = (
-        slot == "LANE_1"
-        and assignment is not None
-        and assignment.independent_shadow_session == state.session_id
+        assignment is not None
+        and bool(state.session_id)
+        and (
+            slot == "LANE_1"
+            and assignment.independent_shadow_session == state.session_id
+            or slot == "LANE_4"
+            and assignment.prepared_slot4_session == state.session_id
+        )
     )
     if state.fill_ledger and (independent or (slot, state.venue_instrument_id) == BOOK_FILL_SCOPE):
         last = state.fill_ledger[-1]
@@ -1793,7 +1813,10 @@ def closed_ranked_cycle_v1(state, slot, *, assignment=None):
             opening = state.cycle_ledger[index_open - 1]
             entry = (opening.get("ranked_shadow_first_purchase") or {}).get("entry") or {}
             if not (
-                _independent_entry(entry, state.session_id)
+                (
+                    _independent_entry(entry, state.session_id)
+                    or _prepared_slot4_entry(entry, state.session_id)
+                )
                 and entry["n5_assignment"] == assignment.reference()
                 and opening["fill_id"] == exit_receipt.get("opening_fill_id")
             ):
@@ -1850,6 +1873,7 @@ def verified_exit_price_v1(cycle, opening, snapshot, previous_exit):
         or not (
             (entry["lane_id"], entry["venue_native_id"]) == BOOK_FILL_SCOPE
             or _independent_entry(entry, cycle["session_id"])
+            or _prepared_slot4_entry(entry, cycle["session_id"])
         )
         or receipt["status"] != "FILLED"
         or not (fill["fill_id"] == cycle["fill_id"] == receipt["fill_id"])
@@ -1861,7 +1885,7 @@ def verified_exit_price_v1(cycle, opening, snapshot, previous_exit):
         or contracts != Decimal(fill["quantity_contracts"])
         or fill["quote_currency"] != opening["fill"]["quote_currency"]
         or (
-            entry["lane_id"] == "LANE_1"
+            (entry["lane_id"] == "LANE_1" or _prepared_slot4_entry(entry, cycle["session_id"]))
             and fill.get("settlement_currency") != opening["fill"].get("settlement_currency")
         )
         or fill["quantity_unit"] != opening["fill"]["quantity_unit"]
@@ -1889,7 +1913,7 @@ def verified_exit_price_v1(cycle, opening, snapshot, previous_exit):
         receipt["checked_at_unix"],
         assignment=entry["n5_assignment"],
     )
-    model_price = entry["lane_id"] == "LANE_1"
+    model_price = "liquidity_book" in entry
     if model_price:
         if "price" in receipt or Decimal(receipt["liquidity_price"]) != price:
             raise ValueError("SHADOW_EXIT_LIQUIDITY_PRICE_MISMATCH")
@@ -2031,15 +2055,20 @@ def verify_ranked_first_purchase_v1(cycle):
         envelope = FinalOrderEnvelopeV1(**p["envelope"])
         assert_envelope_unmodified_v1(envelope, expected_digest=fill["opening_envelope_digest"])
         expected_base = Decimal(entry["quantity_contracts"]) * Decimal(entry["base_per_contract"])
-        solo_position = "independent_shadow_session" in entry["n5_assignment"]
-        if solo_position and not (
-            _independent_entry(entry, cycle["session_id"])
-            and p.get("global_assignment") == entry["n5_assignment"]
-        ):
+        solo_slot1 = "independent_shadow_session" in entry["n5_assignment"]
+        prepared_slot4 = "slot4_position_session" in entry
+        if solo_slot1 or prepared_slot4:
+            if p.get("global_assignment") != entry["n5_assignment"]:
+                return False
+            if solo_slot1 and not _independent_entry(entry, cycle["session_id"]):
+                return False
+            if prepared_slot4 and not _prepared_slot4_entry(entry, cycle["session_id"]):
+                return False
+        book_fill = (entry["lane_id"], entry["venue_native_id"]) == BOOK_FILL_SCOPE
+        liquidity_check = solo_slot1 or (prepared_slot4 and not book_fill)
+        if liquidity_check != ("liquidity_book" in entry):
             return False
-        if solo_position != ("liquidity_book" in entry):
-            return False
-        if solo_position:
+        if liquidity_check:
             price = _executable_book_price(
                 entry["liquidity_book"],
                 scope.lane_id,
@@ -2105,14 +2134,12 @@ def verify_ranked_first_purchase_v1(cycle):
             and progress["assessment_state"] == "confirmed"
             and p["fill_id"] == fill["fill_id"] == cycle["fill_id"]
             and action["intent_action"]
-            == (cycle["decision_outcome"].upper() if solo_position else entry["entry_action"])
+            == (cycle["decision_outcome"].upper() if liquidity_check else entry["entry_action"])
             and (
                 entry["entry_action"] == "FIRST_PURCHASE"
                 and not entry.get("previous_exit_fill_id")
                 or entry["entry_action"] == "REENTRY"
-                and (
-                    solo_position or (entry["lane_id"], entry["venue_native_id"]) == BOOK_FILL_SCOPE
-                )
+                and (liquidity_check or book_fill)
                 and entry.get("previous_exit_fill_id")
                 in budget["original_snapshot"]["original_portfolio"]["applied_fill_ids"]
             )

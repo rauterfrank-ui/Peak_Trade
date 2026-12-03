@@ -764,10 +764,9 @@ def ranked_shadow_slot_budget_v1(state, lane, policy, valuation, *, assignment=N
     fx = Decimal(valuation[ranked_quote_key_v1("usdc_per_usdt", quote)])
     occupied = (
         valuation.get("decision_outcome") == "net_reversal"
-        and lane == "LANE_1"
-        and getattr(assignment, "global_assignment", False)
-        and bool(state.session_id)
-        and assignment.independent_shadow_session == state.session_id
+        and assignment is not None
+        and assignment.lane_id == lane
+        and assignment.supports_net_reversal(state.session_id)
         and state.ranked_confirmed_entry_budget is not None
         and state.ranked_confirmed_entry_budget["n5_assignment"] == assignment.reference()
         and set(snap["state"]["positions"]) == {state.instrument_id}
@@ -814,9 +813,14 @@ def ranked_shadow_slot_budget_v1(state, lane, policy, valuation, *, assignment=N
     opening_basis = {}
     if snap["applied_fill_ids"]:
         if (
-            lane == "LANE_1"
-            and assignment is not None
-            and assignment.independent_shadow_session == state.session_id
+            assignment is not None
+            and bool(state.session_id)
+            and (
+                lane == "LANE_1"
+                and assignment.independent_shadow_session == state.session_id
+                or lane == "LANE_4"
+                and assignment.prepared_slot4_session == state.session_id
+            )
         ):
             first = state.fill_ledger[0]
             opening = state.cycle_ledger[first["cycle_index"] - 1]

@@ -208,7 +208,7 @@ def verify_full_economic_reconstruction_v2(
     model = IdempotentPortfolioV2.from_params(params)
     reconstructed_fills = 0
     active_book_opening = None
-    slot1_first_opening = None
+    first_slot_opening = None
     last_book_exit = None
     for i, cycle in enumerate(cycle_ledger, start=1):
         action = cycle.get("intended_action") or {}
@@ -236,15 +236,17 @@ def verify_full_economic_reconstruction_v2(
                 if not verify_reversal(
                     cycle,
                     active_book_opening,
-                    slot1_first_opening,
+                    first_slot_opening,
                     last_book_exit,
                     model.snapshot(),
                     cycle_ledger[i - 2],
                 ):
-                    raise ValueError("SLOT1_REVERSAL_PROOF_MISMATCH")
+                    raise ValueError("SHADOW_REVERSAL_PROOF_MISMATCH")
                 if recorded_fill:
                     last_book_exit = cycle["ranked_shadow_reversal"]
-                    book_fill_prices[i] = None
+                    book_fill_prices[i] = (
+                        Decimal(last_book_exit["price"]) if "price" in last_book_exit else None
+                    )
             except (TypeError, KeyError, ValueError, ArithmeticError, IndexError):
                 blockers.append(f"RANKED_SHADOW_REVERSAL_LINKAGE_BREAK_{i}")
         elif (
@@ -279,7 +281,7 @@ def verify_full_economic_reconstruction_v2(
         if purchase.get("status") == "FILLED" and (
             "fill_book" in entry or "liquidity_book" in entry
         ):
-            if "liquidity_book" in entry:
+            if "liquidity_book" in entry or "slot4_position_session" in entry:
                 try:
                     budget = purchase["budget"]
                     snapshot = budget["original_snapshot"]
@@ -294,24 +296,25 @@ def verify_full_economic_reconstruction_v2(
                         Decimal(before["cash"]) * fx,
                         Decimal(before["equity"]) * fx,
                     )
-                    if slot1_first_opening is not None:
-                        first = slot1_first_opening["ranked_shadow_first_purchase"]["budget"]
+                    if first_slot_opening is not None:
+                        first = first_slot_opening["ranked_shadow_first_purchase"]["budget"]
                         cash_change = Decimal(before["cash"]) - Decimal(
                             first["original_snapshot"]["original_portfolio"]["state"]["cash"]
                         )
                         cap = min(cap, Decimal(first["available_amount"]) + cash_change * fx)
                         if (
-                            snapshot["slot_opening_fill_id"] != slot1_first_opening["fill_id"]
+                            snapshot["slot_opening_fill_id"] != first_slot_opening["fill_id"]
                             or snapshot["slot_opening_budget_digest"] != first["source_digest"]
                             or Decimal(snapshot["cash_change_quote"]) != cash_change
                         ):
                             raise ValueError("SLOT1_BUDGET_PARENT_CHANGED")
                     if Decimal(budget["available_amount"]) != cap or cap <= 0:
                         raise ValueError("SLOT1_BUDGET_AMOUNT_CHANGED")
-                    if slot1_first_opening is None:
-                        slot1_first_opening = cycle
+                    if first_slot_opening is None:
+                        first_slot_opening = cycle
                 except (KeyError, TypeError, ValueError, ArithmeticError):
-                    blockers.append(f"RANKED_SLOT1_BUDGET_RECONSTRUCTION_BREAK_{i}")
+                    label = "SLOT4" if entry.get("lane_id") == "LANE_4" else "SLOT1"
+                    blockers.append(f"RANKED_{label}_BUDGET_RECONSTRUCTION_BREAK_{i}")
             if active_book_opening is not None:
                 blockers.append(f"RANKED_ENTRY_WITH_OPEN_POSITION_{i}")
             if last_book_exit is not None or entry.get("entry_action") == "REENTRY":

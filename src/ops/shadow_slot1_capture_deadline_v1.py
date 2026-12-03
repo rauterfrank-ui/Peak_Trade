@@ -1,4 +1,4 @@
-"""One acquisition deadline for the public facts of a ranked Shadow slot 1."""
+"""One acquisition deadline for the public facts of a ranked Shadow capture."""
 
 from concurrent.futures import Future, wait
 from contextvars import ContextVar, copy_context
@@ -15,15 +15,27 @@ ACTIVE_CAPTURE = ContextVar("slot1_public_facts_capture", default=None)
 
 
 class CaptureExpired(ValueError):
-    def __init__(self):
-        super().__init__("SHADOW_SLOT1_MARKET_CAPTURE_DEADLINE")
+    def __init__(self, slot=1):
+        super().__init__(f"SHADOW_SLOT{slot}_MARKET_CAPTURE_DEADLINE")
 
 
 class _StopPhysicalFetch(BaseException):
     """Unwind the expired worker past the transport's ordinary retry handling."""
 
 
-def _network_worker(connection, options, profile, component):
+def _matches_capture_scope(bound, slot4_session):
+    if bound is None:
+        return False
+    if slot4_session is None:
+        return bound.assignment.lane_id == "LANE_1"
+    return (
+        bound.assignment.lane_id == "LANE_4"
+        and bound.assignment.global_assignment
+        and bound.assignment.prepared_slot4_session == bound.session == slot4_session
+    )
+
+
+def _network_worker(connection, options, profile, component, slot4_session=None):
     # The normal fetcher owns all URL, DNS, HTTP and response validation. Spawn
     # gives this worker a fresh context. The caller retains its transport,
     # pacing, per-session budgets and retry policy.
@@ -38,12 +50,11 @@ def _network_worker(connection, options, profile, component):
     try:
         with ranked_shadow_observation_scope_v1(profile) as bound:
             if (
-                bound is None
+                not _matches_capture_scope(bound, slot4_session)
                 or bound.component != component
-                or bound.assignment.lane_id != "LANE_1"
                 or bound.instrument.native_id != options["venue_instrument_id"]
             ):
-                raise ValueError("SHADOW_SLOT1_MARKET_PROFILE_CHANGED")
+                raise ValueError(f"SHADOW_SLOT{4 if slot4_session else 1}_MARKET_PROFILE_CHANGED")
             fetch, _ = make_real_eea_public_md_fetcher_v1(**options)
             while True:
                 request = connection.recv()
@@ -61,8 +72,10 @@ def _network_worker(connection, options, profile, component):
         connection.close()
 
 
-class Slot1Capture:
-    def __init__(self):
+class RankedShadowCapture:
+    def __init__(self, slot4_session=None):
+        self.slot4_session = slot4_session
+        self.slot = 4 if slot4_session else 1
         self.started = monotonic()
         self.deadline = self.started + min(
             PUBLIC_V1_MARK_PRICE_MAX_AGE_SECONDS, PUBLIC_V1_BEST_BID_ASK_MAX_AGE_SECONDS
@@ -75,7 +88,7 @@ class Slot1Capture:
     def remaining(self):
         remaining = self.deadline - monotonic()
         if self.closed.is_set() or remaining <= 0:
-            raise CaptureExpired()
+            raise CaptureExpired(self.slot)
         return remaining
 
     def observe_event(self, name, event_unix, received_unix, received_mono):
@@ -104,7 +117,7 @@ class Slot1Capture:
                 self.remaining()
                 result.set_result(transport.get_json(path, query))
             except _StopPhysicalFetch:
-                result.set_exception(CaptureExpired())
+                result.set_exception(CaptureExpired(self.slot))
             except BaseException as exc:
                 result.set_exception(exc)
             finally:
@@ -114,7 +127,7 @@ class Slot1Capture:
         done, _ = wait([result], timeout=self.remaining())
         self.remaining()
         if not done:
-            raise CaptureExpired()
+            raise CaptureExpired(self.slot)
         response = result.result()
         request["received_at_unix"] = clock()
         return response
@@ -139,13 +152,13 @@ class Slot1Capture:
             )
 
             bound = ranked_shadow_scope_v1()
-            if bound is None or bound.assignment.lane_id != "LANE_1":
-                raise ValueError("SHADOW_SLOT1_MARKET_PROFILE_REQUIRED")
+            if not _matches_capture_scope(bound, self.slot4_session):
+                raise ValueError(f"SHADOW_SLOT{self.slot}_MARKET_PROFILE_REQUIRED")
             ctx = get_context("spawn")
             self.connection, child = ctx.Pipe()
             proc = ctx.Process(
                 target=_network_worker,
-                args=(child, options, bound.path, bound.component),
+                args=(child, options, bound.path, bound.component, self.slot4_session),
                 daemon=True,
             )
             try:
@@ -155,13 +168,13 @@ class Slot1Capture:
             self.process = proc
             if self.closed.is_set():
                 self.close()
-                raise CaptureExpired()
+                raise CaptureExpired(self.slot)
         self.remaining()
         timing = {"started_after_seconds": monotonic() - self.started}
         self.requests[-1]["attempts"].append(timing)
         self.connection.send(args)
         if not self.connection.poll(self.remaining()):
-            raise CaptureExpired()
+            raise CaptureExpired(self.slot)
         success, value = self.connection.recv()
         self.remaining()
         timing["ended_after_seconds"] = monotonic() - self.started
@@ -176,3 +189,6 @@ class Slot1Capture:
             self.process.join(timeout=0.1)
         if self.connection is not None:
             self.connection.close()
+
+
+Slot1Capture = RankedShadowCapture

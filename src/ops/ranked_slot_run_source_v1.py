@@ -40,6 +40,19 @@ class RankedRunSlotV1:
     predecessor: dict | None = None
     global_assignment: bool = False
     independent_shadow_session: str | None = None
+    prepared_slot4_session: str | None = None
+
+    def supports_net_reversal(self, session_id):
+        return bool(
+            self.global_assignment
+            and session_id
+            and (
+                self.lane_id == "LANE_1"
+                and self.independent_shadow_session == session_id
+                or self.lane_id == "LANE_4"
+                and self.prepared_slot4_session == session_id
+            )
+        )
 
     def reference(self):
         s = self.selection
@@ -151,6 +164,7 @@ def current_global_run_config_v1(template, *, topology_root, ranking_root, unive
         "paper_account_opening",
         "paper_cap24",
         "shadow_entry_admission",
+        "slot4_position_binding",
         "shadow_cap24",
     ):
         config.pop(key, None)
@@ -284,7 +298,7 @@ def _read_ranked_run_slot_v1(config, *, fixed_original_only):
         ):
             raise ValueError("INDEPENDENT_SHADOW_SLOT1_PROFILE_REQUIRED")
         independent = config["session_id"]
-    return RankedRunSlotV1(
+    original = RankedRunSlotV1(
         lane,
         s,
         rows[0],
@@ -295,6 +309,22 @@ def _read_ranked_run_slot_v1(config, *, fixed_original_only):
         global_assignment,
         independent,
     )
+    if "slot4_position_binding" in config:
+        session = config.get("session_id")
+        if not (
+            lane == "LANE_4"
+            and global_assignment
+            and config["surface"] == "SHADOW"
+            and isinstance(session, str)
+            and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}", session)
+            and config["slot4_position_binding"]
+            == dict(session_id=session, assignment=original.reference())
+            and config.get("shadow_entry_admission")
+        ):
+            raise ValueError("SLOT4_PREPARED_POSITION_BINDING_MISMATCH")
+        read_shadow_entry_admission_v1(config, original)
+        return replace(original, prepared_slot4_session=session)
+    return original
 
 
 def read_ranked_shadow_profile_v1(path, instrument, session_id):

@@ -58,7 +58,10 @@ def _selection_context(config, session_id, assignment):
         or (session_id is not None and config["session_id"] != session_id)
     ):
         raise ValueError("SHADOW_ENTRY_SESSION_SCOPE_MISMATCH")
-    if assignment is not None and assignment.reference() != current.reference():
+    if assignment is not None and (
+        assignment.reference() != current.reference()
+        or assignment.prepared_slot4_session != current.prepared_slot4_session
+    ):
         raise ValueError("SHADOW_ENTRY_N5_ASSIGNMENT_CHANGED")
     return current, read_shadow_entry_admission_v1(config, current)
 

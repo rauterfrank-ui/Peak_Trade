@@ -799,7 +799,7 @@ def test_rotated_global_slot_requires_fresh_card_before_booking(
     _check_rotated_global_slot(tmp_path, monkeypatch, count, kind, quote, settle)
 
 
-def _delayed_offline_mark_worker(connection, options, profile, component):
+def _delayed_offline_mark_worker(connection, options, profile, component, slot4_session=None):
     """Run the actual isolated HTTP path with a stalled socket substitute."""
     import os
     from time import sleep
@@ -820,11 +820,15 @@ def _delayed_offline_mark_worker(connection, options, profile, component):
         patch.object(wire, "_build_no_redirect_opener", return_value=DelayedMark()),
         patch.object(wire, "_is_private_or_loopback", return_value=False),
     ):
-        capture._network_worker(connection, options, profile, component)
+        capture._network_worker(connection, options, profile, component, slot4_session)
 
 
 def test_slot1_discards_late_mark_and_rechecks_booked_position(tmp_path, monkeypatch):
     _check_rotated_global_slot(tmp_path, monkeypatch, 1, "SWAP", "USDT", "USDT", delayed_mark=True)
+
+
+def test_prepared_slot4_discards_late_mark_and_updates_status(tmp_path, monkeypatch):
+    _check_rotated_global_slot(tmp_path, monkeypatch, 4, "SWAP", "USDT", "USDT", delayed_mark=True)
 
 
 @pytest.mark.parametrize(
@@ -843,8 +847,18 @@ def test_slot1_independent_card_close_and_reentry(tmp_path, monkeypatch, kind, q
     _check_rotated_global_slot(tmp_path, monkeypatch, 1, kind, quote, settle, solo=True)
 
 
+def test_prepared_slot4_matches_frozen_six_river_switches(tmp_path, monkeypatch):
+    _check_rotated_global_slot(tmp_path, monkeypatch, 4, "SWAP", "USDT", "USDT", base="RIVER")
+
+
+def test_prepared_slot4_retains_csop_execution_terms(tmp_path, monkeypatch):
+    _check_rotated_global_slot(
+        tmp_path, monkeypatch, 4, "SWAP", "USDT", "USDT", base="CSOPSKHYNIX2L"
+    )
+
+
 def _check_rotated_global_slot(
-    tmp_path, monkeypatch, count, kind, quote, settle, *, delayed_mark=False, solo=False
+    tmp_path, monkeypatch, count, kind, quote, settle, *, delayed_mark=False, solo=False, base="SOL"
 ):
     from src.ops.current_mf_n5_durable_lane_assignment_persistence_v1.persistence_v1 import (
         load_completed_selection_publication_v1,
@@ -874,7 +888,7 @@ def _check_rotated_global_slot(
     xperp = kind == "XPERP"
     if xperp:
         kind = "FUTURES"
-    native = f"SOL-{quote}-SWAP" if kind == "SWAP" else f"SOL-{quote}-310919"
+    native = f"{base}-{quote}-SWAP" if kind == "SWAP" else f"{base}-{quote}-310919"
     if xperp:
         native = "SOL-USD_UM_XPERP-310919"
     if solo and native == "SOL-USDT-SWAP":
@@ -883,7 +897,7 @@ def _check_rotated_global_slot(
         _perp(
             native,
             base=native.split("-")[0],
-            ct_val="0.1" if solo else "2",
+            ct_val="0.1" if solo or base == "RIVER" else "2",
             exp="" if kind == "SWAP" else "1947542400000",
         ),
         instType=kind,
@@ -894,6 +908,8 @@ def _check_rotated_global_slot(
         lotSz="0.1",
         minSz="0.2",
     )
+    if count == 4 and base == "RIVER":
+        row.update(lotSz="1", minSz="1", tickSz="0.0001", maxMktSz="780000")
     row["ctMult"] = "2" if quote == "USD" else "1"
     paper = count in (2, 5)
     if paper:
@@ -918,7 +934,7 @@ def _check_rotated_global_slot(
         receipt = load_completed_selection_publication_v1(topology)
         return dict(
             session_id=f"solo-{native}" if solo else "rotation-test",
-            **({"independent_shadow_cycle": True} if solo or delayed_mark else {}),
+            **({"independent_shadow_cycle": True} if solo or (delayed_mark and count == 1) else {}),
             lane=lane,
             surface="PAPER_EXCHANGE" if paper else "SHADOW",
             authority="NONE",
@@ -1195,6 +1211,23 @@ def _check_rotated_global_slot(
     )
     assert admit(prepared_path, now)["--ranked-slot-config"] == str(prepared_path)
     path = prepared_path
+    if count == 4:
+        profile = json.loads(path.read_bytes())
+        assigned = selection.read_ranked_run_slot_v1(profile)
+        assert assigned.prepared_slot4_session == session_id
+        for wrong in (
+            dict(profile, session_id="foreign"),
+            dict(
+                profile,
+                slot4_position_binding=dict(session_id=session_id, assignment=previous.reference()),
+            ),
+        ):
+            with pytest.raises(ValueError, match="SLOT4_PREPARED_POSITION_BINDING_MISMATCH"):
+                selection.read_ranked_run_slot_v1(wrong)
+        if base == "RIVER":
+            check_six_river_switches(tmp_path / "river-reversals", path, assigned, row, now)
+            check_prepared_position_cycle(tmp_path / "protection", path, assigned, row, now)
+            return
     with ranked_shadow_observation_scope_v1(path) as binding:
         prereg, go, _, token, issued = auth._issue_bundle(
             tmp_path,
@@ -1237,6 +1270,7 @@ def _check_rotated_global_slot(
 
         from time import monotonic
 
+        stale_retry_events = []
         started_stall = []
         retry_started = []
         if delayed_mark:
@@ -1263,6 +1297,8 @@ def _check_rotated_global_slot(
                 and fills.is_file()
                 and fills.stat().st_size
             ):
+                if count == 4:
+                    clock.sleep(5.1)
                 started_stall.append(monotonic())
                 return bounded_fetch(url, method, headers, timeout)
             assert method == "GET"
@@ -1273,7 +1309,12 @@ def _check_rotated_global_slot(
                 and request.path.endswith("/index-tickers")
             ):
                 retry_started.append(monotonic())
-                clock.sleep(5)
+                if count == 4:
+                    from scripts.ops.shadow_slot4_mark_price_v1 import market_price
+
+                    assert market_price(path, root, clock=clock.time)["status"] == "VERALTET"
+                else:
+                    clock.sleep(5)
             if request.path.endswith("/instruments"):
                 return (
                     200,
@@ -1296,7 +1337,21 @@ def _check_rotated_global_slot(
                     reversal_at = elapsed
                 displacement = elapsed if reversal_at is None else 2 * reversal_at - elapsed
                 quotes.mark = D("2") + displacement * quotes.tick
-            return 200, quotes.get_json(request.path, dict(parse_qsl(request.query))).body, {}
+            response = quotes.get_json(request.path, dict(parse_qsl(request.query)))
+            if (
+                delayed_mark
+                and count == 4
+                and retry_started
+                and not stale_retry_events
+                and request.path.endswith("/mark-price")
+            ):
+                stale_retry_events.append(clock.time())
+                # A completed retry can still carry the mark from the discard instant.
+                response.payload["data"][0].update(
+                    ts=str(int(clock.time() * 1000)), markPx="919191"
+                )
+                return 200, json.dumps(response.payload).encode(), {}
+            return 200, response.body, {}
 
         artifact = (
             issued
@@ -1343,7 +1398,7 @@ def _check_rotated_global_slot(
             (discarded,) = [
                 json.loads(line)
                 for line in (root / "stale_events.jsonl").read_bytes().splitlines()
-                if json.loads(line).get("event") == "slot1_capture_deadline"
+                if json.loads(line).get("event") == f"slot{count}_capture_deadline"
             ]
             assert discarded["last_accepted_sequence"] is not None
             marks = [
@@ -1366,6 +1421,44 @@ def _check_rotated_global_slot(
             )
             (failure,) = (root.parent / "swap-public-facts").rglob("capture-deadline.json")
             audit = json.loads(failure.read_bytes())
+            if count == 4:
+                from scripts.ops.shadow_slot4_mark_price_v1 import market_price
+
+                assert stale_retry_events and all(row["mark_px"] != 919191 for row in marks)
+                current = market_price(path, root, clock=clock.time)
+                assert current["status"] == "AKTUELL"
+                assert current["instrument"] == native and current["sitzung"] == session_id
+                assert current["markPx"] == marks[-1]["mark_px"]
+                assert current["boersenzeit_unix"] == marks[-1]["event_ts_unix"]
+                assert current["empfangszeit_unix"] == marks[-1]["mark_receive_ts_unix"]
+                assert (
+                    market_price(path, root, clock=lambda: clock.time() + 10)["status"]
+                    == "VERALTET"
+                )
+                display = tmp_path / "status-readback"
+                display.mkdir()
+                assert market_price(path, display, clock=clock.time)["status"] == "KEINE_AUFNAHME"
+                manifest = json.loads((root / "session_manifest.json").read_bytes())
+                manifest_path = display / "session_manifest.json"
+                manifest_path.write_text(json.dumps(manifest))
+                sequence = display / "market_data_sequence.jsonl"
+                sequence.write_text(json.dumps(marks[-1]) + '\n{"mark_px":')
+                assert market_price(path, display, clock=clock.time) == current
+                manifest_path.write_text(json.dumps(dict(manifest, session_id="foreign")))
+                assert market_price(path, display, clock=clock.time)["status"] == "BELEG_UNLESBAR"
+                manifest_path.write_text(json.dumps(manifest))
+                sequence.write_text(
+                    json.dumps(dict(marks[-1], venue_instrument_id="foreign")) + "\n"
+                )
+                assert market_price(path, display, clock=clock.time)["status"] == "BELEG_UNLESBAR"
+                assert any(
+                    c["cycle_index"] > fill["cycle_index"]
+                    for c in (
+                        json.loads(line)
+                        for line in (root / "bridge_cycle_ledger.jsonl").read_bytes().splitlines()
+                    )
+                    if c["shadow_decision_timing"]["decision_cycle_ts_unix"] > discarded["wall_ts"]
+                )
             assert audit["requests"][-1]["source"] == "mark"
             assert not (failure.parent / "receipts.json").exists()
         assert result.session_result is not None, result.blockers
@@ -1408,7 +1501,7 @@ def _check_rotated_global_slot(
     with pytest.raises(ValueError):
         require_shadow_preregistration_scope_v1(prereg)
     if solo:
-        check_slot1_position_cycle(tmp_path / "independent", path, assigned, row, now + 3660)
+        check_prepared_position_cycle(tmp_path / "independent", path, assigned, row, now + 3660)
         if kind == "SWAP" and quote == "USDT":
             from src.ops.ranked_shadow_first_purchase_v1 import IndependentShadowSessionEnded
 
@@ -1456,6 +1549,135 @@ def _check_rotated_global_slot(
         state.fill_ledger[0]["quote_currency"] == quote
         and state.fill_ledger[0]["settlement_currency"] == settle
     )
+
+    if count == 4:
+        check_prepared_slot4_position(tmp_path, path, assigned, row, now, incumbents)
+
+
+def check_prepared_slot4_position(root, path, assigned, row, now, incumbents):
+    from src.ops.ranked_slot_run_source_v1 import current_global_run_config_v1
+    from src.ops.wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_hardening_v2.full_economic_reconstruction_verifier_v2 import (
+        verify_full_economic_reconstruction_v2,
+    )
+
+    runtime = root / "slot4-comparison"
+    profile = json.loads(path.read_bytes())
+
+    # The N5 publication is held fixed. Only the existence and activity of the
+    # other runtime changes, so both executions retain identical source paths.
+    def run(peer=None):
+        step, cycles, state, quotes, move = prepare_ranked_entry(
+            runtime, path, assigned, row, short=False, start=now, price=D("2"), move=D("0.01")
+        )
+        for j in range(34):
+            if peer:
+                peer_step, _, _, peer_quotes, peer_move = peer
+                peer_quotes.now = now + j * 0.2
+                peer_quotes.mark = D("2") + j * peer_move
+                peer_step(j)
+            quotes.now = now + j * 0.2
+            quotes.mark = D("2") + (j if j < 8 else 16 - j) * move
+            if j == 22:
+                state.exit_policy_binding.time_exit_max_hold_seconds = 0.1
+            if j == 23:
+                state.exit_policy_binding.time_exit_max_hold_seconds = 3600
+            step(j)
+        booked = [c for c in cycles if c.get("fill_id")]
+        assert len(booked) == 4, [
+            (c["cycle_index"], c["intended_action"]["intent_action"]) for c in booked
+        ]
+        opening, reversal, closing, reentry = booked
+        receipt = reversal["ranked_shadow_reversal"]
+        assert receipt["opening_fill_id"] == opening["fill_id"]
+        assert D(receipt["position_before_contracts"]) * D(receipt["position_after_contracts"]) < 0
+        assert reversal.get("instrument_card_entry_review") is None
+        assert closing["cap65_exit_producers"]["time_exit"]["triggered"]
+        for c in (opening, reentry):
+            assert (
+                c["ranked_shadow_first_purchase"]["confirmation"]["progress"][
+                    "distinct_confirmation_observation_count"
+                ]
+                >= 2
+            )
+        first = opening["ranked_shadow_first_purchase"]["entry"]
+        if row["instId"] == "CSOPSKHYNIX2L-USDT-SWAP":
+            assert "fill_book" in first and D(first["entry_limit_usdc"]) <= 10
+            price = D(receipt["price"])
+            assert price == D(receipt["liquidity_price"]) == D(reversal["fill"]["fill_price"])
+            target_base = abs(D(receipt["position_after_contracts"])) * D(
+                first["base_per_contract"]
+            )
+            assert target_base * price * D(receipt["valuation"]["usdc_per_usdt"]) <= 10
+        else:
+            assert "liquidity_book" in first and "fill_book" not in first
+        assert (
+            opening["ranked_shadow_first_purchase"]["entry"]["slot4_position_session"]
+            == state.session_id
+        )
+        assert closing["ranked_shadow_exit"]["opening_fill_id"] == opening["fill_id"]
+        assert D(closing["ranked_shadow_exit"]["position_after_contracts"]) == 0
+        assert (
+            reentry["ranked_shadow_first_purchase"]["entry"]["previous_exit_fill_id"]
+            == closing["fill_id"]
+        )
+        assert verify_full_economic_reconstruction_v2(
+            cycle_ledger=cycles,
+            fill_ledger=state.fill_ledger,
+            final_portfolio_snapshot=state.portfolio.snapshot(),
+            economic_metrics=state.portfolio.economic_metrics().to_dict(),
+        ).ok
+        # Compare decisions and their evidence even on cycles that produce no fill.
+        causal_fields = (
+            "cycle_index",
+            "feature_regime",
+            "intended_action",
+            "instrument_card_entry_review",
+            "ranked_shadow_first_purchase",
+            "ranked_shadow_reversal",
+            "ranked_shadow_exit",
+            "fill_id",
+        )
+        decisions = [tuple(c.get(field) for field in causal_fields) for c in cycles]
+        assert len(decisions) == 34
+        return decisions, state.fill_ledger, state.portfolio.snapshot()
+
+    source = profile["n5_source"]
+    peer_lane = Path(source["topology_root"]) / "LANE_1"
+    parked = root / "parked-peer-selection"
+    peer_lane.rename(parked)
+    try:
+        solo = run()
+        assert not peer_lane.exists()
+    finally:
+        parked.rename(peer_lane)
+    runtime.rename(root / "solo-result")
+    template = dict(profile, lane="LANE_1", session_id="other-shadow-session")
+    del template["slot4_position_binding"]
+    cfg = current_global_run_config_v1(
+        template,
+        topology_root=Path(source["topology_root"]),
+        ranking_root=Path(source["ranking_root"]),
+        universe_root=Path(source["universe_root"]),
+        revision=source["repository_sha"],
+    )
+    other = root / "other-slot.json"
+    other.write_text(json.dumps(cfg))
+    peer_slot = selection.read_ranked_run_slot_v1(cfg)
+    inventory = next(
+        r for r in incumbents if r["instId"] == peer_slot.instrument.venue_native_inst_id
+    )
+    peer = prepare_ranked_entry(
+        root / "other-runtime",
+        other,
+        peer_slot,
+        dict(inventory, maxMktSz="1000", ctMult="1"),
+        short=False,
+        start=now,
+        price=D("2"),
+        move=D("0.01"),
+    )
+    assert run(peer) == solo
+    assert peer[2].fill_ledger
 
 
 def check_independent_preparation(root, source, assigned, row, now, monkeypatch):
@@ -1543,10 +1765,42 @@ def check_six_river_switches(root, path, assigned, row, now):
         quotes.now = now + step * 0.2
         quotes.mark = D("2") + offset * move
         observe(sequence)
+    from src.ops.phase_9_2_wallclock_outcome_telemetry_and_verifier_completeness_binding_v1.ledger_summary_aggregator_v1 import (
+        aggregate_wallclock_outcome_telemetry_from_cycles_v1,
+    )
+
+    totals = aggregate_wallclock_outcome_telemetry_from_cycles_v1(cycles)
+    assert (totals.entry_fill_count, totals.reversal_fill_count, totals.productive_fill_count) == (
+        1,
+        6,
+        7,
+    )
     assert len(cycles) == 85
     booked = [c for c in cycles if c.get("fill_id")]
     assert len(set(state.portfolio.applied_fill_ids)) == len(booked) == 7
     assert [c["cycle_index"] for c in booked[1:]] == [11, 20, 36, 52, 67, 77]
+    reference = json.loads(
+        (REPO / "docs/ops/testbetrieb/shadow/slot-1/v1/Slot-1-Abnahme.json").read_bytes()
+    )
+    for cycle, expected in zip(booked[1:], reference["wechsel"], strict=True):
+        r = cycle["ranked_shadow_reversal"]
+        if assigned.lane_id == "LANE_4":
+            assert (r["position_before_contracts"], r["position_after_contracts"]) == (
+                expected["position_vorher"],
+                expected["position_nachher"],
+            )
+        assert cycle["feature_regime"]["mark_price"] == expected["n1_mark"]
+    from src.ops.wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_hardening_v2.full_economic_reconstruction_verifier_v2 import (
+        verify_full_economic_reconstruction_v2,
+    )
+
+    proof = verify_full_economic_reconstruction_v2(
+        cycle_ledger=cycles,
+        fill_ledger=state.fill_ledger,
+        final_portfolio_snapshot=state.portfolio.snapshot(),
+        economic_metrics=state.portfolio.economic_metrics().to_dict(),
+    )
+    assert proof.ok, proof
     last = booked[0]
     for cycle in booked[1:]:
         receipt = cycle["ranked_shadow_reversal"]
@@ -1560,7 +1814,7 @@ def check_six_river_switches(root, path, assigned, row, now):
         last = cycle
 
 
-def check_slot1_position_cycle(root, path, assigned, row, now):
+def check_prepared_position_cycle(root, path, assigned, row, now):
     from copy import deepcopy
     from src.ops.ranked_shadow_first_purchase_v1 import verify_ranked_first_purchase_v1
     from src.ops.wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_hardening_v2.full_economic_reconstruction_verifier_v2 import (

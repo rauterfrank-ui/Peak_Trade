@@ -1924,14 +1924,10 @@ def run_hardened_bridge_cycle_v2(
         )
         quantity_projection["portfolio_quantity_base"] = "0"
 
-    slot1 = bool(
-        manage_ranked_position
-        and ranked_entry.assignment.lane_id == "LANE_1"
-        and ranked_entry.assignment.global_assignment
-        and ranked_entry.assignment.independent_shadow_session == session_id
-        and session_id
+    direct_switch = manage_ranked_position and ranked_entry.assignment.supports_net_reversal(
+        session_id
     )
-    if slot1:
+    if direct_switch:
         from src.ops.shadow_slot1_net_reversal_v1 import (
             eligible_exit_policy,
             occupied_switch,
@@ -1941,13 +1937,13 @@ def run_hardened_bridge_cycle_v2(
             NetworkBoundaryError,
         )
     reversal = None
-    slot1_reference = None
+    running_reference = None
     swap_purchase = None
     swap_exit = None
     book_fill_price = None
     if ranked_swap_observation is not None:
         if (
-            slot1
+            direct_switch
             and prior_scope is not None
             and card_geometry is not None
             and replay.intermediate is not None
@@ -1965,7 +1961,7 @@ def run_hardened_bridge_cycle_v2(
                 mark,
                 card_geometry.distance,
             )
-            slot1_reference = (
+            running_reference = (
                 prior_scope.anchor_price if switch.switch_condition_met else switch.persisted_r_t
             )
             if switch.switch_condition_met:
@@ -1984,7 +1980,7 @@ def run_hardened_bridge_cycle_v2(
         if (
             manage_ranked_position
             and reversal is None
-            and not (slot1 and "reversal_preparation" in replay.evidence.reason_codes)
+            and not (direct_switch and "reversal_preparation" in replay.evidence.reason_codes)
             and not observation.venue_flat
             and intended_dict["decision_outcome"] in {"exit", "reduce"}
             and intended_dict["intended_side"] in {"BUY", "SELL"}
@@ -1996,6 +1992,8 @@ def run_hardened_bridge_cycle_v2(
                 replay=replay,
             )
         if reversal is not None and reversal["status"] == "PRICED":
+            if "price" in reversal:
+                book_fill_price = Decimal(reversal["price"])
             intended_dict.update(
                 intended_side=reversal["side"],
                 intended_quantity=reversal["quantity_base"],
@@ -2004,7 +2002,11 @@ def run_hardened_bridge_cycle_v2(
                 position_management_decision_id=reversal["decision_id"],
                 intent_action="NET_REVERSAL",
                 quantity_source="occupied_l10_net_delta",
-                reason_codes=["SLOT1_N1_SCOPE_SWITCH"],
+                reason_codes=[
+                    "SLOT4_N1_SCOPE_SWITCH"
+                    if ranked_entry.assignment.lane_id == "LANE_4"
+                    else "SLOT1_N1_SCOPE_SWITCH"
+                ],
                 safety_blocked=False,
             )
         elif swap_exit is not None and swap_exit["status"] == "PRICED":
@@ -2280,7 +2282,7 @@ def run_hardened_bridge_cycle_v2(
             if fill_obj is None:
                 raise RuntimeError("CARD_OPENING_FILL_REQUIRED")
             state.card_position_scope = RuntimeScopeState(
-                anchor_price=float(mark if slot1 else fill_obj.fill_price),
+                anchor_price=float(mark if direct_switch else fill_obj.fill_price),
                 scope_distance_mode="gge_raw_v2",
             )
             state.card_scope_confirmation = None
@@ -2290,8 +2292,8 @@ def run_hardened_bridge_cycle_v2(
             # reference of the position that is still booked.
             state.card_position_scope = replace(
                 inter.runtime_scope_state_after,
-                anchor_price=slot1_reference
-                if slot1_reference is not None
+                anchor_price=running_reference
+                if running_reference is not None
                 else carried_scope.anchor_price,
                 current_upscope_boundary=carried_scope.current_upscope_boundary,
                 current_downscope_boundary=carried_scope.current_downscope_boundary,
