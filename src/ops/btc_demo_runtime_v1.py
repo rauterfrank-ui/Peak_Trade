@@ -324,12 +324,15 @@ class BtcDemoRuntimeV1:
         )
         return registration
 
-    def _market_v1(self):
+    def _market_v1(self, *, retain_card_sources=False):
         from concurrent.futures import ThreadPoolExecutor
 
         acquisition = self.config["session_id"] + ":market:" + uuid4().hex
         queries = dict(
-            candles=("/api/v5/market/candles", dict(instId=demo._NATIVE, bar="1m", limit="100")),
+            candles=(
+                "/api/v5/market/candles",
+                dict(instId=demo._NATIVE, bar="1m", limit="105" if retain_card_sources else "100"),
+            ),
             g17=(
                 "/api/v5/market/history-mark-price-candles",
                 dict(instId=demo._NATIVE, bar="1m", limit="100"),
@@ -344,14 +347,21 @@ class BtcDemoRuntimeV1:
             funding=("/api/v5/public/funding-rate", dict(instId=demo._NATIVE)),
         )
 
+        originals = {}
+
         def read(item):
             name, (path, query) = item
-            row = self.transport.get(
+            request = dict(
                 endpoint=path + "?" + urlencode(query),
                 auth_required=False,
                 pretrade_decision_id=acquisition,
                 get_cache_policy=GET_CACHE_POLICY_DYNAMIC_REFRESH_REQUIRED,
             )
+            if retain_card_sources:
+                row, raw = self.transport._get_v1(**request, require_exact_response_url=True)
+                originals[name] = raw
+            else:
+                row = self.transport.get(**request)
             if (
                 not row.get_performed
                 or row.http_status != 200
@@ -410,7 +420,7 @@ class BtcDemoRuntimeV1:
             self.portfolio is None,
             index_tickers_payload=rows["index"].payload,
         )
-        return obs, rows
+        return obs, (rows, originals) if retain_card_sources else rows
 
     def _ensure_portfolio_v1(self):
         from src.ops.gates.risk_gate import canonical_kill_switch_state_path
@@ -511,7 +521,9 @@ class BtcDemoRuntimeV1:
             return self._occupied_v1()
         if self.owner.stored_reservation_count_v1():
             raise ValueError("BTC_DEMO_UNSENT_HOLD_REQUIRES_ORIGINAL_RECOVERY")
-        observation, _ = self._market_v1()
+        from src.ops.btc_demo_entry_card_v1 import BtcEntryCardReviewV1
+
+        observation, sources = self._market_v1(retain_card_sources=True)
         inventory = collect_host_account_observation_v1(
             private_rest_fetch=self.inventory,
             instrument_ids_by_native_id={demo._NATIVE: self.bound.instrument_id},
@@ -530,9 +542,12 @@ class BtcDemoRuntimeV1:
                 repository_sha=self.config["repository_sha"],
             )
         )
+        card = BtcEntryCardReviewV1(self, observation, sources)
+        card.collect_v1()
         entry = self.first.prepare_entry_v1(
-            observation=observation,
+            observation=replace(observation, observed_unix=card.observed_unix),
             reconciliation=admission,
+            review_testnet_card=card,
             budget_binding=FirstEntryBudgetBindingV2(
                 str(self.owner._store.root),
                 self.config["account_identity"],

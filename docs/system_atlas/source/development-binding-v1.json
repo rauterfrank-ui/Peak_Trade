@@ -1404,7 +1404,7 @@
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "756ab938b81ebfa033307f868cc7b140f2c7d2b30f7d50ac735451a38a721002"
+      "sha256": "48461c2486b4f05c2631c415c3dfb6d539b09716934457962219b85bfc94a7b9"
     },
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.md",
@@ -1449,7 +1449,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "33164e67aa75ffb74ae5c47fed9c7dcefbdd5687a17e803ef03f88df344367c3"
+      "sha256": "d7ac20a800e9505cde08fe7f7e3326680c06928554cb98b5d0fef9b8b631d63f"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -1634,7 +1634,7 @@
     {
       "path": "docs/system_atlas/policy_projection.py",
       "before_sha256": "b5ff5f54be5d0318df986e8569f233f8b09149822fe9c4e1f2fdaa922f2163ac",
-      "sha256": "54d14ccd25433049cde162d45d70e5d738df58320261d6a54cd028c9c6737974"
+      "sha256": "2030d7bb494aade176da88e19d5bfdf843df00c4c7dc8cd9f4d35bad922697d1"
     },
     {
       "path": "docs/system_atlas/source/current-files.jsonl.gz",
@@ -2924,7 +2924,7 @@
     {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/paper_card_deferral_v1.py",
       "before_sha256": null,
-      "sha256": "e8c03b7fb43858a05bd1c6320ea40653cc389d3352f755eacd33672ae65ae688"
+      "sha256": "ee5a3e884606a3b294a31fa2b45d7397b3ded49bb36679ccbc5a2596b42e6890"
     },
     {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/paper_episode_outcome_v1.py",
@@ -2997,6 +2997,11 @@
       "sha256": "fcf2029753a365370340d373b644b30781b2112e145435fe8cf21e75a781324a"
     },
     {
+      "path": "src/ops/btc_demo_entry_card_v1.py",
+      "before_sha256": null,
+      "sha256": "9ff20016575a61e68704017e3d7c5a5c86e98b05751f08474ae70e57a91bbd60"
+    },
+    {
       "path": "src/ops/btc_demo_entry_financial_inputs_v1.py",
       "before_sha256": null,
       "sha256": "f2c9e613309e9085444019dd4866c9a27c2ed108d7273ea4e0ed7febf3293996"
@@ -3034,7 +3039,7 @@
     {
       "path": "src/ops/btc_demo_offline_trading_host_v1.py",
       "before_sha256": null,
-      "sha256": "c298d7a338b61615a3af47552d0733391499dd6ff986dbaf38c435149b092450"
+      "sha256": "d5c56655e868e4b22cd3fc945f0de4c4bd89bd211f55fd877420f4f8b3438fd9"
     },
     {
       "path": "src/ops/btc_demo_runtime_no_entry_v1.py",
@@ -3044,7 +3049,7 @@
     {
       "path": "src/ops/btc_demo_runtime_v1.py",
       "before_sha256": null,
-      "sha256": "47cb239c1f56f4814188daa93565802cb80ba615612129b3b162dec5f1401ee2"
+      "sha256": "ce0c1b2ca0c9959394dfbbbaa31f712b1a13305e6eefca4278766a1a3f7c6fed"
     },
     {
       "path": "src/ops/btc_demo_session_close_reconciliation_v1.py",
@@ -3464,7 +3469,7 @@
     {
       "path": "src/ops/first_entry_mark_clock_v2.py",
       "before_sha256": null,
-      "sha256": "4279eeb171871c002fe751e2a170b040b95ec4ccb7cdacb476b303187f8d7d17"
+      "sha256": "7612dc7e2bcb834eef00f3207e7798aec40c5b079a2802569ed7481f6c182fcb"
     },
     {
       "path": "src/ops/full_core_live_path_composition_root_v1/capital_admission_v1.py",
@@ -4014,7 +4019,7 @@
     {
       "path": "src/ops/master_v2_card_precheck_v1.py",
       "before_sha256": null,
-      "sha256": "7f74305514bf52280437c6282a371fcff767ce9081c3db757b3611f8fca90661"
+      "sha256": "6e7604c626082eb413a46b71e6bb3d1df0383e8b75b338c3608a7c0eced8b865"
     },
     {
       "path": "src/ops/master_v2_double_play_instrument_cards_v1.py",
@@ -5845,6 +5850,11 @@
       "path": "tests/ops/test_btc_testnet_capital_context_v1.py",
       "before_sha256": null,
       "sha256": "c07d3b28983dd8e4f16d8df8a425c52a5b817a4f5411acbdeac111fba54717ac"
+    },
+    {
+      "path": "tests/ops/test_btc_testnet_entry_card_binding_v1.py",
+      "before_sha256": null,
+      "sha256": "7514938365156bc36428ba84180da242c49ade9fbbeb05cb04fb9e51a65d2d73"
     },
     {
       "path": "tests/ops/test_btc_testnet_net_reversal_cost_v1.py",

@@ -17,6 +17,7 @@ from trading.master_v2.directional_assessment_confirmation_integration_v1 import
     initial_directional_confirmation_side_state_carrier_v1,
 )
 
+TESTNET_SCHEMA = "flat_testnet_card_entry_deferred.v1"
 SCHEMA = "flat_paper_card_entry_deferred.v1"
 
 
@@ -52,7 +53,7 @@ def review_paper_entry_mark_v1(cards, version, event, price, *, market, clock):
     return review
 
 
-def deferred_paper_cursor_v1(cursor, *, review, event, price):
+def deferred_paper_cursor_v1(cursor, *, review, event, price, testnet=False):
     """Return a reset cursor only when a valid distinct Mark is side-blocked."""
     state = cursor.cap61_confirmation_state
     before = state.observation_acceptance_state
@@ -87,7 +88,7 @@ def deferred_paper_cursor_v1(cursor, *, review, event, price):
         entry_assessment_frame=None,
     )
     frame = dict(
-        schema=SCHEMA,
+        schema=TESTNET_SCHEMA if testnet else SCHEMA,
         card_version=review["card_version"],
         side=side,
         eligible_sides=allowed,
@@ -96,7 +97,7 @@ def deferred_paper_cursor_v1(cursor, *, review, event, price):
     return replace(reset, entry_assessment_frame=dict(frame, digest=canonical_digest_v1(frame)))
 
 
-def verify_deferred_paper_cursor_v1(cursor, *, root, lane):
+def verify_deferred_paper_cursor_v1(cursor, *, root, lane, testnet_session=None):
     """Validate the completed observation against its immutable Paper market card."""
     frame = cursor.entry_assessment_frame
     version = frame.get("card_version")
@@ -119,7 +120,12 @@ def verify_deferred_paper_cursor_v1(cursor, *, root, lane):
         record["sha256"] != canonical_digest_v1(card)
         or canonical_digest_v1(dict(card, version=None)) != version
         or card["version"] != version
-        or (card["source_mode"], card["session_id"], card["lane_id"]) != ("PAPER", root.name, lane)
+        or (card["source_mode"], card["session_id"], card["lane_id"])
+        != (
+            ("TESTNET", testnet_session, lane)
+            if testnet_session is not None
+            else ("PAPER", root.name, lane)
+        )
         or (card["instrument_id"], card["venue_native_id"])
         != (cursor.instrument_id, cursor.venue_native_id)
         or last is None
