@@ -154,7 +154,7 @@ def _planned_native_id(number, fixed_native, prepared_path):
     return read_ranked_run_slot_v1(config).instrument.venue_native_inst_id
 
 
-def prepare_v1(folder, *, now=None, global_sources=None):
+def prepare_v1(folder, *, now=None, global_sources=None, fixed_test_cohort=False):
     folder = folder.resolve(strict=True)
     code = inspect_code_provenance_v1(REPO)
     slots, hashes = [], {}
@@ -170,6 +170,12 @@ def prepare_v1(folder, *, now=None, global_sources=None):
         global_config = None
         if number != 3:
             template = read(lane / "slot.json")
+            if fixed_test_cohort:
+                require(
+                    global_sources is None
+                    and template.get("assignment_policy") == INITIAL_ASSIGNMENT_POLICY,
+                    "PREPARED_GLOBAL_SELECTION_REQUIRED",
+                )
             sources = global_sources
             if (
                 sources is None
@@ -182,7 +188,11 @@ def prepare_v1(folder, *, now=None, global_sources=None):
                 }
             if sources is not None:
                 global_config = current_global_run_config_v1(
-                    template, **sources, revision=code.git_sha
+                    template,
+                    **sources,
+                    revision=template["n5_source"]["repository_sha"]
+                    if fixed_test_cohort
+                    else code.git_sha,
                 )
         native = (
             global_config["native_instrument_id"]
@@ -291,6 +301,7 @@ def prepare_v1(folder, *, now=None, global_sources=None):
     )
     result = dict(
         schema="prepared_five_slot_run.v1",
+        **({"instrument_selection": "FIXED_PREPARED_TEST_COHORT"} if fixed_test_cohort else {}),
         authority="NONE",
         status="PREPARED_NO_START"
         if code.working_tree_status == "CLEAN"
@@ -558,8 +569,15 @@ def run_slot_v1(plan, slot, *, wait_until, clock=time.time, pause=time.sleep, ex
     )
 
 
-def run_five_slots_v1(plan, bundle, *, clock=time.time, pause=time.sleep, run_slot=run_slot_v1):
+def run_five_slots_v1(
+    plan, bundle, *, clock=time.time, pause=time.sleep, run_slot=run_slot_v1, ranked_companion=None
+):
     verify_plan_v1(plan, code=inspect_code_provenance_v1(REPO))
+    require(
+        plan.get("instrument_selection") != "FIXED_PREPARED_TEST_COHORT"
+        or ranked_companion is not None,
+        "PREPARED_COHORT_SUPPLIER_REQUIRED",
+    )
     require(
         bundle["action"] == "START_PREPARED_FIVE_SLOT_RUN"
         and bundle["plan_digest"] == plan["plan_digest"],
@@ -577,10 +595,19 @@ def run_five_slots_v1(plan, bundle, *, clock=time.time, pause=time.sleep, run_sl
 
     def drive(slot):
         scheduled = t0.timestamp() + slot["offset_seconds"]
-        while clock() < scheduled:
-            pause(min(5, scheduled - clock()))
         try:
-            result = run_slot(plan, slot, wait_until=until.timestamp())
+            if (
+                ranked_companion is not None
+                and slot.get("global_slot_config")
+                and slot["surface"] in ("SHADOW", "PAPER_EXCHANGE")
+            ):
+                result = ranked_companion.drive(
+                    plan, slot, scheduled, until.timestamp(), run_slot=run_slot
+                )
+            else:
+                while clock() < scheduled:
+                    pause(min(5, scheduled - clock()))
+                result = run_slot(plan, slot, wait_until=until.timestamp())
         except (OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
             result = dict(lane_id=slot["lane_id"], status="FAILED", reason=str(exc))
         return {**result, "scheduled_at_unix": scheduled}
@@ -597,6 +624,17 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--preparation-folder", type=Path)
     parser.add_argument("--plan", type=Path)
+    parser.add_argument(
+        "--ranked-start-identities",
+        nargs=2,
+        metavar=("OPERATOR", "APPROVAL"),
+        help="Test the four instruments fixed in the plan using current Paper/Shadow admissions.",
+    )
+    parser.add_argument(
+        "--fixed-test-cohort",
+        action="store_true",
+        help="Keep the four instruments in the source templates as the test subjects across ranking and code revisions.",
+    )
     parser.add_argument("--run", action="store_true")
     parser.add_argument("--start-bundle", type=Path)
     for source in ("topology", "ranking", "universe"):
@@ -610,13 +648,37 @@ def main(argv=None):
     if sources and (len(sources) != 3 or args.run):
         parser.error("global preparation requires topology, ranking and universe roots together")
     if args.run:
-        if not args.plan or not args.start_bundle or args.preparation_folder:
+        if (
+            not args.plan
+            or not args.start_bundle
+            or args.preparation_folder
+            or args.fixed_test_cohort
+        ):
             parser.error("--run requires --plan and --start-bundle")
-        result = run_five_slots_v1(read(args.plan), read(args.start_bundle))
+        companion = None
+        if args.ranked_start_identities:
+            from scripts.ops.ranked_start_companion_v1 import RankedStartCompanion
+
+            companion = RankedStartCompanion(args.plan.parent, *args.ranked_start_identities)
+        if companion is None:
+            result = run_five_slots_v1(read(args.plan), read(args.start_bundle))
+        else:
+            result = run_five_slots_v1(
+                read(args.plan), read(args.start_bundle), ranked_companion=companion
+            )
     else:
-        if not args.preparation_folder or args.plan or args.start_bundle:
+        if (
+            not args.preparation_folder
+            or args.plan
+            or args.start_bundle
+            or args.ranked_start_identities
+        ):
             parser.error("offline preparation requires only --preparation-folder")
-        result = prepare_v1(args.preparation_folder, global_sources=sources or None)
+        result = prepare_v1(
+            args.preparation_folder,
+            global_sources=sources or None,
+            fixed_test_cohort=args.fixed_test_cohort,
+        )
     print(json.dumps(result, indent=2, ensure_ascii=False, allow_nan=False))
     return 2 if args.run and any(slot["status"] != "COMPLETED" for slot in result["slots"]) else 0
 

@@ -1449,7 +1449,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "a3644f6ec403cdcea124bf887f98817cf6ec36886fa37fc14d2c20ffbb727b1d"
+      "sha256": "e803993d66815f49ed79aff7ffb4aa4c586f7e6f2849d2915c6816f8281190d9"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2034,7 +2034,7 @@
     {
       "path": "scripts/ops/prepare_five_slot_entry_selections_v1.py",
       "before_sha256": null,
-      "sha256": "6a696c2a39f634120f9142c7adc49c5fd2a456ca84aced10e463827669365511"
+      "sha256": "0fee9cd5a266bd5daf34ac5f2042ed57b6c9e8d789eebf2f74c2d67251785f29"
     },
     {
       "path": "scripts/ops/prepare_ranked_paper_entry_v1.py",
@@ -2049,7 +2049,7 @@
     {
       "path": "scripts/ops/prepared_five_slot_run_v1.py",
       "before_sha256": null,
-      "sha256": "34513fa32d9048cad8f9027f1af799bc209f9fadd8b6480a8e038e9603720226"
+      "sha256": "5b0a08e87e2506d73dc2bbcfbb07c6c051291ea020887c9b9afb9866bf337e1d"
     },
     {
       "path": "scripts/ops/primary_evidence_retention_v0.py",
@@ -2065,6 +2065,11 @@
       "path": "scripts/ops/publish_five_slot_entry_v1.py",
       "before_sha256": null,
       "sha256": "d560b94032f94ef356f1dcb4dc2beef1b393e39b4aeba1d7b04405200a246eef"
+    },
+    {
+      "path": "scripts/ops/ranked_start_companion_v1.py",
+      "before_sha256": null,
+      "sha256": "0101e068f8de2b40c94af65debefd017e15f60ffb36499c5357b2e153e63bbe2"
     },
     {
       "path": "scripts/ops/read_bounded_paper_episode_outcome_v1.py",
@@ -6910,6 +6915,11 @@
       "path": "tests/ops/test_ranked_shadow_slot4_successor_v1.py",
       "before_sha256": null,
       "sha256": "d04fdb97dfe8d9617c08aff1abeeeaab003a73109e1256d6d2732aa3a1e537e9"
+    },
+    {
+      "path": "tests/ops/test_ranked_start_companion_v1.py",
+      "before_sha256": null,
+      "sha256": "6ad12e5d923bc356995a4aa51e95678a0b8e99013db64769802dcc43edd2dfe9"
     },
     {
       "path": "tests/ops/test_recommend_manual_only_workflows.py",
