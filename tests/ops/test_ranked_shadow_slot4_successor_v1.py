@@ -332,7 +332,9 @@ def _comparison(root, now, ranking):
     return path, sha256(path.read_bytes()).hexdigest()
 
 
-def _fixed_shadow_sources(original_dir, slot4="PIEVERSE", *, slot1="AAA"):
+def _fixed_shadow_sources(
+    original_dir, slot4="PIEVERSE", *, slot1="AAA", fixed_rank_slots=(1, 2, 4, 5)
+):
     original_dir.mkdir()
     previous = sample._build_chain(
         original_dir,
@@ -360,7 +362,7 @@ def _fixed_shadow_sources(original_dir, slot4="PIEVERSE", *, slot1="AAA"):
             repository_sha=sample.REPO_SHA,
             writer=writer,
             producer_observed_at_unix=sample.OBSERVED_UNIX,
-            fixed_rank_slots=(1, 2, 4, 5),
+            fixed_rank_slots=fixed_rank_slots,
         )
     finally:
         writer.release()
@@ -606,6 +608,119 @@ def _check_successor_future_fx(root, profile, slot, inventory, start, short):
     assert state.fill_ledger == [opening["fill"]]
 
 
+def _publish_up_and_pieverse_sources(directory, monkeypatch, ranks=(1, 2, 4, 5)):
+    from functools import partial
+
+    up_id = successor.require_i17_shadow_instrument_v1(("UP-USDT-SWAP",)).canonical_id
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            sample,
+            "synthesize_ready_feature_production_snapshot_v1",
+            partial(
+                sample.synthesize_ready_feature_production_snapshot_v1,
+                volatility_by_id={up_id: 0.1},
+                amplitude_by_id={up_id: 0.2},
+            ),
+        )
+        return _fixed_shadow_sources(directory, slot1="UP", fixed_rank_slots=ranks)
+
+
+@pytest.mark.parametrize(("active", "peer"), [(1, 4), (4, 1)], ids=["up-alone", "pieverse-alone"])
+@pytest.mark.parametrize("short", [False, True], ids=["long", "short"])
+def test_missing_shadow_peer_allows_entry(tmp_path, monkeypatch, active, peer, short):
+    from decimal import Decimal
+    from src.ops.ranked_shadow_first_purchase_v1 import verify_ranked_first_purchase_v1
+    from tests.ops.test_ranked_shadow_first_purchase_v1 import prepare_ranked_entry
+
+    lane, peer_lane = f"LANE_{active}", f"LANE_{peer}"
+    ranks = (1, 2, 4, 5)
+    _, _, _, full_config = _publish_up_and_pieverse_sources(tmp_path / "full", monkeypatch)
+    topology, _, receipt, partial_config = _publish_up_and_pieverse_sources(
+        tmp_path / "partial", monkeypatch, tuple(rank for rank in ranks if rank != peer)
+    )
+    assert peer_lane not in receipt["selection_digests"]
+    peer_profile = full_config(peer_lane)
+
+    def run(root, config, missing):
+        root.mkdir()
+        profile = root / "slot.json"
+        profile.write_text(json.dumps(config))
+        scope = successor.require_i17_shadow_instrument_v1((config["native_instrument_id"],))
+        slot = read_ranked_shadow_profile_v1(profile, scope, config["session_id"])
+        step, _, state, quotes, move = prepare_ranked_entry(
+            root,
+            profile,
+            slot,
+            dict(sample._perp(scope.native_id, base=scope.base), maxMktSz="1000"),
+            start=sample.OBSERVED_UNIX,
+            price=Decimal("2"),
+            short=short,
+        )
+        # Keep the peer's selection identity but resolve it against the current publication.
+        counterpart = dict(
+            peer_profile,
+            n5_source=dict(
+                config["n5_source"],
+                selection_id=peer_profile["n5_source"]["selection_id"],
+                selection_digest=peer_profile["n5_source"]["selection_digest"],
+            ),
+        )
+        peer_path = root / "peer.json"
+        peer_path.write_text(json.dumps(counterpart))
+        peer_scope = successor.require_i17_shadow_instrument_v1(
+            (counterpart["native_instrument_id"],)
+        )
+
+        def lookup_peer():
+            return read_ranked_shadow_profile_v1(peer_path, peer_scope, counterpart["session_id"])
+
+        trace = []
+        first_sequence = None
+        side = "SELL" if short else "BUY"
+        for index in range(8):
+            quotes.now = sample.OBSERVED_UNIX + index * 0.2
+            quotes.mark = Decimal("2") + (-1 if short else 1) * index * move
+            outcome = step(index)
+            cycle = outcome.bridge_cycle
+            if cycle is None:
+                trace.append((index, outcome.labels["deferred_card"]["reasons"]))
+                continue
+            review = cycle["instrument_card_entry_review"]
+            assert cycle["ranked_card_inputs"]["assignment"] == slot.reference()
+            assert review["lane_id"] == lane
+            trace.append(
+                (
+                    index,
+                    review["sides"][side]["eligible"],
+                    review["opening_order_side"],
+                    cycle["decision_id"],
+                )
+            )
+            if cycle.get("ranked_first_hit"):
+                assert first_sequence is None and not state.fill_ledger
+                first_sequence = index
+                assert cycle["ranked_first_hit"]["body"]["card_version"] == review["card_version"]
+                if missing:
+                    with pytest.raises(ValueError, match="RANKED_SLOT_NOT_OCCUPIED"):
+                        lookup_peer()
+                else:
+                    assert lookup_peer().lane_id == peer_lane
+            if cycle.get("fill"):
+                assert first_sequence == index - 1
+                assert cycle["fill"]["side"] == side and state.fill_ledger == [cycle["fill"]]
+                assert not (root / state.session_id / "instrument-cards" / peer_lane).exists()
+                assert verify_ranked_first_purchase_v1(cycle)
+                # The verified envelope commits to this run's own source evidence.
+                fill = cycle["fill"].copy()
+                del fill["opening_envelope_digest"]
+                return trace, fill, state.portfolio.snapshot()
+        pytest.fail("Active Shadow slot did not open")
+
+    control = run(tmp_path / "control", full_config(lane), False)
+    assert run(tmp_path / "without-peer", partial_config(lane), True) == control
+    assert not (topology / peer_lane).exists()
+
+
 def _wait_with_up_first_hit(root, config, start, short):
     from copy import deepcopy
     from decimal import Decimal
@@ -667,22 +782,9 @@ def _wait_with_up_first_hit(root, config, start, short):
 def test_scoped_shadow_rotation(tmp_path, monkeypatch, short, up_waiting):
     original_dir = tmp_path / "original"
     if up_waiting:
-        from functools import partial
-
-        up_id = successor.require_i17_shadow_instrument_v1(("UP-USDT-SWAP",)).canonical_id
-        with monkeypatch.context() as patch:
-            patch.setattr(
-                sample,
-                "synthesize_ready_feature_production_snapshot_v1",
-                partial(
-                    sample.synthesize_ready_feature_production_snapshot_v1,
-                    volatility_by_id={up_id: 0.1},
-                    amplitude_by_id={up_id: 0.2},
-                ),
-            )
-            base, original, receipt, original_config = _fixed_shadow_sources(
-                original_dir, slot1="UP"
-            )
+        base, original, receipt, original_config = _publish_up_and_pieverse_sources(
+            original_dir, monkeypatch
+        )
         resume_up = _wait_with_up_first_hit(
             tmp_path / "up", original_config("LANE_1"), sample.OBSERVED_UNIX, not short
         )
