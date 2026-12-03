@@ -1001,9 +1001,23 @@ class WallclockSessionRuntimeV1:
             int(go.planned_duration_seconds),
             int(self.config.max_session_duration_seconds),
         )
+        if (
+            ranked_entry is not None
+            and ranked_entry.assignment.independent_shadow_session == session_id
+        ):
+            ranked_entry.session_ends_at = self.started_wall + duration
+            try:
+                ranked_entry.assignment.require_current_v1(self.started_wall)
+                ranked_entry.assignment.require_current_v1(ranked_entry.session_ends_at)
+            except ValueError as exc:
+                self._abort("INVARIANT_VIOLATION", str(exc))
+                return self._finalize_result(
+                    session_id=session_id, incomplete=True, ranked_slot=ranked_slot
+                )
         last_tick: ObservationMarketTickV1 | None = None
         last_market_event = None
         ranked_event_prices = set()
+        slot1_discarded_at = None
         poll_interval = self.config.poll_interval_seconds
         if poll_interval is None:
             poll_interval = 0.2 if ranked_slot is not None else DEFAULT_POLL_INTERVAL_SECONDS
@@ -1075,21 +1089,50 @@ class WallclockSessionRuntimeV1:
                         )
 
                         from decimal import DecimalException
+                        from src.ops.shadow_slot1_capture_deadline_v1 import CaptureExpired
 
+                        capture_root = (
+                            self.evidence_root.parent
+                            / "swap-public-facts"
+                            / session_id
+                            / (
+                                shadow_restart.directory()
+                                if shadow_restart is not None
+                                else uuid4().hex
+                            )
+                        )
                         try:
                             swap_market = collect_ranked_swap_observation_v1(
                                 ranked_slot,
-                                self.evidence_root.parent
-                                / "swap-public-facts"
-                                / session_id
-                                / (
-                                    shadow_restart.directory()
-                                    if shadow_restart is not None
-                                    else uuid4().hex
-                                ),
+                                capture_root,
                                 self.clock_wall,
                                 transport=self.transport,
                             )
+                        except CaptureExpired:
+                            if not ranked_slot.global_assignment or ranked_slot.lane_id != "LANE_1":
+                                raise
+                            slot1_discarded_at = self.clock_wall()
+                            self.bridge_state.card_confirmation = None
+                            self.bridge_state.card_scope_confirmation = None
+                            self.bridge_state.offline_confirmation_progress = None
+                            self.writer.append_event(
+                                "stale_events.jsonl",
+                                {
+                                    "event": "slot1_capture_deadline",
+                                    "wall_ts": slot1_discarded_at,
+                                    "last_accepted_sequence": last_tick.sequence
+                                    if last_tick
+                                    else None,
+                                    "capture_receipt": str(
+                                        (capture_root / "capture-deadline.json").relative_to(
+                                            self.evidence_root.parent
+                                        )
+                                    ),
+                                },
+                            )
+                            self.stale_gate_activation_count += 1
+                            pace(poll_started)
+                            continue
                         except NetworkBoundaryError:
                             raise
                         except OSError as exc:
@@ -1104,6 +1147,11 @@ class WallclockSessionRuntimeV1:
                             DecimalException,
                         ) as exc:
                             raise invalid_swap_observation_v1(exc) from exc
+                        if slot1_discarded_at is not None:
+                            if swap_market.market_event_unix <= slot1_discarded_at:
+                                pace(poll_started)
+                                continue
+                            slot1_discarded_at = None
                         normalized_transport = swap_market
                     if self.instrument_card_stream is not None:
                         if self.instrument_card_source is not None:
@@ -1431,6 +1479,13 @@ class WallclockSessionRuntimeV1:
                         except NetworkBoundaryError:
                             raise
                         except ValueError as exc:
+                            from src.ops.ranked_shadow_first_purchase_v1 import (
+                                IndependentShadowSessionEnded,
+                            )
+
+                            if isinstance(exc, IndependentShadowSessionEnded):
+                                self._transition(WallclockSessionState.TIMED_OUT)
+                                break
                             # The core has rejected this input. Preserve earlier cycles and
                             # seal the abort without turning the rejected cycle into a decision.
                             detail = "SHADOW_BRIDGE_CYCLE_VALUE_ERROR"

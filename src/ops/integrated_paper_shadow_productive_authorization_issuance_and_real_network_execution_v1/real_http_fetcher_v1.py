@@ -154,7 +154,11 @@ def make_real_eea_public_md_fetcher_v1(
             candidate_last=candidate_last, venue_instrument_id=venue_instrument_id
         ):
             raise NetworkBoundaryError(f"PATH_NOT_ALLOWED:{path}")
-        if resolve_private_check and _is_private_or_loopback(host):
+
+        from src.ops.shadow_slot1_capture_deadline_v1 import ACTIVE_CAPTURE
+
+        window = ACTIVE_CAPTURE.get()
+        if window is None and resolve_private_check and _is_private_or_loopback(host):
             raise NetworkBoundaryError("PRIVATE_OR_LOOPBACK_TARGET_FORBIDDEN")
 
         telemetry.last_host = host
@@ -168,6 +172,24 @@ def make_real_eea_public_md_fetcher_v1(
                 "attempt": telemetry.attempts,
             }
         )
+
+        if window is not None:
+            options = dict(
+                connect_timeout_seconds=connect_timeout_seconds,
+                read_timeout_seconds=read_timeout_seconds,
+                max_response_bytes=max_response_bytes,
+                environ=None if environ is None else dict(environ),
+                resolve_private_check=resolve_private_check,
+                candidate_last=candidate_last,
+                venue_instrument_id=venue_instrument_id,
+            )
+            status, body, response_headers = window.physical_get(
+                options, (url, method, headers, _timeout)
+            )
+            telemetry.last_status = status
+            if 200 <= status < 300:
+                telemetry.bytes_read += len(body)
+            return status, body, response_headers
 
         req_headers = {
             "Accept": "application/json",

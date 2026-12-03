@@ -1449,7 +1449,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "a3644f6ec403cdcea124bf887f98817cf6ec36886fa37fc14d2c20ffbb727b1d"
+      "sha256": "4efdc5bafff1bbc3fe18d041e90b7721d2009a0e7f5860d4d2e1bf92604aea5d"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2034,7 +2034,7 @@
     {
       "path": "scripts/ops/prepare_five_slot_entry_selections_v1.py",
       "before_sha256": null,
-      "sha256": "6a696c2a39f634120f9142c7adc49c5fd2a456ca84aced10e463827669365511"
+      "sha256": "0fee9cd5a266bd5daf34ac5f2042ed57b6c9e8d789eebf2f74c2d67251785f29"
     },
     {
       "path": "scripts/ops/prepare_ranked_paper_entry_v1.py",
@@ -2049,7 +2049,7 @@
     {
       "path": "scripts/ops/prepared_five_slot_run_v1.py",
       "before_sha256": null,
-      "sha256": "34513fa32d9048cad8f9027f1af799bc209f9fadd8b6480a8e038e9603720226"
+      "sha256": "f4abe9bd96919bd9eab4d3531b6c55d78bbd32b865151f30187b43777fcfac83"
     },
     {
       "path": "scripts/ops/primary_evidence_retention_v0.py",
@@ -2065,6 +2065,11 @@
       "path": "scripts/ops/publish_five_slot_entry_v1.py",
       "before_sha256": null,
       "sha256": "d560b94032f94ef356f1dcb4dc2beef1b393e39b4aeba1d7b04405200a246eef"
+    },
+    {
+      "path": "scripts/ops/ranked_start_companion_v1.py",
+      "before_sha256": null,
+      "sha256": "0101e068f8de2b40c94af65debefd017e15f60ffb36499c5357b2e153e63bbe2"
     },
     {
       "path": "scripts/ops/read_bounded_paper_episode_outcome_v1.py",
@@ -2325,6 +2330,26 @@
       "path": "scripts/ops/shadow_restart_process_v1.py",
       "before_sha256": null,
       "sha256": "58fe7271efced7bd64f252ea760a531c66c3665a627b5ed77ff8c868b82c8c9e"
+    },
+    {
+      "path": "scripts/ops/shadow_slot1_single_run_v1/__init__.py",
+      "before_sha256": null,
+      "sha256": "028667ef6f7927f2cf58281aa6236419fb06f394fb8d8b19834af9ddf312cf24"
+    },
+    {
+      "path": "scripts/ops/shadow_slot1_single_run_v1/controller.py",
+      "before_sha256": null,
+      "sha256": "5bb723dbbff4dad8da6924ca1bc1896404cd4a4508af48c9be442377f9b2dd45"
+    },
+    {
+      "path": "scripts/ops/shadow_slot1_single_run_v1/preflight.py",
+      "before_sha256": null,
+      "sha256": "1213eb5a3c4fd66afb7b97c2b6bcd39f1d0b585320c46ebfeba165cf5e0539ff"
+    },
+    {
+      "path": "scripts/ops/shadow_slot1_single_run_v1/selection.py",
+      "before_sha256": null,
+      "sha256": "7d48e7838543189d5781fcc16fc761e75372506454c8981f6011a18020b218ec"
     },
     {
       "path": "scripts/ops/up_paper_measurement_v1.py",
@@ -3909,7 +3934,7 @@
     {
       "path": "src/ops/instrument_card_stream_v1.py",
       "before_sha256": null,
-      "sha256": "09b007e21f0a69228217872f62922564e9f1408fe745d2c08f185ebf3422f301"
+      "sha256": "f831d9879600f31b1297f1c243fb7167f5441f0327fff98427bf5af47c43378a"
     },
     {
       "path": "src/ops/integrated_offline_economic_evidence_v1/productive_replay_baseline_v1.py",
@@ -3959,7 +3984,7 @@
     {
       "path": "src/ops/integrated_paper_shadow_observation_wallclock_session_execution_v1/session_runtime_v1.py",
       "before_sha256": "7594d921bb5b54ff628713d602a06c91c6406fd409f119718ab131c88335e7a6",
-      "sha256": "de491e7dd3d4acffab50af2fa17b37a446cb222acfdbd1383fcbc958f0d48968"
+      "sha256": "d1a5055cb8db66462d3f3e6f95b36a76340855563a815bbe8e3b4db971209ea7"
     },
     {
       "path": "src/ops/integrated_paper_shadow_observation_wallclock_session_execution_v1/wallclock_evidence_v1.py",
@@ -3994,7 +4019,7 @@
     {
       "path": "src/ops/integrated_paper_shadow_productive_authorization_issuance_and_real_network_execution_v1/real_http_fetcher_v1.py",
       "before_sha256": "3223fb5cf7f667773d3882bfaad96d453f4b5937f634a05817fd533feb146f86",
-      "sha256": "89780d911f411e25a1b4c19607160dd6119063cd1ade7c2504205f48811332e7"
+      "sha256": "e3aa16dea73aa648a4b7824f467bfdc7576290fcd82cbbca29c07abbfb784a19"
     },
     {
       "path": "src/ops/live_entry_liquidity_precheck_v1.py",
@@ -4332,6 +4357,21 @@
       "sha256": "562e98693e97b43fb4860a52f0627b02b40d0f8d3400141d9d9a9eedd522d9e4"
     },
     {
+      "path": "src/ops/phase_9_2_wallclock_outcome_telemetry_and_verifier_completeness_binding_v1/ledger_summary_aggregator_v1.py",
+      "before_sha256": "2403e27ad033e2a10619562e13435a69d552fe29f0faa104e39851dc50c76090",
+      "sha256": "7352cf936d93798eb459dc1e723b562d3be2b4d8ea220a082719009414e431cb"
+    },
+    {
+      "path": "src/ops/phase_9_2_wallclock_outcome_telemetry_and_verifier_completeness_binding_v1/outcome_completeness_verifier_v1.py",
+      "before_sha256": "1b467a2faabda434166709571c1f3ac87ded09d40d43f9c9ce2e765e06700b60",
+      "sha256": "3ad1fd81c1012b1d22e5a1336c1128cc60eab04b4f582d85576b7effe9875681"
+    },
+    {
+      "path": "src/ops/phase_9_2_wallclock_outcome_telemetry_and_verifier_completeness_binding_v1/terminal_outcome_projection_v1.py",
+      "before_sha256": "89cb1564d3f8181c4abd361d96776d0bcdb83a2ec41145e8dab44b541f8cc484",
+      "sha256": "962d50b3bc3686b88ddfd53d7169bf5af728de428f68e6ade12ca0e93a9b8379"
+    },
+    {
       "path": "src/ops/portfolio_capital_reservation_budget_v1/absolute_movement_cost_v1.py",
       "before_sha256": null,
       "sha256": "884b78578b6e30e56cc94280cdd02d8abd389e7ec9e82152d65d67aa5023aaaa"
@@ -4524,7 +4564,7 @@
     {
       "path": "src/ops/ranked_shadow_first_purchase_v1.py",
       "before_sha256": null,
-      "sha256": "35eada777562dd025f392571e84c03585a81188ae865b8e0aa05e498933c9f7e"
+      "sha256": "62f55bb1055ba6143797aabbf448099d458eb1c1a0b788f728624f6bcd2011a3"
     },
     {
       "path": "src/ops/ranked_shadow_slot4_nomination_v1.py",
@@ -4549,12 +4589,12 @@
     {
       "path": "src/ops/ranked_slot_run_source_v1.py",
       "before_sha256": null,
-      "sha256": "3200a5f48a1187a38eb8af3bd64f0a8b0c784a810410f8a229f32e0f1b6bffe4"
+      "sha256": "d16ddd9509f072c050f795dd50cb1663a6f6d27bad6dac7dd1e1a50b0ac67925"
     },
     {
       "path": "src/ops/ranked_swap_shadow_observation_v1.py",
       "before_sha256": null,
-      "sha256": "42fc3b3c904e7d239458ad88726b547fb9ba7cdbb907aa4a6a5d167039f15725"
+      "sha256": "434d23d1a9a6664b88522cb053ac5e48ccb4d374b643112e8f3b90d7e2b971c5"
     },
     {
       "path": "src/ops/rest_host_v1.py",
@@ -4625,6 +4665,16 @@
       "path": "src/ops/section_11_14_live_order_and_economic_evidence_ladder_v1/static_execution_graph_v1.py",
       "before_sha256": "b4dba2c61ef0623a9b8beb59203e6e4fd851d7401bd97c990f6fc7772512a561",
       "sha256": "dce34e690a66413f2f2c594cd197a1890109b6d26934a35db8ccff3eec5bfec7"
+    },
+    {
+      "path": "src/ops/shadow_slot1_capture_deadline_v1.py",
+      "before_sha256": null,
+      "sha256": "7b88e314953317f7a6bb8a1f29b2d79d8590c21377281c37b9a6b1bb52badda1"
+    },
+    {
+      "path": "src/ops/shadow_slot1_net_reversal_v1.py",
+      "before_sha256": null,
+      "sha256": "3790f13af7a5c8a0c2d3ad6976c4cb48a123b56a4bb0f6fc6c6beedc8db31821"
     },
     {
       "path": "src/ops/sidestate_restore_v1.py",
@@ -4734,12 +4784,12 @@
     {
       "path": "src/ops/wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_hardening_v2/full_economic_reconstruction_verifier_v2.py",
       "before_sha256": "33344a4173ff57954a38374d09645b1cbd20bfe84d084c6ef54184a5485a406d",
-      "sha256": "189f3d892f53c4f24d6ff20de600d217478d76db14c5a3d28050b0e965cfe4ac"
+      "sha256": "2ed7f94d9ef0a994716e6035524b8a591c1a208e3bd232ddc3762700754ee53f"
     },
     {
       "path": "src/ops/wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_hardening_v2/hardening_cycle_bridge_v2.py",
       "before_sha256": "74190c75dab9f57067d336d2fb6f9e4a6391b6a351f67b75da2d55bf5dd2a96d",
-      "sha256": "b034cea86a1a9b0db7b882593574cc34fc29e6a8221184898b51d9650cdbf0ef"
+      "sha256": "aa86d0af4f342783a78114a0cce96c30a85a184f40d897d638710765888a3741"
     },
     {
       "path": "src/ops/wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_hardening_v2/idempotent_portfolio_v2.py",
@@ -6899,7 +6949,7 @@
     {
       "path": "tests/ops/test_ranked_shadow_first_purchase_v1.py",
       "before_sha256": null,
-      "sha256": "eea5276ae754deda7b1b02b64d4d2221efcfd345103a3d578462fe60d98de6dc"
+      "sha256": "7be0a77688d792b01fdff74c24d2ff2b0fbce14146741c19d051ad2dde904967"
     },
     {
       "path": "tests/ops/test_ranked_shadow_slot4_pre_tick_v1.py",
@@ -6910,6 +6960,11 @@
       "path": "tests/ops/test_ranked_shadow_slot4_successor_v1.py",
       "before_sha256": null,
       "sha256": "d04fdb97dfe8d9617c08aff1abeeeaab003a73109e1256d6d2732aa3a1e537e9"
+    },
+    {
+      "path": "tests/ops/test_ranked_start_companion_v1.py",
+      "before_sha256": null,
+      "sha256": "d650ac342311ce571a8f6f2adb15b15393165228cef984e5263ca6c57397552e"
     },
     {
       "path": "tests/ops/test_recommend_manual_only_workflows.py",

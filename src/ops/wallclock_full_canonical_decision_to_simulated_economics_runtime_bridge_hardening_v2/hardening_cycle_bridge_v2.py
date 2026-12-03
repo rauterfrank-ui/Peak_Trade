@@ -1125,7 +1125,9 @@ def run_hardened_bridge_cycle_v2(
 
     swap_acceptance = None
     ranked_inputs = ranked_review = None
-    manage_ranked_position = ranked_entry is not None and ranked_entry.manages_position
+    manage_ranked_position = ranked_entry is not None and ranked_entry.manages_position_for_session(
+        session_id
+    )
     if ranked_entry is not None:
         if ranked_swap_observation is None:
             raise ValueError("SHADOW_FIRST_PURCHASE_SWAP_SOURCE_REQUIRED")
@@ -1922,12 +1924,67 @@ def run_hardened_bridge_cycle_v2(
         )
         quantity_projection["portfolio_quantity_base"] = "0"
 
+    slot1 = bool(
+        manage_ranked_position
+        and ranked_entry.assignment.lane_id == "LANE_1"
+        and ranked_entry.assignment.global_assignment
+        and ranked_entry.assignment.independent_shadow_session == session_id
+        and session_id
+    )
+    if slot1:
+        from src.ops.shadow_slot1_net_reversal_v1 import (
+            eligible_exit_policy,
+            occupied_switch,
+            prepare_reversal,
+        )
+        from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.network_boundary_guard_v1 import (
+            NetworkBoundaryError,
+        )
+    reversal = None
+    slot1_reference = None
     swap_purchase = None
     swap_exit = None
     book_fill_price = None
     if ranked_swap_observation is not None:
         if (
+            slot1
+            and prior_scope is not None
+            and card_geometry is not None
+            and replay.intermediate is not None
+            and features.warmup_complete
+            and effective_trading_gate == TradingGate.ENTRY_ALLOWED
+            and safety.safety_result == "PASS"
+            and not state.killstate_active
+            and swap_acceptance.strategy_advance_allowed
+            and eligible_exit_policy(_exit_bundle)
+        ):
+            switch = occupied_switch(
+                state.instrument_id,
+                observation.signed_quantity,
+                prior_scope.anchor_price,
+                mark,
+                card_geometry.distance,
+            )
+            slot1_reference = (
+                prior_scope.anchor_price if switch.switch_condition_met else switch.persisted_r_t
+            )
+            if switch.switch_condition_met:
+                try:
+                    reversal = prepare_reversal(
+                        ranked_entry,
+                        state,
+                        ranked_swap_observation,
+                        card_geometry.distance,
+                        cycle_id,
+                    )
+                except NetworkBoundaryError:
+                    raise
+                except (ValueError, KeyError, TypeError, ArithmeticError, IndexError) as exc:
+                    reversal = dict(status="BLOCKED", reason=str(exc))
+        if (
             manage_ranked_position
+            and reversal is None
+            and not (slot1 and "reversal_preparation" in replay.evidence.reason_codes)
             and not observation.venue_flat
             and intended_dict["decision_outcome"] in {"exit", "reduce"}
             and intended_dict["intended_side"] in {"BUY", "SELL"}
@@ -1938,8 +1995,21 @@ def run_hardened_bridge_cycle_v2(
                 action=intended_dict,
                 replay=replay,
             )
-        if swap_exit is not None and swap_exit["status"] == "PRICED":
-            book_fill_price = Decimal(swap_exit["price"])
+        if reversal is not None and reversal["status"] == "PRICED":
+            intended_dict.update(
+                intended_side=reversal["side"],
+                intended_quantity=reversal["quantity_base"],
+                intended_quantity_unit=ranked_entry.assignment.instrument.base_currency,
+                decision_outcome="net_reversal",
+                position_management_decision_id=reversal["decision_id"],
+                intent_action="NET_REVERSAL",
+                quantity_source="occupied_l10_net_delta",
+                reason_codes=["SLOT1_N1_SCOPE_SWITCH"],
+                safety_blocked=False,
+            )
+        elif swap_exit is not None and swap_exit["status"] == "PRICED":
+            if "price" in swap_exit:
+                book_fill_price = Decimal(swap_exit["price"])
             intended_dict.update(
                 intended_quantity_unit=ranked_entry.assignment.instrument.base_currency,
                 intent_action=intended_dict["decision_outcome"].upper(),
@@ -1977,7 +2047,9 @@ def run_hardened_bridge_cycle_v2(
                     intended_side=swap_purchase["envelope"]["side"].upper(),
                     intended_quantity=swap_purchase["quantity_base"],
                     intended_quantity_unit=swap_purchase["base_currency"],
-                    intent_action=entry["entry_action"],
+                    intent_action=replay.evidence.decision_outcome.upper()
+                    if "liquidity_book" in entry
+                    else entry["entry_action"],
                     quantity_source="bound_simulated_first_purchase_plan",
                     reason_codes=["RANKED_SHADOW_SLOT_BUDGET_BOUND"],
                     safety_blocked=False,
@@ -2090,6 +2162,14 @@ def run_hardened_bridge_cycle_v2(
             }
             side, qty = "HOLD", Decimal(0)
     if side in {"BUY", "SELL"} and qty > 0:
+        if ranked_entry is not None and ranked_entry.session_ends_at is not None:
+            try:
+                ranked_entry.require_booking_window()
+            except ValueError:
+                # The entry envelope was sized in this cycle. No fill was applied.
+                if swap_purchase is not None and swap_purchase["status"] == "PLAN_BOUND":
+                    state.ranked_confirmed_entry_budget = None
+                raise
         fill_id = make_scoped_id("fill", intent_id, mark, qty, side)
     fill_obj = state.portfolio.apply_intended_action(
         instrument_id=state.instrument_id,
@@ -2166,6 +2246,19 @@ def run_hardened_bridge_cycle_v2(
             )
             if remaining == 0:
                 state.ranked_confirmed_entry_budget = None
+        if reversal is not None and reversal["status"] == "PRICED":
+            reversal.update(status="FILLED", fill_id=fill_id)
+            state.exit_policy_binding.entry_price = float(fill_obj.fill_price)
+            state.exit_policy_binding.entry_event_time = event_ts_unix
+            state.exit_policy_binding.entry_trading_epoch = state.trading_epoch
+            state.exit_policy_binding.existing_position_side = "short" if side == "SELL" else "long"
+            fill_dict.update(
+                reversal_decision_id=reversal["decision_id"],
+                quantity_contracts=reversal["quantity_contracts"],
+                quantity_unit=ranked_entry.assignment.instrument.base_currency,
+                quote_currency=ranked_entry.assignment.instrument.quote_currency,
+                settlement_currency=ranked_entry.assignment.instrument.settlement_currency,
+            )
         state.fill_ledger.append(dict(fill_dict))
 
     if geometry_acceptance is not None:
@@ -2187,7 +2280,8 @@ def run_hardened_bridge_cycle_v2(
             if fill_obj is None:
                 raise RuntimeError("CARD_OPENING_FILL_REQUIRED")
             state.card_position_scope = RuntimeScopeState(
-                anchor_price=float(fill_obj.fill_price), scope_distance_mode="gge_raw_v2"
+                anchor_price=float(mark if slot1 else fill_obj.fill_price),
+                scope_distance_mode="gge_raw_v2",
             )
             state.card_scope_confirmation = None
             state.card_confirmation = None
@@ -2196,7 +2290,9 @@ def run_hardened_bridge_cycle_v2(
             # reference of the position that is still booked.
             state.card_position_scope = replace(
                 inter.runtime_scope_state_after,
-                anchor_price=carried_scope.anchor_price,
+                anchor_price=slot1_reference
+                if slot1_reference is not None
+                else carried_scope.anchor_price,
                 current_upscope_boundary=carried_scope.current_upscope_boundary,
                 current_downscope_boundary=carried_scope.current_downscope_boundary,
                 current_hysteresis_band=carried_scope.current_hysteresis_band,
@@ -2215,6 +2311,8 @@ def run_hardened_bridge_cycle_v2(
     if (card_acceptance is not None or swap_acceptance is not None) and fill_obj is not None:
         _, new_side, _ = _portfolio_position_fields_v2(state)
         if manage_ranked_position and new_side == "none":
+            if "liquidity_price" in (swap_exit or {}):
+                state.card_confirmation = None
             # A protection-only replay can return without an intermediate state.
             state.venue_flat = True
             state.position_state = PositionState.FLAT_RECONCILED
@@ -2289,7 +2387,10 @@ def run_hardened_bridge_cycle_v2(
             replay.evidence.next_direction_state or replay.evidence.previous_direction_state
         ),
         "selected_side": str(replay.evidence.selected_side),
-        "risk_sizing_result": (swap_purchase or {}).get("sizing_result", sizing_result),
+        "risk_sizing_result": "PASS"
+        if (reversal or {}).get("status") == "FILLED"
+        else (swap_purchase or {}).get("sizing_result", sizing_result),
+        **({"ranked_shadow_reversal": reversal} if reversal is not None else {}),
         **({"ranked_shadow_exit": swap_exit} if swap_exit is not None else {}),
         **(
             {

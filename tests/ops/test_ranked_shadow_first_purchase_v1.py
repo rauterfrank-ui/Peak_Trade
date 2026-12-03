@@ -581,6 +581,7 @@ def prepare_ranked_entry(
     transport=None,
     observations=None,
     journal=None,
+    session_ends_at=None,
 ):
     from src.ops.full_core_live_path_composition_root_v1.current_productive_g17_dk_mv2_typed_vol_hot_path_join_v1 import (
         prepare_current_productive_g17_dk_mv2_typed_vol_hot_path_v1,
@@ -644,6 +645,7 @@ def prepare_ranked_entry(
         transport,
         lambda: transport.now + 0.05,
         offline_replay=journal,
+        session_ends_at=session_ends_at,
     )
     if fault == "selection":
 
@@ -794,6 +796,56 @@ def ranked_config(tmp_path, monkeypatch, row, scope):
 def test_rotated_global_slot_requires_fresh_card_before_booking(
     tmp_path, monkeypatch, count, kind, quote, settle
 ):
+    _check_rotated_global_slot(tmp_path, monkeypatch, count, kind, quote, settle)
+
+
+def _delayed_offline_mark_worker(connection, options, profile, component):
+    """Run the actual isolated HTTP path with a stalled socket substitute."""
+    import os
+    from time import sleep
+    from unittest.mock import patch
+    from src.ops import shadow_slot1_capture_deadline_v1 as capture
+    from src.ops.integrated_paper_shadow_productive_authorization_issuance_and_real_network_execution_v1 import (
+        real_http_fetcher_v1 as wire,
+    )
+
+    class DelayedMark:
+        def open(self, request, timeout):
+            assert "/public/mark-price?" in request.full_url
+            profile.with_suffix(".offline-reader-pid").write_text(str(os.getpid()))
+            sleep(45.401)
+            raise AssertionError("The timed-out physical reader survived")
+
+    with (
+        patch.object(wire, "_build_no_redirect_opener", return_value=DelayedMark()),
+        patch.object(wire, "_is_private_or_loopback", return_value=False),
+    ):
+        capture._network_worker(connection, options, profile, component)
+
+
+def test_slot1_discards_late_mark_and_rechecks_booked_position(tmp_path, monkeypatch):
+    _check_rotated_global_slot(tmp_path, monkeypatch, 1, "SWAP", "USDT", "USDT", delayed_mark=True)
+
+
+@pytest.mark.parametrize(
+    ("kind", "quote", "settle"),
+    [
+        ("SWAP", "USDT", "USDT"),
+        ("SWAP", "USDC", "USDC"),
+        ("SWAP", "USD", "USDC"),
+        ("FUTURES", "USDT", "USDT"),
+        ("FUTURES", "USDC", "USDC"),
+        ("FUTURES", "USD", "USDC"),
+        ("XPERP", "USD", "USDC"),
+    ],
+)
+def test_slot1_independent_card_close_and_reentry(tmp_path, monkeypatch, kind, quote, settle):
+    _check_rotated_global_slot(tmp_path, monkeypatch, 1, kind, quote, settle, solo=True)
+
+
+def _check_rotated_global_slot(
+    tmp_path, monkeypatch, count, kind, quote, settle, *, delayed_mark=False, solo=False
+):
     from src.ops.current_mf_n5_durable_lane_assignment_persistence_v1.persistence_v1 import (
         load_completed_selection_publication_v1,
     )
@@ -818,18 +870,26 @@ def test_rotated_global_slot_requires_fresh_card_before_booking(
         _replacement,
     )
 
+    full_window = solo and kind == "SWAP" and quote == "USDT"
     xperp = kind == "XPERP"
     if xperp:
         kind = "FUTURES"
     native = f"SOL-{quote}-SWAP" if kind == "SWAP" else f"SOL-{quote}-310919"
     if xperp:
         native = "SOL-USD_UM_XPERP-310919"
+    if solo and native == "SOL-USDT-SWAP":
+        native = "RIVER-USDT-SWAP"
     row = dict(
-        _perp(native, base="SOL", ct_val="2", exp="" if kind == "SWAP" else "1947542400000"),
+        _perp(
+            native,
+            base=native.split("-")[0],
+            ct_val="0.1" if solo else "2",
+            exp="" if kind == "SWAP" else "1947542400000",
+        ),
         instType=kind,
         quoteCcy=quote,
         settleCcy=settle,
-        uly=f"SOL-{quote}",
+        uly=f"{native.split('-')[0]}-{quote}",
         maxMktSz="1000",
         lotSz="0.1",
         minSz="0.2",
@@ -857,7 +917,8 @@ def test_rotated_global_slot_requires_fresh_card_before_booking(
     def config(selected, rank_root):
         receipt = load_completed_selection_publication_v1(topology)
         return dict(
-            session_id="rotation-test",
+            session_id=f"solo-{native}" if solo else "rotation-test",
+            **({"independent_shadow_cycle": True} if solo or delayed_mark else {}),
             lane=lane,
             surface="PAPER_EXCHANGE" if paper else "SHADOW",
             authority="NONE",
@@ -910,6 +971,12 @@ def test_rotated_global_slot_requires_fresh_card_before_booking(
             ),
             repository_sha=REPO_SHA,
         )
+        if solo:
+            from scripts.ops.shadow_slot1_single_run_v1.selection import selection_horizon
+
+            options["selection_validity_seconds"] = selection_horizon(
+                replacement_rank["event_time"], now
+            )
         updated = publication.publish_checked_lane_selections_v1(**options)
     finally:
         writer.release()
@@ -944,6 +1011,10 @@ def test_rotated_global_slot_requires_fresh_card_before_booking(
     assigned = selection.read_ranked_run_slot_v1(cfg)
     assert assigned.selection.venue_native_id == native
     assert assigned.transition_id != previous.transition_id
+    if solo:
+        check_independent_preparation(
+            tmp_path / "standalone", path, assigned, row, now, monkeypatch
+        )
     from scripts.ops import prepared_five_slot_run_v1 as five
 
     session_id = cfg["session_id"]
@@ -1125,8 +1196,11 @@ def test_rotated_global_slot_requires_fresh_card_before_booking(
     assert admit(prepared_path, now)["--ranked-slot-config"] == str(prepared_path)
     path = prepared_path
     with ranked_shadow_observation_scope_v1(path) as binding:
-        prereg, go, _, token, _ = auth._issue_bundle(
-            tmp_path, session_id=cfg["session_id"], venue_instrument_id=native
+        prereg, go, _, token, issued = auth._issue_bundle(
+            tmp_path,
+            session_id=cfg["session_id"],
+            venue_instrument_id=native,
+            duration=7200 if full_window else 120,
         )
         assert require_shadow_preregistration_scope_v1(prereg) == binding.instrument
         assert prereg.instrument_allowlist == go.instrument_allowlist == (native,)
@@ -1143,6 +1217,13 @@ def test_rotated_global_slot_requires_fresh_card_before_booking(
                 replace(prereg, strategy_component_identities=("unbound",))
             )
         fresh_contents = path.read_bytes()
+        if solo:
+            without_solo = json.loads(fresh_contents)
+            del without_solo["independent_shadow_cycle"]
+            path.write_text(json.dumps(without_solo))
+            with pytest.raises(ValueError, match="GENERATION_CHANGED"):
+                binding.check_generation()
+            path.write_bytes(fresh_contents)
         path.write_text(json.dumps(old_config))
         assert assert_url_allowed_v1(url, venue_instrument_id=native)
         path.write_bytes(fresh_contents)
@@ -1154,9 +1235,45 @@ def test_rotated_global_slot_requires_fresh_card_before_booking(
         clock = FakeClock(wall=now)
         quotes = RecordedQuotes(assigned.instrument, now)
 
+        from time import monotonic
+
+        started_stall = []
+        retry_started = []
+        if delayed_mark:
+            from src.ops import shadow_slot1_capture_deadline_v1 as capture
+            from src.ops.integrated_paper_shadow_productive_authorization_issuance_and_real_network_execution_v1.real_http_fetcher_v1 import (
+                make_real_eea_public_md_fetcher_v1,
+            )
+
+            monkeypatch.setattr(capture, "_network_worker", _delayed_offline_mark_worker)
+            bounded_fetch, _ = make_real_eea_public_md_fetcher_v1(
+                environ={}, venue_instrument_id=native
+            )
+
+        reversal_at = None
+
         def fetch(url, method, headers, timeout):
+            nonlocal reversal_at
             request = urlsplit(url)
+            fills = root / "simulated_fills.jsonl"
+            if (
+                delayed_mark
+                and not started_stall
+                and request.path.endswith("/mark-price")
+                and fills.is_file()
+                and fills.stat().st_size
+            ):
+                started_stall.append(monotonic())
+                return bounded_fetch(url, method, headers, timeout)
             assert method == "GET"
+            if (
+                delayed_mark
+                and started_stall
+                and not retry_started
+                and request.path.endswith("/index-tickers")
+            ):
+                retry_started.append(monotonic())
+                clock.sleep(5)
             if request.path.endswith("/instruments"):
                 return (
                     200,
@@ -1167,9 +1284,25 @@ def test_rotated_global_slot_requires_fresh_card_before_booking(
                 )
             quotes.now = clock.time()
             quotes.mark = D("2") + round((quotes.now - now) / 0.2) * quotes.tick
+            if full_window:
+                elapsed = quotes.now - now
+                displacement = min(8, int(elapsed // 9)) - min(
+                    20, max(0, int((elapsed - 3660) // 9))
+                )
+                quotes.mark = D("2") + displacement * quotes.tick
+            elif solo:
+                elapsed = round((quotes.now - now) / 0.2)
+                if reversal_at is None and fills.is_file() and fills.stat().st_size:
+                    reversal_at = elapsed
+                displacement = elapsed if reversal_at is None else 2 * reversal_at - elapsed
+                quotes.mark = D("2") + displacement * quotes.tick
             return 200, quotes.get_json(request.path, dict(parse_qsl(request.query))).body, {}
 
-        artifact = auth._write_v2_for_prereg(tmp_path, prereg=prereg, token=token)
+        artifact = (
+            issued
+            if full_window
+            else auth._write_v2_for_prereg(tmp_path, prereg=prereg, token=token)
+        )
         root = Path(prereg.evidence_root)
         result = auth.run_productive_wallclock_session_v1(
             prereg=prereg,
@@ -1184,28 +1317,121 @@ def test_rotated_global_slot_requires_fresh_card_before_booking(
             ),
             instrument_card_selection_root=path,
             runtime_config=auth.WallclockRuntimeConfigV1(
-                max_cycles=18, max_session_duration_seconds=6, min_quality_window_seconds=0
+                max_cycles=None if full_window else (42 if solo else 18),
+                poll_interval_seconds=9 if full_window else None,
+                max_session_duration_seconds=7200
+                if full_window
+                else (12 if delayed_mark or solo else 6),
+                min_quality_window_seconds=0,
             ),
             clock_wall=clock.time,
             clock_mono=clock.monotonic,
             sleep=clock.sleep,
             repo_root=REPO,
         )
+        if delayed_mark:
+            assert len(started_stall) == 1
+            import os
+
+            pid = int(path.with_suffix(".offline-reader-pid").read_text())
+            with pytest.raises(ProcessLookupError):
+                os.kill(pid, 0)
+            assert len(retry_started) == 1
+            assert 4.5 < retry_started[0] - started_stall[0] < 5.5
+            shutdown = json.loads((root / "shutdown_reason.json").read_bytes())
+            assert not shutdown["killstate"]["active"]
+            (discarded,) = [
+                json.loads(line)
+                for line in (root / "stale_events.jsonl").read_bytes().splitlines()
+                if json.loads(line).get("event") == "slot1_capture_deadline"
+            ]
+            assert discarded["last_accepted_sequence"] is not None
+            marks = [
+                json.loads(row)
+                for row in (root / "market_data_sequence.jsonl").read_bytes().splitlines()
+            ]
+            assert any(
+                row["sequence"] > discarded["last_accepted_sequence"]
+                and row["event_ts_unix"] > discarded["wall_ts"]
+                for row in marks
+            )
+            (fill,) = [
+                json.loads(line)
+                for line in (root / "simulated_fills.jsonl").read_bytes().splitlines()
+            ]
+            portfolio = json.loads((root / "portfolio_snapshot.json").read_bytes())
+            assert portfolio["applied_fill_ids"] == [fill["fill_id"]]
+            assert D(portfolio["state"]["positions"][fill["instrument_id"]]["quantity"]) == D(
+                fill["quantity"]
+            )
+            (failure,) = (root.parent / "swap-public-facts").rglob("capture-deadline.json")
+            audit = json.loads(failure.read_bytes())
+            assert audit["requests"][-1]["source"] == "mark"
+            assert not (failure.parent / "receipts.json").exists()
         assert result.session_result is not None, result.blockers
         assert (root / "venue_instrument_binding.json").is_file(), result.session_result
         host_cycles = [
             json.loads(line)
             for line in (root / "bridge_cycle_ledger.jsonl").read_bytes().splitlines()
         ]
-        assert (
-            sum(
-                bool(c.get("ranked_shadow_first_purchase") and c.get("fill_id"))
-                for c in host_cycles
+        purchases = [
+            c for c in host_cycles if c.get("ranked_shadow_first_purchase") and c.get("fill_id")
+        ]
+        assert len(purchases) == (2 if full_window else 1), result.session_result
+        if solo:
+            from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.bundle_verifier_v1 import (
+                verify_wallclock_evidence_bundle_v1,
             )
-            == 1
-        ), result.session_result
+
+            verification = verify_wallclock_evidence_bundle_v1(evidence_root=root)
+            assert (
+                verification.verified
+                and not verification.incomplete
+                and verification.verdict == "PASS"
+            ), (verification, result.session_result)
+            if full_window:
+                first, close, again = [c for c in host_cycles if c.get("fill_id")]
+                assert len(host_cycles) == 800 and clock.time() == now + 7200
+                booked_at = [
+                    c["shadow_decision_timing"]["decision_cycle_ts_unix"]
+                    for c in (first, close, again)
+                ]
+                assert now < booked_at[0] < now + 3600 < booked_at[1] < booked_at[2] < clock.time()
+                assert close["ranked_shadow_exit"]["opening_fill_id"] == first["fill_id"]
+                assert (
+                    again["ranked_shadow_first_purchase"]["entry"]["previous_exit_fill_id"]
+                    == close["fill_id"]
+                )
+            else:
+                first, switched = [c for c in host_cycles if c.get("fill_id")]
+                assert switched["ranked_shadow_reversal"]["opening_fill_id"] == first["fill_id"]
     with pytest.raises(ValueError):
         require_shadow_preregistration_scope_v1(prereg)
+    if solo:
+        check_slot1_position_cycle(tmp_path / "independent", path, assigned, row, now + 3660)
+        if kind == "SWAP" and quote == "USDT":
+            from src.ops.ranked_shadow_first_purchase_v1 import IndependentShadowSessionEnded
+
+            check_six_river_switches(tmp_path / "river-reversals", path, assigned, row, now)
+
+            end = now + 7200
+            observer, _, state, market, move = prepare_ranked_entry(
+                tmp_path / "at-deadline",
+                path,
+                assigned,
+                row,
+                short=False,
+                start=end - 0.6,
+                price=D("1.83"),
+                session_ends_at=end,
+            )
+            with pytest.raises(IndependentShadowSessionEnded):
+                for i in range(8):
+                    market.now = end - 0.6 + i * 0.2
+                    market.mark = D("1.83") + i * move
+                    observer(i)
+            assert not state.fill_ledger and state.ranked_confirmed_entry_budget is None
+        return
     observations = []
     cycles, state, _ = exercise_ranked_entry(
         tmp_path,
@@ -1230,6 +1456,221 @@ def test_rotated_global_slot_requires_fresh_card_before_booking(
         state.fill_ledger[0]["quote_currency"] == quote
         and state.fill_ledger[0]["settlement_currency"] == settle
     )
+
+
+def check_independent_preparation(root, source, assigned, row, now, monkeypatch):
+    from hashlib import sha256
+    from scripts.ops.shadow_slot1_single_run_v1 import controller, preflight, selection as single
+
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            controller.runner,
+            "inspect_code_provenance_v1",
+            lambda _: SimpleNamespace(git_sha=REPO_SHA, working_tree_status="CLEAN"),
+        )
+        controller.prepare_folder(root, source, "independent-prepared")
+        with pytest.raises(ValueError, match="NEW_PREPARATION"):
+            controller.prepare_folder(root, source, "unrelated")
+    control = controller.Slot1Control(root)
+    assert control.status()["status"] == control.stop()["status"] == "VORBEREITET"
+    assert not control.state.exists() and not control.control.exists()
+    assert control.prep["instrument"] == assigned.selection.venue_native_id
+    assert {p.name for p in root.glob("LANE_*")} == {"LANE_1"}
+    cfg = control.config
+    original = Path(cfg["n5_source"]["topology_root"])
+    hidden = original.with_name("unavailable-original-publication")
+    original.rename(hidden)
+    try:
+        frozen = single.seed_reference(control.lane, cfg)
+        assert frozen["selection_digest"] == assigned.selection.integrity_digest
+        with pytest.raises(ValueError, match="SELECTION_CHANGED"):
+            single.seed_reference(control.lane, dict(cfg, native_instrument_id="FOREIGN"))
+    finally:
+        hidden.rename(original)
+    quotes = RecordedQuotes(assigned.instrument, now)
+    quotes.mark = D("2")
+    payloads = {
+        k: (
+            dict(code="0", data=[row]) if k == "inventory" else quotes.get_json(path, query).payload
+        )
+        for k, (path, query) in preflight.routes(assigned.instrument).items()
+    }
+    times = dict.fromkeys(payloads, now)
+    hashes = {k: sha256(json.dumps(v).encode()).hexdigest() for k, v in payloads.items()}
+    for budget, expected in (("25", True), ("0.00001", False)):
+        result = preflight.assess(
+            dict(cfg, shadow_entry_cost_limit_usdc=budget),
+            assigned,
+            payloads,
+            times,
+            hashes,
+            now=now,
+        )
+        assert result["eligible"] is expected
+        assert D(result["minimum_base"]) == D(result["minimum_contracts"]) * D(row["ctVal"]) * D(
+            row["ctMult"]
+        )
+    assert ("funding" in payloads) == (row["instType"] == "SWAP" or "_UM_XPERP-" in row["instId"])
+
+
+def check_six_river_switches(root, path, assigned, row, now):
+    """The 85 accepted marks and six N1 crossings of the December 3 RIVER comparison."""
+    from unittest.mock import patch
+
+    class RiverQuotes(RecordedQuotes):
+        def get_json(self, path, query):
+            if "candles" in path:
+                with patch.object(self, "tick", D("0.01")):
+                    return super().get_json(path, query)
+            return super().get_json(path, query)
+
+    transport = RiverQuotes(assigned.instrument, now)
+    observe, cycles, state, quotes, move = prepare_ranked_entry(
+        root,
+        path,
+        assigned,
+        row,
+        short=False,
+        start=now,
+        price=D("2"),
+        move=D("0.01"),
+        transport=transport,
+    )
+    accepted = (*range(12), *range(19, 60), *range(61, 76), *range(82, 99))
+    for sequence, step in enumerate(accepted):
+        phase = step % 32
+        offset = phase if phase <= 8 else 16 - phase if phase <= 24 else phase - 32
+        quotes.now = now + step * 0.2
+        quotes.mark = D("2") + offset * move
+        observe(sequence)
+    assert len(cycles) == 85
+    booked = [c for c in cycles if c.get("fill_id")]
+    assert len(set(state.portfolio.applied_fill_ids)) == len(booked) == 7
+    assert [c["cycle_index"] for c in booked[1:]] == [11, 20, 36, 52, 67, 77]
+    last = booked[0]
+    for cycle in booked[1:]:
+        receipt = cycle["ranked_shadow_reversal"]
+        assert receipt["previous_fill_id"] == last["fill_id"]
+        assert receipt["opening_fill_id"] == booked[0]["fill_id"]
+        assert cycle.get("instrument_card_entry_review") is None
+        assert D(receipt["position_after_contracts"]) * D(receipt["position_before_contracts"]) < 0
+        assert abs(
+            D(receipt["position_after_contracts"]) - D(receipt["position_before_contracts"])
+        ) == D(cycle["fill"]["quantity_contracts"])
+        last = cycle
+
+
+def check_slot1_position_cycle(root, path, assigned, row, now):
+    from copy import deepcopy
+    from src.ops.ranked_shadow_first_purchase_v1 import verify_ranked_first_purchase_v1
+    from src.ops.wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_hardening_v2.full_economic_reconstruction_verifier_v2 import (
+        verify_full_economic_reconstruction_v2,
+    )
+
+    observe, cycles, state, quotes, move = prepare_ranked_entry(
+        root,
+        path,
+        assigned,
+        row,
+        short=False,
+        start=now,
+        price=D("1.83"),
+        move=D("0.01"),
+    )
+    for i in range(8):
+        quotes.now = now + i * 0.2
+        quotes.mark = D("1.83") + i * move
+        observe(i)
+        if state.fill_ledger:
+            break
+    opened_mark = quotes.mark
+    for step in range(1, 15):
+        quotes.now += 0.2
+        quotes.mark = opened_mark - step * move
+        quotes.depth = [(1, row["lotSz"])] if step < 5 else [(3, "100000")]
+        observe(i + step)
+        if len(state.fill_ledger) == 2:
+            break
+    opened, switched = [c for c in cycles if c.get("fill")]
+    reversal = switched["ranked_shadow_reversal"]
+    assert reversal["opening_fill_id"] == opened["fill_id"]
+    assert D(reversal["position_before_contracts"]) > 0 > D(reversal["position_after_contracts"])
+    assert D(reversal["quantity_contracts"]) == D(reversal["position_before_contracts"]) - D(
+        reversal["position_after_contracts"]
+    )
+    assert switched.get("instrument_card_entry_review") is None
+    blocked_net = [
+        c for c in cycles if (c.get("ranked_shadow_reversal") or {}).get("status") == "BLOCKED"
+    ]
+    assert blocked_net and all(c["fill"] is None for c in blocked_net)
+    # A genuine time exit takes precedence, even on an opposing mark.
+    state.exit_policy_binding.time_exit_max_hold_seconds = 0.1
+    quotes.now += 0.2
+    quotes.mark += move * 4
+    observe(i + step + 1)
+    state.exit_policy_binding.time_exit_max_hold_seconds = 3600
+    for offset in range(2, 10):
+        quotes.now += 0.2
+        quotes.mark -= move
+        observe(i + step + offset)
+        if len(state.fill_ledger) == 4:
+            break
+    _, _, closed, reopened = [c for c in cycles if c.get("fill")]
+    assert verify_ranked_first_purchase_v1(opened) and verify_ranked_first_purchase_v1(reopened)
+    first, again = [c["ranked_shadow_first_purchase"] for c in (opened, reopened)]
+    assert (
+        first["entry"]["n5_assignment"] == again["entry"]["n5_assignment"] == assigned.reference()
+    )
+    assert first["confirmation"]["progress"]["distinct_confirmation_observation_count"] >= 2
+    assert again["confirmation"]["progress"]["distinct_confirmation_observation_count"] >= 2
+    assert again["entry"]["entry_action"] == "REENTRY"
+    assert again["entry"]["previous_exit_fill_id"] == closed["fill_id"]
+    assert closed["ranked_shadow_exit"]["opening_fill_id"] == opened["fill_id"]
+    assert D(closed["ranked_shadow_exit"]["position_after_contracts"]) == 0
+    assert opened["fill"]["side"] == "BUY" and reopened["fill"]["side"] == "SELL"
+    assert D(first["capacity"]["entry_limit_usdc"]) == 25
+    assert 0 < D(again["capacity"]["entry_limit_usdc"]) < 25
+    assert closed["cap65_exit_producers"]["time_exit"]["triggered"]
+    assert reopened["cycle_index"] >= closed["cycle_index"] + 2
+    for c in (opened, closed, reopened):
+        f = c["fill"]
+        mark, qty = D(f["mark_price"]), D(f["quantity"])
+        assert (f["quantity_unit"], f["quote_currency"], f["settlement_currency"]) == (
+            assigned.instrument.base_currency,
+            assigned.instrument.quote_currency,
+            assigned.instrument.settlement_currency,
+        )
+        assert qty == D(f["quantity_contracts"]) * D(row["ctVal"]) * D(row["ctMult"])
+        assert D(f["fill_price"]) == mark * (D("1.0001") if f["side"] == "BUY" else D("0.9999"))
+        assert D(f["fee"]) == D(f["fill_price"]) * qty * D("0.0002")
+
+    def verify(records):
+        return verify_full_economic_reconstruction_v2(
+            cycle_ledger=records,
+            fill_ledger=state.fill_ledger,
+            final_portfolio_snapshot=state.portfolio.snapshot(),
+            economic_metrics=state.portfolio.economic_metrics().to_dict(),
+        )
+
+    proof = verify(cycles)
+    assert proof.ok, proof
+    for key in ("position_after_contracts", "previous_fill_id", "distance", "liquidity_price"):
+        bad = deepcopy(cycles)
+        bad[switched["cycle_index"] - 1]["ranked_shadow_reversal"][key] = "0"
+        assert not verify(bad).ok, key
+    bad = deepcopy(cycles)
+    bad[closed["cycle_index"] - 1]["ranked_shadow_exit"]["opening_fill_id"] = "foreign"
+    assert not verify(bad).ok
+    for field in ("quote_currency", "settlement_currency", "quantity_unit", "quantity_contracts"):
+        bad = deepcopy(cycles)
+        bad[closed["cycle_index"] - 1]["fill"][field] = "0"
+        assert not verify(bad).ok, field
+    bad = deepcopy(cycles)
+    bad[reopened["cycle_index"] - 1]["ranked_shadow_first_purchase"]["budget"][
+        "available_amount"
+    ] = "25"
+    assert not verify(bad).ok
+    return cycles
 
 
 def test_pieverse_book_uses_grid_from_renewed_admission(tmp_path, monkeypatch):

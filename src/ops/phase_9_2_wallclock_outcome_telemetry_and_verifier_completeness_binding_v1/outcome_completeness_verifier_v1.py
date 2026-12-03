@@ -137,7 +137,12 @@ def verify_wallclock_outcome_completeness_v1(
     if not summary.terminal_outcome_sum_matches_cycles:
         blockers.append("TERMINAL_OUTCOME_SUM_MATCHES_CYCLES=false")
 
-    fill_sum = summary.entry_fill_count + summary.reduce_fill_count + summary.exit_fill_count
+    fill_sum = (
+        summary.entry_fill_count
+        + summary.reduce_fill_count
+        + summary.exit_fill_count
+        + summary.reversal_fill_count
+    )
     if fill_sum != summary.productive_fill_count:
         blockers.append(FILL_COUNT_MISMATCH_BLOCKER)
 
@@ -182,7 +187,12 @@ def assert_summary_internal_invariants_v1(
         blockers.append("NEGATIVE_COUNT")
     if summary.terminal_outcome_sum != sum(summary.terminal_outcome_counts.values()):
         blockers.append(TERMINAL_SUM_MISMATCH_BLOCKER)
-    fill_sum = summary.entry_fill_count + summary.reduce_fill_count + summary.exit_fill_count
+    fill_sum = (
+        summary.entry_fill_count
+        + summary.reduce_fill_count
+        + summary.exit_fill_count
+        + summary.reversal_fill_count
+    )
     if fill_sum != summary.productive_fill_count:
         blockers.append(FILL_COUNT_MISMATCH_BLOCKER)
     return blockers

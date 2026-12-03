@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
+from time import monotonic
 from math import isfinite
 from decimal import Decimal, DecimalException
 from pathlib import Path
@@ -97,6 +98,7 @@ class RankedSwapObservationV1:
 def invalid_swap_observation_v1(exc):
     detail = str(exc)
     error_class = {
+        "SHADOW_SLOT1_MARKET_CAPTURE_DEADLINE": "MARKET_DATA_STALE",
         "ZKP_PAPER_SOURCE_STALE_OR_FUTURE": "MARKET_DATA_STALE",
         "I17_SWAP_FUNDING_OUTSIDE_WINDOW": "MARKET_DATA_STALE",
         "ZKP_PAPER_EVENT_TIMESTAMP_INVALID": "MARKET_DATA_TIMESTAMP_MISSING",
@@ -117,6 +119,33 @@ def invalid_swap_observation_v1(exc):
 
 
 def collect_ranked_swap_observation_v1(assignment, output: Path, clock, *, transport):
+    if getattr(assignment, "global_assignment", False) and assignment.lane_id == "LANE_1":
+        from src.ops.shadow_slot1_capture_deadline_v1 import CaptureExpired, Slot1Capture
+
+        window = Slot1Capture()
+        try:
+            observation = _collect_public_facts(assignment, output, clock, transport, window)
+            window.remaining()
+        except CaptureExpired:
+            window.close()
+            immutable_json_v1(
+                output / "capture-deadline.json",
+                {
+                    "status": "DEADLINE_EXCEEDED",
+                    "requests": window.requests,
+                    "aborted_at_unix": clock(),
+                    "deadline_seconds": max(0.0, window.deadline - window.started),
+                    "elapsed_seconds": monotonic() - window.started,
+                },
+            )
+            raise
+        finally:
+            window.close()
+        return observation
+    return _collect_public_facts(assignment, output, clock, transport, None)
+
+
+def _collect_public_facts(assignment, output, clock, transport, window):
     i = assignment.instrument
     n = i.venue_native_inst_id
     underlying = f"{i.base_currency}-{i.quote_currency}"
@@ -137,7 +166,11 @@ def collect_ranked_swap_observation_v1(assignment, output: Path, clock, *, trans
     for name, (path, query) in swap_queries_v1(
         n, underlying, instrument_type=i.instrument_type
     ).items():
-        response = transport.get_json(path, query)
+        response = (
+            window.get(transport, name, path, query, clock)
+            if window is not None
+            else transport.get_json(path, query)
+        )
         if (
             response.status != 200
             or response.path != path
@@ -150,6 +183,10 @@ def collect_ranked_swap_observation_v1(assignment, output: Path, clock, *, trans
         ):
             raise ValueError("I17_SWAP_PUBLIC_RESPONSE_INVALID")
         acquired[name] = clock()
+        if window is not None:
+            window.observe_event(
+                name, _timestamp(response.payload["data"][0]) / 1000, acquired[name], monotonic()
+            )
         observations[name] = response
         payloads[name] = response.payload
         hashes[name] = sha256(response.body).hexdigest()
@@ -157,6 +194,9 @@ def collect_ranked_swap_observation_v1(assignment, output: Path, clock, *, trans
         receipts[name] = dict(
             path=path, query=query, received_at_unix=acquired[name], sha256=hashes[name]
         )
+    if window is not None:
+        immutable_json_v1(output / "request-timing.json", window.requests)
+        window.remaining()
     immutable_json_v1(output / "receipts.json", receipts)
     now = clock()
     rows = {
@@ -298,7 +338,14 @@ def observe_ranked_entry_fx_v1(
         CANONICAL_HOST,
     )
 
-    if cycle["decision_outcome"] not in {"enter_long", "enter_short"}:
+    reversal = (
+        cycle["decision_outcome"] == "net_reversal"
+        and assignment.lane_id == "LANE_1"
+        and getattr(assignment, "global_assignment", False)
+        and bool(assignment.independent_shadow_session)
+        and assignment.independent_shadow_session == cycle.get("session_id")
+    )
+    if not reversal and cycle["decision_outcome"] not in {"enter_long", "enter_short"}:
         return None
     selected = assignment if admission is None else admission
     instrument = selected.instrument
