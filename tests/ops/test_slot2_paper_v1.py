@@ -198,8 +198,9 @@ def test_slot2_alone_from_published_n5_through_paper_host(tmp_path, monkeypatch,
         expired.setattr(
             paper,
             "time",
-            lambda: datetime.fromisoformat(selection.valid_until.replace("Z", "+00:00")).timestamp()
-            + 1,
+            lambda: (
+                datetime.fromisoformat(selection.valid_until.replace("Z", "+00:00")).timestamp() + 1
+            ),
         )
         denied("RANKED_SLOT_CAP23_OUTSIDE_SELECTION_WINDOW")
 

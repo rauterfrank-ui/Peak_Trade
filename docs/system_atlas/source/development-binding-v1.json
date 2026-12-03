@@ -1459,7 +1459,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "ffb481266af339d41f99912eb024fc1b4fb5ef71c849658f0614b16243071727"
+      "sha256": "0cd7a3fa8445d50110adb2dfa34e01e538496cbe4a162828dc64daac1fa5c5db"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -7159,7 +7159,7 @@
     {
       "path": "tests/ops/test_slot2_paper_v1.py",
       "before_sha256": null,
-      "sha256": "4c81a8a2fcea8e5581488839a21d181a1d5845cedb820aa940df0b53be2568de"
+      "sha256": "c73b3fc3d4f65dfe1e75103d304f846a4b002214913bfcfde4de58da75763a7a"
     },
     {
       "path": "tests/ops/test_soph_shadow_capital_risk_binding_v1.py",
