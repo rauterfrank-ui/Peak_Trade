@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 from hashlib import sha256
 from types import SimpleNamespace
 from decimal import Decimal
@@ -119,15 +120,28 @@ def test_ranked_shadow_uses_native_positions_and_real_cap24(tmp_path, monkeypatc
         assignment = selection.read_ranked_run_slot_v1(cfg)
         from src.ops.ranked_shadow_first_purchase_v1 import _native_constraints
 
-        inventory = {"data": [{**row, "maxMktSz": "1000"}]}
+        inventory = {"data": [{**row, "maxMktSz": "1000", "ctMult": "1"}]}
         constraints = _native_constraints(inventory, assignment.instrument, global_assignment=True)
         assert constraints.instrument_id == scope.canonical_id
         assert constraints.contract_multiplier == Decimal("10")
         assert constraints.minimum_quantity == constraints.lot_size == Decimal("1")
+        doubled = _native_constraints(
+            {"data": [{**inventory["data"][0], "ctMult": "2"}]},
+            assignment.instrument,
+            global_assignment=True,
+        )
+        assert doubled.contract_multiplier == Decimal("20")
+        for invalid in (None, "0", "unknown"):
+            with pytest.raises(ValueError, match="CONTRACT_MULTIPLIER_INVALID"):
+                _native_constraints(
+                    {"data": [{**inventory["data"][0], "ctMult": invalid}]},
+                    assignment.instrument,
+                    global_assignment=True,
+                )
         with pytest.raises(ValueError, match="CONTRACT_UNIT_MISMATCH"):
             _native_constraints(
-                {"data": [{**inventory["data"][0], "ctMult": "2"}]},
-                assignment.instrument,
+                inventory,
+                replace(assignment.instrument, contract_value_currency="USDT"),
                 global_assignment=True,
             )
         cfg["shadow_entry_admission"] = dict(
@@ -231,6 +245,16 @@ def test_ranked_shadow_uses_native_positions_and_real_cap24(tmp_path, monkeypatc
             intent_id=str(step),
             fill_id=str(step),
         )
+        if global_assignment and step == 0:
+            with pytest.raises(ValueError, match="NATIVE_CONTRACT_BINDING_MISSING"):
+                selection.observe_ranked_shadow_positions_v1(
+                    state, assignment, session_id=state.session_id, now=OBSERVED_UNIX
+                )
+            state.ranked_confirmed_entry_budget = {
+                "n5_assignment": assignment.reference(),
+                "session_id": state.session_id,
+                "base_per_contract": str(constraints.contract_multiplier),
+            }
         observed = selection.observe_ranked_shadow_positions_v1(
             state, assignment, session_id=state.session_id, now=OBSERVED_UNIX
         )

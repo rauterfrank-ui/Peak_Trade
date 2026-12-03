@@ -3,7 +3,7 @@
 from dataclasses import asdict, dataclass, replace
 from hashlib import sha256
 from datetime import datetime, timezone
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from collections.abc import Callable
 import json
 from pathlib import Path
@@ -131,12 +131,16 @@ def _native_constraints(inventory, instrument, *, global_assignment=False):
         )
     ):
         raise ValueError("SHADOW_FIRST_PURCHASE_NATIVE_GRID_CHANGED")
+    if global_assignment:
+        try:
+            size *= _decimal(row.get("ctMult"), positive=True)
+        except (InvalidOperation, ValueError) as exc:
+            raise ValueError("SHADOW_FIRST_PURCHASE_CONTRACT_MULTIPLIER_INVALID") from exc
     return InstrumentQuantityConstraintsV1(
         instrument_id=instrument.canonical_instrument_id,
         market_type="futures",
         contract_kind="LINEAR",
-        contract_multiplier=size
-        * (_decimal(row.get("ctMult") or "1", positive=True) if global_assignment else Decimal(1)),
+        contract_multiplier=size,
         lot_size=lot,
         minimum_quantity=minimum,
         maximum_quantity=_decimal(row["maxMktSz"], positive=True),
