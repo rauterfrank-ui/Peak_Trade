@@ -1209,9 +1209,23 @@ def test_ranked_one_sided_card_blocks_only_unaffordable_direction(
     assert not any(count for _, count in observations) and not state.fill_ledger
 
 
+class RedeliveredMark(RecordedQuotes):
+    repeat_mark = False
+
+    def get_json(self, path, query):
+        response = super().get_json(path, query)
+        if path.endswith("/mark-price"):
+            if self.repeat_mark:
+                response.body = self.last_mark_body
+                response.payload = json.loads(response.body)
+            else:
+                self.last_mark_body = response.body
+        return response
+
+
 @pytest.mark.parametrize("short", [False, True], ids=["long-long", "short-short"])
-@pytest.mark.parametrize("missing_fx", [False, True], ids=["waiting-card", "invalid-card"])
-def test_waiting_up_allows_pieverse_entry_then_resumes(tmp_path, monkeypatch, short, missing_fx):
+@pytest.mark.parametrize("waiting", ["waiting-card", "invalid-card", "duplicate-mark"])
+def test_waiting_up_allows_pieverse_entry_then_resumes(tmp_path, monkeypatch, short, waiting):
     """Interleave real bridge cycles from two ranked Shadow sessions on one event clock."""
     assignments = {}
     lanes = {}
@@ -1224,12 +1238,21 @@ def test_waiting_up_allows_pieverse_entry_then_resumes(tmp_path, monkeypatch, sh
         config.write_text(json.dumps(dict(json.loads(config.read_bytes()), session_id=base)))
         assignments[scope.lane_id] = assignment
         lanes[base] = prepare_ranked_entry(
-            root, config, assignment, row, short=short, start=OBSERVED_UNIX, price=D("2")
+            root,
+            config,
+            assignment,
+            row,
+            short=short,
+            start=OBSERVED_UNIX,
+            price=D("2"),
+            transport=RedeliveredMark(assignment.instrument, OBSERVED_UNIX)
+            if base == "UP"
+            else None,
         )
     monkeypatch.setattr(selection, "read_ranked_run_slot_v1", lambda cfg: assignments[cfg["lane"]])
     up_transport = lanes["UP"][3]
     get_quote = up_transport.get_json
-    block_fx = missing_fx
+    block_fx = waiting == "invalid-card"
 
     def up_quote(path, query):
         reply = get_quote(path, query)
@@ -1257,12 +1280,32 @@ def test_waiting_up_allows_pieverse_entry_then_resumes(tmp_path, monkeypatch, sh
         state = carrier.bear_confirmation_state if short else carrier.bull_confirmation_state
         return state.distinct_confirmation_observation_count
 
+    up_price_steps = 0
+    if waiting == "duplicate-mark":
+        for up_price_steps in range(8):
+            first = step("UP", up_price_steps).bridge_cycle
+            if first and first.get("ranked_first_hit"):
+                break
+        else:
+            pytest.fail("UP did not reach its first confirmation")
+        up_transport.repeat_mark = True
+        first_confirmation = lanes["UP"][2].card_confirmation.to_dict()
+        latest = tmp_path / "UP/UP/instrument-cards/LANE_1/latest.json"
+        first_card = latest.read_bytes()
+
     for j in range(8):
-        up_out = step("UP", 0)
-        assert hits("UP") == 0
-        if missing_fx:
+        up_out = step("UP", up_price_steps)
+        if waiting == "duplicate-mark":
+            assert up_out.bridge_cycle is None
+            assert "duplicate" in up_out.labels["deferred_card"]["reasons"][0]
+            assert hits("UP") == 1
+            assert lanes["UP"][2].card_confirmation.to_dict() == first_confirmation
+            assert latest.read_bytes() == first_card
+        elif block_fx:
+            assert hits("UP") == 0
             assert up_out.bridge_cycle is None and up_out.labels["deferred_card"]
         else:
+            assert hits("UP") == 0
             review = up_out.bridge_cycle["instrument_card_entry_review"]
             assert review["sides"][side]["eligible"]
         assert not lanes["UP"][2].fill_ledger
@@ -1281,9 +1324,12 @@ def test_waiting_up_allows_pieverse_entry_then_resumes(tmp_path, monkeypatch, sh
         [pieverse_state.fill_ledger, pieverse_state.portfolio.snapshot()], sort_keys=True
     )
     block_fx = False
+    up_transport.repeat_mark = False
     for j in range(1, 8):
         previous_hits = hits("UP")
-        up_out = step("UP", j)
+        up_out = step("UP", up_price_steps + j)
+        if waiting == "duplicate-mark":
+            assert j == 1 and up_out.bridge_cycle["fill"]["side"] == side
         if lanes["UP"][2].fill_ledger:
             assert previous_hits == 1
             break
@@ -1326,19 +1372,6 @@ def test_redelivered_ranked_mark_preserves_first_hit(tmp_path, monkeypatch, base
     scope = next(s for s in RANKED_SWAP_SCOPES if s.base == base)
     row = dict(_perp(scope.native_id, base=base), maxMktSz="1000")
     config, assignment = ranked_config(tmp_path, monkeypatch, row, scope)
-
-    class RedeliveredMark(RecordedQuotes):
-        repeat_mark = False
-
-        def get_json(self, path, query):
-            response = super().get_json(path, query)
-            if path.endswith("/mark-price"):
-                if self.repeat_mark:
-                    response.body = self.last_mark_body
-                    response.payload = json.loads(response.body)
-                else:
-                    self.last_mark_body = response.body
-            return response
 
     quotes = RedeliveredMark(assignment.instrument, OBSERVED_UNIX)
     observations = []
