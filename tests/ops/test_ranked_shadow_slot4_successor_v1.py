@@ -488,6 +488,7 @@ def _check_successor_entry(root, profile, slot, inventory, start, short):
         quotes.mark = Decimal("2") + direction * index * move
         # A directional pair without a usable card must earn no confirmation.
         quotes.usdt_per_usdc = "0" if sequence <= 3 else "1.04"
+        assert state.card_position_scope is None
         outcome = step(index)
         cycle = outcome.bridge_cycle
         if sequence <= 3:
@@ -534,6 +535,7 @@ def _check_successor_entry(root, profile, slot, inventory, start, short):
             assert (
                 cycle["ranked_shadow_first_purchase"]["entry"]["n5_assignment"] == slot.reference()
             )
+            assert state.card_position_scope.anchor_price == float(cycle["fill"]["fill_price"])
             return quotes.now
     pytest.fail("No successor opening fill")
 

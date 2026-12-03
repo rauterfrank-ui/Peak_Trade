@@ -967,6 +967,54 @@ def test_ranked_analytical_first_purchase(tmp_path, monkeypatch, scope, short, f
     assert not verify_ranked_first_purchase_v1(cycle)
 
 
+@pytest.mark.parametrize("short", [False, True], ids=["long", "short"])
+@pytest.mark.parametrize("thin", [False, True], ids=["executable", "below-minimum"])
+def test_slot4_position_anchor_requires_booked_opening(tmp_path, monkeypatch, short, thin):
+    scope = next(scope for scope in RANKED_SWAP_SCOPES if scope.base == "CSOPSKHYNIX2L")
+    row = dict(
+        _perp(scope.native_id, base=scope.base, ct_val="2"),
+        maxMktSz="1000",
+        lotSz="0.1",
+        minSz="0.2",
+    )
+    config, assignment = ranked_config(tmp_path, monkeypatch, row, scope)
+    step, _, state, quotes, move = prepare_ranked_entry(
+        tmp_path, config, assignment, row, short=short, start=OBSERVED_UNIX, price=D("2")
+    )
+    quotes.depth = [(1, "0.1" if thin else "1000")]
+    direction = "short" if short else "long"
+    for index in range(8):
+        quotes.now = OBSERVED_UNIX + index * 0.2
+        quotes.mark = D("2") + (-1 if short else 1) * index * move
+        cycle = step(index).bridge_cycle
+        purchase = (cycle or {}).get("ranked_shadow_first_purchase")
+        if purchase:
+            break
+        assert state.card_position_scope is None and not state.fill_ledger
+    else:
+        pytest.fail("Slot 4 never reached the opening decision")
+
+    assert cycle["decision_outcome"] == f"enter_{direction}"
+    progress = purchase["confirmation"]["progress"]
+    assert progress["assessment_state"] == "confirmed"
+    assert progress["distinct_confirmation_observation_count"] >= 2
+    positions = selection.observe_ranked_shadow_positions_v1(
+        state, assignment, session_id=state.session_id, now=quotes.now
+    ).positions
+    if thin:
+        assert purchase["status"] == "BLOCKED"
+        assert purchase["reason_codes"] == ["SHADOW_FIRST_PURCHASE_MINIMUM_LOT_NOT_ADMITTED"]
+        assert cycle["fill"] is None and not state.fill_ledger
+        assert state.card_position_scope is None and not any(p.signed_quantity for p in positions)
+    else:
+        assert purchase["status"] == "FILLED"
+        fill = cycle["fill"]
+        assert state.fill_ledger == [fill] and fill["side"] == ("SELL" if short else "BUY")
+        assert positions[0].signed_quantity == (-1 if short else 1) * D(fill["quantity_contracts"])
+        assert D(fill["fill_price"]) != D(fill["mark_price"])
+        assert state.card_position_scope.anchor_price == float(fill["fill_price"])
+
+
 @pytest.mark.parametrize("base", ["UP", "PIEVERSE"])
 @pytest.mark.parametrize(
     "fault", ["trade-gap", "wrong-mark-minute", "missing-fx", "stale-fx", "foreign-window", None]

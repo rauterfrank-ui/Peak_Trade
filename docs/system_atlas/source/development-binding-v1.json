@@ -6899,7 +6899,7 @@
     {
       "path": "tests/ops/test_ranked_shadow_first_purchase_v1.py",
       "before_sha256": null,
-      "sha256": "331cd28c96a96b3a465503f7d11af3b061bd7a22092425da0f85f5f6ca275a94"
+      "sha256": "5bacec829192e289f9c6972cc7b13509c799c3e2a59f42c006db465a548fca21"
     },
     {
       "path": "tests/ops/test_ranked_shadow_slot4_pre_tick_v1.py",
@@ -6909,7 +6909,7 @@
     {
       "path": "tests/ops/test_ranked_shadow_slot4_successor_v1.py",
       "before_sha256": null,
-      "sha256": "8d6af522e3622f081a39c1027cf09d632b210d69c80e627ab6d40ce0e40599ac"
+      "sha256": "6afdc5bf7fc383049a00f0762fbc36111abba75316a2c4b4ba04af45d49d26b8"
     },
     {
       "path": "tests/ops/test_recommend_manual_only_workflows.py",
