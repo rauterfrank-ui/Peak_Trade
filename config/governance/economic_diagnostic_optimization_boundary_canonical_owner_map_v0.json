@@ -1362,6 +1362,7 @@
     "TIME_ORDERED_VALIDATION": {
       "path_prefixes": [
         "src/backtest/walkforward.py",
+        "src/research/historical_eth_walk_forward_v1.py",
         "tests/backtest/test_walkforward*"
       ]
     },

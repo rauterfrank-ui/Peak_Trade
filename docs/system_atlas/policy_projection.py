@@ -624,6 +624,10 @@ EXECUTION_AUTHORITY_AUDIT_DELTAS = {
 }
 
 OWNER_ADJUDICATION_DELTAS = {
+    "config/governance/economic_diagnostic_optimization_boundary_canonical_owner_map_v0.json": (
+        "092e73dff0a0e4cf06112887e004b45f12350c4ef36bf3de4e91d5e018610cb0",
+        "f04414943f68e739590ca43d6500092a2b23b9b55fba0b64898e768036ac77bf",
+    ),
     "config/governance/current_productive_bounded_continuous_run_and_fresh_c1_get_owner_go_v1_decision.json": (
         "a68d5a7d3b3eb1f096c41c6ac6e9033f6d8cc5197f0a227f6cffc4f978317e41",
         "f7041eeef5a45a7cfcaa1394f187ae5cf7f52f4a930168637d172de48955bd91",

@@ -112,6 +112,11 @@
       "sha256": "f7041eeef5a45a7cfcaa1394f187ae5cf7f52f4a930168637d172de48955bd91"
     },
     {
+      "path": "config/governance/economic_diagnostic_optimization_boundary_canonical_owner_map_v0.json",
+      "before_sha256": "092e73dff0a0e4cf06112887e004b45f12350c4ef36bf3de4e91d5e018610cb0",
+      "sha256": "f04414943f68e739590ca43d6500092a2b23b9b55fba0b64898e768036ac77bf"
+    },
+    {
       "path": "config/governance/explicit_owner_adjudicated_nonproductive_contract_change_authorization_v1.json",
       "before_sha256": "f22a3d378704e9ead4472014afe372b711f0f61fe0767b2916a5d9e7c08ce4fd",
       "sha256": "a3528a9f935658292498db899187c936c177fe91cf51048f466e71bbc18a185a"
@@ -1404,7 +1409,7 @@
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "48461c2486b4f05c2631c415c3dfb6d539b09716934457962219b85bfc94a7b9"
+      "sha256": "fe1226a6fd0c0307d12c3e78a9563d69fdaf088c5be794b31e06fafa7e7e9e80"
     },
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.md",
@@ -1449,7 +1454,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "d8a29f32b098a97fdcc15dbc95f8afd7caa3bebfc09cb30ad0fb767ddda1278d"
+      "sha256": "41596169dfd6dcae57860f9528002ab28a028ee0aeb6afe4522f29a9c9a6328a"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -1634,7 +1639,7 @@
     {
       "path": "docs/system_atlas/current_atlas.py",
       "before_sha256": "833614d3139b5470ee79f5e45d482d42eaf9de75a5c6193d394d7952c950f13d",
-      "sha256": "6c9365e3a9d486c35302fc64f4cc2ad52de552c0de5c71a6ba8d2c9098337091"
+      "sha256": "2752471651b3f4d80de0e701e5d3b72847ed50dcb42f322742b6deeca0da2704"
     },
     {
       "path": "docs/system_atlas/generated/SOURCE_INDEX.md",
@@ -1654,7 +1659,7 @@
     {
       "path": "docs/system_atlas/policy_projection.py",
       "before_sha256": "b5ff5f54be5d0318df986e8569f233f8b09149822fe9c4e1f2fdaa922f2163ac",
-      "sha256": "2030d7bb494aade176da88e19d5bfdf843df00c4c7dc8cd9f4d35bad922697d1"
+      "sha256": "87a8eb812f4681568fb8964dd9b3f8fd9a1053e5d2548d767643cce14af2cfbb"
     },
     {
       "path": "docs/system_atlas/source/current-files.jsonl.gz",
