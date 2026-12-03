@@ -13,6 +13,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
+from src.learning.deterministic_decision_outcome_v0.o4_n_bars_bar_evidence_bridge_contracts_v1 import (
+    ARCHIVED_MARK_SESSION,
+)
 from src.ops.economic_md_input_producer_v1.constants_v1 import PUBLIC_HTTP_HOST
 from src.ops.okx_native_instrument_and_mark_price_runtime_binding_fail_closed_v1.error_classes_v1 import (
     MarketDataBindingErrorV1,
@@ -228,7 +231,7 @@ def aggregate_recorded_mark_minutes(
                     "quality_state": "FINALIZED_BAR",
                     "close": close,
                     "revision": 0,
-                    "session_id": "offline-archived-mark-aggregation-v1",
+                    "session_id": ARCHIVED_MARK_SESSION,
                     "repository_sha": repository_sha,
                     "config_digest": config_digest,
                     "last_observation_identity": {

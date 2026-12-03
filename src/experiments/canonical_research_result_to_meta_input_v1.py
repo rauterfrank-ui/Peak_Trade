@@ -9,6 +9,7 @@ from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import Any, Mapping, Sequence
 
+from src.experiments import research_quote_evidence_v1 as quote
 from src.experiments.canonical_advanced_search_v1 import (
     CanonicalAdvancedSearchRequestV1,
     build_canonical_advanced_search_v1,
@@ -168,6 +169,20 @@ def _bind_unit(request: ResearchResultMetaInputV1):
         _require_equal(item["experiment_identity"], identity, "late_observation.identity")
         if _created_at_key(item["created_at"]) < _created_at_key(loop["created_at"]):
             raise ResearchResultMetaBindingError("LATE_OBSERVATION_BEFORE_EXPERIMENT")
+    for item in request.late_gaps:
+        if item.get("observed_surface") == quote.SURFACE:
+            proof = item.get("research_quote_evidence") or {}
+            plan = proof.get("plan") or {}
+            _require_equal(
+                plan.get("memory_digest"),
+                memory["integrity"]["content_sha256"],
+                "quote.memory_digest",
+            )
+            registered = plan.get("registered")
+            if not isinstance(registered, str) or _created_at_key(registered) < _created_at_key(
+                loop["created_at"]
+            ):
+                raise ResearchResultMetaBindingError("QUOTE_REGISTERED_BEFORE_EXPERIMENT")
     if request.late_gaps:
         binding["late_gap_ids"] = [row["reality_gap_record_id"] for row in request.late_gaps]
     return (
@@ -183,6 +198,7 @@ def build_meta_learning_from_research_results_v1(
     *,
     created_at: str,
     policy: MetaLearningPolicyV1,
+    shadow_research_archive=None,
     offline_pair_receipt: Mapping[str, Any] | None = None,
     compatibility_contract: ComparisonCompatibilityContractV1 | None = None,
 ) -> Mapping[str, Any]:
@@ -197,6 +213,7 @@ def build_meta_learning_from_research_results_v1(
             reality_gap_records=tuple(record for row in bound for record in row[2]),
             compatibility_contract=compatibility_contract,
             offline_pair_receipt=offline_pair_receipt,
+            shadow_research_archive=shadow_research_archive,
         )
     )
     body = {

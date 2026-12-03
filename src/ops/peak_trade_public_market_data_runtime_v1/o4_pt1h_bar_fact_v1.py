@@ -6,6 +6,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final, Mapping, Sequence
 
+from src.learning.deterministic_decision_outcome_v0.o4_n_bars_bar_evidence_bridge_contracts_v1 import (
+    ARCHIVED_MARK_SESSION,
+)
 from src.ops.peak_trade_public_market_data_runtime_v1.constants_v1 import O4_AUTHORITATIVE_INTERVAL
 from src.ops.peak_trade_public_market_data_runtime_v1.durable_store_v1 import (
     append_fact_v1,
@@ -39,7 +42,13 @@ def canonical_bar_envelope_to_o4_bar_element_v1(envelope: Mapping[str, Any]) -> 
     missing = sorted(O4_BAR_ELEMENT_REQUIRED_FIELDS - set(envelope.keys()))
     if missing:
         raise ValueError(f"O4_ENVELOPE_MISSING_FIELDS:{missing}")
+    archived_mark = envelope["session_id"] == ARCHIVED_MARK_SESSION
     return {
+        **(
+            {"price_family": envelope["price_family"]}
+            if archived_mark and "price_family" in envelope
+            else {}
+        ),
         "canonical_instrument_id": envelope["canonical_instrument_id"],
         "venue_instrument_id": envelope["venue_instrument_id"],
         "venue": envelope["venue"],
@@ -52,7 +61,7 @@ def canonical_bar_envelope_to_o4_bar_element_v1(envelope: Mapping[str, Any]) -> 
         "session_id": envelope["session_id"],
         "repository_sha": envelope["repository_sha"],
         "config_digest": envelope["config_digest"],
-        "close": float(envelope["close"]),
+        "close": envelope["close"] if archived_mark else float(envelope["close"]),
         "revision": int(envelope["revision"]),
     }
 

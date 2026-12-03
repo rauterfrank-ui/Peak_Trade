@@ -280,11 +280,51 @@ def assess_economic_quality_v1(request):
     }
 
 
+def _require_cost_value(fields, key, *, signed=False):
+    from math import isfinite
+
+    value = fields.get(key) if isinstance(fields, dict) else None
+    if type(value) not in (int, float) or not isfinite(value) or (not signed and value < 0):
+        raise EvaluationBindingError(f"MODELED_PAIR_COST_BASIS_INVALID:{key}")
+    return value
+
+
+def _validate_arm_pnl_units(arm, equity_usdt):
+    from math import isfinite
+
+    amount = arm.get("net_pnl_usdt")
+    fraction = arm.get("net_return_fraction")
+    if (
+        not all(type(v) in (int, float) and isfinite(v) for v in (amount, fraction, equity_usdt))
+        or equity_usdt <= 0
+        # The producer stores this same binary float quotient, including its sign.
+        or amount / equity_usdt != fraction
+    ):
+        raise EvaluationBindingError("MODELED_PAIR_PNL_UNIT_MISMATCH")
+
+
 def offline_pair_assessment_v1(archive, result, known_at):
     """Qualify one reproduced modeled comparison, independently of the system verdict."""
     from datetime import datetime
     from math import isclose, isfinite
 
+    from src.experiments.canonical_research_prepared_execution_v1 import digest_v1, read_v1
+
+    # Paired economics stores its immutable plan beside the comparison, before measurement.
+    # Resolve it from the caller's run archive, never from a locator in the report.
+    if archive.root.parts[-2:] != ("gvef", "evidence"):
+        raise EvaluationBindingError("MODELED_PAIR_RUN_ARCHIVE_REQUIRED")
+    run = EvaluationReceiptArchiveV1(archive.root.parent.parent)
+    plan = read_v1(run.safe_path_v1("economic-plan.json"))
+    if (
+        digest_v1(plan) != result["plan_digest"]
+        or plan["receipt_id"] != result["receipt_id"]
+        or any(
+            result["arms"][role]["original_artifact_id"] != plan[role]
+            for role in ("reference", "candidate")
+        )
+    ):
+        raise EvaluationBindingError("MODELED_PAIR_GENERATION_MISMATCH")
     system = archive.get_v1("system", result["receipt_id"])
     domain = archive.get_v1("domain", system["domains"]["self_learning"]["receipt_id"])
     claim = "RETROSPECTIVE_MODELED_NET_PNL_ON_ONE_HELD_OUT_WINDOW"
@@ -304,6 +344,13 @@ def offline_pair_assessment_v1(archive, result, known_at):
     ):
         raise EvaluationBindingError("INCOMPATIBLE_MODELED_PAIR")
     arms = result["arms"]
+    terms = result.get("terms")
+    fee = _require_cost_value(terms, "fee_bps")
+    slippage = _require_cost_value(terms, "slippage_bps")
+    spread = _require_cost_value(terms, "half_spread_bps")
+    if fee >= 10000 or slippage + spread >= 10000:
+        raise EvaluationBindingError("MODELED_PAIR_COST_RATES_OUT_OF_RANGE")
+    equity_usdt = terms.get("initial_equity_usdt")
     for role, ref in zip(("reference", "candidate"), domain["numeric_evidence"], strict=True):
         arm = arms[role]
         measured = validate_numeric_packet_v1(archive, ref)
@@ -314,6 +361,10 @@ def offline_pair_assessment_v1(archive, result, known_at):
             or result["instrument"] != measured["instrument_id"]
         ):
             raise EvaluationBindingError("MODELED_PAIR_ORIGINAL_MISMATCH")
+        for key in ("fees_usdt", "slippage_usdt", "half_spread_cost_usdt"):
+            _require_cost_value(arm, key)
+        _require_cost_value(arm, "funding_usdt", signed=True)
+        _validate_arm_pnl_units(arm, equity_usdt)
     paired = result["paired_difference"]
     delta = paired["candidate_minus_reference_usdt"]
     low, high = paired["paired_hour_bootstrap_95pct_usdt"]

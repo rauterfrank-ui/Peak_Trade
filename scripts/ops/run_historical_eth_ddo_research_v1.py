@@ -7,6 +7,9 @@ from pathlib import Path
 
 import pandas as pd
 
+from src.learning.deterministic_decision_outcome_v0.o4_n_bars_bar_evidence_bridge_contracts_v1 import (
+    ARCHIVED_MARK_SESSION,
+)
 from src.research.historical_eth_walk_forward_v1 import prepare_windows, measure_windows
 from src.evaluation.golden_vectors.integration.evaluation_receipt_v1 import (
     EvaluationReceiptArchiveV1,
@@ -129,6 +132,10 @@ def run(args):
         raise ValueError("HISTORICAL_ETH_LEARNING_BINDING_MISMATCH")
     market = load_market(args.delivery, manifest, scope, plan["horizon_start_time_utc"])
     receipts = market["bar_receipts"]
+    if market["price_family"] != "MARK_PRICE" or any(
+        receipt["bar"]["session_id"] != ARCHIVED_MARK_SESSION for receipt in receipts
+    ):
+        raise ValueError("HISTORICAL_ETH_MARK_SOURCE_MISMATCH")
     snapshot = build_o4_n_bars_bar_evidence_snapshot_v1(
         decision_event_ref=ref,
         decision_event=records[ref],

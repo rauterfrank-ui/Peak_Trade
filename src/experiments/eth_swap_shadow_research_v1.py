@@ -1,0 +1,493 @@
+"""Preregister and verify a separately captured, simulated ETH swap research window."""
+
+import argparse
+from dataclasses import dataclass, replace
+from datetime import datetime, timezone
+import json
+import math
+from pathlib import Path
+import tempfile
+
+import pandas as pd
+
+from scripts.ops import run_scheduled_offline_research_v1 as scheduled
+from scripts.ops.run_research_candidate_shadow_v1 import _require_original_replay_code
+from src.backtest.admissible_versioned_futures_dataset_v1 import load_profile_binding_from_cfg
+from src.backtest.mv2_research_wiring_v1 import run_mv2_research_backtest_wiring_v1
+from src.evaluation.golden_vectors.integration.evaluation_receipt_v1 import (
+    EvaluationReceiptArchiveV1,
+)
+from src.experiments import canonical_reality_gap_store_v1 as sl
+from src.experiments.campaign_reality_gap_return_v1 import persist_gap_failure_v1
+from src.experiments.canonical_experiment_identity_v1 import inspect_code_provenance_v1
+from src.experiments.canonical_reality_gap_store_persist_v1 import CanonicalRealityGapStoreV1
+from src.experiments.canonical_failure_memory_store_v1 import CanonicalFailureMemoryStoreV1
+from src.experiments.canonical_native_research_session_v1 import NativeResearchExecutionArchiveV1
+from src.experiments.canonical_research_prepared_execution_v1 import digest_v1, publish_v1, read_v1
+
+METRIC = "ETH_SWAP_RESEARCH_SHADOW_MODELED_NET_RETURN_ON_BEGINNING_EQUITY_V1"
+OWNER_ROOT = Path.home() / ".local/state/peak-trade/eth-swap-shadow-research-v1"
+MINUTE = pd.Timedelta(minutes=1)
+
+
+def _now():
+    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+@dataclass(frozen=True)
+class ShadowResearchArchiveV1:
+    original_run: Path
+    root: Path
+    plan_digest: str
+
+
+def _original(run):
+    result = read_v1(run / "result.json")
+    bound = read_v1(run / "request.json")
+    spec = bound["request"]
+    if (
+        result["request_digest"] != digest_v1(bound)
+        or result["status"] != "MECHANISM_PASS"
+        or not bound.get("historical_market_lineage")
+        or spec["observed_surface"] != "UNOBSERVED"
+        or spec["evidence_source_class"] != "DECLARED_OFFLINE_DATA"
+        or spec["instrument_id"] != scheduled.INSTRUMENT
+        or spec["strategy_id"] != "ma_crossover"
+        or spec["strategy_version"] != "v1"
+    ):
+        raise ValueError("ETH_SHADOW_ORIGINAL_REQUIRED")
+    archive = NativeResearchExecutionArchiveV1(run / "native-archive")
+    profiles, units = {}, {}
+    for role, key, fast in (
+        ("reference", "first_artifact_id", 5),
+        ("candidate", "next_artifact_id", 20),
+    ):
+        packet = result[key]
+        execution, measurement = archive._read_packet(packet)
+        unit = execution.next_meta_input
+        memory = unit.research_loop_record["experiment_record"]
+        (holdout,) = (r for r in measurement["runs"] if r["split"] == "holdout")
+        params = dict(fast_window=fast, slow_window=50)
+        cfg = json.loads(
+            (
+                scheduled.ROOT / "config/research/github_scheduled_offline_research_v1.json"
+            ).read_bytes()
+        )["engine"]
+        if digest_v1(cfg) != spec["config_sha256"]:
+            raise ValueError("ETH_SHADOW_BASE_CONFIG_CHANGED")
+        cfg["economic_evaluation_v1"]["strategy_params"] = params
+        equity = holdout["equity"]
+        initial, final = equity[0]["value"], equity[-1]["value"]
+        expected = holdout["statistics"]["total_return"]["value"]
+        if (
+            memory["completeness"] != "COMPLETE"
+            or memory["experiment_id"] != measurement["experiment_id"]
+            or measurement["strategy_id"] != spec["strategy_id"]
+            or measurement["strategy_version"] != "v1"
+            or measurement["instrument_id"] != spec["instrument_id"]
+            or measurement["parameters"] != params
+            or measurement["source_hashes"]["config_sha256"] != digest_v1(cfg)
+            or initial != cfg["backtest"]["initial_cash"]
+            or expected != (final - initial) / initial
+        ):
+            raise ValueError("ETH_SHADOW_ORIGINAL_PROFILE_MISMATCH")
+        profiles[role] = dict(
+            packet=packet,
+            experiment=memory["experiment_id"],
+            memory=memory["integrity"]["content_sha256"],
+            config=cfg,
+            parameters=params,
+            admission=measurement["instrument_admission_mode"],
+            cost=holdout["cost_binding"]["config_digest"],
+            first=holdout["period_start"],
+            last=holdout["period_end"],
+            count=len(holdout["mapped_signal_values"]),
+            initial=initial,
+            expected=expected,
+        )
+        units[role] = unit
+    return profiles, units, bound["identity"]["fields"]["git_sha"]
+
+
+def _revision():
+    code = inspect_code_provenance_v1(scheduled.ROOT)
+    if code.working_tree_status != "CLEAN":
+        raise ValueError("ETH_SHADOW_CLEAN_VERIFIER_REQUIRED")
+    return code.git_sha
+
+
+def _check_window(plan):
+    start, registered = pd.Timestamp(plan["start"]), pd.Timestamp(plan["registered"])
+    profiles = plan["profiles"]
+    ref, cand = profiles["reference"], profiles["candidate"]
+    if (
+        start.tzinfo is None
+        or start.utcoffset() != pd.Timedelta(0)
+        or start != start.floor("min")
+        or registered >= start - MINUTE
+        or not math.isfinite(plan["tolerance"])
+        or plan["tolerance"] < 0
+        or any(cand[k] != ref[k] for k in ("first", "last", "count", "initial"))
+        or pd.Timestamp(cand["last"]) - pd.Timestamp(cand["first"]) != (cand["count"] - 1) * MINUTE
+        or pd.Timestamp(cand["last"]) >= registered
+        or cand["count"] < 2
+    ):
+        raise ValueError("ETH_SHADOW_WINDOW_INVALID")
+    end = start + (cand["count"] - 1) * MINUTE
+    if (end - MINUTE).normalize() != (start - MINUTE).normalize():
+        raise ValueError("ETH_SHADOW_SINGLE_DELIVERY_REQUIRED")
+    return start, end, (start - MINUTE).normalize() + pd.Timedelta(days=1)
+
+
+def _owner(run, root):
+    run, root = Path(run).resolve(), Path(root).resolve()
+    registry = OWNER_ROOT.resolve()
+    if any(
+        a == b or a.is_relative_to(b) or b.is_relative_to(a)
+        for a, b in ((run, root), (root, registry), (run, registry))
+    ):
+        raise ValueError("ETH_SHADOW_DISTINCT_ARCHIVES_REQUIRED")
+    return EvaluationReceiptArchiveV1(registry / digest_v1(str(root)))
+
+
+def register_v1(run, root, experiment, start, tolerance):
+    profiles, units, parent = _original(run)
+    if profiles["candidate"]["experiment"] != experiment:
+        raise ValueError("ETH_SHADOW_WRONG_CANDIDATE")
+    ws = EvaluationReceiptArchiveV1(root)
+    owner = _owner(run, root)
+    with ws.lease_v1():
+        path = ws.safe_path_v1("plan.json")
+        anchor = owner.safe_path_v1("registration.json")
+        stamp = read_v1(anchor)["registered"] if anchor.exists() else _now()
+        plan = dict(
+            schema="eth_swap_shadow_research.v1",
+            metric=METRIC,
+            instrument="ETH-USDT-SWAP",
+            profiles=profiles,
+            registered=stamp,
+            start=start,
+            tolerance=tolerance,
+            revision=_revision(),
+            parent=parent,
+        )
+        if any(
+            pd.Timestamp(u.research_loop_record["created_at"]) > pd.Timestamp(stamp)
+            for u in units.values()
+        ):
+            raise ValueError("ETH_SHADOW_BEFORE_EXPERIMENT")
+        _require_original_replay_code(parent, plan["revision"])
+        _check_window(plan)
+        publish_v1(
+            anchor, dict(registered=stamp, plan=digest_v1(plan), original=str(Path(run).resolve()))
+        )
+        publish_v1(path, plan)
+        return digest_v1(plan)
+
+
+def _open(loc):
+    ws = EvaluationReceiptArchiveV1(loc.root)
+    plan = read_v1(ws.safe_path_v1("plan.json"))
+    anchor = _owner(loc.original_run, loc.root).safe_path_v1("registration.json")
+    if not anchor.exists() or read_v1(anchor) != dict(
+        registered=plan["registered"],
+        plan=digest_v1(plan),
+        original=str(Path(loc.original_run).resolve()),
+    ):
+        raise ValueError("ETH_SHADOW_UNREGISTERED_PLAN")
+    profiles, units, parent = _original(loc.original_run)
+    if (
+        digest_v1(plan) != loc.plan_digest
+        or plan["profiles"] != profiles
+        or plan["parent"] != parent
+        or plan["revision"] != _revision()
+        or plan["instrument"] != "ETH-USDT-SWAP"
+        or plan["metric"] != METRIC
+        or any(
+            pd.Timestamp(u.research_loop_record["created_at"]) > pd.Timestamp(plan["registered"])
+            for u in units.values()
+        )
+    ):
+        raise ValueError("ETH_SHADOW_PLAN_BINDING_MISMATCH")
+    _check_window(plan)
+    return ws, plan, units
+
+
+def _session_row(role, payload, close):
+    rows = payload["data"]
+    if payload["code"] != "0" or not rows:
+        raise ValueError("ETH_SHADOW_SESSION_RESPONSE_INVALID")
+    close_ms = close.value // 1_000_000
+    if role == "funding":
+        eligible = [
+            row
+            for row in rows
+            if row["instId"] == scheduled.source.NATIVE
+            and int(row["fundingTime"]) <= close_ms - 60000
+        ]
+        if not eligible:
+            raise ValueError("ETH_SHADOW_FUNDING_NOT_KNOWN")
+        return max(eligible, key=lambda row: int(row["fundingTime"]))
+    selected = [row for row in rows if int(row[0]) == close_ms - 60000]
+    if len(selected) != 1 or not scheduled.source.okx._candle_is_final(selected[0]):
+        raise ValueError("ETH_SHADOW_FINAL_MINUTE_REQUIRED")
+    return selected[0]
+
+
+def observe_minute_v1(loc):
+    """Record only the minute that has just closed. A missed minute cannot be backfilled."""
+    _, plan, _ = _open(loc)
+    owner = _owner(loc.original_run, loc.root)
+    with owner.lease_v1():
+        first, last, _ = _check_window(plan)
+        started = pd.Timestamp(_now())
+        close = started.floor("min")
+        if not first <= close <= last:
+            raise ValueError("ETH_SHADOW_OUTSIDE_OBSERVATION_WINDOW")
+        path = owner.safe_path_v1(Path("observations") / f"{close.value}.json")
+        if path.exists():
+            return read_v1(path)
+        responses = {}
+        limiter = scheduled.source.okx.RateLimiter()
+        for role, (endpoint, instrument) in scheduled.source.SERIES.items():
+            query = {"instId": instrument, "limit": "3", "after": str(close.value // 1_000_000)}
+            if role != "funding":
+                query["bar"] = "1m"
+            raw, _ = scheduled.source.read_page(endpoint, query, limiter)
+            _session_row(role, json.loads(raw), close)
+            responses[role] = raw.decode("utf-8")
+        received = _now()
+        if not started <= pd.Timestamp(received) < close + MINUTE:
+            raise ValueError("ETH_SHADOW_OBSERVATION_TOO_LATE")
+        record = dict(
+            plan=loc.plan_digest,
+            close=close.isoformat(),
+            requested=started.isoformat(),
+            received=received,
+            responses=responses,
+        )
+        publish_v1(path, record)
+        return record
+
+
+def _check_session(owner, plan, manifest, tape, first, last):
+    indexed = {role: {} for role in scheduled.source.SERIES}
+    for page in manifest["pages"]:
+        role = page["name"].split("_")[0]
+        if role not in indexed:
+            continue
+        for row in json.loads((tape / page["name"]).read_bytes())["data"]:
+            stamp = int(row["fundingTime"] if role == "funding" else row[0])
+            indexed[role][stamp] = row
+    ids = []
+    for close in pd.date_range(first, last, freq="min"):
+        path = owner.safe_path_v1(Path("observations") / f"{close.value}.json")
+        if not path.exists():
+            raise ValueError("ETH_SHADOW_ORIGINAL_MINUTE_MISSING")
+        sample = read_v1(path)
+        if (
+            sample["plan"] != digest_v1(plan)
+            or sample["close"] != close.isoformat()
+            or set(sample["responses"]) != set(indexed)
+            or not close
+            <= pd.Timestamp(sample["requested"])
+            <= pd.Timestamp(sample["received"])
+            < close + MINUTE
+        ):
+            raise ValueError("ETH_SHADOW_SESSION_BINDING_MISMATCH")
+        minute = close.value // 1_000_000 - 60000
+        for role, raw in sample["responses"].items():
+            row = _session_row(role, json.loads(raw), close)
+            key = minute
+            if role == "funding":
+                key = max((t for t in indexed[role] if t <= minute), default=None)
+            if indexed[role].get(key) != row:
+                raise ValueError("ETH_SHADOW_SESSION_AND_DELIVERY_DIFFER")
+        ids.append(digest_v1(sample))
+    return digest_v1(ids)
+
+
+def _measure(owner, plan, tape, known):
+    start, end, midnight = _check_window(plan)
+    manifest, bars = scheduled.read_delivery(tape, digest_v1(plan), plan["revision"])
+    if pd.Timestamp(manifest["run_created_at"]) != midnight or any(
+        not midnight
+        <= pd.Timestamp(p["requested"])
+        <= pd.Timestamp(p["received"])
+        <= pd.Timestamp(known)
+        for p in manifest["pages"]
+    ):
+        raise ValueError("ETH_SHADOW_TAPE_CLOCK_MISMATCH")
+    session_digest = _check_session(owner, plan, manifest, tape, start, end)
+    frame = bars.loc[start:end].copy()
+    if not frame.index.equals(pd.date_range(start, end, freq="min")):
+        raise ValueError("ETH_SHADOW_TAPE_WINDOW_MISMATCH")
+    frame["bar_interval"] = "1min"
+    measured = {}
+    for role, profile in plan["profiles"].items():
+        cfg = profile["config"]
+        wiring = run_mv2_research_backtest_wiring_v1(
+            frame.copy(deep=True),
+            strategy_id="ma_crossover",
+            cfg=cfg,
+            instrument_id=scheduled.INSTRUMENT,
+            step29l_instrument_admission_mode=profile["admission"],
+            profile_binding=load_profile_binding_from_cfg(cfg),
+        )
+        equity = wiring.backtest_result.equity_curve
+        if (
+            not equity.index.equals(frame.index.insert(0, frame.index[0]))
+            or equity.iloc[0] != profile["initial"]
+            or not all(math.isfinite(x) and x > 0 for x in equity)
+            or wiring.strategy_signal_provenance.to_dict()["effective_strategy_params"]
+            != profile["parameters"]
+            or wiring.effective_cost_config.config_digest != profile["cost"]
+        ):
+            raise ValueError("ETH_SHADOW_MODEL_MISMATCH")
+        trades = wiring.backtest_result.trades
+        measured[role] = dict(
+            packet=profile["packet"],
+            experiment=profile["experiment"],
+            equity_digest=digest_v1(list(map(float, equity))),
+            trades=0 if trades is None else len(trades),
+            net_return=float((equity.iloc[-1] - equity.iloc[0]) / profile["initial"]),
+        )
+    return dict(
+        plan=digest_v1(plan), tape=digest_v1(manifest), session=session_digest, profiles=measured
+    )
+
+
+def capture_v1(loc):
+    ws, plan, _ = _open(loc)
+    with ws.lease_v1():
+        path = ws.safe_path_v1("receipt.json")
+        owner = _owner(loc.original_run, loc.root)
+        sealed = owner.safe_path_v1("receipt.json")
+        if sealed.exists():
+            receipt = read_v1(sealed)
+            publish_v1(path, receipt)
+            return receipt
+        _, _, midnight = _check_window(plan)
+        if pd.Timestamp(_now()) < midnight:
+            raise ValueError("ETH_SHADOW_WINDOW_NOT_CLOSED")
+        tape = owner.safe_path_v1("public-market-pages")
+        if not tape.exists():
+            with tempfile.TemporaryDirectory(dir=owner.root) as tmp:
+                staged = Path(tmp) / "pages"
+                scheduled.source.collect(
+                    staged,
+                    run_id=loc.plan_digest,
+                    revision=plan["revision"],
+                    run_created_at=midnight.isoformat(),
+                )
+                scheduled.read_delivery(staged, loc.plan_digest, plan["revision"])
+                staged.rename(tape)
+        measured = _measure(owner, plan, tape, _now())
+        receipt = dict(measured, known_at=_now())
+        publish_v1(sealed, receipt)
+        publish_v1(path, receipt)
+        return read_v1(path)
+
+
+def _verified_gap(loc):
+    ws, plan, units = _open(loc)
+    receipt = read_v1(ws.safe_path_v1("receipt.json"))
+    owner = _owner(loc.original_run, loc.root)
+    sealed = owner.safe_path_v1("receipt.json")
+    if not sealed.exists() or read_v1(sealed) != receipt:
+        raise ValueError("ETH_SHADOW_UNVERIFIED_RECEIPT")
+    measured = _measure(owner, plan, owner.safe_path_v1("public-market-pages"), receipt["known_at"])
+    if receipt != dict(measured, known_at=receipt["known_at"]) or pd.Timestamp(
+        receipt["known_at"]
+    ) > pd.Timestamp(_now()):
+        raise ValueError("ETH_SHADOW_RECEIPT_MISMATCH")
+    candidate = plan["profiles"]["candidate"]
+    unit = units["candidate"]
+    memory = unit.research_loop_record["experiment_record"]
+    refs = [
+        dict(kind="EXPERIMENT_RECORD", ref=candidate["experiment"], digest=candidate["memory"]),
+        dict(kind=sl.ARTIFACT_KIND_STORE_RELATIVE_REF, ref="plan.json", digest=loc.plan_digest),
+        dict(
+            kind=sl.ARTIFACT_KIND_STORE_RELATIVE_REF, ref="receipt.json", digest=digest_v1(receipt)
+        ),
+    ]
+    gap = sl.build_canonical_reality_gap_record_v1(
+        sl.CanonicalRealityGapRecordRequestV1(
+            experiment_identity=memory["experiment_identity"],
+            experiment_id=candidate["experiment"],
+            observed_surface="SHADOW",
+            metric_definitions=METRIC,
+            threshold_policy_digest=loc.plan_digest,
+            evidence_refs=refs,
+            created_at=receipt["known_at"],
+            gap_dimensions=[
+                sl.RealityGapDimensionV1(
+                    "pnl",
+                    candidate["expected"],
+                    measured["profiles"]["candidate"]["net_return"],
+                    plan["tolerance"],
+                    "ratio",
+                )
+            ],
+        )
+    )
+    return unit, gap
+
+
+def require_verified_gap_v1(loc, record):
+    if type(loc) is not ShadowResearchArchiveV1:
+        raise ValueError("ETH_SHADOW_ARCHIVE_REQUIRED")
+    _, gap = _verified_gap(loc)
+    if record["reality_gap_record_id"] != gap["reality_gap_record_id"]:
+        raise ValueError("ETH_SHADOW_WRONG_GAP")
+
+
+def return_to_meta_v1(loc):
+    from src.experiments.canonical_meta_learning_v1 import canonical_meta_learning_policy_v1
+    from src.experiments.canonical_research_result_to_meta_input_v1 import (
+        build_meta_learning_from_research_results_v1,
+    )
+
+    unit, gap = _verified_gap(loc)
+    ws = EvaluationReceiptArchiveV1(loc.root)
+    with ws.lease_v1():
+        store = CanonicalRealityGapStoreV1(ws.safe_path_v1("gaps"))
+        gap = store.get(store.append(gap)["reality_gap_record_id"])
+        failure = persist_gap_failure_v1(
+            ws.root, unit.research_loop_record, gap, gap["evidence_refs"], gap["created_at"]
+        )
+        failures = (
+            (CanonicalFailureMemoryStoreV1(ws.safe_path_v1("failures")).get(failure),)
+            if failure
+            else ()
+        )
+        return build_meta_learning_from_research_results_v1(
+            [replace(unit, late_gaps=(gap,), late_failures=failures)],
+            created_at=_now(),
+            policy=canonical_meta_learning_policy_v1(),
+            shadow_research_archive=loc,
+        )
+
+
+if __name__ == "__main__":
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("action", choices=("register", "observe", "capture", "meta"))
+    cli.add_argument("--run", type=Path, required=True)
+    cli.add_argument("--root", type=Path, required=True)
+    cli.add_argument("--experiment-id")
+    cli.add_argument("--start", help="First minute close, UTC")
+    cli.add_argument("--tolerance", type=float, help="Absolute net return fraction")
+    cli.add_argument("--plan-digest")
+    args = cli.parse_args()
+    if args.action == "register":
+        if not args.start or args.tolerance is None or not args.experiment_id:
+            cli.error("register requires --start, --tolerance and --experiment-id")
+        print(register_v1(args.run, args.root, args.experiment_id, args.start, args.tolerance))
+    else:
+        if not args.plan_digest:
+            cli.error("capture and meta require --plan-digest")
+        loc = ShadowResearchArchiveV1(args.run, args.root, args.plan_digest)
+        action = {"observe": observe_minute_v1, "capture": capture_v1, "meta": return_to_meta_v1}[
+            args.action
+        ]
+        print(json.dumps(dict(action(loc))))

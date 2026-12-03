@@ -1363,7 +1363,9 @@
       "path_prefixes": [
         "src/backtest/walkforward.py",
         "src/research/historical_eth_walk_forward_v1.py",
-        "tests/backtest/test_walkforward*"
+        "src/research/offline_recorded_mark_horizon_source_v1.py",
+        "tests/backtest/test_walkforward*",
+        "tests/research/test_offline_recorded_mark_horizon_source_v1.py"
       ]
     },
     "VOLATILITY_COMPRESSION_BREAKOUT_V1_DEVELOPMENT_EVALUATION_ENTRY_POINT_V1": {

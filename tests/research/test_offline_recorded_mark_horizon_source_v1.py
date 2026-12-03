@@ -108,3 +108,22 @@ def test_raw_file_hash_is_checked_before_parsing(tmp_path):
     path.write_text("{}")
     with pytest.raises(ValueError, match="SOURCE_SHA256_MISMATCH"):
         read_bound_json(path, "a" * 64)
+
+
+@pytest.mark.parametrize("family", ["LAST_PRICE", "INDEX_PRICE"])
+def test_o4_archived_mark_bar_rejects_foreign_family_even_at_same_price(source_args, family):
+    from src.learning.deterministic_decision_outcome_v0.errors_v0 import DdoValidationError
+    from src.learning.deterministic_decision_outcome_v0.o4_n_bars_bar_evidence_bridge_contracts_v1 import (
+        validate_o4_bar_snapshot_element_v1,
+    )
+    from src.ops.peak_trade_public_market_data_runtime_v1.o4_pt1h_bar_fact_v1 import (
+        canonical_bar_envelope_to_o4_bar_element_v1,
+    )
+
+    bar = aggregate_recorded_mark_minutes(**source_args)["bar_receipts"][-1]["bar"]
+    for project in (dict, canonical_bar_envelope_to_o4_bar_element_v1):
+        validate_o4_bar_snapshot_element_v1(project(bar), 1)
+        with pytest.raises(DdoValidationError, match="O4_ARCHIVED_MARK_FAMILY_MISMATCH"):
+            validate_o4_bar_snapshot_element_v1(project(dict(bar, price_family=family)), 1)
+        with pytest.raises(DdoValidationError, match="O4_ARCHIVED_MARK_CLOSE_MISMATCH"):
+            validate_o4_bar_snapshot_element_v1(project(dict(bar, close=bar["close"] + 1)), 1)

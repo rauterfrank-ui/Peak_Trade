@@ -92,3 +92,53 @@ def test_rejects_a_different_window_unit(freq):
     stamps = pd.date_range("2026-09-01", periods=4, freq=freq, tz="UTC")
     with pytest.raises(ValueError, match="SAME_MINUTE_CADENCE"):
         _require_minute_measurement({"equity": [{"timestamp": str(ts)} for ts in stamps]})
+
+
+@pytest.mark.parametrize("pnl", [-12.5, 1e-12])
+def test_direct_assessment_rejects_return_fraction_in_usdt_field(pnl):
+    from src.evaluation.golden_vectors.integration.evaluation_receipt_v1 import (
+        EvaluationBindingError,
+        _validate_arm_pnl_units,
+    )
+
+    equity = 10000.0
+    fraction = pnl / equity
+    arm = {"net_pnl_usdt": pnl, "net_return_fraction": fraction}
+    _validate_arm_pnl_units(arm, equity)
+    arm["net_pnl_usdt"] = fraction
+    with pytest.raises(EvaluationBindingError, match="MODELED_PAIR_PNL_UNIT_MISMATCH"):
+        _validate_arm_pnl_units(arm, equity)
+
+
+def test_cost_evidence_distinguishes_zero_signed_funding_and_missing_values():
+    from src.evaluation.golden_vectors.integration.evaluation_receipt_v1 import (
+        EvaluationBindingError,
+        _require_cost_value,
+    )
+
+    assert _require_cost_value({"fees_usdt": 0}, "fees_usdt") == 0
+    assert _require_cost_value({"funding_usdt": -1}, "funding_usdt", signed=True) == -1
+    for fields in ({}, {"fees_usdt": None}, {"fees_usdt": False}, {"fees_usdt": float("nan")}):
+        with pytest.raises(
+            EvaluationBindingError, match="MODELED_PAIR_COST_BASIS_INVALID:fees_usdt"
+        ):
+            _require_cost_value(fields, "fees_usdt")
+
+
+@pytest.mark.parametrize("role", ["reference", "candidate"])
+def test_direct_assessment_pins_each_artifact_to_archived_plan(tmp_path, role):
+    from src.evaluation.golden_vectors.integration.evaluation_receipt_v1 import (
+        EvaluationBindingError,
+        EvaluationReceiptArchiveV1,
+        offline_pair_assessment_v1,
+    )
+    from src.experiments.canonical_research_prepared_execution_v1 import digest_v1, publish_v1
+
+    plan = {"receipt_id": "original", "reference": "first", "candidate": "next"}
+    publish_v1(tmp_path / "economic-plan.json", plan)
+    archive = EvaluationReceiptArchiveV1(tmp_path / "gvef/evidence")
+    arms = {key: {"original_artifact_id": plan[key]} for key in ("reference", "candidate")}
+    report = {"plan_digest": digest_v1(plan), "receipt_id": plan["receipt_id"], "arms": arms}
+    arms[role]["original_artifact_id"] = "foreign"
+    with pytest.raises(EvaluationBindingError, match="MODELED_PAIR_GENERATION_MISMATCH"):
+        offline_pair_assessment_v1(archive, report, "2026-12-03T00:00:00Z")
