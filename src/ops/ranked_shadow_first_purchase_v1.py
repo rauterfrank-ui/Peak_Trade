@@ -84,6 +84,17 @@ from src.ops.ranked_swap_shadow_observation_v1 import ranked_quote_key_v1
 BOOK_FILL_SCOPE = ("LANE_4", "CSOPSKHYNIX2L-USDT-SWAP")
 
 
+def _independent_entry(entry, session):
+    ref = entry.get("n5_assignment") or {}
+    return (
+        ref.get("independent_shadow_session") == entry.get("session_id") == session
+        and bool(session)
+        and entry["lane_id"] == ref.get("lane_id") == "LANE_1"
+        and entry["venue_native_id"] == ref.get("venue_native_id")
+        and entry["instrument_id"] == ref.get("canonical_instrument_id")
+    )
+
+
 def _native_constraints(inventory, instrument, *, global_assignment=False):
     native = instrument.venue_native_inst_id
     row = _one(inventory, native)
@@ -259,12 +270,20 @@ def _retained_book(market):
     return dict(book, body=raw.decode(), url=market.source_observations["book"].url)
 
 
-def _executable_book_price(book, lane, instrument, native, side, quantity, now):
+def _executable_book_price(book, lane, instrument, native, side, quantity, now, *, assignment=None):
     payload = json.loads(book["body"])
     row = _one(payload)
     url = urlsplit(book["url"])
     if (
-        (lane, instrument) != BOOK_FILL_SCOPE
+        (
+            (lane, instrument) != BOOK_FILL_SCOPE
+            and not (
+                lane == "LANE_1"
+                and assignment
+                and assignment["lane_id"] == lane
+                and assignment["venue_native_id"] == instrument
+            )
+        )
         or payload["code"] != "0"
         or row.get("instId", instrument) != instrument
         or book["path"] != "/api/v5/market/books"
@@ -1221,6 +1240,10 @@ class RankedShadowOfflineReplayV1:
             return out
 
 
+class IndependentShadowSessionEnded(ValueError):
+    """The host window closed after acquiring the market data and before booking."""
+
+
 @dataclass
 class RankedShadowFirstPurchaseV1:
     config: Path
@@ -1235,6 +1258,11 @@ class RankedShadowFirstPurchaseV1:
     card_stream_root: Path | None = None
 
     offline_replay: RankedShadowOfflineReplayV1 | None = None
+    session_ends_at: float | None = None
+
+    def require_booking_window(self):
+        if self.session_ends_at is not None and self.clock() >= self.session_ends_at:
+            raise IndependentShadowSessionEnded("SHADOW_SLOT1_SESSION_ENDED")
 
     @staticmethod
     def replay_budget_terms(body):
@@ -1303,6 +1331,14 @@ class RankedShadowFirstPurchaseV1:
             self.assignment.instrument.venue_native_inst_id,
         ) == BOOK_FILL_SCOPE
 
+    def manages_position_for_session(self, session_id):
+        return self.manages_position or (
+            self.assignment.global_assignment
+            and self.assignment.lane_id == "LANE_1"
+            and self.assignment.independent_shadow_session == session_id
+            and bool(session_id)
+        )
+
     def prepare_exit(self, *, state, market, action, replay):
         """Price only a reduction of this generation's actually booked position."""
         from trading.master_v2.canonical_trading_decision_evidence_v1 import (
@@ -1334,7 +1370,7 @@ class RankedShadowFirstPurchaseV1:
             opening_index = prior_exit["opening_cycle_index"] if prior_exit else last["cycle_index"]
             opening = state.cycle_ledger[opening_index - 1]
             if (
-                not self.manages_position
+                not self.manages_position_for_session(state.session_id)
                 or not entry
                 or previous["fill"] != last
                 or opening["ranked_shadow_first_purchase"]["entry"] != entry
@@ -1366,8 +1402,17 @@ class RankedShadowFirstPurchaseV1:
                 raise ValueError("SHADOW_EXIT_DECISION_DIGEST_MISMATCH")
             if prior_exit:
                 _require_new_book(prior_exit["fill_book"], book)
+            elif "liquidity_book" in entry:
+                _require_new_book(entry["liquidity_book"], book)
             price = _executable_book_price(
-                book, current.lane_id, market.native_id, native, side, quantity, now
+                book,
+                current.lane_id,
+                market.native_id,
+                native,
+                side,
+                quantity,
+                now,
+                assignment=current.reference(),
             )
             return dict(
                 status="PRICED",
@@ -1375,7 +1420,11 @@ class RankedShadowFirstPurchaseV1:
                 quantity_contracts=str(quantity),
                 position_before_contracts=str(signed),
                 fill_book=book,
-                price=str(price),
+                **(
+                    {"liquidity_price": str(price)}
+                    if current.lane_id == "LANE_1"
+                    else {"price": str(price)}
+                ),
                 checked_at_unix=now,
                 opening_cycle_index=opening_index,
                 opening_fill_id=opening["fill_id"],
@@ -1647,19 +1696,33 @@ class RankedShadowFirstPurchaseV1:
         now = self.clock()
         admission.require_current_v1(now)
         _require_fresh_execution(market, valuation, now)
-        if use_book_fill:
-            entry["fill_book"] = _retained_book(market)
+        if self.manages_position_for_session(state.session_id):
+            book = _retained_book(market)
+            if use_book_fill:
+                entry["fill_book"] = book
+                _check_book_fill(entry, native, now)
+            else:
+                entry["liquidity_book"] = book
+                _executable_book_price(
+                    book,
+                    slot,
+                    market.native_id,
+                    native,
+                    side,
+                    qty,
+                    now,
+                    assignment=self.assignment.reference(),
+                )
             if state.fill_ledger:
-                previous = closed_ranked_cycle_v1(state, slot)
+                previous = closed_ranked_cycle_v1(state, slot, assignment=admission)
                 prior_index = previous["ranked_shadow_exit"]["opening_cycle_index"]
                 prior_entry = state.cycle_ledger[prior_index - 1]["ranked_shadow_first_purchase"][
                     "entry"
                 ]
                 if prior_entry["n5_assignment"] != self.assignment.reference():
                     raise ValueError("SHADOW_REENTRY_GENERATION_CHANGED")
-                _require_new_book(previous["ranked_shadow_exit"]["fill_book"], entry["fill_book"])
+                _require_new_book(previous["ranked_shadow_exit"]["fill_book"], book)
                 entry.update(entry_action="REENTRY", previous_exit_fill_id=previous["fill_id"])
-            _check_book_fill(entry, native, now)
         if json.loads(self.config.read_bytes()) != config:
             raise ValueError("SHADOW_FIRST_PURCHASE_CONFIG_CHANGED")
         if budget != ranked_shadow_slot_budget_v1(
@@ -1707,15 +1770,32 @@ def _require_new_book(previous, current):
         raise ValueError("SHADOW_EXECUTION_NEW_BOOK_REQUIRED")
 
 
-def closed_ranked_cycle_v1(state, slot):
+def closed_ranked_cycle_v1(state, slot, *, assignment=None):
     """Re-admit the flat budget only after its own booked, fully closing exit."""
-    if (slot, state.venue_instrument_id) == BOOK_FILL_SCOPE and state.fill_ledger:
+    independent = (
+        slot == "LANE_1"
+        and assignment is not None
+        and assignment.independent_shadow_session == state.session_id
+    )
+    if state.fill_ledger and (independent or (slot, state.venue_instrument_id) == BOOK_FILL_SCOPE):
         last = state.fill_ledger[-1]
         index = last.get("cycle_index")
         if type(index) is not int or not 0 < index <= len(state.cycle_ledger):
             raise ValueError("SHADOW_REENTRY_EXIT_CYCLE_MISSING")
         cycle = state.cycle_ledger[index - 1]
         exit_receipt = cycle.get("ranked_shadow_exit") or {}
+        if independent:
+            index_open = exit_receipt.get("opening_cycle_index")
+            if type(index_open) is not int or not 1 <= index_open < index:
+                raise ValueError("SHADOW_REENTRY_EXIT_CYCLE_MISSING")
+            opening = state.cycle_ledger[index_open - 1]
+            entry = (opening.get("ranked_shadow_first_purchase") or {}).get("entry") or {}
+            if not (
+                _independent_entry(entry, state.session_id)
+                and entry["n5_assignment"] == assignment.reference()
+                and opening["fill_id"] == exit_receipt.get("opening_fill_id")
+            ):
+                raise ValueError("SHADOW_REENTRY_PARENT_MISMATCH")
         if (
             cycle["session_id"] == state.session_id
             and cycle["cycle_index"] == index
@@ -1765,7 +1845,10 @@ def verified_exit_price_v1(cycle, opening, snapshot, previous_exit):
         or receipt["opening_cycle_index"] != opening["cycle_index"]
         or cycle["session_id"] != opening["session_id"]
         or cycle["instrument_id"] != entry["instrument_id"]
-        or (entry["lane_id"], entry["venue_native_id"]) != BOOK_FILL_SCOPE
+        or not (
+            (entry["lane_id"], entry["venue_native_id"]) == BOOK_FILL_SCOPE
+            or _independent_entry(entry, cycle["session_id"])
+        )
         or receipt["status"] != "FILLED"
         or not (fill["fill_id"] == cycle["fill_id"] == receipt["fill_id"])
         or not (side == action["intended_side"] == fill["side"] == receipt["side"])
@@ -1775,6 +1858,10 @@ def verified_exit_price_v1(cycle, opening, snapshot, previous_exit):
         or contracts % native.lot_size
         or contracts != Decimal(fill["quantity_contracts"])
         or fill["quote_currency"] != opening["fill"]["quote_currency"]
+        or (
+            entry["lane_id"] == "LANE_1"
+            and fill.get("settlement_currency") != opening["fill"].get("settlement_currency")
+        )
         or fill["quantity_unit"] != opening["fill"]["quantity_unit"]
         or size != Decimal(fill["quantity"])
         or size != Decimal(action["intended_quantity"])
@@ -1788,16 +1875,33 @@ def verified_exit_price_v1(cycle, opening, snapshot, previous_exit):
         raise ValueError("SHADOW_EXIT_BOOKING_MISMATCH")
     if previous_exit:
         _require_new_book(previous_exit["fill_book"], receipt["fill_book"])
+    elif "liquidity_book" in entry:
+        _require_new_book(entry["liquidity_book"], receipt["fill_book"])
     price = _executable_book_price(
-        receipt["fill_book"], *BOOK_FILL_SCOPE, native, side, contracts, receipt["checked_at_unix"]
+        receipt["fill_book"],
+        entry["lane_id"],
+        entry["venue_native_id"],
+        native,
+        side,
+        contracts,
+        receipt["checked_at_unix"],
+        assignment=entry["n5_assignment"],
     )
+    model_price = entry["lane_id"] == "LANE_1"
+    if model_price:
+        if "price" in receipt or Decimal(receipt["liquidity_price"]) != price:
+            raise ValueError("SHADOW_EXIT_LIQUIDITY_PRICE_MISMATCH")
+        mark = Decimal(fill["mark_price"])
+        slip = Decimal(snapshot["params"]["slippage_bps"]) / 10000
+        price = mark * (1 + slip if side == "BUY" else 1 - slip)
+        if mark != Decimal(fill["reference_price"]) or abs(price - mark) * size != Decimal(
+            fill["slippage_cost"]
+        ):
+            raise ValueError("SHADOW_EXIT_MODEL_PRICE_MISMATCH")
+    elif price != Decimal(receipt["price"]):
+        raise ValueError("SHADOW_EXIT_BOOK_PRICE_OR_FEE_MISMATCH")
     if (
-        not (
-            price
-            == Decimal(receipt["price"])
-            == Decimal(fill["fill_price"])
-            == Decimal(fill["simulated_fill_price"])
-        )
+        not (price == Decimal(fill["fill_price"]) == Decimal(fill["simulated_fill_price"]))
         or Decimal(fill["fee_amount"]) != Decimal(fill["fee"])
         or Decimal(fill["slippage_amount"]) != Decimal(fill["slippage_cost"])
         or size * price != Decimal(fill["notional"])
@@ -1805,7 +1909,7 @@ def verified_exit_price_v1(cycle, opening, snapshot, previous_exit):
         != Decimal(fill["fee"])
     ):
         raise ValueError("SHADOW_EXIT_BOOK_PRICE_OR_FEE_MISMATCH")
-    return price
+    return None if model_price else price
 
 
 def _require_fresh_execution(market, valuation, now):
@@ -1923,6 +2027,28 @@ def verify_ranked_first_purchase_v1(cycle):
         envelope = FinalOrderEnvelopeV1(**p["envelope"])
         assert_envelope_unmodified_v1(envelope, expected_digest=fill["opening_envelope_digest"])
         expected_base = Decimal(entry["quantity_contracts"]) * Decimal(entry["base_per_contract"])
+        solo_position = "independent_shadow_session" in entry["n5_assignment"]
+        if solo_position and not (
+            _independent_entry(entry, cycle["session_id"])
+            and p.get("global_assignment") == entry["n5_assignment"]
+        ):
+            return False
+        if solo_position != ("liquidity_book" in entry):
+            return False
+        if solo_position:
+            price = _executable_book_price(
+                entry["liquidity_book"],
+                scope.lane_id,
+                scope.native_id,
+                sizing.applied_input.instrument,
+                entry["first_purchase_side"],
+                Decimal(entry["quantity_contracts"]),
+                p["checked_at_unix"],
+                assignment=entry["n5_assignment"],
+            )
+            price_key = ranked_quote_key_v1("opening_book_usdt_per_base", quote)
+            if "fill_book" in entry or price != Decimal(entry[price_key]):
+                return False
         if "fill_book" in entry:
             price = _check_book_fill(entry, sizing.applied_input.instrument, p["checked_at_unix"])
             notional = expected_base * price
@@ -1974,12 +2100,15 @@ def verify_ranked_first_purchase_v1(cycle):
             and progress["distinct_confirmation_observation_count"] >= 2
             and progress["assessment_state"] == "confirmed"
             and p["fill_id"] == fill["fill_id"] == cycle["fill_id"]
-            and action["intent_action"] == entry["entry_action"]
+            and action["intent_action"]
+            == (cycle["decision_outcome"].upper() if solo_position else entry["entry_action"])
             and (
                 entry["entry_action"] == "FIRST_PURCHASE"
                 and not entry.get("previous_exit_fill_id")
                 or entry["entry_action"] == "REENTRY"
-                and (entry["lane_id"], entry["venue_native_id"]) == BOOK_FILL_SCOPE
+                and (
+                    solo_position or (entry["lane_id"], entry["venue_native_id"]) == BOOK_FILL_SCOPE
+                )
                 and entry.get("previous_exit_fill_id")
                 in budget["original_snapshot"]["original_portfolio"]["applied_fill_ids"]
             )

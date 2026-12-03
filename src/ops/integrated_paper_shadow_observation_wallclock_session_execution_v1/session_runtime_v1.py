@@ -1001,6 +1001,19 @@ class WallclockSessionRuntimeV1:
             int(go.planned_duration_seconds),
             int(self.config.max_session_duration_seconds),
         )
+        if (
+            ranked_entry is not None
+            and ranked_entry.assignment.independent_shadow_session == session_id
+        ):
+            ranked_entry.session_ends_at = self.started_wall + duration
+            try:
+                ranked_entry.assignment.require_current_v1(self.started_wall)
+                ranked_entry.assignment.require_current_v1(ranked_entry.session_ends_at)
+            except ValueError as exc:
+                self._abort("INVARIANT_VIOLATION", str(exc))
+                return self._finalize_result(
+                    session_id=session_id, incomplete=True, ranked_slot=ranked_slot
+                )
         last_tick: ObservationMarketTickV1 | None = None
         last_market_event = None
         ranked_event_prices = set()
@@ -1466,6 +1479,13 @@ class WallclockSessionRuntimeV1:
                         except NetworkBoundaryError:
                             raise
                         except ValueError as exc:
+                            from src.ops.ranked_shadow_first_purchase_v1 import (
+                                IndependentShadowSessionEnded,
+                            )
+
+                            if isinstance(exc, IndependentShadowSessionEnded):
+                                self._transition(WallclockSessionState.TIMED_OUT)
+                                break
                             # The core has rejected this input. Preserve earlier cycles and
                             # seal the abort without turning the rejected cycle into a decision.
                             detail = "SHADOW_BRIDGE_CYCLE_VALUE_ERROR"

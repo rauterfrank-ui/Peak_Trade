@@ -39,6 +39,7 @@ class RankedRunSlotV1:
     selection_root: Path | None = None
     predecessor: dict | None = None
     global_assignment: bool = False
+    independent_shadow_session: str | None = None
 
     def reference(self):
         s = self.selection
@@ -53,6 +54,11 @@ class RankedRunSlotV1:
             ranking_snapshot_id=s.ranking_snapshot_id,
             ranking_digest=s.ranking_integrity_digest,
             transition_id=self.transition_id,
+            **(
+                {"independent_shadow_session": self.independent_shadow_session}
+                if self.independent_shadow_session is not None
+                else {}
+            ),
             **(
                 {"slot4_successor": {"predecessor": self.predecessor, "selection": s.to_dict()}}
                 if self.predecessor is not None
@@ -266,6 +272,18 @@ def _read_ranked_run_slot_v1(config, *, fixed_original_only):
             child
         ):
             raise ValueError("SHADOW_SLOT4_PREDECESSOR_SUPERSEDED")
+    independent = None
+    if "independent_shadow_cycle" in config:
+        if not (
+            config["independent_shadow_cycle"] is True
+            and global_assignment
+            and lane == "LANE_1"
+            and config["surface"] == "SHADOW"
+            and isinstance(config.get("session_id"), str)
+            and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}", config["session_id"])
+        ):
+            raise ValueError("INDEPENDENT_SHADOW_SLOT1_PROFILE_REQUIRED")
+        independent = config["session_id"]
     return RankedRunSlotV1(
         lane,
         s,
@@ -275,6 +293,7 @@ def _read_ranked_run_slot_v1(config, *, fixed_original_only):
         Path(slot.lane_state_root),
         predecessor,
         global_assignment,
+        independent,
     )
 
 

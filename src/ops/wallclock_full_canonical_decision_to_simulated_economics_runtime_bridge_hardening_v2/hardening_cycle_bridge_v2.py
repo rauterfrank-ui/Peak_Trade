@@ -1125,7 +1125,9 @@ def run_hardened_bridge_cycle_v2(
 
     swap_acceptance = None
     ranked_inputs = ranked_review = None
-    manage_ranked_position = ranked_entry is not None and ranked_entry.manages_position
+    manage_ranked_position = ranked_entry is not None and ranked_entry.manages_position_for_session(
+        session_id
+    )
     if ranked_entry is not None:
         if ranked_swap_observation is None:
             raise ValueError("SHADOW_FIRST_PURCHASE_SWAP_SOURCE_REQUIRED")
@@ -1939,7 +1941,8 @@ def run_hardened_bridge_cycle_v2(
                 replay=replay,
             )
         if swap_exit is not None and swap_exit["status"] == "PRICED":
-            book_fill_price = Decimal(swap_exit["price"])
+            if "price" in swap_exit:
+                book_fill_price = Decimal(swap_exit["price"])
             intended_dict.update(
                 intended_quantity_unit=ranked_entry.assignment.instrument.base_currency,
                 intent_action=intended_dict["decision_outcome"].upper(),
@@ -1977,7 +1980,9 @@ def run_hardened_bridge_cycle_v2(
                     intended_side=swap_purchase["envelope"]["side"].upper(),
                     intended_quantity=swap_purchase["quantity_base"],
                     intended_quantity_unit=swap_purchase["base_currency"],
-                    intent_action=entry["entry_action"],
+                    intent_action=replay.evidence.decision_outcome.upper()
+                    if "liquidity_book" in entry
+                    else entry["entry_action"],
                     quantity_source="bound_simulated_first_purchase_plan",
                     reason_codes=["RANKED_SHADOW_SLOT_BUDGET_BOUND"],
                     safety_blocked=False,
@@ -2090,6 +2095,14 @@ def run_hardened_bridge_cycle_v2(
             }
             side, qty = "HOLD", Decimal(0)
     if side in {"BUY", "SELL"} and qty > 0:
+        if ranked_entry is not None and ranked_entry.session_ends_at is not None:
+            try:
+                ranked_entry.require_booking_window()
+            except ValueError:
+                # The entry envelope was sized in this cycle. No fill was applied.
+                if swap_purchase is not None and swap_purchase["status"] == "PLAN_BOUND":
+                    state.ranked_confirmed_entry_budget = None
+                raise
         fill_id = make_scoped_id("fill", intent_id, mark, qty, side)
     fill_obj = state.portfolio.apply_intended_action(
         instrument_id=state.instrument_id,
@@ -2215,6 +2228,8 @@ def run_hardened_bridge_cycle_v2(
     if (card_acceptance is not None or swap_acceptance is not None) and fill_obj is not None:
         _, new_side, _ = _portfolio_position_fields_v2(state)
         if manage_ranked_position and new_side == "none":
+            if "liquidity_price" in (swap_exit or {}):
+                state.card_confirmation = None
             # A protection-only replay can return without an intermediate state.
             state.venue_flat = True
             state.position_state = PositionState.FLAT_RECONCILED

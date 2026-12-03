@@ -1449,7 +1449,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "7378a89a3f131f8ab021be3baffecd142239245b26eccaa6c5b604d26b7ef5a4"
+      "sha256": "d33e3e1e025e75737397663d8856c2ec97b7c03abeb6aac3e9c3c0bfd1830ab3"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2330,6 +2330,26 @@
       "path": "scripts/ops/shadow_restart_process_v1.py",
       "before_sha256": null,
       "sha256": "58fe7271efced7bd64f252ea760a531c66c3665a627b5ed77ff8c868b82c8c9e"
+    },
+    {
+      "path": "scripts/ops/shadow_slot1_single_run_v1/__init__.py",
+      "before_sha256": null,
+      "sha256": "028667ef6f7927f2cf58281aa6236419fb06f394fb8d8b19834af9ddf312cf24"
+    },
+    {
+      "path": "scripts/ops/shadow_slot1_single_run_v1/controller.py",
+      "before_sha256": null,
+      "sha256": "b38928269491dac6ffc89868edd3e8de95404eed462c2fc833e8a1ae0311c188"
+    },
+    {
+      "path": "scripts/ops/shadow_slot1_single_run_v1/preflight.py",
+      "before_sha256": null,
+      "sha256": "1213eb5a3c4fd66afb7b97c2b6bcd39f1d0b585320c46ebfeba165cf5e0539ff"
+    },
+    {
+      "path": "scripts/ops/shadow_slot1_single_run_v1/selection.py",
+      "before_sha256": null,
+      "sha256": "7d48e7838543189d5781fcc16fc761e75372506454c8981f6011a18020b218ec"
     },
     {
       "path": "scripts/ops/up_paper_measurement_v1.py",
@@ -3914,7 +3934,7 @@
     {
       "path": "src/ops/instrument_card_stream_v1.py",
       "before_sha256": null,
-      "sha256": "09b007e21f0a69228217872f62922564e9f1408fe745d2c08f185ebf3422f301"
+      "sha256": "a37f6db0cc700ef673d0af60ebb036e0943f2114d4ffb5dde331d0251bf4c3b2"
     },
     {
       "path": "src/ops/integrated_offline_economic_evidence_v1/productive_replay_baseline_v1.py",
@@ -3964,7 +3984,7 @@
     {
       "path": "src/ops/integrated_paper_shadow_observation_wallclock_session_execution_v1/session_runtime_v1.py",
       "before_sha256": "7594d921bb5b54ff628713d602a06c91c6406fd409f119718ab131c88335e7a6",
-      "sha256": "09eb94e658011313c82be604033a43d4772656d7f4814144a5f75d6850134d0d"
+      "sha256": "d1a5055cb8db66462d3f3e6f95b36a76340855563a815bbe8e3b4db971209ea7"
     },
     {
       "path": "src/ops/integrated_paper_shadow_observation_wallclock_session_execution_v1/wallclock_evidence_v1.py",
@@ -4529,7 +4549,7 @@
     {
       "path": "src/ops/ranked_shadow_first_purchase_v1.py",
       "before_sha256": null,
-      "sha256": "35eada777562dd025f392571e84c03585a81188ae865b8e0aa05e498933c9f7e"
+      "sha256": "b006e604ba0434cf4e4f6c67f1c3e6dbf9d68a638fd863a1939f34ddb4eae2ed"
     },
     {
       "path": "src/ops/ranked_shadow_slot4_nomination_v1.py",
@@ -4554,7 +4574,7 @@
     {
       "path": "src/ops/ranked_slot_run_source_v1.py",
       "before_sha256": null,
-      "sha256": "3200a5f48a1187a38eb8af3bd64f0a8b0c784a810410f8a229f32e0f1b6bffe4"
+      "sha256": "d16ddd9509f072c050f795dd50cb1663a6f6d27bad6dac7dd1e1a50b0ac67925"
     },
     {
       "path": "src/ops/ranked_swap_shadow_observation_v1.py",
@@ -4744,12 +4764,12 @@
     {
       "path": "src/ops/wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_hardening_v2/full_economic_reconstruction_verifier_v2.py",
       "before_sha256": "33344a4173ff57954a38374d09645b1cbd20bfe84d084c6ef54184a5485a406d",
-      "sha256": "189f3d892f53c4f24d6ff20de600d217478d76db14c5a3d28050b0e965cfe4ac"
+      "sha256": "495806618d7e46c81145ed620a2a4a21752b730f8dce6dacd5f15137ffbd326a"
     },
     {
       "path": "src/ops/wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_hardening_v2/hardening_cycle_bridge_v2.py",
       "before_sha256": "74190c75dab9f57067d336d2fb6f9e4a6391b6a351f67b75da2d55bf5dd2a96d",
-      "sha256": "b034cea86a1a9b0db7b882593574cc34fc29e6a8221184898b51d9650cdbf0ef"
+      "sha256": "476f2fc12ba833e22fbb7ea38a2c163b3c53615d2bbd6ef00c09d4016fa3630e"
     },
     {
       "path": "src/ops/wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_hardening_v2/idempotent_portfolio_v2.py",
@@ -6909,7 +6929,7 @@
     {
       "path": "tests/ops/test_ranked_shadow_first_purchase_v1.py",
       "before_sha256": null,
-      "sha256": "4a8c53c5a42a7a5f441f1243488a9f6d91f47740b5ec840eb351128fb71e79b1"
+      "sha256": "01d5dc21341c11ab5968536abe9767092a89f4a1e001eef71c3a3ae97ab6921b"
     },
     {
       "path": "tests/ops/test_ranked_shadow_slot4_pre_tick_v1.py",

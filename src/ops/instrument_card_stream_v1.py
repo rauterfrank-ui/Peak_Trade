@@ -630,7 +630,7 @@ def validate_shadow_slot_entry_budget_v1(*, state, bound, budget, entry, assignm
     if entry.get("entry_action") == "REENTRY":
         from src.ops.ranked_shadow_first_purchase_v1 import closed_ranked_cycle_v1
 
-        parent = closed_ranked_cycle_v1(state, budget["lane_id"])
+        parent = closed_ranked_cycle_v1(state, budget["lane_id"], assignment=assignment)
         if entry.get("previous_exit_fill_id") != parent["fill_id"]:
             raise ValueError("SHADOW_REENTRY_PARENT_MISMATCH")
         expected_action = "REENTRY"
@@ -789,13 +789,35 @@ def ranked_shadow_slot_budget_v1(state, lane, policy, valuation, *, assignment=N
     if snap["applied_fill_ids"]:
         from src.ops.ranked_shadow_first_purchase_v1 import closed_ranked_cycle_v1
 
-        closed_ranked_cycle_v1(state, lane)
+        closed_ranked_cycle_v1(state, lane, assignment=assignment)
     available = min(
         PAPER_ALLOCATION_USDC,
         policy.per_slot_reserved_notional_limit,
         Decimal(snap["state"]["equity"]) * fx,
         Decimal(snap["state"]["cash"]) * fx,
     )
+    opening_basis = {}
+    if snap["applied_fill_ids"]:
+        if (
+            lane == "LANE_1"
+            and assignment is not None
+            and assignment.independent_shadow_session == state.session_id
+        ):
+            first = state.fill_ledger[0]
+            opening = state.cycle_ledger[first["cycle_index"] - 1]
+            first_budget = opening["ranked_shadow_first_purchase"]["budget"]
+            original_cash = Decimal(
+                first_budget["original_snapshot"]["original_portfolio"]["state"]["cash"]
+            )
+            # This session owns the original USDC allocation and its simulated cash
+            # changes. The model's larger analytical reference account cannot refill it.
+            cash_change = Decimal(snap["state"]["cash"]) - original_cash
+            available = min(available, Decimal(first_budget["available_amount"]) + cash_change * fx)
+            opening_basis = {
+                "slot_opening_fill_id": first["fill_id"],
+                "slot_opening_budget_digest": first_budget["source_digest"],
+                "cash_change_quote": str(cash_change),
+            }
     if available <= 0:
         raise ValueError("SHADOW_FIRST_PURCHASE_BUDGET_EXHAUSTED")
     snapshot = dict(
@@ -806,6 +828,7 @@ def ranked_shadow_slot_budget_v1(state, lane, policy, valuation, *, assignment=N
         valuation=valuation,
         portfolio_currency=quote,
         test_allocation_usdc=str(PAPER_ALLOCATION_USDC),
+        **opening_basis,
     )
     return dict(
         status="BOUND",
