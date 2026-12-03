@@ -562,7 +562,7 @@ class RecordedQuotes:
         )
 
 
-def exercise_ranked_entry(
+def prepare_ranked_entry(
     root,
     config,
     assignment,
@@ -573,8 +573,6 @@ def exercise_ranked_entry(
     price,
     fault=None,
     move=None,
-    after_opening=(),
-    followup_interval=0.2,
     initial_equity=None,
     transport=None,
     observations=None,
@@ -691,6 +689,42 @@ def exercise_ranked_entry(
         if out.bridge_cycle is not None:
             cycles.append(out.bridge_cycle)
 
+        return out
+
+    return observe, cycles, state, transport, move
+
+
+def exercise_ranked_entry(
+    root,
+    config,
+    assignment,
+    inventory,
+    *,
+    short,
+    start,
+    price,
+    fault=None,
+    move=None,
+    after_opening=(),
+    followup_interval=0.2,
+    initial_equity=None,
+    transport=None,
+    observations=None,
+):
+    observe, cycles, state, transport, move = prepare_ranked_entry(
+        root,
+        config,
+        assignment,
+        inventory,
+        short=short,
+        start=start,
+        price=price,
+        fault=fault,
+        move=move,
+        initial_equity=initial_equity,
+        transport=transport,
+        observations=observations,
+    )
     for j in range(8):
         transport.now = start + j * 0.2
         transport.mark = price + (-1 if short else 1) * j * move
@@ -1171,3 +1205,114 @@ def test_ranked_one_sided_card_blocks_only_unaffordable_direction(
         assert denial["card_version"] and denial["sides"][other]["eligible"]
         assert not denial["sides"][side]["eligible"]
     assert not any(count for _, count in observations) and not state.fill_ledger
+
+
+@pytest.mark.parametrize("short", [False, True], ids=["long-long", "short-short"])
+@pytest.mark.parametrize("missing_fx", [False, True], ids=["waiting-card", "invalid-card"])
+def test_waiting_up_allows_pieverse_entry_then_resumes(tmp_path, monkeypatch, short, missing_fx):
+    """Interleave real bridge cycles from two ranked Shadow sessions on one event clock."""
+    assignments = {}
+    lanes = {}
+    for base in ("UP", "PIEVERSE"):
+        scope = next(s for s in RANKED_SWAP_SCOPES if s.base == base)
+        root = tmp_path / base
+        root.mkdir()
+        row = dict(_perp(scope.native_id, base=base), maxMktSz="1000")
+        config, assignment = ranked_config(root, monkeypatch, row, scope)
+        config.write_text(json.dumps(dict(json.loads(config.read_bytes()), session_id=base)))
+        assignments[scope.lane_id] = assignment
+        lanes[base] = prepare_ranked_entry(
+            root, config, assignment, row, short=short, start=OBSERVED_UNIX, price=D("2")
+        )
+    monkeypatch.setattr(selection, "read_ranked_run_slot_v1", lambda cfg: assignments[cfg["lane"]])
+    up_transport = lanes["UP"][3]
+    get_quote = up_transport.get_json
+    block_fx = missing_fx
+
+    def up_quote(path, query):
+        reply = get_quote(path, query)
+        if block_fx and query["instId"] == "USDC-USDT":
+            reply.payload["data"] = []
+            reply.body = json.dumps(reply.payload).encode()
+        return reply
+
+    monkeypatch.setattr(up_transport, "get_json", up_quote)
+    sequences = {"UP": 0, "PIEVERSE": 0}
+    side = "SELL" if short else "BUY"
+
+    def step(base, price_steps):
+        observe, _, _, transport, move = lanes[base]
+        transport.now = OBSERVED_UNIX + sum(sequences.values()) * 0.2
+        transport.mark = D("2") + (-1 if short else 1) * price_steps * move
+        index = sequences[base]
+        sequences[base] += 1
+        return observe(index)
+
+    def hits(base):
+        carrier = lanes[base][2].card_confirmation
+        if carrier is None:
+            return 0
+        state = carrier.bear_confirmation_state if short else carrier.bull_confirmation_state
+        return state.distinct_confirmation_observation_count
+
+    for j in range(8):
+        up_out = step("UP", 0)
+        assert hits("UP") == 0
+        if missing_fx:
+            assert up_out.bridge_cycle is None and up_out.labels["deferred_card"]
+        else:
+            review = up_out.bridge_cycle["instrument_card_entry_review"]
+            assert review["sides"][side]["eligible"]
+        assert not lanes["UP"][2].fill_ledger
+        previous_hits = hits("PIEVERSE")
+        pieverse_out = step("PIEVERSE", j)
+        if lanes["PIEVERSE"][2].fill_ledger:
+            assert previous_hits == 1
+            break
+    else:
+        pytest.fail("PIEVERSE did not open while UP waited")
+
+    assert sequences["UP"] >= 3
+    assert pieverse_out.bridge_cycle["fill"]["side"] == side
+    pieverse_state = lanes["PIEVERSE"][2]
+    pieverse_before = json.dumps(
+        [pieverse_state.fill_ledger, pieverse_state.portfolio.snapshot()], sort_keys=True
+    )
+    block_fx = False
+    for j in range(1, 8):
+        previous_hits = hits("UP")
+        up_out = step("UP", j)
+        if lanes["UP"][2].fill_ledger:
+            assert previous_hits == 1
+            break
+    else:
+        pytest.fail("UP did not resume after PIEVERSE opened")
+
+    assert up_out.bridge_cycle["fill"]["side"] == side
+    assert (
+        json.dumps(
+            [pieverse_state.fill_ledger, pieverse_state.portfolio.snapshot()], sort_keys=True
+        )
+        == pieverse_before
+    )
+    for base, out in (("UP", up_out), ("PIEVERSE", pieverse_out)):
+        state = lanes[base][2]
+        assert len(state.fill_ledger) == 1
+        cycle = out.bridge_cycle
+        inputs = cycle["ranked_card_inputs"]
+        lane = cycle["instrument_card_entry_review"]["lane_id"]
+        assert inputs["session_id"] == base
+        assert inputs["assignment"] == assignments[lane].reference()
+        version = cycle["instrument_card_entry_review"]["card_version"]
+        record = (
+            tmp_path
+            / base
+            / base
+            / "instrument-cards"
+            / lane
+            / "versions"
+            / version
+            / "market.json"
+        )
+        body = json.loads(record.read_bytes())["body"]
+        assert body["session_id"] == base and body["market"]["inputs"] == inputs
