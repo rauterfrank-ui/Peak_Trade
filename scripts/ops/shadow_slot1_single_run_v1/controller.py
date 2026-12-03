@@ -3,6 +3,7 @@
 import argparse
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from math import isfinite
 import json
 import os
 from pathlib import Path
@@ -11,7 +12,7 @@ from tempfile import TemporaryDirectory
 from .preflight import prepare_test
 from .selection import OBSERVATION_SECONDS, seed_record, seed_reference
 from src.ops.exit_policy_producer_binding_v1.models_v1 import canonical_digest_v1
-from time import time
+from time import sleep, time
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -124,11 +125,68 @@ class Slot1Control:
             "SLOT1_PREPARATION_CHANGED",
         )
 
+    def market_price(self):
+        from src.ops.peak_trade_public_market_data_runtime_v1.freshness_v1 import (
+            classify_live_mark_price_freshness_v1,
+        )
+        from src.ops.okx_native_instrument_and_mark_price_runtime_binding_fail_closed_v1.constants_v1 import (
+            MARK_PRICE_ENDPOINT,
+            MARK_PRICE_FIELD,
+        )
+
+        instrument = self.config["native_instrument_id"]
+        result = dict(instrument=instrument, status="KEINE_AUFNAHME")
+        file = self.evidence / "market_data_sequence.jsonl"
+        try:
+            with file.open("rb") as stream:
+                offset = stream.seek(0, 2)
+                tail = b""
+                while offset and tail.count(b"\n") < 2:
+                    size = min(offset, 8192)
+                    offset -= size
+                    stream.seek(offset)
+                    tail = stream.read(size) + tail
+            # The writer appends a newline after each completed market observation.
+            rows = tail.split(b"\n")[:-1]
+            if not rows:
+                return result
+            row = json.loads(rows[-1])
+            mark = row["mark_px"]
+            event, received = row["event_ts_unix"], row["mark_receive_ts_unix"]
+            now = time()
+            if (
+                row["canonical_instrument_id"] != self.config["canonical_instrument_id"]
+                or row["venue_instrument_id"] != instrument
+                or row["mark_price_endpoint"] != MARK_PRICE_ENDPOINT
+                or row["mark_price_field"] != MARK_PRICE_FIELD
+                or not all(
+                    type(v) in (float, int) and isfinite(v) and v > 0
+                    for v in (mark, event, received)
+                )
+                or not event <= received <= now
+            ):
+                raise ValueError("MARK_BELEG_UNGUELTIG")
+            age = now - event
+            fresh = classify_live_mark_price_freshness_v1(age_seconds=age)
+            return dict(
+                instrument=instrument,
+                status="AKTUELL" if fresh.publishable else "VERALTET",
+                markPx=mark,
+                boersenzeit_unix=event,
+                empfangszeit_unix=received,
+                alter_sekunden=round(age, 3),
+            )
+        except FileNotFoundError:
+            return result
+        except (KeyError, ValueError, TypeError, OSError):
+            return dict(instrument=instrument, status="BELEG_UNLESBAR")
+
     def status(self):
         if (self.evidence / "terminal_verdict.json").is_file():
             terminal = runner.read(self.evidence / "terminal_verdict.json")
             return dict(
                 sitzung=self.session,
+                marktpreis=self.market_price(),
                 ende=terminal["verdict"]
                 if "verdict" in terminal
                 else terminal.get("terminal_verdict"),
@@ -136,7 +194,7 @@ class Slot1Control:
                 stopp_angefordert=self.stop_path.exists(),
             )
         if not (self.control / "start.lock").is_file():
-            return dict(sitzung=self.session, status="VORBEREITET")
+            return dict(sitzung=self.session, status="VORBEREITET", marktpreis=self.market_price())
         import fcntl
 
         with (self.control / "start.lock").open("rb") as lock:
@@ -146,7 +204,12 @@ class Slot1Control:
                 phase = "BEOBACHTUNG" if self.evidence.exists() else "VORSTART"
             else:
                 phase = "OHNE_AKTIVEN_PROZESS"
-        result = dict(sitzung=self.session, status=phase, stopp_angefordert=self.stop_path.exists())
+        result = dict(
+            sitzung=self.session,
+            status=phase,
+            marktpreis=self.market_price(),
+            stopp_angefordert=self.stop_path.exists(),
+        )
         if phase == "OHNE_AKTIVEN_PROZESS":
             failure = max(
                 self.control.glob("abbruch-*.json"),
@@ -340,7 +403,9 @@ def main(argv=None):
     prepare = commands.add_parser("prepare")
     prepare.add_argument("--slot-config", required=True, type=Path)
     prepare.add_argument("--session", required=True)
-    commands.add_parser("status")
+    commands.add_parser("status").add_argument(
+        "--folgen", action="store_true", help="Status und Preisalter fortlaufend anzeigen"
+    )
     commands.add_parser("stop")
     launch = commands.add_parser("start")
     launch.add_argument("--operator", required=True)
@@ -355,6 +420,16 @@ def main(argv=None):
         result = control.stop()
     else:
         result = control.status()
+    if args.action == "status" and args.folgen:
+        try:
+            while True:
+                print(json.dumps(result, ensure_ascii=False), flush=True)
+                if "ende" in result:
+                    return
+                sleep(1)
+                result = control.status()
+        except KeyboardInterrupt:
+            return
     print(json.dumps(result, ensure_ascii=False, indent=2))
     if args.action == "start" and not (
         result.get("betrieb_ok") and result.get("beleg_geprueft") and result.get("urteil") == "PASS"

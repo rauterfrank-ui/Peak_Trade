@@ -2339,7 +2339,7 @@
     {
       "path": "scripts/ops/shadow_slot1_single_run_v1/controller.py",
       "before_sha256": null,
-      "sha256": "b38928269491dac6ffc89868edd3e8de95404eed462c2fc833e8a1ae0311c188"
+      "sha256": "5bb723dbbff4dad8da6924ca1bc1896404cd4a4508af48c9be442377f9b2dd45"
     },
     {
       "path": "scripts/ops/shadow_slot1_single_run_v1/preflight.py",
