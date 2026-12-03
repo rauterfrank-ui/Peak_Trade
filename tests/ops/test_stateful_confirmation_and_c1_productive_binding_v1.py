@@ -200,6 +200,31 @@ def test_restart_after_confirmation_phase(tmp_path: Path) -> None:
     assert out["CONFIRMATION_SESSION_ID_STABLE"] is True
 
 
+def test_changed_pre_scope_inputs_refuse_restart(tmp_path, monkeypatch):
+    from src.ops.stateful_confirmation_and_c1_productive_binding_v1 import (
+        cycle_harness_v1 as harness,
+    )
+
+    verify = harness.verify_manifest
+
+    def change_prefix(root):
+        result = verify(root)
+        (tmp_path / "restart_prefix.json").write_text('{"events":[]}')
+        return result
+
+    monkeypatch.setattr(harness, "verify_manifest", change_prefix)
+    with pytest.raises(ValueError, match="CONFIRMATION_RESTART_PREFIX_CHANGED"):
+        prove_restart_confirmation_continuity_v1(
+            [_market(100), _market(101)],
+            instrument_id=PRODUCTION_INSTRUMENT_ID,
+            repository_sha=REPO_SHA,
+            confirmation_state_root=tmp_path,
+            checkpoint_after=1,
+        )
+    loaded = load_confirmation_state_v1(tmp_path / "run_a", require_present=True)
+    assert loaded.commit_sequence == 1
+
+
 def test_restart_after_state_commit_before_evidence(tmp_path: Path) -> None:
     # Persist confirmation, then continue without re-materializing evidence bundle.
     first = run_confirmation_harness_v1(
