@@ -307,3 +307,41 @@ def test_collector_stops_on_missed_minute(pair, tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="MINUTE_MISSED"):
         collector.collect(eth.read_v1(tmp_path / "run-11.json"), out, os.environ)
     assert not list(out.rglob("*.json"))
+
+
+@pytest.mark.parametrize("run_id,available", [("11", True), ("12", False)])
+def test_workflow_downloads_only_the_release_for_its_run(tmp_path, run_id, available):
+    import os
+    import subprocess
+
+    import yaml
+
+    workflow = yaml.safe_load((eth.scheduled.ROOT / checker.MINUTES).read_text())
+    steps = workflow["jobs"]["collect"]["steps"]
+    receive = next(step["run"] for step in steps if step.get("id") == "registration")
+    # Only the published release for run 11 is available in this offline fixture.
+    mock = """
+gh() {
+  [[ "$#" == 9 && "$1" == release && "$2" == download &&
+     "$3" == eth-minute-research-plan-11 && "$4" == --repo &&
+     "$5" == rauterfrank-ui/Peak_Trade && "$6" == --pattern &&
+     "$7" == run-11.json && "$8" == --dir && "$9" == "$RUNNER_TEMP" ]]
+}
+sleep() { :; }
+"""
+    output = tmp_path / "output"
+    output.touch()
+    result = subprocess.run(
+        ["bash", "-c", mock + receive],
+        env=dict(
+            os.environ,
+            GITHUB_RUN_ID=run_id,
+            GITHUB_REPOSITORY=checker.REPO,
+            GITHUB_OUTPUT=str(output),
+            GITHUB_STEP_SUMMARY=str(tmp_path / "summary"),
+            RUNNER_TEMP=str(tmp_path),
+        ),
+        check=False,
+    )
+    assert result.returncode == (0 if available else 1)
+    assert ("found=true" in output.read_text()) == available
