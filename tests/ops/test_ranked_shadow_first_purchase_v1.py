@@ -1797,12 +1797,21 @@ def test_ranked_host_first_hit_survives_process_loss(
                 with pytest.raises(SystemExit) as stopped:
                     cli.main(compare)
                 assert stopped.value.code == 2 and "SOURCE_CHANGED" in capsys.readouterr().err
+                from scripts.ops.verify_shadow_restart_replay_v1 import main as verify_restart
+
+                restart_compare = [*restart_args[1:], "--replay-evidence-root", str(dest)]
+                with pytest.raises(SystemExit) as stopped:
+                    verify_restart(restart_compare)
+                assert stopped.value.code == 2 and "SOURCE_CHANGED" in capsys.readouterr().err
                 earlier_mark.write_bytes(raw)
                 assert cli.main(compare) == 0
                 expected = dict(report, replay_verified_through=seq)
                 if pending_mark:
                     expected["pending_market_sequence"] = seq + 1
                 assert json.loads(capsys.readouterr().out) == expected
+                assert verify_restart(restart_compare) == 0
+                assert json.loads(capsys.readouterr().out) == expected
+                assert preparation_file.stat().st_ino == initial.st_ino
                 verified = True
 
         with monkeypatch.context() as local:
