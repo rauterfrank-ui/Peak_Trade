@@ -26,6 +26,7 @@ from src.experiments.canonical_native_research_session_v1 import NativeResearchE
 from src.experiments.canonical_research_prepared_execution_v1 import digest_v1, publish_v1, read_v1
 
 METRIC = "ETH_SWAP_RESEARCH_SHADOW_MODELED_NET_RETURN_ON_BEGINNING_EQUITY_V1"
+OWNER_ROOT = Path.home() / ".local/state/peak-trade/eth-swap-shadow-research-v1"
 MINUTE = pd.Timedelta(minutes=1)
 
 
@@ -121,6 +122,7 @@ def _check_window(plan):
     ref, cand = profiles["reference"], profiles["candidate"]
     if (
         start.tzinfo is None
+        or start.utcoffset() != pd.Timedelta(0)
         or start != start.floor("min")
         or registered >= start - MINUTE
         or not math.isfinite(plan["tolerance"])
@@ -137,14 +139,27 @@ def _check_window(plan):
     return start, end, (start - MINUTE).normalize() + pd.Timedelta(days=1)
 
 
+def _owner(run, root):
+    run, root = Path(run).resolve(), Path(root).resolve()
+    registry = OWNER_ROOT.resolve()
+    if any(
+        a == b or a.is_relative_to(b) or b.is_relative_to(a)
+        for a, b in ((run, root), (root, registry), (run, registry))
+    ):
+        raise ValueError("ETH_SHADOW_DISTINCT_ARCHIVES_REQUIRED")
+    return EvaluationReceiptArchiveV1(registry / digest_v1(str(root)))
+
+
 def register_v1(run, root, experiment, start, tolerance):
     profiles, units, parent = _original(run)
     if profiles["candidate"]["experiment"] != experiment:
         raise ValueError("ETH_SHADOW_WRONG_CANDIDATE")
     ws = EvaluationReceiptArchiveV1(root)
+    owner = _owner(run, root)
     with ws.lease_v1():
         path = ws.safe_path_v1("plan.json")
-        stamp = read_v1(path)["registered"] if path.exists() else _now()
+        anchor = owner.safe_path_v1("registration.json")
+        stamp = read_v1(anchor)["registered"] if anchor.exists() else _now()
         plan = dict(
             schema="eth_swap_shadow_research.v1",
             metric=METRIC,
@@ -163,6 +178,9 @@ def register_v1(run, root, experiment, start, tolerance):
             raise ValueError("ETH_SHADOW_BEFORE_EXPERIMENT")
         _require_original_replay_code(parent, plan["revision"])
         _check_window(plan)
+        publish_v1(
+            anchor, dict(registered=stamp, plan=digest_v1(plan), original=str(Path(run).resolve()))
+        )
         publish_v1(path, plan)
         return digest_v1(plan)
 
@@ -170,6 +188,13 @@ def register_v1(run, root, experiment, start, tolerance):
 def _open(loc):
     ws = EvaluationReceiptArchiveV1(loc.root)
     plan = read_v1(ws.safe_path_v1("plan.json"))
+    anchor = _owner(loc.original_run, loc.root).safe_path_v1("registration.json")
+    if not anchor.exists() or read_v1(anchor) != dict(
+        registered=plan["registered"],
+        plan=digest_v1(plan),
+        original=str(Path(loc.original_run).resolve()),
+    ):
+        raise ValueError("ETH_SHADOW_UNREGISTERED_PLAN")
     profiles, units, parent = _original(loc.original_run)
     if (
         digest_v1(plan) != loc.plan_digest
@@ -239,14 +264,18 @@ def capture_v1(loc):
     ws, plan, _ = _open(loc)
     with ws.lease_v1():
         path = ws.safe_path_v1("receipt.json")
-        if path.exists():
-            return read_v1(path)
+        owner = _owner(loc.original_run, loc.root)
+        sealed = owner.safe_path_v1("receipt.json")
+        if sealed.exists():
+            receipt = read_v1(sealed)
+            publish_v1(path, receipt)
+            return receipt
         _, _, midnight = _check_window(plan)
         if pd.Timestamp(_now()) < midnight:
             raise ValueError("ETH_SHADOW_WINDOW_NOT_CLOSED")
-        tape = ws.safe_path_v1("public-market-pages")
+        tape = owner.safe_path_v1("public-market-pages")
         if not tape.exists():
-            with tempfile.TemporaryDirectory(dir=ws.root) as tmp:
+            with tempfile.TemporaryDirectory(dir=owner.root) as tmp:
                 staged = Path(tmp) / "pages"
                 scheduled.source.collect(
                     staged,
@@ -258,6 +287,7 @@ def capture_v1(loc):
                 staged.rename(tape)
         measured = _measure(plan, tape, _now())
         receipt = dict(measured, known_at=_now())
+        publish_v1(sealed, receipt)
         publish_v1(path, receipt)
         return read_v1(path)
 
@@ -265,7 +295,11 @@ def capture_v1(loc):
 def _verified_gap(loc):
     ws, plan, units = _open(loc)
     receipt = read_v1(ws.safe_path_v1("receipt.json"))
-    measured = _measure(plan, ws.safe_path_v1("public-market-pages"), receipt["known_at"])
+    owner = _owner(loc.original_run, loc.root)
+    sealed = owner.safe_path_v1("receipt.json")
+    if not sealed.exists() or read_v1(sealed) != receipt:
+        raise ValueError("ETH_SHADOW_UNVERIFIED_RECEIPT")
+    measured = _measure(plan, owner.safe_path_v1("public-market-pages"), receipt["known_at"])
     if receipt != dict(measured, known_at=receipt["known_at"]) or pd.Timestamp(
         receipt["known_at"]
     ) > pd.Timestamp(_now()):
