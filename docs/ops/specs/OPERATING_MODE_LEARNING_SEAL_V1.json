@@ -4516,7 +4516,7 @@
         "src/experiments/eg_i82_end_to_end_live_owner_graph_attestation_v1.py": "d73495e19937bbd42a17343667aa20df4cd2f50cd5f22ea6f1a71d6498f9ff49",
         "src/experiments/eg_i82_join_verifier_v1.py": "f514fe2554cf74fba41f1a5d65aa97ed597e1e29c51119e9bc11724742ffa6d0",
         "src/experiments/equity_loader.py": "1399beaf23645a35fb540bdde5688de7e3f815b67601a23e338a76269529356c",
-        "src/experiments/eth_swap_shadow_research_v1.py": "2f8f5c37e87047e4d6a9658b3387643f1e72aa3f10b64738ab37515372f112dd",
+        "src/experiments/eth_swap_shadow_research_v1.py": "4615147a238d44a54c203a1e4f747209ca858bc51e11521a8738ce3c69c6b3d5",
         "src/experiments/evidence_chain.py": "e89cf54ab951709ada7c9137679a6ef2078dd4ee71477a0c0d1c07f1af0ee792",
         "src/experiments/experiment_identity_manifest_v1.py": "5fbfae402d3d9c037015dac01187b6398125de4dd64400a75e1b84f7e6e48f37",
         "src/experiments/f2_meta_cost_model_follow_up_v1.py": "950c1c28c4f3f6b08fe5eeb07820a2b4aff795d2d5054db972484cc79baa2d26",
