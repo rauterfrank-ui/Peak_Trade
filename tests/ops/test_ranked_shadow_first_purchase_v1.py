@@ -794,6 +794,40 @@ def ranked_config(tmp_path, monkeypatch, row, scope):
 def test_rotated_global_slot_requires_fresh_card_before_booking(
     tmp_path, monkeypatch, count, kind, quote, settle
 ):
+    _check_rotated_global_slot(tmp_path, monkeypatch, count, kind, quote, settle)
+
+
+def _delayed_offline_mark_worker(connection, options, profile, component):
+    """Run the actual isolated HTTP path with a stalled socket substitute."""
+    import os
+    from time import sleep
+    from unittest.mock import patch
+    from src.ops import shadow_slot1_capture_deadline_v1 as capture
+    from src.ops.integrated_paper_shadow_productive_authorization_issuance_and_real_network_execution_v1 import (
+        real_http_fetcher_v1 as wire,
+    )
+
+    class DelayedMark:
+        def open(self, request, timeout):
+            assert "/public/mark-price?" in request.full_url
+            profile.with_suffix(".offline-reader-pid").write_text(str(os.getpid()))
+            sleep(45.401)
+            raise AssertionError("The timed-out physical reader survived")
+
+    with (
+        patch.object(wire, "_build_no_redirect_opener", return_value=DelayedMark()),
+        patch.object(wire, "_is_private_or_loopback", return_value=False),
+    ):
+        capture._network_worker(connection, options, profile, component)
+
+
+def test_slot1_discards_late_mark_and_rechecks_booked_position(tmp_path, monkeypatch):
+    _check_rotated_global_slot(tmp_path, monkeypatch, 1, "SWAP", "USDT", "USDT", delayed_mark=True)
+
+
+def _check_rotated_global_slot(
+    tmp_path, monkeypatch, count, kind, quote, settle, *, delayed_mark=False
+):
     from src.ops.current_mf_n5_durable_lane_assignment_persistence_v1.persistence_v1 import (
         load_completed_selection_publication_v1,
     )
@@ -1154,9 +1188,42 @@ def test_rotated_global_slot_requires_fresh_card_before_booking(
         clock = FakeClock(wall=now)
         quotes = RecordedQuotes(assigned.instrument, now)
 
+        from time import monotonic
+
+        started_stall = []
+        retry_started = []
+        if delayed_mark:
+            from src.ops import shadow_slot1_capture_deadline_v1 as capture
+            from src.ops.integrated_paper_shadow_productive_authorization_issuance_and_real_network_execution_v1.real_http_fetcher_v1 import (
+                make_real_eea_public_md_fetcher_v1,
+            )
+
+            monkeypatch.setattr(capture, "_network_worker", _delayed_offline_mark_worker)
+            bounded_fetch, _ = make_real_eea_public_md_fetcher_v1(
+                environ={}, venue_instrument_id=native
+            )
+
         def fetch(url, method, headers, timeout):
             request = urlsplit(url)
+            fills = root / "simulated_fills.jsonl"
+            if (
+                delayed_mark
+                and not started_stall
+                and request.path.endswith("/mark-price")
+                and fills.is_file()
+                and fills.stat().st_size
+            ):
+                started_stall.append(monotonic())
+                return bounded_fetch(url, method, headers, timeout)
             assert method == "GET"
+            if (
+                delayed_mark
+                and started_stall
+                and not retry_started
+                and request.path.endswith("/index-tickers")
+            ):
+                retry_started.append(monotonic())
+                clock.sleep(5)
             if request.path.endswith("/instruments"):
                 return (
                     200,
@@ -1184,13 +1251,54 @@ def test_rotated_global_slot_requires_fresh_card_before_booking(
             ),
             instrument_card_selection_root=path,
             runtime_config=auth.WallclockRuntimeConfigV1(
-                max_cycles=18, max_session_duration_seconds=6, min_quality_window_seconds=0
+                max_cycles=18,
+                max_session_duration_seconds=12 if delayed_mark else 6,
+                min_quality_window_seconds=0,
             ),
             clock_wall=clock.time,
             clock_mono=clock.monotonic,
             sleep=clock.sleep,
             repo_root=REPO,
         )
+        if delayed_mark:
+            assert len(started_stall) == 1
+            import os
+
+            pid = int(path.with_suffix(".offline-reader-pid").read_text())
+            with pytest.raises(ProcessLookupError):
+                os.kill(pid, 0)
+            assert len(retry_started) == 1
+            assert 4.5 < retry_started[0] - started_stall[0] < 5.5
+            shutdown = json.loads((root / "shutdown_reason.json").read_bytes())
+            assert not shutdown["killstate"]["active"]
+            (discarded,) = [
+                json.loads(line)
+                for line in (root / "stale_events.jsonl").read_bytes().splitlines()
+                if json.loads(line).get("event") == "slot1_capture_deadline"
+            ]
+            assert discarded["last_accepted_sequence"] is not None
+            marks = [
+                json.loads(row)
+                for row in (root / "market_data_sequence.jsonl").read_bytes().splitlines()
+            ]
+            assert any(
+                row["sequence"] > discarded["last_accepted_sequence"]
+                and row["event_ts_unix"] > discarded["wall_ts"]
+                for row in marks
+            )
+            (fill,) = [
+                json.loads(line)
+                for line in (root / "simulated_fills.jsonl").read_bytes().splitlines()
+            ]
+            portfolio = json.loads((root / "portfolio_snapshot.json").read_bytes())
+            assert portfolio["applied_fill_ids"] == [fill["fill_id"]]
+            assert D(portfolio["state"]["positions"][fill["instrument_id"]]["quantity"]) == D(
+                fill["quantity"]
+            )
+            (failure,) = (root.parent / "swap-public-facts").rglob("capture-deadline.json")
+            audit = json.loads(failure.read_bytes())
+            assert audit["requests"][-1]["source"] == "mark"
+            assert not (failure.parent / "receipts.json").exists()
         assert result.session_result is not None, result.blockers
         assert (root / "venue_instrument_binding.json").is_file(), result.session_result
         host_cycles = [
