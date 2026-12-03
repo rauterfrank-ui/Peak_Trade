@@ -1,6 +1,6 @@
 """Decision-bound first purchase for the two ranked, analytical USDT swap slots."""
 
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from hashlib import sha256
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -23,6 +23,11 @@ from src.ops.full_core_live_path_composition_root_v1.current_productive_venue_pl
 )
 from src.ops.full_core_live_path_composition_root_v1.final_order_envelope_v1 import (
     bind_final_order_envelope_from_venue_plan_v1,
+)
+from src.ops.full_core_live_path_composition_root_v1.natural_enter_cross_session_outcome_closure_v1.retention_v1 import (
+    durable_bytes_v1,
+    exclusive_v1,
+    immutable_json_v1,
 )
 from src.ops.instrument_card_stream_v1 import (
     bind_shadow_slot_entry_budget_v1,
@@ -473,6 +478,171 @@ class RankedShadowEntryCardV1:
         )
 
 
+class RankedShadowOfflineReplayV1:
+    """Pass the original ordered ticks from sequence one, using a separate replay output root.
+
+    A receipt is (last sequence, chain digest). Only a committed first hit can be
+    resumed. A pending observation or a later committed step fences older readers.
+    """
+
+    def __init__(self, root: Path, *, resume=None):
+        self.root = root
+        self.resume = resume
+        self.sequence = 0
+        self.digest = ""
+        self.bridge = None
+        self.stopped = False
+        self.budget = None
+        self.card_budget = None
+        self.card_version = None
+        if resume is None:
+            root.mkdir(parents=True, exist_ok=False)
+        else:
+            sequence, digest = resume
+            if type(sequence) is not int or sequence < 1:
+                raise ValueError("SHADOW_REPLAY_RECEIPT_INVALID")
+            with exclusive_v1(root / "writer.lock"):
+                record = json.loads((root / f"{sequence}.json").read_bytes())
+                if (
+                    canonical_digest_v1(record) != digest
+                    or not record.get("first_hit")
+                    or (root / f"{sequence + 1}.json").exists()
+                ):
+                    raise ValueError("SHADOW_REPLAY_FIRST_HIT_UNAVAILABLE")
+
+    @property
+    def replaying(self):
+        return self.resume is not None and self.sequence < self.resume[0]
+
+    @property
+    def receipt(self):
+        return self.sequence, self.digest
+
+    def observe(
+        self, evaluate, *, bridge_state, ticks, ranked_entry, ranked_swap_observation, **kwargs
+    ):
+        sequence = self.sequence + 1
+        if (
+            self.stopped
+            or kwargs["session_id"] != bridge_state.session_id
+            or ranked_swap_observation is None
+            or len(ticks) != 1
+            or ticks[0].sequence != sequence
+            or ticks[0].source != "caller_supplied_offline"
+            or (ranked_entry.assignment.lane_id, ranked_swap_observation.native_id)
+            not in {("LANE_1", "UP-USDT-SWAP"), ("LANE_4", "PIEVERSE-USDT-SWAP")}
+            or bridge_state.fill_ledger
+            or not bridge_state.venue_flat
+            or bridge_state.killstate_active
+            or (self.bridge is not None and self.bridge is not bridge_state)
+            or (
+                self.bridge is None
+                and (bridge_state.cycle_ledger or bridge_state.card_observations)
+            )
+        ):
+            raise ValueError("SHADOW_REPLAY_OBSERVATION_SEQUENCE_INVALID")
+        self.bridge = bridge_state
+        target = self.root / f"{sequence}.json"
+        replay = self.replaying
+        scope = dict(
+            session=bridge_state.session_id,
+            assignment=ranked_entry.assignment.reference(),
+            policy=ranked_entry.policy.to_dict_v1(),
+            config=json.loads(ranked_entry.config.read_bytes()),
+            account=plain(bridge_state.portfolio.snapshot()),
+        )
+        source = canonical_digest_v1(
+            dict(
+                scope=scope,
+                tick=asdict(ticks[0]),
+                hashes=ranked_swap_observation.source_hashes,
+                wall=kwargs["wall_now_unix"],
+                previous=self.digest,
+            )
+        )
+        stream = ranked_entry.card_stream_root or ranked_swap_observation.receipt_path.parent.parent
+        directory = (stream / "instrument-cards" / ranked_entry.assignment.lane_id).resolve()
+        with exclusive_v1(self.root / "writer.lock"):
+            if replay:
+                saved = json.loads(target.read_bytes())
+                original = Path(saved["directory"])
+                if original == directory:
+                    raise ValueError("SHADOW_REPLAY_SEPARATE_OUTPUT_REQUIRED")
+                if saved.get("source") != source:
+                    raise ValueError("SHADOW_REPLAY_SOURCE_CHANGED")
+                if saved["review"] is not None:
+                    version = saved["review"]["card_version"]
+                    historical = json.loads(
+                        (original / "versions" / version / "market.json").read_bytes()
+                    )
+                    if (
+                        historical["sha256"] != canonical_digest_v1(historical["body"])
+                        or historical["body"]["version"] != version
+                        or canonical_digest_v1(dict(historical["body"], version=None)) != version
+                    ):
+                        raise ValueError("SHADOW_REPLAY_ARCHIVED_CARD_CHANGED")
+            else:
+                if target.exists():
+                    raise ValueError("SHADOW_REPLAY_OBSERVATION_ALREADY_CLAIMED")
+                if self.budget is not None and self.budget != canonical_digest_v1(scope):
+                    raise ValueError("SHADOW_REPLAY_BUDGET_OR_ASSIGNMENT_CHANGED")
+                immutable_json_v1(target, {"pending": source})
+            self.stopped = True  # Any partial evaluation requires a fresh reader.
+            out = evaluate(
+                bridge_state=bridge_state,
+                ticks=ticks,
+                ranked_entry=ranked_entry,
+                ranked_swap_observation=ranked_swap_observation,
+                **kwargs,
+            )
+            if not out.ok:
+                raise ValueError("SHADOW_REPLAY_OBSERVATION_REJECTED")
+            cycle = out.bridge_cycle or {}
+            review = cycle.get("instrument_card_entry_review")
+            carrier = bridge_state.card_confirmation
+            first_hit = carrier is not None and any(
+                side.assessment_state.value == "candidate"
+                and side.distinct_confirmation_observation_count == 1
+                for side in (carrier.bull_confirmation_state, carrier.bear_confirmation_state)
+            )
+            # A duplicate keeps the previous card and budget; it grants no new release.
+            if first_hit and review is not None:
+                body = json.loads((directory / "latest.json").read_bytes())["body"]
+                if body["version"] != review["card_version"]:
+                    raise ValueError("SHADOW_REPLAY_CARD_CHANGED")
+                self.card_budget = ranked_entry.replay_budget_terms(body)
+                self.card_version = body["version"]
+                scope["account"] = plain(bridge_state.portfolio.snapshot())
+                self.budget = canonical_digest_v1(scope)
+            elif not first_hit:
+                self.card_budget = None
+                self.budget = None
+            record = dict(
+                source=source,
+                directory=saved["directory"] if replay else str(directory),
+                first_hit=bool(first_hit and self.budget),
+                budget=self.budget,
+                review=review,
+                deferred=out.labels.get("deferred_card"),
+                observations=bridge_state.card_observations.to_dict()
+                if bridge_state.card_observations
+                else None,
+                confirmation=carrier.to_dict() if carrier else None,
+                filled=bool(bridge_state.fill_ledger),
+            )
+            digest = canonical_digest_v1(record)
+            if replay:
+                if record != saved or (sequence == self.resume[0] and digest != self.resume[1]):
+                    raise ValueError("SHADOW_REPLAY_OBSERVATION_CHANGED")
+            else:
+                durable_bytes_v1(
+                    target, json.dumps(record, sort_keys=True, allow_nan=False).encode()
+                )
+            self.sequence, self.digest = sequence, digest
+            self.stopped = record["filled"]
+            return out
+
+
 @dataclass
 class RankedShadowFirstPurchaseV1:
     config: Path
@@ -485,6 +655,18 @@ class RankedShadowFirstPurchaseV1:
     transport_error: EeaPublicMdTransportError | None = None
     card_window: RankedCardWindowV1 | None = None
     card_stream_root: Path | None = None
+
+    offline_replay: RankedShadowOfflineReplayV1 | None = None
+
+    @staticmethod
+    def replay_budget_terms(body):
+        budget = body["budget"]
+        return (
+            budget["available_for_new_entry"],
+            budget["available_amount"],
+            budget["currency"],
+            budget["original_snapshot"]["valuation"]["usdc_per_usdt"],
+        )
 
     def publish_entry_card_v1(self, state, market, inputs, distance):
         from src.ops.instrument_card_stream_v1 import InstrumentCardStreamV1
@@ -511,7 +693,26 @@ class RankedShadowFirstPurchaseV1:
         card = RankedShadowEntryCardV1(
             self, state, market, inputs, Decimal(str(distance)), {}, bound, stream.root
         )
-        return replace(card, body=stream.publish_ranked_market_v1(card.market_fields_v1()))
+        fields = card.market_fields_v1()
+        if self.offline_replay is not None and self.offline_replay.card_budget is not None:
+            publication = json.loads((stream.root / "latest.json").read_bytes())
+            prior = publication["body"]
+            if (
+                publication["sha256"] != canonical_digest_v1(prior)
+                or publication
+                != json.loads(
+                    (
+                        stream.root / "versions" / self.offline_replay.card_version / "market.json"
+                    ).read_bytes()
+                )
+                or prior["version"] != self.offline_replay.card_version
+                or canonical_digest_v1(dict(prior, version=None)) != prior["version"]
+                or self.clock() >= prior["valid_until_unix"]
+            ):
+                raise ValueError("SHADOW_REPLAY_PRIOR_CARD_INVALID")
+            if self.replay_budget_terms(fields) != self.offline_replay.card_budget:
+                raise ValueError("SHADOW_REPLAY_BUDGET_CHANGED")
+        return replace(card, body=stream.publish_ranked_market_v1(fields))
 
     @property
     def manages_position(self):
@@ -604,6 +805,8 @@ class RankedShadowFirstPurchaseV1:
             return dict(status="BLOCKED", reason=str(exc))
 
     def prepare(self, *, state, market, replay, cycle_id, host_decision_id, adverse_distance):
+        if self.offline_replay is not None and self.offline_replay.replaying:
+            raise ValueError("SHADOW_REPLAY_HISTORICAL_ENTRY_FORBIDDEN")
         self.transport_error = None
         parent = replay.evidence
         receipt = dict(

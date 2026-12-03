@@ -576,6 +576,7 @@ def prepare_ranked_entry(
     initial_equity=None,
     transport=None,
     observations=None,
+    journal=None,
 ):
     from src.ops.full_core_live_path_composition_root_v1.current_productive_g17_dk_mv2_typed_vol_hot_path_join_v1 import (
         prepare_current_productive_g17_dk_mv2_typed_vol_hot_path_v1,
@@ -638,6 +639,7 @@ def prepare_ranked_entry(
         root / "recon",
         transport,
         lambda: transport.now + 0.05,
+        offline_replay=journal,
     )
     if fault == "selection":
 
@@ -1384,3 +1386,122 @@ def test_redelivered_ranked_mark_preserves_first_hit(tmp_path, monkeypatch, base
     review = confirmed["instrument_card_entry_review"]
     assert review["card_version"] == json.loads(latest.read_bytes())["body"]["version"]
     assert review["card_version"] != json.loads(first_card)["body"]["version"]
+
+
+@pytest.mark.parametrize("base", ["UP", "PIEVERSE"])
+@pytest.mark.parametrize("short", [False, True])
+def test_offline_ranked_shadow_restart(tmp_path, monkeypatch, base, short):
+    import os
+    import shutil
+
+    from src.ops.ranked_shadow_first_purchase_v1 import RankedShadowOfflineReplayV1
+
+    scope = next(s for s in RANKED_SWAP_SCOPES if s.base == base)
+    row = dict(_perp(scope.native_id, base=base), maxMktSz="1000")
+    config, assignment = ranked_config(tmp_path, monkeypatch, row, scope)
+    journal = tmp_path / "journal"
+    receipt = tmp_path / "receipt.json"
+
+    def prepare(root, log, *, slot=assignment, **options):
+        observed = []
+        step, _, state, quotes, move = prepare_ranked_entry(
+            root,
+            config,
+            slot,
+            row,
+            start=OBSERVED_UNIX,
+            price=D("2"),
+            short=short,
+            observations=observed,
+            journal=log,
+            **options,
+        )
+
+        def tick(index, event=None):
+            event = index if event is None else event
+            quotes.now = OBSERVED_UNIX + event * 0.2
+            quotes.mark = D("2") + (-1 if short else 1) * event * move
+            return step(index)
+
+        return tick, state, observed, quotes
+
+    pid = os.fork()
+    if pid == 0:
+        try:
+            log = RankedShadowOfflineReplayV1(journal)
+            tick, state, observed, _ = prepare(tmp_path / "capture", log)
+            for i in range(8):
+                tick(i)
+                if observed[-1][1] == 1:
+                    assert not state.fill_ledger
+                    receipt.write_text(json.dumps(log.receipt))
+                    os._exit(73)
+        except BaseException:
+            import traceback
+
+            traceback.print_exc()
+        os._exit(1)
+    assert os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]) == 73
+    pin = json.loads(receipt.read_bytes())
+    wrong = RankedShadowOfflineReplayV1(journal, resume=pin)
+    changed, _, _, _ = prepare(tmp_path / "wrong-budget", wrong, initial_equity=D("123"))
+    with pytest.raises(ValueError, match="SOURCE_CHANGED"):
+        changed(0)
+    other = RankedShadowOfflineReplayV1(journal, resume=pin)
+    rotated, _, _, _ = prepare(
+        tmp_path / "rotation", other, slot=replace(assignment, transition_id="new")
+    )
+    with pytest.raises(ValueError, match="SOURCE_CHANGED"):
+        rotated(0)
+
+    for fault in ("card", "budget", "pending"):
+        clone = tmp_path / ("journal-" + fault)
+        shutil.copytree(journal, clone)
+        if fault == "pending":
+            (clone / f"{pin[0] + 1}.json").write_text('{"pending": true}')
+            with pytest.raises(ValueError, match="FIRST_HIT_UNAVAILABLE"):
+                RankedShadowOfflineReplayV1(clone, resume=pin)
+            continue
+        recovery = RankedShadowOfflineReplayV1(clone, resume=pin)
+        scratch = tmp_path / fault
+        replay_tick, restored, _, transport = prepare(scratch, recovery)
+        for i in range(pin[0]):
+            replay_tick(i)
+        if fault == "card":
+            latest = (
+                scratch / restored.session_id / "instrument-cards" / scope.lane_id / "latest.json"
+            )
+            record = json.loads(latest.read_bytes())
+            record["body"]["version"] = "changed"
+            latest.write_text(json.dumps(record))
+        else:
+            transport.usdt_per_usdc = "1.03"
+        refused = replay_tick(pin[0])
+        assert refused.bridge_cycle is None and not restored.fill_ledger
+        assert refused.labels["deferred_card"]["reasons"] == [
+            "CARD_STREAM_DURABLE_DIGEST_MISMATCH"
+            if fault == "card"
+            else "SHADOW_REPLAY_BUDGET_CHANGED"
+        ]
+    log = RankedShadowOfflineReplayV1(journal, resume=pin)
+    tick, state, observed, _ = prepare(tmp_path / "replay", log)
+    for i in range(pin[0]):
+        tick(i)
+    assert list(log.receipt) == pin and observed[-1][1] == 1 and not state.fill_ledger
+    with pytest.raises(ValueError, match="SEQUENCE_INVALID"):
+        tick(pin[0] + 7)
+    duplicate = tick(pin[0], event=pin[0] - 1)
+    assert "duplicate" in duplicate.labels["deferred_card"]["reasons"][0]
+    assert observed[-1][1] == 1 and not state.fill_ledger
+    confirmed = tick(pin[0] + 1, event=pin[0]).bridge_cycle
+    assert len(state.fill_ledger) == 1
+    assert confirmed["fill"]["side"] == ("SELL" if short else "BUY")
+    uninterrupted, control, _, _ = prepare(tmp_path / "uninterrupted", None)
+    for i in range(pin[0]):
+        uninterrupted(i)
+    uninterrupted(pin[0], event=pin[0] - 1)
+    reference = uninterrupted(pin[0] + 1, event=pin[0]).bridge_cycle
+    assert reference["decision_id"] == confirmed["decision_id"]
+    assert control.fill_ledger == state.fill_ledger
+    with pytest.raises(ValueError, match="FIRST_HIT_UNAVAILABLE"):
+        RankedShadowOfflineReplayV1(journal, resume=pin)
