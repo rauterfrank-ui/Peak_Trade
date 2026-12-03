@@ -96,6 +96,7 @@ def run_first_entry_mark_cycle_v2(
     reconciliation: ProductiveMasterV2ReconciliationAdmissionV1,
     budget_binding: FirstEntryBudgetBindingV2 | None = None,
     prepare_pretrade: Callable[[str, str], None] | None = None,
+    review_testnet_card=None,
     review_paper_card: Callable[[float, float], Mapping[str, Any]] | None = None,
     lane_id: str = LANE_ID,
     cursor_store_root: Path | None = None,
@@ -111,6 +112,11 @@ def run_first_entry_mark_cycle_v2(
     a lane's occupied consumer. Omitting it preserves the historical path;
     existing state is never moved or adopted automatically.
     """
+    if review_testnet_card is not None and (
+        not capture_demo_decision or review_paper_card is not None
+    ):
+        raise ValueError("FIRST_ENTRY_TESTNET_CARD_SCOPE_INVALID")
+    card_review = review_testnet_card or review_paper_card
     if lane_id not in LANE_IDS:
         raise ValueError("FIRST_ENTRY_MARK_INVALID_LANE")
     if venue_flat is not True:
@@ -200,13 +206,24 @@ def run_first_entry_mark_cycle_v2(
                 raise ValueError("FIRST_ENTRY_MARK_CURSOR_BINDING_MISMATCH")
             frame_body = cursor.entry_assessment_frame
             deferred = False
-            if review_paper_card is not None and isinstance(frame_body, dict):
+            if card_review is not None and isinstance(frame_body, dict):
                 from src.ops.bounded_peaktrade_system_composition_v1 import paper_card_deferral_v1
 
-                deferred = frame_body.get("schema") == paper_card_deferral_v1.SCHEMA
+                deferred = frame_body.get("schema") == (
+                    paper_card_deferral_v1.TESTNET_SCHEMA
+                    if review_testnet_card is not None
+                    else paper_card_deferral_v1.SCHEMA
+                )
+            if review_testnet_card is not None and not deferred:
+                review_testnet_card.verify_cursor_v1(prior)
             if deferred:
                 paper_card_deferral_v1.verify_deferred_paper_cursor_v1(
-                    cursor, root=base, lane=lane_id
+                    cursor,
+                    root=base,
+                    lane=lane_id,
+                    testnet_session=budget_binding.session_id
+                    if review_testnet_card is not None
+                    else None,
                 )
                 prior_outcome = None
             else:
@@ -273,12 +290,12 @@ def run_first_entry_mark_cycle_v2(
         # distinct-observation acceptor). Its identity is the venue Mark here.
         # The finalized bar/price series retains its separate input and clock.
         lane_cycle_id = f"{cycle_id}:{lane_id}"
-        if review_paper_card is not None:
+        if card_review is not None:
             from src.ops.bounded_peaktrade_system_composition_v1.paper_card_deferral_v1 import (
                 deferred_paper_cursor_v1,
             )
 
-            review = review_paper_card(mark_event, provenance.mark_px)
+            review = card_review(mark_event, provenance.mark_px)
             if cursor is None:
                 if not any(row["eligible"] for row in review["sides"].values()):
                     return FirstEntryMarkCycleV2(
@@ -286,7 +303,11 @@ def run_first_entry_mark_cycle_v2(
                     )
             else:
                 reset = deferred_paper_cursor_v1(
-                    cursor, review=review, event=mark_event, price=provenance.mark_px
+                    cursor,
+                    review=review,
+                    event=mark_event,
+                    price=provenance.mark_px,
+                    testnet=review_testnet_card is not None,
                 )
                 if reset is not None:
                     persist_current_productive_sidestate_confirmation_cursor_v1(
@@ -340,6 +361,10 @@ def run_first_entry_mark_cycle_v2(
         )
         if bootstrap_failures:
             raise ValueError("FIRST_ENTRY_SCOPE_STORE:" + ",".join(bootstrap_failures))
+        if review_testnet_card is not None:
+            review_testnet_card.bind_cursor_v1(
+                cycle.outgoing_cursor.to_dict(), review, cycle.decision_outcome
+            )
         persist_current_productive_sidestate_confirmation_cursor_v1(
             cycle.outgoing_cursor, store_root=lane_root, expected_prior_digest=predecessor
         )

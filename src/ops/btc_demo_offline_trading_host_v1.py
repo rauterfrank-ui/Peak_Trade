@@ -208,7 +208,9 @@ class BtcDemoOfflineTradingHostV1:
         return value
 
     @observe_demo_call_v1
-    def prepare_entry_v1(self, *, observation, reconciliation, budget_binding=None):
+    def prepare_entry_v1(
+        self, *, observation, reconciliation, budget_binding=None, review_testnet_card=None
+    ):
         obs = self._observation(observation)
         _need(
             self.budget.owner.active_sum_v1() == 0,
@@ -234,6 +236,7 @@ class BtcDemoOfflineTradingHostV1:
             lane_id=demo._LANE,
             cursor_store_root=self.cursor_root,
             capture_demo_decision=True,
+            review_testnet_card=review_testnet_card,
             budget_binding=budget_binding,
         )
 

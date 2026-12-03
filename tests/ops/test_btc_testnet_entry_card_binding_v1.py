@@ -1,0 +1,227 @@
+"""BTC flat-entry contract on the isolated Demo venue, before reservation."""
+
+from copy import deepcopy
+from decimal import Decimal
+
+import pytest
+
+from src.ops import master_v2_card_precheck_v1 as precheck
+from src.ops.full_core_live_path_composition_root_v1.current_productive_sidestate_confirmation_cursor_v1 import (
+    load_current_productive_sidestate_confirmation_cursor_v1,
+)
+from tests.ops.test_btc_demo_bounded_host_v1 import (
+    demo_entry as demo_entry,
+    no_network as no_network,
+    runtime_case as runtime_case,
+    synthetic_active_post_safety_v1 as synthetic_active_post_safety_v1,
+)
+
+
+def test_second_btc_hit_requires_its_own_card_review(runtime_case, monkeypatch):
+    runtime, start, venue = runtime_case
+    runtime.start_or_recover_v1(operator_start=start)
+    lane = "LANE_3"
+    side = "BUY" if venue.direction == 1 else "SELL"
+    carrier = "bull_confirmation_state" if venue.direction == 1 else "bear_confirmation_state"
+
+    def hits():
+        cursor = load_current_productive_sidestate_confirmation_cursor_v1(runtime.cursor)
+        return cursor["cap61_confirmation_state"]["confirmation_side_carrier"][carrier][
+            "distinct_confirmation_observation_count"
+        ]
+
+    def advance_mark():
+        venue.clock += 2
+        venue.mark += venue.direction * Decimal(600)
+
+    original_review = precheck.review_entry_cards_v1
+    reviews = []
+    replay_first = False
+    replayed = []
+
+    def review(cards, *, now):
+        result = original_review(cards, now=now)
+        if replay_first:
+            first = reviews[-1][lane]
+            assert first["sides"][side]["eligible"] and result[lane]["sides"][side]["eligible"]
+            assert first["card_version"] != result[lane]["card_version"]
+            assert first["mark_digest"] != result[lane]["mark_digest"]
+            replayed.append(first["card_version"])
+            return deepcopy(reviews[-1])
+        reviews.append(deepcopy(result))
+        return result
+
+    monkeypatch.setattr(precheck, "review_entry_cards_v1", review)
+
+    class ReservationReached(Exception):
+        pass
+
+    def stop_before_reservation(*, entry, **kwargs):
+        raise ReservationReached(entry.cycle.decision_outcome)
+
+    monkeypatch.setattr(runtime.first, "reserve_testnet_entry_v1", stop_before_reservation)
+    for _ in range(8):
+        runtime.step_v1()
+        if hits() == 1:
+            break
+        advance_mark()
+    else:
+        pytest.fail("BTC fixture did not persist the first directional hit")
+
+    advance_mark()
+    replay_first = True
+    try:
+        runtime.step_v1()
+    except ReservationReached as exc:
+        pytest.fail(
+            f"BTC reached {exc} before reservation with {hits()} persisted hits, "
+            f"{len(reviews)} preceding card reviews and {len(replayed)} stale reviews replayed"
+        )
+
+    assert replayed == [reviews[-1][lane]["card_version"]]
+    assert hits() == 0
+    assert runtime.owner.active_sum_v1() == 0 and venue.post_count == 0
+    replay_first = False
+    advance_mark()
+    runtime.step_v1()
+    assert hits() == 1
+    advance_mark()
+    expected = "enter_long" if side == "BUY" else "enter_short"
+    with pytest.raises(ReservationReached, match=f"^{expected}$"):
+        runtime.step_v1()
+    assert venue.post_count == 0
+
+
+def test_recovered_btc_first_hit_requires_retained_card(runtime_case, monkeypatch):
+    from src.ops.btc_demo_runtime_v1 import BtcDemoRuntimeV1
+    from src.ops.exit_policy_producer_binding_v1.models_v1 import canonical_digest_v1
+
+    runtime, start, venue = runtime_case
+    registration = runtime.start_or_recover_v1(operator_start=start)
+    state_name = "bull_confirmation_state" if venue.direction == 1 else "bear_confirmation_state"
+    for _ in range(8):
+        runtime.step_v1()
+        cursor = load_current_productive_sidestate_confirmation_cursor_v1(runtime.cursor)
+        state = cursor["cap61_confirmation_state"]["confirmation_side_carrier"][state_name]
+        if state["distinct_confirmation_observation_count"] == 1:
+            break
+        venue.clock += 2
+        venue.mark += venue.direction * Decimal(600)
+    else:
+        pytest.fail("first hit missing")
+
+    runtime.close()
+    cold = BtcDemoRuntimeV1(
+        config=runtime.config,
+        signing_handle=runtime.handle,
+        clock=lambda: venue.clock,
+        execution_integrity_backend=runtime.integrity,
+        opener_factory=lambda: venue,
+    )
+    try:
+        assert cold.start_or_recover_v1(operator_start=start) == registration
+        venue.clock += 2
+        venue.mark += venue.direction * Decimal(600)
+        receipt = (
+            cold.root
+            / "instrument-cards/LANE_3/decisions"
+            / (canonical_digest_v1(cursor) + ".json")
+        )
+        original = receipt.read_bytes()
+        receipt.unlink()
+        with pytest.raises(ValueError, match="BTC_CARD_PRIOR_CURSOR_RELEASE_MISSING"):
+            cold.step_v1()
+        assert load_current_productive_sidestate_confirmation_cursor_v1(cold.cursor) == cursor
+        assert venue.post_count == 0
+        receipt.write_bytes(original)
+
+        reached = []
+
+        class ReservationReached(Exception):
+            pass
+
+        def stop(*, entry, **kwargs):
+            reached.append(entry.cycle.decision_outcome)
+            raise ReservationReached
+
+        monkeypatch.setattr(cold.first, "reserve_testnet_entry_v1", stop)
+        with pytest.raises(ReservationReached):
+            cold.step_v1()
+        assert reached == ["enter_long" if venue.direction == 1 else "enter_short"]
+        assert venue.post_count == 0
+    finally:
+        cold.close()
+
+
+@pytest.mark.parametrize("fault", ["empty_budget", "foreign_book", "missing_fx"])
+def test_btc_missing_card_inputs_clear_first_hit(runtime_case, monkeypatch, fault):
+    runtime, start, venue = runtime_case
+    runtime.start_or_recover_v1(operator_start=start)
+    carrier = "bull_confirmation_state" if venue.direction == 1 else "bear_confirmation_state"
+
+    def hits():
+        cursor = load_current_productive_sidestate_confirmation_cursor_v1(runtime.cursor)
+        return cursor["cap61_confirmation_state"]["confirmation_side_carrier"][carrier][
+            "distinct_confirmation_observation_count"
+        ]
+
+    def advance():
+        venue.clock += 2
+        venue.mark += venue.direction * Decimal(600)
+
+    for _ in range(8):
+        runtime.step_v1()
+        if hits() == 1:
+            break
+        advance()
+    else:
+        pytest.fail("first hit missing")
+
+    original = runtime.reads.read_original_v1
+
+    def read(path, **query):
+        import json
+
+        if fault == "missing_fx" and query.get("instId") == "USDC-USD":
+            raise ValueError("fixture FX unavailable")
+        payload, received, raw = original(path, **query)
+        if fault == "foreign_book" and path.endswith("/books"):
+            payload["data"][0]["instId"] = "FOREIGN"
+        elif fault == "empty_budget" and path.endswith("/balance"):
+            for detail in payload["data"][0]["details"]:
+                if detail["ccy"] == "USDC":
+                    detail["availEq"] = "0"
+        else:
+            return payload, received, raw
+        return payload, received, json.dumps(payload).encode()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(runtime.reads, "read_original_v1", read)
+        advance()
+        result = runtime.step_v1()
+        assert result["core_status"] == "CARD_MARKET_SIDE_NOT_RELEASED"
+        assert hits() == 0
+    advance()
+    runtime.step_v1()
+    assert hits() == 1
+    assert runtime.owner.active_sum_v1() == 0 and venue.post_count == 0
+
+
+def test_btc_card_first_tick_accepts_open_trade_minute(runtime_case, monkeypatch):
+    runtime, start, venue = runtime_case
+    response = venue.response
+
+    def with_open_minute(path, query):
+        rows = response(path, query)
+        if path == "/api/v5/market/candles":
+            open_bar = list(rows[0])
+            open_bar[0] = str(int(open_bar[0]) + 60_000)
+            open_bar[-1] = "0"
+            return [open_bar, *rows][: int(query["limit"][0])]
+        return rows
+
+    monkeypatch.setattr(venue, "response", with_open_minute)
+    runtime.start_or_recover_v1(operator_start=start)
+    assert runtime.step_v1()["core_status"] == "EVALUATED"
+    assert load_current_productive_sidestate_confirmation_cursor_v1(runtime.cursor) is not None
+    assert venue.post_count == 0

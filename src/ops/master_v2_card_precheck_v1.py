@@ -41,6 +41,10 @@ def _review(lane, card, now):
     else:
         from src.ops.ranked_shadow_first_purchase_v1 import RankedShadowEntryCardV1
 
+        from src.ops.btc_demo_entry_card_v1 import BtcEntryCardV1
+
+        if isinstance(card, BtcEntryCardV1):
+            return card.review_v1(lane, now)
         if not isinstance(card, RankedShadowEntryCardV1):
             raise ValueError("CARD_UNAVAILABLE")
         market = card.market
