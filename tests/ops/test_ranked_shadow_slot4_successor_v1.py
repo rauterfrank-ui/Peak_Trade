@@ -463,9 +463,9 @@ def _prepare_predecessor_card_probe(root, profile, slot, monkeypatch, short):
     return check_old_review, check_next_mark
 
 
-def _check_successor_entry(root, profile, slot, inventory, start, short):
+def _check_successor_entry(root, profile, slot, inventory, start, short, repeat_reentry_mark):
     from decimal import Decimal
-    from tests.ops.test_ranked_shadow_first_purchase_v1 import prepare_ranked_entry
+    from tests.ops.test_ranked_shadow_first_purchase_v1 import RedeliveredMark, prepare_ranked_entry
 
     step, _, state, quotes, move = prepare_ranked_entry(
         root,
@@ -475,6 +475,7 @@ def _check_successor_entry(root, profile, slot, inventory, start, short):
         start=start,
         price=Decimal("2"),
         short=short,
+        transport=RedeliveredMark(slot.instrument, start),
     )
     state.typed_volatility_cmc_binding_host = None
     state.mid_prices = []
@@ -575,6 +576,18 @@ def _check_successor_entry(root, profile, slot, inventory, start, short):
     first_reentry_hit = None
     for recovery_index in range(next_index + 2, next_index + 10):
         quotes.now = start + recovery_index * 0.2
+        if quotes.repeat_mark:
+            latest = root / state.session_id / "instrument-cards" / slot.lane_id / "latest.json"
+            card_before = latest.read_bytes()
+            confirmation_before = state.card_confirmation.to_dict()
+            repeated = step(recovery_index)
+            assert repeated.bridge_cycle is None
+            assert "duplicate" in repeated.labels["deferred_card"]["reasons"][0]
+            assert state.card_confirmation.to_dict() == confirmation_before
+            assert latest.read_bytes() == card_before
+            assert state.card_position_scope is None and state.fill_ledger == [opening, closing]
+            quotes.repeat_mark = False
+            continue
         quotes.mark -= adverse_move
         recovered = step(recovery_index).bridge_cycle
         assert recovered is not None
@@ -592,11 +605,13 @@ def _check_successor_entry(root, profile, slot, inventory, start, short):
             if candidate.distinct_confirmation_observation_count == 1:
                 assert first_reentry_hit is None
                 first_reentry_hit = (recovery_index, new_review["card_version"])
+                quotes.repeat_mark = repeat_reentry_mark
     else:
         pytest.fail("No successor reentry after entry FX recovered")
 
     reopened = recovered["fill"]
-    assert first_reentry_hit is not None and first_reentry_hit[0] == recovery_index - 1
+    assert first_reentry_hit is not None
+    assert recovery_index - first_reentry_hit[0] == (2 if repeat_reentry_mark else 1)
     assert first_reentry_hit[1] != new_review["card_version"]
     assert new_review["opening_order_side"] == reopened["side"] == closing["side"]
     receipt = recovered["ranked_shadow_first_purchase"]
@@ -849,7 +864,10 @@ def _wait_with_up_first_hit(root, config, start, short):
 
 @pytest.mark.parametrize("up_waiting", [False, True], ids=["original", "up-waiting"])
 @pytest.mark.parametrize("short", [False, True], ids=["long", "short"])
-def test_scoped_shadow_rotation(tmp_path, monkeypatch, short, up_waiting):
+@pytest.mark.parametrize(
+    "repeat_reentry_mark", [False, True], ids=["fresh-reentry", "duplicate-reentry"]
+)
+def test_scoped_shadow_rotation(tmp_path, monkeypatch, short, up_waiting, repeat_reentry_mark):
     original_dir = tmp_path / "original"
     if up_waiting:
         base, original, receipt, original_config = _publish_up_and_pieverse_sources(
@@ -1213,7 +1231,7 @@ def test_scoped_shadow_rotation(tmp_path, monkeypatch, short, up_waiting):
     )
     entry_root = tmp_path / "successor-entry"
     last_successor_update = _check_successor_entry(
-        entry_root, path, selected, inventory, now, short
+        entry_root, path, selected, inventory, now, short, repeat_reentry_mark
     )
     if up_waiting:
         successor_card = (
