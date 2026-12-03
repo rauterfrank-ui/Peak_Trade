@@ -1449,7 +1449,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "3705bc904adb5b89f3866d2a39487c88d11f6ea38b6b89eb1484f79255b2926d"
+      "sha256": "948f8d1d974af94ee3e8af322deedf158366a3d805362778cefb2f23d0d73ccd"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2039,7 +2039,7 @@
     {
       "path": "scripts/ops/prepare_ranked_paper_entry_v1.py",
       "before_sha256": null,
-      "sha256": "8051985726923c0fdcb42417af2f2add56bf7a6eeedb9a31b5e4988113e720c7"
+      "sha256": "70308889257fcce683e422e5f508f93a0476f3cc3be3f7beb784425a6b0125c8"
     },
     {
       "path": "scripts/ops/prepare_ranked_shadow_entry_v1.py",
@@ -2049,7 +2049,7 @@
     {
       "path": "scripts/ops/prepared_five_slot_run_v1.py",
       "before_sha256": null,
-      "sha256": "5c6594fe710a3614b6401b80e75ab371f9e626de27aaf938d2151c8a4e088f24"
+      "sha256": "5de70d5ff5eec32c068b9a90460e29d02e6675be5a9273e7b1ae2e91cb3cbbb1"
     },
     {
       "path": "scripts/ops/primary_evidence_retention_v0.py",
@@ -2309,7 +2309,7 @@
     {
       "path": "scripts/ops/run_zkp_lane1_paper_v1.py",
       "before_sha256": null,
-      "sha256": "4b48177102e6cab76981ed9bab7e0041c4be2cf0dd44431976fbe464671391bf"
+      "sha256": "063ae032df8ae99dcec7fda5acd8fb3727e73a03c8216d2a95aa08dcc149e142"
     },
     {
       "path": "scripts/ops/scheduled_research_market_data_v1.py",
@@ -6844,7 +6844,7 @@
     {
       "path": "tests/ops/test_prepared_five_slot_run_v1.py",
       "before_sha256": null,
-      "sha256": "5448592d00c2191ab9cd6c3f63bdc83763637f345ed9b4852fe7ad54275c1f50"
+      "sha256": "06553184f93845b137dfc14d229dea450419cb6be30bac8cfdce6dd75e945b80"
     },
     {
       "path": "tests/ops/test_prepost_original_budget_context_v1.py",
@@ -7049,7 +7049,7 @@
     {
       "path": "tests/ops/test_up_paper_card_entry_v1.py",
       "before_sha256": null,
-      "sha256": "79f3d6b410be56809943eaa5ce2342c01b6e5aaa1a6ef6cbd4db2e51bdc80437"
+      "sha256": "097070df16697d415197525f14f27fa0af7af243f4e32619698f35fe4335306f"
     },
     {
       "path": "tests/ops/test_up_paper_measurement_v1.py",

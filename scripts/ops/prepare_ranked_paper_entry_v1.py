@@ -22,6 +22,9 @@ from src.ops.full_core_live_path_composition_root_v1.natural_enter_cross_session
     exclusive_v1,
     immutable_json_v1,
 )
+from src.ops.current_mf_n5_isolated_lane_instance_topology_v1.constants_v1 import (
+    INITIAL_ASSIGNMENT_POLICY,
+)
 from src.ops.ranked_slot_run_source_v1 import (
     read_paper_entry_admission_v1,
     read_ranked_paper_slot_v1,
@@ -59,7 +62,10 @@ def prepare(check, *, folder=None, evidence_base=None):
     require(
         lane in expected
         and cfg["surface"] == "PAPER_EXCHANGE"
-        and cfg["native_instrument_id"] == expected[lane],
+        and (
+            cfg.get("assignment_policy") == INITIAL_ASSIGNMENT_POLICY
+            or cfg["native_instrument_id"] == expected[lane]
+        ),
         "RANKED_PAPER_SCOPE",
     )
     data = read(check / "zulassungspruefung.json")

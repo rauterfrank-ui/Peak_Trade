@@ -65,9 +65,22 @@ from src.ops.single_selected_future_runtime_binding_v1.models_v1 import BoundIns
 from src.ops.master_v2_card_precheck_v1 import review_entry_cards_v1  # noqa: E402
 from src.ops.instrument_card_stream_v1 import InstrumentCardStreamV1, paper_budget_source_v1  # noqa: E402
 
+from src.ops.current_mf_n5_isolated_lane_instance_topology_v1.constants_v1 import (
+    INITIAL_ASSIGNMENT_POLICY,
+)  # noqa: E402
+
 _CARD_ENTRY_NATIVE_IDS = (UP_PAPER_SLOT.native_id, "OL-USD_UM_XPERP-310912")
 _POLL_SECONDS = 5
 _ACTIVE_POLL_PERIOD_SECONDS = 0.2
+
+
+def _requires_entry_card(slot, assignment, root):
+    if slot.native_id in _CARD_ENTRY_NATIVE_IDS:
+        return True
+    if assignment is None or slot.lane_id not in ("LANE_2", "LANE_5"):
+        return False
+    profile = json.loads((root / "paper-profile.json").read_bytes())
+    return profile.get("ranked_config", {}).get("assignment_policy") == INITIAL_ASSIGNMENT_POLICY
 
 
 def _next_poll_delay(slot, *, captured, elapsed, occupied=False):
@@ -379,6 +392,7 @@ def _drive(
 ):
     folder = None
     session = occupied or opening
+    require_card = opening is not None and _requires_entry_card(session.slot, card_assignment, root)
     cards = InstrumentCardStreamV1(
         root=root,
         bound=session.bound,
@@ -409,7 +423,7 @@ def _drive(
                 review = None
                 opening_kwargs = {}
                 if occupied is None:
-                    if session.slot.native_id in _CARD_ENTRY_NATIVE_IDS:
+                    if require_card:
                         opening_kwargs["paper_card"] = (cards, current_card["version"])
                     else:
                         review = review_entry_cards_v1(
@@ -655,7 +669,9 @@ def _resume(
             return result
         deadline = monotonic() + max(0, started + duration - now)
         opening = occupied = None
-        if slot.native_id in _CARD_ENTRY_NATIVE_IDS and not (root / "opening-fill.json").exists():
+        if not (root / "opening-fill.json").exists() and _requires_entry_card(
+            slot, original_assignment, root
+        ):
             opening = _restore_flat_paper_entry(
                 root,
                 slot=slot,

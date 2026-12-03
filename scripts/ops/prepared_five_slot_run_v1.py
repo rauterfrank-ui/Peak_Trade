@@ -26,6 +26,9 @@ from src.ops.btc_demo_bounded_host_v1 import BtcDemoHostStartV1
 from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.bundle_verifier_v1 import (
     verify_wallclock_evidence_bundle_v1,
 )
+from src.ops.current_mf_n5_isolated_lane_instance_topology_v1.constants_v1 import (
+    INITIAL_ASSIGNMENT_POLICY,
+)
 from src.ops.ranked_slot_run_source_v1 import (
     read_ranked_run_slot_v1,
     read_paper_entry_admission_v1,
@@ -140,6 +143,16 @@ def session_state_v1(archive, session, surface):
     return state
 
 
+def _planned_native_id(number, fixed_native, prepared_path):
+    if number == 3 or prepared_path is None:
+        return fixed_native
+    config = read(Path(prepared_path).parent / "slot.json")
+    if config.get("assignment_policy") != INITIAL_ASSIGNMENT_POLICY:
+        return fixed_native
+    require(config["lane"] == f"LANE_{number}", "FIVE_SLOT_FOREIGN_RANKING_LANE")
+    return read_ranked_run_slot_v1(config).instrument.venue_native_inst_id
+
+
 def prepare_v1(folder, *, now=None):
     folder = folder.resolve(strict=True)
     code = inspect_code_provenance_v1(REPO)
@@ -153,6 +166,7 @@ def prepare_v1(folder, *, now=None):
     for number, native, surface, offset, minutes in SLOTS:
         lane = folder / f"LANE_{number}"
         prepared = read(lane / "vorbereitung.json")
+        native = _planned_native_id(number, native, lane / "vorbereitung.json")
         producer = prepared["producer"]
         require(
             (
@@ -304,7 +318,15 @@ def verify_plan_v1(plan, *, code):
                 slot["producer"]["module"],
                 slot["producer"].get("mode"),
             )
-            == (n, native, surface, offset * 60, minutes * 60, MODULES[surface], MODES[surface])
+            == (
+                n,
+                _planned_native_id(n, native, slot.get("prepared")),
+                surface,
+                offset * 60,
+                minutes * 60,
+                MODULES[surface],
+                MODES[surface],
+            )
             for slot, (n, native, surface, offset, minutes) in zip(plan["slots"], SLOTS)
         ),
         "FIVE_SLOT_FIXED_PLAN_CHANGED",
