@@ -6909,7 +6909,7 @@
     {
       "path": "tests/ops/test_ranked_shadow_slot4_successor_v1.py",
       "before_sha256": null,
-      "sha256": "369574695e4bd303e4a9a0eee78a7d7a0b468efa9385b0fee477a2fc9a13941a"
+      "sha256": "3b098da8a13c9e11586ab9fd80878a402e108ec730d393c32d6795541262dd47"
     },
     {
       "path": "tests/ops/test_recommend_manual_only_workflows.py",

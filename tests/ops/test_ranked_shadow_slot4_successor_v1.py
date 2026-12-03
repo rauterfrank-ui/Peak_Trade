@@ -536,6 +536,76 @@ def _check_successor_entry(root, profile, slot, inventory, start, short):
     pytest.fail("No successor opening fill")
 
 
+def _check_successor_future_fx(root, profile, slot, inventory, start, short):
+    from decimal import Decimal
+    from tests.ops.test_ranked_shadow_first_purchase_v1 import RecordedQuotes, prepare_ranked_entry
+
+    class Quotes(RecordedQuotes):
+        future_fx = False
+
+        def get_json(self, path, query):
+            response = super().get_json(path, query)
+            if self.future_fx and query["instId"] == "USDC-USDT":
+                response.payload["data"][0]["ts"] = str(int((self.now + 1) * 1000))
+                response.body = json.dumps(response.payload).encode()
+            return response
+
+    quotes = Quotes(slot.instrument, start)
+    step, _, state, _, move = prepare_ranked_entry(
+        root,
+        profile,
+        slot,
+        inventory,
+        start=start,
+        price=Decimal("2"),
+        short=short,
+        transport=quotes,
+    )
+    state.typed_volatility_cmc_binding_host = None
+    state.mid_prices = []
+
+    def observe(index):
+        quotes.now = start + index * 0.2
+        quotes.mark = Decimal("2") + (-1 if short else 1) * index * move
+        return step(index)
+
+    for index in range(8):
+        cycle = observe(index).bridge_cycle
+        if cycle and cycle.get("ranked_first_hit"):
+            first = cycle["ranked_first_hit"]["body"]
+            break
+    else:
+        pytest.fail("Missing initial successor direction confirmation")
+    assert not state.fill_ledger
+    latest = root / state.session_id / "instrument-cards" / slot.lane_id / "latest.json"
+    before = latest.read_bytes()
+    assert json.loads(before)["body"]["version"] == first["card_version"]
+
+    quotes.future_fx = True
+    refused = observe(index + 1)
+    assert refused.bridge_cycle is None
+    assert refused.labels["deferred_card"]["reasons"] == ["ZKP_PAPER_SOURCE_STALE_OR_FUTURE"]
+    rejected_poll = root / state.session_id / str(index + 1)
+    fx = json.loads((rejected_poll / "card-fx.json").read_bytes())["data"][0]
+    assert fx["instId"] == "USDC-USDT" and fx["idxPx"] == quotes.usdt_per_usdc
+    assert int(fx["ts"]) / 1000 > quotes.now + 0.05  # Decision clock in prepare_ranked_entry.
+    assert not (rejected_poll / "card-inputs.json").exists()
+    assert state.card_confirmation is None and not state.fill_ledger
+    assert latest.read_bytes() == before
+
+    quotes.future_fx = False
+    restarted = observe(index + 2).bridge_cycle["ranked_first_hit"]["body"]
+    assert restarted["assignment"] == first["assignment"] == slot.reference()
+    assert restarted["market_sequence"] == first["market_sequence"] + 2
+    assert restarted["card_version"] != first["card_version"]
+    side_state = "bear_confirmation_state" if short else "bull_confirmation_state"
+    assert restarted["confirmation"][side_state]["distinct_confirmation_observation_count"] == 1
+    assert not state.fill_ledger
+    opening = observe(index + 3).bridge_cycle
+    assert opening["fill"]["side"] == ("SELL" if short else "BUY")
+    assert state.fill_ledger == [opening["fill"]]
+
+
 @pytest.mark.parametrize("short", [False, True], ids=["long", "short"])
 def test_scoped_shadow_rotation(tmp_path, monkeypatch, short):
     original_dir = tmp_path / "original"
@@ -887,17 +957,12 @@ def test_scoped_shadow_rotation(tmp_path, monkeypatch, short):
     )
     assert gate.ok
     selected.require_binding_v1(gate.bound)
-    _check_successor_entry(
-        tmp_path / "successor-entry",
-        path,
-        selected,
-        dict(
-            sample._perp(successor.TARGET.native_id, base=successor.TARGET.base, ct_val="1"),
-            maxMktSz="1000",
-        ),
-        now,
-        short,
+    inventory = dict(
+        sample._perp(successor.TARGET.native_id, base=successor.TARGET.base, ct_val="1"),
+        maxMktSz="1000",
     )
+    _check_successor_entry(tmp_path / "successor-entry", path, selected, inventory, now, short)
+    _check_successor_future_fx(tmp_path / "future-fx", path, selected, inventory, now, short)
     assert successor.recorded_shadow_rank_matches_v1(selected.reference(), successor.TARGET)
     assert not successor.recorded_shadow_rank_matches_v1(
         dict(selected.reference(), selected_rank=4), successor.TARGET
