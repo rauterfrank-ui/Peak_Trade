@@ -241,6 +241,7 @@ class CanonicalMetaLearningRequestV1:
 
 
 _REPLICATION_QUESTION = "REPLICATE_UNRESOLVED_MODELED_PAIR"
+HISTORICAL_ETH_FUNCTIONAL_WALK_FORWARD_V1 = "historical_eth_adaptive_ma_walk_forward.v1"
 _PANEL_REPLICATION_QUESTION = "REPLICATE_DAY_SENSITIVE_MODELED_PAIR"
 _WINDOW_REPLICATION_QUESTION = "REPLICATE_SELECTION_ABOVE_COMMON_REFERENCE_ON_DISTINCT_WINDOW"
 
@@ -487,11 +488,20 @@ def build_canonical_meta_learning_v1(
             for gap in gap_records
         ):
             raise MetaLearningValidationError("REALITY_GAP_FAILURE_REQUIRES_BOUND_OBSERVATION")
+    # This protocol measures the modeled MA selection procedure. Its receipt
+    # supplies no independent economic outcome, including on historical replay.
+    functional_ids = {
+        unit["experiment_id"]
+        for unit in bound_units
+        if unit["experiment_identity"]["strategy_identity"]
+        == HISTORICAL_ETH_FUNCTIONAL_WALK_FORWARD_V1
+    }
+    eligible_units = [unit for unit in bound_units if unit["experiment_id"] not in functional_ids]
     pair_results, cohorts = _partition_comparable_cohorts(
-        bound_units, request.compatibility_contract, created_at
+        eligible_units, request.compatibility_contract, created_at
     )
     questions = _evaluate_questions(
-        bound_units=bound_units,
+        bound_units=eligible_units,
         cohorts=cohorts,
         failure_records=failure_records,
         gap_records=gap_records,
@@ -499,7 +509,7 @@ def build_canonical_meta_learning_v1(
     )
     if request.offline_pair_receipt is not None:
         questions.append(
-            _offline_replication_question(request.offline_pair_receipt, bound_units, created_at)
+            _offline_replication_question(request.offline_pair_receipt, eligible_units, created_at)
         )
     research_proposals = _collect_proposals(questions)
     input_lineage = {
@@ -518,6 +528,8 @@ def build_canonical_meta_learning_v1(
         "identity_digests": [item["identity_digest"] for item in bound_units],
         "reality_gap_record_ids": [item["reality_gap_record_id"] for item in gap_records],
     }
+    if functional_ids:
+        input_lineage["functional_only_experiment_ids"] = sorted(functional_ids)
     body = {
         "autonomous_champion_swap": AUTONOMOUS_CHAMPION_SWAP,
         "autonomous_promotion": AUTONOMOUS_PROMOTION,

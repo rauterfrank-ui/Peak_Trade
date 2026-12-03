@@ -235,7 +235,7 @@ def _searches(request, identity, policy, params):
     )
 
 
-def _baseline(path, search, *, bars, cfg, request, horizon, policy):
+def _baseline(path, search, *, bars, cfg, request, horizon, policy, admission_mode):
     if not path.exists():
         (baseline,) = (row for row in search["candidates"] if row["status"] == "PROPOSED")
         measured = measure_native_research_champion_v1(
@@ -249,7 +249,7 @@ def _baseline(path, search, *, bars, cfg, request, horizon, policy):
             market_universe=request.market_universe,
             robustness_policy=policy,
             created_at=request.times.baseline_measurement,
-            instrument_admission_mode=_instrument_admission(request),
+            instrument_admission_mode=admission_mode,
         )
         publish_v1(
             path,
@@ -520,7 +520,10 @@ def _run_research(
     campaign_history=(),
     campaign_regions=(),
     allow_unmeasured_reality_gap=False,
+    admission_mode=None,
 ):
+    if admission_mode is None:
+        admission_mode = _instrument_admission(request)
     admission = dict(
         validate_canonical_optimization_universe_learning_input_v1(
             CanonicalOptimizationUniverseLearningInputRequestV1(evidence)
@@ -605,7 +608,7 @@ def _run_research(
             cfg,
             instrument_id=request.instrument_id,
             bars=bars,
-            instrument_admission_mode=_instrument_admission(request),
+            instrument_admission_mode=admission_mode,
         ),
     )
     policy = canonical_robustness_policy_v1()
@@ -675,6 +678,7 @@ def _run_research(
             gaps=gaps,
             horizon=horizon,
             policy=policy,
+            admission_mode=admission_mode,
             follow_up_times=profile.follow_up_times if profile is not None else None,
             campaign_history=campaign_history,
             campaign_meta=campaign_meta,
@@ -698,6 +702,7 @@ def _execute(
     gaps,
     horizon,
     policy,
+    admission_mode,
     follow_up_times,
     campaign_history,
     campaign_meta,
@@ -709,6 +714,7 @@ def _execute(
     champion, measurements = _baseline(
         workspace.safe_path_v1("baseline.json"),
         baseline,
+        admission_mode=admission_mode,
         bars=bars,
         cfg=cfg,
         request=request,
@@ -727,7 +733,7 @@ def _execute(
         observed_surface=request.observed_surface,
         threshold_policy_digest=request.threshold_policy_digest,
         robustness_policy=policy,
-        instrument_admission_mode=_instrument_admission(request),
+        instrument_admission_mode=admission_mode,
         allow_unmeasured_reality_gap=allow_unmeasured_reality_gap,
         experiment_memory_store=CanonicalExperimentMemoryStoreV1(
             workspace.safe_path_v1("experiments")

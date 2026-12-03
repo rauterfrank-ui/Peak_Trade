@@ -666,3 +666,36 @@ def test_archived_gap_failure_cannot_enter_without_its_observation():
                 reality_gap_records=(),
             )
         )
+
+
+def test_historical_eth_functional_reports_do_not_count_toward_meta_claims():
+    functional = tuple(
+        _identity(seed=seed, strategy_identity="historical_eth_adaptive_ma_walk_forward.v1")
+        for seed in range(3)
+    )
+    ordinary = (_identity(seed=21), _identity(seed=22))
+    policy = canonical_meta_learning_policy_v1()
+
+    def evaluate(identities):
+        return canonical_record_payload_v1(
+            build_canonical_meta_learning_v1(_request(identities=identities, policy=policy))
+        )
+
+    only = evaluate(functional)
+    assert (
+        only["input_lineage"]["functional_only_experiment_ids"]
+        == only["input_lineage"]["experiment_ids"]
+    )
+    assert only["comparable_cohorts"] == []
+    assert only["research_proposals"] == []
+    assert all(question["sample_size"] == 0 for question in only["questions"])
+
+    mixed = evaluate(ordinary + functional)
+    reference = evaluate(ordinary)
+    for field in (
+        "comparable_cohorts",
+        "comparison_pair_results",
+        "questions",
+        "research_proposals",
+    ):
+        assert mixed[field] == reference[field]
