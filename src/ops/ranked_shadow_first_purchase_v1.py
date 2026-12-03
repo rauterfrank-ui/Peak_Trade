@@ -82,7 +82,7 @@ from trading.master_v2.mv2_offline_boundary_dynamic_price_context_v1 import (
 BOOK_FILL_SCOPE = ("LANE_4", "CSOPSKHYNIX2L-USDT-SWAP")
 
 
-def _native_constraints(inventory, instrument):
+def _native_constraints(inventory, instrument, *, global_assignment=False):
     native = instrument.venue_native_inst_id
     row = _one(inventory, native)
     if (
@@ -93,17 +93,24 @@ def _native_constraints(inventory, instrument):
         row["ctValCcy"],
         row["uly"],
     ) != (
-        "SWAP",
+        instrument.instrument_type if global_assignment else "SWAP",
         "linear",
         "live",
-        "USDT",
+        instrument.settlement_currency if global_assignment else "USDT",
         instrument.base_currency,
-        f"{instrument.base_currency}-USDT",
+        f"{instrument.base_currency}-{instrument.quote_currency}"
+        if global_assignment
+        else f"{instrument.base_currency}-USDT",
     ):
         raise ValueError("SHADOW_FIRST_PURCHASE_NATIVE_METADATA_MISMATCH")
     size, lot, minimum, tick = (
         _decimal(row[k], positive=True) for k in ("ctVal", "lotSz", "minSz", "tickSz")
     )
+    if global_assignment and (
+        instrument.contract_value_currency != instrument.base_currency
+        or _decimal(row.get("ctMult") or "1", positive=True) != 1
+    ):
+        raise ValueError("SHADOW_FIRST_PURCHASE_CONTRACT_UNIT_MISMATCH")
     if (size, lot, minimum, tick) != tuple(
         map(
             Decimal,
@@ -130,7 +137,7 @@ def _native_constraints(inventory, instrument):
     )
 
 
-def _cost_limit(state, market, native, mark, side, stop_distance, available, loss):
+def _cost_limit(state, market, native, mark, side, stop_distance, available, loss, *, lane):
     """Find the largest lot affordable on both sides of this book, before original CRS."""
     return ranked_shadow_book_cost_limit_v1(
         state.portfolio.model.params,
@@ -143,11 +150,23 @@ def _cost_limit(state, market, native, mark, side, stop_distance, available, los
         stop_distance,
         available,
         loss,
+        lane=lane,
     )
 
 
 def ranked_shadow_book_cost_limit_v1(
-    params, book, funding_payload, native_id, native, mark, side, stop_distance, available, loss
+    params,
+    book,
+    funding_payload,
+    native_id,
+    native,
+    mark,
+    side,
+    stop_distance,
+    available,
+    loss,
+    *,
+    lane,
 ):
     fee, slip = (
         v / 10000
@@ -156,7 +175,7 @@ def ranked_shadow_book_cost_limit_v1(
             params.slippage_bps,
         )
     )
-    opening_fee = fee if native_id == BOOK_FILL_SCOPE[1] else Decimal(0)
+    opening_fee = fee if (lane, native_id) == BOOK_FILL_SCOPE else Decimal(0)
     funding = _one(funding_payload, native_id)
     floor, ceiling = map(_decimal, (funding["minFundingRate"], funding["maxFundingRate"]))
     if not floor <= _decimal(funding["fundingRate"]) <= ceiling or not (0 <= fee and 0 <= slip < 1):
@@ -318,7 +337,9 @@ class RankedShadowEntryCardV1:
             instrument_id=market.canonical_id,
             venue_native_id=market.native_id,
         )
-        budget = ranked_shadow_slot_budget_v1(self.state, lane, entry.policy, valuation)
+        budget = ranked_shadow_slot_budget_v1(
+            self.state, lane, entry.policy, valuation, assignment=admission
+        )
         available = Decimal(budget["available_amount"])
         _, limit = _entry_limit_usdc(config, available, entry.policy, False)
         return dict(
@@ -394,7 +415,11 @@ class RankedShadowEntryCardV1:
 
     def measure_sides_v1(self):
         body, market, entry = self.body, self.market, self.entry
-        native = _native_constraints(entry.inventory, entry.assignment.instrument)
+        native = _native_constraints(
+            entry.inventory,
+            entry.assignment.instrument,
+            global_assignment=entry.assignment.global_assignment,
+        )
         mark = _decimal(
             market.source_observations["mark"].payload["data"][0]["markPx"], positive=True
         )
@@ -412,6 +437,7 @@ class RankedShadowEntryCardV1:
                     self.distance,
                     Decimal(body["entry_limit_usdc"]) / fx,
                     min(available, entry.policy.per_slot_test_loss_limit / fx),
+                    lane=entry.assignment.lane_id,
                 )
                 sides[side] = dict(eligible=True, capacity_contracts=str(capacity), reasons=[])
             except ValueError as exc:
@@ -532,7 +558,9 @@ def _verified_ranked_swap_sources(evidence_root, slot, session, tick):
     hashes = tick["swap_public_facts"]["source_sha256"]
     instrument = slot.instrument
     expected = swap_queries_v1(
-        instrument.venue_native_inst_id, f"{instrument.base_currency}-{instrument.quote_currency}"
+        instrument.venue_native_inst_id,
+        f"{instrument.base_currency}-{instrument.quote_currency}",
+        instrument_type=instrument.instrument_type,
     )
     if hashes.keys() != expected.keys() or receipts.keys() != expected.keys():
         raise ValueError("SHADOW_FIRST_HIT_SOURCE_CHANGED")
@@ -613,7 +641,7 @@ def _verified_ranked_cycle_card(evidence_root, slot, session, tick, cycle):
     ):
         raise ValueError("SHADOW_FIRST_HIT_CARD_CHANGED")
     instrument = slot.instrument
-    windows = ranked_card_window_queries_v1(instrument.venue_native_inst_id)
+    windows = ranked_card_window_queries_v1(instrument.venue_native_inst_id, assignment=slot)
     if inputs["windows"].keys() != windows.keys():
         raise ValueError("SHADOW_FIRST_HIT_SOURCE_CHANGED")
     window_dir = relative.parent.parent / component(inputs["window_directory"])
@@ -1271,7 +1299,9 @@ class RankedShadowFirstPurchaseV1:
                 state, admission, session_id=state.session_id, now=now
             )
             (position,) = observed.positions
-            native = _native_constraints(self.inventory, admission.instrument)
+            native = _native_constraints(
+                self.inventory, admission.instrument, global_assignment=admission.global_assignment
+            )
             side = action["intended_side"]
             quantity = Decimal(action["intended_quantity"]) / native.contract_multiplier
             signed = position.signed_quantity
@@ -1429,7 +1459,9 @@ class RankedShadowFirstPurchaseV1:
             raise ValueError(valuation["reason"])
         fx, mark = map(Decimal, (valuation["usdc_per_usdt"], valuation["mark_usdt_per_base"]))
         slot = self.assignment.lane_id
-        budget = ranked_shadow_slot_budget_v1(state, slot, self.policy, valuation)
+        budget = ranked_shadow_slot_budget_v1(
+            state, slot, self.policy, valuation, assignment=admission
+        )
         available_usdc = Decimal(budget["available_amount"])
         use_book_fill = (slot, market.native_id) == BOOK_FILL_SCOPE
         raw_limit, entry_limit = _entry_limit_usdc(
@@ -1445,7 +1477,9 @@ class RankedShadowFirstPurchaseV1:
         available = available_usdc / fx
         loss = min(available, self.policy.per_slot_test_loss_limit / fx)
         side = opening_order_side_v1(direction)
-        native = _native_constraints(self.inventory, admission.instrument)
+        native = _native_constraints(
+            self.inventory, admission.instrument, global_assignment=admission.global_assignment
+        )
         prices = build_mv2_offline_boundary_dynamic_price_context_v1(
             mark_price=mark,
             selected_side=direction.upper(),
@@ -1464,6 +1498,7 @@ class RankedShadowFirstPurchaseV1:
             abs(mark - prices.protective_stop_price),
             entry_limit / fx,
             loss,
+            lane=slot,
         )
         context = default_offline_replay_capital_context_v0(
             instrument_id=state.instrument_id,
@@ -1591,7 +1626,9 @@ class RankedShadowFirstPurchaseV1:
             _check_book_fill(entry, native, now)
         if json.loads(self.config.read_bytes()) != config:
             raise ValueError("SHADOW_FIRST_PURCHASE_CONFIG_CHANGED")
-        if budget != ranked_shadow_slot_budget_v1(state, slot, self.policy, valuation):
+        if budget != ranked_shadow_slot_budget_v1(
+            state, slot, self.policy, valuation, assignment=admission
+        ):
             raise ValueError("SHADOW_FIRST_PURCHASE_BUDGET_CHANGED")
         envelope = bind_final_order_envelope_from_venue_plan_v1(
             plan,
@@ -1600,7 +1637,12 @@ class RankedShadowFirstPurchaseV1:
             creation_epoch=epoch,
         )
         bound_entry = bind_shadow_slot_entry_budget_v1(
-            state=state, bound=bound, budget=budget, entry=entry, sizing=sizing_binding
+            state=state,
+            bound=bound,
+            budget=budget,
+            entry=entry,
+            sizing=sizing_binding,
+            assignment=admission,
         )
         receipt.update(
             status="PLAN_BOUND",

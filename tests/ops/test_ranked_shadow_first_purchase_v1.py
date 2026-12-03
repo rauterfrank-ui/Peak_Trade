@@ -499,6 +499,7 @@ def check_csop_slot4_sequence(
 class RecordedQuotes:
     def __init__(self, instrument, now):
         self.venue_instrument_id = instrument.venue_native_inst_id
+        self.instrument_type = instrument.instrument_type
         self.base = instrument.base_currency
         self.tick = D(instrument.tick_size)
         self.book_mid_offset = D(0)
@@ -512,7 +513,9 @@ class RecordedQuotes:
         self.other_book = False
 
     def get_json(self, path, query):
-        row = dict(instId=query["instId"], instType="SWAP", ts=str(int(self.now * 1000)))
+        row = dict(
+            instId=query["instId"], instType=self.instrument_type, ts=str(int(self.now * 1000))
+        )
         if row["instId"] == "USDC-USDT":
             row.update(idxPx=self.usdt_per_usdc)
             if self.before_card_fx:
@@ -773,6 +776,155 @@ def ranked_config(tmp_path, monkeypatch, row, scope):
         )
     )
     return config, assignment
+
+
+@pytest.mark.parametrize("count", [1, 4])
+@pytest.mark.parametrize("kind", ["SWAP", "FUTURES"])
+def test_rotated_global_shadow_requires_fresh_card_before_booking(tmp_path, count, kind):
+    from src.ops.current_mf_n5_durable_lane_assignment_persistence_v1.persistence_v1 import (
+        load_completed_selection_publication_v1,
+    )
+    from src.ops.current_mf_n5_isolated_lane_instance_topology_v1.constants_v1 import (
+        INITIAL_ASSIGNMENT_POLICY,
+    )
+    from src.ops.productive_futures_ranking_producer_v1.models_v1 import (
+        ProductiveFuturesRankingSnapshotV1,
+    )
+    from src.ops.productive_futures_ranking_producer_v1.persistence_v1 import (
+        load_and_validate_ranking_snapshot_v1,
+        persist_ranking_bundle_atomic_v1,
+    )
+    from src.ops.productive_futures_ranking_producer_v1.single_writer_v1 import (
+        ProductiveRankingSingleWriterV1,
+    )
+    from tests.ops.test_checked_lane_selection_publication_v1 import (
+        DurableLaneAssignmentSingleWriterV1,
+        checkpoint_root_for,
+        publication,
+        _membership,
+        _replacement,
+    )
+
+    native = "SOL-USDT-SWAP" if kind == "SWAP" else "SOL-USDT-310919"
+    row = dict(
+        _perp(native, base="SOL", ct_val="2", exp="" if kind == "SWAP" else "1947542400000"),
+        instType=kind,
+        maxMktSz="1000",
+        lotSz="0.1",
+        minSz="0.2",
+    )
+    incumbents = [
+        _perp(f"{base}-USDT-SWAP", base=base) for base in ["ADA", "LINK", "APT", "XRP"][:count]
+    ]
+    chain = _build_chain(tmp_path, [*incumbents, row])
+    snapshot = load_and_validate_ranking_snapshot_v1(
+        chain["ranking_root"], expected_repository_sha=REPO_SHA
+    ).snapshot
+    rank = snapshot.to_dict()
+    members = [
+        c.canonical_instrument_id for c in snapshot.ranked_candidates if c.venue_native_id != native
+    ]
+    topology = tmp_path / "topology"
+    lane = f"LANE_{count}"
+    writer = DurableLaneAssignmentSingleWriterV1(checkpoint_root_for(topology))
+
+    def config(selected, rank_root):
+        receipt = load_completed_selection_publication_v1(topology)
+        return dict(
+            session_id="rotation-test",
+            lane=lane,
+            surface="SHADOW",
+            authority="NONE",
+            assignment_policy=INITIAL_ASSIGNMENT_POLICY,
+            native_instrument_id=selected.venue_native_id,
+            canonical_instrument_id=selected.instrument_id,
+            n5_source=dict(
+                topology_root=str(topology),
+                ranking_root=str(rank_root),
+                universe_root=str(chain["universe_root"]),
+                repository_sha=REPO_SHA,
+                transition_id=receipt["transition_id"],
+                selection_id=selected.selection_id,
+                selection_digest=selected.integrity_digest,
+            ),
+        )
+
+    now = OBSERVED_UNIX + 4000
+    writer.acquire()
+    try:
+        initial = publication.publish_checked_lane_selections_v1(
+            membership=_membership(rank, members),
+            ranking_snapshot=rank,
+            topology_state_root_base=topology,
+            writer=writer,
+            repository_sha=REPO_SHA,
+            producer_observed_at_unix=OBSERVED_UNIX,
+        )
+        old_config = config(initial.selections[lane], chain["ranking_root"])
+        previous = selection.read_ranked_run_slot_v1(old_config)
+        options, changed, _, _ = _replacement((topology, writer, rank), initial, now)
+        assert changed == lane
+        from datetime import datetime, timezone
+
+        replacement_rank = (
+            replace(
+                ProductiveFuturesRankingSnapshotV1.from_dict(options["ranking_snapshot"]),
+                event_time=datetime.fromtimestamp(now, timezone.utc).isoformat(),
+            )
+            .with_integrity_digest()
+            .to_dict()
+        )
+        options.update(
+            ranking_snapshot=replacement_rank,
+            membership=_membership(
+                replacement_rank,
+                list(options["membership"].ordered_instrument_ids),
+                bootstrap=False,
+                prior=initial.topology.membership_instance_id,
+            ),
+            repository_sha=REPO_SHA,
+        )
+        updated = publication.publish_checked_lane_selections_v1(**options)
+    finally:
+        writer.release()
+    rank_root = tmp_path / "successor-ranking"
+    rank_writer = ProductiveRankingSingleWriterV1(
+        state_root=rank_root, writer_identity="test_rank", session_id="rotation-test"
+    )
+    rank_writer.acquire(now_unix=now)
+    try:
+        persist_ranking_bundle_atomic_v1(
+            state_root=rank_root,
+            writer=rank_writer,
+            snapshot=ProductiveFuturesRankingSnapshotV1.from_dict(options["ranking_snapshot"]),
+            evidence={"ok": True, "capability_id": "CAPABILITY_2_2"},
+        )
+    finally:
+        rank_writer.release()
+    with pytest.raises(ValueError, match="PUBLICATION_MISMATCH"):
+        selection.read_ranked_run_slot_v1(old_config)
+    cfg = config(updated.selections[lane], rank_root)
+    path = tmp_path / "slot.json"
+    path.write_text(json.dumps(cfg))
+    assigned = selection.read_ranked_run_slot_v1(cfg)
+    assert assigned.selection.venue_native_id == native
+    assert assigned.transition_id != previous.transition_id
+    observations = []
+    cycles, state, _ = exercise_ranked_entry(
+        tmp_path,
+        path,
+        assigned,
+        row,
+        short=False,
+        start=now,
+        price=D("2.00"),
+        observations=observations,
+    )
+    assert len(state.fill_ledger) == 1, str(observations[-1][0])
+    purchase = next(c["ranked_shadow_first_purchase"] for c in cycles if c.get("fill_id"))
+    assert purchase["entry"]["n5_assignment"] == assigned.reference()
+    assert purchase["entry"]["selection_integrity_digest"] != previous.selection.integrity_digest
+    assert state.fill_ledger[0]["instrument_id"] == assigned.selection.instrument_id
 
 
 def test_pieverse_book_uses_grid_from_renewed_admission(tmp_path, monkeypatch):

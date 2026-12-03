@@ -32,16 +32,32 @@ def inspect_ranked_shadow_entry_selection_v1(config_path, *, now, session_id=Non
 
 
 def _selection_context(config, session_id, assignment):
-    scope = require_i17_shadow_instrument_v1((config["native_instrument_id"],))
+    current = read_ranked_run_slot_v1(config)
+    if current.global_assignment:
+        instrument = current.instrument
+        if current.lane_id not in ("LANE_1", "LANE_4") or instrument.instrument_type not in (
+            "SWAP",
+            "FUTURES",
+        ):
+            raise ValueError("SHADOW_ENTRY_SESSION_SCOPE_MISMATCH")
+        identity = (
+            current.lane_id,
+            instrument.canonical_instrument_id,
+            instrument.venue_native_inst_id,
+        )
+    else:
+        scope = require_i17_shadow_instrument_v1((config["native_instrument_id"],))
+        if scope.instrument_type != "SWAP":
+            raise ValueError("SHADOW_ENTRY_SESSION_SCOPE_MISMATCH")
+        identity = (scope.lane_id, scope.canonical_id, scope.native_id)
     if (
-        scope.instrument_type != "SWAP"
-        or (config["lane"], config["canonical_instrument_id"], config["surface"])
-        != (scope.lane_id, scope.canonical_id, "SHADOW")
+        (config["lane"], config["canonical_instrument_id"], config["native_instrument_id"])
+        != identity
+        or config["surface"] != "SHADOW"
         or not config["session_id"]
         or (session_id is not None and config["session_id"] != session_id)
     ):
         raise ValueError("SHADOW_ENTRY_SESSION_SCOPE_MISMATCH")
-    current = read_ranked_run_slot_v1(config)
     if assignment is not None and assignment.reference() != current.reference():
         raise ValueError("SHADOW_ENTRY_N5_ASSIGNMENT_CHANGED")
     return current, read_shadow_entry_admission_v1(config, current)
@@ -140,13 +156,20 @@ def ranked_shadow_positions_from_snapshot_v1(snapshot, assignment, *, session_id
     )
 
     instrument = assignment.instrument
-    scope = require_i17_shadow_instrument_v1((instrument.venue_native_inst_id,))
-    if (
-        assignment.lane_id != scope.lane_id
-        or instrument.canonical_instrument_id != scope.canonical_id
-        or scope.instrument_type != "SWAP"
-    ):
-        raise ValueError("SHADOW_PORTFOLIO_SCOPE_MISMATCH")
+    if getattr(assignment, "global_assignment", False):
+        if assignment.lane_id not in ("LANE_1", "LANE_4") or instrument.instrument_type not in (
+            "SWAP",
+            "FUTURES",
+        ):
+            raise ValueError("SHADOW_PORTFOLIO_SCOPE_MISMATCH")
+    else:
+        scope = require_i17_shadow_instrument_v1((instrument.venue_native_inst_id,))
+        if (
+            assignment.lane_id != scope.lane_id
+            or instrument.canonical_instrument_id != scope.canonical_id
+            or scope.instrument_type != "SWAP"
+        ):
+            raise ValueError("SHADOW_PORTFOLIO_SCOPE_MISMATCH")
     if snapshot["orders_submitted"] is not False or snapshot["broker_writes"] is not False:
         raise ValueError("SHADOW_PORTFOLIO_ORIGINAL_REQUIRED")
     rows = snapshot["state"]["positions"]
@@ -156,8 +179,8 @@ def ranked_shadow_positions_from_snapshot_v1(snapshot, assignment, *, session_id
     positions = []
     for name, row in rows.items():
         if (name, row["instrument_id"], instrument.contract_value_currency) != (
-            scope.canonical_id,
-            scope.canonical_id,
+            instrument.canonical_instrument_id,
+            instrument.canonical_instrument_id,
             instrument.base_currency,
         ):
             raise ValueError("SHADOW_POSITION_INSTRUMENT_OR_UNIT_MISMATCH")
@@ -233,7 +256,7 @@ def resolve_ranked_shadow_entry_selection_v1(
         or json.loads(original) != response.payload
         or response.status != 200
         or response.payload.get("code") != "0"
-        or row.get("instType") != "SWAP"
+        or row.get("instType") != admission.instrument.instrument_type
         or float(row["markPx"]) != market.mark
         or not market.mark > 0
         or int(row["ts"]) / 1000 != market.market_event_unix
@@ -243,7 +266,7 @@ def resolve_ranked_shadow_entry_selection_v1(
             "/api/v5/public/mark-price",
             dict(
                 path=response.path,
-                query={"instId": native, "instType": "SWAP"},
+                query={"instId": native, "instType": admission.instrument.instrument_type},
                 sha256=checksum,
                 received_at_unix=market.mark_acquired_unix,
             ),
@@ -267,7 +290,7 @@ def resolve_ranked_shadow_entry_selection_v1(
         mark_price_by_native_id={native: row["markPx"]},
     )
     evidence = gate.evidence.to_dict()
-    if native == "PIEVERSE-USDT-SWAP":
+    if not current.global_assignment and native == "PIEVERSE-USDT-SWAP":
         from src.ops.ranked_shadow_slot4_rotation_v1 import retain_slot4_observation_v1
 
         retain_slot4_observation_v1(state, current, observed, "entry")

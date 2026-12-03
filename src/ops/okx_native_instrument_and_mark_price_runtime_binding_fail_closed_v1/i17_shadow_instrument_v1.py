@@ -58,8 +58,8 @@ def recorded_i17_shadow_instrument_v1(
     return current
 
 
-def swap_queries_v1(native, underlying):
-    exact = {"instId": native, "instType": "SWAP"}
+def swap_queries_v1(native, underlying, *, instrument_type="SWAP"):
+    exact = {"instId": native, "instType": instrument_type}
     return {
         "index": ("/api/v5/market/index-tickers", {"instId": underlying}),
         "funding": ("/api/v5/public/funding-rate", {"instId": native}),
@@ -77,6 +77,11 @@ SLOT4_SUCCESSOR_CARD_NATIVE_ID = "CSOPSKHYNIX2L-USDT-SWAP"
 
 
 def requires_ranked_shadow_card_v1(native, ranked_entry, ranked_swap_observation):
+    slot = getattr(ranked_entry, "assignment", None)
+    if getattr(slot, "global_assignment", False):
+        if slot.lane_id not in ("LANE_1", "LANE_4") or native != slot.selection.venue_native_id:
+            raise ValueError("SHADOW_CARD_SLOT_MISMATCH")
+        return True
     if native in RANKED_CARD_NATIVE_IDS:
         return True
     if native != SLOT4_SUCCESSOR_CARD_NATIVE_ID:
@@ -90,8 +95,14 @@ def requires_ranked_shadow_card_v1(native, ranked_entry, ranked_swap_observation
     )
 
 
-def ranked_card_window_queries_v1(native):
-    if native not in RANKED_CARD_NATIVE_IDS and native != SLOT4_SUCCESSOR_CARD_NATIVE_ID:
+def ranked_card_window_queries_v1(native, *, assignment=None):
+    if getattr(assignment, "global_assignment", False):
+        if (
+            assignment.lane_id not in ("LANE_1", "LANE_4")
+            or assignment.selection.venue_native_id != native
+        ):
+            raise ValueError("SHADOW_CARD_SLOT_MISMATCH")
+    elif native not in RANKED_CARD_NATIVE_IDS and native != SLOT4_SUCCESSOR_CARD_NATIVE_ID:
         return {}
     from src.ops.full_core_live_path_composition_root_v1.current_productive_g17_pt1m_mark_sample_adapter_v1 import (
         mark_history_get_query_v1,

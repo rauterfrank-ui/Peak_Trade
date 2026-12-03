@@ -149,6 +149,32 @@ for lane in ("LANE_1", "LANE_2", "LANE_4", "LANE_5"):
             for i in u.instruments
         ),
     }
+    if assignment.global_assignment:
+        # Only the topology publisher may assign a generation against a new ranking.
+        # Repinning the previous symbol here could resurrect a superseded generation.
+        current = (rank.ranking_snapshot_id, rank.integrity_digest, u.snapshot_id) == (
+            orig.ranking_snapshot_id,
+            orig.ranking_integrity_digest,
+            assignment.universe_id,
+        )
+        if current:
+            try:
+                assignment.require_current_v1(time())
+            except ValueError as exc:
+                entry.update(status="CAP23_DENIED", reason=str(exc))
+            else:
+                entry.update(
+                    status="CAP23_ACTIVE",
+                    current_rank=orig.selected_rank,
+                    selection_root=str(assignment.selection_root),
+                    selection_id=orig.selection_id,
+                    selection_digest=orig.integrity_digest,
+                    valid_until=orig.valid_until,
+                )
+        else:
+            entry.update(status="CAP23_DENIED", reason="CURRENT_GLOBAL_LANE_PUBLICATION_REQUIRED")
+        findings["shadow_slots" if cfg["surface"] == "SHADOW" else "paper_slots"].append(entry)
+        continue
     candidates = [
         c.rank
         for c in rank.ranked_candidates

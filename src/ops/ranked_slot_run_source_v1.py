@@ -38,6 +38,7 @@ class RankedRunSlotV1:
     transition_id: str
     selection_root: Path | None = None
     predecessor: dict | None = None
+    global_assignment: bool = False
 
     def reference(self):
         s = self.selection
@@ -195,6 +196,7 @@ def _read_ranked_run_slot_v1(config, *, fixed_original_only):
         receipt["transition_id"],
         Path(slot.lane_state_root),
         predecessor,
+        global_assignment,
     )
 
 
@@ -268,6 +270,21 @@ def _read_ranked_entry_admission_v1(config, original, *, field, surface):
 
     prior = original.selection
     lane_root = Path(source["selection_root"])
+    if original.global_assignment:
+        publication = config["n5_source"]
+        if (
+            config["surface"] != surface
+            or source["occupancy"] != original.reference()
+            or lane_root != original.selection_root
+            or source["selection_digest"] != prior.integrity_digest
+            or source.get("repository_sha", prior.repository_sha) != prior.repository_sha
+            or any(
+                Path(source[k]).resolve(strict=True) != Path(publication[k]).resolve(strict=True)
+                for k in ("ranking_root", "universe_root")
+            )
+        ):
+            raise ValueError(f"{field.upper()}_GLOBAL_GENERATION_MISMATCH")
+        return original
     if (
         config["surface"] != surface
         or source["occupancy"] != original.reference()
@@ -344,7 +361,12 @@ def _read_ranked_entry_admission_v1(config, original, *, field, surface):
     ):
         raise ValueError(f"{field.upper()}_POLICY_MISMATCH")
     return RankedRunSlotV1(
-        original.lane_id, s, rows[0], universe.snapshot_id, original.transition_id, lane_root
+        original.lane_id,
+        s,
+        rows[0],
+        universe.snapshot_id,
+        original.transition_id,
+        lane_root,
     )
 
 
@@ -366,9 +388,17 @@ def read_recorded_paper_slot_v1(profile):
     entry = profile.get("paper_entry_admission")
     if (entry is None) != (admission is None):
         raise ValueError("RANKED_PAPER_ENTRY_ARCHIVE_INCOMPLETE")
+    global_assignment = config.get("assignment_policy") == INITIAL_ASSIGNMENT_POLICY
+    original_rank = original["selected_rank"] if global_assignment else int(lane.split("_")[1])
+    if global_assignment and (
+        type(original_rank) is not int
+        or original_rank < 1
+        or (entry is not None and entry != original)
+    ):
+        raise ValueError("RANKED_PAPER_ARCHIVE_IDENTITY_MISMATCH")
     expected = dict(
         lane_id=lane,
-        selected_rank=int(lane.split("_")[1]) if entry is None else entry["selected_rank"],
+        selected_rank=original_rank if entry is None else entry["selected_rank"],
         canonical_instrument_id=slot.instrument_id,
         venue_native_id=slot.native_id,
         selection_id=bound["selection_id"],
@@ -385,7 +415,7 @@ def read_recorded_paper_slot_v1(profile):
             and (
                 original != admission["occupancy"]
                 or original["lane_id"] != lane
-                or original["selected_rank"] != int(lane.split("_")[1])
+                or original["selected_rank"] != original_rank
                 or original["canonical_instrument_id"] != slot.instrument_id
                 or original["venue_native_id"] != native
                 or original["transition_id"] != source["transition_id"]

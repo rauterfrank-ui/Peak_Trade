@@ -603,7 +603,23 @@ def _validate_first_purchase_v1(entry, *, expected_action="FIRST_PURCHASE"):
         raise ValueError("CARD_SLOT_ENTRY_BUDGET_BINDING_MISMATCH")
 
 
-def validate_shadow_slot_entry_budget_v1(*, state, bound, budget, entry):
+def _global_shadow_budget_scope(assignment, lane, state):
+    if not getattr(assignment, "global_assignment", False):
+        return False
+    i = assignment.instrument
+    if (
+        lane not in ("LANE_1", "LANE_4")
+        or (assignment.lane_id, i.canonical_instrument_id, i.venue_native_inst_id)
+        != (lane, state.instrument_id, state.venue_instrument_id)
+        or (assignment.selection.instrument_id, assignment.selection.venue_native_id)
+        != (state.instrument_id, state.venue_instrument_id)
+        or (i.quote_currency, i.settlement_currency) != ("USDT", "USDT")
+    ):
+        raise ValueError("SHADOW_FIRST_PURCHASE_BUDGET_SCOPE_MISMATCH")
+    return True
+
+
+def validate_shadow_slot_entry_budget_v1(*, state, bound, budget, entry, assignment=None):
     """Validate the session, slot, selection and budget represented by a receipt."""
     expected_action = "FIRST_PURCHASE"
     if entry.get("entry_action") == "REENTRY":
@@ -617,6 +633,9 @@ def validate_shadow_slot_entry_budget_v1(*, state, bound, budget, entry):
     scope = next(
         (i for i in (*RANKED_SWAP_SCOPES, SOPH_I17) if i.canonical_id == state.instrument_id), None
     )
+    global_scope = _global_shadow_budget_scope(assignment, budget["lane_id"], state)
+    if global_scope:
+        assignment.require_binding_v1(bound)
     if (
         budget["owner"] != "I17_ORIGINAL_ANALYTICAL_PORTFOLIO_AND_SLOT_TEST_POLICY"
         or budget["status"] != "BOUND"
@@ -626,9 +645,14 @@ def validate_shadow_slot_entry_budget_v1(*, state, bound, budget, entry):
         or entry["session_id"] != state.session_id
         or entry["binding_scope"] != "ANALYTICAL_SLOT_ENTRY"
         or entry["lane_id"] != budget["lane_id"]
-        or scope is None
-        or budget["lane_id"] != scope.lane_id
-        or scope.native_id != state.venue_instrument_id
+        or (
+            not global_scope
+            and (
+                scope is None
+                or budget["lane_id"] != scope.lane_id
+                or scope.native_id != state.venue_instrument_id
+            )
+        )
         or entry["instrument_id"] != budget["instrument_id"]
         or (state.instrument_id, state.venue_instrument_id)
         != (bound.instrument_id, bound.venue_native_id)
@@ -642,10 +666,14 @@ def validate_shadow_slot_entry_budget_v1(*, state, bound, budget, entry):
         raise ValueError("CARD_SLOT_ENTRY_BUDGET_BINDING_MISMATCH")
 
 
-def bind_shadow_slot_entry_budget_v1(*, state, bound, budget, entry, sizing=None):
+def bind_shadow_slot_entry_budget_v1(*, state, bound, budget, entry, sizing=None, assignment=None):
     """Keep the analytical sizing amount on the selected slot for its session."""
-    validate_shadow_slot_entry_budget_v1(state=state, bound=bound, budget=budget, entry=entry)
-    ranked = any(s.canonical_id == state.instrument_id for s in RANKED_SWAP_SCOPES)
+    validate_shadow_slot_entry_budget_v1(
+        state=state, bound=bound, budget=budget, entry=entry, assignment=assignment
+    )
+    ranked = getattr(assignment, "global_assignment", False) or any(
+        s.canonical_id == state.instrument_id for s in RANKED_SWAP_SCOPES
+    )
     prior = state.ranked_confirmed_entry_budget if ranked else state.soph_confirmed_entry_budget
     if prior is not None and prior != entry:
         raise ValueError("CARD_SLOT_ENTRY_BUDGET_ALREADY_BOUND")
@@ -712,7 +740,7 @@ def validate_ranked_sized_amount_v1(budget, entry, sizing):
         raise ValueError("SHADOW_FIRST_PURCHASE_SIZED_AMOUNT_MISMATCH")
 
 
-def ranked_shadow_slot_budget_v1(state, lane, policy, valuation):
+def ranked_shadow_slot_budget_v1(state, lane, policy, valuation, *, assignment=None):
     """Cap the analytical allocation in USDC using the original flat USDT model."""
     from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_market_v1 import (
         PAPER_ALLOCATION_USDC,
@@ -721,8 +749,11 @@ def ranked_shadow_slot_budget_v1(state, lane, policy, valuation):
     snap = plain(state.portfolio.snapshot())
     fx = Decimal(valuation["usdc_per_usdt"])
     if (
-        (lane, state.instrument_id, state.venue_instrument_id)
-        not in {(s.lane_id, s.canonical_id, s.native_id) for s in RANKED_SWAP_SCOPES}
+        (
+            not _global_shadow_budget_scope(assignment, lane, state)
+            and (lane, state.instrument_id, state.venue_instrument_id)
+            not in {(s.lane_id, s.canonical_id, s.native_id) for s in RANKED_SWAP_SCOPES}
+        )
         or (
             valuation["lane_id"],
             valuation["instrument_id"],

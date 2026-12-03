@@ -52,13 +52,14 @@ class RankedSwapObservationV1:
     book_acquired_at_utc: str
     source_hashes: dict
     source_observations: dict
+    instrument_type: str = "SWAP"
 
     @property
     def decision_blocker(self):
         return "I17_SWAP_FUNDING_OUTSIDE_WINDOW" if self.funding_rate is None else None
 
     def fetch_mark_price(self, *, venue_instrument_id, inst_type):
-        if venue_instrument_id != self.native_id or inst_type != "SWAP":
+        if venue_instrument_id != self.native_id or inst_type != self.instrument_type:
             raise ValueError("I17_SWAP_MARK_IDENTITY_MISMATCH")
         return self.source_observations["mark"]
 
@@ -94,7 +95,13 @@ def collect_ranked_swap_observation_v1(assignment, output: Path, clock, *, trans
     i = assignment.instrument
     n = i.venue_native_inst_id
     underlying = f"{i.base_currency}-{i.quote_currency}"
-    if (i.instrument_type, i.contract_type, i.quote_currency, i.settlement_currency) != (
+    if getattr(assignment, "global_assignment", False):
+        if assignment.lane_id not in ("LANE_1", "LANE_4") or i.instrument_type not in (
+            "FUTURES",
+            "SWAP",
+        ):
+            raise ValueError("I17_SWAP_INSTRUMENT_MISMATCH")
+    elif (i.instrument_type, i.contract_type, i.quote_currency, i.settlement_currency) != (
         "SWAP",
         "linear_perpetual",
         "USDT",
@@ -102,7 +109,9 @@ def collect_ranked_swap_observation_v1(assignment, output: Path, clock, *, trans
     ):
         raise ValueError("I17_SWAP_INSTRUMENT_MISMATCH")
     observations, acquired, hashes, payloads, receipts = {}, {}, {}, {}, {}
-    for name, (path, query) in swap_queries_v1(n, underlying).items():
+    for name, (path, query) in swap_queries_v1(
+        n, underlying, instrument_type=i.instrument_type
+    ).items():
         response = transport.get_json(path, query)
         if (
             response.status != 200
@@ -130,7 +139,7 @@ def collect_ranked_swap_observation_v1(assignment, output: Path, clock, *, trans
         for k, v in payloads.items()
     }
     for k in ("mark", "oi", "ticker", "funding"):
-        if rows[k].get("instType") != "SWAP":
+        if rows[k].get("instType") != i.instrument_type:
             raise ValueError("I17_SWAP_PROVIDER_TYPE_MISMATCH")
     if rows["book"].get("instId", n) != n:
         raise ValueError("I17_SWAP_BOOK_IDENTITY_MISMATCH")
@@ -181,6 +190,7 @@ def collect_ranked_swap_observation_v1(assignment, output: Path, clock, *, trans
         datetime.fromtimestamp(acquired["book"], timezone.utc).isoformat(),
         hashes,
         observations,
+        i.instrument_type,
     )
 
 
@@ -398,7 +408,9 @@ def prepare_ranked_card_inputs_v1(entry, market, session_id):
     if window is None or window.key != key:
         sources = {}
         payloads = {}
-        for label, route in ranked_card_window_queries_v1(market.native_id).items():
+        for label, route in ranked_card_window_queries_v1(
+            market.native_id, assignment=slot
+        ).items():
             payloads[label], sources[label] = _card_source(
                 market, label, route, entry.transport, entry.clock
             )
