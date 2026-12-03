@@ -1029,6 +1029,18 @@ BTC_TESTNET_G17_RESTART_DELTAS = {
 }
 
 
+BTC_TESTNET_CARD_ENTRY_DELTAS = {
+    "src/ops/btc_demo_offline_trading_host_v1.py": (
+        "c298d7a338b61615a3af47552d0733391499dd6ff986dbaf38c435149b092450",
+        "d5c56655e868e4b22cd3fc945f0de4c4bd89bd211f55fd877420f4f8b3438fd9",
+    ),
+    "src/ops/btc_demo_runtime_v1.py": (
+        "47cb239c1f56f4814188daa93565802cb80ba615612129b3b162dec5f1401ee2",
+        "ce0c1b2ca0c9959394dfbbbaa31f712b1a13305e6eefca4278766a1a3f7c6fed",
+    ),
+}
+
+
 def _nonlive_path_isolation_successor(root, parent):
     if (root / "src/ops/nonlive_write_paths_v1.py").is_file():
         parent = _exact_double_play_successor(parent, NONLIVE_PATH_ISOLATION_DELTAS)
@@ -1037,7 +1049,9 @@ def _nonlive_path_isolation_successor(root, parent):
             and hashlib.sha256((root / path).read_bytes()).hexdigest() == after
             for path, (_, after) in BTC_TESTNET_G17_RESTART_DELTAS.items()
         ):
-            return _exact_double_play_successor(parent, BTC_TESTNET_G17_RESTART_DELTAS)
+            parent = _exact_double_play_successor(parent, BTC_TESTNET_G17_RESTART_DELTAS)
+            if (root / "src/ops/btc_demo_entry_card_v1.py").is_file():
+                parent = _exact_double_play_successor(parent, BTC_TESTNET_CARD_ENTRY_DELTAS)
     return parent
 
 
