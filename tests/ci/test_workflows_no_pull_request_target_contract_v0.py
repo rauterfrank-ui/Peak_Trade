@@ -10,6 +10,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import yaml
+
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW_ROOT = REPO_ROOT / ".github" / "workflows"
@@ -159,18 +161,38 @@ def _explicit_timeout_minutes_by_workflow() -> dict[str, list[int]]:
     return by_workflow
 
 
+ETH_MINUTE_WORKFLOW = WORKFLOW_ROOT / "scheduled-eth-research-minutes.yml"
+
+
+def _timeout_offenders(workflow: Path, jobs: dict) -> list[str]:
+    offenders = []
+    for job_id, job in jobs.items():
+        limit = PEAK_TRADE_CI_ABSOLUTE_HARD_TIMEOUT_MINUTES
+        timeout = job.get("timeout-minutes", limit)
+        collector = workflow == ETH_MINUTE_WORKFLOW and job_id == "collect"
+        if not (type(timeout) is int and (timeout <= limit or (collector and timeout == 195))):
+            offenders.append(f"{workflow.name}/{job_id}: timeout-minutes={timeout}")
+        for step in job.get("steps", []):
+            timeout = step.get("timeout-minutes", limit)
+            if type(timeout) is not int or timeout > limit:
+                offenders.append(f"{workflow.name}/{job_id} step: timeout-minutes={timeout}")
+    return offenders
+
+
 def test_workflows_absolute_hard_timeout_contract_caps_explicit_job_timeouts() -> None:
-    offenders: list[str] = []
+    offenders = []
+    for workflow in _workflow_files():
+        jobs = yaml.safe_load(_workflow_text(workflow))["jobs"]
+        offenders.extend(_timeout_offenders(workflow, jobs))
+    assert not offenders, offenders
 
-    for workflow_path, values in _explicit_timeout_minutes_by_workflow().items():
-        for value in values:
-            if value > PEAK_TRADE_CI_ABSOLUTE_HARD_TIMEOUT_MINUTES:
-                offenders.append(f"{workflow_path}: timeout-minutes={value}")
 
-    assert not offenders, (
-        "explicit workflow job timeouts must be <= "
-        f"{PEAK_TRADE_CI_ABSOLUTE_HARD_TIMEOUT_MINUTES} minutes: {offenders}"
-    )
+def test_eth_collector_timeout_exception_is_job_specific() -> None:
+    jobs = {"collect": {"timeout-minutes": 195}, "other": {"timeout-minutes": 26}}
+    assert len(_timeout_offenders(ETH_MINUTE_WORKFLOW, jobs)) == 1
+    assert len(_timeout_offenders(WORKFLOW_ROOT / "other.yml", jobs)) == 2
+    assert _timeout_offenders(ETH_MINUTE_WORKFLOW, {"collect": {"timeout-minutes": 196}})
+    assert not _timeout_offenders(ETH_MINUTE_WORKFLOW, {"other": {"timeout-minutes": 25}})
 
 
 def test_workflows_absolute_hard_timeout_contract_forbids_legacy_40_minute_values() -> None:

@@ -1,0 +1,309 @@
+"""Offline GitHub API and exchange fixtures, with the real registry, ZIP and daily readers."""
+
+import hashlib
+import io
+import json
+from pathlib import Path
+import sys
+import zipfile
+
+import pandas as pd
+import pytest
+
+from scripts.ops import collect_eth_github_minutes_v1 as collector
+from scripts.ops import scheduled_research_market_data_v1 as market
+from scripts.ops import verify_eth_github_artifacts_v1 as checker
+from src.experiments import eth_swap_shadow_research_v1 as eth
+from tests.ops.test_scheduled_offline_research_v1 import synthetic_public_page
+
+FIRST = pd.Timestamp("2020-08-01T10:00:00Z")
+DAY = pd.Timestamp("2020-08-02T16:23:00Z")
+SHA = "a" * 40
+
+
+def zipped(folder):
+    stream = io.BytesIO()
+    with zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED) as z:
+        for path in folder.rglob("*.json"):
+            z.write(path, path.relative_to(folder))
+    return stream.getvalue()
+
+
+def metadata(workflow, prefix, run_id, start, end, blob):
+    repo = dict(id=14, full_name=checker.REPO)
+    run = dict(
+        repository=repo,
+        head_repository=repo,
+        id=run_id,
+        run_attempt=1,
+        event="schedule",
+        head_branch="main",
+        path=workflow,
+        head_sha=SHA,
+        status="completed",
+        conclusion="success",
+        created_at=start.isoformat(),
+        run_started_at=start.isoformat(),
+        updated_at=(end + eth.MINUTE).isoformat(),
+    )
+    art = dict(
+        id=run_id + 100,
+        name=f"{prefix}-{run_id}-1",
+        created_at=end.isoformat(),
+        digest="sha256:" + hashlib.sha256(blob).hexdigest(),
+        workflow_run=dict(id=run_id, head_sha=SHA, repository_id=14, head_repository_id=14),
+    )
+    return dict(run=run, artifact=art)
+
+
+@pytest.fixture
+def pair(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(eth, "OWNER_ROOT", tmp_path / "registry")
+    run, root = tmp_path / "original", tmp_path / "plan"
+    run.mkdir()
+    profile = dict(
+        first="2020-07-01T00:00:00Z",
+        last="2020-07-01T02:29:00Z",
+        count=150,
+        initial=10000,
+        experiment="original",
+    )
+    profiles = {
+        role: dict(profile, parameters=dict(fast_window=fast, slow_window=50))
+        for role, fast in (("candidate", 20), ("reference", 5))
+    }
+    monkeypatch.setattr(eth, "_original", lambda run: (profiles, {}, SHA))
+    monkeypatch.setattr(eth, "_revision", lambda: SHA)
+    monkeypatch.setattr(eth, "_require_original_replay_code", lambda parent, revision: None)
+    monkeypatch.setattr(eth, "_now", lambda: (FIRST - 2 * eth.MINUTE).isoformat())
+    digest = eth.register_v1(run, root, "original", FIRST.isoformat(), 0.001)
+    loc = eth.ShadowResearchArchiveV1(run, root, digest)
+    packet = tmp_path / "run-11.json"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "verify",
+            "--original-run",
+            str(run),
+            "--root",
+            str(root),
+            "--plan-digest",
+            digest,
+            "bind",
+            "--minute-run-id",
+            "11",
+            "--export",
+            str(packet),
+        ],
+    )
+    checker.main()
+    binding = capsys.readouterr().out.strip()
+    minutes = tmp_path / "minute"
+    daily = tmp_path / "daily"
+    monkeypatch.setattr(market, "read_page", synthetic_public_page)
+    market.collect(daily, run_id="12", revision=SHA, run_created_at=DAY.isoformat())
+    manifest = json.loads((daily / "source.json").read_bytes())
+    for page in manifest["pages"]:
+        page.update(requested=DAY.isoformat(), received=(DAY + pd.Timedelta(seconds=1)).isoformat())
+    (daily / "source.json").write_text(json.dumps(manifest))
+    # Use the same CLI and run context as the scheduled workflow. Only the clock,
+    # original research fixture, GitHub service and public exchange are simulated.
+    now = FIRST - 2 * eth.MINUTE
+
+    def advance(seconds):
+        nonlocal now
+        now += pd.Timedelta(seconds=seconds)
+
+    monkeypatch.setattr(eth, "_now", lambda: now.isoformat())
+    monkeypatch.setattr(collector.time, "sleep", advance)
+    for k, v in dict(
+        GITHUB_REPOSITORY=checker.REPO,
+        GITHUB_REF="refs/heads/main",
+        GITHUB_SHA=SHA,
+        GITHUB_WORKFLOW_REF=f"{checker.REPO}/{checker.MINUTES}@refs/heads/main",
+        GITHUB_EVENT_NAME="schedule",
+        GITHUB_RUN_ID="11",
+        GITHUB_RUN_ATTEMPT="1",
+    ).items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.setattr(sys, "argv", ["collect", "--packet", str(packet), "--output", str(minutes)])
+    collector.main()
+    assert capsys.readouterr().out.strip() == f"eth-minutes-{binding}-11-1"
+    monkeypatch.setattr(eth, "_now", lambda: (DAY + 10 * eth.MINUTE).isoformat())
+    minute_zip, daily_zip = zipped(minutes), zipped(daily)
+    meta = dict(
+        minute=metadata(
+            checker.MINUTES,
+            f"eth-minutes-{binding}",
+            11,
+            FIRST - 3 * eth.MINUTE,
+            FIRST + 150 * eth.MINUTE,
+            minute_zip,
+        ),
+        daily=metadata(checker.DAILY, "market-input", 12, DAY, DAY + 2 * eth.MINUTE, daily_zip),
+    )
+    return loc, binding, meta, 111, 112, minute_zip, daily_zip
+
+
+def test_cli_valid_and_repeat(pair, tmp_path, monkeypatch, capsys):
+    loc, binding, meta, _, _, mins, day = pair
+    for name, data in (
+        ("minute.zip", mins),
+        ("daily.zip", day),
+        ("api.json", json.dumps(meta).encode()),
+    ):
+        (tmp_path / name).write_bytes(data)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "verify",
+            "--original-run",
+            str(loc.original_run),
+            "--root",
+            str(loc.root),
+            "--plan-digest",
+            loc.plan_digest,
+            "verify",
+            "--github-plan",
+            binding,
+            "--minute-id",
+            "111",
+            "--daily-id",
+            "112",
+            "--minute-zip",
+            str(tmp_path / "minute.zip"),
+            "--daily-zip",
+            str(tmp_path / "daily.zip"),
+            "--metadata",
+            str(tmp_path / "api.json"),
+            "--metadata-sha256",
+            hashlib.sha256((tmp_path / "api.json").read_bytes()).hexdigest(),
+        ],
+    )
+    checker.main()
+    receipt = json.loads(capsys.readouterr().out)
+    assert (receipt["plan"], receipt["github_plan"], receipt["minutes"]) == (
+        loc.plan_digest,
+        binding,
+        150,
+    )
+    assert checker.verify(*pair) == receipt
+
+
+@pytest.mark.parametrize(
+    "role,field,value",
+    [
+        ("minute", "event", "workflow_dispatch"),
+        ("minute", "path", ".github/workflows/slot.yml"),
+        ("daily", "head_branch", "feature"),
+        ("daily", "run_attempt", 2),
+        ("minute", "head_sha", "b" * 40),
+        ("daily", "created_at", "2020-08-03T16:23:00Z"),
+        ("minute", "run_started_at", "2020-08-01T10:01:00Z"),
+    ],
+)
+def test_wrong_run_metadata(pair, role, field, value):
+    pair[2][role]["run"][field] = value
+    with pytest.raises(ValueError):
+        checker.verify(*pair)
+    assert not (
+        eth._owner(pair[0].original_run, pair[0].root).root / "github-artifact-pair.json"
+    ).exists()
+
+
+@pytest.mark.parametrize(
+    "change", ["plan", "missing", "late", "mark", "zip_digest", "foreign_binding", "swapped"]
+)
+def test_bad_samples_and_identity(pair, tmp_path, change):
+    loc, binding, meta, mi, di, mins, day = pair
+    p = tmp_path / f"minute/observations/{FIRST.value}.json"
+    if change in {"missing", "plan", "late", "mark"}:
+        sample = eth.read_v1(p)
+        p.unlink()
+        if change != "missing":
+            if change == "plan":
+                sample["plan"] = "foreign"
+            if change == "late":
+                sample["received"] = (FIRST + eth.MINUTE).isoformat()
+            if change == "mark":
+                payload = json.loads(sample["responses"]["mark"])
+                payload["data"][0][4] = "777"
+                sample["responses"]["mark"] = json.dumps(payload)
+            eth.publish_v1(p, sample)
+        mins = zipped(tmp_path / "minute")
+        meta["minute"]["artifact"]["digest"] = "sha256:" + hashlib.sha256(mins).hexdigest()
+    elif change == "zip_digest":
+        mins += b"corrupt"
+    elif change == "foreign_binding":
+        binding = "b" * 64
+    else:
+        mins, day = day, mins
+    with pytest.raises(ValueError):
+        checker.verify(loc, binding, meta, mi, di, mins, day)
+    assert not (eth._owner(loc.original_run, loc.root).root / "github-artifact-pair.json").exists()
+
+
+def test_changed_artifact_identity_after_acceptance(pair):
+    loc, binding, meta, mi, di, mins, day = pair
+    receipt = checker.verify(*pair)
+    meta["daily"]["artifact"]["id"] += 1
+    with pytest.raises(ValueError, match="IMMUTABLE_CONFLICT"):
+        checker.verify(loc, binding, meta, mi, di + 1, mins, day)
+    stored = eth._owner(loc.original_run, loc.root).safe_path_v1("github-artifact-pair.json")
+    assert eth.read_v1(stored) == receipt
+
+
+def test_run_consistent_in_api_but_not_in_registered_plan(pair):
+    loc, binding, meta, mi, di, mins, day = pair
+    other = meta["minute"]
+    other["run"]["id"] = 21
+    other["artifact"]["workflow_run"]["id"] = 21
+    other["artifact"]["name"] = f"eth-minutes-{binding}-21-1"
+    with pytest.raises(ValueError, match="ETH_GITHUB_RUN_WINDOW"):
+        checker.verify(loc, binding, meta, mi, di, mins, day)
+
+
+def test_late_binding_cannot_adopt_running_plan(pair, tmp_path, monkeypatch):
+    loc, *_ = pair
+    # Fresh registry without the GitHub registration, but with the original ETH anchor.
+    original = eth.read_v1(eth._owner(loc.original_run, loc.root).safe_path_v1("registration.json"))
+    monkeypatch.setattr(eth, "OWNER_ROOT", tmp_path / "late-registry")
+    owner = eth._owner(loc.original_run, loc.root)
+    eth.publish_v1(owner.safe_path_v1("registration.json"), original)
+    with pytest.raises(ValueError, match="PREREGISTRATION_REQUIRED"):
+        checker.bind(loc, 11)
+    assert not owner.safe_path_v1("github-plan.json").exists()
+
+
+def test_collector_rejects_foreign_run_and_late_start(pair, tmp_path, monkeypatch):
+    import os
+
+    packet = eth.read_v1(tmp_path / "run-11.json")
+    out = tmp_path / "rejected"
+    for overrides, reason in [
+        ({"GITHUB_RUN_ID": "99"}, "COLLECTOR_BINDING"),
+        ({"GITHUB_RUN_ATTEMPT": "2"}, "COLLECTOR_BINDING"),
+        ({}, "COLLECTOR_START"),
+    ]:
+        with pytest.raises(ValueError, match=reason):
+            collector.collect(packet, out, dict(os.environ, **overrides))
+        assert not out.exists()
+
+
+def test_collector_stops_on_missed_minute(pair, tmp_path, monkeypatch):
+    import os
+
+    now = FIRST - 2 * eth.MINUTE
+
+    def jump(seconds):
+        nonlocal now
+        now = FIRST + eth.MINUTE
+
+    monkeypatch.setattr(collector.time, "sleep", jump)
+    monkeypatch.setattr(eth, "_now", lambda: now.isoformat())
+    out = tmp_path / "missed"
+    with pytest.raises(ValueError, match="MINUTE_MISSED"):
+        collector.collect(eth.read_v1(tmp_path / "run-11.json"), out, os.environ)
+    assert not list(out.rglob("*.json"))
