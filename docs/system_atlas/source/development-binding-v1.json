@@ -4539,7 +4539,7 @@
     {
       "path": "src/ops/ranked_swap_shadow_observation_v1.py",
       "before_sha256": null,
-      "sha256": "6d18f73e456a8c15e79e903ae94a3f82f80c67f0ec3494f044c3f79ba813740c"
+      "sha256": "8f5ea9b09da601320c8eee9e2c704ed4818a2c7d58cf0c1b6b8b5e3dc16b23df"
     },
     {
       "path": "src/ops/rest_host_v1.py",
@@ -4724,7 +4724,7 @@
     {
       "path": "src/ops/wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_hardening_v2/hardening_cycle_bridge_v2.py",
       "before_sha256": "74190c75dab9f57067d336d2fb6f9e4a6391b6a351f67b75da2d55bf5dd2a96d",
-      "sha256": "8f6137fbe89eda469e4dd15926c4b474e89d714aa5444a361c2adec0f0c46972"
+      "sha256": "675a1ddf3b678b567de09ec47469164e0e4bca322450249d427145758549eaa2"
     },
     {
       "path": "src/ops/wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_hardening_v2/idempotent_portfolio_v2.py",
@@ -4744,7 +4744,7 @@
     {
       "path": "src/ops/wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_hardening_v2/wallclock_hardening_binding_v2.py",
       "before_sha256": "3f80fd045d5a2ae1220892a95bb721ec1feba5e9b629343dcf63f1178d211398",
-      "sha256": "e4f16673b54d25ab03c60d66b7cbdb73b2c74a940201a1a61908d06ffa925eca"
+      "sha256": "1f1d77ccd5dfb0d5ce4714fbd5f8d24f73a253d051062049d56f4868a6647a1f"
     },
     {
       "path": "src/ops/wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_v1/constants_v1.py",
@@ -6884,7 +6884,7 @@
     {
       "path": "tests/ops/test_ranked_shadow_first_purchase_v1.py",
       "before_sha256": null,
-      "sha256": "4f07acf1367aee58dcd067b5225cf6cb998d28f2e89c00264a2e2b42cddc0c7d"
+      "sha256": "f7a90c34ede16dfcd9dd36d6c5a729bcff024b2b889188d39de841a52c96988e"
     },
     {
       "path": "tests/ops/test_ranked_shadow_slot4_pre_tick_v1.py",

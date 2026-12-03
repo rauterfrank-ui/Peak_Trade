@@ -26,6 +26,9 @@ from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.
     MARKET_TYPE_FUTURES,
     VENUE_OKX,
 )
+from src.ops.okx_native_instrument_and_mark_price_runtime_binding_fail_closed_v1.i17_shadow_instrument_v1 import (
+    RANKED_CARD_NATIVE_IDS,
+)
 from src.ops.wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_hardening_v2.constants_v2 import (
     CAPABILITY_ID,
     OWNER,
@@ -138,7 +141,12 @@ def run_hardened_wallclock_bridge_observation_cycle_v2(
             VENUE_OKX, ranked_swap_observation.canonical_id, ranked_swap_observation.native_id
         )
         host = bridge_state.typed_volatility_cmc_binding_host
-        if host is not None and host.producer.history.bound_instrument_key == source_key:
+        if (host is not None and host.producer.history.bound_instrument_key == source_key) or (
+            host is None
+            and ranked_entry is not None
+            and bridge_state.venue_flat
+            and ranked_swap_observation.native_id in RANKED_CARD_NATIVE_IDS
+        ):
             if (
                 mid != float(ranked_swap_observation.mark)
                 or event_ts != ranked_swap_observation.market_event_unix

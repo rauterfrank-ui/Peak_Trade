@@ -1507,7 +1507,10 @@ def test_offline_ranked_shadow_restart(tmp_path, monkeypatch, base, short):
         RankedShadowOfflineReplayV1(journal, resume=pin)
 
 
-def test_ranked_host_first_hit_survives_process_loss(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize("seconds_into_minute", [0, 59.8])
+def test_ranked_host_first_hit_survives_process_loss(
+    tmp_path, monkeypatch, capsys, seconds_into_minute
+):
     import os
     from urllib.parse import parse_qsl, urlsplit
     from scripts.ops import run_i17_shadow_learning_companion_v1 as cli
@@ -1523,7 +1526,8 @@ def test_ranked_host_first_hit_survives_process_loss(tmp_path, monkeypatch, caps
     )
     from src.ops.ranked_slot_run_source_v1 import read_ranked_run_slot_v1
 
-    monkeypatch.setattr(auth, "NOW", OBSERVED_UNIX)
+    start = int(OBSERVED_UNIX // 60) * 60 + seconds_into_minute
+    monkeypatch.setattr(auth, "NOW", int(start))
     scope = next(s for s in RANKED_SWAP_SCOPES if s.base == "PIEVERSE")
     prereg, go, _, material, _ = auth._issue_bundle(tmp_path, venue_instrument_id=scope.native_id)
     artifact = auth._write_v2_for_prereg(tmp_path, prereg=prereg, token=material)
@@ -1533,8 +1537,8 @@ def test_ranked_host_first_hit_survives_process_loss(tmp_path, monkeypatch, caps
     profile = tmp_path / "slot.json"
     profile.write_text(json.dumps(config))
     root = Path(prereg.evidence_root)
-    clock = FakeClock(wall=OBSERVED_UNIX)
-    quotes = RecordedQuotes(slot.instrument, OBSERVED_UNIX)
+    clock = FakeClock(wall=start)
+    quotes = RecordedQuotes(slot.instrument, start)
     row = dict(
         _perp(scope.native_id, base=scope.base), maxMktSz="1000", instFamily=f"{scope.base}-USDT"
     )
@@ -1545,42 +1549,10 @@ def test_ranked_host_first_hit_survives_process_loss(tmp_path, monkeypatch, caps
         if parts.path.endswith("/instruments"):
             return 200, json.dumps(dict(code="0", data=[row])).encode(), {}
         quotes.now = clock.time()
-        quotes.mark = D("2") + round((quotes.now - OBSERVED_UNIX) / 0.2) * quotes.tick
+        quotes.mark = D("2") + round((quotes.now - start) / 0.2) * quotes.tick
         response = quotes.get_json(parts.path, dict(parse_qsl(parts.query)))
         return 200, response.body, {}
 
-    # Give this recovery fixture a warmed decision host from the actual card candle payload.
-    from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.session_runtime_v1 import (
-        WallclockSessionRuntimeV1,
-    )
-    from src.ops.full_core_live_path_composition_root_v1 import (
-        current_productive_g17_dk_mv2_typed_vol_hot_path_join_v1 as join,
-    )
-    from trading.master_v2.canonical_volatility_productive_runtime_cmc_typed_binding_v1 import (
-        CanonicalVolatilityProductiveRuntimeCmcTypedBindingHostV1,
-    )
-
-    initialize = WallclockSessionRuntimeV1._initialize_ranked_shadow_account
-    prepare = join.prepare_current_productive_g17_dk_mv2_typed_vol_hot_path_v1
-
-    def initialize_with_card_history(runtime, slot):
-        initialize(runtime, slot)
-
-        def warm_from_card(**kwargs):
-            result = prepare(**kwargs)
-            assert result.estimate_present and not result.fail_closed
-            runtime.bridge_state.typed_volatility_cmc_binding_host = (
-                CanonicalVolatilityProductiveRuntimeCmcTypedBindingHostV1(producer=result.producer)
-            )
-            return result
-
-        monkeypatch.setattr(
-            join, "prepare_current_productive_g17_dk_mv2_typed_vol_hot_path_v1", warm_from_card
-        )
-
-    monkeypatch.setattr(
-        WallclockSessionRuntimeV1, "_initialize_ranked_shadow_account", initialize_with_card_history
-    )
     append = WallclockEvidenceWriterV1.append_event
 
     def crash_after_append(writer, name, payload):
@@ -1623,7 +1595,16 @@ def test_ranked_host_first_hit_survives_process_loss(tmp_path, monkeypatch, caps
         tmp_path / "failure"
     ).read_text()
     assert not (root / "evidence_manifest.sha256").exists()
-    cycle = json.loads((root / "bridge_cycle_ledger.jsonl").read_bytes().splitlines()[-1])
+    cycles = [
+        json.loads(line) for line in (root / "bridge_cycle_ledger.jsonl").read_bytes().splitlines()
+    ]
+    assert cycles[0]["required_window_complete"] is False
+    assert cycles[0]["canonical_market_context_typed_estimate_present"] is False
+    cycle = cycles[-1]
+    assert cycle["required_window_complete"] is True
+    if seconds_into_minute:
+        assert cycle["price_basis"]["event_ts_unix"] // 60 == start // 60 + 1
+    assert cycle["canonical_market_context_typed_estimate_present"] is True
     seq = cycle["shadow_decision_timing"]["market_sequence"]
     args = [
         "inspect-ranked-first-hit",

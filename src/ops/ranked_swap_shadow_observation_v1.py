@@ -7,6 +7,9 @@ import json
 from math import isfinite
 from decimal import DecimalException
 from pathlib import Path
+from trading.master_v2.canonical_volatility_typed_runtime_producer_scaffold_v1 import (
+    CanonicalVolatilityTypedRuntimeProducerScaffoldV1,
+)
 from src.ops.bounded_peaktrade_system_composition_v1.paper_market_liquidity_v1 import (
     PaperBookV1,
     _decimal,
@@ -322,6 +325,7 @@ class RankedCardWindowV1:
     finalized_close_count: int
     sources: dict
     directory: Path
+    producer: CanonicalVolatilityTypedRuntimeProducerScaffoldV1
 
 
 def _card_source(market, label, route, transport, clock):
@@ -429,7 +433,9 @@ def prepare_ranked_card_inputs_v1(entry, market, session_id):
         )
         if g17.fail_closed or not g17.estimate_present or g17.producer is None:
             raise ValueError("SHADOW_CARD_G17_UNAVAILABLE")
-        window = RankedCardWindowV1(key, len(closes), sources, market.receipt_path.parent)
+        window = RankedCardWindowV1(
+            key, len(closes), sources, market.receipt_path.parent, g17.producer
+        )
         entry.card_window = window
 
     else:
