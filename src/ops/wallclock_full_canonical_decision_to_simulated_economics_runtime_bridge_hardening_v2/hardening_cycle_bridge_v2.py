@@ -17,7 +17,7 @@ if TYPE_CHECKING:
     from src.ops.soph_slot_assignment_v1 import SophSlotSourcesV1
 
 from src.ops.okx_native_instrument_and_mark_price_runtime_binding_fail_closed_v1.i17_shadow_instrument_v1 import (
-    RANKED_CARD_NATIVE_IDS,
+    requires_ranked_shadow_card_v1,
 )
 from src.learning.deterministic_decision_outcome_v0.capture_v0 import DdoCaptureBindingV0
 from src.governance.canonical_order_intent_v1 import canonical_order_intent_to_semantic_dict
@@ -1016,9 +1016,12 @@ def run_hardened_bridge_cycle_v2(
     instrument_card_budget: Any = None,
     instrument_card_execution_clock: Any = None,
 ) -> dict[str, Any]:
+    card_required = requires_ranked_shadow_card_v1(
+        state.venue_instrument_id, ranked_entry, ranked_swap_observation
+    )
     if (
         state.venue_flat
-        and state.venue_instrument_id in RANKED_CARD_NATIVE_IDS
+        and card_required
         and (ranked_swap_observation is None or ranked_entry is None)
     ):
         state.card_confirmation = None
@@ -1137,7 +1140,7 @@ def run_hardened_bridge_cycle_v2(
             event_ts_unix,
             {"lane_id": ranked_entry.assignment.reference()["lane_id"]},
         )
-        if state.venue_flat and ranked_swap_observation.native_id in RANKED_CARD_NATIVE_IDS:
+        if state.venue_flat and card_required:
             from src.ops.ranked_swap_shadow_observation_v1 import prepare_ranked_card_inputs_v1
 
             from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.network_boundary_guard_v1 import (

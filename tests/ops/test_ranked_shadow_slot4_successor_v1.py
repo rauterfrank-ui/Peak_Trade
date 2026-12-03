@@ -389,7 +389,155 @@ def _fixed_shadow_sources(original_dir, slot4="PIEVERSE"):
     return base, original, receipt, original_config
 
 
-def test_scoped_shadow_rotation(tmp_path, monkeypatch):
+def _prepare_predecessor_card_probe(root, profile, slot, monkeypatch, short):
+    from copy import copy, deepcopy
+    from decimal import Decimal
+    from src.ops.master_v2_card_precheck_v1 import review_entry_cards_v1
+    from src.ops.ranked_shadow_first_purchase_v1 import RankedShadowFirstPurchaseV1
+    from tests.ops.test_ranked_shadow_first_purchase_v1 import prepare_ranked_entry
+
+    observed = []
+    step, _, state, quotes, move = prepare_ranked_entry(
+        root,
+        profile,
+        slot,
+        dict(sample._perp("PIEVERSE-USDT-SWAP", base="PIEVERSE"), maxMktSz="1000"),
+        start=sample.OBSERVED_UNIX,
+        price=Decimal("2"),
+        short=short,
+        observations=observed,
+    )
+    published = []
+    publish = RankedShadowFirstPurchaseV1.publish_entry_card_v1
+
+    def capture(*args):
+        card = publish(*args)
+        # Preserve the decision-time portfolio while the real bridge advances.
+        decision_state = copy(card.state)
+        decision_state.portfolio = deepcopy(card.state.portfolio)
+        published.append(replace(card, state=decision_state))
+        return card
+
+    move = -move if short else move
+    with monkeypatch.context() as patch:
+        patch.setattr(RankedShadowFirstPurchaseV1, "publish_entry_card_v1", capture)
+        for index in range(8):
+            quotes.now = sample.OBSERVED_UNIX + index * 0.2
+            quotes.mark = Decimal("2") + index * move
+            outcome = step(index)
+            if observed[-1][1] == 1:
+                break
+        else:
+            pytest.fail("Predecessor did not record its first direction confirmation")
+
+    card = published[-1]
+    lane = slot.lane_id
+    decision_time = card.entry.clock()
+
+    def review():
+        return review_entry_cards_v1({lane: card}, now=decision_time)[lane]
+
+    assert review()["sides"]["SELL" if short else "BUY"]["eligible"]
+    assert (
+        outcome.bridge_cycle["instrument_card_entry_review"]["card_version"] == card.body["version"]
+    )
+    assert not state.fill_ledger
+
+    def check_old_review():
+        # Keep the original decision clock to isolate generation invalidation from expiry.
+        refused = review()
+        assert refused["sides"] == {}
+        assert refused["reasons"] == ["SHADOW_SLOT4_PREDECESSOR_SUPERSEDED"]
+
+    def check_next_mark():
+        check_old_review()
+        quotes.now += 0.2
+        quotes.mark += move
+        follow = step(index + 1)
+        assert follow.bridge_cycle is None
+        assert follow.labels["deferred_card"]["reasons"] == ["SHADOW_SLOT4_PREDECESSOR_SUPERSEDED"]
+        assert state.card_confirmation is None and not state.fill_ledger
+
+    return check_old_review, check_next_mark
+
+
+def _check_successor_entry(root, profile, slot, inventory, start, short):
+    from decimal import Decimal
+    from tests.ops.test_ranked_shadow_first_purchase_v1 import prepare_ranked_entry
+
+    step, _, state, quotes, move = prepare_ranked_entry(
+        root,
+        profile,
+        slot,
+        inventory,
+        start=start,
+        price=Decimal("2"),
+        short=short,
+    )
+    state.typed_volatility_cmc_binding_host = None
+    state.mid_prices = []
+    assert state.card_confirmation is None and not state.fill_ledger
+    side = "SELL" if short else "BUY"
+    direction = -1 if short else 1
+    first = None
+    for sequence in range(1, 13):
+        index = sequence - 1
+        quotes.now = start + index * 0.2
+        quotes.mark = Decimal("2") + direction * index * move
+        # A directional pair without a usable card must earn no confirmation.
+        quotes.usdt_per_usdc = "0" if sequence <= 3 else "1.04"
+        outcome = step(index)
+        cycle = outcome.bridge_cycle
+        if sequence <= 3:
+            assert cycle is None and outcome.labels["deferred_card"]["reasons"] == [
+                "NON_POSITIVE_RATE"
+            ]
+            assert state.card_confirmation is None and not state.fill_ledger
+            continue
+        if cycle is None:
+            continue
+        if cycle.get("ranked_first_hit"):
+            assert first is None and not state.fill_ledger
+            first = cycle["ranked_first_hit"]["body"]
+            assert first["assignment"] == slot.reference()
+            assert first["session_id"] == state.session_id == "new-shadow"
+            assert first["card_version"] == cycle["instrument_card_entry_review"]["card_version"]
+            candidate = first["confirmation"][
+                "bear_confirmation_state" if short else "bull_confirmation_state"
+            ]
+            assert candidate["distinct_confirmation_observation_count"] == 1
+            assert candidate["session_id"] == state.session_id
+        if cycle.get("fill"):
+            assert first is not None, (
+                "successor opened without its own card and first direction confirmation"
+            )
+            assert sequence == first["market_sequence"] + 1
+            review = cycle["instrument_card_entry_review"]
+            assert review["sides"][side]["eligible"] and review["opening_order_side"] == side
+            assert review["card_version"] != first["card_version"]
+            for version in (first["card_version"], review["card_version"]):
+                publication = (
+                    root
+                    / state.session_id
+                    / "instrument-cards"
+                    / slot.lane_id
+                    / "versions"
+                    / version
+                    / "market.json"
+                )
+                body = json.loads(publication.read_bytes())["body"]
+                assert body["session_id"] == state.session_id
+                assert body["original_n5_assignment"] == slot.reference()
+            assert cycle["fill"]["side"] == side and state.fill_ledger == [cycle["fill"]]
+            assert (
+                cycle["ranked_shadow_first_purchase"]["entry"]["n5_assignment"] == slot.reference()
+            )
+            return
+    pytest.fail("No successor opening fill")
+
+
+@pytest.mark.parametrize("short", [False, True], ids=["long", "short"])
+def test_scoped_shadow_rotation(tmp_path, monkeypatch, short):
     original_dir = tmp_path / "original"
     base, original, receipt, original_config = _fixed_shadow_sources(original_dir)
     old_cfg = original_config("LANE_4")
@@ -397,6 +545,9 @@ def test_scoped_shadow_rotation(tmp_path, monkeypatch):
     old = read_ranked_run_slot_v1(old_cfg)
     predecessor = original_dir / "slot.json"
     predecessor.write_text(json.dumps(old_cfg))
+    check_old_review, check_next_mark = _prepare_predecessor_card_probe(
+        tmp_path / "card-observation", predecessor, old, monkeypatch, short
+    )
     now = sample.OBSERVED_UNIX + 7200
     monkeypatch.setattr(sample, "OBSERVED_UNIX", now)
     monkeypatch.setattr(sample, "SOURCE_EVENT", str(int((now - 1) * 1000)))
@@ -688,6 +839,7 @@ def test_scoped_shadow_rotation(tmp_path, monkeypatch):
     monkeypatch.setattr(successor.store, "finish_selection_publication_v1", crash)
     with pytest.raises(OSError, match="interrupted"):
         successor.publish_shadow_slot4_successor_v1(**args, rotation_admission=admit)
+    check_old_review()
     with pytest.raises(ValueError, match="SUPERSEDED"):
         read_ranked_run_slot_v1(old_cfg)
     with pytest.raises(ValueError, match="STALE"):
@@ -723,6 +875,8 @@ def test_scoped_shadow_rotation(tmp_path, monkeypatch):
     assert json.loads(path.read_bytes()) == config
     selected = read_ranked_shadow_profile_v1(path, successor.TARGET, "new-shadow")
     assert selected.lane_id == "LANE_4" and selected.selection.selected_rank == 1
+    assert selected.transition_id != old.transition_id
+    check_next_mark()
     assert selected.selection.previous_selection_id == old.selection.selection_id
     gate = sample._run_gate(
         new,
@@ -733,6 +887,17 @@ def test_scoped_shadow_rotation(tmp_path, monkeypatch):
     )
     assert gate.ok
     selected.require_binding_v1(gate.bound)
+    _check_successor_entry(
+        tmp_path / "successor-entry",
+        path,
+        selected,
+        dict(
+            sample._perp(successor.TARGET.native_id, base=successor.TARGET.base, ct_val="1"),
+            maxMktSz="1000",
+        ),
+        now,
+        short,
+    )
     assert successor.recorded_shadow_rank_matches_v1(selected.reference(), successor.TARGET)
     assert not successor.recorded_shadow_rank_matches_v1(
         dict(selected.reference(), selected_rank=4), successor.TARGET

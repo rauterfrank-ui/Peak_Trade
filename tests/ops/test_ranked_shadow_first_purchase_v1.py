@@ -1507,7 +1507,12 @@ def test_offline_ranked_shadow_restart(tmp_path, monkeypatch, base, short):
         RankedShadowOfflineReplayV1(journal, resume=pin)
 
 
-@pytest.mark.parametrize("supervised", [False, True], ids=["readback", "supervised"])
+@pytest.mark.parametrize("short", [False, True], ids=["long", "short"])
+@pytest.mark.parametrize(
+    ("supervised", "redeliver"),
+    [(False, False), (True, False), (True, True)],
+    ids=["readback", "supervised", "supervised-redelivery"],
+)
 @pytest.mark.parametrize("seconds_into_minute", [0, 59.8])
 @pytest.mark.parametrize("pending_mark", [False, True], ids=["after-first-hit", "after-next-mark"])
 def test_ranked_host_first_hit_survives_process_loss(
@@ -1518,6 +1523,8 @@ def test_ranked_host_first_hit_survives_process_loss(
     pending_mark,
     n1_path_reservation,
     supervised,
+    redeliver,
+    short,
 ):
     import os
     from scripts.ops.verify_shadow_restart_replay_v1 import read_archived_poll
@@ -1565,13 +1572,24 @@ def test_ranked_host_first_hit_survives_process_loss(
         _perp(scope.native_id, base=scope.base), maxMktSz="1000", instFamily=f"{scope.base}-USDT"
     )
 
+    move = -quotes.tick if short else quotes.tick
+    expected_side = "SELL" if short else "BUY"
+
+    # Both processes and the uninterrupted control receive the same exchange reply.
+    hit_mark = tmp_path / "exchange-redelivery.json"
+
     def fetch(url, method, headers, timeout):
         parts = urlsplit(url)
         assert method == "GET"
         if parts.path.endswith("/instruments"):
             return 200, json.dumps(dict(code="0", data=[row])).encode(), {}
         quotes.now = clock.time()
-        quotes.mark = D("2") + round((quotes.now - start) / 0.2) * quotes.tick
+        quotes.mark = D("2") + round((quotes.now - start) / 0.2) * move
+        if redeliver and parts.path.endswith("/mark-price") and hit_mark.exists():
+            body = hit_mark.read_bytes()
+            event_time = int(json.loads(body)["data"][0]["ts"]) / 1000
+            if round((quotes.now - event_time) / 0.2) == 1:
+                return 200, body, {}
         response = quotes.get_json(parts.path, dict(parse_qsl(parts.query)))
         return 200, response.body, {}
 
@@ -1618,6 +1636,12 @@ def test_ranked_host_first_hit_survives_process_loss(
             with pytest.raises(SystemExit) as stopped:
                 cli.main(restart_args)
             assert stopped.value.code == 2 and "SESSION_WRITER_ACTIVE" in capsys.readouterr().err
+            if redeliver:
+                tick = json.loads(
+                    (root / "market_data_sequence.jsonl").read_bytes().splitlines()[-1]
+                )
+                receipt = root.parent / tick["swap_public_facts"]["relative_receipt"]
+                hit_mark.write_bytes(receipt.with_name("mark.json").read_bytes())
             seen_hit = True
             if not pending_mark:
                 os._exit(73)
@@ -1716,7 +1740,7 @@ def test_ranked_host_first_hit_survives_process_loss(
             json.loads(row)
             for row in (segment / "bridge_fill_ledger.jsonl").read_bytes().splitlines()
         ]
-        assert len(fills) == 1 and fills[0]["side"] == "BUY"
+        assert len(fills) == 1 and fills[0]["side"] == expected_side
         assert all(c["session_id"] == go.session_id for c in cycles)
         assert (
             len(list((Path(post.evidence_root) / "authorization_consumptions_v1").glob("*.json")))
@@ -1737,17 +1761,45 @@ def test_ranked_host_first_hit_survives_process_loss(
             control_pre, control_go, control_token, control_artifact, control_root, fetch
         ).ok
 
-        def ledger_fields(folder, name, fields):
-            return [
-                tuple(json.loads(line)[k] for k in fields)
-                for line in (folder / name).read_bytes().splitlines()
-            ]
+        (hit,) = [c for c in cycles if c.get("ranked_first_hit")]
+        first = hit["ranked_first_hit"]["body"]
+        side_state = "bear_confirmation_state" if short else "bull_confirmation_state"
+        assert first["confirmation"][side_state]["distinct_confirmation_observation_count"] == 1
+        assert hit.get("fill") is None
+        (opening,) = [c for c in cycles if c.get("fill")]
+        next_sequence = first["market_sequence"] + 1
+        if redeliver:
+            ticks = list(
+                map(json.loads, (segment / "market_data_sequence.jsonl").read_bytes().splitlines())
+            )
+            original, duplicate, fresh = ticks[next_sequence - 2 : next_sequence + 1]
+            stopped_at = json.loads(
+                (root / "market_data_sequence.jsonl").read_bytes().splitlines()[-1]
+            )
+            assert stopped_at["sequence"] == (duplicate if pending_mark else original)["sequence"]
+            assert original["event_ts_unix"] == duplicate["event_ts_unix"] < fresh["event_ts_unix"]
+            assert original["receive_ts_unix"] < duplicate["receive_ts_unix"]
+            assert (
+                original["swap_public_facts"]["source_sha256"]["mark"]
+                == duplicate["swap_public_facts"]["source_sha256"]["mark"]
+            )
+            assert all(
+                c["shadow_decision_timing"]["market_sequence"] != duplicate["sequence"]
+                for c in cycles
+            )
+            next_sequence = fresh["sequence"]
+        assert opening["shadow_decision_timing"]["market_sequence"] == next_sequence
+        assert opening["fill"] == fills[0]
+        assert fills == [
+            json.loads(line)
+            for line in (control_root / "bridge_fill_ledger.jsonl").read_bytes().splitlines()
+        ]
 
-        for name, fields in (
-            ("market_data_sequence.jsonl", ("sequence", "event_ts_unix")),
-            ("bridge_fill_ledger.jsonl", ("cycle_index", "side", "quantity", "fill_price", "fee")),
-        ):
-            assert ledger_fields(segment, name, fields) == ledger_fields(control_root, name, fields)
+        def market_sequence(folder):
+            rows = (folder / "market_data_sequence.jsonl").read_bytes().splitlines()
+            return [(row["sequence"], row["event_ts_unix"]) for row in map(json.loads, rows)]
+
+        assert market_sequence(segment) == market_sequence(control_root)
         with pytest.raises(ValueError, match="NO_INTERRUPTED_SESSION"):
             supervise(root, launch)
         return
@@ -1787,7 +1839,8 @@ def test_ranked_host_first_hit_survives_process_loss(
     ]
     assert cli.main(args) == 0
     report = json.loads(capsys.readouterr().out)
-    assert report["side"] == "long" and report["status"] == "HISTORICAL_FIRST_HIT"
+    assert report["side"] == ("short" if short else "long")
+    assert report["status"] == "HISTORICAL_FIRST_HIT"
     assert report["receipt"] == cycle["ranked_first_hit"]
     assert report["runtime_authorization_effect"] == "NONE"
 
@@ -2109,7 +2162,7 @@ def test_ranked_host_first_hit_survives_process_loss(
             for c in completed
             if c["shadow_decision_timing"]["market_sequence"] == seq + (1 if pending_mark else 2)
         )
-        assert following["fill"]["side"] == "BUY"
+        assert following["fill"]["side"] == expected_side
         assert rows(dest / "bridge_fill_ledger.jsonl").count(following["fill"]) == 1
         return following["decision_id"], following["fill"]
 

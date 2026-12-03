@@ -388,10 +388,12 @@ def test_ranked_swap_accepts_only_its_own_public_routes_and_native_units(scope):
         assert_url_allowed_v1,
     )
     from src.ops.okx_native_instrument_and_mark_price_runtime_binding_fail_closed_v1.i17_shadow_instrument_v1 import (
+        ranked_card_window_queries_v1,
         swap_queries_v1,
     )
 
     queries = swap_queries_v1(scope.native_id, f"{scope.base}-USDT")
+    queries.update(ranked_card_window_queries_v1(scope.native_id))
     for path, params in queries.values():
         url = f"https://{CANONICAL_HOST}{path}?"
         assert not assert_url_allowed_v1(
