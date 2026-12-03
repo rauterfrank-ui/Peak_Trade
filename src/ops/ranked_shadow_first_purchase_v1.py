@@ -770,7 +770,7 @@ def _ranked_first_hit_prefix(root, slot, session, *, pending_mark=False):
             raise ValueError("SHADOW_REENTRY_FILL_HISTORY_CHANGED")
     sequences = [c["shadow_decision_timing"]["market_sequence"] for c in cycles]
     if pending_mark is None:
-        pending_mark = not reentry and len(marks) == len(cycles) + 1
+        pending_mark = bool(sequences) and sequences[-1] == len(marks) - 1
     completed_marks = marks[:-1] if pending_mark else marks
     if (
         not completed_marks
@@ -781,7 +781,6 @@ def _ranked_first_hit_prefix(root, slot, session, *, pending_mark=False):
         or sequences[-1] != len(completed_marks)
         or (not reentry and sequences != list(range(1, len(completed_marks) + 1)))
         or (not reentry and any(c["fill"] is not None for c in cycles))
-        or (reentry and pending_mark)
     ):
         raise ValueError("SHADOW_FIRST_HIT_REPLAY_PREFIX_INCOMPLETE")
     by_sequence = dict(zip(sequences, cycles, strict=True))

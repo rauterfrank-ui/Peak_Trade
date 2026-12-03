@@ -463,7 +463,9 @@ def _prepare_predecessor_card_probe(root, profile, slot, monkeypatch, short):
     return check_old_review, check_next_mark
 
 
-def _check_reentry_worker(tmp_path, profile, slot, start, short, redeliver, monkeypatch):
+def _check_reentry_worker(
+    tmp_path, profile, slot, start, short, redeliver, monkeypatch, *, pending_mark
+):
     import os
     import traceback
     from decimal import Decimal as D
@@ -511,7 +513,7 @@ def _check_reentry_worker(tmp_path, profile, slot, start, short, redeliver, monk
     move = -quotes.tick if short else quotes.tick
     expected_side = "SELL" if short else "BUY"
 
-    # Redeliver the archived candidate mark on the first fresh poll of the successor.
+    # Redeliver the archived candidate mark on the poll following the first hit.
     hit_mark = tmp_path / "exchange-redelivery.json"
 
     def fetch(url, method, headers, timeout):
@@ -534,13 +536,16 @@ def _check_reentry_worker(tmp_path, profile, slot, start, short, redeliver, monk
 
     def crash_after_append(writer, name, payload):
         append(writer, name, payload)
+        if pending_mark and name == "market_data_sequence.jsonl" and hit_mark.exists():
+            os._exit(73)
         if name == "bridge_cycle_ledger.jsonl" and payload.get("ranked_first_hit", {}).get(
             "body", {}
         ).get("prior_fill_ids"):
             tick = json.loads((root / "market_data_sequence.jsonl").read_bytes().splitlines()[-1])
             receipt = root.parent / tick["swap_public_facts"]["relative_receipt"]
             hit_mark.write_bytes(receipt.with_name("mark.json").read_bytes())
-            os._exit(73)
+            if not pending_mark:
+                os._exit(73)
 
     stages = []
 
@@ -615,6 +620,16 @@ def _check_reentry_worker(tmp_path, profile, slot, start, short, redeliver, monk
                 prepare_interrupted_ranked_session_v1(root, slot, go.session_id)
             assert not (root / "ranked_shadow_restart_preparation_v1.json").exists()
             journal.write_bytes(history)
+            if pending_mark:
+                marks = root / "market_data_sequence.jsonl"
+                original = marks.read_bytes()
+                extra = json.loads(original.splitlines()[-1])
+                extra["sequence"] += 1
+                marks.write_bytes(original + json.dumps(extra).encode() + b"\n")
+                with pytest.raises(ValueError, match="SHADOW_FIRST_HIT_REPLAY_PREFIX_INCOMPLETE"):
+                    prepare_interrupted_ranked_session_v1(root, slot, go.session_id)
+                assert not (root / "ranked_shadow_restart_preparation_v1.json").exists()
+                marks.write_bytes(original)
 
         if code == 1:
             pytest.fail((tmp_path / "worker-error").read_text())
@@ -633,6 +648,11 @@ def _check_reentry_worker(tmp_path, profile, slot, start, short, redeliver, monk
     ]
     original_fills = list(
         map(json.loads, (root / "bridge_fill_ledger.jsonl").read_bytes().splitlines())
+    )
+    preparation = json.loads((root / "ranked_shadow_restart_preparation_v1.json").read_bytes())
+    last_tick = json.loads((root / "market_data_sequence.jsonl").read_bytes().splitlines()[-1])
+    assert preparation["pending_market_sequence"] == (
+        last_tick["sequence"] if pending_mark else None
     )
     assert len(original_fills) == 2 and fills[:2] == original_fills
     assert len(fills) == len({fill["fill_id"] for fill in fills}) == 3
@@ -1437,9 +1457,17 @@ def test_scoped_shadow_rotation(tmp_path, monkeypatch, short, up_waiting, repeat
         maxMktSz="1000",
     )
     if not up_waiting:
-        _check_reentry_worker(
-            tmp_path / "worker", path, selected, now, short, repeat_reentry_mark, monkeypatch
-        )
+        for pending_mark in (False, True):
+            _check_reentry_worker(
+                tmp_path / ("pending" if pending_mark else "worker"),
+                path,
+                selected,
+                now,
+                short,
+                repeat_reentry_mark,
+                monkeypatch,
+                pending_mark=pending_mark,
+            )
     entry_root = tmp_path / "successor-entry"
     last_successor_update = _check_successor_entry(
         entry_root, path, selected, inventory, now, short, repeat_reentry_mark

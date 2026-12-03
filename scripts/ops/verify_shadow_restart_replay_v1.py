@@ -252,7 +252,7 @@ def verify_prepared_replay(profile, root, replay, *, complete_journals=False, re
         by_sequence = {c["shadow_decision_timing"]["market_sequence"]: c for c in cycles}
         for tick in marks:
             cycle = by_sequence.get(tick["sequence"])
-            if reentry and cycle is None:
+            if reentry and cycle is None and tick["sequence"] != pending:
                 continue  # Both cold prefixes verified this observation and produced no cycle.
             read_archived_poll(root, slot, session, tick, cycle)
         missing = missing_cycle_evidence(
