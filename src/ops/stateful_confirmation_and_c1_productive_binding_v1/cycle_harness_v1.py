@@ -105,6 +105,7 @@ def run_confirmation_harness_v1(
     instrument_id: str = PRODUCTION_INSTRUMENT_ID,
     repository_sha: str,
     confirmation_state_root: Path,
+    dynamic_scope_state_root: Path | None = None,
     session_id: str = "cap61-confirmation-harness",
     start_ts_unix: float = 1_700_000_000.0,
     require_selection_binding: bool = False,
@@ -154,6 +155,8 @@ def run_confirmation_harness_v1(
             force_observation_event_time=event.force_event_time,
             confirmation_state_root=confirmation_state_root,
             persist_confirmation=persist_each_cycle,
+            dynamic_scope_state_root=dynamic_scope_state_root,
+            persist_dynamic_scope=persist_each_cycle,
         )
         payload = cycle.to_dict()
         results.append(payload)
@@ -199,6 +202,7 @@ def prove_restart_confirmation_continuity_v1(
         instrument_id=instrument_id,
         repository_sha=repository_sha,
         confirmation_state_root=root / "run_a",
+        dynamic_scope_state_root=root / "run_a" / "dynamic_scope",
         session_id="cap61-restart-a",
     )
     verify_manifest(root / "run_a")
@@ -217,6 +221,7 @@ def prove_restart_confirmation_continuity_v1(
         instrument_id=instrument_id,
         repository_sha=repository_sha,
         confirmation_state_root=root / "run_a",
+        dynamic_scope_state_root=root / "run_a" / "dynamic_scope",
         session_id="cap61-restart-b",
         start_ts_unix=1_700_000_000.0 + float(checkpoint_after),
     )
@@ -225,10 +230,13 @@ def prove_restart_confirmation_continuity_v1(
         instrument_id=instrument_id,
         repository_sha=repository_sha,
         confirmation_state_root=root / "uninterrupted",
+        dynamic_scope_state_root=root / "uninterrupted" / "dynamic_scope",
         session_id="cap61-uninterrupted",
     )
     match = (
         b.final_binding_digest == uninterrupted.final_binding_digest
+        and a.classifications + b.classifications == uninterrupted.classifications
+        and a.confirmation_phases + b.confirmation_phases == uninterrupted.confirmation_phases
         and b.session_ids[-1] == uninterrupted.session_ids[-1]
         and a.session_ids[0] == b.session_ids[-1]
     )
@@ -236,6 +244,9 @@ def prove_restart_confirmation_continuity_v1(
         "ok": bool(match and a.ok and b.ok and uninterrupted.ok),
         "CONFIRMATION_RESTART_PROVEN": bool(match),
         "CONFIRMATION_SESSION_ID_STABLE": a.session_ids[0] == b.session_ids[-1],
+        "all_cycle_state_digests_match": (
+            a.state_digests + b.state_digests == uninterrupted.state_digests
+        ),
         "checkpoint_phase": a.confirmation_phases[-1] if a.confirmation_phases else "",
         "final_phase_restart": b.confirmation_phases[-1] if b.confirmation_phases else "",
         "final_phase_uninterrupted": (
