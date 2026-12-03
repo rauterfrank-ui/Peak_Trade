@@ -984,6 +984,98 @@ def test_rotated_global_slot_requires_fresh_card_before_booking(tmp_path, monkey
             == assigned.selection.integrity_digest
         )
         return
+    from src.ops.okx_native_instrument_and_mark_price_runtime_binding_fail_closed_v1.i17_shadow_instrument_v1 import (
+        ranked_shadow_observation_scope_v1,
+        require_shadow_preregistration_scope_v1,
+    )
+    from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.network_boundary_guard_v1 import (
+        assert_url_allowed_v1,
+    )
+    from tests.ops import (
+        test_integrated_paper_shadow_productive_authorization_issuance_and_real_network_execution_v1 as auth,
+    )
+
+    monkeypatch.setattr(auth, "NOW", int(now))
+    monkeypatch.setattr(auth, "REPO_SHA", REPO_SHA)
+    with ranked_shadow_observation_scope_v1(path) as binding:
+        prereg, go, _, token, _ = auth._issue_bundle(
+            tmp_path, session_id=cfg["session_id"], venue_instrument_id=native
+        )
+        assert require_shadow_preregistration_scope_v1(prereg) == binding.instrument
+        assert prereg.instrument_allowlist == go.instrument_allowlist == (native,)
+        url = f"https://eea.okx.com/api/v5/public/mark-price?instId={native}&instType={kind}"
+        assert not assert_url_allowed_v1(url, venue_instrument_id=native)
+        assert assert_url_allowed_v1(
+            url.replace(native, previous.selection.venue_native_id), venue_instrument_id=native
+        )
+        assert assert_url_allowed_v1(
+            url.replace("/public/mark-price", "/trade/order"), venue_instrument_id=native
+        )
+        with pytest.raises(ValueError):
+            require_shadow_preregistration_scope_v1(
+                replace(prereg, strategy_component_identities=("unbound",))
+            )
+        path.write_text(json.dumps(old_config))
+        assert assert_url_allowed_v1(url, venue_instrument_id=native)
+        path.write_text(json.dumps(cfg))
+        from tests.ops.test_integrated_paper_shadow_observation_wallclock_session_execution_v1 import (
+            FakeClock,
+        )
+        from urllib.parse import urlsplit, parse_qsl
+
+        clock = FakeClock(wall=now)
+        quotes = RecordedQuotes(assigned.instrument, now)
+
+        def fetch(url, method, headers, timeout):
+            request = urlsplit(url)
+            assert method == "GET"
+            if request.path.endswith("/instruments"):
+                return (
+                    200,
+                    json.dumps(dict(code="0", data=[dict(row, instFamily="SOL-USDT")])).encode(),
+                    {},
+                )
+            quotes.now = clock.time()
+            quotes.mark = D("2") + round((quotes.now - now) / 0.2) * quotes.tick
+            return 200, quotes.get_json(request.path, dict(parse_qsl(request.query))).body, {}
+
+        artifact = auth._write_v2_for_prereg(tmp_path, prereg=prereg, token=token)
+        root = Path(prereg.evidence_root)
+        result = auth.run_productive_wallclock_session_v1(
+            prereg=prereg,
+            go=go,
+            confirm_token=token,
+            artifact_path=artifact,
+            evidence_root=root,
+            expected_repository_sha=REPO_SHA,
+            fingerprint_ledger_path=root.parent / "ledger",
+            transport=auth.EeaPublicMdTransportV1(
+                fetcher=fetch, sleep=clock.sleep, environ={}, venue_instrument_id=native
+            ),
+            instrument_card_selection_root=path,
+            runtime_config=auth.WallclockRuntimeConfigV1(
+                max_cycles=18, max_session_duration_seconds=6, min_quality_window_seconds=0
+            ),
+            clock_wall=clock.time,
+            clock_mono=clock.monotonic,
+            sleep=clock.sleep,
+            repo_root=REPO,
+        )
+        assert result.session_result is not None, result.blockers
+        assert (root / "venue_instrument_binding.json").is_file(), result.session_result
+        host_cycles = [
+            json.loads(line)
+            for line in (root / "bridge_cycle_ledger.jsonl").read_bytes().splitlines()
+        ]
+        assert (
+            sum(
+                bool(c.get("ranked_shadow_first_purchase") and c.get("fill_id"))
+                for c in host_cycles
+            )
+            == 1
+        ), result.session_result
+    with pytest.raises(ValueError):
+        require_shadow_preregistration_scope_v1(prereg)
     observations = []
     cycles, state, _ = exercise_ranked_entry(
         tmp_path,

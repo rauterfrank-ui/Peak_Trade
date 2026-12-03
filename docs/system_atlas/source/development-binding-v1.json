@@ -1449,7 +1449,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "8dfefbd0821fb0b7486e203d3c5ed8542462329039b48ed2cd67aecef8aa871c"
+      "sha256": "c4d1f295308cac7cad63510fb1258c23d054bf067bcdce870729adbd73788ec7"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2169,7 +2169,7 @@
     {
       "path": "scripts/ops/run_i17_shadow_learning_companion_v1.py",
       "before_sha256": null,
-      "sha256": "e94aee701b0cdcbbcd2c3703eecdb865b75888a634b472b0cc35f320f9634365"
+      "sha256": "a150f4e37788d724c51611204029126e84bbaa25fd17b05ba843f63a95a031e7"
     },
     {
       "path": "scripts/ops/run_integrated_paper_shadow_observation_wallclock_session_v1.py",
@@ -2179,7 +2179,7 @@
     {
       "path": "scripts/ops/run_integrated_paper_shadow_productive_authorization_issuance_and_real_network_v1.py",
       "before_sha256": "8277c1cbda1c5c2d23873cb631b69cee4849159894cdc428b50cfdb2cf87d568",
-      "sha256": "053263ece1414b722528034427a06b2385454ebc289dfe9a3d0fadce76461af4"
+      "sha256": "3881bc3d9bbe32a57eb18061e29155f805a2c594c84a36eea53e128cb336453f"
     },
     {
       "path": "scripts/ops/run_k1_account_observation_readiness_v1.py",
@@ -3924,7 +3924,7 @@
     {
       "path": "src/ops/integrated_paper_shadow_observation_wallclock_session_execution_v1/bundle_verifier_v1.py",
       "before_sha256": "b81028c042019ee7b44eac2a3cc40ba0d65f81dfad3f834c485eb6bc343c5015",
-      "sha256": "0d49d194d306aebed328e252ad17226d68b7d78275e63d7338904acc5b3c56b1"
+      "sha256": "f958ef968858baefd99f4f8843362dbc9071b7d0b74e7ee5d02db633e51694b6"
     },
     {
       "path": "src/ops/integrated_paper_shadow_observation_wallclock_session_execution_v1/candidate_observation_v1.py",
@@ -3949,7 +3949,7 @@
     {
       "path": "src/ops/integrated_paper_shadow_observation_wallclock_session_execution_v1/network_boundary_guard_v1.py",
       "before_sha256": "95f06565060312e8a2c178b7ca729291acd342ce1e53cb58557dcb34d4705ee4",
-      "sha256": "515c44e2d71fbf74000f153c520c2d5a2b89bf6dbd2e9c92a145b5d7deaf0db7"
+      "sha256": "00a6e296b813b56d7b25c1af50c58354f7b667d60c04ea18d4db8b4ca4c6a097"
     },
     {
       "path": "src/ops/integrated_paper_shadow_observation_wallclock_session_execution_v1/session_lock_v1.py",
@@ -3959,7 +3959,7 @@
     {
       "path": "src/ops/integrated_paper_shadow_observation_wallclock_session_execution_v1/session_runtime_v1.py",
       "before_sha256": "7594d921bb5b54ff628713d602a06c91c6406fd409f119718ab131c88335e7a6",
-      "sha256": "7121cde2cdd1e2321b35ecae7d1748e2f2ed89da16714628cfce71fe139bb91f"
+      "sha256": "de491e7dd3d4acffab50af2fa17b37a446cb222acfdbd1383fcbc958f0d48968"
     },
     {
       "path": "src/ops/integrated_paper_shadow_observation_wallclock_session_execution_v1/wallclock_evidence_v1.py",
@@ -3974,22 +3974,22 @@
     {
       "path": "src/ops/integrated_paper_shadow_productive_authorization_issuance_and_real_network_execution_v1/productive_authorization_verifier_v1.py",
       "before_sha256": "5f410f833837ac84a06755cbf4c54ccfe6ba4a3122c4c0bb1ea78ce5ad3ed398",
-      "sha256": "d6760434d211c850983dd5d787c59246178cb5f86f3cfef0e6f8c6b975053ddc"
+      "sha256": "08682140f90388d3e7c65a6123bda7d538ef1157fddcaf4145749a1ab7629ec1"
     },
     {
       "path": "src/ops/integrated_paper_shadow_productive_authorization_issuance_and_real_network_execution_v1/productive_operator_go_producer_v1.py",
       "before_sha256": "56b2e3197340577bf9b39d495d4e018a31d62fb04323b49eae873c7f8ecd321c",
-      "sha256": "1ef08393c2bb6781859159510166d1b70d0a08e9a8395092aa41f69330c30552"
+      "sha256": "b9b270e580d46336969e2152afeb3a898eacb44d1ab31fdaeedff6d7145ee571"
     },
     {
       "path": "src/ops/integrated_paper_shadow_productive_authorization_issuance_and_real_network_execution_v1/productive_preregistration_producer_v1.py",
       "before_sha256": "4ab8bfc4df7909c80456d9285c24db8723b5cab7a4cb85b91653f4f57c9a4406",
-      "sha256": "b9f55eaaa84b6857bdaf9948e024f82ca076281dba28b114d0e8d67b4c01e12c"
+      "sha256": "355650bc375b86c7021c66a96f75d7ef3550f55c9046d3ca880689c121e85b74"
     },
     {
       "path": "src/ops/integrated_paper_shadow_productive_authorization_issuance_and_real_network_execution_v1/productive_run_entrypoint_v1.py",
       "before_sha256": "6573921fe3e81d08ec04caff74c1cd6446916f03074f79e7c8d0cd69aecce66a",
-      "sha256": "225e05f9c367a3a16d33632654406299f8c0eebdde1d795265314a339b0a2f80"
+      "sha256": "0593b167299bc18c0d4d05c3da0d824a0fb7d62f212a42839377037610d6ee36"
     },
     {
       "path": "src/ops/integrated_paper_shadow_productive_authorization_issuance_and_real_network_execution_v1/real_http_fetcher_v1.py",
@@ -4249,7 +4249,7 @@
     {
       "path": "src/ops/okx_native_instrument_and_mark_price_runtime_binding_fail_closed_v1/i17_shadow_instrument_v1.py",
       "before_sha256": null,
-      "sha256": "e16d98333d422fb94eab846a2996685681677f7d90db69dc7c6731ea029db708"
+      "sha256": "c8ed6d148602e3c1e1e7794c4f100e9666c71103e5983c0a6fda91314b8a8059"
     },
     {
       "path": "src/ops/okx_native_instrument_and_mark_price_runtime_binding_fail_closed_v1/instrument_scope_v1.py",
@@ -4259,12 +4259,12 @@
     {
       "path": "src/ops/okx_native_instrument_and_mark_price_runtime_binding_fail_closed_v1/productive_md_fetch_v1.py",
       "before_sha256": "b84c86e2429b61d371aec101da6caed27ea4781ef11f7d9ee39956f5cef19690",
-      "sha256": "0f00d15447a9d1509d1fe48b5b05a34634fbdd90fb450dc84db9506671434bdb"
+      "sha256": "d19f8a51228ba5274b632b72ae588cf14ddd7e39d8a2670fbc54facdcacc737f"
     },
     {
       "path": "src/ops/okx_native_instrument_and_mark_price_runtime_binding_fail_closed_v1/venue_instrument_mapping_v1.py",
       "before_sha256": "ea97c8b304b1726be81e7dc225f41916b1fc20bb57c409f08729d1d4f0b4b7d2",
-      "sha256": "5684a2e818958780f3208e7dbc41ddec97b9d1a47e9ba8bfd8e5ebeab904bdfc"
+      "sha256": "ab06040723e551b5d2202f240d70307e74eabee6d0b7e13b78db52c526b0baba"
     },
     {
       "path": "src/ops/okx_order_body_v1.py",
@@ -4524,7 +4524,7 @@
     {
       "path": "src/ops/ranked_shadow_first_purchase_v1.py",
       "before_sha256": null,
-      "sha256": "39a4e6a5b88776c9fa4966991d562ea6c12c076b0aab6912a6024a17f49115c4"
+      "sha256": "2bc540690a4a2ac87ba6074b81ed9b4a1f474766480e7b8d49d31e87c12f0cb7"
     },
     {
       "path": "src/ops/ranked_shadow_slot4_nomination_v1.py",
@@ -4554,7 +4554,7 @@
     {
       "path": "src/ops/ranked_swap_shadow_observation_v1.py",
       "before_sha256": null,
-      "sha256": "c555781701887025bd422d7ded120579d0161bd0663477df4186891f3120e333"
+      "sha256": "7cc513da1c61b07bd7442e9ee2ab5c1f0d9626e681d38d2ebdf65cd3500068eb"
     },
     {
       "path": "src/ops/rest_host_v1.py",
@@ -6514,7 +6514,7 @@
     {
       "path": "tests/ops/test_integrated_paper_shadow_productive_authorization_issuance_and_real_network_execution_v1.py",
       "before_sha256": "a047c136438e4a496910ffbbf8478d5e048056da843f165c5cbe3c0d85706246",
-      "sha256": "6a715b6a0d06e286758d1c99bcef34ec9eae870f9ae36c5e588cf519b6c20de4"
+      "sha256": "5a0aa3da276d8b79ca7c3c0ab79553ba1d5e349eaa6854aadb7f3ec996f9102c"
     },
     {
       "path": "tests/ops/test_k1_account_observation_source_v1.py",
@@ -6899,7 +6899,7 @@
     {
       "path": "tests/ops/test_ranked_shadow_first_purchase_v1.py",
       "before_sha256": null,
-      "sha256": "063bedca524bcc57b220f6cea9175ee6b67075e73bd0f1d4cfac5c5c63e5b42b"
+      "sha256": "61db44fcd9c0a5ec5693de8de6418c973bf8eda3374c7d98746d1f5531dfd888"
     },
     {
       "path": "tests/ops/test_ranked_shadow_slot4_pre_tick_v1.py",

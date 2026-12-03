@@ -51,6 +51,7 @@ from src.ops.paper_shadow_observation_operator_go_session_preregistration_v1.con
 from src.ops.okx_native_instrument_and_mark_price_runtime_binding_fail_closed_v1.i17_shadow_instrument_v1 import (
     ETH_I17,
     require_i17_shadow_instrument_v1,
+    ranked_shadow_scope_v1,
 )
 from src.ops.paper_shadow_observation_operator_go_session_preregistration_v1.constants_v1 import (
     CAPABILITY_ID as GO_CAPABILITY_ID,
@@ -203,6 +204,16 @@ def build_productive_preregistration_dict_v1(
 ) -> dict[str, Any]:
     instrument = require_i17_shadow_instrument_v1((venue_instrument_id,))
     components = list(STRATEGY_COMPONENT_IDENTITIES)
+    bound = ranked_shadow_scope_v1()
+    if bound is not None:
+        bound.check_generation()
+        if (
+            (session_id, expected_repository_sha) != (bound.session, bound.revision)
+            or candidate_plan_digest
+            or restart_authorization_digest
+        ):
+            raise ValueError("I17_RANKED_SHADOW_PREREGISTRATION_MISMATCH")
+        components.append(bound.component)
     if candidate_plan_digest is not None:
         if instrument != ETH_I17:
             raise ValueError("I17_CANDIDATE_INSTRUMENT_SCOPE_MISMATCH")

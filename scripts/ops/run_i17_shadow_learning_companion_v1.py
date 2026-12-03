@@ -36,6 +36,8 @@ from src.ops.integrated_paper_shadow_productive_authorization_issuance_and_real_
 from src.ops.okx_native_instrument_and_mark_price_runtime_binding_fail_closed_v1.i17_shadow_instrument_v1 import (
     SOPH_I17,
     recorded_i17_shadow_instrument_v1,
+    ranked_shadow_observation_scope_v1,
+    ranked_shadow_scope_v1,
     require_i17_shadow_instrument_v1,
 )
 from src.ops.integrated_paper_shadow_productive_authorization_issuance_and_real_network_execution_v1.productive_run_entrypoint_v1 import (
@@ -481,6 +483,17 @@ def main(argv=None):
     )
     args = parser.parse_args(argv)
     try:
+        with ranked_shadow_observation_scope_v1(
+            args.ranked_slot_config if args.mode == "observe" else None
+        ):
+            return _dispatch(args, argv)
+    except (ValueError, KeyError, OSError) as exc:
+        print(str(exc))
+        return 2
+
+
+def _dispatch(args, argv):
+    try:
         if args.mode == "observe" and (
             args.restart_authorization or args.restart_confirm_token_file or args.restart_worker
         ):
@@ -558,7 +571,7 @@ def main(argv=None):
 
                 scope = require_i17_shadow_instrument_v1(prereg.instrument_allowlist)
                 if (
-                    scope.instrument_type != "SWAP"
+                    (scope.instrument_type != "SWAP" and ranked_shadow_scope_v1() is None)
                     or args.card_lane_sources
                     or args.card_cap24_evidence_root
                 ):

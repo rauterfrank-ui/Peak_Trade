@@ -103,6 +103,15 @@ def _native_constraints(inventory, instrument, *, global_assignment=False):
         else f"{instrument.base_currency}-USDT",
     ):
         raise ValueError("SHADOW_FIRST_PURCHASE_NATIVE_METADATA_MISMATCH")
+    if (
+        global_assignment
+        and instrument.instrument_type == "FUTURES"
+        and (
+            _timestamp(row, "expTime") / 1000
+            != datetime.fromisoformat(instrument.expiry_time.replace("Z", "+00:00")).timestamp()
+        )
+    ):
+        raise ValueError("SHADOW_FIRST_PURCHASE_CONTRACT_EXPIRY_MISMATCH")
     size, lot, minimum, tick = (
         _decimal(row[k], positive=True) for k in ("ctVal", "lotSz", "minSz", "tickSz")
     )
@@ -142,7 +151,7 @@ def _cost_limit(state, market, native, mark, side, stop_distance, available, los
     return ranked_shadow_book_cost_limit_v1(
         state.portfolio.model.params,
         market.book,
-        market.source_observations["funding"].payload,
+        market.source_observations["funding"].payload if market.expiry_unix is None else None,
         market.native_id,
         native,
         mark,
@@ -151,6 +160,7 @@ def _cost_limit(state, market, native, mark, side, stop_distance, available, los
         available,
         loss,
         lane=lane,
+        delivery_future=market.expiry_unix is not None,
     )
 
 
@@ -167,6 +177,7 @@ def ranked_shadow_book_cost_limit_v1(
     loss,
     *,
     lane,
+    delivery_future=False,
 ):
     fee, slip = (
         v / 10000
@@ -176,11 +187,15 @@ def ranked_shadow_book_cost_limit_v1(
         )
     )
     opening_fee = fee if (lane, native_id) == BOOK_FILL_SCOPE else Decimal(0)
-    funding = _one(funding_payload, native_id)
-    floor, ceiling = map(_decimal, (funding["minFundingRate"], funding["maxFundingRate"]))
-    if not floor <= _decimal(funding["fundingRate"]) <= ceiling or not (0 <= fee and 0 <= slip < 1):
+    if not (0 <= fee and 0 <= slip < 1):
         raise ValueError("SHADOW_FIRST_PURCHASE_COST_INPUT_INVALID")
-    funding_rate = max(Decimal(0), ceiling if side == "BUY" else -floor)
+    funding_rate = Decimal(0)
+    if not delivery_future:
+        funding = _one(funding_payload, native_id)
+        floor, ceiling = map(_decimal, (funding["minFundingRate"], funding["maxFundingRate"]))
+        if not floor <= _decimal(funding["fundingRate"]) <= ceiling:
+            raise ValueError("SHADOW_FIRST_PURCHASE_COST_INPUT_INVALID")
+        funding_rate = max(Decimal(0), ceiling if side == "BUY" else -floor)
 
     def costs(count):
         opening, closing = (
@@ -390,10 +405,7 @@ class RankedShadowEntryCardV1:
             min(_timestamp(_one(fx)) / 1000, self.inputs["fx"]["received_at_unix"])
             + PUBLIC_V1_MARK_PRICE_MAX_AGE_SECONDS
         )
-        funding = _one(sources["funding"].payload)
-        return min(
-            *deadlines, _timestamp(funding) / 1000 + 180, _timestamp(funding, "fundingTime") / 1000
-        )
+        return min(*deadlines, self.market.cost_context_deadline())
 
     def validate_market_v1(self, lane, now):
         from src.ops.master_v2_card_precheck_v1 import matches_entry_card_version_v1
@@ -477,12 +489,7 @@ class RankedShadowEntryCardV1:
                 != source["sha256"]
             ):
                 raise ValueError("SHADOW_ENTRY_CARD_WINDOW_CHANGED")
-        funding = _one(self.market.source_observations["funding"].payload)
-        if not (
-            0 <= now - _timestamp(funding) / 1000 <= 180
-            and now < _timestamp(funding, "fundingTime") / 1000
-        ):
-            raise ValueError("I17_SWAP_FUNDING_OUTSIDE_WINDOW")
+        self.market.require_cost_context(now)
         for label in ("mark", "index", "book", "ticker", "oi"):
             _fresh(
                 _one(self.market.source_observations[label].payload),
@@ -1804,12 +1811,7 @@ def _require_fresh_execution(market, valuation, now):
         ),
     ):
         _fresh(_one(market.source_observations[name].payload), acquired, now, classify)
-    funding = _one(market.source_observations["funding"].payload, market.native_id)
-    if (
-        not 0 <= now - _timestamp(funding) / 1000 <= 180
-        or now >= _timestamp(funding, "fundingTime") / 1000
-    ):
-        raise ValueError("I17_SWAP_FUNDING_OUTSIDE_WINDOW")
+    market.require_cost_context(now)
 
 
 def verify_ranked_first_purchase_v1(cycle):

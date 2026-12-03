@@ -66,7 +66,8 @@ from src.ops.okx_native_instrument_and_mark_price_runtime_binding_fail_closed_v1
 from src.ops.okx_native_instrument_and_mark_price_runtime_binding_fail_closed_v1.i17_shadow_instrument_v1 import (
     ETH_I17,
     SOPH_I17,
-    require_i17_shadow_instrument_v1,
+    require_shadow_preregistration_scope_v1,
+    ranked_shadow_scope_v1,
 )
 from src.ops.okx_native_instrument_and_mark_price_runtime_binding_fail_closed_v1.normalized_market_data_v1 import (
     dual_identity_provenance_v1,
@@ -653,7 +654,7 @@ class WallclockSessionRuntimeV1:
             )
 
         try:
-            instrument = require_i17_shadow_instrument_v1(prereg.instrument_allowlist)
+            instrument = require_shadow_preregistration_scope_v1(prereg)
             from src.ops.soph_shadow_capital_risk_binding_v1 import (
                 parse_soph_entry_cost_limit_usdc_v1,
             )
@@ -662,7 +663,7 @@ class WallclockSessionRuntimeV1:
                 self.config.soph_entry_cost_limit_usdc
             )
             ranked_slot = None
-            if instrument.instrument_type == "SWAP":
+            if instrument.instrument_type == "SWAP" or ranked_shadow_scope_v1() is not None:
                 from src.ops.ranked_slot_run_source_v1 import read_ranked_shadow_profile_v1
 
                 restart = getattr(self.transport, "ranked_shadow_restart", None)
@@ -674,6 +675,11 @@ class WallclockSessionRuntimeV1:
                 ranked_slot = read_ranked_shadow_profile_v1(
                     self.instrument_card_selection_root, instrument, profile_session
                 )
+                binding = ranked_shadow_scope_v1()
+                if ranked_slot.global_assignment and (
+                    binding is None or ranked_slot.reference() != binding.assignment.reference()
+                ):
+                    raise ValueError("I17_RANKED_SHADOW_N5_SOURCE_REQUIRED")
                 if (
                     entry_limit is not None
                     or self.instrument_card_source is not None
@@ -826,7 +832,7 @@ class WallclockSessionRuntimeV1:
                 )
 
                 inventory = self.transport.fetch_instruments(
-                    venue_instrument_id=instrument.native_id, inst_type="SWAP"
+                    venue_instrument_id=instrument.native_id, inst_type=instrument.instrument_type
                 )
                 ranked_entry = RankedShadowFirstPurchaseV1(
                     config=self.instrument_card_selection_root,
@@ -920,6 +926,11 @@ class WallclockSessionRuntimeV1:
                     "session_execution_scope": SESSION_EXECUTION_SCOPE,
                     **({"lane_id": instrument.lane_id} if instrument.lane_id else {}),
                     **({"n5_assignment": ranked_slot.reference()} if ranked_slot else {}),
+                    **(
+                        {"ranked_shadow_component": ranked_shadow_scope_v1().component}
+                        if ranked_shadow_scope_v1() is not None
+                        else {}
+                    ),
                     **provenance,
                 },
             )
@@ -931,6 +942,11 @@ class WallclockSessionRuntimeV1:
                     "session_id": session_id,
                     **({"lane_id": instrument.lane_id} if instrument.lane_id else {}),
                     **({"n5_assignment": ranked_slot.reference()} if ranked_slot else {}),
+                    **(
+                        {"ranked_shadow_component": ranked_shadow_scope_v1().component}
+                        if ranked_shadow_scope_v1() is not None
+                        else {}
+                    ),
                     "wallclock_session_started": True,
                     "authority_effect": AUTHORITY_EFFECT_NONE,
                     "execution_class": EXECUTION_CLASS_ANALYTICAL,

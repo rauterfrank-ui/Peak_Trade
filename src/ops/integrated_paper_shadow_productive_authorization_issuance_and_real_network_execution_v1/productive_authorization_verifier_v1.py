@@ -35,7 +35,7 @@ from src.ops.integrated_paper_shadow_productive_authorization_issuance_and_real_
     SESSION_EXECUTION_SCOPE,
 )
 from src.ops.okx_native_instrument_and_mark_price_runtime_binding_fail_closed_v1.i17_shadow_instrument_v1 import (
-    require_i17_shadow_instrument_v1,
+    require_shadow_preregistration_scope_v1,
 )
 from src.ops.paper_shadow_observation_operator_go_session_preregistration_v1.confirm_token_v1 import (
     fingerprint_confirm_token,
@@ -110,7 +110,7 @@ def verify_productive_preregistration_v1(
     if prereg.fixture_non_authoritative:
         blockers.append("FIXTURE_PREREGISTRATION_REJECTED")
     try:
-        require_i17_shadow_instrument_v1(prereg.instrument_allowlist)
+        require_shadow_preregistration_scope_v1(prereg)
     except ValueError:
         blockers.append("INSTRUMENT_BINDING_MISMATCH")
     if prereg.network_scope != NETWORK_SCOPE:

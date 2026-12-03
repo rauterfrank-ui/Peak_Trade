@@ -1,7 +1,11 @@
 """The exact instrument scopes of the existing I17 observation path."""
 
 from collections.abc import Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
+from contextlib import contextmanager
+from contextvars import ContextVar
+import json
+from pathlib import Path
 
 from src.ops.okx_native_instrument_and_mark_price_runtime_binding_fail_closed_v1.constants_v1 import (
     CANONICAL_INSTRUMENT_ID,
@@ -39,7 +43,119 @@ RANKED_SWAP_SCOPES = tuple(
 )
 
 
+_RANKED_COMPONENT = "i17-shadow-n5-generation-v1:"
+_ranked_observation = ContextVar("i17_ranked_shadow_observation", default=None)
+
+
+@dataclass(frozen=True)
+class RankedShadowObservationScopeV1:
+    path: Path
+    session: str
+    revision: str
+    n5_source: dict
+    assignment: object
+    instrument: I17ShadowInstrumentV1
+    component: str
+
+    def check_generation(self):
+        from src.ops.ranked_slot_run_source_v1 import read_ranked_run_slot_v1
+
+        config = json.loads(self.path.read_bytes())
+        if (config["surface"], config["session_id"], config["n5_source"]) != (
+            "SHADOW",
+            self.session,
+            self.n5_source,
+        ):
+            raise ValueError("I17_RANKED_SHADOW_GENERATION_CHANGED")
+        current = read_ranked_run_slot_v1(config)
+        if not current.global_assignment or current.reference() != self.assignment.reference():
+            raise ValueError("I17_RANKED_SHADOW_GENERATION_CHANGED")
+
+
+def ranked_shadow_component_v1(session, revision, reference):
+    from src.ops.exit_policy_producer_binding_v1.models_v1 import canonical_digest_v1
+
+    return _RANKED_COMPONENT + canonical_digest_v1(
+        dict(surface="SHADOW", session=session, repository_sha=revision, assignment=reference)
+    )
+
+
+@contextmanager
+def ranked_shadow_observation_scope_v1(path):
+    """Constrain this synchronous observation or issuance to its durable publication."""
+    from src.ops.current_mf_n5_isolated_lane_instance_topology_v1.constants_v1 import (
+        INITIAL_ASSIGNMENT_POLICY,
+    )
+    from src.ops.ranked_slot_run_source_v1 import read_ranked_run_slot_v1
+
+    config = json.loads(path.read_bytes()) if path is not None else {}
+    if config.get("assignment_policy") != INITIAL_ASSIGNMENT_POLICY:
+        yield None
+        return
+    slot = read_ranked_run_slot_v1(config)
+    row = slot.instrument
+    if (
+        config["surface"] != "SHADOW"
+        or slot.lane_id not in ("LANE_1", "LANE_4")
+        or row.instrument_type not in ("SWAP", "FUTURES")
+        or not config["session_id"]
+    ):
+        raise ValueError("I17_RANKED_SHADOW_SCOPE_REQUIRED")
+    instrument = I17ShadowInstrumentV1(
+        row.canonical_instrument_id,
+        row.venue_native_inst_id,
+        row.base_currency,
+        slot.lane_id,
+        row.instrument_type,
+        row.settlement_currency,
+        row.contract_type,
+    )
+    session, revision = config["session_id"], slot.selection.repository_sha
+    bound = RankedShadowObservationScopeV1(
+        path,
+        session,
+        revision,
+        config["n5_source"],
+        slot,
+        instrument,
+        ranked_shadow_component_v1(session, revision, slot.reference()),
+    )
+    token = _ranked_observation.set(bound)
+    try:
+        yield bound
+    finally:
+        _ranked_observation.reset(token)
+
+
+def ranked_shadow_scope_v1():
+    return _ranked_observation.get()
+
+
+def require_shadow_preregistration_scope_v1(prereg):
+    instrument = require_i17_shadow_instrument_v1(prereg.instrument_allowlist)
+    components = tuple(
+        c for c in prereg.strategy_component_identities if c.startswith(_RANKED_COMPONENT)
+    )
+    bound = ranked_shadow_scope_v1()
+    if bound is not None:
+        bound.check_generation()
+        if (prereg.session_id, prereg.expected_repository_sha, components) != (
+            bound.session,
+            bound.revision,
+            (bound.component,),
+        ):
+            raise ValueError("I17_RANKED_SHADOW_PREREGISTRATION_MISMATCH")
+    elif components:
+        raise ValueError("I17_RANKED_SHADOW_N5_SOURCE_REQUIRED")
+    return instrument
+
+
 def require_i17_shadow_instrument_v1(allowlist: Sequence[str]) -> I17ShadowInstrumentV1:
+    bound = ranked_shadow_scope_v1()
+    if bound is not None:
+        if tuple(allowlist) != (bound.instrument.native_id,):
+            raise ValueError("I17_SHADOW_INSTRUMENT_SCOPE_MISMATCH")
+        return bound.instrument
     for instrument in (ETH_I17, SOPH_I17, *RANKED_SWAP_SCOPES):
         if tuple(allowlist) == (instrument.native_id,):
             return instrument
@@ -60,7 +176,7 @@ def recorded_i17_shadow_instrument_v1(
 
 def swap_queries_v1(native, underlying, *, instrument_type="SWAP"):
     exact = {"instId": native, "instType": instrument_type}
-    return {
+    queries = {
         "index": ("/api/v5/market/index-tickers", {"instId": underlying}),
         "funding": ("/api/v5/public/funding-rate", {"instId": native}),
         "oi": ("/api/v5/public/open-interest", exact),
@@ -68,6 +184,10 @@ def swap_queries_v1(native, underlying, *, instrument_type="SWAP"):
         "book": ("/api/v5/market/books", {"instId": native, "sz": "5"}),
         "mark": ("/api/v5/public/mark-price", exact),
     }
+
+    if instrument_type == "FUTURES" and "_UM_XPERP-" not in native:
+        del queries["funding"]
+    return queries
 
 
 RANKED_CARD_NATIVE_IDS = frozenset({"UP-USDT-SWAP", "PIEVERSE-USDT-SWAP"})

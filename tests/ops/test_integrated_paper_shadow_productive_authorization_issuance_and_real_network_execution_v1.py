@@ -1087,7 +1087,7 @@ def test_soph_cannot_reuse_a_lane_free_selection_after_slot_change(tmp_path, mon
 
     # Isolate the instrument gate; no permit or original run directory exists.
     monkeypatch.setattr(entry, "assert_productive_run_preconditions_v1", lambda **kwargs: [])
-    scope = SimpleNamespace(instrument_allowlist=(SOPH_I17.native_id,))
+    scope = SimpleNamespace(instrument_allowlist=(SOPH_I17.native_id,), strategy_component_identities=())
     evidence = tmp_path / "evidence"
     result = entry.run_productive_wallclock_session_v1(
         prereg=scope,

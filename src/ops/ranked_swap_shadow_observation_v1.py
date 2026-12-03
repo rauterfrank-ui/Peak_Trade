@@ -53,6 +53,25 @@ class RankedSwapObservationV1:
     source_hashes: dict
     source_observations: dict
     instrument_type: str = "SWAP"
+    expiry_unix: float | None = None
+
+    def cost_context_deadline(self):
+        if self.expiry_unix is not None:
+            return self.expiry_unix
+        funding = _one(self.source_observations["funding"].payload, self.native_id)
+        return min(_timestamp(funding) / 1000 + 180, _timestamp(funding, "fundingTime") / 1000)
+
+    def require_cost_context(self, now):
+        if self.expiry_unix is not None:
+            if now >= self.expiry_unix:
+                raise ValueError("I17_SHADOW_CONTRACT_EXPIRED")
+            return
+        funding = _one(self.source_observations["funding"].payload, self.native_id)
+        if not (
+            0 <= now - _timestamp(funding) / 1000 <= 180
+            and now < _timestamp(funding, "fundingTime") / 1000
+        ):
+            raise ValueError("I17_SWAP_FUNDING_OUTSIDE_WINDOW")
 
     @property
     def decision_blocker(self):
@@ -138,7 +157,7 @@ def collect_ranked_swap_observation_v1(assignment, output: Path, clock, *, trans
         k: _one(v, underlying if k == "index" else None if k == "book" else n)
         for k, v in payloads.items()
     }
-    for k in ("mark", "oi", "ticker", "funding"):
+    for k in ("mark", "oi", "ticker", *(("funding",) if "funding" in observations else ())):
         if rows[k].get("instType") != i.instrument_type:
             raise ValueError("I17_SWAP_PROVIDER_TYPE_MISMATCH")
     if rows["book"].get("instId", n) != n:
@@ -152,7 +171,12 @@ def collect_ranked_swap_observation_v1(assignment, output: Path, clock, *, trans
             if k == "book"
             else classify_live_mark_price_freshness_v1,
         )
-    funding_current = (
+    expiry = None
+    if "funding" not in observations:
+        expiry = datetime.fromisoformat(i.expiry_time.replace("Z", "+00:00")).timestamp()
+        if now >= expiry:
+            raise ValueError("I17_SHADOW_CONTRACT_EXPIRED")
+    funding_current = expiry is not None or (
         0 <= now - _timestamp(rows["funding"]) / 1000 <= 180
         and now < _timestamp(rows["funding"], "fundingTime") / 1000
     )
@@ -163,9 +187,11 @@ def collect_ranked_swap_observation_v1(assignment, output: Path, clock, *, trans
             ("index", "idxPx"),
             ("ticker", "vol24h"),
             ("oi", "oi"),
-            ("funding", "fundingRate"),
+            *([("funding", "fundingRate")] if expiry is None else []),
         )
     ]
+    if expiry is not None:
+        values.append(0.0)
     if not all(isfinite(v) for v in values):
         raise ValueError("I17_SWAP_NUMERIC_VALUE_INVALID")
     mark, index, volume, oi, funding = values
@@ -191,6 +217,7 @@ def collect_ranked_swap_observation_v1(assignment, output: Path, clock, *, trans
         hashes,
         observations,
         i.instrument_type,
+        expiry,
     )
 
 
