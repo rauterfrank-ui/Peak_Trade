@@ -2194,7 +2194,7 @@
     {
       "path": "scripts/ops/run_historical_eth_ddo_research_v1.py",
       "before_sha256": null,
-      "sha256": "b184ab611efa5a2b9fbee6452e922cf76a0e5871ca27a366658deed96417a821"
+      "sha256": "95f646451b56df6e01a446078326a9f0ecd2d4d49363ab21a536fe7bf119711f"
     },
     {
       "path": "scripts/ops/run_historical_eth_walk_forward_meta_v1.py",
@@ -2474,7 +2474,7 @@
     {
       "path": "src/evaluation/golden_vectors/integration/evaluation_receipt_v1.py",
       "before_sha256": "db8e42e683bd4cdecc3230b64b0b99f45487e00066b2423d1d67d482bc2db852",
-      "sha256": "34d8a23014d4642996567b7607dd981c2be138e6fd97b40b8cc1732bb82f669f"
+      "sha256": "1054daf41b61aac144c87c20b10f8d80f19eced5167499ca42600f7f0f76afda"
     },
     {
       "path": "src/evaluation/golden_vectors/integration/offline_native_learning_replay_v1.py",
@@ -2504,7 +2504,7 @@
     {
       "path": "src/experiments/campaign_reality_gap_return_v1.py",
       "before_sha256": null,
-      "sha256": "af6ebde16e9f354b5943c01d65d61740a13c63bc3c060d34f71b930e01fb9d90"
+      "sha256": "aaa84ab18621054b8b23a264023deff6cd39a293e5960eb8c1ccfca3001f6229"
     },
     {
       "path": "src/experiments/canonical_advanced_search_v1.py",
@@ -2549,7 +2549,7 @@
     {
       "path": "src/experiments/canonical_meta_learning_v1.py",
       "before_sha256": "31282fcd81e1fc844a43c4482390a9a1f00944509ee50402fa5bc1b7eed8292e",
-      "sha256": "7fb322506c3ea517dd7e55c143b24db189c04ced10e560a619ae192fc8ce04f4"
+      "sha256": "fb9e43a196f69165704ae56b5d68a37c207aca33ec8257d53a554da28a2d2d76"
     },
     {
       "path": "src/experiments/canonical_meta_to_learning_research_adaptation_input_v1.py",
@@ -2582,6 +2582,11 @@
       "sha256": "a4ec3af3856f6c362c58d131f51f3f508e60f89a8af6877017dea68f1b059983"
     },
     {
+      "path": "src/experiments/canonical_reality_gap_store_v1.py",
+      "before_sha256": "5dd07e13ed772321bed2043dde78d3076da522905a82afd4ad7ab4c6c9c30660",
+      "sha256": "03dd374ebc279a884c6800e86b951fd7a099b1c8aed20af2bc91f124b1c668d8"
+    },
+    {
       "path": "src/experiments/canonical_research_prepared_execution_v1.py",
       "before_sha256": "c0b37369e0dceff8c40f02916fac70deed229846ed9b51b4f85d711516f95045",
       "sha256": "28329f1ab4be041c1f7901c283cf2a887c581853fb20c1c0cb3acd43ebfb4fae"
@@ -2589,7 +2594,7 @@
     {
       "path": "src/experiments/canonical_research_result_to_meta_input_v1.py",
       "before_sha256": "26e183dbb85a23a9e93077c828a4913240df4cb9ce50693082bcfc9ed13da67b",
-      "sha256": "11729829fc73ae5501856e40f4f87030196b6ae6f0dde7f032463c0c4205f7b6"
+      "sha256": "3194bd1ac0e775bdeb17d40b3672c4f7d17ff03529f55efdcbce25031e80d7e5"
     },
     {
       "path": "src/experiments/canonical_self_learning_optimization_return_input_v1.py",
@@ -2600,6 +2605,11 @@
       "path": "src/experiments/canonical_unified_blueprint_mi_crossing_bounded_multi_cycle_offline_replay_v1.py",
       "before_sha256": "2b52a395e159c6812fec59eb2eb309cb95560b335047fa19991d7e85c16554e0",
       "sha256": "d5bf8346e0bfddb747afd8fd2ab884d866a85eac96a9bfedc31bc6abb37e8eed"
+    },
+    {
+      "path": "src/experiments/eth_swap_shadow_research_v1.py",
+      "before_sha256": null,
+      "sha256": "2f8f5c37e87047e4d6a9658b3387643f1e72aa3f10b64738ab37515372f112dd"
     },
     {
       "path": "src/experiments/f2_meta_cost_model_follow_up_v1.py",
@@ -2615,6 +2625,16 @@
       "path": "src/experiments/offline_ddo_research_cycle_v1.py",
       "before_sha256": null,
       "sha256": "dc2e23ada66cb0ae247cc819abe247879fa781c3f7c8ce87e8d96d81decd072e"
+    },
+    {
+      "path": "src/experiments/research_public_spread_return_v1.py",
+      "before_sha256": null,
+      "sha256": "69374d8b919e217c348b16a43229c716f21204d40d90ea60f927762c189706ac"
+    },
+    {
+      "path": "src/experiments/research_quote_evidence_v1.py",
+      "before_sha256": null,
+      "sha256": "721063a41c8e2724ded011a45fbe82d34bdf39e5c097d6e6be7822fcb027d816"
     },
     {
       "path": "src/features/canonical_alt_data_consumer_boundary_v1/verifier_v1.py",
@@ -2824,7 +2844,7 @@
     {
       "path": "src/learning/deterministic_decision_outcome_v0/o4_n_bars_bar_evidence_bridge_contracts_v1.py",
       "before_sha256": "c1c8cca0088947b8dd7d4cd3867d752669e7f887e5fcd44158315399eca1c17d",
-      "sha256": "45e6dec8eb252500bbf6e4d4fdac5d95ba509746a51ec6f204edda9d79724344"
+      "sha256": "52e5635050c13d1aff3b815ce32656e08fd0961818453f7e96a6309eaedda07b"
     },
     {
       "path": "src/learning/deterministic_decision_outcome_v0/offline_learning_follow_up_v1.py",
@@ -4372,6 +4392,11 @@
       "sha256": "a7639f4135292c2251fc3ae173164edcac5bddd397c9a5fa6da07cc99d3bf9d5"
     },
     {
+      "path": "src/ops/peak_trade_public_market_data_runtime_v1/o4_pt1h_bar_fact_v1.py",
+      "before_sha256": "10f3c3321eea4110b6bc9c3b5065042e312620ec60635483d9f08c3fb653b050",
+      "sha256": "22ed4bf79b9f7f263f4273279a73d336f86e3498832c6275f51dbfbe310bf2df"
+    },
+    {
       "path": "src/ops/peak_trade_public_market_data_runtime_v1/rest_recovery_v1.py",
       "before_sha256": "4d5521363396650ef2c918c8b7eb60149d3360770d3f1d79ccb703f5f42b02ff",
       "sha256": "744d9c451d47b4db4a03f96bf459851114935a914565db5cb46bbf5e7e1b1838"
@@ -4904,7 +4929,7 @@
     {
       "path": "src/research/offline_recorded_mark_horizon_source_v1.py",
       "before_sha256": "a15b17f3f53f75d51c567e5cc6bf35560a2a8cdf473904c534abf9e7ed2773b9",
-      "sha256": "084fe90ef82c3b25fabccdc6cc4d646ddeba02b1acf93144e960b467eed921ab"
+      "sha256": "d67a111c1d7003eb6eb11eac2ffa378f15af21d8d5110e15c2bdd71e02b801bd"
     },
     {
       "path": "src/risk_layer/kill_switch/core.py",
@@ -5192,6 +5217,11 @@
       "sha256": "ea8a1d0ea108ee17132778759c3546d93b9b38f706343ffd562ceeb53eb2f262"
     },
     {
+      "path": "tests/experiments/test_eth_swap_shadow_research_v1.py",
+      "before_sha256": null,
+      "sha256": "e7702592afd8597c2c12e614cfc5a3efb33b8d57a7c9791cac36583add447cc3"
+    },
+    {
       "path": "tests/experiments/test_f2_meta_cost_model_follow_up_v1.py",
       "before_sha256": null,
       "sha256": "db4a12faf90d5f576bb1d9cef1f734c698c9f6f0f6082fdf43371b4fb95ff53d"
@@ -5255,6 +5285,11 @@
       "path": "tests/experiments/test_representation_plan_semantic_admission_v1.py",
       "before_sha256": null,
       "sha256": "b3a7aa65f47935c3eee900c6ac088b6e3ba04570d95948af616e5a706e19c95c"
+    },
+    {
+      "path": "tests/experiments/test_research_quote_evidence_v1.py",
+      "before_sha256": null,
+      "sha256": "8359592ebf9341f9fb34faab9eedbf7d331cd274270ef4b1ee3b516af478f39b"
     },
     {
       "path": "tests/features/test_canonical_alt_data_consumer_boundary_v1.py",
@@ -6579,7 +6614,7 @@
     {
       "path": "tests/ops/test_independent_learning_economics_v1.py",
       "before_sha256": null,
-      "sha256": "01225cb5ac48f6a636e302349088b7ab6fa60335bebd3abe18272c2cdedec772"
+      "sha256": "75bfa6d742bfb843a14c8a65f2c085b17efa63cfab420e2dbf04c19aadf8aea9"
     },
     {
       "path": "tests/ops/test_inspect_btc_demo_account_v1.py",
@@ -7190,6 +7225,11 @@
       "path": "tests/research/test_canonical_volatility_numeric_max_age_additional_evidence_session_authorization_v2.py",
       "before_sha256": "a601b2be458a48b7d7b911517aa68b103d95890ec6ad01ac2c8ede8ec8543d0b",
       "sha256": "b247441d34ec6bfbaebb0a9f681a8ec967818e005fa7c5f6afe6c6063adf4f16"
+    },
+    {
+      "path": "tests/research/test_offline_recorded_mark_horizon_source_v1.py",
+      "before_sha256": "a6f459e2f83ed33fd6973f28f4913c00c5bbedf67310e47413b84175bf939543",
+      "sha256": "0d0df1b609b5c479b01819461657f38ec7cf901d8cea88cd91b7380369339c73"
     },
     {
       "path": "tests/scripts/test_generate_forward_signals_load_strategy_v1.py",
