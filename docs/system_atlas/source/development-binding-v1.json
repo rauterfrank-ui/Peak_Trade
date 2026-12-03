@@ -1449,7 +1449,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "211226717c20172e1aa27595a42c7e8b3c6a543ea0011b16aa6294bbca3ff34a"
+      "sha256": "77ce161c2af17ae3ee6013b79f98ea6bc3f81bcbbae8c0d261d6a97d90ed8f6a"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2179,7 +2179,7 @@
     {
       "path": "scripts/ops/run_integrated_paper_shadow_productive_authorization_issuance_and_real_network_v1.py",
       "before_sha256": "8277c1cbda1c5c2d23873cb631b69cee4849159894cdc428b50cfdb2cf87d568",
-      "sha256": "3e4a89e13c19c59eeac10e1c7f4ec94f2d24e8eb52b6998322c793d9100ac657"
+      "sha256": "d7e3746f2a78ae3f5b0b491254b40c7b152ae1b3b0f24cbca9d1a4f33e01064e"
     },
     {
       "path": "scripts/ops/run_k1_account_observation_readiness_v1.py",
@@ -2339,7 +2339,7 @@
     {
       "path": "scripts/ops/verify_shadow_restart_replay_v1.py",
       "before_sha256": null,
-      "sha256": "e9b397a0a14503d3b3a1be844af9d92c0e5c2b218523983d9439d7ce1c6b042d"
+      "sha256": "274372b8dd05fe24896694432bec6e9ea6eaa50857f902a3f1245fd0301d096a"
     },
     {
       "path": "scripts/paper_trade_from_orders.py",
@@ -3979,7 +3979,7 @@
     {
       "path": "src/ops/integrated_paper_shadow_productive_authorization_issuance_and_real_network_execution_v1/productive_preregistration_producer_v1.py",
       "before_sha256": "4ab8bfc4df7909c80456d9285c24db8723b5cab7a4cb85b91653f4f57c9a4406",
-      "sha256": "2b80da0f979e8abff19ce4ce2eeb43189562f466bffdad23ef9c2ae86b869aaf"
+      "sha256": "fab73cb625e38b648b88b22d2daff6be8de028c2fd4b6f7a5b1704512696a02b"
     },
     {
       "path": "src/ops/integrated_paper_shadow_productive_authorization_issuance_and_real_network_execution_v1/productive_run_entrypoint_v1.py",
@@ -6509,7 +6509,7 @@
     {
       "path": "tests/ops/test_integrated_paper_shadow_productive_authorization_issuance_and_real_network_execution_v1.py",
       "before_sha256": "a047c136438e4a496910ffbbf8478d5e048056da843f165c5cbe3c0d85706246",
-      "sha256": "9d643671d3a05adf46338f8ac581fcdd2e87af88c3fe49cca23a056368c12625"
+      "sha256": "b32a9a56beb495269212352f7939629a3aecda3d279c9b5b2b86cc0a7401033b"
     },
     {
       "path": "tests/ops/test_k1_account_observation_source_v1.py",
@@ -6894,7 +6894,7 @@
     {
       "path": "tests/ops/test_ranked_shadow_first_purchase_v1.py",
       "before_sha256": null,
-      "sha256": "af5cc0041db2f626abcb43a83fc38ec35746dfc56efbfa20c7cf128dd9fc6033"
+      "sha256": "f63171fc5e152b24fb8027437ab671d90c4040b03fd3a24511ba3744ddf62bb1"
     },
     {
       "path": "tests/ops/test_ranked_shadow_slot4_pre_tick_v1.py",

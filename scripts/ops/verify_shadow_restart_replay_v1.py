@@ -5,6 +5,8 @@ from collections import defaultdict
 import json
 from hashlib import sha256
 from pathlib import Path
+from time import time
+import math
 
 from src.ops.exit_policy_producer_binding_v1.models_v1 import canonical_digest_v1
 from src.ops.governed_productive_monetary_normalization_v1.constants_v1 import (
@@ -137,7 +139,50 @@ def read_archived_poll(root, slot, session, tick, cycle):
     return responses
 
 
-def verify_prepared_replay(profile, root, replay, *, complete_journals=False):
+def _restart_grant(root, path, session, consumption):
+    from src.ops.integrated_paper_shadow_productive_authorization_issuance_and_real_network_execution_v1.productive_preregistration_producer_v1 import (
+        read_shadow_restart_grant,
+        RESTART_COMPONENT_PREFIX,
+    )
+    from src.ops.paper_shadow_observation_operator_go_session_preregistration_v1.preregistration_contract_v1 import (
+        parse_preregistration_contract_v1,
+    )
+
+    pre = parse_preregistration_contract_v1(json.loads((root / "prereg.json").read_bytes()))
+    now = time()
+    grant, post = read_shadow_restart_grant(
+        path, session=session, repository_sha=consumption["expected_repository_sha"], now=now
+    )
+    deadline = min(
+        pre.expires_at,
+        consumption["consumed_at"] + pre.planned_duration_seconds,
+        grant.expires_at,
+        post.expires_at,
+    )
+    opted = [c for c in pre.strategy_component_identities if c.startswith(RESTART_COMPONENT_PREFIX)]
+    if (
+        opted != [RESTART_COMPONENT_PREFIX + grant.integrity_digest]
+        or pre.scope_digest() != consumption["scope_digest"]
+        or pre.session_id != session
+        or pre.evidence_root != str(root)
+        or Path(post.evidence_root).resolve() == root
+        or pre.instrument_allowlist != post.instrument_allowlist
+        or (pre.operator_identity, pre.approval_identity)
+        != (post.operator_identity, post.approval_identity)
+        or grant.authorization_id == consumption["authorization_id"]
+        or grant.confirm_token_fingerprint == consumption["confirm_token_fingerprint"]
+        or not grant.created_at <= consumption["consumed_at"] <= now < deadline
+        or not math.isfinite(deadline)
+    ):
+        raise ValueError("SHADOW_RESTART_ADVANCE_GRANT_MISMATCH")
+    return dict(
+        authorization_id=grant.authorization_id,
+        successor_session_id=post.session_id,
+        original_deadline=deadline,
+    )
+
+
+def verify_prepared_replay(profile, root, replay, *, complete_journals=False, restart_grant=None):
     config = json.loads(profile.read_bytes())
     session = config["session_id"]
     instrument = require_i17_shadow_instrument_v1((config["native_instrument_id"],))
@@ -191,6 +236,11 @@ def verify_prepared_replay(profile, root, replay, *, complete_journals=False):
                 root, slot, session, tick, cycles[index] if index < len(cycles) else None
             )
         missing = missing_cycle_evidence(root, session, cycles, pending_mark=pending is not None)
+        if restart_grant is not None:
+            report = dict(
+                report,
+                advance_restart_grant=_restart_grant(root, restart_grant, session, consumption),
+            )
         if complete_journals:
             require_nonlive_write_paths_v1(root)
             # These two journals precede the cycle ledger in the original writer.
@@ -237,6 +287,11 @@ def main(argv=None):
         action="store_true",
         help="Append the verified missing cycle records in the original interrupted Shadow session",
     )
+    parser.add_argument(
+        "--shadow-restart-authorization",
+        type=Path,
+        help="Verify the unconsumed successor grant pinned by the original operator before startup.",
+    )
     args = parser.parse_args(argv)
     try:
         report = verify_prepared_replay(
@@ -244,6 +299,7 @@ def main(argv=None):
             args.evidence_root,
             args.replay_evidence_root,
             complete_journals=args.complete_cycle_journals,
+            restart_grant=args.shadow_restart_authorization,
         )
     except (OSError, KeyError, TypeError, ValueError, RuntimeError) as exc:
         parser.exit(2, f"Shadow restart replay stopped: {exc}\n")

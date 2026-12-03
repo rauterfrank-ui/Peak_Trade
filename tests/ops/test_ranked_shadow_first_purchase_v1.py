@@ -1531,7 +1531,18 @@ def test_ranked_host_first_hit_survives_process_loss(
     start = int(OBSERVED_UNIX // 60) * 60 + seconds_into_minute
     monkeypatch.setattr(auth, "NOW", int(start))
     scope = next(s for s in RANKED_SWAP_SCOPES if s.base == "PIEVERSE")
-    prereg, go, _, material, _ = auth._issue_bundle(tmp_path, venue_instrument_id=scope.native_id)
+    successor_root = tmp_path / "successor"
+    successor_root.mkdir()
+    post, _, successor_grant, _, grant_path = auth._issue_bundle(
+        successor_root,
+        venue_instrument_id=scope.native_id,
+        session_id="pso_wallclock_prod_successor_01",
+    )
+    prereg, go, _, material, _ = auth._issue_bundle(
+        tmp_path,
+        venue_instrument_id=scope.native_id,
+        restart_authorization_digest=successor_grant.integrity_digest if not pending_mark else None,
+    )
     artifact = auth._write_v2_for_prereg(tmp_path, prereg=prereg, token=material)
     _, _, _, make_config = _fixed_shadow_sources(tmp_path / "sources")
     config = dict(make_config("LANE_4"), session_id=go.session_id)
@@ -1883,6 +1894,28 @@ def test_ranked_host_first_hit_survives_process_loss(
                             missing_cycle_evidence(root, go.session_id, cycles, pending_mark=True)
                     finally:
                         first_path.write_bytes(original_rows[0])
+                from scripts.ops import verify_shadow_restart_replay_v1 as restart_tool
+
+                with monkeypatch.context() as simulated:
+                    simulated.setattr(restart_tool, "time", lambda: start + 5)
+                    check_grant = [
+                        *restart_compare,
+                        "--shadow-restart-authorization",
+                        str(grant_path),
+                    ]
+                    if pending_mark:
+                        with pytest.raises(SystemExit):
+                            verify_restart(check_grant)
+                        assert "ADVANCE_GRANT_MISMATCH" in capsys.readouterr().err
+                    else:
+                        assert verify_restart(check_grant) == 0
+                        proof = json.loads(capsys.readouterr().out)["advance_restart_grant"]
+                        assert proof["successor_session_id"] == post.session_id
+                        assert proof["authorization_id"] == successor_grant.authorization_id
+                        simulated.setattr(restart_tool, "time", lambda: proof["original_deadline"])
+                        with pytest.raises(SystemExit):
+                            verify_restart(check_grant)
+                        assert "ADVANCE_GRANT_MISMATCH" in capsys.readouterr().err
                 complete = [*restart_compare, "--complete-cycle-journals"]
                 if missing:
                     risk_file = root / "risk_telemetry.jsonl"
