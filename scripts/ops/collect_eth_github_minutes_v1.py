@@ -2,7 +2,7 @@
 
 Before the first bar, use verify_eth_github_artifacts_v1 bind --minute-run-id ID
 --export PATH and publish the resulting file as run-ID.json in the GitHub release
-eth-minute-research-plans. The runner receives only the exported research plan.
+eth-minute-research-plan-ID. Attach the asset before publishing the release.
 The verifier independently retains its original registration in the owner's archive.
 """
 

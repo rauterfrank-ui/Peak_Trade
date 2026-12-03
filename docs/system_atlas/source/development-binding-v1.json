@@ -94,7 +94,7 @@
     {
       "path": ".github/workflows/scheduled-eth-research-minutes.yml",
       "before_sha256": null,
-      "sha256": "b727d035b36a06b230c3919e3ee599f276bd9a776ad648ccaacb9e5da2af6022"
+      "sha256": "f0b9514601a0ac9e9d1b98ca733a4720d66ad198be9848dcc034c4f61cbbfc8e"
     },
     {
       "path": ".github/workflows/scheduled-offline-research.yml",
@@ -1919,7 +1919,7 @@
     {
       "path": "scripts/ops/collect_eth_github_minutes_v1.py",
       "before_sha256": null,
-      "sha256": "9f9389b7382126228f8f4d0c3791363b46ee16b34612a40b68820cb1435b02ef"
+      "sha256": "a2a574b2d8b3145f18f1e7c3ae2053285c921ac254dc327aa3f873bf314d89b0"
     },
     {
       "path": "scripts/ops/eth_shadow_launchagent_v1.py",
@@ -7234,7 +7234,7 @@
     {
       "path": "tests/ops/test_verify_eth_github_artifacts_v1.py",
       "before_sha256": null,
-      "sha256": "981e312bcd8d80d381869b3ba3438b3a6f434114203ab826e52ae5ecf2cc3cd5"
+      "sha256": "d01f91c47682a7f6125567927f5fbb999b0d0f2cced5ee50af46fc5396af6d66"
     },
     {
       "path": "tests/ops/test_verify_registry_pointer_artifacts_smoke.py",
