@@ -572,15 +572,18 @@ def _bind_paper_market(
         venue_instrument_id=slot.native_id,
         receive_or_capture_timestamp=g17_at,
     )
+    has_prior_market = (
+        previous_market is not None
+        and previous_market.slot == slot
+        and previous_market.observed_unix <= observed_unix
+        and previous_market.market_event_unix <= mark_event
+    )
     # At rollover the new public receipts can still confirm the preceding pair.
     # Compare finalized rows only: the open candles may already have changed.
     if (
         c1 is not None
         and 60 <= mark_event - (c1 + 60) < 120
-        and previous_market is not None
-        and previous_market.slot == slot
-        and previous_market.observed_unix <= observed_unix
-        and previous_market.market_event_unix <= mark_event
+        and has_prior_market
         and previous_market.g17_c1_open_unix == c1
         and _finalized_rows(candles) == _finalized_rows(previous_market.candles_payload)
         and _finalized_rows(mark_candles) == _finalized_rows(previous_market.g17_payload)
@@ -595,6 +598,16 @@ def _bind_paper_market(
         or g17.failure_codes
         or g17.samples[-1].event_time_unix_seconds != c1
     ):
+        if (
+            slot.lane_id == "LANE_2"
+            and has_prior_market
+            and c1 is not None
+            and c1 < previous_market.g17_c1_open_unix
+            and not g17.failure_codes
+            and g17.samples
+            and g17.samples[-1].event_time_unix_seconds == c1
+        ):
+            raise ValueError("SLOT2_PAPER_G17_AND_C1_MINUTE_REGRESSED")
         raise ValueError("ZKP_PAPER_G17_AND_C1_CLOCK_MISMATCH")
     funding_history_times, funding_settlements = (), ()
     if not slot.delivery_future:
