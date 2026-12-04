@@ -102,6 +102,14 @@ class RankedPaperSlotV1:
         return self.native_id.rsplit("-", 1)[0]
 
 
+class IndependentSlot5PaperV1(RankedPaperSlotV1):
+    """Instrument from a session-scoped, independent LANE_5 preparation."""
+
+
+def standalone_paper_rules_v1(slot):
+    return slot.lane_id == "LANE_2" or isinstance(slot, IndependentSlot5PaperV1)
+
+
 ZKP_PAPER_SLOT = XperpPaperSlotV1("LANE_1", "ZKP", "310905")
 UP_PAPER_SLOT = XperpPaperSlotV1("LANE_5", "UP", "310919")
 UP_PAPER_ARCHIVED_SLOT2 = XperpPaperSlotV1("LANE_2", "UP", "310919")
@@ -599,7 +607,7 @@ def _bind_paper_market(
         or g17.samples[-1].event_time_unix_seconds != c1
     ):
         if (
-            slot.lane_id == "LANE_2"
+            standalone_paper_rules_v1(slot)
             and has_prior_market
             and c1 is not None
             and c1 < previous_market.g17_c1_open_unix

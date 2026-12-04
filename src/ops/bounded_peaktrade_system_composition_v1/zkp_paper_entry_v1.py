@@ -21,6 +21,7 @@ from src.governance.capital_risk_sizing_v1 import (
 )
 from src.ops.bounded_peaktrade_system_composition_v1.manifest_v1 import repository_source_digest_v1
 from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_market_v1 import (
+    standalone_paper_rules_v1,
     PAPER_ALLOCATION_USDC,
     PAPER_FEE_RATE,
     ZKP_PAPER_SLOT,
@@ -364,7 +365,7 @@ class ZkpPaperEntryV1:
 
             if (
                 not resume_flat
-                or slot.lane_id != "LANE_2"
+                or not standalone_paper_rules_v1(slot)
                 or not (root / "opening-plan.json").is_file()
                 or pending_slot2_profile["ranked_config"] != ranked_config
                 or root.name != ranked_config["session_id"]
@@ -695,7 +696,7 @@ class ZkpPaperEntryV1:
         size = evaluate_capital_risk_sizing_v1(sizing)
         sizing_evidence = {}
         if (
-            self.slot.lane_id == "LANE_2"
+            standalone_paper_rules_v1(self.slot)
             and size.final_quantity > 0
             and size.canonical_position_sizing is not None
         ):
@@ -837,11 +838,11 @@ class ZkpPaperEntryV1:
             window = json.loads((self.root / "window.json").read_bytes())
             started_at = window["started_at"]
             if (
-                self.slot.lane_id != "LANE_2"
+                not standalone_paper_rules_v1(self.slot)
                 or opening
                 != dict(decision, authority="NONE", decision_cursor=opening["decision_cursor"])
                 or opening["status"] != "SIMULATED_FILL_ADMITTED"
-                or opening["cycle_id"] != f"{self.root.name}:paper:{event_ms}:LANE_2"
+                or opening["cycle_id"] != f"{self.root.name}:paper:{event_ms}:{self.slot.lane_id}"
                 or opening["entry_review"]["binding"] != self.bound.to_dict()
                 or opening["intent"]["decision_id"] != opening["decision_id"]
                 or fill.fill_id != "paper:" + canonical_digest_v1(opening["intent"])

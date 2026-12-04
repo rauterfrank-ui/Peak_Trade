@@ -27,6 +27,8 @@ from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_entry_v1 import (
     verified_paper_g17_producer_v1,
 )
 from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_market_v1 import (
+    standalone_paper_rules_v1,
+    IndependentSlot5PaperV1,
     PAPER_ALLOCATION_USDC,
     PAPER_FEE_RATE,
     UP_PAPER_SLOT,
@@ -250,7 +252,7 @@ class ZkpPaperContinuationV1:
                 ledger_path=self.cursor_root / DDO_LEARNING_CAPTURE_LEDGER_BASENAME_V1,
                 reuse_validated_append_index=True,
             )
-            if (ranked_config is not None and slot.lane_id == "LANE_2")
+            if (ranked_config is not None and standalone_paper_rules_v1(slot))
             or slot.native_id == UP_PAPER_SLOT.native_id
             else None
         )
@@ -318,7 +320,7 @@ class ZkpPaperContinuationV1:
             raise ValueError("ZKP_PAPER_ORIGINAL_EPISODE_SOURCE_REQUIRED")
         if (
             resume_slot2
-            and self.slot.lane_id == "LANE_2"
+            and standalone_paper_rules_v1(self.slot)
             and self.profile.get("paper_entry_admission")
             and {p.name for p in state_root.iterdir()} == {IDENTITY_FILENAME}
         ):
@@ -729,7 +731,7 @@ class ZkpPaperContinuationV1:
         prefix = f"{self.root.name}:occupied:{int(market.market_event_unix * 1000)}"
         if same_timestamp:
             prefix += ":" + market.source_hashes["mark"]
-        if self.slot.lane_id == "LANE_2" and self.profile.get("ranked_config") is not None:
+        if standalone_paper_rules_v1(self.slot) and self.profile.get("ranked_config") is not None:
             self.episode.binding.position_age_exit_enabled = False
         with paper_ddo_writer_scope_v1(self._ddo_capture):
             return compose_occupied_lane_mv2_dp_durable_cycle_v1(
@@ -819,11 +821,13 @@ class ZkpPaperContinuationV1:
         immutable_json_v1(self._booking_path, record)
         result = self._publish_booking(_read(self._booking_path))
         directory = None
-        if self.slot.native_id == UP_PAPER_SLOT.native_id:
+        if self.slot.native_id == UP_PAPER_SLOT.native_id and not isinstance(
+            self.slot, IndependentSlot5PaperV1
+        ):
             directory = os.environ.get("PEAK_TRADE_UP_PAPER_CONFIRMATION_DIR")
         if (
             not directory
-            and self.slot.lane_id == "LANE_2"
+            and standalone_paper_rules_v1(self.slot)
             and self.profile.get("paper_entry_admission")
         ):
             directory = self.root / "confirmations"

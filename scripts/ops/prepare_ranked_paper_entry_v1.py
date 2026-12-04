@@ -151,7 +151,7 @@ def bind_paper_entry(cfg, origin, slot, *, target, state, binding_state):
 
             existing = read(binding_state / "slot-gebunden.json")
             require(all(existing.get(k) == v for k, v in cfg.items()), "BINDING_GENERATION_CHANGED")
-            if lane == "LANE_2":
+            if lane == "LANE_2" or "independent_slot5_session" in cfg:
                 read_paper_opening_receipt_v1(existing)
             bound = _read_cap24_binding(
                 output, entry_repository_sha=admission.selection.repository_sha

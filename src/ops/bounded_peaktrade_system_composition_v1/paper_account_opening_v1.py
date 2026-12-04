@@ -58,7 +58,7 @@ def read_paper_opening_receipt_v1(config):
     initial = json.loads(path.read_bytes())
     if canonical_digest_v1(initial) != source["digest"]:
         raise ValueError("PAPER_ACCOUNT_OPENING_DIGEST")
-    if config["lane"] == "LANE_2" and (
+    if (config["lane"] == "LANE_2" or "independent_slot5_session" in config) and (
         initial["session"],
         initial["lane"],
         initial["surface"],
