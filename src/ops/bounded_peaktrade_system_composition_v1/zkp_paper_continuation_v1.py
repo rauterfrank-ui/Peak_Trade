@@ -243,7 +243,8 @@ class ZkpPaperContinuationV1:
                 ledger_path=self.cursor_root / DDO_LEARNING_CAPTURE_LEDGER_BASENAME_V1,
                 reuse_validated_append_index=True,
             )
-            if slot.native_id == UP_PAPER_SLOT.native_id
+            if (ranked_config is not None and slot.lane_id == "LANE_2")
+            or slot.native_id == UP_PAPER_SLOT.native_id
             else None
         )
         occupied_slot = IsolatedLaneSlotV1(
