@@ -1,4 +1,6 @@
 import json
+import multiprocessing
+import os
 import shutil
 import socket
 from dataclasses import replace
@@ -46,6 +48,8 @@ def files(root):
         "after-booking",
         "expired-before-booking",
         "expired-after-booking",
+        "funding-long",
+        "funding-short",
     ],
 )
 @pytest.mark.usefixtures("n1_path_reservation")
@@ -99,6 +103,8 @@ def test_slot2_alone_from_published_n5_through_paper_host(
     captures = []
     now = markets.C1 + 62.2
     step = 0
+    funding_case = interruption in ("funding-long", "funding-short")
+    direction = -1 if interruption == "funding-short" else 1
 
     def capture(policy, *, label, output, slot, funding_reader=None):
         nonlocal step, now
@@ -107,7 +113,14 @@ def test_slot2_alone_from_published_n5_through_paper_host(
         preparing = "-opening-" in label
         if not preparing:
             step += 1
-        receipts, _, now = markets._observations(step, slot=slot, funding_cut=markets.C1 + 1200)
+        inputs = {"direction": direction, "funding_cut": markets.C1 + 1200}
+        if funding_case:
+            inputs.update(funding_cut=markets.C1 + 120, settled_rate="0.0012")
+            if (root / "opening-fill.json").exists():
+                opening = json.loads((root / "opening-fill.json").read_bytes())
+                inputs.update(price=Decimal(opening["fill"]["mark_price"]), depth=1000)
+                step = 30  # Deliver the same settlement observation again after resume.
+        receipts, _, now = markets._observations(step, slot=slot, **inputs)
         # Deliberately separate account-opening FX, current FX, contract mark and spot index.
         for key, price in (("usdc-index", "0.99" if preparing else "1.01"), ("index", "0.03331")):
             response = receipts[key]
@@ -171,7 +184,13 @@ def test_slot2_alone_from_published_n5_through_paper_host(
     assert prepare(root) == path and len(captures) == 1
     foreign = json.loads(prepare(other).read_bytes())
     cfg = json.loads(path.read_bytes())
-    start = ["start", "--run-root", str(root), "--duration-seconds", "60"]
+    start = [
+        "start",
+        "--run-root",
+        str(root),
+        "--duration-seconds",
+        "600" if funding_case else "60",
+    ]
     before_attempts = list(captures)
 
     def denied(reason):
@@ -231,7 +250,9 @@ def test_slot2_alone_from_published_n5_through_paper_host(
         )
         denied("RANKED_SLOT_CAP23_OUTSIDE_SELECTION_WINDOW")
 
-    if interruption and interruption != "opening-receipt":
+    if funding_case:
+        verify_funding_resume(root, start, capture, monkeypatch, direction)
+    elif interruption and interruption != "opening-receipt":
         verify_partial_reversal_resume(root, start, capture, monkeypatch, interruption)
     elif interruption == "opening-receipt":
         from src.ops.bounded_peaktrade_system_composition_v1 import zkp_paper_entry_v1 as writer
@@ -271,7 +292,7 @@ def test_slot2_alone_from_published_n5_through_paper_host(
         other.name + "-entry",
     }
     assert files(source) == n5_before
-    verify_paper_delivery(root, profile, selection)
+    verify_paper_delivery(root, profile, selection, direction)
     resume = ["resume", "--run-root", str(root)]
     previous_captures = list(captures)
     closed = files(root)
@@ -284,6 +305,101 @@ def test_slot2_alone_from_published_n5_through_paper_host(
     path.write_text(json.dumps(cfg))
     assert solo.main(resume) == 0
     assert files(root) == closed and captures == previous_captures
+
+
+def verify_funding_resume(root, start, capture, monkeypatch, direction):
+    from src.ops.bounded_peaktrade_system_composition_v1 import zkp_paper_continuation_v1 as writer
+
+    def reader(stack, policy, slot, *, funding_reader):
+        def packet(*, label, output, previous_market):
+            return capture(
+                policy, label=label, output=output, slot=slot, funding_reader=funding_reader
+            )
+
+        return packet
+
+    def interrupted_start():
+        write = writer.immutable_json_v1
+
+        def exit_after_booking(path, record):
+            write(path, record)
+            if path.parent == root / "funding":
+                os._exit(74)
+
+        monkeypatch.setattr(writer, "immutable_json_v1", exit_after_booking)
+        solo.main(start)
+
+    monkeypatch.setattr(paper, "_occupied_market_reader", reader)
+    monkeypatch.setattr(paper, "sleep", lambda _: None)
+    process = multiprocessing.get_context("fork").Process(target=interrupted_start)
+    process.start()
+    process.join(20)
+    if process.is_alive():
+        process.terminate()
+        process.join()
+    assert process.exitcode == 74
+
+    opening = json.loads((root / "opening-fill.json").read_bytes())
+    before = opening["accounting"]
+    (position,) = before["positions"]
+    journal = files(root / "funding")
+    (raw,) = journal.values()
+    record = json.loads(raw)
+    terms = record["terms"]
+    cut = markets.C1 + 120
+    assert terms["event_time_unix"] == cut
+    assert terms["currency"] == "USDT" and terms["instrument_id"] == "AKE-USDT-SWAP"
+    assert terms["episode_id"] == opening["episode_id"]
+    assert terms["position_side"] == position["side"] == ("long" if direction == 1 else "short")
+    event_id = f"paper-funding:AKE-USDT-SWAP:{cut * 1000}"
+    assert record["event_id"] == event_id
+
+    # Use the known finalized candle close and realized rate from the fixture.
+    mark = Decimal("0.033567" if direction == 1 else "0.033433")
+    rate = Decimal("0.0012")
+    expected = -direction * Decimal(position["quantity"]) * 10 * mark * rate
+    assert Decimal(terms["preceding_mark_close_usdt"]) == mark
+    assert Decimal(terms["realized_rate"]) == rate
+    assert Decimal(record["amount_usdt"]) == expected
+
+    drive = paper._drive
+
+    def verify_account(session):
+        account = session.accounting.portfolio_state().to_dict()
+        assert list(session.accounting.funding_events) == [event_id]
+        assert Decimal(account["equity"]) == Decimal(before["equity"]) + expected
+        assert Decimal(account["funding_pnl"]) == Decimal(before["funding_pnl"]) + expected
+        assert account["fill_count"] == before["fill_count"] == 1
+        assert account["applied_fill_ids"] == before["applied_fill_ids"]
+        (current,) = account["positions"]
+        for key in ("symbol", "side", "quantity", "entry_price"):
+            assert current[key] == position[key]
+
+    def observe(root, market, opening, occupied, *args, **kwargs):
+        verify_account(occupied)
+        result = drive(root, market, opening, occupied, *args, **kwargs)
+        verify_account(occupied)
+        return result
+
+    write = paper.immutable_json_v1
+    statuses = []
+
+    def stop_after_repeat(path, record):
+        write(path, record)
+        if path.name == "result.json":
+            statuses.append(record["status"])
+            (root / "STOP").touch()
+
+    with monkeypatch.context() as resumed:
+        resumed.setattr(paper, "_drive", observe)
+        resumed.setattr(paper, "time", lambda: cut + 2.2)
+        resumed.setattr(paper, "immutable_json_v1", stop_after_repeat)
+        assert solo.main(["resume", "--run-root", str(root)]) == 0
+    assert statuses == ["WAIT"]
+    assert files(root / "funding") == journal
+    last = json.loads((root / "closeout.json").read_bytes())["last_funding"]
+    assert last["lane_id"] == "LANE_2" and last["event_id"] == event_id
+    assert Decimal(last["accounting"]["equity"]) == Decimal(before["equity"]) + expected
 
 
 def verify_partial_reversal_resume(root, start, capture, monkeypatch, interruption):
@@ -491,7 +607,7 @@ def verify_booking_boundary(
         assert record["fill"]["fill_id"] != attempted["fill"]["fill_id"]
 
 
-def verify_paper_delivery(root, profile, selection):
+def verify_paper_delivery(root, profile, selection, direction):
     cfg = profile["ranked_config"]
     opening = json.loads(Path(cfg["paper_account_opening"]["path"]).read_bytes())
     cap = Path(cfg["paper_cap24"]["root"])
@@ -576,7 +692,9 @@ def verify_paper_delivery(root, profile, selection):
     booking = json.loads((root / "opening-fill.json").read_bytes())
     assert booking["status"] == "FIRST_FILL_BOOKED" and booking["lane_id"] == "LANE_2"
     fill = booking["fill"]
-    assert fill["instrument_id"] == selection.venue_native_id and fill["side"] == "BUY"
+    assert fill["instrument_id"] == selection.venue_native_id and fill["side"] == (
+        "BUY" if direction == 1 else "SELL"
+    )
     assert Decimal(fill["notional"]) == Decimal(fill["quantity"]) * Decimal(
         profile["contract"]["contract_size"]
     ) * Decimal(fill["fill_price"])
@@ -584,7 +702,7 @@ def verify_paper_delivery(root, profile, selection):
     (position,) = booking["accounting"]["positions"]
     assert (position["symbol"], position["side"], position["quantity"]) == (
         selection.venue_native_id,
-        "long",
+        "long" if direction == 1 else "short",
         fill["quantity"],
     )
     closeout = json.loads((root / "closeout.json").read_bytes())
