@@ -33,6 +33,12 @@ Drei weitere Offline-Läufe am Quellstand `57723d228` verwendeten dieselbe AKE-P
 
 Jedes dieser lokalen Prüfarchive unter `offline-replays` enthält den Prüfablauf und die SHA-256-Prüfsumme der bestätigten Buchung in `first-booking.sha256`.
 
+### Dynamic Scope im AKE-Replay
+
+Auf Prüfstand `ca9a2eb10` wurden 58 besetzte Paper-Zyklen mit den gemeinsamen Double-Play-Kernfunktionen nachgerechnet. Pro Zyklus lieferten 61 finale PT1M-Markkerzen 60 Logreturns. Deren Populationsstandardabweichung mal aktuellem Instrument-Markpreis ergab den gespeicherten Scope-Abstand. Laufende Referenz, gebuchte Seite, Gegenbewegung und Wechselbedingung stimmten in allen 58 Zyklen überein. Ausgangspunkt war die gebuchte Short-Position mit der ersten gespeicherten Referenz.
+
+Die acht Umkehrungen wurden in den besetzten Zyklen 6, 27, 39, 41, 45, 48, 54 und 57 jeweils einmal gebucht. Der Vergleich belegt die Mechanik für diese Offline-Eingaben. Eine unabhängige N1-Live-Sitzung war nicht Teil des Vergleichs. Das lokale Prüfarchiv `ake-slot2-dgonqaj5` enthält `scope-cycles.json` (SHA-256 `08dd23f05a2a6c6712c3ea59827e45172bd8c2195a19187fe61120b743440e19`) und die Originalzuordnung in `replay-steps.json`.
+
 ## Shadow-Test auf Slot 4
 
 [Eigenständige Kette und Offline-Prüfung](shadow/slot-4/v1/Slot-4-Referenz.md) für das in der Sitzung vorbereitete Ranking-Instrument.
