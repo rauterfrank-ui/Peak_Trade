@@ -749,9 +749,16 @@ class ZkpPaperContinuationV1:
         # confirmed fill and completes the successor using the same cursor.
         immutable_json_v1(self._booking_path, record)
         result = self._publish_booking(_read(self._booking_path))
-        if self.slot.native_id == UP_PAPER_SLOT.native_id and (
-            directory := os.environ.get("PEAK_TRADE_UP_PAPER_CONFIRMATION_DIR")
+        directory = None
+        if self.slot.native_id == UP_PAPER_SLOT.native_id:
+            directory = os.environ.get("PEAK_TRADE_UP_PAPER_CONFIRMATION_DIR")
+        if (
+            not directory
+            and self.slot.lane_id == "LANE_2"
+            and self.profile.get("paper_entry_admission")
         ):
+            directory = self.root / "confirmations"
+        if directory:
             confirmed_ns, confirmed_mono_ns = time_ns(), monotonic_ns()
             # New bookings only. Recovery can republish an old fill at a later time.
             try:
@@ -775,7 +782,7 @@ class ZkpPaperContinuationV1:
                 )
             except (OSError, ValueError, RuntimeError) as exc:
                 logging.getLogger(__name__).warning(
-                    "UP Paper confirmation timing unavailable: %s", exc
+                    "Paper confirmation timing unavailable: %s", exc
                 )
         return result
 

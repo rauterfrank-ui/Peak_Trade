@@ -15,6 +15,36 @@ Die relativen Belegnamen im Abnahme-JSON bezeichnen Dateien im ursprünglichen O
 
 Slot 2 startet als eigenständige Paper-Sitzung mit seiner veröffentlichten N5-Zuweisung, der zugehörigen Cap24-Bindung und dem virtuellen Startkonto. Beim Einstieg begrenzt die Kostenreserve die native Kontraktmenge. Vor der simulierten Buchung prüft Paper das Budget erneut. [Vorbereitung, Einzelstart und Sizing](../runbooks/UP_PAPER_MEASUREMENT_V1.md#einzelstart-von-paper-auf-ranking-slot-2)
 
+**Offline-Nachweis vom 4. Dezember 2026.** Auf Quellstand `46c2a9214` wurde der Paper-Treiber für AKE-USDT-SWAP in drei Prozessen am selben Sitzungsverzeichnis ausgeführt. Grundlage waren archivierte Slot-2-Marktpakete. Im ersten Wechselpaket wurde ausschließlich die Ask-Tiefe auf insgesamt 50 Kontrakte reduziert. Für den Wechsel von 339 Short auf 330 Long waren 669 Kaufkontrakte erforderlich.
+
+1. Paper stellte die Umkehr wegen unzureichender Tiefe zurück. Vor dem Prozessende lag das ausstehende Wechselsignal ohne Umkehrbuchung vor.
+2. Nach dem Wiederanlauf führte das nächste archivierte Paket mit ausreichender Tiefe zur Buchung aller 669 Kontrakte. Zyklus-ID und Entscheidungssiegel stimmten mit dem ausstehenden Signal überein.
+3. Nach einem zweiten Wiederanlauf ergab derselbe Markttick `WAITING_FOR_NEW_MARK`. Buchungsbeleg, zwei Fills einschließlich Ersteinstieg, 330 Long und Equity von 24,940016295 USDT stimmten mit dem vorherigen Stand überein.
+
+Das lokale Prüfarchiv `ake-slot2-neustart-pVo1ma5d` unter `offline-replays` enthält den Prüfablauf und die Sitzungsbelege. Der SHA-256 des Umkehrbuchungsbelegs ist `20e4d077d48c1cb3c63ff665f8a922ab039b895e8077d4e1764a858ec3438bf0`. Geprüft wurde die Wiederaufnahme einer vor der Ausführung zurückgestellten Umkehr.
+
+### Prozessabbruch an der Umkehrbuchung
+
+Drei weitere Offline-Läufe am Quellstand `57723d228` verwendeten dieselbe AKE-Paketfolge und den beschriebenen Tiefenengpass. Die Paketnummern sind die nullbasierten Indizes der zeitlich sortierten Aufnahmen im Replay.
+
+- **Abbruch unmittelbar nach dem Schreiben.** Im Archiv `ake-slot2-buchungsabbruch-QJ0fv6Rn` existierte beim Abbruch der Umkehrbeleg, aber erst die ursprüngliche Short-Episode. Beim Neustart stellte Paper die Long-Folgeepisode aus dem Beleg her. Die erneute Lieferung des gebuchten Ticks ergab zwei Fills einschließlich Ersteinstieg und 330 Long.
+- **Abbruch unmittelbar vor dem Schreiben, gleicher Tick.** Im Archiv `ake-slot2-vor-buchung-u9u2c5Ny` existierte beim Abbruch noch kein Umkehrbeleg. Bei erneuter Lieferung von Paket 117 entsprach der gespeicherte Beleg vollständig der vor dem Abbruch berechneten Buchung. Eine weitere Lieferung desselben Ticks ließ Position, Buchungsbeleg und Fill-Anzahl unverändert.
+- **Abbruch unmittelbar vor dem Schreiben, neuer Tick.** Im Archiv `ake-slot2-neuer-tick-oBnORDor` wurde Paket 117 nach dem Neustart übersprungen. Die Funding-Prüfung wies Paket 118 ab. Nach einem weiteren Prozessstart buchte Paket 119 unter derselben Entscheidungs-ID und demselben Siegel 669 Kontrakte zu 0,0007317 USDT. Alle 13 Quellenprüfsummen im Buchungsbeleg gehörten zu Paket 119. Der abschließende Wiederholungstick ergab `WAITING_FOR_NEW_MARK`, zwei Fills und 24,919842915 USDT Equity.
+
+Jedes dieser lokalen Prüfarchive unter `offline-replays` enthält den Prüfablauf und die SHA-256-Prüfsumme der bestätigten Buchung in `first-booking.sha256`.
+
+### Dynamic Scope im AKE-Replay
+
+Auf Prüfstand `ca9a2eb10` wurden 58 besetzte Paper-Zyklen mit den gemeinsamen Double-Play-Kernfunktionen nachgerechnet. Pro Zyklus lieferten 61 finale PT1M-Markkerzen 60 Logreturns. Deren Populationsstandardabweichung mal aktuellem Instrument-Markpreis ergab den gespeicherten Scope-Abstand. Laufende Referenz, gebuchte Seite, Gegenbewegung und Wechselbedingung stimmten in allen 58 Zyklen überein. Ausgangspunkt war die gebuchte Short-Position mit der ersten gespeicherten Referenz.
+
+Die acht Umkehrungen wurden in den besetzten Zyklen 6, 27, 39, 41, 45, 48, 54 und 57 jeweils einmal gebucht. Der Vergleich belegt die Mechanik für diese Offline-Eingaben. Eine unabhängige N1-Live-Sitzung war nicht Teil des Vergleichs. Das lokale Prüfarchiv `ake-slot2-dgonqaj5` enthält `scope-cycles.json` (SHA-256 `08dd23f05a2a6c6712c3ea59827e45172bd8c2195a19187fe61120b743440e19`) und die Originalzuordnung in `replay-steps.json`.
+
+**Zeitliche Semantik der besetzten Position.** Die finalen Minutenkerzen liefern die Volatilität. Ein frischer, zugelassener Instrument-Mark kann den L10-Wechsel bereits innerhalb der laufenden Minute auslösen. Sobald der Kern den Wechsel für die gebuchte Episode bestätigt, prüft Paper die Ausführbarkeit im selben Aufruf mit demselben Marktpaket. Sind Menge, Budget, Datenfrische und Liquidität zulässig, bucht Paper ohne weitere Bestätigungskerze und ohne zusätzlichen Markttick. Im AKE-Replay war das bei allen acht Wechseln der Fall.
+
+Bei unzureichender Tiefe bleibt die bisherige Position gebucht. Ein späteres zulässiges Paket kann dieselbe ausstehende Entscheidung zu seinen eigenen Ausführungsbedingungen erfüllen. Für die Latenzmessung beginnt die Zeit weiterhin am ursprünglich auslösenden Mark. Sie endet mit der bestätigten Buchung einschließlich Accounting-Readback und Nachfolgeepisode. Eine Wiederaufnahme darf diesen Endzeitpunkt nicht rückdatieren. Der Nachweis der Buchung im selben Zyklus liefert für sich keinen gemessenen Ende-zu-Ende-Wert in Millisekunden. [Messpunkte und 300-ms-Auswertung](../runbooks/UP_PAPER_MEASUREMENT_V1.md#was-die-300-ms-messen)
+
+Für die acht AKE-Umkehrungen lagen zwischen auslösendem Börsen-Mark und simuliertem Fill-Zeitpunkt 33,1 bis 120,6 ms (Median 44,4 ms). Der Planner setzt diesen Fill-Zeitpunkt vor dem Schreiben und Wiederlesen der Buchung. Im Archiv fehlt für alle acht Wechsel die Bestätigungszeit nach der Folgeepisode. Die 300-ms-Kennzahl bleibt für diesen Lauf offen.
+
 ## Shadow-Test auf Slot 4
 
 [Eigenständige Kette und Offline-Prüfung](shadow/slot-4/v1/Slot-4-Referenz.md) für das in der Sitzung vorbereitete Ranking-Instrument.
