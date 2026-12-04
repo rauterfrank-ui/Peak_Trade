@@ -36,7 +36,10 @@ def files(root):
     return {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()}
 
 
-@pytest.mark.parametrize("interruption", [None, "opening-receipt", "reversal-identity"])
+@pytest.mark.parametrize(
+    "interruption",
+    [None, "opening-receipt", "reversal-identity", "before-booking", "after-booking"],
+)
 @pytest.mark.usefixtures("n1_path_reservation")
 def test_slot2_alone_from_published_n5_through_paper_host(
     tmp_path, monkeypatch, capsys, interruption
@@ -220,8 +223,8 @@ def test_slot2_alone_from_published_n5_through_paper_host(
         )
         denied("RANKED_SLOT_CAP23_OUTSIDE_SELECTION_WINDOW")
 
-    if interruption == "reversal-identity":
-        verify_partial_reversal_resume(root, start, capture, monkeypatch)
+    if interruption in ("reversal-identity", "before-booking", "after-booking"):
+        verify_partial_reversal_resume(root, start, capture, monkeypatch, interruption)
     elif interruption == "opening-receipt":
         from src.ops.bounded_peaktrade_system_composition_v1 import zkp_paper_entry_v1 as writer
 
@@ -275,7 +278,8 @@ def test_slot2_alone_from_published_n5_through_paper_host(
     assert files(root) == closed and captures == previous_captures
 
 
-def verify_partial_reversal_resume(root, start, capture, monkeypatch):
+def verify_partial_reversal_resume(root, start, capture, monkeypatch, interruption):
+    from src.ops.bounded_peaktrade_system_composition_v1 import zkp_paper_continuation_v1 as writer
     from src.ops.exit_policy_producer_binding_v1 import position_episode_binding_v1 as episode
 
     class Interrupted(Exception):
@@ -288,11 +292,26 @@ def verify_partial_reversal_resume(root, start, capture, monkeypatch):
             raise Interrupted
         return ensure(*args, **kwargs)
 
+    last_market = None
+    attempted = {}
+    write = writer.immutable_json_v1
+
+    def interrupt_booking(path, record):
+        if path.parent == root / "reversals" and record["fill"]["side"] == "BUY":
+            attempted.update(record)
+            if interruption == "after-booking":
+                write(path, record)
+            raise Interrupted
+        return write(path, record)
+
     def reader(stack, policy, slot, *, funding_reader):
         def occupied(*, label, output, previous_market):
-            return capture(
+            nonlocal last_market
+            last_market = capture(
                 policy, label=label, output=output, slot=slot, funding_reader=funding_reader
             )
+
+            return last_market
 
         return occupied
 
@@ -303,20 +322,29 @@ def verify_partial_reversal_resume(root, start, capture, monkeypatch):
         nonlocal count
         if (root / "opening-fill.json").exists():
             count += 1
-            if count > 4:
-                pytest.fail("expected first reversal")
+            if count > 8:
+                pytest.fail("expected reversal")
             kwargs["depth"] = 1000
             if count > 1:
-                kwargs["price"] = markets._against_position(root / "flat-entry-mark-v2/LANE_2", 1)
+                direction = -1 if any((root / "reversals").glob("*.json")) else 1
+                kwargs["price"] = markets._against_position(
+                    root / "flat-entry-mark-v2/LANE_2", direction
+                )
         return observations(*args, **kwargs)
 
     with monkeypatch.context() as crash:
-        crash.setattr(episode, "ensure_host_exit_policy_binding_v1", interrupt)
+        if interruption == "reversal-identity":
+            crash.setattr(episode, "ensure_host_exit_policy_binding_v1", interrupt)
+        else:
+            crash.setattr(writer, "immutable_json_v1", interrupt_booking)
         crash.setattr(paper, "_occupied_market_reader", reader)
         crash.setattr(markets, "_observations", adverse_mark)
         crash.setattr(paper, "sleep", lambda seconds: None)
         with pytest.raises(Interrupted):
             solo.main(start)
+    if interruption != "reversal-identity":
+        verify_booking_boundary(root, attempted, last_market, reader, monkeypatch, interruption)
+        return
     (partial,) = [
         d
         for d in (root / "episodes").iterdir()
@@ -337,6 +365,74 @@ def verify_partial_reversal_resume(root, start, capture, monkeypatch):
     assert close["accounting"]["positions"][0]["side"] == "short"
     assert (partial / episode.IDENTITY_FILENAME).read_bytes() == identity
     assert files(root / "reversals") == journal
+
+
+def verify_booking_boundary(
+    root, attempted, previous_market_from_cut, reader, monkeypatch, interruption
+):
+    replayed = []
+    before = files(root / "reversals")
+    saved = interruption == "after-booking"
+    assert len(before) == (2 if saved else 1)
+    window = (root / "window.json").read_bytes()
+
+    def resume_reader(stack, policy, slot, *, funding_reader):
+        fresh = reader(stack, policy, slot, funding_reader=funding_reader)
+
+        def capture(*, label, output, previous_market):
+            replayed.append(output)
+            if len(replayed) == 1:
+                return previous_market_from_cut
+            assert len(replayed) == 2 and not saved
+            return fresh(label=label, output=output, previous_market=previous_market)
+
+        return capture
+
+    write = paper.immutable_json_v1
+
+    def stop_after_result(path, record):
+        write(path, record)
+        if replayed and path == replayed[-1] / "result.json":
+            if saved or len(replayed) == 2:
+                (root / "STOP").touch()
+
+    observations = markets._observations
+
+    def liquid_next_packet(*args, **kwargs):
+        return observations(*args, **kwargs, depth=1000, price=previous_market_from_cut.mark)
+
+    with monkeypatch.context() as resumed:
+        resumed.setattr(markets, "_observations", liquid_next_packet)
+        resumed.setattr(paper, "_occupied_market_reader", resume_reader)
+        resumed.setattr(paper, "immutable_json_v1", stop_after_result)
+        resumed.setattr(paper, "sleep", lambda seconds: None)
+        assert solo.main(["resume", "--run-root", str(root)]) == 0
+    assert (root / "window.json").read_bytes() == window
+    assert (
+        json.loads((replayed[0] / "result.json").read_bytes())["status"] == "WAITING_FOR_NEW_MARK"
+    )
+    booking = json.loads((root / "closeout.json").read_bytes())["last_booking"]
+    after = files(root / "reversals")
+    assert len(after) == 2 and before.items() <= after.items()
+    record = json.loads(after[Path(attempted["plan"]["episode_id"] + ".json")])
+    for key in ("episode_id", "cycle_id", "decision_id", "cursor_digest", "trading_epoch"):
+        assert record["plan"][key] == attempted["plan"][key]
+    assert record["fill"] == booking["fill"]
+    ids = booking["accounting"]["applied_fill_ids"]
+    assert len(ids) == len(set(ids)) == booking["accounting"]["fill_count"] == 3
+    assert ids[-1] == booking["fill"]["fill_id"]
+    assert booking["accounting"]["positions"][0]["side"] == "long"
+    if saved:
+        assert record == attempted and after == before
+    else:
+        assert json.loads((replayed[1] / "result.json").read_bytes()) == booking
+        assert (
+            record["plan"]["source_hashes"]["book"]
+            == sha256((replayed[1] / "book.json").read_bytes()).hexdigest()
+        )
+        assert record["plan"]["source_hashes"]["book"] != attempted["plan"]["source_hashes"]["book"]
+        assert record["fill"]["event_time_unix"] > attempted["fill"]["event_time_unix"]
+        assert record["fill"]["fill_id"] != attempted["fill"]["fill_id"]
 
 
 def verify_paper_delivery(root, profile, selection):
