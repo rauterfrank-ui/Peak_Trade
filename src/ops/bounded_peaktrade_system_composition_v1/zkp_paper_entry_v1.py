@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from datetime import datetime
 from decimal import Decimal
@@ -33,6 +34,8 @@ from src.ops.exit_policy_producer_binding_v1.position_episode_binding_v1 import 
 from src.ops.exit_policy_producer_binding_v1.simulated_accounting_entry_source_v1 import (
     bind_simulated_accounting_episode_identity_v1,
     create_position_episode_from_simulated_accounting_v1,
+    recover_position_episode_from_simulated_accounting_v1,
+    _verify,
 )
 from src.ops.first_entry_mark_clock_v2 import (
     ENTRY_MARK_STATE_DIRECTORY,
@@ -631,7 +634,7 @@ class ZkpPaperEntryV1:
             }
             self._require_current_global_assignment()
             immutable_json_v1(self.root / "opening-plan.json", opening)
-            booked = self._book_opening(cycle, self._g17_producer, opening, fill)
+            booked = self._book_opening(cycle.cycle_id, self._g17_producer, opening, fill)
             if "entry_review" in evidence:
                 booked = dict(booked, entry_review=evidence["entry_review"])
             return booked
@@ -800,7 +803,68 @@ class ZkpPaperEntryV1:
             ),
         }
 
-    def _book_opening(self, cycle, producer, opening, fill):
+    def reconcile_slot2_opening_v1(self, raw_cursor):
+        """Finish a retained, already admitted Paper entry under the driver lock."""
+        from src.ops.full_core_live_path_composition_root_v1.current_productive_g17_typed_vol_mark_history_checkpoint_v1 import (
+            CHECKPOINT_PER_RUN_DIRNAME,
+            current_productive_g17_checkpoint_path_v1,
+        )
+        from src.ops.portfolio_capital_reservation_budget_v1.slot_economic_source_v1 import _fill
+
+        with exclusive_v1(self.root / ".paper-opening.lock"):
+            opening = json.loads((self.root / "opening-plan.json").read_bytes())
+            event_ms = int(opening["mark_event_unix"] * 1000)
+            decision = json.loads((self.root / "decisions" / f"{event_ms}.json").read_bytes())
+            fill = _fill(opening["fill"])
+            window = json.loads((self.root / "window.json").read_bytes())
+            started_at = window["started_at"]
+            if (
+                self.slot.lane_id != "LANE_2"
+                or opening
+                != dict(decision, authority="NONE", decision_cursor=opening["decision_cursor"])
+                or opening["status"] != "SIMULATED_FILL_ADMITTED"
+                or opening["cycle_id"] != f"{self.root.name}:paper:{event_ms}:LANE_2"
+                or opening["entry_review"]["binding"] != self.bound.to_dict()
+                or opening["intent"]["decision_id"] != opening["decision_id"]
+                or fill.fill_id != "paper:" + canonical_digest_v1(opening["intent"])
+                or fill.instrument_id != self.slot.native_id
+                or not started_at <= fill.event_time_unix < started_at + window["duration_seconds"]
+                or any(
+                    (self.root / d).exists() for d in ("funding", "reversals", "opening-fill.json")
+                )
+            ):
+                raise ValueError("SLOT2_PAPER_ORIGINAL_OPENING_PLAN_REQUIRED")
+
+            # Restore the decision's finalized G17 history and rematerialize its estimate.
+            checkpoint = current_productive_g17_checkpoint_path_v1(
+                self.root / CHECKPOINT_PER_RUN_DIRNAME
+            )
+            history = CanonicalVolatilityTypedRuntimeProducerScaffoldV1.restore_from_persistence_v1(
+                persistence_path=checkpoint
+            ).history
+            producer = CanonicalVolatilityTypedRuntimeProducerScaffoldV1.create(
+                venue=history.venue,
+                canonical_instrument_id=self.bound.instrument_id,
+                venue_instrument_id=self.slot.native_id,
+            )
+            for record in history.trailing_window_records_v1():
+                producer.ingest_finalized_pt1m_mark_sample_v1(sample=record.market_sample_identity)
+            frame = opening["decision_cursor"]["entry_assessment_frame"]
+            volatility = json.loads(frame["market_context"]["canonical"])[
+                "canonical_volatility_estimate"
+            ]
+            port = producer.output_port_v1()
+            if (
+                port.estimate is None
+                or port.estimate.source_digest != volatility["source_digest"]
+                or port.as_of_event_time.timestamp() != opening["c1_open_unix"]
+            ):
+                raise ValueError("SLOT2_PAPER_OPENING_G17_MISMATCH")
+            self._book_opening(
+                opening["cycle_id"], producer, opening, fill, recovery_cursor=raw_cursor
+            )
+
+    def _book_opening(self, cycle_id, producer, opening, fill, *, recovery_cursor=None):
         applied = self.accounting.apply_fill(fill)
         position = self.accounting.position
         side = "long" if fill.side == "BUY" else "short"
@@ -817,16 +881,39 @@ class ZkpPaperEntryV1:
             ),
             opening_fill=fill,
         )
-        episode = create_position_episode_from_simulated_accounting_v1(
+        state = self.root / "episodes" / identity.episode_id
+        sources = self.root / "episode-sources"
+        args = dict(
             identity=identity,
-            session=self.accounting,
-            fills=(fill,),
-            source_archive_root=self.root / "episode-sources",
-            state_root=self.root / "episodes" / identity.episode_id,
+            state_root=state,
             repository_sha=self.revision,
             config_digest=self.episode_config_digest,
             writer_session_id=self.root.name,
         )
+        episode = None
+        if recovery_cursor is not None:
+            payload, _ = _verify(identity=identity, session=self.accounting, fills=(fill,))
+            source = sources / (canonical_digest_v1(payload) + ".json")
+            if any(p != source for p in sources.glob("*")) or any(
+                p != state for p in state.parent.glob("*")
+            ):
+                raise ValueError("SLOT2_PAPER_OPENING_ACCOUNT_MISMATCH")
+            if state.exists():
+                episode = recover_position_episode_from_simulated_accounting_v1(
+                    **args, source_path=source
+                )
+            published = episode.binding.current_cursor_publication if episode else None
+            before = opening["decision_cursor"]
+            if published and published["incoming_digest"] != canonical_digest_v1(before):
+                raise ValueError("SLOT2_PAPER_OPENING_CURSOR_MISMATCH")
+            if recovery_cursor != before and (
+                not published or recovery_cursor != published["outgoing_payload"]
+            ):
+                raise ValueError("SLOT2_PAPER_OPENING_CURSOR_MISMATCH")
+        if episode is None:
+            episode = create_position_episode_from_simulated_accounting_v1(
+                **args, session=self.accounting, fills=(fill,), source_archive_root=sources
+            )
         publication = publish_confirmed_first_entry_c1_v2(
             episode=episode,
             cursor_root=self.cursor_root,
@@ -839,7 +926,7 @@ class ZkpPaperEntryV1:
             "authority": "NONE",
             "execution_environment": _MODE,
             "lane_id": self.slot.lane_id,
-            "cycle_id": cycle.cycle_id,
+            "cycle_id": cycle_id,
             "decision_id": opening["decision_id"],
             "episode_id": identity.episode_id,
             "accounting_output_digest": applied.accounting_output_digest,

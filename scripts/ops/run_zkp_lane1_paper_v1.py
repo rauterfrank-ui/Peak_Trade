@@ -553,7 +553,7 @@ def _drive(
     return result
 
 
-def _restore_flat_paper_entry(root, *, slot, policy, revision, duration, assignment):
+def _restore_flat_paper_entry(root, *, slot, policy, revision, duration, assignment, pending=False):
     from src.ops.bounded_peaktrade_system_composition_v1 import paper_card_deferral_v1
     from src.ops.first_entry_mark_clock_v2 import ENTRY_OUTCOMES
     from src.ops.full_core_live_path_composition_root_v1.current_core_entry_assessment_frame_v1 import (
@@ -571,7 +571,7 @@ def _restore_flat_paper_entry(root, *, slot, policy, revision, duration, assignm
         FreshPretradeGetTransportResultV1,
     )
 
-    if any(
+    if not pending and any(
         (root / artifact).exists()
         for artifact in (
             "opening-plan.json",
@@ -634,6 +634,9 @@ def _restore_flat_paper_entry(root, *, slot, policy, revision, duration, assignm
         root.name,
     ]:
         raise ValueError("UP_PAPER_ORIGINAL_FLAT_BUDGET_MISMATCH")
+    if pending:
+        opening.reconcile_slot2_opening_v1(raw)
+        return opening
     if (cursor.entry_assessment_frame or {}).get("schema") == paper_card_deferral_v1.SCHEMA:
         paper_card_deferral_v1.verify_deferred_paper_cursor_v1(cursor, root=root, lane=slot.lane_id)
     elif (
@@ -654,6 +657,7 @@ def _resume(
     card_assignment=None,
     occupied_capture=None,
     funding_reader=None,
+    slot2_only=False,
 ):
     require_nonlive_write_paths_v1(root)
     if not _isolated_root(root).is_dir():
@@ -696,6 +700,9 @@ def _resume(
         if not (root / "opening-fill.json").exists() and _requires_entry_card(
             slot, original_assignment, root
         ):
+            pending = (
+                slot2_only and slot.lane_id == "LANE_2" and (root / "opening-plan.json").is_file()
+            )
             opening = _restore_flat_paper_entry(
                 root,
                 slot=slot,
@@ -703,8 +710,11 @@ def _resume(
                 revision=revision,
                 duration=duration,
                 assignment=original_assignment,
+                pending=pending,
             )
-        else:
+            if pending:
+                opening = None
+        if opening is None:
             occupied = ZkpPaperContinuationV1(root=root, repo=REPO, revision=revision, slot=slot)
             if duration != occupied.profile["duration_seconds"]:
                 raise ValueError("ZKP_PAPER_ORIGINAL_WINDOW_INVALID")
@@ -895,6 +905,7 @@ def main(argv=None, *, slot2_only=False):
             if args.mode == "resume":
                 result = _resume(
                     args.run_root,
+                    slot2_only=slot2_only,
                     policy=policy,
                     revision=revision,
                     capture=capture,
