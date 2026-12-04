@@ -47,6 +47,8 @@ Nach einer Unterbrechung kann der Bediener die offene Paper-Position auf derselb
 ./scripts/pt -m scripts.ops.slot2_paper_v1 resume --run-root "$SITZUNGSZIEL"
 ```
 
+Liegt beim eigenständigen Wiederanlauf von Slot 2 ein gespeicherter Einstiegsplan ohne Abschlussbeleg vor, gleicht Paper die ursprüngliche Entscheidung, den zugelassenen Fill und das virtuelle Startkonto mit den vorhandenen Episoden- und Cursorbelegen ab. Der Fill trägt weiterhin die ursprüngliche Kennung, Menge, Gebühr und Ausführungszeit. Nach geprüftem Kontostand vervollständigt Paper die C1-Veröffentlichung und den Buchungsbeleg. Bei widersprüchlichen Belegen stoppt der Wiederanlauf. Die ursprüngliche Fensterfrist gilt weiter.
+
 Beim Einstieg aus einer flachen Position begrenzt Slot 2 die vorgeschlagene native Kontraktmenge auf die größte gedeckte Menge im Losraster. Die Rechnung verwendet beide Seiten desselben Orderbuchs, die nachteilig tickgerundeten Preise, Gebühren und Slippage für Einstieg und Ausstieg sowie die Reserve für das nächste Funding. Sowohl das verfügbare Budget als auch die Verlustgrenze einschließlich Kosten müssen ausreichen. Passt das Mindestlos nicht, bleibt der Slot flach. Die finale Menge kommt aus der kanonischen Mengenrechnung. Vor der virtuellen Buchung prüft Paper die Liquidität, die Frische der Marktdaten und das Budget für genau diese Menge erneut.
 
 ### Quellen des UP-Messlaufs

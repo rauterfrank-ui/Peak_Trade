@@ -36,8 +36,11 @@ def files(root):
     return {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()}
 
 
+@pytest.mark.parametrize("interrupt_before_receipt", [False, True])
 @pytest.mark.usefixtures("n1_path_reservation")
-def test_slot2_alone_from_published_n5_through_paper_host(tmp_path, monkeypatch, capsys):
+def test_slot2_alone_from_published_n5_through_paper_host(
+    tmp_path, monkeypatch, capsys, interrupt_before_receipt
+):
     def forbid_network(*args):
         pytest.fail("unexpected network connection")
 
@@ -217,7 +220,30 @@ def test_slot2_alone_from_published_n5_through_paper_host(tmp_path, monkeypatch,
         )
         denied("RANKED_SLOT_CAP23_OUTSIDE_SELECTION_WINDOW")
 
-    assert solo.main(start) == 0
+    if interrupt_before_receipt:
+        from src.ops.bounded_peaktrade_system_composition_v1 import zkp_paper_entry_v1 as writer
+
+        class Interrupted(Exception):
+            pass
+
+        write = writer.immutable_json_v1
+
+        def interrupt(path, record):
+            if path.name == "opening-fill.json":
+                raise Interrupted
+            return write(path, record)
+
+        with monkeypatch.context() as crash:
+            crash.setattr(writer, "immutable_json_v1", interrupt)
+            with pytest.raises(Interrupted):
+                solo.main(start)
+        window = (root / "window.json").read_bytes()
+        assert not (root / "opening-fill.json").exists()
+        (root / "STOP").touch()
+        assert solo.main(["resume", "--run-root", str(root)]) == 0
+        assert (root / "window.json").read_bytes() == window
+    else:
+        assert solo.main(start) == 0
     profile = json.loads((root / "paper-profile.json").read_bytes())
     assert profile["ranked_config"] == cfg
     assert profile["instrument_binding"]["selection_integrity_digest"] == selection.integrity_digest

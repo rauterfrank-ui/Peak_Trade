@@ -869,7 +869,7 @@
     {
       "path": "docs/ops/runbooks/UP_PAPER_MEASUREMENT_V1.md",
       "before_sha256": null,
-      "sha256": "6730a54e8e6f8194c7370c54012fd5b5986eb9a608d7ab6e1cfcd0389ef76dee"
+      "sha256": "ff02d4a6f24e08a556547c3cc0e921384997d3c994df8d00774e8565305e7920"
     },
     {
       "path": "docs/ops/runbooks/aws_export_smoke.md",
@@ -1459,7 +1459,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "7ad9765b619b26181336f9114ddd587b2fd42c1895ca759d751c20e62a300e82"
+      "sha256": "ff0ad56ede340c2d7f63b8d959fe5b88beff9d88bb4410da534cfa507c788d5a"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2364,7 +2364,7 @@
     {
       "path": "scripts/ops/run_zkp_lane1_paper_v1.py",
       "before_sha256": null,
-      "sha256": "a1252cf7e64922a808932feafc15e5decc8bd423418b0818bc6e6527ee256413"
+      "sha256": "66635c450715da20166dda9bd6dff29d2d90adf3da63a651cae792743b906d01"
     },
     {
       "path": "scripts/ops/scheduled_research_market_data_v1.py",
@@ -3089,7 +3089,7 @@
     {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/zkp_paper_entry_v1.py",
       "before_sha256": null,
-      "sha256": "3ae9b06a89730e5a316aaa1632454ae5226b9ae07839b65e753990b8901cd9b9"
+      "sha256": "d559ae45f83aec207492d0349894427a1ddbf60c85a491de9ccd949b71c65733"
     },
     {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/zkp_paper_market_v1.py",
@@ -7164,7 +7164,7 @@
     {
       "path": "tests/ops/test_slot2_paper_v1.py",
       "before_sha256": null,
-      "sha256": "4ad701ac7e6d58de0d63cf87fa4b921394d93f80595d3eb5c9cec70b21eed1e5"
+      "sha256": "53713918eb4cae39a2c6a70c2a5e53ae209b4c581a85dbe0a9954a2bd5c9e64e"
     },
     {
       "path": "tests/ops/test_soph_shadow_capital_risk_binding_v1.py",
