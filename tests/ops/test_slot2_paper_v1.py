@@ -46,6 +46,7 @@ def files(root):
         "opening-receipt",
         "new-ranking-after-plan",
         "new-ranking-before-receipt",
+        "new-ranking-pending",
         "long-held-position",
         "reversal-identity",
         "before-booking",
@@ -194,7 +195,7 @@ def test_slot2_alone_from_published_n5_through_paper_host(
 
     monkeypatch.setattr(paper, "sleep", sleep)
 
-    def prepare(session):
+    def prepare(session, ranking_root=chain["ranking_root"]):
         assert (
             solo.main(
                 [
@@ -204,7 +205,7 @@ def test_slot2_alone_from_published_n5_through_paper_host(
                     "--topology-root",
                     str(topology),
                     "--ranking-root",
-                    str(chain["ranking_root"]),
+                    str(ranking_root),
                     "--universe-root",
                     str(chain["universe_root"]),
                 ]
@@ -294,6 +295,7 @@ def test_slot2_alone_from_published_n5_through_paper_host(
         "opening-receipt",
         "new-ranking-after-plan",
         "new-ranking-before-receipt",
+        "new-ranking-pending",
     ):
         verify_partial_reversal_resume(root, start, capture, monkeypatch, interruption)
     elif interruption:
@@ -319,7 +321,30 @@ def test_slot2_alone_from_published_n5_through_paper_host(
         window = (root / "window.json").read_bytes()
         assert not (root / "opening-fill.json").exists()
         plan = json.loads((root / "opening-plan.json").read_bytes())
-        if interruption.startswith("new-ranking-"):
+        if interruption == "new-ranking-pending":
+            from src.ops.current_mf_n5_durable_lane_assignment_persistence_v1.persistence_v1 import (
+                FAILURE_PUBLICATION_PENDING,
+                load_pending_selection_publication_v1,
+            )
+
+            prior_ranking = tmp_path / "original-ranking"
+            shutil.copytree(chain["ranking_root"], prior_ranking)
+
+            def interrupt_n5(**kwargs):
+                raise Interrupted
+
+            with monkeypatch.context() as crash:
+                crash.setattr(publication, "finish_selection_publication_v1", interrupt_n5)
+                with pytest.raises(Interrupted):
+                    publish_second_ranking(chain, ranking, published, topology, revision, cfg)
+            assert load_pending_selection_publication_v1(topology)
+            n5_before = files(source)
+            for ranking_root in (prior_ranking, chain["ranking_root"]):
+                with pytest.raises(SystemExit) as blocked:
+                    prepare(sessions / "next-session", ranking_root)
+                assert blocked.value.code == 2
+                assert FAILURE_PUBLICATION_PENDING in capsys.readouterr().err
+        elif interruption.startswith("new-ranking-"):
             publish_second_ranking(chain, ranking, published, topology, revision, cfg)
             n5_before = files(source)
         (root / "STOP").touch()
@@ -357,6 +382,11 @@ def test_slot2_alone_from_published_n5_through_paper_host(
     path.write_text(json.dumps(cfg))
     assert solo.main(resume) == 0
     assert files(root) == closed and captures == previous_captures
+    if interruption == "new-ranking-pending":
+        assert files(source) == n5_before
+        publish_second_ranking(chain, ranking, published, topology, revision, cfg)
+        next_config = json.loads(prepare(sessions / "next-session").read_bytes())
+        assert next_config["n5_source"]["selection_digest"] != selection.integrity_digest
 
 
 def publish_second_ranking(chain, ranking, published, topology, revision, cfg):
