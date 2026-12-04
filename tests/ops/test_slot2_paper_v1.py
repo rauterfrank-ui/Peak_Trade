@@ -36,10 +36,10 @@ def files(root):
     return {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()}
 
 
-@pytest.mark.parametrize("interrupt_before_receipt", [False, True])
+@pytest.mark.parametrize("interruption", [None, "opening-receipt", "reversal-identity"])
 @pytest.mark.usefixtures("n1_path_reservation")
 def test_slot2_alone_from_published_n5_through_paper_host(
-    tmp_path, monkeypatch, capsys, interrupt_before_receipt
+    tmp_path, monkeypatch, capsys, interruption
 ):
     def forbid_network(*args):
         pytest.fail("unexpected network connection")
@@ -220,7 +220,9 @@ def test_slot2_alone_from_published_n5_through_paper_host(
         )
         denied("RANKED_SLOT_CAP23_OUTSIDE_SELECTION_WINDOW")
 
-    if interrupt_before_receipt:
+    if interruption == "reversal-identity":
+        verify_partial_reversal_resume(root, start, capture, monkeypatch)
+    elif interruption == "opening-receipt":
         from src.ops.bounded_peaktrade_system_composition_v1 import zkp_paper_entry_v1 as writer
 
         class Interrupted(Exception):
@@ -271,6 +273,70 @@ def test_slot2_alone_from_published_n5_through_paper_host(
     path.write_text(json.dumps(cfg))
     assert solo.main(resume) == 0
     assert files(root) == closed and captures == previous_captures
+
+
+def verify_partial_reversal_resume(root, start, capture, monkeypatch):
+    from src.ops.exit_policy_producer_binding_v1 import position_episode_binding_v1 as episode
+
+    class Interrupted(Exception):
+        pass
+
+    ensure = episode.ensure_host_exit_policy_binding_v1
+
+    def interrupt(*args, **kwargs):
+        if any((root / "reversals").glob("*.json")):
+            raise Interrupted
+        return ensure(*args, **kwargs)
+
+    def reader(stack, policy, slot, *, funding_reader):
+        def occupied(*, label, output, previous_market):
+            return capture(
+                policy, label=label, output=output, slot=slot, funding_reader=funding_reader
+            )
+
+        return occupied
+
+    observations = markets._observations
+    count = 0
+
+    def adverse_mark(*args, **kwargs):
+        nonlocal count
+        if (root / "opening-fill.json").exists():
+            count += 1
+            if count > 4:
+                pytest.fail("expected first reversal")
+            kwargs["depth"] = 1000
+            if count > 1:
+                kwargs["price"] = markets._against_position(root / "flat-entry-mark-v2/LANE_2", 1)
+        return observations(*args, **kwargs)
+
+    with monkeypatch.context() as crash:
+        crash.setattr(episode, "ensure_host_exit_policy_binding_v1", interrupt)
+        crash.setattr(paper, "_occupied_market_reader", reader)
+        crash.setattr(markets, "_observations", adverse_mark)
+        crash.setattr(paper, "sleep", lambda seconds: None)
+        with pytest.raises(Interrupted):
+            solo.main(start)
+    (partial,) = [
+        d
+        for d in (root / "episodes").iterdir()
+        if {p.name for p in d.iterdir()} == {episode.IDENTITY_FILENAME}
+    ]
+    identity = (partial / episode.IDENTITY_FILENAME).read_bytes()
+    journal = files(root / "reversals")
+    (record,) = (json.loads(raw) for raw in journal.values())
+    (root / "STOP").touch()
+    assert solo.main(["resume", "--run-root", str(root)]) == 0
+    close = json.loads((root / "closeout.json").read_bytes())["last_booking"]
+    assert close["episode_id"] == partial.name
+    assert close["accounting_output_digest"] == record["accounting_output_digest"]
+    assert (
+        close["accounting"]["fill_count"] == 2
+        and close["target_contracts"] == record["plan"]["target_contracts"]
+    )
+    assert close["accounting"]["positions"][0]["side"] == "short"
+    assert (partial / episode.IDENTITY_FILENAME).read_bytes() == identity
+    assert files(root / "reversals") == journal
 
 
 def verify_paper_delivery(root, profile, selection):

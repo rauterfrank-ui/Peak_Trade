@@ -1,6 +1,6 @@
 """Continue the occupied ZKP Paper slot on its original Master V2 state."""
 
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from decimal import Decimal
 import json
 import logging
@@ -45,6 +45,11 @@ from src.ops.exit_policy_producer_binding_v1.constants_v1 import FROZEN_PROFIT_P
 from src.ops.exit_policy_producer_binding_v1.current_cursor_recovery_v1 import (
     recover_current_cursor_publication_v1,
     require_current_cursor_continuity_v1,
+)
+from src.ops.exit_policy_producer_binding_v1.host_binding_v1 import (
+    HostExitPolicyBindingV1,
+    commit_host_exit_policy_state_v1,
+    ensure_host_exit_policy_binding_v1,
 )
 from src.ops.exit_policy_producer_binding_v1.position_episode_binding_v1 import (
     IDENTITY_FILENAME,
@@ -172,7 +177,9 @@ def apply_paper_funding_v1(terms, accounting, *, identity, binding_digest, settl
 class ZkpPaperContinuationV1:
     """One writer for the original Paper cursor and its confirmed net fills."""
 
-    def __init__(self, *, root: Path, repo: Path, revision: str, slot=ZKP_PAPER_SLOT):
+    def __init__(
+        self, *, root: Path, repo: Path, revision: str, slot=ZKP_PAPER_SLOT, resume_slot2=False
+    ):
         if (
             not root.is_absolute()
             or root != root.resolve()
@@ -271,9 +278,9 @@ class ZkpPaperContinuationV1:
         self._g17_producer = None
         self._recover_required = False
         with exclusive_v1(self.root / ".paper-opening.lock"):
-            self._restore()
+            self._restore(resume_slot2=resume_slot2)
 
-    def _episode(self, fill, *, create=False):
+    def _episode(self, fill, *, create=False, resume_slot2=False):
         side = "long" if fill.side == "BUY" else "short"
         identity = bind_simulated_accounting_episode_identity_v1(
             identity=PositionEpisodeIdentityV1(
@@ -300,15 +307,63 @@ class ZkpPaperContinuationV1:
                 fills=(*self.fills, fill),
                 source_archive_root=self.root / "episode-sources",
             )
-        reference = _read(args["state_root"] / IDENTITY_FILENAME)["entry_source_ref"]
+        state_root = args["state_root"]
+        identity_record = _read(state_root / IDENTITY_FILENAME)
+        reference = identity_record["entry_source_ref"]
         source_path = Path(reference.split(":", 2)[2])
         if (
             source_path.parent != self.root / "episode-sources"
             or source_path.resolve() != source_path
         ):
             raise ValueError("ZKP_PAPER_ORIGINAL_EPISODE_SOURCE_REQUIRED")
+        if (
+            resume_slot2
+            and self.slot.lane_id == "LANE_2"
+            and self.profile.get("paper_entry_admission")
+            and {p.name for p in state_root.iterdir()} == {IDENTITY_FILENAME}
+        ):
+            self._complete_slot2_reversal_exit_state(state_root, identity, identity_record, fill)
         return recover_position_episode_from_simulated_accounting_v1(
             **args, source_path=source_path
+        )
+
+    def _complete_slot2_reversal_exit_state(self, root, identity, record, fill):
+        # The booking was verified and replayed under the Paper writer lock. Bind
+        # its accounting and the predecessor's current cursor before the first exit write.
+        reference = record["entry_source_ref"]
+        source, anchors = _source(reference, identity)
+        expected = {
+            "schema": "position_episode_identity.v1",
+            "identity": asdict(identity),
+            "entry_source_ref": reference,
+            "entry_price_basis": anchors["entry_price_basis"],
+        }
+        publication = self.episode.binding.current_cursor_publication
+        raw = load_current_productive_sidestate_confirmation_cursor_v1(self.cursor_root)
+        if (
+            root != root.resolve()
+            or (root / IDENTITY_FILENAME).is_symlink()
+            or record != dict(expected, content_digest=canonical_digest_v1(expected))
+            or Path(reference.split(":", 2)[2]).stem != canonical_digest_v1(source)
+            or source["accounting_checkpoint"] != self.accounting.to_durable_dict()
+            or source["fills"] != [f.to_dict() for f in (*self.fills, fill)]
+            or current_productive_cursor_digest_v1(raw) != publication["outgoing_digest"]
+        ):
+            raise ValueError("SLOT2_PAPER_REVERSAL_EXIT_STATE_UNPROVEN")
+        binding = ensure_host_exit_policy_binding_v1(
+            HostExitPolicyBindingV1(),
+            state_root=root,
+            instrument_id=identity.instrument_id,
+            repository_sha=self.revision,
+            config_digest=self.config_digest,
+        )
+        binding.has_open_position = True
+        binding.existing_position_side = identity.position_side
+        binding.entry_price = anchors["entry_price"]
+        binding.entry_event_time = anchors["entry_event_time"]
+        binding.entry_trading_epoch = anchors["entry_trading_epoch"]
+        commit_host_exit_policy_state_v1(
+            binding, persist=True, writer_session_id=self.root.name, expected_prior_sequence=-1
         )
 
     @property
@@ -319,7 +374,7 @@ class ZkpPaperContinuationV1:
     def _funding_path(self):
         return self.root / "funding" / f"{int(self.funding_time * 1000)}.json"
 
-    def _restore(self):
+    def _restore(self, *, resume_slot2=False):
         opening = _read(self.root / "opening-fill.json")
         plan = _read(self.root / "opening-plan.json")
         fill = _fill(opening["fill"])
@@ -358,7 +413,7 @@ class ZkpPaperContinuationV1:
                 self._publish_funding(_read(self._funding_path))
             if reversal is None:
                 break
-            self._publish_booking(reversal)
+            self._publish_booking(reversal, resume_slot2=resume_slot2)
         raw = load_current_productive_sidestate_confirmation_cursor_v1(self.cursor_root)
         if raw is None:
             raise ValueError("ZKP_PAPER_ORIGINAL_CURSOR_REQUIRED")
@@ -389,7 +444,7 @@ class ZkpPaperContinuationV1:
             fill, current_contracts=before, target_contracts=target
         )
 
-    def _publish_booking(self, record):
+    def _publish_booking(self, record, *, resume_slot2=False):
         plan, fill = record["plan"], _fill(record["fill"])
         publication = self.episode.binding.current_cursor_publication
         if publication is None or publication["outgoing_digest"] != plan["cursor_digest"]:
@@ -411,7 +466,7 @@ class ZkpPaperContinuationV1:
         if applied.accounting_output_digest != record["accounting_output_digest"]:
             raise ValueError("ZKP_PAPER_REVERSAL_BOOKING_READBACK_MISMATCH")
         self.accounting = candidate
-        successor = self._episode(fill, create=True)
+        successor = self._episode(fill, create=True, resume_slot2=resume_slot2)
         source, _ = _source(successor.entry_source_ref, successor.identity)
         self.fills = (*self.fills, fill)
         if source["accounting_checkpoint"] != self.accounting.to_durable_dict() or source[

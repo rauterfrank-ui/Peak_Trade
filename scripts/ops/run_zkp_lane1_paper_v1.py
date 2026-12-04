@@ -715,7 +715,9 @@ def _resume(
             if pending:
                 opening = None
         if opening is None:
-            occupied = ZkpPaperContinuationV1(root=root, repo=REPO, revision=revision, slot=slot)
+            occupied = ZkpPaperContinuationV1(
+                root=root, repo=REPO, revision=revision, slot=slot, resume_slot2=slot2_only
+            )
             if duration != occupied.profile["duration_seconds"]:
                 raise ValueError("ZKP_PAPER_ORIGINAL_WINDOW_INVALID")
         if funding_reader is not None:
