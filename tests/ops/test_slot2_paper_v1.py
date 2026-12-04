@@ -38,7 +38,15 @@ def files(root):
 
 @pytest.mark.parametrize(
     "interruption",
-    [None, "opening-receipt", "reversal-identity", "before-booking", "after-booking"],
+    [
+        None,
+        "opening-receipt",
+        "reversal-identity",
+        "before-booking",
+        "after-booking",
+        "expired-before-booking",
+        "expired-after-booking",
+    ],
 )
 @pytest.mark.usefixtures("n1_path_reservation")
 def test_slot2_alone_from_published_n5_through_paper_host(
@@ -223,7 +231,7 @@ def test_slot2_alone_from_published_n5_through_paper_host(
         )
         denied("RANKED_SLOT_CAP23_OUTSIDE_SELECTION_WINDOW")
 
-    if interruption in ("reversal-identity", "before-booking", "after-booking"):
+    if interruption and interruption != "opening-receipt":
         verify_partial_reversal_resume(root, start, capture, monkeypatch, interruption)
     elif interruption == "opening-receipt":
         from src.ops.bounded_peaktrade_system_composition_v1 import zkp_paper_entry_v1 as writer
@@ -285,6 +293,8 @@ def verify_partial_reversal_resume(root, start, capture, monkeypatch, interrupti
     class Interrupted(Exception):
         pass
 
+    expired = interruption.startswith("expired-")
+    interruption = interruption.removeprefix("expired-")
     ensure = episode.ensure_host_exit_policy_binding_v1
 
     def interrupt(*args, **kwargs):
@@ -342,6 +352,9 @@ def verify_partial_reversal_resume(root, start, capture, monkeypatch, interrupti
         crash.setattr(paper, "sleep", lambda seconds: None)
         with pytest.raises(Interrupted):
             solo.main(start)
+    if expired:
+        verify_expired_reversal(root, attempted, interruption == "after-booking", monkeypatch)
+        return
     if interruption != "reversal-identity":
         verify_booking_boundary(root, attempted, last_market, reader, monkeypatch, interruption)
         return
@@ -365,6 +378,49 @@ def verify_partial_reversal_resume(root, start, capture, monkeypatch, interrupti
     assert close["accounting"]["positions"][0]["side"] == "short"
     assert (partial / episode.IDENTITY_FILENAME).read_bytes() == identity
     assert files(root / "reversals") == journal
+
+
+def verify_expired_reversal(root, attempted, saved, monkeypatch):
+    window_bytes = (root / "window.json").read_bytes()
+    window = json.loads(window_bytes)
+    journal = files(root / "reversals")
+    confirmations = files(root / "confirmations")
+    records = sorted(
+        (json.loads(raw) for raw in journal.values()), key=lambda r: r["fill"]["event_time_unix"]
+    )
+    assert len(records) == (2 if saved else 1)
+    assert (records[-1] == attempted) == saved
+    opening = json.loads((root / "opening-fill.json").read_bytes())
+    expected_ids = [opening["fill"]["fill_id"], *(r["fill"]["fill_id"] for r in records)]
+
+    def unexpected_capture(*args, **kwargs):
+        pytest.fail("expired Paper session requested market data")
+
+    resume = ["resume", "--run-root", str(root)]
+    with monkeypatch.context() as expired:
+        expired.setattr(
+            paper, "time", lambda: window["started_at"] + window["duration_seconds"] + 1
+        )
+        expired.setattr(
+            paper, "_occupied_market_reader", lambda *args, **kwargs: unexpected_capture
+        )
+        expired.setattr(paper, "_capture", unexpected_capture)
+        assert not (root / "STOP").exists() and not (root / "closeout.json").exists()
+        assert solo.main(resume) == 0
+        closed = (root / "closeout.json").read_bytes()
+        assert solo.main(resume) == 0
+    assert (root / "closeout.json").read_bytes() == closed
+    assert (root / "window.json").read_bytes() == window_bytes
+    assert files(root / "reversals") == journal and files(root / "confirmations") == confirmations
+    result = json.loads(closed)
+    assert result["status"] == "WINDOW_ENDED_OCCUPIED"
+    last = result["last_booking"]
+    assert last["fill"] == records[-1]["fill"]
+    assert last["accounting_output_digest"] == records[-1]["accounting_output_digest"]
+    account = last["accounting"]
+    assert account["fill_count"] == len(expected_ids) == len(set(expected_ids))
+    assert account["applied_fill_ids"] == expected_ids
+    assert account["positions"][0]["side"] == ("long" if saved else "short")
 
 
 def verify_booking_boundary(
