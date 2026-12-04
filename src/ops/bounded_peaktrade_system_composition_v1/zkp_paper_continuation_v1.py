@@ -423,6 +423,11 @@ class ZkpPaperContinuationV1:
         ]
         self.last_receipt = {
             "status": "NET_REVERSAL_BOOKED",
+            **(
+                {"funding_selection": plan["funding_selection"]}
+                if "funding_selection" in plan
+                else {}
+            ),
             "lane_id": self.slot.lane_id,
             "native_instrument_id": self.slot.native_id,
             "episode_id": successor.identity.episode_id,
@@ -531,7 +536,12 @@ class ZkpPaperContinuationV1:
             ):
                 raise ValueError("ZKP_PAPER_REOPEN_REQUIRED")
             self._recover_required = True
+            if market.funding_selection and clock() > market.funding_selection.deadline:
+                self._recover_required = False
+                raise ValueError("SLOT2_FUNDING_EXPIRED_AT_DECISION")
             result = self._step(market, clock)
+            if market.funding_selection:
+                result = dict(result, **market.funding_evidence())
             self._recover_required = False
             return result
 
@@ -734,6 +744,7 @@ class ZkpPaperContinuationV1:
             "cursor_digest": current_productive_cursor_digest_v1(raw),
             "trading_epoch": raw["trading_epoch"],
             "source_hashes": market.source_hashes,
+            **market.funding_evidence(),
         }
         fill = SimulatedFillInputV1(fill_id="direct-reversal:" + canonical_digest_v1(plan), **terms)
         candidate = ProductiveFuturesAccountingSessionV1.from_durable_dict(

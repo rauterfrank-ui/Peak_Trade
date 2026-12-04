@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager, nullcontext
 from copy import deepcopy
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import datetime
 from decimal import Decimal, DecimalException
 from hashlib import sha256
@@ -89,6 +89,14 @@ def validate_card_market_v1(market, *, bound, lane_id, now, previous_market=None
             or json.loads(raw) != receipt.payload
         ):
             raise ValueError(f"CARD_ORIGINAL_SOURCE_MISMATCH:{label}")
+    selection = market.funding_selection
+    if selection:
+        selection.validate(market.slot, now, observations["mark"].pretrade_decision_id)
+        if (
+            observations["funding"] != selection.selected.receipt
+            or bodies["funding"] != selection.selected.body
+        ):
+            raise ValueError("SLOT2_FUNDING_SOURCE_MISMATCH")
     rebuilt = bind_zkp_paper_market_v1(
         observations,
         policy=market.policy,
@@ -97,7 +105,7 @@ def validate_card_market_v1(market, *, bound, lane_id, now, previous_market=None
         original_bodies=bodies,
         previous_market=previous_market,
     )
-    if rebuilt != market:
+    if rebuilt != (replace(market, funding_selection=None) if selection else market):
         raise ValueError("CARD_TRANSFORMED_SOURCE_VALUES_MISMATCH")
     # Repeat the original event/capture/knowledge-time admission at consumption.
     bind_zkp_paper_market_v1(
@@ -137,6 +145,8 @@ def market_values_v1(market):
 
 def _source_deadline(market):
     limits = [market.trade_deadline]
+    if market.funding_selection:
+        limits.append(market.funding_selection.deadline)
     for label in ("mark", "book", "index", "usdc-index", "ticker", "open-interest"):
         receipt = market.source_observations[label]
         age = float(
@@ -263,12 +273,14 @@ class InstrumentCardStreamV1:
         if body.get("version") is not None:
             if self.market is not None:
                 receipts = {}
-                for label, source in self.market.source_observations.items():
-                    original = (
-                        None
-                        if self.market.original_bodies is None
-                        else self.market.original_bodies.get(label)
-                    )
+                sources = dict(self.market.source_observations)
+                originals = self.market.original_bodies
+                if self.market.funding_selection:
+                    current = self.market.funding_selection.current
+                    sources["funding_current"] = current.receipt
+                    originals = dict(originals, funding_current=current.body)
+                for label, source in sources.items():
+                    original = None if originals is None else originals.get(label)
                     if original is None and source.transport_class == "FIXTURE":
                         original = json.dumps(source.payload).encode()
                     # Bytes have already passed validation. Publish them before
@@ -342,6 +354,10 @@ class InstrumentCardStreamV1:
 
     def update_v1(self, market, *, now):
         try:
+            if market.funding_selection and (
+                self.source_mode != "PAPER" or market.funding_selection.session != self.session_id
+            ):
+                raise ValueError("SLOT2_FUNDING_SESSION_MISMATCH")
             validate_card_market_v1(
                 market,
                 bound=self.bound,
@@ -359,6 +375,7 @@ class InstrumentCardStreamV1:
             raise
         body = self._base(status="OBSERVING", now=now)
         body.update(
+            **market.funding_evidence(),
             valid_until_unix=_source_deadline(market),
             market=market_values_v1(market),
             mark_event_unix=market.market_event_unix,

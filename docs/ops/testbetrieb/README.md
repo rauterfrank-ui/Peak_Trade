@@ -45,6 +45,16 @@ Bei unzureichender Tiefe bleibt die bisherige Position gebucht. Ein späteres zu
 
 Für die acht AKE-Umkehrungen lagen zwischen auslösendem Börsen-Mark und simuliertem Fill-Zeitpunkt 33,1 bis 120,6 ms (Median 44,4 ms). Der Planner setzt diesen Fill-Zeitpunkt vor dem Schreiben und Wiederlesen der Buchung. Im Archiv fehlt für alle acht Wechsel die Bestätigungszeit nach der Folgeepisode. Die 300-ms-Kennzahl bleibt für diesen Lauf offen.
 
+### GPRO: Zeitmessung und Funding-Belege vom 4. Dezember 2026
+
+Auf `f479ec2a9` wies N5 dem eigenständigen Paper-Host auf Slot 2 GPRO-USDT-SWAP zu. Zwischen dem Börsen-Mark des L10-Wechsels und der bestätigten virtuellen Umkehr von 40 Long auf 39 Short lagen 204,614 ms. Der unabhängige WebSocket-Mitschnitt enthielt keinen Mark mit genau diesem Börsenzeitstempel. Der Abstand vom WebSocket-Empfang bis zur Bestätigung bleibt daher offen. Das lokale Sitzungsarchiv heißt `slot2-paper-messung-20261204-2kNKkJtj`.
+
+26 Marktpakete scheiterten an der Funding-Prüfung. Bei zehn davon war bereits ein neuerer Funding-Stand derselben Periode bekannt, dessen Börsenzeitstempel beim erneuten Abruf höchstens 180 Sekunden zurücklag. Der chronologische Offline-Vergleich verwendete für diese zehn Pakete den früheren Originalbeleg mit seinen beiden ursprünglichen Zeiten. Sechs Pakete erreichten eine Entscheidung (ein Erstkauf und fünfmal Warten). Drei scheiterten an der maximalen Aufnahmezeit von 15 Sekunden, eines an unterschiedlichen Kerzenzeiten von G17 und C1. Im Kontrolllauf stimmten Status und Ablehnungsgrund aller 33 abgeschlossenen Folgeabfragen mit dem Original überein.
+
+Im Vergleich erfolgte der Erstkauf von 40 Kontrakten zwei Abfragen früher zu 0,6030 statt 0,6110 USDT. Beide Läufe kehrten beim selben Marktpaket um. Der Vergleich endete mit 40 Short, die Originalsitzung mit 39 Short. Die zehn Einzelbefunde liegen im lokalen Prüfarchiv `gpro-slot2-funding-1AuztiNQ` unter `validiert&#47;ergebnis.json` (SHA-256 `3b6750ac3529026b925d6a429f87257c8c44c9af325a890d9ffeeb98f5f834a1`).
+
+**Grenze des Vergleichs.** Die sechs Entscheidungen entstanden beim Einsetzen des früheren GET-Belegs mit dessen ursprünglicher Abrufkennung und `historical_reuse=false`. Bei ausdrücklicher Kennzeichnung der Wiederverwendung mit `historical_reuse=true` wies die bestehende Quellenprüfung alle zehn Pakete mit `ZKP_PAPER_PUBLIC_GET_UNPROVEN:funding` ab. Der Vergleich belegt die Wirkung einer möglichen Änderung. Für den regulären Einsatz wäre ein eigener Nachweis nötig, der den verwendeten Funding-Stand mit dem aktuellen Abruf und der Entscheidung verbindet.
+
 ## Shadow-Test auf Slot 4
 
 [Eigenständige Kette und Offline-Prüfung](shadow/slot-4/v1/Slot-4-Referenz.md) für das in der Sitzung vorbereitete Ranking-Instrument.
