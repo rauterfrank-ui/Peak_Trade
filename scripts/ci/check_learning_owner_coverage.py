@@ -49,6 +49,35 @@ CONTROLS = {
     "scripts/pt",
     "scripts/pt-bootstrap",
 }
+# Dedicated Slot 2 sources at the protected GitHub baseline. Compare Git tree entries
+# to cover executable bits, symlinks, deletions and renames as well as file contents.
+SLOT2_BASELINE = "e303584e52c3320dd27b75b4410fab9febf57137"
+SLOT2_FROZEN = (
+    "scripts/ops/slot2_paper_v1.py",
+    "src/ops/bounded_peaktrade_system_composition_v1/slot2_paper_funding_v1.py",
+    "tests/ops/test_slot2_paper_v1.py",
+)
+SLOT2_SHARED_FILES = {
+    "docs/ops/runbooks/UP_PAPER_MEASUREMENT_V1.md",
+    "scripts/ops/prepare_ranked_paper_entry_v1.py",
+    "scripts/ops/publish_n5_retained_generation_v1.py",
+    "scripts/ops/run_zkp_lane1_paper_v1.py",
+    "src/ops/mf_membership_context_artifact_contract_v1.py",
+    "src/ops/ranked_slot_run_source_v1.py",
+}
+SLOT2_SHARED_DIRECTORIES = {
+    "src/ops/bounded_peaktrade_system_composition_v1",
+    "src/ops/current_mf_n5_ranking_domain_occupied_lane_cap23_n1_produce_join_v1",
+    "src/ops/current_mf_n5_durable_lane_assignment_persistence_v1",
+    "src/ops/current_mf_n5_isolated_lane_instance_topology_v1",
+    "src/ops/governed_futures_universe_producer_v1",
+    "src/ops/productive_futures_ranking_producer_v1",
+    "src/ops/single_selected_future_policy_v1",
+    "src/ops/single_selected_future_runtime_binding_v1",
+    "src/ops/exit_policy_producer_binding_v1",
+    "src/ops/productive_futures_accounting_runtime_binding_v1",
+    "src/trading/master_v2",
+}
 TERMS = ("learning", "gvef", "ddo", "golden_vector", "offline_research", "ada_window")
 
 
@@ -62,8 +91,8 @@ def read(revision, path):
 
 def protected_paths(base):
     scopes = read(base, SEAL)["scopes"]
-    paths = set(CONTROLS)
-    directories = DIRECTORIES | {".github"}
+    paths = CONTROLS | SLOT2_SHARED_FILES
+    directories = DIRECTORIES | SLOT2_SHARED_DIRECTORIES | {".github"}
     for scope in (scopes["LIVE"], scopes["LEARNING"], read(base, N1)):
         paths.update(scope["files"])
         directories.update(scope["directories"])
@@ -106,6 +135,9 @@ def only_companion_hashes(base, head, changes):
 
 
 def needs_review(base, head):
+    drift = git("diff", "--no-renames", "--name-only", SLOT2_BASELINE, head, "--", *SLOT2_FROZEN)
+    if drift:
+        raise ValueError("Slot 2 Paper freeze: " + drift.decode().strip())
     ancestor = git("merge-base", base, head).decode().strip()
     raw = git("diff", "--no-renames", "--name-only", "-z", ancestor, head)
     changes = {name.decode() for name in raw.split(b"\0") if name}
