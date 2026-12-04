@@ -301,6 +301,7 @@ class ZkpPaperEntryV1:
         ranked_config=None,
         entry_bound=None,
         resume_flat=False,
+        pending_slot2_profile=None,
     ):
         if not root.is_absolute() or root.resolve() != root or root.is_relative_to(repo):
             raise ValueError("ZKP_PAPER_NEW_ISOLATED_ROOT_REQUIRED")
@@ -356,7 +357,28 @@ class ZkpPaperEntryV1:
         self.ranked_config = ranked_config
         self.ranked_assignment = None
         self.entry_admission = None
-        if ranked_config is not None:
+        self._reconcile_only = pending_slot2_profile is not None
+        ranking_evidence = {}
+        if self._reconcile_only:
+            from src.ops.ranked_slot_run_source_v1 import read_recorded_paper_slot_v1
+
+            if (
+                not resume_flat
+                or slot.lane_id != "LANE_2"
+                or not (root / "opening-plan.json").is_file()
+                or pending_slot2_profile["ranked_config"] != ranked_config
+                or root.name != ranked_config["session_id"]
+                or read_recorded_paper_slot_v1(pending_slot2_profile) != slot
+                or entry_bound is None
+                or entry_bound.to_dict() != pending_slot2_profile["instrument_binding"]
+            ):
+                raise ValueError("SLOT2_PAPER_ORIGINAL_OPENING_PLAN_REQUIRED")
+            ranking_evidence = {
+                "ranked_config": ranked_config,
+                "n5_assignment": pending_slot2_profile["n5_assignment"],
+                "paper_entry_admission": pending_slot2_profile["paper_entry_admission"],
+            }
+        elif ranked_config is not None:
             from src.ops.ranked_slot_run_source_v1 import (
                 read_paper_entry_admission_v1,
                 read_ranked_paper_slot_v1,
@@ -396,6 +418,12 @@ class ZkpPaperEntryV1:
                 ):
                     raise ValueError("RANKED_PAPER_ADMISSION_CONTRACT_GRID_CHANGED")
             self.entry_admission.require_binding_v1(entry_bound)
+            ranking_evidence = {
+                "ranked_config": ranked_config,
+                "n5_assignment": self.ranked_assignment.reference(),
+            }
+            if "paper_entry_admission" in ranked_config:
+                ranking_evidence["paper_entry_admission"] = self.entry_admission.reference()
         elif entry_bound is not None:
             raise ValueError("RANKED_PAPER_N5_SOURCE_REQUIRED")
         self.bound = entry_bound or BoundInstrumentV1(
@@ -423,19 +451,7 @@ class ZkpPaperEntryV1:
             "schema": "bounded_single_instrument_paper_profile.v1",
             "execution_environment": _MODE,
             "instrument_binding": self.bound.to_dict(),
-            **(
-                {
-                    "ranked_config": ranked_config,
-                    "n5_assignment": self.ranked_assignment.reference(),
-                    **(
-                        {"paper_entry_admission": self.entry_admission.reference()}
-                        if "paper_entry_admission" in ranked_config
-                        else {}
-                    ),
-                }
-                if ranked_config is not None
-                else {}
-            ),
+            **ranking_evidence,
             "duration_seconds": duration,
             "repository_sha": revision,
             "source_tree_sha256": repository_source_digest_v1(),
@@ -488,6 +504,8 @@ class ZkpPaperEntryV1:
 
     def step_v1(self, market, *, clock=time, paper_card=None):
         with exclusive_v1(self.root / ".paper-opening.lock"):
+            if self._reconcile_only:
+                raise ValueError("SLOT2_PAPER_OPENING_RECONCILIATION_ONLY")
             self._require_current_global_assignment()
             if (
                 self.ranked_assignment is not None
