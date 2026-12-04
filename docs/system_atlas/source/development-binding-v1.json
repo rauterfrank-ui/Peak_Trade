@@ -869,7 +869,7 @@
     {
       "path": "docs/ops/runbooks/UP_PAPER_MEASUREMENT_V1.md",
       "before_sha256": null,
-      "sha256": "ff02d4a6f24e08a556547c3cc0e921384997d3c994df8d00774e8565305e7920"
+      "sha256": "32c3ba99cb854e2db1e624917647dc6ef16933d781a3ddd060b6aed457f34367"
     },
     {
       "path": "docs/ops/runbooks/aws_export_smoke.md",
@@ -7164,7 +7164,7 @@
     {
       "path": "tests/ops/test_slot2_paper_v1.py",
       "before_sha256": null,
-      "sha256": "e85649d41179729475d8312d6e3c0f3cd0fd7915714cf8058dea90e979a77f82"
+      "sha256": "0c92344dec88364c56817a1cd10e2c4ab56514a5fdcb3f98727051c914ea5b18"
     },
     {
       "path": "tests/ops/test_soph_shadow_capital_risk_binding_v1.py",
