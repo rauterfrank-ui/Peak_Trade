@@ -1,4 +1,4 @@
-"""Prepare or start one Paper session from the published N5 assignment for LANE_2."""
+"""Prepare, start or resume an independent N5-bound Paper session for LANE_2."""
 
 import argparse
 from pathlib import Path
@@ -18,6 +18,8 @@ def main(argv=None):
     commands = parser.add_subparsers(dest="command", required=True)
     prepare = commands.add_parser("prepare")
     start = commands.add_parser("start")
+    resume = commands.add_parser("resume", help="Continue the original session and its window")
+    resume.add_argument("--run-root", type=Path, required=True, help="Existing Paper session path")
     for cmd in (prepare, start):
         cmd.add_argument("--run-root", type=Path, required=True, help="New isolated session path")
     for name in ("topology", "ranking", "universe"):
@@ -26,15 +28,21 @@ def main(argv=None):
     args = parser.parse_args(argv)
     root = args.run_root
     try:
-        paper._new_root(root)
         state = root.with_name(root.name + "-entry") / root.name
         inputs = root.with_name(root.name + "-inputs")
         require_nonlive_write_paths_v1(root, inputs, state.parent)
+        profile = state / "slot-gebunden.json"
+        if args.command == "resume":
+            paper._isolated_root(root)
+            return paper.main(
+                ["resume", "--run-root", str(root), "--slot-config", str(profile)],
+                slot2_only=True,
+            )
+        paper._new_root(root)
         if inputs.exists():
             raise ValueError("SLOT2_PAPER_SESSION_ALREADY_OBSERVED")
         if args.command == "start":
             # Only the binding producer's original output for this session is admissible.
-            profile = state / "slot-gebunden.json"
             return paper.main(
                 [
                     "run",

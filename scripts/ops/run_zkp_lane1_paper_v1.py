@@ -767,7 +767,7 @@ def main(argv=None, *, slot2_only=False):
         policy = load_paper_liquidity_policy_v1(REPO)
         ranked_config = json.loads(args.slot_config.read_bytes()) if args.slot_config else None
         if slot2_only and not (
-            args.mode == "run"
+            args.mode in ("run", "resume")
             and ranked_config
             and ranked_config.get("lane") == "LANE_2"
             and ranked_config.get("surface") == "PAPER_EXCHANGE"
@@ -775,11 +775,27 @@ def main(argv=None, *, slot2_only=False):
             and ranked_config.get("n5_source")
         ):
             raise ValueError("SLOT2_PAPER_N5_ASSIGNMENT_REQUIRED")
-        slot = (
-            ZKP_PAPER_SLOT
-            if ranked_config is None
-            else _paper_slot_from_config(ranked_config, resume=args.mode == "resume")
-        )
+        recorded_assignment = None
+        if slot2_only and args.mode == "resume":
+            from src.ops.ranked_slot_run_source_v1 import read_recorded_paper_slot_v1
+
+            profile = json.loads((args.run_root / "paper-profile.json").read_bytes())
+            if (
+                profile["ranked_config"] != ranked_config
+                or ranked_config["session_id"] != args.run_root.name
+                or profile["binding"]["session_id"] != args.run_root.name
+                or not all(
+                    ranked_config.get(key)
+                    for key in ("paper_entry_admission", "paper_account_opening", "paper_cap24")
+                )
+            ):
+                raise ValueError("SLOT2_PAPER_ORIGINAL_SESSION_REQUIRED")
+            slot = read_recorded_paper_slot_v1(profile)
+            recorded_assignment = BoundInstrumentV1(**profile["instrument_binding"])
+        elif ranked_config is None:
+            slot = ZKP_PAPER_SLOT
+        else:
+            slot = _paper_slot_from_config(ranked_config, resume=args.mode == "resume")
         if ranked_config is not None and "n5_source" not in ranked_config:
             ranked_config = None
         capture = _capture if args.slot_config is None else partial(_capture, slot=slot)
@@ -802,7 +818,7 @@ def main(argv=None, *, slot2_only=False):
                 immutable_json_v1(output / "preflight.json", result)
         else:
             card_assignment = (
-                None
+                recorded_assignment
                 if args.card_cap24_evidence_root is None
                 else _read_cap24_binding(args.card_cap24_evidence_root)
             )
