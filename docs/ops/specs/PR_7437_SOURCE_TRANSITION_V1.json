@@ -1,13 +1,20 @@
 {
   "schema": "peaktrade.exact_source_transition.v1",
-  "pull_request": 7569,
-  "candidate_source_commit": "2348e1ffbda450bc192fd3f4e9850caceaf79788",
+  "pull_request": 7572,
+  "candidate_source_commit": "fa7b2bed90135d0436a5e5943ab27b92dd92aa06",
   "runtime_authorization_effect": "NONE",
-  "operating_delta_sha256": "5c1a1e35b8574bb39d871cc1d73c0e9892c74547e271246e77de254c04abe523",
+  "operating_delta_sha256": "e6b3d4cab50729ec40be3ca3ce6f4487a68fca7afab4f812b70b705a65f39b90",
   "operating_paths": [
     "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
+    "scripts/ops/prepare_ranked_paper_entry_v1.py",
     "scripts/ops/run_zkp_lane1_paper_v1.py",
-    "src/ops/bounded_peaktrade_system_composition_v1/zkp_paper_entry_v1.py"
+    "src/ops/bounded_peaktrade_system_composition_v1/paper_account_opening_v1.py",
+    "src/ops/bounded_peaktrade_system_composition_v1/slot5_paper_funding_v1.py",
+    "src/ops/bounded_peaktrade_system_composition_v1/zkp_paper_continuation_v1.py",
+    "src/ops/bounded_peaktrade_system_composition_v1/zkp_paper_entry_v1.py",
+    "src/ops/bounded_peaktrade_system_composition_v1/zkp_paper_market_v1.py",
+    "src/ops/instrument_card_stream_v1.py",
+    "src/ops/ranked_slot_run_source_v1.py"
   ],
   "n1_delta_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "n1_paths": []
