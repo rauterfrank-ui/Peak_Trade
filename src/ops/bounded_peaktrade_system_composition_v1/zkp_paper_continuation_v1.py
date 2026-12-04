@@ -729,6 +729,8 @@ class ZkpPaperContinuationV1:
         prefix = f"{self.root.name}:occupied:{int(market.market_event_unix * 1000)}"
         if same_timestamp:
             prefix += ":" + market.source_hashes["mark"]
+        if self.slot.lane_id == "LANE_2" and self.profile.get("ranked_config") is not None:
+            self.episode.binding.position_age_exit_enabled = False
         with paper_ddo_writer_scope_v1(self._ddo_capture):
             return compose_occupied_lane_mv2_dp_durable_cycle_v1(
                 self.pairs,

@@ -216,7 +216,7 @@ def evaluate_time_exit_producer_v1(
     has_open_position: bool,
     entry_event_time: float | None,
     current_event_time: float,
-    max_hold_seconds: float = CANONICAL_TIME_EXIT_MAX_HOLD_SECONDS,
+    max_hold_seconds: float | None = CANONICAL_TIME_EXIT_MAX_HOLD_SECONDS,
     rotation_time_exit: dict[str, Any] | None = None,
 ) -> ExitPolicySignalEvidenceV1:
     """Time exit via foundation wallclock_time_exit_due_v1 (Cap 6.5 binding)."""
@@ -224,7 +224,7 @@ def evaluate_time_exit_producer_v1(
         "has_open_position": has_open_position,
         "entry_event_time": entry_event_time,
         "current_event_time": current_event_time,
-        "max_hold_seconds": float(max_hold_seconds),
+        "max_hold_seconds": float(max_hold_seconds) if max_hold_seconds is not None else None,
     }
     if rotation_time_exit is not None:
         inputs = {"has_open_position": has_open_position, "rotation_time_exit": rotation_time_exit}
@@ -239,6 +239,14 @@ def evaluate_time_exit_producer_v1(
             exit_class="time_exit",
             triggered=bool(has_open_position and allowed),
             reason_code=str(rotation_time_exit["reason"]),
+            producer_owner=TIME_FOUNDATION_OWNER,
+            inputs=inputs,
+        )
+    if max_hold_seconds is None:
+        return _signal(
+            exit_class="time_exit",
+            triggered=False,
+            reason_code="position_age_exit_disabled",
             producer_owner=TIME_FOUNDATION_OWNER,
             inputs=inputs,
         )
@@ -328,7 +336,7 @@ def evaluate_exit_policy_producers_v1(
     adverse_exit_distance: float = FROZEN_ADVERSE_EXIT_DISTANCE,
     scope_adverse_disabled_reason: str = "",
     profit_protection_distance: float = FROZEN_PROFIT_PROTECTION_DISTANCE,
-    max_hold_seconds: float = CANONICAL_TIME_EXIT_MAX_HOLD_SECONDS,
+    max_hold_seconds: float | None = CANONICAL_TIME_EXIT_MAX_HOLD_SECONDS,
     killstate_active: bool = False,
     killstate_trigger: str = "",
     warmup_complete: bool = True,

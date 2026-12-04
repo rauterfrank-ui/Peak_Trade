@@ -43,6 +43,7 @@ def files(root):
     [
         None,
         "opening-receipt",
+        "long-held-position",
         "reversal-identity",
         "before-booking",
         "after-booking",
@@ -277,7 +278,9 @@ def test_slot2_alone_from_published_n5_through_paper_host(
         )
         denied("RANKED_SLOT_CAP23_OUTSIDE_SELECTION_WINDOW")
 
-    if funding_case:
+    if interruption == "long-held-position":
+        verify_long_held_position(root, start, capture, monkeypatch)
+    elif funding_case:
         fault = funding_variant if funding_variant in ("missing-rate", "unconfirmed-mark") else None
         verify_funding_resume(root, start, capture, monkeypatch, direction, fault, realized_rate)
     elif interruption and interruption != "opening-receipt":
@@ -333,6 +336,79 @@ def test_slot2_alone_from_published_n5_through_paper_host(
     path.write_text(json.dumps(cfg))
     assert solo.main(resume) == 0
     assert files(root) == closed and captures == previous_captures
+
+
+def verify_long_held_position(root, start, capture, monkeypatch):
+    observations = markets._observations
+    opening_step = 0
+    packet_steps = iter(("hold", "funding", "aged", "reverse", "repeat"))
+    phase = None
+    reversal_mark = None
+
+    def observed(step, **kwargs):
+        nonlocal opening_step, phase, reversal_mark
+        kwargs.update(funding_cut=markets.C1 + 120, settled_rate="0")
+        opening = root / "opening-fill.json"
+        if opening.exists():
+            phase = next(packet_steps)
+            step = {
+                "hold": opening_step + 1,
+                "funding": 30,
+                "aged": opening_step + 1801,
+                "reverse": opening_step + 1802,
+                "repeat": opening_step + 1802,
+            }[phase]
+            if phase == "reverse":
+                reversal_mark = markets._against_position(root / "flat-entry-mark-v2/LANE_2", 1)
+            price = reversal_mark or Decimal(json.loads(opening.read_bytes())["fill"]["mark_price"])
+            kwargs.update(price=price, depth=1000)
+        else:
+            opening_step = step
+        return observations(step, **kwargs)
+
+    def reader(stack, policy, slot, *, funding_reader):
+        def read(*, label, output, previous_market):
+            return capture(
+                policy, label=label, output=output, slot=slot, funding_reader=funding_reader
+            )
+
+        return read
+
+    actual_step = paper.ZkpPaperContinuationV1.step_v1
+    results = []
+
+    def step_and_check(session, market, **kwargs):
+        before = session.accounting.portfolio_state().to_dict()
+        result = actual_step(session, market, **kwargs)
+        after = session.accounting.portfolio_state().to_dict()
+        results.append(result["status"])
+        if phase == "aged":
+            assert market.market_event_unix - session.fills[0].event_time_unix > 3600
+            assert before == after
+            assert after["fill_count"] == 1 and after["positions"][0]["side"] == "long"
+            assert (
+                after["equity"]
+                == json.loads((root / "opening-fill.json").read_bytes())["accounting"]["equity"]
+            )
+        elif phase == "repeat":
+            assert before == after
+            assert after["fill_count"] == 2 and after["positions"][0]["side"] == "short"
+            assert len(list((root / "reversals").glob("*.json"))) == 1
+            (root / "STOP").touch()
+        return result
+
+    monkeypatch.setattr(markets, "_observations", observed)
+    monkeypatch.setattr(paper, "_occupied_market_reader", reader)
+    monkeypatch.setattr(paper.ZkpPaperContinuationV1, "step_v1", step_and_check)
+    monkeypatch.setattr(paper, "sleep", lambda _: None)
+    assert solo.main([*start[:-1], "7200"]) == 0
+    assert results == [
+        "WAIT",
+        "FUNDING_BOOKED",
+        "WAIT",
+        "NET_REVERSAL_BOOKED",
+        "WAITING_FOR_NEW_MARK",
+    ]
 
 
 def verify_funding_resume(root, start, capture, monkeypatch, direction, fault, realized_rate):

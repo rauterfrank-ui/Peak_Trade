@@ -15,7 +15,7 @@ CANONICAL_PYTHON_INTERPRETER=.venv/bin/python
 
 ## Quellstand
 
-Dieses Runbook beschreibt ausschließlich den fixierten Repository-Bestand vom 06.11.2026. Die Quellreferenz ist der oben genannte Commit. Die Darstellung bindet Code, Konfigurationsdateien, Schemas, Tests und gespeicherte Artefakte dieses Baums an ihre jeweils tatsächliche Rolle.
+Der Bezugsstand dieses Runbooks ist der fixierte Repository-Bestand vom 06.11.2026. Der Abschnitt zur Instrumentauswahl kennzeichnet die spätere Fortschreibung für N5. Die Quellreferenz ist der oben genannte Commit. Die Darstellung bindet Code, Konfigurationsdateien, Schemas, Tests und gespeicherte Artefakte dieses Baums an ihre jeweils tatsächliche Rolle.
 
 Der bereinigte Nachfolgebestand ist im [Abgrenzungsbeleg](../../system_atlas/source/successor-disposition.json) festgehalten. Historische Backup-Pakete, vollständige lokale Worktrees und der datierte Wiederherstellungsprüfer samt Eingabepaket liegen extern auf M2DATA. Aus den Worktrees wurde kein Code übernommen. Originalzustände unter `runtime/`, Produktcode, fachliche Konfiguration und die checkoutgebundene Python-Umgebung bleiben erhalten.
 
@@ -82,7 +82,11 @@ Quellen: [Risk Sizing](../../../src/governance/capital_risk_sizing_v1.py), [Budg
 
 Die ökonomische Rankingstrecke verwendet 61 zusammenhängende finale PT1M-Markpreise und daraus 60 Logreturnintervalle. Volatilität ist die nicht annualisierte Populationsstreuung (`ddof=0`). Amplitude ist `(Maximum−Minimum) ÷ ((Maximum+Minimum) ÷ 2)`. Der kombinierte Score gewichtet die relativen Volatilitäts- und Amplitudenperzentile jeweils mit 0,5. Fehlende erforderliche Features schließen Kandidaten aus der vollständigen Merkmalsmenge aus.
 
-Innerhalb der zulässigen Kandidaten wird relativ geordnet. Die strukturelle Instrumentzulassung bleibt ein eigener Schritt. Cap23s Moduldefaults sind Refresh 300 Sekunden, Mindesthaltezeit 3.600 Sekunden und erforderliche Rangverbesserung 1. Explizite Aufrufinputs und die am Consumer geltenden Bedingungen bestimmen den jeweiligen Lauf.
+Innerhalb der zulässigen Kandidaten wird relativ geordnet. Die strukturelle Instrumentzulassung bleibt ein eigener Schritt. Am Bezugsstand betrugen Cap23s Moduldefaults für den Refresh 300 Sekunden, für die Mindesthaltezeit 3.600 Sekunden und für die erforderliche Rangverbesserung einen Rang.
+
+Seit [PR #7207](https://github.com/rauterfrank-ui/Peak_Trade/pull/7207) beginnt die Wartefrist der [N5-Rotation](../../ops/specs/CURRENT_RESERVED_SLOT_ROTATION_V1.md) mit der Vormerkung eines konkreten Ersatzinstruments für den belegten Slot. Während der 1.800 Sekunden handelt Double Play auf dem gebundenen Instrument weiter. Erholt es sich im frischen Ranking auf mindestens den Rang des Ersatzes, erlischt die Vormerkung. Nach Fristablauf braucht der rotationsbedingte Close weiterhin einen frischen positiven Vergleich desselben Paars.
+
+Seit [PR #7313](https://github.com/rauterfrank-ui/Peak_Trade/pull/7313) bezeichnet der Cap23-Standardwert von 3.600 Sekunden die Gültigkeit des Auswahlbelegs ab dem stützenden Ereignis. Für Slot 2 ergibt sich aus der Beleggültigkeit und der N5-Rotationsfrist keine maximale Positions- oder Instrumenthaltedauer.
 
 Quellen: [Merkmalsrechnung](../../../src/ops/peak_trade_ranking_feature_production_v1/pure_compute_v1.py), [Rankingmatrix](../../../src/ops/peak_trade_ranking_matrix_policy_v1.py), [Scorebildung](../../../src/ops/peak_trade_economic_ranking_runtime_v1/score_construction_v1.py), [Cap23-Defaults](../../../src/ops/single_selected_future_policy_v1/constants_v1.py).
 

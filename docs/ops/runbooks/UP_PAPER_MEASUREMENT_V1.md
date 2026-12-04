@@ -4,7 +4,7 @@ Der Messlauf verwendet den datierten UP-Future `UP-USD_UM_XPERP-310919`. Die arc
 
 ## Vorbereitung und spätere Auswertung
 
-Der Offline-Befehl erzeugt den Plan auf stdout. Ein Beispiel für eine neue, auf eine Stunde begrenzte Sitzung:
+Der Offline-Befehl erzeugt den Plan auf stdout. Der datierte UP-Messstarter akzeptiert technisch genau ein einstündiges Messfenster. Diese Vorgabe betrifft die Aufzeichnung für diesen Versuch.
 
 ```sh
 ./scripts/pt scripts/ops/up_paper_measurement_v1.py plan \
@@ -35,10 +35,10 @@ Für einen instrumentoffenen Einzelstart liest die Vorbereitung die bereits ver�
   --topology-root "$N5_TOPOLOGIE" --ranking-root "$CAP22" --universe-root "$CAP21"
 ```
 
-Der gesonderte Start liest die Belege aus dem zum Sitzungsziel gehörenden Vorbereitungsordner und prüft die Auswahlfrist erneut. Er startet ausschließlich den Paper-Host auf Slot 2. Die Dauer wird in Sekunden angegeben.
+Der gesonderte Start liest die Belege aus dem zum Sitzungsziel gehörenden Vorbereitungsordner und prüft die Auswahlfrist erneut. Er startet ausschließlich den Paper-Host auf Slot 2. Die Dauer begrenzt die Beobachtung dieser Sitzung. Fachlich bleibt das Instrument auch über beliebig viele Handelszyklen auf dem Slot, solange es sich bewährt und kein qualifizierter Austausch erfolgt. Positionsalter allein begründet keinen Paper-Exit. Der eigenständige Paper-Host deaktiviert diese Altersgrenze für die belegte Position bei jeder Auswertung auf Slot 2, auch nach einem Wiederanlauf.
 
 ```sh
-./scripts/pt -m scripts.ops.slot2_paper_v1 start --run-root "$SITZUNGSZIEL" --duration-seconds 3600
+./scripts/pt -m scripts.ops.slot2_paper_v1 start --run-root "$SITZUNGSZIEL" --duration-seconds 600
 ```
 
 Nach einer Unterbrechung kann der Bediener die offene Paper-Position auf derselben Revision und unter demselben Sitzungsziel wieder aufnehmen. Der Treiber gleicht die gespeicherte Vorbereitung mit dem Sitzungsprofil ab und liest die gebuchte Position und das virtuelle Konto aus der Sitzung. Die Frist ergibt sich aus der ursprünglichen Startzeit und Dauer. Bei abgelaufener Frist endet die Messung mit dem vorhandenen Positionsstand.
