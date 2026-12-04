@@ -869,7 +869,7 @@
     {
       "path": "docs/ops/runbooks/UP_PAPER_MEASUREMENT_V1.md",
       "before_sha256": null,
-      "sha256": "37d8b93ad4778c5db06079c84c008f1c14083a175263afff3a6231afec25a7bf"
+      "sha256": "c4fd89b21638dcd1ecc6575d594781afc640513d7960367224a54c9dbe45a3a4"
     },
     {
       "path": "docs/ops/runbooks/aws_export_smoke.md",
@@ -1459,7 +1459,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "ee84903f2f5f45ab123799018104bcfe13cbcb6c007d5af1e2cd6d13058abd38"
+      "sha256": "f6b98296f0ad452a33ca387f3528781ddbd37160888c46afdc5ef267404ad289"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -4024,7 +4024,7 @@
     {
       "path": "src/ops/instrument_card_stream_v1.py",
       "before_sha256": null,
-      "sha256": "60a931833efd6ed5709adaea3d2803228ea80081f91fc9878ab6a639cd1e399d"
+      "sha256": "5b7d69432f9743f6a1d4d5b9cbc3aca34f2b435e53daee4101f99dd52b71da56"
     },
     {
       "path": "src/ops/integrated_offline_economic_evidence_v1/productive_replay_baseline_v1.py",
@@ -7164,7 +7164,7 @@
     {
       "path": "tests/ops/test_slot2_paper_v1.py",
       "before_sha256": null,
-      "sha256": "0efd9dd56b9f5e0292a94bde3810dc2534bfd3611b436642fda02655c5d7e65a"
+      "sha256": "9074289384b6830fe3e52dfdcf3c23b4e5ca2be28ce2bcc82619ef15d630de21"
     },
     {
       "path": "tests/ops/test_soph_shadow_capital_risk_binding_v1.py",
