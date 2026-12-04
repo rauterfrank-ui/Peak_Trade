@@ -43,6 +43,8 @@ Die acht Umkehrungen wurden in den besetzten Zyklen 6, 27, 39, 41, 45, 48, 54 un
 
 Bei unzureichender Tiefe bleibt die bisherige Position gebucht. Ein späteres zulässiges Paket kann dieselbe ausstehende Entscheidung zu seinen eigenen Ausführungsbedingungen erfüllen. Für die Latenzmessung beginnt die Zeit weiterhin am ursprünglich auslösenden Mark. Sie endet mit der bestätigten Buchung einschließlich Accounting-Readback und Nachfolgeepisode. Eine Wiederaufnahme darf diesen Endzeitpunkt nicht rückdatieren. Der Nachweis der Buchung im selben Zyklus liefert für sich keinen gemessenen Ende-zu-Ende-Wert in Millisekunden. [Messpunkte und 300-ms-Auswertung](../runbooks/UP_PAPER_MEASUREMENT_V1.md#was-die-300-ms-messen)
 
+Für die acht AKE-Umkehrungen lagen zwischen auslösendem Börsen-Mark und simuliertem Fill-Zeitpunkt 33,1 bis 120,6 ms (Median 44,4 ms). Der Planner setzt diesen Fill-Zeitpunkt vor dem Schreiben und Wiederlesen der Buchung. Im Archiv fehlt für alle acht Wechsel die Bestätigungszeit nach der Folgeepisode. Die 300-ms-Kennzahl bleibt für diesen Lauf offen.
+
 ## Shadow-Test auf Slot 4
 
 [Eigenständige Kette und Offline-Prüfung](shadow/slot-4/v1/Slot-4-Referenz.md) für das in der Sitzung vorbereitete Ranking-Instrument.
