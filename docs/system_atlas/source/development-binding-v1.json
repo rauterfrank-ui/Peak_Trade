@@ -869,7 +869,7 @@
     {
       "path": "docs/ops/runbooks/UP_PAPER_MEASUREMENT_V1.md",
       "before_sha256": null,
-      "sha256": "243d937e19255d04b5eea7bd2e54d37fddd95a4b794bb7853d8649300c1e7539"
+      "sha256": "6730a54e8e6f8194c7370c54012fd5b5986eb9a608d7ab6e1cfcd0389ef76dee"
     },
     {
       "path": "docs/ops/runbooks/aws_export_smoke.md",
@@ -1459,7 +1459,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "7e057bc2b2234ef5153705a5da1063c1f7f40376cc50e3ff272d2c4911596c5d"
+      "sha256": "7ad9765b619b26181336f9114ddd587b2fd42c1895ca759d751c20e62a300e82"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2364,7 +2364,7 @@
     {
       "path": "scripts/ops/run_zkp_lane1_paper_v1.py",
       "before_sha256": null,
-      "sha256": "a07d9a45aa09ec8a686f3bc13224839c09688ffea45f54d801510e046c059b19"
+      "sha256": "a1252cf7e64922a808932feafc15e5decc8bd423418b0818bc6e6527ee256413"
     },
     {
       "path": "scripts/ops/scheduled_research_market_data_v1.py",
@@ -2409,7 +2409,7 @@
     {
       "path": "scripts/ops/slot2_paper_v1.py",
       "before_sha256": null,
-      "sha256": "d6a8d8cf791380579968af10696fd59a58ad3d0f965ebb07d9becb1e368a6ceb"
+      "sha256": "383f440b48e3f5db4469282f6e9e7fe44d4720167e3acfbf358096f91d23c0ad"
     },
     {
       "path": "scripts/ops/up_paper_measurement_v1.py",
@@ -7164,7 +7164,7 @@
     {
       "path": "tests/ops/test_slot2_paper_v1.py",
       "before_sha256": null,
-      "sha256": "8adf1db3f24348069e2891a0e209bf63fbe535249cac192bda980d544ff18938"
+      "sha256": "4ad701ac7e6d58de0d63cf87fa4b921394d93f80595d3eb5c9cec70b21eed1e5"
     },
     {
       "path": "tests/ops/test_soph_shadow_capital_risk_binding_v1.py",

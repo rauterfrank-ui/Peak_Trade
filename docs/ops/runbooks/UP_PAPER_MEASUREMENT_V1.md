@@ -41,6 +41,12 @@ Der gesonderte Start liest die Belege aus dem zum Sitzungsziel gehörenden Vorbe
 ./scripts/pt -m scripts.ops.slot2_paper_v1 start --run-root "$SITZUNGSZIEL" --duration-seconds 3600
 ```
 
+Nach einer Unterbrechung kann der Bediener die offene Paper-Position auf derselben Revision und unter demselben Sitzungsziel wieder aufnehmen. Der Treiber gleicht die gespeicherte Vorbereitung mit dem Sitzungsprofil ab und liest die gebuchte Position und das virtuelle Konto aus der Sitzung. Die Frist ergibt sich aus der ursprünglichen Startzeit und Dauer. Bei abgelaufener Frist endet die Messung mit dem vorhandenen Positionsstand.
+
+```sh
+./scripts/pt -m scripts.ops.slot2_paper_v1 resume --run-root "$SITZUNGSZIEL"
+```
+
 Beim Einstieg aus einer flachen Position begrenzt Slot 2 die vorgeschlagene native Kontraktmenge auf die größte gedeckte Menge im Losraster. Die Rechnung verwendet beide Seiten desselben Orderbuchs, die nachteilig tickgerundeten Preise, Gebühren und Slippage für Einstieg und Ausstieg sowie die Reserve für das nächste Funding. Sowohl das verfügbare Budget als auch die Verlustgrenze einschließlich Kosten müssen ausreichen. Passt das Mindestlos nicht, bleibt der Slot flach. Die finale Menge kommt aus der kanonischen Mengenrechnung. Vor der virtuellen Buchung prüft Paper die Liquidität, die Frische der Marktdaten und das Budget für genau diese Menge erneut.
 
 ### Quellen des UP-Messlaufs

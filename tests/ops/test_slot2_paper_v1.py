@@ -233,6 +233,18 @@ def test_slot2_alone_from_published_n5_through_paper_host(tmp_path, monkeypatch,
     }
     assert files(source) == n5_before
     verify_paper_delivery(root, profile, selection)
+    resume = ["resume", "--run-root", str(root)]
+    previous_captures = list(captures)
+    closed = files(root)
+    path.write_text(json.dumps(foreign))
+    with pytest.raises(SystemExit) as exc:
+        solo.main(resume)
+    assert (
+        exc.value.code == 2 and "SLOT2_PAPER_ORIGINAL_SESSION_REQUIRED" in capsys.readouterr().err
+    )
+    path.write_text(json.dumps(cfg))
+    assert solo.main(resume) == 0
+    assert files(root) == closed and captures == previous_captures
 
 
 def verify_paper_delivery(root, profile, selection):
