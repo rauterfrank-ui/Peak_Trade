@@ -1045,6 +1045,18 @@ BTC_TESTNET_CARD_ENTRY_DELTAS = {
 }
 
 
+SLOT2_PAPER_POSITION_AGE_DELTAS = {
+    "src/ops/exit_policy_producer_binding_v1/host_binding_v1.py": (
+        "112075c1a4160cad51525ff2f9bb4e964bb01da0bd18dc67be8a399fc5f23915",
+        "abbc52e51db786c3f222e0e4cb8ed56227a9ad8a8146f41d8bbefb73db32a089",
+    ),
+    "src/ops/exit_policy_producer_binding_v1/producers_v1.py": (
+        "f2b88a9b451230617bf9b16222e8f4ed72316f93d6b6e3d476482ded5b7b8750",
+        "d5b14566ffa61591033d66216b1d28fa00d8c86049d1f8a6031637f61c90d95d",
+    ),
+}
+
+
 def _nonlive_path_isolation_successor(root, parent):
     if (root / "src/ops/nonlive_write_paths_v1.py").is_file():
         parent = _exact_double_play_successor(parent, NONLIVE_PATH_ISOLATION_DELTAS)
@@ -1056,6 +1068,8 @@ def _nonlive_path_isolation_successor(root, parent):
             parent = _exact_double_play_successor(parent, BTC_TESTNET_G17_RESTART_DELTAS)
             if (root / "src/ops/btc_demo_entry_card_v1.py").is_file():
                 parent = _exact_double_play_successor(parent, BTC_TESTNET_CARD_ENTRY_DELTAS)
+    if (root / "scripts/ops/slot2_paper_v1.py").is_file():
+        parent = _exact_double_play_successor(parent, SLOT2_PAPER_POSITION_AGE_DELTAS)
     return parent
 
 

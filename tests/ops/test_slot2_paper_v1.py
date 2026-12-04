@@ -1,4 +1,6 @@
 import json
+import multiprocessing
+import os
 import shutil
 import socket
 from dataclasses import replace
@@ -41,11 +43,22 @@ def files(root):
     [
         None,
         "opening-receipt",
+        "long-held-position",
         "reversal-identity",
         "before-booking",
         "after-booking",
         "expired-before-booking",
         "expired-after-booking",
+        "funding-long",
+        "funding-short",
+        "funding-negative-long",
+        "funding-negative-short",
+        "funding-zero-long",
+        "funding-zero-short",
+        "funding-missing-rate-long",
+        "funding-missing-rate-short",
+        "funding-unconfirmed-mark-long",
+        "funding-unconfirmed-mark-short",
     ],
 )
 @pytest.mark.usefixtures("n1_path_reservation")
@@ -99,15 +112,43 @@ def test_slot2_alone_from_published_n5_through_paper_host(
     captures = []
     now = markets.C1 + 62.2
     step = 0
+    funding_case = (interruption or "").startswith("funding-")
+    direction = -1 if (interruption or "").endswith("-short") else 1
+    funding_variant = (interruption or "").removeprefix("funding-").rpartition("-")[0]
+    realized_rate = {"negative": "-0.0012", "zero": "0"}.get(funding_variant, "0.0012")
 
-    def capture(policy, *, label, output, slot, funding_reader=None):
+    def capture(policy, *, label, output, slot, funding_reader=None, funding_fault=None):
         nonlocal step, now
         assert (slot.lane_id, slot.native_id) == ("LANE_2", "AKE-USDT-SWAP")
         captures.append(label)
         preparing = "-opening-" in label
         if not preparing:
             step += 1
-        receipts, _, now = markets._observations(step, slot=slot, funding_cut=markets.C1 + 1200)
+        inputs = {"direction": direction, "funding_cut": markets.C1 + 1200}
+        if funding_case:
+            inputs.update(funding_cut=markets.C1 + 120, settled_rate=realized_rate)
+            if (root / "opening-fill.json").exists():
+                opening = json.loads((root / "opening-fill.json").read_bytes())
+                inputs.update(price=Decimal(opening["fill"]["mark_price"]), depth=1000)
+                # First incomplete settlement packet, then the complete packet repeated on resume.
+                step = 29 if funding_fault else 30
+                if funding_fault == "missing-rate":
+                    inputs["settled_rate"] = ""
+        receipts, _, now = markets._observations(step, slot=slot, **inputs)
+        if funding_fault == "unconfirmed-mark":
+            response = receipts["mark-candles"]
+            preceding_minute = str((inputs["funding_cut"] - 60) * 1000)
+            rows = [
+                [*row[:-1], "0"] if row[0] == preceding_minute else row
+                for row in response.payload["data"]
+            ]
+            assert rows != response.payload["data"]
+            payload = dict(response.payload, data=rows)
+            receipts["mark-candles"] = replace(
+                response,
+                payload=payload,
+                body_sha256=sha256(json.dumps(payload).encode()).hexdigest(),
+            )
         # Deliberately separate account-opening FX, current FX, contract mark and spot index.
         for key, price in (("usdc-index", "0.99" if preparing else "1.01"), ("index", "0.03331")):
             response = receipts[key]
@@ -171,7 +212,13 @@ def test_slot2_alone_from_published_n5_through_paper_host(
     assert prepare(root) == path and len(captures) == 1
     foreign = json.loads(prepare(other).read_bytes())
     cfg = json.loads(path.read_bytes())
-    start = ["start", "--run-root", str(root), "--duration-seconds", "60"]
+    start = [
+        "start",
+        "--run-root",
+        str(root),
+        "--duration-seconds",
+        "600" if funding_case else "60",
+    ]
     before_attempts = list(captures)
 
     def denied(reason):
@@ -231,7 +278,12 @@ def test_slot2_alone_from_published_n5_through_paper_host(
         )
         denied("RANKED_SLOT_CAP23_OUTSIDE_SELECTION_WINDOW")
 
-    if interruption and interruption != "opening-receipt":
+    if interruption == "long-held-position":
+        verify_long_held_position(root, start, capture, monkeypatch)
+    elif funding_case:
+        fault = funding_variant if funding_variant in ("missing-rate", "unconfirmed-mark") else None
+        verify_funding_resume(root, start, capture, monkeypatch, direction, fault, realized_rate)
+    elif interruption and interruption != "opening-receipt":
         verify_partial_reversal_resume(root, start, capture, monkeypatch, interruption)
     elif interruption == "opening-receipt":
         from src.ops.bounded_peaktrade_system_composition_v1 import zkp_paper_entry_v1 as writer
@@ -271,7 +323,7 @@ def test_slot2_alone_from_published_n5_through_paper_host(
         other.name + "-entry",
     }
     assert files(source) == n5_before
-    verify_paper_delivery(root, profile, selection)
+    verify_paper_delivery(root, profile, selection, direction)
     resume = ["resume", "--run-root", str(root)]
     previous_captures = list(captures)
     closed = files(root)
@@ -284,6 +336,230 @@ def test_slot2_alone_from_published_n5_through_paper_host(
     path.write_text(json.dumps(cfg))
     assert solo.main(resume) == 0
     assert files(root) == closed and captures == previous_captures
+
+
+def verify_long_held_position(root, start, capture, monkeypatch):
+    observations = markets._observations
+    opening_step = 0
+    packet_steps = iter(("hold", "funding", "aged", "reverse", "repeat"))
+    phase = None
+    reversal_mark = None
+
+    def observed(step, **kwargs):
+        nonlocal opening_step, phase, reversal_mark
+        kwargs.update(funding_cut=markets.C1 + 120, settled_rate="0")
+        opening = root / "opening-fill.json"
+        if opening.exists():
+            phase = next(packet_steps)
+            step = {
+                "hold": opening_step + 1,
+                "funding": 30,
+                "aged": opening_step + 1801,
+                "reverse": opening_step + 1802,
+                "repeat": opening_step + 1802,
+            }[phase]
+            if phase == "reverse":
+                reversal_mark = markets._against_position(root / "flat-entry-mark-v2/LANE_2", 1)
+            price = reversal_mark or Decimal(json.loads(opening.read_bytes())["fill"]["mark_price"])
+            kwargs.update(price=price, depth=1000)
+        else:
+            opening_step = step
+        return observations(step, **kwargs)
+
+    def reader(stack, policy, slot, *, funding_reader):
+        def read(*, label, output, previous_market):
+            return capture(
+                policy, label=label, output=output, slot=slot, funding_reader=funding_reader
+            )
+
+        return read
+
+    actual_step = paper.ZkpPaperContinuationV1.step_v1
+    results = []
+
+    def step_and_check(session, market, **kwargs):
+        before = session.accounting.portfolio_state().to_dict()
+        result = actual_step(session, market, **kwargs)
+        after = session.accounting.portfolio_state().to_dict()
+        results.append(result["status"])
+        if phase == "aged":
+            assert market.market_event_unix - session.fills[0].event_time_unix > 3600
+            assert before == after
+            assert after["fill_count"] == 1 and after["positions"][0]["side"] == "long"
+            assert (
+                after["equity"]
+                == json.loads((root / "opening-fill.json").read_bytes())["accounting"]["equity"]
+            )
+        elif phase == "repeat":
+            assert before == after
+            assert after["fill_count"] == 2 and after["positions"][0]["side"] == "short"
+            assert len(list((root / "reversals").glob("*.json"))) == 1
+            (root / "STOP").touch()
+        return result
+
+    monkeypatch.setattr(markets, "_observations", observed)
+    monkeypatch.setattr(paper, "_occupied_market_reader", reader)
+    monkeypatch.setattr(paper.ZkpPaperContinuationV1, "step_v1", step_and_check)
+    monkeypatch.setattr(paper, "sleep", lambda _: None)
+    assert solo.main([*start[:-1], "7200"]) == 0
+    assert results == [
+        "WAIT",
+        "FUNDING_BOOKED",
+        "WAIT",
+        "NET_REVERSAL_BOOKED",
+        "WAITING_FOR_NEW_MARK",
+    ]
+
+
+def verify_funding_resume(root, start, capture, monkeypatch, direction, fault, realized_rate):
+    from src.ops.bounded_peaktrade_system_composition_v1 import zkp_paper_continuation_v1 as writer
+
+    def reader(stack, policy, slot, *, funding_reader):
+        pending_fault = fault if not files(root / "funding") else None
+        incomplete_packet = None
+
+        def packet(*, label, output, previous_market):
+            nonlocal pending_fault, incomplete_packet
+            if incomplete_packet is not None:
+                verify_unbooked_funding(root, incomplete_packet, fault)
+                incomplete_packet = None
+            current_fault = pending_fault
+            if current_fault:
+                incomplete_packet = output
+                pending_fault = None
+            return capture(
+                policy,
+                label=label,
+                output=output,
+                slot=slot,
+                funding_reader=funding_reader,
+                funding_fault=current_fault,
+            )
+
+        return packet
+
+    def interrupted_start():
+        write = writer.immutable_json_v1
+
+        def exit_after_booking(path, record):
+            write(path, record)
+            if path.parent == root / "funding":
+                os._exit(74)
+
+        monkeypatch.setattr(writer, "immutable_json_v1", exit_after_booking)
+        solo.main(start)
+
+    monkeypatch.setattr(paper, "_occupied_market_reader", reader)
+    monkeypatch.setattr(paper, "sleep", lambda _: None)
+    process = multiprocessing.get_context("fork").Process(target=interrupted_start)
+    process.start()
+    process.join(20)
+    if process.is_alive():
+        process.terminate()
+        process.join()
+    assert process.exitcode == 74
+    if fault:
+        filename = "blocked.json" if fault == "unconfirmed-mark" else "result.json"
+        reason = (
+            "ZKP_PAPER_G17_AND_C1_CLOCK_MISMATCH"
+            if fault == "unconfirmed-mark"
+            else "ZKP_PAPER_SETTLEMENT_EVIDENCE_PENDING"
+        )
+        rejected = [
+            p
+            for p in (root / "public").glob("*/" + filename)
+            if json.loads(p.read_bytes()).get("reason") == reason
+        ]
+        assert len(rejected) == 1
+
+    opening = json.loads((root / "opening-fill.json").read_bytes())
+    before = opening["accounting"]
+    (position,) = before["positions"]
+    journal = files(root / "funding")
+    (raw,) = journal.values()
+    record = json.loads(raw)
+    terms = record["terms"]
+    cut = markets.C1 + 120
+    assert terms["event_time_unix"] == cut
+    assert terms["currency"] == "USDT" and terms["instrument_id"] == "AKE-USDT-SWAP"
+    assert terms["episode_id"] == opening["episode_id"]
+    assert terms["position_side"] == position["side"] == ("long" if direction == 1 else "short")
+    event_id = f"paper-funding:AKE-USDT-SWAP:{cut * 1000}"
+    assert record["event_id"] == event_id
+
+    # Use the known finalized candle close and realized rate from the fixture.
+    mark = Decimal("0.033567" if direction == 1 else "0.033433")
+    rate = Decimal(realized_rate)
+    expected = -direction * Decimal(position["quantity"]) * 10 * mark * rate
+    assert Decimal(terms["preceding_mark_close_usdt"]) == mark
+    assert Decimal(terms["realized_rate"]) == rate
+    assert Decimal(record["amount_usdt"]) == expected
+
+    drive = paper._drive
+
+    def verify_account(session):
+        account = session.accounting.portfolio_state().to_dict()
+        assert list(session.accounting.funding_events) == [event_id]
+        assert session.funding_time == terms["next_funding_unix"] > cut
+        if rate.is_zero():
+            assert Decimal(record["amount_usdt"]).is_zero()
+            assert Decimal(account["equity"]) == Decimal(before["equity"])
+        assert Decimal(account["equity"]) == Decimal(before["equity"]) + expected
+        assert Decimal(account["funding_pnl"]) == Decimal(before["funding_pnl"]) + expected
+        assert account["fill_count"] == before["fill_count"] == 1
+        assert account["applied_fill_ids"] == before["applied_fill_ids"]
+        (current,) = account["positions"]
+        for key in ("symbol", "side", "quantity", "entry_price"):
+            assert current[key] == position[key]
+
+    def observe(root, market, opening, occupied, *args, **kwargs):
+        verify_account(occupied)
+        result = drive(root, market, opening, occupied, *args, **kwargs)
+        verify_account(occupied)
+        return result
+
+    write = paper.immutable_json_v1
+    statuses = []
+
+    def stop_after_repeat(path, record):
+        write(path, record)
+        if path.name == "result.json":
+            statuses.append(record["status"])
+            (root / "STOP").touch()
+
+    with monkeypatch.context() as resumed:
+        resumed.setattr(paper, "_drive", observe)
+        resumed.setattr(paper, "time", lambda: cut + 2.2)
+        resumed.setattr(paper, "immutable_json_v1", stop_after_repeat)
+        assert solo.main(["resume", "--run-root", str(root)]) == 0
+    assert statuses == ["WAIT"]
+    assert files(root / "funding") == journal
+    last = json.loads((root / "closeout.json").read_bytes())["last_funding"]
+    assert last["lane_id"] == "LANE_2" and last["event_id"] == event_id
+    assert Decimal(last["accounting"]["equity"]) == Decimal(before["equity"]) + expected
+
+
+def verify_unbooked_funding(root, packet, fault):
+    if fault == "missing-rate":
+        result = json.loads((packet / "result.json").read_bytes())
+        assert result == {
+            "status": "FUNDING_WAIT",
+            "reason": "ZKP_PAPER_SETTLEMENT_EVIDENCE_PENDING",
+        }
+    else:
+        blocked = json.loads((packet / "blocked.json").read_bytes())
+        assert blocked["reason"] == "ZKP_PAPER_G17_AND_C1_CLOCK_MISMATCH"
+    assert not files(root / "funding")
+    profile = json.loads((root / "paper-profile.json").read_bytes())
+    session = paper.ZkpPaperContinuationV1(
+        root=root,
+        repo=paper.REPO,
+        revision=profile["repository_sha"],
+        slot=read_recorded_paper_slot_v1(profile),
+    )
+    opening = json.loads((root / "opening-fill.json").read_bytes())
+    assert session.accounting.portfolio_state().to_dict() == opening["accounting"]
+    assert not session.accounting.funding_events
 
 
 def verify_partial_reversal_resume(root, start, capture, monkeypatch, interruption):
@@ -491,7 +767,7 @@ def verify_booking_boundary(
         assert record["fill"]["fill_id"] != attempted["fill"]["fill_id"]
 
 
-def verify_paper_delivery(root, profile, selection):
+def verify_paper_delivery(root, profile, selection, direction):
     cfg = profile["ranked_config"]
     opening = json.loads(Path(cfg["paper_account_opening"]["path"]).read_bytes())
     cap = Path(cfg["paper_cap24"]["root"])
@@ -576,7 +852,9 @@ def verify_paper_delivery(root, profile, selection):
     booking = json.loads((root / "opening-fill.json").read_bytes())
     assert booking["status"] == "FIRST_FILL_BOOKED" and booking["lane_id"] == "LANE_2"
     fill = booking["fill"]
-    assert fill["instrument_id"] == selection.venue_native_id and fill["side"] == "BUY"
+    assert fill["instrument_id"] == selection.venue_native_id and fill["side"] == (
+        "BUY" if direction == 1 else "SELL"
+    )
     assert Decimal(fill["notional"]) == Decimal(fill["quantity"]) * Decimal(
         profile["contract"]["contract_size"]
     ) * Decimal(fill["fill_price"])
@@ -584,7 +862,7 @@ def verify_paper_delivery(root, profile, selection):
     (position,) = booking["accounting"]["positions"]
     assert (position["symbol"], position["side"], position["quantity"]) == (
         selection.venue_native_id,
-        "long",
+        "long" if direction == 1 else "short",
         fill["quantity"],
     )
     closeout = json.loads((root / "closeout.json").read_bytes())

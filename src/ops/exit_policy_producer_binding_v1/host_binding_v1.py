@@ -95,6 +95,9 @@ class HostExitPolicyBindingV1:
     simulated_accounting_close: Optional[dict[str, Any]] = None
     pending_rotation_close: Optional[dict[str, Any]] = None
 
+    # Selected by the session host on each cycle, including after a cold read.
+    position_age_exit_enabled: bool = True
+
     def to_canonical_state(self) -> CanonicalExitPolicyStateV1:
         return CanonicalExitPolicyStateV1(
             state_version=STATE_VERSION,
@@ -281,7 +284,9 @@ def evaluate_host_exit_policy_producers_v1(
         adverse_exit_distance=float(adverse_exit_distance),
         scope_adverse_disabled_reason=scope_adverse_disabled_reason,
         profit_protection_distance=float(profit_protection_distance),
-        max_hold_seconds=float(binding.time_exit_max_hold_seconds),
+        max_hold_seconds=binding.time_exit_max_hold_seconds
+        if binding.position_age_exit_enabled
+        else None,
         killstate_active=bool(killstate_active),
         killstate_trigger=str(killstate_trigger or ""),
         warmup_complete=bool(warmup_complete),

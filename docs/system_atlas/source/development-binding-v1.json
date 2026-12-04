@@ -869,7 +869,7 @@
     {
       "path": "docs/ops/runbooks/UP_PAPER_MEASUREMENT_V1.md",
       "before_sha256": null,
-      "sha256": "32c3ba99cb854e2db1e624917647dc6ef16933d781a3ddd060b6aed457f34367"
+      "sha256": "37d8b93ad4778c5db06079c84c008f1c14083a175263afff3a6231afec25a7bf"
     },
     {
       "path": "docs/ops/runbooks/aws_export_smoke.md",
@@ -1414,7 +1414,7 @@
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "b0608f42ed36400f9e3c1a550575efcb5255d9b589aa15a3b0c33792dbea1792"
+      "sha256": "baa7b31b477dcf02ae22f801102575117eafaa2b3a218bdfcb0e1cf3eeb03b92"
     },
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.md",
@@ -1459,7 +1459,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "e82ac7bc728576998edca1bf091e4eafc578f63f3f40d64d25f80c9f2df36fde"
+      "sha256": "ee84903f2f5f45ab123799018104bcfe13cbcb6c007d5af1e2cd6d13058abd38"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -1624,12 +1624,12 @@
     {
       "path": "docs/runbooks/canonical/PEAK_TRADE_MASTER_RUNBOOK.md",
       "before_sha256": "8428160baf7ca319d07b7053e8075a0960e318c1560a7442226aec4e00185548",
-      "sha256": "d9600206cdc53decd510f43aa2f50610865b7bc2f257b9a2d13835ac8a21b10d"
+      "sha256": "56b1fbf72153d4c1f6841b608933f0bc7d90cac28e9ce04602de2a87f2f9197c"
     },
     {
       "path": "docs/runbooks/canonical/PEAK_TRADE_MASTER_RUNBOOK_RATIFICATION.json",
       "before_sha256": "17de1c86371555bcd9fcb1fed554d8396c805d001c119b78b2c831e1dd7a9fc9",
-      "sha256": "9247b2cfb72bef55f3b46eef3b4c9a72d8222a5d874492c6503d56072f3cf12f"
+      "sha256": "47f772bfae02c430c9515847f5e5e02828fdaa24fbdb592207cf2903d499e3fd"
     },
     {
       "path": "docs/system_atlas/ATLAS_AUTHORITY_AND_USAGE.md",
@@ -1664,7 +1664,7 @@
     {
       "path": "docs/system_atlas/policy_projection.py",
       "before_sha256": "b5ff5f54be5d0318df986e8569f233f8b09149822fe9c4e1f2fdaa922f2163ac",
-      "sha256": "d7b269f30c5542a19247b8e2ec4de5911a2bfd8e689e084ab55ca7be17b9bda9"
+      "sha256": "fa8c7c041f52cb084ee29fe6d3f1fbd89e02b8971b481c4fbdd388e42a06c15a"
     },
     {
       "path": "docs/system_atlas/source/current-files.jsonl.gz",
@@ -3084,7 +3084,7 @@
     {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/zkp_paper_continuation_v1.py",
       "before_sha256": null,
-      "sha256": "1e2af0355e909e267ca678f041a068db5642dc0bc412abb09bfbd1d868aff6b7"
+      "sha256": "02162fa09feee52663aec516905ee8ba6e3519abff8fd26580710361dda7c2d4"
     },
     {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/zkp_paper_entry_v1.py",
@@ -3524,7 +3524,7 @@
     {
       "path": "src/ops/exit_policy_producer_binding_v1/host_binding_v1.py",
       "before_sha256": "70a0fbe3bb90a9ae4bf9cfcda05f57964d0681a5a859e5df6dd36ad8766c22cb",
-      "sha256": "112075c1a4160cad51525ff2f9bb4e964bb01da0bd18dc67be8a399fc5f23915"
+      "sha256": "abbc52e51db786c3f222e0e4cb8ed56227a9ad8a8146f41d8bbefb73db32a089"
     },
     {
       "path": "src/ops/exit_policy_producer_binding_v1/models_v1.py",
@@ -3544,7 +3544,7 @@
     {
       "path": "src/ops/exit_policy_producer_binding_v1/producers_v1.py",
       "before_sha256": "dbeb04582421be8b9891fafd810e5fedf0f4465647fbefa6e34b54b482784f8e",
-      "sha256": "f2b88a9b451230617bf9b16222e8f4ed72316f93d6b6e3d476482ded5b7b8750"
+      "sha256": "d5b14566ffa61591033d66216b1d28fa00d8c86049d1f8a6031637f61c90d95d"
     },
     {
       "path": "src/ops/exit_policy_producer_binding_v1/simulated_accounting_close_v1.py",
@@ -7164,7 +7164,7 @@
     {
       "path": "tests/ops/test_slot2_paper_v1.py",
       "before_sha256": null,
-      "sha256": "0c92344dec88364c56817a1cd10e2c4ab56514a5fdcb3f98727051c914ea5b18"
+      "sha256": "0efd9dd56b9f5e0292a94bde3810dc2534bfd3611b436642fda02655c5d7e65a"
     },
     {
       "path": "tests/ops/test_soph_shadow_capital_risk_binding_v1.py",

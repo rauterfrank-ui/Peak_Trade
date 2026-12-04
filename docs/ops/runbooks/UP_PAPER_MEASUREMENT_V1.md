@@ -4,7 +4,7 @@ Der Messlauf verwendet den datierten UP-Future `UP-USD_UM_XPERP-310919`. Die arc
 
 ## Vorbereitung und spätere Auswertung
 
-Der Offline-Befehl erzeugt den Plan auf stdout. Ein Beispiel für eine neue, auf eine Stunde begrenzte Sitzung:
+Der Offline-Befehl erzeugt den Plan auf stdout. Der datierte UP-Messstarter akzeptiert technisch genau ein einstündiges Messfenster. Diese Vorgabe betrifft die Aufzeichnung für diesen Versuch.
 
 ```sh
 ./scripts/pt scripts/ops/up_paper_measurement_v1.py plan \
@@ -35,10 +35,10 @@ Für einen instrumentoffenen Einzelstart liest die Vorbereitung die bereits ver�
   --topology-root "$N5_TOPOLOGIE" --ranking-root "$CAP22" --universe-root "$CAP21"
 ```
 
-Der gesonderte Start liest die Belege aus dem zum Sitzungsziel gehörenden Vorbereitungsordner und prüft die Auswahlfrist erneut. Er startet ausschließlich den Paper-Host auf Slot 2. Die Dauer wird in Sekunden angegeben.
+Der gesonderte Start liest die Belege aus dem zum Sitzungsziel gehörenden Vorbereitungsordner und prüft die Auswahlfrist erneut. Er startet ausschließlich den Paper-Host auf Slot 2. Die Dauer begrenzt die Beobachtung dieser Sitzung. Fachlich bleibt das Instrument auch über beliebig viele Handelszyklen auf dem Slot, solange es sich bewährt und kein qualifizierter Austausch erfolgt. Positionsalter allein begründet keinen Paper-Exit. Der eigenständige Paper-Host deaktiviert diese Altersgrenze für die belegte Position bei jeder Auswertung auf Slot 2, auch nach einem Wiederanlauf.
 
 ```sh
-./scripts/pt -m scripts.ops.slot2_paper_v1 start --run-root "$SITZUNGSZIEL" --duration-seconds 3600
+./scripts/pt -m scripts.ops.slot2_paper_v1 start --run-root "$SITZUNGSZIEL" --duration-seconds 600
 ```
 
 Nach einer Unterbrechung kann der Bediener die offene Paper-Position auf derselben Revision und unter demselben Sitzungsziel wieder aufnehmen. Der Treiber gleicht die gespeicherte Vorbereitung mit dem Sitzungsprofil ab und liest die gebuchte Position und das virtuelle Konto aus der Sitzung. Die Frist ergibt sich aus der ursprünglichen Startzeit und Dauer. Bei abgelaufener Frist endet die Messung mit dem vorhandenen Positionsstand.
@@ -57,6 +57,19 @@ Liegt beim eigenständigen Wiederanlauf von Slot 2 ein gespeicherter Einstiegspl
 **Wiederanlauf nach Fensterende.** Maßgeblich sind Startzeit und Dauer aus der ursprünglichen `window.json`. Ist diese Frist abgelaufen, schließt `resume` die Sitzung mit `WINDOW_ENDED_OCCUPIED` ab. Fehlt der Buchungsbeleg der ausstehenden Umkehr, gehen die bisherige Position und ihr gebuchter Kontostand in den Abschluss ein. Liegt der Beleg vor, übernimmt der Abschluss den darin gespeicherten Fill genau einmal und weist die daraus entstandene Position und Equity aus. Dabei entfällt der Abruf weiterer Marktpakete. Bereits vorhandene Bestätigungszeitpunkte bleiben erhalten. Ein erneuter Wiederanlauf liefert denselben Abschlussbeleg.
 
 Beim Einstieg aus einer flachen Position begrenzt Slot 2 die vorgeschlagene native Kontraktmenge auf die größte gedeckte Menge im Losraster. Die Rechnung verwendet beide Seiten desselben Orderbuchs, die nachteilig tickgerundeten Preise, Gebühren und Slippage für Einstieg und Ausstieg sowie die Reserve für das nächste Funding. Sowohl das verfügbare Budget als auch die Verlustgrenze einschließlich Kosten müssen ausreichen. Passt das Mindestlos nicht, bleibt der Slot flach. Die finale Menge kommt aus der kanonischen Mengenrechnung. Vor der virtuellen Buchung prüft Paper die Liquidität, die Frische der Marktdaten und das Budget für genau diese Menge erneut.
+
+**Funding im virtuellen USDT-Konto von Slot 2.** Hält die Sitzung zum Abrechnungszeitpunkt eine offene Position in einem linearen USDT-Kontrakt mit Funding, verwendet Paper den realisierten Satz aus der Funding-Historie des gebundenen Instruments. Als Preisbasis dient der Schluss-Mark der unmittelbar vor der Fälligkeit abgeschlossenen, bestätigten Minutenkerze. Fehlen die Abrechnungsbelege, wartet Paper auf die Daten. Der laufende Funding-Satz und die beim Sizing eingeplante Kostenreserve lösen keine Kontobuchung aus.
+
+Bei fälligem Funding unterscheidet Slot 2 zwei Fälle:
+
+- Fehlt der realisierte Satz im Eintrag der Funding-Historie, bleibt die Abrechnung mit `FUNDING_WAIT` und dem Grund `ZKP_PAPER_SETTLEMENT_EVIDENCE_PENDING` offen.
+- Ist die für den Schluss-Mark benötigte Minutenkerze noch unbestätigt und liegt G17 dadurch hinter der bestätigten C1-Minute, weist die Marktdatenprüfung das Paket mit `ZKP_PAPER_G17_AND_C1_CLOCK_MISMATCH` ab. Es erreicht die Funding-Abrechnung nicht.
+
+In beiden Fällen bleiben das virtuelle Konto, die Position und die Fill-Anzahl beim bisherigen Stand. Sobald ein zulässiges Paket beide Belege für dieselbe Fälligkeit liefert, bucht Paper das Funding einmal. Auch nach einem Wiederanlauf und erneuter Lieferung der Daten bleibt es bei diesem Betrag.
+
+Der Betrag in USDT ergibt sich aus Kontraktmenge × Kontraktgröße × Schluss-Mark × realisiertem Satz, für Long mit umgekehrtem Vorzeichen. Bei positivem Satz zahlt Long und Short erhält eine Gutschrift. Bei negativem Satz erhält Long eine Gutschrift und Short zahlt. Meldet die Funding-Historie ausdrücklich 0 % und liegt der bestätigte Schluss-Mark vor, schließt Paper die Fälligkeit für beide Positionsseiten mit einem Funding-Ereignis über 0 USDT ab. Funding-PnL und Equity bleiben dabei gleich. Fehlt der realisierte Satz, bleibt die Fälligkeit offen.
+
+Der Beleg im Sitzungsordner `funding` bindet das Ereignis an Instrument, Fälligkeit und Positionsepisode. Nach einem Abbruch unmittelbar nach dem Speichern übernimmt `resume` den Betrag genau einmal in Funding-PnL und Equity. Erneut gelieferte Daten zur selben Fälligkeit erzeugen keine zweite Buchung. Die Funding-Buchung selbst erhält Positionsseite, Menge, Einstiegspreis und Fill-IDs.
 
 ### Quellen des UP-Messlaufs
 
