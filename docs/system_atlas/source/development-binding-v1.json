@@ -4024,7 +4024,7 @@
     {
       "path": "src/ops/instrument_card_stream_v1.py",
       "before_sha256": null,
-      "sha256": "60a931833efd6ed5709adaea3d2803228ea80081f91fc9878ab6a639cd1e399d"
+      "sha256": "5b7d69432f9743f6a1d4d5b9cbc3aca34f2b435e53daee4101f99dd52b71da56"
     },
     {
       "path": "src/ops/integrated_offline_economic_evidence_v1/productive_replay_baseline_v1.py",
@@ -7164,7 +7164,7 @@
     {
       "path": "tests/ops/test_slot2_paper_v1.py",
       "before_sha256": null,
-      "sha256": "7d9f8a7f8ec6c575feb9ef4d26a434091e3c2424c1475c814969367df0ad2db0"
+      "sha256": "9074289384b6830fe3e52dfdcf3c23b4e5ca2be28ce2bcc82619ef15d630de21"
     },
     {
       "path": "tests/ops/test_soph_shadow_capital_risk_binding_v1.py",

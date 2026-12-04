@@ -500,10 +500,11 @@ def verify_two_funding_reversal(root, start, capture, monkeypatch, direction):
         for r in records
     )
 
-    # Re-deliver the second settlement, then the same L10 mark twice.
-    steps = iter((1830, 1831, 1831))
+    # Repeat the held Mark with a fresh capture ID before delivering the L10 mark twice.
+    steps = iter((1830, 1830, 1831, 1831))
     clock = paper.time
     monkeypatch.setattr(paper, "time", lambda: max(clock(), second_cut + 2.2))
+    held_receipts = {}
     statuses = []
 
     def replay(session, market, **kwargs):
@@ -524,9 +525,25 @@ def verify_two_funding_reversal(root, start, capture, monkeypatch, direction):
         statuses.append(result["status"])
         after = session.accounting.portfolio_state().to_dict()
         assert list(session.accounting.funding_events) == event_ids
-        if len(statuses) == 1:
+        if len(statuses) <= 2:
             assert after == before
-        if len(statuses) == 3:
+            card_root = root / "instrument-cards/LANE_2"
+            version = json.loads((card_root / "latest.json").read_bytes())["body"]["version"]
+            path = card_root / "versions" / version / "source-receipts.json"
+            original = path.read_bytes()
+            receipt = json.loads(original)["mark"]
+            assert (
+                receipt["pretrade_decision_id"]
+                == market.source_observations["mark"].pretrade_decision_id
+            )
+            if held_receipts:
+                ((first_path, first_bytes),) = held_receipts.items()
+                first_mark = json.loads(first_bytes)["mark"]
+                assert first_path != path and first_path.read_bytes() == first_bytes
+                assert first_mark["body_sha256"] == receipt["body_sha256"]
+                assert first_mark["pretrade_decision_id"] != receipt["pretrade_decision_id"]
+            held_receipts[path] = original
+        if len(statuses) == 4:
             assert after == before
             (position,) = after["positions"]
             assert (
@@ -543,7 +560,12 @@ def verify_two_funding_reversal(root, start, capture, monkeypatch, direction):
 
     monkeypatch.setattr(paper.ZkpPaperContinuationV1, "step_v1", replay)
     assert solo.main(["resume", "--run-root", str(root)]) == 0
-    assert statuses == ["WAIT", "NET_REVERSAL_BOOKED", "WAITING_FOR_NEW_MARK"]
+    assert statuses == [
+        "WAIT",
+        "WAITING_FOR_NEW_MARK",
+        "NET_REVERSAL_BOOKED",
+        "WAITING_FOR_NEW_MARK",
+    ]
     assert files(root / "funding") == journal
 
 

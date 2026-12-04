@@ -407,6 +407,21 @@ class InstrumentCardStreamV1:
                 )
                 for side in ("BUY", "SELL")
             }
+        if (
+            self.source_mode == "PAPER"
+            and self.lane_id == "LANE_2"
+            and self.ranking_bound is not None
+        ):
+            # The receipt set belongs to a capture, while the Mark event can be delivered again.
+            capture_ids = {
+                label: source.pretrade_decision_id
+                for label, source in market.source_observations.items()
+            }
+            if market.funding_selection:
+                capture_ids["funding_current"] = (
+                    market.funding_selection.current.receipt.pretrade_decision_id
+                )
+            body["source_capture_ids"] = capture_ids
         body["version"] = canonical_digest_v1(body)
         self.market = deepcopy(market)
         self.last_market_event = market.market_event_unix
