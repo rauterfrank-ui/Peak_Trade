@@ -869,7 +869,7 @@
     {
       "path": "docs/ops/runbooks/UP_PAPER_MEASUREMENT_V1.md",
       "before_sha256": null,
-      "sha256": "eb26e8513ecf5e34c5d696e6a52b588b46bd7f56ff48744b8692c3425ca8dccf"
+      "sha256": "24cc988f2ca7c14cf247e735c3aec55dc1000f4a4215424d640a939442a09c92"
     },
     {
       "path": "docs/ops/runbooks/aws_export_smoke.md",
