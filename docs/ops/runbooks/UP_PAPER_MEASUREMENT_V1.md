@@ -60,6 +60,13 @@ Beim Einstieg aus einer flachen Position begrenzt Slot 2 die vorgeschlagene nati
 
 **Funding im virtuellen USDT-Konto von Slot 2.** Hält die Sitzung zum Abrechnungszeitpunkt eine offene Position in einem linearen USDT-Kontrakt mit Funding, verwendet Paper den realisierten Satz aus der Funding-Historie des gebundenen Instruments. Als Preisbasis dient der Schluss-Mark der unmittelbar vor der Fälligkeit abgeschlossenen, bestätigten Minutenkerze. Fehlen die Abrechnungsbelege, wartet Paper auf die Daten. Der laufende Funding-Satz und die beim Sizing eingeplante Kostenreserve lösen keine Kontobuchung aus.
 
+Bei fälligem Funding unterscheidet Slot 2 zwei Fälle:
+
+- Fehlt der realisierte Satz im Eintrag der Funding-Historie, bleibt die Abrechnung mit `FUNDING_WAIT` und dem Grund `ZKP_PAPER_SETTLEMENT_EVIDENCE_PENDING` offen.
+- Ist die für den Schluss-Mark benötigte Minutenkerze noch unbestätigt und liegt G17 dadurch hinter der bestätigten C1-Minute, weist die Marktdatenprüfung das Paket mit `ZKP_PAPER_G17_AND_C1_CLOCK_MISMATCH` ab. Es erreicht die Funding-Abrechnung nicht.
+
+In beiden Fällen bleiben das virtuelle Konto, die Position und die Fill-Anzahl beim bisherigen Stand. Sobald ein zulässiges Paket beide Belege für dieselbe Fälligkeit liefert, bucht Paper das Funding einmal. Auch nach einem Wiederanlauf und erneuter Lieferung der Daten bleibt es bei diesem Betrag.
+
 Der Betrag in USDT ergibt sich aus Kontraktmenge × Kontraktgröße × Schluss-Mark × realisiertem Satz, für Long mit umgekehrtem Vorzeichen. Bei positivem Satz zahlt Long und Short erhält eine Gutschrift. Der Beleg im Sitzungsordner `funding` bindet das Ereignis an Instrument, Fälligkeit und Positionsepisode. Nach einem Abbruch unmittelbar nach dem Speichern übernimmt `resume` den Betrag genau einmal in Funding-PnL und Equity. Erneut gelieferte Daten zur selben Fälligkeit erzeugen keine zweite Buchung. Die Funding-Buchung selbst erhält Positionsseite, Menge, Einstiegspreis und Fill-IDs.
 
 ### Quellen des UP-Messlaufs
