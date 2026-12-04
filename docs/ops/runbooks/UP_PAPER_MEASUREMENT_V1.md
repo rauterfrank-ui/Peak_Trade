@@ -67,7 +67,9 @@ Bei fälligem Funding unterscheidet Slot 2 zwei Fälle:
 
 In beiden Fällen bleiben das virtuelle Konto, die Position und die Fill-Anzahl beim bisherigen Stand. Sobald ein zulässiges Paket beide Belege für dieselbe Fälligkeit liefert, bucht Paper das Funding einmal. Auch nach einem Wiederanlauf und erneuter Lieferung der Daten bleibt es bei diesem Betrag.
 
-Der Betrag in USDT ergibt sich aus Kontraktmenge × Kontraktgröße × Schluss-Mark × realisiertem Satz, für Long mit umgekehrtem Vorzeichen. Bei positivem Satz zahlt Long und Short erhält eine Gutschrift. Der Beleg im Sitzungsordner `funding` bindet das Ereignis an Instrument, Fälligkeit und Positionsepisode. Nach einem Abbruch unmittelbar nach dem Speichern übernimmt `resume` den Betrag genau einmal in Funding-PnL und Equity. Erneut gelieferte Daten zur selben Fälligkeit erzeugen keine zweite Buchung. Die Funding-Buchung selbst erhält Positionsseite, Menge, Einstiegspreis und Fill-IDs.
+Der Betrag in USDT ergibt sich aus Kontraktmenge × Kontraktgröße × Schluss-Mark × realisiertem Satz, für Long mit umgekehrtem Vorzeichen. Bei positivem Satz zahlt Long und Short erhält eine Gutschrift. Bei negativem Satz erhält Long eine Gutschrift und Short zahlt. Meldet die Funding-Historie ausdrücklich 0 % und liegt der bestätigte Schluss-Mark vor, schließt Paper die Fälligkeit für beide Positionsseiten mit einem Funding-Ereignis über 0 USDT ab. Funding-PnL und Equity bleiben dabei gleich. Fehlt der realisierte Satz, bleibt die Fälligkeit offen.
+
+Der Beleg im Sitzungsordner `funding` bindet das Ereignis an Instrument, Fälligkeit und Positionsepisode. Nach einem Abbruch unmittelbar nach dem Speichern übernimmt `resume` den Betrag genau einmal in Funding-PnL und Equity. Erneut gelieferte Daten zur selben Fälligkeit erzeugen keine zweite Buchung. Die Funding-Buchung selbst erhält Positionsseite, Menge, Einstiegspreis und Fill-IDs.
 
 ### Quellen des UP-Messlaufs
 

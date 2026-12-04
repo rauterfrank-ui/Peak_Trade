@@ -50,6 +50,10 @@ def files(root):
         "expired-after-booking",
         "funding-long",
         "funding-short",
+        "funding-negative-long",
+        "funding-negative-short",
+        "funding-zero-long",
+        "funding-zero-short",
         "funding-missing-rate-long",
         "funding-missing-rate-short",
         "funding-unconfirmed-mark-long",
@@ -109,6 +113,8 @@ def test_slot2_alone_from_published_n5_through_paper_host(
     step = 0
     funding_case = (interruption or "").startswith("funding-")
     direction = -1 if (interruption or "").endswith("-short") else 1
+    funding_variant = (interruption or "").removeprefix("funding-").rpartition("-")[0]
+    realized_rate = {"negative": "-0.0012", "zero": "0"}.get(funding_variant, "0.0012")
 
     def capture(policy, *, label, output, slot, funding_reader=None, funding_fault=None):
         nonlocal step, now
@@ -119,7 +125,7 @@ def test_slot2_alone_from_published_n5_through_paper_host(
             step += 1
         inputs = {"direction": direction, "funding_cut": markets.C1 + 1200}
         if funding_case:
-            inputs.update(funding_cut=markets.C1 + 120, settled_rate="0.0012")
+            inputs.update(funding_cut=markets.C1 + 120, settled_rate=realized_rate)
             if (root / "opening-fill.json").exists():
                 opening = json.loads((root / "opening-fill.json").read_bytes())
                 inputs.update(price=Decimal(opening["fill"]["mark_price"]), depth=1000)
@@ -272,8 +278,8 @@ def test_slot2_alone_from_published_n5_through_paper_host(
         denied("RANKED_SLOT_CAP23_OUTSIDE_SELECTION_WINDOW")
 
     if funding_case:
-        fault = interruption.removeprefix("funding-").rpartition("-")[0]
-        verify_funding_resume(root, start, capture, monkeypatch, direction, fault)
+        fault = funding_variant if funding_variant in ("missing-rate", "unconfirmed-mark") else None
+        verify_funding_resume(root, start, capture, monkeypatch, direction, fault, realized_rate)
     elif interruption and interruption != "opening-receipt":
         verify_partial_reversal_resume(root, start, capture, monkeypatch, interruption)
     elif interruption == "opening-receipt":
@@ -329,7 +335,7 @@ def test_slot2_alone_from_published_n5_through_paper_host(
     assert files(root) == closed and captures == previous_captures
 
 
-def verify_funding_resume(root, start, capture, monkeypatch, direction, fault):
+def verify_funding_resume(root, start, capture, monkeypatch, direction, fault, realized_rate):
     from src.ops.bounded_peaktrade_system_composition_v1 import zkp_paper_continuation_v1 as writer
 
     def reader(stack, policy, slot, *, funding_reader):
@@ -407,7 +413,7 @@ def verify_funding_resume(root, start, capture, monkeypatch, direction, fault):
 
     # Use the known finalized candle close and realized rate from the fixture.
     mark = Decimal("0.033567" if direction == 1 else "0.033433")
-    rate = Decimal("0.0012")
+    rate = Decimal(realized_rate)
     expected = -direction * Decimal(position["quantity"]) * 10 * mark * rate
     assert Decimal(terms["preceding_mark_close_usdt"]) == mark
     assert Decimal(terms["realized_rate"]) == rate
@@ -418,6 +424,10 @@ def verify_funding_resume(root, start, capture, monkeypatch, direction, fault):
     def verify_account(session):
         account = session.accounting.portfolio_state().to_dict()
         assert list(session.accounting.funding_events) == [event_id]
+        assert session.funding_time == terms["next_funding_unix"] > cut
+        if rate.is_zero():
+            assert Decimal(record["amount_usdt"]).is_zero()
+            assert Decimal(account["equity"]) == Decimal(before["equity"])
         assert Decimal(account["equity"]) == Decimal(before["equity"]) + expected
         assert Decimal(account["funding_pnl"]) == Decimal(before["funding_pnl"]) + expected
         assert account["fill_count"] == before["fill_count"] == 1
