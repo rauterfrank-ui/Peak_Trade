@@ -2,6 +2,25 @@
 
 Die Testphase umfasst Testnet, Paper-Test und Shadow-Test. Eine Abnahme ist an den einzelnen Slot, seinen Betriebsmodus und den geprüften Quellstand gebunden.
 
+## Einen Slot einzeln starten
+
+Der Operator wählt den Slot und den Startzeitpunkt für jede Sitzung einzeln. Jeder Einstieg prüft seine eigenen Quellen und Freigaben. Mehrere Einzelaufträge dürfen sich zeitlich überschneiden. Der Start eines Slots löst keinen anderen aus.
+
+- **Slot 1 · Shadow.** Der [Einzelstarter](../../../scripts/ops/shadow_slot1_single_run_v1/controller.py) bietet Vorbereitung, Start, Status und Stopp für den eigenen Sitzungsordner. Die vorbereitete Beobachtung läuft 120 Minuten.
+- **Slot 2 · Paper.** Der [Paper-Einstieg](../../../scripts/ops/slot2_paper_v1.py) bindet das veröffentlichte Instrument an das virtuelle Konto. Beim Start bestimmt `--duration-seconds` das Sitzungsfenster.
+- **Slot 3 · BTC-Demo/Testnet.** Der [Demo-Host](../../../scripts/ops/run_btc_demo_bounded_host_v1.py) prüft seine Konfiguration separat. Zur Ausführung braucht er den ausdrücklichen, sitzungsgebundenen Operator-Startbeleg.
+- **Slot 4 · Shadow.** Der [Einzelstarter](../../../scripts/ops/slot4_shadow_v1.py) liest die Zuweisung für `LANE_4` aus der abgeschlossenen N5-Veröffentlichung und prüft sie vor dem Start erneut. Er legt Profil, Freigabe und Belege im eigenen Sitzungsverzeichnis an. Das folgende Beispiel fordert zwei Stunden an.
+- **Slot 5 · Paper.** Der [Paper-Einstieg](../runbooks/SLOT5_PAPER_V1.md) verwaltet die eigene Sitzung mit separat gewählter Laufzeit.
+
+```sh
+./scripts/pt -m scripts.ops.slot4_shadow_v1 \
+  --run-root "$SITZUNGSZIEL" --duration-seconds 7200 \
+  --topology-root "$N5_TOPOLOGIE" --ranking-root "$CAP22" --universe-root "$CAP21" \
+  --operator "$OPERATOR" --freigabe-identitaet "$FREIGABE"
+```
+
+Die drei Quellordner gehören zur selben Veröffentlichung und zur ausgecheckten Revision. Das Sitzungsziel ist ein neuer absoluter Pfad unter einem vorhandenen isolierten Elternverzeichnis.
+
 ## Shadow-Test auf Slot 1
 
 Der eigenständige Einzeltest ist auf dem Merge-Commit `d0a7f95a125b1473e3746d6625d6288c30df69dc` abgenommen. Der zugehörige Release-Tag fixiert den vollständigen Quellbaum. Die beiden Dateien in diesem Verzeichnisbaum entsprechen den Anhängen des [unveränderlichen GitHub-Releases](https://github.com/rauterfrank-ui/Peak_Trade/releases/tag/testbetrieb/shadow/slot-1/v1).
