@@ -39,6 +39,10 @@ Auf Prüfstand `ca9a2eb10` wurden 58 besetzte Paper-Zyklen mit den gemeinsamen D
 
 Die acht Umkehrungen wurden in den besetzten Zyklen 6, 27, 39, 41, 45, 48, 54 und 57 jeweils einmal gebucht. Der Vergleich belegt die Mechanik für diese Offline-Eingaben. Eine unabhängige N1-Live-Sitzung war nicht Teil des Vergleichs. Das lokale Prüfarchiv `ake-slot2-dgonqaj5` enthält `scope-cycles.json` (SHA-256 `08dd23f05a2a6c6712c3ea59827e45172bd8c2195a19187fe61120b743440e19`) und die Originalzuordnung in `replay-steps.json`.
 
+**Zeitliche Semantik der besetzten Position.** Die finalen Minutenkerzen liefern die Volatilität. Ein frischer, zugelassener Instrument-Mark kann den L10-Wechsel bereits innerhalb der laufenden Minute auslösen. Sobald der Kern den Wechsel für die gebuchte Episode bestätigt, prüft Paper die Ausführbarkeit im selben Aufruf mit demselben Marktpaket. Sind Menge, Budget, Datenfrische und Liquidität zulässig, bucht Paper ohne weitere Bestätigungskerze und ohne zusätzlichen Markttick. Im AKE-Replay war das bei allen acht Wechseln der Fall.
+
+Bei unzureichender Tiefe bleibt die bisherige Position gebucht. Ein späteres zulässiges Paket kann dieselbe ausstehende Entscheidung zu seinen eigenen Ausführungsbedingungen erfüllen. Für die Latenzmessung beginnt die Zeit weiterhin am ursprünglich auslösenden Mark. Sie endet mit der bestätigten Buchung einschließlich Accounting-Readback und Nachfolgeepisode. Eine Wiederaufnahme darf diesen Endzeitpunkt nicht rückdatieren. Der Nachweis der Buchung im selben Zyklus liefert für sich keinen gemessenen Ende-zu-Ende-Wert in Millisekunden. [Messpunkte und 300-ms-Auswertung](../runbooks/UP_PAPER_MEASUREMENT_V1.md#was-die-300-ms-messen)
+
 ## Shadow-Test auf Slot 4
 
 [Eigenständige Kette und Offline-Prüfung](shadow/slot-4/v1/Slot-4-Referenz.md) für das in der Sitzung vorbereitete Ranking-Instrument.
