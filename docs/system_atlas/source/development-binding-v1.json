@@ -1459,7 +1459,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "f6b98296f0ad452a33ca387f3528781ddbd37160888c46afdc5ef267404ad289"
+      "sha256": "e5a5a58f047fdc92699eda28ab9b177ebfb354ad3833b779a0cf25910bd2a354"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2107,6 +2107,11 @@
       "sha256": "d560b94032f94ef356f1dcb4dc2beef1b393e39b4aeba1d7b04405200a246eef"
     },
     {
+      "path": "scripts/ops/publish_n5_retained_generation_v1.py",
+      "before_sha256": null,
+      "sha256": "e9b816b072d87e629920410836c89df509cbea6078bd3c846ac4e1f5859cdb1f"
+    },
+    {
       "path": "scripts/ops/ranked_start_companion_v1.py",
       "before_sha256": null,
       "sha256": "0101e068f8de2b40c94af65debefd017e15f60ffb36499c5357b2e153e63bbe2"
@@ -2364,7 +2369,7 @@
     {
       "path": "scripts/ops/run_zkp_lane1_paper_v1.py",
       "before_sha256": null,
-      "sha256": "c6e5e94b450cddc06eeb3d03fdf0b9390a6af930ab85842d2b408a8a5aa8a77d"
+      "sha256": "e9afa8743f96e2fd82c5cb7c3c4c07102f4caca695d42a733d5d5d5a0ba20f2d"
     },
     {
       "path": "scripts/ops/scheduled_research_market_data_v1.py",
@@ -3089,7 +3094,7 @@
     {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/zkp_paper_entry_v1.py",
       "before_sha256": null,
-      "sha256": "d559ae45f83aec207492d0349894427a1ddbf60c85a491de9ccd949b71c65733"
+      "sha256": "46477c19eda30252eff88160d706960a3949ea753dd7a6dbe90c05a1af81e315"
     },
     {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/zkp_paper_market_v1.py",
@@ -7164,7 +7169,7 @@
     {
       "path": "tests/ops/test_slot2_paper_v1.py",
       "before_sha256": null,
-      "sha256": "9074289384b6830fe3e52dfdcf3c23b4e5ca2be28ce2bcc82619ef15d630de21"
+      "sha256": "e0d4cea2073e868831901f1a0aa79b4b769c22a554d386b5f4e8103bf424696d"
     },
     {
       "path": "tests/ops/test_soph_shadow_capital_risk_binding_v1.py",

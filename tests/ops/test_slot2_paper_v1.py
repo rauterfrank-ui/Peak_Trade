@@ -29,6 +29,7 @@ from tests.ops import test_zkp_lane1_paper_opening_v1 as markets
 from tests.ops.test_checked_lane_selection_publication_v1 import (
     DurableLaneAssignmentSingleWriterV1,
     _membership,
+    _rank,
     checkpoint_root_for,
     publication,
 )
@@ -42,7 +43,11 @@ def files(root):
     "interruption",
     [
         None,
+        "retained-universe-generation",
         "opening-receipt",
+        "new-ranking-after-plan",
+        "new-ranking-before-receipt",
+        "new-ranking-pending",
         "long-held-position",
         "reversal-identity",
         "before-booking",
@@ -191,7 +196,7 @@ def test_slot2_alone_from_published_n5_through_paper_host(
 
     monkeypatch.setattr(paper, "sleep", sleep)
 
-    def prepare(session):
+    def prepare(session, ranking_root=chain["ranking_root"]):
         assert (
             solo.main(
                 [
@@ -201,7 +206,7 @@ def test_slot2_alone_from_published_n5_through_paper_host(
                     "--topology-root",
                     str(topology),
                     "--ranking-root",
-                    str(chain["ranking_root"]),
+                    str(ranking_root),
                     "--universe-root",
                     str(chain["universe_root"]),
                 ]
@@ -211,6 +216,80 @@ def test_slot2_alone_from_published_n5_through_paper_host(
         return sessions / (session.name + "-entry") / session.name / "slot-gebunden.json"
 
     path = prepare(root)
+    if interruption == "retained-universe-generation":
+        from scripts.ops import publish_n5_retained_generation_v1 as rollover
+
+        second = tmp_path / "next-generation"
+        second.mkdir()
+        t2 = originals.OBSERVED_UNIX + 60
+        synth = originals.synthesize_ready_feature_production_snapshot_v1
+
+        def features(universe):
+            ake = ids["AKE-USDT-SWAP"]
+            return synth(universe, volatility_by_id={ake: 0.09}, amplitude_by_id={ake: 0.15})
+
+        with monkeypatch.context() as tick:
+            tick.setattr(originals, "SOURCE_EVENT", str(int(originals.SOURCE_EVENT) + 60_000))
+            tick.setattr(originals, "OBSERVED_UNIX", t2)
+            tick.setattr(originals, "synthesize_ready_feature_production_snapshot_v1", features)
+            chain = originals._build_chain(second, rows)
+        previous = topology
+        topology = second / "topology"
+        args = [
+            "--previous-topology",
+            str(previous),
+            "--topology-root",
+            str(topology),
+            "--ranking-root",
+            str(chain["ranking_root"]),
+            "--universe-root",
+            str(chain["universe_root"]),
+        ]
+        monkeypatch.setattr(rollover, "time", lambda: t2)
+        mixed = list(args)
+        mixed[mixed.index("--universe-root") + 1] = str(source / "universe")
+        with pytest.raises(ValueError, match="N5_RETAINED_NEW_GENERATION_REQUIRED"):
+            rollover.main(mixed)
+        assert not topology.exists()
+
+        def before_finish(**kwargs):
+            raise OSError("offline interruption before N5 completion")
+
+        with monkeypatch.context() as cut:
+            cut.setattr(publication, "finish_selection_publication_v1", before_finish)
+            with pytest.raises(OSError, match="offline interruption"):
+                rollover.main(args)
+        assert rollover.load_pending_selection_publication_v1(topology)
+        with pytest.raises(SystemExit) as blocked:
+            prepare(sessions / "new-ake", chain["ranking_root"])
+        assert (
+            blocked.value.code == 2
+            and "RANKED_SLOT_GLOBAL_PUBLICATION_REQUIRED" in capsys.readouterr().err
+        )
+        rollover.main(args)
+        complete = files(topology)
+        rollover.main(args)
+        assert files(topology) == complete
+        next_profile = json.loads(prepare(sessions / "new-ake", chain["ranking_root"]).read_bytes())
+        assigned, _ = solo.read_ranked_paper_slot_v1(next_profile)
+        assert (assigned.selection.venue_native_id, assigned.selection.selected_rank) == (
+            "AKE-USDT-SWAP",
+            1,
+        )
+        assert assigned.lane_id == "LANE_2"
+        assert assigned.universe_id != ranking.universe_snapshot_id
+        assert assigned.selection.ranking_snapshot_id != ranking.ranking_snapshot_id
+        assert assigned.selection.integrity_digest != selection.integrity_digest
+        cap = Path(next_profile["paper_cap24"]["root"])
+        evidence = json.loads(
+            (cap / "single_selected_future_runtime_binding_result_v1.json").read_bytes()
+        )
+        assert (
+            evidence["gate"]["bound"]["selection_integrity_digest"]
+            == assigned.selection.integrity_digest
+        )
+        assert files(source) == n5_before
+        return
     assert prepare(root) == path and len(captures) == 1
     foreign = json.loads(prepare(other).read_bytes())
     cfg = json.loads(path.read_bytes())
@@ -287,9 +366,14 @@ def test_slot2_alone_from_published_n5_through_paper_host(
     elif funding_case:
         fault = funding_variant if funding_variant in ("missing-rate", "unconfirmed-mark") else None
         verify_funding_resume(root, start, capture, monkeypatch, direction, fault, realized_rate)
-    elif interruption and interruption != "opening-receipt":
+    elif interruption and interruption not in (
+        "opening-receipt",
+        "new-ranking-after-plan",
+        "new-ranking-before-receipt",
+        "new-ranking-pending",
+    ):
         verify_partial_reversal_resume(root, start, capture, monkeypatch, interruption)
-    elif interruption == "opening-receipt":
+    elif interruption:
         from src.ops.bounded_peaktrade_system_composition_v1 import zkp_paper_entry_v1 as writer
 
         class Interrupted(Exception):
@@ -298,6 +382,9 @@ def test_slot2_alone_from_published_n5_through_paper_host(
         write = writer.immutable_json_v1
 
         def interrupt(path, record):
+            if interruption == "new-ranking-after-plan" and path.name == "opening-plan.json":
+                write(path, record)
+                raise Interrupted
             if path.name == "opening-fill.json":
                 raise Interrupted
             return write(path, record)
@@ -308,8 +395,38 @@ def test_slot2_alone_from_published_n5_through_paper_host(
                 solo.main(start)
         window = (root / "window.json").read_bytes()
         assert not (root / "opening-fill.json").exists()
+        plan = json.loads((root / "opening-plan.json").read_bytes())
+        if interruption == "new-ranking-pending":
+            from src.ops.current_mf_n5_durable_lane_assignment_persistence_v1.persistence_v1 import (
+                FAILURE_PUBLICATION_PENDING,
+                load_pending_selection_publication_v1,
+            )
+
+            prior_ranking = tmp_path / "original-ranking"
+            shutil.copytree(chain["ranking_root"], prior_ranking)
+
+            def interrupt_n5(**kwargs):
+                raise Interrupted
+
+            with monkeypatch.context() as crash:
+                crash.setattr(publication, "finish_selection_publication_v1", interrupt_n5)
+                with pytest.raises(Interrupted):
+                    publish_second_ranking(chain, ranking, published, topology, revision, cfg)
+            assert load_pending_selection_publication_v1(topology)
+            n5_before = files(source)
+            for ranking_root in (prior_ranking, chain["ranking_root"]):
+                with pytest.raises(SystemExit) as blocked:
+                    prepare(sessions / "next-session", ranking_root)
+                assert blocked.value.code == 2
+                assert FAILURE_PUBLICATION_PENDING in capsys.readouterr().err
+        elif interruption.startswith("new-ranking-"):
+            publish_second_ranking(chain, ranking, published, topology, revision, cfg)
+            n5_before = files(source)
         (root / "STOP").touch()
         assert solo.main(["resume", "--run-root", str(root)]) == 0
+        booking = json.loads((root / "opening-fill.json").read_bytes())
+        assert booking["fill"] == plan["fill"]
+        assert booking["accounting"]["fill_count"] == 1
         assert (root / "window.json").read_bytes() == window
     else:
         assert solo.main(start) == 0
@@ -340,6 +457,59 @@ def test_slot2_alone_from_published_n5_through_paper_host(
     path.write_text(json.dumps(cfg))
     assert solo.main(resume) == 0
     assert files(root) == closed and captures == previous_captures
+    if interruption == "new-ranking-pending":
+        assert files(source) == n5_before
+        publish_second_ranking(chain, ranking, published, topology, revision, cfg)
+        next_config = json.loads(prepare(sessions / "next-session").read_bytes())
+        assert next_config["n5_source"]["selection_digest"] != selection.integrity_digest
+
+
+def publish_second_ranking(chain, ranking, published, topology, revision, cfg):
+    from src.ops.productive_futures_ranking_producer_v1.models_v1 import (
+        ProductiveFuturesRankingSnapshotV1,
+    )
+
+    now = originals.OBSERVED_UNIX + 1
+    fresh = _rank(ranking.to_dict(), ranking.ranked_candidates[0].canonical_instrument_id, now)
+    rank_writer = originals.ProductiveRankingSingleWriterV1(
+        state_root=chain["ranking_root"], writer_identity="offline", session_id="second"
+    )
+    rank_writer.acquire(now_unix=now)
+    try:
+        originals.persist_ranking_bundle_atomic_v1(
+            state_root=chain["ranking_root"],
+            writer=rank_writer,
+            snapshot=ProductiveFuturesRankingSnapshotV1.from_dict(fresh),
+            evidence={"ok": True},
+        )
+    finally:
+        rank_writer.release()
+    members = [slot.canonical_instrument_id for slot in published.topology.occupied_slots()]
+    writer = DurableLaneAssignmentSingleWriterV1(checkpoint_root_for(topology))
+    writer.acquire()
+    try:
+        publication.publish_checked_lane_selections_v1(
+            membership=_membership(
+                fresh, members, bootstrap=False, prior=published.topology.membership_instance_id
+            ),
+            ranking_snapshot=fresh,
+            topology_state_root_base=topology,
+            writer=writer,
+            repository_sha=revision,
+            producer_observed_at_unix=now,
+        )
+    finally:
+        writer.release()
+    current = solo.current_global_run_config_v1(
+        cfg,
+        topology_root=topology,
+        ranking_root=chain["ranking_root"],
+        universe_root=chain["universe_root"],
+        revision=revision,
+    )
+    assignment, _ = solo.read_ranked_paper_slot_v1(current)
+    assert assignment.selection.ranking_snapshot_id == fresh["ranking_snapshot_id"]
+    assert assignment.selection.integrity_digest != cfg["n5_source"]["selection_digest"]
 
 
 def verify_long_held_position(root, start, capture, monkeypatch):

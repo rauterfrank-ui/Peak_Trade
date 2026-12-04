@@ -621,6 +621,7 @@ def _restore_flat_paper_entry(root, *, slot, policy, revision, duration, assignm
         ranked_config=ranked,
         entry_bound=assignment if ranked else None,
         resume_flat=True,
+        pending_slot2_profile=profile if pending else None,
     )
     raw = load_current_productive_sidestate_confirmation_cursor_v1(opening.cursor_root)
     if raw is None or not (root / CHECKPOINT_PER_RUN_DIRNAME / CHECKPOINT_FILENAME).is_file():
