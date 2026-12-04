@@ -869,7 +869,7 @@
     {
       "path": "docs/ops/runbooks/UP_PAPER_MEASUREMENT_V1.md",
       "before_sha256": null,
-      "sha256": "05536a00e7d2cbd941cd1e36f92303acf473891c98ac93cdccacdd98b667a450"
+      "sha256": "df313b0c36a8917abdd76a8e944272331b6478633f8bcfe80ebaf71aae1c55b7"
     },
     {
       "path": "docs/ops/runbooks/aws_export_smoke.md",
@@ -1459,7 +1459,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "0cd7a3fa8445d50110adb2dfa34e01e538496cbe4a162828dc64daac1fa5c5db"
+      "sha256": "9ab29b70b2688a3d880b7e18cd7519d9ed096d9e8ffbf469225c46aeaf3ed357"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -1599,7 +1599,7 @@
     {
       "path": "docs/ops/testbetrieb/README.md",
       "before_sha256": null,
-      "sha256": "e6608fd8967acfbfaa5461e5a6b6374b603655156f5f77718ad8c1f6b69d1c8b"
+      "sha256": "77452bc1d82a2187bfaa1ba6fdf35fa66293eea26b71815074adcd7c3348720e"
     },
     {
       "path": "docs/ops/testbetrieb/shadow/slot-1/v1/Slot-1-Abnahme.json",
@@ -3079,7 +3079,7 @@
     {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/zkp_paper_continuation_v1.py",
       "before_sha256": null,
-      "sha256": "dfe97fd8d2f36577e41d91c325f5afa04ae29d29b939291fecd2eb8133931bc9"
+      "sha256": "d34a12ec6a851788c0cde3ded1f0a9a5dab02c8e7c7fd74fbb3fa469c9aca675"
     },
     {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/zkp_paper_entry_v1.py",
