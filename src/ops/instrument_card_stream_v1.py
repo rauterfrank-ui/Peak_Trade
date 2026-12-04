@@ -20,6 +20,7 @@ from pathlib import Path
 
 from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_market_v1 import (
     bind_zkp_paper_market_v1,
+    IndependentSlot5PaperV1,
 )
 from src.ops.exit_policy_producer_binding_v1.models_v1 import canonical_digest_v1
 from src.ops.full_core_live_path_composition_root_v1.natural_enter_cross_session_outcome_closure_v1.retention_v1 import (
@@ -409,7 +410,10 @@ class InstrumentCardStreamV1:
             }
         if (
             self.source_mode == "PAPER"
-            and self.lane_id == "LANE_2"
+            and (
+                self.lane_id == "LANE_2"
+                or (self.lane_id == "LANE_5" and isinstance(market.slot, IndependentSlot5PaperV1))
+            )
             and self.ranking_bound is not None
         ):
             # The receipt set belongs to a capture, while the Mark event can be delivered again.

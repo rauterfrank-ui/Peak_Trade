@@ -36,7 +36,8 @@ from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_continuation_v1 i
     ZkpPaperContinuationV1,
 )
 from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_entry_v1 import ZkpPaperEntryV1  # noqa: E402
-from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_market_v1 import (  # noqa: E402
+from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_market_v1 import (
+    standalone_paper_rules_v1,  # noqa: E402
     IRYS_PAPER_SLOT,
     PAPER_ALLOCATION_USDC,
     PAPER_FEE_RATE,
@@ -702,7 +703,9 @@ def _resume(
             slot, original_assignment, root
         ):
             pending = (
-                slot2_only and slot.lane_id == "LANE_2" and (root / "opening-plan.json").is_file()
+                slot2_only
+                and standalone_paper_rules_v1(slot)
+                and (root / "opening-plan.json").is_file()
             )
             opening = _restore_flat_paper_entry(
                 root,
@@ -737,7 +740,13 @@ def _resume(
         )
 
 
-def main(argv=None, *, slot2_only=False):
+def main(argv=None, *, slot2_only=False, standalone_lane=None):
+    if slot2_only:
+        if standalone_lane is not None:
+            raise ValueError("CONFLICTING_STANDALONE_PAPER_LANE")
+        standalone_lane = "LANE_2"
+    if standalone_lane not in (None, "LANE_2", "LANE_5"):
+        raise ValueError("INVALID_STANDALONE_PAPER_LANE")
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_subparsers(dest="mode", required=True)
     preflight = modes.add_parser(
@@ -779,17 +788,28 @@ def main(argv=None, *, slot2_only=False):
             )
         policy = load_paper_liquidity_policy_v1(REPO)
         ranked_config = json.loads(args.slot_config.read_bytes()) if args.slot_config else None
-        if slot2_only and not (
+        if (
+            standalone_lane is None
+            and ranked_config
+            and "independent_slot5_session" in ranked_config
+        ):
+            standalone_lane = "LANE_5"
+        scope = "SLOT5" if standalone_lane == "LANE_5" else "SLOT2"
+        if standalone_lane and not (
             args.mode in ("run", "resume")
             and ranked_config
-            and ranked_config.get("lane") == "LANE_2"
+            and ranked_config.get("lane") == standalone_lane
+            and (
+                standalone_lane != "LANE_5"
+                or ranked_config.get("independent_slot5_session") == ranked_config.get("session_id")
+            )
             and ranked_config.get("surface") == "PAPER_EXCHANGE"
             and ranked_config.get("assignment_policy") == INITIAL_ASSIGNMENT_POLICY
             and ranked_config.get("n5_source")
         ):
-            raise ValueError("SLOT2_PAPER_N5_ASSIGNMENT_REQUIRED")
+            raise ValueError(f"{scope}_PAPER_N5_ASSIGNMENT_REQUIRED")
         recorded_assignment = None
-        if slot2_only and args.mode == "resume":
+        if standalone_lane and args.mode == "resume":
             from src.ops.ranked_slot_run_source_v1 import read_recorded_paper_slot_v1
 
             profile = json.loads((args.run_root / "paper-profile.json").read_bytes())
@@ -802,7 +822,7 @@ def main(argv=None, *, slot2_only=False):
                     for key in ("paper_entry_admission", "paper_account_opening", "paper_cap24")
                 )
             ):
-                raise ValueError("SLOT2_PAPER_ORIGINAL_SESSION_REQUIRED")
+                raise ValueError(f"{scope}_PAPER_ORIGINAL_SESSION_REQUIRED")
             slot = read_recorded_paper_slot_v1(profile)
             recorded_assignment = BoundInstrumentV1(**profile["instrument_binding"])
         elif ranked_config is None:
@@ -847,7 +867,7 @@ def main(argv=None, *, slot2_only=False):
                     or args.card_cap24_evidence_root is None
                 ):
                     raise ValueError("RANKED_PAPER_SESSION_AND_CAP24_REQUIRED")
-                if assignment.lane_id == "LANE_2":
+                if standalone_paper_rules_v1(slot):
                     from src.ops.bounded_peaktrade_system_composition_v1.paper_account_opening_v1 import (
                         read_paper_opening_receipt_v1,
                     )
@@ -860,7 +880,7 @@ def main(argv=None, *, slot2_only=False):
                             "paper_cap24",
                         )
                     ):
-                        raise ValueError("SLOT2_PAPER_SESSION_EVIDENCE_REQUIRED")
+                        raise ValueError(f"{scope}_PAPER_SESSION_EVIDENCE_REQUIRED")
                     read_paper_opening_receipt_v1(ranked_config)
                 admission = read_paper_entry_admission_v1(ranked_config, assignment)
                 card_assignment = _read_cap24_binding(
@@ -887,20 +907,27 @@ def main(argv=None, *, slot2_only=False):
                 cwd=REPO,
                 text=True,
             ).strip()
-            if slot2_only and ranked_config["n5_source"]["repository_sha"] != revision:
-                raise ValueError("SLOT2_PAPER_PREPARATION_REVISION_CHANGED")
+            if standalone_lane and ranked_config["n5_source"]["repository_sha"] != revision:
+                raise ValueError(f"{scope}_PAPER_PREPARATION_REVISION_CHANGED")
             funding_reader = None
             if (
                 ranked_config
                 and ranked_config.get("paper_entry_admission")
-                and slot.lane_id == "LANE_2"
+                and standalone_paper_rules_v1(slot)
                 and not slot.delivery_future
             ):
                 from src.ops.bounded_peaktrade_system_composition_v1.slot2_paper_funding_v1 import (
                     Slot2FundingReader,
                 )
 
-                funding_reader = Slot2FundingReader(args.run_root.name, slot)
+                if slot.lane_id == "LANE_5":
+                    from src.ops.bounded_peaktrade_system_composition_v1.slot5_paper_funding_v1 import (
+                        Slot5FundingReader,
+                    )
+
+                    funding_reader = Slot5FundingReader(args.run_root.name, slot)
+                else:
+                    funding_reader = Slot2FundingReader(args.run_root.name, slot)
                 capture = partial(capture, funding_reader=funding_reader)
             occupied_capture = _occupied_market_reader(
                 resources, policy, slot, funding_reader=funding_reader
@@ -908,7 +935,7 @@ def main(argv=None, *, slot2_only=False):
             if args.mode == "resume":
                 result = _resume(
                     args.run_root,
-                    slot2_only=slot2_only,
+                    slot2_only=bool(standalone_lane),
                     policy=policy,
                     revision=revision,
                     capture=capture,
@@ -929,7 +956,7 @@ def main(argv=None, *, slot2_only=False):
                 market = capture(policy, label=f"{root.name}:0", output=initial_root)
                 if monotonic() >= deadline:
                     raise ValueError("ZKP_PAPER_WINDOW_ENDED_DURING_PREFLIGHT")
-                if ranked_config is not None and slot.lane_id == "LANE_2":
+                if ranked_config is not None and standalone_paper_rules_v1(slot):
                     admission.require_current_v1(time())
                 result = _run(
                     root,

@@ -346,11 +346,13 @@ def read_ranked_shadow_profile_v1(path, instrument, session_id):
     return replace(original, instrument=admission.instrument)
 
 
-def _global_paper_slot(lane, canonical, native):
+def _global_paper_slot(config, canonical, native):
     from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_market_v1 import (
+        IndependentSlot5PaperV1,
         RankedPaperSlotV1,
     )
 
+    lane = config["lane"]
     venue, contract, base, quote, settlement, native_key = canonical.split(":")
     types = {"linear_perpetual": "SWAP", "linear_dated_future": "FUTURES"}
     if (
@@ -363,7 +365,16 @@ def _global_paper_slot(lane, canonical, native):
         or not quote
     ):
         raise ValueError("RANKED_PAPER_CONTRACT_IDENTITY_MISMATCH")
-    return RankedPaperSlotV1(lane, native, canonical, base, quote, types[contract])
+    slot_type = RankedPaperSlotV1
+    if "independent_slot5_session" in config:
+        if (
+            lane != "LANE_5"
+            or not config["session_id"]
+            or config["independent_slot5_session"] != config["session_id"]
+        ):
+            raise ValueError("SLOT5_PAPER_SESSION_SCOPE_MISMATCH")
+        slot_type = IndependentSlot5PaperV1
+    return slot_type(lane, native, canonical, base, quote, types[contract])
 
 
 def read_ranked_paper_slot_v1(config):
@@ -372,9 +383,7 @@ def read_ranked_paper_slot_v1(config):
     assignment = read_ranked_run_slot_v1(config)
     row = assignment.instrument
     if assignment.global_assignment:
-        slot = _global_paper_slot(
-            assignment.lane_id, row.canonical_instrument_id, row.venue_native_inst_id
-        )
+        slot = _global_paper_slot(config, row.canonical_instrument_id, row.venue_native_inst_id)
         if config["surface"] != "PAPER_EXCHANGE" or (
             slot.base_currency,
             slot.quote_currency,
@@ -539,7 +548,7 @@ def read_recorded_paper_slot_v1(profile):
     lane = config["lane"]
     native = config["native_instrument_id"]
     if config.get("assignment_policy") == INITIAL_ASSIGNMENT_POLICY:
-        slot = _global_paper_slot(lane, config["canonical_instrument_id"], native)
+        slot = _global_paper_slot(config, config["canonical_instrument_id"], native)
     else:
         match = re.fullmatch(r"([A-Z0-9]+)-USD_UM_XPERP-([0-9]{6})", native)
         if lane not in ("LANE_1", "LANE_2", "LANE_4", "LANE_5") or match is None:
