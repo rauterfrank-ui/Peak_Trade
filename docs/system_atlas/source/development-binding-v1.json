@@ -1604,7 +1604,7 @@
     {
       "path": "docs/ops/testbetrieb/README.md",
       "before_sha256": null,
-      "sha256": "19f68df2105ec80a0992afd23bfb1507388377da82645bcbc143d6f1088c99be"
+      "sha256": "9a1bf1b0c9dbc1fd123e73143034062ae725869182825588283c1959df7d37eb"
     },
     {
       "path": "docs/ops/testbetrieb/shadow/slot-1/v1/Slot-1-Abnahme.json",
@@ -2420,6 +2420,11 @@
       "path": "scripts/ops/slot2_paper_v1.py",
       "before_sha256": null,
       "sha256": "383f440b48e3f5db4469282f6e9e7fe44d4720167e3acfbf358096f91d23c0ad"
+    },
+    {
+      "path": "scripts/ops/slot4_shadow_v1.py",
+      "before_sha256": null,
+      "sha256": "dcb160f96cbb82fd3ef738187c136db4b8364ebffcfd333e5432bc6b75800f87"
     },
     {
       "path": "scripts/ops/slot5_paper_v1.py",
@@ -7185,6 +7190,11 @@
       "path": "tests/ops/test_slot2_paper_v1.py",
       "before_sha256": null,
       "sha256": "e0d4cea2073e868831901f1a0aa79b4b769c22a554d386b5f4e8103bf424696d"
+    },
+    {
+      "path": "tests/ops/test_slot4_shadow_single_start_v1.py",
+      "before_sha256": null,
+      "sha256": "d4d5c9020ed7e487558a5e59969cc512dc44baed8d16d9e943ee975ebf8f7d12"
     },
     {
       "path": "tests/ops/test_slot5_paper_v1.py",
