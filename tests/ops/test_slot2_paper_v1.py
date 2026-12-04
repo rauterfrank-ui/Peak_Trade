@@ -43,6 +43,7 @@ def files(root):
     "interruption",
     [
         None,
+        "retained-universe-generation",
         "opening-receipt",
         "new-ranking-after-plan",
         "new-ranking-before-receipt",
@@ -215,6 +216,80 @@ def test_slot2_alone_from_published_n5_through_paper_host(
         return sessions / (session.name + "-entry") / session.name / "slot-gebunden.json"
 
     path = prepare(root)
+    if interruption == "retained-universe-generation":
+        from scripts.ops import publish_n5_retained_generation_v1 as rollover
+
+        second = tmp_path / "next-generation"
+        second.mkdir()
+        t2 = originals.OBSERVED_UNIX + 60
+        synth = originals.synthesize_ready_feature_production_snapshot_v1
+
+        def features(universe):
+            ake = ids["AKE-USDT-SWAP"]
+            return synth(universe, volatility_by_id={ake: 0.09}, amplitude_by_id={ake: 0.15})
+
+        with monkeypatch.context() as tick:
+            tick.setattr(originals, "SOURCE_EVENT", str(int(originals.SOURCE_EVENT) + 60_000))
+            tick.setattr(originals, "OBSERVED_UNIX", t2)
+            tick.setattr(originals, "synthesize_ready_feature_production_snapshot_v1", features)
+            chain = originals._build_chain(second, rows)
+        previous = topology
+        topology = second / "topology"
+        args = [
+            "--previous-topology",
+            str(previous),
+            "--topology-root",
+            str(topology),
+            "--ranking-root",
+            str(chain["ranking_root"]),
+            "--universe-root",
+            str(chain["universe_root"]),
+        ]
+        monkeypatch.setattr(rollover, "time", lambda: t2)
+        mixed = list(args)
+        mixed[mixed.index("--universe-root") + 1] = str(source / "universe")
+        with pytest.raises(ValueError, match="N5_RETAINED_NEW_GENERATION_REQUIRED"):
+            rollover.main(mixed)
+        assert not topology.exists()
+
+        def before_finish(**kwargs):
+            raise OSError("offline interruption before N5 completion")
+
+        with monkeypatch.context() as cut:
+            cut.setattr(publication, "finish_selection_publication_v1", before_finish)
+            with pytest.raises(OSError, match="offline interruption"):
+                rollover.main(args)
+        assert rollover.load_pending_selection_publication_v1(topology)
+        with pytest.raises(SystemExit) as blocked:
+            prepare(sessions / "new-ake", chain["ranking_root"])
+        assert (
+            blocked.value.code == 2
+            and "RANKED_SLOT_GLOBAL_PUBLICATION_REQUIRED" in capsys.readouterr().err
+        )
+        rollover.main(args)
+        complete = files(topology)
+        rollover.main(args)
+        assert files(topology) == complete
+        next_profile = json.loads(prepare(sessions / "new-ake", chain["ranking_root"]).read_bytes())
+        assigned, _ = solo.read_ranked_paper_slot_v1(next_profile)
+        assert (assigned.selection.venue_native_id, assigned.selection.selected_rank) == (
+            "AKE-USDT-SWAP",
+            1,
+        )
+        assert assigned.lane_id == "LANE_2"
+        assert assigned.universe_id != ranking.universe_snapshot_id
+        assert assigned.selection.ranking_snapshot_id != ranking.ranking_snapshot_id
+        assert assigned.selection.integrity_digest != selection.integrity_digest
+        cap = Path(next_profile["paper_cap24"]["root"])
+        evidence = json.loads(
+            (cap / "single_selected_future_runtime_binding_result_v1.json").read_bytes()
+        )
+        assert (
+            evidence["gate"]["bound"]["selection_integrity_digest"]
+            == assigned.selection.integrity_digest
+        )
+        assert files(source) == n5_before
+        return
     assert prepare(root) == path and len(captures) == 1
     foreign = json.loads(prepare(other).read_bytes())
     cfg = json.loads(path.read_bytes())
