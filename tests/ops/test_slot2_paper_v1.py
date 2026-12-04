@@ -21,6 +21,7 @@ from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_market_v1 import 
 from src.ops.productive_futures_ranking_producer_v1.persistence_v1 import (
     load_and_validate_ranking_snapshot_v1,
 )
+from src.ops.ranked_slot_run_source_v1 import read_recorded_paper_slot_v1
 from tests.ops import test_single_selected_future_runtime_binding_v1 as originals
 from tests.ops import test_zkp_lane1_paper_opening_v1 as markets
 from tests.ops.test_checked_lane_selection_publication_v1 import (
@@ -332,6 +333,16 @@ def verify_paper_delivery(root, profile, selection):
     )
     closeout = json.loads((root / "closeout.json").read_bytes())
     assert closeout["orders_sent"] == closeout["permits_created"] == 0
+    resumed = paper.ZkpPaperContinuationV1(
+        root=root,
+        repo=paper.REPO,
+        revision=profile["repository_sha"],
+        slot=read_recorded_paper_slot_v1(profile),
+    )
+    writer = resumed._ddo_capture
+    assert writer.reuse_validated_append_index
+    assert writer.ledger_path.parent == resumed.cursor_root
+    assert writer.ledger() is writer.ledger()
 
 
 @pytest.mark.parametrize(
