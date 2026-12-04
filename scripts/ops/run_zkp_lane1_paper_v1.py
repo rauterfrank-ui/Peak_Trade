@@ -141,7 +141,7 @@ def _paper_slot_from_config(config, *, resume=False):
     return slot
 
 
-def _capture(policy, *, label, output=None, bound=None, slot=ZKP_PAPER_SLOT):
+def _capture(policy, *, label, output=None, bound=None, slot=ZKP_PAPER_SLOT, funding_reader=None):
     transport = FullCoreProductiveReadOnlyGetTransportV1(
         timeout_seconds=6,
         max_request_count=(
@@ -151,7 +151,12 @@ def _capture(policy, *, label, output=None, bound=None, slot=ZKP_PAPER_SLOT):
     with retain_public_paper_sources_v1(output) as retain:
         if bound is None:
             market = collect_zkp_paper_market_v1(
-                transport, policy=policy, capture_id=label, retain=retain, slot=slot
+                transport,
+                policy=policy,
+                capture_id=label,
+                retain=retain,
+                slot=slot,
+                funding_reader=funding_reader,
             )
         else:
             market = collect_bound_paper_liquidity_v1(
@@ -161,7 +166,13 @@ def _capture(policy, *, label, output=None, bound=None, slot=ZKP_PAPER_SLOT):
 
 
 def _occupied_market_reader(
-    stack, policy, slot, *, transport_factory=FullCoreProductiveReadOnlyGetTransportV1, clock=time
+    stack,
+    policy,
+    slot,
+    *,
+    funding_reader=None,
+    transport_factory=FullCoreProductiveReadOnlyGetTransportV1,
+    clock=time,
 ):
     queries = zkp_public_queries_v1(policy.adv_days, slot=slot)
     history = ("instrument", "tiers", "adv", "trade-candles", "mark-candles", "funding-history")
@@ -206,6 +217,7 @@ def _occupied_market_reader(
             slot=slot,
             original_bodies=bodies,
             previous_market=previous_market,
+            funding_reader=funding_reader,
         )
 
     return capture
@@ -518,9 +530,14 @@ def _drive(
                 market = capture(policy, label=f"{root.name}:{poll}", output=folder)
         except (OSError, ValueError, TypeError, KeyError, DecimalException) as exc:
             cards.unavailable_v1(exc, now=time())
-            immutable_json_v1(
-                folder / "blocked.json", {"reason": str(exc), "observed_unix": time()}
+            from src.ops.bounded_peaktrade_system_composition_v1.slot2_paper_funding_v1 import (
+                FundingAdmissionError,
             )
+
+            blocked = {"reason": str(exc), "observed_unix": time()}
+            if isinstance(exc, FundingAdmissionError):
+                blocked["funding_comparison"] = exc.comparison
+            immutable_json_v1(folder / "blocked.json", blocked)
             market = None
     result = {
         "status": "WINDOW_ENDED_OCCUPIED" if occupied else "WINDOW_ENDED_BEFORE_FIRST_FILL",
@@ -636,6 +653,7 @@ def _resume(
     slot=ZKP_PAPER_SLOT,
     card_assignment=None,
     occupied_capture=None,
+    funding_reader=None,
 ):
     require_nonlive_write_paths_v1(root)
     if not _isolated_root(root).is_dir():
@@ -690,6 +708,8 @@ def _resume(
             occupied = ZkpPaperContinuationV1(root=root, repo=REPO, revision=revision, slot=slot)
             if duration != occupied.profile["duration_seconds"]:
                 raise ValueError("ZKP_PAPER_ORIGINAL_WINDOW_INVALID")
+        if funding_reader is not None:
+            funding_reader.restore(root, time())
         return _drive(
             root,
             None,
@@ -840,7 +860,22 @@ def main(argv=None, *, slot2_only=False):
             ).strip()
             if slot2_only and ranked_config["n5_source"]["repository_sha"] != revision:
                 raise ValueError("SLOT2_PAPER_PREPARATION_REVISION_CHANGED")
-            occupied_capture = _occupied_market_reader(resources, policy, slot)
+            funding_reader = None
+            if (
+                ranked_config
+                and ranked_config.get("paper_entry_admission")
+                and slot.lane_id == "LANE_2"
+                and not slot.delivery_future
+            ):
+                from src.ops.bounded_peaktrade_system_composition_v1.slot2_paper_funding_v1 import (
+                    Slot2FundingReader,
+                )
+
+                funding_reader = Slot2FundingReader(args.run_root.name, slot)
+                capture = partial(capture, funding_reader=funding_reader)
+            occupied_capture = _occupied_market_reader(
+                resources, policy, slot, funding_reader=funding_reader
+            )
             if args.mode == "resume":
                 result = _resume(
                     args.run_root,
@@ -848,6 +883,7 @@ def main(argv=None, *, slot2_only=False):
                     revision=revision,
                     capture=capture,
                     occupied_capture=occupied_capture,
+                    funding_reader=funding_reader,
                     slot=slot,
                     card_assignment=card_assignment,
                 )

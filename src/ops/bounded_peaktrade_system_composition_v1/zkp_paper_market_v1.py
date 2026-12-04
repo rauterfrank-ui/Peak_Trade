@@ -23,6 +23,8 @@ from src.ops.bounded_peaktrade_system_composition_v1.paper_market_liquidity_v1 i
     validate_public_paper_sources_v1,
 )
 
+from .slot2_paper_funding_v1 import FundingAdmissionError, FundingSelection
+
 from src.ops.full_core_live_path_composition_root_v1.current_productive_candidate_input_gate_v1 import (
     finalized_candidate_candle_history_rejection_codes_v1,
 )
@@ -197,6 +199,14 @@ class ZkpPaperMarketV1:
     native_adv_quote: Decimal | None = None
     expiry_unix: float | None = None
     venue_minimum: Decimal | None = None
+    funding_selection: FundingSelection | None = None
+
+    def funding_evidence(self):
+        return (
+            {"funding_selection": self.funding_selection.evidence()}
+            if self.funding_selection
+            else {}
+        )
 
     @property
     def minimum_order_quantity(self):
@@ -350,7 +360,14 @@ def zkp_public_queries_v1(days, *, slot=ZKP_PAPER_SLOT):
 
 
 def collect_zkp_paper_market_v1(
-    transport, *, policy, capture_id, retain=None, clock=time, slot=ZKP_PAPER_SLOT
+    transport,
+    *,
+    policy,
+    capture_id,
+    retain=None,
+    clock=time,
+    slot=ZKP_PAPER_SLOT,
+    funding_reader=None,
 ):
     original_bodies = {}
 
@@ -371,6 +388,7 @@ def collect_zkp_paper_market_v1(
         observed_unix=clock(),
         slot=slot,
         original_bodies=original_bodies,
+        funding_reader=funding_reader,
     )
 
 
@@ -382,16 +400,31 @@ def bind_zkp_paper_market_v1(
     slot=ZKP_PAPER_SLOT,
     original_bodies=None,
     previous_market=None,
+    funding_reader=None,
 ):
-    return _bind_paper_market(
-        observations,
-        policy=policy,
-        observed_unix=observed_unix,
-        slot=slot,
-        original_bodies=original_bodies,
-        candle_age_limit=60,
-        previous_market=previous_market,
-    )
+    selection = None
+    if funding_reader is not None:
+        if funding_reader.slot != slot:
+            raise ValueError("SLOT2_FUNDING_SLOT_MISMATCH")
+        selection = funding_reader.choose(observations, original_bodies, observed_unix)
+        if selection:
+            observations = dict(observations, funding=selection.selected.receipt)
+            original_bodies = dict(original_bodies, funding=selection.selected.body)
+    try:
+        market = _bind_paper_market(
+            observations,
+            policy=policy,
+            observed_unix=observed_unix,
+            slot=slot,
+            original_bodies=original_bodies,
+            candle_age_limit=60,
+            previous_market=previous_market,
+        )
+    except ValueError as exc:
+        if selection is None:
+            raise
+        raise FundingAdmissionError(str(exc), selection.evidence()) from exc
+    return replace(market, funding_selection=selection) if selection else market
 
 
 def bind_replay_candle_pair_v1(observations, *, policy, observed_unix, slot):

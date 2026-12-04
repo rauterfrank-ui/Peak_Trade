@@ -244,6 +244,7 @@ def _slot2_opening_quantity_cap(market, sizing, fill_side, proposed):
 def paper_fill_fresh_v1(market, now):
     return (
         market.observed_unix <= now < market.trade_deadline
+        and (market.funding_selection is None or now <= market.funding_selection.deadline)
         and classify_live_mark_price_freshness_v1(
             age_seconds=now - market.market_event_unix
         ).publishable
@@ -508,6 +509,7 @@ class ZkpPaperEntryV1:
                 "observed_unix": market.observed_unix,
                 "mark_event_unix": market.market_event_unix,
                 "source_hashes": market.source_hashes,
+                **market.funding_evidence(),
             }
             if not paper_fill_fresh_v1(market, clock()):
                 return {
@@ -845,6 +847,11 @@ class ZkpPaperEntryV1:
             "fill": fill.to_dict(),
             "c1_publication": publication,
             "opening_plan_digest": canonical_digest_v1(opening),
+            **(
+                {"funding_selection": opening["funding_selection"]}
+                if "funding_selection" in opening
+                else {}
+            ),
             "budget_assessment": opening["budget_assessment"],
             "costs": opening["costs"],
             "orders_sent": 0,

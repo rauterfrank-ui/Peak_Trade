@@ -85,7 +85,7 @@ def test_slot2_alone_from_published_n5_through_paper_host(tmp_path, monkeypatch,
     now = markets.C1 + 62.2
     step = 0
 
-    def capture(policy, *, label, output, slot):
+    def capture(policy, *, label, output, slot, funding_reader=None):
         nonlocal step, now
         assert (slot.lane_id, slot.native_id) == ("LANE_2", "AKE-USDT-SWAP")
         captures.append(label)
@@ -102,10 +102,22 @@ def test_slot2_alone_from_published_n5_through_paper_host(tmp_path, monkeypatch,
                 payload=payload,
                 body_sha256=sha256(json.dumps(payload).encode()).hexdigest(),
             )
+        receipts = {
+            name: replace(receipt, pretrade_decision_id=f"{label}:{name}")
+            for name, receipt in receipts.items()
+        }
+        bodies = {name: json.dumps(receipt.payload).encode() for name, receipt in receipts.items()}
         with retain_public_paper_sources_v1(output) as retain:
             for name, response in receipts.items():
                 retain(name, response, json.dumps(response.payload).encode())
-        return bind_zkp_paper_market_v1(receipts, policy=policy, observed_unix=now, slot=slot)
+        return bind_zkp_paper_market_v1(
+            receipts,
+            policy=policy,
+            observed_unix=now,
+            slot=slot,
+            original_bodies=bodies,
+            funding_reader=funding_reader,
+        )
 
     monkeypatch.setattr(entry, "_capture", capture)
     monkeypatch.setattr(paper, "_capture", capture)
@@ -320,3 +332,120 @@ def verify_paper_delivery(root, profile, selection):
     )
     closeout = json.loads((root / "closeout.json").read_bytes())
     assert closeout["orders_sent"] == closeout["permits_created"] == 0
+
+
+@pytest.mark.parametrize(
+    "change, expected",
+    [
+        ("resume", "prior"),
+        ("boundary", "prior"),
+        ("receipt-expired", "ZKP_PAPER_CAPTURE_OUTSIDE_OBSERVATION:funding"),
+        ("exchange-expired", "current"),
+        ("other-rate", "current"),
+        ("other-period", "current"),
+        ("other-floor", "current"),
+        ("other-cap", "current"),
+        ("wrong-instrument", "ZKP_PAPER_INSTRUMENT_MISMATCH"),
+        ("other-session", "SLOT2_FUNDING_CAPTURE_MISMATCH"),
+        ("altered-body", "SLOT2_FUNDING_CAPTURE_MISMATCH"),
+        ("future-receipt", "ZKP_PAPER_CAPTURE_OUTSIDE_OBSERVATION:funding"),
+        ("historical-reuse", "ZKP_PAPER_PUBLIC_GET_UNPROVEN:funding"),
+    ],
+)
+def test_slot2_funding_uses_both_original_clocks(change, expected, tmp_path):
+    from datetime import timezone
+    from src.ops.bounded_peaktrade_system_composition_v1.slot2_paper_funding_v1 import (
+        Slot2FundingReader,
+    )
+    from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_market_v1 import (
+        RankedPaperSlotV1,
+    )
+
+    slot = RankedPaperSlotV1(
+        "LANE_2",
+        "AKE-USDT-SWAP",
+        "okx_eea:linear_perpetual:AKE:USDT:USDT:ake-usdt-swap",
+        "AKE",
+        "USDT",
+        "SWAP",
+    )
+    with pytest.raises(ValueError, match="SLOT2_PAPER_FUNDING_INSTRUMENT_REQUIRED"):
+        Slot2FundingReader("session", replace(slot, lane_id="LANE_5"))
+    reader = Slot2FundingReader("session", slot)
+    receipts, _, _ = markets._observations(slot=slot)
+    now = float(markets.C1 + 100)
+    for prior in (True, False):
+        name = "first" if prior else "next"
+        session = "foreign" if not prior and change == "other-session" else "session"
+        capture = f"{session}:{name}"
+        row = dict(receipts["funding"].payload["data"][0])
+        event_age = 180.0 if prior else 190.0
+        received_age = 15.0 if prior else 0.1
+        if prior and change == "receipt-expired":
+            received_age += 0.001
+        if prior and change == "exchange-expired":
+            event_age += 0.001
+        if not prior:
+            row.update(
+                {
+                    "other-rate": {"fundingRate": "0.001"},
+                    "other-period": {"nextFundingTime": str(int(row["nextFundingTime"]) + 1000)},
+                    "other-floor": {"minFundingRate": "-0.08"},
+                    "other-cap": {"maxFundingRate": "0.08"},
+                    "wrong-instrument": {"instId": "ETH-USDT-SWAP"},
+                }.get(change, {})
+            )
+            if change == "future-receipt":
+                received_age = -0.001
+        row["ts"] = str(round((now - event_age) * 1000))
+        payload = {"code": "0", "data": [row]}
+        body = json.dumps(payload).encode()
+        receipt = replace(
+            receipts["funding"],
+            payload=payload,
+            body_sha256=sha256(body).hexdigest(),
+            pretrade_decision_id=capture + ":funding",
+            acquired_at_utc=datetime.fromtimestamp(now - received_age, timezone.utc).isoformat(),
+            historical_reuse=not prior and change == "historical-reuse",
+        )
+        observations = {
+            "funding": receipt,
+            "mark": replace(receipts["mark"], pretrade_decision_id=capture + ":mark"),
+        }
+        bodies = {"funding": b"{}" if not prior and change == "altered-body" else body}
+        if prior:
+            assert reader.choose(observations, bodies, now - received_age) is None
+            if change == "resume":
+                from dataclasses import asdict
+
+                root = tmp_path / "session"
+                folder = root / "public" / name
+                folder.mkdir(parents=True)
+                path = folder / "funding.json"
+                path.write_bytes(body)
+                record = asdict(receipt)
+                record.pop("payload")
+                (folder / "receipts.json").write_text(
+                    json.dumps(
+                        {
+                            "funding": dict(record, file=str(path)),
+                            "mark": {"pretrade_decision_id": capture + ":mark"},
+                        }
+                    )
+                )
+                reader = Slot2FundingReader("session", slot)
+                reader.restore(root, now)
+        elif expected in ("prior", "current"):
+            selection = reader.choose(observations, bodies, now)
+            if expected == "prior":
+                selection.validate(slot, now, capture + ":mark")
+                assert selection.deadline == now
+                assert selection.current.receipt == receipt
+                assert selection.selected.receipt.pretrade_decision_id == "session:first:funding"
+                with pytest.raises(ValueError):
+                    selection.validate(slot, now + 0.001, capture + ":mark")
+            else:
+                assert selection is None
+        else:
+            with pytest.raises(ValueError, match=expected):
+                reader.choose(observations, bodies, now)
