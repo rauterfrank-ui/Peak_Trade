@@ -45,6 +45,8 @@ Beim Einstieg aus einer flachen Position begrenzt Slot 2 die vorgeschlagene nati
 
 ### Quellen des UP-Messlaufs
 
+Bei einer vorbereiteten N5-Paper-Sitzung auf Slot 2 schreibt der Treiber für jede neu bestätigte Netto-Umkehr einen Zeitbeleg unter `confirmations/` im Sitzungsverzeichnis. Der UP-Messstarter verwendet für UP weiterhin sein zugewiesenes Messverzeichnis. Der Beleg bindet beide Host-Uhren an Sitzung, Lane, natives Instrument, Cap24-Auswahl, ursprünglichen Wechselzyklus, Fill und Ausführungsmark. Der Zeitstempel entsteht nach dem Accounting-Readback und der Veröffentlichung der Folgeepisode. Eine spätere Wiederaufnahme ergänzt keinen fehlenden historischen Zeitpunkt. Im Replay historischer Marktdaten liegt der Host-Zeitpunkt am Tag der Wiederholung. Eine Laufzeit ab dem ursprünglichen Börsenzeitpunkt lässt sich nur bei zeitgleicher Aufnahme messen.
+
 Der UP-Paper-Messlauf gehört zum Testbetrieb. Der Paper-Treiber liest die öffentlichen OKX-Daten selbst. Der parallele WebSocket-Recorder liefert die unabhängige Zeitreferenz. Buchungen, Accounting und Messbericht bleiben im Sitzungsverzeichnis beziehungsweise im zugehörigen Messverzeichnis.
 
 Der [geplante GitHub-Forschungslauf](../../../.github/workflows/scheduled-offline-research.yml) liefert öffentliche ETH-Marktdaten als `market-input` an die eigenständige Offline-Forschung. Das Ergebnisartefakt `offline-research` gehört zum Lernkreislauf. Modellierte Paper-Messungen eines Forschungsversuchs behalten dort ihre Forschungsherkunft. Die [Bereichsgrenze](../specs/OPERATING_MODE_LEARNING_BOUNDARIES_V1.md) schließt gewöhnliche Slotarchive als Eingang aus.
