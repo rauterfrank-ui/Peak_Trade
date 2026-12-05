@@ -147,6 +147,11 @@ def _run_bound_v1(runtime, operator_start, config, clock, sleep):
         )
         deadline = datetime.fromisoformat(registration.deadline_utc).timestamp()
         receipt = root / "bounded-host-progress.json"
+        from src.ops.btc_demo_session_pending_v1 import ENDED_PENDING, pending_session_result_v1
+
+        control = runtime.owner._bounded_demo_session_control
+        if control["phase"] == ENDED_PENDING:
+            return pending_session_result_v1(runtime.owner)
         previous = None
 
         def save(status, *, detail=None, result=None):

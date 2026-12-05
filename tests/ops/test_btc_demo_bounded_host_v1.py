@@ -1116,3 +1116,96 @@ def test_sibling_entry_lock_and_incomplete_journal_fail_closed(tmp_path):
     with pytest.raises(ValueError, match="DURABLE_BUDGET_READ_SCOPE_UNPROVEN"):
         with prior_session_entry_guard_v1(second, "fixture"):
             pytest.fail("missing original journal")
+
+
+@pytest.mark.parametrize("filled", [False, True])
+def test_expired_unknown_session_keeps_hold_and_allows_late_evidence(runtime_case, filled):
+    from scripts.ops.close_btc_demo_expired_unsent_v1 import close_expired_unsent_v1
+    from src.ops.btc_demo_session_pending_v1 import ENDED_PENDING
+    from src.ops.btc_demo_session_control_v1 import require_risk_window_v1
+
+    runtime, start, venue = runtime_case
+    venue.timeout_posts = {1}
+    registration = runtime.start_or_recover_v1(operator_start=start)
+    for _ in range(10):
+        runtime.step_v1()
+        if venue.post_count:
+            break
+        venue.clock += 2
+        venue.mark += venue.direction * Decimal(600)
+    assert venue.post_count == 1
+    (order,) = venue.orders
+    original_position, original_fills = venue.position, list(venue.fills)
+    venue.orders.clear()
+    venue.position = None
+    venue.fills.clear()
+    venue.clock = venue.start + 3601
+    # The original close path tries to reconcile the unknown submit and retains it.
+    progress = run_btc_demo_bounded_host_v1(
+        runtime=runtime,
+        operator_start=start,
+        clock=lambda: venue.clock,
+        sleep=lambda _: setattr(venue, "clock", venue.start + 3721),
+    )
+    assert progress["status"] == "CLOSE_UNCONFIRMED_HOLD_RETAINED"
+    held = runtime.owner.active_sum_v1()
+    assert held > 0
+    runtime.close()
+
+    def end():
+        return close_expired_unsent_v1(
+            runtime.config, start, clock=lambda: venue.clock, end_pending=True
+        )
+
+    calls = len(venue.calls)
+    path = runtime.root / "bounded-host-progress.json"
+    for altered in (
+        dict(progress, registration_digest="0" * 64),
+        dict(progress, observed_at_utc=registration.deadline_utc),
+    ):
+        path.write_text(json.dumps(altered))
+        with pytest.raises(ValueError, match="PENDING_END_EVIDENCE_MISMATCH"):
+            end()
+    path.write_text(json.dumps(progress))
+    ended = end()
+    assert ended["status"] == ENDED_PENDING and ended["hold_retained"]
+    assert end() == ended
+    assert len(venue.calls) == calls
+    cold = BtcDemoRuntimeV1(
+        config=runtime.config,
+        signing_handle=runtime.handle,
+        clock=lambda: venue.clock,
+        execution_integrity_backend=runtime.integrity,
+        opener_factory=lambda: venue,
+    )
+    try:
+        assert cold.start_or_recover_v1(operator_start=start) == registration
+        assert cold.owner.active_sum_v1() == held
+        with pytest.raises(ValueError, match="NEW_RISK_WINDOW_CLOSED"):
+            require_risk_window_v1(cold.owner, now_utc=registration.started_at_utc)
+        assert (
+            run_btc_demo_bounded_host_v1(
+                runtime=cold, operator_start=start, clock=lambda: venue.clock
+            )
+            == ended
+        )
+        (rid,) = cold.owner.execution_links_v1(active_only=True)
+        if filled:
+            venue.orders.append(order)
+            venue.position, venue.fills = original_position, original_fills
+        else:
+            venue.orders.append(dict(order, state="canceled", accFillSz="0"))
+        host = cold._ensure_portfolio_v1()
+        observed, _ = host.observe_authenticated_execution_reconciliation_v1(
+            {"LANE_3": cold.bound}, proof_root=cold.proof_root
+        )
+        evidence = observed.execution_reconciliation[rid]
+        assert evidence["matched"] and evidence["reservation_released"] is (not filled)
+        assert cold.owner.active_sum_v1() == (held if filled else 0) and venue.post_count == 1
+    finally:
+        cold.close()
+    clarified = end()
+    assert clarified["reconciliation_matched"] and clarified["hold_retained"] is filled
+    assert clarified["reconciliation_outcome"] == (
+        "CONFIRMED_FILLED" if filled else "CONFIRMED_CANCELED"
+    )

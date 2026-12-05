@@ -24,7 +24,7 @@ from src.ops.btc_demo_unsent_entry_recovery_v1 import cancel_unsent_entry_v1
 from src.ops.nonlive_write_paths_v1 import require_nonlive_write_paths_v1
 
 
-def close_expired_unsent_v1(config, operator_start, *, clock=time.time):
+def close_expired_unsent_v1(config, operator_start, *, clock=time.time, end_pending=False):
     validate_btc_demo_host_config_v1(config)
     root = Path(config["testnet_root"])
     require_nonlive_write_paths_v1(root)
@@ -63,6 +63,15 @@ def close_expired_unsent_v1(config, operator_start, *, clock=time.time):
         operator_start.validate_v1(
             config=config, now_unix=clock(), existing_registration=registration
         )
+        if end_pending:
+            from src.ops.btc_demo_session_pending_v1 import end_pending_session_v1
+
+            return end_pending_session_v1(
+                owner,
+                registration,
+                progress,
+                now_utc=datetime.fromtimestamp(clock(), timezone.utc).isoformat(),
+            )
         if (
             progress["status"] not in {"CLOSE_UNCONFIRMED_HOLD_RETAINED", "CONFIRMED_NO_ENTRY"}
             or progress["session_id"] != registration.session_id
@@ -137,10 +146,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--operator-start", type=Path, required=True)
+    parser.add_argument(
+        "--end-pending-reconciliation",
+        action="store_true",
+        help="Record the end of an expired session with unresolved submit; preserve its hold.",
+    )
     args = parser.parse_args()
     result = close_expired_unsent_v1(
         json.loads(args.config.read_bytes()),
         BtcDemoHostStartV1(**json.loads(args.operator_start.read_bytes())),
+        end_pending=args.end_pending_reconciliation,
     )
     print(json.dumps(result, sort_keys=True))
 
