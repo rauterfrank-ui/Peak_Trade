@@ -1,6 +1,7 @@
 import json
 from types import SimpleNamespace
 from unittest.mock import Mock
+from datetime import datetime
 
 import pytest
 
@@ -43,6 +44,9 @@ def test_start_slot4_from_published_lane_alone(tmp_path, monkeypatch):
             writer=writer,
             repository_sha=revision,
             producer_observed_at_unix=observed,
+            selection_validity_seconds=observed
+            + 7300
+            - datetime.fromisoformat(rank.event_time).timestamp(),
         )
     finally:
         writer.release()
@@ -63,6 +67,12 @@ def test_start_slot4_from_published_lane_alone(tmp_path, monkeypatch):
         universe_root=chain["universe_root"],
     )
     options = dict(duration=7200, operator="operator", approval="owner")
+    monkeypatch.setattr(solo, "time", lambda: observed + 101)
+    with pytest.raises(ValueError, match="RANKED_SLOT_CAP23_OUTSIDE_SELECTION_WINDOW"):
+        solo.start(root, sources, **options)
+    assert not root.exists()
+    authorize.assert_not_called()
+    monkeypatch.setattr(solo, "time", lambda: observed + 1)
     assert solo.start(root, sources, **options) == 0
     profile = json.loads((root / "slot-gebunden.json").read_bytes())
     assert (profile["lane"], profile["native_instrument_id"], profile["session_id"]) == (

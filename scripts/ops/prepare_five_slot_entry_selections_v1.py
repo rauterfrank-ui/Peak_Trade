@@ -45,7 +45,10 @@ parser.add_argument("--preparation-folder", required=True, type=Path)
 parser.add_argument("--quellordner", required=True, type=Path)
 parser.add_argument("--global-topology", type=Path)
 parser.add_argument("--bootstrap-waiting-slots", action="store_true")
+parser.add_argument("--slot4-shadow-duration-seconds", type=int, choices=(7200, 21600))
 args = parser.parse_args()
+if args.slot4_shadow_duration_seconds and not args.bootstrap_waiting_slots:
+    parser.error("--slot4-shadow-duration-seconds requires a new bootstrap publication")
 base = args.preparation_folder.resolve(strict=True)
 root = args.quellordner.resolve(strict=True)
 
@@ -228,13 +231,22 @@ if args.bootstrap_waiting_slots:
     writer = DurableLaneAssignmentSingleWriterV1(checkpoint_root_for(args.global_topology))
     writer.acquire()
     try:
+        published = time()
+        validity = {}
+        if args.slot4_shadow_duration_seconds:
+            from scripts.ops.shadow_slot1_single_run_v1.selection import selection_horizon
+
+            validity["selection_validity_seconds"] = selection_horizon(
+                rank.event_time, published, args.slot4_shadow_duration_seconds
+            )
         publish_checked_lane_selections_v1(
             membership=membership,
             ranking_snapshot=rank.to_dict(),
             topology_state_root_base=args.global_topology,
             writer=writer,
             repository_sha=revision,
-            producer_observed_at_unix=time(),
+            producer_observed_at_unix=published,
+            **validity,
         )
     finally:
         writer.release()
