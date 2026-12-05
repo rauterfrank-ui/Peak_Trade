@@ -1419,7 +1419,7 @@
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "dc297cebdf898a4b4e79266ad74d5bdaf97c1a6a549863fecc3bf6ab6f921397"
+      "sha256": "1549d6008077f2ea237ab5c386e5b147fbc6ebf734bdeb1a9db9e750f5df9c8f"
     },
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.md",
@@ -1464,7 +1464,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "5d8cb75afff3f4729c14f47f467268b74cbf7cfaea8b881d6151b2e7ded9a3ba"
+      "sha256": "f1039fa165351af9f8e9232238e048fd862ad7459c573038eddca0efe9b11c12"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -1669,7 +1669,7 @@
     {
       "path": "docs/system_atlas/policy_projection.py",
       "before_sha256": "b5ff5f54be5d0318df986e8569f233f8b09149822fe9c4e1f2fdaa922f2163ac",
-      "sha256": "5503bf42df67e3342baf4b43b7312ba5813d66a9fc171cfcb0faac5821a3f4bc"
+      "sha256": "88acc5d9e84d985e4ba2cf7c435bbbd0069d67d1127d0f0f797ccb35b0ea7fe5"
     },
     {
       "path": "docs/system_atlas/source/current-files.jsonl.gz",
@@ -3184,7 +3184,7 @@
     {
       "path": "src/ops/btc_demo_entry_submit_v1.py",
       "before_sha256": null,
-      "sha256": "691dc7cdfd2c46a325e9be3813880988161b591a38826d5e81adf1409a5d82df"
+      "sha256": "0af208d6ebc7dfdd01581a6ab71b86cedb2177ae2f6e1618960fc2b0e42e9ca3"
     },
     {
       "path": "src/ops/btc_demo_kill_switch_v1.py",
@@ -3789,7 +3789,7 @@
     {
       "path": "src/ops/full_core_live_path_composition_root_v1/current_productive_one_shot_fresh_envelope_permit_mint_durable_consume_and_post_join_v1.py",
       "before_sha256": "d1de1b957b9ed33596b6ab37c63d474d8c4fc432b07d3739c05c0ab211c17a14",
-      "sha256": "926a67fc072a20f1919de9d22da332236981a420ae2bbd625c0b310b7dde5dd4"
+      "sha256": "ff69bddb5a2ddef3d0db9d09cf866741dc06aca988870c59f5e128368d7daf1e"
     },
     {
       "path": "src/ops/full_core_live_path_composition_root_v1/current_productive_pending_decision_context_v1.py",
@@ -6039,7 +6039,7 @@
     {
       "path": "tests/ops/test_btc_demo_entry_submit_v1.py",
       "before_sha256": null,
-      "sha256": "2f6358a521898a8064ffb48f8f9e772ec1fbeaba8a723de84fc18a4db12164c7"
+      "sha256": "bea1683ed40186a81a1ac6570ff89b33e3be8b0cf445298cc9c014dcde36bc5d"
     },
     {
       "path": "tests/ops/test_btc_demo_first_entry_pending_v1.py",

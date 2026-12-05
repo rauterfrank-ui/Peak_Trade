@@ -1261,8 +1261,28 @@ SLOT3_DEMO_KILL_SWITCH_DELTAS = {
 }
 
 
+SLOT3_DEMO_POST_RECEIPT_DELTAS = {
+    "src/ops/btc_demo_entry_submit_v1.py": (
+        "691dc7cdfd2c46a325e9be3813880988161b591a38826d5e81adf1409a5d82df",
+        "0af208d6ebc7dfdd01581a6ab71b86cedb2177ae2f6e1618960fc2b0e42e9ca3",
+    ),
+    "src/ops/full_core_live_path_composition_root_v1/current_productive_one_shot_fresh_envelope_permit_mint_durable_consume_and_post_join_v1.py": (
+        "926a67fc072a20f1919de9d22da332236981a420ae2bbd625c0b310b7dde5dd4",
+        "ff69bddb5a2ddef3d0db9d09cf866741dc06aca988870c59f5e128368d7daf1e",
+    ),
+    "tests/ops/test_btc_demo_entry_submit_v1.py": (
+        "2f6358a521898a8064ffb48f8f9e772ec1fbeaba8a723de84fc18a4db12164c7",
+        "bea1683ed40186a81a1ac6570ff89b33e3be8b0cf445298cc9c014dcde36bc5d",
+    ),
+}
+
+
 def _nonlive_path_isolation_successor(root, parent):
-    kill_switch_successor = all(
+    post_receipt_successor = all(
+        (root / path).is_file() and hashlib.sha256((root / path).read_bytes()).hexdigest() == after
+        for path, (_, after) in SLOT3_DEMO_POST_RECEIPT_DELTAS.items()
+    )
+    kill_switch_successor = post_receipt_successor or all(
         (root / path).is_file() and hashlib.sha256((root / path).read_bytes()).hexdigest() == after
         for path, (_, after) in SLOT3_DEMO_KILL_SWITCH_DELTAS.items()
     )
@@ -1322,6 +1342,8 @@ def _nonlive_path_isolation_successor(root, parent):
         parent = _exact_double_play_successor(parent, SLOT3_DEMO_FUNDING_WINDOW_DELTAS)
     if kill_switch_successor:
         parent = _exact_double_play_successor(parent, SLOT3_DEMO_KILL_SWITCH_DELTAS)
+    if post_receipt_successor:
+        parent = _exact_double_play_successor(parent, SLOT3_DEMO_POST_RECEIPT_DELTAS)
     return parent
 
 
