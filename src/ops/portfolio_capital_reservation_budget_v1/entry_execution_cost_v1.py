@@ -22,6 +22,12 @@ from src.ops.full_core_live_path_composition_root_v1.pretrade_acquisition_v1 imp
 
 _FUNDING_OBSERVATION_SCHEMA_V1 = "funding_cost_observation.v1"
 _FUNDING_OBSERVATION_SCHEMA_V2 = "funding_cost_observation.v2"
+_FUNDING_OBSERVATION_SCHEMA_V3 = "funding_cost_observation.btc_demo_entry.v3"
+_FUNDING_OBSERVATION_CLOCK_SCHEMAS = {
+    "okx_xperp_event_clock_v2": _FUNDING_OBSERVATION_SCHEMA_V2,
+    "btc_demo_entry_clock_v3": _FUNDING_OBSERVATION_SCHEMA_V3,
+    "btc_demo_reversal_clock_v1": "funding_cost_observation.btc_demo_reversal.v1",
+}
 # OKX's funding stream publishes on a 30–90 s cadence. Allow 30 s of
 # delivery margin for an X-Perp event, with a separate fresh REST acquisition.
 _OKX_XPERP_FUNDING_EVENT_MAX_AGE_SECONDS = 120
@@ -664,6 +670,8 @@ class FundingCostObservationV1:
     source_json: str
     evaluated_at_utc: str
     okx_xperp_event_clock_v2: bool = False
+    btc_demo_entry_clock_v3: bool = False
+    btc_demo_reversal_clock_v1: bool = False
 
     @classmethod
     def capture_v1(cls, *, bound_instrument, decision_epoch, cycle_id, source, evaluated_at_utc):
@@ -679,23 +687,31 @@ class FundingCostObservationV1:
 
     def to_dict_v1(self):
         raw = asdict(self)
-        v2 = raw.pop("okx_xperp_event_clock_v2")
-        schema = _FUNDING_OBSERVATION_SCHEMA_V2 if v2 else _FUNDING_OBSERVATION_SCHEMA_V1
+        schema = _FUNDING_OBSERVATION_SCHEMA_V1
+        for flag, version in _FUNDING_OBSERVATION_CLOCK_SCHEMAS.items():
+            enabled = raw.pop(flag)
+            if type(enabled) is not bool or (enabled and schema != _FUNDING_OBSERVATION_SCHEMA_V1):
+                raise ValueError("FUNDING_COST_OBSERVATION_SCHEMA_INVALID")
+            if enabled:
+                schema = version
         return dict(schema=schema, **raw)
 
     @classmethod
     def from_dict_v1(cls, raw):
-        field_names = {f.name for f in fields(cls)} - {"okx_xperp_event_clock_v2"}
+        field_names = {f.name for f in fields(cls)} - _FUNDING_OBSERVATION_CLOCK_SCHEMAS.keys()
         if (
             type(raw) is not dict
             or raw.get("schema")
-            not in (_FUNDING_OBSERVATION_SCHEMA_V1, _FUNDING_OBSERVATION_SCHEMA_V2)
+            not in (_FUNDING_OBSERVATION_SCHEMA_V1, *_FUNDING_OBSERVATION_CLOCK_SCHEMAS.values())
             or set(raw) != {"schema", *field_names}
         ):
             raise ValueError("FUNDING_COST_OBSERVATION_SCHEMA_INVALID")
         return cls(
             **{k: raw[k] for k in field_names},
-            okx_xperp_event_clock_v2=raw["schema"] == _FUNDING_OBSERVATION_SCHEMA_V2,
+            **{
+                flag: raw["schema"] == version
+                for flag, version in _FUNDING_OBSERVATION_CLOCK_SCHEMAS.items()
+            },
         )
 
 
@@ -792,7 +808,23 @@ def assess_next_funding_cost_v1(
         or row.get("settState") != "settled"
     ):
         raise ValueError("FUNDING_COST_PRODUCT_OR_SETTLEMENT_STATE_UNPROVEN")
-    if observation.okx_xperp_event_clock_v2:
+    if observation.btc_demo_entry_clock_v3 or observation.btc_demo_reversal_clock_v1:
+        if (
+            closing["slot_id"] != "LANE_3"
+            or closing["canonical_id"]
+            != "okx_eea:linear_dated_future:BTC:USD:USD:btc-usd_um_xperp-310328"
+            or native != "BTC-USD_UM_XPERP-310328"
+            or source.transport_class != "OKX_EEA_DEMO_READ_ONLY_GET"
+            or source.venue_live_contact is not True
+            or source.data_safety_source_kind is not None
+            or instrument.get("instType") != "FUTURES"
+            or instrument.get("settleCcy") != "USDC"
+        ):
+            if observation.btc_demo_reversal_clock_v1:
+                raise ValueError("FUNDING_COST_BTC_DEMO_REVERSAL_LANE_3_REQUIRED")
+            raise ValueError("FUNDING_COST_V3_BTC_DEMO_ENTRY_LANE_3_REQUIRED")
+        _funding_event_clock_v2(row.get("ts"), source.acquired_at_utc, now)
+    elif observation.okx_xperp_event_clock_v2:
         if (
             closing["slot_id"] != "LANE_1"
             or not json.loads(observation.bound_instrument_json)["instrument_id"].startswith(
