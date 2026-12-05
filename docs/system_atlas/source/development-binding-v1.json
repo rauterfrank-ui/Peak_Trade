@@ -1419,7 +1419,7 @@
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "b92c43086c9b1a10f834a721e54f4923a12b9d344defcea96138883d3abac6be"
+      "sha256": "dc297cebdf898a4b4e79266ad74d5bdaf97c1a6a549863fecc3bf6ab6f921397"
     },
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.md",
@@ -1464,7 +1464,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "8d314c7a19fb934cf64e1ae14c328d19420871b8ed673945c0d7bfb1506e06d2"
+      "sha256": "5d8cb75afff3f4729c14f47f467268b74cbf7cfaea8b881d6151b2e7ded9a3ba"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -1669,7 +1669,7 @@
     {
       "path": "docs/system_atlas/policy_projection.py",
       "before_sha256": "b5ff5f54be5d0318df986e8569f233f8b09149822fe9c4e1f2fdaa922f2163ac",
-      "sha256": "d5666cb9918e421beb2bc4053161a2ae8b5bd4652c3e714e167e4237ff821ddd"
+      "sha256": "5503bf42df67e3342baf4b43b7312ba5813d66a9fc171cfcb0faac5821a3f4bc"
     },
     {
       "path": "docs/system_atlas/source/current-files.jsonl.gz",
@@ -2159,7 +2159,7 @@
     {
       "path": "scripts/ops/run_btc_demo_bounded_host_v1.py",
       "before_sha256": null,
-      "sha256": "dd101befb70d3713653a47160cedc0d3a61ec69880088f9202bad7c894a62e39"
+      "sha256": "1b05c954a0487869952f459c2dd89293425f4091547306b8c9794ba3739ef544"
     },
     {
       "path": "scripts/ops/run_btc_demo_learning_session_v1.py",
@@ -2430,6 +2430,11 @@
       "path": "scripts/ops/slot2_paper_v1.py",
       "before_sha256": null,
       "sha256": "383f440b48e3f5db4469282f6e9e7fe44d4720167e3acfbf358096f91d23c0ad"
+    },
+    {
+      "path": "scripts/ops/slot3_demo_kill_switch_v1.py",
+      "before_sha256": null,
+      "sha256": "57a47b1c087c828a5fddad6f643c50b007e9ba426be38d114c77097632b0810f"
     },
     {
       "path": "scripts/ops/slot4_shadow_v1.py",
@@ -3134,7 +3139,7 @@
     {
       "path": "src/ops/btc_demo_bounded_host_v1.py",
       "before_sha256": null,
-      "sha256": "cd5a404b09b7273e4a9a88028ae3b666439d0794adfc1ce3bdfb27e5dc53dfbd"
+      "sha256": "2c1d342d370e5dba9db10dd6ea46ea1faa06df994c663955277884ba94d1e8fa"
     },
     {
       "path": "src/ops/btc_demo_bounded_post_owner_v1.py",
@@ -3179,7 +3184,12 @@
     {
       "path": "src/ops/btc_demo_entry_submit_v1.py",
       "before_sha256": null,
-      "sha256": "3857f18ab9974005c2161eefd70de419c5dfee69df0fab59cb91b1fca28a6899"
+      "sha256": "691dc7cdfd2c46a325e9be3813880988161b591a38826d5e81adf1409a5d82df"
+    },
+    {
+      "path": "src/ops/btc_demo_kill_switch_v1.py",
+      "before_sha256": null,
+      "sha256": "368633793093610a822d08954eff7e85a51fe52c4b0d687a9323458a318a4235"
     },
     {
       "path": "src/ops/btc_demo_lane3_v2.py",
@@ -3209,7 +3219,7 @@
     {
       "path": "src/ops/btc_demo_runtime_v1.py",
       "before_sha256": null,
-      "sha256": "d34b762b6c26c89a74d612366030836a047661adba18a8e963983ee41589369d"
+      "sha256": "d0470c06962f6e372adca80c9702bcd3394e364b36124a9281e14096e391fed3"
     },
     {
       "path": "src/ops/btc_demo_session_close_reconciliation_v1.py",
@@ -5994,12 +6004,12 @@
     {
       "path": "tests/ops/test_btc_demo_bounded_host_cli_v1.py",
       "before_sha256": null,
-      "sha256": "2bea9e8c84e3dda43db67e8847d5e47ff0d6797f45cb459fc01172c17b071e93"
+      "sha256": "b8ec674cfe8851d4dc86f797c97e7e38ee79ca256666ccc9d653edaa82ec0cc2"
     },
     {
       "path": "tests/ops/test_btc_demo_bounded_host_v1.py",
       "before_sha256": null,
-      "sha256": "a751ca14d47dc5f8ec2163874fd72265636c5d2aa2609cd1132ff6631551fd8a"
+      "sha256": "f65b20415e1b2258315bf76671d1dee14cb077c5aecc34bb8c5ffe5366a93f3c"
     },
     {
       "path": "tests/ops/test_btc_demo_budget_readback_v1.py",
@@ -6029,7 +6039,7 @@
     {
       "path": "tests/ops/test_btc_demo_entry_submit_v1.py",
       "before_sha256": null,
-      "sha256": "557409db3b44fc16e42dd3e6ea0d1e7441aacfee09d88be946e08035b19104d0"
+      "sha256": "2f6358a521898a8064ffb48f8f9e772ec1fbeaba8a723de84fc18a4db12164c7"
     },
     {
       "path": "tests/ops/test_btc_demo_first_entry_pending_v1.py",

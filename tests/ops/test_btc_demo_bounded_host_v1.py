@@ -28,6 +28,7 @@ from src.ops.full_core_live_path_composition_root_v1.checkout_independent_creden
 from src.ops.portfolio_capital_reservation_budget_v1.durable_store_v1 import digest
 from tests.ops.test_btc_demo_entry_reservation_v1 import demo_entry as demo_entry
 from tests.ops.test_closing_execution_cost_provision_v1 import no_network as no_network
+from src.ops.btc_demo_kill_switch_v1 import slot3_demo_gate_v1, write_demo_gate_v1
 from tests.ops._current_post_safety_fixture_v1 import (
     synthetic_active_post_safety_v1 as synthetic_active_post_safety_v1,
 )
@@ -406,7 +407,11 @@ def runtime_case(demo_entry, tmp_path, monkeypatch, n1_path_reservation):
         (venue.now() + timedelta(seconds=60)).isoformat(),
     )
     try:
-        yield runtime, start, venue
+        # The bounded session provisions its own gate after the upstream fixture setup.
+        monkeypatch.delenv("PEAK_KILL_SWITCH_STATE_PATH")
+        write_demo_gate_v1(config, initialize=True)
+        with slot3_demo_gate_v1(config):
+            yield runtime, start, venue
     finally:
         runtime.close()
         release_k1_venue_auth_session_v1(handle)
@@ -960,3 +965,60 @@ def test_entry_movement_funding_horizon_preserves_budget(
     assert amount("original_roundtrip_costs_native_money") - amount(
         "movement_comparison_costs_native_money"
     ) == (0 if included else Fraction(reserve))
+
+
+@pytest.mark.parametrize("removed", [False, True], ids=["killed", "missing"])
+def test_demo_gate_changes_after_entry_plan(runtime_case, monkeypatch, removed):
+    from pathlib import Path
+    from src.ops import btc_demo_runtime_v1 as runtime_module
+    from src.ops.full_core_live_path_composition_root_v1.current_productive_post_safety_veto_v1 import (
+        CurrentPostSafetyVetoError,
+    )
+    from src.ops.btc_demo_kill_switch_v1 import slot3_demo_gate_path_v1
+
+    runtime, start, venue = runtime_case
+    runtime.start_or_recover_v1(operator_start=start)
+    path = slot3_demo_gate_path_v1(runtime.root)
+    original_post = runtime_module.execute_btc_demo_entry_post_v1
+
+    def change_gate(**kwargs):
+        assert slot3_demo_gate_path_v1(kwargs["context"].host.budget.root) == path
+        if removed:
+            path.unlink()
+        else:
+            assert Path(write_demo_gate_v1(runtime.config, stop_reason="offline stop")) == path
+        return original_post(**kwargs)
+
+    monkeypatch.setattr(runtime_module, "execute_btc_demo_entry_post_v1", change_gate)
+    reason = "MISSING:None" if removed else "TRUSTED_PRESENT:KILLED"
+    with pytest.raises(CurrentPostSafetyVetoError, match="BEFORE_DEMO_ENTER:" + reason):
+        for _ in range(12):
+            runtime.step_v1()
+            venue.clock += 2
+            venue.mark += venue.direction * Decimal(600)
+    assert venue.post_count == 0 and not venue.fills
+    assert runtime.step_v1()["status"] == "UNSENT_ENTRY_CANCELLED"
+    assert runtime.owner.active_sum_v1() == 0
+    with pytest.raises(FileExistsError):
+        write_demo_gate_v1(runtime.config, initialize=True)
+    with pytest.raises(ValueError, match="BTC_DEMO_KILL_SWITCH_BLOCKED"):
+        run_btc_demo_bounded_host_v1(
+            runtime=runtime, operator_start=start, clock=lambda: venue.clock
+        )
+
+
+def test_demo_stop_after_signing_blocks_socket(runtime_case):
+    runtime, start, venue = runtime_case
+    runtime.start_or_recover_v1(operator_start=start)
+
+    def stop_after_signing():
+        write_demo_gate_v1(runtime.config, stop_reason="offline stop before socket")
+        return venue
+
+    runtime.post_opener = stop_after_signing
+    with pytest.raises((ValueError, RuntimeError), match="BEFORE_SOCKET:TRUSTED_PRESENT:KILLED"):
+        for _ in range(12):
+            runtime.step_v1()
+            venue.clock += 2
+            venue.mark += venue.direction * Decimal(600)
+    assert venue.post_count == 0 and not venue.fills

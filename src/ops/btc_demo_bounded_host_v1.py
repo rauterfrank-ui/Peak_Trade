@@ -121,7 +121,16 @@ def run_btc_demo_bounded_host_v1(*, runtime, operator_start, clock=time.time, sl
 
     if type(runtime) is not BtcDemoRuntimeV1 or type(operator_start) is not BtcDemoHostStartV1:
         raise ValueError("BTC_DEMO_ORIGINAL_BOUNDED_RUNTIME_REQUIRED")
+    from src.ops.btc_demo_kill_switch_v1 import require_active_demo_gate_v1, slot3_demo_gate_v1
+
     config = validate_btc_demo_host_config_v1(runtime.config)
+
+    with slot3_demo_gate_v1(config) as path:
+        require_active_demo_gate_v1(path)
+        return _run_bound_v1(runtime, operator_start, config, clock, sleep)
+
+
+def _run_bound_v1(runtime, operator_start, config, clock, sleep):
     root = Path(config["testnet_root"])
     require_nonlive_write_paths_v1(root)
     if not root.exists():

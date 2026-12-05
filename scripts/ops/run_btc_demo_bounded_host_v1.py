@@ -14,6 +14,7 @@ import subprocess
 import sys
 import time
 
+from src.ops.btc_demo_kill_switch_v1 import require_active_demo_gate_v1, slot3_demo_gate_v1
 from src.ops.nonlive_write_paths_v1 import require_nonlive_write_paths_v1
 from src.ops.btc_demo_bounded_host_v1 import (
     BtcDemoHostStartV1,
@@ -58,6 +59,8 @@ def prepare_btc_demo_host_v1(config, *, require_integrated_source=False):
         raise ValueError(
             "BTC_DEMO_ADDITIONAL_LIQUIDATION_POLICY_REQUIRES_ITS_ORIGINAL_CUSTODY_BINDING"
         )
+    with slot3_demo_gate_v1(config) as gate:
+        require_active_demo_gate_v1(gate)
     blockers = verify_content(REPO)
     try:
         current = resolve_and_assert_live_post_execution_baseline_v1(
@@ -71,6 +74,7 @@ def prepare_btc_demo_host_v1(config, *, require_integrated_source=False):
         raise ValueError("BTC_DEMO_SOURCE_INTEGRATION_REQUIRED:" + ";".join(blockers))
     return dict(
         status="PREPARED_NO_START" if not blockers else "PREPARED_SOURCE_INTEGRATION_PENDING",
+        kill_switch_state_path=str(gate),
         lane_id="LANE_3",
         native_id=bound.venue_native_id,
         session_id=config["session_id"],

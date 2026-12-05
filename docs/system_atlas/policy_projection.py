@@ -1221,8 +1221,52 @@ SLOT3_DEMO_FUNDING_WINDOW_DELTAS = {
 }
 
 
+SLOT3_DEMO_KILL_SWITCH_DELTAS = {
+    "scripts/ops/run_btc_demo_bounded_host_v1.py": (
+        "dd101befb70d3713653a47160cedc0d3a61ec69880088f9202bad7c894a62e39",
+        "1b05c954a0487869952f459c2dd89293425f4091547306b8c9794ba3739ef544",
+    ),
+    "scripts/ops/slot3_demo_kill_switch_v1.py": (
+        None,
+        "57a47b1c087c828a5fddad6f643c50b007e9ba426be38d114c77097632b0810f",
+    ),
+    "src/ops/btc_demo_bounded_host_v1.py": (
+        "cd5a404b09b7273e4a9a88028ae3b666439d0794adfc1ce3bdfb27e5dc53dfbd",
+        "2c1d342d370e5dba9db10dd6ea46ea1faa06df994c663955277884ba94d1e8fa",
+    ),
+    "src/ops/btc_demo_entry_submit_v1.py": (
+        "3857f18ab9974005c2161eefd70de419c5dfee69df0fab59cb91b1fca28a6899",
+        "691dc7cdfd2c46a325e9be3813880988161b591a38826d5e81adf1409a5d82df",
+    ),
+    "src/ops/btc_demo_kill_switch_v1.py": (
+        None,
+        "368633793093610a822d08954eff7e85a51fe52c4b0d687a9323458a318a4235",
+    ),
+    "src/ops/btc_demo_runtime_v1.py": (
+        "d34b762b6c26c89a74d612366030836a047661adba18a8e963983ee41589369d",
+        "d0470c06962f6e372adca80c9702bcd3394e364b36124a9281e14096e391fed3",
+    ),
+    "tests/ops/test_btc_demo_bounded_host_cli_v1.py": (
+        "2bea9e8c84e3dda43db67e8847d5e47ff0d6797f45cb459fc01172c17b071e93",
+        "b8ec674cfe8851d4dc86f797c97e7e38ee79ca256666ccc9d653edaa82ec0cc2",
+    ),
+    "tests/ops/test_btc_demo_bounded_host_v1.py": (
+        "a751ca14d47dc5f8ec2163874fd72265636c5d2aa2609cd1132ff6631551fd8a",
+        "f65b20415e1b2258315bf76671d1dee14cb077c5aecc34bb8c5ffe5366a93f3c",
+    ),
+    "tests/ops/test_btc_demo_entry_submit_v1.py": (
+        "557409db3b44fc16e42dd3e6ea0d1e7441aacfee09d88be946e08035b19104d0",
+        "2f6358a521898a8064ffb48f8f9e772ec1fbeaba8a723de84fc18a4db12164c7",
+    ),
+}
+
+
 def _nonlive_path_isolation_successor(root, parent):
-    funding_window_successor = all(
+    kill_switch_successor = all(
+        (root / path).is_file() and hashlib.sha256((root / path).read_bytes()).hexdigest() == after
+        for path, (_, after) in SLOT3_DEMO_KILL_SWITCH_DELTAS.items()
+    )
+    funding_window_successor = kill_switch_successor or all(
         (root / path).is_file() and hashlib.sha256((root / path).read_bytes()).hexdigest() == after
         for path, (_, after) in SLOT3_DEMO_FUNDING_WINDOW_DELTAS.items()
     )
@@ -1276,6 +1320,8 @@ def _nonlive_path_isolation_successor(root, parent):
         parent = _exact_double_play_successor(parent, SLOT3_FLAT_ENTRY_DELTAS)
     if funding_window_successor:
         parent = _exact_double_play_successor(parent, SLOT3_DEMO_FUNDING_WINDOW_DELTAS)
+    if kill_switch_successor:
+        parent = _exact_double_play_successor(parent, SLOT3_DEMO_KILL_SWITCH_DELTAS)
     return parent
 
 
