@@ -1604,7 +1604,7 @@
     {
       "path": "docs/ops/testbetrieb/README.md",
       "before_sha256": null,
-      "sha256": "9a1bf1b0c9dbc1fd123e73143034062ae725869182825588283c1959df7d37eb"
+      "sha256": "120f51f716790f2294e925e79b7ad9a1ee4d25d2fdf7ee19b49560dbf812a7f9"
     },
     {
       "path": "docs/ops/testbetrieb/shadow/slot-1/v1/Slot-1-Abnahme.json",
@@ -2079,7 +2079,7 @@
     {
       "path": "scripts/ops/prepare_five_slot_entry_selections_v1.py",
       "before_sha256": null,
-      "sha256": "0fee9cd5a266bd5daf34ac5f2042ed57b6c9e8d789eebf2f74c2d67251785f29"
+      "sha256": "9105a7f9ad325de59b2b35d7fc964cf734c6afee6fd66b622084f45fb7ccc80d"
     },
     {
       "path": "scripts/ops/prepare_ranked_paper_entry_v1.py",
@@ -2409,7 +2409,7 @@
     {
       "path": "scripts/ops/shadow_slot1_single_run_v1/selection.py",
       "before_sha256": null,
-      "sha256": "7d48e7838543189d5781fcc16fc761e75372506454c8981f6011a18020b218ec"
+      "sha256": "38536507af87ddf758c6b28635fb419f9c1ab2a1c8b81a0c67d22adbd2f82c58"
     },
     {
       "path": "scripts/ops/shadow_slot4_mark_price_v1.py",
@@ -2424,7 +2424,7 @@
     {
       "path": "scripts/ops/slot4_shadow_v1.py",
       "before_sha256": null,
-      "sha256": "dcb160f96cbb82fd3ef738187c136db4b8364ebffcfd333e5432bc6b75800f87"
+      "sha256": "042106938463c3fbbb166c4b96b8d2fe479e8553feea38a8cb20326946b3aad3"
     },
     {
       "path": "scripts/ops/slot5_paper_v1.py",
@@ -4099,7 +4099,7 @@
     {
       "path": "src/ops/integrated_paper_shadow_observation_wallclock_session_execution_v1/session_runtime_v1.py",
       "before_sha256": "7594d921bb5b54ff628713d602a06c91c6406fd409f119718ab131c88335e7a6",
-      "sha256": "839afe46cb52291f6daa8abab810e193044756276d2c233e7d351049b73cc4d9"
+      "sha256": "0cc48712e1865945aaf9d657134828e3e19faee79d13430e1596455240d797d8"
     },
     {
       "path": "src/ops/integrated_paper_shadow_observation_wallclock_session_execution_v1/wallclock_evidence_v1.py",
@@ -7194,7 +7194,7 @@
     {
       "path": "tests/ops/test_slot4_shadow_single_start_v1.py",
       "before_sha256": null,
-      "sha256": "d4d5c9020ed7e487558a5e59969cc512dc44baed8d16d9e943ee975ebf8f7d12"
+      "sha256": "474fb742b4eaf9a080ab073a7588604c1f35b9f71d24a5d3ddb8900fe45df5d2"
     },
     {
       "path": "tests/ops/test_slot5_paper_v1.py",
