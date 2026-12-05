@@ -437,6 +437,8 @@ class _DurableConsumeThenK1HttpTransportV1:
                         self._probe.observed_transport_venue_live_contact += 1
                         if self._opener_factory is None:
                             self._probe.external_effect_count += 1
+                if self._testnet_entry_context is not None:
+                    self._testnet_entry_context.retain_post_result_v1(result, permit_id=permit_id)
                 return result
         except (
             FullCoreCurrentPostOwnerGrantVetoError,
