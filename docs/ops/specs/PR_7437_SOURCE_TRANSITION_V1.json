@@ -1,27 +1,35 @@
 {
   "schema": "peaktrade.exact_source_transition.v1",
-  "pull_request": 7580,
-  "candidate_source_commit": "2f69f881e929673e157225bbc91e33986a688a24",
+  "pull_request": 7582,
+  "candidate_source_commit": "dfb7cae7291a2f23099dc7d29d8d0d43eb9509b6",
   "runtime_authorization_effect": "NONE",
-  "operating_delta_sha256": "03ed171657f4b5487d7f941485b2382825c81102e36079b8b423a27dc9a10f23",
+  "operating_delta_sha256": "fc40ff5989a0754b6093e201b25f55e38ffbc37a981ea74cdb8470e2a057708c",
   "operating_paths": [
     "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
     "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
     "docs/system_atlas/policy_projection.py",
+    "src/ops/btc_demo_bounded_post_owner_v1.py",
+    "src/ops/btc_demo_budget_owner_v3.py",
+    "src/ops/btc_demo_entry_c1_source_v1.py",
     "src/ops/btc_demo_entry_reservation_v1.py",
-    "src/ops/btc_demo_net_reversal_pretrade_v1.py",
-    "src/ops/portfolio_capital_reservation_budget_v1/entry_execution_cost_v1.py",
-    "tests/ops/test_btc_demo_bounded_host_v1.py",
-    "tests/ops/test_btc_demo_entry_reservation_v1.py"
+    "src/ops/btc_demo_runtime_no_entry_v1.py",
+    "src/ops/btc_demo_runtime_v1.py",
+    "src/ops/full_core_live_path_composition_root_v1/current_productive_shared_post_owner_authority_v1.py",
+    "src/ops/portfolio_capital_reservation_budget_v1/contract_v1.py",
+    "tests/ops/test_btc_demo_bounded_host_v1.py"
   ],
-  "n1_delta_sha256": "e19de211830f05f308e719672dc30636a60ad0edd9949f4245b4bac2db2d774b",
+  "n1_delta_sha256": "e4c1b94f93be9b8aa37bf15933039715de06fd2ef91529f103d48e69b5817a29",
   "n1_paths": [
     "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
     "docs/system_atlas/policy_projection.py",
+    "src/ops/btc_demo_bounded_post_owner_v1.py",
+    "src/ops/btc_demo_budget_owner_v3.py",
+    "src/ops/btc_demo_entry_c1_source_v1.py",
     "src/ops/btc_demo_entry_reservation_v1.py",
-    "src/ops/btc_demo_net_reversal_pretrade_v1.py",
-    "src/ops/portfolio_capital_reservation_budget_v1/entry_execution_cost_v1.py",
-    "tests/ops/test_btc_demo_bounded_host_v1.py",
-    "tests/ops/test_btc_demo_entry_reservation_v1.py"
+    "src/ops/btc_demo_runtime_no_entry_v1.py",
+    "src/ops/btc_demo_runtime_v1.py",
+    "src/ops/full_core_live_path_composition_root_v1/current_productive_shared_post_owner_authority_v1.py",
+    "src/ops/portfolio_capital_reservation_budget_v1/contract_v1.py",
+    "tests/ops/test_btc_demo_bounded_host_v1.py"
   ]
 }
