@@ -193,20 +193,50 @@ def unpack(blob, metadata, artifact_id, workflow, prefix, revision, dest, expect
     return run
 
 
-def verify(loc, binding_id, metadata, minute_id, daily_id, minute_zip, daily_zip):
+def verify(
+    loc,
+    binding_id,
+    metadata,
+    minute_id,
+    daily_id,
+    minute_zip,
+    daily_zip,
+    *,
+    to_meta=False,
+    original_pair=None,
+):
+    if original_pair is not None:
+        if not to_meta:
+            raise ValueError("ETH_GITHUB_META_REQUIRED")
+        loc = eth.GitHubResearchArchiveV1(
+            loc.original_run, loc.root, loc.plan_digest, original_pair, eth._revision()
+        )
     _, plan, _ = eth._open(loc)
     owner = eth._owner(loc.original_run, loc.root)
     binding = read_v1(owner.safe_path_v1("github-plan.json"))
     if digest_v1(binding) != binding_id or binding["eth_plan"] != loc.plan_digest:
         raise ValueError("ETH_GITHUB_PLAN_BINDING")
+    if original_pair is not None:
+        sealed = read_v1(owner.safe_path_v1("github-artifact-pair.json"))
+        for role, artifact_id, blob in (
+            ("minute", minute_id, minute_zip),
+            ("daily", daily_id, daily_zip),
+        ):
+            artifact = sealed["artifacts"][role]
+            if (
+                artifact["id"] != artifact_id
+                or artifact["digest"] != "sha256:" + hashlib.sha256(blob).hexdigest()
+            ):
+                raise ValueError("ETH_GITHUB_ORIGINAL_ARTIFACT_MISMATCH")
     first, last, midnight = eth._check_window(plan)
     times = pd.date_range(first, last, freq="min")
     names = {f"observations/{close.value}.json" for close in times}
     if "workflow_revision" in binding:
         names.add("execution.json")
-    with tempfile.TemporaryDirectory() as tmp:
-        samples = eth.EvaluationReceiptArchiveV1(Path(tmp) / "samples")
-        tape = Path(tmp) / "daily"
+    with tempfile.TemporaryDirectory(dir=owner.root) as tmp:
+        stage = Path(tmp) / "sources"
+        samples = eth.EvaluationReceiptArchiveV1(stage / "samples")
+        tape = stage / "daily"
         minute = unpack(
             minute_zip,
             metadata["minute"],
@@ -272,23 +302,38 @@ def verify(loc, binding_id, metadata, minute_id, daily_id, minute_zip, daily_zip
             metadata["minute"]["artifact"]["created_at"]
         ):
             raise ValueError("ETH_GITHUB_MINUTES_CLOCK")
-    receipt = dict(
-        repository=REPO,
-        available_after=max(pd.Timestamp(run["updated_at"]) for run in (minute, day)).isoformat(),
-        plan=loc.plan_digest,
-        github_plan=binding_id,
-        minutes=len(times),
-        session=session,
-        day_digest=digest_v1(manifest),
-        minute_run=minute["id"],
-        daily_run=day["id"],
-        artifacts={
-            role: {k: metadata[role]["artifact"][k] for k in ("id", "digest", "name")}
-            for role in ("minute", "daily")
-        },
-    )
-    with owner.lease_v1():
-        publish_v1(owner.safe_path_v1("github-artifact-pair.json"), receipt)
+        receipt = dict(
+            repository=REPO,
+            available_after=max(
+                pd.Timestamp(run["updated_at"]) for run in (minute, day)
+            ).isoformat(),
+            plan=loc.plan_digest,
+            github_plan=binding_id,
+            minutes=len(times),
+            session=session,
+            day_digest=digest_v1(manifest),
+            minute_run=minute["id"],
+            daily_run=day["id"],
+            artifacts={
+                role: {k: metadata[role]["artifact"][k] for k in ("id", "digest", "name")}
+                for role in ("minute", "daily")
+            },
+        )
+        with owner.lease_v1():
+            if original_pair is not None:
+                if receipt != sealed:
+                    raise ValueError("ETH_GITHUB_ORIGINAL_PAIR_MISMATCH")
+            else:
+                publish_v1(owner.safe_path_v1("github-artifact-pair.json"), receipt)
+            if to_meta:
+                dest = owner.safe_path_v1("github-sources") / digest_v1(receipt)
+                dest.parent.mkdir(exist_ok=True)
+                if not dest.exists():
+                    stage.rename(dest)
+    if to_meta:
+        if original_pair is None:
+            loc = eth.GitHubResearchArchiveV1(loc.original_run, loc.root, loc.plan_digest)
+        return dict(eth.github_meta_v1(loc))
     return receipt
 
 
@@ -311,6 +356,15 @@ def main():
             "--workflow-revision", help="Expected full scheduled minute workflow SHA"
         )
     check = actions.add_parser("verify")
+    check.add_argument(
+        "--to-meta",
+        action="store_true",
+        help="Measure the verified pair and persist its Meta input",
+    )
+    check.add_argument(
+        "--original-pair",
+        help="Digest of the registered verifier's archived pair receipt, for separate Meta evaluation",
+    )
     check.add_argument("--github-plan", required=True)
     for role in ("minute", "daily"):
         check.add_argument(f"--{role}-id", type=int, required=True)
@@ -360,6 +414,8 @@ def main():
                 args.daily_id,
                 args.minute_zip.read_bytes(),
                 args.daily_zip.read_bytes(),
+                to_meta=args.to_meta,
+                original_pair=args.original_pair,
             ),
             sort_keys=True,
         )
