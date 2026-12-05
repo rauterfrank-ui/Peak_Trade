@@ -1,6 +1,6 @@
 """Read-only BTC Demo card at the flat entry cursor. Execution uses its own reads."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from decimal import Decimal
 from hashlib import sha256
@@ -211,7 +211,7 @@ class BtcEntryCardReviewV1:
             "BTC_CARD_PRIOR_CURSOR_RELEASE_MISMATCH",
         )
 
-    def collect_v1(self):
+    def collect_v1(self, book_result):
         """Capture the card inputs before the decision clock is sampled."""
 
         rt = self.runtime
@@ -261,7 +261,11 @@ class BtcEntryCardReviewV1:
             )
             payloads = {}
             for name, (path, query) in queries.items():
-                payload, received, raw = rt.reads.read_original_v1(path, **query)
+                payload, received, raw = (
+                    book_result.result()
+                    if name == "book"
+                    else rt.reads.read_original_v1(path, **query)
+                )
                 _require(json.loads(raw) == payload, "BTC_CARD_DEMO_SOURCE_MISMATCH")
                 sources[name] = dict(
                     endpoint=path + ("?" + urlencode(query) if query else ""),
@@ -274,6 +278,18 @@ class BtcEntryCardReviewV1:
                 payloads["account"]["uid"] == rt.registration.account_identity
                 and payloads["account"]["posMode"] == "net_mode",
                 "BTC_CARD_ACCOUNT_MISMATCH",
+            )
+            _require(
+                payloads["book"].get("instId", demo._NATIVE) == demo._NATIVE,
+                "BTC_CARD_FOREIGN_BOOK",
+            )
+            book = PaperBookV1.from_okx_v1(
+                payloads["book"],
+                tick=_positive(payloads["contract"], "tickSz"),
+                lot=_positive(payloads["contract"], "lotSz"),
+            )
+            self.observation = replace(
+                self.observation, bid_px=float(book.bids[0][0]), ask_px=float(book.asks[0][0])
             )
             (balance,) = [row for row in payloads["balance"]["details"] if row["ccy"] == "USDC"]
             allocation = rt.owner.risk_snapshot_v1()["state"]["slot_capital_allocation"]
@@ -289,7 +305,7 @@ class BtcEntryCardReviewV1:
                 revision=list(revision),
                 account=rt.registration.account_identity,
             )
-        except (ValueError, KeyError, TypeError, OSError, ArithmeticError) as exc:
+        except (ValueError, KeyError, IndexError, TypeError, OSError, ArithmeticError) as exc:
             body["source_error"] = str(exc)
         self.observed_unix = rt.clock()
         body["observed_unix"] = self.observed_unix

@@ -1,5 +1,6 @@
 """Concrete Slot-3 Demo ports: original Core, writer, POST and GET consumers."""
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from copy import deepcopy
 from dataclasses import replace
@@ -330,8 +331,6 @@ class BtcDemoRuntimeV1:
         )
 
     def _market_v1(self, *, retain_card_sources=False):
-        from concurrent.futures import ThreadPoolExecutor
-
         acquisition = self.config["session_id"] + ":market:" + uuid4().hex
         queries = dict(
             candles=(
@@ -532,7 +531,6 @@ class BtcDemoRuntimeV1:
             raise ValueError("BTC_DEMO_UNSENT_HOLD_REQUIRES_ORIGINAL_RECOVERY")
         from src.ops.btc_demo_entry_card_v1 import BtcEntryCardReviewV1
 
-        observation, sources = self._market_v1(retain_card_sources=True)
         inventory = collect_host_account_observation_v1(
             private_rest_fetch=self.inventory,
             instrument_ids_by_native_id={demo._NATIVE: self.bound.instrument_id},
@@ -551,10 +549,14 @@ class BtcDemoRuntimeV1:
                 repository_sha=self.config["repository_sha"],
             )
         )
+        book_path, book_query = demo.BTC_DEMO_PRETRADE_QUERIES_V1["book"]
+        with ThreadPoolExecutor(max_workers=1, thread_name_prefix="btc-demo-entry-book") as worker:
+            book = worker.submit(self.reads.read_original_v1, book_path, **book_query)
+            observation, sources = self._market_v1(retain_card_sources=True)
         card = BtcEntryCardReviewV1(self, observation, sources)
-        card.collect_v1()
+        card.collect_v1(book)
         entry = self.first.prepare_entry_v1(
-            observation=replace(observation, observed_unix=card.observed_unix),
+            observation=replace(card.observation, observed_unix=card.observed_unix),
             reconciliation=admission,
             review_testnet_card=card,
             budget_binding=FirstEntryBudgetBindingV2(
