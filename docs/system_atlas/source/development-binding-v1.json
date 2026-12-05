@@ -1419,7 +1419,7 @@
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "ce39fc7869f0017abfdbaa542344f6ba54d5885083c028eb88950936a54b0266"
+      "sha256": "b92c43086c9b1a10f834a721e54f4923a12b9d344defcea96138883d3abac6be"
     },
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.md",
@@ -1464,7 +1464,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "753e7134c9caf8fbe9c7fbec81fd4a91f1d9e32f2c2dcc9ef4828475695574d0"
+      "sha256": "8d314c7a19fb934cf64e1ae14c328d19420871b8ed673945c0d7bfb1506e06d2"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -1669,7 +1669,7 @@
     {
       "path": "docs/system_atlas/policy_projection.py",
       "before_sha256": "b5ff5f54be5d0318df986e8569f233f8b09149822fe9c4e1f2fdaa922f2163ac",
-      "sha256": "81234ee05c7de5ab2f0358676400586f1effe033c83283a120e78d6b60e938d2"
+      "sha256": "d5666cb9918e421beb2bc4053161a2ae8b5bd4652c3e714e167e4237ff821ddd"
     },
     {
       "path": "docs/system_atlas/source/current-files.jsonl.gz",
@@ -3134,7 +3134,7 @@
     {
       "path": "src/ops/btc_demo_bounded_host_v1.py",
       "before_sha256": null,
-      "sha256": "d8e51f048fb9971544e1c35b2fc8655baf88473b1789c406ddfc6901d7c998a5"
+      "sha256": "cd5a404b09b7273e4a9a88028ae3b666439d0794adfc1ce3bdfb27e5dc53dfbd"
     },
     {
       "path": "src/ops/btc_demo_bounded_post_owner_v1.py",
@@ -3144,7 +3144,7 @@
     {
       "path": "src/ops/btc_demo_budget_owner_v3.py",
       "before_sha256": null,
-      "sha256": "8289f6d3fefb6a8485dbc6c28862a19515a07c59ece751588ddba353527b6b0b"
+      "sha256": "ea550898ba56c35de51396a6357f29b07c57c6a9ae48687c9a19d057d82773f1"
     },
     {
       "path": "src/ops/btc_demo_budget_reconciliation_host_v1.py",
@@ -3229,12 +3229,12 @@
     {
       "path": "src/ops/btc_demo_session_control_v1.py",
       "before_sha256": null,
-      "sha256": "53398c8707509d6a0739507e7d1ba666588e5610c90872513d5927cc40bf9dd0"
+      "sha256": "fce6da0628c86f9b31bc3ad3507da488d87ebd0f7a1329e1113f5afbeedd8007"
     },
     {
       "path": "src/ops/btc_demo_testnet_entry_reservation_v1.py",
       "before_sha256": null,
-      "sha256": "ff1b42ee88ba4982374cbcf27a83c33165442e3dc9b4fd41481a4a628fe795f3"
+      "sha256": "411b82017a9fb14e74e13e1c69fc6b15c13d74ad6652afbb1fd144d12583d7a8"
     },
     {
       "path": "src/ops/btc_demo_unsent_entry_recovery_v1.py",
@@ -4509,7 +4509,7 @@
     {
       "path": "src/ops/portfolio_capital_reservation_budget_v1/absolute_movement_cost_v1.py",
       "before_sha256": null,
-      "sha256": "884b78578b6e30e56cc94280cdd02d8abd389e7ec9e82152d65d67aa5023aaaa"
+      "sha256": "fec34b7d6e4d74e05d49bc5b8c1b0e45a82925ad9b0efc4f295b9f42ca6d9aa0"
     },
     {
       "path": "src/ops/portfolio_capital_reservation_budget_v1/attempt_v2.py",
@@ -5999,7 +5999,7 @@
     {
       "path": "tests/ops/test_btc_demo_bounded_host_v1.py",
       "before_sha256": null,
-      "sha256": "1102debb3d89e34ebbaec8e834b32b89255bad2a24a104de4edf4fe9f207a4de"
+      "sha256": "a751ca14d47dc5f8ec2163874fd72265636c5d2aa2609cd1132ff6631551fd8a"
     },
     {
       "path": "tests/ops/test_btc_demo_budget_readback_v1.py",
