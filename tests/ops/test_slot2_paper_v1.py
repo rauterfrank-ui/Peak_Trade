@@ -24,6 +24,7 @@ from src.ops.productive_futures_ranking_producer_v1.persistence_v1 import (
     load_and_validate_ranking_snapshot_v1,
 )
 from src.ops.ranked_slot_run_source_v1 import read_recorded_paper_slot_v1
+from tests.ops._paper_dns_outage import OccupiedPaperDnsOutage
 from tests.ops import test_single_selected_future_runtime_binding_v1 as originals
 from tests.ops import test_zkp_lane1_paper_opening_v1 as markets
 from tests.ops.test_checked_lane_selection_publication_v1 import (
@@ -54,6 +55,7 @@ def files(root):
         "after-booking",
         "expired-before-booking",
         "expired-after-booking",
+        "funding-dns-long",
         "funding-long",
         "funding-short",
         "funding-pair-long",
@@ -124,9 +126,18 @@ def test_slot2_alone_from_published_n5_through_paper_host(
     funding_variant = (interruption or "").removeprefix("funding-").rpartition("-")[0]
     realized_rate = {"negative": "-0.0012", "zero": "0"}.get(funding_variant, "0.0012")
 
+    outage = OccupiedPaperDnsOutage(root)
+
+    def advance_outage(seconds):
+        nonlocal now
+        now += seconds
+        elapsed[0] += seconds
+
     def capture(policy, *, label, output, slot, funding_reader=None, funding_fault=None):
         nonlocal step, now
         assert (slot.lane_id, slot.native_id) == ("LANE_2", "AKE-USDT-SWAP")
+        if funding_variant == "dns":
+            outage.poll(output, advance_outage)
         captures.append(label)
         preparing = "-opening-" in label
         if not preparing:
@@ -366,6 +377,8 @@ def test_slot2_alone_from_published_n5_through_paper_host(
     elif funding_case:
         fault = funding_variant if funding_variant in ("missing-rate", "unconfirmed-mark") else None
         verify_funding_resume(root, start, capture, monkeypatch, direction, fault, realized_rate)
+        if funding_variant == "dns":
+            assert len(list((root / "public").glob("*/blocked.json"))) == 2
     elif interruption and interruption not in (
         "opening-receipt",
         "new-ranking-after-plan",

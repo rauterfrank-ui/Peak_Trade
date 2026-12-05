@@ -5867,6 +5867,11 @@
       "sha256": "f193690bb77d9af6e0c337038e332af69e31d9ab5cb96f590a2cd8122aa1c36a"
     },
     {
+      "path": "tests/ops/_paper_dns_outage.py",
+      "before_sha256": null,
+      "sha256": "261a15a104f8c32af0225e8a4b988ebd226e8582f8aad2ebb91f9fff63aee615"
+    },
+    {
       "path": "tests/ops/_reconfiguration_protected_sources_v1.py",
       "before_sha256": "6d2a7d361fc33ce934737edec5ce2334c23b07af6d95a45da88ee953ffd5ca2c",
       "sha256": "d3697c09c66296d075c40019d2685ef178f9750360e7635acd43fc51d119e315"
@@ -7189,7 +7194,12 @@
     {
       "path": "tests/ops/test_slot2_paper_v1.py",
       "before_sha256": null,
-      "sha256": "e0d4cea2073e868831901f1a0aa79b4b769c22a554d386b5f4e8103bf424696d"
+      "sha256": "a8a1f7423c1a255cdb805c0840dad5509d2e3450f976620b8112f5245d61f873"
+    },
+    {
+      "path": "tests/ops/test_slot3_demo_dns_recovery_v1.py",
+      "before_sha256": null,
+      "sha256": "27dfd425de82c8dbd362f09085a47db856888e38cd0a7b7886e369ced8b5d64a"
     },
     {
       "path": "tests/ops/test_slot4_shadow_single_start_v1.py",
@@ -7199,7 +7209,7 @@
     {
       "path": "tests/ops/test_slot5_paper_v1.py",
       "before_sha256": null,
-      "sha256": "e4977074b3aa603dad77dc0c17ae17cafbc0eb06684a91a73789d0fa0f74d9b8"
+      "sha256": "16a5acb711f0cc5cc1c5a120c56b1ef958cf719d8e45d8c12571c15b94dca49a"
     },
     {
       "path": "tests/ops/test_soph_shadow_capital_risk_binding_v1.py",
