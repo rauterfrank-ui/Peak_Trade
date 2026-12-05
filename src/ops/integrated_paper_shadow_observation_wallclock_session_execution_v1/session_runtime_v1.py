@@ -221,6 +221,7 @@ class WallclockSessionRuntimeV1:
         self.cycle_count = 0
         self.accepted_ticks = 0
         self.sequence = 0
+        self._shadow_booking_checkpoint: tuple[Path, str] | None = None
         self.reconnect_attempts = 0
         self.reconnect_window_start: float | None = None
         self.venue_mapping: VenueInstrumentMappingV1 | None = None
@@ -372,6 +373,21 @@ class WallclockSessionRuntimeV1:
             return str(cause)
         return str(EeaPublicMdTransportError(str(exc)))
 
+    def _retain_shadow_booking_v1(self, ranked_slot, session_id, cycle, now_wall):
+        from src.ops.full_core_live_path_composition_root_v1.natural_enter_cross_session_outcome_closure_v1.retention_v1 import (
+            immutable_json_v1,
+        )
+        from src.ops.ranked_shadow_entry_selection_v1 import observe_ranked_shadow_positions_v1
+
+        # A completed booking establishes the expected inventory before any outage.
+        # Each session owns its evidence root and each booking its own baseline.
+        truth = observe_ranked_shadow_positions_v1(
+            self.bridge_state, ranked_slot, session_id=session_id, now=now_wall
+        )
+        root = self.evidence_root / "shadow_booking_reconciliation" / str(cycle["cycle_index"])
+        immutable_json_v1(root / "booked.json", truth.to_dict())
+        self._shadow_booking_checkpoint = root, truth.digest()
+
     def _run_post_reconnect_reconciliation_before_alpha_v1(
         self,
         *,
@@ -397,13 +413,62 @@ class WallclockSessionRuntimeV1:
         else:
             observed = self._legacy_reconnect_portfolio_v1(now_wall)
         recon_root = self.evidence_root / "post_reconnect_reconciliation"
+        canonical_root = recon_root
+        booking = self._shadow_booking_checkpoint
+        if booking is not None:
+            from src.ops.full_core_live_path_composition_root_v1.natural_enter_cross_session_outcome_closure_v1.retention_v1 import (
+                immutable_json_v1,
+            )
+            from src.ops.productive_reconciliation_runtime_binding_v1.constants_v1 import (
+                PORTFOLIO_STATE_FILENAME,
+            )
+            from src.ops.productive_reconciliation_runtime_binding_v1.persistence_v1 import (
+                snapshot_from_payload,
+                read_verified_portfolio_v1,
+                persist_reconciliation_bundle_atomic,
+            )
+            from src.ops.productive_reconciliation_runtime_binding_v1.single_writer_v1 import (
+                ProductivePortfolioSingleWriterV1,
+            )
+
+            booking_root, booking_digest = booking
+            expected = snapshot_from_payload(
+                json.loads((booking_root / "booked.json").read_bytes())
+            )
+
+            def inventory(snapshot):
+                return [(p.instrument_id, p.signed_quantity, p.side) for p in snapshot.positions]
+
+            if expected.digest() != booking_digest or inventory(expected) != inventory(observed):
+                self.blockers.append("SHADOW_BOOKED_INVENTORY_MISMATCH")
+                return False
+            recon_root = booking_root / f"reconnect-{self.sequence}"
+            immutable_json_v1(recon_root / PORTFOLIO_STATE_FILENAME, expected.to_dict())
         gate = run_productive_reconciliation_startup_gate_v1(
             state_root=recon_root,
+            require_persisted_present=booking is not None,
             observed=observed,
             session_id=session_id,
             repository_sha=str(self._expected_repository_sha or "UNKNOWN"),
             now_unix=now_wall,
         )
+        if booking is not None and gate.ok and gate.alpha_enabled:
+            # Keep the canonical reconciliation readback for closeout consumers.
+            revision = str(self._expected_repository_sha or "UNKNOWN")
+            result, _ = read_verified_portfolio_v1(revision, recon_root)
+            owner = ProductivePortfolioSingleWriterV1(canonical_root, session_id=session_id)
+            owner.acquire(now_unix=now_wall)
+            try:
+                if any(p != owner.lock_path for p in canonical_root.iterdir()):
+                    read_verified_portfolio_v1(revision, canonical_root)
+                persist_reconciliation_bundle_atomic(
+                    state_root=canonical_root,
+                    writer=owner,
+                    portfolio=result,
+                    evidence=gate.evidence,
+                )
+            finally:
+                owner.release()
         if (
             ranked_slot is not None
             and self.bridge_state.venue_instrument_id == "PIEVERSE-USDT-SWAP"
@@ -1023,6 +1088,8 @@ class WallclockSessionRuntimeV1:
         last_market_event = None
         ranked_event_prices = set()
         discarded_capture_at = None
+        recovery_anchor = None
+        recovery_deadline = None
         poll_interval = self.config.poll_interval_seconds
         if poll_interval is None:
             poll_interval = 0.2 if ranked_slot is not None else DEFAULT_POLL_INTERVAL_SECONDS
@@ -1051,6 +1118,9 @@ class WallclockSessionRuntimeV1:
                 poll_started = now_mono
                 if now_wall - self.started_wall >= duration:
                     self._transition(WallclockSessionState.TIMED_OUT)
+                    break
+                if recovery_deadline is not None and now_wall > recovery_deadline:
+                    self._abort("RECONNECT_BUDGET_EXCEEDED", "shadow_gap_window")
                     break
                 if (
                     self.config.max_cycles is not None
@@ -1161,6 +1231,7 @@ class WallclockSessionRuntimeV1:
                             DecimalException,
                         ) as exc:
                             raise invalid_swap_observation_v1(exc) from exc
+                        capture_retried = discarded_capture_at is not None
                         if discarded_capture_at is not None:
                             if swap_market.market_event_unix <= discarded_capture_at:
                                 pace(poll_started)
@@ -1380,11 +1451,60 @@ class WallclockSessionRuntimeV1:
                         if ranked_slot is not None
                         else (last_tick.event_ts_unix if last_tick else None)
                     )
+                    market_age = now_wall - tick.event_ts_unix
+                    fresh_mark = status == "ok" and 0 <= market_age <= self.config.max_stale_seconds
                     if previous_event is not None:
                         gap = tick.event_ts_unix - previous_event
                         if gap > self.config.max_gap_seconds:
-                            self._abort("DATA_GAP", f"gap={gap}")
+                            independent = (
+                                ranked_slot is not None
+                                and ranked_slot.supports_net_reversal(session_id)
+                            )
+                            if not (
+                                independent
+                                and (
+                                    self._post_reconnect_reconciliation_required or capture_retried
+                                )
+                                and recovery_anchor is None
+                                and gap <= self.config.max_reconnect_window_seconds
+                                and fresh_mark
+                                and now_wall < self.started_wall + duration
+                            ):
+                                self._abort("DATA_GAP", f"gap={gap}")
+                                break
+                            # This observation anchors the new segment. No strategy cycle
+                            # consumes the discontinuity or the old entry confirmations.
+                            recovery_deadline = (
+                                previous_event + self.config.max_reconnect_window_seconds
+                            )
+                            recovery_anchor = tick.event_ts_unix
+                            last_market_event = recovery_anchor
+                            self.bridge_state.card_confirmation = None
+                            self.bridge_state.card_scope_confirmation = None
+                            self.bridge_state.offline_confirmation_progress = None
+                            self._post_reconnect_reconciliation_required = True
+                            self.writer.append_event(
+                                "connectivity_events.jsonl",
+                                {
+                                    "event": "shadow_gap_recovery_anchor",
+                                    "session_id": session_id,
+                                    "lane_id": ranked_slot.lane_id,
+                                    "gap_seconds": gap,
+                                    "event_ts_unix": recovery_anchor,
+                                },
+                            )
+                            pace(poll_started)
+                            continue
+                    if recovery_anchor is not None:
+                        if now_wall > recovery_deadline:
+                            self._abort("RECONNECT_BUDGET_EXCEEDED", "shadow_gap_window")
                             break
+                        if now_wall >= self.started_wall + duration:
+                            self._transition(WallclockSessionState.TIMED_OUT)
+                            break
+                        if tick.event_ts_unix <= recovery_anchor or not fresh_mark:
+                            pace(poll_started)
+                            continue
                     if ranked_slot is not None:
                         if last_market_event is not None and tick.event_ts_unix < last_market_event:
                             pace(poll_started)
@@ -1429,6 +1549,8 @@ class WallclockSessionRuntimeV1:
                                 )
                                 break
                             self._post_reconnect_reconciliation_required = False
+                            recovery_anchor = None
+                            recovery_deadline = None
                             self.post_reconnect_continuation_count += 1
                         ddo_capture_binding.clear_cycle_observations()
                         try:
@@ -1583,6 +1705,12 @@ class WallclockSessionRuntimeV1:
                                     "simulated_fills.jsonl",
                                     cycle["fill"],
                                 )
+                                if ranked_slot is not None and ranked_slot.supports_net_reversal(
+                                    session_id
+                                ):
+                                    self._retain_shadow_booking_v1(
+                                        ranked_slot, session_id, cycle, now_wall
+                                    )
                             append_productive_cycle_evidence_streams_v2(
                                 append_event=self.writer.append_event,
                                 session_id=session_id,

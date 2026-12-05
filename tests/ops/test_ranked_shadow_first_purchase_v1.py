@@ -823,6 +823,28 @@ def _delayed_offline_mark_worker(connection, options, profile, component, slot4_
         capture._network_worker(connection, options, profile, component, slot4_session)
 
 
+@pytest.mark.parametrize("lane", [1, 4])
+@pytest.mark.parametrize("outage_seconds", [49, 125])
+def test_independent_shadow_dns_gap(tmp_path, monkeypatch, lane, outage_seconds):
+    _check_rotated_global_slot(
+        tmp_path, monkeypatch, lane, "SWAP", "USDT", "USDT", outage_seconds=outage_seconds
+    )
+
+
+@pytest.mark.parametrize("lane", [1, 4])
+def test_shadow_dns_gap_rejects_replaced_booking(tmp_path, monkeypatch, lane):
+    _check_rotated_global_slot(
+        tmp_path,
+        monkeypatch,
+        lane,
+        "SWAP",
+        "USDT",
+        "USDT",
+        outage_seconds=49,
+        replace_booking=True,
+    )
+
+
 def test_slot1_discards_late_mark_and_rechecks_booked_position(tmp_path, monkeypatch):
     _check_rotated_global_slot(tmp_path, monkeypatch, 1, "SWAP", "USDT", "USDT", delayed_mark=True)
 
@@ -858,7 +880,18 @@ def test_prepared_slot4_retains_csop_execution_terms(tmp_path, monkeypatch):
 
 
 def _check_rotated_global_slot(
-    tmp_path, monkeypatch, count, kind, quote, settle, *, delayed_mark=False, solo=False, base="SOL"
+    tmp_path,
+    monkeypatch,
+    count,
+    kind,
+    quote,
+    settle,
+    *,
+    delayed_mark=False,
+    solo=False,
+    base="SOL",
+    outage_seconds=0,
+    replace_booking=False,
 ):
     from src.ops.current_mf_n5_durable_lane_assignment_persistence_v1.persistence_v1 import (
         load_completed_selection_publication_v1,
@@ -934,7 +967,11 @@ def _check_rotated_global_slot(
         receipt = load_completed_selection_publication_v1(topology)
         return dict(
             session_id=f"solo-{native}" if solo else "rotation-test",
-            **({"independent_shadow_cycle": True} if solo or (delayed_mark and count == 1) else {}),
+            **(
+                {"independent_shadow_cycle": True}
+                if solo or ((delayed_mark or outage_seconds) and count == 1)
+                else {}
+            ),
             lane=lane,
             surface="PAPER_EXCHANGE" if paper else "SHADOW",
             authority="NONE",
@@ -1233,7 +1270,7 @@ def _check_rotated_global_slot(
             tmp_path,
             session_id=cfg["session_id"],
             venue_instrument_id=native,
-            duration=7200 if full_window else 120,
+            duration=7200 if full_window or outage_seconds else 120,
         )
         assert require_shadow_preregistration_scope_v1(prereg) == binding.instrument
         assert prereg.instrument_allowlist == go.instrument_allowlist == (native,)
@@ -1284,12 +1321,31 @@ def _check_rotated_global_slot(
                 environ={}, venue_instrument_id=native
             )
 
+        interrupted = []
         reversal_at = None
 
         def fetch(url, method, headers, timeout):
             nonlocal reversal_at
             request = urlsplit(url)
             fills = root / "simulated_fills.jsonl"
+            if (
+                outage_seconds
+                and not interrupted
+                and request.path.endswith("/mark-price")
+                and fills.is_file()
+                and fills.stat().st_size
+            ):
+                from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.eea_public_md_transport_v1 import (
+                    EeaPublicMdTransportError,
+                )
+
+                if replace_booking:
+                    (checkpoint,) = (root / "shadow_booking_reconciliation").glob("*/booked.json")
+                    original = json.loads(checkpoint.read_bytes())
+                    checkpoint.write_text(json.dumps(dict(original, source_id="another-session")))
+                interrupted.append(clock.time())
+                clock.sleep(outage_seconds)
+                raise EeaPublicMdTransportError("FETCH_FAILED:DNS_RESOLUTION_FAILED")
             if (
                 delayed_mark
                 and not started_stall
@@ -1355,7 +1411,7 @@ def _check_rotated_global_slot(
 
         artifact = (
             issued
-            if full_window
+            if full_window or outage_seconds
             else auth._write_v2_for_prereg(tmp_path, prereg=prereg, token=token)
         )
         root = Path(prereg.evidence_root)
@@ -1376,7 +1432,7 @@ def _check_rotated_global_slot(
                 poll_interval_seconds=9 if full_window else None,
                 max_session_duration_seconds=7200
                 if full_window
-                else (12 if delayed_mark or solo else 6),
+                else (outage_seconds + 10 if outage_seconds else 12 if delayed_mark or solo else 6),
                 min_quality_window_seconds=0,
             ),
             clock_wall=clock.time,
@@ -1384,6 +1440,46 @@ def _check_rotated_global_slot(
             sleep=clock.sleep,
             repo_root=REPO,
         )
+        if outage_seconds:
+            assert len(interrupted) == 1, (result.blockers, result.session_result)
+            terminal = json.loads((root / "shutdown_reason.json").read_bytes())
+            stats = json.loads((root / "transport_telemetry.json").read_bytes())
+            assert stats["reconnect_success_count"] == 1
+            if replace_booking:
+                assert "SHADOW_BOOKED_INVENTORY_MISMATCH" in terminal["blockers"]
+                assert stats["post_reconnect_continuation_count"] == 0
+                return
+            if outage_seconds > 120:
+                assert terminal["killstate"]["last_trigger"] == "DATA_GAP"
+                assert stats["post_reconnect_continuation_count"] == 0
+                return
+            assert not terminal["killstate"]["active"], terminal
+            assert stats["post_reconnect_reconciliation_count"] == 1
+            assert stats["post_reconnect_continuation_count"] == 1
+            evidence = json.loads(
+                (
+                    root
+                    / "post_reconnect_reconciliation"
+                    / "productive_reconciliation_evidence_v1.json"
+                ).read_bytes()
+            )
+            assert evidence["classification"] == "MATCH" and evidence["alpha_enabled"]
+            assert len((root / "simulated_fills.jsonl").read_bytes().splitlines()) == 1
+            (anchor,) = [
+                event
+                for event in map(
+                    json.loads, (root / "connectivity_events.jsonl").read_bytes().splitlines()
+                )
+                if event["event"] == "shadow_gap_recovery_anchor"
+            ]
+            assert anchor["lane_id"] == lane and anchor["session_id"] == session_id
+            cycles = list(
+                map(json.loads, (root / "bridge_cycle_ledger.jsonl").read_bytes().splitlines())
+            )
+            times = [c["shadow_decision_timing"]["decision_cycle_ts_unix"] for c in cycles]
+            assert min(times) < interrupted[0] < anchor["event_ts_unix"] < max(times)
+            assert all(t < interrupted[0] or t > anchor["event_ts_unix"] for t in times)
+            return
         if delayed_mark:
             assert len(started_stall) == 1
             import os
