@@ -13,6 +13,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import time
 import zipfile
 
 import pandas as pd
@@ -23,6 +24,30 @@ from src.experiments.canonical_research_prepared_execution_v1 import digest_v1, 
 REPO = "rauterfrank-ui/Peak_Trade"
 MINUTES = ".github/workflows/scheduled-eth-research-minutes.yml"
 DAILY = ".github/workflows/scheduled-offline-research.yml"
+
+
+def check_run(plan, run, minute_run_id):
+    if not (
+        run["id"] == minute_run_id
+        and run["repository"]["full_name"] == REPO == run["head_repository"]["full_name"]
+        and run["path"] == MINUTES
+        and run["event"] == "schedule"
+        and run["head_branch"] == "main"
+        and run["run_attempt"] == 1
+    ):
+        raise ValueError("ETH_GITHUB_RUN_ORIGIN")
+    if run["head_sha"] != plan["revision"]:
+        raise ValueError("ETH_GITHUB_RUN_REVISION")
+    if run["status"] not in {"queued", "in_progress"} or run["conclusion"] is not None:
+        raise ValueError("ETH_GITHUB_RUN_INACTIVE")
+    first, _, _ = eth._check_window(plan)
+    if not (
+        pd.Timestamp(plan["registered"])
+        <= pd.Timestamp(run["created_at"])
+        <= pd.Timestamp(eth._now())
+        < first - eth.MINUTE
+    ):
+        raise ValueError("ETH_GITHUB_PREREGISTRATION_REQUIRED")
 
 
 def bind(loc, minute_run_id, daily_revision=None):
@@ -36,6 +61,7 @@ def bind(loc, minute_run_id, daily_revision=None):
     owner = eth._owner(loc.original_run, loc.root)
     with owner.lease_v1():
         path = owner.safe_path_v1("github-plan.json")
+        check_run(plan, api(f"runs/{minute_run_id}"), minute_run_id)
         stamp = read_v1(path)["bound_at"] if path.exists() else eth._now()
         if not pd.Timestamp(plan["registered"]) <= pd.Timestamp(stamp) < first - eth.MINUTE:
             raise ValueError("ETH_GITHUB_PREREGISTRATION_REQUIRED")
@@ -56,6 +82,61 @@ def bind(loc, minute_run_id, daily_revision=None):
 
 def api(path):
     return json.loads(subprocess.check_output(["gh", "api", f"repos/{REPO}/actions/{path}"]))
+
+
+def handoff(loc, daily_revision=None):
+    """Wait for the registered day's schedule and deliver its packet to the collector."""
+    _, plan, _ = eth._open(loc)
+    first, _, _ = eth._check_window(plan)
+    query = (
+        f"workflows/{Path(MINUTES).name}/runs?branch=main&event=schedule"
+        f"&created={first.date().isoformat()}&per_page=100"
+    )
+    while pd.Timestamp(eth._now()) < first - eth.MINUTE:
+        runs = [
+            run
+            for run in api(query)["workflow_runs"]
+            if pd.Timestamp(run["created_at"]) >= pd.Timestamp(plan["registered"])
+        ]
+        if len(runs) > 1:
+            raise ValueError("ETH_GITHUB_AMBIGUOUS_RUN")
+        if runs:
+            break
+        time.sleep(10)
+    else:
+        raise ValueError("ETH_GITHUB_PREREGISTRATION_REQUIRED")
+    run_id = runs[0]["id"]
+    binding_id = bind(loc, run_id, daily_revision)
+    owner = eth._owner(loc.original_run, loc.root)
+    binding = read_v1(owner.safe_path_v1("github-plan.json"))
+    if digest_v1(binding) != binding_id:
+        raise ValueError("ETH_GITHUB_PLAN_BINDING")
+    tag = f"eth-minute-research-plan-{run_id}"
+    with tempfile.TemporaryDirectory() as tmp:
+        asset = Path(tmp) / f"run-{run_id}.json"
+        publish_v1(asset, dict(plan=plan, binding=binding))
+        # Verify the actual run again immediately before publishing.
+        check_run(plan, api(f"runs/{run_id}"), run_id)
+        subprocess.run(
+            [
+                "gh",
+                "release",
+                "create",
+                tag,
+                str(asset),
+                "--repo",
+                REPO,
+                "--target",
+                plan["revision"],
+                "--title",
+                tag,
+                "--notes",
+                "ETH research plan",
+                "--latest=false",
+            ],
+            check=True,
+        )
+    return binding_id
 
 
 def github_metadata(artifact_id):
@@ -205,6 +286,8 @@ def main():
         "--daily-revision", help="Precommitted daily workflow SHA (default: plan revision)"
     )
     registration.add_argument("--export", type=Path, help="Export the registered runner packet")
+    delivery = actions.add_parser("handoff", help="Deliver a packet to one scheduled run")
+    delivery.add_argument("--daily-revision")
     check = actions.add_parser("verify")
     check.add_argument("--github-plan", required=True)
     for role in ("minute", "daily"):
@@ -220,6 +303,9 @@ def main():
     loc = eth.ShadowResearchArchiveV1(
         args.original_run.resolve(), args.root.resolve(), args.plan_digest
     )
+    if args.action == "handoff":
+        print(handoff(loc, args.daily_revision))
+        return
     if args.action == "bind":
         binding_id = bind(loc, args.minute_run_id, args.daily_revision)
         if args.export:
