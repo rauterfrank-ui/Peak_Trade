@@ -9,6 +9,7 @@ import re
 import time
 from uuid import uuid4
 
+from src.ops.btc_demo_session_control_v1 import CLOSE_CONFIRMATION_TIMEOUT_SECONDS
 from src.ops.nonlive_write_paths_v1 import require_nonlive_write_paths_v1
 from src.ops.portfolio_capital_reservation_budget_v1.durable_store_v1 import digest
 from src.ops.full_core_live_path_composition_root_v1.natural_enter_cross_session_outcome_closure_v1.retention_v1 import (
@@ -104,7 +105,7 @@ def validate_btc_demo_host_config_v1(config):
         or type(config["processing_poll_seconds"]) not in (float, int)
         or not math.isfinite(config["processing_poll_seconds"])
         or not 0.2 <= config["processing_poll_seconds"] <= 2
-        or config["close_confirmation_timeout_seconds"] != 120
+        or config["close_confirmation_timeout_seconds"] != CLOSE_CONFIRMATION_TIMEOUT_SECONDS
     ):
         raise ValueError("BTC_DEMO_BOUNDED_CONFIG_BOUNDS_INVALID")
     return config

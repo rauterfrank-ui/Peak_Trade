@@ -909,3 +909,54 @@ def test_unsent_entry_recovery_keeps_uncertain_claim_and_rechecks_entry(
             assert result["reservation_id"] != rid and venue.post_count == 1
             return
     pytest.fail("fresh decision did not reach a new plan")
+
+
+@pytest.mark.parametrize("offset_ms, included", [(-120_000, True), (0, True), (1, False)])
+def test_entry_movement_funding_horizon_preserves_budget(
+    runtime_case, monkeypatch, offset_ms, included
+):
+    from fractions import Fraction
+
+    from src.ops.portfolio_capital_reservation_budget_v1.entry_execution_cost_v1 import (
+        reserved_funding_cost_v1,
+    )
+
+    runtime, start, venue = runtime_case
+    registration = runtime.start_or_recover_v1(operator_start=start)
+    horizon = datetime.fromisoformat(registration.deadline_utc) + timedelta(seconds=120)
+    settlement_ms = int(horizon.timestamp() * 1000) + offset_ms
+    response = venue.response
+
+    def publish(path, query):
+        rows = response(path, query)
+        if path.endswith("/funding-rate"):
+            rows[0].update(
+                fundingTime=str(settlement_ms),
+                nextFundingTime=str(settlement_ms + 8 * 3_600_000),
+            )
+        return rows
+
+    monkeypatch.setattr(venue, "response", publish)
+    for _ in range(8):
+        runtime.step_v1()
+        if venue.position is not None:
+            break
+        venue.clock += 2
+        venue.mark += venue.direction * Decimal(600)
+    (rid,) = runtime.owner.execution_links_v1(active_only=True)
+    sizing = runtime.owner._sizing_bindings[rid]
+    receipt = sizing.absolute_movement_cost_binding.validate_v1(sizing=sizing)
+    assert receipt["funding_in_movement_comparison"] is included
+    assert receipt["upcoming_funding_time_ms"] == settlement_ms
+    assert receipt["demo_registration_digest"] == registration.digest_v1()
+    assert receipt["close_window_end_utc"] == horizon.isoformat()
+
+    def amount(field):
+        row = receipt[field]
+        return Fraction(int(row["numerator"]), int(row["denominator"]))
+
+    reserve = reserved_funding_cost_v1(sizing)
+    assert reserve > 0
+    assert amount("original_roundtrip_costs_native_money") - amount(
+        "movement_comparison_costs_native_money"
+    ) == (0 if included else Fraction(reserve))

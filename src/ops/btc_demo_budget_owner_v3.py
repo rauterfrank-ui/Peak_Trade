@@ -98,7 +98,17 @@ class BtcDemoBudgetOwnerV3(PortfolioCapitalReservationBudgetOwnerV1):
         super()._restore_locked(body)
         from src.ops.btc_demo_session_control_v1 import validate_session_control_v1
 
-        validate_session_control_v1(self, session)
+        registration = validate_session_control_v1(self, session)
+        for sizing in self._sizing_bindings.values():
+            movement = sizing.absolute_movement_cost_binding
+            if movement is not None:
+                receipt = json.loads(movement.receipt_json)
+                if "demo_registration" in receipt:
+                    _need(
+                        registration is not None
+                        and receipt["demo_registration_digest"] == registration.digest_v1(),
+                        "BTC_DEMO_MOVEMENT_SESSION_MISMATCH",
+                    )
         self._bounded_demo_session_control = deepcopy(session)
 
     def register_bounded_demo_session_v1(self, registration, *, expected_head, now_utc):
@@ -198,7 +208,7 @@ class BtcDemoBudgetOwnerV3(PortfolioCapitalReservationBudgetOwnerV1):
         )
 
         with self._lock:
-            self.require_bounded_demo_risk_window_v1()
+            registration = self.require_bounded_demo_risk_window_v1()
             _need(self._store.head == expected_durable_head, "RESERVATION_DURABLE_HEAD_CHANGED")
             _need(
                 self._admitted
@@ -304,4 +314,5 @@ class BtcDemoBudgetOwnerV3(PortfolioCapitalReservationBudgetOwnerV1):
                 absolute_movement_cost_observation=absolute_movement_cost_observation,
                 evaluated_at_utc=evaluated_at_utc,
                 reason_code="BTC_DEMO_TESTNET_RESERVED",
+                demo_registration=registration,
             )

@@ -6,6 +6,8 @@ from hashlib import sha256
 import json
 import re
 
+CLOSE_CONFIRMATION_TIMEOUT_SECONDS = 120
+
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 
 
