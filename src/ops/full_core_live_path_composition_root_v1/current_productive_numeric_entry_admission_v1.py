@@ -9,11 +9,63 @@ from src.learning.deterministic_decision_outcome_v0.capture_v0 import (
     bind_capture_session_v0,
     reset_capture_session_v0,
 )
-from trading.master_v2.double_play_entry_exit_policy_v0 import TradingGate
+from trading.master_v2.double_play_composition_matrix_v1 import CompositionSelectedSide
+from trading.master_v2.double_play_entry_exit_policy_v0 import (
+    DecisionOutcome,
+    ExistingPositionSide,
+    PositionState,
+    TradingGate,
+)
+from trading.master_v2.double_play_state import (
+    LONG_ARMED_POLICY_STATES,
+    SHORT_ARMED_POLICY_STATES,
+    SideState,
+)
 from trading.master_v2.survival_numeric_admission_v1 import (
     admit_survival_numeric_inputs_v1,
     admit_survival_numeric_policy_v1,
 )
+
+
+SLOT3_DEMO_FLAT_ENTRY_POLICY_VERSION = "slot3_demo_flat_entry_v1"
+
+
+def _bind_flat_demo_entry(inp, preview):
+    # Only the delegated flat-entry replay gets a decision-local armed side.
+    # The canonical post-cycle handoff still receives the original host SideState.
+    if (
+        inp.policies.entry_exit.policy_version != SLOT3_DEMO_FLAT_ENTRY_POLICY_VERSION
+        or inp.layered_core_authority_seal is None
+        or inp.position_state is not PositionState.FLAT_RECONCILED
+        or inp.existing_position_side is not ExistingPositionSide.NONE
+        or not inp.venue_flat
+        or not preview.replay_pass
+    ):
+        return inp
+    intermediate = preview.intermediate
+    if intermediate.entry_exit_decision.decision_outcome is not DecisionOutcome.NO_ACTION:
+        return inp
+    comp = intermediate.composition_result
+    if (
+        comp.selected_side is CompositionSelectedSide.SHORT
+        and inp.side_state in LONG_ARMED_POLICY_STATES
+    ):
+        assessment, armed = comp.bear_assessment_ref, SideState.SHORT_ARMED_NEUTRAL_START
+    elif (
+        comp.selected_side is CompositionSelectedSide.LONG
+        and inp.side_state in SHORT_ARMED_POLICY_STATES
+    ):
+        assessment, armed = comp.bull_assessment_ref, SideState.LONG_ARMED_NEUTRAL_START
+    else:
+        return inp
+    if assessment is None or assessment.status != "confirmed":
+        return inp
+    material = [inp.input_digest, comp.semantic_digest, inp.side_state.value, armed.value]
+    return replace(
+        inp,
+        side_state=armed,
+        input_digest=hashlib.sha256(json.dumps(material).encode()).hexdigest(),
+    )
 
 
 def _restricted_input(inp, policy, reasons):
@@ -83,4 +135,7 @@ def _prepare_current_productive_numeric_entry_v1(inp, *, replay_runner):
     reasons = tuple(dict.fromkeys(blocked))
     if reasons:
         return _restricted_input(inp, policy, reasons), None, reasons
+    bound = _bind_flat_demo_entry(inp, preview)
+    if bound is not inp:
+        return bound, None, ()
     return inp, preview if inp.regime_bull_bear_switch_evidence_path is None else None, ()

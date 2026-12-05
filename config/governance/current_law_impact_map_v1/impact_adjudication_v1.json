@@ -2004,5 +2004,6 @@
   "increment_reason_slot4_shadow_single_start": "Single-session Slot 4 Shadow entry consumes the published lane selection and the existing observation authorization. Adds an offline start-path test and documents the independent slot entry points.",
   "increment_reason_slot3_unsent_recovery": "Slot 3 Demo recovery releases a bound entry hold only with evidence that submit never occurred and requires a fresh entry decision. Ambiguous submits retain the hold. No runtime authorization.",
   "increment_reason_slot3_expired_close": "Separate post-expiry Slot 3 Demo settlement of a verified unsent entry with fresh flat account evidence and restartable no-entry confirmation. No new entry or runtime authorization.",
-  "increment_reason_eth_revision_binding": "ETH research binds the scheduled workflow and registered research checkout separately, verifies the sealed ZIP pair before measurement and carries both revisions into the Meta evidence chain."
+  "increment_reason_eth_revision_binding": "ETH research binds the scheduled workflow and registered research checkout separately, verifies the sealed ZIP pair before measurement and carries both revisions into the Meta evidence chain.",
+  "increment_reason_slot3_flat_demo_entry": "Only the card-reviewed flat Slot 3 Demo opening uses its confirmed composition to bind the decision-local armed side after numeric admission. The frozen replay consumes the bound input. The canonical position lifecycle consumes its original host SideState. Runtime authorization effect is NONE."
 }

@@ -1173,8 +1173,32 @@ SLOT3_CARD_SOURCES_DELTAS = {
 }
 
 
+SLOT3_FLAT_ENTRY_DELTAS = {
+    "src/ops/first_entry_mark_clock_v2.py": (
+        "29919bc54e22662e059659fa5c2a775f0a0f495c269129fa390d89ac7834a588",
+        "44caaef4b43eee779c3335388e7bf98dbcde93dff8d2d3e90b09762bf880342c",
+    ),
+    "src/ops/full_core_live_path_composition_root_v1/current_productive_master_v2_runtime_cycle_v1.py": (
+        "e1652f2d9b9ba6e3e3a6388a8eb977392cbb5c7869ddd78c4b717dd32eb5836e",
+        "57f99e331367f6cb0edff72a4328f80da1a01a9592484eed5b03c12ab7848c62",
+    ),
+    "src/ops/full_core_live_path_composition_root_v1/current_productive_numeric_entry_admission_v1.py": (
+        "b643de101aa462b245bd99162812a29d1b8e1a4772ca7063f6106346c1f8510e",
+        "368a644f4ddd3eea0818c5886a44d2e28f7b8f851a78ac30e7fa341e2252e27e",
+    ),
+    "tests/ops/test_btc_testnet_entry_card_binding_v1.py": (
+        "bbcdd9e8e884cab45c5467530b244f3ddcc169f0770591303c1754bcf3c23790",
+        "b2485b61a949f0c5a096080764b24c2d7db90e8cfb0d6d32292aad4553f22cdc",
+    ),
+}
+
+
 def _nonlive_path_isolation_successor(root, parent):
-    card_sources_successor = all(
+    flat_entry_successor = all(
+        (root / path).is_file() and hashlib.sha256((root / path).read_bytes()).hexdigest() == after
+        for path, (_, after) in SLOT3_FLAT_ENTRY_DELTAS.items()
+    )
+    card_sources_successor = flat_entry_successor or all(
         (root / path).is_file() and hashlib.sha256((root / path).read_bytes()).hexdigest() == after
         for path, (_, after) in SLOT3_CARD_SOURCES_DELTAS.items()
     )
@@ -1216,6 +1240,8 @@ def _nonlive_path_isolation_successor(root, parent):
         parent = _exact_double_play_successor(parent, SLOT3_ENTRY_INVENTORY_DELTAS)
     if card_sources_successor:
         parent = _exact_double_play_successor(parent, SLOT3_CARD_SOURCES_DELTAS)
+    if flat_entry_successor:
+        parent = _exact_double_play_successor(parent, SLOT3_FLAT_ENTRY_DELTAS)
     return parent
 
 

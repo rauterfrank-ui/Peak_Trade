@@ -1419,7 +1419,7 @@
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "0f6e0e85451f7c665679af282366ee3358d03bd81cc7d0f468a8592d0dba0be3"
+      "sha256": "ce39fc7869f0017abfdbaa542344f6ba54d5885083c028eb88950936a54b0266"
     },
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.md",
@@ -1464,7 +1464,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "4d2751900be06b61e657229606bc50127e2216856a13a7616514aa261cda2d53"
+      "sha256": "753e7134c9caf8fbe9c7fbec81fd4a91f1d9e32f2c2dcc9ef4828475695574d0"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -1669,7 +1669,7 @@
     {
       "path": "docs/system_atlas/policy_projection.py",
       "before_sha256": "b5ff5f54be5d0318df986e8569f233f8b09149822fe9c4e1f2fdaa922f2163ac",
-      "sha256": "b8eb76859b5ecb2fb181211a048264ffcf9bf22afe319da0eaaa536d5dbc3056"
+      "sha256": "81234ee05c7de5ab2f0358676400586f1effe033c83283a120e78d6b60e938d2"
     },
     {
       "path": "docs/system_atlas/source/current-files.jsonl.gz",
@@ -3634,7 +3634,7 @@
     {
       "path": "src/ops/first_entry_mark_clock_v2.py",
       "before_sha256": null,
-      "sha256": "29919bc54e22662e059659fa5c2a775f0a0f495c269129fa390d89ac7834a588"
+      "sha256": "44caaef4b43eee779c3335388e7bf98dbcde93dff8d2d3e90b09762bf880342c"
     },
     {
       "path": "src/ops/full_core_live_path_composition_root_v1/capital_admission_v1.py",
@@ -3754,7 +3754,7 @@
     {
       "path": "src/ops/full_core_live_path_composition_root_v1/current_productive_master_v2_runtime_cycle_v1.py",
       "before_sha256": "e27fab1fb95999d8033e2c586fbc3c3a9deadf969fa53a5d582583728bf61e75",
-      "sha256": "e1652f2d9b9ba6e3e3a6388a8eb977392cbb5c7869ddd78c4b717dd32eb5836e"
+      "sha256": "57f99e331367f6cb0edff72a4328f80da1a01a9592484eed5b03c12ab7848c62"
     },
     {
       "path": "src/ops/full_core_live_path_composition_root_v1/current_productive_mv2_capital_context_rebind_v1.py",
@@ -3774,7 +3774,7 @@
     {
       "path": "src/ops/full_core_live_path_composition_root_v1/current_productive_numeric_entry_admission_v1.py",
       "before_sha256": null,
-      "sha256": "b643de101aa462b245bd99162812a29d1b8e1a4772ca7063f6106346c1f8510e"
+      "sha256": "368a644f4ddd3eea0818c5886a44d2e28f7b8f851a78ac30e7fa341e2252e27e"
     },
     {
       "path": "src/ops/full_core_live_path_composition_root_v1/current_productive_one_shot_fresh_envelope_permit_mint_durable_consume_and_post_join_v1.py",
@@ -6084,7 +6084,7 @@
     {
       "path": "tests/ops/test_btc_testnet_entry_card_binding_v1.py",
       "before_sha256": null,
-      "sha256": "bbcdd9e8e884cab45c5467530b244f3ddcc169f0770591303c1754bcf3c23790"
+      "sha256": "b2485b61a949f0c5a096080764b24c2d7db90e8cfb0d6d32292aad4553f22cdc"
     },
     {
       "path": "tests/ops/test_btc_testnet_net_reversal_cost_v1.py",
