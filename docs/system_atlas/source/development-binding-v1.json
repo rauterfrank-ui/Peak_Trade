@@ -3184,7 +3184,7 @@
     {
       "path": "src/ops/btc_demo_net_reversal_pretrade_v1.py",
       "before_sha256": null,
-      "sha256": "d924e484ffc8599741aa2f2e3531cecb411d53ae08e7d8c3bc3e2bb94c2c1e49"
+      "sha256": "dda20f11664be71d8b793a8027f68f346bb4590fe1f56f88e9d6fffdb2aa7fa9"
     },
     {
       "path": "src/ops/btc_demo_offline_trading_host_v1.py",
@@ -4524,7 +4524,7 @@
     {
       "path": "src/ops/portfolio_capital_reservation_budget_v1/entry_execution_cost_v1.py",
       "before_sha256": null,
-      "sha256": "b30a46ca44babb95ab7ca0839d8003167002a507fad808e65cc9dc7c0c933cfe"
+      "sha256": "a11dddf3582e114b73cf1dbf535642ee1a263de9a9326662b2d8bc992dfc8e9f"
     },
     {
       "path": "src/ops/portfolio_capital_reservation_budget_v1/execution_v1.py",
@@ -5984,7 +5984,7 @@
     {
       "path": "tests/ops/test_btc_demo_bounded_host_v1.py",
       "before_sha256": null,
-      "sha256": "a1337d73cafd136807d5351236dac85dc0529162cf60725903c19098943ba158"
+      "sha256": "fb94c3409d0fce54851c5bee542120424fa80def8fdba2ce34b093a00bcc6397"
     },
     {
       "path": "tests/ops/test_btc_demo_budget_readback_v1.py",

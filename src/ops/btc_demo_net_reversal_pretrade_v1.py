@@ -98,7 +98,10 @@ class BtcDemoNetReversalPretradeV1:
             opening_observation=opening,
             evaluated_at_utc=now,
         )
-        funding = cost.FundingCostObservationV1.capture_v1(**base, source=rows["funding"])
+        funding = replace(
+            cost.FundingCostObservationV1.capture_v1(**base, source=rows["funding"]),
+            btc_demo_reversal_clock_v1=True,
+        )
         from src.ops.portfolio_capital_reservation_budget_v1.absolute_movement_cost_v1 import (
             EntryPublicMarkSourceV1,
         )
