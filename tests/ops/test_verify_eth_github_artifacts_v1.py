@@ -97,6 +97,9 @@ def pair(tmp_path, monkeypatch, capsys):
             str(packet),
         ],
     )
+    active = metadata(checker.MINUTES, "eth-minutes", 11, FIRST - 2 * eth.MINUTE, FIRST, b"")["run"]
+    active.update(status="in_progress", conclusion=None)
+    monkeypatch.setattr(checker, "api", lambda path: active)
     checker.main()
     binding = capsys.readouterr().out.strip()
     minutes = tmp_path / "minute"
@@ -345,3 +348,66 @@ sleep() { :; }
     )
     assert result.returncode == (0 if available else 1)
     assert ("found=true" in output.read_text()) == available
+
+
+@pytest.mark.parametrize("matching", [False, True])
+def test_december_four_handoff(pair, tmp_path, monkeypatch, matching):
+    """The skipped December 4 run and a scheduled first attempt at the planned revision."""
+    loc, *_ = pair
+    plan = eth.read_v1(loc.root / "plan.json")
+    plan.update(
+        registered="2026-12-04T00:25:17.157653Z",
+        start="2026-12-04T18:31:00+00:00",
+        revision="f479ec2a98ef05a542cbd544ba74cdcf6ecf10d1",
+    )
+    root = tmp_path / "december-four"
+    eth.publish_v1(root / "plan.json", plan)
+    loc = eth.ShadowResearchArchiveV1(loc.original_run, root, eth.digest_v1(plan))
+    owner = eth._owner(loc.original_run, root)
+    eth.publish_v1(
+        owner.safe_path_v1("registration.json"),
+        {
+            "original": str(loc.original_run),
+            "registered": plan["registered"],
+            "plan": loc.plan_digest,
+        },
+    )
+    monkeypatch.setattr(eth, "_revision", lambda: plan["revision"])
+    now = pd.Timestamp("2026-12-04T18:17:03Z")
+    monkeypatch.setattr(eth, "_now", lambda: now.isoformat())
+    run_id = 47396054309
+    run = metadata(checker.MINUTES, "eth-minutes", run_id, now, now, b"")["run"]
+    run.update(head_sha="84e148c53b9a8771d6eb60f18ffe7414cde90986", conclusion="skipped")
+    if matching:
+        run.update(head_sha=plan["revision"], status="in_progress", conclusion=None)
+
+    def github(path):
+        if path.startswith("workflows/"):
+            return {"workflow_runs": [run]}
+        assert path == f"runs/{run_id}"
+        return run
+
+    monkeypatch.setattr(checker, "api", github)
+    published = []
+
+    def release(args, check):
+        assert check and args[:4] == [
+            "gh",
+            "release",
+            "create",
+            f"eth-minute-research-plan-{run_id}",
+        ]
+        path = Path(args[4])
+        assert path.name == f"run-{run_id}.json"
+        published.append(eth.read_v1(path))
+
+    monkeypatch.setattr(checker.subprocess, "run", release)
+    if matching:
+        binding = checker.handoff(loc)
+        assert published[0]["plan"] == plan
+        assert eth.digest_v1(published[0]["binding"]) == binding
+        assert published[0]["binding"]["minute_run_id"] == run_id
+    else:
+        with pytest.raises(ValueError, match="ETH_GITHUB_RUN_REVISION"):
+            checker.handoff(loc)
+        assert not published and not owner.safe_path_v1("github-plan.json").exists()

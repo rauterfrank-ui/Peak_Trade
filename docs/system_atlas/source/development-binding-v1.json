@@ -2444,7 +2444,7 @@
     {
       "path": "scripts/ops/verify_eth_github_artifacts_v1.py",
       "before_sha256": null,
-      "sha256": "e9a5f6b7174d1a56eb8a6bcac28022e09f1a20d37d4cf6d36a5411a34cd76310"
+      "sha256": "e12f2659b073fdf81e4280ee89812306afcd45ca105554cb6bb998ca41d13826"
     },
     {
       "path": "scripts/ops/verify_from_registry.sh",
@@ -7299,7 +7299,7 @@
     {
       "path": "tests/ops/test_verify_eth_github_artifacts_v1.py",
       "before_sha256": null,
-      "sha256": "d01f91c47682a7f6125567927f5fbb999b0d0f2cced5ee50af46fc5396af6d66"
+      "sha256": "b5e9673b21dc638da8d2f7b4b32c36e6ba4b03d2ea28b8294d7affc5a6ab380d"
     },
     {
       "path": "tests/ops/test_verify_registry_pointer_artifacts_smoke.py",
