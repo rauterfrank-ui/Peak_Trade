@@ -1173,8 +1173,36 @@ SLOT3_CARD_SOURCES_DELTAS = {
 }
 
 
+SLOT3_FLAT_ENTRY_DELTAS = {
+    "src/ops/first_entry_mark_clock_v2.py": (
+        "29919bc54e22662e059659fa5c2a775f0a0f495c269129fa390d89ac7834a588",
+        "44caaef4b43eee779c3335388e7bf98dbcde93dff8d2d3e90b09762bf880342c",
+    ),
+    "src/ops/full_core_live_path_composition_root_v1/current_productive_master_v2_runtime_cycle_v1.py": (
+        "e1652f2d9b9ba6e3e3a6388a8eb977392cbb5c7869ddd78c4b717dd32eb5836e",
+        "fe6ab71092819669b63f2db5dbbc080134e2185b144740a60d8de1f4287cbc1a",
+    ),
+    "src/trading/master_v2/integrated_offline_trading_logic_replay_v1.py": (
+        "cccf8b939970f63a46db19e88e2a91c087ba76f22cde2fa3e85684f143147254",
+        "edc1a23074a9326ca9309274de0985e51727c229ef67f8ea065994bfed8a58c6",
+    ),
+    "tests/ops/test_btc_testnet_entry_card_binding_v1.py": (
+        "bbcdd9e8e884cab45c5467530b244f3ddcc169f0770591303c1754bcf3c23790",
+        "a60c78346b048bdaf454f1331f7098cd18dc64fbc2c0ac2652031368333dd1ae",
+    ),
+    "tests/trading/master_v2/test_double_play_entry_exit_policy_v0.py": (
+        "ca99e040a47e2bc818f515b9a1a28608d469accdbebe95d6e467d613d7849e24",
+        "7dc36ec6bb69ec476669af80ce7b291d4a90aaf452bcb41786435b43908213cc",
+    ),
+}
+
+
 def _nonlive_path_isolation_successor(root, parent):
-    card_sources_successor = all(
+    flat_entry_successor = all(
+        (root / path).is_file() and hashlib.sha256((root / path).read_bytes()).hexdigest() == after
+        for path, (_, after) in SLOT3_FLAT_ENTRY_DELTAS.items()
+    )
+    card_sources_successor = flat_entry_successor or all(
         (root / path).is_file() and hashlib.sha256((root / path).read_bytes()).hexdigest() == after
         for path, (_, after) in SLOT3_CARD_SOURCES_DELTAS.items()
     )
@@ -1216,6 +1244,8 @@ def _nonlive_path_isolation_successor(root, parent):
         parent = _exact_double_play_successor(parent, SLOT3_ENTRY_INVENTORY_DELTAS)
     if card_sources_successor:
         parent = _exact_double_play_successor(parent, SLOT3_CARD_SOURCES_DELTAS)
+    if flat_entry_successor:
+        parent = _exact_double_play_successor(parent, SLOT3_FLAT_ENTRY_DELTAS)
     return parent
 
 
