@@ -141,8 +141,8 @@ from trading.master_v2.double_play_entry_exit_policy_v0 import (
 )
 from trading.master_v2.double_play_futures_input import FuturesMarketType
 from trading.master_v2.double_play_state import SideState
+from .current_productive_numeric_entry_admission_v1 import SLOT3_DEMO_FLAT_ENTRY_POLICY_VERSION
 from trading.master_v2.integrated_offline_trading_logic_replay_v1 import (
-    SLOT3_DEMO_FLAT_ENTRY_POLICY_VERSION,
     IntegratedOfflineReplayInputV1,
     IntegratedOfflineReplayResultV1,
     _side_state_to_entry_exit_direction,

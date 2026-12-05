@@ -1419,7 +1419,7 @@
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "e5f9dc9b07c7e304875184b581638009d96cd325d81164c13f4bc465be6895db"
+      "sha256": "ce39fc7869f0017abfdbaa542344f6ba54d5885083c028eb88950936a54b0266"
     },
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.md",
@@ -1464,7 +1464,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "b27ff42abd6b870a2599543cea9365d532627e2368bf9d551eccc97d523443a8"
+      "sha256": "753e7134c9caf8fbe9c7fbec81fd4a91f1d9e32f2c2dcc9ef4828475695574d0"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -1669,7 +1669,7 @@
     {
       "path": "docs/system_atlas/policy_projection.py",
       "before_sha256": "b5ff5f54be5d0318df986e8569f233f8b09149822fe9c4e1f2fdaa922f2163ac",
-      "sha256": "2825f0374c91d02f074bb8cd221a1092c2b7696a302c2e9c886d4920b24bcec9"
+      "sha256": "81234ee05c7de5ab2f0358676400586f1effe033c83283a120e78d6b60e938d2"
     },
     {
       "path": "docs/system_atlas/source/current-files.jsonl.gz",
@@ -3754,7 +3754,7 @@
     {
       "path": "src/ops/full_core_live_path_composition_root_v1/current_productive_master_v2_runtime_cycle_v1.py",
       "before_sha256": "e27fab1fb95999d8033e2c586fbc3c3a9deadf969fa53a5d582583728bf61e75",
-      "sha256": "fe6ab71092819669b63f2db5dbbc080134e2185b144740a60d8de1f4287cbc1a"
+      "sha256": "57f99e331367f6cb0edff72a4328f80da1a01a9592484eed5b03c12ab7848c62"
     },
     {
       "path": "src/ops/full_core_live_path_composition_root_v1/current_productive_mv2_capital_context_rebind_v1.py",
@@ -3774,7 +3774,7 @@
     {
       "path": "src/ops/full_core_live_path_composition_root_v1/current_productive_numeric_entry_admission_v1.py",
       "before_sha256": null,
-      "sha256": "b643de101aa462b245bd99162812a29d1b8e1a4772ca7063f6106346c1f8510e"
+      "sha256": "368a644f4ddd3eea0818c5886a44d2e28f7b8f851a78ac30e7fa341e2252e27e"
     },
     {
       "path": "src/ops/full_core_live_path_composition_root_v1/current_productive_one_shot_fresh_envelope_permit_mint_durable_consume_and_post_join_v1.py",
@@ -5037,11 +5037,6 @@
       "sha256": "9ad4fc09e61e38375c635042c5f8e0fc238e257ee8eb945714553f359b20e81c"
     },
     {
-      "path": "src/trading/master_v2/integrated_offline_trading_logic_replay_v1.py",
-      "before_sha256": "cccf8b939970f63a46db19e88e2a91c087ba76f22cde2fa3e85684f143147254",
-      "sha256": "edc1a23074a9326ca9309274de0985e51727c229ef67f8ea065994bfed8a58c6"
-    },
-    {
       "path": "src/trading/master_v2/integrated_vs_scenario_replay_full_system_parity_harness_v0.py",
       "before_sha256": "0526835913d62efa3c33a08cda7557f03ee8d7918311c9794611314fa90ba68c",
       "sha256": "4d63799f7dd0d619bc760924a9efd2190bf01fd37c9065ddbc8a92324037a29b"
@@ -6089,7 +6084,7 @@
     {
       "path": "tests/ops/test_btc_testnet_entry_card_binding_v1.py",
       "before_sha256": null,
-      "sha256": "a60c78346b048bdaf454f1331f7098cd18dc64fbc2c0ac2652031368333dd1ae"
+      "sha256": "b2485b61a949f0c5a096080764b24c2d7db90e8cfb0d6d32292aad4553f22cdc"
     },
     {
       "path": "tests/ops/test_btc_testnet_net_reversal_cost_v1.py",
@@ -7460,11 +7455,6 @@
       "path": "tests/trading/master_v2/test_double_play_asymmetric_dynamic_scope_recovery_v1.py",
       "before_sha256": "36314cdd45aeb60090d927086d36c63b5f00e62ac7360d56a935b5ea3e7d81bf",
       "sha256": "cc1977fe1bbaf8aad7f900610005de283e0a0bf6a3859233b1974ed5f88393ae"
-    },
-    {
-      "path": "tests/trading/master_v2/test_double_play_entry_exit_policy_v0.py",
-      "before_sha256": "ca99e040a47e2bc818f515b9a1a28608d469accdbebe95d6e467d613d7849e24",
-      "sha256": "7dc36ec6bb69ec476669af80ce7b291d4a90aaf452bcb41786435b43908213cc"
     },
     {
       "path": "tests/trading/master_v2/test_full_canonical_system_backtest_parity_gap_assessment_contract_v0.py",

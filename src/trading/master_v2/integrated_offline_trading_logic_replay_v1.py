@@ -1371,35 +1371,6 @@ def resolve_integrated_scope_adverse_exit_signal_v0(
     return passthrough_signal
 
 
-SLOT3_DEMO_FLAT_ENTRY_POLICY_VERSION = "slot3_demo_flat_entry_v1"
-
-
-def bind_slot3_demo_entry_direction_v1(
-    inp: DoublePlayEntryExitPolicyInputV0,
-) -> DoublePlayEntryExitPolicyInputV0:
-    """Bind the card-reviewed opening side before hashing the input to the policy."""
-    if (
-        inp.policy_version != SLOT3_DEMO_FLAT_ENTRY_POLICY_VERSION
-        or inp.position_state is not PositionState.FLAT_RECONCILED
-        or inp.existing_position_side is not ExistingPositionSide.NONE
-        or not inp.venue_flat
-        or inp.direction_state
-        not in (EntryExitDirectionState.LONG_ARMED, EntryExitDirectionState.SHORT_ARMED)
-    ):
-        return inp
-
-    comp = inp.composition_result
-    if comp.selected_side is CompositionSelectedSide.LONG:
-        assessment, direction = comp.bull_assessment_ref, EntryExitDirectionState.LONG_ARMED
-    elif comp.selected_side is CompositionSelectedSide.SHORT:
-        assessment, direction = comp.bear_assessment_ref, EntryExitDirectionState.SHORT_ARMED
-    else:
-        return inp
-    if assessment is None or assessment.status != "confirmed" or direction is inp.direction_state:
-        return inp
-    return replace(inp, direction_state=direction)
-
-
 def resolve_integrated_reversal_preparation_entry_exit_binding_v0(
     composition_result: DoublePlayCompositionResultV1,
     inp: IntegratedOfflineReplayInputV1,
@@ -2047,7 +2018,6 @@ def run_integrated_offline_trading_logic_replay_v1(
         explicit_blocked_reasons=(),
         policy_version=inp.policies.entry_exit.policy_version,
     )
-    entry_exit_inp = bind_slot3_demo_entry_direction_v1(entry_exit_inp)
     entry_exit_inp = replace(
         entry_exit_inp,
         input_digest=compute_entry_exit_policy_input_digest(entry_exit_inp),

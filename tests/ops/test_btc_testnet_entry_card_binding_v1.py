@@ -91,9 +91,49 @@ def test_second_btc_hit_requires_its_own_card_review(runtime_case, monkeypatch):
     assert hits() == 1
     advance_mark()
     expected = "enter_long" if side == "BUY" else "enter_short"
-    with pytest.raises(ReservationReached, match=f"^{expected}$"):
-        runtime.step_v1()
+    from src.ops.instrument_card_input_observation_v1 import observe_instrument_card_input_v1
+
+    captured = []
+    with observe_instrument_card_input_v1(captured.append):
+        with pytest.raises(ReservationReached, match=f"^{expected}$"):
+            runtime.step_v1()
     assert venue.post_count == 0
+    _check_opposite_flat_arm(captured[-1], expected)
+
+
+def _check_opposite_flat_arm(inp, expected):
+    from dataclasses import replace
+    from src.ops.full_core_live_path_composition_root_v1.current_productive_numeric_entry_admission_v1 import (
+        prepare_current_productive_numeric_entry_v1,
+    )
+    from trading.master_v2.double_play_state import SideState
+    from trading.master_v2.integrated_offline_trading_logic_replay_v1 import (
+        run_integrated_offline_trading_logic_replay_v1 as replay,
+        _side_state_to_entry_exit_direction,
+    )
+
+    opposite = (
+        SideState.SHORT_ARMED_NEUTRAL_START
+        if expected == "enter_long"
+        else SideState.LONG_ARMED_NEUTRAL_START
+    )
+    prior = replace(
+        inp, side_state=opposite, direction_state=_side_state_to_entry_exit_direction(opposite)
+    )
+    baseline = replay(prior).intermediate
+    assert baseline.entry_exit_decision.decision_outcome.value == "no_action"
+    bound, cached, failures = prepare_current_productive_numeric_entry_v1(
+        prior, replay_runner=replay
+    )
+    assert not failures and cached is None and bound.input_digest != prior.input_digest
+    final = replay(bound).intermediate
+    assert final.entry_exit_decision.decision_outcome.value == expected
+    assert baseline.composition_result == final.composition_result
+    assert (
+        baseline.directional_confirmation_progress_after
+        == final.directional_confirmation_progress_after
+    )
+    assert prior.side_state is opposite
 
 
 def test_recovered_btc_first_hit_requires_retained_card(runtime_case, monkeypatch):

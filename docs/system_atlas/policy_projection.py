@@ -1180,19 +1180,15 @@ SLOT3_FLAT_ENTRY_DELTAS = {
     ),
     "src/ops/full_core_live_path_composition_root_v1/current_productive_master_v2_runtime_cycle_v1.py": (
         "e1652f2d9b9ba6e3e3a6388a8eb977392cbb5c7869ddd78c4b717dd32eb5836e",
-        "fe6ab71092819669b63f2db5dbbc080134e2185b144740a60d8de1f4287cbc1a",
+        "57f99e331367f6cb0edff72a4328f80da1a01a9592484eed5b03c12ab7848c62",
     ),
-    "src/trading/master_v2/integrated_offline_trading_logic_replay_v1.py": (
-        "cccf8b939970f63a46db19e88e2a91c087ba76f22cde2fa3e85684f143147254",
-        "edc1a23074a9326ca9309274de0985e51727c229ef67f8ea065994bfed8a58c6",
+    "src/ops/full_core_live_path_composition_root_v1/current_productive_numeric_entry_admission_v1.py": (
+        "b643de101aa462b245bd99162812a29d1b8e1a4772ca7063f6106346c1f8510e",
+        "368a644f4ddd3eea0818c5886a44d2e28f7b8f851a78ac30e7fa341e2252e27e",
     ),
     "tests/ops/test_btc_testnet_entry_card_binding_v1.py": (
         "bbcdd9e8e884cab45c5467530b244f3ddcc169f0770591303c1754bcf3c23790",
-        "a60c78346b048bdaf454f1331f7098cd18dc64fbc2c0ac2652031368333dd1ae",
-    ),
-    "tests/trading/master_v2/test_double_play_entry_exit_policy_v0.py": (
-        "ca99e040a47e2bc818f515b9a1a28608d469accdbebe95d6e467d613d7849e24",
-        "7dc36ec6bb69ec476669af80ce7b291d4a90aaf452bcb41786435b43908213cc",
+        "b2485b61a949f0c5a096080764b24c2d7db90e8cfb0d6d32292aad4553f22cdc",
     ),
 }
 
