@@ -1193,8 +1193,40 @@ SLOT3_FLAT_ENTRY_DELTAS = {
 }
 
 
+SLOT3_DEMO_FUNDING_WINDOW_DELTAS = {
+    "src/ops/btc_demo_bounded_host_v1.py": (
+        "d8e51f048fb9971544e1c35b2fc8655baf88473b1789c406ddfc6901d7c998a5",
+        "cd5a404b09b7273e4a9a88028ae3b666439d0794adfc1ce3bdfb27e5dc53dfbd",
+    ),
+    "src/ops/btc_demo_budget_owner_v3.py": (
+        "8289f6d3fefb6a8485dbc6c28862a19515a07c59ece751588ddba353527b6b0b",
+        "ea550898ba56c35de51396a6357f29b07c57c6a9ae48687c9a19d057d82773f1",
+    ),
+    "src/ops/btc_demo_session_control_v1.py": (
+        "53398c8707509d6a0739507e7d1ba666588e5610c90872513d5927cc40bf9dd0",
+        "fce6da0628c86f9b31bc3ad3507da488d87ebd0f7a1329e1113f5afbeedd8007",
+    ),
+    "src/ops/btc_demo_testnet_entry_reservation_v1.py": (
+        "ff1b42ee88ba4982374cbcf27a83c33165442e3dc9b4fd41481a4a628fe795f3",
+        "411b82017a9fb14e74e13e1c69fc6b15c13d74ad6652afbb1fd144d12583d7a8",
+    ),
+    "src/ops/portfolio_capital_reservation_budget_v1/absolute_movement_cost_v1.py": (
+        "884b78578b6e30e56cc94280cdd02d8abd389e7ec9e82152d65d67aa5023aaaa",
+        "fec34b7d6e4d74e05d49bc5b8c1b0e45a82925ad9b0efc4f295b9f42ca6d9aa0",
+    ),
+    "tests/ops/test_btc_demo_bounded_host_v1.py": (
+        "1102debb3d89e34ebbaec8e834b32b89255bad2a24a104de4edf4fe9f207a4de",
+        "a751ca14d47dc5f8ec2163874fd72265636c5d2aa2609cd1132ff6631551fd8a",
+    ),
+}
+
+
 def _nonlive_path_isolation_successor(root, parent):
-    flat_entry_successor = all(
+    funding_window_successor = all(
+        (root / path).is_file() and hashlib.sha256((root / path).read_bytes()).hexdigest() == after
+        for path, (_, after) in SLOT3_DEMO_FUNDING_WINDOW_DELTAS.items()
+    )
+    flat_entry_successor = funding_window_successor or all(
         (root / path).is_file() and hashlib.sha256((root / path).read_bytes()).hexdigest() == after
         for path, (_, after) in SLOT3_FLAT_ENTRY_DELTAS.items()
     )
@@ -1242,6 +1274,8 @@ def _nonlive_path_isolation_successor(root, parent):
         parent = _exact_double_play_successor(parent, SLOT3_CARD_SOURCES_DELTAS)
     if flat_entry_successor:
         parent = _exact_double_play_successor(parent, SLOT3_FLAT_ENTRY_DELTAS)
+    if funding_window_successor:
+        parent = _exact_double_play_successor(parent, SLOT3_DEMO_FUNDING_WINDOW_DELTAS)
     return parent
 
 

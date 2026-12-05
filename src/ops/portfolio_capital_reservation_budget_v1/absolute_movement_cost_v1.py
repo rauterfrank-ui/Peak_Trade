@@ -6,7 +6,7 @@ No resizing, ranking, independent state writer, or Survival-ratio conversion.
 """
 
 from dataclasses import asdict, dataclass, replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from fractions import Fraction
 import json
 from pathlib import Path
@@ -256,7 +256,58 @@ def _public_mark_inputs(raw, *, sizing):
     return sorted(marks, key=lambda row: int(row.event_timestamp))
 
 
-def assess_absolute_movement_cost_v1(observation, *, sizing, evaluated_at_utc=None):
+def _demo_entry_comparison(registration, sizing, values):
+    """Price the bounded entry horizon while retaining the full provision in sizing."""
+    from src.ops.btc_demo_session_control_v1 import (
+        BoundedDemoSessionRegistrationV1,
+        CLOSE_CONFIRMATION_TIMEOUT_SECONDS,
+        utc_v1,
+    )
+
+    if type(registration) is not BoundedDemoSessionRegistrationV1:
+        raise ValueError("BTC_DEMO_MOVEMENT_REGISTRATION_REQUIRED")
+    registration.validate_v1()
+    funding = json.loads(sizing.funding_cost_binding.receipt_json)
+    source = cost.FundingCostObservationV1.from_dict_v1(
+        json.loads(sizing.funding_cost_binding.observation_json)
+    )
+    if not (
+        source.btc_demo_entry_clock_v3
+        and funding["account_identity"] == registration.account_identity
+        and funding["canonical_id"] == registration.instrument_id
+        and funding["slot_id"] == registration.lane_id
+        and funding["native_id"] == registration.native_id
+        and funding["cycle_id"].rpartition(":market:")[0] == registration.session_id
+        and utc_v1(registration.started_at_utc)
+        <= utc_v1(funding["evaluated_at_utc"])
+        < utc_v1(registration.deadline_utc)
+    ):
+        raise ValueError("BTC_DEMO_MOVEMENT_SESSION_MISMATCH")
+    close_end = utc_v1(registration.deadline_utc) + timedelta(
+        seconds=CLOSE_CONFIRMATION_TIMEOUT_SECONDS
+    )
+    horizon_ms = (close_end - datetime(1970, 1, 1, tzinfo=timezone.utc)) // timedelta(
+        milliseconds=1
+    )
+    includes_funding = funding["upcoming_funding_time_ms"] <= horizon_ms
+    comparison = values["opening"] + values["closing"]
+    if includes_funding:
+        comparison += values["funding"]
+    return comparison, dict(
+        schema="btc_demo_entry_movement_cost_receipt.v1",
+        rule="OBSERVED_MOVEMENT_GT_OPEN_CLOSE_AND_FUNDING_THROUGH_CLOSE_WINDOW",
+        demo_registration=asdict(registration),
+        demo_registration_digest=registration.digest_v1(),
+        close_window_end_utc=close_end.isoformat(),
+        upcoming_funding_time_ms=funding["upcoming_funding_time_ms"],
+        funding_in_movement_comparison=includes_funding,
+        movement_comparison_costs_native_money=_rational(comparison),
+    )
+
+
+def assess_absolute_movement_cost_v1(
+    observation, *, sizing, evaluated_at_utc=None, demo_registration=None
+):
     if type(observation) is not AbsoluteMovementCostObservationV1:
         raise ValueError("MOVEMENT_TYPED_OBSERVATION_REQUIRED")
     now = evaluated_at_utc or observation.evaluated_at_utc
@@ -324,7 +375,10 @@ def assess_absolute_movement_cost_v1(observation, *, sizing, evaluated_at_utc=No
     )
     movement = exact_amplitude * native_notional
     total_cost = sum((values[key] for key in ("opening", "closing", "funding")), Fraction(0))
-    if movement <= total_cost:
+    comparison, demo_receipt = total_cost, {}
+    if demo_registration is not None:
+        comparison, demo_receipt = _demo_entry_comparison(demo_registration, sizing, values)
+    if movement <= comparison:
         raise ValueError("MOVEMENT_OBSERVED_AMPLITUDE_DOES_NOT_EXCEED_ROUNDTRIP_COSTS")
     receipt = dict(
         schema="absolute_movement_cost_receipt.v1",
@@ -362,6 +416,7 @@ def assess_absolute_movement_cost_v1(observation, *, sizing, evaluated_at_utc=No
             schema="absolute_movement_cost_receipt.v2",
             original_public_facts_digest=public_digest,
         )
+    receipt.update(demo_receipt)
     return receipt
 
 
@@ -387,8 +442,17 @@ class AbsoluteMovementCostBindingV1:
         observation = AbsoluteMovementCostObservationV1.from_dict_v1(
             json.loads(self.observation_json)
         )
+        receipt = json.loads(self.receipt_json)
+        registration = None
+        if receipt.get("schema") == "btc_demo_entry_movement_cost_receipt.v1":
+            from src.ops.btc_demo_session_control_v1 import BoundedDemoSessionRegistrationV1
+
+            registration = BoundedDemoSessionRegistrationV1(**receipt["demo_registration"])
         result = assess_absolute_movement_cost_v1(
-            observation, sizing=sizing, evaluated_at_utc=evaluated_at_utc
+            observation,
+            sizing=sizing,
+            evaluated_at_utc=evaluated_at_utc,
+            demo_registration=registration,
         )
         if self.receipt_json != canonical(result):
             raise ValueError("MOVEMENT_RETAINED_RECEIPT_MISMATCH")
@@ -400,9 +464,14 @@ class AbsoluteMovementCostBindingV1:
             raise ValueError("MOVEMENT_ORIGINAL_PUBLIC_FACTS_REQUIRED")
 
 
-def bind_absolute_movement_cost_v1(observation, *, sizing, evaluated_at_utc=None):
+def bind_absolute_movement_cost_v1(
+    observation, *, sizing, evaluated_at_utc=None, demo_registration=None
+):
     receipt = assess_absolute_movement_cost_v1(
-        observation, sizing=sizing, evaluated_at_utc=evaluated_at_utc
+        observation,
+        sizing=sizing,
+        evaluated_at_utc=evaluated_at_utc,
+        demo_registration=demo_registration,
     )
     return AbsoluteMovementCostBindingV1(
         observation_json=canonical(observation.to_dict_v1()),

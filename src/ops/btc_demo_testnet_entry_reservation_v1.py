@@ -375,6 +375,7 @@ def reserve_btc_demo_costed_hold_locked_v1(
     evaluated_at_utc,
     fixture_source_digest=None,
     reason_code,
+    demo_registration=None,
 ):
     """Reuse typed risk, cost and journal primitives after source-specific admission."""
     from src.ops.portfolio_capital_reservation_budget_v1.sizing_binding_v1 import (
@@ -438,6 +439,7 @@ def reserve_btc_demo_costed_hold_locked_v1(
         absolute_movement_cost_observation,
         sizing=sizing,
         evaluated_at_utc=evaluated_at_utc,
+        demo_registration=demo_registration,
     )
     sizing = ReservationSizingBindingV1.from_dict_v1(
         replace(sizing, absolute_movement_cost_binding=movement).to_dict_v1()
