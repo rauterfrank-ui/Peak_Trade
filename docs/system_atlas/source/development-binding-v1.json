@@ -7192,9 +7192,14 @@
       "sha256": "7940d037793682577524785af160afda6db8e0db566923c55001a9bb5a0812fa"
     },
     {
+      "path": "tests/ops/test_slot2_paper_dns_recovery_v1.py",
+      "before_sha256": null,
+      "sha256": "7f05c628c9600a6ffea99091525a2abb8f61cc3c56517999bd205644997b2ffb"
+    },
+    {
       "path": "tests/ops/test_slot2_paper_v1.py",
       "before_sha256": null,
-      "sha256": "a8a1f7423c1a255cdb805c0840dad5509d2e3450f976620b8112f5245d61f873"
+      "sha256": "e0d4cea2073e868831901f1a0aa79b4b769c22a554d386b5f4e8103bf424696d"
     },
     {
       "path": "tests/ops/test_slot3_demo_dns_recovery_v1.py",
