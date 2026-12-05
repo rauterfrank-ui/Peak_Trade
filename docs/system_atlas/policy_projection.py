@@ -1057,10 +1057,38 @@ SLOT2_PAPER_POSITION_AGE_DELTAS = {
 }
 
 
+SLOT3_BTC_FUNDING_DELTAS = {
+    "src/ops/btc_demo_entry_reservation_v1.py": (
+        "2dcf4e3d9f89a12bd1ac72f811fdcf18db90eb861100b30ec2806265e415f1ab",
+        "6c9ad498c89c6e5ca8ef1977753266fb9b6795e96bed0895535c07b2bc274dfb",
+    ),
+    "src/ops/btc_demo_net_reversal_pretrade_v1.py": (
+        "d924e484ffc8599741aa2f2e3531cecb411d53ae08e7d8c3bc3e2bb94c2c1e49",
+        "dda20f11664be71d8b793a8027f68f346bb4590fe1f56f88e9d6fffdb2aa7fa9",
+    ),
+    "src/ops/portfolio_capital_reservation_budget_v1/entry_execution_cost_v1.py": (
+        "ee234792e4761bc002f4d777887c7894194421006f5f9778d66fa272df69fd87",
+        "a11dddf3582e114b73cf1dbf535642ee1a263de9a9326662b2d8bc992dfc8e9f",
+    ),
+    "tests/ops/test_btc_demo_bounded_host_v1.py": (
+        "a1337d73cafd136807d5351236dac85dc0529162cf60725903c19098943ba158",
+        "fb94c3409d0fce54851c5bee542120424fa80def8fdba2ce34b093a00bcc6397",
+    ),
+    "tests/ops/test_btc_demo_entry_reservation_v1.py": (
+        "e003896cfb836e00b68d64fc6af94f8dd6dbf0e3ebe635075a752345b2b4ec12",
+        "9d7adcdcc3360e53737b37d456d50537ae4dfc19eeaf0ee9b5ca441070ff959b",
+    ),
+}
+
+
 def _nonlive_path_isolation_successor(root, parent):
+    funding_successor = all(
+        (root / path).is_file() and hashlib.sha256((root / path).read_bytes()).hexdigest() == after
+        for path, (_, after) in SLOT3_BTC_FUNDING_DELTAS.items()
+    )
     if (root / "src/ops/nonlive_write_paths_v1.py").is_file():
         parent = _exact_double_play_successor(parent, NONLIVE_PATH_ISOLATION_DELTAS)
-        if any(
+        if funding_successor or any(
             (root / path).is_file()
             and hashlib.sha256((root / path).read_bytes()).hexdigest() == after
             for path, (_, after) in BTC_TESTNET_G17_RESTART_DELTAS.items()
@@ -1070,6 +1098,8 @@ def _nonlive_path_isolation_successor(root, parent):
                 parent = _exact_double_play_successor(parent, BTC_TESTNET_CARD_ENTRY_DELTAS)
     if (root / "scripts/ops/slot2_paper_v1.py").is_file():
         parent = _exact_double_play_successor(parent, SLOT2_PAPER_POSITION_AGE_DELTAS)
+    if funding_successor:
+        parent = _exact_double_play_successor(parent, SLOT3_BTC_FUNDING_DELTAS)
     return parent
 
 
