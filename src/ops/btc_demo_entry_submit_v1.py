@@ -150,6 +150,52 @@ class BtcDemoEntryPostContextV1:
             raise ValueError("BTC_DEMO_ENTRY_SUBMIT_PATH_INVALID")
         return root
 
+    def retain_post_result_v1(self, result, *, permit_id):
+        """Bind the transport observation to the consumed plan before recovery starts."""
+        from src.ops.full_core_live_path_composition_root_v1.external_effect_permit_durable_consume_v1 import (
+            load_external_effect_durable_consume_v1,
+        )
+        from src.ops.full_core_live_path_composition_root_v1.full_core_post_response_to_ack_mapper_v1 import (
+            classify_full_core_post_result_v1,
+        )
+        from src.ops.full_core_live_path_composition_root_v1.natural_enter_cross_session_outcome_closure_v1.retention_v1 import (
+            immutable_json_v1,
+        )
+
+        root = self.store_root_v1()
+        record = load_external_effect_durable_consume_v1(store_root=root)["record"]
+        identity = record["execution_identity"]
+        if (
+            record["permit_id"] != permit_id
+            or record["envelope_digest"] != self.envelope.envelope_digest
+            or identity["clordid"] != self.envelope.client_order_id
+            or identity["portfolio_reservation_id"] != self.reservation_id
+            or identity["execution_environment"] != "TESTNET"
+            or record["transport_attempt"]["phase"] != "MAY_HAVE_SENT"
+            or record["post_count"] != 1
+            or not result.post_attempted
+        ):
+            raise ValueError("BTC_DEMO_ENTRY_POST_RESULT_BINDING_MISMATCH")
+        classification = classify_full_core_post_result_v1(
+            result=result,
+            sent_clordid=self.envelope.client_order_id,
+            transport_error=result.transport_error_class,
+        )
+        immutable_json_v1(
+            root / "post-result.json",
+            dict(
+                schema="btc_demo_entry_post_result.v1",
+                envelope_digest=self.envelope.envelope_digest,
+                reservation_id=self.reservation_id,
+                permit_id=permit_id,
+                submit_attempt_id=identity["submit_attempt_id"],
+                client_order_id=self.envelope.client_order_id,
+                socket_boundary_at_utc=record["transport_attempt"]["socket_boundary_at_utc"],
+                transport=asdict(result),
+                classification=classification,
+            ),
+        )
+
     def inspect_v1(self, *, envelope, signing_handle, claim=None, stage):
         from src.ops.btc_demo_offline_trading_host_v1 import BtcDemoOfflineTradingHostV1
         from src.ops.btc_demo_entry_reservation_v1 import _validate_sources

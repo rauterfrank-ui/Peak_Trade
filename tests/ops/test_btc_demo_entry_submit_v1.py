@@ -235,8 +235,15 @@ def send_btc_demo_entry_fixture_v1(case, outcome):
                 raise TimeoutError("offline uncertainty only")
             raw = json.dumps(
                 dict(
-                    code="0",
-                    data=[dict(ordId="91234", clOrdId=body["clOrdId"], sCode="0", sMsg="")],
+                    code="1" if outcome == "reject" else "0",
+                    data=[
+                        dict(
+                            ordId="" if outcome == "reject" else "91234",
+                            clOrdId=body["clOrdId"],
+                            sCode="51000" if outcome == "reject" else "0",
+                            sMsg="",
+                        )
+                    ],
                 )
             ).encode()
             yield SimpleNamespace(url=request.full_url, status=200, read=lambda: raw)
@@ -256,10 +263,27 @@ def send_btc_demo_entry_fixture_v1(case, outcome):
     return result
 
 
-@pytest.mark.parametrize("outcome", ["ack", "timeout"])
+@pytest.mark.parametrize("outcome", ["ack", "reject", "timeout"])
 def test_original_demo_entry_crosses_both_barriers_once_without_booking_a_fill(entry_send, outcome):
     case = entry_send
     send_btc_demo_entry_fixture_v1(case, outcome)
+    receipt = json.loads((case.context.store_root_v1() / "post-result.json").read_bytes())
+    assert receipt["reservation_id"] == case.rid
+    assert receipt["envelope_digest"] == case.envelope.envelope_digest
+    assert receipt["client_order_id"] == case.calls[0]["clOrdId"]
+    classified = receipt["classification"]
+    assert (
+        classified["classification"]
+        == {"ack": "ACKNOWLEDGED", "reject": "REJECTED", "timeout": "UNKNOWN"}[outcome]
+    )
+    assert not classified["fill_observed"] and not classified["resubmit_allowed"]
+    if outcome == "timeout":
+        assert classified["reason"] == "TIMEOUT_AFTER_POSSIBLE_SEND"
+        assert receipt["transport"]["http_status"] == 0
+    else:
+        assert receipt["transport"]["payload"]["data"][0]["sCode"] == (
+            "51000" if outcome == "reject" else "0"
+        )
     with pytest.raises(ValueError, match="ALREADY_CONSUMED"):
         execute_btc_demo_entry_post_v1(
             **case.args, opener_factory=lambda: pytest.fail("replay reached HTTP")
