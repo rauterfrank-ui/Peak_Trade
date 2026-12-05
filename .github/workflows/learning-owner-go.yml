@@ -2,7 +2,7 @@ name: Live and Learning owner approval
 on:
   pull_request:
     branches: [main]
-    types: [opened, synchronize, reopened, edited, ready_for_review]
+    types: [opened, synchronize, reopened, edited]
 permissions:
   contents: read
 concurrency:

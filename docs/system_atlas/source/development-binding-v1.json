@@ -14,12 +14,17 @@
     {
       "path": ".github/workflows/ai-model-cards-validate.yml",
       "before_sha256": "0287113e5c1ae1b1e44ced16e525585b5fdc6f18257e54d3c5d07c478db88ec4",
-      "sha256": "c73c32ff7278d084d8b5e990a19013e37341e2e17e7c20872be7b04f3a997510"
+      "sha256": "af4ba2c709c0ba12339a16960824fb57ce3ca869315c88997851b98862a53716"
     },
     {
       "path": ".github/workflows/aiops-promptfoo-evals.yml",
       "before_sha256": "36401551dfe8cc57aa7708268f039c264f4ab6eb74ab6e7acd8a6866d5af059a",
       "sha256": "c8fb5490ff4d82a7ad0c28d03eaa3368ce3467dd66523fc54b43d35b2bd408fc"
+    },
+    {
+      "path": ".github/workflows/audit.yml",
+      "before_sha256": "374e1d420fbfd466edb1a08d61e8b14e543b214e8cb96b611f425a4276e0a2d3",
+      "sha256": "1a112fcca45958f1651d52fb44fe2f471b0493c3b1247e4dd0219fc80aacfba4"
     },
     {
       "path": ".github/workflows/ci-export-pack-download-verify.yml",
@@ -32,19 +37,49 @@
       "sha256": "40b6662695e2b4f233665f6e10eefd563470762b393c47ebed346ad5d3b87442"
     },
     {
+      "path": ".github/workflows/ci-pr-merge-state-signal.yml",
+      "before_sha256": "d543e1513ac2a8aca69c0cd012c15306661f94714d14139cfc924eabf68679fb",
+      "sha256": "bccc59997774e1c3f0909692e437114998d3e092fafa9804aa8e5823b2b3ad03"
+    },
+    {
       "path": ".github/workflows/ci-scheduled-paper-and-export-smoke.yml",
       "before_sha256": "17a54423e639ddedf5ff1b28a02f81d271aafd4a953f9089792566eceb3db4e6",
       "sha256": "83c91d0b70b0c5ec0d54dc20f4a6c7cd977671bf8b04d4183c546ef62e6cbd96"
     },
     {
+      "path": ".github/workflows/ci-workflow-dispatch-guard.yml",
+      "before_sha256": "5db5e651711f8f7be1c1ef30844357526a2f9b3a20f1ae94bd4693d3fdb679a1",
+      "sha256": "752a786669300399813bacf8dd30b6089513ff395533f8aa68945f300313e202"
+    },
+    {
+      "path": ".github/workflows/ci.yml",
+      "before_sha256": "6b1cb2f9ced888576477bafb66647ff0c1e8ec58d24140686116385098c831b0",
+      "sha256": "940e3a58fb5a0c6d34dd094a9b002d80c565ec0577af580809c4ed6472d5c56a"
+    },
+    {
+      "path": ".github/workflows/docs-token-policy-gate.yml",
+      "before_sha256": "4581fddeb973feb983eeebece565a086c4444ba63082be2f3c41e6fd17b71249",
+      "sha256": "6ccbb57a6011703e3fe5e3435b6a8759b292edb556a3b2c5869044324f61bf69"
+    },
+    {
+      "path": ".github/workflows/docs_diff_guard_policy_gate.yml",
+      "before_sha256": "dda8b9eaee1cb0e6bfe3cadc16264cc41f5b733bc47155e6d1df1428b1bf49a4",
+      "sha256": "7a32066f1d5770ab17034d387d6b3df7f7d760ab8fd3dceabbb77b1e2895188a"
+    },
+    {
+      "path": ".github/workflows/docs_reference_targets_gate.yml",
+      "before_sha256": "6e94a8c8feeeecce5bedf9149d9812690f2d2e71a12ee1c81b7b68e1b8d10d8d",
+      "sha256": "9eb45ff779103cbdf1c1b69021ff1ec5ed654e4366dcdeaebc606ba09afde57d"
+    },
+    {
       "path": ".github/workflows/learning-owner-go.yml",
       "before_sha256": null,
-      "sha256": "f9a25edd78cd0bbdb7c3f79663a5b1dbab005ce59f9ef951e2c20db7b9c957b5"
+      "sha256": "a01e0535c336bac2315eb4598c7dc7f399f78347b2ee023b973a02f0d7e14d6e"
     },
     {
       "path": ".github/workflows/lint_gate.yml",
       "before_sha256": "5c6a9aba55c92e32b3257f89fd9b42dc5a414e459befcd08436050cd9d162323",
-      "sha256": "aaed87a6cb0aafa351942b6307a08b938894a860b8053cba9651be76952a473e"
+      "sha256": "61815d6cd6d1c0bf1c91d31ef42e0733d92f0016d50d8a27571255f8b5b4e84c"
     },
     {
       "path": ".github/workflows/map_currency_gate_v1.yml",
@@ -55,6 +90,16 @@
       "path": ".github/workflows/market_outlook_automation.yml",
       "before_sha256": "7e87e2fd3b869fe17141fce98b668bb0b2fa06324a4631c66131f6a07b454365",
       "sha256": "31deb8d1175cd39c139659d82c59f56788aa7f285ea8b0ee9e7fa94032c53547"
+    },
+    {
+      "path": ".github/workflows/merge-logs-sanity.yml",
+      "before_sha256": "7e006061ac4aac4db6784a5de8298281eb57321163c1f70cc642d6ebc2e0fcd4",
+      "sha256": "3493e44f13eed96987e16bd73c9884438dd5fe8d50307d2dae42262e0ba52722"
+    },
+    {
+      "path": ".github/workflows/optional-deps-gate.yml",
+      "before_sha256": "6e3ea186c568b0565101a1f6e16b48431b3d5cd6070f1b4b08524c6f721d21f7",
+      "sha256": "e8e61f739c1e2de4d7fcef0b2cd6716391b5e9ff7289a0b7b8cbede7c4a891be"
     },
     {
       "path": ".github/workflows/paper_session_audit_evidence.yml",
@@ -69,7 +114,17 @@
     {
       "path": ".github/workflows/policy_critic_gate.yml",
       "before_sha256": "0758799cbcd53d1e65bcf29f303ec82e5da82359a265515c2110549e601a44fb",
-      "sha256": "02ab098e5e637684b4b872013389c619ae7353b2fd18d6299842d33813f89f95"
+      "sha256": "c9a3afef458eab5d4e630679706dbe92d3045c5781a535818235e11f3738fd6c"
+    },
+    {
+      "path": ".github/workflows/policy_tracked_reports_guard.yml",
+      "before_sha256": "5034470ff71988981cbc3bcc85feab4418614d3eeb31339758fcf1c274f34a78",
+      "sha256": "ebff34714e278cd99010ff31bbd33fd8b48a239c4e99621b4999e4b613a3e9f3"
+    },
+    {
+      "path": ".github/workflows/pr-head-sha-required-checks-liveness-guard.yml",
+      "before_sha256": "025d19953f9c33b3c84a9c36f60afff972d80167fb6c8ee4ea6cdb52876e390d",
+      "sha256": "c260be05cda2b4252abee35e80c4d6d53efe96744f19f5101614301ccad668d3"
     },
     {
       "path": ".github/workflows/prbd-live-readiness-scorecard.yml",
@@ -105,6 +160,21 @@
       "path": ".github/workflows/test-health-automation.yml",
       "before_sha256": "6f8f1b4d501574228f91891b7ba9735552438ec2f247ae474119eecffde21aca",
       "sha256": "dfb2cef949cb7dc19f65ca0dc8ed39978744ce456616584efac11c30a99411bb"
+    },
+    {
+      "path": ".github/workflows/truth_gates_pr.yml",
+      "before_sha256": "6cb81fbed4d1e1895d8d8e4edeae5b03c36285ab1a6351abbef6a62a48f9896a",
+      "sha256": "5cbf9dfd7eecdbe44796cbe93af00663ec82aeed71396f6bd1289098ed4bf0bd"
+    },
+    {
+      "path": ".github/workflows/typecheck-mypy.yml",
+      "before_sha256": "88890cab6133360b6d80d67fb4b287a81063892d82d602cc0200fa8135b9ce15",
+      "sha256": "1217ae4e22f90262e8c3c4d4c88bab54838aa0d868a30e922d0299feeed0169a"
+    },
+    {
+      "path": ".github/workflows/typecheck-pyright.yml",
+      "before_sha256": "165f340d5bee241a7b6395d285028590af22076ee5e4a19376b6be44d4006910",
+      "sha256": "9988182060775bb548361711b1cb20f6b7e24deba730ac8ec57b72ee5aefe60e"
     },
     {
       "path": "config/governance/clean_core_seal_manifest_v1.json",
@@ -5135,6 +5205,11 @@
       "path": "tests/ci/test_ci_scheduled_paper_export_smoke_workflow_contract_v0.py",
       "before_sha256": "677d371601b806a172230d7563d4042de7735f7af95d40d45d9ca8542fb9daf9",
       "sha256": "89964900c3fb425044e3d99ee1f3a83753d5ad273fa6001a4e392bb46df41ded"
+    },
+    {
+      "path": "tests/ci/test_exact_head_ready_reuse.py",
+      "before_sha256": "e17fa8f9b48c12f20623ab8cefe55e1a62a6d3f825681b1c8749fa519f12b375",
+      "sha256": "29ca6fe53da3f9fc2148dcaf2a0aaa0db9de50c0251695449a209838ec80083c"
     },
     {
       "path": "tests/ci/test_paper_session_audit_evidence_workflow_contract_v0.py",

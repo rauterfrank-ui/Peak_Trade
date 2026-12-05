@@ -2,7 +2,7 @@ name: Docs Token Policy Gate
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened]
   merge_group:
   workflow_dispatch:
 

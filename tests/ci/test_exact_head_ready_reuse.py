@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 import pytest
+import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts" / "ci"))
 import exact_head_ready_reuse as reuse
@@ -433,9 +434,8 @@ def test_skipped_conclusion_not_success() -> None:
     assert classification == "NON_SUCCESS"
 
 
-def test_workflow_keeps_ready_trigger_and_no_job_level_if_on_tests() -> None:
+def test_ci_keeps_no_job_level_if_on_tests() -> None:
     ci = Path(".github/workflows/ci.yml").read_text(encoding="utf-8")
-    assert "ready_for_review" in ci
     assert "ready-exact-head-reuse" in ci
     assert "exact_head_ready_reuse.py" in ci
     # Contract: no job-level if on tests
@@ -562,12 +562,12 @@ def test_no_pull_request_target_or_write_permissions_or_base_sha_tooling() -> No
 
 
 def test_authenticated_exact_head_checkout_bootstrap() -> None:
-    """All five heavy workflows use isolated actions/checkout@v4 sparse bootstrap."""
+    """All five heavy workflows use the pinned sparse checkout bootstrap."""
     import re
 
     for path, text in _workflow_texts().items():
         assert "Checkout exact PR-head verifier" in text, path
-        assert "uses: actions/checkout@v4" in text, path
+        assert "uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09" in text, path
         assert "github.event.pull_request.head.repo.full_name" in text, path
         assert "ref: ${{ github.event.pull_request.head.sha }}" in text, path
         assert "path: .ready-reuse-head" in text, path
@@ -635,8 +635,17 @@ def test_ready_reuse_false_keeps_full_validation_steps() -> None:
     assert "needs.ready-exact-head-reuse.outputs.reuse != 'true'" in ci
 
 
-def test_ready_trigger_present_on_all_five_producer_workflows() -> None:
+def test_validation_workflows_do_not_repeat_on_ready() -> None:
+    for path in Path(".github/workflows").glob("*.y*ml"):
+        if path.name == "cursor_auto_automerge.yml":
+            continue
+        text = path.read_text(encoding="utf-8")
+        if "ready_for_review" in text:
+            events = yaml.load(text, Loader=yaml.BaseLoader)["on"]
+            assert "ready_for_review" not in events["pull_request"]["types"], path
+
+
+def test_producer_workflows_keep_read_permissions() -> None:
     for path, text in _workflow_texts().items():
-        assert "ready_for_review" in text, path
         assert "permissions:" in text, path
         assert "contents: read" in text, path
