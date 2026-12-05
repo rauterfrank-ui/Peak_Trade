@@ -59,6 +59,11 @@ class BtcDemoBoundedPostOwnerV1:
             self.authority.provision_v1()
         self._binding = self.authority.binding_digest_v1()
 
+    def revoke_unclaimed_entry_v1(self, envelope):
+        grant_id = "ENTER:" + envelope.envelope_digest
+        body = self.authority.revocation_signing_bytes_v1(grant_id)
+        self.authority.revoke_v1(grant_id, self._key.sign(body).signature, require_unclaimed=True)
+
     def authorization_v1(self, envelope, *, action, owner):
         from src.ops.btc_demo_budget_owner_v3 import BtcDemoBudgetOwnerV3
         from src.ops.btc_demo_session_control_v1 import validate_session_control_v1

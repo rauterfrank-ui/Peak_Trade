@@ -519,7 +519,11 @@ class BtcDemoRuntimeV1:
         links = self.owner.execution_links_v1(active_only=True)
         if any(link["phase"] == "SUBMIT_MAY_HAVE_OCCURRED" for link in links.values()):
             return self._occupied_v1()
-        if self.owner.stored_reservation_count_v1():
+        if links:
+            from src.ops.btc_demo_unsent_entry_recovery_v1 import cancel_unsent_entry_v1
+
+            return cancel_unsent_entry_v1(self, links)
+        if self.owner.has_entry_history_requiring_custody_v1():
             raise ValueError("BTC_DEMO_UNSENT_HOLD_REQUIRES_ORIGINAL_RECOVERY")
         from src.ops.btc_demo_entry_card_v1 import BtcEntryCardReviewV1
 
@@ -753,7 +757,7 @@ class BtcDemoRuntimeV1:
             reconcile_btc_demo_session_close_v1,
         )
 
-        if not self.owner.stored_reservation_count_v1():
+        if not self.owner.has_entry_history_requiring_custody_v1():
             from src.ops.btc_demo_runtime_no_entry_v1 import confirm_no_entry_v1
 
             return confirm_no_entry_v1(runtime=self)

@@ -22,6 +22,18 @@ from trading.master_v2.canonical_volatility_typed_runtime_producer_scaffold_v1 i
 )
 
 
+def _source_path(runtime, reservation_id):
+    original = runtime.root / "original-entry-g17-c1.json"
+    if (
+        not original.exists()
+        or json.loads(original.read_bytes())["reservation_id"] == reservation_id
+    ):
+        return original
+    # Preserve the first attempt's immutable evidence across a new decision.
+    envelope = runtime.owner.execution_links_v1()[reservation_id]["envelope"]["envelope_digest"]
+    return runtime.root / "testnet-state/LANE_3/entry-submit" / envelope / "opening-g17.json"
+
+
 def retain_original_entry_g17_for_c1_v1(runtime, reservation_id):
     raw = load_current_productive_sidestate_confirmation_cursor_v1(runtime.cursor)
     source = runtime.owner.execution_links_v1()[reservation_id]["plan_origin"]["core_cursor_source"]
@@ -36,11 +48,11 @@ def retain_original_entry_g17_for_c1_v1(runtime, reservation_id):
         purpose="HISTORICAL_FIRST_FILL_C1_PUBLICATION_ONLY",
     )
     packet["record_digest"] = digest(packet)
-    immutable_json_v1(runtime.root / "original-entry-g17-c1.json", packet)
+    immutable_json_v1(_source_path(runtime, reservation_id), packet)
 
 
 def read_original_entry_g17_for_c1_v1(runtime, reservation_id):
-    packet = json.loads((runtime.root / "original-entry-g17-c1.json").read_bytes())
+    packet = json.loads(_source_path(runtime, reservation_id).read_bytes())
     body = {k: v for k, v in packet.items() if k != "record_digest"}
     source = runtime.owner.execution_links_v1()[reservation_id]["plan_origin"]["core_cursor_source"]
     if (

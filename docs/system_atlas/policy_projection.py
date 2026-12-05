@@ -1081,8 +1081,56 @@ SLOT3_BTC_FUNDING_DELTAS = {
 }
 
 
+SLOT3_UNSENT_RECOVERY_DELTAS = {
+    "src/ops/btc_demo_bounded_post_owner_v1.py": (
+        "0335b92db8f77d9a4f019c51c82c31d5fcf8e5c2e3c9d5ef1e37eaea7f4e8813",
+        "4188c487bb9255103473dbc76b94f0d60d98c82ee254e9230ec7378930ca76ac",
+    ),
+    "src/ops/btc_demo_budget_owner_v3.py": (
+        "adb0479f5a6e10ab5da5f5b20ad5d780e62b92a17ccdfe393727c509f3911375",
+        "8289f6d3fefb6a8485dbc6c28862a19515a07c59ece751588ddba353527b6b0b",
+    ),
+    "src/ops/btc_demo_entry_c1_source_v1.py": (
+        "fcf2029753a365370340d373b644b30781b2112e145435fe8cf21e75a781324a",
+        "1ba0f068ec438d54592c221ae2d817c363daf5ba26ef377321bb8bde2150b43f",
+    ),
+    "src/ops/btc_demo_entry_reservation_v1.py": (
+        "6c9ad498c89c6e5ca8ef1977753266fb9b6795e96bed0895535c07b2bc274dfb",
+        "d14c0e1089912dc73e941a0aba4166f8f313c13c0f1ee96ba0d97c2111ee158d",
+    ),
+    "src/ops/btc_demo_runtime_no_entry_v1.py": (
+        "c9530b9e4ee446260cb9e87ea3cfd21a0cd2be664ea610b45876a9d8fdb18501",
+        "d3cf304963fa774f26e168f27a71f2b8230ff5a5a1879a64ab07da3770413bc4",
+    ),
+    "src/ops/btc_demo_runtime_v1.py": (
+        "ce0c1b2ca0c9959394dfbbbaa31f712b1a13305e6eefca4278766a1a3f7c6fed",
+        "539a0ba46a0049dc3bb45ed6d0540499d04fa1bada826f880c5a39d95cd6d889",
+    ),
+    "src/ops/btc_demo_unsent_entry_recovery_v1.py": (
+        None,
+        "9a10fb491c299dee143ce688e3477335add49601f95c7c66fd157a7b89febc4e",
+    ),
+    "src/ops/full_core_live_path_composition_root_v1/current_productive_shared_post_owner_authority_v1.py": (
+        "49e02ef30bc58a8ba4e15d375ef87c59e1f6e8c08b626bfa3abd29940b1aedf5",
+        "cdcf2c4336cfa3afe85b7f1038093398c5074905adc11672c54c4b62ea159968",
+    ),
+    "src/ops/portfolio_capital_reservation_budget_v1/contract_v1.py": (
+        "4040a0c32f151de2c59b9a52bd044aece2d055f0fc5f01c805dac05112cafc10",
+        "15c876fb14713f6eecaf71ac97ac4f43dea89cf35c2d10ec19954b2088e55861",
+    ),
+    "tests/ops/test_btc_demo_bounded_host_v1.py": (
+        "fb94c3409d0fce54851c5bee542120424fa80def8fdba2ce34b093a00bcc6397",
+        "ca4f12e2530ee6d3960e7ed961540ebf4dcdfdb3e8e5bac9b584ada5a17fe35b",
+    ),
+}
+
+
 def _nonlive_path_isolation_successor(root, parent):
-    funding_successor = all(
+    recovery_successor = all(
+        (root / path).is_file() and hashlib.sha256((root / path).read_bytes()).hexdigest() == after
+        for path, (_, after) in SLOT3_UNSENT_RECOVERY_DELTAS.items()
+    )
+    funding_successor = recovery_successor or all(
         (root / path).is_file() and hashlib.sha256((root / path).read_bytes()).hexdigest() == after
         for path, (_, after) in SLOT3_BTC_FUNDING_DELTAS.items()
     )
@@ -1100,6 +1148,8 @@ def _nonlive_path_isolation_successor(root, parent):
         parent = _exact_double_play_successor(parent, SLOT2_PAPER_POSITION_AGE_DELTAS)
     if funding_successor:
         parent = _exact_double_play_successor(parent, SLOT3_BTC_FUNDING_DELTAS)
+    if recovery_successor:
+        parent = _exact_double_play_successor(parent, SLOT3_UNSENT_RECOVERY_DELTAS)
     return parent
 
 

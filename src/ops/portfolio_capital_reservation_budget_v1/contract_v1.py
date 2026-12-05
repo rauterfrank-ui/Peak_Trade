@@ -136,6 +136,7 @@ class ReleaseReasonV1(str, Enum):
     RECONCILED_ENTRY_NO_FILL = "RECONCILED_ENTRY_NO_FILL"
     RECONCILED_POSITION_FLAT = "RECONCILED_POSITION_FLAT"
     SIZING_OR_ADMISSION_DENY = "SIZING_OR_ADMISSION_DENY"
+    VERIFIED_UNSENT_DEMO_ENTRY = "VERIFIED_UNSENT_DEMO_ENTRY"
     PLAN_FAILURE = "PLAN_FAILURE"
     EXPLICIT_CANCEL_BEFORE_EXTERNAL_EFFECT = "EXPLICIT_CANCEL_BEFORE_EXTERNAL_EFFECT"
     STALE_OR_INVALID_EPOCH = "STALE_OR_INVALID_EPOCH"
@@ -2514,6 +2515,8 @@ class PortfolioCapitalReservationBudgetOwnerV1:
             )
 
     def release_v1(self, reservation_id: str, *, reason: ReleaseReasonV1) -> ReserveResultV1:
+        if reason == ReleaseReasonV1.VERIFIED_UNSENT_DEMO_ENTRY:
+            return self._closed(("BTC_DEMO_VERIFIED_UNSENT_RECOVERY_REQUIRED",))
         if reason in {
             ReleaseReasonV1.RECONCILED_POSITION_FLAT,
             ReleaseReasonV1.RECONCILED_ENTRY_NO_FILL,

@@ -117,7 +117,7 @@ def reserve_btc_demo_entry_v1(host, *, cycle, batch, movement_input, clock):
     )
     _need(
         budget.budget_revision_ref_v1() == batch["budget_revision"]
-        and owner.stored_reservation_count_v1() == 0,
+        and not owner.has_entry_history_requiring_custody_v1(),
         "BTC_DEMO_FRESH_FIRST_ENTRY_REQUIRED",
     )
     policy = owner.entry_budget_policy_v1()
