@@ -37,6 +37,17 @@ def validate_no_entry_v1(owner, registration, receipt, *, check_disk=True):
         "proof_digest"
     ] != digest(body):
         raise ValueError("BTC_DEMO_NO_ENTRY_PROOF_DIGEST_MISMATCH")
+    validate_flat_inventory_v1(registration, receipt)
+    if check_disk:
+        disk = json.loads(
+            (owner._store.root.parents[2] / "no-entry-confirmation.json").read_bytes()
+        )
+        if disk != receipt:
+            raise ValueError("BTC_DEMO_NO_ENTRY_ORIGINAL_SOURCE_CHANGED")
+    return deepcopy(receipt)
+
+
+def validate_flat_inventory_v1(registration, receipt):
     reads = receipt["inventory_gets"]
     pending = futures_financial_pending_gets_v1()
     if set(reads) != {*FUTURES_FINANCIAL_BASE_GETS, *pending}:
@@ -71,13 +82,21 @@ def validate_no_entry_v1(owner, registration, receipt, *, check_disk=True):
         config[0].get("settleCcy"),
     ) != (registration.account_identity, "net_mode", "USDC"):
         raise ValueError("BTC_DEMO_NO_ENTRY_ACCOUNT_CHANGED")
-    if check_disk:
-        disk = json.loads(
-            (owner._store.root.parents[2] / "no-entry-confirmation.json").read_bytes()
-        )
-        if disk != receipt:
-            raise ValueError("BTC_DEMO_NO_ENTRY_ORIGINAL_SOURCE_CHANGED")
-    return deepcopy(receipt)
+
+
+def inventory_receipt_v1(runtime, observation, original):
+    receipt = dict(
+        registration_digest=runtime.registration.digest_v1(),
+        inventory_gets=original.gets,
+        started_at_utc=datetime.fromtimestamp(
+            observation.observed.event_time_unix, timezone.utc
+        ).isoformat(),
+        completed_at_utc=datetime.fromtimestamp(
+            observation.observed.wall_time_unix, timezone.utc
+        ).isoformat(),
+    )
+    receipt["proof_digest"] = digest(receipt)
+    return receipt
 
 
 def confirm_no_entry_v1(*, runtime):
@@ -101,19 +120,16 @@ def confirm_no_entry_v1(*, runtime):
             original = runtime.inventory.inspect_futures_financial_gets_v1(
                 observation, read_count=runtime.inventory.transport.read_count
             )
-            receipt = dict(
-                registration_digest=runtime.registration.digest_v1(),
-                inventory_gets=original.gets,
-                started_at_utc=datetime.fromtimestamp(
-                    observation.observed.event_time_unix, timezone.utc
-                ).isoformat(),
-                completed_at_utc=datetime.fromtimestamp(
-                    observation.observed.wall_time_unix, timezone.utc
-                ).isoformat(),
-            )
-            receipt["proof_digest"] = digest(receipt)
+            receipt = inventory_receipt_v1(runtime, observation, original)
             validate_no_entry_v1(owner, runtime.registration, receipt, check_disk=False)
-            immutable_json_v1(runtime.root / "no-entry-confirmation.json", receipt)
+            path = runtime.root / "no-entry-confirmation.json"
+            if path.exists():
+                # A crash can leave the immutable receipt ahead of the owner journal.
+                receipt = validate_no_entry_v1(
+                    owner, runtime.registration, json.loads(path.read_bytes())
+                )
+            else:
+                immutable_json_v1(path, receipt)
             owner._bounded_demo_session_control = dict(
                 deepcopy(control), phase="COMPLETED_NO_ENTRY", no_entry_receipt=receipt
             )
