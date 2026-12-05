@@ -4,7 +4,7 @@ on:
   workflow_dispatch: {}
 
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened]
     # NO paths filter at workflow level (required checks must always run)
   merge_group:
   push:
