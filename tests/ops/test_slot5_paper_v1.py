@@ -18,6 +18,7 @@ from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_market_v1 import 
 from src.ops.productive_futures_ranking_producer_v1.persistence_v1 import (
     load_and_validate_ranking_snapshot_v1,
 )
+from tests.ops._paper_dns_outage import OccupiedPaperDnsOutage
 from tests.ops import test_single_selected_future_runtime_binding_v1 as originals
 from tests.ops import test_zkp_lane1_paper_opening_v1 as markets
 from tests.ops.test_checked_lane_selection_publication_v1 import (
@@ -32,10 +33,10 @@ def files(root):
     return {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()}
 
 
-@pytest.mark.parametrize("direction", (1, -1))
+@pytest.mark.parametrize(("direction", "dns_gap"), [(1, False), (-1, False), (1, True)])
 @pytest.mark.usefixtures("n1_path_reservation")
 def test_independent_slot5_booking_funding_resume_reversal(
-    tmp_path, monkeypatch, capsys, direction
+    tmp_path, monkeypatch, capsys, direction, dns_gap
 ):
     def forbid_network(*args):
         pytest.fail("unexpected network connection")
@@ -98,9 +99,18 @@ def test_independent_slot5_booking_funding_resume_reversal(
     funding_cut = markets.C1 + 120
     occupied_steps = iter((30, 30, 31, 31))
 
+    outage = OccupiedPaperDnsOutage(root)
+
+    def advance_outage(seconds):
+        nonlocal now
+        now += seconds
+        elapsed[0] += seconds
+
     def capture(policy, *, label, output, slot, funding_reader=None):
         nonlocal step, now
         assert (slot.lane_id, slot.native_id) == ("LANE_5", "AKE-USDT-SWAP")
+        if dns_gap:
+            outage.poll(output, advance_outage)
         captures.append(label)
         preparing = "-opening-" in label
         if not preparing:
@@ -216,6 +226,8 @@ def test_independent_slot5_booking_funding_resume_reversal(
         cut.setattr(occupied, "immutable_json_v1", cut_after_funding)
         with pytest.raises(Interrupted):
             solo.main(start)
+    if dns_gap:
+        assert len(list((root / "public").glob("*/blocked.json"))) == 2
     journal = files(root / "funding")
     (record,) = [json.loads(data) for data in journal.values()]
     opening = json.loads((root / "opening-fill.json").read_bytes())
