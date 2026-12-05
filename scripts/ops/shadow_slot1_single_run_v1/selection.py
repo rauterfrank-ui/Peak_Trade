@@ -53,9 +53,9 @@ OBSERVATION_SECONDS = 120 * 60
 START_WINDOW_SECONDS = 120
 
 
-def selection_horizon(ranking_event, published):
+def selection_horizon(ranking_event, published, duration=OBSERVATION_SECONDS):
     event = datetime.fromisoformat(ranking_event.replace("Z", "+00:00")).timestamp()
-    return ceil(published + START_WINDOW_SECONDS + OBSERVATION_SECONDS) - event
+    return ceil(published + START_WINDOW_SECONDS + duration) - event
 
 
 def seed_record(config, assignment):

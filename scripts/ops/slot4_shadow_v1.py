@@ -33,7 +33,9 @@ def start(root, sources, *, duration, operator, approval):
         **sources,
     )
     assignment = read_ranked_run_slot_v1(cfg)
-    assignment.require_current_v1(time())
+    now = time()
+    assignment.require_current_v1(now)
+    assignment.require_current_v1(now + duration)
     cfg["shadow_entry_admission"] = dict(
         occupancy=assignment.reference(),
         selection_digest=assignment.selection.integrity_digest,
@@ -80,7 +82,10 @@ def start(root, sources, *, duration, operator, approval):
         root,
     )
     immutable_json_v1(root / "producer-gebunden.json", producer)
-    read_ranked_run_slot_v1(cfg).require_current_v1(time())
+    assignment = read_ranked_run_slot_v1(cfg)
+    now = time()
+    assignment.require_current_v1(now)
+    assignment.require_current_v1(now + duration)
     return subprocess.run(
         runner.command(producer["module"], producer["arguments"], producer["mode"]),
         cwd=runner.REPO,

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import platform
 import time
@@ -1001,14 +1002,18 @@ class WallclockSessionRuntimeV1:
             int(go.planned_duration_seconds),
             int(self.config.max_session_duration_seconds),
         )
-        if (
-            ranked_entry is not None
-            and ranked_entry.assignment.independent_shadow_session == session_id
-        ):
+        if ranked_entry is not None and ranked_entry.assignment.supports_net_reversal(session_id):
             ranked_entry.session_ends_at = self.started_wall + duration
             try:
-                ranked_entry.assignment.require_current_v1(self.started_wall)
-                ranked_entry.assignment.require_current_v1(ranked_entry.session_ends_at)
+                admission = ranked_entry.assignment
+                if admission.prepared_slot4_session == session_id:
+                    from src.ops.ranked_slot_run_source_v1 import read_shadow_entry_admission_v1
+
+                    admission = read_shadow_entry_admission_v1(
+                        json.loads(ranked_entry.config.read_bytes()), admission
+                    )
+                admission.require_current_v1(self.started_wall)
+                admission.require_current_v1(ranked_entry.session_ends_at)
             except ValueError as exc:
                 self._abort("INVARIANT_VIOLATION", str(exc))
                 return self._finalize_result(
