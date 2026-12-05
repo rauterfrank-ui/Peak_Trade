@@ -1464,7 +1464,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "46d4c32d640c5193b98ee239b6038b7180c175ed2b4d7ca63921fddd03b8848a"
+      "sha256": "3bd6df9aaeda70da1c229f211334f544bf3d4a37c5f9cb6140bea25f11478634"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
