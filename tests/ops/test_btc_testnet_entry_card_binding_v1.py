@@ -225,3 +225,69 @@ def test_btc_card_first_tick_accepts_open_trade_minute(runtime_case, monkeypatch
     assert runtime.step_v1()["core_status"] == "EVALUATED"
     assert load_current_productive_sidestate_confirmation_cursor_v1(runtime.cursor) is not None
     assert venue.post_count == 0
+
+
+@pytest.mark.parametrize("stale_source", [None, "index", "ticker", "book"])
+def test_entry_inventory_precedes_parallel_market_snapshot(runtime_case, monkeypatch, stale_source):
+    import json
+    from threading import Barrier, Event
+    from src.ops import btc_demo_runtime_v1 as module
+
+    runtime, start, venue = runtime_case
+    runtime.start_or_recover_v1(operator_start=start)
+    inventory_done = Event()
+    concurrent_reads = Barrier(3, timeout=5)
+    collect = module.collect_host_account_observation_v1
+    response = venue.response
+    prepare = runtime.first.prepare_entry_v1
+    labels = []
+
+    def inventory(**kwargs):
+        observation = collect(**kwargs)
+        venue.clock += 4.246
+        inventory_done.set()
+        return observation
+
+    def market(path, query):
+        rows = response(path, query)
+        label = {
+            "/api/v5/market/ticker": "ticker",
+            "/api/v5/market/books": "book",
+            "/api/v5/market/index-tickers": "index",
+        }.get(path)
+        if label and query.get("instId") != ["USDC-USD"]:
+            assert inventory_done.is_set()
+            concurrent_reads.wait()
+            labels.append(label)
+            if label == "book":
+                rows[0]["bids"][0][0] = str(venue.mark - Decimal("0.3"))
+                rows[0]["bids"][1][0] = str(venue.mark - Decimal("0.4"))
+            age_ms = 5001 if label == stale_source else 4800
+            rows[0]["ts"] = str(int(venue.clock * 1000) - age_ms)
+        return rows
+
+    def core(**kwargs):
+        observation = kwargs["observation"]
+        sources = kwargs["review_testnet_card"].snapshot["sources"]
+
+        def original(label):
+            return json.loads(bytes.fromhex(sources[label]["original_hex"]))["data"][0]
+
+        assert observation.bid_px == float(original("book")["bids"][0][0])
+        assert observation.ask_px == float(original("book")["asks"][0][0])
+        assert observation.index_tickers_payload["data"][0] == original("index")
+        assert observation.volume == float(original("ticker")["vol24h"])
+        return prepare(**kwargs)
+
+    monkeypatch.setattr(module, "collect_host_account_observation_v1", inventory)
+    monkeypatch.setattr(venue, "response", market)
+    monkeypatch.setattr(runtime.first, "prepare_entry_v1", core)
+    runtime.step_v1()
+    assert sorted(labels) == ["book", "index", "ticker"]
+    (review_path,) = runtime.root.glob("instrument-cards/LANE_3/versions/*/review.json")
+    review = json.loads(review_path.read_bytes())
+    if stale_source:
+        assert review["sides"] == {}
+        assert review["reasons"] == ["ZKP_PAPER_SOURCE_STALE_OR_FUTURE"]
+    else:
+        assert all(review["sides"][side]["eligible"] for side in ("BUY", "SELL"))
