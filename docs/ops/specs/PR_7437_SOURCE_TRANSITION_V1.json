@@ -1,13 +1,27 @@
 {
   "schema": "peaktrade.exact_source_transition.v1",
-  "pull_request": 7577,
-  "candidate_source_commit": "6769fca1bddbe44508be96335c8c8701d3d89ca2",
+  "pull_request": null,
+  "candidate_source_commit": "e3800f90b9573c29383d36a8f43c80e7776282a9",
   "runtime_authorization_effect": "NONE",
-  "operating_delta_sha256": "67e6971a6e842e05a03dd5a38beb3eb8463822eba97768ba77e61c693dd1c65f",
+  "operating_delta_sha256": "8ee09f8fca0d0d43e75c56d4a6c99a94b4a14a530a0f964dfa579de96305d95f",
   "operating_paths": [
+    "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
     "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
-    "src/ops/integrated_paper_shadow_observation_wallclock_session_execution_v1/session_runtime_v1.py"
+    "docs/system_atlas/policy_projection.py",
+    "src/ops/btc_demo_entry_reservation_v1.py",
+    "src/ops/btc_demo_net_reversal_pretrade_v1.py",
+    "src/ops/portfolio_capital_reservation_budget_v1/entry_execution_cost_v1.py",
+    "tests/ops/test_btc_demo_bounded_host_v1.py",
+    "tests/ops/test_btc_demo_entry_reservation_v1.py"
   ],
-  "n1_delta_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-  "n1_paths": []
+  "n1_delta_sha256": "e19de211830f05f308e719672dc30636a60ad0edd9949f4245b4bac2db2d774b",
+  "n1_paths": [
+    "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
+    "docs/system_atlas/policy_projection.py",
+    "src/ops/btc_demo_entry_reservation_v1.py",
+    "src/ops/btc_demo_net_reversal_pretrade_v1.py",
+    "src/ops/portfolio_capital_reservation_budget_v1/entry_execution_cost_v1.py",
+    "tests/ops/test_btc_demo_bounded_host_v1.py",
+    "tests/ops/test_btc_demo_entry_reservation_v1.py"
+  ]
 }
