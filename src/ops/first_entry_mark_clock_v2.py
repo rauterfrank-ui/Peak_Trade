@@ -334,6 +334,7 @@ def run_first_entry_mark_cycle_v2(
         # The BTC Demo entry observes the original decision in its lane ledger.
         cycle = run_current_productive_master_v2_runtime_cycle_v1(
             simulated_entry_sizing=True,
+            slot3_demo_card_entry=review_testnet_card is not None,
             bound_instrument=bound,
             cycle_id=lane_cycle_id,
             ddo_durable_evidence_ledger_path=ledger_path,

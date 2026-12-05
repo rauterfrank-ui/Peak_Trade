@@ -132,6 +132,7 @@ from trading.master_v2.double_play_composition_matrix_v1 import (
     PositionManagementContext,
 )
 from trading.master_v2.double_play_entry_exit_policy_v0 import (
+    SLOT3_DEMO_FLAT_ENTRY_POLICY_VERSION,
     EntryExitDirectionState,
     ExistingPositionSide,
     PolicySignalV0,
@@ -655,6 +656,7 @@ def run_current_productive_master_v2_runtime_cycle_v1(
     rotation_time_exit_only: bool = False,
     occupied_scope_mark: bool = False,
     simulated_entry_sizing: bool = False,
+    slot3_demo_card_entry: bool = False,
 ) -> CurrentProductiveMasterV2CycleResultV1:
     # Candidate admission only. Never turn an occupied-position cycle into a
     # discarded candidate or bypass its existing risk/exit/reconciliation path.
@@ -1148,6 +1150,19 @@ def run_current_productive_master_v2_runtime_cycle_v1(
             entry_hold=rotation_entry_hold,
             entry_hold_digest=rotation_entry_hold_digest,
         )
+    policies = _default_policies()
+    policy_versions = _policy_versions()
+    if slot3_demo_card_entry:
+        if not (checking_new_candidate and simulated_entry_sizing and not occupied_scope_mark):
+            raise ValueError("SLOT3_DEMO_CARD_ENTRY_REQUIRES_FLAT_DEMO")
+        policies = replace(
+            policies,
+            entry_exit=replace(
+                policies.entry_exit, policy_version=SLOT3_DEMO_FLAT_ENTRY_POLICY_VERSION
+            ),
+        )
+        policy_versions["entry_exit"] = policies.entry_exit.policy_version
+        input_material["entry_exit_policy"] = policies.entry_exit.policy_version
     input_digest = hashlib.sha256(str(sorted(input_material.items())).encode("utf-8")).hexdigest()
     replay_input = build_integrated_offline_replay_input_v1(
         replay_id=replay_id,
@@ -1203,9 +1218,9 @@ def run_current_productive_master_v2_runtime_cycle_v1(
         strategy_invalidation_signal=exit_signals["strategy_invalidation_signal"],
         hard_risk_reduction_signal=exit_signals["hard_risk_reduction_signal"],
         safety_exit_signal=exit_signals["safety_exit_signal"],
-        policies=_default_policies(),
+        policies=policies,
         component_versions=_component_versions(),
-        policy_versions=_policy_versions(),
+        policy_versions=policy_versions,
         config_digest=str(CANONICAL_DECISION_CONFIG_DIGEST),
         implementation_digest=IMPL_DIGEST,
         input_digest=input_digest,

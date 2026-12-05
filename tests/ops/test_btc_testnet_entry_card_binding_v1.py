@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 from decimal import Decimal
+import json
 
 import pytest
 
@@ -57,6 +58,9 @@ def test_second_btc_hit_requires_its_own_card_review(runtime_case, monkeypatch):
         pass
 
     def stop_before_reservation(*, entry, **kwargs):
+        frame = entry.cycle.outgoing_cursor.entry_assessment_frame
+        decision = json.loads(frame["components"]["entry"]["canonical"])
+        assert decision["policy_version"] == "slot3_demo_flat_entry_v1"
         raise ReservationReached(entry.cycle.decision_outcome)
 
     monkeypatch.setattr(runtime.first, "reserve_testnet_entry_v1", stop_before_reservation)

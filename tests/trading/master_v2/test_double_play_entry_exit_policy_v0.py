@@ -41,6 +41,7 @@ from trading.master_v2.double_play_composition_matrix_v1 import (
 from trading.master_v2.double_play_entry_exit_policy_v0 import (
     ENTRY_EXIT_POLICY_LAYER_VERSION,
     ENTRY_EXIT_POLICY_VERSION,
+    SLOT3_DEMO_FLAT_ENTRY_POLICY_VERSION,
     DecisionOutcome,
     DoublePlayEntryExitPolicyInputV0,
     DoublePlayEntryExitPolicyV0,
@@ -473,6 +474,27 @@ def test_2_flat_reconciled_short_admissible_enter_short() -> None:
     )
     assert d.decision_outcome is DecisionOutcome.ENTER_SHORT
     assert d.entry_eligibility is EntryEligibility.ELIGIBLE
+
+
+@pytest.mark.parametrize(
+    ("composition", "prior_side", "expected"),
+    [
+        (_long_selected_composition, EntryExitDirectionState.SHORT_ARMED, DecisionOutcome.ENTER_LONG),
+        (_short_selected_composition, EntryExitDirectionState.LONG_ARMED, DecisionOutcome.ENTER_SHORT),
+    ],
+)
+def test_slot3_demo_flat_entry_uses_confirmed_side(composition, prior_side, expected):
+    policy = DoublePlayEntryExitPolicyV0(policy_version=SLOT3_DEMO_FLAT_ENTRY_POLICY_VERSION)
+    inp = _policy_input(
+        composition_result=composition(),
+        direction_state=prior_side,
+        policy_version=policy.policy_version,
+    )
+    decision = evaluate_double_play_entry_exit_policy_v0(inp, policy)
+    assert decision.decision_outcome is expected
+    assert decision.previous_direction_state is prior_side
+    ordinary = _evaluate(composition_result=inp.composition_result, direction_state=prior_side)
+    assert ordinary.decision_outcome is DecisionOutcome.NO_ACTION
 
 
 def test_3_survival_fail_blocks_entry() -> None:
