@@ -328,3 +328,51 @@ def test_v3_cannot_reinterpret_a_generic_journal_as_demo(tmp_path):
         assert restored._store.head == head
     finally:
         restored.close()
+
+
+@pytest.mark.parametrize("event_age_ms", [120000, 120001, -1])
+def test_btc_entry_funding_publication_age(demo_entry, event_age_ms):
+    host, entry, reads, movement, instant, payloads = demo_entry
+    payloads["funding"]["data"][0]["ts"] = str(int(instant.timestamp() * 1000) - event_age_ms)
+    args = dict(entry=entry, reads=reads, movement_input=movement, clock=instant.timestamp)
+    if event_age_ms == 120000:
+        result, _ = host.reserve_testnet_entry_v1(**args)
+        assert result.disposition.value == "ADMITTED"
+    else:
+        reason = "ACQUISITION_STALE" if event_age_ms > 120000 else "ACQUISITION_TIME_IN_FUTURE"
+        with pytest.raises(ValueError, match=reason):
+            host.reserve_testnet_entry_v1(**args)
+        assert host.budget.owner.active_sum_v1() == 0
+
+
+def test_btc_funding_reader_keeps_five_second_get_limit_and_demo_scope(demo_entry):
+    from datetime import timedelta
+    from src.ops.portfolio_capital_reservation_budget_v1 import entry_execution_cost_v1 as cost
+
+    host, entry, reads, movement, instant, payloads = demo_entry
+    payloads["funding"]["data"][0]["ts"] = str(int(instant.timestamp() * 1000) - 75000)
+    result, _ = host.reserve_testnet_entry_v1(
+        entry=entry, reads=reads, movement_input=movement, clock=instant.timestamp
+    )
+    sizing = host.budget.owner._sizing_bindings[result.reservation.reservation_id]
+    observation = cost.FundingCostObservationV1.from_dict_v1(
+        json.loads(sizing.funding_cost_binding.observation_json)
+    )
+    assert observation.btc_demo_entry_clock_v3
+    source = json.loads(observation.source_json)
+
+    def assess(**source_changes):
+        return cost.assess_next_funding_cost_v1(
+            replace(observation, source_json=cost.canonical(source | source_changes)),
+            entry_binding=sizing.entry_cost_binding,
+            close_binding=sizing.close_cost_binding,
+            monetary_source=sizing.monetary_source,
+            applied_input=sizing.applied_input,
+            decision=sizing.decision,
+        )
+
+    assert assess(acquired_at_utc=(instant - timedelta(seconds=5)).isoformat())
+    with pytest.raises(ValueError, match="ACQUISITION_STALE"):
+        assess(acquired_at_utc=(instant - timedelta(milliseconds=5001)).isoformat())
+    with pytest.raises(ValueError, match="V3_BTC_DEMO_ENTRY_LANE_3_REQUIRED"):
+        assess(transport_class="OTHER")

@@ -754,3 +754,52 @@ def test_process_restart_after_second_booked_fill_consumes_next_mark_once(
         assert venue.post_count == 0
     finally:
         resume.close()
+
+
+@pytest.mark.parametrize("event_age_seconds", [60, 119, 121])
+def test_net_reversal_funding_age_through_booking(runtime_case, monkeypatch, event_age_seconds):
+    from src.ops.p5_productive_layered_core_authority_seam_v1.occupied_mark_state_v1 import (
+        restore_layered_core_episode_v1,
+    )
+
+    runtime, start, venue = runtime_case
+    runtime.start_or_recover_v1(operator_start=start)
+    for _ in range(8):
+        runtime.step_v1()
+        if venue.position is not None:
+            break
+        venue.clock += 2
+        venue.mark += venue.direction * Decimal(600)
+    assert venue.post_count == 1
+    (rid,) = runtime.owner.execution_links_v1(active_only=True)
+    opening = Decimal(venue.position["pos"])
+    response = venue.response
+
+    def publish(path, query):
+        rows = response(path, query)
+        if path.endswith("/funding-rate"):
+            rows[0]["ts"] = str(int(venue.clock * 1000) - 1000 * event_age_seconds)
+        return rows
+
+    monkeypatch.setattr(venue, "response", publish)
+    core = restore_layered_core_episode_v1(runtime.cursor)
+    side = 1 if opening > 0 else -1
+    venue.mark = Decimal(str(core.running_reference.reference_price_r_t)) - (
+        side * Decimal(str(core.scope.d_t)) * Decimal("1.5")
+    )
+    venue.clock += 2
+    outcome = runtime.step_v1()
+    if event_age_seconds > 120:
+        assert outcome == {"status": "OCCUPIED", "blocker": "ACQUISITION_STALE"}
+        assert venue.net_count == 0 and Decimal(venue.position["pos"]) == opening
+        assert runtime.owner.read_authenticated_net_reversal_v1(rid) is None
+        return
+
+    assert outcome["status"] == "AWAITING_CONFIRMED_NET_REVERSAL"
+    _, request = runtime._recovery_v1()
+    booking = runtime.owner.read_authenticated_net_reversal_v1(rid)
+    assert request.proof.reservation_id == rid
+    assert booking["envelope_digest"] == outcome["envelope_digest"] == request.proof.identity_digest
+    assert venue.net_count == 1
+    assert Decimal(booking["position_contracts"]) == Decimal(venue.position["pos"])
+    assert Decimal(booking["position_contracts"]) * opening < 0

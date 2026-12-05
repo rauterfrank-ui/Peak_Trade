@@ -5,7 +5,7 @@ and acquires the decision-bound batch through the scoped Demo reader.
 """
 
 from copy import deepcopy
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import datetime, timezone
 from decimal import Decimal
 from hashlib import sha256
@@ -185,7 +185,10 @@ def reserve_btc_demo_entry_v1(host, *, cycle, batch, movement_input, clock):
         opening_observation=opening,
         evaluated_at_utc=now,
     )
-    funding = cost.FundingCostObservationV1.capture_v1(**base, source=rows["funding"])
+    funding = replace(
+        cost.FundingCostObservationV1.capture_v1(**base, source=rows["funding"]),
+        btc_demo_entry_clock_v3=True,
+    )
     from src.ops.portfolio_capital_reservation_budget_v1.absolute_movement_cost_v1 import (
         EntryPublicMarkSourceV1,
     )
