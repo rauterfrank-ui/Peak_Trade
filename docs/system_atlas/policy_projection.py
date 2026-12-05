@@ -1297,8 +1297,36 @@ SLOT3_DEMO_PRIOR_SESSION_DELTAS = {
 }
 
 
+SLOT3_DEMO_PENDING_END_DELTAS = {
+    "scripts/ops/close_btc_demo_expired_unsent_v1.py": (
+        "7fe3af61346d5a863346aa158c2dc5983b1d2a8bb510ef93e646d18454adab81",
+        "3e51b428ea0d3f32c512256d9d386b4031da406f6dc14ef003ba1e88a6accd73",
+    ),
+    "src/ops/btc_demo_bounded_host_v1.py": (
+        "79097ee3258f5d600dc15567cf5a36251ca9b7a7dea42639de0bfe371fe6e511",
+        "84b3caa0f85b5280bbeeb5bf408671783d7569eb3a23c58a150e3b854880ccac",
+    ),
+    "src/ops/btc_demo_session_control_v1.py": (
+        "fce6da0628c86f9b31bc3ad3507da488d87ebd0f7a1329e1113f5afbeedd8007",
+        "531b2203ad85041171a6d716d5dc8279e616441ea43e0da54daccedf2f27fa61",
+    ),
+    "src/ops/btc_demo_session_pending_v1.py": (
+        None,
+        "98faa6fabc49d35079a257a9188b5fe9afd43f98c4146d3db50a7d65ad035a41",
+    ),
+    "tests/ops/test_btc_demo_bounded_host_v1.py": (
+        "2416e9647ba1cf730e5b92433f87cc6c7ba7f197e0100d0990625f71bfaf4111",
+        "569c171b471696f23faae72982afe49569070643acd547728dba26c156d9d0da",
+    ),
+}
+
+
 def _nonlive_path_isolation_successor(root, parent):
-    prior_session_successor = all(
+    pending_end_successor = all(
+        (root / path).is_file() and hashlib.sha256((root / path).read_bytes()).hexdigest() == after
+        for path, (_, after) in SLOT3_DEMO_PENDING_END_DELTAS.items()
+    )
+    prior_session_successor = pending_end_successor or all(
         (root / path).is_file() and hashlib.sha256((root / path).read_bytes()).hexdigest() == after
         for path, (_, after) in SLOT3_DEMO_PRIOR_SESSION_DELTAS.items()
     )
@@ -1370,6 +1398,8 @@ def _nonlive_path_isolation_successor(root, parent):
         parent = _exact_double_play_successor(parent, SLOT3_DEMO_POST_RECEIPT_DELTAS)
     if prior_session_successor:
         parent = _exact_double_play_successor(parent, SLOT3_DEMO_PRIOR_SESSION_DELTAS)
+    if pending_end_successor:
+        parent = _exact_double_play_successor(parent, SLOT3_DEMO_PENDING_END_DELTAS)
     return parent
 
 
