@@ -803,3 +803,57 @@ def test_net_reversal_funding_age_through_booking(runtime_case, monkeypatch, eve
     assert venue.net_count == 1
     assert Decimal(booking["position_contracts"]) == Decimal(venue.position["pos"])
     assert Decimal(booking["position_contracts"]) * opening < 0
+
+
+@pytest.mark.parametrize("claimed", [False, True])
+def test_unsent_entry_recovery_keeps_uncertain_claim_and_rechecks_entry(
+    runtime_case, monkeypatch, claimed
+):
+    from src.ops import btc_demo_runtime_v1 as module
+
+    runtime, start, venue = runtime_case
+    runtime.root.mkdir(mode=0o700)
+    runtime.start_or_recover_v1(operator_start=start)
+    original = module.execute_btc_demo_entry_post_v1
+
+    def interrupt(*, authorization, context, **kwargs):
+        if claimed:
+            authorization.consume_v1(
+                account=runtime.config["account_identity"],
+                action="ENTER",
+                envelope_digest=context.envelope.envelope_digest,
+                attempt_root=context.store_root_v1(),
+                execution_environment="TESTNET",
+            )
+        raise ValueError("OFFLINE_PRE_SEND_INTERRUPTION")
+
+    monkeypatch.setattr(module, "execute_btc_demo_entry_post_v1", interrupt)
+    for _ in range(15):
+        try:
+            runtime.step_v1()
+        except ValueError as exc:
+            assert str(exc) == "OFFLINE_PRE_SEND_INTERRUPTION"
+            break
+        venue.clock += 1
+        venue.mark += venue.direction * Decimal(600)
+    else:
+        pytest.fail("fixture did not reach the bound entry plan")
+    (rid,) = runtime.owner.execution_links_v1(active_only=True)
+    monkeypatch.setattr(module, "execute_btc_demo_entry_post_v1", original)
+    if claimed:
+        with pytest.raises(ValueError, match="BTC_DEMO_ENTER_CLAIM_EXISTS"):
+            runtime.step_v1()
+        assert rid in runtime.owner.execution_links_v1(active_only=True)
+        assert venue.post_count == 0
+        return
+    assert runtime.step_v1()["status"] == "UNSENT_ENTRY_CANCELLED"
+    assert runtime.owner.active_sum_v1() == 0 and venue.post_count == 0
+    venue.clock += 6
+    for _ in range(15):
+        venue.mark += venue.direction * Decimal(600)
+        venue.clock += 1
+        result = runtime.step_v1()
+        if result["status"] == "AWAITING_CONFIRMED_ENTRY":
+            assert result["reservation_id"] != rid and venue.post_count == 1
+            return
+    pytest.fail("fresh decision did not reach a new plan")

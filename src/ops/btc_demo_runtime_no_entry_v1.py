@@ -20,8 +20,7 @@ from src.ops.portfolio_capital_reservation_budget_v1.host_v1 import (
 
 def validate_no_entry_v1(owner, registration, receipt, *, check_disk=True):
     if (
-        owner._by_key
-        or owner._execution_links
+        owner.has_entry_history_requiring_custody_v1()
         or type(receipt) is not dict
         or set(receipt)
         != {
@@ -88,7 +87,7 @@ def confirm_no_entry_v1(*, runtime):
         if control["phase"] == "COMPLETED_NO_ENTRY":
             receipt = validate_no_entry_v1(owner, runtime.registration, control["no_entry_receipt"])
         else:
-            if owner._by_key or owner._execution_links or control["phase"] != "RUNNING":
+            if owner.has_entry_history_requiring_custody_v1() or control["phase"] != "RUNNING":
                 raise ValueError("BTC_DEMO_NO_ENTRY_ORIGINAL_EMPTY_JOURNAL_REQUIRED")
             observation = collect_host_account_observation_v1(
                 private_rest_fetch=runtime.inventory,

@@ -162,6 +162,14 @@ class BtcDemoBudgetOwnerV3(PortfolioCapitalReservationBudgetOwnerV1):
         self.require_bounded_demo_risk_window_v1()
         return super().inspect_current_entry_budget_policy_v1(*args, **kwargs)
 
+    def has_entry_history_requiring_custody_v1(self):
+        with self._lock:
+            return any(
+                hold.state.value != "RELEASED"
+                or hold.terminal_reason != "VERIFIED_UNSENT_DEMO_ENTRY"
+                for hold in self._by_key.values()
+            )
+
     def try_reserve_v1(self, **kwargs):
         return self._closed(("BTC_DEMO_V3_ORIGINAL_ENTRY_SOURCES_REQUIRED",))
 
@@ -194,7 +202,11 @@ class BtcDemoBudgetOwnerV3(PortfolioCapitalReservationBudgetOwnerV1):
             _need(self._store.head == expected_durable_head, "RESERVATION_DURABLE_HEAD_CHANGED")
             _need(
                 self._admitted
-                and not self._by_key
+                and not self.has_entry_history_requiring_custody_v1()
+                and all(
+                    h.decision_id != decision_id and h.cycle_id != cycle_id
+                    for h in self._by_key.values()
+                )
                 and not self._recovery_required
                 and not self._storage_failed
                 and not self._closed_owner,

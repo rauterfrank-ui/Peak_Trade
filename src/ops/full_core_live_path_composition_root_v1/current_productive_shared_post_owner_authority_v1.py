@@ -258,10 +258,15 @@ class PostOwnerAuthorityStoreV1:
     def revocation_signing_bytes_v1(self, grant_id: str) -> bytes:
         return self._revocation_body(grant_id, self.binding_digest_v1())
 
-    def revoke_v1(self, grant_id: str, signature: bytes) -> None:
+    def revoke_v1(self, grant_id: str, signature: bytes, *, require_unclaimed=False) -> None:
         with self._transaction() as (db, binding):
             body = self._revocation_body(grant_id, binding)
             self._verify(body, signature)
+            if (
+                require_unclaimed
+                and db.execute("SELECT 1 FROM claims WHERE grant_id=?", (grant_id,)).fetchone()
+            ):
+                raise ValueError("BTC_DEMO_ENTER_CLAIM_EXISTS")
             db.execute(
                 "INSERT INTO revocations VALUES (?, ?, ?) ON CONFLICT(grant_id) DO NOTHING",
                 (grant_id, _digest(body), time.time()),
