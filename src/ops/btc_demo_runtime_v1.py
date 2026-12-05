@@ -1,5 +1,6 @@
 """Concrete Slot-3 Demo ports: original Core, writer, POST and GET consumers."""
 
+from contextlib import closing
 from copy import deepcopy
 from dataclasses import replace
 from datetime import datetime, timezone
@@ -309,7 +310,15 @@ class BtcDemoRuntimeV1:
         self.transport = FullCoreProductiveReadOnlyGetTransportV1(
             handle=self.handle, execution_environment="TESTNET", max_request_count=250000
         )
-        self.inventory = K1AccountObservationSourceV1(
+        self.inventory = self._inventory_source_v1(parallel_pending_reads=False)
+        self.movement = EntryPublicMarkSourceV1(lane / "public-entry-movement", self.transport)
+        self.post_owner = BtcDemoBoundedPostOwnerV1(
+            root=lane / "bounded-post-owner", registration=registration, recover=recover
+        )
+        return registration
+
+    def _inventory_source_v1(self, *, parallel_pending_reads):
+        return K1AccountObservationSourceV1(
             credential=self.handle,
             transport=self.transport,
             expected_account_identity=self.config["account_identity"],
@@ -317,12 +326,8 @@ class BtcDemoRuntimeV1:
             clock=self.clock,
             account_inventory_guard=True,
             inventory_inst_type="FUTURES",
+            parallel_pending_reads=parallel_pending_reads,
         )
-        self.movement = EntryPublicMarkSourceV1(lane / "public-entry-movement", self.transport)
-        self.post_owner = BtcDemoBoundedPostOwnerV1(
-            root=lane / "bounded-post-owner", registration=registration, recover=recover
-        )
-        return registration
 
     def _market_v1(self, *, retain_card_sources=False):
         from concurrent.futures import ThreadPoolExecutor
@@ -579,29 +584,30 @@ class BtcDemoRuntimeV1:
         from src.ops.btc_demo_entry_c1_source_v1 import retain_original_entry_g17_for_c1_v1
 
         retain_original_entry_g17_for_c1_v1(self, rid)
-        collect_host_account_observation_v1(
-            private_rest_fetch=self.inventory,
-            instrument_ids_by_native_id={demo._NATIVE: self.bound.instrument_id},
-            session_id=self.config["session_id"],
-            clock=self.clock,
-            expected_account=self.config["account_identity"],
-        )
-        pending = capture_current_post_pending_v1(
-            envelope=envelope, source=self.inventory, execution_environment="TESTNET"
-        )
-        context = BtcDemoEntryPostContextV1(self.first, entry, rid, envelope, plan, pending)
-        quantity = capture_btc_demo_entry_quantity_v1(context=context, reads=self.reads)
-        auth = self.post_owner.authorization_v1(envelope, action="ENTER", owner=self.owner)
-        execute_btc_demo_entry_post_v1(
-            context=context,
-            authorization=auth,
-            signing_handle=self.handle,
-            quantity_context=quantity,
-            baseline_origin_main_sha=EXPECTED_BASELINE_ORIGIN_MAIN_SHA,
-            perform_real_venue_post=True,
-            execution_integrity_backend=self.integrity,
-            opener_factory=self.post_opener,
-        )
+        with closing(self._inventory_source_v1(parallel_pending_reads=True)) as inventory:
+            collect_host_account_observation_v1(
+                private_rest_fetch=inventory,
+                instrument_ids_by_native_id={demo._NATIVE: self.bound.instrument_id},
+                session_id=self.config["session_id"],
+                clock=self.clock,
+                expected_account=self.config["account_identity"],
+            )
+            pending = capture_current_post_pending_v1(
+                envelope=envelope, source=inventory, execution_environment="TESTNET"
+            )
+            context = BtcDemoEntryPostContextV1(self.first, entry, rid, envelope, plan, pending)
+            quantity = capture_btc_demo_entry_quantity_v1(context=context, reads=self.reads)
+            auth = self.post_owner.authorization_v1(envelope, action="ENTER", owner=self.owner)
+            execute_btc_demo_entry_post_v1(
+                context=context,
+                authorization=auth,
+                signing_handle=self.handle,
+                quantity_context=quantity,
+                baseline_origin_main_sha=EXPECTED_BASELINE_ORIGIN_MAIN_SHA,
+                perform_real_venue_post=True,
+                execution_integrity_backend=self.integrity,
+                opener_factory=self.post_opener,
+            )
         return dict(
             status="AWAITING_CONFIRMED_ENTRY",
             reservation_id=rid,

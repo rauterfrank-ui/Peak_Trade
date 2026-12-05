@@ -1145,8 +1145,24 @@ SLOT3_EXPIRED_CLOSE_DELTAS = {
 }
 
 
+SLOT3_ENTRY_INVENTORY_DELTAS = {
+    "src/ops/btc_demo_runtime_v1.py": (
+        "539a0ba46a0049dc3bb45ed6d0540499d04fa1bada826f880c5a39d95cd6d889",
+        "c69020fd396c4b398f4478f39c3493184550bca8c4875446af3a1af6de1e5fdf",
+    ),
+    "tests/ops/test_btc_demo_bounded_host_v1.py": (
+        "73c9a762eccb49d039217a01901f983d89ac8b7e6da444b739c992f6a20a9528",
+        "1102debb3d89e34ebbaec8e834b32b89255bad2a24a104de4edf4fe9f207a4de",
+    ),
+}
+
+
 def _nonlive_path_isolation_successor(root, parent):
-    close_successor = all(
+    inventory_successor = all(
+        (root / path).is_file() and hashlib.sha256((root / path).read_bytes()).hexdigest() == after
+        for path, (_, after) in SLOT3_ENTRY_INVENTORY_DELTAS.items()
+    )
+    close_successor = inventory_successor or all(
         (root / path).is_file() and hashlib.sha256((root / path).read_bytes()).hexdigest() == after
         for path, (_, after) in SLOT3_EXPIRED_CLOSE_DELTAS.items()
     )
@@ -1176,6 +1192,8 @@ def _nonlive_path_isolation_successor(root, parent):
         parent = _exact_double_play_successor(parent, SLOT3_UNSENT_RECOVERY_DELTAS)
     if close_successor:
         parent = _exact_double_play_successor(parent, SLOT3_EXPIRED_CLOSE_DELTAS)
+    if inventory_successor:
+        parent = _exact_double_play_successor(parent, SLOT3_ENTRY_INVENTORY_DELTAS)
     return parent
 
 
