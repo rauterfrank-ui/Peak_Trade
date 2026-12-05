@@ -38,10 +38,13 @@ from trading.master_v2.double_play_composition_matrix_v1 import (
     compute_composition_input_digest,
     evaluate_double_play_composition_matrix_v1,
 )
+from trading.master_v2.integrated_offline_trading_logic_replay_v1 import (
+    SLOT3_DEMO_FLAT_ENTRY_POLICY_VERSION,
+    bind_slot3_demo_entry_direction_v1,
+)
 from trading.master_v2.double_play_entry_exit_policy_v0 import (
     ENTRY_EXIT_POLICY_LAYER_VERSION,
     ENTRY_EXIT_POLICY_VERSION,
-    SLOT3_DEMO_FLAT_ENTRY_POLICY_VERSION,
     DecisionOutcome,
     DoublePlayEntryExitPolicyInputV0,
     DoublePlayEntryExitPolicyV0,
@@ -490,9 +493,20 @@ def test_slot3_demo_flat_entry_uses_confirmed_side(composition, prior_side, expe
         direction_state=prior_side,
         policy_version=policy.policy_version,
     )
-    decision = evaluate_double_play_entry_exit_policy_v0(inp, policy)
+    bound = bind_slot3_demo_entry_direction_v1(replace(inp, input_digest=""))
+    bound = replace(bound, input_digest=compute_entry_exit_policy_input_digest(bound))
+    decision = evaluate_double_play_entry_exit_policy_v0(bound, policy)
     assert decision.decision_outcome is expected
-    assert decision.previous_direction_state is prior_side
+    assert inp.direction_state is prior_side
+    for changes in (
+        {"position_state": PositionState.OPEN_FULL},
+        {"existing_position_side": ExistingPositionSide.LONG},
+        {"venue_flat": False},
+        {"direction_state": EntryExitDirectionState.NEUTRAL},
+        {"policy_version": ENTRY_EXIT_POLICY_VERSION},
+    ):
+        other = replace(inp, **changes)
+        assert bind_slot3_demo_entry_direction_v1(other) is other
     ordinary = _evaluate(composition_result=inp.composition_result, direction_state=prior_side)
     assert ordinary.decision_outcome is DecisionOutcome.NO_ACTION
 

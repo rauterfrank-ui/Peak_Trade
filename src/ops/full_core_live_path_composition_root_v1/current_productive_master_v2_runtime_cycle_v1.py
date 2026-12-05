@@ -132,7 +132,6 @@ from trading.master_v2.double_play_composition_matrix_v1 import (
     PositionManagementContext,
 )
 from trading.master_v2.double_play_entry_exit_policy_v0 import (
-    SLOT3_DEMO_FLAT_ENTRY_POLICY_VERSION,
     EntryExitDirectionState,
     ExistingPositionSide,
     PolicySignalV0,
@@ -143,6 +142,7 @@ from trading.master_v2.double_play_entry_exit_policy_v0 import (
 from trading.master_v2.double_play_futures_input import FuturesMarketType
 from trading.master_v2.double_play_state import SideState
 from trading.master_v2.integrated_offline_trading_logic_replay_v1 import (
+    SLOT3_DEMO_FLAT_ENTRY_POLICY_VERSION,
     IntegratedOfflineReplayInputV1,
     IntegratedOfflineReplayResultV1,
     _side_state_to_entry_exit_direction,

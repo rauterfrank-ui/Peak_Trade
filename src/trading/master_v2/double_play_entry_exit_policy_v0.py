@@ -37,7 +37,6 @@ from trading.master_v2.survival_assessment_v1 import SurvivalAssessmentStatus
 
 ENTRY_EXIT_POLICY_LAYER_VERSION = "v0"
 ENTRY_EXIT_POLICY_VERSION = "double_play_entry_exit_policy_v0"
-SLOT3_DEMO_FLAT_ENTRY_POLICY_VERSION = "slot3_demo_flat_entry_v1"
 
 _AUTHORITY_EFFECT_NONE = "NONE"
 _RUNTIME_EFFECT_NONE = "NONE"
@@ -879,18 +878,10 @@ def evaluate_double_play_entry_exit_policy_v0(
         )
 
     # --- Precedence 7: New entry ---
-    # The card-reviewed BTC demo opening takes its side from the confirmed composition.
-    # Keep the actual SideState in the decision evidence and in the position lifecycle.
-    use_confirmed_side = (
-        inp.policy_version == SLOT3_DEMO_FLAT_ENTRY_POLICY_VERSION
-        and inp.position_state is PositionState.FLAT_RECONCILED
-        and inp.venue_flat
-        and inp.existing_position_side is ExistingPositionSide.NONE
-    )
     entry_ok, entry_block_reasons = _entry_preconditions_met(inp)
     if entry_ok:
         if comp.selected_side is CompositionSelectedSide.LONG:
-            if use_confirmed_side or inp.direction_state is EntryExitDirectionState.LONG_ARMED:
+            if inp.direction_state is EntryExitDirectionState.LONG_ARMED:
                 return _finalize_decision(
                     inp,
                     policy,
@@ -906,7 +897,7 @@ def evaluate_double_play_entry_exit_policy_v0(
                     computed_input_digest=computed_digest,
                 )
         if comp.selected_side is CompositionSelectedSide.SHORT:
-            if use_confirmed_side or inp.direction_state is EntryExitDirectionState.SHORT_ARMED:
+            if inp.direction_state is EntryExitDirectionState.SHORT_ARMED:
                 return _finalize_decision(
                     inp,
                     policy,
