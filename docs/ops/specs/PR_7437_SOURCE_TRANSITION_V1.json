@@ -1,6 +1,6 @@
 {
   "schema": "peaktrade.exact_source_transition.v1",
-  "pull_request": null,
+  "pull_request": 7588,
   "candidate_source_commit": "0d544fccd060ef8e33ee113571768e5c634b2e59",
   "runtime_authorization_effect": "NONE",
   "operating_delta_sha256": "94bfa4a82d23571d14cbfd8c934649f8fc392bec051397808598ef9e8961a56f",
