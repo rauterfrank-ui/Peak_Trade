@@ -24,6 +24,7 @@ from src.ops.btc_demo_offline_trading_host_v1 import (
     BtcDemoOfflineTradingHostV1,
     BtcDemoMarketObservationV1,
 )
+from src.ops.btc_demo_kill_switch_v1 import slot3_demo_gate_path_v1
 from src.ops.btc_demo_entry_submit_v1 import (
     BtcDemoEntryPostContextV1,
     btc_demo_entry_reader_v1,
@@ -427,8 +428,6 @@ class BtcDemoRuntimeV1:
         return obs, (rows, originals) if retain_card_sources else rows
 
     def _ensure_portfolio_v1(self):
-        from src.ops.gates.risk_gate import canonical_kill_switch_state_path
-
         if self.portfolio is None:
             self.first.budget.owner.close()
             self.portfolio = PortfolioBudgetHostV1(
@@ -442,7 +441,7 @@ class BtcDemoRuntimeV1:
                 execution_environment="TESTNET",
                 entry_budget_policy=self.policy,
                 reconciliation_transport=self.transport,
-                execution_incident_state_path=canonical_kill_switch_state_path(),
+                execution_incident_state_path=str(slot3_demo_gate_path_v1(self.root)),
                 testnet_owner_contract=CONTRACT,
             )
             self.portfolio.recover_owner_for_occupied_execution_v1(

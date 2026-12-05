@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 
 from src.ops import btc_demo_lane3_v2 as demo
+from src.ops.btc_demo_kill_switch_v1 import slot3_demo_gate_path_v1
 from src.ops.btc_demo_budget_owner_v3 import BtcDemoBudgetOwnerV3
 from src.ops.full_core_live_path_composition_root_v1.checkout_independent_credential_okx_venue_auth_headers_v1 import (
     FullCoreK1BoundVenueAuthHandleV1,
@@ -304,6 +305,7 @@ def execute_btc_demo_entry_post_v1(
         attempt_current_productive_one_shot_fresh_envelope_permit_mint_durable_consume_and_post_join_v1,
     )
     from src.ops.full_core_live_path_composition_root_v1.current_productive_post_safety_veto_v1 import (
+        CurrentPostSafetyContextV1,
         resolve_current_post_safety_context_v1,
     )
     from src.ops.full_core_live_path_composition_root_v1.current_productive_post_venue_quantity_v1 import (
@@ -369,7 +371,12 @@ def execute_btc_demo_entry_post_v1(
                 quantity_context, envelope=context.envelope, stage="BEFORE_DEMO_ENTER"
             )
             safety = resolve_current_post_safety_context_v1(
-                context.envelope, stage="BEFORE_DEMO_ENTER"
+                context.envelope,
+                CurrentPostSafetyContextV1(
+                    envelope=context.envelope,
+                    state_path=str(slot3_demo_gate_path_v1(context.host.budget.root)),
+                ),
+                stage="BEFORE_DEMO_ENTER",
             )
             claim = authorization.consume_v1(
                 account=proof["account"],

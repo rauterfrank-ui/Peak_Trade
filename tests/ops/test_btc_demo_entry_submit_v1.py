@@ -56,6 +56,14 @@ from tests.ops.test_current_productive_actual_venue_post_with_fresh_envelope_bou
 @pytest.fixture
 def entry_send(demo_entry, monkeypatch, tmp_path, request):
     host, entry, reads, movement, instant, payloads = demo_entry
+    from src.ops.btc_demo_kill_switch_v1 import slot3_demo_gate_path_v1
+    from src.risk_layer.kill_switch.persistence import StatePersistence
+    from src.risk_layer.kill_switch.state import KillSwitchState
+
+    gate = slot3_demo_gate_path_v1(host.budget.root)
+    assert gate.is_relative_to(tmp_path)
+    monkeypatch.setenv("PEAK_KILL_SWITCH_STATE_PATH", str(gate))
+    StatePersistence(str(gate)).save(KillSwitchState.ACTIVE)
     if getattr(request, "param", None) == "bounded-session":
         from src.ops.btc_demo_session_control_v1 import BoundedDemoSessionRegistrationV1
         from src.ops.full_core_live_path_composition_root_v1 import pretrade_acquisition_v1
