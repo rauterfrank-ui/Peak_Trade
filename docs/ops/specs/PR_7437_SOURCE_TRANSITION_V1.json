@@ -1,27 +1,31 @@
 {
   "schema": "peaktrade.exact_source_transition.v1",
-  "pull_request": 7594,
-  "candidate_source_commit": "6af98b3b5b62ffa90b72ba8127461c0f7fadcbc8",
+  "pull_request": null,
+  "candidate_source_commit": "7169fc08ddc37fcc73c0fac4eeeff47351cccc55",
   "runtime_authorization_effect": "NONE",
-  "operating_delta_sha256": "cb28aebb3508b66c540171c6a219f6ffeca737ee48941a88be114f8f597a5944",
+  "operating_delta_sha256": "5e8a0db92772ad16d493502db6aa7cbeb67d745ad16c27511afa97d3ea17c9b7",
   "operating_paths": [
     "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
     "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
     "docs/system_atlas/policy_projection.py",
+    "scripts/ops/run_btc_demo_bounded_host_v1.py",
     "src/ops/btc_demo_bounded_host_v1.py",
-    "src/ops/btc_demo_budget_owner_v3.py",
-    "src/ops/btc_demo_session_control_v1.py",
-    "src/ops/btc_demo_testnet_entry_reservation_v1.py",
-    "src/ops/portfolio_capital_reservation_budget_v1/absolute_movement_cost_v1.py",
-    "tests/ops/test_btc_demo_bounded_host_v1.py"
+    "src/ops/btc_demo_entry_submit_v1.py",
+    "src/ops/btc_demo_runtime_v1.py",
+    "tests/ops/test_btc_demo_bounded_host_cli_v1.py",
+    "tests/ops/test_btc_demo_bounded_host_v1.py",
+    "tests/ops/test_btc_demo_entry_submit_v1.py"
   ],
-  "n1_delta_sha256": "a774a8a4749c6552fb214065e8f07ee3e7d51f289a6b1275f6592c65f2290ae7",
+  "n1_delta_sha256": "cb97a394bf1469fa855d1afa5dd333d36e8eab3d7ef7c60d3c00ed7bb52b5e0d",
   "n1_paths": [
     "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
     "docs/system_atlas/policy_projection.py",
+    "scripts/ops/run_btc_demo_bounded_host_v1.py",
     "src/ops/btc_demo_bounded_host_v1.py",
-    "src/ops/btc_demo_budget_owner_v3.py",
-    "src/ops/btc_demo_session_control_v1.py",
-    "tests/ops/test_btc_demo_bounded_host_v1.py"
+    "src/ops/btc_demo_entry_submit_v1.py",
+    "src/ops/btc_demo_runtime_v1.py",
+    "tests/ops/test_btc_demo_bounded_host_cli_v1.py",
+    "tests/ops/test_btc_demo_bounded_host_v1.py",
+    "tests/ops/test_btc_demo_entry_submit_v1.py"
   ]
 }
