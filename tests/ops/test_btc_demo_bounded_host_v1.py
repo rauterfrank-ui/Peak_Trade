@@ -1022,3 +1022,97 @@ def test_demo_stop_after_signing_blocks_socket(runtime_case):
             venue.clock += 2
             venue.mark += venue.direction * Decimal(600)
     assert venue.post_count == 0 and not venue.fills
+
+
+@pytest.mark.parametrize("unresolved", [True, False])
+def test_sibling_session_entry_admission(runtime_case, unresolved):
+    from dataclasses import replace
+
+    prior, start, venue = runtime_case
+    if unresolved:
+        venue.timeout_posts = {1}
+        prior.start_or_recover_v1(operator_start=start)
+        for _ in range(8):
+            prior.step_v1()
+            if venue.post_count:
+                break
+            venue.mark += venue.direction * Decimal(600)
+            venue.clock += 2
+        assert venue.post_count == 1
+        assert prior.owner.local_commitment_readback_v1().active_commitment_sum > 0
+        venue.orders.clear()
+        venue.fills.clear()
+        venue.histories.clear()
+        venue.position = None
+    else:
+        result = run_btc_demo_bounded_host_v1(
+            runtime=prior,
+            operator_start=start,
+            clock=lambda: venue.clock,
+            sleep=lambda _: setattr(venue, "clock", venue.start + 3600),
+        )
+        assert result["status"] == "CONFIRMED_NO_ENTRY"
+    prior.close()
+    # Anchor the successor's synthetic market series at its own opening mark.
+    venue.start = venue.clock
+    config = dict(
+        prior.config, session_id="followup", testnet_root=str(prior.root.parent / "followup")
+    )
+    permit = replace(
+        start,
+        session_id="followup",
+        prepared_config_digest=digest(config),
+        authorized_at_utc=venue.now().isoformat(),
+        expires_at_utc=(venue.now() + timedelta(seconds=60)).isoformat(),
+    )
+    successor = BtcDemoRuntimeV1(
+        config=config,
+        signing_handle=prior.handle,
+        clock=lambda: venue.clock,
+        execution_integrity_backend=prior.integrity,
+        opener_factory=lambda: venue,
+    )
+    try:
+        if unresolved:
+            before = list(venue.calls)
+            with pytest.raises(ValueError, match="BTC_DEMO_PRIOR_SESSION_HOLD"):
+                run_btc_demo_bounded_host_v1(
+                    runtime=successor, operator_start=permit, clock=lambda: venue.clock
+                )
+            assert not successor.root.exists() and venue.calls == before
+            # A pre-existing flat registration must also pass the gate on its first step.
+            successor.start_or_recover_v1(operator_start=permit)
+            with pytest.raises(ValueError, match="BTC_DEMO_PRIOR_SESSION_HOLD"):
+                successor.step_v1()
+            assert venue.calls == before and not successor.owner.execution_links_v1()
+        else:
+            successor.start_or_recover_v1(operator_start=permit)
+            for _ in range(8):
+                result = successor.step_v1()
+                if venue.post_count:
+                    break
+                venue.mark += venue.direction * Decimal(600)
+                venue.clock += 2
+            assert venue.post_count == 1 and result["status"] == "AWAITING_CONFIRMED_ENTRY"
+    finally:
+        successor.close()
+
+
+def test_sibling_entry_lock_and_incomplete_journal_fail_closed(tmp_path):
+    from src.ops.btc_demo_prior_session_v1 import prior_session_entry_guard_v1
+    from src.ops.full_core_live_path_composition_root_v1.natural_enter_cross_session_outcome_closure_v1.retention_v1 import (
+        exclusive_v1,
+    )
+
+    first, second = tmp_path / "first", tmp_path / "second"
+    with prior_session_entry_guard_v1(first, "fixture"):
+        with pytest.raises(ValueError, match="RETENTION_WRITER_BUSY"):
+            with prior_session_entry_guard_v1(second, "fixture"):
+                pytest.fail("overlapping admissions")
+    with exclusive_v1(first / "bounded-host.lock"):
+        with pytest.raises(ValueError, match="PRIOR_SESSION_RUNNING"):
+            with prior_session_entry_guard_v1(second, "fixture"):
+                pytest.fail("legacy host still running")
+    with pytest.raises(ValueError, match="DURABLE_BUDGET_READ_SCOPE_UNPROVEN"):
+        with prior_session_entry_guard_v1(second, "fixture"):
+            pytest.fail("missing original journal")
