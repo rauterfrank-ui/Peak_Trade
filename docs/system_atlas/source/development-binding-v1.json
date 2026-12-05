@@ -94,7 +94,7 @@
     {
       "path": ".github/workflows/scheduled-eth-research-minutes.yml",
       "before_sha256": null,
-      "sha256": "f0b9514601a0ac9e9d1b98ca733a4720d66ad198be9848dcc034c4f61cbbfc8e"
+      "sha256": "b4a024281fcd1c63d0b55a9cbc893f52cdac797d4ae9d509f38e5ade62db0282"
     },
     {
       "path": ".github/workflows/scheduled-offline-research.yml",
@@ -1464,7 +1464,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "e45adea22ffca29bbc2b27a88c998b9c776321ec3c4e691e1e5a025898bc7e23"
+      "sha256": "4d2751900be06b61e657229606bc50127e2216856a13a7616514aa261cda2d53"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -1929,7 +1929,12 @@
     {
       "path": "scripts/ops/collect_eth_github_minutes_v1.py",
       "before_sha256": null,
-      "sha256": "a2a574b2d8b3145f18f1e7c3ae2053285c921ac254dc327aa3f873bf314d89b0"
+      "sha256": "128f64e7f36abe6982d2c3887d50b2060bce73f39d379b42aba090b642f010af"
+    },
+    {
+      "path": "scripts/ops/eth_github_research_at_checkout.sh",
+      "before_sha256": null,
+      "sha256": "ac91a00152234f3bd4b5620d4f929ec8b1e4c01e81e1667208a9ce1b53a3a5f6"
     },
     {
       "path": "scripts/ops/eth_shadow_launchagent_v1.py",
@@ -2449,7 +2454,7 @@
     {
       "path": "scripts/ops/verify_eth_github_artifacts_v1.py",
       "before_sha256": null,
-      "sha256": "e12f2659b073fdf81e4280ee89812306afcd45ca105554cb6bb998ca41d13826"
+      "sha256": "117f2e72c2cbd423f5caf242e31642b4e8017d8d98ac3177df86e31da5b82beb"
     },
     {
       "path": "scripts/ops/verify_from_registry.sh",
@@ -2659,7 +2664,7 @@
     {
       "path": "src/experiments/eth_swap_shadow_research_v1.py",
       "before_sha256": null,
-      "sha256": "4615147a238d44a54c203a1e4f747209ca858bc51e11521a8738ce3c69c6b3d5"
+      "sha256": "af0459e1484c9150798b7598bc9fa635c38679f735ee82df7adee27ceb28778a"
     },
     {
       "path": "src/experiments/f2_meta_cost_model_follow_up_v1.py",
@@ -7309,7 +7314,7 @@
     {
       "path": "tests/ops/test_verify_eth_github_artifacts_v1.py",
       "before_sha256": null,
-      "sha256": "b5e9673b21dc638da8d2f7b4b32c36e6ba4b03d2ea28b8294d7affc5a6ab380d"
+      "sha256": "0a87f8af1cc130fa6df4e9a7b51a315eb8f8fa14034f910d52338a0bcbe01096"
     },
     {
       "path": "tests/ops/test_verify_registry_pointer_artifacts_smoke.py",

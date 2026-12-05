@@ -3,6 +3,13 @@
 The minute ZIP contains observations/<close_ns>.json (the existing ETH sample envelope).
 The daily ZIP is the unmodified market-input export. Offline GitHub API snapshots must
 come from a trusted acquisition, with their SHA-256 supplied independently of the ZIPs.
+
+For a separate minute workflow revision, run the transport from that checkout:
+scripts/ops/eth_github_research_at_checkout.sh RESEARCH_CHECKOUT verifier
+    --original-run ORIGINAL --root PLAN_DIR --plan-digest DIGEST
+    handoff --workflow-revision FULL_WORKFLOW_SHA [--daily-revision FULL_DAILY_SHA]
+The research checkout must match the registration. Pin the expected workflow SHA
+before handing off. The daily workflow retains its own independent pin.
 """
 
 import argparse
@@ -26,7 +33,7 @@ MINUTES = ".github/workflows/scheduled-eth-research-minutes.yml"
 DAILY = ".github/workflows/scheduled-offline-research.yml"
 
 
-def check_run(plan, run, minute_run_id):
+def check_run(plan, run, minute_run_id, workflow_revision=None):
     if not (
         run["id"] == minute_run_id
         and run["repository"]["full_name"] == REPO == run["head_repository"]["full_name"]
@@ -36,7 +43,8 @@ def check_run(plan, run, minute_run_id):
         and run["run_attempt"] == 1
     ):
         raise ValueError("ETH_GITHUB_RUN_ORIGIN")
-    if run["head_sha"] != plan["revision"]:
+    expected = plan["revision"] if workflow_revision is None else workflow_revision
+    if not re.fullmatch(r"[a-f0-9]{40}", expected) or run["head_sha"] != expected:
         raise ValueError("ETH_GITHUB_RUN_REVISION")
     if run["status"] not in {"queued", "in_progress"} or run["conclusion"] is not None:
         raise ValueError("ETH_GITHUB_RUN_INACTIVE")
@@ -50,7 +58,7 @@ def check_run(plan, run, minute_run_id):
         raise ValueError("ETH_GITHUB_PREREGISTRATION_REQUIRED")
 
 
-def bind(loc, minute_run_id, daily_revision=None):
+def bind(loc, minute_run_id, daily_revision=None, workflow_revision=None):
     _, plan, _ = eth._open(loc)
     first, last, _ = eth._check_window(plan)
     daily_revision = plan["revision"] if daily_revision is None else daily_revision
@@ -61,7 +69,7 @@ def bind(loc, minute_run_id, daily_revision=None):
     owner = eth._owner(loc.original_run, loc.root)
     with owner.lease_v1():
         path = owner.safe_path_v1("github-plan.json")
-        check_run(plan, api(f"runs/{minute_run_id}"), minute_run_id)
+        check_run(plan, api(f"runs/{minute_run_id}"), minute_run_id, workflow_revision)
         stamp = read_v1(path)["bound_at"] if path.exists() else eth._now()
         if not pd.Timestamp(plan["registered"]) <= pd.Timestamp(stamp) < first - eth.MINUTE:
             raise ValueError("ETH_GITHUB_PREREGISTRATION_REQUIRED")
@@ -76,6 +84,8 @@ def bind(loc, minute_run_id, daily_revision=None):
             daily_revision=daily_revision,
             attempt=1,
         )
+        if workflow_revision is not None:
+            binding["workflow_revision"] = workflow_revision
         publish_v1(path, binding)
     return digest_v1(binding)
 
@@ -84,7 +94,7 @@ def api(path):
     return json.loads(subprocess.check_output(["gh", "api", f"repos/{REPO}/actions/{path}"]))
 
 
-def handoff(loc, daily_revision=None):
+def handoff(loc, daily_revision=None, workflow_revision=None):
     """Wait for the registered day's schedule and deliver its packet to the collector."""
     _, plan, _ = eth._open(loc)
     first, _, _ = eth._check_window(plan)
@@ -106,7 +116,7 @@ def handoff(loc, daily_revision=None):
     else:
         raise ValueError("ETH_GITHUB_PREREGISTRATION_REQUIRED")
     run_id = runs[0]["id"]
-    binding_id = bind(loc, run_id, daily_revision)
+    binding_id = bind(loc, run_id, daily_revision, workflow_revision)
     owner = eth._owner(loc.original_run, loc.root)
     binding = read_v1(owner.safe_path_v1("github-plan.json"))
     if digest_v1(binding) != binding_id:
@@ -116,7 +126,7 @@ def handoff(loc, daily_revision=None):
         asset = Path(tmp) / f"run-{run_id}.json"
         publish_v1(asset, dict(plan=plan, binding=binding))
         # Verify the actual run again immediately before publishing.
-        check_run(plan, api(f"runs/{run_id}"), run_id)
+        check_run(plan, api(f"runs/{run_id}"), run_id, workflow_revision)
         subprocess.run(
             [
                 "gh",
@@ -183,28 +193,66 @@ def unpack(blob, metadata, artifact_id, workflow, prefix, revision, dest, expect
     return run
 
 
-def verify(loc, binding_id, metadata, minute_id, daily_id, minute_zip, daily_zip):
+def verify(
+    loc,
+    binding_id,
+    metadata,
+    minute_id,
+    daily_id,
+    minute_zip,
+    daily_zip,
+    *,
+    to_meta=False,
+    original_pair=None,
+):
+    if original_pair is not None:
+        if not to_meta:
+            raise ValueError("ETH_GITHUB_META_REQUIRED")
+        loc = eth.GitHubResearchArchiveV1(
+            loc.original_run, loc.root, loc.plan_digest, original_pair, eth._revision()
+        )
     _, plan, _ = eth._open(loc)
     owner = eth._owner(loc.original_run, loc.root)
     binding = read_v1(owner.safe_path_v1("github-plan.json"))
     if digest_v1(binding) != binding_id or binding["eth_plan"] != loc.plan_digest:
         raise ValueError("ETH_GITHUB_PLAN_BINDING")
+    if original_pair is not None:
+        sealed = read_v1(owner.safe_path_v1("github-artifact-pair.json"))
+        for role, artifact_id, blob in (
+            ("minute", minute_id, minute_zip),
+            ("daily", daily_id, daily_zip),
+        ):
+            artifact = sealed["artifacts"][role]
+            if (
+                artifact["id"] != artifact_id
+                or artifact["digest"] != "sha256:" + hashlib.sha256(blob).hexdigest()
+            ):
+                raise ValueError("ETH_GITHUB_ORIGINAL_ARTIFACT_MISMATCH")
     first, last, midnight = eth._check_window(plan)
     times = pd.date_range(first, last, freq="min")
     names = {f"observations/{close.value}.json" for close in times}
-    with tempfile.TemporaryDirectory() as tmp:
-        samples = eth.EvaluationReceiptArchiveV1(Path(tmp) / "samples")
-        tape = Path(tmp) / "daily"
+    if "workflow_revision" in binding:
+        names.add("execution.json")
+    with tempfile.TemporaryDirectory(dir=owner.root) as tmp:
+        stage = Path(tmp) / "sources"
+        samples = eth.EvaluationReceiptArchiveV1(stage / "samples")
+        tape = stage / "daily"
         minute = unpack(
             minute_zip,
             metadata["minute"],
             minute_id,
             MINUTES,
             f"eth-minutes-{binding_id}",
-            plan["revision"],
+            binding.get("workflow_revision", plan["revision"]),
             samples.root,
             names.__contains__,
         )
+        if "workflow_revision" in binding and read_v1(samples.root / "execution.json") != dict(
+            github_plan=binding_id,
+            research_revision=plan["revision"],
+            workflow_revision=minute["head_sha"],
+        ):
+            raise ValueError("ETH_GITHUB_EXECUTION_BINDING")
         day = unpack(
             daily_zip,
             metadata["daily"],
@@ -254,23 +302,38 @@ def verify(loc, binding_id, metadata, minute_id, daily_id, minute_zip, daily_zip
             metadata["minute"]["artifact"]["created_at"]
         ):
             raise ValueError("ETH_GITHUB_MINUTES_CLOCK")
-    receipt = dict(
-        repository=REPO,
-        available_after=max(pd.Timestamp(run["updated_at"]) for run in (minute, day)).isoformat(),
-        plan=loc.plan_digest,
-        github_plan=binding_id,
-        minutes=len(times),
-        session=session,
-        day_digest=digest_v1(manifest),
-        minute_run=minute["id"],
-        daily_run=day["id"],
-        artifacts={
-            role: {k: metadata[role]["artifact"][k] for k in ("id", "digest", "name")}
-            for role in ("minute", "daily")
-        },
-    )
-    with owner.lease_v1():
-        publish_v1(owner.safe_path_v1("github-artifact-pair.json"), receipt)
+        receipt = dict(
+            repository=REPO,
+            available_after=max(
+                pd.Timestamp(run["updated_at"]) for run in (minute, day)
+            ).isoformat(),
+            plan=loc.plan_digest,
+            github_plan=binding_id,
+            minutes=len(times),
+            session=session,
+            day_digest=digest_v1(manifest),
+            minute_run=minute["id"],
+            daily_run=day["id"],
+            artifacts={
+                role: {k: metadata[role]["artifact"][k] for k in ("id", "digest", "name")}
+                for role in ("minute", "daily")
+            },
+        )
+        with owner.lease_v1():
+            if original_pair is not None:
+                if receipt != sealed:
+                    raise ValueError("ETH_GITHUB_ORIGINAL_PAIR_MISMATCH")
+            else:
+                publish_v1(owner.safe_path_v1("github-artifact-pair.json"), receipt)
+            if to_meta:
+                dest = owner.safe_path_v1("github-sources") / digest_v1(receipt)
+                dest.parent.mkdir(exist_ok=True)
+                if not dest.exists():
+                    stage.rename(dest)
+    if to_meta:
+        if original_pair is None:
+            loc = eth.GitHubResearchArchiveV1(loc.original_run, loc.root, loc.plan_digest)
+        return dict(eth.github_meta_v1(loc))
     return receipt
 
 
@@ -288,7 +351,20 @@ def main():
     registration.add_argument("--export", type=Path, help="Export the registered runner packet")
     delivery = actions.add_parser("handoff", help="Deliver a packet to one scheduled run")
     delivery.add_argument("--daily-revision")
+    for action in (registration, delivery):
+        action.add_argument(
+            "--workflow-revision", help="Expected full scheduled minute workflow SHA"
+        )
     check = actions.add_parser("verify")
+    check.add_argument(
+        "--to-meta",
+        action="store_true",
+        help="Measure the verified pair and persist its Meta input",
+    )
+    check.add_argument(
+        "--original-pair",
+        help="Digest of the registered verifier's archived pair receipt, for separate Meta evaluation",
+    )
     check.add_argument("--github-plan", required=True)
     for role in ("minute", "daily"):
         check.add_argument(f"--{role}-id", type=int, required=True)
@@ -304,10 +380,10 @@ def main():
         args.original_run.resolve(), args.root.resolve(), args.plan_digest
     )
     if args.action == "handoff":
-        print(handoff(loc, args.daily_revision))
+        print(handoff(loc, args.daily_revision, args.workflow_revision))
         return
     if args.action == "bind":
-        binding_id = bind(loc, args.minute_run_id, args.daily_revision)
+        binding_id = bind(loc, args.minute_run_id, args.daily_revision, args.workflow_revision)
         if args.export:
             owner = eth._owner(loc.original_run, loc.root)
             binding = read_v1(owner.safe_path_v1("github-plan.json"))
@@ -338,6 +414,8 @@ def main():
                 args.daily_id,
                 args.minute_zip.read_bytes(),
                 args.daily_zip.read_bytes(),
+                to_meta=args.to_meta,
+                original_pair=args.original_pair,
             ),
             sort_keys=True,
         )

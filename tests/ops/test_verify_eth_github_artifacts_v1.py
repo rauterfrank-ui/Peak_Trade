@@ -57,7 +57,8 @@ def metadata(workflow, prefix, run_id, start, end, blob):
 
 
 @pytest.fixture
-def pair(tmp_path, monkeypatch, capsys):
+def pair(tmp_path, monkeypatch, capsys, request):
+    workflow_sha = getattr(request, "param", SHA)
     monkeypatch.setattr(eth, "OWNER_ROOT", tmp_path / "registry")
     run, root = tmp_path / "original", tmp_path / "plan"
     run.mkdir()
@@ -93,12 +94,13 @@ def pair(tmp_path, monkeypatch, capsys):
             "bind",
             "--minute-run-id",
             "11",
+            *(["--workflow-revision", workflow_sha] if workflow_sha != SHA else []),
             "--export",
             str(packet),
         ],
     )
     active = metadata(checker.MINUTES, "eth-minutes", 11, FIRST - 2 * eth.MINUTE, FIRST, b"")["run"]
-    active.update(status="in_progress", conclusion=None)
+    active.update(status="in_progress", conclusion=None, head_sha=workflow_sha)
     monkeypatch.setattr(checker, "api", lambda path: active)
     checker.main()
     binding = capsys.readouterr().out.strip()
@@ -123,7 +125,7 @@ def pair(tmp_path, monkeypatch, capsys):
     for k, v in dict(
         GITHUB_REPOSITORY=checker.REPO,
         GITHUB_REF="refs/heads/main",
-        GITHUB_SHA=SHA,
+        GITHUB_SHA=workflow_sha,
         GITHUB_WORKFLOW_REF=f"{checker.REPO}/{checker.MINUTES}@refs/heads/main",
         GITHUB_EVENT_NAME="schedule",
         GITHUB_RUN_ID="11",
@@ -146,6 +148,8 @@ def pair(tmp_path, monkeypatch, capsys):
         ),
         daily=metadata(checker.DAILY, "market-input", 12, DAY, DAY + 2 * eth.MINUTE, daily_zip),
     )
+    meta["minute"]["run"]["head_sha"] = workflow_sha
+    meta["minute"]["artifact"]["workflow_run"]["head_sha"] = workflow_sha
     return loc, binding, meta, 111, 112, minute_zip, daily_zip
 
 
@@ -411,3 +415,97 @@ def test_december_four_handoff(pair, tmp_path, monkeypatch, matching):
         with pytest.raises(ValueError, match="ETH_GITHUB_RUN_REVISION"):
             checker.handoff(loc)
         assert not published and not owner.safe_path_v1("github-plan.json").exists()
+
+
+@pytest.mark.parametrize("pair", ["c" * 40], indirect=True)
+def test_split_execution_receipt(pair, tmp_path, monkeypatch):
+    import os
+
+    loc, binding, meta, mi, di, mins, day = pair
+    assert checker.verify(*pair)["minutes"] == 150
+    receipt = tmp_path / "minute" / "execution.json"
+    assert eth.read_v1(receipt) == dict(
+        github_plan=binding, research_revision=SHA, workflow_revision="c" * 40
+    )
+    receipt.unlink()
+    eth.publish_v1(
+        receipt, dict(github_plan=binding, research_revision="c" * 40, workflow_revision="c" * 40)
+    )
+    swapped = zipped(receipt.parent)
+    meta["minute"]["artifact"]["digest"] = "sha256:" + hashlib.sha256(swapped).hexdigest()
+    with pytest.raises(ValueError, match="EXECUTION_BINDING"):
+        checker.verify(loc, binding, meta, mi, di, swapped, day)
+    monkeypatch.setattr(eth, "_revision", lambda: "c" * 40)
+    out = tmp_path / "wrong-checkout"
+    with pytest.raises(ValueError, match="RESEARCH_CHECKOUT"):
+        collector.collect(eth.read_v1(tmp_path / "run-11.json"), out, os.environ)
+    assert not out.exists()
+
+
+def test_foreign_minute_run_stops_before_meta_measurement(pair, monkeypatch):
+    loc, binding, meta, mi, di, mins, day = pair
+    minute = meta["minute"]
+    minute["run"]["id"] = 21
+    minute["artifact"]["workflow_run"]["id"] = 21
+    minute["artifact"]["name"] = f"eth-minutes-{binding}-21-1"
+    monkeypatch.setattr(eth, "_measure_profiles", lambda *args: pytest.fail("unexpected backtest"))
+    with pytest.raises(ValueError, match="ETH_GITHUB_RUN_WINDOW"):
+        checker.verify(loc, binding, meta, mi, di, mins, day, to_meta=True)
+    assert not (loc.root / "github-meta.json").exists()
+
+
+def test_meta_consumer_rechecks_stored_minutes(pair, monkeypatch):
+    loc = pair[0]
+    with monkeypatch.context() as m:
+        m.setattr(eth, "github_meta_v1", lambda archive: {})
+        checker.verify(*pair, to_meta=True)
+    owner = eth._owner(loc.original_run, loc.root)
+    saved = next((owner.root / "github-sources").glob("*/samples/observations/*.json"))
+    saved.unlink()
+    monkeypatch.setattr(eth, "_measure_profiles", lambda *args: pytest.fail("unexpected backtest"))
+    with pytest.raises(ValueError, match="ETH_SHADOW_ORIGINAL_MINUTE_MISSING"):
+        eth.github_meta_v1(eth.GitHubResearchArchiveV1(loc.original_run, loc.root, loc.plan_digest))
+    assert not (loc.root / "github-meta.json").exists()
+
+
+def test_cross_revision_uses_archived_zip_digests_before_measurement(pair, monkeypatch):
+    loc, binding, meta, mi, di, mins, day = pair
+    receipt = checker.verify(*pair)
+    original_pair = eth.digest_v1(receipt)
+    monkeypatch.setattr(eth, "_revision", lambda: "b" * 40)
+    monkeypatch.setattr(eth, "_measure_profiles", lambda *args: pytest.fail("unexpected backtest"))
+    for minute_zip, daily_zip in ((day, day), (mins, mins)):
+        with pytest.raises(ValueError, match="ETH_GITHUB_ORIGINAL_ARTIFACT_MISMATCH"):
+            checker.verify(
+                loc,
+                binding,
+                meta,
+                mi,
+                di,
+                minute_zip,
+                daily_zip,
+                to_meta=True,
+                original_pair=original_pair,
+            )
+    with pytest.raises(ValueError, match="ETH_GITHUB_ORIGINAL_PAIR_MISMATCH"):
+        checker.verify(*pair, to_meta=True, original_pair="0" * 64)
+    with pytest.raises(ValueError, match="ETH_SHADOW_PLAN_BINDING_MISMATCH"):
+        checker.verify(*pair, to_meta=True)
+    assert not list(loc.root.rglob("github-meta.json"))
+
+
+@pytest.mark.parametrize("pair", ["c" * 40], indirect=True)
+def test_meta_consumer_rechecks_execution_before_measurement(pair, monkeypatch):
+    loc = pair[0]
+    with monkeypatch.context() as m:
+        m.setattr(eth, "github_meta_v1", lambda archive: {})
+        checker.verify(*pair, to_meta=True)
+    owner = eth._owner(loc.original_run, loc.root)
+    (saved,) = (owner.root / "github-sources").glob("*/samples/execution.json")
+    execution = eth.read_v1(saved)
+    saved.unlink()
+    eth.publish_v1(saved, dict(execution, workflow_revision=execution["research_revision"]))
+    monkeypatch.setattr(eth, "_measure_profiles", lambda *args: pytest.fail("unexpected backtest"))
+    with pytest.raises(ValueError, match="ETH_GITHUB_EXECUTION_BINDING"):
+        eth.github_meta_v1(eth.GitHubResearchArchiveV1(loc.original_run, loc.root, loc.plan_digest))
+    assert not (loc.root / "github-meta.json").exists()

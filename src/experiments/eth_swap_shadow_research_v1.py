@@ -41,6 +41,21 @@ class ShadowResearchArchiveV1:
     plan_digest: str
 
 
+@dataclass(frozen=True)
+class GitHubResearchArchiveV1(ShadowResearchArchiveV1):
+    """Read verified scheduled GitHub artifacts from their separate owner storage."""
+
+    original_pair_digest: str | None = None
+    evaluator_revision: str | None = None
+
+    def result_root(self):
+        if self.original_pair_digest is None:
+            return self.root
+        return (
+            self.root / "github-evaluations" / self.evaluator_revision / self.original_pair_digest
+        )
+
+
 def _original(run):
     result = read_v1(run / "result.json")
     bound = read_v1(run / "request.json")
@@ -195,12 +210,29 @@ def _open(loc):
         original=str(Path(loc.original_run).resolve()),
     ):
         raise ValueError("ETH_SHADOW_UNREGISTERED_PLAN")
+    revision = _revision()
+    if type(loc) is GitHubResearchArchiveV1 and loc.original_pair_digest is not None:
+        owner = _owner(loc.original_run, loc.root)
+        pair = read_v1(owner.safe_path_v1("github-artifact-pair.json"))
+        binding = read_v1(owner.safe_path_v1("github-plan.json"))
+        if (
+            loc.evaluator_revision != revision
+            or digest_v1(pair) != loc.original_pair_digest
+            or pair["plan"] != loc.plan_digest
+            or pair["github_plan"] != digest_v1(binding)
+            or binding["eth_plan"] != loc.plan_digest
+            or binding["revision"] != plan["revision"]
+        ):
+            raise ValueError("ETH_GITHUB_ORIGINAL_PAIR_MISMATCH")
+        _require_original_replay_code(plan["revision"], revision)
+        ws = EvaluationReceiptArchiveV1(loc.result_root())
+    elif plan["revision"] != revision:
+        raise ValueError("ETH_SHADOW_PLAN_BINDING_MISMATCH")
     profiles, units, parent = _original(loc.original_run)
     if (
         digest_v1(plan) != loc.plan_digest
         or plan["profiles"] != profiles
         or plan["parent"] != parent
-        or plan["revision"] != _revision()
         or plan["instrument"] != "ETH-USDT-SWAP"
         or plan["metric"] != METRIC
         or any(
@@ -325,6 +357,10 @@ def _measure(owner, plan, tape, known):
     ):
         raise ValueError("ETH_SHADOW_TAPE_CLOCK_MISMATCH")
     session_digest = _check_session(owner, plan, manifest, tape, start, end)
+    return _measure_profiles(plan, bars, start, end, manifest, session_digest)
+
+
+def _measure_profiles(plan, bars, start, end, manifest, session_digest):
     frame = bars.loc[start:end].copy()
     if not frame.index.equals(pd.date_range(start, end, freq="min")):
         raise ValueError("ETH_SHADOW_TAPE_WINDOW_MISMATCH")
@@ -395,14 +431,89 @@ def capture_v1(loc):
         return read_v1(path)
 
 
+def _github_measure(loc, plan, owner):
+    pair = read_v1(owner.safe_path_v1("github-artifact-pair.json"))
+    binding = read_v1(owner.safe_path_v1("github-plan.json"))
+    if (
+        pair["plan"] != loc.plan_digest
+        or binding["eth_plan"] != loc.plan_digest
+        or pair["github_plan"] != digest_v1(binding)
+        or pair["minute_run"] != binding["minute_run_id"]
+        or pd.Timestamp(pair["available_after"]) > pd.Timestamp(_now())
+    ):
+        raise ValueError("ETH_GITHUB_PLAN_BINDING")
+    evidence = EvaluationReceiptArchiveV1(owner.safe_path_v1("github-sources") / digest_v1(pair))
+    tape = evidence.safe_path_v1("daily")
+    manifest, bars = scheduled.read_delivery(
+        tape, str(pair["daily_run"]), binding["daily_revision"]
+    )
+    first, last, _ = _check_window(plan)
+    session = _check_session(
+        EvaluationReceiptArchiveV1(evidence.safe_path_v1("samples")),
+        plan,
+        manifest,
+        tape,
+        first,
+        last,
+    )
+    if session != pair["session"] or digest_v1(manifest) != pair["day_digest"]:
+        raise ValueError("ETH_GITHUB_MEASUREMENT_SOURCE")
+    execution = None
+    if "workflow_revision" in binding:
+        execution = read_v1(evidence.safe_path_v1("samples/execution.json"))
+        if (
+            execution
+            != dict(
+                github_plan=digest_v1(binding),
+                research_revision=plan["revision"],
+                workflow_revision=binding["workflow_revision"],
+            )
+            or binding["revision"] != plan["revision"]
+        ):
+            raise ValueError("ETH_GITHUB_EXECUTION_BINDING")
+    measured = _measure_profiles(plan, bars, first, last, manifest, session)
+    if execution is not None:
+        measured["execution"] = execution
+    if loc.original_pair_digest is not None:
+        measured.update(plan_revision=plan["revision"], evaluator_revision=loc.evaluator_revision)
+    return dict(measured, github_artifact_pair=digest_v1(pair))
+
+
+def github_meta_v1(loc):
+    ws, plan, _ = _open(loc)
+    owner = _owner(loc.original_run, loc.root)
+    with ws.lease_v1():
+        pair = read_v1(owner.safe_path_v1("github-artifact-pair.json"))
+        measured = _github_measure(loc, plan, owner)
+        if loc.original_pair_digest is not None:
+            publish_v1(ws.safe_path_v1("plan.json"), plan)
+        path = ws.safe_path_v1("github-receipt.json")
+        stamp = read_v1(path)["known_at"] if path.exists() else _now()
+        publish_v1(ws.safe_path_v1("github-artifact-pair.json"), pair)
+        publish_v1(path, dict(measured, known_at=stamp))
+    return return_to_meta_v1(loc)
+
+
 def _verified_gap(loc):
     ws, plan, units = _open(loc)
-    receipt = read_v1(ws.safe_path_v1("receipt.json"))
+    github = type(loc) is GitHubResearchArchiveV1
+    receipt_name = "github-receipt.json" if github else "receipt.json"
+    receipt = read_v1(ws.safe_path_v1(receipt_name))
     owner = _owner(loc.original_run, loc.root)
-    sealed = owner.safe_path_v1("receipt.json")
-    if not sealed.exists() or read_v1(sealed) != receipt:
-        raise ValueError("ETH_SHADOW_UNVERIFIED_RECEIPT")
-    measured = _measure(owner, plan, owner.safe_path_v1("public-market-pages"), receipt["known_at"])
+    if github:
+        pair = read_v1(owner.safe_path_v1("github-artifact-pair.json"))
+        if pair != read_v1(ws.safe_path_v1("github-artifact-pair.json")) or pd.Timestamp(
+            receipt["known_at"]
+        ) < pd.Timestamp(pair["available_after"]):
+            raise ValueError("ETH_GITHUB_RECEIPT_MISMATCH")
+        measured = _github_measure(loc, plan, owner)
+    else:
+        sealed = owner.safe_path_v1("receipt.json")
+        if not sealed.exists() or read_v1(sealed) != receipt:
+            raise ValueError("ETH_SHADOW_UNVERIFIED_RECEIPT")
+        measured = _measure(
+            owner, plan, owner.safe_path_v1("public-market-pages"), receipt["known_at"]
+        )
     if receipt != dict(measured, known_at=receipt["known_at"]) or pd.Timestamp(
         receipt["known_at"]
     ) > pd.Timestamp(_now()):
@@ -413,10 +524,16 @@ def _verified_gap(loc):
     refs = [
         dict(kind="EXPERIMENT_RECORD", ref=candidate["experiment"], digest=candidate["memory"]),
         dict(kind=sl.ARTIFACT_KIND_STORE_RELATIVE_REF, ref="plan.json", digest=loc.plan_digest),
-        dict(
-            kind=sl.ARTIFACT_KIND_STORE_RELATIVE_REF, ref="receipt.json", digest=digest_v1(receipt)
-        ),
+        dict(kind=sl.ARTIFACT_KIND_STORE_RELATIVE_REF, ref=receipt_name, digest=digest_v1(receipt)),
     ]
+    if github:
+        refs.append(
+            dict(
+                kind=sl.ARTIFACT_KIND_STORE_RELATIVE_REF,
+                ref="github-artifact-pair.json",
+                digest=digest_v1(pair),
+            )
+        )
     gap = sl.build_canonical_reality_gap_record_v1(
         sl.CanonicalRealityGapRecordRequestV1(
             experiment_identity=memory["experiment_identity"],
@@ -441,7 +558,7 @@ def _verified_gap(loc):
 
 
 def require_verified_gap_v1(loc, record):
-    if type(loc) is not ShadowResearchArchiveV1:
+    if type(loc) not in (ShadowResearchArchiveV1, GitHubResearchArchiveV1):
         raise ValueError("ETH_SHADOW_ARCHIVE_REQUIRED")
     _, gap = _verified_gap(loc)
     if record["reality_gap_record_id"] != gap["reality_gap_record_id"]:
@@ -455,7 +572,9 @@ def return_to_meta_v1(loc):
     )
 
     unit, gap = _verified_gap(loc)
-    ws = EvaluationReceiptArchiveV1(loc.root)
+    ws = EvaluationReceiptArchiveV1(
+        loc.result_root() if type(loc) is GitHubResearchArchiveV1 else loc.root
+    )
     with ws.lease_v1():
         store = CanonicalRealityGapStoreV1(ws.safe_path_v1("gaps"))
         gap = store.get(store.append(gap)["reality_gap_record_id"])
@@ -467,12 +586,22 @@ def return_to_meta_v1(loc):
             if failure
             else ()
         )
-        return build_meta_learning_from_research_results_v1(
+        github = type(loc) is GitHubResearchArchiveV1
+        path = ws.safe_path_v1("github-meta.json") if github else None
+        stamp = (
+            read_v1(path)["meta_learning_record"]["created_at"]
+            if github and path.exists()
+            else _now()
+        )
+        result = build_meta_learning_from_research_results_v1(
             [replace(unit, late_gaps=(gap,), late_failures=failures)],
-            created_at=_now(),
+            created_at=stamp,
             policy=canonical_meta_learning_policy_v1(),
             shadow_research_archive=loc,
         )
+        if github:
+            publish_v1(path, dict(result))
+        return result
 
 
 if __name__ == "__main__":
