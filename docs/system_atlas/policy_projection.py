@@ -1125,8 +1125,32 @@ SLOT3_UNSENT_RECOVERY_DELTAS = {
 }
 
 
+SLOT3_EXPIRED_CLOSE_DELTAS = {
+    "scripts/ops/close_btc_demo_expired_unsent_v1.py": (
+        None,
+        "7fe3af61346d5a863346aa158c2dc5983b1d2a8bb510ef93e646d18454adab81",
+    ),
+    "src/ops/btc_demo_runtime_no_entry_v1.py": (
+        "d3cf304963fa774f26e168f27a71f2b8230ff5a5a1879a64ab07da3770413bc4",
+        "3c9655bed697b41647cddec26af6d370f0be77b00f17fa76517f824a9fa4bc67",
+    ),
+    "src/ops/btc_demo_unsent_entry_recovery_v1.py": (
+        "9a10fb491c299dee143ce688e3477335add49601f95c7c66fd157a7b89febc4e",
+        "ffa73c4f5e6ebb032a650979e59cd18024f50f9bd057aecfdc3e744915d47d38",
+    ),
+    "tests/ops/test_btc_demo_bounded_host_v1.py": (
+        "ca4f12e2530ee6d3960e7ed961540ebf4dcdfdb3e8e5bac9b584ada5a17fe35b",
+        "73c9a762eccb49d039217a01901f983d89ac8b7e6da444b739c992f6a20a9528",
+    ),
+}
+
+
 def _nonlive_path_isolation_successor(root, parent):
-    recovery_successor = all(
+    close_successor = all(
+        (root / path).is_file() and hashlib.sha256((root / path).read_bytes()).hexdigest() == after
+        for path, (_, after) in SLOT3_EXPIRED_CLOSE_DELTAS.items()
+    )
+    recovery_successor = close_successor or all(
         (root / path).is_file() and hashlib.sha256((root / path).read_bytes()).hexdigest() == after
         for path, (_, after) in SLOT3_UNSENT_RECOVERY_DELTAS.items()
     )
@@ -1150,6 +1174,8 @@ def _nonlive_path_isolation_successor(root, parent):
         parent = _exact_double_play_successor(parent, SLOT3_BTC_FUNDING_DELTAS)
     if recovery_successor:
         parent = _exact_double_play_successor(parent, SLOT3_UNSENT_RECOVERY_DELTAS)
+    if close_successor:
+        parent = _exact_double_play_successor(parent, SLOT3_EXPIRED_CLOSE_DELTAS)
     return parent
 
 
