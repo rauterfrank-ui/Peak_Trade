@@ -1157,8 +1157,28 @@ SLOT3_ENTRY_INVENTORY_DELTAS = {
 }
 
 
+SLOT3_CARD_SOURCES_DELTAS = {
+    "src/ops/btc_demo_entry_card_v1.py": (
+        "9ff20016575a61e68704017e3d7c5a5c86e98b05751f08474ae70e57a91bbd60",
+        "8675cdfe67bf5545b64bcf43178691d9912bb56c198e9b1ec6b384949af1f9bc",
+    ),
+    "src/ops/btc_demo_runtime_v1.py": (
+        "c69020fd396c4b398f4478f39c3493184550bca8c4875446af3a1af6de1e5fdf",
+        "d34b762b6c26c89a74d612366030836a047661adba18a8e963983ee41589369d",
+    ),
+    "tests/ops/test_btc_testnet_entry_card_binding_v1.py": (
+        "7514938365156bc36428ba84180da242c49ade9fbbeb05cb04fb9e51a65d2d73",
+        "bbcdd9e8e884cab45c5467530b244f3ddcc169f0770591303c1754bcf3c23790",
+    ),
+}
+
+
 def _nonlive_path_isolation_successor(root, parent):
-    inventory_successor = all(
+    card_sources_successor = all(
+        (root / path).is_file() and hashlib.sha256((root / path).read_bytes()).hexdigest() == after
+        for path, (_, after) in SLOT3_CARD_SOURCES_DELTAS.items()
+    )
+    inventory_successor = card_sources_successor or all(
         (root / path).is_file() and hashlib.sha256((root / path).read_bytes()).hexdigest() == after
         for path, (_, after) in SLOT3_ENTRY_INVENTORY_DELTAS.items()
     )
@@ -1194,6 +1214,8 @@ def _nonlive_path_isolation_successor(root, parent):
         parent = _exact_double_play_successor(parent, SLOT3_EXPIRED_CLOSE_DELTAS)
     if inventory_successor:
         parent = _exact_double_play_successor(parent, SLOT3_ENTRY_INVENTORY_DELTAS)
+    if card_sources_successor:
+        parent = _exact_double_play_successor(parent, SLOT3_CARD_SOURCES_DELTAS)
     return parent
 
 
