@@ -805,9 +805,10 @@ def test_net_reversal_funding_age_through_booking(runtime_case, monkeypatch, eve
     assert Decimal(booking["position_contracts"]) * opening < 0
 
 
+@pytest.mark.parametrize("expired", [False, True])
 @pytest.mark.parametrize("claimed", [False, True])
 def test_unsent_entry_recovery_keeps_uncertain_claim_and_rechecks_entry(
-    runtime_case, monkeypatch, claimed
+    runtime_case, monkeypatch, claimed, expired
 ):
     from src.ops import btc_demo_runtime_v1 as module
 
@@ -840,6 +841,52 @@ def test_unsent_entry_recovery_keeps_uncertain_claim_and_rechecks_entry(
         pytest.fail("fixture did not reach the bound entry plan")
     (rid,) = runtime.owner.execution_links_v1(active_only=True)
     monkeypatch.setattr(module, "execute_btc_demo_entry_post_v1", original)
+    if expired:
+        from contextlib import nullcontext
+        from scripts.ops import close_btc_demo_expired_unsent_v1 as closer
+
+        registration = runtime.registration
+        progress = dict(
+            status="CLOSE_UNCONFIRMED_HOLD_RETAINED",
+            session_id=registration.session_id,
+            registration_digest=registration.digest_v1(),
+            operator_start_digest=start.digest_v1(),
+        )
+        (runtime.root / "bounded-host-progress.json").write_text(json.dumps(progress))
+        runtime.close()
+        monkeypatch.setattr(
+            closer, "macos_demo_signer_v1", lambda config: nullcontext(runtime.handle)
+        )
+
+        def close_expired():
+            return closer.close_expired_unsent_v1(runtime.config, start, clock=lambda: venue.clock)
+
+        with pytest.raises(ValueError, match="BTC_DEMO_EXPIRED_RETAINED_SESSION_REQUIRED"):
+            close_expired()
+        venue.clock = datetime.fromisoformat(registration.deadline_utc).timestamp() + 121
+        if claimed:
+            with pytest.raises(ValueError, match="BTC_DEMO_ENTER_CLAIM_EXISTS"):
+                close_expired()
+        else:
+            for row in venue.payloads["balance"]["data"]:
+                row["uTime"] = str(int(venue.clock * 1000))
+                for detail in row.get("details", []):
+                    detail["uTime"] = row["uTime"]
+            with monkeypatch.context() as scoped:
+
+                def interrupt_confirmation(*, runtime):
+                    assert runtime.owner.active_sum_v1() == 0
+                    raise OSError("OFFLINE_AFTER_RELEASE")
+
+                scoped.setattr(closer, "confirm_no_entry_v1", interrupt_confirmation)
+                with pytest.raises(OSError, match="OFFLINE_AFTER_RELEASE"):
+                    close_expired()
+            result = close_expired()
+            assert result["status"] == "CONFIRMED_NO_ENTRY"
+            reads = len(venue.calls)
+            assert close_expired() == result and len(venue.calls) == reads
+        assert venue.post_count == 0
+        return
     if claimed:
         with pytest.raises(ValueError, match="BTC_DEMO_ENTER_CLAIM_EXISTS"):
             runtime.step_v1()

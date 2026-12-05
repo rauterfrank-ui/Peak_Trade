@@ -33,7 +33,21 @@ from src.ops.full_core_live_path_composition_root_v1.pretrade_acquisition_v1 imp
 )
 
 
-def cancel_unsent_entry_v1(runtime, links):
+def require_expired_session_v1(runtime):
+    from src.ops.btc_demo_session_control_v1 import utc_v1, validate_session_control_v1
+
+    control = runtime.owner._bounded_demo_session_control
+    if (
+        validate_session_control_v1(runtime.owner, control) != runtime.registration
+        or control["phase"] != "RUNNING"
+        or not runtime.clock() >= utc_v1(runtime.registration.deadline_utc).timestamp()
+    ):
+        raise ValueError("BTC_DEMO_EXPIRED_RUNNING_SESSION_REQUIRED")
+
+
+def cancel_unsent_entry_v1(runtime, links, *, expired_close=False):
+    if expired_close:
+        require_expired_session_v1(runtime)
     owner = runtime.owner
     if len(links) != 1:
         raise ValueError("BTC_DEMO_UNSENT_SINGLE_PLAN_REQUIRED")
@@ -73,6 +87,14 @@ def cancel_unsent_entry_v1(runtime, links):
     )
     if inventory.observed.positions or facts.gets["/api/v5/account/positions"]["payload"]["data"]:
         raise ValueError("BTC_DEMO_UNSENT_FLAT_ACCOUNT_REQUIRED")
+    if expired_close:
+        from src.ops.btc_demo_runtime_no_entry_v1 import (
+            inventory_receipt_v1,
+            validate_flat_inventory_v1,
+        )
+
+        receipt = inventory_receipt_v1(runtime, inventory, facts)
+        validate_flat_inventory_v1(runtime.registration, receipt)
     rows = {
         name: FreshPretradeGetTransportResultV1(**facts.gets[path])
         for name, path in (
@@ -107,7 +129,21 @@ def cancel_unsent_entry_v1(runtime, links):
             raise ValueError("BTC_DEMO_UNSENT_RECOVERY_DENIED:" + ",".join(recovery.reason_codes))
         # No send is authorized here. Re-admitting the expired order's prices
         # would make cancellation impossible precisely when recovery is needed.
-        owner.require_bounded_demo_risk_window_v1()
+        if expired_close:
+            from src.ops.btc_demo_session_control_v1 import utc_v1
+            from src.ops.full_core_live_path_composition_root_v1.natural_enter_cross_session_outcome_closure_v1.retention_v1 import (
+                immutable_json_v1,
+            )
+
+            require_expired_session_v1(runtime)
+            if not 0 <= runtime.clock() - utc_v1(receipt["started_at_utc"]).timestamp() <= 5:
+                raise ValueError("BTC_DEMO_EXPIRED_CLOSE_INVENTORY_STALE")
+            immutable_json_v1(
+                attempt / ("late-release-inventory-" + receipt["proof_digest"] + ".json"),
+                receipt,
+            )
+        else:
+            owner.require_bounded_demo_risk_window_v1()
         hold = owner._by_key[owner._by_id[rid]]
         if hold.state.value != "COMMITTED" or str(hold.slot_id) != "LANE_3":
             raise ValueError("BTC_DEMO_UNSENT_COMMITTED_HOLD_REQUIRED")
