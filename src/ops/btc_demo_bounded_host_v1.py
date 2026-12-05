@@ -127,15 +127,19 @@ def run_btc_demo_bounded_host_v1(*, runtime, operator_start, clock=time.time, sl
 
     with slot3_demo_gate_v1(config) as path:
         require_active_demo_gate_v1(path)
-        return _run_bound_v1(runtime, operator_start, config, clock, sleep)
+        with exclusive_v1(path.parent / "bounded-slot-host.lock"):
+            return _run_bound_v1(runtime, operator_start, config, clock, sleep)
 
 
 def _run_bound_v1(runtime, operator_start, config, clock, sleep):
+    from src.ops.btc_demo_prior_session_v1 import prior_session_entry_guard_v1
+
     root = Path(config["testnet_root"])
     require_nonlive_write_paths_v1(root)
-    if not root.exists():
+    if not (root / "testnet-state/budget-owner/owner/reservations.sqlite3").is_file():
         operator_start.validate_v1(config=config, now_unix=clock())
-        root.mkdir(mode=0o700, parents=True)
+        with prior_session_entry_guard_v1(root, config["account_identity"]):
+            root.mkdir(mode=0o700, parents=True, exist_ok=True)
     with exclusive_v1(root / "bounded-host.lock"):
         registration = runtime.start_or_recover_v1(operator_start=operator_start)
         operator_start.validate_v1(

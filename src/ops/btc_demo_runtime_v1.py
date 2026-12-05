@@ -528,6 +528,12 @@ class BtcDemoRuntimeV1:
             return cancel_unsent_entry_v1(self, links)
         if self.owner.has_entry_history_requiring_custody_v1():
             raise ValueError("BTC_DEMO_UNSENT_HOLD_REQUIRES_ORIGINAL_RECOVERY")
+        from src.ops.btc_demo_prior_session_v1 import prior_session_entry_guard_v1
+
+        with prior_session_entry_guard_v1(self.root, self.config["account_identity"]):
+            return self._flat_entry_v1()
+
+    def _flat_entry_v1(self):
         from src.ops.btc_demo_entry_card_v1 import BtcEntryCardReviewV1
 
         inventory = collect_host_account_observation_v1(
