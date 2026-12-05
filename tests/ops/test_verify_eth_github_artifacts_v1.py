@@ -57,7 +57,8 @@ def metadata(workflow, prefix, run_id, start, end, blob):
 
 
 @pytest.fixture
-def pair(tmp_path, monkeypatch, capsys):
+def pair(tmp_path, monkeypatch, capsys, request):
+    workflow_sha = getattr(request, "param", SHA)
     monkeypatch.setattr(eth, "OWNER_ROOT", tmp_path / "registry")
     run, root = tmp_path / "original", tmp_path / "plan"
     run.mkdir()
@@ -93,12 +94,13 @@ def pair(tmp_path, monkeypatch, capsys):
             "bind",
             "--minute-run-id",
             "11",
+            *(["--workflow-revision", workflow_sha] if workflow_sha != SHA else []),
             "--export",
             str(packet),
         ],
     )
     active = metadata(checker.MINUTES, "eth-minutes", 11, FIRST - 2 * eth.MINUTE, FIRST, b"")["run"]
-    active.update(status="in_progress", conclusion=None)
+    active.update(status="in_progress", conclusion=None, head_sha=workflow_sha)
     monkeypatch.setattr(checker, "api", lambda path: active)
     checker.main()
     binding = capsys.readouterr().out.strip()
@@ -123,7 +125,7 @@ def pair(tmp_path, monkeypatch, capsys):
     for k, v in dict(
         GITHUB_REPOSITORY=checker.REPO,
         GITHUB_REF="refs/heads/main",
-        GITHUB_SHA=SHA,
+        GITHUB_SHA=workflow_sha,
         GITHUB_WORKFLOW_REF=f"{checker.REPO}/{checker.MINUTES}@refs/heads/main",
         GITHUB_EVENT_NAME="schedule",
         GITHUB_RUN_ID="11",
@@ -146,6 +148,8 @@ def pair(tmp_path, monkeypatch, capsys):
         ),
         daily=metadata(checker.DAILY, "market-input", 12, DAY, DAY + 2 * eth.MINUTE, daily_zip),
     )
+    meta["minute"]["run"]["head_sha"] = workflow_sha
+    meta["minute"]["artifact"]["workflow_run"]["head_sha"] = workflow_sha
     return loc, binding, meta, 111, 112, minute_zip, daily_zip
 
 
@@ -411,3 +415,28 @@ def test_december_four_handoff(pair, tmp_path, monkeypatch, matching):
         with pytest.raises(ValueError, match="ETH_GITHUB_RUN_REVISION"):
             checker.handoff(loc)
         assert not published and not owner.safe_path_v1("github-plan.json").exists()
+
+
+@pytest.mark.parametrize("pair", ["c" * 40], indirect=True)
+def test_split_execution_receipt(pair, tmp_path, monkeypatch):
+    import os
+
+    loc, binding, meta, mi, di, mins, day = pair
+    assert checker.verify(*pair)["minutes"] == 150
+    receipt = tmp_path / "minute" / "execution.json"
+    assert eth.read_v1(receipt) == dict(
+        github_plan=binding, research_revision=SHA, workflow_revision="c" * 40
+    )
+    receipt.unlink()
+    eth.publish_v1(
+        receipt, dict(github_plan=binding, research_revision="c" * 40, workflow_revision="c" * 40)
+    )
+    swapped = zipped(receipt.parent)
+    meta["minute"]["artifact"]["digest"] = "sha256:" + hashlib.sha256(swapped).hexdigest()
+    with pytest.raises(ValueError, match="EXECUTION_BINDING"):
+        checker.verify(loc, binding, meta, mi, di, swapped, day)
+    monkeypatch.setattr(eth, "_revision", lambda: "c" * 40)
+    out = tmp_path / "wrong-checkout"
+    with pytest.raises(ValueError, match="RESEARCH_CHECKOUT"):
+        collector.collect(eth.read_v1(tmp_path / "run-11.json"), out, os.environ)
+    assert not out.exists()

@@ -16,6 +16,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Receive the preregistered packet for this run
         id: registration
         env:
@@ -35,6 +36,16 @@ jobs:
           done
           echo "No run-bound packet received; no minute artifact produced." >> "$GITHUB_STEP_SUMMARY"
           exit 1
+      - name: Materialize registered research checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          revision=$(jq -er '.body.plan.revision' "$RUNNER_TEMP/run-$GITHUB_RUN_ID.json")
+          [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$revision" "$GITHUB_SHA"
+          git clone --local --no-checkout . "$RUNNER_TEMP/eth-research"
+          git -C "$RUNNER_TEMP/eth-research" checkout --detach "$revision"
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         if: steps.registration.outputs.found == 'true'
         with:
@@ -42,17 +53,18 @@ jobs:
       - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86
         if: steps.registration.outputs.found == 'true'
       - if: steps.registration.outputs.found == 'true'
+        working-directory: ${{ runner.temp }}/eth-research
         run: uv sync --locked --dev --python "$pythonLocation/bin/python"
       - name: Observe registered ETH closes
         id: observe
         if: steps.registration.outputs.found == 'true'
         env:
           PT_RUNTIME_MODE: provisioned
-          pythonLocation: ${{ github.workspace }}/.venv
+          pythonLocation: ${{ runner.temp }}/eth-research/.venv
           PT_SKIP_TRADING_PREFLIGHT: "1"
         run: |
           set -euo pipefail
-          name=$(./scripts/pt -B -m scripts.ops.collect_eth_github_minutes_v1 --packet "$RUNNER_TEMP/run-$GITHUB_RUN_ID.json" --output "$RUNNER_TEMP/minutes")
+          name=$(./scripts/ops/eth_github_research_at_checkout.sh "$RUNNER_TEMP/eth-research" collector --packet "$RUNNER_TEMP/run-$GITHUB_RUN_ID.json" --output "$RUNNER_TEMP/minutes")
           echo "name=$name" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: steps.observe.outcome == 'success'

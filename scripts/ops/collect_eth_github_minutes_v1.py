@@ -30,7 +30,8 @@ def collect(packet, output, env):
         and env["GITHUB_EVENT_NAME"] == "schedule"
         and env["GITHUB_REF"] == "refs/heads/main"
         and env["GITHUB_WORKFLOW_REF"] == f"{verifier.REPO}/{verifier.MINUTES}@refs/heads/main"
-        and env["GITHUB_SHA"] == revision == binding["revision"]
+        and env["GITHUB_SHA"] == binding.get("workflow_revision", revision)
+        and revision == binding["revision"]
         and env["GITHUB_RUN_ATTEMPT"] == "1"
         and binding["attempt"] == 1
         and run_id == binding["minute_run_id"]
@@ -45,6 +46,9 @@ def collect(packet, output, env):
         and last - first == 149 * eth.MINUTE
     ):
         raise ValueError("ETH_GITHUB_COLLECTOR_BINDING")
+    checkout = eth._revision()
+    if checkout != revision:
+        raise ValueError("ETH_GITHUB_RESEARCH_CHECKOUT")
     if (
         not pd.Timestamp(plan["registered"])
         <= pd.Timestamp(binding["bound_at"])
@@ -97,6 +101,15 @@ def collect(packet, output, env):
             eth._check_sample_binding(record, binding["eth_plan"], close)
             publish_v1(output / "observations" / f"{close.value}.json", record)
             break
+    if "workflow_revision" in binding:
+        publish_v1(
+            output / "execution.json",
+            dict(
+                github_plan=digest_v1(binding),
+                research_revision=checkout,
+                workflow_revision=env["GITHUB_SHA"],
+            ),
+        )
     return f"eth-minutes-{digest_v1(binding)}-{run_id}-1"
 
 
