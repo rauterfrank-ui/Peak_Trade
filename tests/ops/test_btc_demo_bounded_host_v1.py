@@ -818,6 +818,11 @@ def test_unsent_entry_recovery_keeps_uncertain_claim_and_rechecks_entry(
     original = module.execute_btc_demo_entry_post_v1
 
     def interrupt(*, authorization, context, **kwargs):
+        source = context.pending_context.source
+        assert source.parallel_pending_reads
+        assert not runtime.inventory.parallel_pending_reads
+        assert source.credential is runtime.handle
+        assert context.pending_context.envelope == context.envelope
         if claimed:
             authorization.consume_v1(
                 account=runtime.config["account_identity"],
