@@ -74,3 +74,35 @@ def private_delivery_expiry_v1(source, row):
     ):
         raise ValueError("SLOT3_DEMO_PRIVATE_DELIVERY_SOURCE_REQUIRED")
     return delivery_expiry_v1(row, native, source.acquired_at_utc)
+
+
+def delivery_public_mark_ref_v1(bound, opening):
+    """Bind public USD market facts to the ranked Demo contract and its private terms."""
+    from src.ops.full_core_live_path_composition_root_v1.fresh_pretrade_runtime_get_v1 import (
+        FreshPretradeGetTransportResultV1,
+    )
+    from src.ops.peak_trade_public_market_data_runtime_v1.facts_v1 import (
+        InstrumentRefV1,
+        fact_digest,
+    )
+
+    if not validate_ranked_budget_binding_v1(bound, account=opening.account_identity):
+        raise ValueError("SLOT3_DEMO_RANKED_BINDING_MISMATCH")
+    source = FreshPretradeGetTransportResultV1(**json.loads(opening.sources_json)["instruments"])
+    (row,) = source.payload["data"]
+    private_delivery_expiry_v1(source, row)
+    bound.check_private_row(row)
+    return InstrumentRefV1(
+        canonical_instrument_id=bound.instrument_id,
+        venue_native_id=bound.venue_native_id,
+        venue="okx_eea",
+        instrument_type="FUTURES",
+        settlement_asset=bound.instrument_id.split(":")[4],
+        mapping_provenance_digest=fact_digest(
+            dict(
+                instrument_id=bound.instrument_id,
+                venue_native_id=bound.venue_native_id,
+                selection_integrity_digest=bound.selection_integrity_digest,
+            )
+        ),
+    )
