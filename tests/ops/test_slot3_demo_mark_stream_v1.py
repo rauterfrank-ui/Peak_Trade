@@ -230,6 +230,13 @@ def test_two_flips_from_queued_demo_marks_and_terminal_readback(
             if s["switched"]:
                 assert s["running_reference"] == r["mark"]
         assert view["last_valid"]["scope"] and not view["last_valid"]["fresh"]
+        import shutil
+
+        foreign = runtime.root.parent / "foreign-view"
+        foreign.mkdir()
+        shutil.copyfile(runtime.root / "btc-lane3-testnet.json", foreign / "btc-lane3-testnet.json")
+        with pytest.raises(ValueError, match="STATE_ROOT_MISMATCH"):
+            read_slot3_mark_view_v1(foreign, now=venue.clock)
         bookings = [
             json.loads(path.read_bytes())
             for path in (runtime.root / "slot3-observations/bookings").glob("*.json")

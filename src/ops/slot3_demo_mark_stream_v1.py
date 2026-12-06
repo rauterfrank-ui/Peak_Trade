@@ -92,6 +92,7 @@ class Slot3DemoMarkStreamV1:
         ) != ("TESTNET", "LANE_3", bound.venue_native_id, bound.instrument_id):
             raise ValueError("SLOT3_PUSH_SCOPE_MISMATCH")
         self.native = bound.venue_native_id
+        self.selection_digest = bound.selection_integrity_digest
         self.registration = registration
         self.root = root / "slot3-observations" / "stream"
         self.clock = clock
@@ -224,6 +225,7 @@ class Slot3DemoMarkStreamV1:
             lane="LANE_3",
             environment="TESTNET",
             instrument=self.native,
+            selection_digest=self.selection_digest,
             generation=self.generation,
             observed_unix=self.clock(),
             status=status,

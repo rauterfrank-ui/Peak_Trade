@@ -34,6 +34,7 @@ def record_stage_v1(runtime, stage, **details):
         lane="LANE_3",
         environment="TESTNET",
         instrument=runtime.bound.venue_native_id,
+        selection_digest=runtime.bound.selection_integrity_digest,
         stage=stage,
         process_clock=runtime._observation_clock_id,
         observed_unix=runtime.clock(),
@@ -180,6 +181,14 @@ def publish_mark_v1(
 
 def read_slot3_mark_view_v1(root: Path, *, now: float):
     profile = json.loads((root / "btc-lane3-testnet.json").read_bytes())
+    if (
+        not root.is_absolute()
+        or root.resolve() != root
+        or profile["roots"]["lane"] != str(root / "testnet-state/LANE_3")
+        or profile["lane"] != "LANE_3"
+        or profile["environment"] != "TESTNET"
+    ):
+        raise ValueError("SLOT3_VIEW_STATE_ROOT_MISMATCH")
     progress = json.loads((root / "bounded-host-progress.json").read_bytes())
 
     def read(name):
@@ -197,6 +206,10 @@ def read_slot3_mark_view_v1(root: Path, *, now: float):
             or row["environment"] != profile["environment"]
             or row["environment"] != "TESTNET"
             or row["instrument"] != profile["instrument"]
+            or (
+                "selection_digest" in profile
+                and row["selection_digest"] != profile["selection_digest"]
+            )
         ):
             raise ValueError("SLOT3_VIEW_ORIGIN_MISMATCH")
         if "event_unix" in row:
