@@ -508,3 +508,66 @@ def test_reviewed_entry_sizes_before_single_hold_and_submit(runtime_case, monkey
         )
         assert runtime.owner.stored_reservation_count_v1() == 0
         assert runtime.owner.active_sum_v1() == 0 and venue.post_count == 0
+
+
+def test_minute_rollover_requires_same_final_pair_from_prior_market(runtime_case, monkeypatch):
+    runtime, start, venue = runtime_case
+    runtime.start_or_recover_v1(operator_start=start)
+    # First capture valid candles, but block both sides so the episode is still cold.
+    response = venue.response
+    wide = True
+
+    def book(path, query):
+        rows = response(path, query)
+        if wide and path.endswith("/books"):
+            for level in rows[0]["asks"]:
+                level[0] = str(Decimal(level[0]) + 500)
+        return rows
+
+    monkeypatch.setattr(venue, "response", book)
+    original_rows = {mark: venue.candles(mark) for mark in (False, True)}
+    for rows in original_rows.values():
+        open_row = list(rows[0])
+        open_row[0] = str(int(open_row[0]) + 60_000)
+        open_row[-1] = "0"
+        rows.insert(0, open_row)
+    monkeypatch.setattr(venue, "candles", lambda mark=False: deepcopy(original_rows[mark]))
+    assert runtime.step_v1()["core_status"] == "WAITING_FOR_LIQUID_MARKET"
+    prior = runtime._previous_entry_market
+    assert prior is not None
+    wide = False
+    next_minute = (int(venue.clock) // 60 + 1) * 60
+    venue.clock = next_minute
+    # Changes in the unconfirmed row do not affect that proof.
+    original_rows[True][0][4] = "12345"
+    venue.clock += 1
+    assert runtime.step_v1()["core_status"] == "EVALUATED"
+    latest = json.loads((runtime.root / "instrument-cards/LANE_3/latest.json").read_bytes())
+    assert latest["body"]["entry_review"]["rollover_previous_version"] == prior["version"]
+    from src.ops.btc_demo_entry_card_v1 import _finalized_pair_open
+
+    current = runtime._previous_entry_market
+    for invalid_prior in (
+        None,
+        dict(prior, session_id="other"),
+        dict(prior, instrument_id="other"),
+        dict(prior, observed_unix=current["observed_unix"] + 1),
+    ):
+        with pytest.raises(ValueError, match="BTC_CARD_FINAL_WINDOW_MISMATCH"):
+            _finalized_pair_open(current, invalid_prior)
+    with pytest.raises(ValueError, match="BTC_CARD_FINAL_WINDOW_MISMATCH"):
+        _finalized_pair_open(dict(current, mark_event_unix=next_minute + 60), prior)
+    # A revision anywhere in the finalized trade history breaks the carry.
+    original_rows[False][-1][5] = "6"
+    venue.clock += 1
+    runtime.step_v1()
+    assert runtime._previous_entry_market is None
+    original_rows[False][-1][5] = "5"
+    venue.clock += 1
+    runtime.step_v1()
+    assert runtime._previous_entry_market is None
+    venue.clock = next_minute + 60
+    runtime.step_v1()
+    latest = json.loads((runtime.root / "instrument-cards/LANE_3/latest.json").read_bytes())
+    assert "BTC_CARD_FINAL_WINDOW_MISMATCH" in latest["body"]["entry_review"]["reasons"]
+    assert venue.post_count == 0

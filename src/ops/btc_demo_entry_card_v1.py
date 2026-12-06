@@ -19,6 +19,7 @@ from src.ops.slot3_demo_card_market_v1 import (
     card_book_query_v1,
     card_policy_v1,
     card_measurements_v1,
+    original_v1,
 )
 from src.ops.instrument_card_stream_v1 import SCHEMA, _card_assignment, plain
 from src.ops.instrument_card_input_observation_v1 import (
@@ -75,10 +76,61 @@ class Slot3InitialMarkHistoryV1:
     last_open_unix: int
 
 
+def _finalized_pair_open(card, previous):
+    """Check both original histories against the mark clock and the prior reviewed market."""
+    from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_market_v1 import (
+        _finalized_rows,
+    )
+
+    minute = int(card["mark_event_unix"] // 60) * 60000
+    histories = {}
+    last = None
+    for label, count in (("candles", 100), ("g17", 61)):
+        source = card["sources"][label]
+        rows = _finalized_rows(original_v1(source))
+        times = sorted(int(row[0]) for row in rows)
+        _require(len(times) >= count, "BTC_CARD_FINAL_WINDOW_MISMATCH")
+        end = times[-1]
+        _require(
+            end % 60000 == 0
+            and times[-count:] == list(range(end - (count - 1) * 60000, end + 1, 60000))
+            and (last is None or end == last)
+            and end + 60000 <= datetime.fromisoformat(source["received"]).timestamp() * 1000,
+            "BTC_CARD_FINAL_WINDOW_MISMATCH",
+        )
+        histories[label] = rows
+        last = end
+    if last != minute - 60000:
+        _require(
+            last == minute - 120000
+            and previous is not None
+            and all(
+                previous[k] == card[k]
+                for k in (
+                    "lane_id",
+                    "instrument_id",
+                    "venue_native_id",
+                    "session_id",
+                    "registration_digest",
+                )
+            )
+            and previous["cycle_id"] != card["cycle_id"]
+            and previous["observed_unix"] <= card["observed_unix"]
+            and previous["mark_event_unix"] <= card["mark_event_unix"]
+            and all(
+                rows == _finalized_rows(original_v1(previous["sources"][label]))
+                for label, rows in histories.items()
+            ),
+            "BTC_CARD_FINAL_WINDOW_MISMATCH",
+        )
+    return last // 1000
+
+
 @dataclass(frozen=True)
 class BtcEntryCardV1:
     bound: object
     body: dict
+    previous_market: dict | None = None
 
     def review_v1(self, lane, now):
         from src.ops.slot3_demo_dated_future_v1 import delivery_expiry_v1, ranked_delivery_v1
@@ -138,14 +190,7 @@ class BtcEntryCardV1:
             row("fx")["instId"] == "USDC-USD" and row("index")["instId"] == base + "-USD",
             "BTC_CARD_INDEX_MISMATCH",
         )
-        minute = int(card["mark_event_unix"] // 60) * 60000
-        for label, count in (("candles", 100), ("g17", 61)):
-            data = json.loads(bytes.fromhex(sources[label]["original_hex"]))["data"]
-            times = sorted(int(r[0]) for r in data if r[-1] == "1")
-            _require(
-                times[-count:] == list(range(minute - count * 60000, minute, 60000)),
-                "BTC_CARD_FINAL_WINDOW_MISMATCH",
-            )
+        final_open = _finalized_pair_open(card, self.previous_market)
 
         contract = row("contract")
         if isinstance(self.bound, RankedDemoBoundV1):
@@ -213,15 +258,21 @@ class BtcEntryCardV1:
             budget_digest=budget.get("source_digest") or canonical_digest_v1(budget),
             available_usdc=budget["available_usdc"],
             observed_unix=now,
+            **(
+                {"rollover_previous_version": self.previous_market["version"]}
+                if final_open < int(card["mark_event_unix"] // 60) * 60 - 60
+                else {}
+            ),
             authority="ANALYTICAL_CARD_REVIEW_ONLY",
         )
 
 
 class BtcEntryCardReviewV1:
-    def __init__(self, runtime, observation, sources):
+    def __init__(self, runtime, observation, sources, *, previous_market=None):
         self.runtime, self.observation = runtime, observation
         self.rows, self.originals = sources
         self.master_input = None
+        self.previous_market = previous_market
 
     @property
     def root(self):
@@ -292,6 +343,19 @@ class BtcEntryCardReviewV1:
         rows = parse_okx_mark_candles_v1(
             payload, venue_native_id=native, receive_or_capture_timestamp=received
         )
+        expected_open = int(event // 60) * 60 - 60
+        review = getattr(self, "current", {}).get("entry_review", {})
+        rollover = review.get("rollover_previous_version") is not None
+        if rollover:
+            _require(
+                review["card_version"] == version
+                and self.previous_market is not None
+                and review["rollover_previous_version"] == self.previous_market["version"],
+                "SLOT3_INITIAL_MARK_BINDING_MISMATCH",
+            )
+            expected_open = _finalized_pair_open(
+                dict(card, mark_event_unix=event), self.previous_market
+            )
         points = []
         seen = set()
         for row in rows:
@@ -302,7 +366,9 @@ class BtcEntryCardReviewV1:
             seen.add(ms)
             if row.confirm == "0":
                 _require(
-                    ms <= capture * 1000 < ms + 60000, "SLOT3_INITIAL_MARK_OPEN_MINUTE_INVALID"
+                    ms <= capture * 1000 < ms + 60000
+                    or (rollover and ms == (expected_open + 60) * 1000 and ms <= capture * 1000),
+                    "SLOT3_INITIAL_MARK_OPEN_MINUTE_INVALID",
                 )
                 continue
             close = float(row.mark_px)
@@ -311,7 +377,7 @@ class BtcEntryCardReviewV1:
         points.sort()
         _require(
             len(points) >= REQUIRED_PRICE_OBSERVATIONS
-            and points[-1][0] == int(event // 60) * 60 - 60
+            and points[-1][0] == expected_open
             and points[-1][0] + 60 <= capture
             and all(b[0] - a[0] == 60 for a, b in zip(points, points[1:])),
             "SLOT3_INITIAL_MARK_FINAL_WINDOW_INVALID",
@@ -696,7 +762,8 @@ class BtcEntryCardReviewV1:
             "BTC_CARD_PUBLISHED_VERSION_MISMATCH",
         )
         review = review_entry_cards_v1(
-            {demo._LANE: BtcEntryCardV1(rt.bound, stored["body"])}, now=rt.clock()
+            {demo._LANE: BtcEntryCardV1(rt.bound, stored["body"], self.previous_market)},
+            now=rt.clock(),
         )[demo._LANE]
         if (
             body.get("source_error")
@@ -721,6 +788,9 @@ class BtcEntryCardReviewV1:
         if not released:
             self.current.update(status="BLOCKED", reason=",".join(self.review_reasons))
         self.publish_latest_v1()
+        if review["sides"]:
+            # Both sides may fail the spread while the observed market pair is valid.
+            rt._previous_entry_market = stored["body"]
         return review
 
     def record_deferral_v1(self, status):

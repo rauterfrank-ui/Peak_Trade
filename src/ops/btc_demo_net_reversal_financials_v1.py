@@ -92,7 +92,7 @@ def bind_reversal_financials_v1(
     *, owner, injected, applied, decision, monetary, margin, basis, current_contracts, epoch, now
 ):
     sources, _, _ = original_reversal_sources_v1(
-        injected, account=basis.account_identity, epoch=epoch, now=now
+        injected, account=basis.account_identity, epoch=monetary.decision_epoch, now=now
     )
     cycle = json.loads(injected.acquisition_decision_id)["cycle_id"]
     args = dict(

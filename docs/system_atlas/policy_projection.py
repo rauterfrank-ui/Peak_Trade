@@ -1753,6 +1753,50 @@ SLOT3_TESTNET_ENTRY_QUANTITY_DELTAS = {
 }
 
 
+SLOT3_TESTNET_N1_ADVANCE_DELTAS = {
+    "src/ops/btc_demo_entry_card_v1.py": (
+        "569636573081dcaf13fee917fa0449d252e427f95fdb6abfb6fa5f0f3eae6203",
+        "4c8dbddc4776b163cc15755a83757a845598c5584718155dae77a0c7695b49bd",
+    ),
+    "src/ops/btc_demo_net_reversal_financials_v1.py": (
+        "2112b894e4a36ea6e8ae57311ad64496daaa8bef90347e0ad496534db497791c",
+        "4470e6313b025a2d627785636bc118ef14697971cddefc071c30fcbb24d7e0db",
+    ),
+    "src/ops/btc_demo_net_reversal_pretrade_v1.py": (
+        "3899c64a5b21567123ca594398f14d93230b29d81d370e35295b950beadab83f",
+        "0530aa96f0f8941e34c14ce432c017092b3d8ed557fe58f518185fb6fb1264e2",
+    ),
+    "src/ops/btc_demo_runtime_v1.py": (
+        "9ea9ce6b82dfe09ec70902749b61b6774cbd3af853f70f02cbaca40c98c3df0e",
+        "38365c89c3f1c6c5d6d7004315fcac888e89fdae15ccca0af8cf4b01502b246a",
+    ),
+    "src/ops/current_mf_n5_full_autonomy_occupied_lane_governed_cycle_n1_consumer_join_v1/invoke_join_v1.py": (
+        "25913575198dc901956f1abb22ef73b2db2f305fc310cffebf3d1ec060b6185f",
+        "7f161b3fe0f7a624dec9e8b0511b10ef1fa76235090558f3a58447e6b3296444",
+    ),
+    "src/ops/full_core_live_path_composition_root_v1/current_productive_double_play_reversal_v1.py": (
+        "4a0909827b57317c91b97d05ae2005adfe86b183891ce7336c5df5fad5951e55",
+        "3a13bb7be4590eb0a64b71b9c2384edd7f288603f4b1ea9bc1e77e19502f5171",
+    ),
+    "src/ops/full_core_live_path_composition_root_v1/current_productive_persistent_natural_enter_convergence_v1.py": (
+        "a01e1276e2c5da3856c0d4203253b14dace8186d7d1f0cd2a9b2228d00cc0735",
+        "7be198e880f81d9260796536e259b7704896910d8d9fee7bc35878cdaf835036",
+    ),
+    "src/ops/portfolio_capital_reservation_budget_v1/host_v1.py": (
+        "d417e266dd587559dc7c4b3af05cd051f1b658b812c891c3b8e7abed54e0d7a3",
+        "f71d1c04693370c45bad7d637672c65917ab226e664c4a6aa31798df463aebfb",
+    ),
+    "tests/ops/test_btc_testnet_entry_card_binding_v1.py": (
+        "ffa644e3dfc17638623f7feebf798797c5800a738967595c2637d50d6d9e001c",
+        "538ea0a7b83672309a51acfec947cc6556c3d3583214fa63470fb8f1e3080128",
+    ),
+    "tests/ops/test_slot3_demo_mark_stream_v1.py": (
+        "54c40f17bed37b3deb9e682f7500bfb6db59f8019c7413f424460ab35120b4e3",
+        "dbc06b47f208cab1d0dcf281dd0ca5ed5efce9b744e278fabe1a7920aabe7e08",
+    ),
+}
+
+
 def _nonlive_path_isolation_successor(root, parent, *, full_inventory=False):
     mark_clock_successor = any(
         (root / path).is_file()
@@ -1899,6 +1943,15 @@ def _nonlive_path_isolation_successor(root, parent, *, full_inventory=False):
                 for path, (before, after) in SLOT3_TESTNET_ENTRY_QUANTITY_DELTAS.items()
             ):
                 parent = _exact_double_play_successor(parent, SLOT3_TESTNET_ENTRY_QUANTITY_DELTAS)
+                if full_inventory:
+                    for path, (before, _) in SLOT3_TESTNET_N1_ADVANCE_DELTAS.items():
+                        parent.setdefault(path, before)
+                if any(
+                    (root / path).is_file()
+                    and hashlib.sha256((root / path).read_bytes()).hexdigest() == after
+                    for path, (_, after) in SLOT3_TESTNET_N1_ADVANCE_DELTAS.items()
+                ):
+                    parent = _exact_double_play_successor(parent, SLOT3_TESTNET_N1_ADVANCE_DELTAS)
     return parent
 
 

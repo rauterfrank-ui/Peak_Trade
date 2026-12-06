@@ -902,6 +902,13 @@ class PortfolioBudgetHostV1:
             or self.execution_incident_state_path is None
         ):
             raise ValueError("HOST_OCCUPIED_MARK_ACCOUNT_SCOPE_UNPROVEN")
+        demo = self.execution_environment == "TESTNET"
+        if demo:
+            from .test_phase_limits_v1 import require_btc_testnet_slot_scope_v1
+
+            require_btc_testnet_slot_scope_v1(self.entry_budget_policy, bindings)
+            if self.reconciliation_transport.execution_environment != "TESTNET":
+                raise ValueError("HOST_AUTHENTICATED_GET_ENVIRONMENT_MISMATCH")
         owner = self.owner
         submitted = self._submitted_executions_v1(include_reconciliation=False)
         if len(submitted) != 1:
@@ -942,7 +949,7 @@ class PortfolioBudgetHostV1:
                     raise ValueError("HOST_BUDGET_PRIVATE_SNAPSHOT_STALE")
                 owner.restart_fail_closed_v1()
                 result = self._apply_execution_reconciliation_v1(
-                    context, reads, capture, released=set(), deliver_incidents=True
+                    context, reads, capture, released=set(), deliver_incidents=not demo
                 )
                 capture.discard_response_bodies_v1()
                 return replace(
