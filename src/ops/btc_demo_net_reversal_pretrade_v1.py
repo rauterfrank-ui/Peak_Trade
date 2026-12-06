@@ -1,4 +1,4 @@
-"""Acquire exact decision-bound Demo originals after the original L10 seal.
+"""Acquire exact decision-bound Demo originals for the occupied Slot 3 position.
 
 No sizing, reservation, permit or order. Existing cost and quantity owners
 consume these sources. Actual receipt clocks and original bodies are retained.
@@ -7,6 +7,7 @@ consume these sources. Actual receipt clocks and original bodies are retained.
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
 from hashlib import sha256
+from time import monotonic_ns
 
 from src.ops import btc_demo_lane3_v2 as demo
 from src.ops.portfolio_capital_reservation_budget_v1 import entry_execution_cost_v1 as cost
@@ -21,6 +22,11 @@ from src.ops.full_core_live_path_composition_root_v1.current_productive_enter_li
 )
 from src.ops.full_core_live_path_composition_root_v1.current_productive_n1_venue_quantity_limit_admission_v1 import (
     capture_n1_venue_quantity_limits_v1,
+)
+
+
+from src.ops.full_core_live_path_composition_root_v1.current_productive_persistent_natural_enter_convergence_v1 import (
+    _OccupiedMarkReadsV1,
 )
 
 
@@ -161,3 +167,49 @@ class BtcDemoNetReversalPretradeV1:
             testnet_original_sources_json=cost.canonical({k: asdict(v) for k, v in rows.items()}),
             testnet_original_bodies_json=cost.canonical(originals),
         )
+
+
+class Slot3OccupiedReadsV1(_OccupiedMarkReadsV1):
+    """Refresh Demo account proof and original 29P sources before dispatching marks."""
+
+    lane_id = "LANE_3"
+
+    def __init__(self, runtime, host):
+        super().__init__(
+            host=host,
+            bound=runtime.bound,
+            proof_root=runtime.proof_root,
+            transport=runtime.transport,
+            productivity_root=None,
+        )
+        self.provider = BtcDemoNetReversalPretradeV1(
+            runtime.reads,
+            runtime.bound,
+            host.expected_account_identity,
+            runtime.clock,
+            runtime.movement,
+        )
+
+    def _read_pretrade(self, scope):
+        started_ns = monotonic_ns()
+        epoch = datetime.fromtimestamp(self.provider.clock(), timezone.utc).isoformat()
+        bundle = self.provider.acquire_for_reversal_v1(
+            decision_epoch=epoch, cycle_id=scope, account=self.provider.account, bound=self.bound
+        )
+
+        return replace(bundle, testnet_reversal_pretrade_provider=self), started_ns
+
+    def require_current_v1(self, bundle, *, recovery, entry, bound):
+        if (
+            self.stopped.is_set()
+            or self.pretrade is None
+            or bundle is not self.pretrade[0]
+            or self.account != (recovery, entry)
+            or self.host is not recovery.host
+            or self.bound != bound
+        ):
+            raise ValueError("TESTNET_REVERSAL_PREPARED_SCOPE_MISMATCH")
+
+    def close(self):
+        self.stopped.set()
+        self.executor.shutdown(wait=True, cancel_futures=True)

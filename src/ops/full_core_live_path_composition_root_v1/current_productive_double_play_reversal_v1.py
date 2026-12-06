@@ -396,6 +396,8 @@ def assess_direct_double_play_reversal_v1(
     if scope_state["valid"] is not True or stop is None:
         raise ValueError("DIRECT_REVERSAL_FULL_SCOPE_REQUIRED")
 
+    financial_epoch = epoch
+    financial_observed_at = evaluated.isoformat() if testnet else injected.observed_at
     rule_sources = ""
     if testnet:
         from src.ops.btc_demo_net_reversal_financials_v1 import original_reversal_sources_v1
@@ -403,8 +405,21 @@ def assess_direct_double_play_reversal_v1(
             canonical,
         )
 
+        acquisition_id = json.loads(injected.acquisition_decision_id)
+        if not isinstance(acquisition_id, dict) or not isinstance(
+            acquisition_id.get("cycle_id"), str
+        ):
+            raise ValueError("DIRECT_REVERSAL_ORDER_ACQUISITION_MISMATCH")
+        if acquisition_id["cycle_id"].startswith("n1-occupied:"):
+            expected = recovery.host.occupied_mark_pretrade_scope_v1(
+                reservation_id=hold.reservation_id, lane_id=lane
+            )
+            if acquisition_id["cycle_id"] != expected or acquisition > decision_time:
+                raise ValueError("TESTNET_REVERSAL_PREPARED_SCOPE_MISMATCH")
+            financial_epoch = acquisition_id["decision_epoch"]
+            financial_observed_at = injected.observed_at
         rows, observation, output = original_reversal_sources_v1(
-            injected, account=recovery.account, epoch=epoch, now=evaluated.isoformat()
+            injected, account=recovery.account, epoch=financial_epoch, now=evaluated.isoformat()
         )
         rule_sources = canonical({key: asdict(rows[key]) for key in ("account", "instruments")})
         recovery.recover_v1(owner, output)
@@ -467,8 +482,8 @@ def assess_direct_double_play_reversal_v1(
         aggregate_notional_ceiling=portfolio_capital,
     )
     money = build_capital_risk_sizing_monetary_context_v1(
-        decision_epoch=epoch,
-        observed_at=evaluated.isoformat() if testnet else injected.observed_at,
+        decision_epoch=financial_epoch,
+        observed_at=financial_observed_at,
         fresh_pretrade_get_status=injected.fresh_pretrade_get_status,
         account_equity_amount=facts["account_equity"],
         account_equity_currency="USDC",
@@ -537,8 +552,8 @@ def assess_direct_double_play_reversal_v1(
         from src.ops.btc_demo_net_reversal_financials_v1 import bind_reversal_financials_v1
 
         monetary = build_sizing_monetary_source_v1(
-            decision_epoch=epoch,
-            observed_at=evaluated.isoformat(),
+            decision_epoch=financial_epoch,
+            observed_at=financial_observed_at,
             fresh_pretrade_get_status=injected.fresh_pretrade_get_status,
             canonical_instrument_id=bound.instrument_id,
             account_equity_usdc=equity,

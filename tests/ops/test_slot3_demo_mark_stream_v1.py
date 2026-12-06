@@ -47,7 +47,7 @@ def frames(stream, venue, price):
 
 
 @pytest.mark.parametrize(
-    "interrupt", ["continuous", "queued", "plan_bound", "partial_after_timeout"]
+    "interrupt", ["continuous", "queued", "plan_bound", "partial_after_timeout", "expired_sources"]
 )
 def test_two_flips_from_queued_demo_marks_and_terminal_readback(
     runtime_case, interrupt, monkeypatch
@@ -134,6 +134,31 @@ def test_two_flips_from_queued_demo_marks_and_terminal_readback(
             pytest.fail("unexpected close retry")
 
     try:
+        if interrupt == "expired_sources":
+            # Advance the simulated clock after both workers delivered their originals,
+            # before collecting market context and delivering a fresh crossing tick.
+            first_pulse = False
+            observe = runtime._stream_observation_v1
+
+            def delayed_quote():
+                venue.clock += 5.001
+                return observe()
+
+            monkeypatch.setattr(runtime, "_stream_observation_v1", delayed_quote)
+            runtime.start_or_recover_v1(
+                operator_start=replace(start, prepared_config_digest=digest(config))
+            )
+            while venue.position is None and venue.clock < venue.start + 45:
+                runtime.step_v1()
+                advance(2)
+            assert venue.position is not None
+            before = runtime.owner.active_sum_v1()
+            with pytest.raises(ValueError, match="ACQUISITION_STALE"):
+                runtime.step_v1()
+            assert len(clocks) == 1 and expected[clocks[0]][3]
+            assert venue.net_count == 0 and venue.post_count == 1
+            assert runtime.owner.active_sum_v1() == before
+            return
         if interrupt != "continuous":
             if interrupt == "partial_after_timeout":
                 venue.timeout_posts = {2}
@@ -250,7 +275,12 @@ def test_two_flips_from_queued_demo_marks_and_terminal_readback(
             assert b["first_fill_ms"] < b["full_fill_ms"] and all(
                 f["side"] == order["side"] for f in b["fills"]
             )
-        assert len([r for r in events if r["stage"] == "l10_seal_read"]) == 2
+        seals = [r for r in events if r["stage"] == "l10_seal_read"]
+        assert len(seals) == 2
+        if interrupt == "continuous":
+            assert all(r["pretrade_started_unix"] < r["mark_event_unix"] for r in seals)
+            assert len(clocks) == 3
+            assert [expected[t][3] for t in clocks] == [False, True, True]
         outcomes = {r["outcome"] for r in events if r["stage"] == "transport_readback"}
         assert outcomes == (
             {"ACKNOWLEDGED", "UNKNOWN"}

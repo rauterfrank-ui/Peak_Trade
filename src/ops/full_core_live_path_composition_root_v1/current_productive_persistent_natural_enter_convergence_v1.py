@@ -685,6 +685,8 @@ OCCUPIED_MARK_READ_REFRESH_SECONDS = POSITION_OBSERVATION_FRESHNESS_MAX_AGE_MS /
 class _OccupiedMarkReadsV1:
     """Refresh the occupied account and 29P independently of market ticks."""
 
+    lane_id = LANE_ID
+
     def __init__(self, *, host, bound, proof_root, transport, productivity_root):
         self.host = host
         self.bound = bound
@@ -723,11 +725,11 @@ class _OccupiedMarkReadsV1:
 
     def _start(self):
         reservation_id, read = self.host.prepare_occupied_mark_account_read_v1(
-            {LANE_ID: self.bound}, proof_root=self.proof_root
+            {self.lane_id: self.bound}, proof_root=self.proof_root
         )
         scope = self.host.occupied_mark_pretrade_scope_v1(
             reservation_id=reservation_id,
-            lane_id=LANE_ID,
+            lane_id=self.lane_id,
         )
         self.executor.submit(self._refresh, self.account_reads, read)
         self.executor.submit(self._refresh, self.pretrade_reads, lambda: self._read_pretrade(scope))

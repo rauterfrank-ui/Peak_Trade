@@ -226,6 +226,7 @@ class BtcDemoRuntimeV1:
         self._stream_factory = occupied_stream_factory
         self._stream = None
         self._market_contexts = []
+        self._advance_reads = None
         self._observation_clock_id = uuid4().hex if self._event_clock else None
 
     @property
@@ -551,7 +552,7 @@ class BtcDemoRuntimeV1:
             self.bound.ranking_integrity_digest,
         ), self.bound
 
-    def _recovery_v1(self):
+    def _recovery_v1(self, *, advance=False):
         from src.ops.full_core_live_path_composition_root_v1.current_productive_double_play_reversal_v1 import (
             recover_submitted_net_reversal_v1,
         )
@@ -570,11 +571,24 @@ class BtcDemoRuntimeV1:
             )
         # LIVE's global incident writer cannot consume Demo identities. The
         # original Demo proof still fences every unmatched/incident read.
-        recovery, proofs = host.observe_authenticated_execution_reconciliation_v1(
-            {"LANE_3": self.bound},
-            proof_root=self.proof_root,
-            deliver_authenticated_incidents=False,
-        )
+        if advance:
+            from src.ops.btc_demo_net_reversal_pretrade_v1 import Slot3OccupiedReadsV1
+
+            if self._advance_reads is None:
+                self._advance_reads = Slot3OccupiedReadsV1(self, host)
+            try:
+                self._advance_reads.before_poll()
+            except Exception:
+                self._stop_advance_reads_v1()
+                raise
+            recovery, prepared = self._advance_reads.account
+            proofs = {prepared.proof.reservation_id: prepared.proof}
+        else:
+            recovery, proofs = host.observe_authenticated_execution_reconciliation_v1(
+                {"LANE_3": self.bound},
+                proof_root=self.proof_root,
+                deliver_authenticated_incidents=False,
+            )
         links = host.owner.execution_links_v1(active_only=True)
         if len(links) != 1:
             raise ValueError("BTC_DEMO_ONE_ORIGINAL_ACTIVE_HOLD_REQUIRED")
@@ -836,7 +850,7 @@ class BtcDemoRuntimeV1:
             raise
         return observation, producer, receipt, quote, context
 
-    def _sealed_scope_v1(self, cycle, pretrade_started):
+    def _sealed_scope_v1(self, cycle, pretrade_started, started_ns):
         from src.ops.p5_productive_layered_core_authority_seam_v1.occupied_mark_state_v1 import (
             read_occupied_scope_mark_snapshot_v1,
         )
@@ -850,8 +864,8 @@ class BtcDemoRuntimeV1:
             scope_cycle=sealed["cycle_id"],
             normalized_sha256=sealed["mark_payload_sha256"],
             mark_event_unix=sealed["event_unix"],
-            pretrade_started_unix=pretrade_started[0],
-            pretrade_started_monotonic_ns=pretrade_started[1],
+            pretrade_started_unix=datetime.fromisoformat(pretrade_started).timestamp(),
+            pretrade_started_monotonic_ns=started_ns,
             seal=sealed["seal_id"],
         )
 
@@ -865,8 +879,8 @@ class BtcDemoRuntimeV1:
         )
         from trading.master_v2.double_play_entry_exit_policy_v0 import ExistingPositionSide
 
-        recovery, request = self._recovery_v1()
         stream_mode = self._event_clock
+        recovery, request = self._recovery_v1(advance=stream_mode)
         if stream_mode:
             sample = self._stream_observation_v1()
             if sample is None:
@@ -875,7 +889,22 @@ class BtcDemoRuntimeV1:
         else:
             observation, _ = self._market_v1()
             producer = self.first.g17
-        self._admit_occupied_budget_v1(recovery)
+        if stream_mode:
+            from src.ops.btc_demo_net_reversal_financials_v1 import original_reversal_sources_v1
+
+            if self._advance_reads.pretrade is None:
+                raise ValueError("TESTNET_REVERSAL_PREPARED_SOURCES_REQUIRED")
+            injected, started_ns = self._advance_reads.pretrade
+            acquisition = json.loads(injected.acquisition_decision_id)
+            _, _, capital = original_reversal_sources_v1(
+                injected,
+                account=self.config["account_identity"],
+                epoch=acquisition["decision_epoch"],
+                now=datetime.fromtimestamp(self.clock(), timezone.utc).isoformat(),
+            )
+            recovery.recover_v1(self.owner, capital)
+        else:
+            self._admit_occupied_budget_v1(recovery)
         episode = recovery.bind_current_authenticated_entry_episode_v1(
             lane_id="LANE_3",
             proof_root=self.proof_root,
@@ -892,30 +921,21 @@ class BtcDemoRuntimeV1:
             mark_acquired_at_utc=observation.mark_acquired_at_utc,
             slot3_demo_bound=self.bound if ranked_delivery_v1(self.bound) else None,
         )
-        instruments, instrument_acquired = self.reads.read(
-            "/api/v5/account/instruments", instType="FUTURES", instId=self.bound.venue_native_id
-        )
-        pretrade_started = []
-
-        def sample_pretrade_clock():
-            # The original provider first samples its clock after L10 has sealed the mark.
-            # Capture only the clock pair at that boundary, defer disk I/O until N1 returns.
-            now = self.clock()
-            if not pretrade_started:
-                pretrade_started.extend((now, time.monotonic_ns()))
-            return now
-
-        injected = CurrentProductiveEnterLive29PInjectedGetV1(
-            instruments_payload=instruments,
-            observed_at=datetime.fromtimestamp(self.clock(), timezone.utc).isoformat(),
-            testnet_reversal_pretrade_provider=BtcDemoNetReversalPretradeV1(
-                self.reads,
-                self.bound,
-                self.config["account_identity"],
-                sample_pretrade_clock if stream_mode else self.clock,
-                self.movement,
-            ),
-        )
+        if not stream_mode:
+            instruments, _ = self.reads.read(
+                "/api/v5/account/instruments", instType="FUTURES", instId=self.bound.venue_native_id
+            )
+            injected = CurrentProductiveEnterLive29PInjectedGetV1(
+                instruments_payload=instruments,
+                observed_at=datetime.fromtimestamp(self.clock(), timezone.utc).isoformat(),
+                testnet_reversal_pretrade_provider=BtcDemoNetReversalPretradeV1(
+                    self.reads,
+                    self.bound,
+                    self.config["account_identity"],
+                    self.clock,
+                    self.movement,
+                ),
+            )
         pair = self._pair_v1()
         if stream_mode:
             from src.ops.slot3_demo_mark_stream_v1 import bind_quote_v1
@@ -977,10 +997,11 @@ class BtcDemoRuntimeV1:
             host_budget_recovery=recovery,
             authenticated_entry=request,
             occupied_scope_mark_lane_id="LANE_3",
+            occupied_mark_advance_reads=stream_mode,
             live_29p_injected_by_lane={"LANE_3": injected},
         )["LANE_3"].governed_cycle_result
-        if pretrade_started:
-            self._sealed_scope_v1(observation.cycle_id, pretrade_started)
+        if stream_mode and result.position_management_reversal is not None:
+            self._sealed_scope_v1(observation.cycle_id, acquisition["decision_epoch"], started_ns)
         if stream_mode:
             from src.ops.slot3_demo_observation_v1 import publish_mark_v1, record_stage_v1
 
@@ -1043,18 +1064,23 @@ class BtcDemoRuntimeV1:
         auth = self.post_owner.authorization_v1(
             context.envelope, action="DIRECT_DOUBLE_PLAY_REVERSAL", owner=self.owner
         )
-        with observe_post_v1(self, context) as opener:
-            execute_authenticated_net_reversal_post_v1(
-                lane_pair=pair,
-                recovery=recovery,
-                authenticated_entry=request,
-                authorization=auth,
-                baseline_origin_main_sha=EXPECTED_BASELINE_ORIGIN_MAIN_SHA,
-                perform_real_venue_post=True,
-                testnet_signing_handle=self.handle,
-                execution_integrity_backend=self.integrity,
-                opener_factory=opener,
-            )
+        if self._advance_reads is not None:
+            self._advance_reads.stopped.set()
+        try:
+            with observe_post_v1(self, context) as opener:
+                execute_authenticated_net_reversal_post_v1(
+                    lane_pair=pair,
+                    recovery=recovery,
+                    authenticated_entry=request,
+                    authorization=auth,
+                    baseline_origin_main_sha=EXPECTED_BASELINE_ORIGIN_MAIN_SHA,
+                    perform_real_venue_post=True,
+                    testnet_signing_handle=self.handle,
+                    execution_integrity_backend=self.integrity,
+                    opener_factory=opener,
+                )
+        finally:
+            self._stop_advance_reads_v1()
         if self._event_clock:
             self._stream.complete_v1("REVERSAL_SUBMIT_READBACK")
         return dict(
@@ -1112,7 +1138,13 @@ class BtcDemoRuntimeV1:
         )
         recovery.recover_v1(self.owner, capital)
 
+    def _stop_advance_reads_v1(self):
+        if self._advance_reads is not None:
+            self._advance_reads.close()
+            self._advance_reads = None
+
     def finish_v1(self):
+        self._stop_advance_reads_v1()
         from src.ops.btc_demo_session_close_v1 import prepare_btc_demo_session_close_v1
         from src.ops.btc_demo_session_close_submit_v1 import execute_btc_demo_session_close_v1
         from src.ops.btc_demo_session_close_reconciliation_v1 import (
@@ -1164,6 +1196,7 @@ class BtcDemoRuntimeV1:
         )
 
     def close(self):
+        self._stop_advance_reads_v1()
         if self._stream is not None:
             self._stream.close()
         if self.portfolio is not None:

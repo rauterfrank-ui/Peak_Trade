@@ -971,7 +971,31 @@ def _t2_from_s7(
                                 )
                             )
                             reversal_injected = live_29p_injected
-                            if episode.identity.account_scope.execution_environment == "TESTNET":
+                            if (
+                                occupied_mark_advance_reads
+                                and episode.identity.account_scope.execution_environment
+                                == "TESTNET"
+                            ):
+                                from src.ops.btc_demo_net_reversal_pretrade_v1 import (
+                                    Slot3OccupiedReadsV1,
+                                )
+
+                                prepared = reversal_injected.testnet_reversal_pretrade_provider
+                                if (
+                                    type(prepared) is not Slot3OccupiedReadsV1
+                                    or lane_id != "LANE_3"
+                                ):
+                                    raise ValueError("TESTNET_REVERSAL_PREPARED_PROVIDER_REQUIRED")
+                                prepared.require_current_v1(
+                                    reversal_injected,
+                                    recovery=host_budget_recovery,
+                                    entry=authenticated_entry,
+                                    bound=bound,
+                                )
+                            if (
+                                episode.identity.account_scope.execution_environment == "TESTNET"
+                                and not occupied_mark_advance_reads
+                            ):
                                 from src.ops.btc_demo_net_reversal_pretrade_v1 import (
                                     BtcDemoNetReversalPretradeV1,
                                 )
