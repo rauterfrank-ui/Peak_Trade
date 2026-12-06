@@ -202,6 +202,7 @@ class BtcDemoRuntimeV1:
         clock=time.time,
         execution_integrity_backend=None,
         opener_factory=None,
+        occupied_stream_factory=None,
     ):
         self.config = deepcopy(validate_btc_demo_host_config_v1(config))
         if (
@@ -218,6 +219,13 @@ class BtcDemoRuntimeV1:
         self.transport = None
         self.inventory = None
         self._g17_final_window = None
+        from src.ops.btc_demo_bounded_host_v1 import SLOT3_EVENT_CONFIG
+
+        self._event_clock = self.config["schema"] == SLOT3_EVENT_CONFIG
+        self._stream_factory = occupied_stream_factory
+        self._stream = None
+        self._market_contexts = []
+        self._observation_clock_id = uuid4().hex if self._event_clock else None
 
     @property
     def owner(self):
@@ -338,6 +346,15 @@ class BtcDemoRuntimeV1:
         self.transport = FullCoreProductiveReadOnlyGetTransportV1(
             handle=self.handle, execution_environment="TESTNET", max_request_count=250000
         )
+        if self._event_clock:
+            from functools import partial
+            from src.ops.slot3_demo_observation_v1 import (
+                observe_fills_get_v1,
+                restore_observed_orders_v1,
+            )
+
+            self._observed_order_ids = restore_observed_orders_v1(self)
+            self.transport.raw_response_sink_v1 = partial(observe_fills_get_v1, self)
         self.inventory = self._inventory_source_v1(parallel_pending_reads=False)
         self.movement = EntryPublicMarkSourceV1(lane / "public-entry-movement", self.transport)
         self.post_owner = BtcDemoBoundedPostOwnerV1(
@@ -358,7 +375,7 @@ class BtcDemoRuntimeV1:
             parallel_pending_reads=parallel_pending_reads,
         )
 
-    def _market_v1(self, *, retain_card_sources=False):
+    def _market_v1(self, *, retain_card_sources=False, retain_occupied_sources=False):
         acquisition = self.config["session_id"] + ":market:" + uuid4().hex
         queries = dict(
             candles=(
@@ -408,7 +425,7 @@ class BtcDemoRuntimeV1:
                 pretrade_decision_id=acquisition,
                 get_cache_policy=GET_CACHE_POLICY_DYNAMIC_REFRESH_REQUIRED,
             )
-            if retain_card_sources:
+            if retain_card_sources or retain_occupied_sources:
                 row, raw = self.transport._get_v1(**request, require_exact_response_url=True)
                 originals[name] = raw
             else:
@@ -494,7 +511,7 @@ class BtcDemoRuntimeV1:
             self.portfolio is None,
             index_tickers_payload=rows["index"].payload,
         )
-        return obs, (rows, originals) if retain_card_sources else rows
+        return obs, (rows, originals) if retain_card_sources or retain_occupied_sources else rows
 
     def _ensure_portfolio_v1(self):
         if self.portfolio is None:
@@ -568,7 +585,16 @@ class BtcDemoRuntimeV1:
             raise ValueError("BTC_DEMO_QUANTITY_INCIDENT_REQUIRES_SCOPED_RECONCILIATION")
         request = AuthenticatedEntryEpisodeRequestV1(self.proof_root, proof)
         recovery.inspect_current_authenticated_entry_v1(lane_id="LANE_3", proof=proof)
-        if host.owner.read_authenticated_net_reversal_v1(rid) is None:
+        booking = host.owner.read_authenticated_net_reversal_v1(rid)
+        if self._event_clock and booking is not None:
+            from src.ops.slot3_demo_observation_v1 import record_reversal_booking_v1
+
+            record_reversal_booking_v1(self, booking)
+        if booking is None:
+            if self._event_clock:
+                from src.ops.slot3_demo_observation_v1 import record_entry_booking_v1
+
+                record_entry_booking_v1(self, proof, rid)
             from src.ops.btc_demo_entry_c1_source_v1 import read_original_entry_g17_for_c1_v1
 
             episode = recovery.bind_current_authenticated_entry_episode_v1(
@@ -629,6 +655,15 @@ class BtcDemoRuntimeV1:
             observation, sources = self._market_v1(retain_card_sources=True)
         card = BtcEntryCardReviewV1(self, observation, sources)
         card.collect_v1(book)
+        if self._event_clock:
+            from src.ops.slot3_demo_observation_v1 import record_stage_v1
+
+            record_stage_v1(
+                self,
+                "card_collected",
+                cycle=observation.cycle_id,
+                mark_sha256=card.snapshot["sources"]["mark"]["sha256"],
+            )
         entry = self.first.prepare_entry_v1(
             observation=replace(card.observation, observed_unix=card.observed_unix),
             reconciliation=admission,
@@ -640,6 +675,20 @@ class BtcDemoRuntimeV1:
                 False,
             ),
         )
+        from src.ops.slot3_demo_observation_v1 import publish_mark_v1, record_stage_v1
+
+        if self._event_clock:
+            publish_mark_v1(
+                self,
+                observation,
+                source_hash=card.snapshot["sources"]["mark"]["sha256"],
+                status=entry.status,
+                card_version=getattr(card, "version", None),
+                reasons=getattr(card, "review_reasons", ())
+                or (() if entry.cycle is None else entry.cycle.fail_reasons),
+                accepted=entry.status in {"EVALUATED", "ENTRY_DECIDED"},
+                book_hash=card.snapshot["sources"].get("book", {}).get("sha256"),
+            )
         if entry.status != "ENTRY_DECIDED":
             return dict(
                 status="WAITING_FOR_VALID_ENTRY",
@@ -659,6 +708,14 @@ class BtcDemoRuntimeV1:
         )
         from src.ops.btc_demo_entry_c1_source_v1 import retain_original_entry_g17_for_c1_v1
 
+        if self._event_clock:
+            record_stage_v1(
+                self,
+                "entry_plan_bound",
+                cycle=observation.cycle_id,
+                reservation=rid,
+                envelope=envelope.envelope_digest,
+            )
         retain_original_entry_g17_for_c1_v1(self, rid)
         with closing(self._inventory_source_v1(parallel_pending_reads=True)) as inventory:
             collect_host_account_observation_v1(
@@ -674,20 +731,106 @@ class BtcDemoRuntimeV1:
             context = BtcDemoEntryPostContextV1(self.first, entry, rid, envelope, plan, pending)
             quantity = capture_btc_demo_entry_quantity_v1(context=context, reads=self.reads)
             auth = self.post_owner.authorization_v1(envelope, action="ENTER", owner=self.owner)
-            execute_btc_demo_entry_post_v1(
-                context=context,
-                authorization=auth,
-                signing_handle=self.handle,
-                quantity_context=quantity,
-                baseline_origin_main_sha=EXPECTED_BASELINE_ORIGIN_MAIN_SHA,
-                perform_real_venue_post=True,
-                execution_integrity_backend=self.integrity,
-                opener_factory=self.post_opener,
-            )
+            from src.ops.slot3_demo_observation_v1 import observe_post_v1
+
+            with observe_post_v1(self, context) as opener:
+                execute_btc_demo_entry_post_v1(
+                    context=context,
+                    authorization=auth,
+                    signing_handle=self.handle,
+                    quantity_context=quantity,
+                    baseline_origin_main_sha=EXPECTED_BASELINE_ORIGIN_MAIN_SHA,
+                    perform_real_venue_post=True,
+                    execution_integrity_backend=self.integrity,
+                    opener_factory=opener,
+                )
         return dict(
             status="AWAITING_CONFIRMED_ENTRY",
             reservation_id=rid,
             envelope_digest=envelope.envelope_digest,
+        )
+
+    def occupied_stream_ready_v1(self):
+        return self._stream is not None
+
+    def _stream_observation_v1(self):
+        from src.ops.slot3_demo_mark_stream_v1 import Slot3DemoMarkStreamV1, bind_quote_v1
+        from src.ops.slot3_demo_observation_v1 import record_stage_v1
+        from src.ops.peak_trade_public_market_data_runtime_v1.freshness_v1 import (
+            classify_live_mark_price_freshness_v1,
+        )
+
+        first_read = self._stream is None
+        if first_read:
+            factory = self._stream_factory or Slot3DemoMarkStreamV1
+            self._stream = factory(
+                root=self.root, bound=self.bound, registration=self.registration, clock=self.clock
+            )
+        now = self.clock()
+        try:
+            if not (first_read and self._stream.pending) and (
+                not self._market_contexts
+                or not classify_live_mark_price_freshness_v1(
+                    age_seconds=now - self._market_contexts[-1][0].observed_unix
+                ).publishable
+                or int(now // 60) != int(self._market_contexts[-1][0].observed_unix // 60)
+            ):
+                observation, (rows, originals) = self._market_v1(retain_occupied_sources=True)
+                self._stream.save_context_v1(observation, rows, originals, self.first.g17)
+                self._market_contexts.append((observation, rows, self.first.g17))
+                self._market_contexts = self._market_contexts[-2:]
+            if first_read:
+                self._stream.start_v1()
+        except Exception:
+            if first_read:
+                self._stream.close()
+                self._stream = None
+            raise
+        remaining = (
+            datetime.fromisoformat(self.registration.deadline_utc).timestamp() - self.clock()
+        )
+        quote = self._stream.next_v1(max(0, min(self.config["processing_poll_seconds"], remaining)))
+        if quote is None:
+            return None
+        receipt = self._stream.retain_v1(quote)
+        try:
+            context = next(
+                (
+                    c
+                    for c in reversed(self._market_contexts)
+                    if c[0].observed_unix <= quote.mark.received
+                ),
+                None,
+            )
+            if context is None:
+                context = self._stream.restore_context_v1(quote.mark.received)
+            observation, producer = bind_quote_v1(quote, context, now=self.clock())
+            receipt["context_cycle"] = context[0].cycle_id
+            receipt["g17_sha256"] = context[1]["g17"].body_sha256
+            receipt["index_sha256"] = context[1]["index"].body_sha256
+        except (ValueError, TypeError, KeyError, IndexError) as exc:
+            record_stage_v1(self, "rejected_mark", reason=str(exc), source=receipt)
+            self._stream.complete_v1("REJECTED:" + str(exc))
+            raise
+        return observation, producer, receipt, quote, context
+
+    def _sealed_scope_v1(self, cycle, pretrade_started):
+        from src.ops.p5_productive_layered_core_authority_seam_v1.occupied_mark_state_v1 import (
+            read_occupied_scope_mark_snapshot_v1,
+        )
+        from src.ops.slot3_demo_observation_v1 import record_stage_v1
+
+        sealed = read_occupied_scope_mark_snapshot_v1(self.cursor)["mark"]
+        record_stage_v1(
+            self,
+            "l10_seal_read",
+            cycle=cycle,
+            scope_cycle=sealed["cycle_id"],
+            normalized_sha256=sealed["mark_payload_sha256"],
+            mark_event_unix=sealed["event_unix"],
+            pretrade_started_unix=pretrade_started[0],
+            pretrade_started_monotonic_ns=pretrade_started[1],
+            seal=sealed["seal_id"],
         )
 
     def _occupied_v1(self):
@@ -698,16 +841,18 @@ class BtcDemoRuntimeV1:
         from src.ops.full_core_live_path_composition_root_v1.current_productive_enter_live_29p_join_v1 import (
             CurrentProductiveEnterLive29PInjectedGetV1,
         )
-        from src.ops.full_core_live_path_composition_root_v1.current_productive_double_play_reversal_v1 import (
-            read_retained_net_reversal_post_context_v1,
-        )
-        from src.ops.full_core_live_path_composition_root_v1.current_productive_one_shot_fresh_envelope_permit_mint_durable_consume_and_post_join_v1 import (
-            execute_authenticated_net_reversal_post_v1,
-        )
         from trading.master_v2.double_play_entry_exit_policy_v0 import ExistingPositionSide
 
         recovery, request = self._recovery_v1()
-        observation, _ = self._market_v1()
+        stream_mode = self._event_clock
+        if stream_mode:
+            sample = self._stream_observation_v1()
+            if sample is None:
+                return dict(status="WAITING_FOR_DEMO_MARK")
+            observation, producer, source, quote, market_context = sample
+        else:
+            observation, _ = self._market_v1()
+            producer = self.first.g17
         self._admit_occupied_budget_v1(recovery)
         episode = recovery.bind_current_authenticated_entry_episode_v1(
             lane_id="LANE_3",
@@ -716,23 +861,77 @@ class BtcDemoRuntimeV1:
             config_digest=self.exit_config,
         )
         closes, c1 = extract_finalized_candle_closes_v1(observation.candles_payload)
+        from src.ops.slot3_demo_dated_future_v1 import ranked_delivery_v1
+
         price = build_cmc_mark_provenance_from_okx_mark_price_payload_v1(
             mark_price_payload=observation.mark_price_payload,
             venue_native_id=self.bound.venue_native_id,
             index_from_index_tickers=observation.index_tickers_payload,
             mark_acquired_at_utc=observation.mark_acquired_at_utc,
+            slot3_demo_bound=self.bound if ranked_delivery_v1(self.bound) else None,
         )
         instruments, instrument_acquired = self.reads.read(
             "/api/v5/account/instruments", instType="FUTURES", instId=self.bound.venue_native_id
         )
+        pretrade_started = []
+
+        def sample_pretrade_clock():
+            # The original provider first samples its clock after L10 has sealed the mark.
+            # Capture only the clock pair at that boundary, defer disk I/O until N1 returns.
+            now = self.clock()
+            if not pretrade_started:
+                pretrade_started.extend((now, time.monotonic_ns()))
+            return now
+
         injected = CurrentProductiveEnterLive29PInjectedGetV1(
             instruments_payload=instruments,
             observed_at=datetime.fromtimestamp(self.clock(), timezone.utc).isoformat(),
             testnet_reversal_pretrade_provider=BtcDemoNetReversalPretradeV1(
-                self.reads, self.bound, self.config["account_identity"], self.clock, self.movement
+                self.reads,
+                self.bound,
+                self.config["account_identity"],
+                sample_pretrade_clock if stream_mode else self.clock,
+                self.movement,
             ),
         )
         pair = self._pair_v1()
+        if stream_mode:
+            from src.ops.slot3_demo_mark_stream_v1 import bind_quote_v1
+            from src.ops.slot3_demo_observation_v1 import record_stage_v1
+
+            self.owner.require_bounded_demo_risk_window_v1()
+            try:
+                bind_quote_v1(quote, market_context, now=self.clock())
+            except ValueError as exc:
+                record_stage_v1(self, "rejected_mark", reason=str(exc), source=source)
+                self._stream.complete_v1("REJECTED:" + str(exc))
+                raise
+            from src.ops.p5_productive_layered_core_authority_seam_v1.occupied_mark_state_v1 import (
+                read_occupied_scope_mark_snapshot_v1,
+            )
+            from src.ops.exit_policy_producer_binding_v1.models_v1 import canonical_digest_v1
+
+            previous = read_occupied_scope_mark_snapshot_v1(self.cursor)
+            if previous is not None:
+                mark = previous["mark"]
+                if (mark["event_unix"], mark["mark_payload_sha256"]) == (
+                    quote.mark.event,
+                    canonical_digest_v1(observation.mark_price_payload),
+                ):
+                    if mark.get("pending_reversal_episode_id") == request.proof.identity_digest:
+                        return self._post_reversal_v1(
+                            pair, recovery, request, observation, source, recover_unsent=True
+                        )
+                    self._stream.complete_v1("ORIGINAL_SCOPE_ALREADY_EVALUATED")
+                    record_stage_v1(
+                        self,
+                        "recovered_scope",
+                        cycle=observation.cycle_id,
+                        source=source,
+                        seal=mark["seal_id"],
+                    )
+                    return dict(status="OCCUPIED", blocker="")
+            record_stage_v1(self, "core_input", cycle=observation.cycle_id, source=source)
         result = invoke_occupied_lane_governed_cycle_n1_consumer_v1(
             {"LANE_3": pair},
             origin_main_sha=self.config["repository_sha"],
@@ -750,7 +949,7 @@ class BtcDemoRuntimeV1:
             venue_flat=False,
             existing_position_side=ExistingPositionSide(episode.identity.position_side),
             candles_payload=observation.candles_payload,
-            g17_typed_vol_producers={"LANE_3": self.first.g17},
+            g17_typed_vol_producers={"LANE_3": producer},
             canonical_price_provenance=price,
             portfolio_budget_owner=self.owner,
             host_budget_recovery=recovery,
@@ -758,25 +957,84 @@ class BtcDemoRuntimeV1:
             occupied_scope_mark_lane_id="LANE_3",
             live_29p_injected_by_lane={"LANE_3": injected},
         )["LANE_3"].governed_cycle_result
+        if pretrade_started:
+            self._sealed_scope_v1(observation.cycle_id, pretrade_started)
+        if stream_mode:
+            from src.ops.slot3_demo_observation_v1 import publish_mark_v1, record_stage_v1
+
+            publish_mark_v1(
+                self,
+                observation,
+                source_hash=source["mark_sha256"],
+                book_hash=source["book_sha256"],
+                source_family="demo_ws_mark",
+                status=result.first_genuine_blocker or "OCCUPIED",
+                source_ref=source,
+                occupied=True,
+                reasons=[result.first_genuine_blocker] if result.first_genuine_blocker else [],
+            )
         if result.position_management_reversal is None:
+            if stream_mode:
+                self._stream.complete_v1(result.first_genuine_blocker or "EVALUATED")
             return dict(status="OCCUPIED", blocker=result.first_genuine_blocker)
+        return self._post_reversal_v1(
+            pair, recovery, request, observation, source if stream_mode else None
+        )
+
+    def _post_reversal_v1(
+        self, pair, recovery, request, observation, source, *, recover_unsent=False
+    ):
+        from src.ops.full_core_live_path_composition_root_v1.current_productive_double_play_reversal_v1 import (
+            read_retained_net_reversal_post_context_v1,
+        )
+        from src.ops.full_core_live_path_composition_root_v1.current_productive_one_shot_fresh_envelope_permit_mint_durable_consume_and_post_join_v1 import (
+            execute_authenticated_net_reversal_post_v1,
+        )
+        from src.ops.slot3_demo_observation_v1 import record_stage_v1, observe_post_v1
+
         context = read_retained_net_reversal_post_context_v1(
             lane_pair=pair, recovery=recovery, authenticated_entry=request
         )
+        if recover_unsent:
+            from src.ops.full_core_live_path_composition_root_v1.external_effect_permit_durable_consume_v1 import (
+                load_external_effect_durable_consume_v1,
+            )
+            from src.ops.full_core_live_path_composition_root_v1.current_productive_actual_venue_post_owner_go_durable_consume_v1 import (
+                load_durable_post_owner_go_consume_v1,
+            )
+
+            path = context.store_root_v1()
+            if (
+                load_external_effect_durable_consume_v1(store_root=path)["present"]
+                or load_durable_post_owner_go_consume_v1(store_root=path)["present"]
+            ):
+                raise ValueError("SLOT3_REVERSAL_PREVIOUS_ATTEMPT_REQUIRES_ORIGINAL_RECOVERY")
+            context.inspect_position_v1()
+        if self._event_clock:
+            record_stage_v1(
+                self,
+                "reversal_plan_bound",
+                cycle=observation.cycle_id,
+                envelope=context.envelope.envelope_digest,
+                signal=source,
+            )
         auth = self.post_owner.authorization_v1(
             context.envelope, action="DIRECT_DOUBLE_PLAY_REVERSAL", owner=self.owner
         )
-        execute_authenticated_net_reversal_post_v1(
-            lane_pair=pair,
-            recovery=recovery,
-            authenticated_entry=request,
-            authorization=auth,
-            baseline_origin_main_sha=EXPECTED_BASELINE_ORIGIN_MAIN_SHA,
-            perform_real_venue_post=True,
-            testnet_signing_handle=self.handle,
-            execution_integrity_backend=self.integrity,
-            opener_factory=self.post_opener,
-        )
+        with observe_post_v1(self, context) as opener:
+            execute_authenticated_net_reversal_post_v1(
+                lane_pair=pair,
+                recovery=recovery,
+                authenticated_entry=request,
+                authorization=auth,
+                baseline_origin_main_sha=EXPECTED_BASELINE_ORIGIN_MAIN_SHA,
+                perform_real_venue_post=True,
+                testnet_signing_handle=self.handle,
+                execution_integrity_backend=self.integrity,
+                opener_factory=opener,
+            )
+        if self._event_clock:
+            self._stream.complete_v1("REVERSAL_SUBMIT_READBACK")
         return dict(
             status="AWAITING_CONFIRMED_NET_REVERSAL",
             envelope_digest=context.envelope.envelope_digest,
@@ -845,6 +1103,10 @@ class BtcDemoRuntimeV1:
             return confirm_no_entry_v1(runtime=self)
         control = self.owner._bounded_demo_session_control
         if control["phase"] in {"CLOSED", "MANUALLY_CLOSED"}:
+            if self._event_clock and control["phase"] == "CLOSED":
+                from src.ops.slot3_demo_observation_v1 import record_close_booking_v1
+
+                record_close_booking_v1(self, control["close_receipt"])
             return dict(
                 status="CONFIRMED_CLOSED",
                 session_result=self.owner.bounded_demo_session_result_v1(),
@@ -857,22 +1119,31 @@ class BtcDemoRuntimeV1:
             auth = self.post_owner.authorization_v1(
                 context.envelope, action="BOUNDED_SESSION_CLOSE", owner=self.owner
             )
-            execute_btc_demo_session_close_v1(
-                context=context,
-                authorization=auth,
-                signing_handle=self.handle,
-                baseline_origin_main_sha=EXPECTED_BASELINE_ORIGIN_MAIN_SHA,
-                perform_real_venue_post=True,
-                execution_integrity_backend=self.integrity,
-                opener_factory=self.post_opener,
-            )
+            from src.ops.slot3_demo_observation_v1 import observe_post_v1
+
+            with observe_post_v1(self, context) as opener:
+                execute_btc_demo_session_close_v1(
+                    context=context,
+                    authorization=auth,
+                    signing_handle=self.handle,
+                    baseline_origin_main_sha=EXPECTED_BASELINE_ORIGIN_MAIN_SHA,
+                    perform_real_venue_post=True,
+                    execution_integrity_backend=self.integrity,
+                    opener_factory=opener,
+                )
         self._ensure_portfolio_v1()
-        reconcile_btc_demo_session_close_v1(host=self.portfolio)
+        receipt = reconcile_btc_demo_session_close_v1(host=self.portfolio)
+        if self._event_clock:
+            from src.ops.slot3_demo_observation_v1 import record_close_booking_v1
+
+            record_close_booking_v1(self, receipt)
         return dict(
             status="CONFIRMED_CLOSED", session_result=self.owner.bounded_demo_session_result_v1()
         )
 
     def close(self):
+        if self._stream is not None:
+            self._stream.close()
         if self.portfolio is not None:
             self.portfolio.close()
         elif self.first is not None:

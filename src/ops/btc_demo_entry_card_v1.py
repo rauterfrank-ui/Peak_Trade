@@ -1,5 +1,6 @@
 """Read-only BTC Demo card at the flat entry cursor. Execution uses its own reads."""
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -399,24 +400,28 @@ class BtcEntryCardReviewV1:
                 fx=(demo._FX, dict(instId="USDC-USD")),
             )
             payloads = {}
-            for name, (path, query) in queries.items():
-                if name == "contract" and "delivery_contract" in self.rows:
-                    payloads[name] = demo._only(self.rows["delivery_contract"].payload)
-                    sources[name] = sources["delivery_contract"]
-                    continue
-                payload, received, raw = (
-                    book_result.result()
+            if "delivery_contract" in self.rows:
+                # The private contract GET from this acquisition already proves the same terms.
+                del queries["contract"]
+                payloads["contract"] = demo._only(self.rows["delivery_contract"].payload)
+                sources["contract"] = sources["delivery_contract"]
+            with ThreadPoolExecutor(max_workers=4, thread_name_prefix="slot3-card") as pool:
+                reads = {
+                    name: book_result
                     if name == "book"
-                    else rt.reads.read_original_v1(path, **query)
-                )
-                _require(json.loads(raw) == payload, "BTC_CARD_DEMO_SOURCE_MISMATCH")
-                sources[name] = dict(
-                    endpoint=path + ("?" + urlencode(query) if query else ""),
-                    sha256=sha256(raw).hexdigest(),
-                    received=received.isoformat(),
-                    original_hex=raw.hex(),
-                )
-                payloads[name] = demo._only(payload)
+                    else pool.submit(rt.reads.read_original_v1, path, **query)
+                    for name, (path, query) in queries.items()
+                }
+                for name, (path, query) in queries.items():
+                    payload, received, raw = reads[name].result()
+                    _require(json.loads(raw) == payload, "BTC_CARD_DEMO_SOURCE_MISMATCH")
+                    sources[name] = dict(
+                        endpoint=path + ("?" + urlencode(query) if query else ""),
+                        sha256=sha256(raw).hexdigest(),
+                        received=received.isoformat(),
+                        original_hex=raw.hex(),
+                    )
+                    payloads[name] = demo._only(payload)
             _require(
                 payloads["account"]["uid"] == rt.registration.account_identity
                 and payloads["account"]["posMode"] == "net_mode",
@@ -461,6 +466,7 @@ class BtcEntryCardReviewV1:
         rt = self.runtime
         body = dict(self.snapshot, mark_event_unix=event, market=dict(mark_price=price))
         body["version"] = canonical_digest_v1(body)
+        self.version = body["version"]
         folder = self.root / "versions" / body["version"]
         immutable_json_v1(folder / "market.json", dict(body=body, sha256=canonical_digest_v1(body)))
         stored = json.loads((folder / "market.json").read_bytes())
@@ -482,5 +488,6 @@ class BtcEntryCardReviewV1:
                 reasons=review.get("reasons")
                 or [body.get("source_error") or "BTC_CARD_REVIEW_BINDING_MISMATCH"],
             )
+        self.review_reasons = review.get("reasons", ())
         immutable_json_v1(folder / "review.json", review)
         return review
