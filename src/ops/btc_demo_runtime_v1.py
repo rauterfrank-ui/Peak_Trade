@@ -5,7 +5,7 @@ from contextlib import closing
 from copy import deepcopy
 from dataclasses import replace
 from datetime import datetime, timezone
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -96,6 +96,20 @@ from src.ops.portfolio_capital_reservation_budget_v1.test_phase_limits_v1 import
     require_btc_testnet_slot_scope_v1,
 )
 from src.ops.single_selected_future_runtime_binding_v1.models_v1 import BoundInstrumentV1
+
+
+def _demo_ticker_fields_v1(payload, *, native_id):
+    bid, ask, volume, index = extract_ticker_fields_v1(payload, native_id=native_id)
+    if volume is None:
+        # The single-instrument demo GET can explicitly report no traded contracts.
+        match payload:
+            case {"data": [{"instId": instrument, "vol24h": raw}]} if instrument == native_id:
+                try:
+                    if Decimal(str(raw)).is_zero():
+                        volume = 0.0
+                except InvalidOperation:
+                    pass
+    return bid, ask, volume, index
 
 
 def _replay_verified_demo_g17_window_v1(history, receipt):
@@ -411,7 +425,7 @@ class BtcDemoRuntimeV1:
         with ThreadPoolExecutor(max_workers=7, thread_name_prefix="btc-demo-market") as worker:
             rows = dict(worker.map(read, queries.items()))
         now = self.clock()
-        bid, ask, volume, _ = extract_ticker_fields_v1(
+        bid, ask, volume, _ = _demo_ticker_fields_v1(
             rows["ticker"].payload, native_id=self.bound.venue_native_id
         )
         oi = extract_open_interest_v1(

@@ -3,6 +3,7 @@
 from copy import deepcopy
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from hashlib import sha256
 from pathlib import Path
 
@@ -178,3 +179,71 @@ def test_full_ranked_host_after_restart(runtime_case, ranked_config):
         assert cold.owner.active_sum_v1() == 0
     finally:
         cold.close()
+
+
+def test_kaito_reported_zero_volume_to_confirmed_fill(runtime_case, monkeypatch):
+    runtime, start, venue = runtime_case
+    registration = runtime.start_or_recover_v1(operator_start=start)
+    assert registration.native_id == "KAITO-USD_UM_XPERP-310725"
+    response = venue.response
+    volume_reported = False
+
+    def demo_response(path, query):
+        rows = response(path, query)
+        # Recorded KAITO demo fields with a controlled directional mark series.
+        if path.endswith("/ticker"):
+            rows[0].update(bidPx="0.1077", askPx="0.1085")
+            if volume_reported:
+                rows[0]["vol24h"] = "0"
+            else:
+                rows[0].pop("vol24h")
+        elif path.endswith("/open-interest"):
+            rows[0]["oi"] = "1"
+        elif path.endswith("/funding-rate"):
+            rows[0]["fundingRate"] = "-0.0000262663989693"
+        return rows
+
+    monkeypatch.setattr(venue, "response", demo_response)
+    with pytest.raises(ValueError, match="BTC_DEMO_MARKET_ORIGINAL_METRICS_REQUIRED"):
+        runtime.step_v1()
+    assert venue.post_count == 0 and runtime.owner.active_sum_v1() == 0
+
+    volume_reported = True
+    for _ in range(2):
+        assert runtime.step_v1()["status"] == "WAITING_FOR_VALID_ENTRY"
+        venue.clock += 2
+        venue.mark += venue.direction * venue.initial_mark * Decimal("0.009375")
+    assert runtime.step_v1()["status"] == "AWAITING_CONFIRMED_ENTRY"
+    venue.clock += 1
+    assert runtime.step_v1()["status"] == "OCCUPIED"
+    assert venue.post_count == 1
+    (order,) = venue.orders
+    assert order["instId"] == registration.native_id
+    assert order["side"] == ("buy" if venue.direction == 1 else "sell")
+    assert order["state"] == "filled"
+    assert Decimal(order["accFillSz"]) == Decimal(order["sz"]) > 0
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (0, 0),
+        ("0.00", 0),
+        ("2.5", 2.5),
+        (None, None),
+        ("", None),
+        ("-1e-500", None),
+        ("NaN", None),
+        ("Infinity", None),
+        ("broken", None),
+    ],
+)
+def test_demo_ticker_volume_is_bound_to_source(raw, expected):
+    from src.ops.btc_demo_runtime_v1 import _demo_ticker_fields_v1, extract_ticker_fields_v1
+
+    native = "KAITO-USD_UM_XPERP-310725"
+    payload = {"data": [{"instId": native, "bidPx": "1", "askPx": "2", "vol24h": raw}]}
+    assert _demo_ticker_fields_v1(payload, native_id=native) == (1, 2, expected, None)
+    assert _demo_ticker_fields_v1(payload, native_id="other")[2] is None
+    if expected == 0:
+        assert extract_ticker_fields_v1(payload, native_id=native)[2] is None
