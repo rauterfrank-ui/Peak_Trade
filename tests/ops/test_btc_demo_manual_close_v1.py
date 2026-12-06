@@ -127,3 +127,33 @@ def test_pre_mark_exception_requires_bound_empty_stream_and_original_notice(tmp_
             require_suspended_empty_stream(tmp_path, reg, "selection")
     else:
         assert require_suspended_empty_stream(tmp_path, reg, "selection") == notice_digest
+
+
+def test_btc_entry_average_matches_original_fills_and_position_at_reported_precision():
+    from src.ops.btc_demo_manual_close_v1 import entry_price_matches
+
+    opening = {"avgPx": "46941.6285714285714286", "instId": "BTC-USD_UM-270326"}
+    position = {"avgPx": opening["avgPx"]}
+    history = "46941.6285714285714287"
+    fills = [
+        {"fillPx": price, "fillSz": size}
+        for price, size in [
+            ("46738", "0.1"),
+            ("46800", "0.1"),
+            ("46877.9", "0.1"),
+            ("47000", "0.2"),
+            ("47017.8", "0.1"),
+            ("47157.7", "0.1"),
+        ]
+    ]
+    assert entry_price_matches(opening, history, position, fills)
+    assert not entry_price_matches(opening, "46941.6285714285714288", position, fills)
+    assert not entry_price_matches(opening, history, {"avgPx": history}, fills)
+    assert not entry_price_matches(opening, history, position, fills[:-1])
+    assert not entry_price_matches(
+        dict(opening, instId="ETH-USD_UM-270326"), history, position, fills
+    )
+    assert not entry_price_matches(
+        opening, history, position, [dict(f, fillPx=opening["avgPx"]) for f in fills]
+    )
+    assert entry_price_matches(opening, opening["avgPx"], position, fills)
