@@ -628,19 +628,30 @@ class BtcDemoRuntimeV1:
         with prior_session_entry_guard_v1(self.root, self.config["account_identity"]):
             return self._flat_entry_v1()
 
-    def _flat_entry_v1(self):
-        from src.ops.btc_demo_entry_card_v1 import BtcEntryCardReviewV1
-
-        inventory = collect_host_account_observation_v1(
-            private_rest_fetch=self.inventory,
-            instrument_ids_by_native_id={self.bound.venue_native_id: self.bound.instrument_id},
-            session_id=self.config["session_id"],
-            clock=self.clock,
-            expected_account=self.config["account_identity"],
+    def _require_flat_inventory_v1(self):
+        from src.ops.okx_eea_private_account_state_runtime_v1.rest_baseline_v1 import (
+            parallel_account_recovery_gets_v1,
         )
+
+        with closing(self._inventory_source_v1(parallel_pending_reads=True)) as source:
+            with parallel_account_recovery_gets_v1():
+                inventory = collect_host_account_observation_v1(
+                    private_rest_fetch=source,
+                    instrument_ids_by_native_id={
+                        self.bound.venue_native_id: self.bound.instrument_id
+                    },
+                    session_id=self.config["session_id"],
+                    clock=self.clock,
+                    expected_account=self.config["account_identity"],
+                )
         if inventory.observed.positions or inventory.pending_orders:
             raise ValueError("BTC_DEMO_FRESH_FIRST_ENTRY_REQUIRES_FLAT_ACCOUNT")
+
+    def _flat_entry_v1(self):
+        from src.ops.btc_demo_entry_card_v1 import BtcEntryCardReviewV1
         from src.ops.first_entry_mark_clock_v2 import FirstEntryBudgetBindingV2
+
+        self._require_flat_inventory_v1()
 
         admission = (
             build_explicit_non_productive_bounded_harness_master_v2_reconciliation_admission_v1(
@@ -701,7 +712,11 @@ class BtcDemoRuntimeV1:
                 core_fail_reasons=[] if entry.cycle is None else list(entry.cycle.fail_reasons),
             )
         result, _ = self.first.reserve_testnet_entry_v1(
-            entry=entry, reads=self.reads, movement_input=self.movement, clock=self.clock
+            entry=entry,
+            reads=self.reads,
+            movement_input=self.movement,
+            clock=self.clock,
+            reviewed_card=card,
         )
         rid = result.reservation.reservation_id
         envelope, plan = self.first.plan_testnet_entry_v1(

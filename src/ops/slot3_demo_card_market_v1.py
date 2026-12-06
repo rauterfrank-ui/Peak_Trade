@@ -11,8 +11,8 @@ from urllib.parse import urlencode
 from src.ops.bounded_peaktrade_system_composition_v1.paper_market_liquidity_v1 import (
     PaperBookV1,
     PaperLiquiditySnapshotV1,
-    _adv,
     _decimal,
+    _timestamp,
     load_paper_liquidity_policy_v1,
 )
 from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_market_v1 import (
@@ -36,6 +36,33 @@ def adv_query_v1(native, policy):
     return "/api/v5/market/candles", dict(
         instId=native, bar="1Dutc", limit=str(policy.adv_days + 1)
     )
+
+
+def _demo_quote_adv(payload, *, now, days):
+    """Average OKX volCcyQuote over the required final UTC days (USD)."""
+    day_ms = 86_400_000
+    midnight = int(now * 1000) // day_ms * day_ms
+    required = set(range(midnight - days * day_ms, midnight, day_ms))
+    volumes = {}
+    for row in payload["data"]:
+        if len(row) != 9 or row[8] not in {"0", "1"}:
+            raise ValueError("ZKP_PAPER_ADV_CANDLE_INVALID")
+        timestamp = _timestamp({"ts": row[0]})
+        if row[8] != "1" or timestamp not in required:
+            continue
+        contracts, base, quote = map(_decimal, row[5:8])
+        # OKX can report a zero base volume for a small positive turnover.
+        if (
+            timestamp in volumes
+            or min(contracts, base, quote) < 0
+            or (contracts == 0) != (quote == 0)
+            or (contracts == 0 and base != 0)
+        ):
+            raise ValueError("ZKP_PAPER_ADV_SOURCE_UNITS_OR_IDENTITY_INVALID")
+        volumes[timestamp] = quote
+    if volumes.keys() != required:
+        raise ValueError("ZKP_PAPER_ADV_FINALIZED_DAYS_MISSING")
+    return _decimal(sum(volumes.values()) / days, positive=True)
 
 
 def tier_query_v1(native):
@@ -142,7 +169,7 @@ def card_measurements_v1(body, bound):
     if maximum < minimum:
         raise ValueError("BTC_CARD_MINIMUM_INVALID")
     now = body["observed_unix"]
-    adv = _adv(payloads["adv"], now=now, days=policy.adv_days, contract_size=size)
+    adv = _demo_quote_adv(payloads["adv"], now=now, days=policy.adv_days)
     if "delivery_contract" in sources:
         rate, funding_time = Decimal(0), None
         deadline = int(terms["expTime"]) / 1000

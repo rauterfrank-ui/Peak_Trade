@@ -459,6 +459,46 @@ class BtcEntryCardReviewV1:
             "BTC_CARD_PRIOR_CURSOR_RELEASE_MISMATCH",
         )
 
+        return body, review
+
+    def opening_liquidity_v1(self, host, cycle, book_source, now):
+        """Carry the reviewed side's limit forward and reprice it on the entry book."""
+        body, review = self.verify_cursor_v1(cycle.outgoing_cursor.to_dict())
+        side = {"enter_long": "BUY", "enter_short": "SELL"}[cycle.decision_outcome]
+        _require(
+            self.runtime.first is host
+            and body["version"] == self.version
+            and cycle.cycle_id == f"{body['cycle_id']}:{demo._LANE}"
+            and tuple(body["budget"]["revision"]) == tuple(host.budget.budget_revision_ref_v1())
+            and review["sides"][side]["eligible"] is True,
+            "SLOT3_ENTRY_CARD_LIQUIDITY_BINDING_MISMATCH",
+        )
+        market, projection = card_measurements_v1(body, host.budget.bound)
+        original = projection["liquidity"][side]
+        _require(original == body["liquidity"][side], "SLOT3_ENTRY_CARD_LIQUIDITY_CHANGED")
+        (row,) = book_source.payload["data"]
+        _fresh(
+            row,
+            datetime.fromisoformat(book_source.acquired_at_utc).timestamp(),
+            now,
+            classify_live_best_bid_ask_freshness_v1,
+        )
+        fresh = replace(
+            market,
+            book=PaperBookV1.from_okx_v1(row, tick=market.tick_size, lot=market.lot_size),
+            book_event_unix=int(row["ts"]) / 1000,
+            source_hashes={**market.source_hashes, "book": book_source.body_sha256},
+        ).assess_opening_liquidity_v1(side=side)
+        for check in (original, fresh):
+            _require(check["risk_admitted"], ",".join(check["reason_codes"]))
+        return dict(
+            card_version=body["version"],
+            side=side,
+            card_quantity_cap=original["quantity_cap_contracts"],
+            entry_book_quantity_cap=fresh["quantity_cap_contracts"],
+            entry_book_sha256=book_source.body_sha256,
+        )
+
     def collect_v1(self, book_result):
         """Capture the card inputs before the decision clock is sampled."""
 

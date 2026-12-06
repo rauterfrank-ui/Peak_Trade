@@ -377,7 +377,7 @@ class BtcDemoOfflineTradingHostV1:
                 authority="NONE",
             )
 
-    def reserve_testnet_entry_v1(self, *, entry, reads, movement_input, clock):
+    def reserve_testnet_entry_v1(self, *, entry, reads, movement_input, clock, reviewed_card=None):
         """Reserve from this decision's original Demo GETs without submitting an order."""
         from src.ops.btc_demo_entry_reservation_v1 import reserve_btc_demo_entry_v1
 
@@ -391,6 +391,7 @@ class BtcDemoOfflineTradingHostV1:
             return reserve_btc_demo_entry_v1(
                 self,
                 cycle=cycle,
+                reviewed_card=reviewed_card,
                 batch=batch,
                 movement_input=movement_input,
                 clock=clock,
