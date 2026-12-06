@@ -1,37 +1,21 @@
 {
   "schema": "peaktrade.exact_source_transition.v1",
-  "pull_request": 7627,
-  "candidate_source_commit": "522083b3b3faec1f8c2dd16a9c14b44f61776ede",
+  "pull_request": 7629,
+  "candidate_source_commit": "44be738c5b186aa9ba22899720807157adf74126",
   "runtime_authorization_effect": "NONE",
-  "operating_delta_sha256": "446a767181f4b1ed845351a59afb57816734b9c249ce45a4b11f57b6102184a4",
+  "operating_delta_sha256": "fe227f5a854406349f6df3fe7982d6ce661b7b0458fb1376c36275bb859945d3",
   "operating_paths": [
     "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
     "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
     "docs/system_atlas/policy_projection.py",
-    "src/ops/btc_demo_entry_card_v1.py",
-    "src/ops/btc_demo_net_reversal_financials_v1.py",
-    "src/ops/btc_demo_net_reversal_pretrade_v1.py",
-    "src/ops/btc_demo_runtime_v1.py",
-    "src/ops/current_mf_n5_full_autonomy_occupied_lane_governed_cycle_n1_consumer_join_v1/invoke_join_v1.py",
-    "src/ops/full_core_live_path_composition_root_v1/current_productive_double_play_reversal_v1.py",
-    "src/ops/full_core_live_path_composition_root_v1/current_productive_persistent_natural_enter_convergence_v1.py",
-    "src/ops/portfolio_capital_reservation_budget_v1/host_v1.py",
-    "tests/ops/test_btc_testnet_entry_card_binding_v1.py",
+    "src/ops/slot3_demo_mark_stream_v1.py",
     "tests/ops/test_slot3_demo_mark_stream_v1.py"
   ],
-  "n1_delta_sha256": "1fde30432ba1f498f0c539e23d76c3df0cd2620631a82b915d7f830c529f9f3e",
+  "n1_delta_sha256": "6c30744f6bd7e061a746e6ddf7698ca2efd6d36c9af1b99b1ff9a2ccdcb1792b",
   "n1_paths": [
     "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
     "docs/system_atlas/policy_projection.py",
-    "src/ops/btc_demo_entry_card_v1.py",
-    "src/ops/btc_demo_net_reversal_financials_v1.py",
-    "src/ops/btc_demo_net_reversal_pretrade_v1.py",
-    "src/ops/btc_demo_runtime_v1.py",
-    "src/ops/current_mf_n5_full_autonomy_occupied_lane_governed_cycle_n1_consumer_join_v1/invoke_join_v1.py",
-    "src/ops/full_core_live_path_composition_root_v1/current_productive_double_play_reversal_v1.py",
-    "src/ops/full_core_live_path_composition_root_v1/current_productive_persistent_natural_enter_convergence_v1.py",
-    "src/ops/portfolio_capital_reservation_budget_v1/host_v1.py",
-    "tests/ops/test_btc_testnet_entry_card_binding_v1.py",
+    "src/ops/slot3_demo_mark_stream_v1.py",
     "tests/ops/test_slot3_demo_mark_stream_v1.py"
   ]
 }
