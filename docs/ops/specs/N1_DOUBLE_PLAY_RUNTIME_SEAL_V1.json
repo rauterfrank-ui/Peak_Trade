@@ -20,7 +20,7 @@
     "docs/ops/specs/N1_TESTNET_ENTRY_SUBMIT_SOURCE_ACCEPTANCE_V1.json": "bf0bfafee332ed15b85d42e89231916f36c76c38870bdc56fa5fc2fe84eda35c",
     "docs/ops/specs/N1_TESTNET_PREPARATION_SOURCE_ACCEPTANCE_V1.json": "bf3a4797ff592339ae731d40d122bc6af2f9e0c93ced9e950e925efd75792539",
     "docs/ops/specs/N1_TESTNET_SESSION_CLOSE_SOURCE_ACCEPTANCE_V1.json": "94603eefba5c82bcfe79b0db30990b30c8c55af15b3c140822cc06d1b20a5bad",
-    "docs/system_atlas/policy_projection.py": "5b1f466de88f6fd8dd5bcb2c3561922478fb90d4ff06dd3f283e83e5cf6c77ba",
+    "docs/system_atlas/policy_projection.py": "fea6bbb989ebe451824994645c74ef0187141db1108fb4fbeb48f6e90150cef9",
     "docs/system_atlas/tests/test_policy_projection.py": "5049fde14ac76e127d1a33b8ff8c106470ac8b3c1a861b8dccc46e961590fdf1",
     "scripts/ops/check_clean_core_seal_v1.py": "6fb3114ab77d8292abb2350e9c3e2e7b916970528fb7d069515fa0cbc816301d",
     "scripts/ops/check_n1_double_play_runtime_seal_v1.py": "1ce08d5635eb1aa29ee9062c4cf7aa7329458bc506b6c4dfe45dd947eb86e295",
@@ -48,7 +48,7 @@
     "src/ops/btc_demo_offline_trading_host_v1.py": "0bfb6b75487672134be35f7ce2723a3bc75ad1eed97f54df90746312318986ba",
     "src/ops/btc_demo_prior_session_v1.py": "47391014193bd9168c58b47cd8bc74194e782b80fed31d033b132d304257d827",
     "src/ops/btc_demo_runtime_no_entry_v1.py": "3c9655bed697b41647cddec26af6d370f0be77b00f17fa76517f824a9fa4bc67",
-    "src/ops/btc_demo_runtime_v1.py": "d4176c8f94d39ee5e8339062921b28a14059c9a4d6d002af3ef0c955f1508692",
+    "src/ops/btc_demo_runtime_v1.py": "1dbd0a590a3751983c5cf8d1875b04a7e42b75a06a4d4c64eb53b84ca68c454e",
     "src/ops/btc_demo_session_close_reconciliation_v1.py": "ddd250faed59e74ce9d731f715a296ce2a29c9ef134ca835d48ef710ff7d09ad",
     "src/ops/btc_demo_session_close_submit_v1.py": "812cccc1eb848ec40bfd577057fc547d29e8eac7bd4fc82f383283218ff1e8f4",
     "src/ops/btc_demo_session_close_v1.py": "f66bc2d1349cf8eca1811769c0f3f4a927f42388c2afc69fb5c7c38ee3397b2a",
@@ -187,6 +187,6 @@
     "tests/ops/test_slot3_demo_delivery_reversal_v1.py": "def5e5ef5424474af4077fecca4200c7e705e85f8f2ce4b8f2377bb8ff5e84e9",
     "tests/ops/test_slot3_demo_delivery_submit_v1.py": "ef309fd9a4e2b94447d0db42a6e560e49527f670b3d04fbe211d4e5d3f587a91",
     "tests/ops/test_slot3_demo_ranked_binding_v1.py": "d1fb8a56bcf4a32b319e2c5e21170252c522f083cb2e56291fd4f10b3fa488e2",
-    "tests/ops/test_slot3_ranked_xperp_session_v1.py": "73f71a2e5151193ba3343e9bf2a94b46d9e08c698395beb4380289ce05e6f065"
+    "tests/ops/test_slot3_ranked_xperp_session_v1.py": "f8f0712e5c129130296b2507d03fe9abdd518af54f4e4151bcd19b99bc2ecdb9"
   }
 }

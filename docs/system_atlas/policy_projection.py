@@ -1617,8 +1617,24 @@ SLOT3_MANUAL_SESSION_SELECTION_DELTAS = {
 }
 
 
+SLOT3_DEMO_ZERO_VOLUME_DELTAS = {
+    "src/ops/btc_demo_runtime_v1.py": (
+        "d4176c8f94d39ee5e8339062921b28a14059c9a4d6d002af3ef0c955f1508692",
+        "1dbd0a590a3751983c5cf8d1875b04a7e42b75a06a4d4c64eb53b84ca68c454e",
+    ),
+    "tests/ops/test_slot3_ranked_xperp_session_v1.py": (
+        "73f71a2e5151193ba3343e9bf2a94b46d9e08c698395beb4380289ce05e6f065",
+        "f8f0712e5c129130296b2507d03fe9abdd518af54f4e4151bcd19b99bc2ecdb9",
+    ),
+}
+
+
 def _nonlive_path_isolation_successor(root, parent):
-    manual_selection_successor = all(
+    zero_volume_successor = all(
+        (root / path).is_file() and hashlib.sha256((root / path).read_bytes()).hexdigest() == after
+        for path, (_, after) in SLOT3_DEMO_ZERO_VOLUME_DELTAS.items()
+    )
+    manual_selection_successor = zero_volume_successor or all(
         (root / path).is_file() and hashlib.sha256((root / path).read_bytes()).hexdigest() == after
         for path, (_, after) in SLOT3_MANUAL_SESSION_SELECTION_DELTAS.items()
     )
@@ -1719,6 +1735,8 @@ def _nonlive_path_isolation_successor(root, parent):
         parent = _exact_double_play_successor(parent, SLOT3_RANKED_XPERP_SESSION_DELTAS)
     if manual_selection_successor:
         parent = _exact_double_play_successor(parent, SLOT3_MANUAL_SESSION_SELECTION_DELTAS)
+    if zero_volume_successor:
+        parent = _exact_double_play_successor(parent, SLOT3_DEMO_ZERO_VOLUME_DELTAS)
     return parent
 
 
