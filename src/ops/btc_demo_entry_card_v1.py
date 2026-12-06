@@ -1,6 +1,7 @@
 """Read-only BTC Demo card at the flat entry cursor. Execution uses its own reads."""
 
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -10,6 +11,21 @@ from math import isfinite
 from urllib.parse import urlencode
 
 from src.ops import btc_demo_lane3_v2 as demo
+from src.ops.slot3_demo_card_market_v1 import (
+    SOURCE_ALIASES,
+    funding_history_query_v1,
+    adv_query_v1,
+    tier_query_v1,
+    card_book_query_v1,
+    card_policy_v1,
+    card_measurements_v1,
+)
+from src.ops.instrument_card_stream_v1 import SCHEMA, _card_assignment, plain
+from src.ops.instrument_card_input_observation_v1 import (
+    observe_instrument_card_input_v1,
+    record_instrument_card_input_v1,
+)
+from src.ops.master_v2_double_play_instrument_cards_v1 import MASTER_V2_DOUBLE_PLAY_UNIVERSE
 from src.ops.slot3_demo_ranked_binding_v1 import RankedDemoBoundV1
 from src.ops.bounded_peaktrade_system_composition_v1.paper_market_liquidity_v1 import (
     PaperBookV1,
@@ -27,6 +43,7 @@ from src.ops.full_core_live_path_composition_root_v1.pretrade_acquisition_v1 imp
     acquisition_age_seconds_v1,
 )
 from src.ops.full_core_live_path_composition_root_v1.natural_enter_cross_session_outcome_closure_v1.retention_v1 import (
+    durable_bytes_v1,
     immutable_json_v1,
 )
 
@@ -149,26 +166,40 @@ class BtcEntryCardV1:
             == (native, "FUTURES", "linear", base, base + "-USD", "live"),
             "BTC_CARD_CONTRACT_MISMATCH",
         )
-        tick, lot, minimum = (_positive(contract, key) for key in ("tickSz", "lotSz", "minSz"))
-        _require(
-            minimum % lot == 0 and minimum <= _positive(contract, "maxMktSz"),
-            "BTC_CARD_MINIMUM_INVALID",
-        )
-        book = PaperBookV1.from_okx_v1(row("book"), tick=tick, lot=lot)
-        units = minimum * _positive(contract, "ctMult") * _positive(contract, "ctVal")
         budget = card["budget"]
-        available_usd = Decimal(budget["available_usdc"]) * _positive(row("fx"), "idxPx")
-        sides = {}
-        for side in ("BUY", "SELL"):
-            price = book.executable_price_v1(side, minimum, tick)
-            fits = (
-                price is not None and units * max(price, _positive(mark, "markPx")) <= available_usd
-            )
-            sides[side] = dict(
-                eligible=fits,
-                minimum_contracts=str(minimum),
-                reasons=[] if fits else ["BTC_CARD_MINIMUM_DEPTH_OR_BUDGET"],
-            )
+        from src.ops.master_v2_card_precheck_v1 import _measure_sides
+
+        _require("adv" in sources, "SLOT3_CARD_ADV_REQUIRED")
+        market, projection = card_measurements_v1(card, self.bound)
+        _require(
+            card.get("schema") == SCHEMA
+            and card.get("binding") == self.bound.to_dict()
+            and all(card.get(k) == v for k, v in projection.items()),
+            "SLOT3_CARD_MEASUREMENT_BINDING_MISMATCH",
+        )
+        _require(
+            card["observed_unix"] <= now < projection["valid_until_unix"],
+            "SLOT3_CARD_OUTSIDE_REVIEW_WINDOW",
+        )
+        capital = budget["original_snapshot"]
+        _require(
+            budget["status"] == "BOUND"
+            and budget["lane_id"] == lane
+            and budget["currency"] == "USDC"
+            and budget["instrument_id"] == self.bound.instrument_id
+            and budget["source_digest"] == canonical_digest_v1(capital)
+            and capital["revision"] == budget["revision"]
+            and capital["account"] == budget["account"]
+            and capital["balance_sha256"] == sources["balance"]["sha256"]
+            and budget["available_for_new_entry"] == budget["available_usdc"]
+            and Decimal(budget["available_usdc"])
+            == min(
+                demo._money(capital[k])
+                for k in ("available_equity_usdc", "slot_allocation_usdc", "entry_limit_usdc")
+            ),
+            "SLOT3_CARD_BUDGET_BINDING_MISMATCH",
+        )
+        sides = _measure_sides(market, Decimal(budget["available_usdc"]))
         return dict(
             binding=self.bound.to_dict(),
             lane_id=lane,
@@ -179,7 +210,9 @@ class BtcEntryCardV1:
             card_version=card["version"],
             mark_digest=sources["mark"]["sha256"],
             book_digest=sources["book"]["sha256"],
-            budget_digest=canonical_digest_v1(budget),
+            budget_digest=budget.get("source_digest") or canonical_digest_v1(budget),
+            available_usdc=budget["available_usdc"],
+            observed_unix=now,
             authority="ANALYTICAL_CARD_REVIEW_ONLY",
         )
 
@@ -188,6 +221,7 @@ class BtcEntryCardReviewV1:
     def __init__(self, runtime, observation, sources):
         self.runtime, self.observation = runtime, observation
         self.rows, self.originals = sources
+        self.master_input = None
 
     @property
     def root(self):
@@ -225,7 +259,12 @@ class BtcEntryCardReviewV1:
             and history.venue == DEFAULT_VENUE
             and version
             == canonical_digest_v1(
-                dict(card, version=None, mark_event_unix=event, market=dict(mark_price=price))
+                dict(
+                    card,
+                    version=None,
+                    mark_event_unix=event,
+                    market=dict(card.get("market") or {}, mark_price=price),
+                )
             ),
             "SLOT3_INITIAL_MARK_BINDING_MISMATCH",
         )
@@ -294,6 +333,55 @@ class BtcEntryCardReviewV1:
             points[-1][0],
         )
 
+    def observe_core_v1(self):
+        # Preserve any enclosing offline evidence observer when projecting this session.
+        parent = copy_context()
+
+        def capture(inp):
+            parent.run(record_instrument_card_input_v1, inp)
+            values = self.current["market"]
+            ctx = inp.canonical_market_context
+            from src.ops.full_core_live_path_composition_root_v1.current_productive_master_v2_runtime_cycle_v1 import (
+                extract_finalized_candle_closes_v1,
+            )
+
+            closes, _ = extract_finalized_candle_closes_v1(values["finalized_c1"])
+            if (
+                inp.instrument_id != self.runtime.bound.instrument_id
+                or ctx.instrument_id != inp.instrument_id
+                or tuple(inp.price_path) != tuple(closes)
+                or (
+                    ctx.mark_price,
+                    ctx.index_price,
+                    ctx.best_bid,
+                    ctx.best_ask,
+                    ctx.volume,
+                    ctx.open_interest,
+                    ctx.funding_rate,
+                )
+                != tuple(
+                    values[k]
+                    for k in (
+                        "mark_price",
+                        "index_price",
+                        "best_bid",
+                        "best_ask",
+                        "volume_contracts_24h",
+                        "open_interest_contracts",
+                        "funding_rate",
+                    )
+                )
+            ):
+                raise ValueError("SLOT3_CARD_MASTER_V2_INPUT_MISMATCH")
+            self.master_input = dict(
+                input_digest=inp.input_digest,
+                market_context_digest=ctx.input_digest,
+                trading_epoch=inp.trading_epoch,
+                prepared_input=plain(inp),
+            )
+
+        return observe_instrument_card_input_v1(capture)
+
     def bind_cursor_v1(self, cursor, review, outcome):
         cursor_digest = canonical_digest_v1(cursor)
         immutable_json_v1(
@@ -305,6 +393,21 @@ class BtcEntryCardReviewV1:
                 decision_outcome=outcome,
             ),
         )
+
+        if self.master_input is not None:
+            decision = dict(
+                outcome=outcome,
+                cursor_digest=cursor_digest,
+                entry_assessment_frame=cursor["entry_assessment_frame"],
+            )
+            self.current.update(
+                status="EVALUATED", master_v2=dict(self.master_input, decision=decision)
+            )
+            record = dict(body=self.current, sha256=canonical_digest_v1(self.current))
+            immutable_json_v1(
+                self.root / "versions" / review["card_version"] / "decision.json", record
+            )
+            self.publish_latest_v1()
 
     def verify_cursor_v1(self, cursor):
         cursor_digest = canonical_digest_v1(cursor)
@@ -322,6 +425,15 @@ class BtcEntryCardReviewV1:
         record = json.loads((folder / "market.json").read_bytes())
         body = record["body"]
         review = json.loads((folder / "review.json").read_bytes())
+        carrier = cursor["cap61_confirmation_state"]["confirmation_side_carrier"]
+        if any(
+            carrier[key]["distinct_confirmation_observation_count"]
+            for key in ("bull_confirmation_state", "bear_confirmation_state")
+        ):
+            _require(
+                body.get("schema") == SCHEMA and "adv" in body["sources"] and body.get("liquidity"),
+                "SLOT3_CARD_PRIOR_LIQUIDITY_REVIEW_REQUIRED",
+            )
         last = cursor["cap61_confirmation_state"]["observation_acceptance_state"][
             "last_accepted_observation_identity"
         ]
@@ -372,7 +484,23 @@ class BtcEntryCardReviewV1:
             )
 
         revision = rt.first.budget.budget_revision_ref_v1()
+        _, assignment = _card_assignment(
+            demo._LANE, rt.bound if isinstance(rt.bound, RankedDemoBoundV1) else None, None
+        )
         body = dict(
+            schema=SCHEMA,
+            owner_universe=MASTER_V2_DOUBLE_PLAY_UNIVERSE,
+            binding=rt.bound.to_dict(),
+            status="OBSERVING",
+            reason=None,
+            valid_until_unix=None,
+            liquidity=None,
+            master_v2=None,
+            budget=None,
+            budget_assessment=None,
+            runtime_authorization_effect="NONE",
+            productive_entry_admitted=False,
+            **assignment,
             version=None,
             lane_id=demo._LANE,
             source_mode="TESTNET",
@@ -385,9 +513,12 @@ class BtcEntryCardReviewV1:
             venue_native_id=rt.bound.venue_native_id,
             cycle_id=self.observation.cycle_id,
             sources=sources,
+            source_capture_ids={k: v.pretrade_decision_id for k, v in self.rows.items()},
         )
         try:
             queries = dict(
+                tiers=tier_query_v1(rt.bound.venue_native_id),
+                adv=adv_query_v1(rt.bound.venue_native_id, card_policy_v1()),
                 account=(demo._CONFIG, {}),
                 balance=(demo._BALANCE, {"ccy": "USD,USDC"}),
                 contract=(
@@ -396,15 +527,18 @@ class BtcEntryCardReviewV1:
                     else "/api/v5/public/instruments",
                     dict(instType="FUTURES", instId=rt.bound.venue_native_id),
                 ),
-                book=demo.demo_pretrade_queries_v1(rt.bound)["book"],
+                book=card_book_query_v1(rt.bound.venue_native_id),
                 fx=(demo._FX, dict(instId="USDC-USD")),
             )
             payloads = {}
+            if "funding" in self.rows:
+                queries["funding-history"] = funding_history_query_v1(rt.bound.venue_native_id)
             if "delivery_contract" in self.rows:
                 # The private contract GET from this acquisition already proves the same terms.
                 del queries["contract"]
                 payloads["contract"] = demo._only(self.rows["delivery_contract"].payload)
                 sources["contract"] = sources["delivery_contract"]
+                body["source_capture_ids"]["contract"] = self.observation.cycle_id
             with ThreadPoolExecutor(max_workers=4, thread_name_prefix="slot3-card") as pool:
                 reads = {
                     name: book_result
@@ -421,7 +555,9 @@ class BtcEntryCardReviewV1:
                         received=received.isoformat(),
                         original_hex=raw.hex(),
                     )
-                    payloads[name] = demo._only(payload)
+                    body["source_capture_ids"][name] = self.observation.cycle_id
+                    if name not in ("adv", "tiers", "funding-history"):
+                        payloads[name] = demo._only(payload)
             _require(
                 payloads["account"]["uid"] == rt.registration.account_identity
                 and payloads["account"]["posMode"] == "net_mode",
@@ -446,10 +582,28 @@ class BtcEntryCardReviewV1:
             available = min(
                 demo._money(balance["availEq"]), declared, rt.policy.per_entry_notional_limit
             )
-            _require(
-                available >= 0 and rt.owner.active_sum_v1() == 0, "BTC_CARD_BUDGET_UNAVAILABLE"
+            reserved = rt.owner.active_sum_v1()
+            _require(available >= 0 and reserved == 0, "BTC_CARD_BUDGET_UNAVAILABLE")
+            capital = dict(
+                account=rt.registration.account_identity,
+                revision=list(revision),
+                balance_sha256=sources["balance"]["sha256"],
+                available_equity_usdc=balance["availEq"],
+                slot_allocation_usdc=str(declared),
+                entry_limit_usdc=str(rt.policy.per_entry_notional_limit),
             )
             body["budget"] = dict(
+                status="BOUND",
+                owner="slot3_testnet_budget_owner",
+                lane_id=demo._LANE,
+                instrument_id=rt.bound.instrument_id,
+                currency="USDC",
+                reserved_amount=str(reserved),
+                reservation_scope="SLOT3_TESTNET_BUDGET_OWNER",
+                available_amount=balance["availEq"],
+                available_for_new_entry=str(available),
+                original_snapshot=capital,
+                source_digest=canonical_digest_v1(capital),
                 available_usdc=str(available),
                 revision=list(revision),
                 account=rt.registration.account_identity,
@@ -458,16 +612,43 @@ class BtcEntryCardReviewV1:
             body["source_error"] = str(exc)
         self.observed_unix = rt.clock()
         body["observed_unix"] = self.observed_unix
+        if body.get("budget"):
+            body["budget"]["observed_unix"] = self.observed_unix
+        for source in sources.values():
+            source.update(body_sha256=source["sha256"], acquired_at_utc=source["received"])
+        for label, original in SOURCE_ALIASES.items():
+            if original in sources:
+                sources[label] = {k: v for k, v in sources[original].items() if k != "original_hex"}
+                body["source_capture_ids"][label] = body["source_capture_ids"][original]
+        if not body.get("source_error"):
+            try:
+                _, projection = card_measurements_v1(body, rt.bound)
+                body.update(projection)
+            except (ValueError, KeyError, IndexError, TypeError, ArithmeticError) as exc:
+                body["source_error"] = str(exc)
         self.snapshot, self.revision = body, revision
 
     def __call__(self, event, price):
         from src.ops.master_v2_card_precheck_v1 import review_entry_cards_v1
 
         rt = self.runtime
-        body = dict(self.snapshot, mark_event_unix=event, market=dict(mark_price=price))
+        body = dict(
+            self.snapshot,
+            mark_event_unix=event,
+            market=dict(self.snapshot.get("market") or {}, mark_price=price),
+        )
         body["version"] = canonical_digest_v1(body)
         self.version = body["version"]
         folder = self.root / "versions" / body["version"]
+        for source in body["sources"].values():
+            if "original_hex" in source:
+                raw = bytes.fromhex(source["original_hex"])
+                path = self.root / "sources" / source["sha256"]
+                _require(sha256(raw).hexdigest() == source["sha256"], "BTC_CARD_HASH_MISMATCH")
+                if path.exists():
+                    _require(path.read_bytes() == raw, "CARD_DURABLE_ORIGINAL_BYTES_CONFLICT")
+                else:
+                    durable_bytes_v1(path, raw)
         immutable_json_v1(folder / "market.json", dict(body=body, sha256=canonical_digest_v1(body)))
         stored = json.loads((folder / "market.json").read_bytes())
         _require(
@@ -480,6 +661,7 @@ class BtcEntryCardReviewV1:
         if (
             body.get("source_error")
             or review.get("card_version") != body["version"]
+            or (body.get("valid_until_unix") is not None and rt.clock() >= body["valid_until_unix"])
             or rt.first.budget.budget_revision_ref_v1() != self.revision
         ):
             review = dict(
@@ -488,6 +670,50 @@ class BtcEntryCardReviewV1:
                 reasons=review.get("reasons")
                 or [body.get("source_error") or "BTC_CARD_REVIEW_BINDING_MISMATCH"],
             )
-        self.review_reasons = review.get("reasons", ())
+        released = any(s["eligible"] for s in review["sides"].values())
+        self.review_reasons = review.get("reasons") or ()
+        if not released and not self.review_reasons:
+            self.review_reasons = sorted(
+                {reason for side in review["sides"].values() for reason in side["reasons"]}
+            )
         immutable_json_v1(folder / "review.json", review)
+        self.current = dict(body, entry_review=review)
+        if not released:
+            self.current.update(status="BLOCKED", reason=",".join(self.review_reasons))
+        self.publish_latest_v1()
         return review
+
+    def record_deferral_v1(self, status):
+        """Report the actual side tested by the Mark clock, even if its opposite was eligible."""
+        if status not in {"WAITING_FOR_LIQUID_MARKET", "CARD_MARKET_SIDE_NOT_RELEASED"}:
+            return
+        review = self.current["entry_review"]
+        if not review["sides"]:
+            return
+        side = None
+        if status == "CARD_MARKET_SIDE_NOT_RELEASED":
+            from src.ops.full_core_live_path_composition_root_v1.current_productive_sidestate_confirmation_cursor_v1 import (
+                load_current_productive_sidestate_confirmation_cursor_v1,
+            )
+
+            cursor = load_current_productive_sidestate_confirmation_cursor_v1(self.runtime.cursor)
+            frame = cursor["entry_assessment_frame"]
+            _require(frame["card_version"] == self.version, "SLOT3_CARD_DEFERRAL_VERSION_MISMATCH")
+            side = frame["side"]
+        if side:
+            self.review_reasons = review["sides"][side]["reasons"]
+        self.current.update(
+            status="WAITING_ENTRY_CONDITIONS",
+            reason=",".join(self.review_reasons),
+            entry_review=dict(review, clock_status=status, observed_side=side),
+        )
+        record = dict(body=self.current, sha256=canonical_digest_v1(self.current))
+        immutable_json_v1(self.root / "versions" / self.version / "entry-review.json", record)
+        self.publish_latest_v1()
+
+    def publish_latest_v1(self):
+        record = dict(body=self.current, sha256=canonical_digest_v1(self.current))
+        durable_bytes_v1(
+            self.root / "latest.json",
+            (json.dumps(record, sort_keys=True, allow_nan=False) + "\n").encode(),
+        )

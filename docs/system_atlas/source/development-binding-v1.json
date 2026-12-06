@@ -3259,7 +3259,7 @@
     {
       "path": "src/ops/btc_demo_entry_card_v1.py",
       "before_sha256": null,
-      "sha256": "f587b1e8bac332d5262923595b483f5d35c3770f1fb1a3cb7453065df6029bcc"
+      "sha256": "fbcb38c7dbfddb0d5e5f0148cf9bbb7279ef3d897b11ee2a727344673c5d5705"
     },
     {
       "path": "src/ops/btc_demo_entry_financial_inputs_v1.py",
@@ -3289,7 +3289,7 @@
     {
       "path": "src/ops/btc_demo_lane3_v2.py",
       "before_sha256": null,
-      "sha256": "2def739973f4d424f77ba47e15592d049a9c018e8a3d3be450ea61502a640fa7"
+      "sha256": "a22571270791aed57239d7461403c86f2b743676aa3bb5b8b289a16b9001d772"
     },
     {
       "path": "src/ops/btc_demo_manual_close_v1.py",
@@ -3324,7 +3324,7 @@
     {
       "path": "src/ops/btc_demo_runtime_v1.py",
       "before_sha256": null,
-      "sha256": "2b340b36f519b7d157f8f740c3f271ace31452b26741ee715224c8735076c9d9"
+      "sha256": "1beee1ace298c2ff7810d1e22dcbd7119e3826ba95874dd2a07b6e8d4ec42cd3"
     },
     {
       "path": "src/ops/btc_demo_session_close_reconciliation_v1.py",
@@ -4967,6 +4967,11 @@
       "sha256": "b6e1ea46e7d37e56f1a947656fa97f16b662166e5b36b0d3b22ad7449f9cb274"
     },
     {
+      "path": "src/ops/slot3_demo_card_market_v1.py",
+      "before_sha256": null,
+      "sha256": "dfb82f01a66a27d85065f6dc23051ebc400e02a9766d299cccffd5350c1e8dee"
+    },
+    {
       "path": "src/ops/slot3_demo_dated_future_v1.py",
       "before_sha256": null,
       "sha256": "73ce66ca34f4cbf9d5401860faea9663277751ab3d4b6aaf9cfaf56bb228323c"
@@ -6154,7 +6159,7 @@
     {
       "path": "tests/ops/test_btc_demo_bounded_host_v1.py",
       "before_sha256": null,
-      "sha256": "3d2567046096795aed68cd449ab0c48cfa09cfe7528c2f8ee7696714861387b6"
+      "sha256": "dbafc5af28eb144f7af8231b014ad617f25897846ec8d102d9badc50d2471943"
     },
     {
       "path": "tests/ops/test_btc_demo_budget_readback_v1.py",
@@ -6244,7 +6249,7 @@
     {
       "path": "tests/ops/test_btc_testnet_entry_card_binding_v1.py",
       "before_sha256": null,
-      "sha256": "b2485b61a949f0c5a096080764b24c2d7db90e8cfb0d6d32292aad4553f22cdc"
+      "sha256": "646ef3615eb966f327e1e1678908382b2f42b01d8059b0543c3caea65be3a70a"
     },
     {
       "path": "tests/ops/test_btc_testnet_net_reversal_cost_v1.py",

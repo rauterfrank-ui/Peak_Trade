@@ -649,7 +649,9 @@ class BtcDemoRuntimeV1:
                 repository_sha=self.config["repository_sha"],
             )
         )
-        book_path, book_query = demo.demo_pretrade_queries_v1(self.bound)["book"]
+        from src.ops.slot3_demo_card_market_v1 import card_book_query_v1
+
+        book_path, book_query = card_book_query_v1(self.bound.venue_native_id)
         with ThreadPoolExecutor(max_workers=1, thread_name_prefix="btc-demo-entry-book") as worker:
             book = worker.submit(self.reads.read_original_v1, book_path, **book_query)
             observation, sources = self._market_v1(retain_card_sources=True)
@@ -664,17 +666,19 @@ class BtcDemoRuntimeV1:
                 cycle=observation.cycle_id,
                 mark_sha256=card.snapshot["sources"]["mark"]["sha256"],
             )
-        entry = self.first.prepare_entry_v1(
-            observation=replace(card.observation, observed_unix=card.observed_unix),
-            reconciliation=admission,
-            review_testnet_card=card,
-            budget_binding=FirstEntryBudgetBindingV2(
-                str(self.owner._store.root),
-                self.config["account_identity"],
-                self.config["session_id"],
-                False,
-            ),
-        )
+        with card.observe_core_v1():
+            entry = self.first.prepare_entry_v1(
+                observation=replace(card.observation, observed_unix=card.observed_unix),
+                reconciliation=admission,
+                review_testnet_card=card,
+                budget_binding=FirstEntryBudgetBindingV2(
+                    str(self.owner._store.root),
+                    self.config["account_identity"],
+                    self.config["session_id"],
+                    False,
+                ),
+            )
+        card.record_deferral_v1(entry.status)
         from src.ops.slot3_demo_observation_v1 import publish_mark_v1, record_stage_v1
 
         if self._event_clock:
