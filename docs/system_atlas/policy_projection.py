@@ -1713,6 +1713,46 @@ SLOT3_TESTNET_SIDESTATE_DELTAS = {
 }
 
 
+SLOT3_TESTNET_ENTRY_QUANTITY_DELTAS = {
+    "src/ops/btc_demo_budget_owner_v3.py": (
+        "f6785d4304c56cc60866026c3f012cb2523f65dda823f445bcd346b970a5ef4a",
+        "5d32c1405635f264d7462d28f31274bce4a36791e85be131c2ade18b94c145ce",
+    ),
+    "src/ops/btc_demo_entry_card_v1.py": (
+        "fbcb38c7dbfddb0d5e5f0148cf9bbb7279ef3d897b11ee2a727344673c5d5705",
+        "569636573081dcaf13fee917fa0449d252e427f95fdb6abfb6fa5f0f3eae6203",
+    ),
+    "src/ops/btc_demo_entry_reservation_v1.py": (
+        "122c284a0c66d29867f9e0a240761481cee9135672cce5a06158225a332d0ea7",
+        "f7f448d8e31b435a535629372d54c7083fab52dc9da0a9b15837130d606dc00b",
+    ),
+    "src/ops/btc_demo_offline_trading_host_v1.py": (
+        "0bfb6b75487672134be35f7ce2723a3bc75ad1eed97f54df90746312318986ba",
+        "24984c77896a1c8eb96d9b7a82b305ea9e06d4bb1f40d6578b48a6b6e6433807",
+    ),
+    "src/ops/btc_demo_runtime_v1.py": (
+        "1beee1ace298c2ff7810d1e22dcbd7119e3826ba95874dd2a07b6e8d4ec42cd3",
+        "9ea9ce6b82dfe09ec70902749b61b6774cbd3af853f70f02cbaca40c98c3df0e",
+    ),
+    "src/ops/btc_demo_testnet_entry_reservation_v1.py": (
+        "411b82017a9fb14e74e13e1c69fc6b15c13d74ad6652afbb1fd144d12583d7a8",
+        "57bde660b53fe9b9ce59550ded7b9542326e14e7213dc66d8de6a33759b46ca9",
+    ),
+    "src/ops/slot3_demo_card_market_v1.py": (
+        "dfb82f01a66a27d85065f6dc23051ebc400e02a9766d299cccffd5350c1e8dee",
+        "12a45edcec37faf942a784a5906cc9fc9081a1b348e2d0d4b70ff01971620227",
+    ),
+    "tests/ops/test_btc_testnet_entry_card_binding_v1.py": (
+        "071ac423baa9600838779c16e823db54fd670c9bd71e8106444126ca4e3d7b63",
+        "ffa644e3dfc17638623f7feebf798797c5800a738967595c2637d50d6d9e001c",
+    ),
+    "tests/ops/test_slot3_btc_daily_volume_and_inventory_v1.py": (
+        None,
+        "ee6e639a844345486a908d134cbb6b10c637914c2a4c4d159a67ed1de43d0397",
+    ),
+}
+
+
 def _nonlive_path_isolation_successor(root, parent, *, full_inventory=False):
     mark_clock_successor = any(
         (root / path).is_file()
@@ -1847,6 +1887,18 @@ def _nonlive_path_isolation_successor(root, parent, *, full_inventory=False):
             for path, (_, after) in SLOT3_TESTNET_SIDESTATE_DELTAS.items()
         ):
             parent = _exact_double_play_successor(parent, SLOT3_TESTNET_SIDESTATE_DELTAS)
+            if full_inventory:
+                for path, (before, _) in SLOT3_TESTNET_ENTRY_QUANTITY_DELTAS.items():
+                    parent.setdefault(path, before)
+            if any(
+                (root / path).is_file()
+                and (
+                    before is None
+                    or hashlib.sha256((root / path).read_bytes()).hexdigest() == after
+                )
+                for path, (before, after) in SLOT3_TESTNET_ENTRY_QUANTITY_DELTAS.items()
+            ):
+                parent = _exact_double_play_successor(parent, SLOT3_TESTNET_ENTRY_QUANTITY_DELTAS)
     return parent
 
 
