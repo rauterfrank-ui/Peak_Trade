@@ -52,11 +52,20 @@ def demo_entry(prepared, tmp_path, monkeypatch, request):
     bound = configured_demo_bound_v1(prepared)
     native = bound.venue_native_id
     row = delivery_contract(native)
+    yield from ranked_entry_case(tmp_path, monkeypatch, request.param, prepared, row, 64000, 600)
+
+
+def ranked_entry_case(tmp_path, monkeypatch, direction, config, row, price, price_step):
+    account = config["account_identity"]
+    bound = configured_demo_bound_v1(config)
+    native = bound.venue_native_id
+    periodic = row["ruleType"] == "xperp"
+    monkeypatch.setattr(btc.budget_fixture, "ACCOUNT", account)
     monkeypatch.setattr(financial, "ACCOUNT", account)
     host, candles, admission, _ = btc.setup_host(
         tmp_path,
         monkeypatch,
-        request.param,
+        direction,
         policy=replace(
             financial.policy(),
             allowed_slot_ids=("LANE_3",),
@@ -66,19 +75,26 @@ def demo_entry(prepared, tmp_path, monkeypatch, request):
         allocation=SlotCapitalAllocationV1(account, "offline-delivery", (("LANE_3", Decimal(25)),)),
         selected_bound=bound,
         demo_contract=row,
+        reference_price=price,
+        session_id=config["session_id"],
     )
     try:
         for i in range(8):
-            obs = btc.observation(candles, 2 + 2 * i, 64000 + request.param * 600 * i)
+            obs = btc.observation(candles, 2 + 2 * i, price + direction * price_step * i)
             obs.mark_price_payload["data"][0]["instId"] = native
             obs.mark_price_payload["data"][0].pop("idxPx")
             obs = replace(
                 obs,
                 cycle_id=host.writer_session_id + ":market:" + str(i),
-                funding_rate=0.0,
+                funding_rate=0.0001 if periodic else 0.0,
                 index_tickers_payload=dict(
                     code="0",
-                    data=[dict(instId="BTC-USD", idxPx=str(64000 + request.param * 600 * i))],
+                    data=[
+                        dict(
+                            instId=native.split("-")[0] + "-USD",
+                            idxPx=str(price + direction * price_step * i),
+                        )
+                    ],
                 ),
             )
             entry = host.prepare_entry_v1(observation=obs, reconciliation=admission)
@@ -99,6 +115,8 @@ def demo_entry(prepared, tmp_path, monkeypatch, request):
         raw.update(json.loads(inj.native_initial_margin_observation.sources_json))
         payloads = {k: v["payload"] for k, v in raw.items()}
         payloads["fees"]["data"][0]["feeGroup"][0]["groupId"] = row["groupId"]
+        if periodic:
+            payloads["funding"] = json.loads(inj.funding_cost_observation.source_json)["payload"]
         for side in ("bids", "asks"):
             payloads["book"]["data"][0][side][1][1] = "100"
         payloads.update(positions=dict(code="0", data=[]), pending=dict(code="0", data=[]))
@@ -113,7 +131,7 @@ def demo_entry(prepared, tmp_path, monkeypatch, request):
 
         monkeypatch.setattr(demo, "datetime", Clock)
         queries = demo.demo_pretrade_queries_v1(bound)
-        assert "funding" not in queries
+        assert ("funding" in queries) == periodic
 
         class Venue:
             def open(self, req, timeout):

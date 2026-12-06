@@ -44,7 +44,10 @@ class DemoVenue:
         self.clock = instant.timestamp()
         self.start = self.clock
         self.direction = direction
-        self.mark = Decimal("64000")
+        self.native = host.budget.bound.venue_native_id
+        self.initial_mark = self.mark = Decimal("64000")
+        self.tick = Decimal(payloads["instruments"]["data"][0]["tickSz"])
+        self.lot = Decimal(payloads["instruments"]["data"][0]["lotSz"])
         self.position = None
         self.orders = []
         self.fills = []
@@ -61,7 +64,7 @@ class DemoVenue:
         end = int(self.clock) // 60 * 60000 - 60000
         original_end = int(self.start) // 60 * 60000 - 60000
         closes = [
-            Decimal("64000")
+            self.initial_mark
             * (
                 1
                 + Decimal(self.direction)
@@ -97,7 +100,7 @@ class DemoVenue:
         if path.endswith("/leverage-info"):
             return deepcopy(self.payloads["leverage"]["data"])
         if path.endswith("/max-size"):
-            return [dict(instId=demo._NATIVE, maxBuy="1000", maxSell="1000")]
+            return [dict(instId=self.native, maxBuy="1000", maxSell="1000")]
         if path.endswith("/trade-fee"):
             rows = deepcopy(self.payloads["fees"]["data"])
             rows[0]["ts"] = str(int(self.clock * 1000))
@@ -107,12 +110,12 @@ class DemoVenue:
                 dict(
                     ts=str(int(self.clock * 1000)),
                     asks=[
-                        [str(self.mark + Decimal("0.1")), "0.0002"],
-                        [str(self.mark + Decimal("0.2")), "1000"],
+                        [str(self.mark + self.tick), str(2 * self.lot)],
+                        [str(self.mark + (2 * self.tick)), "1000"],
                     ],
                     bids=[
-                        [str(self.mark - Decimal("0.1")), "0.0002"],
-                        [str(self.mark - Decimal("0.2")), "1000"],
+                        [str(self.mark - self.tick), str(2 * self.lot)],
+                        [str(self.mark - (2 * self.tick)), "1000"],
                     ],
                 )
             ]
@@ -123,7 +126,7 @@ class DemoVenue:
         if path.endswith("/mark-price"):
             return [
                 dict(
-                    instId=demo._NATIVE,
+                    instId=self.native,
                     markPx=str(self.mark),
                     idxPx=str(self.mark),
                     ts=str(int(self.clock * 1000)),
@@ -141,18 +144,16 @@ class DemoVenue:
         if path.endswith("/ticker"):
             return [
                 dict(
-                    instId=demo._NATIVE,
-                    bidPx=str(self.mark - Decimal("0.1")),
-                    askPx=str(self.mark + Decimal("0.1")),
+                    instId=self.native,
+                    bidPx=str(self.mark - self.tick),
+                    askPx=str(self.mark + self.tick),
                     vol24h="100",
                     volCcy24h="100",
                     ts=str(int(self.clock * 1000)),
                 )
             ]
         if path.endswith("/open-interest"):
-            return [
-                dict(instId=demo._NATIVE, oi="200", oiCcy="200", ts=str(int(self.clock * 1000)))
-            ]
+            return [dict(instId=self.native, oi="200", oiCcy="200", ts=str(int(self.clock * 1000)))]
         if path.endswith("/funding-rate"):
             rows = deepcopy(self.payloads["funding"]["data"])
             rows[0].update(
@@ -227,7 +228,7 @@ class DemoVenue:
             fee = Decimal(old["fee"]) - Decimal("0.02")
             self.histories.append(
                 dict(
-                    instId=demo._NATIVE,
+                    instId=self.native,
                     instType="FUTURES",
                     posId=old["posId"],
                     cTime=old["cTime"],
@@ -262,7 +263,7 @@ class DemoVenue:
             open_fill = fill(opening, 200, "-0.01", "0")
             position_fee = "-0.01"
         self.position = dict(
-            instId=demo._NATIVE,
+            instId=self.native,
             instType="FUTURES",
             posSide="net",
             mgnMode="cross",
@@ -305,7 +306,7 @@ class DemoVenue:
 
 
 @pytest.fixture
-def runtime_case(demo_entry, tmp_path, monkeypatch, n1_path_reservation):
+def runtime_case(demo_entry, tmp_path, monkeypatch, n1_path_reservation, request):
     host, entry, _, _, instant, _ = demo_entry
     direction = 1 if entry.cycle.decision_outcome == "enter_long" else -1
     venue = DemoVenue(demo_entry, direction)
@@ -347,6 +348,9 @@ def runtime_case(demo_entry, tmp_path, monkeypatch, n1_path_reservation):
         processing_poll_seconds=2,
         close_confirmation_timeout_seconds=120,
     )
+    if "ranked_config" in request.fixturenames:
+        config = dict(request.getfixturevalue("ranked_config"), testnet_root=config["testnet_root"])
+        venue.mark = venue.initial_mark = Decimal("16")
     handle = bind_already_held_k1_venue_auth_session_v1(
         api_key="fixture-key",
         api_secret="fixture-secret",
@@ -396,7 +400,7 @@ def runtime_case(demo_entry, tmp_path, monkeypatch, n1_path_reservation):
         signing_handle=handle,
         clock=lambda: venue.clock,
         execution_integrity_backend=MockCurrentProductive29PIntegrityBackendV1(
-            origin_main=host.repository_sha, head=host.repository_sha, drift=""
+            origin_main=config["repository_sha"], head=config["repository_sha"], drift=""
         ),
         opener_factory=lambda: venue,
     )
@@ -405,6 +409,7 @@ def runtime_case(demo_entry, tmp_path, monkeypatch, n1_path_reservation):
         digest(config),
         venue.now().isoformat(),
         (venue.now() + timedelta(seconds=60)).isoformat(),
+        native_id=host.budget.bound.venue_native_id,
     )
     try:
         # The bounded session provisions its own gate after the upstream fixture setup.
@@ -439,7 +444,7 @@ def test_full_host_first_entry_two_net_switches_and_confirmed_session_end(
             return
         venue.clock += seconds
         if venue.position is None:
-            venue.mark += venue.direction * Decimal(600)
+            venue.mark += venue.direction * venue.initial_mark * Decimal("0.009375")
         else:
             from src.ops.p5_productive_layered_core_authority_seam_v1.occupied_mark_state_v1 import (
                 restore_layered_core_episode_v1,

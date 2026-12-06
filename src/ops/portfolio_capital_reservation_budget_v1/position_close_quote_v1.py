@@ -49,7 +49,7 @@ def quote_btc_demo_position_close_v1(
         current != retained
         or cost._query(instruments.endpoint, path) != {"instType": ["FUTURES"], "instId": [native]}
         or retained["settleCcy"] != "USDC"
-        or native != "BTC-USD_UM_XPERP-310328"
+        or native != owner._demo_bound.venue_native_id
         or retained.get("ctType") != "linear"
         or cost._money(retained["ctMult"], positive=True) != 1
         or owner.execution_environment_v1() != "TESTNET"

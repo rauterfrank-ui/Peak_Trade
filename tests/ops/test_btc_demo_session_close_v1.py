@@ -272,7 +272,7 @@ def expired_position(original_testnet_entry, monkeypatch, request, tmp_path):
             return Response(request.full_url, rows)
 
     monkeypatch.setattr(demo, "build_opener", lambda *_: QuoteGets())
-    reads = btc_demo_entry_reader_v1(signing_handle=handle)
+    reads = btc_demo_entry_reader_v1(signing_handle=handle, bound=world["bound"])
     try:
         yield SimpleNamespace(
             world=world,

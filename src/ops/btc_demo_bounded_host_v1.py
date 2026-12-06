@@ -26,9 +26,9 @@ class BtcDemoHostStartV1:
     prepared_config_digest: str
     authorized_at_utc: str
     expires_at_utc: str
+    native_id: str
     action: str = "START_BOUNDED_SLOT3_TESTNET"
     lane_id: str = "LANE_3"
-    native_id: str = "BTC-USD_UM_XPERP-310328"
     duration_seconds: int = 3600
     close_open_position_at_end: bool = True
     execution_environment: str = "TESTNET"

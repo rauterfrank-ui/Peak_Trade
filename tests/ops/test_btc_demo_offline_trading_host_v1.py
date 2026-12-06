@@ -53,6 +53,8 @@ def setup_host(
     allocation=None,
     selected_bound=None,
     demo_contract=None,
+    reference_price=64000,
+    session_id="btc-offline-join",
 ):
     if selected_bound is not None:
         bound, row = selected_bound, demo_contract
@@ -76,7 +78,7 @@ def setup_host(
         allocation=allocation,
     )
     c1 = NOW.timestamp() - 120
-    closes = [64000 * (1 + direction * (i - 99) * 0.002) for i in range(100)]
+    closes = [reference_price * (1 + direction * (i - 99) * 0.002) for i in range(100)]
     candles = {
         "code": "0",
         "data": [
@@ -101,10 +103,10 @@ def setup_host(
         g17_producer=producer,
         repository_sha=repository_sha,
         config_digest=EXIT_CONFIG,
-        writer_session_id="btc-offline-join",
+        writer_session_id=session_id,
     )
     reconciliation = non_productive_harness_master_v2_reconciliation_admission_v1(
-        bound=bound, session_id="btc-offline-join", repository_sha=repository_sha
+        bound=bound, session_id=session_id, repository_sha=repository_sha
     )
     return host, candles, reconciliation, row
 
@@ -142,6 +144,7 @@ def observation(candles, seconds, price, *, flat=True):
 def enter(host, candles, reconciliation, direction=1):
     for i in range(8):
         obs = observation(candles, 2 + 2 * i, 64000 + direction * 600 * i)
+        obs = replace(obs, cycle_id=f"{host.writer_session_id}:market:{i}")
         result = host.prepare_entry_v1(observation=obs, reconciliation=reconciliation)
         if result.status == "ENTRY_DECIDED":
             return result, obs

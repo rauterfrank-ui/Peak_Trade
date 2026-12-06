@@ -18,6 +18,7 @@ def registration(case):
         session_id=host.writer_session_id,
         account_identity=host.budget.account,
         instrument_id=host.budget.bound.instrument_id,
+        native_id=host.budget.bound.venue_native_id,
         started_at_utc=instant.isoformat(),
         operator_start_digest="a" * 64,
     )

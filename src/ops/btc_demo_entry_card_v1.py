@@ -8,6 +8,7 @@ import json
 from urllib.parse import urlencode
 
 from src.ops import btc_demo_lane3_v2 as demo
+from src.ops.slot3_demo_ranked_binding_v1 import RankedDemoBoundV1
 from src.ops.bounded_peaktrade_system_composition_v1.paper_market_liquidity_v1 import (
     PaperBookV1,
     _fresh,
@@ -116,8 +117,9 @@ class BtcEntryCardV1:
             )
 
         contract = row("contract")
-        if delivery:
+        if isinstance(self.bound, RankedDemoBoundV1):
             self.bound.check_private_row(contract)
+        if delivery:
             _require(
                 contract == row("delivery_contract"), "SLOT3_DEMO_DELIVERY_CARD_CONTRACT_CHANGED"
             )
@@ -275,7 +277,7 @@ class BtcEntryCardReviewV1:
                 balance=(demo._BALANCE, {"ccy": "USD,USDC"}),
                 contract=(
                     "/api/v5/account/instruments"
-                    if "delivery_contract" in self.rows
+                    if isinstance(rt.bound, RankedDemoBoundV1)
                     else "/api/v5/public/instruments",
                     dict(instType="FUTURES", instId=rt.bound.venue_native_id),
                 ),
