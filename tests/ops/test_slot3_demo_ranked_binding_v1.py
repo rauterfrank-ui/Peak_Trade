@@ -39,6 +39,7 @@ def prepared():
         rule_type="normal",
     )
     nomination = SimpleNamespace(
+        manual_native_id=None,
         candidate=SimpleNamespace(to_dict=lambda: candidate),
         contract=contract,
         minimum_lot=dict(quantity="0.1"),
@@ -111,3 +112,26 @@ def test_ranked_operator_start_uses_host_contract(prepared):
         replace(start, prepared_config_digest=digest(changed)).validate_v1(
             config=changed, now_unix=now
         )
+
+
+def test_manual_selection_stays_with_one_session_root(prepared):
+    from src.ops.portfolio_capital_reservation_budget_v1.durable_store_v1 import digest
+
+    config = dict(prepared, testnet_root="/offline/session")
+    pin = config["fixed_pin"]
+    assert "manual_selection" not in pin["receipt"]
+    pin["receipt"]["manual_selection"] = dict(native_id=NATIVE, testnet_root=config["testnet_root"])
+    pin["receipt_digest"] = digest(pin["receipt"])
+    bound = configured_demo_bound_v1(config)
+    assert validate_ranked_budget_binding_v1(bound, account=config["account_identity"])
+    for changed in (
+        dict(testnet_root="/offline/next"),
+        dict(session_id="next-session"),
+        dict(account_identity="another-account"),
+    ):
+        with pytest.raises(ValueError, match="MISMATCH"):
+            configured_demo_bound_v1(dict(config, **changed))
+    pin["receipt"]["manual_selection"]["native_id"] = "KAITO-USD_UM_XPERP-310725"
+    pin["receipt_digest"] = digest(pin["receipt"])
+    with pytest.raises(ValueError, match="MANUAL_SELECTION_MISMATCH"):
+        configured_demo_bound_v1(config)

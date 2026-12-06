@@ -30,6 +30,7 @@ class Slot3DemoNominationV1:
     minimum_lot: dict
     account_identity: str
     ranking_digest: str
+    manual_native_id: str | None = None
 
 
 def _demo_terms(instrument, row, observed, config):
@@ -91,7 +92,16 @@ def _demo_terms(instrument, row, observed, config):
 
 
 def nominate_slot3_demo_contract_v1(
-    *, ranking, universe, features, occupied, reads, account, market_get, policy
+    *,
+    ranking,
+    universe,
+    features,
+    occupied,
+    reads,
+    account,
+    market_get,
+    policy,
+    manual_native_id=None,
 ):
     features = RankingFeatureProductionSnapshotV1.from_dict(features)
     validate_ranking_feature_production_snapshot_v1(features)
@@ -128,6 +138,8 @@ def nominate_slot3_demo_contract_v1(
             available[key] = row, observed
     instruments = {i.canonical_instrument_id: i for i in universe.instruments if i.eligibility}
     for candidate in full.ranked:
+        if manual_native_id is not None and candidate.venue_native_id != manual_native_id:
+            continue
         if candidate.canonical_instrument_id in occupied:
             continue
         instrument = instruments[candidate.canonical_instrument_id]
@@ -140,6 +152,13 @@ def nominate_slot3_demo_contract_v1(
                 )
                 if minimum is not None:
                     return Slot3DemoNominationV1(
-                        candidate, terms, minimum, account, ranking.integrity_digest
+                        candidate,
+                        terms,
+                        minimum,
+                        account,
+                        ranking.integrity_digest,
+                        manual_native_id,
                     )
+    if manual_native_id is not None:
+        raise ValueError("SLOT3_DEMO_REQUESTED_CONTRACT_NOT_ELIGIBLE")
     raise ValueError("SLOT3_DEMO_NO_ACCOUNT_INSTRUMENT_IN_FULL_RANKING")
