@@ -3,6 +3,17 @@
 import argparse
 import json
 from pathlib import Path
+from urllib.parse import urlencode
+
+from src.ops.full_core_live_path_composition_root_v1.productive_read_only_get_transport_v1 import (
+    FullCoreProductiveReadOnlyGetTransportV1,
+)
+from src.ops.full_core_live_path_composition_root_v1.fresh_pretrade_runtime_get_v1 import (
+    GET_CACHE_POLICY_DYNAMIC_REFRESH_REQUIRED,
+)
+from src.ops.portfolio_capital_reservation_budget_v1.test_phase_limits_v1 import (
+    load_slot_entry_budget_v1,
+)
 
 from scripts.ops.run_btc_demo_bounded_host_v1 import macos_demo_signer_v1, prepare_btc_demo_host_v1
 from src.ops.btc_demo_bounded_host_v1 import validate_btc_demo_host_config_v1
@@ -18,7 +29,7 @@ from src.ops.governed_futures_universe_producer_v1.persistence_v1 import (
 from src.ops.productive_futures_ranking_producer_v1.persistence_v1 import (
     load_and_validate_ranking_snapshot_v1,
 )
-from src.ops.slot3_testnet_candidate_v1 import select_slot3_demo_candidate_v1
+from src.ops.slot3_testnet_candidate_v1 import nominate_slot3_demo_contract_v1
 from src.ops.btc_demo_runtime_v1 import fixed_demo_pin_v1
 from src.ops.portfolio_capital_reservation_budget_v1.durable_store_v1 import digest
 
@@ -96,14 +107,31 @@ def main():
     }
     config = validate_btc_demo_host_config_v1(json.loads(args.demo_config.read_bytes()))
     with macos_demo_signer_v1(config) as handle:
-        selected = select_slot3_demo_candidate_v1(
+        reader = btc_demo_entry_reader_v1(signing_handle=handle)
+        transport = FullCoreProductiveReadOnlyGetTransportV1(
+            handle=handle, execution_environment="TESTNET", max_request_count=400
+        )
+
+        def market_get(path, query, private):
+            result = transport.get(
+                endpoint=path + "?" + urlencode(query),
+                auth_required=private,
+                pretrade_decision_id="slot3-demo-nomination",
+                get_cache_policy=GET_CACHE_POLICY_DYNAMIC_REFRESH_REQUIRED,
+            )
+            return result.payload or {}
+
+        nomination = nominate_slot3_demo_contract_v1(
             ranking=rank.snapshot,
             universe=universe.snapshot,
             features=json.loads(args.features.read_bytes()),
             occupied=occupied,
-            reads=btc_demo_entry_reader_v1(signing_handle=handle),
+            reads=reader,
+            market_get=market_get,
+            policy=load_slot_entry_budget_v1(Path(config["entry_budget_policy_path"])),
             account=config["account_identity"],
         )
+    selected = nomination.candidate
     if receipt != load_completed_selection_publication_v1(
         args.topology
     ) or load_pending_selection_publication_v1(args.topology):
@@ -112,6 +140,9 @@ def main():
         lane="LANE_3",
         environment="TESTNET",
         candidate=selected.to_dict(),
+        demo_contract=nomination.contract,
+        minimum_lot=nomination.minimum_lot,
+        demo_contract_digest=digest(nomination.contract),
         ranking_digest=rank.snapshot.integrity_digest,
         ranking_event_time=rank.snapshot.event_time,
         topology_digest=receipt["topology_digest"],
