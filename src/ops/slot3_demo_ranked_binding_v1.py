@@ -57,6 +57,12 @@ def nomination_pin_v1(nomination, *, ranking, topology_digest, config):
         contract=nomination.contract,
         minimum_lot=nomination.minimum_lot,
     )
+    if nomination.manual_native_id is not None:
+        if nomination.manual_native_id != receipt["candidate"]["venue_native_id"]:
+            raise ValueError("SLOT3_DEMO_MANUAL_SELECTION_MISMATCH")
+        receipt["manual_selection"] = dict(
+            native_id=nomination.manual_native_id, testnet_root=config["testnet_root"]
+        )
     return dict(kind=KIND, receipt=receipt, receipt_digest=digest(receipt))
 
 
@@ -65,6 +71,10 @@ def ranked_demo_bound_v1(pin, *, config):
     checksum = digest(receipt)
     terms, candidate = receipt["contract"], receipt["candidate"]
     native, canonical_id = terms["native_id"], terms["canonical_id"]
+    if "manual_selection" in receipt and receipt["manual_selection"] != dict(
+        native_id=native, testnet_root=config["testnet_root"]
+    ):
+        raise ValueError("SLOT3_DEMO_MANUAL_SELECTION_MISMATCH")
     base = terms["contract_value_currency"]
     expiry = datetime.fromtimestamp(int(terms["expiry"]) / 1000, timezone.utc)
     family = f"{base}-USD_UM" + ("_XPERP" if terms["rule_type"] == "xperp" else "")
@@ -117,4 +127,6 @@ def validate_ranked_budget_binding_v1(bound, *, account=None):
         session_id=r["session"],
         repository_sha=r["revision"],
     )
+    if "manual_selection" in r:
+        config["testnet_root"] = r["manual_selection"]["testnet_root"]
     return bound == ranked_demo_bound_v1(pin, config=config)

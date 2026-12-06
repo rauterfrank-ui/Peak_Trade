@@ -89,6 +89,10 @@ def main():
         action="store_true",
         help="Check the nomination against the original Slot 3 Demo host preparation.",
     )
+    parser.add_argument(
+        "--manual-native-id",
+        help="Select this eligible OKX Demo contract for this Slot 3 session only.",
+    )
     args = parser.parse_args()
     rank = load_and_validate_ranking_snapshot_v1(
         args.ranking, expected_repository_sha=args.revision
@@ -130,6 +134,7 @@ def main():
             return result.payload or {}
 
         nomination = nominate_slot3_demo_contract_v1(
+            manual_native_id=args.manual_native_id,
             ranking=rank.snapshot,
             universe=universe.snapshot,
             features=json.loads(args.features.read_bytes()),
@@ -156,6 +161,10 @@ def main():
         topology_digest=receipt["topology_digest"],
         authority="NONE",
     )
+    if nomination.manual_native_id is not None:
+        result["manual_session_selection"] = dict(
+            session=config["session_id"], native_id=nomination.manual_native_id
+        )
     if args.prepare:
         config = dict(
             config,

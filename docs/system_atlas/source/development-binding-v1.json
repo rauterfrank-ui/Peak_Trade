@@ -1489,7 +1489,7 @@
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "fd0b5a5b88ef147bf9c5a8d5f8c23cf25239990a09f473235373f31295926cee"
+      "sha256": "0fbab194c0263b84d28c8ab8f32b50f4dd4004db28d79ddf478cbec31ff9bd86"
     },
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.md",
@@ -1534,7 +1534,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "a470d1c5938ca08438b61c42c1eb4ae9733b09f4ab8cc45dc36beb4372a4e11a"
+      "sha256": "7856b3c78ef0c9e2df2cfeeeaf9a4ad07fad2096b11b5b470eacf205769db20d"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -1739,7 +1739,7 @@
     {
       "path": "docs/system_atlas/policy_projection.py",
       "before_sha256": "b5ff5f54be5d0318df986e8569f233f8b09149822fe9c4e1f2fdaa922f2163ac",
-      "sha256": "f7d763bfb0532d3bd4a65cb822da22b92b7284109f477cacbf34b9180ce77671"
+      "sha256": "5b1f466de88f6fd8dd5bcb2c3561922478fb90d4ff06dd3f283e83e5cf6c77ba"
     },
     {
       "path": "docs/system_atlas/source/current-files.jsonl.gz",
@@ -2079,7 +2079,7 @@
     {
       "path": "scripts/ops/inspect_slot3_demo_nomination_v1.py",
       "before_sha256": null,
-      "sha256": "bf94235a441b5dacf37311ae7f1acfb3fd6e75bbb5854c35ca318c8cc908612a"
+      "sha256": "044cebf0d685c0090bec18e0ddb5998abb501df83054b6df9e3f8e8d3a651d95"
     },
     {
       "path": "scripts/ops/measure_nonlive_mark_path_v1.py",
@@ -4964,12 +4964,12 @@
     {
       "path": "src/ops/slot3_demo_ranked_binding_v1.py",
       "before_sha256": null,
-      "sha256": "b8acc6758a2fda65f2abb8bad7adba2a6072d0e4548388a547d347b9a1cfadc9"
+      "sha256": "4c0f23b7e1b35b539d4184a7543b963b871b025ee00c258a5d38b3a5a8a17f82"
     },
     {
       "path": "src/ops/slot3_testnet_candidate_v1.py",
       "before_sha256": null,
-      "sha256": "71b3fb0687314767ed768481bd85f0ae1912c416080b999a9d707fba6659c7db"
+      "sha256": "c7e21758aa8d46b03e9c37d99f634f94f5802614049d3a81bfa21839f1d62ead"
     },
     {
       "path": "src/ops/soph_shadow_capital_risk_binding_v1.py",
@@ -7369,7 +7369,7 @@
     {
       "path": "tests/ops/test_slot3_demo_ranked_binding_v1.py",
       "before_sha256": null,
-      "sha256": "70f4caa2906611b5512e4964727d82eea9b9d0a7e4f440b4e6a2ae195c0762ed"
+      "sha256": "d1fb8a56bcf4a32b319e2c5e21170252c522f083cb2e56291fd4f10b3fa488e2"
     },
     {
       "path": "tests/ops/test_slot3_ranked_xperp_session_v1.py",
