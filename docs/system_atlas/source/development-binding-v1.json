@@ -2227,6 +2227,11 @@
       "sha256": "6ab102e0d15e5a1cd3f0df83dd895d4b73e3b3fe1b078ee9bf37ae4a180f6dd2"
     },
     {
+      "path": "scripts/ops/reconcile_slot3_demo_permission_refusal_v1.py",
+      "before_sha256": null,
+      "sha256": "945a36838b9d6bf61f4d9fa39870b7889a07381b27e743aeb866ee8107c58b1e"
+    },
+    {
       "path": "scripts/ops/reconcile_slot3_manual_close_v1.py",
       "before_sha256": null,
       "sha256": "16efb386c4f4a58f79dcd5b7e93671e0fd4028b50b38603ff233b9587ffa2a42"
@@ -4982,6 +4987,11 @@
       "sha256": "b789c2f1d8accf1e4c5eff0e992d9827034deefacb7049e58ee2879d5493846a"
     },
     {
+      "path": "src/ops/slot3_demo_permission_rejection_v1.py",
+      "before_sha256": null,
+      "sha256": "ca42928228a903503f914dee291a8b8a350a0bbeca2ec0ee910dfb20908af192"
+    },
+    {
       "path": "src/ops/slot3_demo_ranked_binding_v1.py",
       "before_sha256": null,
       "sha256": "4c0f23b7e1b35b539d4184a7543b963b871b025ee00c258a5d38b3a5a8a17f82"
@@ -7392,9 +7402,19 @@
       "sha256": "54c40f17bed37b3deb9e682f7500bfb6db59f8019c7413f424460ab35120b4e3"
     },
     {
+      "path": "tests/ops/test_slot3_demo_permission_rejection_v1.py",
+      "before_sha256": null,
+      "sha256": "0bcc91eff26e47e0c3271f5ad709fc92902d56ee4cd94492bf49d4acf2908c73"
+    },
+    {
       "path": "tests/ops/test_slot3_demo_ranked_binding_v1.py",
       "before_sha256": null,
       "sha256": "d1fb8a56bcf4a32b319e2c5e21170252c522f083cb2e56291fd4f10b3fa488e2"
+    },
+    {
+      "path": "tests/ops/test_slot3_demo_uni_permission_replay_v1.py",
+      "before_sha256": null,
+      "sha256": "1a3d31a47b2c755cb85aa7316ac09bdcaa9cc8c0ca5ed2abbebe2116c66d6816"
     },
     {
       "path": "tests/ops/test_slot3_ranked_xperp_session_v1.py",
@@ -9605,5 +9625,34 @@
   "offline_pair_research_feedback_scope": "GVEF binds the modeled one-day paired net result and its within-day sensitivity. Meta can prioritize an independent repeat of the candidate when the interval includes zero. This changes research selection only. The MA target remains flat between downward and upward crossings. Shared source approval is separate.",
   "offline_pair_panel_research_scope": "GVEF reproduces three separate daily comparisons of the same research pair under identical terms. Meta may request another offline measurement when the sign depends on omitting a day. Runtime authority is NONE.",
   "offline_selection_window_research_scope": "GVEF replays one subsequent 400-minute ETH-USDT-SWAP research window and records the two selections and their common reference under identical modeled costs. Meta can prioritize an independent replication when a selection leads both comparisons. Runtime authorization effect is NONE.",
-  "ada_window_research_scope": "GVEF binds the modeled difference in marked equity (USDT) between ADA Double Play and continuous Long on one 400-minute window after fees and funding. A measured receipt can prioritize independent offline replication. An open result preserves economic priority. Runtime authority is NONE."
+  "ada_window_research_scope": "GVEF binds the modeled difference in marked equity (USDT) between ADA Double Play and continuous Long on one 400-minute window after fees and funding. A measured receipt can prioritize independent offline replication. An open result preserves economic priority. Runtime authority is NONE.",
+  "slot3_testnet_50123_source_review": {
+    "pull_request": 7619,
+    "base_commit": "c232f0475aad869efc553043be1d907d8e940ed3",
+    "candidate_source_commit": "70122551e35af30360c2486f6e5fa82450b6f330",
+    "scope": "Stopped Slot 3 TESTNET session, OKX 50123 permission refusal",
+    "runtime_authorization_effect": "NONE",
+    "candidate_files": [
+      {
+        "path": "scripts/ops/reconcile_slot3_demo_permission_refusal_v1.py",
+        "before_sha256": null,
+        "sha256": "945a36838b9d6bf61f4d9fa39870b7889a07381b27e743aeb866ee8107c58b1e"
+      },
+      {
+        "path": "src/ops/slot3_demo_permission_rejection_v1.py",
+        "before_sha256": null,
+        "sha256": "ca42928228a903503f914dee291a8b8a350a0bbeca2ec0ee910dfb20908af192"
+      },
+      {
+        "path": "tests/ops/test_slot3_demo_permission_rejection_v1.py",
+        "before_sha256": null,
+        "sha256": "0bcc91eff26e47e0c3271f5ad709fc92902d56ee4cd94492bf49d4acf2908c73"
+      },
+      {
+        "path": "tests/ops/test_slot3_demo_uni_permission_replay_v1.py",
+        "before_sha256": null,
+        "sha256": "1a3d31a47b2c755cb85aa7316ac09bdcaa9cc8c0ca5ed2abbebe2116c66d6816"
+      }
+    ]
+  }
 }
