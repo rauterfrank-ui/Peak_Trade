@@ -45,6 +45,7 @@ from src.ops.p5_10_productive_activation_and_binding_v1.productive_cycle_bind_se
     ensure_productive_layered_core_episode_store_v1,
 )
 from src.ops.p5_10_productive_activation_and_binding_v1.productive_cycle_layered_core_bind_wiring_v1 import (
+    incoming_cursor_has_existing_scope_carrier_v1,
     productive_layered_core_bind_cycle_kwargs_v1,
 )
 from src.ops.single_selected_future_runtime_binding_v1.models_v1 import BoundInstrumentV1
@@ -117,6 +118,12 @@ def run_first_entry_mark_cycle_v2(
         not capture_demo_decision or review_paper_card is not None
     ):
         raise ValueError("FIRST_ENTRY_TESTNET_CARD_SCOPE_INVALID")
+    if review_testnet_card is not None and (
+        budget_binding is None
+        or budget_binding.session_id != reconciliation.session_id
+        or budget_binding.session_id != review_testnet_card.runtime.registration.session_id
+    ):
+        raise ValueError("SLOT3_INITIAL_MARK_SESSION_MISMATCH")
     card_review = review_testnet_card or review_paper_card
     if lane_id not in LANE_IDS:
         raise ValueError("FIRST_ENTRY_MARK_INVALID_LANE")
@@ -335,6 +342,29 @@ def run_first_entry_mark_cycle_v2(
                     return FirstEntryMarkCycleV2(
                         mark_event, candle_open, None, "CARD_MARKET_SIDE_NOT_RELEASED"
                     )
+        bootstrap_closes, bootstrap_open = tuple(closes), candle_open
+        if review_testnet_card is not None:
+            if incoming_cursor_has_existing_scope_carrier_v1(prior):
+                # A resumed Demo episode must restore its own state before the core runs.
+                from src.ops.p5_productive_layered_core_authority_seam_v1.occupied_mark_state_v1 import (
+                    restore_layered_core_episode_v1,
+                )
+
+                restore_layered_core_episode_v1(
+                    lane_root, expected_instrument_id=bound.instrument_id
+                )
+            else:
+                history = review_testnet_card.initial_mark_history_v1(
+                    bound=bound,
+                    lane=lane_id,
+                    session_id=budget_binding.session_id,
+                    cycle_id=cycle_id,
+                    event=mark_event,
+                    price=provenance.mark_px,
+                    version=review["card_version"],
+                    history=g17_producer.history,
+                )
+                bootstrap_closes, bootstrap_open = history.closes, history.last_open_unix
         predecessor = begin_current_core_entry_attempt_v1(
             bound_instrument=bound, store_root=lane_root, cycle_id=lane_cycle_id
         )
@@ -373,8 +403,8 @@ def run_first_entry_mark_cycle_v2(
             store_root=lane_root,
             bound_instrument=bound,
             mark_price_m_t=provenance.mark_px,
-            finalized_closes=tuple(closes),
-            last_finalized_event_ts_unix=candle_open,
+            finalized_closes=bootstrap_closes,
+            last_finalized_event_ts_unix=bootstrap_open,
             outgoing_cursor=cycle.outgoing_cursor,
         )
         if bootstrap_failures:

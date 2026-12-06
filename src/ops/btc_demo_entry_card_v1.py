@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from hashlib import sha256
 import json
+from math import isfinite
 from urllib.parse import urlencode
 
 from src.ops import btc_demo_lane3_v2 as demo
@@ -42,6 +43,18 @@ def _positive(row, key):
     value = demo._money(row[key])
     _require(value > 0, "BTC_CARD_NONPOSITIVE_" + key)
     return value
+
+
+@dataclass(frozen=True)
+class Slot3InitialMarkHistoryV1:
+    venue: str
+    instrument_id: str
+    venue_native_id: str
+    session_id: str
+    source_sha256: str
+    received: str
+    closes: tuple[float, ...]
+    last_open_unix: int
 
 
 @dataclass(frozen=True)
@@ -178,6 +191,107 @@ class BtcEntryCardReviewV1:
     @property
     def root(self):
         return self.runtime.root / "instrument-cards" / demo._LANE
+
+    def initial_mark_history_v1(
+        self, *, bound, lane, session_id, cycle_id, event, price, version, history
+    ) -> Slot3InitialMarkHistoryV1:
+        """Resolve the whole cold-start window from the reviewed Demo GET."""
+        from src.ops.economic_md_input_producer_v1.public_md_source_v1 import (
+            parse_okx_mark_candles_v1,
+        )
+        from src.ops.full_core_live_path_composition_root_v1.current_productive_g17_pt1m_mark_sample_adapter_v1 import (
+            ENDPOINT_HISTORY_MARK_PRICE_CANDLES,
+            mark_history_get_query_v1,
+        )
+        from src.ops.stateful_confirmation_and_c1_productive_binding_v1.constants_v1 import (
+            DEFAULT_VENUE,
+        )
+        from trading.master_v2.canonical_volatility_runtime_mark_history_v1 import (
+            REQUIRED_PRICE_OBSERVATIONS,
+        )
+
+        card = self.snapshot
+        native = bound.venue_native_id
+        _require(
+            lane == card["lane_id"] == demo._LANE
+            and card["source_mode"] == "TESTNET"
+            and session_id == card["session_id"] == self.runtime.registration.session_id
+            and card["registration_digest"] == self.runtime.registration.digest_v1()
+            and cycle_id == card["cycle_id"]
+            and bound == self.runtime.bound
+            and bound.instrument_id == card["instrument_id"] == history.canonical_instrument_id
+            and native == card["venue_native_id"] == history.venue_instrument_id
+            and history.venue == DEFAULT_VENUE
+            and version
+            == canonical_digest_v1(
+                dict(card, version=None, mark_event_unix=event, market=dict(mark_price=price))
+            ),
+            "SLOT3_INITIAL_MARK_BINDING_MISMATCH",
+        )
+        source = card["sources"]["g17"]
+        query = urlencode(mark_history_get_query_v1(venue_native_id=native))
+        _require(
+            source["endpoint"] == ENDPOINT_HISTORY_MARK_PRICE_CANDLES + "?" + query,
+            "SLOT3_INITIAL_MARK_ENDPOINT_MISMATCH",
+        )
+        raw = bytes.fromhex(source["original_hex"])
+        _require(sha256(raw).hexdigest() == source["sha256"], "SLOT3_INITIAL_MARK_HASH_MISMATCH")
+        payload = json.loads(raw)
+        _require(
+            payload.get("code") == "0"
+            and isinstance(payload.get("data"), list)
+            and all(
+                isinstance(row, list) and len(row) == 6 and row[5] in ("0", "1")
+                for row in payload["data"]
+            ),
+            "SLOT3_INITIAL_MARK_ROW_INVALID",
+        )
+        received = source["received"]
+        acquisition_age_seconds_v1(acquired_at_utc=received, now_utc=_utc(card["observed_unix"]))
+        capture = datetime.fromisoformat(received.replace("Z", "+00:00")).timestamp()
+        rows = parse_okx_mark_candles_v1(
+            payload, venue_native_id=native, receive_or_capture_timestamp=received
+        )
+        points = []
+        seen = set()
+        for row in rows:
+            ms = int(row.ts_ms)
+            _require(
+                ms > 0 and ms % 60000 == 0 and ms not in seen, "SLOT3_INITIAL_MARK_GRID_INVALID"
+            )
+            seen.add(ms)
+            if row.confirm == "0":
+                _require(
+                    ms <= capture * 1000 < ms + 60000, "SLOT3_INITIAL_MARK_OPEN_MINUTE_INVALID"
+                )
+                continue
+            close = float(row.mark_px)
+            _require(isfinite(close) and close > 0, "SLOT3_INITIAL_MARK_PRICE_INVALID")
+            points.append((ms // 1000, close))
+        points.sort()
+        _require(
+            len(points) >= REQUIRED_PRICE_OBSERVATIONS
+            and points[-1][0] == int(event // 60) * 60 - 60
+            and points[-1][0] + 60 <= capture
+            and all(b[0] - a[0] == 60 for a, b in zip(points, points[1:])),
+            "SLOT3_INITIAL_MARK_FINAL_WINDOW_INVALID",
+        )
+        records = history.trailing_window_records_v1()
+        _require(
+            points[-REQUIRED_PRICE_OBSERVATIONS:]
+            == [(record.event_time.unix_seconds, record.mark_price) for record in records],
+            "SLOT3_INITIAL_MARK_G17_WINDOW_MISMATCH",
+        )
+        return Slot3InitialMarkHistoryV1(
+            DEFAULT_VENUE,
+            bound.instrument_id,
+            native,
+            session_id,
+            source["sha256"],
+            received,
+            tuple(close for _, close in points),
+            points[-1][0],
+        )
 
     def bind_cursor_v1(self, cursor, review, outcome):
         cursor_digest = canonical_digest_v1(cursor)

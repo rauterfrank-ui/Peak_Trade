@@ -247,3 +247,141 @@ def test_demo_ticker_volume_is_bound_to_source(raw, expected):
     assert _demo_ticker_fields_v1(payload, native_id="other")[2] is None
     if expected == 0:
         assert extract_ticker_fields_v1(payload, native_id=native)[2] is None
+
+
+@pytest.mark.parametrize("trade_history", ["flat", "opposite"])
+def test_initial_regime_uses_only_demo_mark_closes(runtime_case, monkeypatch, trade_history):
+    from src.ops.p5_productive_layered_core_authority_seam_v1.occupied_mark_state_v1 import (
+        restore_layered_core_episode_v1,
+    )
+
+    runtime, start, venue = runtime_case
+    runtime.start_or_recover_v1(operator_start=start)
+    original = venue.candles
+
+    def candles(mark=False):
+        rows = original(mark)
+        if not mark:
+            for row in rows:
+                price = venue.initial_mark
+                if trade_history == "opposite":
+                    price = 2 * price - Decimal(row[4])
+                row[1:5] = [str(price)] * 4
+        return rows
+
+    monkeypatch.setattr(venue, "candles", candles)
+    assert runtime.step_v1()["status"] == "WAITING_FOR_VALID_ENTRY"
+    episode = restore_layered_core_episode_v1(
+        runtime.cursor, expected_instrument_id=runtime.bound.instrument_id
+    )
+    assert episode.regime.value == ("bull" if venue.direction == 1 else "bear")
+    assert episode.nullline.nullline_price == float(original(True)[-2][4])
+    assert venue.post_count == 0
+
+
+def test_reject_gap_before_trailing_g17_window(runtime_case, monkeypatch):
+    runtime, start, venue = runtime_case
+    runtime.start_or_recover_v1(operator_start=start)
+    original = venue.candles
+
+    def candles(mark=False):
+        rows = original(mark)
+        if mark:
+            del rows[-3]
+        return rows
+
+    monkeypatch.setattr(venue, "candles", candles)
+    with pytest.raises(ValueError, match="SLOT3_INITIAL_MARK_FINAL_WINDOW_INVALID"):
+        runtime.step_v1()
+    assert venue.post_count == 0
+    assert not (runtime.cursor / "naked_layered_core_episode_v1.json").exists()
+
+
+def test_flat_demo_mark_closes_do_not_borrow_trade_direction(runtime_case, monkeypatch):
+    runtime, start, venue = runtime_case
+    runtime.start_or_recover_v1(operator_start=start)
+    original = venue.candles
+
+    def candles(mark=False):
+        rows = original(mark)
+        if mark:
+            for row in rows:
+                row[1:5] = [str(venue.initial_mark)] * 4
+        return rows
+
+    monkeypatch.setattr(venue, "candles", candles)
+    result = runtime.step_v1()
+    assert result["status"] == "WAITING_FOR_VALID_ENTRY"
+    assert result["core_blocker"] == "layer_c_event_distance_binding_failed:volatility_non_positive"
+    assert venue.post_count == 0
+    assert not (runtime.cursor / "naked_layered_core_episode_v1.json").exists()
+
+
+def test_initial_history_requires_bound_original_before_decision(runtime_case):
+    import json
+    from src.ops.btc_demo_entry_card_v1 import BtcEntryCardReviewV1, canonical_digest_v1
+
+    runtime, start, venue = runtime_case
+    runtime.start_or_recover_v1(operator_start=start)
+    assert runtime.step_v1()["status"] == "WAITING_FOR_VALID_ENTRY"
+    card = BtcEntryCardReviewV1(runtime, None, (None, None))
+    (market_path,) = card.root.glob("versions/*/market.json")
+    original = json.loads(market_path.read_bytes())["body"]
+    args = dict(
+        bound=runtime.bound,
+        lane=original["lane_id"],
+        session_id=original["session_id"],
+        cycle_id=original["cycle_id"],
+        event=original["mark_event_unix"],
+        price=original["market"]["mark_price"],
+        history=runtime.first.g17.history,
+    )
+
+    def resolve(**kwargs):
+        version = canonical_digest_v1(dict(card.snapshot, version=None))
+        return card.initial_mark_history_v1(version=version, **dict(args, **kwargs))
+
+    card.snapshot = deepcopy(original)
+    receipt = resolve()
+    assert receipt.source_sha256 == original["sources"]["g17"]["sha256"]
+    assert receipt.last_open_unix == int(original["mark_event_unix"] // 60 - 1) * 60
+    assert len(receipt.closes) == 100
+    for other in ({"lane": "LANE_2"}, {"session_id": "foreign"}, {"cycle_id": "foreign"}):
+        with pytest.raises(ValueError, match="INITIAL_MARK_BINDING_MISMATCH"):
+            resolve(**other)
+    card.snapshot["source_mode"] = "LIVE"
+    with pytest.raises(ValueError, match="INITIAL_MARK_BINDING_MISMATCH"):
+        resolve()
+    card.snapshot = deepcopy(original)
+    card.snapshot["sources"]["g17"] = original["sources"]["candles"]
+    with pytest.raises(ValueError, match="INITIAL_MARK_ENDPOINT_MISMATCH"):
+        resolve()
+
+    for defect, reason in (
+        ("hash", "HASH_MISMATCH"),
+        ("trade_rows", "ROW_INVALID"),
+        ("duplicate", "GRID_INVALID"),
+        ("future_final", "FINAL_WINDOW_INVALID"),
+        ("g17_disagrees", "G17_WINDOW_MISMATCH"),
+        ("nan", "PRICE_INVALID"),
+    ):
+        card.snapshot = deepcopy(original)
+        source = card.snapshot["sources"]["g17"]
+        payload = json.loads(bytes.fromhex(source["original_hex"]))
+        rows = payload["data"]
+        if defect == "trade_rows":
+            payload = json.loads(bytes.fromhex(original["sources"]["candles"]["original_hex"]))
+        elif defect == "duplicate":
+            rows.append(rows[0])
+        elif defect == "future_final":
+            rows[0][0] = str(int(rows[0][0]) + 60000)
+        elif defect == "g17_disagrees":
+            rows[0][4] = "12345"
+        elif defect == "nan":
+            rows[-1][4] = "NaN"
+        raw = json.dumps(payload).encode()
+        source.update(original_hex=raw.hex(), sha256=sha256(raw).hexdigest())
+        if defect == "hash":
+            source["sha256"] = "0" * 64
+        with pytest.raises(ValueError, match="SLOT3_INITIAL_MARK_" + reason):
+            resolve()
