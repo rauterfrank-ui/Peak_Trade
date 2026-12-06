@@ -1,20 +1,32 @@
 {
   "schema": "peaktrade.exact_source_transition.v1",
-  "pull_request": 7623,
-  "candidate_source_commit": "b844ec4bdfe7a46fb0a48e0e9acd2631df9e2d10",
+  "pull_request": 7625,
+  "candidate_source_commit": "2b67ba6360be5f8a06613e106f56cc923ca51bea",
   "runtime_authorization_effect": "NONE",
-  "operating_delta_sha256": "e038e752959866bd7637a803c4acfe706342e13d2de31e259ccedb667ac8e368",
+  "operating_delta_sha256": "c590f7e4bb9dc77463b7595c34fd491670c430e19fa6d786f7fd04a859c8e5d0",
   "operating_paths": [
     "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
     "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
     "docs/system_atlas/policy_projection.py",
-    "src/ops/first_entry_mark_clock_v2.py",
+    "src/ops/btc_demo_budget_owner_v3.py",
+    "src/ops/btc_demo_entry_card_v1.py",
+    "src/ops/btc_demo_entry_reservation_v1.py",
+    "src/ops/btc_demo_offline_trading_host_v1.py",
+    "src/ops/btc_demo_runtime_v1.py",
+    "src/ops/btc_demo_testnet_entry_reservation_v1.py",
+    "src/ops/slot3_demo_card_market_v1.py",
     "tests/ops/test_btc_testnet_entry_card_binding_v1.py"
   ],
-  "n1_delta_sha256": "9c81a07cef92579cf8d853ffb30d5d0956435b4bb37c68763fde366095ce1bcb",
+  "n1_delta_sha256": "cc656016491246b79943340d2aadd424ac554f4324893e49c54deeff36de02b4",
   "n1_paths": [
     "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
     "docs/system_atlas/policy_projection.py",
+    "src/ops/btc_demo_budget_owner_v3.py",
+    "src/ops/btc_demo_entry_card_v1.py",
+    "src/ops/btc_demo_entry_reservation_v1.py",
+    "src/ops/btc_demo_offline_trading_host_v1.py",
+    "src/ops/btc_demo_runtime_v1.py",
+    "src/ops/slot3_demo_card_market_v1.py",
     "tests/ops/test_btc_testnet_entry_card_binding_v1.py"
   ]
 }
