@@ -60,3 +60,70 @@ def test_opening_or_incomplete_close_cannot_settle(fault):
         data[fill_path][1]["feeCcy"] = "BTC"
     with pytest.raises(ValueError, match="SLOT3_MANUAL_CLOSE_"):
         order_fill(data, native, "42", "buy", Decimal("0.5"), True)
+
+
+@pytest.mark.parametrize(
+    "fault", [None, "other_registration", "queued_mark", "other_notice", "damaged_notice"]
+)
+def test_pre_mark_exception_requires_bound_empty_stream_and_original_notice(tmp_path, fault):
+    import json
+    import sqlite3
+    from contextlib import closing
+    from hashlib import sha256
+    from types import SimpleNamespace
+
+    from src.ops.btc_demo_manual_close_v1 import require_suspended_empty_stream
+    from src.ops.exit_policy_producer_binding_v1.models_v1 import canonical_digest_v1
+    from src.ops.slot3_demo_mark_stream_v1 import REQUIRED_DEMO_PUBLIC_WS_HOST
+
+    reg = SimpleNamespace(
+        session_id="test", native_id="BTC-USD_UM-270326", digest_v1=lambda: "registration"
+    )
+    frame = json.dumps(
+        {"event": "notice", "code": "64011" if fault == "other_notice" else "64010"}
+    ).encode()
+    source = sha256(frame).hexdigest()
+    (tmp_path / "rejections").mkdir()
+    (tmp_path / "rejections" / (source + ".json")).write_text(
+        json.dumps(
+            {
+                "endpoint": REQUIRED_DEMO_PUBLIC_WS_HOST,
+                "original_hex": frame.hex(),
+            }
+        )
+    )
+    body = dict(
+        session=reg.session_id,
+        registration_digest=reg.digest_v1(),
+        instrument=reg.native_id,
+        selection_digest="selection",
+        lane="LANE_3",
+        environment="TESTNET",
+        status="STREAM_SUSPENDED",
+        reason="SLOT3_PUSH_FRAME_SHAPE",
+        source_sha256=source,
+    )
+    notice_digest = canonical_digest_v1(body)
+    (tmp_path / "latest-notice.json").write_text(
+        json.dumps(
+            {
+                "body": body,
+                "sha256": "wrong" if fault == "damaged_notice" else notice_digest,
+            }
+        )
+    )
+    with closing(sqlite3.connect(tmp_path / "inbox.sqlite3")) as db:
+        db.execute("CREATE TABLE binding(id INTEGER, digest TEXT)")
+        db.execute(
+            "INSERT INTO binding VALUES(1,?)",
+            ("other" if fault == "other_registration" else reg.digest_v1(),),
+        )
+        db.execute("CREATE TABLE marks(id INTEGER)")
+        if fault == "queued_mark":
+            db.execute("INSERT INTO marks VALUES(1)")
+        db.commit()
+    if fault:
+        with pytest.raises(ValueError, match="SLOT3_MANUAL_CLOSE_PRE_MARK_"):
+            require_suspended_empty_stream(tmp_path, reg, "selection")
+    else:
+        assert require_suspended_empty_stream(tmp_path, reg, "selection") == notice_digest

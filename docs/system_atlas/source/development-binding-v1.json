@@ -3294,7 +3294,7 @@
     {
       "path": "src/ops/btc_demo_manual_close_v1.py",
       "before_sha256": null,
-      "sha256": "b52f4922e1c6806a3cc4ee1441eaa3c77e6491f54c3895a68b7398f1e96d61ac"
+      "sha256": "7ed47d537a8eb5d715e7d109e835fbc0b6f92dba5bf9947bbda39ed9b252b3e8"
     },
     {
       "path": "src/ops/btc_demo_net_reversal_financials_v1.py",
@@ -6204,7 +6204,7 @@
     {
       "path": "tests/ops/test_btc_demo_manual_close_v1.py",
       "before_sha256": null,
-      "sha256": "5ed5095412fe5dfe2bdbd73ab0747405c87be86d7b62e4a34dc2ac18d4551394"
+      "sha256": "d644962edc0506ce58829bd215a6dbec5093553174de379b16347e57cf6efa9b"
     },
     {
       "path": "tests/ops/test_btc_demo_occupied_reconciliation_boundary_v1.py",

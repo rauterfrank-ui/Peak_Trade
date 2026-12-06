@@ -1,13 +1,19 @@
 """Settle a manually flattened original Slot 3 Demo entry, without submitting an order."""
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from copy import deepcopy
 from dataclasses import asdict, replace
 from decimal import Decimal
 from hashlib import sha256
 import json
+import sqlite3
 
-from src.ops.btc_demo_session_control_v1 import utc_v1, validate_session_control_v1
+from src.ops.btc_demo_session_control_v1 import (
+    BoundedDemoSessionRegistrationV1,
+    utc_v1,
+    validate_session_control_v1,
+)
 from src.ops.execution_reconciliation_proof_store_v1 import (
     find_authenticated_entry_sources_v1,
     read_authenticated_execution_reconciliation_source_v1,
@@ -303,6 +309,12 @@ def validate_manual_close(owner, control):
         receipt["close_order_id"],
         receipt["entry_proof"],
     )
+    if "pre_mark_evidence" in receipt:
+        reg = BoundedDemoSessionRegistrationV1(**control["registration"])
+        rid = expected["reservation_id"]
+        expected["pre_mark_evidence"] = require_pre_mark_close_evidence(
+            owner, reg, rid, owner._execution_links[rid], receipt["entry_proof"]
+        )
     hold = owner._by_key[owner._by_id[expected["reservation_id"]]]
     need(
         expected == receipt
@@ -310,6 +322,116 @@ def validate_manual_close(owner, control):
         and hold.terminal_reason == ReleaseReasonV1.RECONCILED_POSITION_FLAT.value,
         "BOOKING_MISMATCH",
     )
+
+
+def require_pre_mark_close_evidence(owner, reg, rid, link, proof_revision):
+    """Recognize the interrupted BTC Demo stream before its first occupied tick."""
+    from src.ops.exit_policy_producer_binding_v1.authenticated_execution_entry_source_v1 import (
+        _entry_anchors_v1,
+    )
+    from src.ops.exit_policy_producer_binding_v1.models_v1 import canonical_digest_v1
+    from src.ops.full_core_live_path_composition_root_v1.current_productive_post_position_close_v1 import (
+        occupied_close_submit_root_v1,
+    )
+    from src.ops.btc_demo_session_close_v1 import close_root_v1
+    from trading.master_v2.naked_mv2_dp_explicit_layered_core_v1.durable_state_v1 import (
+        restore_episode_from_store_v1,
+    )
+
+    need(reg.native_id.startswith("BTC-USD_UM-"), "PRE_MARK_BTC_REQUIRED")
+    root = owner._store.root
+    cursor = root.parent.parent / "LANE_3/cursor/LANE_3"
+    core = restore_episode_from_store_v1(cursor, expected_instrument_id=reg.instrument_id)
+    parent = link["reconciliation"]["identity_digest"]
+    source = read_authenticated_execution_reconciliation_source_v1(
+        root=root.parent.parent / "LANE_3/authenticated-execution-proofs",
+        budget_owner_root=root,
+        account=reg.account_identity,
+        reservation_id=rid,
+        session_id=proof_revision["session_id"],
+        revision_ref=tuple(proof_revision["ref"]),
+    )
+    _, _, anchors = _entry_anchors_v1(source, side="long")
+    reversal = _net_reversal_submit_root_v1(root.parent, parent)
+    close = occupied_close_submit_root_v1(root.parent, parent)
+    need(
+        not any(path.exists() for path in (reversal, close, close_root_v1(owner, reg))),
+        "PRE_MARK_SUBMIT_PRESENT",
+    )
+    episode = json.loads((close.parent / "position_episode_identity_v1.json").read_bytes())
+    checksum = episode.pop("content_digest")
+    need(
+        checksum == canonical_digest_v1(episode)
+        and episode
+        == {
+            "schema": "position_episode_identity.v1",
+            "identity": {
+                "lane_id": "LANE_3",
+                "instrument_id": reg.instrument_id,
+                "venue_native_id": reg.native_id,
+                "episode_id": parent,
+                "position_side": "long",
+                "account_scope": {
+                    "account_identity": reg.account_identity,
+                    "execution_environment": "TESTNET",
+                },
+            },
+            "entry_price_basis": "CONFIRMED_POSITION_ENTRY_PRICE",
+            "entry_source_ref": "authenticated_execution_entry.v1:"
+            + canonical_digest_v1({"attempt": parent, "anchors": anchors}),
+        },
+        "PRE_MARK_ENTRY_EPISODE_REQUIRED",
+    )
+    notice_digest = require_suspended_empty_stream(
+        root.parents[2] / "slot3-observations/stream",
+        reg,
+        owner._demo_bound.selection_integrity_digest,
+    )
+    return dict(
+        core_snapshot_id=core.snapshot_id, episode_digest=checksum, notice_digest=notice_digest
+    )
+
+
+def require_suspended_empty_stream(stream, reg, selection_digest):
+    from src.ops.exit_policy_producer_binding_v1.models_v1 import canonical_digest_v1
+    from src.ops.slot3_demo_mark_stream_v1 import REQUIRED_DEMO_PUBLIC_WS_HOST
+
+    notice = json.loads((stream / "latest-notice.json").read_bytes())
+    body = notice["body"]
+    need(
+        notice["sha256"] == canonical_digest_v1(body)
+        and body["registration_digest"] == reg.digest_v1()
+        and body["session"] == reg.session_id
+        and body["instrument"] == reg.native_id
+        and body["selection_digest"] == selection_digest
+        and (body["lane"], body["environment"]) == ("LANE_3", "TESTNET")
+        and (body["status"], body["reason"]) == ("STREAM_SUSPENDED", "SLOT3_PUSH_FRAME_SHAPE"),
+        "PRE_MARK_SUSPENSION_REQUIRED",
+    )
+    frame_digest = body["source_sha256"]
+    need(
+        len(frame_digest) == 64 and all(c in "0123456789abcdef" for c in frame_digest),
+        "PRE_MARK_FRAME_DIGEST",
+    )
+    record = json.loads((stream / "rejections" / (frame_digest + ".json")).read_bytes())
+    raw = bytes.fromhex(record["original_hex"])
+    frame = json.loads(raw)
+    need(
+        record["endpoint"] == REQUIRED_DEMO_PUBLIC_WS_HOST
+        and sha256(raw).hexdigest() == frame_digest
+        and frame.get("event") == "notice"
+        and frame.get("code") == "64010"
+        and "arg" not in frame
+        and "data" not in frame,
+        "PRE_MARK_NOTICE_REQUIRED",
+    )
+    with closing(sqlite3.connect((stream / "inbox.sqlite3").as_uri() + "?mode=ro", uri=True)) as db:
+        need(
+            db.execute("SELECT id, digest FROM binding").fetchall() == [(1, reg.digest_v1())]
+            and db.execute("SELECT 1 FROM marks LIMIT 1").fetchone() is None,
+            "PRE_MARK_EMPTY_INBOX_REQUIRED",
+        )
+    return notice["sha256"]
 
 
 def book_manual_close_v1(owner, *, close_order_id, signing_handle):
@@ -338,31 +460,37 @@ def book_manual_close_v1(owner, *, close_order_id, signing_handle):
             hold.state == ReservationStateV1.COMMITTED and not owner._open_slot_cost_reserves,
             "ACTIVE_HOLD_REQUIRED",
         )
-        scope = read_occupied_scope_mark_snapshot_v1(
-            owner._store.root.parent.parent / "LANE_3/cursor/LANE_3"
-        )
+        cursor = owner._store.root.parent.parent / "LANE_3/cursor/LANE_3"
+        scope = read_occupied_scope_mark_snapshot_v1(cursor)
         parent = link["reconciliation"]["identity_digest"]
-        need(
-            scope
-            and scope["mark"]["position_episode_id"] == parent
-            and not scope["mark"].get("pending_close_episode_id"),
-            "OCCUPIED_EPISODE_REQUIRED",
-        )
-        pending = scope["mark"].get("pending_reversal_episode_id")
-        if pending:
-            need(pending == parent, "REVERSAL_PARENT")
-            root = _net_reversal_submit_root_v1(owner._store.root.parent, pending)
-            send = load_external_effect_durable_consume_v1(store_root=root)
+        if scope is not None:
             need(
-                not send["present"]
-                or send["record"].get("transport_attempt", {}).get("phase") == "ABORTED",
-                "UNRESOLVED_REVERSAL",
+                scope["mark"]["position_episode_id"] == parent
+                and not scope["mark"].get("pending_close_episode_id"),
+                "OCCUPIED_EPISODE_REQUIRED",
             )
+            pending = scope["mark"].get("pending_reversal_episode_id")
+            if pending:
+                need(pending == parent, "REVERSAL_PARENT")
+                root = _net_reversal_submit_root_v1(owner._store.root.parent, pending)
+                send = load_external_effect_durable_consume_v1(store_root=root)
+                need(
+                    not send["present"]
+                    or send["record"].get("transport_attempt", {}).get("phase") == "ABORTED",
+                    "UNRESOLVED_REVERSAL",
+                )
         _, proof_revision = original_position(owner, rid, link)
+        pre_mark_evidence = None
+        if scope is None:
+            pre_mark_evidence = require_pre_mark_close_evidence(
+                owner, reg, rid, link, proof_revision
+            )
         packet = collect(
             signing_handle, endpoints(reg.native_id, entry_id, close_order_id), close_order_id
         )
         receipt = prove(owner, control, packet, close_order_id, proof_revision)
+        if pre_mark_evidence is not None:
+            receipt["pre_mark_evidence"] = pre_mark_evidence
         acquisition_age_seconds_v1(
             acquired_at_utc=receipt["first_read_utc"], now_utc=utc_now_iso_v1()
         )
