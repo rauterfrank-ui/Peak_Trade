@@ -33,11 +33,23 @@ class BtcDemoNetReversalPretradeV1:
     movement_input: object
 
     def acquire_for_reversal_v1(self, *, decision_epoch, cycle_id, account, bound):
-        if account != self.account or bound != self.bound or bound.venue_native_id != demo._NATIVE:
+        from src.ops.slot3_demo_ranked_binding_v1 import validate_ranked_budget_binding_v1
+        from src.ops.slot3_demo_dated_future_v1 import ranked_delivery_v1
+
+        native = bound.venue_native_id
+        if (
+            account != self.account
+            or bound != self.bound
+            or (
+                native != demo._NATIVE
+                and not validate_ranked_budget_binding_v1(bound, account=account)
+            )
+        ):
             raise ValueError("TESTNET_REVERSAL_PRETRADE_SCOPE_MISMATCH")
         originals = {}
         rows = demo.read_btc_demo_pretrade_sources_v1(
             reads=self.reads,
+            bound=bound,
             expected_uid=account,
             decision_epoch=decision_epoch,
             cycle_id=cycle_id,
@@ -49,13 +61,13 @@ class BtcDemoNetReversalPretradeV1:
             (
                 "quantity_public",
                 "/api/v5/public/instruments",
-                dict(instType="FUTURES", instId=demo._NATIVE),
+                dict(instType="FUTURES", instId=native),
                 False,
             ),
             (
                 "quantity_private",
                 "/api/v5/account/max-size",
-                dict(instId=demo._NATIVE, tdMode="cross"),
+                dict(instId=native, tdMode="cross"),
                 True,
             ),
         ):
@@ -99,7 +111,9 @@ class BtcDemoNetReversalPretradeV1:
             evaluated_at_utc=now,
         )
         funding = replace(
-            cost.FundingCostObservationV1.capture_v1(**base, source=rows["funding"]),
+            cost.FundingCostObservationV1.capture_v1(
+                **base, source=rows["instruments" if ranked_delivery_v1(bound) else "funding"]
+            ),
             btc_demo_reversal_clock_v1=True,
         )
         from src.ops.portfolio_capital_reservation_budget_v1.absolute_movement_cost_v1 import (

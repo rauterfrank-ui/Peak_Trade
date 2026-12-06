@@ -112,6 +112,8 @@ def collect_authenticated_net_reversal_fill_v1(*, transport, clock, plan, envelo
     options = resolve_reconciliation_query_options_v1(
         instrument_id=identity.instrument_id,
         native_id=identity.native_id,
+        execution_environment=identity.execution_environment,
+        slot_id=plan.episode.lane_id,
         productive_l10_close=True,
     )
     snapshot = fetch_okx_read_only_reconciliation_snapshot_v1(
@@ -410,7 +412,10 @@ def observe_booked_net_position_v1(
 
     native = booking["native_id"]
     options = resolve_reconciliation_query_options_v1(
-        instrument_id=booking["instrument_id"], native_id=native
+        instrument_id=booking["instrument_id"],
+        native_id=native,
+        execution_environment=source.transport.execution_environment,
+        slot_id=booking["slot_id"],
     )
     pending = get(
         ENDPOINT_ORDERS_PENDING + "?" + urlencode({"instType": options.inst_type, "instId": native})

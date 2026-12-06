@@ -791,7 +791,7 @@ def assess_next_funding_cost_v1(
         dict(decision_epoch=observation.decision_epoch, cycle_id=observation.cycle_id)
     )
     if (
-        observation.btc_demo_entry_clock_v3
+        (observation.btc_demo_entry_clock_v3 or observation.btc_demo_reversal_clock_v1)
         and closing["slot_id"] == "LANE_3"
         and urlsplit(source.endpoint).path == "/api/v5/account/instruments"
     ):

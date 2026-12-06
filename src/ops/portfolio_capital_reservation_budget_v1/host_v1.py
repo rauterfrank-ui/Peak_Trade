@@ -1423,8 +1423,21 @@ class PortfolioBudgetHostV1:
                 raise ValueError("HOST_EXECUTION_ENVIRONMENT_MISMATCH")
             options = None
             if type(identity) is PortfolioExecutionReconciliationIdentityV2:
+                selected = getattr(inventory, "slot3_demo_bound", None)
+                if selected is not None and (
+                    identity.slot_id != "LANE_3"
+                    or self.bindings.get(identity.slot_id) != selected
+                    or (identity.instrument_id, identity.native_id)
+                    != (selected.instrument_id, selected.venue_native_id)
+                ):
+                    raise ValueError("SLOT3_DEMO_INVENTORY_INSTRUMENT_MISMATCH")
                 options = resolve_reconciliation_query_options_v1(
-                    instrument_id=identity.instrument_id, native_id=identity.native_id
+                    instrument_id=identity.instrument_id,
+                    native_id=identity.native_id,
+                    execution_environment=identity.execution_environment
+                    if selected is not None
+                    else None,
+                    slot_id=identity.slot_id,
                 )
             futures_order = options is not None and options.inst_type == "FUTURES"
             simulated_futures = (

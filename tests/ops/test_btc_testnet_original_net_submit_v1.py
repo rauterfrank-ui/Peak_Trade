@@ -165,6 +165,10 @@ def test_demo_net_rejects_wrong_signer_or_environment_before_claim(
 def test_demo_signed_settlement_books_once_and_recovers_same_hold(
     sealed_net_order, tmp_path, monkeypatch, scenario
 ):
+    check_signed_settlement_and_recovery(sealed_net_order, tmp_path, monkeypatch, scenario)
+
+
+def check_signed_settlement_and_recovery(sealed_net_order, tmp_path, monkeypatch, scenario):
     from contextlib import contextmanager
     from dataclasses import asdict
     from datetime import timedelta
@@ -182,6 +186,9 @@ def test_demo_signed_settlement_books_once_and_recovers_same_hold(
     )
 
     world, pair, entry, context = sealed_net_order
+    from src.ops.slot3_demo_dated_future_v1 import ranked_delivery_v1
+
+    delivery = ranked_delivery_v1(world["bound"])
     opening_contracts = context.reversal.current_contracts
     submit_unknown(sealed_net_order, tmp_path)
     host = world["host"]
@@ -239,6 +246,11 @@ def test_demo_signed_settlement_books_once_and_recovers_same_hold(
                         row[key] = str(context.reversal.reference_mark)
                 if "settledPnl" in row:
                     row["settledPnl"] = "0"
+                    if delivery:
+                        row["realizedPnl"] = str(
+                            Decimal(row["realizedPnl"]) - Decimal(row["fundingFee"])
+                        )
+                        row["fundingFee"] = "0"
             return rows
 
         @contextmanager
@@ -283,12 +295,13 @@ def test_demo_signed_settlement_books_once_and_recovers_same_hold(
     assert row["booking_digest"] == recovered.booking_digest
     # Explicit venue cash rows: 0.20 PnL - 0.01 original opening fee,
     # - 0.02 close fee - 0.02 new opening fee - 0.01 funding = 0.14 USDC.
-    assert Decimal(row["settlement_native"]) == Decimal("0.14")
+    expected_settlement = Decimal("0.15" if delivery else "0.14")
+    assert Decimal(row["settlement_native"]) == expected_settlement
     assert Decimal(row["position_contracts"]) == context.reversal.target_contracts
     basis = host.owner.authenticated_reversal_slot_basis_v1(
         slot_id="LANE_3", reservation_id=world["rid"], bound=world["bound"]
     )
-    assert basis.initial_usdc == 25 and basis.net_basis_usdc == Decimal("25.14")
+    assert basis.initial_usdc == 25 and basis.net_basis_usdc == Decimal(25) + expected_settlement
     calls = list(gets.calls)
     assert recover_submitted_net_reversal_v1(**args) == recovered
     assert gets.calls == calls
@@ -311,6 +324,7 @@ def test_demo_signed_settlement_books_once_and_recovers_same_hold(
         clock=gets.clock.timestamp,
         account_inventory_guard=True,
         inventory_inst_type="FUTURES",
+        slot3_demo_bound=world["bound"] if delivery else None,
     )
     host.close()
     cold = PortfolioBudgetHostV1(
@@ -384,7 +398,7 @@ def test_demo_signed_settlement_books_once_and_recovers_same_hold(
         assert next_reversal.episode.episode_id == context.envelope.envelope_digest
         assert next_reversal.current_contracts == context.reversal.target_contracts
         assert next_reversal.current_contracts * next_reversal.target_contracts < 0
-        assert next_reversal.slot_capital_basis_usdc == Decimal("25.14")
+        assert next_reversal.slot_capital_basis_usdc == basis.net_basis_usdc
         assert next_reversal.old_reservation_id == world["rid"]
         assert cold.owner.risk_snapshot_v1()["state"]["slot_capital_allocation"] == allocation
         next_entry = AuthenticatedEntryEpisodeRequestV1(world["proof_root"], proofs[world["rid"]])
@@ -420,13 +434,17 @@ def test_demo_signed_settlement_books_once_and_recovers_same_hold(
         assert returned.booking_digest, returned.reconciliation_blocker
         latest = cold.owner.read_authenticated_net_reversal_v1(world["rid"])
         # The preceding opening fee was already booked; do not charge it twice.
-        assert Decimal(latest["settlement_native"]) == Decimal("0.15")
+        return_settlement = Decimal("0.16" if delivery else "0.15")
+        assert Decimal(latest["settlement_native"]) == return_settlement
         assert Decimal(latest["position_contracts"]) == next_reversal.target_contracts
         assert Decimal(latest["position_contracts"]) * opening_contracts > 0
         basis = cold.owner.authenticated_reversal_slot_basis_v1(
             slot_id="LANE_3", reservation_id=world["rid"], bound=world["bound"]
         )
-        assert basis.initial_usdc == 25 and basis.net_basis_usdc == Decimal("25.29")
+        assert (
+            basis.initial_usdc == 25
+            and basis.net_basis_usdc == Decimal(25) + expected_settlement + return_settlement
+        )
         series = cold.owner.risk_snapshot_v1()["state"]["live_net_reversal_bookings"][world["rid"]]
         assert len(series) == 2
         assert latest["previous_episode_id"] == row["envelope_digest"]

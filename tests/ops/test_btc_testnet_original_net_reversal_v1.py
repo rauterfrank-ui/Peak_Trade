@@ -12,7 +12,6 @@ from tests.ops._current_post_safety_fixture_v1 import (
     synthetic_active_post_safety_v1 as synthetic_active_post_safety_v1,
 )
 
-from scripts.ops.inspect_btc_demo_account_v1 import reversal_pretrade_reader
 from src.ops import btc_demo_lane3_v2 as demo
 from src.ops.btc_demo_net_reversal_pretrade_v1 import BtcDemoNetReversalPretradeV1
 from tests.ops.test_btc_testnet_original_execution_receipt_v1 import (
@@ -54,7 +53,7 @@ def reversal_inputs(world, monkeypatch, fault=None):
             else:
                 keys = [
                     key
-                    for key, (p, q) in demo.BTC_DEMO_PRETRADE_QUERIES_V1.items()
+                    for key, (p, q) in demo.demo_pretrade_queries_v1(world["bound"]).items()
                     if request.selector == p + ("?" + demo.urlencode(q) if q else "")
                 ]
                 assert len(keys) == 1
@@ -89,7 +88,11 @@ def reversal_inputs(world, monkeypatch, fault=None):
             return Response(request.full_url, rows)
 
     monkeypatch.setattr(demo, "build_opener", lambda *_: Opener())
-    reader = reversal_pretrade_reader("fixture-key", "fixture-secret", "fixture-phrase")
+    from src.ops.btc_demo_entry_submit_v1 import btc_demo_entry_reader_v1
+
+    reader = btc_demo_entry_reader_v1(
+        signing_handle=world["host"].reconciliation_transport._handle, bound=world["bound"]
+    )
     provider = BtcDemoNetReversalPretradeV1(
         reader, world["bound"], world["host"].account, world["host"].clock, world["movement_input"]
     )

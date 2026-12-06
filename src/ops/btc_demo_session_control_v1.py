@@ -33,12 +33,9 @@ class BoundedDemoSessionRegistrationV1:
     execution_environment: str = "TESTNET"
 
     def validate_v1(self):
-        delivery = re.fullmatch(r"([A-Z0-9]+)-USD_UM-[0-9]{6}", self.native_id)
-        delivery_identity = bool(
-            delivery
-            and self.instrument_id
-            == f"okx_eea:linear_dated_future:{delivery[1]}:USD:USD:{self.native_id.lower()}"
-        )
+        from src.ops.slot3_demo_dated_future_v1 import delivery_identity_v1
+
+        delivery_identity = delivery_identity_v1(self.instrument_id, self.native_id)
         if (
             not all(
                 type(s) is str and s and s == s.strip()

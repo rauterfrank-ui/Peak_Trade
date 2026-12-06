@@ -155,6 +155,8 @@ def original_testnet_entry(entry_send, tmp_path, monkeypatch):
         execution_environment="TESTNET",
         max_request_count=40,
     )
+    from src.ops.slot3_demo_ranked_binding_v1 import RankedDemoBoundV1
+
     account_source = K1AccountObservationSourceV1(
         credential=handle,
         transport=transport,
@@ -163,6 +165,7 @@ def original_testnet_entry(entry_send, tmp_path, monkeypatch):
         clock=now.timestamp,
         account_inventory_guard=True,
         inventory_inst_type="FUTURES",
+        slot3_demo_bound=bound if isinstance(bound, RankedDemoBoundV1) else None,
     )
     host = PortfolioBudgetHostV1(
         root=root,

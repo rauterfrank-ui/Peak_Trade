@@ -488,7 +488,7 @@ class BtcDemoRuntimeV1:
         if self.portfolio is None:
             self.first.budget.owner.close()
             self.portfolio = PortfolioBudgetHostV1(
-                root=demo._demo_lane_root(self.root).parent / "budget-owner",
+                root=demo._demo_lane_root(self.root, bound=self.bound).parent / "budget-owner",
                 private_rest_fetch=self.inventory,
                 repository_sha=self.config["repository_sha"],
                 session_id=self.config["session_id"],

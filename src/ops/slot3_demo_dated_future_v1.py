@@ -11,6 +11,16 @@ from src.ops.slot3_demo_ranked_binding_v1 import (
 )
 
 
+def delivery_identity_v1(instrument_id, native):
+    if not isinstance(native, str):
+        return False
+    match = re.fullmatch(r"([A-Z0-9]+)-USD_UM-[0-9]{6}", native)
+    return bool(
+        match
+        and instrument_id == f"okx_eea:linear_dated_future:{match[1]}:USD:USD:{native.lower()}"
+    )
+
+
 def ranked_delivery_v1(bound):
     return (
         isinstance(bound, RankedDemoBoundV1)

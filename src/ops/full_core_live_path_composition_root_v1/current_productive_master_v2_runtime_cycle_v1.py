@@ -726,7 +726,14 @@ def run_current_productive_master_v2_runtime_cycle_v1(
     try:
         from src.ops.slot3_demo_dated_future_v1 import ranked_delivery_v1
 
-        if simulated_entry_sizing and ranked_delivery_v1(bound_instrument):
+        demo_occupied = (
+            occupied_scope_mark
+            and position_episode_binding.identity.lane_id == "LANE_3"
+            and position_episode_binding.identity.account_scope.execution_environment == "TESTNET"
+            and position_episode_binding.identity.instrument_id == instrument_id
+            and position_episode_binding.identity.venue_native_id == venue_native_id
+        )
+        if (simulated_entry_sizing or demo_occupied) and ranked_delivery_v1(bound_instrument):
             from trading.master_v2.double_play_futures_input import FuturesMarketType
 
             future_market_type = FuturesMarketType.FUTURES
