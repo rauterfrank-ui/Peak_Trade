@@ -7,6 +7,7 @@ import json
 import pytest
 
 from src.ops import master_v2_card_precheck_v1 as precheck
+from src.ops.instrument_card_stream_v1 import read_instrument_card_v1, SCHEMA
 from src.ops.full_core_live_path_composition_root_v1.current_productive_sidestate_confirmation_cursor_v1 import (
     load_current_productive_sidestate_confirmation_cursor_v1,
 )
@@ -16,6 +17,7 @@ from tests.ops.test_btc_demo_bounded_host_v1 import (
     runtime_case as runtime_case,
     synthetic_active_post_safety_v1 as synthetic_active_post_safety_v1,
 )
+from trading.master_v2.double_play_entry_exit_policy_v0 import ENTRY_EXIT_POLICY_VERSION
 
 
 def test_second_btc_hit_requires_its_own_card_review(runtime_case, monkeypatch):
@@ -60,7 +62,7 @@ def test_second_btc_hit_requires_its_own_card_review(runtime_case, monkeypatch):
     def stop_before_reservation(*, entry, **kwargs):
         frame = entry.cycle.outgoing_cursor.entry_assessment_frame
         decision = json.loads(frame["components"]["entry"]["canonical"])
-        assert decision["policy_version"] == "slot3_demo_flat_entry_v1"
+        assert decision["policy_version"] == ENTRY_EXIT_POLICY_VERSION
         raise ReservationReached(entry.cycle.decision_outcome)
 
     monkeypatch.setattr(runtime.first, "reserve_testnet_entry_v1", stop_before_reservation)
@@ -97,12 +99,12 @@ def test_second_btc_hit_requires_its_own_card_review(runtime_case, monkeypatch):
     with observe_instrument_card_input_v1(captured.append):
         with pytest.raises(ReservationReached, match=f"^{expected}$"):
             runtime.step_v1()
-    from src.ops.instrument_card_stream_v1 import read_instrument_card_v1, SCHEMA
-
     card = read_instrument_card_v1(runtime.root, bound=runtime.bound, lane_id=lane, now=venue.clock)
     assert card["schema"] == SCHEMA and card["status"] == "EVALUATED"
     assert card["source_mode"] == "TESTNET" and card["runtime_authorization_effect"] == "NONE"
     assert card["master_v2"]["decision"]["outcome"] == expected
+    expected_arm = "long_armed_neutral_start" if side == "BUY" else "short_armed_neutral_start"
+    assert card["master_v2"]["prepared_input"]["side_state"] == expected_arm
     assert card["master_v2"]["input_digest"] == captured[-1].input_digest
     assert card["entry_review"]["card_version"] == card["version"]
     assert card["budget"]["currency"] == "USDC" and Decimal(card["market"]["usd_per_usdc"]) > 0
@@ -124,42 +126,56 @@ def test_second_btc_hit_requires_its_own_card_review(runtime_case, monkeypatch):
     )
     assert stale["status"] == "BLOCKED" and stale["master_v2"] is None
     assert venue.post_count == 0
-    _check_opposite_flat_arm(captured[-1], expected)
 
 
-def _check_opposite_flat_arm(inp, expected):
-    from dataclasses import replace
-    from src.ops.full_core_live_path_composition_root_v1.current_productive_numeric_entry_admission_v1 import (
-        prepare_current_productive_numeric_entry_v1,
-    )
-    from trading.master_v2.double_play_state import SideState
-    from trading.master_v2.integrated_offline_trading_logic_replay_v1 import (
-        run_integrated_offline_trading_logic_replay_v1 as replay,
-        _side_state_to_entry_exit_direction,
-    )
+def test_confirmed_direction_requires_matching_slot3_side_state(runtime_case, monkeypatch):
+    runtime, start, venue = runtime_case
+    candles = venue.candles
 
-    opposite = (
-        SideState.SHORT_ARMED_NEUTRAL_START
-        if expected == "enter_long"
-        else SideState.LONG_ARMED_NEUTRAL_START
+    def opposite_mark_history(mark=False):
+        rows = candles(mark=mark)
+        if mark:
+            # Seed the flat SideState against the trade trend; keep times and live Marks intact.
+            for row in rows:
+                price = str(2 * venue.initial_mark - Decimal(row[4]))
+                row[1:5] = [price] * 4
+        return rows
+
+    def reject_reservation(*, entry, **kwargs):
+        pytest.fail(
+            f"{entry.cycle.decision_outcome} reached reservation with the opposite SideState"
+        )
+
+    monkeypatch.setattr(venue, "candles", opposite_mark_history)
+    runtime.start_or_recover_v1(operator_start=start)
+    monkeypatch.setattr(runtime.first, "reserve_testnet_entry_v1", reject_reservation)
+    side = "long" if venue.direction == 1 else "short"
+    opposite = "short" if side == "long" else "long"
+    carrier = "bull_confirmation_state" if side == "long" else "bear_confirmation_state"
+
+    for _ in range(8):
+        result = runtime.step_v1()
+        cursor = load_current_productive_sidestate_confirmation_cursor_v1(runtime.cursor)
+        state = cursor["cap61_confirmation_state"]["confirmation_side_carrier"][carrier]
+        if state["assessment_state"] == "confirmed":
+            break
+        venue.clock += 2
+        venue.mark += venue.direction * Decimal(600)
+    else:
+        pytest.fail(f"{side} did not reach confirmation")
+
+    assert state["distinct_confirmation_observation_count"] == 2
+    card = read_instrument_card_v1(
+        runtime.root, bound=runtime.bound, lane_id="LANE_3", now=venue.clock
     )
-    prior = replace(
-        inp, side_state=opposite, direction_state=_side_state_to_entry_exit_direction(opposite)
-    )
-    baseline = replay(prior).intermediate
-    assert baseline.entry_exit_decision.decision_outcome.value == "no_action"
-    bound, cached, failures = prepare_current_productive_numeric_entry_v1(
-        prior, replay_runner=replay
-    )
-    assert not failures and cached is None and bound.input_digest != prior.input_digest
-    final = replay(bound).intermediate
-    assert final.entry_exit_decision.decision_outcome.value == expected
-    assert baseline.composition_result == final.composition_result
-    assert (
-        baseline.directional_confirmation_progress_after
-        == final.directional_confirmation_progress_after
-    )
-    assert prior.side_state is opposite
+    review_side = "BUY" if side == "long" else "SELL"
+    assert card["entry_review"]["sides"][review_side]["eligible"]
+    assert card["master_v2"]["prepared_input"]["side_state"] == f"{opposite}_armed_neutral_start"
+    components = cursor["entry_assessment_frame"]["components"]
+    assert json.loads(components["composition"]["canonical"])["selected_side"] == side
+    assert json.loads(components["entry"]["canonical"])["decision_outcome"] == "no_action"
+    assert result["status"] == "WAITING_FOR_VALID_ENTRY"
+    assert runtime.owner.active_sum_v1() == 0 and venue.post_count == 0
 
 
 def test_recovered_btc_first_hit_requires_retained_card(runtime_case, monkeypatch):
