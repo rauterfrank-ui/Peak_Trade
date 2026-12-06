@@ -61,15 +61,16 @@ def reversal_inputs(world, monkeypatch, fault=None):
                 rows = deepcopy(world["payloads"][key]["data"])
                 if key == "book":
                     mark = Decimal(str(kw["mark_px"]))
+                    tick = Decimal(world["payloads"]["instruments"]["data"][0]["tickSz"])
                     rows[0].update(
                         ts=str(int(world["now"].timestamp() * 1000)),
                         asks=[
-                            [str(mark + Decimal("0.1")), "0.0002"],
-                            [str(mark + Decimal("0.2")), "100"],
+                            [str(mark + tick), "0.0002"],
+                            [str(mark + 2 * tick), "100"],
                         ],
                         bids=[
-                            [str(mark - Decimal("0.1")), "0.0002"],
-                            [str(mark - Decimal("0.2")), "100"],
+                            [str(mark - tick), "0.0002"],
+                            [str(mark - 2 * tick), "100"],
                         ],
                     )
                     if fault == "depth":

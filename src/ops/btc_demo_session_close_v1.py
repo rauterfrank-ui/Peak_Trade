@@ -45,7 +45,7 @@ def _need(value, reason):
 
 def close_root_v1(owner, registration):
     root = (
-        demo._demo_lane_root(owner._store.root.parents[2])
+        demo._demo_lane_root(owner._store.root.parents[2], bound=owner._demo_bound)
         / "session-close"
         / registration.digest_v1()
     )
@@ -155,7 +155,7 @@ def _inspect_position_v1(recovery, request, *, signing_handle=None):
             position.get("posSide"),
             position.get("mgnMode"),
         )
-        == (demo._NATIVE, "FUTURES", "USDC", "net", "cross"),
+        == (bound.venue_native_id, "FUTURES", "USDC", "net", "cross"),
         "NATIVE_POSITION_SCOPE_MISMATCH",
     )
     if prior is not None:
@@ -169,7 +169,11 @@ def _inspect_position_v1(recovery, request, *, signing_handle=None):
             ),
             "LATEST_NET_POSITION_MISMATCH",
         )
-    cursor = demo._demo_lane_root(owner._store.root.parents[2]) / "cursor" / "LANE_3"
+    cursor = (
+        demo._demo_lane_root(owner._store.root.parents[2], bound=owner._demo_bound)
+        / "cursor"
+        / "LANE_3"
+    )
     scope = read_occupied_scope_mark_snapshot_v1(cursor)
     pending = None if scope is None else scope["mark"].get("pending_reversal_episode_id")
     if pending:
@@ -270,7 +274,7 @@ def validate_close_plan_v1(owner, registration, plan):
             envelope.admission_ref,
         )
         == (
-            demo._NATIVE,
+            registration.native_id,
             BOUNDED_SESSION_CLOSE,
             "sell" if signed > 0 else "buy",
             True,
@@ -375,20 +379,9 @@ def prepare_btc_demo_session_close_v1(*, recovery, entry_request, reads):
         )
     )
     packet = dict(sources={}, original_bodies_hex={})
-    for name, path, query in (
-        ("account", "/api/v5/account/config", {}),
-        (
-            "instruments",
-            "/api/v5/account/instruments",
-            dict(instType="FUTURES", instId=demo._NATIVE),
-        ),
-        (
-            "fees",
-            "/api/v5/account/trade-fee",
-            dict(instType="FUTURES", instFamily="BTC-USD_UM_XPERP"),
-        ),
-        ("book", "/api/v5/market/books", dict(instId=demo._NATIVE, sz="20")),
-    ):
+    queries = demo.demo_pretrade_queries_v1(bound)
+    for name in ("account", "instruments", "fees", "book"):
+        path, query = queries[name]
         payload, acquired, raw = reads.read_original_v1(path, **query)
         packet["original_bodies_hex"][name] = raw.hex()
         packet["sources"][name] = asdict(

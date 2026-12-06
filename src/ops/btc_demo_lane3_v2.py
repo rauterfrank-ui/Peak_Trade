@@ -201,7 +201,11 @@ BTC_DEMO_PRETRADE_QUERIES_V1 = {
 
 
 def demo_pretrade_queries_v1(bound=None):
-    if bound is None or bound.venue_native_id == _NATIVE:
+    from src.ops.slot3_demo_ranked_binding_v1 import RankedDemoBoundV1
+
+    if bound is None or (
+        not isinstance(bound, RankedDemoBoundV1) and bound.venue_native_id == _NATIVE
+    ):
         return BTC_DEMO_PRETRADE_QUERIES_V1
     from src.ops.slot3_demo_ranked_binding_v1 import validate_ranked_budget_binding_v1
 
@@ -532,7 +536,11 @@ def _demo_lane_root(testnet_root, *, bound=None):
     profile = json.loads((root / "btc-lane3-testnet.json").read_bytes())
     lane_root = root / "testnet-state" / _LANE
     native = _NATIVE
-    if bound is not None and bound.venue_native_id != _NATIVE:
+    from src.ops.slot3_demo_ranked_binding_v1 import RankedDemoBoundV1
+
+    if bound is not None and (
+        isinstance(bound, RankedDemoBoundV1) or bound.venue_native_id != _NATIVE
+    ):
         from src.ops.slot3_demo_ranked_binding_v1 import validate_ranked_budget_binding_v1
 
         if (

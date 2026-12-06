@@ -227,7 +227,11 @@ def test_slot_three_accepts_only_its_own_host_outcome(tmp_path, status, rc, expe
     config_path.write_text(json.dumps(config))
     now = datetime.now(timezone.utc)
     start = five.BtcDemoHostStartV1(
-        "btc", digest(config), now.isoformat(), (now + timedelta(seconds=60)).isoformat()
+        "btc",
+        digest(config),
+        now.isoformat(),
+        (now + timedelta(seconds=60)).isoformat(),
+        native_id="BTC-USD_UM_XPERP-310328",
     )
     start_path = tmp_path / "operator-start.json"
     start_path.write_text(json.dumps(asdict(start)))

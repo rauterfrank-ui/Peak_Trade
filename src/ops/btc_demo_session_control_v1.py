@@ -27,15 +27,12 @@ class BoundedDemoSessionRegistrationV1:
     instrument_id: str
     started_at_utc: str
     operator_start_digest: str
+    native_id: str
     duration_seconds: int = 3600
     lane_id: str = "LANE_3"
-    native_id: str = "BTC-USD_UM_XPERP-310328"
     execution_environment: str = "TESTNET"
 
     def validate_v1(self):
-        from src.ops.slot3_demo_dated_future_v1 import delivery_identity_v1
-
-        delivery_identity = delivery_identity_v1(self.instrument_id, self.native_id)
         if (
             not all(
                 type(s) is str and s and s == s.strip()
@@ -46,7 +43,8 @@ class BoundedDemoSessionRegistrationV1:
             or type(self.duration_seconds) is not int
             or self.duration_seconds != 3600
             or (self.lane_id, self.execution_environment) != ("LANE_3", "TESTNET")
-            or (self.native_id != "BTC-USD_UM_XPERP-310328" and not delivery_identity)
+            or not isinstance(self.native_id, str)
+            or not re.fullmatch(r"[A-Z0-9]+-USD_UM(?:_XPERP)?-[0-9]{6}", self.native_id)
         ):
             raise ValueError("BTC_DEMO_SESSION_REGISTRATION_SCOPE_INVALID")
         utc_v1(self.started_at_utc)
@@ -87,16 +85,19 @@ def validate_session_control_v1(owner, record):
         raise ValueError("BTC_DEMO_SESSION_CONTROL_INVALID")
     registration = BoundedDemoSessionRegistrationV1(**record["registration"])
     registration.validate_v1()
-    if registration.native_id != "BTC-USD_UM_XPERP-310328":
-        from src.ops.slot3_demo_dated_future_v1 import ranked_delivery_v1
+    from src.ops.slot3_demo_ranked_binding_v1 import (
+        RankedDemoBoundV1,
+        validate_ranked_budget_binding_v1,
+    )
 
-        selected = getattr(owner, "_demo_bound", None)
+    selected = owner._demo_bound
+    if isinstance(selected, RankedDemoBoundV1):
         if (
-            not ranked_delivery_v1(selected)
+            not validate_ranked_budget_binding_v1(selected, account=registration.account_identity)
             or json.loads(selected.upstream_rank_order_witness)["session"]
             != registration.session_id
         ):
-            raise ValueError("SLOT3_DEMO_DELIVERY_REGISTRATION_BINDING_REQUIRED")
+            raise ValueError("SLOT3_DEMO_RANKED_REGISTRATION_BINDING_REQUIRED")
     bound = owner._lane_bindings.get("LANE_3", {}).get("bound", {})
     if (
         owner.execution_environment_v1() != "TESTNET"

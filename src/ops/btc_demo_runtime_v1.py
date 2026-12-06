@@ -363,7 +363,10 @@ class BtcDemoRuntimeV1:
                 "/api/v5/public/mark-price",
                 dict(instType="FUTURES", instId=self.bound.venue_native_id),
             ),
-            index=("/api/v5/market/index-tickers", dict(instId="BTC-USD")),
+            index=(
+                "/api/v5/market/index-tickers",
+                dict(instId=self.bound.venue_native_id.split("-")[0] + "-USD"),
+            ),
             ticker=("/api/v5/market/ticker", dict(instId=self.bound.venue_native_id)),
             interest=(
                 "/api/v5/public/open-interest",
@@ -381,11 +384,6 @@ class BtcDemoRuntimeV1:
                 "/api/v5/account/instruments",
                 dict(instId=self.bound.venue_native_id, instType="FUTURES"),
             )
-        queries["index"] = (
-            "/api/v5/market/index-tickers",
-            dict(instId=self.bound.venue_native_id.split("-")[0] + "-USD"),
-        )
-
         originals = {}
 
         def read(item):

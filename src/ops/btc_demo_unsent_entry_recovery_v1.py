@@ -77,7 +77,7 @@ def cancel_unsent_entry_v1(runtime, links, *, expired_close=False):
     runtime.post_owner.revoke_unclaimed_entry_v1(envelope)
     inventory = collect_host_account_observation_v1(
         private_rest_fetch=runtime.inventory,
-        instrument_ids_by_native_id={demo._NATIVE: runtime.bound.instrument_id},
+        instrument_ids_by_native_id={runtime.bound.venue_native_id: runtime.bound.instrument_id},
         session_id=runtime.registration.session_id,
         clock=runtime.clock,
         expected_account=runtime.registration.account_identity,

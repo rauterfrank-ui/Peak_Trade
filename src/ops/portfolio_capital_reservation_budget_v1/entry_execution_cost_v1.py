@@ -865,11 +865,31 @@ def assess_next_funding_cost_v1(
     ):
         raise ValueError("FUNDING_COST_PRODUCT_OR_SETTLEMENT_STATE_UNPROVEN")
     if observation.btc_demo_entry_clock_v3 or observation.btc_demo_reversal_clock_v1:
+        from src.ops.slot3_demo_ranked_binding_v1 import (
+            KIND,
+            RankedDemoBoundV1,
+            validate_ranked_budget_binding_v1,
+        )
+
+        original_bound = json.loads(observation.bound_instrument_json)
+        if original_bound["selection_id"].startswith(KIND + ":"):
+            selected = RankedDemoBoundV1(**original_bound)
+            valid_contract = (
+                validate_ranked_budget_binding_v1(selected, account=closing["account_identity"])
+                and selected.instrument_id == closing["canonical_id"]
+                and selected.venue_native_id == native
+                and instrument.get("ruleType") == "xperp"
+            )
+            selected.check_private_row(instrument)
+        else:
+            valid_contract = (
+                native == "BTC-USD_UM_XPERP-310328"
+                and closing["canonical_id"]
+                == "okx_eea:linear_dated_future:BTC:USD:USD:btc-usd_um_xperp-310328"
+            )
         if (
             closing["slot_id"] != "LANE_3"
-            or closing["canonical_id"]
-            != "okx_eea:linear_dated_future:BTC:USD:USD:btc-usd_um_xperp-310328"
-            or native != "BTC-USD_UM_XPERP-310328"
+            or not valid_contract
             or source.transport_class != "OKX_EEA_DEMO_READ_ONLY_GET"
             or source.venue_live_contact is not True
             or source.data_safety_source_kind is not None

@@ -1525,8 +1525,84 @@ SLOT3_DELIVERY_PUBLIC_MARK_DELTAS = {
 }
 
 
+SLOT3_RANKED_XPERP_SESSION_DELTAS = {
+    "src/ops/btc_demo_bounded_host_v1.py": (
+        "d02accac5b84f4e4adecbc74399084a885eaf05c597a699cea0dff739d29feab",
+        "ece4f329be234e41f9c9fe403ad6dbabc66935e8c7af93ba71c36f2fbb243618",
+    ),
+    "src/ops/btc_demo_entry_card_v1.py": (
+        "e161229eb075654cb4479e7efb315847ac18b5faa68faebdb8dfeb544084b855",
+        "b0224ac96642473b1c01526401a129c026a338ad32e7a852d136870fa2bc73a8",
+    ),
+    "src/ops/btc_demo_lane3_v2.py": (
+        "5bc601e41bf4950028aa94e060d6605a4fad7fa247bd37341d8f6e5d19371a0e",
+        "2def739973f4d424f77ba47e15592d049a9c018e8a3d3be450ea61502a640fa7",
+    ),
+    "src/ops/btc_demo_runtime_v1.py": (
+        "07788fe0e2a907e7bea2343017b20900bd73fd3d323a64e823573ade38cfc636",
+        "d4176c8f94d39ee5e8339062921b28a14059c9a4d6d002af3ef0c955f1508692",
+    ),
+    "src/ops/btc_demo_session_close_v1.py": (
+        "b3f15a2cc4870385e6405417fa442573ef7eef3091c7ebed076258fbf3d6ec8f",
+        "f66bc2d1349cf8eca1811769c0f3f4a927f42388c2afc69fb5c7c38ee3397b2a",
+    ),
+    "src/ops/btc_demo_session_control_v1.py": (
+        "7ceb0477d6c7ff616a0a8daab313db7f93df5360660c24c84ab21ea2ed65559c",
+        "202309c1d9e8c16bc6fad47ef0dd7a8a799b5c6b571fe27d684194f6e55c7bea",
+    ),
+    "src/ops/btc_demo_unsent_entry_recovery_v1.py": (
+        "ffa73c4f5e6ebb032a650979e59cd18024f50f9bd057aecfdc3e744915d47d38",
+        "2243b12d3c01e04a61fefaef82a6fb56592761213408113f472d64d7d0efbb47",
+    ),
+    "src/ops/portfolio_capital_reservation_budget_v1/entry_execution_cost_v1.py": (
+        "e243cb1d554bd462913ea8f3bfcc7139d00bf61639fac0c07481a2ccc665708d",
+        "58b89c38ca700426fb70df668d748bbe3290054f42e00a589017723acfdfa858",
+    ),
+    "src/ops/portfolio_capital_reservation_budget_v1/position_close_quote_v1.py": (
+        "92a388ca9f4e70702fc55a916c30b12fe4e6dd33af04a909c4a67c6f69e0d773",
+        "0e95cbed62726fa7afa1997541653d65dd06213e5228af07ee8a3514e85545f3",
+    ),
+    "tests/ops/test_btc_demo_bounded_host_v1.py": (
+        "2416e9647ba1cf730e5b92433f87cc6c7ba7f197e0100d0990625f71bfaf4111",
+        "3d2567046096795aed68cd449ab0c48cfa09cfe7528c2f8ee7696714861387b6",
+    ),
+    "tests/ops/test_btc_demo_offline_trading_host_v1.py": (
+        "c43376227c18375f241c9e92da2ea62cbc8f149779612456149e05e041114276",
+        "607435d8feb60d90ce99d6a226441f268485e71f8ab0d75d4bad942bbbe84e54",
+    ),
+    "tests/ops/test_btc_demo_session_close_v1.py": (
+        "a6ebeecaad9d1fce6cbeb7bedcb83c1dd621540be13e60ea65fe653271ac9a73",
+        "ab645d61c7b9da4f2b90d462aae2734d7da0a7583a880a3cdd8a4b973919df1e",
+    ),
+    "tests/ops/test_btc_demo_session_control_v1.py": (
+        "f273dc4d860fb78dc3bfae1e14e5ba02af3f76dc1cf995d3de1867604c06bd49",
+        "808641617a911dcedeeb0f6a073e663f37901863c5473819c04824cfa2236777",
+    ),
+    "tests/ops/test_btc_testnet_original_net_reversal_v1.py": (
+        "caad09c178ae213504432ed5d3db4c5a6c6d4185f6bdc99427971a42ac161d36",
+        "a9e1bebd05825c84763761ed6b7a5cc87d8f17bb50c401acae0f6285903ef54c",
+    ),
+    "tests/ops/test_prepared_five_slot_run_v1.py": (
+        "06553184f93845b137dfc14d229dea450419cb6be30bac8cfdce6dd75e945b80",
+        "b3a27ed4ff0162d5e48e2022f50bc2e90b9e310ccab35f6b5af3168bb7364833",
+    ),
+    "tests/ops/test_slot3_demo_delivery_submit_v1.py": (
+        "eea55fbc118e198d298c28e1d8729463ee271edea28afbfe72f95d7b104c4e53",
+        "ef309fd9a4e2b94447d0db42a6e560e49527f670b3d04fbe211d4e5d3f587a91",
+    ),
+    "tests/ops/test_slot3_ranked_xperp_session_v1.py": (
+        None,
+        "73f71a2e5151193ba3343e9bf2a94b46d9e08c698395beb4380289ce05e6f065",
+    ),
+}
+
+
 def _nonlive_path_isolation_successor(root, parent):
-    manual_close_successor = all(
+    ranked_session_successor = all(
+        (root / path).is_file() and hashlib.sha256((root / path).read_bytes()).hexdigest() == after
+        for path, (_, after) in SLOT3_RANKED_XPERP_SESSION_DELTAS.items()
+    )
+    manual_close_successor = ranked_session_successor or all(
         (root / path).is_file() and hashlib.sha256((root / path).read_bytes()).hexdigest() == after
         for path, (_, after) in SLOT3_MANUAL_CLOSE_DELTAS.items()
     )
@@ -1615,6 +1691,8 @@ def _nonlive_path_isolation_successor(root, parent):
         for path, (_, after) in SLOT3_DELIVERY_PUBLIC_MARK_DELTAS.items()
     ):
         parent = _exact_double_play_successor(parent, SLOT3_DELIVERY_PUBLIC_MARK_DELTAS)
+    if ranked_session_successor:
+        parent = _exact_double_play_successor(parent, SLOT3_RANKED_XPERP_SESSION_DELTAS)
     return parent
 
 
