@@ -209,10 +209,14 @@ def demo_pretrade_queries_v1(bound=None):
         raise ValueError("SLOT3_DEMO_BOUND_QUERY_SCOPE_REQUIRED")
     native = bound.venue_native_id
     family = native.rsplit("-", 1)[0]
+    from src.ops.slot3_demo_dated_future_v1 import ranked_delivery_v1
+
+    delivery = ranked_delivery_v1(bound)
     replacements = {"instId": native, "instFamily": family}
     return {
         name: (path, {key: replacements.get(key, value) for key, value in query.items()})
         for name, (path, query) in BTC_DEMO_PRETRADE_QUERIES_V1.items()
+        if not (delivery and name == "funding")
     }
 
 

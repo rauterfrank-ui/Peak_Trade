@@ -14,6 +14,7 @@ from urllib.parse import urlencode
 from uuid import uuid4
 
 from src.ops import btc_demo_lane3_v2 as demo
+from src.ops.slot3_demo_ranked_binding_v1 import RankedDemoBoundV1
 from src.ops.btc_demo_bounded_host_v1 import validate_btc_demo_host_config_v1
 from src.ops.full_core_live_path_composition_root_v1.current_productive_actual_venue_post_baseline_v1 import (
     EXPECTED_BASELINE_ORIGIN_MAIN_SHA,
@@ -295,6 +296,7 @@ class BtcDemoRuntimeV1:
         else:
             now = datetime.fromtimestamp(self.clock(), timezone.utc).isoformat()
             registration = BoundedDemoSessionRegistrationV1(
+                native_id=self.bound.venue_native_id,
                 session_id=self.config["session_id"],
                 account_identity=self.config["account_identity"],
                 instrument_id=self.bound.instrument_id,
@@ -337,6 +339,7 @@ class BtcDemoRuntimeV1:
             session_id=self.config["session_id"],
             clock=self.clock,
             account_inventory_guard=True,
+            slot3_demo_bound=self.bound if isinstance(self.bound, RankedDemoBoundV1) else None,
             inventory_inst_type="FUTURES",
             parallel_pending_reads=parallel_pending_reads,
         )
@@ -369,13 +372,27 @@ class BtcDemoRuntimeV1:
             funding=("/api/v5/public/funding-rate", dict(instId=self.bound.venue_native_id)),
         )
 
+        from src.ops.slot3_demo_dated_future_v1 import delivery_expiry_v1, ranked_delivery_v1
+
+        delivery = ranked_delivery_v1(self.bound)
+        if delivery:
+            queries.pop("funding")
+            queries["delivery_contract"] = (
+                "/api/v5/account/instruments",
+                dict(instId=self.bound.venue_native_id, instType="FUTURES"),
+            )
+        queries["index"] = (
+            "/api/v5/market/index-tickers",
+            dict(instId=self.bound.venue_native_id.split("-")[0] + "-USD"),
+        )
+
         originals = {}
 
         def read(item):
             name, (path, query) = item
             request = dict(
                 endpoint=path + "?" + urlencode(query),
-                auth_required=False,
+                auth_required=name == "delivery_contract",
                 pretrade_decision_id=acquisition,
                 get_cache_policy=GET_CACHE_POLICY_DYNAMIC_REFRESH_REQUIRED,
             )
@@ -402,9 +419,28 @@ class BtcDemoRuntimeV1:
         oi = extract_open_interest_v1(
             rows["interest"].payload, native_id=self.bound.venue_native_id
         )
-        funding = extract_funding_rate_v1(
-            rows["funding"].payload, native_id=self.bound.venue_native_id
-        )
+        if delivery:
+            receipt = rows["delivery_contract"]
+            contract = demo._only(receipt.payload)
+            self.bound.check_private_row(contract)
+            delivery_expiry_v1(contract, self.bound.venue_native_id, receipt.acquired_at_utc)
+            from src.ops.full_core_live_path_composition_root_v1.pretrade_acquisition_v1 import (
+                acquisition_age_seconds_v1,
+            )
+
+            acquisition_age_seconds_v1(
+                acquired_at_utc=receipt.acquired_at_utc,
+                now_utc=datetime.fromtimestamp(now, timezone.utc).isoformat(),
+            )
+            if not receipt.auth_header_sent or receipt.historical_reuse:
+                raise ValueError("SLOT3_DEMO_PRIVATE_DELIVERY_SOURCE_REQUIRED")
+            # The core consumes the effective periodic contribution. Preserve its
+            # private contract proof on the card instead of inventing a rate event.
+            funding = 0.0
+        else:
+            funding = extract_funding_rate_v1(
+                rows["funding"].payload, native_id=self.bound.venue_native_id
+            )
         if any(value is None for value in (bid, ask, volume, oi, funding)):
             raise ValueError("BTC_DEMO_MARKET_ORIGINAL_METRICS_REQUIRED")
         final_window = digest(

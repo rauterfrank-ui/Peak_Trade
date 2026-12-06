@@ -155,10 +155,11 @@ def effective_reserve_v1(owner, rid, ref=None):
             row["upcoming_funding_time_ms"],
         )
     binding = owner._sizing_bindings[rid]
+    funding = json.loads(binding.funding_cost_binding.receipt_json)
     return (
         reserved_closing_cost_v1(binding),
         reserved_funding_cost_v1(binding),
-        json.loads(binding.funding_cost_binding.receipt_json)["upcoming_funding_time_ms"],
+        funding.get("contract_expiry_ms", funding["upcoming_funding_time_ms"]),
     )
 
 

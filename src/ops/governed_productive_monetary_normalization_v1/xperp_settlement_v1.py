@@ -96,6 +96,12 @@ def bind_xperp_settlement_rule_v1(
     )
     # USD is proven by the validated original underlying; it is not replaced
     # with the selected settlement currency from a blank quoteCcy field.
+    if instrument.get("ruleType") == "normal" and not instrument.get("instFamily", "").endswith(
+        "_XPERP"
+    ):
+        if account_source.transport_class != "OKX_EEA_DEMO_READ_ONLY_GET":
+            raise MonetaryNormalizationError("SLOT3_DEMO_PRIVATE_ACCOUNT_REQUIRED")
+        rule = replace(rule, rule_id="OKX_EEA_DEMO_LINEAR_DELIVERY_SELECTED_MARGIN_V1")
     identity = replace(
         identity,
         quote_currency="USD",

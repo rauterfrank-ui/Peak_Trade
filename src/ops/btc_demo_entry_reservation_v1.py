@@ -189,8 +189,11 @@ def reserve_btc_demo_entry_v1(host, *, cycle, batch, movement_input, clock):
         opening_observation=opening,
         evaluated_at_utc=now,
     )
+    from src.ops.slot3_demo_dated_future_v1 import ranked_delivery_v1
+
+    funding_source = rows["instruments" if ranked_delivery_v1(bound) else "funding"]
     funding = replace(
-        cost.FundingCostObservationV1.capture_v1(**base, source=rows["funding"]),
+        cost.FundingCostObservationV1.capture_v1(**base, source=funding_source),
         btc_demo_entry_clock_v3=True,
     )
     from src.ops.portfolio_capital_reservation_budget_v1.absolute_movement_cost_v1 import (

@@ -250,6 +250,9 @@ class BtcDemoBudgetOwnerV3(PortfolioCapitalReservationBudgetOwnerV1):
             packet_path = lane / "entry-reservation-sources" / (source_checksum + ".json")
             _need(packet_path.resolve() == packet_path, "BTC_DEMO_V3_SOURCE_PATH_INVALID")
             packet = json.loads(packet_path.read_bytes())
+            from src.ops.slot3_demo_dated_future_v1 import ranked_delivery_v1
+
+            funding_key = "instruments" if ranked_delivery_v1(self._demo_bound) else "funding"
             _need(
                 digest(packet) == source_checksum
                 and packet["schema"] == "btc_demo_entry_sources.v1"
@@ -260,7 +263,8 @@ class BtcDemoBudgetOwnerV3(PortfolioCapitalReservationBudgetOwnerV1):
                 and packet["bound"] == self._lane_bindings[slot_id]["bound"]
                 and packet["policy_digest"] == self._entry_budget_policy.digest_v1()
                 and sizing_input.config_digest == source_checksum
-                and packet["sources"]["funding"] == json.loads(funding_cost_observation.source_json)
+                and packet["sources"][funding_key]
+                == json.loads(funding_cost_observation.source_json)
                 and {key: packet["sources"][key] for key in ("balance", "leverage")}
                 == json.loads(native_initial_margin_observation.sources_json)
                 and {

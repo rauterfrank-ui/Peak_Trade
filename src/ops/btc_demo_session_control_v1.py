@@ -33,6 +33,12 @@ class BoundedDemoSessionRegistrationV1:
     execution_environment: str = "TESTNET"
 
     def validate_v1(self):
+        delivery = re.fullmatch(r"([A-Z0-9]+)-USD_UM-[0-9]{6}", self.native_id)
+        delivery_identity = bool(
+            delivery
+            and self.instrument_id
+            == f"okx_eea:linear_dated_future:{delivery[1]}:USD:USD:{self.native_id.lower()}"
+        )
         if (
             not all(
                 type(s) is str and s and s == s.strip()
@@ -42,8 +48,8 @@ class BoundedDemoSessionRegistrationV1:
             or not _DIGEST.fullmatch(self.operator_start_digest)
             or type(self.duration_seconds) is not int
             or self.duration_seconds != 3600
-            or (self.lane_id, self.native_id, self.execution_environment)
-            != ("LANE_3", "BTC-USD_UM_XPERP-310328", "TESTNET")
+            or (self.lane_id, self.execution_environment) != ("LANE_3", "TESTNET")
+            or (self.native_id != "BTC-USD_UM_XPERP-310328" and not delivery_identity)
         ):
             raise ValueError("BTC_DEMO_SESSION_REGISTRATION_SCOPE_INVALID")
         utc_v1(self.started_at_utc)
@@ -81,6 +87,16 @@ def validate_session_control_v1(owner, record):
         raise ValueError("BTC_DEMO_SESSION_CONTROL_INVALID")
     registration = BoundedDemoSessionRegistrationV1(**record["registration"])
     registration.validate_v1()
+    if registration.native_id != "BTC-USD_UM_XPERP-310328":
+        from src.ops.slot3_demo_dated_future_v1 import ranked_delivery_v1
+
+        selected = getattr(owner, "_demo_bound", None)
+        if (
+            not ranked_delivery_v1(selected)
+            or json.loads(selected.upstream_rank_order_witness)["session"]
+            != registration.session_id
+        ):
+            raise ValueError("SLOT3_DEMO_DELIVERY_REGISTRATION_BINDING_REQUIRED")
     bound = owner._lane_bindings.get("LANE_3", {}).get("bound", {})
     if (
         owner.execution_environment_v1() != "TESTNET"

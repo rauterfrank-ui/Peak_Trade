@@ -56,7 +56,7 @@ class CurrentPostBudgetAdmissionContextV1:
                 type(self.identity) is not PortfolioExecutionReconciliationIdentityV2
                 or self.identity.execution_environment != "TESTNET"
                 or self.identity.slot_id != "LANE_3"
-                or self.identity.native_id != "BTC-USD_UM_XPERP-310328"
+                or self.identity.native_id != self.owner._demo_bound.venue_native_id
             ):
                 raise ValueError("BTC_DEMO_ORIGINAL_BUDGET_SCOPE_REQUIRED")
             assert_envelope_unmodified_v1(envelope)

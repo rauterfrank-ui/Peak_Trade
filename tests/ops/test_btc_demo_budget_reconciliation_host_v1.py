@@ -84,7 +84,8 @@ def owner_host(
         json.dumps(
             {
                 "lane": "LANE_3",
-                "instrument": demo._NATIVE,
+                "instrument": BOUND.venue_native_id,
+                "selection_digest": BOUND.selection_integrity_digest,
                 "environment": "TESTNET",
                 "roots": {"lane": str(lane)},
             }

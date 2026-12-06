@@ -129,12 +129,18 @@ def collect_host_account_observation_v1(
         )
 
         try:
-            bound_products = {
-                resolve_reconciliation_query_options_v1(
-                    instrument_id=instrument_id, native_id=native_id
-                ).inst_type
-                for native_id, instrument_id in native.items()
-            }
+            selected = getattr(inventory_source, "slot3_demo_bound", None)
+            if selected is not None:
+                if native != {selected.venue_native_id: selected.instrument_id}:
+                    raise ValueError("SLOT3_DEMO_INVENTORY_INSTRUMENT_MISMATCH")
+                bound_products = {"FUTURES"}
+            else:
+                bound_products = {
+                    resolve_reconciliation_query_options_v1(
+                        instrument_id=instrument_id, native_id=native_id
+                    ).inst_type
+                    for native_id, instrument_id in native.items()
+                }
         except ValueError as exc:
             raise ValueError("HOST_BUDGET_BOUND_PRODUCT_SCOPE_UNPROVEN") from exc
         if bound_products - {observed_product}:

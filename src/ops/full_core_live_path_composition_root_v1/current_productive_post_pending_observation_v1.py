@@ -43,13 +43,15 @@ class CurrentPostPendingContextV1:
             ):
                 raise ValueError("PENDING_SIGNER_ENVIRONMENT_MISMATCH")
             if demo:
+                bound = getattr(self.source, "slot3_demo_bound", None)
                 if (
                     type(self.source) is not K1AccountObservationSourceV1
                     or not self.source.account_inventory_guard
                     or self.source.inventory_inst_type != "FUTURES"
                     or self.source.credential.execution_environment != "TESTNET"
                     or self.source.transport._transport.execution_environment != "TESTNET"
-                    or envelope.instrument_id != "BTC-USD_UM_XPERP-310328"
+                    or envelope.instrument_id
+                    != (bound.venue_native_id if bound is not None else "BTC-USD_UM_XPERP-310328")
                 ):
                     raise ValueError("BTC_DEMO_PENDING_ORIGINAL_FUTURES_SCOPE_REQUIRED")
             if envelope.reduce_only is not False or (

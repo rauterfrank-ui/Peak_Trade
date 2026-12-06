@@ -289,7 +289,13 @@ def _demo_entry_comparison(registration, sizing, values):
     horizon_ms = (close_end - datetime(1970, 1, 1, tzinfo=timezone.utc)) // timedelta(
         milliseconds=1
     )
-    includes_funding = funding["upcoming_funding_time_ms"] <= horizon_ms
+    if (
+        funding.get("schema") == "slot3_demo_delivery_funding_not_applicable.v1"
+        and horizon_ms >= funding["contract_expiry_ms"]
+    ):
+        raise ValueError("SLOT3_DEMO_DELIVERY_WITHIN_SESSION_WINDOW")
+    upcoming = funding["upcoming_funding_time_ms"]
+    includes_funding = upcoming is not None and upcoming <= horizon_ms
     comparison = values["opening"] + values["closing"]
     if includes_funding:
         comparison += values["funding"]

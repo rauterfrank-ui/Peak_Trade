@@ -81,6 +81,13 @@ def _instrument_source_path_v1(source, instrument, account):
     xperp = family.endswith("-USD_UM_XPERP")
     if path == "/api/v5/public/instruments" and not xperp:
         return path
+    delivery = not xperp and getattr(source, "transport_class", "") == "OKX_EEA_DEMO_READ_ONLY_GET"
+    if delivery:
+        from src.ops.slot3_demo_dated_future_v1 import private_delivery_expiry_v1
+
+        private_delivery_expiry_v1(source, instrument)
+    suffix = "_UM" if delivery else "_UM_XPERP"
+    base = family.removesuffix("-USD" + suffix)
     if (
         path != "/api/v5/account/instruments"
         or source.auth_header_sent is not True
@@ -93,15 +100,15 @@ def _instrument_source_path_v1(source, instrument, account):
         or instrument.get("settleCcy") != "USDC"
         or instrument.get("ctType") != "linear"
         or instrument.get("instType") != "FUTURES"
-        or not xperp
-        or not re.fullmatch(r"[A-Z0-9]+-USD_UM_XPERP", family)
+        or not (xperp or delivery)
+        or not re.fullmatch(r"[A-Z0-9]+-USD" + suffix, family)
         or not re.fullmatch(
             re.escape(family) + r"-\d{6}",
             str(instrument.get("instId", "")),
         )
-        or instrument.get("uly") != family.removesuffix("_UM_XPERP")
-        or instrument.get("ctValCcy") != family.removesuffix("-USD_UM_XPERP")
-        or instrument.get("baseCcy") not in {None, "", family.removesuffix("-USD_UM_XPERP")}
+        or instrument.get("uly") != family.removesuffix(suffix)
+        or instrument.get("ctValCcy") != base
+        or instrument.get("baseCcy") not in {None, "", base}
         or instrument.get("quoteCcy") not in {None, ""}
     ):
         raise ValueError("ENTRY_COST_ACCOUNT_USDC_SETTLEMENT_SOURCE_REQUIRED")
@@ -784,6 +791,55 @@ def assess_next_funding_cost_v1(
         dict(decision_epoch=observation.decision_epoch, cycle_id=observation.cycle_id)
     )
     if (
+        observation.btc_demo_entry_clock_v3
+        and closing["slot_id"] == "LANE_3"
+        and urlsplit(source.endpoint).path == "/api/v5/account/instruments"
+    ):
+        from src.ops.slot3_demo_dated_future_v1 import private_delivery_expiry_v1
+
+        from src.ops.slot3_demo_ranked_binding_v1 import (
+            RankedDemoBoundV1,
+            validate_ranked_budget_binding_v1,
+        )
+
+        bound = RankedDemoBoundV1(**json.loads(observation.bound_instrument_json))
+        if not validate_ranked_budget_binding_v1(bound, account=closing["account_identity"]) or (
+            bound.venue_native_id,
+            bound.instrument_id,
+        ) != (native, closing["canonical_id"]):
+            raise ValueError("SLOT3_DEMO_DELIVERY_FUNDING_PARENT_MISMATCH")
+        original = json.loads(opening_observation.sources_json)["instruments"]
+        if (
+            json.loads(observation.source_json) != original
+            or source.pretrade_decision_id != acquisition
+        ):
+            raise ValueError("SLOT3_DEMO_DELIVERY_FUNDING_PARENT_MISMATCH")
+        instrument = _one(_rows(source.payload), "instId", native)
+        bound.check_private_row(instrument)
+        expiry = private_delivery_expiry_v1(source, instrument)
+        acquisition_age_seconds_v1(acquired_at_utc=source.acquired_at_utc, now_utc=now)
+        body = dict(
+            schema="slot3_demo_delivery_funding_not_applicable.v1",
+            slot_id=closing["slot_id"],
+            account_identity=closing["account_identity"],
+            canonical_id=closing["canonical_id"],
+            native_id=native,
+            cycle_id=closing["cycle_id"],
+            decision_id=closing["decision_id"],
+            quantity=str(decision.final_quantity),
+            position_side=applied_input.selected_side.upper(),
+            currency="USDC",
+            adverse_rate_allowance="0",
+            funding_allowance_usdc="0",
+            upcoming_funding_time_ms=None,
+            contract_expiry_ms=expiry,
+            evaluated_at_utc=observation.evaluated_at_utc,
+            source_observation_digest=digest(observation.to_dict_v1()),
+            close_provision_digest=closing["digest"],
+            runtime_authorization_effect="NONE",
+        )
+        return {**body, "digest": digest(body)}
+    if (
         source.get_performed is not True
         or source.method != "GET"
         or source.http_status != 200
@@ -1437,7 +1493,8 @@ def _assess_open_slot_loss_base_v1(owner, reservation_id, observation):
     allowance = min(limit, max(Decimal(0), limit + closed_net)) + native_result * rate
     close_cost = reserved_closing_cost_v1(binding)
     funding = json.loads(binding.funding_cost_binding.receipt_json)
-    horizon_valid = int(valuation.timestamp() * 1000) < funding["upcoming_funding_time_ms"]
+    validity_end = funding.get("contract_expiry_ms", funding["upcoming_funding_time_ms"])
+    horizon_valid = int(valuation.timestamp() * 1000) < validity_end
     original_funding_provision = reserved_funding_cost_v1(binding)
     if policy.renew_open_slot_cost_reserves:
         from .open_slot_cost_renewal_v1 import effective_reserve_v1
@@ -1467,8 +1524,7 @@ def _assess_open_slot_loss_base_v1(owner, reservation_id, observation):
         remaining_allowance_before_future_costs_usdc=str(allowance),
         original_close_provision_usdc=str(reserved_closing_cost_v1(binding)),
         original_next_funding_provision_usdc=str(reserved_funding_cost_v1(binding)),
-        original_funding_horizon_valid=int(valuation.timestamp() * 1000)
-        < funding["upcoming_funding_time_ms"],
+        original_funding_horizon_valid=int(valuation.timestamp() * 1000) < validity_end,
         actual_loss_allowance_exhausted=exhausted,
         close_required=bool(close_required),
         reason="TEST_SLOT_MARK_VALUED_LOSS_ALLOWANCE_EXHAUSTED"
