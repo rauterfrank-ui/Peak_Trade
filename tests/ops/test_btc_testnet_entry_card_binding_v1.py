@@ -97,6 +97,32 @@ def test_second_btc_hit_requires_its_own_card_review(runtime_case, monkeypatch):
     with observe_instrument_card_input_v1(captured.append):
         with pytest.raises(ReservationReached, match=f"^{expected}$"):
             runtime.step_v1()
+    from src.ops.instrument_card_stream_v1 import read_instrument_card_v1, SCHEMA
+
+    card = read_instrument_card_v1(runtime.root, bound=runtime.bound, lane_id=lane, now=venue.clock)
+    assert card["schema"] == SCHEMA and card["status"] == "EVALUATED"
+    assert card["source_mode"] == "TESTNET" and card["runtime_authorization_effect"] == "NONE"
+    assert card["master_v2"]["decision"]["outcome"] == expected
+    assert card["master_v2"]["input_digest"] == captured[-1].input_digest
+    assert card["entry_review"]["card_version"] == card["version"]
+    assert card["budget"]["currency"] == "USDC" and Decimal(card["market"]["usd_per_usdc"]) > 0
+    assert card["budget"]["source_digest"] == card["entry_review"]["budget_digest"]
+    assert card["market"]["contract"]["initial_margin_rate"] == "0.1"
+    for which in ("BUY", "SELL"):
+        check = card["liquidity"][which]
+        assert check["adv_days"] == 30 and Decimal(check["spread_limit_bps"]) == 25
+        assert Decimal(check["slippage_limit_bps"]) == 50 and Decimal(
+            check["adv_participation_limit"]
+        ) == Decimal("0.1")
+        assert check["adv_sha256"] == card["sources"]["adv"]["body_sha256"]
+        assert (
+            card["budget_assessment"][which]["quantity_source"]
+            == "BUDGET_NOTIONAL_CAPACITY_BEFORE_FEES_AND_RISK"
+        )
+    stale = read_instrument_card_v1(
+        runtime.root, bound=runtime.bound, lane_id=lane, now=card["valid_until_unix"]
+    )
+    assert stale["status"] == "BLOCKED" and stale["master_v2"] is None
     assert venue.post_count == 0
     _check_opposite_flat_arm(captured[-1], expected)
 
@@ -197,7 +223,18 @@ def test_recovered_btc_first_hit_requires_retained_card(runtime_case, monkeypatc
         cold.close()
 
 
-@pytest.mark.parametrize("fault", ["empty_budget", "foreign_book", "missing_fx"])
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "empty_budget",
+        "foreign_book",
+        "missing_fx",
+        "wide_book",
+        "side_slippage",
+        "adv_participation",
+        "missing_day",
+    ],
+)
 def test_btc_missing_card_inputs_clear_first_hit(runtime_case, monkeypatch, fault):
     runtime, start, venue = runtime_case
     runtime.start_or_recover_v1(operator_start=start)
@@ -231,6 +268,22 @@ def test_btc_missing_card_inputs_clear_first_hit(runtime_case, monkeypatch, faul
         payload, received, raw = original(path, **query)
         if fault == "foreign_book" and path.endswith("/books"):
             payload["data"][0]["instId"] = "FOREIGN"
+        elif fault in ("wide_book", "side_slippage") and path.endswith("/books"):
+            # Shift valid levels by one percent of Mark, preserving the venue tick.
+            fraction = 500 if fault == "wide_book" else 100
+            shift = (venue.mark / fraction // venue.tick) * venue.tick
+            for key, sign in (("asks", 1), ("bids", -1)):
+                for level in payload["data"][0][key]:
+                    level[0] = str(
+                        Decimal(level[0])
+                        + shift * (sign if fault == "wide_book" else venue.direction)
+                    )
+        elif fault in ("adv_participation", "missing_day") and query.get("bar") == "1Dutc":
+            if fault == "missing_day":
+                payload["data"].pop()
+            else:
+                for day in payload["data"]:
+                    day[7] = "0.001"
         elif fault == "empty_budget" and path.endswith("/balance"):
             for detail in payload["data"][0]["details"]:
                 if detail["ccy"] == "USDC":
@@ -245,6 +298,25 @@ def test_btc_missing_card_inputs_clear_first_hit(runtime_case, monkeypatch, faul
         result = runtime.step_v1()
         assert result["core_status"] == "CARD_MARKET_SIDE_NOT_RELEASED"
         assert hits() == 0
+        card = json.loads((runtime.root / "instrument-cards/LANE_3/latest.json").read_bytes())[
+            "body"
+        ]
+        side = "BUY" if venue.direction == 1 else "SELL"
+        reasons = {
+            "wide_book": "ZKP_PAPER_SPREAD_LIMIT",
+            "side_slippage": "ZKP_PAPER_SLIPPAGE_LIMIT",
+            "adv_participation": "ZKP_PAPER_ADV_PARTICIPATION_LIMIT",
+        }
+        if fault in reasons:
+            assert card["status"] == "WAITING_ENTRY_CONDITIONS"
+            assert card["entry_review"]["observed_side"] == side
+            assert reasons[fault] in card["entry_review"]["sides"][side]["reasons"]
+            if fault == "wide_book":
+                assert card["entry_review"]["sides"][side]["reasons"] == ["ZKP_PAPER_SPREAD_LIMIT"]
+            opposite = "SELL" if side == "BUY" else "BUY"
+            assert card["entry_review"]["sides"][opposite]["eligible"] is (fault == "side_slippage")
+        elif fault == "missing_day":
+            assert card["entry_review"]["reasons"] == ["ZKP_PAPER_ADV_FINALIZED_DAYS_MISSING"]
     advance()
     runtime.step_v1()
     assert hits() == 1

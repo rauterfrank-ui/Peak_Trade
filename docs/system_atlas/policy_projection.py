@@ -1673,6 +1673,34 @@ SLOT3_TESTNET_MARK_CLOCK_DELTAS = {
 }
 
 
+SLOT3_TESTNET_CARD_LIQUIDITY_DELTAS = {
+    "src/ops/btc_demo_entry_card_v1.py": (
+        "f587b1e8bac332d5262923595b483f5d35c3770f1fb1a3cb7453065df6029bcc",
+        "fbcb38c7dbfddb0d5e5f0148cf9bbb7279ef3d897b11ee2a727344673c5d5705",
+    ),
+    "src/ops/btc_demo_lane3_v2.py": (
+        "2def739973f4d424f77ba47e15592d049a9c018e8a3d3be450ea61502a640fa7",
+        "a22571270791aed57239d7461403c86f2b743676aa3bb5b8b289a16b9001d772",
+    ),
+    "src/ops/btc_demo_runtime_v1.py": (
+        "2b340b36f519b7d157f8f740c3f271ace31452b26741ee715224c8735076c9d9",
+        "1beee1ace298c2ff7810d1e22dcbd7119e3826ba95874dd2a07b6e8d4ec42cd3",
+    ),
+    "src/ops/slot3_demo_card_market_v1.py": (
+        None,
+        "dfb82f01a66a27d85065f6dc23051ebc400e02a9766d299cccffd5350c1e8dee",
+    ),
+    "tests/ops/test_btc_demo_bounded_host_v1.py": (
+        "3d2567046096795aed68cd449ab0c48cfa09cfe7528c2f8ee7696714861387b6",
+        "dbafc5af28eb144f7af8231b014ad617f25897846ec8d102d9badc50d2471943",
+    ),
+    "tests/ops/test_btc_testnet_entry_card_binding_v1.py": (
+        "b2485b61a949f0c5a096080764b24c2d7db90e8cfb0d6d32292aad4553f22cdc",
+        "646ef3615eb966f327e1e1678908382b2f42b01d8059b0543c3caea65be3a70a",
+    ),
+}
+
+
 def _nonlive_path_isolation_successor(root, parent, *, full_inventory=False):
     mark_clock_successor = any(
         (root / path).is_file()
@@ -1791,6 +1819,16 @@ def _nonlive_path_isolation_successor(root, parent, *, full_inventory=False):
             for path, (before, _) in SLOT3_TESTNET_MARK_CLOCK_DELTAS.items():
                 parent.setdefault(path, before)
         parent = _exact_double_play_successor(parent, SLOT3_TESTNET_MARK_CLOCK_DELTAS)
+    card_liquidity_successor = any(
+        (root / path).is_file()
+        and (before is None or hashlib.sha256((root / path).read_bytes()).hexdigest() == after)
+        for path, (before, after) in SLOT3_TESTNET_CARD_LIQUIDITY_DELTAS.items()
+    )
+    if card_liquidity_successor:
+        if full_inventory:
+            for path, (before, _) in SLOT3_TESTNET_CARD_LIQUIDITY_DELTAS.items():
+                parent.setdefault(path, before)
+        parent = _exact_double_play_successor(parent, SLOT3_TESTNET_CARD_LIQUIDITY_DELTAS)
     return parent
 
 

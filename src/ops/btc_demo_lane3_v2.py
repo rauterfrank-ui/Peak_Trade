@@ -157,7 +157,24 @@ class OkxEeaDemoReadsV1:
             leverage_query,
             ("/api/v5/account/max-size", {"instId": self._native, "tdMode": "cross"}),
         )
-        if not private and (path, query) not in public_queries:
+        from src.ops.slot3_demo_card_market_v1 import (
+            card_book_query_v1,
+            tier_query_v1,
+            funding_history_query_v1,
+        )
+
+        public_queries += (
+            card_book_query_v1(self._native),
+            tier_query_v1(self._native),
+            funding_history_query_v1(self._native),
+        )
+        daily_candles = path == "/api/v5/market/candles"
+        if daily_candles:
+            from src.ops.slot3_demo_card_market_v1 import adv_query_v1, card_policy_v1
+
+            if (path, query) != adv_query_v1(self._native, card_policy_v1()):
+                raise ValueError("BTC_DEMO_GET_PATH_FORBIDDEN")
+        if not private and not daily_candles and (path, query) not in public_queries:
             raise ValueError("BTC_DEMO_GET_PATH_FORBIDDEN")
         endpoint = path + (f"?{urlencode(query)}" if query else "")
         headers = {
@@ -181,7 +198,7 @@ class OkxEeaDemoReadsV1:
             not isinstance(payload, dict)
             or payload.get("code") != "0"
             or not isinstance(payload.get("data"), list)
-            or any(not isinstance(row, dict) for row in payload["data"])
+            or any(not isinstance(row, list if daily_candles else dict) for row in payload["data"])
         ):
             raise ValueError("BTC_DEMO_GET_RESPONSE_UNPROVEN")
         return payload, acquired_at, body

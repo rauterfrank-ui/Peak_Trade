@@ -86,6 +86,17 @@ class DemoVenue:
             return deepcopy(self.payloads["balance"]["data"])
         if path.endswith("/account/instruments"):
             return deepcopy(self.payloads["instruments"]["data"])
+        if path.endswith("/position-tiers"):
+            return [
+                dict(
+                    instFamily=self.native.rsplit("-", 1)[0],
+                    tier="1",
+                    maxSz="1000",
+                    imr="0.1",
+                    mmr="0.05",
+                    maxLever="10",
+                )
+            ]
         if path.endswith("/public/instruments"):
             return [
                 dict(
@@ -122,6 +133,22 @@ class DemoVenue:
         if path.endswith("/history-mark-price-candles"):
             return self.candles(mark=True)
         if path.endswith("/candles"):
+            if query.get("bar") == ["1Dutc"]:
+                terms = self.payloads["instruments"]["data"][0]
+                base = Decimal("10000") * Decimal(terms["ctVal"]) * Decimal(terms["ctMult"])
+                day = 86_400_000
+                midnight = int(self.clock * 1000) // day * day
+                return [
+                    [
+                        str(midnight - offset * day),
+                        *(str(self.mark),) * 4,
+                        "10000",
+                        str(base),
+                        str(base * self.mark),
+                        "1",
+                    ]
+                    for offset in range(1, int(query["limit"][0]))
+                ]
             return self.candles()
         if path.endswith("/mark-price"):
             return [
@@ -154,6 +181,15 @@ class DemoVenue:
             ]
         if path.endswith("/open-interest"):
             return [dict(instId=self.native, oi="200", oiCcy="200", ts=str(int(self.clock * 1000)))]
+        if path.endswith("/funding-rate-history"):
+            return [
+                dict(
+                    instId=self.native,
+                    instType="FUTURES",
+                    realizedRate="0.0001",
+                    fundingTime=str((int(self.clock) // 3600) * 3600000),
+                )
+            ]
         if path.endswith("/funding-rate"):
             rows = deepcopy(self.payloads["funding"]["data"])
             rows[0].update(
