@@ -1701,6 +1701,18 @@ SLOT3_TESTNET_CARD_LIQUIDITY_DELTAS = {
 }
 
 
+SLOT3_TESTNET_SIDESTATE_DELTAS = {
+    "src/ops/first_entry_mark_clock_v2.py": (
+        "4268ab2731d9ed40432dfc6eebb9b8cb7038698c93dfb98be712ca4950679e07",
+        "86e5246913ed2b4e491a37f9b89072e0bf54e66300548fd3e69909c7cc45cad7",
+    ),
+    "tests/ops/test_btc_testnet_entry_card_binding_v1.py": (
+        "646ef3615eb966f327e1e1678908382b2f42b01d8059b0543c3caea65be3a70a",
+        "071ac423baa9600838779c16e823db54fd670c9bd71e8106444126ca4e3d7b63",
+    ),
+}
+
+
 def _nonlive_path_isolation_successor(root, parent, *, full_inventory=False):
     mark_clock_successor = any(
         (root / path).is_file()
@@ -1829,6 +1841,12 @@ def _nonlive_path_isolation_successor(root, parent, *, full_inventory=False):
             for path, (before, _) in SLOT3_TESTNET_CARD_LIQUIDITY_DELTAS.items():
                 parent.setdefault(path, before)
         parent = _exact_double_play_successor(parent, SLOT3_TESTNET_CARD_LIQUIDITY_DELTAS)
+        if any(
+            (root / path).is_file()
+            and hashlib.sha256((root / path).read_bytes()).hexdigest() == after
+            for path, (_, after) in SLOT3_TESTNET_SIDESTATE_DELTAS.items()
+        ):
+            parent = _exact_double_play_successor(parent, SLOT3_TESTNET_SIDESTATE_DELTAS)
     return parent
 
 
