@@ -1481,8 +1481,40 @@ SLOT3_RANKED_DELIVERY_DELTAS = {
 }
 
 
+SLOT3_MANUAL_CLOSE_DELTAS = {
+    "scripts/ops/reconcile_slot3_manual_close_v1.py": (
+        None,
+        "16efb386c4f4a58f79dcd5b7e93671e0fd4028b50b38603ff233b9587ffa2a42",
+    ),
+    "src/ops/btc_demo_budget_owner_v3.py": (
+        "85846462c1276ab272acdcaacf469d61ca7550caf89fe3f48c832fbcf1c05681",
+        "f6785d4304c56cc60866026c3f012cb2523f65dda823f445bcd346b970a5ef4a",
+    ),
+    "src/ops/btc_demo_manual_close_v1.py": (
+        None,
+        "b52f4922e1c6806a3cc4ee1441eaa3c77e6491f54c3895a68b7398f1e96d61ac",
+    ),
+    "src/ops/btc_demo_runtime_v1.py": (
+        "6a2470d91f046f4724ac2e6fa85c4f33296fa1eae4d0c76c8546e60d71ad0d03",
+        "07788fe0e2a907e7bea2343017b20900bd73fd3d323a64e823573ade38cfc636",
+    ),
+    "src/ops/btc_demo_session_control_v1.py": (
+        "6857e344ae2c46c1f39c21fc8eea7e6be5897ebb2fae96ee5c06b07779644e2d",
+        "7ceb0477d6c7ff616a0a8daab313db7f93df5360660c24c84ab21ea2ed65559c",
+    ),
+    "tests/ops/test_btc_demo_manual_close_v1.py": (
+        None,
+        "5ed5095412fe5dfe2bdbd73ab0747405c87be86d7b62e4a34dc2ac18d4551394",
+    ),
+}
+
+
 def _nonlive_path_isolation_successor(root, parent):
-    ranked_delivery_successor = all(
+    manual_close_successor = all(
+        (root / path).is_file() and hashlib.sha256((root / path).read_bytes()).hexdigest() == after
+        for path, (_, after) in SLOT3_MANUAL_CLOSE_DELTAS.items()
+    )
+    ranked_delivery_successor = manual_close_successor or all(
         (root / path).is_file() and hashlib.sha256((root / path).read_bytes()).hexdigest() == after
         for path, (_, after) in SLOT3_RANKED_DELIVERY_DELTAS.items()
     )
@@ -1560,6 +1592,8 @@ def _nonlive_path_isolation_successor(root, parent):
         parent = _exact_double_play_successor(parent, SLOT3_DEMO_PRIOR_SESSION_DELTAS)
     if ranked_delivery_successor:
         parent = _exact_double_play_successor(parent, SLOT3_RANKED_DELIVERY_DELTAS)
+    if manual_close_successor:
+        parent = _exact_double_play_successor(parent, SLOT3_MANUAL_CLOSE_DELTAS)
     return parent
 
 
