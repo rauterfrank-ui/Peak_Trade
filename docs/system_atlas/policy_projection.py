@@ -1809,6 +1809,18 @@ SLOT3_TESTNET_PORT_NOTICE_DELTAS = {
 }
 
 
+SLOT3_TESTNET_PRE_MARK_CLOSE_DELTAS = {
+    "src/ops/btc_demo_manual_close_v1.py": (
+        "b52f4922e1c6806a3cc4ee1441eaa3c77e6491f54c3895a68b7398f1e96d61ac",
+        "7ed47d537a8eb5d715e7d109e835fbc0b6f92dba5bf9947bbda39ed9b252b3e8",
+    ),
+    "tests/ops/test_btc_demo_manual_close_v1.py": (
+        "5ed5095412fe5dfe2bdbd73ab0747405c87be86d7b62e4a34dc2ac18d4551394",
+        "d644962edc0506ce58829bd215a6dbec5093553174de379b16347e57cf6efa9b",
+    ),
+}
+
+
 def _nonlive_path_isolation_successor(root, parent, *, full_inventory=False):
     mark_clock_successor = any(
         (root / path).is_file()
@@ -1972,6 +1984,17 @@ def _nonlive_path_isolation_successor(root, parent, *, full_inventory=False):
                         parent = _exact_double_play_successor(
                             parent, SLOT3_TESTNET_PORT_NOTICE_DELTAS
                         )
+                        if full_inventory:
+                            for path, (before, _) in SLOT3_TESTNET_PRE_MARK_CLOSE_DELTAS.items():
+                                parent.setdefault(path, before)
+                        if any(
+                            (root / path).is_file()
+                            and hashlib.sha256((root / path).read_bytes()).hexdigest() == after
+                            for path, (_, after) in SLOT3_TESTNET_PRE_MARK_CLOSE_DELTAS.items()
+                        ):
+                            parent = _exact_double_play_successor(
+                                parent, SLOT3_TESTNET_PRE_MARK_CLOSE_DELTAS
+                            )
     return parent
 
 
