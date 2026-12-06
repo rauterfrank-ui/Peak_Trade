@@ -70,6 +70,7 @@ def validate_session_control_v1(owner, record):
         "RUNNING",
         "CLOSING",
         "CLOSED",
+        "MANUALLY_CLOSED",
         "COMPLETED_NO_ENTRY",
     }:
         raise ValueError("BTC_DEMO_SESSION_CONTROL_INVALID")
@@ -80,6 +81,8 @@ def validate_session_control_v1(owner, record):
         keys.add("no_entry_receipt")
     if record["phase"] == "CLOSED":
         keys.add("close_receipt")
+    if record["phase"] == "MANUALLY_CLOSED":
+        keys.update(("close_receipt", "manual_close_originals"))
     if set(record) != keys:
         raise ValueError("BTC_DEMO_SESSION_CONTROL_INVALID")
     registration = BoundedDemoSessionRegistrationV1(**record["registration"])
@@ -115,6 +118,10 @@ def validate_session_control_v1(owner, record):
         from src.ops.btc_demo_runtime_no_entry_v1 import validate_no_entry_v1
 
         validate_no_entry_v1(owner, registration, record["no_entry_receipt"])
+    if record["phase"] == "MANUALLY_CLOSED":
+        from src.ops.btc_demo_manual_close_v1 import validate_manual_close
+
+        validate_manual_close(owner, record)
     return registration
 
 
