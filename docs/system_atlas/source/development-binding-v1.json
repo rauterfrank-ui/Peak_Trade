@@ -1489,7 +1489,7 @@
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "e3ae8090a0e0452d770e23137d797e29799b604392f2c43a1abb90d55cdbf607"
+      "sha256": "5307354e5fc68082de2e81a82a24f83efa05bba9bb91e0e8eb055ffd545f1524"
     },
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.md",
@@ -1534,7 +1534,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "2478e2385ff1aaeffbff6b72ebac625e10d92ede4775f2f5cbb83059b60d0f63"
+      "sha256": "8f8e31eef1548b2edc49873f16b8c0d5959940490137f084f043031514564221"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -1739,7 +1739,7 @@
     {
       "path": "docs/system_atlas/policy_projection.py",
       "before_sha256": "b5ff5f54be5d0318df986e8569f233f8b09149822fe9c4e1f2fdaa922f2163ac",
-      "sha256": "1a2f624b701b1075ac423cb127f5cb8e96150800a5cd8e4ee59a71e075afb61c"
+      "sha256": "b8b4e655655bc69cdc6b4f3483dc1901fdfa080879ece6675c879d3b12a6612b"
     },
     {
       "path": "docs/system_atlas/source/current-files.jsonl.gz",
@@ -2215,6 +2215,11 @@
       "path": "scripts/ops/recommend_manual_only_workflows.py",
       "before_sha256": "60392fe8aa5cc720d7dbdede9fd6286ea457d80efc7713b1f1a326c2eff7c845",
       "sha256": "6ab102e0d15e5a1cd3f0df83dd895d4b73e3b3fe1b078ee9bf37ae4a180f6dd2"
+    },
+    {
+      "path": "scripts/ops/reconcile_slot3_manual_close_v1.py",
+      "before_sha256": null,
+      "sha256": "16efb386c4f4a58f79dcd5b7e93671e0fd4028b50b38603ff233b9587ffa2a42"
     },
     {
       "path": "scripts/ops/replay_ol_slot4_handoff_v1.py",
@@ -3224,7 +3229,7 @@
     {
       "path": "src/ops/btc_demo_budget_owner_v3.py",
       "before_sha256": null,
-      "sha256": "85846462c1276ab272acdcaacf469d61ca7550caf89fe3f48c832fbcf1c05681"
+      "sha256": "f6785d4304c56cc60866026c3f012cb2523f65dda823f445bcd346b970a5ef4a"
     },
     {
       "path": "src/ops/btc_demo_budget_reconciliation_host_v1.py",
@@ -3272,6 +3277,11 @@
       "sha256": "5bc601e41bf4950028aa94e060d6605a4fad7fa247bd37341d8f6e5d19371a0e"
     },
     {
+      "path": "src/ops/btc_demo_manual_close_v1.py",
+      "before_sha256": null,
+      "sha256": "b52f4922e1c6806a3cc4ee1441eaa3c77e6491f54c3895a68b7398f1e96d61ac"
+    },
+    {
       "path": "src/ops/btc_demo_net_reversal_financials_v1.py",
       "before_sha256": null,
       "sha256": "2112b894e4a36ea6e8ae57311ad64496daaa8bef90347e0ad496534db497791c"
@@ -3299,7 +3309,7 @@
     {
       "path": "src/ops/btc_demo_runtime_v1.py",
       "before_sha256": null,
-      "sha256": "6a2470d91f046f4724ac2e6fa85c4f33296fa1eae4d0c76c8546e60d71ad0d03"
+      "sha256": "07788fe0e2a907e7bea2343017b20900bd73fd3d323a64e823573ade38cfc636"
     },
     {
       "path": "src/ops/btc_demo_session_close_reconciliation_v1.py",
@@ -3319,7 +3329,7 @@
     {
       "path": "src/ops/btc_demo_session_control_v1.py",
       "before_sha256": null,
-      "sha256": "6857e344ae2c46c1f39c21fc8eea7e6be5897ebb2fae96ee5c06b07779644e2d"
+      "sha256": "7ceb0477d6c7ff616a0a8daab313db7f93df5360660c24c84ab21ea2ed65559c"
     },
     {
       "path": "src/ops/btc_demo_testnet_entry_reservation_v1.py",
@@ -6155,6 +6165,11 @@
       "path": "tests/ops/test_btc_demo_lane3_v2.py",
       "before_sha256": null,
       "sha256": "2b00a14b587f44f119722c45e237ee9dd7f399d2354181fcda6cb4b30bf51504"
+    },
+    {
+      "path": "tests/ops/test_btc_demo_manual_close_v1.py",
+      "before_sha256": null,
+      "sha256": "5ed5095412fe5dfe2bdbd73ab0747405c87be86d7b62e4a34dc2ac18d4551394"
     },
     {
       "path": "tests/ops/test_btc_demo_occupied_reconciliation_boundary_v1.py",

@@ -832,7 +832,7 @@ class BtcDemoRuntimeV1:
 
             return confirm_no_entry_v1(runtime=self)
         control = self.owner._bounded_demo_session_control
-        if control["phase"] == "CLOSED":
+        if control["phase"] in {"CLOSED", "MANUALLY_CLOSED"}:
             return dict(
                 status="CONFIRMED_CLOSED",
                 session_result=self.owner.bounded_demo_session_result_v1(),

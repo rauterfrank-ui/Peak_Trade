@@ -149,7 +149,10 @@ class BtcDemoBudgetOwnerV3(PortfolioCapitalReservationBudgetOwnerV1):
             if self._store is None or self._closed_owner or self._storage_failed:
                 raise ValueError("BTC_DEMO_SESSION_RESULT_WRITER_UNAVAILABLE")
             registration = validate_session_control_v1(self, self._bounded_demo_session_control)
-            if registration is None or self._bounded_demo_session_control["phase"] != "CLOSED":
+            if registration is None or self._bounded_demo_session_control["phase"] not in {
+                "CLOSED",
+                "MANUALLY_CLOSED",
+            }:
                 raise ValueError("BTC_DEMO_CONFIRMED_SESSION_CLOSE_REQUIRED")
             receipt = self._bounded_demo_session_control["close_receipt"]
             reversals = self._live_net_reversal_bookings.get(receipt["reservation_id"], ())
