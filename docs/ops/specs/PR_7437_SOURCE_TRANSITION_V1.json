@@ -1,25 +1,21 @@
 {
   "schema": "peaktrade.exact_source_transition.v1",
-  "pull_request": 7613,
-  "candidate_source_commit": "5321a723824de15636771c6e9a3ff7fb31bf0660",
+  "pull_request": 7615,
+  "candidate_source_commit": "fc8be516a76c8ac6cb74931730fe97c8ef744d26",
   "runtime_authorization_effect": "NONE",
-  "operating_delta_sha256": "412eb79c12db6a8aada6173ae80ec10c3657d51d73bf641003035c0bd8fff8be",
+  "operating_delta_sha256": "20331786dd5739710d816ab29c7cdeaf936fbd8bc8c55bf88c51fbe3fde01a7f",
   "operating_paths": [
     "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
     "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
     "docs/system_atlas/policy_projection.py",
-    "scripts/ops/inspect_slot3_demo_nomination_v1.py",
-    "src/ops/slot3_demo_ranked_binding_v1.py",
-    "src/ops/slot3_testnet_candidate_v1.py",
-    "tests/ops/test_slot3_demo_ranked_binding_v1.py"
+    "src/ops/btc_demo_runtime_v1.py",
+    "tests/ops/test_slot3_ranked_xperp_session_v1.py"
   ],
-  "n1_delta_sha256": "eddee291a0c5d08cf76eb2a128ffc3e73278e547f48e4dd2d7f6d06161894cfc",
+  "n1_delta_sha256": "fd465dc1c4fbf28f8a53df6090084998bcca1610c56f3726912a1ac7fe01e8a2",
   "n1_paths": [
     "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
     "docs/system_atlas/policy_projection.py",
-    "scripts/ops/inspect_slot3_demo_nomination_v1.py",
-    "src/ops/slot3_demo_ranked_binding_v1.py",
-    "src/ops/slot3_testnet_candidate_v1.py",
-    "tests/ops/test_slot3_demo_ranked_binding_v1.py"
+    "src/ops/btc_demo_runtime_v1.py",
+    "tests/ops/test_slot3_ranked_xperp_session_v1.py"
   ]
 }
