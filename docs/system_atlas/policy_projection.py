@@ -1797,6 +1797,18 @@ SLOT3_TESTNET_N1_ADVANCE_DELTAS = {
 }
 
 
+SLOT3_TESTNET_PORT_NOTICE_DELTAS = {
+    "src/ops/slot3_demo_mark_stream_v1.py": (
+        "98bf1919ca7f0511828905f45fae32532be1080903a7da55033d0736d300ae00",
+        "3eef4625360bf93bf09addc3a84edd2b00582276d2fd137c8baa5a7d77304daa",
+    ),
+    "tests/ops/test_slot3_demo_mark_stream_v1.py": (
+        "dbc06b47f208cab1d0dcf281dd0ca5ed5efce9b744e278fabe1a7920aabe7e08",
+        "740b4592087f62d7ba4a9aca1ecb49f6b12ee17ca0e9e0ffb040874cf9ff1b14",
+    ),
+}
+
+
 def _nonlive_path_isolation_successor(root, parent, *, full_inventory=False):
     mark_clock_successor = any(
         (root / path).is_file()
@@ -1952,6 +1964,14 @@ def _nonlive_path_isolation_successor(root, parent, *, full_inventory=False):
                     for path, (_, after) in SLOT3_TESTNET_N1_ADVANCE_DELTAS.items()
                 ):
                     parent = _exact_double_play_successor(parent, SLOT3_TESTNET_N1_ADVANCE_DELTAS)
+                    if any(
+                        (root / path).is_file()
+                        and hashlib.sha256((root / path).read_bytes()).hexdigest() == after
+                        for path, (_, after) in SLOT3_TESTNET_PORT_NOTICE_DELTAS.items()
+                    ):
+                        parent = _exact_double_play_successor(
+                            parent, SLOT3_TESTNET_PORT_NOTICE_DELTAS
+                        )
     return parent
 
 

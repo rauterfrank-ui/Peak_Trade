@@ -1494,7 +1494,7 @@
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "052cdbed79b8c1de92856aff17678c2d5b2d0613e180d3a4b5b30d031609a276"
+      "sha256": "d895de3cd0f1fb1286ba96c29ec5281a4cc1b9ed122e89898bdb534f6017e15f"
     },
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.md",
@@ -1539,7 +1539,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "e979c6578b850921f9f50a330bd569d06922e44829c666ec3ffda43783ae1710"
+      "sha256": "47191b9ac00fa5f55f40a71ad4ba9716030b977a5a04ac1165e239e924910b08"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -1744,7 +1744,7 @@
     {
       "path": "docs/system_atlas/policy_projection.py",
       "before_sha256": "b5ff5f54be5d0318df986e8569f233f8b09149822fe9c4e1f2fdaa922f2163ac",
-      "sha256": "82b5fd9742541ce6dbbe04642fed9379f7d3de63a2cd1894eefcbbc32075ce96"
+      "sha256": "46b9bb99a41669f1d84e69e5492c37dedbe2cbeb2eed74d0be52b839774a4bf1"
     },
     {
       "path": "docs/system_atlas/source/current-files.jsonl.gz",
@@ -4979,7 +4979,7 @@
     {
       "path": "src/ops/slot3_demo_mark_stream_v1.py",
       "before_sha256": null,
-      "sha256": "98bf1919ca7f0511828905f45fae32532be1080903a7da55033d0736d300ae00"
+      "sha256": "3eef4625360bf93bf09addc3a84edd2b00582276d2fd137c8baa5a7d77304daa"
     },
     {
       "path": "src/ops/slot3_demo_minimum_lot_v1.py",
@@ -7409,7 +7409,7 @@
     {
       "path": "tests/ops/test_slot3_demo_mark_stream_v1.py",
       "before_sha256": null,
-      "sha256": "dbc06b47f208cab1d0dcf281dd0ca5ed5efce9b744e278fabe1a7920aabe7e08"
+      "sha256": "740b4592087f62d7ba4a9aca1ecb49f6b12ee17ca0e9e0ffb040874cf9ff1b14"
     },
     {
       "path": "tests/ops/test_slot3_demo_permission_rejection_v1.py",

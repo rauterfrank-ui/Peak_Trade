@@ -21,6 +21,13 @@ from tests.ops.test_slot3_ranked_xperp_session_v1 import (
 from tests.ops.test_btc_demo_bounded_host_v1 import digest, run_btc_demo_bounded_host_v1
 
 
+# Captured OKX Demo control frame, SHA-256 e60f80e76ae1f99242eb3a5a65ac8529103b7b6f3b75ef0f2554910d72ce3d03.
+PORT_NOTICE = (
+    b'{"event":"notice","msg":"WebSocket port 8443 will be retired soon. '
+    b'Please migrate to port 443.","code":"64010","connId":"7d2594c0"}'
+)
+
+
 def acknowledge(stream):
     stream.connect_generation_v1()
     for channel in ("books5", "mark-price"):
@@ -64,6 +71,7 @@ def test_two_flips_from_queued_demo_marks_and_terminal_readback(
     class RecordedStream(Slot3DemoMarkStreamV1):
         def start_v1(self):
             acknowledge(self)
+            self.accept_frame_v1(PORT_NOTICE)
             if self.overlap:
                 oldclock = venue.clock
                 venue.clock = self.overlap[0] / 1000
@@ -308,6 +316,13 @@ def test_registered_inbox_recovers_inflight_and_fences_gap(runtime_case):
     stream = Slot3DemoMarkStreamV1(**args)
     price = venue.mark
     try:
+        stream.connect_generation_v1()
+        stream.accept_frame_v1(PORT_NOTICE)
+        assert not stream.ack and stream.pending == 0 and stream.book is None
+        for changes in ({"event": "error"}, {"code": "64011"}, {"data": [{}]}):
+            frame = dict(json.loads(PORT_NOTICE), **changes)
+            with pytest.raises(ValueError, match="SLOT3_PUSH_FRAME_SHAPE"):
+                stream.accept_frame_v1(json.dumps(frame))
         acknowledge(stream)
         frames(stream, venue, price)
         expected = stream.next_v1(0)
