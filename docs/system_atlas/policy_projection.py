@@ -1821,6 +1821,18 @@ SLOT3_TESTNET_PRE_MARK_CLOSE_DELTAS = {
 }
 
 
+SLOT3_TESTNET_ENTRY_ROUNDING_DELTAS = {
+    "src/ops/btc_demo_manual_close_v1.py": (
+        "7ed47d537a8eb5d715e7d109e835fbc0b6f92dba5bf9947bbda39ed9b252b3e8",
+        "162c04692865d784aa131c7237a35beff5eedc45c95ad00200835e02c917588b",
+    ),
+    "tests/ops/test_btc_demo_manual_close_v1.py": (
+        "d644962edc0506ce58829bd215a6dbec5093553174de379b16347e57cf6efa9b",
+        "e0743013f03727701cb4e16dbc37e7997a66bc9fd8a07ba9fab4d5cb3de4b963",
+    ),
+}
+
+
 def _nonlive_path_isolation_successor(root, parent, *, full_inventory=False):
     mark_clock_successor = any(
         (root / path).is_file()
@@ -1987,13 +1999,22 @@ def _nonlive_path_isolation_successor(root, parent, *, full_inventory=False):
                         if full_inventory:
                             for path, (before, _) in SLOT3_TESTNET_PRE_MARK_CLOSE_DELTAS.items():
                                 parent.setdefault(path, before)
-                        if any(
+                        entry_rounding = any(
+                            (root / path).is_file()
+                            and hashlib.sha256((root / path).read_bytes()).hexdigest() == after
+                            for path, (_, after) in SLOT3_TESTNET_ENTRY_ROUNDING_DELTAS.items()
+                        )
+                        if entry_rounding or any(
                             (root / path).is_file()
                             and hashlib.sha256((root / path).read_bytes()).hexdigest() == after
                             for path, (_, after) in SLOT3_TESTNET_PRE_MARK_CLOSE_DELTAS.items()
                         ):
                             parent = _exact_double_play_successor(
                                 parent, SLOT3_TESTNET_PRE_MARK_CLOSE_DELTAS
+                            )
+                        if entry_rounding:
+                            parent = _exact_double_play_successor(
+                                parent, SLOT3_TESTNET_ENTRY_ROUNDING_DELTAS
                             )
     return parent
 

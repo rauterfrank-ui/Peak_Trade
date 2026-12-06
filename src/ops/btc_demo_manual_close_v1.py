@@ -5,6 +5,7 @@ from contextlib import closing
 from copy import deepcopy
 from dataclasses import asdict, replace
 from decimal import Decimal
+from fractions import Fraction
 from hashlib import sha256
 import json
 import sqlite3
@@ -213,6 +214,40 @@ def order_fill(data, native, order_id, side, quantity, reducing):
     return order, fills
 
 
+def entry_price_matches(opening, history_price, position, fills):
+    order_price = Decimal(opening["avgPx"])
+    history_price = Decimal(history_price)
+    if order_price == history_price:
+        return True
+
+    # Observed OKX discrepancy on a multi-fill BTC dated future. Anchor the
+    # order average to the fills and the original authenticated open position.
+    if not (
+        opening["instId"].startswith("BTC-USD_UM-")
+        and len(fills) > 1
+        and order_price.as_tuple().exponent == history_price.as_tuple().exponent == -16
+        and order_price == Decimal(position["avgPx"])
+        and order_price > 0
+        and history_price > 0
+    ):
+        return False
+    scale = 10**16
+    units = Fraction(order_price) * scale
+    if abs(units - Fraction(history_price) * scale) != 1:
+        return False
+    total = Fraction(0)
+    quantity = Fraction(0)
+    for fill in fills:
+        price = Fraction(Decimal(fill["fillPx"]))
+        size = Fraction(Decimal(fill["fillSz"]))
+        if price <= 0 or size <= 0:
+            return False
+        total += price * size
+        quantity += size
+    average_units = total * scale / quantity
+    return average_units.denominator != 1 and round(average_units) == units
+
+
 def prove(owner, control, packet, close_id, revision):
     rid, link, entry_id = entry(owner)
     reg = control["registration"]
@@ -267,7 +302,7 @@ def prove(owner, control, packet, close_id, revision):
         and min(int(f["fillTime"]) for f in fills) == int(row["cTime"])
         and int(position["uTime"]) < min(int(f["fillTime"]) for f in exits)
         and max(int(f["fillTime"]) for f in exits) == int(row["uTime"]) <= first.timestamp() * 1000
-        and Decimal(opening["avgPx"]) == Decimal(row["openAvgPx"])
+        and entry_price_matches(opening, row["openAvgPx"], position, fills)
         and Decimal(closing["avgPx"]) == Decimal(row["closeAvgPx"]),
         "POSITION_EPISODE",
     )
