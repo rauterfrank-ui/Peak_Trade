@@ -1629,8 +1629,57 @@ SLOT3_DEMO_ZERO_VOLUME_DELTAS = {
 }
 
 
-def _nonlive_path_isolation_successor(root, parent):
-    zero_volume_successor = all(
+SLOT3_TESTNET_MARK_CLOCK_DELTAS = {
+    "scripts/ops/inspect_slot3_demo_scope_v1.py": (
+        None,
+        "89fdf3ca1d5975cab1e1cc330c45924b0db22cda386324a505d78ae2de1be7e9",
+    ),
+    "scripts/ops/run_btc_demo_bounded_host_v1.py": (
+        "da19f566ed5fee4e1539bd0441507be3f17aa0d65bcea0180d5a35dd6512e6ea",
+        "73e0a4b40564dab1928e64399328bf12d82d7459b19f4b9f82fa62d46b07d7ea",
+    ),
+    "src/ops/btc_demo_bounded_host_v1.py": (
+        "ece4f329be234e41f9c9fe403ad6dbabc66935e8c7af93ba71c36f2fbb243618",
+        "2e35dfc252ef40f6eb9343056803dcb74877ca1a826ab6f3a94971c250a4cfa5",
+    ),
+    "src/ops/btc_demo_entry_card_v1.py": (
+        "b0224ac96642473b1c01526401a129c026a338ad32e7a852d136870fa2bc73a8",
+        "f587b1e8bac332d5262923595b483f5d35c3770f1fb1a3cb7453065df6029bcc",
+    ),
+    "src/ops/btc_demo_runtime_v1.py": (
+        "1dbd0a590a3751983c5cf8d1875b04a7e42b75a06a4d4c64eb53b84ca68c454e",
+        "2b340b36f519b7d157f8f740c3f271ace31452b26741ee715224c8735076c9d9",
+    ),
+    "src/ops/first_entry_mark_clock_v2.py": (
+        "b6c0ba39de6df8027bfa365724630aff13a28ba7948522617d76d23fe1a39ea1",
+        "4268ab2731d9ed40432dfc6eebb9b8cb7038698c93dfb98be712ca4950679e07",
+    ),
+    "src/ops/slot3_demo_mark_stream_v1.py": (
+        None,
+        "98bf1919ca7f0511828905f45fae32532be1080903a7da55033d0736d300ae00",
+    ),
+    "src/ops/slot3_demo_observation_v1.py": (
+        None,
+        "b789c2f1d8accf1e4c5eff0e992d9827034deefacb7049e58ee2879d5493846a",
+    ),
+    "tests/ops/test_slot3_demo_mark_stream_v1.py": (
+        None,
+        "54c40f17bed37b3deb9e682f7500bfb6db59f8019c7413f424460ab35120b4e3",
+    ),
+    "tests/ops/test_slot3_ranked_xperp_session_v1.py": (
+        "f8f0712e5c129130296b2507d03fe9abdd518af54f4e4151bcd19b99bc2ecdb9",
+        "c3fc22c6ca4da433b0fd8607b218dca60310c3ffc658dc14b35bb62b6a524766",
+    ),
+}
+
+
+def _nonlive_path_isolation_successor(root, parent, *, full_inventory=False):
+    mark_clock_successor = any(
+        (root / path).is_file()
+        and (before is None or hashlib.sha256((root / path).read_bytes()).hexdigest() == after)
+        for path, (before, after) in SLOT3_TESTNET_MARK_CLOCK_DELTAS.items()
+    )
+    zero_volume_successor = mark_clock_successor or all(
         (root / path).is_file() and hashlib.sha256((root / path).read_bytes()).hexdigest() == after
         for path, (_, after) in SLOT3_DEMO_ZERO_VOLUME_DELTAS.items()
     )
@@ -1737,6 +1786,11 @@ def _nonlive_path_isolation_successor(root, parent):
         parent = _exact_double_play_successor(parent, SLOT3_MANUAL_SESSION_SELECTION_DELTAS)
     if zero_volume_successor:
         parent = _exact_double_play_successor(parent, SLOT3_DEMO_ZERO_VOLUME_DELTAS)
+    if mark_clock_successor:
+        if full_inventory:
+            for path, (before, _) in SLOT3_TESTNET_MARK_CLOCK_DELTAS.items():
+                parent.setdefault(path, before)
+        parent = _exact_double_play_successor(parent, SLOT3_TESTNET_MARK_CLOCK_DELTAS)
     return parent
 
 
@@ -1834,7 +1888,7 @@ def _uses_double_play_policy_bundle(root: Path) -> bool:
                 expected.setdefault(path, before)
             expected = _exact_double_play_successor(expected, TESTNET_BOUNDED_HOST_REVIEW_DELTAS)
     expected = _live_mode_isolation_successor(root, expected)
-    expected = _nonlive_path_isolation_successor(root, expected)
+    expected = _nonlive_path_isolation_successor(root, expected, full_inventory=True)
     actual = {}
     for path in expected:
         source = root / path

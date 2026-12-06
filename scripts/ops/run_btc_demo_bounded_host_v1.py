@@ -18,6 +18,7 @@ from src.ops.btc_demo_kill_switch_v1 import require_active_demo_gate_v1, slot3_d
 from src.ops.nonlive_write_paths_v1 import require_nonlive_write_paths_v1
 from src.ops.btc_demo_bounded_host_v1 import (
     BtcDemoHostStartV1,
+    SLOT3_EVENT_CONFIG,
     run_btc_demo_bounded_host_v1,
     validate_btc_demo_host_config_v1,
 )
@@ -70,6 +71,12 @@ def prepare_btc_demo_host_v1(config, *, require_integrated_source=False):
             blockers.append("BTC_DEMO_PREPARED_REPOSITORY_REVISION_CHANGED")
     except (ValueError, RuntimeError) as exc:
         blockers.append(type(exc).__name__ + ":" + str(exc))
+    event_clock = config["schema"] == SLOT3_EVENT_CONFIG
+    if event_clock:
+        from importlib.util import find_spec
+
+        if find_spec("websocket") is None:
+            blockers.append("SLOT3_DEMO_WEBSOCKET_DEPENDENCY_REQUIRED")
     if require_integrated_source and blockers:
         raise ValueError("BTC_DEMO_SOURCE_INTEGRATION_REQUIRED:" + ";".join(blockers))
     return dict(
@@ -90,6 +97,8 @@ def prepare_btc_demo_host_v1(config, *, require_integrated_source=False):
         session_started=False,
         orders_sent=0,
         entry_waits_for_original_core=True,
+        initial_direction_source="FINALIZED_PT1M_MARK_CLOSES",
+        occupied_market_source="DEMO_PUBLIC_WS_MARK_AND_BOOKS5" if event_clock else "DEMO_REST",
     )
 
 
@@ -126,14 +135,25 @@ def macos_demo_signer_v1(config):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, required=True)
-    parser.add_argument("--run", action="store_true")
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--run", action="store_true")
+    action.add_argument(
+        "--prepare-event-clock",
+        action="store_true",
+        help="Print a Slot 3 v2 configuration and its offline preparation receipt.",
+    )
     parser.add_argument("--operator-start", type=Path)
     args = parser.parse_args(argv)
     config = json.loads(args.config.read_bytes())
     if not args.run:
         if args.operator_start is not None:
             parser.error("--operator-start requires the explicit --run action")
-        print(json.dumps(prepare_btc_demo_host_v1(config), sort_keys=True))
+        if args.prepare_event_clock:
+            config = dict(config, schema=SLOT3_EVENT_CONFIG)
+            receipt = prepare_btc_demo_host_v1(config)
+            print(json.dumps(dict(prepared_config=config, preparation=receipt), sort_keys=True))
+        else:
+            print(json.dumps(prepare_btc_demo_host_v1(config), sort_keys=True))
         return 0
     if args.operator_start is None:
         parser.error("--run requires an explicit --operator-start record")

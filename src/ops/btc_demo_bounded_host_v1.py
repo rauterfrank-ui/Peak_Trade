@@ -20,6 +20,9 @@ from src.ops.canonical_durable_authorization_lifecycle_and_revocation_v1.atomic_
 )
 
 
+SLOT3_EVENT_CONFIG = "btc_demo_bounded_host_preparation.v2"
+
+
 @dataclass(frozen=True)
 class BtcDemoHostStartV1:
     session_id: str
@@ -92,7 +95,7 @@ def validate_btc_demo_host_config_v1(config):
     }:
         raise ValueError("BTC_DEMO_BOUNDED_CONFIG_SHAPE_INVALID")
     if (
-        config["schema"] != "btc_demo_bounded_host_preparation.v1"
+        config["schema"] not in {"btc_demo_bounded_host_preparation.v1", SLOT3_EVENT_CONFIG}
         or config["signer_service"] != "PeakTrade-Slot3-Demo-BTC"
         or config["signer_fields"]
         != {"api_key": "api-key", "api_secret": "secret", "passphrase": "passphrase"}
@@ -196,7 +199,12 @@ def _run_bound_v1(runtime, operator_start, config, clock, sleep):
             now = clock()
             if not math.isfinite(now) or now < started:
                 raise ValueError("BTC_DEMO_BOUNDED_HOST_CLOCK_REVERSED")
-            if now < deadline:
+            if now < deadline and not (
+                config["schema"] == SLOT3_EVENT_CONFIG
+                and runtime.occupied_stream_ready_v1()
+                and previous["status"]
+                in {"OCCUPIED", "WAITING_FOR_DEMO_MARK", "AWAITING_CONFIRMED_NET_REVERSAL"}
+            ):
                 sleep(min(config["processing_poll_seconds"], deadline - now))
         save("CLOSING_SESSION")
         while clock() < deadline + config["close_confirmation_timeout_seconds"]:
