@@ -30,7 +30,8 @@ from src.ops.productive_futures_ranking_producer_v1.persistence_v1 import (
     load_and_validate_ranking_snapshot_v1,
 )
 from src.ops.slot3_testnet_candidate_v1 import nominate_slot3_demo_contract_v1
-from src.ops.btc_demo_runtime_v1 import fixed_demo_pin_v1
+from src.ops.btc_demo_runtime_v1 import configured_demo_bound_v1
+from src.ops.slot3_demo_ranked_binding_v1 import nomination_pin_v1
 from src.ops.portfolio_capital_reservation_budget_v1.durable_store_v1 import digest
 
 
@@ -38,7 +39,7 @@ def prepare_selected_slot3_demo_v1(*, config, candidate, revision, ranking_diges
     """Compare the nomination with the exact identity accepted by the Demo host."""
     if config["repository_sha"] != revision:
         raise ValueError("SLOT3_DEMO_NOMINATION_REVISION_MISMATCH")
-    bound = fixed_demo_pin_v1(config["fixed_pin"])
+    bound = configured_demo_bound_v1(config)
     identity = (candidate.canonical_instrument_id, candidate.venue_native_id)
     if identity != (bound.instrument_id, bound.venue_native_id):
         return dict(
@@ -46,6 +47,13 @@ def prepare_selected_slot3_demo_v1(*, config, candidate, revision, ranking_diges
             selected_native_id=candidate.venue_native_id,
             configured_native_id=bound.venue_native_id,
         )
+    pin = config["fixed_pin"]
+    if "receipt" in pin and (
+        pin["receipt"]["ranking_digest"] != ranking_digest
+        or pin["receipt"]["topology_digest"] != topology_digest
+        or pin["receipt"]["candidate"] != candidate.to_dict()
+    ):
+        raise ValueError("SLOT3_DEMO_PREPARATION_BINDING_CHANGED")
     host = prepare_btc_demo_host_v1(config)
     if (host["lane_id"], host["native_id"], host["repository_sha"], host["config_digest"]) != (
         "LANE_3",
@@ -149,6 +157,16 @@ def main():
         authority="NONE",
     )
     if args.prepare:
+        config = dict(
+            config,
+            fixed_pin=nomination_pin_v1(
+                nomination,
+                ranking=rank.snapshot,
+                topology_digest=result["topology_digest"],
+                config=config,
+            ),
+        )
+        result["prepared_pin"] = config["fixed_pin"]
         result["preparation"] = prepare_selected_slot3_demo_v1(
             config=config,
             candidate=selected,

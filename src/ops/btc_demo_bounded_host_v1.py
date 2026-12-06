@@ -38,6 +38,7 @@ class BtcDemoHostStartV1:
 
     def validate_v1(self, *, config, now_unix, existing_registration=None):
         from src.ops.btc_demo_session_control_v1 import utc_v1
+        from src.ops.slot3_demo_ranked_binding_v1 import KIND, ranked_demo_bound_v1
 
         if (
             self.action != "START_BOUNDED_SLOT3_TESTNET"
@@ -49,6 +50,12 @@ class BtcDemoHostStartV1:
             or self.duration_seconds != 3600
             or self.close_open_position_at_end is not True
             or not math.isfinite(now_unix)
+        ):
+            raise ValueError("BTC_DEMO_BOUNDED_START_SCOPE_MISMATCH")
+        pin = config.get("fixed_pin", {})
+        if (
+            pin.get("kind") == KIND
+            and ranked_demo_bound_v1(pin, config=config).venue_native_id != self.native_id
         ):
             raise ValueError("BTC_DEMO_BOUNDED_START_SCOPE_MISMATCH")
         issued, expires = (

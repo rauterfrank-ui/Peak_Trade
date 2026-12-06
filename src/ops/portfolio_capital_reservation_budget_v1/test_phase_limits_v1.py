@@ -396,10 +396,14 @@ def require_btc_testnet_slot_scope_v1(policy, bindings=None):
         and policy.require_absolute_movement_cost_cover
     ):
         raise ValueError("BTC_TESTNET_BOUNDED_POLICY_REQUIRED")
-    if bindings is not None and (
-        set(bindings) != {"LANE_3"} or bindings["LANE_3"].venue_native_id != INSTRUMENT_SCOPE_EXACT
-    ):
-        raise ValueError("BTC_TESTNET_BOUND_LANE_AND_INSTRUMENT_REQUIRED")
+    if bindings is not None:
+        from src.ops.slot3_demo_ranked_binding_v1 import validate_ranked_budget_binding_v1
+
+        if set(bindings) != {"LANE_3"} or (
+            bindings["LANE_3"].venue_native_id != INSTRUMENT_SCOPE_EXACT
+            and not validate_ranked_budget_binding_v1(bindings["LANE_3"])
+        ):
+            raise ValueError("BTC_TESTNET_BOUND_LANE_AND_INSTRUMENT_REQUIRED")
 
 
 @dataclass(frozen=True)

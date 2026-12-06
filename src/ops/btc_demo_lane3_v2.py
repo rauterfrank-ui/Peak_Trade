@@ -130,9 +130,10 @@ class _RejectRedirect(HTTPRedirectHandler):
 class OkxEeaDemoReadsV1:
     """Use an explicitly supplied Demo SecretRef signer for bounded GETs."""
 
-    def __init__(self, *, secret_reference, sign_get):
+    def __init__(self, *, secret_reference, sign_get, bound=None):
         if secret_reference != _DEMO.secret_reference or not callable(sign_get):
             raise ValueError("BTC_DEMO_SIGNER_SOURCE_REQUIRED")
+        self._native = demo_pretrade_queries_v1(bound)["instruments"][1]["instId"]
         self._sign_get = sign_get
         self._opener = build_opener(ProxyHandler({}), _RejectRedirect())
 
@@ -144,17 +145,17 @@ class OkxEeaDemoReadsV1:
         """Return the same GET's original bytes and receipt time for costing."""
         public_queries = (
             (_FX, {"instId": "USDC-USD"}),
-            ("/api/v5/market/books", {"instId": _NATIVE, "sz": "20"}),
-            ("/api/v5/public/funding-rate", {"instId": _NATIVE}),
-            ("/api/v5/public/instruments", {"instType": "FUTURES", "instId": _NATIVE}),
+            ("/api/v5/market/books", {"instId": self._native, "sz": "20"}),
+            ("/api/v5/public/funding-rate", {"instId": self._native}),
+            ("/api/v5/public/instruments", {"instType": "FUTURES", "instId": self._native}),
         )
         leverage_query = (
             "/api/v5/account/leverage-info",
-            {"instId": _NATIVE, "mgnMode": "cross"},
+            {"instId": self._native, "mgnMode": "cross"},
         )
         private = path in _PRIVATE_READS or (path, query) in (
             leverage_query,
-            ("/api/v5/account/max-size", {"instId": _NATIVE, "tdMode": "cross"}),
+            ("/api/v5/account/max-size", {"instId": self._native, "tdMode": "cross"}),
         )
         if not private and (path, query) not in public_queries:
             raise ValueError("BTC_DEMO_GET_PATH_FORBIDDEN")
@@ -199,8 +200,24 @@ BTC_DEMO_PRETRADE_QUERIES_V1 = {
 }
 
 
+def demo_pretrade_queries_v1(bound=None):
+    if bound is None or bound.venue_native_id == _NATIVE:
+        return BTC_DEMO_PRETRADE_QUERIES_V1
+    from src.ops.slot3_demo_ranked_binding_v1 import validate_ranked_budget_binding_v1
+
+    if not validate_ranked_budget_binding_v1(bound):
+        raise ValueError("SLOT3_DEMO_BOUND_QUERY_SCOPE_REQUIRED")
+    native = bound.venue_native_id
+    family = native.rsplit("-", 1)[0]
+    replacements = {"instId": native, "instFamily": family}
+    return {
+        name: (path, {key: replacements.get(key, value) for key, value in query.items()})
+        for name, (path, query) in BTC_DEMO_PRETRADE_QUERIES_V1.items()
+    }
+
+
 def read_btc_demo_pretrade_sources_v1(
-    *, reads, expected_uid, decision_epoch, cycle_id, clock, original_response_sink=None
+    *, reads, expected_uid, decision_epoch, cycle_id, clock, original_response_sink=None, bound=None
 ):
     """Acquire uncached Demo originals for one decision, without taking a budget hold."""
     from hashlib import sha256
@@ -230,7 +247,7 @@ def read_btc_demo_pretrade_sources_v1(
     context = canonical(dict(decision_epoch=decision_epoch, cycle_id=cycle_id))
     sources = {}
     previous = started
-    for key, (path, query) in BTC_DEMO_PRETRADE_QUERIES_V1.items():
+    for key, (path, query) in demo_pretrade_queries_v1(bound).items():
         payload, acquired, body = reads.read_original_v1(path, **query)
         if acquired.timestamp() < previous:
             raise ValueError("BTC_DEMO_PRETRADE_RECEIPT_CLOCK_REVERSED")
@@ -504,18 +521,28 @@ def _confirmed_first_fill(reads, identity) -> _FirstFill:
     )
 
 
-def _demo_lane_root(testnet_root):
+def _demo_lane_root(testnet_root, *, bound=None):
     root = Path(testnet_root)
     if not root.is_absolute() or root.resolve() != root:
         raise ValueError("BTC_DEMO_ISOLATED_ROOT_REQUIRED")
     profile = json.loads((root / "btc-lane3-testnet.json").read_bytes())
     lane_root = root / "testnet-state" / _LANE
+    native = _NATIVE
+    if bound is not None and bound.venue_native_id != _NATIVE:
+        from src.ops.slot3_demo_ranked_binding_v1 import validate_ranked_budget_binding_v1
+
+        if (
+            not validate_ranked_budget_binding_v1(bound)
+            or profile.get("selection_digest") != bound.selection_integrity_digest
+        ):
+            raise ValueError("SLOT3_DEMO_PROFILE_BINDING_MISMATCH")
+        native = bound.venue_native_id
     if (
         root.stat().st_uid != os.getuid()
         or root.stat().st_mode & 0o077
         or lane_root.resolve() != lane_root
         or profile["lane"] != _LANE
-        or profile["instrument"] != _NATIVE
+        or profile["instrument"] != native
         or profile["environment"] != _DEMO.runtime_mode
         or profile["roots"]["lane"] != str(lane_root)
     ):

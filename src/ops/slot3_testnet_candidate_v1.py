@@ -28,6 +28,8 @@ class Slot3DemoNominationV1:
     candidate: RankedCandidateV1
     contract: dict
     minimum_lot: dict
+    account_identity: str
+    ranking_digest: str
 
 
 def _demo_terms(instrument, row, observed, config):
@@ -137,5 +139,7 @@ def nominate_slot3_demo_contract_v1(
                     terms=terms, row=item[0], get=market_get, policy=policy
                 )
                 if minimum is not None:
-                    return Slot3DemoNominationV1(candidate, terms, minimum)
+                    return Slot3DemoNominationV1(
+                        candidate, terms, minimum, account, ranking.integrity_digest
+                    )
     raise ValueError("SLOT3_DEMO_NO_ACCOUNT_INSTRUMENT_IN_FULL_RANKING")

@@ -44,7 +44,7 @@ def _need(condition, reason):
 
 
 def _validate_sources(batch, *, budget, cycle, now):
-    queries = demo.BTC_DEMO_PRETRADE_QUERIES_V1
+    queries = demo.demo_pretrade_queries_v1(budget.bound)
     rows = deepcopy(batch["sources"])
     originals = batch["original_bodies_hex"]
     _need(rows.keys() == originals.keys() == queries.keys(), "BTC_DEMO_ORIGINAL_BATCH_REQUIRED")
@@ -98,6 +98,10 @@ def _validate_sources(batch, *, budget, cycle, now):
         and instrument.get("state") == "live",
         "BTC_DEMO_ACCOUNT_INSTRUMENT_UNAVAILABLE",
     )
+    from src.ops.slot3_demo_ranked_binding_v1 import RankedDemoBoundV1
+
+    if isinstance(budget.bound, RankedDemoBoundV1):
+        budget.bound.check_private_row(instrument)
     # Reuse the cost owner's account-specific USDC contract admission.
     cost._instrument_source_path_v1(rows["instruments"], instrument, account)
     for name in ("positions", "pending"):
@@ -151,7 +155,7 @@ def reserve_btc_demo_entry_v1(host, *, cycle, batch, movement_input, clock):
     margin, output, _, _ = build_btc_demo_capital_inputs_v1(
         rows, account=budget.account, epoch=epoch, now=now, config=account
     )
-    lane = demo._demo_lane_root(budget.root)
+    lane = demo._demo_lane_root(budget.root, bound=budget.bound)
     stamp = datetime.fromisoformat(rows["positions"].acquired_at_utc).timestamp()
     observed = PortfolioTruthSnapshotV1(
         source_id="OKX_EEA_DEMO_READ_ONLY_GET",

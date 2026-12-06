@@ -21,7 +21,7 @@ from src.ops.btc_demo_bounded_host_v1 import (
     run_btc_demo_bounded_host_v1,
     validate_btc_demo_host_config_v1,
 )
-from src.ops.btc_demo_runtime_v1 import BtcDemoRuntimeV1, fixed_demo_pin_v1
+from src.ops.btc_demo_runtime_v1 import BtcDemoRuntimeV1, configured_demo_bound_v1
 from src.ops.full_core_live_path_composition_root_v1.current_productive_actual_venue_post_baseline_v1 import (
     EXPECTED_BASELINE_ORIGIN_MAIN_SHA,
     resolve_and_assert_live_post_execution_baseline_v1,
@@ -42,7 +42,7 @@ REPO = Path(__file__).resolve().parents[2]
 
 def prepare_btc_demo_host_v1(config, *, require_integrated_source=False):
     validate_btc_demo_host_config_v1(config)
-    bound = fixed_demo_pin_v1(config["fixed_pin"])
+    bound = configured_demo_bound_v1(config)
     path = Path(config["entry_budget_policy_path"])
     if (
         not path.is_absolute()

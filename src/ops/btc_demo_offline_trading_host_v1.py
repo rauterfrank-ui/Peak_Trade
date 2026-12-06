@@ -198,7 +198,9 @@ class BtcDemoOfflineTradingHostV1:
         self.repository_sha = repository_sha
         self.config_digest = config_digest
         self.writer_session_id = writer_session_id
-        self.cursor_root = demo._demo_lane_root(budget_host.root) / "cursor" / demo._LANE
+        self.cursor_root = (
+            demo._demo_lane_root(budget_host.root, bound=budget_host.bound) / "cursor" / demo._LANE
+        )
 
     def _observation(self, value):
         _need(
@@ -338,6 +340,7 @@ class BtcDemoOfflineTradingHostV1:
         epoch = cycle.replay.intermediate.market_context.decision_time
         originals = {}
         sources = demo.read_btc_demo_pretrade_sources_v1(
+            bound=self.budget.bound,
             reads=reads,
             expected_uid=self.budget.account,
             decision_epoch=epoch,
@@ -495,7 +498,7 @@ class BtcDemoOfflineTradingHostV1:
             and cursor.instrument_id
             == replay.evidence.instrument_id
             == self.budget.bound.instrument_id
-            and cursor.venue_native_id == demo._NATIVE
+            and cursor.venue_native_id == self.budget.bound.venue_native_id
             and frame["entry"]["decision_outcome"] == cycle.decision_outcome
             and cycle.decision_outcome in {"enter_long", "enter_short"},
             "BTC_REHEARSAL_DECISION_MISMATCH",
