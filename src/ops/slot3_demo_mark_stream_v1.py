@@ -250,6 +250,15 @@ class Slot3DemoMarkStreamV1:
             raw = raw.decode("utf-8")
         received, mono = self.clock(), time.monotonic_ns()
         message = json.loads(raw)
+        if (
+            isinstance(message, dict)
+            and message.get("event") == "notice"
+            and message.get("code") == "64010"
+            and "arg" not in message
+            and "data" not in message
+        ):
+            self._notice("OKX_PORT_RETIREMENT_NOTICE", raw_frame=raw, code="64010")
+            return
         if not isinstance(message, dict) or not isinstance(message.get("arg"), dict):
             raise ValueError("SLOT3_PUSH_FRAME_SHAPE")
         arg = message["arg"]
