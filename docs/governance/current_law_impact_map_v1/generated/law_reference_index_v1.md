@@ -168,7 +168,7 @@ Quellanker: `od_u01_p01_29p_sizing_mint_canonical_adjudication_v1`. SHA256: `f8b
 
 [src/ops/full_core_live_path_composition_root_v1/current_productive_canonical_price_provenance_v1.py](../../../../src/ops/full_core_live_path_composition_root_v1/current_productive_canonical_price_provenance_v1.py)
 
-Quellanker: `ProductiveCanonicalPriceProvenanceError`. SHA256: `a880bff184cb6f675328c741f568a1ea24eeeb6e0e36c29d9b8521e728b75a6e`. Index: `INDEXED`.
+Quellanker: `ProductiveCanonicalPriceProvenanceError`. SHA256: `73a80e2d1bb06f0db89e25bb61453a062690e29b84872ab6efd005ed4aa28f1f`. Index: `INDEXED`.
 
 ## PUBLIC-MD-RUNTIME-POLICY-V1
 
