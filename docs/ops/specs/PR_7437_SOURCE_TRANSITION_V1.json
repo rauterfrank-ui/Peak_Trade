@@ -1,32 +1,37 @@
 {
   "schema": "peaktrade.exact_source_transition.v1",
-  "pull_request": 7625,
-  "candidate_source_commit": "2b67ba6360be5f8a06613e106f56cc923ca51bea",
+  "pull_request": 7627,
+  "candidate_source_commit": "522083b3b3faec1f8c2dd16a9c14b44f61776ede",
   "runtime_authorization_effect": "NONE",
-  "operating_delta_sha256": "c590f7e4bb9dc77463b7595c34fd491670c430e19fa6d786f7fd04a859c8e5d0",
+  "operating_delta_sha256": "446a767181f4b1ed845351a59afb57816734b9c249ce45a4b11f57b6102184a4",
   "operating_paths": [
     "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
     "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
     "docs/system_atlas/policy_projection.py",
-    "src/ops/btc_demo_budget_owner_v3.py",
     "src/ops/btc_demo_entry_card_v1.py",
-    "src/ops/btc_demo_entry_reservation_v1.py",
-    "src/ops/btc_demo_offline_trading_host_v1.py",
+    "src/ops/btc_demo_net_reversal_financials_v1.py",
+    "src/ops/btc_demo_net_reversal_pretrade_v1.py",
     "src/ops/btc_demo_runtime_v1.py",
-    "src/ops/btc_demo_testnet_entry_reservation_v1.py",
-    "src/ops/slot3_demo_card_market_v1.py",
-    "tests/ops/test_btc_testnet_entry_card_binding_v1.py"
+    "src/ops/current_mf_n5_full_autonomy_occupied_lane_governed_cycle_n1_consumer_join_v1/invoke_join_v1.py",
+    "src/ops/full_core_live_path_composition_root_v1/current_productive_double_play_reversal_v1.py",
+    "src/ops/full_core_live_path_composition_root_v1/current_productive_persistent_natural_enter_convergence_v1.py",
+    "src/ops/portfolio_capital_reservation_budget_v1/host_v1.py",
+    "tests/ops/test_btc_testnet_entry_card_binding_v1.py",
+    "tests/ops/test_slot3_demo_mark_stream_v1.py"
   ],
-  "n1_delta_sha256": "cc656016491246b79943340d2aadd424ac554f4324893e49c54deeff36de02b4",
+  "n1_delta_sha256": "1fde30432ba1f498f0c539e23d76c3df0cd2620631a82b915d7f830c529f9f3e",
   "n1_paths": [
     "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
     "docs/system_atlas/policy_projection.py",
-    "src/ops/btc_demo_budget_owner_v3.py",
     "src/ops/btc_demo_entry_card_v1.py",
-    "src/ops/btc_demo_entry_reservation_v1.py",
-    "src/ops/btc_demo_offline_trading_host_v1.py",
+    "src/ops/btc_demo_net_reversal_financials_v1.py",
+    "src/ops/btc_demo_net_reversal_pretrade_v1.py",
     "src/ops/btc_demo_runtime_v1.py",
-    "src/ops/slot3_demo_card_market_v1.py",
-    "tests/ops/test_btc_testnet_entry_card_binding_v1.py"
+    "src/ops/current_mf_n5_full_autonomy_occupied_lane_governed_cycle_n1_consumer_join_v1/invoke_join_v1.py",
+    "src/ops/full_core_live_path_composition_root_v1/current_productive_double_play_reversal_v1.py",
+    "src/ops/full_core_live_path_composition_root_v1/current_productive_persistent_natural_enter_convergence_v1.py",
+    "src/ops/portfolio_capital_reservation_budget_v1/host_v1.py",
+    "tests/ops/test_btc_testnet_entry_card_binding_v1.py",
+    "tests/ops/test_slot3_demo_mark_stream_v1.py"
   ]
 }
