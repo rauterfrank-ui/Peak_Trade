@@ -18,17 +18,24 @@ from src.ops.governed_futures_universe_producer_v1.persistence_v1 import (
 from src.ops.productive_futures_ranking_producer_v1.persistence_v1 import (
     load_and_validate_ranking_snapshot_v1,
 )
-from src.ops.slot3_testnet_candidate_v1 import select_slot3_demo_candidate_v1
+from src.ops.slot3_testnet_candidate_v1 import (
+    read_slot3_demo_contract_v1,
+    select_slot3_demo_candidate_v1,
+)
 from src.ops.btc_demo_runtime_v1 import fixed_demo_pin_v1
 from src.ops.portfolio_capital_reservation_budget_v1.durable_store_v1 import digest
 
 
-def prepare_selected_slot3_demo_v1(*, config, candidate, revision, ranking_digest, topology_digest):
+def prepare_selected_slot3_demo_v1(
+    *, config, candidate, revision, ranking_digest, topology_digest, contract
+):
     """Compare the nomination with the exact identity accepted by the Demo host."""
     if config["repository_sha"] != revision:
         raise ValueError("SLOT3_DEMO_NOMINATION_REVISION_MISMATCH")
     bound = fixed_demo_pin_v1(config["fixed_pin"])
     identity = (candidate.canonical_instrument_id, candidate.venue_native_id)
+    if identity != (contract["canonical_id"], contract["native_id"]):
+        raise ValueError("SLOT3_DEMO_NOMINATION_CONTRACT_CHANGED")
     if identity != (bound.instrument_id, bound.venue_native_id):
         return dict(
             status="SELECTED_CONTRACT_UNSUPPORTED_BY_PREPARED_HOST",
@@ -51,6 +58,7 @@ def prepare_selected_slot3_demo_v1(*, config, candidate, revision, ranking_diges
         topology_digest=topology_digest,
         repository_sha=revision,
         config_digest=host["config_digest"],
+        contract_digest=digest(contract),
     )
     return dict(
         status=host["status"],
@@ -96,14 +104,22 @@ def main():
     }
     config = validate_btc_demo_host_config_v1(json.loads(args.demo_config.read_bytes()))
     with macos_demo_signer_v1(config) as handle:
+        reads = btc_demo_entry_reader_v1(signing_handle=handle)
         selected = select_slot3_demo_candidate_v1(
             ranking=rank.snapshot,
             universe=universe.snapshot,
             features=json.loads(args.features.read_bytes()),
             occupied=occupied,
-            reads=btc_demo_entry_reader_v1(signing_handle=handle),
+            reads=reads,
             account=config["account_identity"],
         )
+        if args.prepare:
+            contract = read_slot3_demo_contract_v1(
+                candidate=selected,
+                universe=universe.snapshot,
+                reads=reads,
+                account=config["account_identity"],
+            )
     if receipt != load_completed_selection_publication_v1(
         args.topology
     ) or load_pending_selection_publication_v1(args.topology):
@@ -118,12 +134,14 @@ def main():
         authority="NONE",
     )
     if args.prepare:
+        result["contract"] = contract
         result["preparation"] = prepare_selected_slot3_demo_v1(
             config=config,
             candidate=selected,
             revision=args.revision,
             ranking_digest=result["ranking_digest"],
             topology_digest=result["topology_digest"],
+            contract=contract,
         )
     print(json.dumps(result, indent=2))
     if args.prepare and result["preparation"]["status"] != "PREPARED_NO_START":
