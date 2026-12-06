@@ -219,6 +219,7 @@ class BtcDemoRuntimeV1:
         self.transport = None
         self.inventory = None
         self._g17_final_window = None
+        self._previous_entry_market = None
         from src.ops.btc_demo_bounded_host_v1 import SLOT3_EVENT_CONFIG
 
         self._event_clock = self.config["schema"] == SLOT3_EVENT_CONFIG
@@ -651,6 +652,8 @@ class BtcDemoRuntimeV1:
         from src.ops.btc_demo_entry_card_v1 import BtcEntryCardReviewV1
         from src.ops.first_entry_mark_clock_v2 import FirstEntryBudgetBindingV2
 
+        previous_market = self._previous_entry_market
+        self._previous_entry_market = None
         self._require_flat_inventory_v1()
 
         admission = (
@@ -666,7 +669,7 @@ class BtcDemoRuntimeV1:
         with ThreadPoolExecutor(max_workers=1, thread_name_prefix="btc-demo-entry-book") as worker:
             book = worker.submit(self.reads.read_original_v1, book_path, **book_query)
             observation, sources = self._market_v1(retain_card_sources=True)
-        card = BtcEntryCardReviewV1(self, observation, sources)
+        card = BtcEntryCardReviewV1(self, observation, sources, previous_market=previous_market)
         card.collect_v1(book)
         if self._event_clock:
             from src.ops.slot3_demo_observation_v1 import record_stage_v1
