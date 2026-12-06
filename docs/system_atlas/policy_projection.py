@@ -1597,8 +1597,32 @@ SLOT3_RANKED_XPERP_SESSION_DELTAS = {
 }
 
 
+SLOT3_MANUAL_SESSION_SELECTION_DELTAS = {
+    "scripts/ops/inspect_slot3_demo_nomination_v1.py": (
+        "bf94235a441b5dacf37311ae7f1acfb3fd6e75bbb5854c35ca318c8cc908612a",
+        "044cebf0d685c0090bec18e0ddb5998abb501df83054b6df9e3f8e8d3a651d95",
+    ),
+    "src/ops/slot3_demo_ranked_binding_v1.py": (
+        "b8acc6758a2fda65f2abb8bad7adba2a6072d0e4548388a547d347b9a1cfadc9",
+        "4c0f23b7e1b35b539d4184a7543b963b871b025ee00c258a5d38b3a5a8a17f82",
+    ),
+    "src/ops/slot3_testnet_candidate_v1.py": (
+        "71b3fb0687314767ed768481bd85f0ae1912c416080b999a9d707fba6659c7db",
+        "c7e21758aa8d46b03e9c37d99f634f94f5802614049d3a81bfa21839f1d62ead",
+    ),
+    "tests/ops/test_slot3_demo_ranked_binding_v1.py": (
+        "70f4caa2906611b5512e4964727d82eea9b9d0a7e4f440b4e6a2ae195c0762ed",
+        "d1fb8a56bcf4a32b319e2c5e21170252c522f083cb2e56291fd4f10b3fa488e2",
+    ),
+}
+
+
 def _nonlive_path_isolation_successor(root, parent):
-    ranked_session_successor = all(
+    manual_selection_successor = all(
+        (root / path).is_file() and hashlib.sha256((root / path).read_bytes()).hexdigest() == after
+        for path, (_, after) in SLOT3_MANUAL_SESSION_SELECTION_DELTAS.items()
+    )
+    ranked_session_successor = manual_selection_successor or all(
         (root / path).is_file() and hashlib.sha256((root / path).read_bytes()).hexdigest() == after
         for path, (_, after) in SLOT3_RANKED_XPERP_SESSION_DELTAS.items()
     )
@@ -1693,6 +1717,8 @@ def _nonlive_path_isolation_successor(root, parent):
         parent = _exact_double_play_successor(parent, SLOT3_DELIVERY_PUBLIC_MARK_DELTAS)
     if ranked_session_successor:
         parent = _exact_double_play_successor(parent, SLOT3_RANKED_XPERP_SESSION_DELTAS)
+    if manual_selection_successor:
+        parent = _exact_double_play_successor(parent, SLOT3_MANUAL_SESSION_SELECTION_DELTAS)
     return parent
 
 
