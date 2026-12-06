@@ -66,11 +66,26 @@ class ExecutionReconciliationSourceError(ValueError):
 
 
 def resolve_reconciliation_query_options_v1(
-    *, instrument_id, native_id, offline_l10_close=False, productive_l10_close=False
+    *,
+    instrument_id,
+    native_id,
+    execution_environment=None,
+    slot_id=None,
+    offline_l10_close=False,
+    productive_l10_close=False,
 ):
-    market_type = resolve_selected_future_market_type_v1(
-        instrument_id=instrument_id, venue_native_id=native_id
-    )
+    from src.ops.slot3_demo_dated_future_v1 import delivery_identity_v1
+
+    if (
+        execution_environment == "TESTNET"
+        and slot_id == "LANE_3"
+        and delivery_identity_v1(instrument_id, native_id)
+    ):
+        market_type = FuturesMarketType.FUTURES
+    else:
+        market_type = resolve_selected_future_market_type_v1(
+            instrument_id=instrument_id, venue_native_id=native_id
+        )
     return OkxReadOnlyReconciliationQueryOptionsV1(
         inst_type="FUTURES" if market_type is FuturesMarketType.FUTURES else "SWAP",
         offline_max_pages_per_surface=_MAX_PAGES_PER_SURFACE if offline_l10_close else 1,

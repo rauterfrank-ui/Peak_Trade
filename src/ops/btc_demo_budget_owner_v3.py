@@ -51,14 +51,26 @@ class BtcDemoBudgetOwnerV3(PortfolioCapitalReservationBudgetOwnerV1):
         entry_budget_policy=None,
         slot_capital_allocation=None,
     ):
+        from src.ops.slot3_demo_ranked_binding_v1 import (
+            RankedDemoBoundV1,
+            validate_ranked_budget_binding_v1,
+        )
+
         root = Path(durable_root)
         _need(root.is_absolute() and len(root.parents) >= 3, "BTC_DEMO_V3_OWNER_SCOPE_REQUIRED")
-        lane = demo._demo_lane_root(root.parents[2])
+        self._demo_bound = durable_lane_bindings.get(demo._LANE)
+        lane = demo._demo_lane_root(root.parents[2], bound=self._demo_bound)
         _need(
             root.resolve() == root
             and root == lane.parent / "budget-owner" / "owner"
             and set(durable_lane_bindings) == {demo._LANE}
-            and durable_lane_bindings[demo._LANE].venue_native_id == demo._NATIVE,
+            and (
+                validate_ranked_budget_binding_v1(
+                    durable_lane_bindings[demo._LANE], account=durable_account_identity
+                )
+                if isinstance(durable_lane_bindings[demo._LANE], RankedDemoBoundV1)
+                else durable_lane_bindings[demo._LANE].venue_native_id == demo._NATIVE
+            ),
             "BTC_DEMO_V3_OWNER_SCOPE_REQUIRED",
         )
         self._bounded_demo_session_control = None
@@ -228,7 +240,7 @@ class BtcDemoBudgetOwnerV3(PortfolioCapitalReservationBudgetOwnerV1):
                 and observation_identity_v1(output) == self._observation_id,
                 "BTC_DEMO_V3_OBSERVATION_SCOPE_MISMATCH",
             )
-            lane = demo._demo_lane_root(self._store.root.parents[2])
+            lane = demo._demo_lane_root(self._store.root.parents[2], bound=self._demo_bound)
             _need(
                 isinstance(source_checksum, str)
                 and len(source_checksum) == 64
@@ -238,6 +250,9 @@ class BtcDemoBudgetOwnerV3(PortfolioCapitalReservationBudgetOwnerV1):
             packet_path = lane / "entry-reservation-sources" / (source_checksum + ".json")
             _need(packet_path.resolve() == packet_path, "BTC_DEMO_V3_SOURCE_PATH_INVALID")
             packet = json.loads(packet_path.read_bytes())
+            from src.ops.slot3_demo_dated_future_v1 import ranked_delivery_v1
+
+            funding_key = "instruments" if ranked_delivery_v1(self._demo_bound) else "funding"
             _need(
                 digest(packet) == source_checksum
                 and packet["schema"] == "btc_demo_entry_sources.v1"
@@ -248,7 +263,8 @@ class BtcDemoBudgetOwnerV3(PortfolioCapitalReservationBudgetOwnerV1):
                 and packet["bound"] == self._lane_bindings[slot_id]["bound"]
                 and packet["policy_digest"] == self._entry_budget_policy.digest_v1()
                 and sizing_input.config_digest == source_checksum
-                and packet["sources"]["funding"] == json.loads(funding_cost_observation.source_json)
+                and packet["sources"][funding_key]
+                == json.loads(funding_cost_observation.source_json)
                 and {key: packet["sources"][key] for key in ("balance", "leverage")}
                 == json.loads(native_initial_margin_observation.sources_json)
                 and {

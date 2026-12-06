@@ -14,6 +14,7 @@ from urllib.parse import urlencode
 from uuid import uuid4
 
 from src.ops import btc_demo_lane3_v2 as demo
+from src.ops.slot3_demo_ranked_binding_v1 import RankedDemoBoundV1
 from src.ops.btc_demo_bounded_host_v1 import validate_btc_demo_host_config_v1
 from src.ops.full_core_live_path_composition_root_v1.current_productive_actual_venue_post_baseline_v1 import (
     EXPECTED_BASELINE_ORIGIN_MAIN_SHA,
@@ -167,6 +168,15 @@ def fixed_demo_pin_v1(pin):
     )
 
 
+def configured_demo_bound_v1(config):
+    from src.ops.slot3_demo_ranked_binding_v1 import KIND, ranked_demo_bound_v1
+
+    pin = config["fixed_pin"]
+    if pin.get("kind") == KIND:
+        return ranked_demo_bound_v1(pin, config=config)
+    return fixed_demo_pin_v1(pin)
+
+
 class BtcDemoRuntimeV1:
     """One process around the original Slot-3 contracts. No work in __init__."""
 
@@ -210,7 +220,7 @@ class BtcDemoRuntimeV1:
             layer_c_derived_exit_policy_adverse_config_digest_v1,
         )
 
-        self.bound = fixed_demo_pin_v1(self.config["fixed_pin"])
+        self.bound = configured_demo_bound_v1(self.config)
         sha = resolve_and_assert_live_post_execution_baseline_v1(
             declared_baseline_origin_main_sha=EXPECTED_BASELINE_ORIGIN_MAIN_SHA,
             integrity_backend=self.integrity,
@@ -248,12 +258,13 @@ class BtcDemoRuntimeV1:
                 self.root / "btc-lane3-testnet.json",
                 dict(
                     lane="LANE_3",
-                    instrument=demo._NATIVE,
+                    instrument=self.bound.venue_native_id,
+                    selection_digest=self.bound.selection_integrity_digest,
                     environment="TESTNET",
                     roots={"lane": str(lane)},
                 ),
             )
-        lane = demo._demo_lane_root(self.root)
+        lane = demo._demo_lane_root(self.root, bound=self.bound)
         self.cursor = lane / "cursor/LANE_3"
         self.proof_root = lane / "authenticated-execution-proofs"
         self.proof_root.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -285,6 +296,7 @@ class BtcDemoRuntimeV1:
         else:
             now = datetime.fromtimestamp(self.clock(), timezone.utc).isoformat()
             registration = BoundedDemoSessionRegistrationV1(
+                native_id=self.bound.venue_native_id,
                 session_id=self.config["session_id"],
                 account_identity=self.config["account_identity"],
                 instrument_id=self.bound.instrument_id,
@@ -308,7 +320,7 @@ class BtcDemoRuntimeV1:
             config_digest=self.exit_config,
             writer_session_id=self.config["session_id"],
         )
-        self.reads = btc_demo_entry_reader_v1(signing_handle=self.handle)
+        self.reads = btc_demo_entry_reader_v1(signing_handle=self.handle, bound=self.bound)
         self.transport = FullCoreProductiveReadOnlyGetTransportV1(
             handle=self.handle, execution_environment="TESTNET", max_request_count=250000
         )
@@ -327,6 +339,7 @@ class BtcDemoRuntimeV1:
             session_id=self.config["session_id"],
             clock=self.clock,
             account_inventory_guard=True,
+            slot3_demo_bound=self.bound if isinstance(self.bound, RankedDemoBoundV1) else None,
             inventory_inst_type="FUTURES",
             parallel_pending_reads=parallel_pending_reads,
         )
@@ -336,20 +349,41 @@ class BtcDemoRuntimeV1:
         queries = dict(
             candles=(
                 "/api/v5/market/candles",
-                dict(instId=demo._NATIVE, bar="1m", limit="105" if retain_card_sources else "100"),
+                dict(
+                    instId=self.bound.venue_native_id,
+                    bar="1m",
+                    limit="105" if retain_card_sources else "100",
+                ),
             ),
             g17=(
                 "/api/v5/market/history-mark-price-candles",
-                dict(instId=demo._NATIVE, bar="1m", limit="100"),
+                dict(instId=self.bound.venue_native_id, bar="1m", limit="100"),
             ),
-            mark=("/api/v5/public/mark-price", dict(instType="FUTURES", instId=demo._NATIVE)),
+            mark=(
+                "/api/v5/public/mark-price",
+                dict(instType="FUTURES", instId=self.bound.venue_native_id),
+            ),
             index=("/api/v5/market/index-tickers", dict(instId="BTC-USD")),
-            ticker=("/api/v5/market/ticker", dict(instId=demo._NATIVE)),
+            ticker=("/api/v5/market/ticker", dict(instId=self.bound.venue_native_id)),
             interest=(
                 "/api/v5/public/open-interest",
-                dict(instType="FUTURES", instId=demo._NATIVE),
+                dict(instType="FUTURES", instId=self.bound.venue_native_id),
             ),
-            funding=("/api/v5/public/funding-rate", dict(instId=demo._NATIVE)),
+            funding=("/api/v5/public/funding-rate", dict(instId=self.bound.venue_native_id)),
+        )
+
+        from src.ops.slot3_demo_dated_future_v1 import delivery_expiry_v1, ranked_delivery_v1
+
+        delivery = ranked_delivery_v1(self.bound)
+        if delivery:
+            queries.pop("funding")
+            queries["delivery_contract"] = (
+                "/api/v5/account/instruments",
+                dict(instId=self.bound.venue_native_id, instType="FUTURES"),
+            )
+        queries["index"] = (
+            "/api/v5/market/index-tickers",
+            dict(instId=self.bound.venue_native_id.split("-")[0] + "-USD"),
         )
 
         originals = {}
@@ -358,7 +392,7 @@ class BtcDemoRuntimeV1:
             name, (path, query) = item
             request = dict(
                 endpoint=path + "?" + urlencode(query),
-                auth_required=False,
+                auth_required=name == "delivery_contract",
                 pretrade_decision_id=acquisition,
                 get_cache_policy=GET_CACHE_POLICY_DYNAMIC_REFRESH_REQUIRED,
             )
@@ -380,10 +414,33 @@ class BtcDemoRuntimeV1:
             rows = dict(worker.map(read, queries.items()))
         now = self.clock()
         bid, ask, volume, _ = extract_ticker_fields_v1(
-            rows["ticker"].payload, native_id=demo._NATIVE
+            rows["ticker"].payload, native_id=self.bound.venue_native_id
         )
-        oi = extract_open_interest_v1(rows["interest"].payload, native_id=demo._NATIVE)
-        funding = extract_funding_rate_v1(rows["funding"].payload, native_id=demo._NATIVE)
+        oi = extract_open_interest_v1(
+            rows["interest"].payload, native_id=self.bound.venue_native_id
+        )
+        if delivery:
+            receipt = rows["delivery_contract"]
+            contract = demo._only(receipt.payload)
+            self.bound.check_private_row(contract)
+            delivery_expiry_v1(contract, self.bound.venue_native_id, receipt.acquired_at_utc)
+            from src.ops.full_core_live_path_composition_root_v1.pretrade_acquisition_v1 import (
+                acquisition_age_seconds_v1,
+            )
+
+            acquisition_age_seconds_v1(
+                acquired_at_utc=receipt.acquired_at_utc,
+                now_utc=datetime.fromtimestamp(now, timezone.utc).isoformat(),
+            )
+            if not receipt.auth_header_sent or receipt.historical_reuse:
+                raise ValueError("SLOT3_DEMO_PRIVATE_DELIVERY_SOURCE_REQUIRED")
+            # The core consumes the effective periodic contribution. Preserve its
+            # private contract proof on the card instead of inventing a rate event.
+            funding = 0.0
+        else:
+            funding = extract_funding_rate_v1(
+                rows["funding"].payload, native_id=self.bound.venue_native_id
+            )
         if any(value is None for value in (bid, ask, volume, oi, funding)):
             raise ValueError("BTC_DEMO_MARKET_ORIGINAL_METRICS_REQUIRED")
         final_window = digest(
@@ -431,7 +488,7 @@ class BtcDemoRuntimeV1:
         if self.portfolio is None:
             self.first.budget.owner.close()
             self.portfolio = PortfolioBudgetHostV1(
-                root=demo._demo_lane_root(self.root).parent / "budget-owner",
+                root=demo._demo_lane_root(self.root, bound=self.bound).parent / "budget-owner",
                 private_rest_fetch=self.inventory,
                 repository_sha=self.config["repository_sha"],
                 session_id=self.config["session_id"],
@@ -538,7 +595,7 @@ class BtcDemoRuntimeV1:
 
         inventory = collect_host_account_observation_v1(
             private_rest_fetch=self.inventory,
-            instrument_ids_by_native_id={demo._NATIVE: self.bound.instrument_id},
+            instrument_ids_by_native_id={self.bound.venue_native_id: self.bound.instrument_id},
             session_id=self.config["session_id"],
             clock=self.clock,
             expected_account=self.config["account_identity"],
@@ -554,7 +611,7 @@ class BtcDemoRuntimeV1:
                 repository_sha=self.config["repository_sha"],
             )
         )
-        book_path, book_query = demo.BTC_DEMO_PRETRADE_QUERIES_V1["book"]
+        book_path, book_query = demo.demo_pretrade_queries_v1(self.bound)["book"]
         with ThreadPoolExecutor(max_workers=1, thread_name_prefix="btc-demo-entry-book") as worker:
             book = worker.submit(self.reads.read_original_v1, book_path, **book_query)
             observation, sources = self._market_v1(retain_card_sources=True)
@@ -594,7 +651,7 @@ class BtcDemoRuntimeV1:
         with closing(self._inventory_source_v1(parallel_pending_reads=True)) as inventory:
             collect_host_account_observation_v1(
                 private_rest_fetch=inventory,
-                instrument_ids_by_native_id={demo._NATIVE: self.bound.instrument_id},
+                instrument_ids_by_native_id={self.bound.venue_native_id: self.bound.instrument_id},
                 session_id=self.config["session_id"],
                 clock=self.clock,
                 expected_account=self.config["account_identity"],
@@ -649,12 +706,12 @@ class BtcDemoRuntimeV1:
         closes, c1 = extract_finalized_candle_closes_v1(observation.candles_payload)
         price = build_cmc_mark_provenance_from_okx_mark_price_payload_v1(
             mark_price_payload=observation.mark_price_payload,
-            venue_native_id=demo._NATIVE,
+            venue_native_id=self.bound.venue_native_id,
             index_from_index_tickers=observation.index_tickers_payload,
             mark_acquired_at_utc=observation.mark_acquired_at_utc,
         )
         instruments, instrument_acquired = self.reads.read(
-            "/api/v5/account/instruments", instType="FUTURES", instId=demo._NATIVE
+            "/api/v5/account/instruments", instType="FUTURES", instId=self.bound.venue_native_id
         )
         injected = CurrentProductiveEnterLive29PInjectedGetV1(
             instruments_payload=instruments,

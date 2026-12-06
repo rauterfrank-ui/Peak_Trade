@@ -211,6 +211,7 @@ def build_cmc_mark_provenance_from_okx_mark_price_payload_v1(
     index_from_index_tickers: Mapping[str, Any] | None = None,
     index_from_ticker: Mapping[str, Any] | None = None,
     mark_acquired_at_utc: str = "",
+    slot3_demo_bound=None,
 ) -> ProductiveCycleCanonicalPriceProvenanceV1:
     """Resolve mark/index from OKX-shaped payloads with independent provenance."""
 
@@ -228,9 +229,29 @@ def build_cmc_mark_provenance_from_okx_mark_price_payload_v1(
     )
     if mark_px is None:
         raise ProductiveCanonicalPriceProvenanceError("CMC_MARK_MISSING_FAIL_CLOSED")
-    index_from_index = extract_index_px_from_okx_index_tickers_v1(
-        index_from_index_tickers, venue_native_id=native
-    )
+    if slot3_demo_bound is not None:
+        from src.ops.slot3_demo_dated_future_v1 import ranked_delivery_v1
+        from src.ops.full_core_live_path_composition_root_v1.current_productive_master_v2_runtime_cycle_v1 import (
+            extract_index_px_from_index_tickers_payload_v1,
+        )
+
+        if not ranked_delivery_v1(slot3_demo_bound) or slot3_demo_bound.venue_native_id != native:
+            raise ProductiveCanonicalPriceProvenanceError("SLOT3_DEMO_DELIVERY_INDEX_SCOPE_INVALID")
+        wanted = native.split("-")[0] + "-USD"
+        index_rows = (index_from_index_tickers or {}).get("data", [])
+        if (
+            len(index_rows) != 1
+            or index_rows[0].get("instId") != wanted
+            or index_from_index_tickers.get("code") != "0"
+        ):
+            raise ProductiveCanonicalPriceProvenanceError("SLOT3_DEMO_DELIVERY_INDEX_REQUIRED")
+        index_from_index = extract_index_px_from_index_tickers_payload_v1(
+            index_from_index_tickers, wanted=wanted
+        )
+    else:
+        index_from_index = extract_index_px_from_okx_index_tickers_v1(
+            index_from_index_tickers, venue_native_id=native
+        )
     index_from_ticker_px = None
     if index_from_ticker is not None:
         _bid, _ask, _vol, index_from_ticker_px = extract_ticker_fields_v1(

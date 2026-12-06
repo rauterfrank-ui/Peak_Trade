@@ -101,13 +101,22 @@ class BtcDemoBudgetReconciliationHostV1:
             ),
             "BTC_DEMO_ORIGINAL_BUDGET_OWNER_REQUIRED",
         )
-        lane = demo._demo_lane_root(testnet_root)
+        from src.ops.slot3_demo_ranked_binding_v1 import validate_ranked_budget_binding_v1
+
+        lane = demo._demo_lane_root(testnet_root, bound=bound)
         scope = owner.durable_scope_identity_v1()
         _need(
             scope == {"root": str(lane.parent / "budget-owner" / "owner"), "account": account},
             "BTC_DEMO_BUDGET_OWNER_SCOPE_MISMATCH",
         )
-        _need(bound.venue_native_id == demo._NATIVE, "BTC_DEMO_INSTRUMENT_SCOPE_MISMATCH")
+        _need(
+            bound.venue_native_id == demo._NATIVE
+            or (
+                type(owner) is BtcDemoBudgetOwnerV3
+                and validate_ranked_budget_binding_v1(bound, account=account)
+            ),
+            "BTC_DEMO_INSTRUMENT_SCOPE_MISMATCH",
+        )
         state = owner.risk_snapshot_v1()["state"]
         _need(
             set(state["lane_bindings"]) == {"LANE_3"}
@@ -202,7 +211,10 @@ class BtcDemoBudgetReconciliationHostV1:
         self._fence_budget_v1()
         revision = self.budget_revision_ref_v1()
         identity, _, _ = demo._read_original_attempt(
-            demo._demo_lane_root(self.root), self.account, reservation_id, revision
+            demo._demo_lane_root(self.root, bound=self.bound),
+            self.account,
+            reservation_id,
+            revision,
         )
         _need(
             type(identity) is PortfolioExecutionReconciliationIdentityV2,
@@ -224,7 +236,7 @@ class BtcDemoBudgetReconciliationHostV1:
         positions = []
         for row in snapshot.positions_observation["response"]["data"]:
             _need(
-                row.get("instId") == demo._NATIVE and row.get("posSide") == "net",
+                row.get("instId") == self.bound.venue_native_id and row.get("posSide") == "net",
                 "BTC_DEMO_POSITION_SCOPE_UNPROVEN",
             )
             quantity = demo._money(row.get("pos"))
@@ -274,7 +286,11 @@ class BtcDemoBudgetReconciliationHostV1:
         # The original exchange snapshot does not retain the account/config
         # receipt. Keep the entire parsed batch for later freshness readback.
         checksum = canonical_digest_v1(report)
-        path = demo._demo_lane_root(self.root) / "execution-observations" / f"{checksum}.json"
+        path = (
+            demo._demo_lane_root(self.root, bound=self.bound)
+            / "execution-observations"
+            / f"{checksum}.json"
+        )
         _need(path.resolve() == path, "BTC_DEMO_OBSERVATION_RECEIPT_SCOPE_INVALID")
         immutable_json_v1(path, report)
         _need(
@@ -304,7 +320,7 @@ class BtcDemoBudgetReconciliationHostV1:
                 "BTC_DEMO_ORIGINAL_OBSERVATION_RECEIPT_MISMATCH",
             )
             original = demo._read_owner_json(
-                demo._demo_lane_root(self.root),
+                demo._demo_lane_root(self.root, bound=self.bound),
                 Path("execution-observations") / f"{receipt}.json",
             )
             _need(original == reconciliation, "BTC_DEMO_ORIGINAL_OBSERVATION_RECEIPT_MISMATCH")
@@ -440,7 +456,7 @@ class BtcDemoBudgetReconciliationHostV1:
         )
         root = Path(state_root)
         protected = (
-            demo._demo_lane_root(self.root),
+            demo._demo_lane_root(self.root, bound=self.bound),
             Path(self.owner.durable_scope_identity_v1()["root"]),
         )
         _need(

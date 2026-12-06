@@ -269,8 +269,23 @@ class K1AccountObservationSourceV1(AccountObservationSourceV1):
         account_inventory_guard=False,
         inventory_inst_type="SWAP",
         parallel_pending_reads=False,
+        slot3_demo_bound=None,
         **kwargs,
     ):
+        if slot3_demo_bound is not None:
+            from src.ops.slot3_demo_ranked_binding_v1 import validate_ranked_budget_binding_v1
+
+            if (
+                credential.execution_environment != "TESTNET"
+                or transport.execution_environment != "TESTNET"
+                or not account_inventory_guard
+                or inventory_inst_type != "FUTURES"
+                or not validate_ranked_budget_binding_v1(
+                    slot3_demo_bound, account=kwargs["expected_account_identity"]
+                )
+            ):
+                raise AccountObservationSourceError("SLOT3_DEMO_INVENTORY_BINDING_REQUIRED")
+        self.slot3_demo_bound = slot3_demo_bound
         _validate_inventory_scope_v1(account_inventory_guard, inventory_inst_type)
         if type(parallel_pending_reads) is not bool or (
             parallel_pending_reads

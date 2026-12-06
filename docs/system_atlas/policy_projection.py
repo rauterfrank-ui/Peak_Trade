@@ -1297,12 +1297,200 @@ SLOT3_DEMO_PRIOR_SESSION_DELTAS = {
 }
 
 
+SLOT3_RANKED_DELIVERY_DELTAS = {
+    "scripts/ops/inspect_slot3_demo_nomination_v1.py": (
+        None,
+        "bf94235a441b5dacf37311ae7f1acfb3fd6e75bbb5854c35ca318c8cc908612a",
+    ),
+    "scripts/ops/run_btc_demo_bounded_host_v1.py": (
+        "1b05c954a0487869952f459c2dd89293425f4091547306b8c9794ba3739ef544",
+        "da19f566ed5fee4e1539bd0441507be3f17aa0d65bcea0180d5a35dd6512e6ea",
+    ),
+    "src/ops/btc_demo_bounded_host_v1.py": (
+        "79097ee3258f5d600dc15567cf5a36251ca9b7a7dea42639de0bfe371fe6e511",
+        "d02accac5b84f4e4adecbc74399084a885eaf05c597a699cea0dff739d29feab",
+    ),
+    "src/ops/btc_demo_budget_owner_v3.py": (
+        "ea550898ba56c35de51396a6357f29b07c57c6a9ae48687c9a19d057d82773f1",
+        "85846462c1276ab272acdcaacf469d61ca7550caf89fe3f48c832fbcf1c05681",
+    ),
+    "src/ops/btc_demo_budget_reconciliation_host_v1.py": (
+        "2199673d409dcb51689c70ea2a0b70b2734f21eb9a57d80d4db77725235e51e2",
+        "19f174e41bb46c8b01e64b93ab401bf2e564b0f57cb03b1f85fa775ce2f3679f",
+    ),
+    "src/ops/btc_demo_entry_card_v1.py": (
+        "8675cdfe67bf5545b64bcf43178691d9912bb56c198e9b1ec6b384949af1f9bc",
+        "e161229eb075654cb4479e7efb315847ac18b5faa68faebdb8dfeb544084b855",
+    ),
+    "src/ops/btc_demo_entry_plan_v1.py": (
+        "3310fa0383eace1ba99946bbd0b7e6d5768b90ca991ff35bd446233312ac21bd",
+        "0248c14b11d06cb94f6c913f8f5ffa1c4589042d4662450911327018aa36b76b",
+    ),
+    "src/ops/btc_demo_entry_reservation_v1.py": (
+        "d14c0e1089912dc73e941a0aba4166f8f313c13c0f1ee96ba0d97c2111ee158d",
+        "122c284a0c66d29867f9e0a240761481cee9135672cce5a06158225a332d0ea7",
+    ),
+    "src/ops/btc_demo_entry_submit_v1.py": (
+        "0af208d6ebc7dfdd01581a6ab71b86cedb2177ae2f6e1618960fc2b0e42e9ca3",
+        "365d3d85c72c779bce081fdd8a8cdcfc96cc14068f618ad6763c6eed661e1232",
+    ),
+    "src/ops/btc_demo_lane3_v2.py": (
+        "27d5d0ed357c9c817392e264eaff6889732da40bad75a12ebb893625aa0051a5",
+        "5bc601e41bf4950028aa94e060d6605a4fad7fa247bd37341d8f6e5d19371a0e",
+    ),
+    "src/ops/btc_demo_net_reversal_financials_v1.py": (
+        "4bcb0b53328a42e794fec34b230e90f05afab95609d7c68399462d455b866486",
+        "2112b894e4a36ea6e8ae57311ad64496daaa8bef90347e0ad496534db497791c",
+    ),
+    "src/ops/btc_demo_net_reversal_pretrade_v1.py": (
+        "dda20f11664be71d8b793a8027f68f346bb4590fe1f56f88e9d6fffdb2aa7fa9",
+        "3899c64a5b21567123ca594398f14d93230b29d81d370e35295b950beadab83f",
+    ),
+    "src/ops/btc_demo_offline_trading_host_v1.py": (
+        "d5c56655e868e4b22cd3fc945f0de4c4bd89bd211f55fd877420f4f8b3438fd9",
+        "0bfb6b75487672134be35f7ce2723a3bc75ad1eed97f54df90746312318986ba",
+    ),
+    "src/ops/btc_demo_runtime_v1.py": (
+        "62e16f045897505dae9a3c5db8ed526d0c0191de7b4e56a935131805a5294fff",
+        "6a2470d91f046f4724ac2e6fa85c4f33296fa1eae4d0c76c8546e60d71ad0d03",
+    ),
+    "src/ops/btc_demo_session_control_v1.py": (
+        "fce6da0628c86f9b31bc3ad3507da488d87ebd0f7a1329e1113f5afbeedd8007",
+        "6857e344ae2c46c1f39c21fc8eea7e6be5897ebb2fae96ee5c06b07779644e2d",
+    ),
+    "src/ops/execution_reconciliation_get_provenance_v1.py": (
+        "989c2ab52ab634f120bff840d2d6111dd35df0a37007cf9bb3eb56285363eee0",
+        "6d8a2a07fddc1a2711dff7c7c43b36c3853f00fff20fc3af66716b997c2fd748",
+    ),
+    "src/ops/execution_reconciliation_proof_store_v1.py": (
+        "090db83f51bac05461062311ec88a56d84401360afb512d792ecc147ebc25d7f",
+        "f78b80b606e24bff13f0e891e18a35d83a666708ee570958fc5717829dcab1ef",
+    ),
+    "src/ops/first_entry_mark_clock_v2.py": (
+        "44caaef4b43eee779c3335388e7bf98dbcde93dff8d2d3e90b09762bf880342c",
+        "b6c0ba39de6df8027bfa365724630aff13a28ba7948522617d76d23fe1a39ea1",
+    ),
+    "src/ops/full_core_live_path_composition_root_v1/current_productive_canonical_price_provenance_v1.py": (
+        "a880bff184cb6f675328c741f568a1ea24eeeb6e0e36c29d9b8521e728b75a6e",
+        "73a80e2d1bb06f0db89e25bb61453a062690e29b84872ab6efd005ed4aa28f1f",
+    ),
+    "src/ops/full_core_live_path_composition_root_v1/current_productive_double_play_reversal_v1.py": (
+        "43bba39e45dfe8f5ef9744531959c8524ea957488375799cc9c2094bd78db708",
+        "4a0909827b57317c91b97d05ae2005adfe86b183891ce7336c5df5fad5951e55",
+    ),
+    "src/ops/full_core_live_path_composition_root_v1/current_productive_master_v2_runtime_cycle_v1.py": (
+        "57f99e331367f6cb0edff72a4328f80da1a01a9592484eed5b03c12ab7848c62",
+        "fcc057a8e9e919e5f44c2a31ddfd30d7db14bee8f4a23e0a7a63fb5cde03859b",
+    ),
+    "src/ops/full_core_live_path_composition_root_v1/current_productive_net_reversal_reconciliation_v1.py": (
+        "6dc77faab538ce75c59aee9ceb1ff2bd8306ce4447750dfdcf8149fad03c6f5c",
+        "875cb3588db1cd00ea7bebdd1aadfaf0621166b429ccbad956f665757676f209",
+    ),
+    "src/ops/full_core_live_path_composition_root_v1/current_productive_post_budget_admission_v1.py": (
+        "70c8732d0458a4caf085e61ad2a4642579166d6a218c48c0ee01fb856bc81875",
+        "3e6ec89c6520b6793691988a46a05415aef0cb566a05bb98cd0af9183ee5bb12",
+    ),
+    "src/ops/full_core_live_path_composition_root_v1/current_productive_post_pending_observation_v1.py": (
+        "ff77d2e67218000b74f56e850ec210c3701ba0333ba4666721e5c039c90582cc",
+        "23868051ec0b3f88ddf6d781bb74403e2ba9a3b7979350fb1a672e66d63e294d",
+    ),
+    "src/ops/governed_productive_monetary_normalization_v1/xperp_settlement_v1.py": (
+        "071385c50840ab814a55f3869ed2f8f8acacd3636770a2c4ab440b2c56934fc6",
+        "165ea82ba6b381f9033d788bd9a730e2925801f959e49b51a36193b58f5b48c9",
+    ),
+    "src/ops/okx_eea_private_account_state_runtime_v1/k1_source_v1.py": (
+        "d966938308b6b6c8dfab113e3fe171c8e1090ec073efbe3c61cc9d1c19411359",
+        "98c12f3e3e8a5f9a87935922b7b6daa814a62c379a9b6fb486a49c98975f3cdd",
+    ),
+    "src/ops/portfolio_capital_reservation_budget_v1/absolute_movement_cost_v1.py": (
+        "fec34b7d6e4d74e05d49bc5b8c1b0e45a82925ad9b0efc4f295b9f42ca6d9aa0",
+        "3de879ad8cac8deb5f747258afc533284e7ee76ca97953250111e57ef800e727",
+    ),
+    "src/ops/portfolio_capital_reservation_budget_v1/entry_execution_cost_v1.py": (
+        "a11dddf3582e114b73cf1dbf535642ee1a263de9a9326662b2d8bc992dfc8e9f",
+        "e243cb1d554bd462913ea8f3bfcc7139d00bf61639fac0c07481a2ccc665708d",
+    ),
+    "src/ops/portfolio_capital_reservation_budget_v1/host_v1.py": (
+        "58dab10b38772fff3c2f21170e40a68e814063a8c6fd5346c42dcda73885feec",
+        "d417e266dd587559dc7c4b3af05cd051f1b658b812c891c3b8e7abed54e0d7a3",
+    ),
+    "src/ops/portfolio_capital_reservation_budget_v1/open_slot_cost_renewal_v1.py": (
+        "21404e51af75329120a940a61d2eaf61a22a10f3fa385545c19eede133daf847",
+        "d63871b9d2f113e35f5e45f327725b635d7c95e94102bf935711d08d7a42a66a",
+    ),
+    "src/ops/portfolio_capital_reservation_budget_v1/test_phase_limits_v1.py": (
+        "0ac480b06ac83280dee4418b4c9402fe8858358be24527e46b2a5aad94ad6d53",
+        "27708c3e1252929dead914683a76ae68c59d5ed5a869eb7e2cbcc18bd3c7a5b9",
+    ),
+    "src/ops/slot3_demo_dated_future_v1.py": (
+        None,
+        "873fabfddf7a97d660b08a1994d8d0c3966f536d73d09a4d98263fe5e09593dd",
+    ),
+    "src/ops/slot3_demo_minimum_lot_v1.py": (
+        None,
+        "56492be7ad96a5c1695dac1d30944334cc78cfc894be0494abe3a159c15bd844",
+    ),
+    "src/ops/slot3_demo_ranked_binding_v1.py": (
+        None,
+        "b8acc6758a2fda65f2abb8bad7adba2a6072d0e4548388a547d347b9a1cfadc9",
+    ),
+    "src/ops/slot3_testnet_candidate_v1.py": (
+        None,
+        "71b3fb0687314767ed768481bd85f0ae1912c416080b999a9d707fba6659c7db",
+    ),
+    "tests/ops/test_btc_demo_budget_reconciliation_host_v1.py": (
+        "0dc00fbc0ca7f4e22f884bdb402930c27734e855b4cf4aff7ace1681fa85d665",
+        "e18479e4e207247d4e33cfb884b8aef194c71ae224e3e6954a8d73103e203a86",
+    ),
+    "tests/ops/test_btc_demo_entry_submit_v1.py": (
+        "bea1683ed40186a81a1ac6570ff89b33e3be8b0cf445298cc9c014dcde36bc5d",
+        "797d47694890f2d70dd313379abf30e533584b8ca0a6554ca8c277acbb3b1cf4",
+    ),
+    "tests/ops/test_btc_demo_offline_trading_host_v1.py": (
+        "10981d089c9e110c3f44bf3456b4a0092037e627bff61778e09e0580550d1a60",
+        "c43376227c18375f241c9e92da2ea62cbc8f149779612456149e05e041114276",
+    ),
+    "tests/ops/test_btc_testnet_original_execution_receipt_v1.py": (
+        "866d5252eee933d865401d3fc3b1606b49fd3a737cf4d54d67a346ba0cf84053",
+        "8a9b85030823a7667b08b6bf055aafd88d16f34d84327fe1f6a822ff8153e588",
+    ),
+    "tests/ops/test_btc_testnet_original_net_reversal_v1.py": (
+        "d13c3db5bc5120344adb2cb31ea1b553b4deabd2c8e7f8d004a73b38080df833",
+        "caad09c178ae213504432ed5d3db4c5a6c6d4185f6bdc99427971a42ac161d36",
+    ),
+    "tests/ops/test_btc_testnet_original_net_submit_v1.py": (
+        "1755ebdc4e08c0a3cc2418bc0af8f4ed3c510c14dca7f51484eff52a7618fdee",
+        "4bce17343c5d21bb5f9db768c6390e5bcb7fe66d160a78664618ae001d917d35",
+    ),
+    "tests/ops/test_btc_testnet_original_occupied_core_v1.py": (
+        "54074571d3445f212f2f5a74f4a419ffc5ad6d8e61135c80a21fa85661b2bdc2",
+        "6c8e0e70a2d5c8bc44822e4d7ae81a2485ef357c8efc8e6a3a319053f8e64ad7",
+    ),
+    "tests/ops/test_slot3_demo_delivery_reversal_v1.py": (
+        None,
+        "def5e5ef5424474af4077fecca4200c7e705e85f8f2ce4b8f2377bb8ff5e84e9",
+    ),
+    "tests/ops/test_slot3_demo_delivery_submit_v1.py": (
+        None,
+        "eea55fbc118e198d298c28e1d8729463ee271edea28afbfe72f95d7b104c4e53",
+    ),
+    "tests/ops/test_slot3_demo_ranked_binding_v1.py": (
+        None,
+        "70f4caa2906611b5512e4964727d82eea9b9d0a7e4f440b4e6a2ae195c0762ed",
+    ),
+}
+
+
 def _nonlive_path_isolation_successor(root, parent):
-    prior_session_successor = all(
+    ranked_delivery_successor = all(
+        (root / path).is_file() and hashlib.sha256((root / path).read_bytes()).hexdigest() == after
+        for path, (_, after) in SLOT3_RANKED_DELIVERY_DELTAS.items()
+    )
+    prior_session_successor = ranked_delivery_successor or all(
         (root / path).is_file() and hashlib.sha256((root / path).read_bytes()).hexdigest() == after
         for path, (_, after) in SLOT3_DEMO_PRIOR_SESSION_DELTAS.items()
     )
-    post_receipt_successor = all(
+    post_receipt_successor = ranked_delivery_successor or all(
         (root / path).is_file() and hashlib.sha256((root / path).read_bytes()).hexdigest() == after
         for path, (_, after) in SLOT3_DEMO_POST_RECEIPT_DELTAS.items()
     )
@@ -1370,6 +1558,8 @@ def _nonlive_path_isolation_successor(root, parent):
         parent = _exact_double_play_successor(parent, SLOT3_DEMO_POST_RECEIPT_DELTAS)
     if prior_session_successor:
         parent = _exact_double_play_successor(parent, SLOT3_DEMO_PRIOR_SESSION_DELTAS)
+    if ranked_delivery_successor:
+        parent = _exact_double_play_successor(parent, SLOT3_RANKED_DELIVERY_DELTAS)
     return parent
 
 

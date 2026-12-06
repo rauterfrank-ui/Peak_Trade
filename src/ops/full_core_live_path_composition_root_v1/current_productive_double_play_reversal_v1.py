@@ -614,7 +614,14 @@ def prepare_authenticated_net_reversal_order_v1(
         from src.ops.btc_demo_lane3_v2 import _NATIVE
         from src.ops.btc_demo_net_reversal_financials_v1 import verify_reversal_financials_v1
 
-        if episode.lane_id != "LANE_3" or episode.venue_native_id != _NATIVE:
+        from src.ops.slot3_demo_ranked_binding_v1 import validate_ranked_budget_binding_v1
+
+        if episode.lane_id != "LANE_3" or (
+            episode.venue_native_id != _NATIVE
+            and not validate_ranked_budget_binding_v1(
+                bound, account=episode.account_scope.account_identity
+            )
+        ):
             raise ValueError("TESTNET_REVERSAL_ORDER_SCOPE_MISMATCH")
         verify_reversal_financials_v1(reversal)
     delta = reversal.signed_order_contracts

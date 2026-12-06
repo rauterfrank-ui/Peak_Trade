@@ -479,7 +479,10 @@ def _replay(record, identity, result, revision_ref):
         raise ExecutionReconciliationProofStoreError("GET_PROOF_POSITION_INTERVAL_UNPROVEN")
     times = iter(interval if interval is not None else (received_at.isoformat(),) * 2)
     options = resolve_reconciliation_query_options_v1(
-        instrument_id=identity.instrument_id, native_id=identity.native_id
+        instrument_id=identity.instrument_id,
+        native_id=identity.native_id,
+        execution_environment=identity.execution_environment,
+        slot_id=identity.slot_id,
     )
     snapshot = fetch_okx_read_only_reconciliation_snapshot_v1(
         identity=identity,

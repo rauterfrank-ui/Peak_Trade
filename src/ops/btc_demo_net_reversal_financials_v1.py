@@ -37,6 +37,12 @@ def original_reversal_sources_v1(injected, *, account, epoch, now):
         "quantity_public",
         "quantity_private",
     }
+    if "funding" not in rows:
+        from src.ops.slot3_demo_dated_future_v1 import private_delivery_expiry_v1
+
+        instrument = cost.FreshPretradeGetTransportResultV1(**rows["instruments"])
+        private_delivery_expiry_v1(instrument, cost._rows(instrument.payload)[0])
+        expected.remove("funding")
     if rows.keys() != expected or bodies.keys() != expected:
         raise ValueError("TESTNET_REVERSAL_ORIGINAL_SOURCES_REQUIRED")
     sources = {k: cost.FreshPretradeGetTransportResultV1(**v) for k, v in rows.items()}
@@ -190,7 +196,7 @@ def verify_reversal_financials_v1(plan):
             json.loads(sizing.native_initial_margin_binding.observation_json)["sources_json"]
         )
     )
-    retained["funding"] = json.loads(
+    retained["funding" if "funding" in originals else "instruments"] = json.loads(
         json.loads(sizing.funding_cost_binding.observation_json)["source_json"]
     )
     if any(originals.get(key) != raw for key, raw in retained.items()):

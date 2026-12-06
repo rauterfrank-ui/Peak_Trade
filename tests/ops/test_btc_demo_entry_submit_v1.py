@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 
 import pytest
 
+from src.ops.slot3_demo_ranked_binding_v1 import RankedDemoBoundV1
 from src.ops.btc_demo_entry_submit_v1 import (
     BtcDemoEntryPostContextV1,
     execute_btc_demo_entry_post_v1,
@@ -64,7 +65,9 @@ def entry_send(demo_entry, monkeypatch, tmp_path, request):
     assert gate.is_relative_to(tmp_path)
     monkeypatch.setenv("PEAK_KILL_SWITCH_STATE_PATH", str(gate))
     StatePersistence(str(gate)).save(KillSwitchState.ACTIVE)
-    if getattr(request, "param", None) == "bounded-session":
+    if getattr(request, "param", None) == "bounded-session" or isinstance(
+        host.budget.bound, RankedDemoBoundV1
+    ):
         from src.ops.btc_demo_session_control_v1 import BoundedDemoSessionRegistrationV1
         from src.ops.full_core_live_path_composition_root_v1 import pretrade_acquisition_v1
 
@@ -72,6 +75,7 @@ def entry_send(demo_entry, monkeypatch, tmp_path, request):
         host.budget.owner.register_bounded_demo_session_v1(
             BoundedDemoSessionRegistrationV1(
                 session_id=host.writer_session_id,
+                native_id=host.budget.bound.venue_native_id,
                 account_identity=host.budget.account,
                 instrument_id=host.budget.bound.instrument_id,
                 started_at_utc=instant.isoformat(),
@@ -147,6 +151,9 @@ def entry_send(demo_entry, monkeypatch, tmp_path, request):
         session_id=host.writer_session_id,
         clock=instant.timestamp,
         account_inventory_guard=True,
+        slot3_demo_bound=host.budget.bound
+        if isinstance(host.budget.bound, RankedDemoBoundV1)
+        else None,
         inventory_inst_type="FUTURES",
     )
     try:
@@ -164,7 +171,7 @@ def entry_send(demo_entry, monkeypatch, tmp_path, request):
         from src.ops import btc_demo_lane3_v2 as demo
 
         monkeypatch.setattr(demo, "build_opener", lambda *_: Gets())
-        quantity_reads = btc_demo_entry_reader_v1(signing_handle=handle)
+        quantity_reads = btc_demo_entry_reader_v1(signing_handle=handle, bound=host.budget.bound)
         quantity = capture_btc_demo_entry_quantity_v1(context=context, reads=quantity_reads)
         authority_root = tmp_path / "first-entry-authority"
         authority_root.mkdir()

@@ -51,16 +51,21 @@ def setup_host(
     testnet_v2=False,
     execution_environment="LIVE",
     allocation=None,
+    selected_bound=None,
+    demo_contract=None,
 ):
-    row = instrument(settlement="USD")
-    row["instId"] = demo._NATIVE
-    row["expTime"] = str(int(datetime(2031, 3, 28, 8, tzinfo=timezone.utc).timestamp() * 1000))
-    universe = _produce([row], marks=[demo._NATIVE])
-    (selected,) = universe.snapshot.instruments
-    bound = replace(
-        _bound(lane_id="LANE_3", instrument_id=selected.canonical_instrument_id),
-        venue_native_id=demo._NATIVE,
-    )
+    if selected_bound is not None:
+        bound, row = selected_bound, demo_contract
+    else:
+        row = instrument(settlement="USD")
+        row["instId"] = demo._NATIVE
+        row["expTime"] = str(int(datetime(2031, 3, 28, 8, tzinfo=timezone.utc).timestamp() * 1000))
+        universe = _produce([row], marks=[demo._NATIVE])
+        (selected,) = universe.snapshot.instruments
+        bound = replace(
+            _bound(lane_id="LANE_3", instrument_id=selected.canonical_instrument_id),
+            venue_native_id=demo._NATIVE,
+        )
     monkeypatch.setattr(budget_fixture, "BOUND", bound)
     monkeypatch.setattr(budget_fixture, "BINDINGS", {"LANE_3": bound})
     budget, _ = budget_fixture.owner_host(

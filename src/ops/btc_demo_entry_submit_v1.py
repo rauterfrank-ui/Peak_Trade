@@ -25,7 +25,7 @@ from src.ops.full_core_live_path_composition_root_v1.natural_enter_cross_session
 from src.ops.portfolio_capital_reservation_budget_v1.durable_store_v1 import digest
 
 
-def btc_demo_entry_reader_v1(*, signing_handle):
+def btc_demo_entry_reader_v1(*, signing_handle, bound=None):
     """Bind bounded Demo GETs to the same already-held opaque account credential."""
     from src.ops.full_core_live_path_composition_root_v1.checkout_independent_credential_okx_venue_auth_headers_v1 import (
         build_k1_okx_demo_auth_headers_v1,
@@ -43,7 +43,9 @@ def btc_demo_entry_reader_v1(*, signing_handle):
         )
         return {k: v for k, v in headers.items() if k in demo._AUTH_FIELDS}
 
-    reader = demo.OkxEeaDemoReadsV1(secret_reference=demo._DEMO.secret_reference, sign_get=sign_get)
+    reader = demo.OkxEeaDemoReadsV1(
+        secret_reference=demo._DEMO.secret_reference, sign_get=sign_get, bound=bound
+    )
     reader._entry_signing_handle_v1 = signing_handle
     return reader
 
@@ -83,10 +85,15 @@ def capture_btc_demo_entry_quantity_v1(*, context, reads):
         (
             "instruments",
             "/api/v5/public/instruments",
-            dict(instType="FUTURES", instId=demo._NATIVE),
+            dict(instType="FUTURES", instId=context.host.budget.bound.venue_native_id),
             False,
         ),
-        ("max_size", "/api/v5/account/max-size", dict(instId=demo._NATIVE, tdMode="cross"), True),
+        (
+            "max_size",
+            "/api/v5/account/max-size",
+            dict(instId=context.host.budget.bound.venue_native_id, tdMode="cross"),
+            True,
+        ),
     ):
         payload, acquired, raw = reads.read_original_v1(path, **query)
         results[name] = FreshPretradeGetTransportResultV1(
@@ -142,7 +149,7 @@ class BtcDemoEntryPostContextV1:
 
     def store_root_v1(self):
         root = (
-            demo._demo_lane_root(self.host.budget.root)
+            demo._demo_lane_root(self.host.budget.root, bound=self.host.budget.bound)
             / "entry-submit"
             / self.envelope.envelope_digest
         )
@@ -211,7 +218,7 @@ class BtcDemoEntryPostContextV1:
             type(host) is not BtcDemoOfflineTradingHostV1
             or type(host.budget.owner) is not BtcDemoBudgetOwnerV3
             or envelope != self.envelope
-            or envelope.instrument_id != demo._NATIVE
+            or envelope.instrument_id != host.budget.bound.venue_native_id
             or envelope.reduce_only is not False
             or self.plan_context.order_environment != "TESTNET"
             or type(signing_handle) is not FullCoreK1BoundVenueAuthHandleV1
@@ -226,7 +233,7 @@ class BtcDemoEntryPostContextV1:
         sizing = owner.risk_snapshot_v1()["state"]["sizing_bindings"][self.reservation_id]
         checksum = sizing["applied_input"]["config_digest"]
         path = (
-            demo._demo_lane_root(host.budget.root)
+            demo._demo_lane_root(host.budget.root, bound=host.budget.bound)
             / "entry-reservation-sources"
             / (checksum + ".json")
         )

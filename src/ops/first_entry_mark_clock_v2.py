@@ -141,11 +141,14 @@ def run_first_entry_mark_cycle_v2(
         )
 
         builder = build_paper_mark_provenance_v1
+    from src.ops.slot3_demo_dated_future_v1 import ranked_delivery_v1
+
     provenance = builder(
         mark_price_payload=mark_price_payload,
         venue_native_id=bound.venue_native_id,
         index_from_index_tickers=index_tickers_payload,
         **({"dated_paper_contract": True} if dated_paper_contract else {}),
+        **({"slot3_demo_bound": bound} if ranked_delivery_v1(bound) else {}),
         mark_acquired_at_utc=mark_acquired_at_utc,
     )
     mark_event = provenance.require_current_mark_clock_v1(observed_unix=observed_unix)
@@ -177,11 +180,16 @@ def run_first_entry_mark_cycle_v2(
         )
         from src.ops import btc_demo_lane3_v2 as demo
 
-        demo_lane = demo._demo_lane_root(base)
+        from src.ops.slot3_demo_ranked_binding_v1 import validate_ranked_budget_binding_v1
+
+        demo_lane = demo._demo_lane_root(base, bound=bound)
         ledger_path = demo_lane / "ddo" / LEDGER_FILENAME_DEFAULT
         if (
             lane_id != demo._LANE
-            or bound.venue_native_id != demo._NATIVE
+            or (
+                bound.venue_native_id != demo._NATIVE
+                and not validate_ranked_budget_binding_v1(bound)
+            )
             or lane_root != demo_lane / "cursor" / lane_id
             or ledger_path.resolve() != ledger_path
         ):

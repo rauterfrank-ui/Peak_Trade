@@ -86,7 +86,7 @@ def prepare_btc_demo_entry_plan_v1(host, *, entry, reservation_id, expected_revi
         now = datetime.fromtimestamp(clock(), timezone.utc).isoformat()
         source_checksum = sizing.applied_input.config_digest
         source_path = (
-            demo._demo_lane_root(host.budget.root)
+            demo._demo_lane_root(host.budget.root, bound=host.budget.bound)
             / "entry-reservation-sources"
             / (source_checksum + ".json")
         )

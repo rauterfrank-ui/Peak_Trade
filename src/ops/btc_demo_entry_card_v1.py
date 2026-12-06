@@ -49,11 +49,18 @@ class BtcEntryCardV1:
     body: dict
 
     def review_v1(self, lane, now):
+        from src.ops.slot3_demo_dated_future_v1 import delivery_expiry_v1, ranked_delivery_v1
+        from src.ops.slot3_demo_ranked_binding_v1 import validate_ranked_budget_binding_v1
+
         card = self.body
+        native = self.bound.venue_native_id
+        base = native.split("-")[0]
+        delivery = ranked_delivery_v1(self.bound)
         _require(
             lane == card["lane_id"] == demo._LANE
             and card["source_mode"] == "TESTNET"
-            and self.bound.venue_native_id == card["venue_native_id"] == demo._NATIVE
+            and (native == demo._NATIVE or validate_ranked_budget_binding_v1(self.bound))
+            and self.bound.venue_native_id == card["venue_native_id"]
             and self.bound.instrument_id == card["instrument_id"]
             and card["version"] == canonical_digest_v1(dict(card, version=None)),
             "BTC_CARD_IDENTITY_MISMATCH",
@@ -72,13 +79,13 @@ class BtcEntryCardV1:
 
         mark = row("mark")
         _require(
-            mark["instId"] == demo._NATIVE
+            mark["instId"] == native
             and int(mark["ts"]) / 1000 == card["mark_event_unix"]
             and float(mark["markPx"]) == card["market"]["mark_price"],
             "BTC_CARD_MARK_MISMATCH",
         )
-        for label in ("ticker", "interest", "funding"):
-            _require(row(label)["instId"] == demo._NATIVE, "BTC_CARD_FOREIGN_MARKET_SOURCE")
+        for label in ("ticker", "interest", "delivery_contract" if delivery else "funding"):
+            _require(row(label)["instId"] == native, "BTC_CARD_FOREIGN_MARKET_SOURCE")
         now_utc = _utc(now)
         for label in ("mark", "index", "book", "fx", "ticker", "interest"):
             received = datetime.fromisoformat(sources[label]["received"]).timestamp()
@@ -88,10 +95,15 @@ class BtcEntryCardV1:
                 else classify_live_mark_price_freshness_v1
             )
             _fresh(row(label), received, now, classify)
-        _funding_event_clock_v2(row("funding")["ts"], sources["funding"]["received"], now_utc)
-        _require(row("book").get("instId", demo._NATIVE) == demo._NATIVE, "BTC_CARD_FOREIGN_BOOK")
+        if delivery:
+            private = row("delivery_contract")
+            self.bound.check_private_row(private)
+            delivery_expiry_v1(private, native, now_utc)
+        else:
+            _funding_event_clock_v2(row("funding")["ts"], sources["funding"]["received"], now_utc)
+        _require(row("book").get("instId", native) == native, "BTC_CARD_FOREIGN_BOOK")
         _require(
-            row("fx")["instId"] == "USDC-USD" and row("index")["instId"] == "BTC-USD",
+            row("fx")["instId"] == "USDC-USD" and row("index")["instId"] == base + "-USD",
             "BTC_CARD_INDEX_MISMATCH",
         )
         minute = int(card["mark_event_unix"] // 60) * 60000
@@ -104,6 +116,11 @@ class BtcEntryCardV1:
             )
 
         contract = row("contract")
+        if delivery:
+            self.bound.check_private_row(contract)
+            _require(
+                contract == row("delivery_contract"), "SLOT3_DEMO_DELIVERY_CARD_CONTRACT_CHANGED"
+            )
         _require(
             (
                 contract["instId"],
@@ -113,7 +130,7 @@ class BtcEntryCardV1:
                 contract["uly"],
                 contract["state"],
             )
-            == (demo._NATIVE, "FUTURES", "linear", "BTC", "BTC-USD", "live"),
+            == (native, "FUTURES", "linear", base, base + "-USD", "live"),
             "BTC_CARD_CONTRACT_MISMATCH",
         )
         tick, lot, minimum = (_positive(contract, key) for key in ("tickSz", "lotSz", "minSz"))
@@ -140,7 +157,7 @@ class BtcEntryCardV1:
             binding=self.bound.to_dict(),
             lane_id=lane,
             instrument_id=self.bound.instrument_id,
-            venue_native_id=demo._NATIVE,
+            venue_native_id=native,
             sides=sides,
             reasons=[],
             card_version=card["version"],
@@ -202,10 +219,12 @@ class BtcEntryCardReviewV1:
             and body["source_mode"] == "TESTNET"
             and body["lane_id"] == demo._LANE
             and body["instrument_id"] == self.runtime.bound.instrument_id
-            and body["venue_native_id"] == demo._NATIVE
+            and body["venue_native_id"] == self.runtime.bound.venue_native_id
             and body["registration_digest"] == self.runtime.registration.digest_v1()
             and body["fixed_pin_digest"]
-            == self.runtime.config["fixed_pin"]["instrument_source_sha256"]
+            == self.runtime.config["fixed_pin"].get(
+                "instrument_source_sha256", self.runtime.bound.selection_integrity_digest
+            )
             and body["mark_event_unix"] == last["venue_event_time"]
             and body["market"]["mark_price"] == last["mark_price"],
             "BTC_CARD_PRIOR_CURSOR_RELEASE_MISMATCH",
@@ -242,9 +261,11 @@ class BtcEntryCardReviewV1:
             source_mode="TESTNET",
             session_id=rt.registration.session_id,
             registration_digest=rt.registration.digest_v1(),
-            fixed_pin_digest=rt.config["fixed_pin"]["instrument_source_sha256"],
+            fixed_pin_digest=rt.config["fixed_pin"].get(
+                "instrument_source_sha256", rt.bound.selection_integrity_digest
+            ),
             instrument_id=rt.bound.instrument_id,
-            venue_native_id=demo._NATIVE,
+            venue_native_id=rt.bound.venue_native_id,
             cycle_id=self.observation.cycle_id,
             sources=sources,
         )
@@ -253,14 +274,20 @@ class BtcEntryCardReviewV1:
                 account=(demo._CONFIG, {}),
                 balance=(demo._BALANCE, {"ccy": "USD,USDC"}),
                 contract=(
-                    "/api/v5/public/instruments",
-                    dict(instType="FUTURES", instId=demo._NATIVE),
+                    "/api/v5/account/instruments"
+                    if "delivery_contract" in self.rows
+                    else "/api/v5/public/instruments",
+                    dict(instType="FUTURES", instId=rt.bound.venue_native_id),
                 ),
-                book=demo.BTC_DEMO_PRETRADE_QUERIES_V1["book"],
+                book=demo.demo_pretrade_queries_v1(rt.bound)["book"],
                 fx=(demo._FX, dict(instId="USDC-USD")),
             )
             payloads = {}
             for name, (path, query) in queries.items():
+                if name == "contract" and "delivery_contract" in self.rows:
+                    payloads[name] = demo._only(self.rows["delivery_contract"].payload)
+                    sources[name] = sources["delivery_contract"]
+                    continue
                 payload, received, raw = (
                     book_result.result()
                     if name == "book"
@@ -280,7 +307,8 @@ class BtcEntryCardReviewV1:
                 "BTC_CARD_ACCOUNT_MISMATCH",
             )
             _require(
-                payloads["book"].get("instId", demo._NATIVE) == demo._NATIVE,
+                payloads["book"].get("instId", rt.bound.venue_native_id)
+                == rt.bound.venue_native_id,
                 "BTC_CARD_FOREIGN_BOOK",
             )
             book = PaperBookV1.from_okx_v1(
