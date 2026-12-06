@@ -1489,7 +1489,7 @@
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "5307354e5fc68082de2e81a82a24f83efa05bba9bb91e0e8eb055ffd545f1524"
+      "sha256": "86bd1125620f104216df53bbedc8be0766914299363066a3c5a0c29d9e3e386a"
     },
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.md",
@@ -1534,7 +1534,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "8f8e31eef1548b2edc49873f16b8c0d5959940490137f084f043031514564221"
+      "sha256": "e47baa9d2f1e014a13529ee40060bfcbe64256707b1fed5a924127d38c910caf"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -1739,7 +1739,7 @@
     {
       "path": "docs/system_atlas/policy_projection.py",
       "before_sha256": "b5ff5f54be5d0318df986e8569f233f8b09149822fe9c4e1f2fdaa922f2163ac",
-      "sha256": "b8b4e655655bc69cdc6b4f3483dc1901fdfa080879ece6675c879d3b12a6612b"
+      "sha256": "7df7de4420075d98b09549e2c073cb902c6960d213dc9e9547ba09c58cf355e5"
     },
     {
       "path": "docs/system_atlas/source/current-files.jsonl.gz",
@@ -4609,7 +4609,7 @@
     {
       "path": "src/ops/portfolio_capital_reservation_budget_v1/absolute_movement_cost_v1.py",
       "before_sha256": null,
-      "sha256": "3de879ad8cac8deb5f747258afc533284e7ee76ca97953250111e57ef800e727"
+      "sha256": "6c1432a93f7d9a72f627138e4659d47cd43a3c9435d1db0615d5010eb36c736d"
     },
     {
       "path": "src/ops/portfolio_capital_reservation_budget_v1/attempt_v2.py",
@@ -4954,7 +4954,7 @@
     {
       "path": "src/ops/slot3_demo_dated_future_v1.py",
       "before_sha256": null,
-      "sha256": "873fabfddf7a97d660b08a1994d8d0c3966f536d73d09a4d98263fe5e09593dd"
+      "sha256": "73ce66ca34f4cbf9d5401860faea9663277751ab3d4b6aaf9cfaf56bb228323c"
     },
     {
       "path": "src/ops/slot3_demo_minimum_lot_v1.py",
@@ -7345,6 +7345,11 @@
       "path": "tests/ops/test_slot2_paper_v1.py",
       "before_sha256": null,
       "sha256": "e0d4cea2073e868831901f1a0aa79b4b769c22a554d386b5f4e8103bf424696d"
+    },
+    {
+      "path": "tests/ops/test_slot3_demo_delivery_public_marks_v1.py",
+      "before_sha256": null,
+      "sha256": "52ecfcff3f80b0fdbad5fd36963f3f4a780e03aa1fab1de5b948cf6902045815"
     },
     {
       "path": "tests/ops/test_slot3_demo_delivery_reversal_v1.py",
