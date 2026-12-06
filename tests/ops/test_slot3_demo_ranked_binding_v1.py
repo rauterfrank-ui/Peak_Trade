@@ -86,3 +86,28 @@ def test_ranked_binding_follows_private_contract_into_budget_queries(prepared):
 def test_ranked_pin_rejects_different_host(prepared, field, value):
     with pytest.raises(ValueError, match="BINDING_MISMATCH"):
         configured_demo_bound_v1(dict(prepared, **{field: value}))
+
+
+def test_ranked_operator_start_uses_host_contract(prepared):
+    from src.ops.btc_demo_bounded_host_v1 import BtcDemoHostStartV1
+    from src.ops.portfolio_capital_reservation_budget_v1.durable_store_v1 import digest
+
+    start = BtcDemoHostStartV1(
+        session_id=prepared["session_id"],
+        prepared_config_digest=digest(prepared),
+        authorized_at_utc="2026-01-01T00:00:00Z",
+        expires_at_utc="2026-01-01T00:01:00Z",
+        native_id=NATIVE,
+    )
+    now = 1767225610
+    assert configured_demo_bound_v1(prepared).venue_native_id == start.native_id
+    start.validate_v1(config=prepared, now_unix=now)
+    with pytest.raises(ValueError, match="BOUNDED_START_SCOPE_MISMATCH"):
+        replace(start, native_id="BTC-USD_UM_XPERP-310328").validate_v1(
+            config=prepared, now_unix=now
+        )
+    changed = dict(prepared, fixed_pin=dict(prepared["fixed_pin"], receipt_digest="0" * 64))
+    with pytest.raises(ValueError, match="RANKED_BINDING_MISMATCH"):
+        replace(start, prepared_config_digest=digest(changed)).validate_v1(
+            config=changed, now_unix=now
+        )

@@ -38,14 +38,15 @@ class BtcDemoHostStartV1:
 
     def validate_v1(self, *, config, now_unix, existing_registration=None):
         from src.ops.btc_demo_session_control_v1 import utc_v1
-        from src.ops.slot3_demo_ranked_binding_v1 import KIND, ranked_demo_bound_v1
+        from src.ops.btc_demo_lane3_v2 import _NATIVE
+        from src.ops.btc_demo_runtime_v1 import configured_demo_bound_v1
+        from src.ops.slot3_demo_ranked_binding_v1 import KIND
 
         if (
             self.action != "START_BOUNDED_SLOT3_TESTNET"
             or self.session_id != config["session_id"]
             or self.prepared_config_digest != digest(config)
-            or (self.lane_id, self.native_id, self.execution_environment)
-            != ("LANE_3", "BTC-USD_UM_XPERP-310328", "TESTNET")
+            or (self.lane_id, self.execution_environment) != ("LANE_3", "TESTNET")
             or type(self.duration_seconds) is not int
             or self.duration_seconds != 3600
             or self.close_open_position_at_end is not True
@@ -53,10 +54,10 @@ class BtcDemoHostStartV1:
         ):
             raise ValueError("BTC_DEMO_BOUNDED_START_SCOPE_MISMATCH")
         pin = config.get("fixed_pin", {})
-        if (
-            pin.get("kind") == KIND
-            and ranked_demo_bound_v1(pin, config=config).venue_native_id != self.native_id
-        ):
+        expected_native = (
+            configured_demo_bound_v1(config).venue_native_id if pin.get("kind") == KIND else _NATIVE
+        )
+        if self.native_id != expected_native:
             raise ValueError("BTC_DEMO_BOUNDED_START_SCOPE_MISMATCH")
         issued, expires = (
             utc_v1(self.authorized_at_utc).timestamp(),
