@@ -94,7 +94,15 @@ class EntryPublicMarkSourceV1:
             raise ValueError("MOVEMENT_PUBLIC_SOURCE_BINDING_REQUIRED")
         if json.loads(opening_observation.bound_instrument_json) != bound.to_dict():
             raise ValueError("MOVEMENT_OPENING_SOURCE_INSTRUMENT_MISMATCH")
-        instrument = public_instrument_ref_for_binding_v1(bound)
+        from src.ops.slot3_demo_dated_future_v1 import (
+            ranked_delivery_v1,
+            delivery_public_mark_ref_v1,
+        )
+
+        if self.transport.execution_environment == "TESTNET" and ranked_delivery_v1(bound):
+            instrument = delivery_public_mark_ref_v1(bound, opening_observation)
+        else:
+            instrument = public_instrument_ref_for_binding_v1(bound)
         session = opening_observation.acquisition_decision_id
 
         def fetch_json(path, query):
@@ -206,7 +214,21 @@ def _public_mark_inputs(raw, *, sizing):
 
     original = json.loads(sizing.entry_cost_binding.observation_json)
     bound = BoundInstrumentV1(**json.loads(original["bound_instrument_json"]))
-    instrument = public_instrument_ref_for_binding_v1(bound).to_dict()
+    from src.ops.slot3_demo_ranked_binding_v1 import KIND, RankedDemoBoundV1
+    from src.ops.slot3_demo_dated_future_v1 import delivery_identity_v1, delivery_public_mark_ref_v1
+
+    if (
+        bound.selection_id.startswith(KIND + ":")
+        and json.loads(sizing.funding_cost_binding.receipt_json).get("schema")
+        == "slot3_demo_delivery_funding_not_applicable.v1"
+        and delivery_identity_v1(bound.instrument_id, bound.venue_native_id)
+    ):
+        instrument = delivery_public_mark_ref_v1(
+            RankedDemoBoundV1(**bound.to_dict()),
+            cost.EntryExecutionCostObservationV1.from_dict_v1(original),
+        ).to_dict()
+    else:
+        instrument = public_instrument_ref_for_binding_v1(bound).to_dict()
     if type(raw) is not dict or len(raw) != 61:
         raise ValueError("MOVEMENT_PUBLIC_FACT_READBACK_UNPROVEN")
     marks = []

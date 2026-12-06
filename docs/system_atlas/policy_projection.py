@@ -1509,6 +1509,22 @@ SLOT3_MANUAL_CLOSE_DELTAS = {
 }
 
 
+SLOT3_DELIVERY_PUBLIC_MARK_DELTAS = {
+    "src/ops/portfolio_capital_reservation_budget_v1/absolute_movement_cost_v1.py": (
+        "3de879ad8cac8deb5f747258afc533284e7ee76ca97953250111e57ef800e727",
+        "6c1432a93f7d9a72f627138e4659d47cd43a3c9435d1db0615d5010eb36c736d",
+    ),
+    "src/ops/slot3_demo_dated_future_v1.py": (
+        "873fabfddf7a97d660b08a1994d8d0c3966f536d73d09a4d98263fe5e09593dd",
+        "73ce66ca34f4cbf9d5401860faea9663277751ab3d4b6aaf9cfaf56bb228323c",
+    ),
+    "tests/ops/test_slot3_demo_delivery_public_marks_v1.py": (
+        None,
+        "52ecfcff3f80b0fdbad5fd36963f3f4a780e03aa1fab1de5b948cf6902045815",
+    ),
+}
+
+
 def _nonlive_path_isolation_successor(root, parent):
     manual_close_successor = all(
         (root / path).is_file() and hashlib.sha256((root / path).read_bytes()).hexdigest() == after
@@ -1594,6 +1610,11 @@ def _nonlive_path_isolation_successor(root, parent):
         parent = _exact_double_play_successor(parent, SLOT3_RANKED_DELIVERY_DELTAS)
     if manual_close_successor:
         parent = _exact_double_play_successor(parent, SLOT3_MANUAL_CLOSE_DELTAS)
+    if all(
+        (root / path).is_file() and hashlib.sha256((root / path).read_bytes()).hexdigest() == after
+        for path, (_, after) in SLOT3_DELIVERY_PUBLIC_MARK_DELTAS.items()
+    ):
+        parent = _exact_double_play_successor(parent, SLOT3_DELIVERY_PUBLIC_MARK_DELTAS)
     return parent
 
 
