@@ -1,20 +1,45 @@
 {
   "schema": "peaktrade.exact_source_transition.v1",
-  "pull_request": 7609,
-  "candidate_source_commit": "69fcef0e40c80e352e995d32c8018e11116c8acf",
+  "pull_request": 7611,
+  "candidate_source_commit": "a0d12a8a6c6aa95d0d175b190458f0f2e3083f9b",
   "runtime_authorization_effect": "NONE",
-  "operating_delta_sha256": "77c382b4f62adb16a8e8b18b2653254eec0669bcd32344b44f4b2fb75e2a54c8",
+  "operating_delta_sha256": "6ed1b78b6d24c43624d5b0a14e27daacd6011b70108c52006b70c3a495afc4c8",
   "operating_paths": [
     "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
     "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
     "docs/system_atlas/policy_projection.py",
-    "src/ops/portfolio_capital_reservation_budget_v1/absolute_movement_cost_v1.py",
-    "src/ops/slot3_demo_dated_future_v1.py"
+    "src/ops/btc_demo_bounded_host_v1.py",
+    "src/ops/btc_demo_entry_card_v1.py",
+    "src/ops/btc_demo_lane3_v2.py",
+    "src/ops/btc_demo_runtime_v1.py",
+    "src/ops/btc_demo_session_close_v1.py",
+    "src/ops/btc_demo_session_control_v1.py",
+    "src/ops/btc_demo_unsent_entry_recovery_v1.py",
+    "src/ops/portfolio_capital_reservation_budget_v1/entry_execution_cost_v1.py",
+    "src/ops/portfolio_capital_reservation_budget_v1/position_close_quote_v1.py",
+    "tests/ops/test_btc_demo_bounded_host_v1.py",
+    "tests/ops/test_btc_demo_session_close_v1.py",
+    "tests/ops/test_btc_demo_session_control_v1.py",
+    "tests/ops/test_btc_testnet_original_net_reversal_v1.py",
+    "tests/ops/test_slot3_demo_delivery_submit_v1.py"
   ],
-  "n1_delta_sha256": "420a68079fdc8d612623b3b97e091d030701155003e19e628f897760eedf7cf3",
+  "n1_delta_sha256": "13e0eccb26288b32868a7256c20e43a99c4121041eada9451eb6de735d26ce69",
   "n1_paths": [
     "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
     "docs/system_atlas/policy_projection.py",
-    "src/ops/slot3_demo_dated_future_v1.py"
+    "src/ops/btc_demo_bounded_host_v1.py",
+    "src/ops/btc_demo_entry_card_v1.py",
+    "src/ops/btc_demo_lane3_v2.py",
+    "src/ops/btc_demo_runtime_v1.py",
+    "src/ops/btc_demo_session_close_v1.py",
+    "src/ops/btc_demo_session_control_v1.py",
+    "src/ops/btc_demo_unsent_entry_recovery_v1.py",
+    "src/ops/portfolio_capital_reservation_budget_v1/entry_execution_cost_v1.py",
+    "src/ops/portfolio_capital_reservation_budget_v1/position_close_quote_v1.py",
+    "tests/ops/test_btc_demo_bounded_host_v1.py",
+    "tests/ops/test_btc_demo_session_close_v1.py",
+    "tests/ops/test_btc_demo_session_control_v1.py",
+    "tests/ops/test_btc_testnet_original_net_reversal_v1.py",
+    "tests/ops/test_slot3_demo_delivery_submit_v1.py"
   ]
 }
