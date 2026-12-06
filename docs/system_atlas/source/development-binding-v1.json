@@ -3324,7 +3324,7 @@
     {
       "path": "src/ops/btc_demo_runtime_v1.py",
       "before_sha256": null,
-      "sha256": "1beee1ace298c2ff7810d1e22dcbd7119e3826ba95874dd2a07b6e8d4ec42cd3"
+      "sha256": "452e71d54f9b347c85b6959796098470c93da0155355bbff0da8232ab7d69275"
     },
     {
       "path": "src/ops/btc_demo_session_close_reconciliation_v1.py",
@@ -4969,7 +4969,7 @@
     {
       "path": "src/ops/slot3_demo_card_market_v1.py",
       "before_sha256": null,
-      "sha256": "dfb82f01a66a27d85065f6dc23051ebc400e02a9766d299cccffd5350c1e8dee"
+      "sha256": "12a45edcec37faf942a784a5906cc9fc9081a1b348e2d0d4b70ff01971620227"
     },
     {
       "path": "src/ops/slot3_demo_dated_future_v1.py",
@@ -7380,6 +7380,11 @@
       "path": "tests/ops/test_slot2_paper_v1.py",
       "before_sha256": null,
       "sha256": "e0d4cea2073e868831901f1a0aa79b4b769c22a554d386b5f4e8103bf424696d"
+    },
+    {
+      "path": "tests/ops/test_slot3_btc_daily_volume_and_inventory_v1.py",
+      "before_sha256": null,
+      "sha256": "ee6e639a844345486a908d134cbb6b10c637914c2a4c4d159a67ed1de43d0397"
     },
     {
       "path": "tests/ops/test_slot3_demo_delivery_public_marks_v1.py",
