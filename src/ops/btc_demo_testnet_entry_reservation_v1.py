@@ -356,28 +356,43 @@ class BtcDemoBudgetOwnerV2(PortfolioCapitalReservationBudgetOwnerV1):
             )
 
 
-def reserve_btc_demo_costed_hold_locked_v1(
+# Only these denials depend on the proposed amount. Invalid or stale evidence,
+# account identity, reconciliation and policy failures must propagate immediately.
+_QUANTITY_DENIALS = frozenset(
+    {
+        "MOVEMENT_OBSERVED_AMPLITUDE_DOES_NOT_EXCEED_ROUNDTRIP_COSTS",
+        "NATIVE_INITIAL_MARGIN_INSUFFICIENT",
+        "NATIVE_INITIAL_MARGIN_LOCAL_OBLIGATIONS_UNCOVERED",
+        "NATIVE_COST_COVER_LOCAL_OBLIGATIONS_UNCOVERED",
+        "TEST_SLOT_REMAINING_LOSS_BUDGET_EXCEEDED",
+        "ENTRY_COST_CAPITAL_WITH_FEES_EXCEEDED",
+        "ENTRY_BUDGET_PER_ENTRY_LIMIT_EXCEEDED",
+        "ENTRY_BUDGET_SLOT_LIMIT_EXCEEDED",
+        "ENTRY_BUDGET_AGGREGATE_LIMIT_EXCEEDED",
+    }
+)
+
+
+def _costed_sizing_locked_v1(
     owner,
+    applied,
+    decision,
     *,
-    output,
     observation,
     slot_id,
     decision_id,
     cycle_id,
     account_identity,
     sizing_input,
-    local_generation,
     monetary_source,
     opening_cost_observation,
     funding_cost_observation,
     native_initial_margin_observation,
     absolute_movement_cost_observation,
     evaluated_at_utc,
-    fixture_source_digest=None,
-    reason_code,
-    demo_registration=None,
+    fixture_source_digest,
+    demo_registration,
 ):
-    """Reuse typed risk, cost and journal primitives after source-specific admission."""
     from src.ops.portfolio_capital_reservation_budget_v1.sizing_binding_v1 import (
         ReservationSizingBindingV1,
         request_digest_v1,
@@ -391,16 +406,6 @@ def reserve_btc_demo_costed_hold_locked_v1(
     )
     from src.ops.portfolio_capital_reservation_budget_v1.slot_loss_budget_v1 import remaining_loss
 
-    observed = observation_identity_v1(output)
-    _need(
-        owner.local_commitment_readback_v1().generation_digest == local_generation,
-        "LOCAL_COMMITMENT_GENERATION_CHANGED_BEFORE_RESERVE",
-    )
-    applied = apply_capital_context_facts_v1(
-        sizing_input, capital_context_facts_v1(owner, slot_id=slot_id)
-    )
-    decision = evaluate_capital_risk_sizing_v1(applied)
-    _need(decision.outcome is CapitalRiskSizingOutcome.PASS, "BTC_TESTNET_SIZING_DENIED")
     args = dict(
         applied_input=applied,
         decision=decision,
@@ -463,6 +468,95 @@ def reserve_btc_demo_costed_hold_locked_v1(
         <= min(owner._budget, applied.total_capital_limit, demo._BUDGET_USDC),
         "ENTRY_COST_CAPITAL_WITH_FEES_EXCEEDED",
     )
+    return sizing
+
+
+def reserve_btc_demo_costed_hold_locked_v1(
+    owner,
+    *,
+    output,
+    observation,
+    slot_id,
+    decision_id,
+    cycle_id,
+    account_identity,
+    sizing_input,
+    local_generation,
+    monetary_source,
+    opening_cost_observation,
+    funding_cost_observation,
+    native_initial_margin_observation,
+    absolute_movement_cost_observation,
+    evaluated_at_utc,
+    liquidity_cap=None,
+    fixture_source_digest=None,
+    reason_code,
+    demo_registration=None,
+):
+    """Reuse typed risk, cost and journal primitives after source-specific admission."""
+    observed = observation_identity_v1(output)
+    _need(
+        owner.local_commitment_readback_v1().generation_digest == local_generation,
+        "LOCAL_COMMITMENT_GENERATION_CHANGED_BEFORE_RESERVE",
+    )
+    applied = apply_capital_context_facts_v1(
+        sizing_input, capital_context_facts_v1(owner, slot_id=slot_id)
+    )
+    if liquidity_cap is not None:
+        cap = applied.configured_quantity_cap
+        applied = replace(
+            applied,
+            configured_quantity_cap=min(cap, liquidity_cap) if cap is not None else liquidity_cap,
+        )
+
+    def check_time():
+        now = acquisition.utc_now_iso_v1()
+        acquisition.acquisition_age_seconds_v1(
+            acquired_at_utc=opening_cost_observation.decision_epoch,
+            now_utc=now,
+        )
+        owner.require_bounded_demo_risk_window_v1()
+        return now
+
+    while True:
+        if liquidity_cap is not None:
+            evaluated_at_utc = check_time()
+        decision = evaluate_capital_risk_sizing_v1(applied)
+        _need(decision.outcome is CapitalRiskSizingOutcome.PASS, "BTC_TESTNET_SIZING_DENIED")
+        try:
+            sizing = _costed_sizing_locked_v1(
+                owner,
+                applied,
+                decision,
+                observation=observation,
+                slot_id=slot_id,
+                decision_id=decision_id,
+                cycle_id=cycle_id,
+                account_identity=account_identity,
+                sizing_input=sizing_input,
+                monetary_source=monetary_source,
+                opening_cost_observation=opening_cost_observation,
+                funding_cost_observation=funding_cost_observation,
+                native_initial_margin_observation=native_initial_margin_observation,
+                absolute_movement_cost_observation=absolute_movement_cost_observation,
+                evaluated_at_utc=evaluated_at_utc,
+                fixture_source_digest=fixture_source_digest,
+                demo_registration=demo_registration,
+            )
+            break
+        except ValueError as exc:
+            if liquidity_cap is None or str(exc) not in _QUANTITY_DENIALS:
+                raise
+            # Reprice every larger lot before accepting a smaller one. Fee and
+            # VWAP combinations need not give a monotonic per-contract cost.
+            cap = decision.final_quantity - applied.instrument.lot_size
+            if cap < applied.instrument.minimum_quantity:
+                raise
+            applied = replace(applied, configured_quantity_cap=cap)
+
+    if liquidity_cap is not None:
+        check_time()
+    amount = sizing.decision.canonical_position_sizing.resulting_notional
     key = _reservation_key(
         slot_id=slot_id, decision_id=decision_id, cycle_id=cycle_id, observation_id=observed
     )

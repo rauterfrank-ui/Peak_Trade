@@ -423,3 +423,88 @@ def test_entry_inventory_precedes_parallel_market_snapshot(runtime_case, monkeyp
         assert review["reasons"] == ["ZKP_PAPER_SOURCE_STALE_OR_FUTURE"]
     else:
         assert all(review["sides"][side]["eligible"] for side in ("BUY", "SELL"))
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "fresh_depth",
+        "card_depth",
+        "cost_reduced",
+        "no_cost_cover",
+        "expired_before_hold",
+        "bad_fees",
+    ],
+)
+def test_reviewed_entry_sizes_before_single_hold_and_submit(runtime_case, monkeypatch, case):
+    from src.ops import btc_demo_testnet_entry_reservation_v1 as writer
+
+    runtime, start, venue = runtime_case
+    runtime.start_or_recover_v1(operator_start=start)
+    get = venue.response
+    # Limit the exit side independently of the depth used for the opening order.
+    exit_side = "bids" if venue.direction == 1 else "asks"
+
+    def response(path, query):
+        rows = get(path, query)
+        bound_book = "50" if case == "card_depth" else "20"
+        if path.endswith("/books") and query.get("sz") == [bound_book]:
+            levels = rows[0][exit_side]
+            if case == "cost_reduced":
+                levels[0][1] = str(venue.lot)
+                levels[1] = [
+                    str(venue.mark * (Decimal("0.5") if exit_side == "bids" else Decimal("1.5"))),
+                    str(2 * venue.lot),
+                ]
+            else:
+                rows[0][exit_side] = levels[:1]
+        if path.endswith("/trade-fee") and case == "no_cost_cover":
+            rows[0]["feeGroup"][0]["taker"] = "-0.5"
+        if path.endswith("/trade-fee") and case == "bad_fees":
+            rows[0]["feeGroup"] = []
+        return rows
+
+    monkeypatch.setattr(venue, "response", response)
+    assess = writer._costed_sizing_locked_v1
+    quantities = []
+
+    def observe(owner, applied, decision, **kwargs):
+        assert owner.stored_reservation_count_v1() == 0
+        quantities.append(decision.final_quantity)
+        result = assess(owner, applied, decision, **kwargs)
+        if case == "expired_before_hold":
+            venue.clock += 5.01
+        return result
+
+    monkeypatch.setattr(writer, "_costed_sizing_locked_v1", observe)
+
+    def advance_to_entry():
+        for _ in range(8):
+            runtime.step_v1()
+            if venue.post_count:
+                return
+            venue.clock += 2
+            venue.mark += venue.direction * Decimal(600)
+        pytest.fail("original ENTER did not reach the reservation owner")
+
+    if case in {"fresh_depth", "card_depth", "cost_reduced"}:
+        advance_to_entry()
+        (order,) = venue.orders
+        (held,) = runtime.owner.local_commitment_readback_v1().commitments
+        assert order["side"] == ("buy" if venue.direction == 1 else "sell")
+        lots = [3, 2, 1] if case == "cost_reduced" else [2]
+        assert quantities == [n * venue.lot for n in lots]
+        assert Decimal(held.canonical_quantity) == Decimal(order["sz"]) == quantities[-1]
+    else:
+        reason = {
+            "no_cost_cover": "MOVEMENT_OBSERVED_AMPLITUDE_DOES_NOT_EXCEED_ROUNDTRIP_COSTS",
+            "expired_before_hold": "ACQUISITION_STALE",
+            "bad_fees": "ENTRY_COST_SOURCE_ROW_NOT_UNIQUE",
+        }[case]
+        with pytest.raises(ValueError, match=reason):
+            advance_to_entry()
+        assert quantities == (
+            [2 * venue.lot, venue.lot] if case == "no_cost_cover" else [2 * venue.lot]
+        )
+        assert runtime.owner.stored_reservation_count_v1() == 0
+        assert runtime.owner.active_sum_v1() == 0 and venue.post_count == 0

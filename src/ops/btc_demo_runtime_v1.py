@@ -712,7 +712,11 @@ class BtcDemoRuntimeV1:
                 core_fail_reasons=[] if entry.cycle is None else list(entry.cycle.fail_reasons),
             )
         result, _ = self.first.reserve_testnet_entry_v1(
-            entry=entry, reads=self.reads, movement_input=self.movement, clock=self.clock
+            entry=entry,
+            reads=self.reads,
+            movement_input=self.movement,
+            clock=self.clock,
+            reviewed_card=card,
         )
         rid = result.reservation.reservation_id
         envelope, plan = self.first.plan_testnet_entry_v1(

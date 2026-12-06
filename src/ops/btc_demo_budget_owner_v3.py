@@ -5,6 +5,7 @@ TESTNET contract and environment. A generic owner rejects that envelope.
 """
 
 from copy import deepcopy
+from decimal import Decimal
 import json
 from pathlib import Path
 from threading import RLock
@@ -142,7 +143,7 @@ class BtcDemoBudgetOwnerV3(PortfolioCapitalReservationBudgetOwnerV1):
 
     def bounded_demo_session_result_v1(self):
         """Read the original once-funded session's confirmed settlement only."""
-        from decimal import Decimal, localcontext
+        from decimal import localcontext
         from src.ops.btc_demo_session_control_v1 import validate_session_control_v1
 
         with self._lock:
@@ -316,6 +317,24 @@ class BtcDemoBudgetOwnerV3(PortfolioCapitalReservationBudgetOwnerV1):
                 claim=risk_claim,
             )
             _need(admissibility.risk_admissible is True, "BTC_DEMO_V3_CAPITAL_NOT_ADMITTED")
+            liquidity = packet.get("opening_liquidity")
+            quantity_cap = None
+            if liquidity is not None:
+                _need(
+                    registration is not None
+                    and liquidity["side"]
+                    == {"LONG": "BUY", "SHORT": "SELL"}[sizing_input.selected_side.upper()]
+                    and liquidity["entry_book_sha256"] == packet["sources"]["book"]["body_sha256"],
+                    "SLOT3_ENTRY_LIQUIDITY_SOURCE_MISMATCH",
+                )
+                quantity_cap = min(
+                    Decimal(liquidity[key])
+                    for key in ("card_quantity_cap", "entry_book_quantity_cap")
+                )
+                _need(
+                    quantity_cap.is_finite() and quantity_cap > 0,
+                    "SLOT3_ENTRY_LIQUIDITY_CAP_INVALID",
+                )
             return reserve_btc_demo_costed_hold_locked_v1(
                 self,
                 output=output,
@@ -334,4 +353,5 @@ class BtcDemoBudgetOwnerV3(PortfolioCapitalReservationBudgetOwnerV1):
                 evaluated_at_utc=evaluated_at_utc,
                 reason_code="BTC_DEMO_TESTNET_RESERVED",
                 demo_registration=registration,
+                liquidity_cap=quantity_cap,
             )

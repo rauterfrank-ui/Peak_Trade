@@ -3244,7 +3244,7 @@
     {
       "path": "src/ops/btc_demo_budget_owner_v3.py",
       "before_sha256": null,
-      "sha256": "f6785d4304c56cc60866026c3f012cb2523f65dda823f445bcd346b970a5ef4a"
+      "sha256": "5d32c1405635f264d7462d28f31274bce4a36791e85be131c2ade18b94c145ce"
     },
     {
       "path": "src/ops/btc_demo_budget_reconciliation_host_v1.py",
@@ -3259,7 +3259,7 @@
     {
       "path": "src/ops/btc_demo_entry_card_v1.py",
       "before_sha256": null,
-      "sha256": "fbcb38c7dbfddb0d5e5f0148cf9bbb7279ef3d897b11ee2a727344673c5d5705"
+      "sha256": "569636573081dcaf13fee917fa0449d252e427f95fdb6abfb6fa5f0f3eae6203"
     },
     {
       "path": "src/ops/btc_demo_entry_financial_inputs_v1.py",
@@ -3274,7 +3274,7 @@
     {
       "path": "src/ops/btc_demo_entry_reservation_v1.py",
       "before_sha256": null,
-      "sha256": "122c284a0c66d29867f9e0a240761481cee9135672cce5a06158225a332d0ea7"
+      "sha256": "f7f448d8e31b435a535629372d54c7083fab52dc9da0a9b15837130d606dc00b"
     },
     {
       "path": "src/ops/btc_demo_entry_submit_v1.py",
@@ -3309,7 +3309,7 @@
     {
       "path": "src/ops/btc_demo_offline_trading_host_v1.py",
       "before_sha256": null,
-      "sha256": "0bfb6b75487672134be35f7ce2723a3bc75ad1eed97f54df90746312318986ba"
+      "sha256": "24984c77896a1c8eb96d9b7a82b305ea9e06d4bb1f40d6578b48a6b6e6433807"
     },
     {
       "path": "src/ops/btc_demo_prior_session_v1.py",
@@ -3324,7 +3324,7 @@
     {
       "path": "src/ops/btc_demo_runtime_v1.py",
       "before_sha256": null,
-      "sha256": "452e71d54f9b347c85b6959796098470c93da0155355bbff0da8232ab7d69275"
+      "sha256": "9ea9ce6b82dfe09ec70902749b61b6774cbd3af853f70f02cbaca40c98c3df0e"
     },
     {
       "path": "src/ops/btc_demo_session_close_reconciliation_v1.py",
@@ -3349,7 +3349,7 @@
     {
       "path": "src/ops/btc_demo_testnet_entry_reservation_v1.py",
       "before_sha256": null,
-      "sha256": "411b82017a9fb14e74e13e1c69fc6b15c13d74ad6652afbb1fd144d12583d7a8"
+      "sha256": "57bde660b53fe9b9ce59550ded7b9542326e14e7213dc66d8de6a33759b46ca9"
     },
     {
       "path": "src/ops/btc_demo_unsent_entry_recovery_v1.py",
@@ -6249,7 +6249,7 @@
     {
       "path": "tests/ops/test_btc_testnet_entry_card_binding_v1.py",
       "before_sha256": null,
-      "sha256": "071ac423baa9600838779c16e823db54fd670c9bd71e8106444126ca4e3d7b63"
+      "sha256": "ffa644e3dfc17638623f7feebf798797c5800a738967595c2637d50d6d9e001c"
     },
     {
       "path": "tests/ops/test_btc_testnet_net_reversal_cost_v1.py",

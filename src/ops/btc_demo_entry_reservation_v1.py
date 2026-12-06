@@ -112,7 +112,7 @@ def _validate_sources(batch, *, budget, cycle, now):
     return rows, account
 
 
-def reserve_btc_demo_entry_v1(host, *, cycle, batch, movement_input, clock):
+def reserve_btc_demo_entry_v1(host, *, cycle, batch, movement_input, clock, reviewed_card=None):
     budget = host.budget
     owner, bound = budget.owner, budget.bound
     _need(
@@ -228,6 +228,19 @@ def reserve_btc_demo_entry_v1(host, *, cycle, batch, movement_input, clock):
         sources={key: asdict(value) for key, value in rows.items()},
         original_bodies_hex=deepcopy(batch["original_bodies_hex"]),
     )
+    # The operational card clock persists this budget binding before it evaluates ENTER.
+    # Standalone historical rehearsals have no reviewed card or bound clock.
+    _need(
+        reviewed_card is not None or not (host.cursor_root / "first_entry_budget_v2.json").exists(),
+        "SLOT3_ORIGINAL_ENTRY_CARD_REQUIRED",
+    )
+    if reviewed_card is not None:
+        from src.ops.btc_demo_entry_card_v1 import BtcEntryCardReviewV1
+
+        _need(type(reviewed_card) is BtcEntryCardReviewV1, "SLOT3_ORIGINAL_ENTRY_CARD_REQUIRED")
+        capture["opening_liquidity"] = reviewed_card.opening_liquidity_v1(
+            host, cycle, rows["book"], clock()
+        )
     checksum = cost.digest(capture)
     sizing, monetary = build_btc_demo_sizing_inputs_v1(
         cycle,
