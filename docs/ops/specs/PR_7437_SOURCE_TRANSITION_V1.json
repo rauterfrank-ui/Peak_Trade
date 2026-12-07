@@ -1,21 +1,21 @@
 {
   "schema": "peaktrade.exact_source_transition.v1",
-  "pull_request": 7633,
-  "candidate_source_commit": "a7a6974175fe721c83a7fe302d1a4ab16c5000ed",
+  "pull_request": 7635,
+  "candidate_source_commit": "c434b0a504eb01fe3c9f36c6de753f756d57612d",
   "runtime_authorization_effect": "NONE",
-  "operating_delta_sha256": "f5b555b0ef0acb0d1023ea56cc36c1f25a5549d63de0be73ae206a0ef76e268e",
+  "operating_delta_sha256": "c49f840128157d9bae7de8918eec31fd6149ec175bbe56492b3098058d0af7ae",
   "operating_paths": [
     "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
     "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
     "docs/system_atlas/policy_projection.py",
-    "src/ops/btc_demo_manual_close_v1.py",
-    "tests/ops/test_btc_demo_manual_close_v1.py"
+    "src/ops/btc_demo_entry_reservation_v1.py",
+    "tests/ops/test_btc_demo_entry_reservation_v1.py"
   ],
-  "n1_delta_sha256": "822385e0dc4bc9429f62cfee702ed96269d4dc6d8d6d69e75a4cdcb7db413494",
+  "n1_delta_sha256": "017c1d1fe0573a33793a77d87d8b336ce1e74463fa82e93c402844a586145e8e",
   "n1_paths": [
     "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
     "docs/system_atlas/policy_projection.py",
-    "src/ops/btc_demo_manual_close_v1.py",
-    "tests/ops/test_btc_demo_manual_close_v1.py"
+    "src/ops/btc_demo_entry_reservation_v1.py",
+    "tests/ops/test_btc_demo_entry_reservation_v1.py"
   ]
 }
