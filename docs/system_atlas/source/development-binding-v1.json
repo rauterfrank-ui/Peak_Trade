@@ -1494,7 +1494,7 @@
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "acdf6ecba2fc025d72378783b79e2c8af9e03dabfdb1dabe9e42ea9112433b8f"
+      "sha256": "4dfb501250352b69b139094eb5e069de5cea9c699e3fc88f2fddc6acb33d8f39"
     },
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.md",
@@ -1539,7 +1539,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "5980ce28c714c9f4b8a5d87d7b11e48962cfca3248f82806e4fffbe2ce467015"
+      "sha256": "cba7fab8995faecb011d06f85591a04dc3069e47fb9fd9d58dc1807d8e8e9ad7"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -1744,7 +1744,7 @@
     {
       "path": "docs/system_atlas/policy_projection.py",
       "before_sha256": "b5ff5f54be5d0318df986e8569f233f8b09149822fe9c4e1f2fdaa922f2163ac",
-      "sha256": "c66700d7a659cae2837e6ed014ab09fd7aebfe2e75fc23654700dfb4420d711e"
+      "sha256": "a569db0dac6ea5388884ddaddf508139c1479c519c858dc3443f33a75c293660"
     },
     {
       "path": "docs/system_atlas/source/current-files.jsonl.gz",
@@ -3274,7 +3274,7 @@
     {
       "path": "src/ops/btc_demo_entry_reservation_v1.py",
       "before_sha256": null,
-      "sha256": "f7f448d8e31b435a535629372d54c7083fab52dc9da0a9b15837130d606dc00b"
+      "sha256": "7fb1abdfc5803156af0c506c96e2ed0b7cffcc7f18b9bf4b708de22879d388ec"
     },
     {
       "path": "src/ops/btc_demo_entry_submit_v1.py",
@@ -6184,7 +6184,7 @@
     {
       "path": "tests/ops/test_btc_demo_entry_reservation_v1.py",
       "before_sha256": null,
-      "sha256": "9d7adcdcc3360e53737b37d456d50537ae4dfc19eeaf0ee9b5ca441070ff959b"
+      "sha256": "9c069579c37e16a39855188498e24c99c457708ccae246a0c4e556afd2ab4de3"
     },
     {
       "path": "tests/ops/test_btc_demo_entry_submit_v1.py",
