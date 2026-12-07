@@ -1833,6 +1833,18 @@ SLOT3_TESTNET_ENTRY_ROUNDING_DELTAS = {
 }
 
 
+SLOT3_INVENTORY_RECEIPT_DELTAS = {
+    "src/ops/btc_demo_entry_reservation_v1.py": (
+        "f7f448d8e31b435a535629372d54c7083fab52dc9da0a9b15837130d606dc00b",
+        "7fb1abdfc5803156af0c506c96e2ed0b7cffcc7f18b9bf4b708de22879d388ec",
+    ),
+    "tests/ops/test_btc_demo_entry_reservation_v1.py": (
+        "9d7adcdcc3360e53737b37d456d50537ae4dfc19eeaf0ee9b5ca441070ff959b",
+        "9c069579c37e16a39855188498e24c99c457708ccae246a0c4e556afd2ab4de3",
+    ),
+}
+
+
 def _nonlive_path_isolation_successor(root, parent, *, full_inventory=False):
     mark_clock_successor = any(
         (root / path).is_file()
@@ -2016,6 +2028,14 @@ def _nonlive_path_isolation_successor(root, parent, *, full_inventory=False):
                             parent = _exact_double_play_successor(
                                 parent, SLOT3_TESTNET_ENTRY_ROUNDING_DELTAS
                             )
+                            if all(
+                                (root / path).is_file()
+                                and hashlib.sha256((root / path).read_bytes()).hexdigest() == after
+                                for path, (_, after) in SLOT3_INVENTORY_RECEIPT_DELTAS.items()
+                            ):
+                                parent = _exact_double_play_successor(
+                                    parent, SLOT3_INVENTORY_RECEIPT_DELTAS
+                                )
     return parent
 
 

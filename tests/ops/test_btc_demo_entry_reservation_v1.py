@@ -3,6 +3,7 @@
 from dataclasses import replace
 from datetime import datetime
 from decimal import Decimal
+from hashlib import sha256
 import json
 
 import pytest
@@ -179,17 +180,36 @@ def test_original_demo_entry_reserves_costs_and_reopens_same_testnet_journal(dem
         reopened.close()
 
 
-def test_demo_entry_rejects_nonflat_inventory_before_reserving(demo_entry):
+@pytest.mark.parametrize(
+    "positions,pending", [("0.0001", False), ("0", False), (None, True), ("1", True)]
+)
+def test_demo_entry_rejects_nonflat_inventory_before_reserving(demo_entry, positions, pending):
     host, entry, reads, movement, instant, payloads = demo_entry
-    payloads["positions"]["data"] = [{"instId": demo._NATIVE, "pos": "0.0001", "posSide": "net"}]
+    if positions is not None:
+        payloads["positions"]["data"] = [dict(instId=demo._NATIVE, pos=positions, posSide="net")]
+    if pending:
+        payloads["pending"]["data"] = [dict(instId=demo._NATIVE, ordId="123", state="live")]
     before = host.budget.budget_revision_ref_v1()
-    with pytest.raises(ValueError, match="REQUIRES_FLAT_INVENTORY"):
+    with pytest.raises(ValueError, match="REQUIRES_FLAT_INVENTORY") as error:
         host.reserve_testnet_entry_v1(
             entry=entry,
             reads=reads,
             movement_input=movement,
             clock=instant.timestamp,
         )
+    checksum = str(error.value).split(":")[-1]
+    folder = demo._demo_lane_root(host.budget.root) / "blocked-entry-inventory"
+    capture = json.loads((folder / (checksum + ".json")).read_bytes())
+    assert capture["decision_id"] == entry.cycle.replay.evidence.decision_id
+    assert capture["budget_revision"] == list(before)
+    assert capture["blocked_sources"] == [
+        k for k in ("positions", "pending") if payloads[k]["data"]
+    ]
+    assert set(capture["reads"]) == {"positions", "pending"}
+    for key, read in capture["reads"].items():
+        body = bytes.fromhex(read["original_body_hex"])
+        assert sha256(body).hexdigest() == read["body_sha256"]
+        assert json.loads(body)["data"] == payloads[key]["data"]
     assert host.budget.budget_revision_ref_v1() == before
     assert host.budget.owner.active_sum_v1() == 0
 

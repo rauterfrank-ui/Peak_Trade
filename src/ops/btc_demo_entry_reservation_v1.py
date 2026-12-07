@@ -104,11 +104,32 @@ def _validate_sources(batch, *, budget, cycle, now):
         budget.bound.check_private_row(instrument)
     # Reuse the cost owner's account-specific USDC contract admission.
     cost._instrument_source_path_v1(rows["instruments"], instrument, account)
-    for name in ("positions", "pending"):
-        _need(
-            rows[name].payload["data"] == [],
-            "BTC_DEMO_FIRST_ENTRY_REQUIRES_FLAT_INVENTORY",
+    inventory = ("positions", "pending")
+    blocked = [name for name in inventory if rows[name].payload["data"] != []]
+    if blocked:
+        capture = dict(
+            schema="btc_demo_blocked_entry_inventory.v1",
+            cycle_id=cycle.cycle_id,
+            decision_id=batch["decision_id"],
+            instrument_id=batch["instrument_id"],
+            budget_revision=batch["budget_revision"],
+            blocked_sources=blocked,
+            reads={
+                name: dict(
+                    endpoint=rows[name].endpoint,
+                    acquired_at_utc=rows[name].acquired_at_utc,
+                    body_sha256=rows[name].body_sha256,
+                    original_body_hex=originals[name],
+                )
+                for name in inventory
+            },
         )
+        checksum = cost.digest(capture)
+        folder = demo._demo_lane_root(budget.root, bound=budget.bound) / "blocked-entry-inventory"
+        _need(folder.resolve() == folder, "BTC_DEMO_SOURCE_PATH_INVALID")
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        immutable_json_v1(folder / (checksum + ".json"), capture)
+        raise ValueError("BTC_DEMO_FIRST_ENTRY_REQUIRES_FLAT_INVENTORY:" + checksum)
     return rows, account
 
 
