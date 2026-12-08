@@ -747,7 +747,7 @@ def _canonicalize_bull_bear_quality(
         label_as_of = _require_created_at(item.label_as_of)
         evaluation_as_of = _require_created_at(item.evaluation_as_of)
         _reject_lookahead(label_as_of, decision_as_of, f"bull_bear_decision_quality[{index}]")
-        if _parse_utc(evaluation_as_of) < _parse_utc(decision_as_of):
+        if _utc_order_key(evaluation_as_of) < _utc_order_key(decision_as_of):
             raise RegimeAwareEvaluationError(
                 "bull_bear_decision_quality evaluation_as_of cannot precede decision_as_of"
             )
@@ -956,18 +956,20 @@ def _require_relative_artifact_ref(field_name: str, value: Any) -> str:
 
 
 def _reject_lookahead(label_as_of: str, decision_as_of: str, field_name: str) -> None:
-    if _parse_utc(label_as_of) > _parse_utc(decision_as_of):
+    if _utc_order_key(label_as_of) > _utc_order_key(decision_as_of):
         raise RegimeAwareEvaluationError(
             f"{field_name} lookahead is forbidden: label_as_of exceeds decision_as_of"
         )
 
 
-def _parse_utc(value: str) -> datetime:
-    normalized = value[:-1] + "+00:00" if value.endswith("Z") else value
-    parsed = datetime.fromisoformat(normalized)
-    if parsed.tzinfo is None:
-        raise RegimeAwareEvaluationError("timestamps must be timezone-aware UTC")
-    return parsed.astimezone(timezone.utc)
+def _utc_order_key(value: str) -> tuple[datetime, int]:
+    """Compare UTC-Z contract timestamps at their declared precision."""
+    whole, _, fraction = value[:-1].partition(".")
+    try:
+        second = datetime.fromisoformat(whole).replace(tzinfo=timezone.utc)
+    except ValueError as exc:
+        raise RegimeAwareEvaluationError("invalid UTC calendar instant") from exc
+    return second, int(fraction.ljust(9, "0"))
 
 
 def _require_sha256(field_name: str, value: Any) -> str:

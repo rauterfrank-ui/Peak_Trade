@@ -541,3 +541,27 @@ def test_decision_only_window_binds_separation_without_a_research_label():
             request.created_at,
             replace(contract, runtime_regime_taxonomy=contract.research_regime_taxonomy),
         )
+
+
+def test_regime_label_cutoff_preserves_nanoseconds_at_build_and_readback():
+    from dataclasses import replace
+
+    slices = list(_slices())
+    slices[0] = replace(
+        slices[0],
+        decision_as_of="2026-08-17T12:00:00.1Z",
+        label_as_of="2026-08-17T12:00:00.100000000Z",
+    )
+    record = canonical_record_payload(
+        build_canonical_regime_aware_evaluation_v1(_request(regime_slices=slices))
+    )
+    validate_canonical_regime_aware_evaluation_v1(record)
+    late = "2026-08-17T12:00:00.100000001Z"
+    slices[0] = replace(slices[0], label_as_of=late)
+    with pytest.raises(RegimeAwareEvaluationError, match="lookahead"):
+        build_canonical_regime_aware_evaluation_v1(_request(regime_slices=slices))
+    next(row for row in record["regime_slices"] if row["family"] == slices[0].family)[
+        "label_as_of"
+    ] = late
+    with pytest.raises(RegimeAwareEvaluationError, match="lookahead"):
+        validate_canonical_regime_aware_evaluation_v1(record)
