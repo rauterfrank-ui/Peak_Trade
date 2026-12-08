@@ -1113,7 +1113,7 @@ def return_to_meta_v1(loc):
 
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("action", choices=("register", "observe", "capture", "meta"))
+    cli.add_argument("action", choices=("register", "observe", "capture", "meta", "mark-entry"))
     cli.add_argument("--run", type=Path, required=True)
     cli.add_argument("--root", type=Path, required=True)
     cli.add_argument("--experiment-id")
@@ -1121,7 +1121,17 @@ if __name__ == "__main__":
     cli.add_argument("--tolerance", type=float, help="Absolute net return fraction")
     cli.add_argument("--plan-digest")
     args = cli.parse_args()
-    if args.action == "register":
+    if args.action == "mark-entry":
+        from src.experiments.eth_research_mark_entry_v1 import replay_eth_mark_entry_v1
+
+        if not args.experiment_id:
+            cli.error("mark-entry requires --experiment-id")
+        packet = read_v1(args.run / "entry-mark-events.json")
+        receipt = replay_eth_mark_entry_v1(packet, experiment_id=args.experiment_id)
+        path = args.root / "mark-entries" / (receipt["source_digest"] + ".json")
+        publish_v1(path, receipt)
+        print(path)
+    elif args.action == "register":
         if not args.start or args.tolerance is None or not args.experiment_id:
             cli.error("register requires --start, --tolerance and --experiment-id")
         print(register_v1(args.run, args.root, args.experiment_id, args.start, args.tolerance))

@@ -27,3 +27,28 @@ Die erneute Prüfung aller 150 finalen Mark-Schlusskurse gegen ihre Originalbele
 Im ursprünglichen SL08-Commit `4fa4086ba6a96b0cec18d8171da70b1d1d8099d9` vom 18. August 2026 (PR #5935, geprüft im Git-Backup auf M2DATA) führt der Aufrufer die Felder `predicted_class`, `realized_class` und `quality` zu. SL08 prüft Klassen, Urteil, Stichprobenumfang und Zeitbezug. Die ursprüngliche Qualitätszeile trägt keine Entscheidungs-ID. Der Auswertungsdatensatz bindet die Experimentidentität und Belegverweise. Der Test in diesem Commit gibt für acht Fälle bull/bull/CORRECT und für vier Fälle bear/bull/TOO_LATE vor. Die Werte sind Beispieldaten für den Vertrag. Der Commit enthält keinen Erzeuger dieser Referenzklasse aus Folgepreisen.
 
 Im geprüften heutigen Offline-Marktpfad liefert `_materialize_forward_behavior_v1` je nach Messauftrag einen Return oder ein Zieltreffergebnis mit Preis- und Barbezug. Im separaten Kalibrierungspfad erwartet die Richtungsbewertung `realized_direction` (UP, DOWN oder FLAT) vom Aufrufer. Weder der Messwert noch das Kalibrierungsergebnis enthält damit von sich aus die SL08-Aussage, wann ein Bull-/Bear-Regime begann. Der ETH-Eingang enthält für dieselben sieben Entscheidungs-IDs sieben Bull-Prognosen; `bull_bear_decision_quality` steht weiterhin unter den fehlenden Eingaben. Für eine Zuordnung fehlen eine eigenständig hergeleitete Referenzklasse sowie ein Beleg, der Regelversion, Messfenster, spätere Verfügbarkeit und Originalentscheidung zusammenhält.
+
+### Flat ETH entry from venue Mark updates
+
+For a research question about the first ETH entry, run the Mark-clock replay:
+
+```sh
+./scripts/pt -m src.experiments.eth_swap_shadow_research_v1 mark-entry \
+  --run "$capture_directory" --root "$research_result_directory" --experiment-id "$experiment_id"
+```
+
+The capture directory supplies an immutable `entry-mark-events.json` envelope
+written with `publish_v1`. Its body binds the experiment ID, repository SHA,
+selected instrument (`BoundInstrumentV1.to_dict()`) and an ordered `events` list.
+Each event includes its cycle ID, observed Unix time, UTC Mark acquisition time,
+original OKX current Mark payload, index tickers payload, finalized candle and
+Mark-candle history payloads, bid, ask, volume, open interest and funding rate.
+Use the keys in `eth_research_mark_entry_v1.py`. Preserve the real receipt
+order and venue timestamps. A minute OHLC archive alone cannot supply this input.
+
+The runner uses an isolated flat cursor and bounded offline reconciliation.
+It saves the owner's decision ID and outcome with the source-event digest,
+Mark timestamp and acquisition time. The replay ends at the first entry intent
+or blocked cycle. Historical minute-based regime evidence remains a separate
+research measurement. Market-data arrival cadence and execution latency require
+timestamped observations from the actual source and consumer.
