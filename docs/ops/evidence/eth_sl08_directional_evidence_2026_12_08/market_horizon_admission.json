@@ -1,0 +1,53 @@
+{
+  "revision": "18da9f5115736490f8c94f20bbccf13edd20dc79",
+  "receipt_digest": "2f071d31b91471e31a4675a58ffc2e10aee90bef84396b6065aec0de1690ff9c",
+  "experiment_id": "a19600f1b76d3bdf59703d9bcaed8401a86ef1a34fd5e235812792cb9bb05dd9",
+  "window_last_close": "2026-12-03T23:05:00+00:00",
+  "cases": [
+    {
+      "decision_id": "decision-b813f4dbcff9b32ab166348a1d23121a",
+      "decision_as_of": "2026-12-03T22:27:00+00:00",
+      "following_final_minute_marks_in_window": 38
+    },
+    {
+      "decision_id": "decision-379ad39151ab29249f6f0424a6c53eb2",
+      "decision_as_of": "2026-12-03T22:30:00+00:00",
+      "following_final_minute_marks_in_window": 35
+    },
+    {
+      "decision_id": "decision-fc7cc43ad65d7458ac1abd8e8fc3f8f0",
+      "decision_as_of": "2026-12-03T22:31:00+00:00",
+      "following_final_minute_marks_in_window": 34
+    },
+    {
+      "decision_id": "decision-0e83da5c3cb55a14d09205fcad25feb7",
+      "decision_as_of": "2026-12-03T22:35:00+00:00",
+      "following_final_minute_marks_in_window": 30
+    },
+    {
+      "decision_id": "decision-ee4ab7ebca207c8ebfe7666476d603bc",
+      "decision_as_of": "2026-12-03T22:43:00+00:00",
+      "following_final_minute_marks_in_window": 22
+    },
+    {
+      "decision_id": "decision-7c9cfd2682a810576a0aae948cc9d2f5",
+      "decision_as_of": "2026-12-03T22:44:00+00:00",
+      "following_final_minute_marks_in_window": 21
+    },
+    {
+      "decision_id": "decision-4f93a3c47a8f876028f4efd3052a88bd",
+      "decision_as_of": "2026-12-03T22:45:00+00:00",
+      "following_final_minute_marks_in_window": 20
+    }
+  ],
+  "market_request_probe": {
+    "n_bars": 2,
+    "PT1H": "MARKET_EXACT_BAR_GRID_REQUIRED",
+    "PT1M": "UNSUPPORTED_O4_INTERVAL"
+  },
+  "missing_evidence": [
+    "independent_regime_reference",
+    "timing_horizon"
+  ],
+  "timing_quality": null
+}
