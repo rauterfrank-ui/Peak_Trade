@@ -1,21 +1,17 @@
 {
   "schema": "peaktrade.exact_source_transition.v1",
-  "pull_request": 7635,
-  "candidate_source_commit": "c434b0a504eb01fe3c9f36c6de753f756d57612d",
+  "pull_request": 7637,
+  "candidate_source_commit": "da3a6d00440d3e414adea3a90c0f3c0e58371b1c",
   "runtime_authorization_effect": "NONE",
-  "operating_delta_sha256": "c49f840128157d9bae7de8918eec31fd6149ec175bbe56492b3098058d0af7ae",
+  "operating_delta_sha256": "a1f7509fca89841cf402a5a7d02e056fc66e0c8f7f09b361f80f0d8064572ad0",
   "operating_paths": [
-    "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
     "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
-    "docs/system_atlas/policy_projection.py",
-    "src/ops/btc_demo_entry_reservation_v1.py",
-    "tests/ops/test_btc_demo_entry_reservation_v1.py"
+    "src/experiments/canonical_regime_aware_evaluation_v1.py",
+    "src/experiments/canonical_research_result_to_meta_input_v1.py",
+    "src/experiments/eth_okx_mark_service_v1.py",
+    "src/experiments/eth_research_mark_entry_v1.py",
+    "src/experiments/eth_swap_shadow_research_v1.py"
   ],
-  "n1_delta_sha256": "017c1d1fe0573a33793a77d87d8b336ce1e74463fa82e93c402844a586145e8e",
-  "n1_paths": [
-    "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
-    "docs/system_atlas/policy_projection.py",
-    "src/ops/btc_demo_entry_reservation_v1.py",
-    "tests/ops/test_btc_demo_entry_reservation_v1.py"
-  ]
+  "n1_delta_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "n1_paths": []
 }
