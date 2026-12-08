@@ -210,14 +210,15 @@ def verified_packet(root, plan, attempt):
     )
 
 
-def deliver(root, plan, attempt):
+def deliver(root, plan, attempt, *, archive_core=False):
     packet = verified_packet(root, plan, attempt)
-    receipt = replay_eth_mark_entry_v1(packet, experiment_id=plan["experiment_id"])
+    options = {"core_folder": root / "core"} if archive_core else {}
+    receipt = replay_eth_mark_entry_v1(packet, experiment_id=plan["experiment_id"], **options)
     publish_v1(root / "receipt.json", receipt)
     return receipt
 
 
-def run(root, plan, retries):
+def run(root, plan, retries, *, archive_core=False):
     root = root / digest_v1(plan["experiment_id"])
     root.mkdir(parents=True, exist_ok=True)
     with (root / ".lock").open("a") as lock:
@@ -225,7 +226,7 @@ def run(root, plan, retries):
         publish_v1(root / "plan.json", plan)
         selected = root / "selected.json"
         if selected.exists():
-            return deliver(root, plan, read_v1(selected)["attempt"])
+            return deliver(root, plan, read_v1(selected)["attempt"], archive_core=archive_core)
         attempts = root / "attempts"
         for path in sorted(attempts.glob("*")):
             if not (path / "gap.json").exists():
@@ -267,7 +268,7 @@ def run(root, plan, retries):
                 time.sleep(1)
                 continue
             publish_v1(selected, dict(attempt=attempt))
-            return deliver(root, plan, attempt)
+            return deliver(root, plan, attempt, archive_core=archive_core)
 
 
 def main():

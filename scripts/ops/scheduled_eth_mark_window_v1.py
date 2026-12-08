@@ -14,6 +14,8 @@ from src.experiments import eth_okx_mark_service_v1 as feed
 from src.experiments.canonical_experiment_memory_store_v1 import CanonicalExperimentMemoryStoreV1
 from src.experiments.canonical_research_prepared_execution_v1 import digest_v1, publish_v1, read_v1
 
+from src.experiments.eth_mark_core_evidence_v1 import core_filename, verify_core
+
 SLOTS = ((16, 23), (18, 7))
 STRATEGY = "eth_mark_first_entry_decision_replay_v1"
 
@@ -111,6 +113,26 @@ def handoff(base, plan, provenance):
         artifact("receipt.json", receipt),
         artifact("anchors/" + attempt + ".json", packet["source_anchor"]),
     ]
+    expected_core = {}
+    for ordinal, row in enumerate(rows):
+        if row["decision_id"] is None:
+            continue
+        rel = (root / "core" / core_filename(row["decision_id"])).relative_to(base).as_posix()
+        if rel in expected_core:
+            raise ValueError("duplicate Core decision ID")
+        body = read_v1(base / rel)
+        if digest_v1(body) != row["core_digest"]:
+            raise ValueError("Core evidence differs from replay receipt")
+        verify_core(
+            body,
+            row,
+            packet["events"][ordinal],
+            plan["experiment_id"],
+            receipt["source_digest"],
+            ordinal,
+        )
+        expected_core[rel] = ordinal
+        refs.append(dict(kind="STORE_RELATIVE", ref=rel, digest=row["core_digest"]))
     store = CanonicalExperimentMemoryStoreV1(base / "sl02")
     when = (
         store.get(eid)["created_at"]
@@ -147,9 +169,22 @@ def handoff(base, plan, provenance):
         dict(kind="EXPERIMENT_RECORD", ref=eid, digest=saved["integrity"]["content_sha256"])
     ]
     for ref in saved["artifacts"]:
-        if digest_v1(read_v1(base / ref["ref"])) != ref["digest"]:
+        body = read_v1(base / ref["ref"])
+        if digest_v1(body) != ref["digest"]:
             raise ValueError("SL02 artifact readback mismatch")
+        if ref["ref"] in expected_core:
+            ordinal = expected_core.pop(ref["ref"])
+            verify_core(
+                body,
+                rows[ordinal],
+                packet["events"][ordinal],
+                plan["experiment_id"],
+                receipt["source_digest"],
+                ordinal,
+            )
         evidence.append({k: ref[k] for k in ("kind", "ref", "digest")})
+    if expected_core:
+        raise ValueError("SL02 missing Core evidence")
     request = sl08.CanonicalRegimeAwareEvaluationRequestV1(
         experiment_identity=saved["experiment_identity"],
         experiment_id=eid,
@@ -202,7 +237,7 @@ def main():
     ):
         raise ValueError("unexpected research checkout")
     plan = feed.plan_for(window, args.revision, 32)
-    feed.run(args.root, plan, 3)
+    feed.run(args.root, plan, 3, archive_core=True)
     print(window, handoff(args.root, plan, provenance))
 
 
