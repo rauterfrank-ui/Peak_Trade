@@ -16,6 +16,7 @@ from scripts.ops.run_research_candidate_shadow_v1 import _require_original_repla
 from src.backtest.admissible_versioned_futures_dataset_v1 import load_profile_binding_from_cfg
 from src.backtest.mv2_research_wiring_v1 import (
     map_decision_evidence_to_position_signal_v1,
+    resolve_agreement_bound_directional_cycle_v1,
     run_mv2_research_backtest_wiring_v1,
 )
 from src.evaluation.golden_vectors.integration.evaluation_receipt_v1 import (
@@ -225,6 +226,7 @@ def register_v1(run, root, experiment, start, tolerance):
             ("range_capture", "minute_observer_v1"),
             ("bar_accounting", "engine_equity_step_v1"),
             ("bar_accounting", "engine_equity_step_v2"),
+            ("directional_inputs", "assessment_price_path_v1"),
         ):
             if registered_digest is not None and digest_v1(plan) == registered_digest:
                 break
@@ -561,6 +563,43 @@ def _range_prefix_observations(frame, observations, rule):
     return results
 
 
+def _confirmed_price_path(bar, assessment, frame, observations):
+    epoch = bar["trading_epoch"]
+    cutoff = frame.index[epoch]
+    material = bar["agreement_material"]
+    if material is not None and (
+        material.trading_epoch != epoch or material.instrument_id != bar["instrument_id"]
+    ):
+        raise ValueError("ETH_SHADOW_DIRECTIONAL_MATERIAL_BINDING")
+    direction = resolve_agreement_bound_directional_cycle_v1(material)
+    previous = None
+    if epoch:
+        previous_close = frame.index[epoch - 1]
+        previous = dict(
+            close=previous_close.isoformat(),
+            mark_price=float(frame.iloc[epoch - 1]["mark_price"]),
+            observation_digest=observations[previous_close][0],
+            received=observations[previous_close][1],
+        )
+    return dict(
+        assessment_id=assessment.assessment_id,
+        assessment_digest=assessment.semantic_digest,
+        decision_as_of=cutoff.isoformat(),
+        previous_window_observation=previous,
+        mark_price=float(bar["intermediate"].market_context.mark_price),
+        observation_digest=observations[cutoff][0],
+        received=observations[cutoff][1],
+        price_path=list(bar["price_path"]),
+        path_source="strategy_projection"
+        if direction is not None
+        else "unbound_strategy_direction",
+        strategy_direction=direction,
+        agreement_material_digest=material.material_digest if material else None,
+        signal_strength=assessment.signal_strength,
+        assessment_reason_codes=list(assessment.reason_codes),
+    )
+
+
 def _measure_profiles(plan, bars, start, end, manifest, session_digest, observations=None):
     frame = bars.loc[start:end].copy()
     if not frame.index.equals(pd.date_range(start, end, freq="min")):
@@ -584,6 +623,15 @@ def _measure_profiles(plan, bars, start, end, manifest, session_digest, observat
                     if core.composition_result
                     else None,
                 }
+
+                if "directional_inputs" in plan:
+                    if plan["directional_inputs"] != "assessment_price_path_v1":
+                        raise ValueError("ETH_SHADOW_DIRECTIONAL_INPUT_VERSION")
+                    for assessment in (core.bull_assessment, core.bear_assessment):
+                        if assessment is not None and assessment.status.value == "confirmed":
+                            core_states[bar["trading_epoch"]]["confirmed_price_path"] = (
+                                _confirmed_price_path(bar, assessment, frame, observations)
+                            )
 
         collect = observations is not None and role == "candidate"
         wiring = run_mv2_research_backtest_wiring_v1(
@@ -838,6 +886,18 @@ def _confirmed_decision_inputs(decisions):
                 received=row["received"],
                 full_observation_available=row["full_observation_available"],
             )
+            if "confirmed_price_path" in core:
+                path = core["confirmed_price_path"]
+                if (
+                    path["assessment_id"] != ref["assessment_id"]
+                    or path["assessment_digest"] != ref["semantic_digest"]
+                    or path["decision_as_of"] != row["decision_as_of"]
+                    or path["observation_digest"] != row["observation_digest"]
+                    or path["mark_price"] != row["mark_price"]
+                    or path["received"] != row["received"]
+                ):
+                    raise ValueError("ETH_SHADOW_WRONG_CONFIRMED_PRICE_PATH")
+                confirmed[decision_id]["confirmed_price_path"] = path
             if "range_prefix" in row:
                 confirmed[decision_id]["range_prefix"] = row["range_prefix"]
             if "modeled_bar_accounting" in row:
