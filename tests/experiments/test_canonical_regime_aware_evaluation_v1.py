@@ -458,3 +458,110 @@ def test_no_runtime_live_config_promotion_or_phase_9_paths() -> None:
         build_canonical_regime_aware_evaluation_v1
     )
     assert ATTRIBUTION_STRATEGY_EDGE in source
+
+
+@pytest.mark.parametrize(("realized", "quality"), [("bull", "INCORRECT"), ("bear", "CORRECT")])
+def test_new_classification_must_agree_with_realized_class(realized, quality):
+    from dataclasses import replace
+
+    claim = replace(_quality()[0], realized_class=realized, quality=quality)
+    with pytest.raises(RegimeAwareEvaluationError, match="contradicts realized class"):
+        build_canonical_regime_aware_evaluation_v1(_request(bull_bear_decision_quality=(claim,)))
+
+
+def test_decision_only_intake_preserves_validation_errors():
+    from dataclasses import replace
+    from src.experiments.canonical_regime_aware_evaluation_v1 import MissingRegimeEvaluationInputs
+
+    request = _request(
+        mapping_contract=None,
+        regime_slices=(),
+        core_logic_attribution=(),
+        bull_bear_decision_quality=(),
+    )
+    with pytest.raises(MissingRegimeEvaluationInputs) as caught:
+        build_canonical_regime_aware_evaluation_v1(request)
+    assert set(caught.value.missing) == {
+        "mapping_contract",
+        "regime_slices",
+        "core_logic_attribution",
+        "bull_bear_decision_quality",
+    }
+    with pytest.raises(RegimeAwareEvaluationError, match="bound EXPERIMENT_RECORD") as invalid:
+        build_canonical_regime_aware_evaluation_v1(replace(request, evidence_refs=[]))
+    assert not isinstance(invalid.value, MissingRegimeEvaluationInputs)
+
+
+def test_decision_only_window_intake_survives_archival_readback(tmp_path):
+    from types import MappingProxyType
+    from src.experiments.eth_swap_shadow_research_v1 import (
+        _decision_only_sl08_intake,
+        publish_v1,
+        read_v1,
+    )
+
+    request = _request()
+    (ref,) = request.evidence_refs
+    binding = {"experiment_id": ref["ref"], "memory_digest": ref["digest"]}
+    gap = {
+        "evidence_refs": (MappingProxyType(ref),),
+        "experiment_identity": request.experiment_identity,
+    }
+    intake = _decision_only_sl08_intake(binding, gap, request.created_at)
+    publish_v1(tmp_path / "intake.json", intake)
+    assert read_v1(tmp_path / "intake.json") == intake
+    assert intake["status"] == "INSUFFICIENT_EVIDENCE" and "evaluation_identity" not in intake
+
+
+def test_decision_only_window_binds_separation_without_a_research_label():
+    from dataclasses import replace
+    from src.experiments.eth_swap_shadow_research_v1 import (
+        _decision_only_sl08_intake,
+        _window_regime_contract,
+    )
+
+    request = _request()
+    (ref,) = request.evidence_refs
+    binding = {"experiment_id": ref["ref"], "memory_digest": ref["digest"]}
+    gap = {"evidence_refs": [ref], "experiment_identity": request.experiment_identity}
+    contract = _window_regime_contract()
+    result = _decision_only_sl08_intake(binding, gap, request.created_at, contract)
+    assert result["mapping_contract"]["mapping_mode"] == "DOCUMENTED_SEPARATION"
+    assert result["mapping_contract"]["mappings"] == []
+    assert set(result["missing_inputs"]) == {
+        "regime_slices",
+        "core_logic_attribution",
+        "bull_bear_decision_quality",
+    }
+    assert len(result["missing_regime_families"]) == 10
+    with pytest.raises(RegimeAwareEvaluationError, match="silently identical"):
+        _decision_only_sl08_intake(
+            binding,
+            gap,
+            request.created_at,
+            replace(contract, runtime_regime_taxonomy=contract.research_regime_taxonomy),
+        )
+
+
+def test_regime_label_cutoff_preserves_nanoseconds_at_build_and_readback():
+    from dataclasses import replace
+
+    slices = list(_slices())
+    slices[0] = replace(
+        slices[0],
+        decision_as_of="2026-08-17T12:00:00.1Z",
+        label_as_of="2026-08-17T12:00:00.100000000Z",
+    )
+    record = canonical_record_payload(
+        build_canonical_regime_aware_evaluation_v1(_request(regime_slices=slices))
+    )
+    validate_canonical_regime_aware_evaluation_v1(record)
+    late = "2026-08-17T12:00:00.100000001Z"
+    slices[0] = replace(slices[0], label_as_of=late)
+    with pytest.raises(RegimeAwareEvaluationError, match="lookahead"):
+        build_canonical_regime_aware_evaluation_v1(_request(regime_slices=slices))
+    next(row for row in record["regime_slices"] if row["family"] == slices[0].family)[
+        "label_as_of"
+    ] = late
+    with pytest.raises(RegimeAwareEvaluationError, match="lookahead"):
+        validate_canonical_regime_aware_evaluation_v1(record)

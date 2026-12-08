@@ -207,6 +207,17 @@ class RegimeAwareEvaluationError(ValueError):
     """Fail-closed Canonical Regime-Aware Evaluation v1 validation error."""
 
 
+class MissingRegimeEvaluationInputs(RegimeAwareEvaluationError):
+    """The source supplied decision evidence only, without an evaluation."""
+
+    def __init__(self, mapping_contract):
+        super().__init__("decision evidence alone cannot establish a regime evaluation")
+        self.mapping_contract = mapping_contract
+        self.missing = ("regime_slices", "core_logic_attribution", "bull_bear_decision_quality")
+        if mapping_contract is None:
+            self.missing = ("mapping_contract", *self.missing)
+
+
 @dataclass(frozen=True)
 class RegimeMappingRuleV1:
     research_label: str
@@ -262,7 +273,7 @@ class BullBearDecisionQualityV1:
 @dataclass(frozen=True)
 class CanonicalRegimeAwareEvaluationRequestV1:
     experiment_identity: Mapping[str, Any]
-    mapping_contract: RegimeMappingContractV1
+    mapping_contract: RegimeMappingContractV1 | None
     regime_slices: Sequence[RegimeSliceV1]
     core_logic_attribution: Sequence[CoreLogicAttributionV1]
     bull_bear_decision_quality: Sequence[BullBearDecisionQualityV1]
@@ -293,10 +304,35 @@ def build_canonical_regime_aware_evaluation_v1(
     )
     if robustness_suite_version != ROBUSTNESS_SUITE_VERSION:
         raise RegimeAwareEvaluationError("robustness_suite_version must reuse the Phase 4 token")
-    mapping_contract = _canonicalize_mapping_contract(request.mapping_contract)
+    mapping_contract = (
+        _canonicalize_mapping_contract(request.mapping_contract)
+        if request.mapping_contract is not None
+        else None
+    )
+    if all(
+        isinstance(group, (list, tuple)) and not group
+        for group in (
+            request.regime_slices,
+            request.core_logic_attribution,
+            request.bull_bear_decision_quality,
+        )
+    ):
+        _canonicalize_evidence_refs(request.evidence_refs, experiment_id)
+        raise MissingRegimeEvaluationInputs(mapping_contract)
+    if mapping_contract is None:
+        raise RegimeAwareEvaluationError("mapping_contract is required")
     regime_slices = _canonicalize_regime_slices(request.regime_slices, mapping_contract)
     core_logic_attribution = _canonicalize_attribution(request.core_logic_attribution, identity)
     bull_bear_decision_quality = _canonicalize_bull_bear_quality(request.bull_bear_decision_quality)
+    # Input-side check: retain the ability to read immutable historical v1 records.
+    for row in bull_bear_decision_quality:
+        if row["quality"] in (QUALITY_CORRECT, QUALITY_INCORRECT):
+            same_class = row["predicted_class"] == row["realized_class"]
+            if same_class != (row["quality"] == QUALITY_CORRECT):
+                raise RegimeAwareEvaluationError(
+                    "classification quality contradicts realized class"
+                )
+
     evidence_refs = _canonicalize_evidence_refs(request.evidence_refs, experiment_id)
     body = {
         "bull_bear_decision_quality": bull_bear_decision_quality,
@@ -711,7 +747,7 @@ def _canonicalize_bull_bear_quality(
         label_as_of = _require_created_at(item.label_as_of)
         evaluation_as_of = _require_created_at(item.evaluation_as_of)
         _reject_lookahead(label_as_of, decision_as_of, f"bull_bear_decision_quality[{index}]")
-        if _parse_utc(evaluation_as_of) < _parse_utc(decision_as_of):
+        if _utc_order_key(evaluation_as_of) < _utc_order_key(decision_as_of):
             raise RegimeAwareEvaluationError(
                 "bull_bear_decision_quality evaluation_as_of cannot precede decision_as_of"
             )
@@ -920,18 +956,20 @@ def _require_relative_artifact_ref(field_name: str, value: Any) -> str:
 
 
 def _reject_lookahead(label_as_of: str, decision_as_of: str, field_name: str) -> None:
-    if _parse_utc(label_as_of) > _parse_utc(decision_as_of):
+    if _utc_order_key(label_as_of) > _utc_order_key(decision_as_of):
         raise RegimeAwareEvaluationError(
             f"{field_name} lookahead is forbidden: label_as_of exceeds decision_as_of"
         )
 
 
-def _parse_utc(value: str) -> datetime:
-    normalized = value[:-1] + "+00:00" if value.endswith("Z") else value
-    parsed = datetime.fromisoformat(normalized)
-    if parsed.tzinfo is None:
-        raise RegimeAwareEvaluationError("timestamps must be timezone-aware UTC")
-    return parsed.astimezone(timezone.utc)
+def _utc_order_key(value: str) -> tuple[datetime, int]:
+    """Compare UTC-Z contract timestamps at their declared precision."""
+    whole, _, fraction = value[:-1].partition(".")
+    try:
+        second = datetime.fromisoformat(whole).replace(tzinfo=timezone.utc)
+    except ValueError as exc:
+        raise RegimeAwareEvaluationError("invalid UTC calendar instant") from exc
+    return second, int(fraction.ljust(9, "0"))
 
 
 def _require_sha256(field_name: str, value: Any) -> str:

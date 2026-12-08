@@ -1,0 +1,846 @@
+{
+  "receipt_digest": "7e1766858a89d3e5ba23f75a071fc59a4e0c6e40e7831c5b778c1f93cab08368",
+  "experiment": "a19600f1b76d3bdf59703d9bcaed8401a86ef1a34fd5e235812792cb9bb05dd9",
+  "cases": [
+    {
+      "decision_id": "decision-b813f4dbcff9b32ab166348a1d23121a",
+      "cutoff": "2026-12-03T22:27:00+00:00",
+      "received": "2026-12-03T22:27:04.875645Z",
+      "scope": {
+        "adverse_exit_distance": 2.5427343346676143,
+        "confirmation_epochs": 2,
+        "cooldown_active": false,
+        "cooldown_remaining_epochs": 0,
+        "current_direction_state": "short",
+        "current_price": 1642.22,
+        "generator_policy_version": "deterministic_scope_event_generator_policy_v1",
+        "market_context_digest": "a42727993ebbca506296ba9c92b693dcfdea3b6b2d38d8b0d7afe4e8d54cd7c8",
+        "reversal_distance": 2.5427343346676143,
+        "trailing_anchor": 1657.02,
+        "up_distance": 2.5427343346676143
+      },
+      "thresholds": {
+        "adverse_exit_threshold": 1659.5627343346675,
+        "downscope_candidate_threshold": 1659.5627343346675,
+        "reversal_candidate_threshold": 1659.5627343346675,
+        "up_candidate_threshold": 1654.4772656653324
+      },
+      "elementary": {
+        "status": "evaluated",
+        "direction": "bull",
+        "previous_mark": 1641.38,
+        "current_mark": 1642.22,
+        "reason_code": "mark_increased",
+        "authority_effect": "NONE",
+        "runtime_effect": "NONE",
+        "order_effect": "NONE"
+      },
+      "c3": {
+        "ref": 1642.22,
+        "path": [
+          1642.22,
+          1675.0644
+        ],
+        "threshold": 0.01,
+        "epochs": 2,
+        "before": {
+          "session_id": "mv2-research-session:mv2-research-150",
+          "venue": "research_offline",
+          "instrument": {
+            "venue": "research_offline",
+            "canonical_instrument_id": "inst-eth-usdt-perp",
+            "venue_instrument_id": "inst-eth-usdt-perp"
+          },
+          "side": "long",
+          "assessment_state": "candidate",
+          "latest_accepted_market_observation_epoch": {
+            "value": 111
+          },
+          "candidate_started_at_epoch": {
+            "value": 111
+          },
+          "distinct_confirmation_observation_count": 1,
+          "last_processed_acceptor_result_fingerprint": "726f36f4ef717228cb7d6244c6939ab0635e42da1543ef843293a64c2ed0ed3e"
+        },
+        "after": {
+          "session_id": "mv2-research-session:mv2-research-150",
+          "venue": "research_offline",
+          "instrument": {
+            "venue": "research_offline",
+            "canonical_instrument_id": "inst-eth-usdt-perp",
+            "venue_instrument_id": "inst-eth-usdt-perp"
+          },
+          "side": "long",
+          "assessment_state": "confirmed",
+          "latest_accepted_market_observation_epoch": {
+            "value": 112
+          },
+          "candidate_started_at_epoch": {
+            "value": 111
+          },
+          "distinct_confirmation_observation_count": 2,
+          "last_processed_acceptor_result_fingerprint": "c6efa8a0057038c0f4a6c415e2df5417d187e9b8851e489cbb07ea320ab378e5"
+        },
+        "assessment": {
+          "assessment_id": "dir-assess-inst-eth-usdt-perp-epoch111-long-confirmed",
+          "side": "long",
+          "instrument_id": "inst-eth-usdt-perp",
+          "trading_epoch": 111,
+          "status": "confirmed",
+          "signal_strength": 0.01999999999999997,
+          "confidence": 1.0,
+          "feature_refs": [
+            "feat-momentum-v1"
+          ],
+          "scope_event_ref": {
+            "scope_event_id": "scope-event-inst-eth-usdt-perp-epoch111-upscope_confirmed",
+            "semantic_digest": "f9cc0dece9718c49f23c80c143af15ef9f21d8952cbaab3f80b84479b1a376ee",
+            "event_type": "upscope_confirmed",
+            "trading_epoch": 111
+          },
+          "survival_preconditions": [
+            "survival_precondition_ref_only"
+          ],
+          "hard_block_reasons": [],
+          "reason_codes": [
+            "c3_confirmation_progress",
+            "ACCEPTED_DISTINCT_CONFIRMED",
+            "assessment_signal_confirmed",
+            "confirmation_state_confirmed"
+          ],
+          "valid_until_epoch": 114,
+          "semantic_digest": "5d996d4c80de19a358ddb635dc71932a20fdf0117af3a2de1fbfd470e91e5f63",
+          "authority_effect": "NONE",
+          "runtime_effect": "NONE",
+          "order_effect": "NONE",
+          "risk_effect": "NONE"
+        },
+        "reason": "ACCEPTED_DISTINCT_CONFIRMED",
+        "signal": "confirmed"
+      },
+      "strategy_cycle": 1,
+      "strategy_raw": 1,
+      "ts": "2026-12-03 22:27:00+00:00"
+    },
+    {
+      "decision_id": "decision-379ad39151ab29249f6f0424a6c53eb2",
+      "cutoff": "2026-12-03T22:30:00+00:00",
+      "received": "2026-12-03T22:30:06.270054Z",
+      "scope": {
+        "adverse_exit_distance": 2.135518472619229,
+        "confirmation_epochs": 2,
+        "cooldown_active": false,
+        "cooldown_remaining_epochs": 0,
+        "current_direction_state": "short",
+        "current_price": 1648.4,
+        "generator_policy_version": "deterministic_scope_event_generator_policy_v1",
+        "market_context_digest": "3502d3425bf844c929c23d7cf25bad71eec4df1f0273c65cb6526129275bceb2",
+        "reversal_distance": 2.135518472619229,
+        "trailing_anchor": 1657.02,
+        "up_distance": 2.135518472619229
+      },
+      "thresholds": {
+        "adverse_exit_threshold": 1659.1555184726192,
+        "downscope_candidate_threshold": 1659.1555184726192,
+        "reversal_candidate_threshold": 1659.1555184726192,
+        "up_candidate_threshold": 1654.8844815273808
+      },
+      "elementary": {
+        "status": "evaluated",
+        "direction": "bull",
+        "previous_mark": 1646.05,
+        "current_mark": 1648.4,
+        "reason_code": "mark_increased",
+        "authority_effect": "NONE",
+        "runtime_effect": "NONE",
+        "order_effect": "NONE"
+      },
+      "c3": {
+        "ref": 1648.4,
+        "path": [
+          1648.4,
+          1681.3680000000002
+        ],
+        "threshold": 0.01,
+        "epochs": 2,
+        "before": {
+          "session_id": "mv2-research-session:mv2-research-150",
+          "venue": "research_offline",
+          "instrument": {
+            "venue": "research_offline",
+            "canonical_instrument_id": "inst-eth-usdt-perp",
+            "venue_instrument_id": "inst-eth-usdt-perp"
+          },
+          "side": "long",
+          "assessment_state": "candidate",
+          "latest_accepted_market_observation_epoch": {
+            "value": 114
+          },
+          "candidate_started_at_epoch": {
+            "value": 114
+          },
+          "distinct_confirmation_observation_count": 1,
+          "last_processed_acceptor_result_fingerprint": "7a9fc43743a80f748dfc094e7ce56e8454d6c3ffc1a9630d2b04b9686bb15962"
+        },
+        "after": {
+          "session_id": "mv2-research-session:mv2-research-150",
+          "venue": "research_offline",
+          "instrument": {
+            "venue": "research_offline",
+            "canonical_instrument_id": "inst-eth-usdt-perp",
+            "venue_instrument_id": "inst-eth-usdt-perp"
+          },
+          "side": "long",
+          "assessment_state": "confirmed",
+          "latest_accepted_market_observation_epoch": {
+            "value": 115
+          },
+          "candidate_started_at_epoch": {
+            "value": 114
+          },
+          "distinct_confirmation_observation_count": 2,
+          "last_processed_acceptor_result_fingerprint": "53fabcb55fceb10e658c0700dad4e5ffabe2731fc3240717723e70e1d6146e34"
+        },
+        "assessment": {
+          "assessment_id": "dir-assess-inst-eth-usdt-perp-epoch114-long-confirmed",
+          "side": "long",
+          "instrument_id": "inst-eth-usdt-perp",
+          "trading_epoch": 114,
+          "status": "confirmed",
+          "signal_strength": 0.020000000000000046,
+          "confidence": 1.0,
+          "feature_refs": [
+            "feat-momentum-v1"
+          ],
+          "scope_event_ref": {
+            "scope_event_id": "scope-event-inst-eth-usdt-perp-epoch114-upscope_confirmed",
+            "semantic_digest": "b6dce865ffaa30711f533e858fc85205d43599c7e604d05a9b83b8dce0b17d5d",
+            "event_type": "upscope_confirmed",
+            "trading_epoch": 114
+          },
+          "survival_preconditions": [
+            "survival_precondition_ref_only"
+          ],
+          "hard_block_reasons": [],
+          "reason_codes": [
+            "c3_confirmation_progress",
+            "ACCEPTED_DISTINCT_CONFIRMED",
+            "assessment_signal_confirmed",
+            "confirmation_state_confirmed"
+          ],
+          "valid_until_epoch": 117,
+          "semantic_digest": "8a4a478b755f48848ce1f5d4dc3c82f2916eea791d14e03a67132de6caa783c4",
+          "authority_effect": "NONE",
+          "runtime_effect": "NONE",
+          "order_effect": "NONE",
+          "risk_effect": "NONE"
+        },
+        "reason": "ACCEPTED_DISTINCT_CONFIRMED",
+        "signal": "confirmed"
+      },
+      "strategy_cycle": 1,
+      "strategy_raw": 1,
+      "ts": "2026-12-03 22:30:00+00:00"
+    },
+    {
+      "decision_id": "decision-fc7cc43ad65d7458ac1abd8e8fc3f8f0",
+      "cutoff": "2026-12-03T22:31:00+00:00",
+      "received": "2026-12-03T22:31:03.094380Z",
+      "scope": {
+        "adverse_exit_distance": 2.1351038058403917,
+        "confirmation_epochs": 2,
+        "cooldown_active": false,
+        "cooldown_remaining_epochs": 0,
+        "current_direction_state": "short",
+        "current_price": 1648.42,
+        "generator_policy_version": "deterministic_scope_event_generator_policy_v1",
+        "market_context_digest": "5c09c5557573558a137c503f4593b39a70ba8053e0d87cf4183c715f0ee44faf",
+        "reversal_distance": 2.1351038058403917,
+        "trailing_anchor": 1657.02,
+        "up_distance": 2.1351038058403917
+      },
+      "thresholds": {
+        "adverse_exit_threshold": 1659.1551038058403,
+        "downscope_candidate_threshold": 1659.1551038058403,
+        "reversal_candidate_threshold": 1659.1551038058403,
+        "up_candidate_threshold": 1654.8848961941596
+      },
+      "elementary": {
+        "status": "evaluated",
+        "direction": "bull",
+        "previous_mark": 1648.4,
+        "current_mark": 1648.42,
+        "reason_code": "mark_increased",
+        "authority_effect": "NONE",
+        "runtime_effect": "NONE",
+        "order_effect": "NONE"
+      },
+      "c3": {
+        "ref": 1648.42,
+        "path": [
+          1648.42,
+          1681.3884
+        ],
+        "threshold": 0.01,
+        "epochs": 2,
+        "before": {
+          "session_id": "mv2-research-session:mv2-research-150",
+          "venue": "research_offline",
+          "instrument": {
+            "venue": "research_offline",
+            "canonical_instrument_id": "inst-eth-usdt-perp",
+            "venue_instrument_id": "inst-eth-usdt-perp"
+          },
+          "side": "long",
+          "assessment_state": "confirmed",
+          "latest_accepted_market_observation_epoch": {
+            "value": 115
+          },
+          "candidate_started_at_epoch": {
+            "value": 114
+          },
+          "distinct_confirmation_observation_count": 2,
+          "last_processed_acceptor_result_fingerprint": "53fabcb55fceb10e658c0700dad4e5ffabe2731fc3240717723e70e1d6146e34"
+        },
+        "after": {
+          "session_id": "mv2-research-session:mv2-research-150",
+          "venue": "research_offline",
+          "instrument": {
+            "venue": "research_offline",
+            "canonical_instrument_id": "inst-eth-usdt-perp",
+            "venue_instrument_id": "inst-eth-usdt-perp"
+          },
+          "side": "long",
+          "assessment_state": "confirmed",
+          "latest_accepted_market_observation_epoch": {
+            "value": 116
+          },
+          "candidate_started_at_epoch": {
+            "value": 114
+          },
+          "distinct_confirmation_observation_count": 2,
+          "last_processed_acceptor_result_fingerprint": "eb56d3c2894678e051781d8f49664818c1f376c3d13c5a7179ea4b30e614b7fa"
+        },
+        "assessment": {
+          "assessment_id": "dir-assess-inst-eth-usdt-perp-epoch115-long-confirmed",
+          "side": "long",
+          "instrument_id": "inst-eth-usdt-perp",
+          "trading_epoch": 115,
+          "status": "confirmed",
+          "signal_strength": 0.019999999999999983,
+          "confidence": 1.0,
+          "feature_refs": [
+            "feat-momentum-v1"
+          ],
+          "scope_event_ref": {
+            "scope_event_id": "scope-event-inst-eth-usdt-perp-epoch115-upscope_confirmed",
+            "semantic_digest": "d0df9bd4ee1bcb9cc49328900b35dce431062935d47f23584e0d2423b080f563",
+            "event_type": "upscope_confirmed",
+            "trading_epoch": 115
+          },
+          "survival_preconditions": [
+            "survival_precondition_ref_only"
+          ],
+          "hard_block_reasons": [],
+          "reason_codes": [
+            "c3_confirmation_progress",
+            "ACCEPTED_DISTINCT_HOLD_CONFIRMED",
+            "assessment_signal_confirmed",
+            "confirmation_state_confirmed"
+          ],
+          "valid_until_epoch": 118,
+          "semantic_digest": "8fb1eb25c34e036dde8623edb3b45d90af267346ea941b2f0398ae7ce1d3be29",
+          "authority_effect": "NONE",
+          "runtime_effect": "NONE",
+          "order_effect": "NONE",
+          "risk_effect": "NONE"
+        },
+        "reason": "ACCEPTED_DISTINCT_HOLD_CONFIRMED",
+        "signal": "confirmed"
+      },
+      "strategy_cycle": 1,
+      "strategy_raw": 1,
+      "ts": "2026-12-03 22:31:00+00:00"
+    },
+    {
+      "decision_id": "decision-0e83da5c3cb55a14d09205fcad25feb7",
+      "cutoff": "2026-12-03T22:35:00+00:00",
+      "received": "2026-12-03T22:35:05.316739Z",
+      "scope": {
+        "adverse_exit_distance": 2.082723092469802,
+        "confirmation_epochs": 2,
+        "cooldown_active": false,
+        "cooldown_remaining_epochs": 0,
+        "current_direction_state": "short",
+        "current_price": 1645.59,
+        "generator_policy_version": "deterministic_scope_event_generator_policy_v1",
+        "market_context_digest": "1f9119179f05c34e754d288f340b306cecd84e31027b4760cb7d9cfcc5927fff",
+        "reversal_distance": 2.082723092469802,
+        "trailing_anchor": 1657.02,
+        "up_distance": 2.082723092469802
+      },
+      "thresholds": {
+        "adverse_exit_threshold": 1659.10272309247,
+        "downscope_candidate_threshold": 1659.10272309247,
+        "reversal_candidate_threshold": 1659.10272309247,
+        "up_candidate_threshold": 1654.93727690753
+      },
+      "elementary": {
+        "status": "evaluated",
+        "direction": "bull",
+        "previous_mark": 1644.35,
+        "current_mark": 1645.59,
+        "reason_code": "mark_increased",
+        "authority_effect": "NONE",
+        "runtime_effect": "NONE",
+        "order_effect": "NONE"
+      },
+      "c3": {
+        "ref": 1645.59,
+        "path": [
+          1645.59,
+          1678.5018
+        ],
+        "threshold": 0.01,
+        "epochs": 2,
+        "before": {
+          "session_id": "mv2-research-session:mv2-research-150",
+          "venue": "research_offline",
+          "instrument": {
+            "venue": "research_offline",
+            "canonical_instrument_id": "inst-eth-usdt-perp",
+            "venue_instrument_id": "inst-eth-usdt-perp"
+          },
+          "side": "long",
+          "assessment_state": "candidate",
+          "latest_accepted_market_observation_epoch": {
+            "value": 119
+          },
+          "candidate_started_at_epoch": {
+            "value": 119
+          },
+          "distinct_confirmation_observation_count": 1,
+          "last_processed_acceptor_result_fingerprint": "0a1e6d29da249dc9541ed8139f9d897d70e7eee7d7d02b24042e6f5790e76bec"
+        },
+        "after": {
+          "session_id": "mv2-research-session:mv2-research-150",
+          "venue": "research_offline",
+          "instrument": {
+            "venue": "research_offline",
+            "canonical_instrument_id": "inst-eth-usdt-perp",
+            "venue_instrument_id": "inst-eth-usdt-perp"
+          },
+          "side": "long",
+          "assessment_state": "confirmed",
+          "latest_accepted_market_observation_epoch": {
+            "value": 120
+          },
+          "candidate_started_at_epoch": {
+            "value": 119
+          },
+          "distinct_confirmation_observation_count": 2,
+          "last_processed_acceptor_result_fingerprint": "0fe83a2ddab7ee13e7f7af846ab2cfcf0c45dc292f3acc5509b2b048d7618e33"
+        },
+        "assessment": {
+          "assessment_id": "dir-assess-inst-eth-usdt-perp-epoch119-long-confirmed",
+          "side": "long",
+          "instrument_id": "inst-eth-usdt-perp",
+          "trading_epoch": 119,
+          "status": "confirmed",
+          "signal_strength": 0.020000000000000052,
+          "confidence": 1.0,
+          "feature_refs": [
+            "feat-momentum-v1"
+          ],
+          "scope_event_ref": {
+            "scope_event_id": "scope-event-inst-eth-usdt-perp-epoch119-upscope_confirmed",
+            "semantic_digest": "6aacb5556b67f856d86ff708605c1ae1f168630e3f165ba76b179743351b4119",
+            "event_type": "upscope_confirmed",
+            "trading_epoch": 119
+          },
+          "survival_preconditions": [
+            "survival_precondition_ref_only"
+          ],
+          "hard_block_reasons": [],
+          "reason_codes": [
+            "c3_confirmation_progress",
+            "ACCEPTED_DISTINCT_CONFIRMED",
+            "assessment_signal_confirmed",
+            "confirmation_state_confirmed"
+          ],
+          "valid_until_epoch": 122,
+          "semantic_digest": "aabd42a65b84f683dfd6693e1ff7a7a270ead0c386c5bdcd9ced498bb50317e8",
+          "authority_effect": "NONE",
+          "runtime_effect": "NONE",
+          "order_effect": "NONE",
+          "risk_effect": "NONE"
+        },
+        "reason": "ACCEPTED_DISTINCT_CONFIRMED",
+        "signal": "confirmed"
+      },
+      "strategy_cycle": 1,
+      "strategy_raw": 1,
+      "ts": "2026-12-03 22:35:00+00:00"
+    },
+    {
+      "decision_id": "decision-ee4ab7ebca207c8ebfe7666476d603bc",
+      "cutoff": "2026-12-03T22:43:00+00:00",
+      "received": "2026-12-03T22:43:05.371418Z",
+      "scope": {
+        "adverse_exit_distance": 1.9595410051988518,
+        "confirmation_epochs": 2,
+        "cooldown_active": false,
+        "cooldown_remaining_epochs": 0,
+        "current_direction_state": "short",
+        "current_price": 1641.05,
+        "generator_policy_version": "deterministic_scope_event_generator_policy_v1",
+        "market_context_digest": "6c8beb404cd759beb12de203bdbe4215b1c2a689115609c08801d653e8b1b015",
+        "reversal_distance": 1.9595410051988518,
+        "trailing_anchor": 1657.02,
+        "up_distance": 1.9595410051988518
+      },
+      "thresholds": {
+        "adverse_exit_threshold": 1658.9795410051988,
+        "downscope_candidate_threshold": 1658.9795410051988,
+        "reversal_candidate_threshold": 1658.9795410051988,
+        "up_candidate_threshold": 1655.0604589948011
+      },
+      "elementary": {
+        "status": "evaluated",
+        "direction": "bull",
+        "previous_mark": 1640.21,
+        "current_mark": 1641.05,
+        "reason_code": "mark_increased",
+        "authority_effect": "NONE",
+        "runtime_effect": "NONE",
+        "order_effect": "NONE"
+      },
+      "c3": {
+        "ref": 1641.05,
+        "path": [
+          1641.05,
+          1673.871
+        ],
+        "threshold": 0.01,
+        "epochs": 2,
+        "before": {
+          "session_id": "mv2-research-session:mv2-research-150",
+          "venue": "research_offline",
+          "instrument": {
+            "venue": "research_offline",
+            "canonical_instrument_id": "inst-eth-usdt-perp",
+            "venue_instrument_id": "inst-eth-usdt-perp"
+          },
+          "side": "long",
+          "assessment_state": "candidate",
+          "latest_accepted_market_observation_epoch": {
+            "value": 127
+          },
+          "candidate_started_at_epoch": {
+            "value": 127
+          },
+          "distinct_confirmation_observation_count": 1,
+          "last_processed_acceptor_result_fingerprint": "b35366ccbc7f9666dd9529df20e8c8f348829c17546cbf9075e768b5d6a14ed0"
+        },
+        "after": {
+          "session_id": "mv2-research-session:mv2-research-150",
+          "venue": "research_offline",
+          "instrument": {
+            "venue": "research_offline",
+            "canonical_instrument_id": "inst-eth-usdt-perp",
+            "venue_instrument_id": "inst-eth-usdt-perp"
+          },
+          "side": "long",
+          "assessment_state": "confirmed",
+          "latest_accepted_market_observation_epoch": {
+            "value": 128
+          },
+          "candidate_started_at_epoch": {
+            "value": 127
+          },
+          "distinct_confirmation_observation_count": 2,
+          "last_processed_acceptor_result_fingerprint": "2f48f7c1e0a782878ca238f823340b4a563936599f2da21ea9535a7dcdc4d4a2"
+        },
+        "assessment": {
+          "assessment_id": "dir-assess-inst-eth-usdt-perp-epoch127-long-confirmed",
+          "side": "long",
+          "instrument_id": "inst-eth-usdt-perp",
+          "trading_epoch": 127,
+          "status": "confirmed",
+          "signal_strength": 0.020000000000000087,
+          "confidence": 1.0,
+          "feature_refs": [
+            "feat-momentum-v1"
+          ],
+          "scope_event_ref": {
+            "scope_event_id": "scope-event-inst-eth-usdt-perp-epoch127-upscope_confirmed",
+            "semantic_digest": "a11f5e5429ca09c82b9798eb7701d913e4fe295b8f237ca9db104981cc483706",
+            "event_type": "upscope_confirmed",
+            "trading_epoch": 127
+          },
+          "survival_preconditions": [
+            "survival_precondition_ref_only"
+          ],
+          "hard_block_reasons": [],
+          "reason_codes": [
+            "c3_confirmation_progress",
+            "ACCEPTED_DISTINCT_CONFIRMED",
+            "assessment_signal_confirmed",
+            "confirmation_state_confirmed"
+          ],
+          "valid_until_epoch": 130,
+          "semantic_digest": "05c1a8959f9218aab8aecdc354d9a4307cec59d59ee3214cbd4904c26357007f",
+          "authority_effect": "NONE",
+          "runtime_effect": "NONE",
+          "order_effect": "NONE",
+          "risk_effect": "NONE"
+        },
+        "reason": "ACCEPTED_DISTINCT_CONFIRMED",
+        "signal": "confirmed"
+      },
+      "strategy_cycle": 1,
+      "strategy_raw": 1,
+      "ts": "2026-12-03 22:43:00+00:00"
+    },
+    {
+      "decision_id": "decision-7c9cfd2682a810576a0aae948cc9d2f5",
+      "cutoff": "2026-12-03T22:44:00+00:00",
+      "received": "2026-12-03T22:44:03.290867Z",
+      "scope": {
+        "adverse_exit_distance": 1.963082958837658,
+        "confirmation_epochs": 2,
+        "cooldown_active": false,
+        "cooldown_remaining_epochs": 0,
+        "current_direction_state": "short",
+        "current_price": 1641.88,
+        "generator_policy_version": "deterministic_scope_event_generator_policy_v1",
+        "market_context_digest": "ffdcfd32773b3521413023f6c7d38da1ad23d7a25d2996e04a90350fd0419faa",
+        "reversal_distance": 1.963082958837658,
+        "trailing_anchor": 1657.02,
+        "up_distance": 1.963082958837658
+      },
+      "thresholds": {
+        "adverse_exit_threshold": 1658.9830829588377,
+        "downscope_candidate_threshold": 1658.9830829588377,
+        "reversal_candidate_threshold": 1658.9830829588377,
+        "up_candidate_threshold": 1655.0569170411623
+      },
+      "elementary": {
+        "status": "evaluated",
+        "direction": "bull",
+        "previous_mark": 1641.05,
+        "current_mark": 1641.88,
+        "reason_code": "mark_increased",
+        "authority_effect": "NONE",
+        "runtime_effect": "NONE",
+        "order_effect": "NONE"
+      },
+      "c3": {
+        "ref": 1641.88,
+        "path": [
+          1641.88,
+          1674.7176000000002
+        ],
+        "threshold": 0.01,
+        "epochs": 2,
+        "before": {
+          "session_id": "mv2-research-session:mv2-research-150",
+          "venue": "research_offline",
+          "instrument": {
+            "venue": "research_offline",
+            "canonical_instrument_id": "inst-eth-usdt-perp",
+            "venue_instrument_id": "inst-eth-usdt-perp"
+          },
+          "side": "long",
+          "assessment_state": "confirmed",
+          "latest_accepted_market_observation_epoch": {
+            "value": 128
+          },
+          "candidate_started_at_epoch": {
+            "value": 127
+          },
+          "distinct_confirmation_observation_count": 2,
+          "last_processed_acceptor_result_fingerprint": "2f48f7c1e0a782878ca238f823340b4a563936599f2da21ea9535a7dcdc4d4a2"
+        },
+        "after": {
+          "session_id": "mv2-research-session:mv2-research-150",
+          "venue": "research_offline",
+          "instrument": {
+            "venue": "research_offline",
+            "canonical_instrument_id": "inst-eth-usdt-perp",
+            "venue_instrument_id": "inst-eth-usdt-perp"
+          },
+          "side": "long",
+          "assessment_state": "confirmed",
+          "latest_accepted_market_observation_epoch": {
+            "value": 129
+          },
+          "candidate_started_at_epoch": {
+            "value": 127
+          },
+          "distinct_confirmation_observation_count": 2,
+          "last_processed_acceptor_result_fingerprint": "b13c53c7df54c176e282b89a56ddb88ad24f37983e48e48fba813fe0937435db"
+        },
+        "assessment": {
+          "assessment_id": "dir-assess-inst-eth-usdt-perp-epoch128-long-confirmed",
+          "side": "long",
+          "instrument_id": "inst-eth-usdt-perp",
+          "trading_epoch": 128,
+          "status": "confirmed",
+          "signal_strength": 0.02000000000000004,
+          "confidence": 1.0,
+          "feature_refs": [
+            "feat-momentum-v1"
+          ],
+          "scope_event_ref": {
+            "scope_event_id": "scope-event-inst-eth-usdt-perp-epoch128-upscope_confirmed",
+            "semantic_digest": "ef0129966f2307ded1be1fc241f5b5a1e4d8815cee915491094d4121015c0062",
+            "event_type": "upscope_confirmed",
+            "trading_epoch": 128
+          },
+          "survival_preconditions": [
+            "survival_precondition_ref_only"
+          ],
+          "hard_block_reasons": [],
+          "reason_codes": [
+            "c3_confirmation_progress",
+            "ACCEPTED_DISTINCT_HOLD_CONFIRMED",
+            "assessment_signal_confirmed",
+            "confirmation_state_confirmed"
+          ],
+          "valid_until_epoch": 131,
+          "semantic_digest": "4dd8d4cff37c8c6d88f85a62b1687198f1dd59496bbe471026038c849c12a515",
+          "authority_effect": "NONE",
+          "runtime_effect": "NONE",
+          "order_effect": "NONE",
+          "risk_effect": "NONE"
+        },
+        "reason": "ACCEPTED_DISTINCT_HOLD_CONFIRMED",
+        "signal": "confirmed"
+      },
+      "strategy_cycle": 1,
+      "strategy_raw": 1,
+      "ts": "2026-12-03 22:44:00+00:00"
+    },
+    {
+      "decision_id": "decision-4f93a3c47a8f876028f4efd3052a88bd",
+      "cutoff": "2026-12-03T22:45:00+00:00",
+      "received": "2026-12-03T22:45:03.004414Z",
+      "scope": {
+        "adverse_exit_distance": 1.9550208057352956,
+        "confirmation_epochs": 2,
+        "cooldown_active": false,
+        "cooldown_remaining_epochs": 0,
+        "current_direction_state": "short",
+        "current_price": 1642.49,
+        "generator_policy_version": "deterministic_scope_event_generator_policy_v1",
+        "market_context_digest": "50de647c3bc4022571a83b9bbad64f9be2fd22f2c37c1b018adf70e8aa76a2e7",
+        "reversal_distance": 1.9550208057352956,
+        "trailing_anchor": 1657.02,
+        "up_distance": 1.9550208057352956
+      },
+      "thresholds": {
+        "adverse_exit_threshold": 1658.9750208057353,
+        "downscope_candidate_threshold": 1658.9750208057353,
+        "reversal_candidate_threshold": 1658.9750208057353,
+        "up_candidate_threshold": 1655.0649791942647
+      },
+      "elementary": {
+        "status": "evaluated",
+        "direction": "bull",
+        "previous_mark": 1641.88,
+        "current_mark": 1642.49,
+        "reason_code": "mark_increased",
+        "authority_effect": "NONE",
+        "runtime_effect": "NONE",
+        "order_effect": "NONE"
+      },
+      "c3": {
+        "ref": 1642.49,
+        "path": [
+          1642.49,
+          1675.3398
+        ],
+        "threshold": 0.01,
+        "epochs": 2,
+        "before": {
+          "session_id": "mv2-research-session:mv2-research-150",
+          "venue": "research_offline",
+          "instrument": {
+            "venue": "research_offline",
+            "canonical_instrument_id": "inst-eth-usdt-perp",
+            "venue_instrument_id": "inst-eth-usdt-perp"
+          },
+          "side": "long",
+          "assessment_state": "confirmed",
+          "latest_accepted_market_observation_epoch": {
+            "value": 129
+          },
+          "candidate_started_at_epoch": {
+            "value": 127
+          },
+          "distinct_confirmation_observation_count": 2,
+          "last_processed_acceptor_result_fingerprint": "b13c53c7df54c176e282b89a56ddb88ad24f37983e48e48fba813fe0937435db"
+        },
+        "after": {
+          "session_id": "mv2-research-session:mv2-research-150",
+          "venue": "research_offline",
+          "instrument": {
+            "venue": "research_offline",
+            "canonical_instrument_id": "inst-eth-usdt-perp",
+            "venue_instrument_id": "inst-eth-usdt-perp"
+          },
+          "side": "long",
+          "assessment_state": "confirmed",
+          "latest_accepted_market_observation_epoch": {
+            "value": 130
+          },
+          "candidate_started_at_epoch": {
+            "value": 127
+          },
+          "distinct_confirmation_observation_count": 2,
+          "last_processed_acceptor_result_fingerprint": "b0da316cf52254926d0f90f6515fd511ea8a041ecca7e9a2a7ebaa00186eb0ef"
+        },
+        "assessment": {
+          "assessment_id": "dir-assess-inst-eth-usdt-perp-epoch129-long-confirmed",
+          "side": "long",
+          "instrument_id": "inst-eth-usdt-perp",
+          "trading_epoch": 129,
+          "status": "confirmed",
+          "signal_strength": 0.019999999999999976,
+          "confidence": 1.0,
+          "feature_refs": [
+            "feat-momentum-v1"
+          ],
+          "scope_event_ref": {
+            "scope_event_id": "scope-event-inst-eth-usdt-perp-epoch129-upscope_confirmed",
+            "semantic_digest": "9d7586fdc278adc3ad54224c2ee7736eb2440ec31dcc4c9932665278641a5e06",
+            "event_type": "upscope_confirmed",
+            "trading_epoch": 129
+          },
+          "survival_preconditions": [
+            "survival_precondition_ref_only"
+          ],
+          "hard_block_reasons": [],
+          "reason_codes": [
+            "c3_confirmation_progress",
+            "ACCEPTED_DISTINCT_HOLD_CONFIRMED",
+            "assessment_signal_confirmed",
+            "confirmation_state_confirmed"
+          ],
+          "valid_until_epoch": 132,
+          "semantic_digest": "e8550e4f76ec18fa2639dada5034bf5db886cb272d262d587aa42fea89a70bf2",
+          "authority_effect": "NONE",
+          "runtime_effect": "NONE",
+          "order_effect": "NONE",
+          "risk_effect": "NONE"
+        },
+        "reason": "ACCEPTED_DISTINCT_HOLD_CONFIRMED",
+        "signal": "confirmed"
+      },
+      "strategy_cycle": 1,
+      "strategy_raw": 1,
+      "ts": "2026-12-03 22:45:00+00:00"
+    }
+  ]
+}

@@ -1,0 +1,114 @@
+{
+  "receipt_digest": "7e1766858a89d3e5ba23f75a071fc59a4e0c6e40e7831c5b778c1f93cab08368",
+  "experiment": "a19600f1b76d3bdf59703d9bcaed8401a86ef1a34fd5e235812792cb9bb05dd9",
+  "cases": [
+    {
+      "decision_id": "decision-b813f4dbcff9b32ab166348a1d23121a",
+      "time": "2026-12-03T22:27:00+00:00",
+      "price": 1642.22,
+      "anchor": 1657.02,
+      "up": 1654.4772656653324,
+      "down": 1659.5627343346675,
+      "event_id": "scope-event-inst-eth-usdt-perp-epoch111-upscope_confirmed",
+      "switch_id": "state-switch-dfbc7c881e86c07b3f22499c"
+    },
+    {
+      "decision_id": "decision-379ad39151ab29249f6f0424a6c53eb2",
+      "time": "2026-12-03T22:30:00+00:00",
+      "price": 1648.4,
+      "anchor": 1657.02,
+      "up": 1654.8844815273808,
+      "down": 1659.1555184726192,
+      "event_id": "scope-event-inst-eth-usdt-perp-epoch114-upscope_confirmed",
+      "switch_id": "state-switch-51c438703d8f5beeed241e12"
+    },
+    {
+      "decision_id": "decision-fc7cc43ad65d7458ac1abd8e8fc3f8f0",
+      "time": "2026-12-03T22:31:00+00:00",
+      "price": 1648.42,
+      "anchor": 1657.02,
+      "up": 1654.8848961941596,
+      "down": 1659.1551038058403,
+      "event_id": "scope-event-inst-eth-usdt-perp-epoch115-upscope_confirmed",
+      "switch_id": "state-switch-bf643272e259603d73ea48d4"
+    },
+    {
+      "decision_id": "decision-0e83da5c3cb55a14d09205fcad25feb7",
+      "time": "2026-12-03T22:35:00+00:00",
+      "price": 1645.59,
+      "anchor": 1657.02,
+      "up": 1654.93727690753,
+      "down": 1659.10272309247,
+      "event_id": "scope-event-inst-eth-usdt-perp-epoch119-upscope_confirmed",
+      "switch_id": "state-switch-3b6aaa426b4099fa5c96b300"
+    },
+    {
+      "decision_id": "decision-ee4ab7ebca207c8ebfe7666476d603bc",
+      "time": "2026-12-03T22:43:00+00:00",
+      "price": 1641.05,
+      "anchor": 1657.02,
+      "up": 1655.0604589948011,
+      "down": 1658.9795410051988,
+      "event_id": "scope-event-inst-eth-usdt-perp-epoch127-upscope_confirmed",
+      "switch_id": "state-switch-95311304ec844ed2b718d2cc"
+    },
+    {
+      "decision_id": "decision-7c9cfd2682a810576a0aae948cc9d2f5",
+      "time": "2026-12-03T22:44:00+00:00",
+      "price": 1641.88,
+      "anchor": 1657.02,
+      "up": 1655.0569170411623,
+      "down": 1658.9830829588377,
+      "event_id": "scope-event-inst-eth-usdt-perp-epoch128-upscope_confirmed",
+      "switch_id": "state-switch-825877a2e87b8d56c7348878"
+    },
+    {
+      "decision_id": "decision-4f93a3c47a8f876028f4efd3052a88bd",
+      "time": "2026-12-03T22:45:00+00:00",
+      "price": 1642.49,
+      "anchor": 1657.02,
+      "up": 1655.0649791942647,
+      "down": 1658.9750208057353,
+      "event_id": "scope-event-inst-eth-usdt-perp-epoch129-upscope_confirmed",
+      "switch_id": "state-switch-a56edc6ba3946d5915a225a7"
+    }
+  ],
+  "isolated_transitions": {
+    "f78e1c9de": {
+      "SHORT_ARMED/UPSCOPE_CONFIRMED": [
+        "short_armed",
+        "NO_TRANSITION"
+      ],
+      "SHORT_ARMED/DOWNSCOPE_CONFIRMED": [
+        "short_active",
+        "SHORT_ACTIVE"
+      ],
+      "SHORT_ACTIVE/UPSCOPE_CONFIRMED": [
+        "switch_short_to_long_pending",
+        "UPscope_SWITCH_PENDING"
+      ],
+      "SHORT_ACTIVE/DOWNSCOPE_CONFIRMED": [
+        "short_active",
+        "NO_TRANSITION"
+      ]
+    },
+    "6449ea9e2": {
+      "SHORT_ARMED_SWITCH_TERMINAL/UPSCOPE_CONFIRMED": [
+        "short_armed_switch_terminal",
+        "NO_TRANSITION"
+      ],
+      "SHORT_ARMED_SWITCH_TERMINAL/DOWNSCOPE_CONFIRMED": [
+        "short_active",
+        "SHORT_ACTIVE"
+      ],
+      "SHORT_ACTIVE/UPSCOPE_CONFIRMED": [
+        "short_active",
+        "NO_TRANSITION"
+      ],
+      "SHORT_ACTIVE/DOWNSCOPE_CONFIRMED": [
+        "switch_short_to_long_pending",
+        "DOWNscope_SWITCH_PENDING"
+      ]
+    }
+  }
+}

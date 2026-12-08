@@ -882,6 +882,26 @@
       "sha256": "f88e00f6d595c413fd3121420699c42a789d8885e2f1c275bd09e52589b8eca6"
     },
     {
+      "path": "docs/ops/evidence/eth_sl08_directional_evidence_2026_12_08/README.md",
+      "before_sha256": null,
+      "sha256": "f96b28c128be1b58149f06c84e70847cb1cc7997ed404f2d4834ada01d1e0dde"
+    },
+    {
+      "path": "docs/ops/evidence/eth_sl08_directional_evidence_2026_12_08/bull_confirmation.json",
+      "before_sha256": null,
+      "sha256": "23d53a8138aea4c7a365b0d093a344039bb73f65b6a16621c66526dbaf9bdc15"
+    },
+    {
+      "path": "docs/ops/evidence/eth_sl08_directional_evidence_2026_12_08/market_horizon_admission.json",
+      "before_sha256": null,
+      "sha256": "5aeb9bd13fcf99b74b966bd81ae78eb165c1a533ff94893139a17e1b9fa3ddf7"
+    },
+    {
+      "path": "docs/ops/evidence/eth_sl08_directional_evidence_2026_12_08/short_scope.json",
+      "before_sha256": null,
+      "sha256": "d377e0e60d0dd03e45b5606c08ed12b2e261b5a8ae8ebae65ce3e364ab5928dc"
+    },
+    {
       "path": "docs/ops/runbooks/CANONICAL_WALLCLOCK_AUTHORIZATION_CONSUMPTION_AUTHORITY_AND_MANDATORY_BINDINGS_V1.md",
       "before_sha256": "64b0651a052d26b8023c25cb2e538aec69726358dff478d424a394e61bad7bf5",
       "sha256": "4c78ad60848fa32d70a0d23c7becd0ba4da232acd87c4b7feed326f842e3a33b"
@@ -1539,7 +1559,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "cba7fab8995faecb011d06f85591a04dc3069e47fb9fd9d58dc1807d8e8e9ad7"
+      "sha256": "facd073abad1cef93052fb315cd92a00ff4b9253656febb86daa78b759808f5a"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2004,7 +2024,7 @@
     {
       "path": "scripts/ops/collect_eth_github_minutes_v1.py",
       "before_sha256": null,
-      "sha256": "128f64e7f36abe6982d2c3887d50b2060bce73f39d379b42aba090b642f010af"
+      "sha256": "073c9b79109a918b9636b4df3bcc8b5ede84dcc66a4d782b661fd697bfce8c90"
     },
     {
       "path": "scripts/ops/eth_github_research_at_checkout.sh",
@@ -2742,6 +2762,11 @@
       "sha256": "03dd374ebc279a884c6800e86b951fd7a099b1c8aed20af2bc91f124b1c668d8"
     },
     {
+      "path": "src/experiments/canonical_regime_aware_evaluation_v1.py",
+      "before_sha256": "b56a4845eecc8966fd9cb29cde722bad27a58762e8ebad98ef58cac9a0ae89e9",
+      "sha256": "327841f51e374f6c8352caafe5de01893797c95bb1d98ad246552d369e529a38"
+    },
+    {
       "path": "src/experiments/canonical_research_prepared_execution_v1.py",
       "before_sha256": "c0b37369e0dceff8c40f02916fac70deed229846ed9b51b4f85d711516f95045",
       "sha256": "28329f1ab4be041c1f7901c283cf2a887c581853fb20c1c0cb3acd43ebfb4fae"
@@ -2749,7 +2774,7 @@
     {
       "path": "src/experiments/canonical_research_result_to_meta_input_v1.py",
       "before_sha256": "26e183dbb85a23a9e93077c828a4913240df4cb9ce50693082bcfc9ed13da67b",
-      "sha256": "3194bd1ac0e775bdeb17d40b3672c4f7d17ff03529f55efdcbce25031e80d7e5"
+      "sha256": "95c4f653a51af80438cdd81c9a1a5dcc61b84e9f2b21337e3a7b7f452bc0bc7a"
     },
     {
       "path": "src/experiments/canonical_self_learning_optimization_return_input_v1.py",
@@ -2762,9 +2787,19 @@
       "sha256": "d5bf8346e0bfddb747afd8fd2ab884d866a85eac96a9bfedc31bc6abb37e8eed"
     },
     {
+      "path": "src/experiments/eth_okx_mark_service_v1.py",
+      "before_sha256": null,
+      "sha256": "1b03ab883eec751d63506acfbd2749dfc38ffd49d6e9403bc2ec3d934af56bc1"
+    },
+    {
+      "path": "src/experiments/eth_research_mark_entry_v1.py",
+      "before_sha256": null,
+      "sha256": "e45183a6e943b820b56550552b97ab66d9f7080831724b30c0d5b397d682fb33"
+    },
+    {
       "path": "src/experiments/eth_swap_shadow_research_v1.py",
       "before_sha256": null,
-      "sha256": "af0459e1484c9150798b7598bc9fa635c38679f735ee82df7adee27ceb28778a"
+      "sha256": "188dff9cc4f43737c5818bdd11dce1366c2dd1abb85e5fb5d4eecc2ed698bb99"
     },
     {
       "path": "src/experiments/f2_meta_cost_model_follow_up_v1.py",
@@ -5447,14 +5482,29 @@
       "sha256": "efaab20be7dcf4eb4fbc2b0dcbe0bbe892c7dc4fa99b8b3a2ec9f8c93e656ba8"
     },
     {
+      "path": "tests/experiments/test_canonical_regime_aware_evaluation_v1.py",
+      "before_sha256": "1e051ab31e59bf6440bb294a6bde0807c3219b194a2854ceddf4711590977347",
+      "sha256": "d4b1412c5eb8c3849b73e9daa2ffe860b950d4bde32f49d4ce1407a4ffaae4ec"
+    },
+    {
       "path": "tests/experiments/test_canonical_research_result_to_meta_input_v1.py",
       "before_sha256": "ffc1373da345b2b6d3dd9502ad0beb675bd1aee75cc990b1249f60e9d1fd4751",
       "sha256": "ea8a1d0ea108ee17132778759c3546d93b9b38f706343ffd562ceeb53eb2f262"
     },
     {
+      "path": "tests/experiments/test_eth_okx_mark_service_v1.py",
+      "before_sha256": null,
+      "sha256": "6a48ea5f0b27ad45fac7ccf18de2217eba081bf319af701113e0b4d514c5301c"
+    },
+    {
+      "path": "tests/experiments/test_eth_research_mark_entry_v1.py",
+      "before_sha256": null,
+      "sha256": "65c0b47289687e106f680fe10a5991bfa4023fb718b09f73e46ef838f8729098"
+    },
+    {
       "path": "tests/experiments/test_eth_swap_shadow_research_v1.py",
       "before_sha256": null,
-      "sha256": "e7702592afd8597c2c12e614cfc5a3efb33b8d57a7c9791cac36583add447cc3"
+      "sha256": "6150d5f57b2d562fd204635c81219d8f909505c24a2ba26a176d8244341192a9"
     },
     {
       "path": "tests/experiments/test_f2_meta_cost_model_follow_up_v1.py",
