@@ -52,3 +52,25 @@ Mark timestamp and acquisition time. The replay ends at the first entry intent
 or blocked cycle. Historical minute-based regime evidence remains a separate
 research measurement. Market-data arrival cadence and execution latency require
 timestamped observations from the actual source and consumer.
+
+### Bounded public ETH Mark research service
+
+Run from the research checkout with Node.js 22+ (global WebSocket) and curl on PATH:
+
+```sh
+./scripts/pt -m src.experiments.eth_okx_mark_service_v1 \
+  --root ~/Peak_Trade_Run_Evidence/eth-okx-mark-research-service \
+  --experiment-id <research-window-id> --count 32
+```
+
+One experiment binds the current Git revision, source and sample size before capture.
+Each connection starts with six fresh public REST reads. EOF before completion,
+a 2-second post-subscription silence, or a gap above 2000 ms between adjacent
+exchange or arrival timestamps invalidates the attempt. Up to three retries obtain
+new context. The silence threshold is an acquisition policy, independent of entry
+confirmation or SL08 timing tolerance. Smaller undetectable losses remain possible
+on this channel. Successful capture is sealed as one ordered sample. The offline
+entry runner consumes the verified sample in arrival order and retains its own
+first-entry stopping rule. Running the same plan again verifies and replays its
+selected capture. A different experiment needs a new ID. Local SHA-256 commitments
+assume the archive owner protects the reference digests.

@@ -1,0 +1,272 @@
+"""One bounded ETH research subscription per experiment, with fresh attempts after gaps."""
+
+import argparse
+import concurrent.futures
+import fcntl
+import json
+import math
+import subprocess
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from uuid import uuid4
+
+from src.experiments.canonical_research_prepared_execution_v1 import digest_v1, publish_v1, read_v1
+from src.experiments.eth_research_mark_entry_v1 import replay_eth_mark_entry_v1
+
+REPO = Path(__file__).resolve().parents[2]
+SOCKET = REPO / "scripts/research/eth_okx_mark_socket_v1.cjs"
+INSTRUMENT = "ETH-USDT-SWAP"
+CHANNEL = "mark-price"
+WS = "wss://wseea.okx.com/ws/v5/public"
+BASE = "https://eea.okx.com/api/v5/"
+URLS = {
+    "ticker": BASE + "market/ticker?instId=ETH-USDT-SWAP",
+    "index": BASE + "market/index-tickers?instId=ETH-USDT",
+    "oi": BASE + "public/open-interest?instType=SWAP&instId=ETH-USDT-SWAP",
+    "funding": BASE + "public/funding-rate?instId=ETH-USDT-SWAP",
+    "candles": BASE + "market/candles?bar=1m&instId=ETH-USDT-SWAP&limit=110",
+    "marks": BASE + "market/history-mark-price-candles?bar=1m&instId=ETH-USDT-SWAP&limit=100",
+}
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def require(condition, reason):
+    if not condition:
+        raise ValueError(reason)
+
+
+def plan_for(experiment, revision, count):
+    require(bool(experiment.strip()) and 2 <= count <= 64, "invalid experiment or frame count")
+    return dict(
+        schema="eth_public_mark_research.v1",
+        experiment_id=experiment,
+        repository_sha=revision,
+        instrument=INSTRUMENT,
+        channel=CHANNEL,
+        source=WS,
+        context_urls=URLS,
+        count=count,
+        max_gap_ms=2000,
+    )
+
+
+def context_for_attempt():
+    def fetch(item):
+        name, url = item
+        raw = subprocess.check_output(["curl", "-qfsS", "--max-time", "10", url], text=True)
+        return name, dict(url=url, received=now(), raw=raw)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(URLS)) as executor:
+        return dict(executor.map(fetch, URLS.items()))
+
+
+def capture_rows(count):
+    result = subprocess.run(
+        ["node", str(SOCKET), str(count)], capture_output=True, text=True, timeout=16 + 2 * count
+    )
+    if result.returncode:
+        raise ConnectionError(result.stderr.strip() or f"socket exit {result.returncode}")
+    return json.loads(result.stdout)
+
+
+def stamp(text):
+    value = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    require(value.utcoffset() is not None, "missing UTC offset")
+    return value.timestamp()
+
+
+def verified_packet(root, plan, attempt):
+    anchor = read_v1(root / "anchors" / (attempt + ".json"))
+    capture = read_v1(root / "attempts" / attempt / "capture.json")
+    require(
+        anchor == dict(plan=digest_v1(plan), attempt=attempt, capture=digest_v1(capture)),
+        "capture anchor mismatch",
+    )
+    require(
+        capture["plan"] == digest_v1(plan) and capture["attempt"] == attempt,
+        "capture provenance mismatch",
+    )
+    path = root / "attempts" / attempt
+    require(not (path / "gap.json").exists(), "abandoned attempt")
+    require(
+        read_v1(path / "start.json")
+        == dict(attempt=attempt, started=capture["started"], plan=digest_v1(plan)),
+        "attempt start mismatch",
+    )
+    context = capture["context"]
+    require(
+        read_v1(path / "context.json") == dict(attempt=attempt, digest=digest_v1(context)),
+        "context commitment mismatch",
+    )
+    require(set(context) == set(URLS), "incomplete context")
+    payloads = {}
+    for key, url in URLS.items():
+        rec = context[key]
+        payload = json.loads(rec["raw"])
+        require(rec["url"] == url and payload["code"] == "0" and payload["data"], "context source")
+        if key in ("marks", "candles"):
+            payload = dict(code="0", data=[r for r in payload["data"] if r[-1] == "1"])
+            require(
+                payload["data"]
+                and all(
+                    int(r[0]) + 60000 <= stamp(rec["received"]) * 1000 for r in payload["data"]
+                ),
+                "context close",
+            )
+        else:
+            native = "ETH-USDT" if key == "index" else INSTRUMENT
+            require(
+                len(payload["data"]) == 1 and payload["data"][0]["instId"] == native,
+                "context instrument",
+            )
+        payloads[key] = payload
+    events = []
+    previous = None
+    require(len(capture["rows"]) == plan["count"], "incomplete sample")
+    for row in capture["rows"]:
+        msg = json.loads(row["raw"])
+        require(
+            msg["arg"] == dict(instId=INSTRUMENT, channel=CHANNEL) and len(msg["data"]) == 1,
+            "frame subscription",
+        )
+        data = msg["data"][0]
+        require(
+            data["instId"] == INSTRUMENT
+            and data["instType"] == "SWAP"
+            and 0 < float(data["markPx"]) < math.inf,
+            "frame instrument or price",
+        )
+        received = stamp(row["utc"])
+        require(
+            all(
+                stamp(capture["started"]) <= stamp(rec["received"]) <= received
+                for rec in context.values()
+            ),
+            "context outside attempt",
+        )
+        clocks = int(data["ts"]), int(row["mono"]), received
+        if previous:
+            require(
+                0 < clocks[0] - previous[0] <= plan["max_gap_ms"]
+                and 0 < clocks[1] - previous[1] <= plan["max_gap_ms"] * 1000000
+                and received >= previous[2],
+                "mark clock gap",
+            )
+        previous = clocks
+        ticker = payloads["ticker"]["data"][0]
+        events.append(
+            dict(
+                cycle_id=digest_v1([anchor, len(events), row]),
+                mark_acquired_at_utc=row["utc"],
+                observed_unix=received,
+                mark_price_payload=dict(code="0", data=msg["data"]),
+                candles_payload=payloads["candles"],
+                mark_candles_payload=payloads["marks"],
+                index_tickers_payload=payloads["index"],
+                bid_px=float(ticker["bidPx"]),
+                ask_px=float(ticker["askPx"]),
+                volume=float(ticker["vol24h"]),
+                funding_rate=float(payloads["funding"]["data"][0]["fundingRate"]),
+                open_interest=float(payloads["oi"]["data"][0]["oi"]),
+            )
+        )
+    bound = dict(
+        instrument_id="okx_eea:linear_perpetual:ETH:USDT:USDT:eth-usdt-swap",
+        venue_native_id=INSTRUMENT,
+        selection_id=digest_v1(plan),
+        selection_state="SELECTED",
+        selection_integrity_digest=digest_v1(plan),
+        ranking_snapshot_id="",
+        ranking_integrity_digest="",
+        universe_snapshot_id="",
+    )
+    return dict(
+        experiment_id=plan["experiment_id"],
+        repository_sha=plan["repository_sha"],
+        source_anchor=anchor,
+        bound=bound,
+        events=events,
+    )
+
+
+def deliver(root, plan, attempt):
+    packet = verified_packet(root, plan, attempt)
+    receipt = replay_eth_mark_entry_v1(packet, experiment_id=plan["experiment_id"])
+    publish_v1(root / "receipt.json", receipt)
+    return receipt
+
+
+def run(root, plan, retries):
+    root = root / digest_v1(plan["experiment_id"])
+    root.mkdir(parents=True, exist_ok=True)
+    with (root / ".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        publish_v1(root / "plan.json", plan)
+        selected = root / "selected.json"
+        if selected.exists():
+            return deliver(root, plan, read_v1(selected)["attempt"])
+        attempts = root / "attempts"
+        for path in sorted(attempts.glob("*")):
+            if not (path / "gap.json").exists():
+                publish_v1(path / "gap.json", dict(reason="interrupted before selection", at=now()))
+        for index in range(retries + 1):
+            attempt = uuid4().hex
+            path = attempts / attempt
+            started = now()
+            publish_v1(
+                path / "start.json", dict(attempt=attempt, started=started, plan=digest_v1(plan))
+            )
+            try:
+                context = context_for_attempt()
+                publish_v1(path / "context.json", dict(attempt=attempt, digest=digest_v1(context)))
+                rows = capture_rows(plan["count"])
+                capture = dict(
+                    attempt=attempt,
+                    started=started,
+                    plan=digest_v1(plan),
+                    context=context,
+                    rows=rows,
+                )
+                publish_v1(path / "capture.json", capture)
+                publish_v1(
+                    root / "anchors" / (attempt + ".json"),
+                    dict(attempt=attempt, plan=digest_v1(plan), capture=digest_v1(capture)),
+                )
+                verified_packet(root, plan, attempt)
+            except (
+                ConnectionError,
+                subprocess.SubprocessError,
+                ValueError,
+                KeyError,
+                IndexError,
+            ) as exc:
+                publish_v1(path / "gap.json", dict(reason=str(exc), at=now()))
+                if index == retries:
+                    raise
+                time.sleep(1)
+                continue
+            publish_v1(selected, dict(attempt=attempt))
+            return deliver(root, plan, attempt)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--experiment-id", required=True)
+    parser.add_argument("--root", type=Path, required=True)
+    parser.add_argument("--count", type=int, default=32)
+    args = parser.parse_args()
+    revision = subprocess.check_output(
+        ["git", "-C", str(REPO), "rev-parse", "HEAD"], text=True
+    ).strip()
+    receipt = run(args.root, plan_for(args.experiment_id, revision, args.count), 3)
+    print(
+        json.dumps({"experiment": receipt["experiment_id"], "decisions": len(receipt["decisions"])})
+    )
+
+
+if __name__ == "__main__":
+    main()
