@@ -104,3 +104,26 @@ def test_confirmed_input_is_bound_to_the_actual_core_assessment(regime, side):
     evidence[field] = "foreign"
     with pytest.raises(ValueError, match="WRONG_DIRECTIONAL_ASSESSMENT"):
         _confirmed_decision_inputs(decisions)
+
+
+def test_range_prefix_excludes_late_current_bar_and_waits_for_warmup():
+    from src.experiments import eth_swap_shadow_research_v1 as eth
+
+    index = pd.date_range(CLOSE, periods=101, freq="min")
+    frame = pd.DataFrame(dict(high=11.0, low=9.0, close=10.0), index=index)
+    frame.loc[index[::10], "high"] = 20.0
+    obs = {t: (t.isoformat(), (t + pd.Timedelta(seconds=1)).isoformat()) for t in index}
+    rule = eth._range_probe_rule()
+    result = eth._range_prefix_observations(frame, obs, rule)
+    assert result[index[0]]["last_input_close"] is None
+    assert result[index[-2]]["detector_label"] == "unknown"
+    assert result[index[-1]]["input_count"] == 100
+    assert result[index[-1]]["last_input_digest"] == obs[index[-2]][0]
+    frame.loc[index[-1], "high"] = 1000
+    assert eth._range_prefix_observations(frame, obs, rule) == result
+    obs[index[-1]] = ("on_time", index[-1].isoformat())
+    on_time = eth._range_prefix_observations(frame, obs, rule)[index[-1]]
+    assert on_time["last_input_digest"] == "on_time"
+    assert on_time["detector_label"] == "breakout"
+    with pytest.raises(ValueError, match="RULE_MISMATCH"):
+        eth._range_prefix_observations(frame, obs, dict(rule, detector_sha256="changed"))

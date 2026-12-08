@@ -3,6 +3,7 @@
 import argparse
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -25,6 +26,19 @@ from src.experiments.canonical_reality_gap_store_persist_v1 import CanonicalReal
 from src.experiments.canonical_failure_memory_store_v1 import CanonicalFailureMemoryStoreV1
 from src.experiments.canonical_native_research_session_v1 import NativeResearchExecutionArchiveV1
 from src.experiments.canonical_research_prepared_execution_v1 import digest_v1, publish_v1, read_v1
+
+from src.regime import detectors
+from src.regime.config import RegimeDetectorConfig
+
+
+def _range_probe_rule():
+    config = RegimeDetectorConfig(enabled=True, detector_name="range_compression")
+    return dict(
+        schema="eth_research_range_prefix_v1",
+        detector_sha256=hashlib.sha256(Path(detectors.__file__).read_bytes()).hexdigest(),
+        config=config.to_dict(),
+    )
+
 
 METRIC = "ETH_SWAP_RESEARCH_SHADOW_MODELED_NET_RETURN_ON_BEGINNING_EQUITY_V1"
 OWNER_ROOT = Path.home() / ".local/state/peak-trade/eth-swap-shadow-research-v1"
@@ -205,6 +219,8 @@ def register_v1(run, root, experiment, start, tolerance):
             plan["schema"] = DECISION_WINDOW_SCHEMA
             if digest_v1(plan) != registered_digest:
                 plan["sl08_mapping_contract"] = asdict(_window_regime_contract())
+                if digest_v1(plan) != registered_digest:
+                    plan["range_prefix_rule"] = _range_probe_rule()
 
         if any(
             pd.Timestamp(u.research_loop_record["created_at"]) > pd.Timestamp(stamp)
@@ -423,6 +439,34 @@ def _bind_decision_window(frame, wiring, observations, core_states):
     return decisions
 
 
+def _range_prefix_observations(frame, observations, rule):
+    """Reconstruct detector output using only complete samples received by each cutoff."""
+    if rule != _range_probe_rule():
+        raise ValueError("ETH_SHADOW_RANGE_RULE_MISMATCH")
+    detector = detectors.RangeCompressionRegimeDetector(RegimeDetectorConfig(**rule["config"]))
+    # Session validation bounds every receipt to its own minute, so all earlier
+    # bars in this contiguous window are available at the next minute close.
+    results = {}
+    for i, cutoff in enumerate(frame.index):
+        _, received = observations[cutoff]
+        if not cutoff <= pd.Timestamp(received) < cutoff + MINUTE:
+            raise ValueError("ETH_SHADOW_RANGE_SAMPLE_TIME")
+        prefix = i + int(pd.Timestamp(received) <= cutoff)
+        label = "unknown"
+        if prefix >= detector.config.min_history_bars:
+            label = str(detector.detect_regimes(frame.iloc[:prefix]).iloc[-1])
+        last = frame.index[prefix - 1] if prefix else None
+        results[cutoff] = dict(
+            detector_label=label,
+            input_count=prefix,
+            last_input_close=last.isoformat() if last is not None else None,
+            last_input_digest=observations[last][0] if last is not None else None,
+            inputs_available_at=observations[last][1] if last is not None else None,
+            evidence_kind="RECONSTRUCTED_FROM_AVAILABLE_INPUTS",
+        )
+    return results
+
+
 def _measure_profiles(plan, bars, start, end, manifest, session_digest, observations=None):
     frame = bars.loc[start:end].copy()
     if not frame.index.equals(pd.date_range(start, end, freq="min")):
@@ -479,6 +523,12 @@ def _measure_profiles(plan, bars, start, end, manifest, session_digest, observat
             measured[role]["decisions"] = _bind_decision_window(
                 frame, wiring, observations, core_states
             )
+            if "range_prefix_rule" in plan:
+                prefixes = _range_prefix_observations(
+                    frame, observations, plan["range_prefix_rule"]
+                )
+                for row in measured[role]["decisions"].values():
+                    row["range_prefix"] = prefixes[pd.Timestamp(row["decision_as_of"])]
             measured[role]["memory_digest"] = profile["memory"]
     return dict(
         plan=digest_v1(plan), tape=digest_v1(manifest), session=session_digest, profiles=measured
@@ -694,6 +744,8 @@ def _confirmed_decision_inputs(decisions):
                 received=row["received"],
                 full_observation_available=row["full_observation_available"],
             )
+            if "range_prefix" in row:
+                confirmed[decision_id]["range_prefix"] = row["range_prefix"]
     return confirmed
 
 
