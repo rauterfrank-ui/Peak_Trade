@@ -1,0 +1,17 @@
+# ETH MA 20/50 · Herkunft der Bull-Bestätigung und des Short-Upscope
+
+Die isolierte Wiederholung des Minutenfensters vom 3. Dezember 2026 am Forschungsstand `6449ea9e2` reproduzierte die Messinhalte der Fensterquittung. Die beiden Anlagen enthalten dieselben sieben Entscheidungs-IDs, dieselbe Experiment-ID und denselben Quittungsdigest. Die Probe nutzte archivierte Rohantworten und eine simulierte Beobachteruhr. Sie weist keine damalige Ausführung der heutigen Forschungsverkabelung nach.
+
+## Scope und Zustandswechsel
+
+Bei allen sieben Entscheidungen lag der Markpreis unter der unteren Fortsetzungsschwelle des Short-Scope. Der Automat blieb bei `upscope_confirmed` im vorbereiteten Short-Zustand. Die isolierte Übergangsprüfung ergab diesen Befund sowohl für die Implementierung vom 25. April (`f78e1c9de`) als auch für den Forschungsstand. Die spätere Änderung der Ereignispolarität für einen bereits aktiven Short betrifft einen anderen Ausgangszustand. [Schwellen, Ereignisreferenzen und Vergleich der Zustandsautomaten](short_scope.json)
+
+## Bull und Signalstärke
+
+Der Markpreis stieg gegenüber der jeweils vorigen akzeptierten Beobachtung um 0,0012 bis 0,1428 Prozent. Die elementare Richtungswahl ergab Bull. Für den explizit auf Long aufgelösten Strategiezyklus lieferte der Replay-Adapter einen projizierten Endpunkt von Markpreis mal 1,02. Die Richtungsbewertung C3 verwendete diese Projektion als Signalstärke. Die Schwelle betrug 1 Prozent bei zwei unterschiedlichen akzeptierten Beobachtungen. Vier Bestätigungen entstanden neu, drei blieben bestehen. Die vollständigen Minutenantworten trafen jeweils nach dem Stichtag ein. [Eingaben, Bestätigungszähler und Assessment-Digests](bull_confirmation.json)
+
+## Historische Absicht und Reichweite
+
+Der Git-Commit `0473c8bad1b0b82840ec038fc0f84ec92a396cff` vom 17. Juli 2026 (PR #5315) ersetzte im Forschungsreplay den absoluten Aufschlag von fünf Preiseinheiten durch einen zur feststehenden Strategierichtung passenden relativen Impuls. Der Diff nennt für die Größe von zwei Prozent ausdrücklich eine bestehende Testkonvention. Die Reparatur sollte die Preisabhängigkeit des absoluten Aufschlags und die symmetrische Bull-/Bear-Kandidatur aus einem einzigen Einstiegssignal beseitigen. Der Commit `b11aa6aad` vom 18. September band die Bestätigung an die durch die elementare Richtung ausgewählte Seite. Die Git-Objekte wurden lesend im Oktober-Backup auf M2DATA geprüft.
+
+Der ursprüngliche Mastertext verlangt eine Beurteilung der Bull-/Bear-Klassifikation und ihres Timings. Der SL08-Vertrag fordert zeitgerecht verfügbare Labels und explizite Qualitätsbeobachtungen. In diesen Quellen ist der feste Impuls weder als unabhängige Marktbeobachtung noch als Sollwert für die Güteprüfung festgelegt. Die gespeicherten Werte belegen den Entscheidungsweg. Ein fachliches Qualitätsurteil bleibt offen. [Mastertext](../self_learning_original_layers_restoration_v1_2026_11_04/originals/self_learning_master_core_bound.original.txt) · [SL08-Vertrag](../self_learning_original_layers_restoration_v1_2026_11_04/originals/SL08-CANONICAL_REGIME_AWARE_EVALUATION_V1.original.txt)
