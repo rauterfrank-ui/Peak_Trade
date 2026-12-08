@@ -167,6 +167,17 @@ def _owner(run, root):
     return EvaluationReceiptArchiveV1(registry / digest_v1(str(root)))
 
 
+def _window_regime_contract():
+    # The replay supplies "trending" to strategy suitability. Its direction
+    # assessments and this suitability input do not measure SL08 regime slices.
+    return sl08.RegimeMappingContractV1(
+        mapping_mode=sl08.MAPPING_MODE_SEPARATION,
+        research_regime_taxonomy=sl08.SCHEMA_VERSION,
+        runtime_regime_taxonomy="mv2_research_suitability_regime_v1",
+        documented_separation_reason="replay_suitability_context_is_not_a_measured_research_regime",
+    )
+
+
 def register_v1(run, root, experiment, start, tolerance):
     profiles, units, parent = _original(run)
     if profiles["candidate"]["experiment"] != experiment:
@@ -189,8 +200,12 @@ def register_v1(run, root, experiment, start, tolerance):
             parent=parent,
         )
         # Re-registering an existing v1 plan must reproduce its original digest.
-        if not anchor.exists() or digest_v1(plan) != read_v1(anchor)["plan"]:
+        registered_digest = read_v1(anchor)["plan"] if anchor.exists() else None
+        if digest_v1(plan) != registered_digest:
             plan["schema"] = DECISION_WINDOW_SCHEMA
+            if digest_v1(plan) != registered_digest:
+                plan["sl08_mapping_contract"] = asdict(_window_regime_contract())
+
         if any(
             pd.Timestamp(u.research_loop_record["created_at"]) > pd.Timestamp(stamp)
             for u in units.values()
@@ -682,7 +697,7 @@ def _confirmed_decision_inputs(decisions):
     return confirmed
 
 
-def _decision_only_sl08_intake(binding, gap, created_at):
+def _decision_only_sl08_intake(binding, gap, created_at, mapping_contract=None):
     memory_ref = {
         "kind": "EXPERIMENT_RECORD",
         "ref": binding["experiment_id"],
@@ -695,7 +710,7 @@ def _decision_only_sl08_intake(binding, gap, created_at):
         experiment_id=binding["experiment_id"],
         created_at=created_at,
         evidence_refs=gap["evidence_refs"],
-        mapping_contract=None,
+        mapping_contract=mapping_contract,
         regime_slices=(),
         core_logic_attribution=(),
         bull_bear_decision_quality=(),
@@ -703,7 +718,7 @@ def _decision_only_sl08_intake(binding, gap, created_at):
     try:
         sl08.build_canonical_regime_aware_evaluation_v1(request)
     except sl08.MissingRegimeEvaluationInputs as exc:
-        return dict(
+        intake = dict(
             schema="eth_research_sl08_intake_v1",
             owner=sl08.SCHEMA_VERSION,
             status="INSUFFICIENT_EVIDENCE",
@@ -714,6 +729,9 @@ def _decision_only_sl08_intake(binding, gap, created_at):
             evidence_refs=[dict(ref) for ref in request.evidence_refs],
             decision_evidence=binding,
         )
+        if exc.mapping_contract is not None:
+            intake["mapping_contract"] = exc.mapping_contract
+        return intake
     raise ValueError("ETH_SHADOW_UNEXPECTED_COMPLETE_SL08")
 
 
@@ -760,7 +778,15 @@ def verified_decision_binding(loc, gap, *, persist_intake=False, as_of=None):
             <= pd.Timestamp(as_of or _now())
         ):
             raise ValueError("ETH_SHADOW_SL08_INTAKE_TIME")
-        intake = _decision_only_sl08_intake(binding, gap, stamp)
+        plan = read_v1(EvaluationReceiptArchiveV1(loc.root).safe_path_v1("plan.json"))
+        if digest_v1(plan) != loc.plan_digest:
+            raise ValueError("ETH_SHADOW_SL08_PLAN_MISMATCH")
+        mapping = None
+        if "sl08_mapping_contract" in plan:
+            mapping = _window_regime_contract()
+            if digest_v1(plan["sl08_mapping_contract"]) != digest_v1(asdict(mapping)):
+                raise ValueError("ETH_SHADOW_SL08_MAPPING_MISMATCH")
+        intake = _decision_only_sl08_intake(binding, gap, stamp, mapping)
         if persist_intake:
             publish_v1(path, intake)
         stored = read_v1(path)

@@ -210,12 +210,12 @@ class RegimeAwareEvaluationError(ValueError):
 class MissingRegimeEvaluationInputs(RegimeAwareEvaluationError):
     """The source supplied decision evidence only, without an evaluation."""
 
-    missing = (
-        "mapping_contract",
-        "regime_slices",
-        "core_logic_attribution",
-        "bull_bear_decision_quality",
-    )
+    def __init__(self, mapping_contract):
+        super().__init__("decision evidence alone cannot establish a regime evaluation")
+        self.mapping_contract = mapping_contract
+        self.missing = ("regime_slices", "core_logic_attribution", "bull_bear_decision_quality")
+        if mapping_contract is None:
+            self.missing = ("mapping_contract", *self.missing)
 
 
 @dataclass(frozen=True)
@@ -304,21 +304,23 @@ def build_canonical_regime_aware_evaluation_v1(
     )
     if robustness_suite_version != ROBUSTNESS_SUITE_VERSION:
         raise RegimeAwareEvaluationError("robustness_suite_version must reuse the Phase 4 token")
-    if request.mapping_contract is None:
+    mapping_contract = (
+        _canonicalize_mapping_contract(request.mapping_contract)
+        if request.mapping_contract is not None
+        else None
+    )
+    if all(
+        isinstance(group, (list, tuple)) and not group
+        for group in (
+            request.regime_slices,
+            request.core_logic_attribution,
+            request.bull_bear_decision_quality,
+        )
+    ):
         _canonicalize_evidence_refs(request.evidence_refs, experiment_id)
-        if all(
-            isinstance(group, (list, tuple)) and not group
-            for group in (
-                request.regime_slices,
-                request.core_logic_attribution,
-                request.bull_bear_decision_quality,
-            )
-        ):
-            raise MissingRegimeEvaluationInputs(
-                "decision evidence alone cannot establish a regime evaluation"
-            )
+        raise MissingRegimeEvaluationInputs(mapping_contract)
+    if mapping_contract is None:
         raise RegimeAwareEvaluationError("mapping_contract is required")
-    mapping_contract = _canonicalize_mapping_contract(request.mapping_contract)
     regime_slices = _canonicalize_regime_slices(request.regime_slices, mapping_contract)
     core_logic_attribution = _canonicalize_attribution(request.core_logic_attribution, identity)
     bull_bear_decision_quality = _canonicalize_bull_bear_quality(request.bull_bear_decision_quality)

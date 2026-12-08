@@ -511,3 +511,33 @@ def test_decision_only_window_intake_survives_archival_readback(tmp_path):
     publish_v1(tmp_path / "intake.json", intake)
     assert read_v1(tmp_path / "intake.json") == intake
     assert intake["status"] == "INSUFFICIENT_EVIDENCE" and "evaluation_identity" not in intake
+
+
+def test_decision_only_window_binds_separation_without_a_research_label():
+    from dataclasses import replace
+    from src.experiments.eth_swap_shadow_research_v1 import (
+        _decision_only_sl08_intake,
+        _window_regime_contract,
+    )
+
+    request = _request()
+    (ref,) = request.evidence_refs
+    binding = {"experiment_id": ref["ref"], "memory_digest": ref["digest"]}
+    gap = {"evidence_refs": [ref], "experiment_identity": request.experiment_identity}
+    contract = _window_regime_contract()
+    result = _decision_only_sl08_intake(binding, gap, request.created_at, contract)
+    assert result["mapping_contract"]["mapping_mode"] == "DOCUMENTED_SEPARATION"
+    assert result["mapping_contract"]["mappings"] == []
+    assert set(result["missing_inputs"]) == {
+        "regime_slices",
+        "core_logic_attribution",
+        "bull_bear_decision_quality",
+    }
+    assert len(result["missing_regime_families"]) == 10
+    with pytest.raises(RegimeAwareEvaluationError, match="silently identical"):
+        _decision_only_sl08_intake(
+            binding,
+            gap,
+            request.created_at,
+            replace(contract, runtime_regime_taxonomy=contract.research_regime_taxonomy),
+        )
