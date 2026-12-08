@@ -7,6 +7,7 @@ import json
 import math
 import subprocess
 import time
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
@@ -15,7 +16,6 @@ from src.experiments.canonical_research_prepared_execution_v1 import digest_v1, 
 from src.experiments.eth_research_mark_entry_v1 import replay_eth_mark_entry_v1
 
 REPO = Path(__file__).resolve().parents[2]
-SOCKET = REPO / "scripts/research/eth_okx_mark_socket_v1.cjs"
 INSTRUMENT = "ETH-USDT-SWAP"
 CHANNEL = "mark-price"
 WS = "wss://wseea.okx.com/ws/v5/public"
@@ -65,12 +65,29 @@ def context_for_attempt():
 
 
 def capture_rows(count):
-    result = subprocess.run(
-        ["node", str(SOCKET), str(count)], capture_output=True, text=True, timeout=16 + 2 * count
-    )
-    if result.returncode:
-        raise ConnectionError(result.stderr.strip() or f"socket exit {result.returncode}")
-    return json.loads(result.stdout)
+    from websocket import WebSocketException, create_connection
+
+    arg = dict(channel=CHANNEL, instId=INSTRUMENT)
+    rows = []
+    try:
+        # Fixed source. A redirect would break the source commitment.
+        with closing(create_connection(WS, timeout=10, redirect_limit=0)) as socket:
+            require(socket.getstatus() == 101, "public socket upgrade")
+            socket.send(json.dumps(dict(op="subscribe", args=[arg])))
+            ack = json.loads(socket.recv())
+            require(ack.get("event") == "subscribe" and ack.get("arg") == arg, "subscription ack")
+            socket.settimeout(2)
+            for _ in range(count):
+                raw = socket.recv()
+                if not raw:
+                    raise ConnectionError("public socket closed")
+                rows.append(dict(utc=now(), mono=str(time.monotonic_ns()), raw=raw))
+    except (OSError, WebSocketException, ConnectionError) as exc:
+        last = rows[-1]["utc"] if rows else None
+        raise ConnectionError(
+            f"public socket interrupted after {len(rows)} frames, last {last}: {exc}"
+        ) from exc
+    return rows
 
 
 def stamp(text):

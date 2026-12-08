@@ -55,7 +55,7 @@ timestamped observations from the actual source and consumer.
 
 ### Bounded public ETH Mark research service
 
-Run from the research checkout with Node.js 22+ (global WebSocket) and curl on PATH:
+Run from the research checkout with the locked websocket-client dependency from the web extra and curl on PATH:
 
 ```sh
 ./scripts/pt -m src.experiments.eth_okx_mark_service_v1 \

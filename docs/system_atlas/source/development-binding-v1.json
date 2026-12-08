@@ -884,7 +884,7 @@
     {
       "path": "docs/ops/evidence/eth_sl08_directional_evidence_2026_12_08/README.md",
       "before_sha256": null,
-      "sha256": "5f384086ec08c49bf8baa6f25fd39e1e85b28bb6960aa71ba0bc2d0eed89b3ce"
+      "sha256": "f96b28c128be1b58149f06c84e70847cb1cc7997ed404f2d4834ada01d1e0dde"
     },
     {
       "path": "docs/ops/evidence/eth_sl08_directional_evidence_2026_12_08/bull_confirmation.json",
@@ -2602,11 +2602,6 @@
       "sha256": "1f6ceca1cbfe6fbed18248401efa0127230bdb2600530ecd1ae5a6712ed32e4c"
     },
     {
-      "path": "scripts/research/eth_okx_mark_socket_v1.cjs",
-      "before_sha256": null,
-      "sha256": "3e736cff0a5713f7b521726010a1f65464020d54bfb1301325549b232810f9b5"
-    },
-    {
       "path": "scripts/run_autonomous_workflow.py",
       "before_sha256": "1dae9d1384abfbfe689b5c87c4feabb8d76d29fc3ed62a43bb080d710012d666",
       "sha256": "aaae0383d7807408c94493456cddd18e191e288daef5a8aef18a7b3ae3a35110"
@@ -2794,7 +2789,7 @@
     {
       "path": "src/experiments/eth_okx_mark_service_v1.py",
       "before_sha256": null,
-      "sha256": "c8e1c06914ea5cdb4a067bcb65e21f4d47eeab42c13a52914bda1eb423db45fe"
+      "sha256": "1b03ab883eec751d63506acfbd2749dfc38ffd49d6e9403bc2ec3d934af56bc1"
     },
     {
       "path": "src/experiments/eth_research_mark_entry_v1.py",
