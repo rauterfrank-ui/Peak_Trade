@@ -127,3 +127,31 @@ def test_range_prefix_excludes_late_current_bar_and_waits_for_warmup():
     assert on_time["detector_label"] == "breakout"
     with pytest.raises(ValueError, match="RULE_MISMATCH"):
         eth._range_prefix_observations(frame, obs, dict(rule, detector_sha256="changed"))
+
+
+def test_range_capture_uses_output_time_at_next_decision():
+    from src.experiments import eth_swap_shadow_research_v1 as eth
+
+    index = pd.date_range(CLOSE, periods=3, freq="min")
+    frame = pd.DataFrame(dict(high=11.0, low=9.0, close=10.0), index=index)
+    obs = {
+        t: (
+            str(i),
+            (t + pd.Timedelta(seconds=1)).isoformat(),
+            dict(label_as_of=(t + pd.Timedelta(seconds=2)).isoformat(), detector_label="unknown"),
+        )
+        for i, t in enumerate(index)
+    }
+    cutoff = index[-1]
+    obs[index[1]][2]["label_as_of"] = (cutoff + pd.Timedelta(nanoseconds=1)).isoformat()
+    result = eth._range_prefix_observations(frame, obs, eth._range_probe_rule())
+    assert "captured_range" not in result[index[0]]
+    assert result[cutoff]["last_input_digest"] == "1"
+    assert result[cutoff]["captured_range"]["observation_digest"] == "0"
+    obs[index[1]][2]["label_as_of"] = cutoff.isoformat()
+    assert (
+        eth._range_prefix_observations(frame, obs, eth._range_probe_rule())[cutoff][
+            "captured_range"
+        ]["observation_digest"]
+        == "1"
+    )

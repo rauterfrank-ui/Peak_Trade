@@ -99,6 +99,7 @@ def collect(packet, output, env):
                 responses=responses,
             )
             eth._check_sample_binding(record, binding["eth_plan"], close)
+            eth.capture_range_label(plan, output / "observations", first, close, record)
             publish_v1(output / "observations" / f"{close.value}.json", record)
             break
     if "workflow_revision" in binding:

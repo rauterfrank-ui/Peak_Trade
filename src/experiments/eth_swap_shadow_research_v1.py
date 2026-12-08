@@ -221,6 +221,8 @@ def register_v1(run, root, experiment, start, tolerance):
                 plan["sl08_mapping_contract"] = asdict(_window_regime_contract())
                 if digest_v1(plan) != registered_digest:
                     plan["range_prefix_rule"] = _range_probe_rule()
+                    if digest_v1(plan) != registered_digest:
+                        plan["range_capture"] = "minute_observer_v1"
 
         if any(
             pd.Timestamp(u.research_loop_record["created_at"]) > pd.Timestamp(stamp)
@@ -302,6 +304,40 @@ def _session_row(role, payload, close):
     return selected[0]
 
 
+def _range_bar(sample, close):
+    candle = _session_row("ohlcv", json.loads(sample["responses"]["ohlcv"]), close)
+    return tuple(float(value) for value in candle[2:5])
+
+
+def _captured_range_label(history, rule):
+    if rule != _range_probe_rule():
+        raise ValueError("ETH_SHADOW_RANGE_RULE_MISMATCH")
+    cfg = RegimeDetectorConfig(**rule["config"])
+    if len(history) < cfg.min_history_bars:
+        return "unknown"
+    frame = pd.DataFrame(history, columns=["high", "low", "close"])
+    return str(detectors.RangeCompressionRegimeDetector(cfg).detect_regimes(frame).iloc[-1])
+
+
+def capture_range_label(plan, folder, first, close, sample):
+    """Timestamp the observer output after calculation, before sealing the sample."""
+    if "range_capture" not in plan:
+        return
+    if plan["range_capture"] != "minute_observer_v1":
+        raise ValueError("ETH_SHADOW_RANGE_CAPTURE_VERSION")
+    history = []
+    plan_digest = digest_v1(plan)
+    for stamp in pd.date_range(first, close, freq="min"):
+        source = sample if stamp == close else read_v1(folder / f"{stamp.value}.json")
+        _check_sample_binding(source, plan_digest, stamp)
+        history.append(_range_bar(source, stamp))
+    label = _captured_range_label(history, plan["range_prefix_rule"])
+    known = _now()
+    if pd.Timestamp(known) < pd.Timestamp(sample["received"]):
+        raise ValueError("ETH_SHADOW_RANGE_CAPTURE_CLOCK")
+    sample["captured_range"] = dict(detector_label=label, label_as_of=known)
+
+
 def observe_minute_v1(loc, *, expected_close=None):
     """Record only the minute that has just closed. A missed minute cannot be backfilled."""
     _, plan, _ = _open(loc)
@@ -336,6 +372,7 @@ def observe_minute_v1(loc, *, expected_close=None):
             received=received,
             responses=responses,
         )
+        capture_range_label(plan, path.parent, first, close, record)
         publish_v1(path, record)
         return record
 
@@ -363,6 +400,7 @@ def _check_session(owner, plan, manifest, tape, first, last, observations=None):
             stamp = int(row["fundingTime"] if role == "funding" else row[0])
             indexed[role][stamp] = row
     ids = []
+    range_history = []
     for close in pd.date_range(first, last, freq="min"):
         path = owner.safe_path_v1(Path("observations") / f"{close.value}.json")
         if not path.exists():
@@ -378,9 +416,22 @@ def _check_session(owner, plan, manifest, tape, first, last, observations=None):
             if indexed[role].get(key) != row:
                 raise ValueError("ETH_SHADOW_SESSION_AND_DELIVERY_DIFFER")
         sample_digest = digest_v1(sample)
+        times = (sample_digest, sample["received"])
+        if "range_capture" in plan:
+            range_history.append(_range_bar(sample, close))
+            captured = sample.get("captured_range")
+            if (
+                plan["range_capture"] != "minute_observer_v1"
+                or not isinstance(captured, dict)
+                or captured.get("detector_label")
+                != _captured_range_label(range_history, plan["range_prefix_rule"])
+                or not pd.Timestamp(sample["received"]) <= pd.Timestamp(captured.get("label_as_of"))
+            ):
+                raise ValueError("ETH_SHADOW_RANGE_CAPTURE_MISMATCH")
+            times += (captured,)
         ids.append(sample_digest)
         if observations is not None:
-            observations[close] = (sample_digest, sample["received"])
+            observations[close] = times
     return digest_v1(ids)
 
 
@@ -423,7 +474,7 @@ def _bind_decision_window(frame, wiring, observations, core_states):
             )
         ):
             raise ValueError("ETH_SHADOW_DECISION_POLICY_MISMATCH")
-        sample_digest, received = observations[close]
+        sample_digest, received = observations[close][:2]
         decisions[evidence.decision_id] = dict(
             decision_as_of=close.isoformat(),
             received=received,
@@ -448,7 +499,7 @@ def _range_prefix_observations(frame, observations, rule):
     # bars in this contiguous window are available at the next minute close.
     results = {}
     for i, cutoff in enumerate(frame.index):
-        _, received = observations[cutoff]
+        received = observations[cutoff][1]
         if not cutoff <= pd.Timestamp(received) < cutoff + MINUTE:
             raise ValueError("ETH_SHADOW_RANGE_SAMPLE_TIME")
         prefix = i + int(pd.Timestamp(received) <= cutoff)
@@ -464,6 +515,16 @@ def _range_prefix_observations(frame, observations, rule):
             inputs_available_at=observations[last][1] if last is not None else None,
             evidence_kind="RECONSTRUCTED_FROM_AVAILABLE_INPUTS",
         )
+        if len(observations[cutoff]) == 3:
+            # Join the newest eligible observer result, even if a newer bar
+            # has arrived but its detector calculation is still pending.
+            for stamp in reversed(frame.index[:prefix]):
+                digest, _, captured = observations[stamp]
+                if pd.Timestamp(captured["label_as_of"]) <= cutoff:
+                    results[cutoff]["captured_range"] = dict(
+                        **captured, source_close=stamp.isoformat(), observation_digest=digest
+                    )
+                    break
     return results
 
 
