@@ -1,7 +1,7 @@
 """Preregister and verify a separately captured, simulated ETH swap research window."""
 
 import argparse
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
 import json
 import math
@@ -28,6 +28,7 @@ from src.experiments.canonical_research_prepared_execution_v1 import digest_v1, 
 METRIC = "ETH_SWAP_RESEARCH_SHADOW_MODELED_NET_RETURN_ON_BEGINNING_EQUITY_V1"
 OWNER_ROOT = Path.home() / ".local/state/peak-trade/eth-swap-shadow-research-v1"
 MINUTE = pd.Timedelta(minutes=1)
+DECISION_WINDOW_SCHEMA = "eth_swap_shadow_research.v2"
 
 
 def _now():
@@ -186,6 +187,9 @@ def register_v1(run, root, experiment, start, tolerance):
             revision=_revision(),
             parent=parent,
         )
+        # Re-registering an existing v1 plan must reproduce its original digest.
+        if not anchor.exists() or digest_v1(plan) != read_v1(anchor)["plan"]:
+            plan["schema"] = DECISION_WINDOW_SCHEMA
         if any(
             pd.Timestamp(u.research_loop_record["created_at"]) > pd.Timestamp(stamp)
             for u in units.values()
@@ -317,7 +321,7 @@ def _check_sample_binding(sample, plan_digest, close):
         raise ValueError("ETH_SHADOW_SESSION_BINDING_MISMATCH")
 
 
-def _check_session(owner, plan, manifest, tape, first, last):
+def _check_session(owner, plan, manifest, tape, first, last, observations=None):
     indexed = {role: {} for role in scheduled.source.SERIES}
     for page in manifest["pages"]:
         role = page["name"].split("_")[0]
@@ -341,7 +345,10 @@ def _check_session(owner, plan, manifest, tape, first, last):
                 key = max((t for t in indexed[role] if t <= minute), default=None)
             if indexed[role].get(key) != row:
                 raise ValueError("ETH_SHADOW_SESSION_AND_DELIVERY_DIFFER")
-        ids.append(digest_v1(sample))
+        sample_digest = digest_v1(sample)
+        ids.append(sample_digest)
+        if observations is not None:
+            observations[close] = (sample_digest, sample["received"])
     return digest_v1(ids)
 
 
@@ -356,11 +363,51 @@ def _measure(owner, plan, tape, known):
         for p in manifest["pages"]
     ):
         raise ValueError("ETH_SHADOW_TAPE_CLOCK_MISMATCH")
-    session_digest = _check_session(owner, plan, manifest, tape, start, end)
-    return _measure_profiles(plan, bars, start, end, manifest, session_digest)
+    observations = {} if plan.get("schema") == DECISION_WINDOW_SCHEMA else None
+    session_digest = _check_session(owner, plan, manifest, tape, start, end, observations)
+    return _measure_profiles(plan, bars, start, end, manifest, session_digest, observations)
 
 
-def _measure_profiles(plan, bars, start, end, manifest, session_digest):
+def _bind_decision_window(frame, wiring, observations, core_states):
+    decisions = {}
+    if len(wiring.bar_outcomes) != len(frame):
+        raise ValueError("ETH_SHADOW_INCOMPLETE_DECISION_WINDOW")
+    for epoch, (close, bar) in enumerate(zip(frame.index, wiring.bar_outcomes)):
+        evidence = bar.evidence
+        if (
+            bar.trading_epoch != epoch
+            or pd.Timestamp(bar.context.decision_time) != close
+            or evidence.instrument_id != scheduled.INSTRUMENT
+            or evidence.decision_id in decisions
+        ):
+            raise ValueError("ETH_SHADOW_DECISION_BINDING")
+        core = core_states.get(epoch)
+        if (
+            core
+            and core["entry_exit"]
+            and (
+                core["entry_exit"]["policy_decision_id"] != evidence.entry_exit_policy_ref
+                or bar.context.context_id != evidence.market_context_ref
+            )
+        ):
+            raise ValueError("ETH_SHADOW_DECISION_POLICY_MISMATCH")
+        sample_digest, received = observations[close]
+        decisions[evidence.decision_id] = dict(
+            decision_as_of=close.isoformat(),
+            received=received,
+            observation_digest=sample_digest,
+            context_id=bar.context.context_id,
+            context_digest=bar.context.input_digest,
+            mark_price=bar.context.mark_price,
+            index_price=bar.context.index_price,
+            evidence=asdict(evidence),
+            core=core,
+            full_observation_available=pd.Timestamp(received) <= close,
+        )
+    return decisions
+
+
+def _measure_profiles(plan, bars, start, end, manifest, session_digest, observations=None):
     frame = bars.loc[start:end].copy()
     if not frame.index.equals(pd.date_range(start, end, freq="min")):
         raise ValueError("ETH_SHADOW_TAPE_WINDOW_MISMATCH")
@@ -368,8 +415,26 @@ def _measure_profiles(plan, bars, start, end, manifest, session_digest):
     measured = {}
     for role, profile in plan["profiles"].items():
         cfg = profile["config"]
+        core_states = {}
+
+        def observe(**bar):
+            core = bar["intermediate"]
+            if core is not None:
+                core_states[bar["trading_epoch"]] = {
+                    "scope_event": asdict(core.scope_event) if core.scope_event else None,
+                    "state_switch": asdict(core.state_switch) if core.state_switch else None,
+                    "entry_exit": asdict(core.entry_exit_decision)
+                    if core.entry_exit_decision
+                    else None,
+                    "composition": asdict(core.composition_result)
+                    if core.composition_result
+                    else None,
+                }
+
+        collect = observations is not None and role == "candidate"
         wiring = run_mv2_research_backtest_wiring_v1(
             frame.copy(deep=True),
+            observational_bar_hook=observe if collect else None,
             strategy_id="ma_crossover",
             cfg=cfg,
             instrument_id=scheduled.INSTRUMENT,
@@ -394,6 +459,11 @@ def _measure_profiles(plan, bars, start, end, manifest, session_digest):
             trades=0 if trades is None else len(trades),
             net_return=float((equity.iloc[-1] - equity.iloc[0]) / profile["initial"]),
         )
+        if collect:
+            measured[role]["decisions"] = _bind_decision_window(
+                frame, wiring, observations, core_states
+            )
+            measured[role]["memory_digest"] = profile["memory"]
     return dict(
         plan=digest_v1(plan), tape=digest_v1(manifest), session=session_digest, profiles=measured
     )
@@ -448,6 +518,7 @@ def _github_measure(loc, plan, owner):
         tape, str(pair["daily_run"]), binding["daily_revision"]
     )
     first, last, _ = _check_window(plan)
+    observations = {} if plan.get("schema") == DECISION_WINDOW_SCHEMA else None
     session = _check_session(
         EvaluationReceiptArchiveV1(evidence.safe_path_v1("samples")),
         plan,
@@ -455,6 +526,7 @@ def _github_measure(loc, plan, owner):
         tape,
         first,
         last,
+        observations,
     )
     if session != pair["session"] or digest_v1(manifest) != pair["day_digest"]:
         raise ValueError("ETH_GITHUB_MEASUREMENT_SOURCE")
@@ -471,7 +543,7 @@ def _github_measure(loc, plan, owner):
             or binding["revision"] != plan["revision"]
         ):
             raise ValueError("ETH_GITHUB_EXECUTION_BINDING")
-    measured = _measure_profiles(plan, bars, first, last, manifest, session)
+    measured = _measure_profiles(plan, bars, first, last, manifest, session, observations)
     if execution is not None:
         measured["execution"] = execution
     if loc.original_pair_digest is not None:
@@ -563,6 +635,39 @@ def require_verified_gap_v1(loc, record):
     _, gap = _verified_gap(loc)
     if record["reality_gap_record_id"] != gap["reality_gap_record_id"]:
         raise ValueError("ETH_SHADOW_WRONG_GAP")
+
+
+def verified_decision_binding(loc, gap):
+    """Read the exact receipt that the Meta owner just replayed for this gap."""
+    github = type(loc) is GitHubResearchArchiveV1
+    ws = EvaluationReceiptArchiveV1(loc.result_root() if github else loc.root)
+    name = "github-receipt.json" if github else "receipt.json"
+    receipt = read_v1(ws.safe_path_v1(name))
+    receipt_digest = digest_v1(receipt)
+    candidate = receipt["profiles"]["candidate"]
+    if (
+        receipt["plan"] != loc.plan_digest
+        or candidate["experiment"] != gap["experiment_id"]
+        or dict(kind="STORE_RELATIVE", ref=name, digest=receipt_digest) not in gap["evidence_refs"]
+    ):
+        raise ValueError("ETH_SHADOW_WRONG_DECISION_RECEIPT")
+    decisions = candidate.get("decisions")
+    if decisions is None:
+        return None
+    return dict(
+        experiment_id=candidate["experiment"],
+        memory_digest=candidate["memory_digest"],
+        plan_digest=loc.plan_digest,
+        receipt_ref=name,
+        receipt_digest=receipt_digest,
+        gap_id=gap["reality_gap_record_id"],
+        decision_count=len(decisions),
+        full_observation_late_count=sum(
+            not row["full_observation_available"] for row in decisions.values()
+        ),
+        missing_evidence=["independent_regime_reference", "timing_horizon"],
+        timing_quality=None,
+    )
 
 
 def return_to_meta_v1(loc):

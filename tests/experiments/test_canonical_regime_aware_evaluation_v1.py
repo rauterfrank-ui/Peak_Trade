@@ -458,3 +458,12 @@ def test_no_runtime_live_config_promotion_or_phase_9_paths() -> None:
         build_canonical_regime_aware_evaluation_v1
     )
     assert ATTRIBUTION_STRATEGY_EDGE in source
+
+
+@pytest.mark.parametrize(("realized", "quality"), [("bull", "INCORRECT"), ("bear", "CORRECT")])
+def test_new_classification_must_agree_with_realized_class(realized, quality):
+    from dataclasses import replace
+
+    claim = replace(_quality()[0], realized_class=realized, quality=quality)
+    with pytest.raises(RegimeAwareEvaluationError, match="contradicts realized class"):
+        build_canonical_regime_aware_evaluation_v1(_request(bull_bear_decision_quality=(claim,)))

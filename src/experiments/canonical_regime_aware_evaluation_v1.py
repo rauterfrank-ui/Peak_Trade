@@ -297,6 +297,15 @@ def build_canonical_regime_aware_evaluation_v1(
     regime_slices = _canonicalize_regime_slices(request.regime_slices, mapping_contract)
     core_logic_attribution = _canonicalize_attribution(request.core_logic_attribution, identity)
     bull_bear_decision_quality = _canonicalize_bull_bear_quality(request.bull_bear_decision_quality)
+    # Input-side check: retain the ability to read immutable historical v1 records.
+    for row in bull_bear_decision_quality:
+        if row["quality"] in (QUALITY_CORRECT, QUALITY_INCORRECT):
+            same_class = row["predicted_class"] == row["realized_class"]
+            if same_class != (row["quality"] == QUALITY_CORRECT):
+                raise RegimeAwareEvaluationError(
+                    "classification quality contradicts realized class"
+                )
+
     evidence_refs = _canonicalize_evidence_refs(request.evidence_refs, experiment_id)
     body = {
         "bull_bear_decision_quality": bull_bear_decision_quality,

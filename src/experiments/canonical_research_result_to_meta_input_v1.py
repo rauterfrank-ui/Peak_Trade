@@ -216,6 +216,19 @@ def build_meta_learning_from_research_results_v1(
             shadow_research_archive=shadow_research_archive,
         )
     )
+    if shadow_research_archive is not None:
+        from src.experiments.eth_swap_shadow_research_v1 import verified_decision_binding
+
+        for _, _, gaps, binding in bound:
+            evidence = [
+                assessment
+                for gap in gaps
+                if gap["observed_surface"] == "SHADOW"
+                and (assessment := verified_decision_binding(shadow_research_archive, gap))
+                is not None
+            ]
+            if evidence:
+                binding["open_decision_assessments"] = evidence
     body = {
         "schema_version": SCHEMA_VERSION,
         "source_bindings": sorted((row[3] for row in bound), key=lambda row: row["experiment_id"]),
