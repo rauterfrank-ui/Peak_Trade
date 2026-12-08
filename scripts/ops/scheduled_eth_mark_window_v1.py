@@ -1,0 +1,210 @@
+"""Capture one public ETH window and bind its decision-only evidence to SL02 and SL08."""
+
+import argparse
+import platform
+import subprocess
+from datetime import datetime, timezone
+from pathlib import Path
+from uuid import uuid4
+
+from src.experiments import canonical_experiment_identity_v1 as sl01
+from src.experiments import canonical_experiment_memory_v1 as sl02
+from src.experiments import canonical_regime_aware_evaluation_v1 as sl08
+from src.experiments import eth_okx_mark_service_v1 as feed
+from src.experiments.canonical_experiment_memory_store_v1 import CanonicalExperimentMemoryStoreV1
+from src.experiments.canonical_research_prepared_execution_v1 import digest_v1, publish_v1, read_v1
+
+SLOTS = ((16, 23), (18, 7))
+STRATEGY = "eth_mark_first_entry_decision_replay_v1"
+
+
+def scheduled_slot(now):
+    for hour, minute in SLOTS:
+        slot = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+        if 0 <= (now - slot).total_seconds() < 180:
+            return slot.strftime("eth-mark-%Y%m%dT%H%MZ")
+    return None
+
+
+def identity_for(plan, packet, receipt, provenance):
+    if provenance.git_sha != plan["repository_sha"]:
+        raise ValueError("research code revision differs from capture plan")
+    # Bind the whole clean source tree as well as the effective runtime config.
+    # This first-entry replay measures decisions only and applies no fills or charges.
+    tree = subprocess.check_output(
+        ["git", "-C", str(feed.REPO), "rev-parse", "HEAD^{tree}"], text=True
+    ).strip()
+    policy = dict(tree=tree, config=receipt["config_digest"], runner=STRATEGY)
+    components = {
+        field + "_digest": digest_v1(dict(component=field, implementation=policy))
+        for field in (
+            "feature_pipeline",
+            "risk_policy",
+            "market_context_contract",
+            "bull_bear_logic",
+            "state_switch_logic",
+            "survival_logic",
+            "suitability_logic",
+            "double_play_logic",
+            "entry_position_exit_logic",
+        )
+    }
+    for model in ("fee", "slippage", "funding"):
+        components[model + "_model_digest"] = digest_v1(
+            dict(model=model, accounting="no_fills_or_cashflows")
+        )
+    return sl02.canonical_record_payload(
+        sl01.build_canonical_experiment_identity_v1(
+            sl01.CanonicalExperimentIdentityRequestV1(
+                git_sha=provenance.git_sha,
+                working_tree_status=provenance.working_tree_status,
+                dirty_paths_digest=provenance.dirty_paths_digest,
+                strategy_identity=STRATEGY,
+                strategy_params=dict(
+                    acquisition_plan=digest_v1(plan), decision_config=receipt["config_digest"]
+                ),
+                dataset_digest=digest_v1(packet),
+                split_policy_digest=digest_v1("single_bounded_observation_window"),
+                portfolio_digest=digest_v1(
+                    dict(instrument=feed.INSTRUMENT, start="flat", accounting="offline")
+                ),
+                seed=0,
+                environment=dict(
+                    python_implementation=platform.python_implementation(),
+                    python_version=platform.python_version(),
+                ),
+                **components,
+            )
+        )
+    )
+
+
+def handoff(base, plan, provenance):
+    root = base / digest_v1(plan["experiment_id"])
+    if read_v1(root / "plan.json") != plan:
+        raise ValueError("wrong acquisition plan")
+    attempt = read_v1(root / "selected.json")["attempt"]
+    packet = feed.verified_packet(root, plan, attempt)
+    receipt = read_v1(root / "receipt.json")
+    if receipt["experiment_id"] != plan["experiment_id"] or receipt["source_digest"] != digest_v1(
+        packet
+    ):
+        raise ValueError("wrong experiment or packet in entry receipt")
+    rows = receipt["decisions"]
+    if not 0 < len(rows) <= len(packet["events"]):
+        raise ValueError("inconsistent decision sequence")
+    for row, event in zip(rows, packet["events"]):
+        if (
+            row["observation_digest"] != digest_v1(event)
+            or row["received"] != event["mark_acquired_at_utc"]
+        ):
+            raise ValueError("decision and original market observation differ")
+    identity = identity_for(plan, packet, receipt, provenance)
+    eid = sl02.derive_experiment_id_v1(identity["identity_digest"])
+
+    def artifact(name, body):
+        return dict(
+            kind="STORE_RELATIVE", ref=str((root / name).relative_to(base)), digest=digest_v1(body)
+        )
+
+    refs = [
+        artifact("receipt.json", receipt),
+        artifact("anchors/" + attempt + ".json", packet["source_anchor"]),
+    ]
+    store = CanonicalExperimentMemoryStoreV1(base / "sl02")
+    when = (
+        store.get(eid)["created_at"]
+        if store.exists(eid)
+        else datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    )
+    bound_refs = {
+        key + "_ref": dict(kind="IDENTITY_DIGEST_BOUND", digest=identity[key + "_digest"])
+        for key in ("cost_model", "dataset", "risk_policy", "portfolio")
+    }
+    record = sl02.build_canonical_experiment_memory_record_v1(
+        sl02.CanonicalExperimentMemoryRecordRequestV1(
+            experiment_identity=identity,
+            experiment_id=eid,
+            hypothesis_id=STRATEGY,
+            hypothesis_fingerprint=digest_v1(dict(strategy=STRATEGY, plan=plan)),
+            parent_experiment=None,
+            strategy_family="mark_first_entry",
+            candidate_role="RESEARCH",
+            metrics={},
+            robustness_results={},
+            regime_results={},
+            comparison_status="NOT_COMPARED",
+            disposition="RESEARCH_ONLY",
+            rejection_reason=None,
+            created_at=when,
+            artifacts=refs,
+            **bound_refs,
+        )
+    )
+    store.append(record)
+    saved = sl02.canonical_record_payload(store.get(eid))
+    evidence = [
+        dict(kind="EXPERIMENT_RECORD", ref=eid, digest=saved["integrity"]["content_sha256"])
+    ]
+    for ref in saved["artifacts"]:
+        if digest_v1(read_v1(base / ref["ref"])) != ref["digest"]:
+            raise ValueError("SL02 artifact readback mismatch")
+        evidence.append({k: ref[k] for k in ("kind", "ref", "digest")})
+    request = sl08.CanonicalRegimeAwareEvaluationRequestV1(
+        experiment_identity=saved["experiment_identity"],
+        experiment_id=eid,
+        created_at=when,
+        evidence_refs=evidence,
+        mapping_contract=None,
+        regime_slices=(),
+        core_logic_attribution=(),
+        bull_bear_decision_quality=(),
+    )
+    try:
+        sl08.build_canonical_regime_aware_evaluation_v1(request)
+    except sl08.MissingRegimeEvaluationInputs as exc:
+        intake = dict(
+            owner=sl08.SCHEMA_VERSION,
+            experiment_id=eid,
+            acquisition_id=plan["experiment_id"],
+            evidence_refs=evidence,
+            decisions=rows,
+            missing=list(exc.missing),
+            status="INSUFFICIENT_EVIDENCE",
+            created_at=when,
+        )
+    else:
+        raise ValueError("unexpected regime evaluation without measured inputs")
+    path = base / "sl08" / eid / "intake.json"
+    publish_v1(path, intake)
+    if read_v1(path) != intake:
+        raise ValueError("SL08 intake readback mismatch")
+    return eid
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, required=True)
+    parser.add_argument("--revision", required=True)
+    parser.add_argument("--probe", action="store_true")
+    args = parser.parse_args()
+    window = (
+        "eth-mark-probe-" + uuid4().hex
+        if args.probe
+        else scheduled_slot(datetime.now(timezone.utc))
+    )
+    if window is None:
+        return
+    provenance = sl01.inspect_code_provenance_v1(feed.REPO)
+    if (
+        provenance.git_sha != args.revision
+        or provenance.working_tree_status != sl01.WORKING_TREE_CLEAN
+    ):
+        raise ValueError("unexpected research checkout")
+    plan = feed.plan_for(window, args.revision, 32)
+    feed.run(args.root, plan, 3)
+    print(window, handoff(args.root, plan, provenance))
+
+
+if __name__ == "__main__":
+    main()
