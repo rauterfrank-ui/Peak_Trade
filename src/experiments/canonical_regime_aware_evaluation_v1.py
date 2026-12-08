@@ -207,6 +207,17 @@ class RegimeAwareEvaluationError(ValueError):
     """Fail-closed Canonical Regime-Aware Evaluation v1 validation error."""
 
 
+class MissingRegimeEvaluationInputs(RegimeAwareEvaluationError):
+    """The source supplied decision evidence only, without an evaluation."""
+
+    missing = (
+        "mapping_contract",
+        "regime_slices",
+        "core_logic_attribution",
+        "bull_bear_decision_quality",
+    )
+
+
 @dataclass(frozen=True)
 class RegimeMappingRuleV1:
     research_label: str
@@ -262,7 +273,7 @@ class BullBearDecisionQualityV1:
 @dataclass(frozen=True)
 class CanonicalRegimeAwareEvaluationRequestV1:
     experiment_identity: Mapping[str, Any]
-    mapping_contract: RegimeMappingContractV1
+    mapping_contract: RegimeMappingContractV1 | None
     regime_slices: Sequence[RegimeSliceV1]
     core_logic_attribution: Sequence[CoreLogicAttributionV1]
     bull_bear_decision_quality: Sequence[BullBearDecisionQualityV1]
@@ -293,6 +304,20 @@ def build_canonical_regime_aware_evaluation_v1(
     )
     if robustness_suite_version != ROBUSTNESS_SUITE_VERSION:
         raise RegimeAwareEvaluationError("robustness_suite_version must reuse the Phase 4 token")
+    if request.mapping_contract is None:
+        _canonicalize_evidence_refs(request.evidence_refs, experiment_id)
+        if all(
+            isinstance(group, (list, tuple)) and not group
+            for group in (
+                request.regime_slices,
+                request.core_logic_attribution,
+                request.bull_bear_decision_quality,
+            )
+        ):
+            raise MissingRegimeEvaluationInputs(
+                "decision evidence alone cannot establish a regime evaluation"
+            )
+        raise RegimeAwareEvaluationError("mapping_contract is required")
     mapping_contract = _canonicalize_mapping_contract(request.mapping_contract)
     regime_slices = _canonicalize_regime_slices(request.regime_slices, mapping_contract)
     core_logic_attribution = _canonicalize_attribution(request.core_logic_attribution, identity)

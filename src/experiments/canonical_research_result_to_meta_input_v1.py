@@ -224,7 +224,11 @@ def build_meta_learning_from_research_results_v1(
                 assessment
                 for gap in gaps
                 if gap["observed_surface"] == "SHADOW"
-                and (assessment := verified_decision_binding(shadow_research_archive, gap))
+                and (
+                    assessment := verified_decision_binding(
+                        shadow_research_archive, gap, as_of=created_at
+                    )
+                )
                 is not None
             ]
             if evidence:

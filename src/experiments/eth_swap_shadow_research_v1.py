@@ -17,6 +17,7 @@ from src.backtest.mv2_research_wiring_v1 import run_mv2_research_backtest_wiring
 from src.evaluation.golden_vectors.integration.evaluation_receipt_v1 import (
     EvaluationReceiptArchiveV1,
 )
+from src.experiments import canonical_regime_aware_evaluation_v1 as sl08
 from src.experiments import canonical_reality_gap_store_v1 as sl
 from src.experiments.campaign_reality_gap_return_v1 import persist_gap_failure_v1
 from src.experiments.canonical_experiment_identity_v1 import inspect_code_provenance_v1
@@ -681,7 +682,42 @@ def _confirmed_decision_inputs(decisions):
     return confirmed
 
 
-def verified_decision_binding(loc, gap):
+def _decision_only_sl08_intake(binding, gap, created_at):
+    memory_ref = {
+        "kind": "EXPERIMENT_RECORD",
+        "ref": binding["experiment_id"],
+        "digest": binding["memory_digest"],
+    }
+    if memory_ref not in gap["evidence_refs"]:
+        raise ValueError("ETH_SHADOW_WRONG_SL08_MEMORY")
+    request = sl08.CanonicalRegimeAwareEvaluationRequestV1(
+        experiment_identity=gap["experiment_identity"],
+        experiment_id=binding["experiment_id"],
+        created_at=created_at,
+        evidence_refs=gap["evidence_refs"],
+        mapping_contract=None,
+        regime_slices=(),
+        core_logic_attribution=(),
+        bull_bear_decision_quality=(),
+    )
+    try:
+        sl08.build_canonical_regime_aware_evaluation_v1(request)
+    except sl08.MissingRegimeEvaluationInputs as exc:
+        return dict(
+            schema="eth_research_sl08_intake_v1",
+            owner=sl08.SCHEMA_VERSION,
+            status="INSUFFICIENT_EVIDENCE",
+            created_at=created_at,
+            missing_inputs=list(exc.missing),
+            missing_regime_families=list(sl08.REQUIRED_REGIME_FAMILIES),
+            missing_attribution_stages=list(sl08.REQUIRED_ATTRIBUTION_STAGES),
+            evidence_refs=[dict(ref) for ref in request.evidence_refs],
+            decision_evidence=binding,
+        )
+    raise ValueError("ETH_SHADOW_UNEXPECTED_COMPLETE_SL08")
+
+
+def verified_decision_binding(loc, gap, *, persist_intake=False, as_of=None):
     """Read the exact receipt that the Meta owner just replayed for this gap."""
     github = type(loc) is GitHubResearchArchiveV1
     ws = EvaluationReceiptArchiveV1(loc.result_root() if github else loc.root)
@@ -698,7 +734,7 @@ def verified_decision_binding(loc, gap):
     decisions = candidate.get("decisions")
     if decisions is None:
         return None
-    return dict(
+    binding = dict(
         experiment_id=candidate["experiment"],
         memory_digest=candidate["memory_digest"],
         plan_digest=loc.plan_digest,
@@ -713,6 +749,30 @@ def verified_decision_binding(loc, gap):
         missing_evidence=["independent_regime_reference", "timing_horizon"],
         timing_quality=None,
     )
+    ref = f"sl08/{gap['reality_gap_record_id']}/intake.json"
+    path = ws.safe_path_v1(ref)
+    if persist_intake or path.exists():
+        saved = read_v1(path) if path.exists() else None
+        stamp = saved["created_at"] if saved is not None else _now()
+        if (
+            not pd.Timestamp(gap["created_at"])
+            <= pd.Timestamp(stamp)
+            <= pd.Timestamp(as_of or _now())
+        ):
+            raise ValueError("ETH_SHADOW_SL08_INTAKE_TIME")
+        intake = _decision_only_sl08_intake(binding, gap, stamp)
+        if persist_intake:
+            publish_v1(path, intake)
+        stored = read_v1(path)
+        if stored != intake:
+            raise ValueError("ETH_SHADOW_WRONG_SL08_INTAKE")
+        binding["sl08_intake"] = dict(
+            ref=ref,
+            digest=digest_v1(stored),
+            status=stored["status"],
+            missing_inputs=stored["missing_inputs"],
+        )
+    return binding
 
 
 def return_to_meta_v1(loc):
@@ -736,6 +796,7 @@ def return_to_meta_v1(loc):
             if failure
             else ()
         )
+        verified_decision_binding(loc, gap, persist_intake=True)
         github = type(loc) is GitHubResearchArchiveV1
         path = ws.safe_path_v1("github-meta.json") if github else None
         stamp = (

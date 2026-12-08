@@ -467,3 +467,47 @@ def test_new_classification_must_agree_with_realized_class(realized, quality):
     claim = replace(_quality()[0], realized_class=realized, quality=quality)
     with pytest.raises(RegimeAwareEvaluationError, match="contradicts realized class"):
         build_canonical_regime_aware_evaluation_v1(_request(bull_bear_decision_quality=(claim,)))
+
+
+def test_decision_only_intake_preserves_validation_errors():
+    from dataclasses import replace
+    from src.experiments.canonical_regime_aware_evaluation_v1 import MissingRegimeEvaluationInputs
+
+    request = _request(
+        mapping_contract=None,
+        regime_slices=(),
+        core_logic_attribution=(),
+        bull_bear_decision_quality=(),
+    )
+    with pytest.raises(MissingRegimeEvaluationInputs) as caught:
+        build_canonical_regime_aware_evaluation_v1(request)
+    assert set(caught.value.missing) == {
+        "mapping_contract",
+        "regime_slices",
+        "core_logic_attribution",
+        "bull_bear_decision_quality",
+    }
+    with pytest.raises(RegimeAwareEvaluationError, match="bound EXPERIMENT_RECORD") as invalid:
+        build_canonical_regime_aware_evaluation_v1(replace(request, evidence_refs=[]))
+    assert not isinstance(invalid.value, MissingRegimeEvaluationInputs)
+
+
+def test_decision_only_window_intake_survives_archival_readback(tmp_path):
+    from types import MappingProxyType
+    from src.experiments.eth_swap_shadow_research_v1 import (
+        _decision_only_sl08_intake,
+        publish_v1,
+        read_v1,
+    )
+
+    request = _request()
+    (ref,) = request.evidence_refs
+    binding = {"experiment_id": ref["ref"], "memory_digest": ref["digest"]}
+    gap = {
+        "evidence_refs": (MappingProxyType(ref),),
+        "experiment_identity": request.experiment_identity,
+    }
+    intake = _decision_only_sl08_intake(binding, gap, request.created_at)
+    publish_v1(tmp_path / "intake.json", intake)
+    assert read_v1(tmp_path / "intake.json") == intake
+    assert intake["status"] == "INSUFFICIENT_EVIDENCE" and "evaluation_identity" not in intake
