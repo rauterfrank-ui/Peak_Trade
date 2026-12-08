@@ -14,7 +14,10 @@ import pandas as pd
 from scripts.ops import run_scheduled_offline_research_v1 as scheduled
 from scripts.ops.run_research_candidate_shadow_v1 import _require_original_replay_code
 from src.backtest.admissible_versioned_futures_dataset_v1 import load_profile_binding_from_cfg
-from src.backtest.mv2_research_wiring_v1 import run_mv2_research_backtest_wiring_v1
+from src.backtest.mv2_research_wiring_v1 import (
+    map_decision_evidence_to_position_signal_v1,
+    run_mv2_research_backtest_wiring_v1,
+)
 from src.evaluation.golden_vectors.integration.evaluation_receipt_v1 import (
     EvaluationReceiptArchiveV1,
 )
@@ -221,6 +224,7 @@ def register_v1(run, root, experiment, start, tolerance):
             ("range_prefix_rule", _range_probe_rule()),
             ("range_capture", "minute_observer_v1"),
             ("bar_accounting", "engine_equity_step_v1"),
+            ("bar_accounting", "engine_equity_step_v2"),
         ):
             if registered_digest is not None and digest_v1(plan) == registered_digest:
                 break
@@ -458,7 +462,7 @@ def _bind_decision_window(frame, wiring, observations, core_states, *, bar_accou
     if len(wiring.bar_outcomes) != len(frame):
         raise ValueError("ETH_SHADOW_INCOMPLETE_DECISION_WINDOW")
     if bar_accounting is not None:
-        if bar_accounting != "engine_equity_step_v1":
+        if bar_accounting not in ("engine_equity_step_v1", "engine_equity_step_v2"):
             raise ValueError("ETH_SHADOW_BAR_ACCOUNTING_VERSION")
         equity = wiring.backtest_result.equity_curve
         if not wiring.signals.index.equals(frame.index) or not equity.index.equals(
@@ -507,6 +511,14 @@ def _bind_decision_window(frame, wiring, observations, core_states, *, bar_accou
                 engine_signal_source=wiring.backtest_engine_signal_source,
                 engine_signal_digest=wiring.backtest_engine_signal_digest,
                 final_window_bar=epoch + 1 == len(frame),
+            )
+        if bar_accounting == "engine_equity_step_v2":
+            decisions[evidence.decision_id]["signal_trace"] = dict(
+                evidence_outcome=evidence.decision_outcome,
+                mapped_evidence_signal=map_decision_evidence_to_position_signal_v1(evidence),
+                replay_position_signal=bar.position_signal,
+                replay_pass=bar.replay_pass,
+                replay_fail_reasons=list(bar.fail_reasons),
             )
     return decisions
 
@@ -830,6 +842,27 @@ def _confirmed_decision_inputs(decisions):
                 confirmed[decision_id]["range_prefix"] = row["range_prefix"]
             if "modeled_bar_accounting" in row:
                 confirmed[decision_id]["modeled_bar_accounting"] = row["modeled_bar_accounting"]
+            if "signal_trace" in row:
+                trace = dict(row["signal_trace"])
+                policy = core["entry_exit"]
+                if policy is not None:
+                    if (
+                        policy["composition_result_ref"] != composition["composition_id"]
+                        or policy["policy_decision_id"] != evidence["entry_exit_policy_ref"]
+                        or policy["trading_epoch"] != ref["trading_epoch"]
+                        or policy["instrument_id"] != evidence["instrument_id"]
+                    ):
+                        raise ValueError("ETH_SHADOW_WRONG_SIGNAL_TRACE_POLICY")
+                    trace.update(
+                        composition_status=composition["composition_status"],
+                        policy_id=policy["policy_decision_id"],
+                        policy_outcome=policy["decision_outcome"],
+                        previous_direction_state=policy["previous_direction_state"],
+                        position_state=policy["position_state"],
+                        selected_side=policy["selected_side"],
+                        policy_reasons=policy["reason_codes"],
+                    )
+                confirmed[decision_id]["signal_trace"] = trace
     return confirmed
 
 

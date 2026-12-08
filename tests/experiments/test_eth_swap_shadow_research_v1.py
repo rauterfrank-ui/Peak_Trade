@@ -97,6 +97,28 @@ def test_confirmed_input_is_bound_to_the_actual_core_assessment(regime, side):
     result = _confirmed_decision_inputs(decisions)["decision"]
     assert result["predicted_class"] == regime and not result["full_observation_available"]
     assert result["assessment_digest"] == assessment["semantic_digest"]
+    row["signal_trace"] = {"replay_position_signal": 0}
+    policy = dict(
+        composition_result_ref="composition",
+        trading_epoch=1,
+        instrument_id="eth",
+        policy_decision_id="policy",
+        decision_outcome="no_action",
+        previous_direction_state="short_armed",
+        position_state="flat_reconciled",
+        selected_side=side,
+        reason_codes=["no_action"],
+    )
+    row["core"]["entry_exit"] = policy
+    composition["composition_status"] = f"{side}_selected"
+    evidence.update(instrument_id="eth", entry_exit_policy_ref="policy")
+    assert (
+        _confirmed_decision_inputs(decisions)["decision"]["signal_trace"]["policy_id"] == "policy"
+    )
+    policy["composition_result_ref"] = "foreign"
+    with pytest.raises(ValueError, match="WRONG_SIGNAL_TRACE_POLICY"):
+        _confirmed_decision_inputs(decisions)
+    policy["composition_result_ref"] = "composition"
     for status in ("candidate", "observe", "blocked", "invalid"):
         assessment["status"] = status
         assert _confirmed_decision_inputs(decisions) == {}
