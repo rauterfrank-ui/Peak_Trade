@@ -64,7 +64,7 @@ def context_for_attempt():
         return dict(executor.map(fetch, URLS.items()))
 
 
-def capture_rows(count):
+def capture_rows(count, observer=None):
     from websocket import WebSocketException, create_connection
 
     arg = dict(channel=CHANNEL, instId=INSTRUMENT)
@@ -82,6 +82,8 @@ def capture_rows(count):
                 if not raw:
                     raise ConnectionError("public socket closed")
                 rows.append(dict(utc=now(), mono=str(time.monotonic_ns()), raw=raw))
+                if observer is not None:
+                    observer(len(rows) - 1, rows[-1])
     except (OSError, WebSocketException, ConnectionError) as exc:
         last = rows[-1]["utc"] if rows else None
         raise ConnectionError(
@@ -210,14 +212,46 @@ def verified_packet(root, plan, attempt):
     )
 
 
-def deliver(root, plan, attempt):
+def deliver(root, plan, attempt, *, archive_core=False):
     packet = verified_packet(root, plan, attempt)
-    receipt = replay_eth_mark_entry_v1(packet, experiment_id=plan["experiment_id"])
+    options = {}
+    if archive_core:
+        from src.experiments.eth_mark_core_evidence_v1 import (
+            core_directory,
+            core_filename,
+            verify_core,
+        )
+
+        if (root / "receipt.json").exists():
+            receipt = read_v1(root / "receipt.json")
+            source = digest_v1(packet)
+            rows = receipt["decisions"]
+            require(
+                receipt["experiment_id"] == plan["experiment_id"]
+                and receipt["source_digest"] == source
+                and 0 < len(rows) <= len(packet["events"]),
+                "completed replay binding mismatch",
+            )
+            folder = core_directory(root, receipt)
+            for ordinal, row in enumerate(rows):
+                if row["decision_id"] is not None:
+                    body = read_v1(folder / core_filename(row["decision_id"]))
+                    require(digest_v1(body) == row["core_digest"], "original Core digest mismatch")
+                    verify_core(
+                        body, row, packet["events"][ordinal], plan["experiment_id"], source, ordinal
+                    )
+            return receipt
+        # A partial execution must never be joined to a new Core replay.
+        execution = uuid4().hex
+        options["core_folder"] = root / "core" / execution
+    receipt = replay_eth_mark_entry_v1(packet, experiment_id=plan["experiment_id"], **options)
+    if archive_core:
+        receipt["core_execution"] = execution
     publish_v1(root / "receipt.json", receipt)
     return receipt
 
 
-def run(root, plan, retries):
+def run(root, plan, retries, *, archive_core=False):
     root = root / digest_v1(plan["experiment_id"])
     root.mkdir(parents=True, exist_ok=True)
     with (root / ".lock").open("a") as lock:
@@ -225,7 +259,7 @@ def run(root, plan, retries):
         publish_v1(root / "plan.json", plan)
         selected = root / "selected.json"
         if selected.exists():
-            return deliver(root, plan, read_v1(selected)["attempt"])
+            return deliver(root, plan, read_v1(selected)["attempt"], archive_core=archive_core)
         attempts = root / "attempts"
         for path in sorted(attempts.glob("*")):
             if not (path / "gap.json").exists():
@@ -240,7 +274,14 @@ def run(root, plan, retries):
             try:
                 context = context_for_attempt()
                 publish_v1(path / "context.json", dict(attempt=attempt, digest=digest_v1(context)))
-                rows = capture_rows(plan["count"])
+                if "forecast_rule" in plan:
+                    from src.experiments.eth_mark_second_forecast_v1 import live_observer
+
+                    rows = capture_rows(
+                        plan["count"], live_observer(path / "forecasts", plan, attempt)
+                    )
+                else:
+                    rows = capture_rows(plan["count"])
                 capture = dict(
                     attempt=attempt,
                     started=started,
@@ -267,7 +308,7 @@ def run(root, plan, retries):
                 time.sleep(1)
                 continue
             publish_v1(selected, dict(attempt=attempt))
-            return deliver(root, plan, attempt)
+            return deliver(root, plan, attempt, archive_core=archive_core)
 
 
 def main():

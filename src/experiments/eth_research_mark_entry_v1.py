@@ -5,6 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from src.experiments.canonical_research_prepared_execution_v1 import digest_v1
+from src.experiments.eth_mark_core_evidence_v1 import store_core
 from src.ops.decision_config_ownership_and_consumer_closure_v1.canonical_values_v1 import (
     canonical_confirmation_epochs_v1,
     canonical_decision_config_digest_v1,
@@ -19,7 +20,7 @@ from src.ops.full_core_live_path_composition_root_v1.current_productive_master_v
 from src.ops.single_selected_future_runtime_binding_v1.models_v1 import BoundInstrumentV1
 
 
-def replay_eth_mark_entry_v1(packet, *, experiment_id):
+def replay_eth_mark_entry_v1(packet, *, experiment_id, core_folder=None):
     if not experiment_id or packet["experiment_id"] != experiment_id:
         raise ValueError("ETH research capture experiment mismatch")
     bound = BoundInstrumentV1(**packet["bound"])
@@ -101,6 +102,11 @@ def replay_eth_mark_entry_v1(packet, *, experiment_id):
                     reasons=list(cycle.fail_reasons) if cycle else [],
                 )
             )
+            if core_folder is not None and evidence is not None:
+                row = decisions[-1]
+                row["core_digest"] = store_core(
+                    core_folder, result, row, event, experiment_id, source, len(decisions) - 1
+                )
             if result.status in ("ENTRY_DECIDED", "BLOCKED"):
                 break
     return dict(
