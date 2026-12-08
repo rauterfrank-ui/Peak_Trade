@@ -14,7 +14,7 @@ from src.experiments import eth_okx_mark_service_v1 as feed
 from src.experiments.canonical_experiment_memory_store_v1 import CanonicalExperimentMemoryStoreV1
 from src.experiments.canonical_research_prepared_execution_v1 import digest_v1, publish_v1, read_v1
 
-from src.experiments.eth_mark_core_evidence_v1 import core_filename, verify_core
+from src.experiments.eth_mark_core_evidence_v1 import core_directory, core_filename, verify_core
 
 SLOTS = ((16, 23), (18, 7))
 STRATEGY = "eth_mark_first_entry_decision_replay_v1"
@@ -117,7 +117,11 @@ def handoff(base, plan, provenance):
     for ordinal, row in enumerate(rows):
         if row["decision_id"] is None:
             continue
-        rel = (root / "core" / core_filename(row["decision_id"])).relative_to(base).as_posix()
+        rel = (
+            (core_directory(root, receipt) / core_filename(row["decision_id"]))
+            .relative_to(base)
+            .as_posix()
+        )
         if rel in expected_core:
             raise ValueError("duplicate Core decision ID")
         body = read_v1(base / rel)

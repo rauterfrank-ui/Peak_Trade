@@ -212,8 +212,39 @@ def verified_packet(root, plan, attempt):
 
 def deliver(root, plan, attempt, *, archive_core=False):
     packet = verified_packet(root, plan, attempt)
-    options = {"core_folder": root / "core"} if archive_core else {}
+    options = {}
+    if archive_core:
+        from src.experiments.eth_mark_core_evidence_v1 import (
+            core_directory,
+            core_filename,
+            verify_core,
+        )
+
+        if (root / "receipt.json").exists():
+            receipt = read_v1(root / "receipt.json")
+            source = digest_v1(packet)
+            rows = receipt["decisions"]
+            require(
+                receipt["experiment_id"] == plan["experiment_id"]
+                and receipt["source_digest"] == source
+                and 0 < len(rows) <= len(packet["events"]),
+                "completed replay binding mismatch",
+            )
+            folder = core_directory(root, receipt)
+            for ordinal, row in enumerate(rows):
+                if row["decision_id"] is not None:
+                    body = read_v1(folder / core_filename(row["decision_id"]))
+                    require(digest_v1(body) == row["core_digest"], "original Core digest mismatch")
+                    verify_core(
+                        body, row, packet["events"][ordinal], plan["experiment_id"], source, ordinal
+                    )
+            return receipt
+        # A partial execution must never be joined to a new Core replay.
+        execution = uuid4().hex
+        options["core_folder"] = root / "core" / execution
     receipt = replay_eth_mark_entry_v1(packet, experiment_id=plan["experiment_id"], **options)
+    if archive_core:
+        receipt["core_execution"] = execution
     publish_v1(root / "receipt.json", receipt)
     return receipt
 

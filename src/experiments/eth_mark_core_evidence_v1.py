@@ -15,6 +15,13 @@ from src.ops.full_core_live_path_composition_root_v1.current_productive_sidestat
 )
 
 
+def core_directory(root, receipt):
+    execution = receipt["core_execution"]
+    if not isinstance(execution, str) or not re.fullmatch(r"[a-f0-9]{32}", execution):
+        raise ValueError("invalid Core execution ID")
+    return root / "core" / execution
+
+
 def core_filename(decision_id):
     if not isinstance(decision_id, str) or not re.fullmatch(r"decision-[0-9a-f]{32}", decision_id):
         raise ValueError("invalid Core decision ID")
