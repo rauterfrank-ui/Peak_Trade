@@ -155,3 +155,50 @@ def test_range_capture_uses_output_time_at_next_decision():
         ]["observation_digest"]
         == "1"
     )
+
+
+def test_equity_step_uses_ordered_engine_points_including_final_window_bar():
+    from dataclasses import dataclass
+    from types import SimpleNamespace
+    from src.experiments import eth_swap_shadow_research_v1 as eth
+
+    @dataclass
+    class Evidence:
+        decision_id: str
+        instrument_id: str = eth.scheduled.INSTRUMENT
+
+    index = pd.date_range(CLOSE, periods=2, freq="min")
+    bars = [
+        SimpleNamespace(
+            trading_epoch=i,
+            evidence=Evidence(str(i)),
+            context=SimpleNamespace(
+                decision_time=t,
+                context_id=str(i),
+                input_digest="context",
+                mark_price=10,
+                index_price=10,
+            ),
+        )
+        for i, t in enumerate(index)
+    ]
+    curve = pd.Series([100.0, 97.0, 105.0], index=index.insert(0, index[0]))
+    wiring = SimpleNamespace(
+        bar_outcomes=bars,
+        backtest_result=SimpleNamespace(equity_curve=curve),
+        signals=pd.Series([-1, 0], index=index),
+        backtest_engine_signal_source="engine",
+        backtest_engine_signal_digest="signals",
+    )
+    obs = {t: ("sample", t.isoformat()) for t in index}
+    frame = pd.DataFrame(index=index)
+    rows = eth._bind_decision_window(frame, wiring, obs, {}, bar_accounting="engine_equity_step_v1")
+    steps = [rows[str(i)]["modeled_bar_accounting"] for i in range(2)]
+    assert [
+        (s["equity_before"], s["equity_after"], s["engine_signal"], s["final_window_bar"])
+        for s in steps
+    ] == [(100.0, 97.0, -1, False), (97.0, 105.0, 0, True)]
+    assert "modeled_bar_accounting" not in eth._bind_decision_window(frame, wiring, obs, {})["0"]
+    wiring.signals = wiring.signals.iloc[::-1]
+    with pytest.raises(ValueError, match="ACCOUNTING_INDEX"):
+        eth._bind_decision_window(frame, wiring, obs, {}, bar_accounting="engine_equity_step_v1")

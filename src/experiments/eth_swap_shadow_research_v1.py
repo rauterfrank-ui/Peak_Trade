@@ -215,14 +215,16 @@ def register_v1(run, root, experiment, start, tolerance):
         )
         # Re-registering an existing v1 plan must reproduce its original digest.
         registered_digest = read_v1(anchor)["plan"] if anchor.exists() else None
-        if digest_v1(plan) != registered_digest:
-            plan["schema"] = DECISION_WINDOW_SCHEMA
-            if digest_v1(plan) != registered_digest:
-                plan["sl08_mapping_contract"] = asdict(_window_regime_contract())
-                if digest_v1(plan) != registered_digest:
-                    plan["range_prefix_rule"] = _range_probe_rule()
-                    if digest_v1(plan) != registered_digest:
-                        plan["range_capture"] = "minute_observer_v1"
+        for field, value in (
+            ("schema", DECISION_WINDOW_SCHEMA),
+            ("sl08_mapping_contract", asdict(_window_regime_contract())),
+            ("range_prefix_rule", _range_probe_rule()),
+            ("range_capture", "minute_observer_v1"),
+            ("bar_accounting", "engine_equity_step_v1"),
+        ):
+            if registered_digest is not None and digest_v1(plan) == registered_digest:
+                break
+            plan[field] = value
 
         if any(
             pd.Timestamp(u.research_loop_record["created_at"]) > pd.Timestamp(stamp)
@@ -451,10 +453,18 @@ def _measure(owner, plan, tape, known):
     return _measure_profiles(plan, bars, start, end, manifest, session_digest, observations)
 
 
-def _bind_decision_window(frame, wiring, observations, core_states):
+def _bind_decision_window(frame, wiring, observations, core_states, *, bar_accounting=None):
     decisions = {}
     if len(wiring.bar_outcomes) != len(frame):
         raise ValueError("ETH_SHADOW_INCOMPLETE_DECISION_WINDOW")
+    if bar_accounting is not None:
+        if bar_accounting != "engine_equity_step_v1":
+            raise ValueError("ETH_SHADOW_BAR_ACCOUNTING_VERSION")
+        equity = wiring.backtest_result.equity_curve
+        if not wiring.signals.index.equals(frame.index) or not equity.index.equals(
+            frame.index.insert(0, frame.index[0])
+        ):
+            raise ValueError("ETH_SHADOW_BAR_ACCOUNTING_INDEX")
     for epoch, (close, bar) in enumerate(zip(frame.index, wiring.bar_outcomes)):
         evidence = bar.evidence
         if (
@@ -487,6 +497,17 @@ def _bind_decision_window(frame, wiring, observations, core_states):
             core=core,
             full_observation_available=pd.Timestamp(received) <= close,
         )
+        if bar_accounting is not None:
+            # Element zero is initial capital. The last point includes the
+            # engine's end-of-data finalization when applicable.
+            decisions[evidence.decision_id]["modeled_bar_accounting"] = dict(
+                equity_before=float(equity.iloc[epoch]),
+                equity_after=float(equity.iloc[epoch + 1]),
+                engine_signal=int(wiring.signals.iloc[epoch]),
+                engine_signal_source=wiring.backtest_engine_signal_source,
+                engine_signal_digest=wiring.backtest_engine_signal_digest,
+                final_window_bar=epoch + 1 == len(frame),
+            )
     return decisions
 
 
@@ -582,7 +603,7 @@ def _measure_profiles(plan, bars, start, end, manifest, session_digest, observat
         )
         if collect:
             measured[role]["decisions"] = _bind_decision_window(
-                frame, wiring, observations, core_states
+                frame, wiring, observations, core_states, bar_accounting=plan.get("bar_accounting")
             )
             if "range_prefix_rule" in plan:
                 prefixes = _range_prefix_observations(
@@ -807,6 +828,8 @@ def _confirmed_decision_inputs(decisions):
             )
             if "range_prefix" in row:
                 confirmed[decision_id]["range_prefix"] = row["range_prefix"]
+            if "modeled_bar_accounting" in row:
+                confirmed[decision_id]["modeled_bar_accounting"] = row["modeled_bar_accounting"]
     return confirmed
 
 
