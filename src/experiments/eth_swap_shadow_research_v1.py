@@ -227,6 +227,7 @@ def register_v1(run, root, experiment, start, tolerance):
             ("bar_accounting", "engine_equity_step_v1"),
             ("bar_accounting", "engine_equity_step_v2"),
             ("directional_inputs", "assessment_price_path_v1"),
+            ("sl08_reference_inventory", "window_marks_only_v1"),
         ):
             if registered_digest is not None and digest_v1(plan) == registered_digest:
                 break
@@ -926,6 +927,42 @@ def _confirmed_decision_inputs(decisions):
     return confirmed
 
 
+def _bind_following_window_marks(binding, decisions, intake_time):
+    """Describe later measured evidence without selecting a target or inferring a regime."""
+    ordered = sorted(decisions.items(), key=lambda item: pd.Timestamp(item[1]["decision_as_of"]))
+    marks = []
+    previous = None
+    for decision_id, row in ordered:
+        close = pd.Timestamp(row["decision_as_of"])
+        received = pd.Timestamp(row["received"])
+        if (previous is not None and close != previous + MINUTE) or not (
+            close <= received < close + MINUTE and received <= pd.Timestamp(intake_time)
+        ):
+            raise ValueError("ETH_SHADOW_REFERENCE_MARK_WINDOW")
+        previous = close
+        marks.append(
+            dict(
+                decision_id=decision_id,
+                bar_close=row["decision_as_of"],
+                received=row["received"],
+                observation_digest=row["observation_digest"],
+                mark_price=row["mark_price"],
+            )
+        )
+    for index, (decision_id, _) in enumerate(ordered):
+        assessment = binding["confirmed_decision_inputs"].get(decision_id)
+        if assessment is None:
+            continue
+        count = len(marks) - index - 1
+        assessment["reference_evidence"] = dict(
+            status="INSUFFICIENT_EVIDENCE",
+            missing_evidence=list(binding["missing_evidence"]),
+            following_mark_count=count,
+            first_following_mark=marks[index + 1] if count else None,
+            last_following_mark=marks[-1] if count else None,
+        )
+
+
 def _decision_only_sl08_intake(binding, gap, created_at, mapping_contract=None):
     memory_ref = {
         "kind": "EXPERIMENT_RECORD",
@@ -1015,6 +1052,10 @@ def verified_decision_binding(loc, gap, *, persist_intake=False, as_of=None):
             mapping = _window_regime_contract()
             if digest_v1(plan["sl08_mapping_contract"]) != digest_v1(asdict(mapping)):
                 raise ValueError("ETH_SHADOW_SL08_MAPPING_MISMATCH")
+        if "sl08_reference_inventory" in plan:
+            if plan["sl08_reference_inventory"] != "window_marks_only_v1":
+                raise ValueError("ETH_SHADOW_REFERENCE_INVENTORY_VERSION")
+            _bind_following_window_marks(binding, decisions, stamp)
         intake = _decision_only_sl08_intake(binding, gap, stamp, mapping)
         if persist_intake:
             publish_v1(path, intake)

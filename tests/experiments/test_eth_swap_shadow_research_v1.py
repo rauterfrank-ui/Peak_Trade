@@ -224,3 +224,37 @@ def test_equity_step_uses_ordered_engine_points_including_final_window_bar():
     wiring.signals = wiring.signals.iloc[::-1]
     with pytest.raises(ValueError, match="ACCOUNTING_INDEX"):
         eth._bind_decision_window(frame, wiring, obs, {}, bar_accounting="engine_equity_step_v1")
+
+
+def test_following_marks_are_strictly_later_and_known_by_intake():
+    from src.experiments import eth_swap_shadow_research_v1 as eth
+
+    index = pd.date_range(CLOSE, periods=3, freq="min")
+    decisions = {
+        str(i): dict(
+            decision_as_of=t.isoformat(),
+            received=(t + pd.Timedelta(seconds=2)).isoformat(),
+            observation_digest=str(i),
+            mark_price=100 + i,
+        )
+        for i, t in reversed(list(enumerate(index)))
+    }
+    bound = dict(
+        confirmed_decision_inputs={"0": {}, "2": {}},
+        missing_evidence=["independent_regime_reference", "timing_horizon"],
+    )
+    eth._bind_following_window_marks(bound, decisions, decisions["2"]["received"])
+    first, last = (row["reference_evidence"] for row in bound["confirmed_decision_inputs"].values())
+    assert (
+        first["following_mark_count"] == 2 and first["first_following_mark"]["decision_id"] == "1"
+    )
+    assert first["last_following_mark"]["observation_digest"] == "2"
+    assert (
+        last["following_mark_count"] == 0
+        and last["first_following_mark"] is last["last_following_mark"] is None
+    )
+    with pytest.raises(ValueError, match="REFERENCE_MARK_WINDOW"):
+        eth._bind_following_window_marks(bound, decisions, index[-1])
+    del decisions["1"]
+    with pytest.raises(ValueError, match="REFERENCE_MARK_WINDOW"):
+        eth._bind_following_window_marks(bound, decisions, decisions["2"]["received"])
