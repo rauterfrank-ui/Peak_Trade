@@ -14,6 +14,7 @@ from src.experiments import eth_okx_mark_service_v1 as feed
 from src.experiments.canonical_experiment_memory_store_v1 import CanonicalExperimentMemoryStoreV1
 from src.experiments.canonical_research_prepared_execution_v1 import digest_v1, publish_v1, read_v1
 
+from src.experiments import eth_mark_second_forecast_v1 as forecasts
 from src.experiments.eth_mark_core_evidence_v1 import core_directory, core_filename, verify_core
 
 SLOTS = ((16, 23), (18, 7))
@@ -113,6 +114,10 @@ def handoff(base, plan, provenance):
         artifact("receipt.json", receipt),
         artifact("anchors/" + attempt + ".json", packet["source_anchor"]),
     ]
+    if "forecast_rule" in plan:
+        found, _ = forecasts.checked_forecasts(root, plan, attempt)
+        for path, body, seal_path, seal in found.values():
+            refs.extend([artifact(path, body), artifact(seal_path, seal)])
     expected_core = {}
     for ordinal, row in enumerate(rows):
         if row["decision_id"] is None:
@@ -214,6 +219,10 @@ def handoff(base, plan, provenance):
         )
     else:
         raise ValueError("unexpected regime evaluation without measured inputs")
+    if "forecast_rule" in plan:
+        intake["second_signal_forecasts"] = forecasts.evaluate_from_memory(
+            base, root, saved, plan, attempt, rows
+        )
     path = base / "sl08" / eid / "intake.json"
     publish_v1(path, intake)
     if read_v1(path) != intake:
@@ -241,6 +250,7 @@ def main():
     ):
         raise ValueError("unexpected research checkout")
     plan = feed.plan_for(window, args.revision, 32)
+    plan["forecast_rule"] = dict(forecasts.RULE)
     feed.run(args.root, plan, 3, archive_core=True)
     print(window, handoff(args.root, plan, provenance))
 

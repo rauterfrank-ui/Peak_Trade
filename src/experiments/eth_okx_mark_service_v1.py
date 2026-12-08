@@ -64,7 +64,7 @@ def context_for_attempt():
         return dict(executor.map(fetch, URLS.items()))
 
 
-def capture_rows(count):
+def capture_rows(count, observer=None):
     from websocket import WebSocketException, create_connection
 
     arg = dict(channel=CHANNEL, instId=INSTRUMENT)
@@ -82,6 +82,8 @@ def capture_rows(count):
                 if not raw:
                     raise ConnectionError("public socket closed")
                 rows.append(dict(utc=now(), mono=str(time.monotonic_ns()), raw=raw))
+                if observer is not None:
+                    observer(len(rows) - 1, rows[-1])
     except (OSError, WebSocketException, ConnectionError) as exc:
         last = rows[-1]["utc"] if rows else None
         raise ConnectionError(
@@ -272,7 +274,14 @@ def run(root, plan, retries, *, archive_core=False):
             try:
                 context = context_for_attempt()
                 publish_v1(path / "context.json", dict(attempt=attempt, digest=digest_v1(context)))
-                rows = capture_rows(plan["count"])
+                if "forecast_rule" in plan:
+                    from src.experiments.eth_mark_second_forecast_v1 import live_observer
+
+                    rows = capture_rows(
+                        plan["count"], live_observer(path / "forecasts", plan, attempt)
+                    )
+                else:
+                    rows = capture_rows(plan["count"])
                 capture = dict(
                     attempt=attempt,
                     started=started,

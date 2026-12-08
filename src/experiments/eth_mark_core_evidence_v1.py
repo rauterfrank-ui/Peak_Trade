@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from dataclasses import fields, is_dataclass
 from datetime import datetime
 from enum import Enum
+from decimal import Decimal
 
 from src.experiments.canonical_research_prepared_execution_v1 import digest_v1, publish_v1
 from src.ops.full_core_live_path_composition_root_v1.current_core_entry_assessment_frame_v1 import (
@@ -37,6 +38,8 @@ def _plain(value):
         return {key: _plain(item) for key, item in value.items()}
     if isinstance(value, (list, tuple)):
         return [_plain(item) for item in value]
+    if isinstance(value, Decimal):
+        return {"decimal": str(value)}
     if isinstance(value, datetime):
         return value.isoformat()
     if value is None or isinstance(value, (str, int, float, bool)):

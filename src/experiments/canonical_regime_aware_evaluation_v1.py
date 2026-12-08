@@ -1061,3 +1061,18 @@ __all__ = [
     "canonical_record_payload",
     "validate_canonical_regime_aware_evaluation_v1",
 ]
+
+
+def evaluate_direction_forecast_v1(
+    predicted, realized, decision_as_of, label_as_of, evaluation_as_of
+):
+    """Classify a single bound direction forecast without claiming a complete regime report."""
+    quality = QUALITY_CORRECT if predicted == realized else QUALITY_INCORRECT
+    (row,) = _canonicalize_bull_bear_quality(
+        [
+            BullBearDecisionQualityV1(
+                predicted, realized, quality, 1, decision_as_of, label_as_of, evaluation_as_of
+            )
+        ]
+    )
+    return row
