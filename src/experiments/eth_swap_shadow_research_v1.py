@@ -586,7 +586,9 @@ def _verified_gap(loc):
         measured = _measure(
             owner, plan, owner.safe_path_v1("public-market-pages"), receipt["known_at"]
         )
-    if receipt != dict(measured, known_at=receipt["known_at"]) or pd.Timestamp(
+    # Replay evidence contains tuples; its persisted JSON representation contains arrays.
+    expected = dict(measured, known_at=receipt["known_at"])
+    if digest_v1(receipt) != digest_v1(expected) or pd.Timestamp(
         receipt["known_at"]
     ) > pd.Timestamp(_now()):
         raise ValueError("ETH_SHADOW_RECEIPT_MISMATCH")
