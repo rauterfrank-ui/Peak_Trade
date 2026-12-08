@@ -33,8 +33,16 @@ def test_meta_decision_binding_uses_verified_receipt_and_experiment(tmp_path):
         "experiment": "experiment",
         "memory_digest": "memory",
         "decisions": {
-            "a": {"full_observation_available": False},
-            "b": {"full_observation_available": True},
+            "a": {
+                "full_observation_available": False,
+                "core": None,
+                "evidence": {"decision_id": "a"},
+            },
+            "b": {
+                "full_observation_available": True,
+                "core": None,
+                "evidence": {"decision_id": "b"},
+            },
         },
     }
     receipt = {"plan": "plan", "profiles": {"candidate": candidate}}
@@ -51,3 +59,48 @@ def test_meta_decision_binding_uses_verified_receipt_and_experiment(tmp_path):
     ):
         with pytest.raises(ValueError, match="WRONG_DECISION_RECEIPT"):
             eth.verified_decision_binding(wrong_loc, wrong_gap)
+
+
+@pytest.mark.parametrize(("regime", "side"), [("bull", "long"), ("bear", "short")])
+def test_confirmed_input_is_bound_to_the_actual_core_assessment(regime, side):
+    from src.experiments.eth_swap_shadow_research_v1 import _confirmed_decision_inputs
+
+    field = f"{regime}_assessment_ref"
+    assessment = dict(
+        status="confirmed",
+        side=side,
+        assessment_id="assessment",
+        semantic_digest="assessment-digest",
+        trading_epoch=1,
+    )
+    composition = dict(
+        composition_id="composition", bull_assessment_ref=None, bear_assessment_ref=None
+    )
+    evidence = dict(
+        decision_id="decision",
+        trading_epoch=1,
+        composition_result_ref="composition",
+        bull_assessment_ref="",
+        bear_assessment_ref="",
+    )
+    composition[field] = assessment
+    evidence[field] = assessment["assessment_id"]
+    row = dict(
+        evidence=evidence,
+        core=dict(composition=composition),
+        decision_as_of="2026-12-03T20:36:00Z",
+        observation_digest="observation",
+        received="2026-12-03T20:36:01Z",
+        full_observation_available=False,
+    )
+    decisions = {"decision": row}
+    result = _confirmed_decision_inputs(decisions)["decision"]
+    assert result["predicted_class"] == regime and not result["full_observation_available"]
+    assert result["assessment_digest"] == assessment["semantic_digest"]
+    for status in ("candidate", "observe", "blocked", "invalid"):
+        assessment["status"] = status
+        assert _confirmed_decision_inputs(decisions) == {}
+    assessment["status"] = "confirmed"
+    evidence[field] = "foreign"
+    with pytest.raises(ValueError, match="WRONG_DIRECTIONAL_ASSESSMENT"):
+        _confirmed_decision_inputs(decisions)

@@ -639,6 +639,48 @@ def require_verified_gap_v1(loc, record):
         raise ValueError("ETH_SHADOW_WRONG_GAP")
 
 
+def _confirmed_decision_inputs(decisions):
+    """Resolve the actual directional assessment, including decisions with no entry."""
+    confirmed = {}
+    for decision_id, row in decisions.items():
+        evidence = row["evidence"]
+        if evidence["decision_id"] != decision_id:
+            raise ValueError("ETH_SHADOW_WRONG_CORE_DECISION")
+        core = row["core"]
+        if core is None or core["composition"] is None:
+            continue
+        composition = core["composition"]
+        if composition["composition_id"] != evidence["composition_result_ref"]:
+            raise ValueError("ETH_SHADOW_WRONG_COMPOSITION")
+        for regime, side in (("bull", "long"), ("bear", "short")):
+            field = f"{regime}_assessment_ref"
+            ref = composition[field]
+            if ref is None:
+                if evidence[field]:
+                    raise ValueError("ETH_SHADOW_MISSING_DIRECTIONAL_ASSESSMENT")
+                continue
+            if (
+                ref["assessment_id"] != evidence[field]
+                or ref["side"] != side
+                or ref["trading_epoch"] != evidence["trading_epoch"]
+            ):
+                raise ValueError("ETH_SHADOW_WRONG_DIRECTIONAL_ASSESSMENT")
+            if ref["status"] != "confirmed":
+                continue
+            if decision_id in confirmed:
+                raise ValueError("ETH_SHADOW_AMBIGUOUS_DIRECTIONAL_ASSESSMENT")
+            confirmed[decision_id] = dict(
+                predicted_class=regime,
+                assessment_id=ref["assessment_id"],
+                assessment_digest=ref["semantic_digest"],
+                decision_as_of=row["decision_as_of"],
+                observation_digest=row["observation_digest"],
+                received=row["received"],
+                full_observation_available=row["full_observation_available"],
+            )
+    return confirmed
+
+
 def verified_decision_binding(loc, gap):
     """Read the exact receipt that the Meta owner just replayed for this gap."""
     github = type(loc) is GitHubResearchArchiveV1
@@ -664,6 +706,7 @@ def verified_decision_binding(loc, gap):
         receipt_digest=receipt_digest,
         gap_id=gap["reality_gap_record_id"],
         decision_count=len(decisions),
+        confirmed_decision_inputs=_confirmed_decision_inputs(decisions),
         full_observation_late_count=sum(
             not row["full_observation_available"] for row in decisions.values()
         ),
