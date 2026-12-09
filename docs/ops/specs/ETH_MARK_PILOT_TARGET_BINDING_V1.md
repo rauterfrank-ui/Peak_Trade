@@ -1,0 +1,11 @@
+# ETH-Trefferquotenpilot · Zweistufige Zielbindung v1
+
+Dieser Forschungsvertrag präzisiert die Zielidentität des am 9. Dezember 2026 vorab geplanten ETH-Piloten. Die Hypothese, Reihenfolge der zehn Paare, Fensterzeiten, Aufnahmeregel, Metrik und Basisrate behalten ihre Bindung an den ursprünglichen Plan. Messgröße ist der Anteil richtiger Sekundenprognosen unter CORRECT, INCORRECT und FLAT. LATE und UNAVAILABLE werden separat geführt. Bei leerem Nenner ist das Paar unentscheidbar.
+
+1. Nach den SL08-Urteilen des Ausgangsfensters ruft der Forschungsconsumer `freeze` mit dem versiegelten Pilotplan, der Paarnummer und der Ausgangs-SL02-ID auf. Vor dem ersten Aufnahmeversuch des Folgefensters müssen die erwartete Folgequote und die Basisrate 10/13 unter `prognose.json` dauerhaft gespeichert und unter `vorab.json` wieder eingelesen sein. Der Vorabbeleg bindet die Zielaufnahme-ID und den Digest ihres vollständigen Fensterplans, die Regel, Forschungsquellenklasse, Metrik sowie die SL02- und SL08-Belege des Ausgangsfensters.
+2. Nach Aufnahme und SL02/SL08-Persistenz liefert der Forschungsconsumer `resolve` die SL11-Ausgangseinheit und die zu prüfende Folge-SL02-ID. Der Leser prüft die Aufnahme gegen den Plan, das Markpaket gegen den Datensatz der Identität, die SL02-Verweise und die reproduzierten SL08-Urteile. Er schreibt die eindeutige Beziehung beider SL02-IDs und der Folgemessung unveränderlich in `aufloesung.json`. Der reguläre SL11-Einstieg übernimmt die zurückgegebene Ausgangseinheit mit der Ausgangsquote als Metrik und der gemessenen Folgequote als `later_outcome`.
+3. Ein Verzeichnis gehört genau einer Paarbindung. Für die isolierte Probe gelten eigene Aufnahme-IDs und ein eigener Speicher. Der Zeitvergleich berücksichtigt auch abgebrochene Aufnahmeversuche. Eine nachträgliche Bindung, fremde Identität oder fehlende Beobachtung berechtigt zu keinem Piloturteil.
+
+Die Quellenklasse heißt `RESEARCH_PUBLIC_OKX_MARK`. Die Pilotbewertung vergleicht nach zehn gültigen Paaren die absoluten Prognosefehler mit der Basisrate. Ein einzelner SL11-Assoziationsbefund beantwortet diese Frage nicht. Der Vertrag startet keine Aufnahmen und erteilt keine Handelserlaubnis.
+
+[Vertragsimplementierung](../../../scripts/ops/eth_mark_pilot_binding_v1.py) · [SL11-Leser](../../../src/experiments/canonical_meta_learning_v1.py)
