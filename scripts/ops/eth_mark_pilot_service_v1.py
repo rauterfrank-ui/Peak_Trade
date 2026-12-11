@@ -11,13 +11,16 @@ PLAN = "12a2fff60d3ee18765861a4783a0f00ecb0c451014e2a5603b183532d043e374"
 read, save, digest = binding.read_v1, binding.publish_v1, binding.digest_v1
 
 
-def process(base, directory, pilot, isolated):
-    pair, source, target = binding._plans(pilot, 1, isolated)
+def process(base, directory, pilot, isolated, ordinal=1):
+    pair, source, target = binding._plans(pilot, ordinal, isolated)
     final = directory / "result.json"
     if final.exists():
         result = read(final)
         binding.require(
-            result["plan"] == PLAN and result["isolated"] == isolated, "wrong final result"
+            result["plan"] == digest(pilot)
+            and result["pair"] == ordinal
+            and result["isolated"] == isolated,
+            "wrong final result",
         )
         if result["status"] == "SL11_SAVED":
             binding.require(
@@ -26,7 +29,10 @@ def process(base, directory, pilot, isolated):
         return result["status"]
 
     def finish(status, **details):
-        save(final, dict(status=status, plan=PLAN, pair=1, isolated=isolated, **details))
+        save(
+            final,
+            dict(status=status, plan=digest(pilot), pair=ordinal, isolated=isolated, **details),
+        )
         return read(final)["status"]
 
     ack = directory / "vorab.json"
@@ -48,13 +54,15 @@ def process(base, directory, pilot, isolated):
     if source["experiment_id"] not in ids:
         return "WAIT_SOURCE"
     try:
-        binding.freeze(base, directory, pilot, 1, ids[source["experiment_id"]], isolated=isolated)
+        binding.freeze(
+            base, directory, pilot, ordinal, ids[source["experiment_id"]], isolated=isolated
+        )
         if target["experiment_id"] not in ids:
             return "WAIT_FOLLOW"
         bound = [units.bind(base, w["experiment_id"], pilot["revision"]) for w in (source, target)]
         (a, x), (b, y) = bound
         unit, proof = binding.resolve(
-            base, directory, pilot, 1, a, y["experiment_id"], isolated=isolated
+            base, directory, pilot, ordinal, a, y["experiment_id"], isolated=isolated
         )
     except ValueError as exc:
         if str(exc) in (
