@@ -125,9 +125,9 @@ def test_opening_through_regular_handoff(tmp_path, monkeypatch, high):
     monkeypatch.setattr(
         opening,
         "read_v1",
-        lambda path: dict(body, persisted=START.isoformat())
-        if path == seal
-        else original_read(path),
+        lambda path: (
+            dict(body, persisted=START.isoformat()) if path == seal else original_read(path)
+        ),
     )
     with pytest.raises(ValueError, match="time or window"):
         units.bind(tmp_path, WINDOW, REV)
