@@ -1704,7 +1704,7 @@
     {
       "path": "docs/ops/testbetrieb/README.md",
       "before_sha256": null,
-      "sha256": "43240b839bd3fee35a4de86793b6ba84842bfa91e6dfd2938ea8c84bbed5d41a"
+      "sha256": "f9d45aa6091912ff5dbe20223dbc11765b275985bce0fa0d7b875f5630e4ffb6"
     },
     {
       "path": "docs/ops/testbetrieb/shadow/slot-1/v1/Slot-1-Abnahme.json",
