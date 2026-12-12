@@ -1564,7 +1564,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "f8e64859871c10af53595ac379832f0217c10a26fd26ee9d80e945401e50dae5"
+      "sha256": "dda63084b7ce15ea5d09bf23baf4434ae8233f3b46034c05e74d31f8879c478a"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2519,7 +2519,7 @@
     {
       "path": "scripts/ops/run_scheduled_offline_research_v1.py",
       "before_sha256": null,
-      "sha256": "f83caa7ade3fe452c9aade17ec981170ae5a04f7a11c8f7a41f376a093400712"
+      "sha256": "ed5905c3040fa7bcf410208e6e37d28a9b2ec8a4f1170879bac5529525f6a644"
     },
     {
       "path": "scripts/ops/run_zkp_lane1_paper_v1.py",
@@ -2774,7 +2774,7 @@
     {
       "path": "src/experiments/canonical_native_research_session_v1.py",
       "before_sha256": "4b9b45a07df4c18c5b6e11bf197c42d5226a07fe75a21cb42790d7ea8a81b31b",
-      "sha256": "b84c7e4f0ccb3ca03e8579f408c65d684419d2c122f8ef8021e346fa77ff8f22"
+      "sha256": "be18ea892d178e5aba5166797039f9eb04469e23136a53fa146bd81339e038f5"
     },
     {
       "path": "src/experiments/canonical_optimization_experiment_evidence_v1.py",
@@ -2794,7 +2794,7 @@
     {
       "path": "src/experiments/canonical_regime_aware_evaluation_v1.py",
       "before_sha256": "b56a4845eecc8966fd9cb29cde722bad27a58762e8ebad98ef58cac9a0ae89e9",
-      "sha256": "a8e76013dfe9e841eb5781a91ed6bb867e6fcba9629ab291254851080e60f7be"
+      "sha256": "e578fe0c22eb22a6f82a83256330ec1fb45fa7d49fb5486ffb3b8f5dc32d384d"
     },
     {
       "path": "src/experiments/canonical_research_prepared_execution_v1.py",
@@ -2850,6 +2850,11 @@
       "path": "src/experiments/f2_meta_cost_model_follow_up_v1.py",
       "before_sha256": null,
       "sha256": "950c1c28c4f3f6b08fe5eeb07820a2b4aff795d2d5054db972484cc79baa2d26"
+    },
+    {
+      "path": "src/experiments/high_vol_research_followup_v1.py",
+      "before_sha256": null,
+      "sha256": "ac7abd4399ff0708f0467a4576fef738183461aa0955282630a377934115d989"
     },
     {
       "path": "src/experiments/learning_research_chain_readback_v1.py",
@@ -5517,6 +5522,11 @@
       "sha256": "14d545486923fb9a5d1fa59c4d12be5c83eed94b8dcfeeb2aeaf35292aaafe0e"
     },
     {
+      "path": "tests/experiments/test_canonical_native_research_session_v1.py",
+      "before_sha256": "fb7838e877c1cc17f9008392795230319017060d3feffe96fb49d719da1b0569",
+      "sha256": "04a812332a0edf4a7897b3dba2712202be678094b46f88e57a9556f76debc763"
+    },
+    {
       "path": "tests/experiments/test_canonical_optimization_experiment_evidence_v1.py",
       "before_sha256": "bbb1d5ed35695486a6e5df3dbd099adc41dcf572bde1e28915baf930abac98cc",
       "sha256": "a202ce6dea4a6d68aa03b1b4335f0554dd8e490469733ee88d8b36483ccbc3c9"
@@ -5560,6 +5570,11 @@
       "path": "tests/experiments/test_f2_meta_cost_model_follow_up_v1.py",
       "before_sha256": null,
       "sha256": "db4a12faf90d5f576bb1d9cef1f734c698c9f6f0f6082fdf43371b4fb95ff53d"
+    },
+    {
+      "path": "tests/experiments/test_high_vol_research_followup_v1.py",
+      "before_sha256": null,
+      "sha256": "08603aad6fd88fd8a4f5884b6f6c3298b46516b7cb6cb0c15ea22cb03b463b54"
     },
     {
       "path": "tests/experiments/test_m5_reproducibility_admission_v1.py",

@@ -1076,3 +1076,30 @@ def evaluate_direction_forecast_v1(
         ]
     )
     return row
+
+
+def read_sl08_reference(store, experiment_id):
+    from src.experiments.high_vol_research_followup_v1 import reference_for_start
+    from src.experiments.canonical_research_prepared_execution_v1 import digest_v1, read_v1
+
+    record = store.get(experiment_id)
+    name = f"sl08/{experiment_id}/high-vol.json"
+    (ref,) = [r for r in record["artifacts"] if r["ref"] == name]
+    body = read_v1(store.store_root / name)
+    if body["experiment_id"] != experiment_id or digest_v1(body) != ref["digest"]:
+        raise ValueError("SL08_REFERENCE_BINDING_MISMATCH")
+    if (
+        body["hypothesis_id"] != record["hypothesis_id"]
+        or record["regime_results"].get("start_high_vol") != 1
+    ):
+        raise ValueError("SL08_REFERENCE_HYPOTHESIS_MISMATCH")
+    obs = body["observation"]
+    checked, reason = reference_for_start(
+        obs["reference"],
+        instrument=body["instrument"],
+        source_class=body["source_class"],
+        decision_time=body["decision_as_of"],
+    )
+    if reason or obs != checked:
+        raise ValueError("SL08_REFERENCE_READBACK_MISMATCH")
+    return body

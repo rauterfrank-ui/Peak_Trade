@@ -312,6 +312,7 @@ def run_native_research_session_step_v1(
     offline_pair_receipt: Mapping[str, Any] | None = None,
     campaign_history: Sequence[ResearchResultMetaInputV1] = (),
     campaign_regions: Sequence[Mapping[str, Any]] = (),
+    regime_followup_inputs: Mapping[str, Any] | None = None,
 ) -> NativeResearchSessionStepV1:
     """One measured/reused/resumed trial. Continuation ids identify prior measured coverage."""
     kwargs = dict(
@@ -327,6 +328,7 @@ def run_native_research_session_step_v1(
         offline_pair_receipt=offline_pair_receipt,
         campaign_history=campaign_history,
         campaign_regions=campaign_regions,
+        regime_followup_inputs=regime_followup_inputs,
     )
     from src.experiments.canonical_research_prepared_execution_v1 import research_step_lease_v1
 
@@ -357,6 +359,7 @@ def _run_native_research_session_step_locked_v1(
     offline_pair_receipt: Mapping[str, Any] | None = None,
     campaign_history: Sequence[ResearchResultMetaInputV1] = (),
     campaign_regions: Sequence[Mapping[str, Any]] = (),
+    regime_followup_inputs: Mapping[str, Any] | None = None,
 ) -> NativeResearchSessionStepV1:
     """Resume explicit measured packets and read current Failure/Gap owners before Search.
 
@@ -397,6 +400,10 @@ def _run_native_research_session_step_locked_v1(
     intent = intent_digest_v1(
         search_request, prior_artifact_ids, provider_ref, evidence_source_class, meta_policy
     )
+    if regime_followup_inputs is not None:
+        intent = digest_v1(
+            {"base_intent": intent, "regime_followup_inputs": regime_followup_inputs}
+        )
     if offline_pair_receipt is not None:
         if not campaign_history:
             raise NativeResearchSessionError("OFFLINE_PAIR_REQUIRES_BOUND_HISTORY")
@@ -505,6 +512,7 @@ def _run_native_research_session_step_locked_v1(
             },
         }
     feedback = None
+    regime_plan = None
     if prior_artifact_ids or campaign_history:
         if meta_created_at is None or meta_policy is None:
             raise NativeResearchSessionError("EXPLICIT_META_CONTEXT_REQUIRED")
@@ -512,15 +520,68 @@ def _run_native_research_session_step_locked_v1(
             *campaign_history,
             *(archive.get(key).next_meta_input for key in prior_artifact_ids),
         ]
-        feedback = run_research_result_meta_search_feedback_v1(
-            inputs,
-            offline_pair_receipt=offline_pair_receipt,
-            created_at=meta_created_at,
-            policy=meta_policy,
-            next_search_request=request,
-            compatibility_contract=ctx.compatibility_contract,
-            archived_experiment_artifacts=archived_experiments,
-        )
+
+        def search_with_meta(current_request):
+            return run_research_result_meta_search_feedback_v1(
+                inputs,
+                offline_pair_receipt=offline_pair_receipt,
+                created_at=meta_created_at,
+                policy=meta_policy,
+                next_search_request=current_request,
+                compatibility_contract=ctx.compatibility_contract,
+                archived_experiment_artifacts=archived_experiments,
+            )
+
+        feedback = search_with_meta(request)
+        if regime_followup_inputs is not None:
+            from src.experiments.high_vol_research_followup_v1 import (
+                recurring_high_vol,
+                reference_for_start,
+                followup_request,
+            )
+
+            meta = feedback["meta_input_binding"]["meta_learning_record"]
+            plan = recurring_high_vol(meta)
+            if plan is not None:
+                if (
+                    provider.strategy_id != "ma_crossover"
+                    or provider.instrument_id != "inst-eth-usdt-perp"
+                ):
+                    raise NativeResearchSessionError("UNSUPPORTED_REGIME_FOLLOWUP")
+                cohort = [
+                    unit
+                    for unit in inputs
+                    if unit.research_loop_record["selected_experiment_id"]
+                    in plan["source_experiments"]
+                ]
+                if not all(
+                    tuple(unit.market_universe) == tuple(ctx.market_universe)
+                    and unit.research_loop_record["experiment_record"]["experiment_identity"][
+                        "strategy_identity"
+                    ]
+                    == ctx.identity_template.strategy_identity
+                    for unit in cohort
+                ):
+                    raise NativeResearchSessionError("REGIME_PROPOSAL_SOURCE_SCOPE_MISMATCH")
+                observation, reason = reference_for_start(
+                    regime_followup_inputs.get("reference"),
+                    instrument=provider.instrument_id,
+                    source_class=evidence_source_class,
+                    decision_time=ctx.time_horizon["start"],
+                )
+                if reason:
+                    return NativeResearchSessionStepV1(
+                        feedback["next_search_record"], feedback, None, None, "HELD_" + reason
+                    )
+                regime_plan = dict(
+                    plan,
+                    observation=observation,
+                    instrument=provider.instrument_id,
+                    source_class=evidence_source_class,
+                    decision_as_of=ctx.time_horizon["start"],
+                )
+                request = followup_request(request)
+                feedback = search_with_meta(request)
         search = feedback["next_search_record"]
     else:
         if meta_created_at is not None or meta_policy is not None:
@@ -542,6 +603,17 @@ def _run_native_research_session_step_locked_v1(
         step_path=step_path,
         retest_reason=search_request.retest_reason,
     )
+    if regime_plan is not None:
+        regime_plan.update(
+            experiment_id=selected["experiment_id"],
+            hypothesis_id=selected["hypothesis_id"],
+            parameter_region=_plain(selected["parameter_region"]),
+        )
+        ref_path = f"sl08/{selected['experiment_id']}/high-vol.json"
+        if disposition in {"REUSE_ARCHIVED", "RESUME_INCOMPLETE"}:
+            previous_start = read_v1(step_path / "started.json")
+            if previous_start.get("regime_plan_digest") != digest_v1(regime_plan):
+                raise ResearchRecoveryError("REGIME_FOLLOWUP_PREVIOUS_BINDING_MISMATCH")
     if disposition == "REUSE_ARCHIVED":
         key, original = reused
         if (
@@ -566,6 +638,10 @@ def _run_native_research_session_step_locked_v1(
         "provider_ref": provider_ref,
         "source_class": evidence_source_class,
     }
+    if regime_plan is not None:
+        started["regime_plan_digest"] = digest_v1(regime_plan)
+        started["regime_proposal_id"] = regime_plan["proposal_id"]
+        publish_v1(ctx.experiment_memory_store.store_root / ref_path, regime_plan)
     publish_v1(step_path / "started.json", started)
     captured = []
     observer = provider.measurement_observer
@@ -580,6 +656,29 @@ def _run_native_research_session_step_locked_v1(
         context=replace(ctx, existing_failure_records=tuple(failures)),
         measurement_observer=collect,
     )
+
+    def experiment_provider(candidate):
+        original = bound_provider(candidate)
+        if regime_plan is None:
+            return original
+        body = read_v1(ctx.experiment_memory_store.store_root / ref_path)
+        if (
+            digest_v1(body) != started["regime_plan_digest"]
+            or candidate["experiment_id"] != body["experiment_id"]
+        ):
+            raise NativeResearchSessionError("REGIME_PLAN_START_BINDING_MISMATCH")
+        observed = original.experiment_observations
+        return replace(
+            original,
+            experiment_observations=replace(
+                observed,
+                regime_results={**observed.regime_results, "start_high_vol": 1},
+                artifacts=(
+                    *observed.artifacts,
+                    dict(kind="STORE_RELATIVE", ref=ref_path, digest=digest_v1(body)),
+                ),
+            ),
+        )
 
     def prepare(original_request):
         if len(captured) != 1:
@@ -614,7 +713,7 @@ def _run_native_research_session_step_locked_v1(
         search_record=search,
         experiment_id=proposed[0]["experiment_id"],
         created_at=ctx.created_at,
-        experiment_provider=bound_provider,
+        experiment_provider=experiment_provider,
         prepared_request_hook=prepare,
         provider_ref=provider_ref,
         evidence_source_class=evidence_source_class,
