@@ -1519,7 +1519,7 @@
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "4dfb501250352b69b139094eb5e069de5cea9c699e3fc88f2fddc6acb33d8f39"
+      "sha256": "943e5fc059b4464430c58b04a995b5ebc8a1c49ffade26bdd9007cd3dfb8be82"
     },
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.md",
@@ -1564,7 +1564,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "8c5f9a573d0bd97d424b65874326fff73ef332da168c85ae49141c7627109326"
+      "sha256": "da2a44d37ad8884bd1ef55483200e031f7830de08a9dcf6250ef905c1414e118"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -1769,7 +1769,7 @@
     {
       "path": "docs/system_atlas/policy_projection.py",
       "before_sha256": "b5ff5f54be5d0318df986e8569f233f8b09149822fe9c4e1f2fdaa922f2163ac",
-      "sha256": "a569db0dac6ea5388884ddaddf508139c1479c519c858dc3443f33a75c293660"
+      "sha256": "8fb0724cf80bd386ea66be054abdefc9452f13beba7be8c411a523221ea580b2"
     },
     {
       "path": "docs/system_atlas/source/current-files.jsonl.gz",
@@ -3904,7 +3904,7 @@
     {
       "path": "src/ops/full_core_live_path_composition_root_v1/current_productive_double_play_reversal_v1.py",
       "before_sha256": null,
-      "sha256": "3a13bb7be4590eb0a64b71b9c2384edd7f288603f4b1ea9bc1e77e19502f5171"
+      "sha256": "15174f04a62d562228856fdd791a62f47635e28b99a5a749f673d72fed7bfda0"
     },
     {
       "path": "src/ops/full_core_live_path_composition_root_v1/current_productive_enter_live_29p_join_v1.py",
@@ -4539,7 +4539,7 @@
     {
       "path": "src/ops/offline_first_entry_budget_v2.py",
       "before_sha256": null,
-      "sha256": "271aa969b5795ee25bc94bacfc3677ef42b1434a14c11d9d6abf154e19e12bba"
+      "sha256": "90f3f9709ca045afcd49f4457a94c38596af0fb19c2b66acd65c353b320bd6a1"
     },
     {
       "path": "src/ops/offline_first_entry_position_v2.py",
@@ -4550,6 +4550,11 @@
       "path": "src/ops/offline_first_entry_start_v2.py",
       "before_sha256": null,
       "sha256": "f55ff62ba6c3befa8cfbcbabace8b77202b20a370c02f463eaaaf727c63a31e7"
+    },
+    {
+      "path": "src/ops/offline_net_reversal_v2.py",
+      "before_sha256": null,
+      "sha256": "4ad07a7b219ba2e8e57ff2899c0c71a01d87e523acdf595461930a6d63e5a5ff"
     },
     {
       "path": "src/ops/offline_public_feed_account_reconciliation_v1.py",
@@ -7169,12 +7174,17 @@
     {
       "path": "tests/ops/test_offline_first_entry_start_v2.py",
       "before_sha256": null,
-      "sha256": "a9412927c283573c70565375a300b45c7bd821014be0b123d182d9a8e5d4832d"
+      "sha256": "862aca6285b1128d479bfbab25b45dab650850a7e59738f41031ceff45c1507f"
     },
     {
       "path": "tests/ops/test_offline_instrument_candidate_cards_v1.py",
       "before_sha256": null,
       "sha256": "2f2e8161669607b07f68ba15d5afd8b411e4df9699010afc435a837c8021149c"
+    },
+    {
+      "path": "tests/ops/test_offline_net_reversal_v2.py",
+      "before_sha256": null,
+      "sha256": "d4c108697ab9a82892c8ec7ee2d8b42489c2731161cecda1f67d29c750cd2d15"
     },
     {
       "path": "tests/ops/test_offline_public_feed_account_reconciliation_v1.py",

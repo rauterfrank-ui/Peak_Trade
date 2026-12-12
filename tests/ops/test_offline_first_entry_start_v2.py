@@ -45,6 +45,43 @@ from tests.ops.test_portfolio_budget_host_v1 import _fetch
 
 
 @pytest.mark.parametrize(
+    "side,quantity,price,fee_quote,booked",
+    [
+        ("BUY", 223, "0.11201", "0.012489115", "0.01248912"),
+        ("SELL", 231, "0.10799", "0.012472845", "0.01247284"),
+        ("BUY", 223, "0.11202", "0.012490230", "0.01249023"),
+        ("SELL", 231, "0.10798", "0.012471690", "0.01247169"),
+    ],
+)
+def test_slot1_opening_fee_matches_simulated_fill_exactly(side, quantity, price, fee_quote, booked):
+    from decimal import ROUND_HALF_UP, localcontext
+
+    from src.ops.offline_first_entry_budget_v2 import _matches_simulated_opening_fee_v2
+    from src.ops.productive_futures_accounting_runtime_binding_v1.fill_model_v1 import (
+        build_simulated_fill_v1,
+    )
+    from tests.ops.test_productive_futures_accounting_runtime_binding_v1 import _contract
+
+    with localcontext() as context:
+        context.rounding = ROUND_HALF_UP
+        fill = build_simulated_fill_v1(
+            fill_id="slot1-opening",
+            instrument_id=NATIVE,
+            side=side,
+            quantity=quantity,
+            mark_price=price,
+            slippage_bps=0,
+            fee_rate_bps=5,
+            contract=_contract(NATIVE, contract_size="1", min_qty="1", tick="0.00001"),
+        )
+        assert fill.notional * Decimal("0.0005") == Decimal(fee_quote)
+        assert fill.fee == Decimal(booked)
+        assert _matches_simulated_opening_fee_v2(fill.fee, fee_quote)
+        for error in ("-0.00000001", "-0.000000001", "0.000000001", "0.00000001"):
+            assert not _matches_simulated_opening_fee_v2(fill.fee + Decimal(error), fee_quote)
+
+
+@pytest.mark.parametrize(
     "fault",
     [
         None,

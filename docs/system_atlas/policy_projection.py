@@ -1845,6 +1845,22 @@ SLOT3_INVENTORY_RECEIPT_DELTAS = {
 }
 
 
+SLOT1_OFFLINE_REVERSAL_DELTAS = {
+    DIRECT_REVERSAL_SOURCE: (
+        "3a13bb7be4590eb0a64b71b9c2384edd7f288603f4b1ea9bc1e77e19502f5171",
+        "15174f04a62d562228856fdd791a62f47635e28b99a5a749f673d72fed7bfda0",
+    ),
+    "src/ops/offline_first_entry_budget_v2.py": (
+        "271aa969b5795ee25bc94bacfc3677ef42b1434a14c11d9d6abf154e19e12bba",
+        "90f3f9709ca045afcd49f4457a94c38596af0fb19c2b66acd65c353b320bd6a1",
+    ),
+    "src/ops/offline_net_reversal_v2.py": (
+        None,
+        "4ad07a7b219ba2e8e57ff2899c0c71a01d87e523acdf595461930a6d63e5a5ff",
+    ),
+}
+
+
 def _nonlive_path_isolation_successor(root, parent, *, full_inventory=False):
     mark_clock_successor = any(
         (root / path).is_file()
@@ -2036,6 +2052,12 @@ def _nonlive_path_isolation_successor(root, parent, *, full_inventory=False):
                                 parent = _exact_double_play_successor(
                                     parent, SLOT3_INVENTORY_RECEIPT_DELTAS
                                 )
+    # Slot 1 is a separate offline caller. Require all three exact sources together.
+    if (root / "src/ops/offline_net_reversal_v2.py").is_file():
+        if full_inventory:
+            for path, (before, _) in SLOT1_OFFLINE_REVERSAL_DELTAS.items():
+                parent.setdefault(path, before)
+        parent = _exact_double_play_successor(parent, SLOT1_OFFLINE_REVERSAL_DELTAS)
     return parent
 
 
