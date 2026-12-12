@@ -1,20 +1,19 @@
 {
   "schema": "peaktrade.exact_source_transition.v1",
-  "pull_request": 7647,
-  "candidate_source_commit": "32230d97768e8daa6c84d28cb2f7cdcfa75354b2",
+  "pull_request": 7649,
+  "candidate_source_commit": "b12720479de15ad0ae167578c5aae7a152b5bb35",
   "runtime_authorization_effect": "NONE",
-  "operating_delta_sha256": "449e685e67fa007f398c06fb028fcb58d0c27300601e370e12ec3b10bced726a",
+  "operating_delta_sha256": "432e2241bf46bc80b14c543ee8f447e97d930a7f16b06a1d06d954eed765d2d5",
   "operating_paths": [
-    "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
     "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
-    "docs/system_atlas/policy_projection.py",
-    "src/ops/full_core_live_path_composition_root_v1/current_productive_double_play_reversal_v1.py",
-    "src/ops/offline_first_entry_budget_v2.py"
+    "scripts/ops/run_zkp_lane1_paper_v1.py",
+    "src/ops/bounded_peaktrade_system_composition_v1/slot2_paper_ddo_memory_v1.py",
+    "src/ops/bounded_peaktrade_system_composition_v1/slot2_paper_ddo_v1.py",
+    "src/ops/bounded_peaktrade_system_composition_v1/slot2_paper_reversal_v1.py",
+    "src/ops/bounded_peaktrade_system_composition_v1/slot2_paper_scope_watch_v1.py",
+    "src/ops/bounded_peaktrade_system_composition_v1/zkp_paper_continuation_v1.py",
+    "src/ops/full_core_live_path_composition_root_v1/current_productive_master_v2_ddo_learning_capture_join_v1.py"
   ],
-  "n1_delta_sha256": "6b825ef931ab7395285000ed1f445c64c8cfb2c7a63afcce534c8306e3f3719e",
-  "n1_paths": [
-    "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
-    "docs/system_atlas/policy_projection.py",
-    "src/ops/full_core_live_path_composition_root_v1/current_productive_double_play_reversal_v1.py"
-  ]
+  "n1_delta_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "n1_paths": []
 }
