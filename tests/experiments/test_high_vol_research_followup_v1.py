@@ -48,21 +48,21 @@ def independent_reference(at):
     )
 
 
-def public_quote_case(base, unit):
+def public_quote_case(base, unit, registered="2026-08-18T19:00:00Z"):
     loop = unit.research_loop_record
     memory = loop["experiment_record"]
     eid = memory["experiment_id"]
     plan = dict(
         metric=quote.METRIC,
         source=quote.URL,
-        registered="2026-08-18T19:00:00Z",
+        registered=registered,
         experiment_id=eid,
         identity_digest=memory["experiment_identity"]["identity_digest"],
         memory_digest=memory["integrity"]["content_sha256"],
         model_half_spread_bps=1,
         tolerance_bps=1,
     )
-    stamp = "2026-08-18T19:00:02Z"
+    stamp = (pd.Timestamp(registered) + pd.Timedelta(seconds=2)).isoformat().replace("+00:00", "Z")
     proof = dict(
         plan=plan,
         received=stamp,
@@ -168,6 +168,20 @@ def test_regime_proposal_to_start_and_sl08(tmp_path, measured_session):
         u.research_loop_record["selected_experiment_id"] for u in units
     )
     assert loop["robustness_evidence"]["aggregate_status"] == "BLOCKED"
+
+    followup = public_quote_case(
+        tmp_path / "followup",
+        archive.get(result.artifact_id).next_meta_input,
+        registered="2026-08-18T21:00:00Z",
+    )
+    returned = native.build_meta_learning_from_research_results_v1(
+        [*units, followup],
+        created_at="2026-08-18T22:00:00Z",
+        policy=native.canonical_meta_learning_policy_v1(),
+    )
+    (binding,) = [b for b in returned["source_bindings"] if b["experiment_id"] == eid]
+    assert list(binding["late_gap_ids"]) == [followup.late_gaps[0]["reality_gap_record_id"]]
+    assert followup.late_gaps[0]["overall_disposition"] == body["predicted_disposition"]
 
 
 def test_late_and_tampered_mark_pages():

@@ -548,6 +548,21 @@ def _run_native_research_session_step_locked_v1(
                     or provider.instrument_id != "inst-eth-usdt-perp"
                 ):
                     raise NativeResearchSessionError("UNSUPPORTED_REGIME_FOLLOWUP")
+                cohort = [
+                    unit
+                    for unit in inputs
+                    if unit.research_loop_record["selected_experiment_id"]
+                    in plan["source_experiments"]
+                ]
+                if not all(
+                    tuple(unit.market_universe) == tuple(ctx.market_universe)
+                    and unit.research_loop_record["experiment_record"]["experiment_identity"][
+                        "strategy_identity"
+                    ]
+                    == ctx.identity_template.strategy_identity
+                    for unit in cohort
+                ):
+                    raise NativeResearchSessionError("REGIME_PROPOSAL_SOURCE_SCOPE_MISMATCH")
                 observation, reason = reference_for_start(
                     regime_followup_inputs.get("reference"),
                     instrument=provider.instrument_id,
