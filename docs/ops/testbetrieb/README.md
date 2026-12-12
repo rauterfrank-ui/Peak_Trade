@@ -149,6 +149,14 @@ Der unveränderliche Eintrag unter `reversals` belegt die simulierte Buchung. Di
 
 Nach der Wiederaufnahme darf der Leser ein erhaltenes Paket nach Prüfung des Journals einmalig quittieren. Fehlt es, erscheint die Entscheidungs-ID in `missing_packets` und der Bericht meldet `DDO_INCOMPLETE`. Bei einem widersprüchlichen Beleg bleibt die Abdeckung unbekannt (`missing_packets: null`). Die Buchung dient nur dem Abgleich. Der Leser erzeugt daraus weder DDO-Zeilen noch eine nachträgliche Zeitquittung. Ohne unabhängige Spur ist eine verlorene Beobachtung weiterhin nicht nachweisbar.
 
+### Slot 2 bei Abbruch vor dem Speichern des DDO-Pakets
+
+Unter der vorhandenen Paper-Treibersperre verwendet der Schreiber [benannten POSIX-Speicher](../../../src/ops/bounded_peaktrade_system_composition_v1/slot2_paper_ddo_memory_v1.py) für die Zeit zwischen dem Einfrieren des Pakets und dessen dauerhafter Ablage. Benutzer, absoluter Sitzungspfad, Dateisystem- und Verzeichnisidentität sowie Profil-Digest bestimmen die Zuordnung. Zugriffsrechte, Größe und vollständige Kennung werden geprüft. Die 768 Plätze mit je 64 KiB belegen zusammen 48 MiB zuzüglich einer Seite für die Kennung. Jeder Platz erhält eine Folgenummer, Länge und Prüfsumme. Erst die vollständig geschriebene Kopie wird freigegeben. Der Core wartet weder auf einen Dateischreibvorgang noch auf die DDO-Quittung.
+
+Nach einem Prozessabbruch auf demselben laufenden Rechner prüft der Schreiber die Kopien in Reihenfolge erneut gegen das Profil, den Zyklus, die Originaleinträge und vorhandene Buchungen. Nach erfolgreicher Paketablage samt Wiederlesen darf der Platz wiederverwendet werden. Auch wenn der Abbruch genau dazwischen fällt, darf nur eine Quittung je Paket entstehen. Erst das Wiederlesen des DDO-Journals bestätigt seine Einträge. Die Paper-Zeitquittung bleibt davon unabhängig.
+
+`restart_memory` in `slot2-ddo/status.json` nennt den Modus beim aktuellen Start, Fehler und die Zahl übernommener, verworfener und übergroßer Pakete. Ohne POSIX-Speicher bleibt der bisherige Prozesspuffer aktiv. Auch zu große Pakete bleiben nur dort. Unvollständige, beschädigte und fremde Kopien werden verworfen. Ein normaler Abschluss entfernt den benannten Speicher auch bei bleibendem Schreibfehler. Dann bleiben offene Pakete als Lücke ausgewiesen. Nach einem harten Abbruch ohne Wiederaufnahme kann der Speicher bis zum Rechnerneustart bestehen bleiben. Kein Schutz gegen Stromausfall, Rechnerneustart oder Abbruch vor der vollständigen Kopie.
+
 ## Shadow-Test auf Slot 4
 
 [Eigenständige Kette und Offline-Prüfung](shadow/slot-4/v1/Slot-4-Referenz.md) für das in der Sitzung vorbereitete Ranking-Instrument.

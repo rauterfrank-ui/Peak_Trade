@@ -29,6 +29,7 @@ from src.ops.p5_productive_layered_core_authority_seam_v1.occupied_mark_state_v1
 from src.ops.full_core_live_path_composition_root_v1.current_productive_master_v2_ddo_learning_capture_join_v1 import (
     Slot2PaperObserverV1,
 )
+from .slot2_paper_ddo_memory_v1 import Slot2PaperDdoMemory
 from .slot2_paper_scope_watch_v1 import watches_slot2
 
 
@@ -139,12 +140,20 @@ class Slot2PaperDdoHandoff:
         self._name(batch)
         return canonical_bytes_v1(dict(batch=batch, digest=canonical_digest_v1(batch)))
 
-    def _store(self, raw):
+    def _decode(self, raw, context):
         record = json.loads(raw)
         batch = record["batch"]
-        if batch["context"] != self._context() or record["digest"] != canonical_digest_v1(batch):
+        if (
+            batch["context"] != context
+            or record["digest"] != canonical_digest_v1(batch)
+            or canonical_bytes_v1(record) != raw
+        ):
             raise ValueError("SLOT2_DDO_BATCH_MISMATCH")
-        name = self._name(batch)
+        return record
+
+    def _store(self, raw):
+        record = self._decode(raw, self._context())
+        name = self._name(record["batch"])
         path = self.directory / "cycles" / name
         if path.is_symlink():
             raise ValueError("SLOT2_DDO_PATH_CHANGED")
@@ -233,6 +242,13 @@ class Slot2PaperDdoHandoff:
         ):
             raise ValueError("SLOT2_DDO_BOOKING_MISMATCH")
 
+    @staticmethod
+    def _validate_rows(batch):
+        for row in batch["records"]:
+            validate_canonical_record_v0(row)
+            if row["cycle_id"] != batch["capture"] or row["correlation_id"] != batch["correlation"]:
+                raise ValueError("SLOT2_DDO_FOREIGN_RECORD")
+
     def drain(self):
         """One consumer per session. Resume unacknowledged packets in cycle order."""
         context = self._context()
@@ -271,13 +287,7 @@ class Slot2PaperDdoHandoff:
                     if json.loads(ack.read_bytes()) != receipt:
                         raise ValueError("SLOT2_DDO_RECEIPT_MISMATCH")
                     continue
-                for row in records:
-                    validate_canonical_record_v0(row)
-                    if (
-                        row["cycle_id"] != batch["capture"]
-                        or row["correlation_id"] != batch["correlation"]
-                    ):
-                        raise ValueError("SLOT2_DDO_FOREIGN_RECORD")
+                self._validate_rows(batch)
                 for row in records:
                     result = ledger.append(row)
                     if (
@@ -351,10 +361,45 @@ class Slot2PaperDdoBuffer:
         self._items = deque()
         self._consumer = Lock()
         self.gaps = 0
+        self.memory = None
+        self.recovered = 0
+        self.memory_error = None
+        self._prior = deque()
+        self._prior_bookings = None
+
+    def enable_restart(self):
+        """Driver lock held. Accept only the original session's complete packets."""
+        try:
+            self.memory = Slot2PaperDdoMemory(self.handoff, self._capacity)
+        except (ImportError, OSError, ValueError, AttributeError, MemoryError) as exc:
+            self.memory_error = type(exc).__name__
+            return
+        self._prior.extend(self.memory.recover())
 
     @property
     def pending(self):
-        return len(self._items)
+        return len(self._prior) + len(self._items)
+
+    def restore_one(self):
+        """Consumer only. Check pre-crash identities before publishing any recovered row."""
+        if not self._prior:
+            return False
+        if self._prior_bookings is None:
+            self._prior_bookings = self.handoff._bookings(self._context)
+        _, pos, raw = self._prior[0]
+        try:
+            batch = self.handoff._decode(raw, self._context)["batch"]
+            self.handoff._name(batch)
+            self.handoff._check_booking(batch, self._prior_bookings)
+            self.handoff._validate_rows(batch)
+        except Exception:
+            self.memory.rejected += 1
+        else:
+            self.handoff._store(raw)
+            self.recovered += 1
+        self.memory.release(pos)
+        self._prior.popleft()
+        return True
 
     def offer(self, host, market, cycle, observer):
         """Never wait for consumer I/O. Report every rejected decision to the caller."""
@@ -367,7 +412,12 @@ class Slot2PaperDdoBuffer:
             except (OSError, ValueError, TypeError, LookupError, AttributeError) as exc:
                 reason = f"CAPTURE_REJECTED:{type(exc).__name__}"
             else:
-                self._items.append(raw)
+                try:
+                    pos = self.memory.put(raw) if self.memory else None
+                except (OSError, ValueError, OverflowError, MemoryError) as exc:
+                    self.memory_error = type(exc).__name__
+                    pos = None
+                self._items.append((pos, raw))
                 return dict(status="BUFFERED", decision=decision, authority="NONE")
         self.gaps += 1
         return dict(status="OBSERVATION_GAP", decision=decision, reason=reason, authority="NONE")
@@ -377,7 +427,10 @@ class Slot2PaperDdoBuffer:
         with self._consumer:
             if not self._items:
                 return None
-            digest = self.handoff._store(self._items[0])
+            pos, raw = self._items[0]
+            digest = self.handoff._store(raw)
+            if pos is not None:
+                self.memory.release(pos)
             self._items.popleft()
             return digest
 
@@ -404,6 +457,8 @@ class Slot2PaperDdoWriter:
         self.host._slot2_ddo = self
         try:
             self.buffer = Slot2PaperDdoBuffer(self.handoff, capacity=self.capacity)
+            self.buffer.enable_restart()
+            self._wake.set()
             self._thread.start()
         except (OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
             # Even a failed observer must not restore synchronous writes on the Core path.
@@ -429,16 +484,18 @@ class Slot2PaperDdoWriter:
         # Persist every original packet promptly. Amortise the full ledger read
         # across batches. Always check existing packets again at window end.
         pending_readback = 0
-        try:
-            if self.handoff.directory.exists():
-                self.handoff.drain()
-        except Exception as exc:
-            self._failed(exc)
+        starting = True
         while True:
             self._wake.wait()
             self._wake.clear()
             closing = self._stop.is_set()
             try:
+                if starting:
+                    while self.buffer.restore_one():
+                        pass
+                    starting = False
+                    if self.handoff.directory.exists() and not closing:
+                        self.handoff.drain()
                 while self.buffer.persist_one() is not None:
                     pending_readback += 1
                     if pending_readback >= 128:
@@ -461,6 +518,12 @@ class Slot2PaperDdoWriter:
         self._wake.set()
         if self._thread.ident is not None:
             self._thread.join()
+        memory = self.buffer.memory if self.buffer else None
+        if memory is not None:
+            try:
+                memory.close()
+            except OSError as exc:
+                self._failed(exc)
         # This is a separate observation report. Never edit a booking or its digest.
         try:
             try:
@@ -471,12 +534,20 @@ class Slot2PaperDdoWriter:
                 self._failed(exc)
                 missing = None
             pending = self.buffer.pending if self.buffer else 0
-            complete = not (missing or self._error or self._gaps or pending)
+            rejected = memory.rejected if memory else 0
+            complete = not (missing or self._error or self._gaps or pending or rejected)
             count = sum(1 for _ in (self.handoff.directory / "cycles").glob("*.json"))
             status = "DDO_VERIFIED" if count else "NO_DDO_PACKETS"
             report = dict(
                 status=status if complete else "DDO_INCOMPLETE",
                 packets=count,
+                restart_memory=dict(
+                    mode="POSIX_SHM" if memory else "PROCESS_ONLY",
+                    error=self.buffer.memory_error if self.buffer else self._error,
+                    recovered=self.buffer.recovered if self.buffer else 0,
+                    rejected=rejected,
+                    oversized=memory.unprotected if memory else 0,
+                ),
                 authority="NONE",
                 context=self.handoff._context(),
                 rejected=self._gaps,

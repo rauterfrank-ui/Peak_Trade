@@ -431,17 +431,24 @@ def test_regular_driver_books_while_ddo_is_stalled(tmp_path, monkeypatch, capsys
 
 
 @pytest.mark.usefixtures("n1_path_reservation")
-@pytest.mark.parametrize("saved", [False, True])
-def test_slot2_hard_stop_after_booking_before_timing_receipt(tmp_path, monkeypatch, capsys, saved):
+@pytest.mark.parametrize(
+    "cut_at", ["ram_only", "shared", "stored", "corrupt", "partial", "foreign"]
+)
+def test_slot2_hard_stop_after_booking_before_timing_receipt(tmp_path, monkeypatch, capsys, cut_at):
     """The booking survives even when neither result.json nor a timing receipt exists."""
     import multiprocessing
     import os
+    import signal
     from decimal import Decimal
+    from hashlib import sha256
     from threading import Event
 
     from src.ops.bounded_peaktrade_system_composition_v1 import zkp_paper_continuation_v1 as owner
 
     exercise = scenario.verify_partial_reversal_resume
+    stored = cut_at == "stored"
+    saved = cut_at in {"shared", "stored"}
+    original_hash = multiprocessing.get_context("fork").RawArray("B", 32)
 
     def probe(root, start, capture, patch, interruption):
         def child():
@@ -452,20 +459,49 @@ def test_slot2_hard_stop_after_booking_before_timing_receipt(tmp_path, monkeypat
             def intercept_store(queue, raw):
                 batch = json.loads(raw)["batch"]
                 if batch["switched"] and batch["regime"] == "bull":
-                    if saved:
-                        digest = store(queue, raw)
+                    original_hash[:] = sha256(raw).digest()
+                    if stored:
+                        store(queue, raw)
                     reached.set()
-                    if not saved:
-                        Event().wait(20)
-                        os._exit(80)
-                    return digest
+                    # Cut before the worker can retire the shared copy. In
+                    # the stored variant the exact same packet is on disk too.
+                    Event().wait(20)
+                    os._exit(80)
                 return store(queue, raw)
 
             def cut(path, record):
                 write(path, record)
                 if path.parent == root / "reversals" and record["fill"]["side"] == "BUY":
-                    os._exit(79 if reached.wait(10) else 81)
+                    if not reached.wait(10):
+                        os._exit(81)
+                    os.kill(os.getpid(), signal.SIGKILL)
 
+            if cut_at == "ram_only":
+
+                def unavailable(*args):
+                    raise OSError("no shared memory")
+
+                patch.setattr(ddo, "Slot2PaperDdoMemory", unavailable)
+            if cut_at in {"corrupt", "partial", "foreign"}:
+                put = ddo.Slot2PaperDdoMemory.put
+
+                def damage(memory, raw):
+                    packet = json.loads(raw)
+                    batch = packet["batch"]
+                    if not batch["switched"] or batch["regime"] != "bull":
+                        return put(memory, raw)
+                    if cut_at == "foreign":
+                        batch["context"]["profile"] = "0" * 64
+                        packet["digest"] = ddo.canonical_digest_v1(batch)
+                        return put(memory, ddo.canonical_bytes_v1(packet))
+                    pos = put(memory, raw)
+                    if cut_at == "partial":
+                        memory._data[pos] = 1
+                    else:
+                        memory._data[pos + 15] ^= 1
+                    return pos
+
+                patch.setattr(ddo.Slot2PaperDdoMemory, "put", damage)
             patch.setattr(ddo.Slot2PaperDdoHandoff, "_store", intercept_store)
             patch.setattr(owner, "immutable_json_v1", cut)
             exercise(root, start, capture, patch, interruption)
@@ -476,7 +512,7 @@ def test_slot2_hard_stop_after_booking_before_timing_receipt(tmp_path, monkeypat
         if process.is_alive():
             process.kill()
             process.join()
-        assert process.exitcode == 79
+        assert process.exitcode == -signal.SIGKILL
         journal = scenario.files(root / "reversals")
         assert len(journal) == 2
         (booked,) = [
@@ -486,7 +522,7 @@ def test_slot2_hard_stop_after_booking_before_timing_receipt(tmp_path, monkeypat
         directory = root / "slot2-ddo"
         assert not (root / "closeout.json").exists()
         assert not list((directory / "receipts").glob("*.json"))
-        assert len(list((directory / "cycles").glob("*.json"))) == 2 + int(saved)
+        assert len(list((directory / "cycles").glob("*.json"))) == 2 + int(stored)
         assert all(decision not in p.read_text() for p in (root / "public").glob("*/result.json"))
         timing = scenario.files(root / "confirmations")
         assert len(timing) == 1
@@ -541,6 +577,9 @@ def test_slot2_hard_stop_after_booking_before_timing_receipt(tmp_path, monkeypat
         assert len(receipts) == 2 and timing.items() <= receipts.items()
         assert all(decision.encode() not in raw for raw in receipts.values())
         report = json.loads((directory / "status.json").read_bytes())
+        restart = report["restart_memory"]
+        assert restart["recovered"] == int(saved)
+        assert restart["rejected"] == int(cut_at in {"corrupt", "partial", "foreign"})
         assert report["missing_packets"] == ([] if saved else [decision])
         assert report["status"] == ("DDO_VERIFIED" if saved else "DDO_INCOMPLETE")
         acknowledged = [
@@ -560,6 +599,8 @@ def test_slot2_hard_stop_after_booking_before_timing_receipt(tmp_path, monkeypat
                 if json.loads(path.read_bytes())["batch"]["decision"] == decision
             )
             raw = packet.read_bytes()
+            assert sha256(raw).digest() == bytes(original_hash)
+            assert len(json.loads(raw)["batch"]["records"]) == 16
             try:
                 for key in ("seal", "scope", "episode", "decision", "regime"):
                     foreign = json.loads(raw)
@@ -590,3 +631,57 @@ def test_slot2_hard_stop_after_booking_before_timing_receipt(tmp_path, monkeypat
     scenario.test_slot2_alone_from_published_n5_through_paper_host(
         tmp_path, monkeypatch, capsys, "after-booking"
     )
+
+
+def test_restart_memory_order_isolation_and_cleanup(tmp_path):
+    import multiprocessing
+    import os
+    from types import SimpleNamespace
+
+    roots = [tmp_path / tag / "same-session" for tag in ("first", "second")]
+    for root in roots:
+        root.mkdir(parents=True)
+    own = SimpleNamespace(root=roots[0], profile_digest="1" * 64)
+    foreign = [
+        SimpleNamespace(root=roots[1], profile_digest=own.profile_digest),
+        SimpleNamespace(root=roots[0], profile_digest="2" * 64),
+    ]
+
+    def stop():
+        memory = ddo.Slot2PaperDdoMemory(own, 3)
+        assert not memory.recover()
+        first = memory.put(b"stored")
+        memory.put(b"second")
+        memory.put(b"third")
+        memory.release(first)
+        assert memory.put(b"fourth") == first
+        os._exit(79)
+
+    process = multiprocessing.get_context("fork").Process(target=stop)
+    process.start()
+    process.join(10)
+    if process.is_alive():
+        process.kill()
+        process.join()
+    assert process.exitcode == 79
+    recovered = ddo.Slot2PaperDdoMemory(own, 3)
+    try:
+        for other in foreign:
+            separate = ddo.Slot2PaperDdoMemory(other, 3)
+            try:
+                assert not separate.recover()
+                assert separate.put(b"x" * 65536) is None and separate.unprotected == 1
+            finally:
+                separate.close()
+        with pytest.raises(ValueError, match="OWNER_MISMATCH"):
+            ddo.Slot2PaperDdoMemory(own, 4)
+        assert [row[2] for row in recovered.recover()] == [b"second", b"third", b"fourth"]
+        with pytest.raises(ValueError, match="ALREADY_SCANNED"):
+            recovered.recover()
+    finally:
+        recovered.close()
+    fresh = ddo.Slot2PaperDdoMemory(own, 3)
+    try:
+        assert not fresh.recover()
+    finally:
+        fresh.close()
