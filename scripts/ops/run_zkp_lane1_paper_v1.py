@@ -29,7 +29,7 @@ from src.ops.bounded_peaktrade_system_composition_v1.paper_market_liquidity_v1 i
     retain_public_paper_sources_v1,
 )
 from src.ops.bounded_peaktrade_system_composition_v1.slot2_paper_reversal_v1 import (  # noqa: E402
-    slot2_book_required_v1,
+    ranked_book_required_v1,
 )
 from src.ops.nonlive_mark_timing_v1 import observe_nonlive_mark_v1  # noqa: E402
 from src.ops.bounded_peaktrade_system_composition_v1.xperp_paper_episode_outcome_v1 import (  # noqa: E402
@@ -90,7 +90,7 @@ def _requires_entry_card(slot, assignment, root):
 def _next_poll_delay(slot, *, captured, elapsed, occupied=False):
     if elapsed is None and (occupied or slot.native_id in _CARD_ENTRY_NATIVE_IDS):
         return 0.0  # Read the first post-restart market immediately.
-    if occupied or (slot.lane_id == "LANE_2" and slot.native_id == UP_PAPER_SLOT.native_id):
+    if occupied or (standalone_paper_rules_v1(slot) and slot.native_id == UP_PAPER_SLOT.native_id):
         # Start-to-start pacing. Acquisition and the decision already consume part of the period.
         if captured:
             return max(0.0, _ACTIVE_POLL_PERIOD_SECONDS - elapsed)
@@ -224,7 +224,7 @@ def _occupied_market_reader(
             funding_reader=funding_reader,
         )
 
-    if slot2_book_required_v1(slot) and not slot.delivery_future:
+    if ranked_book_required_v1(slot) and not slot.delivery_future:
 
         def scope_capture(*, label, output):
             # No account, book, funding, order or P5 writer in this reader.
@@ -581,7 +581,7 @@ def _drive_window(
                         if (
                             occupied is not None
                             and result["status"] == "FUNDING_BOOKED"
-                            and slot2_book_required_v1(occupied.slot)
+                            and ranked_book_required_v1(occupied.slot)
                             and occupied.profile.get("ranked_config") is not None
                         ):
                             result = _slot2_after_funding(

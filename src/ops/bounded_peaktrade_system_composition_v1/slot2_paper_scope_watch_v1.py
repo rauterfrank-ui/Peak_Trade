@@ -1,4 +1,4 @@
-"""Observation-only Slot 2 Dynamic Scope during a Paper funding interruption."""
+"""Observation-only Dynamic Scope for ranked Slot 2 and independent Slot 5 during a Paper funding interruption."""
 
 from hashlib import sha256
 import json
@@ -32,16 +32,22 @@ from trading.master_v2.naked_mv2_dp_explicit_layered_core_v1.l6_dynamic_scope_ge
 )
 
 from . import zkp_paper_market_v1 as mk
-from .slot2_paper_reversal_v1 import slot2_book_required_v1
+from .slot2_paper_reversal_v1 import ranked_book_required_v1
 
 PRICES = ("index", "mark")
 CANDLES = ("mark-candles", "trade-candles")
 
 
+def _scope_root(host):
+    return host.root / ("slot5-scope" if host.slot.lane_id == "LANE_5" else "slot2-scope")
+
+
 def watches_slot2(host):
+    """The Slot 2 observation policy is shared only by explicitly independent Slot 5."""
+
     return (
         host is not None
-        and slot2_book_required_v1(host.slot)
+        and ranked_book_required_v1(host.slot)
         and not host.slot.delivery_future
         and host.profile.get("ranked_config") is not None
     )
@@ -188,7 +194,7 @@ def _anchor(host, scope):
 def _advance(host, scope, inputs, now, prior_market=None):
     context = _anchor(host, scope)
     previous = mk.canonical_digest_v1(context)
-    folder = host.root / "slot2-scope" / previous
+    folder = _scope_root(host) / previous
     prior = dict(
         snapshot=scope["snapshot"], event=scope["mark"]["event_unix"], known=0, c1=0, pair=None
     )
@@ -258,14 +264,14 @@ def observe_slot2_gap(host, folder, *, candles, now, previous=None):
 
 def reconcile_slot2_scope(host, scope, market):
     """Only veto. The ordinary P5/L10, policy and execution owners retain every grant."""
-    if not watches_slot2(host) or not (host.root / "slot2-scope").exists() or not scope:
+    if not watches_slot2(host) or not _scope_root(host).exists() or not scope:
         return None
     if scope["mark"]["position_episode_id"] != host.episode.identity.episode_id:
         return None
     context = _anchor(host, scope)
     anchor = mk.canonical_digest_v1(context)
     if (
-        not (host.root / "slot2-scope" / anchor).exists()
+        not (_scope_root(host) / anchor).exists()
         and getattr(host, "_slot2_observation", (None,))[0] != context
     ):
         return None
@@ -299,7 +305,7 @@ def reconcile_slot2_scope(host, scope, market):
         and (pending or projected["running_reference"] != observed["running_reference"])
     )
     immutable_json_v1(
-        host.root / "slot2-scope" / "reviews" / f"{digest}.json",
+        _scope_root(host) / "reviews" / f"{digest}.json",
         dict(
             authority="NONE",
             observation=digest,
@@ -315,7 +321,9 @@ def reconcile_slot2_scope(host, scope, market):
     if mismatch:
         return dict(
             status="SCOPE_RECHECK",
-            reason="SLOT2_SCOPE_NOT_ALIGNED",
+            reason="SLOT5_SCOPE_NOT_ALIGNED"
+            if host.slot.lane_id == "LANE_5"
+            else "SLOT2_SCOPE_NOT_ALIGNED",
             episode_id=context["episode"],
             observation=digest,
             held=context["side"],

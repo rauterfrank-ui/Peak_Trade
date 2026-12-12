@@ -103,6 +103,7 @@ class Slot2PaperObserverV1:
     """Match the exact session path without claiming a synchronous ledger append."""
 
     source_path: Path
+    lane: str = "LANE_2"
     capture: DdoCaptureBindingV0 = field(default_factory=DdoCaptureBindingV0, init=False)
 
 
@@ -126,7 +127,11 @@ paper_ddo_writer_scope_v1 = session_ddo_writer_scope_v1
 def build_productive_ddo_capture_binding_v1(*, ledger_path: Path) -> DdoCaptureBindingV0:
     reusable = _SESSION_WRITER.get()
     if isinstance(reusable, Slot2PaperObserverV1):
-        if reusable.source_path == ledger_path and ledger_path.parent.name == "LANE_2":
+        if (
+            reusable.source_path == ledger_path
+            and ledger_path.parent.name == reusable.lane
+            and reusable.lane in ("LANE_2", "LANE_5")
+        ):
             reusable.capture.clear_cycle_observations()
             return reusable.capture
         # Do not let a path mismatch write to a foreign lane or reuse its rows.
