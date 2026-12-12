@@ -1,7 +1,7 @@
 """The two flat ranked Shadow swaps consume a genuine decision and native sized amount."""
 
 from dataclasses import replace
-from decimal import Decimal as D, ROUND_CEILING, ROUND_FLOOR
+from decimal import Decimal as D, ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_EVEN
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -1908,6 +1908,69 @@ def check_independent_preparation(root, source, assigned, row, now, monkeypatch)
     assert ("funding" in payloads) == (row["instType"] == "SWAP" or "_UM_XPERP-" in row["instId"])
 
 
+def check_slot4_booking(cycle):
+    fill = cycle["fill"]
+    receipt = cycle.get("ranked_shadow_reversal") or cycle.get("ranked_shadow_exit")
+    if not receipt:
+        receipt = cycle["ranked_shadow_first_purchase"]["entry"]
+    book = receipt.get("fill_book") or receipt["liquidity_book"]
+    levels = json.loads(book["body"])["data"][0]["asks" if fill["side"] == "BUY" else "bids"]
+    count = left = D(fill["quantity_contracts"])
+    turnover = D(0)
+    for px, depth, *_ in levels:
+        consumed = min(D(depth), left)
+        turnover += D(px) * consumed
+        left -= consumed
+    assert left == 0
+    assert turnover == D(fill["fill_price"]) * count
+    assert turnover * (D(fill["quantity"]) / count) == D(fill["notional"])
+    raw_fee = D(fill["notional"]) * D("0.0002")
+    assert D(receipt["slot4_execution"]["fee"]) == raw_fee
+    assert D(fill["fee"]) == raw_fee.quantize(D("0.00000001"), rounding=ROUND_HALF_EVEN)
+    assert (
+        book["received_at_unix"]
+        <= receipt["slot4_execution"]["checked_at_unix"]
+        <= fill["booked_at_unix"]
+    )
+    assert fill["slot4_execution_digest"]
+
+
+def check_slot4_depth_limits(opening, reversal):
+    from hashlib import sha256
+    from src.ops.ranked_shadow_first_purchase_v1 import (
+        ReservationSizingBindingV1,
+        _slot4_execution,
+        slot4_booking_digest_v1,
+    )
+
+    entry = opening["ranked_shadow_first_purchase"]["entry"]
+    native = ReservationSizingBindingV1.from_dict_v1(reversal["sizing"]).applied_input.instrument
+    book = reversal["fill_book"]
+    now = reversal["checked_at_unix"]
+    count = D(reversal["quantity_contracts"])
+    assert reversal["side"] == "SELL" and count == 250
+
+    def depth(second):
+        body = json.loads(book["body"])
+        body["data"][0]["bids"] = [["2.0599", "125"], [second, "125"]]
+        raw = json.dumps(body)
+        return dict(book, body=raw, sha256=sha256(raw.encode()).hexdigest())
+
+    multi = depth("2.0597")
+    proof = _slot4_execution(entry, multi, native, "SELL", count, now, D(2))
+    assert D(proof["price"]) == D("2.0598")
+    assert D(proof["notional"]) == D("51.495")
+    with pytest.raises(ValueError, match="VWAP_NOT_REPRESENTABLE"):
+        _slot4_execution(entry, depth("2.0598"), native, "SELL", count, now, D(2))
+    with pytest.raises(ValueError, match="INSUFFICIENT_EXECUTABLE_DEPTH"):
+        _slot4_execution(entry, multi, native, "SELL", count + 1, now, D(2))
+    with pytest.raises(ValueError, match="SLOT4_BOOK_SCOPE_MISMATCH"):
+        _slot4_execution(dict(entry, lane_id="LANE_1"), multi, native, "SELL", count, now, D(2))
+    for other, clock in ((multi, now - 1), (multi, now + 60), (book, now)):
+        with pytest.raises(ValueError, match="BINDING_MISMATCH|STALE_OR_FUTURE"):
+            slot4_booking_digest_v1(proof, other, clock, reversal["cycle_id"], reversal["fill_id"])
+
+
 def check_six_river_switches(root, path, assigned, row, now):
     """The 85 accepted marks and six N1 crossings of the December 3 RIVER comparison."""
     from unittest.mock import patch
@@ -1974,6 +2037,36 @@ def check_six_river_switches(root, path, assigned, row, now):
         economic_metrics=state.portfolio.economic_metrics().to_dict(),
     )
     assert proof.ok, proof
+    if assigned.lane_id == "LANE_4":
+        check_slot4_depth_limits(booked[0], booked[1]["ranked_shadow_reversal"])
+        for cycle in booked:
+            check_slot4_booking(cycle)
+        archive = root / "slot4-booking.json"
+        archive.write_text(
+            json.dumps(
+                dict(
+                    cycle_ledger=cycles,
+                    fill_ledger=state.fill_ledger,
+                    final_portfolio_snapshot=state.portfolio.snapshot(),
+                )
+            )
+        )
+        assert verify_full_economic_reconstruction_v2(**json.loads(archive.read_bytes())).ok
+        for key in ("price", "notional", "fee", "contracts", "book_sha256", "schema"):
+            data = json.loads(archive.read_bytes())
+            data["cycle_ledger"][10]["ranked_shadow_reversal"]["slot4_execution"][key] = "0"
+            assert not verify_full_economic_reconstruction_v2(**data).ok
+        for key in (
+            "fee_amount",
+            "simulated_fill_price",
+            "notional",
+            "slot4_execution_digest",
+            "booked_at_unix",
+        ):
+            data = json.loads(archive.read_bytes())
+            for fill in (data["cycle_ledger"][10]["fill"], data["fill_ledger"][1]):
+                fill[key] = 0
+            assert not verify_full_economic_reconstruction_v2(**data).ok
     last = booked[0]
     for cycle in booked[1:]:
         receipt = cycle["ranked_shadow_reversal"]
@@ -2068,8 +2161,11 @@ def check_prepared_position_cycle(root, path, assigned, row, now):
             assigned.instrument.settlement_currency,
         )
         assert qty == D(f["quantity_contracts"]) * D(row["ctVal"]) * D(row["ctMult"])
-        assert D(f["fill_price"]) == mark * (D("1.0001") if f["side"] == "BUY" else D("0.9999"))
-        assert D(f["fee"]) == D(f["fill_price"]) * qty * D("0.0002")
+        if assigned.lane_id == "LANE_4":
+            check_slot4_booking(c)
+        else:
+            assert D(f["fill_price"]) == mark * (D("1.0001") if f["side"] == "BUY" else D("0.9999"))
+            assert D(f["fee"]) == D(f["fill_price"]) * qty * D("0.0002")
 
     def verify(records):
         return verify_full_economic_reconstruction_v2(

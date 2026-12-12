@@ -3,7 +3,7 @@
 from dataclasses import asdict, dataclass, replace
 from hashlib import sha256
 from datetime import datetime, timezone
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_EVEN
 from collections.abc import Callable
 import json
 from pathlib import Path
@@ -309,6 +309,104 @@ def _executable_book_price(book, lane, instrument, native, side, quantity, now, 
     price = depth.executable_price_v1(side, quantity, native.tick_size)
     if price is None:
         raise ValueError("SHADOW_INSUFFICIENT_EXECUTABLE_DEPTH")
+    return price
+
+
+def _slot4_execution(entry, book, native, side, count, checked_at, fee_bps):
+    """Use actual native depth. A conservative sizing price is not a fill."""
+    if (
+        not _prepared_slot4_entry(entry, entry["session_id"])
+        or side not in ("BUY", "SELL")
+        or count <= 0
+        or count % native.lot_size
+    ):
+        raise ValueError("SLOT4_BOOK_SCOPE_MISMATCH")
+    price = _executable_book_price(
+        book,
+        "LANE_4",
+        entry["venue_native_id"],
+        native,
+        side,
+        count,
+        checked_at,
+        assignment=entry["n5_assignment"],
+    )
+    depth = PaperBookV1.from_okx_v1(
+        _one(json.loads(book["body"])), tick=native.tick_size, lot=native.lot_size
+    )
+    left, turnover = count, Decimal(0)
+    for level, size in depth.asks if side == "BUY" else depth.bids:
+        take = min(left, size)
+        turnover += take * level
+        left -= take
+        if not left:
+            break
+    # Slot 1 V2 rejects a non-representable VWAP instead of inventing a tick.
+    if left or price * count != turnover:
+        raise ValueError("SLOT4_BOOK_VWAP_NOT_REPRESENTABLE")
+    notional = turnover * native.contract_multiplier
+    return dict(
+        schema="slot4.shadow.book.v1",
+        book_sha256=book["sha256"],
+        checked_at_unix=checked_at,
+        side=side,
+        contracts=str(count),
+        price=str(price),
+        notional=str(notional),
+        fee=str(notional * Decimal(fee_bps) / 10000),
+    )
+
+
+def slot4_booking_digest_v1(proof, book, booked_at, cycle_id, fill_id):
+    """Check the same book again at the actual simulated booking boundary."""
+    if not (
+        proof["checked_at_unix"] <= booked_at
+        and proof["book_sha256"] == book["sha256"] == sha256(book["body"].encode()).hexdigest()
+    ):
+        raise ValueError("SLOT4_BOOK_BINDING_MISMATCH")
+    _fresh(
+        _one(json.loads(book["body"])),
+        book["received_at_unix"],
+        booked_at,
+        classify_live_best_bid_ask_freshness_v1,
+    )
+    return canonical_digest_v1(dict(proof=proof, booked_at=booked_at, cycle=cycle_id, fill=fill_id))
+
+
+def _slot4_check_fill(cycle, receipt, entry, book, native, side, count, checked_at):
+    evidence = _slot4_execution(
+        entry,
+        book,
+        native,
+        side,
+        count,
+        checked_at,
+        cycle["portfolio_snapshot"]["params"]["fee_rate_bps"],
+    )
+    fill = cycle["fill"]
+    price = Decimal(evidence["price"])
+    mark = Decimal(str(cycle["feature_regime"]["mark_price"]))
+    adverse = price - mark if side == "BUY" else mark - price
+    if not (
+        evidence == receipt["slot4_execution"]
+        and fill["slot4_execution_digest"]
+        == slot4_booking_digest_v1(
+            evidence, book, fill["booked_at_unix"], cycle["cycle_id"], cycle["fill_id"]
+        )
+        and fill["side"] == side
+        and Decimal(fill["quantity_contracts"]) == count
+        and Decimal(fill["quantity"]) == count * native.contract_multiplier
+        and Decimal(fill["reference_price"]) == Decimal(fill["mark_price"]) == mark
+        and Decimal(fill["fill_price"]) == Decimal(fill["simulated_fill_price"]) == price
+        and Decimal(fill["notional"]) == Decimal(evidence["notional"])
+        and Decimal(fill["fee"])
+        == Decimal(fill["fee_amount"])
+        == Decimal(evidence["fee"]).quantize(Decimal("0.00000001"), rounding=ROUND_HALF_EVEN)
+        and Decimal(fill["slippage_cost"])
+        == Decimal(fill["slippage_amount"])
+        == max(Decimal(0), adverse) * count * native.contract_multiplier
+    ):
+        raise ValueError("SLOT4_BOOK_FILL_MISMATCH")
     return price
 
 
@@ -1437,10 +1535,25 @@ class RankedShadowFirstPurchaseV1:
                 fill_book=book,
                 **(
                     {"liquidity_price": str(price)}
-                    if "liquidity_book" in entry
+                    if "liquidity_book" in entry and "slot4_execution" not in entry
                     else {"price": str(price)}
                 ),
                 checked_at_unix=now,
+                **(
+                    {
+                        "slot4_execution": _slot4_execution(
+                            entry,
+                            book,
+                            native,
+                            side,
+                            quantity,
+                            now,
+                            state.portfolio.model.params.fee_rate_bps,
+                        )
+                    }
+                    if "slot4_execution" in entry
+                    else {}
+                ),
                 opening_cycle_index=opening_index,
                 opening_fill_id=opening["fill_id"],
                 core_decision_id=replay.evidence.decision_id,
@@ -1740,6 +1853,17 @@ class RankedShadowFirstPurchaseV1:
                     raise ValueError("SHADOW_REENTRY_GENERATION_CHANGED")
                 _require_new_book(previous["ranked_shadow_exit"]["fill_book"], book)
                 entry.update(entry_action="REENTRY", previous_exit_fill_id=previous["fill_id"])
+            # Pin the method in the entry envelope. Never reinterpret
+            # an already open position or change methods on legacy re-entry.
+            if "slot4_position_session" in entry and (
+                not state.fill_ledger or "slot4_execution" in prior_entry
+            ):
+                proof = _slot4_execution(
+                    entry, book, native, side, qty, now, state.portfolio.model.params.fee_rate_bps
+                )
+                if (Decimal(proof["notional"]) + Decimal(proof["fee"])) * fx > entry_limit:
+                    raise ValueError("SLOT4_BOOK_BUDGET_EXCEEDED")
+                entry["slot4_execution"] = proof
         if json.loads(self.config.read_bytes()) != config:
             raise ValueError("SHADOW_FIRST_PURCHASE_CONFIG_CHANGED")
         if budget != ranked_shadow_slot_budget_v1(
@@ -1913,7 +2037,20 @@ def verified_exit_price_v1(cycle, opening, snapshot, previous_exit):
         receipt["checked_at_unix"],
         assignment=entry["n5_assignment"],
     )
-    model_price = "liquidity_book" in entry
+    if "slot4_execution" in entry:
+        _slot4_check_fill(
+            cycle,
+            receipt,
+            entry,
+            receipt["fill_book"],
+            native,
+            side,
+            contracts,
+            receipt["checked_at_unix"],
+        )
+    elif "slot4_execution" in receipt or "slot4_execution_digest" in fill:
+        raise ValueError("SHADOW_EXIT_UNEXPECTED_BOOK_METHOD")
+    model_price = "liquidity_book" in entry and "slot4_execution" not in entry
     if model_price:
         if "price" in receipt or Decimal(receipt["liquidity_price"]) != price:
             raise ValueError("SHADOW_EXIT_LIQUIDITY_PRICE_MISMATCH")
@@ -1931,8 +2068,11 @@ def verified_exit_price_v1(cycle, opening, snapshot, previous_exit):
         or Decimal(fill["fee_amount"]) != Decimal(fill["fee"])
         or Decimal(fill["slippage_amount"]) != Decimal(fill["slippage_cost"])
         or size * price != Decimal(fill["notional"])
-        or Decimal(fill["notional"]) * Decimal(snapshot["params"]["fee_rate_bps"]) / 10000
-        != Decimal(fill["fee"])
+        or (
+            "slot4_execution" not in entry
+            and Decimal(fill["notional"]) * Decimal(snapshot["params"]["fee_rate_bps"]) / 10000
+            != Decimal(fill["fee"])
+        )
     ):
         raise ValueError("SHADOW_EXIT_BOOK_PRICE_OR_FEE_MISMATCH")
     return None if model_price else price
@@ -2082,6 +2222,26 @@ def verify_ranked_first_purchase_v1(cycle):
             price_key = ranked_quote_key_v1("opening_book_usdt_per_base", quote)
             if "fill_book" in entry or price != Decimal(entry[price_key]):
                 return False
+        if "slot4_execution" in entry:
+            if not prepared_slot4:
+                return False
+            _slot4_check_fill(
+                cycle,
+                entry,
+                entry,
+                entry.get("fill_book") or entry["liquidity_book"],
+                sizing.applied_input.instrument,
+                entry["first_purchase_side"],
+                Decimal(entry["quantity_contracts"]),
+                p["checked_at_unix"],
+            )
+            fx = Decimal(value[ranked_quote_key_v1("usdc_per_usdt", quote)])
+            if (
+                Decimal(fill["notional"]) + Decimal(entry["slot4_execution"]["fee"])
+            ) * fx > Decimal(entry["entry_limit_usdc"]):
+                return False
+        elif "slot4_execution_digest" in fill:
+            return False
         if "fill_book" in entry:
             price = _check_book_fill(entry, sizing.applied_input.instrument, p["checked_at_unix"])
             notional = expected_base * price
@@ -2094,7 +2254,13 @@ def verify_ranked_first_purchase_v1(cycle):
                 Decimal(fill["mark_price"]) == Decimal(fill["reference_price"]) == mark
                 and Decimal(fill["fill_price"]) == Decimal(fill["simulated_fill_price"]) == price
                 and Decimal(fill["notional"]) == notional
-                and Decimal(fill["fee"]) == Decimal(fill["fee_amount"]) == fee
+                and Decimal(fill["fee"])
+                == Decimal(fill["fee_amount"])
+                == (
+                    fee.quantize(Decimal("0.00000001"), rounding=ROUND_HALF_EVEN)
+                    if "slot4_execution" in entry
+                    else fee
+                )
                 and Decimal(fill["slippage_amount"])
                 == Decimal(fill["slippage_cost"])
                 == max(Decimal(0), adverse) * expected_base

@@ -20,6 +20,8 @@ from src.ops.ranked_shadow_first_purchase_v1 import (
     _require_fresh_execution,
     _require_new_book,
     _retained_book,
+    _slot4_execution,
+    _slot4_check_fill,
     canonical_digest_v1,
     default_offline_replay_capital_context_v0,
     observe_ranked_entry_fx_v1,
@@ -220,7 +222,12 @@ def prepare_reversal(owner, state, market, distance, cycle_id):
     liquidity_price = _executable_book_price(
         book, lane, market.native_id, native, side, delta, now, assignment=selection.reference()
     )
-    if book_fill and not affordable_book_target(
+    execution = {}
+    if "slot4_execution" in entry:
+        execution["slot4_execution"] = _slot4_execution(
+            entry, book, native, side, delta, now, state.portfolio.model.params.fee_rate_bps
+        )
+    if (book_fill or execution) and not affordable_book_target(
         state.portfolio.snapshot(),
         market.canonical_id,
         mark,
@@ -233,7 +240,8 @@ def prepare_reversal(owner, state, market, distance, cycle_id):
     return dict(
         **parent,
         status="PRICED",
-        **({"price": str(liquidity_price)} if book_fill else {}),
+        **execution,
+        **({"price": str(liquidity_price)} if book_fill or execution else {}),
         decision_id=decision_id,
         side=side,
         position_before_contracts=str(signed),
@@ -419,8 +427,15 @@ def verify_reversal(cycle, opening, first, previous_book, before, previous_cycle
         ),
         Decimal(snap["policy"]["per_entry_notional_limit"]),
     )
+    if "slot4_execution" in entry:
+        _slot4_check_fill(
+            cycle, r, entry, r["fill_book"], native, side, contracts, r["checked_at_unix"]
+        )
+    elif "slot4_execution" in r or "slot4_execution_digest" in fill:
+        return False
     if "fill_book" in entry:
         limit = min(limit, Decimal("10"))
+    if "fill_book" in entry or "slot4_execution" in entry:
         if (
             r.get("price") != str(price)
             or Decimal(fill["fill_price"]) != price
