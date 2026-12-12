@@ -1,6 +1,8 @@
 """Opt-in handoff for isolated ranked Slot 2 Paper probes. No host activation."""
 
+from collections import deque
 from dataclasses import dataclass
+from threading import Lock
 import json
 from pathlib import Path
 
@@ -14,7 +16,9 @@ from src.ops.current_mf_n5_full_autonomy_occupied_lane_mv2_dp_decision_state_add
 from src.ops.exit_policy_producer_binding_v1.models_v1 import canonical_digest_v1
 from src.ops.first_entry_mark_clock_v2 import ENTRY_MARK_STATE_DIRECTORY
 from src.ops.full_core_live_path_composition_root_v1.natural_enter_cross_session_outcome_closure_v1.retention_v1 import (
+    canonical_bytes_v1,
     exclusive_v1,
+    fsync_dir_v1,
     immutable_json_v1,
 )
 from src.ops.p5_productive_layered_core_authority_seam_v1.occupied_mark_state_v1 import (
@@ -83,7 +87,9 @@ class Slot2PaperDdoHandoff:
 
     def publish(self, host, market, cycle, observer):
         """Freeze one observation batch. No ledger access and no claim of a fill."""
-        context = self._context()
+        return self._store(self._freeze(host, market, cycle, observer, self._context()))
+
+    def _freeze(self, host, market, cycle, observer, context):
         scope = read_occupied_scope_mark_snapshot_v1(host.cursor_root)
         mark = scope["mark"]
         if (
@@ -120,12 +126,26 @@ class Slot2PaperDdoHandoff:
             correlation=observer.capture_correlation_id,
             records=observer.captured_records,
         )
+        self._name(batch)
+        return canonical_bytes_v1(dict(batch=batch, digest=canonical_digest_v1(batch)))
+
+    def _store(self, raw):
+        record = json.loads(raw)
+        batch = record["batch"]
+        if batch["context"] != self._context() or record["digest"] != canonical_digest_v1(batch):
+            raise ValueError("SLOT2_DDO_BATCH_MISMATCH")
         name = self._name(batch)
         path = self.directory / "cycles" / name
         if path.is_symlink():
             raise ValueError("SLOT2_DDO_PATH_CHANGED")
-        record = dict(batch=batch, digest=canonical_digest_v1(batch))
+        # A previous attempt can fail after rename but before directory sync.
+        existing = path.exists()
         immutable_json_v1(path, record)
+        if existing:
+            for folder in (path.parent, self.directory, self.root):
+                fsync_dir_v1(folder)
+        if path.read_bytes() != raw:
+            raise ValueError("SLOT2_DDO_PACKET_READBACK_FAILED")
         return record["digest"]
 
     def _name(self, batch):
@@ -140,6 +160,19 @@ class Slot2PaperDdoHandoff:
             raise ValueError("SLOT2_DDO_CYCLE_MISMATCH")
         epoch = int(batch["capture"].rsplit(":", 1)[1])
         return f"{epoch:020d}-{canonical_digest_v1(cycle)}.json"
+
+    def _read_packet(self, path, context):
+        if path.is_symlink():
+            raise ValueError("SLOT2_DDO_PATH_CHANGED")
+        packet = json.loads(path.read_bytes())
+        batch = packet["batch"]
+        if (
+            packet["digest"] != canonical_digest_v1(batch)
+            or batch["context"] != context
+            or self._name(batch) != path.name
+        ):
+            raise ValueError("SLOT2_DDO_BATCH_MISMATCH")
+        return packet
 
     def drain(self):
         """One consumer per session. Resume unacknowledged packets in cycle order."""
@@ -157,16 +190,10 @@ class Slot2PaperDdoHandoff:
                 raise ValueError("SLOT2_DDO_PACKET_MISSING")
             for path in sorted(cycles.glob("*.json")):
                 ack = self.directory / "receipts" / path.name
-                if path.is_symlink() or ack.is_symlink():
+                if ack.is_symlink():
                     raise ValueError("SLOT2_DDO_PATH_CHANGED")
-                packet = json.loads(path.read_bytes())
+                packet = self._read_packet(path, context)
                 batch = packet["batch"]
-                if (
-                    packet["digest"] != canonical_digest_v1(batch)
-                    or batch["context"] != context
-                    or self._name(batch) != path.name
-                ):
-                    raise ValueError("SLOT2_DDO_BATCH_MISMATCH")
                 records = batch["records"]
                 ids = [r["record_id"] for r in records]
                 receipt = dict(
@@ -210,3 +237,68 @@ class Slot2PaperDdoHandoff:
                 immutable_json_v1(ack, receipt)
                 completed.append(receipt)
         return completed
+
+    def missing_decisions(self):
+        """Audit a closed probe against independent Paper outcomes, never invent lost rows."""
+        context = self._context()
+        expected = set()
+        for path in (self.root / "public").glob("*/result.json"):
+            result = json.loads(path.read_bytes())
+            if result["status"] in ("WAIT", "NET_REVERSAL_BOOKED") and result.get("decision_id"):
+                expected.add(result["decision_id"])
+        for path in (self.root / "confirmations").glob("*.json"):
+            confirm = json.loads(path.read_bytes())
+            if (
+                confirm["lane"] != context["lane"]
+                or confirm["session"] != context["session"]
+                or confirm["native_id"] != context["instrument"]
+            ):
+                raise ValueError("SLOT2_DDO_FOREIGN_CONFIRMATION")
+            expected.add(confirm["decision_id"])
+        for path in (self.directory / "cycles").glob("*.json"):
+            batch = self._read_packet(path, context)["batch"]
+            expected.discard(batch["decision"])
+        return sorted(expected)
+
+
+class Slot2PaperDdoBuffer:
+    """One Paper producer and one separate consumer. RAM acceptance is not a durable ACK."""
+
+    def __init__(self, handoff, *, capacity):
+        if type(capacity) is not int or capacity < 1:
+            raise ValueError("SLOT2_DDO_CAPACITY_REQUIRED")
+        self.handoff = handoff
+        self._context = handoff._context()
+        self._capacity = capacity
+        self._items = deque()
+        self._consumer = Lock()
+        self.gaps = 0
+
+    @property
+    def pending(self):
+        return len(self._items)
+
+    def offer(self, host, market, cycle, observer):
+        """Never wait for consumer I/O. Report every rejected decision to the caller."""
+        decision = cycle.replay.evidence.decision_id
+        if self.pending >= self._capacity:
+            reason = "BUFFER_FULL"
+        else:
+            try:
+                raw = self.handoff._freeze(host, market, cycle, observer, self._context)
+            except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+                reason = f"CAPTURE_REJECTED:{type(exc).__name__}"
+            else:
+                self._items.append(raw)
+                return dict(status="BUFFERED", decision=decision, authority="NONE")
+        self.gaps += 1
+        return dict(status="OBSERVATION_GAP", decision=decision, reason=reason, authority="NONE")
+
+    def persist_one(self):
+        """Consumer only. Keep the oldest packet on any error, including ENOSPC."""
+        with self._consumer:
+            if not self._items:
+                return None
+            digest = self.handoff._store(self._items[0])
+            self._items.popleft()
+            return digest

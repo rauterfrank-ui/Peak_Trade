@@ -126,7 +126,13 @@ Die Handelsentscheidung ist über das L10-Siegel und die ursprüngliche Entschei
 
 Die [Slot-2-Übergabe](../../../src/ops/bounded_peaktrade_system_composition_v1/slot2_paper_ddo_v1.py) speichert je ausgewertetem Positionszyklus ein unveränderliches Paket unter `slot2-ddo/cycles`. Das Paket bindet den ursprünglichen Positionsbezug, die Markquelle, die Entscheidungs-ID und das L10-Siegel an die DDO-Einträge. Es hat keine Buchungswirkung. Ein separater Leser verarbeitet die Pakete in Zyklusfolge. Er prüft das Journal auch bei vorhandenen Quittungen und quittiert neue Pakete in `slot2-ddo/receipts` erst nach dem Wiederlesen. Bei Abbruch zwischen Einträgen kann der Leser die Originale idempotent nachreichen.
 
-Die Tests halten den Schreiber nach dem ersten Eintrag an und lassen die nächste Entscheidung bis zur simulierten Bestätigung laufen. Sie prüfen außerdem einen manipulierten Siegelbezug, einen Eintrag aus einem fremden Zyklus und ein verkürztes Journal. Der reguläre Paper-Treiber ist noch unverändert. Das Schreiben des Übergabepakets selbst ist synchron. Speicherplatzmangel, längerer Rückstau und ein Abbruch vor dauerhafter Paketübergabe bleiben eigene Fehlerfälle.
+Die Tests halten den Schreiber nach dem ersten Eintrag an und lassen die nächste Entscheidung bis zur simulierten Bestätigung laufen. Sie prüfen außerdem einen manipulierten Siegelbezug, einen Eintrag aus einem fremden Zyklus und ein verkürztes Journal. Der reguläre Paper-Treiber ist noch unverändert.
+
+### Rückstau in der isolierten Slot-2-Probe
+
+Der direkte Aufruf von `publish` bleibt synchron. Alternativ friert `Slot2PaperDdoBuffer.offer` die Beobachtung nach dem Positionszyklus im Arbeitsspeicher ein. Der Aufrufer liest dafür den Scope und bindet das Paket an die Entscheidung. Er wartet auf keinen DDO-Schreibvorgang. Ein einzelner Produzent und ein getrennter Schreiber verwenden einen nach Paketanzahl begrenzten Puffer. `BUFFERED` bestätigt nur die Aufnahme in den Puffer. Bei Überlauf oder fehlender Bindung meldet der Aufrufer `OBSERVATION_GAP` mit Grund und Entscheidungs-ID. Kein älteres Paket wird verdrängt.
+
+Der Schreiber entfernt das älteste Paket erst nach erfolgreichem Speichern und Wiederlesen mit `persist_one`. Bei Platzmangel bleibt es zur Wiederholung im Speicher. Erst `drain` prüft die Einträge im Journal und quittiert sie. Nach einem Prozessabbruch zählt `missing_decisions` anhand vorhandener Paper-Ergebnisse und Umkehrbestätigungen die Entscheidungen ohne Paket auf. Das prüft die Abdeckung der Paketübergabe. Verlorene Originaldaten können daraus nicht wiederhergestellt werden. Die Probe simuliert Platzmangel am DDO-Speicher. Ein Ausfall des Paper-Kontospeichers ist nicht abgedeckt.
 
 ## Shadow-Test auf Slot 4
 

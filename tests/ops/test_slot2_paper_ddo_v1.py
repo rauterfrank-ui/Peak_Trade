@@ -177,3 +177,117 @@ def test_restart_after_partial_write_while_slot2_keeps_trading(tmp_path, monkeyp
     scenario.test_slot2_alone_from_published_n5_through_paper_host(
         tmp_path, monkeypatch, capsys, "funding-gap-" + side
     )
+
+
+@pytest.mark.usefixtures("n1_path_reservation")
+@pytest.mark.parametrize("failure", ["before_write", "after_rename", "full", "unbound", "restart"])
+def test_slow_ddo_storage_does_not_gate_slot2_confirmation(tmp_path, monkeypatch, capsys, failure):
+    import errno
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from src.ops.bounded_peaktrade_system_composition_v1.slot2_paper_ddo_v1 import (
+        Slot2PaperDdoBuffer,
+        Slot2PaperDdoHandoff,
+    )
+    from src.ops.full_core_live_path_composition_root_v1.natural_enter_cross_session_outcome_closure_v1 import (
+        retention_v1 as retention,
+    )
+
+    exercise = scenario.verify_scope_gap
+
+    def probe(root, start, capture, patch, direction):
+        original = scenario.paper.ZkpPaperContinuationV1._cycle
+        writing, release = Event(), Event()
+        sync, write = retention.fsync_dir_v1, retention.durable_bytes_v1
+        queue = buffer = worker = None
+        reports, records = [], []
+
+        def stall():
+            writing.set()
+            assert release.wait(20)
+            raise OSError(errno.ENOSPC, "simulated full DDO storage")
+
+        def write_packet(path, raw):
+            if queue and path.parent == queue.directory / "cycles" and failure != "after_rename":
+                stall()
+            write(path, raw)
+
+        def sync_directory(path):
+            if queue and path == queue.directory / "cycles" and failure == "after_rename":
+                stall()
+            sync(path)
+
+        def observe(host, market, *args, **kwargs):
+            nonlocal queue, buffer, worker
+            observer = DdoCaptureBindingV0(ledger_path=None)
+            with patch.context() as local:
+                local.setattr(
+                    core, "build_productive_ddo_capture_binding_v1", lambda **kw: observer
+                )
+                cycle = original(host, market, *args, **kwargs)
+            if queue is None:
+                queue = Slot2PaperDdoHandoff.for_session(host)
+                buffer = Slot2PaperDdoBuffer(queue, capacity=1 if failure == "full" else 2)
+            elif failure == "unbound":
+                observer.clear_cycle_observations()
+            report = buffer.offer(host, market, cycle, observer)
+            reports.append(report)
+            assert report["authority"] == "NONE"
+            if report["status"] == "BUFFERED":
+                records.extend(observer.captured_records)
+                observer.clear_cycle_observations()
+            if worker is None:
+                worker = pool.submit(buffer.persist_one)
+                assert writing.wait(10)
+            return cycle
+
+        patch.setattr(scenario.paper.ZkpPaperContinuationV1, "_cycle", observe)
+        with ThreadPoolExecutor(max_workers=1) as pool, patch.context() as io:
+            io.setattr(retention, "durable_bytes_v1", write_packet)
+            io.setattr(retention, "fsync_dir_v1", sync_directory)
+            try:
+                exercise(root, start, capture, patch, direction)
+                (confirmation,) = (root / "confirmations").glob("*.json")
+                receipt = confirmation.read_bytes()
+                assert (
+                    len(reports) == 2
+                    and reports[-1]["decision"] == json.loads(receipt)["decision_id"]
+                )
+                assert not worker.done() and not (queue.directory / "receipts").exists()
+            finally:
+                release.set()
+            with pytest.raises(OSError) as exc:
+                worker.result(timeout=5)
+            assert exc.value.errno == errno.ENOSPC
+        assert len(list((queue.directory / "cycles").glob("*.json"))) == int(
+            failure == "after_rename"
+        )
+        rejected = failure in {"full", "unbound"}
+        assert buffer.gaps == int(rejected) and buffer.pending == 2 - int(rejected)
+        if rejected:
+            assert reports[-1]["status"] == "OBSERVATION_GAP"
+            assert reports[-1]["reason"] == (
+                "BUFFER_FULL" if failure == "full" else "CAPTURE_REJECTED:ValueError"
+            )
+        assert buffer.persist_one()
+        if failure == "restart":
+            # Only the first packet made it to disk before we lost the in-memory producer.
+            buffer = Slot2PaperDdoBuffer(queue, capacity=2)
+        while buffer.pending:
+            assert buffer.persist_one()
+        assert buffer.persist_one() is None
+        recovered = Slot2PaperDdoHandoff(queue.root, queue.profile_digest)
+        lost = rejected or failure == "restart"
+        assert recovered.missing_decisions() == ([reports[-1]["decision"]] if lost else [])
+        done = recovered.drain()
+        assert [x["decision"] for x in done] == [r["decision"] for r in reports[: 1 if lost else 2]]
+        assert recovered.drain() == [] and confirmation.read_bytes() == receipt
+        if failure != "restart":
+            restored = AppendOnlyDdoLedgerV0(queue.ledger_path).read_all()
+            assert [dict(r) for r in restored[-len(records) :]] == records
+
+    monkeypatch.setattr(scenario, "verify_scope_gap", probe)
+    scenario.test_slot2_alone_from_published_n5_through_paper_host(
+        tmp_path, monkeypatch, capsys, "funding-gap-short"
+    )
