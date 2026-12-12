@@ -191,8 +191,41 @@ def test_real_failure_memory_changes_next_search_before_engine(measured_session,
     assert len(measured_next) == 1
 
 
-def test_archive_idempotence_and_exact_meta_in_new_process(measured_session):
-    _, _, archive, result, _, seen, output = measured_session
+@pytest.fixture(scope="module")
+def offline_meta_session(measured_session, tmp_path_factory):
+    provider, request, _, _, champion, _, _ = measured_session
+    root = tmp_path_factory.mktemp("offline_meta_session")
+    seen = []
+    provider = replace(
+        provider,
+        measurement_observer=seen.append,
+        context=replace(
+            provider.context,
+            observed_surface="UNOBSERVED",
+            gap_dimensions=(),
+            allow_unmeasured_reality_gap=True,
+            experiment_memory_store=CanonicalExperimentMemoryStoreV1(root / "memory"),
+            failure_memory_store=CanonicalFailureMemoryStoreV1(root / "failures"),
+            reality_gap_store=CanonicalRealityGapStoreV1(root / "gaps"),
+        ),
+    )
+    archive = NativeResearchExecutionArchiveV1(root / "archive")
+    result = _step(provider, request, archive)
+    return provider, request, archive, result, champion, seen, root
+
+
+def test_shadow_archive_is_excluded_from_regular_meta(measured_session):
+    _, _, archive, previous, *_ = measured_session
+    with pytest.raises(ValueError, match="TEST_MODE_EVIDENCE_EXCLUDED_FROM_LEARNING"):
+        build_meta_learning_from_research_results_v1(
+            [archive.get(previous.artifact_id).next_meta_input],
+            created_at="2026-08-18T22:00:00Z",
+            policy=canonical_meta_learning_policy_v1(),
+        )
+
+
+def test_archive_idempotence_and_exact_meta_in_new_process(offline_meta_session):
+    _, _, archive, result, _, seen, output = offline_meta_session
     assert archive.append(result.execution, seen[0].receipt) == result.artifact_id
     later = build_meta_learning_from_research_results_v1(
         [result.execution.next_meta_input],
@@ -223,8 +256,8 @@ print(json.dumps(canonical_record_payload_v1(meta),sort_keys=True))
     (output / "later_meta_fresh_process.json").write_text(json.dumps(replay, indent=2) + "\n")
 
 
-def test_resume_reads_archived_numerical_evidence(measured_session):
-    provider, request, archive, previous, _, _, output = measured_session
+def test_resume_reads_archived_numerical_evidence(offline_meta_session):
+    provider, request, archive, previous, _, _, output = offline_meta_session
     template = replace(provider.context.identity_template, seed=56)
     resumed = replace(
         provider,

@@ -139,6 +139,17 @@ def read_delivery(folder, run_id, revision):
     if not bars["volume"].map(math.isfinite).all():
         raise ValueError("INVALID_SOURCE_VOLUME")
     bars = materialize_volatility_estimate_on_bars_v1(bars).bars
+    tail = bars.index[-21:]
+    rows_by_open = {int(t.timestamp()) * 1000 - 60_000 for t in tail}
+    pages = []
+    for page in manifest["pages"]:
+        if page["name"].startswith("mark_p"):
+            raw = (folder / page["name"]).read_text()
+            if any(int(row[0]) in rows_by_open for row in json.loads(raw)["data"]):
+                pages.append({"page": page, "raw": raw})
+    bars.attrs["regime_mark_reference"] = dict(
+        instrument=INSTRUMENT, manifest=manifest, pages=pages, end_close=tail[-1].isoformat()
+    )
     return manifest, bars
 
 
@@ -341,6 +352,14 @@ def run_research(bars, manifest, output, *, evidence_class, previous=None, previ
     result["evaluation"] = evaluation
     result["follow_up_status"] = "HELD_BY_EVALUATION"
     new_ids = [first.artifact_id, second.artifact_id]
+    previous_reference = (
+        read_v1(previous / "result.json").get("mark_reference") if previous else None
+    )
+    if "regime_mark_reference" in bars.attrs:
+        result["mark_reference"] = {
+            **bars.attrs["regime_mark_reference"],
+            "source_class": evidence_class,
+        }
     if evaluation["mechanism_status"] == "PASS":
         meta_time = now()
         follow = run_native_research_session_step_v1(
@@ -348,6 +367,7 @@ def run_research(bars, manifest, output, *, evidence_class, previous=None, previ
             provider=replace(provider, context=replace(ctx, created_at=now())),
             prior_artifact_ids=tuple(new_ids),
             continuation_artifact_ids=tuple(new_ids),
+            regime_followup_inputs={"reference": previous_reference},
             campaign_history=tuple(history.values()),
             meta_policy=canonical_meta_learning_policy_v1(),
             meta_created_at=meta_time,
@@ -356,6 +376,13 @@ def run_research(bars, manifest, output, *, evidence_class, previous=None, previ
         result["follow_up_status"] = follow.status
         result["follow_up_hypothesis"] = None
         if follow.artifact_id:
+            from src.experiments.canonical_regime_aware_evaluation_v1 import read_sl08_reference
+
+            record = archive.get(follow.artifact_id).next_meta_input.research_loop_record
+            if record["experiment_record"]["regime_results"].get("start_high_vol"):
+                result["sl08_start_reference"] = read_sl08_reference(
+                    ctx.experiment_memory_store, record["selected_experiment_id"]
+                )
             new_ids.append(follow.artifact_id)
             result["follow_up_hypothesis"] = archive.get(
                 follow.artifact_id
