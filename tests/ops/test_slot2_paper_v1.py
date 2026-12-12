@@ -56,6 +56,11 @@ def files(root):
         "expired-after-booking",
         "funding-long",
         "funding-short",
+        "funding-handoff-long",
+        "funding-handoff-short",
+        "funding-stale-long",
+        "funding-boundary-short",
+        "funding-stop-short",
         "funding-pair-long",
         "funding-pair-short",
         "funding-negative-long",
@@ -361,6 +366,8 @@ def test_slot2_alone_from_published_n5_through_paper_host(
 
     if interruption == "long-held-position":
         verify_long_held_position(root, start, capture, monkeypatch)
+    elif funding_variant in ("handoff", "stale", "stop", "boundary"):
+        verify_settlement_handoff(root, start, capture, monkeypatch, direction, funding_variant)
     elif funding_variant == "pair":
         verify_two_funding_reversal(root, start, capture, monkeypatch, direction)
     elif funding_case:
@@ -579,10 +586,112 @@ def verify_long_held_position(root, start, capture, monkeypatch):
     assert results == [
         "WAIT",
         "FUNDING_BOOKED",
+        "WAIT",  # Post-settlement decision on the same fresh packet.
         "WAIT",
         "NET_REVERSAL_BOOKED",
         "WAITING_FOR_NEW_MARK",
     ]
+
+
+def verify_settlement_handoff(root, start, capture, monkeypatch, direction, variant):
+    """Send one N1 switch in the settlement packet, then repeat its Mark."""
+    observe = markets._observations
+    opening_path = root / "opening-fill.json"
+    packets = []
+    statuses = []
+    switch = None
+    wall = paper.time
+    original_step = paper.ZkpPaperContinuationV1.step_v1
+
+    def observed(step, **inputs):
+        nonlocal switch
+        if opening_path.exists():
+            if len(packets) == 1:
+                step = 28
+            else:
+                if switch is None:
+                    switch = markets._against_position(
+                        root / "flat-entry-mark-v2/LANE_2", direction
+                    )
+                if len(packets) == 2:
+                    step = 29 if variant == "boundary" else 30
+                else:
+                    step = 30 if variant == "handoff" else 34
+                inputs["price"] = switch
+        return observe(step, **inputs)
+
+    def reader(stack, policy, slot, *, funding_reader):
+        def read(*, label, output, previous_market):
+            assert len(packets) < 4
+            packets.append(output)
+            monkeypatch.setattr(paper, "time", wall)
+            return capture(
+                policy, label=label, output=output, slot=slot, funding_reader=funding_reader
+            )
+
+        return read
+
+    def step_and_check(session, market, **kwargs):
+        result = original_step(session, market, **kwargs)
+        statuses.append(result["status"])
+        if result["status"] == "FUNDING_BOOKED":
+            assert len(session.fills) == 1 and len(packets) == 2
+            assert result["terms"]["position_side"] == ("long" if direction == 1 else "short")
+            if variant == "stale":
+                monkeypatch.setattr(paper, "time", lambda: wall() + 6)
+            if variant == "stop":
+                (root / "STOP").touch()
+        if result["status"] == "WAITING_FOR_NEW_MARK":
+            assert len(session.fills) == 2
+            (root / "STOP").touch()
+        return result
+
+    monkeypatch.setattr(markets, "_observations", observed)
+    monkeypatch.setattr(paper, "_occupied_market_reader", reader)
+    monkeypatch.setattr(paper.ZkpPaperContinuationV1, "step_v1", step_and_check)
+    monkeypatch.setattr(paper, "sleep", lambda _: None)
+    assert solo.main(start) == 0
+    receipt = json.loads((packets[1] / "funding-result.json").read_bytes())
+    assert receipt["status"] == "FUNDING_BOOKED"
+    opening = json.loads(opening_path.read_bytes())
+    closeout = json.loads((root / "closeout.json").read_bytes())
+    assert receipt["terms"]["episode_id"] == opening["episode_id"]
+    assert receipt == closeout["last_funding"]
+    assert len(files(root / "funding")) == 1
+    if variant == "stop":
+        assert statuses == ["WAIT", "FUNDING_BOOKED"]
+        assert closeout["last_booking"] == opening
+        assert not files(root / "reversals")
+        return
+    if variant == "boundary":
+        mark = json.loads((packets[1] / "mark.json").read_bytes())["data"][0]
+        assert int(mark["ts"]) == receipt["terms"]["event_time_unix"] * 1000
+        assert json.loads((packets[1] / "result.json").read_bytes()) == receipt
+        assert len(packets) == 4
+    elif variant == "stale":
+        rejected = json.loads((packets[1] / "result.json").read_bytes())
+        assert rejected["status"] == "BLOCKED" and "STALE" in rejected["reason"]
+        assert len(packets) == 4
+    else:
+        assert len(packets) == 3
+    assert statuses == ["WAIT", "FUNDING_BOOKED", "NET_REVERSAL_BOOKED", "WAITING_FOR_NEW_MARK"]
+    switched = packets[-2]
+    result = json.loads((switched / "result.json").read_bytes())
+    assert result == closeout["last_booking"]
+    assert result["previous_episode_id"] == opening["episode_id"]
+    assert result["fill"]["side"] == ("SELL" if direction == 1 else "BUY")
+    assert result["accounting"]["funding_pnl"] == receipt["amount_usdt"]
+    assert result["accounting"]["fill_count"] == 2
+    assert result["orders_sent"] == result["permits_created"] == 0
+    assert len(files(root / "reversals")) == len(files(root / "confirmations")) == 1
+    cards = root / "instrument-cards/LANE_2/versions"
+    decisions = [json.loads(path.read_bytes())["body"] for path in cards.glob("*/decision.json")]
+    (card,) = [c for c in decisions if c.get("master_v2") and c["master_v2"]["decision"] == result]
+    assert (
+        card["budget"]["original_snapshot"]["accounting"]["funding_pnl"] == receipt["amount_usdt"]
+    )
+    assert card["source_capture_ids"]["mark"] == f"{root.name}:{switched.name}:mark"
+    assert card["source_capture_ids"]["book"] == f"{root.name}:{switched.name}:book"
 
 
 def verify_two_funding_reversal(root, start, capture, monkeypatch, direction):
@@ -637,6 +746,10 @@ def verify_two_funding_reversal(root, start, capture, monkeypatch, direction):
             index = len(session.accounting.funding_events)
             result = actual_step(session, market, **kwargs)
             after = session.accounting.portfolio_state().to_dict()
+            if result["status"] == "WAIT":
+                assert index == 1 and before == after
+                assert list(session.accounting.funding_events) == event_ids[:1]
+                return result
             assert result["status"] == "FUNDING_BOOKED"
             assert list(session.accounting.funding_events) == event_ids[: index + 1]
             for field in ("equity", "funding_pnl"):

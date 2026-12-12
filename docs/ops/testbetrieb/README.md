@@ -100,6 +100,14 @@ Der [Paper-Host](../../../src/ops/bounded_peaktrade_system_composition_v1/zkp_pa
 
 Die [Offline-Tests für Buchpreis und Wiederaufnahme](../../../tests/ops/test_slot2_paper_reversal_v1.py) decken beide Richtungen, vorteilhafte und nachteilige Preise, veränderte Belege und doppelte Vorlage ab. Der Quellstand und das Sitzungsprofil bleiben gebunden. Alte Sitzungen werden nicht umgeschrieben. Die Versorgung von N1 bei fehlenden Funding-Daten bleibt ein eigener Prüfpunkt.
 
+### Slot 2 · Übergabe nach bestätigtem Funding
+
+Bei einer offenen Position im per Ranking gebundenen Slot 2 verarbeitet der [Paper-Treiber](../../../scripts/ops/run_zkp_lane1_paper_v1.py) zuerst alle fälligen Abrechnungen auf der bisherigen Episode. Nach bestätigter Buchung prüft er Episode, Auswahl und Funding-Periode. Er speichert die Abrechnungsquittung im Abrufordner unter `funding-result.json`. Das Kontojournal bleibt maßgeblich.
+
+Ein Mark nach dem letzten Abrechnungszeitpunkt darf im selben Durchlauf genau einmal zur Positionsführung zurück. Die Instrumentkarte validiert dieselben Originaldaten erneut und liest das Budget aus dem Konto nach Funding. Erst dann bewertet N1 den Mark. Der Ersteinstieg bleibt außen vor. Ein Mark am Stichtag selbst, ein abgelaufenes Paket, ein Stoppsignal oder ein beendetes Fenster erlauben keine zweite Verarbeitung. Ein möglicher Fill benötigt weiterhin seine eigene Prüfung. Das abschließende Paketergebnis steht bei regulärem Abschluss in `result.json`.
+
+Die [Offline-Tests](../../../tests/ops/test_slot2_paper_v1.py) prüfen beide Umkehrrichtungen, Halten, Grenzzeit, Ablauf, Stopp, Wiederholung und Wiederaufnahme. Nach einem Prozessabbruch liest der Host die gebuchte Abrechnung wieder ein und fordert im regulären Ablauf neue Daten an. Er holt keine veralteten Ausführungen nach. Der Umgang mit fehlenden Funding-Belegen vor der Abrechnung bleibt getrennt.
+
 ## Shadow-Test auf Slot 4
 
 [Eigenständige Kette und Offline-Prüfung](shadow/slot-4/v1/Slot-4-Referenz.md) für das in der Sitzung vorbereitete Ranking-Instrument.

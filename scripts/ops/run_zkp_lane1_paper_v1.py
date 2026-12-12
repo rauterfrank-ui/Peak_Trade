@@ -28,6 +28,9 @@ from src.ops.bounded_peaktrade_system_composition_v1.paper_market_liquidity_v1 i
     collect_public_paper_sources_v1,
     retain_public_paper_sources_v1,
 )
+from src.ops.bounded_peaktrade_system_composition_v1.slot2_paper_reversal_v1 import (  # noqa: E402
+    slot2_book_required_v1,
+)
 from src.ops.nonlive_mark_timing_v1 import observe_nonlive_mark_v1  # noqa: E402
 from src.ops.bounded_peaktrade_system_composition_v1.xperp_paper_episode_outcome_v1 import (  # noqa: E402
     seal_xperp_paper_archive_v1,
@@ -397,6 +400,30 @@ class _WindowEnded(ValueError):
     pass
 
 
+def _slot2_after_funding(occupied, market, receipt, cards, folder, fill_clock):
+    """Offer this capture once to the occupied owner after the original funding readback."""
+    terms = receipt["terms"]
+    if (
+        occupied.last_funding is None
+        or receipt != dict(occupied.last_funding, **market.funding_evidence())
+        or terms["episode_id"] != occupied.episode.identity.episode_id
+        or terms["binding_digest"] != occupied.bound.selection_integrity_digest
+        or terms["event_time_unix"] != market.previous_funding_unix
+        or occupied.funding_time != market.trade_deadline
+    ):
+        raise ValueError("SLOT2_FUNDING_HANDOFF_MISMATCH")
+    # Keep settlement separate even if the subsequent card or decision is blocked.
+    immutable_json_v1(folder / "funding-result.json", receipt)
+    if market.market_event_unix <= terms["event_time_unix"]:
+        return receipt
+    # Revalidate the original bytes at consumption and project the post-settlement
+    # budget. Never complete the decision against the pre-settlement card.
+    card = cards.update_v1(market, now=fill_clock())
+    if card["budget"]["status"] != "BOUND" or fill_clock() >= card["valid_until_unix"]:
+        raise ValueError("SLOT2_POST_FUNDING_CARD_UNAVAILABLE")
+    return occupied.step_v1(market, clock=fill_clock)
+
+
 def _drive(
     root,
     market,
@@ -474,6 +501,15 @@ def _drive(
                         result = (occupied or opening).step_v1(
                             market, clock=fill_clock, **opening_kwargs
                         )
+                        if (
+                            occupied is not None
+                            and result["status"] == "FUNDING_BOOKED"
+                            and slot2_book_required_v1(occupied.slot)
+                            and occupied.profile.get("ranked_config") is not None
+                        ):
+                            result = _slot2_after_funding(
+                                occupied, market, result, cards, folder, fill_clock
+                            )
                     if review is not None:
                         result = dict(result, entry_review=review)
                     if (
