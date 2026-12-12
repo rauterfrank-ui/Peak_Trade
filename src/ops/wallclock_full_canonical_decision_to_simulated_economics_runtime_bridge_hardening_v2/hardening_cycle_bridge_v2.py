@@ -1160,6 +1160,37 @@ def run_hardened_bridge_cycle_v2(
                 state.card_confirmation = None
                 raise
             except (ValueError, KeyError, TypeError, ArithmeticError, IndexError) as exc:
+                # Slot 4 has already accepted the new mark. A late card must
+                # not discard the previous minute finalized by that mark.
+                # This path always defers, so the normal G17 ingest below
+                # cannot consume the close a second time.
+                host = state.typed_volatility_cmc_binding_host
+                if (
+                    str(exc) == "SHADOW_CARD_WINDOW_MINUTE_MISMATCH"
+                    and ranked_entry.assignment.lane_id == "LANE_4"
+                    and ranked_entry.assignment.supports_net_reversal(session_id)
+                    and swap_acceptance.strategy_advance_allowed
+                    and host is not None
+                    and not state.ranked_card_history_pending
+                    and host.producer.history.bound_instrument_key
+                    == InstrumentObservationKeyV1(
+                        finalized_pt1m_venue, key.canonical_instrument_id, key.venue_instrument_id
+                    )
+                    and finalized_pt1m_mark_sample is None
+                    and finalized_pt1m_mark_price is not None
+                    and finalized_pt1m_transport is not None
+                    and finalized_pt1m_event_time_unix_seconds
+                    == int(ranked_swap_observation.market_event_unix // 60) * 60 - 60
+                ):
+                    host.producer.ingest_finalized_pt1m_mark_sample_v1(
+                        venue=finalized_pt1m_venue,
+                        canonical_instrument_id=key.canonical_instrument_id,
+                        venue_instrument_id=key.venue_instrument_id,
+                        event_time_unix_seconds=finalized_pt1m_event_time_unix_seconds,
+                        mark_price=finalized_pt1m_mark_price,
+                        transport=finalized_pt1m_transport,
+                        is_final=True,
+                    )
                 _defer_flat_card_entry(
                     state,
                     {"lane_id": ranked_entry.assignment.lane_id, "reasons": []},
@@ -2043,7 +2074,9 @@ def run_hardened_bridge_cycle_v2(
             )
             if swap_purchase["status"] == "PLAN_BOUND":
                 entry = swap_purchase["entry"]
-                if "fill_book" in entry:
+                if "slot4_execution" in entry:
+                    book_fill_price = Decimal(entry["slot4_execution"]["price"])
+                elif "fill_book" in entry:
                     book_fill_price = Decimal(entry["opening_book_usdt_per_base"])
                 intended_dict.update(
                     intended_side=swap_purchase["envelope"]["side"].upper(),
@@ -2173,6 +2206,41 @@ def run_hardened_bridge_cycle_v2(
                     state.ranked_confirmed_entry_budget = None
                 raise
         fill_id = make_scoped_id("fill", intent_id, mark, qty, side)
+    booking = {}
+    if fill_id is not None:
+        for receipt in ((swap_purchase or {}).get("entry"), reversal, swap_exit):
+            if receipt and "slot4_execution" in receipt:
+                from src.ops.ranked_shadow_first_purchase_v1 import slot4_booking_digest_v1
+
+                proof = receipt["slot4_execution"]
+                book = receipt.get("fill_book") or receipt["liquidity_book"]
+                booked_at = ranked_entry.clock()
+                try:
+                    if (
+                        booking
+                        or not ranked_entry.assignment.supports_net_reversal(session_id)
+                        or ranked_entry.assignment.lane_id != "LANE_4"
+                        or proof["side"] != side
+                        or Decimal(proof["price"]) != book_fill_price
+                        or Decimal(proof["notional"]) != qty * book_fill_price
+                        or Decimal(proof["fee"])
+                        != qty * book_fill_price * state.portfolio.model.params.fee_rate_bps / 10000
+                        or (
+                            ranked_entry.session_ends_at is not None
+                            and booked_at >= ranked_entry.session_ends_at
+                        )
+                    ):
+                        raise ValueError("SLOT4_BOOK_EXECUTION_MISMATCH")
+                    booking = dict(
+                        booked_at_unix=booked_at,
+                        slot4_execution_digest=slot4_booking_digest_v1(
+                            proof, book, booked_at, cycle_id, fill_id
+                        ),
+                    )
+                except (ValueError, KeyError, TypeError, ArithmeticError):
+                    if swap_purchase is not None and swap_purchase["status"] == "PLAN_BOUND":
+                        state.ranked_confirmed_entry_budget = None
+                    raise
     fill_obj = state.portfolio.apply_intended_action(
         instrument_id=state.instrument_id,
         side=side,
@@ -2181,6 +2249,7 @@ def run_hardened_bridge_cycle_v2(
         intent_id=intent_id,
         fill_id=fill_id,
         book_fill_price=book_fill_price,
+        **({"slot4_book_fee": True} if booking else {}),
     )
     after_hash = portfolio_state_hash(state.portfolio.snapshot())
     if fill_obj is not None:
@@ -2251,7 +2320,9 @@ def run_hardened_bridge_cycle_v2(
         if reversal is not None and reversal["status"] == "PRICED":
             reversal.update(status="FILLED", fill_id=fill_id)
             state.exit_policy_binding.entry_price = float(fill_obj.fill_price)
-            state.exit_policy_binding.entry_event_time = event_ts_unix
+            state.exit_policy_binding.entry_event_time = booking.get(
+                "booked_at_unix", event_ts_unix
+            )
             state.exit_policy_binding.entry_trading_epoch = state.trading_epoch
             state.exit_policy_binding.existing_position_side = "short" if side == "SELL" else "long"
             fill_dict.update(
@@ -2261,6 +2332,7 @@ def run_hardened_bridge_cycle_v2(
                 quote_currency=ranked_entry.assignment.instrument.quote_currency,
                 settlement_currency=ranked_entry.assignment.instrument.settlement_currency,
             )
+        fill_dict.update(booking)
         state.fill_ledger.append(dict(fill_dict))
 
     if geometry_acceptance is not None:

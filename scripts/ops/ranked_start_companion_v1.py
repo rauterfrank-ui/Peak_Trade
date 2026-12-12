@@ -234,6 +234,11 @@ class RankedStartCompanion:
             args["--confirm-token-file"],
             "--instrument",
             cfg["native_instrument_id"],
+            *(
+                ("--shadow-restart-authorization", args["--restart-authorization"])
+                if cfg["lane"] == "LANE_4" and "--restart-authorization" in args
+                else ()
+            ),
         )
         invoke(
             AUTH,

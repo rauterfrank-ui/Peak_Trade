@@ -6,7 +6,7 @@ Pure offline model. Never submits orders or mutates broker state.
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_EVEN
 from typing import Any, Mapping, Optional
 
 from src.ops.integrated_paper_shadow_observation_session_v1.simulated_economics_round_trip_ledger_v1 import (
@@ -218,6 +218,7 @@ class SimulatedPortfolioEconomicsModelV1:
         mark_price: Decimal,
         observability_context: SimulatedEconomicsObservabilityContextV1 | None = None,
         book_fill_price: Decimal | None = None,
+        slot4_book_fee: bool = False,
     ) -> Optional[SimulatedFillV1]:
         """Apply a simulated intended action. Never emits broker writes."""
         if book_fill_price is not None and (
@@ -249,6 +250,10 @@ class SimulatedPortfolioEconomicsModelV1:
             slippage_cost = max(_ZERO, adverse_move) * quantity
         notional = (quantity * fill_price).copy_abs()
         fee = notional * (self.params.fee_rate_bps / Decimal("10000"))
+        if slot4_book_fee:
+            if book_fill_price is None:
+                raise PortfolioEconomicsModelError("SLOT4_BOOK_PRICE_REQUIRED")
+            fee = fee.quantize(Decimal("0.00000001"), rounding=ROUND_HALF_EVEN)
         fill = SimulatedFillV1(
             instrument_id=instrument_id,
             side=side_u,

@@ -67,6 +67,44 @@ from src.ops.paper_shadow_observation_operator_go_session_preregistration_v1.pre
 RESTART_COMPONENT_PREFIX = "shadow-slot4-restart-v1:"
 
 
+def _prepared_slot4():
+    from src.ops.ranked_shadow_slot4_scope_recovery_v1 import prepared_position
+
+    bound = ranked_shadow_scope_v1()
+    if bound and prepared_position(bound.assignment):
+        bound.check_generation()
+        if bound.session == bound.assignment.prepared_slot4_session:
+            return bound
+    return None
+
+
+def _restart_instrument(native):
+    if ranked_shadow_scope_v1() is not None:
+        bound = _prepared_slot4()
+        return bound is not None and bound.instrument.native_id == native
+    return native in ("PIEVERSE-USDT-SWAP", "CSOPSKHYNIX2L-USDT-SWAP")
+
+
+def _restart_assignment(post, session, revision):
+    from src.ops.okx_native_instrument_and_mark_price_runtime_binding_fail_closed_v1.i17_shadow_instrument_v1 import (
+        ranked_shadow_component_v1,
+    )
+
+    bound = _prepared_slot4()
+    if bound is None:
+        return ranked_shadow_scope_v1() is None and post.instrument_allowlist in (
+            ("PIEVERSE-USDT-SWAP",),
+            ("CSOPSKHYNIX2L-USDT-SWAP",),
+        )
+    return (
+        bound.session == session
+        and bound.revision == revision
+        and post.instrument_allowlist == (bound.instrument.native_id,)
+        and ranked_shadow_component_v1(post.session_id, revision, bound.assignment.reference())
+        in post.strategy_component_identities
+    )
+
+
 def read_shadow_restart_grant(path, *, session, repository_sha, now):
     """Read the separate, unconsumed successor grant and its issuer-bound scope."""
     from src.ops.canonical_durable_authorization_lifecycle_and_revocation_v1.authorization_artifact_v2 import (
@@ -121,7 +159,7 @@ def read_shadow_restart_grant(path, *, session, repository_sha, now):
         or not go.network_authorized
         or post.fixture_non_authoritative
         or go.fixture_non_authoritative
-        or post.instrument_allowlist not in (("PIEVERSE-USDT-SWAP",), ("CSOPSKHYNIX2L-USDT-SWAP",))
+        or not _restart_assignment(post, session, repository_sha)
         or post.session_id == session
         or grant.confirm_token_binding_sha256 != post.confirm_token_binding_sha256
         or not grant.single_use
@@ -210,7 +248,7 @@ def build_productive_preregistration_dict_v1(
         if (
             (session_id, expected_repository_sha) != (bound.session, bound.revision)
             or candidate_plan_digest
-            or restart_authorization_digest
+            or (restart_authorization_digest is not None and not _prepared_slot4())
         ):
             raise ValueError("I17_RANKED_SHADOW_PREREGISTRATION_MISMATCH")
         components.append(bound.component)
@@ -221,10 +259,9 @@ def build_productive_preregistration_dict_v1(
             raise ValueError("I17_CANDIDATE_PLAN_DIGEST_INVALID")
         components.append(CANDIDATE_COMPONENT_PREFIX + candidate_plan_digest)
     if restart_authorization_digest is not None:
-        if instrument.native_id not in (
-            "PIEVERSE-USDT-SWAP",
-            "CSOPSKHYNIX2L-USDT-SWAP",
-        ) or not re.fullmatch(r"[0-9a-f]{64}", restart_authorization_digest):
+        if not _restart_instrument(instrument.native_id) or not re.fullmatch(
+            r"[0-9a-f]{64}", restart_authorization_digest
+        ):
             raise ValueError("SHADOW_RESTART_SCOPE_INVALID")
         components.append(RESTART_COMPONENT_PREFIX + restart_authorization_digest)
     provisional = {
@@ -345,7 +382,7 @@ def issue_productive_preregistration_v1(
             ok=False, blockers=["I17_CANDIDATE_INSTRUMENT_SCOPE_MISMATCH"], notes=notes
         )
     if restart_authorization_digest is not None and (
-        instrument.native_id not in ("PIEVERSE-USDT-SWAP", "CSOPSKHYNIX2L-USDT-SWAP")
+        not _restart_instrument(instrument.native_id)
         or not re.fullmatch(r"[0-9a-f]{64}", restart_authorization_digest)
     ):
         return ProductivePreregistrationIssueResultV1(

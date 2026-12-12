@@ -20,7 +20,7 @@ from src.ops.ranked_slot_run_source_v1 import (
 from src.ops.ranked_shadow_entry_selection_v1 import inspect_ranked_shadow_entry_selection_v1
 
 
-def start(root, sources, *, duration, operator, approval):
+def start(root, sources, *, duration, operator, approval, with_restart=False):
     _new_root(root)
     runner.require_nonlive_write_paths_v1(root)
     if any(root.is_relative_to(path) or path.is_relative_to(root) for path in sources.values()):
@@ -74,13 +74,26 @@ def start(root, sources, *, duration, operator, approval):
             arguments=args,
         ),
     )
-    producer = RankedStartCompanion(root, operator, approval).authorize_shadow(
-        dict(repository_sha=code.git_sha),
-        slot,
-        cfg,
-        profile,
-        root,
-    )
+    companion = RankedStartCompanion(root, operator, approval)
+    plan = dict(repository_sha=code.git_sha)
+    if with_restart:
+        from uuid import uuid4
+        from src.ops.ranked_shadow_slot4_scope_recovery_v1 import successor_profile
+
+        # Issue a distinct one-use successor first. Only the original observer is dispatched.
+        post = root / "successor"
+        post.mkdir(mode=0o700)
+        post_config = successor_profile(cfg, "slot4-" + uuid4().hex)
+        post_profile = post / "slot-gebunden.json"
+        immutable_json_v1(post_profile, post_config)
+        post_args = dict(args)
+        post_args["--ranked-slot-config"] = str(post_profile)
+        post_args["--evidence-root"] = str(post / "evidence")
+        post_slot = dict(slot, producer=dict(slot["producer"], arguments=post_args))
+        issued = companion.authorize_shadow(plan, post_slot, post_config, post_profile, post)
+        args["--restart-authorization"] = issued["arguments"]["--authorization-artifact"]
+        args["--restart-confirm-token-file"] = issued["arguments"]["--confirm-token-file"]
+    producer = companion.authorize_shadow(plan, slot, cfg, profile, root)
     immutable_json_v1(root / "producer-gebunden.json", producer)
     assignment = read_ranked_run_slot_v1(cfg)
     now = time()
@@ -102,6 +115,11 @@ def main(argv=None):
     parser.add_argument("--duration-seconds", required=True, type=int)
     parser.add_argument("--operator", required=True)
     parser.add_argument("--freigabe-identitaet", required=True)
+    parser.add_argument(
+        "--with-restart",
+        action="store_true",
+        help="Preauthorize one automatic recovery of a booked Slot 4 Shadow position within the original time limit.",
+    )
     args = parser.parse_args(argv)
     try:
         sources = {
@@ -114,6 +132,7 @@ def main(argv=None):
             duration=args.duration_seconds,
             operator=args.operator,
             approval=args.freigabe_identitaet,
+            with_restart=args.with_restart,
         )
     except (OSError, RuntimeError, ValueError, subprocess.CalledProcessError) as exc:
         parser.exit(2, f"Slot 4 Shadow: {exc}\n")

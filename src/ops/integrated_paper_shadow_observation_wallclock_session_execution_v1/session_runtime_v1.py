@@ -836,6 +836,8 @@ class WallclockSessionRuntimeV1:
             ):
                 raise ValueError("SHADOW_RESTART_OBSERVER_ONLY")
             prereg, go = shadow_restart.bind(self, ranked_slot, prereg, go)
+            if shadow_restart.logical_slot is not None:
+                ranked_slot = shadow_restart.logical_slot
             session_id = self.session_id = go.session_id
 
         if o7_state_root is not None:
@@ -1716,6 +1718,12 @@ class WallclockSessionRuntimeV1:
                                 session_id=session_id,
                                 cycle=cycle,
                             )
+                            if (
+                                shadow_restart is not None
+                                and outcome_bridge.ok
+                                and entry_transport_error is None
+                            ):
+                                shadow_restart.completed_cycle(self, cycle)
                         outcome_ok = outcome_bridge.ok
                         md_blockers = outcome_bridge.md_blockers
                     else:

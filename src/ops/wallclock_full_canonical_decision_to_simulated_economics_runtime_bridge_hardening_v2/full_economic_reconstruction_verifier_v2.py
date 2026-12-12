@@ -80,6 +80,7 @@ def verify_full_economic_reconstruction_v2(
     seen_fills: set[str] = set()
     prev_index = 0
     book_fill_prices = {}
+    slot4_book_cycles = set()
     for i, cycle in enumerate(cycle_ledger, start=1):
         if cycle.get("orders_authorized") is True:
             blockers.append(f"ORDERS_AUTHORIZED_TRUE_CYCLE_{i}")
@@ -148,7 +149,10 @@ def verify_full_economic_reconstruction_v2(
                 blockers.append(f"RANKED_SHADOW_FIRST_PURCHASE_LINKAGE_BREAK_{i}")
             else:
                 entry = cycle["ranked_shadow_first_purchase"].get("entry") or {}
-                if "fill_book" in entry:
+                if "slot4_execution" in entry:
+                    slot4_book_cycles.add(i)
+                    book_fill_prices[i] = Decimal(entry["slot4_execution"]["price"])
+                elif "fill_book" in entry:
                     book_fill_prices[i] = Decimal(entry["opening_book_usdt_per_base"])
                 elif "liquidity_book" in entry:
                     # Use the model fill price and compare the complete native fill ledger.
@@ -227,6 +231,21 @@ def verify_full_economic_reconstruction_v2(
         if mark <= 0:
             blockers.append("MARK_PRICE_MISSING_FOR_RECONSTRUCTION")
             continue
+        opening = cycle if i in slot4_book_cycles else active_book_opening
+        scope_entry = opening["ranked_shadow_first_purchase"]["entry"] if opening else {}
+        if "slot4_position_session" in scope_entry and (
+            "slot4_execution" in scope_entry or "fill_book" in scope_entry
+        ):
+            from src.ops.ranked_shadow_slot4_scope_recovery_v1 import verify_scope_step
+
+            try:
+                valid_scope = verify_scope_step(
+                    cycle, opening, cycle_ledger[i - 2], model.snapshot()
+                )
+            except (TypeError, KeyError, ValueError, ArithmeticError, IndexError, AttributeError):
+                valid_scope = False
+            if not valid_scope:
+                blockers.append(f"SLOT4_SCOPE_HISTORY_MISMATCH_{i}")
         exit_receipt = cycle.get("ranked_shadow_exit")
         recorded_fill = cycle.get("fill") or {}
         if cycle.get("ranked_shadow_reversal") is not None:
@@ -244,6 +263,8 @@ def verify_full_economic_reconstruction_v2(
                     raise ValueError("SHADOW_REVERSAL_PROOF_MISMATCH")
                 if recorded_fill:
                     last_book_exit = cycle["ranked_shadow_reversal"]
+                    if "slot4_execution" in last_book_exit:
+                        slot4_book_cycles.add(i)
                     book_fill_prices[i] = (
                         Decimal(last_book_exit["price"]) if "price" in last_book_exit else None
                     )
@@ -272,6 +293,8 @@ def verify_full_economic_reconstruction_v2(
                         cycle, active_book_opening, model.snapshot(), last_book_exit
                     )
                     last_book_exit = exit_receipt
+                    if "slot4_execution" in exit_receipt:
+                        slot4_book_cycles.add(i)
                     if Decimal(exit_receipt["position_after_contracts"]) == 0:
                         active_book_opening = None
                 except (TypeError, KeyError, ValueError, ArithmeticError, IndexError):
@@ -345,6 +368,7 @@ def verify_full_economic_reconstruction_v2(
             intent_id=intent_id,
             fill_id=str(fill_id) if fill_id else None,
             book_fill_price=book_fill_prices.get(i),
+            **({"slot4_book_fee": True} if i in slot4_book_cycles else {}),
         )
         if fill is not None:
             reconstructed_fills += 1

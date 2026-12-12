@@ -1,7 +1,7 @@
 """The two flat ranked Shadow swaps consume a genuine decision and native sized amount."""
 
 from dataclasses import replace
-from decimal import Decimal as D, ROUND_CEILING, ROUND_FLOOR
+from decimal import Decimal as D, ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_EVEN
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -879,6 +879,80 @@ def test_prepared_slot4_retains_csop_execution_terms(tmp_path, monkeypatch):
     )
 
 
+@pytest.mark.parametrize(
+    ("kind", "quote", "settle", "base"),
+    [
+        ("SWAP", "USDT", "USDT", "RIVER"),
+        ("XPERP", "USD", "USDC", "CNPY"),
+    ],
+)
+def test_prepared_slot4_g17_survives_deferred_entry(
+    tmp_path, monkeypatch, kind, quote, settle, base
+):
+    _check_rotated_global_slot(
+        tmp_path, monkeypatch, 4, kind, quote, settle, base=base, deferred_minute=True
+    )
+
+
+def check_slot4_deferred_minute(root, path, assigned, row, now):
+    class DelayedCandle(RecordedQuotes):
+        delay = False
+
+        def get_json(self, path, query):
+            response = super().get_json(path, query)
+            if self.delay and path.endswith("mark-price-candles"):
+                response.payload["data"].pop(0)
+                response.body = json.dumps(response.payload).encode()
+            return response
+
+    start = now + (60 - now % 60) - 0.3
+    quotes = DelayedCandle(assigned.instrument, start)
+    step, cycles, state, _, move = prepare_ranked_entry(
+        root,
+        path,
+        assigned,
+        row,
+        short=False,
+        start=start,
+        price=D("2"),
+        move=D("0.01"),
+        transport=quotes,
+    )
+    quotes.mark = D("2")
+    first = step(0)
+    assert first.bridge_cycle is not None
+    producer = state.typed_volatility_cmc_binding_host.producer
+    before = producer.history.records[-1]
+    quotes.now = start + 0.5
+    quotes.mark += move
+    quotes.delay = True
+    missed = step(1)
+    assert missed.labels["deferred_card"]["reasons"] == ["SHADOW_CARD_WINDOW_MINUTE_MISMATCH"]
+    assert missed.bridge_cycle is None and not state.fill_ledger and state.card_confirmation is None
+    added = producer.history.records[-1]
+    assert added.event_time.unix_seconds == before.event_time.unix_seconds + 60
+    assert added.mark_price == 2 and added.receive_time == quotes.now
+    quotes.delay = False
+    quotes.now += 0.2
+    quotes.mark += move
+    resumed = step(2)
+    assert (
+        resumed.bridge_cycle["canonical_volatility_typed_binding"]["producer_outcome"] == "PRODUCED"
+    )
+    assert producer.history.records[-1] == added
+    assert not state.fill_ledger
+    for j in range(3, 17):
+        quotes.now += 0.2
+        quotes.mark = D("2") + (j if j < 8 else 16 - j) * move
+        step(j)
+    opening, switch = [c for c in cycles if c.get("fill_id")]
+    assert opening["ranked_shadow_first_purchase"]["entry"]["lane_id"] == "LANE_4"
+    assert switch["ranked_shadow_reversal"]["previous_fill_id"] == opening["fill_id"]
+    assert switch.get("instrument_card_entry_review") is None
+    assert switch["canonical_volatility_typed_binding"]["producer_outcome"] == "PRODUCED"
+    assert producer.history.records[-1] == added
+
+
 def _check_rotated_global_slot(
     tmp_path,
     monkeypatch,
@@ -887,6 +961,8 @@ def _check_rotated_global_slot(
     quote,
     settle,
     *,
+    restart_cut=None,
+    deferred_minute=False,
     delayed_mark=False,
     solo=False,
     base="SOL",
@@ -1261,6 +1337,12 @@ def _check_rotated_global_slot(
         ):
             with pytest.raises(ValueError, match="SLOT4_PREPARED_POSITION_BINDING_MISMATCH"):
                 selection.read_ranked_run_slot_v1(wrong)
+        if deferred_minute:
+            return check_slot4_deferred_minute(tmp_path / "deferred", path, assigned, row, now)
+        if restart_cut is not None:
+            return check_slot4_process_restart(
+                tmp_path, path, assigned, row, now, monkeypatch, restart_cut
+            )
         if base == "RIVER":
             check_six_river_switches(tmp_path / "river-reversals", path, assigned, row, now)
             check_prepared_position_cycle(tmp_path / "protection", path, assigned, row, now)
@@ -1831,6 +1913,69 @@ def check_independent_preparation(root, source, assigned, row, now, monkeypatch)
     assert ("funding" in payloads) == (row["instType"] == "SWAP" or "_UM_XPERP-" in row["instId"])
 
 
+def check_slot4_booking(cycle):
+    fill = cycle["fill"]
+    receipt = cycle.get("ranked_shadow_reversal") or cycle.get("ranked_shadow_exit")
+    if not receipt:
+        receipt = cycle["ranked_shadow_first_purchase"]["entry"]
+    book = receipt.get("fill_book") or receipt["liquidity_book"]
+    levels = json.loads(book["body"])["data"][0]["asks" if fill["side"] == "BUY" else "bids"]
+    count = left = D(fill["quantity_contracts"])
+    turnover = D(0)
+    for px, depth, *_ in levels:
+        consumed = min(D(depth), left)
+        turnover += D(px) * consumed
+        left -= consumed
+    assert left == 0
+    assert turnover == D(fill["fill_price"]) * count
+    assert turnover * (D(fill["quantity"]) / count) == D(fill["notional"])
+    raw_fee = D(fill["notional"]) * D("0.0002")
+    assert D(receipt["slot4_execution"]["fee"]) == raw_fee
+    assert D(fill["fee"]) == raw_fee.quantize(D("0.00000001"), rounding=ROUND_HALF_EVEN)
+    assert (
+        book["received_at_unix"]
+        <= receipt["slot4_execution"]["checked_at_unix"]
+        <= fill["booked_at_unix"]
+    )
+    assert fill["slot4_execution_digest"]
+
+
+def check_slot4_depth_limits(opening, reversal):
+    from hashlib import sha256
+    from src.ops.ranked_shadow_first_purchase_v1 import (
+        ReservationSizingBindingV1,
+        _slot4_execution,
+        slot4_booking_digest_v1,
+    )
+
+    entry = opening["ranked_shadow_first_purchase"]["entry"]
+    native = ReservationSizingBindingV1.from_dict_v1(reversal["sizing"]).applied_input.instrument
+    book = reversal["fill_book"]
+    now = reversal["checked_at_unix"]
+    count = D(reversal["quantity_contracts"])
+    assert reversal["side"] == "SELL" and count == 250
+
+    def depth(second):
+        body = json.loads(book["body"])
+        body["data"][0]["bids"] = [["2.0599", "125"], [second, "125"]]
+        raw = json.dumps(body)
+        return dict(book, body=raw, sha256=sha256(raw.encode()).hexdigest())
+
+    multi = depth("2.0597")
+    proof = _slot4_execution(entry, multi, native, "SELL", count, now, D(2))
+    assert D(proof["price"]) == D("2.0598")
+    assert D(proof["notional"]) == D("51.495")
+    with pytest.raises(ValueError, match="VWAP_NOT_REPRESENTABLE"):
+        _slot4_execution(entry, depth("2.0598"), native, "SELL", count, now, D(2))
+    with pytest.raises(ValueError, match="INSUFFICIENT_EXECUTABLE_DEPTH"):
+        _slot4_execution(entry, multi, native, "SELL", count + 1, now, D(2))
+    with pytest.raises(ValueError, match="SLOT4_BOOK_SCOPE_MISMATCH"):
+        _slot4_execution(dict(entry, lane_id="LANE_1"), multi, native, "SELL", count, now, D(2))
+    for other, clock in ((multi, now - 1), (multi, now + 60), (book, now)):
+        with pytest.raises(ValueError, match="BINDING_MISMATCH|STALE_OR_FUTURE"):
+            slot4_booking_digest_v1(proof, other, clock, reversal["cycle_id"], reversal["fill_id"])
+
+
 def check_six_river_switches(root, path, assigned, row, now):
     """The 85 accepted marks and six N1 crossings of the December 3 RIVER comparison."""
     from unittest.mock import patch
@@ -1897,6 +2042,52 @@ def check_six_river_switches(root, path, assigned, row, now):
         economic_metrics=state.portfolio.economic_metrics().to_dict(),
     )
     assert proof.ok, proof
+    if assigned.lane_id == "LANE_4":
+        check_slot4_depth_limits(booked[0], booked[1]["ranked_shadow_reversal"])
+        for cycle in booked:
+            check_slot4_booking(cycle)
+        archive = root / "slot4-booking.json"
+        archive.write_text(
+            json.dumps(
+                dict(
+                    cycle_ledger=cycles,
+                    fill_ledger=state.fill_ledger,
+                    final_portfolio_snapshot=state.portfolio.snapshot(),
+                )
+            )
+        )
+        assert verify_full_economic_reconstruction_v2(**json.loads(archive.read_bytes())).ok
+        for n, field, wrong in (
+            (11, "anchor_after", 2.0599),
+            (18, "anchor_after", 1.97),
+            (19, "anchor_after", 1.93),
+            (35, "distance", 1.0),
+            (35, "anchor_used", 2.07),
+        ):
+            data = json.loads(archive.read_bytes())
+            truncated = data["cycle_ledger"][:n]
+            truncated[-1]["ranked_shadow_position_scope"][field] = wrong
+            result = verify_full_economic_reconstruction_v2(
+                cycle_ledger=truncated,
+                fill_ledger=[f for f in data["fill_ledger"] if f["cycle_index"] <= n],
+                final_portfolio_snapshot=truncated[-1]["portfolio_snapshot"],
+            )
+            assert f"SLOT4_SCOPE_HISTORY_MISMATCH_{n}" in result.blockers
+        for key in ("price", "notional", "fee", "contracts", "book_sha256", "schema"):
+            data = json.loads(archive.read_bytes())
+            data["cycle_ledger"][10]["ranked_shadow_reversal"]["slot4_execution"][key] = "0"
+            assert not verify_full_economic_reconstruction_v2(**data).ok
+        for key in (
+            "fee_amount",
+            "simulated_fill_price",
+            "notional",
+            "slot4_execution_digest",
+            "booked_at_unix",
+        ):
+            data = json.loads(archive.read_bytes())
+            for fill in (data["cycle_ledger"][10]["fill"], data["fill_ledger"][1]):
+                fill[key] = 0
+            assert not verify_full_economic_reconstruction_v2(**data).ok
     last = booked[0]
     for cycle in booked[1:]:
         receipt = cycle["ranked_shadow_reversal"]
@@ -1991,8 +2182,11 @@ def check_prepared_position_cycle(root, path, assigned, row, now):
             assigned.instrument.settlement_currency,
         )
         assert qty == D(f["quantity_contracts"]) * D(row["ctVal"]) * D(row["ctMult"])
-        assert D(f["fill_price"]) == mark * (D("1.0001") if f["side"] == "BUY" else D("0.9999"))
-        assert D(f["fee"]) == D(f["fill_price"]) * qty * D("0.0002")
+        if assigned.lane_id == "LANE_4":
+            check_slot4_booking(c)
+        else:
+            assert D(f["fill_price"]) == mark * (D("1.0001") if f["side"] == "BUY" else D("0.9999"))
+            assert D(f["fee"]) == D(f["fill_price"]) * qty * D("0.0002")
 
     def verify(records):
         return verify_full_economic_reconstruction_v2(
@@ -3520,3 +3714,249 @@ def test_ranked_host_first_hit_survives_process_loss(
     with pytest.raises(SystemExit) as stopped:
         cli.main(args)
     assert stopped.value.code == 2 and "AMBIGUOUS_SEQUENCE" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("cut", [11, 26, 27, 42, "tampered", "pending", "wrong-booking"])
+def test_slot4_occupied_restart(tmp_path, monkeypatch, n1_path_reservation, cut):
+    _check_rotated_global_slot(
+        tmp_path, monkeypatch, 4, "SWAP", "USDT", "USDT", base="RIVER", restart_cut=cut
+    )
+
+
+def check_slot4_process_restart(tmp_path, profile, slot, row, start, monkeypatch, cut):
+    import os
+    import signal
+    import traceback
+    from urllib.parse import urlsplit, parse_qsl
+    from unittest.mock import patch
+
+    from scripts.ops.shadow_restart_process_v1 import ShadowRestartProcess, run_worker, supervise
+    from src.ops.ranked_shadow_slot4_scope_recovery_v1 import successor_profile
+    from src.ops.okx_native_instrument_and_mark_price_runtime_binding_fail_closed_v1.i17_shadow_instrument_v1 import (
+        ranked_shadow_observation_scope_v1 as scope,
+    )
+    from tests.ops import (
+        test_integrated_paper_shadow_productive_authorization_issuance_and_real_network_execution_v1 as auth,
+    )
+    from tests.ops.test_integrated_paper_shadow_observation_wallclock_session_execution_v1 import (
+        FakeClock,
+    )
+
+    config = json.loads(profile.read_bytes())
+    native = slot.instrument.venue_native_inst_id
+    successor = tmp_path / "successor"
+    successor.mkdir()
+    post_profile = successor / "slot.json"
+    post_config = successor_profile(config, "post-slot4")
+    post_profile.write_text(json.dumps(post_config))
+    with scope(post_profile):
+        post, _, grant, post_material, grant_path = auth._issue_bundle(
+            successor,
+            session_id=post_config["session_id"],
+            venue_instrument_id=native,
+            duration=7200,
+        )
+    with scope(profile):
+        pre, go, _, material, artifact = auth._issue_bundle(
+            tmp_path,
+            session_id=config["session_id"],
+            venue_instrument_id=native,
+            duration=7200,
+            restart_authorization_digest=grant.integrity_digest,
+        )
+    root = Path(pre.evidence_root)
+    clock = FakeClock(wall=start)
+    quotes = RecordedQuotes(slot.instrument, start)
+
+    def fetch(url, method, headers, timeout):
+        assert method == "GET"
+        request = urlsplit(url)
+        if request.path.endswith("/instruments"):
+            return (
+                200,
+                json.dumps(
+                    dict(code="0", data=[dict(row, instFamily=native.rsplit("-", 1)[0])])
+                ).encode(),
+                {},
+            )
+        quotes.now = clock.time()
+        phase = round((quotes.now - start) / 0.2) % 32
+        offset = phase if phase <= 8 else 16 - phase if phase <= 24 else phase - 32
+        quotes.mark = D("2") + offset * D("0.01")
+        with patch.object(quotes, "tick", D("0.01") if "candles" in request.path else quotes.tick):
+            reply = quotes.get_json(request.path, dict(parse_qsl(request.query)))
+        return 200, reply.body, {}
+
+    original = ShadowRestartProcess.completed_cycle
+
+    def interrupt(ctx, runtime, cycle):
+        original(ctx, runtime, cycle)
+        if cycle["cycle_index"] == (26 if isinstance(cut, str) else cut):
+            assert len(runtime.bridge_state.fill_ledger) >= 2
+            os.kill(os.getpid(), signal.SIGKILL)
+
+    stages = []
+
+    def launch(recovering):
+        if recovering and cut == "pending":
+            with (root / "shadow_restart_inputs.jsonl").open("ab") as stream:
+                stream.write(b'["poll-directory","incomplete"]\n')
+        if recovering and cut == "wrong-booking":
+            path = root / "shadow_booking_reconciliation" / "11" / "booked.json"
+            path.write_bytes(
+                (root / "shadow_booking_reconciliation" / "4" / "booked.json").read_bytes()
+            )
+        if recovering and cut == "tampered":
+            ledger = root / "bridge_cycle_ledger.jsonl"
+            lines = ledger.read_bytes().splitlines()
+            last = json.loads(lines[-1])
+            last["ranked_shadow_position_scope"]["anchor_after"] = 1.93
+            lines[-1] = json.dumps(last).encode()
+            ledger.write_bytes(b"\n".join(lines) + b"\n")
+        pid = os.fork()
+        if pid == 0:
+            try:
+                if not recovering:
+                    monkeypatch.setattr(ShadowRestartProcess, "completed_cycle", interrupt)
+                else:
+                    for line in (root / "shadow_restart_inputs.jsonl").read_bytes().splitlines():
+                        key, _ = json.loads(line)
+                        if isinstance(key, list) and key[0] == "sleep":
+                            clock.sleep(key[1])
+
+                def feeds(*args):
+                    if recovering:
+                        assert (root / "shadow_restart_successor.json").is_file()
+                        assert json.loads(grant_path.read_bytes())["state"] == "CONSUMED"
+                    return fetch(*args)
+
+                with scope(profile):
+                    run_worker(
+                        root=root,
+                        profile=profile,
+                        grant=grant_path,
+                        recovering=recovering,
+                        original_prereg=pre,
+                        original_go=go,
+                        original_artifact=artifact,
+                        token_loader=lambda: post_material if recovering else material,
+                        ledger=tmp_path / "ledger",
+                        revision=auth.REPO_SHA,
+                        transport=auth.EeaPublicMdTransportV1(
+                            fetcher=feeds, environ={}, sleep=clock.sleep, venue_instrument_id=native
+                        ),
+                        now=clock.time,
+                        real_network=False,
+                        runtime_options=dict(
+                            runtime_config=auth.WallclockRuntimeConfigV1(
+                                max_cycles=64,
+                                max_session_duration_seconds=15,
+                                min_quality_window_seconds=0,
+                            ),
+                            clock_wall=clock.time,
+                            clock_mono=clock.monotonic,
+                            sleep=clock.sleep,
+                            repo_root=REPO,
+                        ),
+                    )
+            except BaseException:
+                (tmp_path / "worker-error").write_text(traceback.format_exc())
+                os._exit(1)
+            os._exit(0)
+        code = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
+        stages.append((recovering, code))
+        if code == 1:
+            pytest.fail((tmp_path / "worker-error").read_text())
+        return code
+
+    if isinstance(cut, str):
+        expected = {
+            "tampered": "SLOT4_SCOPE_HISTORY_MISMATCH_26",
+            "pending": "SLOT4_RESTART_INCOMPLETE_STEP",
+            "wrong-booking": "SLOT4_RESTART_INVENTORY_CHANGED",
+        }
+        with pytest.raises(pytest.fail.Exception, match=expected[cut]):
+            supervise(root, launch)
+        assert not (root / "shadow_restart_successor.json").exists()
+        assert not Path(post.evidence_root).exists()
+        assert json.loads(grant_path.read_bytes())["state"] != "CONSUMED"
+        return
+    assert supervise(root, launch) == 0
+    assert stages == [(False, -signal.SIGKILL), (True, 0)]
+    link = json.loads((root / "shadow_restart_successor.json").read_bytes())
+    segment = Path(link["observation_root"])
+
+    def read(base, name):
+        return [json.loads(line) for line in (base / name).read_bytes().splitlines()]
+
+    before = read(root, "bridge_cycle_ledger.jsonl")
+    after = read(segment, "bridge_cycle_ledger.jsonl")
+    fills = read(segment, "bridge_fill_ledger.jsonl")
+    from src.ops.ranked_shadow_slot4_scope_recovery_v1 import logical_cycle
+
+    assert list(map(logical_cycle, before)) == list(map(logical_cycle, after[: len(before)]))
+    earlier = read(root, "bridge_fill_ledger.jsonl")
+    assert len(before) == cut and len({f["fill_id"] for f in fills}) == len(fills) > len(earlier)
+    assert fills[: len(earlier)] == earlier
+    current = before[earlier[-1]["cycle_index"] - 1]["ranked_shadow_reversal"]
+    following = after[fills[len(earlier)]["cycle_index"] - 1]["ranked_shadow_reversal"]
+    assert current["position_after_contracts"] == following["position_before_contracts"]
+    assert following["previous_fill_id"] == link["last_fill"] == earlier[-1]["fill_id"]
+    assert [(f["cycle_index"], f["side"], f["quantity_contracts"]) for f in fills] == [
+        (4, "BUY", "126"),
+        (11, "SELL", "250"),
+        (27, "BUY", "256"),
+        (43, "SELL", "256"),
+        (59, "BUY", "256"),
+    ]
+    assert (
+        after[cut]["ranked_shadow_position_scope"]["anchor_before"]
+        == before[-1]["ranked_shadow_position_scope"]["anchor_after"]
+    )
+    assert after[cut]["direction"] == ("short_active" if cut < 27 else "long_active")
+    assert after[25]["ranked_shadow_position_scope"]["anchor_after"] == 1.92
+    assert after[41]["ranked_shadow_position_scope"]["anchor_after"] == 2.08
+    control = tmp_path / "control"
+    control.mkdir()
+    with scope(profile):
+        cp, cg, _, cm, ca = auth._issue_bundle(
+            control, session_id=config["session_id"], venue_instrument_id=native, duration=7200
+        )
+        check = auth.run_productive_wallclock_session_v1(
+            prereg=cp,
+            go=cg,
+            confirm_token=cm,
+            artifact_path=ca,
+            evidence_root=Path(cp.evidence_root),
+            expected_repository_sha=auth.REPO_SHA,
+            fingerprint_ledger_path=control / "ledger",
+            transport=auth.EeaPublicMdTransportV1(
+                fetcher=fetch, environ={}, sleep=clock.sleep, venue_instrument_id=native
+            ),
+            instrument_card_selection_root=profile,
+            runtime_config=auth.WallclockRuntimeConfigV1(
+                max_cycles=64, max_session_duration_seconds=15, min_quality_window_seconds=0
+            ),
+            clock_wall=clock.time,
+            clock_mono=clock.monotonic,
+            sleep=clock.sleep,
+            repo_root=REPO,
+        )
+        assert check.ok, check.blockers
+    reference = read(Path(cp.evidence_root), "bridge_cycle_ledger.jsonl")
+    assert len(reference) == len(after) == 64
+    for actual, expected in zip(after, reference, strict=True):
+        for key in (
+            "decision_id",
+            "direction",
+            "ranked_shadow_position_scope",
+            "portfolio_state_after_hash",
+            "fill",
+        ):
+            assert actual[key] == expected[key], (key, actual["cycle_index"])
+    assert all(c["session_id"] == pre.session_id and not c["orders_authorized"] for c in after)
+    assert (
+        len(list((Path(post.evidence_root) / "authorization_consumptions_v1").glob("*.json"))) == 1
+    )
+    with pytest.raises(ValueError, match="NO_INTERRUPTED_SESSION"):
+        supervise(root, lambda _: pytest.fail("second resume"))

@@ -1,7 +1,8 @@
 """Supervise the opted-in Slot 4 observer and cold-replay its inputs in a successor."""
 
 import base64
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -32,7 +33,21 @@ from src.ops.paper_shadow_observation_operator_go_session_preregistration_v1.ope
     parse_operator_go_contract_v1,
 )
 
-from scripts.ops.verify_shadow_restart_replay_v1 import _restart_grant, verify_prepared_replay
+from src.ops.ranked_shadow_slot4_scope_recovery_v1 import (
+    prepared_position,
+    successor_profile,
+    cycle_boundary,
+    idle_key,
+)
+from src.ops.okx_native_instrument_and_mark_price_runtime_binding_fail_closed_v1.i17_shadow_instrument_v1 import (
+    ranked_shadow_observation_scope_v1,
+)
+
+from scripts.ops.verify_shadow_restart_replay_v1 import (
+    _restart_grant,
+    verify_prepared_replay,
+    verify_occupied_replay,
+)
 
 
 def _read(path):
@@ -42,10 +57,15 @@ def _read(path):
 
 
 def _restart_slot(slot):
-    return (slot.lane_id, slot.instrument.venue_native_inst_id) == (
-        "LANE_4",
-        "PIEVERSE-USDT-SWAP",
-    ) or is_slot4_reentry_generation_v1(slot)
+    return (
+        (slot.lane_id, slot.instrument.venue_native_inst_id)
+        == (
+            "LANE_4",
+            "PIEVERSE-USDT-SWAP",
+        )
+        or is_slot4_reentry_generation_v1(slot)
+        or prepared_position(slot)
+    )
 
 
 class ShadowRestartProcess:
@@ -63,6 +83,10 @@ class ShadowRestartProcess:
         self.preparation = None
         self.proof = None
         self.stream = None
+        self.post_scope = ExitStack()
+        self.logical_slot = None
+        self.position_mode = False
+        self.input_digest = sha256()
 
     def prepare(self):
         scope = _read(self.profile)
@@ -88,6 +112,7 @@ class ShadowRestartProcess:
             line = self.stream.readline()
             if not line.endswith(b"\n"):
                 raise ValueError("SHADOW_RESTART_INPUTS_INCOMPLETE")
+            self.input_digest.update(line)
             recorded_key, value = json.loads(line)
             if recorded_key != key:
                 raise ValueError("SHADOW_RESTART_INPUT_SEQUENCE_CHANGED")
@@ -97,8 +122,9 @@ class ShadowRestartProcess:
             self.stream.write(
                 json.dumps([key, value], separators=(",", ":"), allow_nan=False).encode() + b"\n"
             )
-            self.stream.flush()
-            os.fsync(self.stream.fileno())
+            if not self.position_mode or key == "slot4-cycle":
+                self.stream.flush()
+                os.fsync(self.stream.fileno())
         return value
 
     def directory(self):
@@ -108,7 +134,12 @@ class ShadowRestartProcess:
         return name
 
     def profile_session(self, process_session):
-        if self.recovering and self.proof and process_session == self.proof["successor_session_id"]:
+        if (
+            not self.logical_slot
+            and self.recovering
+            and self.proof
+            and process_session == self.proof["successor_session_id"]
+        ):
             return self.preparation["session_id"]
         return process_session
 
@@ -122,6 +153,7 @@ class ShadowRestartProcess:
         if not _restart_slot(slot):
             raise ValueError("SHADOW_RESTART_SCOPE_INVALID")
         root = self.root
+        self.position_mode = prepared_position(slot)
         if self.recovering:
             post_root = runtime.evidence_root
             successor_duration = go.planned_duration_seconds
@@ -142,6 +174,16 @@ class ShadowRestartProcess:
             self.proof["original_deadline"] = min(
                 self.proof["original_deadline"], used["consumed_at"] + successor_duration
             )
+            if self.position_mode:
+                # The successor's independent grant is now consumed. Restore the original
+                # logical session for all subsequent data, account and N1 decisions.
+                self.post_scope.close()
+                if (
+                    self.logical_slot.reference() != slot.reference()
+                    or prereg.session_id != self.logical_slot.prepared_slot4_session
+                ):
+                    raise ValueError("SLOT4_RESTART_LOGICAL_SESSION_CHANGED")
+                self.successor_consumption = used["consumption_id"]
             self.segment = post_root / "observation" / "evidence"
             self.segment.mkdir(parents=True, exist_ok=False)
             runtime.evidence_root = self.segment
@@ -166,6 +208,8 @@ class ShadowRestartProcess:
                         self.fresh_mark = True
                     elif self.fresh_mark and name == "bridge_cycle_ledger.jsonl":
                         self.continued_cycle = True
+                    return
+                if self.position_mode:
                     return
                 if self.replaying and (
                     (
@@ -217,7 +261,11 @@ class ShadowRestartProcess:
             def append_original(name, record):
                 nonlocal fills_remaining
                 append(name, record)
-                if name == "bridge_fill_ledger.jsonl" and self.stream is not None:
+                if (
+                    not self.position_mode
+                    and name == "bridge_fill_ledger.jsonl"
+                    and self.stream is not None
+                ):
                     fills_remaining -= 1
                     if fills_remaining == 0:
                         self.stream.close()
@@ -268,7 +316,69 @@ class ShadowRestartProcess:
             runtime.stop_flag = lambda: stop() or self.now() >= self.proof["original_deadline"]
         return prereg, go
 
+    def completed_cycle(self, runtime, cycle):
+        if not self.position_mode or self.verified:
+            return
+        from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.session_lock_v1 import (
+            SessionLockV1,
+        )
+        from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.constants_v1 import (
+            CAPABILITY_ID,
+        )
+
+        fills = runtime.bridge_state.fill_ledger
+        boundary = cycle_boundary(cycle, fills[-1]["fill_id"] if fills else None)
+        if self.exchange("slot4-cycle", lambda: boundary) != boundary:
+            raise ValueError("SLOT4_RESTART_CYCLE_CHANGED")
+        if not self.recovering or boundary["cycle"] != self.preparation["count"]:
+            return
+        # The completed step may be followed only by idle pacing. Never discard an
+        # unfinished poll, a response, a market observation or another booking.
+        for line in self.stream:
+            self.input_digest.update(line)
+            key, _ = json.loads(line)
+            if not idle_key(key):
+                raise ValueError("SLOT4_RESTART_INPUTS_BEYOND_BOUNDARY")
+        prep = self.preparation
+        session = prep["session_id"]
+        with SessionLockV1(self.root / "session.lock", session, CAPABILITY_ID).hold_interrupted():
+            if (
+                self.input_digest.hexdigest() != prep["inputs_sha256"]
+                or _read(self.root / "ranked_shadow_restart_preparation_v1.json") != prep
+                or any(
+                    (self.root / name).exists()
+                    for name in (
+                        "shutdown_reason.json",
+                        "terminal_verdict.json",
+                        "integrity_manifest.json",
+                        "evidence_manifest.sha256",
+                    )
+                )
+                or (self.root / "killstate_events.jsonl").stat().st_size
+            ):
+                raise ValueError("SLOT4_RESTART_ORIGINAL_CHANGED")
+            prefix = verify_occupied_replay(
+                self.root, self.segment, self.logical_slot, session, prep
+            )
+            self.logical_slot.require_current_v1(self.now())
+            if self.now() >= self.proof["original_deadline"]:
+                raise ValueError("SHADOW_RESTART_WINDOW_EXPIRED")
+            immutable_json_v1(
+                self.root / "shadow_restart_successor.json",
+                dict(
+                    self.proof,
+                    consumption_id=self.successor_consumption,
+                    observation_root=str(self.segment),
+                    original_session=session,
+                    **prefix,
+                ),
+            )
+        runtime._post_reconnect_reconciliation_required = True
+        self.replaying = False
+        self.verified = True
+
     def close(self):
+        self.post_scope.close()
         if self.stream is not None:
             self.stream.close()
 
@@ -280,7 +390,12 @@ def process_profile(original, session, recovering):
         return
     with tempfile.TemporaryDirectory(prefix="shadow-restart-profile-") as directory:
         path = Path(directory) / "slot.json"
-        path.write_text(json.dumps(dict(_read(original), session_id=session)))
+        profile = _read(original)
+        if "slot4_position_binding" in profile:
+            profile = successor_profile(profile, session)
+        else:
+            profile = dict(profile, session_id=session)
+        path.write_text(json.dumps(profile))
         yield path
 
 
@@ -356,6 +471,10 @@ def _run_worker(
         if post_root.exists() or (root / "shadow_restart_successor.json").exists():
             raise ValueError("SHADOW_RESTART_SUCCESSOR_ALREADY_STARTED")
         ctx.prepare()
+        if prepared_position(slot):
+            if ctx.preparation["schema"] != "slot4_occupied_restart_v1":
+                raise ValueError("SLOT4_RESTART_OPEN_POSITION_REQUIRED")
+            ctx.logical_slot = slot
         prereg = post
         go = parse_operator_go_contract_v1(_read(grant.parent / "operator_go.json"))
         artifact = grant
@@ -367,8 +486,12 @@ def _run_worker(
     transport.ranked_shadow_restart = ctx
     try:
         with process_profile(
-            profile, prereg.session_id, recovering and slot.predecessor is None
+            profile,
+            prereg.session_id,
+            recovering and (slot.predecessor is None or prepared_position(slot)),
         ) as effective_profile:
+            if ctx.logical_slot is not None:
+                ctx.post_scope.enter_context(ranked_shadow_observation_scope_v1(effective_profile))
             result = run_productive_wallclock_session_v1(
                 prereg=prereg,
                 go=go,
