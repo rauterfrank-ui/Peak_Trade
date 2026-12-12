@@ -428,3 +428,165 @@ def test_regular_driver_books_while_ddo_is_stalled(tmp_path, monkeypatch, capsys
     scenario.test_slot2_alone_from_published_n5_through_paper_host(
         tmp_path, monkeypatch, capsys, "funding-gap-" + side
     )
+
+
+@pytest.mark.usefixtures("n1_path_reservation")
+@pytest.mark.parametrize("saved", [False, True])
+def test_slot2_hard_stop_after_booking_before_timing_receipt(tmp_path, monkeypatch, capsys, saved):
+    """The booking survives even when neither result.json nor a timing receipt exists."""
+    import multiprocessing
+    import os
+    from decimal import Decimal
+    from threading import Event
+
+    from src.ops.bounded_peaktrade_system_composition_v1 import zkp_paper_continuation_v1 as owner
+
+    exercise = scenario.verify_partial_reversal_resume
+
+    def probe(root, start, capture, patch, interruption):
+        def child():
+            reached = Event()
+            store = ddo.Slot2PaperDdoHandoff._store
+            write = owner.immutable_json_v1
+
+            def intercept_store(queue, raw):
+                batch = json.loads(raw)["batch"]
+                if batch["switched"] and batch["regime"] == "bull":
+                    if saved:
+                        digest = store(queue, raw)
+                    reached.set()
+                    if not saved:
+                        Event().wait(20)
+                        os._exit(80)
+                    return digest
+                return store(queue, raw)
+
+            def cut(path, record):
+                write(path, record)
+                if path.parent == root / "reversals" and record["fill"]["side"] == "BUY":
+                    os._exit(79 if reached.wait(10) else 81)
+
+            patch.setattr(ddo.Slot2PaperDdoHandoff, "_store", intercept_store)
+            patch.setattr(owner, "immutable_json_v1", cut)
+            exercise(root, start, capture, patch, interruption)
+
+        process = multiprocessing.get_context("fork").Process(target=child)
+        process.start()
+        process.join(30)
+        if process.is_alive():
+            process.kill()
+            process.join()
+        assert process.exitcode == 79
+        journal = scenario.files(root / "reversals")
+        assert len(journal) == 2
+        (booked,) = [
+            json.loads(raw) for raw in journal.values() if json.loads(raw)["fill"]["side"] == "BUY"
+        ]
+        decision = booked["plan"]["decision_id"]
+        directory = root / "slot2-ddo"
+        assert not (root / "closeout.json").exists()
+        assert not list((directory / "receipts").glob("*.json"))
+        assert len(list((directory / "cycles").glob("*.json"))) == 2 + int(saved)
+        assert all(decision not in p.read_text() for p in (root / "public").glob("*/result.json"))
+        timing = scenario.files(root / "confirmations")
+        assert len(timing) == 1
+        assert all(decision.encode() not in raw for raw in timing.values())
+
+        # First fresh mark must inherit the recovered Long. Then trigger a real L10 switch.
+        original = scenario.markets._observations
+        marks = []
+        # The parent fixture clock did not advance while the child captured marks.
+        stamp = booked["fill"]["event_time_unix"]
+        clock = scenario.paper.time
+        patch.setattr(scenario.paper, "time", lambda: max(clock(), stamp))
+        last_step = round((stamp - scenario.markets.C1 - 62.2) / 2)
+
+        def observe(step, **kwargs):
+            assert len(marks) <= 2
+            kwargs["depth"] = 1000
+            kwargs["price"] = (
+                Decimal(booked["plan"]["reference_mark"])
+                if len(marks) == 1
+                else scenario.markets._against_position(root / "flat-entry-mark-v2/LANE_2", 1)
+            )
+            return original(last_step + len(marks), **kwargs)
+
+        def reader(stack, policy, slot, *, funding_reader):
+            def next_packet(*, label, output, previous_market):
+                marks.append(output)
+                return capture(
+                    policy, label=label, output=output, slot=slot, funding_reader=funding_reader
+                )
+
+            return next_packet
+
+        def stop_after_turn(delay):
+            if len(marks) == 2:
+                (root / "STOP").touch()
+
+        patch.setattr(scenario.markets, "_observations", observe)
+        patch.setattr(scenario.paper, "_occupied_market_reader", reader)
+        patch.setattr(scenario.paper, "sleep", stop_after_turn)
+        assert scenario.solo.main(["resume", "--run-root", str(root)]) == 0
+        held, turn = [json.loads((f / "result.json").read_bytes()) for f in marks]
+        assert held["status"] == "WAIT" and turn["status"] == "NET_REVERSAL_BOOKED"
+        assert held["episode_id"] == turn["previous_episode_id"]
+        assert (
+            turn["fill"]["side"] == "SELL" and turn["accounting"]["positions"][0]["side"] == "short"
+        )
+        ids = turn["accounting"]["applied_fill_ids"]
+        assert len(ids) == len(set(ids)) == 4 and ids[-2] == booked["fill"]["fill_id"]
+        assert journal.items() <= scenario.files(root / "reversals").items()
+        receipts = scenario.files(root / "confirmations")
+        assert len(receipts) == 2 and timing.items() <= receipts.items()
+        assert all(decision.encode() not in raw for raw in receipts.values())
+        report = json.loads((directory / "status.json").read_bytes())
+        assert report["missing_packets"] == ([] if saved else [decision])
+        assert report["status"] == ("DDO_VERIFIED" if saved else "DDO_INCOMPLETE")
+        acknowledged = [
+            json.loads(p.read_bytes())["decision"] for p in (directory / "receipts").glob("*.json")
+        ]
+        assert len(acknowledged) == len(set(acknowledged)) == 4 + int(saved)
+        assert (decision in acknowledged) == saved and turn["decision_id"] in acknowledged
+        queue = ddo.Slot2PaperDdoHandoff(root, report["context"]["profile"])
+        ledger = queue.ledger_path.read_bytes()
+        assert queue.drain() == [] and queue.ledger_path.read_bytes() == ledger
+        assert queue.missing_decisions() == report["missing_packets"]
+        if saved:
+            # Even a recomputed packet digest cannot replace the original L10 seal.
+            packet = next(
+                path
+                for path in (directory / "cycles").glob("*.json")
+                if json.loads(path.read_bytes())["batch"]["decision"] == decision
+            )
+            raw = packet.read_bytes()
+            try:
+                for key in ("seal", "scope", "episode", "decision", "regime"):
+                    foreign = json.loads(raw)
+                    foreign["batch"][key] = "foreign"
+                    foreign["digest"] = ddo.canonical_digest_v1(foreign["batch"])
+                    packet.write_text(json.dumps(foreign))
+                    with pytest.raises(ValueError, match="SLOT2_DDO_BOOKING_MISMATCH"):
+                        queue.drain()
+                    with pytest.raises(ValueError, match="SLOT2_DDO_BOOKING_MISMATCH"):
+                        queue.missing_decisions()
+            finally:
+                packet.write_bytes(raw)
+            assert queue.ledger_path.read_bytes() == ledger
+            # A matching decision alone cannot legitimise a foreign execution mark.
+            confirmation = next((root / "confirmations").glob("*.json"))
+            saved_receipt = confirmation.read_bytes()
+            try:
+                foreign = json.loads(saved_receipt)
+                foreign["execution_mark_sha256"] = "0" * 64
+                confirmation.write_text(json.dumps(foreign))
+                with pytest.raises(ValueError, match="SLOT2_DDO_FOREIGN_CONFIRMATION"):
+                    queue.missing_decisions()
+            finally:
+                confirmation.write_bytes(saved_receipt)
+            assert queue.missing_decisions() == []
+
+    monkeypatch.setattr(scenario, "verify_partial_reversal_resume", probe)
+    scenario.test_slot2_alone_from_published_n5_through_paper_host(
+        tmp_path, monkeypatch, capsys, "after-booking"
+    )

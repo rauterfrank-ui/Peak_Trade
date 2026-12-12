@@ -184,6 +184,55 @@ class Slot2PaperDdoHandoff:
             raise ValueError("SLOT2_DDO_BATCH_MISMATCH")
         return packet
 
+    def _bookings(self, context):
+        """Read only the Paper owner's immutable reversal commits, never replay a fill."""
+        profile = json.loads((self.root / "paper-profile.json").read_bytes())
+        if canonical_digest_v1(profile) != self.profile_digest:
+            raise ValueError("SLOT2_DDO_PROFILE_CHANGED")
+        binding = profile["instrument_binding"]["selection_integrity_digest"]
+        by_decision = {}
+        by_cycle = {}
+        for path in (self.root / "reversals").glob("*.json"):
+            if path.resolve() != path:
+                raise ValueError("SLOT2_DDO_PATH_CHANGED")
+            record = json.loads(path.read_bytes())
+            plan, fill = record["plan"], record["fill"]
+            decision, cycle = plan["decision_id"], plan["cycle_id"]
+            if (
+                not decision
+                or decision in by_decision
+                or cycle in by_cycle
+                or not cycle.startswith(context["session"] + ":occupied:")
+                or not cycle.endswith(":" + context["lane"])
+                or plan["binding_digest"] != binding
+                or plan["episode_id"] != path.stem
+                or fill["instrument_id"] != context["instrument"]
+                or fill["fill_id"] != "direct-reversal:" + canonical_digest_v1(plan)
+            ):
+                raise ValueError("SLOT2_DDO_FOREIGN_BOOKING")
+            by_decision[decision] = record
+            by_cycle[cycle] = decision
+        return by_decision, by_cycle
+
+    @staticmethod
+    def _check_booking(batch, bookings):
+        by_decision, by_cycle = bookings
+        decision = batch["decision"]
+        record = by_decision.get(decision)
+        if record is None and batch["cycle"] not in by_cycle:
+            return
+        # A pending switch can execute on a later mark. Bind to the original
+        # episode and L10 evidence, not the execution packet's price or hash.
+        if (
+            by_cycle.get(batch["cycle"]) != decision
+            or batch["switched"] is not True
+            or (batch["regime"], record["fill"]["side"]) not in {("bull", "BUY"), ("bear", "SELL")}
+            or record["plan"]["episode_id"] != batch["episode"]
+            or record["plan"]["scope_seal_id"] != batch["seal"]
+            or record["plan"]["scope_digest"] != batch["scope"]
+        ):
+            raise ValueError("SLOT2_DDO_BOOKING_MISMATCH")
+
     def drain(self):
         """One consumer per session. Resume unacknowledged packets in cycle order."""
         context = self._context()
@@ -194,6 +243,7 @@ class Slot2PaperDdoHandoff:
         if ledger.writer_lock_path().is_symlink():
             raise ValueError("SLOT2_DDO_PATH_CHANGED")
         with exclusive_v1(self.directory / ".consumer.lock"):
+            bookings = self._bookings(context)
             cycles = self.directory / "cycles"
             receipts = self.directory / "receipts"
             if any(not (cycles / p.name).is_file() for p in receipts.glob("*.json")):
@@ -204,6 +254,7 @@ class Slot2PaperDdoHandoff:
                     raise ValueError("SLOT2_DDO_PATH_CHANGED")
                 packet = self._read_packet(path, context)
                 batch = packet["batch"]
+                self._check_booking(batch, bookings)
                 records = batch["records"]
                 ids = [r["record_id"] for r in records]
                 receipt = dict(
@@ -251,7 +302,11 @@ class Slot2PaperDdoHandoff:
     def missing_decisions(self):
         """Audit a closed probe against independent Paper outcomes, never invent lost rows."""
         context = self._context()
-        expected = set()
+        # A crash can leave a committed reversal without either a timing
+        # receipt or a public result. Its decision still requires a packet.
+        bookings = self._bookings(context)
+        by_decision, _ = bookings
+        expected = set(by_decision)
         for path in (self.root / "public").glob("*/result.json"):
             if path.resolve() != path:
                 raise ValueError("SLOT2_DDO_PATH_CHANGED")
@@ -268,9 +323,18 @@ class Slot2PaperDdoHandoff:
                 or confirm["native_id"] != context["instrument"]
             ):
                 raise ValueError("SLOT2_DDO_FOREIGN_CONFIRMATION")
-            expected.add(confirm["decision_id"])
+            record = by_decision.get(confirm["decision_id"])
+            if (
+                record is None
+                or confirm["cycle_id"] != record["plan"]["cycle_id"]
+                or confirm["binding_digest"] != record["plan"]["binding_digest"]
+                or confirm["fill_id"] != record["fill"]["fill_id"]
+                or confirm["execution_mark_sha256"] != record["plan"]["source_hashes"]["mark"]
+            ):
+                raise ValueError("SLOT2_DDO_FOREIGN_CONFIRMATION")
         for path in (self.directory / "cycles").glob("*.json"):
             batch = self._read_packet(path, context)["batch"]
+            self._check_booking(batch, bookings)
             expected.discard(batch["decision"])
         return sorted(expected)
 
@@ -399,7 +463,13 @@ class Slot2PaperDdoWriter:
             self._thread.join()
         # This is a separate observation report. Never edit a booking or its digest.
         try:
-            missing = self.handoff.missing_decisions()
+            try:
+                missing = self.handoff.missing_decisions()
+            except (OSError, ValueError, LookupError, TypeError, AttributeError) as exc:
+                # A rejected source means coverage is unknown. Never leave an
+                # earlier successful report as the latest status in this case.
+                self._failed(exc)
+                missing = None
             pending = self.buffer.pending if self.buffer else 0
             complete = not (missing or self._error or self._gaps or pending)
             count = sum(1 for _ in (self.handoff.directory / "cycles").glob("*.json"))
