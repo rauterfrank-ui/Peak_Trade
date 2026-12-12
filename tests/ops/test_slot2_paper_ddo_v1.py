@@ -59,3 +59,121 @@ def test_confirmation_independent_of_ddo_append(tmp_path, monkeypatch, capsys, s
     scenario.test_slot2_alone_from_published_n5_through_paper_host(
         tmp_path, monkeypatch, capsys, "funding-gap-" + side
     )
+
+
+def _interrupt_consumer(queue, ready, release):
+    import os
+    from unittest.mock import patch
+
+    append = AppendOnlyDdoLedgerV0.append
+
+    def stop_after_first_record(ledger, record):
+        append(ledger, record)
+        ready.set()
+        if release.wait(25):
+            os._exit(73)
+        os._exit(74)
+
+    with patch.object(AppendOnlyDdoLedgerV0, "append", stop_after_first_record):
+        queue.drain()
+
+
+@pytest.mark.usefixtures("n1_path_reservation")
+@pytest.mark.parametrize("side", ["long", "short"])
+def test_restart_after_partial_write_while_slot2_keeps_trading(tmp_path, monkeypatch, capsys, side):
+    import multiprocessing
+    from src.ops.bounded_peaktrade_system_composition_v1.slot2_paper_ddo_v1 import (
+        Slot2PaperDdoHandoff,
+    )
+
+    exercise = scenario.verify_scope_gap
+    ctx = multiprocessing.get_context("fork")
+    ready, release = ctx.Event(), ctx.Event()
+
+    def probe(root, start, capture, patch, direction):
+        original = scenario.paper.ZkpPaperContinuationV1._cycle
+        consumer = None
+        queue = None
+        records = []
+        batches = []
+
+        def observe(host, market, *args, **kwargs):
+            nonlocal queue, consumer
+            observer = DdoCaptureBindingV0(ledger_path=None)
+            queue = Slot2PaperDdoHandoff.for_session(host)
+            with patch.context() as local:
+                local.setattr(
+                    core, "build_productive_ddo_capture_binding_v1", lambda **kw: observer
+                )
+                cycle = original(host, market, *args, **kwargs)
+            batch = queue.publish(host, market, cycle, observer)
+            assert queue.publish(host, market, cycle, observer) == batch
+            batches.append(batch)
+            records.extend(observer.captured_records)
+            if consumer is None:
+                consumer = ctx.Process(target=_interrupt_consumer, args=(queue, ready, release))
+                consumer.start()
+                assert ready.wait(12)
+            return cycle
+
+        patch.setattr(scenario.paper.ZkpPaperContinuationV1, "_cycle", observe)
+        try:
+            exercise(root, start, capture, patch, direction)
+            assert len(batches) == 2 and consumer.is_alive() and not release.is_set()
+            assert not (queue.directory / "receipts").exists()
+            (confirmation,) = (root / "confirmations").glob("*.json")
+            receipt = json.loads(confirmation.read_bytes())
+            assert receipt["session"] == root.name
+        finally:
+            release.set()
+            if consumer:
+                consumer.join(15)
+                if consumer.is_alive():
+                    consumer.terminate()
+                    consumer.join()
+        assert consumer.exitcode == 73
+        assert (
+            AppendOnlyDdoLedgerV0(queue.ledger_path).read_all()[-1]["record_id"]
+            == records[0]["record_id"]
+        )
+        recovered = Slot2PaperDdoHandoff(queue.root, queue.profile_digest)
+        from src.ops.exit_policy_producer_binding_v1.models_v1 import canonical_digest_v1
+
+        first, second = sorted((queue.directory / "cycles").glob("*.json"))
+        before = queue.ledger_path.read_bytes()
+        original_packet = first.read_bytes()
+        try:
+            broken = json.loads(original_packet)
+            broken["batch"]["seal"] = "altered"
+            first.write_text(json.dumps(broken))
+            with pytest.raises(ValueError, match="SLOT2_DDO_BATCH_MISMATCH"):
+                recovered.drain()
+            mixed = json.loads(original_packet)
+            mixed["batch"]["records"][-1] = json.loads(second.read_bytes())["batch"]["records"][-1]
+            mixed["digest"] = canonical_digest_v1(mixed["batch"])
+            first.write_text(json.dumps(mixed))
+            with pytest.raises(ValueError, match="SLOT2_DDO_FOREIGN_RECORD"):
+                recovered.drain()
+            assert queue.ledger_path.read_bytes() == before
+            assert not (queue.directory / "receipts").exists()
+        finally:
+            first.write_bytes(original_packet)
+        done = recovered.drain()
+        assert [x["batch"] for x in done] == batches
+        assert done[-1]["decision"] == receipt["decision_id"]
+        ledger = AppendOnlyDdoLedgerV0(queue.ledger_path)
+        assert [dict(x) for x in ledger.read_all()[-len(records) :]] == records
+        assert recovered.drain() == []
+        complete = queue.ledger_path.read_bytes()
+        try:
+            queue.ledger_path.write_bytes(before)
+            with pytest.raises(ValueError, match="SLOT2_DDO_READBACK_MISMATCH"):
+                recovered.drain()
+        finally:
+            queue.ledger_path.write_bytes(complete)
+        assert json.loads(confirmation.read_bytes()) == receipt
+
+    monkeypatch.setattr(scenario, "verify_scope_gap", probe)
+    scenario.test_slot2_alone_from_published_n5_through_paper_host(
+        tmp_path, monkeypatch, capsys, "funding-gap-" + side
+    )

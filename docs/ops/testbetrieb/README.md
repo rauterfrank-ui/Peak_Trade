@@ -122,6 +122,12 @@ Die [isolierte Gegenprobe](../../../tests/ops/test_slot2_paper_ddo_v1.py) trennt
 
 Die Handelsentscheidung ist über das L10-Siegel und die ursprüngliche Entscheidung nachzuweisen. Das Scope-Label eines einzelnen DDO-Produzenten ersetzt weder das Siegel noch den Fill. Der vollständige Zyklusbezug, die verschiedenen Zeitstempel und die Unterscheidung zwischen alter und neuer Position müssen erhalten bleiben.
 
+### Dauerhafte Übergabe in der isolierten Probe
+
+Die [Slot-2-Übergabe](../../../src/ops/bounded_peaktrade_system_composition_v1/slot2_paper_ddo_v1.py) speichert je ausgewertetem Positionszyklus ein unveränderliches Paket unter `slot2-ddo/cycles`. Das Paket bindet den ursprünglichen Positionsbezug, die Markquelle, die Entscheidungs-ID und das L10-Siegel an die DDO-Einträge. Es hat keine Buchungswirkung. Ein separater Leser verarbeitet die Pakete in Zyklusfolge. Er prüft das Journal auch bei vorhandenen Quittungen und quittiert neue Pakete in `slot2-ddo/receipts` erst nach dem Wiederlesen. Bei Abbruch zwischen Einträgen kann der Leser die Originale idempotent nachreichen.
+
+Die Tests halten den Schreiber nach dem ersten Eintrag an und lassen die nächste Entscheidung bis zur simulierten Bestätigung laufen. Sie prüfen außerdem einen manipulierten Siegelbezug, einen Eintrag aus einem fremden Zyklus und ein verkürztes Journal. Der reguläre Paper-Treiber ist noch unverändert. Das Schreiben des Übergabepakets selbst ist synchron. Speicherplatzmangel, längerer Rückstau und ein Abbruch vor dauerhafter Paketübergabe bleiben eigene Fehlerfälle.
+
 ## Shadow-Test auf Slot 4
 
 [Eigenständige Kette und Offline-Prüfung](shadow/slot-4/v1/Slot-4-Referenz.md) für das in der Sitzung vorbereitete Ranking-Instrument.
