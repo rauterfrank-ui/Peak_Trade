@@ -706,6 +706,17 @@ class ZkpPaperContinuationV1:
             != provenance.require_current_mark_clock_v1(observed_unix=market.observed_unix)
         ):
             raise ValueError("ZKP_PAPER_OCCUPIED_MARK_BINDING_MISMATCH")
+        if slot2_book_required_v1(self.slot):
+            from .slot2_paper_scope_watch_v1 import reconcile_slot2_scope
+
+            try:
+                waiting = reconcile_slot2_scope(self, scope, market)
+            except (ValueError, KeyError, TypeError, OSError) as exc:
+                # The watch cannot write a cursor, decision or fill. A rejected
+                # observation must not poison the next fresh packet.
+                return {"status": "SCOPE_RECHECK", "reason": str(exc)}
+            if waiting is not None:
+                return waiting
         if mark and mark.get("pending_reversal_episode_id") == self.episode.identity.episode_id:
             return self._reverse(scope, raw, market, clock)
 

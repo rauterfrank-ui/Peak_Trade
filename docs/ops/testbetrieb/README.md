@@ -108,6 +108,14 @@ Ein Mark nach dem letzten Abrechnungszeitpunkt darf im selben Durchlauf genau ei
 
 Die [Offline-Tests](../../../tests/ops/test_slot2_paper_v1.py) prüfen beide Umkehrrichtungen, Halten, Grenzzeit, Ablauf, Stopp, Wiederholung und Wiederaufnahme. Nach einem Prozessabbruch liest der Host die gebuchte Abrechnung wieder ein und fordert im regulären Ablauf neue Daten an. Er holt keine veralteten Ausführungen nach. Der Umgang mit fehlenden Funding-Belegen vor der Abrechnung bleibt getrennt.
 
+## Slot 2 während einer Funding-Lücke
+
+Bei einer offenen, per Ranking gebundenen Slot-2-Paper-Position mit bestätigtem P5-Zustand wertet der [Beobachter](../../../src/ops/bounded_peaktrade_system_composition_v1/slot2_paper_scope_watch_v1.py) Mark, Index und das passende Paar abgeschlossener Mark- und Handelskerzen getrennt von der Funding-Zulassung aus. Während der Wiederholpause nach einem Funding-Fehler fragt der Treiber Mark und Index mit einem Zielabstand von 200 ms ab. Die Prüfung umfasst die Originalbytes, die Instrument- und Sitzungsbindung, die Zeitstempel und die Gültigkeit des zuletzt gelieferten Kerzenpaars. Veraltete, doppelte oder nicht zuordenbare Eingaben liefern keinen neuen Zustand. Ein blockierter GET oder das Lesen des vollständigen Pakets kann den Takt verlängern.
+
+Die Beobachtung führt die kanonische G17-, GGE- und L10-Rechnung in einer eigenen Belegkette unter `slot2-scope` weiter. Der Anfang ist an die tatsächliche Position, Episode, Auswahl und den letzten P5-Zustand gebunden. Der Beobachter schreibt weder einen P5-Cursor noch eine Buchung. Rückkehr zum gehaltenen Regime innerhalb der Lücke kann deshalb keine zweite Umkehrbuchung auslösen.
+
+Bei einem wieder zulässigen Mark vergleicht der [Paper-Host](../../../src/ops/bounded_peaktrade_system_composition_v1/zkp_paper_continuation_v1.py) die Beobachtung mit der Projektion des bestätigten Zustands beziehungsweise der gebundenen ausstehenden Umkehr. Bei Widerspruch bleibt die Position mit `SCOPE_RECHECK` unverändert. Beim Halten muss auch die laufende Referenz passen. Jede neue reguläre Prüfung braucht einen frischen Mark. Die Belege unter `slot2-scope/reviews` dokumentieren das Veto oder die Weitergabe an die ursprünglichen Prüfschritte. Eine übereinstimmende Richtung hat keine eigene Ausführungsbefugnis. Die [Offline-Tests](../../../tests/ops/test_slot2_paper_v1.py) prüfen beide Seiten einschließlich Rückwechsel, neuem Wechsel, geschädigter Belegkette und simulierter Buchung.
+
 ## Shadow-Test auf Slot 4
 
 [Eigenständige Kette und Offline-Prüfung](shadow/slot-4/v1/Slot-4-Referenz.md) für das in der Sitzung vorbereitete Ranking-Instrument.

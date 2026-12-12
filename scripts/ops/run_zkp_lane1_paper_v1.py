@@ -224,6 +224,21 @@ def _occupied_market_reader(
             funding_reader=funding_reader,
         )
 
+    if slot2_book_required_v1(slot) and not slot.delivery_future:
+
+        def scope_capture(*, label, output):
+            # No account, book, funding, order or P5 writer in this reader.
+            transport = transport_factory(timeout_seconds=1, max_request_count=2)
+            with retain_public_paper_sources_v1(output) as retain:
+                collect_public_paper_sources_v1(
+                    transport,
+                    queries={k: queries[k] for k in ("index", "mark")},
+                    capture_id=label,
+                    retain=retain,
+                )
+
+        capture.scope_capture = scope_capture
+
     return capture
 
 
@@ -424,6 +439,47 @@ def _slot2_after_funding(occupied, market, receipt, cards, folder, fill_clock):
     return occupied.step_v1(market, clock=fill_clock)
 
 
+def _observe_slot2_packet(occupied, folder, candles, now, previous=None):
+    from src.ops.bounded_peaktrade_system_composition_v1.slot2_paper_scope_watch_v1 import (
+        observe_slot2_gap,
+    )
+
+    try:
+        with exclusive_v1(occupied.root / ".paper-opening.lock"):
+            result = observe_slot2_gap(
+                occupied, folder, candles=candles, now=now, previous=previous
+            )
+    except (OSError, ValueError, TypeError, KeyError, DecimalException) as exc:
+        result = {"status": "NOT_OBSERVED", "reason": str(exc), "authority": "NONE"}
+    immutable_json_v1(folder / "scope-observation.json", result)
+    return result
+
+
+def _watch_slot2_interval(host, capture, candles, until, active):
+    # The complete packet stays on its retry schedule. No catch-up bursts.
+    start = monotonic()
+    while active():
+        now = monotonic()
+        delay = min(until, start + _ACTIVE_POLL_PERIOD_SECONDS) - now
+        if delay > 0:
+            sleep(delay)
+        start = monotonic()
+        if start >= until or not active():
+            return
+        poll = uuid4().hex
+        folder = host.root / "scope-inputs" / poll
+        try:
+            capture(label=f"{host.root.name}:{poll}", output=folder)
+        except (OSError, ValueError, TypeError, KeyError, DecimalException) as exc:
+            immutable_json_v1(folder / "blocked.json", {"reason": str(exc)})
+            if active():
+                sleep(max(0, until - monotonic()))
+            return
+        if not active():
+            return
+        _observe_slot2_packet(host, folder, candles, time())
+
+
 def _drive(
     root,
     market,
@@ -436,6 +492,11 @@ def _drive(
     card_assignment=None,
     occupied_capture=None,
 ):
+    from src.ops.bounded_peaktrade_system_composition_v1.slot2_paper_scope_watch_v1 import (
+        watches_slot2,
+    )
+
+    watch = False
     folder = None
     session = occupied or opening
     require_card = opening is not None and _requires_entry_card(session.slot, card_assignment, root)
@@ -510,6 +571,8 @@ def _drive(
                             result = _slot2_after_funding(
                                 occupied, market, result, cards, folder, fill_clock
                             )
+                    if result["status"] == "FUNDING_WAIT" and watches_slot2(occupied) and folder:
+                        _observe_slot2_packet(occupied, folder, folder, time())
                     if review is not None:
                         result = dict(result, entry_review=review)
                     if (
@@ -551,8 +614,12 @@ def _drive(
             occupied=occupied is not None,
             elapsed=now - poll_started if poll_started is not None else None,
         )
-        if delay > 0:
+        reader = getattr(occupied_capture, "scope_capture", None)
+        if watch and reader is not None and delay > 0:
+            _watch_slot2_interval(occupied, reader, folder, min(deadline, now + delay), active)
+        elif delay > 0:
             sleep(min(delay, max(0, deadline - now)))
+        watch = False
         if not active():
             break
         poll_started = monotonic()
@@ -566,6 +633,7 @@ def _drive(
             else:
                 market = capture(policy, label=f"{root.name}:{poll}", output=folder)
         except (OSError, ValueError, TypeError, KeyError, DecimalException) as exc:
+            previous = cards.market
             cards.unavailable_v1(exc, now=time())
             from src.ops.bounded_peaktrade_system_composition_v1.slot2_paper_funding_v1 import (
                 FundingAdmissionError,
@@ -575,6 +643,16 @@ def _drive(
             if isinstance(exc, FundingAdmissionError):
                 blocked["funding_comparison"] = exc.comparison
             immutable_json_v1(folder / "blocked.json", blocked)
+            if (
+                watches_slot2(occupied)
+                and active()
+                and (
+                    blocked["observed_unix"] >= occupied.funding_time
+                    or "FUNDING" in str(exc).upper()
+                )
+            ):
+                _observe_slot2_packet(occupied, folder, folder, blocked["observed_unix"], previous)
+                watch = True
             market = None
     result = {
         "status": "WINDOW_ENDED_OCCUPIED" if occupied else "WINDOW_ENDED_BEFORE_FIRST_FILL",
