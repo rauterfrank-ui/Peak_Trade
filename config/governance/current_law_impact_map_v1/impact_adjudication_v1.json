@@ -2063,7 +2063,7 @@
   "increment_reason_first_r03_revision_cap24": "The generation-two reader verifies a separate HOST-signed renewal against the registered revision approval, archived revision manifest, exact first release, and a fresh same-contract Cap24 binding. The bounded host retains independent admission checks.",
   "r03_owner_key_transition": {
     "file_sha256": "04952190c277005c57b78167f70e80d856f7871da9970115d344a0f0aeee4c5a",
-    "changed_paths_sha256": "9b63068a1f407bd2471f470a8b08788a5658f5431bf44168e755739d39f08f29",
+    "changed_paths_sha256": "cc86bd1412ca500bd34523bd67c3432419855d24fc20681e6317f121d0a1ed71",
     "reason": "The separately reviewed public key pins the verifier for the second G2 revision of the first R03 stop. The key alone grants no runtime authority."
   },
   "increment_reason_up_paper_offline_replay": "The UP Paper replay consumes archived marks and confirmed candles, records Double Play inputs and tests simulated reversal fills and idempotent accounting. The change binds offline evidence and shared source bytes with no runtime authorization.",
