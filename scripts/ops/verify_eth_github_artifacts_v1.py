@@ -25,6 +25,7 @@ import zipfile
 
 import pandas as pd
 
+from src.experiments import eth_github_daily_receipt_v1 as daily_receipt
 from src.experiments import eth_swap_shadow_research_v1 as eth
 from src.experiments.canonical_research_prepared_execution_v1 import digest_v1, publish_v1, read_v1
 
@@ -58,9 +59,11 @@ def check_run(plan, run, minute_run_id, workflow_revision=None):
         raise ValueError("ETH_GITHUB_PREREGISTRATION_REQUIRED")
 
 
-def bind(loc, minute_run_id, daily_revision=None, workflow_revision=None):
+def bind(loc, minute_run_id, daily_revision=None, workflow_revision=None, *, separate_daily=False):
     _, plan, _ = eth._open(loc)
-    first, last, _ = eth._check_window(plan)
+    first, last, midnight = eth._check_window(plan)
+    if separate_daily and (daily_revision is not None or workflow_revision is None):
+        raise ValueError("ETH_GITHUB_DAILY_RECEIPT_REQUIRES_SPLIT_WORKFLOW")
     daily_revision = plan["revision"] if daily_revision is None else daily_revision
     if not re.fullmatch(r"[a-f0-9]{40}", daily_revision):
         raise ValueError("ETH_GITHUB_DAILY_REVISION")
@@ -84,6 +87,11 @@ def bind(loc, minute_run_id, daily_revision=None, workflow_revision=None):
             daily_revision=daily_revision,
             attempt=1,
         )
+        if separate_daily:
+            del binding["daily_revision"]
+            binding["daily_rule"] = daily_receipt.selection_rule(
+                plan["revision"], midnight.date().isoformat()
+            )
         if workflow_revision is not None:
             binding["workflow_revision"] = workflow_revision
         publish_v1(path, binding)
@@ -94,7 +102,7 @@ def api(path):
     return json.loads(subprocess.check_output(["gh", "api", f"repos/{REPO}/actions/{path}"]))
 
 
-def handoff(loc, daily_revision=None, workflow_revision=None):
+def handoff(loc, daily_revision=None, workflow_revision=None, *, separate_daily=False):
     """Wait for the registered day's schedule and deliver its packet to the collector."""
     _, plan, _ = eth._open(loc)
     first, _, _ = eth._check_window(plan)
@@ -116,7 +124,7 @@ def handoff(loc, daily_revision=None, workflow_revision=None):
     else:
         raise ValueError("ETH_GITHUB_PREREGISTRATION_REQUIRED")
     run_id = runs[0]["id"]
-    binding_id = bind(loc, run_id, daily_revision, workflow_revision)
+    binding_id = bind(loc, run_id, daily_revision, workflow_revision, separate_daily=separate_daily)
     owner = eth._owner(loc.original_run, loc.root)
     binding = read_v1(owner.safe_path_v1("github-plan.json"))
     if digest_v1(binding) != binding_id:
@@ -253,13 +261,21 @@ def verify(
             workflow_revision=minute["head_sha"],
         ):
             raise ValueError("ETH_GITHUB_EXECUTION_BINDING")
+        daily = None
+        if "daily_rule" in binding:
+            if "daily_candidates" not in metadata:
+                raise ValueError("ETH_GITHUB_DAILY_CANDIDATES_REQUIRED")
+            daily = daily_receipt.candidate(
+                binding, metadata["daily"], metadata["daily_candidates"]
+            )
+        daily_sha = daily["revision"] if daily is not None else binding["daily_revision"]
         day = unpack(
             daily_zip,
             metadata["daily"],
             daily_id,
             DAILY,
             "market-input",
-            binding["daily_revision"],
+            daily_sha,
             tape,
             re.compile(r"(source|(instrument|ohlcv|mark|index|funding)_p[0-9]{4})\.json").fullmatch,
         )
@@ -270,7 +286,7 @@ def verify(
             or pd.Timestamp(day["created_at"]).normalize() != midnight
         ):
             raise ValueError("ETH_GITHUB_RUN_WINDOW")
-        manifest, _ = eth.scheduled.read_delivery(tape, str(day["id"]), binding["daily_revision"])
+        manifest, _ = eth.scheduled.read_delivery(tape, str(day["id"]), daily_sha)
         if pd.Timestamp(manifest["run_created_at"]) != pd.Timestamp(day["created_at"]):
             raise ValueError("ETH_GITHUB_DELIVERY_CLOCK")
         for role, run in (("minute", minute), ("daily", day)):
@@ -320,6 +336,24 @@ def verify(
             },
         )
         with owner.lease_v1():
+            if daily is not None:
+                path = owner.safe_path_v1("daily-receipt.json")
+                existing = read_v1(path) if path.exists() else None
+                if original_pair is not None and existing is None:
+                    raise ValueError("ETH_GITHUB_ORIGINAL_DAILY_RECEIPT_MISSING")
+                known_at = existing["known_at"] if existing is not None else eth._now()
+                daily["known_at"] = known_at
+                if (
+                    not pd.Timestamp(receipt["available_after"])
+                    <= pd.Timestamp(known_at)
+                    <= pd.Timestamp(eth._now())
+                ):
+                    raise ValueError("ETH_GITHUB_DAILY_RECEIPT_CLOCK")
+                receipt["available_after"] = known_at
+                receipt["daily_receipt"] = digest_v1(daily)
+                if existing is not None and existing != daily:
+                    raise ValueError("ETH_GITHUB_DAILY_RECEIPT_MISMATCH")
+                publish_v1(path, daily)
             if original_pair is not None:
                 if receipt != sealed:
                     raise ValueError("ETH_GITHUB_ORIGINAL_PAIR_MISMATCH")
@@ -375,15 +409,31 @@ def main():
         help="Trusted offline snapshot of the two GitHub API responses per role",
     )
     check.add_argument("--metadata-sha256", help="Independent pin for the offline snapshot")
+    for action in (registration, delivery):
+        action.add_argument(
+            "--daily-receipt",
+            action="store_true",
+            help="Precommit the daily source rule and bind the actual daily run at verification",
+        )
     args = parser.parse_args()
     loc = eth.ShadowResearchArchiveV1(
         args.original_run.resolve(), args.root.resolve(), args.plan_digest
     )
     if args.action == "handoff":
-        print(handoff(loc, args.daily_revision, args.workflow_revision))
+        print(
+            handoff(
+                loc, args.daily_revision, args.workflow_revision, separate_daily=args.daily_receipt
+            )
+        )
         return
     if args.action == "bind":
-        binding_id = bind(loc, args.minute_run_id, args.daily_revision, args.workflow_revision)
+        binding_id = bind(
+            loc,
+            args.minute_run_id,
+            args.daily_revision,
+            args.workflow_revision,
+            separate_daily=args.daily_receipt,
+        )
         if args.export:
             owner = eth._owner(loc.original_run, loc.root)
             binding = read_v1(owner.safe_path_v1("github-plan.json"))
@@ -404,6 +454,12 @@ def main():
         metadata = {
             role: github_metadata(getattr(args, role + "_id")) for role in ("minute", "daily")
         }
+        binding = read_v1(eth._owner(loc.original_run, loc.root).safe_path_v1("github-plan.json"))
+        if "daily_rule" in binding:
+            day = binding["daily_rule"]["day"]
+            metadata["daily_candidates"] = api(
+                f"workflows/{Path(DAILY).name}/runs?branch=main&event=schedule&created={day}"
+            )
     print(
         json.dumps(
             verify(
