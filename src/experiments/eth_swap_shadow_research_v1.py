@@ -711,6 +711,8 @@ def capture_v1(loc):
 
 
 def _github_measure(loc, plan, owner):
+    from src.experiments.eth_github_daily_receipt_v1 import read_revision
+
     pair = read_v1(owner.safe_path_v1("github-artifact-pair.json"))
     binding = read_v1(owner.safe_path_v1("github-plan.json"))
     if (
@@ -724,7 +726,7 @@ def _github_measure(loc, plan, owner):
     evidence = EvaluationReceiptArchiveV1(owner.safe_path_v1("github-sources") / digest_v1(pair))
     tape = evidence.safe_path_v1("daily")
     manifest, bars = scheduled.read_delivery(
-        tape, str(pair["daily_run"]), binding["daily_revision"]
+        tape, str(pair["daily_run"]), read_revision(binding, pair, owner)
     )
     first, last, _ = _check_window(plan)
     observations = {} if plan.get("schema") == DECISION_WINDOW_SCHEMA else None
