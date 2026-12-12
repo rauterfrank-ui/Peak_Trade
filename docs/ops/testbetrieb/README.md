@@ -116,6 +116,12 @@ Die Beobachtung führt die kanonische G17-, GGE- und L10-Rechnung in einer eigen
 
 Bei einem wieder zulässigen Mark vergleicht der [Paper-Host](../../../src/ops/bounded_peaktrade_system_composition_v1/zkp_paper_continuation_v1.py) die Beobachtung mit der Projektion des bestätigten Zustands beziehungsweise der gebundenen ausstehenden Umkehr. Bei Widerspruch bleibt die Position mit `SCOPE_RECHECK` unverändert. Beim Halten muss auch die laufende Referenz passen. Jede neue reguläre Prüfung braucht einen frischen Mark. Die Belege unter `slot2-scope/reviews` dokumentieren das Veto oder die Weitergabe an die ursprünglichen Prüfschritte. Eine übereinstimmende Richtung hat keine eigene Ausführungsbefugnis. Die [Offline-Tests](../../../tests/ops/test_slot2_paper_v1.py) prüfen beide Seiten einschließlich Rückwechsel, neuem Wechsel, geschädigter Belegkette und simulierter Buchung.
 
+## Slot 2 und die DDO-Beobachtung
+
+Die [isolierte Gegenprobe](../../../tests/ops/test_slot2_paper_ddo_v1.py) trennt den DDO-Schreibzeitpunkt von der bestätigten Paper-Umkehr. In beiden Richtungen bleiben die Funding-Prüfung, der zwischenzeitliche Rückwechsel, die erneute N1-Entscheidung und die Netto-Buchung wirksam. Die Probe schreibt die Beobachtungen des Umkehrzyklus erst nach der Bestätigung und prüft das idempotente Wiederlesen. Das vorübergehende Halten im Arbeitsspeicher allein schützt die Beobachtungen bei einem Prozessabbruch noch nicht.
+
+Die Handelsentscheidung ist über das L10-Siegel und die ursprüngliche Entscheidung nachzuweisen. Das Scope-Label eines einzelnen DDO-Produzenten ersetzt weder das Siegel noch den Fill. Der vollständige Zyklusbezug, die verschiedenen Zeitstempel und die Unterscheidung zwischen alter und neuer Position müssen erhalten bleiben.
+
 ## Shadow-Test auf Slot 4
 
 [Eigenständige Kette und Offline-Prüfung](shadow/slot-4/v1/Slot-4-Referenz.md) für das in der Sitzung vorbereitete Ranking-Instrument.
