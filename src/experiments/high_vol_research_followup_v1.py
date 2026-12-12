@@ -70,8 +70,13 @@ def reference_for_start(reference, *, instrument, source_class, decision_time):
         raise ValueError("REGIME_REFERENCE_SOURCE_MISMATCH")
     manifest = reference["manifest"]
     if (
-        manifest["schema"] != "github_scheduled_okx_research_v1"
+        manifest["schema"]
+        not in {"github_scheduled_okx_research_v1", "eth_scheduled_opening_mark_v1"}
         or manifest["instrument"] != "ETH-USDT-SWAP"
+    ):
+        raise ValueError("REGIME_REFERENCE_WRONG_DELIVERY")
+    if manifest["schema"] == "eth_scheduled_opening_mark_v1" and (
+        instrument != "ETH-USDT-SWAP" or source_class != "RESEARCH_PUBLIC_OKX_MARK"
     ):
         raise ValueError("REGIME_REFERENCE_WRONG_DELIVERY")
     end = pd.Timestamp(manifest["end"]) + pd.Timedelta(minutes=1)

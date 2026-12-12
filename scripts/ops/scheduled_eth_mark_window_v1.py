@@ -14,6 +14,7 @@ from src.experiments import eth_okx_mark_service_v1 as feed
 from src.experiments.canonical_experiment_memory_store_v1 import CanonicalExperimentMemoryStoreV1
 from src.experiments.canonical_research_prepared_execution_v1 import digest_v1, publish_v1, read_v1
 
+from src.experiments import eth_mark_opening_reference_v1 as opening
 from src.experiments import eth_mark_second_forecast_v1 as forecasts
 from src.experiments.eth_mark_core_evidence_v1 import core_directory, core_filename, verify_core
 
@@ -143,6 +144,24 @@ def handoff(base, plan, provenance):
         expected_core[rel] = ordinal
         refs.append(dict(kind="STORE_RELATIVE", ref=rel, digest=row["core_digest"]))
     store = CanonicalExperimentMemoryStoreV1(base / "sl02")
+    regime_results = {}
+    opening_status = None
+    opening_name = f"sl02/sl08/{eid}/high-vol.json"
+    if "opening_reference" in plan:
+        obs, opening_status = opening.observation(root, plan, rows[0]["received"])
+        if obs is not None:
+            body = dict(
+                experiment_id=eid,
+                hypothesis_id=STRATEGY,
+                instrument=feed.INSTRUMENT,
+                source_class=opening.SOURCE,
+                decision_as_of=obs["decision_as_of"],
+                observation=obs,
+                plan_digest=digest_v1(plan),
+            )
+            publish_v1(base / opening_name, body)
+            refs.append(dict(kind="STORE_RELATIVE", ref=opening_name, digest=digest_v1(body)))
+            regime_results["start_high_vol"] = 1
     when = (
         store.get(eid)["created_at"]
         if store.exists(eid)
@@ -163,7 +182,7 @@ def handoff(base, plan, provenance):
             candidate_role="RESEARCH",
             metrics={},
             robustness_results={},
-            regime_results={},
+            regime_results=regime_results,
             comparison_status="NOT_COMPARED",
             disposition="RESEARCH_ONLY",
             rejection_reason=None,
@@ -223,10 +242,21 @@ def handoff(base, plan, provenance):
         intake["second_signal_forecasts"] = forecasts.evaluate_from_memory(
             base, root, saved, plan, attempt, rows
         )
+    if "opening_reference" in plan:
+        intake["opening_status"] = opening_status or "HIGH_VOL_AT_START"
+        if regime_results:
+            intake["opening_reference_digest"] = digest_v1(
+                sl08.read_sl08_reference(store, eid, artifact_root=base)
+            )
     path = base / "sl08" / eid / "intake.json"
     publish_v1(path, intake)
     if read_v1(path) != intake:
         raise ValueError("SL08 intake readback mismatch")
+    if regime_results:
+        from scripts.ops.eth_mark_pilot_units_v1 import bind
+
+        unit, proof = bind(base, plan["experiment_id"], plan["repository_sha"])
+        opening.publish_meta(base, unit, proof, store)
     return eid
 
 
@@ -235,8 +265,9 @@ def main():
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--revision", required=True)
     parser.add_argument("--probe", action="store_true")
+    parser.add_argument("--prepare-opening-for", metavar="eth-mark-YYYYMMDDTHHMMZ")
     args = parser.parse_args()
-    window = (
+    window = args.prepare_opening_for or (
         "eth-mark-probe-" + uuid4().hex
         if args.probe
         else scheduled_slot(datetime.now(timezone.utc))
@@ -251,6 +282,16 @@ def main():
         raise ValueError("unexpected research checkout")
     plan = feed.plan_for(window, args.revision, 32)
     plan["forecast_rule"] = dict(forecasts.RULE)
+    root = args.root / digest_v1(window)
+    if args.prepare_opening_for:
+        if scheduled_slot(opening.window_start(plan)) != window:
+            raise ValueError("not a scheduled research window")
+        opening.prepare(root, plan)
+        return
+    if (root / "plan.json").exists():
+        existing = read_v1(root / "plan.json")
+        if "opening_reference" in existing:
+            plan["opening_reference"] = existing["opening_reference"]
     feed.run(args.root, plan, 3, archive_core=True)
     print(window, handoff(args.root, plan, provenance))
 

@@ -22,6 +22,8 @@ def bind(base, window, revision):
     plan = read(root / "plan.json")
     expected = runner.feed.plan_for(window, revision, 32)
     expected["forecast_rule"] = dict(runner.forecasts.RULE)
+    if "opening_reference" in plan:
+        expected["opening_reference"] = plan["opening_reference"]
     require(expected == plan, "Fensterplan oder Regel weicht ab")
     attempt = read(root / "selected.json")["attempt"]
     packet = runner.feed.verified_packet(root, plan, attempt)
@@ -55,6 +57,23 @@ def bind(base, window, revision):
         "Datensatzbindung fehlt",
     )
     refs = {r["ref"]: r["digest"] for r in saved["artifacts"]}
+    opening_name = f"sl02/sl08/{eid}/high-vol.json"
+    if "opening_reference" in plan:
+        obs, reason = runner.opening.observation(root, plan, receipt["decisions"][0]["received"])
+        require(
+            intake["opening_status"] == (reason or "HIGH_VOL_AT_START"), "wrong opening verdict"
+        )
+        require((opening_name in refs) == (obs is not None), "opening evidence mismatch")
+        if obs is not None:
+            body = runner.sl08.read_sl08_reference(
+                runner.CanonicalExperimentMemoryStoreV1(base / "sl02"), eid, artifact_root=base
+            )
+            require(
+                body["observation"] == obs
+                and body["plan_digest"] == digest(plan)
+                and digest(body) == intake["opening_reference_digest"],
+                "foreign opening evidence",
+            )
     for name, sha in refs.items():
         require(digest(read(base / name)) == sha, "SL02-Artefakt weicht ab")
     require(
