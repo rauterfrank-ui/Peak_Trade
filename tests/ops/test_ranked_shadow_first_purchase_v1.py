@@ -961,6 +961,7 @@ def _check_rotated_global_slot(
     quote,
     settle,
     *,
+    restart_cut=None,
     deferred_minute=False,
     delayed_mark=False,
     solo=False,
@@ -1338,6 +1339,10 @@ def _check_rotated_global_slot(
                 selection.read_ranked_run_slot_v1(wrong)
         if deferred_minute:
             return check_slot4_deferred_minute(tmp_path / "deferred", path, assigned, row, now)
+        if restart_cut is not None:
+            return check_slot4_process_restart(
+                tmp_path, path, assigned, row, now, monkeypatch, restart_cut
+            )
         if base == "RIVER":
             check_six_river_switches(tmp_path / "river-reversals", path, assigned, row, now)
             check_prepared_position_cycle(tmp_path / "protection", path, assigned, row, now)
@@ -2052,6 +2057,22 @@ def check_six_river_switches(root, path, assigned, row, now):
             )
         )
         assert verify_full_economic_reconstruction_v2(**json.loads(archive.read_bytes())).ok
+        for n, field, wrong in (
+            (11, "anchor_after", 2.0599),
+            (18, "anchor_after", 1.97),
+            (19, "anchor_after", 1.93),
+            (35, "distance", 1.0),
+            (35, "anchor_used", 2.07),
+        ):
+            data = json.loads(archive.read_bytes())
+            truncated = data["cycle_ledger"][:n]
+            truncated[-1]["ranked_shadow_position_scope"][field] = wrong
+            result = verify_full_economic_reconstruction_v2(
+                cycle_ledger=truncated,
+                fill_ledger=[f for f in data["fill_ledger"] if f["cycle_index"] <= n],
+                final_portfolio_snapshot=truncated[-1]["portfolio_snapshot"],
+            )
+            assert f"SLOT4_SCOPE_HISTORY_MISMATCH_{n}" in result.blockers
         for key in ("price", "notional", "fee", "contracts", "book_sha256", "schema"):
             data = json.loads(archive.read_bytes())
             data["cycle_ledger"][10]["ranked_shadow_reversal"]["slot4_execution"][key] = "0"
@@ -3693,3 +3714,249 @@ def test_ranked_host_first_hit_survives_process_loss(
     with pytest.raises(SystemExit) as stopped:
         cli.main(args)
     assert stopped.value.code == 2 and "AMBIGUOUS_SEQUENCE" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("cut", [11, 26, 27, 42, "tampered", "pending", "wrong-booking"])
+def test_slot4_occupied_restart(tmp_path, monkeypatch, n1_path_reservation, cut):
+    _check_rotated_global_slot(
+        tmp_path, monkeypatch, 4, "SWAP", "USDT", "USDT", base="RIVER", restart_cut=cut
+    )
+
+
+def check_slot4_process_restart(tmp_path, profile, slot, row, start, monkeypatch, cut):
+    import os
+    import signal
+    import traceback
+    from urllib.parse import urlsplit, parse_qsl
+    from unittest.mock import patch
+
+    from scripts.ops.shadow_restart_process_v1 import ShadowRestartProcess, run_worker, supervise
+    from src.ops.ranked_shadow_slot4_scope_recovery_v1 import successor_profile
+    from src.ops.okx_native_instrument_and_mark_price_runtime_binding_fail_closed_v1.i17_shadow_instrument_v1 import (
+        ranked_shadow_observation_scope_v1 as scope,
+    )
+    from tests.ops import (
+        test_integrated_paper_shadow_productive_authorization_issuance_and_real_network_execution_v1 as auth,
+    )
+    from tests.ops.test_integrated_paper_shadow_observation_wallclock_session_execution_v1 import (
+        FakeClock,
+    )
+
+    config = json.loads(profile.read_bytes())
+    native = slot.instrument.venue_native_inst_id
+    successor = tmp_path / "successor"
+    successor.mkdir()
+    post_profile = successor / "slot.json"
+    post_config = successor_profile(config, "post-slot4")
+    post_profile.write_text(json.dumps(post_config))
+    with scope(post_profile):
+        post, _, grant, post_material, grant_path = auth._issue_bundle(
+            successor,
+            session_id=post_config["session_id"],
+            venue_instrument_id=native,
+            duration=7200,
+        )
+    with scope(profile):
+        pre, go, _, material, artifact = auth._issue_bundle(
+            tmp_path,
+            session_id=config["session_id"],
+            venue_instrument_id=native,
+            duration=7200,
+            restart_authorization_digest=grant.integrity_digest,
+        )
+    root = Path(pre.evidence_root)
+    clock = FakeClock(wall=start)
+    quotes = RecordedQuotes(slot.instrument, start)
+
+    def fetch(url, method, headers, timeout):
+        assert method == "GET"
+        request = urlsplit(url)
+        if request.path.endswith("/instruments"):
+            return (
+                200,
+                json.dumps(
+                    dict(code="0", data=[dict(row, instFamily=native.rsplit("-", 1)[0])])
+                ).encode(),
+                {},
+            )
+        quotes.now = clock.time()
+        phase = round((quotes.now - start) / 0.2) % 32
+        offset = phase if phase <= 8 else 16 - phase if phase <= 24 else phase - 32
+        quotes.mark = D("2") + offset * D("0.01")
+        with patch.object(quotes, "tick", D("0.01") if "candles" in request.path else quotes.tick):
+            reply = quotes.get_json(request.path, dict(parse_qsl(request.query)))
+        return 200, reply.body, {}
+
+    original = ShadowRestartProcess.completed_cycle
+
+    def interrupt(ctx, runtime, cycle):
+        original(ctx, runtime, cycle)
+        if cycle["cycle_index"] == (26 if isinstance(cut, str) else cut):
+            assert len(runtime.bridge_state.fill_ledger) >= 2
+            os.kill(os.getpid(), signal.SIGKILL)
+
+    stages = []
+
+    def launch(recovering):
+        if recovering and cut == "pending":
+            with (root / "shadow_restart_inputs.jsonl").open("ab") as stream:
+                stream.write(b'["poll-directory","incomplete"]\n')
+        if recovering and cut == "wrong-booking":
+            path = root / "shadow_booking_reconciliation" / "11" / "booked.json"
+            path.write_bytes(
+                (root / "shadow_booking_reconciliation" / "4" / "booked.json").read_bytes()
+            )
+        if recovering and cut == "tampered":
+            ledger = root / "bridge_cycle_ledger.jsonl"
+            lines = ledger.read_bytes().splitlines()
+            last = json.loads(lines[-1])
+            last["ranked_shadow_position_scope"]["anchor_after"] = 1.93
+            lines[-1] = json.dumps(last).encode()
+            ledger.write_bytes(b"\n".join(lines) + b"\n")
+        pid = os.fork()
+        if pid == 0:
+            try:
+                if not recovering:
+                    monkeypatch.setattr(ShadowRestartProcess, "completed_cycle", interrupt)
+                else:
+                    for line in (root / "shadow_restart_inputs.jsonl").read_bytes().splitlines():
+                        key, _ = json.loads(line)
+                        if isinstance(key, list) and key[0] == "sleep":
+                            clock.sleep(key[1])
+
+                def feeds(*args):
+                    if recovering:
+                        assert (root / "shadow_restart_successor.json").is_file()
+                        assert json.loads(grant_path.read_bytes())["state"] == "CONSUMED"
+                    return fetch(*args)
+
+                with scope(profile):
+                    run_worker(
+                        root=root,
+                        profile=profile,
+                        grant=grant_path,
+                        recovering=recovering,
+                        original_prereg=pre,
+                        original_go=go,
+                        original_artifact=artifact,
+                        token_loader=lambda: post_material if recovering else material,
+                        ledger=tmp_path / "ledger",
+                        revision=auth.REPO_SHA,
+                        transport=auth.EeaPublicMdTransportV1(
+                            fetcher=feeds, environ={}, sleep=clock.sleep, venue_instrument_id=native
+                        ),
+                        now=clock.time,
+                        real_network=False,
+                        runtime_options=dict(
+                            runtime_config=auth.WallclockRuntimeConfigV1(
+                                max_cycles=64,
+                                max_session_duration_seconds=15,
+                                min_quality_window_seconds=0,
+                            ),
+                            clock_wall=clock.time,
+                            clock_mono=clock.monotonic,
+                            sleep=clock.sleep,
+                            repo_root=REPO,
+                        ),
+                    )
+            except BaseException:
+                (tmp_path / "worker-error").write_text(traceback.format_exc())
+                os._exit(1)
+            os._exit(0)
+        code = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
+        stages.append((recovering, code))
+        if code == 1:
+            pytest.fail((tmp_path / "worker-error").read_text())
+        return code
+
+    if isinstance(cut, str):
+        expected = {
+            "tampered": "SLOT4_SCOPE_HISTORY_MISMATCH_26",
+            "pending": "SLOT4_RESTART_INCOMPLETE_STEP",
+            "wrong-booking": "SLOT4_RESTART_INVENTORY_CHANGED",
+        }
+        with pytest.raises(pytest.fail.Exception, match=expected[cut]):
+            supervise(root, launch)
+        assert not (root / "shadow_restart_successor.json").exists()
+        assert not Path(post.evidence_root).exists()
+        assert json.loads(grant_path.read_bytes())["state"] != "CONSUMED"
+        return
+    assert supervise(root, launch) == 0
+    assert stages == [(False, -signal.SIGKILL), (True, 0)]
+    link = json.loads((root / "shadow_restart_successor.json").read_bytes())
+    segment = Path(link["observation_root"])
+
+    def read(base, name):
+        return [json.loads(line) for line in (base / name).read_bytes().splitlines()]
+
+    before = read(root, "bridge_cycle_ledger.jsonl")
+    after = read(segment, "bridge_cycle_ledger.jsonl")
+    fills = read(segment, "bridge_fill_ledger.jsonl")
+    from src.ops.ranked_shadow_slot4_scope_recovery_v1 import logical_cycle
+
+    assert list(map(logical_cycle, before)) == list(map(logical_cycle, after[: len(before)]))
+    earlier = read(root, "bridge_fill_ledger.jsonl")
+    assert len(before) == cut and len({f["fill_id"] for f in fills}) == len(fills) > len(earlier)
+    assert fills[: len(earlier)] == earlier
+    current = before[earlier[-1]["cycle_index"] - 1]["ranked_shadow_reversal"]
+    following = after[fills[len(earlier)]["cycle_index"] - 1]["ranked_shadow_reversal"]
+    assert current["position_after_contracts"] == following["position_before_contracts"]
+    assert following["previous_fill_id"] == link["last_fill"] == earlier[-1]["fill_id"]
+    assert [(f["cycle_index"], f["side"], f["quantity_contracts"]) for f in fills] == [
+        (4, "BUY", "126"),
+        (11, "SELL", "250"),
+        (27, "BUY", "256"),
+        (43, "SELL", "256"),
+        (59, "BUY", "256"),
+    ]
+    assert (
+        after[cut]["ranked_shadow_position_scope"]["anchor_before"]
+        == before[-1]["ranked_shadow_position_scope"]["anchor_after"]
+    )
+    assert after[cut]["direction"] == ("short_active" if cut < 27 else "long_active")
+    assert after[25]["ranked_shadow_position_scope"]["anchor_after"] == 1.92
+    assert after[41]["ranked_shadow_position_scope"]["anchor_after"] == 2.08
+    control = tmp_path / "control"
+    control.mkdir()
+    with scope(profile):
+        cp, cg, _, cm, ca = auth._issue_bundle(
+            control, session_id=config["session_id"], venue_instrument_id=native, duration=7200
+        )
+        check = auth.run_productive_wallclock_session_v1(
+            prereg=cp,
+            go=cg,
+            confirm_token=cm,
+            artifact_path=ca,
+            evidence_root=Path(cp.evidence_root),
+            expected_repository_sha=auth.REPO_SHA,
+            fingerprint_ledger_path=control / "ledger",
+            transport=auth.EeaPublicMdTransportV1(
+                fetcher=fetch, environ={}, sleep=clock.sleep, venue_instrument_id=native
+            ),
+            instrument_card_selection_root=profile,
+            runtime_config=auth.WallclockRuntimeConfigV1(
+                max_cycles=64, max_session_duration_seconds=15, min_quality_window_seconds=0
+            ),
+            clock_wall=clock.time,
+            clock_mono=clock.monotonic,
+            sleep=clock.sleep,
+            repo_root=REPO,
+        )
+        assert check.ok, check.blockers
+    reference = read(Path(cp.evidence_root), "bridge_cycle_ledger.jsonl")
+    assert len(reference) == len(after) == 64
+    for actual, expected in zip(after, reference, strict=True):
+        for key in (
+            "decision_id",
+            "direction",
+            "ranked_shadow_position_scope",
+            "portfolio_state_after_hash",
+            "fill",
+        ):
+            assert actual[key] == expected[key], (key, actual["cycle_index"])
+    assert all(c["session_id"] == pre.session_id and not c["orders_authorized"] for c in after)
+    assert (
+        len(list((Path(post.evidence_root) / "authorization_consumptions_v1").glob("*.json"))) == 1
+    )
+    with pytest.raises(ValueError, match="NO_INTERRUPTED_SESSION"):
+        supervise(root, lambda _: pytest.fail("second resume"))

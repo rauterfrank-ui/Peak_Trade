@@ -19,7 +19,8 @@ from tests.ops.test_checked_lane_selection_publication_v1 import (
 
 
 @pytest.mark.usefixtures("n1_path_reservation")
-def test_start_slot4_from_published_lane_alone(tmp_path, monkeypatch):
+@pytest.mark.parametrize("with_restart", [False, True])
+def test_start_slot4_from_published_lane_alone(tmp_path, monkeypatch, with_restart):
     folder = tmp_path.resolve()
     source = folder / "n5"
     source.mkdir()
@@ -56,7 +57,27 @@ def test_start_slot4_from_published_lane_alone(tmp_path, monkeypatch):
         lambda _: SimpleNamespace(git_sha=revision, working_tree_status="CLEAN"),
     )
     monkeypatch.setattr(solo, "time", lambda: observed + 1)
-    authorize = Mock(side_effect=lambda revision, slot, *args: slot["producer"])
+    from scripts.ops import ranked_start_companion_v1 as companion
+    from scripts.ops import (
+        run_integrated_paper_shadow_productive_authorization_issuance_and_real_network_v1 as cli,
+    )
+    from src.ops.integrated_paper_shadow_productive_authorization_issuance_and_real_network_execution_v1.productive_preregistration_producer_v1 import (
+        RESTART_COMPONENT_PREFIX,
+    )
+
+    original = companion.RankedStartCompanion.authorize_shadow
+
+    def issue(plan, slot, cfg, profile, attempt):
+        issuer = companion.RankedStartCompanion(folder, "operator", "owner", clock=solo.time)
+        return original(issuer, plan, slot, cfg, profile, attempt)
+
+    def offline(module, *args):
+        assert module == companion.AUTH
+        assert cli.main(list(map(str, args))) == 0
+
+    monkeypatch.setattr(cli, "time", SimpleNamespace(time=lambda: solo.time()))
+    monkeypatch.setattr(companion, "invoke", offline)
+    authorize = Mock(side_effect=issue)
     launch = Mock(return_value=SimpleNamespace(returncode=0))
     monkeypatch.setattr(solo.RankedStartCompanion, "authorize_shadow", authorize)
     monkeypatch.setattr(solo.subprocess, "run", launch)
@@ -66,7 +87,7 @@ def test_start_slot4_from_published_lane_alone(tmp_path, monkeypatch):
         ranking_root=chain["ranking_root"],
         universe_root=chain["universe_root"],
     )
-    options = dict(duration=7200, operator="operator", approval="owner")
+    options = dict(duration=7200, operator="operator", approval="owner", with_restart=with_restart)
     monkeypatch.setattr(solo, "time", lambda: observed + 101)
     with pytest.raises(ValueError, match="RANKED_SLOT_CAP23_OUTSIDE_SELECTION_WINDOW"):
         solo.start(root, sources, **options)
@@ -90,3 +111,20 @@ def test_start_slot4_from_published_lane_alone(tmp_path, monkeypatch):
         solo.start(folder / "expired", sources, **options)
     assert not (folder / "expired").exists()
     assert launch.call_count == 1
+    args = launch.call_args.args[0]
+    assert ("--restart-authorization" in args) == with_restart
+    assert authorize.call_count == 1 + int(with_restart)
+    if with_restart:
+        grant = root / "successor/authorization/authorization_artifact.json"
+        assert args[args.index("--restart-authorization") + 1] == str(grant)
+        assert args[args.index("--restart-confirm-token-file") + 1] == str(
+            grant.parent / "confirm-token"
+        )
+        pre = json.loads((root / "authorization/preregistration.json").read_bytes())
+        post = json.loads((grant.parent / "preregistration.json").read_bytes())
+        assert pre["session_id"] != post["session_id"]
+        assert pre["instrument_allowlist"] == post["instrument_allowlist"] == ["LINK-USDT-SWAP"]
+        assert (
+            RESTART_COMPONENT_PREFIX + json.loads(grant.read_bytes())["integrity_digest"]
+            in pre["strategy_component_identities"]
+        )

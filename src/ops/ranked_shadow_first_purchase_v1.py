@@ -1123,9 +1123,15 @@ def prepare_interrupted_ranked_session_v1(root, slot, session):
     )
 
     with SessionLockV1(root / "session.lock", session, CAPABILITY_ID).hold_interrupted():
+        from src.ops.ranked_shadow_slot4_scope_recovery_v1 import (
+            prepared_position,
+            prepare_position,
+        )
+
+        occupied = prepared_position(slot) and bool((root / "simulated_fills.jsonl").stat().st_size)
         empty_journals = (
             ("killstate_events.jsonl",)
-            if is_slot4_reentry_generation_v1(slot)
+            if occupied or is_slot4_reentry_generation_v1(slot)
             else ("killstate_events.jsonl", "simulated_fills.jsonl")
         )
         if any(
@@ -1164,6 +1170,8 @@ def prepare_interrupted_ranked_session_v1(root, slot, session):
         ):
             raise ValueError("SHADOW_RESTART_ORIGINAL_SESSION_UNPROVEN")
 
+        if occupied:
+            return prepare_position(root, slot, session, checkpoint, execution)
         marks, cycles = _ranked_first_hit_prefix(root, slot, session, pending_mark=None)
         sequence = cycles[-1]["shadow_decision_timing"]["market_sequence"]
         hit = _inspect_ranked_first_hit_tick(

@@ -190,6 +190,40 @@ def _restart_grant(root, path, session, consumption, *, now=None):
     )
 
 
+def verify_occupied_replay(root, replay, slot, session, preparation):
+    """The interrupted lock must be held. Never synthesize a missing booking."""
+    from src.ops.ranked_shadow_slot4_scope_recovery_v1 import position_prefix
+
+    if root == replay or root.is_relative_to(replay) or replay.is_relative_to(root):
+        raise ValueError("SLOT4_SEPARATE_REPLAY_REQUIRED")
+    for base in (root, replay):
+        prefix = position_prefix(base, slot, session)
+        if any(preparation[k] != v for k, v in prefix.items()):
+            raise ValueError("SLOT4_RESTART_REPLAY_CHANGED")
+        cycles = [
+            json.loads(line)
+            for line in (base / "bridge_cycle_ledger.jsonl").read_bytes().splitlines()
+        ]
+        if missing_cycle_evidence(base, session, cycles, pending_mark=False, reentry=True):
+            raise ValueError("SHADOW_RESTART_CYCLE_JOURNAL_INCOMPLETE")
+        for name, key in (
+            ("decision_trace.jsonl", "decision_id"),
+            ("risk_telemetry.jsonl", "risk_decision_id"),
+        ):
+            path = base / name
+            if (
+                path != path.resolve()
+                or path.read_bytes() != (root / name).read_bytes()
+                or [
+                    (row["cycle"], row[key])
+                    for row in map(json.loads, path.read_bytes().splitlines())
+                ]
+                != [(c["cycle_index"], c[key]) for c in cycles]
+            ):
+                raise ValueError("SLOT4_RESTART_JOURNAL_CHANGED")
+    return prefix
+
+
 def verify_prepared_replay(profile, root, replay, *, complete_journals=False, restart_grant=None):
     config = json.loads(profile.read_bytes())
     session = config["session_id"]
@@ -207,6 +241,27 @@ def verify_prepared_replay(profile, root, replay, *, complete_journals=False, re
         )
         if any((root / name).exists() or (root / name).is_symlink() for name in terminal_files):
             raise ValueError("SHADOW_RESTART_SESSION_TERMINAL_OR_FILLED")
+        preparation = json.loads(path.read_bytes())
+        if preparation["schema"] == "slot4_occupied_restart_v1":
+            checkpoint = read_slot4_pre_tick_checkpoint_v1(root, slot, session)
+            consumption = json.loads((root / "authorization_consumption_record.json").read_bytes())
+            if (
+                preparation["session_id"] != session
+                or preparation["assignment"] != slot.reference()
+                or preparation["original_evidence_root"] != str(root)
+                or preparation["origin"] != checkpoint["origin"]
+                or checkpoint["phase"] != "FIRST_MARK"
+                or preparation["consumption_id"] != consumption["consumption_id"]
+                or preparation["runtime_authorization_effect"] != "NONE"
+                or (root / "killstate_events.jsonl").stat().st_size
+            ):
+                raise ValueError("SLOT4_RESTART_PREPARATION_CHANGED")
+            report = verify_occupied_replay(root, replay, slot, session, preparation)
+            if restart_grant is not None:
+                report["advance_restart_grant"] = _restart_grant(
+                    root, restart_grant, session, consumption
+                )
+            return report
         reentry = is_slot4_reentry_generation_v1(slot)
         for name in (
             ("killstate_events.jsonl",)
@@ -219,7 +274,6 @@ def verify_prepared_replay(profile, root, replay, *, complete_journals=False, re
 
         checkpoint = read_slot4_pre_tick_checkpoint_v1(root, slot, session)
         consumption = json.loads((root / "authorization_consumption_record.json").read_bytes())
-        preparation = json.loads(path.read_bytes())
         marks, cycles = (
             [json.loads(row) for row in (root / name).read_bytes().splitlines()]
             for name in ("market_data_sequence.jsonl", "bridge_cycle_ledger.jsonl")
@@ -318,13 +372,18 @@ def main(argv=None):
     )
     args = parser.parse_args(argv)
     try:
-        report = verify_prepared_replay(
-            args.ranked_slot_config,
-            args.evidence_root,
-            args.replay_evidence_root,
-            complete_journals=args.complete_cycle_journals,
-            restart_grant=args.shadow_restart_authorization,
+        from src.ops.okx_native_instrument_and_mark_price_runtime_binding_fail_closed_v1.i17_shadow_instrument_v1 import (
+            ranked_shadow_observation_scope_v1,
         )
+
+        with ranked_shadow_observation_scope_v1(args.ranked_slot_config):
+            report = verify_prepared_replay(
+                args.ranked_slot_config,
+                args.evidence_root,
+                args.replay_evidence_root,
+                complete_journals=args.complete_cycle_journals,
+                restart_grant=args.shadow_restart_authorization,
+            )
     except (OSError, KeyError, TypeError, ValueError, RuntimeError) as exc:
         parser.exit(2, f"Shadow restart replay stopped: {exc}\n")
     print(json.dumps(report, sort_keys=True))

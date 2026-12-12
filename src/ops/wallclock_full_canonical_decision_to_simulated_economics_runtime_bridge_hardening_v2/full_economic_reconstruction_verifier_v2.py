@@ -231,6 +231,21 @@ def verify_full_economic_reconstruction_v2(
         if mark <= 0:
             blockers.append("MARK_PRICE_MISSING_FOR_RECONSTRUCTION")
             continue
+        opening = cycle if i in slot4_book_cycles else active_book_opening
+        scope_entry = opening["ranked_shadow_first_purchase"]["entry"] if opening else {}
+        if "slot4_position_session" in scope_entry and (
+            "slot4_execution" in scope_entry or "fill_book" in scope_entry
+        ):
+            from src.ops.ranked_shadow_slot4_scope_recovery_v1 import verify_scope_step
+
+            try:
+                valid_scope = verify_scope_step(
+                    cycle, opening, cycle_ledger[i - 2], model.snapshot()
+                )
+            except (TypeError, KeyError, ValueError, ArithmeticError, IndexError, AttributeError):
+                valid_scope = False
+            if not valid_scope:
+                blockers.append(f"SLOT4_SCOPE_HISTORY_MISMATCH_{i}")
         exit_receipt = cycle.get("ranked_shadow_exit")
         recorded_fill = cycle.get("fill") or {}
         if cycle.get("ranked_shadow_reversal") is not None:
