@@ -2,7 +2,7 @@
 
 from dataclasses import asdict, replace
 from datetime import datetime
-from decimal import Decimal
+from decimal import ROUND_HALF_EVEN, Decimal
 import json
 
 from src.ops.exit_policy_producer_binding_v1.position_episode_binding_v1 import (
@@ -37,6 +37,12 @@ from src.ops.productive_futures_accounting_runtime_binding_v1.fill_model_v1 impo
 SIMULATED_ENVIRONMENT = "INTERNAL_SIMULATED_EXECUTION"
 _OPENINGS = "offline_v2_opening_fills"
 _BOOKINGS = "simulated_direct_reversal_bookings"
+
+
+def _matches_simulated_opening_fee_v2(booked: Decimal, fee_quote: str) -> bool:
+    # Mirror build_simulated_fill_v1 only at readback. The receipt and budget
+    # retain the full quote amount, and the booked fee must already be exact.
+    return booked == Decimal(fee_quote).quantize(Decimal("0.00000001"), rounding=ROUND_HALF_EVEN)
 
 
 class OfflineFirstEntryBudgetOwnerV2(PortfolioCapitalReservationBudgetOwnerV1):
@@ -109,7 +115,7 @@ class OfflineFirstEntryBudgetOwnerV2(PortfolioCapitalReservationBudgetOwnerV1):
         if (
             opening != expected
             or opening.fill_price != vwap
-            or opening.fee != Decimal(cost["fee_quote"])
+            or not _matches_simulated_opening_fee_v2(opening.fee, cost["fee_quote"])
             or session.contract.quote_currency != cost["quote_currency"]
             or session.contract.contract_size
             != Decimal(str(sizing.applied_input.instrument.contract_multiplier))
