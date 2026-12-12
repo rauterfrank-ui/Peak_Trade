@@ -3904,7 +3904,7 @@
     {
       "path": "src/ops/full_core_live_path_composition_root_v1/current_productive_double_play_reversal_v1.py",
       "before_sha256": null,
-      "sha256": "3a13bb7be4590eb0a64b71b9c2384edd7f288603f4b1ea9bc1e77e19502f5171"
+      "sha256": "15174f04a62d562228856fdd791a62f47635e28b99a5a749f673d72fed7bfda0"
     },
     {
       "path": "src/ops/full_core_live_path_composition_root_v1/current_productive_enter_live_29p_join_v1.py",
@@ -4539,7 +4539,7 @@
     {
       "path": "src/ops/offline_first_entry_budget_v2.py",
       "before_sha256": null,
-      "sha256": "271aa969b5795ee25bc94bacfc3677ef42b1434a14c11d9d6abf154e19e12bba"
+      "sha256": "90f3f9709ca045afcd49f4457a94c38596af0fb19c2b66acd65c353b320bd6a1"
     },
     {
       "path": "src/ops/offline_first_entry_position_v2.py",
@@ -4550,6 +4550,11 @@
       "path": "src/ops/offline_first_entry_start_v2.py",
       "before_sha256": null,
       "sha256": "f55ff62ba6c3befa8cfbcbabace8b77202b20a370c02f463eaaaf727c63a31e7"
+    },
+    {
+      "path": "src/ops/offline_net_reversal_v2.py",
+      "before_sha256": null,
+      "sha256": "4ad07a7b219ba2e8e57ff2899c0c71a01d87e523acdf595461930a6d63e5a5ff"
     },
     {
       "path": "src/ops/offline_public_feed_account_reconciliation_v1.py",
@@ -7169,12 +7174,17 @@
     {
       "path": "tests/ops/test_offline_first_entry_start_v2.py",
       "before_sha256": null,
-      "sha256": "a9412927c283573c70565375a300b45c7bd821014be0b123d182d9a8e5d4832d"
+      "sha256": "862aca6285b1128d479bfbab25b45dab650850a7e59738f41031ceff45c1507f"
     },
     {
       "path": "tests/ops/test_offline_instrument_candidate_cards_v1.py",
       "before_sha256": null,
       "sha256": "2f2e8161669607b07f68ba15d5afd8b411e4df9699010afc435a837c8021149c"
+    },
+    {
+      "path": "tests/ops/test_offline_net_reversal_v2.py",
+      "before_sha256": null,
+      "sha256": "d4c108697ab9a82892c8ec7ee2d8b42489c2731161cecda1f67d29c750cd2d15"
     },
     {
       "path": "tests/ops/test_offline_public_feed_account_reconciliation_v1.py",
