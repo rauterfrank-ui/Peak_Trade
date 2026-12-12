@@ -74,6 +74,22 @@ Im Vergleich erfolgte der Erstkauf von 40 Kontrakten zwei Abfragen früher zu 0,
 
 **Grenze des Vergleichs.** Die sechs Entscheidungen entstanden beim Einsetzen des früheren GET-Belegs mit dessen ursprünglicher Abrufkennung und `historical_reuse=false`. Bei ausdrücklicher Kennzeichnung der Wiederverwendung mit `historical_reuse=true` wies die bestehende Quellenprüfung alle zehn Pakete mit `ZKP_PAPER_PUBLIC_GET_UNPROVEN:funding` ab. Der Vergleich belegt die Wirkung einer möglichen Änderung. Für den regulären Einsatz wäre ein eigener Nachweis nötig, der den verwendeten Funding-Stand mit dem aktuellen Abruf und der Entscheidung verbindet.
 
+### Slot 2 beim Funding-Wechsel im BTW-Archiv
+
+**Isolierte Probe vom 12. Dezember 2026.** Das Paper-Fenster vom 4./5. Dezember auf `02b200844` betraf BTW-USDT-SWAP, Rang 2, Auswahl `ssf_139b85ceb6013879f289e86c`. Der Replay verwendete den Quellbaum von `89e75fd98` und eine simulierte Uhr. Bis Mitternacht stimmten der Short-Einstieg und die drei Umkehrungen in Seite, Menge, Buchungspreis und Gebühr mit dem Archiv überein. Vor dem Funding hielt das virtuelle Konto acht Long.
+
+| Markereignis am 5. Dezember in UTC | Beobachtung und Wirkung |
+| --- | --- |
+| 00:00:07,414 | Ein separater Beobachter ermittelte mit G17, GGE und L6 bis L10 den Wechsel von Bull auf Bear. Der Rückgang von 2,9628 auf 2,9345 betrug 0,0283 bei einem Abstand von 0,02328907. Der veraltete Funding-Beleg sperrte die Ausführung. |
+| 00:03:44,848 | Das erste vollständige Paket führte zu einer Belastung von 0,0011782 USDT für die bisherige Long-Position. Nach Wiederlesen gab der Prüfaufrufer dasselbe frische Paket erneut an den Paper-Host. Dessen eigene Entscheidung `6c2bb8fc` führte zu einem simulierten Verkauf von 16 Kontrakten zu 2,8563 und einer Folgeposition von acht Short. |
+| 00:04:24,273 | Hier hatte der ursprüngliche Lauf umgekehrt. Der Replay meldete bereits `WAIT` auf der Folgeepisode. Der Abstand von 39,425 Sekunden zwischen den beiden Markereignissen ist keine gemessene Verarbeitungslatenz. |
+
+Die vorgezogene Beobachtung war im Versuch an die ursprüngliche Episode gebunden. Der reguläre Host beendet den ersten Aufruf mit `FUNDING_BOOKED`. Die zweite Übergabe und die Prüfung des frühen Belegs erfolgten außerhalb des Dienstes. Der reguläre Umkehrplan enthält keine Referenz auf diesen frühen Beleg. Kein externer Auftrag und keine Bestätigung der Börse.
+
+Der [Offline-Test für Slot 2](../../../tests/ops/test_slot2_paper_funding_switch.py) prüft die Buchungsgrenze mit synthetischen AKE-Daten für beide Richtungen. Er liest den Host nach der Funding-Buchung neu ein. Ist das Orderbuch abgelaufen, muss der Wechsel an der alten Episode ausstehen und erst mit frischen Ausführungsdaten unter demselben Scope-Digest buchen. Die erneute Vorlage nach der Umkehr darf weder eine weitere Abrechnung noch einen weiteren Fill erzeugen. Der Test beginnt bei einer festen Instrumentbindung. Er prüft weder N5 noch den separaten Beobachter des BTW-Replays.
+
+Der lokale Nachweis `slot2-n1-funding-cGoKYGwp` enthält 32 im Manifest erfasste Dateien. SHA-256 von `manifest.sha256` ist `f0ad1a40a3bac4fbf6495ea1a611caf0bc1688f5ec85ba91c4d625ba5f75cddc`. Die Rohdaten bleiben außerhalb des Repositories.
+
 ## Shadow-Test auf Slot 4
 
 [Eigenständige Kette und Offline-Prüfung](shadow/slot-4/v1/Slot-4-Referenz.md) für das in der Sitzung vorbereitete Ranking-Instrument.
