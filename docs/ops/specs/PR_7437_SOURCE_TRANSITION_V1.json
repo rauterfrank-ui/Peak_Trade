@@ -1,16 +1,14 @@
 {
   "schema": "peaktrade.exact_source_transition.v1",
-  "pull_request": 7639,
-  "candidate_source_commit": "b9db3b597a7ca6d9f6b7835eb1f3cb5a5a0268fc",
+  "pull_request": 7641,
+  "candidate_source_commit": "fff25a8a57814a4fd250e53d7c86a3f62bbb3028",
   "runtime_authorization_effect": "NONE",
-  "operating_delta_sha256": "a13d9504787be1b0a54ed83c4f73f21871cc06a871c6a1dd4f011e2751cddc00",
+  "operating_delta_sha256": "9abb66715c8258a346c20a4be03993cca8d87365e5c2e739ee13e676e9334962",
   "operating_paths": [
     "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
-    "src/experiments/canonical_regime_aware_evaluation_v1.py",
-    "src/experiments/eth_mark_core_evidence_v1.py",
-    "src/experiments/eth_mark_second_forecast_v1.py",
-    "src/experiments/eth_okx_mark_service_v1.py",
-    "src/experiments/eth_research_mark_entry_v1.py"
+    "src/experiments/canonical_meta_learning_v1.py",
+    "src/experiments/eth_github_daily_receipt_v1.py",
+    "src/experiments/eth_swap_shadow_research_v1.py"
   ],
   "n1_delta_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "n1_paths": []
