@@ -14,6 +14,7 @@ from src.ops.exit_policy_producer_binding_v1.simulated_accounting_progress_v1 im
 from src.ops.full_core_live_path_composition_root_v1.current_productive_double_play_reversal_v1 import (
     DirectDoublePlayReversalV1,
 )
+from src.ops.offline_net_reversal_v2 import require_reversal_fill_v2
 from src.ops.portfolio_capital_reservation_budget_v1.contract_v1 import (
     PortfolioCapitalBudgetError,
     PortfolioCapitalReservationBudgetOwnerV1,
@@ -239,12 +240,17 @@ class OfflineFirstEntryBudgetOwnerV2(PortfolioCapitalReservationBudgetOwnerV1):
                         "direct_reversal": row["plan"],
                         "direct_reversal_digest": plan_digest,
                     }
+                    fill = _fill(row["fill"])
+                    session = ProductiveFuturesAccountingSessionV1.from_durable_dict(
+                        row["pre_fill_accounting"]
+                    )
+                    require_reversal_fill_v2(plan, session.contract, fill)
                     rebuilt, _, _ = build_direct_reversal_booking_v1(
                         self,
                         plan,
                         ledger,
                         row["pre_fill_accounting"],
-                        _fill(row["fill"]),
+                        fill,
                         previous=self._booking_predecessor(
                             plan,
                             verified[-1] if verified else None,
@@ -261,12 +267,12 @@ class OfflineFirstEntryBudgetOwnerV2(PortfolioCapitalReservationBudgetOwnerV1):
     def book_simulated_direct_reversal_v1(self, plan, ledger, accounting, fill):
         if type(plan) is not DirectDoublePlayReversalV1:
             raise ValueError("DIRECT_REVERSAL_ORIGINAL_PLAN_REQUIRED")
-        if plan.old_reservation_id not in self._opening_fills:
-            return super().book_simulated_direct_reversal_v1(plan, ledger, accounting, fill)
         slot = plan.episode.lane_id
         with self._lock:
             if self._closed_owner or self._storage_failed:
                 raise ValueError("DIRECT_REVERSAL_ORIGINAL_WRITER_REQUIRED")
+            if plan.old_reservation_id not in self._opening_fills:
+                raise ValueError("FIRST_ENTRY_V2_ORIGINAL_OPENING_REQUIRED")
             series = self._simulated_direct_reversal_bookings.get(slot, [])
             plan_digest = plan.digest_v1()
             for index, record in enumerate(series):
@@ -307,6 +313,7 @@ class OfflineFirstEntryBudgetOwnerV2(PortfolioCapitalReservationBudgetOwnerV1):
                 accounting.__dict__.update(updated.__dict__)
                 return replace(outcome, idempotent_replay=True)
 
+            require_reversal_fill_v2(plan, accounting.contract, fill)
             basis = self._slot_capital_basis_locked_v1(slot, close_booking=None)
             if (
                 basis is None

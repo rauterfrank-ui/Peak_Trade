@@ -578,7 +578,7 @@ def assess_direct_double_play_reversal_v1(
             epoch=epoch,
             now=evaluated.isoformat(),
         )
-    return DirectDoublePlayReversalV1(
+    plan = DirectDoublePlayReversalV1(
         identity,
         bound.selection_id,
         bound.selection_integrity_digest,
@@ -599,6 +599,25 @@ def assess_direct_double_play_reversal_v1(
         sizing.canonical_position_sizing.resulting_notional,
         financial,
     )
+    if (
+        identity.account_scope.execution_environment == "INTERNAL_SIMULATED_EXECUTION"
+        and lane == "LANE_1"
+    ):
+        from src.ops.offline_first_entry_budget_v2 import OfflineFirstEntryBudgetHostV2
+
+        if isinstance(recovery.host, OfflineFirstEntryBudgetHostV2):
+            from src.ops.offline_net_reversal_v2 import bind_reversal_cost_v2
+
+            return bind_reversal_cost_v2(
+                plan,
+                bound=bound,
+                injected=injected,
+                applied=applied,
+                decision=sizing,
+                normalization_digest=money.normalization_digest,
+                equity=equity,
+            )
+    return plan
 
 
 def prepare_authenticated_net_reversal_order_v1(
