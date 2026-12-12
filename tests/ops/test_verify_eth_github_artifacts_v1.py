@@ -509,3 +509,20 @@ def test_meta_consumer_rechecks_execution_before_measurement(pair, monkeypatch):
     with pytest.raises(ValueError, match="ETH_GITHUB_EXECUTION_BINDING"):
         eth.github_meta_v1(eth.GitHubResearchArchiveV1(loc.original_run, loc.root, loc.plan_digest))
     assert not (loc.root / "github-meta.json").exists()
+
+
+def test_late_daily_receipt_rejects_foreign_source_or_second_run(pair, monkeypatch):
+    loc, binding_id, metadata_by_role, *_ = pair
+    binding = eth.read_v1(eth._owner(loc.original_run, loc.root).safe_path_v1("github-plan.json"))
+    daily = metadata_by_role["daily"]
+    helper = checker.daily_receipt
+    monkeypatch.setattr(helper, "producer_files", lambda sha: {"producer": sha})
+    binding["daily_rule"] = helper.selection_rule(SHA, DAY.date().isoformat())
+    del binding["daily_revision"]
+    listing = {"total_count": 1, "workflow_runs": [daily["run"]]}
+    receipt = helper.candidate(binding, daily, listing)
+    assert receipt["revision"] == SHA and receipt["run"] == daily["run"]["id"]
+    with pytest.raises(ValueError, match="DAILY_RULE_MISMATCH"):
+        helper.candidate(binding, daily, dict(listing, total_count=2))
+    with pytest.raises(ValueError, match="DAILY_RULE_MISMATCH"):
+        helper.candidate(binding, dict(daily, run=dict(daily["run"], head_sha="d" * 40)), listing)

@@ -7,9 +7,15 @@ come from a trusted acquisition, with their SHA-256 supplied independently of th
 For a separate minute workflow revision, run the transport from that checkout:
 scripts/ops/eth_github_research_at_checkout.sh RESEARCH_CHECKOUT verifier
     --original-run ORIGINAL --root PLAN_DIR --plan-digest DIGEST
-    handoff --workflow-revision FULL_WORKFLOW_SHA [--daily-revision FULL_DAILY_SHA]
+    handoff --workflow-revision FULL_WORKFLOW_SHA --daily-receipt
 The research checkout must match the registration. Pin the expected workflow SHA
-before handing off. The daily workflow retains its own independent pin.
+before handing off. With --daily-receipt the registration pins the UTC day and the
+market-input producer files at the research commit. Verification needs the daily
+run commit in the local Git object database and exactly one matching scheduled
+run. Trusted offline snapshots must include the same GitHub workflow-runs listing
+as daily_candidates. The verifier seals daily-receipt.json and references its
+digest from the artifact pair through the SL07/SL11 readback. For fixed-SHA
+registrations use --daily-revision instead; their archived format is unchanged.
 """
 
 import argparse
