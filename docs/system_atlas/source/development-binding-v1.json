@@ -1519,7 +1519,7 @@
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "4dfb501250352b69b139094eb5e069de5cea9c699e3fc88f2fddc6acb33d8f39"
+      "sha256": "943e5fc059b4464430c58b04a995b5ebc8a1c49ffade26bdd9007cd3dfb8be82"
     },
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.md",
@@ -1564,7 +1564,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "8c5f9a573d0bd97d424b65874326fff73ef332da168c85ae49141c7627109326"
+      "sha256": "da2a44d37ad8884bd1ef55483200e031f7830de08a9dcf6250ef905c1414e118"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -1769,7 +1769,7 @@
     {
       "path": "docs/system_atlas/policy_projection.py",
       "before_sha256": "b5ff5f54be5d0318df986e8569f233f8b09149822fe9c4e1f2fdaa922f2163ac",
-      "sha256": "a569db0dac6ea5388884ddaddf508139c1479c519c858dc3443f33a75c293660"
+      "sha256": "8fb0724cf80bd386ea66be054abdefc9452f13beba7be8c411a523221ea580b2"
     },
     {
       "path": "docs/system_atlas/source/current-files.jsonl.gz",
