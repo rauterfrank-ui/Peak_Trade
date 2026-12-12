@@ -126,13 +126,22 @@ Die Handelsentscheidung ist über das L10-Siegel und die ursprüngliche Entschei
 
 Die [Slot-2-Übergabe](../../../src/ops/bounded_peaktrade_system_composition_v1/slot2_paper_ddo_v1.py) speichert je ausgewertetem Positionszyklus ein unveränderliches Paket unter `slot2-ddo/cycles`. Das Paket bindet den ursprünglichen Positionsbezug, die Markquelle, die Entscheidungs-ID und das L10-Siegel an die DDO-Einträge. Es hat keine Buchungswirkung. Ein separater Leser verarbeitet die Pakete in Zyklusfolge. Er prüft das Journal auch bei vorhandenen Quittungen und quittiert neue Pakete in `slot2-ddo/receipts` erst nach dem Wiederlesen. Bei Abbruch zwischen Einträgen kann der Leser die Originale idempotent nachreichen.
 
-Die Tests halten den Schreiber nach dem ersten Eintrag an und lassen die nächste Entscheidung bis zur simulierten Bestätigung laufen. Sie prüfen außerdem einen manipulierten Siegelbezug, einen Eintrag aus einem fremden Zyklus und ein verkürztes Journal. Der reguläre Paper-Treiber ist noch unverändert.
+Die Tests halten den Schreiber nach dem ersten Eintrag an und lassen die nächste Entscheidung bis zur simulierten Bestätigung laufen. Sie prüfen außerdem einen manipulierten Siegelbezug, einen Eintrag aus einem fremden Zyklus und ein verkürztes Journal.
 
 ### Rückstau in der isolierten Slot-2-Probe
 
 Der direkte Aufruf von `publish` bleibt synchron. Alternativ friert `Slot2PaperDdoBuffer.offer` die Beobachtung nach dem Positionszyklus im Arbeitsspeicher ein. Der Aufrufer liest dafür den Scope und bindet das Paket an die Entscheidung. Er wartet auf keinen DDO-Schreibvorgang. Ein einzelner Produzent und ein getrennter Schreiber verwenden einen nach Paketanzahl begrenzten Puffer. `BUFFERED` bestätigt nur die Aufnahme in den Puffer. Bei Überlauf oder fehlender Bindung meldet der Aufrufer `OBSERVATION_GAP` mit Grund und Entscheidungs-ID. Kein älteres Paket wird verdrängt.
 
 Der Schreiber entfernt das älteste Paket erst nach erfolgreichem Speichern und Wiederlesen mit `persist_one`. Bei Platzmangel bleibt es zur Wiederholung im Speicher. Erst `drain` prüft die Einträge im Journal und quittiert sie. Nach einem Prozessabbruch zählt `missing_decisions` anhand vorhandener Paper-Ergebnisse und Umkehrbestätigungen die Entscheidungen ohne Paket auf. Das prüft die Abdeckung der Paketübergabe. Verlorene Originaldaten können daraus nicht wiederhergestellt werden. Die Probe simuliert Platzmangel am DDO-Speicher. Ein Ausfall des Paper-Kontospeichers ist nicht abgedeckt.
+
+### DDO im Slot-2-Paper-Treiber
+
+Der [Treiber](../../../scripts/ops/run_zkp_lane1_paper_v1.py) aktiviert den getrennten Schreiber ausschließlich für eine offene, per Ranking gebundene Slot-2-Paper-Position im Perpetual. Das gilt nach dem bestätigten Ersteinstieg und bei der Wiederaufnahme. Der Ersteinstieg, Lieferkontrakte, feste Instrumentprofile und andere Slots behalten ihre eigenen Pfade.
+
+- Nur der exakte Journalpfad der Sitzung unter `LANE_2` darf den Beobachter verwenden. Eine abweichende Adresse im gebundenen Kontext erhält keine Schreibbindung. Der gemeinsame Capture-Aufruf bleibt außerhalb dieses Kontexts unverändert.
+- Nach dem Core-Zyklus und vor einem möglichen Episodenwechsel friert der Treiber Mark, Scope, L10-Siegel, ursprüngliche Positions-ID, Entscheidung und DDO-Einträge ein. Der Beobachter erteilt keine Order- oder Lernfreigabe. Die DDO-Aufnahme ist im Core ausdrücklich ohne synchrone Journalquittung. Ein späterer DDO-Beleg ändert den damaligen Exportstatus nicht.
+- Ein separater Schreiber sichert die Pakete in Reihenfolge. Die technische Puffergrenze beträgt 768 Pakete. Beim Wiederanlauf prüft er bestehende Pakete. Nach je 128 gespeicherten Paketen und am Ende prüft er das Journal. Die Schleife der Positionsführung wartet dabei auf keine DDO-Quittung. Erst nach Ende der Schleife wird der Schreiber unter der Sitzungssperre beendet. Langsame Speicherung kann diesen Abschluss verzögern.
+- `slot2-ddo/status.json` dokumentiert die DDO-Abdeckung getrennt vom Paper-Abschluss. `NO_DDO_PACKETS` bezeichnet einen leeren Bestand. `DDO_VERIFIED` gilt für geprüfte Pakete und die verfügbaren unabhängigen Paper-Ergebnisse. `DDO_INCOMPLETE` zeigt unter anderem fehlende Entscheidungsbelege, abgelehnte Beobachtungen oder offene Schreibfehler. Ist auch der Statuspfad ausgefallen, meldet der Treiber den Fehler im Log. Ein fehlender Bericht belegt keine Vollständigkeit.
 
 ## Shadow-Test auf Slot 4
 

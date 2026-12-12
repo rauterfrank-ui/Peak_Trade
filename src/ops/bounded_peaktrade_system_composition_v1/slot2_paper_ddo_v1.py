@@ -1,8 +1,9 @@
-"""Opt-in handoff for isolated ranked Slot 2 Paper probes. No host activation."""
+"""Deferred observation for occupied ranked Slot 2 Paper swaps. No execution authority."""
 
 from collections import deque
 from dataclasses import dataclass
-from threading import Lock
+from threading import Event, Lock, Thread
+import logging
 import json
 from pathlib import Path
 
@@ -17,12 +18,16 @@ from src.ops.exit_policy_producer_binding_v1.models_v1 import canonical_digest_v
 from src.ops.first_entry_mark_clock_v2 import ENTRY_MARK_STATE_DIRECTORY
 from src.ops.full_core_live_path_composition_root_v1.natural_enter_cross_session_outcome_closure_v1.retention_v1 import (
     canonical_bytes_v1,
+    durable_bytes_v1,
     exclusive_v1,
     fsync_dir_v1,
     immutable_json_v1,
 )
 from src.ops.p5_productive_layered_core_authority_seam_v1.occupied_mark_state_v1 import (
     read_occupied_scope_mark_snapshot_v1,
+)
+from src.ops.full_core_live_path_composition_root_v1.current_productive_master_v2_ddo_learning_capture_join_v1 import (
+    Slot2PaperObserverV1,
 )
 from .slot2_paper_scope_watch_v1 import watches_slot2
 
@@ -74,6 +79,9 @@ class Slot2PaperDdoHandoff:
             or binding["lane_id"] != "LANE_2"
             or binding["session_id"] != self.root.name
             or profile["ranked_config"]["session_id"] != self.root.name
+            or profile["ranked_config"]["lane"] != "LANE_2"
+            or profile["instrument_binding"]["venue_native_id"] != binding["venue_native_id"]
+            or profile["instrument_binding"]["instrument_id"] != binding["instrument_id"]
         ):
             raise ValueError("SLOT2_DDO_PROFILE_CHANGED")
         return dict(
@@ -96,6 +104,8 @@ class Slot2PaperDdoHandoff:
             self != self.for_session(host)
             or host.cursor_root != self.ledger_path.parent
             or market.slot != host.slot
+            or market.slot.native_id != context["instrument"]
+            or market.mark_payload["data"][0]["instId"] != context["instrument"]
             or cycle.replay_pass != "true"
             or cycle.cycle_id != mark["cycle_id"]
             or mark["position_episode_id"] != host.episode.identity.episode_id
@@ -243,10 +253,14 @@ class Slot2PaperDdoHandoff:
         context = self._context()
         expected = set()
         for path in (self.root / "public").glob("*/result.json"):
+            if path.resolve() != path:
+                raise ValueError("SLOT2_DDO_PATH_CHANGED")
             result = json.loads(path.read_bytes())
             if result["status"] in ("WAIT", "NET_REVERSAL_BOOKED") and result.get("decision_id"):
                 expected.add(result["decision_id"])
         for path in (self.root / "confirmations").glob("*.json"):
+            if path.resolve() != path:
+                raise ValueError("SLOT2_DDO_PATH_CHANGED")
             confirm = json.loads(path.read_bytes())
             if (
                 confirm["lane"] != context["lane"]
@@ -286,7 +300,7 @@ class Slot2PaperDdoBuffer:
         else:
             try:
                 raw = self.handoff._freeze(host, market, cycle, observer, self._context)
-            except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+            except (OSError, ValueError, TypeError, LookupError, AttributeError) as exc:
                 reason = f"CAPTURE_REJECTED:{type(exc).__name__}"
             else:
                 self._items.append(raw)
@@ -302,3 +316,110 @@ class Slot2PaperDdoBuffer:
             digest = self.handoff._store(self._items[0])
             self._items.popleft()
             return digest
+
+
+class Slot2PaperDdoWriter:
+    """One writer for the driver's occupied interval, including an open-session resume."""
+
+    def __init__(self, host, *, capacity=768):
+        self.host = host
+        self.handoff = Slot2PaperDdoHandoff.for_session(host)
+        self.observer = Slot2PaperObserverV1(self.handoff.ledger_path)
+        self.buffer = None
+        self.capacity = capacity
+        self._wake = Event()
+        self._stop = Event()
+        self._thread = Thread(target=self._consume, name="slot2-paper-ddo")
+        self._gaps = []
+        self._error = None
+        self._failures = 0
+
+    def __enter__(self):
+        if self.host._slot2_ddo is not None:
+            raise ValueError("SLOT2_DDO_WRITER_ALREADY_ATTACHED")
+        self.host._slot2_ddo = self
+        try:
+            self.buffer = Slot2PaperDdoBuffer(self.handoff, capacity=self.capacity)
+            self._thread.start()
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
+            # Even a failed observer must not restore synchronous writes on the Core path.
+            self._failed(exc)
+        return self
+
+    def observe(self, host, market, cycle):
+        decision = cycle.replay.evidence.decision_id
+        if host is not self.host or self.buffer is None or self._thread.ident is None:
+            self._gaps.append(dict(decision=decision, reason="WRITER_UNAVAILABLE"))
+            return
+        report = self.buffer.offer(host, market, cycle, self.observer.capture)
+        if report["status"] == "BUFFERED":
+            self._wake.set()
+        else:
+            self._gaps.append(report)
+
+    def _failed(self, exc):
+        self._failures += 1
+        self._error = type(exc).__name__
+
+    def _consume(self):
+        # Persist every original packet promptly. Amortise the full ledger read
+        # across batches. Always check existing packets again at window end.
+        pending_readback = 0
+        try:
+            if self.handoff.directory.exists():
+                self.handoff.drain()
+        except Exception as exc:
+            self._failed(exc)
+        while True:
+            self._wake.wait()
+            self._wake.clear()
+            closing = self._stop.is_set()
+            try:
+                while self.buffer.persist_one() is not None:
+                    pending_readback += 1
+                    if pending_readback >= 128:
+                        pending_readback = 0
+                        self.handoff.drain()
+                if closing:
+                    self.handoff.drain()
+                    self._error = None
+            except Exception as exc:
+                self._failed(exc)
+                if not closing:
+                    self._stop.wait(0.25)
+                    self._wake.set()
+            if closing:
+                return
+
+    def __exit__(self, *exc_info):
+        self.host._slot2_ddo = None
+        self._stop.set()
+        self._wake.set()
+        if self._thread.ident is not None:
+            self._thread.join()
+        # This is a separate observation report. Never edit a booking or its digest.
+        try:
+            missing = self.handoff.missing_decisions()
+            pending = self.buffer.pending if self.buffer else 0
+            complete = not (missing or self._error or self._gaps or pending)
+            count = sum(1 for _ in (self.handoff.directory / "cycles").glob("*.json"))
+            status = "DDO_VERIFIED" if count else "NO_DDO_PACKETS"
+            report = dict(
+                status=status if complete else "DDO_INCOMPLETE",
+                packets=count,
+                authority="NONE",
+                context=self.handoff._context(),
+                rejected=self._gaps,
+                missing_packets=missing,
+                pending=pending,
+                failures=self._failures,
+                error=self._error,
+            )
+            path = self.handoff.directory / "status.json"
+            if path.is_symlink():
+                raise ValueError("SLOT2_DDO_PATH_CHANGED")
+            durable_bytes_v1(path, canonical_bytes_v1(report))
+            if not complete:
+                logging.getLogger(__name__).warning("SLOT2_DDO_INCOMPLETE %s", path)
+        except Exception as exc:
+            logging.getLogger(__name__).warning("SLOT2_DDO_REPORT_FAILED %s", type(exc).__name__)

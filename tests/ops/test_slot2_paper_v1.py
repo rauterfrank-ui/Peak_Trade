@@ -1007,6 +1007,20 @@ def verify_two_funding_reversal(root, start, capture, monkeypatch, direction):
         "WAITING_FOR_NEW_MARK",
     ]
     assert files(root / "funding") == journal
+    # The occupied driver starts its own writer on resume. Duplicate marks
+    # and funding settlement must not generate extra Core observations.
+    ddo = root / "slot2-ddo"
+    batches = [json.loads(p.read_bytes())["batch"] for p in (ddo / "cycles").glob("*.json")]
+    (confirmation,) = (root / "confirmations").glob("*.json")
+    booked = json.loads(confirmation.read_bytes())
+    (switch,) = [b for b in batches if b["decision"] == booked["decision_id"]]
+    assert switch["cycle"] == booked["cycle_id"] and switch["switched"]
+    assert switch["mark_hash"] == booked["execution_mark_sha256"]
+    assert len({b["cycle"] for b in batches}) == len(batches)
+    assert len(list((ddo / "receipts").glob("*.json"))) == len(batches)
+    report = json.loads((ddo / "status.json").read_bytes())
+    assert report["pending"] == 0 and not report["rejected"] and not report["error"]
+    assert booked["decision_id"] not in report["missing_packets"]
 
 
 def verify_funding_resume(root, start, capture, monkeypatch, direction, fault, realized_rate):

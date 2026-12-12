@@ -252,6 +252,7 @@ class ZkpPaperContinuationV1:
             raise ValueError("ZKP_PAPER_ORIGINAL_PROFILE_REQUIRED")
         self.scope = PositionEpisodeScopeV1(root.name, _MODE)
         self.cursor_root = root / ENTRY_MARK_STATE_DIRECTORY / self.slot.lane_id
+        self._slot2_ddo = None
         self._ddo_capture = (
             DdoCaptureBindingV0(
                 ledger_path=self.cursor_root / DDO_LEARNING_CAPTURE_LEDGER_BASENAME_V1,
@@ -782,8 +783,9 @@ class ZkpPaperContinuationV1:
             prefix += ":" + market.source_hashes["mark"]
         if standalone_paper_rules_v1(self.slot) and self.profile.get("ranked_config") is not None:
             self.episode.binding.position_age_exit_enabled = False
-        with paper_ddo_writer_scope_v1(self._ddo_capture):
-            return compose_occupied_lane_mv2_dp_durable_cycle_v1(
+        writer = self._slot2_ddo
+        with paper_ddo_writer_scope_v1(writer.observer if writer else self._ddo_capture):
+            cycle = compose_occupied_lane_mv2_dp_durable_cycle_v1(
                 self.pairs,
                 cycle_id_prefix=prefix,
                 observed_unix=market.observed_unix,
@@ -806,6 +808,10 @@ class ZkpPaperContinuationV1:
                 occupied_scope_mark=True,
                 incoming_cursor_override=raw,
             )[self.slot.lane_id].cycle_result
+        if writer is not None:
+            # Freeze the original episode before _reverse can replace it.
+            writer.observe(self, market, cycle)
+        return cycle
 
     def _reverse(self, scope, raw, market, clock):
         require_current_cursor_continuity_v1(

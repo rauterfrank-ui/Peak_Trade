@@ -480,7 +480,16 @@ def _watch_slot2_interval(host, capture, candles, until, active):
         _observe_slot2_packet(host, folder, candles, time())
 
 
-def _drive(
+def _drive(root, *args, **kwargs):
+    # Both admission paths still hold the original Paper driver lock here.
+    with ExitStack() as observers:
+        result = _drive_window(root, *args, **kwargs, observers=observers)
+    immutable_json_v1(root / "closeout.json", result)
+    seal_xperp_paper_archive_v1(root, result)
+    return result
+
+
+def _drive_window(
     root,
     market,
     opening,
@@ -491,11 +500,18 @@ def _drive(
     capture,
     card_assignment=None,
     occupied_capture=None,
+    *,
+    observers,
 ):
+    from src.ops.bounded_peaktrade_system_composition_v1.slot2_paper_ddo_v1 import (
+        Slot2PaperDdoWriter,
+    )
     from src.ops.bounded_peaktrade_system_composition_v1.slot2_paper_scope_watch_v1 import (
         watches_slot2,
     )
 
+    if watches_slot2(occupied):
+        observers.enter_context(Slot2PaperDdoWriter(occupied))
     watch = False
     folder = None
     session = occupied or opening
@@ -595,6 +611,8 @@ def _drive(
                 occupied = ZkpPaperContinuationV1(
                     root=root, repo=REPO, revision=revision, slot=opening.slot
                 )
+                if watches_slot2(occupied):
+                    observers.enter_context(Slot2PaperDdoWriter(occupied))
             elif result.get("reason") == "ZKP_PAPER_NON_REVERSAL_EXIT_REQUIRED":
                 result = {
                     **result,
@@ -604,8 +622,6 @@ def _drive(
                     "permits_created": 0,
                     "authority": "NONE",
                 }
-                immutable_json_v1(root / "closeout.json", result)
-                seal_xperp_paper_archive_v1(root, result)
                 return result
         now = monotonic()
         delay = _next_poll_delay(
@@ -663,8 +679,6 @@ def _drive(
         "authority": "NONE",
     }
     cards.unavailable_v1("ORIGINAL_PAPER_WINDOW_ENDED", now=time())
-    immutable_json_v1(root / "closeout.json", result)
-    seal_xperp_paper_archive_v1(root, result)
     return result
 
 

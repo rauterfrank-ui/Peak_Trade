@@ -1,5 +1,6 @@
 """Slot 2 only. The DDO observer never grants or confirms a position change."""
 
+from contextlib import nullcontext
 import json
 
 import pytest
@@ -9,10 +10,18 @@ from src.learning.deterministic_decision_outcome_v0.ledger_v0 import AppendOnlyD
 from src.ops.full_core_live_path_composition_root_v1 import (
     current_productive_master_v2_runtime_cycle_v1 as core,
 )
+from src.ops.bounded_peaktrade_system_composition_v1 import slot2_paper_ddo_v1 as ddo
 from tests.ops import test_slot2_paper_v1 as scenario
 
 
-@pytest.mark.usefixtures("n1_path_reservation")
+@pytest.fixture
+def isolated_adapter(monkeypatch):
+    # These probes install their own producer and consumer, including a forked
+    # crash injection. Do not start a second writer in the same directory.
+    monkeypatch.setattr(ddo, "Slot2PaperDdoWriter", lambda host: nullcontext())
+
+
+@pytest.mark.usefixtures("n1_path_reservation", "isolated_adapter")
 @pytest.mark.parametrize("side", ["long", "short"])
 def test_confirmation_independent_of_ddo_append(tmp_path, monkeypatch, capsys, side):
     exercise = scenario.verify_scope_gap
@@ -78,7 +87,7 @@ def _interrupt_consumer(queue, ready, release):
         queue.drain()
 
 
-@pytest.mark.usefixtures("n1_path_reservation")
+@pytest.mark.usefixtures("n1_path_reservation", "isolated_adapter")
 @pytest.mark.parametrize("side", ["long", "short"])
 def test_restart_after_partial_write_while_slot2_keeps_trading(tmp_path, monkeypatch, capsys, side):
     import multiprocessing
@@ -179,7 +188,7 @@ def test_restart_after_partial_write_while_slot2_keeps_trading(tmp_path, monkeyp
     )
 
 
-@pytest.mark.usefixtures("n1_path_reservation")
+@pytest.mark.usefixtures("n1_path_reservation", "isolated_adapter")
 @pytest.mark.parametrize("failure", ["before_write", "after_rename", "full", "unbound", "restart"])
 def test_slow_ddo_storage_does_not_gate_slot2_confirmation(tmp_path, monkeypatch, capsys, failure):
     import errno
@@ -290,4 +299,132 @@ def test_slow_ddo_storage_does_not_gate_slot2_confirmation(tmp_path, monkeypatch
     monkeypatch.setattr(scenario, "verify_scope_gap", probe)
     scenario.test_slot2_alone_from_published_n5_through_paper_host(
         tmp_path, monkeypatch, capsys, "funding-gap-short"
+    )
+
+
+def test_paper_observer_cannot_write_into_another_slot_or_session(tmp_path):
+    from src.ops.full_core_live_path_composition_root_v1.current_productive_master_v2_ddo_learning_capture_join_v1 import (
+        paper_ddo_writer_scope_v1,
+    )
+
+    own = tmp_path / "session-A" / "LANE_2" / "ddo.jsonl"
+    observer = ddo.Slot2PaperObserverV1(own)
+    bind = core.build_productive_ddo_capture_binding_v1
+    with paper_ddo_writer_scope_v1(observer):
+        capture = bind(ledger_path=own)
+        assert capture is observer.capture and capture.ledger_path is None
+        for other in (
+            tmp_path / "session-B" / "LANE_2" / own.name,
+            tmp_path / "session-A" / "LANE_5" / own.name,
+            own.with_name("other.jsonl"),
+        ):
+            foreign = bind(ledger_path=other)
+            assert foreign is not capture and foreign.ledger_path is None
+    assert bind(ledger_path=own).ledger_path == own
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.usefixtures("n1_path_reservation")
+@pytest.mark.parametrize("side, fault", [("long", "stall"), ("short", "stall"), ("short", "full")])
+def test_regular_driver_books_while_ddo_is_stalled(tmp_path, monkeypatch, capsys, side, fault):
+    import errno
+    from threading import Event, current_thread
+
+    exercise = scenario.verify_scope_gap
+    writing, release = Event(), Event()
+    store = ddo.Slot2PaperDdoHandoff._store
+    step = scenario.paper.ZkpPaperContinuationV1.step_v1
+    decisions = []
+    workers = []
+    exports = []
+    export = core.run_productive_ddo_capture_to_offline_export_handoff_v1
+
+    def check_export(request):
+        result = export(request)
+        if request.ddo_capture_binding.ledger_path is None:
+            exports.append(result)
+            assert not result.ok and result.fail_closed
+            assert result.reason_codes == ("CAPTURE_LEDGER_UNBOUND",)
+            assert result.learning_state_record_ref is result.learning_evidence_record_id is None
+            assert result.handoff_artifact_path is None
+        return result
+
+    def store_slowly(queue, packet):
+        workers.append(current_thread())
+        writing.set()
+        if not release.wait(10):
+            raise TimeoutError("writer held up Paper")
+        if fault == "full":
+            raise OSError(errno.ENOSPC, "simulated DDO failure")
+        return store(queue, packet)
+
+    def verify(host, market, **kwargs):
+        result = step(host, market, **kwargs)
+        if result["status"] in {"WAIT", "NET_REVERSAL_BOOKED"}:
+            decisions.append(result["decision_id"])
+            assert writing.wait(5)
+            assert all(worker is not current_thread() for worker in workers)
+            assert not (host.root / "slot2-ddo" / "receipts").exists()
+            if result["status"] == "NET_REVERSAL_BOOKED":
+                (confirmation,) = (host.root / "confirmations").glob("*.json")
+                assert json.loads(confirmation.read_bytes())["decision_id"] == decisions[-1]
+                release.set()
+        return result
+
+    def probe(root, start, capture, patch, direction):
+        patch.setattr(core, "run_productive_ddo_capture_to_offline_export_handoff_v1", check_export)
+        patch.setattr(ddo.Slot2PaperDdoHandoff, "_store", store_slowly)
+        patch.setattr(scenario.paper.ZkpPaperContinuationV1, "step_v1", verify)
+        exercise(root, start, capture, patch, direction)
+        assert release.is_set() and len(decisions) == len(exports) == 2
+        assert workers and not any(w.is_alive() for w in workers)
+        folder = root / "slot2-ddo"
+        status = json.loads((folder / "status.json").read_bytes())
+        assert status["authority"] == "NONE"
+        ctx = status["context"]
+        assert (ctx["session"], ctx["instrument"], ctx["lane"]) == (
+            root.name,
+            "AKE-USDT-SWAP",
+            "LANE_2",
+        )
+        if fault == "full":
+            assert status["status"] == "DDO_INCOMPLETE" and status["pending"] == 2
+            assert status["missing_packets"] == sorted(decisions)
+            assert not list((folder / "receipts").glob("*.json"))
+            return
+        assert status["status"] == "DDO_VERIFIED" and not status["missing_packets"]
+        batches = [
+            json.loads(p.read_bytes())["batch"] for p in sorted((folder / "cycles").glob("*.json"))
+        ]
+        assert [b["decision"] for b in batches] == decisions
+        assert all(b["context"] == ctx and b["records"] for b in batches)
+        assert [b["switched"] for b in batches] == [False, True]
+        assert batches[0]["episode"] == batches[1]["episode"]
+        queue = ddo.Slot2PaperDdoHandoff(root, ctx["profile"])
+        ledger = AppendOnlyDdoLedgerV0(queue.ledger_path)
+        expected = [r for b in batches for r in b["records"]]
+        assert [dict(r) for r in ledger.read_all()[-len(expected) :]] == expected
+        assert len(list((folder / "receipts").glob("*.json"))) == 2 and queue.drain() == []
+        file = next((folder / "cycles").glob("*.json"))
+        saved = file.read_bytes()
+        original_ledger = queue.ledger_path.read_bytes()
+        try:
+            for field, foreign in (
+                ("session", "other"),
+                ("instrument", "ETH-USDT-SWAP"),
+                ("lane", "LANE_5"),
+            ):
+                data = json.loads(saved)
+                data["batch"]["context"][field] = foreign
+                data["digest"] = ddo.canonical_digest_v1(data["batch"])
+                file.write_text(json.dumps(data))
+                with pytest.raises(ValueError, match="SLOT2_DDO_BATCH_MISMATCH"):
+                    queue.drain()
+                assert queue.ledger_path.read_bytes() == original_ledger
+        finally:
+            file.write_bytes(saved)
+
+    monkeypatch.setattr(scenario, "verify_scope_gap", probe)
+    scenario.test_slot2_alone_from_published_n5_through_paper_host(
+        tmp_path, monkeypatch, capsys, "funding-gap-" + side
     )
