@@ -592,10 +592,10 @@ def verify_two_funding_reversal(root, start, capture, monkeypatch, direction):
     # Independent reference amounts for the two finalized AKE minute closes and rates.
     if direction == 1:
         amounts = (Decimal("-0.028599084"), Decimal("-0.018680739"))
-        final_position = ("short", "70", Decimal("24.602584327"))
+        final_position, tick_equity = ("short", "70"), Decimal("24.602584327")
     else:
         amounts = (Decimal("0.030089700"), Decimal("0.015441825"))
-        final_position = ("long", "74", Decimal("24.691689775"))
+        final_position, tick_equity = ("long", "74"), Decimal("24.691689775")
 
     observations = markets._observations
     opening_path = root / "opening-fill.json"
@@ -716,13 +716,24 @@ def verify_two_funding_reversal(root, start, capture, monkeypatch, direction):
         if len(statuses) == 4:
             assert after == before
             (position,) = after["positions"]
-            assert (
-                position["side"],
-                position["quantity"],
-                Decimal(after["equity"]),
-            ) == final_position
+            assert (position["side"], position["quantity"]) == final_position
             (booking,) = (root / "reversals").glob("*.json")
-            reversal_id = json.loads(booking.read_bytes())["fill"]["fill_id"]
+            fill = json.loads(booking.read_bytes())["fill"]
+            reversal_id = fill["fill_id"]
+            # The first five contracts trade one tick better than the old
+            # all-at-the-second-level reference. Selling increases the fee.
+            tick = Decimal("0.00001")
+            saved = 5 * 10 * tick
+            rate = Decimal("0.0005")
+            quantity = Decimal(opening["fill"]["quantity"]) + Decimal(position["quantity"])
+            worst = reversal_mark - direction * 2 * tick
+            turnover = quantity * 10 * worst + direction * saved
+            assert Decimal(fill["notional"]) == turnover
+            assert Decimal(fill["fee"]) == turnover * rate
+            assert Decimal(position["entry_price"]) == turnover / (quantity * 10)
+            expected = tick_equity + saved - direction * saved * rate
+            # A repeating average enters both realized and open PnL.
+            assert abs(Decimal(after["equity"]) - expected) <= Decimal("1e-26")
             assert after["applied_fill_ids"] == [opening["fill"]["fill_id"], reversal_id]
             assert after["fill_count"] == 2
             (root / "STOP").touch()

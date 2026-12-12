@@ -17,6 +17,11 @@ from src.execution.position_delta import signed_position_delta
 from src.governance.capital_risk_sizing_v1 import evaluate_capital_risk_sizing_v1
 from src.learning.deterministic_decision_outcome_v0.capture_v0 import DdoCaptureBindingV0
 from src.ops.bounded_peaktrade_system_composition_v1.manifest_v1 import repository_source_digest_v1
+from src.ops.bounded_peaktrade_system_composition_v1.slot2_paper_reversal_v1 import (
+    price_slot2_reversal_v1,
+    read_slot2_reversal_market_v1,
+    slot2_book_required_v1,
+)
 from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_entry_v1 import (
     _BUDGET_POLICY,
     _MODE,
@@ -429,6 +434,37 @@ class ZkpPaperContinuationV1:
         elif current_productive_cursor_digest_v1(raw) != self.last_receipt["cursor_digest"]:
             raise ValueError("ZKP_PAPER_SUCCESSOR_CURSOR_MISMATCH")
 
+    def _check_slot2_fill(self, plan, fill, accounting):
+        market = read_slot2_reversal_market_v1(
+            plan,
+            slot=self.slot,
+            session=self.root.name,
+            policy=self.policy,
+            stamp=fill.event_time_unix,
+        )
+        cursor = parse_current_productive_sidestate_confirmation_cursor_v1(
+            self.episode.binding.current_cursor_publication["outgoing_payload"]
+        )
+        prepared = PaperReversalPlannerV1(
+            accounting, self.budget, self.bound, self.funding_time
+        ).prepare(
+            market,
+            lambda: fill.event_time_unix,
+            self.episode.identity.position_side,
+            Decimal(plan["scope_distance"]),
+            decision_id=plan["decision_id"],
+            assessment_digest=cursor.entry_assessment_frame["digest"],
+        )
+        if "fill_terms" in prepared:
+            prepared = price_slot2_reversal_v1(prepared, market, accounting, self.budget)
+        terms = prepared.pop("fill_terms", None)
+        if (
+            not terms
+            or any(plan.get(key) != value for key, value in prepared.items())
+            or fill != SimulatedFillInputV1(fill_id=fill.fill_id, **terms)
+        ):
+            raise ValueError("SLOT2_REVERSAL_FILL_MISMATCH")
+
     def _apply(self, plan, fill, accounting):
         before = Decimal(plan["current_contracts"])
         target = Decimal(plan["target_contracts"])
@@ -442,6 +478,8 @@ class ZkpPaperContinuationV1:
             or fill.event_time_unix >= self.funding_time
         ):
             raise ValueError("ZKP_PAPER_REVERSAL_BOOKING_BINDING_MISMATCH")
+        if slot2_book_required_v1(self.slot):
+            self._check_slot2_fill(plan, fill, accounting)
         return accounting.apply_simulated_net_reversal_v1(
             fill, current_contracts=before, target_contracts=target
         )
@@ -790,6 +828,8 @@ class ZkpPaperContinuationV1:
             decision_id=parent["decision_id"],
             assessment_digest=cursor.entry_assessment_frame["digest"],
         )
+        if "fill_terms" in prepared and slot2_book_required_v1(self.slot):
+            prepared = price_slot2_reversal_v1(prepared, market, self.accounting, self.budget)
         if "fill_terms" not in prepared:
             return {"status": "REVERSAL_BLOCKED", **prepared}
         terms = prepared.pop("fill_terms")

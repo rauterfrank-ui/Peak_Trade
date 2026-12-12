@@ -90,6 +90,16 @@ Der [Offline-Test für Slot 2](../../../tests/ops/test_slot2_paper_funding_switc
 
 Der lokale Nachweis `slot2-n1-funding-cGoKYGwp` enthält 32 im Manifest erfasste Dateien. SHA-256 von `manifest.sha256` ist `f0ad1a40a3bac4fbf6495ea1a611caf0bc1688f5ec85ba91c4d625ba5f75cddc`. Die Rohdaten bleiben außerhalb des Repositories.
 
+### Slot 2 · Preis einer simulierten Netto-Umkehr
+
+Der [Paper-Host](../../../src/ops/bounded_peaktrade_system_composition_v1/zkp_paper_continuation_v1.py) nutzt die [Buchstufenprüfung](../../../src/ops/bounded_peaktrade_system_composition_v1/slot2_paper_reversal_v1.py) ausschließlich für den per Ranking gebundenen Slot 2. Der Ersteinstieg bleibt eigenständig. Bei offener Position liefert N1 den Wechsel und die Exit-Entscheidung. Die Freigabe für eine Nettomenge von Ziel minus Bestand bleibt beim bestehenden Planer. Bei einem ausstehenden Wechsel können Signal und späterer ausführbarer Mark zu verschiedenen Abrufen gehören.
+
+1. Der auf das Tickraster gerundete Prüfpreis bleibt für die erste Risiko- und Tiefenprüfung erhalten. Für den Kauf zählen die benötigten Ask-Stufen, für den Verkauf die Bid-Stufen. Die Summe aus Preis mal entnommener Kontraktmenge ergibt geteilt durch die Nettomenge den Buchungspreis. Auch ein Durchschnitt zwischen zwei Ticks ist möglich.
+2. Die Stufensumme mal Kontraktgröße ergibt den Nominalwert in der Kurswährung. Darauf fällt die Paper-Gebühr an. Nur die nachteilige Differenz zum Ausführungsmark zählt als Slippage. Die effektiven Kosten einschließlich der Reserve für Ausstieg und Funding müssen die Kapital-, Verlust- und Liquiditätsgrenzen erneut einhalten.
+3. Der Plan bindet die öffentlichen Antworten mitsamt Herkunft und Uhrzeiten. Vor der ersten Buchung und beim Wiederlesen rekonstruiert der Leser den ausführbaren Markt und prüft Plan, Nettomenge und Fill am gebundenen Buchungszeitpunkt. Der bestehende Writer prüft Cursor, Entscheidung, Siegel, Kontodigest und Folgeepisode. Eine lokale Paper-Bestätigung erzeugt keine Order bei OKX.
+
+Die [Offline-Tests für Buchpreis und Wiederaufnahme](../../../tests/ops/test_slot2_paper_reversal_v1.py) decken beide Richtungen, vorteilhafte und nachteilige Preise, veränderte Belege und doppelte Vorlage ab. Der Quellstand und das Sitzungsprofil bleiben gebunden. Alte Sitzungen werden nicht umgeschrieben. Die Versorgung von N1 bei fehlenden Funding-Daten bleibt ein eigener Prüfpunkt.
+
 ## Shadow-Test auf Slot 4
 
 [Eigenständige Kette und Offline-Prüfung](shadow/slot-4/v1/Slot-4-Referenz.md) für das in der Sitzung vorbereitete Ranking-Instrument.
