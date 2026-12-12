@@ -219,6 +219,7 @@ class MetaLearningExperimentUnitV1:
     later_outcome: MetaLearningLaterOutcomeV1 | None = None
     robustness_suite_version: str = ROBUSTNESS_SUITE_VERSION
     metric_definitions: str = METRIC_DEFINITION_VERSION
+    opening_reference_digest: str | None = None
 
 
 @dataclass(frozen=True)
@@ -535,6 +536,18 @@ def build_canonical_meta_learning_v1(
         "identity_digests": [item["identity_digest"] for item in bound_units],
         "reality_gap_record_ids": [item["reality_gap_record_id"] for item in gap_records],
     }
+    opening_observations = [
+        dict(
+            experiment_id=item["experiment_id"],
+            regime=item["regime"],
+            as_of=item["time_horizon"]["start"],
+            reference_digest=item["opening_reference_digest"],
+        )
+        for item in bound_units
+        if "opening_reference_digest" in item
+    ]
+    if opening_observations:
+        input_lineage["opening_observations"] = opening_observations
     if functional_ids:
         input_lineage["functional_only_experiment_ids"] = sorted(functional_ids)
     body = {
@@ -777,6 +790,16 @@ def _canonicalize_units(
                 "time_horizon": dict(unit.time_horizon),
             }
         )
+        if unit.opening_reference_digest is not None:
+            if (
+                not re.fullmatch(r"[a-f0-9]{64}", unit.opening_reference_digest)
+                or unit.hypothesis_kind != "opening_regime"
+                or unit.regime != "high_vol"
+                or unit.time_horizon["start"] != unit.time_horizon["end"]
+                or _utc_order_key(unit.time_horizon["start"]) > _utc_order_key(evidence_created_at)
+            ):
+                raise MetaLearningValidationError("invalid point-in-time opening observation")
+            bound[-1]["opening_reference_digest"] = unit.opening_reference_digest
     bound.sort(key=lambda item: str(item["experiment_id"]))
     return bound
 
