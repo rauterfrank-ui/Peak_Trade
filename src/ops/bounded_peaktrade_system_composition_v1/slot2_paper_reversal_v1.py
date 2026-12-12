@@ -1,4 +1,4 @@
-"""Ranked Slot 2 Paper reversals. Keep the risk quote separate from the simulated trade."""
+"""Ranked Slot 2 and independent Slot 5 Paper reversals. Keep the risk quote separate from the simulated trade."""
 
 from dataclasses import asdict, replace
 from decimal import Decimal
@@ -11,11 +11,26 @@ from src.ops.full_core_live_path_composition_root_v1.fresh_pretrade_runtime_get_
 
 from .slot2_paper_funding_v1 import FundingGet, FundingSelection
 from .zkp_paper_entry_v1 import current_paper_slot_capital_v1
-from .zkp_paper_market_v1 import PAPER_FEE_RATE, RankedPaperSlotV1, bind_replay_candle_pair_v1
+from .zkp_paper_market_v1 import (
+    PAPER_FEE_RATE,
+    IndependentSlot5PaperV1,
+    RankedPaperSlotV1,
+    bind_replay_candle_pair_v1,
+)
 
 
 def slot2_book_required_v1(slot):
     return slot.lane_id == "LANE_2" and isinstance(slot, RankedPaperSlotV1)
+
+
+def ranked_book_required_v1(slot):
+    if isinstance(slot, IndependentSlot5PaperV1):
+        return slot.lane_id == "LANE_5"
+    return slot2_book_required_v1(slot)
+
+
+def _proof_key(slot):
+    return "slot5_book" if slot.lane_id == "LANE_5" else "slot2_book"
 
 
 def _capture(receipt, raw):
@@ -52,8 +67,10 @@ def _evidence(market):
 
 def read_slot2_reversal_market_v1(plan, *, slot, session, policy, stamp):
     """Rebuild the already admitted execution packet at its original clock, without I/O."""
-    proof = plan.get("slot2_book")
-    if not slot2_book_required_v1(slot) or not proof:
+    proof = plan.get(_proof_key(slot))
+    if "slot2_book" in plan and "slot5_book" in plan:
+        raise ValueError("PAPER_FOREIGN_LANE_BOOK")
+    if not ranked_book_required_v1(slot) or not proof:
         raise ValueError("SLOT2_REVERSAL_PROOF_REQUIRED")
     captures = {key: _read_capture(value) for key, value in proof["sources"].items()}
     receipts = {key: pair[0] for key, pair in captures.items()}
@@ -73,7 +90,10 @@ def read_slot2_reversal_market_v1(plan, *, slot, session, policy, stamp):
     )
     selection = None
     if "current_funding" in proof:
-        selection = FundingSelection(
+        from .slot5_paper_funding_v1 import Slot5FundingSelection
+
+        selection_type = Slot5FundingSelection if slot.lane_id == "LANE_5" else FundingSelection
+        selection = selection_type(
             session,
             slot.native_id,
             FundingGet(*_read_capture(proof["current_funding"])),
@@ -96,7 +116,7 @@ def read_slot2_reversal_market_v1(plan, *, slot, session, policy, stamp):
 
 def price_slot2_reversal_v1(prepared, market, accounting, budget):
     """Reprice only an admitted net delta. Never infer turnover from the mean."""
-    if not slot2_book_required_v1(market.slot) or market.native_contract != accounting.contract:
+    if not ranked_book_required_v1(market.slot) or market.native_contract != accounting.contract:
         raise ValueError("SLOT2_REVERSAL_CONTRACT_MISMATCH")
     terms = prepared["fill_terms"]
     target = Decimal(prepared["target_contracts"])
@@ -151,16 +171,18 @@ def price_slot2_reversal_v1(prepared, market, accounting, budget):
 
     return dict(
         prepared,
-        slot2_book=dict(
-            _evidence(market),
-            risk_price=str(terms["fill_price"]),
-            risk_costs=risk,
-            total=str(total),
-            quantity=str(quantity),
-            contract_size=str(unit),
-            fee_rate=str(PAPER_FEE_RATE),
-            event_time_unix=terms["event_time_unix"],
-        ),
+        **{
+            _proof_key(market.slot): dict(
+                _evidence(market),
+                risk_price=str(terms["fill_price"]),
+                risk_costs=risk,
+                total=str(total),
+                quantity=str(quantity),
+                contract_size=str(unit),
+                fee_rate=str(PAPER_FEE_RATE),
+                event_time_unix=terms["event_time_unix"],
+            )
+        },
         costs=dict(
             risk,
             net_fee=str(fee),

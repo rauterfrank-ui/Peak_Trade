@@ -20,7 +20,7 @@ from src.ops.bounded_peaktrade_system_composition_v1.manifest_v1 import reposito
 from src.ops.bounded_peaktrade_system_composition_v1.slot2_paper_reversal_v1 import (
     price_slot2_reversal_v1,
     read_slot2_reversal_market_v1,
-    slot2_book_required_v1,
+    ranked_book_required_v1,
 )
 from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_entry_v1 import (
     _BUDGET_POLICY,
@@ -479,7 +479,7 @@ class ZkpPaperContinuationV1:
             or fill.event_time_unix >= self.funding_time
         ):
             raise ValueError("ZKP_PAPER_REVERSAL_BOOKING_BINDING_MISMATCH")
-        if slot2_book_required_v1(self.slot):
+        if ranked_book_required_v1(self.slot):
             self._check_slot2_fill(plan, fill, accounting)
         return accounting.apply_simulated_net_reversal_v1(
             fill, current_contracts=before, target_contracts=target
@@ -707,7 +707,7 @@ class ZkpPaperContinuationV1:
             != provenance.require_current_mark_clock_v1(observed_unix=market.observed_unix)
         ):
             raise ValueError("ZKP_PAPER_OCCUPIED_MARK_BINDING_MISMATCH")
-        if slot2_book_required_v1(self.slot):
+        if ranked_book_required_v1(self.slot):
             from .slot2_paper_scope_watch_v1 import reconcile_slot2_scope
 
             try:
@@ -845,7 +845,7 @@ class ZkpPaperContinuationV1:
             decision_id=parent["decision_id"],
             assessment_digest=cursor.entry_assessment_frame["digest"],
         )
-        if "fill_terms" in prepared and slot2_book_required_v1(self.slot):
+        if "fill_terms" in prepared and ranked_book_required_v1(self.slot):
             prepared = price_slot2_reversal_v1(prepared, market, self.accounting, self.budget)
         if "fill_terms" not in prepared:
             return {"status": "REVERSAL_BLOCKED", **prepared}

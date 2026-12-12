@@ -1,4 +1,4 @@
-"""Slot 2 Paper only. Same-boot recovery under the existing Paper driver lock.
+"""Independent Paper sessions on slots 2 and 5. Same-boot recovery under the existing Paper driver lock.
 
 Named POSIX memory survives a driver exit. Only the original on-disk packet
 and the subsequent ledger readback confer durability. No file I/O on offer.
@@ -30,11 +30,12 @@ class Slot2PaperDdoMemory:
 
         root = handoff.root
         info = root.stat()
+        number = 5 if getattr(handoff, "lane", None) == "LANE_5" else 2
         key = sha256(
-            f"slot2-ddo-v1:{os.getuid()}:{info.st_dev}:{info.st_ino}:{root}:{handoff.profile_digest}".encode()
+            f"slot{number}-ddo-v1:{os.getuid()}:{info.st_dev}:{info.st_ino}:{root}:{handoff.profile_digest}".encode()
         ).digest()
         self._key = key
-        self._name = "/pt2" + key.hex()[:24]
+        self._name = f"/pt{number}" + key.hex()[:24]
         self._shm = shm
         self._free = deque()
         self._sequence = 0

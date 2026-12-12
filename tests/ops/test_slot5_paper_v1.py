@@ -33,10 +33,13 @@ def files(root):
     return {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()}
 
 
-@pytest.mark.parametrize(("direction", "dns_gap"), [(1, False), (-1, False), (1, True)])
+@pytest.mark.parametrize(
+    ("direction", "dns_gap", "gap"),
+    [(1, False, False), (-1, False, False), (1, True, False), (1, False, True), (-1, False, True)],
+)
 @pytest.mark.usefixtures("n1_path_reservation")
 def test_independent_slot5_booking_funding_resume_reversal(
-    tmp_path, monkeypatch, capsys, direction, dns_gap
+    tmp_path, monkeypatch, capsys, direction, dns_gap, gap
 ):
     def forbid_network(*args):
         pytest.fail("unexpected network connection")
@@ -97,7 +100,7 @@ def test_independent_slot5_booking_funding_resume_reversal(
     now = markets.C1 + 62.2
     step = 0
     funding_cut = markets.C1 + 120
-    occupied_steps = iter((30, 30, 31, 31))
+    occupied_steps = iter((28, 30, 31, 32) if gap else (30, 30, 31, 31))
 
     outage = OccupiedPaperDnsOutage(root)
 
@@ -121,9 +124,21 @@ def test_independent_slot5_booking_funding_resume_reversal(
             fill = json.loads((root / "opening-fill.json").read_bytes())["fill"]
             price = (
                 Decimal(fill["mark_price"])
-                if step == 30
+                if step in (28, 30)
                 else markets._against_position(root / "flat-entry-mark-v2/LANE_5", direction)
             )
+            if gap and step >= 30:
+                scope = markets.restore_layered_core_episode_v1(root / "flat-entry-mark-v2/LANE_5")
+                multiple = 3 if step == 31 else 6
+                price = Decimal(
+                    str(
+                        round(
+                            scope.running_reference.reference_price_r_t
+                            - direction * multiple * max(scope.scope.d_t, 0.00001),
+                            5,
+                        )
+                    )
+                )
             inputs.update(price=price, depth=1000)
         receipts, _, now = markets._observations(step, slot=slot, **inputs)
         # Deliberately separate account-opening FX, current FX, contract mark and spot index.
@@ -143,6 +158,8 @@ def test_independent_slot5_booking_funding_resume_reversal(
         with retain_public_paper_sources_v1(output) as retain:
             for name, response in receipts.items():
                 retain(name, response, json.dumps(response.payload).encode())
+        if gap and step == 30:
+            raise ValueError("ZKP_PAPER_FUNDING_CLOCK_OR_BOUNDS_INVALID")
         return bind_zkp_paper_market_v1(
             receipts,
             policy=policy,
@@ -211,6 +228,61 @@ def test_independent_slot5_booking_funding_resume_reversal(
     from src.ops.bounded_peaktrade_system_composition_v1 import (
         zkp_paper_continuation_v1 as occupied,
     )
+
+    if gap:
+        from threading import Event
+        from src.ops.bounded_peaktrade_system_composition_v1.slot2_paper_ddo_v1 import (
+            Slot2PaperDdoHandoff,
+        )
+
+        writing, release = Event(), Event()
+        store = Slot2PaperDdoHandoff._store
+
+        def delayed_store(handoff, packet):
+            assert handoff.lane == "LANE_5"
+            writing.set()
+            if not release.wait(15):
+                raise TimeoutError("DDO held up Slot 5")
+            return store(handoff, packet)
+
+        monkeypatch.setattr(Slot2PaperDdoHandoff, "_store", delayed_store)
+        original = occupied.ZkpPaperContinuationV1.step_v1
+        statuses = []
+
+        def follow(host, market, **kwargs):
+            if step == 31 and not host.last_funding:
+                (observation,) = (root / "public").glob("*/scope-observation.json")
+                evidence = json.loads(observation.read_bytes())
+                assert evidence["status"] == "OBSERVED" and evidence["switched"]
+                assert evidence["authority"] == "NONE"
+                assert not files(root / "funding") and not files(root / "reversals")
+                del host._slot2_observation
+            result = original(host, market, **kwargs)
+            statuses.append(result["status"])
+            if result["status"] == "SCOPE_RECHECK":
+                assert result["held"] == ("long" if direction == 1 else "short")
+                assert result["observed"] != result["projected"]
+                assert len(host.accounting.funding_events) == len(host.fills) == 1
+                assert not files(root / "reversals")
+            if step == 32:
+                assert result["status"] == "NET_REVERSAL_BOOKED"
+                assert writing.wait(5)
+                assert not files(root / "slot5-ddo/receipts")
+                release.set()
+                (root / "STOP").touch()
+            return result
+
+        monkeypatch.setattr(occupied.ZkpPaperContinuationV1, "step_v1", follow)
+        assert solo.main(start) == 0
+        assert statuses == ["WAIT", "FUNDING_BOOKED", "SCOPE_RECHECK", "NET_REVERSAL_BOOKED"]
+        reviews = [
+            json.loads(path.read_bytes()) for path in (root / "slot5-scope/reviews").glob("*.json")
+        ]
+        assert sorted(row["veto"] for row in reviews) == [False, True]
+        assert len(files(root / "reversals")) == len(files(root / "confirmations")) == 1
+        assert not (root / "slot2-scope").exists()
+        _verify_slot5_booking(root, direction)
+        return
 
     class Interrupted(Exception):
         pass
@@ -289,6 +361,39 @@ def test_independent_slot5_booking_funding_resume_reversal(
     assert last["accounting"]["positions"][0]["side"] == ("short" if direction == 1 else "long")
     assert sorted(p.name for p in (root / "instrument-cards").iterdir()) == ["LANE_5"]
     assert files(source) == n5_before
+    _verify_slot5_booking(root, direction)
+
+
+def _verify_slot5_booking(root, direction):
+    last = json.loads((root / "closeout.json").read_bytes())["last_booking"]
+    (path,) = (root / "reversals").glob("*.json")
+    plan = json.loads(path.read_bytes())["plan"]
+    assert "slot2_book" not in plan
+    proof = plan["slot5_book"]
+    fill = last["fill"]
+    assert fill["side"] == ("SELL" if direction == 1 else "BUY")
+    levels = json.loads(proof["sources"]["book"]["body"])["data"][0][
+        "bids" if direction == 1 else "asks"
+    ]
+    qty = Decimal(fill["quantity"])
+    assert qty == abs(Decimal(plan["target_contracts"]) - Decimal(plan["current_contracts"]))
+    best = Decimal(levels[0][1])
+    assert best < qty
+    total = best * Decimal(levels[0][0]) + (qty - best) * Decimal(levels[1][0])
+    assert Decimal(proof["total"]) == total
+    assert Decimal(fill["fill_price"]) == total / qty
+    assert Decimal(fill["notional"]) == total * 10
+    assert Decimal(fill["fee"]) == total * 10 / 2000
+    assert fill["event_time_unix"] == proof["event_time_unix"]
+    assert last["orders_sent"] == last["permits_created"] == 0
+    assert not (root / "slot2-ddo").exists()
+    status = json.loads((root / "slot5-ddo/status.json").read_bytes())
+    assert status["status"] == "DDO_VERIFIED"
+    assert status["context"]["lane"] == "LANE_5" and status["context"]["session"] == root.name
+    receipts = [
+        json.loads(path.read_bytes()) for path in (root / "slot5-ddo/receipts").glob("*.json")
+    ]
+    assert sum(r["decision"] == plan["decision_id"] for r in receipts) == 1
 
 
 def test_slot5_funding_receipts_bound_to_original_lane_session_and_clock():
@@ -340,3 +445,149 @@ def test_slot5_funding_receipts_bound_to_original_lane_session_and_clock():
     ):
         with pytest.raises(ValueError):
             selected.validate(wrong_slot, clock, request)
+
+
+def _matched_slots():
+    from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_market_v1 import (
+        IndependentSlot5PaperV1,
+        RankedPaperSlotV1,
+    )
+
+    instrument = (
+        "AKE-USDT-SWAP",
+        "okx_eea:linear_perpetual:AKE:USDT:USDT:ake-usdt-swap",
+        "AKE",
+        "USDT",
+        "SWAP",
+    )
+    return RankedPaperSlotV1("LANE_2", *instrument), IndependentSlot5PaperV1("LANE_5", *instrument)
+
+
+@pytest.mark.parametrize("direction", [1, -1])
+@pytest.mark.parametrize("expired", [False, True])
+def test_slot5_matches_slot2_on_identical_mark_and_book(tmp_path, direction, expired):
+    from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_entry_v1 import ZkpPaperEntryV1
+    from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_continuation_v1 import (
+        ZkpPaperContinuationV1,
+        canonical_digest_v1,
+    )
+
+    def exercise(slot):
+        root = tmp_path.resolve() / slot.lane_id / "same-session"
+        root.parent.mkdir()
+        args = dict(root=root, repo=markets.REPO, revision="f" * 40, slot=slot)
+
+        def packet(i, **kw):
+            return markets._market(
+                i, slot=slot, direction=direction, funding_cut=markets.C1 + 120, **kw
+            )
+
+        def resume():
+            return ZkpPaperContinuationV1(**args, resume_slot2=True)
+
+        def apply(host, m, delay=0.01):
+            return host.step_v1(m, clock=lambda: m.observed_unix + delay)
+
+        entry_host = ZkpPaperEntryV1(**args, initial_market=packet(0), duration=7200)
+        trace = []
+        for i in range(7):
+            first = apply(entry_host, packet(i))
+            trace.append(first["status"])
+            if first["status"] == "FIRST_FILL_BOOKED":
+                break
+        assert trace[-1] == "FIRST_FILL_BOOKED"
+        host = resume()
+        assert apply(host, packet(28, price=packet(i + 1).mark))["status"] == "WAIT"
+        price = markets._against_position(host.cursor_root, direction)
+        assert (
+            apply(host, packet(29, price=price, depth=1000, settled_rate=""))["status"]
+            == "FUNDING_WAIT"
+        )
+        market = packet(30, price=price, depth=1000, settled_rate="0.0012")
+        funding = apply(host, market)
+        assert funding["status"] == "FUNDING_BOOKED" and len(host.fills) == 1
+        host = resume()
+        if expired:
+            denied = apply(host, market, 6)
+            assert denied["status"] == "REVERSAL_BLOCKED"
+            assert "ZKP_PAPER_MARKET_EXPIRED_AT_FILL" in denied["reason_codes"]
+            assert len(host.fills) == 1
+            host = resume()
+            market = packet(34, price=price, depth=1000, settled_rate="0.0012")
+        result = apply(host, market, 0.09)
+        assert result["status"] == "NET_REVERSAL_BOOKED"
+        restored = resume()
+        assert restored.last_receipt == result
+        assert apply(restored, market)["status"] == "WAITING_FOR_NEW_MARK"
+        assert len(restored.fills) == 2 and len(restored.accounting.funding_events) == 1
+        (path,) = (root / "reversals").glob("*.json")
+        original = path.read_bytes()
+        record = json.loads(original)
+        if slot.lane_id == "LANE_5":
+            for fault in ("foreign", "mixed", "fee", "book"):
+                changed = json.loads(original)
+                plan = changed["plan"]
+                if fault == "foreign":
+                    plan["slot2_book"] = plan.pop("slot5_book")
+                elif fault == "mixed":
+                    plan["slot2_book"] = plan["slot5_book"]
+                elif fault == "fee":
+                    changed["fill"]["fee"] = "0"
+                else:
+                    plan["slot5_book"]["sources"]["book"]["body"] += " "
+                changed["fill"]["fill_id"] = "direct-reversal:" + canonical_digest_v1(plan)
+                path.write_text(json.dumps(changed))
+                with pytest.raises(ValueError, match="REVERSAL|FOREIGN_LANE_BOOK"):
+                    resume()
+            path.write_bytes(original)
+            assert resume().last_receipt == result
+
+        def economics(row):
+            return {k: v for k, v in row["fill"].items() if k != "fill_id"}
+
+        return (
+            trace,
+            economics(first),
+            price,
+            funding["amount_usdt"],
+            record["plan"]["scope_distance"],
+            economics(result),
+            result["accounting"]["equity"],
+        )
+
+    two, five = _matched_slots()
+    assert exercise(two) == exercise(five)
+
+
+def test_slot5_poll_schedule_and_lane_separation(tmp_path):
+    from src.ops.bounded_peaktrade_system_composition_v1.slot2_paper_reversal_v1 import (
+        ranked_book_required_v1,
+    )
+    from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_market_v1 import (
+        RankedPaperSlotV1,
+        UP_PAPER_SLOT,
+    )
+    from src.ops.full_core_live_path_composition_root_v1 import (
+        current_productive_master_v2_ddo_learning_capture_join_v1 as core,
+    )
+
+    two, five = _matched_slots()
+    assert not ranked_book_required_v1(RankedPaperSlotV1(**vars(five)))
+    assert not ranked_book_required_v1(UP_PAPER_SLOT)
+    assert not ranked_book_required_v1(replace(five, lane_id="LANE_2"))
+    for native in (two.native_id, UP_PAPER_SLOT.native_id):
+        for occupied in (False, True):
+            for elapsed in (None, 0.02, 0.3):
+                for captured in (True, False):
+                    args = dict(captured=captured, elapsed=elapsed, occupied=occupied)
+                    assert paper._next_poll_delay(
+                        replace(two, native_id=native), **args
+                    ) == paper._next_poll_delay(replace(five, native_id=native), **args)
+    own = tmp_path / "a" / "LANE_5" / "ddo.jsonl"
+    observer = core.Slot2PaperObserverV1(own, lane="LANE_5")
+    bind = core.build_productive_ddo_capture_binding_v1
+    with core.paper_ddo_writer_scope_v1(observer):
+        assert bind(ledger_path=own) is observer.capture
+        for other in (tmp_path / "a" / "LANE_2" / own.name, tmp_path / "b" / "LANE_5" / own.name):
+            foreign = bind(ledger_path=other)
+            assert foreign is not observer.capture and foreign.ledger_path is None

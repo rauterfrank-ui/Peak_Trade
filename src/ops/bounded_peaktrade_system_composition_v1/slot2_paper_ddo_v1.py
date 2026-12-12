@@ -1,4 +1,4 @@
-"""Deferred observation for occupied ranked Slot 2 Paper swaps. No execution authority."""
+"""Deferred observation for occupied ranked Slot 2 and independent Slot 5 Paper swaps. No execution authority."""
 
 from collections import deque
 from dataclasses import dataclass
@@ -37,23 +37,28 @@ from .slot2_paper_scope_watch_v1 import watches_slot2
 class Slot2PaperDdoHandoff:
     root: Path
     profile_digest: str
+    lane: str = "LANE_2"
+
+    def __post_init__(self):
+        if self.lane not in ("LANE_2", "LANE_5"):
+            raise ValueError("PAPER_DDO_LANE_REQUIRED")
 
     @classmethod
     def for_session(cls, host):
         if not watches_slot2(host) or host.profile["authority"] != "NONE":
             raise ValueError("SLOT2_DDO_PAPER_ONLY")
-        return cls(host.root, canonical_digest_v1(host.profile))
+        return cls(host.root, canonical_digest_v1(host.profile), host.slot.lane_id)
 
     @property
     def directory(self):
-        return self.root / "slot2-ddo"
+        return self.root / ("slot5-ddo" if self.lane == "LANE_5" else "slot2-ddo")
 
     @property
     def ledger_path(self):
         return (
             self.root
             / ENTRY_MARK_STATE_DIRECTORY
-            / "LANE_2"
+            / self.lane
             / DDO_LEARNING_CAPTURE_LEDGER_BASENAME_V1
         )
 
@@ -77,10 +82,14 @@ class Slot2PaperDdoHandoff:
             or profile["execution_environment"] != "INTERNAL_SIMULATED_EXECUTION"
             or profile["authority"] != "NONE"
             or profile["venue_order_transport"] is not False
-            or binding["lane_id"] != "LANE_2"
+            or binding["lane_id"] != self.lane
+            or (
+                self.lane == "LANE_5"
+                and profile["ranked_config"].get("independent_slot5_session") != self.root.name
+            )
             or binding["session_id"] != self.root.name
             or profile["ranked_config"]["session_id"] != self.root.name
-            or profile["ranked_config"]["lane"] != "LANE_2"
+            or profile["ranked_config"]["lane"] != self.lane
             or profile["instrument_binding"]["venue_native_id"] != binding["venue_native_id"]
             or profile["instrument_binding"]["instrument_id"] != binding["instrument_id"]
         ):
@@ -88,7 +97,7 @@ class Slot2PaperDdoHandoff:
         return dict(
             profile=self.profile_digest,
             session=self.root.name,
-            lane="LANE_2",
+            lane=self.lane,
             instrument=binding["venue_native_id"],
             revision=profile["repository_sha"],
             authority="NONE",
@@ -171,7 +180,8 @@ class Slot2PaperDdoHandoff:
         cycle = batch["cycle"]
         prefix = f"{self.root.name}:occupied:{int(batch['event'] * 1000)}"
         if (
-            cycle not in (prefix + ":LANE_2", prefix + ":" + batch["mark_hash"] + ":LANE_2")
+            cycle
+            not in (prefix + ":" + self.lane, prefix + ":" + batch["mark_hash"] + ":" + self.lane)
             or not batch["capture"].startswith(cycle + ":cycle:")
             or batch["correlation"] != "ddo.corr." + cycle
             or not all(batch[k] for k in ("records", "decision", "seal", "scope", "episode"))
@@ -441,12 +451,15 @@ class Slot2PaperDdoWriter:
     def __init__(self, host, *, capacity=768):
         self.host = host
         self.handoff = Slot2PaperDdoHandoff.for_session(host)
-        self.observer = Slot2PaperObserverV1(self.handoff.ledger_path)
+        self.observer = Slot2PaperObserverV1(self.handoff.ledger_path, lane=self.handoff.lane)
         self.buffer = None
         self.capacity = capacity
         self._wake = Event()
         self._stop = Event()
-        self._thread = Thread(target=self._consume, name="slot2-paper-ddo")
+        self._thread = Thread(
+            target=self._consume,
+            name="slot5-paper-ddo" if self.handoff.lane == "LANE_5" else "slot2-paper-ddo",
+        )
         self._gaps = []
         self._error = None
         self._failures = 0
