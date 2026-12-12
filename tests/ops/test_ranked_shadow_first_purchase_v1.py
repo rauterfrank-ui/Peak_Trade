@@ -879,6 +879,80 @@ def test_prepared_slot4_retains_csop_execution_terms(tmp_path, monkeypatch):
     )
 
 
+@pytest.mark.parametrize(
+    ("kind", "quote", "settle", "base"),
+    [
+        ("SWAP", "USDT", "USDT", "RIVER"),
+        ("XPERP", "USD", "USDC", "CNPY"),
+    ],
+)
+def test_prepared_slot4_g17_survives_deferred_entry(
+    tmp_path, monkeypatch, kind, quote, settle, base
+):
+    _check_rotated_global_slot(
+        tmp_path, monkeypatch, 4, kind, quote, settle, base=base, deferred_minute=True
+    )
+
+
+def check_slot4_deferred_minute(root, path, assigned, row, now):
+    class DelayedCandle(RecordedQuotes):
+        delay = False
+
+        def get_json(self, path, query):
+            response = super().get_json(path, query)
+            if self.delay and path.endswith("mark-price-candles"):
+                response.payload["data"].pop(0)
+                response.body = json.dumps(response.payload).encode()
+            return response
+
+    start = now + (60 - now % 60) - 0.3
+    quotes = DelayedCandle(assigned.instrument, start)
+    step, cycles, state, _, move = prepare_ranked_entry(
+        root,
+        path,
+        assigned,
+        row,
+        short=False,
+        start=start,
+        price=D("2"),
+        move=D("0.01"),
+        transport=quotes,
+    )
+    quotes.mark = D("2")
+    first = step(0)
+    assert first.bridge_cycle is not None
+    producer = state.typed_volatility_cmc_binding_host.producer
+    before = producer.history.records[-1]
+    quotes.now = start + 0.5
+    quotes.mark += move
+    quotes.delay = True
+    missed = step(1)
+    assert missed.labels["deferred_card"]["reasons"] == ["SHADOW_CARD_WINDOW_MINUTE_MISMATCH"]
+    assert missed.bridge_cycle is None and not state.fill_ledger and state.card_confirmation is None
+    added = producer.history.records[-1]
+    assert added.event_time.unix_seconds == before.event_time.unix_seconds + 60
+    assert added.mark_price == 2 and added.receive_time == quotes.now
+    quotes.delay = False
+    quotes.now += 0.2
+    quotes.mark += move
+    resumed = step(2)
+    assert (
+        resumed.bridge_cycle["canonical_volatility_typed_binding"]["producer_outcome"] == "PRODUCED"
+    )
+    assert producer.history.records[-1] == added
+    assert not state.fill_ledger
+    for j in range(3, 17):
+        quotes.now += 0.2
+        quotes.mark = D("2") + (j if j < 8 else 16 - j) * move
+        step(j)
+    opening, switch = [c for c in cycles if c.get("fill_id")]
+    assert opening["ranked_shadow_first_purchase"]["entry"]["lane_id"] == "LANE_4"
+    assert switch["ranked_shadow_reversal"]["previous_fill_id"] == opening["fill_id"]
+    assert switch.get("instrument_card_entry_review") is None
+    assert switch["canonical_volatility_typed_binding"]["producer_outcome"] == "PRODUCED"
+    assert producer.history.records[-1] == added
+
+
 def _check_rotated_global_slot(
     tmp_path,
     monkeypatch,
@@ -887,6 +961,7 @@ def _check_rotated_global_slot(
     quote,
     settle,
     *,
+    deferred_minute=False,
     delayed_mark=False,
     solo=False,
     base="SOL",
@@ -1261,6 +1336,8 @@ def _check_rotated_global_slot(
         ):
             with pytest.raises(ValueError, match="SLOT4_PREPARED_POSITION_BINDING_MISMATCH"):
                 selection.read_ranked_run_slot_v1(wrong)
+        if deferred_minute:
+            return check_slot4_deferred_minute(tmp_path / "deferred", path, assigned, row, now)
         if base == "RIVER":
             check_six_river_switches(tmp_path / "river-reversals", path, assigned, row, now)
             check_prepared_position_cycle(tmp_path / "protection", path, assigned, row, now)

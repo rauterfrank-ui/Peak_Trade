@@ -1160,6 +1160,37 @@ def run_hardened_bridge_cycle_v2(
                 state.card_confirmation = None
                 raise
             except (ValueError, KeyError, TypeError, ArithmeticError, IndexError) as exc:
+                # Slot 4 has already accepted the new mark. A late card must
+                # not discard the previous minute finalized by that mark.
+                # This path always defers, so the normal G17 ingest below
+                # cannot consume the close a second time.
+                host = state.typed_volatility_cmc_binding_host
+                if (
+                    str(exc) == "SHADOW_CARD_WINDOW_MINUTE_MISMATCH"
+                    and ranked_entry.assignment.lane_id == "LANE_4"
+                    and ranked_entry.assignment.supports_net_reversal(session_id)
+                    and swap_acceptance.strategy_advance_allowed
+                    and host is not None
+                    and not state.ranked_card_history_pending
+                    and host.producer.history.bound_instrument_key
+                    == InstrumentObservationKeyV1(
+                        finalized_pt1m_venue, key.canonical_instrument_id, key.venue_instrument_id
+                    )
+                    and finalized_pt1m_mark_sample is None
+                    and finalized_pt1m_mark_price is not None
+                    and finalized_pt1m_transport is not None
+                    and finalized_pt1m_event_time_unix_seconds
+                    == int(ranked_swap_observation.market_event_unix // 60) * 60 - 60
+                ):
+                    host.producer.ingest_finalized_pt1m_mark_sample_v1(
+                        venue=finalized_pt1m_venue,
+                        canonical_instrument_id=key.canonical_instrument_id,
+                        venue_instrument_id=key.venue_instrument_id,
+                        event_time_unix_seconds=finalized_pt1m_event_time_unix_seconds,
+                        mark_price=finalized_pt1m_mark_price,
+                        transport=finalized_pt1m_transport,
+                        is_final=True,
+                    )
                 _defer_flat_card_entry(
                     state,
                     {"lane_id": ranked_entry.assignment.lane_id, "reasons": []},
