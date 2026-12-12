@@ -74,6 +74,89 @@ Im Vergleich erfolgte der Erstkauf von 40 Kontrakten zwei Abfragen früher zu 0,
 
 **Grenze des Vergleichs.** Die sechs Entscheidungen entstanden beim Einsetzen des früheren GET-Belegs mit dessen ursprünglicher Abrufkennung und `historical_reuse=false`. Bei ausdrücklicher Kennzeichnung der Wiederverwendung mit `historical_reuse=true` wies die bestehende Quellenprüfung alle zehn Pakete mit `ZKP_PAPER_PUBLIC_GET_UNPROVEN:funding` ab. Der Vergleich belegt die Wirkung einer möglichen Änderung. Für den regulären Einsatz wäre ein eigener Nachweis nötig, der den verwendeten Funding-Stand mit dem aktuellen Abruf und der Entscheidung verbindet.
 
+### Slot 2 beim Funding-Wechsel im BTW-Archiv
+
+**Isolierte Probe vom 12. Dezember 2026.** Das Paper-Fenster vom 4./5. Dezember auf `02b200844` betraf BTW-USDT-SWAP, Rang 2, Auswahl `ssf_139b85ceb6013879f289e86c`. Der Replay verwendete den Quellbaum von `89e75fd98` und eine simulierte Uhr. Bis Mitternacht stimmten der Short-Einstieg und die drei Umkehrungen in Seite, Menge, Buchungspreis und Gebühr mit dem Archiv überein. Vor dem Funding hielt das virtuelle Konto acht Long.
+
+| Markereignis am 5. Dezember in UTC | Beobachtung und Wirkung |
+| --- | --- |
+| 00:00:07,414 | Ein separater Beobachter ermittelte mit G17, GGE und L6 bis L10 den Wechsel von Bull auf Bear. Der Rückgang von 2,9628 auf 2,9345 betrug 0,0283 bei einem Abstand von 0,02328907. Der veraltete Funding-Beleg sperrte die Ausführung. |
+| 00:03:44,848 | Das erste vollständige Paket führte zu einer Belastung von 0,0011782 USDT für die bisherige Long-Position. Nach Wiederlesen gab der Prüfaufrufer dasselbe frische Paket erneut an den Paper-Host. Dessen eigene Entscheidung `6c2bb8fc` führte zu einem simulierten Verkauf von 16 Kontrakten zu 2,8563 und einer Folgeposition von acht Short. |
+| 00:04:24,273 | Hier hatte der ursprüngliche Lauf umgekehrt. Der Replay meldete bereits `WAIT` auf der Folgeepisode. Der Abstand von 39,425 Sekunden zwischen den beiden Markereignissen ist keine gemessene Verarbeitungslatenz. |
+
+Die vorgezogene Beobachtung war im Versuch an die ursprüngliche Episode gebunden. Der reguläre Host beendet den ersten Aufruf mit `FUNDING_BOOKED`. Die zweite Übergabe und die Prüfung des frühen Belegs erfolgten außerhalb des Dienstes. Der reguläre Umkehrplan enthält keine Referenz auf diesen frühen Beleg. Kein externer Auftrag und keine Bestätigung der Börse.
+
+Der [Offline-Test für Slot 2](../../../tests/ops/test_slot2_paper_funding_switch.py) prüft die Buchungsgrenze mit synthetischen AKE-Daten für beide Richtungen. Er liest den Host nach der Funding-Buchung neu ein. Ist das Orderbuch abgelaufen, muss der Wechsel an der alten Episode ausstehen und erst mit frischen Ausführungsdaten unter demselben Scope-Digest buchen. Die erneute Vorlage nach der Umkehr darf weder eine weitere Abrechnung noch einen weiteren Fill erzeugen. Der Test beginnt bei einer festen Instrumentbindung. Er prüft weder N5 noch den separaten Beobachter des BTW-Replays.
+
+Der lokale Nachweis `slot2-n1-funding-cGoKYGwp` enthält 32 im Manifest erfasste Dateien. SHA-256 von `manifest.sha256` ist `f0ad1a40a3bac4fbf6495ea1a611caf0bc1688f5ec85ba91c4d625ba5f75cddc`. Die Rohdaten bleiben außerhalb des Repositories.
+
+### Slot 2 · Preis einer simulierten Netto-Umkehr
+
+Der [Paper-Host](../../../src/ops/bounded_peaktrade_system_composition_v1/zkp_paper_continuation_v1.py) nutzt die [Buchstufenprüfung](../../../src/ops/bounded_peaktrade_system_composition_v1/slot2_paper_reversal_v1.py) ausschließlich für den per Ranking gebundenen Slot 2. Der Ersteinstieg bleibt eigenständig. Bei offener Position liefert N1 den Wechsel und die Exit-Entscheidung. Die Freigabe für eine Nettomenge von Ziel minus Bestand bleibt beim bestehenden Planer. Bei einem ausstehenden Wechsel können Signal und späterer ausführbarer Mark zu verschiedenen Abrufen gehören.
+
+1. Der auf das Tickraster gerundete Prüfpreis bleibt für die erste Risiko- und Tiefenprüfung erhalten. Für den Kauf zählen die benötigten Ask-Stufen, für den Verkauf die Bid-Stufen. Die Summe aus Preis mal entnommener Kontraktmenge ergibt geteilt durch die Nettomenge den Buchungspreis. Auch ein Durchschnitt zwischen zwei Ticks ist möglich.
+2. Die Stufensumme mal Kontraktgröße ergibt den Nominalwert in der Kurswährung. Darauf fällt die Paper-Gebühr an. Nur die nachteilige Differenz zum Ausführungsmark zählt als Slippage. Die effektiven Kosten einschließlich der Reserve für Ausstieg und Funding müssen die Kapital-, Verlust- und Liquiditätsgrenzen erneut einhalten.
+3. Der Plan bindet die öffentlichen Antworten mitsamt Herkunft und Uhrzeiten. Vor der ersten Buchung und beim Wiederlesen rekonstruiert der Leser den ausführbaren Markt und prüft Plan, Nettomenge und Fill am gebundenen Buchungszeitpunkt. Der bestehende Writer prüft Cursor, Entscheidung, Siegel, Kontodigest und Folgeepisode. Eine lokale Paper-Bestätigung erzeugt keine Order bei OKX.
+
+Die [Offline-Tests für Buchpreis und Wiederaufnahme](../../../tests/ops/test_slot2_paper_reversal_v1.py) decken beide Richtungen, vorteilhafte und nachteilige Preise, veränderte Belege und doppelte Vorlage ab. Der Quellstand und das Sitzungsprofil bleiben gebunden. Alte Sitzungen werden nicht umgeschrieben. Die Versorgung von N1 bei fehlenden Funding-Daten bleibt ein eigener Prüfpunkt.
+
+### Slot 2 · Übergabe nach bestätigtem Funding
+
+Bei einer offenen Position im per Ranking gebundenen Slot 2 verarbeitet der [Paper-Treiber](../../../scripts/ops/run_zkp_lane1_paper_v1.py) zuerst alle fälligen Abrechnungen auf der bisherigen Episode. Nach bestätigter Buchung prüft er Episode, Auswahl und Funding-Periode. Er speichert die Abrechnungsquittung im Abrufordner unter `funding-result.json`. Das Kontojournal bleibt maßgeblich.
+
+Ein Mark nach dem letzten Abrechnungszeitpunkt darf im selben Durchlauf genau einmal zur Positionsführung zurück. Die Instrumentkarte validiert dieselben Originaldaten erneut und liest das Budget aus dem Konto nach Funding. Erst dann bewertet N1 den Mark. Der Ersteinstieg bleibt außen vor. Ein Mark am Stichtag selbst, ein abgelaufenes Paket, ein Stoppsignal oder ein beendetes Fenster erlauben keine zweite Verarbeitung. Ein möglicher Fill benötigt weiterhin seine eigene Prüfung. Das abschließende Paketergebnis steht bei regulärem Abschluss in `result.json`.
+
+Die [Offline-Tests](../../../tests/ops/test_slot2_paper_v1.py) prüfen beide Umkehrrichtungen, Halten, Grenzzeit, Ablauf, Stopp, Wiederholung und Wiederaufnahme. Nach einem Prozessabbruch liest der Host die gebuchte Abrechnung wieder ein und fordert im regulären Ablauf neue Daten an. Er holt keine veralteten Ausführungen nach. Der Umgang mit fehlenden Funding-Belegen vor der Abrechnung bleibt getrennt.
+
+## Slot 2 während einer Funding-Lücke
+
+Bei einer offenen, per Ranking gebundenen Slot-2-Paper-Position mit bestätigtem P5-Zustand wertet der [Beobachter](../../../src/ops/bounded_peaktrade_system_composition_v1/slot2_paper_scope_watch_v1.py) Mark, Index und das passende Paar abgeschlossener Mark- und Handelskerzen getrennt von der Funding-Zulassung aus. Während der Wiederholpause nach einem Funding-Fehler fragt der Treiber Mark und Index mit einem Zielabstand von 200 ms ab. Die Prüfung umfasst die Originalbytes, die Instrument- und Sitzungsbindung, die Zeitstempel und die Gültigkeit des zuletzt gelieferten Kerzenpaars. Veraltete, doppelte oder nicht zuordenbare Eingaben liefern keinen neuen Zustand. Ein blockierter GET oder das Lesen des vollständigen Pakets kann den Takt verlängern.
+
+Die Beobachtung führt die kanonische G17-, GGE- und L10-Rechnung in einer eigenen Belegkette unter `slot2-scope` weiter. Der Anfang ist an die tatsächliche Position, Episode, Auswahl und den letzten P5-Zustand gebunden. Der Beobachter schreibt weder einen P5-Cursor noch eine Buchung. Rückkehr zum gehaltenen Regime innerhalb der Lücke kann deshalb keine zweite Umkehrbuchung auslösen.
+
+Bei einem wieder zulässigen Mark vergleicht der [Paper-Host](../../../src/ops/bounded_peaktrade_system_composition_v1/zkp_paper_continuation_v1.py) die Beobachtung mit der Projektion des bestätigten Zustands beziehungsweise der gebundenen ausstehenden Umkehr. Bei Widerspruch bleibt die Position mit `SCOPE_RECHECK` unverändert. Beim Halten muss auch die laufende Referenz passen. Jede neue reguläre Prüfung braucht einen frischen Mark. Die Belege unter `slot2-scope&#47;reviews` dokumentieren das Veto oder die Weitergabe an die ursprünglichen Prüfschritte. Eine übereinstimmende Richtung hat keine eigene Ausführungsbefugnis. Die [Offline-Tests](../../../tests/ops/test_slot2_paper_v1.py) prüfen beide Seiten einschließlich Rückwechsel, neuem Wechsel, geschädigter Belegkette und simulierter Buchung.
+
+## Slot 2 und die DDO-Beobachtung
+
+Die [isolierte Gegenprobe](../../../tests/ops/test_slot2_paper_ddo_v1.py) trennt den DDO-Schreibzeitpunkt von der bestätigten Paper-Umkehr. In beiden Richtungen bleiben die Funding-Prüfung, der zwischenzeitliche Rückwechsel, die erneute N1-Entscheidung und die Netto-Buchung wirksam. Die Probe schreibt die Beobachtungen des Umkehrzyklus erst nach der Bestätigung und prüft das idempotente Wiederlesen. Das vorübergehende Halten im Arbeitsspeicher allein schützt die Beobachtungen bei einem Prozessabbruch noch nicht.
+
+Die Handelsentscheidung ist über das L10-Siegel und die ursprüngliche Entscheidung nachzuweisen. Das Scope-Label eines einzelnen DDO-Produzenten ersetzt weder das Siegel noch den Fill. Der vollständige Zyklusbezug, die verschiedenen Zeitstempel und die Unterscheidung zwischen alter und neuer Position müssen erhalten bleiben.
+
+### Dauerhafte Übergabe in der isolierten Probe
+
+Die [Slot-2-Übergabe](../../../src/ops/bounded_peaktrade_system_composition_v1/slot2_paper_ddo_v1.py) speichert je ausgewertetem Positionszyklus ein unveränderliches Paket unter `slot2-ddo&#47;cycles`. Das Paket bindet den ursprünglichen Positionsbezug, die Markquelle, die Entscheidungs-ID und das L10-Siegel an die DDO-Einträge. Es hat keine Buchungswirkung. Ein separater Leser verarbeitet die Pakete in Zyklusfolge. Er prüft das Journal auch bei vorhandenen Quittungen und quittiert neue Pakete in `slot2-ddo&#47;receipts` erst nach dem Wiederlesen. Bei Abbruch zwischen Einträgen kann der Leser die Originale idempotent nachreichen.
+
+Die Tests halten den Schreiber nach dem ersten Eintrag an und lassen die nächste Entscheidung bis zur simulierten Bestätigung laufen. Sie prüfen außerdem einen manipulierten Siegelbezug, einen Eintrag aus einem fremden Zyklus und ein verkürztes Journal.
+
+### Rückstau in der isolierten Slot-2-Probe
+
+Der direkte Aufruf von `publish` bleibt synchron. Alternativ friert `Slot2PaperDdoBuffer.offer` die Beobachtung nach dem Positionszyklus im Arbeitsspeicher ein. Der Aufrufer liest dafür den Scope und bindet das Paket an die Entscheidung. Er wartet auf keinen DDO-Schreibvorgang. Ein einzelner Produzent und ein getrennter Schreiber verwenden einen nach Paketanzahl begrenzten Puffer. `BUFFERED` bestätigt nur die Aufnahme in den Puffer. Bei Überlauf oder fehlender Bindung meldet der Aufrufer `OBSERVATION_GAP` mit Grund und Entscheidungs-ID. Kein älteres Paket wird verdrängt.
+
+Der Schreiber entfernt das älteste Paket erst nach erfolgreichem Speichern und Wiederlesen mit `persist_one`. Bei Platzmangel bleibt es zur Wiederholung im Speicher. Erst `drain` prüft die Einträge im Journal und quittiert sie. Nach einem Prozessabbruch zählt `missing_decisions` anhand der Umkehrbuchungen, vorhandener Paper-Ergebnisse und Zeitquittungen die Entscheidungen ohne Paket auf. Das prüft die Abdeckung der Paketübergabe. Verlorene Originaldaten können daraus nicht wiederhergestellt werden. Die Probe simuliert Platzmangel am DDO-Speicher. Ein Ausfall des Paper-Kontospeichers ist nicht abgedeckt.
+
+### DDO im Slot-2-Paper-Treiber
+
+Der [Treiber](../../../scripts/ops/run_zkp_lane1_paper_v1.py) aktiviert den getrennten Schreiber ausschließlich für eine offene, per Ranking gebundene Slot-2-Paper-Position im Perpetual. Das gilt nach dem bestätigten Ersteinstieg und bei der Wiederaufnahme. Der Ersteinstieg, Lieferkontrakte, feste Instrumentprofile und andere Slots behalten ihre eigenen Pfade.
+
+- Nur der exakte Journalpfad der Sitzung unter `LANE_2` darf den Beobachter verwenden. Eine abweichende Adresse im gebundenen Kontext erhält keine Schreibbindung. Der gemeinsame Capture-Aufruf bleibt außerhalb dieses Kontexts unverändert.
+- Nach dem Core-Zyklus und vor einem möglichen Episodenwechsel friert der Treiber Mark, Scope, L10-Siegel, ursprüngliche Positions-ID, Entscheidung und DDO-Einträge ein. Der Beobachter erteilt keine Order- oder Lernfreigabe. Die DDO-Aufnahme ist im Core ausdrücklich ohne synchrone Journalquittung. Ein späterer DDO-Beleg ändert den damaligen Exportstatus nicht.
+- Ein separater Schreiber sichert die Pakete in Reihenfolge. Die technische Puffergrenze beträgt 768 Pakete. Beim Wiederanlauf prüft er bestehende Pakete. Nach je 128 gespeicherten Paketen und am Ende prüft er das Journal. Die Schleife der Positionsführung wartet dabei auf keine DDO-Quittung. Erst nach Ende der Schleife wird der Schreiber unter der Sitzungssperre beendet. Langsame Speicherung kann diesen Abschluss verzögern.
+- `slot2-ddo&#47;status.json` dokumentiert die DDO-Abdeckung getrennt vom Paper-Abschluss. `NO_DDO_PACKETS` bezeichnet einen leeren Bestand. `DDO_VERIFIED` gilt für geprüfte Pakete und die verfügbaren unabhängigen Paper-Ergebnisse. `DDO_INCOMPLETE` zeigt unter anderem fehlende Entscheidungsbelege, abgelehnte Beobachtungen oder offene Schreibfehler. Ist auch der Statuspfad ausgefallen, meldet der Treiber den Fehler im Log. Ein fehlender Bericht belegt keine Vollständigkeit.
+
+### Slot 2 nach Abbruch zwischen Umkehrbuchung und Zeitquittung
+
+Der unveränderliche Eintrag unter `reversals` belegt die simulierte Buchung. Die anschließende Zeitquittung und das öffentliche Ergebnis können bei einem Prozessabbruch fehlen. Der DDO-Leser prüft daher auch die im Buchungsjournal gebundenen Entscheidungen. Er gleicht Zyklus, Vorgängerepisode, Scope-Digest, L10-Siegel und Richtung mit dem DDO-Paket ab. Bei einer aufgeschobenen Umkehr kann der ausführbare Mark später eintreffen. Der Mark-Hash der Zeitquittung gehört zur Ausführung im Buchungsplan. Der Mark-Hash im DDO-Paket gehört zur ursprünglichen Entscheidung.
+
+Nach der Wiederaufnahme darf der Leser ein erhaltenes Paket nach Prüfung des Journals einmalig quittieren. Fehlt es, erscheint die Entscheidungs-ID in `missing_packets` und der Bericht meldet `DDO_INCOMPLETE`. Bei einem widersprüchlichen Beleg bleibt die Abdeckung unbekannt (`missing_packets: null`). Die Buchung dient nur dem Abgleich. Der Leser erzeugt daraus weder DDO-Zeilen noch eine nachträgliche Zeitquittung. Ohne unabhängige Spur ist eine verlorene Beobachtung weiterhin nicht nachweisbar.
+
+### Slot 2 bei Abbruch vor dem Speichern des DDO-Pakets
+
+Unter der vorhandenen Paper-Treibersperre verwendet der Schreiber [benannten POSIX-Speicher](../../../src/ops/bounded_peaktrade_system_composition_v1/slot2_paper_ddo_memory_v1.py) für die Zeit zwischen dem Einfrieren des Pakets und dessen dauerhafter Ablage. Benutzer, absoluter Sitzungspfad, Dateisystem- und Verzeichnisidentität sowie Profil-Digest bestimmen die Zuordnung. Zugriffsrechte, Größe und vollständige Kennung werden geprüft. Die 768 Plätze mit je 64 KiB belegen zusammen 48 MiB zuzüglich einer Seite für die Kennung. Jeder Platz erhält eine Folgenummer, Länge und Prüfsumme. Erst die vollständig geschriebene Kopie wird freigegeben. Der Core wartet weder auf einen Dateischreibvorgang noch auf die DDO-Quittung.
+
+Nach einem Prozessabbruch auf demselben laufenden Rechner prüft der Schreiber die Kopien in Reihenfolge erneut gegen das Profil, den Zyklus, die Originaleinträge und vorhandene Buchungen. Nach erfolgreicher Paketablage samt Wiederlesen darf der Platz wiederverwendet werden. Auch wenn der Abbruch genau dazwischen fällt, darf nur eine Quittung je Paket entstehen. Erst das Wiederlesen des DDO-Journals bestätigt seine Einträge. Die Paper-Zeitquittung bleibt davon unabhängig.
+
+`restart_memory` in `slot2-ddo&#47;status.json` nennt den Modus beim aktuellen Start, Fehler und die Zahl übernommener, verworfener und übergroßer Pakete. Ohne POSIX-Speicher bleibt der bisherige Prozesspuffer aktiv. Auch zu große Pakete bleiben nur dort. Unvollständige, beschädigte und fremde Kopien werden verworfen. Ein normaler Abschluss entfernt den benannten Speicher auch bei bleibendem Schreibfehler. Dann bleiben offene Pakete als Lücke ausgewiesen. Nach einem harten Abbruch ohne Wiederaufnahme kann der Speicher bis zum Rechnerneustart bestehen bleiben. Kein Schutz gegen Stromausfall, Rechnerneustart oder Abbruch vor der vollständigen Kopie.
+
 ## Shadow-Test auf Slot 4
 
 [Eigenständige Kette und Offline-Prüfung](shadow/slot-4/v1/Slot-4-Referenz.md) für das in der Sitzung vorbereitete Ranking-Instrument.

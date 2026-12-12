@@ -10,7 +10,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
-from dataclasses import asdict
+from dataclasses import asdict, dataclass, field
 from datetime import datetime
 import hashlib
 import json
@@ -98,13 +98,21 @@ def productive_scope_learning_config_hash_v1(bind_input: IntegratedOfflineReplay
     ).hexdigest()
 
 
-_SESSION_WRITER: ContextVar[DdoCaptureBindingV0 | None] = ContextVar(
+@dataclass(frozen=True)
+class Slot2PaperObserverV1:
+    """Match the exact session path without claiming a synchronous ledger append."""
+
+    source_path: Path
+    capture: DdoCaptureBindingV0 = field(default_factory=DdoCaptureBindingV0, init=False)
+
+
+_SESSION_WRITER: ContextVar[DdoCaptureBindingV0 | Slot2PaperObserverV1 | None] = ContextVar(
     "master_v2_ddo_session_writer", default=None
 )
 
 
 @contextmanager
-def session_ddo_writer_scope_v1(writer: DdoCaptureBindingV0 | None):
+def session_ddo_writer_scope_v1(writer: DdoCaptureBindingV0 | Slot2PaperObserverV1 | None):
     token = _SESSION_WRITER.set(writer)
     try:
         yield
@@ -117,6 +125,12 @@ paper_ddo_writer_scope_v1 = session_ddo_writer_scope_v1
 
 def build_productive_ddo_capture_binding_v1(*, ledger_path: Path) -> DdoCaptureBindingV0:
     reusable = _SESSION_WRITER.get()
+    if isinstance(reusable, Slot2PaperObserverV1):
+        if reusable.source_path == ledger_path and ledger_path.parent.name == "LANE_2":
+            reusable.capture.clear_cycle_observations()
+            return reusable.capture
+        # Do not let a path mismatch write to a foreign lane or reuse its rows.
+        return DdoCaptureBindingV0(ledger_path=None)
     # Only the session's own lane can reuse its writer. Previous observations
     # must not enter this cycle's capture summary or outcome handoff.
     if reusable is not None and reusable.enabled and reusable.ledger_path == ledger_path:

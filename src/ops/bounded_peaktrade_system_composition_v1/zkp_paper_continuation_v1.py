@@ -17,6 +17,11 @@ from src.execution.position_delta import signed_position_delta
 from src.governance.capital_risk_sizing_v1 import evaluate_capital_risk_sizing_v1
 from src.learning.deterministic_decision_outcome_v0.capture_v0 import DdoCaptureBindingV0
 from src.ops.bounded_peaktrade_system_composition_v1.manifest_v1 import repository_source_digest_v1
+from src.ops.bounded_peaktrade_system_composition_v1.slot2_paper_reversal_v1 import (
+    price_slot2_reversal_v1,
+    read_slot2_reversal_market_v1,
+    slot2_book_required_v1,
+)
 from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_entry_v1 import (
     _BUDGET_POLICY,
     _MODE,
@@ -247,6 +252,7 @@ class ZkpPaperContinuationV1:
             raise ValueError("ZKP_PAPER_ORIGINAL_PROFILE_REQUIRED")
         self.scope = PositionEpisodeScopeV1(root.name, _MODE)
         self.cursor_root = root / ENTRY_MARK_STATE_DIRECTORY / self.slot.lane_id
+        self._slot2_ddo = None
         self._ddo_capture = (
             DdoCaptureBindingV0(
                 ledger_path=self.cursor_root / DDO_LEARNING_CAPTURE_LEDGER_BASENAME_V1,
@@ -429,6 +435,37 @@ class ZkpPaperContinuationV1:
         elif current_productive_cursor_digest_v1(raw) != self.last_receipt["cursor_digest"]:
             raise ValueError("ZKP_PAPER_SUCCESSOR_CURSOR_MISMATCH")
 
+    def _check_slot2_fill(self, plan, fill, accounting):
+        market = read_slot2_reversal_market_v1(
+            plan,
+            slot=self.slot,
+            session=self.root.name,
+            policy=self.policy,
+            stamp=fill.event_time_unix,
+        )
+        cursor = parse_current_productive_sidestate_confirmation_cursor_v1(
+            self.episode.binding.current_cursor_publication["outgoing_payload"]
+        )
+        prepared = PaperReversalPlannerV1(
+            accounting, self.budget, self.bound, self.funding_time
+        ).prepare(
+            market,
+            lambda: fill.event_time_unix,
+            self.episode.identity.position_side,
+            Decimal(plan["scope_distance"]),
+            decision_id=plan["decision_id"],
+            assessment_digest=cursor.entry_assessment_frame["digest"],
+        )
+        if "fill_terms" in prepared:
+            prepared = price_slot2_reversal_v1(prepared, market, accounting, self.budget)
+        terms = prepared.pop("fill_terms", None)
+        if (
+            not terms
+            or any(plan.get(key) != value for key, value in prepared.items())
+            or fill != SimulatedFillInputV1(fill_id=fill.fill_id, **terms)
+        ):
+            raise ValueError("SLOT2_REVERSAL_FILL_MISMATCH")
+
     def _apply(self, plan, fill, accounting):
         before = Decimal(plan["current_contracts"])
         target = Decimal(plan["target_contracts"])
@@ -442,6 +479,8 @@ class ZkpPaperContinuationV1:
             or fill.event_time_unix >= self.funding_time
         ):
             raise ValueError("ZKP_PAPER_REVERSAL_BOOKING_BINDING_MISMATCH")
+        if slot2_book_required_v1(self.slot):
+            self._check_slot2_fill(plan, fill, accounting)
         return accounting.apply_simulated_net_reversal_v1(
             fill, current_contracts=before, target_contracts=target
         )
@@ -668,6 +707,17 @@ class ZkpPaperContinuationV1:
             != provenance.require_current_mark_clock_v1(observed_unix=market.observed_unix)
         ):
             raise ValueError("ZKP_PAPER_OCCUPIED_MARK_BINDING_MISMATCH")
+        if slot2_book_required_v1(self.slot):
+            from .slot2_paper_scope_watch_v1 import reconcile_slot2_scope
+
+            try:
+                waiting = reconcile_slot2_scope(self, scope, market)
+            except (ValueError, KeyError, TypeError, OSError) as exc:
+                # The watch cannot write a cursor, decision or fill. A rejected
+                # observation must not poison the next fresh packet.
+                return {"status": "SCOPE_RECHECK", "reason": str(exc)}
+            if waiting is not None:
+                return waiting
         if mark and mark.get("pending_reversal_episode_id") == self.episode.identity.episode_id:
             return self._reverse(scope, raw, market, clock)
 
@@ -733,8 +783,9 @@ class ZkpPaperContinuationV1:
             prefix += ":" + market.source_hashes["mark"]
         if standalone_paper_rules_v1(self.slot) and self.profile.get("ranked_config") is not None:
             self.episode.binding.position_age_exit_enabled = False
-        with paper_ddo_writer_scope_v1(self._ddo_capture):
-            return compose_occupied_lane_mv2_dp_durable_cycle_v1(
+        writer = self._slot2_ddo
+        with paper_ddo_writer_scope_v1(writer.observer if writer else self._ddo_capture):
+            cycle = compose_occupied_lane_mv2_dp_durable_cycle_v1(
                 self.pairs,
                 cycle_id_prefix=prefix,
                 observed_unix=market.observed_unix,
@@ -757,6 +808,10 @@ class ZkpPaperContinuationV1:
                 occupied_scope_mark=True,
                 incoming_cursor_override=raw,
             )[self.slot.lane_id].cycle_result
+        if writer is not None:
+            # Freeze the original episode before _reverse can replace it.
+            writer.observe(self, market, cycle)
+        return cycle
 
     def _reverse(self, scope, raw, market, clock):
         require_current_cursor_continuity_v1(
@@ -790,6 +845,8 @@ class ZkpPaperContinuationV1:
             decision_id=parent["decision_id"],
             assessment_digest=cursor.entry_assessment_frame["digest"],
         )
+        if "fill_terms" in prepared and slot2_book_required_v1(self.slot):
+            prepared = price_slot2_reversal_v1(prepared, market, self.accounting, self.budget)
         if "fill_terms" not in prepared:
             return {"status": "REVERSAL_BLOCKED", **prepared}
         terms = prepared.pop("fill_terms")
