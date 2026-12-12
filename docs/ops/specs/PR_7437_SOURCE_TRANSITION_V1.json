@@ -1,13 +1,14 @@
 {
   "schema": "peaktrade.exact_source_transition.v1",
-  "pull_request": 7643,
-  "candidate_source_commit": "a6c5b95832086014ea1a2b0646104afd755e6b20",
+  "pull_request": 7645,
+  "candidate_source_commit": "f6616506ef5e36b62854c1d4d2234c9dbdd9ecc2",
   "runtime_authorization_effect": "NONE",
-  "operating_delta_sha256": "f2bdd4b68a784982738fdf8fe87909fcfaf5078b3b6cb335d1edabfbe7830ab1",
+  "operating_delta_sha256": "ada143b9a6fd358e4ef016fcdeee8f3039be27df86618db6de006dabb4155d48",
   "operating_paths": [
     "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
-    "src/experiments/canonical_native_research_session_v1.py",
+    "src/experiments/canonical_meta_learning_v1.py",
     "src/experiments/canonical_regime_aware_evaluation_v1.py",
+    "src/experiments/eth_mark_opening_reference_v1.py",
     "src/experiments/high_vol_research_followup_v1.py"
   ],
   "n1_delta_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
