@@ -1367,6 +1367,11 @@
       "sha256": "065cab1e6f1da589c72176aa2dd8bae5c49efe62830f318c76a39ad14fae9b1e"
     },
     {
+      "path": "docs/ops/specs/ETH_MARK_PILOT_TARGET_BINDING_V1.md",
+      "before_sha256": null,
+      "sha256": "ecf4659178db8acc4a7db9ebfe2da8b6289936beb1911138dc3c62fb03be1dae"
+    },
+    {
       "path": "docs/ops/specs/EVIDENCE_INPUT_PLANE_P5_PRODUCER_PRODUCTIVE_INGRESS_V1.md",
       "before_sha256": "a6fb5cc70b48bec72f6b29925b373048dc06b3e08447d3763ffc7ebdb954454e",
       "sha256": "8877429a4e314ac7d0e39493f08d506b764baede9f198002d52ec90e37fb7231"
@@ -1559,7 +1564,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "fd37185f2e6204cf7088200e39510cd8e78a9ba1429b90d2be2e45f1ebb22a9e"
+      "sha256": "f8e64859871c10af53595ac379832f0217c10a26fd26ee9d80e945401e50dae5"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2030,6 +2035,26 @@
       "path": "scripts/ops/eth_github_research_at_checkout.sh",
       "before_sha256": null,
       "sha256": "ac91a00152234f3bd4b5620d4f929ec8b1e4c01e81e1667208a9ce1b53a3a5f6"
+    },
+    {
+      "path": "scripts/ops/eth_mark_pilot_binding_v1.py",
+      "before_sha256": null,
+      "sha256": "0fe1233e20322c315015561ccd873c45c16f12141602dbeba7a22c8819eba085"
+    },
+    {
+      "path": "scripts/ops/eth_mark_pilot_service_v1.py",
+      "before_sha256": null,
+      "sha256": "bcf66b20c23bb6beb3b5428d2a7dda13313c25dd448f4cda1dc952638208b5e3"
+    },
+    {
+      "path": "scripts/ops/eth_mark_pilot_units_v1.py",
+      "before_sha256": null,
+      "sha256": "7459a8084faf92e0d2304448c261aa39d17d103ec30659e725e02159c5ae5df3"
+    },
+    {
+      "path": "scripts/ops/eth_mark_ten_pair_pilot_v1.py",
+      "before_sha256": null,
+      "sha256": "f40c24c4323824fef81a7a54f605e8d05ecc759e6c920fb1df6e277425c14127"
     },
     {
       "path": "scripts/ops/eth_shadow_launchagent_v1.py",
@@ -2579,7 +2604,7 @@
     {
       "path": "scripts/ops/verify_eth_github_artifacts_v1.py",
       "before_sha256": null,
-      "sha256": "117f2e72c2cbd423f5caf242e31642b4e8017d8d98ac3177df86e31da5b82beb"
+      "sha256": "a381dee897ab1f72d06dcddc009e24caf5eb824d17037fd651c2ea6d7bb049d3"
     },
     {
       "path": "scripts/ops/verify_from_registry.sh",
@@ -2729,7 +2754,7 @@
     {
       "path": "src/experiments/canonical_meta_learning_v1.py",
       "before_sha256": "31282fcd81e1fc844a43c4482390a9a1f00944509ee50402fa5bc1b7eed8292e",
-      "sha256": "fb9e43a196f69165704ae56b5d68a37c207aca33ec8257d53a554da28a2d2d76"
+      "sha256": "8dde0847472746b9199c73d1654cad7808bcfeabbb7663bddadaa69e2b0d4056"
     },
     {
       "path": "src/experiments/canonical_meta_to_learning_research_adaptation_input_v1.py",
@@ -2792,6 +2817,11 @@
       "sha256": "d5bf8346e0bfddb747afd8fd2ab884d866a85eac96a9bfedc31bc6abb37e8eed"
     },
     {
+      "path": "src/experiments/eth_github_daily_receipt_v1.py",
+      "before_sha256": null,
+      "sha256": "5f4767a8c51aee88d8d9398380439632cf44d26cf699684251d6be9fc0dd8523"
+    },
+    {
       "path": "src/experiments/eth_mark_core_evidence_v1.py",
       "before_sha256": null,
       "sha256": "346f3e7eb23188e4a90e7a47b14d8cf6302c61f7d13787c0779c8ea321ed51bd"
@@ -2814,7 +2844,7 @@
     {
       "path": "src/experiments/eth_swap_shadow_research_v1.py",
       "before_sha256": null,
-      "sha256": "188dff9cc4f43737c5818bdd11dce1366c2dd1abb85e5fb5d4eecc2ed698bb99"
+      "sha256": "1f5168ebdfbee5020eaa8e0b829a3c829218fa148359a280a4bab0734d7e7350"
     },
     {
       "path": "src/experiments/f2_meta_cost_model_follow_up_v1.py",
@@ -7594,7 +7624,7 @@
     {
       "path": "tests/ops/test_verify_eth_github_artifacts_v1.py",
       "before_sha256": null,
-      "sha256": "0a87f8af1cc130fa6df4e9a7b51a315eb8f8fa14034f910d52338a0bcbe01096"
+      "sha256": "7b339ec1b4e01be78fed4bfd90930436d63c0dfeda21d620e0c5fb02da596785"
     },
     {
       "path": "tests/ops/test_verify_registry_pointer_artifacts_smoke.py",
