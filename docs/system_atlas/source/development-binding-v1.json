@@ -1619,7 +1619,7 @@
     {
       "path": "docs/ops/specs/PR_7437_SOURCE_TRANSITION_V1.json",
       "before_sha256": null,
-      "sha256": "c04caed43887f46d52fc2d3f08fe0e1fa9a44989446b297ad1e96949b156c85e"
+      "sha256": "62b3bf089fd18b481c71d3c14e1e201423cb6be9d9638f94f4321091b60384df"
     },
     {
       "path": "docs/ops/specs/REAL_KEYCHAIN_ACCESS_OR_CREDENTIAL_MATERIAL_LOAD_POLICY_V1.md",
@@ -1869,7 +1869,7 @@
     {
       "path": "scripts/ci/check_learning_owner_coverage.py",
       "before_sha256": null,
-      "sha256": "60f2ca0f121225d459d6456549797118e01233494e2df27238267383237b8b67"
+      "sha256": "105b58d0494baedfddd6aadaa39b312ff5295c9fd31496ad6c105da7d8cada73"
     },
     {
       "path": "scripts/ci/check_ruff_frozen_format_v1.py",

@@ -52,10 +52,14 @@ CONTROLS = {
 # Dedicated Slot 2 sources at the protected GitHub baseline. Compare Git tree entries
 # to cover executable bits, symlinks, deletions and renames as well as file contents.
 SLOT2_BASELINE = "e303584e52c3320dd27b75b4410fab9febf57137"
+SLOT2_TEST = "tests/ops/test_slot2_paper_v1.py"
+# PR 7649 adds post-funding WAIT and exact book-turnover assertions. Accept
+# only this additional regular-file tree entry, never arbitrary test drift.
+SLOT2_TEST_ENTRY = f"100644 blob 86fea06868fe86fb2c00549a8f45204f8039c4ba\t{SLOT2_TEST}\0".encode()
 SLOT2_FROZEN = (
     "scripts/ops/slot2_paper_v1.py",
     "src/ops/bounded_peaktrade_system_composition_v1/slot2_paper_funding_v1.py",
-    "tests/ops/test_slot2_paper_v1.py",
+    SLOT2_TEST,
 )
 SLOT2_SHARED_FILES = {
     "docs/ops/runbooks/UP_PAPER_MEASUREMENT_V1.md",
@@ -136,11 +140,16 @@ def only_companion_hashes(base, head, changes):
 
 def needs_review(base, head):
     drift = git("diff", "--no-renames", "--name-only", SLOT2_BASELINE, head, "--", *SLOT2_FROZEN)
-    if drift:
+    if drift and not (
+        drift == f"{SLOT2_TEST}\n".encode()
+        and git("ls-tree", "-z", head, "--", SLOT2_TEST) == SLOT2_TEST_ENTRY
+    ):
         raise ValueError("Slot 2 Paper freeze: " + drift.decode().strip())
     ancestor = git("merge-base", base, head).decode().strip()
     raw = git("diff", "--no-renames", "--name-only", "-z", ancestor, head)
     changes = {name.decode() for name in raw.split(b"\0") if name}
+    if SLOT2_TEST in changes:
+        return True
     files, directories = protected_paths(base)
     if any(protected(path, files, directories) for path in changes - {ATLAS}):
         return True
