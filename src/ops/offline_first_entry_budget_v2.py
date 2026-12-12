@@ -9,7 +9,10 @@ from src.ops.exit_policy_producer_binding_v1.position_episode_binding_v1 import 
     PositionEpisodeIdentityV1,
     PositionEpisodeScopeV1,
 )
-from src.ops.exit_policy_producer_binding_v1.simulated_accounting_entry_source_v1 import _verify
+from src.ops.exit_policy_producer_binding_v1.simulated_accounting_entry_source_v1 import (
+    _verify,
+    bind_simulated_accounting_episode_identity_v1,
+)
 from src.ops.exit_policy_producer_binding_v1.simulated_accounting_progress_v1 import _source
 from src.ops.full_core_live_path_composition_root_v1.current_productive_double_play_reversal_v1 import (
     DirectDoublePlayReversalV1,
@@ -44,6 +47,26 @@ def _matches_simulated_opening_fee_v2(booked: Decimal, fee_quote: str) -> bool:
     # Mirror build_simulated_fill_v1 only at readback. The receipt and budget
     # retain the full quote amount, and the booked fee must already be exact.
     return booked == Decimal(fee_quote).quantize(Decimal("0.00000001"), rounding=ROUND_HALF_EVEN)
+
+
+def _successor_identity_v2(plan, fill):
+    side = "long" if plan.target_contracts > 0 else "short"
+    return bind_simulated_accounting_episode_identity_v1(
+        identity=replace(plan.episode, position_side=side), opening_fill=fill
+    )
+
+
+def _require_checkpoint_v2(accounting, checkpoint):
+    # A chained replay returns the original post-fill view. Reloading that
+    # checkpoint refreshes historical portfolio/risk views and replay flags.
+    # Compare complete representations. Never normalize the caller's evidence.
+    actual = accounting.to_durable_dict()
+    if (
+        actual != checkpoint
+        and actual
+        != ProductiveFuturesAccountingSessionV1.from_durable_dict(checkpoint).to_durable_dict()
+    ):
+        raise ValueError("DIRECT_REVERSAL_BOOKING_REPLAY_CONFLICT")
 
 
 class OfflineFirstEntryBudgetOwnerV2(PortfolioCapitalReservationBudgetOwnerV1):
@@ -168,6 +191,9 @@ class OfflineFirstEntryBudgetOwnerV2(PortfolioCapitalReservationBudgetOwnerV1):
     def _booking_predecessor(self, plan, prior, before):
         rid = plan.old_reservation_id
         if prior is not None and prior["plan"]["old_reservation_id"] == rid:
+            previous = DirectDoublePlayReversalV1.from_dict_v1(prior["plan"])
+            if plan.episode != _successor_identity_v2(previous, _fill(prior["fill"])):
+                raise ValueError("FIRST_ENTRY_V2_REVERSAL_EPISODE_MISMATCH")
             return prior
         proof = self._opening_fills.get(rid)
         if proof is None:
@@ -289,13 +315,7 @@ class OfflineFirstEntryBudgetOwnerV2(PortfolioCapitalReservationBudgetOwnerV1):
                     return plan.apply_simulated_fill_v1(
                         ledger=ledger, accounting=accounting, fill=fill
                     )
-                before = (
-                    type(accounting)
-                    .from_durable_dict(record["pre_fill_accounting"])
-                    .to_durable_dict()
-                )
-                if accounting.to_durable_dict() != before:
-                    raise ValueError("DIRECT_REVERSAL_BOOKING_REPLAY_CONFLICT")
+                _require_checkpoint_v2(accounting, record["pre_fill_accounting"])
                 rebuilt, updated, outcome = build_direct_reversal_booking_v1(
                     self,
                     plan,
@@ -342,6 +362,59 @@ class OfflineFirstEntryBudgetOwnerV2(PortfolioCapitalReservationBudgetOwnerV1):
             accounting.__dict__.update(updated.__dict__)
             return outcome
 
+    def reversal_lineage_v2(self, accounting):
+        """Check the occupied account without copying a full execution ledger per mark."""
+        with self._lock:
+            if self._closed_owner or self._storage_failed:
+                raise ValueError("FIRST_ENTRY_V2_WRITER_UNAVAILABLE")
+            series = self._simulated_direct_reversal_bookings.get("LANE_1", [])
+            if not series:
+                return None
+            row = series[-1]
+            fill = _fill(row["fill"])
+            result = accounting.applied_fill_results.get(fill.fill_id)
+            if (
+                accounting.fill_order != row["after_fill_ids"]
+                or result is None
+                or result.fill_input_digest != row["fill_digest"]
+                or result.accounting_output_digest != row["accounting_output_digest"]
+            ):
+                raise ValueError("OFFLINE_REVERSAL_SUCCESSOR_MISMATCH")
+            plan = DirectDoublePlayReversalV1.from_dict_v1(row["plan"])
+            return (plan.episode, _successor_identity_v2(plan, fill)), row["plan_digest"]
+
+    def confirmed_reversal_v2(self):
+        """Recover the last committed position without admitting or settling capital."""
+        with self._lock:
+            series = self._simulated_direct_reversal_bookings.get("LANE_1", [])
+            if self._closed_owner or self._storage_failed or not series:
+                raise ValueError("OFFLINE_REVERSAL_BOOKING_UNCONFIRMED")
+            row = series[-1]
+            plan = DirectDoublePlayReversalV1.from_dict_v1(row["plan"])
+            rid = plan.old_reservation_id
+            hold = self._by_key.get(self._by_id.get(rid))
+            if hold is None or hold.state is not ReservationStateV1.COMMITTED:
+                raise ValueError("DIRECT_REVERSAL_ORIGINAL_HOLD_CHANGED")
+            fills = tuple(_fill(f) for f in self._opening_fills[rid]["fills"]) + tuple(
+                _fill(r["fill"]) for r in series if r["plan"]["old_reservation_id"] == rid
+            )
+            account = ProductiveFuturesAccountingSessionV1.from_durable_dict(
+                row["pre_fill_accounting"]
+            )
+            result = account.apply_simulated_net_reversal_v1(
+                fills[-1],
+                current_contracts=plan.current_contracts,
+                target_contracts=plan.target_contracts,
+            )
+            if (
+                result.accounting_output_digest != row["accounting_output_digest"]
+                or fills[-1].digest() != row["fill_digest"]
+                or account.fill_order != row["after_fill_ids"]
+                or plan.digest_v1() != row["plan_digest"]
+            ):
+                raise ValueError("OFFLINE_REVERSAL_BOOKING_UNCONFIRMED")
+            return plan, account, fills
+
 
 class OfflineFirstEntryBudgetHostV2(PortfolioBudgetHostV1):
     """Opt in to V2 simulated evidence without changing the V1 host."""
@@ -350,6 +423,21 @@ class OfflineFirstEntryBudgetHostV2(PortfolioBudgetHostV1):
         if kwargs.get("execution_environment", SIMULATED_ENVIRONMENT) != SIMULATED_ENVIRONMENT:
             raise ValueError("FIRST_ENTRY_V2_SIMULATED_HOST_REQUIRED")
         super().__init__(**{**kwargs, "execution_environment": SIMULATED_ENVIRONMENT})
+        self.reversal_episode_v2 = None
+
+    def resume_reversal_v2(self, pairs):
+        """Reopen the original Slot 1 owner before the next simulated observation."""
+        from src.ops.offline_net_reversal_v2 import bind_confirmed_reversal_v2
+
+        if self.closed or self.durable_mode != "recover" or set(pairs) != {"LANE_1"}:
+            raise ValueError("OFFLINE_REVERSAL_RECOVERY_HOST_REQUIRED")
+        bindings = {"LANE_1": pairs["LANE_1"][1]}
+        if self.owner is None:
+            self.owner = self._open_budget_owner_v1(account=self.account, bindings=bindings)
+            self.bindings = bindings
+        elif self.bindings != bindings:
+            raise ValueError("OFFLINE_REVERSAL_RECOVERY_LANE_MISMATCH")
+        return bind_confirmed_reversal_v2(self, pairs)
 
     def _open_budget_owner_v1(self, *, account, bindings):
         if set(bindings) != {"LANE_1"}:
