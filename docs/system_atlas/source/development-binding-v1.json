@@ -9844,5 +9844,67 @@
         "sha256": "1a3d31a47b2c755cb85aa7316ac09bdcaa9cc8c0ca5ed2abbebe2116c66d6816"
       }
     ]
+  },
+  "scheduled_test_slots_v1_source_review": {
+    "pull_request": 7663,
+    "base_commit": "1373ae0376c12ef8bbf5a7681c6e831dd62e01ac",
+    "candidate_source_commit": "b40a30f7e699028b80559e787c5f2a793e95d583",
+    "scope": "Successful scheduled GitHub runs feed a durable local queue for bounded Shadow 1 and 4 and Paper 2 and 5 sessions. The static 24/7 default hold is scoped out only for these test starters. Incident stops, the kill switch, the general scheduler guard and learning exclusions remain in effect.",
+    "runtime_authorization_effect": "NONE",
+    "operating_delta_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "n1_delta_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "verification": {
+      "offline_dispatch_tests_passed": 45,
+      "scheduled_offline_research_test": "PASS",
+      "interrupted_synthetic_sqlite_transaction": "UNCERTAIN_SLOT_2_WITHOUT_REDISPATCH",
+      "end_to_end_trading_session": "NOT_RUN"
+    },
+    "candidate_files": [
+      {
+        "path": "config/governance/current_law_impact_map_v1/impact_adjudication_v1.json",
+        "before_sha256": "a9d9a76f950b7251d8e01d4823858eb6e8a29eacbf627e787a7e1674bcea5f3b",
+        "sha256": "f598737cacf64c4ba36f1c5a9071657efb29d8c31eafd6527c5ce6ffe8cbb1bf"
+      },
+      {
+        "path": "docs/ops/runbooks/SCHEDULED_TEST_SLOTS_V1.md",
+        "before_sha256": null,
+        "sha256": "d65114aea49c928369908383963bd195039e7c4db1e0b1c7635fba4af0f141ac"
+      },
+      {
+        "path": "docs/system_atlas/source/development-binding-v1.json",
+        "before_sha256": "28b734f16b2c421ce8c49835da04f4f49bb3d084a964cde468874165d296bcfd",
+        "sha256": "bc71141a515d0c17e820b58ef35403de2a5839f8da6de4f31dd298beaab98716"
+      },
+      {
+        "path": "scripts/ops/scheduled_test_slots_v1/__init__.py",
+        "before_sha256": null,
+        "sha256": "16d96b4ef8182f60ba832f8ed232b7bbd75a94349c75729c51ad1d4773768b58"
+      },
+      {
+        "path": "scripts/ops/scheduled_test_slots_v1/__main__.py",
+        "before_sha256": null,
+        "sha256": "bb9863802f769609f3df78a2577820a3eaebd4aa3c7c712763508ba737ed6ffa"
+      },
+      {
+        "path": "scripts/ops/scheduled_test_slots_v1/host.py",
+        "before_sha256": null,
+        "sha256": "0193f3249bf7ef4905f39686f4564901c029286395e3bc465ba1208cfdb81e90"
+      },
+      {
+        "path": "scripts/ops/scheduled_test_slots_v1/journal.py",
+        "before_sha256": null,
+        "sha256": "d8dc8ea7eda6a344db1651d725274506efc812e0fecbb02174560974f8c469ff"
+      },
+      {
+        "path": "scripts/ops/slot4_shadow_v1.py",
+        "before_sha256": "13b3353d0b2b4bb7675ae5f1efe83ea094ee2599c980d9fbcc90d3a70cfe6f45",
+        "sha256": "740c1cb01c4af0e66772018246af005a8882965f659cbaff57b3a65b6622cc71"
+      },
+      {
+        "path": "tests/ops/test_scheduled_test_slots_v1.py",
+        "before_sha256": null,
+        "sha256": "d997b990e79eaa32f536dcf52e5d19d289d7c16be68248ff3b60bf6b87722378"
+      }
+    ]
   }
 }
