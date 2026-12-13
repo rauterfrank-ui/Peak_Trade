@@ -904,7 +904,7 @@
     {
       "path": "docs/ops/runbooks/ADMIT_SCHEDULED_LEARNING_V1.md",
       "before_sha256": null,
-      "sha256": "a79f71eb9debe0d239340798ea2b29b111887efd523c5ecb678822cdccd8c171"
+      "sha256": "dec2c2ec5e22c584fd9441157f4e4b178827f2333a3040b5cc80fa12862e5006"
     },
     {
       "path": "docs/ops/runbooks/CANONICAL_WALLCLOCK_AUTHORIZATION_CONSUMPTION_AUTHORITY_AND_MANDATORY_BINDINGS_V1.md",
@@ -965,6 +965,11 @@
       "path": "docs/ops/runbooks/RUNBOOK_PRCD_AWS_EXPORT_WRITE_SMOKE_CI.md",
       "before_sha256": "9cfc0a706eb9b3519d05386d4ff6c326d48c3f215cbb79a6454ca289b22bdea4",
       "sha256": "5692b1017efe03707f4f5cfb09441edb17bf65a6a6d5513c38bd98a9baae24a7"
+    },
+    {
+      "path": "docs/ops/runbooks/SCHEDULED_LEARNING_RESEARCH_V1.md",
+      "before_sha256": null,
+      "sha256": "3a900994f834dcf7f1c94267c6697f65f9762497c9e803fe98b915e1ca0e2fcc"
     },
     {
       "path": "docs/ops/runbooks/SCHEDULED_TEST_SLOTS_V1.md",
@@ -1574,12 +1579,12 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_BOUNDARIES_V1.md",
       "before_sha256": null,
-      "sha256": "fe99c2dcb7c60a47b145de9a51a405795e86f0614ff516a830827f62973d3bc8"
+      "sha256": "157509a3f9b2e000abf641a9e2fefff78bde8e9560d9f1c833aad28d8ca6075a"
     },
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "e26af930ecda6682e34ce907203d5fd9d47bb1345fc6f6fe5a5a34b2179cf8cc"
+      "sha256": "64466e5beb216468049f94c4d5058a336d5bffe92586aeccaf637f358f924692"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -1974,7 +1979,7 @@
     {
       "path": "scripts/ops/admit_scheduled_learning_v1.py",
       "before_sha256": null,
-      "sha256": "f1acbd4ef7346cbcd91da37fe9cd008e68b7346b097dab128c571bf5ed6fa089"
+      "sha256": "584b3be4cbb945900ddcbf99ff539d3cc4a01a61335807bec7f2c3eac5fd0a9c"
     },
     {
       "path": "scripts/ops/aws_export_smoke.py",
@@ -2557,6 +2562,11 @@
       "sha256": "a1c096c55a53026708ca44c6efa2eb24fb87b5facd793b2904747deefba54f5e"
     },
     {
+      "path": "scripts/ops/scheduled_learning_research_v1.py",
+      "before_sha256": null,
+      "sha256": "ad398d8245f9a9839f0e59c70017d00d3418e22399c0debdf8531450f478d59a"
+    },
+    {
       "path": "scripts/ops/scheduled_research_market_data_v1.py",
       "before_sha256": null,
       "sha256": "fa0259bb71aa54c082ae3bf830fe8a53b8164690a65e07a233abe4a3c2ab39a8"
@@ -2914,7 +2924,7 @@
     {
       "path": "src/experiments/offline_ddo_research_cycle_v1.py",
       "before_sha256": null,
-      "sha256": "dc2e23ada66cb0ae247cc819abe247879fa781c3f7c8ce87e8d96d81decd072e"
+      "sha256": "7b7c7575b5eb7047936118737823135c2c84dbe904e4d2c1386aa74abc48e720"
     },
     {
       "path": "src/experiments/research_public_spread_return_v1.py",
@@ -7565,6 +7575,11 @@
       "path": "tests/ops/test_runtime_recovery_email_v1.py",
       "before_sha256": "ce09ef4fadcd0fb75c9eea5bf7745149d29955453dc953270412f221b75936a3",
       "sha256": "3a7b4e25c2613f30c28b214aa0271c76a477b7cb71c485a3b68b4c3db0bc6ef3"
+    },
+    {
+      "path": "tests/ops/test_scheduled_learning_research_v1.py",
+      "before_sha256": null,
+      "sha256": "88f53ed7c1977c524fe746143cd717797cebcd7945c5f0d138f93e50d3e0c6b3"
     },
     {
       "path": "tests/ops/test_scheduled_offline_research_v1.py",

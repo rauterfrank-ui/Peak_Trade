@@ -1,0 +1,359 @@
+"""One bounded research chain per reverified scheduled observation, never live apply."""
+
+from hashlib import sha256
+import json
+from pathlib import Path
+import tempfile
+import time
+
+import pandas as pd
+
+from scripts.ops import run_scheduled_offline_research_v1 as scheduled
+from scripts.ops import scheduled_research_market_data_v1 as public
+from scripts.ops import prepare_scheduled_learning_v1 as review
+from scripts.ops.scheduled_test_slots_v1.journal import require
+from scripts.ops.run_integrated_paper_shadow_observation_wallclock_session_v1 import (
+    _read_shadow_outcome_receipt,
+)
+from src.experiments import offline_ddo_research_cycle_v1 as cycle
+from src.experiments.canonical_research_prepared_execution_v1 import digest_v1, publish_v1, read_v1
+from src.experiments.learning_research_chain_readback_v1 import read_learning_research_chain_v1
+
+
+def _venue(base, run, native):
+    parent = base / "inputs" / str(run.id)
+    gen = review._read(parent / "generation.json")
+    folder = parent / gen["folder"]
+    require(
+        gen["identity"] == run.identity()
+        and folder.parent == parent
+        and folder.resolve() == folder
+        and type(gen["round"]) is int,
+        "RESEARCH_GENERATION_CHANGED",
+    )
+    raw = review._read(folder / f"universe-acquisition-{gen['round']}.json")
+    (venue,) = [v for v in raw["instruments_payload"]["data"] if v["instId"] == native]
+    require(
+        venue["instType"] in ("SWAP", "FUTURES")
+        and venue["ctType"] == "linear"
+        and venue["uly"]
+        and (native.startswith(venue["uly"] + "-") or native.startswith(venue["uly"] + "_")),
+        "RESEARCH_CONTRACT_UNSUPPORTED",
+    )
+    return venue
+
+
+def _dataset(root, venue, run):
+    # The previous UTC day is a historical research sample, never a later observation
+    # of the frozen challenger. Auction/expiry gaps must not be filled synthetically.
+    end = pd.Timestamp(run.created, unit="s", tz="UTC").normalize()
+    start = end - pd.Timedelta(days=1)
+    first, stop = [v.value // 1_000_000 for v in (start, end)]
+    native = venue["instId"]
+    directory = root / "market"
+    require(directory.resolve() == directory, "REDIRECTED_MARKET")
+    fresh = not directory.exists()
+    limiter = public.okx.RateLimiter()
+    with tempfile.TemporaryDirectory(dir=root) as temp:
+        path = Path(temp) if fresh else directory
+        pages = {}
+        for role, (endpoint, _) in public.SERIES.items():
+            inst = venue["uly"] if role == "index" else native
+            cursor = stop
+            seen = set()
+            for n in range(40):
+                params = dict(instId=inst, limit="100", after=str(cursor))
+                if role != "funding":
+                    params["bar"] = "1m"
+                filename = f"{role}_p{n:04d}.json"
+                file = path / filename
+                if fresh:
+                    body, _ = public.read_page(endpoint, params, limiter)
+                    file.write_bytes(body)
+                raw = review._regular(file).read_bytes()
+                obj = json.loads(raw)
+                require(obj["code"] == "0" and obj["data"], "MARKET_PAGE_EMPTY")
+                pages[filename] = dict(
+                    endpoint=endpoint, params=params, sha256=sha256(raw).hexdigest()
+                )
+                stamps = []
+                for row in obj["data"]:
+                    if role == "funding":
+                        require(row["instId"] == native, "WRONG_FUNDING_SERIES")
+                        stamp = int(row["fundingTime"])
+                    else:
+                        require(public.okx._candle_is_final(row), "UNFINALIZED_MARKET")
+                        stamp = int(row[0])
+                    require(stamp < cursor and stamp not in seen, "AMBIGUOUS_MARKET_PAGE")
+                    seen.add(stamp)
+                    stamps.append(stamp)
+                cursor = min(stamps)
+                if cursor <= first:
+                    break
+            else:
+                raise ValueError("RESEARCH_WINDOW_INCOMPLETE")
+            if role != "funding":
+                require(
+                    {v for v in seen if first <= v < stop} == set(range(first, stop, 60000)),
+                    "INCOMPLETE_MINUTES",
+                )
+            else:
+                require(first in seen, "MISSING_INITIAL_FUNDING")
+        manifest = dict(venue=venue, run=run.identity(), pages=pages)
+        if fresh:
+            publish_v1(path / "source.json", dict(**manifest, known=scheduled.now()))
+        saved = read_v1(review._regular(path / "source.json"))
+        require(
+            saved == dict(**manifest, known=saved["known"])
+            and {p.name for p in path.iterdir()} == set(pages) | {"source.json"},
+            "MARKET_BINDING_CHANGED",
+        )
+        bars, checks = scheduled.normalize_economic_research_bars(
+            raw_dir=path,
+            start_utc=public.utc_text(start),
+            end_utc=public.utc_text(end - pd.Timedelta(minutes=1)),
+        )
+        require(
+            checks.passed and bars.index.equals(pd.date_range(start, periods=1440, freq="min")),
+            "INCOMPLETE_RESEARCH_GRID",
+        )
+        bars.index = bars.index + pd.Timedelta(minutes=1)
+        bars["decision_time"] = bars.index
+        bars["bar_interval"] = "1min"
+        bars = scheduled.materialize_volatility_estimate_on_bars_v1(bars).bars
+        if fresh:
+            path.rename(directory)
+        return bars, saved
+
+
+def _profile(root, packet, bars, market, config):
+    b = packet["binding"]
+    time_path = root / "plan-clock.json"
+    if not time_path.exists():
+        # Ordered planning instants required by the replay contract. They do
+        # not measure runtime. Persist actual completion separately.
+        stamps = []
+        for _ in range(11):
+            stamp = scheduled.now()
+            if stamps and stamp == stamps[-1]:
+                time.sleep(0.001)
+                stamp = scheduled.now()
+            stamps.append(stamp)
+        publish_v1(time_path, stamps)
+    stamps = read_v1(time_path)
+    require(
+        len(stamps) == 11
+        and pd.Timestamp(b["known_at"]) <= pd.Timestamp(market["known"]) < pd.Timestamp(stamps[0])
+        and pd.Timestamp(stamps[-1]) <= pd.Timestamp.now(tz="UTC"),
+        "RESEARCH_CLOCK_INVALID",
+    )
+
+    def file_hash(path):
+        return sha256((scheduled.ROOT / path).read_bytes()).hexdigest()
+
+    protected = {
+        name: dict(schema_version="1.0.0", digest_hex=file_hash(path))
+        for name, path in {
+            "ranking_universe": "config/ops/productive_futures_ranking_producer_v1.toml",
+            "selection": "config/ops/single_selected_future_policy_v1.toml",
+        }.items()
+    }
+    cfg = config["engine"]
+
+    def axes(key):
+        return dict(
+            fast_window=config[key],
+            slow_window=[cfg["economic_evaluation_v1"]["strategy_params"]["slow_window"]],
+        )
+
+    return cycle.OfflineDdoResearchProfileV1(
+        schema_version="offline_ddo_research_profile.v1",
+        instrument_id=b["instrument"],
+        strategy_id="ma_crossover",
+        strategy_version="v1",
+        **scheduled.native_research_input_hashes_v1(bars, cfg),
+        bars_known_at=market["known"],
+        evidence_source_class="DECLARED_OFFLINE_DATA",
+        identity_sources={k: file_hash(v) for k, v in scheduled.OWNER_FILES.items()},
+        search_space_id="scheduled.ma_crossover.v1",
+        parent_hypothesis_id="scheduled.ma_crossover.fast_window",
+        hypothesis_kind="trend_following",
+        regime="unstratified",
+        seed=config["search_seed"],
+        first_axes=axes("first_fast_windows"),
+        next_axes=axes("next_fast_windows"),
+        search_space_cardinality_limit=16,
+        market_universe=[b["instrument"]],
+        gap_dimensions=[],
+        observed_surface=b["surface"],
+        threshold_policy_digest=digest_v1({"gap_measurement": "deferred"}),
+        protected_digest_baseline=protected,
+        times=dict(zip(cycle.ResearchCycleTimesV1.model_fields, stamps[:8], strict=True)),
+        follow_up_times=dict(
+            zip(cycle.ResearchFollowUpTimesV1.model_fields, stamps[8:], strict=True)
+        ),
+    )
+
+
+def continue_admission(run, root, packet, handoff):
+    from scripts.ops.admit_scheduled_learning_v1 import (
+        BASE,
+        STORE,
+        SURFACES,
+        gate,
+        _require_current_receiver,
+    )
+
+    case = gate._scheduled_case.get()
+    require(case is not None, "RESEARCH_ORIGINAL_HANDOFF_REQUIRED")
+
+    b = packet["binding"]
+    evidence = packet["learning_evidence"]
+    key = evidence["content_hash"]
+    work = root / "research"
+    require(
+        work.resolve() == work
+        and root == STORE / b["session"] / b["review_key"]
+        and case.surface == b["surface"] == SURFACES[b["slot"]]
+        and case.provenance_digest == b["provenance"]
+        and case.decision_ref == b["decision"]
+        and key == packet["optimization_admission"]["learning_evidence_digest"]
+        and b["run"] == run.identity()
+        and b["session"] == run.session(b["slot"])
+        and evidence == handoff["learning_evidence"]
+        and packet["authority"] == "NONE",
+        "UNBOUND_SCHEDULED_RESEARCH",
+    )
+    work.mkdir(mode=0o700, exist_ok=True)
+    _require_current_receiver(run.sha)
+    metadata = _venue(BASE, run, b["native"])
+    bars, market = _dataset(work, metadata, run)
+    config = review._read(
+        scheduled.ROOT / "config/research/github_scheduled_offline_research_v1.json"
+    )
+    profile = _profile(work, packet, bars, market, config)
+    _require_current_receiver(run.sha)
+    code = scheduled.inspect_code_provenance_v1(scheduled.ROOT)
+    require(
+        code.git_sha == run.sha and code.working_tree_status == "CLEAN", "RESEARCH_REVISION_CHANGED"
+    )
+    source = dict(
+        admission=digest_v1(packet),
+        run=b["run"],
+        slot=b["slot"],
+        review_key=b["review_key"],
+        surface=b["surface"],
+        session=b["session"],
+    )
+    inputs = digest_v1(dict(market=market, profile=profile.model_dump(mode="json"), config=config))
+    job = dict(
+        source=source,
+        input_digest=inputs,
+        code_sha=run.sha,
+        meta_digests=[],
+        history=[],
+        gap_returns=[],
+        authority="NONE",
+    )
+    publish_v1(work / "jobs" / (key + ".json"), job)
+    completed = work / "completed" / (key + ".json")
+    if not completed.exists():
+        options = {}
+        started = scheduled.now()
+        fn = cycle.run_offline_paper_ddo_research_cycle_v1
+        if b["slot"] in (1, 4):
+            fn = cycle.run_offline_shadow_ddo_research_cycle_v1
+            options["shadow_measurement"] = _read_shadow_outcome_receipt(
+                review._regular(root / "outcome.json")
+            )
+        token = cycle._scheduled_research.set((handoff, profile))
+        try:
+            result = fn(
+                work,
+                key,
+                handoff=handoff,
+                request=profile,
+                bars=bars,
+                cfg=config["engine"],
+                code=code,
+                **options,
+            )
+        finally:
+            cycle._scheduled_research.reset(token)
+        if result["status"] == "MECHANISM_INCOMPLETE":
+            return dict(status="WAITING_FOR_EVALUATION", evaluation=result["evaluation"])
+        follow = result.get("follow_up") or {}
+        artifacts = [
+            v
+            for v in (
+                result["first_artifact_id"],
+                result["next_artifact_id"],
+                follow.get("artifact_id"),
+            )
+            if v
+        ]
+        record = dict(
+            started_utc=started,
+            completed_utc=scheduled.now(),
+            source=source,
+            input_digest=inputs,
+            learning_digest=key,
+            result_digest=digest_v1(result),
+            instrument_id=b["instrument"],
+            strategy_id=profile.strategy_id,
+            strategy_version=profile.strategy_version,
+            status=result["status"],
+            artifacts=artifacts,
+            authority="NONE",
+        )
+        read_learning_research_chain_v1(work, key, completed=record)
+        publish_v1(completed, record)
+    timing = read_v1(completed)
+    require(
+        pd.Timestamp(profile.follow_up_times.measurement)
+        <= pd.Timestamp(timing["started_utc"])
+        <= pd.Timestamp(timing["completed_utc"])
+        <= pd.Timestamp.now(tz="UTC"),
+        "RESEARCH_EXECUTION_CLOCK_INVALID",
+    )
+    chain = read_learning_research_chain_v1(work, key)
+    bound = read_v1(work / "offline-ddo-research" / key / "request.json")
+    require(
+        bound["learning_evidence"] == evidence
+        and bound["optimization_admission"] == packet["optimization_admission"]
+        and bound["profile_digest"] == digest_v1(profile.model_dump(mode="json"))
+        and chain["source"] == source,
+        "RESEARCH_RETURN_CHANGED",
+    )
+    if b["slot"] in (1, 4):
+        measurement = _read_shadow_outcome_receipt(review._regular(root / "outcome.json"))[
+            "market_observation"
+        ]["measurement"]
+        require(
+            bound["shadow_outcome_receipt_digest"] == b["source_digest"]
+            and bound["shadow_log_return"]
+            == dict(
+                value=measurement["log_return"],
+                horizon_start_time_utc=measurement["horizon_start_time_utc"],
+                evaluation_time_utc=measurement["evaluation_time_utc"],
+                n_bars=measurement["n_bars"],
+            ),
+            "SHADOW_RESEARCH_MEASUREMENT_CHANGED",
+        )
+    else:
+        m = handoff["measurement"]
+        require(
+            bound["paper_outcome_digest"] == b["source_digest"]
+            and bound["paper_net_pnl"]
+            == dict(value=m["simulated_net_pnl"], currency=m["currency"]),
+            "PAPER_RESEARCH_MEASUREMENT_CHANGED",
+        )
+    publish_v1(work / "chain.json", chain)
+    return dict(
+        status="RESEARCH_VERIFIED",
+        learning_digest=key,
+        mechanism=chain["status"],
+        evaluation=chain["evaluation"],
+        follow_up=chain["follow_up_status"],
+        authority="NONE",
+    )
