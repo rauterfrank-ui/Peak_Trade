@@ -1,18 +1,13 @@
 {
   "schema": "peaktrade.exact_source_transition.v1",
-  "pull_request": 7653,
-  "candidate_source_commit": "218be70d9cc6754ecd7d6520a34f9da419aadbbc",
+  "pull_request": 7655,
+  "candidate_source_commit": "6217a077ff494306fb685a4f8a51f6ef5d398de4",
   "runtime_authorization_effect": "NONE",
-  "operating_delta_sha256": "9c5e52c9068a4615e33f7036f21800d339a7c61b06889ccebd10c5fec73ee0b4",
+  "operating_delta_sha256": "6dc078a58d2dc8ce161b148db23d0b979d9b89868d35039dd8a7eb8266f58cd8",
   "operating_paths": [
     "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
-    "scripts/ops/run_zkp_lane1_paper_v1.py",
-    "src/ops/bounded_peaktrade_system_composition_v1/slot2_paper_ddo_memory_v1.py",
-    "src/ops/bounded_peaktrade_system_composition_v1/slot2_paper_ddo_v1.py",
-    "src/ops/bounded_peaktrade_system_composition_v1/slot2_paper_reversal_v1.py",
-    "src/ops/bounded_peaktrade_system_composition_v1/slot2_paper_scope_watch_v1.py",
-    "src/ops/bounded_peaktrade_system_composition_v1/zkp_paper_continuation_v1.py",
-    "src/ops/full_core_live_path_composition_root_v1/current_productive_master_v2_ddo_learning_capture_join_v1.py"
+    "src/ops/wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_hardening_v2/hardening_cycle_bridge_v2.py",
+    "src/ops/wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_hardening_v2/wallclock_hardening_binding_v2.py"
   ],
   "n1_delta_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "n1_paths": []
