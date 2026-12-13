@@ -411,7 +411,12 @@ class ZkpPaperContinuationV1:
         ]
         self.last_receipt = opening
         self.last_funding = None
+        check_chain = ranked_book_required_v1(self.slot)
+        episodes, sources, bookings = set(), set(), set()
         while True:
+            if check_chain:
+                episodes.add(self.episode.identity.episode_id)
+                sources.add(Path(self.episode.entry_source_ref.split(":", 2)[2]).name)
             reversal = _read(self._booking_path) if self._booking_path.is_file() else None
             while (
                 not self.slot.delivery_future
@@ -421,7 +426,11 @@ class ZkpPaperContinuationV1:
                 self._publish_funding(_read(self._funding_path))
             if reversal is None:
                 break
+            if check_chain:
+                bookings.add(self._booking_path.name)
             self._publish_booking(reversal, resume_slot2=resume_slot2)
+        if check_chain:
+            self._check_replayed_chain(episodes, sources, bookings)
         raw = load_current_productive_sidestate_confirmation_cursor_v1(self.cursor_root)
         if raw is None:
             raise ValueError("ZKP_PAPER_ORIGINAL_CURSOR_REQUIRED")
@@ -434,6 +443,23 @@ class ZkpPaperContinuationV1:
             )
         elif current_productive_cursor_digest_v1(raw) != self.last_receipt["cursor_digest"]:
             raise ValueError("ZKP_PAPER_SUCCESSOR_CURSOR_MISMATCH")
+
+    def _check_replayed_chain(self, episodes, sources, bookings):
+        # A missing journal tail can look like a valid earlier position. Only
+        # replayed bookings authorize successors, never timing or DDO receipts.
+        for directory, expected in (
+            ("episodes", episodes),
+            ("episode-sources", sources),
+            ("reversals", bookings),
+        ):
+            folder = self.root / directory
+            if directory == "reversals" and not bookings and not folder.exists():
+                continue
+            actual = {
+                path.name for path in folder.iterdir() if path.is_dir() or path.suffix == ".json"
+            }
+            if actual != expected:
+                raise ValueError("RANKED_PAPER_REVERSAL_CHAIN_INCOMPLETE")
 
     def _check_slot2_fill(self, plan, fill, accounting):
         market = read_slot2_reversal_market_v1(
