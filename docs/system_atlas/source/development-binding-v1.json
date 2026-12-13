@@ -927,6 +927,11 @@
       "sha256": "17ac4d732d28fae26c0b81b0960fb3c89faab5a3114aca8cd1482f6450751fc3"
     },
     {
+      "path": "docs/ops/runbooks/PREPARE_SCHEDULED_LEARNING_V1.md",
+      "before_sha256": null,
+      "sha256": "5d951bb2b3c07fff8c699f5d712c941ce9196c464e71105c28aa028f06b5c236"
+    },
+    {
       "path": "docs/ops/runbooks/RUNBOOK_BOUNDED_PILOT_DRY_VALIDATION.md",
       "before_sha256": "34b26a16206fa99952ba97aabd8954ae514520200efe2d2cc46356b9c9122854",
       "sha256": "e698b2e1fea9ac1f937ea2548e129b5edf28b143fdb794451e85402f5fc8c5f3"
@@ -2235,6 +2240,11 @@
       "path": "scripts/ops/prepare_ranked_shadow_entry_v1.py",
       "before_sha256": null,
       "sha256": "091663003b49461eb7dbb9eb5d543154f1c48cd5050e5adf076c3ba9068dfcd8"
+    },
+    {
+      "path": "scripts/ops/prepare_scheduled_learning_v1.py",
+      "before_sha256": null,
+      "sha256": "126001b6a476547166c3b1d189e0bb3f452a13ac2420874c8335eb4249364660"
     },
     {
       "path": "scripts/ops/prepared_five_slot_run_v1.py",
@@ -7405,6 +7415,11 @@
       "path": "tests/ops/test_pre_external_to_external_effect_boundary_bounded_wp_v1.py",
       "before_sha256": "26fa88e00ce566c94bbd3b03ad3f6bdf5d8b38a77188a65fe4d27bee9af64c05",
       "sha256": "c2ec7cf7cc249e934e9487f7aaa2d9dbec86d8a9af6c89282a244833883e0067"
+    },
+    {
+      "path": "tests/ops/test_prepare_scheduled_learning_v1.py",
+      "before_sha256": null,
+      "sha256": "4be49471b35c550a4bda40707b2ff02bc6c679f50abede832bbd5f18b44bf17d"
     },
     {
       "path": "tests/ops/test_prepared_five_slot_run_v1.py",
