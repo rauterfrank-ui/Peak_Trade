@@ -523,6 +523,19 @@ def test_slot5_matches_slot2_on_identical_mark_and_book(tmp_path, direction, exp
         (path,) = (root / "reversals").glob("*.json")
         original = path.read_bytes()
         record = json.loads(original)
+        # Losing the entire booking must not silently restore the opening
+        # side, even if the successor directory was lost with it.
+        successor = root / "episodes" / result["episode_id"]
+        parked = root / "parked-successor"
+        path.unlink()
+        with pytest.raises(ValueError, match="RANKED_PAPER_REVERSAL_CHAIN_INCOMPLETE"):
+            resume()
+        successor.rename(parked)
+        with pytest.raises(ValueError, match="RANKED_PAPER_REVERSAL_CHAIN_INCOMPLETE"):
+            resume()
+        parked.rename(successor)
+        path.write_bytes(original)
+        assert resume().last_receipt == result
         if slot.lane_id == "LANE_5":
             for fault in ("foreign", "mixed", "fee", "book"):
                 changed = json.loads(original)
@@ -591,3 +604,70 @@ def test_slot5_poll_schedule_and_lane_separation(tmp_path):
         for other in (tmp_path / "a" / "LANE_2" / own.name, tmp_path / "b" / "LANE_5" / own.name):
             foreign = bind(ledger_path=other)
             assert foreign is not observer.capture and foreign.ledger_path is None
+
+
+@pytest.mark.usefixtures("n1_path_reservation")
+@pytest.mark.parametrize("lane", [2, 5])
+@pytest.mark.parametrize("direction", [1, -1])
+def test_ranked_paper_missing_booking_stops_before_next_poll(
+    tmp_path, monkeypatch, capsys, lane, direction
+):
+    """Stop after the public result and observer flush, before session closeout."""
+    from tests.ops import test_slot2_paper_v1 as slot2
+
+    class Interrupted(Exception):
+        pass
+
+    roots = []
+    write = paper.immutable_json_v1
+
+    def interrupt(path, record):
+        if path.name == "closeout.json":
+            roots.append(path.parent)
+            raise Interrupted
+        write(path, record)
+
+    monkeypatch.setattr(paper, "immutable_json_v1", interrupt)
+    with pytest.raises(Interrupted):
+        if lane == 2:
+            slot2.test_slot2_alone_from_published_n5_through_paper_host(
+                tmp_path,
+                monkeypatch,
+                capsys,
+                "funding-gap-long" if direction == 1 else "funding-gap-short",
+            )
+        else:
+            test_independent_slot5_booking_funding_resume_reversal(
+                tmp_path, monkeypatch, capsys, direction, False, True
+            )
+    (root,) = roots
+    assert root.is_relative_to(tmp_path.resolve())
+    (root / "STOP").unlink()
+    (booking,) = (root / "reversals").glob("*.json")
+    (confirmation,) = (root / "confirmations").glob("*.json")
+    assert (
+        json.loads(booking.read_bytes())["fill"]["fill_id"]
+        == json.loads(confirmation.read_bytes())["fill_id"]
+    )
+    booking.unlink()
+    monkeypatch.setattr(paper, "immutable_json_v1", write)
+
+    def reader(*args, **kwargs):
+        def forbidden(**kw):
+            pytest.fail("polled with an incomplete reversal chain")
+
+        return forbidden
+
+    monkeypatch.setattr(paper, "_occupied_market_reader", reader)
+    before = files(root / "episodes")
+    driver = slot2.solo if lane == 2 else solo
+    for keep_confirmation in (True, False):
+        if not keep_confirmation:
+            confirmation.unlink()
+        capsys.readouterr()
+        with pytest.raises(SystemExit) as exc:
+            driver.main(["resume", "--run-root", str(root)])
+        assert exc.value.code == 2
+        assert "RANKED_PAPER_REVERSAL_CHAIN_INCOMPLETE" in capsys.readouterr().err
+        assert files(root / "episodes") == before
+        assert not booking.exists() and not (root / "closeout.json").exists()
