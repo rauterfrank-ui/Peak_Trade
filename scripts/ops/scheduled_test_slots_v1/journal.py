@@ -105,9 +105,18 @@ class Journal:
     @contextmanager
     def transaction(self):
         require(self.root.resolve() == self.root and self.db.is_file(), "TEST_HOST_NOT_INITIALIZED")
-        require_nonlive_write_paths_v1(
-            self.db, *(Path(str(self.db) + ext) for ext in ("-journal", "-wal", "-shm"))
-        )
+        rollback = Path(str(self.db) + "-journal")
+        # A concurrent SQLite commit can unlink the rollback journal between
+        # two metadata reads. Repeat the entire check before opening SQLite.
+        for attempt in range(3):
+            try:
+                require_nonlive_write_paths_v1(
+                    self.db, rollback, Path(str(self.db) + "-wal"), Path(str(self.db) + "-shm")
+                )
+                break
+            except FileNotFoundError as exc:
+                if exc.filename != str(rollback) or attempt == 2:
+                    raise
         with closing(sqlite3.connect(self.db.as_uri() + "?mode=rw", uri=True, timeout=10)) as db:
             db.row_factory = sqlite3.Row
             db.execute("PRAGMA foreign_keys=ON")

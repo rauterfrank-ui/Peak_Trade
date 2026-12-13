@@ -927,6 +927,11 @@
       "sha256": "17ac4d732d28fae26c0b81b0960fb3c89faab5a3114aca8cd1482f6450751fc3"
     },
     {
+      "path": "docs/ops/runbooks/PREPARE_SCHEDULED_LEARNING_V1.md",
+      "before_sha256": null,
+      "sha256": "5d951bb2b3c07fff8c699f5d712c941ce9196c464e71105c28aa028f06b5c236"
+    },
+    {
       "path": "docs/ops/runbooks/RUNBOOK_BOUNDED_PILOT_DRY_VALIDATION.md",
       "before_sha256": "34b26a16206fa99952ba97aabd8954ae514520200efe2d2cc46356b9c9122854",
       "sha256": "e698b2e1fea9ac1f937ea2548e129b5edf28b143fdb794451e85402f5fc8c5f3"
@@ -2237,6 +2242,11 @@
       "sha256": "091663003b49461eb7dbb9eb5d543154f1c48cd5050e5adf076c3ba9068dfcd8"
     },
     {
+      "path": "scripts/ops/prepare_scheduled_learning_v1.py",
+      "before_sha256": null,
+      "sha256": "126001b6a476547166c3b1d189e0bb3f452a13ac2420874c8335eb4249364660"
+    },
+    {
       "path": "scripts/ops/prepared_five_slot_run_v1.py",
       "before_sha256": null,
       "sha256": "6cbdfb2578072ae84aff586e1567a01336bf34b666cab7cde7a0d092382350ea"
@@ -2559,7 +2569,7 @@
     {
       "path": "scripts/ops/scheduled_test_slots_v1/journal.py",
       "before_sha256": null,
-      "sha256": "d8dc8ea7eda6a344db1651d725274506efc812e0fecbb02174560974f8c469ff"
+      "sha256": "725161956661164b88cfd24f66c12610b70829285e90c83b3e75f4708da37fc2"
     },
     {
       "path": "scripts/ops/shadow_ddo_learning_handoff_v1.py",
@@ -7407,6 +7417,11 @@
       "sha256": "c2ec7cf7cc249e934e9487f7aaa2d9dbec86d8a9af6c89282a244833883e0067"
     },
     {
+      "path": "tests/ops/test_prepare_scheduled_learning_v1.py",
+      "before_sha256": null,
+      "sha256": "4be49471b35c550a4bda40707b2ff02bc6c679f50abede832bbd5f18b44bf17d"
+    },
+    {
       "path": "tests/ops/test_prepared_five_slot_run_v1.py",
       "before_sha256": null,
       "sha256": "6db333795ed2255475312c89aa639bc7d3374acd167d694b9f27a9a72c240b21"
@@ -7544,7 +7559,7 @@
     {
       "path": "tests/ops/test_scheduled_test_slots_v1.py",
       "before_sha256": null,
-      "sha256": "d997b990e79eaa32f536dcf52e5d19d289d7c16be68248ff3b60bf6b87722378"
+      "sha256": "fa74be1440d25d455fc124ff4602a1b84da92e19f8745e942cbe47ec10cd9ead"
     },
     {
       "path": "tests/ops/test_section_11_13_5_productive_flatten_post_and_reconciliation_v1.py",
