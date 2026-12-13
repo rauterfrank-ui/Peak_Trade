@@ -847,6 +847,62 @@ def ensure_hardened_bridge_session_governed_productive_parameter_seam_bound_v1(
         )
 
 
+def _retain_slot1_close_on_card_failure(
+    state, entry, session_id, market, *, venue, minute, mark, transport
+):
+    """Keep the local close after bootstrap, independently of the entry card."""
+    assignment = entry.assignment
+    host = state.typed_volatility_cmc_binding_host
+    if (
+        mark is None
+        or minute is None
+        or host is None
+        or state.ranked_card_history_pending
+        or assignment.lane_id != "LANE_1"
+        or not assignment.supports_net_reversal(session_id)
+    ):
+        return None
+
+    # The finalizer uses the G17 venue and the bucket open, not the card's
+    # exchange candles or their later retrieval time.
+    key = InstrumentObservationKeyV1(venue, state.instrument_id, state.venue_instrument_id)
+    if (
+        state.session_id != session_id
+        or market.receipt_path.parent.parent.name != session_id
+        or host.producer.history.bound_instrument_key != key
+        or assignment.selection.instrument_id != key.canonical_instrument_id
+        or assignment.selection.venue_native_id != key.venue_instrument_id
+        or entry.transport.venue_instrument_id != key.venue_instrument_id
+        or transport is None
+        or not minute + 60 <= market.market_event_unix <= transport.receive_time
+    ):
+        raise ValueError("SLOT1_DEFERRED_CLOSE_BINDING_MISMATCH")
+    result = host.producer.ingest_finalized_pt1m_mark_sample_v1(
+        venue=venue,
+        canonical_instrument_id=key.canonical_instrument_id,
+        venue_instrument_id=key.venue_instrument_id,
+        event_time_unix_seconds=minute,
+        mark_price=mark,
+        transport=transport,
+        is_final=True,
+    )
+    if result.outcome.value == "PERSISTENCE_REJECTED":
+        raise ValueError("SLOT1_DEFERRED_CLOSE_PERSISTENCE_REJECTED")
+    return dict(
+        session_id=session_id,
+        selection_digest=assignment.selection.integrity_digest,
+        instrument_id=key.canonical_instrument_id,
+        native_id=key.venue_instrument_id,
+        venue=venue,
+        minute_open_unix=minute,
+        known_at_unix=transport.receive_time,
+        mark=mark,
+        outcome=result.outcome.value,
+        sample_digest=result.sample_digest,
+        history_digest=result.history_digest,
+    )
+
+
 def _defer_flat_card_entry(state, review, acceptance, reason):
     from src.ops.master_v2_card_precheck_v1 import CardEntryDeferredV1
 
@@ -1156,10 +1212,35 @@ def run_hardened_bridge_cycle_v2(
                 ranked_inputs = prepare_ranked_card_inputs_v1(
                     ranked_entry, ranked_swap_observation, session_id
                 )
-            except (NetworkBoundaryError, EeaPublicMdTransportError, OSError):
+            except NetworkBoundaryError:
                 state.card_confirmation = None
                 raise
-            except (ValueError, KeyError, TypeError, ArithmeticError, IndexError) as exc:
+            except (
+                ValueError,
+                KeyError,
+                TypeError,
+                ArithmeticError,
+                IndexError,
+                EeaPublicMdTransportError,
+                OSError,
+            ) as exc:
+                state.card_confirmation = None
+                review = {"lane_id": ranked_entry.assignment.lane_id, "reasons": []}
+                if swap_acceptance.strategy_advance_allowed and finalized_pt1m_mark_sample is None:
+                    close = _retain_slot1_close_on_card_failure(
+                        state,
+                        ranked_entry,
+                        session_id,
+                        ranked_swap_observation,
+                        venue=finalized_pt1m_venue,
+                        minute=finalized_pt1m_event_time_unix_seconds,
+                        mark=finalized_pt1m_mark_price,
+                        transport=finalized_pt1m_transport,
+                    )
+                    if close is not None:
+                        review["slot1_g17_close"] = close
+                if isinstance(exc, (EeaPublicMdTransportError, OSError)):
+                    raise
                 # Slot 4 has already accepted the new mark. A late card must
                 # not discard the previous minute finalized by that mark.
                 # This path always defers, so the normal G17 ingest below
@@ -1191,12 +1272,7 @@ def run_hardened_bridge_cycle_v2(
                         transport=finalized_pt1m_transport,
                         is_final=True,
                     )
-                _defer_flat_card_entry(
-                    state,
-                    {"lane_id": ranked_entry.assignment.lane_id, "reasons": []},
-                    swap_acceptance,
-                    str(exc),
-                )
+                _defer_flat_card_entry(state, review, swap_acceptance, str(exc))
             event_ts_unix = ranked_inputs["reviewed_at_unix"]
         if state.venue_flat:
             from trading.market_state.elementary_direction_v1 import (

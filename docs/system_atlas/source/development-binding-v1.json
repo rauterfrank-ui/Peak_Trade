@@ -1564,7 +1564,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "7bfe8f5da922d95cf5dbd5acafa3d09f111cc3276927cea1d39da27193b80c12"
+      "sha256": "8069e2d765cc63ca0197484d1856fb5730ba532c06563e555c5ece459feb1bcd"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -5199,7 +5199,7 @@
     {
       "path": "src/ops/wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_hardening_v2/hardening_cycle_bridge_v2.py",
       "before_sha256": "74190c75dab9f57067d336d2fb6f9e4a6391b6a351f67b75da2d55bf5dd2a96d",
-      "sha256": "c5997d78c7c3528ab9754a81b519a480763ed87a9d17309300d74f539d7ae4c8"
+      "sha256": "d6e568d3223c0b1f405d0a583503a24089ec333cd209fe8ee8ed2c1005592e88"
     },
     {
       "path": "src/ops/wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_hardening_v2/idempotent_portfolio_v2.py",
@@ -5219,7 +5219,7 @@
     {
       "path": "src/ops/wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_hardening_v2/wallclock_hardening_binding_v2.py",
       "before_sha256": "3f80fd045d5a2ae1220892a95bb721ec1feba5e9b629343dcf63f1178d211398",
-      "sha256": "3f996fc55903edd5ce0e782fb94f821ac00e73dba1fdd21c2be3cb468b7f6859"
+      "sha256": "144e5291509ffff75416a175544297ef83c83e3cabeedd5b3cc0df1676013291"
     },
     {
       "path": "src/ops/wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_v1/constants_v1.py",
@@ -7439,7 +7439,7 @@
     {
       "path": "tests/ops/test_ranked_shadow_first_purchase_v1.py",
       "before_sha256": null,
-      "sha256": "3dd4cfa3677746eb44ab420939f8239c3e82b08523eebc97f6c21b87c7840d8b"
+      "sha256": "2b2b5716840a68d3bcbd2577c9fd43378710945d8027af4242d18a750b0a3045"
     },
     {
       "path": "tests/ops/test_ranked_shadow_slot4_pre_tick_v1.py",
