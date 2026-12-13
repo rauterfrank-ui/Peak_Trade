@@ -957,6 +957,11 @@
       "sha256": "5692b1017efe03707f4f5cfb09441edb17bf65a6a6d5513c38bd98a9baae24a7"
     },
     {
+      "path": "docs/ops/runbooks/SCHEDULED_TEST_SLOTS_V1.md",
+      "before_sha256": null,
+      "sha256": "f72e6fd1bddc306e9c99bbee65819d8277e55d0638f845bd54115a107192baa9"
+    },
+    {
       "path": "docs/ops/runbooks/SLOT3_TESTNET_MARK_CLOCK_V2.md",
       "before_sha256": null,
       "sha256": "a6c8a124f7515b122f64d2c428fde8d7ca9c8ea25f218644cb7fc77666a6931d"
@@ -2537,6 +2542,26 @@
       "sha256": "fa0259bb71aa54c082ae3bf830fe8a53b8164690a65e07a233abe4a3c2ab39a8"
     },
     {
+      "path": "scripts/ops/scheduled_test_slots_v1/__init__.py",
+      "before_sha256": null,
+      "sha256": "16d96b4ef8182f60ba832f8ed232b7bbd75a94349c75729c51ad1d4773768b58"
+    },
+    {
+      "path": "scripts/ops/scheduled_test_slots_v1/__main__.py",
+      "before_sha256": null,
+      "sha256": "bb9863802f769609f3df78a2577820a3eaebd4aa3c7c712763508ba737ed6ffa"
+    },
+    {
+      "path": "scripts/ops/scheduled_test_slots_v1/host.py",
+      "before_sha256": null,
+      "sha256": "0193f3249bf7ef4905f39686f4564901c029286395e3bc465ba1208cfdb81e90"
+    },
+    {
+      "path": "scripts/ops/scheduled_test_slots_v1/journal.py",
+      "before_sha256": null,
+      "sha256": "d8dc8ea7eda6a344db1651d725274506efc812e0fecbb02174560974f8c469ff"
+    },
+    {
       "path": "scripts/ops/shadow_ddo_learning_handoff_v1.py",
       "before_sha256": null,
       "sha256": "d52b07fbcfb07a3cd3c4cf09b511923f6e91dfeac600e2f51ed6784476068ecb"
@@ -2584,7 +2609,7 @@
     {
       "path": "scripts/ops/slot4_shadow_v1.py",
       "before_sha256": null,
-      "sha256": "13b3353d0b2b4bb7675ae5f1efe83ea094ee2599c980d9fbcc90d3a70cfe6f45"
+      "sha256": "740c1cb01c4af0e66772018246af005a8882965f659cbaff57b3a65b6622cc71"
     },
     {
       "path": "scripts/ops/slot5_paper_v1.py",
@@ -7515,6 +7540,11 @@
       "path": "tests/ops/test_scheduled_offline_research_v1.py",
       "before_sha256": null,
       "sha256": "82a461f13453d61c8421f93a0b6c2ed10da9f59f2691af5c214ab4ca6da70914"
+    },
+    {
+      "path": "tests/ops/test_scheduled_test_slots_v1.py",
+      "before_sha256": null,
+      "sha256": "d997b990e79eaa32f536dcf52e5d19d289d7c16be68248ff3b60bf6b87722378"
     },
     {
       "path": "tests/ops/test_section_11_13_5_productive_flatten_post_and_reconciliation_v1.py",

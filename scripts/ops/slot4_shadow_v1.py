@@ -10,6 +10,7 @@ from scripts.ops import prepared_five_slot_run_v1 as runner
 from scripts.ops.ranked_start_companion_v1 import RankedStartCompanion
 from scripts.ops.run_i17_shadow_learning_companion_v1 import REAL_NETWORK_ENV
 from scripts.ops.run_zkp_lane1_paper_v1 import _new_root
+from src.ops.exit_policy_producer_binding_v1.models_v1 import canonical_digest_v1
 from src.ops.full_core_live_path_composition_root_v1.natural_enter_cross_session_outcome_closure_v1.retention_v1 import (
     immutable_json_v1,
 )
@@ -20,7 +21,9 @@ from src.ops.ranked_slot_run_source_v1 import (
 from src.ops.ranked_shadow_entry_selection_v1 import inspect_ranked_shadow_entry_selection_v1
 
 
-def start(root, sources, *, duration, operator, approval, with_restart=False):
+def start(
+    root, sources, *, duration, operator, approval, with_restart=False, expected_config_digest=None
+):
     _new_root(root)
     runner.require_nonlive_write_paths_v1(root)
     if any(root.is_relative_to(path) or path.is_relative_to(root) for path in sources.values()):
@@ -32,6 +35,8 @@ def start(root, sources, *, duration, operator, approval, with_restart=False):
         revision=code.git_sha,
         **sources,
     )
+    if expected_config_digest is not None and canonical_digest_v1(cfg) != expected_config_digest:
+        raise ValueError("SLOT4_SCHEDULED_PUBLICATION_CHANGED")
     assignment = read_ranked_run_slot_v1(cfg)
     now = time()
     assignment.require_current_v1(now)
@@ -120,6 +125,7 @@ def main(argv=None):
         action="store_true",
         help="Preauthorize one automatic recovery of a booked Slot 4 Shadow position within the original time limit.",
     )
+    parser.add_argument("--expected-config-digest")
     args = parser.parse_args(argv)
     try:
         sources = {
@@ -133,6 +139,7 @@ def main(argv=None):
             operator=args.operator,
             approval=args.freigabe_identitaet,
             with_restart=args.with_restart,
+            expected_config_digest=args.expected_config_digest,
         )
     except (OSError, RuntimeError, ValueError, subprocess.CalledProcessError) as exc:
         parser.exit(2, f"Slot 4 Shadow: {exc}\n")
