@@ -2,7 +2,7 @@
 
 from dataclasses import asdict, dataclass, replace
 from hashlib import sha256
-from datetime import datetime, timezone
+from datetime import datetime
 from decimal import Decimal, InvalidOperation, ROUND_HALF_EVEN
 from collections.abc import Callable
 import json
@@ -274,8 +274,7 @@ def _retained_book(market):
     if (
         book["sha256"] != market.source_hashes["book"]
         or raw != market.source_observations["book"].body
-        or datetime.fromtimestamp(book["received_at_unix"], timezone.utc).isoformat()
-        != market.book_acquired_at_utc
+        or book["received_at_unix"] != market.book_acquired_unix
     ):
         raise ValueError("SHADOW_FIRST_PURCHASE_BOOK_SOURCE_MISMATCH")
     return dict(book, body=raw.decode(), url=market.source_observations["book"].url)
@@ -616,6 +615,10 @@ class RankedShadowEntryCardV1:
             if (
                 sha256(raw).hexdigest() != digest
                 or receipts[label]["sha256"] != digest
+                or (
+                    label == "book"
+                    and receipts[label]["received_at_unix"] != self.market.book_acquired_unix
+                )
                 or raw != self.market.source_observations[label].body
                 or json.loads(raw) != self.market.source_observations[label].payload
             ):
@@ -2120,7 +2123,7 @@ def _require_fresh_execution(market, valuation, now, *, retained_book=None):
             "book",
             retained_book["received_at_unix"]
             if retained_book is not None
-            else datetime.fromisoformat(market.book_acquired_at_utc).timestamp(),
+            else market.book_acquired_unix,
             classify_live_best_bid_ask_freshness_v1,
         ),
     ):

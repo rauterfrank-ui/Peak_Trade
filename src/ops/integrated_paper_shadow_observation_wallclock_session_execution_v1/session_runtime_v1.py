@@ -1015,6 +1015,7 @@ class WallclockSessionRuntimeV1:
                         if ranked_shadow_scope_v1() is not None
                         else {}
                     ),
+                    **({"book_receive_clock": "unix_seconds"} if ranked_slot else {}),
                     "wallclock_session_started": True,
                     "authority_effect": AUTHORITY_EFFECT_NONE,
                     "execution_class": EXECUTION_CLASS_ANALYTICAL,
@@ -1410,6 +1411,11 @@ class WallclockSessionRuntimeV1:
                                     "endpoint": "/api/v5/market/books",
                                     "body_sha256": quote_market.source_hashes["book"],
                                     "event_ts_unix": quote_market.book_event_unix,
+                                    **(
+                                        {"acquired_at_unix": swap_market.book_acquired_unix}
+                                        if swap_market
+                                        else {}
+                                    ),
                                     "acquired_at_utc": swap_market.book_acquired_at_utc
                                     if swap_market
                                     else quote_market.source_observations["book"].acquired_at_utc,

@@ -6,7 +6,7 @@ import hashlib
 import json
 import re
 from dataclasses import asdict, dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from math import isfinite
 from pathlib import Path
 from typing import Any
@@ -167,6 +167,12 @@ def _typed_cycle_market_time(
         raise ValueError("DDO_MARKET_PRICE_REFERENCE_MISMATCH")
     quote = mark.get("price_basis_quote")
     bid = ask = None
+    if "book_receive_clock" in session and (
+        session["book_receive_clock"] != "unix_seconds"
+        or session.get("lane_id") not in ("LANE_1", "LANE_4")
+        or quote is None
+    ):
+        raise ValueError("DDO_MARKET_DECISION_CLOCK_INVALID")
     if quote is not None:
         if (
             not isinstance(quote, dict)
@@ -185,14 +191,33 @@ def _typed_cycle_market_time(
             or ask < bid
         ):
             raise ValueError("DDO_MARKET_PRICE_REFERENCE_MISMATCH")
-        acquired = datetime.fromisoformat(quote["acquired_at_utc"].replace("Z", "+00:00"))
+        # A UTC round trip can move the same clock reading across the cutoff.
+        # New ranked sessions retain the Unix value alongside its UTC rendering.
+        utc = quote.get("acquired_at_utc")
+        if not isinstance(utc, str):
+            raise ValueError("DDO_MARKET_DECISION_CLOCK_INVALID")
+        if "book_receive_clock" in session:
+            acquired = quote.get("acquired_at_unix")
+            if (
+                type(acquired) not in (int, float)
+                or not isfinite(acquired)
+                or datetime.fromtimestamp(acquired, timezone.utc).isoformat() != utc
+            ):
+                raise ValueError("DDO_MARKET_DECISION_CLOCK_INVALID")
+            if mark["swap_public_facts"]["source_sha256"]["book"] != quote["body_sha256"]:
+                raise ValueError("DDO_MARKET_PRICE_REFERENCE_MISMATCH")
+        else:
+            # UTC-only archives keep their original, strict ordering rule.
+            stamp = datetime.fromisoformat(utc.replace("Z", "+00:00"))
+            if stamp.utcoffset() is None or "acquired_at_unix" in quote:
+                raise ValueError("DDO_MARKET_DECISION_CLOCK_INVALID")
+            acquired = stamp.timestamp()
         book_event = quote["event_ts_unix"]
         if (
-            acquired.utcoffset() is None
-            or type(book_event) not in (int, float)
+            type(book_event) not in (int, float)
             or not isfinite(book_event)
             or book_event <= 0
-            or not book_event <= acquired.timestamp() <= available
+            or not book_event <= acquired <= available
         ):
             raise ValueError("DDO_MARKET_DECISION_CLOCK_INVALID")
     if (
@@ -315,7 +340,12 @@ def _verify_typed_cycle_bindings(
                     (session.get("venue_instrument_id"),), session.get("lane_id")
                 )
             if scope.instrument_type == "SWAP" or component is not None:
-                from src.ops.ranked_shadow_slot4_successor_v1 import recorded_shadow_rank_matches_v1
+                # The fixed successor module resolves its own instrument on import.
+                # A dynamic N5 session validates its recorded rank without that module.
+                if component is None:
+                    from src.ops.ranked_shadow_slot4_successor_v1 import (
+                        recorded_shadow_rank_matches_v1,
+                    )
 
                 original = session.get("n5_assignment")
                 if (

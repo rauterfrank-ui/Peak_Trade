@@ -131,10 +131,7 @@ def test_clock_gates_keep_rejecting_unaligned_original_sources(fault):
         bind_zkp_paper_market_v1(receipts, policy=policy, observed_unix=observed)
 
 
-@pytest.mark.parametrize(
-    "fault", [None, "price", "bid", "last_label", "quote_future", "quote_nan", "quote_removed"]
-)
-def test_mark_and_execution_book_must_match_original_cycle(fault):
+def _book_cycle():
     mark = dict(
         event_ts_unix=100.0,
         mark_receive_ts_unix=100.1,
@@ -182,6 +179,14 @@ def test_mark_and_execution_book_must_match_original_cycle(fault):
         venue_instrument_id="native",
         mapping_digest="mapping",
     )
+    return cycle, mark, session
+
+
+@pytest.mark.parametrize(
+    "fault", [None, "price", "bid", "last_label", "quote_future", "quote_nan", "quote_removed"]
+)
+def test_mark_and_execution_book_must_match_original_cycle(fault):
+    cycle, mark, session = _book_cycle()
     if fault == "price":
         cycle["price_basis"]["mid_price"] *= 2
     elif fault == "bid":
@@ -199,3 +204,50 @@ def test_mark_and_execution_book_must_match_original_cycle(fault):
     else:
         with pytest.raises(ValueError, match="DDO_MARKET_"):
             _typed_cycle_market_time(cycle, mark, session)
+
+
+@pytest.mark.parametrize("lane", ["LANE_1", "LANE_4"])
+def test_ranked_book_clock_orders_original_receipts_even_within_one_microsecond(lane):
+    from datetime import datetime, timezone
+    from math import inf, nextafter
+
+    cycle, mark, session = _book_cycle()
+    quote = mark["price_basis_quote"]
+    timing = cycle["shadow_decision_timing"]
+    raw = 100.1000006
+    utc = datetime.fromtimestamp(raw, timezone.utc)
+    assert utc.timestamp() > raw
+    timing.update(decision_input_available_ts_unix=raw, decision_cycle_ts_unix=raw)
+    quote.update(event_ts_unix=100.1, acquired_at_utc=utc.isoformat())
+    # Historical UTC alone cannot prove availability at this cutoff.
+    with pytest.raises(ValueError, match="DDO_MARKET_DECISION_CLOCK_INVALID"):
+        _typed_cycle_market_time(cycle, mark, session)
+    session.update(lane_id=lane, book_receive_clock="unix_seconds")
+    mark["swap_public_facts"] = {"source_sha256": {"book": quote["body_sha256"]}}
+    quote["acquired_at_unix"] = raw
+    assert _typed_cycle_market_time(cycle, mark, session) == raw
+
+    # Both sides of the cutoff render as the same UTC value. Neither
+    # a receipt before its event nor one after availability is admissible.
+    cutoff = 100.1
+    timing.update(decision_input_available_ts_unix=cutoff, decision_cycle_ts_unix=cutoff)
+    quote.update(
+        acquired_at_unix=cutoff,
+        acquired_at_utc=datetime.fromtimestamp(cutoff, timezone.utc).isoformat(),
+    )
+    assert _typed_cycle_market_time(cycle, mark, session) == cutoff
+    for bad in (nextafter(cutoff, -inf), nextafter(cutoff, inf), None, True, float("nan"), inf):
+        quote["acquired_at_unix"] = bad
+        with pytest.raises(ValueError, match="DDO_MARKET_DECISION_CLOCK_INVALID"):
+            _typed_cycle_market_time(cycle, mark, session)
+    del quote["acquired_at_unix"]
+    timing.update(decision_input_available_ts_unix=raw + 1, decision_cycle_ts_unix=raw + 1)
+    with pytest.raises(ValueError, match="DDO_MARKET_DECISION_CLOCK_INVALID"):
+        _typed_cycle_market_time(cycle, mark, session)
+    quote["acquired_at_unix"] = raw
+    with pytest.raises(ValueError, match="DDO_MARKET_DECISION_CLOCK_INVALID"):
+        _typed_cycle_market_time(cycle, mark, session)
+    quote["acquired_at_utc"] = utc.isoformat()
+    quote["body_sha256"] = "b" * 64
+    with pytest.raises(ValueError, match="DDO_MARKET_PRICE_REFERENCE_MISMATCH"):
+        _typed_cycle_market_time(cycle, mark, session)

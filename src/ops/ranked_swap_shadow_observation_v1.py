@@ -50,13 +50,18 @@ class RankedSwapObservationV1:
     funding_rate: float | None
     book: PaperBookV1
     book_event_unix: float
-    book_acquired_at_utc: str
+    book_acquired_unix: float
     source_hashes: dict
     source_observations: dict
     instrument_type: str = "SWAP"
     expiry_unix: float | None = None
     quote_currency: str = "USDT"
     settlement_currency: str = "USDT"
+
+    @property
+    def book_acquired_at_utc(self):
+        # UTC rendering has microsecond resolution. Keep the receipt clock for ordering.
+        return datetime.fromtimestamp(self.book_acquired_unix, timezone.utc).isoformat()
 
     @property
     def fx_source_pair(self):
@@ -266,7 +271,7 @@ def _collect_public_facts(assignment, output, clock, transport, window):
         funding if funding_current else None,
         book,
         _timestamp(rows["book"]) / 1000,
-        datetime.fromtimestamp(acquired["book"], timezone.utc).isoformat(),
+        acquired["book"],
         hashes,
         observations,
         i.instrument_type,
@@ -619,7 +624,7 @@ def prepare_ranked_card_inputs_v1(entry, market, session_id):
     )
     _fresh(
         _one(market.source_observations["book"].payload),
-        datetime.fromisoformat(market.book_acquired_at_utc).timestamp(),
+        market.book_acquired_unix,
         now,
         classify_live_best_bid_ask_freshness_v1,
     )

@@ -1825,17 +1825,34 @@ def _check_rotated_global_slot(
             c for c in host_cycles if c.get("ranked_shadow_first_purchase") and c.get("fill_id")
         ]
         assert len(purchases) == (2 if full_window else 1), result.session_result
-        if solo:
+        check_clock = (solo or count == 4) and kind == "SWAP" and quote == "USDC"
+        if solo or check_clock:
             from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.bundle_verifier_v1 import (
                 verify_wallclock_evidence_bundle_v1,
             )
 
-            verification = verify_wallclock_evidence_bundle_v1(evidence_root=root)
+            verification = verify_wallclock_evidence_bundle_v1(
+                evidence_root=root, select_first_typed_shadow_decision=check_clock
+            )
             assert (
                 verification.verified
                 and not verification.incomplete
                 and verification.verdict == "PASS"
             ), (verification, result.session_result)
+            if check_clock:
+                assert verification.typed_ddo_requirement_met, verification.ddo_readback
+                assert verification.selected_shadow_decision["lane_id"] == f"LANE_{count}"
+                marks = [
+                    json.loads(line)
+                    for line in (root / "market_data_sequence.jsonl").read_bytes().splitlines()
+                ]
+                for tick in marks:
+                    receipt_path = root.parent / tick["swap_public_facts"]["relative_receipt"]
+                    receipt = json.loads(receipt_path.read_bytes())["book"]
+                    quote_row = tick["price_basis_quote"]
+                    assert quote_row["acquired_at_unix"] == receipt["received_at_unix"]
+                    assert quote_row["body_sha256"] == receipt["sha256"]
+        if solo:
             if full_window:
                 first, close, again = [c for c in host_cycles if c.get("fill_id")]
                 assert len(host_cycles) == 800 and clock.time() == now + 7200
@@ -2721,7 +2738,8 @@ def test_ranked_card_window_rolls_on_next_closed_minute(tmp_path, monkeypatch, b
         card_window=None,
     )
     receipts = []
-    for step in (0, 0.2, 1):
+    # The second receipt rounds UP when rendered as UTC microseconds.
+    for step in (0, 0.2000005, 1):
         quotes.now = now + step
         market = collect_ranked_swap_observation_v1(
             slot, tmp_path / "ranked-test" / str(step), entry.clock, transport=quotes
@@ -2738,6 +2756,16 @@ def test_ranked_card_window_rolls_on_next_closed_minute(tmp_path, monkeypatch, b
         == 2
     )
     assert quotes.card_requests.count("fx") == 3
+
+    # A changed raw receipt can have the same UTC text.
+    from math import inf, nextafter
+    from src.ops.ranked_shadow_first_purchase_v1 import _retained_book
+
+    assert _retained_book(market)["received_at_unix"] == market.book_acquired_unix
+    changed = replace(market, book_acquired_unix=nextafter(market.book_acquired_unix, inf))
+    assert changed.book_acquired_at_utc == market.book_acquired_at_utc
+    with pytest.raises(ValueError, match="SHADOW_FIRST_PURCHASE_BOOK_SOURCE_MISMATCH"):
+        _retained_book(changed)
 
     (market.receipt_path.parent / "mark-candles.json").write_bytes(b"{}")
     quotes.now += 0.2
