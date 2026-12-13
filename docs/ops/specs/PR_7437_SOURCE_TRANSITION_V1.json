@@ -1,12 +1,18 @@
 {
   "schema": "peaktrade.exact_source_transition.v1",
-  "pull_request": 7659,
-  "candidate_source_commit": "26a0b1f73791075c9b4bde0a4a25e4865a03cd00",
+  "pull_request": 7661,
+  "candidate_source_commit": "92847908c545acedf5354077991d019ab654bd83",
   "runtime_authorization_effect": "NONE",
-  "operating_delta_sha256": "f4f875f3b303da42f9db362cc174ba10e050a7e2d53d774042e30ff95af3a0f2",
+  "operating_delta_sha256": "e0d53af6e7f49b19eead4bc7f2fe8e47ea4a615e61ca8f810cb6ec25e1d92ece",
   "operating_paths": [
     "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
-    "src/ops/bounded_peaktrade_system_composition_v1/zkp_paper_continuation_v1.py"
+    "src/ops/integrated_paper_shadow_observation_wallclock_session_execution_v1/bundle_verifier_v1.py",
+    "src/ops/integrated_paper_shadow_observation_wallclock_session_execution_v1/session_runtime_v1.py",
+    "src/ops/phase_9_2_wallclock_outcome_telemetry_and_verifier_completeness_binding_v1/terminal_outcome_projection_v1.py",
+    "src/ops/ranked_shadow_first_purchase_v1.py",
+    "src/ops/ranked_swap_shadow_observation_v1.py",
+    "src/ops/wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_hardening_v2/full_economic_reconstruction_verifier_v2.py",
+    "src/ops/wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_hardening_v2/hardening_cycle_bridge_v2.py"
   ],
   "n1_delta_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "n1_paths": []
