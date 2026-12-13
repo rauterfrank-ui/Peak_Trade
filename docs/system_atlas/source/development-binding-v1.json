@@ -902,6 +902,11 @@
       "sha256": "d377e0e60d0dd03e45b5606c08ed12b2e261b5a8ae8ebae65ce3e364ab5928dc"
     },
     {
+      "path": "docs/ops/runbooks/ADMIT_SCHEDULED_LEARNING_V1.md",
+      "before_sha256": null,
+      "sha256": "a79f71eb9debe0d239340798ea2b29b111887efd523c5ecb678822cdccd8c171"
+    },
+    {
       "path": "docs/ops/runbooks/CANONICAL_WALLCLOCK_AUTHORIZATION_CONSUMPTION_AUTHORITY_AND_MANDATORY_BINDINGS_V1.md",
       "before_sha256": "64b0651a052d26b8023c25cb2e538aec69726358dff478d424a394e61bad7bf5",
       "sha256": "4c78ad60848fa32d70a0d23c7becd0ba4da232acd87c4b7feed326f842e3a33b"
@@ -929,7 +934,7 @@
     {
       "path": "docs/ops/runbooks/PREPARE_SCHEDULED_LEARNING_V1.md",
       "before_sha256": null,
-      "sha256": "5d951bb2b3c07fff8c699f5d712c941ce9196c464e71105c28aa028f06b5c236"
+      "sha256": "fa2b52625ce43ff0997d64b0128c0f9f31b4b43c86058b2926bc023f63bb7542"
     },
     {
       "path": "docs/ops/runbooks/RUNBOOK_BOUNDED_PILOT_DRY_VALIDATION.md",
@@ -1569,12 +1574,12 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_BOUNDARIES_V1.md",
       "before_sha256": null,
-      "sha256": "0fcb7df6ee7e48ceef5cfbff6ac0d1087690925c58624153b3134af028453b0d"
+      "sha256": "fe99c2dcb7c60a47b145de9a51a405795e86f0614ff516a830827f62973d3bc8"
     },
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "615889d29d65fb78279c320e32faf4e28f727fa5557d06d3b7a6e95c83f1e4eb"
+      "sha256": "e26af930ecda6682e34ce907203d5fd9d47bb1345fc6f6fe5a5a34b2179cf8cc"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -1967,6 +1972,11 @@
       "sha256": "f4434e5bc9da1f6ab121ba6587dc0647adcb29d1232b034ce1e9283d766aff7a"
     },
     {
+      "path": "scripts/ops/admit_scheduled_learning_v1.py",
+      "before_sha256": null,
+      "sha256": "f1acbd4ef7346cbcd91da37fe9cd008e68b7346b097dab128c571bf5ed6fa089"
+    },
+    {
       "path": "scripts/ops/aws_export_smoke.py",
       "before_sha256": "abf75aef5500d218f4c227163c02dab704b729ed5d3e2ee989f517ad9c9c9616",
       "sha256": null
@@ -2204,7 +2214,7 @@
     {
       "path": "scripts/ops/paper_episode_learning_handoff_v1.py",
       "before_sha256": null,
-      "sha256": "d17a208b44120f4187b684b937eab0eb73b44f11e660a27bdee64bc67566d8b6"
+      "sha256": "87d2f9a7f6eb7e6057757bbfc59d1708e7fce283a851389b88be54c359655827"
     },
     {
       "path": "scripts/ops/paper_replay_double_play_v1.py",
@@ -2574,7 +2584,7 @@
     {
       "path": "scripts/ops/shadow_ddo_learning_handoff_v1.py",
       "before_sha256": null,
-      "sha256": "d52b07fbcfb07a3cd3c4cf09b511923f6e91dfeac600e2f51ed6784476068ecb"
+      "sha256": "869667e95844d2c67a6d2f90e12f4f0788e42f30312025b837dd4e922ca827db"
     },
     {
       "path": "scripts/ops/shadow_restart_process_v1.py",
@@ -3149,7 +3159,7 @@
     {
       "path": "src/learning/deterministic_decision_outcome_v0/self_learning_provenance_eligibility_v1.py",
       "before_sha256": "3629b30727a914d4382b6a48ec1b0786a963ef9c930c8aee7eb9a9264673d986",
-      "sha256": "581f8eff89eadb23eaebcc453dda41f00673a360708b1795f0d42aeb97e67019"
+      "sha256": "71777e138cd0dbdb9dc8b82df63fb8ee87ca8d2cc022bb23c6b730c91dcec3d3"
     },
     {
       "path": "src/learning/market_intelligence_forecast_calibration_offline_stack_v1/calibration_evidence_v1.py",
@@ -6275,6 +6285,11 @@
       "path": "tests/ops/test_absolute_movement_cost_admission_v1.py",
       "before_sha256": null,
       "sha256": "b0c0cc826835a88b86bb47c34bb71d7044936f93b7858875df65c98d6f91bcc8"
+    },
+    {
+      "path": "tests/ops/test_admit_scheduled_learning_v1.py",
+      "before_sha256": null,
+      "sha256": "cd7856d737697bf417cdc413325581119fdd026c6bff476ae277e9db7de26d47"
     },
     {
       "path": "tests/ops/test_authenticated_net_reversal_booking_v1.py",

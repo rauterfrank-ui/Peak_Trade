@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Final, Mapping
 
@@ -36,6 +37,73 @@ def is_test_surface_v1(surface: str) -> bool:
 def require_learning_surface_v1(surface: str) -> None:
     if is_test_surface_v1(surface):
         raise ValueError(TEST_SOURCE_EXCLUDED)
+
+
+@dataclass(frozen=True)
+class _ScheduledCase:
+    surface: str
+    source: tuple
+    provenance_digest: str
+    decision_ref: str
+    code_sha: str
+    config_hash: str
+
+
+# An ephemeral capability for one reverified handoff only. Never reconstructed
+# from a serialized state, receipt, tag, or command line argument.
+_scheduled_case: ContextVar[_ScheduledCase | None] = ContextVar("scheduled_case", default=None)
+
+
+def _require_scheduled_handoff(surface, *source):
+    case = _scheduled_case.get()
+    if case is None or case.surface != surface or case.source != source:
+        raise ValueError(TEST_SOURCE_EXCLUDED)
+
+
+def _matches_scheduled(record, provenance):
+    case = _scheduled_case.get()
+    if case is None:
+        return False
+    expected = {
+        "SHADOW": (
+            "SHADOW_COUNTERFACTUAL",
+            "I17_SHADOW_OBS",
+            "NO_EXECUTION",
+            "NO_FILL",
+            "I17_SHADOW_OBSERVATION",
+        ),
+        "PAPER_EXCHANGE": (
+            "PAPER_SIMULATED_POSITION_OUTCOME",
+            "INTERNAL_SIM_BRIDGE",
+            "INTERNAL_SIMULATED_EXECUTION",
+            "SIMULATED",
+            "SEALED_BOUNDED_PAPER_EPISODE",
+        ),
+    }
+    return (
+        case.surface in expected
+        and tuple(
+            provenance[k]
+            for k in (
+                "outcome_semantic_class",
+                "decision_source",
+                "execution_mode_label",
+                "fill_source_type",
+                "outcome_source",
+            )
+        )
+        == expected[case.surface]
+        and provenance["ddo_ledger_environment"] == "dev"
+        and provenance["market_observation_source"] == "PUBLIC_MD"
+        and provenance["external_capital_flow_class"] == "NONE"
+        and provenance["provenance_status"] == "KNOWN"
+        and provenance["provenance_digest"] == case.provenance_digest
+        and provenance["decision_event_ref"]
+        == case.decision_ref
+        == record.get("decision_event_ref")
+        and record.get("code_sha") == case.code_sha
+        and record.get("config_hash") == case.config_hash
+    )
 
 
 def is_test_operation_provenance_v1(provenance: Mapping[str, Any]) -> bool:
@@ -126,6 +194,11 @@ def evaluate_self_learning_provenance_eligibility_v1(
             provenance_digest=digest,
         )
     if is_test_operation_provenance_v1(provenance):
+        if _matches_scheduled(outcome_record, provenance) and prior_outcome_semantic_class in (
+            None,
+            oclass,
+        ):
+            return SelfLearningEligibilityResultV1(True, "SCHEDULED_OFFLINE_ONLY", oclass, digest)
         return SelfLearningEligibilityResultV1(False, TEST_SOURCE_EXCLUDED, oclass, digest)
     if oclass not in _ADMITTED_CLASSES:
         return SelfLearningEligibilityResultV1(
