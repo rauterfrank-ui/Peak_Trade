@@ -476,7 +476,7 @@ def test_full_host_first_entry_two_net_switches_and_confirmed_session_end(
             venue.clock += 60
             crossed = True
         if venue.net_count >= 2 or pulses > 12:
-            venue.clock = max(venue.start + 3600, venue.clock + seconds)
+            venue.clock = max(venue.start + 7200, venue.clock + seconds)
             return
         venue.clock += seconds
         if venue.position is None:
@@ -523,7 +523,7 @@ def test_session_without_entry_is_confirmed_flat_and_cold_readable(runtime_case)
     runtime, start, venue = runtime_case
 
     def sleep(_):
-        venue.clock = venue.start + 3600
+        venue.clock = venue.start + 7200
 
     result = run_btc_demo_bounded_host_v1(
         runtime=runtime, operator_start=start, clock=lambda: venue.clock, sleep=sleep
@@ -596,7 +596,7 @@ def test_restart_after_unknown_entry_reconciles_then_continues_same_budget(runti
         ) * Decimal(str(core.scope.d_t)) * Decimal("1.5")
 
         def sleep(seconds):
-            venue.clock = max(venue.start + 3600, venue.clock + seconds)
+            venue.clock = max(venue.start + 7200, venue.clock + seconds)
 
         result = run_btc_demo_bounded_host_v1(
             runtime=cold, operator_start=start, clock=lambda: venue.clock, sleep=sleep
@@ -1090,7 +1090,7 @@ def test_sibling_session_entry_admission(runtime_case, unresolved):
             runtime=prior,
             operator_start=start,
             clock=lambda: venue.clock,
-            sleep=lambda _: setattr(venue, "clock", venue.start + 3600),
+            sleep=lambda _: setattr(venue, "clock", venue.start + 7200),
         )
         assert result["status"] == "CONFIRMED_NO_ENTRY"
     prior.close()
@@ -1157,3 +1157,66 @@ def test_sibling_entry_lock_and_incomplete_journal_fail_closed(tmp_path):
     with pytest.raises(ValueError, match="DURABLE_BUDGET_READ_SCOPE_UNPROVEN"):
         with prior_session_entry_guard_v1(second, "fixture"):
             pytest.fail("missing original journal")
+
+
+def test_start_duration_is_explicit_and_bound_to_the_original_registration(runtime_case):
+    from dataclasses import replace
+
+    runtime, start, venue = runtime_case
+    assert start.duration_seconds == 7200
+    fields = asdict(start)
+    del fields["duration_seconds"]
+    with pytest.raises(ValueError, match="START_SCOPE_MISMATCH"):
+        BtcDemoHostStartV1.from_record_v1(fields)
+    for duration in (3600, 7201, 7200.0, True):
+        with pytest.raises(ValueError, match="START_SCOPE_MISMATCH"):
+            replace(start, duration_seconds=duration).validate_v1(
+                config=runtime.config, now_unix=venue.clock
+            )
+    registration = runtime.start_or_recover_v1(operator_start=start)
+    old = replace(start, duration_seconds=3600)
+    legacy = replace(registration, duration_seconds=3600, operator_start_digest=old.digest_v1())
+    old.validate_v1(
+        config=runtime.config, now_unix=venue.clock + 3601, existing_registration=legacy
+    )
+    with pytest.raises(ValueError, match="ORIGINAL_START_REQUIRED"):
+        start.validate_v1(config=runtime.config, now_unix=venue.clock, existing_registration=legacy)
+    with pytest.raises(ValueError, match="ORIGINAL_START_REQUIRED"):
+        old.validate_v1(
+            config=runtime.config, now_unix=venue.clock, existing_registration=registration
+        )
+
+
+def test_second_hour_and_close_tail_have_disjoint_authority(runtime_case, monkeypatch):
+    runtime, start, venue = runtime_case
+    calls = []
+
+    def step():
+        calls.append(("step", venue.clock - venue.start))
+        runtime.owner.require_bounded_demo_risk_window_v1()
+        return {"status": "WAITING"}
+
+    def finish():
+        calls.append(("finish", venue.clock - venue.start))
+        with pytest.raises(ValueError, match="NEW_RISK_WINDOW_CLOSED"):
+            runtime.owner.require_bounded_demo_risk_window_v1()
+        return {"status": "UNKNOWN"}
+
+    jumps = iter([3600, 7199, 7200, 7319, 7320])
+    monkeypatch.setattr(runtime, "step_v1", step)
+    monkeypatch.setattr(runtime, "finish_v1", finish)
+    result = run_btc_demo_bounded_host_v1(
+        runtime=runtime,
+        operator_start=start,
+        clock=lambda: venue.clock,
+        sleep=lambda _: setattr(venue, "clock", venue.start + next(jumps)),
+    )
+    assert calls == [
+        ("step", 0),
+        ("step", 3600),
+        ("step", 7199),
+        ("finish", 7200),
+        ("finish", 7319),
+    ]
+    assert result["status"] == "CLOSE_UNCONFIRMED_HOLD_RETAINED"
+    assert venue.post_count == 0

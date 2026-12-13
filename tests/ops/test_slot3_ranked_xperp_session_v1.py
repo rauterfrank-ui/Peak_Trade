@@ -153,10 +153,13 @@ def test_registration_and_cold_start(ranked_config, tmp_path):
         bounded.release_k1_venue_auth_session_v1(handle)
 
 
-def test_full_ranked_host_after_restart(runtime_case, ranked_config):
+@pytest.mark.parametrize("restart_after", [0, 3601])
+def test_full_ranked_host_after_restart(runtime_case, ranked_config, restart_after):
     runtime, start, venue = runtime_case
     registration = runtime.start_or_recover_v1(operator_start=start)
+    assert registration.duration_seconds == start.duration_seconds == 7200
     runtime.close()
+    venue.clock += restart_after
     cold = bounded.BtcDemoRuntimeV1(
         config=runtime.config,
         signing_handle=runtime.handle,

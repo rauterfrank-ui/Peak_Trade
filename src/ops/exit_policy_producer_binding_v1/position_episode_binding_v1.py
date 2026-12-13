@@ -309,7 +309,14 @@ def open_position_episode_binding_v1(
             expected_instrument_id=identity.instrument_id,
         )
     binding = ensure_host_exit_policy_binding_v1(
-        HostExitPolicyBindingV1(),
+        # Derive this runtime-only switch on both create and recovery. Keep the
+        # persisted entry clock and the independent rotation/close obligations.
+        HostExitPolicyBindingV1(
+            position_age_exit_enabled=not (
+                identity.lane_id == "LANE_3"
+                and identity.account_scope.execution_environment == "TESTNET"
+            )
+        ),
         instrument_id=identity.instrument_id,
         repository_sha=repository_sha,
         config_digest=config_digest,

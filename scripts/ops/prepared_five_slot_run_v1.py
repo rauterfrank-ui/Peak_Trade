@@ -23,6 +23,7 @@ from src.ops.nonlive_write_paths_v1 import (
     shadow_write_paths_v1,
 )
 from src.ops.btc_demo_bounded_host_v1 import BtcDemoHostStartV1
+from src.ops.btc_demo_session_control_v1 import SLOT3_TESTNET_DURATION_SECONDS
 from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.bundle_verifier_v1 import (
     verify_wallclock_evidence_bundle_v1,
 )
@@ -40,7 +41,7 @@ REPO = Path(__file__).resolve().parents[2]
 SLOTS = (
     (1, "UP-USDT-SWAP", "SHADOW", 0, 120),
     (2, "UP-USD_UM_XPERP-310919", "PAPER_EXCHANGE", 20, 120),
-    (3, "BTC-USD_UM_XPERP-310328", "TESTNET", 40, 60),
+    (3, "BTC-USD_UM_XPERP-310328", "TESTNET", 40, SLOT3_TESTNET_DURATION_SECONDS // 60),
     (4, "PIEVERSE-USDT-SWAP", "SHADOW", 60, 120),
     (5, "OL-USD_UM_XPERP-310912", "PAPER_EXCHANGE", 80, 60),
 )
@@ -422,8 +423,11 @@ def admit_entry_v1(plan, slot, entry, *, now):
     args = dict(slot["producer"]["arguments"])
     if slot["surface"] == "TESTNET":
         config = read(args["--config"])
-        start = BtcDemoHostStartV1(**read(entry["operator_start"]))
+        start = BtcDemoHostStartV1.from_record_v1(read(entry["operator_start"]))
         start.validate_v1(config=config, now_unix=now)
+        require(
+            start.duration_seconds == slot["duration_seconds"], "FIVE_SLOT_DEMO_DURATION_MISMATCH"
+        )
         args.update({"--run": None, "--operator-start": entry["operator_start"]})
         return args, None
     config_path = Path(entry["slot_config"])
@@ -498,7 +502,7 @@ def run_slot_v1(plan, slot, *, wait_until, clock=time.time, pause=time.sleep, ex
             pause(min(5, wait_until - clock()))
     if slot["surface"] == "TESTNET":
         root = Path(config["testnet_root"])
-        start = BtcDemoHostStartV1(**read(args["--operator-start"]))
+        start = BtcDemoHostStartV1.from_record_v1(read(args["--operator-start"]))
         require_nonlive_write_paths_v1(root, root.parent / "producer.log")
         rc = execute(command(MODULES["TESTNET"], args), root.parent / "producer.log")
         verify_input_files_v1(plan, paths=paths)

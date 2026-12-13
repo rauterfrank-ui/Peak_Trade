@@ -7,9 +7,15 @@ runtime_authorization_effect: NONE
 # Slot 3: begrenzter ursprünglicher Demo-Host
 
 Der [Host](../../../src/ops/btc_demo_bounded_host_v1.py) verbindet den vorhandenen
-BTC-Erstkauf, die ursprünglichen authentifizierten Positionsbelege, den
+Demo-Ersteinstieg, die ursprünglichen authentifizierten Positionsbelege, den
 fortgesetzten Core-/Scope-/SideState-Pfad und die ursprünglichen Netto-Wechsel.
-Er begrenzt die Verarbeitung auf 60 Minuten ab dem einmal gespeicherten Start.
+Neue Slot-3-Testnet-Sitzungen laufen ab der einmaligen Registrierung 120 Minuten.
+Der Startbeleg muss ausdrücklich 7.200 Sekunden vorgeben. Die Startfreigabe
+selbst ist höchstens 300 Sekunden gültig. Bei der Wiederaufnahme gelten der
+ursprüngliche Startbeleg und die gespeicherte Frist. Alte Registrierungen über
+3.600 Sekunden behalten ihr bisheriges Ende.
+Das Positionsalter löst in Slot 3 Testnet keinen eigenen Ausstieg aus.
+Schutzregeln und die Schließung am Sitzungsende bleiben wirksam.
 Danach folgt ausschließlich die [Abschlussbestätigung](BTC_DEMO_BOUNDED_SESSION_CLOSE_V1.md)
 mit einem auf 120 Sekunden begrenzten Lese-/Abschlussfenster. Eine ungeklärte
 Schlussorder behält ihren Hold und wird als unbestätigt ausgegeben.
@@ -22,10 +28,11 @@ Unterbrechung werden bereits gesendete Orders vor einer neuen Order
 abgeglichen. Journal, Kapitalherkunft, 25 USDC Anfangszuweisung und Startfrist
 werden weiterverwendet. Es erfolgt keine Neufinanzierung beim Richtungswechsel.
 
-BTC bleibt eine ausdrücklich vom Nutzer festgelegte Demo-Instrumentbindung.
-Sie behauptet keine relative Rangposition oder Cap23-Auswahl. Die Vorlage
-bindet die bereits vorbereitete öffentliche Instrumentidentität per Hash;
-die tatsächliche Konto-/Kontraktzulassung erfolgt an den ursprünglichen
+Der gerankte Einzelbetrieb bindet das Instrument erst nach der Auswahl an
+die Sitzung. Das frühere BTC-Beispiel und seine feste Vorlage legen für
+dieses Profil kein Instrument fest. Die Bindung wird beim Neustart beibehalten.
+Die Vorlage bindet die vorbereitete öffentliche Instrumentidentität per Hash.
+Die tatsächliche Konto-/Kontraktzulassung erfolgt an den ursprünglichen
 privaten Eingangs- und Sendeprüfungen. Öffentliche USD-Notierungen werden nicht
 in private USDC-Guthaben umbenannt.
 
@@ -74,7 +81,7 @@ Ein solcher Startbeleg wird bei der Vorbereitung nicht erstellt.
 
 Die [Hostregression](../../../tests/ops/test_btc_demo_bounded_host_v1.py)
 führt beide Anfangsrichtungen durch Erstkauf, zwei Netto-Wechsel und den
-bestätigten Schluss. Sie prüft Minutenwechsel, Timeout nach dem Socket,
+bestätigten Schluss. Sie prüft die zweite Stunde, das Abschlussfenster, Minutenwechsel, Timeout nach dem Socket,
 Wiederaufnahme nach unklarem Erstkauf, Ablauf ohne Einstieg und eine abgelaufene
 Startfreigabe. Nur HTTP-Antworten und temporäre Signierschlüssel werden simuliert;
 Core, Journal, Kostenrechnung, Permits und Bestätigungsconsumer sind original.

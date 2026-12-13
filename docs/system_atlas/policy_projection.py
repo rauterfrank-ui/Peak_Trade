@@ -1861,6 +1861,54 @@ SLOT1_OFFLINE_REVERSAL_DELTAS = {
 }
 
 
+SLOT3_TESTNET_POSITION_AGE_DELTAS = {
+    "src/ops/exit_policy_producer_binding_v1/position_episode_binding_v1.py": (
+        "bf1c90a45a80171b5d3b1ed192a9348fe89271e71be490cff92fa2076e82569d",
+        "76e10f5a47dfde31049c01b6392662eb0fd617c4ffeb628422c9bbe5fd98a04c",
+    ),
+}
+
+
+SLOT3_TESTNET_WINDOW_DELTAS = {
+    "scripts/ops/run_btc_demo_bounded_host_v1.py": (
+        "73e0a4b40564dab1928e64399328bf12d82d7459b19f4b9f82fa62d46b07d7ea",
+        "92e34c37e1e4208c348eb7334e05e7b5b39ef714e92f2b8116ae43608c79115d",
+    ),
+    "src/ops/btc_demo_bounded_host_v1.py": (
+        "2e35dfc252ef40f6eb9343056803dcb74877ca1a826ab6f3a94971c250a4cfa5",
+        "f7e35e47e17ed908a01847897a1127da50ae250fc1b881d516ed00788b606cab",
+    ),
+    "src/ops/btc_demo_session_control_v1.py": (
+        "202309c1d9e8c16bc6fad47ef0dd7a8a799b5c6b571fe27d684194f6e55c7bea",
+        "a8637c0ccadf4fb33f538c47361742ad8d2a63c51a32649ee27bd5744788b2fa",
+    ),
+    "tests/ops/test_btc_demo_bounded_host_v1.py": (
+        "dbafc5af28eb144f7af8231b014ad617f25897846ec8d102d9badc50d2471943",
+        "3c5f527acac8dc9801d793617fdd494aff77dd0626170cbd4ef40cfb2869cdd8",
+    ),
+    "tests/ops/test_btc_demo_session_close_v1.py": (
+        "ab645d61c7b9da4f2b90d462aae2734d7da0a7583a880a3cdd8a4b973919df1e",
+        "242cebae255217ce85b9b7ead81b4bf874d19c6f66d37fdc532e905e2fe60dea",
+    ),
+    "tests/ops/test_btc_demo_session_control_v1.py": (
+        "808641617a911dcedeeb0f6a073e663f37901863c5473819c04824cfa2236777",
+        "d5af3ef23af28c4946d0560302390bee4f5fbccaea2fe756e117a2f192aae5c9",
+    ),
+    "tests/ops/test_prepared_five_slot_run_v1.py": (
+        "b3a27ed4ff0162d5e48e2022f50bc2e90b9e310ccab35f6b5af3168bb7364833",
+        "6db333795ed2255475312c89aa639bc7d3374acd167d694b9f27a9a72c240b21",
+    ),
+    "tests/ops/test_slot3_demo_mark_stream_v1.py": (
+        "740b4592087f62d7ba4a9aca1ecb49f6b12ee17ca0e9e0ffb040874cf9ff1b14",
+        "83e34f722b5498d52d040bcabf0a251e0ec5b8dd3dbd00613acfb23fbc13049e",
+    ),
+    "tests/ops/test_slot3_ranked_xperp_session_v1.py": (
+        "c3fc22c6ca4da433b0fd8607b218dca60310c3ffc658dc14b35bb62b6a524766",
+        "f81fb2c712ec04b3d037c886742ba7d8080681441388ebf1a9aba74153c7827b",
+    ),
+}
+
+
 def _nonlive_path_isolation_successor(root, parent, *, full_inventory=False):
     mark_clock_successor = any(
         (root / path).is_file()
@@ -2058,6 +2106,9 @@ def _nonlive_path_isolation_successor(root, parent, *, full_inventory=False):
             for path, (before, _) in SLOT1_OFFLINE_REVERSAL_DELTAS.items():
                 parent.setdefault(path, before)
         parent = _exact_double_play_successor(parent, SLOT1_OFFLINE_REVERSAL_DELTAS)
+    if (root / "src/ops/btc_demo_bounded_host_v1.py").is_file():
+        parent = _exact_double_play_successor(parent, SLOT3_TESTNET_POSITION_AGE_DELTAS)
+        parent = _exact_double_play_successor(parent, SLOT3_TESTNET_WINDOW_DELTAS)
     return parent
 
 

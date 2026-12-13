@@ -82,7 +82,7 @@ def test_host_retains_originals_without_admission_to_learning(runtime_case, tmp_
 
     def pause(seconds):
         if venue.net_count >= net_switches and venue.post_count and runtime.portfolio is not None:
-            venue.clock = max(venue.clock + seconds, venue.start + 3600)
+            venue.clock = max(venue.clock + seconds, venue.start + 7200)
         else:
             venue.clock += seconds
             if venue.position is None:
@@ -171,7 +171,7 @@ def test_prepare_slot_three_binds_only_the_host_inputs(tmp_path, monkeypatch, le
         session_id="btc",
         lane_id="LANE_3",
         native_id=five.SLOTS[2][1],
-        duration_seconds=3600,
+        duration_seconds=7200,
         prepared=str(tmp_path / "prepared.json"),
     )
     monkeypatch.setattr(
@@ -245,6 +245,7 @@ def test_slot_three_accepts_only_its_own_host_outcome(tmp_path, status, rc, expe
         lane_id="LANE_3",
         session_id="btc",
         surface="TESTNET",
+        duration_seconds=7200,
         entry_input=str(pointer),
         prepared=str(prepared),
         producer=dict(module=host, arguments={"--config": str(config_path)}),
