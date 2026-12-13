@@ -674,3 +674,36 @@ def test_swapped_paper_receipt_cannot_complete_sibling(env, approved, monkeypatc
     assert env.j.job(env.run, 5)["reason"] == "PAPER_SESSION_CHANGED"
     with pytest.raises(ValueError, match="PAPER_SESSION_CHANGED"):
         host.drive(env.j, env.run, 5, None, reconcile=True)
+
+
+def test_rollback_journal_disappears_during_path_validation(env, monkeypatch):
+    original = journal.require_nonlive_write_paths_v1
+    calls = []
+
+    def raced(*paths):
+        calls.append(paths)
+        if len(calls) == 1:
+            raise FileNotFoundError(2, "gone", str(env.j.db) + "-journal")
+        return original(*paths)
+
+    monkeypatch.setattr(journal, "require_nonlive_write_paths_v1", raced)
+    assert env.j.enqueue(env.run)
+    assert len(env.j.status()) == 4
+    assert calls[0] == calls[1] and len(calls[0]) == 4
+
+
+@pytest.mark.parametrize("failure", ["different", "persistent", "alias"])
+def test_missing_sidecar_retry_does_not_ignore_a_path_failure(env, monkeypatch, failure):
+    calls = []
+
+    def fail(*paths):
+        calls.append(paths)
+        if failure == "alias" and len(calls) > 1:
+            raise ValueError("N1_TEST_WRITE_ALIAS")
+        suffix = "" if failure == "different" else "-journal"
+        raise FileNotFoundError(2, "gone", str(env.j.db) + suffix)
+
+    monkeypatch.setattr(journal, "require_nonlive_write_paths_v1", fail)
+    with pytest.raises(ValueError if failure == "alias" else FileNotFoundError):
+        env.j.enqueue(env.run)
+    assert len(calls) == {"different": 1, "persistent": 3, "alias": 2}[failure]

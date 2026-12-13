@@ -2559,7 +2559,7 @@
     {
       "path": "scripts/ops/scheduled_test_slots_v1/journal.py",
       "before_sha256": null,
-      "sha256": "d8dc8ea7eda6a344db1651d725274506efc812e0fecbb02174560974f8c469ff"
+      "sha256": "725161956661164b88cfd24f66c12610b70829285e90c83b3e75f4708da37fc2"
     },
     {
       "path": "scripts/ops/shadow_ddo_learning_handoff_v1.py",
@@ -7544,7 +7544,7 @@
     {
       "path": "tests/ops/test_scheduled_test_slots_v1.py",
       "before_sha256": null,
-      "sha256": "d997b990e79eaa32f536dcf52e5d19d289d7c16be68248ff3b60bf6b87722378"
+      "sha256": "fa74be1440d25d455fc124ff4602a1b84da92e19f8745e942cbe47ec10cd9ead"
     },
     {
       "path": "tests/ops/test_section_11_13_5_productive_flatten_post_and_reconciliation_v1.py",
