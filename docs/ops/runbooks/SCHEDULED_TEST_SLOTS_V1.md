@@ -9,7 +9,7 @@ Kommando oder Freigabewert aus GitHub wird an einen Starter übergeben.
 
 ## Zuordnung und Grenzen
 
-Nur `rauterfrank-ui/Peak_Trade`, Workflow-ID `434233593`, der gebundene Workflowpfad,
+Nur [rauterfrank-ui/Peak_Trade](https://github.com/rauterfrank-ui/Peak_Trade), Workflow-ID `434233593`, der gebundene Workflowpfad,
 `schedule`, `main`, abgeschlossen und erfolgreich. Der lokale saubere Checkout, die
 lokal vorgegebene Revision, der GitHub-Head des Laufs und der beim Abruf gelesene
 Stand von main müssen übereinstimmen. Bei einem neuen main muss der lokale Stand
