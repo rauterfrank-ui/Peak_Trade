@@ -6,7 +6,7 @@ import hashlib
 import json
 import re
 from dataclasses import asdict, dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from math import isfinite
 from pathlib import Path
 from typing import Any
@@ -167,6 +167,12 @@ def _typed_cycle_market_time(
         raise ValueError("DDO_MARKET_PRICE_REFERENCE_MISMATCH")
     quote = mark.get("price_basis_quote")
     bid = ask = None
+    if "book_receive_clock" in session and (
+        session["book_receive_clock"] != "unix_seconds"
+        or session.get("lane_id") not in ("LANE_1", "LANE_4")
+        or quote is None
+    ):
+        raise ValueError("DDO_MARKET_DECISION_CLOCK_INVALID")
     if quote is not None:
         if (
             not isinstance(quote, dict)
@@ -185,14 +191,33 @@ def _typed_cycle_market_time(
             or ask < bid
         ):
             raise ValueError("DDO_MARKET_PRICE_REFERENCE_MISMATCH")
-        acquired = datetime.fromisoformat(quote["acquired_at_utc"].replace("Z", "+00:00"))
+        # A UTC round trip can move the same clock reading across the cutoff.
+        # New ranked sessions retain the Unix value alongside its UTC rendering.
+        utc = quote.get("acquired_at_utc")
+        if not isinstance(utc, str):
+            raise ValueError("DDO_MARKET_DECISION_CLOCK_INVALID")
+        if "book_receive_clock" in session:
+            acquired = quote.get("acquired_at_unix")
+            if (
+                type(acquired) not in (int, float)
+                or not isfinite(acquired)
+                or datetime.fromtimestamp(acquired, timezone.utc).isoformat() != utc
+            ):
+                raise ValueError("DDO_MARKET_DECISION_CLOCK_INVALID")
+            if mark["swap_public_facts"]["source_sha256"]["book"] != quote["body_sha256"]:
+                raise ValueError("DDO_MARKET_PRICE_REFERENCE_MISMATCH")
+        else:
+            # UTC-only archives keep their original, strict ordering rule.
+            stamp = datetime.fromisoformat(utc.replace("Z", "+00:00"))
+            if stamp.utcoffset() is None or "acquired_at_unix" in quote:
+                raise ValueError("DDO_MARKET_DECISION_CLOCK_INVALID")
+            acquired = stamp.timestamp()
         book_event = quote["event_ts_unix"]
         if (
-            acquired.utcoffset() is None
-            or type(book_event) not in (int, float)
+            type(book_event) not in (int, float)
             or not isfinite(book_event)
             or book_event <= 0
-            or not book_event <= acquired.timestamp() <= available
+            or not book_event <= acquired <= available
         ):
             raise ValueError("DDO_MARKET_DECISION_CLOCK_INVALID")
     if (
@@ -315,7 +340,12 @@ def _verify_typed_cycle_bindings(
                     (session.get("venue_instrument_id"),), session.get("lane_id")
                 )
             if scope.instrument_type == "SWAP" or component is not None:
-                from src.ops.ranked_shadow_slot4_successor_v1 import recorded_shadow_rank_matches_v1
+                # The fixed successor module resolves its own instrument on import.
+                # A dynamic N5 session validates its recorded rank without that module.
+                if component is None:
+                    from src.ops.ranked_shadow_slot4_successor_v1 import (
+                        recorded_shadow_rank_matches_v1,
+                    )
 
                 original = session.get("n5_assignment")
                 if (
@@ -435,6 +465,14 @@ def _verify_typed_cycle_bindings(
                     or bundle.instrument_id != cycle["instrument_id"]
                 ):
                     raise ValueError("DDO_TYPED_CYCLE_DECISION_MISMATCH")
+                if session.get("lane_id") in ("LANE_1", "LANE_4"):
+                    signal = cycle["cap65_exit_producers"]["time_exit"]
+                    fields = records[bundle.input_evidence_ref]["producer_input_fields"]
+                    if fields["time_exit_signal"] != {
+                        "reason_code": signal["reason_code"],
+                        "triggered": signal["triggered"],
+                    }:
+                        raise ValueError("DDO_SHADOW_TIME_EXIT_MISMATCH")
                 if any(
                     records[ref]["cycle_id"] != capture_id
                     or records[ref]["event_time_utc"] != binding.capture_event_time_utc
@@ -499,9 +537,11 @@ def _verify_typed_cycle_bindings(
 
 
 def _read_ddo_capture(
-    root: Path, manifest_names: set[str], selection: _ShadowDecisionSelection | None
+    root: Path,
+    manifest_names: set[str],
+    selection: _ShadowDecisionSelection | None,
+    cycles: list[dict[str, Any]],
 ) -> dict[str, Any] | None:
-    cycles = load_bridge_cycle_ledger_v1(root / BRIDGE_CYCLE_LEDGER_FILENAME)
     capture_cycles = [row for row in cycles if "ddo_capture" in row]
     typed_cycles = [
         row for row in cycles if row.get("canonical_market_context_typed_estimate_present") is True
@@ -715,6 +755,15 @@ def verify_wallclock_evidence_bundle_v1(
         )
         notes.extend(outcome.notes)
 
+    if not blockers:
+        from src.ops.wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_hardening_v2.full_economic_reconstruction_verifier_v2 import (
+            ranked_shadow_time_exit_error_v2,
+        )
+
+        cycles = load_bridge_cycle_ledger_v1(root / BRIDGE_CYCLE_LEDGER_FILENAME)
+        if time_error := ranked_shadow_time_exit_error_v2(cycles):
+            blockers.append(time_error)
+
     unique = sorted(set(blockers))
     if unique:
         return WallclockEvidenceVerificationResultV1(
@@ -731,7 +780,7 @@ def verify_wallclock_evidence_bundle_v1(
         if select_shadow_decision_ref is None and not select_first_typed_shadow_decision
         else _ShadowDecisionSelection(select_shadow_decision_ref)
     )
-    ddo_readback = _read_ddo_capture(root, set(manifest_digests), selection)
+    ddo_readback = _read_ddo_capture(root, set(manifest_digests), selection, cycles)
     if verdict == TerminalVerdict.ABORT.value:
         result = RESULT_ABORT_VERIFIED
     else:

@@ -125,6 +125,7 @@ def matching_terminal_outcome_predicates_v1(cycle: Mapping[str, Any]) -> list[st
 
     reasons = set(cycle_reason_codes_v1(cycle))
     action = cycle_intent_action_v1(cycle)
+    bucket = classify_intent_bucket_v1(cycle)
     side = cycle_intended_side_v1(cycle)
     decision = cycle_decision_outcome_v1(cycle)
     fill = cycle_fill_present_v1(cycle)
@@ -134,21 +135,21 @@ def matching_terminal_outcome_predicates_v1(cycle: Mapping[str, Any]) -> list[st
         matches.append("SESSION_WARMUP")
     if reasons & TYPED_VOLATILITY_MISSING_REASON_CODES:
         matches.append("MISSING_VOLATILITY_OBSERVE_ONLY")
-    if fill and action in ENTRY_INTENT_ACTIONS:
+    if fill and bucket == "ENTRY":
         matches.append("ENTRY_FILL")
-    if fill and action in REDUCE_INTENT_ACTIONS:
+    if fill and bucket == "REDUCE":
         matches.append("REDUCE_FILL")
-    if fill and action in EXIT_INTENT_ACTIONS:
+    if fill and bucket == "EXIT":
         matches.append("EXIT_FILL")
-    if fill and action not in ENTRY_INTENT_ACTIONS | REDUCE_INTENT_ACTIONS | EXIT_INTENT_ACTIONS:
+    if fill and bucket == "NONE":
         matches.append(
             "NET_REVERSAL_FILL" if _shadow_reversal_fill(cycle) else "SIMULATED_FILL_OTHER"
         )
-    if (not fill) and action in ENTRY_INTENT_ACTIONS:
+    if (not fill) and bucket == "ENTRY":
         matches.append("ENTRY_INTENT_NO_FILL")
-    if (not fill) and action in REDUCE_INTENT_ACTIONS:
+    if (not fill) and bucket == "REDUCE":
         matches.append("REDUCE_INTENT_NO_FILL")
-    if (not fill) and action in EXIT_INTENT_ACTIONS:
+    if (not fill) and bucket == "EXIT":
         matches.append("EXIT_INTENT_NO_FILL")
     if side == "HOLD" and action == "NONE":
         matches.append("HOLD_NO_ACTION")
@@ -186,6 +187,7 @@ def project_terminal_outcome_class_v1(cycle: Mapping[str, Any]) -> str | None:
 
     reasons = set(cycle_reason_codes_v1(cycle))
     action = cycle_intent_action_v1(cycle)
+    bucket = classify_intent_bucket_v1(cycle)
     side = cycle_intended_side_v1(cycle)
     decision = cycle_decision_outcome_v1(cycle)
     fill = cycle_fill_present_v1(cycle)
@@ -194,19 +196,19 @@ def project_terminal_outcome_class_v1(cycle: Mapping[str, Any]) -> str | None:
         return "SESSION_WARMUP"
     if reasons & TYPED_VOLATILITY_MISSING_REASON_CODES:
         return "MISSING_VOLATILITY_OBSERVE_ONLY"
-    if fill and action in ENTRY_INTENT_ACTIONS:
+    if fill and bucket == "ENTRY":
         return "ENTRY_FILL"
-    if fill and action in REDUCE_INTENT_ACTIONS:
+    if fill and bucket == "REDUCE":
         return "REDUCE_FILL"
-    if fill and action in EXIT_INTENT_ACTIONS:
+    if fill and bucket == "EXIT":
         return "EXIT_FILL"
     if fill:
         return "NET_REVERSAL_FILL" if _shadow_reversal_fill(cycle) else "SIMULATED_FILL_OTHER"
-    if action in ENTRY_INTENT_ACTIONS:
+    if bucket == "ENTRY":
         return "ENTRY_INTENT_NO_FILL"
-    if action in REDUCE_INTENT_ACTIONS:
+    if bucket == "REDUCE":
         return "REDUCE_INTENT_NO_FILL"
-    if action in EXIT_INTENT_ACTIONS:
+    if bucket == "EXIT":
         return "EXIT_INTENT_NO_FILL"
     if side == "HOLD" and action == "NONE":
         return "HOLD_NO_ACTION"
@@ -218,9 +220,44 @@ def project_terminal_outcome_class_v1(cycle: Mapping[str, Any]) -> str | None:
     return None
 
 
+def _ranked_shadow_entry_fill(cycle: Mapping[str, Any], action: str) -> bool:
+    """Only a booked, bound Shadow opening may use the non-directional entry labels."""
+    purchase = _as_mapping(cycle.get("ranked_shadow_first_purchase"))
+    intended = cycle_intended_action_v1(cycle)
+    fill = _as_mapping(cycle.get("fill"))
+    if not (
+        cycle.get("execution_class") == "ANALYTICAL_SIMULATION_NOT_PAPER_EXECUTION"
+        and cycle.get("live_authorized") is False
+        and cycle.get("orders_authorized") is False
+        and purchase.get("lane_id") in ("LANE_1", "LANE_4")
+        and purchase.get("status") == "FILLED"
+        and cycle.get("soph_simulated_first_purchase") is None
+        and cycle.get("ranked_shadow_exit") is None
+        and cycle.get("ranked_shadow_reversal") is None
+        and _as_mapping(purchase.get("entry")).get("entry_action") == action
+        and intended.get("safety_blocked") is False
+        and intended.get("quantity_source") == "bound_simulated_first_purchase_plan"
+        and intended.get("intended_quantity_unit") == fill.get("quantity_unit")
+        and intended.get("decision_outcome") == cycle.get("decision_outcome")
+        and cycle.get("fill_id")
+        and all(
+            cycle.get(key) and cycle[key] == intended.get(key) == fill.get(key)
+            for key in ("session_id", "cycle_id", "decision_id", "intent_id", "risk_decision_id")
+        )
+    ):
+        return False
+
+    # Reuse the purchase owner's confirmation, sizing, envelope and prior-exit checks.
+    from src.ops.ranked_shadow_first_purchase_v1 import verify_ranked_first_purchase_v1
+
+    return verify_ranked_first_purchase_v1(cycle)
+
+
 def classify_intent_bucket_v1(cycle: Mapping[str, Any]) -> str:
     action = cycle_intent_action_v1(cycle)
-    if action in ENTRY_INTENT_ACTIONS:
+    if action in ENTRY_INTENT_ACTIONS or (
+        action in ("FIRST_PURCHASE", "REENTRY") and _ranked_shadow_entry_fill(cycle, action)
+    ):
         return "ENTRY"
     if action in REDUCE_INTENT_ACTIONS:
         return "REDUCE"

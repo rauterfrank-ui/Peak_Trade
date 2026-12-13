@@ -22,6 +22,14 @@ from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.
 from src.ops.okx_native_instrument_and_mark_price_runtime_binding_fail_closed_v1.i17_shadow_instrument_v1 import (
     RANKED_SWAP_SCOPES,
 )
+from src.ops.phase_9_2_wallclock_outcome_telemetry_and_verifier_completeness_binding_v1 import (
+    aggregate_wallclock_outcome_telemetry_from_cycles_v1 as outcome_totals,
+)
+from src.ops.phase_9_2_wallclock_outcome_telemetry_and_verifier_completeness_binding_v1.terminal_outcome_projection_v1 import (
+    classify_intent_bucket_v1,
+    matching_terminal_outcome_predicates_v1,
+    project_terminal_outcome_class_v1,
+)
 from src.ops.portfolio_capital_reservation_budget_v1.test_phase_limits_v1 import (
     load_slot_entry_budget_v1,
 )
@@ -85,6 +93,23 @@ def test_csop_close_to_flat_then_separately_confirmed_reentry(tmp_path, monkeypa
         again["entry"]["entry_action"] == "REENTRY" and D(again["entry"]["entry_limit_usdc"]) <= 10
     )
     assert closing["fill"]["side"] == reopening["fill"]["side"] != opening["fill"]["side"]
+    totals = outcome_totals(cycles)
+    assert (
+        totals.entry_fill_count,
+        totals.reduce_fill_count,
+        totals.reversal_fill_count,
+        totals.productive_fill_count,
+    ) == (2, 1, 0, 3)
+    assert totals.terminal_outcome_counts["ENTRY_FILL"] == 2
+    assert totals.terminal_outcome_counts["REDUCE_FILL"] == 1
+    assert [c["intended_action"]["intent_action"] for c in (opening, reopening)] == [
+        "FIRST_PURCHASE",
+        "REENTRY",
+    ]
+    detached = deepcopy(reopening)
+    detached["ranked_shadow_first_purchase"]["entry"]["previous_exit_fill_id"] = "foreign"
+    assert classify_intent_bucket_v1(detached) == "NONE"
+
     for c in (closing, reopening):
         f = c["fill"]
         px, qty = D(f["fill_price"]), D(f["quantity_contracts"])
@@ -1825,17 +1850,35 @@ def _check_rotated_global_slot(
             c for c in host_cycles if c.get("ranked_shadow_first_purchase") and c.get("fill_id")
         ]
         assert len(purchases) == (2 if full_window else 1), result.session_result
-        if solo:
-            from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.bundle_verifier_v1 import (
-                verify_wallclock_evidence_bundle_v1,
-            )
+        totals = outcome_totals(host_cycles)
+        assert totals.entry_intent_count == totals.entry_fill_count == len(purchases)
+        assert totals.terminal_outcome_counts["ENTRY_FILL"] == len(purchases)
+        from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.bundle_verifier_v1 import (
+            verify_wallclock_evidence_bundle_v1,
+        )
 
-            verification = verify_wallclock_evidence_bundle_v1(evidence_root=root)
-            assert (
-                verification.verified
-                and not verification.incomplete
-                and verification.verdict == "PASS"
-            ), (verification, result.session_result)
+        verification = verify_wallclock_evidence_bundle_v1(
+            evidence_root=root, select_first_typed_shadow_decision=True
+        )
+        assert (
+            verification.verified and not verification.incomplete and verification.verdict == "PASS"
+        ), (verification, result.session_result)
+        assert verification.typed_ddo_requirement_met, verification.ddo_readback
+        assert verification.selected_shadow_decision["lane_id"] == f"LANE_{count}"
+        if kind == "SWAP" and quote == "USDC" and (solo or count == 4):
+            _check_shadow_time_readback(root, host_cycles, purchases[0])
+
+        marks = [
+            json.loads(line)
+            for line in (root / "market_data_sequence.jsonl").read_bytes().splitlines()
+        ]
+        for tick in marks:
+            receipt_path = root.parent / tick["swap_public_facts"]["relative_receipt"]
+            receipt = json.loads(receipt_path.read_bytes())["book"]
+            quote_row = tick["price_basis_quote"]
+            assert quote_row["acquired_at_unix"] == receipt["received_at_unix"]
+            assert quote_row["body_sha256"] == receipt["sha256"]
+        if solo:
             if full_window:
                 first, close, again = [c for c in host_cycles if c.get("fill_id")]
                 assert len(host_cycles) == 800 and clock.time() == now + 7200
@@ -1844,6 +1887,15 @@ def _check_rotated_global_slot(
                     for c in (first, close, again)
                 ]
                 assert now < booked_at[0] < now + 3600 < booked_at[1] < booked_at[2] < clock.time()
+                # The first occupied observation arms the clock, not the entry fill.
+                armed = host_cycles[first["cycle_index"]]["ranked_shadow_time_exit_clock"]
+                due = close["ranked_shadow_time_exit_clock"]
+                assert (
+                    due["evaluated_at_unix"] - armed["evaluated_at_unix"]
+                    == due["max_hold_seconds"]
+                    == 3600
+                )
+                assert close["cap65_exit_producers"]["time_exit"]["reason_code"] == "time_limit"
                 assert close["ranked_shadow_exit"]["opening_fill_id"] == first["fill_id"]
                 assert (
                     again["ranked_shadow_first_purchase"]["entry"]["previous_exit_fill_id"]
@@ -1906,6 +1958,64 @@ def _check_rotated_global_slot(
 
     if count == 4:
         check_prepared_slot4_position(tmp_path, path, assigned, row, now, incumbents)
+
+
+def _check_shadow_time_readback(root, cycles, opening):
+    from copy import deepcopy
+    from shutil import copytree
+    from src.ops.exit_policy_producer_binding_v1.models_v1 import canonical_digest_v1
+    from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.bundle_verifier_v1 import (
+        verify_wallclock_evidence_bundle_v1,
+    )
+    from tests.ops.test_integrated_paper_shadow_observation_wallclock_session_execution_v1 import (
+        _replace_cycle_rows_and_reseal,
+    )
+
+    copied = copytree(root, root.with_name("time-readback"))
+    index = opening["cycle_index"]  # First evaluation with an open position.
+    altered = deepcopy(cycles)
+    signal = altered[index]["cap65_exit_producers"]
+    assert signal["time_exit"]["reason_code"] == "time_exit_not_due"
+    signal["time_exit"]["reason_code"] = "time_exit_not_applicable"
+    signal["producers_digest"] = canonical_digest_v1(dict(signal, producers_digest=""))
+    _replace_cycle_rows_and_reseal(copied, altered)
+    result = verify_wallclock_evidence_bundle_v1(
+        evidence_root=copied, select_first_typed_shadow_decision=True
+    )
+    assert result.blockers == [f"RANKED_SHADOW_TIME_EXIT_MISMATCH_{index + 1}"]
+    assert not result.verified and result.selected_shadow_decision is None
+
+    # Legacy wallclock records retain the original card and invocation clocks.
+    archived = deepcopy(cycles)
+    for row in archived:
+        del row["ranked_shadow_time_exit_clock"]
+    _replace_cycle_rows_and_reseal(copied, archived)
+    assert verify_wallclock_evidence_bundle_v1(evidence_root=copied).typed_ddo_requirement_met
+
+    # Inject a disagreement after validation of the DDO record itself. The
+    # cross-check must also protect decisions earlier than the corrupted cycle.
+    from unittest.mock import patch
+    from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1 import (
+        bundle_verifier_v1 as verifier,
+    )
+
+    read = verifier.require_current_double_play_bundle_v1
+
+    def changed_input(*, records_by_id, decision_event_ref):
+        pair = read(records_by_id=records_by_id, decision_event_ref=decision_event_ref)
+        record = records_by_id[pair.input_evidence_ref]
+        if record["cycle_id"] == cycles[index]["ddo_capture"]["cycle_id"]:
+            record["producer_input_fields"]["time_exit_signal"]["reason_code"] = (
+                "time_exit_not_applicable"
+            )
+        return pair
+
+    with patch.object(verifier, "require_current_double_play_bundle_v1", changed_input):
+        result = verify_wallclock_evidence_bundle_v1(
+            evidence_root=root, select_first_typed_shadow_decision=True
+        )
+    assert "DDO_SHADOW_TIME_EXIT_MISMATCH" in result.ddo_readback["blockers"]
+    assert not result.typed_ddo_requirement_met and result.selected_shadow_decision is None
 
 
 def check_prepared_slot4_position(root, path, assigned, row, now, incumbents):
@@ -2374,6 +2484,47 @@ def check_prepared_position_cycle(root, path, assigned, row, now):
 
     proof = verify(cycles)
     assert proof.ok, proof
+    from src.ops.exit_policy_producer_binding_v1.models_v1 import canonical_digest_v1
+
+    # Entry is still flat at evaluation. Reversal evaluates the old side before
+    # booking the opposite one. A due close must not be relabelled as a switch.
+    for original, reason in (
+        (opened, "time_exit_not_applicable"),
+        (cycles[opened["cycle_index"]], "time_exit_not_due"),
+        (switched, "time_exit_not_due"),
+        (closed, "time_limit"),
+        (reopened, "time_exit_not_applicable"),
+    ):
+        index = original["cycle_index"]
+        assert original["cap65_exit_producers"]["time_exit"]["reason_code"] == reason
+        for field, value in (
+            ("reason_code", "time_exit_not_due" if reason != "time_exit_not_due" else "time_limit"),
+            ("triggered", reason != "time_limit"),
+            ("producer_owner", "foreign"),
+            ("inputs_digest", "0" * 64),
+            ("evaluation_bound", 1),
+        ):
+            altered = deepcopy(original)
+            bundle = altered["cap65_exit_producers"]
+            bundle["time_exit"][field] = value
+            # Even a recomputed bundle digest cannot replace the original inputs.
+            bundle["producers_digest"] = canonical_digest_v1(dict(bundle, producers_digest=""))
+            bad = list(cycles)
+            bad[index - 1] = altered
+            assert f"RANKED_SHADOW_TIME_EXIT_MISMATCH_{index}" in verify(bad).blockers, field
+    for owner in (None, "intended_action"):
+        bad = deepcopy(cycles)
+        index = closed["cycle_index"]
+        row = bad[index - 1]
+        reasons = (row[owner] if owner else row)["reason_codes"]
+        reasons[reasons.index("time_limit")] = "time_exit_not_due"
+        assert f"RANKED_SHADOW_TIME_EXIT_MISMATCH_{index}" in verify(bad).blockers
+    for key in ("max_hold_seconds", "evaluated_at_unix"):
+        bad = deepcopy(cycles)
+        index = switched["cycle_index"]
+        bad[index - 1]["ranked_shadow_time_exit_clock"][key] += 1
+        assert f"RANKED_SHADOW_TIME_EXIT_MISMATCH_{index}" in verify(bad).blockers
+    assert verify(cycles).ok
     for key in ("position_after_contracts", "previous_fill_id", "distance", "liquidity_price"):
         bad = deepcopy(cycles)
         bad[switched["cycle_index"] - 1]["ranked_shadow_reversal"][key] = "0"
@@ -2492,6 +2643,9 @@ def test_ranked_analytical_first_purchase(tmp_path, monkeypatch, scope, short, f
         economic_metrics=state.portfolio.economic_metrics().to_dict(),
     )
     assert proof.ok, proof.blockers
+    totals = outcome_totals(cycles)
+    assert totals.entry_fill_count == totals.productive_fill_count == len(state.fill_ledger)
+    assert totals.terminal_outcome_counts.get("ENTRY_FILL", 0) == len(state.fill_ledger)
     if fault == "hold":
         assert not requests and not state.fill_ledger and not state.ranked_confirmed_entry_budget
         return
@@ -2541,6 +2695,13 @@ def test_ranked_analytical_first_purchase(tmp_path, monkeypatch, scope, short, f
     from src.ops.ranked_shadow_first_purchase_v1 import verify_ranked_first_purchase_v1
 
     cycle = deepcopy(next(c for c in cycles if c.get("fill")))
+    assert cycle["intended_action"]["intent_action"] == "FIRST_PURCHASE"
+    assert classify_intent_bucket_v1(cycle) == "ENTRY"
+    assert project_terminal_outcome_class_v1(cycle) == "ENTRY_FILL"
+    assert matching_terminal_outcome_predicates_v1(cycle) == ["ENTRY_FILL"]
+    if fault is None:
+        _check_invalid_shadow_purchase(cycle)
+
     if scope.native_id == "CSOPSKHYNIX2L-USDT-SWAP":
         mark = D(fill["mark_price"])
         tick = D(assignment.instrument.tick_size)
@@ -2703,6 +2864,46 @@ def test_ranked_card_sources_gate_first_confirmation(tmp_path, monkeypatch, base
             )
 
 
+def _check_invalid_shadow_purchase(cycle):
+    from copy import deepcopy
+    from src.ops.phase_9_2_wallclock_outcome_telemetry_and_verifier_completeness_binding_v1.outcome_completeness_verifier_v1 import (
+        assert_summary_internal_invariants_v1,
+    )
+
+    for owner, key, value in (
+        (None, "soph_simulated_first_purchase", {"status": "FILLED"}),
+        (None, "ranked_shadow_reversal", {"status": "FILLED"}),
+        (None, "ranked_shadow_exit", {"status": "FILLED"}),
+        (None, "live_authorized", True),
+        (None, "orders_authorized", True),
+        (None, "execution_class", "PAPER"),
+        (None, "ranked_shadow_first_purchase", None),
+        ("ranked_shadow_first_purchase", "status", "BLOCKED"),
+        ("ranked_shadow_first_purchase", "lane_id", "LANE_2"),
+        ("ranked_shadow_first_purchase", "fill_id", "foreign"),
+        ("intended_action", "intent_id", "foreign"),
+        ("intended_action", "safety_blocked", True),
+        ("intended_action", "intended_quantity_unit", "CONTRACTS"),
+        ("intended_action", "quantity_source", "foreign"),
+        ("intended_action", "intent_action", "REENTRY"),
+        ("fill", "session_id", "foreign"),
+        ("fill", "decision_id", "foreign"),
+        ("fill", "quantity_contracts", "0"),
+        ("fill", "opening_envelope_digest", "foreign"),
+    ):
+        changed = deepcopy(cycle)
+        (changed[owner] if owner else changed)[key] = value
+        assert classify_intent_bucket_v1(changed) == "NONE", (owner, key)
+        assert matching_terminal_outcome_predicates_v1(changed) == ["SIMULATED_FILL_OTHER"]
+        assert project_terminal_outcome_class_v1(changed) == "SIMULATED_FILL_OTHER"
+        assert "FILL_COUNT_SUM_MISMATCH" in assert_summary_internal_invariants_v1(
+            outcome_totals([changed])
+        )
+    missing = dict(cycle, fill=None, fill_id=None)
+    assert classify_intent_bucket_v1(missing) == "NONE"
+    assert outcome_totals([missing]).entry_intent_count == 0
+
+
 @pytest.mark.parametrize("base", ["UP", "PIEVERSE"])
 def test_ranked_card_window_rolls_on_next_closed_minute(tmp_path, monkeypatch, base):
     from src.ops.ranked_swap_shadow_observation_v1 import prepare_ranked_card_inputs_v1
@@ -2721,7 +2922,8 @@ def test_ranked_card_window_rolls_on_next_closed_minute(tmp_path, monkeypatch, b
         card_window=None,
     )
     receipts = []
-    for step in (0, 0.2, 1):
+    # The second receipt rounds UP when rendered as UTC microseconds.
+    for step in (0, 0.2000005, 1):
         quotes.now = now + step
         market = collect_ranked_swap_observation_v1(
             slot, tmp_path / "ranked-test" / str(step), entry.clock, transport=quotes
@@ -2738,6 +2940,16 @@ def test_ranked_card_window_rolls_on_next_closed_minute(tmp_path, monkeypatch, b
         == 2
     )
     assert quotes.card_requests.count("fx") == 3
+
+    # A changed raw receipt can have the same UTC text.
+    from math import inf, nextafter
+    from src.ops.ranked_shadow_first_purchase_v1 import _retained_book
+
+    assert _retained_book(market)["received_at_unix"] == market.book_acquired_unix
+    changed = replace(market, book_acquired_unix=nextafter(market.book_acquired_unix, inf))
+    assert changed.book_acquired_at_utc == market.book_acquired_at_utc
+    with pytest.raises(ValueError, match="SHADOW_FIRST_PURCHASE_BOOK_SOURCE_MISMATCH"):
+        _retained_book(changed)
 
     (market.receipt_path.parent / "mark-candles.json").write_bytes(b"{}")
     quotes.now += 0.2
