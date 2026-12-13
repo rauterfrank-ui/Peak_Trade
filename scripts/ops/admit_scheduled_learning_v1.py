@@ -1,0 +1,431 @@
+"""Consume confirmed scheduled sessions in a separate offline process. No archive import CLI."""
+
+import argparse
+from contextlib import nullcontext
+from datetime import datetime, timezone
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import re
+import time
+
+from scripts.ops import paper_episode_learning_handoff_v1 as paper
+from scripts.ops import prepare_scheduled_learning_v1 as review
+from scripts.ops import shadow_ddo_learning_handoff_v1 as shadow
+from scripts.ops.capture_offline_learning_mark_window_v1 import capture_public_mark_window_v1
+from scripts.ops.run_i17_shadow_learning_companion_v1 import _MAX_END_AGE_SECONDS
+from scripts.ops.run_integrated_paper_shadow_observation_wallclock_session_v1 import (
+    _shadow_outcome_receipt,
+)
+from scripts.ops.scheduled_test_slots_v1 import host
+from scripts.ops.scheduled_test_slots_v1.__main__ import checked_run, github
+from scripts.ops.scheduled_test_slots_v1.journal import require, SURFACES
+from src.experiments.canonical_research_prepared_execution_v1 import publish_v1, read_v1
+from src.experiments.canonical_optimization_universe_learning_input_v1 import (
+    CanonicalOptimizationUniverseLearningInputRequestV1,
+    STATUS_ACCEPTED_OFFLINE_RESEARCH_INPUT,
+    validate_canonical_optimization_universe_learning_input_v1,
+)
+from src.learning.deterministic_decision_outcome_v0 import (
+    self_learning_provenance_eligibility_v1 as gate,
+)
+from src.ops.full_core_live_path_composition_root_v1.natural_enter_cross_session_outcome_closure_v1.retention_v1 import (
+    durable_bytes_v1,
+    exclusive_v1,
+)
+from src.ops.okx_native_instrument_and_mark_price_runtime_binding_fail_closed_v1.i17_shadow_instrument_v1 import (
+    ranked_shadow_observation_scope_v1,
+)
+from src.ops.nonlive_write_paths_v1 import require_nonlive_write_paths_v1
+
+BASE = Path.home() / ".local/state/peak_trade/scheduled-test-slots-v1"
+STORE = BASE.parent / "scheduled-learning-v1"
+APPROVAL = host.LocalApproval("Codex", "Frank")
+
+
+def _stamp(value):
+    dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    require(dt.tzinfo is not None, "UTC_REQUIRED")
+    return dt.timestamp()
+
+
+def _case_path(run, slot, item):
+    key = item["review_key"]
+    require(re.fullmatch("[0-9a-f]{64}", key) and slot in SURFACES, "INVALID_MEASUREMENT")
+    root = STORE / run.session(slot) / key
+    require(root.resolve() == root and not root.is_relative_to(BASE), "UNBOUND_LEARNING_ROOT")
+    require_nonlive_write_paths_v1(root)
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return root
+
+
+def _binding(run, slot, row, evidence, root):
+    parent = BASE / "inputs" / str(run.id)
+    generation = review._read(parent / "generation.json")
+    require(
+        generation["identity"] == run.identity()
+        and re.fullmatch("capture-[0-9a-f]{32}", generation["folder"])
+        and type(generation["round"]) is int,
+        "GENERATION_CHANGED",
+    )
+    inventory = review._read(
+        parent / generation["folder"] / f"universe-acquisition-{generation['round']}.json"
+    )
+    matches = [m for m in inventory["instruments_payload"]["data"] if m["instId"] == row["native"]]
+    venue = review._read(evidence / "venue_instrument_binding.json")
+    require(
+        len(matches) == 1
+        and venue["venue"] == "OKX"
+        and venue["lane_id"] == f"LANE_{slot}"
+        and venue["venue_instrument_id"] == row["native"]
+        and venue["canonical_instrument_id"] == row["instrument"]
+        and venue["mapping_digest"] == row["mapping_digest"]
+        and venue["n5_assignment"]["selection_digest"] == row["observed_selection"],
+        "O4_MAPPING_CHANGED",
+    )
+    data = json.dumps(
+        dict(venue, native_instrument_id=row["native"], instrument_metadata=matches[0]),
+        sort_keys=True,
+        allow_nan=False,
+    ).encode()
+    path = root / "binding.json"
+    if not path.exists():
+        durable_bytes_v1(path, data)
+    require(review._regular(path).read_bytes() == data, "O4_BINDING_CHANGED")
+    return path, sha256(data).hexdigest()
+
+
+def _shadow(run, slot, row, session, root):
+    state = session / "Zustand" / session.name if slot == 1 else session
+    evidence = state / "sources/shadow" / session.name / "evidence"
+    archive = root / "o4"
+    end = _stamp(row["measurement_end"])
+    require(
+        end <= time.time() and (archive.exists() or time.time() <= end + _MAX_END_AGE_SECONDS),
+        "O4_OUTSIDE_CAPTURE_WINDOW",
+    )
+    path, digest = _binding(run, slot, row, evidence, root)
+    require(archive.resolve() == archive, "O4_REDIRECTED")
+    capture = capture_public_mark_window_v1(
+        output=archive,
+        start_utc=row["measurement_start"],
+        hours=2,
+        binding_path=path,
+        binding_sha256=digest,
+        repository_sha=run.sha,
+    )
+    require(
+        end <= _stamp(capture["available_at_utc"]) <= min(time.time(), end + _MAX_END_AGE_SECONDS),
+        "O4_AVAILABILITY_MISMATCH",
+    )
+    receipt_path = root / "outcome.json"
+    receipt = _shadow_outcome_receipt(
+        argparse.Namespace(
+            evidence_root=evidence,
+            o4_mark_archive=archive,
+            decision_event_ref=row["decision_ref"],
+            n_bars=2,
+            max_end_age_seconds=_MAX_END_AGE_SECONDS,
+            evaluated_at_utc=capture["available_at_utc"],
+            verify_outcome_receipt=receipt_path if receipt_path.exists() else None,
+            outcome_receipt_out=receipt_path,
+        )
+    )
+    selected = receipt["shadow_decision"]
+    market = receipt["market_observation"]
+    request = market["request"]
+    require(
+        selected["decision_event_ref"] == row["decision_ref"]
+        and selected["shadow_manifest_sha256"] == row["manifest_digest"]
+        and selected["session_id"] == run.session(slot)
+        and selected["repository_sha"] == run.sha
+        and selected["decision_semantic_digest"] == row["decision_digest"]
+        and selected["decision_input_digest"] == row["input_digest"]
+        and request["n_bars"] == 2
+        and request["horizon_start_time_utc"] == row["measurement_start"]
+        and request["max_end_age_seconds"] == _MAX_END_AGE_SECONDS
+        and market["evaluated_at_utc"] == capture["available_at_utc"],
+        "O4_RECEIPT_CHANGED",
+    )
+    records, decision, fixture = shadow._original_records(evidence, selected)
+    require(not fixture, "FIXTURE_EXCLUDED")
+    bundle, *_ = shadow._evaluate(receipt, records, trading_epoch=decision.trading_epoch)
+    source = (evidence, archive, receipt_path, root / "ledger", row["review_key"])
+
+    def handoff():
+        args = dict(
+            evidence_root=evidence,
+            o4_mark_archive=archive,
+            outcome_receipt=receipt_path,
+            root=root / "ledger",
+            cycle_key=row["review_key"],
+        )
+        result = shadow.shadow_ddo_learning_handoff_v1(**args)
+        require(
+            shadow.shadow_ddo_learning_handoff_v1(**args, expected_digest=result["handoff_digest"])
+            == result,
+            "SHADOW_READBACK_CHANGED",
+        )
+        return result
+
+    return bundle["outcome"], receipt["exact_content_digest"], source, handoff
+
+
+def _paper(run, slot, row, item, session, root):
+    lane = f"LANE_{slot}"
+    m = review.read_paper_episode_outcome_v1(
+        session, item["episode"], expected_lane_id=lane, include_decision_evidence=True
+    )
+    require(
+        m["outcome_digest"] == item["digest"]
+        and m["session_id"] == run.session(slot)
+        and m["repository_sha"] == run.sha
+        and m["currency"] == item["currency"]
+        and m["fill_bindings"][0]["decision_id"] == item["opening_decision"]
+        and _stamp(item["close_at"]) <= time.time(),
+        "PAPER_SOURCE_CHANGED",
+    )
+    _, bundle, _ = paper._evaluation(m)
+    source = (session, item["episode"], root / "ledger", lane)
+
+    def check(actual):
+        require(actual == m, "PAPER_ARCHIVE_CHANGED")
+
+    def handoff():
+        args = dict(
+            archive_root=session,
+            episode_id=item["episode"],
+            output_root=root / "ledger",
+            expected_lane_id=lane,
+            require_measurement=check,
+        )
+        result = paper.paper_episode_learning_handoff_v1(**args)
+        require(
+            paper.paper_episode_learning_handoff_v1(**args, verify=True) == result,
+            "PAPER_READBACK_CHANGED",
+        )
+        return result
+
+    return bundle["outcome"], m["outcome_digest"], source, handoff
+
+
+def _consume(run, slot, row, item, root, prepared):
+    outcome, digest, source, handoff = prepared
+    p = outcome["outcome_evidence_provenance"]
+    ref = item["opening_decision"] if slot in (2, 5) else row["decision_ref"]
+    require(
+        p["lineage_digest"] == digest
+        and p["instrument_id"] == row["instrument"]
+        and p["venue_native_id"] == row["native"]
+        and p["decision_event_ref"] == ref
+        and p["evaluation_horizon"] == row["horizon"]
+        and p["outcome_scalar_kind"] == (row["metric"] if slot in (2, 5) else "LOG_RETURN")
+        and p["decision_timestamp_utc"] == item["decision_at"]
+        and _stamp(p["evaluation_timestamp_utc"]) <= time.time(),
+        "UNBOUND_LEARNING_MEASUREMENT",
+    )
+    case = gate._ScheduledCase(
+        SURFACES[slot],
+        source,
+        p["provenance_digest"],
+        ref,
+        outcome["code_sha"],
+        outcome["config_hash"],
+    )
+    binding = dict(
+        run=run.identity(),
+        slot=slot,
+        surface=case.surface,
+        session=run.session(slot),
+        review_key=item["review_key"],
+        source_digest=digest,
+        decision=ref,
+        provenance=case.provenance_digest,
+        authority="NONE",
+        instrument=row["instrument"],
+        native=row["native"],
+        initial_selection=row["initial_selection"],
+        measurement={
+            k: v
+            for k, v in item.items()
+            if k not in ("known_at", "job_state", "policy", "admitted", "status")
+        },
+        observed_at=p["evaluation_timestamp_utc"],
+    )
+    pin = root / "first-observed.json"
+    known = (
+        read_v1(pin)["known_at"]
+        if pin.exists()
+        else datetime.fromtimestamp(time.time(), timezone.utc).isoformat()
+    )
+    require(_stamp(binding["observed_at"]) <= _stamp(known) <= time.time(), "KNOWN_TIME_MISMATCH")
+    binding["known_at"] = known
+    publish_v1(pin, binding)
+    token = gate._scheduled_case.set(case)
+    try:
+        gate.require_self_learning_provenance_eligibility_v1(outcome)
+        result = handoff()
+        evidence = result["learning_evidence"]
+        require(
+            evidence["outcome_evidence_provenance"] == p and evidence["decision_event_ref"] == ref,
+            "LEARNING_EXPORT_CHANGED",
+        )
+        admission = dict(
+            validate_canonical_optimization_universe_learning_input_v1(
+                CanonicalOptimizationUniverseLearningInputRequestV1(learning_evidence=evidence)
+            )
+        )
+        require(
+            admission["status"] == STATUS_ACCEPTED_OFFLINE_RESEARCH_INPUT
+            and admission["learning_evidence_digest"] == evidence["content_hash"],
+            "OPTIMIZATION_REJECTED",
+        )
+    finally:
+        gate._scheduled_case.reset(token)
+    packet = dict(
+        schema="scheduled_offline_learning.v1",
+        binding=binding,
+        learning_evidence=evidence,
+        optimization_admission=admission,
+        authority="NONE",
+    )
+    publish_v1(root / "admitted.json", packet)
+    require(read_v1(root / "admitted.json") == packet, "ADMISSION_READBACK_CHANGED")
+    return dict(
+        status="ADMITTED_OFFLINE_ONLY",
+        review_key=item["review_key"],
+        known_at=known,
+        evidence_digest=evidence["content_hash"],
+    )
+
+
+def _slot(run, slot, row):
+    if row["status"] not in ("O4_PENDING", "O4_DUE_UNVERIFIED", "CLOSED_EPISODES_FOR_REVIEW"):
+        return [dict(status=row["status"], reason=row.get("reason"))]
+    require(
+        row["session"] == run.session(slot)
+        and row["surface"] == SURFACES[slot]
+        and row["job_state"] in ("RETURNED", "RECONCILED")
+        and row["policy"] == gate.TEST_SOURCE_EXCLUDED,
+        "SOURCE_SCOPE_CHANGED",
+    )
+    session = BASE / "receiver" / run.session(slot)
+    results = []
+    for item in row["episodes"] if slot in (2, 5) else [row]:
+        try:
+            root = _case_path(run, slot, item)
+            profile = session / "LANE_1/slot.json" if slot == 1 else session / "slot-gebunden.json"
+            scope = ranked_shadow_observation_scope_v1(profile) if slot in (1, 4) else nullcontext()
+            with exclusive_v1(root / ".lock"), scope as bound:
+                if slot in (1, 4):
+                    require(
+                        bound
+                        and bound.session == run.session(slot)
+                        and bound.instrument.native_id == row["native"]
+                        and bound.instrument.lane_id == f"LANE_{slot}",
+                        "SHADOW_SCOPE_CHANGED",
+                    )
+                    publish_v1(
+                        root / "window.json",
+                        dict(
+                            run=run.identity(),
+                            slot=slot,
+                            decision=row["decision_ref"],
+                            manifest=row["manifest_digest"],
+                            start=row["measurement_start"],
+                            end=row["measurement_end"],
+                        ),
+                    )
+                    if row["status"] == "O4_PENDING":
+                        results.append(dict(status="O4_PENDING", due=row["measurement_end"]))
+                        continue
+                    prepared = _shadow(run, slot, row, session, root)
+                else:
+                    prepared = _paper(run, slot, row, item, session, root)
+                results.append(_consume(run, slot, row, item, root, prepared))
+        except Exception as exc:
+            results.append(dict(status="BLOCKED", reason=host.reason(exc)))
+    return results
+
+
+def _series(revision, run_id):
+    run = checked_run(run_id, revision)
+    report = review.prepare(BASE, revision, APPROVAL, run)
+    slots = {}
+    for slot in (1, 4, 2, 5):
+        try:
+            slots[str(slot)] = _slot(run, slot, report["slots"][str(slot)])
+        except Exception as exc:
+            slots[str(slot)] = [dict(status="BLOCKED", reason=host.reason(exc))]
+    return slots
+
+
+def poll(revision, *, completed=None):
+    host.clean_revision(revision)
+    require(
+        BASE.resolve() == BASE
+        and STORE.resolve() == STORE
+        and not (BASE / "PAUSE").exists()
+        and not (STORE / "PAUSE").exists()
+        and github("branches/main")["commit"]["sha"] == revision,
+        "SCHEDULED_LEARNING_PAUSED_OR_STALE",
+    )
+    status = review._read(BASE / "status.json")
+    require(
+        status["state"] == "POLL_OK"
+        and status["revision"] == revision
+        and 0 <= time.time() - _stamp(status["utc"]) <= 180,
+        "RECEIVER_NOT_CURRENT",
+    )
+    ids = review.prepare(BASE, revision, APPROVAL)["available_run_ids"]
+    results = {}
+    for run_id in reversed(ids):
+        if completed is not None and run_id in completed:
+            continue
+        try:
+            slots = _series(revision, run_id)
+            results[run_id] = slots
+            # This cache is process-local. A cold start always verifies the original records again.
+            if completed is not None and all(
+                rows
+                and all(
+                    r["status"]
+                    in ("ADMITTED_OFFLINE_ONLY", "NO_FILL", "PAPER_BLOCKED", "OPEN_POSITION_ONLY")
+                    for r in rows
+                )
+                for rows in slots.values()
+            ):
+                completed.add(run_id)
+        except Exception as exc:
+            results[run_id] = dict(status="BLOCKED", reason=host.reason(exc))
+    return dict(authority="NONE", revision=revision, runs=results)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--approved-sha", required=True)
+    parser.add_argument("--serve", action="store_true")
+    args = parser.parse_args()
+    os.umask(0o077)
+    completed = set()
+    while True:
+        try:
+            report = poll(args.approved_sha, completed=completed)
+        except Exception as exc:
+            report = dict(status="BLOCKED", reason=host.reason(exc))
+        print(json.dumps(report, allow_nan=False), flush=True)
+        if not args.serve:
+            return (
+                2
+                if any(
+                    f'"{label}"' in json.dumps(report)
+                    for label in ("BLOCKED", "SOURCE_REVIEW_BLOCKED", "PAPER_BLOCKED")
+                )
+                else 0
+            )
+        time.sleep(60)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

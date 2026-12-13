@@ -54,7 +54,9 @@ Vor dem Ende gilt `O4_PENDING`, danach `O4_DUE_UNVERIFIED`. Erst ein später gep
 
 Die Paper-Cursor belegen die ursprüngliche Beurteilung und den Zustand nach der Entscheidung. Fehlende Informationen über den Zustand davor bleiben unbekannt. Für beide Modi sind Regeltreue, Schutzwirkung, Ausführungsqualität und wirtschaftliches Ergebnis getrennt zu beurteilen. Ein späterer Gewinn beweist keine damalige Entscheidungsqualität. Fehlende Messungen erhalten keinen Nullwert.
 
-## Weiterer Lernweg und heutige Sperren
+## Weiterer Lernweg und allgemeine Sperren
+
+Der [separate Nachlauf](ADMIT_SCHEDULED_LEARNING_V1.md) verarbeitet nur neu geprüfte Einzelbelege bis zum Offline-Eingang. Diese Vorprüfung selbst bleibt ohne Schreibrecht.
 
 Der [Herkunftsfilter](../../../src/learning/deterministic_decision_outcome_v0/self_learning_provenance_eligibility_v1.py) sperrt Testmodus, Ausführungsumgebung, Entscheidungsquelle und Ergebnisart. Die Übergaben für [Paper](../../../scripts/ops/paper_episode_learning_handoff_v1.py) und [Shadow](../../../scripts/ops/shadow_ddo_learning_handoff_v1.py) sowie der [Shadow-Begleiter](../../../scripts/ops/run_i17_shadow_learning_companion_v1.py) behalten diese Regeln. Ein umbenannter Modus würde die Herkunft verfälschen.
 
