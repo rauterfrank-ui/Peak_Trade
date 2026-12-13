@@ -1865,6 +1865,9 @@ def _check_rotated_global_slot(
         ), (verification, result.session_result)
         assert verification.typed_ddo_requirement_met, verification.ddo_readback
         assert verification.selected_shadow_decision["lane_id"] == f"LANE_{count}"
+        if kind == "SWAP" and quote == "USDC" and (solo or count == 4):
+            _check_shadow_time_readback(root, host_cycles, purchases[0])
+
         marks = [
             json.loads(line)
             for line in (root / "market_data_sequence.jsonl").read_bytes().splitlines()
@@ -1884,6 +1887,15 @@ def _check_rotated_global_slot(
                     for c in (first, close, again)
                 ]
                 assert now < booked_at[0] < now + 3600 < booked_at[1] < booked_at[2] < clock.time()
+                # The first occupied observation arms the clock, not the entry fill.
+                armed = host_cycles[first["cycle_index"]]["ranked_shadow_time_exit_clock"]
+                due = close["ranked_shadow_time_exit_clock"]
+                assert (
+                    due["evaluated_at_unix"] - armed["evaluated_at_unix"]
+                    == due["max_hold_seconds"]
+                    == 3600
+                )
+                assert close["cap65_exit_producers"]["time_exit"]["reason_code"] == "time_limit"
                 assert close["ranked_shadow_exit"]["opening_fill_id"] == first["fill_id"]
                 assert (
                     again["ranked_shadow_first_purchase"]["entry"]["previous_exit_fill_id"]
@@ -1946,6 +1958,64 @@ def _check_rotated_global_slot(
 
     if count == 4:
         check_prepared_slot4_position(tmp_path, path, assigned, row, now, incumbents)
+
+
+def _check_shadow_time_readback(root, cycles, opening):
+    from copy import deepcopy
+    from shutil import copytree
+    from src.ops.exit_policy_producer_binding_v1.models_v1 import canonical_digest_v1
+    from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.bundle_verifier_v1 import (
+        verify_wallclock_evidence_bundle_v1,
+    )
+    from tests.ops.test_integrated_paper_shadow_observation_wallclock_session_execution_v1 import (
+        _replace_cycle_rows_and_reseal,
+    )
+
+    copied = copytree(root, root.with_name("time-readback"))
+    index = opening["cycle_index"]  # First evaluation with an open position.
+    altered = deepcopy(cycles)
+    signal = altered[index]["cap65_exit_producers"]
+    assert signal["time_exit"]["reason_code"] == "time_exit_not_due"
+    signal["time_exit"]["reason_code"] = "time_exit_not_applicable"
+    signal["producers_digest"] = canonical_digest_v1(dict(signal, producers_digest=""))
+    _replace_cycle_rows_and_reseal(copied, altered)
+    result = verify_wallclock_evidence_bundle_v1(
+        evidence_root=copied, select_first_typed_shadow_decision=True
+    )
+    assert result.blockers == [f"RANKED_SHADOW_TIME_EXIT_MISMATCH_{index + 1}"]
+    assert not result.verified and result.selected_shadow_decision is None
+
+    # Legacy wallclock records retain the original card and invocation clocks.
+    archived = deepcopy(cycles)
+    for row in archived:
+        del row["ranked_shadow_time_exit_clock"]
+    _replace_cycle_rows_and_reseal(copied, archived)
+    assert verify_wallclock_evidence_bundle_v1(evidence_root=copied).typed_ddo_requirement_met
+
+    # Inject a disagreement after validation of the DDO record itself. The
+    # cross-check must also protect decisions earlier than the corrupted cycle.
+    from unittest.mock import patch
+    from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1 import (
+        bundle_verifier_v1 as verifier,
+    )
+
+    read = verifier.require_current_double_play_bundle_v1
+
+    def changed_input(*, records_by_id, decision_event_ref):
+        pair = read(records_by_id=records_by_id, decision_event_ref=decision_event_ref)
+        record = records_by_id[pair.input_evidence_ref]
+        if record["cycle_id"] == cycles[index]["ddo_capture"]["cycle_id"]:
+            record["producer_input_fields"]["time_exit_signal"]["reason_code"] = (
+                "time_exit_not_applicable"
+            )
+        return pair
+
+    with patch.object(verifier, "require_current_double_play_bundle_v1", changed_input):
+        result = verify_wallclock_evidence_bundle_v1(
+            evidence_root=root, select_first_typed_shadow_decision=True
+        )
+    assert "DDO_SHADOW_TIME_EXIT_MISMATCH" in result.ddo_readback["blockers"]
+    assert not result.typed_ddo_requirement_met and result.selected_shadow_decision is None
 
 
 def check_prepared_slot4_position(root, path, assigned, row, now, incumbents):
@@ -2414,6 +2484,47 @@ def check_prepared_position_cycle(root, path, assigned, row, now):
 
     proof = verify(cycles)
     assert proof.ok, proof
+    from src.ops.exit_policy_producer_binding_v1.models_v1 import canonical_digest_v1
+
+    # Entry is still flat at evaluation. Reversal evaluates the old side before
+    # booking the opposite one. A due close must not be relabelled as a switch.
+    for original, reason in (
+        (opened, "time_exit_not_applicable"),
+        (cycles[opened["cycle_index"]], "time_exit_not_due"),
+        (switched, "time_exit_not_due"),
+        (closed, "time_limit"),
+        (reopened, "time_exit_not_applicable"),
+    ):
+        index = original["cycle_index"]
+        assert original["cap65_exit_producers"]["time_exit"]["reason_code"] == reason
+        for field, value in (
+            ("reason_code", "time_exit_not_due" if reason != "time_exit_not_due" else "time_limit"),
+            ("triggered", reason != "time_limit"),
+            ("producer_owner", "foreign"),
+            ("inputs_digest", "0" * 64),
+            ("evaluation_bound", 1),
+        ):
+            altered = deepcopy(original)
+            bundle = altered["cap65_exit_producers"]
+            bundle["time_exit"][field] = value
+            # Even a recomputed bundle digest cannot replace the original inputs.
+            bundle["producers_digest"] = canonical_digest_v1(dict(bundle, producers_digest=""))
+            bad = list(cycles)
+            bad[index - 1] = altered
+            assert f"RANKED_SHADOW_TIME_EXIT_MISMATCH_{index}" in verify(bad).blockers, field
+    for owner in (None, "intended_action"):
+        bad = deepcopy(cycles)
+        index = closed["cycle_index"]
+        row = bad[index - 1]
+        reasons = (row[owner] if owner else row)["reason_codes"]
+        reasons[reasons.index("time_limit")] = "time_exit_not_due"
+        assert f"RANKED_SHADOW_TIME_EXIT_MISMATCH_{index}" in verify(bad).blockers
+    for key in ("max_hold_seconds", "evaluated_at_unix"):
+        bad = deepcopy(cycles)
+        index = switched["cycle_index"]
+        bad[index - 1]["ranked_shadow_time_exit_clock"][key] += 1
+        assert f"RANKED_SHADOW_TIME_EXIT_MISMATCH_{index}" in verify(bad).blockers
+    assert verify(cycles).ok
     for key in ("position_after_contracts", "previous_fill_id", "distance", "liquidity_price"):
         bad = deepcopy(cycles)
         bad[switched["cycle_index"] - 1]["ranked_shadow_reversal"][key] = "0"

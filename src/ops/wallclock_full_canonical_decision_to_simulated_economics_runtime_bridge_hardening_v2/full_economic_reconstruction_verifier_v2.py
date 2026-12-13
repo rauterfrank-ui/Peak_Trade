@@ -49,6 +49,119 @@ def _dec(value: Any) -> Decimal:
     return Decimal(str(value))
 
 
+def ranked_shadow_time_exit_error_v2(cycles: Sequence[Mapping[str, Any]]) -> str | None:
+    """Replay the pre-fill time signal, including no-fill cycles, before accepting evidence."""
+    clock_key = "ranked_shadow_time_exit_clock"
+    has_clock = any(clock_key in c for c in cycles)
+    if not has_clock and not any(
+        "ranked_shadow_first_purchase" in c
+        or "ranked_shadow_position_scope" in c
+        or "ranked_shadow_reversal" in c
+        or "ranked_shadow_exit" in c
+        for c in cycles
+    ):
+        return None
+
+    from src.ops.exit_policy_producer_binding_v1.constants_v1 import (
+        CANONICAL_TIME_EXIT_MAX_HOLD_SECONDS,
+    )
+    from src.ops.exit_policy_producer_binding_v1.models_v1 import canonical_digest_v1
+    from src.ops.exit_policy_producer_binding_v1.producers_v1 import evaluate_time_exit_producer_v1
+
+    anchor = None
+    position = Decimal(0)
+    pending = ""
+    for index, cycle in enumerate(cycles, 1):
+        error = f"RANKED_SHADOW_TIME_EXIT_MISMATCH_{index}"
+        try:
+            bundle = cycle["cap65_exit_producers"]
+            if bundle["producers_digest"] != canonical_digest_v1(dict(bundle, producers_digest="")):
+                return error
+            # Archived wallclock sessions retain the invocation and card clocks.
+            timing = cycle.get("shadow_decision_timing")
+            clock = cycle[clock_key] if has_clock else None
+            if timing is not None:
+                card = cycle.get("ranked_card_inputs")
+                now = (
+                    card["reviewed_at_unix"]
+                    if card is not None
+                    else timing["decision_cycle_ts_unix"]
+                )
+                if has_clock and clock["evaluated_at_unix"] != now:
+                    return error
+            else:
+                now = clock["evaluated_at_unix"]
+            limit = clock["max_hold_seconds"] if has_clock else CANONICAL_TIME_EXIT_MAX_HOLD_SECONDS
+            if type(now) not in (int, float) or (
+                limit is not None and type(limit) not in (int, float)
+            ):
+                return error
+            # A wallclock session uses the host default. The isolated bridge
+            # also supports short, explicitly injected policy durations in tests.
+            if timing is not None and limit != CANONICAL_TIME_EXIT_MAX_HOLD_SECONDS:
+                return error
+            occupied = position != 0
+            if not occupied:
+                anchor = None
+                pending = ""
+            elif anchor is None:
+                # The host arms an ordinary opening on its first occupied observation.
+                anchor = float(now)
+            expected = evaluate_time_exit_producer_v1(
+                has_open_position=occupied,
+                entry_event_time=anchor,
+                current_event_time=float(now),
+                max_hold_seconds=limit,
+            ).to_dict()
+            if pending == "time_exit" and not expected["triggered"]:
+                expected.update(
+                    triggered=True,
+                    reason_code="pending_exit_retained",
+                    inputs_digest=canonical_digest_v1({"pending_exit_class": pending}),
+                )
+            if canonical_digest_v1(bundle["time_exit"]) != canonical_digest_v1(expected):
+                return error
+            # A higher-priority policy may have won. Only attribute a time exit
+            # when the decision and the recorded intent both carry its reason.
+            decision = cycle["reason_codes"]
+            intent = cycle["intended_action"]["reason_codes"]
+            if any("time_exit" in codes or "time_limit" in codes for codes in (decision, intent)):
+                if not expected["triggered"] or not all(
+                    "time_exit" in codes and expected["reason_code"] in codes
+                    for codes in (decision, intent)
+                ):
+                    return error
+            if not pending:
+                for name in (
+                    "safety_exit",
+                    "hard_risk_reduction",
+                    "scope_adverse_exit",
+                    "profit_protection",
+                    "time_exit",
+                    "strategy_invalidation",
+                ):
+                    if bundle[name]["triggered"]:
+                        pending = bundle[name]["exit_class"]
+                        break
+            # Fills and positions use base units here, not native contracts.
+            fill = cycle.get("fill")
+            before = position
+            if fill is not None:
+                position += {"BUY": 1, "SELL": -1}[fill["side"]] * _dec(fill["quantity"])
+            positions = cycle["portfolio_snapshot"]["state"]["positions"]
+            if position != _dec(positions.get(cycle["instrument_id"], {}).get("quantity", "0")):
+                return error
+            # Only a booked reversal re-arms immediately, after evaluating the old side.
+            reversal = (cycle.get("ranked_shadow_reversal") or {}).get("status") == "FILLED"
+            if reversal != (position * before < 0):
+                return error
+            if reversal:
+                anchor = fill.get("booked_at_unix", float(now))
+        except (KeyError, TypeError, ValueError, ArithmeticError, AttributeError):
+            return error
+    return None
+
+
 def verify_full_economic_reconstruction_v2(
     *,
     cycle_ledger: Sequence[Mapping[str, Any]],
@@ -67,6 +180,9 @@ def verify_full_economic_reconstruction_v2(
             capability_id=CAPABILITY_ID,
             blockers=["EMPTY_CYCLE_LEDGER"],
         )
+
+    if time_error := ranked_shadow_time_exit_error_v2(cycle_ledger):
+        blockers.append(time_error)
 
     graphs = [tuple(c.get("call_graph") or ()) for c in cycle_ledger]
     call_graph_complete = any(all(node in g for node in CALL_GRAPH_V2) for g in graphs)

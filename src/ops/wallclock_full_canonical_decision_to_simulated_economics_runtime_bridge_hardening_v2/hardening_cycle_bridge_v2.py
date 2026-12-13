@@ -2573,6 +2573,20 @@ def run_hardened_bridge_cycle_v2(
         "bridge_safety_role": BRIDGE_SAFETY_ROLE,
         "canonical_replay_safety_owner": CANONICAL_REPLAY_SAFETY_OWNER,
         "cap65_exit_producers": _exit_bundle.to_dict(),
+        # Retain the producer clock, which can differ from both the mark and the
+        # booking time. The pre-fill position and its anchor are replayed separately.
+        **(
+            {
+                "ranked_shadow_time_exit_clock": {
+                    "evaluated_at_unix": float(event_ts_unix),
+                    "max_hold_seconds": float(state.exit_policy_binding.time_exit_max_hold_seconds)
+                    if state.exit_policy_binding.position_age_exit_enabled
+                    else None,
+                }
+            }
+            if ranked_entry is not None and ranked_entry.assignment.lane_id in ("LANE_1", "LANE_4")
+            else {}
+        ),
         "intended_action": {
             **intended_dict,
             "session_id": session_id,

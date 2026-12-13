@@ -465,6 +465,14 @@ def _verify_typed_cycle_bindings(
                     or bundle.instrument_id != cycle["instrument_id"]
                 ):
                     raise ValueError("DDO_TYPED_CYCLE_DECISION_MISMATCH")
+                if session.get("lane_id") in ("LANE_1", "LANE_4"):
+                    signal = cycle["cap65_exit_producers"]["time_exit"]
+                    fields = records[bundle.input_evidence_ref]["producer_input_fields"]
+                    if fields["time_exit_signal"] != {
+                        "reason_code": signal["reason_code"],
+                        "triggered": signal["triggered"],
+                    }:
+                        raise ValueError("DDO_SHADOW_TIME_EXIT_MISMATCH")
                 if any(
                     records[ref]["cycle_id"] != capture_id
                     or records[ref]["event_time_utc"] != binding.capture_event_time_utc
@@ -529,9 +537,11 @@ def _verify_typed_cycle_bindings(
 
 
 def _read_ddo_capture(
-    root: Path, manifest_names: set[str], selection: _ShadowDecisionSelection | None
+    root: Path,
+    manifest_names: set[str],
+    selection: _ShadowDecisionSelection | None,
+    cycles: list[dict[str, Any]],
 ) -> dict[str, Any] | None:
-    cycles = load_bridge_cycle_ledger_v1(root / BRIDGE_CYCLE_LEDGER_FILENAME)
     capture_cycles = [row for row in cycles if "ddo_capture" in row]
     typed_cycles = [
         row for row in cycles if row.get("canonical_market_context_typed_estimate_present") is True
@@ -745,6 +755,15 @@ def verify_wallclock_evidence_bundle_v1(
         )
         notes.extend(outcome.notes)
 
+    if not blockers:
+        from src.ops.wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_hardening_v2.full_economic_reconstruction_verifier_v2 import (
+            ranked_shadow_time_exit_error_v2,
+        )
+
+        cycles = load_bridge_cycle_ledger_v1(root / BRIDGE_CYCLE_LEDGER_FILENAME)
+        if time_error := ranked_shadow_time_exit_error_v2(cycles):
+            blockers.append(time_error)
+
     unique = sorted(set(blockers))
     if unique:
         return WallclockEvidenceVerificationResultV1(
@@ -761,7 +780,7 @@ def verify_wallclock_evidence_bundle_v1(
         if select_shadow_decision_ref is None and not select_first_typed_shadow_decision
         else _ShadowDecisionSelection(select_shadow_decision_ref)
     )
-    ddo_readback = _read_ddo_capture(root, set(manifest_digests), selection)
+    ddo_readback = _read_ddo_capture(root, set(manifest_digests), selection, cycles)
     if verdict == TerminalVerdict.ABORT.value:
         result = RESULT_ABORT_VERIFIED
     else:
