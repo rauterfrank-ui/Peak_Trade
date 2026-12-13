@@ -1,0 +1,141 @@
+"""Read-only GitHub polling. No remote arguments, approval tokens or archive imports."""
+
+import argparse
+import json
+from pathlib import Path
+import subprocess
+import time
+
+from .host import (
+    Host,
+    LocalApproval,
+    clean_revision,
+    dispatch,
+    drive,
+    reason,
+    BackgroundSlots,
+    preflight,
+)
+from .journal import Journal, PROJECT, WORKFLOW_ID, Run, require
+
+
+def github(path):
+    return json.loads(
+        subprocess.check_output(
+            ["gh", "api", "--hostname", "github.com", f"repos/{PROJECT}/{path}"],
+            timeout=30,
+            stderr=subprocess.DEVNULL,
+        )
+    )
+
+
+def checked_run(run_id, revision):
+    data = github(f"actions/runs/{run_id}")
+    run = Run.from_github(data, revision)
+    require(run.id == run_id, "WORKFLOW_RUN_ID_MISMATCH")
+    return run
+
+
+def poll(journal, revision, host=None, workers=None):
+    clean_revision(revision)
+    require(github("branches/main")["commit"]["sha"] == revision, "MAIN_REVISION_MISMATCH")
+    response = github(
+        f"actions/workflows/{WORKFLOW_ID}/runs?event=schedule&branch=main&status=success&per_page=100"
+    )
+    # Only the daily schedule within the local start window can be eligible.
+    activated = journal.sweep()
+    result = {}
+    for item in reversed(response["workflow_runs"]):
+        if item["head_sha"] != revision:
+            continue
+        listed = Run.from_github(item, revision)
+        if listed.created < activated or journal.deadline(listed) <= time.time():
+            continue
+        run = checked_run(listed.id, revision)
+        require(listed == run, "RUN_CHANGED_DURING_POLL")
+        new = journal.enqueue(run)
+        if workers is not None:
+            result[run.id] = workers.schedule(journal, run, host)
+        elif host is not None:
+            result[run.id] = dispatch(journal, run, host)
+        else:
+            result[run.id] = "ENQUEUED" if new else "EXISTING"
+    return result
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, required=True)
+    modes = parser.add_subparsers(dest="action", required=True)
+    modes.add_parser("init").add_argument("--max-start-age-seconds", type=int, required=True)
+    modes.add_parser("status")
+    for action in ("collect", "once", "serve", "resume-paper", "reconcile"):
+        command = modes.add_parser(action)
+        command.add_argument("--approved-sha", required=True)
+        if action in ("once", "serve"):
+            for name in ("topology", "ranking", "universe"):
+                command.add_argument(f"--{name}-root", type=Path, required=True)
+        if action in ("once", "serve", "resume-paper"):
+            command.add_argument("--operator", required=True)
+            command.add_argument("--freigabe-identitaet", required=True)
+        if action in ("resume-paper", "reconcile"):
+            command.add_argument("--run-id", required=True, type=int)
+            command.add_argument(
+                "--slot",
+                required=True,
+                choices=(2, 5) if action == "resume-paper" else (1, 2, 4, 5),
+                type=int,
+            )
+    args = parser.parse_args(argv)
+    journal = Journal(args.root)
+    if args.action == "init":
+        journal.initialize(args.max_start_age_seconds)
+        return
+    if args.action == "status":
+        print(json.dumps(journal.status(), indent=2))
+        return
+    revision = args.approved_sha
+    if args.action not in ("collect", "reconcile"):
+        preflight()
+    if args.action in ("resume-paper", "reconcile"):
+        # Explicit recovery only, never choose a new ranking or start time.
+        run = checked_run(args.run_id, revision)
+        print(
+            drive(
+                journal,
+                run,
+                args.slot,
+                LocalApproval(args.operator, args.freigabe_identitaet)
+                if args.action == "resume-paper"
+                else None,
+                resume=args.action == "resume-paper",
+                reconcile=args.action == "reconcile",
+            )
+        )
+        return
+    host = (
+        None
+        if args.action == "collect"
+        else Host(
+            args.topology_root,
+            args.ranking_root,
+            args.universe_root,
+            args.operator,
+            args.freigabe_identitaet,
+        )
+    )
+    if args.action != "serve":
+        print(json.dumps(poll(journal, revision, host)))
+        return
+    with BackgroundSlots() as workers:
+        while True:
+            try:
+                preflight()
+                print(json.dumps(poll(journal, revision, host, workers)), flush=True)
+            except Exception as exc:
+                print(json.dumps({"poll_error": reason(exc)}), flush=True)
+            time.sleep(60)
+
+
+if __name__ == "__main__":
+    main()

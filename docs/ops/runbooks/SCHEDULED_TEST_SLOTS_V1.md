@@ -1,0 +1,119 @@
+# Vier Einzelaufträge aus dem GitHub-Zeitplan
+
+Der lokale Empfänger verwendet den erfolgreichen Abschluss von
+[Scheduled independent offline research](../../../.github/workflows/scheduled-offline-research.yml)
+als Zeitsignal. Der GitHub-Lauf verarbeitet seine eigene Forschung. Er wartet auf
+keine der vier Testsitzungen und liest keine ihrer Ergebnisse. Der Empfänger
+holt ausschließlich Metadaten über die GitHub-API. Kein Artefakt, Instrument,
+Kommando oder Freigabewert aus GitHub wird an einen Starter übergeben.
+
+## Zuordnung und Grenzen
+
+Nur [rauterfrank-ui/Peak_Trade](https://github.com/rauterfrank-ui/Peak_Trade), Workflow-ID `434233593`, der gebundene Workflowpfad,
+`schedule`, `main`, abgeschlossen und erfolgreich. Der lokale saubere Checkout, die
+lokal vorgegebene Revision, der GitHub-Head des Laufs und der beim Abruf gelesene
+Stand von main müssen übereinstimmen. Bei einem neuen main muss der lokale Stand
+bewusst nachgeführt werden. Es gibt keinen automatischen Checkout.
+
+Eine Transaktion legt pro ursprünglicher Run-ID vier Aufträge an. Die Sitzung
+heißt `scheduled-<run-id>-s<slot>`. Ein weiterer GitHub-Versuch mit derselben
+Run-ID verlängert keine Frist und erzeugt keine zweite Sitzung.
+
+| Slot | Bestehender Einzelstarter | Bindung und Rückmeldung |
+| --- | --- | --- |
+| 1 Shadow | `shadow_slot1_single_run_v1.controller` | Vorbereitetes Instrument, eigene Sitzung. Eine zulässige Aktualisierung der Auswahl bleibt beim Controller. Manifest, Instrument, Revision, Sitzungsbezug und Shadow-Bundle prüfen. |
+| 2 Paper | `slot2_paper_v1` | Eigenes Eingangsprofil und Konto. Gebundenes Laufzeitprofil, ursprüngliches Fenster und Abschluss mit null Orders und Permits prüfen. |
+| 4 Shadow | `slot4_shadow_v1` | Publikation muss bis zum Sitzungsende reichen. Der Starter prüft den erwarteten Konfigurationsdigest vor der Autorisierung. Auswahl, Übergang, Manifest und Bundle zurücklesen. |
+| 5 Paper | `slot5_paper_v1` | Eigene Slot-5-Sitzung, eigenständiges Profil und Konto. Dieselben Abschlussprüfungen wie für Slot 2, mit eigener Instrument- und Sitzungsidentität. |
+
+Topologie, Ranking und Universum kommen vom bestehenden N5-Produzenten. Der
+Empfänger erzeugt keine Publikation. Eine Stunde Gültigkeit genügt für Slot 4
+nicht. Bei fehlender gültiger Auswahl wartet der Auftrag vor der Vorbereitung.
+Ändert sie sich während der Vorbereitung, endet dieser Versuch gesperrt.
+Die Einzelstarter behalten ihre Prüfungen. Die Budgetgrenze bleibt 25 USDC
+je Einstieg und Slot. Die Sitzung läuft 7.200 Sekunden nach der eigenen Uhr
+des Starters. Die Frist zur Auftragsannahme, Rotationsregeln, Positionsalter,
+Erstkauf, N1, Double Play und Dynamic Scope haben jeweils eigene Bedeutungen.
+
+## Lokale Betriebsgrenze
+
+`SCHEDULED_TEST_ONLY_SHADOW_1_4_PAPER_2_5_V1` trennt diese begrenzten Aufträge
+vom [allgemeinen 24/7-Scheduler](../specs/SCHEDULER_BOUNDARY_HARD_BLOCK_CONTRACT_V0.md).
+Dessen fest hinterlegtes `HOLD_NO_PAPER_RUN` allein sperrt diese vier Einzelstarter
+nicht mehr. Der allgemeine Bericht und seine Launcher bleiben gesperrt.
+Der Empfänger akzeptiert nur den bekannten Bericht ohne zusätzliche Blocker.
+Ein abweichender Vertrag, ein Incident-Stop-Artefakt, widersprüchliche Signale,
+aktive PT-Stopp- oder Scharfschaltungsflags und der kanonische Kill-Switch-Entscheid
+blockieren neue Starts einschließlich Wiederaufnahme. Die Prüfung erfolgt auch
+direkt vor dem Kindprozess. Laufende Sitzungen behalten ihre eigenen Stopppfade.
+Operator und Freigabeidentität sind lokale Angaben. Ihr Digest bindet Run, Slot
+und Umfang für die Wiederaufnahme. Er ist kein kryptografischer Identitätsnachweis.
+
+Ein einzelner Testhost verwendet dauerhaft dasselbe private Verzeichnis außerhalb
+des Repos und der drei Quellverzeichnisse auf einem lokalen Dateisystem mit SQLite
+und POSIX-Dateisperren. Keine zweite Initialisierung auf einem anderen Host
+oder mit einem anderen Verzeichnis für dieselbe Serie. Es gibt keine verteilte
+Sperre. Der Empfänger installiert keinen Dienst. Für GitHub genügt lesender Zugriff.
+
+## Bedienung
+
+Aus dem freigegebenen Checkout mit absoluten, aufgelösten Pfaden arbeiten.
+Einmalig ein neues Verzeichnis initialisieren. Die lokal festgelegte Startfrist
+von 1 bis 86.400 Sekunden zählt ab der ursprünglichen GitHub-Erstellung und
+muss die Laufzeit des Workflows berücksichtigen. Frühere Läufe bleiben draußen.
+
+```sh
+./scripts/pt -m scripts.ops.scheduled_test_slots_v1 --root "$HOST_ROOT" init --max-start-age-seconds "$MAX_AGE"
+./scripts/pt -m scripts.ops.scheduled_test_slots_v1 --root "$HOST_ROOT" collect --approved-sha "$SHA"
+./scripts/pt -m scripts.ops.scheduled_test_slots_v1 --root "$HOST_ROOT" status
+```
+
+`collect` schreibt nur Aufträge. `serve` fragt im Vordergrund alle 60 Sekunden ab
+und kann Tests starten. `once` mit denselben Argumenten verarbeitet einen Abruf
+und wartet auf die Starter. Beide erfordern eine lokale Betriebsfreigabe.
+
+```sh
+./scripts/pt -m scripts.ops.scheduled_test_slots_v1 --root "$HOST_ROOT" serve \
+  --approved-sha "$SHA" --topology-root "$TOPOLOGY" --ranking-root "$RANKING" \
+  --universe-root "$UNIVERSE" --operator "$OPERATOR" --freigabe-identitaet "$APPROVAL"
+```
+
+## Unterbrechung und Belege
+
+SQLite speichert Quelle, Frist, Slot, Modus, Sitzung, Bindung und Übergänge.
+`QUEUED` kann vor Fristablauf erneut geprüft werden. `EXPIRED` und `BLOCKED`
+starten nicht erneut. Pro Slot schützt eine an den Starter vererbte Dateisperre
+die Ausführung. Ein unklarer Start belegt den Slot auch im Journal.
+Bei erneuter Prüfung ohne Sperrinhaber wird `PREPARING` zu `BLOCKED` und
+`STARTING` zu `UNCERTAIN`. Andere Slots können unabhängig fortfahren.
+
+`reconcile` prüft vorhandene Ergebnisse ohne neuen Start. Falls bei Paper
+noch kein Abschluss vorliegt, kann `resume-paper` nur innerhalb des ursprünglichen
+Fensters mit identischer lokaler Zuordnung fortsetzen. Beide benötigen die
+ursprüngliche Revision und den nachprüfbaren GitHub-Lauf. Bei fehlenden Belegen
+bleibt der Fall offen. Das Journal nicht löschen oder zurücksetzen.
+
+```sh
+./scripts/pt -m scripts.ops.scheduled_test_slots_v1 --root "$HOST_ROOT" reconcile \
+  --approved-sha "$SHA" --run-id "$RUN_ID" --slot "$SLOT"
+./scripts/pt -m scripts.ops.scheduled_test_slots_v1 --root "$HOST_ROOT" resume-paper \
+  --approved-sha "$SHA" --run-id "$RUN_ID" --slot "$PAPER_SLOT" \
+  --operator "$OPERATOR" --freigabe-identitaet "$APPROVAL"
+```
+
+`RETURNED` und `RECONCILED` bestätigen eine zugeordnete Rückmeldung. Den
+Grund separat lesen. Auch ein blockierter Paper-Abschluss oder ein Ende ohne
+Erstfill ist möglich. Weder ein Fill noch Gewinn oder Lernfortschritt folgt daraus.
+
+## Lernkreislauf
+
+Das [Master Runbook](../../runbooks/canonical/PEAK_TRADE_MASTER_RUNBOOK.md),
+die [Betriebsgrenzen](../specs/OPERATING_MODE_LEARNING_BOUNDARIES_V1.md)
+und das [Learning Master Runbook](../evidence/self_learning_original_layers_restoration_v1_2026_11_04/originals/self_learning_master_core_bound.original.txt)
+(Abschnitte 3, 4, 18, 22 und 25) trennen Entscheidung, spätere Messung,
+Attribution, LearningState, Forschung, Optimierung und Anwendung. Die Run-ID
+ist Transportidentität. Sie ersetzt weder Entscheidungszeit noch Messfenster.
+Eine spätere Messung kann dem auslösenden GitHub-Lauf hier nicht vorliegen.
+Die vier Testbelegreihen bleiben getrennt. Es gibt keinen Import historischer
+Paper-Läufe, keine automatische Lernzulassung, keine Änderung an den Lernfenstern,
+keinen Slot 3 und keine Live-, Broker- oder Orderfreigabe.
