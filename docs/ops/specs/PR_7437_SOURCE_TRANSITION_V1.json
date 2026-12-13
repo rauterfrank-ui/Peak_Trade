@@ -1,39 +1,13 @@
 {
   "schema": "peaktrade.exact_source_transition.v1",
-  "pull_request": 7657,
-  "candidate_source_commit": "13bf88ee1f933bf8aa249edf20a0918b563f7006",
+  "pull_request": 7659,
+  "candidate_source_commit": "26a0b1f73791075c9b4bde0a4a25e4865a03cd00",
   "runtime_authorization_effect": "NONE",
-  "operating_delta_sha256": "a68d17c3426729d1ac81454636d3bae7e5bbe05a823f2d0309f9e573f9637eb7",
+  "operating_delta_sha256": "f4f875f3b303da42f9db362cc174ba10e050a7e2d53d774042e30ff95af3a0f2",
   "operating_paths": [
-    "docs/ops/specs/BTC_DEMO_BOUNDED_HOST_V1.md",
-    "docs/ops/specs/BTC_DEMO_BOUNDED_SESSION_CLOSE_V1.md",
-    "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
     "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
-    "docs/system_atlas/policy_projection.py",
-    "scripts/ops/prepared_five_slot_run_v1.py",
-    "scripts/ops/run_btc_demo_bounded_host_v1.py",
-    "src/ops/btc_demo_bounded_host_v1.py",
-    "src/ops/btc_demo_session_control_v1.py",
-    "src/ops/exit_policy_producer_binding_v1/position_episode_binding_v1.py",
-    "tests/ops/test_btc_demo_bounded_host_v1.py",
-    "tests/ops/test_btc_demo_session_close_v1.py",
-    "tests/ops/test_btc_demo_session_control_v1.py",
-    "tests/ops/test_slot3_demo_mark_stream_v1.py",
-    "tests/ops/test_slot3_ranked_xperp_session_v1.py"
+    "src/ops/bounded_peaktrade_system_composition_v1/zkp_paper_continuation_v1.py"
   ],
-  "n1_delta_sha256": "29b76594e8de7cf91dd5222cc29efbb11e8521f7d00e466fc56efc1b95d96e63",
-  "n1_paths": [
-    "docs/ops/specs/BTC_DEMO_BOUNDED_HOST_V1.md",
-    "docs/ops/specs/BTC_DEMO_BOUNDED_SESSION_CLOSE_V1.md",
-    "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
-    "docs/system_atlas/policy_projection.py",
-    "scripts/ops/run_btc_demo_bounded_host_v1.py",
-    "src/ops/btc_demo_bounded_host_v1.py",
-    "src/ops/btc_demo_session_control_v1.py",
-    "tests/ops/test_btc_demo_bounded_host_v1.py",
-    "tests/ops/test_btc_demo_session_close_v1.py",
-    "tests/ops/test_btc_demo_session_control_v1.py",
-    "tests/ops/test_slot3_demo_mark_stream_v1.py",
-    "tests/ops/test_slot3_ranked_xperp_session_v1.py"
-  ]
+  "n1_delta_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "n1_paths": []
 }
