@@ -10,7 +10,7 @@ Nach der Freigabe und Installation auf dem Empfängerhost wird der Lernprozess a
 ./scripts/pt -m scripts.ops.admit_scheduled_learning_v1 --approved-sha "$SHA" --serve
 ```
 
-Der Prozess prüft pro Durchlauf main, den eigenen Commit, die lokale Pausenmarkierung und eine höchstens 180 Sekunden alte erfolgreiche Empfängermeldung. Nach jedem Durchlauf wartet er 60 Sekunden. Er kann keinen Slot starten. Der feste Empfängerpfad und der getrennte Lernspeicher liegen im Benutzerverzeichnis unter `.local/state/peak_trade`. Beide unterstützen eine Datei namens PAUSE für den nächsten Durchlauf. Es gibt keinen Parameter für freie Archive oder Instrumente.
+Der Prozess prüft pro Durchlauf main, den eigenen Commit, die lokale Pausenmarkierung und eine höchstens 180 Sekunden alte erfolgreiche Empfängermeldung. Nach jedem Durchlauf wartet er 60 Sekunden. Er kann keinen Slot starten. Der feste Empfängerpfad und der getrennte Lernspeicher liegen im Benutzerverzeichnis unter `.local&#47;state&#47;peak_trade`. Beide unterstützen eine Datei namens PAUSE für den nächsten Durchlauf. Es gibt keinen Parameter für freie Archive oder Instrumente.
 
 Die ursprüngliche Run-ID stammt aus dem lokalen Journal. GitHub muss den Zeitplanlauf des gebundenen Workflows auf derselben Revision bestätigen. Die [Vorprüfung](../../../scripts/ops/prepare_scheduled_learning_v1.py) verifiziert die vier Identitäten, Aktivierungszeit und Startfrist, lokale Zustimmung, Marktaufnahme, N5, Profile und Ereignisfolgen. Ein erfolgreicher GitHub-Lauf löst die Sessions aus. Erst eine bestätigte Rückkehr oder ein belegter Abgleich macht ihre Ergebnisse prüfbar. Abweichende Revisionen, frühere manuelle Archive, Slot 3 und Live bleiben gesperrt.
 
