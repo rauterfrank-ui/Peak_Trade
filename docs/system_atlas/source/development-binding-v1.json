@@ -9951,5 +9951,61 @@
         "sha256": "d997b990e79eaa32f536dcf52e5d19d289d7c16be68248ff3b60bf6b87722378"
       }
     ]
+  },
+  "prepare_scheduled_learning_v1_source_review": {
+    "pull_request": 7665,
+    "base_commit": "e7fd8fcc9e2fe65b2a1d24a7d27c81b136672fdd",
+    "candidate_source_commit": "51da0cea31ef0e0e76f503e10e26216773aee507",
+    "scope": "Retry the full nonlive path check only when the SQLite rollback file disappears during concurrent commits. Review scheduled Shadow 1 and 4 and Paper 2 and 5 evidence read-only. Keep test evidence excluded from learning and optimization. No change to trade decisions, permits or workflows.",
+    "runtime_authorization_effect": "NONE",
+    "operating_delta_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "n1_delta_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "verification": {
+      "receiver_tests_passed": 49,
+      "learning_preflight_tests_passed": 44,
+      "shadow_paper_owner_tests_passed": 308,
+      "learning_and_governance_tests_passed": 174,
+      "concurrent_temporary_database_writes": 2400,
+      "initial_receiver_readback": "NO_NEW_RUN",
+      "end_to_end_scheduled_series": "NOT_OBSERVED",
+      "learning_ingest": "NOT_ENABLED"
+    },
+    "candidate_files": [
+      {
+        "path": "config/governance/current_law_impact_map_v1/impact_adjudication_v1.json",
+        "before_sha256": "f598737cacf64c4ba36f1c5a9071657efb29d8c31eafd6527c5ce6ffe8cbb1bf",
+        "sha256": "5c0d51fe253050553f681cd7b8e24b855c6dc1a1074a4381f282f0d1190c07bd"
+      },
+      {
+        "path": "docs/ops/runbooks/PREPARE_SCHEDULED_LEARNING_V1.md",
+        "before_sha256": null,
+        "sha256": "5d951bb2b3c07fff8c699f5d712c941ce9196c464e71105c28aa028f06b5c236"
+      },
+      {
+        "path": "docs/system_atlas/source/development-binding-v1.json",
+        "before_sha256": "569cca5c265322d83c7bea2a75117b6a14b7d8c8873c1a3aa38ec94ef28b822a",
+        "sha256": "32165f2428d5e13d7c7fdc22b5c1f5ab06cdca833dd98cff432ef3f12caa27a4"
+      },
+      {
+        "path": "scripts/ops/prepare_scheduled_learning_v1.py",
+        "before_sha256": null,
+        "sha256": "126001b6a476547166c3b1d189e0bb3f452a13ac2420874c8335eb4249364660"
+      },
+      {
+        "path": "scripts/ops/scheduled_test_slots_v1/journal.py",
+        "before_sha256": "d8dc8ea7eda6a344db1651d725274506efc812e0fecbb02174560974f8c469ff",
+        "sha256": "725161956661164b88cfd24f66c12610b70829285e90c83b3e75f4708da37fc2"
+      },
+      {
+        "path": "tests/ops/test_prepare_scheduled_learning_v1.py",
+        "before_sha256": null,
+        "sha256": "4be49471b35c550a4bda40707b2ff02bc6c679f50abede832bbd5f18b44bf17d"
+      },
+      {
+        "path": "tests/ops/test_scheduled_test_slots_v1.py",
+        "before_sha256": "d997b990e79eaa32f536dcf52e5d19d289d7c16be68248ff3b60bf6b87722378",
+        "sha256": "fa74be1440d25d455fc124ff4602a1b84da92e19f8745e942cbe47ec10cd9ead"
+      }
+    ]
   }
 }
