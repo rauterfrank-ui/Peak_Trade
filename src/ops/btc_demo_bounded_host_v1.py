@@ -9,7 +9,10 @@ import re
 import time
 from uuid import uuid4
 
-from src.ops.btc_demo_session_control_v1 import CLOSE_CONFIRMATION_TIMEOUT_SECONDS
+from src.ops.btc_demo_session_control_v1 import (
+    CLOSE_CONFIRMATION_TIMEOUT_SECONDS,
+    SLOT3_TESTNET_DURATION_SECONDS,
+)
 from src.ops.nonlive_write_paths_v1 import require_nonlive_write_paths_v1
 from src.ops.portfolio_capital_reservation_budget_v1.durable_store_v1 import digest
 from src.ops.full_core_live_path_composition_root_v1.natural_enter_cross_session_outcome_closure_v1.retention_v1 import (
@@ -32,9 +35,16 @@ class BtcDemoHostStartV1:
     native_id: str
     action: str = "START_BOUNDED_SLOT3_TESTNET"
     lane_id: str = "LANE_3"
-    duration_seconds: int = 3600
+    duration_seconds: int = SLOT3_TESTNET_DURATION_SECONDS
     close_open_position_at_end: bool = True
     execution_environment: str = "TESTNET"
+
+    @classmethod
+    def from_record_v1(cls, record):
+        # A previously issued start without an explicit duration cannot authorize two hours.
+        if type(record) is not dict or "duration_seconds" not in record:
+            raise ValueError("BTC_DEMO_BOUNDED_START_SCOPE_MISMATCH")
+        return cls(**record)
 
     def digest_v1(self):
         return digest(asdict(self))
@@ -51,7 +61,10 @@ class BtcDemoHostStartV1:
             or self.prepared_config_digest != digest(config)
             or (self.lane_id, self.execution_environment) != ("LANE_3", "TESTNET")
             or type(self.duration_seconds) is not int
-            or self.duration_seconds != 3600
+            or (
+                existing_registration is None
+                and self.duration_seconds != SLOT3_TESTNET_DURATION_SECONDS
+            )
             or self.close_open_position_at_end is not True
             or not math.isfinite(now_unix)
         ):
@@ -72,7 +85,8 @@ class BtcDemoHostStartV1:
             if not issued <= now_unix < expires:
                 raise ValueError("BTC_DEMO_BOUNDED_START_NOT_CURRENT")
         elif (
-            existing_registration.operator_start_digest != self.digest_v1()
+            existing_registration.duration_seconds != self.duration_seconds
+            or existing_registration.operator_start_digest != self.digest_v1()
             or existing_registration.session_id != self.session_id
         ):
             raise ValueError("BTC_DEMO_BOUNDED_ORIGINAL_START_REQUIRED")
@@ -125,7 +139,7 @@ def validate_btc_demo_host_config_v1(config):
 def run_btc_demo_bounded_host_v1(*, runtime, operator_start, clock=time.time, sleep=time.sleep):
     """Run only an explicit start; timeout or unknown evidence retains custody.
 
-    The trading window is fixed at 3600 seconds. A separate bounded tail only
+    The original registration fixes the deadline. A separate bounded tail only
     closes/reconciles; it never extends the window for entries or reversals.
     """
     from src.ops.btc_demo_runtime_v1 import BtcDemoRuntimeV1

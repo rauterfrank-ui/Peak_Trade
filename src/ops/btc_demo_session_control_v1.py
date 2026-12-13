@@ -6,6 +6,8 @@ from hashlib import sha256
 import json
 import re
 
+SLOT3_TESTNET_DURATION_SECONDS = 7200
+_LEGACY_DURATION_SECONDS = 3600
 CLOSE_CONFIRMATION_TIMEOUT_SECONDS = 120
 
 _DIGEST = re.compile(r"[0-9a-f]{64}")
@@ -28,7 +30,7 @@ class BoundedDemoSessionRegistrationV1:
     started_at_utc: str
     operator_start_digest: str
     native_id: str
-    duration_seconds: int = 3600
+    duration_seconds: int = SLOT3_TESTNET_DURATION_SECONDS
     lane_id: str = "LANE_3"
     execution_environment: str = "TESTNET"
 
@@ -41,7 +43,8 @@ class BoundedDemoSessionRegistrationV1:
             or type(self.operator_start_digest) is not str
             or not _DIGEST.fullmatch(self.operator_start_digest)
             or type(self.duration_seconds) is not int
-            or self.duration_seconds != 3600
+            or self.duration_seconds
+            not in (SLOT3_TESTNET_DURATION_SECONDS, _LEGACY_DURATION_SECONDS)
             or (self.lane_id, self.execution_environment) != ("LANE_3", "TESTNET")
             or not isinstance(self.native_id, str)
             or not re.fullmatch(r"[A-Z0-9]+-USD_UM(?:_XPERP)?-[0-9]{6}", self.native_id)
@@ -82,6 +85,9 @@ def validate_session_control_v1(owner, record):
     if record["phase"] == "MANUALLY_CLOSED":
         keys.update(("close_receipt", "manual_close_originals"))
     if set(record) != keys:
+        raise ValueError("BTC_DEMO_SESSION_CONTROL_INVALID")
+    # Never infer a longer window when reloading an existing session.
+    if type(record["registration"]) is not dict or "duration_seconds" not in record["registration"]:
         raise ValueError("BTC_DEMO_SESSION_CONTROL_INVALID")
     registration = BoundedDemoSessionRegistrationV1(**record["registration"])
     registration.validate_v1()
@@ -144,6 +150,8 @@ def register_session_locked_v1(owner, registration, *, expected_head, now_utc):
     if type(registration) is not BoundedDemoSessionRegistrationV1:
         raise ValueError("BTC_DEMO_ORIGINAL_SESSION_REGISTRATION_REQUIRED")
     registration.validate_v1()
+    if registration.duration_seconds != SLOT3_TESTNET_DURATION_SECONDS:
+        raise ValueError("BTC_DEMO_SESSION_REGISTRATION_SCOPE_INVALID")
     if (
         owner._store is None
         or owner._storage_failed

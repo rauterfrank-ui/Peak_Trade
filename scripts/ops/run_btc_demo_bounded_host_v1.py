@@ -22,6 +22,10 @@ from src.ops.btc_demo_bounded_host_v1 import (
     run_btc_demo_bounded_host_v1,
     validate_btc_demo_host_config_v1,
 )
+from src.ops.btc_demo_session_control_v1 import (
+    CLOSE_CONFIRMATION_TIMEOUT_SECONDS,
+    SLOT3_TESTNET_DURATION_SECONDS,
+)
 from src.ops.btc_demo_runtime_v1 import BtcDemoRuntimeV1, configured_demo_bound_v1
 from src.ops.full_core_live_path_composition_root_v1.current_productive_actual_venue_post_baseline_v1 import (
     EXPECTED_BASELINE_ORIGIN_MAIN_SHA,
@@ -87,8 +91,8 @@ def prepare_btc_demo_host_v1(config, *, require_integrated_source=False):
         session_id=config["session_id"],
         config_digest=digest(config),
         repository_sha=config["repository_sha"],
-        duration_seconds=3600,
-        close_confirmation_tail_seconds=120,
+        duration_seconds=SLOT3_TESTNET_DURATION_SECONDS,
+        close_confirmation_tail_seconds=CLOSE_CONFIRMATION_TIMEOUT_SECONDS,
         initial_budget_usdc="25",
         policy_revision=policy.revision,
         source_blockers=blockers,
@@ -159,7 +163,7 @@ def main(argv=None):
         parser.error("--run requires an explicit --operator-start record")
     require_nonlive_write_paths_v1(config["testnet_root"])
     prepare_btc_demo_host_v1(config, require_integrated_source=True)
-    start = BtcDemoHostStartV1(**json.loads(args.operator_start.read_bytes()))
+    start = BtcDemoHostStartV1.from_record_v1(json.loads(args.operator_start.read_bytes()))
     # Recovery validates this same original start against the registered writer.
     if not (
         Path(config["testnet_root"]) / "testnet-state/budget-owner/owner/reservations.sqlite3"

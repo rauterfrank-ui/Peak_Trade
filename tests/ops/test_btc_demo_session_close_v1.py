@@ -98,7 +98,7 @@ def switch_original_demo_position(world, monkeypatch, root, index, recover_at_ex
             "started_at_utc"
         ]
         data["observed_at"] = (
-            datetime.fromisoformat(started) + timedelta(seconds=3600)
+            datetime.fromisoformat(started) + timedelta(seconds=7200)
         ).isoformat()
         monkeypatch.setattr(pretrade_acquisition_v1, "utc_now_iso_v1", lambda: data["observed_at"])
 
@@ -203,7 +203,7 @@ def expired_position(original_testnet_entry, monkeypatch, request, tmp_path):
         )
     host = world["host"]
     registration = host.owner._bounded_demo_session_control["registration"]
-    now = datetime.fromisoformat(registration["started_at_utc"]) + timedelta(seconds=3600)
+    now = datetime.fromisoformat(registration["started_at_utc"]) + timedelta(seconds=7200)
     monkeypatch.setattr(pretrade_acquisition_v1, "utc_now_iso_v1", now.isoformat)
     from src.ops import btc_demo_session_close_v1 as close_owner
 

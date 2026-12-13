@@ -4,20 +4,21 @@ status: preparation
 runtime_authorization_effect: NONE
 ---
 
-# Slot 3: bestätigter Abschluss nach 60 Minuten
+# Bestätigter Abschluss für Slot 3 nach 120 Minuten
 
-Der Nutzer hat für die begrenzte BTC-Demositzung den Abschluss einer dann
-offenen Position mit bestätigter Ausführung gewählt. Diese Vorgabe betrifft
-ausschließlich Slot 3. Die vier Paper-/Shadow-Slots behalten ihre eigenen
-Laufzeiten und festen Instrumentbindungen einschließlich PIEVERSE.
+Am Ende einer neuen Testnet-Sitzung wird eine noch offene Position in
+Slot 3 geschlossen. Der Abschluss verlangt die bestätigte Ausführung.
+Die vier Paper- und Shadow-Slots behalten ihre eigenen Laufzeiten.
 
 Die [Sitzungsregistrierung](../../../src/ops/btc_demo_session_control_v1.py)
-speichert Start, feste Dauer von 3.600 Sekunden und Operationsbezug im
+speichert Start, feste Dauer von 7.200 Sekunden und Operationsbezug im
 ursprünglichen [TESTNET-Budgetwriter](../../../src/ops/btc_demo_budget_owner_v3.py).
 Sie ist Zeitmetadatum und erteilt keine Start- oder Orderfreigabe.
 Sie kann nur vor der ersten Reservierung in einem frischen Writer angelegt
 werden. Nach Ablauf sperrt sie weitere Einstiege und Netto-Wechsel.
-Die Bestätigung zuvor gesendeter Orders bleibt möglich.
+Im anschließenden Fenster von höchstens 120 Sekunden bleiben Schließung
+und Abgleich möglich. Bei Wiederaufnahme zählt die ursprüngliche Frist,
+auch für ältere Registrierungen mit 3.600 Sekunden.
 
 Die [Abschlussvorbereitung](../../../src/ops/btc_demo_session_close_v1.py)
 verlangt den ursprünglichen authentifizierten Positionsepisodenbeleg und
@@ -74,7 +75,7 @@ Restinventar, unzureichende Tiefe und später Widerruf werden gesondert geprüft
 Die gemeinsame Regression umfasst 252 bestandene Prüfungen.
 Alle Schlüssel sind temporäre Testschlüssel; es wurde keine Venueorder gesendet.
 
-Dieser Baustein startet keine Sitzung. Der 60-Minuten-Host, der Abschluss
+Dieser Baustein startet keine Sitzung. Der 120-Minuten-Host, der Abschluss
 einer Sitzung ohne Einstieg, ein eigener Folgeauftrag nach bestätigter
 Teilausführung und die gemeinsame Fünferstaffel mit DDO/GVEF sind damit
 noch nicht als Betriebsstrecke belegt. Eine ungeklärte oder partielle

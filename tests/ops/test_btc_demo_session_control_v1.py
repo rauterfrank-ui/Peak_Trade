@@ -35,14 +35,19 @@ def test_original_writer_retains_start_deadline_and_no_additional_capital(demo_e
         reg, expected_head=host.budget.budget_revision_ref_v1()[1], now_utc=instant.isoformat()
     )
     assert row["registration_digest"] == reg.digest_v1()
-    assert reg.deadline_utc == (instant + timedelta(seconds=3600)).isoformat()
+    assert reg.deadline_utc == (instant + timedelta(seconds=7200)).isoformat()
     result, _ = host.reserve_testnet_entry_v1(
         entry=entry, reads=reads, movement_input=movement, clock=instant.timestamp
     )
     assert result.disposition.value == "ADMITTED"
     before = owner.local_commitment_readback_v1().active_commitment_sum
+    for elapsed in (3600, 7199):
+        monkeypatch.setattr(
+            clock_owner, "utc_now_iso_v1", (instant + timedelta(seconds=elapsed)).isoformat
+        )
+        owner.require_bounded_demo_risk_window_v1()
     monkeypatch.setattr(
-        clock_owner, "utc_now_iso_v1", (instant + timedelta(seconds=3600)).isoformat
+        clock_owner, "utc_now_iso_v1", (instant + timedelta(seconds=7200)).isoformat
     )
     with pytest.raises(ValueError, match="NEW_RISK_WINDOW_CLOSED"):
         owner.require_bounded_demo_risk_window_v1()
@@ -90,7 +95,7 @@ def test_invalid_session_registration_cannot_change_the_original_store(demo_entr
     elif fault == "instrument":
         reg = replace(reg, instrument_id="foreign")
     elif fault == "duration":
-        reg = replace(reg, duration_seconds=7200)
+        reg = replace(reg, duration_seconds=3600)
     elif fault == "environment":
         reg = replace(reg, execution_environment="LIVE")
     elif fault == "future-start":
@@ -107,3 +112,20 @@ def test_invalid_session_registration_cannot_change_the_original_store(demo_entr
             reg, expected_head="0" * 64 if fault == "head" else before[1], now_utc=now.isoformat()
         )
     assert host.budget.budget_revision_ref_v1() == before
+
+
+def test_legacy_registration_retains_its_own_deadline_only_on_readback(demo_entry):
+    from dataclasses import asdict
+    from src.ops.btc_demo_session_control_v1 import validate_session_control_v1
+
+    owner = demo_entry[0].budget.owner
+    reg = replace(registration(demo_entry), duration_seconds=3600)
+    record = dict(registration=asdict(reg), registration_digest=reg.digest_v1(), phase="RUNNING")
+    restored = validate_session_control_v1(owner, record)
+    assert restored.deadline_utc == (demo_entry[4] + timedelta(hours=1)).isoformat()
+    record["registration"]["duration_seconds"] = 7200
+    with pytest.raises(ValueError, match="CONTROL_SCOPE_MISMATCH"):
+        validate_session_control_v1(owner, record)
+    del record["registration"]["duration_seconds"]
+    with pytest.raises(ValueError, match="CONTROL_INVALID"):
+        validate_session_control_v1(owner, record)

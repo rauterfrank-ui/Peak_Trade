@@ -83,7 +83,7 @@ def test_two_flips_from_queued_demo_marks_and_terminal_readback(
             if len(clocks) > 15:
                 pytest.fail("occupied reader did not complete two reversals")
             if venue.net_count >= 2:
-                venue.clock = venue.start + 3600
+                venue.clock = venue.start + 7200
                 return None
             if not self.pending:
                 episode = restore_layered_core_episode_v1(
@@ -135,7 +135,7 @@ def test_two_flips_from_queued_demo_marks_and_terminal_readback(
         if venue.position is None and not venue.net_count:
             venue.mark += venue.direction * venue.initial_mark * Decimal("0.009375")
         if venue.net_count >= 2:
-            venue.clock = max(venue.start + 3600, venue.clock)
+            venue.clock = max(venue.start + 7200, venue.clock)
         if 45 < venue.clock - venue.start < 3500:
             pytest.fail((runtime.root / "bounded-host-progress.json").read_text())
         if venue.clock - venue.start > 3700:
@@ -501,6 +501,8 @@ def test_preparation_renders_event_clock_without_start(runtime_case, tmp_path, m
     receipt = packet["preparation"]
     assert config == dict(runtime.config, schema="btc_demo_bounded_host_preparation.v2")
     assert receipt["config_digest"] == digest(config)
+    assert receipt["duration_seconds"] == 7200
+    assert receipt["close_confirmation_tail_seconds"] == 120
     assert receipt["occupied_market_source"] == "DEMO_PUBLIC_WS_MARK_AND_BOOKS5"
     assert receipt["orders_sent"] == 0 and not receipt["session_started"] and not venue.calls
     assert path.read_text() == original and not runtime.root.exists()

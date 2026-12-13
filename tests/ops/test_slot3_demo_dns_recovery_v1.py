@@ -54,7 +54,7 @@ def test_slot3_dns_outage_after_unconfirmed_demo_submit(runtime_case, monkeypatc
         links = runtime.owner.execution_links_v1()
         assert links and all(row["reconciliation"]["matched"] for row in links.values())
         matched.append(venue.clock)
-        venue.clock = venue.start + 3600
+        venue.clock = venue.start + 7200
 
     result = run_btc_demo_bounded_host_v1(
         runtime=runtime, operator_start=start, clock=lambda: venue.clock, sleep=sleep
