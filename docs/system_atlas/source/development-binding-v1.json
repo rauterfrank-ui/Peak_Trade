@@ -1564,7 +1564,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "6d220bdf8e82d38d4754a5cef7649f9a4a45c4f7f5b210987aa3e212df210e6f"
+      "sha256": "1cd085dc7c5e7b11c4f1a8fdd4583a19ce7244a129dfca822f06fbe4a349724b"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -4734,7 +4734,7 @@
     {
       "path": "src/ops/phase_9_2_wallclock_outcome_telemetry_and_verifier_completeness_binding_v1/terminal_outcome_projection_v1.py",
       "before_sha256": "89cb1564d3f8181c4abd361d96776d0bcdb83a2ec41145e8dab44b541f8cc484",
-      "sha256": "c86db25f71306708e4aa94a506156f39fe6bd5fb4d9c7f3936dba6b4cbdd2950"
+      "sha256": "09d0d81107ceb9a3fd8452e4bd029bec5d4e73ad0a05d8434ceb29adde256891"
     },
     {
       "path": "src/ops/portfolio_capital_reservation_budget_v1/absolute_movement_cost_v1.py",
@@ -7439,7 +7439,7 @@
     {
       "path": "tests/ops/test_ranked_shadow_first_purchase_v1.py",
       "before_sha256": null,
-      "sha256": "62f04de30facb9a3cfc4594c54a0e5ff7e8126f13e6b2d95616cf4b1a4d987de"
+      "sha256": "e96ac000c821f4545c91c160f9e1c2bff9e226518b24eb6c867d9f94075e2da5"
     },
     {
       "path": "tests/ops/test_ranked_shadow_slot4_pre_tick_v1.py",

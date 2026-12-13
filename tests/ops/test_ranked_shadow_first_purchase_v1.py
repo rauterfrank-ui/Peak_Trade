@@ -22,6 +22,14 @@ from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.
 from src.ops.okx_native_instrument_and_mark_price_runtime_binding_fail_closed_v1.i17_shadow_instrument_v1 import (
     RANKED_SWAP_SCOPES,
 )
+from src.ops.phase_9_2_wallclock_outcome_telemetry_and_verifier_completeness_binding_v1 import (
+    aggregate_wallclock_outcome_telemetry_from_cycles_v1 as outcome_totals,
+)
+from src.ops.phase_9_2_wallclock_outcome_telemetry_and_verifier_completeness_binding_v1.terminal_outcome_projection_v1 import (
+    classify_intent_bucket_v1,
+    matching_terminal_outcome_predicates_v1,
+    project_terminal_outcome_class_v1,
+)
 from src.ops.portfolio_capital_reservation_budget_v1.test_phase_limits_v1 import (
     load_slot_entry_budget_v1,
 )
@@ -85,6 +93,23 @@ def test_csop_close_to_flat_then_separately_confirmed_reentry(tmp_path, monkeypa
         again["entry"]["entry_action"] == "REENTRY" and D(again["entry"]["entry_limit_usdc"]) <= 10
     )
     assert closing["fill"]["side"] == reopening["fill"]["side"] != opening["fill"]["side"]
+    totals = outcome_totals(cycles)
+    assert (
+        totals.entry_fill_count,
+        totals.reduce_fill_count,
+        totals.reversal_fill_count,
+        totals.productive_fill_count,
+    ) == (2, 1, 0, 3)
+    assert totals.terminal_outcome_counts["ENTRY_FILL"] == 2
+    assert totals.terminal_outcome_counts["REDUCE_FILL"] == 1
+    assert [c["intended_action"]["intent_action"] for c in (opening, reopening)] == [
+        "FIRST_PURCHASE",
+        "REENTRY",
+    ]
+    detached = deepcopy(reopening)
+    detached["ranked_shadow_first_purchase"]["entry"]["previous_exit_fill_id"] = "foreign"
+    assert classify_intent_bucket_v1(detached) == "NONE"
+
     for c in (closing, reopening):
         f = c["fill"]
         px, qty = D(f["fill_price"]), D(f["quantity_contracts"])
@@ -1825,33 +1850,31 @@ def _check_rotated_global_slot(
             c for c in host_cycles if c.get("ranked_shadow_first_purchase") and c.get("fill_id")
         ]
         assert len(purchases) == (2 if full_window else 1), result.session_result
-        check_clock = (solo or count == 4) and kind == "SWAP" and quote == "USDC"
-        if solo or check_clock:
-            from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.bundle_verifier_v1 import (
-                verify_wallclock_evidence_bundle_v1,
-            )
+        totals = outcome_totals(host_cycles)
+        assert totals.entry_intent_count == totals.entry_fill_count == len(purchases)
+        assert totals.terminal_outcome_counts["ENTRY_FILL"] == len(purchases)
+        from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.bundle_verifier_v1 import (
+            verify_wallclock_evidence_bundle_v1,
+        )
 
-            verification = verify_wallclock_evidence_bundle_v1(
-                evidence_root=root, select_first_typed_shadow_decision=check_clock
-            )
-            assert (
-                verification.verified
-                and not verification.incomplete
-                and verification.verdict == "PASS"
-            ), (verification, result.session_result)
-            if check_clock:
-                assert verification.typed_ddo_requirement_met, verification.ddo_readback
-                assert verification.selected_shadow_decision["lane_id"] == f"LANE_{count}"
-                marks = [
-                    json.loads(line)
-                    for line in (root / "market_data_sequence.jsonl").read_bytes().splitlines()
-                ]
-                for tick in marks:
-                    receipt_path = root.parent / tick["swap_public_facts"]["relative_receipt"]
-                    receipt = json.loads(receipt_path.read_bytes())["book"]
-                    quote_row = tick["price_basis_quote"]
-                    assert quote_row["acquired_at_unix"] == receipt["received_at_unix"]
-                    assert quote_row["body_sha256"] == receipt["sha256"]
+        verification = verify_wallclock_evidence_bundle_v1(
+            evidence_root=root, select_first_typed_shadow_decision=True
+        )
+        assert (
+            verification.verified and not verification.incomplete and verification.verdict == "PASS"
+        ), (verification, result.session_result)
+        assert verification.typed_ddo_requirement_met, verification.ddo_readback
+        assert verification.selected_shadow_decision["lane_id"] == f"LANE_{count}"
+        marks = [
+            json.loads(line)
+            for line in (root / "market_data_sequence.jsonl").read_bytes().splitlines()
+        ]
+        for tick in marks:
+            receipt_path = root.parent / tick["swap_public_facts"]["relative_receipt"]
+            receipt = json.loads(receipt_path.read_bytes())["book"]
+            quote_row = tick["price_basis_quote"]
+            assert quote_row["acquired_at_unix"] == receipt["received_at_unix"]
+            assert quote_row["body_sha256"] == receipt["sha256"]
         if solo:
             if full_window:
                 first, close, again = [c for c in host_cycles if c.get("fill_id")]
@@ -2509,6 +2532,9 @@ def test_ranked_analytical_first_purchase(tmp_path, monkeypatch, scope, short, f
         economic_metrics=state.portfolio.economic_metrics().to_dict(),
     )
     assert proof.ok, proof.blockers
+    totals = outcome_totals(cycles)
+    assert totals.entry_fill_count == totals.productive_fill_count == len(state.fill_ledger)
+    assert totals.terminal_outcome_counts.get("ENTRY_FILL", 0) == len(state.fill_ledger)
     if fault == "hold":
         assert not requests and not state.fill_ledger and not state.ranked_confirmed_entry_budget
         return
@@ -2558,6 +2584,13 @@ def test_ranked_analytical_first_purchase(tmp_path, monkeypatch, scope, short, f
     from src.ops.ranked_shadow_first_purchase_v1 import verify_ranked_first_purchase_v1
 
     cycle = deepcopy(next(c for c in cycles if c.get("fill")))
+    assert cycle["intended_action"]["intent_action"] == "FIRST_PURCHASE"
+    assert classify_intent_bucket_v1(cycle) == "ENTRY"
+    assert project_terminal_outcome_class_v1(cycle) == "ENTRY_FILL"
+    assert matching_terminal_outcome_predicates_v1(cycle) == ["ENTRY_FILL"]
+    if fault is None:
+        _check_invalid_shadow_purchase(cycle)
+
     if scope.native_id == "CSOPSKHYNIX2L-USDT-SWAP":
         mark = D(fill["mark_price"])
         tick = D(assignment.instrument.tick_size)
@@ -2718,6 +2751,46 @@ def test_ranked_card_sources_gate_first_confirmation(tmp_path, monkeypatch, base
                 sha256((directory / (label + ".json")).read_bytes()).hexdigest()
                 == receipt["sha256"]
             )
+
+
+def _check_invalid_shadow_purchase(cycle):
+    from copy import deepcopy
+    from src.ops.phase_9_2_wallclock_outcome_telemetry_and_verifier_completeness_binding_v1.outcome_completeness_verifier_v1 import (
+        assert_summary_internal_invariants_v1,
+    )
+
+    for owner, key, value in (
+        (None, "soph_simulated_first_purchase", {"status": "FILLED"}),
+        (None, "ranked_shadow_reversal", {"status": "FILLED"}),
+        (None, "ranked_shadow_exit", {"status": "FILLED"}),
+        (None, "live_authorized", True),
+        (None, "orders_authorized", True),
+        (None, "execution_class", "PAPER"),
+        (None, "ranked_shadow_first_purchase", None),
+        ("ranked_shadow_first_purchase", "status", "BLOCKED"),
+        ("ranked_shadow_first_purchase", "lane_id", "LANE_2"),
+        ("ranked_shadow_first_purchase", "fill_id", "foreign"),
+        ("intended_action", "intent_id", "foreign"),
+        ("intended_action", "safety_blocked", True),
+        ("intended_action", "intended_quantity_unit", "CONTRACTS"),
+        ("intended_action", "quantity_source", "foreign"),
+        ("intended_action", "intent_action", "REENTRY"),
+        ("fill", "session_id", "foreign"),
+        ("fill", "decision_id", "foreign"),
+        ("fill", "quantity_contracts", "0"),
+        ("fill", "opening_envelope_digest", "foreign"),
+    ):
+        changed = deepcopy(cycle)
+        (changed[owner] if owner else changed)[key] = value
+        assert classify_intent_bucket_v1(changed) == "NONE", (owner, key)
+        assert matching_terminal_outcome_predicates_v1(changed) == ["SIMULATED_FILL_OTHER"]
+        assert project_terminal_outcome_class_v1(changed) == "SIMULATED_FILL_OTHER"
+        assert "FILL_COUNT_SUM_MISMATCH" in assert_summary_internal_invariants_v1(
+            outcome_totals([changed])
+        )
+    missing = dict(cycle, fill=None, fill_id=None)
+    assert classify_intent_bucket_v1(missing) == "NONE"
+    assert outcome_totals([missing]).entry_intent_count == 0
 
 
 @pytest.mark.parametrize("base", ["UP", "PIEVERSE"])
