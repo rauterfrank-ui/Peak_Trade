@@ -894,7 +894,155 @@ def test_prepared_slot4_g17_survives_deferred_entry(
     )
 
 
-def check_slot4_deferred_minute(root, path, assigned, row, now):
+@pytest.mark.parametrize("kind,quote", [("SWAP", "USDT"), ("XPERP", "USD")])
+def test_independent_slot1_g17_survives_deferred_entry(tmp_path, monkeypatch, kind, quote):
+    _check_rotated_global_slot(
+        tmp_path,
+        monkeypatch,
+        1,
+        kind,
+        quote,
+        "USDT" if kind == "SWAP" else "USDC",
+        solo=True,
+        deferred_minute=True,
+    )
+
+
+def test_slot1_deferred_close_respects_binding_readback_and_real_gap(tmp_path):
+    from src.ops.ranked_slot_run_source_v1 import RankedRunSlotV1
+    from src.ops.wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_hardening_v2.hardening_cycle_bridge_v2 import (
+        _retain_slot1_close_on_card_failure,
+    )
+    from trading.market_state.distinct_market_observation_acceptor_v1 import (
+        ObservationTransportMetadataV1,
+    )
+    from trading.master_v2.canonical_volatility_typed_runtime_producer_scaffold_v1 import (
+        CanonicalVolatilityTypedRuntimeProducerScaffoldV1,
+        REQUIRED_PRICE_OBSERVATIONS,
+    )
+
+    identity = dict(venue="OKX", canonical_instrument_id="test", venue_instrument_id="TEST-SWAP")
+    producer = CanonicalVolatilityTypedRuntimeProducerScaffoldV1.create(**identity)
+    state = SimpleNamespace(
+        session_id="solo",
+        instrument_id="test",
+        venue_instrument_id="TEST-SWAP",
+        ranked_card_history_pending=True,
+        typed_volatility_cmc_binding_host=SimpleNamespace(producer=producer),
+    )
+    assigned = RankedRunSlotV1(
+        lane_id="LANE_1",
+        global_assignment=True,
+        independent_shadow_session="solo",
+        selection=SimpleNamespace(
+            instrument_id="test", venue_native_id="TEST-SWAP", integrity_digest="selection"
+        ),
+        instrument=None,
+        universe_id="universe",
+        transition_id="transition",
+    )
+    entry = SimpleNamespace(
+        assignment=assigned, transport=SimpleNamespace(venue_instrument_id="TEST-SWAP")
+    )
+    start = 1_700_004_000.0
+
+    def retain(index=0, *, offset=60.1, venue="OKX", source="solo"):
+        minute = start + 60 * index
+        market = SimpleNamespace(
+            receipt_path=tmp_path / source / str(index) / "market.json",
+            market_event_unix=minute + offset,
+        )
+        return _retain_slot1_close_on_card_failure(
+            state,
+            entry,
+            "solo",
+            market,
+            venue=venue,
+            minute=minute,
+            mark=2 + index % 3 / 100,
+            transport=ObservationTransportMetadataV1(
+                receive_time=minute + 60.2, wallclock_now=minute + 60.2
+            ),
+        )
+
+    assert retain() is None
+    state.ranked_card_history_pending = False
+    for other in (
+        replace(assigned, global_assignment=False),
+        replace(assigned, independent_shadow_session="foreign"),
+        replace(assigned, lane_id="LANE_4", prepared_slot4_session="solo"),
+    ):
+        entry.assignment = other
+        assert retain() is None
+    entry.assignment = assigned
+    for invalid in (dict(offset=59), dict(offset=61), dict(venue="wrong"), dict(source="foreign")):
+        with pytest.raises(ValueError, match="SLOT1_DEFERRED_CLOSE_BINDING_MISMATCH"):
+            retain(**invalid)
+    assert producer.history.observation_count_prices == 0
+    producer.persistence_path = tmp_path / "history.json"
+    first = retain()
+    assert retain()["outcome"] == "DUPLICATE_NOOP"
+    restored = producer.restore_from_persistence_v1(persistence_path=producer.persistence_path)
+    assert restored.history.history_digest == first["history_digest"]
+    assert restored.history.observation_count_prices == 1
+    state.typed_volatility_cmc_binding_host.producer = restored
+    # Leave minute 1 genuinely absent. No exchange candle may be substituted.
+    restored.persistence_path = None
+    for i in range(2, REQUIRED_PRICE_OBSERVATIONS):
+        assert retain(i)["outcome"] == "WARMUP"
+    assert retain(REQUIRED_PRICE_OBSERVATIONS)["outcome"] == "HISTORY_GAP_REJECTED"
+    assert restored.output_port_v1().estimate is None
+    restored.persistence_path = tmp_path / "history.json" / "invalid-child"
+    with pytest.raises(ValueError, match="SLOT1_DEFERRED_CLOSE_PERSISTENCE_REJECTED"):
+        retain(REQUIRED_PRICE_OBSERVATIONS + 1)
+
+
+def check_slot1_card_transport(root, path, assigned, row, now):
+    from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.eea_public_md_transport_v1 import (
+        EeaPublicMdTransportError,
+    )
+    from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.network_boundary_guard_v1 import (
+        NetworkBoundaryError,
+    )
+
+    class Interrupted(RecordedQuotes):
+        error = None
+
+        def get_json(self, path, query):
+            if self.error and path.endswith("mark-price-candles"):
+                raise self.error("interrupted")
+            return super().get_json(path, query)
+
+    start = now + (60 - now % 60) - 0.3
+    for error in (OSError, EeaPublicMdTransportError, NetworkBoundaryError):
+        quotes = Interrupted(assigned.instrument, start)
+        step, cycles, state, _, move = prepare_ranked_entry(
+            root / error.__name__,
+            path,
+            assigned,
+            row,
+            short=False,
+            start=start,
+            price=D("2"),
+            move=D("0.01"),
+            transport=quotes,
+        )
+        quotes.mark = D("2")
+        step(0)
+        history = state.typed_volatility_cmc_binding_host.producer.history
+        before = history.records[-1].event_time.unix_seconds
+        quotes.error = error
+        quotes.now += 0.5
+        quotes.mark += move
+        with pytest.raises(error, match="interrupted"):
+            step(1)
+        assert history.records[-1].event_time.unix_seconds == before + (
+            0 if error is NetworkBoundaryError else 60
+        )
+        assert len(cycles) == 1 and not state.fill_ledger and state.card_confirmation is None
+
+
+def check_deferred_minute(root, path, assigned, row, now):
     class DelayedCandle(RecordedQuotes):
         delay = False
 
@@ -932,6 +1080,16 @@ def check_slot4_deferred_minute(root, path, assigned, row, now):
     added = producer.history.records[-1]
     assert added.event_time.unix_seconds == before.event_time.unix_seconds + 60
     assert added.mark_price == 2 and added.receive_time == quotes.now
+    if assigned.lane_id == "LANE_1":
+        assert missed.finalized_pt1m_emitted
+        receipt = missed.labels["deferred_card"]["slot1_g17_close"]
+        assert receipt["outcome"] == "PRODUCED"
+        assert receipt["sample_digest"] == added.sample_digest
+        assert receipt["history_digest"] == producer.history.history_digest
+        assert receipt["minute_open_unix"] == added.event_time.unix_seconds
+        assert receipt["known_at_unix"] == added.receive_time
+        assert receipt["selection_digest"] == assigned.selection.integrity_digest
+        assert state.cycle_index == first.bridge_cycle["cycle_index"]
     quotes.delay = False
     quotes.now += 0.2
     quotes.mark += move
@@ -946,11 +1104,23 @@ def check_slot4_deferred_minute(root, path, assigned, row, now):
         quotes.mark = D("2") + (j if j < 8 else 16 - j) * move
         step(j)
     opening, switch = [c for c in cycles if c.get("fill_id")]
-    assert opening["ranked_shadow_first_purchase"]["entry"]["lane_id"] == "LANE_4"
+    assert opening["ranked_shadow_first_purchase"]["entry"]["lane_id"] == assigned.lane_id
     assert switch["ranked_shadow_reversal"]["previous_fill_id"] == opening["fill_id"]
     assert switch.get("instrument_card_entry_review") is None
     assert switch["canonical_volatility_typed_binding"]["producer_outcome"] == "PRODUCED"
     assert producer.history.records[-1] == added
+    # Reuse of the previous estimate can hide a missing minute until the next close.
+    quotes.now = start + 60.6
+    quotes.mark -= move
+    following = step(17)
+    assert (
+        following.bridge_cycle["canonical_volatility_typed_binding"]["producer_outcome"]
+        == "PRODUCED"
+    )
+    assert producer.history.records[-2] == added
+    assert (
+        producer.history.records[-1].event_time.unix_seconds == added.event_time.unix_seconds + 60
+    )
 
 
 def _check_rotated_global_slot(
@@ -1324,6 +1494,12 @@ def _check_rotated_global_slot(
     )
     assert admit(prepared_path, now)["--ranked-slot-config"] == str(prepared_path)
     path = prepared_path
+    if count == 1 and solo and deferred_minute:
+        assigned = selection.read_ranked_run_slot_v1(json.loads(path.read_bytes()))
+        assert assigned.independent_shadow_session == session_id
+        if kind == "SWAP":
+            check_slot1_card_transport(tmp_path / "interrupted", path, assigned, row, now)
+        return check_deferred_minute(tmp_path / "deferred", path, assigned, row, now)
     if count == 4:
         profile = json.loads(path.read_bytes())
         assigned = selection.read_ranked_run_slot_v1(profile)
@@ -1338,7 +1514,7 @@ def _check_rotated_global_slot(
             with pytest.raises(ValueError, match="SLOT4_PREPARED_POSITION_BINDING_MISMATCH"):
                 selection.read_ranked_run_slot_v1(wrong)
         if deferred_minute:
-            return check_slot4_deferred_minute(tmp_path / "deferred", path, assigned, row, now)
+            return check_deferred_minute(tmp_path / "deferred", path, assigned, row, now)
         if restart_cut is not None:
             return check_slot4_process_restart(
                 tmp_path, path, assigned, row, now, monkeypatch, restart_cut
