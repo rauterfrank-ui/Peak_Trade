@@ -152,6 +152,21 @@ def _typed_cycle_market_time(
         or not receive <= available <= decided
     ):
         raise ValueError("DDO_MARKET_DECISION_CLOCK_INVALID")
+    if ws:
+        from src.ops.peak_trade_public_market_data_runtime_v1.freshness_v1 import (
+            classify_live_mark_price_freshness_v1,
+        )
+
+        facts = mark["swap_public_facts"]
+        index_event = facts["index_event_ts_unix"]
+        if not (
+            index_event <= event
+            and index_event <= facts["index_receive_ts_unix"] <= receive
+            and classify_live_mark_price_freshness_v1(
+                age_seconds=available - index_event
+            ).publishable
+        ):
+            raise ValueError("DDO_WS_INDEX_CLOCK_INVALID")
     if (
         event != mark["event_ts_unix"]
         or receive != mark["mark_receive_ts_unix"]

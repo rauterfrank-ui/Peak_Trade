@@ -425,7 +425,9 @@ def main(argv=None):
     commands.add_parser("stop")
     launch = commands.add_parser("start")
     launch.add_argument(
-        "--websocket", action="store_true", help="Nur Slot 1 über öffentliche Mark- und Buchkanäle"
+        "--websocket",
+        action="store_true",
+        help="Nur Slot 1 über öffentliche Mark-, Buch- und Indexkanäle",
     )
     launch.add_argument("--operator", required=True)
     launch.add_argument("--freigabe-identitaet", required=True)

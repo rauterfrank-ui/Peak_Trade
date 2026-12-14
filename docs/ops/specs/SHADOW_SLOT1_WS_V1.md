@@ -1,6 +1,6 @@
 # Shadow 1 mit eigenem öffentlichem WebSocket
 
-Stand 14.12.2026 · Basis 7bd503af7151 · Lokale Integration ohne Betriebsfreigabe
+Stand 14.12.2026 · Basis 450ce8323 · Lokale Integration ohne Betriebsfreigabe
 
 ## Geltungsbereich
 
@@ -22,25 +22,32 @@ Es gibt keinen gemeinsamen Preisverteiler mit Shadow 4, Paper 2 oder 5 oder Test
 
 1. Erst nach Freigabeverbrauch, Sitzungssperre und Öffnung des erlaubten Transports
    beginnt bei der ersten Marktaufnahme der eigene Empfänger. Sein einziges Ziel
-   ist der öffentliche EEA-Endpunkt `wss://wseea.okx.com:8443/ws/v5/public`.
-   Weiterleitungen, private Abonnements und Demoverbindungen sind nicht vorgesehen.
-   Beide Kanäle brauchen die Bestätigung derselben Verbindung für das gewählte Instrument.
-2. Der Empfänger führt den letzten gültigen Buchstand und den letzten Mark.
-   Beim Mark-Empfang ordnet er nur ein bereits empfangenes, zeitlich passendes
-   Buch zu. Ein später eintreffendes Buch verändert das Paar nicht. Der Abnehmer
-   liest pro Beobachtung höchstens das jüngste vollständige Paar. Zwischenstände
-   werden nicht als zusätzliche Entscheidungen oder als lückenloser Tickstrom archiviert.
+   ist der öffentliche EEA-Endpunkt `wss://wseea.okx.com/ws/v5/public` auf Port 443.
+   Die Portwahl gilt nur für diesen Client. Mark und Buch beziehen sich auf die
+   native Kontrakt-ID. Der Kanal `index-tickers` verwendet die Index-ID aus dem
+   Feld `uly` des Instrumenteninventars. Diese muss mit Basis- und Quotewährung
+   der Auswahl übereinstimmen. Alle drei Bestätigungen müssen zur gleichen Verbindung
+   gehören. Bei abweichender Identität wird die Aufnahme gesperrt.
+2. Buch und Index verfügen über getrennte, auf jeweils 256 Nachrichten begrenzte
+   Speicher. Beim Mark-Empfang wählt der Client je Quelle das jüngste bereits bekannte
+   Ereignis, dessen Börsenzeit höchstens der Mark-Zeit entspricht. Weder eine spätere
+   Nachricht noch ein identisches Duplikat kann eine frühere Aufnahme aktualisieren.
+   Fehlende oder zu alte Daten sperren die Zuordnung. Der Abnehmer prüft die Frische
+   bei der Entnahme erneut. Zwischenstände sind keine zusätzlichen Handelsentscheidungen.
 3. Der [Marktdatenabruf](../../../src/ops/ranked_swap_shadow_observation_v1.py)
    erhält den Bewertungspreis aus markPx und bis zu fünf Preisstufen samt nativen Mengen
-   je Buchseite aus books5. Index, gegebenenfalls Funding, Open Interest und
+   je Buchseite aus books5. Der Indexpreis idxPx bleibt im Marktkontext separat.
+   Die USDC-Umrechnung bei der Bewertung hat einen eigenen Zweck und Zeitbezug.
+   Für die laufende Aufnahme bleiben gegebenenfalls Funding, Open Interest und
    24-Stunden-Volumen bleiben beim bestehenden REST-Abruf. Die gemeinsame Frist
    von fünf Sekunden und die separaten Funding-Regeln bleiben bestehen.
    Bei Fristablauf verwirft die Sitzung die Aufnahme und setzt Bestätigungen zurück.
-   Ein früher Timeout beim Index bleibt deshalb möglich.
+   Auch beim ersten verbliebenen REST-Abruf kann die Frist ablaufen. Die Vorbereitung,
+   G17-Historie, Währungsumrechnung und spätere O4-Messung behalten ihre REST-Quellen.
 4. Eine neue Mark-Ereigniszeit ist erforderlich. Gleiche identische Nachrichten
    erneuern den Empfangszeitpunkt nicht. Konflikte, Rückläufe und Verbindungsabbruch
    sperren die Quelle. Ein Verbindungsverlust beendet diesen Pfad ohne automatischen
-   Wiederanschluss oder REST-Ersatz für Mark und Buch. Ein erneuter Start braucht
+   Wiederanschluss oder REST-Ersatz für die drei Kanäle. Ein erneuter Start braucht
    eine neue gültige Sitzung. Die bestehende Entscheidung über Zeitlücken bleibt
    bei der Sitzung. Die Socket-Zeitlimits von drei Sekunden für den Aufbau und acht
    Sekunden beim Lesen sind technische Grenzwerte, keine Marktfrische oder Haltedauer.
@@ -49,7 +56,9 @@ Es gibt keinen gemeinsamen Preisverteiler mit Shadow 4, Paper 2 oder 5 oder Test
    Das Sitzungsmanifest bindet die Verbindungsgeneration. Die Netzwerkbestätigung
    enthält zusätzlich Ziel, Kanäle und Verbindungs-ID. Der Marktdatensatz bindet die
    SHA-256-Prüfsumme der Empfangsbelege. Der Leser prüft die Originalbytes, die
-   Auswahl, beide Abonnementbestätigungen, Mark und Buchpreise.
+   Auswahl, alle Abonnementbestätigungen, Mark, Buch und Index. Der Indexpreis,
+   seine Börsenzeit und sein Empfang sind zusätzlich im jeweiligen Marktdatensatz
+   gebunden. Der DDO-Leser prüft das Alter bei Verfügbarkeit der Eingaben.
 6. G17, Dynamic Scope, N1 und Double Play verwenden weiterhin die bestehenden Regeln.
    Die Eintrittsprüfung bindet den ursprünglichen Mark an die Auswahl und Cap24.
    Erstkauf und simulierte Ausführung verwenden die ursprünglichen Buchmengen.
@@ -65,13 +74,25 @@ Die [Integrationstests](../../../tests/ops/test_shadow_slot1_ws_v1.py) speisen
 deterministische Kanalnachrichten in den tatsächlichen Sitzungsablauf ein. Der
 XPERP-Fall prüft die Richtungsumkehr. Der SWAP-Fall prüft über zwei Stunden simulierte
 Zeit 800 Zyklen mit Einstieg, Zeitausstieg und erneutem Einstieg. Beide verlangen
-einen gültigen typisierten DDO-Beleg. Eine nachträgliche Änderung des Buchs muss
+einen gültigen typisierten DDO-Beleg. Eine nachträgliche Änderung des Buchs oder Index muss
 die erneute Prüfung sperren. Der Handshake-Test verwendet die echte Clientbibliothek
 mit einem lokalen Socketpaar anstelle von TCP und TLS.
 
 `./scripts/pt -m pytest -q tests/ops/test_shadow_slot1_ws_v1.py`
 
 Die [Offline-Vergleichsprüfung](SHADOW_WS_OFFLINE_V1.md) bleibt ein eigener Test.
-Vor einem automatischen Einsatz sind echte Kanalbestätigungen, TLS, Empfangsalter,
-Fristabläufe je REST-Quelle und die Rückgabe einer autorisierten Sitzung zu prüfen.
-Bis dahin ist kein Geschwindigkeitsgewinn im Betrieb nachgewiesen.
+
+## Öffentliche Stichproben am 14.12.2026
+
+Die getrennten Prüfungen im Speicher verwendeten den von Slot 1 ausgewählten
+Kontrakt ACT-USD_UM_XPERP-310704 und dessen Index ACT-USD. Beide Namen sind
+Beispieldaten. Der erste Empfangstest ergab in 25 Sekunden 122 vollständige
+Kombinationen bei 125 Mark-Nachrichten. 22 nutzten einen früheren Buchstand,
+eine einen früheren Indexstand. Diese Fälle dürfen sich überschneiden.
+
+Im zusätzlichen 15-Sekunden-Test mit der endgültigen Entnahmeprüfung lagen für
+70 von 75 Mark-Nachrichten vollständige Kombinationen vor. 47 davon wurden
+im Abfragetakt entnommen und ihre Kanalbelege geprüft. Die Stichproben umfassten
+keine Orders, keine laufende Sitzung und keinen Lernwriter. Die getrennten
+Integrationstests verwenden simulierte Daten. Ein zweistündiger automatisierter
+Betrieb einschließlich der verbleibenden REST-Abrufe ist damit noch nicht belegt.

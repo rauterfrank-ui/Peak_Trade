@@ -1,7 +1,8 @@
-"""One public mark/books5 connection per explicitly selected Shadow 1 session."""
+"""One public mark/books5/index connection per explicitly selected Shadow 1 session."""
 
 from __future__ import annotations
 
+from collections import deque
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -12,7 +13,10 @@ from threading import Condition, Thread
 from time import time, monotonic
 from uuid import uuid4
 
-from src.ops.peak_trade_public_market_data_runtime_v1.constants_v1 import EEA_PUBLIC_WS_BASE
+from src.ops.peak_trade_public_market_data_runtime_v1.constants_v1 import (
+    PUBLIC_V1_BEST_BID_ASK_MAX_AGE_SECONDS,
+    PUBLIC_V1_MARK_PRICE_MAX_AGE_SECONDS,
+)
 from src.ops.bounded_peaktrade_system_composition_v1.paper_market_liquidity_v1 import (
     PaperBookV1,
     _decimal,
@@ -23,8 +27,18 @@ from src.ops.okx_native_instrument_and_mark_price_runtime_binding_fail_closed_v1
     ranked_shadow_scope_v1,
 )
 
+# Only this starter uses the standard TLS port. Other transports own their bindings.
+EEA_PUBLIC_WS_BASE = "wss://wseea.okx.com/ws/v5/public"
+INDEX = "index-tickers"
 MARK = "mark-price"
 BOOK = "books5"
+CHANNELS = {"mark": MARK, "book": BOOK, "index": INDEX}
+MAX_AGE = {
+    BOOK: PUBLIC_V1_BEST_BID_ASK_MAX_AGE_SECONDS,
+    INDEX: PUBLIC_V1_MARK_PRICE_MAX_AGE_SECONDS,
+    MARK: PUBLIC_V1_MARK_PRICE_MAX_AGE_SECONDS,
+}
+HISTORY_LIMIT = 256
 _ACTIVE = ContextVar("independent_shadow1_ws", default=None)
 
 
@@ -83,7 +97,10 @@ def _row(data, channel, native):
                 and all(isinstance(level, list) and len(level) >= 2 for level in row[side])
             )
     else:
-        _decimal(row["markPx"], positive=True)
+        field = "idxPx" if channel == INDEX else "markPx"
+        _require(
+            isinstance(row.get(field), str) and isfinite(float(_decimal(row[field], positive=True)))
+        )
     return row
 
 
@@ -94,6 +111,7 @@ class Push:
     path: str
     received: float
     event_ms: int
+    received_mono: float
     url: str = EEA_PUBLIC_WS_BASE
 
 
@@ -107,7 +125,7 @@ def require_ws_environment():
     )
     from websocket import create_connection
 
-    _require(EEA_PUBLIC_WS_BASE == "wss://wseea.okx.com:8443/ws/v5/public")
+    _require(EEA_PUBLIC_WS_BASE == "wss://wseea.okx.com/ws/v5/public")
     _require(not assert_no_okx_credentials_in_env_v1() and not assert_proxy_policy_fail_closed_v1())
     assert_http_client_proxy_env_clean_v1()
     return create_connection
@@ -137,6 +155,9 @@ class Slot1Stream:
         )
         self.bound = bound
         self.native = bound.instrument.native_id
+        self.index_id = f"{slot.instrument.base_currency}-{slot.instrument.quote_currency}"
+        self.inventory_index = None
+        self.history = {ch: deque(maxlen=HISTORY_LIMIT) for ch in (BOOK, INDEX)}
         self.generation = uuid4().hex
         self.connect, self.clock = connect, clock
         self.cv = Condition()
@@ -147,9 +168,25 @@ class Slot1Stream:
         self.pair = None
         self.last = 0
 
+    def bind_inventory(self, payload):
+        (row,) = payload["data"]
+        _require(
+            payload.get("code") == "0"
+            and row["instId"] == self.native
+            and row["instType"] == self.bound.instrument.instrument_type
+            and row["uly"] == self.index_id
+            and self.thread is None
+        )
+        self.inventory_index = row["uly"]
+
+    def target(self, channel):
+        return self.index_id if channel == INDEX else self.native
+
     def start(self, slot, session):
         _require(
             not self.closed
+            and self.inventory_index == self.index_id
+            and self.index_id == f"{slot.instrument.base_currency}-{slot.instrument.quote_currency}"
             and self.bound is ranked_shadow_scope_v1()
             and session == self.bound.session
             and slot.reference() == self.bound.assignment.reference()
@@ -177,6 +214,7 @@ class Slot1Stream:
             generation=self.generation,
             component=self.bound.component,
             native=self.native,
+            index_id=self.index_id,
             connection=self.connection,
             acknowledged=sorted(self.acks),
             failure=type(self.error).__name__ if self.error is not None else None,
@@ -196,7 +234,9 @@ class Slot1Stream:
                 self.sock = sock
             _require(sock.getstatus() == 101)
             sock.send(
-                json.dumps(dict(op="subscribe", args=[_arg(c, self.native) for c in (MARK, BOOK)]))
+                json.dumps(
+                    dict(op="subscribe", args=[_arg(c, self.target(c)) for c in CHANNELS.values()])
+                )
             )
             sock.settimeout(8)
             while not self.closed:
@@ -216,22 +256,27 @@ class Slot1Stream:
                 sock.close()
 
     def _ingest(self, raw, received):
+        received_mono = monotonic()
         data = _decode(raw)
         arg = data.get("arg")
-        _require(isinstance(arg, dict) and arg.get("channel") in (MARK, BOOK))
+        _require(isinstance(arg, dict) and arg.get("channel") in CHANNELS.values())
         channel = arg["channel"]
         if "event" in data:
-            connection = _ack(data, channel, self.native)
+            connection = _ack(data, channel, self.target(channel))
             _require(channel not in self.acks and self.connection in (None, connection))
             self.connection = connection
             self.acks[channel] = (raw, received)
             return
         _require(channel in self.acks and self.acks[channel][1] <= received)
-        row = _row(data, channel, self.native)
+        row = _row(data, channel, self.target(channel))
         inst = self.instrument
         _require(
-            row.get("instType", inst.instrument_type if channel == BOOK else None)
-            == inst.instrument_type
+            (channel == INDEX and "instType" not in row)
+            or (
+                channel != INDEX
+                and row.get("instType", inst.instrument_type if channel == BOOK else None)
+                == inst.instrument_type
+            )
         )
         event = _timestamp(row)
         _require(event / 1000 <= received and isfinite(received))
@@ -247,12 +292,33 @@ class Slot1Stream:
             if event == previous.event_ms:
                 _require(data == previous.payload)
                 return
-        push = Push(raw.encode(), data, channel, received, event)
+        push = Push(raw.encode(), data, channel, received, event, received_mono)
         self.latest[channel] = push
-        if channel == MARK and BOOK in self.latest:
-            book = self.latest[BOOK]
-            if book.event_ms <= event and book.received <= received:
-                self.pair = {"book": book, "mark": push}
+        # Snapshot on Mark arrival only. A later receipt can never repair this Mark.
+        for ch, history in self.history.items():
+            while history and received - history[0].event_ms / 1000 > MAX_AGE[ch]:
+                history.popleft()
+        if channel != MARK:
+            if received - event / 1000 <= MAX_AGE[channel]:
+                self.history[channel].append(push)
+            return
+        self.pair = None
+        if received - event / 1000 > MAX_AGE[MARK]:
+            return
+        candidate = {"mark": push}
+        for name, ch in (("book", BOOK), ("index", INDEX)):
+            match = next(
+                (
+                    x
+                    for x in reversed(self.history[ch])
+                    if x.event_ms <= event and x.received <= received
+                ),
+                None,
+            )
+            if match is None:
+                return
+            candidate[name] = match
+        self.pair = candidate
 
     def take(self, window):
         with self.cv:
@@ -262,17 +328,35 @@ class Slot1Stream:
                 if self.pair and self.pair["mark"].event_ms > self.last:
                     pair = self.pair
                     self.last = pair["mark"].event_ms
+                    now = self.clock()
+                    if any(
+                        not p.received <= now <= p.event_ms / 1000 + MAX_AGE[p.path]
+                        for p in pair.values()
+                    ):
+                        continue
                     for name, push in pair.items():
-                        window.observe_event(name, push.event_ms / 1000, push.received, monotonic())
+                        window.observe_event(
+                            name, push.event_ms / 1000, push.received, push.received_mono
+                        )
                     return pair
                 if not self.cv.wait(remaining):
                     raise CaptureExpired()
+
+    @staticmethod
+    def snapshot_evidence(market):
+        index = market.source_observations["index"]
+        return dict(
+            index_price=market.index,
+            index_event_ts_unix=index.event_ms / 1000,
+            index_receive_ts_unix=index.received,
+            ws_receipts_sha256=sha256(market.receipt_path.read_bytes()).hexdigest(),
+        )
 
     def receipt(self, push):
         ack, at = self.acks[push.path]
         return dict(
             path=push.path,
-            query=_arg(push.path, self.native),
+            query=_arg(push.path, self.target(push.path)),
             endpoint=push.url,
             received_at_unix=push.received,
             sha256=sha256(push.body).hexdigest(),
@@ -375,7 +459,12 @@ def verify_tick(root, tick, session):
     kind = {"linear_dated_future": "FUTURES", "linear_perpetual": "SWAP"}[contract]
     expected = swap_queries_v1(native, f"{base}-{quote}", instrument_type=kind)
     _require(expected.keys() == receipts.keys() == facts["source_sha256"].keys())
-    for name in expected.keys() - {"mark", "book"}:
+    index_id = f"{base}-{quote}"
+    _require(
+        session["slot1_ws_index"] == index_id
+        and tick["canonical_instrument_id"] == session["canonical_instrument_id"]
+    )
+    for name in expected.keys() - CHANNELS.keys():
         r = receipts[name]
         _require(
             (r["path"], r["query"]) == expected[name]
@@ -384,7 +473,7 @@ def verify_tick(root, tick, session):
             == sha256(read(name + ".json")).hexdigest()
         )
     rows = {}
-    for label, channel in (("mark", MARK), ("book", BOOK)):
+    for label, channel in CHANNELS.items():
         r = receipts[label]
         _require(
             r["generation"] == session["slot1_ws_generation"]
@@ -392,7 +481,22 @@ def verify_tick(root, tick, session):
             and r["component"] == session["ranked_shadow_component"]
             and r["sha256"] == facts["source_sha256"][label]
         )
-        rows[label] = verify_push(r, read(label + ".json"), channel, native, sid)
+        rows[label] = verify_push(
+            r, read(label + ".json"), channel, index_id if channel == INDEX else native, sid
+        )
+        _require(
+            r["connection"] == receipts["mark"]["connection"]
+            and r["received_at_unix"] <= receipts["mark"]["received_at_unix"]
+            and _timestamp(rows[label]) <= _timestamp(rows["mark"])
+            and receipts["mark"]["received_at_unix"] - _timestamp(rows[label]) / 1000
+            <= MAX_AGE[channel]
+        )
+    _require(
+        "instType" not in rows["index"]
+        and facts["index_price"] == float(rows["index"]["idxPx"])
+        and facts["index_event_ts_unix"] == _timestamp(rows["index"]) / 1000
+        and facts["index_receive_ts_unix"] == receipts["index"]["received_at_unix"]
+    )
     _require(rows["mark"]["instType"] == kind)
     quote = tick["price_basis_quote"]
     _require(
@@ -437,6 +541,7 @@ def verify_series(root, session, manifest):
         and att["component"] == session["ranked_shadow_component"]
         and att["generation"] == session["slot1_ws_generation"]
         and att["native"] == session["venue_instrument_id"]
+        and att["index_id"] == session["slot1_ws_index"]
     )
     previous = 0
     connection = att["connection"]
@@ -446,7 +551,7 @@ def verify_series(root, session, manifest):
             current = verify_tick(root, tick, session)
             _require(
                 connection == current
-                and att["acknowledged"] == [BOOK, MARK]
+                and att["acknowledged"] == sorted(CHANNELS.values())
                 and tick["event_ts_unix"] > previous
             )
             previous = tick["event_ts_unix"]

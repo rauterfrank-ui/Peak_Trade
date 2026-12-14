@@ -744,7 +744,7 @@ def _verified_ranked_swap_sources(evidence_root, slot, session, tick):
             raise ValueError("SHADOW_FIRST_HIT_SOURCE_CHANGED")
         verify_tick(evidence_root, tick, manifest)
     for label, digest in hashes.items():
-        if ws and label in ("mark", "book"):
+        if ws and label in ("mark", "book", "index"):
             continue
         path, query = expected[label]
         if (

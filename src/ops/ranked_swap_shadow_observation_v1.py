@@ -182,19 +182,9 @@ def _collect_public_facts(assignment, output, clock, transport, window):
             raise ValueError("SLOT1_WS_TRANSPORT_CLOSED")
         stream.start(assignment, output.parent.name)
     observations, acquired, hashes, payloads, receipts = {}, {}, {}, {}, {}
-    for name, (path, query) in swap_queries_v1(
-        n, underlying, instrument_type=i.instrument_type
-    ).items():
-        if stream is not None and name in ("book", "mark"):
-            if name == "book":
-                pair = stream.take(window)
-            push = pair[name]
-            acquired[name] = push.received
-            observations[name] = push
-            payloads[name] = push.payload
-            receipts[name] = stream.receipt(push)
-            hashes[name] = receipts[name]["sha256"]
-            durable_bytes_v1(output / (name + ".json"), push.body)
+    queries = swap_queries_v1(n, underlying, instrument_type=i.instrument_type)
+    for name, (path, query) in queries.items():
+        if stream is not None and name in ("index", "book", "mark"):
             continue
         response = (
             window.get(transport, name, path, query, clock)
@@ -224,6 +214,15 @@ def _collect_public_facts(assignment, output, clock, transport, window):
         receipts[name] = dict(
             path=path, query=query, received_at_unix=acquired[name], sha256=hashes[name]
         )
+    if stream is not None:
+        # Keep the existing capture deadline across REST context and the atomic WS snapshot.
+        for name, push in stream.take(window).items():
+            acquired[name] = push.received
+            observations[name] = push
+            payloads[name] = push.payload
+            receipts[name] = stream.receipt(push)
+            hashes[name] = receipts[name]["sha256"]
+            durable_bytes_v1(output / (name + ".json"), push.body)
     if window is not None:
         immutable_json_v1(output / "request-timing.json", window.requests)
         window.remaining()

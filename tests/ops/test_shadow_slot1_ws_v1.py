@@ -66,23 +66,26 @@ def test_ws_session_to_typed_readback(tmp_path, monkeypatch, kind, quote, settle
 
         def fetch(url, *args, **kwargs):
             assert not any(paths[k][0] + "?" in url for k in ("book", "mark"))
+            assert not url.endswith(paths["index"][0] + "?" + urlencode(paths["index"][1]))
             return original(url, *args, **kwargs)
 
         transport.fetcher = fetch
 
         def deliver(self, window):
             # Reuse the deterministic exchange fixture's prices, never its transport.
-            for k, ch in (("book", ws.BOOK), ("mark", ws.MARK)):
+            for k, ch in (("index", ws.INDEX), ("book", ws.BOOK), ("mark", ws.MARK)):
                 path, query = paths[k]
                 _, body, _ = original(
                     "https://eea.okx.com" + path + "?" + urlencode(query), "GET", {}, 1
                 )
                 row = json.loads(body)["data"][0]
+                if k == "index":
+                    row = {key: row[key] for key in ("instId", "idxPx", "ts")}
                 if k == "book":
                     row.pop("instId", None)
                     row.pop("instType", None)
                 feed.queue.put(
-                    json.dumps(dict(arg={"instId": self.native, "channel": ch}, data=[row]))
+                    json.dumps(dict(arg={"instId": query["instId"], "channel": ch}, data=[row]))
                 )
             return take(self, window)
 
@@ -104,13 +107,28 @@ def test_ws_session_to_typed_readback(tmp_path, monkeypatch, kind, quote, settle
     assert len(feed.subscribe) == 1 and len(ticks) > 2
     assert feed.subscribe[0] == [
         dict(channel=c, instId=manifest["venue_instrument_id"]) for c in ("mark-price", "books5")
-    ]
+    ] + [dict(channel="index-tickers", instId=manifest["slot1_ws_index"])]
     assert all(ws.verify_tick(root, t, manifest) == "one" for t in ticks)
     tick = ticks[0]
     with pytest.raises(ValueError):
         ws.verify_tick(root, tick, dict(manifest, lane_id="LANE_4"))
     path = root.parent / tick["swap_public_facts"]["relative_receipt"]
-    path.with_name("book.json").write_bytes(b"{}")
+    with pytest.raises(ValueError):
+        ws.verify_tick(
+            root,
+            dict(tick, swap_public_facts=dict(tick["swap_public_facts"], index_price=-1)),
+            manifest,
+        )
+    with pytest.raises(ValueError):
+        ws.verify_tick(root, tick, dict(manifest, slot1_ws_index="wrong"))
+    for name in ("index", "book"):
+        file = path.with_name(name + ".json")
+        original = file.read_bytes()
+        file.write_bytes(b"{}")
+        with pytest.raises(ValueError):
+            ws.verify_tick(root, tick, manifest)
+        file.write_bytes(original)
+    path.with_name("index.json").write_bytes(b"{}")
     from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.bundle_verifier_v1 import (
         verify_wallclock_evidence_bundle_v1,
     )
@@ -125,6 +143,8 @@ def scope(lane="LANE_1", session="solo"):
     i = SimpleNamespace(
         venue_native_inst_id="TEST-USDT-SWAP",
         canonical_instrument_id="test",
+        base_currency="TEST",
+        quote_currency="USDT",
         tick_size="0.01",
         lot_size="1",
         instrument_type="SWAP",
@@ -163,21 +183,28 @@ def test_ack_identity_and_order():
     def push(channel, ts=1000, **changes):
         row = {
             "ts": str(ts),
-            "instId": client.native,
+            "instId": client.target(channel),
             "instType": "SWAP",
             "markPx": "1",
             "bids": [["0.99", "1"]],
             "asks": [["1.01", "2"]],
         }
+        if channel == ws.INDEX:
+            row = dict(instId=client.index_id, idxPx="1.25", ts=str(ts))
         row.update(changes)
         client._ingest(
-            json.dumps(dict(arg={"instId": client.native, "channel": channel}, data=[row])), 2.0
+            json.dumps(
+                dict(arg={"instId": client.target(channel), "channel": channel}, data=[row])
+            ),
+            2.0,
         )
 
     def ack(ch, conn="one"):
         client._ingest(
             json.dumps(
-                dict(arg={"instId": client.native, "channel": ch}, event="subscribe", connId=conn)
+                dict(
+                    arg={"instId": client.target(ch), "channel": ch}, event="subscribe", connId=conn
+                )
             ),
             1.0,
         )
@@ -188,6 +215,12 @@ def test_ack_identity_and_order():
     with pytest.raises(ValueError):
         ack(ws.BOOK, "foreign")
     ack(ws.BOOK)
+    ack(ws.INDEX)
+    with pytest.raises(ValueError):
+        push(ws.INDEX, instId=client.native)
+    with pytest.raises(ValueError):
+        push(ws.INDEX, idxPx="0")
+    push(ws.INDEX)
     with pytest.raises(ValueError):
         push(ws.BOOK, asks=[["0.98", "1"]])
     with pytest.raises(ValueError):
@@ -212,6 +245,9 @@ def test_disconnect_never_reuses_mark(monkeypatch):
     with ws.slot1_ws_scope(bound, True):
         client = ws.current_stream()
         client.connect = lambda: feed
+        client.bind_inventory(
+            dict(code="0", data=[dict(instId=client.native, instType="SWAP", uly=client.index_id)])
+        )
         client.start(bound.assignment, bound.session)
         feed.queue.put("")
         client.thread.join(timeout=2)
@@ -235,8 +271,8 @@ def test_websocket_client_local_handshake(monkeypatch):
     peer.settimeout(3)
 
     def pipe(url, *args):
-        assert url == "wss://wseea.okx.com:8443/ws/v5/public"
-        return local, ("wseea.okx.com", 8443, "/ws/v5/public")
+        assert url == "wss://wseea.okx.com/ws/v5/public"
+        return local, ("wseea.okx.com", 443, "/ws/v5/public")
 
     monkeypatch.setattr(core, "connect", pipe)
 
@@ -269,3 +305,122 @@ def test_websocket_client_local_handshake(monkeypatch):
         future.result()
         assert sock.getstatus() == 101 and sock.recv() == "{}"
         sock.shutdown()
+
+
+def test_wrong_inventory_fails_before_subscribe():
+    client = ws.Slot1Stream(scope())
+    with pytest.raises(ValueError):
+        client.bind_inventory(
+            dict(code="0", data=[dict(instId=client.native, instType="SWAP", uly="FOREIGN-USDT")])
+        )
+    assert client.thread is None and client.inventory_index is None
+
+
+def history_probe():
+    stream = ws.Slot1Stream(scope())
+    stream.instrument = stream.bound.assignment.instrument
+    for ch in ws.CHANNELS.values():
+        stream._ingest(
+            json.dumps(
+                dict(
+                    event="subscribe",
+                    connId="one",
+                    arg={"channel": ch, "instId": stream.target(ch)},
+                )
+            ),
+            0.5,
+        )
+
+    def push(channel, ms, at, **changes):
+        native = stream.target(channel)
+        row = dict(ts=str(ms), instId=native)
+        if channel == ws.INDEX:
+            row.update(idxPx="1.02")
+        elif channel == ws.BOOK:
+            row.update(bids=[["0.99", "1"]], asks=[["1.01", "2"]])
+        else:
+            row.update(instType="SWAP", markPx="1")
+        row.update(changes)
+        stream._ingest(json.dumps(dict(arg={"instId": native, "channel": channel}, data=[row])), at)
+
+    return stream, push
+
+
+def test_separate_histories_never_backfill_an_earlier_mark():
+    stream, push = history_probe()
+    push(ws.MARK, 1000, 1.1)
+    push(ws.INDEX, 900, 1.2)
+    push(ws.BOOK, 950, 1.3)
+    assert stream.pair is None
+    push(ws.INDEX, 1300, 1.4, idxPx="1.50")
+    push(ws.BOOK, 1380, 1.42)
+    push(ws.MARK, 1200, 1.45)
+    chosen = stream.pair
+    assert {k: p.event_ms for k, p in chosen.items()} == {"index": 900, "book": 950, "mark": 1200}
+    push(ws.INDEX, 1420, 1.47, idxPx="1.60")
+    push(ws.MARK, 1400, 1.5)
+    assert stream.pair["book"].event_ms == 1380
+    assert stream.pair["index"].event_ms == 1300
+    assert chosen["index"].event_ms == 900 and chosen["book"].event_ms == 950
+
+
+def test_time_limit_and_no_refresh_by_duplicate():
+    stream, push = history_probe()
+    push(ws.INDEX, 1000, 1.01)
+    push(ws.INDEX, 1000, 5.9)
+    push(ws.BOOK, 5900, 5.91)
+    push(ws.MARK, 6000, 6)
+    assert stream.pair["index"].received == 1.01
+    push(ws.MARK, 6001, 6.001)
+    assert stream.pair is None and not stream.history[ws.INDEX]
+    push(ws.INDEX, 6000, 6.01)
+    assert stream.pair is None
+    push(ws.MARK, 6020, 6.03)
+    assert stream.pair["index"].event_ms == 6000
+
+
+def test_history_count_bound_and_foreign_ack():
+    stream, push = history_probe()
+    for n in range(300):
+        push(ws.INDEX, 1000 + n, 1.4)
+    assert len(stream.history[ws.INDEX]) == ws.HISTORY_LIMIT
+    assert not stream.history[ws.BOOK]
+    fresh = ws.Slot1Stream(scope())
+    with pytest.raises(ValueError):
+        fresh._ingest(
+            json.dumps(
+                dict(
+                    event="subscribe",
+                    connId="other",
+                    arg=dict(channel=ws.INDEX, instId=fresh.native),
+                )
+            ),
+            1,
+        )
+    assert not fresh.acks
+
+
+@pytest.mark.parametrize(
+    "event,receipt", [(99, 100.2), (100.05, 100.08), (95, 95.05), (99.5, 99.4)]
+)
+def test_ddo_rejects_late_future_expired_or_reversed_index(event, receipt):
+    from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.bundle_verifier_v1 import (
+        _typed_cycle_market_time,
+    )
+
+    cycle = dict(
+        shadow_decision_timing=dict(
+            mark_event_ts_unix=100,
+            mark_receive_ts_unix=100.1,
+            decision_input_available_ts_unix=100.15,
+            decision_cycle_ts_unix=100.17,
+        )
+    )
+    mark = dict(
+        swap_public_facts=dict(
+            index_event_ts_unix=event, index_receive_ts_unix=receipt, ws_receipts_sha256="check"
+        )
+    )
+    session = dict(slot1_ws_generation="one", lane_id="LANE_1", mark_price_endpoint="mark-price")
+    with pytest.raises(ValueError, match="DDO_WS_INDEX_CLOCK_INVALID"):
+        _typed_cycle_market_time(cycle, mark, session)

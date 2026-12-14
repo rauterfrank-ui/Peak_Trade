@@ -912,6 +912,8 @@ class WallclockSessionRuntimeV1:
                 inventory = self.transport.fetch_instruments(
                     venue_instrument_id=instrument.native_id, inst_type=instrument.instrument_type
                 )
+                if ws1:
+                    ws1.bind_inventory(inventory.payload)
                 ranked_entry = RankedShadowFirstPurchaseV1(
                     config=self.instrument_card_selection_root,
                     assignment=ranked_slot,
@@ -1034,7 +1036,11 @@ class WallclockSessionRuntimeV1:
                     "venue_instrument_id": self.venue_mapping.venue_instrument_id,
                     "mapping_digest": self.venue_mapping.mapping_digest,
                     "mark_price_endpoint": "mark-price" if ws1 else "/api/v5/public/mark-price",
-                    **({"slot1_ws_generation": ws1.generation} if ws1 else {}),
+                    **(
+                        {"slot1_ws_generation": ws1.generation, "slot1_ws_index": ws1.index_id}
+                        if ws1
+                        else {}
+                    ),
                     "mark_price_field": "markPx",
                 },
             )
@@ -1334,8 +1340,6 @@ class WallclockSessionRuntimeV1:
                     )
                     now_wall = self.clock_wall()
                     if ws1:
-                        from hashlib import sha256 as ws_digest
-
                         try:
                             ws1.check()
                         except ValueError as exc:
@@ -1415,15 +1419,7 @@ class WallclockSessionRuntimeV1:
                                             )
                                         ),
                                         "source_sha256": swap_market.source_hashes,
-                                        **(
-                                            {
-                                                "ws_receipts_sha256": ws_digest(
-                                                    swap_market.receipt_path.read_bytes()
-                                                ).hexdigest()
-                                            }
-                                            if ws1
-                                            else {}
-                                        ),
+                                        **(ws1.snapshot_evidence(swap_market) if ws1 else {}),
                                         "decision_blocker": swap_market.decision_blocker,
                                     }
                                 }
