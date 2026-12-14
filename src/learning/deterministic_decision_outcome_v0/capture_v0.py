@@ -580,6 +580,7 @@ class DdoCaptureBindingV0:
     evidence_account_binding_status: str = "UNBOUND"
     reuse_validated_append_index: bool = False
     precise_host_decision_time: bool = False
+    offline_safety_information_ref: str | None = None
     _ledger: AppendOnlyDdoLedgerV0 | None = field(default=None, repr=False)
 
     @property
@@ -878,6 +879,9 @@ def observe_producer_result_v0(
         identity["hmac_signing_input_digest"] = (
             _token(view.get("hmac_signing_input_digest")) or UNKNOWN
         )
+    information_ref = binding.offline_safety_information_ref if paired_safety else None
+    if information_ref is not None:
+        identity["decision_time_information_set_ref"] = information_ref
     record_id = _stable_record_id("ddo.dec", identity)
     event_id = _stable_record_id("ddo.evt", identity)
     corr = _as_record_id(correlation_id or "ddo.corr.default")
@@ -894,7 +898,7 @@ def observe_producer_result_v0(
         "decision_result": decision_result,
         "reason_codes": opaque,
         "hard_block_reasons": hard_blocks,
-        "decision_time_information_set_ref": None,
+        "decision_time_information_set_ref": information_ref,
         "market_snapshot_ref": None,
         "feature_snapshot_ref": None,
         "data_quality_ref": None,
@@ -1034,7 +1038,7 @@ def observe_producer_result_v0(
             "hard_block_reasons": hard_blocks or list(opaque),
             "stale_root_cause": UNKNOWN,
             "decision_event_ref": record_id,
-            "decision_time_information_set_ref": None,
+            "decision_time_information_set_ref": information_ref,
             "market_snapshot_ref": None,
             "data_quality_ref": None,
             "risk_snapshot_ref": None,

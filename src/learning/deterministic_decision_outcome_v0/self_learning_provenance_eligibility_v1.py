@@ -18,6 +18,12 @@ from src.learning.deterministic_decision_outcome_v0.outcome_evidence_provenance_
 GATE_ID: Final[str] = "peak_trade.learning.ddo.self_learning_provenance_eligibility_v1"
 SELF_LEARNING_TRADING_AUTHORITY: Final[str] = "NONE"
 
+# Only the verified offline handoff may consume these exact records. An
+# exported label or a replayed provenance envelope is never a capability.
+_kill_switch_records: ContextVar[frozenset[str]] = ContextVar(
+    "verified_offline_kill_switch_records", default=frozenset()
+)
+
 TEST_SOURCE_EXCLUDED = "TEST_MODE_EVIDENCE_EXCLUDED_FROM_LEARNING"
 
 
@@ -171,6 +177,13 @@ def evaluate_self_learning_provenance_eligibility_v1(
     status = str(provenance["provenance_status"])
     oclass = str(provenance["outcome_semantic_class"])
     digest = str(provenance["provenance_digest"])
+    if provenance["outcome_source"] == "OFFLINE_KILL_SWITCH_V1" and (
+        outcome_record.get("content_hash") not in _kill_switch_records.get()
+        or oclass != OutcomeSemanticClassV1.DDO_OBSERVATION_ONLY.value
+    ):
+        return SelfLearningEligibilityResultV1(
+            False, "KILL_SWITCH_REQUIRES_VERIFIED_OFFLINE_HANDOFF", oclass, digest
+        )
     if status in {"UNKNOWN", "AMBIGUOUS"}:
         return SelfLearningEligibilityResultV1(
             admitted=False,

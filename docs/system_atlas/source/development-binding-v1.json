@@ -927,6 +927,11 @@
       "sha256": "a5dd32a632832a4d2787662cfacd9944abba4cc6b5114a346130d96a6d0af94f"
     },
     {
+      "path": "docs/ops/runbooks/OFFLINE_KILLSWITCH_LEARNING_V1.md",
+      "before_sha256": null,
+      "sha256": "de696bf1a08581791cfcb32b19ffe41cea040bee03d4826f1693eeb215b3c225"
+    },
+    {
       "path": "docs/ops/runbooks/PAPER_SHADOW_247_PREFLIGHT_CONTRACT_V0.md",
       "before_sha256": "4828d64c782e1ebed17a80aadb1d20eaba2e81ccc24310440062659f5c3a4f95",
       "sha256": "f0a94176840119e6b20e496f457099b2d806d417e1ceb711782b7e4fc3ff96d8"
@@ -1589,7 +1594,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "a673f41966771d82d9f8b6e54cc64d0fd069a81c6f18c912ae63120e0ee883da"
+      "sha256": "d6be76005117f28a044115095f67ccc08efb48893e5e84d48929414df015c6d6"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2937,6 +2942,11 @@
       "sha256": "2588dd0b8f2725a03b74ddb7778ec27e8a184f3bcf937d013d572409982e598a"
     },
     {
+      "path": "src/experiments/offline_killswitch_learning_v1.py",
+      "before_sha256": null,
+      "sha256": "345f40870c682ba4411b412cc926ccac57a4e68cbd536407a10ea8f3225f8f80"
+    },
+    {
       "path": "src/experiments/research_public_spread_return_v1.py",
       "before_sha256": null,
       "sha256": "baf2a6fc6dd07c5a6bbe0cd1fec361bd25ad84a2584a594f79472bc1f994dec5"
@@ -3099,7 +3109,7 @@
     {
       "path": "src/learning/deterministic_decision_outcome_v0/capture_v0.py",
       "before_sha256": "11ad22654c1284b5d589b74b922c612c8744afc126bafacbf6fe261a728393b1",
-      "sha256": "1d197a87c9d674c87355c11c4f02e6d01d45945d7c1865dc3818eca0cc715f04"
+      "sha256": "db58f5c07fbb1b9f224abd8aae4859210853bcedb7bcbf0167532acef0710178"
     },
     {
       "path": "src/learning/deterministic_decision_outcome_v0/captured_decision_event_v1.py",
@@ -3169,7 +3179,7 @@
     {
       "path": "src/learning/deterministic_decision_outcome_v0/outcome_evidence_provenance_bindings_v1.py",
       "before_sha256": "cc967adddc5a6c1a463a7a2b26875e15c452582339913e90548bf3e907566d92",
-      "sha256": "94d71afd982c390cb1cd2d159e4601eb6b9f4cb9870fe02388c8280e263924a9"
+      "sha256": "0ab3c36d80fbaa32ea287d0c631a8c40b29f8ff7abe80f2a7754fa4d8d66a8c6"
     },
     {
       "path": "src/learning/deterministic_decision_outcome_v0/outcome_evidence_provenance_v1.py",
@@ -3184,7 +3194,7 @@
     {
       "path": "src/learning/deterministic_decision_outcome_v0/self_learning_provenance_eligibility_v1.py",
       "before_sha256": "3629b30727a914d4382b6a48ec1b0786a963ef9c930c8aee7eb9a9264673d986",
-      "sha256": "71777e138cd0dbdb9dc8b82df63fb8ee87ca8d2cc022bb23c6b730c91dcec3d3"
+      "sha256": "78e47e358d6af5dec004e182bfc257f25888760aad193091c091902989a93994"
     },
     {
       "path": "src/learning/market_intelligence_forecast_calibration_offline_stack_v1/calibration_evidence_v1.py",
@@ -6195,6 +6205,11 @@
       "path": "tests/learning/test_offline_ddo_research_cycle_v1.py",
       "before_sha256": null,
       "sha256": "e302e692bbb322eece130ff511a271f94865bd4096fb6403f559e085c50ffc16"
+    },
+    {
+      "path": "tests/learning/test_offline_killswitch_learning_v1.py",
+      "before_sha256": null,
+      "sha256": "2f1b5ae40550129dbdc78ede61579f0ed0469df495cc111ea3aba8695cacd86a"
     },
     {
       "path": "tests/learning/test_offline_recorded_market_replay_v1.py",
