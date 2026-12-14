@@ -1,14 +1,24 @@
 {
   "schema": "peaktrade.exact_source_transition.v1",
-  "pull_request": 7669,
-  "candidate_source_commit": "46c90c640e1b5a30c0e92cf423ebf0a62bf46e1e",
+  "pull_request": 7671,
+  "candidate_source_commit": "16167d6085333f7607c3fb14707d497fa490bdb9",
   "runtime_authorization_effect": "NONE",
-  "operating_delta_sha256": "cac04cd238abf324660db045262fba9efcfd317e3f8035035c32670aff4de6eb",
+  "operating_delta_sha256": "171be06880ce7ac80a949e4b5b8cf79cb8c9de6c891b8d4b6feb093c96b618de",
   "operating_paths": [
-    "docs/ops/specs/OPERATING_MODE_LEARNING_BOUNDARIES_V1.md",
+    "config/governance/current_law_impact_map_v1/source_v1.json",
     "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
     "scripts/ops/admit_scheduled_learning_v1.py",
-    "src/experiments/offline_ddo_research_cycle_v1.py"
+    "scripts/ops/scheduled_learning_research_v1.py",
+    "src/backtest/mv2_research_wiring_v1.py",
+    "src/experiments/campaign_reality_gap_return_v1.py",
+    "src/experiments/canonical_comparison_ssot_v1.py",
+    "src/experiments/learning_research_chain_readback_v1.py",
+    "src/experiments/offline_ddo_research_cycle_v1.py",
+    "src/experiments/research_public_spread_return_v1.py",
+    "src/experiments/research_quote_evidence_v1.py",
+    "src/experiments/scheduled_spread_gap_v1.py",
+    "src/ops/governed_futures_universe_producer_v1/constants_v1.py",
+    "src/ops/governed_futures_universe_producer_v1/models_v1.py"
   ],
   "n1_delta_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "n1_paths": []
