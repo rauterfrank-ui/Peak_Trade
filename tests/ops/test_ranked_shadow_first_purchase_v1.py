@@ -2407,6 +2407,58 @@ def check_six_river_switches(root, path, assigned, row, now):
         last = cycle
 
 
+def _check_b_action_links(assigned, opened, switched, closed, reopened):
+    from copy import deepcopy
+    from scripts.ops.slot_economics_shadow_actions_v1 import ShadowActions
+
+    lane = int(assigned.lane_id[-1])
+
+    def project(*rows, slot=lane):
+        reader = ShadowActions(slot, opened["session_id"], opened["instrument_id"])
+        return [reader.observe(c) for c in rows]
+
+    with pytest.raises(ValueError, match="B_ENTRY_SCOPE_MISMATCH"):
+        project(opened, slot=5 - lane)
+    with pytest.raises(ValueError, match="B_POSITION_SCOPE_MISMATCH"):
+        project(opened, dict(switched, session_id="other"))
+    with pytest.raises(ValueError, match="B_POSITION_FILL_MISMATCH"):
+        project(opened, switched, switched)
+    bad = deepcopy(switched)
+    bad["fill"]["reversal_decision_id"] = "foreign"
+    with pytest.raises(ValueError, match="B_POSITION_REVERSAL_MISMATCH"):
+        project(opened, bad)
+    bad = deepcopy(closed)
+    bad["cap65_exit_producers"]["time_exit"]["triggered"] = False
+    with pytest.raises(ValueError, match="B_EXIT_SIGNAL_MISMATCH"):
+        project(opened, switched, bad)
+    bad = deepcopy(reopened)
+    bad["ranked_shadow_first_purchase"]["entry"]["previous_exit_fill_id"] = opened["fill_id"]
+    with pytest.raises(ValueError, match="B_POSITION_ENTRY_MISMATCH"):
+        project(opened, switched, closed, bad)
+    bad = deepcopy(switched)
+    bad["portfolio_snapshot"]["state"]["positions"][opened["instrument_id"]]["quantity"] = "0"
+    with pytest.raises(ValueError, match="B_POSITION_BALANCE_MISMATCH"):
+        project(opened, bad)
+    # A triggered clock on an unfilled exit does not prove a close.
+    waiting = dict(
+        closed,
+        fill=None,
+        fill_id=None,
+        intended_action=dict(
+            closed["intended_action"],
+            intended_side="HOLD",
+            intended_quantity="0",
+            intent_action="NONE",
+        ),
+        portfolio_snapshot=switched["portfolio_snapshot"],
+        ranked_shadow_exit=dict(status="BLOCKED", reason="INSUFFICIENT_DEPTH"),
+    )
+    action = project(opened, switched, waiting)[-1]
+    assert action["requested"] == "EXIT" and action["kind"] == "BLOCKED"
+    assert action["time_exit_signal"]["triggered"] and action["exit_cause"] is None
+    assert D(action["closed_contracts"]) == 0
+
+
 def check_prepared_position_cycle(root, path, assigned, row, now):
     from copy import deepcopy
     from src.ops.ranked_shadow_first_purchase_v1 import verify_ranked_first_purchase_v1
@@ -2478,6 +2530,28 @@ def check_prepared_position_cycle(root, path, assigned, row, now):
     assert D(first["capacity"]["entry_limit_usdc"]) == 25
     assert 0 < D(again["capacity"]["entry_limit_usdc"]) < 25
     assert closed["cap65_exit_producers"]["time_exit"]["triggered"]
+    from scripts.ops.slot_economics_shadow_actions_v1 import ShadowActions
+
+    reader = ShadowActions(int(assigned.lane_id[-1]), opened["session_id"], opened["instrument_id"])
+    actions = [reader.observe(c) for c in cycles]
+    assert [a["kind"] for a in actions if a["fill_id"]] == [
+        "ENTRY",
+        "NET_REVERSAL",
+        "CLOSE",
+        "REENTRY",
+    ]
+    blocks = [a for a in actions if a["kind"] == "BLOCKED" and a["requested"] == "REVERSAL"]
+    assert len(blocks) == len(blocked_net)
+    for action, failed in zip(blocks, blocked_net, strict=True):
+        assert action["block_reasons"] == [failed["ranked_shadow_reversal"]["reason"]]
+        assert action["before_contracts"] == action["after_contracts"]
+        assert action["previous_fill_id"] == opened["fill_id"] and not action["fill_id"]
+    close = next(a for a in actions if a["kind"] == "CLOSE")
+    assert close["exit_cause"]["reason_code"] == "time_limit"
+    assert close["time_exit_clock"]["max_hold_seconds"] == 0.1
+    assert close["opening_fill_id"] == opened["fill_id"]
+    assert close["previous_fill_id"] == switched["fill_id"]
+    _check_b_action_links(assigned, opened, switched, closed, reopened)
     assert reopened["cycle_index"] >= closed["cycle_index"] + 2
     for c in (opened, closed, reopened):
         f = c["fill"]
@@ -4528,6 +4602,10 @@ def _check_scheduled_restart(session, original, segment, config, decision, pre, 
     observations = series["observations"]
     assert len({o["cycle"] for o in observations}) == len(observations)
     assert sum(bool(o["simulated_fill"]) for o in observations) == 5
+    actions = [o["position_action"] for o in observations if o["simulated_fill"]]
+    assert all(a["lane"] == "LANE_4" for a in actions)
+    assert [a["previous_fill_id"] for a in actions] == [None] + [a["fill_id"] for a in actions[:-1]]
+    assert len({a["fill_id"] for a in actions}) == 5
     with pytest.raises(ValueError, match="B_SHORT_SHADOW_SESSION"):
         economics._shadow(session, 4, row, start + 7199)
     with pytest.raises(ValueError, match="SLOT4_RESTART_READBACK_FAILED"):

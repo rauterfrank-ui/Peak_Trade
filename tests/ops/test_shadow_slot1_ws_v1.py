@@ -137,6 +137,7 @@ def test_ws_session_to_typed_readback(tmp_path, monkeypatch, kind, quote, settle
         dict(channel="tickers", instId=manifest["venue_instrument_id"]),
     ]
     assert all(owner.verify_tick(root, t, manifest) == "one" for t in ticks)
+    _check_b_shadow_actions(root, manifest, lane, kind)
     assert all(
         t["swap_public_facts"]["volume_contracts_24h"] == 150000 and t["mark_px"] != 888
         for t in ticks
@@ -187,6 +188,40 @@ def test_ws_session_to_typed_readback(tmp_path, monkeypatch, kind, quote, settle
 
     result = verify_wallclock_evidence_bundle_v1(evidence_root=root)
     assert not result.verified and f"SLOT{lane}_WS_READBACK_FAILED" in result.blockers
+
+
+def _check_b_shadow_actions(root, manifest, lane, kind):
+    from decimal import Decimal
+    from scripts.ops import admit_slot_economics_v1 as b
+
+    reader = b.ShadowActions(lane, manifest["session_id"], manifest["canonical_instrument_id"])
+    pairs = []
+    with (root / b.BRIDGE_CYCLE_LEDGER_FILENAME).open() as stream:
+        for line in stream:
+            cycle = json.loads(line)
+            if cycle["canonical_market_context_typed_estimate_present"]:
+                action = reader.observe(cycle)
+                if cycle["fill"]:
+                    pairs.append((cycle, action))
+    first, second = pairs[:2]
+    assert first[1]["kind"] == "ENTRY"
+    c, action = second
+    assert action["previous_fill_id"] == first[0]["fill_id"]
+    if kind == "XPERP":
+        assert c["decision_outcome"] == "hold" and action["kind"] == "NET_REVERSAL"
+        assert action["reversal_decision_id"] == c["fill"]["reversal_decision_id"]
+        assert Decimal(action["closed_contracts"]) == Decimal("62.7")
+        assert Decimal(action["opened_contracts"]) == Decimal("62.7" if lane == 1 else "62.4")
+        assert action["exit_cause"] is None and len(pairs) == 2
+    else:
+        assert action["kind"] == "CLOSE" and action["exit_cause"]["reason_code"] == "time_limit"
+        assert action["time_exit_clock"]["max_hold_seconds"] == 3600
+        assert (
+            action["time_exit_clock"]["evaluated_at_unix"]
+            == c["ranked_shadow_time_exit_clock"]["evaluated_at_unix"]
+        )
+        assert len(pairs) == 3 and pairs[2][1]["kind"] == "REENTRY"
+        assert pairs[2][1]["previous_fill_id"] == c["fill_id"]
 
 
 def scope(lane="LANE_1", session="solo"):

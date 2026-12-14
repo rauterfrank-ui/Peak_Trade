@@ -9,6 +9,7 @@ from pathlib import Path
 import time
 
 from scripts.ops import prepare_scheduled_learning_v1 as source
+from scripts.ops.slot_economics_shadow_actions_v1 import ShadowActions
 from scripts.ops.scheduled_test_slots_v1 import host
 from scripts.ops.scheduled_test_slots_v1.__main__ import checked_run, github
 from scripts.ops.scheduled_test_slots_v1.journal import DURATION, SURFACES, Journal, require
@@ -58,10 +59,10 @@ def _shadow(root, slot, row, returned):
     from scripts.ops.scheduled_test_slots_v1.shadow_evidence import shadow_evidence
 
     evidence = shadow_evidence(root, slot, manifest_digest=row["manifest_digest"])
-    return _shadow_series(evidence, root.name, row, returned)
+    return _shadow_series(evidence, root.name, row, returned, slot)
 
 
-def _shadow_series(evidence, session, row, returned):
+def _shadow_series(evidence, session, row, returned, slot):
     manifest = source._regular(evidence / "evidence_manifest.sha256").read_bytes()
     require(hashlib.sha256(manifest).hexdigest() == row["manifest_digest"], "B_MANIFEST_CHANGED")
     pins = {}
@@ -77,11 +78,13 @@ def _shadow_series(evidence, session, row, returned):
         seq = mark["sequence"]
         require(type(seq) is int and seq > 0 and seq not in marks, "B_DUPLICATE_MARK")
         marks[seq] = mark
+    actions = ShadowActions(slot, session, row["instrument"])
     observations = []
     previous = 0
     for cycle in _pinned_rows(evidence, BRIDGE_CYCLE_LEDGER_FILENAME, pins):
         capture = cycle.get("ddo_capture")
         if cycle.get("canonical_market_context_typed_estimate_present") is not True:
+            require(cycle.get("fill") is None and cycle.get("fill_id") is None, "B_UNTYPED_FILL")
             continue
         require(
             isinstance(capture, dict)
@@ -126,6 +129,7 @@ def _shadow_series(evidence, session, row, returned):
                 ddo_record_ids=capture["record_ids"],
                 price_basis_quote=mark.get("price_basis_quote"),
                 simulated_fill=cycle.get("fill"),
+                position_action=actions.observe(cycle),
                 portfolio_ref=digest(cycle["portfolio_snapshot"])
                 if cycle.get("portfolio_snapshot")
                 else None,
@@ -246,7 +250,7 @@ def _collect(run, slot, job, deadline, now):
     )
     identity = dict(
         branch_id=BRANCH,
-        contract_version=1,
+        contract_version=2 if slot in (1, 4) else 1,
         run=run.identity(),
         slot=slot,
         session=run.session(slot),

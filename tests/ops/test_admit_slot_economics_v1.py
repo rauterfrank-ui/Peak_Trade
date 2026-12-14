@@ -64,6 +64,7 @@ def shadow(s, slot, *, late=False):
         shadow_decision_timing=clock,
         instrument_id=m["canonical_instrument_id"],
         decision_outcome="hold",
+        portfolio_snapshot=dict(state=dict(positions={})),
         config_digest="config",
     )
     mark = dict(
@@ -216,7 +217,12 @@ def test_separate_four_slot_readback(branch, monkeypatch):
         if slot in (1, 4):
             assert packet["source"]["outcome"] is None
             assert packet["source"]["observations"][0]["mark"] == "100"
+            assert packet["identity"]["contract_version"] == 2
+            action = packet["source"]["observations"][0]["position_action"]
+            assert action["lane"] == f"LANE_{slot}"
+            assert action["kind"] == "NO_FILL" and action["exit_cause"] is None
         else:
+            assert packet["identity"]["contract_version"] == 1
             assert [x["net"] for x in packet["source"]["episodes"]] == ["0.95", "0.95"]
 
 
@@ -377,3 +383,136 @@ def test_branch_path_alias_and_hardlink(branch):
     with pytest.raises(ValueError):
         run(s)
     assert before == hashes(s.a)
+
+
+@pytest.mark.parametrize("slot", [1, 4])
+@pytest.mark.parametrize("issue", ["untyped", "missing", "foreign", "unbooked", "ambiguous"])
+def test_contradictory_shadow_action_blocks_only_its_slot(branch, monkeypatch, slot, issue):
+    s = branch
+    closed(s, monkeypatch)
+    root = evidence(s, slot)
+    ledger = root / b.BRIDGE_CYCLE_LEDGER_FILENAME
+    row = json.loads(ledger.read_bytes())
+    if issue == "untyped":
+        row.update(canonical_market_context_typed_estimate_present=False, fill_id="hidden")
+    elif issue == "missing":
+        row.update(fill_id="dangling")
+    elif issue == "foreign":
+        row.update(ranked_shadow_first_purchase=dict(lane_id=f"LANE_{5 - slot}"))
+    elif issue == "unbooked":
+        row["portfolio_snapshot"]["state"]["positions"][row["instrument_id"]] = dict(quantity="5")
+    else:
+        row.update(ranked_shadow_reversal={}, ranked_shadow_exit={})
+    # Re-pin so the rejection must come from the action reader, not the file checksum.
+    manifest = root / "evidence_manifest.sha256"
+    old = hashlib.sha256(ledger.read_bytes()).hexdigest()
+    save(ledger, row)
+    manifest.write_text(
+        manifest.read_text().replace(old, hashlib.sha256(ledger.read_bytes()).hexdigest())
+    )
+    before = hashes(s.folder), hashes(s.a)
+    results = run(s)
+    assert results[str(slot)]["status"] == "BLOCKED"
+    assert not (b.STORE / s.run.session(slot)).exists()
+    assert all(r["admitted"] for k, r in results.items() if k != str(slot))
+    assert before == (hashes(s.folder), hashes(s.a))
+
+
+@pytest.mark.parametrize("slot", [1, 4])
+def test_shadow_action_readback_is_versioned_and_immutable(branch, slot):
+    s = branch
+    first = run(s)
+    receipt = b.STORE / s.run.session(slot) / (first[str(slot)]["key"] + ".json")
+    record = json.loads(receipt.read_bytes())
+    identity = record["packet"]["identity"]
+    assert identity["contract_version"] == 2
+    assert b.digest(dict(identity, contract_version=1)) != record["key"]
+    # Recompute both hashes. Even a self-consistent substitution must fail original readback.
+    record["packet"]["source"]["observations"][0]["position_action"]["kind"] = "NET_REVERSAL"
+    record["content_digest"] = b.digest(record["packet"])
+    del record["receipt_digest"]
+    record["receipt_digest"] = b.digest(record)
+    save(receipt, record)
+    before = hashes(b.STORE)
+    result = run(s)
+    assert result[str(slot)]["status"] == "BLOCKED"
+    assert result[str(5 - slot)] == first[str(5 - slot)]
+    assert hashes(b.STORE) == before
+
+
+@pytest.mark.parametrize("lane", [1, 4])
+@pytest.mark.parametrize("remaining", [0, 3])
+def test_risk_reduction_wins_over_triggered_timer(lane, remaining):
+    """Projection only. The already selected cause and the booked quantity are separate."""
+    from decimal import Decimal
+
+    reader = b.ShadowActions(lane, "session", "asset")
+    reader.contracts, reader.multiplier = Decimal(5), Decimal("0.1")
+    reader.previous = reader.opening = "open"
+    reader.seen.add("open")
+    quantity = str(5 - remaining)
+    base = str(Decimal(quantity) * reader.multiplier)
+    reasons = ["hard_risk_reduction", "risk_limit"]
+    ids = dict(
+        session_id="session",
+        instrument_id="asset",
+        cycle_id="c",
+        cycle_index=2,
+        decision_id="d",
+        intent_id="i",
+    )
+    core = dict(
+        decision_id="core",
+        decision_outcome="reduce",
+        reason_codes=sorted(reasons),
+        decision_precedence_trace=["hard_risk", "hard_risk_exit"],
+    )
+    fill = dict(
+        **ids,
+        fill_id="reduce",
+        side="SELL",
+        quantity=base,
+        quantity_contracts=quantity,
+        closing_opening_fill_id="open",
+    )
+    receipt = dict(
+        status="FILLED",
+        fill_id="reduce",
+        side="SELL",
+        opening_fill_id="open",
+        position_before_contracts="5",
+        position_after_contracts=str(remaining),
+        quantity_contracts=quantity,
+        core_decision_id="core",
+        core_decision=json.dumps(core),
+    )
+    cycle = dict(
+        **ids,
+        decision_outcome="reduce",
+        reason_codes=reasons,
+        fill_id="reduce",
+        fill=fill,
+        ranked_shadow_exit=receipt,
+        intended_action=dict(
+            **ids,
+            intent_action="REDUCE",
+            intended_side="SELL",
+            intended_quantity=base,
+            reason_codes=reasons,
+        ),
+        cap65_exit_producers=dict(
+            time_exit=dict(exit_class="time_exit", triggered=True, reason_code="time_limit"),
+            hard_risk_reduction=dict(
+                exit_class="hard_risk_exit", triggered=True, reason_code="risk_limit"
+            ),
+        ),
+        portfolio_snapshot=dict(
+            applied_fill_ids=["open", "reduce"],
+            state=dict(positions=dict(asset=dict(quantity=str(remaining * reader.multiplier)))),
+        ),
+    )
+    action = reader.observe(cycle)
+    assert action["kind"] == ("REDUCE" if remaining else "CLOSE")
+    assert action["time_exit_signal"]["triggered"] is True
+    assert action["exit_cause"]["reason_code"] == "risk_limit"
+    assert action["closed_contracts"] == quantity and action["opened_contracts"] == "0"
