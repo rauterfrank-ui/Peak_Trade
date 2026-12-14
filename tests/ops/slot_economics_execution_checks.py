@@ -188,9 +188,9 @@ def check_paper_capital(root, row, returned, monkeypatch, tmp_path, slot):
                 mp.setattr(
                     archive,
                     "read",
-                    lambda path: archive.profile
-                    if path == "paper-profile.json"
-                    else original_read(path),
+                    lambda path: (
+                        archive.profile if path == "paper-profile.json" else original_read(path)
+                    ),
                 )
                 with pytest.raises(ValueError, match="B_SLOT5_FROZEN_RULE"):
                     history.child(parent, run)

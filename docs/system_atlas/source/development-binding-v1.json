@@ -6564,7 +6564,7 @@
     {
       "path": "tests/ops/slot_economics_execution_checks.py",
       "before_sha256": null,
-      "sha256": "d3dab8b479fcc600543471a78bf9a149e766378a269ab06dea3b071bc6253b7b"
+      "sha256": "3a1895b1522cffea3d4091cdca6078320501adad060221585ee3292e487fded5"
     },
     {
       "path": "tests/ops/test_absolute_movement_cost_admission_v1.py",
