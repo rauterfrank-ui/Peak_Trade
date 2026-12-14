@@ -4621,7 +4621,61 @@ def _check_scheduled_restart(session, original, segment, config, decision, pre, 
         input_digest=decision["decision_input_digest"],
         decision_digest=decision["decision_semantic_digest"],
     )
-    series = economics._shadow(session, 4, row, start + 7200)
+    capital = economics.Slot4CapitalHistory()
+    series = economics._shadow(session, 4, row, start + 7200, capital)
+    assert capital.error is None, capital.error
+    from decimal import Decimal
+
+    identity = dict(
+        branch_id=economics.BRANCH,
+        run=run.identity(),
+        slot=4,
+        session=session.name,
+        purpose=economics.ROLES[4],
+        surface=economics.SURFACES[4],
+        contract_version=5,
+    )
+    packet = dict(
+        identity=identity,
+        authority="NONE",
+        source=series,
+        revision=sha,
+        instrument=row["instrument"],
+        native=row["native"],
+        returned_at=start + 7200,
+    )
+    parent = dict(
+        packet=packet, key=economics.digest(identity), content_digest=economics.digest(packet)
+    )
+    child = capital.child(parent, run)["packet"]
+    checkpoint = child["identity"]["restart"]
+    ledger = "bridge_cycle_ledger.jsonl"
+
+    def events(path):
+        return [
+            json.loads(line)[capital.field] for line in (path / ledger).read_bytes().splitlines()
+        ]
+
+    before_restart, resumed = events(original), events(segment)
+    assert checkpoint["count"] == len(before_restart) == 11
+    assert resumed[:11] == before_restart
+    assert checkpoint["active_id"] == before_restart[-1]["active_id"] and checkpoint["active_id"]
+    assert checkpoint["held"] == before_restart[-1]["after"]
+    assert resumed[11]["previous"] == checkpoint["checkpoint"] == before_restart[-1]["event_digest"]
+    assert len(child["events"]) == 5
+    amount = sum(
+        Decimal(left["after"]) * (Decimal(right["effective_at"]) - Decimal(left["effective_at"]))
+        for left, right in zip(resumed, resumed[1:])
+    )
+    assert Decimal(child["simulated_bound_capital_hours"]) == amount / 3600
+    unverified = economics.Slot4CapitalHistory()
+    economics._shadow_series(segment, session.name, row, start + 7200, 4, unverified)
+    with pytest.raises(ValueError, match="B_SLOT4_PREFIX_UNVERIFIED"):
+        unverified.child(parent, run)
+    with monkeypatch.context() as mp:
+        mp.setitem(capital.link, "last_fill", "foreign")
+        with pytest.raises(ValueError, match="B_SLOT4_PREFIX_MISMATCH"):
+            capital.child(parent, run)
     assert series["first_decision"] == row["decision_ref"] and series["outcome"] is None
     observations = series["observations"]
     assert len({o["cycle"] for o in observations}) == len(observations)

@@ -21,6 +21,7 @@ from tests.ops.test_admit_slot_economics_v1 import (
 SPECS = Path(__file__).resolve().parents[2] / "docs/ops/specs"
 PROFILES = {
     1: ("independent_shadow_session", "ORIGINAL_ONLY", "USDT", "10"),
+    4: ("prepared_slot4_session", "VERIFIED_PREFIX_ON_RESUME", "USDT", "10"),
     2: ("slot2_book", "CLOSE_OPEN_ONE_FILL", "USDC", "15"),
 }
 
@@ -40,7 +41,7 @@ def test_each_design_has_exactly_one_parent_in_four_isolated_readbacks(branch, m
         packet = json.loads(path.read_bytes())["packet"]
         assert result["admitted"] and b.digest(packet) == result["digest"]
         assert not (path.parent / "capital-v1").exists()
-        assert f"slot{2 if slot == 1 else 1}_capital" not in result
+        assert all(f"slot{i}_capital" not in result for i in PROFILES if i != slot)
         if slot in PROFILES:
             assert packet["identity"] == dict(
                 profile(slot)["parent"], run=branch.run.identity(), session=branch.run.session(slot)
@@ -51,7 +52,7 @@ def test_each_design_has_exactly_one_parent_in_four_isolated_readbacks(branch, m
                 status="UNAVAILABLE", reason="NO_RESERVATION_HISTORY", persisted=False
             )
         else:
-            assert packet["identity"]["contract_version"] == {4: 4, 5: 3}[slot]
+            assert packet["identity"]["contract_version"] == 3
             assert "account_returns" not in packet["source"] and "account_returns" not in result
             assert "slot2_capital" not in result
     assert before == (hashes(branch.a), hashes(branch.folder))

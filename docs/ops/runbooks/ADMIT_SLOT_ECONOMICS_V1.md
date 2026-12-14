@@ -33,6 +33,16 @@ Das [Profil für Slot 2](../specs/B_CAPITAL_LANE_2_V1.json) verwendet die erford
 
 simulated_bound_capital_hours steht in der Originalquotewährung mal Stunden. Shadow 1 bindet dagegen den vom Sizing geprüften Reservierungsbetrag und hat eine andere Uhr. Aus diesen Messungen darf kein gemeinsames Ertragsranking abgeleitet werden. Der Vergleich bleibt auf die bisher zugelassenen Kostenmerkmale beschränkt.
 
+## Phase 2C · separate Kapitalmessung für Shadow 4
+
+Das [Profil für Slot 4](../specs/B_CAPITAL_LANE_4_V1.json) gilt ausschließlich bei globaler Zuweisung und passender prepared_slot4_session. Das [Modellkonto](../../../src/ops/shadow_slot4_capital_v1.py) prüft beim Erstkauf zusätzlich die Slot-4-Positionssitzung. Beide Shadow-Modelle verwenden dieselbe [Rechenregel](../../../src/ops/shadow_sizing_hold_v1.py). Jede Sitzung führt ihren eigenen Bestand, ihre eigenen Bindungs-IDs und ihre eigene Ereigniskette. Die Preisbildung von Shadow 4 bleibt an die belegte Orderbuchausführung gebunden. Die simulierte Bindung folgt dem geprüften Sizing-Betrag in der Quotewährung. Sie ist keine gemessene Börsenmargin.
+
+Der Sitzungswriter schreibt shadow_slot4_capital_v1 in die Kopie des Zyklus und übergibt genau diese Kopie an die Neustartprüfung. Der Entscheidungskern erhält keine Kapitalwerte. Bei einem Wiederanlauf rekonstruiert der Prozess die bisherigen Bindungen aus den ursprünglichen Eingaben. Für ortsabhängige Cap24-Verweise gilt die bereits vorhandene Prüfung des Inhalts. Ein Neustart allein löst keine Bindung auf.
+
+Der [B-Leser für Shadow 4](../../../scripts/ops/slot4_capital_history_v1.py) liest nach der [Prüfung beider Verzeichnisse](../../../scripts/ops/scheduled_test_slots_v1/shadow_evidence.py) ausschließlich die fortgesetzte vollständige Zyklusfolge. Das Kind des v5-Belegs bindet bei Fortsetzung auch die Anzahl der ursprünglichen Zyklen, die Prüfsummen von Zykluspräfix und DDO, den letzten Fill, den Kapitalstand und die aktive ID an der Grenze. Jede Zeitspanne zwischen zwei Bridge-Rückgaben zählt einmal. Ein über die Unterbrechung fortbestehender Betrag ist eine Modellannahme. Die Zeit nach dem letzten Beleg bleibt offen.
+
+Die [Auswertung](../../../scripts/ops/shadow_capital_history_v1.py) prüft vor der Speicherung die Positionsaktionen und den Elternbeleg. Ein fehlender Kapitalnachweis ergibt keine Zahl. Historische Sitzungen werden nicht ergänzt. Die Messung bleibt auf Lernkreislauf B beschränkt. Es gibt keine automatische Übernahme von Regeln aus Shadow 1 und keine Freigabe für Ertragsranking, Rotation oder Handel.
+
 ## Voraussetzungen und Aufruf
 
 Im sauberen Checkout der vom Empfänger verwendeten aktuellen GitHub-main-Revision mit einem erfolgreichen Scheduler-Lauf prüfen.
@@ -56,9 +66,9 @@ Die Vorschau liest GitHub und lokale Originale. Nur der zusätzliche Schalter `-
 
 Shadow trennt Ereignis, Empfang, Verfügbarkeit und Entscheidung. Die Reife der O4-Messung in A bestimmt keine B-Messung. Paper addiert vorzeichenbehaftetes Funding zum realisierten Ergebnis und zieht Gebühren ab. Im Ausführungspreis enthaltene Slippage wird einmal berücksichtigt. Offene Nachfolger bleiben außen vor. Gleichzeitige Beobachtungen desselben Instruments können abhängig sein. Die spätere Validierung muss Überschneidungen vor der Aufteilung prüfen.
 
-## Ertrag und Beobachtungszeit in Shadow 1 und Paper 2
+## Ertrag und Beobachtungszeit für Shadow 1, Paper 2 und Shadow 4
 
-Die [Kontobewertung](../../../scripts/ops/slot_economics_returns_v1.py) liegt für Shadow 1 ab Vertragsversion 5 und Paper 2 ab Vertragsversion 4 unter source.account_returns und im Slotergebnis. Shadow 4 bleibt bei Version 4, Paper 5 bei Version 3. Für Paper 2 endet der abgeschlossene Ertrag am Schließungsanteil des Umkehrfills. Die getrennte Kontobewertung enthält auch die Gebühr und die offene Bewertung der Nachfolgeposition. Die Zeitwerte beruhen auf den UTC-Zeitpunkten der Fills.
+Die [Kontobewertung](../../../scripts/ops/slot_economics_returns_v1.py) liegt für Shadow 1 und 4 ab Vertragsversion 5 und Paper 2 ab Vertragsversion 4 unter source.account_returns und im Slotergebnis. Paper 5 bleibt bei Version 3. Für Paper 2 endet der abgeschlossene Ertrag am Schließungsanteil des Umkehrfills. Die getrennte Kontobewertung enthält auch die Gebühr und die offene Bewertung der Nachfolgeposition. Die Zeitwerte beruhen auf den UTC-Zeitpunkten der Fills.
 
 Ab dem ersten Fill misst marked die Veränderung des simulierten Vermögens bis zur letzten belegten Bewertung. closed_prefix endet beim letzten vollständigen Ausstieg. session_to_last_mark enthält auch die Wartezeit ab Sitzungsstart. Die zeitbereinigten Werte beziehen sich auf das belegte Anfangsvermögen und die tatsächlich beobachteten Sekunden. Bei fehlender Dauer gibt es keine Rate. Offene Positionen haben ohne vollständigen Schließungspreis einschließlich Gebühren keinen belegten ausführbaren Wert.
 
