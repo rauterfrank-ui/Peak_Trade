@@ -1,0 +1,59 @@
+{
+  "contract_version": "SCHEDULED_SLOT_ECONOMICS_OBSERVATION_V1",
+  "synthetic": true,
+  "authority": "NONE",
+  "learning_eligible": false,
+  "roles": [
+    [1, "SHADOW", "DECISION"],
+    [2, "PAPER_EXCHANGE", "SIMULATED_ECONOMICS"],
+    [4, "SHADOW", "INDEPENDENT_DECISION"],
+    [5, "PAPER_EXCHANGE", "INDEPENDENT_SIMULATED_ECONOMICS"]
+  ],
+  "o4_utc": [
+    {"slot":1,"decision":"2026-12-14T17:23:00Z","start":"2026-12-14T18:00:00Z","end":"2026-12-14T20:00:00Z","deadline":"2026-12-14T20:10:00Z"},
+    {"slot":4,"decision":"2026-12-14T17:00:00Z","start":"2026-12-14T17:00:00Z","end":"2026-12-14T19:00:00Z","deadline":"2026-12-14T19:10:00Z"},
+    {"slot":4,"decision":"2026-12-14T17:00:00.000000001Z","start":"2026-12-14T18:00:00Z","end":"2026-12-14T20:00:00Z","deadline":"2026-12-14T20:10:00Z"}
+  ],
+  "opportunity": [
+    {"abs_log_return":"0","fee_bps":"2","slippage_bps":"1","score":"0"},
+    {"abs_log_return":"0.0003","fee_bps":"2","slippage_bps":"1","score":"0.6321205588285577"},
+    {"abs_log_return":null,"fee_bps":"2","slippage_bps":"1","score":null},
+    {"abs_log_return":"0.0003","fee_bps":"0","slippage_bps":"0","score":null}
+  ],
+  "shadow_switch": [
+    {"slot":1,"signed_qty":"1","anchor":"102","mark":"101.5","distance":"1","ratio":"0.5","condition":false},
+    {"slot":4,"signed_qty":"-1","anchor":"100","mark":"101","distance":"1","ratio":"1","condition":true}
+  ],
+  "paper_closed": [
+    {"slot":2,"quote":"USDT","realized":"0.20","funding":"-0.01","fees":"0.04","slippage_already_in_fill":"0.015","net":"0.15"},
+    {"slot":5,"quote":"USDC","realized":"0.01","funding":"0.005","fees":"0.02","slippage_already_in_fill":"0.004","net":"-0.005"}
+  ],
+  "liquidation": [
+    {"slot":1,"quote":"USDT","equity":"25.20","signed_base":"0.1","mark":"101","close":"100.9","close_fee":"0.002","prior_L":"25","flows":"0","delta_L":"0.188"},
+    {"slot":4,"quote":"USDT","equity":"25.20","signed_base":"-0.1","mark":"101","close":"101.1","close_fee":"0.002","prior_L":"25","flows":"0.25","delta_L":"-0.062"},
+    {"slot":5,"quote":"USDT","equity":"25.20","signed_base":"0.1","mark":"101","close":null,"close_fee":null,"prior_L":"25","flows":"0","delta_L":null}
+  ],
+  "net_transition": [
+    {"slot":2,"before":3,"target":-2,"fills":[["a",-2],["a",-2],["b",-3]],"after_unique":[1,-2],"complete":true},
+    {"slot":5,"before":-3,"target":2,"fills":[["a",2]],"after_unique":[-1],"complete":false}
+  ],
+  "branch_id": "SLOT_ECONOMICS_RESEARCH_V1",
+  "additional_roles": {"1": "POTENTIAL_DEVELOPMENT", "2": "SIMULATED_NET_CALIBRATION", "4": "POTENTIAL_TRANSFER_REVIEW", "5": "SIMULATED_NET_VALIDATION"},
+  "review_only": [
+    {"input": "same ID with different digest", "expected": "INVALID"},
+    {"input": "feature received after decision used as original input", "expected": "INVALID"},
+    {"input": "slot 3 or historical foreign profile", "expected": "EXCLUDED"},
+    {"input": "paper BLOCKED with prior reversal", "expected": "no new admitted episode from blocked return"},
+    {"input": "no fills with unresolved market data gap", "expected": "UNAVAILABLE"},
+    {"input": "O4 end not reached", "expected": "PENDING"},
+    {"input": "positive net change without switch", "expected": "no inactivity finding"},
+    {"input": "negative net change with frequent switches", "expected": "review costs and execution"},
+    {"input": "no movement and no return without calibrated duration", "expected": "no automatic replacement"},
+    {"input": "A receipt without B admission", "expected": "B excluded, A unchanged"},
+    {"input": "B worker failure during import", "expected": "A unaffected, no additional slot start"},
+    {"input": "B storage aliases A path", "expected": "reject B write"},
+    {"input": "overlapping development and validation interval for same instrument", "expected": "exclude from independent validation"},
+    {"input": "A shadow outcome replaced with B simulated net result", "expected": "reject cross-branch outcome"},
+    {"input": "B follow-up cites result without consuming it", "expected": "no demonstrated feedback"}
+  ]
+}

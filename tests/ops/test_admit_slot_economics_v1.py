@@ -1,0 +1,379 @@
+"""Branch B integration with isolated receiver, real ranking/journal and controlled source owners."""
+
+from datetime import datetime, timezone
+import hashlib
+import json
+import sqlite3
+
+import pytest
+
+from scripts.ops import admit_slot_economics_v1 as b
+from scripts.ops.scheduled_test_slots_v1 import __main__ as cli
+from src.learning.deterministic_decision_outcome_v0 import (
+    self_learning_provenance_eligibility_v1 as gate,
+)
+from tests.ops.test_prepare_scheduled_learning_v1 import (
+    GO,
+    NOW,
+    REV,
+    approved as approved,
+    env as env,
+    series as series,
+    hashes,
+    save,
+    report,
+)
+
+pytestmark = pytest.mark.usefixtures("n1_path_reservation")
+
+
+@pytest.fixture
+def tmp_path(tmp_path_factory):
+    path = tmp_path_factory.mktemp("branch") / "scheduled-test-slots-v1"
+    path.mkdir()
+    return path
+
+
+def utc(t):
+    return datetime.fromtimestamp(t, timezone.utc).isoformat()
+
+
+def evidence(s, slot):
+    root = s.j.root / s.run.session(slot)
+    state = root / "Zustand" / root.name if slot == 1 else root
+    return state / "sources/shadow" / root.name / "evidence"
+
+
+def shadow(s, slot, *, late=False):
+    e = evidence(s, slot)
+    m = b.source._read(e / "session_manifest.json")
+    clock = dict(
+        market_sequence=1,
+        mark_event_ts_unix=NOW + 1,
+        mark_receive_ts_unix=NOW + 1.1,
+        decision_input_available_ts_unix=NOW + 1.2,
+        canonical_decision_time_utc=utc(NOW + 2),
+        decision_cycle_ts_unix=NOW + 1 if late else NOW + 2,
+    )
+    cycle = dict(
+        canonical_market_context_typed_estimate_present=True,
+        ddo_capture=dict(
+            cycle_id="capture", record_ids=["d"], durable_ok=True, unpersisted_record_count=0
+        ),
+        session_id=s.run.session(slot),
+        shadow_decision_timing=clock,
+        instrument_id=m["canonical_instrument_id"],
+        decision_outcome="hold",
+        config_digest="config",
+    )
+    mark = dict(
+        sequence=1,
+        canonical_instrument_id=m["canonical_instrument_id"],
+        venue_instrument_id=m["venue_instrument_id"],
+        mapping_digest="mapping",
+        mark_price_field="markPx",
+        mark_px=100,
+        event_ts_unix=NOW + 1,
+        mark_receive_ts_unix=NOW + 1.1,
+    )
+    pins = []
+    for name, obj in [
+        (b.BRIDGE_CYCLE_LEDGER_FILENAME, cycle),
+        ("market_data_sequence.jsonl", mark),
+    ]:
+        save(e / name, obj)
+        pins.append(hashlib.sha256((e / name).read_bytes()).hexdigest() + "  " + name)
+    (e / "evidence_manifest.sha256").write_text("\n".join(pins))
+
+
+@pytest.fixture
+def branch(series, monkeypatch):
+    s = series
+    state = s.folder.parent
+    for name, value in dict(
+        STATE=state,
+        SOURCE=s.folder,
+        STORE=state / "scheduled-slot-economics-v1",
+        APPROVAL=GO,
+        github=cli.github,
+        time=s.clock,
+    ).items():
+        monkeypatch.setattr(b, name, value)
+    save(s.folder / "status.json", dict(state="POLL_OK", revision=REV, utc=utc(s.clock.now)))
+    for slot in (1, 4):
+        shadow(s, slot)
+    verify = b.source.verify_wallclock_evidence_bundle_v1
+
+    def pinned(**kw):
+        checked = verify(**kw)
+        raw = (kw["evidence_root"] / "evidence_manifest.sha256").read_bytes()
+        checked.selected_shadow_decision["shadow_manifest_sha256"] = hashlib.sha256(raw).hexdigest()
+        return checked
+
+    monkeypatch.setattr(b.source, "verify_wallclock_evidence_bundle_v1", pinned)
+    s.decision = utc(NOW + 2).replace("+00:00", "Z")
+    s.a = state / "scheduled-learning-v1"
+    s.a.mkdir()
+    save(s.a / "admitted.json", {"foreign": True})
+    return s
+
+
+def closed(s, monkeypatch):
+    data = {}
+    for slot in (2, 5):
+        root = s.j.root / s.run.session(slot)
+        cfg = b.source._read(root / "paper-profile.json")["ranked_config"]
+        save(root / "opening-fill.json", dict(fill_id="first"))
+        reason = "WINDOW_ENDED_OCCUPIED"
+        save(
+            root / "closeout.json",
+            dict(
+                status=reason,
+                authority="NONE",
+                orders_sent=0,
+                permits_created=0,
+                last_booking=dict(status="NET_REVERSAL_BOOKED"),
+            ),
+        )
+        with sqlite3.connect(s.j.db) as db:
+            for table in ("jobs", "events"):
+                db.execute(
+                    f"UPDATE {table} SET reason=? WHERE slot=? AND state='RETURNED'", (reason, slot)
+                )
+        data[root] = {}
+        for i in range(2):
+
+            def fill(k, role):
+                return dict(
+                    episode_fill_role=role,
+                    fill_id=f"fill{k}",
+                    decision_id=f"d{k}",
+                    fill_event_at_utc=utc(NOW + 11 + k * 100),
+                    decision_observed_at_utc=utc(NOW + 10 + k * 100),
+                    decision_evidence=dict(
+                        cursor=f"c{k}",
+                        schema="paper_original_decision_cursor.v1",
+                        scope="ORIGINAL_ASSESSMENT_AND_POST_DECISION_CURSOR",
+                    ),
+                )
+
+            eid = f"e{i}"
+            data[root][eid] = dict(
+                authority="NONE",
+                execution_environment="INTERNAL_SIMULATED_EXECUTION",
+                repository_sha=REV,
+                session_id=root.name,
+                lane_id=cfg["lane"],
+                instrument_id=cfg["canonical_instrument_id"],
+                venue_native_id=cfg["native_instrument_id"],
+                episode_id=eid,
+                realized_pnl="1.25",
+                funding_pnl="-0.10",
+                fees="0.20",
+                slippage_already_reflected_in_fill_prices="0.05",
+                simulated_net_pnl="0.95",
+                currency="USDT",
+                observed_at_utc=utc(NOW + 111 + i * 100),
+                fill_bindings=[fill(i, "OPEN"), fill(i + 1, "CLOSE")],
+                outcome_digest=f"digest{i}",
+            )
+    monkeypatch.setattr(b.source, "closed_paper_episode_ids_v1", lambda root: list(data[root]))
+    monkeypatch.setattr(
+        b.source, "read_paper_episode_outcome_v1", lambda root, eid, **kw: data[root][eid]
+    )
+    return data
+
+
+def run(s, publish=True):
+    return b.inspect_series(s.run.id, REV, publish=publish)["slots"]
+
+
+def test_separate_four_slot_readback(branch, monkeypatch):
+    s = branch
+    closed(s, monkeypatch)
+    before = report(s), hashes(s.folder), hashes(s.a)
+    preview = run(s, False)
+    assert all(v["status"] == "B_SOURCE_VERIFIED" for v in preview.values()), preview
+    assert not b.STORE.exists()
+    first = run(s)
+    assert all(v["admitted"] for v in first.values()), first
+    saved = hashes(b.STORE)
+    s.clock.now += 10
+    assert run(s) == first and saved == hashes(b.STORE)
+    assert before == (report(s), hashes(s.folder), hashes(s.a))
+    assert gate._scheduled_case.get() is None
+    for k, result in first.items():
+        slot = int(k)
+        receipt = json.loads(
+            (b.STORE / s.run.session(slot) / (result["key"] + ".json")).read_bytes()
+        )
+        packet = receipt["packet"]
+        assert packet["identity"]["purpose"] == b.ROLES[slot]
+        assert packet["authority"] == "NONE"
+        assert b.digest(packet) == result["digest"]
+        with pytest.raises(ValueError):
+            gate.require_learning_surface_v1(packet["identity"]["surface"])
+        if slot in (1, 4):
+            assert packet["source"]["outcome"] is None
+            assert packet["source"]["observations"][0]["mark"] == "100"
+        else:
+            assert [x["net"] for x in packet["source"]["episodes"]] == ["0.95", "0.95"]
+
+
+def test_no_fill_and_unripe_o4(branch):
+    r = run(branch)
+    assert [r[k]["status"] for k in ("2", "5")] == ["NO_FILL"] * 2
+    assert r["1"]["admitted"] and r["4"]["admitted"]
+    assert report(branch)["1"]["status"] == "O4_PENDING"
+    assert len(list(b.STORE.glob("*/*.json"))) == 2
+
+
+@pytest.mark.parametrize(
+    "damage",
+    ["manifest", "late", "cost", "foreign", "clock", "receipt", "duplicate", "stale_revision"],
+)
+def test_damage_is_local(branch, monkeypatch, damage):
+    s = branch
+    data = closed(s, monkeypatch)
+    paper = data[s.j.root / s.run.session(2)]["e0"]
+    bad = "2"
+    if damage == "manifest":
+        (evidence(s, 1) / "market_data_sequence.jsonl").write_text("{}")
+        bad = "1"
+    if damage == "late":
+        shadow(s, 4, late=True)
+        bad = "4"
+    if damage == "cost":
+        paper["simulated_net_pnl"] = "0.90"
+    if damage == "foreign":
+        paper["lane_id"] = "LANE_5"
+    if damage == "clock":
+        paper["observed_at_utc"] = utc(NOW + 8000)
+    if damage == "stale_revision":
+        paper["repository_sha"] = "f" * 40
+    if damage == "duplicate":
+        monkeypatch.setattr(
+            b.source,
+            "closed_paper_episode_ids_v1",
+            lambda root: ["e0", "e0"] if root.name.endswith("s2") else ["e0", "e1"],
+        )
+    if damage == "receipt":
+        first = run(s)
+        path = b.STORE / s.run.session(2) / (first["2"]["key"] + ".json")
+        old = json.loads(path.read_bytes())
+        old["packet"]["native"] = "foreign"
+        save(path, old)
+    r = run(s)
+    assert r[bad]["status"] == "BLOCKED" and not r[bad]["admitted"], r
+    assert all(v["admitted"] for k, v in r.items() if k != bad), r
+
+
+@pytest.mark.parametrize("damage", ["alias", "pause", "receiver", "attempt", "source", "stale"])
+def test_shared_rejection(branch, damage):
+    s = branch
+    if damage == "alias":
+        b.STORE.symlink_to(s.a)
+    if damage == "pause":
+        (s.folder / "PAUSE").touch()
+    if damage == "receiver":
+        s.clock.now += 181
+    if damage == "attempt":
+        s.data["run_attempt"] = 0
+    if damage == "source":
+        s.data["event"] = "workflow_dispatch"
+    if damage == "stale":
+        s.data["head_sha"] = "a" * 40
+    before = hashes(s.a)
+    with pytest.raises(ValueError):
+        run(s)
+    assert hashes(s.a) == before
+
+
+def test_new_attempt_reuses_b_receipts(branch):
+    first = run(branch)
+    assert first["1"]["admitted"]
+    branch.data["run_attempt"] = 2
+    branch.clock.now += 5
+    assert run(branch) == first
+
+
+def test_repeated_closing_fill_not_a_second_sample(branch, monkeypatch):
+    s = branch
+    data = closed(s, monkeypatch)
+    data[s.j.root / s.run.session(2)]["e1"]["fill_bindings"][1]["fill_id"] = "same-close"
+    data[s.j.root / s.run.session(2)]["e0"]["fill_bindings"][1]["fill_id"] = "same-close"
+    result = run(s)
+    assert not result["2"]["admitted"] and result["5"]["admitted"]
+
+
+@pytest.mark.parametrize("kind", ["blocked", "open", "pending"])
+def test_never_infer_zero_return(branch, kind):
+    s = branch
+    root = s.j.root / s.run.session(2)
+    if kind == "pending":
+        with sqlite3.connect(s.j.db) as db:
+            db.execute("UPDATE jobs SET state='UNCERTAIN' WHERE slot=2")
+        expected = "NO_CONFIRMED_RETURN"
+    else:
+        status = "BLOCKED" if kind == "blocked" else "WINDOW_ENDED_OCCUPIED"
+        save(root / "opening-fill.json", dict(fill_id="first"))
+        save(
+            root / "closeout.json",
+            dict(
+                status=status,
+                orders_sent=0,
+                permits_created=0,
+                authority="NONE",
+                last_booking=dict(
+                    status="NET_REVERSAL_BOOKED" if kind == "blocked" else "FIRST_FILL_BOOKED"
+                ),
+            ),
+        )
+        with sqlite3.connect(s.j.db) as db:
+            for table in ("events", "jobs"):
+                db.execute(
+                    f"UPDATE {table} SET reason=? WHERE slot=2 AND state='RETURNED'", (status,)
+                )
+        expected = "PAPER_BLOCKED" if kind == "blocked" else "OPEN_POSITION_ONLY"
+    result = run(s)
+    assert result["2"]["status"] == expected and not result["2"]["admitted"]
+    assert not (b.STORE / root.name).exists()
+    assert result["4"]["admitted"]
+
+
+def test_b_writer_failure_does_not_change_a(branch, monkeypatch):
+    s = branch
+    before = report(s), hashes(s.folder), hashes(s.a)
+    writer = b.immutable_json_v1
+
+    def fail_first(path, receipt):
+        if receipt["packet"]["identity"]["slot"] == 1:
+            raise OSError("TEST_FAILURE")
+        writer(path, receipt)
+
+    monkeypatch.setattr(b, "immutable_json_v1", fail_first)
+    r = run(s)
+    assert r["1"]["status"] == "BLOCKED" and r["4"]["admitted"]
+    assert before == (report(s), hashes(s.folder), hashes(s.a))
+    monkeypatch.setattr(b, "immutable_json_v1", writer)
+    assert run(s)["1"]["admitted"]
+
+
+def test_cannot_use_receipt_in_place_of_original(branch):
+    s = branch
+    first = run(s)
+    assert first["1"]["admitted"]
+    (evidence(s, 1) / "market_data_sequence.jsonl").unlink()
+    second = run(s)
+    assert not second["1"]["admitted"] and second["4"] == first["4"]
+
+
+def test_branch_path_alias_and_hardlink(branch):
+    s = branch
+    first = run(s)
+    assert first["1"]["admitted"]
+    before = hashes(s.a)
+    (b.STORE / "bad").hardlink_to(s.a / "admitted.json")
+    with pytest.raises(ValueError):
+        run(s)
+    assert before == hashes(s.a)
