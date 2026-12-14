@@ -824,6 +824,9 @@ def verify_settlement_handoff(root, start, capture, monkeypatch, direction, vari
     switched = packets[-2]
     result = json.loads((switched / "result.json").read_bytes())
     assert result == closeout["last_booking"]
+    from tests.ops.slot_economics_execution_checks import check_paper_execution
+
+    check_paper_execution(root, 2)
     assert result["previous_episode_id"] == opening["episode_id"]
     assert result["fill"]["side"] == ("SELL" if direction == 1 else "BUY")
     assert result["accounting"]["funding_pnl"] == receipt["amount_usdt"]
@@ -1304,6 +1307,10 @@ def verify_expired_reversal(root, attempted, saved, monkeypatch):
     assert result["status"] == "WINDOW_ENDED_OCCUPIED"
     last = result["last_booking"]
     assert last["fill"] == records[-1]["fill"]
+    if saved:
+        from tests.ops.slot_economics_execution_checks import check_paper_execution
+
+        check_paper_execution(root, 2)
     assert last["accounting_output_digest"] == records[-1]["accounting_output_digest"]
     account = last["accounting"]
     assert account["fill_count"] == len(expected_ids) == len(set(expected_ids))

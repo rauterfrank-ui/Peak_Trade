@@ -201,8 +201,27 @@ def _check_b_shadow_actions(root, manifest, lane, kind):
             cycle = json.loads(line)
             if cycle["canonical_market_context_typed_estimate_present"]:
                 action = reader.observe(cycle)
+                execution = b.shadow_execution(lane, cycle, action)
                 if cycle["fill"]:
+                    assert execution["price_source"] == (
+                        "MARK_WITH_SLIPPAGE" if lane == 1 else "BOOK_EXACT_VWAP"
+                    )
+                    assert execution["initial_margin_required_quote"] is None
+                    assert Decimal(execution["turnover_quote"]) == Decimal(
+                        execution["opened_notional_quote"]
+                    ) + Decimal(execution["closed_notional_quote"])
+                    if action["kind"] == "ENTRY":
+                        assert Decimal(execution["entry_limit_usdc"]) == 25
+                        assert 0 < Decimal(execution["opened_notional_usdc"]) < 25
+                    elif action["kind"] == "NET_REVERSAL":
+                        assert Decimal(execution["turnover_quote"]) > 50
+                        assert Decimal(execution["opened_notional_usdc"]) < 25
+                    elif action["kind"] == "CLOSE":
+                        assert Decimal(execution["opened_notional_usdc"]) == 0
+                        assert execution["usdc_per_quote"] is None
                     pairs.append((cycle, action))
+                else:
+                    assert execution is None
     first, second = pairs[:2]
     assert first[1]["kind"] == "ENTRY"
     c, action = second

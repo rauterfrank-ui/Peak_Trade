@@ -10,6 +10,7 @@ import time
 
 from scripts.ops import prepare_scheduled_learning_v1 as source
 from scripts.ops.slot_economics_shadow_actions_v1 import ShadowActions
+from scripts.ops.slot_economics_execution_v1 import PaperExecutions, shadow_execution
 from scripts.ops.scheduled_test_slots_v1 import host
 from scripts.ops.scheduled_test_slots_v1.__main__ import checked_run, github
 from scripts.ops.scheduled_test_slots_v1.journal import DURATION, SURFACES, Journal, require
@@ -123,13 +124,15 @@ def _shadow_series(evidence, session, row, returned, slot):
             "B_SHADOW_OBSERVATION_MISMATCH",
         )
         previous = seq
+        action = actions.observe(cycle)
         observations.append(
             dict(
                 cycle=capture["cycle_id"],
                 ddo_record_ids=capture["record_ids"],
                 price_basis_quote=mark.get("price_basis_quote"),
                 simulated_fill=cycle.get("fill"),
-                position_action=actions.observe(cycle),
+                position_action=action,
+                execution=shadow_execution(slot, cycle, action),
                 portfolio_ref=digest(cycle["portfolio_snapshot"])
                 if cycle.get("portfolio_snapshot")
                 else None,
@@ -170,6 +173,7 @@ def _paper(root, slot, row, returned):
     start = source._read(root / "window.json")["started_at"]
     episodes = []
     closed_fills = set()
+    executions = PaperExecutions(root, slot, row["episodes"])
     for item in row["episodes"]:
         # Read through the original accounting owner again, never trust a result/status file.
         m = source.read_paper_episode_outcome_v1(
@@ -206,6 +210,7 @@ def _paper(root, slot, row, returned):
                 currency=m["currency"],
                 observed_at=m["observed_at_utc"],
                 fills=m["fill_bindings"],
+                execution=executions.episode(m),
                 realized=m["realized_pnl"],
                 funding_signed=m["funding_pnl"],
                 fees=m["fees"],
@@ -250,7 +255,7 @@ def _collect(run, slot, job, deadline, now):
     )
     identity = dict(
         branch_id=BRANCH,
-        contract_version=2 if slot in (1, 4) else 1,
+        contract_version=3 if slot in (1, 4) else 2,
         run=run.identity(),
         slot=slot,
         session=run.session(slot),
@@ -269,6 +274,7 @@ def _collect(run, slot, job, deadline, now):
         generation_digest=digest(generation),
         ranking_digest=generation["ranking"],
         budget_usdc="25",
+        budget_basis="POLICY_CEILING_ONLY",
         source_profile_digest=binding["profile_digest"],
         source_job_state=job["state"],
         source_job_reason=job["reason"],

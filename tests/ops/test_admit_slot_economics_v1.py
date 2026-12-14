@@ -182,6 +182,15 @@ def closed(s, monkeypatch):
     monkeypatch.setattr(
         b.source, "read_paper_episode_outcome_v1", lambda root, eid, **kw: data[root][eid]
     )
+    # This fixture replaces the Paper archive owner with synthetic cursor-only episodes.
+    # The actual booking reader is exercised in the two independent Paper host tests.
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(
+        b,
+        "PaperExecutions",
+        lambda *args: SimpleNamespace(episode=lambda m: dict(test_episode=m["episode_id"])),
+    )
     return data
 
 
@@ -217,12 +226,16 @@ def test_separate_four_slot_readback(branch, monkeypatch):
         if slot in (1, 4):
             assert packet["source"]["outcome"] is None
             assert packet["source"]["observations"][0]["mark"] == "100"
-            assert packet["identity"]["contract_version"] == 2
+            assert packet["identity"]["contract_version"] == 3
+            assert packet["source"]["observations"][0]["execution"] is None
             action = packet["source"]["observations"][0]["position_action"]
             assert action["lane"] == f"LANE_{slot}"
             assert action["kind"] == "NO_FILL" and action["exit_cause"] is None
         else:
-            assert packet["identity"]["contract_version"] == 1
+            assert packet["identity"]["contract_version"] == 2
+            assert all(
+                e["execution"]["test_episode"] == e["episode"] for e in packet["source"]["episodes"]
+            )
             assert [x["net"] for x in packet["source"]["episodes"]] == ["0.95", "0.95"]
 
 
@@ -425,8 +438,8 @@ def test_shadow_action_readback_is_versioned_and_immutable(branch, slot):
     receipt = b.STORE / s.run.session(slot) / (first[str(slot)]["key"] + ".json")
     record = json.loads(receipt.read_bytes())
     identity = record["packet"]["identity"]
-    assert identity["contract_version"] == 2
-    assert b.digest(dict(identity, contract_version=1)) != record["key"]
+    assert identity["contract_version"] == 3
+    assert b.digest(dict(identity, contract_version=2)) != record["key"]
     # Recompute both hashes. Even a self-consistent substitution must fail original readback.
     record["packet"]["source"]["observations"][0]["position_action"]["kind"] = "NET_REVERSAL"
     record["content_digest"] = b.digest(record["packet"])

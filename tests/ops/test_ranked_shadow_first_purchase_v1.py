@@ -2086,6 +2086,23 @@ def check_prepared_slot4_position(root, path, assigned, row, now, incumbents):
         first = opening["ranked_shadow_first_purchase"]["entry"]
         if row["instId"] == "CSOPSKHYNIX2L-USDT-SWAP":
             assert "fill_book" in first and D(first["entry_limit_usdc"]) <= 10
+            from scripts.ops.slot_economics_execution_v1 import shadow_execution
+            from scripts.ops.slot_economics_shadow_actions_v1 import ShadowActions
+
+            reader = ShadowActions(4, state.session_id, opening["instrument_id"])
+            for c in booked:
+                action = reader.observe(c)
+                actual = shadow_execution(4, c, action)
+                assert actual["price_source"] == "BOOK_EXACT_VWAP"
+                assert actual["book_digest"] and actual["fee_rounding"] == "HALF_EVEN_8DP"
+                if c is opening or c is reentry:
+                    assert (
+                        0 < D(actual["opened_notional_usdc"]) <= D(actual["entry_limit_usdc"]) <= 10
+                    )
+                if c is reversal:
+                    assert D(actual["replacement_capital_quote"]) > 0
+                with pytest.raises(ValueError, match="B_SHADOW_EXECUTION_LANE"):
+                    shadow_execution(1, c, action)
             price = D(receipt["price"])
             assert price == D(receipt["liquidity_price"]) == D(reversal["fill"]["fill_price"])
             target_base = abs(D(receipt["position_after_contracts"])) * D(
