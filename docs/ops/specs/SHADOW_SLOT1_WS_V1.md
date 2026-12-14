@@ -1,6 +1,6 @@
 # Shadow 1 mit eigenem öffentlichem WebSocket
 
-Stand 14.12.2026 · Basis 450ce8323 · Lokale Integration ohne Betriebsfreigabe
+Stand 14.12.2026 · Basis 43c2598d6 · Lokale Integration ohne Betriebsfreigabe
 
 ## Geltungsbereich
 
@@ -23,12 +23,12 @@ Es gibt keinen gemeinsamen Preisverteiler mit Shadow 4, Paper 2 oder 5 oder Test
 1. Erst nach Freigabeverbrauch, Sitzungssperre und Öffnung des erlaubten Transports
    beginnt bei der ersten Marktaufnahme der eigene Empfänger. Sein einziges Ziel
    ist der öffentliche EEA-Endpunkt `wss://wseea.okx.com/ws/v5/public` auf Port 443.
-   Die Portwahl gilt nur für diesen Client. Mark und Buch beziehen sich auf die
+   Die Portwahl gilt nur für diesen Client. Mark, Buch und Ticker beziehen sich auf die
    native Kontrakt-ID. Der Kanal `index-tickers` verwendet die Index-ID aus dem
    Feld `uly` des Instrumenteninventars. Diese muss mit Basis- und Quotewährung
-   der Auswahl übereinstimmen. Alle drei Bestätigungen müssen zur gleichen Verbindung
+   der Auswahl übereinstimmen. Alle vier Bestätigungen müssen zur gleichen Verbindung
    gehören. Bei abweichender Identität wird die Aufnahme gesperrt.
-2. Buch und Index verfügen über getrennte, auf jeweils 256 Nachrichten begrenzte
+2. Buch, Index und Ticker verfügen über getrennte, auf jeweils 256 Nachrichten begrenzte
    Speicher. Beim Mark-Empfang wählt der Client je Quelle das jüngste bereits bekannte
    Ereignis, dessen Börsenzeit höchstens der Mark-Zeit entspricht. Weder eine spätere
    Nachricht noch ein identisches Duplikat kann eine frühere Aufnahme aktualisieren.
@@ -38,8 +38,11 @@ Es gibt keinen gemeinsamen Preisverteiler mit Shadow 4, Paper 2 oder 5 oder Test
    erhält den Bewertungspreis aus markPx und bis zu fünf Preisstufen samt nativen Mengen
    je Buchseite aus books5. Der Indexpreis idxPx bleibt im Marktkontext separat.
    Die USDC-Umrechnung bei der Bewertung hat einen eigenen Zweck und Zeitbezug.
-   Für die laufende Aufnahme bleiben gegebenenfalls Funding, Open Interest und
-   24-Stunden-Volumen bleiben beim bestehenden REST-Abruf. Die gemeinsame Frist
+   Der Kanal `tickers` liefert mit `vol24h` das rollierende Handelsvolumen der
+   letzten 24 Stunden in Kontrakten. Der Wert muss positiv und endlich sein.
+   Er kann fallen und wird weder aufsummiert noch aus `volCcy24h` abgeleitet.
+   Der letzte Handelspreis bleibt vom Markpreis getrennt. Open Interest und
+   gegebenenfalls Funding kommen weiterhin über REST. Die gemeinsame Frist
    von fünf Sekunden und die separaten Funding-Regeln bleiben bestehen.
    Bei Fristablauf verwirft die Sitzung die Aufnahme und setzt Bestätigungen zurück.
    Auch beim ersten verbliebenen REST-Abruf kann die Frist ablaufen. Die Vorbereitung,
@@ -47,7 +50,7 @@ Es gibt keinen gemeinsamen Preisverteiler mit Shadow 4, Paper 2 oder 5 oder Test
 4. Eine neue Mark-Ereigniszeit ist erforderlich. Gleiche identische Nachrichten
    erneuern den Empfangszeitpunkt nicht. Konflikte, Rückläufe und Verbindungsabbruch
    sperren die Quelle. Ein Verbindungsverlust beendet diesen Pfad ohne automatischen
-   Wiederanschluss oder REST-Ersatz für die drei Kanäle. Ein erneuter Start braucht
+   Wiederanschluss oder REST-Ersatz für die vier Kanäle. Ein erneuter Start braucht
    eine neue gültige Sitzung. Die bestehende Entscheidung über Zeitlücken bleibt
    bei der Sitzung. Die Socket-Zeitlimits von drei Sekunden für den Aufbau und acht
    Sekunden beim Lesen sind technische Grenzwerte, keine Marktfrische oder Haltedauer.
@@ -56,9 +59,10 @@ Es gibt keinen gemeinsamen Preisverteiler mit Shadow 4, Paper 2 oder 5 oder Test
    Das Sitzungsmanifest bindet die Verbindungsgeneration. Die Netzwerkbestätigung
    enthält zusätzlich Ziel, Kanäle und Verbindungs-ID. Der Marktdatensatz bindet die
    SHA-256-Prüfsumme der Empfangsbelege. Der Leser prüft die Originalbytes, die
-   Auswahl, alle Abonnementbestätigungen, Mark, Buch und Index. Der Indexpreis,
-   seine Börsenzeit und sein Empfang sind zusätzlich im jeweiligen Marktdatensatz
-   gebunden. Der DDO-Leser prüft das Alter bei Verfügbarkeit der Eingaben.
+   Auswahl, alle Abonnementbestätigungen, Mark, Buch, Index und Ticker.
+   Indexpreis und 24-Stunden-Volumen sind jeweils mit Börsenzeit und Empfang
+   im Marktdatensatz gebunden. Der Vierkanalprüfer weist frühere lokale
+   Dreikanalbelege zurück. Der reine REST-Pfad bleibt eigenständig. Der DDO-Leser prüft das Alter bei Verfügbarkeit der Eingaben.
 6. G17, Dynamic Scope, N1 und Double Play verwenden weiterhin die bestehenden Regeln.
    Die Eintrittsprüfung bindet den ursprünglichen Mark an die Auswahl und Cap24.
    Erstkauf und simulierte Ausführung verwenden die ursprünglichen Buchmengen.
@@ -74,7 +78,7 @@ Die [Integrationstests](../../../tests/ops/test_shadow_slot1_ws_v1.py) speisen
 deterministische Kanalnachrichten in den tatsächlichen Sitzungsablauf ein. Der
 XPERP-Fall prüft die Richtungsumkehr. Der SWAP-Fall prüft über zwei Stunden simulierte
 Zeit 800 Zyklen mit Einstieg, Zeitausstieg und erneutem Einstieg. Beide verlangen
-einen gültigen typisierten DDO-Beleg. Eine nachträgliche Änderung des Buchs oder Index muss
+einen gültigen typisierten DDO-Beleg. Eine nachträgliche Änderung an Buch, Index oder Ticker muss
 die erneute Prüfung sperren. Der Handshake-Test verwendet die echte Clientbibliothek
 mit einem lokalen Socketpaar anstelle von TCP und TLS.
 
@@ -96,3 +100,10 @@ im Abfragetakt entnommen und ihre Kanalbelege geprüft. Die Stichproben umfasste
 keine Orders, keine laufende Sitzung und keinen Lernwriter. Die getrennten
 Integrationstests verwenden simulierte Daten. Ein zweistündiger automatisierter
 Betrieb einschließlich der verbleibenden REST-Abrufe ist damit noch nicht belegt.
+
+Bei einer weiteren öffentlichen Stichprobe mit vier Kanälen über 38 Sekunden
+trafen 214 Ticker- und 190 Mark-Nachrichten ein. Für 188 Mark-Nachrichten
+lagen alle vier Quellen vor. Dreimal lieferte der Puffer eine frühere
+Ticker-Nachricht. Vier getrennte REST-Vergleiche bei gleicher Börsenzeit
+bestätigten das Volumen. Es blieb während der Probe konstant. Der Offline-Test
+prüft zusätzlich fallendes Volumen, verspätete Nachrichten und Fristablauf.

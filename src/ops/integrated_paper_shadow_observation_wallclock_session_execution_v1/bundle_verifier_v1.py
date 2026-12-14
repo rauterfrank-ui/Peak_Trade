@@ -158,15 +158,18 @@ def _typed_cycle_market_time(
         )
 
         facts = mark["swap_public_facts"]
-        index_event = facts["index_event_ts_unix"]
-        if not (
-            index_event <= event
-            and index_event <= facts["index_receive_ts_unix"] <= receive
-            and classify_live_mark_price_freshness_v1(
-                age_seconds=available - index_event
-            ).publishable
-        ):
-            raise ValueError("DDO_WS_INDEX_CLOCK_INVALID")
+        for channel in ("index", "ticker"):
+            source_event = facts[f"{channel}_event_ts_unix"]
+            source_receive = facts[f"{channel}_receive_ts_unix"]
+            if not (
+                all(type(t) in (int, float) and isfinite(t) for t in (source_event, source_receive))
+                and source_event <= event
+                and source_event <= source_receive <= receive
+                and classify_live_mark_price_freshness_v1(
+                    age_seconds=available - source_event
+                ).publishable
+            ):
+                raise ValueError(f"DDO_WS_{channel.upper()}_CLOCK_INVALID")
     if (
         event != mark["event_ts_unix"]
         or receive != mark["mark_receive_ts_unix"]

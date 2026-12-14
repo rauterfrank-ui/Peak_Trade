@@ -65,7 +65,7 @@ def test_ws_session_to_typed_readback(tmp_path, monkeypatch, kind, quote, settle
         original = transport.fetcher
 
         def fetch(url, *args, **kwargs):
-            assert not any(paths[k][0] + "?" in url for k in ("book", "mark"))
+            assert not any(paths[k][0] + "?" in url for k in ("book", "mark", "ticker"))
             assert not url.endswith(paths["index"][0] + "?" + urlencode(paths["index"][1]))
             return original(url, *args, **kwargs)
 
@@ -73,7 +73,12 @@ def test_ws_session_to_typed_readback(tmp_path, monkeypatch, kind, quote, settle
 
         def deliver(self, window):
             # Reuse the deterministic exchange fixture's prices, never its transport.
-            for k, ch in (("index", ws.INDEX), ("book", ws.BOOK), ("mark", ws.MARK)):
+            for k, ch in (
+                ("index", ws.INDEX),
+                ("book", ws.BOOK),
+                ("ticker", ws.TICKER),
+                ("mark", ws.MARK),
+            ):
                 path, query = paths[k]
                 _, body, _ = original(
                     "https://eea.okx.com" + path + "?" + urlencode(query), "GET", {}, 1
@@ -81,6 +86,9 @@ def test_ws_session_to_typed_readback(tmp_path, monkeypatch, kind, quote, settle
                 row = json.loads(body)["data"][0]
                 if k == "index":
                     row = {key: row[key] for key in ("instId", "idxPx", "ts")}
+                if k == "ticker":
+                    row = {key: row[key] for key in ("instId", "instType", "ts", "vol24h")}
+                    row.update(last="888", volCcy24h="999")
                 if k == "book":
                     row.pop("instId", None)
                     row.pop("instType", None)
@@ -107,8 +115,15 @@ def test_ws_session_to_typed_readback(tmp_path, monkeypatch, kind, quote, settle
     assert len(feed.subscribe) == 1 and len(ticks) > 2
     assert feed.subscribe[0] == [
         dict(channel=c, instId=manifest["venue_instrument_id"]) for c in ("mark-price", "books5")
-    ] + [dict(channel="index-tickers", instId=manifest["slot1_ws_index"])]
+    ] + [
+        dict(channel="index-tickers", instId=manifest["slot1_ws_index"]),
+        dict(channel="tickers", instId=manifest["venue_instrument_id"]),
+    ]
     assert all(ws.verify_tick(root, t, manifest) == "one" for t in ticks)
+    assert all(
+        t["swap_public_facts"]["volume_contracts_24h"] == 150000 and t["mark_px"] != 888
+        for t in ticks
+    )
     tick = ticks[0]
     with pytest.raises(ValueError):
         ws.verify_tick(root, tick, dict(manifest, lane_id="LANE_4"))
@@ -121,14 +136,21 @@ def test_ws_session_to_typed_readback(tmp_path, monkeypatch, kind, quote, settle
         )
     with pytest.raises(ValueError):
         ws.verify_tick(root, tick, dict(manifest, slot1_ws_index="wrong"))
-    for name in ("index", "book"):
+    for field in ("volume_contracts_24h", "ticker_event_ts_unix", "ticker_receive_ts_unix"):
+        with pytest.raises(ValueError):
+            ws.verify_tick(
+                root,
+                dict(tick, swap_public_facts={**tick["swap_public_facts"], field: -1}),
+                manifest,
+            )
+    for name in ("index", "book", "ticker"):
         file = path.with_name(name + ".json")
         original = file.read_bytes()
         file.write_bytes(b"{}")
         with pytest.raises(ValueError):
             ws.verify_tick(root, tick, manifest)
         file.write_bytes(original)
-    path.with_name("index.json").write_bytes(b"{}")
+    path.with_name("ticker.json").write_bytes(b"{}")
     from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.bundle_verifier_v1 import (
         verify_wallclock_evidence_bundle_v1,
     )
@@ -227,6 +249,8 @@ def test_ack_identity_and_order():
         push(ws.MARK, instId="wrong")
     with pytest.raises(ValueError):
         push("tickers")
+    ack(ws.TICKER)
+    push(ws.TICKER, vol24h="123")
     push(ws.MARK)
     push(ws.BOOK, 1001)
     assert client.pair is None
@@ -336,6 +360,8 @@ def history_probe():
         row = dict(ts=str(ms), instId=native)
         if channel == ws.INDEX:
             row.update(idxPx="1.02")
+        elif channel == ws.TICKER:
+            row.update(instType="SWAP", vol24h="123")
         elif channel == ws.BOOK:
             row.update(bids=[["0.99", "1"]], asks=[["1.01", "2"]])
         else:
@@ -349,6 +375,7 @@ def history_probe():
 def test_separate_histories_never_backfill_an_earlier_mark():
     stream, push = history_probe()
     push(ws.MARK, 1000, 1.1)
+    push(ws.TICKER, 890, 1.15)
     push(ws.INDEX, 900, 1.2)
     push(ws.BOOK, 950, 1.3)
     assert stream.pair is None
@@ -356,7 +383,12 @@ def test_separate_histories_never_backfill_an_earlier_mark():
     push(ws.BOOK, 1380, 1.42)
     push(ws.MARK, 1200, 1.45)
     chosen = stream.pair
-    assert {k: p.event_ms for k, p in chosen.items()} == {"index": 900, "book": 950, "mark": 1200}
+    assert {k: p.event_ms for k, p in chosen.items()} == {
+        "index": 900,
+        "book": 950,
+        "mark": 1200,
+        "ticker": 890,
+    }
     push(ws.INDEX, 1420, 1.47, idxPx="1.60")
     push(ws.MARK, 1400, 1.5)
     assert stream.pair["book"].event_ms == 1380
@@ -368,6 +400,7 @@ def test_time_limit_and_no_refresh_by_duplicate():
     stream, push = history_probe()
     push(ws.INDEX, 1000, 1.01)
     push(ws.INDEX, 1000, 5.9)
+    push(ws.TICKER, 5800, 5.9)
     push(ws.BOOK, 5900, 5.91)
     push(ws.MARK, 6000, 6)
     assert stream.pair["index"].received == 1.01
@@ -403,7 +436,8 @@ def test_history_count_bound_and_foreign_ack():
 @pytest.mark.parametrize(
     "event,receipt", [(99, 100.2), (100.05, 100.08), (95, 95.05), (99.5, 99.4)]
 )
-def test_ddo_rejects_late_future_expired_or_reversed_index(event, receipt):
+@pytest.mark.parametrize("channel", ["index", "ticker"])
+def test_ddo_rejects_late_future_expired_or_reversed_source(event, receipt, channel):
     from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.bundle_verifier_v1 import (
         _typed_cycle_market_time,
     )
@@ -418,9 +452,52 @@ def test_ddo_rejects_late_future_expired_or_reversed_index(event, receipt):
     )
     mark = dict(
         swap_public_facts=dict(
-            index_event_ts_unix=event, index_receive_ts_unix=receipt, ws_receipts_sha256="check"
+            index_event_ts_unix=100, index_receive_ts_unix=100.1, ws_receipts_sha256="check"
         )
     )
     session = dict(slot1_ws_generation="one", lane_id="LANE_1", mark_price_endpoint="mark-price")
-    with pytest.raises(ValueError, match="DDO_WS_INDEX_CLOCK_INVALID"):
+    mark["swap_public_facts"][channel + "_event_ts_unix"] = event
+    mark["swap_public_facts"][channel + "_receive_ts_unix"] = receipt
+    with pytest.raises(ValueError, match=f"DDO_WS_{channel.upper()}_CLOCK_INVALID"):
         _typed_cycle_market_time(cycle, mark, session)
+
+
+def test_ticker_as_of_mark_and_expiry():
+    stream, push = history_probe()
+    push(ws.INDEX, 1000, 1.01)
+    push(ws.BOOK, 1000, 1.02)
+    push(ws.MARK, 1050, 1.06)
+    push(ws.TICKER, 1030, 1.07, vol24h="300")
+    assert stream.pair is None
+    push(ws.TICKER, 1200, 1.21, vol24h="200")
+    push(ws.MARK, 1100, 1.22)
+    chosen = stream.pair["ticker"]
+    assert chosen.payload["data"][0]["vol24h"] == "300"
+    push(ws.MARK, 1200, 1.23)
+    assert stream.pair["ticker"].payload["data"][0]["vol24h"] == "200"
+    push(ws.TICKER, 1200, 6, vol24h="200")
+    push(ws.BOOK, 6100, 6.11)
+    push(ws.INDEX, 6100, 6.12)
+    push(ws.MARK, 6200, 6.2)
+    assert stream.pair["ticker"].received == 1.21
+    push(ws.MARK, 6201, 6.201)
+    assert stream.pair is None
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        dict(instId="OTHER"),
+        dict(instType="FUTURES"),
+        dict(vol24h=None, volCcy24h="234"),
+        dict(vol24h="NaN"),
+        dict(vol24h="0"),
+        dict(vol24h="-1"),
+        dict(vol24h="1e500"),
+    ],
+)
+def test_bad_ticker_blocked(changes):
+    stream, push = history_probe()
+    with pytest.raises(ValueError):
+        push(ws.TICKER, 1000, 1.01, **changes)
+    assert not stream.history[ws.TICKER]

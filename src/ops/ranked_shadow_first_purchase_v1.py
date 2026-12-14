@@ -735,7 +735,7 @@ def _verified_ranked_swap_sources(evidence_root, slot, session, tick):
         raise ValueError("SHADOW_FIRST_HIT_SOURCE_CHANGED")
     ws = "ws_receipts_sha256" in tick["swap_public_facts"]
     if ws:
-        from src.ops.shadow_slot1_ws_v1 import verify_tick
+        from src.ops.shadow_slot1_ws_v1 import CHANNELS, verify_tick
 
         manifest = json.loads(
             _read_ranked_source(evidence_root, Path(evidence_root.name) / "session_manifest.json")
@@ -744,7 +744,7 @@ def _verified_ranked_swap_sources(evidence_root, slot, session, tick):
             raise ValueError("SHADOW_FIRST_HIT_SOURCE_CHANGED")
         verify_tick(evidence_root, tick, manifest)
     for label, digest in hashes.items():
-        if ws and label in ("mark", "book", "index"):
+        if ws and label in CHANNELS:
             continue
         path, query = expected[label]
         if (

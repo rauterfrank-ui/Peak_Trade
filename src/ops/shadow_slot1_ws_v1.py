@@ -1,4 +1,4 @@
-"""One public mark/books5/index connection per explicitly selected Shadow 1 session."""
+"""One public mark/books5/index/tickers connection per explicitly selected Shadow 1 session."""
 
 from __future__ import annotations
 
@@ -32,8 +32,11 @@ EEA_PUBLIC_WS_BASE = "wss://wseea.okx.com/ws/v5/public"
 INDEX = "index-tickers"
 MARK = "mark-price"
 BOOK = "books5"
-CHANNELS = {"mark": MARK, "book": BOOK, "index": INDEX}
+TICKER = "tickers"
+COMPANIONS = {"book": BOOK, "index": INDEX, "ticker": TICKER}
+CHANNELS = {"mark": MARK, **COMPANIONS}
 MAX_AGE = {
+    TICKER: PUBLIC_V1_MARK_PRICE_MAX_AGE_SECONDS,
     BOOK: PUBLIC_V1_BEST_BID_ASK_MAX_AGE_SECONDS,
     INDEX: PUBLIC_V1_MARK_PRICE_MAX_AGE_SECONDS,
     MARK: PUBLIC_V1_MARK_PRICE_MAX_AGE_SECONDS,
@@ -97,9 +100,10 @@ def _row(data, channel, native):
                 and all(isinstance(level, list) and len(level) >= 2 for level in row[side])
             )
     else:
-        field = "idxPx" if channel == INDEX else "markPx"
+        field = {INDEX: "idxPx", MARK: "markPx", TICKER: "vol24h"}[channel]
         _require(
-            isinstance(row.get(field), str) and isfinite(float(_decimal(row[field], positive=True)))
+            isinstance(row.get(field), str)
+            and 0 < float(_decimal(row[field], positive=True)) < float("inf")
         )
     return row
 
@@ -157,7 +161,7 @@ class Slot1Stream:
         self.native = bound.instrument.native_id
         self.index_id = f"{slot.instrument.base_currency}-{slot.instrument.quote_currency}"
         self.inventory_index = None
-        self.history = {ch: deque(maxlen=HISTORY_LIMIT) for ch in (BOOK, INDEX)}
+        self.history = {ch: deque(maxlen=HISTORY_LIMIT) for ch in COMPANIONS.values()}
         self.generation = uuid4().hex
         self.connect, self.clock = connect, clock
         self.cv = Condition()
@@ -306,7 +310,7 @@ class Slot1Stream:
         if received - event / 1000 > MAX_AGE[MARK]:
             return
         candidate = {"mark": push}
-        for name, ch in (("book", BOOK), ("index", INDEX)):
+        for name, ch in COMPANIONS.items():
             match = next(
                 (
                     x
@@ -345,7 +349,11 @@ class Slot1Stream:
     @staticmethod
     def snapshot_evidence(market):
         index = market.source_observations["index"]
+        ticker = market.source_observations["ticker"]
         return dict(
+            volume_contracts_24h=market.volume_contracts,
+            ticker_event_ts_unix=ticker.event_ms / 1000,
+            ticker_receive_ts_unix=ticker.received,
             index_price=market.index,
             index_event_ts_unix=index.event_ms / 1000,
             index_receive_ts_unix=index.received,
@@ -497,7 +505,13 @@ def verify_tick(root, tick, session):
         and facts["index_event_ts_unix"] == _timestamp(rows["index"]) / 1000
         and facts["index_receive_ts_unix"] == receipts["index"]["received_at_unix"]
     )
-    _require(rows["mark"]["instType"] == kind)
+    _require(
+        rows["mark"]["instType"] == rows["ticker"]["instType"] == kind
+        and type(facts["volume_contracts_24h"]) in (int, float)
+        and facts["volume_contracts_24h"] == float(rows["ticker"]["vol24h"])
+        and facts["ticker_event_ts_unix"] == _timestamp(rows["ticker"]) / 1000
+        and facts["ticker_receive_ts_unix"] == receipts["ticker"]["received_at_unix"]
+    )
     quote = tick["price_basis_quote"]
     _require(
         receipts["book"]["connection"] == receipts["mark"]["connection"]

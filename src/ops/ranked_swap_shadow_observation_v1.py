@@ -174,7 +174,7 @@ def _collect_public_facts(assignment, output, clock, transport, window):
         "USDT",
     ):
         raise ValueError("I17_SWAP_INSTRUMENT_MISMATCH")
-    from src.ops.shadow_slot1_ws_v1 import current_stream
+    from src.ops.shadow_slot1_ws_v1 import CHANNELS, current_stream
 
     stream = current_stream()
     if stream is not None:
@@ -184,7 +184,7 @@ def _collect_public_facts(assignment, output, clock, transport, window):
     observations, acquired, hashes, payloads, receipts = {}, {}, {}, {}, {}
     queries = swap_queries_v1(n, underlying, instrument_type=i.instrument_type)
     for name, (path, query) in queries.items():
-        if stream is not None and name in ("index", "book", "mark"):
+        if stream is not None and name in CHANNELS:
             continue
         response = (
             window.get(transport, name, path, query, clock)
