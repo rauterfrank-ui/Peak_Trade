@@ -55,8 +55,9 @@ def _pinned_rows(root, name, pins):
 def _shadow(root, slot, row, returned):
     # The bundle verifier in _inspect has checked each typed cycle and its DDO linkage.
     # Retain the original time series independently of A's O4 selection and maturity.
-    state = root / "Zustand" / root.name if slot == 1 else root
-    evidence = state / "sources/shadow" / root.name / "evidence"
+    from scripts.ops.scheduled_test_slots_v1.shadow_evidence import shadow_evidence
+
+    evidence = shadow_evidence(root, slot, manifest_digest=row["manifest_digest"])
     return _shadow_series(evidence, root.name, row, returned)
 
 

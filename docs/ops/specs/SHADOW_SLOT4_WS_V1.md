@@ -102,8 +102,38 @@ vergleichen Unterbrechungen nach Zyklus 11, 26, 27 und 42 mit jeweils 64
 ununterbrochenen Zyklen. Sie prüfen den gesamten DDO-Inhalt sowie die Auswahl
 einer Entscheidung vor und einer nach der Unterbrechung.
 
-Die [Lernvorprüfung](../../../scripts/ops/prepare_scheduled_learning_v1.py)
-und der Empfänger lesen weiterhin das ursprüngliche Belegverzeichnis.
-Die automatische Auswahl einer verifizierten Fortsetzung und die spätere
-O4-Messung gehören zum nachfolgenden Integrationsschritt. Bestehende
-unvollständige Pakete werden durch diese Änderung nicht nachträglich zugelassen.
+## Lernübergabe nach einer REST-Fortsetzung
+
+Der [Empfänger](../../../scripts/ops/scheduled_test_slots_v1/host.py), die
+[Lernvorprüfung](../../../scripts/ops/prepare_scheduled_learning_v1.py) und die
+Leser von [A](../../../scripts/ops/admit_scheduled_learning_v1.py) und
+[B](../../../scripts/ops/admit_slot_economics_v1.py) verwenden dieselbe
+[Quellenprüfung](../../../scripts/ops/scheduled_test_slots_v1/shadow_evidence.py).
+
+- Slot 1 bleibt unter seiner eigenen Zustandswurzel. Paper 2 und 5 verwenden
+  ihre bisherigen Abschlussbelege. Testnet 3 ist keine zulässige Shadow-Quelle.
+- Ohne Wiederanlauf liest Slot 4 das Original. Die vorab ausgestellte zweite
+  Freigabe allein ist noch kein Wiederanlauf. Sobald eine Vorbereitung, ein
+  Nachfolgeverweis oder ein Prozessbelegverzeichnis vorliegt, muss die gesamte
+  Fortsetzung nachgewiesen sein. Auch ein zweiter Abschluss am Ursprung sperrt.
+- Der Leser leitet den einzigen zulässigen Fortsetzungspfad aus der Sitzung ab.
+  Beide Verweise müssen übereinstimmen. Er prüft beide Freigabeverbräuche,
+  die vorab gebundene Nachfolgefreigabe, N5, Instrument, ursprüngliche Frist,
+  REST-Quelle, Buchungen und die bisherige Zyklusfolge. Das fortgesetzte
+  DDO-Journal muss mit den Originalbytes beginnen und zusätzliche Einträge
+  enthalten. Nur das vollständig geprüfte Paket wird gelesen.
+- Die Sitzung behält die ursprüngliche Identität und den ursprünglichen
+  Entscheidungszeitpunkt. Für A gilt weiter das Fenster aus zwei vollständigen
+  UTC-Stunden ab der ersten vollen Stundengrenze auf oder nach der Entscheidung.
+  Die Frist für die erstmalige Erfassung bleibt bei 600 Sekunden nach Fensterende.
+  B liest die typisierten Beobachtungen einmal aus demselben Paket und setzt
+  für Shadow kein wirtschaftliches Ergebnis ein.
+- Die Quellenprüfung startet keine Sitzung, verbraucht keine Freigabe und
+  ändert keinen Auftragsstatus. Der Scheduler aktiviert den automatischen
+  Wiederanlauf weiterhin nicht. Unbestätigte Aufträge bleiben ausgeschlossen.
+  Eine WebSocket-Fortsetzung ist durch diese Prüfung nicht zugelassen.
+
+Die Offline-Tests prüfen die Verzeichnisstruktur des Einzelstarters, die
+Instrumentbindung bis vor den öffentlichen O4-Abruf und die getrennte
+Serienübernahme. Ein aufgezeichnetes Testpaket ohne echte Netzwerkquelle
+bleibt von der regulären Lernzulassung ausgeschlossen.

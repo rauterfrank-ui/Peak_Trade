@@ -206,8 +206,9 @@ def _shadow(root, cfg, run, slot, dispatch, as_of, approval):
         == root.name,
         "SHADOW_PROFILE_MISMATCH",
     )
-    state = root / "Zustand" / root.name if slot == 1 else root
-    evidence = state / "sources" / "shadow" / root.name / "evidence"
+    from scripts.ops.scheduled_test_slots_v1.shadow_evidence import shadow_evidence
+
+    evidence = shadow_evidence(root, slot)
     require(evidence.resolve() == evidence, "FOREIGN_SHADOW_ROOT")
     checked = verify_wallclock_evidence_bundle_v1(
         evidence_root=evidence, select_first_typed_shadow_decision=True

@@ -4166,9 +4166,13 @@ def check_slot4_process_restart(tmp_path, profile, slot, row, start, monkeypatch
 
     config = json.loads(profile.read_bytes())
     native = slot.instrument.venue_native_inst_id
-    successor = tmp_path / "successor"
+    session_root = tmp_path / config["session_id"]
+    source_root = session_root / "sources/shadow" / session_root.name
+    source_root.mkdir(parents=True)
+    (session_root / "slot-gebunden.json").write_bytes(profile.read_bytes())
+    successor = session_root / "successor"
     successor.mkdir()
-    post_profile = successor / "slot.json"
+    post_profile = successor / "slot-gebunden.json"
     post_config = successor_profile(config, "post-slot4")
     post_profile.write_text(json.dumps(post_config))
     with scope(post_profile):
@@ -4180,7 +4184,7 @@ def check_slot4_process_restart(tmp_path, profile, slot, row, start, monkeypatch
         )
     with scope(profile):
         pre, go, _, material, artifact = auth._issue_bundle(
-            tmp_path,
+            source_root,
             session_id=config["session_id"],
             venue_instrument_id=native,
             duration=7200,
@@ -4417,6 +4421,9 @@ def check_slot4_process_restart(tmp_path, profile, slot, row, start, monkeypatch
         LEDGER_FILENAME_DEFAULT,
     )
 
+    from scripts.ops.scheduled_test_slots_v1.shadow_evidence import shadow_evidence
+
+    assert shadow_evidence(session_root, 4) == segment
     decision = selected(segment)
     manifest = json.loads((segment / "integrity_manifest.json").read_bytes())["digests"]
     for name in (
@@ -4471,3 +4478,140 @@ def check_slot4_process_restart(tmp_path, profile, slot, row, start, monkeypatch
     )
     with pytest.raises(ValueError, match="NO_INTERRUPTED_SESSION"):
         supervise(root, lambda _: pytest.fail("second resume"))
+    if cut == 11:
+        _check_scheduled_restart(
+            session_root, root, segment, config, decision, pre, start, monkeypatch
+        )
+
+
+def _check_scheduled_restart(session, original, segment, config, decision, pre, start, monkeypatch):
+    from types import SimpleNamespace
+    from scripts.ops import prepare_scheduled_learning_v1 as review
+    from scripts.ops import admit_scheduled_learning_v1 as learning
+    from scripts.ops import admit_slot_economics_v1 as economics
+    from scripts.ops.scheduled_test_slots_v1 import host
+    from scripts.ops.scheduled_test_slots_v1.shadow_evidence import shadow_evidence
+
+    sha = pre.expected_repository_sha
+    assert host.read_completion(4, session, config, sha, None, start) == "SHADOW_BUNDLE_VERIFIED"
+    assert (
+        shadow_evidence(session, 1)
+        == session / "Zustand" / session.name / "sources/shadow" / session.name / "evidence"
+    )
+    for foreign in (2, 3, 5):
+        with pytest.raises(ValueError, match="SHADOW_SLOT_REQUIRED"):
+            shadow_evidence(session, foreign)
+
+    run = SimpleNamespace(sha=sha, identity=lambda: "test", session=lambda slot: session.name)
+    approval = host.LocalApproval(pre.operator_identity, pre.approval_identity)
+    # A recorded test packet can prove readback but must never become scheduled input.
+    with pytest.raises(ValueError, match="SHADOW_SOURCE_MISMATCH"):
+        review._shadow(session, config, run, 4, start, start + 7200, approval)
+    with pytest.raises(ValueError, match="RECORDED_NETWORK_SOURCE_REQUIRED"):
+        learning.shadow._original_records(segment, decision)
+
+    row = dict(
+        manifest_digest=decision["shadow_manifest_sha256"],
+        instrument=decision["canonical_instrument_id"],
+        native=decision["venue_instrument_id"],
+        mapping_digest=decision["mapping_digest"],
+        decision_ref=decision["decision_event_ref"],
+        decision_at=decision["decision_event_time_utc"],
+        mark_event_ts_unix=decision["mark_event_ts_unix"],
+        input_available_ts_unix=decision["decision_input_available_ts_unix"],
+        observed_selection=decision["n5_assignment"]["selection_digest"],
+        input_digest=decision["decision_input_digest"],
+        decision_digest=decision["decision_semantic_digest"],
+    )
+    series = economics._shadow(session, 4, row, start + 7200)
+    assert series["first_decision"] == row["decision_ref"] and series["outcome"] is None
+    observations = series["observations"]
+    assert len({o["cycle"] for o in observations}) == len(observations)
+    assert sum(bool(o["simulated_fill"]) for o in observations) == 5
+    with pytest.raises(ValueError, match="B_SHORT_SHADOW_SESSION"):
+        economics._shadow(session, 4, row, start + 7199)
+    with pytest.raises(ValueError, match="SLOT4_RESTART_READBACK_FAILED"):
+        economics._shadow(session, 4, dict(row, manifest_digest="0" * 64), start + 7200)
+
+    # Use the actual O4 instrument binding, but never collect public marks in this test.
+    window = review.shadow_o4_window_start_v1(row["decision_at"])
+    row["measurement_start"] = window.isoformat() + "Z"
+    row["measurement_end"] = (window + review.timedelta(hours=2)).isoformat() + "Z"
+    run.id = 42
+    base = session.parent / "schedule"
+    inputs = base / "inputs" / str(run.id)
+    capture = inputs / ("capture-" + "a" * 32)
+    capture.mkdir(parents=True)
+    (inputs / "generation.json").write_text(
+        json.dumps(dict(identity=run.identity(), folder=capture.name, round=1))
+    )
+    (capture / "universe-acquisition-1.json").write_text(
+        json.dumps(dict(instruments_payload=dict(data=[dict(instId=row["native"])])))
+    )
+    output = base / "review"
+    output.mkdir()
+
+    class ReachedCapture(Exception):
+        pass
+
+    def stop_before_fetch(**kw):
+        assert kw["start_utc"] == row["measurement_start"] and kw["hours"] == 2
+        binding = json.loads(kw["binding_path"].read_bytes())
+        assert binding["lane_id"] == "LANE_4"
+        assert binding["native_instrument_id"] == row["native"]
+        assert binding["mapping_digest"] == decision["mapping_digest"]
+        raise ReachedCapture()
+
+    with monkeypatch.context() as mp:
+        mp.setattr(learning, "BASE", base)
+        mp.setattr(learning, "capture_public_mark_window_v1", stop_before_fetch)
+        mp.setattr(learning.time, "time", lambda: learning._stamp(row["measurement_end"]))
+        with pytest.raises(ReachedCapture):
+            learning._shadow(run, 4, row, session, output)
+        mp.setattr(learning.time, "time", lambda: learning._stamp(row["measurement_end"]) + 601)
+        with pytest.raises(ValueError, match="O4_OUTSIDE_CAPTURE_WINDOW"):
+            learning._shadow(run, 4, row, session, output)
+
+    link = original / "shadow_restart_successor.json"
+    process = segment.parent.parent
+    for path, key, value in (
+        (link, "observation_root", str(session / "foreign")),
+        (original / "planned_actual_timestamps.json", "started_wall", start + 1),
+        (process / "authorization_consumption.json", "consumed", False),
+        (segment / "slot4_restart_origin.json", "original_session", "foreign"),
+        (process / "authorization_consumption_record.json", "session_id", session.name),
+        (process / "authorization_consumption_record.json", "consumption_id", "../foreign"),
+        (session / "successor/slot-gebunden.json", "lane", "LANE_1"),
+        (original / "session_manifest.json", "slot4_ws_generation", "foreign"),
+        (original / "ranked_shadow_restart_preparation_v1.json", "last_fill", "foreign"),
+    ):
+        data = path.read_bytes()
+        try:
+            path.write_text(json.dumps({**json.loads(data), key: value}))
+            with pytest.raises(ValueError):
+                shadow_evidence(session, 4)
+        finally:
+            path.write_bytes(data)
+    for path in (original / "ddo_ledger_v0.jsonl", original / "shadow_restart_inputs.jsonl"):
+        data = path.read_bytes()
+        try:
+            path.write_bytes(data[:-1])
+            with pytest.raises(ValueError):
+                shadow_evidence(session, 4)
+        finally:
+            path.write_bytes(data)
+    terminal = original / "terminal_verdict.json"
+    terminal.write_bytes((segment / terminal.name).read_bytes())
+    with pytest.raises(ValueError, match="AMBIGUOUS"):
+        shadow_evidence(session, 4)
+    terminal.unlink()
+    data = link.read_bytes()
+    link.unlink()
+    with pytest.raises(ValueError):
+        shadow_evidence(session, 4)
+    link.symlink_to(segment / "slot4_restart_origin.json")
+    with pytest.raises(ValueError, match="UNSAFE"):
+        shadow_evidence(session, 4)
+    link.unlink()
+    link.write_bytes(data)
+    assert shadow_evidence(session, 4) == segment
