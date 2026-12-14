@@ -251,3 +251,25 @@ def test_selected_exit_cause_and_effective_limit_separate_otherwise_equal_costs(
     assert timed["basis"]["exit_reason"] == "time_limit"
     assert risk["basis"]["exit_class"] == "risk_exit"
     assert timed["basis_digest"] != risk["basis_digest"]
+
+
+@pytest.mark.usefixtures("n1_path_reservation")
+@pytest.mark.parametrize(
+    "interruption",
+    [
+        "expired-after-booking",
+        "funding-handoff-long",
+        "funding-handoff-short",
+        "funding-stale-long",
+        "funding-boundary-short",
+    ],
+)
+def test_branch_b_reads_completed_slot2_archive(tmp_path, monkeypatch, capsys, interruption):
+    """Reuse the frozen host scenario, then inspect its sealed archive separately."""
+    from tests.ops import test_slot2_paper_v1 as host
+    from tests.ops.slot_economics_execution_checks import check_paper_execution
+
+    host.test_slot2_alone_from_published_n5_through_paper_host(
+        tmp_path, monkeypatch, capsys, interruption
+    )
+    check_paper_execution(tmp_path.resolve() / "paper" / "ake-session", 2)
