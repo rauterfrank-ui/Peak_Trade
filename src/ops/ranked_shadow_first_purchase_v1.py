@@ -284,7 +284,26 @@ def _executable_book_price(book, lane, instrument, native, side, quantity, now, 
     payload = json.loads(book["body"])
     row = _one(payload)
     url = urlsplit(book["url"])
-    if (
+    if book.get("path") == "books5":
+        from src.ops.shadow_slot1_ws_v1 import verify_push, BOOK, EEA_PUBLIC_WS_BASE
+
+        if not (
+            lane == "LANE_1"
+            and assignment
+            and assignment.get("lane_id") == lane
+            and assignment.get("venue_native_id") == instrument
+            and book["assignment"] == assignment
+            and book["url"] == EEA_PUBLIC_WS_BASE
+        ):
+            raise ValueError("SHADOW_FIRST_PURCHASE_BOOK_SOURCE_MISMATCH")
+        verify_push(
+            book,
+            book["body"].encode(),
+            BOOK,
+            instrument,
+            assignment.get("independent_shadow_session"),
+        )
+    elif (
         (
             (lane, instrument) != BOOK_FILL_SCOPE
             and not (
@@ -714,7 +733,19 @@ def _verified_ranked_swap_sources(evidence_root, slot, session, tick):
     )
     if hashes.keys() != expected.keys() or receipts.keys() != expected.keys():
         raise ValueError("SHADOW_FIRST_HIT_SOURCE_CHANGED")
+    ws = "ws_receipts_sha256" in tick["swap_public_facts"]
+    if ws:
+        from src.ops.shadow_slot1_ws_v1 import verify_tick
+
+        manifest = json.loads(
+            _read_ranked_source(evidence_root, Path(evidence_root.name) / "session_manifest.json")
+        )
+        if manifest["session_id"] != session or manifest["n5_assignment"] != slot.reference():
+            raise ValueError("SHADOW_FIRST_HIT_SOURCE_CHANGED")
+        verify_tick(evidence_root, tick, manifest)
     for label, digest in hashes.items():
+        if ws and label in ("mark", "book"):
+            continue
         path, query = expected[label]
         if (
             receipts[label]["path"] != path

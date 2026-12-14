@@ -174,10 +174,28 @@ def _collect_public_facts(assignment, output, clock, transport, window):
         "USDT",
     ):
         raise ValueError("I17_SWAP_INSTRUMENT_MISMATCH")
+    from src.ops.shadow_slot1_ws_v1 import current_stream
+
+    stream = current_stream()
+    if stream is not None:
+        if window is None or not transport.opened:
+            raise ValueError("SLOT1_WS_TRANSPORT_CLOSED")
+        stream.start(assignment, output.parent.name)
     observations, acquired, hashes, payloads, receipts = {}, {}, {}, {}, {}
     for name, (path, query) in swap_queries_v1(
         n, underlying, instrument_type=i.instrument_type
     ).items():
+        if stream is not None and name in ("book", "mark"):
+            if name == "book":
+                pair = stream.take(window)
+            push = pair[name]
+            acquired[name] = push.received
+            observations[name] = push
+            payloads[name] = push.payload
+            receipts[name] = stream.receipt(push)
+            hashes[name] = receipts[name]["sha256"]
+            durable_bytes_v1(output / (name + ".json"), push.body)
+            continue
         response = (
             window.get(transport, name, path, query, clock)
             if window is not None
@@ -209,6 +227,8 @@ def _collect_public_facts(assignment, output, clock, transport, window):
     if window is not None:
         immutable_json_v1(output / "request-timing.json", window.requests)
         window.remaining()
+    if stream is not None:
+        stream.check()
     immutable_json_v1(output / "receipts.json", receipts)
     now = clock()
     rows = {

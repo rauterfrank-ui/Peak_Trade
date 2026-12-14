@@ -154,10 +154,19 @@ class Slot1Control:
             mark = row["mark_px"]
             event, received = row["event_ts_unix"], row["mark_receive_ts_unix"]
             now = time()
+            expected = MARK_PRICE_ENDPOINT
+            if row["mark_price_endpoint"] == "mark-price":
+                from src.ops.shadow_slot1_ws_v1 import verify_tick
+
+                manifest = runner.read(self.evidence / "session_manifest.json")
+                verify_tick(self.evidence, row, manifest)
+                if manifest["session_id"] != self.session:
+                    raise ValueError("SLOT1_FOREIGN_WS_SESSION")
+                expected = "mark-price"
             if (
                 row["canonical_instrument_id"] != self.config["canonical_instrument_id"]
                 or row["venue_instrument_id"] != instrument
-                or row["mark_price_endpoint"] != MARK_PRICE_ENDPOINT
+                or row["mark_price_endpoint"] != expected
                 or row["mark_price_field"] != MARK_PRICE_FIELD
                 or not all(
                     type(v) in (float, int) and isfinite(v) and v > 0
@@ -279,8 +288,12 @@ class Slot1Control:
             )
             raise
 
-    def start(self, operator, approval):
+    def start(self, operator, approval, *, websocket=False):
         require_nonlive_write_paths_v1(self.control, self.state)
+        if websocket:
+            from src.ops.shadow_slot1_ws_v1 import require_ws_environment
+
+            require_ws_environment()
         with exclusive_v1(self.control / "start.lock"), self._record_failure():
             runner.require(
                 not self.state.exists() and not self.stop_path.exists(),
@@ -362,22 +375,25 @@ class Slot1Control:
                 environment = dict(
                     os.environ, GIT_WORK_TREE=str(runner.REPO), **{observer.REAL_NETWORK_ENV: "1"}
                 )
-                result = observer.run_productive_wallclock_session_v1(
-                    prereg=prereg,
-                    go=go,
-                    confirm_token=observer._load_token(
-                        SimpleNamespace(confirm_token_file=args["--confirm-token-file"])
-                    ),
-                    artifact_path=Path(args["--authorization-artifact"]),
-                    evidence_root=self.evidence,
-                    expected_repository_sha=code.git_sha,
-                    fingerprint_ledger_path=Path(args["--fingerprint-ledger"]),
-                    use_real_network=True,
-                    repo_root=runner.REPO,
-                    environ=environment,
-                    instrument_card_selection_root=profile,
-                    stop_flag=self.stop_path.exists,
-                )
+                from src.ops.shadow_slot1_ws_v1 import slot1_ws_scope
+
+                with slot1_ws_scope(bound, websocket):
+                    result = observer.run_productive_wallclock_session_v1(
+                        prereg=prereg,
+                        go=go,
+                        confirm_token=observer._load_token(
+                            SimpleNamespace(confirm_token_file=args["--confirm-token-file"])
+                        ),
+                        artifact_path=Path(args["--authorization-artifact"]),
+                        evidence_root=self.evidence,
+                        expected_repository_sha=code.git_sha,
+                        fingerprint_ledger_path=Path(args["--fingerprint-ledger"]),
+                        use_real_network=True,
+                        repo_root=runner.REPO,
+                        environ=environment,
+                        instrument_card_selection_root=profile,
+                        stop_flag=self.stop_path.exists,
+                    )
             verification = (
                 observer.verify_wallclock_evidence_bundle_v1(evidence_root=self.evidence)
                 if (self.evidence / "terminal_verdict.json").is_file()
@@ -408,6 +424,9 @@ def main(argv=None):
     )
     commands.add_parser("stop")
     launch = commands.add_parser("start")
+    launch.add_argument(
+        "--websocket", action="store_true", help="Nur Slot 1 über öffentliche Mark- und Buchkanäle"
+    )
     launch.add_argument("--operator", required=True)
     launch.add_argument("--freigabe-identitaet", required=True)
     args = parser.parse_args(argv)
@@ -415,7 +434,7 @@ def main(argv=None):
         prepare_folder(args.folder, args.slot_config, args.session)
     control = Slot1Control(args.folder)
     if args.action == "start":
-        result = control.start(args.operator, args.freigabe_identitaet)
+        result = control.start(args.operator, args.freigabe_identitaet, websocket=args.websocket)
     elif args.action == "stop":
         result = control.stop()
     else:

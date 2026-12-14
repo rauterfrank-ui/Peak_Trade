@@ -886,6 +886,16 @@ class WallclockSessionRuntimeV1:
         # Open transport only after consume + lock; resolve venue mapping before MD loop.
         try:
             self._transition(WallclockSessionState.STARTING)
+            from src.ops.shadow_slot1_ws_v1 import current_stream
+
+            ws1 = current_stream()
+            if ws1 is not None and (
+                ranked_slot is None
+                or ranked_slot.lane_id != "LANE_1"
+                or ranked_slot.independent_shadow_session != session_id
+                or ws1.bound is not ranked_shadow_scope_v1()
+            ):
+                raise ValueError("SLOT1_WS_SCOPE_MISMATCH")
             self.transport.open()
             self.network_opened = True
             self.writer.append_event(
@@ -1023,7 +1033,8 @@ class WallclockSessionRuntimeV1:
                     "canonical_instrument_id": self.venue_mapping.canonical_instrument_id,
                     "venue_instrument_id": self.venue_mapping.venue_instrument_id,
                     "mapping_digest": self.venue_mapping.mapping_digest,
-                    "mark_price_endpoint": "/api/v5/public/mark-price",
+                    "mark_price_endpoint": "mark-price" if ws1 else "/api/v5/public/mark-price",
+                    **({"slot1_ws_generation": ws1.generation} if ws1 else {}),
                     "mark_price_field": "markPx",
                 },
             )
@@ -1322,6 +1333,14 @@ class WallclockSessionRuntimeV1:
                         include_ticker=True,
                     )
                     now_wall = self.clock_wall()
+                    if ws1:
+                        from hashlib import sha256 as ws_digest
+
+                        try:
+                            ws1.check()
+                        except ValueError as exc:
+                            raise invalid_swap_observation_v1(exc) from exc
+                        normalized = replace(normalized, mark_price_endpoint="mark-price")
                     decision_input_available_ts = now_wall
                     now_mono = self.clock_mono()
                     price = float(normalized.mark_px)
@@ -1372,7 +1391,7 @@ class WallclockSessionRuntimeV1:
                         receive_ts_unix=receive_ts,
                         mono_ts=now_mono,
                         mid_price=price,
-                        source="eea_public_rest_mark_price",
+                        source="eea_public_ws_mark_price" if ws1 else "eea_public_rest_mark_price",
                     )
                     self.writer.append_event(
                         "market_data_sequence.jsonl",
@@ -1396,6 +1415,15 @@ class WallclockSessionRuntimeV1:
                                             )
                                         ),
                                         "source_sha256": swap_market.source_hashes,
+                                        **(
+                                            {
+                                                "ws_receipts_sha256": ws_digest(
+                                                    swap_market.receipt_path.read_bytes()
+                                                ).hexdigest()
+                                            }
+                                            if ws1
+                                            else {}
+                                        ),
                                         "decision_blocker": swap_market.decision_blocker,
                                     }
                                 }
@@ -1408,7 +1436,7 @@ class WallclockSessionRuntimeV1:
                                 else {
                                     "bid_px": float(quote_market.book.bids[0][0]),
                                     "ask_px": float(quote_market.book.asks[0][0]),
-                                    "endpoint": "/api/v5/market/books",
+                                    "endpoint": "books5" if ws1 else "/api/v5/market/books",
                                     "body_sha256": quote_market.source_hashes["book"],
                                     "event_ts_unix": quote_market.book_event_unix,
                                     **(
@@ -1841,6 +1869,11 @@ class WallclockSessionRuntimeV1:
             self.instrument_card_stream.unavailable_v1(
                 "ORIGINAL_SHADOW_SESSION_ENDED", now=self.clock_wall()
             )
+        from src.ops.shadow_slot1_ws_v1 import current_stream
+
+        ws1 = current_stream()
+        if ws1 is not None:
+            ws1.close()
         if self.transport.opened:
             try:
                 self.transport.close()
@@ -1962,6 +1995,7 @@ class WallclockSessionRuntimeV1:
                         "host": CANONICAL_HOST,
                         "network_opened": self.network_opened,
                         "notes": att.notes,
+                        **({"shadow1_ws": ws1.attestation()} if ws1 else {}),
                         **(
                             {"allowed_paths": att.allowed_paths}
                             if self.transport.candidate_last
