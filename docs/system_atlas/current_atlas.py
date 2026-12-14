@@ -89,6 +89,14 @@ def views(model):
         + ".\n\n",
         "## Fachräume und innere Verarbeitung\n\n",
     ]
+    # Directory-level source boundaries stay in the model. Link their entry files.
+    entry_files = {
+        "src/ops/governed_productive_account_equity_authority_producer_v1": "__init__.py",
+        "src/ops/full_core_live_path_composition_root_v1": "__init__.py",
+        "src/ops/okx_eea_private_account_state_runtime_v1": "__init__.py",
+        "src/webui": "__init__.py",
+        "scripts/ci": "pr_head_sha_required_checks_liveness_guard.py",
+    }
     for d in model["domains"]:
         parts += [
             "### " + d["id"] + " · " + d["name"] + "\n\n",
@@ -101,7 +109,9 @@ def views(model):
             "**Innere Module und Schnittstellen:**\n\n",
         ]
         for layer in d["layers"]:
-            line = "- " + layer["name"] + ": " + source_link(layer["source"])
+            source = layer["source"]
+            target = source + "/" + entry_files[source] if source in entry_files else source
+            line = "- " + layer["name"] + ": " + source_link(target)
             symbols = layer.get("symbols", [])
             if symbols:
                 line += " · " + ", ".join(

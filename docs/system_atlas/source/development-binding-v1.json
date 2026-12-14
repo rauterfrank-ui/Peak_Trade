@@ -1774,7 +1774,7 @@
     {
       "path": "docs/system_atlas/current_atlas.py",
       "before_sha256": "833614d3139b5470ee79f5e45d482d42eaf9de75a5c6193d394d7952c950f13d",
-      "sha256": "bd1796b97bf4e3f18584b14bf3b731a734affe06c70e83fbf703e0a10cb8baa6"
+      "sha256": "3a48f213dd7c57e2c37b7817fdbc6bb4e919ccc5d12e4c71952034f2d9fb2134"
     },
     {
       "path": "docs/system_atlas/generated/SOURCE_INDEX.md",
@@ -1784,7 +1784,7 @@
     {
       "path": "docs/system_atlas/generated/SYSTEM_ATLAS.md",
       "before_sha256": "5894b89c1616a23634f2a8b1d435385867955296701ed4bb56f27de0616aacd2",
-      "sha256": "be028ee9acadee6d29121cedb89506f830ffba11ebba5e16e77529309005dde4"
+      "sha256": "4434175513459d0c764f96faec2947932843575c4fe3610a7090e3156b053dd7"
     },
     {
       "path": "docs/system_atlas/obsidian_projection.py",

@@ -214,7 +214,7 @@ Entscheidungsgebundene Finanzzulässigkeit und zulässige Menge bestimmen.
 
 **Innere Module und Schnittstellen:**
 
-- Q0 und Kapitaladmission: [src/ops/governed_productive_account_equity_authority_producer_v1](../../../src/ops/governed_productive_account_equity_authority_producer_v1).
+- Q0 und Kapitaladmission: [src/ops/governed_productive_account_equity_authority_producer_v1/__init__.py](../../../src/ops/governed_productive_account_equity_authority_producer_v1/__init__.py).
 - Decision-bound Risikomodelle: [src/risk/decision_bound_model_adapters_v1.py](../../../src/risk/decision_bound_model_adapters_v1.py) · `encoded` (Zeile 16), `number` (Zeile 20), `text` (Zeile 30), `instant` (Zeile 35), `ReturnObservationV1` (Zeile 41).
 - Kanonisches CRS / Q1: [src/governance/capital_risk_sizing_v1.py](../../../src/governance/capital_risk_sizing_v1.py) · `EnvelopeStatus` (Zeile 100), `PreSizingRiskStatus` (Zeile 106), `QuantityStatus` (Zeile 112), `PostSizingRiskStatus` (Zeile 118), `FinalQuantityStatus` (Zeile 124).
 - Reservierungsseam und Close-only-Zweig: [src/ops/portfolio_capital_reservation_budget_v1/sizing_binding_v1.py](../../../src/ops/portfolio_capital_reservation_budget_v1/sizing_binding_v1.py) · `request_digest_v1` (Zeile 63), `ReservationSizingBindingV1` (Zeile 73).
@@ -299,7 +299,7 @@ Risk-/Safety-Veto und zulässige Positions-/Ausführungsgrenzen durchsetzen.
 
 - Replay-Safety: [src/trading/master_v2/safety_kernel_offline_replay_binding_adapter_v0.py](../../../src/trading/master_v2/safety_kernel_offline_replay_binding_adapter_v0.py) · `SafetyKernelOfflineReplayContextV0` (Zeile 68), `SafetyKernelOfflineReplayBoundaryV0` (Zeile 81), `SafetyKernelOfflineReplayBindingResultV0` (Zeile 106), `compute_safety_boundary_ref_v0` (Zeile 156), `evaluate_offline_safety_kernel_boundary_v0` (Zeile 162).
 - Durable Kill-/FILEGATE: [src/ops/gates/risk_gate.py](../../../src/ops/gates/risk_gate.py) · `kill_switch_state_path_from_env` (Zeile 23), `canonical_kill_switch_state_path` (Zeile 32), `RiskDenyReason` (Zeile 37), `RiskLimits` (Zeile 49), `RiskContext` (Zeile 60).
-- Positions-/External-Effect-Schutz: [src/ops/full_core_live_path_composition_root_v1](../../../src/ops/full_core_live_path_composition_root_v1).
+- Positions-/External-Effect-Schutz: [src/ops/full_core_live_path_composition_root_v1/__init__.py](../../../src/ops/full_core_live_path_composition_root_v1/__init__.py).
 
 ### EVAL · Evaluation GVEF und Qualitätsnachweise
 
@@ -340,7 +340,7 @@ Quellfacts mit Instrument-, Zeit-, Qualitäts- und Zweckbezug bereitstellen.
 - Rohsource und Decoder: [src/ops/peak_trade_public_market_data_runtime_v1/canonical_fact_decoder_v1.py](../../../src/ops/peak_trade_public_market_data_runtime_v1/canonical_fact_decoder_v1.py) · `capture_order_key_v1` (Zeile 10), `fact_capture_timestamp_v1` (Zeile 25), `fact_event_time_ms_v1` (Zeile 39), `canonical_fact_source_v1` (Zeile 55).
 - Store Replay und Recovery: [src/ops/peak_trade_public_market_data_runtime_v1/durable_store_v1.py](../../../src/ops/peak_trade_public_market_data_runtime_v1/durable_store_v1.py) · `DurableStoreError` (Zeile 18), `DurableStorePathsV1` (Zeile 27), `default_store_paths_v1` (Zeile 33), `append_fact_v1` (Zeile 42), `load_all_facts_v1` (Zeile 72).
 - Zweckgate und Consumeradapter: [src/ops/economic_md_input_producer_v1/purpose_consumers_v1.py](../../../src/ops/economic_md_input_producer_v1/purpose_consumers_v1.py) · `PurposeBoundPublicFactSourceV1` (Zeile 27), `purpose_profile_digest_v1` (Zeile 279).
-- Private Beobachtungskonvergenz: [src/ops/okx_eea_private_account_state_runtime_v1](../../../src/ops/okx_eea_private_account_state_runtime_v1).
+- Private Beobachtungskonvergenz: [src/ops/okx_eea_private_account_state_runtime_v1/__init__.py](../../../src/ops/okx_eea_private_account_state_runtime_v1/__init__.py).
 
 ### EXEC · Intent Ausführungsgrenze und Lifecycle
 
@@ -360,7 +360,7 @@ Entscheidung und Finanzmenge über Intent/Envelope an eine gesondert erlaubte Au
 
 - CanonicalIntent: [src/governance/canonical_order_intent_v1.py](../../../src/governance/canonical_order_intent_v1.py) · `IntentAction` (Zeile 129), `PositionEffect` (Zeile 137), `IntentSide` (Zeile 143), `ValidationStatus` (Zeile 148), `CanonicalOrderIntentBuildOutcome` (Zeile 153).
 - Venueplan und Envelope: [src/ops/full_core_live_path_composition_root_v1/final_order_envelope_v1.py](../../../src/ops/full_core_live_path_composition_root_v1/final_order_envelope_v1.py) · `FullCoreFinalOrderEnvelopeError` (Zeile 25), `FinalOrderEnvelopeV1` (Zeile 48), `compute_final_order_envelope_digest_v1` (Zeile 103), `build_final_order_envelope_v1` (Zeile 108), `bind_final_order_envelope_from_venue_plan_v1` (Zeile 186).
-- Gesonderte Send-/Consumegrenze: [src/ops/full_core_live_path_composition_root_v1](../../../src/ops/full_core_live_path_composition_root_v1).
+- Gesonderte Send-/Consumegrenze: [src/ops/full_core_live_path_composition_root_v1/__init__.py](../../../src/ops/full_core_live_path_composition_root_v1/__init__.py).
 - Lifecycle-/Ungewissheitsübergabe: [src/ops/portfolio_capital_reservation_budget_v1/execution_v1.py](../../../src/ops/portfolio_capital_reservation_budget_v1/execution_v1.py) · `detached` (Zeile 27), `validate_link_v1` (Zeile 31), `bind_plan_locked_v1` (Zeile 91), `mark_submit_locked_v1` (Zeile 116), `reconcile_locked_v1` (Zeile 132).
 
 ### CRED · Credential und Capabilitygrenzen
@@ -439,7 +439,7 @@ Vorhandene Fachzustände als erklärende Operator-/Webansicht konsumieren.
 **Innere Module und Schnittstellen:**
 
 - Readmodel und Projektion: [src/ops/future_profile_snapshot_v1/producer_v1.py](../../../src/ops/future_profile_snapshot_v1/producer_v1.py) · `build_future_profile_snapshot_v1` (Zeile 716), `get_future_profile_for_instrument_v1` (Zeile 804), `get_selected_future_profile_v1` (Zeile 815), `missing_optional_profile_field_v1` (Zeile 827).
-- Anzeige und erklärender Kontext: [src/webui](../../../src/webui).
+- Anzeige und erklärender Kontext: [src/webui/__init__.py](../../../src/webui/__init__.py).
 
 ### ENG · Entwicklung Tests CI und Auslieferung
 
@@ -457,7 +457,7 @@ Versionierte Quellen mit gebundener Pythonumgebung bauen und gezielt prüfen.
 
 **Innere Module und Schnittstellen:**
 
-- Delivery-/Policygrenzen: [scripts/ci](../../../scripts/ci).
+- Delivery-/Policygrenzen: [scripts/ci/pr_head_sha_required_checks_liveness_guard.py](../../../scripts/ci/pr_head_sha_required_checks_liveness_guard.py).
 
 ### EIP · Evidence Input Plane und G2-Querübergaben
 
