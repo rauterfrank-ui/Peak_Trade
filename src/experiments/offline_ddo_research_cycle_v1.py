@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import platform
+from contextvars import ContextVar
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, Literal
@@ -304,6 +305,31 @@ def run_offline_ddo_research_cycle_v1(
     )
 
 
+# Set only after the scheduled consumer reopens the original handoff and
+# matches its complete admission. A serialized export has no such scope.
+_scheduled_research = ContextVar("scheduled_research", default=None)
+
+
+def _require_research_source(surface, handoff, request):
+    from src.learning.deterministic_decision_outcome_v0.self_learning_provenance_eligibility_v1 import (
+        _scheduled_case,
+    )
+
+    grant = _scheduled_research.get()
+    case = _scheduled_case.get()
+    if (
+        case is None
+        or case.surface != surface
+        or grant is None
+        or grant[0] is not handoff
+        or grant[1] is not request
+        or request.gap_dimensions
+        or handoff["learning_evidence"]["outcome_evidence_provenance"]["provenance_digest"]
+        != case.provenance_digest
+    ):
+        require_learning_surface_v1(surface)
+
+
 def run_offline_shadow_ddo_research_cycle_v1(
     root: Path,
     cycle_key: str,
@@ -318,7 +344,7 @@ def run_offline_shadow_ddo_research_cycle_v1(
     campaign_regions: tuple[dict[str, Any], ...] = (),
 ) -> dict[str, Any]:
     """Run the existing search and GVEF from a reverified I17 handoff."""
-    require_learning_surface_v1("SHADOW")
+    _require_research_source("SHADOW", handoff, request)
     evidence = handoff["learning_evidence"]
     provenance = evidence["outcome_evidence_provenance"]
     if (
@@ -392,7 +418,7 @@ def run_offline_paper_ddo_research_cycle_v1(
     campaign_regions: tuple[dict[str, Any], ...] = (),
 ) -> dict[str, Any]:
     """Connect the verified Paper owner to the existing offline research worker."""
-    require_learning_surface_v1("PAPER_EXCHANGE")
+    _require_research_source("PAPER_EXCHANGE", handoff, request)
     evidence = handoff["learning_evidence"]
     measurement = handoff["measurement"]
     provenance = evidence["outcome_evidence_provenance"]

@@ -210,7 +210,7 @@ def _paper(run, slot, row, item, session, root):
     return bundle["outcome"], m["outcome_digest"], source, handoff
 
 
-def _consume(run, slot, row, item, root, prepared):
+def _consume(run, slot, row, item, root, prepared, *, research=False):
     outcome, digest, source, handoff = prepared
     p = outcome["outcome_evidence_provenance"]
     ref = item["opening_decision"] if slot in (2, 5) else row["decision_ref"]
@@ -290,6 +290,17 @@ def _consume(run, slot, row, item, root, prepared):
         optimization_admission=admission,
         authority="NONE",
     )
+    if research:
+        from scripts.ops.scheduled_learning_research_v1 import continue_admission
+
+        require(
+            read_v1(review._regular(root / "admitted.json")) == packet, "RESEARCH_ADMISSION_CHANGED"
+        )
+        token = gate._scheduled_case.set(case)
+        try:
+            return continue_admission(run, root, packet, result)
+        finally:
+            gate._scheduled_case.reset(token)
     publish_v1(root / "admitted.json", packet)
     require(read_v1(root / "admitted.json") == packet, "ADMISSION_READBACK_CHANGED")
     return dict(
@@ -300,7 +311,7 @@ def _consume(run, slot, row, item, root, prepared):
     )
 
 
-def _slot(run, slot, row):
+def _slot(run, slot, row, *, research=False):
     if row["status"] not in ("O4_PENDING", "O4_DUE_UNVERIFIED", "CLOSED_EPISODES_FOR_REVIEW"):
         return [dict(status=row["status"], reason=row.get("reason"))]
     require(
@@ -314,6 +325,21 @@ def _slot(run, slot, row):
     results = []
     for item in row["episodes"] if slot in (2, 5) else [row]:
         try:
+            if research:
+                key = item["review_key"]
+                require(re.fullmatch("[0-9a-f]{64}", key), "INVALID_MEASUREMENT")
+                original = STORE / run.session(slot) / key
+                require(original.resolve() == original, "UNBOUND_LEARNING_ROOT")
+                if not (original / "admitted.json").exists():
+                    results.append(dict(status="WAITING_FOR_ADMISSION"))
+                    continue
+                review._regular(original / "admitted.json")
+                review._regular(original / "first-observed.json")
+                require((original / "ledger").is_dir(), "MISSING_ADMITTED_LEDGER")
+                if slot in (1, 4):
+                    for name in ("binding.json", "window.json", "outcome.json"):
+                        review._regular(original / name)
+                    require((original / "o4").is_dir(), "MISSING_ADMITTED_MARKS")
             root = _case_path(run, slot, item)
             profile = session / "LANE_1/slot.json" if slot == 1 else session / "slot-gebunden.json"
             scope = ranked_shadow_observation_scope_v1(profile) if slot in (1, 4) else nullcontext()
@@ -343,25 +369,25 @@ def _slot(run, slot, row):
                     prepared = _shadow(run, slot, row, session, root)
                 else:
                     prepared = _paper(run, slot, row, item, session, root)
-                results.append(_consume(run, slot, row, item, root, prepared))
+                results.append(_consume(run, slot, row, item, root, prepared, research=research))
         except Exception as exc:
             results.append(dict(status="BLOCKED", reason=host.reason(exc)))
     return results
 
 
-def _series(revision, run_id):
+def _series(revision, run_id, *, research=False):
     run = checked_run(run_id, revision)
     report = review.prepare(BASE, revision, APPROVAL, run)
     slots = {}
     for slot in (1, 4, 2, 5):
         try:
-            slots[str(slot)] = _slot(run, slot, report["slots"][str(slot)])
+            slots[str(slot)] = _slot(run, slot, report["slots"][str(slot)], research=research)
         except Exception as exc:
             slots[str(slot)] = [dict(status="BLOCKED", reason=host.reason(exc))]
     return slots
 
 
-def poll(revision, *, completed=None):
+def _require_current_receiver(revision):
     host.clean_revision(revision)
     require(
         BASE.resolve() == BASE
@@ -378,20 +404,30 @@ def poll(revision, *, completed=None):
         and 0 <= time.time() - _stamp(status["utc"]) <= 180,
         "RECEIVER_NOT_CURRENT",
     )
+
+
+def poll(revision, *, completed=None, research=False):
+    _require_current_receiver(revision)
     ids = review.prepare(BASE, revision, APPROVAL)["available_run_ids"]
     results = {}
     for run_id in reversed(ids):
         if completed is not None and run_id in completed:
             continue
         try:
-            slots = _series(revision, run_id)
+            slots = _series(revision, run_id, research=research)
             results[run_id] = slots
             # This cache is process-local. A cold start always verifies the original records again.
             if completed is not None and all(
                 rows
                 and all(
                     r["status"]
-                    in ("ADMITTED_OFFLINE_ONLY", "NO_FILL", "PAPER_BLOCKED", "OPEN_POSITION_ONLY")
+                    in (
+                        "RESEARCH_VERIFIED",
+                        "ADMITTED_OFFLINE_ONLY",
+                        "NO_FILL",
+                        "PAPER_BLOCKED",
+                        "OPEN_POSITION_ONLY",
+                    )
                     for r in rows
                 )
                 for rows in slots.values()
@@ -406,12 +442,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--approved-sha", required=True)
     parser.add_argument("--serve", action="store_true")
+    parser.add_argument(
+        "--research", action="store_true", help="Separate consumer for already admitted cases only"
+    )
     args = parser.parse_args()
     os.umask(0o077)
     completed = set()
     while True:
         try:
-            report = poll(args.approved_sha, completed=completed)
+            report = poll(args.approved_sha, completed=completed, research=args.research)
         except Exception as exc:
             report = dict(status="BLOCKED", reason=host.reason(exc))
         print(json.dumps(report, allow_nan=False), flush=True)
