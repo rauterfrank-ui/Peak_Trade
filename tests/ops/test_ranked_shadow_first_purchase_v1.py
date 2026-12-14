@@ -1737,6 +1737,15 @@ def _check_rotated_global_slot(
             terminal = json.loads((root / "shutdown_reason.json").read_bytes())
             stats = json.loads((root / "transport_telemetry.json").read_bytes())
             assert stats["reconnect_success_count"] == 1
+            (missed,) = [
+                event
+                for event in map(
+                    json.loads, (root / "connectivity_events.jsonl").read_bytes().splitlines()
+                )
+                if event["event"] == "shadow_reconnect_heartbeat_gap"
+            ]
+            assert missed["session_id"] == session_id and missed["lane_id"] == lane
+            assert missed["mono_ts"] - missed["last_beat_mono"] >= outage_seconds
             if replace_booking:
                 assert "SHADOW_BOOKED_INVENTORY_MISMATCH" in terminal["blockers"]
                 assert stats["post_reconnect_continuation_count"] == 0
