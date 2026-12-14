@@ -4601,7 +4601,7 @@
         "src/experiments/offline_killswitch_feed_host_v1.py": "ee2e74bb8ee3c1642ee13d7f21e7948940f4a7760640bf704142b60ae7bc6a9b",
         "src/experiments/offline_killswitch_fill_evidence_v1.py": "13826b8f397e965c462ece16af427046639d2c361a83433b1090046f97ff44c0",
         "src/experiments/offline_killswitch_integrity_v1.py": "e32dc08793251973764ecb87e85f8d0232a3b5fa92fde357e92e19cf18f3f002",
-        "src/experiments/offline_killswitch_learning_v1.py": "067b1764993c3386c6cbe96fcb470172178420b3d2f8f7b4f660c0d1a30d797e",
+        "src/experiments/offline_killswitch_learning_v1.py": "3b7dfc9ca1c7e9695d6712a592ae50406a6b5177acb2a4fe0b9bffc2671c4783",
         "src/experiments/offline_killswitch_loss_evidence_v1.py": "6f125f6768de0a7b2a9540e8f89a34550ce3eaf33aa66de0832fecea84c6bc3c",
         "src/experiments/offline_killswitch_revocation_v1.py": "403fb721cdc39f6987d330768b9e87f1438c23a978bcaca9ec5a09f8a2d6a5ce",
         "src/experiments/ohlcv_returns_file.py": "fc9d04522d50c83011db5ee4f3d2c68a6e1a93af3eb24c26295c55731881d968",

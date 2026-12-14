@@ -33,7 +33,7 @@ Shadow trennt Ereignis, Empfang, Verfügbarkeit und Entscheidung. Die Reife der 
 
 ## Ergebnis und Wiederholung
 
-Unter `~/.local/state/peak_trade/` liest B aus `scheduled-test-slots-v1` und schreibt ausschließlich nach `scheduled-slot-economics-v1/<Sitzung>/<Schlüssel>.json`. Eine Datei `PAUSE` in einer der beiden Wurzeln sperrt die Prüfung. Der Speicher von A bleibt getrennt.
+Unter `~/.local/state/peak_trade/` liest B aus `scheduled-test-slots-v1` und schreibt ausschließlich nach `scheduled-slot-economics-v1&#47;<Sitzung>&#47;<Schlüssel>.json`. Eine Datei `PAUSE` in einer der beiden Wurzeln sperrt die Prüfung. Der Speicher von A bleibt getrennt.
 
 - `B_SOURCE_VERIFIED` bezeichnet die Vorschau. Erst `ADMITTED_B_OFFLINE_SOURCE` bestätigt das Wiederlesen unter Sperre. Der Schlüssel bindet Zweig, Vertragsversion, Lauf, Sitzung, Slot, Oberfläche und Zweck. Belegdigest und erste Kenntniszeit bleiben bei identischer Wiederholung erhalten.
 - Fehlende Rückgabe, fehlender Fill, offene Position oder gesperrtes Paper liefern keinen Lernbeleg. Immer den Status je Slot und das Feld `admitted` prüfen. Ein erfolgreicher Prozess allein bestätigt keine vier Zulassungen.

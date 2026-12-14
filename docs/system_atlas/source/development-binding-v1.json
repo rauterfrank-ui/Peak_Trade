@@ -914,7 +914,7 @@
     {
       "path": "docs/ops/runbooks/ADMIT_SLOT_ECONOMICS_V1.md",
       "before_sha256": null,
-      "sha256": "91c7e47f21388b2a490f36385d9826e8839404fc4a5ff737f990987616740e69"
+      "sha256": "48b0c81e46712598b9d69ba98ac4737b4a77e2314ee882779e1974e6fc82527c"
     },
     {
       "path": "docs/ops/runbooks/CANONICAL_WALLCLOCK_AUTHORIZATION_CONSUMPTION_AUTHORITY_AND_MANDATORY_BINDINGS_V1.md",
@@ -1599,7 +1599,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "8a6074defedc4b17fa9f85b3c337665784d9753c565c85ee337bcac893c09872"
+      "sha256": "f9c8e3985fa6b9f1e5ed5699e95ba87e744a558a9062172b8abf9b48cc5eeb66"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2979,7 +2979,7 @@
     {
       "path": "src/experiments/offline_killswitch_learning_v1.py",
       "before_sha256": null,
-      "sha256": "067b1764993c3386c6cbe96fcb470172178420b3d2f8f7b4f660c0d1a30d797e"
+      "sha256": "3b7dfc9ca1c7e9695d6712a592ae50406a6b5177acb2a4fe0b9bffc2671c4783"
     },
     {
       "path": "src/experiments/offline_killswitch_loss_evidence_v1.py",

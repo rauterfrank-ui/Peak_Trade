@@ -625,7 +625,7 @@ def _admit(
             < learning_event_time_key_v0(prior["last_event_time_utc"])
         ):
             raise DdoValidationError("KILL_SWITCH_OUT_OF_ORDER")
-    token = _kill_switch_records.set(frozenset(allowed))
+    restore_scope = _kill_switch_records.set(frozenset(allowed))
     try:
         validate_evaluation_bundle_for_ingest_v1(**triple)
         manifest = root / (case_id + ".json")
@@ -661,7 +661,7 @@ def _admit(
             state, cycle_id=cycle, correlation_id=flag["correlation_id"]
         )
     finally:
-        _kill_switch_records.reset(token)
+        _kill_switch_records.reset(restore_scope)
     return {
         **result,
         **extra,
