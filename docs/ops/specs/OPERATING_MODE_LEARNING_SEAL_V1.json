@@ -4597,6 +4597,7 @@
         "src/experiments/live_session_registry.py": "1a1fbeb33b2c06cbe15a2c0d5c17710650d72161bd62383d142695a95dc7dc7e",
         "src/experiments/monte_carlo.py": "c80cfd22a997e7b79660ee7ef89461fce2b05609a850bb2410abaf9c37c0936e",
         "src/experiments/offline_ddo_research_cycle_v1.py": "2588dd0b8f2725a03b74ddb7778ec27e8a184f3bcf937d013d572409982e598a",
+        "src/experiments/offline_killswitch_feed_host_v1.py": "ee2e74bb8ee3c1642ee13d7f21e7948940f4a7760640bf704142b60ae7bc6a9b",
         "src/experiments/offline_killswitch_fill_evidence_v1.py": "13826b8f397e965c462ece16af427046639d2c361a83433b1090046f97ff44c0",
         "src/experiments/offline_killswitch_integrity_v1.py": "e32dc08793251973764ecb87e85f8d0232a3b5fa92fde357e92e19cf18f3f002",
         "src/experiments/offline_killswitch_learning_v1.py": "067b1764993c3386c6cbe96fcb470172178420b3d2f8f7b4f660c0d1a30d797e",

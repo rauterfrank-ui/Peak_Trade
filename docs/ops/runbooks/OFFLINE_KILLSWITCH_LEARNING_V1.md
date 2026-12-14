@@ -143,3 +143,38 @@ getrennt. Ohne unabhängige Beobachtung des Fehlers, vorab geltende
 Eingriffsregel und belegte Wirkung gibt es hier keine automatische
 R01/R02-Zulassung, keine zeitliche Bewertung und kein Optimierungssignal.
 Auch das Ausbleiben einer Sperre lässt sich so nicht als Fehlentscheidung zählen.
+
+## R01 und R02 – unabhängige DEV-Beobachtungen vor der Lernzulassung
+
+[Offline-Befund](../../../src/experiments/offline_killswitch_feed_host_v1.py)
+und [Grenzfälle](../../../tests/learning/test_offline_killswitch_feed_host_v1.py)
+verwenden weder Schaltzustand noch Reparaturergebnis. Zuerst bindet
+`assignment_pin_v1` den vorher bekannten Auftrag mit Konto, Sitzung und
+Gültigkeitsintervall sowie den erwarteten Instrumenten oder dem Hostprozess.
+`observation_pin_v1` bindet den späteren Bericht einschließlich Stichtag.
+`assess_observation_v1` vergleicht beide extern vorgegebenen Hashwerte.
+Die Tests berechnen sie an synthetischen Fällen. Herkunft, Vollständigkeit
+und unabhängige Verwahrung bleiben Aufgaben der externen Erfassung.
+
+* R01 verarbeitet je erwartetem Instrument einen fortlaufend nummerierten
+  Ausschnitt aus einzelnen WebSocket-Markpreisnachrichten bis zum Stichtag.
+  Die Nummern stammen vom Aufzeichner. Der ursprüngliche Normalisierer prüft
+  die Markpreise. Alter ab Börsenzeit und Verzögerung bis zum Empfang stehen
+  getrennt im Ergebnis. Die Auswertung beginnt mit dem ersten belegten Empfang.
+  Eine neue Nachricht ersetzt die vorige ab ihrem Empfang. Bereits veraltete
+  Abschnitte bleiben auch nach erneuter Aktualisierung sichtbar. Die Grenzen
+  sind inklusive UTC-Nanosekunden seit der Epoche. Das ist die Rechenauflösung.
+  Die Börsenzeit liegt in Millisekunden vor. Eine veraltete Markierung
+  identifiziert weder einen Leitungsausfall noch dessen Ursache.
+* R02 vergleicht Host, Boot, PID, Prozessgruppe, Startkennung und
+  Befehlsfingerabdruck. Der beobachtete Rückgabewert eines überwachten
+  Kindprozesses unterscheidet regulären Nullstatus, Fehlercode und Signal.
+  Ein dokumentierter Stoppwunsch wird getrennt ausgewiesen. Letzter
+  Laufnachweis und beobachtetes Ende begrenzen den Zeitraum des Austritts.
+  Ein Bootwechsel oder ein fehlender Exitbeleg bleibt außerhalb dieses Pfads.
+
+Die Auswertung liefert einen Bericht im Speicher. Eine unvollständige
+Zuordnung wird abgewiesen. Auch bei gültigem Befund bleiben
+`protected_condition=UNKNOWN` und `learning_admitted=false`. Für die
+Überführung in DDO fehlen weiterhin die verbindliche Sperrregel und der
+unabhängige Nachweis der tatsächlichen Wirkung je Fall.

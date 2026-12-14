@@ -929,7 +929,7 @@
     {
       "path": "docs/ops/runbooks/OFFLINE_KILLSWITCH_LEARNING_V1.md",
       "before_sha256": null,
-      "sha256": "5c5666309cddde246127debfe66d4be18c73e54e8f771bf6c72cb2116110ac3b"
+      "sha256": "344bf03adb4eaa970950e8b7b380145e3e956e3e273e0ba2b4934eceb7f21c03"
     },
     {
       "path": "docs/ops/runbooks/PAPER_SHADOW_247_PREFLIGHT_CONTRACT_V0.md",
@@ -1594,7 +1594,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "7701b62938082693f568a4e767e2c8a971a8d49c8f70c77cbf00077b23aadb5c"
+      "sha256": "c587ca537d44d07935bf1b04ea123c76cdc2d41b24d4e06e6b29b693c21b0aa8"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2940,6 +2940,11 @@
       "path": "src/experiments/offline_ddo_research_cycle_v1.py",
       "before_sha256": null,
       "sha256": "2588dd0b8f2725a03b74ddb7778ec27e8a184f3bcf937d013d572409982e598a"
+    },
+    {
+      "path": "src/experiments/offline_killswitch_feed_host_v1.py",
+      "before_sha256": null,
+      "sha256": "ee2e74bb8ee3c1642ee13d7f21e7948940f4a7760640bf704142b60ae7bc6a9b"
     },
     {
       "path": "src/experiments/offline_killswitch_fill_evidence_v1.py",
@@ -6225,6 +6230,11 @@
       "path": "tests/learning/test_offline_ddo_research_cycle_v1.py",
       "before_sha256": null,
       "sha256": "e302e692bbb322eece130ff511a271f94865bd4096fb6403f559e085c50ffc16"
+    },
+    {
+      "path": "tests/learning/test_offline_killswitch_feed_host_v1.py",
+      "before_sha256": null,
+      "sha256": "f07d1d5ac716dfa65508d7ad134a35fa14dfbe154aa5e942b16e3b20fb056060"
     },
     {
       "path": "tests/learning/test_offline_killswitch_fill_evidence_v1.py",
