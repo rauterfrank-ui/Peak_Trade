@@ -291,6 +291,7 @@ def evaluate_offline_bundle_v0(
             "KILL_SWITCH_FILL_RESPONSE_V1",
             "KILL_SWITCH_LOSS_RESPONSE_V1",
             "KILL_SWITCH_INTEGRITY_RESPONSE_V1",
+            "KILL_SWITCH_REVOCATION_RESPONSE_V1",
         }
         and ks_correctness == "TRUE_POSITIVE"
     )

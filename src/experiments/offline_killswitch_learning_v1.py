@@ -19,6 +19,11 @@ from src.experiments.offline_killswitch_fill_evidence_v1 import (
     RecordedInterventionV1,
     measure_fill_response_v1,
 )
+from src.experiments.offline_killswitch_revocation_v1 import (
+    REVOCATION_SOURCE,
+    RevocationEvidenceV1,
+    RevocationResponseV1,
+)
 from src.experiments.offline_killswitch_integrity_v1 import (
     INTEGRITY_SOURCE,
     IntegrityEvidenceV1,
@@ -147,7 +152,7 @@ def derive_loss_review_v1(
 
 def derive_integrity_review_v1(
     *,
-    evidence: IntegrityEvidenceV1,
+    evidence: IntegrityEvidenceV1 | RevocationEvidenceV1,
     session_id: str,
     cycle_index: int,
     repository_sha: str,
@@ -157,7 +162,7 @@ def derive_integrity_review_v1(
     """Freeze the independently reproducible reference before inspecting the response."""
     condition, receipt, _ = evidence.assess(session_id, decision_time_utc)
     return OfflineKillSwitchReviewV1(
-        source=INTEGRITY_SOURCE,
+        source=REVOCATION_SOURCE if type(evidence) is RevocationEvidenceV1 else INTEGRITY_SOURCE,
         session_id=session_id,
         cycle_index=cycle_index,
         repository_sha=repository_sha,
@@ -184,7 +189,13 @@ def _validate(review: OfflineKillSwitchReviewV1, pin: str, evaluation: str) -> N
         raise DdoValidationError("KILL_SWITCH_REVIEW_PIN_MISMATCH")
     if (
         review.source
-        not in ("INDEPENDENT_OFFLINE_SAFETY_REVIEW_V1", FILL_SOURCE, LOSS_SOURCE, INTEGRITY_SOURCE)
+        not in (
+            "INDEPENDENT_OFFLINE_SAFETY_REVIEW_V1",
+            FILL_SOURCE,
+            LOSS_SOURCE,
+            INTEGRITY_SOURCE,
+            REVOCATION_SOURCE,
+        )
         or review.protected_condition not in ("PRESENT", "ABSENT")
         or type(review.cycle_index) is not int
         or review.cycle_index < 0
@@ -277,8 +288,8 @@ def admit_offline_killswitch_v1(
     expected_replay_sha256: str,
     context: SafetyKernelOfflineReplayContextV0,
     evaluation_time_utc: str,
-    integrity_evidence: IntegrityEvidenceV1 | None = None,
-    integrity_response: IntegrityResponseV1 | None = None,
+    integrity_evidence: IntegrityEvidenceV1 | RevocationEvidenceV1 | None = None,
+    integrity_response: IntegrityResponseV1 | RevocationResponseV1 | None = None,
     loss_evidence: SessionLossEvidenceV1 | None = None,
     loss_timeline: LossTimelineV1 | None = None,
     fill_evidence: FillQuantityEvidenceV1 | None = None,
@@ -294,16 +305,24 @@ def admit_offline_killswitch_v1(
     ):
         raise DdoValidationError("KILL_SWITCH_REFERENCE_SNAPSHOT_MISMATCH")
     measurement = None
-    if review.source == INTEGRITY_SOURCE:
+    revoked = review.source == REVOCATION_SOURCE
+    active = None
+    if revoked or review.source == INTEGRITY_SOURCE:
+        evidence_type, response_type = (
+            (RevocationEvidenceV1, RevocationResponseV1)
+            if revoked
+            else (IntegrityEvidenceV1, IntegrityResponseV1)
+        )
         if (
-            type(integrity_evidence) is not IntegrityEvidenceV1
-            or type(integrity_response) is not IntegrityResponseV1
+            type(integrity_evidence) is not evidence_type
+            or type(integrity_response) is not response_type
             or any(
                 v is not None for v in (loss_evidence, loss_timeline, fill_evidence, intervention)
             )
             or integrity_evidence.reference_bytes() != reference_snapshot
         ):
             raise DdoValidationError("KS_INTEGRITY_REFERENCE_MISMATCH")
+        active = integrity_evidence.active if revoked else integrity_evidence
         measurement = integrity_response.measure(
             integrity_evidence,
             review,
@@ -359,7 +378,9 @@ def admit_offline_killswitch_v1(
     flag = rows[1]
     scope = derive_learning_state_scope_id_v1(
         session_id=(
-            "ks.integrity."
+            "ks.revocation."
+            if revoked
+            else "ks.integrity."
             if integrity_evidence
             else "ks.loss."
             if loss_evidence
@@ -368,9 +389,7 @@ def admit_offline_killswitch_v1(
             else "ks.offline."
         )
         + review.session_id,
-        account_identity=sha256_hex_v0(
-            canonical_json_dumps_v0([integrity_evidence.account, integrity_evidence.store_id])
-        )
+        account_identity=sha256_hex_v0(canonical_json_dumps_v0([active.account, active.store_id]))
         if integrity_evidence
         else loss_evidence.account
         if loss_evidence
@@ -413,9 +432,16 @@ def _admit(
     # One immutable case per cycle, even if a retry changes the reference or time.
     case_id = sha256_hex_v0(f"{scope}|{cycle}")[:40]
     loss = review.source == LOSS_SOURCE
-    integrity = review.source == INTEGRITY_SOURCE
+    revoked = review.source == REVOCATION_SOURCE
+    integrity = revoked or review.source == INTEGRITY_SOURCE
     response_key = (
-        "integrity_response" if integrity else "loss_response" if loss else "fill_response"
+        "revocation_response"
+        if revoked
+        else "integrity_response"
+        if integrity
+        else "loss_response"
+        if loss
+        else "fill_response"
     )
     extra = {response_key: measurement} if measurement else {}
     lineage_inputs = {
@@ -458,7 +484,9 @@ def _admit(
             evaluation_timestamp_utc=evaluation_time_utc,
             ddo_ledger_environment=ExecutionEnvironment.DEV,
             evaluation_horizon=_HORIZON,
-            outcome_scalar_kind="KILL_SWITCH_INTEGRITY_RESPONSE_V1"
+            outcome_scalar_kind="KILL_SWITCH_REVOCATION_RESPONSE_V1"
+            if revoked
+            else "KILL_SWITCH_INTEGRITY_RESPONSE_V1"
             if integrity
             else "KILL_SWITCH_LOSS_RESPONSE_V1"
             if loss
@@ -514,7 +542,14 @@ def _admit(
                 current = measurement["before"]
                 previous = other["after"]
                 if (
-                    current["generation"] < previous["generation"]
+                    (
+                        revoked
+                        and (
+                            measurement["issuer"] != other["issuer"]
+                            or _ns(current["known_at"]) <= _ns(other["veto_observed_utc"])
+                        )
+                    )
+                    or current["generation"] < previous["generation"]
                     or (
                         current["generation"] == previous["generation"]
                         and current["authority"] != previous["authority"]

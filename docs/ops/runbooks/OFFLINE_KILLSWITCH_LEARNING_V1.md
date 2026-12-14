@@ -75,3 +75,24 @@ Die [Integritätsprüfung](../../../src/experiments/offline_killswitch_integrity
 5. Die externe Zuordnung bindet Konto, Sitzung, Speicheridentität, ursprüngliche Entscheidung, Konfiguration und Reaktion über gesonderte Prüfwerte. Die Herkunft der Eingaben und eine lückenlose Zuordnung zum selben Kontrollvorgang sind extern zu belegen. Die Journale für R03, R04 und R05 bleiben getrennt.
 
 Die [Regressionstests](../../../tests/learning/test_offline_killswitch_integrity_v1.py) benutzen den ursprünglichen verwalteten Schreiber mit temporären Testdateien. Ein erfolgreicher Offline-Fall beweist weder Schutz gegen einen gleichzeitigen Rücksprung beider Speicher noch den laufenden Betrieb eines automatischen Lieferanten.
+
+## R06 – Widerruf der aktiven Freigabe
+
+Der separate DEV-Pfad prüft den signierten Widerruf mit dem im Fall gebundenen
+öffentlichen Ausstellerschlüssel. Der Zielhash muss die vor Empfang aktive
+Freigabe identifizieren. Der Eingang ist eine eigene Beobachtung. Die Signatur
+enthält keine Uhrzeit. Andere Freigaben, bereits gesperrte Zustände und
+gemischte Ursachen ergeben keine Lernprobe.
+
+Die Antwort bindet den REVOKED-Eintrag, den ersten R06-Stopp der Folgegeneration,
+die veröffentlichte Projektion sowie beide Leseraussagen am selben Pfad.
+Für diesen Fall gilt das vorab festgelegte Zeitfenster ab Empfang bis zur
+Wirksamkeit des R06-Stopps. Auslösezeit und bestätigte Leserblockade begrenzen
+das mögliche Wirkintervall. Überschneidet es eine Frist oder fehlt die
+Zeitregel, bleibt das Zeiturteil UNKNOWN. Ein fehlender Leserbeleg lässt die
+Zulassung scheitern. Die Messung belegt keine zurückgewiesene Börsenorder.
+
+Die Pins binden die gelieferten Aufnahmen. Herkunft des Schlüssels,
+Eingangszeit, Datenbankauszug und Zuordnung der Leser zur Generation erfordern
+eine vertrauenswürdige externe Erfassung. Die Tests verwenden temporäre
+Schlüssel und Dateien. Keine Betriebsanbindung oder automatische Freigabe.
