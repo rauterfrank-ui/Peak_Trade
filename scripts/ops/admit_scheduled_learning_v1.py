@@ -97,8 +97,9 @@ def _binding(run, slot, row, evidence, root):
 
 
 def _shadow(run, slot, row, session, root):
-    state = session / "Zustand" / session.name if slot == 1 else session
-    evidence = state / "sources/shadow" / session.name / "evidence"
+    from scripts.ops.scheduled_test_slots_v1.shadow_evidence import shadow_evidence
+
+    evidence = shadow_evidence(session, slot, manifest_digest=row["manifest_digest"])
     archive = root / "o4"
     end = _stamp(row["measurement_end"])
     require(

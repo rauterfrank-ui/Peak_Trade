@@ -1160,6 +1160,7 @@ def _check_rotated_global_slot(
     deferred_minute=False,
     delayed_mark=False,
     solo=False,
+    prepared_ws_scenario=False,
     base="SOL",
     outage_seconds=0,
     replace_booking=False,
@@ -1188,20 +1189,23 @@ def _check_rotated_global_slot(
         _replacement,
     )
 
-    full_window = solo and kind == "SWAP" and quote == "USDT"
+    if prepared_ws_scenario:
+        assert count == 4 and not solo
+    extended = solo or prepared_ws_scenario
+    full_window = extended and kind == "SWAP" and quote == "USDT"
     xperp = kind == "XPERP"
     if xperp:
         kind = "FUTURES"
     native = f"{base}-{quote}-SWAP" if kind == "SWAP" else f"{base}-{quote}-310919"
     if xperp:
         native = "SOL-USD_UM_XPERP-310919"
-    if solo and native == "SOL-USDT-SWAP":
+    if extended and native == "SOL-USDT-SWAP":
         native = "RIVER-USDT-SWAP"
     row = dict(
         _perp(
             native,
             base=native.split("-")[0],
-            ct_val="0.1" if solo or base == "RIVER" else "2",
+            ct_val="0.1" if extended or base == "RIVER" else "2",
             exp="" if kind == "SWAP" else "1947542400000",
         ),
         instType=kind,
@@ -1301,6 +1305,9 @@ def _check_rotated_global_slot(
             options["selection_validity_seconds"] = selection_horizon(
                 replacement_rank["event_time"], now
             )
+        if prepared_ws_scenario and full_window:
+            # Synthetic proposal covers the complete prepared observation.
+            options["selection_validity_seconds"] = 7200 + 120
         updated = publication.publish_checked_lane_selections_v1(**options)
     finally:
         writer.release()
@@ -1670,7 +1677,7 @@ def _check_rotated_global_slot(
                     20, max(0, int((elapsed - 3660) // 9))
                 )
                 quotes.mark = D("2") + displacement * quotes.tick
-            elif solo:
+            elif extended:
                 elapsed = round((quotes.now - now) / 0.2)
                 if reversal_at is None and fills.is_file() and fills.stat().st_size:
                     reversal_at = elapsed
@@ -1711,11 +1718,13 @@ def _check_rotated_global_slot(
             ),
             instrument_card_selection_root=path,
             runtime_config=auth.WallclockRuntimeConfigV1(
-                max_cycles=None if full_window else (42 if solo else 18),
+                max_cycles=None if full_window else (42 if extended else 18),
                 poll_interval_seconds=9 if full_window else None,
                 max_session_duration_seconds=7200
                 if full_window
-                else (outage_seconds + 10 if outage_seconds else 12 if delayed_mark or solo else 6),
+                else (
+                    outage_seconds + 10 if outage_seconds else 12 if delayed_mark or extended else 6
+                ),
                 min_quality_window_seconds=0,
             ),
             clock_wall=clock.time,
@@ -1887,7 +1896,7 @@ def _check_rotated_global_slot(
             quote_row = tick["price_basis_quote"]
             assert quote_row["acquired_at_unix"] == receipt["received_at_unix"]
             assert quote_row["body_sha256"] == receipt["sha256"]
-        if solo:
+        if extended:
             if full_window:
                 first, close, again = [c for c in host_cycles if c.get("fill_id")]
                 assert len(host_cycles) == 800 and clock.time() == now + 7200
@@ -1915,6 +1924,8 @@ def _check_rotated_global_slot(
                 assert switched["ranked_shadow_reversal"]["opening_fill_id"] == first["fill_id"]
     with pytest.raises(ValueError):
         require_shadow_preregistration_scope_v1(prereg)
+    if prepared_ws_scenario:
+        return
     if solo:
         check_prepared_position_cycle(tmp_path / "independent", path, assigned, row, now + 3660)
         if kind == "SWAP" and quote == "USDT":
@@ -2075,6 +2086,30 @@ def check_prepared_slot4_position(root, path, assigned, row, now, incumbents):
         first = opening["ranked_shadow_first_purchase"]["entry"]
         if row["instId"] == "CSOPSKHYNIX2L-USDT-SWAP":
             assert "fill_book" in first and D(first["entry_limit_usdc"]) <= 10
+            from scripts.ops.slot_economics_comparison_v1 import ShadowCosts
+            from scripts.ops.slot_economics_execution_v1 import shadow_execution
+            from scripts.ops.slot_economics_shadow_actions_v1 import ShadowActions
+
+            reader = ShadowActions(4, state.session_id, opening["instrument_id"])
+            costs = ShadowCosts()
+            for c in booked:
+                action = reader.observe(c)
+                actual = shadow_execution(4, c, action)
+                basis = costs.observe(c, action, actual)["basis"]
+                if c is opening or c is reentry:
+                    assert basis["entry_limit_usdc"] == actual["entry_limit_usdc"]
+                if c is closing:
+                    assert basis["exit_reason"] == "time_limit"
+                assert actual["price_source"] == "BOOK_EXACT_VWAP"
+                assert actual["book_digest"] and actual["fee_rounding"] == "HALF_EVEN_8DP"
+                if c is opening or c is reentry:
+                    assert (
+                        0 < D(actual["opened_notional_usdc"]) <= D(actual["entry_limit_usdc"]) <= 10
+                    )
+                if c is reversal:
+                    assert D(actual["replacement_capital_quote"]) > 0
+                with pytest.raises(ValueError, match="B_SHADOW_EXECUTION_LANE"):
+                    shadow_execution(1, c, action)
             price = D(receipt["price"])
             assert price == D(receipt["liquidity_price"]) == D(reversal["fill"]["fill_price"])
             target_base = abs(D(receipt["position_after_contracts"])) * D(
@@ -2396,6 +2431,58 @@ def check_six_river_switches(root, path, assigned, row, now):
         last = cycle
 
 
+def _check_b_action_links(assigned, opened, switched, closed, reopened):
+    from copy import deepcopy
+    from scripts.ops.slot_economics_shadow_actions_v1 import ShadowActions
+
+    lane = int(assigned.lane_id[-1])
+
+    def project(*rows, slot=lane):
+        reader = ShadowActions(slot, opened["session_id"], opened["instrument_id"])
+        return [reader.observe(c) for c in rows]
+
+    with pytest.raises(ValueError, match="B_ENTRY_SCOPE_MISMATCH"):
+        project(opened, slot=5 - lane)
+    with pytest.raises(ValueError, match="B_POSITION_SCOPE_MISMATCH"):
+        project(opened, dict(switched, session_id="other"))
+    with pytest.raises(ValueError, match="B_POSITION_FILL_MISMATCH"):
+        project(opened, switched, switched)
+    bad = deepcopy(switched)
+    bad["fill"]["reversal_decision_id"] = "foreign"
+    with pytest.raises(ValueError, match="B_POSITION_REVERSAL_MISMATCH"):
+        project(opened, bad)
+    bad = deepcopy(closed)
+    bad["cap65_exit_producers"]["time_exit"]["triggered"] = False
+    with pytest.raises(ValueError, match="B_EXIT_SIGNAL_MISMATCH"):
+        project(opened, switched, bad)
+    bad = deepcopy(reopened)
+    bad["ranked_shadow_first_purchase"]["entry"]["previous_exit_fill_id"] = opened["fill_id"]
+    with pytest.raises(ValueError, match="B_POSITION_ENTRY_MISMATCH"):
+        project(opened, switched, closed, bad)
+    bad = deepcopy(switched)
+    bad["portfolio_snapshot"]["state"]["positions"][opened["instrument_id"]]["quantity"] = "0"
+    with pytest.raises(ValueError, match="B_POSITION_BALANCE_MISMATCH"):
+        project(opened, bad)
+    # A triggered clock on an unfilled exit does not prove a close.
+    waiting = dict(
+        closed,
+        fill=None,
+        fill_id=None,
+        intended_action=dict(
+            closed["intended_action"],
+            intended_side="HOLD",
+            intended_quantity="0",
+            intent_action="NONE",
+        ),
+        portfolio_snapshot=switched["portfolio_snapshot"],
+        ranked_shadow_exit=dict(status="BLOCKED", reason="INSUFFICIENT_DEPTH"),
+    )
+    action = project(opened, switched, waiting)[-1]
+    assert action["requested"] == "EXIT" and action["kind"] == "BLOCKED"
+    assert action["time_exit_signal"]["triggered"] and action["exit_cause"] is None
+    assert D(action["closed_contracts"]) == 0
+
+
 def check_prepared_position_cycle(root, path, assigned, row, now):
     from copy import deepcopy
     from src.ops.ranked_shadow_first_purchase_v1 import verify_ranked_first_purchase_v1
@@ -2467,6 +2554,28 @@ def check_prepared_position_cycle(root, path, assigned, row, now):
     assert D(first["capacity"]["entry_limit_usdc"]) == 25
     assert 0 < D(again["capacity"]["entry_limit_usdc"]) < 25
     assert closed["cap65_exit_producers"]["time_exit"]["triggered"]
+    from scripts.ops.slot_economics_shadow_actions_v1 import ShadowActions
+
+    reader = ShadowActions(int(assigned.lane_id[-1]), opened["session_id"], opened["instrument_id"])
+    actions = [reader.observe(c) for c in cycles]
+    assert [a["kind"] for a in actions if a["fill_id"]] == [
+        "ENTRY",
+        "NET_REVERSAL",
+        "CLOSE",
+        "REENTRY",
+    ]
+    blocks = [a for a in actions if a["kind"] == "BLOCKED" and a["requested"] == "REVERSAL"]
+    assert len(blocks) == len(blocked_net)
+    for action, failed in zip(blocks, blocked_net, strict=True):
+        assert action["block_reasons"] == [failed["ranked_shadow_reversal"]["reason"]]
+        assert action["before_contracts"] == action["after_contracts"]
+        assert action["previous_fill_id"] == opened["fill_id"] and not action["fill_id"]
+    close = next(a for a in actions if a["kind"] == "CLOSE")
+    assert close["exit_cause"]["reason_code"] == "time_limit"
+    assert close["time_exit_clock"]["max_hold_seconds"] == 0.1
+    assert close["opening_fill_id"] == opened["fill_id"]
+    assert close["previous_fill_id"] == switched["fill_id"]
+    _check_b_action_links(assigned, opened, switched, closed, reopened)
     assert reopened["cycle_index"] >= closed["cycle_index"] + 2
     for c in (opened, closed, reopened):
         f = c["fill"]
@@ -4113,7 +4222,21 @@ def test_ranked_host_first_hit_survives_process_loss(
     assert stopped.value.code == 2 and "AMBIGUOUS_SEQUENCE" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("cut", [11, 26, 27, 42, "tampered", "pending", "wrong-booking"])
+@pytest.mark.parametrize(
+    "cut",
+    [
+        11,
+        26,
+        27,
+        42,
+        "tampered",
+        "pending",
+        "wrong-booking",
+        "ddo-corrupt",
+        "ddo-truncated",
+        "foreign-prereg",
+    ],
+)
 def test_slot4_occupied_restart(tmp_path, monkeypatch, n1_path_reservation, cut):
     _check_rotated_global_slot(
         tmp_path, monkeypatch, 4, "SWAP", "USDT", "USDT", base="RIVER", restart_cut=cut
@@ -4141,9 +4264,13 @@ def check_slot4_process_restart(tmp_path, profile, slot, row, start, monkeypatch
 
     config = json.loads(profile.read_bytes())
     native = slot.instrument.venue_native_inst_id
-    successor = tmp_path / "successor"
+    session_root = tmp_path / config["session_id"]
+    source_root = session_root / "sources/shadow" / session_root.name
+    source_root.mkdir(parents=True)
+    (session_root / "slot-gebunden.json").write_bytes(profile.read_bytes())
+    successor = session_root / "successor"
     successor.mkdir()
-    post_profile = successor / "slot.json"
+    post_profile = successor / "slot-gebunden.json"
     post_config = successor_profile(config, "post-slot4")
     post_profile.write_text(json.dumps(post_config))
     with scope(post_profile):
@@ -4155,7 +4282,7 @@ def check_slot4_process_restart(tmp_path, profile, slot, row, start, monkeypatch
         )
     with scope(profile):
         pre, go, _, material, artifact = auth._issue_bundle(
-            tmp_path,
+            source_root,
             session_id=config["session_id"],
             venue_instrument_id=native,
             duration=7200,
@@ -4192,12 +4319,39 @@ def check_slot4_process_restart(tmp_path, profile, slot, row, start, monkeypatch
             assert len(runtime.bridge_state.fill_ledger) >= 2
             os.kill(os.getpid(), signal.SIGKILL)
 
+    # Exercise both final checks independently on the isolated restarted session.
+    verify_result = ShadowRestartProcess.verify_position_result
+
+    def check_sealed_result(ctx):
+        if cut == 11:
+            for path, error in (
+                (ctx.segment / "prereg.json", "SLOT4_RESTART_DDO_READBACK_FAILED"),
+                (ctx.root / "shadow_restart_successor.json", "SLOT4_RESTART_DDO_LINK_CHANGED"),
+            ):
+                original_bytes = path.read_bytes()
+                try:
+                    path.write_bytes(b"{}")
+                    with pytest.raises(ValueError, match=error):
+                        verify_result(ctx)
+                finally:
+                    path.write_bytes(original_bytes)
+        verify_result(ctx)
+
+    monkeypatch.setattr(ShadowRestartProcess, "verify_position_result", check_sealed_result)
     stages = []
 
     def launch(recovering):
         if recovering and cut == "pending":
             with (root / "shadow_restart_inputs.jsonl").open("ab") as stream:
                 stream.write(b'["poll-directory","incomplete"]\n')
+        if recovering and cut in ("ddo-corrupt", "ddo-truncated"):
+            ledger = root / "ddo_ledger_v0.jsonl"
+            lines = ledger.read_bytes().splitlines(keepends=True)
+            ledger.write_bytes(b"".join(lines[:10] if cut == "ddo-truncated" else lines[1:]))
+        if recovering and cut == "foreign-prereg":
+            (root / "prereg.json").write_bytes(
+                (grant_path.parent / "preregistration.json").read_bytes()
+            )
         if recovering and cut == "wrong-booking":
             path = root / "shadow_booking_reconciliation" / "11" / "booked.json"
             path.write_bytes(
@@ -4271,6 +4425,9 @@ def check_slot4_process_restart(tmp_path, profile, slot, row, start, monkeypatch
             "tampered": "SLOT4_SCOPE_HISTORY_MISMATCH_26",
             "pending": "SLOT4_RESTART_INCOMPLETE_STEP",
             "wrong-booking": "SLOT4_RESTART_INVENTORY_CHANGED",
+            "ddo-corrupt": "SLOT4_RESTART_DDO_LEDGER_INVALID",
+            "ddo-truncated": "SLOT4_RESTART_DDO_CAPTURE_MISSING",
+            "foreign-prereg": "SHADOW_RESTART_ORIGINAL_SESSION_UNPROVEN",
         }
         with pytest.raises(pytest.fail.Exception, match=expected[cut]):
             supervise(root, launch)
@@ -4340,6 +4497,68 @@ def check_slot4_process_restart(tmp_path, profile, slot, row, start, monkeypatch
             repo_root=REPO,
         )
         assert check.ok, check.blockers
+    from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.bundle_verifier_v1 import (
+        verify_wallclock_evidence_bundle_v1,
+    )
+
+    def selected(folder):
+        result = verify_wallclock_evidence_bundle_v1(
+            evidence_root=folder, select_first_typed_shadow_decision=True
+        )
+        assert result.verified and not result.incomplete and result.verdict == "PASS", (
+            result.blockers
+        )
+        assert result.typed_ddo_requirement_met and result.selected_shadow_decision, (
+            result.ddo_readback
+        )
+        return result.selected_shadow_decision
+
+    from hashlib import sha256
+    from src.learning.deterministic_decision_outcome_v0.ledger_v0 import (
+        AppendOnlyDdoLedgerV0,
+        LEDGER_FILENAME_DEFAULT,
+    )
+
+    from scripts.ops.scheduled_test_slots_v1.shadow_evidence import shadow_evidence
+
+    assert shadow_evidence(session_root, 4) == segment
+    decision = selected(segment)
+    manifest = json.loads((segment / "integrity_manifest.json").read_bytes())["digests"]
+    for name in (
+        "repo_sha.txt",
+        "prereg.json",
+        "authorization_consumption_record.json",
+        "authorization_consumption.json",
+    ):
+        assert (root / name).read_bytes() == (segment / name).read_bytes()
+        assert sha256((segment / name).read_bytes()).hexdigest() == manifest[name]
+    assert json.loads((segment / "slot4_restart_origin.json").read_bytes()) == link
+    assert "slot4_restart_origin.json" in manifest
+    assert not (segment / "authorization_artifact.json").exists()
+    assert link["successor_session_id"] == post.session_id
+    original_bytes = (root / LEDGER_FILENAME_DEFAULT).read_bytes()
+    restored = (segment / LEDGER_FILENAME_DEFAULT).read_bytes()
+    assert restored.startswith(original_bytes) and len(restored) > len(original_bytes)
+    assert link["ddo_prefix_sha256"] == sha256(original_bytes).hexdigest()
+    assert restored == (Path(cp.evidence_root) / LEDGER_FILENAME_DEFAULT).read_bytes()
+    records = AppendOnlyDdoLedgerV0(segment / LEDGER_FILENAME_DEFAULT).read_all()
+    late_ref = next(
+        r["decision_event_ref"]
+        for r in reversed(records)
+        if r["schema_name"] == "double_play_entry_exit_observation"
+    )
+    later = verify_wallclock_evidence_bundle_v1(
+        evidence_root=segment, select_shadow_decision_ref=late_ref
+    )
+    assert later.typed_ddo_requirement_met
+    assert later.selected_shadow_decision["cycle_index"] > cut
+    assert later.selected_shadow_decision["session_id"] == pre.session_id
+    baseline = selected(Path(cp.evidence_root))
+    assert decision["session_id"] == pre.session_id != post.session_id
+    assert decision["lane_id"] == "LANE_4"
+    assert decision["cycle_index"] <= cut
+    for key in baseline.keys() - {"shadow_manifest_sha256"}:
+        assert decision[key] == baseline[key], key
     reference = read(Path(cp.evidence_root), "bridge_cycle_ledger.jsonl")
     assert len(reference) == len(after) == 64
     for actual, expected in zip(after, reference, strict=True):
@@ -4357,3 +4576,147 @@ def check_slot4_process_restart(tmp_path, profile, slot, row, start, monkeypatch
     )
     with pytest.raises(ValueError, match="NO_INTERRUPTED_SESSION"):
         supervise(root, lambda _: pytest.fail("second resume"))
+    if cut == 11:
+        _check_scheduled_restart(
+            session_root, root, segment, config, decision, pre, start, monkeypatch
+        )
+
+
+def _check_scheduled_restart(session, original, segment, config, decision, pre, start, monkeypatch):
+    from types import SimpleNamespace
+    from scripts.ops import prepare_scheduled_learning_v1 as review
+    from scripts.ops import admit_scheduled_learning_v1 as learning
+    from scripts.ops import admit_slot_economics_v1 as economics
+    from scripts.ops.scheduled_test_slots_v1 import host
+    from scripts.ops.scheduled_test_slots_v1.shadow_evidence import shadow_evidence
+
+    sha = pre.expected_repository_sha
+    assert host.read_completion(4, session, config, sha, None, start) == "SHADOW_BUNDLE_VERIFIED"
+    assert (
+        shadow_evidence(session, 1)
+        == session / "Zustand" / session.name / "sources/shadow" / session.name / "evidence"
+    )
+    for foreign in (2, 3, 5):
+        with pytest.raises(ValueError, match="SHADOW_SLOT_REQUIRED"):
+            shadow_evidence(session, foreign)
+
+    run = SimpleNamespace(sha=sha, identity=lambda: "test", session=lambda slot: session.name)
+    approval = host.LocalApproval(pre.operator_identity, pre.approval_identity)
+    # A recorded test packet can prove readback but must never become scheduled input.
+    with pytest.raises(ValueError, match="SHADOW_SOURCE_MISMATCH"):
+        review._shadow(session, config, run, 4, start, start + 7200, approval)
+    with pytest.raises(ValueError, match="RECORDED_NETWORK_SOURCE_REQUIRED"):
+        learning.shadow._original_records(segment, decision)
+
+    row = dict(
+        manifest_digest=decision["shadow_manifest_sha256"],
+        instrument=decision["canonical_instrument_id"],
+        native=decision["venue_instrument_id"],
+        mapping_digest=decision["mapping_digest"],
+        decision_ref=decision["decision_event_ref"],
+        decision_at=decision["decision_event_time_utc"],
+        mark_event_ts_unix=decision["mark_event_ts_unix"],
+        input_available_ts_unix=decision["decision_input_available_ts_unix"],
+        observed_selection=decision["n5_assignment"]["selection_digest"],
+        input_digest=decision["decision_input_digest"],
+        decision_digest=decision["decision_semantic_digest"],
+    )
+    series = economics._shadow(session, 4, row, start + 7200)
+    assert series["first_decision"] == row["decision_ref"] and series["outcome"] is None
+    observations = series["observations"]
+    assert len({o["cycle"] for o in observations}) == len(observations)
+    assert sum(bool(o["simulated_fill"]) for o in observations) == 5
+    assert [o["costs"]["turnover_quote"] for o in observations if o["costs"]] == [
+        o["simulated_fill"]["notional"] for o in observations if o["simulated_fill"]
+    ]
+    actions = [o["position_action"] for o in observations if o["simulated_fill"]]
+    assert all(a["lane"] == "LANE_4" for a in actions)
+    assert [a["previous_fill_id"] for a in actions] == [None] + [a["fill_id"] for a in actions[:-1]]
+    assert len({a["fill_id"] for a in actions}) == 5
+    with pytest.raises(ValueError, match="B_SHORT_SHADOW_SESSION"):
+        economics._shadow(session, 4, row, start + 7199)
+    with pytest.raises(ValueError, match="SLOT4_RESTART_READBACK_FAILED"):
+        economics._shadow(session, 4, dict(row, manifest_digest="0" * 64), start + 7200)
+
+    # Use the actual O4 instrument binding, but never collect public marks in this test.
+    window = review.shadow_o4_window_start_v1(row["decision_at"])
+    row["measurement_start"] = window.isoformat() + "Z"
+    row["measurement_end"] = (window + review.timedelta(hours=2)).isoformat() + "Z"
+    run.id = 42
+    base = session.parent / "schedule"
+    inputs = base / "inputs" / str(run.id)
+    capture = inputs / ("capture-" + "a" * 32)
+    capture.mkdir(parents=True)
+    (inputs / "generation.json").write_text(
+        json.dumps(dict(identity=run.identity(), folder=capture.name, round=1))
+    )
+    (capture / "universe-acquisition-1.json").write_text(
+        json.dumps(dict(instruments_payload=dict(data=[dict(instId=row["native"])])))
+    )
+    output = base / "review"
+    output.mkdir()
+
+    class ReachedCapture(Exception):
+        pass
+
+    def stop_before_fetch(**kw):
+        assert kw["start_utc"] == row["measurement_start"] and kw["hours"] == 2
+        binding = json.loads(kw["binding_path"].read_bytes())
+        assert binding["lane_id"] == "LANE_4"
+        assert binding["native_instrument_id"] == row["native"]
+        assert binding["mapping_digest"] == decision["mapping_digest"]
+        raise ReachedCapture()
+
+    with monkeypatch.context() as mp:
+        mp.setattr(learning, "BASE", base)
+        mp.setattr(learning, "capture_public_mark_window_v1", stop_before_fetch)
+        mp.setattr(learning.time, "time", lambda: learning._stamp(row["measurement_end"]))
+        with pytest.raises(ReachedCapture):
+            learning._shadow(run, 4, row, session, output)
+        mp.setattr(learning.time, "time", lambda: learning._stamp(row["measurement_end"]) + 601)
+        with pytest.raises(ValueError, match="O4_OUTSIDE_CAPTURE_WINDOW"):
+            learning._shadow(run, 4, row, session, output)
+
+    link = original / "shadow_restart_successor.json"
+    process = segment.parent.parent
+    for path, key, value in (
+        (link, "observation_root", str(session / "foreign")),
+        (original / "planned_actual_timestamps.json", "started_wall", start + 1),
+        (process / "authorization_consumption.json", "consumed", False),
+        (segment / "slot4_restart_origin.json", "original_session", "foreign"),
+        (process / "authorization_consumption_record.json", "session_id", session.name),
+        (process / "authorization_consumption_record.json", "consumption_id", "../foreign"),
+        (session / "successor/slot-gebunden.json", "lane", "LANE_1"),
+        (original / "session_manifest.json", "slot4_ws_generation", "foreign"),
+        (original / "ranked_shadow_restart_preparation_v1.json", "last_fill", "foreign"),
+    ):
+        data = path.read_bytes()
+        try:
+            path.write_text(json.dumps({**json.loads(data), key: value}))
+            with pytest.raises(ValueError):
+                shadow_evidence(session, 4)
+        finally:
+            path.write_bytes(data)
+    for path in (original / "ddo_ledger_v0.jsonl", original / "shadow_restart_inputs.jsonl"):
+        data = path.read_bytes()
+        try:
+            path.write_bytes(data[:-1])
+            with pytest.raises(ValueError):
+                shadow_evidence(session, 4)
+        finally:
+            path.write_bytes(data)
+    terminal = original / "terminal_verdict.json"
+    terminal.write_bytes((segment / terminal.name).read_bytes())
+    with pytest.raises(ValueError, match="AMBIGUOUS"):
+        shadow_evidence(session, 4)
+    terminal.unlink()
+    data = link.read_bytes()
+    link.unlink()
+    with pytest.raises(ValueError):
+        shadow_evidence(session, 4)
+    link.symlink_to(segment / "slot4_restart_origin.json")
+    with pytest.raises(ValueError, match="UNSAFE"):
+        shadow_evidence(session, 4)
+    link.unlink()
+    link.write_bytes(data)
+    assert shadow_evidence(session, 4) == segment

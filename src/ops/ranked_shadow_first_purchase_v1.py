@@ -280,11 +280,37 @@ def _retained_book(market):
     return dict(book, body=raw.decode(), url=market.source_observations["book"].url)
 
 
-def _executable_book_price(book, lane, instrument, native, side, quantity, now, *, assignment=None):
+def _executable_book_price(
+    book, lane, instrument, native, side, quantity, now, *, assignment=None, position_session=None
+):
     payload = json.loads(book["body"])
     row = _one(payload)
     url = urlsplit(book["url"])
-    if (
+    if book.get("path") == "books5":
+        from src.ops.ranked_shadow_ws_v1 import verify_push, BOOK, EEA_PUBLIC_WS_BASE
+
+        if not (
+            lane in ("LANE_1", "LANE_4")
+            and assignment
+            and (
+                lane == "LANE_1"
+                or (position_session and "independent_shadow_session" not in assignment)
+            )
+            and assignment.get("lane_id") == lane
+            and assignment.get("venue_native_id") == instrument
+            and book["assignment"] == assignment
+            and book["url"] == EEA_PUBLIC_WS_BASE
+        ):
+            raise ValueError("SHADOW_FIRST_PURCHASE_BOOK_SOURCE_MISMATCH")
+        verify_push(
+            book,
+            book["body"].encode(),
+            BOOK,
+            instrument,
+            assignment.get("independent_shadow_session") if lane == "LANE_1" else position_session,
+            lane=lane,
+        )
+    elif (
         (
             (lane, instrument) != BOOK_FILL_SCOPE
             and not (
@@ -329,6 +355,7 @@ def _slot4_execution(entry, book, native, side, count, checked_at, fee_bps):
         count,
         checked_at,
         assignment=entry["n5_assignment"],
+        position_session=entry.get("slot4_position_session"),
     )
     depth = PaperBookV1.from_okx_v1(
         _one(json.loads(book["body"])), tick=native.tick_size, lot=native.lot_size
@@ -419,6 +446,13 @@ def _check_book_fill(entry, native, now):
         entry["first_purchase_side"],
         Decimal(entry["quantity_contracts"]),
         now,
+        **(
+            dict(
+                assignment=entry["n5_assignment"], position_session=entry["slot4_position_session"]
+            )
+            if entry["fill_book"].get("path") == "books5"
+            else {}
+        ),
     )
     if price != Decimal(entry["opening_book_usdt_per_base"]):
         raise ValueError("SHADOW_FIRST_PURCHASE_BOOK_PRICE_MISMATCH")
@@ -714,7 +748,19 @@ def _verified_ranked_swap_sources(evidence_root, slot, session, tick):
     )
     if hashes.keys() != expected.keys() or receipts.keys() != expected.keys():
         raise ValueError("SHADOW_FIRST_HIT_SOURCE_CHANGED")
+    ws = "ws_receipts_sha256" in tick["swap_public_facts"]
+    if ws:
+        from src.ops.ranked_shadow_ws_v1 import CHANNELS, verify_tick
+
+        manifest = json.loads(
+            _read_ranked_source(evidence_root, Path(evidence_root.name) / "session_manifest.json")
+        )
+        if manifest["session_id"] != session or manifest["n5_assignment"] != slot.reference():
+            raise ValueError("SHADOW_FIRST_HIT_SOURCE_CHANGED")
+        verify_tick(evidence_root, tick, manifest)
     for label, digest in hashes.items():
+        if ws and label in CHANNELS:
+            continue
         path, query = expected[label]
         if (
             receipts[label]["path"] != path
@@ -1537,6 +1583,7 @@ class RankedShadowFirstPurchaseV1:
                 quantity,
                 now,
                 assignment=current.reference(),
+                position_session=current.prepared_slot4_session,
             )
             return dict(
                 status="PRICED",
@@ -1853,6 +1900,7 @@ class RankedShadowFirstPurchaseV1:
                     qty,
                     now,
                     assignment=self.assignment.reference(),
+                    position_session=self.assignment.prepared_slot4_session,
                 )
             if state.fill_ledger:
                 previous = closed_ranked_cycle_v1(state, slot, assignment=admission)
@@ -2047,6 +2095,7 @@ def verified_exit_price_v1(cycle, opening, snapshot, previous_exit):
         contracts,
         receipt["checked_at_unix"],
         assignment=entry["n5_assignment"],
+        position_session=entry.get("slot4_position_session"),
     )
     if "slot4_execution" in entry:
         _slot4_check_fill(
@@ -2229,6 +2278,7 @@ def verify_ranked_first_purchase_v1(cycle):
                 Decimal(entry["quantity_contracts"]),
                 p["checked_at_unix"],
                 assignment=entry["n5_assignment"],
+                position_session=entry.get("slot4_position_session"),
             )
             price_key = ranked_quote_key_v1("opening_book_usdt_per_base", quote)
             if "fill_book" in entry or price != Decimal(entry[price_key]):

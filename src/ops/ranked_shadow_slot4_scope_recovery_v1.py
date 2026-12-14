@@ -5,6 +5,11 @@ from decimal import Decimal
 from hashlib import sha256
 
 from src.ops.exit_policy_producer_binding_v1.models_v1 import canonical_digest_v1
+from src.learning.deterministic_decision_outcome_v0.errors_v0 import DdoError
+from src.learning.deterministic_decision_outcome_v0.ledger_v0 import (
+    AppendOnlyDdoLedgerV0,
+    LEDGER_FILENAME_DEFAULT,
+)
 
 
 def prepared_position(slot):
@@ -208,7 +213,11 @@ def position_prefix(root, slot, session):
         if booked != expected.to_dict():
             raise ValueError("SLOT4_RESTART_INVENTORY_CHANGED")
         bookings.append(booked)
+    ledger = root / LEDGER_FILENAME_DEFAULT
+    if ledger != ledger.resolve() or not ledger.is_file():
+        raise ValueError("SLOT4_RESTART_DDO_LEDGER_UNSAFE")
     return dict(
+        ddo_prefix_sha256=sha256(ledger.read_bytes()).hexdigest(),
         count=len(cycles),
         last_fill=fills[-1]["fill_id"],
         prefix_sha256=canonical_digest_v1(
@@ -236,12 +245,63 @@ def idle_key(key):
     )
 
 
+def restart_originals(root, preparation):
+    """Return only the checked inputs of the logical session, never its active grant."""
+    from src.ops.paper_shadow_observation_operator_go_session_preregistration_v1.preregistration_contract_v1 import (
+        parse_preregistration_contract_v1,
+    )
+
+    expected = {**preparation["origin"]["originals"], "prereg.json": preparation["prereg_sha256"]}
+    originals = {}
+    for name in (
+        "authorization_consumption.json",
+        "authorization_consumption_record.json",
+        "repo_sha.txt",
+        "prereg.json",
+    ):
+        path = root / name
+        if path != path.resolve() or not path.is_file():
+            raise ValueError("SLOT4_RESTART_ORIGIN_UNSAFE")
+        data = path.read_bytes()
+        if sha256(data).hexdigest() != expected[name] or not data.endswith(b"\n"):
+            raise ValueError("SLOT4_RESTART_ORIGIN_CHANGED")
+        originals[name] = data.decode("utf-8")
+    prereg = parse_preregistration_contract_v1(json.loads(originals["prereg.json"]))
+    used = json.loads(originals["authorization_consumption_record.json"])
+    if not (
+        prereg.session_id == used["session_id"] == preparation["session_id"]
+        and prereg.evidence_root == preparation["original_evidence_root"] == str(root)
+        and prereg.scope_digest() == used["scope_digest"]
+        and used["consumption_id"] == preparation["consumption_id"]
+        and prereg.expected_repository_sha == preparation["origin"]["repository_sha"]
+        and preparation["assignment"]["lane_id"] == "LANE_4"
+        and tuple(prereg.instrument_allowlist) == (preparation["assignment"]["venue_native_id"],)
+    ):
+        raise ValueError("SLOT4_RESTART_ORIGIN_MISMATCH")
+    return originals
+
+
 def prepare_position(root, slot, session, checkpoint, execution):
     from src.ops.full_core_live_path_composition_root_v1.natural_enter_cross_session_outcome_closure_v1.retention_v1 import (
         immutable_json_v1,
     )
 
     prefix = position_prefix(root, slot, session)
+    # Check before consuming the single-use successor. The replay then compares
+    # the complete original byte prefix, including records between captures.
+    try:
+        ids = {
+            row["record_id"]
+            for row in AppendOnlyDdoLedgerV0(root / LEDGER_FILENAME_DEFAULT).read_all()
+        }
+    except DdoError as exc:
+        raise ValueError("SLOT4_RESTART_DDO_LEDGER_INVALID") from exc
+    if not ids or any(
+        ref not in ids
+        for cycle in _rows(root, "bridge_cycle_ledger.jsonl")
+        for ref in cycle.get("ddo_capture", {}).get("record_ids", [])
+    ):
+        raise ValueError("SLOT4_RESTART_DDO_CAPTURE_MISSING")
     journal = root / "shadow_restart_inputs.jsonl"
     digest = sha256()
     last = None
@@ -272,7 +332,9 @@ def prepare_position(root, slot, session, checkpoint, execution):
         original_evidence_root=str(root),
         runtime_authorization_effect="NONE",
         inputs_sha256=digest.hexdigest(),
+        prereg_sha256=sha256((root / "prereg.json").read_bytes()).hexdigest(),
         **prefix,
     )
+    restart_originals(root, prep)
     immutable_json_v1(root / "ranked_shadow_restart_preparation_v1.json", prep)
     return prep

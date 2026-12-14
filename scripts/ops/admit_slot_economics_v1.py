@@ -9,6 +9,14 @@ from pathlib import Path
 import time
 
 from scripts.ops import prepare_scheduled_learning_v1 as source
+from scripts.ops.slot_economics_comparison_v1 import (
+    ShadowCosts,
+    paper_costs,
+    comparison_scope,
+    screen_series,
+)
+from scripts.ops.slot_economics_shadow_actions_v1 import ShadowActions
+from scripts.ops.slot_economics_execution_v1 import PaperExecutions, shadow_execution
 from scripts.ops.scheduled_test_slots_v1 import host
 from scripts.ops.scheduled_test_slots_v1.__main__ import checked_run, github
 from scripts.ops.scheduled_test_slots_v1.journal import DURATION, SURFACES, Journal, require
@@ -55,12 +63,13 @@ def _pinned_rows(root, name, pins):
 def _shadow(root, slot, row, returned):
     # The bundle verifier in _inspect has checked each typed cycle and its DDO linkage.
     # Retain the original time series independently of A's O4 selection and maturity.
-    state = root / "Zustand" / root.name if slot == 1 else root
-    evidence = state / "sources/shadow" / root.name / "evidence"
-    return _shadow_series(evidence, root.name, row, returned)
+    from scripts.ops.scheduled_test_slots_v1.shadow_evidence import shadow_evidence
+
+    evidence = shadow_evidence(root, slot, manifest_digest=row["manifest_digest"])
+    return _shadow_series(evidence, root.name, row, returned, slot)
 
 
-def _shadow_series(evidence, session, row, returned):
+def _shadow_series(evidence, session, row, returned, slot):
     manifest = source._regular(evidence / "evidence_manifest.sha256").read_bytes()
     require(hashlib.sha256(manifest).hexdigest() == row["manifest_digest"], "B_MANIFEST_CHANGED")
     pins = {}
@@ -76,11 +85,14 @@ def _shadow_series(evidence, session, row, returned):
         seq = mark["sequence"]
         require(type(seq) is int and seq > 0 and seq not in marks, "B_DUPLICATE_MARK")
         marks[seq] = mark
+    actions = ShadowActions(slot, session, row["instrument"])
+    costs = ShadowCosts()
     observations = []
     previous = 0
     for cycle in _pinned_rows(evidence, BRIDGE_CYCLE_LEDGER_FILENAME, pins):
         capture = cycle.get("ddo_capture")
         if cycle.get("canonical_market_context_typed_estimate_present") is not True:
+            require(cycle.get("fill") is None and cycle.get("fill_id") is None, "B_UNTYPED_FILL")
             continue
         require(
             isinstance(capture, dict)
@@ -119,12 +131,17 @@ def _shadow_series(evidence, session, row, returned):
             "B_SHADOW_OBSERVATION_MISMATCH",
         )
         previous = seq
+        action = actions.observe(cycle)
+        execution = shadow_execution(slot, cycle, action)
         observations.append(
             dict(
                 cycle=capture["cycle_id"],
                 ddo_record_ids=capture["record_ids"],
                 price_basis_quote=mark.get("price_basis_quote"),
                 simulated_fill=cycle.get("fill"),
+                position_action=action,
+                execution=execution,
+                costs=costs.observe(cycle, action, execution),
                 portfolio_ref=digest(cycle["portfolio_snapshot"])
                 if cycle.get("portfolio_snapshot")
                 else None,
@@ -165,6 +182,7 @@ def _paper(root, slot, row, returned):
     start = source._read(root / "window.json")["started_at"]
     episodes = []
     closed_fills = set()
+    executions = PaperExecutions(root, slot, row["episodes"])
     for item in row["episodes"]:
         # Read through the original accounting owner again, never trust a result/status file.
         m = source.read_paper_episode_outcome_v1(
@@ -201,6 +219,7 @@ def _paper(root, slot, row, returned):
                 currency=m["currency"],
                 observed_at=m["observed_at_utc"],
                 fills=m["fill_bindings"],
+                execution=executions.episode(m),
                 realized=m["realized_pnl"],
                 funding_signed=m["funding_pnl"],
                 fees=m["fees"],
@@ -208,6 +227,7 @@ def _paper(root, slot, row, returned):
                 net=m["simulated_net_pnl"],
             )
         )
+        episodes[-1]["costs"] = paper_costs(episodes[-1])
     require(
         episodes
         and len({v["episode"] for v in episodes}) == len(episodes)
@@ -245,7 +265,7 @@ def _collect(run, slot, job, deadline, now):
     )
     identity = dict(
         branch_id=BRANCH,
-        contract_version=1,
+        contract_version=4 if slot in (1, 4) else 3,
         run=run.identity(),
         slot=slot,
         session=run.session(slot),
@@ -264,6 +284,7 @@ def _collect(run, slot, job, deadline, now):
         generation_digest=digest(generation),
         ranking_digest=generation["ranking"],
         budget_usdc="25",
+        budget_basis="POLICY_CEILING_ONLY",
         source_profile_digest=binding["profile_digest"],
         source_job_state=job["state"],
         source_job_reason=job["reason"],
@@ -368,12 +389,15 @@ def inspect_series(run_id, revision, *, publish=False):
         "B_SERIES_CHANGED",
     )
     results = {}
+    scopes = {}
     for slot in ROLES:
         try:
             case = _collect(run, slot, jobs[slot], deadline, time.time())
             if "packet" not in case:
-                result = case
-            elif publish:
+                results[str(slot)] = case
+                continue
+            scope = comparison_scope(case["packet"])
+            if publish:
                 result = _publish(case, run, slot)
             else:
                 result = dict(
@@ -382,10 +406,17 @@ def inspect_series(run_id, revision, *, publish=False):
                     key=case["key"],
                     digest=case["content_digest"],
                 )
+            scopes[slot] = scope
         except Exception as exc:
             result = dict(status="BLOCKED", admitted=False, reason=host.reason(exc))
         results[str(slot)] = result
-    return dict(branch_id=BRANCH, run_id=run.id, authority="NONE", slots=results)
+    return dict(
+        branch_id=BRANCH,
+        run_id=run.id,
+        authority="NONE",
+        slots=results,
+        comparison=screen_series(ROLES, scopes),
+    )
 
 
 def main():

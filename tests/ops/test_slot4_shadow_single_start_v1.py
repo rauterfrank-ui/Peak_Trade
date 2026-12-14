@@ -19,8 +19,8 @@ from tests.ops.test_checked_lane_selection_publication_v1 import (
 
 
 @pytest.mark.usefixtures("n1_path_reservation")
-@pytest.mark.parametrize("with_restart", [False, True])
-def test_start_slot4_from_published_lane_alone(tmp_path, monkeypatch, with_restart):
+@pytest.mark.parametrize("with_restart,websocket", [(False, False), (True, False), (False, True)])
+def test_start_slot4_from_published_lane_alone(tmp_path, monkeypatch, with_restart, websocket):
     folder = tmp_path.resolve()
     source = folder / "n5"
     source.mkdir()
@@ -87,7 +87,13 @@ def test_start_slot4_from_published_lane_alone(tmp_path, monkeypatch, with_resta
         ranking_root=chain["ranking_root"],
         universe_root=chain["universe_root"],
     )
-    options = dict(duration=7200, operator="operator", approval="owner", with_restart=with_restart)
+    options = dict(
+        duration=7200,
+        operator="operator",
+        approval="owner",
+        with_restart=with_restart,
+        websocket=websocket,
+    )
     monkeypatch.setattr(solo, "time", lambda: observed + 101)
     with pytest.raises(ValueError, match="RANKED_SLOT_CAP23_OUTSIDE_SELECTION_WINDOW"):
         solo.start(root, sources, **options)
@@ -112,8 +118,31 @@ def test_start_slot4_from_published_lane_alone(tmp_path, monkeypatch, with_resta
     assert not (folder / "expired").exists()
     assert launch.call_count == 1
     args = launch.call_args.args[0]
+    assert ("--slot4-websocket" in args) == websocket
     assert ("--restart-authorization" in args) == with_restart
     assert authorize.call_count == 1 + int(with_restart)
+    if websocket:
+        from scripts.ops import run_i17_shadow_learning_companion_v1 as observer
+        from src.ops import shadow_slot1_ws_v1 as one, shadow_slot4_ws_v1 as four
+
+        opened = []
+
+        def inspect_host(**kw):
+            client = four.current_stream()
+            assert one.current_stream() is None
+            assert client.bound.session == kw["prereg"].session_id == root.name
+            assert client.bound.assignment.prepared_slot4_session == root.name
+            assert client.native == profile["native_instrument_id"]
+            assert client.thread is None
+            opened.append(client)
+            return SimpleNamespace(ok=True, to_dict=lambda: {})
+
+        monkeypatch.setattr(observer, "run_productive_wallclock_session_v1", inspect_host)
+        monkeypatch.setenv(observer.REAL_NETWORK_ENV, "1")
+        assert observer.main([*args[3:], "--restart-worker", "original"]) == 2
+        assert not opened
+        assert observer.main(args[3:]) == 0
+        assert len(opened) == 1 and opened[0].closed and four.current_stream() is None
     if with_restart:
         grant = root / "successor/authorization/authorization_artifact.json"
         assert args[args.index("--restart-authorization") + 1] == str(grant)

@@ -35,6 +35,7 @@ from src.ops.paper_shadow_observation_operator_go_session_preregistration_v1.ope
 
 from src.ops.ranked_shadow_slot4_scope_recovery_v1 import (
     prepared_position,
+    restart_originals,
     successor_profile,
     cycle_boundary,
     idle_key,
@@ -189,14 +190,18 @@ class ShadowRestartProcess:
             runtime.evidence_root = self.segment
             runtime.writer = WallclockEvidenceWriterV1(self.segment)
             runtime.writer.ensure_append_files()
-            # Preserve the three immutable origin inputs required by the logical
-            # Slot 4 checkpoint. Active consumption remains in the POST root.
-            for name in (
-                "authorization_consumption.json",
-                "authorization_consumption_record.json",
-                "repo_sha.txt",
-            ):
-                (self.segment / name).write_bytes((root / name).read_bytes())
+            if self.position_mode:
+                # The original decision keeps its grant history. The consumed successor
+                # grant and its audit remain exclusively at the process root.
+                for name, text in restart_originals(root, self.preparation).items():
+                    runtime.writer.write_immutable_text(name, text)
+            else:
+                for name in (
+                    "authorization_consumption.json",
+                    "authorization_consumption_record.json",
+                    "repo_sha.txt",
+                ):
+                    (self.segment / name).write_bytes((root / name).read_bytes())
             runtime.instrument_card_selection_root = self.profile
             self.stream = self.input_path.open("rb")
             append = runtime.writer.append_event
@@ -363,19 +368,57 @@ class ShadowRestartProcess:
             self.logical_slot.require_current_v1(self.now())
             if self.now() >= self.proof["original_deadline"]:
                 raise ValueError("SHADOW_RESTART_WINDOW_EXPIRED")
-            immutable_json_v1(
-                self.root / "shadow_restart_successor.json",
-                dict(
-                    self.proof,
-                    consumption_id=self.successor_consumption,
-                    observation_root=str(self.segment),
-                    original_session=session,
-                    **prefix,
-                ),
+            link = dict(
+                self.proof,
+                consumption_id=self.successor_consumption,
+                observation_root=str(self.segment),
+                original_session=session,
+                **prefix,
             )
+            for name, text in restart_originals(self.root, prep).items():
+                if (self.segment / name).read_bytes() != text.encode("utf-8"):
+                    raise ValueError("SLOT4_RESTART_ORIGIN_CHANGED")
+            runtime.writer.write_immutable_json("slot4_restart_origin.json", link)
+            immutable_json_v1(self.root / "shadow_restart_successor.json", link)
         runtime._post_reconnect_reconciliation_required = True
         self.replaying = False
         self.verified = True
+
+    def verify_position_result(self):
+        """Read the sealed continuation independently of the session PASS flag."""
+        from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.bundle_verifier_v1 import (
+            verify_wallclock_evidence_bundle_v1,
+        )
+
+        segment = self.segment
+        prep = self.preparation
+        checked = verify_wallclock_evidence_bundle_v1(
+            evidence_root=segment, select_first_typed_shadow_decision=True
+        )
+        decision = checked.selected_shadow_decision
+        if not checked.typed_ddo_requirement_met or not decision:
+            raise ValueError("SLOT4_RESTART_DDO_READBACK_FAILED")
+        link = _read(segment / "slot4_restart_origin.json")
+        used = _read(segment.parent.parent / "authorization_consumption_record.json")
+        if not (
+            link == _read(self.root / "shadow_restart_successor.json")
+            and link["original_deadline"] == self.proof["original_deadline"]
+            and link["observation_root"] == str(segment)
+            and link["original_session"] == prep["session_id"] == decision["session_id"]
+            and link["successor_session_id"] == used["session_id"] != decision["session_id"]
+            and link["authorization_id"]
+            == used["authorization_id"]
+            == self.proof["authorization_id"]
+            and link["consumption_id"] == used["consumption_id"] == self.successor_consumption
+            and all(
+                link[key] == prep[key]
+                for key in ("count", "last_fill", "prefix_sha256", "ddo_prefix_sha256")
+            )
+            and decision["lane_id"] == "LANE_4"
+            and decision["n5_assignment"] == prep["assignment"]
+            and decision["repository_sha"] == prep["origin"]["repository_sha"]
+        ):
+            raise ValueError("SLOT4_RESTART_DDO_LINK_CHANGED")
 
     def close(self):
         self.post_scope.close()
@@ -513,6 +556,8 @@ def _run_worker(
             or (result.session_result or {}).get("terminal_verdict") != "PASS"
         ):
             raise ValueError("SHADOW_OBSERVATION_FAILED:" + ",".join(result.blockers))
+        if recovering and ctx.position_mode:
+            ctx.verify_position_result()
         return result
     finally:
         ctx.close()

@@ -104,6 +104,7 @@ def invalid_swap_observation_v1(exc):
     detail = str(exc)
     error_class = {
         "SHADOW_SLOT1_MARKET_CAPTURE_DEADLINE": "MARKET_DATA_STALE",
+        "SHADOW_SLOT4_MARKET_CAPTURE_DEADLINE": "MARKET_DATA_STALE",
         "ZKP_PAPER_SOURCE_STALE_OR_FUTURE": "MARKET_DATA_STALE",
         "I17_SWAP_FUNDING_OUTSIDE_WINDOW": "MARKET_DATA_STALE",
         "ZKP_PAPER_EVENT_TIMESTAMP_INVALID": "MARKET_DATA_TIMESTAMP_MISSING",
@@ -174,10 +175,18 @@ def _collect_public_facts(assignment, output, clock, transport, window):
         "USDT",
     ):
         raise ValueError("I17_SWAP_INSTRUMENT_MISMATCH")
+    from src.ops.ranked_shadow_ws_v1 import CHANNELS, current_stream
+
+    stream = current_stream()
+    if stream is not None:
+        if window is None or not transport.opened:
+            raise ValueError(f"SLOT{stream.number}_WS_TRANSPORT_CLOSED")
+        stream.start(assignment, output.parent.name)
     observations, acquired, hashes, payloads, receipts = {}, {}, {}, {}, {}
-    for name, (path, query) in swap_queries_v1(
-        n, underlying, instrument_type=i.instrument_type
-    ).items():
+    queries = swap_queries_v1(n, underlying, instrument_type=i.instrument_type)
+    for name, (path, query) in queries.items():
+        if stream is not None and name in CHANNELS:
+            continue
         response = (
             window.get(transport, name, path, query, clock)
             if window is not None
@@ -206,9 +215,20 @@ def _collect_public_facts(assignment, output, clock, transport, window):
         receipts[name] = dict(
             path=path, query=query, received_at_unix=acquired[name], sha256=hashes[name]
         )
+    if stream is not None:
+        # Keep the existing capture deadline across REST context and the atomic WS snapshot.
+        for name, push in stream.take(window).items():
+            acquired[name] = push.received
+            observations[name] = push
+            payloads[name] = push.payload
+            receipts[name] = stream.receipt(push)
+            hashes[name] = receipts[name]["sha256"]
+            durable_bytes_v1(output / (name + ".json"), push.body)
     if window is not None:
         immutable_json_v1(output / "request-timing.json", window.requests)
         window.remaining()
+    if stream is not None:
+        stream.check()
     immutable_json_v1(output / "receipts.json", receipts)
     now = clock()
     rows = {

@@ -64,6 +64,7 @@ def shadow(s, slot, *, late=False):
         shadow_decision_timing=clock,
         instrument_id=m["canonical_instrument_id"],
         decision_outcome="hold",
+        portfolio_snapshot=dict(state=dict(positions={})),
         config_digest="config",
     )
     mark = dict(
@@ -181,6 +182,15 @@ def closed(s, monkeypatch):
     monkeypatch.setattr(
         b.source, "read_paper_episode_outcome_v1", lambda root, eid, **kw: data[root][eid]
     )
+    # This fixture replaces the Paper archive owner with synthetic cursor-only episodes.
+    # The actual booking reader is exercised in the two independent Paper host tests.
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(
+        b,
+        "PaperExecutions",
+        lambda *args: SimpleNamespace(episode=lambda m: dict(test_episode=m["episode_id"])),
+    )
     return data
 
 
@@ -192,7 +202,21 @@ def test_separate_four_slot_readback(branch, monkeypatch):
     s = branch
     closed(s, monkeypatch)
     before = report(s), hashes(s.folder), hashes(s.a)
-    preview = run(s, False)
+    check = b.inspect_series(s.run.id, REV)
+    preview = check["slots"]
+    summary = check["comparison"]
+    assert summary["independent_validation"] is False
+    assert summary["capital_return"]["status"] == "UNAVAILABLE"
+    assert [pair["slots"] for pair in summary["pairs"]] == [
+        [1, 2],
+        [1, 4],
+        [1, 5],
+        [2, 4],
+        [2, 5],
+        [4, 5],
+    ]
+    assert all("NO_OBSERVED_COSTS" in pair["exclusions"] for pair in summary["pairs"])
+    assert all(not pair["shared_cost_bases"] for pair in summary["pairs"])
     assert all(v["status"] == "B_SOURCE_VERIFIED" for v in preview.values()), preview
     assert not b.STORE.exists()
     first = run(s)
@@ -216,7 +240,20 @@ def test_separate_four_slot_readback(branch, monkeypatch):
         if slot in (1, 4):
             assert packet["source"]["outcome"] is None
             assert packet["source"]["observations"][0]["mark"] == "100"
+            assert packet["identity"]["contract_version"] == 4
+            assert packet["source"]["observations"][0]["execution"] is None
+            action = packet["source"]["observations"][0]["position_action"]
+            assert action["lane"] == f"LANE_{slot}"
+            assert action["kind"] == "NO_FILL" and action["exit_cause"] is None
         else:
+            assert packet["identity"]["contract_version"] == 3
+            assert all(
+                e["execution"]["test_episode"] == e["episode"] for e in packet["source"]["episodes"]
+            )
+            assert all(
+                e["costs"] == dict(status="UNAVAILABLE", reason="MISSING_LEG_ALLOCATION")
+                for e in packet["source"]["episodes"]
+            )
             assert [x["net"] for x in packet["source"]["episodes"]] == ["0.95", "0.95"]
 
 
@@ -263,7 +300,10 @@ def test_damage_is_local(branch, monkeypatch, damage):
         old = json.loads(path.read_bytes())
         old["packet"]["native"] = "foreign"
         save(path, old)
-    r = run(s)
+    check = b.inspect_series(s.run.id, REV, publish=True)
+    r = check["slots"]
+    for pair in check["comparison"]["pairs"]:
+        assert ("MISSING_VERIFIED_SOURCE" in pair["exclusions"]) == (int(bad) in pair["slots"])
     assert r[bad]["status"] == "BLOCKED" and not r[bad]["admitted"], r
     assert all(v["admitted"] for k, v in r.items() if k != bad), r
 
@@ -377,3 +417,168 @@ def test_branch_path_alias_and_hardlink(branch):
     with pytest.raises(ValueError):
         run(s)
     assert before == hashes(s.a)
+
+
+@pytest.mark.parametrize("slot", [1, 4])
+@pytest.mark.parametrize("issue", ["untyped", "missing", "foreign", "unbooked", "ambiguous"])
+def test_contradictory_shadow_action_blocks_only_its_slot(branch, monkeypatch, slot, issue):
+    s = branch
+    closed(s, monkeypatch)
+    root = evidence(s, slot)
+    ledger = root / b.BRIDGE_CYCLE_LEDGER_FILENAME
+    row = json.loads(ledger.read_bytes())
+    if issue == "untyped":
+        row.update(canonical_market_context_typed_estimate_present=False, fill_id="hidden")
+    elif issue == "missing":
+        row.update(fill_id="dangling")
+    elif issue == "foreign":
+        row.update(ranked_shadow_first_purchase=dict(lane_id=f"LANE_{5 - slot}"))
+    elif issue == "unbooked":
+        row["portfolio_snapshot"]["state"]["positions"][row["instrument_id"]] = dict(quantity="5")
+    else:
+        row.update(ranked_shadow_reversal={}, ranked_shadow_exit={})
+    # Re-pin so the rejection must come from the action reader, not the file checksum.
+    manifest = root / "evidence_manifest.sha256"
+    old = hashlib.sha256(ledger.read_bytes()).hexdigest()
+    save(ledger, row)
+    manifest.write_text(
+        manifest.read_text().replace(old, hashlib.sha256(ledger.read_bytes()).hexdigest())
+    )
+    before = hashes(s.folder), hashes(s.a)
+    results = run(s)
+    assert results[str(slot)]["status"] == "BLOCKED"
+    assert not (b.STORE / s.run.session(slot)).exists()
+    assert all(r["admitted"] for k, r in results.items() if k != str(slot))
+    assert before == (hashes(s.folder), hashes(s.a))
+
+
+@pytest.mark.parametrize("slot", [1, 4])
+def test_shadow_action_readback_is_versioned_and_immutable(branch, slot):
+    s = branch
+    first = run(s)
+    receipt = b.STORE / s.run.session(slot) / (first[str(slot)]["key"] + ".json")
+    record = json.loads(receipt.read_bytes())
+    identity = record["packet"]["identity"]
+    assert identity["contract_version"] == 4
+    assert b.digest(dict(identity, contract_version=3)) != record["key"]
+    # Recompute both hashes. Even a self-consistent substitution must fail original readback.
+    record["packet"]["source"]["observations"][0]["position_action"]["kind"] = "NET_REVERSAL"
+    record["content_digest"] = b.digest(record["packet"])
+    del record["receipt_digest"]
+    record["receipt_digest"] = b.digest(record)
+    save(receipt, record)
+    before = hashes(b.STORE)
+    result = run(s)
+    assert result[str(slot)]["status"] == "BLOCKED"
+    assert result[str(5 - slot)] == first[str(5 - slot)]
+    assert hashes(b.STORE) == before
+
+
+@pytest.mark.parametrize("lane", [1, 4])
+@pytest.mark.parametrize("remaining", [0, 3])
+def test_risk_reduction_wins_over_triggered_timer(lane, remaining):
+    """Projection only. The already selected cause and the booked quantity are separate."""
+    from decimal import Decimal
+
+    reader = b.ShadowActions(lane, "session", "asset")
+    reader.contracts, reader.multiplier = Decimal(5), Decimal("0.1")
+    reader.previous = reader.opening = "open"
+    reader.seen.add("open")
+    quantity = str(5 - remaining)
+    base = str(Decimal(quantity) * reader.multiplier)
+    reasons = ["hard_risk_reduction", "risk_limit"]
+    ids = dict(
+        session_id="session",
+        instrument_id="asset",
+        cycle_id="c",
+        cycle_index=2,
+        decision_id="d",
+        intent_id="i",
+    )
+    core = dict(
+        decision_id="core",
+        decision_outcome="reduce",
+        reason_codes=sorted(reasons),
+        decision_precedence_trace=["hard_risk", "hard_risk_exit"],
+    )
+    fill = dict(
+        **ids,
+        fill_id="reduce",
+        side="SELL",
+        quantity=base,
+        quantity_contracts=quantity,
+        closing_opening_fill_id="open",
+    )
+    receipt = dict(
+        status="FILLED",
+        fill_id="reduce",
+        side="SELL",
+        opening_fill_id="open",
+        position_before_contracts="5",
+        position_after_contracts=str(remaining),
+        quantity_contracts=quantity,
+        core_decision_id="core",
+        core_decision=json.dumps(core),
+    )
+    cycle = dict(
+        **ids,
+        decision_outcome="reduce",
+        reason_codes=reasons,
+        fill_id="reduce",
+        fill=fill,
+        ranked_shadow_exit=receipt,
+        intended_action=dict(
+            **ids,
+            intent_action="REDUCE",
+            intended_side="SELL",
+            intended_quantity=base,
+            reason_codes=reasons,
+        ),
+        cap65_exit_producers=dict(
+            time_exit=dict(exit_class="time_exit", triggered=True, reason_code="time_limit"),
+            hard_risk_reduction=dict(
+                exit_class="hard_risk_exit", triggered=True, reason_code="risk_limit"
+            ),
+        ),
+        portfolio_snapshot=dict(
+            applied_fill_ids=["open", "reduce"],
+            state=dict(positions=dict(asset=dict(quantity=str(remaining * reader.multiplier)))),
+        ),
+    )
+    action = reader.observe(cycle)
+    assert action["kind"] == ("REDUCE" if remaining else "CLOSE")
+    assert action["time_exit_signal"]["triggered"] is True
+    assert action["exit_cause"]["reason_code"] == "risk_limit"
+    assert action["closed_contracts"] == quantity and action["opened_contracts"] == "0"
+
+
+@pytest.mark.parametrize("slot", [2, 5])
+def test_unavailable_costs_cannot_be_promoted_in_receipt(branch, monkeypatch, slot):
+    s = branch
+    closed(s, monkeypatch)
+    first = run(s)
+    path = b.STORE / s.run.session(slot) / (first[str(slot)]["key"] + ".json")
+    record = json.loads(path.read_bytes())
+    original = record["packet"]
+    assert original["identity"]["contract_version"] == 3
+    assert b.digest(dict(original["identity"], contract_version=2)) != record["key"]
+    episode = original["source"]["episodes"][0]
+    assert episode["costs"]["status"] == "UNAVAILABLE"
+    episode["costs"] = dict(status="OBSERVED", basis_digest="0" * 64, fee_bps_on_turnover="0")
+    record["content_digest"] = b.digest(original)
+    del record["receipt_digest"]
+    record["receipt_digest"] = b.digest(record)
+    save(path, record)
+    before = hashes(b.STORE)
+    check = b.inspect_series(s.run.id, REV, publish=True)
+    for lane, result in check["slots"].items():
+        if lane == str(slot):
+            assert result["status"] == "BLOCKED"
+        else:
+            assert result == first[lane]
+    assert all(
+        "MISSING_VERIFIED_SOURCE" in p["exclusions"]
+        for p in check["comparison"]["pairs"]
+        if slot in p["slots"]
+    )
+    assert hashes(b.STORE) == before

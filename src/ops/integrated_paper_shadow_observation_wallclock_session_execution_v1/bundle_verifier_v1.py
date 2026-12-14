@@ -132,6 +132,16 @@ def _typed_cycle_market_time(
     cycle: dict, mark: dict, session: dict, *, repository_sha: str | None = None
 ) -> float:
     """Rebuild the original price reference and recover the decision's own clock."""
+    ws = "slot1_ws_generation" in session or "slot4_ws_generation" in session
+    if ws:
+        from src.ops.ranked_shadow_ws_v1 import session_slot
+
+        session_slot(session)
+    if ws and (
+        session.get("mark_price_endpoint") != "mark-price"
+        or "ws_receipts_sha256" not in mark.get("swap_public_facts", {})
+    ):
+        raise ValueError("DDO_WS_SCOPE_INVALID")
     timing = cycle["shadow_decision_timing"]
     event = timing["mark_event_ts_unix"]
     receive = timing["mark_receive_ts_unix"]
@@ -145,6 +155,24 @@ def _typed_cycle_market_time(
         or not receive <= available <= decided
     ):
         raise ValueError("DDO_MARKET_DECISION_CLOCK_INVALID")
+    if ws:
+        from src.ops.peak_trade_public_market_data_runtime_v1.freshness_v1 import (
+            classify_live_mark_price_freshness_v1,
+        )
+
+        facts = mark["swap_public_facts"]
+        for channel in ("index", "ticker"):
+            source_event = facts[f"{channel}_event_ts_unix"]
+            source_receive = facts[f"{channel}_receive_ts_unix"]
+            if not (
+                all(type(t) in (int, float) and isfinite(t) for t in (source_event, source_receive))
+                and source_event <= event
+                and source_event <= source_receive <= receive
+                and classify_live_mark_price_freshness_v1(
+                    age_seconds=available - source_event
+                ).publishable
+            ):
+                raise ValueError(f"DDO_WS_{channel.upper()}_CLOCK_INVALID")
     if (
         event != mark["event_ts_unix"]
         or receive != mark["mark_receive_ts_unix"]
@@ -176,7 +204,7 @@ def _typed_cycle_market_time(
     if quote is not None:
         if (
             not isinstance(quote, dict)
-            or quote.get("endpoint") != "/api/v5/market/books"
+            or quote.get("endpoint") != ("books5" if ws else "/api/v5/market/books")
             or not isinstance(quote.get("body_sha256"), str)
             or len(quote["body_sha256"]) != 64
             or any(char not in "0123456789abcdef" for char in quote["body_sha256"])
@@ -220,9 +248,8 @@ def _typed_cycle_market_time(
             or not book_event <= acquired <= available
         ):
             raise ValueError("DDO_MARKET_DECISION_CLOCK_INVALID")
-    if (
-        mark.get("mark_price_field") != "markPx"
-        or mark.get("mark_price_endpoint") != "/api/v5/public/mark-price"
+    if mark.get("mark_price_field") != "markPx" or mark.get("mark_price_endpoint") != (
+        "mark-price" if ws else "/api/v5/public/mark-price"
     ):
         raise ValueError("DDO_MARKET_PRICE_REFERENCE_MISMATCH")
     price_field = mark["mark_price_field"]
@@ -699,6 +726,33 @@ def verify_wallclock_evidence_bundle_v1(
             }
             if not isinstance(inner, dict) or inner.get("digests") != outer:
                 blockers.append("EVIDENCE_MANIFEST_DIGEST_MAP_MISMATCH")
+
+    if not blockers and "session_manifest.json" in manifest_digests:
+        session = {}
+        try:
+            session = json.loads((root / "session_manifest.json").read_bytes())
+            if (
+                "slot1_ws_generation" in session
+                or "slot4_ws_generation" in session
+                or session.get("mark_price_endpoint") == "mark-price"
+            ):
+                from src.ops.ranked_shadow_ws_v1 import verify_series
+
+                verify_series(root, session, manifest_digests)
+        except (
+            OSError,
+            ValueError,
+            TypeError,
+            KeyError,
+            IndexError,
+            AttributeError,
+            ArithmeticError,
+        ):
+            blockers.append(
+                "SLOT4_WS_READBACK_FAILED"
+                if isinstance(session, dict) and session.get("lane_id") == "LANE_4"
+                else "SLOT1_WS_READBACK_FAILED"
+            )
 
     for name in REQUIRED_IMMUTABLE:
         if not (root / name).is_file():

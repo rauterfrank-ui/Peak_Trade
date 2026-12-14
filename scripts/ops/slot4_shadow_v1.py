@@ -22,8 +22,23 @@ from src.ops.ranked_shadow_entry_selection_v1 import inspect_ranked_shadow_entry
 
 
 def start(
-    root, sources, *, duration, operator, approval, with_restart=False, expected_config_digest=None
+    root,
+    sources,
+    *,
+    duration,
+    operator,
+    approval,
+    with_restart=False,
+    expected_config_digest=None,
+    websocket=False,
 ):
+    if websocket and with_restart:
+        # The restart journal only reproduces HTTP input, never a socket snapshot.
+        raise ValueError("SLOT4_WS_RESTART_REPLAY_UNSUPPORTED")
+    if websocket:
+        from src.ops.ranked_shadow_ws_v1 import require_ws_environment
+
+        require_ws_environment()
     _new_root(root)
     runner.require_nonlive_write_paths_v1(root)
     if any(root.is_relative_to(path) or path.is_relative_to(root) for path in sources.values()):
@@ -71,6 +86,8 @@ def start(
         "--confirm-token-file": str(auth / "confirm-token"),
         "--fingerprint-ledger": str(auth / "fingerprints.jsonl"),
     }
+    if websocket:
+        args["--slot4-websocket"] = None
     slot = dict(
         duration_seconds=duration,
         producer=dict(
@@ -125,6 +142,11 @@ def main(argv=None):
         action="store_true",
         help="Preauthorize one automatic recovery of a booked Slot 4 Shadow position within the original time limit.",
     )
+    parser.add_argument(
+        "--websocket",
+        action="store_true",
+        help="Nur Shadow 4 über öffentliche Mark-, Buch-, Index- und Tickerkanäle",
+    )
     parser.add_argument("--expected-config-digest")
     args = parser.parse_args(argv)
     try:
@@ -139,6 +161,7 @@ def main(argv=None):
             operator=args.operator,
             approval=args.freigabe_identitaet,
             with_restart=args.with_restart,
+            websocket=args.websocket,
             expected_config_digest=args.expected_config_digest,
         )
     except (OSError, RuntimeError, ValueError, subprocess.CalledProcessError) as exc:

@@ -266,28 +266,48 @@ def resolve_ranked_shadow_entry_selection_v1(
     original = (market.receipt_path.parent / "mark.json").read_bytes()
     mark_receipt = json.loads(market.receipt_path.read_bytes())["mark"]
     checksum = sha256(original).hexdigest()
+    from src.ops.ranked_shadow_ws_v1 import Push, MARK, current_stream, verify_push
+
+    if isinstance(response, Push):
+        stream = current_stream()
+        source_ok = (
+            stream is not None
+            and stream.matches(assignment, session_id)
+            and stream.bound.session == session_id
+            and assignment.reference() == mark_receipt["assignment"]
+            and stream.receipt(response) == mark_receipt
+            and response.received == market.mark_acquired_unix
+            and verify_push(
+                mark_receipt, original, MARK, native, session_id, lane=assignment.lane_id
+            )
+            == row
+        )
+    else:
+        source_ok = (
+            response.status == 200
+            and response.payload.get("code") == "0"
+            and (response.path, mark_receipt)
+            == (
+                "/api/v5/public/mark-price",
+                dict(
+                    path=response.path,
+                    query={"instId": native, "instType": admission.instrument.instrument_type},
+                    sha256=checksum,
+                    received_at_unix=market.mark_acquired_unix,
+                ),
+            )
+        )
     if (
         not decision_id
         or (market.canonical_id, market.native_id) != (state.instrument_id, native)
         or original != response.body
         or json.loads(original) != response.payload
-        or response.status != 200
-        or response.payload.get("code") != "0"
+        or not source_ok
         or row.get("instType") != admission.instrument.instrument_type
         or float(row["markPx"]) != market.mark
         or not market.mark > 0
         or int(row["ts"]) / 1000 != market.market_event_unix
         or checksum != market.source_hashes["mark"]
-        or (response.path, mark_receipt)
-        != (
-            "/api/v5/public/mark-price",
-            dict(
-                path=response.path,
-                query={"instId": native, "instType": admission.instrument.instrument_type},
-                sha256=checksum,
-                received_at_unix=market.mark_acquired_unix,
-            ),
-        )
         or admission.selection_root is None
     ):
         raise ValueError("SHADOW_ENTRY_ORIGINAL_MARK_REQUIRED")

@@ -253,8 +253,9 @@ def read_completion(slot, root, cfg, revision, profile_digest, dispatch_at):
     )
 
     session = cfg["session_id"]
-    state = root / "Zustand" / session if slot == 1 else root
-    evidence = state / "sources" / "shadow" / session / "evidence"
+    from scripts.ops.scheduled_test_slots_v1.shadow_evidence import shadow_evidence
+
+    evidence = shadow_evidence(root, slot)
     manifest = json.loads((evidence / "session_manifest.json").read_bytes())
     selection = manifest["n5_assignment"]
     require(
