@@ -69,3 +69,41 @@ des Volumens stimmten überein. In einer zweiten Stichprobe wurden 79 Pakete
 entnommen. Der Slot-1-Prüfer wies alle 316 fremden Einzelbelege zurück.
 Die Messungen nutzten ausschließlich öffentliche Daten im Speicher. Ein
 automatisierter Zweistundenbetrieb bleibt gesondert nachzuweisen.
+
+## Phase 1 der Wiederaufnahme mit REST
+
+Diese Änderung betrifft die [Wiederaufnahme](../../../scripts/ops/shadow_restart_process_v1.py)
+einer vorbereiteten und belegten Slot-4-Sitzung nach Prozessverlust.
+Die Kombination aus WebSocket und automatischem Neustart bleibt gesperrt.
+
+1. Vor dem Verbrauch der einmaligen Nachfolgefreigabe prüft die
+   [Vorbereitung](../../../src/ops/ranked_shadow_slot4_scope_recovery_v1.py)
+   die ursprüngliche Sitzung, Buchungen, Referenzpunkte und die Integrität des
+   DDO-Journals. Sie bindet die Vorregistrierung und den bisherigen Journalinhalt
+   mit SHA-256. Der Vergleich mit der Wiedergabe umfasst alle bisherigen DDO-Einträge.
+2. Die fachliche Sitzung behält die ursprüngliche Vorregistrierung, Revision
+   und die beiden Belege über den bereits erfolgten Freigabeverbrauch. Der
+   Belegschreiber bindet die Originalbytes in das Integritätsmanifest des
+   fortgesetzten Beobachtungsbereichs ein. Die aktive Nachfolgefreigabe und
+   deren eigener Verbrauch verbleiben beim neuen Prozess.
+3. Nach bestätigter Wiedergabe erhält das ursprüngliche Verzeichnis den Verweis
+   `shadow_restart_successor.json`. Das fortgesetzte Belegpaket enthält die
+   Gegenbestätigung `slot4_restart_origin.json`. Beide nennen dieselbe
+   Wiederaufnahmegrenze, dieselbe letzte Buchung und dieselbe zeitliche Grenze.
+   Die Wiedergabe schreibt die Vorgeschichte erneut in ein getrenntes Journal.
+   Die beiden Journale dürfen deshalb nie aneinandergehängt werden.
+4. Zum Abschluss liest der Prozess das versiegelte Paket mit dem
+   [DDO-Prüfer](../../../src/ops/integrated_paper_shadow_observation_wallclock_session_execution_v1/bundle_verifier_v1.py).
+   Ein erfolgreicher Abschluss verlangt eine typisierte Originalentscheidung
+   sowie übereinstimmende Sitzungs-, Freigabe- und Instrumentbezüge.
+
+Die [Prozessabbruchtests](../../../tests/ops/test_ranked_shadow_first_purchase_v1.py)
+vergleichen Unterbrechungen nach Zyklus 11, 26, 27 und 42 mit jeweils 64
+ununterbrochenen Zyklen. Sie prüfen den gesamten DDO-Inhalt sowie die Auswahl
+einer Entscheidung vor und einer nach der Unterbrechung.
+
+Die [Lernvorprüfung](../../../scripts/ops/prepare_scheduled_learning_v1.py)
+und der Empfänger lesen weiterhin das ursprüngliche Belegverzeichnis.
+Die automatische Auswahl einer verifizierten Fortsetzung und die spätere
+O4-Messung gehören zum nachfolgenden Integrationsschritt. Bestehende
+unvollständige Pakete werden durch diese Änderung nicht nachträglich zugelassen.

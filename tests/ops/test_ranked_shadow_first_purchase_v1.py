@@ -4115,7 +4115,21 @@ def test_ranked_host_first_hit_survives_process_loss(
     assert stopped.value.code == 2 and "AMBIGUOUS_SEQUENCE" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("cut", [11, 26, 27, 42, "tampered", "pending", "wrong-booking"])
+@pytest.mark.parametrize(
+    "cut",
+    [
+        11,
+        26,
+        27,
+        42,
+        "tampered",
+        "pending",
+        "wrong-booking",
+        "ddo-corrupt",
+        "ddo-truncated",
+        "foreign-prereg",
+    ],
+)
 def test_slot4_occupied_restart(tmp_path, monkeypatch, n1_path_reservation, cut):
     _check_rotated_global_slot(
         tmp_path, monkeypatch, 4, "SWAP", "USDT", "USDT", base="RIVER", restart_cut=cut
@@ -4194,12 +4208,39 @@ def check_slot4_process_restart(tmp_path, profile, slot, row, start, monkeypatch
             assert len(runtime.bridge_state.fill_ledger) >= 2
             os.kill(os.getpid(), signal.SIGKILL)
 
+    # Exercise both final checks independently on the isolated restarted session.
+    verify_result = ShadowRestartProcess.verify_position_result
+
+    def check_sealed_result(ctx):
+        if cut == 11:
+            for path, error in (
+                (ctx.segment / "prereg.json", "SLOT4_RESTART_DDO_READBACK_FAILED"),
+                (ctx.root / "shadow_restart_successor.json", "SLOT4_RESTART_DDO_LINK_CHANGED"),
+            ):
+                original_bytes = path.read_bytes()
+                try:
+                    path.write_bytes(b"{}")
+                    with pytest.raises(ValueError, match=error):
+                        verify_result(ctx)
+                finally:
+                    path.write_bytes(original_bytes)
+        verify_result(ctx)
+
+    monkeypatch.setattr(ShadowRestartProcess, "verify_position_result", check_sealed_result)
     stages = []
 
     def launch(recovering):
         if recovering and cut == "pending":
             with (root / "shadow_restart_inputs.jsonl").open("ab") as stream:
                 stream.write(b'["poll-directory","incomplete"]\n')
+        if recovering and cut in ("ddo-corrupt", "ddo-truncated"):
+            ledger = root / "ddo_ledger_v0.jsonl"
+            lines = ledger.read_bytes().splitlines(keepends=True)
+            ledger.write_bytes(b"".join(lines[:10] if cut == "ddo-truncated" else lines[1:]))
+        if recovering and cut == "foreign-prereg":
+            (root / "prereg.json").write_bytes(
+                (grant_path.parent / "preregistration.json").read_bytes()
+            )
         if recovering and cut == "wrong-booking":
             path = root / "shadow_booking_reconciliation" / "11" / "booked.json"
             path.write_bytes(
@@ -4273,6 +4314,9 @@ def check_slot4_process_restart(tmp_path, profile, slot, row, start, monkeypatch
             "tampered": "SLOT4_SCOPE_HISTORY_MISMATCH_26",
             "pending": "SLOT4_RESTART_INCOMPLETE_STEP",
             "wrong-booking": "SLOT4_RESTART_INVENTORY_CHANGED",
+            "ddo-corrupt": "SLOT4_RESTART_DDO_LEDGER_INVALID",
+            "ddo-truncated": "SLOT4_RESTART_DDO_CAPTURE_MISSING",
+            "foreign-prereg": "SHADOW_RESTART_ORIGINAL_SESSION_UNPROVEN",
         }
         with pytest.raises(pytest.fail.Exception, match=expected[cut]):
             supervise(root, launch)
@@ -4342,6 +4386,65 @@ def check_slot4_process_restart(tmp_path, profile, slot, row, start, monkeypatch
             repo_root=REPO,
         )
         assert check.ok, check.blockers
+    from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.bundle_verifier_v1 import (
+        verify_wallclock_evidence_bundle_v1,
+    )
+
+    def selected(folder):
+        result = verify_wallclock_evidence_bundle_v1(
+            evidence_root=folder, select_first_typed_shadow_decision=True
+        )
+        assert result.verified and not result.incomplete and result.verdict == "PASS", (
+            result.blockers
+        )
+        assert result.typed_ddo_requirement_met and result.selected_shadow_decision, (
+            result.ddo_readback
+        )
+        return result.selected_shadow_decision
+
+    from hashlib import sha256
+    from src.learning.deterministic_decision_outcome_v0.ledger_v0 import (
+        AppendOnlyDdoLedgerV0,
+        LEDGER_FILENAME_DEFAULT,
+    )
+
+    decision = selected(segment)
+    manifest = json.loads((segment / "integrity_manifest.json").read_bytes())["digests"]
+    for name in (
+        "repo_sha.txt",
+        "prereg.json",
+        "authorization_consumption_record.json",
+        "authorization_consumption.json",
+    ):
+        assert (root / name).read_bytes() == (segment / name).read_bytes()
+        assert sha256((segment / name).read_bytes()).hexdigest() == manifest[name]
+    assert json.loads((segment / "slot4_restart_origin.json").read_bytes()) == link
+    assert "slot4_restart_origin.json" in manifest
+    assert not (segment / "authorization_artifact.json").exists()
+    assert link["successor_session_id"] == post.session_id
+    original_bytes = (root / LEDGER_FILENAME_DEFAULT).read_bytes()
+    restored = (segment / LEDGER_FILENAME_DEFAULT).read_bytes()
+    assert restored.startswith(original_bytes) and len(restored) > len(original_bytes)
+    assert link["ddo_prefix_sha256"] == sha256(original_bytes).hexdigest()
+    assert restored == (Path(cp.evidence_root) / LEDGER_FILENAME_DEFAULT).read_bytes()
+    records = AppendOnlyDdoLedgerV0(segment / LEDGER_FILENAME_DEFAULT).read_all()
+    late_ref = next(
+        r["decision_event_ref"]
+        for r in reversed(records)
+        if r["schema_name"] == "double_play_entry_exit_observation"
+    )
+    later = verify_wallclock_evidence_bundle_v1(
+        evidence_root=segment, select_shadow_decision_ref=late_ref
+    )
+    assert later.typed_ddo_requirement_met
+    assert later.selected_shadow_decision["cycle_index"] > cut
+    assert later.selected_shadow_decision["session_id"] == pre.session_id
+    baseline = selected(Path(cp.evidence_root))
+    assert decision["session_id"] == pre.session_id != post.session_id
+    assert decision["lane_id"] == "LANE_4"
+    assert decision["cycle_index"] <= cut
+    for key in baseline.keys() - {"shadow_manifest_sha256"}:
+        assert decision[key] == baseline[key], key
     reference = read(Path(cp.evidence_root), "bridge_cycle_ledger.jsonl")
     assert len(reference) == len(after) == 64
     for actual, expected in zip(after, reference, strict=True):
