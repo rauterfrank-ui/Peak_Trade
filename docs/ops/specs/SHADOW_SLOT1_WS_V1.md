@@ -22,7 +22,7 @@ Es gibt keinen gemeinsamen Preisverteiler mit Shadow 4, Paper 2 oder 5 oder Test
 
 1. Erst nach Freigabeverbrauch, Sitzungssperre und Öffnung des erlaubten Transports
    beginnt bei der ersten Marktaufnahme der eigene Empfänger. Sein einziges Ziel
-   ist der öffentliche EEA-Endpunkt `wss://wseea.okx.com/ws/v5/public` auf Port 443.
+   ist der öffentliche EEA-Endpunkt wss:&#47;&#47;wseea.okx.com&#47;ws&#47;v5&#47;public auf Port 443.
    Die Portwahl gilt nur für diesen Client. Mark, Buch und Ticker beziehen sich auf die
    native Kontrakt-ID. Der Kanal `index-tickers` verwendet die Index-ID aus dem
    Feld `uly` des Instrumenteninventars. Diese muss mit Basis- und Quotewährung
