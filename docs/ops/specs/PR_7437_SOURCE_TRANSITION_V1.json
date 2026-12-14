@@ -1,15 +1,14 @@
 {
   "schema": "peaktrade.exact_source_transition.v1",
-  "pull_request": 7667,
-  "candidate_source_commit": "5269921a101f54df383750bdec5655c8f8abe6f9",
+  "pull_request": 7669,
+  "candidate_source_commit": "617a277d7fd73b6bf365aac11ca3f4d5ca590357",
   "runtime_authorization_effect": "NONE",
-  "operating_delta_sha256": "8503a2594030be998be523789916f8a3451b92cc1d0b965b32f89ad5cdb486bd",
+  "operating_delta_sha256": "cac04cd238abf324660db045262fba9efcfd317e3f8035035c32670aff4de6eb",
   "operating_paths": [
     "docs/ops/specs/OPERATING_MODE_LEARNING_BOUNDARIES_V1.md",
     "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
-    "scripts/ops/paper_episode_learning_handoff_v1.py",
-    "scripts/ops/shadow_ddo_learning_handoff_v1.py",
-    "src/learning/deterministic_decision_outcome_v0/self_learning_provenance_eligibility_v1.py"
+    "scripts/ops/admit_scheduled_learning_v1.py",
+    "src/experiments/offline_ddo_research_cycle_v1.py"
   ],
   "n1_delta_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "n1_paths": []
