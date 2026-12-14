@@ -21,6 +21,7 @@ from src.governance.capital_risk_sizing_v1 import (
 )
 from src.ops.bounded_peaktrade_system_composition_v1.manifest_v1 import repository_source_digest_v1
 from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_market_v1 import (
+    IndependentSlot5PaperV1,
     standalone_paper_rules_v1,
     PAPER_ALLOCATION_USDC,
     PAPER_FEE_RATE,
@@ -488,6 +489,18 @@ class ZkpPaperEntryV1:
             "binding": identity,
         }
         profile_path = root / "paper-profile.json"
+        self._slot5_capital_enabled = False
+        if (
+            isinstance(slot, IndependentSlot5PaperV1)
+            and ranked_config is not None
+            and ranked_config.get("independent_slot5_session") == root.name
+        ):
+            from .slot5_paper_capital_v1 import RULE_DIGEST, RULE_FIELD
+
+            # Never retrofit a rule to a session that started without one.
+            if not resume_flat or RULE_FIELD in json.loads(profile_path.read_bytes()):
+                profile[RULE_FIELD] = RULE_DIGEST
+                self._slot5_capital_enabled = True
         if resume_flat:
             if profile_path.read_bytes() != canonical_bytes_v1(profile):
                 raise ValueError("UP_PAPER_ORIGINAL_FLAT_PROFILE_REQUIRED")
@@ -965,6 +978,10 @@ class ZkpPaperEntryV1:
         }
         if self.slot.lane_id == "LANE_2" and self.ranked_config is not None:
             from .slot2_paper_capital_v1 import record_booking
+
+            record_booking(self.ranked_config, self.accounting, opening, receipt)
+        elif self._slot5_capital_enabled:
+            from .slot5_paper_capital_v1 import record_booking
 
             record_booking(self.ranked_config, self.accounting, opening, receipt)
         immutable_json_v1(self.root / "opening-fill.json", receipt)

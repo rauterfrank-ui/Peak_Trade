@@ -269,7 +269,7 @@ def test_branch_b_reads_completed_slot2_archive(tmp_path, monkeypatch, capsys, i
     from tests.ops import test_slot2_paper_v1 as host
     from tests.ops.slot_economics_execution_checks import (
         check_paper_execution,
-        check_paper2_capital,
+        check_paper_capital,
     )
 
     host.test_slot2_alone_from_published_n5_through_paper_host(
@@ -277,4 +277,4 @@ def test_branch_b_reads_completed_slot2_archive(tmp_path, monkeypatch, capsys, i
     )
     root = tmp_path.resolve() / "paper" / "ake-session"
     row, returned = check_paper_execution(root, 2)
-    check_paper2_capital(root, row, returned, monkeypatch, tmp_path)
+    check_paper_capital(root, row, returned, monkeypatch, tmp_path, 2)

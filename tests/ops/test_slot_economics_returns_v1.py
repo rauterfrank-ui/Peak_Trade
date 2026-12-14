@@ -37,8 +37,8 @@ def paper(slot):
     )
 
 
-def test_account_and_closed_pnl_have_different_boundaries():
-    slot = 2
+@pytest.mark.parametrize("slot", [2, 5])
+def test_account_and_closed_pnl_have_different_boundaries(slot):
     r = paper_returns(slot, [paper(slot)], 0.125)
     closed = r["closed_prefix"]
     assert D(closed["return_on_initial_equity"]) == D("0.065")
@@ -74,8 +74,8 @@ def test_paper_chain_rejects_repeated_episode_and_foreign_lane():
         paper_returns(2, [paper(2), paper(2)], 0)
     with pytest.raises(ValueError, match="SCOPE"):
         paper_returns(3, [paper(3)], 0)
-    with pytest.raises(ValueError, match="SCOPE"):
-        paper_returns(5, [paper(5)], 0)
+    with pytest.raises(ValueError, match="CHAIN"):
+        paper_returns(5, [paper(2)], 0)
 
 
 def observe(reader, slot, kind, t, realized, floating, *, cash_gap=0):

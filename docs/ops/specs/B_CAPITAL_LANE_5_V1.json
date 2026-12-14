@@ -1,0 +1,51 @@
+{
+  "contract_id": "B_CAPITAL_LANE_5_V1",
+  "measurement": "B_CAPITAL_TIME_V1",
+  "authority": "NONE",
+  "phase": "OFFLINE_SIMULATION_ONLY",
+  "parent": {
+    "branch_id": "SLOT_ECONOMICS_RESEARCH_V1",
+    "contract_version": 4,
+    "slot": 5,
+    "purpose": "SIMULATED_NET_VALIDATION",
+    "surface": "PAPER_EXCHANGE"
+  },
+  "lane": "LANE_5",
+  "source_kind": "SIMULATED_CLOSED_EPISODES",
+  "source_marker": "slot5_book",
+  "guard": "INDEPENDENT_FROZEN_RULE",
+  "example": {
+    "synthetic": true,
+    "learning_eligible": false,
+    "currency": "USDC",
+    "steps": [
+      [
+        0,
+        "START",
+        "0"
+      ],
+      [
+        450,
+        "RESERVE",
+        "16"
+      ],
+      [
+        1350,
+        "REPLACE",
+        "8"
+      ],
+      [
+        3150,
+        "END",
+        "8"
+      ]
+    ],
+    "expected_capital_hours": "8"
+  },
+  "model": "LANE_5_SIMULATED_INITIAL_MARGIN_AT_FILL_V1",
+  "clock": "PAPER_FILL_UNIX",
+  "session_marker": "independent_slot5_session",
+  "basis": "POST_FILL_INITIAL_MARGIN_QUOTE",
+  "interval": "LEFT_HOLD_UNTIL_NEXT_CONFIRMED_FILL",
+  "end": "OPEN_SUCCESSOR_CENSORED"
+}

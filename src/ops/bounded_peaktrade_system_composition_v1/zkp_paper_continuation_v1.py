@@ -414,6 +414,10 @@ class ZkpPaperContinuationV1:
             from .slot2_paper_capital_v1 import FIELD
 
             self._slot2_capital = opening.get(FIELD)
+        elif isinstance(self.slot, IndependentSlot5PaperV1):
+            from .slot5_paper_capital_v1 import FIELD
+
+            self._slot5_capital = opening.get(FIELD)
         self.last_funding = None
         check_chain = ranked_book_required_v1(self.slot)
         episodes, sources, bookings = set(), set(), set()
@@ -552,6 +556,10 @@ class ZkpPaperContinuationV1:
             from .slot2_paper_capital_v1 import FIELD
 
             self._slot2_capital = record.get(FIELD)
+        elif isinstance(self.slot, IndependentSlot5PaperV1):
+            from .slot5_paper_capital_v1 import FIELD
+
+            self._slot5_capital = record.get(FIELD)
         self.last_receipt = {
             "status": "NET_REVERSAL_BOOKED",
             **(
@@ -915,6 +923,16 @@ class ZkpPaperContinuationV1:
             record_booking(
                 self.profile["ranked_config"], candidate, plan, record, self._slot2_capital
             )
+        elif (
+            isinstance(self.slot, IndependentSlot5PaperV1)
+            and self.profile.get("ranked_config") is not None
+        ):
+            from .slot5_paper_capital_v1 import RULE_DIGEST, RULE_FIELD, record_booking
+
+            if self.profile.get(RULE_FIELD) == RULE_DIGEST:
+                record_booking(
+                    self.profile["ranked_config"], candidate, plan, record, self._slot5_capital
+                )
         immutable_json_v1(self._booking_path, record)
         result = self._publish_booking(_read(self._booking_path))
         directory = None
