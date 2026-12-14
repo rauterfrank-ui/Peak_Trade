@@ -989,7 +989,7 @@
     {
       "path": "docs/ops/runbooks/SCHEDULED_TEST_SLOTS_V1.md",
       "before_sha256": null,
-      "sha256": "371eee416186ee3a2ad84ca8f74506eef3779293794bffbda4b56fc7bc982ee6"
+      "sha256": "b5d82ff62bcebbb40cc7c595d6abb72532c762de02a591761df729c76bb611f9"
     },
     {
       "path": "docs/ops/runbooks/SLOT3_TESTNET_MARK_CLOCK_V2.md",
@@ -2660,6 +2660,11 @@
       "path": "scripts/ops/scheduled_test_slots_v1/journal.py",
       "before_sha256": null,
       "sha256": "725161956661164b88cfd24f66c12610b70829285e90c83b3e75f4708da37fc2"
+    },
+    {
+      "path": "scripts/ops/scheduled_test_slots_v1/paper5_prestart.py",
+      "before_sha256": null,
+      "sha256": "3174e8f9b516df08af99507527470e2843a4be6c77b98553cc788664763bc108"
     },
     {
       "path": "scripts/ops/scheduled_test_slots_v1/shadow1_abort.py",
@@ -7890,6 +7895,11 @@
       "path": "tests/ops/test_scheduled_offline_research_v1.py",
       "before_sha256": null,
       "sha256": "82a461f13453d61c8421f93a0b6c2ed10da9f59f2691af5c214ab4ca6da70914"
+    },
+    {
+      "path": "tests/ops/test_scheduled_paper5_prestart_v1.py",
+      "before_sha256": null,
+      "sha256": "ff13d20b823e73db7c0603af8a037e5ff96c25fdbb9733e0dd2168add16a6b80"
     },
     {
       "path": "tests/ops/test_scheduled_shadow_abort_v1.py",

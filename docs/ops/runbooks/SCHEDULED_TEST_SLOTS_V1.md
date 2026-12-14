@@ -161,6 +161,45 @@ Eine historische Beobachtung belegt keinen aktuellen Nullbestand. Der separate
 Rotationsprüfer, die Kapitalzustände, der Kill Switch und die Zulassungen zu A
 und B bleiben unverändert. Kein automatischer Start.
 
+## Paper 5 nach belegter Funding-Ablehnung vor der Sitzung freigeben
+
+Der [Prüfer für Paper 5](../../../scripts/ops/scheduled_test_slots_v1/paper5_prestart.py)
+ist nur für einen fehlgeschlagenen Erststart von LANE_5 mit einem Perpetual
+vorgesehen. Die Vorschau liest GitHub und die vorhandenen lokalen Originale.
+Der aktuelle saubere Main liefert die Prüflogik. SOURCE_SHA gehört zum
+ursprünglichen Auftrag. Die Git-Objekte des geprüften Startpfads von #7671
+und des ursprünglichen Laufs müssen lokal verfügbar sein.
+
+```sh
+./scripts/pt -m scripts.ops.scheduled_test_slots_v1.paper5_prestart \
+  --root "$HOST_ROOT" --run-id "$RUN_ID" --source-sha "$SOURCE_SHA" \
+  --approved-sha "$SHA" --operator "$OPERATOR" --freigabe-identitaet "$APPROVAL"
+```
+
+Der Empfänger speichert beim alten Start nur den Exit-Code. Die Vorschau
+rekonstruiert die Ablehnung anhand der gespeicherten öffentlichen Daten.
+Sie prüft die ursprüngliche Zuordnung über N5, das leere Eröffnungskonto,
+FX, Reconciliation und Cap24. Beide Marktaufnahmen müssen zur Sitzung und
+zu den Zeitgrenzen im Journal passen. Die Funding-Antwort muss bereits
+beim Empfang älter als 180 Sekunden gewesen sein. Die Marktprüfung mit einem
+leeren Reader muss dieselbe Ablehnung beim letzten Empfang und beim
+journalisierten Fehler ergeben. Die frühere Funding-Antwort wird nicht eingesetzt.
+
+Eine laufende Vorbereitung, ein belegter Starter, ein vorhandener Sitzungspfad,
+ein Wiederaufnahmeversuch oder fehlende Belege sperren die Freigabe.
+Bei abweichender Startlogik ist eine neue Prüfung erforderlich.
+
+Erst nach Prüfung von Sitzung, Quellrevision und proof_sha256 denselben Aufruf
+mit `--confirm-proof "$PROOF_SHA256"` wiederholen. Die Prüfung läuft erneut.
+Der Übergang von `UNCERTAIN` nach `PAPER5_PRESTART_REJECTION_VERIFIED`
+speichert den Prüfwert und das Ereignis in einer Transaktion. Eine Wiederholung
+mit demselben Beleg erzeugt keinen weiteren Eintrag. Der frühere Exit-Code bleibt
+im Verlauf erhalten. Nur ein anderer Auftrag kann den Slot wieder belegen.
+
+Der Vorgang erzeugt weder Sitzung noch Fill, Kapitalbuchung oder Lernbeleg.
+A und B erhalten keine bestätigte Rückmeldung. Für gestartete Sitzungen
+bleiben die bisherigen Regeln für Abschlussprüfung und Wiederaufnahme maßgeblich.
+
 ## Lernkreislauf
 
 Das [Master Runbook](../../runbooks/canonical/PEAK_TRADE_MASTER_RUNBOOK.md),
