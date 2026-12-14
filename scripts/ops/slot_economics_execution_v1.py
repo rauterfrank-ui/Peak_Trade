@@ -211,6 +211,8 @@ class PaperExecutions:
         return dict(
             currency=measurement["currency"],
             settlement_currency=archive.slot.settlement_currency,
+            base_per_contract=str(archive.contract_size),
+            tick_size=archive.profile["contract"]["tick_size"],
             close_fill_rounding_residual_quote=str(remainder),
             entry=entry,
             close=exit_leg,
@@ -242,6 +244,7 @@ class PaperExecutions:
         return dict(
             fill_id=fill["fill_id"],
             price_source=price_source,
+            book_contracts=fill["quantity"],
             fill_price=fill["fill_price"],
             mark_price=fill["mark_price"],
             book_side="ASK" if fill["side"] == "BUY" else "BID",

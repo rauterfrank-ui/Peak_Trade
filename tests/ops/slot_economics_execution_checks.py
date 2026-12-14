@@ -8,6 +8,9 @@ import pytest
 
 from scripts.ops import admit_slot_economics_v1 as b
 from scripts.ops.slot_economics_execution_v1 import _paper_price
+from src.ops.bounded_peaktrade_system_composition_v1.paper_episode_outcome_v1 import (
+    paper_episode_fee_observation_v1,
+)
 
 
 def check_paper_execution(root, slot):
@@ -44,6 +47,24 @@ def check_paper_execution(root, slot):
     returned = b._utc(measurements[-1]["observed_at_utc"]) + 1
     packet = b._paper(root, slot, row, returned)
     assert packet == b._paper(root, slot, row, returned)
+    for episode, original_episode in zip(packet["episodes"], measurements, strict=True):
+        observation = paper_episode_fee_observation_v1(root, original_episode)
+        costs = episode["costs"]
+        assert costs["basis"]["family"] == "PAPER_CLOSED_EPISODE"
+        assert costs["basis"]["clock"] == "FILL_TO_FILL"
+        assert costs["basis_digest"] == b.digest(costs["basis"])
+        assert Decimal(costs["basis"]["close_book_contracts"]) > Decimal(
+            costs["basis"]["contracts"]
+        )
+        assert costs["basis"]["currency"] == observation["currency"]
+        assert costs["fee_bps_on_turnover"] == observation["fee_basis_points"]
+        assert costs["turnover_quote"] == observation["notional"]
+        assert costs["fees_quote"] == observation["fees"]
+        assert costs["funding_signed_quote"] == original_episode["funding_pnl"]
+        assert (
+            costs["slippage_in_fill_quote"]
+            == original_episode["slippage_already_reflected_in_fill_prices"]
+        )
     profile = json.loads((root / "paper-profile.json").read_bytes())
     original = json.loads((root / "opening-plan.json").read_bytes())
     fill = original["fill"]

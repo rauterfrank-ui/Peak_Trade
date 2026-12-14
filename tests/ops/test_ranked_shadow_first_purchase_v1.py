@@ -2086,13 +2086,20 @@ def check_prepared_slot4_position(root, path, assigned, row, now, incumbents):
         first = opening["ranked_shadow_first_purchase"]["entry"]
         if row["instId"] == "CSOPSKHYNIX2L-USDT-SWAP":
             assert "fill_book" in first and D(first["entry_limit_usdc"]) <= 10
+            from scripts.ops.slot_economics_comparison_v1 import ShadowCosts
             from scripts.ops.slot_economics_execution_v1 import shadow_execution
             from scripts.ops.slot_economics_shadow_actions_v1 import ShadowActions
 
             reader = ShadowActions(4, state.session_id, opening["instrument_id"])
+            costs = ShadowCosts()
             for c in booked:
                 action = reader.observe(c)
                 actual = shadow_execution(4, c, action)
+                basis = costs.observe(c, action, actual)["basis"]
+                if c is opening or c is reentry:
+                    assert basis["entry_limit_usdc"] == actual["entry_limit_usdc"]
+                if c is closing:
+                    assert basis["exit_reason"] == "time_limit"
                 assert actual["price_source"] == "BOOK_EXACT_VWAP"
                 assert actual["book_digest"] and actual["fee_rounding"] == "HALF_EVEN_8DP"
                 if c is opening or c is reentry:
@@ -4619,6 +4626,9 @@ def _check_scheduled_restart(session, original, segment, config, decision, pre, 
     observations = series["observations"]
     assert len({o["cycle"] for o in observations}) == len(observations)
     assert sum(bool(o["simulated_fill"]) for o in observations) == 5
+    assert [o["costs"]["turnover_quote"] for o in observations if o["costs"]] == [
+        o["simulated_fill"]["notional"] for o in observations if o["simulated_fill"]
+    ]
     actions = [o["position_action"] for o in observations if o["simulated_fill"]]
     assert all(a["lane"] == "LANE_4" for a in actions)
     assert [a["previous_fill_id"] for a in actions] == [None] + [a["fill_id"] for a in actions[:-1]]

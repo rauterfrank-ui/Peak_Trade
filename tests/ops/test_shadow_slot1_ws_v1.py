@@ -195,6 +195,7 @@ def _check_b_shadow_actions(root, manifest, lane, kind):
     from scripts.ops import admit_slot_economics_v1 as b
 
     reader = b.ShadowActions(lane, manifest["session_id"], manifest["canonical_instrument_id"])
+    costs = b.ShadowCosts()
     pairs = []
     with (root / b.BRIDGE_CYCLE_LEDGER_FILENAME).open() as stream:
         for line in stream:
@@ -202,7 +203,18 @@ def _check_b_shadow_actions(root, manifest, lane, kind):
             if cycle["canonical_market_context_typed_estimate_present"]:
                 action = reader.observe(cycle)
                 execution = b.shadow_execution(lane, cycle, action)
+                diagnostic = costs.observe(cycle, action, execution)
                 if cycle["fill"]:
+                    assert diagnostic["basis"]["action"] == action["kind"]
+                    assert diagnostic["basis_digest"] == b.digest(diagnostic["basis"])
+                    for name in ("opened_contracts", "closed_contracts"):
+                        assert diagnostic["basis"][name] == action[name]
+                    assert diagnostic["basis"]["clock"] == (
+                        "BOOKING" if lane == 4 else "DECISION_CYCLE_ONLY"
+                    )
+                    assert diagnostic["turnover_quote"] == cycle["fill"]["notional"]
+                    assert Decimal(diagnostic["funding_signed_quote"]) == 0
+                    assert Decimal(diagnostic["fee_bps_on_turnover"]) == 2
                     assert execution["price_source"] == (
                         "MARK_WITH_SLIPPAGE" if lane == 1 else "BOOK_EXACT_VWAP"
                     )
@@ -217,11 +229,14 @@ def _check_b_shadow_actions(root, manifest, lane, kind):
                         assert Decimal(execution["turnover_quote"]) > 50
                         assert Decimal(execution["opened_notional_usdc"]) < 25
                     elif action["kind"] == "CLOSE":
+                        assert diagnostic["basis"]["exit_class"] == "time_exit"
+                        assert diagnostic["basis"]["exit_reason"] == "time_limit"
                         assert Decimal(execution["opened_notional_usdc"]) == 0
                         assert execution["usdc_per_quote"] is None
                     pairs.append((cycle, action))
                 else:
-                    assert execution is None
+                    assert execution is None and diagnostic is None
+    assert costs.count == len(pairs)
     first, second = pairs[:2]
     assert first[1]["kind"] == "ENTRY"
     c, action = second

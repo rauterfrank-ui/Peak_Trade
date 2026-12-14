@@ -9,6 +9,12 @@ from pathlib import Path
 import time
 
 from scripts.ops import prepare_scheduled_learning_v1 as source
+from scripts.ops.slot_economics_comparison_v1 import (
+    ShadowCosts,
+    paper_costs,
+    comparison_scope,
+    screen_series,
+)
 from scripts.ops.slot_economics_shadow_actions_v1 import ShadowActions
 from scripts.ops.slot_economics_execution_v1 import PaperExecutions, shadow_execution
 from scripts.ops.scheduled_test_slots_v1 import host
@@ -80,6 +86,7 @@ def _shadow_series(evidence, session, row, returned, slot):
         require(type(seq) is int and seq > 0 and seq not in marks, "B_DUPLICATE_MARK")
         marks[seq] = mark
     actions = ShadowActions(slot, session, row["instrument"])
+    costs = ShadowCosts()
     observations = []
     previous = 0
     for cycle in _pinned_rows(evidence, BRIDGE_CYCLE_LEDGER_FILENAME, pins):
@@ -125,6 +132,7 @@ def _shadow_series(evidence, session, row, returned, slot):
         )
         previous = seq
         action = actions.observe(cycle)
+        execution = shadow_execution(slot, cycle, action)
         observations.append(
             dict(
                 cycle=capture["cycle_id"],
@@ -132,7 +140,8 @@ def _shadow_series(evidence, session, row, returned, slot):
                 price_basis_quote=mark.get("price_basis_quote"),
                 simulated_fill=cycle.get("fill"),
                 position_action=action,
-                execution=shadow_execution(slot, cycle, action),
+                execution=execution,
+                costs=costs.observe(cycle, action, execution),
                 portfolio_ref=digest(cycle["portfolio_snapshot"])
                 if cycle.get("portfolio_snapshot")
                 else None,
@@ -218,6 +227,7 @@ def _paper(root, slot, row, returned):
                 net=m["simulated_net_pnl"],
             )
         )
+        episodes[-1]["costs"] = paper_costs(episodes[-1])
     require(
         episodes
         and len({v["episode"] for v in episodes}) == len(episodes)
@@ -255,7 +265,7 @@ def _collect(run, slot, job, deadline, now):
     )
     identity = dict(
         branch_id=BRANCH,
-        contract_version=3 if slot in (1, 4) else 2,
+        contract_version=4 if slot in (1, 4) else 3,
         run=run.identity(),
         slot=slot,
         session=run.session(slot),
@@ -379,12 +389,15 @@ def inspect_series(run_id, revision, *, publish=False):
         "B_SERIES_CHANGED",
     )
     results = {}
+    scopes = {}
     for slot in ROLES:
         try:
             case = _collect(run, slot, jobs[slot], deadline, time.time())
             if "packet" not in case:
-                result = case
-            elif publish:
+                results[str(slot)] = case
+                continue
+            scope = comparison_scope(case["packet"])
+            if publish:
                 result = _publish(case, run, slot)
             else:
                 result = dict(
@@ -393,10 +406,17 @@ def inspect_series(run_id, revision, *, publish=False):
                     key=case["key"],
                     digest=case["content_digest"],
                 )
+            scopes[slot] = scope
         except Exception as exc:
             result = dict(status="BLOCKED", admitted=False, reason=host.reason(exc))
         results[str(slot)] = result
-    return dict(branch_id=BRANCH, run_id=run.id, authority="NONE", slots=results)
+    return dict(
+        branch_id=BRANCH,
+        run_id=run.id,
+        authority="NONE",
+        slots=results,
+        comparison=screen_series(ROLES, scopes),
+    )
 
 
 def main():

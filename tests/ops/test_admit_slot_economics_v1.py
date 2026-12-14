@@ -202,7 +202,21 @@ def test_separate_four_slot_readback(branch, monkeypatch):
     s = branch
     closed(s, monkeypatch)
     before = report(s), hashes(s.folder), hashes(s.a)
-    preview = run(s, False)
+    check = b.inspect_series(s.run.id, REV)
+    preview = check["slots"]
+    summary = check["comparison"]
+    assert summary["independent_validation"] is False
+    assert summary["capital_return"]["status"] == "UNAVAILABLE"
+    assert [pair["slots"] for pair in summary["pairs"]] == [
+        [1, 2],
+        [1, 4],
+        [1, 5],
+        [2, 4],
+        [2, 5],
+        [4, 5],
+    ]
+    assert all("NO_OBSERVED_COSTS" in pair["exclusions"] for pair in summary["pairs"])
+    assert all(not pair["shared_cost_bases"] for pair in summary["pairs"])
     assert all(v["status"] == "B_SOURCE_VERIFIED" for v in preview.values()), preview
     assert not b.STORE.exists()
     first = run(s)
@@ -226,15 +240,19 @@ def test_separate_four_slot_readback(branch, monkeypatch):
         if slot in (1, 4):
             assert packet["source"]["outcome"] is None
             assert packet["source"]["observations"][0]["mark"] == "100"
-            assert packet["identity"]["contract_version"] == 3
+            assert packet["identity"]["contract_version"] == 4
             assert packet["source"]["observations"][0]["execution"] is None
             action = packet["source"]["observations"][0]["position_action"]
             assert action["lane"] == f"LANE_{slot}"
             assert action["kind"] == "NO_FILL" and action["exit_cause"] is None
         else:
-            assert packet["identity"]["contract_version"] == 2
+            assert packet["identity"]["contract_version"] == 3
             assert all(
                 e["execution"]["test_episode"] == e["episode"] for e in packet["source"]["episodes"]
+            )
+            assert all(
+                e["costs"] == dict(status="UNAVAILABLE", reason="MISSING_LEG_ALLOCATION")
+                for e in packet["source"]["episodes"]
             )
             assert [x["net"] for x in packet["source"]["episodes"]] == ["0.95", "0.95"]
 
@@ -282,7 +300,10 @@ def test_damage_is_local(branch, monkeypatch, damage):
         old = json.loads(path.read_bytes())
         old["packet"]["native"] = "foreign"
         save(path, old)
-    r = run(s)
+    check = b.inspect_series(s.run.id, REV, publish=True)
+    r = check["slots"]
+    for pair in check["comparison"]["pairs"]:
+        assert ("MISSING_VERIFIED_SOURCE" in pair["exclusions"]) == (int(bad) in pair["slots"])
     assert r[bad]["status"] == "BLOCKED" and not r[bad]["admitted"], r
     assert all(v["admitted"] for k, v in r.items() if k != bad), r
 
@@ -438,8 +459,8 @@ def test_shadow_action_readback_is_versioned_and_immutable(branch, slot):
     receipt = b.STORE / s.run.session(slot) / (first[str(slot)]["key"] + ".json")
     record = json.loads(receipt.read_bytes())
     identity = record["packet"]["identity"]
-    assert identity["contract_version"] == 3
-    assert b.digest(dict(identity, contract_version=2)) != record["key"]
+    assert identity["contract_version"] == 4
+    assert b.digest(dict(identity, contract_version=3)) != record["key"]
     # Recompute both hashes. Even a self-consistent substitution must fail original readback.
     record["packet"]["source"]["observations"][0]["position_action"]["kind"] = "NET_REVERSAL"
     record["content_digest"] = b.digest(record["packet"])
@@ -529,3 +550,35 @@ def test_risk_reduction_wins_over_triggered_timer(lane, remaining):
     assert action["time_exit_signal"]["triggered"] is True
     assert action["exit_cause"]["reason_code"] == "risk_limit"
     assert action["closed_contracts"] == quantity and action["opened_contracts"] == "0"
+
+
+@pytest.mark.parametrize("slot", [2, 5])
+def test_unavailable_costs_cannot_be_promoted_in_receipt(branch, monkeypatch, slot):
+    s = branch
+    closed(s, monkeypatch)
+    first = run(s)
+    path = b.STORE / s.run.session(slot) / (first[str(slot)]["key"] + ".json")
+    record = json.loads(path.read_bytes())
+    original = record["packet"]
+    assert original["identity"]["contract_version"] == 3
+    assert b.digest(dict(original["identity"], contract_version=2)) != record["key"]
+    episode = original["source"]["episodes"][0]
+    assert episode["costs"]["status"] == "UNAVAILABLE"
+    episode["costs"] = dict(status="OBSERVED", basis_digest="0" * 64, fee_bps_on_turnover="0")
+    record["content_digest"] = b.digest(original)
+    del record["receipt_digest"]
+    record["receipt_digest"] = b.digest(record)
+    save(path, record)
+    before = hashes(b.STORE)
+    check = b.inspect_series(s.run.id, REV, publish=True)
+    for lane, result in check["slots"].items():
+        if lane == str(slot):
+            assert result["status"] == "BLOCKED"
+        else:
+            assert result == first[lane]
+    assert all(
+        "MISSING_VERIFIED_SOURCE" in p["exclusions"]
+        for p in check["comparison"]["pairs"]
+        if slot in p["slots"]
+    )
+    assert hashes(b.STORE) == before
