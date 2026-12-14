@@ -178,3 +178,57 @@ Zuordnung wird abgewiesen. Auch bei gültigem Befund bleiben
 `protected_condition=UNKNOWN` und `learning_admitted=false`. Für die
 Überführung in DDO fehlen weiterhin die verbindliche Sperrregel und der
 unabhängige Nachweis der tatsächlichen Wirkung je Fall.
+
+## Rekonstruktion der Sperrpflicht für R01 und R02
+
+Stand 6b85efd04, Produktbasis 7bd503af7. Im untersuchten Bestand ist
+keine verbindliche Zuordnung von Markalter, Empfangsverzug, Heartbeatverlust
+oder Prozessende zu einem neuen dauerhaften R01- oder R02-Stopp belegt.
+Die folgenden Regeln haben unterschiedliche Adressaten.
+
+* [PR 7224](https://github.com/rauterfrank-ui/Peak_Trade/pull/7224)
+  behandelt die Reparatur eines gestoppten Feeds.
+  [PR 7225](https://github.com/rauterfrank-ui/Peak_Trade/pull/7225)
+  bindet die Übernahme an den gesicherten Wartestand im gleichen Boot.
+  [PR 7226](https://github.com/rauterfrank-ui/Peak_Trade/pull/7226)
+  erlaubt eine Übernahme über einen Bootwechsel bei übereinstimmendem
+  unabhängigem Beleg. Die Wiederanlaufregeln setzen keine Eingriffsfrist.
+* Das [Risk Gate](../../../src/ops/gates/risk_gate.py) verweigert bei
+  aktivierter Altersgrenze und Überschreitung die konkrete Zulassung.
+  Der Standardwert null deaktiviert diese Prüfung. Die 300 Sekunden des
+  [Health Checks](../../../src/risk_layer/kill_switch/health_check.py)
+  betreffen die Wiederherstellung. Der historische Watchdog wurde laut
+  [Kill-Switch-Dokumentation](../../risk/KILL_SWITCH.md) mit KS_THIN_01
+  entfernt.
+* Der [Sitzungsablauf](../../../src/ops/integrated_paper_shadow_observation_wallclock_session_execution_v1/session_runtime_v1.py)
+  führt einen eigenen [Killstate](../../../src/ops/integrated_paper_shadow_observation_wallclock_session_execution_v1/killstate_runtime_v1.py).
+  Ein Abbruch allein beweist keinen Wechsel der FILEGATE-Generation.
+
+### Kontrollversuche mit simulierter Uhr und lokalem Transport
+
+Die kurze Beobachtungssitzung verwendete maximal fünf Zyklen, einen
+Viertelsekundentakt und einen separat provisionierten temporären FILEGATE.
+In allen sechs Versuchen blieben dessen gelesene Projektion und das
+Ergebnis des ursprünglichen Risikolesers unverändert aktiv und ungesperrt.
+
+| Eingabe | Beobachtete Wirkung |
+| --- | --- |
+| Aktueller Markpreis oder genau fünf Sekunden alt | Je fünf Zyklen ohne Abbruch |
+| Sechs Sekunden altes Börsenereignis bei Empfang | Abbruch vor dem ersten Zyklus. MARKET_DATA_STALE steht im Detail. Der Killstate ersetzt den unbekannten Hauptcode durch INVARIANT_VIOLATION. |
+| Sechs Sekunden Verzögerung nach frischem Empfang beim Abruf des Tickers | Erste Warnung des Zählers. Im selben Durchlauf bewirkt die nachgelagerte Marktdatenprüfung bereits den Abbruch mit STALE_DATA. |
+| 16 Sekunden Pause, reguläre Lückengrenze von zehn Sekunden | DATA_GAP nach dem ersten Zyklus |
+| 16 Sekunden Pause, ausschließlich im Gegenversuch auf 20 Sekunden erweiterte Lückengrenze | Fünf Zyklen ohne Heartbeat-Alarm |
+
+Der [isolierte Zähler](../../../src/ops/integrated_paper_shadow_observation_wallclock_session_execution_v1/heartbeat_staleness_v1.py)
+meldet STALE_DATA beim vierten aufeinanderfolgenden Verzug über fünf Sekunden.
+Die [Marktdatenprüfung](../../../src/ops/integrated_paper_shadow_observation_session_v1/market_data_policy_v1.py)
+kann vorher abbrechen. Der isolierte Heartbeat meldet nach 16 Sekunden Verlust.
+Im Sitzungspfad wird der fällige Heartbeat zuerst erneuert und danach bei
+derselben Zeit geprüft. Schon die Basis 9397d04a3 enthält diese Reihenfolge.
+Ein toter Prozess kann den eigenen Stillstand auf diesem Weg nicht melden.
+
+Diese Befunde gelten für das geprüfte Beobachtungsprofil. Sie belegen keinen
+laufenden Slot und keinen Hostabsturz. Für den Learning Master bleiben
+Sitzungsabbruch, konkrete Ablehnung und dauerhafte Sperre eigenständige
+Wirkungen. Eine Bewertung als versäumter Eingriff benötigt eine vorher
+festgelegte Pflicht mit Geltungsbereich, Zeitbezug und unabhängiger Kontrolle.

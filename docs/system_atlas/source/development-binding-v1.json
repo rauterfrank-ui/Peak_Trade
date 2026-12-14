@@ -929,7 +929,7 @@
     {
       "path": "docs/ops/runbooks/OFFLINE_KILLSWITCH_LEARNING_V1.md",
       "before_sha256": null,
-      "sha256": "344bf03adb4eaa970950e8b7b380145e3e956e3e273e0ba2b4934eceb7f21c03"
+      "sha256": "8e3d88c1b1ecaa994c0f0bdef4eaef785beaedcdd6334469ae2f854e98d15d2e"
     },
     {
       "path": "docs/ops/runbooks/PAPER_SHADOW_247_PREFLIGHT_CONTRACT_V0.md",
