@@ -21,7 +21,7 @@ Ohne Dauerbetrieb erfolgt eine Abfrage. Zwischen den Abfragen liegen 60 Sekunden
 
 ## Marktfenster und Vergleichsbasis
 
-Die Stichprobe ist der volle UTC-Tag unmittelbar vor dem Datum der ursprünglichen GitHub-Erstellung. Der Prozess verwendet das gebundene lineare Instrument, dessen ursprünglichen Index und die vier öffentlichen Serien OHLCV, Mark, Index und Funding. Der Abruf speichert Seiten, Anfrageparameter und Inhaltsprüfsummen. Er verlangt 1.440 eindeutige finale Minuten je Kerzenserie, Funding zum Tagesbeginn und die bestehenden Prüfungen der wirtschaftlichen Datenaufbereitung. Fehlende oder nicht unterstützte Instrumente bleiben gesperrt. Es gibt keinen Ersatz durch den festen Markt des unabhängigen GitHub-Laufs.
+Die Stichprobe ist der volle UTC-Tag unmittelbar vor dem Datum der ursprünglichen GitHub-Erstellung. Der Prozess verwendet das gebundene lineare Instrument, dessen ursprünglichen Index und die vier öffentlichen Serien OHLCV, Mark, Index und Funding. Der Abruf speichert Seiten, Anfrageparameter und Inhaltsprüfsummen. Er verlangt 1.440 eindeutige finale Minuten je Kerzenserie, Funding zum Tagesbeginn und die bestehenden Prüfungen der wirtschaftlichen Datenaufbereitung. Fehlende oder nicht unterstützte Instrumente bleiben gesperrt. Die bestehende Forschungszulassung schließt hier BTC und XBT aus. Auch datierte Kontrakte benötigen die geforderte Funding-Historie. Es gibt keinen Ersatz durch den festen Markt des unabhängigen GitHub-Laufs.
 
 Die Zeitstempel der Marktdaten beziehen sich auf das Kerzenende. Die archivierten Rohseiten behalten den Eröffnungszeitpunkt. Die Kenntniszeit der neu geholten Stichprobe folgt der Lernaufnahme. Der [Forschungsvertrag](../specs/OFFLINE_DDO_NATIVE_RESEARCH_CYCLE_V1.md) verwendet geordnete Planzeiten für das deterministische Replay. Die tatsächliche Start- und Abschlusszeit des Rechenversuchs stehen getrennt im Abschluss. Dieser historische Tag dient der Hypothesensuche. Er ist keine spätere Out-of-Sample-Bestätigung.
 
@@ -33,11 +33,21 @@ Die Abschnitte 6 bis 11 des [Learning Master Runbooks](../evidence/self_learning
 
 | Befund | Wirkung |
 | --- | --- |
-| Mechanik PASS | Genau ein weiterer Suchschritt mit den beiden Originalmessungen als Meta-Eingabe. Das Ergebnis kann eine Messung oder ein erschöpfter Suchraum sein. |
+| Mechanik PASS | Nach gültiger Spread-Messung genau ein weiterer Suchschritt mit beiden Originalmessungen und dem späteren Spread-Befund für den zweiten Kandidaten. Das Ergebnis kann eine Messung oder ein erschöpfter Suchraum sein. |
 | Mechanik BLOCKED | HOLD ohne weitere Suche. Ein dokumentierter Stopp kann ein gültiger Forschungsabschluss sein. |
 | Unvollständige Prüfung | Kein Abschluss. Die nächste Prüfung öffnet denselben Fall erneut. |
 | Suchraum vorher erschöpft | Keine erfundene zweite Messung und kein daraus abgeleiteter GVEF-Pass. |
 
 Der [Kettenprüfer](../../../src/experiments/learning_research_chain_readback_v1.py) prüft vor der Veröffentlichung und beim Wiederlesen die Lernidentität, die tatsächlichen Messungen, Meta-Eingaben, Suchentscheidungen und GVEF-Belege. Unterhalb des Messfalls enthält das Verzeichnis `research` die Marktseiten, den Auftrag, den nativen Versuch, den Abschluss und die Datei `chain.json`. RESEARCH_VERIFIED bedeutet, dass die Kette geprüft wurde. Wirtschaftlicher Status und Mechanik bleiben getrennt. Auch ein mechanischer Pass erlaubt keine produktive Übernahme.
 
-Die Abschnitte 12 bis 18, 22 und 25 verlangen weitere Nachweise für das Gesamtsystem. Der schnelle Ausführungsbefund, die mittelfristige Regimebewertung und die langfristige Portfoliohypothese bleiben getrennt. Eine übergreifende Kampagne braucht eine vorab gebundene Kandidatenidentität und eine spätere vergleichbare Messung für Reality Gap und deren Verwendung in der nächsten Suche. Dieser Prozess erzeugt keine solchen Messungen und mischt keine historischen Kampagnen ein. Die [Tests](../../../tests/ops/test_scheduled_learning_research_v1.py) prüfen die fallbezogene Folgesuche und ihren Stopp.
+Die Abschnitte 12 bis 18, 22 und 25 verlangen weitere Nachweise für das Gesamtsystem. Der schnelle Ausführungsbefund, die mittelfristige Regimebewertung und die langfristige Portfoliohypothese bleiben getrennt. Die [Tests](../../../tests/ops/test_scheduled_learning_research_v1.py) prüfen die fallbezogene Folgesuche und ihren Stopp.
+
+## Öffentlicher Spread als Teilvergleich nach Abschnitt 12
+
+Der [Spread-Vergleich](../../../src/experiments/scheduled_spread_gap_v1.py) verwendet die ursprüngliche N5-Auswahl aus der Lernzulassung. Ein neuer Fall darf ein anderes Instrument erhalten. Ein laufender Vergleich behält seine kanonische Kennung, die native OKX-Kennung und den Kontrakttyp einschließlich eines etwaigen Fälligkeitstermins. Er folgt keiner späteren Rotation.
+
+Nach dem mechanischen GVEF-Pass bindet der Prozess den zweiten gemessenen Kandidaten, dessen Kostenkonfiguration, den GVEF-Entscheid und die Toleranz vor dem Abruf. Er nimmt die erste frische öffentliche OKX-Quote desselben Kontrakts. Für die Zeitstempel gilt Registrierung < Börsenereignis ≤ Empfang ≤ Registrierung + 60 Sekunden. Ältere Quotes werden übersprungen. Ohne gültigen Beleg bleibt die Folgesuche gesperrt. Ein abgelaufenes Fenster wird nicht neu eröffnet.
+
+Die beobachtete halbe Spanne in Basispunkten ist 10 000 × (Ask − Bid) / (Ask + Bid). Der Modellwert pro Ausführungsseite stammt aus der geprüften Konfiguration. Die vorläufige absolute Forschungstoleranz von 5 Basispunkten entspricht der Größenordnung des derzeitigen Modellwerts. Sie ist nicht empirisch kalibriert. Bei einem Modellwert von 5 liegen Werte von 0 bis einschließlich 10 innerhalb der Toleranz. Größere Abweichungen erzeugen zusätzlich einen Eintrag im Fehlergedächtnis. Der Rohwert bleibt in beiden Fällen erhalten.
+
+Der Kettenprüfer liest Messplan, Quote, Abweichung und gegebenenfalls Fehler zurück und prüft ihre Verwendung in Meta und der Folgesuche. Die beiden ursprünglichen Messungen bleiben unverändert. Die Zeitpunkte der Folgesuche werden erst nach dem Empfang festgelegt. Eine Wiederaufnahme verwendet den gespeicherten Befund. Ein einzelner öffentlicher Spread belegt weder einen Fill noch Gebühren, Slippage oder die spätere Rendite des Kandidaten. Der Befund gilt für diesen Fall. Eine andere Parameterwahl, eine kampagnenübergreifende Kalibrierung und eine produktive Übernahme folgen daraus nicht automatisch.

@@ -30,8 +30,8 @@ def _now():
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
-def _fetch_quote():
-    target = urlsplit(quote.URL)
+def _fetch_quote(native="ETH-USDT-SWAP", kind="SWAP"):
+    target = urlsplit(quote.ticker_url(native, kind))
     connection = http.client.HTTPSConnection(target.hostname, timeout=10)
     try:
         connection.request("GET", target.path + "?" + target.query)
@@ -109,50 +109,62 @@ def observe_for_meta_v1(run, output, experiment_id, tolerance_bps):
         proof = read_v1(path)
         if proof["plan"] != plan:
             raise ValueError("RESEARCH_QUOTE_WRONG_OBSERVATION")
-        refs = [
-            dict(kind="EXPERIMENT_RECORD", ref=experiment_id, digest=fields["memory_digest"]),
-            dict(
-                kind=sl.ARTIFACT_KIND_STORE_RELATIVE_REF,
-                ref="observation.json",
-                digest=digest_v1(proof),
-            ),
-        ]
-        gap = sl.build_canonical_reality_gap_record_v1(
-            sl.CanonicalRealityGapRecordRequestV1(
-                experiment_identity=memory["experiment_identity"],
-                experiment_id=experiment_id,
-                observed_surface=quote.SURFACE,
-                metric_definitions=quote.METRIC,
-                threshold_policy_digest=digest_v1(plan),
-                gap_dimensions=[
-                    sl.RealityGapDimensionV1(
-                        "spread",
-                        fields["model_half_spread_bps"],
-                        quote.observed_bps(proof),
-                        tolerance_bps,
-                        "bps",
-                    )
-                ],
-                evidence_refs=refs,
-                created_at=proof["received"],
-                research_quote_evidence=proof,
-            )
-        )
-        store = CanonicalRealityGapStoreV1(workspace.safe_path_v1("gaps"))
-        gap_id = store.append(gap)["reality_gap_record_id"]
-        failure_id = persist_gap_failure_v1(
-            workspace.root, unit.research_loop_record, gap, refs, proof["received"]
-        )
-        failures = (
-            (CanonicalFailureMemoryStoreV1(workspace.safe_path_v1("failures")).get(failure_id),)
-            if failure_id
-            else ()
-        )
+        enriched = spread_unit_v1(workspace, unit, proof)
         return build_meta_learning_from_research_results_v1(
-            [replace(unit, late_gaps=(store.get(gap_id),), late_failures=failures)],
+            [enriched],
             created_at=_now(),
             policy=canonical_meta_learning_policy_v1(),
         )
+
+
+def spread_unit_v1(workspace, unit, proof, *, verify=False):
+    fields = proof["plan"]
+    memory = unit.research_loop_record["experiment_record"]
+    experiment_id = memory["experiment_id"]
+    refs = [
+        dict(kind="EXPERIMENT_RECORD", ref=experiment_id, digest=fields["memory_digest"]),
+        dict(
+            kind=sl.ARTIFACT_KIND_STORE_RELATIVE_REF,
+            ref="observation.json",
+            digest=digest_v1(proof),
+        ),
+    ]
+    gap = sl.build_canonical_reality_gap_record_v1(
+        sl.CanonicalRealityGapRecordRequestV1(
+            experiment_identity=memory["experiment_identity"],
+            experiment_id=experiment_id,
+            observed_surface=quote.SURFACE,
+            metric_definitions=quote.METRIC,
+            threshold_policy_digest=digest_v1(fields),
+            gap_dimensions=[
+                sl.RealityGapDimensionV1(
+                    "spread",
+                    fields["model_half_spread_bps"],
+                    quote.observed_bps(proof),
+                    fields["tolerance_bps"],
+                    "bps",
+                )
+            ],
+            evidence_refs=refs,
+            created_at=proof["received"],
+            research_quote_evidence=proof,
+        )
+    )
+    store = CanonicalRealityGapStoreV1(workspace.safe_path_v1("gaps"))
+    gap_id = gap["reality_gap_record_id"]
+    if not verify:
+        store.append(gap)
+    if store.get(gap_id) != gap:
+        raise ValueError("SPREAD_RETURN_CHANGED")
+    failure_id = persist_gap_failure_v1(
+        workspace.root, unit.research_loop_record, gap, refs, proof["received"], verify=verify
+    )
+    failures = (
+        (CanonicalFailureMemoryStoreV1(workspace.safe_path_v1("failures")).get(failure_id),)
+        if failure_id
+        else ()
+    )
+    return replace(unit, late_gaps=(store.get(gap_id),), late_failures=failures)
 
 
 if __name__ == "__main__":
