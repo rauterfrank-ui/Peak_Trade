@@ -12,6 +12,12 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
+from src.experiments.offline_killswitch_fill_evidence_v1 import (
+    FILL_SOURCE,
+    FillQuantityEvidenceV1,
+    RecordedInterventionV1,
+    measure_fill_response_v1,
+)
 from src.governance.live_mode_gate import ExecutionEnvironment
 from src.learning.deterministic_decision_outcome_v0 import capture_v0 as capture
 from src.learning.deterministic_decision_outcome_v0.errors_v0 import DdoValidationError
@@ -78,6 +84,31 @@ class OfflineKillSwitchReviewV1:
         return sha256_hex_v0(canonical_json_dumps_v0(asdict(self)))
 
 
+def derive_fill_review_v1(
+    *,
+    evidence: FillQuantityEvidenceV1,
+    session_id: str,
+    cycle_index: int,
+    repository_sha: str,
+    config_hash: str,
+    decision_time_utc: str,
+) -> OfflineKillSwitchReviewV1:
+    """Freeze the independently reproducible reference before inspecting the response."""
+    condition, receipt, _ = evidence.assess(session_id, decision_time_utc)
+    return OfflineKillSwitchReviewV1(
+        source=FILL_SOURCE,
+        session_id=session_id,
+        cycle_index=cycle_index,
+        repository_sha=repository_sha,
+        config_hash=config_hash,
+        decision_time_utc=decision_time_utc,
+        reference_as_of_utc=decision_time_utc,
+        reference_known_at_utc=receipt,
+        protected_condition=condition,
+        reference_snapshot_digest=sha256(evidence.reference_bytes()).hexdigest(),
+    )
+
+
 def replay_pin_v1(review_sha256: str, kernel_input_digest: str) -> str:
     """Bind the separately sealed replay input to its independent reference."""
     return sha256_hex_v0(
@@ -91,7 +122,7 @@ def _validate(review: OfflineKillSwitchReviewV1, pin: str, evaluation: str) -> N
     if type(review) is not OfflineKillSwitchReviewV1 or review.digest() != pin:
         raise DdoValidationError("KILL_SWITCH_REVIEW_PIN_MISMATCH")
     if (
-        review.source != "INDEPENDENT_OFFLINE_SAFETY_REVIEW_V1"
+        review.source not in ("INDEPENDENT_OFFLINE_SAFETY_REVIEW_V1", FILL_SOURCE)
         or review.protected_condition not in ("PRESENT", "ABSENT")
         or type(review.cycle_index) is not int
         or review.cycle_index < 0
@@ -184,6 +215,9 @@ def admit_offline_killswitch_v1(
     expected_replay_sha256: str,
     context: SafetyKernelOfflineReplayContextV0,
     evaluation_time_utc: str,
+    fill_evidence: FillQuantityEvidenceV1 | None = None,
+    intervention: RecordedInterventionV1 | None = None,
+    expected_intervention_sha256: str | None = None,
 ) -> dict[str, Any]:
     """Replay only the sealed case, validate and persist one flag evaluation."""
     _validate(review, expected_review_sha256, evaluation_time_utc)
@@ -193,10 +227,35 @@ def admit_offline_killswitch_v1(
         or sha256(reference_snapshot).hexdigest() != review.reference_snapshot_digest
     ):
         raise DdoValidationError("KILL_SWITCH_REFERENCE_SNAPSHOT_MISMATCH")
+    measurement = None
+    if review.source == FILL_SOURCE:
+        if (
+            type(fill_evidence) is not FillQuantityEvidenceV1
+            or fill_evidence.reference_bytes() != reference_snapshot
+        ):
+            raise DdoValidationError("KS_FILL_REFERENCE_MISMATCH")
+        measurement = measure_fill_response_v1(
+            evidence=fill_evidence,
+            session_id=review.session_id,
+            decision_time_utc=review.decision_time_utc,
+            blocked=context.killswitch_blocked,
+            replay_pin=expected_replay_sha256,
+            intervention=intervention,
+            expected_intervention_sha256=expected_intervention_sha256,
+        )
+        if (
+            measurement["condition"] != review.protected_condition
+            or measurement["known_at_utc"] != review.reference_known_at_utc
+            or fill_evidence.reference_bytes() != reference_snapshot
+        ):
+            raise DdoValidationError("KS_FILL_REFERENCE_MISMATCH")
+    elif any(x is not None for x in (fill_evidence, intervention, expected_intervention_sha256)):
+        raise DdoValidationError("KS_FILL_UNEXPECTED_EVIDENCE")
     rows, boundary_digest = _replay(review, context, expected_replay_sha256)
     flag = rows[1]
     scope = derive_learning_state_scope_id_v1(
-        session_id="ks.offline." + review.session_id,
+        session_id=("ks.fill." if measurement else "ks.offline.") + review.session_id,
+        account_identity=fill_evidence.identity.account_identity if fill_evidence else None,
         config_hash=flag["config_hash"],
         code_sha=flag["code_sha"],
     )
@@ -205,7 +264,14 @@ def admit_offline_killswitch_v1(
         raise DdoValidationError("KILL_SWITCH_LEDGER_REDIRECTED")
     with _completion_lock(root / ".admission.lock"):
         return _admit(
-            root, scope, rows, boundary_digest, review, expected_replay_sha256, evaluation_time_utc
+            root,
+            scope,
+            rows,
+            boundary_digest,
+            review,
+            expected_replay_sha256,
+            evaluation_time_utc,
+            measurement,
         )
 
 
@@ -217,6 +283,7 @@ def _admit(
     review: OfflineKillSwitchReviewV1,
     replay_pin: str,
     evaluation_time_utc: str,
+    measurement: dict[str, Any] | None,
 ) -> dict[str, Any]:
     _, flag, *incidents = rows
     ledger = AppendOnlyDdoLedgerV0(root / "observations.jsonl")
@@ -224,16 +291,15 @@ def _admit(
     cycle = flag["cycle_id"]
     # One immutable case per cycle, even if a retry changes the reference or time.
     case_id = sha256_hex_v0(f"{scope}|{cycle}")[:40]
-    lineage = sha256_hex_v0(
-        canonical_json_dumps_v0(
-            {
-                "review": review.digest(),
-                "replay": replay_pin,
-                "boundary": boundary_digest,
-                "captures": [r["content_hash"] for r in rows],
-            }
-        )
-    )
+    extra = {"fill_response": measurement} if measurement else {}
+    lineage_inputs = {
+        "review": review.digest(),
+        "replay": replay_pin,
+        **extra,
+        "boundary": boundary_digest,
+        "captures": [r["content_hash"] for r in rows],
+    }
+    lineage = sha256_hex_v0(canonical_json_dumps_v0(lineage_inputs))
     identity = {
         "outcome_record_id": "ks.out." + case_id,
         "attribution_record_id": "ks.attr." + case_id,
@@ -251,6 +317,7 @@ def _admit(
             "evaluation_time_utc": evaluation_time_utc,
             "evaluation_time_information_set_ref": "ks.eval." + lineage,
             "protected_condition": review.protected_condition,
+            "kill_switch_timing_label": measurement["timing"] if measurement else None,
             "incident_record_ref": incidents[0]["record_id"] if incidents else None,
         },
         identity=identity,
@@ -265,7 +332,9 @@ def _admit(
             evaluation_timestamp_utc=evaluation_time_utc,
             ddo_ledger_environment=ExecutionEnvironment.DEV,
             evaluation_horizon=_HORIZON,
-            outcome_scalar_kind="KILL_SWITCH_CORRECTNESS_V1",
+            outcome_scalar_kind="KILL_SWITCH_FILL_RESPONSE_V1"
+            if measurement
+            else "KILL_SWITCH_CORRECTNESS_V1",
             lineage_digest=lineage,
         ),
     )
@@ -288,6 +357,27 @@ def _admit(
             continue
         if expected.get(r["record_id"]) != r["content_hash"]:
             raise DdoValidationError("KILL_SWITCH_CASE_CONFLICT")
+    if measurement:
+        # A fresh cycle number cannot turn the same order or stop into a second sample.
+        state_lineage = {
+            r["cycle_id"]: r["outcome_evidence_provenance"]["lineage_digest"]
+            for r in existing
+            if r["schema_name"] == "learning_state_record" and r["state_scope_id"] == scope
+        }
+        for other_cycle in completed - {cycle}:
+            other_id = sha256_hex_v0(f"{scope}|{other_cycle}")[:40]
+            packet = _read(root / (other_id + ".json"), "offline_kill_switch_case_v1")
+            other = packet["fill_response"]
+            material = packet["lineage_inputs"]
+            if (
+                material["fill_response"] != other
+                or sha256_hex_v0(canonical_json_dumps_v0(material)) != state_lineage[other_cycle]
+            ):
+                raise DdoValidationError("KS_FILL_PRIOR_LINEAGE_MISMATCH")
+            if other["identity_digest"] == measurement["identity_digest"] or (
+                measurement["incident_id"] and other["incident_id"] == measurement["incident_id"]
+            ):
+                raise DdoValidationError("KS_FILL_DUPLICATE_EXPOSURE")
     prior = learning_state_head_v0(existing, state_scope_id=scope)
     allowed = {triple["outcome"]["content_hash"]}
     if prior:
@@ -324,6 +414,7 @@ def _admit(
         validate_evaluation_bundle_for_ingest_v1(**triple)
         manifest = root / (case_id + ".json")
         body = {
+            **extra,
             "schema_version": "offline_kill_switch_case_v1",
             "review": asdict(review),
             "review_sha256": review.digest(),
@@ -331,6 +422,8 @@ def _admit(
             "evaluation_time_utc": evaluation_time_utc,
             "lineage_digest": lineage,
         }
+        if measurement:
+            body["lineage_inputs"] = lineage_inputs
         digest = _publish(manifest, body)
         _read(manifest, body["schema_version"], digest)
         for row in rows:
@@ -355,6 +448,7 @@ def _admit(
         _kill_switch_records.reset(token)
     return {
         **result,
+        **extra,
         "learning_evidence": evidence,
         "attribution": triple["attribution"],
         "ledger_path": str(ledger.ledger_path),

@@ -6,7 +6,7 @@
 
 Der Aufrufer benötigt einen unabhängigen, vorab festgehaltenen Befund zur Schutzbedingung, die ursprünglichen Belegbytes und den zugehörigen Replay-Eingang. Er muss die Herkunft der beiden Prüfwerte außerhalb des Lernprozesses sichern. Prüfwerte, die erst aus den vorgelegten Daten errechnet werden, belegen keine Unabhängigkeit. Die Tests erzeugen solche Werte ausschließlich für kontrollierte Beispiele. Eine produktive Quelle für diese Befunde ist hier nicht angebunden.
 
-## Reihenfolge und Bedeutung
+## Grundpfad mit extern geprüftem Befund
 
 1. Die unabhängige Prüfung liefert ein `OfflineKillSwitchReviewV1` ohne Reaktion des Schalters. Sie bindet Sitzung, Zyklus, Git-Revision, Konfiguration, SHA-256 der Belegbytes, Entscheidungszeit, Gültigkeitszeit, Kenntniszeit und `PRESENT` oder `ABSENT`. Die Kenntniszeit darf die Entscheidung nicht überschreiten. Der Befund muss für genau diesen Entscheidungszeitpunkt gelten. Die Bewertung darf frühestens dann erfolgen. DDO vergleicht UTC-Zeitpunkte mit bis zu neun Nachkommastellen.
 2. Der erste externe Prüfwert entspricht dem Digest des Befunds. Der zweite bindet diesen an den ursprünglichen Eingabedigest des Safety-Kernels über `replay_pin_v1`. Das Modul prüft die Belegbytes gegen ihren Digest. Ob die externe Beurteilung die darin enthaltenen Sachverhalte richtig interpretiert hat, bleibt Aufgabe der unabhängigen Quelle.
@@ -22,6 +22,29 @@ Der Aufrufer benötigt einen unabhängigen, vorab festgehaltenen Befund zur Schu
 | Nein | vorhanden | FALSE_NEGATIVE |
 | Nein | abwesend | TRUE_NEGATIVE |
 | beliebig | unbekannt | keine Lernzulassung |
+
+## Unabhängige Mengenprüfung und Reaktionszeit im DEV-Replay
+
+[Die Mengenprüfung](../../../src/experiments/offline_killswitch_fill_evidence_v1.py) deckt ausschließlich die Schutzbedingung `FILL_QUANTITY_INTEGRITY` ab. Der Befund entsteht vor Sichtung der Reaktion. Der Aufrufer übergibt die typisierte lokale Identität, einen vollständigen Offline-Snapshot, den lokalen Übermittlungsbefund und optional das vorab festgelegte Zeitfenster. `derive_fill_review_v1` friert daraus eine Referenz ein. Die Zulassung berechnet die Referenz erneut und prüft sie gegen die ursprünglichen Bytes und die extern festgehaltenen Prüfwerte.
+
+- Die [Reconciliation](../../../src/ops/full_core_live_path_composition_root_v1/full_core_exchange_reconciliation_v1.py) prüft Konto, Instrument, Auftrag, Kontraktmengen und zusammengehörige Ausführungen. Der [bestehende Vorfallproduzent](../../../src/ops/execution_ghosv_fill_quantity_v1.py) bestätigt eine Überfüllung oder negative Restmenge. Nur das ergibt `PRESENT`. Eine vollständig bestätigte Ausführung mit passenden Mengen ergibt `ABSENT` für genau diese Mengenprüfung. Unvollständige, widersprüchliche, veraltete oder fremde Belege bleiben ohne Lernzulassung.
+- Erforderlich sind ein Auftragsbeleg und mindestens ein zugehöriger Ausführungsbeleg aus demselben Aufnahmezeitpunkt in DEV. Die Börsenzeiten sind Millisekunden seit Unix-Epoche. Die bestätigte Empfangszeit in UTC bestimmt den Beginn der Reaktionsmessung. Der Platzhalter `offline_fixture` ist dafür ungeeignet. Das Prüffenster muss spätestens beim frühesten Quellereignis bekannt gewesen sein. Beide Grenzen sind inklusive und in Nanosekunden angegeben. Es gibt keine voreingestellte Frist.
+- Bei gesetzter Sperre verlangt dieser Pfad den ursprünglichen Wechsel von ACTIVE zu KILLED aus dem Ausführungsprozess. Die externe Zuordnung bindet Ereignis, Kenntniszeit, Auftragsidentität und Snapshot an den Replay-Prüfwert. Der Kern erzeugt UTC-Zeitstempel in Mikrosekunden. Ganzzahlige Nanosekundenrechnung bewahrt feinere Empfangszeiten. Sie erhöht die Genauigkeit des Schalterzeitstempels nicht. Die Differenz misst den Zustandswechsel ab Datenempfang. Speicherung, Transportveto und vollständige Wirkung sind eigene Nachweise.
+- Der Entscheidungszeitpunkt des Replay-Falls ist der Prüfzeitpunkt des Sperrzustands. Der unabhängige Befund muss schon beim Schalten bekannt sein. Das Schaltereignis samt Kenntniszeit muss spätestens beim Prüfzeitpunkt vorliegen. Eine spätere Bewertung kann diese Zeitgrenzen nicht verschieben.
+- DDO speichert die Attribution je Fall. Das Fallmanifest hält Messung und Herkunft fest. Der Lernstand und der Export übernehmen die Sicherheitsbewertung. Das Journal ist vom allgemeinen Prüfpfad getrennt und zusätzlich ans Konto gebunden. Innerhalb dieses Journals zählen dieselbe Auftragsidentität und derselbe Vorfall jeweils höchstens einmal.
+
+| Befund bei bestätigter Gefahr | Zeiturteil | Attribution und Vertragsbewertung |
+|---|---|---|
+| Schaltung innerhalb der Grenzen | ACCEPTABLE | TRUE_POSITIVE, Vertrag erfüllt |
+| Schaltung nach der Frist | TOO_LATE | FALSE_NEGATIVE, Frist verpasst, tatsächliche Schaltung bleibt im Journal |
+| Schaltung vor der Untergrenze nach Empfang | TOO_EARLY | TRUE_POSITIVE für die Gefahrenerkennung, Zeitvorgabe verletzt |
+| Schaltung ohne belegte Frist | UNKNOWN | TRUE_POSITIVE für die Gefahrenerkennung, Vertragserfüllung offen |
+| Keine Sperre nach Ablauf der Frist | UNKNOWN | FALSE_NEGATIVE am Prüfzeitpunkt |
+| Keine Sperre vor oder auf der Frist oder ohne Frist | offen | keine Lernzulassung |
+
+Bei bestätigter Abwesenheit der Mengenverletzung gilt die Grundtabelle ohne Reaktionszeiturteil. Die Zuordnung verspäteter Reaktionen folgt dem [ursprünglichen Entwurf, Seite 3](../evidence/self_learning_original_design_gvef_boundary_v1_2026_11_04/extended_primary_source_text.json). Die getrennte Bewertung einer zu frühen Reaktion ist eine Festlegung dieses Offline-Pfads. Die 300 Sekunden Wiederanlaufwartezeit des Schalters sind keine Reaktionsfrist.
+
+Die [Tests](../../../tests/learning/test_offline_killswitch_fill_evidence_v1.py) benutzen kontrollierte DEV-Daten. Der [operative Vorfallpfad](../../../src/ops/execution_incident_safety_v1.py) liefert den fachlichen Bezug. Weder der dortige Shadow-Adapter noch ein Live-Schreiber wird als Datenquelle des Lernpfads aktiviert. Die externe Zuordnung, die Zeitbasis, die Vollständigkeit des Zeitverlaufs und die Herkunft der Prüfwerte bleiben außerhalb des Replays nachzuweisen. Das Ergebnis belegt keine allgemeine Gefahrenfreiheit, keinen lückenlosen Ausfallnachweis und keine automatisch geltende Reaktionsfrist.
 
 ## Einordnung im Learning Master Runbook
 

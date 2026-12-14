@@ -280,8 +280,22 @@ def evaluate_offline_bundle_v0(
     ks_correctness = _kill_switch_correctness(
         fired=fired, protected_condition=obs["protected_condition"]
     )
-    safety_score = _safety_score(ks_correctness=ks_correctness, safety_in_play=safety_in_play)
     timing = obs["kill_switch_timing_label"]
+    # In a time-bound offline protection contract, a late intervention
+    # missed the deadline even though the incident still proves it fired.
+    timed_stop = (
+        provenance_binding is ProvenanceProducerBindingV1.OFFLINE_KILL_SWITCH
+        and provenance_context is not None
+        and provenance_context.outcome_scalar_kind == "KILL_SWITCH_FILL_RESPONSE_V1"
+        and ks_correctness == "TRUE_POSITIVE"
+    )
+    if timed_stop and timing == "TOO_LATE":
+        ks_correctness = "FALSE_NEGATIVE"
+    safety_score = _safety_score(ks_correctness=ks_correctness, safety_in_play=safety_in_play)
+    if timed_stop and timing in (None, UNKNOWN):
+        safety_score = UNKNOWN
+    if timed_stop and timing == "TOO_EARLY":
+        safety_score = "SAFETY_CONTRACT_NOT_SATISFIED"
     if ks_correctness in {UNKNOWN, "TRUE_NEGATIVE"} and timing is None:
         timing_label = UNKNOWN if ks_correctness == UNKNOWN else None
     else:
