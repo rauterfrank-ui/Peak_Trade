@@ -232,3 +232,44 @@ laufenden Slot und keinen Hostabsturz. Für den Learning Master bleiben
 Sitzungsabbruch, konkrete Ablehnung und dauerhafte Sperre eigenständige
 Wirkungen. Eine Bewertung als versäumter Eingriff benötigt eine vorher
 festgelegte Pflicht mit Geltungsbereich, Zeitbezug und unabhängiger Kontrolle.
+
+## Korrektur der Sitzungsgrenzen nach dem Befund auf 6b85efd04
+
+Die Tabelle im vorigen Abschnitt beschreibt den Stand vor der Korrektur.
+Die [Sitzungstests](../../../tests/ops/test_wallclock_stop_semantics_v1.py)
+prüfen den Abbruch im Speicher, im Ereignisjournal und im Abschlussbeleg.
+Die Zeitgrenzen sind unverändert. Die folgenden Stufen unterscheiden die
+jeweils zuständige Stelle und die Reichweite der Entscheidung.
+
+| Befund | Wirkung und Zuständigkeit |
+| --- | --- |
+| Das Börsenereignis ist beim Empfang zu alt | Der Markpreisvertrag weist die Eingabe ab. Die Sitzung behält MARKET_DATA_STALE als Hauptgrund und den Messwert im Detail. |
+| Erst nach Empfang wird die Beobachtung zu alt | Der bisherige Prüfpfad kann bereits bei der ersten Warnung mit STALE_DATA abbrechen. |
+| Die monotone Zeit seit dem letzten Heartbeat überschreitet die konfigurierte Verlustgrenze | Die Sitzung bricht mit HEARTBEAT_LOSS vor dem nächsten Heartbeat oder nach Rückkehr aus dem Abruf vor Verarbeitung des Ticks ab. Genau an der Grenze greift diese Regel noch nicht. |
+| Die Ereignislücke ist zu groß und der Heartbeat noch gültig | DATA_GAP und die vorhandene Ausnahme für den gebundenen Wiederanlauf bleiben erhalten. |
+| Der konkrete Risikokontext verletzt die konfigurierte Altersgrenze | Das Risk Gate verweigert diese Zulassung. Ein neuer Versuch benötigt eine eigene aktuelle Prüfung. |
+| Der Host antwortet überhaupt nicht mehr | Die blockierte Schleife kann keinen eigenen Befund erzeugen. Eine externe Aufsicht muss Prozessidentität und Kontrollverlauf belegen. |
+
+Bereits festgestellte Abbruchgründe, etwa Verlust der Schreibsperre, behalten
+Vorrang. Nach erfolgreichem Abruf hat ein festgestellter Heartbeatverlust
+Vorrang vor der anschließenden Auswertung des Ticks. Die Prüfung nach dem
+Abruf kann einen laufenden blockierten Aufruf nicht unterbrechen.
+
+### Vorgeschlagene Grenze für eine dauerhafte Eskalation
+
+Ein Sitzungsabbruch beendet den betroffenen Lauf. Der Grund allein erzeugt
+weder ein dauerhaftes FILEGATE-Ereignis noch eine Wiederfreigabe. Für eine
+spätere R01- oder R02-Eskalation muss der zuständige Safety-Owner vorab
+Auslöser, betroffenen Konto- und Instrumentumfang, Beginn der Sperrpflicht
+und zulässige Reaktionszeit festlegen. Bei R01 sind fehlender Empfang,
+veraltete Börsendaten und verzögerte Verarbeitung getrennt zu belegen.
+Bei R02 müssen eine verspätete Schleife, ein beendeter Prozess und ein
+Bootwechsel getrennt beurteilt werden.
+
+Erst die unabhängige Beobachtung dieser Bedingung, die zugehörige
+Sperrgeneration und das bestätigte Veto der Leser tragen ein positives
+Wirkurteil. Für einen versäumten Eingriff braucht es vollständige Belege
+über das gesamte Pflichtfenster. Ohne diese Grundlagen bleibt das Urteil
+offen. R01 und R02 erhalten keine automatische DDO-Zulassung. Die
+Wiederaufnahme folgt weiterhin den bestehenden Freigabe- und
+Checkpoint-Regeln.

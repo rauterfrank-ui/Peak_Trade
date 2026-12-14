@@ -929,7 +929,7 @@
     {
       "path": "docs/ops/runbooks/OFFLINE_KILLSWITCH_LEARNING_V1.md",
       "before_sha256": null,
-      "sha256": "8e3d88c1b1ecaa994c0f0bdef4eaef785beaedcdd6334469ae2f854e98d15d2e"
+      "sha256": "92bc448b8ff09aab36468dfd853f3a9fe0881b785a81ea6cb134009ccd0960ee"
     },
     {
       "path": "docs/ops/runbooks/PAPER_SHADOW_247_PREFLIGHT_CONTRACT_V0.md",
@@ -1594,7 +1594,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "c587ca537d44d07935bf1b04ea123c76cdc2d41b24d4e06e6b29b693c21b0aa8"
+      "sha256": "8bad90314abe9ff467f9cec2a8e74e75a7f19629ef27b7994d75ea43763b8b0a"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -4442,6 +4442,11 @@
       "sha256": "ec8adbe3cefb8d268d330514dbfe6b38270e4e3650902637cc0153e674c76888"
     },
     {
+      "path": "src/ops/integrated_paper_shadow_observation_wallclock_session_execution_v1/killstate_runtime_v1.py",
+      "before_sha256": "00d3838b3ae27441e176ea550b1c31eedb1552d5b23219022391ee3b7a329753",
+      "sha256": "85f44f2958221ac9367e186d4d437c6b01d168bec5aadcc494cd326b0992609a"
+    },
+    {
       "path": "src/ops/integrated_paper_shadow_observation_wallclock_session_execution_v1/network_boundary_guard_v1.py",
       "before_sha256": "95f06565060312e8a2c178b7ca729291acd342ce1e53cb58557dcb34d4705ee4",
       "sha256": "5f3599b01ed25d5cf6523150ffc345fcab86ab926e7426e1f311ff96aabe24cf"
@@ -4454,7 +4459,7 @@
     {
       "path": "src/ops/integrated_paper_shadow_observation_wallclock_session_execution_v1/session_runtime_v1.py",
       "before_sha256": "7594d921bb5b54ff628713d602a06c91c6406fd409f119718ab131c88335e7a6",
-      "sha256": "dad3a11586a7d00797a3965c5e3f462c15ac75f981c7476540403626ac9d2bd0"
+      "sha256": "19f638fc8a5df1671bf0807ee5f10a2417aa3352cfa51bf57f9e04b8db08bee6"
     },
     {
       "path": "src/ops/integrated_paper_shadow_observation_wallclock_session_execution_v1/wallclock_evidence_v1.py",
@@ -7905,6 +7910,11 @@
       "path": "tests/ops/test_wallclock_bridge_hardening_v2.py",
       "before_sha256": "a0b4c16d80b2eea508339f6197f35928ae36c26f047e2d17753a1b81a6805bb9",
       "sha256": "1b3ea0e4d02585e2fb7f65ca47317ba324a05e535330eb18118dd9b9b58f9c6c"
+    },
+    {
+      "path": "tests/ops/test_wallclock_stop_semantics_v1.py",
+      "before_sha256": null,
+      "sha256": "865b8b390bf70b39ffb659df14e979404a64221d40a22fa788be5e8d026ccf09"
     },
     {
       "path": "tests/ops/test_whole_core_completion_egress_q0_authority_v1.py",

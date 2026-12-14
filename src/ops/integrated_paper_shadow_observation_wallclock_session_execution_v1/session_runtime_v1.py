@@ -1138,13 +1138,14 @@ class WallclockSessionRuntimeV1:
                     self._abort("LOCK_LOSS", str(exc))
                     break
 
-                if heartbeat.due(mono_ts=now_mono):
-                    heartbeat.beat(mono_ts=now_mono, wall_ts=now_wall)
-                    self.writer.append_event("heartbeat.jsonl", heartbeat.events[-1])
+                # Check the prior beat before a delayed iteration can replace it.
                 loss = heartbeat.check_loss(mono_ts=now_mono)
                 if loss:
                     self._abort(loss)
                     break
+                if heartbeat.due(mono_ts=now_mono):
+                    heartbeat.beat(mono_ts=now_mono, wall_ts=now_wall)
+                    self.writer.append_event("heartbeat.jsonl", heartbeat.events[-1])
 
                 try:
                     if self.venue_mapping is None:
@@ -1324,6 +1325,11 @@ class WallclockSessionRuntimeV1:
                     now_wall = self.clock_wall()
                     decision_input_available_ts = now_wall
                     now_mono = self.clock_mono()
+                    # A blocking fetch may itself exhaust the heartbeat window.
+                    loss = heartbeat.check_loss(mono_ts=now_mono)
+                    if loss:
+                        self._abort(loss)
+                        break
                     price = float(normalized.mark_px)
                     if self.bridge_state.slot4_pre_tick_checkpoint is not None:
                         self.bridge_state.slot4_pre_tick_checkpoint.first_mark()
