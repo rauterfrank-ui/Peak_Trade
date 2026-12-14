@@ -8,15 +8,15 @@ from types import SimpleNamespace
 import pytest
 
 from scripts.ops import admit_slot_economics_v1 as b
-from src.ops.shadow_slot1_capital_v1 import FIELD
 
 
-def check_slot1_history(root, manifest, kind, lane, tmp_path, monkeypatch):
+def check_shadow_history(root, manifest, kind, lane, tmp_path, monkeypatch):
     with (root / b.BRIDGE_CYCLE_LEDGER_FILENAME).open() as stream:
-        if lane == 4:
-            assert all(FIELD not in json.loads(line) for line in stream)
-            return
         cycles = [json.loads(line) for line in stream]
+    reader = {1: b.Slot1CapitalHistory, 4: b.Slot4CapitalHistory}[lane]
+    field_name = reader.field
+    peer = 4 if lane == 1 else 1
+    assert all(f"shadow_slot{peer}_capital_v1" not in c for c in cycles)
     first = next(c for c in cycles if c["canonical_market_context_typed_estimate_present"])
     clock = first["shadow_decision_timing"]
     ref = manifest["n5_assignment"]
@@ -35,22 +35,22 @@ def check_slot1_history(root, manifest, kind, lane, tmp_path, monkeypatch):
         decision_digest="fixture",
     )
     returned = clock["decision_cycle_ts_unix"] + 7300
-    history = b.Slot1CapitalHistory()
-    source = b._shadow_series(root, session, row, returned, 1, history)
+    history = reader()
+    source = b._shadow_series(root, session, row, returned, lane, history)
     assert source["account_returns"]["bound_capital_hours"]["reason"] == "NO_RESERVATION_HISTORY"
     run = SimpleNamespace(
         sha="a" * 40,
-        session=lambda slot: session if slot == 1 else "foreign",
+        session=lambda slot: session if slot == lane else "foreign",
         identity=lambda: "offline",
         attempt=1,
     )
     identity = dict(
         branch_id=b.BRANCH,
         run=run.identity(),
-        slot=1,
+        slot=lane,
         session=session,
-        purpose=b.ROLES[1],
-        surface=b.SURFACES[1],
+        purpose=b.ROLES[lane],
+        surface=b.SURFACES[lane],
         contract_version=5,
     )
     packet = dict(
@@ -96,20 +96,24 @@ def check_slot1_history(root, manifest, kind, lane, tmp_path, monkeypatch):
         == (amounts[0] * (t[1] - t[0]) + amounts[1] * (end - t[-1])) / 3600
     )
     for damage in ("missing", "amount", "time", "foreign", "duplicate"):
-        broken = b.Slot1CapitalHistory()
+        broken = reader()
+        if lane == 4:
+            broken.bind(root, {})
         for c in cycles[:6]:
             if c["cycle_index"] == 4:
                 c = dict(c)
                 if damage == "missing":
-                    del c[FIELD]
+                    del c[field_name]
                 elif damage == "duplicate":
                     broken.observe(c, root)
                 else:
                     field = {"amount": "after", "time": "effective_at", "foreign": "lane"}[damage]
-                    c[FIELD] = dict(c[FIELD], **{field: "0" if damage != "foreign" else "LANE_4"})
+                    c[field_name] = dict(
+                        c[field_name], **{field: "0" if damage != "foreign" else f"LANE_{peer}"}
+                    )
             broken.observe(c, root)
-        assert b._capital_result(broken, parent, run, False)["status"] == "UNAVAILABLE"
-    wrong = dict(packet, identity=dict(identity, slot=4))
+        assert b._capital_result(broken, parent, run, False, slot=lane)["status"] == "UNAVAILABLE"
+    wrong = dict(packet, identity=dict(identity, slot=peer))
     with pytest.raises(ValueError, match="PARENT"):
         history.child(
             dict(
@@ -126,23 +130,26 @@ def check_slot1_history(root, manifest, kind, lane, tmp_path, monkeypatch):
         mp.setattr(b, "SOURCE", state / "scheduled-test-slots-v1")
         mp.setattr(b, "STORE", state / "scheduled-slot-economics-v1")
         assert (
-            not b._capital_result(history, parent, run, False)["persisted"] and not state.exists()
+            not b._capital_result(history, parent, run, False, slot=lane)["persisted"]
+            and not state.exists()
         )
-        assert b._capital_result(history, parent, run, True)["status"] == "UNAVAILABLE"
-        b._publish(parent, run, 1)
+        assert b._capital_result(history, parent, run, True, slot=lane)["status"] == "UNAVAILABLE"
+        b._publish(parent, run, lane)
         folder = b.STORE / session
         path = folder / (parent["key"] + ".json")
         before = path.read_bytes()
-        result = b._capital_result(history, parent, run, True)
+        result = b._capital_result(history, parent, run, True, slot=lane)
         assert result["persisted"], result
         target = folder / "capital-v1" / (result["key"] + ".json")
         assert json.loads(target.read_bytes())["packet"] == child
-        assert b._capital_result(history, parent, run, True) == result
+        assert b._capital_result(history, parent, run, True, slot=lane) == result
         # A new reader must reconstruct exactly the same child after a retry.
-        again = b.Slot1CapitalHistory()
+        again = reader()
+        if lane == 4:
+            again.bind(root, {})
         for c in cycles:
             again.observe(c, root)
-        assert b._capital_result(again, parent, run, True) == result
+        assert b._capital_result(again, parent, run, True, slot=lane) == result
         target.write_text("{}")
-        assert b._capital_result(history, parent, run, True)["status"] == "UNAVAILABLE"
+        assert b._capital_result(history, parent, run, True, slot=lane)["status"] == "UNAVAILABLE"
         assert path.read_bytes() == before

@@ -139,9 +139,9 @@ def test_ws_session_to_typed_readback(tmp_path, monkeypatch, kind, quote, settle
     ]
     assert all(owner.verify_tick(root, t, manifest) == "one" for t in ticks)
     _check_b_shadow_actions(root, manifest, lane, kind)
-    from tests.ops.slot1_capital_checks import check_slot1_history
+    from tests.ops.slot1_capital_checks import check_shadow_history
 
-    check_slot1_history(root, manifest, kind, lane, tmp_path, monkeypatch)
+    check_shadow_history(root, manifest, kind, lane, tmp_path, monkeypatch)
     assert all(
         t["swap_public_facts"]["volume_contracts_24h"] == 150000 and t["mark_px"] != 888
         for t in ticks

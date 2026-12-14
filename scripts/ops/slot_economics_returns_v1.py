@@ -157,7 +157,7 @@ class ShadowReturns:
     """One reader per verified lane. Preserve the last flat boundary across re-entry."""
 
     def __init__(self, slot, started_at):
-        require(slot == 1, "B_RETURN_SHADOW_SCOPE")
+        require(slot in (1, 4), "B_RETURN_SHADOW_SCOPE")
         self.started_at = started_at
         self.slot = slot
         self.first = None

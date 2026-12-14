@@ -10,6 +10,7 @@ import time
 
 from scripts.ops import prepare_scheduled_learning_v1 as source
 from scripts.ops.slot1_capital_history_v1 import Slot1CapitalHistory
+from scripts.ops.slot4_capital_history_v1 import Slot4CapitalHistory
 from scripts.ops.slot2_capital_history_v1 import Slot2CapitalHistory, episode_digest
 from scripts.ops.slot_economics_returns_v1 import ShadowReturns, paper_returns
 from scripts.ops.slot_economics_comparison_v1 import (
@@ -69,6 +70,12 @@ def _shadow(root, slot, row, returned, capital=None):
     from scripts.ops.scheduled_test_slots_v1.shadow_evidence import shadow_evidence
 
     evidence = shadow_evidence(root, slot, manifest_digest=row["manifest_digest"])
+    if (
+        slot == 4
+        and capital is not None
+        and evidence == root / "successor/evidence/observation/evidence"
+    ):
+        capital.verified_segment = evidence
     return _shadow_series(evidence, root.name, row, returned, slot, capital)
 
 
@@ -90,11 +97,13 @@ def _shadow_series(evidence, session, row, returned, slot, capital=None):
         marks[seq] = mark
     actions = ShadowActions(slot, session, row["instrument"])
     costs = ShadowCosts()
-    returns = ShadowReturns(slot, start) if slot == 1 else None
+    returns = ShadowReturns(slot, start)
+    if slot == 4 and capital is not None:
+        capital.bind(evidence, pins)
     observations = []
     previous = 0
     for cycle in _pinned_rows(evidence, BRIDGE_CYCLE_LEDGER_FILENAME, pins):
-        if slot == 1 and capital is not None:
+        if capital is not None:
             capital.observe(cycle, evidence)
         capture = cycle.get("ddo_capture")
         if cycle.get("canonical_market_context_typed_estimate_present") is not True:
@@ -139,8 +148,7 @@ def _shadow_series(evidence, session, row, returned, slot, capital=None):
         previous = seq
         action = actions.observe(cycle)
         execution = shadow_execution(slot, cycle, action)
-        if returns is not None:
-            returns.observe(cycle, action)
+        returns.observe(cycle, action)
         observations.append(
             dict(
                 cycle=capture["cycle_id"],
@@ -182,7 +190,7 @@ def _shadow_series(evidence, session, row, returned, slot, capital=None):
         input_digest=row["input_digest"],
         semantic_digest=row["decision_digest"],
         observations=observations,
-        **({"account_returns": returns.result} if returns is not None else {}),
+        account_returns=returns.result,
         outcome=None,
     )
 
@@ -277,7 +285,7 @@ def _collect(run, slot, job, deadline, now, capital=None):
     )
     identity = dict(
         branch_id=BRANCH,
-        contract_version={1: 5, 2: 4, 4: 4, 5: 3}[slot],
+        contract_version={1: 5, 2: 4, 4: 5, 5: 3}[slot],
         run=run.identity(),
         slot=slot,
         session=run.session(slot),
@@ -337,7 +345,7 @@ def _publish(case, run, slot, *, capital=False):
     folder = STORE / run.session(slot)
     if capital:
         require(
-            slot in (1, 2)
+            slot in (1, 2, 4)
             and case["packet"]["identity"]["session"] == run.session(slot)
             and case["packet"]["identity"]["lane"] == f"LANE_{slot}"
             and case["packet"]["identity"]["contract"] == f"B_CAPITAL_LANE_{slot}_V1",
@@ -358,7 +366,7 @@ def _publish(case, run, slot, *, capital=False):
             parent_key = digest(
                 dict(
                     branch_id=BRANCH,
-                    contract_version=5 if slot == 1 else 4,
+                    contract_version=5 if slot in (1, 4) else 4,
                     run=run.identity(),
                     slot=slot,
                     session=run.session(slot),
@@ -379,7 +387,7 @@ def _publish(case, run, slot, *, capital=False):
                 == identity["parent_digest"]
                 and (
                     parent["packet"]["source"]["manifest"] == identity["manifest"]
-                    if slot == 1
+                    if slot in (1, 4)
                     else episode_digest(parent["packet"]["source"]) == identity["episode_digest"]
                 ),
                 "B_CAPITAL_PARENT_READBACK_CONFLICT",
@@ -474,6 +482,8 @@ def inspect_series(run_id, revision, *, publish=False):
                 capital = Slot1CapitalHistory()
             elif slot == 2:
                 capital = Slot2CapitalHistory()
+            elif slot == 4:
+                capital = Slot4CapitalHistory()
             case = _collect(run, slot, jobs[slot], deadline, time.time(), capital)
             if "packet" not in case:
                 results[str(slot)] = case

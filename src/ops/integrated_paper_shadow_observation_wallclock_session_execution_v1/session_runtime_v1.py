@@ -1085,7 +1085,7 @@ class WallclockSessionRuntimeV1:
             int(go.planned_duration_seconds),
             int(self.config.max_session_duration_seconds),
         )
-        slot1_capital = None
+        shadow_capital = None
         if (
             ranked_slot is not None
             and ranked_slot.lane_id == "LANE_1"
@@ -1094,7 +1094,16 @@ class WallclockSessionRuntimeV1:
         ):
             from src.ops.shadow_slot1_capital_v1 import FIELD, ShadowSlot1Capital
 
-            slot1_capital = ShadowSlot1Capital(ranked_slot.reference())
+            shadow_capital = ShadowSlot1Capital(ranked_slot.reference())
+        elif (
+            ranked_slot is not None
+            and ranked_slot.lane_id == "LANE_4"
+            and ranked_slot.global_assignment
+            and ranked_slot.prepared_slot4_session == session_id
+        ):
+            from src.ops.shadow_slot4_capital_v1 import FIELD, ShadowSlot4Capital
+
+            shadow_capital = ShadowSlot4Capital(ranked_slot.reference(), session_id)
         if ranked_entry is not None and ranked_entry.assignment.supports_net_reversal(session_id):
             ranked_entry.session_ends_at = self.started_wall + duration
             try:
@@ -1771,8 +1780,8 @@ class WallclockSessionRuntimeV1:
                                 },
                             )
                             recorded_cycle = cycle
-                            if slot1_capital is not None:
-                                recorded_cycle = {**cycle, FIELD: slot1_capital.for_writer(cycle)}
+                            if shadow_capital is not None:
+                                recorded_cycle = {**cycle, FIELD: shadow_capital.for_writer(cycle)}
                             self.writer.append_event(
                                 "bridge_cycle_ledger.jsonl",
                                 recorded_cycle,
@@ -1802,7 +1811,12 @@ class WallclockSessionRuntimeV1:
                                 and outcome_bridge.ok
                                 and entry_transport_error is None
                             ):
-                                shadow_restart.completed_cycle(self, cycle)
+                                shadow_restart.completed_cycle(
+                                    self,
+                                    recorded_cycle
+                                    if ranked_slot is not None and ranked_slot.lane_id == "LANE_4"
+                                    else cycle,
+                                )
                         outcome_ok = outcome_bridge.ok
                         md_blockers = outcome_bridge.md_blockers
                     else:

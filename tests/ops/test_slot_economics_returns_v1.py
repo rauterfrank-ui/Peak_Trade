@@ -128,6 +128,6 @@ def test_shadow_unexplained_flow_and_foreign_slot():
     assert reader.result["reason"] == "UNRECONCILED_CASH"
     with pytest.raises(ValueError, match="LANE"):
         observe(ShadowReturns(1, 0), 4, "ENTRY", 1, 0, 0)
-    for slot in (2, 3, 4, 5):
+    for slot in (2, 3, 5):
         with pytest.raises(ValueError, match="SCOPE"):
             ShadowReturns(slot, 0)

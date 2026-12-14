@@ -1,0 +1,32 @@
+{
+  "contract_id": "B_CAPITAL_LANE_4_V1",
+  "measurement": "B_CAPITAL_TIME_V1",
+  "authority": "NONE",
+  "phase": "OFFLINE_SIMULATION_ONLY",
+  "model": "LANE_4_SIMULATED_SIZING_HOLD_V1",
+  "clock": "BRIDGE_RETURN_UNIX",
+  "parent": {
+    "branch_id": "SLOT_ECONOMICS_RESEARCH_V1",
+    "contract_version": 5,
+    "slot": 4,
+    "purpose": "POTENTIAL_TRANSFER_REVIEW",
+    "surface": "SHADOW"
+  },
+  "lane": "LANE_4",
+  "source_kind": "SHADOW_DECISION_INPUTS",
+  "source_marker": "prepared_slot4_session",
+  "guard": "VERIFIED_PREFIX_ON_RESUME",
+  "example": {
+    "synthetic": true,
+    "learning_eligible": false,
+    "currency": "USDT",
+    "steps": [
+      [0, "START", "0"],
+      [900, "RESERVE", "10"],
+      [1800, "CHECKPOINT", "10"],
+      [4500, "RELEASE", "0"],
+      [5400, "END", "0"]
+    ],
+    "expected_capital_hours": "10"
+  }
+}
