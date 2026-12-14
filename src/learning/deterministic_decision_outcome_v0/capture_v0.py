@@ -736,6 +736,8 @@ def observe_after_producer_v0(*, seam_id: str) -> Callable[[F], F]:
             if binding is None or not binding.enabled:
                 return result
             try:
+                if seam_id in {SEAM_SAFETY_KERNEL, SEAM_KILLSWITCH_FLAG}:
+                    producer_input = args[0] if args else kwargs.get("ctx")
                 observe_producer_result_v0(
                     binding,
                     seam_id=seam_id,
@@ -788,6 +790,14 @@ def observe_producer_result_v0(
         return {"ok": True, "skipped": True, "reason": "CAPTURE_DISABLED"}
     spec = SEAM_SPECS_V0[seam_id]
     view = _view(result)
+    # Both decorators observe the same offline boundary. Its reason code is
+    # shared with a generic safety denial and may also come from an exit signal.
+    # Only the explicit replay input identifies a Kill Switch intervention.
+    paired_safety = (
+        seam_id in {SEAM_SAFETY_KERNEL, SEAM_KILLSWITCH_FLAG} and producer_input is not None
+    )
+    if paired_safety:
+        view["killswitch_blocked"] = getattr(producer_input, "killswitch_blocked", None) is True
     typed_double_play = spec.seam_id == SEAM_DOUBLE_PLAY_ENTRY_EXIT and (
         is_typed_entry_exit_policy_decision_v1(result)
     )
@@ -1003,7 +1013,11 @@ def observe_producer_result_v0(
         if observation_failure is not None:
             durable_failure = observation_failure
     incident_record = None
-    if _should_emit_incident(spec, view, hard_stop):
+    # Keep both decisions evaluable, with one incident owned by the flag
+    # observer. Standalone result captures retain their incident contract.
+    if not (paired_safety and seam_id == SEAM_SAFETY_KERNEL) and _should_emit_incident(
+        spec, view, hard_stop
+    ):
         incident_identity = dict(identity)
         incident_identity["kind"] = "incident"
         incident_id = _stable_record_id("ddo.inc", incident_identity)

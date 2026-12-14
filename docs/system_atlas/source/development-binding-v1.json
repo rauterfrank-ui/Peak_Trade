@@ -1589,7 +1589,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "7d556c42d69c8f19385e6d7fa84dd1219d63b62df9b19bd57d323efa8a41b3ba"
+      "sha256": "a673f41966771d82d9f8b6e54cc64d0fd069a81c6f18c912ae63120e0ee883da"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -3099,7 +3099,7 @@
     {
       "path": "src/learning/deterministic_decision_outcome_v0/capture_v0.py",
       "before_sha256": "11ad22654c1284b5d589b74b922c612c8744afc126bafacbf6fe261a728393b1",
-      "sha256": "247ee6f4cd57ece7215e7ea8be3e789a2127497a1f3d199e656e529251ade8c2"
+      "sha256": "1d197a87c9d674c87355c11c4f02e6d01d45945d7c1865dc3818eca0cc715f04"
     },
     {
       "path": "src/learning/deterministic_decision_outcome_v0/captured_decision_event_v1.py",
@@ -6085,6 +6085,11 @@
       "path": "tests/learning/test_intelligence_context_admission_v1.py",
       "before_sha256": "5ecb6af7704a97f0c42b98747b959c15e5c4ac12b1ae7bdb5144f525e17be516",
       "sha256": "8f2e62c8e549bf2c9cbb8dd443798514a25229fd5299c1973fbb9482876ed0ba"
+    },
+    {
+      "path": "tests/learning/test_killswitch_offline_ddo_handoff_v1.py",
+      "before_sha256": null,
+      "sha256": "61748b28b4c19c7994f97c9b84e69fa18d05c5a3f2c4c839f4fd12d60f707337"
     },
     {
       "path": "tests/learning/test_learning_outcome_evidence_ingest_v1.py",
