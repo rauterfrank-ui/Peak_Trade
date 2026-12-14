@@ -1,16 +1,20 @@
 {
   "schema": "peaktrade.exact_source_transition.v1",
-  "pull_request": 7681,
-  "candidate_source_commit": "6c3e5cc962901ca902f5d25ba5bb78b73def3fda",
+  "pull_request": 7683,
+  "candidate_source_commit": "2b408996627a2b20e27b2e49f8bb99d3ae37fbb3",
   "runtime_authorization_effect": "NONE",
-  "operating_delta_sha256": "e9fd9877e2ad51ae6587f16da03f3d723300e5e3f68c449be189da69e93834a3",
+  "operating_delta_sha256": "2d0616b3248293ed4131b30c76731a6ba3d7b751584e1e54e1150da8490d64ee",
   "operating_paths": [
     "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
     "scripts/ops/admit_slot_economics_v1.py",
-    "scripts/ops/slot1_capital_history_v1.py",
+    "scripts/ops/slot2_capital_history_v1.py",
+    "scripts/ops/slot_economics_execution_v1.py",
     "scripts/ops/slot_economics_returns_v1.py",
-    "src/ops/integrated_paper_shadow_observation_wallclock_session_execution_v1/session_runtime_v1.py",
-    "src/ops/shadow_slot1_capital_v1.py"
+    "src/ops/bounded_peaktrade_system_composition_v1/paper_margin_event_v1.py",
+    "src/ops/bounded_peaktrade_system_composition_v1/slot2_paper_capital_v1.py",
+    "src/ops/bounded_peaktrade_system_composition_v1/slot5_paper_capital_v1.py",
+    "src/ops/bounded_peaktrade_system_composition_v1/zkp_paper_continuation_v1.py",
+    "src/ops/bounded_peaktrade_system_composition_v1/zkp_paper_entry_v1.py"
   ],
   "n1_delta_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "n1_paths": []
