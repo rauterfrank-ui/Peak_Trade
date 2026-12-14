@@ -468,6 +468,7 @@ def main(argv=None):
         mode.add_argument(
             "--ranked-slot-config", type=Path, help="Published N5 scope for a swap observation"
         )
+    observe.add_argument("--slot4-websocket", action="store_true")
     observe.add_argument(
         "--restart-authorization",
         type=Path,
@@ -485,7 +486,17 @@ def main(argv=None):
     try:
         with ranked_shadow_observation_scope_v1(
             args.ranked_slot_config if args.mode == "observe" else None
-        ):
+        ) as bound:
+            if getattr(args, "slot4_websocket", False):
+                from src.ops.shadow_slot4_ws_v1 import require_slot4
+
+                if (
+                    args.restart_authorization
+                    or args.restart_confirm_token_file
+                    or args.restart_worker
+                ):
+                    raise ValueError("SLOT4_WS_RESTART_REPLAY_UNSUPPORTED")
+                require_slot4(bound)
             return _dispatch(args, argv, parser)
     except (ValueError, KeyError, OSError) as exc:
         print(str(exc))
@@ -629,7 +640,12 @@ def _dispatch(args, argv, parser):
                         prereg,
                         assignment if args.ranked_slot_config else None,
                     )
-            with research:
+            from src.ops.shadow_slot4_ws_v1 import slot4_ws_scope
+
+            with (
+                research,
+                slot4_ws_scope(ranked_shadow_scope_v1(), getattr(args, "slot4_websocket", False)),
+            ):
                 result = run_productive_wallclock_session_v1(
                     prereg=prereg,
                     go=go,

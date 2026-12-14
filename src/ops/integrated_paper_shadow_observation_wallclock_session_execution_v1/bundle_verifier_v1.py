@@ -132,10 +132,13 @@ def _typed_cycle_market_time(
     cycle: dict, mark: dict, session: dict, *, repository_sha: str | None = None
 ) -> float:
     """Rebuild the original price reference and recover the decision's own clock."""
-    ws = "slot1_ws_generation" in session
+    ws = "slot1_ws_generation" in session or "slot4_ws_generation" in session
+    if ws:
+        from src.ops.ranked_shadow_ws_v1 import session_slot
+
+        session_slot(session)
     if ws and (
-        session.get("lane_id") != "LANE_1"
-        or session.get("mark_price_endpoint") != "mark-price"
+        session.get("mark_price_endpoint") != "mark-price"
         or "ws_receipts_sha256" not in mark.get("swap_public_facts", {})
     ):
         raise ValueError("DDO_WS_SCOPE_INVALID")
@@ -725,10 +728,15 @@ def verify_wallclock_evidence_bundle_v1(
                 blockers.append("EVIDENCE_MANIFEST_DIGEST_MAP_MISMATCH")
 
     if not blockers and "session_manifest.json" in manifest_digests:
+        session = {}
         try:
             session = json.loads((root / "session_manifest.json").read_bytes())
-            if "slot1_ws_generation" in session:
-                from src.ops.shadow_slot1_ws_v1 import verify_series
+            if (
+                "slot1_ws_generation" in session
+                or "slot4_ws_generation" in session
+                or session.get("mark_price_endpoint") == "mark-price"
+            ):
+                from src.ops.ranked_shadow_ws_v1 import verify_series
 
                 verify_series(root, session, manifest_digests)
         except (
@@ -740,7 +748,11 @@ def verify_wallclock_evidence_bundle_v1(
             AttributeError,
             ArithmeticError,
         ):
-            blockers.append("SLOT1_WS_READBACK_FAILED")
+            blockers.append(
+                "SLOT4_WS_READBACK_FAILED"
+                if isinstance(session, dict) and session.get("lane_id") == "LANE_4"
+                else "SLOT1_WS_READBACK_FAILED"
+            )
 
     for name in REQUIRED_IMMUTABLE:
         if not (root / name).is_file():

@@ -266,18 +266,21 @@ def resolve_ranked_shadow_entry_selection_v1(
     original = (market.receipt_path.parent / "mark.json").read_bytes()
     mark_receipt = json.loads(market.receipt_path.read_bytes())["mark"]
     checksum = sha256(original).hexdigest()
-    from src.ops.shadow_slot1_ws_v1 import Push, MARK, current_stream, verify_push
+    from src.ops.ranked_shadow_ws_v1 import Push, MARK, current_stream, verify_push
 
     if isinstance(response, Push):
         stream = current_stream()
         source_ok = (
             stream is not None
-            and assignment.lane_id == "LANE_1"
-            and assignment.independent_shadow_session == session_id
+            and stream.matches(assignment, session_id)
+            and stream.bound.session == session_id
             and assignment.reference() == mark_receipt["assignment"]
             and stream.receipt(response) == mark_receipt
             and response.received == market.mark_acquired_unix
-            and verify_push(mark_receipt, original, MARK, native, session_id) == row
+            and verify_push(
+                mark_receipt, original, MARK, native, session_id, lane=assignment.lane_id
+            )
+            == row
         )
     else:
         source_ok = (

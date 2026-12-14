@@ -1160,6 +1160,7 @@ def _check_rotated_global_slot(
     deferred_minute=False,
     delayed_mark=False,
     solo=False,
+    prepared_ws_scenario=False,
     base="SOL",
     outage_seconds=0,
     replace_booking=False,
@@ -1188,20 +1189,23 @@ def _check_rotated_global_slot(
         _replacement,
     )
 
-    full_window = solo and kind == "SWAP" and quote == "USDT"
+    if prepared_ws_scenario:
+        assert count == 4 and not solo
+    extended = solo or prepared_ws_scenario
+    full_window = extended and kind == "SWAP" and quote == "USDT"
     xperp = kind == "XPERP"
     if xperp:
         kind = "FUTURES"
     native = f"{base}-{quote}-SWAP" if kind == "SWAP" else f"{base}-{quote}-310919"
     if xperp:
         native = "SOL-USD_UM_XPERP-310919"
-    if solo and native == "SOL-USDT-SWAP":
+    if extended and native == "SOL-USDT-SWAP":
         native = "RIVER-USDT-SWAP"
     row = dict(
         _perp(
             native,
             base=native.split("-")[0],
-            ct_val="0.1" if solo or base == "RIVER" else "2",
+            ct_val="0.1" if extended or base == "RIVER" else "2",
             exp="" if kind == "SWAP" else "1947542400000",
         ),
         instType=kind,
@@ -1301,6 +1305,9 @@ def _check_rotated_global_slot(
             options["selection_validity_seconds"] = selection_horizon(
                 replacement_rank["event_time"], now
             )
+        if prepared_ws_scenario and full_window:
+            # Synthetic proposal covers the complete prepared observation.
+            options["selection_validity_seconds"] = 7200 + 120
         updated = publication.publish_checked_lane_selections_v1(**options)
     finally:
         writer.release()
@@ -1670,7 +1677,7 @@ def _check_rotated_global_slot(
                     20, max(0, int((elapsed - 3660) // 9))
                 )
                 quotes.mark = D("2") + displacement * quotes.tick
-            elif solo:
+            elif extended:
                 elapsed = round((quotes.now - now) / 0.2)
                 if reversal_at is None and fills.is_file() and fills.stat().st_size:
                     reversal_at = elapsed
@@ -1711,11 +1718,13 @@ def _check_rotated_global_slot(
             ),
             instrument_card_selection_root=path,
             runtime_config=auth.WallclockRuntimeConfigV1(
-                max_cycles=None if full_window else (42 if solo else 18),
+                max_cycles=None if full_window else (42 if extended else 18),
                 poll_interval_seconds=9 if full_window else None,
                 max_session_duration_seconds=7200
                 if full_window
-                else (outage_seconds + 10 if outage_seconds else 12 if delayed_mark or solo else 6),
+                else (
+                    outage_seconds + 10 if outage_seconds else 12 if delayed_mark or extended else 6
+                ),
                 min_quality_window_seconds=0,
             ),
             clock_wall=clock.time,
@@ -1878,7 +1887,7 @@ def _check_rotated_global_slot(
             quote_row = tick["price_basis_quote"]
             assert quote_row["acquired_at_unix"] == receipt["received_at_unix"]
             assert quote_row["body_sha256"] == receipt["sha256"]
-        if solo:
+        if extended:
             if full_window:
                 first, close, again = [c for c in host_cycles if c.get("fill_id")]
                 assert len(host_cycles) == 800 and clock.time() == now + 7200
@@ -1906,6 +1915,8 @@ def _check_rotated_global_slot(
                 assert switched["ranked_shadow_reversal"]["opening_fill_id"] == first["fill_id"]
     with pytest.raises(ValueError):
         require_shadow_preregistration_scope_v1(prereg)
+    if prepared_ws_scenario:
+        return
     if solo:
         check_prepared_position_cycle(tmp_path / "independent", path, assigned, row, now + 3660)
         if kind == "SWAP" and quote == "USDT":

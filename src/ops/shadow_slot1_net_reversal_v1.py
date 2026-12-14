@@ -220,7 +220,15 @@ def prepare_reversal(owner, state, market, distance, cycle_id):
     renewed.require_current_v1(now)
     _require_fresh_execution(market, valuation, now, retained_book=book)
     liquidity_price = _executable_book_price(
-        book, lane, market.native_id, native, side, delta, now, assignment=selection.reference()
+        book,
+        lane,
+        market.native_id,
+        native,
+        side,
+        delta,
+        now,
+        assignment=selection.reference(),
+        position_session=selection.prepared_slot4_session,
     )
     execution = {}
     if "slot4_execution" in entry:
@@ -341,6 +349,7 @@ def verify_reversal(cycle, opening, first, previous_book, before, previous_cycle
         contracts,
         r["checked_at_unix"],
         assignment=entry["n5_assignment"],
+        position_session=entry.get("slot4_position_session"),
     )
     size.validate_v1(
         amount=abs(target) * native.contract_multiplier * mark, decision_id=r["decision_id"]

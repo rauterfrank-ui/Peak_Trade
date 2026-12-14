@@ -46,14 +46,21 @@ class Feed:
 
 
 @pytest.mark.parametrize("kind,quote,settle", [("XPERP", "USD", "USDC"), ("SWAP", "USDT", "USDT")])
-def test_ws_session_to_typed_readback(tmp_path, monkeypatch, kind, quote, settle):
+@pytest.mark.parametrize("lane", [1, 4])
+def test_ws_session_to_typed_readback(tmp_path, monkeypatch, kind, quote, settle, lane):
+    from src.ops import shadow_slot4_ws_v1 as four
+
+    owner = ws if lane == 1 else four
+    stream_class = ws.Slot1Stream if lane == 1 else four.Slot4Stream
+    scope_for = ws.slot1_ws_scope if lane == 1 else four.slot4_ws_scope
+    peer = four if lane == 1 else ws
     feed = Feed()
     run = auth.run_productive_wallclock_session_v1
-    take = ws.Slot1Stream.take
+    take = stream_class.take
     roots = []
 
     def host(**kw):
-        roots.append(kw["evidence_root"])
+        roots.append((kw["evidence_root"], kw["instrument_card_selection_root"]))
         bound = ws.ranked_shadow_scope_v1()
         slot = bound.assignment.instrument
         paths = swap_queries_v1(
@@ -97,17 +104,27 @@ def test_ws_session_to_typed_readback(tmp_path, monkeypatch, kind, quote, settle
                 )
             return take(self, window)
 
-        monkeypatch.setattr(ws.Slot1Stream, "take", deliver)
-        with ws.slot1_ws_scope(bound, True):
-            client = ws.current_stream()
+        monkeypatch.setattr(stream_class, "take", deliver)
+        with scope_for(bound, True):
+            client = owner.current_stream()
+            assert peer.current_stream() is None
             client.connect = lambda: feed
             client.clock = kw["clock_wall"]
             return run(**kw)
 
     monkeypatch.setattr(auth, "run_productive_wallclock_session_v1", host)
-    _check_rotated_global_slot(tmp_path, monkeypatch, 1, kind, quote, settle, solo=True)
-    assert ws.current_stream() is None and feed.closed
-    root = roots[0]
+    _check_rotated_global_slot(
+        tmp_path,
+        monkeypatch,
+        lane,
+        kind,
+        quote,
+        settle,
+        solo=lane == 1,
+        prepared_ws_scenario=lane == 4,
+    )
+    assert owner.current_stream() is peer.current_stream() is None and feed.closed
+    root, profile = roots[0]
     manifest = json.loads((root / "session_manifest.json").read_bytes())
     ticks = [
         json.loads(line) for line in (root / "market_data_sequence.jsonl").read_bytes().splitlines()
@@ -116,29 +133,42 @@ def test_ws_session_to_typed_readback(tmp_path, monkeypatch, kind, quote, settle
     assert feed.subscribe[0] == [
         dict(channel=c, instId=manifest["venue_instrument_id"]) for c in ("mark-price", "books5")
     ] + [
-        dict(channel="index-tickers", instId=manifest["slot1_ws_index"]),
+        dict(channel="index-tickers", instId=manifest[f"slot{lane}_ws_index"]),
         dict(channel="tickers", instId=manifest["venue_instrument_id"]),
     ]
-    assert all(ws.verify_tick(root, t, manifest) == "one" for t in ticks)
+    assert all(owner.verify_tick(root, t, manifest) == "one" for t in ticks)
     assert all(
         t["swap_public_facts"]["volume_contracts_24h"] == 150000 and t["mark_px"] != 888
         for t in ticks
     )
+    if lane == 4:
+        from scripts.ops.shadow_slot4_mark_price_v1 import market_price
+
+        last = ticks[-1]
+        shown = market_price(profile, root, clock=lambda: last["mark_receive_ts_unix"])
+        assert shown["status"] == "AKTUELL" and shown["markPx"] == last["mark_px"]
+        assert manifest["slot4_position_session"] == manifest["session_id"]
+        with pytest.raises(ValueError):
+            owner.verify_tick(root, last, dict(manifest, slot4_position_session="foreign"))
     tick = ticks[0]
     with pytest.raises(ValueError):
-        ws.verify_tick(root, tick, dict(manifest, lane_id="LANE_4"))
+        owner.verify_tick(root, tick, dict(manifest, lane_id=f"LANE_{5 - lane}"))
+    with pytest.raises(ValueError):
+        peer.verify_tick(root, tick, manifest)
+    with pytest.raises(ValueError):
+        owner.verify_tick(root, tick, {**manifest, f"slot{5 - lane}_ws_generation": "foreign"})
     path = root.parent / tick["swap_public_facts"]["relative_receipt"]
     with pytest.raises(ValueError):
-        ws.verify_tick(
+        owner.verify_tick(
             root,
             dict(tick, swap_public_facts=dict(tick["swap_public_facts"], index_price=-1)),
             manifest,
         )
     with pytest.raises(ValueError):
-        ws.verify_tick(root, tick, dict(manifest, slot1_ws_index="wrong"))
+        owner.verify_tick(root, tick, {**manifest, f"slot{lane}_ws_index": "wrong"})
     for field in ("volume_contracts_24h", "ticker_event_ts_unix", "ticker_receive_ts_unix"):
         with pytest.raises(ValueError):
-            ws.verify_tick(
+            owner.verify_tick(
                 root,
                 dict(tick, swap_public_facts={**tick["swap_public_facts"], field: -1}),
                 manifest,
@@ -148,7 +178,7 @@ def test_ws_session_to_typed_readback(tmp_path, monkeypatch, kind, quote, settle
         original = file.read_bytes()
         file.write_bytes(b"{}")
         with pytest.raises(ValueError):
-            ws.verify_tick(root, tick, manifest)
+            owner.verify_tick(root, tick, manifest)
         file.write_bytes(original)
     path.with_name("ticker.json").write_bytes(b"{}")
     from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.bundle_verifier_v1 import (
@@ -156,7 +186,7 @@ def test_ws_session_to_typed_readback(tmp_path, monkeypatch, kind, quote, settle
     )
 
     result = verify_wallclock_evidence_bundle_v1(evidence_root=root)
-    assert not result.verified and "SLOT1_WS_READBACK_FAILED" in result.blockers
+    assert not result.verified and f"SLOT{lane}_WS_READBACK_FAILED" in result.blockers
 
 
 def scope(lane="LANE_1", session="solo"):

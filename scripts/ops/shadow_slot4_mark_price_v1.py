@@ -59,12 +59,17 @@ def market_price(profile, evidence, *, clock=time):
         if row is None:
             return dict(result, status="KEINE_AUFNAHME")
         mark, event, received = row["mark_px"], row["event_ts_unix"], row["mark_receive_ts_unix"]
+        endpoint = MARK_PRICE_ENDPOINT
+        if row["mark_price_endpoint"] == "mark-price" or "slot4_ws_generation" in manifest:
+            from src.ops.shadow_slot4_ws_v1 import verify_tick
+
+            verify_tick(evidence, row, manifest)
+            endpoint = "mark-price"
         now = clock()
         if (
             row["canonical_instrument_id"] != ref["canonical_instrument_id"]
             or row["venue_instrument_id"] != instrument
-            or (row["mark_price_endpoint"], row["mark_price_field"])
-            != (MARK_PRICE_ENDPOINT, MARK_PRICE_FIELD)
+            or (row["mark_price_endpoint"], row["mark_price_field"]) != (endpoint, MARK_PRICE_FIELD)
             or not all(
                 type(v) in (float, int) and isfinite(v) and v > 0
                 for v in (mark, event, received, now)
@@ -82,7 +87,7 @@ def market_price(profile, evidence, *, clock=time):
             empfangszeit_unix=received,
             alter_sekunden=round(age, 3),
         )
-    except (ValueError, KeyError, TypeError, OSError):
+    except (ValueError, KeyError, TypeError, OSError, ArithmeticError, IndexError, AttributeError):
         return dict(result, status="BELEG_UNLESBAR")
 
 

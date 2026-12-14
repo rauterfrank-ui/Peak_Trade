@@ -104,6 +104,7 @@ def invalid_swap_observation_v1(exc):
     detail = str(exc)
     error_class = {
         "SHADOW_SLOT1_MARKET_CAPTURE_DEADLINE": "MARKET_DATA_STALE",
+        "SHADOW_SLOT4_MARKET_CAPTURE_DEADLINE": "MARKET_DATA_STALE",
         "ZKP_PAPER_SOURCE_STALE_OR_FUTURE": "MARKET_DATA_STALE",
         "I17_SWAP_FUNDING_OUTSIDE_WINDOW": "MARKET_DATA_STALE",
         "ZKP_PAPER_EVENT_TIMESTAMP_INVALID": "MARKET_DATA_TIMESTAMP_MISSING",
@@ -174,12 +175,12 @@ def _collect_public_facts(assignment, output, clock, transport, window):
         "USDT",
     ):
         raise ValueError("I17_SWAP_INSTRUMENT_MISMATCH")
-    from src.ops.shadow_slot1_ws_v1 import CHANNELS, current_stream
+    from src.ops.ranked_shadow_ws_v1 import CHANNELS, current_stream
 
     stream = current_stream()
     if stream is not None:
         if window is None or not transport.opened:
-            raise ValueError("SLOT1_WS_TRANSPORT_CLOSED")
+            raise ValueError(f"SLOT{stream.number}_WS_TRANSPORT_CLOSED")
         stream.start(assignment, output.parent.name)
     observations, acquired, hashes, payloads, receipts = {}, {}, {}, {}, {}
     queries = swap_queries_v1(n, underlying, instrument_type=i.instrument_type)
