@@ -200,6 +200,30 @@ Der Vorgang erzeugt weder Sitzung noch Fill, Kapitalbuchung oder Lernbeleg.
 A und B erhalten keine bestätigte Rückmeldung. Für gestartete Sitzungen
 bleiben die bisherigen Regeln für Abschlussprüfung und Wiederaufnahme maßgeblich.
 
+## Funding beim Erststart von Paper 5
+
+Bei neu vorbereiteten Perpetuals von Paper 5 bindet die Kontoeröffnung den
+SHA-256-Wert des Empfangsprotokolls an die Sitzung und ihre N5-Auswahl.
+Die erste Marktaufnahme fordert weiterhin alle Quellen an. Ein gültiger
+aktueller Funding-Beleg hat Vorrang. Nur wenn sein Börsenzeitstempel beim
+Empfang mehr als 180 Sekunden zurückliegt, darf der Starter einmalig den
+zeitlich neueren Funding-Stand aus der Vorbereitung prüfen.
+
+Dafür müssen Sitzung, Slot, Instrument, Methode, Abrechnungszeiten, Rate und
+Grenzen übereinstimmen. Der frühere Empfang darf höchstens 15 Sekunden und
+das zugehörige Börsenereignis höchstens 180 Sekunden zurückliegen. Die
+frühere der beiden Fristen gilt auch beim simulierten Fill. Mark, Index,
+Orderbuch und aktuelle FX-Bewertung stammen weiter aus der Startaufnahme.
+Das Eröffnungskonto behält seinen ursprünglichen Umrechnungskurs.
+
+Das Sitzungsprofil hält den Startabruf und bei Ersatz beide Referenzen fest.
+Wiederaufnahme und Abschlussprüfung rekonstruieren die Auswahl zur damaligen
+Beobachtungszeit. Die Vorbereitung steht späteren Abrufen und der
+Funding-Abrechnung nicht als Ersatz zur Verfügung. Die Auswahl allein
+belegt weder eine Buchung noch einen Abschluss oder eine Lernzulassung.
+Alte Bindungen ohne diesen Prüfwert bleiben im bisherigen Verfahren.
+Die historische Freigabeprüfung oben gilt nur für ihren geprüften Quellstand.
+
 ## Lernkreislauf
 
 Das [Master Runbook](../../runbooks/canonical/PEAK_TRADE_MASTER_RUNBOOK.md),

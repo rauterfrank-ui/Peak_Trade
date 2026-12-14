@@ -989,7 +989,7 @@
     {
       "path": "docs/ops/runbooks/SCHEDULED_TEST_SLOTS_V1.md",
       "before_sha256": null,
-      "sha256": "b5d82ff62bcebbb40cc7c595d6abb72532c762de02a591761df729c76bb611f9"
+      "sha256": "2178ec4b314d010c9405fffa4d09858504dbd0a531ecb30ac8bc00915579b5d3"
     },
     {
       "path": "docs/ops/runbooks/SLOT3_TESTNET_MARK_CLOCK_V2.md",
@@ -2319,7 +2319,7 @@
     {
       "path": "scripts/ops/prepare_ranked_paper_entry_v1.py",
       "before_sha256": null,
-      "sha256": "f2888c6543fe5bd89894ca9843600fc9623c8216c67e129c93d22c3a735b5c20"
+      "sha256": "b1136216b3836506e823e0ce79d893bc12201c743e6c6df0bfb101eea42bef11"
     },
     {
       "path": "scripts/ops/prepare_ranked_shadow_entry_v1.py",
@@ -2624,7 +2624,7 @@
     {
       "path": "scripts/ops/run_zkp_lane1_paper_v1.py",
       "before_sha256": null,
-      "sha256": "64f8dec83f8fc7c730b3dd7b210e3902df2a4256f3fe970cd5d5a4d825bb0876"
+      "sha256": "1d9e297f8e2c34db589de3037dc15e5163d00d3932896171a84571fa320f2db9"
     },
     {
       "path": "scripts/ops/scheduled_eth_mark_window_v1.py",
@@ -2654,7 +2654,7 @@
     {
       "path": "scripts/ops/scheduled_test_slots_v1/host.py",
       "before_sha256": null,
-      "sha256": "5249be488621e13cdb5ff7f5604ca2b0dca217139b6a35cab2c55a396945ce70"
+      "sha256": "34fcd0926dad6657403335337ab0ba3c28396ea037f475168e33067b0acae6cc"
     },
     {
       "path": "scripts/ops/scheduled_test_slots_v1/journal.py",
@@ -3564,7 +3564,7 @@
     {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/slot5_paper_funding_v1.py",
       "before_sha256": null,
-      "sha256": "3f68bcad5d7830d3b797a113372c7cbe8b880adfb69487b24d4c34d44513d653"
+      "sha256": "198f4519a82c303aea26ffaf175fadc80f173335b86b5193e408b127d176d389"
     },
     {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/up_paper_depth_case_v1.py",
@@ -3589,7 +3589,7 @@
     {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/zkp_paper_entry_v1.py",
       "before_sha256": null,
-      "sha256": "1686cbdf5ebfcd4120788069e446e60b282272496ebe031d697ce06f06a1494d"
+      "sha256": "a98107aba52fbea6fbf87374f6e09ee797915e1e21e28872526522c4d56058bc"
     },
     {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/zkp_paper_market_v1.py",
@@ -8034,7 +8034,7 @@
     {
       "path": "tests/ops/test_slot5_paper_v1.py",
       "before_sha256": null,
-      "sha256": "2942456cbf2b43f0dbd8d3806571f0af1765ce74ee3d7b4c457e00570dc0e84b"
+      "sha256": "255d5ec396cd87d2a95fb720deacb33d36fc096fbf6c4bd8decfdb4362e4aa72"
     },
     {
       "path": "tests/ops/test_slot_economics_capital_contract_v1.py",
