@@ -273,3 +273,20 @@ Wirkurteil. Für einen versäumten Eingriff braucht es vollständige Belege
 offen. R01 und R02 erhalten keine automatische DDO-Zulassung. Die
 Wiederaufnahme folgt weiterhin den bestehenden Freigabe- und
 Checkpoint-Regeln.
+
+### Belegte Verbindungsunterbrechung bei Shadow 1 und 4
+
+Eine vom Transportpfad bearbeitete Unterbrechung in einer bereits laufenden
+unabhängigen Shadow-Sitzung hat einen eigenen Wiederanlauf. Nach einer
+akzeptierten Wiederverbindung mit ausstehendem Abgleich und vorherigem
+Marktereignis protokolliert die Sitzung den ausgefallenen Heartbeat als
+`shadow_reconnect_heartbeat_gap` vor der Erneuerung. Ein bereits begonnener
+Wiederanlauf mit gesetztem Anker erhält diese Ausnahme nicht. Eine bloße
+Pause oder ein langsamer erfolgreicher Abruf löst sie ebenfalls nicht aus.
+
+Die [DNS-Gegenfälle](../../../tests/ops/test_ranked_shadow_first_purchase_v1.py)
+prüfen beide Slots. Nach 49 Sekunden wird erst nach frischem Anker und
+erfolgreichem Bestandsabgleich fortgesetzt. Bei ausgetauschter Buchung
+bleibt die Fortsetzung gesperrt. Bei 125 Sekunden greift DATA_GAP außerhalb
+des vorhandenen Wiederanlauffensters. Die Lücke enthält keine nachgeholten
+Entscheidungen. Diese Testzeiten setzen keine neuen Fristen.

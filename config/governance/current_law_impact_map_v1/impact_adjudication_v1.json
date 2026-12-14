@@ -2178,5 +2178,6 @@
   "increment_reason_offline_killswitch_revocation_v1": "Bind DEV R06 signed withdrawal, receipt and risk reader evidence to a separate descriptive replay. No runtime authority.",
   "increment_reason_offline_killswitch_feed_host_probes_v1": "Offline test and documentation of R01 and R02 recovery evidence limits. No change to learning admission or runtime.",
   "increment_reason_offline_killswitch_feed_host_v1": "Bind independent DEV mark age and supervised process exit observations. No switch decision, DDO admission or runtime change.",
-  "increment_reason_wallclock_stop_semantics_v1": "Retain MARKET_DATA_STALE and check the previous heartbeat before refresh and after successful fetch. Session-only stop, unchanged thresholds and FILEGATE authority."
+  "increment_reason_wallclock_stop_semantics_v1": "Retain MARKET_DATA_STALE and check the previous heartbeat before refresh and after successful fetch. Session-only stop, unchanged thresholds and FILEGATE authority.",
+  "increment_reason_shadow_reconnect_heartbeat_v1": "Record missed heartbeats during recognized shadow transport recovery while preserving existing gap and booking gates."
 }
