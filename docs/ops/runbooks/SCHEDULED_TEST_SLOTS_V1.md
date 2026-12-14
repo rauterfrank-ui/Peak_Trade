@@ -105,6 +105,34 @@ bleibt der Fall offen. Das Journal nicht löschen oder zurücksetzen.
 Grund separat lesen. Auch ein blockierter Paper-Abschluss oder ein Ende ohne
 Erstfill ist möglich. Weder ein Fill noch Gewinn oder Lernfortschritt folgt daraus.
 
+## Verifizierten Abbruch von Shadow 1 abschließen
+
+Der [separate Prüfer](../../../scripts/ops/scheduled_test_slots_v1/shadow1_abort.py)
+bearbeitet ausschließlich Slot 1. Der planmäßige Empfänger ruft ihn nicht automatisch auf.
+Die Vorschau benötigt den sauberen aktuellen Main als SHA und den ursprünglichen
+GitHub-Commit des Laufs als SOURCE_SHA. Beide dürfen verschieden sein.
+
+```sh
+./scripts/pt -m scripts.ops.scheduled_test_slots_v1.shadow1_abort \
+  --root "$HOST_ROOT" --run-id "$RUN_ID" --source-sha "$SOURCE_SHA" \
+  --approved-sha "$SHA" --operator "$OPERATOR" --freigabe-identitaet "$APPROVAL"
+```
+
+Sitzung, Quellrevision und manifest_sha256 mit dem Abbruchbeleg vergleichen.
+Nur zur gezielten Freigabe denselben Aufruf um `--confirm-manifest "$MANIFEST_SHA256"`
+ergänzen. Beide Aufrufe prüfen die ursprüngliche Auswahl und die eigenständige
+Shadow-Sitzung am selben Instrument. Die aktualisierte Auswahl darf einen eigenen
+Digest haben. Bei belegter Slot- oder Startersperre, unvollständiger Prüfkette
+oder widersprüchlichem Abbruch bleibt die bisherige Belegung unverändert.
+
+Der bestätigte Übergang von `UNCERTAIN` nach `SHADOW1_ABORT_VERIFIED` schreibt
+Status und Ereignis einschließlich Manifestdigest gemeinsam in SQLite. Die frühere
+Fehlermeldung bleibt im Ereignisverlauf erhalten. Eine Wiederholung prüft
+denselben Beleg ohne erneute Buchung. Nur ein anderer Auftrag kann den Slot
+anschließend neu belegen. Alle üblichen Startprüfungen einschließlich Kill Switch
+gelten weiter. Der Abbruch erzeugt weder einen Positionsausstieg noch eine
+Kapitalfreigabe, Rückmeldung für A oder B oder Fortsetzung der alten Sitzung.
+
 ## Lernkreislauf
 
 Das [Master Runbook](../../runbooks/canonical/PEAK_TRADE_MASTER_RUNBOOK.md),
