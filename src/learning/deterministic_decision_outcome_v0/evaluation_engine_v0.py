@@ -287,7 +287,11 @@ def evaluate_offline_bundle_v0(
         provenance_binding is ProvenanceProducerBindingV1.OFFLINE_KILL_SWITCH
         and provenance_context is not None
         and provenance_context.outcome_scalar_kind
-        in {"KILL_SWITCH_FILL_RESPONSE_V1", "KILL_SWITCH_LOSS_RESPONSE_V1"}
+        in {
+            "KILL_SWITCH_FILL_RESPONSE_V1",
+            "KILL_SWITCH_LOSS_RESPONSE_V1",
+            "KILL_SWITCH_INTEGRITY_RESPONSE_V1",
+        }
         and ks_correctness == "TRUE_POSITIVE"
     )
     if timed_stop and timing == "TOO_LATE":

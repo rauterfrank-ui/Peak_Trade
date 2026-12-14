@@ -19,6 +19,11 @@ from src.experiments.offline_killswitch_fill_evidence_v1 import (
     RecordedInterventionV1,
     measure_fill_response_v1,
 )
+from src.experiments.offline_killswitch_integrity_v1 import (
+    INTEGRITY_SOURCE,
+    IntegrityEvidenceV1,
+    IntegrityResponseV1,
+)
 from src.experiments.offline_killswitch_loss_evidence_v1 import (
     LOSS_SOURCE,
     SessionLossEvidenceV1,
@@ -140,6 +145,31 @@ def derive_loss_review_v1(
     )
 
 
+def derive_integrity_review_v1(
+    *,
+    evidence: IntegrityEvidenceV1,
+    session_id: str,
+    cycle_index: int,
+    repository_sha: str,
+    config_hash: str,
+    decision_time_utc: str,
+) -> OfflineKillSwitchReviewV1:
+    """Freeze the independently reproducible reference before inspecting the response."""
+    condition, receipt, _ = evidence.assess(session_id, decision_time_utc)
+    return OfflineKillSwitchReviewV1(
+        source=INTEGRITY_SOURCE,
+        session_id=session_id,
+        cycle_index=cycle_index,
+        repository_sha=repository_sha,
+        config_hash=config_hash,
+        decision_time_utc=decision_time_utc,
+        reference_as_of_utc=decision_time_utc,
+        reference_known_at_utc=receipt,
+        protected_condition=condition,
+        reference_snapshot_digest=sha256(evidence.reference_bytes()).hexdigest(),
+    )
+
+
 def replay_pin_v1(review_sha256: str, kernel_input_digest: str) -> str:
     """Bind the separately sealed replay input to its independent reference."""
     return sha256_hex_v0(
@@ -153,7 +183,8 @@ def _validate(review: OfflineKillSwitchReviewV1, pin: str, evaluation: str) -> N
     if type(review) is not OfflineKillSwitchReviewV1 or review.digest() != pin:
         raise DdoValidationError("KILL_SWITCH_REVIEW_PIN_MISMATCH")
     if (
-        review.source not in ("INDEPENDENT_OFFLINE_SAFETY_REVIEW_V1", FILL_SOURCE, LOSS_SOURCE)
+        review.source
+        not in ("INDEPENDENT_OFFLINE_SAFETY_REVIEW_V1", FILL_SOURCE, LOSS_SOURCE, INTEGRITY_SOURCE)
         or review.protected_condition not in ("PRESENT", "ABSENT")
         or type(review.cycle_index) is not int
         or review.cycle_index < 0
@@ -246,6 +277,8 @@ def admit_offline_killswitch_v1(
     expected_replay_sha256: str,
     context: SafetyKernelOfflineReplayContextV0,
     evaluation_time_utc: str,
+    integrity_evidence: IntegrityEvidenceV1 | None = None,
+    integrity_response: IntegrityResponseV1 | None = None,
     loss_evidence: SessionLossEvidenceV1 | None = None,
     loss_timeline: LossTimelineV1 | None = None,
     fill_evidence: FillQuantityEvidenceV1 | None = None,
@@ -261,7 +294,26 @@ def admit_offline_killswitch_v1(
     ):
         raise DdoValidationError("KILL_SWITCH_REFERENCE_SNAPSHOT_MISMATCH")
     measurement = None
-    if review.source == LOSS_SOURCE:
+    if review.source == INTEGRITY_SOURCE:
+        if (
+            type(integrity_evidence) is not IntegrityEvidenceV1
+            or type(integrity_response) is not IntegrityResponseV1
+            or any(
+                v is not None for v in (loss_evidence, loss_timeline, fill_evidence, intervention)
+            )
+            or integrity_evidence.reference_bytes() != reference_snapshot
+        ):
+            raise DdoValidationError("KS_INTEGRITY_REFERENCE_MISMATCH")
+        measurement = integrity_response.measure(
+            integrity_evidence,
+            review,
+            context.killswitch_blocked,
+            expected_replay_sha256,
+            expected_intervention_sha256,
+        )
+    elif integrity_evidence is not None or integrity_response is not None:
+        raise DdoValidationError("KS_INTEGRITY_UNEXPECTED_EVIDENCE")
+    elif review.source == LOSS_SOURCE:
         if (
             type(loss_evidence) is not SessionLossEvidenceV1
             or type(loss_timeline) is not LossTimelineV1
@@ -306,9 +358,21 @@ def admit_offline_killswitch_v1(
     rows, boundary_digest = _replay(review, context, expected_replay_sha256)
     flag = rows[1]
     scope = derive_learning_state_scope_id_v1(
-        session_id=("ks.loss." if loss_evidence else "ks.fill." if measurement else "ks.offline.")
+        session_id=(
+            "ks.integrity."
+            if integrity_evidence
+            else "ks.loss."
+            if loss_evidence
+            else "ks.fill."
+            if measurement
+            else "ks.offline."
+        )
         + review.session_id,
-        account_identity=loss_evidence.account
+        account_identity=sha256_hex_v0(
+            canonical_json_dumps_v0([integrity_evidence.account, integrity_evidence.store_id])
+        )
+        if integrity_evidence
+        else loss_evidence.account
         if loss_evidence
         else fill_evidence.identity.account_identity
         if fill_evidence
@@ -349,7 +413,10 @@ def _admit(
     # One immutable case per cycle, even if a retry changes the reference or time.
     case_id = sha256_hex_v0(f"{scope}|{cycle}")[:40]
     loss = review.source == LOSS_SOURCE
-    response_key = "loss_response" if loss else "fill_response"
+    integrity = review.source == INTEGRITY_SOURCE
+    response_key = (
+        "integrity_response" if integrity else "loss_response" if loss else "fill_response"
+    )
     extra = {response_key: measurement} if measurement else {}
     lineage_inputs = {
         "review": review.digest(),
@@ -391,7 +458,9 @@ def _admit(
             evaluation_timestamp_utc=evaluation_time_utc,
             ddo_ledger_environment=ExecutionEnvironment.DEV,
             evaluation_horizon=_HORIZON,
-            outcome_scalar_kind="KILL_SWITCH_LOSS_RESPONSE_V1"
+            outcome_scalar_kind="KILL_SWITCH_INTEGRITY_RESPONSE_V1"
+            if integrity
+            else "KILL_SWITCH_LOSS_RESPONSE_V1"
             if loss
             else "KILL_SWITCH_FILL_RESPONSE_V1"
             if measurement
@@ -435,8 +504,25 @@ def _admit(
                 or sha256_hex_v0(canonical_json_dumps_v0(material)) != state_lineage[other_cycle]
             ):
                 raise DdoValidationError(
-                    "KS_LOSS_PRIOR_LINEAGE_MISMATCH" if loss else "KS_FILL_PRIOR_LINEAGE_MISMATCH"
+                    "KS_INTEGRITY_PRIOR_LINEAGE_MISMATCH"
+                    if integrity
+                    else "KS_LOSS_PRIOR_LINEAGE_MISMATCH"
+                    if loss
+                    else "KS_FILL_PRIOR_LINEAGE_MISMATCH"
                 )
+            if integrity and cycle not in completed:
+                current = measurement["before"]
+                previous = other["after"]
+                if (
+                    current["generation"] < previous["generation"]
+                    or (
+                        current["generation"] == previous["generation"]
+                        and current["authority"] != previous["authority"]
+                    )
+                    or _ns(current["known_at"]) <= _ns(previous["known_at"])
+                    or measurement["window"] != other["window"]
+                ):
+                    raise DdoValidationError("KS_INTEGRITY_HISTORY_CONFLICT")
             if loss:
                 old_events = other["history"]["events"]
                 new_events = measurement["history"]["events"]
@@ -467,7 +553,11 @@ def _admit(
                 measurement["incident_id"] and other["incident_id"] == measurement["incident_id"]
             ):
                 raise DdoValidationError(
-                    "KS_LOSS_DUPLICATE_EXPOSURE" if loss else "KS_FILL_DUPLICATE_EXPOSURE"
+                    "KS_INTEGRITY_DUPLICATE_EXPOSURE"
+                    if integrity
+                    else "KS_LOSS_DUPLICATE_EXPOSURE"
+                    if loss
+                    else "KS_FILL_DUPLICATE_EXPOSURE"
                 )
     prior = learning_state_head_v0(existing, state_scope_id=scope)
     allowed = {triple["outcome"]["content_hash"]}

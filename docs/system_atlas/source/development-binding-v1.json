@@ -929,7 +929,7 @@
     {
       "path": "docs/ops/runbooks/OFFLINE_KILLSWITCH_LEARNING_V1.md",
       "before_sha256": null,
-      "sha256": "66886ae4c88eba2b32e34991022b0c71d050f08ae8dd51671124ff065cf66345"
+      "sha256": "b9a52b2b3dfe9aa64dc8c483bbba8dffbfdd853ff8bb173d3181d25c40ff545b"
     },
     {
       "path": "docs/ops/runbooks/PAPER_SHADOW_247_PREFLIGHT_CONTRACT_V0.md",
@@ -1594,7 +1594,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "fc37d6e357c5dac35fa4cc3d7c8f5f455837c52eeea39e81d5f089d269675f4a"
+      "sha256": "58ae54b944c5393a001830471a0f999ef6d3c296d3e43068fd188953d3214368"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2947,9 +2947,14 @@
       "sha256": "13826b8f397e965c462ece16af427046639d2c361a83433b1090046f97ff44c0"
     },
     {
+      "path": "src/experiments/offline_killswitch_integrity_v1.py",
+      "before_sha256": null,
+      "sha256": "e32dc08793251973764ecb87e85f8d0232a3b5fa92fde357e92e19cf18f3f002"
+    },
+    {
       "path": "src/experiments/offline_killswitch_learning_v1.py",
       "before_sha256": null,
-      "sha256": "31e6b8be66fc99a69253d75c625e6f13f5f3b653ee89f5adb572d45c910d5af0"
+      "sha256": "e8c9e01ef3e1bb30506bd81aca32bc61ed9ea2f668428ed2c62b1bee189935ef"
     },
     {
       "path": "src/experiments/offline_killswitch_loss_evidence_v1.py",
@@ -3134,7 +3139,7 @@
     {
       "path": "src/learning/deterministic_decision_outcome_v0/evaluation_engine_v0.py",
       "before_sha256": "83c9e61d025cda6b9a5151b5f8d274c7b40165605f8ba59e4995e74e6a315e4c",
-      "sha256": "56e03fce3c943c9089d9d104398d9df11efa3612fdc8a6871adcc31ce41babf6"
+      "sha256": "67983e338a0bd620cf2e6993995063edfebe01f351976cae58f2b8410b473a78"
     },
     {
       "path": "src/learning/deterministic_decision_outcome_v0/independent_market_horizon_v1.py",
@@ -6220,6 +6225,11 @@
       "path": "tests/learning/test_offline_killswitch_fill_evidence_v1.py",
       "before_sha256": null,
       "sha256": "76ae349e0393609ef7d370b8e78f2017808b6cf8a4379d515dda93c5b4812439"
+    },
+    {
+      "path": "tests/learning/test_offline_killswitch_integrity_v1.py",
+      "before_sha256": null,
+      "sha256": "9e58fd071dc73367009eac7f2b08c7e3f0226e8dd1af16cb1bcf55f6294613c7"
     },
     {
       "path": "tests/learning/test_offline_killswitch_learning_v1.py",
