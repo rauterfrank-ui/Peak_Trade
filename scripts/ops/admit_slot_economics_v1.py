@@ -9,6 +9,8 @@ from pathlib import Path
 import time
 
 from scripts.ops import prepare_scheduled_learning_v1 as source
+from scripts.ops.slot1_capital_history_v1 import Slot1CapitalHistory
+from scripts.ops.slot_economics_returns_v1 import ShadowReturns
 from scripts.ops.slot_economics_comparison_v1 import (
     ShadowCosts,
     paper_costs,
@@ -60,16 +62,16 @@ def _pinned_rows(root, name, pins):
     require(sha.hexdigest() == pins[name], "B_LEDGER_CHANGED")
 
 
-def _shadow(root, slot, row, returned):
+def _shadow(root, slot, row, returned, capital=None):
     # The bundle verifier in _inspect has checked each typed cycle and its DDO linkage.
     # Retain the original time series independently of A's O4 selection and maturity.
     from scripts.ops.scheduled_test_slots_v1.shadow_evidence import shadow_evidence
 
     evidence = shadow_evidence(root, slot, manifest_digest=row["manifest_digest"])
-    return _shadow_series(evidence, root.name, row, returned, slot)
+    return _shadow_series(evidence, root.name, row, returned, slot, capital)
 
 
-def _shadow_series(evidence, session, row, returned, slot):
+def _shadow_series(evidence, session, row, returned, slot, capital=None):
     manifest = source._regular(evidence / "evidence_manifest.sha256").read_bytes()
     require(hashlib.sha256(manifest).hexdigest() == row["manifest_digest"], "B_MANIFEST_CHANGED")
     pins = {}
@@ -87,9 +89,12 @@ def _shadow_series(evidence, session, row, returned, slot):
         marks[seq] = mark
     actions = ShadowActions(slot, session, row["instrument"])
     costs = ShadowCosts()
+    returns = ShadowReturns(slot, start) if slot == 1 else None
     observations = []
     previous = 0
     for cycle in _pinned_rows(evidence, BRIDGE_CYCLE_LEDGER_FILENAME, pins):
+        if slot == 1 and capital is not None:
+            capital.observe(cycle, evidence)
         capture = cycle.get("ddo_capture")
         if cycle.get("canonical_market_context_typed_estimate_present") is not True:
             require(cycle.get("fill") is None and cycle.get("fill_id") is None, "B_UNTYPED_FILL")
@@ -133,6 +138,8 @@ def _shadow_series(evidence, session, row, returned, slot):
         previous = seq
         action = actions.observe(cycle)
         execution = shadow_execution(slot, cycle, action)
+        if returns is not None:
+            returns.observe(cycle, action)
         observations.append(
             dict(
                 cycle=capture["cycle_id"],
@@ -174,6 +181,7 @@ def _shadow_series(evidence, session, row, returned, slot):
         input_digest=row["input_digest"],
         semantic_digest=row["decision_digest"],
         observations=observations,
+        **({"account_returns": returns.result} if returns is not None else {}),
         outcome=None,
     )
 
@@ -243,7 +251,7 @@ def _paper(root, slot, row, returned):
     )
 
 
-def _collect(run, slot, job, deadline, now):
+def _collect(run, slot, job, deadline, now, capital=None):
     generation_path = SOURCE / "inputs" / str(run.id) / "generation.json"
     if job["state"] not in {"RETURNED", "RECONCILED"}:
         return dict(status="NO_CONFIRMED_RETURN", job_state=job["state"], admitted=False)
@@ -255,7 +263,7 @@ def _collect(run, slot, job, deadline, now):
     binding = json.loads(job["binding"])
     if slot in (1, 4):
         require(row["status"] in {"O4_PENDING", "O4_DUE_UNVERIFIED"}, "B_SHADOW_SOURCE_REQUIRED")
-        payload = _shadow(root, slot, row, job["updated"])
+        payload = _shadow(root, slot, row, job["updated"], capital)
     else:
         require(row["status"] == "CLOSED_EPISODES_FOR_REVIEW", "B_PAPER_SOURCE_REQUIRED")
         payload = _paper(root, slot, row, job["updated"])
@@ -265,7 +273,7 @@ def _collect(run, slot, job, deadline, now):
     )
     identity = dict(
         branch_id=BRANCH,
-        contract_version=4 if slot in (1, 4) else 3,
+        contract_version={1: 5, 2: 3, 4: 4, 5: 3}[slot],
         run=run.identity(),
         slot=slot,
         session=run.session(slot),
@@ -320,9 +328,14 @@ def _paths():
     require_nonlive_write_paths_v1(STORE)
 
 
-def _publish(case, run, slot):
+def _publish(case, run, slot, *, capital=False):
     _paths()
     folder = STORE / run.session(slot)
+    if capital:
+        require(
+            slot == 1 and case["packet"]["identity"]["session"] == run.session(1), "B_CAPITAL_SCOPE"
+        )
+        folder = folder / "capital-v1"
     path = folder / (case["key"] + ".json")
     lock = folder / ".admission.lock"
     require_nonlive_write_paths_v1(folder, lock, path)
@@ -331,6 +344,34 @@ def _publish(case, run, slot):
             source._regular(target)
     with exclusive_v1(lock):
         _paths()
+        if capital:
+            # The child has no independent admission path. Re-open the immutable parent.
+            identity = case["packet"]["identity"]
+            parent_key = digest(
+                dict(
+                    branch_id=BRANCH,
+                    contract_version=5,
+                    run=run.identity(),
+                    slot=1,
+                    session=run.session(1),
+                    purpose=ROLES[1],
+                    surface=SURFACES[1],
+                )
+            )
+            parent = source._read(folder.parent / (parent_key + ".json"))
+            require(
+                parent["receipt_digest"]
+                == digest({k: v for k, v in parent.items() if k != "receipt_digest"})
+                and parent_key
+                == parent["key"]
+                == identity["parent_key"]
+                == digest(parent["packet"]["identity"])
+                and digest(parent["packet"])
+                == parent["content_digest"]
+                == identity["parent_digest"]
+                and parent["packet"]["source"]["manifest"] == identity["manifest"],
+                "B_CAPITAL_PARENT_READBACK_CONFLICT",
+            )
         if path.exists():
             receipt = source._read(path)
         else:
@@ -344,6 +385,7 @@ def _publish(case, run, slot):
             and receipt["packet"] == case["packet"]
             and digest(receipt["packet"]) == receipt["content_digest"] == case["content_digest"]
             and receipt["key"] == case["key"]
+            and (not capital or parent["known_at_unix"] <= receipt["known_at_unix"])
             and 1 <= receipt["first_attempt_seen"] <= run.attempt
             and case["packet"]["returned_at"] <= receipt["known_at_unix"] <= time.time(),
             "B_READBACK_CONFLICT",
@@ -355,6 +397,29 @@ def _publish(case, run, slot):
         digest=case["content_digest"],
         known_at_unix=receipt["known_at_unix"],
     )
+
+
+def _capital_result(capital, parent, run, publish):
+    try:
+        child = capital.child(parent, run)
+        measurement = child["packet"]
+        summary = dict(
+            status="SIMULATED",
+            key=child["key"],
+            digest=child["content_digest"],
+            currency=measurement["currency"],
+            clock=measurement["identity"]["clock"],
+            simulated_bound_capital_hours=measurement["simulated_bound_capital_hours"],
+            occupied_seconds=measurement["occupied_seconds"],
+            right_censored=measurement["right_censored"],
+            persisted=False,
+        )
+        if publish:
+            saved = _publish(child, run, 1, capital=True)
+            summary.update(persisted=True, known_at_unix=saved["known_at_unix"])
+        return summary
+    except Exception as exc:
+        return dict(status="UNAVAILABLE", reason=host.reason(exc), persisted=False)
 
 
 def inspect_series(run_id, revision, *, publish=False):
@@ -392,7 +457,8 @@ def inspect_series(run_id, revision, *, publish=False):
     scopes = {}
     for slot in ROLES:
         try:
-            case = _collect(run, slot, jobs[slot], deadline, time.time())
+            capital = Slot1CapitalHistory() if slot == 1 else None
+            case = _collect(run, slot, jobs[slot], deadline, time.time(), capital)
             if "packet" not in case:
                 results[str(slot)] = case
                 continue
@@ -406,6 +472,9 @@ def inspect_series(run_id, revision, *, publish=False):
                     key=case["key"],
                     digest=case["content_digest"],
                 )
+            if capital is not None:
+                result["account_returns"] = case["packet"]["source"]["account_returns"]
+                result["slot1_capital"] = _capital_result(capital, case, run, publish)
             scopes[slot] = scope
         except Exception as exc:
             result = dict(status="BLOCKED", admitted=False, reason=host.reason(exc))

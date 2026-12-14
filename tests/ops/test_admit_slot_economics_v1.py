@@ -240,7 +240,7 @@ def test_separate_four_slot_readback(branch, monkeypatch):
         if slot in (1, 4):
             assert packet["source"]["outcome"] is None
             assert packet["source"]["observations"][0]["mark"] == "100"
-            assert packet["identity"]["contract_version"] == 4
+            assert packet["identity"]["contract_version"] == (5 if slot == 1 else 4)
             assert packet["source"]["observations"][0]["execution"] is None
             action = packet["source"]["observations"][0]["position_action"]
             assert action["lane"] == f"LANE_{slot}"
@@ -459,8 +459,9 @@ def test_shadow_action_readback_is_versioned_and_immutable(branch, slot):
     receipt = b.STORE / s.run.session(slot) / (first[str(slot)]["key"] + ".json")
     record = json.loads(receipt.read_bytes())
     identity = record["packet"]["identity"]
-    assert identity["contract_version"] == 4
-    assert b.digest(dict(identity, contract_version=3)) != record["key"]
+    version = 5 if slot == 1 else 4
+    assert identity["contract_version"] == version
+    assert b.digest(dict(identity, contract_version=version - 1)) != record["key"]
     # Recompute both hashes. Even a self-consistent substitution must fail original readback.
     record["packet"]["source"]["observations"][0]["position_action"]["kind"] = "NET_REVERSAL"
     record["content_digest"] = b.digest(record["packet"])

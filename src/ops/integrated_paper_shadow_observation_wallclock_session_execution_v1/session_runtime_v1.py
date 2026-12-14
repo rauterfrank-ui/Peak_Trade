@@ -1085,6 +1085,16 @@ class WallclockSessionRuntimeV1:
             int(go.planned_duration_seconds),
             int(self.config.max_session_duration_seconds),
         )
+        slot1_capital = None
+        if (
+            ranked_slot is not None
+            and ranked_slot.lane_id == "LANE_1"
+            and ranked_slot.global_assignment
+            and ranked_slot.independent_shadow_session == session_id
+        ):
+            from src.ops.shadow_slot1_capital_v1 import FIELD, ShadowSlot1Capital
+
+            slot1_capital = ShadowSlot1Capital(ranked_slot.reference())
         if ranked_entry is not None and ranked_entry.assignment.supports_net_reversal(session_id):
             ranked_entry.session_ends_at = self.started_wall + duration
             try:
@@ -1760,9 +1770,12 @@ class WallclockSessionRuntimeV1:
                                     "safety_evaluation": cycle.get("safety_evaluation"),
                                 },
                             )
+                            recorded_cycle = cycle
+                            if slot1_capital is not None:
+                                recorded_cycle = {**cycle, FIELD: slot1_capital.for_writer(cycle)}
                             self.writer.append_event(
                                 "bridge_cycle_ledger.jsonl",
-                                cycle,
+                                recorded_cycle,
                             )
                             if cycle.get("fill") is not None:
                                 self.writer.append_event(

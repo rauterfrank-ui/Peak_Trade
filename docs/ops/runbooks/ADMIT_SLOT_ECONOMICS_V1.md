@@ -8,6 +8,20 @@ runtime_authorization_effect: NONE
 
 Phase 2 des [Bewertungsvertrags](../specs/SCHEDULED_SLOT_ECONOMICS_OBSERVATION_V1.md) endet beim wieder eingelesenen Quellenbeleg. Der [Verbraucher](../../../scripts/ops/admit_slot_economics_v1.py) verarbeitet eine explizite Run-ID. Er startet keine Slots. Die Ausführung ist bislang lokal getestet und an keinen Scheduler angeschlossen.
 
+## Phase 2A · separate Kapitalmessung für Shadow 1
+
+Das [Profil für Slot 1](../specs/B_CAPITAL_LANE_1_V1.json) konkretisiert die zusätzliche Simulation der Kapitalbindung. Der [Sitzungswriter](../../../src/ops/integrated_paper_shadow_observation_wallclock_session_execution_v1/session_runtime_v1.py) ergänzt nur bei global zugewiesener LANE_1 mit passender independent_shadow_session eine Kopie des Zyklus um den Kapitalbeleg. Der Originalzyklus im Entscheidungskern bleibt unverändert. Ereignis und Buchung werden in derselben Journalzeile geschrieben und vom bestehenden Manifest erfasst.
+
+Das [separate Modellkonto](../../../src/ops/shadow_slot1_capital_v1.py) startet leer. Es prüft nach bestätigter Ausführung das ursprüngliche Budget, die FX-Richtung und den [Sizing-Vertrag](../../../src/ops/portfolio_capital_reservation_budget_v1/sizing_binding_v1.py). Für den neuen Bestand reserviert es innerhalb des geprüften total_capital_limit den dort als Reservierungsbetrag validierten Wert resulting_notional in der Quotewährung. Dies ist eine Modellannahme. Der Betrag ist weder gemessene Börsenmargin noch ein reservierter Betrag im ursprünglichen Shadow-Portfolio. Das Restbudget free gilt ausschließlich für diesen Modellrahmen. Es ist kein verfügbares Handelsguthaben. Die Größenentscheidung ist bereits gefallen. Vorlaufzeiten zwischen Planung und Ausführung werden nicht geschätzt.
+
+- Bei direkter Umkehr ersetzt REPLACE die frühere ID und den Betrag in einem Vorgang. Kein doppelter Ansatz des gesamten Wechselumsatzes. Bei Teilabbau bleibt die Bindung konservativ bestehen.
+- Nur ein bestätigter Ausstiegsfill mit passender Eröffnung, vollständig abgestimmter Fill-Liste und Nullbestand löst im Modell RELEASE_CONFIRMED_EXIT aus. Ein Wiedereinstieg erhält eine neue ID. Ein offener Endbestand bleibt rechts abgeschnitten.
+- Die Messung reicht vom ersten bis zum letzten belegten Bridge-Rückgabezeitpunkt. Geordnete Checkpoints bestätigen auch unveränderte Bestände. Das Ergebnis in Quotewährung × Stunden verwendet die Bestände zwischen diesen Zeitpunkten. Die Buchungsuhr der Börse wird dabei nicht beobachtet. Die Zeit der späteren dauerhaften Zulassung steht separat im Beleg.
+
+Der [B-Leser](../../../scripts/ops/slot1_capital_history_v1.py) spielt die Folge gegen die Originale nach und prüft sie gegen die Positionsaktionen. Die Vorschau zeigt slot1_capital mit Status SIMULATED oder UNAVAILABLE. Erst die explizite B-Zulassung schreibt bei erfolgreichem Rücklesen des ursprünglichen Shadow-v5-Belegs ein separates Kind im Unterordner capital-v1 derselben Sitzung. Der Schlüssel bindet den Elterninhalt, die Messgrenzen, das Manifest und die Profildefinition ohne synthetisches Beispiel. Ein neuer Versuch mit denselben Quellen liest dasselbe Kind. Ein fehlender oder fehlerhafter Kapitalbeleg liefert keine Zahl. Frühere Archive werden nie aufgefüllt.
+
+simulated_bound_capital_hours ist vom Feld bound_capital_hours getrennt. Das ursprüngliche Portfolio führt weiterhin keine Reservierung. Seine Rendite verwendet eine andere Uhr. Kein Quotient aus diesen beiden Messungen, keine Freigabe für Slotvergleiche, A, Optimierung, Rotation oder Handel.
+
 ## Voraussetzungen und Aufruf
 
 Im sauberen Checkout der vom Empfänger verwendeten aktuellen GitHub-main-Revision mit einem erfolgreichen Scheduler-Lauf prüfen.
@@ -30,6 +44,14 @@ Die Vorschau liest GitHub und lokale Originale. Nur der zusätzliche Schalter `-
 | 5 Paper | Simulierten Nettoertrag validieren | Eigene Abschlüsse und Kosten |
 
 Shadow trennt Ereignis, Empfang, Verfügbarkeit und Entscheidung. Die Reife der O4-Messung in A bestimmt keine B-Messung. Paper addiert vorzeichenbehaftetes Funding zum realisierten Ergebnis und zieht Gebühren ab. Im Ausführungspreis enthaltene Slippage wird einmal berücksichtigt. Offene Nachfolger bleiben außen vor. Gleichzeitige Beobachtungen desselben Instruments können abhängig sein. Die spätere Validierung muss Überschneidungen vor der Aufteilung prüfen.
+
+## Ertrag und Beobachtungszeit in Shadow 1
+
+Die [Kontobewertung](../../../scripts/ops/slot_economics_returns_v1.py) liegt ausschließlich für Shadow 1 ab Vertragsversion 5 unter source.account_returns und im Slotergebnis. Shadow 4 bleibt bei Version 4, Paper 2 und 5 bei Version 3.
+
+Ab dem ersten Fill misst marked die Veränderung des simulierten Vermögens bis zur letzten belegten Bewertung. closed_prefix endet beim letzten vollständigen Ausstieg. session_to_last_mark enthält auch die Wartezeit ab Sitzungsstart. Die zeitbereinigten Werte beziehen sich auf das belegte Anfangsvermögen und die tatsächlich beobachteten Sekunden. Bei fehlender Dauer gibt es keine Rate. Offene Positionen haben ohne vollständigen Schließungspreis einschließlich Gebühren keinen belegten ausführbaren Wert.
+
+Die separate Kapitalzeit summiert je Intervall den im Modell gebundenen Betrag der linken Grenze multipliziert mit den verstrichenen Sekunden und teilt die Summe durch 3.600. Die Einheit ist Quotewährung mal Stunden. Weder ein Modellwert noch ein Zeitablauf erteilt Handels- oder Lernrechte.
 
 ## Ergebnis und Wiederholung
 

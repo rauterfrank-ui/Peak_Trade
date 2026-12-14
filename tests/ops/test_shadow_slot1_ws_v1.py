@@ -47,6 +47,7 @@ class Feed:
 
 @pytest.mark.parametrize("kind,quote,settle", [("XPERP", "USD", "USDC"), ("SWAP", "USDT", "USDT")])
 @pytest.mark.parametrize("lane", [1, 4])
+@pytest.mark.usefixtures("n1_path_reservation")
 def test_ws_session_to_typed_readback(tmp_path, monkeypatch, kind, quote, settle, lane):
     from src.ops import shadow_slot4_ws_v1 as four
 
@@ -138,6 +139,9 @@ def test_ws_session_to_typed_readback(tmp_path, monkeypatch, kind, quote, settle
     ]
     assert all(owner.verify_tick(root, t, manifest) == "one" for t in ticks)
     _check_b_shadow_actions(root, manifest, lane, kind)
+    from tests.ops.slot1_capital_checks import check_slot1_history
+
+    check_slot1_history(root, manifest, kind, lane, tmp_path, monkeypatch)
     assert all(
         t["swap_public_facts"]["volume_contracts_24h"] == 150000 and t["mark_px"] != 888
         for t in ticks
@@ -196,6 +200,13 @@ def _check_b_shadow_actions(root, manifest, lane, kind):
 
     reader = b.ShadowActions(lane, manifest["session_id"], manifest["canonical_instrument_id"])
     costs = b.ShadowCosts()
+    returns = (
+        b.ShadowReturns(
+            lane, json.loads((root / "planned_actual_timestamps.json").read_bytes())["started_wall"]
+        )
+        if lane == 1
+        else None
+    )
     pairs = []
     with (root / b.BRIDGE_CYCLE_LEDGER_FILENAME).open() as stream:
         for line in stream:
@@ -203,6 +214,8 @@ def _check_b_shadow_actions(root, manifest, lane, kind):
             if cycle["canonical_market_context_typed_estimate_present"]:
                 action = reader.observe(cycle)
                 execution = b.shadow_execution(lane, cycle, action)
+                if returns is not None:
+                    returns.observe(cycle, action)
                 diagnostic = costs.observe(cycle, action, execution)
                 if cycle["fill"]:
                     assert diagnostic["basis"]["action"] == action["kind"]
@@ -237,6 +250,13 @@ def _check_b_shadow_actions(root, manifest, lane, kind):
                 else:
                     assert execution is None and diagnostic is None
     assert costs.count == len(pairs)
+    if lane == 1:
+        assert returns.result["lane"] == lane
+        assert returns.result["marked"]["status"] == "OBSERVED"
+        assert returns.result["executable"]["status"] == "UNAVAILABLE"
+        assert returns.result["closed_prefix"]["status"] == (
+            "OBSERVED" if kind == "SWAP" else "UNAVAILABLE"
+        )
     first, second = pairs[:2]
     assert first[1]["kind"] == "ENTRY"
     c, action = second
