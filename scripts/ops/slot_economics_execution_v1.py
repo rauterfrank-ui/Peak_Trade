@@ -208,7 +208,7 @@ class PaperExecutions:
         successor_share = target * archive.contract_size * Decimal(delta["fill_price"])
         remainder = Decimal(delta["notional"]) - (Decimal(closing["notional"]) + successor_share)
         extra = {}
-        if archive.slot.lane_id == "LANE_2":
+        if archive.slot.lane_id in ("LANE_2", "LANE_5"):
             _, following = archive.episode(successor)
             after = ProductiveFuturesAccountingSessionV1.from_durable_dict(
                 following["accounting_checkpoint"]

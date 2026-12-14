@@ -47,17 +47,13 @@ def check_paper_execution(root, slot):
     returned = b._utc(measurements[-1]["observed_at_utc"]) + 1
     packet = b._paper(root, slot, row, returned)
     assert packet == b._paper(root, slot, row, returned)
-    if slot == 2:
-        returns = packet["account_returns"]
-        assert returns["lane"] == slot
-        assert returns["executable"]["status"] == "UNAVAILABLE"
-        assert Decimal(returns["closed_prefix"]["net_quote"]) == sum(
-            Decimal(m["simulated_net_pnl"]) for m in measurements
-        )
-        assert returns["closed_prefix"]["time_adjusted"]["status"] == "OBSERVED"
-    else:
-        assert "account_returns" not in packet
-        assert all("account_after" not in e["execution"] for e in packet["episodes"])
+    returns = packet["account_returns"]
+    assert returns["lane"] == slot
+    assert returns["executable"]["status"] == "UNAVAILABLE"
+    assert Decimal(returns["closed_prefix"]["net_quote"]) == sum(
+        Decimal(m["simulated_net_pnl"]) for m in measurements
+    )
+    assert returns["closed_prefix"]["time_adjusted"]["status"] == "OBSERVED"
     for episode, original_episode in zip(packet["episodes"], measurements, strict=True):
         observation = paper_episode_fee_observation_v1(root, original_episode)
         costs = episode["costs"]
@@ -122,36 +118,36 @@ def check_paper_execution(root, slot):
     with pytest.raises(ValueError, match="B_PAPER_FX_DIGEST"):
         _paper_price(reader.archive.slot, plan, booking["fill"], first=False)
     assert (root / "MANIFEST.sha256").read_bytes() == before
-    if slot == 5:
-        assert "paper_slot2_capital_v1" not in reader.archive.opening
-        assert all(
-            "paper_slot2_capital_v1" not in rec for _, _, rec in reader.archive.closed().values()
-        )
+    peer_field = f"paper_slot{7 - slot}_capital_v1"
+    assert peer_field not in reader.archive.opening
+    assert all(peer_field not in rec for _, _, rec in reader.archive.closed().values())
     return row, returned
 
 
-def check_paper2_capital(root, row, returned, monkeypatch, tmp_path):
+def check_paper_capital(root, row, returned, monkeypatch, tmp_path, slot):
     from types import SimpleNamespace
-    from src.ops.bounded_peaktrade_system_composition_v1.slot2_paper_capital_v1 import FIELD
+
+    reader = {2: b.Slot2CapitalHistory, 5: b.Slot5CapitalHistory}[slot]
+    field_name = reader.field
 
     profile = b.source._read(root / "paper-profile.json")
     row["initial_selection"] = profile["ranked_config"]["n5_source"]["selection_digest"]
-    history = b.Slot2CapitalHistory()
-    source = b._paper(root, 2, row, returned, history)
+    history = reader()
+    source = b._paper(root, slot, row, returned, history)
     assert source["account_returns"]["bound_capital_hours"]["reason"] == "NO_RESERVATION_HISTORY"
     run = SimpleNamespace(
         sha=profile["repository_sha"],
-        session=lambda i: root.name if i == 2 else "foreign",
+        session=lambda i: root.name if i == slot else "foreign",
         identity=lambda: "offline",
         attempt=1,
     )
     identity = dict(
         branch_id=b.BRANCH,
         run=run.identity(),
-        slot=2,
+        slot=slot,
         session=root.name,
-        purpose=b.ROLES[2],
-        surface=b.SURFACES[2],
+        purpose=b.ROLES[slot],
+        surface=b.SURFACES[slot],
         contract_version=4,
     )
     packet = dict(
@@ -170,6 +166,34 @@ def check_paper2_capital(root, row, returned, monkeypatch, tmp_path):
     events = child["events"]
     archive = history.archive
     chain = archive.closed()
+    if slot == 5:
+        from src.ops.bounded_peaktrade_system_composition_v1.slot5_paper_capital_v1 import (
+            RULE_FIELD,
+            RULE_DIGEST,
+        )
+
+        assert profile[RULE_FIELD] == child["identity"]["profile_digest"] == RULE_DIGEST
+        assert all(e["rule_digest"] == RULE_DIGEST and e["lane"] == "LANE_5" for e in events)
+        for changed in ("rule", "session", "missing"):
+            with monkeypatch.context() as mp:
+                if changed == "missing":
+                    mp.delitem(archive.profile, RULE_FIELD)
+                elif changed == "rule":
+                    mp.setitem(archive.profile, RULE_FIELD, "foreign")
+                else:
+                    mp.setitem(
+                        archive.profile["ranked_config"], "independent_slot5_session", "foreign"
+                    )
+                original_read = archive.read
+                mp.setattr(
+                    archive,
+                    "read",
+                    lambda path: (
+                        archive.profile if path == "paper-profile.json" else original_read(path)
+                    ),
+                )
+                with pytest.raises(ValueError, match="B_SLOT5_FROZEN_RULE"):
+                    history.child(parent, run)
     assert len(events) == len(chain) + 1
     assert events[0]["reason"] == "RESERVE" and events[0]["prior_id"] is None
     assert events[-1]["after"] != "0" and events[-1] == child["last_checkpoint"]
@@ -205,23 +229,30 @@ def check_paper2_capital(root, row, returned, monkeypatch, tmp_path):
     )
 
     with monkeypatch.context() as mp:
-        mp.delitem(archive.opening, FIELD)
+        mp.delitem(archive.opening, field_name)
         assert (
-            b._capital_result(history, parent, run, False, slot=2)["reason"]
+            b._capital_result(history, parent, run, False, slot=slot)["reason"]
             == "NO_RESERVATION_HISTORY"
         )
-    for field in ("after", "effective_at", "previous", "lane", "active_id", None):
+    damage = ["after", "effective_at", "previous", "lane", "active_id", None]
+    if slot == 5:
+        damage.extend(["rule_digest", "foreign_receipt"])
+    for field in damage:
         with monkeypatch.context() as mp:
             broken = deepcopy(chain)
             last = list(broken.values())[-1][2]
-            if field:
-                last[FIELD][field] = "foreign"
+            if field == "foreign_receipt":
+                last["paper_slot2_capital_v1"] = deepcopy(last[field_name])
+            elif field:
+                last[field_name][field] = "foreign"
             else:
-                del last[FIELD]
+                del last[field_name]
             mp.setattr(archive, "closed", lambda: broken)
-            assert b._capital_result(history, parent, run, False, slot=2)["status"] == "UNAVAILABLE"
+            assert (
+                b._capital_result(history, parent, run, False, slot=slot)["status"] == "UNAVAILABLE"
+            )
 
-    wrong = dict(packet, identity=dict(identity, slot=5))
+    wrong = dict(packet, identity=dict(identity, slot=7 - slot))
     with pytest.raises(ValueError, match="PARENT"):
         history.child(
             dict(
@@ -238,21 +269,21 @@ def check_paper2_capital(root, row, returned, monkeypatch, tmp_path):
         mp.setattr(b, "SOURCE", state / "scheduled-test-slots-v1")
         mp.setattr(b, "STORE", state / "scheduled-slot-economics-v1")
         assert (
-            not b._capital_result(history, parent, run, False, slot=2)["persisted"]
+            not b._capital_result(history, parent, run, False, slot=slot)["persisted"]
             and not state.exists()
         )
-        assert b._capital_result(history, parent, run, True, slot=2)["status"] == "UNAVAILABLE"
-        b._publish(parent, run, 2)
+        assert b._capital_result(history, parent, run, True, slot=slot)["status"] == "UNAVAILABLE"
+        b._publish(parent, run, slot)
         folder = b.STORE / root.name
         path = folder / (parent["key"] + ".json")
         before = path.read_bytes()
-        result = b._capital_result(history, parent, run, True, slot=2)
+        result = b._capital_result(history, parent, run, True, slot=slot)
         assert result["persisted"], result
         target = folder / "capital-v1" / (result["key"] + ".json")
         assert json.loads(target.read_bytes())["packet"] == child
-        fresh = b.Slot2CapitalHistory()
-        assert b._paper(root, 2, row, returned, fresh) == source
-        assert b._capital_result(fresh, parent, run, True, slot=2) == result
+        fresh = reader()
+        assert b._paper(root, slot, row, returned, fresh) == source
+        assert b._capital_result(fresh, parent, run, True, slot=slot) == result
         target.write_text("{}")
-        assert b._capital_result(history, parent, run, True, slot=2)["status"] == "UNAVAILABLE"
+        assert b._capital_result(history, parent, run, True, slot=slot)["status"] == "UNAVAILABLE"
         assert path.read_bytes() == before

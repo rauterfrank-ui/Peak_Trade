@@ -11,7 +11,9 @@ import time
 from scripts.ops import prepare_scheduled_learning_v1 as source
 from scripts.ops.slot1_capital_history_v1 import Slot1CapitalHistory
 from scripts.ops.slot4_capital_history_v1 import Slot4CapitalHistory
-from scripts.ops.slot2_capital_history_v1 import Slot2CapitalHistory, episode_digest
+from scripts.ops.slot2_capital_history_v1 import Slot2CapitalHistory
+from scripts.ops.slot5_capital_history_v1 import Slot5CapitalHistory
+from scripts.ops.paper_capital_history_v1 import episode_digest
 from scripts.ops.slot_economics_returns_v1 import ShadowReturns, paper_returns
 from scripts.ops.slot_economics_comparison_v1 import (
     ShadowCosts,
@@ -251,14 +253,14 @@ def _paper(root, slot, row, returned, capital=None):
         and row["open_successor_excluded"] is True,
         "B_EPISODES_REQUIRED",
     )
-    if slot == 2 and capital is not None:
+    if capital is not None:
         capital.archive = getattr(executions, "archive", None)
     return dict(
         kind="SIMULATED_CLOSED_EPISODES",
         started_at=start,
         selection=row["initial_selection"],
         episodes=episodes,
-        **({"account_returns": paper_returns(slot, episodes, start)} if slot == 2 else {}),
+        account_returns=paper_returns(slot, episodes, start),
         open_successor_excluded=True,
     )
 
@@ -285,7 +287,7 @@ def _collect(run, slot, job, deadline, now, capital=None):
     )
     identity = dict(
         branch_id=BRANCH,
-        contract_version={1: 5, 2: 4, 4: 5, 5: 3}[slot],
+        contract_version={1: 5, 2: 4, 4: 5, 5: 4}[slot],
         run=run.identity(),
         slot=slot,
         session=run.session(slot),
@@ -345,7 +347,7 @@ def _publish(case, run, slot, *, capital=False):
     folder = STORE / run.session(slot)
     if capital:
         require(
-            slot in (1, 2, 4)
+            slot in (1, 2, 4, 5)
             and case["packet"]["identity"]["session"] == run.session(slot)
             and case["packet"]["identity"]["lane"] == f"LANE_{slot}"
             and case["packet"]["identity"]["contract"] == f"B_CAPITAL_LANE_{slot}_V1",
@@ -484,6 +486,8 @@ def inspect_series(run_id, revision, *, publish=False):
                 capital = Slot2CapitalHistory()
             elif slot == 4:
                 capital = Slot4CapitalHistory()
+            elif slot == 5:
+                capital = Slot5CapitalHistory()
             case = _collect(run, slot, jobs[slot], deadline, time.time(), capital)
             if "packet" not in case:
                 results[str(slot)] = case

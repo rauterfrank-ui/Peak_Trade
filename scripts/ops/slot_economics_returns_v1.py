@@ -50,7 +50,7 @@ def _summary(lane, currency, initial, closed, marked, flat, started_at):
     # The observed session stops at the last verified mark, never at the planned end.
     start = _d(started_at)
     first, end = [
-        (_utc_seconds(t) if lane == 2 else _d(t)) for t in (marked["start"], marked["end"])
+        (_utc_seconds(t) if lane in (2, 5) else _d(t)) for t in (marked["start"], marked["end"])
     ]
     require(start <= first <= end, "B_RETURN_SESSION_CLOCK")
     session = _window(
@@ -64,7 +64,7 @@ def _summary(lane, currency, initial, closed, marked, flat, started_at):
         lane=lane,
         currency=currency,
         capital_basis="PAPER_ISOLATED_INITIAL_EQUITY"
-        if lane == 2
+        if lane in (2, 5)
         else "SHADOW_MODEL_INITIAL_EQUITY",
         initial_equity_quote=str(initial),
         external_flows_quote="0",
@@ -79,7 +79,7 @@ def _summary(lane, currency, initial, closed, marked, flat, started_at):
 
 def paper_returns(slot, episodes, started_at):
     """Closed PnL excludes the successor. The separate account mark includes it."""
-    require(slot == 2 and episodes, "B_RETURN_PAPER_SCOPE")
+    require(slot in (2, 5) and episodes, "B_RETURN_PAPER_SCOPE")
     if any("account_after" not in e["execution"] for e in episodes):
         return unavailable("NO_ACCOUNT_CHECKPOINT")
     currency = episodes[0]["currency"]

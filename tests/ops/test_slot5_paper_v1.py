@@ -354,9 +354,10 @@ def test_independent_slot5_booking_funding_resume_reversal(
     closeout = json.loads((root / "closeout.json").read_bytes())
     last = closeout["last_booking"]
     assert closeout["last_funding"]["lane_id"] == last["lane_id"] == "LANE_5"
-    from tests.ops.slot_economics_execution_checks import check_paper_execution
+    from tests.ops.slot_economics_execution_checks import check_paper_execution, check_paper_capital
 
-    check_paper_execution(root, 5)
+    row, returned = check_paper_execution(root, 5)
+    check_paper_capital(root, row, returned, monkeypatch, tmp_path, 5)
     assert last["accounting"]["applied_fill_ids"] == [
         opening["fill"]["fill_id"],
         last["fill"]["fill_id"],
