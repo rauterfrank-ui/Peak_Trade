@@ -212,6 +212,11 @@
       "sha256": "be7be51d93c921a315c7bc981b90c9686b6a245a47d6408cb659b5d31a0c7796"
     },
     {
+      "path": "config/ops/governed_futures_universe_producer_v1.toml",
+      "before_sha256": "e3ca910f7b48752397e2669cd1a2e938fc7e1b505de69c01ee6f37d34be8fc44",
+      "sha256": "ec9ed6518f298b2328511f0f6f57bc1723ddd6279fe60bb1253b61e1cb4b1787"
+    },
+    {
       "path": "config/ops/presentation_archive_root_v1.json",
       "before_sha256": "579802d8d60b0e0685961327ff6e6db8775d5e7169e9d9e563e73507d9bc73ab",
       "sha256": "f0b55a36504db56e5f732faafd0f8392fcdc3c297a9cfc8c3f5e9ba02821ff39"
@@ -284,7 +289,7 @@
     {
       "path": "docs/governance/current_law_impact_map_v1/generated/law_reference_index_v1.md",
       "before_sha256": "d650d77e6e198c87397a4bec054d802c3f0dd380d049d1634ccc2b9432946a5a",
-      "sha256": "949ea4d6109316816f16da92bc9b21c14bdbb94210904062a86f6b316f292a60"
+      "sha256": "61105f2b059a3404253a9cdee99200c5be203515fea0594bfde877b12cd15f16"
     },
     {
       "path": "docs/governance/current_law_impact_map_v1/generated/semantic_object_index_v1.md",
@@ -969,7 +974,7 @@
     {
       "path": "docs/ops/runbooks/SCHEDULED_LEARNING_RESEARCH_V1.md",
       "before_sha256": null,
-      "sha256": "6407b8df2093c0c813f8979560bc3da26d3a584cacb5f33a788f0f9229a3769a"
+      "sha256": "56b2847239f58c4a81f9d218185140985a0a78341e36bd996a52544488a44f28"
     },
     {
       "path": "docs/ops/runbooks/SCHEDULED_TEST_SLOTS_V1.md",
@@ -1584,7 +1589,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "155415ae1fe1dc4abb7836839074596392324ebe46fe8ec6f77c3367028468e3"
+      "sha256": "7d556c42d69c8f19385e6d7fa84dd1219d63b62df9b19bd57d323efa8a41b3ba"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -1769,7 +1774,7 @@
     {
       "path": "docs/system_atlas/current_atlas.py",
       "before_sha256": "833614d3139b5470ee79f5e45d482d42eaf9de75a5c6193d394d7952c950f13d",
-      "sha256": "18670b602c151a1289cf0ead8905a96a737d77e9a35135267d6e59100728b3c8"
+      "sha256": "bd1796b97bf4e3f18584b14bf3b731a734affe06c70e83fbf703e0a10cb8baa6"
     },
     {
       "path": "docs/system_atlas/generated/SOURCE_INDEX.md",
@@ -1779,7 +1784,7 @@
     {
       "path": "docs/system_atlas/generated/SYSTEM_ATLAS.md",
       "before_sha256": "5894b89c1616a23634f2a8b1d435385867955296701ed4bb56f27de0616aacd2",
-      "sha256": "c3f50b9ecce20e2acd36d553e12fc31a703a074a977fd0ba84b2bf9d6af9e581"
+      "sha256": "be028ee9acadee6d29121cedb89506f830ffba11ebba5e16e77529309005dde4"
     },
     {
       "path": "docs/system_atlas/obsidian_projection.py",
@@ -1814,7 +1819,7 @@
     {
       "path": "docs/system_atlas/source/documentation-cleanup.json",
       "before_sha256": "0c25c1b261d874d84bc1fb71895b5b30ed37bcd326fe7c43b098c324bfa9c64d",
-      "sha256": "7b5552983aef655666eb228a8e4589360c61563d5c2602991e468f7842b2b0c6"
+      "sha256": "219744ed75a7131093865f29e8c3554910fb997cb3c1c7a555ef155e75f84f05"
     },
     {
       "path": "docs/system_atlas/source/policy-inventory.json",
@@ -1979,7 +1984,7 @@
     {
       "path": "scripts/ops/admit_scheduled_learning_v1.py",
       "before_sha256": null,
-      "sha256": "584b3be4cbb945900ddcbf99ff539d3cc4a01a61335807bec7f2c3eac5fd0a9c"
+      "sha256": "eb73dd1c7182713884f0e7abb7f4c37f5e28c6112154099f93afc007bef7b8f0"
     },
     {
       "path": "scripts/ops/aws_export_smoke.py",
@@ -2709,7 +2714,7 @@
     {
       "path": "src/backtest/mv2_research_wiring_v1.py",
       "before_sha256": "b2df222d48e08c10a88737b1dd3e9a2a5ff4bec5c00849bd80d575c927925f7d",
-      "sha256": "da9abb9b2a6a5966143b498b1fe7a7d9b4e50e45dc0d8eb47c53a12e4ef61ca5"
+      "sha256": "2e1c7eb2185bdc2540bf59a31a66772fcc8b65868bf6fc85db26e9835e4edcc3"
     },
     {
       "path": "src/backtest/strategy_signal_suitability_agreement_adapter_v1.py",
@@ -2924,12 +2929,12 @@
     {
       "path": "src/experiments/learning_research_chain_readback_v1.py",
       "before_sha256": null,
-      "sha256": "ae026bba965005b9ebf1b489a1cf85db5888ddfd2a880dfa5182e82c0b6d5653"
+      "sha256": "2e0efb1cf1ddc3607d8a2ff6968f061cf8b3de443bff678012fb11b77916d94a"
     },
     {
       "path": "src/experiments/offline_ddo_research_cycle_v1.py",
       "before_sha256": null,
-      "sha256": "3ea612a9a49af8e88506ec9b1fea92e357723f3c6dfeb0c937ff389a2f17e6d0"
+      "sha256": "2588dd0b8f2725a03b74ddb7778ec27e8a184f3bcf937d013d572409982e598a"
     },
     {
       "path": "src/experiments/research_public_spread_return_v1.py",
@@ -4242,9 +4247,19 @@
       "sha256": "89fd99ad0083256a2bab96c2bda1c55e951c88ce35f88212d9084018d55b2793"
     },
     {
+      "path": "src/ops/governed_futures_universe_producer_v1/constants_v1.py",
+      "before_sha256": "cf3371c1ee41b80727762173afc7c23c718c9af7efeb03a93f9f8202cd73a7ca",
+      "sha256": "c180c9c5a5323707880fc39624706409352a0689d6ccf205db6cd45d744b75c6"
+    },
+    {
       "path": "src/ops/governed_futures_universe_producer_v1/eligibility_v1.py",
       "before_sha256": "667748e8964c126c724d8f6594f64d4ae0b30a8f5d46c56c350d6cd27f7be042",
       "sha256": "3a631aeb6df22b98e052d36cc7e23cbed16609fa5664fba16310c1bba70d9557"
+    },
+    {
+      "path": "src/ops/governed_futures_universe_producer_v1/models_v1.py",
+      "before_sha256": "67117521a6fd83fd75c659e274fac78be597063bb99ce95da6652d6d293abf7c",
+      "sha256": "8148000aa5ab273a6b43b8f33f67a59ad2e2217aefba467f2fcb3bc8351d01ad"
     },
     {
       "path": "src/ops/governed_productive_account_equity_authority_producer_v1/current_productive_29p_common_epoch_handoff_v1.py",
@@ -7072,6 +7087,11 @@
       "sha256": "a824ee6f723bbe4513d9dd7d936d30468a6c2c20d8d5777042a4542a7b86913f"
     },
     {
+      "path": "tests/ops/test_governed_futures_universe_producer_v1.py",
+      "before_sha256": "09776a71507ce211efa1b9d78c1db7bf9e41ef9b4711e308d8641aafb913c2a8",
+      "sha256": "7e6202698f61207584340f28cdc021ca3201a7aa241f14c23e90a3970c1c15d6"
+    },
+    {
       "path": "tests/ops/test_governed_productive_monetary_normalization_v1.py",
       "before_sha256": "24693b76f5f94224c01db97c5b10eed1c3add7f8527db9abdb750d4473dd615d",
       "sha256": "9029324d04b4f018d0e841ab37a1b3e5c73c87ea461f49de466b5418b767adb9"
@@ -7489,7 +7509,7 @@
     {
       "path": "tests/ops/test_productive_futures_ranking_producer_v1.py",
       "before_sha256": "acfdee9d896f7770a08436ceec668e43452bca2fac35a30ebc18e0d713c0aef0",
-      "sha256": "f38de5f482547f11962e72da1ccd47f02eca57ec246eaa469c5102fdd68c1eca"
+      "sha256": "aff6f8806e344c976618ee0556c8149af0d9064a5d7f6878c444ecc262949999"
     },
     {
       "path": "tests/ops/test_productive_layered_core_episode_store_bootstrap_v1.py",
@@ -7594,7 +7614,7 @@
     {
       "path": "tests/ops/test_scheduled_learning_research_v1.py",
       "before_sha256": null,
-      "sha256": "837ca3c77ce26166a9119a52d0e1684b7afaa2f7184ecbb12ac58a12bd3386ef"
+      "sha256": "2669a0519af8a477b0be851858703fad980f51de33a120b31231365d2a6f84b8"
     },
     {
       "path": "tests/ops/test_scheduled_offline_research_v1.py",

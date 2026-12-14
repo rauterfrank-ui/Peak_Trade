@@ -121,7 +121,7 @@ def views(model):
             "src/ops/current_mf_n5_full_autonomy_occupied_lane_governed_cycle_n1_consumer_join_v1/constants_v1.py"
         )
         + "\n\n",
-        "Der Universefilter konsumiert die leere Menge `FORBIDDEN_FUTURES_BASE_ASSETS`. Der separate Literalwert `BTC_EXCLUDED=True` im Universe-Constantsmodul stimmt als Metadatenbezeichnung nicht mit diesem konsumierten Filterset überein. Assetzulassung folgt im gezeigten Filter dem Set und den übrigen Futures-/Qualitätsbedingungen.\n\n",
+        "Der Universefilter konsumiert die leere Menge `FORBIDDEN_FUTURES_BASE_ASSETS`. Der eingefrorene Stand deklarierte noch `BTC_EXCLUDED=True`. Im Entwicklungsstand entsprechen Konstante, TOML und Konfigurationsdigest mit `False` dem wirksamen Filter. Assetzulassung folgt im gezeigten Filter dem Set und den übrigen Futures-/Qualitätsbedingungen.\n\n",
         source_link("src/trading/master_v2/double_play_futures_input.py")
         + " · "
         + source_link("src/ops/governed_futures_universe_producer_v1/eligibility_v1.py")
@@ -216,6 +216,8 @@ OWNER_ADJUDICATION_CONFIG_DELTA = {
 R03_OWNER_PUBLIC_KEY = "config/governance/n1_first_r03_revision_owner_ed25519.pub"
 R03_OWNER_PUBLIC_KEY_SHA256 = "04952190c277005c57b78167f70e80d856f7871da9970115d344a0f0aeee4c5a"
 SCHEDULED_OFFLINE_RESEARCH_PROFILE = "config/research/github_scheduled_offline_research_v1.json"
+CAP21_BTC_CONFIG = "config/ops/governed_futures_universe_producer_v1.toml"
+CAP21_CONSTANTS = "src/ops/governed_futures_universe_producer_v1/constants_v1.py"
 CAP23_SELECTION_VALIDITY_CONFIG = "config/ops/single_selected_future_policy_v1.toml"
 CAP23_CONSTANTS = "src/ops/single_selected_future_policy_v1/constants_v1.py"
 
@@ -289,6 +291,7 @@ def validate_development_binding(root, model, frozen, changed, extras, cleanup):
             or rel in WALLCLOCK_DURATION_CONFIG_DELTA
             or rel in OWNER_ADJUDICATION_CONFIG_DELTA
             or rel == SCHEDULED_OFFLINE_RESEARCH_PROFILE
+            or rel == CAP21_BTC_CONFIG
             or rel == CAP23_SELECTION_VALIDITY_CONFIG
         ), rel
         expected_before = frozen.get(rel, {}).get("sha256")
@@ -325,6 +328,12 @@ def validate_development_binding(root, model, frozen, changed, extras, cleanup):
                 "OWNER_ADJUDICATION_CONFIG_DRIFT",
                 rel,
             ]
+        if rel == CAP21_BTC_CONFIG:
+            original = git(root, "show", model["source_commit"] + ":" + rel)
+            assert original.count(b"btc_excluded = true") == 1
+            assert file.read_bytes() == original.replace(
+                b"btc_excluded = true", b"btc_excluded = false"
+            ), ["CAP21_BTC_CONFIG_DRIFT", rel]
         if rel == CAP23_SELECTION_VALIDITY_CONFIG:
             original = git(root, "show", model["source_commit"] + ":" + rel)
             assert file.read_bytes() == original.replace(
@@ -490,7 +499,15 @@ def validate(root, check_outputs=True):
                     and not value.args
                     else ast.literal_eval(value)
                 )
-        assert matching == [claim["value"]], claim
+        if (
+            claim["path"] == CAP21_CONSTANTS
+            and name == "BTC_EXCLUDED"
+            and CAP21_BTC_CONFIG in development
+        ):
+            assert claim["value"] is True and CAP21_CONSTANTS in development
+            assert len(matching) == 1 and matching[0] is False, claim
+        else:
+            assert matching == [claim["value"]], claim
     rat = json.loads((root / RATIFICATION).read_bytes())
     assert rat["source_commit"] == m["source_commit"]
     assert rat["canonical_document_sha256"] == digest((root / MASTER).read_bytes())

@@ -9,6 +9,7 @@ from typing import Any, Mapping, Optional, Sequence
 
 from src.ops.governed_futures_universe_producer_v1.constants_v1 import (
     ALPHA_ALLOWED_DEFAULT,
+    BTC_EXCLUDED,
     CAPABILITY_ID,
     PRODUCER_VERSION,
     SCHEMA_VERSION,
@@ -287,7 +288,7 @@ def compute_config_digest_v1(
     max_source_age_seconds: float,
     venue: str = VENUE,
     futures_only: bool = True,
-    btc_excluded: bool = True,
+    btc_excluded: bool = BTC_EXCLUDED,
     spot_excluded: bool = True,
 ) -> str:
     payload = {

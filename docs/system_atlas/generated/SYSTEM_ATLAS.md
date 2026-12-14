@@ -510,7 +510,7 @@ Der benannte Occupied-Lane-N1-Join enthält False-Pins für `HOST_JOIN`, `FIVE_L
 
 [src/ops/current_mf_n5_full_autonomy_occupied_lane_governed_cycle_n1_consumer_join_v1/constants_v1.py](../../../src/ops/current_mf_n5_full_autonomy_occupied_lane_governed_cycle_n1_consumer_join_v1/constants_v1.py)
 
-Der Universefilter konsumiert die leere Menge `FORBIDDEN_FUTURES_BASE_ASSETS`. Der separate Literalwert `BTC_EXCLUDED=True` im Universe-Constantsmodul stimmt als Metadatenbezeichnung nicht mit diesem konsumierten Filterset überein. Assetzulassung folgt im gezeigten Filter dem Set und den übrigen Futures-/Qualitätsbedingungen.
+Der Universefilter konsumiert die leere Menge `FORBIDDEN_FUTURES_BASE_ASSETS`. Der eingefrorene Stand deklarierte noch `BTC_EXCLUDED=True`. Im Entwicklungsstand entsprechen Konstante, TOML und Konfigurationsdigest mit `False` dem wirksamen Filter. Assetzulassung folgt im gezeigten Filter dem Set und den übrigen Futures-/Qualitätsbedingungen.
 
 [src/trading/master_v2/double_play_futures_input.py](../../../src/trading/master_v2/double_play_futures_input.py) · [src/ops/governed_futures_universe_producer_v1/eligibility_v1.py](../../../src/ops/governed_futures_universe_producer_v1/eligibility_v1.py) · [src/ops/governed_futures_universe_producer_v1/constants_v1.py](../../../src/ops/governed_futures_universe_producer_v1/constants_v1.py)
 

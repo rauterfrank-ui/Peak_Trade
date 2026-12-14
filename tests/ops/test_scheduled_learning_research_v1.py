@@ -10,15 +10,17 @@ from scripts.ops import admit_scheduled_learning_v1 as intake
 from src.experiments.canonical_experiment_identity_v1 import CanonicalCodeProvenanceV1
 
 
-def prepare(slot, monkeypatch, *, swap="SOL-USD-SWAP"):
+def prepare(slot, monkeypatch, *, btc=False):
     monkeypatch.setattr(intake, "_require_current_receiver", lambda rev: None)
     run = inputs.RUN
     native, family, kind = {
         1: ("INIT-USD-SWAP", "linear_perpetual", "SWAP"),
         2: ("UP-USD_UM_XPERP-310919", "linear_dated_future", "FUTURES"),
         4: ("SOPH-USD_UM_XPERP-310912", "linear_dated_future", "FUTURES"),
-        5: (swap, "linear_perpetual", "SWAP"),
+        5: ("SOL-USD-SWAP", "linear_perpetual", "SWAP"),
     }[slot]
+    if btc:
+        native = "BTC-" + native.split("-", 1)[1]
     instrument = f"okx_eea:{family}:{native.split('-')[0]}:USD:USD:{native.lower()}"
     sample = inputs.sample
     monkeypatch.setattr(
@@ -92,8 +94,9 @@ def prepare(slot, monkeypatch, *, swap="SOL-USD-SWAP"):
 
 
 @pytest.mark.parametrize("slot", [2, 1, 5, 4])
-def test_native_research(case, monkeypatch, slot):
-    row, root = prepare(slot, monkeypatch)
+@pytest.mark.parametrize("btc", [True, False])
+def test_native_research(case, monkeypatch, slot, btc):
+    row, root = prepare(slot, monkeypatch, btc=btc)
     item = row["episodes"][0] if slot in (2, 5) else row
     session = intake.BASE / "receiver" / inputs.RUN.session(slot)
     fn = intake._paper if slot in (2, 5) else intake._shadow
@@ -103,6 +106,9 @@ def test_native_research(case, monkeypatch, slot):
         return intake._consume(inputs.RUN, slot, row, item, root, prepared, research=True)
 
     result = execute()
+    from src.backtest.mv2_research_wiring_v1 import _scheduled_research_binding
+
+    assert _scheduled_research_binding.get() is None
     assert result["status"] == "RESEARCH_VERIFIED"
     chain = research.read_v1(root / "research/chain.json")
     assert chain["evaluation"]["economic_status"] == "BLOCKED"
@@ -218,14 +224,47 @@ def test_research_poll_requires_admission_and_caches_only_verified_run(case, mon
     assert visited == [1, 4, 2, 5] * 2 and done == {run.id}
 
 
-def test_rejected_instrument_never_substituted(case, monkeypatch):
-    from src.experiments import research_public_spread_return_v1 as public
+def test_btc_admission_cannot_be_reused():
+    from src.backtest import mv2_research_wiring_v1 as owner
 
-    row, root = prepare(5, monkeypatch, swap="BTC-USD-SWAP")
-    monkeypatch.setattr(public, "_fetch_quote", lambda *_: pytest.fail("substitute quote"))
-    item = row["episodes"][0]
-    session = intake.BASE / "receiver" / inputs.RUN.session(5)
-    prepared = intake._paper(inputs.RUN, 5, row, item, session, root)
+    selected = "okx_eea:linear_dated_future:BTC:USD:USD:btc-usd_um_xperp-310404"
+    other = selected[:-1] + "5"
+    check = owner._ensure_supported_instrument
+    scope = owner._scheduled_research_binding
+    assert scope.get() is None
     with pytest.raises(ValueError, match="bitcoin_instrument_forbidden"):
-        intake._consume(inputs.RUN, 5, row, item, root, prepared, research=True)
-    assert not (root / "research/chain.json").exists()
+        check(
+            selected,
+            admission_mode=owner.STEP29L_INSTRUMENT_ADMISSION_CURRENT_SELECTED_INSTRUMENT_V1,
+        )
+    with pytest.raises(ValueError, match="btc_demo_instrument_mismatch"):
+        check(selected, admission_mode=owner.STEP29L_INSTRUMENT_ADMISSION_BTC_DEMO_V1)
+    check(
+        owner.BTC_DEMO_RESEARCH_INSTRUMENT_V1,
+        admission_mode=owner.STEP29L_INSTRUMENT_ADMISSION_BTC_DEMO_V1,
+    )
+    token = scope.set((selected, "a" * 64))
+    try:
+        mode = owner.scheduled_btc_admission_v1(selected)
+        check(selected, admission_mode=mode)
+        with pytest.raises(ValueError, match="original_admission_required"):
+            check(other, admission_mode=mode)
+        for wrong in (
+            "BTC-USDT",
+            selected.replace("linear", "inverse"),
+            selected.replace("btc-", "eth-"),
+            selected.replace(":BTC:", ":XBT:"),
+            selected.replace("okx_eea", "other"),
+        ):
+            with pytest.raises(ValueError, match="contract_invalid"):
+                check(wrong, admission_mode=mode)
+    finally:
+        scope.reset(token)
+    with pytest.raises(ValueError, match="original_admission_required"):
+        check(selected, admission_mode=mode)
+    token = scope.set((selected, "b" * 64))
+    try:
+        with pytest.raises(ValueError, match="contract_mismatch"):
+            check(selected, admission_mode=mode)
+    finally:
+        scope.reset(token)

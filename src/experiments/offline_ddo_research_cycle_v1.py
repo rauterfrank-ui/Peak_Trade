@@ -17,6 +17,7 @@ from src.learning.deterministic_decision_outcome_v0.self_learning_provenance_eli
 from src.backtest.mv2_research_wiring_v1 import (
     STEP29L_INSTRUMENT_ADMISSION_BTC_DEMO_V1,
     STEP29L_INSTRUMENT_ADMISSION_CURRENT_SELECTED_INSTRUMENT_V1,
+    scheduled_btc_admission_v1,
 )
 from src.evaluation.golden_vectors.contracts.models import ProtectedSemanticDigestsV1
 from src.evaluation.golden_vectors.contracts.serialization import (
@@ -91,6 +92,18 @@ _PROVIDER = "OfflineDdoResearchCycleV1.NativeResearchExperimentProviderV1"
 
 
 def _instrument_admission(request):
+    grant = _scheduled_research.get()
+    if (
+        request.observed_surface in ("PAPER_EXCHANGE", "SHADOW")
+        and grant is not None
+        and len(grant) == 3
+        and grant[1] is request
+        and ":BTC:" in request.instrument_id
+    ):
+        _require_research_source(request.observed_surface, grant[0], request)
+        if grant[2]["instrument"] != request.instrument_id:
+            raise ValueError("SCHEDULED_BTC_SELECTION_CHANGED")
+        return scheduled_btc_admission_v1(request.instrument_id)
     return (
         STEP29L_INSTRUMENT_ADMISSION_BTC_DEMO_V1
         if request.observed_surface == "TESTNET"

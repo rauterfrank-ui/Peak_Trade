@@ -159,6 +159,16 @@ def read_learning_research_chain_v1(root: Path, learning_digest: str, completed=
             == "ddo-learning-evidence:sha256:" + learning_digest,
             "OPT_MEASUREMENT_TO_ORIGINAL_DDO",
         )
+        if "scheduled_spread" in bound and ":BTC:" in request["instrument_id"]:
+            from src.backtest.mv2_research_wiring_v1 import scheduled_btc_admission_v1
+
+            _require(
+                request["observed_surface"] in ("SHADOW", "PAPER_EXCHANGE")
+                and bound["scheduled_spread"]["instrument"] == request["instrument_id"]
+                and measured["instrument_admission_mode"]
+                == scheduled_btc_admission_v1(request["instrument_id"]),
+                "SCHEDULED_BTC_ADMISSION",
+            )
         measurements.append(
             {
                 "artifact_id": key,

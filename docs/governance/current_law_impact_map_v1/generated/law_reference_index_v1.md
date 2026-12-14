@@ -42,7 +42,7 @@ Quellanker: `RANKING_UNIVERSE_TO_FULL_CORE_SSF_HANDOFF_CONTRACT_V1`. SHA256: `64
 
 [src/ops/governed_futures_universe_producer_v1/constants_v1.py](../../../../src/ops/governed_futures_universe_producer_v1/constants_v1.py)
 
-Quellanker: `GOVERNED_FUTURES_UNIVERSE_PRODUCER_V1`. SHA256: `cf3371c1ee41b80727762173afc7c23c718c9af7efeb03a93f9f8202cd73a7ca`. Index: `INDEXED`.
+Quellanker: `GOVERNED_FUTURES_UNIVERSE_PRODUCER_V1`. SHA256: `c180c9c5a5323707880fc39624706409352a0689d6ccf205db6cd45d744b75c6`. Index: `INDEXED`.
 
 ## CAP22-PRODUCTIVE-RANKING-V1
 
