@@ -34,6 +34,7 @@ class ProvenanceProducerBindingV1(str, Enum):
     EXPLICIT_OFFLINE_SYNTHETIC_N_BARS = "EXPLICIT_OFFLINE_SYNTHETIC_N_BARS"
     REPLAY_HISTORICAL = "REPLAY_HISTORICAL"
     CANARY_EVIDENCE = "CANARY_EVIDENCE"
+    OFFLINE_KILL_SWITCH = "OFFLINE_KILL_SWITCH_V1"
     DDO_CHALLENGER_SHADOW = "DDO_CHALLENGER_SHADOW"
 
 
@@ -160,6 +161,18 @@ def resolve_provenance_for_binding_v1(
                 "outcome_realization_kind": OutcomeRealizationKindV1.COUNTERFACTUAL.value,
             }
         )
+    elif binding is ProvenanceProducerBindingV1.OFFLINE_KILL_SWITCH:
+        base.update(
+            {
+                "market_observation_source": MarketObservationSourceV1.NOT_APPLICABLE.value,
+                "decision_source": DecisionSourceV1.DDO_OBSERVATION.value,
+                "execution_mode_label": ExecutionModeLabelV1.NO_EXECUTION.value,
+                "fill_source_type": FillSourceTypeV1.NO_FILL.value,
+                "outcome_source": binding.value,
+                "outcome_semantic_class": OutcomeSemanticClassV1.DDO_OBSERVATION_ONLY.value,
+                "outcome_realization_kind": OutcomeRealizationKindV1.OBSERVATION_ONLY.value,
+            }
+        )
     elif binding is ProvenanceProducerBindingV1.DDO_CHALLENGER_SHADOW:
         base.update(
             {
@@ -247,6 +260,7 @@ def binding_reachable_for_learning_v1(binding: ProvenanceProducerBindingV1) -> b
     return binding in {
         ProvenanceProducerBindingV1.PRODUCTIVE_PRE_EXTERNAL_N_BARS,
         ProvenanceProducerBindingV1.INTERNAL_SIM_BRIDGE,
+        ProvenanceProducerBindingV1.OFFLINE_KILL_SWITCH,
         ProvenanceProducerBindingV1.DDO_CHALLENGER_SHADOW,
         ProvenanceProducerBindingV1.REPLAY_HISTORICAL,
     }

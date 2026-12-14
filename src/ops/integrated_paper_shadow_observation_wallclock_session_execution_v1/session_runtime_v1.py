@@ -1104,6 +1104,32 @@ class WallclockSessionRuntimeV1:
             if delay > 0:
                 self.sleep(delay)
 
+        def record_shadow_reconnect_heartbeat():
+            # Only an accepted transport recovery can account for a missed beat.
+            # The next mark must still pass the gap and reconciliation gates.
+            if not (
+                self._post_reconnect_reconciliation_required
+                and ranked_slot is not None
+                and ranked_slot.supports_net_reversal(session_id)
+                and last_market_event is not None
+                and recovery_anchor is None
+            ):
+                return
+            resumed = self.clock_mono()
+            if heartbeat.check_loss(mono_ts=resumed):
+                self.writer.append_event(
+                    "connectivity_events.jsonl",
+                    {
+                        "event": "shadow_reconnect_heartbeat_gap",
+                        "session_id": session_id,
+                        "lane_id": ranked_slot.lane_id,
+                        "last_beat_mono": heartbeat.last_beat_mono,
+                        "mono_ts": resumed,
+                    },
+                )
+                heartbeat.beat(mono_ts=resumed, wall_ts=self.clock_wall())
+                self.writer.append_event("heartbeat.jsonl", heartbeat.events[-1])
+
         ddo_capture_binding = DdoCaptureBindingV0(
             ledger_path=self.evidence_root.absolute() / LEDGER_FILENAME_DEFAULT,
             reuse_validated_append_index=True,
@@ -1138,13 +1164,14 @@ class WallclockSessionRuntimeV1:
                     self._abort("LOCK_LOSS", str(exc))
                     break
 
-                if heartbeat.due(mono_ts=now_mono):
-                    heartbeat.beat(mono_ts=now_mono, wall_ts=now_wall)
-                    self.writer.append_event("heartbeat.jsonl", heartbeat.events[-1])
+                # Check the prior beat before a delayed iteration can replace it.
                 loss = heartbeat.check_loss(mono_ts=now_mono)
                 if loss:
                     self._abort(loss)
                     break
+                if heartbeat.due(mono_ts=now_mono):
+                    heartbeat.beat(mono_ts=now_mono, wall_ts=now_wall)
+                    self.writer.append_event("heartbeat.jsonl", heartbeat.events[-1])
 
                 try:
                     if self.venue_mapping is None:
@@ -1324,6 +1351,11 @@ class WallclockSessionRuntimeV1:
                     now_wall = self.clock_wall()
                     decision_input_available_ts = now_wall
                     now_mono = self.clock_mono()
+                    # A blocking fetch may itself exhaust the heartbeat window.
+                    loss = heartbeat.check_loss(mono_ts=now_mono)
+                    if loss:
+                        self._abort(loss)
+                        break
                     price = float(normalized.mark_px)
                     if self.bridge_state.slot4_pre_tick_checkpoint is not None:
                         self.bridge_state.slot4_pre_tick_checkpoint.first_mark()
@@ -1779,6 +1811,7 @@ class WallclockSessionRuntimeV1:
                             == "abort"
                         ):
                             break
+                        record_shadow_reconnect_heartbeat()
                         continue
                     self._abort(exc.error_class, str(exc))
                     break
@@ -1792,6 +1825,7 @@ class WallclockSessionRuntimeV1:
                         == "abort"
                     ):
                         break
+                    record_shadow_reconnect_heartbeat()
                     continue
 
                 pace(poll_started)

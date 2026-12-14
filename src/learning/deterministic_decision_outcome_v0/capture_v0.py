@@ -580,6 +580,7 @@ class DdoCaptureBindingV0:
     evidence_account_binding_status: str = "UNBOUND"
     reuse_validated_append_index: bool = False
     precise_host_decision_time: bool = False
+    offline_safety_information_ref: str | None = None
     _ledger: AppendOnlyDdoLedgerV0 | None = field(default=None, repr=False)
 
     @property
@@ -736,6 +737,8 @@ def observe_after_producer_v0(*, seam_id: str) -> Callable[[F], F]:
             if binding is None or not binding.enabled:
                 return result
             try:
+                if seam_id in {SEAM_SAFETY_KERNEL, SEAM_KILLSWITCH_FLAG}:
+                    producer_input = args[0] if args else kwargs.get("ctx")
                 observe_producer_result_v0(
                     binding,
                     seam_id=seam_id,
@@ -788,6 +791,14 @@ def observe_producer_result_v0(
         return {"ok": True, "skipped": True, "reason": "CAPTURE_DISABLED"}
     spec = SEAM_SPECS_V0[seam_id]
     view = _view(result)
+    # Both decorators observe the same offline boundary. Its reason code is
+    # shared with a generic safety denial and may also come from an exit signal.
+    # Only the explicit replay input identifies a Kill Switch intervention.
+    paired_safety = (
+        seam_id in {SEAM_SAFETY_KERNEL, SEAM_KILLSWITCH_FLAG} and producer_input is not None
+    )
+    if paired_safety:
+        view["killswitch_blocked"] = getattr(producer_input, "killswitch_blocked", None) is True
     typed_double_play = spec.seam_id == SEAM_DOUBLE_PLAY_ENTRY_EXIT and (
         is_typed_entry_exit_policy_decision_v1(result)
     )
@@ -868,6 +879,9 @@ def observe_producer_result_v0(
         identity["hmac_signing_input_digest"] = (
             _token(view.get("hmac_signing_input_digest")) or UNKNOWN
         )
+    information_ref = binding.offline_safety_information_ref if paired_safety else None
+    if information_ref is not None:
+        identity["decision_time_information_set_ref"] = information_ref
     record_id = _stable_record_id("ddo.dec", identity)
     event_id = _stable_record_id("ddo.evt", identity)
     corr = _as_record_id(correlation_id or "ddo.corr.default")
@@ -884,7 +898,7 @@ def observe_producer_result_v0(
         "decision_result": decision_result,
         "reason_codes": opaque,
         "hard_block_reasons": hard_blocks,
-        "decision_time_information_set_ref": None,
+        "decision_time_information_set_ref": information_ref,
         "market_snapshot_ref": None,
         "feature_snapshot_ref": None,
         "data_quality_ref": None,
@@ -1003,7 +1017,11 @@ def observe_producer_result_v0(
         if observation_failure is not None:
             durable_failure = observation_failure
     incident_record = None
-    if _should_emit_incident(spec, view, hard_stop):
+    # Keep both decisions evaluable, with one incident owned by the flag
+    # observer. Standalone result captures retain their incident contract.
+    if not (paired_safety and seam_id == SEAM_SAFETY_KERNEL) and _should_emit_incident(
+        spec, view, hard_stop
+    ):
         incident_identity = dict(identity)
         incident_identity["kind"] = "incident"
         incident_id = _stable_record_id("ddo.inc", incident_identity)
@@ -1020,7 +1038,7 @@ def observe_producer_result_v0(
             "hard_block_reasons": hard_blocks or list(opaque),
             "stale_root_cause": UNKNOWN,
             "decision_event_ref": record_id,
-            "decision_time_information_set_ref": None,
+            "decision_time_information_set_ref": information_ref,
             "market_snapshot_ref": None,
             "data_quality_ref": None,
             "risk_snapshot_ref": None,

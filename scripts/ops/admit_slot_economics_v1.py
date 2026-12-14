@@ -1,0 +1,403 @@
+"""Branch B only. Reverify scheduled originals and admit immutable offline research sources."""
+
+import argparse
+from datetime import datetime, timezone
+from decimal import Decimal
+import hashlib
+import json
+from pathlib import Path
+import time
+
+from scripts.ops import prepare_scheduled_learning_v1 as source
+from scripts.ops.scheduled_test_slots_v1 import host
+from scripts.ops.scheduled_test_slots_v1.__main__ import checked_run, github
+from scripts.ops.scheduled_test_slots_v1.journal import DURATION, SURFACES, Journal, require
+from src.ops.full_core_live_path_composition_root_v1.natural_enter_cross_session_outcome_closure_v1.retention_v1 import (
+    exclusive_v1,
+    immutable_json_v1,
+)
+from src.ops.nonlive_write_paths_v1 import require_nonlive_write_paths_v1
+from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.bundle_verifier_v1 import (
+    BRIDGE_CYCLE_LEDGER_FILENAME,
+)
+
+BRANCH = "SLOT_ECONOMICS_RESEARCH_V1"
+STATE = Path.home() / ".local/state/peak_trade"
+SOURCE = STATE / "scheduled-test-slots-v1"
+STORE = STATE / "scheduled-slot-economics-v1"
+APPROVAL = host.LocalApproval("Codex", "Frank")
+ROLES = {
+    1: "POTENTIAL_DEVELOPMENT",
+    2: "SIMULATED_NET_CALIBRATION",
+    4: "POTENTIAL_TRANSFER_REVIEW",
+    5: "SIMULATED_NET_VALIDATION",
+}
+digest = host.canonical_digest_v1
+
+
+def _utc(value):
+    dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    require(dt.tzinfo is not None and dt.utcoffset().total_seconds() == 0, "B_UTC_REQUIRED")
+    return dt.timestamp()
+
+
+def _pinned_rows(root, name, pins):
+    # Exhaust both streams and check hashes before a packet can leave this reader.
+    sha = hashlib.sha256()
+    with source._regular(root / name).open("rb") as stream:
+        for line in stream:
+            sha.update(line)
+            if line.strip():
+                yield json.loads(line)
+    require(sha.hexdigest() == pins[name], "B_LEDGER_CHANGED")
+
+
+def _shadow(root, slot, row, returned):
+    # The bundle verifier in _inspect has checked each typed cycle and its DDO linkage.
+    # Retain the original time series independently of A's O4 selection and maturity.
+    state = root / "Zustand" / root.name if slot == 1 else root
+    evidence = state / "sources/shadow" / root.name / "evidence"
+    return _shadow_series(evidence, root.name, row, returned)
+
+
+def _shadow_series(evidence, session, row, returned):
+    manifest = source._regular(evidence / "evidence_manifest.sha256").read_bytes()
+    require(hashlib.sha256(manifest).hexdigest() == row["manifest_digest"], "B_MANIFEST_CHANGED")
+    pins = {}
+    for line in manifest.decode().splitlines():
+        if line:
+            checksum, name = line.split("  ", 1)
+            require(name not in pins, "B_DUPLICATE_SOURCE")
+            pins[name] = checksum
+    start = source._read(evidence / "planned_actual_timestamps.json")["started_wall"]
+    require(start + DURATION <= returned, "B_SHORT_SHADOW_SESSION")
+    marks = {}
+    for mark in _pinned_rows(evidence, "market_data_sequence.jsonl", pins):
+        seq = mark["sequence"]
+        require(type(seq) is int and seq > 0 and seq not in marks, "B_DUPLICATE_MARK")
+        marks[seq] = mark
+    observations = []
+    previous = 0
+    for cycle in _pinned_rows(evidence, BRIDGE_CYCLE_LEDGER_FILENAME, pins):
+        capture = cycle.get("ddo_capture")
+        if cycle.get("canonical_market_context_typed_estimate_present") is not True:
+            continue
+        require(
+            isinstance(capture, dict)
+            and capture["durable_ok"] is True
+            and capture["unpersisted_record_count"] == 0,
+            "B_DDO_UNCONFIRMED",
+        )
+        clock = cycle["shadow_decision_timing"]
+        decided = _utc(clock["canonical_decision_time_utc"])
+        seq = clock["market_sequence"]
+        mark = marks[seq]
+        require(
+            type(seq) is int
+            and seq > previous
+            and cycle["session_id"] == session
+            and cycle["instrument_id"] == mark["canonical_instrument_id"] == row["instrument"]
+            and mark["venue_instrument_id"] == row["native"]
+            and mark["mapping_digest"] == row["mapping_digest"]
+            and mark["mark_price_field"] == "markPx"
+            and Decimal(str(mark["mark_px"])) > 0
+            and mark["event_ts_unix"] == clock["mark_event_ts_unix"]
+            and mark["mark_receive_ts_unix"] == clock["mark_receive_ts_unix"]
+            and clock["mark_event_ts_unix"]
+            <= clock["mark_receive_ts_unix"]
+            <= clock["decision_input_available_ts_unix"]
+            <= clock["decision_cycle_ts_unix"]
+            and start <= clock["decision_cycle_ts_unix"] <= decided <= returned
+            and capture["record_ids"]
+            and (
+                previous
+                or (
+                    row["decision_ref"] in capture["record_ids"]
+                    and _utc(row["decision_at"]) == decided
+                )
+            ),
+            "B_SHADOW_OBSERVATION_MISMATCH",
+        )
+        previous = seq
+        observations.append(
+            dict(
+                cycle=capture["cycle_id"],
+                ddo_record_ids=capture["record_ids"],
+                price_basis_quote=mark.get("price_basis_quote"),
+                simulated_fill=cycle.get("fill"),
+                portfolio_ref=digest(cycle["portfolio_snapshot"])
+                if cycle.get("portfolio_snapshot")
+                else None,
+                sequence=seq,
+                clock=clock,
+                mark=str(mark["mark_px"]),
+                decision=cycle["decision_outcome"],
+                scope=cycle.get("ranked_shadow_position_scope"),
+                config=cycle["config_digest"],
+                cycle_digest=digest(cycle),
+                mark_digest=digest(mark),
+            )
+        )
+    require(
+        observations
+        and len({o["cycle"] for o in observations}) == len(observations)
+        and observations[0]["clock"]["mark_event_ts_unix"] == row["mark_event_ts_unix"]
+        and observations[0]["clock"]["decision_input_available_ts_unix"]
+        == row["input_available_ts_unix"],
+        "B_DECISION_SERIES_UNBOUND",
+    )
+    return dict(
+        kind="SHADOW_DECISION_INPUTS",
+        started_at=start,
+        manifest=row["manifest_digest"],
+        selection=row["observed_selection"],
+        mapping=row["mapping_digest"],
+        first_decision=row["decision_ref"],
+        decision_at=row["decision_at"],
+        input_digest=row["input_digest"],
+        semantic_digest=row["decision_digest"],
+        observations=observations,
+        outcome=None,
+    )
+
+
+def _paper(root, slot, row, returned):
+    start = source._read(root / "window.json")["started_at"]
+    episodes = []
+    closed_fills = set()
+    for item in row["episodes"]:
+        # Read through the original accounting owner again, never trust a result/status file.
+        m = source.read_paper_episode_outcome_v1(
+            root, item["episode"], expected_lane_id=f"LANE_{slot}", include_decision_evidence=True
+        )
+        opening, closing = m["fill_bindings"]
+        require(
+            closing["fill_id"] not in closed_fills
+            and m["outcome_digest"] == item["digest"]
+            and m["episode_id"] == item["episode"]
+            and m["session_id"] == root.name
+            and m["lane_id"] == f"LANE_{slot}"
+            and m["instrument_id"] == row["instrument"]
+            and m["venue_native_id"] == row["native"]
+            and m["currency"] == item["currency"]
+            and opening["decision_id"] == item["opening_decision"]
+            and closing["decision_id"] == item["closing_decision"]
+            and opening["decision_observed_at_utc"] == item["decision_at"]
+            and m["observed_at_utc"] == item["close_at"]
+            and start
+            <= _utc(item["decision_at"])
+            <= _utc(opening["fill_event_at_utc"])
+            <= _utc(closing["decision_observed_at_utc"])
+            <= _utc(closing["fill_event_at_utc"])
+            <= _utc(item["close_at"])
+            <= returned,
+            "B_EPISODE_CHANGED",
+        )
+        closed_fills.add(closing["fill_id"])
+        episodes.append(
+            dict(
+                episode=item["episode"],
+                source_digest=item["digest"],
+                currency=m["currency"],
+                observed_at=m["observed_at_utc"],
+                fills=m["fill_bindings"],
+                realized=m["realized_pnl"],
+                funding_signed=m["funding_pnl"],
+                fees=m["fees"],
+                slippage_in_fill=m["slippage_already_reflected_in_fill_prices"],
+                net=m["simulated_net_pnl"],
+            )
+        )
+    require(
+        episodes
+        and len({v["episode"] for v in episodes}) == len(episodes)
+        and row["open_successor_excluded"] is True,
+        "B_EPISODES_REQUIRED",
+    )
+    return dict(
+        kind="SIMULATED_CLOSED_EPISODES",
+        started_at=start,
+        selection=row["initial_selection"],
+        episodes=episodes,
+        open_successor_excluded=True,
+    )
+
+
+def _collect(run, slot, job, deadline, now):
+    generation_path = SOURCE / "inputs" / str(run.id) / "generation.json"
+    if job["state"] not in {"RETURNED", "RECONCILED"}:
+        return dict(status="NO_CONFIRMED_RETURN", job_state=job["state"], admitted=False)
+    before = source._read(generation_path)
+    row = source._inspect(SOURCE, run, slot, job, deadline, APPROVAL, now)
+    if row["status"] in {"NO_CONFIRMED_RETURN", "NO_FILL", "OPEN_POSITION_ONLY", "PAPER_BLOCKED"}:
+        return dict(status=row["status"], admitted=False)
+    root = SOURCE / "receiver" / run.session(slot)
+    binding = json.loads(job["binding"])
+    if slot in (1, 4):
+        require(row["status"] in {"O4_PENDING", "O4_DUE_UNVERIFIED"}, "B_SHADOW_SOURCE_REQUIRED")
+        payload = _shadow(root, slot, row, job["updated"])
+    else:
+        require(row["status"] == "CLOSED_EPISODES_FOR_REVIEW", "B_PAPER_SOURCE_REQUIRED")
+        payload = _paper(root, slot, row, job["updated"])
+    require(
+        binding["dispatch_at"] <= payload["started_at"] < deadline and job["updated"] <= now,
+        "B_CLOCK_MISMATCH",
+    )
+    identity = dict(
+        branch_id=BRANCH,
+        contract_version=1,
+        run=run.identity(),
+        slot=slot,
+        session=run.session(slot),
+        purpose=ROLES[slot],
+        surface=SURFACES[slot],
+    )
+    generation = source._read(generation_path)
+    require(
+        generation == before
+        and generation["identity"] == run.identity()
+        and generation["selections"][f"LANE_{slot}"] == row["initial_selection"],
+        "B_GENERATION_CHANGED",
+    )
+    packet = dict(
+        identity=identity,
+        generation_digest=digest(generation),
+        ranking_digest=generation["ranking"],
+        budget_usdc="25",
+        source_profile_digest=binding["profile_digest"],
+        source_job_state=job["state"],
+        source_job_reason=job["reason"],
+        dispatched_at=binding["dispatch_at"],
+        authority="NONE",
+        scope="OFFLINE_SOURCE_ONLY",
+        instrument=row["instrument"],
+        native=row["native"],
+        revision=run.sha,
+        initial_selection=row["initial_selection"],
+        binding_digest=digest(binding),
+        returned_at=job["updated"],
+        source=payload,
+    )
+    # Match the JSON representation that will be read back, including archived tuples.
+    packet = json.loads(json.dumps(packet, allow_nan=False))
+    return dict(key=digest(identity), packet=packet, content_digest=digest(packet))
+
+
+def _paths():
+    require(
+        SOURCE == STATE / "scheduled-test-slots-v1"
+        and STORE == STATE / "scheduled-slot-economics-v1"
+        and SOURCE.resolve() == SOURCE
+        and STORE.resolve() == STORE
+        and not (STATE / "scheduled-learning-v1").is_symlink()
+        and not (SOURCE / "PAUSE").is_symlink()
+        and not (STORE / "PAUSE").is_symlink()
+        and not (SOURCE / "PAUSE").exists()
+        and not (STORE / "PAUSE").exists(),
+        "B_PAUSED_OR_REDIRECTED",
+    )
+    require_nonlive_write_paths_v1(STORE)
+
+
+def _publish(case, run, slot):
+    _paths()
+    folder = STORE / run.session(slot)
+    path = folder / (case["key"] + ".json")
+    lock = folder / ".admission.lock"
+    require_nonlive_write_paths_v1(folder, lock, path)
+    for target in (lock, path):
+        if target.exists() or target.is_symlink():
+            source._regular(target)
+    with exclusive_v1(lock):
+        _paths()
+        if path.exists():
+            receipt = source._read(path)
+        else:
+            receipt = dict(**case, first_attempt_seen=run.attempt, known_at_unix=time.time())
+            receipt["receipt_digest"] = digest(receipt)
+            immutable_json_v1(path, receipt)
+        require(
+            receipt == source._read(path)
+            and receipt["receipt_digest"]
+            == digest({k: v for k, v in receipt.items() if k != "receipt_digest"})
+            and receipt["packet"] == case["packet"]
+            and digest(receipt["packet"]) == receipt["content_digest"] == case["content_digest"]
+            and receipt["key"] == case["key"]
+            and 1 <= receipt["first_attempt_seen"] <= run.attempt
+            and case["packet"]["returned_at"] <= receipt["known_at_unix"] <= time.time(),
+            "B_READBACK_CONFLICT",
+        )
+    return dict(
+        status="ADMITTED_B_OFFLINE_SOURCE",
+        admitted=True,
+        key=case["key"],
+        digest=case["content_digest"],
+        known_at_unix=receipt["known_at_unix"],
+    )
+
+
+def inspect_series(run_id, revision, *, publish=False):
+    require(type(run_id) is int and run_id > 0, "B_RUN_REQUIRED")
+    require(type(publish) is bool, "B_EXPLICIT_MODE_REQUIRED")
+    _paths()
+    host.clean_revision(revision)
+    require(github("branches/main")["commit"]["sha"] == revision, "B_REVISION_CHANGED")
+    status = source._read(SOURCE / "status.json")
+    require(
+        status["state"] == "POLL_OK"
+        and status["revision"] == revision
+        and 0 <= time.time() - _utc(status["utc"]) <= 180,
+        "B_RECEIVER_STALE",
+    )
+    budget = host.load_slot_entry_budget_v1(
+        host.REPO / "docs/ops/specs/BOUNDED_MULTISLOT_TEST_ENTRY_BUDGET_V5.json"
+    )
+    require(
+        budget.currency == "USDC"
+        and budget.per_entry_notional_limit == budget.per_slot_reserved_notional_limit == 25
+        and all(f"LANE_{i}" in budget.allowed_slot_ids for i in ROLES),
+        "B_BUDGET_CHANGED",
+    )
+    run = checked_run(run_id, revision)
+    jobs, deadline = source._snapshot(Journal(SOURCE / "receiver"), run)
+    require(
+        deadline == run.created + 3600
+        and DURATION == 7200
+        and SURFACES == {1: "SHADOW", 2: "PAPER_EXCHANGE", 4: "SHADOW", 5: "PAPER_EXCHANGE"}
+        and set(jobs) == set(ROLES),
+        "B_SERIES_CHANGED",
+    )
+    results = {}
+    for slot in ROLES:
+        try:
+            case = _collect(run, slot, jobs[slot], deadline, time.time())
+            if "packet" not in case:
+                result = case
+            elif publish:
+                result = _publish(case, run, slot)
+            else:
+                result = dict(
+                    status="B_SOURCE_VERIFIED",
+                    admitted=False,
+                    key=case["key"],
+                    digest=case["content_digest"],
+                )
+        except Exception as exc:
+            result = dict(status="BLOCKED", admitted=False, reason=host.reason(exc))
+        results[str(slot)] = result
+    return dict(branch_id=BRANCH, run_id=run.id, authority="NONE", slots=results)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--run-id", type=int, required=True)
+    parser.add_argument("--revision", required=True)
+    parser.add_argument("--admit-b", action="store_true")
+    args = parser.parse_args()
+    report = inspect_series(args.run_id, args.revision, publish=args.admit_b)
+    print(json.dumps(report, sort_keys=True))
+    return int(any(s["status"] == "BLOCKED" for s in report["slots"].values()))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

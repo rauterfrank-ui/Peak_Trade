@@ -15,6 +15,7 @@ class TerminalVerdict(str, Enum):
 
 KILLSTATE_TRIGGERS: tuple[str, ...] = (
     "STALE_DATA",
+    "MARKET_DATA_STALE",
     "DATA_GAP",
     "CLOCK_DRIFT",
     "INVARIANT_VIOLATION",
