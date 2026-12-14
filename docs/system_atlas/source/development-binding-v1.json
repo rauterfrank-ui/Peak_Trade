@@ -929,7 +929,7 @@
     {
       "path": "docs/ops/runbooks/OFFLINE_KILLSWITCH_LEARNING_V1.md",
       "before_sha256": null,
-      "sha256": "2cbf5cad15109ff4cedc4ba71ea4bb18f454e87f0e16051c73056b692b83463a"
+      "sha256": "5c5666309cddde246127debfe66d4be18c73e54e8f771bf6c72cb2116110ac3b"
     },
     {
       "path": "docs/ops/runbooks/PAPER_SHADOW_247_PREFLIGHT_CONTRACT_V0.md",
@@ -7005,6 +7005,11 @@
       "path": "tests/ops/test_f1_m9_replay_host_observation_v1.py",
       "before_sha256": null,
       "sha256": "cb235069c9143560407544d6d28a6c9b6f8de8463489bd2403b77543a882362b"
+    },
+    {
+      "path": "tests/ops/test_filegate_feed_host_evidence_boundaries_v1.py",
+      "before_sha256": null,
+      "sha256": "b1baea716a8994c8879908e758ca7d027028f696b4482d34952b9574e4a429e5"
     },
     {
       "path": "tests/ops/test_first_entry_mark_clock_v2.py",

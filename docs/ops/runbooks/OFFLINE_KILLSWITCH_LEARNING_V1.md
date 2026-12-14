@@ -96,3 +96,50 @@ Die Pins binden die gelieferten Aufnahmen. Herkunft des Schlüssels,
 Eingangszeit, Datenbankauszug und Zuordnung der Leser zur Generation erfordern
 eine vertrauenswürdige externe Erfassung. Die Tests verwenden temporäre
 Schlüssel und Dateien. Keine Betriebsanbindung oder automatische Freigabe.
+
+## R01 und R02 – Grenzen der unabhängigen Bewertung
+
+Untersuchter Stand 289ac8b80 auf Basis 7bd503af7. Die Historie zeigt in
+06af3bbec die wiederherstellbaren Ursachen und in 96cd426d0 die Bindung an
+ursprüngliche Versuche und Nachweise. In den untersuchten Aufrufen unter
+src und scripts fehlt für beide Ursachen die durchgängige Zuordnung eines
+ursprünglichen Fehlers zum ersten automatischen FILEGATE-Stopp. Externe
+Aufrufer bleiben offen. Die Codes bezeichnen hier Ursachen im FILEGATE.
+
+### R01 – Ausfall der Marktdaten
+
+Die [Altersprüfung](../../../src/ops/peak_trade_public_market_data_runtime_v1/freshness_v1.py)
+akzeptiert einen Markpreis bis einschließlich fünf Sekunden. Für den
+[Wiederanlauf](../../../src/ops/managed_public_feed_recovery_v1.py)
+müssen nach der erneuten Verbindung alle ursprünglich betroffenen Instrumente
+einen gültigen Markpreis liefern. Der früheste Ablauf begrenzt die gemeinsame
+Bestätigung. Ab genau fünf Sekunden seit dem maßgeblichen Börsenereignis
+fehlt die Restgültigkeit. Die Wiederverbindung rekonstruiert keine ausgefallenen
+Entscheidungen. Der separate Offline-Neustart kann bei fehlgeschlagener
+Zulassung erneut sperren.
+
+Für eine eigenständige Lernprobe fehlen die vorab gebundene Sollversorgung
+je Instrument und Kanal, der lückenlose Empfangsverlauf mit Ereignis- und
+Kenntniszeit sowie die autorisierte Regel, wann aus einem Datenproblem
+eine Sperrpflicht entsteht. Die Altersgrenze bestimmt keine Reaktionsfrist.
+
+### R02 – Übernahme des Hosts
+
+Der [Belegdienst](../../../src/ops/managed_fault_recovery_v1.py) prüft
+zuerst den bestehenden Stopp und seine Ursachen. Der
+[Übernahmenachweis](../../../src/ops/n1_standing_pre_external_runtime_supervisor_v1/unattended_v1.py)
+bindet Versuch, Prozess- und Bootidentität, Schreibsperre, Journal und
+Fortsetzungspunkt. Ohne gesicherten Wartestand bleibt die Übernahme ungeklärt.
+Ein planmäßiges Ende, ein Prozessabbruch und ein Neustart des Rechners
+brauchen jeweils eigene Belege. Ein fehlender Beleg erklärt die Ursache
+des Stillstands nicht.
+
+### Lernentscheidung
+
+Die [Grenztests](../../../tests/ops/test_filegate_feed_host_evidence_boundaries_v1.py)
+setzen die Stopps ausdrücklich im Test. Gemäß Learning Master §§ 6–8, 18
+und 21 bleiben ursprünglicher Gefahrenbefund, Eingriff und spätere Reparatur
+getrennt. Ohne unabhängige Beobachtung des Fehlers, vorab geltende
+Eingriffsregel und belegte Wirkung gibt es hier keine automatische
+R01/R02-Zulassung, keine zeitliche Bewertung und kein Optimierungssignal.
+Auch das Ausbleiben einer Sperre lässt sich so nicht als Fehlentscheidung zählen.
