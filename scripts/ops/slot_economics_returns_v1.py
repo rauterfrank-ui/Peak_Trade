@@ -1,5 +1,6 @@
 """Branch B only. Account diagnostics from verified isolated, self-financing simulations."""
 
+from datetime import datetime, timezone
 from decimal import Decimal
 
 from scripts.ops.scheduled_test_slots_v1.journal import require
@@ -37,10 +38,20 @@ def _window(initial, net, seconds, first, last, clock):
     )
 
 
+def _utc_seconds(stamp):
+    dt = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    require(dt.tzinfo is not None and dt.utcoffset().total_seconds() == 0, "B_RETURN_UTC")
+    return (
+        Decimal((dt - datetime(1970, 1, 1, tzinfo=timezone.utc)) // datetime.resolution) / 1000000
+    )
+
+
 def _summary(lane, currency, initial, closed, marked, flat, started_at):
     # The observed session stops at the last verified mark, never at the planned end.
     start = _d(started_at)
-    first, end = [_d(t) for t in (marked["start"], marked["end"])]
+    first, end = [
+        (_utc_seconds(t) if lane == 2 else _d(t)) for t in (marked["start"], marked["end"])
+    ]
     require(start <= first <= end, "B_RETURN_SESSION_CLOCK")
     session = _window(
         initial, _d(marked["net_quote"]), end - start, str(start), str(end), "UNIX_SECONDS"
@@ -52,7 +63,9 @@ def _summary(lane, currency, initial, closed, marked, flat, started_at):
     return dict(
         lane=lane,
         currency=currency,
-        capital_basis="SHADOW_MODEL_INITIAL_EQUITY",
+        capital_basis="PAPER_ISOLATED_INITIAL_EQUITY"
+        if lane == 2
+        else "SHADOW_MODEL_INITIAL_EQUITY",
         initial_equity_quote=str(initial),
         external_flows_quote="0",
         session_to_last_mark=session,
@@ -62,6 +75,82 @@ def _summary(lane, currency, initial, closed, marked, flat, started_at):
         bound_capital_hours=unavailable("NO_RESERVATION_HISTORY"),
         authority="NONE",
     )
+
+
+def paper_returns(slot, episodes, started_at):
+    """Closed PnL excludes the successor. The separate account mark includes it."""
+    require(slot == 2 and episodes, "B_RETURN_PAPER_SCOPE")
+    if any("account_after" not in e["execution"] for e in episodes):
+        return unavailable("NO_ACCOUNT_CHECKPOINT")
+    currency = episodes[0]["currency"]
+    first = episodes[0]["fills"][0]["fill_event_at_utc"]
+    previous = None
+    net = Decimal(0)
+    initial = _d(episodes[0]["execution"]["account_after"]["initial"])
+    realized = funding = Decimal(0)
+    entry_fee = fees = _d(episodes[0]["fills"][0]["fee"])
+    for episode in episodes:
+        entry, close = episode["fills"]
+        checkpoint = episode["execution"]["account_after"]
+        require(
+            checkpoint["lane"] == f"LANE_{slot}"
+            and episode["currency"] == currency
+            and _d(checkpoint["initial"]) == initial
+            and checkpoint["last_fill"] == close["fill_id"]
+            and (
+                previous is None
+                or (
+                    previous["fill_id"] == entry["fill_id"]
+                    and previous["fill_event_at_utc"] == entry["fill_event_at_utc"]
+                )
+            ),
+            "B_RETURN_PAPER_CHAIN",
+        )
+        require(
+            _utc_seconds(close["fill_event_at_utc"]) >= _utc_seconds(entry["fill_event_at_utc"]),
+            "B_RETURN_PAPER_TIME",
+        )
+        require(
+            _d(checkpoint["equity"])
+            == initial
+            + _d(checkpoint["realized"])
+            + _d(checkpoint["unrealized"])
+            + _d(checkpoint["funding_signed"])
+            - _d(checkpoint["fees"]),
+            "B_RETURN_PAPER_EQUITY",
+        )
+        # Check each allocation in the same Decimal order as the owner. Summing
+        # rounded episode shares can leave a residual even for a correct ledger.
+        reversal_fee = _d(checkpoint["reversal_fee"])
+        successor_fee = _d(checkpoint["successor_fee"])
+        episode_fee = entry_fee + (reversal_fee - successor_fee)
+        fees += reversal_fee
+        require(
+            _d(checkpoint["realized"]) - realized == _d(episode["realized"])
+            and _d(checkpoint["funding_signed"]) - funding == _d(episode["funding_signed"])
+            and fees == _d(checkpoint["fees"])
+            and 0 <= successor_fee <= reversal_fee
+            and episode_fee == _d(episode["fees"])
+            and _d(episode["net"])
+            == _d(episode["realized"]) + _d(episode["funding_signed"]) - episode_fee,
+            "B_RETURN_PAPER_ALLOCATION",
+        )
+        realized, funding = _d(checkpoint["realized"]), _d(checkpoint["funding_signed"])
+        entry_fee = successor_fee
+        previous = close
+        net += _d(episode["net"])
+        mark_net = _d(checkpoint["equity"]) - initial
+        # The reversal books one fee for both positions. Attribute only the
+        # successor's fee and floating PnL to the difference from closed PnL.
+        remainder = mark_net - (
+            net + _d(checkpoint["unrealized"]) - _d(checkpoint["successor_fee"])
+        )
+        last = close["fill_event_at_utc"]
+    seconds = _utc_seconds(last) - _utc_seconds(first)
+    closed = _window(initial, net, seconds, first, last, "FILL_UTC")
+    marked = _window(initial, mark_net, seconds, first, last, "FILL_UTC")
+    marked["reconciliation_residual_quote"] = str(remainder)
+    return _summary(slot, currency, initial, closed, marked, False, started_at)
 
 
 class ShadowReturns:

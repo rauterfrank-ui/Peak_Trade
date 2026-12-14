@@ -22,6 +22,17 @@ Der [B-Leser](../../../scripts/ops/slot1_capital_history_v1.py) spielt die Folge
 
 simulated_bound_capital_hours ist vom Feld bound_capital_hours getrennt. Das ursprüngliche Portfolio führt weiterhin keine Reservierung. Seine Rendite verwendet eine andere Uhr. Kein Quotient aus diesen beiden Messungen, keine Freigabe für Slotvergleiche, A, Optimierung, Rotation oder Handel.
 
+## Phase 2B · separate Kapitalmessung für Paper 2
+
+Das [Profil für Slot 2](../specs/B_CAPITAL_LANE_2_V1.json) verwendet die erforderliche Anfangsmargin der simulierten Position am Mark der bestätigten Buchung. Die [Modellbuchung](../../../src/ops/bounded_peaktrade_system_composition_v1/slot2_paper_capital_v1.py) belegt diesen Betrag im eigenen Modell bis zur nächsten bestätigten Umkehr. Das ist eine explizite Annahme für B. Die ursprüngliche Kontoführung und die verfügbare Einstiegsgröße bleiben unverändert. Das Modell misst weder die laufende Margin einer Börse noch eine Reservierung vor dem Fill. free_at_fill bezeichnet nur die Differenz zur simulierten Equity im Buchungszeitpunkt.
+
+1. Bei einer ranggebundenen LANE_2 schreibt der [Erstkauf](../../../src/ops/bounded_peaktrade_system_composition_v1/zkp_paper_entry_v1.py) den zusätzlichen Beleg im selben unveränderlichen Datensatz wie den simulierten Fill. Er bindet Sitzung, Auswahl, Instrument, ursprünglichen Plan, Entscheidung, Zyklus, Währung und Accounting-Ergebnis. Paper 5 erhält dieses Feld nicht.
+2. Bei einer [Umkehr](../../../src/ops/bounded_peaktrade_system_composition_v1/zkp_paper_continuation_v1.py) muss der gemeinsame Schließungs- und Eröffnungsfill zum ursprünglichen slot2_book und zur Nachfolgeposition passen. Die Reservierung wechselt atomar. Der Umsatz beider Seiten ist keine Margin. Eine Fundingbuchung fließt mit ihrem Vorzeichen in die bestehende Kontorechnung ein. Sie erzeugt keinen weiteren Reservierungswechsel. Beim Wiederanlauf wird die letzte gespeicherte Bindung mit der Buchungsfolge geladen. Ein fehlender Vorgänger wird nicht nachgebaut.
+3. Der [B-Leser](../../../scripts/ops/slot2_capital_history_v1.py) prüft die versiegelte Folge gegen die Kontostände aller Episoden einschließlich des offenen Nachfolgers. Er verknüpft jeden Übergang mit den Rollen OPEN und CLOSE des [Ausführungslesers](../../../scripts/ops/slot_economics_execution_v1.py). Nur vollständig belegte Zeiträume zwischen dem ersten und dem letzten Fill gehen in die Summe ein. Die offene Gegenseite ist am letzten Fill bereits gebunden. Ihre weitere Dauer ist unbekannt. Das Sitzungsende ergänzt keine Zeit und löst keine Bindung auf.
+4. Die Vorschau gibt slot2_capital separat aus. Ein erfolgreicher Import speichert ein eigenes Kind unter capital-v1 der Slot-2-Sitzung, nach Rücklesen des unveränderten Paper-v4-Elternbelegs. Schlüssel und Inhalt binden Profil, Messgrenzen, Archiv und Reihenfolge der Episoden. Fehler in der Zusatzmessung ergeben UNAVAILABLE. Die bisherigen Sperren bei fehlendem Fill, rein offener Position oder blockierter Sitzung bleiben bestehen.
+
+simulated_bound_capital_hours steht in der Originalquotewährung mal Stunden. Shadow 1 bindet dagegen den vom Sizing geprüften Reservierungsbetrag und hat eine andere Uhr. Aus diesen Messungen darf kein gemeinsames Ertragsranking abgeleitet werden. Der Vergleich bleibt auf die bisher zugelassenen Kostenmerkmale beschränkt.
+
 ## Voraussetzungen und Aufruf
 
 Im sauberen Checkout der vom Empfänger verwendeten aktuellen GitHub-main-Revision mit einem erfolgreichen Scheduler-Lauf prüfen.
@@ -45,9 +56,9 @@ Die Vorschau liest GitHub und lokale Originale. Nur der zusätzliche Schalter `-
 
 Shadow trennt Ereignis, Empfang, Verfügbarkeit und Entscheidung. Die Reife der O4-Messung in A bestimmt keine B-Messung. Paper addiert vorzeichenbehaftetes Funding zum realisierten Ergebnis und zieht Gebühren ab. Im Ausführungspreis enthaltene Slippage wird einmal berücksichtigt. Offene Nachfolger bleiben außen vor. Gleichzeitige Beobachtungen desselben Instruments können abhängig sein. Die spätere Validierung muss Überschneidungen vor der Aufteilung prüfen.
 
-## Ertrag und Beobachtungszeit in Shadow 1
+## Ertrag und Beobachtungszeit in Shadow 1 und Paper 2
 
-Die [Kontobewertung](../../../scripts/ops/slot_economics_returns_v1.py) liegt ausschließlich für Shadow 1 ab Vertragsversion 5 unter source.account_returns und im Slotergebnis. Shadow 4 bleibt bei Version 4, Paper 2 und 5 bei Version 3.
+Die [Kontobewertung](../../../scripts/ops/slot_economics_returns_v1.py) liegt für Shadow 1 ab Vertragsversion 5 und Paper 2 ab Vertragsversion 4 unter source.account_returns und im Slotergebnis. Shadow 4 bleibt bei Version 4, Paper 5 bei Version 3. Für Paper 2 endet der abgeschlossene Ertrag am Schließungsanteil des Umkehrfills. Die getrennte Kontobewertung enthält auch die Gebühr und die offene Bewertung der Nachfolgeposition. Die Zeitwerte beruhen auf den UTC-Zeitpunkten der Fills.
 
 Ab dem ersten Fill misst marked die Veränderung des simulierten Vermögens bis zur letzten belegten Bewertung. closed_prefix endet beim letzten vollständigen Ausstieg. session_to_last_mark enthält auch die Wartezeit ab Sitzungsstart. Die zeitbereinigten Werte beziehen sich auf das belegte Anfangsvermögen und die tatsächlich beobachteten Sekunden. Bei fehlender Dauer gibt es keine Rate. Offene Positionen haben ohne vollständigen Schließungspreis einschließlich Gebühren keinen belegten ausführbaren Wert.
 

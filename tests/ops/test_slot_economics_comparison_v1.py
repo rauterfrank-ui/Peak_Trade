@@ -267,9 +267,14 @@ def test_selected_exit_cause_and_effective_limit_separate_otherwise_equal_costs(
 def test_branch_b_reads_completed_slot2_archive(tmp_path, monkeypatch, capsys, interruption):
     """Reuse the frozen host scenario, then inspect its sealed archive separately."""
     from tests.ops import test_slot2_paper_v1 as host
-    from tests.ops.slot_economics_execution_checks import check_paper_execution
+    from tests.ops.slot_economics_execution_checks import (
+        check_paper_execution,
+        check_paper2_capital,
+    )
 
     host.test_slot2_alone_from_published_n5_through_paper_host(
         tmp_path, monkeypatch, capsys, interruption
     )
-    check_paper_execution(tmp_path.resolve() / "paper" / "ake-session", 2)
+    root = tmp_path.resolve() / "paper" / "ake-session"
+    row, returned = check_paper_execution(root, 2)
+    check_paper2_capital(root, row, returned, monkeypatch, tmp_path)

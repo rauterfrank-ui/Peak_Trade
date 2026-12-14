@@ -19,7 +19,10 @@ from tests.ops.test_admit_slot_economics_v1 import (
 )
 
 SPECS = Path(__file__).resolve().parents[2] / "docs/ops/specs"
-PROFILES = {1: ("independent_shadow_session", "ORIGINAL_ONLY", "USDT", "10")}
+PROFILES = {
+    1: ("independent_shadow_session", "ORIGINAL_ONLY", "USDT", "10"),
+    2: ("slot2_book", "CLOSE_OPEN_ONE_FILL", "USDC", "15"),
+}
 
 
 def profile(slot):
@@ -37,19 +40,20 @@ def test_each_design_has_exactly_one_parent_in_four_isolated_readbacks(branch, m
         packet = json.loads(path.read_bytes())["packet"]
         assert result["admitted"] and b.digest(packet) == result["digest"]
         assert not (path.parent / "capital-v1").exists()
-        if slot == 1:
+        assert f"slot{2 if slot == 1 else 1}_capital" not in result
+        if slot in PROFILES:
             assert packet["identity"] == dict(
-                profile(1)["parent"], run=branch.run.identity(), session=branch.run.session(1)
+                profile(slot)["parent"], run=branch.run.identity(), session=branch.run.session(slot)
             )
-            assert packet["source"]["kind"] == profile(1)["source_kind"]
+            assert packet["source"]["kind"] == profile(slot)["source_kind"]
             assert result["account_returns"] == packet["source"]["account_returns"]
-            assert result["slot1_capital"] == dict(
+            assert result[f"slot{slot}_capital"] == dict(
                 status="UNAVAILABLE", reason="NO_RESERVATION_HISTORY", persisted=False
             )
         else:
-            assert packet["identity"]["contract_version"] == {2: 3, 4: 4, 5: 3}[slot]
+            assert packet["identity"]["contract_version"] == {4: 4, 5: 3}[slot]
             assert "account_returns" not in packet["source"] and "account_returns" not in result
-            assert "slot1_capital" not in result
+            assert "slot2_capital" not in result
     assert before == (hashes(branch.a), hashes(branch.folder))
 
 
@@ -85,7 +89,7 @@ def test_individual_profile_and_synthetic_balance_intervals(slot):
         }[event]
         seconds_value += old * (end - start)
     assert seconds_value / 3600 == Decimal(case["expected_capital_hours"]) == Decimal(hours)
-    assert Decimal(steps[-1][2]) == 0
+    assert (Decimal(steps[-1][2]) > 0) == (slot == 2)
 
 
 def test_slot1_partial_exit_keeps_the_hold_and_unconfirmed_flat_cannot_release():
