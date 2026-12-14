@@ -133,6 +133,34 @@ anschließend neu belegen. Alle üblichen Startprüfungen einschließlich Kill S
 gelten weiter. Der Abbruch erzeugt weder einen Positionsausstieg noch eine
 Kapitalfreigabe, Rückmeldung für A oder B oder Fortsetzung der alten Sitzung.
 
+## Verifizierten Abbruch von Shadow 4 abschließen
+
+Der [Prüfer für Shadow 4](../../../scripts/ops/scheduled_test_slots_v1/shadow4_abort.py)
+verwendet dieselbe Vorschau und Bestätigung wie Shadow 1. Er ist fest an Slot 4
+gebunden. [Gemeinsame Prüfungen](../../../scripts/ops/scheduled_test_slots_v1/shadow_abort.py)
+betreffen den Abbruchbeleg und die atomare Journalbuchung. Jeder Aufruf sperrt
+und aktualisiert ausschließlich die angegebene Sitzung seines Slots.
+
+```sh
+./scripts/pt -m scripts.ops.scheduled_test_slots_v1.shadow4_abort \
+  --root "$HOST_ROOT" --run-id "$RUN_ID" --source-sha "$SOURCE_SHA" \
+  --approved-sha "$SHA" --operator "$OPERATOR" --freigabe-identitaet "$APPROVAL"
+```
+
+Der ursprüngliche Starter, das gebundene Profil und die vollständige N5-Zuordnung
+müssen zur Originalbeobachtung passen. Der Kontrollpunkt vor dem ersten Markpreis
+muss lesbar und ohne offenen Übergang sein. Bei einer vorbereiteten oder begonnenen
+REST-Fortsetzung, einer Nachfolgesitzung oder einer offenen Sitzungssperre bleibt
+der Fall gesperrt. Eine vollständige erfolgreiche Fortsetzung hat ihren eigenen
+Rücklesepfad über `reconcile`.
+
+Erst nach Prüfung der Vorschau mit dem eigenen Digest von Slot 4 den Aufruf um
+`--confirm-manifest "$MANIFEST_SHA256"` ergänzen. Der Endzustand
+`SHADOW4_ABORT_VERIFIED` löst ausschließlich die Belegung im Auftragsjournal.
+Eine historische Beobachtung belegt keinen aktuellen Nullbestand. Der separate
+Rotationsprüfer, die Kapitalzustände, der Kill Switch und die Zulassungen zu A
+und B bleiben unverändert. Kein automatischer Start.
+
 ## Lernkreislauf
 
 Das [Master Runbook](../../runbooks/canonical/PEAK_TRADE_MASTER_RUNBOOK.md),
