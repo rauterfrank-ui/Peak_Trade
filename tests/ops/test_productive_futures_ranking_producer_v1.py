@@ -557,8 +557,13 @@ def test_event_time_bound() -> None:
 
 
 def test_generate_durable_evidence(tmp_path: Path) -> None:
-    """Write Cap 2.2 evidence bundle under docs/evidence when running locally."""
-    evidence_root = Path("docs/evidence/capability_2_2_productive_futures_ranking_producer_v1")
+    """Exercise all bundle writers without replacing the original B06 snapshot."""
+    archived_root = (
+        Path(__file__).resolve().parents[2]
+        / "docs/evidence/capability_2_2_productive_futures_ranking_producer_v1"
+    )
+    original = json.loads((archived_root / "productive_ranking" / SNAPSHOT_FILENAME).read_bytes())
+    evidence_root = tmp_path / "cap22"
     productive = evidence_root / "productive_ranking"
     productive.mkdir(parents=True, exist_ok=True)
 
@@ -570,9 +575,12 @@ def test_generate_durable_evidence(tmp_path: Path) -> None:
         repository_sha=REPO_SHA,
         producer_observed_at_unix=OBSERVED_UNIX,
         session_id="evidence",
-        ranking_snapshot_id="pfr_evidence_cap22_b06_economic_v1",
+        ranking_snapshot_id="pfr_evidence_cap22_b06_" + uni["config_digest"][:16],
     )
     assert out["ok"] is True
+    assert out["snapshot"]["ranked_candidates"] == original["ranked_candidates"]
+    assert out["snapshot"]["ranking_snapshot_id"] != original["ranking_snapshot_id"]
+    assert out["snapshot"]["integrity_digest"] != original["integrity_digest"]
     summary = {
         "ACTIVATED": False,
         "BOUND": True,

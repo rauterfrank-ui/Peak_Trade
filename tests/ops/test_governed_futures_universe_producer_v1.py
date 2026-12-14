@@ -513,3 +513,27 @@ def test_venue_not_okx_eea() -> None:
         venue="other_venue",
     )
     assert UniverseFailureCodeV1.VENUE_NOT_OKX_EEA.value in result.failure_codes
+
+
+def test_btc_metadata_matches_effective_universe_filter():
+    import tomllib
+    from src.ops.governed_futures_universe_producer_v1.constants_v1 import (
+        BTC_EXCLUDED,
+        FORBIDDEN_BASE_ASSETS,
+        FORBIDDEN_INSTRUMENT_TOKENS,
+    )
+
+    config = (
+        Path(__file__).resolve().parents[2]
+        / "config/ops/governed_futures_universe_producer_v1.toml"
+    )
+    declared = tomllib.loads(config.read_text())["btc_excluded"]
+    assert declared is BTC_EXCLUDED is False
+    assert "BTC" not in FORBIDDEN_BASE_ASSETS and "btc" not in FORBIDDEN_INSTRUMENT_TOKENS
+    params = dict(repository_sha=REPO_SHA, max_source_age_seconds=86400.0)
+    assert compute_config_digest_v1(**params) == compute_config_digest_v1(
+        **params, btc_excluded=declared
+    )
+    assert compute_config_digest_v1(**params) != compute_config_digest_v1(
+        **params, btc_excluded=True
+    )

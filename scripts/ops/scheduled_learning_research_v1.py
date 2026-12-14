@@ -227,6 +227,10 @@ def continue_admission(run, root, packet, handoff):
     work.mkdir(mode=0o700, exist_ok=True)
     _require_current_receiver(run.sha)
     metadata = _venue(BASE, run, b["native"])
+    from src.experiments.scheduled_spread_gap_v1 import contract_v1
+
+    spread = contract_v1(b["instrument"], metadata["instId"], metadata["instType"])
+    require(metadata["instId"] == b["native"], "RESEARCH_NATIVE_MISMATCH")
     bars, market = _dataset(work, metadata, run)
     config = review._read(
         scheduled.ROOT / "config/research/github_scheduled_offline_research_v1.json"
@@ -245,9 +249,19 @@ def continue_admission(run, root, packet, handoff):
         surface=b["surface"],
         session=b["session"],
     )
-    inputs = digest_v1(dict(market=market, profile=profile.model_dump(mode="json"), config=config))
+    inputs = digest_v1(
+        dict(
+            market=market,
+            scheduled_spread=spread,
+            profile=profile.model_dump(mode="json"),
+            config=config,
+        )
+    )
+    job_path = work / "jobs" / (key + ".json")
     job = dict(
+        started_utc=read_v1(job_path)["started_utc"] if job_path.exists() else scheduled.now(),
         source=source,
+        scheduled_spread=spread,
         input_digest=inputs,
         code_sha=run.sha,
         meta_digests=[],
@@ -255,18 +269,18 @@ def continue_admission(run, root, packet, handoff):
         gap_returns=[],
         authority="NONE",
     )
-    publish_v1(work / "jobs" / (key + ".json"), job)
+    publish_v1(job_path, job)
     completed = work / "completed" / (key + ".json")
     if not completed.exists():
         options = {}
-        started = scheduled.now()
+        started = job["started_utc"]
         fn = cycle.run_offline_paper_ddo_research_cycle_v1
         if b["slot"] in (1, 4):
             fn = cycle.run_offline_shadow_ddo_research_cycle_v1
             options["shadow_measurement"] = _read_shadow_outcome_receipt(
                 review._regular(root / "outcome.json")
             )
-        token = cycle._scheduled_research.set((handoff, profile))
+        token = cycle._scheduled_research.set((handoff, profile, spread))
         try:
             result = fn(
                 work,
@@ -322,7 +336,8 @@ def continue_admission(run, root, packet, handoff):
         bound["learning_evidence"] == evidence
         and bound["optimization_admission"] == packet["optimization_admission"]
         and bound["profile_digest"] == digest_v1(profile.model_dump(mode="json"))
-        and chain["source"] == source,
+        and chain["source"] == source
+        and bound["scheduled_spread"] == spread,
         "RESEARCH_RETURN_CHANGED",
     )
     if b["slot"] in (1, 4):

@@ -17,6 +17,7 @@ from src.learning.deterministic_decision_outcome_v0.self_learning_provenance_eli
 from src.backtest.mv2_research_wiring_v1 import (
     STEP29L_INSTRUMENT_ADMISSION_BTC_DEMO_V1,
     STEP29L_INSTRUMENT_ADMISSION_CURRENT_SELECTED_INSTRUMENT_V1,
+    scheduled_btc_admission_v1,
 )
 from src.evaluation.golden_vectors.contracts.models import ProtectedSemanticDigestsV1
 from src.evaluation.golden_vectors.contracts.serialization import (
@@ -91,6 +92,18 @@ _PROVIDER = "OfflineDdoResearchCycleV1.NativeResearchExperimentProviderV1"
 
 
 def _instrument_admission(request):
+    grant = _scheduled_research.get()
+    if (
+        request.observed_surface in ("PAPER_EXCHANGE", "SHADOW")
+        and grant is not None
+        and len(grant) == 3
+        and grant[1] is request
+        and ":BTC:" in request.instrument_id
+    ):
+        _require_research_source(request.observed_surface, grant[0], request)
+        if grant[2]["instrument"] != request.instrument_id:
+            raise ValueError("SCHEDULED_BTC_SELECTION_CHANGED")
+        return scheduled_btc_admission_v1(request.instrument_id)
     return (
         STEP29L_INSTRUMENT_ADMISSION_BTC_DEMO_V1
         if request.observed_surface == "TESTNET"
@@ -665,6 +678,9 @@ def _run_research(
         "authority": "NONE",
     }
     if profile is not None:
+        grant = _scheduled_research.get()
+        if grant is not None and len(grant) == 3 and grant[1] is profile:
+            bound["scheduled_spread"] = grant[2]
         bound["profile_digest"] = digest_v1(profile.model_dump(mode="json"))
         bound["follow_up_times"] = profile.follow_up_times.model_dump(mode="json")
     if offline_pair_receipt is not None:
@@ -862,6 +878,7 @@ def _execute(
                     evaluation,
                     artifact_ids=(first.artifact_id, second.artifact_id),
                     times=follow_up_times,
+                    spread=bound.get("scheduled_spread"),
                     search=next_search,
                     provider=provider,
                     step_args=step_args,
@@ -876,7 +893,16 @@ def _execute(
 
 
 def _run_follow_up(
-    workspace, request_digest, evaluation, *, artifact_ids, times, search, provider, step_args
+    workspace,
+    request_digest,
+    evaluation,
+    *,
+    artifact_ids,
+    times,
+    search,
+    provider,
+    step_args,
+    spread=None,
 ):
     # The replay owner supplies this verdict only after verifying the saved receipt
     # against the plan and the original numeric packets.
@@ -900,16 +926,27 @@ def _run_follow_up(
             if evaluation["mechanism_status"] == "INCOMPLETE"
             else "HELD_BY_EVALUATION",
         }
+    extra = {}
+    prior = artifact_ids
+    if spread is not None:
+        from src.experiments.scheduled_spread_gap_v1 import return_v1
+
+        history, receipt = return_v1(workspace, step_args["archive"], spread, decision)
+        step_args = dict(step_args, campaign_history=history)
+        prior = ()
+        times = ResearchFollowUpTimesV1(**receipt["times"])
+        extra["spread_return"] = receipt
     step = run_native_research_session_step_v1(
         search_request=replace(search, created_at=times.search),
         provider=replace(provider, context=replace(provider.context, created_at=times.measurement)),
-        prior_artifact_ids=artifact_ids,
+        prior_artifact_ids=prior,
         continuation_artifact_ids=artifact_ids,
         meta_created_at=times.meta,
         meta_policy=canonical_meta_learning_policy_v1(),
         **step_args,
     )
     return {
+        **extra,
         "decision": decision,
         "status": "MEASURED" if step.artifact_id is not None else "SEARCH_EXHAUSTED",
         "artifact_id": step.artifact_id,

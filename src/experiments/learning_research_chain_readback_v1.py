@@ -159,6 +159,16 @@ def read_learning_research_chain_v1(root: Path, learning_digest: str, completed=
             == "ddo-learning-evidence:sha256:" + learning_digest,
             "OPT_MEASUREMENT_TO_ORIGINAL_DDO",
         )
+        if "scheduled_spread" in bound and ":BTC:" in request["instrument_id"]:
+            from src.backtest.mv2_research_wiring_v1 import scheduled_btc_admission_v1
+
+            _require(
+                request["observed_surface"] in ("SHADOW", "PAPER_EXCHANGE")
+                and bound["scheduled_spread"]["instrument"] == request["instrument_id"]
+                and measured["instrument_admission_mode"]
+                == scheduled_btc_admission_v1(request["instrument_id"]),
+                "SCHEDULED_BTC_ADMISSION",
+            )
         measurements.append(
             {
                 "artifact_id": key,
@@ -183,6 +193,27 @@ def read_learning_research_chain_v1(root: Path, learning_digest: str, completed=
 
                 unit = with_returns_v1(unit, root, job["gap_returns"])
             units[unit.research_loop_record["selected_experiment_id"]] = unit
+    spread = bound.get("scheduled_spread")
+    extra = {}
+    _require(spread == job.get("scheduled_spread"), "SPREAD_JOB")
+    if spread is not None and result["status"] == "MECHANISM_PASS":
+        from src.experiments.scheduled_spread_gap_v1 import return_v1
+        from src.experiments.research_quote_evidence_v1 import utc
+
+        _require(follow_up["decision"]["prior_artifact_ids"] == expected[:2], "SPREAD_PAIR")
+        history, receipt = return_v1(
+            EvaluationReceiptArchiveV1(run), archive, spread, follow_up["decision"], verify=True
+        )
+        _require(
+            completed["started_utc"] == job["started_utc"]
+            and receipt == follow_up.get("spread_return")
+            and utc(completed["started_utc"]) <= utc(receipt["registered"])
+            and utc(receipt["times"]["measurement"]) <= utc(completed["completed_utc"]),
+            "SPREAD_RECEIPT",
+        )
+        extra["spread_return"] = receipt
+    else:
+        _require("spread_return" not in follow_up, "UNPLANNED_SPREAD")
     feedbacks = (
         (result.get("campaign_meta_feedback"), result["first_search"]),
         (result.get("meta_feedback"), result.get("next_search")),
@@ -195,6 +226,20 @@ def read_learning_research_chain_v1(root: Path, learning_digest: str, completed=
         binding = feedback["meta_input_binding"]
         meta = binding["meta_learning_record"]
         source_units = [units[row["experiment_id"]] for row in binding["source_bindings"]]
+        if extra and feedback is follow_up["meta_feedback"]:
+            source_units = history
+            _require(
+                meta["created_at"] == receipt["times"]["meta"]
+                and search["created_at"] == receipt["times"]["search"],
+                "SPREAD_CLOCK",
+            )
+            for consumer in (meta, search):
+                lineage = consumer["input_lineage"]
+                _require(
+                    lineage["reality_gap_record_ids"] == [receipt["gap_id"]]
+                    and set(receipt["failure_ids"]) <= set(lineage["failure_record_ids"]),
+                    "SPREAD_CONSUMER",
+                )
         actual = build_meta_learning_from_research_results_v1(
             source_units,
             created_at=meta["created_at"],
@@ -300,6 +345,7 @@ def read_learning_research_chain_v1(root: Path, learning_digest: str, completed=
                 )
     provenance = evidence["outcome_evidence_provenance"]
     return {
+        **extra,
         "schema_version": "learning_research_causal_chain_readback.v1",
         "authority": "NONE",
         "learning_digest": learning_digest,

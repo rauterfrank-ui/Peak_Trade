@@ -12,6 +12,8 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
+from contextvars import ContextVar
 from dataclasses import dataclass, field, fields, replace
 from datetime import timedelta
 from enum import Enum
@@ -618,11 +620,46 @@ def _default_policies() -> IntegratedOfflineReplayPoliciesV1:
     )
 
 
+# Issued only while rechecking one original scheduled Paper/Shadow packet.
+_scheduled_research_binding = ContextVar("scheduled_research_binding", default=None)
+
+
+def scheduled_btc_admission_v1(instrument_id: str) -> str:
+    """Offline replay identity only. The DDO owner verifies the original selection."""
+    from src.research.instrument_id_canonicalization_v1 import validate_instrument_id_format_v1
+
+    if not validate_instrument_id_format_v1(instrument_id):
+        raise ValueError("scheduled_btc_contract_invalid")
+    venue, family, base, quote, settle, native = instrument_id.split(":")
+    suffix = {"linear_perpetual": "swap", "linear_dated_future": "[0-9]{6}"}.get(family)
+    if not (
+        venue == "okx_eea"
+        and base == "BTC"
+        and suffix
+        and quote == settle
+        and re.fullmatch("btc-" + quote.lower() + r"(?:_um(?:_xperp)?)?-" + suffix, native)
+    ):
+        raise ValueError("scheduled_btc_contract_invalid")
+    binding = _scheduled_research_binding.get()
+    if binding is None or binding[0] != instrument_id:
+        raise ValueError("scheduled_btc_original_admission_required")
+    return (
+        "scheduled_btc_v1_"
+        + hashlib.sha256((instrument_id + ":" + binding[1]).encode()).hexdigest()
+    )
+
+
 def _ensure_supported_instrument(
     instrument_id: str,
     *,
     admission_mode: str = STEP29L_INSTRUMENT_ADMISSION_LEGACY_RESEARCH_SINGLETON_V0,
 ) -> None:
+    if isinstance(admission_mode, str) and admission_mode.startswith("scheduled_btc_v1_"):
+        _fail_closed(
+            admission_mode != scheduled_btc_admission_v1(instrument_id),
+            "scheduled_btc_contract_mismatch",
+        )
+        return
     if admission_mode == STEP29L_INSTRUMENT_ADMISSION_BTC_DEMO_V1:
         _fail_closed(
             instrument_id != BTC_DEMO_RESEARCH_INSTRUMENT_V1, "btc_demo_instrument_mismatch"

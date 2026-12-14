@@ -1,8 +1,9 @@
-"""Contract for a prospective, public ETH perpetual spread observation."""
+"""Contract for a prospective, public OKX spread observation."""
 
 import hashlib
 import json
 import math
+import re
 from datetime import datetime, timezone, timedelta
 from decimal import Decimal
 
@@ -17,15 +18,26 @@ def utc(stamp):
     return datetime.fromisoformat(stamp[:-1] + "+00:00")
 
 
+def ticker_url(native, kind):
+    suffix = {"SWAP": "SWAP", "FUTURES": "[0-9]{6}"}.get(kind)
+    if not suffix or not re.fullmatch(r"[A-Z0-9_]+-[A-Z0-9_]+-" + suffix, native):
+        raise ValueError("RESEARCH_QUOTE_INVALID_CONTRACT")
+    return "https://eea.okx.com/api/v5/market/ticker?instId=" + native
+
+
 def observed_bps(proof):
     plan = proof["plan"]
-    if plan["source"] != URL or plan["metric"] != METRIC:
+    native, kind = "ETH-USDT-SWAP", "SWAP"
+    if "scheduled_contract" in plan:
+        contract = plan["scheduled_contract"]
+        native, kind = contract["native"], contract["kind"]
+    if plan["source"] != ticker_url(native, kind) or plan["metric"] != METRIC:
         raise ValueError("RESEARCH_QUOTE_SOURCE_MISMATCH")
     payload = json.loads(proof["response_utf8"])
     if payload["code"] != "0" or len(payload["data"]) != 1:
         raise ValueError("RESEARCH_QUOTE_SINGLE_TICKER_REQUIRED")
     row = payload["data"][0]
-    if row["instId"] != "ETH-USDT-SWAP" or row["instType"] != "SWAP":
+    if row["instId"] != native or row["instType"] != kind:
         raise ValueError("RESEARCH_QUOTE_INSTRUMENT_MISMATCH")
     event = datetime(1970, 1, 1, tzinfo=timezone.utc) + timedelta(milliseconds=int(row["ts"]))
     registered, received = utc(plan["registered"]), utc(proof["received"])

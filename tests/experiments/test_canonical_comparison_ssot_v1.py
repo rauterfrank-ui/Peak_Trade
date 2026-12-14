@@ -346,3 +346,16 @@ def test_no_runtime_live_or_config_mutation_paths() -> None:
     )
     with pytest.raises(ComparisonValidationError, match="not bound"):
         _compare(left=_candidate(experiment_id=_digest("unrelated")))
+
+
+def test_long_selected_contract_preserves_expiry():
+    instrument = "okx_eea:linear_dated_future:SOPH:USD:USD:soph-usd_um_xperp-310912"
+    assert len(instrument) > 64
+    result = _compare(
+        left=_candidate(_identity(seed=10), market_universe=(instrument,)),
+        right=_candidate(_identity(seed=11), market_universe=(instrument[:-1] + "3",)),
+    )
+    assert _status_by_dimension(result)["market_universe"] == "MISMATCH"
+    for invalid in ("x" * 65, instrument + "?", instrument.replace("SOPH", "OTHER")):
+        with pytest.raises(ComparisonValidationError, match="malformed"):
+            _compare(right=_candidate(_identity(seed=11), market_universe=(invalid,)))

@@ -296,10 +296,14 @@ def _consume(run, slot, row, item, root, prepared, *, research=False):
         require(
             read_v1(review._regular(root / "admitted.json")) == packet, "RESEARCH_ADMISSION_CHANGED"
         )
+        from src.backtest.mv2_research_wiring_v1 import _scheduled_research_binding
+
         token = gate._scheduled_case.set(case)
+        selected = _scheduled_research_binding.set((p["instrument_id"], evidence["content_hash"]))
         try:
             return continue_admission(run, root, packet, result)
         finally:
+            _scheduled_research_binding.reset(selected)
             gate._scheduled_case.reset(token)
     publish_v1(root / "admitted.json", packet)
     require(read_v1(root / "admitted.json") == packet, "ADMISSION_READBACK_CHANGED")

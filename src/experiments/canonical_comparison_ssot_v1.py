@@ -707,7 +707,19 @@ def _optional_market_universe(value: Any) -> str | None:
         if item.strip().lower() in _UNAVAILABLE_TOKENS:
             return None
         if not _INSTRUMENT_RE.fullmatch(item):
-            raise ComparisonValidationError(f"market_universe[{index}] is malformed")
+            # A canonical dated OKX contract can exceed 64 characters. Preserve
+            # the full expiry-bearing identity, never truncate it for comparison.
+            from src.research.instrument_id_canonicalization_v1 import (
+                validate_instrument_id_format_v1,
+            )
+
+            if not (
+                64 < len(item) <= 256
+                and item.startswith(("okx_eea:linear_dated_future:", "okx_eea:linear_perpetual:"))
+                and validate_instrument_id_format_v1(item)
+                and item.split(":")[5].startswith(item.split(":")[2].lower() + "-")
+            ):
+                raise ComparisonValidationError(f"market_universe[{index}] is malformed")
         instruments.append(item)
     if not instruments:
         return None

@@ -23,7 +23,7 @@ from src.evaluation.golden_vectors.integration.evaluation_receipt_v1 import (
 )
 
 
-def persist_gap_failure_v1(base, loop, gap, refs, stamp):
+def persist_gap_failure_v1(base, loop, gap, refs, stamp, *, verify=False):
     memory = loop["experiment_record"]
     failure_id = None
     if gap["overall_disposition"] == sl.DISPOSITION_REJECTED_REALITY_GAP:
@@ -44,9 +44,12 @@ def persist_gap_failure_v1(base, loop, gap, refs, stamp):
                 robustness_policy_digest=loop["robustness_evidence"]["robustness_policy_digest"],
             )
         )
-        failure_id = CanonicalFailureMemoryStoreV1(base / "failures").append(failure)[
-            "failure_record_id"
-        ]
+        store = CanonicalFailureMemoryStoreV1(base / "failures")
+        failure_id = failure["failure_record_id"]
+        if not verify:
+            store.append(failure)
+        if store.get(failure_id) != failure:
+            raise ValueError("GAP_FAILURE_READBACK_CHANGED")
     return failure_id
 
 
