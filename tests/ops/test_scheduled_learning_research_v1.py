@@ -142,13 +142,13 @@ def test_research_poll_requires_admission_and_caches_only_verified_run(case, mon
     run = inputs.RUN
     monkeypatch.setattr(intake, "_require_current_receiver", lambda rev: None)
     monkeypatch.setattr(intake, "checked_run", lambda rid, rev: run)
-    monkeypatch.setattr(
-        intake.review,
-        "prepare",
-        lambda *args: dict(available_run_ids=[run.id])
-        if len(args) == 3
-        else dict(slots={str(slot): inputs.sample(slot) for slot in intake.SURFACES}),
-    )
+
+    def review_snapshot(*args):
+        if len(args) == 3:
+            return dict(available_run_ids=[run.id])
+        return dict(slots={str(slot): inputs.sample(slot) for slot in intake.SURFACES})
+
+    monkeypatch.setattr(intake.review, "prepare", review_snapshot)
     visited = []
 
     def visit(r, s, row, *, research=False):
