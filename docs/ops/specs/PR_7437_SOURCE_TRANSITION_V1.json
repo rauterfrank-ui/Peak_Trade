@@ -1,24 +1,13 @@
 {
   "schema": "peaktrade.exact_source_transition.v1",
-  "pull_request": 7675,
-  "candidate_source_commit": "23597f250049cc6f48c0ecdea2ae48ba001e53aa",
+  "pull_request": 7677,
+  "candidate_source_commit": "ab055aecef94a01966bb2f6798a34098d3c0904a",
   "runtime_authorization_effect": "NONE",
-  "operating_delta_sha256": "d02be0c73fdc75b64dea85449fc55dec0e89b5f26f1c000b65964cdb140399f6",
+  "operating_delta_sha256": "6dd7589bbd774a244c590fbc84f45b81818fcf1126bf0bbd436c225daca2a9a1",
   "operating_paths": [
     "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
-    "scripts/ops/admit_scheduled_learning_v1.py",
     "scripts/ops/admit_slot_economics_v1.py",
-    "scripts/ops/prepare_scheduled_learning_v1.py",
-    "scripts/ops/run_i17_shadow_learning_companion_v1.py",
-    "scripts/ops/scheduled_test_slots_v1/host.py",
-    "scripts/ops/shadow_restart_process_v1.py",
-    "src/ops/integrated_paper_shadow_observation_wallclock_session_execution_v1/bundle_verifier_v1.py",
-    "src/ops/integrated_paper_shadow_observation_wallclock_session_execution_v1/session_runtime_v1.py",
-    "src/ops/ranked_shadow_entry_selection_v1.py",
-    "src/ops/ranked_shadow_first_purchase_v1.py",
-    "src/ops/ranked_shadow_slot4_scope_recovery_v1.py",
-    "src/ops/ranked_swap_shadow_observation_v1.py",
-    "src/ops/shadow_slot1_net_reversal_v1.py"
+    "src/ops/integrated_paper_shadow_observation_wallclock_session_execution_v1/session_runtime_v1.py"
   ],
   "n1_delta_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "n1_paths": []
