@@ -1,13 +1,17 @@
 {
   "schema": "peaktrade.exact_source_transition.v1",
-  "pull_request": 7677,
-  "candidate_source_commit": "ab055aecef94a01966bb2f6798a34098d3c0904a",
+  "pull_request": 7679,
+  "candidate_source_commit": "fe926776eeb320432a9c3ba786061a2e9dd91e90",
   "runtime_authorization_effect": "NONE",
-  "operating_delta_sha256": "6dd7589bbd774a244c590fbc84f45b81818fcf1126bf0bbd436c225daca2a9a1",
+  "operating_delta_sha256": "46a6fcb51a638d3560bb19abdc39ac57603c2e5996407a3f53adb4f61950eb79",
   "operating_paths": [
     "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
     "scripts/ops/admit_slot_economics_v1.py",
-    "src/ops/integrated_paper_shadow_observation_wallclock_session_execution_v1/session_runtime_v1.py"
+    "scripts/ops/slot_economics_execution_v1.py",
+    "scripts/ops/slot_economics_returns_v1.py",
+    "src/ops/bounded_peaktrade_system_composition_v1/slot2_paper_capital_v1.py",
+    "src/ops/bounded_peaktrade_system_composition_v1/zkp_paper_continuation_v1.py",
+    "src/ops/bounded_peaktrade_system_composition_v1/zkp_paper_entry_v1.py"
   ],
   "n1_delta_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "n1_paths": []
