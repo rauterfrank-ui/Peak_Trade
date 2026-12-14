@@ -496,6 +496,10 @@ class ZkpPaperEntryV1:
             and ranked_config.get("independent_slot5_session") == root.name
         ):
             from .slot5_paper_capital_v1 import RULE_DIGEST, RULE_FIELD
+            from .slot5_paper_funding_v1 import PIN, PROOF, initial_proof
+
+            if PIN in ranked_config.get("paper_account_opening", {}):
+                profile[PROOF] = initial_proof(initial_market)
 
             # Never retrofit a rule to a session that started without one.
             if not resume_flat or RULE_FIELD in json.loads(profile_path.read_bytes()):

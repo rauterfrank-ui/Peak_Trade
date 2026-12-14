@@ -236,6 +236,12 @@ def read_completion(slot, root, cfg, revision, profile_digest, dispatch_at):
             and identity["instrument_id"] == cfg["canonical_instrument_id"],
             "PAPER_SESSION_CHANGED",
         )
+        if slot == 5:
+            from src.ops.bounded_peaktrade_system_composition_v1.slot5_paper_funding_v1 import (
+                verify_initial,
+            )
+
+            verify_initial(root, profile)
         close = json.loads((root / "closeout.json").read_bytes())
         window = json.loads((root / "window.json").read_bytes())
         require(

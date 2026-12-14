@@ -105,6 +105,125 @@ bleibt der Fall offen. Das Journal nicht löschen oder zurücksetzen.
 Grund separat lesen. Auch ein blockierter Paper-Abschluss oder ein Ende ohne
 Erstfill ist möglich. Weder ein Fill noch Gewinn oder Lernfortschritt folgt daraus.
 
+## Verifizierten Abbruch von Shadow 1 abschließen
+
+Der [separate Prüfer](../../../scripts/ops/scheduled_test_slots_v1/shadow1_abort.py)
+bearbeitet ausschließlich Slot 1. Der planmäßige Empfänger ruft ihn nicht automatisch auf.
+Die Vorschau benötigt den sauberen aktuellen Main als SHA und den ursprünglichen
+GitHub-Commit des Laufs als SOURCE_SHA. Beide dürfen verschieden sein.
+
+```sh
+./scripts/pt -m scripts.ops.scheduled_test_slots_v1.shadow1_abort \
+  --root "$HOST_ROOT" --run-id "$RUN_ID" --source-sha "$SOURCE_SHA" \
+  --approved-sha "$SHA" --operator "$OPERATOR" --freigabe-identitaet "$APPROVAL"
+```
+
+Sitzung, Quellrevision und manifest_sha256 mit dem Abbruchbeleg vergleichen.
+Nur zur gezielten Freigabe denselben Aufruf um `--confirm-manifest "$MANIFEST_SHA256"`
+ergänzen. Beide Aufrufe prüfen die ursprüngliche Auswahl und die eigenständige
+Shadow-Sitzung am selben Instrument. Die aktualisierte Auswahl darf einen eigenen
+Digest haben. Bei belegter Slot- oder Startersperre, unvollständiger Prüfkette
+oder widersprüchlichem Abbruch bleibt die bisherige Belegung unverändert.
+
+Der bestätigte Übergang von `UNCERTAIN` nach `SHADOW1_ABORT_VERIFIED` schreibt
+Status und Ereignis einschließlich Manifestdigest gemeinsam in SQLite. Die frühere
+Fehlermeldung bleibt im Ereignisverlauf erhalten. Eine Wiederholung prüft
+denselben Beleg ohne erneute Buchung. Nur ein anderer Auftrag kann den Slot
+anschließend neu belegen. Alle üblichen Startprüfungen einschließlich Kill Switch
+gelten weiter. Der Abbruch erzeugt weder einen Positionsausstieg noch eine
+Kapitalfreigabe, Rückmeldung für A oder B oder Fortsetzung der alten Sitzung.
+
+## Verifizierten Abbruch von Shadow 4 abschließen
+
+Der [Prüfer für Shadow 4](../../../scripts/ops/scheduled_test_slots_v1/shadow4_abort.py)
+verwendet dieselbe Vorschau und Bestätigung wie Shadow 1. Er ist fest an Slot 4
+gebunden. [Gemeinsame Prüfungen](../../../scripts/ops/scheduled_test_slots_v1/shadow_abort.py)
+betreffen den Abbruchbeleg und die atomare Journalbuchung. Jeder Aufruf sperrt
+und aktualisiert ausschließlich die angegebene Sitzung seines Slots.
+
+```sh
+./scripts/pt -m scripts.ops.scheduled_test_slots_v1.shadow4_abort \
+  --root "$HOST_ROOT" --run-id "$RUN_ID" --source-sha "$SOURCE_SHA" \
+  --approved-sha "$SHA" --operator "$OPERATOR" --freigabe-identitaet "$APPROVAL"
+```
+
+Der ursprüngliche Starter, das gebundene Profil und die vollständige N5-Zuordnung
+müssen zur Originalbeobachtung passen. Der Kontrollpunkt vor dem ersten Markpreis
+muss lesbar und ohne offenen Übergang sein. Bei einer vorbereiteten oder begonnenen
+REST-Fortsetzung, einer Nachfolgesitzung oder einer offenen Sitzungssperre bleibt
+der Fall gesperrt. Eine vollständige erfolgreiche Fortsetzung hat ihren eigenen
+Rücklesepfad über `reconcile`.
+
+Erst nach Prüfung der Vorschau mit dem eigenen Digest von Slot 4 den Aufruf um
+`--confirm-manifest "$MANIFEST_SHA256"` ergänzen. Der Endzustand
+`SHADOW4_ABORT_VERIFIED` löst ausschließlich die Belegung im Auftragsjournal.
+Eine historische Beobachtung belegt keinen aktuellen Nullbestand. Der separate
+Rotationsprüfer, die Kapitalzustände, der Kill Switch und die Zulassungen zu A
+und B bleiben unverändert. Kein automatischer Start.
+
+## Paper 5 nach belegter Funding-Ablehnung vor der Sitzung freigeben
+
+Der [Prüfer für Paper 5](../../../scripts/ops/scheduled_test_slots_v1/paper5_prestart.py)
+ist nur für einen fehlgeschlagenen Erststart von LANE_5 mit einem Perpetual
+vorgesehen. Die Vorschau liest GitHub und die vorhandenen lokalen Originale.
+Der aktuelle saubere Main liefert die Prüflogik. SOURCE_SHA gehört zum
+ursprünglichen Auftrag. Die Git-Objekte des geprüften Startpfads von #7671
+und des ursprünglichen Laufs müssen lokal verfügbar sein.
+
+```sh
+./scripts/pt -m scripts.ops.scheduled_test_slots_v1.paper5_prestart \
+  --root "$HOST_ROOT" --run-id "$RUN_ID" --source-sha "$SOURCE_SHA" \
+  --approved-sha "$SHA" --operator "$OPERATOR" --freigabe-identitaet "$APPROVAL"
+```
+
+Der Empfänger speichert beim alten Start nur den Exit-Code. Die Vorschau
+rekonstruiert die Ablehnung anhand der gespeicherten öffentlichen Daten.
+Sie prüft die ursprüngliche Zuordnung über N5, das leere Eröffnungskonto,
+FX, Reconciliation und Cap24. Beide Marktaufnahmen müssen zur Sitzung und
+zu den Zeitgrenzen im Journal passen. Die Funding-Antwort muss bereits
+beim Empfang älter als 180 Sekunden gewesen sein. Die Marktprüfung mit einem
+leeren Reader muss dieselbe Ablehnung beim letzten Empfang und beim
+journalisierten Fehler ergeben. Die frühere Funding-Antwort wird nicht eingesetzt.
+
+Eine laufende Vorbereitung, ein belegter Starter, ein vorhandener Sitzungspfad,
+ein Wiederaufnahmeversuch oder fehlende Belege sperren die Freigabe.
+Bei abweichender Startlogik ist eine neue Prüfung erforderlich.
+
+Erst nach Prüfung von Sitzung, Quellrevision und proof_sha256 denselben Aufruf
+mit `--confirm-proof "$PROOF_SHA256"` wiederholen. Die Prüfung läuft erneut.
+Der Übergang von `UNCERTAIN` nach `PAPER5_PRESTART_REJECTION_VERIFIED`
+speichert den Prüfwert und das Ereignis in einer Transaktion. Eine Wiederholung
+mit demselben Beleg erzeugt keinen weiteren Eintrag. Der frühere Exit-Code bleibt
+im Verlauf erhalten. Nur ein anderer Auftrag kann den Slot wieder belegen.
+
+Der Vorgang erzeugt weder Sitzung noch Fill, Kapitalbuchung oder Lernbeleg.
+A und B erhalten keine bestätigte Rückmeldung. Für gestartete Sitzungen
+bleiben die bisherigen Regeln für Abschlussprüfung und Wiederaufnahme maßgeblich.
+
+## Funding beim Erststart von Paper 5
+
+Bei neu vorbereiteten Perpetuals von Paper 5 bindet die Kontoeröffnung den
+SHA-256-Wert des Empfangsprotokolls an die Sitzung und ihre N5-Auswahl.
+Die erste Marktaufnahme fordert weiterhin alle Quellen an. Ein gültiger
+aktueller Funding-Beleg hat Vorrang. Nur wenn sein Börsenzeitstempel beim
+Empfang mehr als 180 Sekunden zurückliegt, darf der Starter einmalig den
+zeitlich neueren Funding-Stand aus der Vorbereitung prüfen.
+
+Dafür müssen Sitzung, Slot, Instrument, Methode, Abrechnungszeiten, Rate und
+Grenzen übereinstimmen. Der frühere Empfang darf höchstens 15 Sekunden und
+das zugehörige Börsenereignis höchstens 180 Sekunden zurückliegen. Die
+frühere der beiden Fristen gilt auch beim simulierten Fill. Mark, Index,
+Orderbuch und aktuelle FX-Bewertung stammen weiter aus der Startaufnahme.
+Das Eröffnungskonto behält seinen ursprünglichen Umrechnungskurs.
+
+Das Sitzungsprofil hält den Startabruf und bei Ersatz beide Referenzen fest.
+Wiederaufnahme und Abschlussprüfung rekonstruieren die Auswahl zur damaligen
+Beobachtungszeit. Die Vorbereitung steht späteren Abrufen und der
+Funding-Abrechnung nicht als Ersatz zur Verfügung. Die Auswahl allein
+belegt weder eine Buchung noch einen Abschluss oder eine Lernzulassung.
+Alte Bindungen ohne diesen Prüfwert bleiben im bisherigen Verfahren.
+Die historische Freigabeprüfung oben gilt nur für ihren geprüften Quellstand.
+
 ## Lernkreislauf
 
 Das [Master Runbook](../../runbooks/canonical/PEAK_TRADE_MASTER_RUNBOOK.md),

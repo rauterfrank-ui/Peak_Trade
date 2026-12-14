@@ -34,12 +34,19 @@ def files(root):
 
 
 @pytest.mark.parametrize(
-    ("direction", "dns_gap", "gap"),
-    [(1, False, False), (-1, False, False), (1, True, False), (1, False, True), (-1, False, True)],
+    ("direction", "dns_gap", "gap", "regressed"),
+    [
+        (1, False, False, True),
+        (1, False, False, False),
+        (-1, False, False, False),
+        (1, True, False, False),
+        (1, False, True, False),
+        (-1, False, True, False),
+    ],
 )
 @pytest.mark.usefixtures("n1_path_reservation")
 def test_independent_slot5_booking_funding_resume_reversal(
-    tmp_path, monkeypatch, capsys, direction, dns_gap, gap
+    tmp_path, monkeypatch, capsys, direction, dns_gap, gap, regressed
 ):
     def forbid_network(*args):
         pytest.fail("unexpected network connection")
@@ -141,6 +148,17 @@ def test_independent_slot5_booking_funding_resume_reversal(
                 )
             inputs.update(price=price, depth=1000)
         receipts, _, now = markets._observations(step, slot=slot, **inputs)
+        if regressed and label == root.name + ":0":
+            response = receipts["funding"]
+            payload = dict(
+                response.payload,
+                data=[dict(response.payload["data"][0], ts=str(int((now - 350) * 1000)))],
+            )
+            receipts["funding"] = replace(
+                response,
+                payload=payload,
+                body_sha256=sha256(json.dumps(payload).encode()).hexdigest(),
+            )
         # Deliberately separate account-opening FX, current FX, contract mark and spot index.
         for key, price in (("usdc-index", "0.99" if preparing else "1.01"), ("index", "0.03331")):
             response = receipts[key]
@@ -199,7 +217,7 @@ def test_independent_slot5_booking_funding_resume_reversal(
     cfg = json.loads(path.read_bytes())
     assert prepare(root) == path and len(captures) == 1
     other_cfg = json.loads(prepare(other).read_bytes())
-    start = ["start", "--run-root", str(root), "--duration-seconds", "600"]
+    start = ["start", "--run-root", str(root), "--duration-seconds", "7200" if regressed else "600"]
     wrong_source = dict(
         cfg["n5_source"], selection_id=slot2.selection_id, selection_digest=slot2.integrity_digest
     )
@@ -324,6 +342,46 @@ def test_independent_slot5_booking_funding_resume_reversal(
     assert card["session_id"] == root.name and card["binding"] == profile["instrument_binding"]
     assert card["master_v2"]["decision"] == decision
     inputs = root.with_name(root.name + "-inputs")
+    from pathlib import Path
+    from src.ops.bounded_peaktrade_system_composition_v1.slot5_paper_funding_v1 import (
+        PROOF,
+        verify_initial,
+    )
+
+    verify_initial(root, profile)
+    proof = profile[PROOF]
+    assert (
+        proof["current"]["body_sha256"]
+        == sha256((inputs / "funding.json").read_bytes()).hexdigest()
+    )
+    assert proof["funding_sha256"] == decision["source_hashes"]["funding"]
+    prepared = Path(cfg["paper_account_opening"]["market_dir"])
+    if regressed:
+        pair = decision["funding_selection"]
+        assert pair == proof["funding_selection"] and pair["current"] == proof["current"]
+        assert pair["selected"]["request_id"].startswith(root.name + ":slot5-opening-")
+        assert (
+            pair["selected"]["body_sha256"]
+            == proof["funding_sha256"]
+            == sha256((prepared / "funding.json").read_bytes()).hexdigest()
+        )
+        assert pair["current"]["exchange_ms"] < pair["selected"]["exchange_ms"]
+        for file in (
+            prepared / "receipts.json",
+            prepared / "funding.json",
+            inputs / "funding.json",
+            inputs / "mark.json",
+        ):
+            raw = file.read_bytes()
+            file.write_bytes(raw + b" ")
+            with pytest.raises(ValueError, match="SLOT5_FUNDING"):
+                verify_initial(root, profile)
+            file.write_bytes(raw)
+    else:
+        assert (
+            "funding_selection" not in decision
+            and proof["funding_sha256"] == proof["current"]["body_sha256"]
+        )
     raw_mark = json.loads((inputs / "mark.json").read_bytes())["data"][0]
     assert card["market"]["mark_price"] == float(raw_mark["markPx"])
     assert decision["mark_event_unix"] == int(raw_mark["ts"]) / 1000
@@ -352,6 +410,21 @@ def test_independent_slot5_booking_funding_resume_reversal(
     assert statuses == ["WAIT", "NET_REVERSAL_BOOKED", "WAITING_FOR_NEW_MARK"]
     assert files(root / "funding") == journal and (root / "window.json").read_bytes() == window
     closeout = json.loads((root / "closeout.json").read_bytes())
+    if regressed:
+        from scripts.ops.scheduled_test_slots_v1 import host
+
+        digest = host.verify_profile(host.profile_path(root), cfg)
+        started = json.loads(window)["started_at"]
+        with monkeypatch.context() as replay:
+            replay.setattr(host.time, "time", lambda: started + 7200)
+            args = (5, root, cfg, revision, digest, started)
+            assert host.read_completion(*args) == closeout["status"]
+            result = root / "initial-result.json"
+            original = result.read_bytes()
+            result.write_text(json.dumps(dict(decision, funding_selection=None)))
+            with pytest.raises(ValueError, match="SLOT5_FUNDING_RESULT_CHANGED"):
+                host.read_completion(*args)
+            result.write_bytes(original)
     last = closeout["last_booking"]
     assert closeout["last_funding"]["lane_id"] == last["lane_id"] == "LANE_5"
     from tests.ops.slot_economics_execution_checks import check_paper_execution, check_paper_capital
@@ -642,7 +715,7 @@ def test_ranked_paper_missing_booking_stops_before_next_poll(
             )
         else:
             test_independent_slot5_booking_funding_resume_reversal(
-                tmp_path, monkeypatch, capsys, direction, False, True
+                tmp_path, monkeypatch, capsys, direction, False, True, False
             )
     (root,) = roots
     assert root.is_relative_to(tmp_path.resolve())
@@ -675,3 +748,64 @@ def test_ranked_paper_missing_booking_stops_before_next_poll(
         assert "RANKED_PAPER_REVERSAL_CHAIN_INCOMPLETE" in capsys.readouterr().err
         assert files(root / "episodes") == before
         assert not booking.exists() and not (root / "closeout.json").exists()
+
+
+def test_slot5_opening_is_single_use_and_bounded(monkeypatch, tmp_path):
+    from datetime import datetime, timezone
+    from src.ops.bounded_peaktrade_system_composition_v1 import slot5_paper_funding_v1 as funding
+
+    two, slot = _matched_slots()
+    with pytest.raises(ValueError):
+        funding.Slot5FundingReader("s", two)
+    receipts, _, _ = markets._observations(0, slot=slot)
+    now = float(markets.C1 + 100)
+
+    def get(label, age, delay, **changes):
+        row = dict(
+            receipts["funding"].payload["data"][0], ts=str(int((now - age) * 1000)), **changes
+        )
+        payload = {"code": "0", "data": [row]}
+        body = json.dumps(payload).encode()
+        receipt = replace(
+            receipts["funding"],
+            pretrade_decision_id=label + ":funding",
+            acquired_at_utc=datetime.fromtimestamp(now - delay, timezone.utc).isoformat(),
+            payload=payload,
+            body_sha256=sha256(body).hexdigest(),
+        )
+        return funding.FundingGet(receipt, body)
+
+    def choose(reader, source):
+        mark = replace(
+            receipts["mark"],
+            pretrade_decision_id=source.receipt.pretrade_decision_id.removesuffix("funding")
+            + "mark",
+        )
+        return reader.choose(
+            {"mark": mark, "funding": source.receipt}, {"funding": source.body}, now
+        )
+
+    def seed(age=180, delay=15):
+        prior = get("s:slot5-opening-stamp", age, delay)
+        monkeypatch.setattr(funding, "_prepared", lambda *args: (prior, prior.received))
+        reader = funding.Slot5FundingReader("s", slot)
+        reader.prepare_initial(tmp_path / "s", {"paper_account_opening": {funding.PIN: "fixture"}})
+        return reader
+
+    stale = get("s:0", 351, 0)
+    reader = seed()
+    assert choose(reader, stale).deadline == now
+    assert choose(reader, get("s:1", 351, 0)) is None
+    assert choose(seed(4, 2), get("s:0", 10, 0)) is None
+    assert choose(funding.Slot5FundingReader("s", slot), stale) is None
+    for candidate in (
+        get("s:1", 351, 0),
+        get("other:0", 351, 0),
+        get("s:0", 351, 0, fundingRate="0.987"),
+        get("s:0", 351, 0, nextFundingTime="123"),
+    ):
+        with pytest.raises(ValueError):
+            choose(seed(), candidate)
+    for reader in (seed(181, 10), seed(170, 16)):
+        with pytest.raises(ValueError):
+            choose(reader, stale)

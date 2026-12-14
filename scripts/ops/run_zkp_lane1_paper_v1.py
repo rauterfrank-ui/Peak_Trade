@@ -730,8 +730,21 @@ def _restore_flat_paper_entry(root, *, slot, policy, revision, duration, assignm
             raise ValueError("UP_PAPER_ORIGINAL_INPUT_HASH_MISMATCH")
         bodies[name] = body
         receipts[name] = FreshPretradeGetTransportResultV1(**metadata, payload=json.loads(body))
+    initial_reader = None
+    if (
+        slot.lane_id == "LANE_5"
+        and "slot5_initial_funding_v1" in profile
+        and not slot.delivery_future
+    ):
+        from src.ops.bounded_peaktrade_system_composition_v1.slot5_paper_funding_v1 import (
+            Slot5FundingReader,
+        )
+
+        initial_reader = Slot5FundingReader(root.name, slot)
+        initial_reader.prepare_initial(root, profile["ranked_config"])
     market = bind_zkp_paper_market_v1(
         receipts,
+        funding_reader=initial_reader,
         slot=slot,
         policy=policy,
         observed_unix=original["observed_unix"],
@@ -812,6 +825,12 @@ def _resume(
             or not 0 < started <= now
         ):
             raise ValueError("ZKP_PAPER_ORIGINAL_WINDOW_INVALID")
+        if funding_reader is not None and slot.lane_id == "LANE_5":
+            from src.ops.bounded_peaktrade_system_composition_v1.slot5_paper_funding_v1 import (
+                verify_initial,
+            )
+
+            verify_initial(root, json.loads((root / "paper-profile.json").read_bytes()))
         closeout = root / "closeout.json"
         if closeout.is_file():
             profile = json.loads((root / "paper-profile.json").read_bytes())
@@ -1054,6 +1073,8 @@ def main(argv=None, *, slot2_only=False, standalone_lane=None):
                     )
 
                     funding_reader = Slot5FundingReader(args.run_root.name, slot)
+                    if args.mode == "run":
+                        funding_reader.prepare_initial(args.run_root, ranked_config)
                 else:
                     funding_reader = Slot2FundingReader(args.run_root.name, slot)
                 capture = partial(capture, funding_reader=funding_reader)

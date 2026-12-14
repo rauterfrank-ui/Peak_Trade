@@ -163,9 +163,14 @@ def bind_paper_entry(cfg, origin, slot, *, target, state, binding_state):
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
         capture = binding_state / ("opening-market-" + stamp)
         capture.mkdir(mode=0o700)
+        carry = (
+            lane == "LANE_5"
+            and cfg.get("independent_slot5_session") == session
+            and not slot.delivery_future
+        )
         market = _capture(
             load_paper_liquidity_policy_v1(REPO),
-            label=session + "-opening-" + stamp,
+            label=session + (":slot5-opening-" if carry else "-opening-") + stamp,
             output=capture,
             slot=slot,
         )
@@ -192,6 +197,15 @@ def bind_paper_entry(cfg, origin, slot, *, target, state, binding_state):
                     path=str(account_file),
                     digest=canonical_digest_v1(old),
                     market_dir=str(market_dir),
+                    **(
+                        {
+                            "slot5_funding_receipts_sha256": sha256(
+                                (market_dir / "receipts.json").read_bytes()
+                            ).hexdigest()
+                        }
+                        if carry and market_dir == capture
+                        else {}
+                    ),
                 ),
             )
         cfg["paper_account_opening"] = read(pointer)
