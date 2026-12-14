@@ -963,5 +963,9 @@ class ZkpPaperEntryV1:
             "orders_sent": 0,
             "permits_created": 0,
         }
+        if self.slot.lane_id == "LANE_2" and self.ranked_config is not None:
+            from .slot2_paper_capital_v1 import record_booking
+
+            record_booking(self.ranked_config, self.accounting, opening, receipt)
         immutable_json_v1(self.root / "opening-fill.json", receipt)
         return receipt

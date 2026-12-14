@@ -171,7 +171,7 @@ class PaperExecutions:
 
     def episode(self, measurement):
         archive = self.archive
-        eid, (identity, _, booking) = next(self.chain)
+        eid, (identity, successor, booking) = next(self.chain)
         require(
             eid == measurement["episode_id"]
             and measurement["archive_manifest_sha256"] == sha256(archive.manifest_raw).hexdigest()
@@ -207,6 +207,36 @@ class PaperExecutions:
         require(account.position.qty + target == Decimal(delta["quantity"]), "B_PAPER_NET_DELTA")
         successor_share = target * archive.contract_size * Decimal(delta["fill_price"])
         remainder = Decimal(delta["notional"]) - (Decimal(closing["notional"]) + successor_share)
+        extra = {}
+        if archive.slot.lane_id == "LANE_2":
+            _, following = archive.episode(successor)
+            after = ProductiveFuturesAccountingSessionV1.from_durable_dict(
+                following["accounting_checkpoint"]
+            )
+            portfolio = after.portfolio_state()
+            require(
+                after.initial_equity == account.initial_equity
+                and portfolio.applied_fill_ids[-1] == delta["fill_id"]
+                and after.realized_pnl - account.realized_pnl
+                == Decimal(measurement["realized_pnl"])
+                and after.funding_pnl - account.funding_pnl == Decimal(measurement["funding_pnl"])
+                and after.cumulative_fees == account.cumulative_fees + Decimal(delta["fee"])
+                and account.position.fees_paid + (Decimal(delta["fee"]) - after.position.fees_paid)
+                == Decimal(measurement["fees"]),
+                "B_PAPER_ACCOUNT_RECONCILIATION",
+            )
+            extra["account_after"] = dict(
+                lane=archive.slot.lane_id,
+                initial=str(after.initial_equity),
+                equity=str(portfolio.equity),
+                reversal_fee=str(delta["fee"]),
+                realized=str(after.realized_pnl),
+                funding_signed=str(after.funding_pnl),
+                fees=str(after.cumulative_fees),
+                unrealized=str(portfolio.unrealized_pnl),
+                successor_fee=str(after.position.fees_paid),
+                last_fill=delta["fill_id"],
+            )
         self.prior = booking
         return dict(
             currency=measurement["currency"],
@@ -227,6 +257,7 @@ class PaperExecutions:
             initial_margin_required_quote=str(risk.initial_margin_required),
             maintenance_margin_required_quote=str(risk.maintenance_margin_required),
             entry_equity_quote=str(account.portfolio_state().equity),
+            **extra,
         )
 
     def _leg(self, binding, plan, fill, *, first):

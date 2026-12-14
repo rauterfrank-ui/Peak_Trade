@@ -1,0 +1,31 @@
+{
+  "contract_id": "B_CAPITAL_LANE_2_V1",
+  "measurement": "B_CAPITAL_TIME_V1",
+  "authority": "NONE",
+  "phase": "OFFLINE_SIMULATION_ONLY",
+  "model": "LANE_2_SIMULATED_INITIAL_MARGIN_AT_FILL_V1",
+  "clock": "PAPER_FILL_UNIX",
+  "parent": {
+    "branch_id": "SLOT_ECONOMICS_RESEARCH_V1",
+    "contract_version": 4,
+    "slot": 2,
+    "purpose": "SIMULATED_NET_CALIBRATION",
+    "surface": "PAPER_EXCHANGE"
+  },
+  "lane": "LANE_2",
+  "source_kind": "SIMULATED_CLOSED_EPISODES",
+  "source_marker": "slot2_book",
+  "guard": "CLOSE_OPEN_ONE_FILL",
+  "example": {
+    "synthetic": true,
+    "learning_eligible": false,
+    "currency": "USDC",
+    "steps": [
+      [0, "START", "0"],
+      [600, "RESERVE", "18"],
+      [2400, "REPLACE", "12"],
+      [4200, "END", "12"]
+    ],
+    "expected_capital_hours": "15"
+  }
+}

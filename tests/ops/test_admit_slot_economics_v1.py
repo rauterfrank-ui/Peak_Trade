@@ -246,7 +246,7 @@ def test_separate_four_slot_readback(branch, monkeypatch):
             assert action["lane"] == f"LANE_{slot}"
             assert action["kind"] == "NO_FILL" and action["exit_cause"] is None
         else:
-            assert packet["identity"]["contract_version"] == 3
+            assert packet["identity"]["contract_version"] == (4 if slot == 2 else 3)
             assert all(
                 e["execution"]["test_episode"] == e["episode"] for e in packet["source"]["episodes"]
             )
@@ -561,8 +561,9 @@ def test_unavailable_costs_cannot_be_promoted_in_receipt(branch, monkeypatch, sl
     path = b.STORE / s.run.session(slot) / (first[str(slot)]["key"] + ".json")
     record = json.loads(path.read_bytes())
     original = record["packet"]
-    assert original["identity"]["contract_version"] == 3
-    assert b.digest(dict(original["identity"], contract_version=2)) != record["key"]
+    version = 4 if slot == 2 else 3
+    assert original["identity"]["contract_version"] == version
+    assert b.digest(dict(original["identity"], contract_version=version - 1)) != record["key"]
     episode = original["source"]["episodes"][0]
     assert episode["costs"]["status"] == "UNAVAILABLE"
     episode["costs"] = dict(status="OBSERVED", basis_digest="0" * 64, fee_bps_on_turnover="0")

@@ -410,6 +410,10 @@ class ZkpPaperContinuationV1:
             "contract_expiry_unix" if self.slot.delivery_future else "next_funding_unix"
         ]
         self.last_receipt = opening
+        if self.slot.lane_id == "LANE_2":
+            from .slot2_paper_capital_v1 import FIELD
+
+            self._slot2_capital = opening.get(FIELD)
         self.last_funding = None
         check_chain = ranked_book_required_v1(self.slot)
         episodes, sources, bookings = set(), set(), set()
@@ -544,6 +548,10 @@ class ZkpPaperContinuationV1:
         self.funding_time = plan["costs"][
             "contract_expiry_unix" if self.slot.delivery_future else "next_funding_unix"
         ]
+        if self.slot.lane_id == "LANE_2":
+            from .slot2_paper_capital_v1 import FIELD
+
+            self._slot2_capital = record.get(FIELD)
         self.last_receipt = {
             "status": "NET_REVERSAL_BOOKED",
             **(
@@ -901,6 +909,12 @@ class ZkpPaperContinuationV1:
         }
         # The immutable booking is the commit point. Cold recovery replays the
         # confirmed fill and completes the successor using the same cursor.
+        if self.slot.lane_id == "LANE_2" and self.profile.get("ranked_config") is not None:
+            from .slot2_paper_capital_v1 import record_booking
+
+            record_booking(
+                self.profile["ranked_config"], candidate, plan, record, self._slot2_capital
+            )
         immutable_json_v1(self._booking_path, record)
         result = self._publish_booking(_read(self._booking_path))
         directory = None
