@@ -133,6 +133,44 @@ anschließend neu belegen. Alle üblichen Startprüfungen einschließlich Kill S
 gelten weiter. Der Abbruch erzeugt weder einen Positionsausstieg noch eine
 Kapitalfreigabe, Rückmeldung für A oder B oder Fortsetzung der alten Sitzung.
 
+## Shadow 1 nach einer Funding-Ablehnung vor Sitzungsbeginn abschließen
+
+Der [Vorstartprüfer für Shadow 1](../../../scripts/ops/scheduled_test_slots_v1/shadow1_prestart.py)
+gilt für den historischen Erststart auf `6fe834f15da0463bb7d5fc876462f0a1ec0d6f57`.
+Dieser Starter prüfte zuerst den öffentlichen Funding-GET. Bei der Ablehnung
+entstanden weder Shadow-Bindung noch Sitzungsmanifest. Für gestartete Sitzungen
+bleibt der Manifestprüfer zuständig. Für spätere Starter mit WebSocket und
+REST-Rückfall lässt sich dieser Ablauf aus einem einzelnen GET nicht ableiten.
+
+Die Vorschau aus dem freigegebenen sauberen Main liest den ursprünglichen
+GitHub-Auftrag und die lokalen Originale. Sie startet keinen Test.
+
+```sh
+./scripts/pt -m scripts.ops.scheduled_test_slots_v1.shadow1_prestart \
+  --root "$HOST_ROOT" --run-id "$RUN_ID" --source-sha "$SOURCE_SHA" \
+  --approved-sha "$SHA" --operator "$OPERATOR" --freigabe-identitaet "$APPROVAL"
+```
+
+Der Prüfer vergleicht Erststart, lokale Freigabe, Ausgangsauswahl und erneuerte
+N5-Zuordnung derselben Sitzung am selben Instrument. Genau ein Abbruch muss
+`FundingOutsideWindow` und `I17_SWAP_FUNDING_OUTSIDE_WINDOW` ausweisen.
+Die Originalantwort muss schon beim Empfang älter als 180 Sekunden sein.
+Vom Empfang bis zum protokollierten Fehler dürfen höchstens 15 Sekunden
+vergangen sein. Der Funding-Termin muss danach liegen. An beiden Zeitpunkten
+muss dieselbe Prüfung den dokumentierten Fehler ergeben.
+
+Sitzung, Quellrevision, Empfangszeit, Ereigniszeit und SHA-256 der Antwort
+mit den Originalen vergleichen. Zur Bestätigung denselben Aufruf um
+`--confirm-proof "$PROOF_SHA256"` aus der Vorschau ergänzen. Belegte Sperren,
+weitere Startspuren, eine vorhandene Sitzung oder veränderte Belege verhindern
+die Buchung. Niemals einen fehlenden Beleg ersetzen.
+
+Nur für Slot 1 wechseln Auftrag und Ereignis in einer Transaktion von
+`UNCERTAIN` nach `SHADOW1_PRESTART_REJECTION_VERIFIED`. Der Exit-Code bleibt
+im Verlauf erhalten. Eine Wiederholung prüft den Abschluss ohne weiteren
+Eintrag. Nur ein anderer Auftrag kann den Slot wieder belegen. Es entsteht
+keine Rückmeldung für A oder B und keine Handels- oder Kapitalfreigabe.
+
 ## Verifizierten Abbruch von Shadow 4 abschließen
 
 Der [Prüfer für Shadow 4](../../../scripts/ops/scheduled_test_slots_v1/shadow4_abort.py)
