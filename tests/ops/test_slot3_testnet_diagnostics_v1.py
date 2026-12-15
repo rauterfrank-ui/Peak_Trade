@@ -127,6 +127,52 @@ def test_terminal_session(runtime_case, interrupt, monkeypatch):
     assert [m["cycle"] for m in timing] == [m["cycle"] for m in data["market"]["marks"]]
     assert all(m["since_opening_ms"] > 0 for m in timing)
     assert stats["switches"] == stats["assessed_reversals"] == stats["confirmed_reversals"] == 2
+    assert stats["exact_decision_time"] == "LOCAL_MONOTONIC"
+    assert stats["timed_decisions"] == stats["received_reviews"]
+    assert stats["timed_orders"] == stats["timed_reversals"] == 2
+    reactions = data["execution"]["switch_reactions"]
+    for mark in data["market"]["marks"]:
+        timing = mark["timing"]
+        assert timing["core_to_l10_ms"] <= mark["core_to_review_ms"]
+        if not mark["recorded"]["switched"]:
+            assert timing["n1_ready"] is timing["envelope"] is timing["l10_to_n1_ms"] is None
+            continue
+        (reaction,) = [r for r in reactions if r["sequence"] == mark["sequence"]]
+        assert reaction["l10"] == mark["decision_time"]
+        assert reaction["envelope"] == mark["assessed"]["envelope"] == mark["envelope"]
+        assert reaction["l10_to_n1_ms"] >= 0
+        assert reaction["confirmed"] and reaction["all_stages_observed"]
+        assert (reaction["mark"] < reaction["boundary_price"]) == (
+            reaction["from_regime"] == "bull"
+        )
+        if reaction["continuous_clock"]:
+            assert reaction["receipt_to_booking_ms"] == pytest.approx(
+                sum(
+                    reaction[k]
+                    for k in (
+                        "receipt_to_l10_ms",
+                        "l10_to_n1_ms",
+                        "n1_to_http_ms",
+                        "http_to_booking_ms",
+                    )
+                )
+            )
+        else:
+            assert reaction["receipt_to_booking_ms"] is None
+    if interrupt == "continuous":
+        assert stats["continuous_clock_reversals"] == 2
+    elif interrupt == "queued":
+        assert reactions[0]["receipt_to_l10_ms"] is None
+    elif interrupt == "plan_bound":
+        assert reactions[0]["n1_to_http_ms"] is reactions[0]["l10_to_http_ms"] is None
+    else:
+        assert reactions[0]["http_to_booking_ms"] is None
+    for regime, sample in stats["scope_observations"].items():
+        assert sample["switches"] == 1 and sample["peak"]["ratio"] >= 1
+        trigger = next(
+            m for m in data["market"]["marks"] if m["sequence"] == sample["peak"]["sequence"]
+        )
+        assert trigger["recorded"]["regime_before"] == regime and trigger["recorded"]["switched"]
     assert data["market"]["opening"]["history_digest"]
     assert data["market"]["l5_observation_epoch"] == 2
     assert all(
@@ -298,6 +344,34 @@ def negatives(root, data):
             path.write_text(json.dumps(row))
             with pytest.raises(Invalid, match=failure):
                 collect(root, REV)
+        for sample, index, value, reason in (
+            ("l10", 0, 1, "REACTION_TIME_ORDER"),
+            ("l10", 1, 0, "L10_SAMPLE_PARENT"),
+            ("l10", 2, False, "L10_SAMPLE_PARENT"),
+            ("net_order", 0, 1, "REACTION_TIME_ORDER"),
+            ("net_order", 1, "a" * 64, "NET_ORDER_TIME_PARENT"),
+        ):
+            row = json.loads(old)
+            row["timing"][sample][0][index] = value
+            path.write_text(json.dumps(row))
+            with pytest.raises(Invalid, match=reason):
+                collect(root, REV)
+        for key, code in (("l10", "MISSING_L10_TIME"), ("net_order", "MISSING_NET_ORDER_TIME")):
+            row = json.loads(old)
+            row["timing"][key].clear()
+            path.write_text(json.dumps(row))
+            missing = collect(root, REV)
+            assert code in missing["gaps"] and summarize(missing)["timed_reversals"] == 1
+        row = json.loads(old)
+        row["timing"]["l10"] *= 2
+        path.write_text(json.dumps(row))
+        with pytest.raises(Invalid, match="AMBIGUOUS_TIMING"):
+            collect(root, REV)
+        row = json.loads(old)
+        row["process_clock"] = "0" * 32
+        path.write_text(json.dumps(row))
+        with pytest.raises(Invalid, match="DECISION_PROCESS_MISMATCH"):
+            collect(root, REV)
     finally:
         path.write_bytes(old)
     path = obs / "bookings" / (data["execution"]["orders"][1]["envelope"] + ".json")
@@ -308,6 +382,10 @@ def negatives(root, data):
         assert summarize(partial)["status"] == "OPEN"
         assert partial["execution"]["net_usdc"] is None
         assert "MISSING_BOOKING_OR_FILL" in partial["gaps"]
+        first_call = partial["execution"]["switch_reactions"][0]
+        assert first_call["last_observed_stage"] == "HTTP_CALL"
+        assert first_call["n1_to_http_ms"] is not None and not first_call["confirmed"]
+        assert first_call["http_to_booking_ms"] is first_call["booking_readback"] is None
         assert partial["market"] == data["market"]
         inbox = root.parent / "inbox"
         reports = root.parent / "reports"
@@ -1284,3 +1362,326 @@ def test_declined_entry_is_not_the_booked_scope_parent(runtime_case, monkeypatch
             collect(root, REV)
     finally:
         path.write_bytes(saved)
+
+
+@pytest.mark.parametrize("case", ["quiet", "backlog", "last_stale"])
+def test_scoped_rejections_and_sessions_without_reversals(runtime_case, case, monkeypatch):
+    from types import SimpleNamespace
+    from src.ops.slot3_testnet_diagnostics_v1 import report
+
+    fixture, start, venue = runtime_case
+    config = dict(
+        fixture.config, schema="btc_demo_bounded_host_preparation.v2", processing_poll_seconds=0.5
+    )
+    completions, pauses = [], []
+
+    class Inputs(host.Slot3DemoMarkStreamV1):
+        def start_v1(self):
+            host.acknowledge(self)
+            episode = host.restore_layered_core_episode_v1(
+                runtime.cursor, expected_instrument_id=runtime.bound.instrument_id
+            )
+            ref = Decimal(str(episode.running_reference.reference_price_r_t))
+            distance = Decimal(str(episode.scope.d_t))
+            side = 1 if Decimal(venue.position["pos"]) > 0 else -1
+            crossing = ref - side * distance * Decimal("1.5")
+            if case != "quiet":
+                # Both prices would cross, but their public timestamps have expired.
+                for seconds in (7, 6):
+                    host.frames(
+                        self,
+                        SimpleNamespace(clock=venue.clock - seconds, tick=venue.tick),
+                        crossing,
+                    )
+            if case != "last_stale":
+                for price in (ref, crossing if case == "backlog" else ref):
+                    venue.clock += 0.01
+                    host.frames(self, venue, price)
+
+        def next_v1(self, timeout):
+            if not self.pending:
+                venue.clock = venue.start + 7200
+                return None
+            quote = super().next_v1(0)
+            venue.mark = Decimal(quote.mark.row["markPx"])
+            return quote
+
+        def complete_v1(self, status):
+            ready = super().complete_v1(status)
+            completions.append((status, ready))
+            return ready
+
+    def advance(sec):
+        if completions:
+            pauses.append((len(completions), sec))
+        venue.clock += sec
+        if venue.position is None and not venue.net_count:
+            venue.mark += venue.direction * venue.initial_mark * Decimal("0.009375")
+        if 35 < venue.clock - venue.start < 7200:
+            pytest.fail((fixture.root / "bounded-host-progress.json").read_text())
+
+    runtime = host.runtime_module.BtcDemoRuntimeV1(
+        config=config,
+        signing_handle=fixture.handle,
+        clock=lambda: venue.clock,
+        execution_integrity_backend=fixture.integrity,
+        opener_factory=lambda: venue,
+        occupied_stream_factory=Inputs,
+    )
+    try:
+        result = host.run_btc_demo_bounded_host_v1(
+            runtime=runtime,
+            operator_start=replace(start, prepared_config_digest=host.digest(config)),
+            clock=lambda: venue.clock,
+            sleep=advance,
+        )
+    finally:
+        runtime.close()
+    assert result["status"] == "CONFIRMED_CLOSED"
+    count = int(case == "backlog")
+    rejects = 0 if case == "quiet" else 2
+    assert venue.net_count == count and venue.post_count == 2 + count
+    assert pauses == ([(2, 0.5)] if case == "last_stale" else [])
+    root = fixture.root
+    before = hashes(root)
+    data = collect(root, REV)
+    stats = summarize(data)
+    assert stats["status"] == "VERIFIED" and not stats["unreviewed"], data["gaps"]
+    assert stats["close_confirmed"] and data["execution"]["net_usdc"] is not None
+    assert stats["received_reviews"] == (0 if case == "last_stale" else 2)
+    assert stats["holds"] == stats["received_reviews"] - count
+    assert stats["switches"] == stats["confirmed_reversals"] == count
+    assert stats["rejected_marks"] == len(data["host_interruptions"]) == rejects
+    observations = stats["scope_observations"]
+    assert sum(o["reviewed"] for o in observations.values()) == stats["received_reviews"]
+    peaks = [o["peak"] for o in observations.values() if o["peak"] is not None]
+    if case == "last_stale":
+        assert not peaks
+    elif case == "quiet":
+        assert len(peaks) == 1 and peaks[0]["ratio"] == 0
+        assert stats["timed_decisions"] == 2 and stats["timed_orders"] == 0
+        assert data["execution"]["switch_reactions"] == []
+    else:
+        assert len(peaks) == 1 and peaks[0]["ratio"] >= 1 and peaks[0]["sequence"] == 4
+    assert [r["sequence"] for r in data["market"].get("rejected_inputs", [])] == list(
+        range(1, rejects + 1)
+    )
+    assert [m["sequence"] for m in data["market"]["marks"]] == list(
+        range(rejects + 1, len(completions) + 1)
+    )
+    assert all(m["replay"] == "MATCH" and m["ddo_records"] for m in data["market"]["marks"])
+    assert data["learning_export"] is False
+    if case == "backlog":
+        assert completions[-1] == ("REVERSAL_SUBMIT_READBACK", False)
+        assert [x[1] for x in completions] == [True, True, True, False]
+        assert stats["host_stops"] == {"SLOT3_PUSH_STALE_OVER_MAX_AGE_SECONDS": 2}
+        read = report.Session
+
+        def tamper(kind):
+            def load(*args):
+                s = read(*args)
+                rows = s.by_cycle[("rejected_mark", None)]
+                if kind == "missing":
+                    rows.pop()
+                elif kind == "duplicate":
+                    rows.append(rows[0])
+                elif kind == "reason":
+                    rows[0]["reason"] = "ACQUISITION_STALE"
+                elif kind == "source":
+                    rows[0]["source"]["received"] += 1
+                elif kind == "history":
+                    del s.state["live_net_reversal_bookings"]
+                elif kind == "foreign":
+                    s.state["live_net_reversal_bookings"] = {"foreign": [{}]}
+                return s
+
+            monkeypatch.setattr(report, "Session", load)
+
+        tamper("missing")
+        incomplete = collect(root, REV)
+        assert "INBOX_WITHOUT_RESULT" in incomplete["gaps"]
+        assert summarize(incomplete)["unreviewed"] == 1
+        for kind, code in (
+            ("duplicate", "DUPLICATE_REJECTION"),
+            ("reason", "REJECTION_SOURCE"),
+            ("source", "REJECTION_SOURCE"),
+            ("history", "CLOSE_PLAN"),
+            ("foreign", "REVERSAL_HISTORY"),
+        ):
+            tamper(kind)
+            with pytest.raises(Invalid, match=code):
+                collect(root, REV)
+    assert hashes(root) == before
+
+
+def test_only_committed_public_age_rejection_can_advance(monkeypatch):
+    from contextlib import closing
+    import sqlite3
+    from threading import Condition, Event
+    from types import SimpleNamespace
+    from src.ops import slot3_demo_observation_v1 as observation
+    from src.ops.btc_demo_bounded_host_v1 import Slot3StaleMarkWithBacklogV1
+
+    monkeypatch.setattr(observation, "record_stage_v1", lambda *a, **k: None)
+    reject = host.runtime_module.BtcDemoRuntimeV1._reject_stream_mark_v1
+    stream = object.__new__(host.Slot3DemoMarkStreamV1)
+    stream.ready, stream.closed, stream.fault = Condition(), Event(), None
+    runtime = SimpleNamespace(_stream=stream)
+    with closing(sqlite3.connect(":memory:", isolation_level=None)) as db:
+        stream.db = db
+        db.execute("CREATE TABLE marks (id INTEGER PRIMARY KEY, status TEXT)")
+        db.executemany("INSERT INTO marks(id) VALUES (?)", [(i,) for i in range(1, 7)])
+        stream.pending = 6
+        stream.inflight = 1
+        with pytest.raises(Slot3StaleMarkWithBacklogV1, match="ACQUISITION_STALE"):
+            reject(runtime, {}, ValueError("ACQUISITION_STALE"))
+        assert stream.pending == 5 and stream.inflight is None
+        assert db.execute("SELECT status FROM marks WHERE id=1").fetchone() == (
+            "REJECTED:ACQUISITION_STALE",
+        )
+        assert not stream.complete_v1("NO_INFLIGHT")
+        stream.inflight = 1
+        with pytest.raises(ValueError, match="COMPLETION_UNPROVEN"):
+            reject(runtime, {}, ValueError("ACQUISITION_STALE"))
+        assert stream.pending == 5
+        for seq, error in enumerate(
+            ["HOST_BUDGET_PRIVATE_SNAPSHOT_STALE", "SLOT3_PUSH_FRAME_SHAPE"], 2
+        ):
+            stream.inflight = seq
+            reject(runtime, {}, ValueError(error))
+        stream.fault = "SLOT3_PUSH_BACKLOG_GAP"
+        stream.inflight = 4
+        reject(runtime, {}, ValueError("ACQUISITION_STALE"))
+        stream.fault = None
+        stream.closed.set()
+        stream.inflight = 5
+        reject(runtime, {}, ValueError("ACQUISITION_STALE"))
+        assert stream.pending == 1
+        stream.inflight = 6
+
+        def fail_receipt(*args, **kwargs):
+            raise OSError("RECEIPT_UNAVAILABLE")
+
+        monkeypatch.setattr(observation, "record_stage_v1", fail_receipt)
+        with pytest.raises(OSError, match="RECEIPT_UNAVAILABLE"):
+            reject(runtime, {}, ValueError("ACQUISITION_STALE"))
+        assert stream.pending == 1 and stream.inflight == 6
+        assert db.execute("SELECT status FROM marks WHERE id=6").fetchone() == (None,)
+
+
+def test_scope_observations_keep_regime_units_and_episode_order():
+    from src.ops.slot3_testnet_diagnostics_v1.report import scope_observations
+
+    def mark(sequence, regime, cm, distance, replay_status="MATCH"):
+        return dict(
+            sequence=sequence,
+            event_ms=1000 + sequence,
+            replay=replay_status,
+            recorded=dict(
+                regime_before=regime, counter_move=cm, distance=distance, switched=cm >= distance
+            ),
+        )
+
+    rows = [
+        mark(1, "bull", 4, 10),
+        mark(2, "bull", 1, 2),
+        mark(3, "bull", 5, 6, "OPEN"),
+        mark(4, "bear", 3, 3),
+    ]
+    result = scope_observations(rows)
+    assert result["bull"]["reviewed"] == 2 and result["bull"]["switches"] == 0
+    assert result["bull"]["peak"] == dict(
+        sequence=2, event_ms=1002, counter_move=1, distance=2, ratio=0.5
+    )
+    assert result["bear"]["switches"] == 1 and result["bear"]["peak"]["ratio"] == 1
+
+
+@pytest.mark.parametrize("regime,initial,limit", [("bull", 99.0, 98.0), ("bear", 101.0, 102.0)])
+def test_exact_l10_boundary_with_and_without_slot3_timing(regime, initial, limit):
+    from math import nextafter
+    from types import SimpleNamespace
+    from src.ops.slot3_demo_observation_v1 import measure_occupied_v1
+    from tests.trading.master_v2 import (
+        test_naked_mv2_dp_explicit_layered_core_durable_state_v1 as core,
+    )
+
+    selected = core._selected()
+    generator = core.ExplicitPassthroughDynamicScopeGeneratorV1()
+    episode, failures = core.initialize_naked_layered_core_episode_v1(
+        selected=selected,
+        initialization_observations=[
+            core._cand(t=1.0, mark=initial),
+            core._cand(t=2.0, mark=100.0),
+        ],
+        first_mechanical_step=None,
+        scope_generator=generator,
+    )
+    assert not failures and episode.regime.value == regime
+    reg = SimpleNamespace(
+        execution_environment="TESTNET", lane_id="LANE_3", instrument_id=selected.instrument_id
+    )
+    runtime = SimpleNamespace(registration=reg, bound=selected, _event_clock=True)
+
+    def evaluate(price):
+        return core.execute_naked_layered_core_mechanical_step_v1(
+            episode=episode,
+            step=core.MechanicalStepSpecV1(mark_price_m_t=price, proposed_d_t=2.0),
+            scope_generator=generator,
+        )
+
+    for price, expected in (
+        (nextafter(limit, 100.0), False),
+        (limit, True),
+        (nextafter(limit, limit * 2 - 100), True),
+    ):
+        plain = evaluate(price)
+        with measure_occupied_v1(runtime) as timing:
+            observed = evaluate(price)
+        assert observed == plain and not observed.fail_closed
+        assert observed.switch_condition_met is expected
+        assert (observed.regime_post.value != regime) is expected
+        assert observed.cm_t == abs(100.0 - price) and observed.d_t == 2.0
+        ((when, actual, switched),) = timing["l10"]
+        assert when > 0 and actual == price and switched is expected
+        assert not timing["net_order"]  # L10 alone cannot produce a plan.
+
+
+def test_measurement_scope_closes_on_exception_and_excludes_all_other_profiles():
+    from types import SimpleNamespace
+    from contextvars import Context
+    from src.ops.slot3_demo_observation_v1 import measure_occupied_v1
+    from trading.master_v2.naked_mv2_dp_explicit_layered_core_v1.durable_state_v1 import (
+        SLOT3_TESTNET_L10_V1,
+    )
+    from src.ops.full_core_live_path_composition_root_v1.current_productive_double_play_reversal_v1 import (
+        SLOT3_TESTNET_NET_ORDER_V1,
+    )
+
+    def inactive():
+        assert SLOT3_TESTNET_L10_V1.get() is SLOT3_TESTNET_NET_ORDER_V1.get() is None
+
+    reg = SimpleNamespace(
+        execution_environment="TESTNET", lane_id="LANE_3", instrument_id="dynamic"
+    )
+    runtime = SimpleNamespace(
+        registration=reg, bound=SimpleNamespace(instrument_id="dynamic"), _event_clock=True
+    )
+    inactive()
+    with pytest.raises(RuntimeError, match="interrupted"):
+        with measure_occupied_v1(runtime) as timing:
+            assert SLOT3_TESTNET_L10_V1.get()[1] is timing["l10"]
+            assert SLOT3_TESTNET_NET_ORDER_V1.get()[1] is timing["net_order"]
+            Context().run(inactive)
+            raise RuntimeError("interrupted")
+    inactive()
+    for lane, env, enabled, instrument in [
+        *((f"LANE_{n}", "TESTNET", True, "dynamic") for n in (1, 2, 4, 5)),
+        ("LANE_3", "LIVE", True, "dynamic"),
+        ("LANE_3", "TESTNET", False, "dynamic"),
+        ("LANE_3", "TESTNET", True, "foreign"),
+    ]:
+        reg.lane_id, reg.execution_environment, reg.instrument_id = lane, env, instrument
+        runtime._event_clock = enabled
+        with measure_occupied_v1(runtime) as timing:
+            assert timing is None
+            inactive()

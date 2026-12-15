@@ -13,6 +13,7 @@ from src.ops.btc_demo_session_control_v1 import CLOSE_CONFIRMATION_TIMEOUT_SECON
 
 from .chain import bind_cycle
 from .execution import execution
+from .reaction import bind_order_time, switch_reactions
 from .sources import Session, digest, require, utc
 from .timeline import market
 
@@ -91,6 +92,7 @@ def collect(root: Path, revision: str):
     timeline = market(s)
     for mark in timeline["marks"]:
         bind_cycle(s, mark)
+        bind_order_time(s, mark)
     decision_refs(s, timeline["marks"])
     host = s.rows(s.root / "host-events")
     for row in host:
@@ -106,6 +108,8 @@ def collect(root: Path, revision: str):
     with localcontext() as ctx:
         ctx.prec = 96
         ledger = execution(s, timeline)
+    if any("timing" in mark for mark in timeline["marks"]):
+        ledger["switch_reactions"] = switch_reactions(s, timeline["marks"], ledger["orders"])
     end = utc(s.reg.deadline_utc)
     require(utc(s.progress["observed_at_utc"]) >= end, "EARLY_TERMINAL")
     if s.control["phase"] == "CLOSED":
@@ -141,6 +145,39 @@ def collect(root: Path, revision: str):
     )
 
 
+def scope_observations(marks):
+    """Measure proximity on replayed inputs only. The original L10 owns the switch."""
+    result = {}
+    for regime in ("bull", "bear"):
+        observed = [
+            mark
+            for mark in marks
+            if mark["replay"] == "MATCH" and mark["recorded"]["regime_before"] == regime
+        ]
+        peak = None
+        if observed:
+
+            def relative_move(mark):
+                scope = mark["recorded"]
+                return scope["counter_move"] / scope["distance"]
+
+            mark = max(observed, key=relative_move)
+            scope = mark["recorded"]
+            peak = dict(
+                sequence=mark["sequence"],
+                event_ms=mark["event_ms"],
+                counter_move=scope["counter_move"],
+                distance=scope["distance"],
+                ratio=relative_move(mark),
+            )
+        result[regime] = dict(
+            reviewed=len(observed),
+            switches=sum(m["recorded"]["switched"] for m in observed),
+            peak=peak,
+        )
+    return result
+
+
 def summarize(snapshot):
     """Only observations count. Exchange timestamps are not a local stopwatch."""
     market_data = snapshot["market"]
@@ -165,6 +202,7 @@ def summarize(snapshot):
         distinct_g17_sources=len({m["g17_sha256"] for m in marks}),
         switches=market_data["switches"],
         holds=market_data["holds"],
+        scope_observations=scope_observations(marks),
         tied_events=market_data["tied_events"],
         unreviewed=market_data["unreviewed"],
         exchange_intervals_ms=[b - a for a, b in zip(exchanges, exchanges[1:])],
@@ -176,4 +214,15 @@ def summarize(snapshot):
     )
     if exclusions:
         result.update(before_opening=exclusions["BEFORE"], tied_with_opening=exclusions["TIED"])
+    if "switch_reactions" in snapshot["execution"]:
+        reactions = snapshot["execution"]["switch_reactions"]
+        timed = sum(m["decision_time"] is not None for m in marks)
+        if timed:
+            result["exact_decision_time"] = "LOCAL_MONOTONIC" if timed == len(marks) else "PARTIAL"
+        result.update(
+            timed_decisions=timed,
+            timed_orders=sum(r["n1_ready"] is not None for r in reactions),
+            timed_reversals=sum(r["all_stages_observed"] for r in reactions),
+            continuous_clock_reversals=sum(r["continuous_clock"] for r in reactions),
+        )
     return result

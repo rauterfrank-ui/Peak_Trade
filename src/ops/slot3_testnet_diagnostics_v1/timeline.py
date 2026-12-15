@@ -29,6 +29,7 @@ from trading.master_v2.naked_mv2_dp_explicit_layered_core_v1.running_mechanics_p
 )
 from trading.master_v2.naked_mv2_dp_regime_v1 import NakedRegimeV1
 
+from .reaction import decision_measurements
 from .sources import Invalid, decode, digest, one, require, token, utc
 
 
@@ -105,6 +106,7 @@ def replay(instrument, regime, reference, mark, volatility, basis, *, basis_epoc
         distance=s.d_t,
         counter_move=s.cm_t,
         switched=s.switch_condition_met,
+        reference_before_reset=s.r_t_post,
         running_reference=mark if s.r_t_reset_performed else s.r_t_post,
     )
 
@@ -189,10 +191,11 @@ def volatility(s, context, ref):
     )
 
 
-def frames(s, quote, generation):
+def frames(s, quote, generation, *, rejected=False):
     mark = DemoPushV1(**quote["mark"])
     book = DemoPushV1(**quote["book"])
-    DemoQuoteV1(mark, book).validate_v1(mark.received)
+    if not rejected:
+        DemoQuoteV1(mark, book).validate_v1(mark.received)
     for channel, push in (("mark-price", mark), ("books5", book)):
         frame = s.read(s.obs / "stream/sources" / (token(push.digest) + ".json"))
         packet = decode(push.body)
@@ -207,6 +210,35 @@ def frames(s, quote, generation):
         )
     require(mark.row["instId"] == s.reg.native_id, "FOREIGN_MARK")
     return mark, book
+
+
+def source_key(ref):
+    return ref["generation"], ref["mark_sha256"], ref["book_sha256"], ref["received_mono_ns"]
+
+
+def rejected_input(s, event, status, seq, generation, quote):
+    # A rejected push can already have been stale at reception. Verify its
+    # originals and disposition without admitting the quote for replay.
+    mark, book = frames(s, quote, generation, rejected=True)
+    ref = event["source"]
+    require(
+        source_key(ref) == (generation, mark.digest, book.digest, mark.monotonic_ns)
+        and ref["event"] == mark.event
+        and ref["received"] == mark.received
+        and isinstance(event["reason"], str)
+        and event["reason"]
+        and status == "REJECTED:" + event["reason"],
+        "REJECTION_SOURCE",
+    )
+    return dict(
+        sequence=seq,
+        generation=generation,
+        mark_sha256=mark.digest,
+        book_sha256=book.digest,
+        event_ms=int(mark.row["ts"]),
+        received_monotonic_ns=mark.monotonic_ns,
+        reason=event["reason"],
+    )
 
 
 def trace_mark(s, row, mark, book, contexts, cache):
@@ -224,6 +256,7 @@ def trace_mark(s, row, mark, book, contexts, cache):
         and ref["book_sha256"] == row["book_sha256"] == book.digest
         and ref["generation"] == mark.generation
         and ref["received_mono_ns"] == mark.monotonic_ns
+        and ref.get("received_process_clock") == mark.process_clock
         and ref["event"] == row["event_unix"] == mark.event
         and ref["received"] == mark.received
         and abs(mark.received - row["received_unix"]) <= 0.000001
@@ -291,7 +324,7 @@ def trace_mark(s, row, mark, book, contexts, cache):
         episode=scope["position_episode"],
         seal=seal,
         observed=row["status"],
-        decision_time=None,
+        **decision_measurements(s, mark, core, row, seals),
         source_digest=digest(ref),
     )
 
@@ -337,12 +370,18 @@ def market(s):
         entry_marks=rest,
         marks=[],
         notices=dict(notices),
-        rejected_marks=sum(e["stage"] == "rejected_mark" for e in s.events),
+        rejected_marks=sum(e["stage"] == "rejected_mark" and "cycle" in e for e in s.events),
         switches=0,
         holds=0,
         tied_events=0,
         unreviewed=0,
     )
+    # Only pre-Core rejections lack a cycle. Entry and policy rejections
+    # already have their own cycle and must never consume a FIFO receipt.
+    rejected = defaultdict(list)
+    for event in s.by_cycle[("rejected_mark", None)]:
+        rejected[source_key(event["source"])].append(event)
+    core_inputs = {source_key(e["source"]) for e in s.events if e["stage"] == "core_input"}
     index = defaultdict(list)
     for row in ws:
         index[
@@ -363,6 +402,8 @@ def market(s):
     }:
         s.gaps.add("STREAM_GAP")
     if not ws and not (s.obs / "stream/inbox.sqlite3").exists():
+        if rejected:
+            s.gaps.add("UNBOUND_REJECTION")
         if s.control["phase"] == "CLOSED":
             s.gaps.add("NO_WS_EVIDENCE")
         return report
@@ -412,6 +453,21 @@ def market(s):
                 report.setdefault("opening_exclusions", []).append(omitted)
                 # The core did not run. Its previous scope must survive this row.
                 continue
+            if status and status.startswith("REJECTED:"):
+                key = (
+                    generation,
+                    quote["mark"]["digest"],
+                    quote["book"]["digest"],
+                    quote["mark"]["monotonic_ns"],
+                )
+                require(not candidates and key not in core_inputs, "REVIEWED_REJECTION")
+                if key in rejected:
+                    event = one(rejected.pop(key), "DUPLICATE_REJECTION")
+                    item = rejected_input(s, event, status, seq, generation, quote)
+                    report.setdefault("rejected_inputs", []).append(item)
+                    report["rejected_marks"] += 1
+                    # No Core step occurred. Keep the last confirmed scope.
+                    continue
             if not candidates or not status:
                 report["unreviewed"] += 1
                 s.gaps.add("INBOX_WITHOUT_RESULT")
@@ -459,11 +515,20 @@ def market(s):
                     "SCOPE_REPLAY_MISMATCH",
                 )
                 item["replay"] = "MATCH"
+                if "timing" in item:
+                    # The stored reference has already reset on a switch. Use L8 before reset.
+                    item["reference_before_reset"] = check["reference_before_reset"]
+                    sign = -1 if check["regime_before"] == "bull" else 1
+                    item["boundary_price"] = (
+                        check["reference_before_reset"] + sign * check["distance"]
+                    )
                 report["switches" if check["switched"] else "holds"] += 1
             prior = scope
             report["marks"].append(item)
         if len(used) != len(ws):
             s.gaps.add("UNBOUND_WS_REVIEW")
+        if rejected:
+            s.gaps.add("UNBOUND_REJECTION")
         if retained is not None and report["marks"]:
             require(
                 report["marks"][-1]["recorded"]["snapshot_id"] == retained.snapshot_id,

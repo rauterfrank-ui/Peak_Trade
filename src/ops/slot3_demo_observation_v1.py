@@ -51,6 +51,36 @@ def record_stage_v1(runtime, stage, **details):
     return row
 
 
+@contextmanager
+def measure_occupied_v1(runtime):
+    """Keep both passive observations local to one synchronous, occupied demo cycle."""
+    from trading.master_v2.naked_mv2_dp_explicit_layered_core_v1.durable_state_v1 import (
+        SLOT3_TESTNET_L10_V1,
+    )
+    from src.ops.full_core_live_path_composition_root_v1.current_productive_double_play_reversal_v1 import (
+        SLOT3_TESTNET_NET_ORDER_V1,
+    )
+
+    reg = runtime.registration
+    if not runtime._event_clock or (reg.execution_environment, reg.lane_id, reg.instrument_id) != (
+        "TESTNET",
+        "LANE_3",
+        runtime.bound.instrument_id,
+    ):
+        yield None
+        return
+    samples = dict(l10=[], net_order=[])
+    first = SLOT3_TESTNET_L10_V1.set((reg.instrument_id, samples["l10"]))
+    try:
+        second = SLOT3_TESTNET_NET_ORDER_V1.set((reg.instrument_id, samples["net_order"]))
+        try:
+            yield samples
+        finally:
+            SLOT3_TESTNET_NET_ORDER_V1.reset(second)
+    finally:
+        SLOT3_TESTNET_L10_V1.reset(first)
+
+
 def publish_mark_v1(
     runtime,
     observation,
@@ -64,6 +94,7 @@ def publish_mark_v1(
     source_ref=None,
     reasons=(),
     accepted=True,
+    timing=None,
 ):
     raw = observation.mark_price_payload["data"]
     if len(raw) != 1 or raw[0]["instId"] != runtime.bound.venue_native_id:
@@ -157,6 +188,7 @@ def publish_mark_v1(
         event_unix=event,
         received_unix=received,
         scope=scope,
+        **({"timing": timing} if timing is not None else {}),
     )
     atomic_write_json(
         path=runtime.root / "slot3-observations/latest.json",

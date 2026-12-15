@@ -1,5 +1,6 @@
 """Assess a single net order for the occupied slot's sealed L10 switch."""
 
+from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field, fields, replace
 from datetime import datetime
 from decimal import Decimal
@@ -8,6 +9,7 @@ import json
 import math
 from pathlib import Path
 import subprocess
+import time
 from typing import TYPE_CHECKING
 
 from src.execution.position_delta import signed_position_delta
@@ -620,6 +622,11 @@ def assess_direct_double_play_reversal_v1(
     return plan
 
 
+SLOT3_TESTNET_NET_ORDER_V1: ContextVar[tuple[str, list] | None] = ContextVar(
+    "slot3_testnet_net_order", default=None
+)
+
+
 def prepare_authenticated_net_reversal_order_v1(
     reversal: DirectDoublePlayReversalV1, *, bound, injected, cycle_id: str
 ) -> dict:
@@ -715,10 +722,15 @@ def prepare_authenticated_net_reversal_order_v1(
         provenance_ref=digest,
         creation_epoch=reversal.decision_epoch,
     )
-    return {
+    order = {
         "envelope": envelope.to_runtime_json_v1(),
         "venue_quantity_admission": admission.to_dict(),
     }
+    if testnet and episode.lane_id == "LANE_3":
+        observation = SLOT3_TESTNET_NET_ORDER_V1.get()
+        if observation is not None and observation[0] == episode.instrument_id:
+            observation[1].append((time.monotonic_ns(), envelope.envelope_digest))
+    return order
 
 
 def _net_reversal_submit_root_v1(host_root: Path, episode_id: str) -> Path:

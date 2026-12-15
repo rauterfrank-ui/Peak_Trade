@@ -28,7 +28,23 @@ Der Leser ergänzt die [Markuhr von Slot 3](SLOT3_TESTNET_MARK_CLOCK_V2.md). Es 
 | `exchange_mark_to_first_fill_ms`, `exchange_mark_to_full_fill_ms` | Differenzen von Börsenzeitpunkten. In Offline-Proben sind diese Zeiten vorgegeben |
 | `socket_to_booking_readback_ms`, `fill_get_to_booking_readback_ms` | Lokale Dauer vom HTTP-Aufruf beziehungsweise Fill-Empfang bis zur protokollierten Buchung bei gleicher Prozesskennung |
 
-Der exakte Zeitpunkt der L10-Entscheidung bleibt unbekannt. Die Planzeit und das spätere Lesen eines Siegels ersetzen ihn nicht. Unterschiedliche Prozessuhren ergeben keine gemeinsame Laufzeit. Der Bericht trennt nicht gemessene Zeiten, fehlende Belege und abgewiesene Zuordnungen. Eine Millisekunde Auflösung sagt nichts über die nachhaltige Verarbeitungsgeschwindigkeit aus.
+### Reaktionszeiten der belegten Position
+
+Im Ereignisprofil von Slot 3 im Testnet öffnet der [Empfänger](../../../src/ops/btc_demo_runtime_v1.py) für genau einen Aufruf mit belegter Position einen [Messkontext](../../../src/ops/slot3_demo_observation_v1.py). Zwei passive Messpunkte schreiben in den Arbeitsspeicher. Der bestehende Mark-Prüfbeleg übernimmt die Werte. Der Kontext endet auch beim Abbruch des Aufrufs. Die Messung erteilt keine Freigabe und verlangt weder einen zweiten Mark noch einen neuen Minutenabschluss.
+
+| Schritt | Bedeutung und Zuordnung |
+|---|---|
+| 1 · Eingang | Die Inbox bewahrt Börsenzeit, Empfang, Prozesskennung und Quelle des Marks. Der [Leser](../../../src/ops/slot3_testnet_diagnostics_v1/timeline.py) ermittelt nach erfolgreicher Nachrechnung die Referenz aus L8 vor dem Zurücksetzen. Für die laufende Long-Position zeigt `boundary_price` die untere Grenze R − D, für Short die obere Grenze R + D. D gehört zum jeweiligen Mark. Der Zeitpunkt einer möglichen Berührung zwischen zwei Meldungen bleibt unbekannt. |
+| 2 · Entscheidung | `decision_time` misst den Rücksprung aus [L10](../../../src/trading/master_v2/naked_mv2_dp_explicit_layered_core_v1/durable_state_v1.py). Maßgeblich ist die originale Gegenbewegung im Vergleich zum Abstand. Unterhalb des Abstands ist Halten korrekt. Bei Gleichheit oder Überschreitung wechselt das Regime. Die angezeigte Preisgrenze löst keine zweite Entscheidung aus. |
+| 3 · Netto-Auftrag | `n1_ready` misst das Ende der [Auftragsvorbereitung](../../../src/ops/full_core_live_path_composition_root_v1/current_productive_double_play_reversal_v1.py) einschließlich Mengenprüfung und fertigem Auftragsbeleg. Der Leser vergleicht dessen Prüfsumme mit dem N1-Original desselben Zyklus. Ein Wechsel ohne zulässigen Plan bleibt mit dem verfügbaren N1-Grund offen. Bei Halten wird kein Netto-Auftrag erwartet. |
+| 4 · HTTP | `http_call` misst lokal unmittelbar vor dem Aufruf des HTTP-Transports. Der Empfang bei OKX bleibt zeitlich unbekannt. Ein beobachteter Aufruf kann auch bei fehlender Buchung sichtbar sein. Ein erneut gelesener Plan zählt nur einmal. |
+| 5 · Buchung | `booking_readback` bezeichnet den lokalen Nachweis nach dem Abgleich. Der Leser prüft Versandfreigabe, Originalausführungen, Auftragsidentität und Positionsfolge. Ein ungewisser Transportausgang kann später durch den Abgleich geklärt werden. Die Börsenzeiten der Teilfüllungen bleiben gesondert erhalten. |
+
+Die [Auswertung](../../../src/ops/slot3_testnet_diagnostics_v1/reaction.py) führt in `execution.switch_reactions` für jeden gemessenen Wechsel die Ereignisse und Teilzeiten zusammen. `last_observed_stage` nennt den letzten belegten Schritt. Eine bestätigte Netto-Umkehr kann trotz fehlender Zeitmessung belegt sein. `timed_reversals` zählt Wechsel mit allen fünf Messpunkten und bestätigter Nachrechnung. `continuous_clock_reversals` verlangt zusätzlich eine durchgehende Prozessuhr.
+
+Jeder lokale Zeitpunkt enthält die Prozesskennung und monotone Nanosekunden. Die Differenzen stehen in Millisekunden. In `market.marks` trennt `timing` die Zeit zwischen Empfang und Core-Eingang von der Verarbeitung bis L10. Für Wechsel folgen `l10_to_n1_ms`, `n1_to_http_ms` und `http_to_booking_ms`. Über einen Prozesswechsel hinweg bleibt die jeweilige Differenz leer. Die vollständige Dauer `receipt_to_booking_ms` setzt alle fünf Punkte auf derselben Uhr voraus. Alte Belege ohne Messkontext behalten den bisherigen Stand. Weder Planzeit noch späteres Lesen eines Siegels ersetzen fehlende Messungen.
+
+Eine Sitzung mit ausschließlich bestätigten Halteentscheidungen ist zulässig. Sie liefert keine Messung der Wechselgeschwindigkeit. Es gibt keine Mindestzahl von Wechseln und keine aus dem Ergebnis abgeleitete Zeitgrenze. Aus der Auflösung der Uhr folgt keine Zusage über die Verarbeitungsgeschwindigkeit.
 
 ## Lokale Übergabe
 
@@ -44,6 +60,22 @@ Der erste Aufruf liest die registrierten Einzelverzeichnisse im vorhandenen Slot
 Der zweite Aufruf holt ausstehende Berichte nach. Je Sitzung und Quellenstand prüft er den gespeicherten Bericht durch erneutes Lesen. Eine nachgereichte Buchung erzeugt eine Folgeversion mit Bezug zum vorigen Bericht. Änderungen am bereits archivierten Marktverlauf werden abgewiesen. Ein fehlender Zuordnungsbeleg kann einen offenen Bericht ergeben. Fehlt eine zur Identitätsprüfung notwendige Quelle, bleibt die Verarbeitung blockiert. Ein Widerspruch darf keinen erfolgreichen Befund ergeben.
 
 `VERIFIED` gilt für die geprüften Belegverbindungen. `OPEN` kennzeichnet unvollständige Evidenz. Technische Zähler unterscheiden offene, wartende und blockierte Fälle. Die Dateien bleiben lokal. Prüfsummen schützen den lokalen Abgleich, ersetzen aber keine unabhängige Authentisierung der Quelle.
+
+## Aussagekraft einer Slot-3-Sitzung
+
+Die [Nominierung](../../../src/ops/slot3_testnet_candidate_v1.py) prüft in der automatischen Auswahl die vollständige Rangfolge. Sie überspringt fremdbelegte Instrumente und verlangt einen geeigneten Demo-Vertrag mit beidseitig finanzierbarem [Mindestlos](../../../src/ops/slot3_demo_minimum_lot_v1.py). Der tatsächliche Rang des Demo-Kandidaten kann vom N5-Platz abweichen. Die [Bewegungs- und Kostenprüfung](../../../src/ops/portfolio_capital_reservation_budget_v1/absolute_movement_cost_v1.py) beim Einstieg bewertet die historische Amplitude zur konkreten Menge und den Kosten im vorgesehenen Horizont. Eine große Handelsspanne kann auch durch eine einzige Aufwärtsbewegung entstehen. Sie garantiert weder einen Wechsel noch einen Gewinn.
+
+Im lokalen Bericht trennt `scope_observations` die bei Eintritt in den jeweiligen Schritt gültigen Regime Bull und Bear. Pro Regime zählen nur Marks mit bestätigter Nachrechnung. Der Spitzenwert `peak` enthält die größte beobachtete Gegenbewegung relativ zum jeweils gültigen Scope-Abstand, beide Preisgrößen, die Eingangsnummer und die Börsenzeit in Millisekunden. Bei Gleichstand bleibt die erste Beobachtung erhalten. Ohne geeigneten Mark bleibt der Spitzenwert leer. Ein gemessener Wert von null bedeutet, dass es keine Gegenbewegung gab. Der Wechselzähler übernimmt das geprüfte L10-Ergebnis.
+
+Für den Test der Netto-Umkehr sind Grenzübertritt, bewerteter Plan und bestätigte Buchung getrennt auszuwerten. Die wirtschaftliche Bewertung verwendet das separat abgeglichene Sitzungsergebnis einschließlich Gebühren und Funding. Ein Kursanstieg mit gehaltener Long-Position kann positiv enden, ohne eine Umkehr zu belegen. Die Beobachtungen vergeben keinen neuen Rang, ändern keine Schwelle und starten keine Rotation.
+
+Ein [Budgetjournal](../../../src/ops/portfolio_capital_reservation_budget_v1/contract_v1.py) ohne Netto-Umkehr lässt die leere Buchungshistorie weg. Die [Diagnose](../../../src/ops/slot3_testnet_diagnostics_v1/execution.py) prüft weiterhin Einstiegsbelege, alle vorhandenen Umkehrpläne, den zur Episode gehörigen Endschluss und die abgerechneten Beträge. Bei fehlender Buchung zu einem vorhandenen Plan bleibt die Prüfung offen oder wird bei Widerspruch blockiert.
+
+## Rückstau bei veralteten Eingängen
+
+Der [Slot-3-Empfänger](../../../src/ops/slot3_demo_mark_stream_v1.py) liest den ältesten offenen Eintrag. Der [Laufzeitadapter](../../../src/ops/btc_demo_runtime_v1.py) belegt eine Ablehnung vor dem Core auf der ursprünglichen Zeile und mit einem eigenen Ereignis. Ausschließlich bei abgelaufenem Mark, Buch oder öffentlichem Kontext darf der [Host](../../../src/ops/btc_demo_bounded_host_v1.py) nach bestätigtem Abschluss dieser Zeile ohne zusätzliche Wartepause zum nächsten vorhandenen Eintrag übergehen. Dazu muss der Stream offen und störungsfrei sein. Die nächste Runde beginnt wieder mit Frist, Risiko und Abgleich. Der letzte Eintrag, ein Fehler des Kontolesers, ein unklarer Versand oder ein fehlender Schreibnachweis behalten das reguläre Warteverhalten.
+
+Die [Zeitreihenprüfung](../../../src/ops/slot3_testnet_diagnostics_v1/timeline.py) ordnet solche Ablehnungen über Originalframes, Instrument, Verbindungsgeneration, Empfangszeit, Ereigniszeit und Grund zu. Die Einträge stehen unter `rejected_inputs`. Sie führen den Scope unverändert fort und zählen weder als Halten noch als Wechsel. Ein unvollständiges Belegpaar bleibt offen. Bei doppelten oder widersprüchlichen Belegen scheitert die eindeutige Zuordnung. Auch bei vollständig belegten Ablehnungen bleibt die Preisentwicklung zwischen den ausgewerteten Marks unbekannt.
 
 ## Nulllinie und Wechselmark
 

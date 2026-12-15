@@ -1,7 +1,7 @@
 """Concrete Slot-3 Demo ports: original Core, writer, POST and GET consumers."""
 
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
+from contextlib import closing, nullcontext
 from copy import deepcopy
 from dataclasses import replace
 from datetime import datetime, timezone
@@ -16,7 +16,10 @@ from uuid import uuid4
 
 from src.ops import btc_demo_lane3_v2 as demo
 from src.ops.slot3_demo_ranked_binding_v1 import RankedDemoBoundV1
-from src.ops.btc_demo_bounded_host_v1 import validate_btc_demo_host_config_v1
+from src.ops.btc_demo_bounded_host_v1 import (
+    Slot3StaleMarkWithBacklogV1,
+    validate_btc_demo_host_config_v1,
+)
 from src.ops.full_core_live_path_composition_root_v1.current_productive_actual_venue_post_baseline_v1 import (
     EXPECTED_BASELINE_ORIGIN_MAIN_SHA,
 )
@@ -815,9 +818,32 @@ class BtcDemoRuntimeV1:
     def occupied_stream_ready_v1(self):
         return self._stream is not None
 
+    def _reject_stream_mark_v1(self, source, error):
+        from src.ops.peak_trade_public_market_data_runtime_v1.constants_v1 import (
+            PUBLIC_V1_BEST_BID_ASK_MAX_AGE_SECONDS,
+            PUBLIC_V1_MARK_PRICE_MAX_AGE_SECONDS,
+        )
+        from src.ops.slot3_demo_observation_v1 import record_stage_v1
+
+        reason = str(error)
+        record_stage_v1(self, "rejected_mark", reason=reason, source=source)
+        ready = self._stream.complete_v1("REJECTED:" + reason)
+        # Never infer progress from the error string alone. Only an aged
+        # public quote/context can yield to the next full risk/recovery cycle.
+        if (
+            ready
+            and type(error) is ValueError
+            and reason
+            in {
+                "ACQUISITION_STALE",
+                f"SLOT3_PUSH_STALE_OVER_MAX_AGE_SECONDS:{float(PUBLIC_V1_MARK_PRICE_MAX_AGE_SECONDS)}",
+                f"SLOT3_PUSH_STALE_OVER_MAX_AGE_SECONDS:{float(PUBLIC_V1_BEST_BID_ASK_MAX_AGE_SECONDS)}",
+            }
+        ):
+            raise Slot3StaleMarkWithBacklogV1(reason) from error
+
     def _stream_observation_v1(self):
         from src.ops.slot3_demo_mark_stream_v1 import Slot3DemoMarkStreamV1, bind_quote_v1
-        from src.ops.slot3_demo_observation_v1 import record_stage_v1
         from src.ops.peak_trade_public_market_data_runtime_v1.freshness_v1 import (
             classify_live_mark_price_freshness_v1,
         )
@@ -828,6 +854,7 @@ class BtcDemoRuntimeV1:
             self._stream = factory(
                 root=self.root, bound=self.bound, registration=self.registration, clock=self.clock
             )
+            self._stream.process_clock = self._observation_clock_id
         now = self.clock()
         try:
             if not (first_read and self._stream.pending) and (
@@ -871,8 +898,7 @@ class BtcDemoRuntimeV1:
             receipt["g17_sha256"] = context[1]["g17"].body_sha256
             receipt["index_sha256"] = context[1]["index"].body_sha256
         except (ValueError, TypeError, KeyError, IndexError) as exc:
-            record_stage_v1(self, "rejected_mark", reason=str(exc), source=receipt)
-            self._stream.complete_v1("REJECTED:" + str(exc))
+            self._reject_stream_mark_v1(receipt, exc)
             raise
         return observation, producer, receipt, quote, context
 
@@ -1028,8 +1054,7 @@ class BtcDemoRuntimeV1:
             try:
                 bind_quote_v1(quote, market_context, now=self.clock())
             except ValueError as exc:
-                record_stage_v1(self, "rejected_mark", reason=str(exc), source=source)
-                self._stream.complete_v1("REJECTED:" + str(exc))
+                self._reject_stream_mark_v1(source, exc)
                 raise
             from src.ops.p5_productive_layered_core_authority_seam_v1.occupied_mark_state_v1 import (
                 read_occupied_scope_mark_snapshot_v1,
@@ -1059,8 +1084,15 @@ class BtcDemoRuntimeV1:
             excluded = self._exclude_early_mark_v1(quote, episode, request.proof)
             if excluded is not None:
                 return excluded
-            record_stage_v1(self, "core_input", cycle=observation.cycle_id, source=source)
-        with self._occupied_capture_scope_v1():
+            from src.ops.slot3_demo_observation_v1 import measure_occupied_v1
+
+            record_stage_v1(
+                self, "core_input", cycle=observation.cycle_id, source=source, timing_version=1
+            )
+        with (
+            self._occupied_capture_scope_v1(),
+            measure_occupied_v1(self) if stream_mode else nullcontext() as timing,
+        ):
             result = invoke_occupied_lane_governed_cycle_n1_consumer_v1(
                 {"LANE_3": pair},
                 origin_main_sha=self.config["repository_sha"],
@@ -1101,6 +1133,7 @@ class BtcDemoRuntimeV1:
                 status=result.first_genuine_blocker or "OCCUPIED",
                 source_ref=source,
                 occupied=True,
+                timing=timing,
                 reasons=[result.first_genuine_blocker] if result.first_genuine_blocker else [],
             )
         if result.position_management_reversal is None:

@@ -26,6 +26,10 @@ from src.ops.canonical_durable_authorization_lifecycle_and_revocation_v1.atomic_
 SLOT3_EVENT_CONFIG = "btc_demo_bounded_host_preparation.v2"
 
 
+class Slot3StaleMarkWithBacklogV1(ValueError):
+    """A stale public input was durably rejected and another row is pending."""
+
+
 @dataclass(frozen=True)
 class BtcDemoHostStartV1:
     session_id: str
@@ -200,10 +204,12 @@ def _run_bound_v1(runtime, operator_start, config, clock, sleep):
                 raise ValueError("BTC_DEMO_BOUNDED_HOST_START_CHANGED")
         while clock() < deadline:
             started = clock()
+            next_mark_ready = False
             try:
                 result = runtime.step_v1()
                 save(result["status"], result=result)
             except (ValueError, RuntimeError, OSError, TimeoutError) as exc:
+                next_mark_ready = type(exc) is Slot3StaleMarkWithBacklogV1
                 # The original state decides what can be retried. No grant,
                 # hold, cursor, quantity or budget is reset on this path.
                 save(
@@ -216,8 +222,11 @@ def _run_bound_v1(runtime, operator_start, config, clock, sleep):
             if now < deadline and not (
                 config["schema"] == SLOT3_EVENT_CONFIG
                 and runtime.occupied_stream_ready_v1()
-                and previous["status"]
-                in {"OCCUPIED", "WAITING_FOR_DEMO_MARK", "AWAITING_CONFIRMED_NET_REVERSAL"}
+                and (
+                    next_mark_ready
+                    or previous["status"]
+                    in {"OCCUPIED", "WAITING_FOR_DEMO_MARK", "AWAITING_CONFIRMED_NET_REVERSAL"}
+                )
             ):
                 sleep(min(config["processing_poll_seconds"], deadline - now))
         save("CLOSING_SESSION")

@@ -210,7 +210,17 @@ def sequence(s, timeline):
     for plan in s.events:
         if plan["stage"] == "reversal_plan_bound":
             reversal_plans.setdefault(plan["envelope"], []).append(plan)
-    booked = s.state["live_net_reversal_bookings"].get(rid, [])
+    # The budget journal omits an empty history. A present series must still
+    # belong to this session's only reservation and contain actual bookings.
+    history = s.state.get("live_net_reversal_bookings", {})
+    require(
+        type(history) is dict
+        and (
+            not history or (set(history) == {rid} and type(history[rid]) is list and history[rid])
+        ),
+        "REVERSAL_HISTORY",
+    )
+    booked = history.get(rid, [])
     for record in booked:
         oid = record["envelope_digest"]
         attempts = reversal_plans.get(oid, [])
@@ -262,6 +272,7 @@ def sequence(s, timeline):
             and plan["repository_sha"] == s.revision
             and plan["envelope"]["envelope_digest"] == receipt["close_envelope_digest"]
             and plan["plan_digest"] == receipt["plan_digest"]
+            and receipt["reservation_id"] == rid
             and reservation["state"] == "RELEASED",
             "CLOSE_PLAN",
         )
@@ -378,6 +389,7 @@ def execution(s, timeline):
     opening = None
     openings = {}
     transitions = []
+    reversals = []
     for kind, oid, parent, record, rid, link in sequence(s, timeline):
         require(oid not in used, "REUSED_ORDER")
         used.add(oid)
@@ -386,6 +398,7 @@ def execution(s, timeline):
         elif kind == "reversal":
             require(parent["sequence"] > transitions[-1][0], "REVERSAL_SEQUENCE")
             transitions.append((parent["sequence"], oid))
+            reversals.append(record)
         item = dict(
             kind=kind, envelope=oid, cycle=parent["cycle"] if parent else None, confirmed=False
         )
@@ -484,6 +497,11 @@ def execution(s, timeline):
             elapsed = b["booking_observed_monotonic_ns"] - attempt["socket_call_monotonic_ns"]
             require(elapsed >= 0, "MONOTONIC_CLOCK")
         if parent is not None:
+            if "timing" in parent:
+                item.update(
+                    booking_process_clock=b["booking_process_clock"],
+                    booking_observed_monotonic_ns=b["booking_observed_monotonic_ns"],
+                )
             for field in ("first_fill_ms", "full_fill_ms"):
                 delta_ms = b[field] - parent["event_ms"]
                 item["exchange_mark_to_" + field] = delta_ms if delta_ms >= 0 else None
@@ -524,7 +542,6 @@ def execution(s, timeline):
     if s.gaps:
         return result
     receipt = s.control["close_receipt"]
-    reversals = s.state["live_net_reversal_bookings"].get(receipt["reservation_id"], [])
     net = sum((number(x["net_result_usdc"]) for x in reversals), number(receipt["net_result_usdc"]))
     summary = s.progress["result"]["session_result"]
     require(
