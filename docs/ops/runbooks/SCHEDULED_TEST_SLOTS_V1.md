@@ -228,6 +228,15 @@ bleiben die bisherigen Regeln für Abschlussprüfung und Wiederaufnahme maßgebl
 
 ## Funding beim Erststart von Paper 5
 
+Der [Funding-Vertrag für Paper 5](../specs/PAPER_SLOT5_FUNDING_V1.md) beschreibt
+die Bindung von N5, Auftrag, eigenem öffentlichen WebSocket, GETs, Konto,
+DDO und Lernprüfung. Bei neuen eigenständigen Perpetual-Sitzungen prüft
+Paper 5 zuerst den Funding-GET. Der WebSocket für Slot 5 vergleicht in
+der Sitzung reguläre GETs. In der Vorbereitung darf er ausschließlich
+einen bereits zulässigen zweiten Versuch zeitlich steuern. Die separate
+Bestätigung für Paper 5 fehlt im Betrieb. Der Zusatzabruf bleibt gesperrt.
+Die Freigabe eines anderen Slots hat keine Wirkung auf diesen Vertrag.
+
 Bei neu vorbereiteten Perpetuals von Paper 5 bindet die Kontoeröffnung den
 SHA-256-Wert des Empfangsprotokolls an die Sitzung und ihre N5-Auswahl.
 Die erste Marktaufnahme fordert weiterhin alle Quellen an. Ein gültiger

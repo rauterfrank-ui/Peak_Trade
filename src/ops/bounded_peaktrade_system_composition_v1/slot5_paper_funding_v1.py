@@ -1,5 +1,6 @@
 """Session-local funding receipt selection for independent Slot 5 Paper."""
 
+from contextlib import contextmanager
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -72,8 +73,9 @@ def _prepared(root, config, slot):
 
 class Slot5FundingSelection(FundingSelection):
     def validate(self, slot, now, mark_request):
-        self.current.validate(self.session, slot, now, mark_request)
-        self.selected.validate(self.session, slot, now)
+        with _slot5_errors():
+            self.current.validate(self.session, slot, now, mark_request)
+            self.selected.validate(self.session, slot, now)
         if (
             not isinstance(slot, IndependentSlot5PaperV1)
             or slot.lane_id != "LANE_5"
@@ -98,6 +100,17 @@ class Slot5FundingSelection(FundingSelection):
         return dict(super().evidence(), lane="LANE_5")
 
 
+@contextmanager
+def _slot5_errors():
+    """Keep the original calculation and exception types for non-lane-specific failures."""
+    try:
+        yield
+    except ValueError as exc:
+        if str(exc).startswith("SLOT2_FUNDING_"):
+            raise ValueError("SLOT5_" + str(exc).removeprefix("SLOT2_")) from exc
+        raise
+
+
 class Slot5FundingReader(Slot2FundingReader):
     def __init__(self, session, slot):
         if (
@@ -110,17 +123,45 @@ class Slot5FundingReader(Slot2FundingReader):
         self.slot = slot
         self.latest = None
         self._opening = None
+        self._strict = False
+
+    def restore(self, root, now):
+        if root.name != self.session or root.resolve() != root:
+            raise ValueError("SLOT5_FUNDING_ARCHIVE_SCOPE_MISMATCH")
+        with _slot5_errors():
+            super().restore(root, now)
 
     def prepare_initial(self, root, config):
-        if PIN in config.get("paper_account_opening", {}):
+        pointer = config.get("paper_account_opening", {})
+        if "slot2_prepared_funding_v1" in pointer or (
+            "slot5_prepared_funding_v1" in pointer and PIN not in pointer
+        ):
+            raise ValueError("SLOT5_FUNDING_PIN_MISMATCH")
+        if PIN in pointer:
             if self.latest is not None or self._opening is not None or root.name != self.session:
                 raise ValueError("SLOT5_FUNDING_ALREADY_ACTIVE")
-            self._opening = _prepared(root, config, self.slot)
+            from . import slot5_paper_opening_v1 as opening
+
+            self._strict = opening.PIN in config["paper_account_opening"]
+            if self._strict:
+                from .zkp_paper_market_v1 import load_paper_liquidity_policy_v1
+
+                policy = load_paper_liquidity_policy_v1(Path(__file__).resolve().parents[3])
+                self._opening = opening.read_prepared(root, config, self.slot, policy)
+            else:
+                self._opening = _prepared(root, config, self.slot)
 
     def choose(self, observations, bodies, now):
         # Preparation is never installed as ongoing session history.
         opening, self._opening = self._opening, None
-        result = super().choose(observations, bodies, now)
+        if (
+            self._strict
+            and opening is None
+            and observations["mark"].pretrade_decision_id == self.session + ":0:mark"
+        ):
+            raise ValueError("SLOT5_FUNDING_ALREADY_CONSUMED")
+        with _slot5_errors():
+            result = super().choose(observations, bodies, now)
         if opening is None:
             return result
         prior, at = opening
@@ -130,7 +171,20 @@ class Slot5FundingReader(Slot2FundingReader):
             or current.received < at
         ):
             raise ValueError("SLOT5_FUNDING_START_SCOPE")
-        if current.received - current.event_ms / 1000 <= 180:
+        if self._strict:
+            from .slot5_paper_opening_v1 import check_terms, stale_at
+
+            check_terms(current, now)
+            if current.event_ms == prior.event_ms and current.terms() != prior.terms():
+                raise ValueError("SLOT5_FUNDING_CONFLICT")
+            if not stale_at(current, current.received):
+                if stale_at(current, now):
+                    raise ValueError("SLOT5_FUNDING_START_EXPIRED")
+                return None
+            if prior.received >= current.received or stale_at(prior, now):
+                raise ValueError("SLOT5_FUNDING_PREPARATION_EXPIRED")
+            check_terms(prior, now)
+        elif current.received - current.event_ms / 1000 <= 180:
             return None
         choice = Slot5FundingSelection(self.session, self.slot.native_id, current, prior)
         choice.validate(self.slot, now, observations["mark"].pretrade_decision_id)
@@ -164,6 +218,11 @@ def verify_initial(root, profile):
     from src.ops.ranked_slot_run_source_v1 import read_recorded_paper_slot_v1
 
     cfg = profile["ranked_config"]
+    from . import slot5_paper_opening_v1 as opening
+
+    opening.verify_opening(root, profile)
+    if opening.PIN in cfg.get("paper_account_opening", {}):
+        return
     if PIN not in cfg.get("paper_account_opening", {}):
         if PROOF in profile:
             raise ValueError("SLOT5_FUNDING_PIN_MISSING")
