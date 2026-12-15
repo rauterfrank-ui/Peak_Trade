@@ -1,29 +1,23 @@
 ---
 docs_token: DOCS_TOKEN_PAPER_SLOT2_FUNDING_V1
-status: preparation_and_initial_handoff_offline
+status: paper2_funding_websocket_offline
 authority: NONE
 runtime_authorization_effect: NONE
 ---
 
 # Paper Slot 2 · Funding vor dem Start und während der Sitzung
 
-**Phase 3B, Offline-Stand vom 15.12.2026.** Ausgangsstand des Entwurfs
-`0bafc5cb5512dfd6844ff03738dd97513a66bf5d`. Diese Spezifikation beschreibt
+**Phase 3C, Offline-Stand vom 15.12.2026.** Ausgangsstand für 3C ist Main
+`f66d35b5445dbc75df947aa33b17b139e85dff25` mit den Phasen 3A und 3B.
+Diese Spezifikation beschreibt
 den umgesetzten Umfang und die offenen Arbeiten für `LANE_2` auf `PAPER_EXCHANGE`. Sie aktiviert keinen Dienst.
 Verbindlich bleiben die vorhandenen Owner im [Master Runbook](../../runbooks/canonical/PEAK_TRADE_MASTER_RUNBOOK.md)
 und die [Betriebsgrenzen](OPERATING_MODE_LEARNING_BOUNDARIES_V1.md).
 
-**Entscheidungsvorschlag.** Slot 2 prüft das Funding des von N5 gewählten
-Instruments, bevor er die übrigen kurzlebigen Marktdaten anfordert. Ein
-eigener öffentlicher WebSocket kann eine neue Prüfung anstoßen. Für die
-Zulassung bleibt zunächst ein nachgewiesener öffentlicher GET erforderlich.
-Die simulierte Abrechnung verbraucht eine dritte, fachlich andere Information,
-den realisierten Satz zur jeweiligen Fälligkeit.
-
-Phase 3A umfasst die isolierte REST-Vorprüfung mit kontrollierter Wiederholung. Der WebSocket folgt nach einem
-getrennten Offline-Nachweis. So lässt sich messen, ob er gegenüber einer
-reinen REST-Vorprüfung weniger abgebrochene Starts bei gleicher Datenqualität
-und vertretbarer Abrufzahl ermöglicht.
+**Zuordnung.** Der öffentliche Funding-WebSocket gehört ausschließlich
+zu Paper 2. Er liefert Hinweise zur Aktualität. Die Zulassung benötigt
+weiterhin den belegten GET. Für den Kontoeffekt zählt der realisierte
+Satz zur Fälligkeit. Die genaue Zuordnung steht in Phase 3C.
 
 ## Umgesetzt in Phase 3A
 
@@ -49,7 +43,7 @@ behalten ihre bisherigen Pfade. Das Instrument kommt aus der geprüften Auswahl.
    liest die ursprüngliche absolute Frist direkt aus dem lokalen Auftragsjournal
    im Lesemodus. Er verlangt den eigenen Auftrag in `PREPARING`, dessen Revision,
    Konfiguration und gültiges Startfenster. Er überprüft den Betreiberstopp
-   und den Kill Switch. Vor und nach einmalig zwei Sekunden Wartezeit müssen
+   und den Kill Switch. Vor und nach mindestens zwei Sekunden Wartezeit müssen
    N5-Zulassung, Startfenster und Abrufbudget weiter gelten.
 4. Ein Zusatzabruf erfordert die betriebliche Bestätigung, dass alle relevanten
    Funding-Abrufe über dieselbe ausgehende IP diesem Empfänger unterliegen.
@@ -131,6 +125,85 @@ Wiederaufnahme. Er prüft die Trennung von Eingangs- und Verwendungshash,
 die zwölf übrigen Quellen und die Abweisung manipulierter Belege. Ein
 regulärer Betrieb auf dem Empfänger ist damit noch nicht nachgewiesen.
 
+## Phase 3C · Öffentlicher Funding-WebSocket ausschließlich für Paper 2
+
+**Geltung.** Der [WebSocket-Leser](../../../scripts/ops/slot2_funding_ws_v1.py)
+gehört ausschließlich zur geplanten Einzelsitzung `scheduled-<Run-ID>-s2`
+des lokalen Standardempfängers. Er verwendet `wss://wseea.okx.com/ws/v5/public`
+mit genau einem Abo für `funding-rate` und die von N5 gewählte native ID.
+Keine Anmeldung, kein privater Kanal, keine Orders. Keine Verbindung zu
+Shadow 1 oder 4, Paper 5 oder Testnet 3. Keine feste Instrumentenliste.
+Der Dienst liest das Auftragsjournal ausschließlich zur Zuordnung.
+Die Prüfung des Zusatzbudgets verbleibt beim vorhandenen Scheduler-Prüfer.
+
+### Kausale Kette
+
+1. **Auftrag.** Der Empfänger prüft GitHub-Lauf, Revision, Zeitfenster und
+   N5-Zuordnung. Der Leser bindet Sitzung, `PAPER_EXCHANGE`, `LANE_2`,
+   Auswahl, Instrument und Profil an dieselbe Journalzeile. Ein Auswahlwechsel
+   erzeugt keine automatische Umbuchung. Lieferkontrakte bleiben außerhalb.
+2. **Vorbereitung.** Zuerst gilt der reguläre GET. Nur nach einem isolierten
+   Altersfehler und bestätigtem Zusatzbudget öffnet `Slot2Opening.collect`
+   in `PREPARING` eine Verbindung der Phase `prepare`. Ohne Bestätigung
+   endet dieser Versuch vor Abo und Wiederholung. Eine dynamische IP ist
+   zulässig. Die Exklusivität des ausgehenden Zugangs bleibt vor Ort ungeklärt.
+   Ein Passwort oder eine feste IP belegt diese Exklusivität nicht.
+3. **Zeitpunkt der Wiederholung.** Mindestens zwei Sekunden abwarten.
+   Ein gültiger neuer Hinweis kann die Wartezeit danach beenden. Ist nur
+   ein überalterter Stand bekannt, wartet der Leser in Schritten bis zwei
+   Sekunden auf eine Aktualisierung, mit einem lokalen Wartebudget von
+   insgesamt 90 Sekunden. Dabei prüft er die ursprünglichen Grenzen erneut.
+   Bei fehlendem Signal, Verbindungsfehler oder ausgeschöpfter Wartezeit
+   bleibt der zeitgesteuerte Versuch möglich. Ein Stopp, abgelaufene
+   Zulassung oder belegtes Budget sperrt ihn. Vor dem zweiten GET schließt
+   das Abo. Die endgültige Prüfung bleibt beim GET. Kein dritter Versuch.
+4. **Sitzung.** Nur mit dem gebundenen Profil aus 3B öffnet der
+   [Treiber](../../../scripts/ops/run_zkp_lane1_paper_v1.py) in `STARTING`
+   für `run` oder `resume` jeweils eine neue Verbindung. Das gilt auch
+   ohne Freigabe des Zusatzabrufs. Die bisherigen Leser entscheiden über
+   Aufnahme 0 und die folgenden Abrufe. `ObservedReader.choose` vergleicht
+   den letzten rechtzeitig bekannten Hinweis mit dem tatsächlich empfangenen
+   GET. Ein neuerer Hinweis bleibt für einen späteren Abruf vorgemerkt.
+   Ein Ausfall beendet die Beobachtung dieser Generation. Der normale
+   GET-Pfad läuft weiter. Keine Wiederverwendung einer alten Verbindung.
+5. **Verbrauch.** Die Instrumentenkarte und der simulierte Fill behalten
+   ihre eigenen Fristen. Bei Fälligkeit gilt ausschließlich Abschnitt 6.
+   Erst nach Buchung und Rücklesen für die bisherige Position kommt die
+   Umkehr infrage. Der Empfänger prüft den Abschluss und die Startauswahl
+   vor der getrennten Lernzulassung gemäß Abschnitt 7.
+
+### Semantische Kette und Rücklesen
+
+| Beleg oder Feld | Bedeutung und Grenze |
+|---|---|
+| `scope`, `generation` | Schema `paper2.funding_hint.v1`, Run-ID, Revision, N5-Übergang, Auswahl-ID und Digest, Konfigurationsdigest, Sitzung, Phase, Lane, Oberfläche, 7.200 s, native und kanonische ID, Typ, Quote, Settlement, Endpunkt und Kanal. Jede Verbindung erhält eine eigene Generation mit `authority=NONE`. |
+| `subscription.json` | Abo-Rohtext, OKX-Verbindung, Empfangszeit und Scope. Erst die passende Bestätigung für Kanal, Instrument und Generation öffnet den Eingang. |
+| `event-<ts>.json` | Rohtext und Hashbezug zum Abo. `ts` und Periodengrenzen in Unix-ms, `received_ns` als lokale Unix-ns. `known_ns` im Verweis bezeichnet die Kenntnis nach dem Rücklesen. Höchstens 180 s ab Börsenzeit und 15 s ab Empfang, stets vor Fälligkeit. Ein Duplikat erneuert keine Frist. Widerspruch bei gleichem Zeitstempel beendet die Beobachtung. |
+| `slot2-retry.json` | Im zweiten Vorbereitungsordner. Verknüpft Ablehnungsbeleg, Entscheidung, gegebenenfalls Hinweis und geplante GET-ID. `FRESH_WS_HINT` oder `TIMER_FALLBACK` erklärt den Anlass. Erst `receipts.json` mit derselben ID und den Originalbytes belegt den Abruf. |
+| `comparison-<ts>.json` | `current` identifiziert den aktuellen GET, `selected_get` den vom Leser gewählten GET. `CAUGHT_UP` bedeutet ausschließlich GET-Zeitstempel ≥ Push-Zeitstempel. `GET_BEHIND` bedeutet älter. Beides sagt nichts über Ratengleichheit, Marktzulassung, Fill oder Gewinn aus. |
+| `end.json` | Abschluss der Beobachtung mit höchstem Zeitstempel und gegebenenfalls Fehlerklasse. Ein fehlender Abschluss bleibt ungeklärt. Daraus folgt keine Freigabe. |
+
+Die WebSocket-Belege liegen unter `<S>-funding-ws/<Generation>` neben
+der Sitzung. Vor Zuordnung des Hinweises werden Abo, Ereignis, SHA-256,
+Generation, Instrument und Zeitpunkt zurückgeprüft. Der Vergleich wird
+außerhalb des Handelspfads geschrieben. Es wird nur der jüngste Hinweis
+vorgemerkt. Fehlende Vergleiche bleiben offen. Die WebSocket-Dateien sind
+Diagnosebelege und gehören weder in die Bilanz noch in das Lernarchiv.
+Eine Meldung mit `settFundingRate` oder `settState` genügt nie als
+Realisierungsnachweis. Ein Push löst keinen zusätzlichen Poll, Fill,
+Positionswechsel oder Lernlauf aus.
+
+**Abnahme.** Die [Offline-Prüfung](../../../tests/ops/test_slot2_funding_ws_v1.py)
+deckt getrennte Aufträge, verspätete und widersprüchliche Nachrichten,
+Manipulation, Abbruch, Zeitablauf, GET-Auswahl und Wiederaufnahme ab.
+Für Long und Short wurde ein fehlender Abrechnungssatz trotz Push mit
+`FUNDING_WAIT` beantwortet. Erst der historische Satz führte zu
+`FUNDING_BOOKED` und nach Rücklesen zur Umkehr. Eine offene Position
+blieb bei der Lernvorprüfung ohne abgeschlossene Episode. Ein öffentlicher
+EU-Formatabruf am 15.12.2026 bestätigte Abo und ein verarbeitbares Beispiel.
+Das belegt weder die ständige Verfügbarkeit aller Felder noch einen
+erfolgreichen Scheduler-Lauf oder einen Vorteil gegenüber dem bisherigen Pfad.
+
 ## 1. Was im untersuchten Lauf tatsächlich passiert ist
 
 Am 14.12.2026 wies N5 dem Auftrag `scheduled-49335646858-s2` auf Revision
@@ -160,9 +233,9 @@ Börsenstand bereits 183,0061 s alt. Ein Empfangsalter knapp über 180 s
 wurde abgewiesen. Die Probe betraf die Marktbindung, nicht einen Fill.
 Die Originale blieben unverändert.
 
-## 2. Bestehende Kette und geplante Eingriffspunkte
+## 2. Historischer Ausgangspunkt und Ziel der Erweiterung
 
-| Schritt | Auf dem geprüften Main | Geplante Ergänzung ausschließlich für Paper 2 |
+| Schritt | Vor 3A auf `0bafc5cb5` | Ziel für Paper 2, Umsetzungsstand siehe 3A bis 3C |
 |---|---|---|
 | Auftrag und Auswahl | [Empfänger](../../../scripts/ops/scheduled_test_slots_v1/host.py) und [Einzelstarter](../../../scripts/ops/slot2_paper_v1.py) prüfen Revision, Sitzung, N5-Auswahl, Budget und Instrument. | Nach gültiger Auswahl den Kontrakttyp und den lokalen Funding-Kontext festlegen. Der Funding-Leser kann kein Instrument auswählen oder ersetzen. |
 | Vorbereitung | [Bindungsproducer](../../../scripts/ops/prepare_ranked_paper_entry_v1.py) prüft die Aufnahme vor Eröffnungskonto, Reconciliation, Cap24 und `slot-gebunden.json`. | Funding vorprüfen. Erst bei zulässigem Stand das vollständige Marktbild fertigstellen. Konto und Cap24 weiterhin ausschließlich im bisherigen Pfad erzeugen. |
@@ -220,8 +293,8 @@ eine eigene Versionskennung im gebundenen Profil.
 | Auswahl | Aktueller GET und gegebenenfalls Kandidat mit beiden Originalreferenzen, Grund, tatsächlich verwendeter Hash, Fristen, Prüfzeit und Ergebnis. Die Mark-Referenz des aktuellen Abrufs muss zur selben Aufnahme gehören. |
 | Abrechnung | Eigene Referenzen für Historie, `realizedRate`, Fälligkeit, bestätigte Mark-Kerze, vor Fälligkeit gebundene Position, Kontraktgröße, Währung, Buchungs-ID und rückgelesenen Kontodigest. |
 
-Für den geplanten öffentlichen OKX-EU-Kanal [funding-rate](https://my.okx.com/docs-v5/en/#public-data-websocket-funding-rate-channel)
-gibt OKX 30 bis 90 Sekunden zwischen Meldungen an. Der Kanal ist zunächst
+Für den öffentlichen OKX-EU-Kanal [funding-rate](https://my.okx.com/docs-v5/en/#public-data-websocket-funding-rate-channel)
+gibt OKX 30 bis 90 Sekunden zwischen Meldungen an. Der Kanal ist
 ein Hinweis auf einen neuen Stand. Eine Push-Nachricht lässt sich im
 [heutigen GET-Vertrag](../../../src/ops/bounded_peaktrade_system_composition_v1/paper_market_liquidity_v1.py)
 nicht als HTTP-Antwort ausgeben. Die [aktuelle Rate](https://my.okx.com/docs-v5/en/#public-data-rest-api-get-funding-rate)
@@ -277,8 +350,8 @@ Liegt die nächste Fälligkeit in 3 s, endet die Verwendung bereits davor.
    den GET genau einmal unter der ursprünglichen Capture-ID verwenden.
    Jeder Eingang behält seine eigene Empfangszeit. Die übrigen Quellen einschließlich Historie, FX, G17, C1,
    Buch und Mark vollständig prüfen.
-2. **Begrenzte Wiederholung.** Für den ersten Offline-Versuch ist genau
-   ein zusätzlicher Versuch vorgeschlagen, nur während der Vorbereitung
+2. **Begrenzte Wiederholung.** Bei einem isolierten Altersfehler ist höchstens
+   ein zusätzlicher Versuch zulässig, nur während der Vorbereitung
    und vor den ersten Konto- oder Bindungsschreibvorgängen. Voraussetzung
    ist ein eindeutig isolierter Altersfehler bei sonst gültigen Funding-Daten.
    Dafür zunächst den GET, die Identität und die Konditionen prüfen.
@@ -311,7 +384,7 @@ Liegt die nächste Fälligkeit in 3 s, endet die Verwendung bereits davor.
    einschließlich GET, Mark, Empfangsprotokoll und Kontoeröffnung über ihre
    Hashes an den neuen Profilstand binden. Die historische Kennung
    `<Sitzung>-opening-<Zeit>` ist keine reguläre Poll-ID des Slot-2-Lesers.
-   Eine neue, versionierte Kennung muss die Sitzung eindeutig tragen.
+   Die neue Kennung aus 3A trägt die ursprüngliche Sitzung.
    Keine Umbenennung alter Originale. Als Bindung nur den erfolgreichen,
    unveränderlichen Versuch zulassen.
 5. **Start.** Eigene vollständige Aufnahme 0 einschließlich aktuellem GET.
@@ -346,8 +419,8 @@ Sperre unveränderlich veröffentlichen und unmittelbar zurücklesen. Ein
 identischer erneuter Schreibversuch liefert denselben Beleg. Abweichender
 Inhalt unter derselben Identität, fremde Pfade, Links, unerwartete
 Generationen oder nicht abgeschlossene Schreibvorgänge sperren die
-Übernahme. Eine zusätzliche Ablage für WebSocket-Beobachtungen muss
-vor dem Anschluss mit dem Archivleser geprüft werden. Keine Erweiterung
+Übernahme. WebSocket-Beobachtungen bleiben gemäß Phase 3C außerhalb
+des Konto- und Lernarchivs. Keine Erweiterung
 der zulässigen Konto- oder Lernquellen allein durch Dateiexistenz.
 
 ### Laufende Sitzung
@@ -441,8 +514,12 @@ Slippage steckt bereits im Fillpreis.
   Kalibrierung. Buchungen, Kosten, simulierte Margin und Kapitalstunden
   bleiben getrennt. Weder eine Reserve noch eine WebSocket-Meldung erhöht
   den gemessenen Kontogewinn.
-- Der Entwurf ändert keine Lernfenster und schreibt weder LearningState
-  noch GVEF-, Optimierungs- oder Apply-Entscheidungen.
+- Die Trennung folgt dem Learning Master Runbook §§ 3, 4, 18, 22 und 25.
+  Die ursprüngliche Entscheidung bleibt an den damaligen DDO-Beleg
+  gebunden. Messung, Attribution, LearningState, Optimierungsuniversum
+  und GVEF-Rückkopplung behalten ihre bisherigen Zulassungen und Fenster.
+  Der Funding-Kanal liefert weder einen Reality-Gap-Vergleich noch eine
+  Modelländerung oder Apply-Freigabe.
 
 | Offline-Abnahme für den künftigen Pfad | Erwartung |
 |---|---|
@@ -457,6 +534,7 @@ Slippage steckt bereits im Fillpreis.
 
 Die [bestehenden Slot-2-Tests](../../../tests/ops/test_slot2_paper_v1.py)
 und der [Test zur Umkehr nach Abrechnung](../../../tests/ops/test_slot2_paper_funding_switch.py)
-sichern den Ausgangsstand. Offen bleiben die Prüfung der tatsächlichen Netzbelegung,
-der WebSocket einschließlich des realen EU-Nachrichtenformats,
-die weiteren Abnahmefälle und ein regulärer Lauf über eine Fälligkeit. Diese Spezifikation erteilt keine Startfreigabe.
+sichern den Ausgangsstand. Offen bleiben die Bestätigung der Netzbelegung
+und der Nachweis im regulären Betrieb über eine Fälligkeit bis zu einer
+abgeschlossenen, tatsächlich zugelassenen Episode. Diese Spezifikation
+erteilt keine Startfreigabe.

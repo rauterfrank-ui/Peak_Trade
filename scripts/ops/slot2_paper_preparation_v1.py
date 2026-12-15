@@ -163,21 +163,28 @@ class Slot2Opening:
             and not (folder / "paper-opening-source.json").exists(),
             "SLOT2_OPENING_ALREADY_ATTEMPTED",
         )
+        retry = None
         for attempt in (1, 2):
             stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
             label = self.target.name + ":slot2-v1-opening-" + stamp
             output = folder / ("opening-market-" + stamp)
             self.guard(extra=attempt == 2)
             output.mkdir(mode=0o700)
+            if retry is not None:
+                from scripts.ops.slot2_funding_ws_v1 import save_retry
+
+                save_retry(output, retry, label)
+                self.guard(extra=True)
             try:
                 market = capture(policy, label=label, output=output, slot=self.slot)
             except StaleFunding:
                 if attempt == 2:
                     raise
                 self.guard(extra=True, wait=2)
-                start = monotonic()
-                sleep(2)
-                require(monotonic() - start >= 2, "SLOT2_OPENING_RETRY_TOO_EARLY")
+                from scripts.ops.slot2_funding_ws_v1 import observe, wait_for_retry
+
+                with observe(self.target, self.config, self.slot, "prepare") as hints:
+                    retry = wait_for_retry(hints, output, self.guard, self.clock, sleep, monotonic)
                 continue
             self.verify(output, market)
             return output, market
