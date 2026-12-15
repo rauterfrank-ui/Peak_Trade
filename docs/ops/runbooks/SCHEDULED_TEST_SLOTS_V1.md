@@ -161,6 +161,38 @@ Eine historische Beobachtung belegt keinen aktuellen Nullbestand. Der separate
 Rotationsprüfer, die Kapitalzustände, der Kill Switch und die Zulassungen zu A
 und B bleiben unverändert. Kein automatischer Start.
 
+## Marktdatenprozess von Shadow 1 prüfen
+
+Beim regulären [Shadow-1-Start](../specs/SHADOW_SLOT1_WS_V1.md) verwaltet der
+Einzelstarter den öffentlichen REST-Prozess. Der Prozess benötigt keinen
+zusätzlichen Dienst. Für die spätere Prüfung pro Sitzung die Aufnahmeordner
+nach Anforderungszeit ordnen und die Generation sowie die Abrufnummern in
+`request-timing.json` vergleichen. Bei stabiler Verbindung steigt die Nummer
+auch über die Aufnahmegrenzen hinweg. Nach einem verworfenen Zeitfenster muss
+eine neue Generation vorliegen. Die Startdauer je Generation separat auswerten.
+Ein Ablauf vor der Bereitschaft erscheint als Transportfehler ohne Marktaufnahme.
+Die bisherige Gültigkeit von Mark, Index, Buch und Funding sowie die
+Lernzulassung ergeben sich weiterhin aus den Originalbelegen.
+
+## Funding für Shadow 1
+
+Der Empfänger setzt nur beim Start von Slot 1 `--funding-websocket`. Die
+[Zuordnung](../specs/SHADOW_SLOT1_WS_V1.md) folgt der aktuellen N5-Auswahl.
+Die vier Marktkanäle werden dadurch nicht aktiviert. Der reguläre öffentliche
+GET bleibt maßgeblich. Eine gesperrte Vorprüfung erlaubt keinen Wiederholungsabruf.
+
+Nach Ende der Sitzung im zugehörigen Vorstartverzeichnis
+`shadow1-funding-ws.json` prüfen. Bei einem Lieferfuture entfällt die Probe.
+Für einen Vergleich `verify_comparison` aus dem
+[Prüfer](../../../src/ops/shadow_slot1_funding_ws_v1.py) mit der ursprünglichen
+Sitzungsbindung, dem Evidence-Verzeichnis und der Datei verwenden. Die Prüfung
+liest Original-GET und Empfangsbeleg erneut. Nur gleiche Fälligkeit und
+Ereigniszeit erlauben die Aussage `MATCH` oder `CONFLICT` über die drei Raten.
+`GET_NEWER`, `WS_NEWER` und `DIFFERENT_PERIOD` bezeichnen unterschiedliche
+Zeitstände. Eine fehlende Probe, `NO_CAPTURE`, `NO_VALID_PUSH`,
+`NO_SUBSEQUENT_GET` oder `UNVERIFIED` lassen den Vergleich offen. Keiner
+dieser Befunde verändert den Auftragsstatus, das Portfolio oder die Lernzulassung.
+
 ## Funding für Paper 2
 
 Die [eigenständige Funding-Versorgung von Paper 2](../specs/PAPER_SLOT2_FUNDING_V1.md)

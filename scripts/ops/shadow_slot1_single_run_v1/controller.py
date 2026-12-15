@@ -288,7 +288,7 @@ class Slot1Control:
             )
             raise
 
-    def start(self, operator, approval, *, websocket=False):
+    def start(self, operator, approval, *, websocket=False, funding_websocket=False):
         require_nonlive_write_paths_v1(self.control, self.state)
         if websocket:
             from src.ops.shadow_slot1_ws_v1 import require_ws_environment
@@ -376,8 +376,14 @@ class Slot1Control:
                     os.environ, GIT_WORK_TREE=str(runner.REPO), **{observer.REAL_NETWORK_ENV: "1"}
                 )
                 from src.ops.shadow_slot1_ws_v1 import slot1_ws_scope
+                from src.ops.shadow_slot1_funding_ws_v1 import funding_scope
+                from src.ops.shadow_slot1_market_worker_v1 import market_scope
 
-                with slot1_ws_scope(bound, websocket):
+                with (
+                    market_scope(bound, self.evidence),
+                    slot1_ws_scope(bound, websocket),
+                    funding_scope(bound, self.evidence, attempt, funding_websocket),
+                ):
                     result = observer.run_productive_wallclock_session_v1(
                         prereg=prereg,
                         go=go,
@@ -429,6 +435,11 @@ def main(argv=None):
         action="store_true",
         help="Nur Slot 1 über öffentliche Mark-, Buch-, Index- und Tickerkanäle",
     )
+    launch.add_argument(
+        "--funding-websocket",
+        action="store_true",
+        help="Einmalige öffentliche Funding-Vergleichsprobe nur für Shadow Slot 1",
+    )
     launch.add_argument("--operator", required=True)
     launch.add_argument("--freigabe-identitaet", required=True)
     args = parser.parse_args(argv)
@@ -436,7 +447,12 @@ def main(argv=None):
         prepare_folder(args.folder, args.slot_config, args.session)
     control = Slot1Control(args.folder)
     if args.action == "start":
-        result = control.start(args.operator, args.freigabe_identitaet, websocket=args.websocket)
+        result = control.start(
+            args.operator,
+            args.freigabe_identitaet,
+            websocket=args.websocket,
+            funding_websocket=args.funding_websocket,
+        )
     elif args.action == "stop":
         result = control.stop()
     else:
