@@ -212,3 +212,34 @@ Die Kategorien ARCHIVED, PLANNED und PENDING trennen frühere Abschlüsse, volls
 Bei Unterbrechung denselben Befehl am gleichen Auswerterstand wiederholen. Unveränderliche Zwischenschritte werden zurückgelesen. Widersprüche stoppen die Nachholung. Erst nach erneutem vollständigem Quellenvergleich entsteht der Sitzungsabschluss in `result.json`. Die optionale Einstellung `--workers` begrenzt die gleichzeitigen lokalen Fallprüfungen auf höchstens vier. Der Standard ist eins.
 
 Diese Fassung behandelt den Kaltstart ohne vorab gespeicherte Paper-2-Regel. B liefert die gebundenen Kostenbelege. Der Gebührenvergleich bleibt offen. Der historische Bestand hat keinen Zugang zur laufenden Modellbildung, zur unabhängigen Validierungsstichprobe oder zur produktiven Freigabe. Die [Tests](../../../tests/ops/test_recover_scheduled_paper5_research_v1.py) prüfen unter anderem Austausch, Wiederholung, Quell- und Zeitbindung.
+
+## Dynamic Scope beobachten
+
+Diese beiden Leser laufen manuell nach der Sitzung. Sie ändern weder den Zeitplan noch G17, L10, N1, die Position oder die Funding-Prüfung. Bei einer fehlerhaften Lesung entsteht keine Ersatzentscheidung. Die Rollen von Entwicklung und unabhängiger Prüfung bleiben erhalten.
+
+### Paper und die Frage nach dem Halten
+
+Der [Paper-Leser](../../../scripts/ops/observe_paper_scope_returns_v1.py) prüft den geplanten Lauf, die B-Projektion, die archivierte Buchungskette, die ursprüngliche L10-Entscheidung und die Ausführung. Das Instrument folgt der Auswahl für die jeweilige Sitzung. Zulässig sind die Slots 2 und 5.
+
+```bash
+./scripts/pt -B -m scripts.ops.observe_paper_scope_returns_v1 --slot 5 --run-id "$RUN_ID" --source-revision "$ORIGINAL_SHA"
+```
+
+Der Vergleich beginnt unmittelbar vor einer gebuchten Umkehr und endet direkt nach der nächsten Gegenbuchung. Der hypothetische Bestand bleibt währenddessen unverändert. Nur bei gleicher absoluter Kontraktmenge und identischem Endbestand lässt sich die Differenz der Zahlungsströme in der Quotewährung direkt vergleichen. Die Rechnung verwendet die beiden gebuchten Umsätze mit Vorzeichen und zieht beide Gebühren je einmal ab. Die Ausführungspreise enthalten die Slippage. Bei einem Funding-Termin im Intervall, abweichendem Termin, gebuchtem Funding oder Mengenwechsel bleibt die Bewertung offen. Das Ergebnis ist eine lokale Differenz bei identischer Endposition. Die Zulässigkeit des hypothetischen Haltens entlang des ganzen Pfads ist ungeprüft.
+
+Benachbarte Paare teilen sich jeweils einen Fill. Die Zählung aller Paare zeigt die Häufigkeit. Für Summen gibt es zwei getrennte Gruppierungen mit jeweils jedem zweiten Paar. Beide Gruppierungen beschreiben dieselbe Sitzung und dürfen nicht addiert werden. Die Rückkehrzeit steht erst im Nachhinein fest. Sie darf weder als vorab bekanntes Signal noch als Beweis eines optimalen Abstands verwendet werden. Die [Tests](../../../tests/ops/test_observe_paper_scope_returns_v1.py) decken beide Richtungen, Buchungswechsel, fehlende Vergleichbarkeit und die Oberflächentrennung ab.
+
+Slot 2 kann Entwicklungsfragen liefern. Die Ergebnisse von Slot 5 bleiben rein beschreibend. Nach Einsicht in einen Lauf muss eine spätere Prüfung neu gewählter Varianten an unberührten, zeitlich späteren Sitzungen erfolgen. Shadow hat eigene Zeitfenster und keine passenden simulierten Umkehrbuchungen. Eine gemeinsame Instrumentbezeichnung reicht für eine Verknüpfung nicht aus.
+
+### Technische Fragen aus Testnet
+
+Der [technische Leser](../../../scripts/ops/review_slot3_scope_for_learning_v1.py) verwendet auf der isolierten Leserseite ausschließlich die [bestehende C-Übergabe](SLOT3_TESTNET_DIAGNOSTICS_V1.md) und die bereits abgeglichenen Berichte. Vor dem Lesen müssen ein sauberer, zur Übergabe passender Commit, eine aktuelle Bereitschaftsmeldung, ein schreibgeschützter Eingang und eine vollständige Belegkette vorliegen. Nur die letzte Fassung je Sitzung wird betrachtet. Ein fehlender Abschluss bleibt offen. Eine Sitzung ohne Einstieg liefert keine Halteentscheidung.
+
+```bash
+./scripts/pt -B -m scripts.ops.review_slot3_scope_for_learning_v1 --approved-sha "$APPROVED_SHA"
+./scripts/pt -B -m scripts.ops.review_slot3_scope_for_learning_v1 --probe
+```
+
+Der erste Aufruf kontrolliert die Reihenfolge, die laufende Referenz, den Abstand, den Reset und die Zuordnung zur bestätigten Gegenposition. Die Zeit zwischen Wechseln stammt aus den Börsenzeiten. Bei einer Lücke oder einem Verbindungswechsel ist ein Sprung über die Grenze nicht durch aufeinanderfolgende Eingänge belegt. Eine nachgerechnete Dezimalberührung hat keine Schaltbefugnis. Das Feld `learning_a_review` enthält nur technische Fragestellungen. Es gibt keinen automatischen Import, keine Wirtschaftsprüfung für Testnet und keine Trainings-, Validierungs- oder Freigabewirkung.
+
+Der zweite Aufruf prüft ausschließlich kontrollierte Eingaben beider Richtungen mit dem kanonischen Core. Unter `disagreements` stehen Unterschiede zwischen Dezimalvergleich und Core-Rechnung. Der Rückgabecode bei diesem Aufruf bestätigt die Durchführung. Die [Tests](../../../tests/ops/test_review_slot3_scope_for_learning_v1.py) verwenden abgeschlossene Offline-Simulationen einschließlich Unterbrechung und prüfen unter anderem veränderte Grenzen, Belege und Positionen.

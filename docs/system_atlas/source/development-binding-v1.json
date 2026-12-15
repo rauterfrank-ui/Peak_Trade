@@ -989,7 +989,7 @@
     {
       "path": "docs/ops/runbooks/SCHEDULED_LEARNING_RESEARCH_V1.md",
       "before_sha256": null,
-      "sha256": "cde98fc3de7f56073b838aa48053af4f90506987f19b1cf77183ea95e4915afe"
+      "sha256": "a59510ff1b99e01fb5a7f78d97fb4d49dfe46ef6da64c99a52f27ff1e230fb79"
     },
     {
       "path": "docs/ops/runbooks/SCHEDULED_TEST_SLOTS_V1.md",
@@ -1629,7 +1629,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "3564c530fcfd6a8dda0862896d1461cba8111325ed7bb6004fd3a52f25653796"
+      "sha256": "eda2544201672f96cb04241157748bf86cd0b0518d158aa113dcefe1e7eb223c"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2282,6 +2282,11 @@
       "sha256": "81be6fa8596973ab00891398a60a042d57660d9039436522c2c61c050e258c9c"
     },
     {
+      "path": "scripts/ops/observe_paper_scope_returns_v1.py",
+      "before_sha256": null,
+      "sha256": "faf13098fb28a602755b52ada1aff14e7e3d981fbb20d649966eea9eab091474"
+    },
+    {
       "path": "scripts/ops/online_readiness_daemon_v1.sh",
       "before_sha256": "6b98a01f3c095fdec7a593f1d6371f2bf8651e7429bad1e25c6898751690d267",
       "sha256": "01987a6c3addcdee57c53ca0bdd5b362faf764e7a671807faf0454580fbd4f8e"
@@ -2420,6 +2425,11 @@
       "path": "scripts/ops/replay_paper_public_marks_v1.py",
       "before_sha256": null,
       "sha256": "aec73b057548cb38153336542525eb0075e8363bc8daff56d287b29359a2e5af"
+    },
+    {
+      "path": "scripts/ops/review_slot3_scope_for_learning_v1.py",
+      "before_sha256": null,
+      "sha256": "9484b1cd2e4c282bb902701eadaaa56eae5b38703fb605843a39efb31a61952e"
     },
     {
       "path": "scripts/ops/route_offline_paired_market_representation_meta_v1.py",
@@ -7772,6 +7782,11 @@
       "sha256": "d264df3908cd71524828cf6a670960d2587181319d493bcde1b7799cf3206279"
     },
     {
+      "path": "tests/ops/test_observe_paper_scope_returns_v1.py",
+      "before_sha256": null,
+      "sha256": "8150b2246119a7f536a63ad54adba3f8eca951b2fffa85c409e159e17ca9bac7"
+    },
+    {
       "path": "tests/ops/test_occupied_sidestate_cursor_readback_v1.py",
       "before_sha256": null,
       "sha256": "e5034c6c9881e322555b2723e38b03835a4682eae59ab0d22319b842b75f5db9"
@@ -8070,6 +8085,11 @@
       "path": "tests/ops/test_reserved_slot_rotation_development_delta_v1.py",
       "before_sha256": null,
       "sha256": "d2c14cc7fc20a669cd5c3701b6069746b578cc398362b1270faec77c35b799e5"
+    },
+    {
+      "path": "tests/ops/test_review_slot3_scope_for_learning_v1.py",
+      "before_sha256": null,
+      "sha256": "130c16e7745d788ebe9397c6f66efdf2a810069dd982e20203101e1d42383bc6"
     },
     {
       "path": "tests/ops/test_rotation_plan_state_v1.py",
