@@ -182,6 +182,9 @@ class Slot3OccupiedReadsV1(_OccupiedMarkReadsV1):
             transport=runtime.transport,
             productivity_root=None,
         )
+        self.rejected_revision = None
+        self._account_lock = runtime._account_read_lock
+        self._pretrade_lock = runtime._pretrade_read_lock
         self.provider = BtcDemoNetReversalPretradeV1(
             runtime.reads,
             runtime.bound,
@@ -189,6 +192,90 @@ class Slot3OccupiedReadsV1(_OccupiedMarkReadsV1):
             runtime.clock,
             runtime.movement,
         )
+
+    def _start(self):
+        # Pin the execution and booking, not a forever-valid GET closure.
+        host = self.host
+        self._owner = host.owner
+        self._session = host.session_id
+        self._account_identity = host.expected_account_identity
+        self._submitted = host._submitted_executions_v1(include_reconciliation=False)
+        if len(self._submitted) != 1:
+            raise ValueError("HOST_OCCUPIED_MARK_ORIGINAL_EXECUTION_REQUIRED")
+        self._rid = next(iter(self._submitted))
+        self._booking = self._owner.read_current_net_reversal_obligation_v1(self._rid)
+        self._same_episode_v1(host)
+        scope = host.occupied_mark_pretrade_scope_v1(reservation_id=self._rid, lane_id=self.lane_id)
+        self.executor.submit(
+            self._refresh,
+            self.account_reads,
+            lambda: self._guarded_read_v1(self._account_lock, self._read_account_v1),
+        )
+        self.executor.submit(
+            self._refresh,
+            self.pretrade_reads,
+            lambda: self._guarded_read_v1(self._pretrade_lock, self._read_pretrade, scope),
+        )
+        self.started = True
+
+    def _guarded_read_v1(self, lock, read, *args):
+        # The account collector and the public movement store have mutable state.
+        # Serialize each source across episodes, never the two different sources.
+        with lock:
+            if self.stopped.is_set():
+                raise ValueError("TESTNET_OCCUPIED_READER_RETIRED")
+            return read(*args)
+
+    def _same_episode_v1(self, host):
+        if (
+            host is not self.host
+            or host.closed
+            or host.owner is not self._owner
+            or host.session_id != self._session
+            or host.expected_account_identity != self._account_identity
+            or host.execution_environment != "TESTNET"
+            or host.bindings != {"LANE_3": self.bound}
+            or host._submitted_executions_v1(include_reconciliation=False) != self._submitted
+        ):
+            raise ValueError("TESTNET_OCCUPIED_EPISODE_CHANGED")
+        current = self._owner.read_current_net_reversal_obligation_v1(self._rid)
+        if (current is None) != (self._booking is None) or (
+            current is not None and current[0] != self._booking[0]
+        ):
+            raise ValueError("TESTNET_OCCUPIED_BOOKING_CHANGED")
+        return current
+
+    def require_advanced_journal_v1(self, host):
+        current = self._same_episode_v1(host)
+        if (
+            current is None
+            or current[1][0] <= self._booking[1][0]
+            or current[1][1] == self._booking[1][1]
+        ):
+            raise ValueError("HOST_OCCUPIED_MARK_EXECUTION_REVISION_CHANGED")
+
+    def _accept_account(self, admit):
+        if self.stopped.is_set():
+            raise ValueError("TESTNET_OCCUPIED_READER_RETIRED")
+        self._same_episode_v1(self.host)
+        try:
+            super()._accept_account(admit)
+        except ValueError as exc:
+            if str(exc) == "HOST_OCCUPIED_MARK_EXECUTION_REVISION_CHANGED":
+                self.rejected_revision = exc
+            raise
+
+    def _read_account_v1(self):
+        # Each worker iteration captures a fresh revision BEFORE its GETs.
+        # Admission (and all journal writes) remains on the host thread.
+        self._same_episode_v1(self.host)
+        rid, read = self.host.prepare_occupied_mark_account_read_v1(
+            {self.lane_id: self.bound}, proof_root=self.proof_root
+        )
+        if rid != self._rid:
+            raise ValueError("TESTNET_OCCUPIED_EPISODE_CHANGED")
+        self._same_episode_v1(self.host)
+        return read()
 
     def _read_pretrade(self, scope):
         started_ns = monotonic_ns()
@@ -209,6 +296,12 @@ class Slot3OccupiedReadsV1(_OccupiedMarkReadsV1):
             or self.bound != bound
         ):
             raise ValueError("TESTNET_REVERSAL_PREPARED_SCOPE_MISMATCH")
+
+    def retire_v1(self):
+        # The host drops both queues together. An in-flight GET may finish,
+        # but no worker executes the admission callback.
+        self.stopped.set()
+        self.executor.shutdown(wait=False, cancel_futures=True)
 
     def close(self):
         self.stopped.set()

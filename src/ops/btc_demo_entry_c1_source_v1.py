@@ -4,6 +4,7 @@ This re-proves the original recorded opening window. It never restores or
 supplies a current volatility forecast and never modifies its live checkpoint.
 """
 
+from copy import deepcopy
 import json
 
 from src.ops.full_core_live_path_composition_root_v1.current_productive_sidestate_confirmation_cursor_v1 import (
@@ -66,20 +67,14 @@ def read_original_entry_g17_for_c1_v1(runtime, reservation_id):
     history = CanonicalVolatilityRuntimeMarkHistoryHostV1.from_persistence_dict_v1(
         packet["g17_history"]
     )
-    producer = CanonicalVolatilityTypedRuntimeProducerScaffoldV1.create(
-        venue=history.venue,
-        canonical_instrument_id=history.canonical_instrument_id,
-        venue_instrument_id=history.venue_instrument_id,
-    )
-    for row in history.trailing_window_records_v1(count=len(packet["g17_history"]["records"])):
-        producer.ingest_finalized_pt1m_mark_sample_v1(
-            venue=row.venue,
-            canonical_instrument_id=row.canonical_instrument_id,
-            venue_instrument_id=row.venue_instrument_id,
-            event_time_unix_seconds=row.event_time.unix_seconds,
-            mark_price=row.mark_price,
-            is_final=row.is_final,
-        )
+    # Only reuse a replay of the immutable opening window. The original
+    # packet, reservation, cursor, history and estimate are checked on every
+    # read. A consumer never receives the runtime's private producer.
+    cached = getattr(runtime, "_opening_g17_replay", None)
+    if cached is not None and cached[0] == packet["record_digest"]:
+        producer = deepcopy(cached[1])
+    else:
+        producer = _replay_opening_history_v1(history, len(packet["g17_history"]["records"]))
     market = json.loads(
         packet["original_cursor"]["entry_assessment_frame"]["market_context"]["canonical"]
     )
@@ -92,4 +87,26 @@ def read_original_entry_g17_for_c1_v1(runtime, reservation_id):
         or port.as_of_event_time.isoformat() != expected["as_of_event_time"]
     ):
         raise ValueError("BTC_DEMO_ENTRY_C1_HISTORICAL_G17_MISMATCH")
+    if getattr(runtime, "_event_clock", False) and (
+        cached is None or cached[0] != packet["record_digest"]
+    ):
+        runtime._opening_g17_replay = (packet["record_digest"], deepcopy(producer))
+    return producer
+
+
+def _replay_opening_history_v1(history, count):
+    producer = CanonicalVolatilityTypedRuntimeProducerScaffoldV1.create(
+        venue=history.venue,
+        canonical_instrument_id=history.canonical_instrument_id,
+        venue_instrument_id=history.venue_instrument_id,
+    )
+    for row in history.trailing_window_records_v1(count=count):
+        producer.ingest_finalized_pt1m_mark_sample_v1(
+            venue=row.venue,
+            canonical_instrument_id=row.canonical_instrument_id,
+            venue_instrument_id=row.venue_instrument_id,
+            event_time_unix_seconds=row.event_time.unix_seconds,
+            mark_price=row.mark_price,
+            is_final=row.is_final,
+        )
     return producer

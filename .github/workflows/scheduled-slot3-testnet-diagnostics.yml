@@ -1,0 +1,44 @@
+name: Slot 3 Testnet diagnostic readback
+
+on:
+  schedule:
+    - cron: "17 * * * *"
+
+permissions: {}
+
+concurrency:
+  group: slot3-testnet-diagnostics-v1
+  cancel-in-progress: false
+
+jobs:
+  readback:
+    if: github.ref == 'refs/heads/main' && vars.SLOT3_DIAGNOSTICS_APPROVED_SHA == github.sha
+    runs-on:
+      group: slot3-testnet-diagnostics-v1
+      labels: slot3-readback-only
+    timeout-minutes: 15
+    steps:
+      - name: Check preinstalled reader and local read-only delivery
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          cd /opt/peak-trade/slot3-diagnostics
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          changes="$(git --no-optional-locks status --porcelain --untracked-files=all)"
+          test -z "$changes"
+          root="$HOME/.local/state/peak_trade"
+          delivery="$root/slot3-testnet-diagnostics-v1/delivery/$GITHUB_SHA"
+          test ! -e "$root/slot3-einzelbetrieb"
+          test -r "$delivery/ready.json"
+          test ! -w "$delivery"
+          test -d "$delivery/inbox"
+          test ! -w "$delivery/inbox"
+          if env -i HOME="$HOME" PATH=/usr/bin:/bin LANG=C.UTF-8 \
+              ./scripts/pt -B -m scripts.ops.diagnose_slot3_testnet_v1 \
+              scheduled-readback --approved-sha "$GITHUB_SHA" >/dev/null 2>&1; then
+            echo "SLOT3_DIAGNOSTICS_READBACK_OK"
+          else
+            echo "SLOT3_DIAGNOSTICS_READBACK_BLOCKED"
+            exit 1
+          fi
