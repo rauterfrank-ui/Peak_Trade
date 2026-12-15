@@ -484,7 +484,7 @@ def test_missed_duplicate_and_interrupted_readback(tmp_path, monkeypatch):
         archive.stage(home, home / "inbox", REV)
 
 
-def test_no_entry_is_not_a_hold_or_zero_gain(runtime_case):
+def _run_without_entry(runtime_case):
     fixture, start, venue = runtime_case
     config = dict(fixture.config, schema="btc_demo_bounded_host_preparation.v2")
     runtime = host.runtime_module.BtcDemoRuntimeV1(
@@ -508,7 +508,11 @@ def test_no_entry_is_not_a_hold_or_zero_gain(runtime_case):
         assert result["status"] == "CONFIRMED_NO_ENTRY" and venue.post_count == 0
     finally:
         runtime.close()
-    data = collect(fixture.root, REV)
+    return Path(config["testnet_root"])
+
+
+def test_no_entry_is_not_a_hold_or_zero_gain(runtime_case):
+    data = collect(_run_without_entry(runtime_case), REV)
     assert summarize(data)["holds"] == 0 and data["execution"]["orders"] == []
     assert data["execution"]["net_usdc"] is None
 
@@ -897,6 +901,132 @@ def test_refresh_never_loops_or_retries_unrelated_failure(monkeypatch, kind):
     assert len(attempts) == (2 if kind == "twice" else 1)
 
 
+def _local_parent():
+    commits = subprocess.check_output(
+        ["git", "--no-replace-objects", "rev-list", "--first-parent", "-2", REV],
+        cwd=Path(__file__).resolve().parents[2],
+        text=True,
+    ).splitlines()
+    return commits[1] if len(commits) == 2 else None
+
+
+def test_local_history_requires_a_strict_predecessor():
+    assert not archive._is_predecessor(REV, REV)
+    assert not archive._is_predecessor("0" * 40, REV)
+    with pytest.raises(Invalid, match="INVALID_DIGEST"):
+        archive._is_predecessor(REV[:9], REV)
+    parent = _local_parent()
+    if parent:
+        assert archive._is_predecessor(parent, REV)
+        assert not archive._is_predecessor(REV, parent)
+
+
+def test_mixed_revision_delivery(runtime_case, monkeypatch, tmp_path):
+    from copy import deepcopy
+    from types import SimpleNamespace
+    from src.ops.slot3_testnet_diagnostics_v1 import schedule
+
+    fixture, start, venue = runtime_case
+    sources = tmp_path.resolve()
+    delivery = sources / "delivery" / REV
+    reports = sources / "reports" / REV
+    parent = _local_parent()
+    prior = parent or "a" * 40
+    # Keep both real source trees under the same testnet root, even in shallow CI.
+    # The current SHA prefix on the old directory is intentionally misleading.
+    old = sources / ("slot3-demo-" + REV[:9] + "-old")
+    current = sources / ("slot3-demo-" + prior[:9] + "-current")
+
+    def config(path, revision):
+        cfg = deepcopy(fixture.config)
+        cfg.update(
+            testnet_root=str(path),
+            session_id=path.name,
+            repository_sha=revision,
+            processing_poll_seconds=0.5,
+        )
+        pin = cfg["fixed_pin"]
+        pin["receipt"].update(session=path.name, revision=revision)
+        pin["receipt_digest"] = host.digest(pin["receipt"])
+        return cfg
+
+    historical = SimpleNamespace(
+        config=config(old, prior),
+        handle=fixture.handle,
+        integrity=type(fixture.integrity)(origin_main=prior, head=prior, drift=""),
+    )
+    initial_time = venue.clock
+    _run_without_entry((historical, replace(start, session_id=old.name), venue))
+    assert collect(old, prior)["terminal"] == "CONFIRMED_NO_ENTRY"
+    venue.clock = initial_time
+    fixture.config.update(config(current, REV))
+    host.test_two_flips_from_queued_demo_marks_and_terminal_readback(
+        (fixture, replace(start, session_id=current.name), venue), "continuous", monkeypatch
+    )
+    before = hashes(old), hashes(current)
+    with pytest.raises(Invalid, match="REVISION_OR_SESSION"):
+        archive.stage(old, delivery / "inbox", REV)
+    assert not delivery.exists()
+    if not parent:
+        monkeypatch.setattr(archive, "_is_predecessor", lambda a, b: (a, b) == (prior, REV))
+
+    def read_batch():
+        dirs = (delivery, delivery / "inbox", *(delivery / "inbox").iterdir())
+        for folder in dirs:
+            folder.chmod(0o500)
+        try:
+            return schedule.read_batch(delivery, reports, REV)
+        finally:
+            for folder in dirs:
+                folder.chmod(0o700)
+
+    ok = dict(staged=1, excluded=1, waiting=0, blocked=0)
+    for _ in range(2):
+        assert schedule.publish_batch(sources, delivery, REV) == ok
+        assert read_batch() == dict(sessions=1, open=0, excluded=1, waiting=0, blocked=0)
+    (packet,) = (delivery / "inbox").glob("*/*.json")
+    (report,) = reports.glob("*/*.json")
+    snap = archive.read(packet)
+    assert snap == archive.read(report)["snapshot"] == collect(current, REV)
+    assert snap["identity"]["session"] == current.name and not snap["learning_export"]
+    assert old.name.encode() not in packet.read_bytes()
+    preserved = hashes(reports)
+
+    # Tampering must propagate all the way to the isolated reader.
+    blocked = dict(staged=1, excluded=0, waiting=0, blocked=1)
+    for file, field in (
+        ("bounded-host-progress.json", "session_id"),
+        ("bounded-host-progress.json", "registration_digest"),
+        ("bounded-host-progress.json", "operator_start_digest"),
+        ("bounded-host-progress.json", "status"),
+        ("btc-lane3-testnet.json", "instrument"),
+        ("btc-lane3-testnet.json", "selection_digest"),
+        ("btc-lane3-testnet.json", "lane"),
+        ("btc-lane3-testnet.json", "environment"),
+        ("no-entry-confirmation.json", "registration_digest"),
+    ):
+        path = old / file
+        raw = path.read_bytes()
+        try:
+            value = "CLOSE_UNCONFIRMED_HOLD_RETAINED" if field == "status" else "foreign"
+            path.write_text(json.dumps({**json.loads(raw), field: value}))
+            assert schedule.publish_batch(sources, delivery, REV) == blocked
+            assert read_batch() == dict(sessions=1, open=0, excluded=0, waiting=0, blocked=1)
+        finally:
+            path.write_bytes(raw)
+    with monkeypatch.context() as redirected:
+        # A conflicting session remains a block even with the legacy combined code.
+        def conflict(*_):
+            raise Invalid("REVISION_OR_SESSION")
+
+        redirected.setattr(archive, "collect", conflict)
+        assert archive.scan(sources, delivery / "inbox", REV)["blocked"] == 2
+    monkeypatch.setattr(archive, "_is_predecessor", lambda *_: False)
+    assert schedule.publish_batch(sources, delivery, REV) == blocked
+    assert hashes(reports) == preserved
+    assert before == (hashes(old), hashes(current)) and venue.post_count == 4
+
+
 def _check_recovery_receipt(root, initial, recovered):
     (event,) = (
         p
@@ -1013,6 +1143,22 @@ def test_scheduled_delivery_from_closed_host(
         assert initial["process_clock"] != recovered["process_clock"] == following["process_clock"]
         if plan_loss == "recovered":
             _check_recovery_receipt(root, initial, recovered)
+    # Only the sweep may exclude a validated predecessor. A phase 1A gap
+    # does not undo a confirmed close. A missing booking still blocks it.
+    with monkeypatch.context() as history:
+        history.setattr(archive, "_is_predecessor", lambda old, new: (old, new) == (REV, "b" * 40))
+        future = sources / "future"
+        assert archive.scan(sources, future, "b" * 40) == dict(
+            staged=0, excluded=1, waiting=0, blocked=0
+        )
+        assert not list(future.iterdir())
+        booking = next((root / "slot3-observations/bookings").glob("*.json"))
+        raw = booking.read_bytes()
+        try:
+            booking.unlink()
+            assert archive.scan(sources, future, "b" * 40)["blocked"] == 1
+        finally:
+            booking.write_bytes(raw)
     spool = sources / "diagnostics"
     delivery = spool / "delivery" / REV
     reports = spool / "reports" / REV

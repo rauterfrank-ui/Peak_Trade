@@ -25,6 +25,15 @@ class Invalid(ValueError):
     """Fixed codes only. Do not copy raw input into job logs."""
 
 
+class OtherRevision(Invalid):
+    """Only an intact ranking witness can identify a candidate for historical readback."""
+
+    def __init__(self, revision, registration):
+        super().__init__("REVISION_OR_SESSION")
+        self.revision = revision
+        self.registration = registration
+
+
 def require(condition, code):
     if not condition:
         raise Invalid(code)
@@ -165,12 +174,14 @@ class Session:
         self.witness = decode(bound.upstream_rank_order_witness)
         self.revision = token(revision, 40)
         require(
-            self.witness["revision"] == revision
-            and self.witness["session"] == reg.session_id
+            self.witness["session"] == reg.session_id
             and self.witness.get("manual_selection", {}).get("testnet_root", str(self.root))
             == str(self.root),
             "REVISION_OR_SESSION",
         )
+        recorded = token(self.witness["revision"], 40)
+        if recorded != self.revision:
+            raise OtherRevision(recorded, self.registration)
         policy = state["entry_budget_policy"]
         allocation = state["slot_capital_allocation"]
         require(

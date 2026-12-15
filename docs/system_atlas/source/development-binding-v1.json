@@ -999,7 +999,7 @@
     {
       "path": "docs/ops/runbooks/SLOT3_TESTNET_DIAGNOSTICS_V1.md",
       "before_sha256": null,
-      "sha256": "99a2517b0f953a8d23810e2a0800e08192edf7d767ccf5278ea2f5e30ddf9c1e"
+      "sha256": "f5bbb711b7fade5a853d8e60f345f129bed256828faa8faddbdbcdf775269b64"
     },
     {
       "path": "docs/ops/runbooks/SLOT3_TESTNET_MARK_CLOCK_V2.md",
@@ -5534,7 +5534,7 @@
     {
       "path": "src/ops/slot3_testnet_diagnostics_v1/archive.py",
       "before_sha256": null,
-      "sha256": "47859e6f05d556d1ed10671b9b8eb23dc073515fc7d26fed847573f7c39454d4"
+      "sha256": "a03e874393924a17ecfd2e250bf0e385d6533f7b0f7bc3a146b22f70775b2673"
     },
     {
       "path": "src/ops/slot3_testnet_diagnostics_v1/chain.py",
@@ -5564,7 +5564,7 @@
     {
       "path": "src/ops/slot3_testnet_diagnostics_v1/sources.py",
       "before_sha256": null,
-      "sha256": "0bd30003e0ec4034362a8801071de94423ec2cbf1bed0ad71e9295a66e9e89a2"
+      "sha256": "40b85b3878978877e2f77359befada6f98a37e70bded72ee5e9157aafba88ca1"
     },
     {
       "path": "src/ops/slot3_testnet_diagnostics_v1/timeline.py",
@@ -8209,7 +8209,7 @@
     {
       "path": "tests/ops/test_slot3_testnet_diagnostics_v1.py",
       "before_sha256": null,
-      "sha256": "56a75398f9e80edb17ef6d513d39e84fe6dc8f8483150322fddb53ea9ac76243"
+      "sha256": "50fd86818078f64148b31ef888c7ab05dd53404113ef54ba937298cbedcc7ce6"
     },
     {
       "path": "tests/ops/test_slot3_testnet_position_age_v1.py",

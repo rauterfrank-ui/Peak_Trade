@@ -73,6 +73,14 @@ Der zweite Aufruf holt ausstehende Berichte nach. Je Sitzung und Quellenstand pr
 
 `VERIFIED` gilt für die geprüften Belegverbindungen. `OPEN` kennzeichnet unvollständige Evidenz. Technische Zähler unterscheiden offene, wartende und blockierte Fälle. Die Dateien bleiben lokal. Prüfsummen schützen den lokalen Abgleich, ersetzen aber keine unabhängige Authentisierung der Quelle.
 
+### Sitzungen aus früheren Revisionen
+
+Im gemeinsamen Quellverzeichnis können abgeschlossene Zweistundensitzungen verschiedener Revisionen liegen. Nur der lokale [Sammler](../../../src/ops/slot3_testnet_diagnostics_v1/archive.py) ordnet sie für die Übergabe ein. Maßgeblich ist die vollständige Revision aus dem geprüften Auswahlbeleg. Das Revisionskürzel im Verzeichnisnamen genügt dafür nicht. Die Sitzungskennung muss mit dem vollständigen Verzeichnisnamen übereinstimmen.
+
+Der Sammler prüft in der lokalen Git-Historie, ob die abweichende Revision ein echter Vorgänger der freigegebenen Revision ist. Er liest die Quelle unter ihrer eigenen Revision erneut und prüft dabei Registrierung, Konto, Instrument, Journal und Abschluss. Bei bestätigter Schlussbuchung oder bestätigtem Abschluss ohne Einstieg zählt eine gültige Altsitzung als `excluded`. Ein dokumentierter Verlust der Planbeobachtung darf als einzige Messlücke bestehen bleiben. Der alte Bericht behält seinen Status. Es entsteht keine Kopie in der aktuellen Übergabe.
+
+Unbekannte oder nicht nachweisbare Vorgänger, Identitätswidersprüche, ungeklärte Abschlüsse und sonstige Beleglücken zählen als `blocked`. Bei verkürzter Git-Historie kann deshalb ein gültiger Vorgänger vor Ort unbelegbar sein. Laufende Sitzungen und noch belegte Datenbanken bleiben `waiting`. Der direkte Einzelabruf, die Versionssperre des Checkouts und die Bindung der Übergabe an genau eine Revision bleiben bestehen.
+
 ## Aussagekraft einer Slot-3-Sitzung
 
 Die [Nominierung](../../../src/ops/slot3_testnet_candidate_v1.py) prüft in der automatischen Auswahl die vollständige Rangfolge. Sie überspringt fremdbelegte Instrumente und verlangt einen geeigneten Demo-Vertrag mit beidseitig finanzierbarem [Mindestlos](../../../src/ops/slot3_demo_minimum_lot_v1.py). Der tatsächliche Rang des Demo-Kandidaten kann vom N5-Platz abweichen. Die [Bewegungs- und Kostenprüfung](../../../src/ops/portfolio_capital_reservation_budget_v1/absolute_movement_cost_v1.py) beim Einstieg bewertet die historische Amplitude zur konkreten Menge und den Kosten im vorgesehenen Horizont. Eine große Handelsspanne kann auch durch eine einzige Aufwärtsbewegung entstehen. Sie garantiert weder einen Wechsel noch einen Gewinn.

@@ -4,12 +4,13 @@ from contextlib import contextmanager
 import fcntl
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 
 from src.ops.portfolio_capital_reservation_budget_v1.durable_store_v1 import canonical
 
 from .report import BRANCH, VERSION, collect, summarize
-from .sources import Invalid, check_file, decode, digest, require, token
+from .sources import Invalid, OtherRevision, check_file, decode, digest, require, token
 
 
 def directory(path):
@@ -175,17 +176,66 @@ def reconcile(inbox, reports, revision):
     return totals
 
 
+def _is_predecessor(recorded, approved):
+    """A different SHA, directory prefix or timestamp alone cannot establish ancestry."""
+    if token(recorded, 40) == token(approved, 40):
+        return False
+    result = subprocess.run(
+        ["git", "--no-replace-objects", "--no-optional-locks", "merge-base", recorded, approved],
+        cwd=Path(__file__).resolve().parents[3],
+        env=dict(os.environ, GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL=""),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        timeout=10,
+    )
+    return result.returncode == 0 and result.stdout.strip() == recorded
+
+
+def _stage_current(root, inbox, revision, predecessors):
+    try:
+        stage(root, inbox, revision, expected_session=root.name)
+    except OtherRevision as other:
+        # Never pass the prior snapshot to stage or publish. Validate the original
+        # session again under its own revision, including close, DDO and readback.
+        prior = other.revision
+        if prior not in predecessors:
+            predecessors[prior] = _is_predecessor(prior, revision)
+        require(predecessors[prior], "UNPROVEN_PREDECESSOR")
+        snapshot = collect(root, prior)
+        validate(snapshot, prior)
+        require(
+            snapshot["identity"]["registration_digest"] == other.registration
+            and snapshot["identity"]["session"] == root.name,
+            "SESSION_DIRECTORY",
+        )
+        # An explicitly recorded plan measurement loss can leave C open even
+        # after confirmed settlement. Unresolved execution must stay visible.
+        require(
+            snapshot["terminal"] in {"CONFIRMED_CLOSED", "CONFIRMED_NO_ENTRY"}
+            and set(snapshot["gaps"])
+            <= {
+                "OBSERVATION_WRITE_FAILED_REVERSAL_PLAN_BOUND",
+                "MISSING_REVERSAL_PLAN_OBSERVATION",
+            },
+            "UNRESOLVED_PREDECESSOR",
+        )
+        return "excluded"
+    return "staged"
+
+
 def scan(sources, inbox, revision):
     """Private host-side sweep. Never consume a historical source or resume a host."""
     require(sources.resolve() == sources and sources.is_dir(), "SOURCE_SCOPE")
+    token(revision, 40)
     directory(inbox)
+    predecessors = {}
     counts = dict(staged=0, waiting=0, excluded=0, blocked=0)
     for root in sorted(sources.glob("slot3-demo-*")):
         if not (root / "bounded-host-progress.json").exists():
             continue
         try:
-            stage(root, inbox, revision, expected_session=root.name)
-            counts["staged"] += 1
+            counts[_stage_current(root, inbox, revision, predecessors)] += 1
         except Invalid as exc:
             if str(exc) in ("NOT_TERMINAL", "DATABASE_BUSY"):
                 counts["waiting"] += 1
