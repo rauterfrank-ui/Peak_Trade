@@ -60,6 +60,16 @@ def test_book_price_before_booking_and_recovery(tmp_path, direction, favorable):
         if first["status"] == "FIRST_FILL_BOOKED":
             break
     assert first["status"] == "FIRST_FILL_BOOKED"
+    initial = first["fill"]
+    initial_qty = Decimal(initial["quantity"])
+    initial_market = packet(step)
+    levels = initial_market.book.asks if initial["side"] == "BUY" else initial_market.book.bids
+    (best_px, best_sz), (next_px, _) = levels
+    assert initial_qty > best_sz
+    amount = best_px * best_sz + next_px * (initial_qty - best_sz)
+    assert Decimal(initial["fill_price"]) == amount / initial_qty
+    assert Decimal(initial["notional"]) == amount * initial_market.native_contract.contract_size
+    assert Decimal(initial["fee"]) == Decimal(initial["notional"]) / 2000
     host = resume()
     assert apply(host, packet(step + 1))["status"] == "WAIT"
     tick = Decimal("0.00001")

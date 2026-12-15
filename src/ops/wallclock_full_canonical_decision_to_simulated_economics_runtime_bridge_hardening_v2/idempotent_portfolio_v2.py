@@ -53,6 +53,7 @@ class IdempotentPortfolioV2:
         fill_id: str | None = None,
         book_fill_price: Decimal | None = None,
         slot4_book_fee: bool = False,
+        slot4_book_notional: Decimal | None = None,
     ) -> Optional[SimulatedFillV1]:
         if not intent_id:
             raise IdempotencyErrorV2("INTENT_ID_REQUIRED")
@@ -77,7 +78,8 @@ class IdempotentPortfolioV2:
             quantity=quantity,
             mark_price=mark_price,
             book_fill_price=book_fill_price,
-            **({"slot4_book_fee": True} if slot4_book_fee else {}),
+            slot4_book_fee=slot4_book_fee,
+            slot4_book_notional=slot4_book_notional,
         )
         self.applied_intent_ids.add(intent_id)
         if fill is not None:

@@ -196,7 +196,7 @@ def verify_full_economic_reconstruction_v2(
     seen_fills: set[str] = set()
     prev_index = 0
     book_fill_prices = {}
-    slot4_book_cycles = set()
+    slot4_book_cycles = {}
     for i, cycle in enumerate(cycle_ledger, start=1):
         if cycle.get("orders_authorized") is True:
             blockers.append(f"ORDERS_AUTHORIZED_TRUE_CYCLE_{i}")
@@ -266,7 +266,7 @@ def verify_full_economic_reconstruction_v2(
             else:
                 entry = cycle["ranked_shadow_first_purchase"].get("entry") or {}
                 if "slot4_execution" in entry:
-                    slot4_book_cycles.add(i)
+                    slot4_book_cycles[i] = Decimal(entry["slot4_execution"]["notional"])
                     book_fill_prices[i] = Decimal(entry["slot4_execution"]["price"])
                 elif "fill_book" in entry:
                     book_fill_prices[i] = Decimal(entry["opening_book_usdt_per_base"])
@@ -380,7 +380,9 @@ def verify_full_economic_reconstruction_v2(
                 if recorded_fill:
                     last_book_exit = cycle["ranked_shadow_reversal"]
                     if "slot4_execution" in last_book_exit:
-                        slot4_book_cycles.add(i)
+                        slot4_book_cycles[i] = Decimal(
+                            last_book_exit["slot4_execution"]["notional"]
+                        )
                     book_fill_prices[i] = (
                         Decimal(last_book_exit["price"]) if "price" in last_book_exit else None
                     )
@@ -410,7 +412,7 @@ def verify_full_economic_reconstruction_v2(
                     )
                     last_book_exit = exit_receipt
                     if "slot4_execution" in exit_receipt:
-                        slot4_book_cycles.add(i)
+                        slot4_book_cycles[i] = Decimal(exit_receipt["slot4_execution"]["notional"])
                     if Decimal(exit_receipt["position_after_contracts"]) == 0:
                         active_book_opening = None
                 except (TypeError, KeyError, ValueError, ArithmeticError, IndexError):
@@ -484,7 +486,11 @@ def verify_full_economic_reconstruction_v2(
             intent_id=intent_id,
             fill_id=str(fill_id) if fill_id else None,
             book_fill_price=book_fill_prices.get(i),
-            **({"slot4_book_fee": True} if i in slot4_book_cycles else {}),
+            **(
+                {"slot4_book_fee": True, "slot4_book_notional": slot4_book_cycles[i]}
+                if i in slot4_book_cycles
+                else {}
+            ),
         )
         if fill is not None:
             reconstructed_fills += 1

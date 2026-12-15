@@ -22,7 +22,8 @@ from src.backtest.engine import (
 from src.backtest.result import BacktestResult
 from src.backtest import stats as stats_mod
 from src.backtest.cost_config_v0 import append_cost_accounting_fields, build_cost_result_metadata
-from src.risk import PositionRequest, calc_position_size
+from src.backtest.offline_evaluation_sizing_contract_v1 import size_fixed_stop_backtest_v1
+from src.risk import PositionRequest
 from src.trading.master_v2.double_play_composition_matrix_v1 import PositionManagementContext
 from src.trading.master_v2.double_play_entry_exit_policy_v0 import (
     ExistingPositionSide,
@@ -169,6 +170,7 @@ def _try_open_position(
     signal: int,
     offline_sizing_bound: bool,
     signed_size_multiplier: float,
+    stop_pct: float,
 ) -> tuple[Trade | None, int]:
     """Size and open one position. Returns (trade_or_none, blocked_increment)."""
     if engine.core_position_sizer is not None:
@@ -243,21 +245,18 @@ def _try_open_position(
                 0,
             )
         return None, 1
-    # PositionRequest/calc_position_size are long-oriented (stop must be below entry).
-    # For shorts, size on the mirrored distance; keep the real short stop on the Trade.
-    sizing_stop_price = (
-        stop_price
-        if signed_size_multiplier > 0
-        else entry_price - abs(float(stop_price) - float(entry_price))
-    )
+    # Size both directions from the configured distance. The trade retains
+    # the actual side-specific stop, including the above-entry short stop.
+    sizing_stop_price = entry_price * (1 - stop_pct)
     req = PositionRequest(
         equity=equity,
         entry_price=entry_price,
         stop_price=sizing_stop_price,
         risk_per_trade=engine.config["risk"]["risk_per_trade"],
     )
-    pos_result = calc_position_size(
+    pos_result = size_fixed_stop_backtest_v1(
         req,
+        fixed_stop_pct=stop_pct,
         max_position_pct=engine.config["risk"]["max_position_size"],
         min_position_value=engine.config["risk"]["min_position_value"],
         min_stop_distance=engine.config["risk"]["min_stop_distance"],
@@ -340,6 +339,7 @@ def step_legacy_realistic_bar_v1(
             symbol=symbol,
             signal=signal,
             offline_sizing_bound=offline_sizing_bound,
+            stop_pct=state.stop_pct,
             signed_size_multiplier=1.0,
         )
         blocked_trades += blocked_inc
@@ -357,6 +357,7 @@ def step_legacy_realistic_bar_v1(
             symbol=symbol,
             signal=signal,
             offline_sizing_bound=offline_sizing_bound,
+            stop_pct=state.stop_pct,
             signed_size_multiplier=-1.0,
         )
         blocked_trades += blocked_inc

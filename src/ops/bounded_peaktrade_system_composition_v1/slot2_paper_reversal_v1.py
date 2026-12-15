@@ -42,6 +42,18 @@ def _capture(receipt, raw):
     return {"receipt": fields, "body": body.decode("utf-8")}
 
 
+def opening_book_proof_v1(market):
+    """Retain the original depth for independent execution readback."""
+    receipt = market.source_observations["book"]
+    raw = (market.original_bodies or {}).get("book")
+    return dict(
+        body=_capture(receipt, raw)["body"],
+        contract_size=str(market.native_contract.contract_size),
+        tick_size=str(market.native_contract.tick_size),
+        lot_size=str(market.lot_size),
+    )
+
+
 def _read_capture(record):
     raw = record["body"].encode("utf-8")
     fields = record["receipt"]
@@ -137,18 +149,12 @@ def price_slot2_reversal_v1(prepared, market, accounting, budget):
         or terms["mark_price"] != market.mark
     ):
         raise ValueError("SLOT2_REVERSAL_DELTA_MISMATCH")
-    remaining, total = quantity, Decimal(0)
-    for price, available in market.book.asks if sign == 1 else market.book.bids:
-        take = min(remaining, available)
-        total += take * price
-        remaining -= take
-        if not remaining:
-            break
-    if remaining:
+    execution = market.book.execution_v1(terms["side"], quantity)
+    if execution is None:
         raise ValueError("SLOT2_REVERSAL_DEPTH_INSUFFICIENT")
 
     unit = market.native_contract.contract_size
-    average = total / quantity
+    average, total = execution
     notional = total * unit
     fee = notional * PAPER_FEE_RATE
     impact = max(Decimal(0), sign * (total - quantity * market.mark)) * unit

@@ -129,7 +129,19 @@ Die [Marktintelligenz](../specs/UNIFIED_BLUEPRINT_PHASE_8_MI_TO_LEARNING_INTEGRA
 
 Die [Kill-Switch-Auswertung](../../../src/experiments/offline_killswitch_learning_v1.py) benötigt eine zeitgerechte unabhängige Referenz zur Schutzbedingung. Bei fehlender Referenz bleibt das Urteil offen. Berechtigter Stopp, Fehlalarm, übersehene Gefahr und korrekte Freigabe betreffen die Schutzentscheidung. Weder Gewinn noch Verlust belegen deren Richtigkeit. Dieser Befund verleiht keine Berechtigung zur Änderung des Schutzes oder zur gewöhnlichen Parametersuche.
 
-Die reguläre Zuordnung beider Quellen zu A und der Nachweis nach Abschnitt 25 bleiben offen. Zusätzliche Ergebnisse aus B und C erfordern vor jeder Anrechnung einen eigenständigen Vergleich an passenden späteren Fällen. Die vier Slots und ihre Finanzierung bleiben unverändert.
+Die [Parallelauswertung](../../../src/experiments/scheduled_parallel_reviews_v1.py) prüft in der Forschungsphase nach einem erfolgreichen Shadow-Fall die beiden Pfade getrennt. Bei fehlender unabhängiger Referenz bleibt die Schutzbewertung UNKNOWN. Nach einer expliziten Zulassung durch `bind_safety_review` liest sie den getrennten DEV-Beleg erneut. Fall, Zeitpunkt, Konfiguration, Auslöser, Prüfsummen von Zustands- und Attributionsbeleg und Herkunft im DDO-Journal müssen übereinstimmen. Das Urteil betrifft den Replay. Die ursprüngliche Kill-Switch-Lage bleibt ungeklärt, solange die damalige Schalterstellung nicht unabhängig belegt ist. Weder der Schutz noch die Handelsregeln erhalten einen Schreibzugriff aus dem Lernweg.
+
+Die Marktprüfung sucht eine einzige vorab festgehaltene Prognose für Instrument, native Kennung, Mark-Preis und das nächste zweistündige O4-Fenster. Sie liest Vorhersage, Kontext, Kalibrierung und unabhängige Messung erneut. Bei Mehrdeutigkeit bleibt die Zuordnung gesperrt. Shadow 1 darf daraus den vorhandenen Offline-Modellpfad fortsetzen. Shadow 4 vergleicht nur bei einem schon vor Erstellung des Laufs verfügbaren Modell. Der Report enthält `market_study` und `safety_study`. Ohne ursprüngliche Prognose gibt es keinen nachträglichen Ersatz. Die Zulieferung echter Prognosen, die tatsächliche Nutzung in der Handelsentscheidung und die Gesamtabnahme nach Abschnitt 25 sind gesondert nachzuweisen.
+
+### Wirkungsprüfung an einem späteren Shadow-Fall
+
+Die [Folgeprüfung](../../../src/experiments/scheduled_shadow_feedback_v1.py) prüft für den Forschungsbericht nach MECHANISM_PASS beide Zweige getrennt. Sie bindet den ursprünglichen Auftrag, den Lernbeleg, das Experiment, die Modellversion beziehungsweise Schutzattribution und den späteren Fall. Shadow 1 speichert pro Zweig die neue Frage in `core` als `market-question.json` oder `safety-question.json`. Erst eine Speicherung vor Erstellung eines anderen Laufs zählt. Aus derselben Vergleichsgruppe gilt der jüngste solche Plan. Gleichzeitige Pläne sind mehrdeutig. Revision, Konfiguration, Strategie, Horizont und beide Instrumentkennungen müssen passen. Ein Instrumentwechsel öffnet eine andere Vergleichsgruppe. Shadow 4 darf ausschließlich prüfen. Die Belege heißen `market-effect.json` und `safety-effect.json`. Das Feld `follow_up` enthält das Ergebnis. Auf Wiederholung müssen frühere Frage, Originale, Rechnung und Beleg übereinstimmen.
+
+Für die Marktfrage muss der Prognoseanbieter das Folgemodell im späteren Kontext tatsächlich verwendet haben. Die Prüfung liest die gespeicherten Koeffizienten beider Versionen und die damaligen Merkmalswerte. Sie vergleicht beide Rechnungen bei identischen Eingaben und prüft das Ergebnis des Folgemodells gegen die eingefrorene Verteilung. Ein Wechsel der Modellkennung allein genügt nicht. Bei gültigem Alter des Elternmodells misst die Prüfung zusätzlich die Differenz der absoluten Fehler am späteren realisierten Logreturn. Ein positiver Wert bedeutet einen kleineren Fehler des Folgemodells in diesem Fenster. Der A-Speicher reserviert die beiden einzelnen O4-Zielstunden je Instrument unter `roles` für Entwicklung oder Validierung. Die Prüfung schließt auch die Trainingshistorie ein. Eine Überschneidung sperrt den betroffenen Zweig. Das gilt für den hier gebundenen Marktspeicher. Ein externer Modellbestand erfordert eine eigene Herkunftsprüfung.
+
+Für die Schutzfrage prüft A das unveränderliche Exportergebnis gegen den getrennten Lernstand und die Attribution. Das frühere Urteil bestimmt, ob im späteren Replay eine Erkennung, ein Fehlalarm, eine übersehene Gefahr oder eine korrekte Freigabe auf Wiederholung geprüft wird. Quelle und Schutzbedingung müssen übereinstimmen. Ein erneut verwendeter Referenzsnapshot ist unzulässig. Nur bekannte Zeiturteile mit gleichen Reaktionsgrenzen sind zeitlich vergleichbar. Die Herkunft der unabhängigen Belege bleibt beim [externen Prüfer](OFFLINE_KILLSWITCH_LEARNING_V1.md). Ein Sitzungsabbruch allein liefert kein solches Urteil.
+
+Im Forschungsdienst kann ein nachgereichter Schutzbeleg oder ein inzwischen abgeschlossener Prognosefall die erneute Prüfung eines bereits abgeschlossenen Shadow-Falls auslösen. Dazu muss der Lauf weiterhin über den ursprünglichen Empfänger zugelassen sein. Der Dienst liest die betroffene A-Kette erneut. Der Prüfplan erhält die tatsächliche Speicherzeit. Frühere Läufe werden dadurch nicht rückwirkend zu Validierungen. Ohne zugelieferten Forecast und spätere Kalibrierung beziehungsweise ohne unabhängig zugelassenes Replay bleibt die jeweilige Wirkung offen. Die [kontrollierten Versuche](../../../tests/ops/test_scheduled_shadow_feedback_v1.py) zeigen den Offline-Lernpfad. Die Handelsentscheidung und der operative Schalter benötigen eigene Nachweise.
 
 ### Drei Rückmeldungen innerhalb von Lernweg A
 
@@ -190,3 +202,68 @@ Die Zusatzprüfung schreibt pro Sitzung einen unveränderlichen Beleg `economics
 Der Eintrag `economics_study` im Forschungsbericht fasst die Sitzung zusammen. Er kann bei mehreren Episoden derselben Sitzung mehrfach erscheinen. OFFLINE_VERIFIED bestätigt die Zuordnung und das Wiederlesen. Die Auswertung ist eine nachträgliche Anwendung vorher festgelegter Regeln. Eine tatsächlich vor dem Messfenster abgegebene Einzelprognose, eine unabhängige Messung einer Optimierungsvariante oder ein wirtschaftlicher Vorteil ist damit nicht belegt.
 
 Bei Pause, Konflikt oder Lesefehler steht die Ergänzung auf UNAVAILABLE. Die reguläre A-Forschung behält ihren Status und ihren Prozesscache. Ein neuer Durchlauf ohne diesen Cache prüft die Quellen wieder. Die [Prüfung mit gemeinsamen Originalen](../../../tests/ops/test_slot_economics_parallel_v1.py) und die [zeitlich getrennten Rollenprüfungen](../../../tests/ops/test_scheduled_learning_economics_v1.py) verwenden kontrollierte Testdaten. Die Änderung erteilt keine Betriebsrechte und ändert keinen Slot, Zeitplan, Rotationsmechanismus, Funding-Vertrag oder Testnet-Pfad.
+
+## Versionsgebundene Nachholung einer unterbrochenen Paper-5-Sitzung
+
+Die [Nachholung](../../../scripts/ops/recover_scheduled_paper5_research_v1.py) ist ein eigener manueller Offline-Aufruf. Sie verarbeitet bereits zugelassene, geschlossene Episoden eines früheren geplanten Laufs. Sie hat keinen Zugang zu freien Archiven und ruft weder Starter noch den Handelsprozess auf. Die laufende Aufnahme behält ihre Prüfung auf die aktuelle Revision.
+
+```bash
+./scripts/pt -B -m scripts.ops.recover_scheduled_paper5_research_v1 --run-id "$RUN_ID" --source-revision "$ORIGINAL_SHA"
+```
+
+Die Vorschau prüft GitHub, Abstammung, Empfänger, Journal, aktuelle Pausendateien, N5-Auswahl, Rückkehr, Abrechnung, DDO, ersten Kenntniszeitpunkt und alle gespeicherten Zulassungen. Sie bildet eine Prüfsumme über den Sitzungsbestand einschließlich der ursprünglichen Forschungsdateien. Vor dem Schreiben die Liste der offenen Fälle und die Versionsbindung mit dem gesicherten Bestand vergleichen. Bei Abweichung die Ursache klären. Keine fehlenden Belege ersetzen.
+
+```bash
+./scripts/pt -B -m scripts.ops.recover_scheduled_paper5_research_v1 --run-id "$RUN_ID" --source-revision "$ORIGINAL_SHA" --recover "$INVENTORY_SHA256"
+```
+
+Der zweite Aufruf verlangt einen sauberen, versionierten Auswerter. Er bindet dessen Commit und den ursprünglichen Commit separat. Sein Ziel liegt unter `scheduled-paper5-recovery-v1` neben dem regulären Lernspeicher, getrennt je Lauf. Die Zulassungskopie dient ausschließlich dem Rücklesen des Experimentgedächtnisses. Alle Fälle erhalten eine rückblickende Core-Beobachtung. Der Einstieg einer Folgeepisode kann auf dem L10-Ausstieg des Vorgängers beruhen. Der gemeinsame Fill ist keine zusätzliche unabhängige Prognose. Offene Nachfolger bleiben ausgeschlossen.
+
+Die Kategorien ARCHIVED, PLANNED und PENDING trennen frühere Abschlüsse, vollständige Marktaufnahme mit alter Planuhr und leere Forschung. Eine angefangene native Suche ohne Abschluss sperrt die Aufnahme. ARCHIVED behält das frühere Urteil mit dessen Quellstand. Nur PLANNED und PENDING erhalten neue native Aufträge. Erforderlich sind die gleiche Forschungskonfiguration, ein einziges übereinstimmendes vollständiges Marktfenster und eine belegte Aufnahme nach Kenntnis aller Episoden. Dieselbe Tagesstichprobe zählt einmal. Alte Planzeiten bleiben erhalten. Die neue Suche verwendet ihre echten Planzeiten, GVEF und pro berechtigter Variante eine eigene neue öffentliche Spread-Messung mit dem regulären Zeitlimit. Ein abgelaufenes Fenster bleibt gesperrt. Kein Kandidatenstart.
+
+Bei Unterbrechung denselben Befehl am gleichen Auswerterstand wiederholen. Unveränderliche Zwischenschritte werden zurückgelesen. Widersprüche stoppen die Nachholung. Erst nach erneutem vollständigem Quellenvergleich entsteht der Sitzungsabschluss in `result.json`. Die optionale Einstellung `--workers` begrenzt die gleichzeitigen lokalen Fallprüfungen auf höchstens vier. Der Standard ist eins.
+
+Diese Fassung behandelt den Kaltstart ohne vorab gespeicherte Paper-2-Regel. B liefert die gebundenen Kostenbelege. Der Gebührenvergleich bleibt offen. Der historische Bestand hat keinen Zugang zur laufenden Modellbildung, zur unabhängigen Validierungsstichprobe oder zur produktiven Freigabe. Die [Tests](../../../tests/ops/test_recover_scheduled_paper5_research_v1.py) prüfen unter anderem Austausch, Wiederholung, Quell- und Zeitbindung.
+
+## Dynamic Scope beobachten
+
+Diese beiden Leser laufen manuell nach der Sitzung. Sie ändern weder den Zeitplan noch G17, L10, N1, die Position oder die Funding-Prüfung. Bei einer fehlerhaften Lesung entsteht keine Ersatzentscheidung. Die Rollen von Entwicklung und unabhängiger Prüfung bleiben erhalten.
+
+### Paper und die Frage nach dem Halten
+
+Der [Paper-Leser](../../../scripts/ops/observe_paper_scope_returns_v1.py) prüft den geplanten Lauf, die B-Projektion, die archivierte Buchungskette, die ursprüngliche L10-Entscheidung und die Ausführung. Das Instrument folgt der Auswahl für die jeweilige Sitzung. Zulässig sind die Slots 2 und 5.
+
+```bash
+./scripts/pt -B -m scripts.ops.observe_paper_scope_returns_v1 --slot 5 --run-id "$RUN_ID" --source-revision "$ORIGINAL_SHA"
+```
+
+Der Vergleich beginnt unmittelbar vor einer gebuchten Umkehr und endet direkt nach der nächsten Gegenbuchung. Der hypothetische Bestand bleibt währenddessen unverändert. Nur bei gleicher absoluter Kontraktmenge und identischem Endbestand lässt sich die Differenz der Zahlungsströme in der Quotewährung direkt vergleichen. Die Rechnung verwendet die beiden gebuchten Umsätze mit Vorzeichen und zieht beide Gebühren je einmal ab. Die Ausführungspreise enthalten die Slippage. Bei einem Funding-Termin im Intervall, abweichendem Termin, gebuchtem Funding oder Mengenwechsel bleibt die Bewertung offen. Das Ergebnis ist eine lokale Differenz bei identischer Endposition. Die Zulässigkeit des hypothetischen Haltens entlang des ganzen Pfads ist ungeprüft.
+
+Benachbarte Paare teilen sich jeweils einen Fill. Die Zählung aller Paare zeigt die Häufigkeit. Für Summen gibt es zwei getrennte Gruppierungen mit jeweils jedem zweiten Paar. Beide Gruppierungen beschreiben dieselbe Sitzung und dürfen nicht addiert werden. Die Rückkehrzeit steht erst im Nachhinein fest. Sie darf weder als vorab bekanntes Signal noch als Beweis eines optimalen Abstands verwendet werden. Die [Tests](../../../tests/ops/test_observe_paper_scope_returns_v1.py) decken beide Richtungen, Buchungswechsel, fehlende Vergleichbarkeit und die Oberflächentrennung ab.
+
+Slot 2 kann Entwicklungsfragen liefern. Die Ergebnisse von Slot 5 bleiben rein beschreibend. Nach Einsicht in einen Lauf muss eine spätere Prüfung neu gewählter Varianten an unberührten, zeitlich späteren Sitzungen erfolgen. Shadow hat eigene Zeitfenster und keine passenden simulierten Umkehrbuchungen. Eine gemeinsame Instrumentbezeichnung reicht für eine Verknüpfung nicht aus.
+
+### Zeitlich gebundene Double-Play-Frage in Lernweg A
+
+Nach verifizierter Paper-Forschung und der B-Zusatzstudie ruft die Aufnahme die [separate Auswertung](../../../scripts/ops/scheduled_double_play_study_v1.py) auf. Der [Leser](../../../scripts/ops/scheduled_double_play_source_v1.py) bindet an die B-Episoden, DDO-Pakete und Empfangsbestätigungen, Kontostände und die ursprünglichen Bücher. Er rekonstruiert den Scope mit den G17- und L10-Ownern. Die einzelnen Zustandsprüfsummen und der Endzustand müssen passen. Eine andere Anfangsreferenz, unklare Umkehrung, fehlende Belege oder eine abweichende Buchung lassen die Zusatzprüfung offen. Der offene Nachfolger liefert gegebenenfalls spätere Preise. Seine Entscheidungen bilden keine abgeschlossene Episode.
+
+Die [Messung](../../../src/experiments/scheduled_double_play_v1.py) vergleicht Halten, Schließen und sofortige Umkehr am selben Endbuch. Jede hypothetische Position wird dort glattgestellt. Alte Menge, neuer Bedarf, Kontrakteinheit, Tiefe und Gebühren gehen in die Zahlungsströme ein. Die kleinere Schließung erhält ihren eigenen Buchpreis. Ausstieg ist Schließen minus Halten, Gegeneinstieg ist Umkehr minus Schließen. Beides gehört zu einer Entscheidung. Das gemeinsame Ende liegt beim ersten Buch ab 30, 60 beziehungsweise 180 Sekunden mit höchstens fünf Sekunden Abweichung. Für einen Halt gilt der letzte Empfang der ursprünglichen Eingaben, für eine Umkehr die Buchungszeit. Ungeklärtes Funding, fehlende Tiefe, Ablehnung, Verspätung und Sitzungsende sind eigene Ausfälle.
+
+Eine günstigere Umkehr muss ab dem damaligen Mark nach Kosten positiv sein und Halten, Schließen sowie den im Fenster gebuchten Verlauf übertreffen. Bei einer tatsächlich späteren Umkehr vor dem Endbuch erscheint `LATER_TURN`, andernfalls `MISSED_IN_WINDOW`. Die nächste Buchbeobachtung und eine beobachtete Überschreitung der Schutzdistanz sind zusätzliche Hinweise. Eine vollständige alternative Handelsfolge ist damit nicht simuliert. Überlappende Fenster dürfen weder als einzelne Trades noch als summierbarer Gewinn ausgewiesen werden.
+
+Der unveränderliche Sitzungsbeleg `double-play-study-v1.json` enthält die Messungen und ihren A- und B-Bezug. Der Report zeigt `double_play_study`. Für die Schätzung zählt chronologisch je Horizont das erste messbare Fenster ohne Überlappung. Paper 2 bildet getrennte Häufigkeiten nach Seite, Aktion und Ziel sowie bedingte Häufigkeiten nach Spanne und Anteil der Scope-Distanz. Paper 5 vergleicht die quadratischen Prognosefehler mit dem letzten passenden, vor Erstellung des Laufs gespeicherten Paper-2-Plan. Gleiche Revision, Entscheidungskonfiguration, Kostenregel und Einheiten bleiben erforderlich. Die Rotation ist zulässig. Keine passende Gruppe bedeutet fehlende Prognose. Wiederholung liest Originale und Belege erneut. Ein Konflikt sperrt das Zusatzresultat. Die bestehende Zulassung, GVEF und die vier Slots bleiben unverändert.
+
+[Prüffälle](../../../tests/ops/test_scheduled_double_play_v1.py) decken die Ausführungsanteile, Zeitgrenzen, Kosteneffekte, fehlende Quellen, Trennung der Rollen und Wiederholung ab. Für die bereits eingesehene historische Paper-5-Sitzung bleibt nur der beschreibende Vergleich zulässig.
+
+### Technische Fragen aus Testnet
+
+Der [technische Leser](../../../scripts/ops/review_slot3_scope_for_learning_v1.py) verwendet auf der isolierten Leserseite ausschließlich die [bestehende C-Übergabe](SLOT3_TESTNET_DIAGNOSTICS_V1.md) und die bereits abgeglichenen Berichte. Vor dem Lesen müssen ein sauberer, zur Übergabe passender Commit, eine aktuelle Bereitschaftsmeldung, ein schreibgeschützter Eingang und eine vollständige Belegkette vorliegen. Nur die letzte Fassung je Sitzung wird betrachtet. Ein fehlender Abschluss bleibt offen. Eine Sitzung ohne Einstieg liefert keine Halteentscheidung.
+
+```bash
+./scripts/pt -B -m scripts.ops.review_slot3_scope_for_learning_v1 --approved-sha "$APPROVED_SHA"
+./scripts/pt -B -m scripts.ops.review_slot3_scope_for_learning_v1 --probe
+```
+
+Der erste Aufruf kontrolliert die Reihenfolge, die laufende Referenz, den Abstand, den Reset und die Zuordnung zur bestätigten Gegenposition. Die Zeit zwischen Wechseln stammt aus den Börsenzeiten. Bei einer Lücke oder einem Verbindungswechsel ist ein Sprung über die Grenze nicht durch aufeinanderfolgende Eingänge belegt. Eine nachgerechnete Dezimalberührung hat keine Schaltbefugnis. Das Feld `learning_a_review` enthält nur technische Fragestellungen. Es gibt keinen automatischen Import, keine Wirtschaftsprüfung für Testnet und keine Trainings-, Validierungs- oder Freigabewirkung.
+
+Der zweite Aufruf prüft ausschließlich kontrollierte Eingaben beider Richtungen mit dem kanonischen Core. Unter `disagreements` stehen Unterschiede zwischen Dezimalvergleich und Core-Rechnung. Der Rückgabecode bei diesem Aufruf bestätigt die Durchführung. Die [Tests](../../../tests/ops/test_review_slot3_scope_for_learning_v1.py) verwenden abgeschlossene Offline-Simulationen einschließlich Unterbrechung und prüfen unter anderem veränderte Grenzen, Belege und Positionen.

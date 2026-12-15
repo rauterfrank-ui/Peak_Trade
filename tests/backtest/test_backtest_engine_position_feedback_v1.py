@@ -456,3 +456,38 @@ def test_mv2_replay_incremental_matches_batch_backtest(monkeypatch: pytest.Monke
         symbol="inst-eth-usdt-perp",
     )
     assert incremental.backtest_result.stats.get("total_trades") == batch.stats.get("total_trades")
+
+
+@pytest.mark.parametrize("price", [4.086, 4.0926, 4.3467, 4.3363, 4.2083, 4.04, 0.000035])
+@pytest.mark.parametrize("signal", [1, -1])
+def test_configured_stop_admits_exact_limit_on_both_sides(price, signal):
+    from src.backtest.cost_config_v0 import resolve_effective_backtest_cost_config
+    import math
+
+    for fraction, admit in ((0.005, True), (math.nextafter(0.005, math.inf), False)):
+        cfg = dict(_cfg())
+        cfg["risk"]["risk_per_trade"] = fraction
+        engine = BacktestEngine(
+            use_execution_pipeline=False, risk_limits=wiring.build_mv2_research_risk_limits_v1(cfg)
+        )
+        engine.config = cfg
+        state = init_legacy_realistic_bar_loop_state_v1(engine, strategy_params={"stop_pct": 0.02})
+        bar = _bars(1).iloc[0].copy()
+        bar["close"] = price
+        state = step_legacy_realistic_bar_v1(
+            engine,
+            state,
+            bar=bar,
+            signal=signal,
+            symbol="research-instrument",
+            effective_cost=resolve_effective_backtest_cost_config(cfg),
+            honor_mapped_short_entry=True,
+        )
+        assert state.blocked_trades == int(not admit)
+        assert (state.current_trade is not None) == admit
+        if admit:
+            trade = state.current_trade
+            assert trade.size * signal > 0
+            assert trade.stop_price == price * (1 - signal * 0.02)
+            assert abs(trade.size) * price <= 2500
+            assert abs(trade.size) * price == pytest.approx(2500)

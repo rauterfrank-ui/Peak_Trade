@@ -168,8 +168,11 @@ def test_named_bps_constants_and_legacy_ratio() -> None:
     assert isinstance(tree, ast.Module)
 
 
-def test_end_to_end_low_price_synthetic_sample_produces_non_noop_candidates() -> None:
-    """Synthetic 1INCH-scale marks with >1% moves must produce bull and bear candidates."""
+@pytest.mark.parametrize("volatility", [0.01, 0.20], ids=["one-percent", "wide-control"])
+def test_end_to_end_low_price_synthetic_sample_produces_non_noop_candidates(
+    volatility: float,
+) -> None:
+    """Check the effective volatility-scaled distance on the same low-price path."""
     from src.backtest import admissible_versioned_futures_dataset_v1 as ds
     from src.backtest import cost_config_v0 as cost
 
@@ -188,7 +191,7 @@ def test_end_to_end_low_price_synthetic_sample_produces_non_noop_candidates() ->
             "volume": [1000.0 for _ in marks],
             "open_interest": [10000.0 for _ in marks],
             "funding_rate": [0.0001 for _ in marks],
-            "volatility_estimate": [0.2 for _ in marks],
+            "volatility_estimate": [volatility for _ in marks],
             "is_final": [True for _ in marks],
             "bar_interval": ["1h" for _ in marks],
         },
@@ -250,7 +253,8 @@ def test_end_to_end_low_price_synthetic_sample_produces_non_noop_candidates() ->
         up = float(getattr(binding, "up_distance", 0.0) or 0.0)
         adverse = float(getattr(binding, "adverse_exit_distance", 0.0) or 0.0)
         reversal = float(getattr(binding, "reversal_distance", 0.0) or 0.0)
-        assert up != 120.0
+        assert price > 0
+        assert up == pytest.approx(price * volatility)
         thr = compute_evaluated_thresholds(
             direction=ScopeDirectionState.LONG,
             trailing_anchor=anchor,
@@ -272,11 +276,13 @@ def test_end_to_end_low_price_synthetic_sample_produces_non_noop_candidates() ->
         profile_binding=profile,
         observational_bar_hook=hook,
     )
-    assert hooked > 0
+    assert hooked == n
+    if volatility == 0.20:
+        # Original wide-distance control. A 3% price wave cannot reach it.
+        assert threshold_miss == hooked and bull_hits == bear_hits == 0
+        assert event_counts == {CanonicalScopeEventType.NOOP.value: n}
+        return
     assert threshold_miss < hooked
-    assert bull_hits + bear_hits > 0
-    noop = event_counts.get(CanonicalScopeEventType.NOOP.value, 0)
-    non_noop = hooked - noop
-    # Prefer both sides; require at least one side + some non-noop or geometry hit.
-    assert bull_hits > 0 or bear_hits > 0
-    assert non_noop > 0 or (bull_hits + bear_hits) > 0
+    assert bull_hits > 0 and bear_hits > 0
+    assert event_counts.get("upscope_candidate", 0) > 0
+    assert event_counts.get("downscope_candidate", 0) > 0

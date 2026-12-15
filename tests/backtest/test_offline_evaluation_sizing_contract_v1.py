@@ -439,6 +439,7 @@ def test_mv2_wiring_emits_sizing_provenance_when_contract_bound() -> None:
         "stress": {"bind": True},
     }
     bars = _minimal_bars(35)
+    bars["volatility_estimate"] = 0.2
     result = wiring.run_mv2_research_backtest_wiring_v1(
         bars,
         strategy_id="ma_crossover",
@@ -473,6 +474,7 @@ def test_mv2_wiring_v3_near_twenty_percent_entry_executes_trade(
         "strategy_params": {"fast_period": 2, "slow_period": 3},
     }
     bars = _minimal_bars(6)
+    bars["volatility_estimate"] = 0.2
     bars["mark_price"] = bars["close"]
     bars["index_price"] = bars["close"]
     bars["best_bid"] = bars["close"] - 0.05
@@ -598,3 +600,19 @@ def test_registry_v2_reevaluation_complete() -> None:
     assert field("STEP29M_REGISTERED_STRATEGY_FLEET_STATUS") == (
         "EVALUATION_FLEET_COMPLETE_NO_ECONOMIC_VALIDITY_PASS"
     )
+
+
+@pytest.mark.parametrize("policy", ["REJECT_OVERSIZE", "CAP_TO_MAX_POSITION_PCT"])
+@pytest.mark.parametrize("price", [4.086, 4.3363, 4.3467])
+def test_at_limit_fraction_is_admitted_without_capping(price, policy):
+    cfg = _cfg_with_sizing(stop_pct=0.02, risk_per_trade=0.005, oversize_policy=policy)
+    decision = size_offline_evaluation_entry_v1(
+        contract=load_offline_evaluation_sizing_contract_v1(cfg),
+        equity=10000.0,
+        entry_price=price,
+        cfg=cfg,
+    )
+    assert decision.accepted and not decision.capped
+    assert decision.requested_notional == 2500
+    assert decision.size * price <= decision.effective_notional <= 2500
+    assert decision.effective_notional == pytest.approx(2500)

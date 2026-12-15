@@ -1,5 +1,6 @@
 """One bounded research chain per reverified scheduled observation, never live apply."""
 
+from contextlib import nullcontext
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -45,7 +46,7 @@ def _venue(base, run, native):
     return venue
 
 
-def _dataset(root, venue, run):
+def _dataset(root, venue, run, *, archived_only=False):
     # The previous UTC day is a historical research sample, never a later observation
     # of the frozen challenger. Auction/expiry gaps must not be filled synthetically.
     end = pd.Timestamp(run.created, unit="s", tz="UTC").normalize()
@@ -55,8 +56,9 @@ def _dataset(root, venue, run):
     directory = root / "market"
     require(directory.resolve() == directory, "REDIRECTED_MARKET")
     fresh = not directory.exists()
+    require(not archived_only or not fresh, "RESEARCH_ARCHIVE_REQUIRED")
     limiter = public.okx.RateLimiter()
-    with tempfile.TemporaryDirectory(dir=root) as temp:
+    with tempfile.TemporaryDirectory(dir=root) if fresh else nullcontext(directory) as temp:
         path = Path(temp) if fresh else directory
         pages = {}
         for role, (endpoint, _) in public.SERIES.items():
@@ -260,6 +262,44 @@ def continue_admission(run, root, packet, handoff):
     config = review._read(
         scheduled.ROOT / "config/research/github_scheduled_offline_research_v1.json"
     )
+    return _research(
+        run,
+        work,
+        packet,
+        handoff,
+        core_ref,
+        forward,
+        bars,
+        market,
+        config,
+        spread,
+        initial_code,
+        lambda: _require_current_receiver(run.sha),
+        scheduled_session=True,
+    )
+
+
+def _research(
+    run,
+    work,
+    packet,
+    handoff,
+    core_ref,
+    forward,
+    bars,
+    market,
+    config,
+    spread,
+    initial_code,
+    checkpoint,
+    *,
+    scheduled_session,
+):
+    """Same native worker and causal readback for current and isolated historical cases."""
+    b = packet["binding"]
+    evidence = packet["learning_evidence"]
+    key = evidence["content_hash"]
+    root = work.parent
     job_path = work / "jobs" / (key + ".json")
     prior = read_v1(job_path) if job_path.exists() else None
     market_start = bars.index[0].isoformat()
@@ -267,10 +307,10 @@ def continue_admission(run, root, packet, handoff):
         work, market_start, digest_v1(config), prior["history"] if prior else None
     )
     profile = _profile(work, packet, bars, market, config, with_history=bool(units))
-    _require_current_receiver(run.sha)
+    checkpoint()
     code = scheduled.inspect_code_provenance_v1(scheduled.ROOT)
     require(
-        code.git_sha == run.sha and code.working_tree_status == "CLEAN", "RESEARCH_REVISION_CHANGED"
+        code == initial_code and code.working_tree_status == "CLEAN", "RESEARCH_REVISION_CHANGED"
     )
     source = dict(
         admission=digest_v1(packet),
@@ -294,7 +334,7 @@ def continue_admission(run, root, packet, handoff):
         core_observation=core_ref,
         scheduled_spread=spread,
         input_digest=inputs,
-        code_sha=run.sha,
+        code_sha=code.git_sha,
         forward_test=forward,
         research_config=digest_v1(config),
         market_start=market_start,
@@ -413,7 +453,8 @@ def continue_admission(run, root, packet, handoff):
     publish_v1(work / "chain.json", chain)
     from src.experiments.scheduled_candidate_shadow_v1 import finish_if_due
 
-    finish_if_due(work, chain)
+    if scheduled_session:
+        finish_if_due(work, chain)
     return dict(
         status="RESEARCH_VERIFIED",
         learning_digest=key,

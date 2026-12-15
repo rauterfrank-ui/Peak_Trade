@@ -380,6 +380,31 @@ def _slot(run, slot, row, *, research=False):
     return results
 
 
+def _shadow_reviews(run, slot, item, result):
+    # Independent optional paths. No change to a completed decision or to B.
+    for name in ("safety", "market"):
+        try:
+            from src.experiments import scheduled_shadow_feedback_v1 as feedback
+            from src.experiments.scheduled_learning_continuation_v1 import _sample
+
+            require(not (STORE / "PAUSE").exists() and not (STORE / "PAUSE").is_symlink(), "PAUSED")
+            root = _case_path(run, slot, item)
+            with exclusive_v1(root / ".lock"):
+                work = root / "research"
+                sample = _sample(work)
+                require(
+                    sample["learning_digest"] == result["learning_digest"]
+                    and sample["scope"]["slot"] == slot
+                    and sample["scope"]["git_sha"] == run.sha
+                    and result["mechanism"] == "MECHANISM_PASS"
+                    and read_v1(root / "admitted.json")["binding"]["run"] == run.identity(),
+                    "REVIEW_PARENT",
+                )
+                result[name + "_study"] = feedback.review(work, name, run.created)
+        except Exception as exc:
+            result[name + "_study"] = dict(status="UNAVAILABLE", reason=host.reason(exc))
+
+
 def _series(revision, run_id, *, research=False):
     run = checked_run(run_id, revision)
     report = review.prepare(BASE, revision, APPROVAL, run)
@@ -403,6 +428,17 @@ def _series(revision, run_id, *, research=False):
                 summary = dict(status="UNAVAILABLE", reason=host.reason(exc))
             for result in results:
                 result["economics_study"] = summary
+            if int(key) in (2, 5) and summary["status"] == "OFFLINE_VERIFIED":
+                try:
+                    from scripts.ops.scheduled_double_play_study_v1 import supplement as turns
+
+                    comparison = turns(BASE, STORE, APPROVAL, run, int(key))
+                except Exception as exc:
+                    comparison = dict(status="UNAVAILABLE", reason=host.reason(exc))
+                for result in results:
+                    result["double_play_study"] = comparison
+            elif int(key) in (1, 4):
+                _shadow_reviews(run, int(key), report["slots"][key], results[0])
     return slots
 
 
@@ -425,14 +461,59 @@ def _require_current_receiver(revision):
     )
 
 
+def _late_shadow_reviews(revision, run_id):
+    """Only revisit completed Shadow cases when an optional source has arrived."""
+    from src.experiments.scheduled_shadow_feedback_v1 import pending
+
+    pending_slots = {}
+    for slot in (1, 4):
+        session = STORE / f"scheduled-{int(run_id)}-s{slot}"
+        try:
+            require(
+                session.resolve() == session
+                and not (STORE / "PAUSE").exists()
+                and not (STORE / "PAUSE").is_symlink(),
+                "PAUSED",
+            )
+            for chain in session.glob("*/research/chain.json"):
+                require(chain.resolve() == chain, "REVIEW_REDIRECT")
+                if read_v1(chain)["status"] == "MECHANISM_PASS" and pending(chain.parent, slot):
+                    pending_slots[slot] = chain.parents[1].name
+                    break
+        except Exception as exc:
+            yield str(slot), [dict(status="UNAVAILABLE", reason=host.reason(exc))]
+    if not pending_slots:
+        return
+    run = checked_run(run_id, revision)
+    report = review.prepare(BASE, revision, APPROVAL, run)
+    for slot, key in pending_slots.items():
+        try:
+            item = report["slots"][str(slot)]
+            require(item["review_key"] == key, "REVIEW_PARENT")
+            # Full admission and chain readback, no invocation of Paper or B.
+            rows = _slot(run, slot, item, research=True)
+            if len(rows) == 1 and rows[0]["status"] == "RESEARCH_VERIFIED":
+                _shadow_reviews(run, slot, item, rows[0])
+            yield str(slot), rows
+        except Exception as exc:
+            yield str(slot), [dict(status="UNAVAILABLE", reason=host.reason(exc))]
+
+
 def poll(revision, *, completed=None, research=False):
     _require_current_receiver(revision)
     ids = review.prepare(BASE, revision, APPROVAL)["available_run_ids"]
     results = {}
     for run_id in reversed(ids):
-        if completed is not None and run_id in completed:
-            continue
         try:
+            if completed is not None and run_id in completed:
+                if research:
+                    try:
+                        late = dict(_late_shadow_reviews(revision, run_id))
+                    except Exception as exc:
+                        late = dict(status="UNAVAILABLE", reason=host.reason(exc))
+                    if late:
+                        results[run_id] = late
+                continue
             slots = _series(revision, run_id, research=research)
             results[run_id] = slots
             # This cache is process-local. A cold start always verifies the original records again.

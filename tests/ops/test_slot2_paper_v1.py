@@ -990,7 +990,14 @@ def verify_two_funding_reversal(root, start, capture, monkeypatch, direction):
             assert Decimal(fill["notional"]) == turnover
             assert Decimal(fill["fee"]) == turnover * rate
             assert Decimal(position["entry_price"]) == turnover / (quantity * 10)
-            expected = tick_equity + saved - direction * saved * rate
+            # Both legs save one tick on five contracts. The fee changes
+            # have opposite signs for the opening and the reversal.
+            entry = opening["fill"]
+            entry_worst = Decimal(entry["mark_price"]) + direction * 2 * tick
+            entry_turnover = Decimal(entry["quantity"]) * 10 * entry_worst - direction * saved
+            assert Decimal(entry["notional"]) == entry_turnover
+            assert Decimal(entry["fee"]) == entry_turnover * rate
+            expected = tick_equity + 2 * saved
             # A repeating average enters both realized and open PnL.
             assert abs(Decimal(after["equity"]) - expected) <= Decimal("1e-26")
             assert after["applied_fill_ids"] == [opening["fill"]["fill_id"], reversal_id]
