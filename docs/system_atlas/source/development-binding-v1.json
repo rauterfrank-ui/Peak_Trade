@@ -989,7 +989,7 @@
     {
       "path": "docs/ops/runbooks/SCHEDULED_TEST_SLOTS_V1.md",
       "before_sha256": null,
-      "sha256": "2a9755057897cf47ccb1297cf53bcc28a2fe2d1bf6357f4753744bea29dd639c"
+      "sha256": "0dcde9a15c5d3bfd4eebf2678385c314b9f5cbd85bd0d23cd1dae1fb01aff23a"
     },
     {
       "path": "docs/ops/runbooks/SLOT3_TESTNET_MARK_CLOCK_V2.md",
@@ -1619,7 +1619,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "9817d87f937224df09ffe218a2e7e14ea667ecbf9b185d38923c685446972c01"
+      "sha256": "58294c865107e25050b5349b4e8ec8dc4a6c4960bd26fe7e29d9699ec5d103ea"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -1709,7 +1709,7 @@
     {
       "path": "docs/ops/specs/SHADOW_SLOT1_WS_V1.md",
       "before_sha256": null,
-      "sha256": "3dab949176c492f3f822338ae3d7f642dfe9030c0ce8b2ad4d00f7eb3b18ba5f"
+      "sha256": "04f7aa7af8f93783bb5ee0863446b6217b4458f00bba028969fd7f1113c090f6"
     },
     {
       "path": "docs/ops/specs/SHADOW_SLOT4_WS_V1.md",
@@ -2664,7 +2664,7 @@
     {
       "path": "scripts/ops/scheduled_test_slots_v1/host.py",
       "before_sha256": null,
-      "sha256": "62e34008f7cf99e7526d7e8a80d64ab9b5cc7b203399f363d2150fa540a1d79a"
+      "sha256": "a576e262d79fcd8b4c5fb70163a17a1c7c33a67d0585425980a2606077c9acfc"
     },
     {
       "path": "scripts/ops/scheduled_test_slots_v1/journal.py",
@@ -2729,12 +2729,12 @@
     {
       "path": "scripts/ops/shadow_slot1_single_run_v1/controller.py",
       "before_sha256": null,
-      "sha256": "26e4b26833caf1930ac19f021711d8293a670ae64f5d141fe65942e4abd2d10b"
+      "sha256": "587bdb02159e68713422bc6f7688a3797124962104c909919f3566a1c705989a"
     },
     {
       "path": "scripts/ops/shadow_slot1_single_run_v1/preflight.py",
       "before_sha256": null,
-      "sha256": "1213eb5a3c4fd66afb7b97c2b6bcd39f1d0b585320c46ebfeba165cf5e0539ff"
+      "sha256": "9f0ca01e0920971c8d30797f64d4e87932bbc4346151cb321e5e2d9aff55f73b"
     },
     {
       "path": "scripts/ops/shadow_slot1_single_run_v1/selection.py",
@@ -5289,7 +5289,7 @@
     {
       "path": "src/ops/ranked_swap_shadow_observation_v1.py",
       "before_sha256": null,
-      "sha256": "af6d711510cbf8df381582b07dc69cd72dcfac37c926834133a348e03d3ca771"
+      "sha256": "7ed4bd8bf271f57d84912e44e1298a6eb14ff85cf4345cd3d814ae2862ae1e32"
     },
     {
       "path": "src/ops/rest_host_v1.py",
@@ -5375,6 +5375,16 @@
       "path": "src/ops/shadow_slot1_capture_deadline_v1.py",
       "before_sha256": null,
       "sha256": "306114c74f4947dc2ac4a953af1b8dc91ab5a8f41b8a491d077840bbefa9ff4e"
+    },
+    {
+      "path": "src/ops/shadow_slot1_funding_v1.py",
+      "before_sha256": null,
+      "sha256": "2856d7a4f5eee7b48effc9188cecf208eff8d0dad67660c912f4110801e2ea2e"
+    },
+    {
+      "path": "src/ops/shadow_slot1_funding_ws_v1.py",
+      "before_sha256": null,
+      "sha256": "56a30fc887e0fb26b652007c49dfdca13a696c2f32bc685e630769deb915ffb2"
     },
     {
       "path": "src/ops/shadow_slot1_net_reversal_v1.py",
@@ -7970,6 +7980,11 @@
       "path": "tests/ops/test_section_11_13_5_productive_flatten_post_and_reconciliation_v1.py",
       "before_sha256": "bbbdf00601e55c2661333e863f904a2839b7691e9fc8b404053d0946af638a62",
       "sha256": "17d999d521c85e8c94da1c6f747829b205c09d10268a34797d91d3e5bfd24ac1"
+    },
+    {
+      "path": "tests/ops/test_shadow_slot1_funding_v1.py",
+      "before_sha256": null,
+      "sha256": "36d7835b50ba21701bed82b95e06d868d64d70622ec970bc96497fdfea0cdeda"
     },
     {
       "path": "tests/ops/test_shadow_slot1_ws_v1.py",

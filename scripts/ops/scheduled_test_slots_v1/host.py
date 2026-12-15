@@ -197,7 +197,7 @@ def prepare(slot, root, cfg, sources, host, lock):
             slot, ["--folder", root, "prepare", "--slot-config", seed, "--session", root.name], lock
         )
         verify_profile(root / "LANE_1/slot.json", cfg)
-        return ["--folder", root, "start", *auth], None
+        return ["--folder", root, "start", "--funding-websocket", *auth], None
     if slot == 4:
         return [
             *base,

@@ -18,7 +18,6 @@ from src.ops.integrated_paper_shadow_observation_session_v1.portfolio_economics_
 from scripts.ops.prepared_five_slot_run_v1 import REPO
 from src.ops.bounded_peaktrade_system_composition_v1.paper_market_liquidity_v1 import (
     PaperBookV1,
-    _timestamp,
     collect_public_paper_sources_v1,
     validate_public_paper_sources_v1,
     retain_public_paper_sources_v1,
@@ -41,6 +40,7 @@ from src.ops.ranked_shadow_first_purchase_v1 import (
     _native_constraints,
     ranked_shadow_book_cost_limit_v1,
 )
+from src.ops.shadow_slot1_funding_v1 import terms
 from src.ops.ranked_swap_shadow_observation_v1 import _quote_fx_v1, ranked_fx_source_v1
 from src.ops.governed_productive_monetary_normalization_v1.constants_v1 import USDT_USDC_ENDPOINT
 
@@ -101,11 +101,13 @@ def assess(config, slot, payloads, acquired, hashes, *, now):
     ):
         raise ValueError("I17_SHADOW_CONTRACT_EXPIRED")
     if "funding" in payloads:
-        row = _one(payloads["funding"], native_id)
-        if not (
-            0 <= now - _timestamp(row) / 1000 <= 180 and now < _timestamp(row, "fundingTime") / 1000
-        ):
-            raise ValueError("I17_SWAP_FUNDING_OUTSIDE_WINDOW")
+        terms(
+            _one(payloads["funding"], native_id),
+            native_id,
+            instrument.instrument_type,
+            acquired["funding"],
+            now,
+        )
     rate, _ = _quote_fx_v1(
         payloads["fx"],
         datetime.fromtimestamp(now, timezone.utc).isoformat(),
@@ -163,13 +165,53 @@ def assess(config, slot, payloads, acquired, hashes, *, now):
 
 
 def preflight(config, slot, output, clock):
-    queries = routes(slot.instrument)
+    i = slot.instrument
+    session = config["session_id"]
+    if not (
+        slot.global_assignment
+        and slot.lane_id == "LANE_1"
+        and session
+        and slot.independent_shadow_session == session
+        and slot.prepared_slot4_session is None
+        and config["lane"] == "LANE_1"
+        and config["surface"] == "SHADOW"
+        and config["authority"] == "NONE"
+        and config["native_instrument_id"]
+        == i.venue_native_inst_id
+        == slot.selection.venue_native_id
+        and config["canonical_instrument_id"] == i.canonical_instrument_id
+    ):
+        raise ValueError("SHADOW_SLOT1_BUDGET_SCOPE")
+    slot.require_current_v1(clock())
+    queries = routes(i)
+    remaining = queries.copy()
     transport = FullCoreProductiveReadOnlyGetTransportV1(
         timeout_seconds=5, max_request_count=len(queries)
     )
+    observations = {}
     with retain_public_paper_sources_v1(output) as retain:
-        observations = collect_public_paper_sources_v1(
-            transport, queries=queries, capture_id=config["session_id"], retain=retain
+        if "funding" in remaining:
+            first = {"funding": remaining.pop("funding")}
+            observations.update(
+                collect_public_paper_sources_v1(
+                    transport, queries=first, capture_id=session, retain=retain
+                )
+            )
+            seen = clock()
+            payloads, acquired, _ = validate_public_paper_sources_v1(
+                observations, queries=first, observed_unix=seen
+            )
+            terms(
+                _one(payloads["funding"], i.venue_native_inst_id),
+                i.venue_native_inst_id,
+                i.instrument_type,
+                acquired["funding"],
+                seen,
+            )
+        observations.update(
+            collect_public_paper_sources_v1(
+                transport, queries=remaining, capture_id=session, retain=retain
+            )
         )
     now = clock()
     payloads, acquired, hashes = validate_public_paper_sources_v1(

@@ -135,9 +135,17 @@ def collect_ranked_swap_observation_v1(assignment, output: Path, clock, *, trans
     ):
         from src.ops.shadow_slot1_capture_deadline_v1 import CaptureExpired, RankedShadowCapture
 
+        funding_receipt = (
+            {}
+            if assignment.lane_id == "LANE_1"
+            and getattr(assignment, "independent_shadow_session", None)
+            else None
+        )
         window = RankedShadowCapture(slot4_session)
         try:
-            observation = _collect_public_facts(assignment, output, clock, transport, window)
+            observation = _collect_public_facts(
+                assignment, output, clock, transport, window, funding_receipt=funding_receipt
+            )
             window.remaining()
         except CaptureExpired:
             window.close()
@@ -154,11 +162,15 @@ def collect_ranked_swap_observation_v1(assignment, output: Path, clock, *, trans
             raise
         finally:
             window.close()
+        if funding_receipt:
+            from src.ops.shadow_slot1_funding_ws_v1 import observe_capture
+
+            observe_capture(assignment, observation, transport, funding_receipt)
         return observation
     return _collect_public_facts(assignment, output, clock, transport, None)
 
 
-def _collect_public_facts(assignment, output, clock, transport, window):
+def _collect_public_facts(assignment, output, clock, transport, window, *, funding_receipt=None):
     i = assignment.instrument
     n = i.venue_native_inst_id
     underlying = f"{i.base_currency}-{i.quote_currency}"
@@ -258,6 +270,14 @@ def _collect_public_facts(assignment, output, clock, transport, window):
         0 <= now - _timestamp(rows["funding"]) / 1000 <= 180
         and now < _timestamp(rows["funding"], "fundingTime") / 1000
     )
+    if funding_receipt is not None and expiry is None:
+        from src.ops.shadow_slot1_funding_v1 import FundingOutsideWindow, terms
+
+        funding_receipt.update(receipts["funding"])
+        try:
+            terms(rows["funding"], n, i.instrument_type, acquired["funding"], now)
+        except FundingOutsideWindow:
+            funding_current = False
     values = [
         float(_decimal(rows[k][field], positive=k != "funding"))
         for k, field in (
