@@ -1178,6 +1178,12 @@ def main(argv=None, *, slot2_only=False, standalone_lane=None):
                     )
 
                     funding_reader = Slot2StartReader(args.run_root, ranked_config, slot, policy)
+                elif "slot2_prepared_funding_v1" in ranked_config.get("paper_account_opening", {}):
+                    from src.ops.bounded_peaktrade_system_composition_v1.paper_funding_source_v1 import (
+                        PaperSessionFundingReader,
+                    )
+
+                    funding_reader = PaperSessionFundingReader(args.run_root.name, slot)
                 else:
                     funding_reader = Slot2FundingReader(args.run_root.name, slot)
                 if (

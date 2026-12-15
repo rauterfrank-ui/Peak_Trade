@@ -1629,7 +1629,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "f4f8851ccba5b4b235a82e152b5adb500928125b2b16485629631b168f0b4b10"
+      "sha256": "6882d280e3d8633329b0e113f6c5432ee8ea661e2fb853f6190edeb8b42b3fc4"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2649,7 +2649,7 @@
     {
       "path": "scripts/ops/run_zkp_lane1_paper_v1.py",
       "before_sha256": null,
-      "sha256": "9ccbed53e7823a9e609113bbcf0e6536e20915f27189b8252caa8059a72bd7bb"
+      "sha256": "1cb350c3c7006ddc253bd31b77503593b7132f56f984f6ea0fc8508967842860"
     },
     {
       "path": "scripts/ops/scheduled_eth_mark_window_v1.py",
@@ -2789,7 +2789,7 @@
     {
       "path": "scripts/ops/slot2_paper_preparation_v1.py",
       "before_sha256": null,
-      "sha256": "2828a8630b76373010ad3c8b381a21954566642b1b6fd60ee983c35cbbdf97b8"
+      "sha256": "ff93de22672208a4612ab9fe88d978eb4ec792dcf163bcacb74870bdf4d7df07"
     },
     {
       "path": "scripts/ops/slot2_paper_v1.py",
@@ -2824,7 +2824,7 @@
     {
       "path": "scripts/ops/slot5_paper_preparation_v1.py",
       "before_sha256": null,
-      "sha256": "bef54ac494c40eac882284d7a98f351377f01460d818e0f49f55ab3bc81b5202"
+      "sha256": "467661a7bc3ad3a1fc0d4c35307287dc80c18f424e4f470f754db27ccf8bb1f4"
     },
     {
       "path": "scripts/ops/slot5_paper_v1.py",
@@ -3607,6 +3607,11 @@
       "sha256": "62827d37c2c9d452c03cc89e925fb52c8877b5d7fd6ce8e2f4003d42d2986447"
     },
     {
+      "path": "src/ops/bounded_peaktrade_system_composition_v1/paper_funding_source_v1.py",
+      "before_sha256": null,
+      "sha256": "22ec141789ec043515f2ae9b82e2aecff18ba0cdc0fe47f51bb9619d0e734f0b"
+    },
+    {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/paper_margin_event_v1.py",
       "before_sha256": null,
       "sha256": "d8d2c6cb158cc5330b5c2e240d3a34f7e6ef8977a3c9ace48bf5849b1e34ce5c"
@@ -3639,12 +3644,12 @@
     {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/slot2_paper_funding_v1.py",
       "before_sha256": null,
-      "sha256": "a489a98477d0f4ac40b9aff6f5d0fc641dd5d07b1aed7825ee3cc9b0722d55bb"
+      "sha256": "4b7556c7945de4888eafcc2c2230e9e169b44c12dc069f155121ac60423d1d9a"
     },
     {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/slot2_paper_initial_funding_v1.py",
       "before_sha256": null,
-      "sha256": "1efd024a497b4b14316d033a30c7c7a9c5dd0b41adcb69a02c115940cb07cf01"
+      "sha256": "c7c317bd4720fcb17031f9410abbc601718c575b06af90fa3412b624d4f4bc6c"
     },
     {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/slot2_paper_reversal_v1.py",
@@ -3664,12 +3669,12 @@
     {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/slot5_paper_funding_v1.py",
       "before_sha256": null,
-      "sha256": "fabeed7a5bfffdade97651ca66acf9d6c56a1fe9c0fd705b4fbaa1d7e004149b"
+      "sha256": "ea17eff9457fdfe28f84c431ca9f684d1a224a67a9a9bbb7c4ad3dff72c95be5"
     },
     {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/slot5_paper_opening_v1.py",
       "before_sha256": null,
-      "sha256": "d3dca2366ce24f51a1a83f2df0c4acac99c41d4153193ca9347b0c342b79f790"
+      "sha256": "f38983c3344a0f970fd782b94a5628035b3fc4bc5227545f750398675cfd9a81"
     },
     {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/up_paper_depth_case_v1.py",
@@ -8189,7 +8194,7 @@
     {
       "path": "tests/ops/test_slot2_funding_ws_v1.py",
       "before_sha256": null,
-      "sha256": "85b8c85cf9ddf7883754f77b0e566f9f6b35100df18499c30d1139749de86327"
+      "sha256": "673e3084fa49b102101455262becce6b1429d864a1efb410df99f38fedafe25d"
     },
     {
       "path": "tests/ops/test_slot2_paper_ddo_v1.py",

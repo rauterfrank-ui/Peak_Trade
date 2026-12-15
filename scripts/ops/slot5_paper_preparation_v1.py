@@ -14,8 +14,8 @@ from src.ops.bounded_peaktrade_system_composition_v1.paper_market_liquidity_v1 i
     collect_public_paper_sources_v1,
     retain_public_paper_sources_v1,
 )
+from src.ops.bounded_peaktrade_system_composition_v1.paper_funding_source_v1 import funding_reading
 from src.ops.bounded_peaktrade_system_composition_v1.slot2_paper_funding_v1 import (
-    FundingReading,
     FundingGet as FundingGet,
 )
 from src.ops import opening_funding_ws_v1 as stream
@@ -109,7 +109,7 @@ def capture_slot5(policy, *, label, output, slot, push=None):
             receipt, body = push
             archive("funding", receipt, body)
             observations = {"funding": receipt}
-        funding = FundingReading(observations["funding"], bodies["funding"])
+        funding = funding_reading(observations["funding"], bodies["funding"])
         now = time()
         try:
             check_funding(funding, slot, label, now)
@@ -232,5 +232,5 @@ class Slot5Opening:
         now = self.guard()
         require(market.observed_unix <= now, "SLOT5_OPENING_CLOCK_ROLLBACK")
         check_funding(
-            FundingReading(observations["funding"], bodies["funding"]), self.slot, label, now
+            funding_reading(observations["funding"], bodies["funding"]), self.slot, label, now
         )

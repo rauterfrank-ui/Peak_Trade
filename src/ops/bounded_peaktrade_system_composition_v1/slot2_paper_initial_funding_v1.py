@@ -12,7 +12,8 @@ from src.ops.opening_funding_ws_v1 import FundingPush, restore_receipt, scope
 from src.ops.single_selected_future_runtime_binding_v1.constants_v1 import BINDING_RESULT_FILENAME
 from .paper_account_opening_v1 import read_paper_opening_receipt_v1
 from .paper_market_liquidity_v1 import _decimal, _timestamp
-from .slot2_paper_funding_v1 import FundingReading, FundingGet, FundingSelection, Slot2FundingReader
+from .slot2_paper_funding_v1 import FundingGet, FundingSelection
+from .paper_funding_source_v1 import PaperSessionFundingReader, funding_reading
 from .zkp_paper_market_v1 import (
     bind_zkp_paper_market_v1,
     load_paper_liquidity_policy_v1,
@@ -131,7 +132,7 @@ def read_prepared(root, cfg, slot, policy):
     _require(not (folder / "funding-rejected.json").exists(), "SLOT2_INITIAL_REJECTED_CAPTURE")
     if isinstance(receipts["funding"], FundingPush):
         receipts["funding"].validate(scope(cfg, slot.instrument_type), label, bodies["funding"], at)
-    prior = FundingReading(receipts["funding"], bodies["funding"])
+    prior = funding_reading(receipts["funding"], bodies["funding"])
     prior.validate(root.name, slot, at, label + ":mark")
     check_terms(prior, at)
     _require(not stale_at(prior, at), "SLOT2_INITIAL_PREPARATION_EXPIRED")
@@ -162,7 +163,7 @@ class InitialSelection(FundingSelection):
         check_terms(self.selected, now)
 
 
-class Slot2StartReader(Slot2FundingReader):
+class Slot2StartReader(PaperSessionFundingReader):
     def __init__(self, root, cfg, slot, policy):
         super().__init__(root.name, slot)
         self._opening = read_prepared(root, cfg, slot, policy)
@@ -174,7 +175,7 @@ class Slot2StartReader(Slot2FundingReader):
             _require(mark != self.session + ":0:mark", "SLOT2_INITIAL_ALREADY_CONSUMED")
             return super().choose(observations, bodies, now)
         prior, at = opening
-        current = FundingReading(observations["funding"], bodies["funding"])
+        current = funding_reading(observations["funding"], bodies["funding"])
         current.validate(self.session, self.slot, now, mark)
         _require(
             mark == self.session + ":0:mark"
@@ -223,7 +224,7 @@ def _replay(root, cfg, slot, policy, now):
         observed_unix=now,
         inputs_sha256=digest,
         prepared=cfg["paper_account_opening"][PIN],
-        current=FundingReading(receipts["funding"], bodies["funding"]).reference(),
+        current=funding_reading(receipts["funding"], bodies["funding"]).reference(),
         funding_sha256=market.source_hashes["funding"],
         mark_sha256=market.source_hashes["mark"],
         **market.funding_evidence(),
@@ -243,7 +244,7 @@ def require_fresh(market, now):
     if selected:
         selected.validate(market.slot, now, market.source_observations["mark"].pretrade_decision_id)
     else:
-        current = FundingReading(
+        current = funding_reading(
             market.source_observations["funding"], market.original_bodies["funding"]
         )
         check_terms(current, now)

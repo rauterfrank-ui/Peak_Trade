@@ -11,7 +11,7 @@ from src.ops.opening_funding_ws_v1 import FundingPush, restore_receipt, scope
 from src.ops.single_selected_future_runtime_binding_v1.constants_v1 import BINDING_RESULT_FILENAME
 from .paper_account_opening_v1 import read_paper_opening_receipt_v1
 from .paper_market_liquidity_v1 import _decimal, _timestamp
-from .slot2_paper_funding_v1 import FundingReading
+from .paper_funding_source_v1 import funding_reading
 from .slot5_paper_funding_v1 import Slot5FundingReader, PIN as RECEIPTS, PROOF
 from .zkp_paper_market_v1 import (
     bind_zkp_paper_market_v1,
@@ -139,7 +139,7 @@ def read_prepared(root, cfg, slot, policy):
     )
     if isinstance(receipts["funding"], FundingPush):
         receipts["funding"].validate(scope(cfg, slot.instrument_type), label, bodies["funding"], at)
-    prior = FundingReading(receipts["funding"], bodies["funding"])
+    prior = funding_reading(receipts["funding"], bodies["funding"])
     prior.validate(root.name, slot, at, label + ":mark")
     check_terms(prior, at)
     _require(not stale_at(prior, at), "SLOT5_FUNDING_PREPARATION_EXPIRED")
@@ -170,7 +170,7 @@ def _replay(root, cfg, slot, policy, now):
         observed_unix=now,
         inputs_sha256=digest,
         prepared=cfg["paper_account_opening"][PIN],
-        current=FundingReading(receipts["funding"], bodies["funding"]).reference(),
+        current=funding_reading(receipts["funding"], bodies["funding"]).reference(),
         funding_sha256=market.source_hashes["funding"],
         mark_sha256=market.source_hashes["mark"],
         **market.funding_evidence(),
@@ -193,7 +193,7 @@ def require_fresh(market, now):
         _require(not stale_at(selected.selected, now), "SLOT5_FUNDING_EXPIRED")
         selected.validate(market.slot, now, market.source_observations["mark"].pretrade_decision_id)
     else:
-        current = FundingReading(
+        current = funding_reading(
             market.source_observations["funding"], market.original_bodies["funding"]
         )
         check_terms(current, now)
