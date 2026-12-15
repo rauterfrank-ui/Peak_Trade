@@ -154,6 +154,11 @@ def bind_paper_entry(cfg, origin, slot, *, target, state, binding_state):
     ):
         from scripts.ops.scheduled_test_slots_v1.slot2_window import slot2_run_id
         from scripts.ops.slot2_paper_preparation_v1 import Slot2Opening
+        from src.ops.bounded_peaktrade_system_composition_v1.slot2_paper_initial_funding_v1 import (
+            PIN,
+            pin,
+            read_prepared,
+        )
 
         require(
             target.name == session
@@ -185,6 +190,8 @@ def bind_paper_entry(cfg, origin, slot, *, target, state, binding_state):
             )
             admission.require_binding_v1(bound)
             _verify_renewed_paper_cap24(existing, output, origin, admission, bound)
+            if preparation is not None and PIN in existing["paper_account_opening"]:
+                read_prepared(target, existing, slot, load_paper_liquidity_policy_v1(REPO))
             print(lane, slot.native_id, "Vorhandene Einstiegsbindung geprüft")
             return binding_state / "slot-gebunden.json"
         carry = (
@@ -222,12 +229,17 @@ def bind_paper_entry(cfg, origin, slot, *, target, state, binding_state):
                 old = paper_account_opening_v1(config=cfg, market=market)
                 immutable_json_v1(account_file, old)
                 market_dir = capture
+            extra = {}
+            if preparation is not None:
+                require(market_dir == capture, "SLOT2_OPENING_SOURCE_CHANGED")
+                extra[PIN] = pin(capture, canonical_digest_v1(old))
             immutable_json_v1(
                 pointer,
                 dict(
                     path=str(account_file),
                     digest=canonical_digest_v1(old),
                     market_dir=str(market_dir),
+                    **extra,
                     **(
                         {
                             "slot5_funding_receipts_sha256": sha256(
@@ -305,6 +317,8 @@ def bind_paper_entry(cfg, origin, slot, *, target, state, binding_state):
         )
         if preparation is not None:
             preparation.verify(capture, market)
+            result[PIN] = pin(capture, cfg["paper_account_opening"]["digest"])
+            require(result[PIN] == cfg["paper_account_opening"][PIN], "SLOT2_OPENING_PIN_CHANGED")
         persist_binding_evidence_atomic_v1(
             evidence_root=output, evidence=gate.evidence.to_dict(), result=result
         )
@@ -324,6 +338,8 @@ def bind_paper_entry(cfg, origin, slot, *, target, state, binding_state):
         if preparation is not None:
             preparation.verify(capture, market)
         immutable_json_v1(binding_state / "slot-gebunden.json", cfg)
+        if preparation is not None:
+            read_prepared(target, cfg, slot, policy)
         print(
             lane,
             slot.native_id,

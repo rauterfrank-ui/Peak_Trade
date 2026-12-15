@@ -53,6 +53,7 @@ from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_market_v1 import 
     zkp_public_queries_v1,
 )
 from src.ops.full_core_live_path_composition_root_v1.natural_enter_cross_session_outcome_closure_v1.retention_v1 import (  # noqa: E402
+    canonical_bytes_v1,
     exclusive_v1,
     immutable_json_v1,
 )
@@ -319,6 +320,13 @@ def _verify_renewed_paper_cap24(config, root, original, admission, bound):
         != "PAPER_EXCHANGE:" + config["session_id"] + ":" + account["digest"]
     ):
         raise ValueError("PAPER_ENTRY_CAP24_SCOPE")
+    if original.lane_id == "LANE_2":
+        from src.ops.bounded_peaktrade_system_composition_v1.slot2_paper_initial_funding_v1 import (
+            PIN,
+        )
+
+        if (PIN in result) != (PIN in account) or result.get(PIN) != account.get(PIN):
+            raise ValueError("SLOT2_INITIAL_PIN_MISMATCH")
 
 
 def _preflight_cap24(policy, *, cap24_root, output):
@@ -529,14 +537,31 @@ def _drive_window(
     def active():
         return monotonic() < deadline and not (root / "STOP").exists()
 
+    initial_funding = getattr(opening, "slot2_initial_funding", None)
+
     def fill_clock():
         if not active():
             raise _WindowEnded
-        return time()
+        now = time()
+        if folder is None and initial_funding is not None:
+            from src.ops.bounded_peaktrade_system_composition_v1.slot2_paper_initial_funding_v1 import (
+                require_fresh,
+            )
+
+            require_fresh(market, now)
+        return now
 
     poll_started = monotonic() if market is not None else None
     while active():
         if market is not None:
+            binding = {}
+            if folder is None and initial_funding is not None:
+                from src.ops.bounded_peaktrade_system_composition_v1.slot2_paper_initial_funding_v1 import (
+                    RESULT,
+                )
+                from src.ops.exit_policy_producer_binding_v1.models_v1 import canonical_digest_v1
+
+                binding[RESULT] = canonical_digest_v1(initial_funding)
             try:
                 card_start = (
                     perf_counter_ns() if os.environ.get("PEAK_TRADE_NONLIVE_TIMING_DIR") else None
@@ -556,7 +581,11 @@ def _drive_window(
                     side["eligible"] for side in review["sides"].values()
                 ):
                     cards.defer_entry_v1(review)
-                    result = {"status": "WAITING_FOR_LIQUID_MARKET", "entry_review": review}
+                    result = {
+                        "status": "WAITING_FOR_LIQUID_MARKET",
+                        "entry_review": review,
+                        **binding,
+                    }
                 else:
                     with (
                         cards.observe_v1(),
@@ -587,6 +616,8 @@ def _drive_window(
                             result = _slot2_after_funding(
                                 occupied, market, result, cards, folder, fill_clock
                             )
+                    if binding:
+                        result = {**result, **binding}
                     if result["status"] == "FUNDING_WAIT" and watches_slot2(occupied) and folder:
                         _observe_slot2_packet(occupied, folder, folder, time())
                     if review is not None:
@@ -604,9 +635,11 @@ def _drive_window(
                 break
             except (ValueError, TypeError, KeyError, DecimalException) as exc:
                 cards.unavailable_v1(exc, now=time())
-                result = {"status": "BLOCKED", "reason": str(exc)}
+                result = {"status": "BLOCKED", "reason": str(exc), **binding}
             result_path = root / "initial-result.json" if folder is None else folder / "result.json"
             immutable_json_v1(result_path, result)
+            if binding and result_path.read_bytes() != canonical_bytes_v1(result):
+                raise ValueError("SLOT2_INITIAL_RESULT_READBACK")
             if result["status"] == "FIRST_FILL_BOOKED":
                 occupied = ZkpPaperContinuationV1(
                     root=root, repo=REPO, revision=revision, slot=opening.slot
@@ -731,6 +764,12 @@ def _restore_flat_paper_entry(root, *, slot, policy, revision, duration, assignm
         bodies[name] = body
         receipts[name] = FreshPretradeGetTransportResultV1(**metadata, payload=json.loads(body))
     initial_reader = None
+    if slot.lane_id == "LANE_2" and "slot2_initial_funding_v1" in profile:
+        from src.ops.bounded_peaktrade_system_composition_v1.slot2_paper_initial_funding_v1 import (
+            Slot2StartReader,
+        )
+
+        initial_reader = Slot2StartReader(root, profile["ranked_config"], slot, policy)
     if (
         slot.lane_id == "LANE_5"
         and "slot5_initial_funding_v1" in profile
@@ -825,6 +864,12 @@ def _resume(
             or not 0 < started <= now
         ):
             raise ValueError("ZKP_PAPER_ORIGINAL_WINDOW_INVALID")
+        if funding_reader is not None and slot.lane_id == "LANE_2":
+            from src.ops.bounded_peaktrade_system_composition_v1.slot2_paper_initial_funding_v1 import (
+                verify_initial as verify_slot2_initial,
+            )
+
+            verify_slot2_initial(root, json.loads((root / "paper-profile.json").read_bytes()))
         if funding_reader is not None and slot.lane_id == "LANE_5":
             from src.ops.bounded_peaktrade_system_composition_v1.slot5_paper_funding_v1 import (
                 verify_initial,
@@ -1075,6 +1120,14 @@ def main(argv=None, *, slot2_only=False, standalone_lane=None):
                     funding_reader = Slot5FundingReader(args.run_root.name, slot)
                     if args.mode == "run":
                         funding_reader.prepare_initial(args.run_root, ranked_config)
+                elif args.mode == "run" and "slot2_prepared_funding_v1" in ranked_config.get(
+                    "paper_account_opening", {}
+                ):
+                    from src.ops.bounded_peaktrade_system_composition_v1.slot2_paper_initial_funding_v1 import (
+                        Slot2StartReader,
+                    )
+
+                    funding_reader = Slot2StartReader(args.run_root, ranked_config, slot, policy)
                 else:
                     funding_reader = Slot2FundingReader(args.run_root.name, slot)
                 capture = partial(capture, funding_reader=funding_reader)

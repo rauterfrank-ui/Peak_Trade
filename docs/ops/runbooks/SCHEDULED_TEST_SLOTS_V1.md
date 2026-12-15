@@ -168,7 +168,11 @@ trennt Vorprüfung, ersten Abruf, laufende Entscheidungen und Abrechnung.
 Phase 3A prüft den öffentlichen Satz zuerst. Der Zusatzversuch bei einem
 isolierten Altersfehler erfordert einen gültigen Auftrag und ein bestätigtes
 Abrufbudget für den Empfänger. Ohne Bestätigung bleibt es bei einem Versuch.
-Startbefehle und Freigaberegeln des Empfängers bleiben unverändert.
+In Phase 3B erhält der gültige GET der Aufnahme 0 Vorrang. Nur bei einem
+bereits beim Empfang zu alten Startwert und passenden Konditionen kommt
+ein einmaliger Ersatz aus der Vorbereitung infrage. Die Abschlussprüfung
+rekonstruiert diese Auswahl vor der Lernübergabe. Die Startbefehle und
+Freigaberegeln des Empfängers bleiben unverändert.
 
 ## Paper 5 nach belegter Funding-Ablehnung vor der Sitzung freigeben
 

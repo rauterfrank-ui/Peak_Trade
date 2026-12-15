@@ -3,7 +3,6 @@
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
-from decimal import Decimal, InvalidOperation
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -12,12 +11,14 @@ from time import monotonic, sleep, time
 from scripts.ops.scheduled_test_slots_v1.journal import require
 from scripts.ops.scheduled_test_slots_v1.slot2_window import slot2_prepare_deadline
 from src.ops.bounded_peaktrade_system_composition_v1.paper_market_liquidity_v1 import (
-    _decimal,
-    _timestamp,
     collect_public_paper_sources_v1,
     retain_public_paper_sources_v1,
 )
 from src.ops.bounded_peaktrade_system_composition_v1.slot2_paper_funding_v1 import FundingGet
+from src.ops.bounded_peaktrade_system_composition_v1.slot2_paper_initial_funding_v1 import (
+    check_terms,
+    stale_at,
+)
 from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_market_v1 import (
     RankedPaperSlotV1,
     bind_zkp_paper_market_v1,
@@ -49,26 +50,8 @@ def check_funding(funding, slot, label, now):
     session = _session(slot, label)
     require(funding.receipt.pretrade_decision_id == label + ":funding", "SLOT2_OPENING_SCOPE")
     funding.validate(session, slot, now)
-    row = funding.row
-    try:
-        floor, rate, cap = (
-            _decimal(row[name]) for name in ("minFundingRate", "fundingRate", "maxFundingRate")
-        )
-    except InvalidOperation as exc:
-        raise ValueError("SLOT2_OPENING_INVALID_RATE") from exc
-    previous, due, following = (
-        _timestamp(row, name) for name in ("prevFundingTime", "fundingTime", "nextFundingTime")
-    )
-    used = Decimal(str(now)) * 1000
-    received = Decimal(str(funding.received)) * 1000
-    require(
-        row["method"] == "current_period"
-        and floor <= min(rate, 0) <= max(rate, 0) <= cap
-        and previous <= used < due < following
-        and funding.event_ms <= received <= used <= received + 15000,
-        "SLOT2_OPENING_TERMS_OR_CLOCK",
-    )
-    if used - funding.event_ms > 180000:
+    check_terms(funding, now)
+    if stale_at(funding, now):
         raise StaleFunding("SLOT2_OPENING_FUNDING_STALE")
 
 

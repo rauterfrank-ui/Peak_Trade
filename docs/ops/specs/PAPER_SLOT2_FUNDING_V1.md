@@ -1,15 +1,15 @@
 ---
 docs_token: DOCS_TOKEN_PAPER_SLOT2_FUNDING_V1
-status: preparation_implemented_offline
+status: preparation_and_initial_handoff_offline
 authority: NONE
 runtime_authorization_effect: NONE
 ---
 
 # Paper Slot 2 · Funding vor dem Start und während der Sitzung
 
-**Phase 3A, Offline-Stand vom 15.12.2026.** Ausgangsstand des Entwurfs
+**Phase 3B, Offline-Stand vom 15.12.2026.** Ausgangsstand des Entwurfs
 `0bafc5cb5512dfd6844ff03738dd97513a66bf5d`. Diese Spezifikation beschreibt
-die geplante Ergänzung für `LANE_2` auf `PAPER_EXCHANGE`. Sie aktiviert keinen Dienst.
+den umgesetzten Umfang und die offenen Arbeiten für `LANE_2` auf `PAPER_EXCHANGE`. Sie aktiviert keinen Dienst.
 Verbindlich bleiben die vorhandenen Owner im [Master Runbook](../../runbooks/canonical/PEAK_TRADE_MASTER_RUNBOOK.md)
 und die [Betriebsgrenzen](OPERATING_MODE_LEARNING_BOUNDARIES_V1.md).
 
@@ -66,8 +66,7 @@ behalten ihre bisherigen Pfade. Das Instrument kommt aus der geprüften Auswahl.
    zurückgelesen sowie Auswahl, Frist und beide Funding-Alter erneut geprüft.
    Bei spätem Abbruch können bereits lokale Teilbelege vorliegen. Ohne
    veröffentlichtes Profil erfolgt keine Übergabe. Das Startpaket 0 bleibt
-   eigenständig. Der spätere Vergleich mit der Vorbereitung und die zusätzliche
-   Profilbindung aus Abschnitt 5 sind noch offen.
+   eigenständig. Die einmalige Auswahl an der Prozessgrenze ist in Phase 3B beschrieben.
 
 Im [Offline-Test](../../../tests/ops/test_slot2_paper_preparation_v1.py)
 führte ein frischer Erstabruf zu 13 GETs. Ein alter Erstabruf mit zulässigem,
@@ -77,6 +76,60 @@ der unten beschriebenen ACT-Antwort erkannte die Vorprüfung bereits am ersten
 GET den Altersfehler. Für den temporären Versuch wurde nur die Abrufkennung
 neu zugeordnet. Die archivierten Antwortbytes blieben unverändert. Ob damals
 ein zweiter Abruf frisch gewesen wäre, ist unbekannt.
+
+## Umgesetzt in Phase 3B
+
+Die [Startauswahl für Paper 2](../../../src/ops/bounded_peaktrade_system_composition_v1/slot2_paper_initial_funding_v1.py)
+gilt für neu vorbereitete, eigenständige Sitzungen mit periodischem Funding.
+Ältere Profile behalten ihr damaliges Verfahren. Es gibt keine nachträgliche
+Ergänzung eines alten Kontos. Die Zuordnung von N5 bleibt maßgeblich.
+
+**Vorbereitung.** Der Verweis auf die Kontoeröffnung und das Cap24-Ergebnis
+enthalten unter `slot2_prepared_funding_v1` denselben Konto-Digest und denselben
+SHA-256-Wert des Empfangsprotokolls. Dieses Protokoll bindet die Originalbytes
+aller 13 Antworten des erfolgreichen Versuchs. Die Rückleseprüfung prüft
+zusätzlich die Mark-Quelle gegen Cap24 und die FX-Quelle gegen das Konto.
+Sie bindet Sitzung, Instrument und Auswahl an die ursprünglichen Belege.
+Ein abgewiesener Versuch kann keine Startquelle sein.
+
+**Aufnahme 0.** Der [Paper-Treiber](../../../scripts/ops/run_zkp_lane1_paper_v1.py)
+beschafft weiterhin das vollständige Startpaket. Für den Vergleich gelten
+die Zeitgrenzen aus Abschnitt 5.
+
+| Ausgangslage | Wirkung |
+|---|---|
+| Der Start-GET ist gültig, auch bei einem älteren Börsenzeitstempel. | Den Startwert verwenden. Der Vorbereitungswert darf inzwischen abgelaufen sein. |
+| Beide Börsenzeitstempel stimmen überein, die Konditionen widersprechen sich. | Die Aufnahme sperren. |
+| Der Startwert war schon beim Empfang älter als 180 s. | Nur den früher empfangenen, beim Handelsentscheid weiterhin gültigen Vorbereitungswert mit neuerem Börsenzeitstempel und vollständig gleichen Konditionen zulassen. |
+| Der Startwert lief erst bei der Zusammenstellung ab, ein Abruf ist unbewiesen oder eine Zuordnung ist unklar. | Keine Übernahme. Der Betreiberpfad für ungeklärte Starts bleibt bestehen. |
+
+Nur der aktuelle Funding-Satz kann ersetzt werden. Die anderen zwölf Quellen
+stammen aus Aufnahme 0. Die Bewertung des Eröffnungskontos behält ihren
+ursprünglichen FX-Bezug. Vor Karte, Entscheidung und simuliertem Fill prüft
+der Treiber die verwendete Rate erneut gegen beide Altersgrenzen und die
+Fälligkeit. Die Auswahl ist mit der ersten Prüfung verbraucht. Im Speicher
+für Folgeabrufe steht ausschließlich die tatsächliche Antwort der Sitzung.
+Der Vorbereitungswert wird weder als laufender Cache noch als realisierter
+Abrechnungssatz verwendet.
+
+**Rücklesen und Lernen.** `paper-profile.json` enthält unter
+`slot2_initial_funding_v1` den Bezug zur Vorbereitung, den Digest des
+Startprotokolls, den ursprünglichen GET und die tatsächlich verwendeten
+Hashes. Bei Ersatz belegt `funding_selection` beide Abrufe. Karte und
+`initial-result.json` erhalten denselben Entscheidungsbeleg einschließlich
+`slot2_initial_funding_digest`. Die unveränderten Startantworten liegen
+weiterhin in `<S>-inputs`. Die Wiederaufnahme und der
+[Empfänger](../../../scripts/ops/scheduled_test_slots_v1/host.py) spielen die
+Auswahl am ursprünglichen Beobachtungszeitpunkt erneut durch. Das gilt auch
+für die Abschlussprüfung vor der Lernübergabe. Eine Abweichung sperrt diesen
+Nachweis. Die Zulassung von A und B und ihre Lernfenster bleiben unverändert.
+
+Der [Offline-Test](../../../tests/ops/test_slot2_paper_initial_funding_v1.py)
+verfolgt den Ersatz bis zur Instrumentenkarte und zur simulierten Buchung,
+einschließlich einer Unterbrechung vor dem Fill-Beleg und anschließender
+Wiederaufnahme. Er prüft die Trennung von Eingangs- und Verwendungshash,
+die zwölf übrigen Quellen und die Abweisung manipulierter Belege. Ein
+regulärer Betrieb auf dem Empfänger ist damit noch nicht nachgewiesen.
 
 ## 1. Was im untersuchten Lauf tatsächlich passiert ist
 
@@ -256,7 +309,7 @@ Liegt die nächste Fälligkeit in 3 s, endet die Verwendung bereits davor.
    Ein Push darf dort keinen zusätzlichen parallelen GET auslösen.
 4. **Übergabe.** Nach vollständiger Prüfung die Vorbereitungsquellen
    einschließlich GET, Mark, Empfangsprotokoll und Kontoeröffnung über ihre
-   Hashes an den neuen Profilstand binden. Die heutige Kennung
+   Hashes an den neuen Profilstand binden. Die historische Kennung
    `<Sitzung>-opening-<Zeit>` ist keine reguläre Poll-ID des Slot-2-Lesers.
    Eine neue, versionierte Kennung muss die Sitzung eindeutig tragen.
    Keine Umbenennung alter Originale. Als Bindung nur den erfolgreichen,
@@ -282,8 +335,8 @@ Liegt die nächste Fälligkeit in 3 s, endet die Verwendung bereits davor.
 | Ort relativ zum Sitzungsumfeld | Inhalt und zulässiger Leser |
 |---|---|
 | `opening-market-<Zeit>` im Vorbereitungsordner | Originale genau eines Vorbereitungsversuchs mit Empfangsprotokoll. Künftig pro Versuch ein Grund und eine unveränderliche Entscheidung über die Verwendbarkeit. |
-| `slot-gebunden.json` im Vorbereitungsordner | Bindung an das geprüfte Eröffnungskonto und Cap24. Für neue Profile zusätzlich Versionskennung und Digest des ausgewählten Vorbereitungsbelegs. |
-| `<S>-inputs` neben der Sitzung und `initial-result.json` in der Sitzung | Unveränderte Startquellen und Ergebnis. Die neue Auswahlreferenz muss beide GETs bei Ersatz und den tatsächlich verwendeten Hash binden. |
+| `slot-gebunden.json` im Vorbereitungsordner | Bindung an das geprüfte Eröffnungskonto und Cap24. Neue Profile binden den erfolgreichen Versuch über das versionierte Feld im Kontoverweis. |
+| `<S>-inputs` neben der Sitzung und `initial-result.json` in der Sitzung | Unveränderte Startquellen und Ergebnis. Die Auswahlreferenz bindet bei Ersatz beide GETs und den tatsächlich verwendeten Hash. |
 | Poll-Verzeichnis unter `public` in der Sitzung | Originale und Ergebnis oder Sperrgrund dieses Polls. Kein späteres Ausfüllen eines fehlenden historischen Werts. |
 | `funding` in der Sitzung | Ausschließlich das heutige Buchungsjournal. Keine Vorprüfungen, WebSocket-Hinweise oder Wiederholungsversuche dort ablegen. |
 
@@ -404,6 +457,6 @@ Slippage steckt bereits im Fillpreis.
 
 Die [bestehenden Slot-2-Tests](../../../tests/ops/test_slot2_paper_v1.py)
 und der [Test zur Umkehr nach Abrechnung](../../../tests/ops/test_slot2_paper_funding_switch.py)
-sichern den Ausgangsstand. Offen bleiben die Prüfung der tatsächlichen Netzbelegung, die
-Startübergabe, der WebSocket einschließlich des realen EU-Nachrichtenformats,
+sichern den Ausgangsstand. Offen bleiben die Prüfung der tatsächlichen Netzbelegung,
+der WebSocket einschließlich des realen EU-Nachrichtenformats,
 die weiteren Abnahmefälle und ein regulärer Lauf über eine Fälligkeit. Diese Spezifikation erteilt keine Startfreigabe.

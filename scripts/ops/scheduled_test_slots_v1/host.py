@@ -236,6 +236,12 @@ def read_completion(slot, root, cfg, revision, profile_digest, dispatch_at):
             and identity["instrument_id"] == cfg["canonical_instrument_id"],
             "PAPER_SESSION_CHANGED",
         )
+        if slot == 2:
+            from src.ops.bounded_peaktrade_system_composition_v1.slot2_paper_initial_funding_v1 import (
+                verify_initial as verify_slot2_initial,
+            )
+
+            verify_slot2_initial(root, profile)
         if slot == 5:
             from src.ops.bounded_peaktrade_system_composition_v1.slot5_paper_funding_v1 import (
                 verify_initial,
