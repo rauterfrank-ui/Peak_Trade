@@ -498,6 +498,7 @@ class ZkpPaperEntryV1:
                     root, ranked_config, initial_market
                 )
                 profile[handoff.PROOF] = self.slot2_initial_funding
+        self.slot5_initial_funding = None
         self._slot5_capital_enabled = False
         if (
             isinstance(slot, IndependentSlot5PaperV1)
@@ -507,7 +508,14 @@ class ZkpPaperEntryV1:
             from .slot5_paper_capital_v1 import RULE_DIGEST, RULE_FIELD
             from .slot5_paper_funding_v1 import PIN, PROOF, initial_proof
 
-            if PIN in ranked_config.get("paper_account_opening", {}):
+            from . import slot5_paper_opening_v1 as opening5
+
+            if opening5.PIN in ranked_config.get("paper_account_opening", {}):
+                self.slot5_initial_funding = opening5.initial_proof(
+                    root, ranked_config, initial_market
+                )
+                profile[PROOF] = self.slot5_initial_funding
+            elif PIN in ranked_config.get("paper_account_opening", {}):
                 profile[PROOF] = initial_proof(initial_market)
 
             # Never retrofit a rule to a session that started without one.
@@ -525,6 +533,11 @@ class ZkpPaperEntryV1:
                 and profile_path.read_bytes() != canonical_bytes_v1(profile)
             ):
                 raise ValueError("SLOT2_INITIAL_PROFILE_READBACK")
+            if (
+                self.slot5_initial_funding is not None
+                and profile_path.read_bytes() != canonical_bytes_v1(profile)
+            ):
+                raise ValueError("SLOT5_FUNDING_PROFILE_READBACK")
 
     def _require_current_global_assignment(self):
         if self.ranked_assignment is None or not self.ranked_assignment.global_assignment:

@@ -51,6 +51,10 @@ def _capture(policy, *, label, output, slot):
         from scripts.ops.slot2_paper_preparation_v1 import capture_slot2
 
         return capture_slot2(policy, label=label, output=output, slot=slot)
+    if slot.lane_id == "LANE_5" and not slot.delivery_future and ":slot5-opening-" in label:
+        from scripts.ops.slot5_paper_preparation_v1 import capture_slot5
+
+        return capture_slot5(policy, label=label, output=output, slot=slot)
     return _capture_market(policy, label=label, output=output, slot=slot)
 
 
@@ -169,6 +173,27 @@ def bind_paper_entry(cfg, origin, slot, *, target, state, binding_state):
         slot2_run_id(session)
         selection = {k: v for k, v in cfg.items() if k != "paper_entry_admission"}
         preparation = Slot2Opening(target, selection, slot, time)
+    elif lane == "LANE_5" and "independent_slot5_session" in cfg and binding_state == state:
+        from scripts.ops.scheduled_test_slots_v1.slot5_window import slot5_run_id
+
+        require(
+            target.name == cfg["independent_slot5_session"] == session
+            and origin.global_assignment
+            and binding_state == target.with_name(session + "-entry") / session
+            and binding_state.resolve() == binding_state,
+            "SLOT5_OPENING_TARGET",
+        )
+        slot5_run_id(session)
+        if not slot.delivery_future:
+            from scripts.ops.slot5_paper_preparation_v1 import Slot5Opening
+            from src.ops.bounded_peaktrade_system_composition_v1.slot5_paper_opening_v1 import (
+                PIN,
+                pin,
+                read_prepared,
+            )
+
+            selection = {k: v for k, v in cfg.items() if k != "paper_entry_admission"}
+            preparation = Slot5Opening(target, selection, slot, time)
     binding_state.mkdir(mode=0o700, parents=True, exist_ok=True)
     output = binding_state / "cap24" / lane
     account_file = binding_state / "paper-opening.json"
@@ -231,7 +256,10 @@ def bind_paper_entry(cfg, origin, slot, *, target, state, binding_state):
                 market_dir = capture
             extra = {}
             if preparation is not None:
-                require(market_dir == capture, "SLOT2_OPENING_SOURCE_CHANGED")
+                require(
+                    market_dir == capture,
+                    "SLOT5_OPENING_SOURCE_CHANGED" if carry else "SLOT2_OPENING_SOURCE_CHANGED",
+                )
                 extra[PIN] = pin(capture, canonical_digest_v1(old))
             immutable_json_v1(
                 pointer,
@@ -318,7 +346,10 @@ def bind_paper_entry(cfg, origin, slot, *, target, state, binding_state):
         if preparation is not None:
             preparation.verify(capture, market)
             result[PIN] = pin(capture, cfg["paper_account_opening"]["digest"])
-            require(result[PIN] == cfg["paper_account_opening"][PIN], "SLOT2_OPENING_PIN_CHANGED")
+            require(
+                result[PIN] == cfg["paper_account_opening"][PIN],
+                "SLOT5_OPENING_PIN_CHANGED" if carry else "SLOT2_OPENING_PIN_CHANGED",
+            )
         persist_binding_evidence_atomic_v1(
             evidence_root=output, evidence=gate.evidence.to_dict(), result=result
         )

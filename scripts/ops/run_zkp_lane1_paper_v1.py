@@ -327,6 +327,15 @@ def _verify_renewed_paper_cap24(config, root, original, admission, bound):
 
         if (PIN in result) != (PIN in account) or result.get(PIN) != account.get(PIN):
             raise ValueError("SLOT2_INITIAL_PIN_MISMATCH")
+    elif original.lane_id == "LANE_5":
+        from src.ops.bounded_peaktrade_system_composition_v1.slot5_paper_opening_v1 import (
+            PIN as FIVE_PIN,
+        )
+
+        if (FIVE_PIN in result) != (FIVE_PIN in account) or result.get(FIVE_PIN) != account.get(
+            FIVE_PIN
+        ):
+            raise ValueError("SLOT5_FUNDING_PIN_MISMATCH")
 
 
 def _preflight_cap24(policy, *, cap24_root, output):
@@ -434,7 +443,11 @@ def _slot2_after_funding(occupied, market, receipt, cards, folder, fill_clock):
         or terms["event_time_unix"] != market.previous_funding_unix
         or occupied.funding_time != market.trade_deadline
     ):
-        raise ValueError("SLOT2_FUNDING_HANDOFF_MISMATCH")
+        raise ValueError(
+            "SLOT5_FUNDING_HANDOFF_MISMATCH"
+            if getattr(getattr(occupied, "slot", None), "lane_id", None) == "LANE_5"
+            else "SLOT2_FUNDING_HANDOFF_MISMATCH"
+        )
     # Keep settlement separate even if the subsequent card or decision is blocked.
     immutable_json_v1(folder / "funding-result.json", receipt)
     if market.market_event_unix <= terms["event_time_unix"]:
@@ -443,7 +456,11 @@ def _slot2_after_funding(occupied, market, receipt, cards, folder, fill_clock):
     # budget. Never complete the decision against the pre-settlement card.
     card = cards.update_v1(market, now=fill_clock())
     if card["budget"]["status"] != "BOUND" or fill_clock() >= card["valid_until_unix"]:
-        raise ValueError("SLOT2_POST_FUNDING_CARD_UNAVAILABLE")
+        raise ValueError(
+            "SLOT5_POST_FUNDING_CARD_UNAVAILABLE"
+            if getattr(getattr(occupied, "slot", None), "lane_id", None) == "LANE_5"
+            else "SLOT2_POST_FUNDING_CARD_UNAVAILABLE"
+        )
     return occupied.step_v1(market, clock=fill_clock)
 
 
@@ -538,6 +555,7 @@ def _drive_window(
         return monotonic() < deadline and not (root / "STOP").exists()
 
     initial_funding = getattr(opening, "slot2_initial_funding", None)
+    initial_five = getattr(opening, "slot5_initial_funding", None)
 
     def fill_clock():
         if not active():
@@ -549,6 +567,12 @@ def _drive_window(
             )
 
             require_fresh(market, now)
+        if folder is None and initial_five is not None:
+            from src.ops.bounded_peaktrade_system_composition_v1.slot5_paper_opening_v1 import (
+                require_fresh as five_fresh,
+            )
+
+            five_fresh(market, now)
         return now
 
     poll_started = monotonic() if market is not None else None
@@ -562,6 +586,13 @@ def _drive_window(
                 from src.ops.exit_policy_producer_binding_v1.models_v1 import canonical_digest_v1
 
                 binding[RESULT] = canonical_digest_v1(initial_funding)
+            if folder is None and initial_five is not None:
+                from src.ops.bounded_peaktrade_system_composition_v1.slot5_paper_opening_v1 import (
+                    RESULT as FIVE_RESULT,
+                )
+                from src.ops.exit_policy_producer_binding_v1.models_v1 import canonical_digest_v1
+
+                binding[FIVE_RESULT] = canonical_digest_v1(initial_five)
             try:
                 card_start = (
                     perf_counter_ns() if os.environ.get("PEAK_TRADE_NONLIVE_TIMING_DIR") else None
@@ -639,7 +670,11 @@ def _drive_window(
             result_path = root / "initial-result.json" if folder is None else folder / "result.json"
             immutable_json_v1(result_path, result)
             if binding and result_path.read_bytes() != canonical_bytes_v1(result):
-                raise ValueError("SLOT2_INITIAL_RESULT_READBACK")
+                raise ValueError(
+                    "SLOT5_FUNDING_RESULT_READBACK"
+                    if initial_five is not None
+                    else "SLOT2_INITIAL_RESULT_READBACK"
+                )
             if result["status"] == "FIRST_FILL_BOOKED":
                 occupied = ZkpPaperContinuationV1(
                     root=root, repo=REPO, revision=revision, slot=opening.slot
@@ -1120,6 +1155,21 @@ def main(argv=None, *, slot2_only=False, standalone_lane=None):
                     funding_reader = Slot5FundingReader(args.run_root.name, slot)
                     if args.mode == "run":
                         funding_reader.prepare_initial(args.run_root, ranked_config)
+                    if (
+                        standalone_lane == "LANE_5"
+                        and "slot5_prepared_funding_v1"
+                        in ranked_config.get("paper_account_opening", {})
+                    ):
+                        from scripts.ops.slot5_funding_ws_v1 import (
+                            observe as observe_five,
+                            ObservedReader as ObservedFive,
+                        )
+
+                        observer = resources.enter_context(
+                            observe_five(args.run_root, ranked_config, slot, args.mode)
+                        )
+                        if observer is not None:
+                            funding_reader = ObservedFive(funding_reader, observer)
                 elif args.mode == "run" and "slot2_prepared_funding_v1" in ranked_config.get(
                     "paper_account_opening", {}
                 ):
