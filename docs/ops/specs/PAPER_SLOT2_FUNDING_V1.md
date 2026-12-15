@@ -129,7 +129,7 @@ regulärer Betrieb auf dem Empfänger ist damit noch nicht nachgewiesen.
 
 **Geltung.** Der [WebSocket-Leser](../../../scripts/ops/slot2_funding_ws_v1.py)
 gehört ausschließlich zur geplanten Einzelsitzung `scheduled-<Run-ID>-s2`
-des lokalen Standardempfängers. Er verwendet `wss://wseea.okx.com/ws/v5/public`
+des lokalen Standardempfängers. Er verwendet wss://wseea.okx.com/ws/v5/public
 mit genau einem Abo für `funding-rate` und die von N5 gewählte native ID.
 Keine Anmeldung, kein privater Kanal, keine Orders. Keine Verbindung zu
 Shadow 1 oder 4, Paper 5 oder Testnet 3. Keine feste Instrumentenliste.
@@ -183,8 +183,8 @@ Die Prüfung des Zusatzbudgets verbleibt beim vorhandenen Scheduler-Prüfer.
 | `comparison-<ts>.json` | `current` identifiziert den aktuellen GET, `selected_get` den vom Leser gewählten GET. `CAUGHT_UP` bedeutet ausschließlich GET-Zeitstempel ≥ Push-Zeitstempel. `GET_BEHIND` bedeutet älter. Beides sagt nichts über Ratengleichheit, Marktzulassung, Fill oder Gewinn aus. |
 | `end.json` | Abschluss der Beobachtung mit höchstem Zeitstempel und gegebenenfalls Fehlerklasse. Ein fehlender Abschluss bleibt ungeklärt. Daraus folgt keine Freigabe. |
 
-Die WebSocket-Belege liegen unter `<S>-funding-ws/<Generation>` neben
-der Sitzung. Vor Zuordnung des Hinweises werden Abo, Ereignis, SHA-256,
+Die WebSocket-Belege liegen neben der Sitzung unter `<S>-funding-ws`
+in einem eigenen Unterordner je Generation. Vor Zuordnung des Hinweises werden Abo, Ereignis, SHA-256,
 Generation, Instrument und Zeitpunkt zurückgeprüft. Der Vergleich wird
 außerhalb des Handelspfads geschrieben. Es wird nur der jüngste Hinweis
 vorgemerkt. Fehlende Vergleiche bleiben offen. Die WebSocket-Dateien sind

@@ -989,7 +989,7 @@
     {
       "path": "docs/ops/runbooks/SCHEDULED_TEST_SLOTS_V1.md",
       "before_sha256": null,
-      "sha256": "a790eb591080cb3a6d96a538adc83dc361362456648754ba7038a749dd7bb58f"
+      "sha256": "fbb38bd171e042151aef44f808b60e6465c2d6fd3dcbd89fc45e49e1f02cda51"
     },
     {
       "path": "docs/ops/runbooks/SLOT3_TESTNET_MARK_CLOCK_V2.md",
@@ -1654,7 +1654,7 @@
     {
       "path": "docs/ops/specs/PAPER_SLOT2_FUNDING_V1.md",
       "before_sha256": null,
-      "sha256": "dc6b3260172c615d6c1fed6b1c0c62735b9d14e41b7f16623a7861cfb5ff66d2"
+      "sha256": "6492cd74c9d609e8c14433a34018f00c3197d102a71ad9f0e8d2390bc36b4b1d"
     },
     {
       "path": "docs/ops/specs/PORTFOLIO_OWNED_EXECUTION_IDENTITY_V2.md",

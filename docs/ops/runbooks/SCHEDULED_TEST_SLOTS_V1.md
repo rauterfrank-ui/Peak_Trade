@@ -180,8 +180,8 @@ Vorbereitung, Start und Wiederaufnahme erhalten getrennte Verbindungen.
 Ein isolierter Altersfehler darf ohne bestätigte Exklusivität des ausgehenden
 Zugangs weder ein Vorbereitungsabo noch einen zweiten GET auslösen. Eine
 feste IP ist dafür keine Voraussetzung. Die Beobachtung während einer
-zulässigen Sitzung bleibt davon unabhängig. Die Belege unter
-`<S>-funding-ws/<Generation>` ausschließlich für den Zeitvergleich mit
+zulässigen Sitzung bleibt davon unabhängig. Die Belege im Ordner
+`<S>-funding-ws` je Generation ausschließlich für den Zeitvergleich mit
 dem GET lesen. Bei der Prüfung Abo und Ereignis per Hash, Sitzung und
 Generation verbinden, dann die GET-ID und den Hash gegen die archivierte
 Antwort prüfen. Für die Abrechnung gilt die Historie der vorherigen Position.
