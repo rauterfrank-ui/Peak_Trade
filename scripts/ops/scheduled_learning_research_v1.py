@@ -17,6 +17,7 @@ from scripts.ops.run_integrated_paper_shadow_observation_wallclock_session_v1 im
 )
 from src.experiments import offline_ddo_research_cycle_v1 as cycle
 from src.experiments import scheduled_core_learning_v1 as core
+from src.experiments import scheduled_learning_continuation_v1 as continuation
 from src.experiments.canonical_research_prepared_execution_v1 import digest_v1, publish_v1, read_v1
 from src.experiments.learning_research_chain_readback_v1 import read_learning_research_chain_v1
 
@@ -127,14 +128,14 @@ def _dataset(root, venue, run):
         return bars, saved
 
 
-def _profile(root, packet, bars, market, config):
+def _profile(root, packet, bars, market, config, *, with_history=False):
     b = packet["binding"]
     time_path = root / "plan-clock.json"
     if not time_path.exists():
         # Ordered planning instants required by the replay contract. They do
         # not measure runtime. Persist actual completion separately.
         stamps = []
-        for _ in range(11):
+        for _ in range(12):
             stamp = scheduled.now()
             if stamps and stamp == stamps[-1]:
                 time.sleep(0.001)
@@ -143,11 +144,13 @@ def _profile(root, packet, bars, market, config):
         publish_v1(time_path, stamps)
     stamps = read_v1(time_path)
     require(
-        len(stamps) == 11
+        len(stamps) == 12
         and pd.Timestamp(b["known_at"]) <= pd.Timestamp(market["known"]) < pd.Timestamp(stamps[0])
         and pd.Timestamp(stamps[-1]) <= pd.Timestamp.now(tz="UTC"),
         "RESEARCH_CLOCK_INVALID",
     )
+
+    meta_clock, *stamps = stamps
 
     def file_hash(path):
         return sha256((scheduled.ROOT / path).read_bytes()).hexdigest()
@@ -189,6 +192,7 @@ def _profile(root, packet, bars, market, config):
         observed_surface=b["surface"],
         threshold_policy_digest=digest_v1({"gap_measurement": "deferred"}),
         protected_digest_baseline=protected,
+        campaign_meta=meta_clock if with_history else None,
         times=dict(zip(cycle.ResearchCycleTimesV1.model_fields, stamps[:8], strict=True)),
         follow_up_times=dict(
             zip(cycle.ResearchFollowUpTimesV1.model_fields, stamps[8:], strict=True)
@@ -246,6 +250,7 @@ def continue_admission(run, root, packet, handoff):
     core_ref = core.record_core_observation(
         work, packet, case, initial_code, *observation, now=scheduled.now
     )
+    forward = continuation.forward_test(work, now=scheduled.now)
     metadata = _venue(BASE, run, b["native"])
     from src.experiments.scheduled_spread_gap_v1 import contract_v1
 
@@ -255,7 +260,13 @@ def continue_admission(run, root, packet, handoff):
     config = review._read(
         scheduled.ROOT / "config/research/github_scheduled_offline_research_v1.json"
     )
-    profile = _profile(work, packet, bars, market, config)
+    job_path = work / "jobs" / (key + ".json")
+    prior = read_v1(job_path) if job_path.exists() else None
+    market_start = bars.index[0].isoformat()
+    history, units = continuation.campaign(
+        work, market_start, digest_v1(config), prior["history"] if prior else None
+    )
+    profile = _profile(work, packet, bars, market, config, with_history=bool(units))
     _require_current_receiver(run.sha)
     code = scheduled.inspect_code_provenance_v1(scheduled.ROOT)
     require(
@@ -277,7 +288,6 @@ def continue_admission(run, root, packet, handoff):
             config=config,
         )
     )
-    job_path = work / "jobs" / (key + ".json")
     job = dict(
         started_utc=read_v1(job_path)["started_utc"] if job_path.exists() else scheduled.now(),
         source=source,
@@ -285,9 +295,13 @@ def continue_admission(run, root, packet, handoff):
         scheduled_spread=spread,
         input_digest=inputs,
         code_sha=run.sha,
-        meta_digests=[],
-        history=[],
-        gap_returns=[],
+        forward_test=forward,
+        research_config=digest_v1(config),
+        market_start=market_start,
+        campaign_meta=profile.campaign_meta,
+        meta_digests=[r["learning_digest"] for r in history],
+        history=history,
+        gap_returns=[r["gap"] for r in history if r["gap"]],
         authority="NONE",
     )
     publish_v1(job_path, job)
@@ -311,6 +325,7 @@ def continue_admission(run, root, packet, handoff):
                 bars=bars,
                 cfg=config["engine"],
                 code=code,
+                campaign_history=units,
                 **options,
             )
         finally:
@@ -327,11 +342,17 @@ def continue_admission(run, root, packet, handoff):
             )
             if v
         ]
+        end_path = work / "completion-clock.json"
+        if not end_path.exists():
+            publish_v1(end_path, dict(end=scheduled.now(), result=digest_v1(result)))
+        end = read_v1(end_path)
+        require(end["result"] == digest_v1(result), "COMPLETION_CHANGED")
         record = dict(
             started_utc=started,
-            completed_utc=scheduled.now(),
+            completed_utc=end["end"],
             source=source,
             core_observation=core_ref,
+            forward_test=forward,
             input_digest=inputs,
             learning_digest=key,
             result_digest=digest_v1(result),
@@ -342,7 +363,10 @@ def continue_admission(run, root, packet, handoff):
             artifacts=artifacts,
             authority="NONE",
         )
-        read_learning_research_chain_v1(work, key, completed=record)
+        from src.experiments.scheduled_research_evaluation_v1 import panel_failures
+
+        checked = read_learning_research_chain_v1(work, key, completed=record)
+        panel_failures(work, checked["research_panel"], verify=False)
         publish_v1(completed, record)
     timing = read_v1(completed)
     require(

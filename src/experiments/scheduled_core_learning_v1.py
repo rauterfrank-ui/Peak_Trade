@@ -184,10 +184,47 @@ def paper_observation(binding, measurement, paper):
         )
         # Slippage is already in both fills. Only booked cash flows bridge
         # realized PnL to net PnL, including the original sign of funding.
+        outcome["same_fills_and_fees_before_funding"] = str(gross - fees)
+        outcome["funding_removed_positive_result"] = gross - fees > 0 and net <= 0
+        outcome["funding_restored_positive_result"] = gross - fees <= 0 and net > 0
         outcome["net_minus_realized"] = str(net - gross)
         outcome["positive_realized_to_nonpositive_net"] = gross > 0 and net <= 0
         outcome["same_fills_and_funding_before_fees"] = str(gross + funding)
         outcome["fees_removed_positive_result"] = gross + funding > 0 and net <= 0
+    # Later execution evidence must never be used as an opening feature.
+    events = []
+    for fill in measurement["fill_bindings"]:
+        if "fill_event_at_utc" not in fill:
+            continue
+        decided, filled = (_utc(fill[k]) for k in ("decision_observed_at_utc", "fill_event_at_utc"))
+        _require(
+            _utc(binding["measurement"]["decision_at"])
+            <= decided
+            <= filled
+            <= _utc(binding["observed_at"]),
+            "FILL_CLOCK",
+        )
+        events.append(
+            dict(
+                decision=fill["decision_id"],
+                fill=fill["fill_id"],
+                role=fill.get("episode_fill_role"),
+                decision_at=_z(decided),
+                fill_at=_z(filled),
+                simulated_delay_ns=int((filled - decided).value),
+                notional=fill.get("notional"),
+                fee=fill.get("fee"),
+                slippage=fill.get("slippage"),
+            )
+        )
+    if events:
+        _require(
+            len(events) == len(measurement["fill_bindings"])
+            and len({r["fill"] for r in events}) == len(events)
+            and all(_utc(x["fill_at"]) <= _utc(y["fill_at"]) for x, y in zip(events, events[1:])),
+            "FILL_ORDER",
+        )
+        outcome["executions"] = events
     return original, dict(kind="PAPER_SIMULATED_POSITION_OUTCOME", **outcome)
 
 

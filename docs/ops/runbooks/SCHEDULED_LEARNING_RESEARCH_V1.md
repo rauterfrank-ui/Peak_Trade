@@ -88,3 +88,31 @@ Der [ETH-Tageslauf](../../../scripts/ops/run_scheduled_offline_research_v1.py) b
 Der erste Lauf mit dieser Regel prüft den Abschluss des Vorläufers. Bei einem alten Ergebnis ohne Reihenkennung oder geänderter Forschungskonfiguration hält er die alte Laufnummer in `archived_predecessor_run_id` fest. Die Archivierung der Originale erfolgt gesondert. Experimenthistorie und Mark-Referenz des Vorläufers bleiben dabei außen vor. Mit dem ersten neuen Ergebnis beginnt der Aufbau der Historie. Aus derselben Reihe dürfen anschließend höchstens zwölf gespeicherte Messungen im zugehörigen Zeitraum und die quellengebundene Mark-Referenz zurückkehren. Bei falscher Laufbindung, beschädigtem Beleg oder ungültiger Kennung stoppt die Verarbeitung. Eine Änderung der lokalen Slotparameter ist kein Wechsel der Forschungskonfiguration.
 
 Für A bleibt jeder Messfall an seine eigene Sitzung gebunden. Ein Altauftrag ohne gültige Messung bleibt im Journal. Eine leere Trefferstatistik bleibt unbestimmt. Das Löschen von Journal, Markthistorie, Originalbelegen oder laufenden Kontozuständen ist kein Schritt dieses Verfahrens.
+
+## Folgesitzungen in Lernweg A
+
+Der [Folgeversuch](../../../src/experiments/scheduled_learning_continuation_v1.py) trennt zwei Fragen. Die Beobachtung der ursprünglichen Core-Entscheidung prüft die nächste passende Entscheidung. Die historische MA-Suche erhält frühere geprüfte Forschungsbelege. Beide Berechnungen bleiben offline. Das Ergebnis der MA-Suche ist keine Zurechnung zum Double-Play-Kern.
+
+### Rückmeldung zur Originalentscheidung
+
+Nach der erneuten Zulassung und vor dem historischen Marktabruf fixiert der Prozess für jeden Fall den nächsten Prüfplan in `research/core/forward.json`. Er enthält die Fallkennung, die ursprünglichen Bezüge, den Kenntnisstand, frühere Belegdigestwerte, die gezählten Ereignisse und die daraus berechneten Wahrscheinlichkeiten. Zur Wiederholung öffnet der Prozess die festgehaltenen Vorgänger. Er prüft ihre Originalzuordnung, ihr Experimentgedächtnis und die Berechnung des Modells. Die aktuelle Beobachtung geht erst nach der Bewertung in das nächste Modell ein. Eine spätere Auswertung erweitert keine alte Stichprobe rückwirkend.
+
+| Prüfung | Aussage |
+|---|---|
+| Gleiche Vergleichsgruppe | Gleicher Slot, gleiche Umgebung, beide Instrumentkennungen, Revision, Produzent, Konfiguration, Ziel, Horizont und gegebenenfalls Währung. Andere Sitzungen müssen ihren Plan vor der aktuellen Entscheidung gespeichert haben. |
+| Shadow | Die bestätigte Richtung stimmt mit dem späteren Vorzeichen der O4-Markbewegung überein. Uneindeutige oder unveränderte Fälle liefern kein binäres Ziel. |
+| Paper | Das Nettoergebnis der abgeschlossenen simulierten Episode in der ursprünglichen Quotewährung ist positiv. Gebühren und Funding lassen sich bei festen Fills getrennt herausrechnen. Die Zeit vom Entscheidungsbeleg bis zum simulierten Fill ist keine Börsenlatenz. |
+| Vergleich | Die empirische Ereignishäufigkeit im gleichen Entscheidungskontext wird gegen die Häufigkeit aller auswertbaren Beispiele der Gruppe geprüft. Nur bei beiden vorhandenen Schätzungen wird der quadratische Wahrscheinlichkeitsfehler je Fall und als paarweiser Durchschnitt ausgewiesen. Fehlende Daten bleiben offen. |
+| Folgehypothese | Bei höherem Fehler der Schätzung einer Einzelstufe gegenüber der Gesamtquote wird deren erneute Prüfung im Folgeplan festgehalten. Der nächste auswertbare Fall weist den früheren Plan und die tatsächlich erneut geprüften Stufen aus. Das ist eine diagnostische Gegenprobe ohne Signifikanz-, Kausalitäts- oder Optimierungsurteil. |
+
+Mehrere Episoden derselben Sitzung können abhängig sein. Der Fallvergleich trainiert während der Sitzung nicht an parallelen Episoden derselben Sitzung. Die bedingten Häufigkeiten gehören nur zu diesem Offline-Versuch. Der unabhängige Marktforecast, die Handelskonfiguration und die Freigabewege bleiben unberührt.
+
+### Rückmeldung zur historischen Suche
+
+Die native Suche öffnet nur abgeschlossene A-Ketten der passenden Gruppe und derselben Forschungskonfiguration, die bereits vor der Originalentscheidung und vor Beginn der neuen historischen Stichprobe abgeschlossen waren. Überlappende Marktfenster zählen einmal. Der ursprüngliche Messwert, die frühere öffentliche Spread-Probe, ihre Fehler und zusätzliche nachgewiesene Robustheitsfehler erreichen die kanonische Meta-Auswertung. Der [Kettenprüfer](../../../src/experiments/learning_research_chain_readback_v1.py) prüft beim Wiederlesen die verwendeten Experiment-IDs, Fehler, Abweichungen, Messzeitpunkte und Meta-Bindung der tatsächlichen Suche. Ein fehlender vorgemerkter Beleg stoppt die betroffene Kette. Kein Wechsel auf die unabhängige ETH-Forschung.
+
+Die [ergänzende Auswertung](../../../src/experiments/scheduled_research_evaluation_v1.py) prüft die Vergleichbarkeit der gemessenen Varianten vor der gemeinsamen Parametersensitivität. SL04 bewertet die gemessenen Punkte unter der vorhandenen Richtlinie. Neue erfolglose Prüfungen gehen über SL03 in das Fehlergedächtnis. Die ursprüngliche Einzelmessung und das GVEF-Urteil ändern sich dabei nicht. Fehlende Stressversuche werden nicht aus einer lückenfreien Zeitreihe abgeleitet.
+
+Korrelation und Kovarianz beziehen sich ausschließlich auf zeitgleich gemessene Renditen der historischen Varianten im zurückgehaltenen Teil. Bei konstanter Reihe bleibt die Korrelation unbestimmt. Das ist keine gemeinsame Zeitreihe der Slotkonten. SL08 und SL09 können mit expliziten zusätzlichen Messungen im Offline-Test aufgerufen werden. Diese ergänzenden Testeingaben besitzen keine Quellenauthentifizierung. Der Dienst liefert ohne eigene zulässige Regimereihen, unabhängige Richtungsreferenz, Portfoliomessungen und explizite Portfoliopolicy einen offenen Befund. Er erzeugt keine Gewichtung, keine Handelsfreigabe und keinen Ersatz für fehlende Referenzen.
+
+[Wiederholung, Ausschlussfälle und Übergabe an die nächste Suche](../../../tests/ops/test_scheduled_learning_continuation_v1.py)

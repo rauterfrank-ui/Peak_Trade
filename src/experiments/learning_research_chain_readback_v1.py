@@ -47,6 +47,7 @@ def read_learning_research_chain_v1(root: Path, learning_digest: str, completed=
     workspace = EvaluationReceiptArchiveV1(root)
     # safe_path rejects non-relative components; the evidence owner checks the
     # complete learning digest below, including its original canonical schema.
+    cold = completed is None
     if completed is None:
         completed = read_v1(workspace.safe_path_v1(Path("completed") / (learning_digest + ".json")))
     job = read_v1(workspace.safe_path_v1(Path("jobs") / (learning_digest + ".json")))
@@ -129,6 +130,7 @@ def read_learning_research_chain_v1(root: Path, learning_digest: str, completed=
     _require(completed["artifacts"] == expected, "MEASURED_ARTIFACT_ORDER")
     archive = NativeResearchExecutionArchiveV1(run / "native-archive")
     measurements = []
+    panel_inputs = []
     units = {}
     searches = [
         value
@@ -142,6 +144,7 @@ def read_learning_research_chain_v1(root: Path, learning_digest: str, completed=
     _require(len(searches) == len(expected), "SEARCH_MEASUREMENT_COUNT")
     for key in expected:
         executed, measured = archive._read_packet(key)
+        panel_inputs.append((executed, measured))
         loop = executed.next_meta_input.research_loop_record
         _require(
             canonical_record_payload_v1(executed.next_meta_input.search_record)
@@ -178,7 +181,34 @@ def read_learning_research_chain_v1(root: Path, learning_digest: str, completed=
             }
         )
         units[measured["experiment_id"]] = executed.next_meta_input
-    for prior in job["history"]:
+    if (
+        "forward_test" in job
+        or "forward_test" in completed
+        or (root / "core/forward.json").exists()
+    ):
+        from src.experiments import scheduled_learning_continuation_v1 as continuation
+
+        _require(
+            job.get("forward_test")
+            == completed.get("forward_test")
+            == continuation.forward_test(root)
+            and "core_observation" in job
+            and "scheduled_spread" in bound,
+            "FORWARD_TEST",
+        )
+        _require(
+            all(
+                continuation.core._utc(job["market_start"])
+                == continuation.core._utc(executed.evidence["time_horizon"]["start"])
+                for executed, _ in panel_inputs
+            ),
+            "CAMPAIGN_MARKET_START",
+        )
+        for unit in continuation.check_campaign(root, job, bound, result):
+            eid = unit.research_loop_record["selected_experiment_id"]
+            _require(eid not in units, "DUPLICATE_PRIOR")
+            units[eid] = unit
+    for prior in [] if "forward_test" in job else job["history"]:
         if prior["learning_digest"] not in job["meta_digests"]:
             continue
         prior_run = workspace.safe_path_v1(Path("offline-ddo-research") / prior["learning_digest"])
@@ -195,6 +225,30 @@ def read_learning_research_chain_v1(root: Path, learning_digest: str, completed=
             units[unit.research_loop_record["selected_experiment_id"]] = unit
     spread = bound.get("scheduled_spread")
     extra = {}
+    if "forward_test" in job:
+        from src.experiments.scheduled_research_evaluation_v1 import (
+            measured_panel,
+            panel_failures,
+            regime_review,
+            portfolio_review,
+        )
+
+        extra.update(
+            forward_test=job["forward_test"],
+            prior_campaign=job["history"],
+            research_panel=measured_panel(panel_inputs, completed["completed_utc"]),
+        )
+        _require(
+            read_v1(root / "completion-clock.json")
+            == dict(end=completed["completed_utc"], result=digest_v1(result)),
+            "COMPLETION_CLOCK",
+        )
+        extra["regime_review"] = regime_review(root, completed["completed_utc"])
+        extra["portfolio_review"] = portfolio_review(
+            panel_inputs, extra["research_panel"], completed["completed_utc"]
+        )
+        if cold:
+            panel_failures(root, extra["research_panel"], verify=True)
     if (
         "core_observation" in job
         or "core_observation" in completed
