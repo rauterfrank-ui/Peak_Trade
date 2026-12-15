@@ -1,9 +1,9 @@
 {
   "schema": "peaktrade.exact_source_transition.v1",
   "pull_request": 7701,
-  "candidate_source_commit": "15f4e35b406d951b48134da6dc9da053e9fcaebe",
+  "candidate_source_commit": "6b44c7fe163ebab85847c6e4d26e17b191fcb00f",
   "runtime_authorization_effect": "NONE",
-  "operating_delta_sha256": "2bfaf1c2c1bab32b1cfcbeef7d907d1eb8cc2b2624f1a34fb10f8c35d1c5ee48",
+  "operating_delta_sha256": "cc1e5316332076d38e2ff9e16e9599170b3b4eafa690af2103837a921d601bbd",
   "operating_paths": [
     "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
     "scripts/ops/prepare_ranked_paper_entry_v1.py",
@@ -12,8 +12,8 @@
     "scripts/ops/slot2_paper_preparation_v1.py",
     "scripts/ops/slot5_funding_ws_v1.py",
     "scripts/ops/slot5_paper_preparation_v1.py",
+    "src/ops/bounded_peaktrade_system_composition_v1/paper_funding_source_v1.py",
     "src/ops/bounded_peaktrade_system_composition_v1/paper_market_liquidity_v1.py",
-    "src/ops/bounded_peaktrade_system_composition_v1/slot2_paper_funding_v1.py",
     "src/ops/bounded_peaktrade_system_composition_v1/slot2_paper_initial_funding_v1.py",
     "src/ops/bounded_peaktrade_system_composition_v1/slot2_paper_reversal_v1.py",
     "src/ops/bounded_peaktrade_system_composition_v1/slot5_paper_funding_v1.py",
