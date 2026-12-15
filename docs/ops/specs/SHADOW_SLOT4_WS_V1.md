@@ -1,13 +1,13 @@
 # Shadow 4 mit eigener öffentlicher WebSocket-Verbindung
 
-Stand 14.12.2026 · Lokale Integration auf Basis ecfc79830
+Stand 15.12.2026 · Lokaler Prüfstand auf Basis 35e7486ef
 
 ## Sitzungsgrenze
 
 Der [Einzelstarter](../../../scripts/ops/slot4_shadow_v1.py) übergibt die Option
 `--websocket` als `--slot4-websocket` an den
 [Beobachter](../../../scripts/ops/run_i17_shadow_learning_companion_v1.py).
-Ohne diese Wahl bleibt der Abruf bei REST. Der GitHub-Empfänger wählt diese Option
+Ohne diese Wahl bleiben die vier Marktdatenkanäle bei REST. Der Empfänger wählt diese Option
 bislang für keinen der beiden Shadow-Slots. Die Freigabe, der vorbereitete
 Positionsbezug und die Gültigkeit der Auswahl bleiben erforderlich.
 
@@ -17,6 +17,77 @@ Empfangszeiten und Abonnementbestätigungen fehlen darin. Deshalb sperren
 Einzelstarter und Beobachter die Kombination mit automatischem Neustart vor
 dem Sitzungsstart. Nach einem Verbindungsverlust gibt es keinen stillen Wechsel
 der Quelle. Der bisherige REST-Neustart bleibt verfügbar.
+
+## Eigener Marktdatenprozess und Funding für Shadow 4
+
+Für einen frischen Lauf ohne automatische Wiederaufnahme übergibt der Einzelstarter
+`--slot4-market-worker`. Nur der geplante Auftrag von Slot 4 erhält vom
+[Empfänger](../../../scripts/ops/scheduled_test_slots_v1/host.py) zusätzlich
+`--slot4-funding-websocket`. Der eigenständige Funding-Vergleich schaltet die vier
+Preis- und Volumenkanäle nicht ein. Der bestehende REST-Neustart erhält keinen
+dieser Schalter. Eine Kombination mit dem Neustart scheitert vor dem
+Freigabeverbrauch. Das Ersetzen eines Marktdatenprozesses innerhalb einer
+laufenden Sitzung ist von einem Neustart der gesamten Sitzung zu unterscheiden.
+
+### Bindung, Fristen und Belege
+
+1. Die [Profilprüfung](../../../src/ops/shadow_slot4_market_binding_v1.py)
+   verlangt die veröffentlichte N5-Zuordnung, SHADOW, LANE_4, die vorbereitete
+   Position derselben Sitzung und das ausgewählte Instrument. Für geplante
+   Sitzungen gilt das Suffix `-s4`. Die vollständige Profilprüfsumme bindet auch
+   den Positionsbezug, der in der N5-Referenz allein fehlt. Ein Instrument ist
+   nicht fest vorgegeben. Andere Slots erhalten weder den Prozess noch die
+   Verbindung oder den Vergleich.
+2. Erst der geöffnete Transport startet den eigenen [Kindprozess](../../../src/ops/shadow_slot4_market_worker_v1.py).
+   Er bestätigt Profil, Revision, Komponente, Sitzung, Instrument und Generation.
+   Währenddessen bleiben Laufzeit, Stoppsignale, Sperre und Heartbeat wirksam.
+   Der Start ist je Generation auf 60 Sekunden begrenzt und zählt zur
+   Sitzungsdauer von 7.200 Sekunden. Ein gescheiterter Start führt zum
+   Transportabbruch. Die Marktfrist beginnt erst nach Bereitschaft.
+3. Pro Aufnahme bleiben höchstens fünf Sekunden einschließlich Wiederholungen.
+   Marktalter kann diese Zeit weiter verkürzen. Der Hauptprozess bestimmt Abfolge
+   und Budget. Vor jedem GET prüft das Kind Profil, Route und laufende Nummer.
+   Der öffentliche Transport kontrolliert Ziel, Methode, Instrument und N5.
+   Der Prozess speichert keine Preise für die nächste Aufnahme. Nach Fristablauf
+   oder unvollständiger Aufnahme wird er mitsamt seiner Verbindung verworfen.
+   Die Folgeaufnahme bekommt eine neue Generation. Verspätete Antworten können
+   keine Bestätigung liefern. Der bisherige Reset und die Zeitsperre für Marks
+   bleiben erhalten.
+4. Bei regulärem REST-Abruf folgen auf den Index des Basiswerts gegebenenfalls
+   Funding, Open Interest, Ticker, Buch und Mark. Mit den vier ausdrücklich
+   gewählten Marktkanälen verbleiben gegebenenfalls Funding und immer Open
+   Interest im Prozess. Inventar, G17, FX und O4 behalten ihre eigenen Pfade.
+   Der Start von Slot 4 enthält keinen separaten Mindestlosabruf wie Slot 1.
+   Der Funding-Vergleich löst keinen zusätzlichen REST-Abruf aus.
+
+### Bedeutung der Funding-Daten
+
+Der [Funding-Vertrag](../../../src/ops/shadow_slot4_funding_v1.py) gilt für
+SWAP und XPERP mit periodischem Funding. Bei regulären Lieferfutures entfällt
+Funding, die Verfallsprüfung bleibt bestehen. Für den maßgeblichen GET gelten
+native ID, Instrumenttyp, endliche Dezimalraten und gültige Unter- und Obergrenze.
+Die Rate ist ein Anteil pro Periode. Die Börse liefert Millisekunden, Empfang
+und Prüfung verwenden Unix-Sekunden. Das Ereignis darf bei Prüfung höchstens
+180 Sekunden, der Empfang höchstens 15 Sekunden zurückliegen. Der nächste
+Fälligkeitstermin muss noch bevorstehen. Veraltetes Funding sperrt die
+Entscheidung. Die vorhandene Kostenreserve nutzt die ungünstige Seite der
+Ratengrenzen. Sie ist keine abgerechnete Zahlung.
+
+Nach der ersten vollständigen Aufnahme öffnet die [Funding-Probe](../../../src/ops/shadow_slot4_funding_ws_v1.py)
+einmal ihren eigenen öffentlichen Kanal `funding-rate`. Bestätigung, Verbindung,
+Instrument und Zeitbezug müssen passen. Der erste anschließend empfangene
+gültige Funding-GET einer vollständigen Aufnahme wird mit der Probe verglichen.
+Erst nach der Sitzung liest der Prüfer die Originalbytes, die Empfangszeit und
+das gebundene Profil erneut. Der Beleg liegt neben dem Evidence-Verzeichnis.
+Ein fehlender Push oder ein unterschiedlicher Zeitstand liefert keinen
+Ersatzwert. Auch ein Konflikt ändert weder Mark noch Buch, Portfolio oder
+Lernzulassung. Die Ergebnisse sind rein diagnostisch.
+
+[Offline-Tests der Probe](../../../tests/ops/test_shadow_slot4_funding_v1.py)
+und [Prozesstests](../../../tests/ops/test_shadow_slot4_market_worker_v1.py)
+verwenden kontrollierte Marktdaten. Auch bei abweichender Funding-Periode
+müssen die ursprünglichen DDO- und Ausführungsbelege der Sitzung erhalten bleiben.
+Ein erfolgreicher Test belegt noch keine neue reguläre Sitzung.
 
 ## Vom Ranking zur Lernvorprüfung
 

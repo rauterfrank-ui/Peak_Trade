@@ -7,6 +7,7 @@ from pathlib import Path
 from time import time
 
 from scripts.ops import prepared_five_slot_run_v1 as runner
+from src.ops.shadow_slot4_market_binding_v1 import valid_session
 from scripts.ops.ranked_start_companion_v1 import RankedStartCompanion
 from scripts.ops.run_i17_shadow_learning_companion_v1 import REAL_NETWORK_ENV
 from scripts.ops.run_zkp_lane1_paper_v1 import _new_root
@@ -31,8 +32,9 @@ def start(
     with_restart=False,
     expected_config_digest=None,
     websocket=False,
+    funding_websocket=False,
 ):
-    if websocket and with_restart:
+    if (websocket or funding_websocket) and with_restart:
         # The restart journal only reproduces HTTP input, never a socket snapshot.
         raise ValueError("SLOT4_WS_RESTART_REPLAY_UNSUPPORTED")
     if websocket:
@@ -40,6 +42,8 @@ def start(
 
         require_ws_environment()
     _new_root(root)
+    if not valid_session(root.name):
+        raise ValueError("SLOT4_MARKET_SESSION_INVALID")
     runner.require_nonlive_write_paths_v1(root)
     if any(root.is_relative_to(path) or path.is_relative_to(root) for path in sources.values()):
         raise ValueError("SLOT4_SHADOW_N5_SOURCE_OVERLAP")
@@ -86,6 +90,10 @@ def start(
         "--confirm-token-file": str(auth / "confirm-token"),
         "--fingerprint-ledger": str(auth / "fingerprints.jsonl"),
     }
+    if not with_restart:
+        args["--slot4-market-worker"] = None
+    if funding_websocket:
+        args["--slot4-funding-websocket"] = None
     if websocket:
         args["--slot4-websocket"] = None
     slot = dict(
@@ -147,6 +155,11 @@ def main(argv=None):
         action="store_true",
         help="Nur Shadow 4 über öffentliche Mark-, Buch-, Index- und Tickerkanäle",
     )
+    parser.add_argument(
+        "--slot4-funding-websocket",
+        action="store_true",
+        help="Ein eigener öffentlicher Funding-Vergleich für Shadow 4, ohne Orderwirkung",
+    )
     parser.add_argument("--expected-config-digest")
     args = parser.parse_args(argv)
     try:
@@ -162,6 +175,7 @@ def main(argv=None):
             approval=args.freigabe_identitaet,
             with_restart=args.with_restart,
             websocket=args.websocket,
+            funding_websocket=args.slot4_funding_websocket,
             expected_config_digest=args.expected_config_digest,
         )
     except (OSError, RuntimeError, ValueError, subprocess.CalledProcessError) as exc:
