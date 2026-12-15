@@ -1,0 +1,256 @@
+"""One-way research use of B with a chronological split and immutable A receipts."""
+
+from copy import deepcopy
+from types import SimpleNamespace
+import pytest
+
+from scripts.ops import admit_scheduled_learning_v1 as a
+from scripts.ops import scheduled_learning_economics_v1 as bridge
+from scripts.ops.scheduled_test_slots_v1.journal import Run
+from src.experiments import scheduled_economics_study_v1 as study
+
+pytestmark = pytest.mark.usefixtures("n1_path_reservation")
+
+
+@pytest.fixture
+def offline(tmp_path, monkeypatch):
+    state = tmp_path.resolve()
+    store = state / "scheduled-learning-v1"
+    base = state / "scheduled-test-slots-v1"
+    store.mkdir()
+    base.mkdir()
+    for k, v in dict(STATE=state, SOURCE=base, STORE=state / "scheduled-slot-economics-v1").items():
+        monkeypatch.setattr(bridge.b, k, v)
+    batches = {}
+    clock = SimpleNamespace(now=0)
+    monkeypatch.setattr(bridge, "time", SimpleNamespace(time=lambda: clock.now))
+    opened = []
+
+    def replay(root, run, slot, keys, results=None):
+        opened.append((run.id, slot))
+        assert root == store
+        return deepcopy(batches[run.session(slot)])
+
+    monkeypatch.setattr(bridge, "_batch", replay)
+
+    def visit(
+        rid,
+        slot,
+        labels,
+        *,
+        created=None,
+        now=None,
+        config="same",
+        revision="a" * 40,
+        duplicate=None,
+    ):
+        run = Run(rid, revision, created or rid * 100, 1)
+        clock.now = now or run.created + 80
+        session = run.session(slot)
+        rows = [
+            dict(
+                case=session,
+                experiment=f"{rid:064x}",
+                learning_digest=f"{rid + 1:064x}",
+                source=duplicate or f"{session}-{i}",
+                scope=dict(config=config, currency="USDT"),
+                label=label,
+            )
+            for i, label in enumerate(labels)
+        ]
+        keys = [str(i) for i in range(len(rows))]
+        batches[session] = dict(
+            slot=slot,
+            session=session,
+            revision=revision,
+            attempt=1,
+            keys=keys,
+            created=run.created,
+            completed=run.created + 50,
+            rows=rows,
+            instrument=f"rotating-{rid}",
+        )
+        items = [dict(review_key=k) for k in keys]
+        report = items[0] if slot in (1, 4) else dict(episodes=items)
+        results = [dict(status="RESEARCH_VERIFIED") for k in keys]
+        bridge.supplement(base, store, a.APPROVAL, run, slot, report, results)
+        return a.read_v1(store / session / bridge.NAME)
+
+    return SimpleNamespace(visit=visit, opened=opened, store=store, batches=batches)
+
+
+def age(x, y):
+    return [dict(age_seconds=x, correct=y)]
+
+
+def fee(turnover, paid, rate="0.001", currency="USDT"):
+    return dict(
+        fees=paid,
+        costs=dict(
+            status="OBSERVED",
+            turnover_quote=turnover,
+            fees_quote=paid,
+            basis=dict(
+                family="PAPER_CLOSED_EPISODE",
+                currency=currency,
+                settlement=currency,
+                fee_model="per_notional",
+                fee_rate=rate,
+            ),
+        ),
+    )
+
+
+def test_rotating_shadow_transfer_uses_frozen_rule_and_same_label(offline):
+    v = offline.visit
+    assert not v(1, 1, age(1, 1))["models"]
+    second = v(2, 1, age(3, 0))
+    (model,) = second["models"].values()
+    assert model == dict(n=2, baseline=0.5, slope=-0.5, mean_age=2)
+    # A same-run development receipt and a late prior receipt are both ineligible.
+    v(3, 1, age(1, 0), now=401)
+    v(4, 1, age(1, 0), now=460)
+    offline.opened.clear()
+    check = v(4, 4, age(1, 1))
+    assert offline.opened == [(4, 4), (1, 1), (2, 1)]
+    assert check["frozen_plan"]["session"] == "scheduled-2-s1"
+    assert "models" not in check and "representation" not in check
+    assert check["scores"] == [
+        dict(
+            status="PAIRED_REPLAY",
+            n=2,
+            baseline=0.5,
+            with_age=1.0,
+            baseline_brier=0.25,
+            age_brier=0.0,
+        )
+    ]
+    assert v(4, 4, age(1, 1), now=890) == check
+    assert v(5, 4, age(2, None))["scores"] == [dict(status="NO_DIRECTION_TARGET")]
+    assert v(6, 4, age(2, 1), config="different")["scores"] == [dict(status="NO_FROZEN_AGE_MODEL")]
+    offline.opened.clear()
+    latest = v(7, 1, age(2, 0))
+    assert all(slot == 1 for _, slot in offline.opened)
+    assert next(iter(latest["models"].values()))["n"] == 5
+
+
+def test_paper_weighted_fees_and_missing_allocation(offline):
+    v = offline.visit
+    missing = dict(costs=dict(status="UNAVAILABLE"))
+    training = v(1, 2, [fee("10", "0.02"), fee("90", "0.09"), missing])
+    assert next(iter(training["models"].values())) == dict(n=2, fee_bps="11.00")
+    results = v(2, 5, [fee("20", "0.02"), fee("20", "0.02", "other"), missing])
+    score, other, absent = results["scores"]
+    assert score == dict(
+        status="FEE_REPLAY", n=2, expected_bps="11.00", observed_bps="10.00", error_bps="-1.00"
+    )
+    assert other["status"] == "NO_FROZEN_FEE_MODEL"
+    assert absent["status"] == "COST_ALLOCATION_UNAVAILABLE"
+    assert "models" not in results and len(training["models"]) == 1
+    assert not v(3, 5, [fee("20", "0.02")], revision="b" * 40)["frozen_plan"]
+
+
+def test_validation_never_trains_or_selects_and_duplicates_are_rejected(offline):
+    v = offline.visit
+    first = v(1, 1, age(1, 1), now=200)
+    assert v(2, 4, age(1, 1))["frozen_plan"] is None
+    with pytest.raises(ValueError, match="STUDY_SPLIT"):
+        v(3, 4, age(1, 0), duplicate="scheduled-1-s1-0")
+    with pytest.raises(ValueError, match="STUDY_SPLIT"):
+        v(3, 1, age(1, 1), duplicate="scheduled-1-s1-0")
+    with pytest.raises(ValueError, match="TRAINING_ROLE"):
+        study.fit(1, [dict(first["batch"], slot=4)])
+    with pytest.raises(ValueError, match="HOLDOUT"):
+        study.fit(5, [])
+    offline.batches["scheduled-1-s1"]["rows"][0]["label"]["correct"] = 0
+    with pytest.raises(ValueError, match="HISTORY_CHANGED"):
+        v(4, 4, age(1, 0))
+
+
+def test_changed_plan_and_replay_cannot_replace_a_receipt(offline):
+    v = offline.visit
+    v(1, 1, age(1, 1))
+    v(2, 1, age(3, 0))
+    original = v(3, 4, age(2, 1))
+    path = offline.store / "scheduled-3-s4" / bridge.NAME
+    with pytest.raises(Exception, match="IMMUTABLE_CONFLICT"):
+        v(3, 4, age(2, 0))
+    assert a.read_v1(path) == original
+    prior = offline.store / "scheduled-2-s1" / bridge.NAME
+    changed = a.read_v1(prior)
+    next(iter(changed["models"].values()))["baseline"] = 1
+    prior.unlink()
+    a.publish_v1(prior, changed)
+    with pytest.raises(ValueError, match="STUDY_SPLIT"):
+        v(4, 4, age(2, 1))
+
+
+def test_b_pause_and_path_redirection_do_not_change_a(offline, monkeypatch):
+    pause = bridge.b.STORE / "PAUSE"
+    pause.parent.mkdir()
+    pause.touch()
+    run = Run(3, "a" * 40, 300, 1)
+    monkeypatch.setattr(a, "STORE", offline.store)
+    monkeypatch.setattr(a, "BASE", bridge.b.SOURCE)
+    monkeypatch.setattr(a, "checked_run", lambda *_: run)
+    monkeypatch.setattr(
+        a.review, "prepare", lambda *_: dict(slots={str(i): {} for i in a.SURFACES})
+    )
+    monkeypatch.setattr(a, "_slot", lambda *args, **kw: [dict(status="RESEARCH_VERIFIED")])
+    result = a._series(run.sha, run.id, research=True)
+    for (row,) in result.values():
+        assert row["status"] == "RESEARCH_VERIFIED"
+        assert row["economics_study"] == dict(status="UNAVAILABLE", reason="B_PAUSED_OR_REDIRECTED")
+    assert not list(offline.store.iterdir())
+    pause.unlink()
+    (offline.store / run.session(1)).symlink_to(bridge.b.STORE)
+    with pytest.raises(ValueError):
+        offline.visit(3, 1, age(2, 1))
+    assert not list(bridge.b.STORE.iterdir())
+
+
+def test_only_measured_development_pair_reaches_learning_consumer(offline):
+    v = offline.visit
+    v(1, 1, age(1, 1))
+    first = v(2, 1, age(3, 0))
+    assert first["representation"]["plan"] is None
+    second = v(3, 1, age(2, 1))
+    report = second["representation"]
+    route = report["cycle"]["routing_result"]
+    assert route["semantic_routing_class"] == "LEARNING_REPRESENTATION"
+    assert route["learning_consumer_invoked"] and not route["optimization_consumer_invoked"]
+    assert report["plan"]["productive_apply_authorized"] is False
+    assert report["plan"]["evaluation_fixture_label"] == "MEASURED_MARK_AGE_VS_POOLED_BRIER"
+    assert "representation" not in v(4, 4, age(3, 1))
+    assert v(4, 1, age(2, None))["representation"]["plan"] is None
+    later = v(5, 1, age(3, 1))
+    (observed,) = later["representation"]["evaluation"]
+    assert observed["plan_identity"] == report["plan"]["plan_identity"]
+    assert observed["observed_experiment"] == f"{5:064x}"
+    assert not observed["independent_quality_proven"]
+    assert next(iter(later["models"].values()))["n"] == 4
+    after = v(6, 1, age(3, 0))
+    assert [x["plan_identity"] for x in after["representation"]["evaluation"]] == [
+        later["representation"]["plan"]["plan_identity"]
+    ]
+    with pytest.raises(ValueError, match="RESEARCH_ROLE"):
+        study.development_question(dict(slot=4), [first])
+
+
+def test_no_variation_no_estimated_age_effect(offline):
+    for i in range(1, 4):
+        assert offline.visit(i, 1, age(0.1, i % 2))["models"] == {}
+    assert offline.visit(4, 4, age(0.1, 1))["scores"] == [dict(status="NO_FROZEN_AGE_MODEL")]
+
+
+def test_b_cost_owner_supplies_observed_fee_only(offline):
+    from tests.ops.test_slot_economics_comparison_v1 import episode, paper_costs
+
+    e = episode()
+    first = dict(fees=e["fees"], costs=paper_costs(e))
+    offline.visit(1, 2, [first])
+    later = dict(e, funding_signed="0.10", net="0.08")
+    other = dict(fees=e["fees"], costs=paper_costs(later))
+    (score,) = offline.visit(2, 5, [other])["scores"]
+    assert score["expected_bps"] == score["observed_bps"] == "5.00"
+    assert score["error_bps"] == "0.00"

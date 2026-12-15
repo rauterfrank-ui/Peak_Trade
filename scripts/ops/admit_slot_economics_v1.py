@@ -444,6 +444,30 @@ def _capital_result(capital, parent, run, publish, *, slot=1):
         return dict(status="UNAVAILABLE", reason=host.reason(exc), persisted=False)
 
 
+def _require_budget():
+    budget = host.load_slot_entry_budget_v1(
+        host.REPO / "docs/ops/specs/BOUNDED_MULTISLOT_TEST_ENTRY_BUDGET_V5.json"
+    )
+    require(
+        budget.currency == "USDC"
+        and budget.per_entry_notional_limit == budget.per_slot_reserved_notional_limit == 25
+        and all(f"LANE_{i}" in budget.allowed_slot_ids for i in ROLES),
+        "B_BUDGET_CHANGED",
+    )
+
+
+def _source_jobs(run):
+    jobs, deadline = source._snapshot(Journal(SOURCE / "receiver"), run)
+    require(
+        deadline == run.created + 3600
+        and DURATION == 7200
+        and SURFACES == {1: "SHADOW", 2: "PAPER_EXCHANGE", 4: "SHADOW", 5: "PAPER_EXCHANGE"}
+        and set(jobs) == set(ROLES),
+        "B_SERIES_CHANGED",
+    )
+    return jobs, deadline
+
+
 def inspect_series(run_id, revision, *, publish=False):
     require(type(run_id) is int and run_id > 0, "B_RUN_REQUIRED")
     require(type(publish) is bool, "B_EXPLICIT_MODE_REQUIRED")
@@ -457,24 +481,9 @@ def inspect_series(run_id, revision, *, publish=False):
         and 0 <= time.time() - _utc(status["utc"]) <= 180,
         "B_RECEIVER_STALE",
     )
-    budget = host.load_slot_entry_budget_v1(
-        host.REPO / "docs/ops/specs/BOUNDED_MULTISLOT_TEST_ENTRY_BUDGET_V5.json"
-    )
-    require(
-        budget.currency == "USDC"
-        and budget.per_entry_notional_limit == budget.per_slot_reserved_notional_limit == 25
-        and all(f"LANE_{i}" in budget.allowed_slot_ids for i in ROLES),
-        "B_BUDGET_CHANGED",
-    )
+    _require_budget()
     run = checked_run(run_id, revision)
-    jobs, deadline = source._snapshot(Journal(SOURCE / "receiver"), run)
-    require(
-        deadline == run.created + 3600
-        and DURATION == 7200
-        and SURFACES == {1: "SHADOW", 2: "PAPER_EXCHANGE", 4: "SHADOW", 5: "PAPER_EXCHANGE"}
-        and set(jobs) == set(ROLES),
-        "B_SERIES_CHANGED",
-    )
+    jobs, deadline = _source_jobs(run)
     results = {}
     scopes = {}
     for slot in ROLES:

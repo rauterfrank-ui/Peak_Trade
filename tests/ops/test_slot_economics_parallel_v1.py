@@ -399,7 +399,76 @@ def test_parallel(branch, monkeypatch):
         future = pool.submit(retry)
         actual = downstream(s, mp, receipts, overlap)
         assert future.result(timeout=12) == result
+    from copy import deepcopy
+    from scripts.ops import scheduled_learning_economics_v1 as bridge
+
     assert actual == baseline
+    for slot, cases in actual[0].items():
+        study = cases[0]["economics_study"]
+        assert study["status"] == "OFFLINE_VERIFIED", (slot, study)
+        assert study["cases"] == len(cases)
+        extra = a.read_v1(s.a / s.run.session(int(slot)) / "economics-study-v1.json")
+        assert extra["batch"]["b_projection"] == result[slot]["digest"]
+        packet = bridge._projection(s.run, int(slot))["packet"]
+        for item in extra["batch"]["rows"]:
+            work = s.a / item["case"] / "research"
+            observation = a.read_v1(work / "core/observation.json")
+            sample = bridge._sample(work)
+            for field in (
+                "slot",
+                "session",
+                "run",
+                "surface",
+                "instrument",
+                "native",
+                "initial_selection",
+                "decision",
+            ):
+                altered = dict(
+                    observation, binding=dict(observation["binding"], **{field: "unrelated"})
+                )
+                with pytest.raises(ValueError, match="STUDY_JOIN"):
+                    bridge.study.observation(altered, sample, packet)
+
+            wrong = deepcopy(packet)
+            if slot in ("1", "4"):
+                clock = wrong["source"]["observations"][0]["clock"]
+                clock["mark_receive_ts_unix"] = clock["decision_cycle_ts_unix"] + 1
+            else:
+                episode = next(
+                    e for e in wrong["source"]["episodes"] if e["source_digest"] == item["source"]
+                )
+                episode["funding_signed"] = "0.10"
+            with pytest.raises(ValueError, match="STUDY_SHADOW|STUDY_PAPER"):
+                bridge.study.observation(observation, sample, wrong)
+        previous = (s.a / s.run.session(int(slot)) / bridge.NAME).read_bytes()
+        replay = bridge.supplement(a.BASE, s.a, GO, s.run, int(slot), report(s)[slot], cases)
+        assert (
+            replay == study
+            and previous == (s.a / s.run.session(int(slot)) / bridge.NAME).read_bytes()
+        )
+        assert ("models" in extra) == (slot in ("1", "2"))
+        if slot in ("4", "5"):
+            assert extra["frozen_plan"] is None
+        for row in extra["batch"]["rows"]:
+            if slot in ("1", "4"):
+                assert row["label"]["age_seconds"] == pytest.approx(0.2)
+            else:
+                assert row["label"]["net"] == "0.95"
+                assert row["label"]["funding_signed"] == "-0.10"
+                assert row["label"]["costs"]["status"] == "UNAVAILABLE"
+    with monkeypatch.context() as mp:
+        collect = b._collect
+
+        def inconsistent(*args):
+            source = collect(*args)
+            source["packet"]["native"] = "foreign-contract"
+            source["content_digest"] = b.digest(source["packet"])
+            return source
+
+        mp.setattr(b, "_collect", inconsistent)
+        with pytest.raises(ValueError, match="STUDY_B_CONFLICT"):
+            bridge._projection(s.run, 1)
     assert set(actual[1]) == set(reference)
     assert frozen() == original and snapshot() == reference and hashes(b.STORE) == stable
 
