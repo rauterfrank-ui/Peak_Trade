@@ -161,6 +161,13 @@ Eine historische Beobachtung belegt keinen aktuellen Nullbestand. Der separate
 Rotationsprüfer, die Kapitalzustände, der Kill Switch und die Zulassungen zu A
 und B bleiben unverändert. Kein automatischer Start.
 
+## Funding für Paper 2
+
+Der [Entwurf für die eigenständige Funding-Versorgung von Paper 2](../specs/PAPER_SLOT2_FUNDING_V1.md)
+trennt Vorprüfung, ersten Abruf, laufende Entscheidungen und Abrechnung.
+Er beschreibt auch die noch offenen Abnahmetests. Die Startbefehle und die
+Freigaberegeln des Empfängers bleiben unverändert.
+
 ## Paper 5 nach belegter Funding-Ablehnung vor der Sitzung freigeben
 
 Der [Prüfer für Paper 5](../../../scripts/ops/scheduled_test_slots_v1/paper5_prestart.py)
