@@ -9,7 +9,9 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import time
 import uuid
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping, Optional, Sequence, Tuple
@@ -85,6 +87,11 @@ SNAPSHOT_SCHEMA_NAME = "naked_mv2_dp_explicit_layered_core_durable_state.v1"
 SNAPSHOT_SCHEMA_VERSION = "v1"
 SNAPSHOT_FILENAME = "naked_layered_core_episode_v1.json"
 MANIFEST_FILENAME = "MANIFEST.sha256"
+
+# Only the occupied Slot 3 demo consumer opens this per-call observation scope.
+SLOT3_TESTNET_L10_V1: ContextVar[Optional[tuple[str, list]]] = ContextVar(
+    "slot3_testnet_l10", default=None
+)
 
 PRODUCTIVE_BINDING_AUTHORIZED = False
 AUTHORITY_CUTOVER_OCCURRED = False
@@ -570,6 +577,9 @@ def execute_naked_layered_core_mechanical_step_v1(
             running_reference_post=l8.state,
         )
     )
+    observation = SLOT3_TESTNET_L10_V1.get()
+    if observation is not None and observation[0] == episode.instrument_id:
+        observation[1].append((time.monotonic_ns(), step.mark_price_m_t, l10.switch_condition_met))
     regime_post = l10.regime_post
     running_post = initial_running_reference_state_v1(
         instrument_id=running.instrument_id,

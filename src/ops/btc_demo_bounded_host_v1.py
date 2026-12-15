@@ -1,5 +1,6 @@
 """Bounded Slot-3 process sequencing; economic and execution owners stay original."""
 
+from contextlib import ExitStack
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 import json
@@ -24,6 +25,10 @@ from src.ops.canonical_durable_authorization_lifecycle_and_revocation_v1.atomic_
 
 
 SLOT3_EVENT_CONFIG = "btc_demo_bounded_host_preparation.v2"
+
+
+class Slot3StaleMarkWithBacklogV1(ValueError):
+    """A stale public input was durably rejected and another row is pending."""
 
 
 @dataclass(frozen=True)
@@ -158,6 +163,7 @@ def run_btc_demo_bounded_host_v1(*, runtime, operator_start, clock=time.time, sl
 
 def _run_bound_v1(runtime, operator_start, config, clock, sleep):
     from src.ops.btc_demo_prior_session_v1 import prior_session_entry_guard_v1
+    from src.ops.slot3_demo_observation_v1 import observation_writer_v1
 
     root = Path(config["testnet_root"])
     require_nonlive_write_paths_v1(root)
@@ -165,7 +171,7 @@ def _run_bound_v1(runtime, operator_start, config, clock, sleep):
         operator_start.validate_v1(config=config, now_unix=clock())
         with prior_session_entry_guard_v1(root, config["account_identity"]):
             root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with exclusive_v1(root / "bounded-host.lock"):
+    with exclusive_v1(root / "bounded-host.lock"), ExitStack() as lifecycle:
         registration = runtime.start_or_recover_v1(operator_start=operator_start)
         operator_start.validate_v1(
             config=config, now_unix=clock(), existing_registration=registration
@@ -174,8 +180,19 @@ def _run_bound_v1(runtime, operator_start, config, clock, sleep):
         receipt = root / "bounded-host-progress.json"
         previous = None
 
-        def save(status, *, detail=None, result=None):
+        def save(status, *, detail=None, result=None, losses_only=False):
             nonlocal previous
+            if writer is not None and status in {
+                "CONFIRMED_CLOSED",
+                "CONFIRMED_NO_ENTRY",
+                "CLOSE_UNCONFIRMED_HOLD_RETAINED",
+            }:
+                # Close and reconciliation are over. Publish the final receipt
+                # only after the diagnostic batch has completed.
+                writer.pending.join()
+            losses = writer.take_losses() if writer is not None else {}
+            if losses_only and not losses:
+                return
             row = dict(
                 schema="btc_demo_bounded_host_progress.v1",
                 session_id=config["session_id"],
@@ -186,6 +203,19 @@ def _run_bound_v1(runtime, operator_start, config, clock, sleep):
                 detail=detail,
                 result=result,
             )
+            if losses:
+                row["observation_losses"] = losses
+            if losses_only:
+                # Preserve the last diagnostic gap across an orderly interruption.
+                # Do not replace trading progress or mask the original exception.
+                try:
+                    atomic_write_json(
+                        path=root / "host-events" / (uuid4().hex + ".json"), payload=row
+                    )
+                except OSError:
+                    for key, count in losses.items():
+                        runtime._projection_losses.extend([key] * count)
+                return
             atomic_write_json(path=receipt, payload=row)
             atomic_write_json(path=root / "host-events" / (uuid4().hex + ".json"), payload=row)
             previous = row
@@ -198,12 +228,20 @@ def _run_bound_v1(runtime, operator_start, config, clock, sleep):
                 operator_start.digest_v1(),
             ):
                 raise ValueError("BTC_DEMO_BOUNDED_HOST_START_CHANGED")
+        writer = None
+        if runtime._event_clock:
+            # ExitStack drains the writer before publishing any residual losses,
+            # while the original host lock is still held.
+            lifecycle.callback(save, "OBSERVATION_INCOMPLETE", losses_only=True)
+            writer = lifecycle.enter_context(observation_writer_v1(runtime))
         while clock() < deadline:
             started = clock()
+            next_mark_ready = False
             try:
                 result = runtime.step_v1()
                 save(result["status"], result=result)
             except (ValueError, RuntimeError, OSError, TimeoutError) as exc:
+                next_mark_ready = type(exc) is Slot3StaleMarkWithBacklogV1
                 # The original state decides what can be retried. No grant,
                 # hold, cursor, quantity or budget is reset on this path.
                 save(
@@ -216,8 +254,11 @@ def _run_bound_v1(runtime, operator_start, config, clock, sleep):
             if now < deadline and not (
                 config["schema"] == SLOT3_EVENT_CONFIG
                 and runtime.occupied_stream_ready_v1()
-                and previous["status"]
-                in {"OCCUPIED", "WAITING_FOR_DEMO_MARK", "AWAITING_CONFIRMED_NET_REVERSAL"}
+                and (
+                    next_mark_ready
+                    or previous["status"]
+                    in {"OCCUPIED", "WAITING_FOR_DEMO_MARK", "AWAITING_CONFIRMED_NET_REVERSAL"}
+                )
             ):
                 sleep(min(config["processing_poll_seconds"], deadline - now))
         save("CLOSING_SESSION")

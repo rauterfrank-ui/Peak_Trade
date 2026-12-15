@@ -182,23 +182,77 @@ def test_evidence_separation_flags() -> None:
     assert len(payload["LAYERS"]) == 10
 
 
+def _core_change_paths(paths: set[str]) -> set[str]:
+    # PR 6718 finished the S1–S5 changes at f85a272e7. Atlas synchronization
+    # was a separate commit. Inspect every path in each core change together.
+    core = (
+        "src/trading/master_v2/naked_mv2_dp_",
+        "tests/trading/master_v2/test_naked_mv2_dp_",
+        "docs/evidence/naked_mv2_dp_",
+    )
+    return paths if any(p.startswith(core) for p in paths) else set()
+
+
+def _change_paths(repo: Path) -> set[str]:
+    def git(*args: str) -> str:
+        return subprocess.check_output(["git", *args], cwd=repo, text=True)
+
+    def names(*args: str) -> set[str]:
+        return set(filter(None, git(*args).split("\0")))
+
+    # Fail if the comparison ref or shared history is absent. Combined merge
+    # diffs inspect resolutions without replaying the other parent's changes.
+    base = git("merge-base", "refs/remotes/origin/main", "HEAD").strip()
+    paths: set[str] = set()
+    for rev in git("rev-list", f"{base}..HEAD").splitlines():
+        changed = names(
+            "diff-tree", "-r", "--cc", "--no-commit-id", "--name-only", "--no-renames", "-z", rev
+        )
+        paths.update(_core_change_paths(changed))
+
+    # Treat pending work as one change, even if the index and working copy
+    # cancel each other. Include both sides of moves and new files.
+    pending: set[str] = set()
+    for args in (
+        ("diff", "--cached", "--name-only", "--no-renames", "-z", "HEAD", "--"),
+        ("diff", "--name-only", "--no-renames", "-z", "--"),
+        ("ls-files", "--others", "--exclude-standard", "-z"),
+    ):
+        pending.update(names(*args))
+    return paths | _core_change_paths(pending)
+
+
+def _assert_isolated(paths: set[str]) -> None:
+    protected = ("account_equity", "29p", "peak_trade_master_runbook", "docs/system_atlas")
+    conflicts = sorted(p for p in paths if any(part in p.lower() for part in protected))
+    assert not conflicts, conflicts
+
+
 def test_h_no_account_equity_or_29p_diff() -> None:
-    diff = subprocess.check_output(
-        ["git", "diff", "7aa7f1208cd455d64da551982ed21bd43b35bd07", "--name-only"],
-        cwd=_REPO,
-        text=True,
-    )
-    forbidden_fragments = (
-        "account_equity",
-        "29p",
-        "29P",
-        "PEAK_TRADE_MASTER_RUNBOOK",
-        "docs/system_atlas",
-    )
-    for line in diff.splitlines():
-        low = line.lower()
-        for frag in forbidden_fragments:
-            assert frag.lower() not in low, line
+    _assert_isolated(_change_paths(_REPO))
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "src/account_equity.py",
+        "config/bound_29P.json",
+        "docs/PEAK_TRADE_MASTER_RUNBOOK.md",
+        "docs/system_atlas/generated/index.md",
+    ],
+)
+def test_h_rejects_protected_paths(path: str) -> None:
+    with pytest.raises(AssertionError):
+        _assert_isolated(_core_change_paths({path, Path(__file__).relative_to(_REPO).as_posix()}))
+
+
+def test_h_distinguishes_core_work_from_a_later_atlas_commit() -> None:
+    core = {"src/trading/master_v2/naked_mv2_dp_explicit_layered_core_v1/orchestrator_v1.py"}
+    atlas = {"docs/system_atlas/generated/SYSTEM_ATLAS.md"}
+    assert _core_change_paths(core) == core
+    assert _core_change_paths(atlas) == set()
+    with pytest.raises(AssertionError):
+        _assert_isolated(_core_change_paths(core | atlas))
 
 
 def test_write_evidence_artifact() -> None:

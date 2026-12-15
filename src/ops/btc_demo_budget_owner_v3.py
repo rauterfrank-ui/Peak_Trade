@@ -19,7 +19,7 @@ from src.ops.portfolio_capital_reservation_budget_v1.durable_store_v1 import dig
 from src.ops.full_core_live_path_composition_root_v1.capital_admission_v1 import (
     ADMISSION_CONTEXT_TESTNET,
     EVIDENCE_CLASS_TESTNET_TYPED,
-    CapitalAdmissionClaimV1,
+    Slot3DemoEntryCapitalClaimV1,
     evaluate_capital_admission_v1,
 )
 from src.ops.full_core_live_path_composition_root_v1.execution_admission_contract_v1 import (
@@ -287,7 +287,7 @@ class BtcDemoBudgetOwnerV3(PortfolioCapitalReservationBudgetOwnerV1):
                 and packet["capital_risk_mode"] == "TESTNET_ACCOUNT_BOUND",
                 "BTC_DEMO_V3_SOURCE_RECOVERY_LINEAGE_MISMATCH",
             )
-            claim = CapitalAdmissionClaimV1(
+            claim = Slot3DemoEntryCapitalClaimV1(
                 source_class=CAPITAL_SOURCE_OBSERVED_VENUE,
                 account_identity=account_identity,
                 instrument_id=sizing_input.instrument_id,

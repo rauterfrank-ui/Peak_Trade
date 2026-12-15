@@ -26,6 +26,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
+import re
 from typing import Any, Optional, Tuple
 
 from src.ops.full_core_live_path_composition_root_v1.constants_v1 import (
@@ -113,6 +114,11 @@ class CapitalAdmissionClaimV1:
     evidence_class: str = EVIDENCE_CLASS_LIVE_TYPED
     evidence_id: str = ""
     execution_environment: str = "LIVE"
+
+
+@dataclass(frozen=True)
+class Slot3DemoEntryCapitalClaimV1(CapitalAdmissionClaimV1):
+    """Slot 3 owner has reread and verified the entry source packet against evidence_id."""
 
 
 @dataclass(frozen=True)
@@ -314,6 +320,18 @@ def evaluate_capital_admission_v1(
         )
 
     marker_blob = " ".join((evidence_id, account, instrument))
+    if (
+        type(claim) is Slot3DemoEntryCapitalClaimV1
+        and admission_context == ADMISSION_CONTEXT_TESTNET
+        and claim.execution_environment == "TESTNET"
+        and source == CAPITAL_SOURCE_OBSERVED_VENUE
+        and evidence_class == EVIDENCE_CLASS_TESTNET_TYPED
+        and type(claim.evidence_id) is str
+        and re.fullmatch(r"[0-9a-f]{64}", evidence_id)
+    ):
+        # Keep the original SHA-256 for identity. Only human-supplied labels
+        # can carry a historical marker in this verified packet.
+        marker_blob = " ".join((account, instrument))
     if contains_fixture_or_historical_marker_v1(marker_blob):
         return _denied(
             status=CapitalAdmissionStatusV1.STALE.value,

@@ -32,6 +32,7 @@ class DemoPushV1:
     received: float
     monotonic_ns: int
     generation: int
+    process_clock: str | None = None
 
     @property
     def event(self):
@@ -96,6 +97,7 @@ class Slot3DemoMarkStreamV1:
         self.registration = registration
         self.root = root / "slot3-observations" / "stream"
         self.clock = clock
+        self.process_clock = None
         self.connect = connect
         self.capacity = capacity
         self.closed = Event()
@@ -281,7 +283,9 @@ class Slot3DemoMarkStreamV1:
                     or int(row["ts"]) <= 0
                 ):
                     raise ValueError("SLOT3_PUSH_INVALID_TIMESTAMP")
-                push = DemoPushV1(raw, digest, row, received, mono, self.generation)
+                push = DemoPushV1(
+                    raw, digest, row, received, mono, self.generation, self.process_clock
+                )
                 if channel == "books5":
                     if row.get("instId", self.native) != self.native:
                         raise ValueError("SLOT3_PUSH_FOREIGN_BOOK")
@@ -454,15 +458,20 @@ class Slot3DemoMarkStreamV1:
                 pushes.append(push)
             return DemoQuoteV1(*pushes)
 
-    def complete_v1(self, status):
+    def complete_v1(self, status) -> bool:
+        """Return whether another push is ready after committing this exact row."""
         with self.ready:
-            if self.inflight is not None:
-                self.db.execute(
-                    "UPDATE marks SET status=? WHERE id=? AND status IS NULL",
-                    (status, self.inflight),
-                )
-                self.inflight = None
-                self.pending -= 1
+            if self.inflight is None:
+                return False
+            updated = self.db.execute(
+                "UPDATE marks SET status=? WHERE id=? AND status IS NULL",
+                (status, self.inflight),
+            )
+            if updated.rowcount != 1:
+                raise ValueError("SLOT3_PUSH_COMPLETION_UNPROVEN")
+            self.inflight = None
+            self.pending -= 1
+            return self.pending > 0 and not self.fault and not self.closed.is_set()
 
     def retain_v1(self, quote):
         for p in (quote.book, quote.mark):
@@ -476,6 +485,11 @@ class Slot3DemoMarkStreamV1:
             received_mono_ns=quote.mark.monotonic_ns,
             generation=quote.mark.generation,
             pending_count=self.pending,
+            **(
+                {"received_process_clock": quote.mark.process_clock}
+                if quote.mark.process_clock
+                else {}
+            ),
         )
 
     def close(self):

@@ -1909,7 +1909,68 @@ SLOT3_TESTNET_WINDOW_DELTAS = {
 }
 
 
+# Slot 3 Testnet — exact source transition for observations and typed demo IDs.
+# The Atlas describes these bytes. It grants no trading authority.
+SLOT3_TESTNET_DIAGNOSTIC_DELTAS = {
+    "src/ops/btc_demo_bounded_host_v1.py": (
+        "f7e35e47e17ed908a01847897a1127da50ae250fc1b881d516ed00788b606cab",
+        "cbb5f10b91546d2339b9d14f0f2f26ac6196151f16555c34e1edd2e53f4e1a3a",
+    ),
+    "src/ops/btc_demo_budget_owner_v3.py": (
+        "5d32c1405635f264d7462d28f31274bce4a36791e85be131c2ade18b94c145ce",
+        "7a8ab7224cafbfbc74e7d146b520b3dd824aaa4f9561818accffdd390f951fad",
+    ),
+    "src/ops/btc_demo_entry_c1_source_v1.py": (
+        "1ba0f068ec438d54592c221ae2d817c363daf5ba26ef377321bb8bde2150b43f",
+        "62b3775f02ab9979787fc6a78f77534043be1e040496f270c683310dc90f947a",
+    ),
+    "src/ops/btc_demo_entry_submit_v1.py": (
+        "365d3d85c72c779bce081fdd8a8cdcfc96cc14068f618ad6763c6eed661e1232",
+        "e16d97ae0476d67505ebecd2f5a9abca578bda880a9834f31f850259678ef782",
+    ),
+    "src/ops/btc_demo_net_reversal_pretrade_v1.py": (
+        "0530aa96f0f8941e34c14ce432c017092b3d8ed557fe58f518185fb6fb1264e2",
+        "a6806c247ba8bcbcc92848d411b070f14852dfbb500cf8444eebda9716adac47",
+    ),
+    "src/ops/btc_demo_runtime_v1.py": (
+        "38365c89c3f1c6c5d6d7004315fcac888e89fdae15ccca0af8cf4b01502b246a",
+        "2a3f2d0e44e2b5c279ae7e32d6817496d02786d2c8d3ec04233ee5e6f34db6f1",
+    ),
+    "src/ops/full_core_live_path_composition_root_v1/capital_admission_v1.py": (
+        "bfe1b9e87ae693b8a2232f05d1f24fe1f2efd4e8f2cff7d6cf0657b9cf293dd6",
+        "7016e245e39200916544cfa0a16311e29d8628c87fe910e7b44c0a0b1fde0a94",
+    ),
+    "src/ops/full_core_live_path_composition_root_v1/current_productive_double_play_reversal_v1.py": (
+        "15174f04a62d562228856fdd791a62f47635e28b99a5a749f673d72fed7bfda0",
+        "1d652f1c6adb1b00db2162f782a122a440554d515a25faa65c4169c87beeabdb",
+    ),
+    "src/ops/full_core_live_path_composition_root_v1/fresh_pretrade_runtime_get_v1.py": (
+        "d42c18ae8c8a5b5c41f53b663b1bd5bf0341abdf86b0f90e8332ab3496468fce",
+        "8a9c83063778b6cf7b5f874b883c742cf6d1670c7b445e020eb346ed046516a8",
+    ),
+    "src/ops/slot3_demo_mark_stream_v1.py": (
+        "3eef4625360bf93bf09addc3a84edd2b00582276d2fd137c8baa5a7d77304daa",
+        "77629fbb33dda13065ed289c6a54226bc79f8b360d7365345766c52007ea0f40",
+    ),
+    "src/ops/slot3_demo_observation_v1.py": (
+        "b789c2f1d8accf1e4c5eff0e992d9827034deefacb7049e58ee2879d5493846a",
+        "38d3928267a12822ea025df2929389c9f00de0b8d32333c4b2f13172d37cbc00",
+    ),
+    "src/trading/master_v2/naked_mv2_dp_explicit_layered_core_v1/durable_state_v1.py": (
+        "e044fccc4104a51138e080d29773d865009a0b30294a2e39e2e39f7f5942ab39",
+        "6de176cb9380370711a5dc0d3c0cb1f1edafdff67a25ad32c49e4b96e3114f95",
+    ),
+}
+
+
 def _nonlive_path_isolation_successor(root, parent, *, full_inventory=False):
+    # A single successor file requires the whole exact bundle below. The new
+    # stream supersedes the port notice, whose test already moved on with the
+    # two-hour window. Neither intermediate hash remains in this checkout.
+    slot3_diagnostics = any(
+        (root / path).is_file() and hashlib.sha256((root / path).read_bytes()).hexdigest() == after
+        for path, (_, after) in SLOT3_TESTNET_DIAGNOSTIC_DELTAS.items()
+    )
     mark_clock_successor = any(
         (root / path).is_file()
         and (before is None or hashlib.sha256((root / path).read_bytes()).hexdigest() == after)
@@ -2064,7 +2125,7 @@ def _nonlive_path_isolation_successor(root, parent, *, full_inventory=False):
                     for path, (_, after) in SLOT3_TESTNET_N1_ADVANCE_DELTAS.items()
                 ):
                     parent = _exact_double_play_successor(parent, SLOT3_TESTNET_N1_ADVANCE_DELTAS)
-                    if any(
+                    if slot3_diagnostics or any(
                         (root / path).is_file()
                         and hashlib.sha256((root / path).read_bytes()).hexdigest() == after
                         for path, (_, after) in SLOT3_TESTNET_PORT_NOTICE_DELTAS.items()
@@ -2109,6 +2170,11 @@ def _nonlive_path_isolation_successor(root, parent, *, full_inventory=False):
     if (root / "src/ops/btc_demo_bounded_host_v1.py").is_file():
         parent = _exact_double_play_successor(parent, SLOT3_TESTNET_POSITION_AGE_DELTAS)
         parent = _exact_double_play_successor(parent, SLOT3_TESTNET_WINDOW_DELTAS)
+    if slot3_diagnostics:
+        if full_inventory:
+            for path, (before, _) in SLOT3_TESTNET_DIAGNOSTIC_DELTAS.items():
+                parent.setdefault(path, before)
+        parent = _exact_double_play_successor(parent, SLOT3_TESTNET_DIAGNOSTIC_DELTAS)
     return parent
 
 

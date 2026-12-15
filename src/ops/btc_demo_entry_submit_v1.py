@@ -55,7 +55,7 @@ def capture_btc_demo_entry_quantity_v1(*, context, reads):
     from dataclasses import asdict
     from hashlib import sha256
     from src.ops.full_core_live_path_composition_root_v1.fresh_pretrade_runtime_get_v1 import (
-        FreshPretradeGetTransportResultV1,
+        Slot3DemoQuantityGetV1,
     )
     from src.ops.full_core_live_path_composition_root_v1.current_productive_post_venue_quantity_v1 import (
         CurrentPostVenueQuantityContextV1,
@@ -96,7 +96,7 @@ def capture_btc_demo_entry_quantity_v1(*, context, reads):
         ),
     ):
         payload, acquired, raw = reads.read_original_v1(path, **query)
-        results[name] = FreshPretradeGetTransportResultV1(
+        results[name] = Slot3DemoQuantityGetV1(
             get_performed=True,
             method="GET",
             endpoint=path + "?" + demo.urlencode(query),
