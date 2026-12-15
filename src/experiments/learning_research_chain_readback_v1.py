@@ -327,90 +327,11 @@ def read_learning_research_chain_v1(root: Path, learning_digest: str, completed=
                 "research_proposal_ids": [row["proposal_id"] for row in meta["research_proposals"]],
             }
         )
-    if evaluation is not None:
-        _require(len(expected) >= 2, "GVEF_REQUIRES_TWO_ORIGINAL_MEASUREMENTS")
-        receipts = EvaluationReceiptArchiveV1(run / "gvef/evidence")
-        system = receipts.get_v1("system", evaluation["receipt_id"])
-        _require(
-            system["plan_id"] == binding_digest_v1("plan.v1", system["plan"])
-            and system["plan"]["source_tree_digest"] == bound["source_tree_digest"]
-            and system["mechanism_status"] == evaluation["mechanism_status"]
-            and system["economic_quality"] == assess_economic_quality_v1(system["economic_request"])
-            and system["economic_quality"]["status"] == evaluation["economic_status"]
-            and system["productive_apply_authorized"] is False
-            and system["full_system_accepted"] is False,
-            "GVEF_PLAN_AND_CLAIM_SCOPE",
+    verdict = read_research_evaluation(run, bound, result, expected)
+    if "forward_test" in job:
+        extra["optimization_review"] = continuation.optimization_review(
+            run, bound, result, panel_inputs, verdict
         )
-        requirements = [DomainRequirementV1(**row) for row in system["plan"]["required"]]
-        _require(
-            set(system["domains"]) == {row.domain for row in requirements}, "GVEF_REQUIRED_DOMAINS"
-        )
-        for row in requirements:
-            row.validate_v1()
-            ref = system["domains"][row.domain]
-            if ref["receipt_id"] is not None:
-                checked = validate_domain_receipt_v1(
-                    receipts, ref["receipt_id"], requirement=row, plan_id=system["plan_id"]
-                )
-                _require(checked["status"] == ref["status"], "GVEF_DOMAIN_STATUS")
-            else:
-                _require(ref["status"] == "MISSING_REQUIRED_DOMAIN", "GVEF_MISSING_DOMAIN")
-        statuses = {row["status"] for row in system["domains"].values()}
-        _require(
-            system["mechanism_status"]
-            == (
-                "BLOCKED"
-                if "BLOCKED" in statuses
-                else "INCOMPLETE"
-                if "MISSING_REQUIRED_DOMAIN" in statuses
-                else "PASS"
-            ),
-            "GVEF_SYSTEM_VERDICT",
-        )
-        (requirement,) = (
-            DomainRequirementV1(**row)
-            for row in system["plan"]["required"]
-            if row["domain"] == "self_learning"
-        )
-        reference = system["domains"]["self_learning"]
-        _require(reference["receipt_id"] == evaluation["domain_receipt_id"], "GVEF_DOMAIN")
-        domain = validate_domain_receipt_v1(
-            receipts, reference["receipt_id"], requirement=requirement, plan_id=system["plan_id"]
-        )
-        _require(
-            [row["original_artifact_id"] for row in domain["numeric_evidence"]] == expected[:2],
-            "GVEF_NUMERIC_PAIR",
-        )
-        if follow_up:
-            decision = follow_up["decision"]
-            saved = read_v1(run / "follow-up-decisions" / (evaluation["receipt_id"] + ".json"))
-            _require(
-                decision == saved
-                and decision["evaluation"] == evaluation
-                and decision["authority"] == "NONE"
-                and decision["request_digest"] == result["request_digest"]
-                and list(decision["prior_artifact_ids"]) == expected[:2]
-                and decision["action"]
-                == ("SEARCH_ONCE" if evaluation["mechanism_status"] == "PASS" else "HOLD"),
-                "GVEF_RECEIPT_TO_FOLLOW_UP",
-            )
-            if decision["action"] == "SEARCH_ONCE":
-                _require(
-                    follow_up.get("meta_feedback") is not None
-                    and follow_up.get("search") is not None
-                    and follow_up["status"]
-                    == ("MEASURED" if follow_up.get("artifact_id") else "SEARCH_EXHAUSTED"),
-                    "FOLLOW_UP_TO_MEASUREMENT",
-                )
-            else:
-                _require(
-                    follow_up["status"] == "HELD_BY_EVALUATION"
-                    and not any(
-                        follow_up.get(key) is not None
-                        for key in ("artifact_id", "meta_feedback", "search")
-                    ),
-                    "HELD_FOLLOW_UP",
-                )
     provenance = evidence["outcome_evidence_provenance"]
     return {
         **extra,
@@ -432,3 +353,119 @@ def read_learning_research_chain_v1(root: Path, learning_digest: str, completed=
         "economic_acceptance_inferred": False,
         "productive_apply_authorized": False,
     }
+
+
+def read_research_evaluation(run, bound, result, expected):
+    """Check the same original receipts on initial return and later inter-session reuse."""
+    from src.evaluation.golden_vectors.integration.bounded_required_domain_fanout_v1 import (
+        read_system_evaluation_v1,
+    )
+    from src.evaluation.golden_vectors.integration.domain_result_binding_v1 import (
+        DomainExclusionV1,
+        EvaluationPlanV1,
+    )
+
+    evaluation = result.get("evaluation")
+    follow_up = result.get("follow_up") or {}
+    _require(
+        (evaluation is not None) == (result.get("next_artifact_id") is not None)
+        and bool(follow_up) == (evaluation is not None and "follow_up_times" in bound),
+        "REQUIRED_HANDOFF_MISSING",
+    )
+    if evaluation is None:
+        _require(
+            result["status"] == ("NEXT_SEARCH_EXHAUSTED" if expected else "FIRST_SEARCH_EXHAUSTED"),
+            "SEARCH_EXHAUSTION_STATUS",
+        )
+        return None
+    _require(len(expected) >= 2, "GVEF_REQUIRES_TWO_ORIGINAL_MEASUREMENTS")
+    receipts = EvaluationReceiptArchiveV1(run / "gvef/evidence")
+    system = receipts.get_v1("system", evaluation["receipt_id"])
+    _require(
+        system["plan_id"] == binding_digest_v1("plan.v1", system["plan"])
+        and system["plan"]["source_tree_digest"] == bound["source_tree_digest"]
+        and system["mechanism_status"] == evaluation["mechanism_status"]
+        and system["economic_quality"] == assess_economic_quality_v1(system["economic_request"])
+        and system["economic_quality"]["status"] == evaluation["economic_status"]
+        and system["productive_apply_authorized"] is False
+        and system["full_system_accepted"] is False,
+        "GVEF_PLAN_AND_CLAIM_SCOPE",
+    )
+    from src.evaluation.golden_vectors.integration import offline_native_learning_replay_v1 as owner
+
+    plan = system["plan"]
+    requirements = tuple(DomainRequirementV1(**row) for row in plan["required"])
+    _require(
+        [r.domain for r in requirements] == ["self_learning"]
+        and requirements[0].vector_id == owner._VECTOR
+        and plan["affected_consumer_edges"] == [owner._EDGE]
+        and plan["change_id"] == "offline-ddo-research:" + digest_v1(bound)
+        and system["mechanism_status"] in ("PASS", "BLOCKED")
+        and result["status"] == "MECHANISM_" + system["mechanism_status"],
+        "GVEF_REQUEST_SCOPE",
+    )
+    expected_plan = EvaluationPlanV1(
+        change_id="offline-ddo-research:" + digest_v1(bound),
+        source_tree_digest=bound["source_tree_digest"],
+        affected_consumer_edges=tuple(plan["affected_consumer_edges"]),
+        required=requirements,
+        not_required=tuple(DomainExclusionV1(**row) for row in plan["not_required"]),
+    )
+    _require(
+        read_system_evaluation_v1(receipts, evaluation["receipt_id"], expected_plan=expected_plan)
+        == system,
+        "GVEF_SYSTEM_VERDICT",
+    )
+    (requirement,) = requirements
+    reference = system["domains"]["self_learning"]
+    _require(reference["receipt_id"] == evaluation["domain_receipt_id"], "GVEF_DOMAIN")
+    domain = validate_domain_receipt_v1(
+        receipts, reference["receipt_id"], requirement=requirement, plan_id=system["plan_id"]
+    )
+    _require(
+        [row["original_artifact_id"] for row in domain["numeric_evidence"]] == expected[:2],
+        "GVEF_NUMERIC_PAIR",
+    )
+    if follow_up:
+        decision = follow_up["decision"]
+        saved = read_v1(run / "follow-up-decisions" / (evaluation["receipt_id"] + ".json"))
+        _require(
+            decision == saved
+            and decision["evaluation"] == evaluation
+            and decision["authority"] == "NONE"
+            and decision["request_digest"] == result["request_digest"]
+            and list(decision["prior_artifact_ids"]) == expected[:2]
+            and decision["action"]
+            == ("SEARCH_ONCE" if evaluation["mechanism_status"] == "PASS" else "HOLD"),
+            "GVEF_RECEIPT_TO_FOLLOW_UP",
+        )
+        if decision["action"] == "SEARCH_ONCE":
+            _require(
+                follow_up.get("meta_feedback") is not None
+                and follow_up.get("search") is not None
+                and follow_up["status"]
+                == ("MEASURED" if follow_up.get("artifact_id") else "SEARCH_EXHAUSTED"),
+                "FOLLOW_UP_TO_MEASUREMENT",
+            )
+        else:
+            _require(
+                follow_up["status"] == "HELD_BY_EVALUATION"
+                and not any(
+                    follow_up.get(key) is not None
+                    for key in ("artifact_id", "meta_feedback", "search")
+                ),
+                "HELD_FOLLOW_UP",
+            )
+    return dict(
+        plan_id=system["plan_id"],
+        system_receipt=evaluation["receipt_id"],
+        domain_receipt=reference["receipt_id"],
+        required_domains=[requirement.domain],
+        excluded_domains=sorted(row["domain"] for row in system["not_required"]),
+        baseline=expected[0],
+        candidate=expected[1],
+        mechanism=system["mechanism_status"],
+        economics=system["economic_quality"]["status"],
+        action=follow_up["decision"]["action"] if follow_up else None,
+        productive_apply_authorized=False,
+    )

@@ -388,22 +388,39 @@ def _previous_research(root, sample, cutoff, config_digest):
         )
         packets.append((executed, measured))
         units.append(executed.next_meta_input)
-    receipt = None
-    if result["status"] == "MECHANISM_PASS":
-        enriched, receipt = return_v1(
-            EvaluationReceiptArchiveV1(run),
-            archive,
-            bound["scheduled_spread"],
-            follow["decision"],
-            verify=True,
-        )
-        _require(
-            receipt == chain["spread_return"] == follow["spread_return"]
-            and follow["decision"]["prior_artifact_ids"] == ids[:2]
-            and _utc(receipt["times"]["measurement"]) <= _utc(row["completed_utc"]),
-            "PRIOR_SPREAD",
-        )
-        units[:2] = enriched
+    from src.experiments.learning_research_chain_readback_v1 import read_research_evaluation
+
+    # An archived admission proves only what was accepted then. Never set the
+    # scheduled-case capability here, nor admit the old test surface again.
+    verdict = read_research_evaluation(run, bound, result, ids)
+    review = optimization_review(run, bound, result, packets, verdict)
+    _require(
+        chain["optimization_review"] == review
+        and chain["productive_apply_authorized"] is False
+        and chain["economic_acceptance_inferred"] is False
+        and chain["follow_up_status"] == follow.get("status")
+        and [m["parameters"] for m in chain["measurements"]]
+        == [m["parameters"] for _, m in packets],
+        "PRIOR_OPT_GVEF",
+    )
+    # Keep failed mechanism evidence in its own archive. It cannot authorize
+    # another search. A negative economic result alone is research evidence.
+    if not verdict or verdict["action"] != "SEARCH_ONCE":
+        return None
+    enriched, receipt = return_v1(
+        EvaluationReceiptArchiveV1(run),
+        archive,
+        bound["scheduled_spread"],
+        follow["decision"],
+        verify=True,
+    )
+    _require(
+        receipt == chain["spread_return"] == follow["spread_return"]
+        and follow["decision"]["prior_artifact_ids"] == ids[:2]
+        and _utc(receipt["times"]["measurement"]) <= _utc(row["completed_utc"]),
+        "PRIOR_SPREAD",
+    )
+    units[:2] = enriched
     from src.experiments.scheduled_research_evaluation_v1 import measured_panel, panel_failures
 
     panel = measured_panel(packets, row["completed_utc"])
@@ -425,9 +442,11 @@ def _previous_research(root, sample, cutoff, config_digest):
         chain=digest_v1(chain),
         completed=digest_v1(row),
         result_digest=row["result_digest"],
+        optimization_digest=digest_v1(review),
+        gvef_receipt=verdict["system_receipt"],
         artifacts=ids,
         window=dict(units[0].time_horizon),
-        gap=receipt["gap_id"] if receipt else None,
+        gap=receipt["gap_id"],
     )
     return link, units
 
@@ -498,3 +517,199 @@ def check_campaign(work, job, bound, result):
             "CAMPAIGN_NOT_CONSUMED",
         )
     return units
+
+
+def _proposal(search):
+    proposed = [row for row in search["candidates"] if row["status"] == "PROPOSED"]
+    _require(len(proposed) <= 1, "OPT_ATTEMPT_BUDGET")
+    if not proposed:
+        return None
+    row = proposed[0]
+    return dict(
+        experiment_id=row["experiment_id"],
+        parameters=dict(row["parameter_region"]),
+        priority=row["search_priority_score"],
+        matching_proposals=list(row["matched_meta_learning_proposal_ids"]),
+    )
+
+
+def optimization_review(run, bound, result, packets, verdict):
+    """Reconstruct bounded search choices without executing another experiment.
+
+    Replay the actual choice and a no-Meta control. Experiment memory, previous
+    failures, spread, costs, budget and seed are held fixed in both searches.
+    """
+    from src.experiments import offline_ddo_research_cycle_v1 as cycle
+    from src.experiments.canonical_advanced_search_v1 import canonical_record_payload_v1
+    from src.experiments.canonical_research_prepared_execution_v1 import decode_request_value_v1
+    from src.experiments.canonical_optimization_universe_learning_input_v1 import (
+        STATUS_ACCEPTED_OFFLINE_RESEARCH_INPUT,
+    )
+    from src.learning.deterministic_decision_outcome_v0.learning_evidence_record_v1 import (
+        validate_learning_evidence_record_v1,
+    )
+    from src.meta.learning_loop.contract_safety_v1 import compute_content_sha256
+
+    evidence = validate_learning_evidence_record_v1(bound["learning_evidence"])
+    admission = bound["optimization_admission"]
+    request = cycle.OfflineDdoResearchRequestV1.model_validate(bound["request"])
+    identity = decode_request_value_v1(bound["identity"], ())
+    _require(
+        admission["result_digest"]
+        == result["optimization_admission_digest"]
+        == compute_content_sha256({k: v for k, v in admission.items() if k != "result_digest"})
+        and admission["status"] == STATUS_ACCEPTED_OFFLINE_RESEARCH_INPUT
+        and admission["reason"] == "OFFLINE_RESEARCH_INPUT_ONLY"
+        and admission["learning_evidence_digest"]
+        == request.learning_evidence_digest
+        == evidence["content_hash"]
+        and all(
+            admission[k] == evidence[k]
+            for k in ("source_learning_state_record_ref", "state_scope_id", "state_version")
+        )
+        and admission["optimization_productive_authority"]
+        == admission["promotion_authority"]
+        == admission["runtime_authority_impact"]
+        == "NONE"
+        and admission["external_effect_authorized"]
+        is admission["optimizable_envelope_defined"]
+        is False
+        and identity.parent_lineage_ref
+        == "ddo-learning-evidence:sha256:" + evidence["content_hash"]
+        and identity.dataset_digest == request.dataset_sha256,
+        "OPT_INPUT",
+    )
+    _, first, later = cycle._searches(
+        request, identity, cycle.canonical_robustness_policy_v1(), identity.strategy_params
+    )
+    follow = result.get("follow_up") or {}
+    spread = follow.get("spread_return")
+    steps = [
+        (
+            "FIRST",
+            first,
+            result["first_search"],
+            result.get("campaign_meta_feedback"),
+            result["first_artifact_id"],
+        ),
+        (
+            "NEXT",
+            later,
+            result.get("next_search"),
+            result.get("meta_feedback"),
+            result.get("next_artifact_id"),
+        ),
+    ]
+    if follow.get("search") is not None:
+        _require(verdict and verdict["action"] == "SEARCH_ONCE" and spread, "OPT_FOLLOW_UP")
+        steps.append(
+            (
+                "FOLLOW_UP",
+                replace(later, created_at=spread["times"]["search"]),
+                follow["search"],
+                follow["meta_feedback"],
+                follow["artifact_id"],
+            )
+        )
+
+    failures = cycle.CanonicalFailureMemoryStoreV1(_safe(run, "failures"))
+    gaps = cycle.CanonicalRealityGapStoreV1(_safe(run, "gaps"))
+    used, rows = {}, []
+    failure_ids, gap_ids = set(), set()
+    for stage, template, search, feedback, artifact in steps:
+        if search is None:
+            _require(not feedback and artifact is None, "OPT_NO_SEARCH")
+            continue
+        if stage == "FOLLOW_UP":
+            failure_ids.update(spread["failure_ids"])
+            gap_ids.add(spread["gap_id"])
+        base = replace(
+            template,
+            failure_records=tuple(failures.get(k) for k in sorted(failure_ids)),
+            reality_gap_records=tuple(gaps.get(k) for k in sorted(gap_ids)),
+        )
+
+        def replay(spec):
+            return canonical_record_payload_v1(
+                cycle.build_canonical_advanced_search_v1(
+                    spec, archived_experiment_artifacts=used or None
+                )
+            )
+
+        control = replay(base)
+        meta = feedback["meta_input_binding"]["meta_learning_record"] if feedback else None
+        signals = meta["research_proposals"] if meta else []
+        if feedback:
+            _require(
+                feedback["next_search_record"] == search
+                and feedback["productive_apply_authorized"]
+                is feedback["experiment_execution_performed"]
+                is False
+                and feedback["content_digest"]
+                == compute_content_sha256(
+                    {k: v for k, v in feedback.items() if k != "content_digest"}
+                )
+                and _utc(meta["created_at"]) <= _utc(template.created_at),
+                "OPT_META_RECEIPT",
+            )
+        actual = (
+            replay(
+                replace(
+                    base,
+                    meta_learning_signals=tuple(signals),
+                    meta_learning_identity=meta["meta_learning_identity"],
+                )
+            )
+            if signals
+            else control
+        )
+        _require(actual == search, "OPT_SEARCH_REPLAY")
+        selected, neutral = _proposal(actual), _proposal(control)
+        _require(bool(selected) == bool(artifact), "OPT_ARTIFACT")
+        if selected:
+            _require(len(used) < len(packets), "OPT_MEASUREMENT_MISSING")
+            execution, measurement = packets[len(used)]
+            unit = execution.next_meta_input
+            loop = unit.research_loop_record
+            eid = selected["experiment_id"]
+            _require(
+                eid not in used
+                and eid == measurement["experiment_id"] == loop["selected_experiment_id"]
+                and measurement["parameters"]
+                == {**identity.strategy_params, **selected["parameters"]}
+                and canonical_record_payload_v1(unit.search_record) == actual
+                and _utc(actual["created_at"]) <= _utc(loop["created_at"]),
+                "OPT_PARAMETERS_NOT_MEASURED",
+            )
+            used[eid] = artifact
+            failure_ids.update(r["failure_record_id"] for r in loop["failure_records"])
+            if loop["reality_gap_record"] is not None:
+                gap_ids.add(loop["reality_gap_record"]["reality_gap_record_id"])
+        rows.append(
+            dict(
+                stage=stage,
+                meta_id=meta["meta_learning_identity"] if meta else None,
+                proposals=[p["proposal_id"] for p in signals],
+                actual=selected,
+                without_meta=neutral,
+                measured_artifact=artifact,
+                selection_changed_by_meta=(selected or {}).get("experiment_id")
+                != (neutral or {}).get("experiment_id")
+                if meta
+                else None,
+            )
+        )
+    _require(len(used) == len(packets), "OPT_UNBOUND_MEASUREMENT")
+    return dict(
+        schema="scheduled_optimization_review.v1",
+        admission=admission["result_digest"],
+        learning_state=admission["source_learning_state_record_ref"],
+        learning_digest=evidence["content_hash"],
+        gvef=verdict,
+        searches=rows,
+        strategy=request.strategy_id,
+        scope="OFFLINE_SELECTION_ONLY",
+        improvement_proven=False,
+        productive_apply_authorized=False,
+        authority="NONE",
+    )

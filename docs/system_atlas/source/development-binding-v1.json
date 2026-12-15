@@ -989,7 +989,7 @@
     {
       "path": "docs/ops/runbooks/SCHEDULED_LEARNING_RESEARCH_V1.md",
       "before_sha256": null,
-      "sha256": "618550b5893e05d8a5108696dd4d303903e3d226eef1c678f79fda2ef622ef4a"
+      "sha256": "fc1db0b1447dfbd15c6b642c380bc9f71c53bc2adf6dcbfca9506cdf7b0b2ba0"
     },
     {
       "path": "docs/ops/runbooks/SCHEDULED_TEST_SLOTS_V1.md",
@@ -1629,7 +1629,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "edbc29968b3edb09421cdbfbfca6ff711680587b969c5ca22f29e69882c010a4"
+      "sha256": "2e5f033fbbd17919440a6c840d6616162a5d8db80c11315a00b207088c36389d"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -3124,7 +3124,7 @@
     {
       "path": "src/experiments/learning_research_chain_readback_v1.py",
       "before_sha256": null,
-      "sha256": "c58edaa63939cdb08922590bce625d41624859d537e5bf434d01507e04a055a6"
+      "sha256": "7e63e813945e853823e2cb06eb3239017a803eb3f1cb920a12ed2eefa684ff39"
     },
     {
       "path": "src/experiments/offline_ddo_research_cycle_v1.py",
@@ -3179,7 +3179,7 @@
     {
       "path": "src/experiments/scheduled_learning_continuation_v1.py",
       "before_sha256": null,
-      "sha256": "19df64f7f314134b87b10177c17d00d1854d1f9075ee2783564dadfbec73b0b9"
+      "sha256": "5dc16b2ebbd0a4f8ec111d3e9fc2119d095271308d1a793b8e7d001b25270e7a"
     },
     {
       "path": "src/experiments/scheduled_research_evaluation_v1.py",
@@ -8059,7 +8059,7 @@
     {
       "path": "tests/ops/test_scheduled_learning_continuation_v1.py",
       "before_sha256": null,
-      "sha256": "b1dd9c29b2aa4ba72de3aae24e96ef2c9683d7f60edeee586498f8dde2f1c815"
+      "sha256": "fda4a522dcb606e750edae364d5f8bcdad0b4e097487d16276eb01668bee0508"
     },
     {
       "path": "tests/ops/test_scheduled_learning_research_v1.py",

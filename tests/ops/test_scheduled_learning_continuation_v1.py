@@ -152,9 +152,88 @@ def test_two_actual_native_chains_consume_prior_failures(case, monkeypatch):
         b, second, replay = paper_session(mp, 6, 124)
         assert replay()["status"] == "RESEARCH_VERIFIED"
         portfolio_probe(b, second)
+        # The new request must reread the earlier receipt even after its own completion.
+        source = a / "offline-ddo-research" / first["learning_digest"]
+        check = first["evaluation"]
+        receipts = source / "gvef/evidence/records"
+        for original in (
+            receipts / "system" / (check["receipt_id"] + ".json"),
+            receipts / "domain" / (check["domain_receipt_id"] + ".json"),
+            source / "follow-up-decisions" / (check["receipt_id"] + ".json"),
+        ):
+            moved = original.with_suffix(".missing")
+            original.rename(moved)
+            with pytest.raises(FileNotFoundError):
+                replay()
+            moved.rename(original)
+        # Re-sealing a fabricated summary cannot replace the original pair.
+        chain_path = a / "chain.json"
+        tampered = follow.read_v1(chain_path)
+        tampered["optimization_review"]["gvef"]["candidate"] = first["measurements"][2][
+            "artifact_id"
+        ]
+        chain_path.unlink()
+        follow.publish_v1(chain_path, tampered)
+        with pytest.raises(ValueError, match="PRIOR_OPT_GVEF"):
+            replay()
+        chain_path.unlink()
+        follow.publish_v1(chain_path, first)
+        bound = follow.read_v1(source / "request.json")
+        result = follow.read_v1(source / "result.json")
+        archive = follow.NativeResearchExecutionArchiveV1(source / "native-archive")
+        packets = [archive._read_packet(m["artifact_id"]) for m in first["measurements"]]
+        with pytest.raises(ValueError, match="OPT_INPUT"):
+            follow.optimization_review(
+                source,
+                dict(
+                    bound,
+                    optimization_admission=dict(
+                        bound["optimization_admission"], external_effect_authorized=True
+                    ),
+                ),
+                result,
+                packets,
+                None,
+            )
+        swapped = [packets[1], packets[0], packets[2]]
+        with pytest.raises(ValueError, match="OPT_PARAMETERS_NOT_MEASURED"):
+            follow.optimization_review(
+                source, bound, result, swapped, first["optimization_review"]["gvef"]
+            )
+        result["first_search"]["candidates"][0]["search_priority_score"] += 1
+        with pytest.raises(ValueError, match="OPT_SEARCH_REPLAY"):
+            follow.optimization_review(
+                source, bound, result, packets, first["optimization_review"]["gvef"]
+            )
+
         (a / "chain.json").unlink()
         with pytest.raises(ValueError, match="PINNED_CAMPAIGN"):
             replay()
+    review = second["optimization_review"]
+    check = review["gvef"]
+    assert check["required_domains"] == ["self_learning"]
+    from src.evaluation.golden_vectors.integration.domain_result_binding_v1 import CONTRACTS
+
+    assert set(check["excluded_domains"]) == set(CONTRACTS) - {"self_learning"}
+    assert check["mechanism"] == "PASS" and check["economics"] == "BLOCKED"
+    assert check["action"] == "SEARCH_ONCE"
+    assert review["improvement_proven"] is review["productive_apply_authorized"] is False
+    assert [r["stage"] for r in review["searches"]] == ["FIRST", "NEXT", "FOLLOW_UP"]
+    assert [check["baseline"], check["candidate"]] == [
+        m["artifact_id"] for m in second["measurements"][:2]
+    ]
+    assert second["prior_campaign"][0]["gvef_receipt"] == first["evaluation"]["receipt_id"]
+    assert second["prior_campaign"][0]["optimization_digest"] == follow.digest_v1(
+        first["optimization_review"]
+    )
+    for row, m in zip(review["searches"], second["measurements"], strict=True):
+        assert row["actual"]["parameters"] == m["parameters"]
+        assert row["actual"]["experiment_id"] == m["experiment_id"]
+        assert row["measured_artifact"] == m["artifact_id"]
+        assert row["meta_id"] and row["without_meta"]["matching_proposals"] == []
+        assert row["selection_changed_by_meta"] is False
+    assert first["optimization_review"]["searches"][0]["selection_changed_by_meta"] is None
+
     assert first["prior_campaign"] == []
     assert [r["learning_digest"] for r in second["prior_campaign"]] == [first["learning_digest"]]
     assert set(second["meta_bindings"][0]["experiment_ids"]) == {
@@ -304,3 +383,19 @@ def test_unfavorable_stage_rate_changes_the_next_research_question():
     assert plans[2]["next_hypothesis"]["recheck_stages"] == ["bull_assessment"]
     assert plans[3]["measurement"]["rechecked"]["bull_assessment"]["probability"] == 0.5
     assert plans[3]["action"] == "HOLD"
+
+
+def test_mechanism_block_cannot_seed_next_campaign(case, monkeypatch):
+    from src.evaluation.golden_vectors.evaluators.self_learning_v1 import SelfLearningEvaluatorV1
+
+    with monkeypatch.context() as mp:
+        mp.setattr(
+            SelfLearningEvaluatorV1, "_authority_violation", lambda *_: "controlled rejection"
+        )
+        root, blocked, _ = paper_session(mp, 1, 123)
+    assert blocked["optimization_review"]["gvef"]["action"] == "HOLD"
+    assert len(blocked["optimization_review"]["searches"]) == 2
+    with monkeypatch.context() as mp:
+        _, later, _ = paper_session(mp, 6, 124)
+    assert later["prior_campaign"] == []
+    assert follow.read_v1(root / "chain.json") == blocked
