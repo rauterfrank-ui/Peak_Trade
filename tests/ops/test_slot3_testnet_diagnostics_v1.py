@@ -1234,6 +1234,40 @@ def test_scheduled_delivery_from_closed_host(
     assert hashes(root) == before and venue.post_count == 4
 
 
+def test_slot3_testnet_chain_is_bound_to_the_test_scope():
+    from scripts.ops import check_operating_boundaries_v1 as boundaries
+
+    root = Path(__file__).resolve().parents[2]
+    manifest = json.loads((root / boundaries.MANIFEST).read_bytes())
+    scope = manifest["scopes"]["TEST"]
+    package = "src/ops/slot3_testnet_diagnostics_v1"
+    assert package in scope["directories"]
+    expected = {
+        "src/ops/slot3_testnet_candidate_v1.py",
+        "src/ops/slot3_demo_ranked_binding_v1.py",
+        "src/ops/btc_demo_session_control_v1.py",
+        "src/ops/btc_demo_bounded_host_v1.py",
+        "src/ops/btc_demo_runtime_v1.py",
+        "src/ops/btc_demo_entry_c1_source_v1.py",
+        "src/ops/slot3_demo_mark_stream_v1.py",
+        "src/ops/slot3_demo_observation_v1.py",
+        "src/trading/master_v2/naked_mv2_dp_explicit_layered_core_v1/durable_state_v1.py",
+        "src/ops/full_core_live_path_composition_root_v1/current_productive_double_play_reversal_v1.py",
+        "src/ops/btc_demo_net_reversal_pretrade_v1.py",
+        "src/ops/btc_demo_session_close_reconciliation_v1.py",
+        "scripts/ops/diagnose_slot3_testnet_v1.py",
+        ".github/workflows/scheduled-slot3-testnet-diagnostics.yml",
+        "docs/ops/runbooks/SLOT3_TESTNET_MARK_CLOCK_V2.md",
+        "docs/ops/runbooks/SLOT3_TESTNET_DIAGNOSTICS_V1.md",
+        "tests/ops/test_slot3_demo_mark_stream_v1.py",
+        "tests/ops/test_slot3_testnet_source_identity_v1.py",
+        "tests/ops/test_slot3_testnet_diagnostics_v1.py",
+    }
+    expected.update(p.relative_to(root).as_posix() for p in (root / package).rglob("*.py"))
+    for path in sorted(expected):
+        assert scope["files"][path] == sha256((root / path).read_bytes()).hexdigest(), path
+
+
 def test_isolated_schedule_and_revision(monkeypatch):
     import plistlib
     import yaml

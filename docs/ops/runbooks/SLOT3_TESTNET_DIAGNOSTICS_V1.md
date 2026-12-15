@@ -17,6 +17,18 @@ Der Leser ergänzt die [Markuhr von Slot 3](SLOT3_TESTNET_MARK_CLOCK_V2.md). Es 
 9. **Abgleich und Fortsetzung.** ACK, Transport mit ungewissem Ausgang, erste und letzte Teilfüllung, Empfang des Fill-Belegs und gebuchte Position sind verschiedene Zustände. Vor weiterer Ausführung zählt der Originalabgleich. Eine bestätigte Netto-Umkehr erhält die Reservierung und verbindet den nächsten Mark mit der Folgeepisode. Eine Unterbrechung erzeugt keine neue Sitzung. Ein erneut gelesener ungesendeter Plan mit gleicher Identität zählt einmal.
 10. **Abschluss.** Der deaktivierte Positionsaltersausstieg in Slot 3 ändert die Sitzungsfrist nicht. Der gesonderte Endschluss hat höchstens 120 Sekunden für die Bestätigung. Er zählt nicht als N1-Wechsel. Bei unbestätigtem Abschluss bleibt der Befund offen. Bei vollständigem Abgleich werden Gebühren und Funding mit Vorzeichen aus den Originalen geprüft. Im gebuchten Nettoergebnis enthaltene Kosten werden kein zweites Mal abgezogen. Es entsteht keine Aussage über Echtgeldrendite.
 
+11. **Beobachtung und Wiederanlauf.** Die Messpunkte gehören zur registrierten Sitzung, zum Mark, zur Entscheidung und zum Auftrag. Der Schreiber übernimmt Kopien nach dem Schritt. Bei einem Wiederanlauf darf nur der nachweislich ungesendete Plan vor der Einmalfreigabe übernommen werden. Eine fehlende Planbeobachtung im Versandprozess braucht einen passenden Verlustbeleg. Die unabhängige Buchung kann bestätigt bleiben. Eine neue Prozessuhr lässt die übergreifende Dauer offen.
+12. **Aufnahme und Rücklesen.** Der [Sammler](../../../src/ops/slot3_testnet_diagnostics_v1/archive.py) prüft Registrierung, Auswahlbeleg und Quellrevision. Eindeutig abgeschlossene Vorgänger bleiben separat. Die [Übergabe](../../../src/ops/slot3_testnet_diagnostics_v1/schedule.py) trägt nur die aktuelle Projektion, die Bestandsliste und technische Zähler zum Leser. Ein Widerspruch blockiert den technischen Erfolg. Ein erneuter Abruf derselben Daten erhält denselben Bericht.
+13. **Verwendung.** Der [Bericht](../../../src/ops/slot3_testnet_diagnostics_v1/report.py) unterscheidet Entscheidung, tatsächliche Ausführung und Messbarkeit. Auch eine Sitzung ohne Grenzübertritt kann regelkonform sein. Die Auflösung der Uhr erzeugt keine Handelsentscheidung. C hat `authority=NONE`, `learning_export=false` und `productive_apply=false`. A, B, Optimierung und GVEF erhalten aus diesem Pfad keine Lernwerte oder Freigaben.
+
+## Änderungsschutz für Slot 3
+
+Die Zuordnung lautet `TESTNET`, `LANE_3` und `SLOT3_TESTNET_DIAGNOSTICS_V1`. Das gebundene Instrument ergibt sich pro Sitzung aus der zugelassenen Auswahl. Die gemeinsamen Messstellen in L10 und N1 sind nur im aktiven Kontext dieser Testnet-Sitzung mit passendem Instrument belegt. Beim Verlassen des Kontexts werden sie auch im Fehlerfall zurückgesetzt.
+
+Das [Betriebsgrenzensiegel](../specs/OPERATING_MODE_LEARNING_SEAL_V1.json) bindet im Bereich `TEST` die Quellen von der Auswahl bis zum Bericht. Es umfasst das Diagnosepaket mit Verzeichnisschutz, die Kommandozeile, den Zeitplan, beide Betriebsanleitungen und die Tests für WebSocket, Quellidentität und Diagnose. Der [Bereichsprüfer](../../../scripts/ops/check_operating_boundaries_v1.py) vergleicht Inhalte sowie Änderungen gegen den geschützten Zielstand. Die maßgebliche Referenz ist der geprüfte Git-Stand. Eine Änderung am PR-Text ändert diesen Stand nicht.
+
+Nach Übernahme in den Zielbranch verlangt eine spätere Änderung geschützter Quellen oder ihrer Bindung einen eigenen geprüften Übergang. Der Schutz erstreckt sich auf den versionierten Quellstand. Externe Betriebsparameter, administrative Rechte und die tatsächliche Installation des Lesers sind separat zu prüfen.
+
 ## Uhren und Aussagegrenzen
 
 | Feld | Messung |
