@@ -135,18 +135,23 @@ def collect_ranked_swap_observation_v1(assignment, output: Path, clock, *, trans
     ):
         from src.ops.shadow_slot1_capture_deadline_v1 import CaptureExpired, RankedShadowCapture
 
-        funding_receipt = (
-            {}
-            if assignment.lane_id == "LANE_1"
-            and getattr(assignment, "independent_shadow_session", None)
-            else None
+        independent_one = assignment.lane_id == "LANE_1" and getattr(
+            assignment, "independent_shadow_session", None
         )
-        window = RankedShadowCapture(slot4_session)
+        funding_receipt = {} if independent_one else None
+        if independent_one:
+            from src.ops.shadow_slot1_market_worker_v1 import slot1_window
+
+            window = slot1_window(assignment, output, transport)
+        else:
+            window = RankedShadowCapture(slot4_session)
         try:
             observation = _collect_public_facts(
                 assignment, output, clock, transport, window, funding_receipt=funding_receipt
             )
             window.remaining()
+            if independent_one:
+                window.complete = True
         except CaptureExpired:
             window.close()
             immutable_json_v1(

@@ -376,10 +376,11 @@ class Slot1Control:
                     os.environ, GIT_WORK_TREE=str(runner.REPO), **{observer.REAL_NETWORK_ENV: "1"}
                 )
                 from src.ops.shadow_slot1_ws_v1 import slot1_ws_scope
-
                 from src.ops.shadow_slot1_funding_ws_v1 import funding_scope
+                from src.ops.shadow_slot1_market_worker_v1 import market_scope
 
                 with (
+                    market_scope(bound, self.evidence),
                     slot1_ws_scope(bound, websocket),
                     funding_scope(bound, self.evidence, attempt, funding_websocket),
                 ):

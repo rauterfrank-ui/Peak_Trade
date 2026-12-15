@@ -161,6 +161,19 @@ Eine historische Beobachtung belegt keinen aktuellen Nullbestand. Der separate
 Rotationsprüfer, die Kapitalzustände, der Kill Switch und die Zulassungen zu A
 und B bleiben unverändert. Kein automatischer Start.
 
+## Marktdatenprozess von Shadow 1 prüfen
+
+Beim regulären [Shadow-1-Start](../specs/SHADOW_SLOT1_WS_V1.md) verwaltet der
+Einzelstarter den öffentlichen REST-Prozess. Der Prozess benötigt keinen
+zusätzlichen Dienst. Für die spätere Prüfung pro Sitzung die Aufnahmeordner
+nach Anforderungszeit ordnen und die Generation sowie die Abrufnummern in
+`request-timing.json` vergleichen. Bei stabiler Verbindung steigt die Nummer
+auch über die Aufnahmegrenzen hinweg. Nach einem verworfenen Zeitfenster muss
+eine neue Generation vorliegen. Die Startdauer je Generation separat auswerten.
+Ein Ablauf vor der Bereitschaft erscheint als Transportfehler ohne Marktaufnahme.
+Die bisherige Gültigkeit von Mark, Index, Buch und Funding sowie die
+Lernzulassung ergeben sich weiterhin aus den Originalbelegen.
+
 ## Funding für Shadow 1
 
 Der Empfänger setzt nur beim Start von Slot 1 `--funding-websocket`. Die

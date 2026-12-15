@@ -1229,6 +1229,10 @@ class WallclockSessionRuntimeV1:
 
                         from decimal import DecimalException
                         from src.ops.shadow_slot1_capture_deadline_v1 import CaptureExpired
+                        from src.ops.shadow_slot1_market_worker_v1 import (
+                            WorkerStarting,
+                            WorkerUnavailable,
+                        )
 
                         capture_root = (
                             self.evidence_root.parent
@@ -1247,6 +1251,12 @@ class WallclockSessionRuntimeV1:
                                 self.clock_wall,
                                 transport=self.transport,
                             )
+                        except WorkerStarting:
+                            pace(poll_started)
+                            continue
+                        except WorkerUnavailable as exc:
+                            self._abort("TRANSPORT_FAILURE", str(exc))
+                            break
                         except CaptureExpired:
                             slot4_capture = (
                                 ranked_slot.lane_id == "LANE_4"

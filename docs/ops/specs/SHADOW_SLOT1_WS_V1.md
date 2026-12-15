@@ -72,6 +72,67 @@ Es gibt keinen gemeinsamen Preisverteiler mit Shadow 4, Paper 2 oder 5 oder Test
    Ein Preisreturn ist kein gebuchter Gewinn. Ein Offline-Test erzeugt keinen zulässigen
    Lernfall und keine Rückwirkung auf Optimierung oder GVEF.
 
+## Eigener Marktdatenprozess für Shadow 1
+
+Der [Einzelstarter](../../../scripts/ops/shadow_slot1_single_run_v1/controller.py)
+ordnet den [Prozess für öffentliche GETs](../../../src/ops/shadow_slot1_market_worker_v1.py)
+ausschließlich einer unabhängigen Shadow-1-Sitzung zu. Die N5-Auswahl bestimmt
+das Instrument. Jede Sitzung verwendet ein eigenes Prozessobjekt und eine eigene
+Verbindung zwischen Haupt- und Kindprozess. Bei gesunder Verbindung genügt ein
+Python-Start für die gesamte Sitzung. Preise, Funding-Belege, Fristen und
+Bestätigungen werden dadurch nicht wiederverwendet.
+
+1. **Start.** Erst bei geöffnetem Transport im autorisierten Sitzungslauf
+   startet das Kind. Es lädt die Umgebung, liest das gebundene Profil und
+   bestätigt Sitzung, Komponente mit N5-Bezug, Revision, native ID und
+   Prozessgeneration. Allein diese Bestätigung löst keinen GET aus.
+   Der [Sitzungsablauf](../../../src/ops/integrated_paper_shadow_observation_wallclock_session_execution_v1/session_runtime_v1.py)
+   prüft während des Starts weiterhin Stopp, Laufzeit, Sperre und Heartbeat.
+   Die technische Startgrenze von 60 Sekunden gilt je Prozessgeneration.
+   Bei Überschreitung beendet `TRANSPORT_FAILURE` die Sitzung. Die Startzeit
+   zählt zu den 7.200 Sekunden. Ein Wiederanlauf verlängert kein Lernfenster.
+2. **Aufnahme.** Nach der Bestätigung beginnt je Aufnahme eine neue Frist
+   von höchstens fünf Sekunden. Börsenzeit, Empfang, Verfügbarkeit und
+   Entscheidung behalten ihre vorhandenen Prüfungen. Der Hauptprozess
+   bestimmt Reihenfolge, Wiederholungen und Abrufbudget. Die Zuordnung von
+   Quelle, URL und Instrument wird im Kind nochmals geprüft. Jede Antwort
+   muss genau zur laufenden Generation und Abrufnummer gehören.
+   Der öffentliche Transport prüft die N5-Generation bei jedem Abruf.
+   Der Zeitvergleich der separaten Funding-Probe gibt keine Marktwerte frei.
+3. **Quellen.** Im REST-Pfad folgen auf den Index gegebenenfalls Funding,
+   Open Interest, Ticker, Buch und Mark. Mit explizitem Vierkanalschalter
+   verbleiben gegebenenfalls Funding und immer Open Interest im Prozess.
+   Der Index bleibt der Referenzpreis des Basiswerts. Mark bleibt Bewertungs-
+   und Ereignispreis. Buchmengen bestimmen die simulierte Ausführbarkeit.
+   Der neue Prozess ändert keine WebSocket-Aktivierung und lädt keine Preise
+   auf Vorrat. Vorprüfung, Inventar, G17, FX und O4 behalten ihre eigenen Pfade.
+4. **Fehler.** Nur vollständig abgeschlossene Aufnahmen dürfen denselben
+   Prozess weiterverwenden. Bei Fristablauf werden Prozess und Verbindung
+   verworfen. Ein verspätetes Ergebnis kann die nächste Aufnahme nicht erreichen.
+   Die bestehende Sperre für Mark-Ereignisse bis zum Verwerfungszeitpunkt,
+   der Bestätigungsreset und die Prüfung von Zeitlücken gelten weiter.
+   Ein Verbindungsabbruch durchläuft die vorhandene Transportfehlerbehandlung.
+   Ein Austausch führt nur innerhalb einer weiterhin zugelassenen Sitzung
+   zu einem neuen Start. Bei Sitzungsende wird der Prozess geschlossen.
+5. **Nachweis.** In `request-timing.json` und bei Fristablauf in
+   `capture-deadline.json` enthält jeder gestartete physische Versuch
+   `worker_generation`, `worker_request` und `worker_ready_seconds`.
+   Die Bereitschaftszeit enthält die Wartezeit bis zur beobachteten Bestätigung
+   und liegt vor dem Aufnahmefenster. Sie darf nur einmal je Generation gezählt
+   werden. Die Zeiten eines Versuchs enthalten auch die lokale Verarbeitung.
+   Diese Diagnosedaten sind kein Entscheidungs- oder Lernbeleg. DDO,
+   Kapitalbindung, Lernzulassung A und B und die Kriterien für die
+   Weiterverarbeitung bleiben unverändert.
+
+Die [Offline-Tests](../../../tests/ops/test_shadow_slot1_market_worker_v1.py)
+starten echte Python-Unterprozesse mit lokalen Ersatzantworten. Sie prüfen den
+REST-Pfad eines XPERP und den Vierkanalpfad eines SWAP über 800 simulierte
+Zyklen. Die beschleunigte Uhr synchronisiert sich mit dem Start des Kindes.
+Gesonderte Fälle prüfen langsamen Start, Stopp, fremde Sitzungen, abweichende
+Antwortnummer, IPC-Abbruch und Fristüberschreitung. Aussagen zur realen
+Netzwerklatenz und zur Verfügbarkeit einer planmäßigen Sitzung erfordern einen
+eigenen Laufzeitnachweis.
+
 ## Funding nur für Shadow 1
 
 Der [Einzelstarter](../../../scripts/ops/shadow_slot1_single_run_v1/controller.py) trennt
