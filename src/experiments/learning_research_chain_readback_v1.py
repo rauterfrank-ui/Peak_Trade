@@ -195,6 +195,20 @@ def read_learning_research_chain_v1(root: Path, learning_digest: str, completed=
             units[unit.research_loop_record["selected_experiment_id"]] = unit
     spread = bound.get("scheduled_spread")
     extra = {}
+    if (
+        "core_observation" in job
+        or "core_observation" in completed
+        or (spread is not None and (root / "core").exists())
+    ):
+        from src.experiments.scheduled_core_learning_v1 import read_core_observation
+
+        _require(
+            "core_observation" in job
+            and job["core_observation"] == completed.get("core_observation"),
+            "CORE_OBSERVATION",
+        )
+        read_core_observation(root, job["core_observation"], evidence, job["source"]["admission"])
+        extra["core_observation"] = job["core_observation"]
     _require(spread == job.get("scheduled_spread"), "SPREAD_JOB")
     if spread is not None and result["status"] == "MECHANISM_PASS":
         from src.experiments.scheduled_spread_gap_v1 import return_v1
@@ -226,7 +240,7 @@ def read_learning_research_chain_v1(root: Path, learning_digest: str, completed=
         binding = feedback["meta_input_binding"]
         meta = binding["meta_learning_record"]
         source_units = [units[row["experiment_id"]] for row in binding["source_bindings"]]
-        if extra and feedback is follow_up["meta_feedback"]:
+        if "spread_return" in extra and feedback is follow_up["meta_feedback"]:
             source_units = history
             _require(
                 meta["created_at"] == receipt["times"]["meta"]

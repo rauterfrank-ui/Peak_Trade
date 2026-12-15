@@ -16,6 +16,7 @@ from scripts.ops.run_integrated_paper_shadow_observation_wallclock_session_v1 im
     _read_shadow_outcome_receipt,
 )
 from src.experiments import offline_ddo_research_cycle_v1 as cycle
+from src.experiments import scheduled_core_learning_v1 as core
 from src.experiments.canonical_research_prepared_execution_v1 import digest_v1, publish_v1, read_v1
 from src.experiments.learning_research_chain_readback_v1 import read_learning_research_chain_v1
 
@@ -226,6 +227,25 @@ def continue_admission(run, root, packet, handoff):
     )
     work.mkdir(mode=0o700, exist_ok=True)
     _require_current_receiver(run.sha)
+    from scripts.ops.admit_scheduled_learning_v1 import paper, shadow
+
+    initial_code = scheduled.inspect_code_provenance_v1(scheduled.ROOT)
+    require(
+        initial_code.git_sha == run.sha and initial_code.working_tree_status == "CLEAN",
+        "RESEARCH_REVISION_CHANGED",
+    )
+    if b["slot"] in (1, 4):
+        receipt = _read_shadow_outcome_receipt(review._regular(root / "outcome.json"))
+        records, bundle, fixture = shadow._original_records(
+            case.source[0], receipt["shadow_decision"]
+        )
+        require(not fixture, "FIXTURE_EXCLUDED")
+        observation = core.shadow_observation(b, records, bundle, receipt)
+    else:
+        observation = core.paper_observation(b, handoff["measurement"], paper)
+    core_ref = core.record_core_observation(
+        work, packet, case, initial_code, *observation, now=scheduled.now
+    )
     metadata = _venue(BASE, run, b["native"])
     from src.experiments.scheduled_spread_gap_v1 import contract_v1
 
@@ -261,6 +281,7 @@ def continue_admission(run, root, packet, handoff):
     job = dict(
         started_utc=read_v1(job_path)["started_utc"] if job_path.exists() else scheduled.now(),
         source=source,
+        core_observation=core_ref,
         scheduled_spread=spread,
         input_digest=inputs,
         code_sha=run.sha,
@@ -310,6 +331,7 @@ def continue_admission(run, root, packet, handoff):
             started_utc=started,
             completed_utc=scheduled.now(),
             source=source,
+            core_observation=core_ref,
             input_digest=inputs,
             learning_digest=key,
             result_digest=digest_v1(result),
@@ -337,6 +359,7 @@ def continue_admission(run, root, packet, handoff):
         and bound["optimization_admission"] == packet["optimization_admission"]
         and bound["profile_digest"] == digest_v1(profile.model_dump(mode="json"))
         and chain["source"] == source
+        and chain["core_observation"] == core_ref
         and bound["scheduled_spread"] == spread,
         "RESEARCH_RETURN_CHANGED",
     )
@@ -367,6 +390,7 @@ def continue_admission(run, root, packet, handoff):
     return dict(
         status="RESEARCH_VERIFIED",
         learning_digest=key,
+        core_observation=core_ref,
         mechanism=chain["status"],
         evaluation=chain["evaluation"],
         follow_up=chain["follow_up_status"],
