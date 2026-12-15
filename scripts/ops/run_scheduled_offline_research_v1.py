@@ -153,17 +153,64 @@ def read_delivery(folder, run_id, revision):
     return manifest, bars
 
 
-def load_history(folder, expected_run, current_start, evidence_class):
+def load_history(folder, expected_run, current_start, evidence_class, config):
+    """Apply one boundary to prior experiments, Meta and the SL08 Mark reference."""
+    campaign = dict(
+        series="independent_eth_2026_12_15",
+        config_sha256=digest_v1(config),
+        start=current_start,
+    )
+    if (folder is None) != (expected_run is None):
+        raise ValueError("PREVIOUS_ARCHIVE_AND_RUN_REQUIRED_TOGETHER")
+    if folder is None:
+        return campaign, {}, None
     previous = read_v1(folder / "result.json")
     if (
         previous["source_run_id"] != expected_run
         or previous["source_class"] != evidence_class
         or previous["instrument"] != INSTRUMENT
-        or pd.Timestamp(previous["window_end"]) >= pd.Timestamp(current_start)
+        or previous["authority"] != "NONE"
+        or previous["evaluation"]["mechanism_status"] != "PASS"
+        or not pd.Timestamp(previous["window_end"]) < pd.Timestamp(current_start)
     ):
         raise ValueError("PREVIOUS_SCHEDULE_BINDING_MISMATCH")
+    # The pre-cutover result has no campaign stamp. Never open its archive or
+    # feed its Mark tail into follow-up research. A broken new stamp is an error.
+    if "campaign" not in previous and "archived_predecessor_run_id" not in previous:
+        return campaign, {}, None
+    prior = previous.get("campaign")
+    if (
+        not isinstance(prior, dict)
+        or set(prior) != set(campaign)
+        or prior["series"] != campaign["series"]
+        or not re.fullmatch(r"[a-f0-9]{64}", prior["config_sha256"])
+        or not pd.Timestamp(prior["start"]) <= pd.Timestamp(previous["window_end"])
+    ):
+        raise ValueError("PREVIOUS_CAMPAIGN_INVALID")
+    if prior["config_sha256"] != campaign["config_sha256"]:
+        return campaign, {}, None
+
+    ids = previous["history_ids"]
+    if not 1 <= len(ids) <= 12 or len(set(ids)) != len(ids):
+        raise ValueError("PREVIOUS_CAMPAIGN_HISTORY_INVALID")
     archive = NativeResearchExecutionArchiveV1(folder / "archive")
-    return {key: archive.get(key).next_meta_input for key in previous["history_ids"]}
+    history = {}
+    for key in ids:
+        executed = archive.get(key)
+        horizon = executed.evidence["time_horizon"]
+        # The exchange labels opens, while the measurement uses minute closes.
+        if not (
+            pd.Timestamp(prior["start"])
+            < pd.Timestamp(horizon["start"])
+            <= pd.Timestamp(horizon["end"])
+            <= pd.Timestamp(previous["window_end"]) + pd.Timedelta(minutes=1)
+        ):
+            raise ValueError("EXPERIMENT_OUTSIDE_CAMPAIGN")
+        history[key] = executed.next_meta_input
+    reference = previous.get("mark_reference")
+    if reference is not None and digest_v1(reference["manifest"]) != previous["source_digest"]:
+        raise ValueError("PREVIOUS_MARK_SOURCE_MISMATCH")
+    return prior, history, reference
 
 
 def run_research(bars, manifest, output, *, evidence_class, previous=None, previous_run=None):
@@ -195,8 +242,8 @@ def run_research(bars, manifest, output, *, evidence_class, previous=None, previ
         **owner_digests,
         **native_research_identity_sources_v1(cfg, instrument_id=INSTRUMENT, bars=bars),
     )
-    history = (
-        load_history(previous, previous_run, manifest["start"], evidence_class) if previous else {}
+    campaign, history, previous_reference = load_history(
+        previous, previous_run, manifest["start"], evidence_class, config
     )
     history_options = dict(campaign_history=tuple(history.values()))
     if history:
@@ -352,9 +399,6 @@ def run_research(bars, manifest, output, *, evidence_class, previous=None, previ
     result["evaluation"] = evaluation
     result["follow_up_status"] = "HELD_BY_EVALUATION"
     new_ids = [first.artifact_id, second.artifact_id]
-    previous_reference = (
-        read_v1(previous / "result.json").get("mark_reference") if previous else None
-    )
     if "regime_mark_reference" in bars.attrs:
         result["mark_reference"] = {
             **bars.attrs["regime_mark_reference"],
@@ -389,7 +433,9 @@ def run_research(bars, manifest, output, *, evidence_class, previous=None, previ
             ).next_meta_input.research_loop_record["selected_hypothesis_id"]
     result["instrument"] = INSTRUMENT
     result["window_end"] = manifest["end"]
-    result["previous_run_id"] = previous_run
+    result["campaign"] = campaign
+    result["archived_predecessor_run_id"] = previous_run if not history else None
+    result["previous_run_id"] = previous_run if history else None
     result["prior_experiments_read"] = [
         unit.research_loop_record["selected_experiment_id"] for unit in history.values()
     ]
