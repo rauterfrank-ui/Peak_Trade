@@ -897,9 +897,85 @@ def test_refresh_never_loops_or_retries_unrelated_failure(monkeypatch, kind):
     assert len(attempts) == (2 if kind == "twice" else 1)
 
 
-def test_scheduled_delivery_from_closed_host(runtime_case, monkeypatch, tmp_path, capsys):
+def _check_recovery_receipt(root, initial, recovered):
+    (event,) = (
+        p
+        for p in (root / "host-events").glob("*.json")
+        if "observation_losses" in json.loads(p.read_bytes())
+    )
+    original = event.read_bytes()
+    row = json.loads(original)
+    legacy = dict(
+        envelope=recovered["envelope"],
+        cycle=recovered["cycle"],
+        signal=host.digest(recovered["signal"]),
+    )
+    bound = dict(
+        **legacy,
+        registration_digest=recovered["registration_digest"],
+        process_clock=recovered["process_clock"],
+    )
+
+    def receipt(binding):
+        return {"reversal_plan_bound:" + host.digest(binding): 1}
+
+    assert row["observation_losses"] == receipt(bound)
+    try:
+        for losses in (
+            {},
+            receipt(legacy),
+            receipt(dict(bound, process_clock=initial["process_clock"])),
+            receipt(dict(bound, registration_digest="0" * 64)),
+            receipt(dict(bound, envelope="0" * 64)),
+            receipt(dict(bound, cycle="foreign")),
+            receipt(dict(bound, signal="0" * 64)),
+        ):
+            row["observation_losses"] = losses
+            event.write_text(json.dumps(row))
+            with pytest.raises(Invalid, match="HTTP_PROCESS_MISMATCH"):
+                collect(root, REV)
+    finally:
+        event.write_bytes(original)
+
+    # One loss cannot cover a second missing observation of the same order.
+    (plan,) = (
+        p
+        for p in (root / "slot3-observations/events").glob("*.json")
+        if json.loads(p.read_bytes()) == initial
+    )
+    saved = plan.read_bytes()
+    try:
+        plan.unlink()
+        with pytest.raises(Invalid, match="REVERSAL_PLAN"):
+            collect(root, REV)
+        # A foreign clock and a plan relabelled with the exact lost clock both fail.
+        for clock in ("0" * 32, recovered["process_clock"]):
+            plan.write_text(json.dumps(dict(initial, process_clock=clock)))
+            with pytest.raises(Invalid, match="HTTP_PROCESS_MISMATCH"):
+                collect(root, REV)
+    finally:
+        plan.write_bytes(saved)
+
+    # A loss receipt is never a substitute for the reversal or its starting position.
+    bookings = root / "slot3-observations/bookings"
+    (entry,) = (p for p in bookings.glob("*.json") if json.loads(p.read_bytes())["kind"] == "entry")
+    for path in (bookings / (recovered["envelope"] + ".json"), entry):
+        saved = path.read_bytes()
+        try:
+            path.unlink()
+            with pytest.raises(Invalid, match="HTTP_PROCESS_MISMATCH"):
+                collect(root, REV)
+        finally:
+            path.write_bytes(saved)
+
+
+@pytest.mark.parametrize("plan_loss", ["none", "initial", "recovered"])
+def test_scheduled_delivery_from_closed_host(
+    runtime_case, monkeypatch, tmp_path, capsys, plan_loss
+):
     import os
     from types import SimpleNamespace
+    from src.ops import slot3_demo_observation_v1 as observation
     from src.ops.slot3_testnet_diagnostics_v1 import schedule
     from scripts.ops import diagnose_slot3_testnet_v1 as cli
 
@@ -912,10 +988,31 @@ def test_scheduled_delivery_from_closed_host(runtime_case, monkeypatch, tmp_path
     assert pin["receipt"]["session"] == "offline"
     pin["receipt"]["session"] = name
     pin["receipt_digest"] = host.digest(pin["receipt"])
+    seen = []
+    write = observation.immutable_json_v1
+
+    def save(path, row):
+        if row.get("stage") == "reversal_plan_bound":
+            seen.append(row)
+            if len(seen) == {"initial": 1, "recovered": 2}[plan_loss]:
+                raise OSError("one lost observation")
+        return write(path, row)
+
+    restart = plan_loss != "none"
+    if restart:
+        monkeypatch.setattr(observation, "immutable_json_v1", save)
     host.test_two_flips_from_queued_demo_marks_and_terminal_readback(
-        (fixture, replace(start, session_id=name), venue), "continuous", monkeypatch
+        (fixture, replace(start, session_id=name), venue),
+        "plan_bound" if restart else "continuous",
+        monkeypatch,
     )
     before = hashes(root)
+    if restart:
+        initial, recovered, following = seen
+        assert initial["envelope"] == recovered["envelope"] != following["envelope"]
+        assert initial["process_clock"] != recovered["process_clock"] == following["process_clock"]
+        if plan_loss == "recovered":
+            _check_recovery_receipt(root, initial, recovered)
     spool = sources / "diagnostics"
     delivery = spool / "delivery" / REV
     reports = spool / "reports" / REV
@@ -942,10 +1039,37 @@ def test_scheduled_delivery_from_closed_host(runtime_case, monkeypatch, tmp_path
         for _ in range(2):
             assert cli.main(cmd) == 0
             assert json.loads(capsys.readouterr().out) == dict(
-                sessions=1, open=0, waiting=0, blocked=0, excluded=0
+                sessions=1, open=int(restart), waiting=0, blocked=0, excluded=0
             )
         (report,) = reports.glob("*/*.json")
-        assert archive.read(report)["summary"]["confirmed_reversals"] == 2
+        result = archive.read(report)
+        stats, snapshot = result["summary"], result["snapshot"]
+        assert stats["confirmed_reversals"] == stats["switches"] == venue.net_count == 2
+        assert stats["close_confirmed"] and not stats["productive_apply"]
+        assert not snapshot["learning_export"] and snapshot["authority"] == "NONE"
+        if restart:
+            missing = plan_loss == "recovered"
+            assert stats["status"] == "OPEN"
+            assert stats["observation_losses"] == {"reversal_plan_bound": 1}
+            assert stats["timed_reversals"] == (1 if missing else 2)
+            assert stats["continuous_clock_reversals"] == 1
+            assert snapshot["execution"]["net_usdc"] is None
+            first, second = snapshot["execution"]["switch_reactions"]
+            assert (
+                first["confirmed"] and first["booking_readback"] and not first["continuous_clock"]
+            )
+            assert (
+                first["receipt_to_booking_ms"]
+                is first["n1_to_http_ms"]
+                is first["l10_to_http_ms"]
+                is None
+            )
+            assert (first["http_call"] is None) == missing
+            assert (first["http_to_booking_ms"] is None) == missing
+            assert ("MISSING_REVERSAL_PLAN_OBSERVATION" in snapshot["gaps"]) == missing
+            assert second["confirmed"] and second["receipt_to_booking_ms"] is not None
+        else:
+            assert stats["status"] == "VERIFIED"
         original = hashes(reports)
         clock.time = lambda: 10000.0 + 3 * schedule.INTERVAL_SECONDS + 1
         assert cli.main(cmd) == 2

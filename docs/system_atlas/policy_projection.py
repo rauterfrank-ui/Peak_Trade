@@ -1954,7 +1954,7 @@ SLOT3_TESTNET_DIAGNOSTIC_DELTAS = {
     ),
     "src/ops/slot3_demo_observation_v1.py": (
         "b789c2f1d8accf1e4c5eff0e992d9827034deefacb7049e58ee2879d5493846a",
-        "27abf940c2c0830d9913df7b8c60ed8d6ba73eebfbae1f492e0bef9bc3094711",
+        "38d3928267a12822ea025df2929389c9f00de0b8d32333c4b2f13172d37cbc00",
     ),
     "src/trading/master_v2/naked_mv2_dp_explicit_layered_core_v1/durable_state_v1.py": (
         "e044fccc4104a51138e080d29773d865009a0b30294a2e39e2e39f7f5942ab39",

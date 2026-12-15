@@ -241,10 +241,18 @@ def sequence(s, timeline):
                 [m for m in timeline["marks"] if m.get("assessed", {}).get("envelope") == oid],
                 "REVERSAL_PLAN",
             )
-            fingerprint = digest(
-                dict(envelope=oid, cycle=mark["cycle"], signal=mark["source_digest"])
-            )
-            require(fingerprint in s.lost_plan_observations, "REVERSAL_PLAN")
+            # Earlier receipts can explain a wholly missing plan as before.
+            # They cannot explain a clock mismatch with a retained observation.
+            legacy = digest(dict(envelope=oid, cycle=mark["cycle"], signal=mark["source_digest"]))
+            if legacy not in s.lost_plan_observations:
+                core = one(s.by_cycle[("core_input", mark["cycle"])], "CORE_PARENT")
+                clocks = {core["process_clock"]}
+                clocks.update(
+                    e["process_clock"]
+                    for e in s.events
+                    if e["stage"] == "transport_readback" and e["envelope"] == oid
+                )
+                require(all(s.lost_plan_in_process(mark, c) for c in clocks), "REVERSAL_PLAN")
             s.gaps.add("MISSING_REVERSAL_PLAN_OBSERVATION")
         require(
             mark["recorded"]["switched"]

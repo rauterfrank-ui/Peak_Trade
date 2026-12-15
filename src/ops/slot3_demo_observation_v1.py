@@ -139,11 +139,13 @@ def _project(runtime, stage, path, value, *, replace=False):
         _persist([item], runtime._projection_losses.append)
 
 
-def _loss_key(stage, details):
+def _loss_key(runtime, stage, details):
     if stage == "reversal_plan_bound":
-        # The reader must be able to distinguish this loss from an unrelated
-        # missing or deleted plan. No request, timestamp or permission is copied.
+        # A recovered, unsent plan has the same envelope, cycle and signal.
+        # Only the clock of the process that observed it distinguishes the attempts.
         binding = dict(
+            registration_digest=runtime.registration.digest_v1(),
+            process_clock=runtime._observation_clock_id,
             envelope=details["envelope"],
             cycle=details["cycle"],
             signal=canonical_digest_v1(details["signal"]),
@@ -156,7 +158,7 @@ def note_plan_v1(runtime, stage, **details):
     try:
         record_stage_v1(runtime, stage, **details)
     except OSError:
-        key = _loss_key(stage, details)
+        key = _loss_key(runtime, stage, details)
         writer = runtime._projection_writer
         if writer is None:
             runtime._projection_losses.append(key)
@@ -184,7 +186,7 @@ def record_stage_v1(runtime, stage, **details):
         # This receipt is required before advancing the original inbox.
         immutable_json_v1(path, row)
     else:
-        _project(runtime, _loss_key(stage, details), path, row)
+        _project(runtime, _loss_key(runtime, stage, details), path, row)
     if stage == "rejected_mark":
         _project(
             runtime,

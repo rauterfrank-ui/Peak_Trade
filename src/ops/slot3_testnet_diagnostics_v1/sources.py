@@ -201,6 +201,17 @@ class Session:
             self.gaps.add("NO_OBSERVATIONS")
         self.closedir = self.lane / "session-close" / self.registration
 
+    def lost_plan_in_process(self, mark, clock):
+        """Check the host receipt against the independently bound N1 decision."""
+        binding = dict(
+            registration_digest=self.registration,
+            process_clock=token(clock, 32),
+            envelope=mark["assessed"]["envelope"],
+            cycle=mark["cycle"],
+            signal=mark["source_digest"],
+        )
+        return digest(binding) in self.lost_plan_observations
+
     def paths(self, folder):
         require(folder.resolve() == folder, "FOREIGN_DIRECTORY")
         paths = sorted(folder.glob("*.json"))

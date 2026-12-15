@@ -97,7 +97,7 @@ def bind_order_time(s, mark):
         s.gaps.add("NET_ORDER_TIME_UNBOUND")
 
 
-def http_call(s, mark, attempts, plans):
+def http_call(s, mark, attempts, plans, *, position_confirmed):
     """A local HTTP call may be observable even when execution is still unresolved."""
     if not attempts or not plans:
         return None
@@ -107,15 +107,37 @@ def http_call(s, mark, attempts, plans):
             digest(attempt["client_order_id"]) == mark["assessed"]["client_digest"],
             "HTTP_CLIENT_PARENT",
         )
-    if "socket_call_monotonic_ns" not in attempt:
-        s.gaps.add("MISSING_SOCKET_TIME")
-        return None
     clock = attempt["process_clock"]
-    sent = point(clock, attempt["socket_call_monotonic_ns"])
-    end = point(clock, attempt["transport_end_monotonic_ns"])
-    elapsed_ms(sent, end)
-    elapsed_ms(end, point(clock, attempt["monotonic_ns"]))
-    require(any(p["process_clock"] == clock for p in plans), "HTTP_PROCESS_MISMATCH")
+    sent = None
+    if "socket_call_monotonic_ns" in attempt:
+        sent = point(clock, attempt["socket_call_monotonic_ns"])
+        end = point(clock, attempt["transport_end_monotonic_ns"])
+        elapsed_ms(sent, end)
+        elapsed_ms(end, point(clock, attempt["monotonic_ns"]))
+    else:
+        s.gaps.add("MISSING_SOCKET_TIME")
+    observed_clocks = {token(p["process_clock"], 32) for p in plans}
+    # A retained plan cannot also be the reported loss on that same clock.
+    if s.lost_plan_observations:
+        require(
+            not any(s.lost_plan_in_process(mark, c) for c in observed_clocks),
+            "HTTP_PROCESS_MISMATCH",
+        )
+    if clock not in observed_clocks:
+        # A plan retained before restart cannot time the recovered POST.
+        # Only the sending process's exact loss and an independently verified
+        # booking allow an incomplete reaction. Never join separate clocks.
+        original = mark["timing"]["core_input"]["process_clock"]
+        require(
+            position_confirmed
+            and attempt["stage"] == "transport_readback"
+            and original != clock
+            and (original in observed_clocks or s.lost_plan_in_process(mark, original))
+            and s.lost_plan_in_process(mark, clock),
+            "HTTP_PROCESS_MISMATCH",
+        )
+        s.gaps.add("MISSING_REVERSAL_PLAN_OBSERVATION")
+        return None
     return sent
 
 
@@ -142,7 +164,15 @@ def switch_reactions(s, marks, orders):
             )
             booking = point(order["booking_process_clock"], order["booking_observed_monotonic_ns"])
         plans = s.by_cycle[("reversal_plan_bound", mark["cycle"])]
-        socket = http_call(s, mark, calls[oid], plans) if oid else None
+        socket = None
+        if oid:
+            socket = http_call(
+                s,
+                mark,
+                calls[oid],
+                plans,
+                position_confirmed=order is not None and "contracts_after" in order,
+            )
         for plan in plans:
             require(
                 digest(plan["signal"]) == mark["source_digest"]
