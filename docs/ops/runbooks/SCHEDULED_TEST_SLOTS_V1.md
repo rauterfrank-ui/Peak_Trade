@@ -163,10 +163,12 @@ und B bleiben unverändert. Kein automatischer Start.
 
 ## Funding für Paper 2
 
-Der [Entwurf für die eigenständige Funding-Versorgung von Paper 2](../specs/PAPER_SLOT2_FUNDING_V1.md)
+Die [eigenständige Funding-Versorgung von Paper 2](../specs/PAPER_SLOT2_FUNDING_V1.md)
 trennt Vorprüfung, ersten Abruf, laufende Entscheidungen und Abrechnung.
-Er beschreibt auch die noch offenen Abnahmetests. Die Startbefehle und die
-Freigaberegeln des Empfängers bleiben unverändert.
+Phase 3A prüft den öffentlichen Satz zuerst. Der Zusatzversuch bei einem
+isolierten Altersfehler erfordert einen gültigen Auftrag und ein bestätigtes
+Abrufbudget für den Empfänger. Ohne Bestätigung bleibt es bei einem Versuch.
+Startbefehle und Freigaberegeln des Empfängers bleiben unverändert.
 
 ## Paper 5 nach belegter Funding-Ablehnung vor der Sitzung freigeben
 

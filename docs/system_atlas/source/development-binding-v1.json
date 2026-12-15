@@ -989,7 +989,7 @@
     {
       "path": "docs/ops/runbooks/SCHEDULED_TEST_SLOTS_V1.md",
       "before_sha256": null,
-      "sha256": "fabec1e51147b0b5b58bfd1fff9c42fd5cb04a3f7bcb0be197190c4545b9f996"
+      "sha256": "e95c4bc0fe6a231587e4c8d0e401dde7a680a509c2065c150129a30506c4d0fe"
     },
     {
       "path": "docs/ops/runbooks/SLOT3_TESTNET_MARK_CLOCK_V2.md",
@@ -1619,7 +1619,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "7f79514a387d8467d3daaf4785843d99b8dd1742c5cee8af21948eea314930ba"
+      "sha256": "ed5924500fa2d6d03406055466170b675aab64e11f392ab1bf27650299b11829"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -1654,7 +1654,7 @@
     {
       "path": "docs/ops/specs/PAPER_SLOT2_FUNDING_V1.md",
       "before_sha256": null,
-      "sha256": "ac74f6b6f9bfd4786e2cea02db17c6d2e9d8b1cb0be17037c759541b6d52c261"
+      "sha256": "0d519f165dfa2bd396770a47a4cebf909e5f975097e9e60c33788fdc7b651112"
     },
     {
       "path": "docs/ops/specs/PORTFOLIO_OWNED_EXECUTION_IDENTITY_V2.md",
@@ -2324,7 +2324,7 @@
     {
       "path": "scripts/ops/prepare_ranked_paper_entry_v1.py",
       "before_sha256": null,
-      "sha256": "b1136216b3836506e823e0ce79d893bc12201c743e6c6df0bfb101eea42bef11"
+      "sha256": "92b2abcbecf7794796000cd86f6330ae29139f32032917c153d59df58e85c4ac"
     },
     {
       "path": "scripts/ops/prepare_ranked_shadow_entry_v1.py",
@@ -2692,6 +2692,11 @@
       "sha256": "f7d08729ba45f87c83337fb23ee977855907cb82f0cbc053bfa6d4f135d36a6a"
     },
     {
+      "path": "scripts/ops/scheduled_test_slots_v1/slot2_window.py",
+      "before_sha256": null,
+      "sha256": "348b15aadd9d7eed02fd406b1faee9951b10f6a22e28713181f0423a516f8119"
+    },
+    {
       "path": "scripts/ops/shadow_capital_history_v1.py",
       "before_sha256": null,
       "sha256": "4855419aaed8014cad958948856e078eb06db2010e867b41ed13b081a8cda276"
@@ -2745,6 +2750,11 @@
       "path": "scripts/ops/slot2_capital_history_v1.py",
       "before_sha256": null,
       "sha256": "9b42a42fb8db77116195db6ba18b32760fdf2e6af61ee71f85e7364383c2ec3f"
+    },
+    {
+      "path": "scripts/ops/slot2_paper_preparation_v1.py",
+      "before_sha256": null,
+      "sha256": "d748c371a10edccc4362a5db7b5ae8cabdf9bc1f8459632f9d3a6b72799b32b2"
     },
     {
       "path": "scripts/ops/slot2_paper_v1.py",
@@ -7965,6 +7975,11 @@
       "path": "tests/ops/test_slot2_paper_funding_switch.py",
       "before_sha256": null,
       "sha256": "8cdd126a8399f45373dcbc306cd6aa543a0cd12e8974b56450e7a1a3a59229d7"
+    },
+    {
+      "path": "tests/ops/test_slot2_paper_preparation_v1.py",
+      "before_sha256": null,
+      "sha256": "e728f67f25cf8e5a4885231813e4a6a9a74aba32514507d3a91314adefeb13ef"
     },
     {
       "path": "tests/ops/test_slot2_paper_reversal_v1.py",

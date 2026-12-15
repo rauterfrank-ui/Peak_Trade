@@ -1,13 +1,13 @@
 ---
 docs_token: DOCS_TOKEN_PAPER_SLOT2_FUNDING_V1
-status: design_only
+status: preparation_implemented_offline
 authority: NONE
 runtime_authorization_effect: NONE
 ---
 
 # Paper Slot 2 · Funding vor dem Start und während der Sitzung
 
-**Phase 2, Entwurf vom 15.12.2026.** Geprüfter Quellstand
+**Phase 3A, Offline-Stand vom 15.12.2026.** Ausgangsstand des Entwurfs
 `0bafc5cb5512dfd6844ff03738dd97513a66bf5d`. Diese Spezifikation beschreibt
 die geplante Ergänzung für `LANE_2` auf `PAPER_EXCHANGE`. Sie aktiviert keinen Dienst.
 Verbindlich bleiben die vorhandenen Owner im [Master Runbook](../../runbooks/canonical/PEAK_TRADE_MASTER_RUNBOOK.md)
@@ -20,11 +20,63 @@ Zulassung bleibt zunächst ein nachgewiesener öffentlicher GET erforderlich.
 Die simulierte Abrechnung verbraucht eine dritte, fachlich andere Information,
 den realisierten Satz zur jeweiligen Fälligkeit.
 
-Für den ersten Implementierungsschritt genügt die isolierte Vorprüfung
-über REST mit kontrollierter Wiederholung. Der WebSocket folgt nach einem
+Phase 3A umfasst die isolierte REST-Vorprüfung mit kontrollierter Wiederholung. Der WebSocket folgt nach einem
 getrennten Offline-Nachweis. So lässt sich messen, ob er gegenüber einer
 reinen REST-Vorprüfung weniger abgebrochene Starts bei gleicher Datenqualität
 und vertretbarer Abrufzahl ermöglicht.
+
+## Umgesetzt in Phase 3A
+
+Die [Vorbereitung](../../../scripts/ops/prepare_ranked_paper_entry_v1.py)
+nutzt den [eigenen Leser für Paper 2](../../../scripts/ops/slot2_paper_preparation_v1.py)
+nur beim unabhängigen Einzelstarter mit globaler N5-Auswahl und periodischem
+Funding. Lieferkontrakte, ältere Einstiegsprofile und die anderen vier Slots
+behalten ihre bisherigen Pfade. Das Instrument kommt aus der geprüften Auswahl.
+
+1. Vor dem Anlegen des Einstiegsordners werden fremde Scheduler-Sitzungsnamen
+   abgewiesen. Unter der Vorbereitungssperre erhält jeder Versuch einen eigenen Ordner
+   und die Kennung `<Sitzung>:slot2-v1-opening-<Zeit>`. Der erste GET prüft
+   Instrument, Methode, Rate, Grenzen, Periode, Originalbytes und beide Uhren.
+   Nur ein zulässiger Satz führt zu den übrigen zwölf Abrufen desselben Pakets.
+2. Ist ausschließlich das Alter des Börsenstands bei dieser ersten Prüfung
+   ungültig, bleiben die Originalantwort, `receipts.json` und
+   `funding-rejected.json` erhalten. Nur dann kommt ein zweiter Versuch
+   infrage. Läuft ein anfangs gültiges Paket beim Sammeln ab, endet die
+   Vorbereitung. Unvollständige Versuche dürfen bei erneutem Aufruf derselben
+   Sitzung kein neues Abrufbudget eröffnen. Bereits gebundene Profile folgen
+   dem bestehenden Rücklesepfad.
+3. Der [Scheduler-Prüfer](../../../scripts/ops/scheduled_test_slots_v1/slot2_window.py)
+   liest die ursprüngliche absolute Frist direkt aus dem lokalen Auftragsjournal
+   im Lesemodus. Er verlangt den eigenen Auftrag in `PREPARING`, dessen Revision,
+   Konfiguration und gültiges Startfenster. Er überprüft den Betreiberstopp
+   und den Kill Switch. Vor und nach einmalig zwei Sekunden Wartezeit müssen
+   N5-Zulassung, Startfenster und Abrufbudget weiter gelten.
+4. Ein Zusatzabruf erfordert die betriebliche Bestätigung, dass alle relevanten
+   Funding-Abrufe über dieselbe ausgehende IP diesem Empfänger unterliegen.
+   Dafür muss `PT_SLOT2_FUNDING_EXCLUSIVE_RECEIVER` exakt dem absoluten,
+   aufgelösten Empfängerverzeichnis entsprechen. Diese Angabe ist eine
+   Betreiberbestätigung, kein technischer Nachweis über fremde Netzteilnehmer.
+   Sie wurde ausschließlich im Offline-Test gesetzt. Ohne Bestätigung, bei
+   manueller Vorbereitung oder bei konkurrierender Belegung entfällt die
+   Wiederholung. Der Scheduler prüft nur auf einen Budgetkonflikt für die
+   native Instrument-ID in aktiven, ungeklärten und gerade beendeten Aufträgen.
+   Er übergibt keine fremden Marktdaten oder Kontobelege an Paper 2.
+5. Die Marktbindung prüft das vollständige Paket. Vor Eröffnung, Speicherung
+   von Cap24 und Veröffentlichung des Profils werden Originale und Abrufkennungen
+   zurückgelesen sowie Auswahl, Frist und beide Funding-Alter erneut geprüft.
+   Bei spätem Abbruch können bereits lokale Teilbelege vorliegen. Ohne
+   veröffentlichtes Profil erfolgt keine Übergabe. Das Startpaket 0 bleibt
+   eigenständig. Der spätere Vergleich mit der Vorbereitung und die zusätzliche
+   Profilbindung aus Abschnitt 5 sind noch offen.
+
+Im [Offline-Test](../../../tests/ops/test_slot2_paper_preparation_v1.py)
+führte ein frischer Erstabruf zu 13 GETs. Ein alter Erstabruf mit zulässigem,
+frischem Zweitversuch benötigte 1 + 13 GETs und genau ein Eröffnungskonto.
+Zwei alte Sätze erzeugten zwei einzelne Belege und kein Konto. Beim Replay
+der unten beschriebenen ACT-Antwort erkannte die Vorprüfung bereits am ersten
+GET den Altersfehler. Für den temporären Versuch wurde nur die Abrufkennung
+neu zugeordnet. Die archivierten Antwortbytes blieben unverändert. Ob damals
+ein zweiter Abruf frisch gewesen wäre, ist unbekannt.
 
 ## 1. Was im untersuchten Lauf tatsächlich passiert ist
 
@@ -190,8 +242,8 @@ Liegt die nächste Fälligkeit in 3 s, endet die Verwendung bereits davor.
    entfällt der Zusatzversuch.
 3. **Fristen.** Vor Wiederholung und Übergabe die ursprüngliche N5-Zulassung,
    den STOP-Zustand und das [Startfenster des Auftrags](../../../scripts/ops/scheduled_test_slots_v1/journal.py)
-   prüfen. Der Scheduler muss seine absolute Frist dafür an den vorbereitenden
-   Prozess durchreichen. Heute prüft er sie außerhalb des Starters. Keinen
+   prüfen. In Phase 3A liest der vorbereitende Prozess die gespeicherte Frist. Die
+   äußere Scheduler-Prüfung bleibt bestehen. Keinen
    neuen Auftrag erzeugen. Das lokale Abrufbudget muss auch konkurrierende
    Anfragen unter derselben IP für dasselbe Instrument berücksichtigen.
    Bei fehlender Koordination keine zusätzlichen Anfragen zulassen. Keine
@@ -352,7 +404,6 @@ Slippage steckt bereits im Fillpreis.
 
 Die [bestehenden Slot-2-Tests](../../../tests/ops/test_slot2_paper_v1.py)
 und der [Test zur Umkehr nach Abrechnung](../../../tests/ops/test_slot2_paper_funding_switch.py)
-sichern den Ausgangsstand. Offen bleiben die isolierte Implementierung,
-die Prüfung des realen EU-Nachrichtenformats, das Abrufbudget für die
-Wiederholung, die neuen Abnahmefälle und ein regulärer Lauf über eine
-Fälligkeit. Diese Spezifikation erteilt keine Startfreigabe.
+sichern den Ausgangsstand. Offen bleiben die Prüfung der tatsächlichen Netzbelegung, die
+Startübergabe, der WebSocket einschließlich des realen EU-Nachrichtenformats,
+die weiteren Abnahmefälle und ein regulärer Lauf über eine Fälligkeit. Diese Spezifikation erteilt keine Startfreigabe.
