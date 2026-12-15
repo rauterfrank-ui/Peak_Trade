@@ -161,6 +161,19 @@ Eine historische Beobachtung belegt keinen aktuellen Nullbestand. Der separate
 Rotationsprüfer, die Kapitalzustände, der Kill Switch und die Zulassungen zu A
 und B bleiben unverändert. Kein automatischer Start.
 
+## Funding für Paper 2
+
+Die [eigenständige Funding-Versorgung von Paper 2](../specs/PAPER_SLOT2_FUNDING_V1.md)
+trennt Vorprüfung, ersten Abruf, laufende Entscheidungen und Abrechnung.
+Phase 3A prüft den öffentlichen Satz zuerst. Der Zusatzversuch bei einem
+isolierten Altersfehler erfordert einen gültigen Auftrag und ein bestätigtes
+Abrufbudget für den Empfänger. Ohne Bestätigung bleibt es bei einem Versuch.
+In Phase 3B erhält der gültige GET der Aufnahme 0 Vorrang. Nur bei einem
+bereits beim Empfang zu alten Startwert und passenden Konditionen kommt
+ein einmaliger Ersatz aus der Vorbereitung infrage. Die Abschlussprüfung
+rekonstruiert diese Auswahl vor der Lernübergabe. Die Startbefehle und
+Freigaberegeln des Empfängers bleiben unverändert.
+
 ## Paper 5 nach belegter Funding-Ablehnung vor der Sitzung freigeben
 
 Der [Prüfer für Paper 5](../../../scripts/ops/scheduled_test_slots_v1/paper5_prestart.py)

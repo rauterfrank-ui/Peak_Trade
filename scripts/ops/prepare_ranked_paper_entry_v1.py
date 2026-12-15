@@ -9,7 +9,7 @@ from pathlib import Path
 from time import time
 from scripts.ops.run_zkp_lane1_paper_v1 import (
     REPO,
-    _capture,
+    _capture as _capture_market,
     _read_cap24_binding,
     load_paper_liquidity_policy_v1,
 )
@@ -44,6 +44,14 @@ from src.ops.peak_trade_public_market_data_runtime_v1.freshness_v1 import (
     classify_live_mark_price_freshness_v1,
 )
 from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_market_v1 import _fresh
+
+
+def _capture(policy, *, label, output, slot):
+    if slot.lane_id == "LANE_2" and not slot.delivery_future and ":slot2-v1-opening-" in label:
+        from scripts.ops.slot2_paper_preparation_v1 import capture_slot2
+
+        return capture_slot2(policy, label=label, output=output, slot=slot)
+    return _capture_market(policy, label=label, output=output, slot=slot)
 
 
 def read(p):
@@ -137,6 +145,30 @@ def bind_paper_entry(cfg, origin, slot, *, target, state, binding_state):
     lane, session = cfg["lane"], cfg["session_id"]
     admission = read_paper_entry_admission_v1(cfg, origin)
     admission.require_current_v1(time())
+    preparation = None
+    if (
+        lane == "LANE_2"
+        and origin.global_assignment
+        and not slot.delivery_future
+        and binding_state == state
+    ):
+        from scripts.ops.scheduled_test_slots_v1.slot2_window import slot2_run_id
+        from scripts.ops.slot2_paper_preparation_v1 import Slot2Opening
+        from src.ops.bounded_peaktrade_system_composition_v1.slot2_paper_initial_funding_v1 import (
+            PIN,
+            pin,
+            read_prepared,
+        )
+
+        require(
+            target.name == session
+            and binding_state == target.with_name(session + "-entry") / session
+            and binding_state.resolve() == binding_state,
+            "SLOT2_OPENING_TARGET",
+        )
+        slot2_run_id(session)
+        selection = {k: v for k, v in cfg.items() if k != "paper_entry_admission"}
+        preparation = Slot2Opening(target, selection, slot, time)
     binding_state.mkdir(mode=0o700, parents=True, exist_ok=True)
     output = binding_state / "cap24" / lane
     account_file = binding_state / "paper-opening.json"
@@ -158,22 +190,28 @@ def bind_paper_entry(cfg, origin, slot, *, target, state, binding_state):
             )
             admission.require_binding_v1(bound)
             _verify_renewed_paper_cap24(existing, output, origin, admission, bound)
+            if preparation is not None and PIN in existing["paper_account_opening"]:
+                read_prepared(target, existing, slot, load_paper_liquidity_policy_v1(REPO))
             print(lane, slot.native_id, "Vorhandene Einstiegsbindung geprüft")
             return binding_state / "slot-gebunden.json"
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-        capture = binding_state / ("opening-market-" + stamp)
-        capture.mkdir(mode=0o700)
         carry = (
             lane == "LANE_5"
             and cfg.get("independent_slot5_session") == session
             and not slot.delivery_future
         )
-        market = _capture(
-            load_paper_liquidity_policy_v1(REPO),
-            label=session + (":slot5-opening-" if carry else "-opening-") + stamp,
-            output=capture,
-            slot=slot,
-        )
+        policy = load_paper_liquidity_policy_v1(REPO)
+        if preparation is not None:
+            capture, market = preparation.collect(policy, binding_state, _capture)
+        else:
+            stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+            capture = binding_state / ("opening-market-" + stamp)
+            capture.mkdir(mode=0o700)
+            market = _capture(
+                policy,
+                label=session + (":slot5-opening-" if carry else "-opening-") + stamp,
+                output=capture,
+                slot=slot,
+            )
         if not pointer.exists():
             if account_file.exists():
                 old = read(account_file)
@@ -191,12 +229,17 @@ def bind_paper_entry(cfg, origin, slot, *, target, state, binding_state):
                 old = paper_account_opening_v1(config=cfg, market=market)
                 immutable_json_v1(account_file, old)
                 market_dir = capture
+            extra = {}
+            if preparation is not None:
+                require(market_dir == capture, "SLOT2_OPENING_SOURCE_CHANGED")
+                extra[PIN] = pin(capture, canonical_digest_v1(old))
             immutable_json_v1(
                 pointer,
                 dict(
                     path=str(account_file),
                     digest=canonical_digest_v1(old),
                     market_dir=str(market_dir),
+                    **extra,
                     **(
                         {
                             "slot5_funding_receipts_sha256": sha256(
@@ -272,6 +315,10 @@ def bind_paper_entry(cfg, origin, slot, *, target, state, binding_state):
             mark_source=str(capture / "mark.json"),
             mark_body_sha256=market.source_hashes["mark"],
         )
+        if preparation is not None:
+            preparation.verify(capture, market)
+            result[PIN] = pin(capture, cfg["paper_account_opening"]["digest"])
+            require(result[PIN] == cfg["paper_account_opening"][PIN], "SLOT2_OPENING_PIN_CHANGED")
         persist_binding_evidence_atomic_v1(
             evidence_root=output, evidence=gate.evidence.to_dict(), result=result
         )
@@ -288,7 +335,11 @@ def bind_paper_entry(cfg, origin, slot, *, target, state, binding_state):
 
         _verify_renewed_paper_cap24(cfg, output, origin, admission, gate.bound)
         admission.require_current_v1(time())
+        if preparation is not None:
+            preparation.verify(capture, market)
         immutable_json_v1(binding_state / "slot-gebunden.json", cfg)
+        if preparation is not None:
+            read_prepared(target, cfg, slot, policy)
         print(
             lane,
             slot.native_id,

@@ -489,6 +489,15 @@ class ZkpPaperEntryV1:
             "binding": identity,
         }
         profile_path = root / "paper-profile.json"
+        self.slot2_initial_funding = None
+        if slot.lane_id == "LANE_2" and ranked_config is not None:
+            from . import slot2_paper_initial_funding_v1 as handoff
+
+            if handoff.PIN in ranked_config.get("paper_account_opening", {}):
+                self.slot2_initial_funding = handoff.initial_proof(
+                    root, ranked_config, initial_market
+                )
+                profile[handoff.PROOF] = self.slot2_initial_funding
         self._slot5_capital_enabled = False
         if (
             isinstance(slot, IndependentSlot5PaperV1)
@@ -511,6 +520,11 @@ class ZkpPaperEntryV1:
         else:
             root.mkdir(mode=0o700)
             immutable_json_v1(profile_path, profile)
+            if (
+                self.slot2_initial_funding is not None
+                and profile_path.read_bytes() != canonical_bytes_v1(profile)
+            ):
+                raise ValueError("SLOT2_INITIAL_PROFILE_READBACK")
 
     def _require_current_global_assignment(self):
         if self.ranked_assignment is None or not self.ranked_assignment.global_assignment:
