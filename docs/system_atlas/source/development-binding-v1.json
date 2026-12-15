@@ -994,7 +994,7 @@
     {
       "path": "docs/ops/runbooks/SCHEDULED_TEST_SLOTS_V1.md",
       "before_sha256": null,
-      "sha256": "903dbfcd5a046c1b2fd7b9741160388566cb943f1d7beb8bddb96c081515919e"
+      "sha256": "a01e1961922e659ed5f5f6ef440dca9a080921465757a7fc089a344cbd44cca1"
     },
     {
       "path": "docs/ops/runbooks/SLOT3_TESTNET_DIAGNOSTICS_V1.md",
@@ -1629,7 +1629,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "6882d280e3d8633329b0e113f6c5432ee8ea661e2fb853f6190edeb8b42b3fc4"
+      "sha256": "5d88e990b691e021d36f483f5c586f3bddce5683913795a43f276b662205a4b8"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2700,6 +2700,11 @@
       "path": "scripts/ops/scheduled_test_slots_v1/shadow1_abort.py",
       "before_sha256": null,
       "sha256": "098d7185d89ec748e9532a3b361cdbea62b053dd2ee3c8e672e8b26f074c9562"
+    },
+    {
+      "path": "scripts/ops/scheduled_test_slots_v1/shadow1_prestart.py",
+      "before_sha256": null,
+      "sha256": "405d87f2cb4ba4150b313c8486cc3f631b4b85644feedaf06f8ed0d49eb16d9a"
     },
     {
       "path": "scripts/ops/scheduled_test_slots_v1/shadow4_abort.py",
@@ -8125,6 +8130,11 @@
       "path": "tests/ops/test_scheduled_paper5_prestart_v1.py",
       "before_sha256": null,
       "sha256": "ff13d20b823e73db7c0603af8a037e5ff96c25fdbb9733e0dd2168add16a6b80"
+    },
+    {
+      "path": "tests/ops/test_scheduled_shadow1_prestart_v1.py",
+      "before_sha256": null,
+      "sha256": "3d2cbecde401539cf534614c88bffe8ae969212474dfa4f2202a34a042660938"
     },
     {
       "path": "tests/ops/test_scheduled_shadow_abort_v1.py",

@@ -4467,6 +4467,7 @@
         "scripts/ops/scheduled_test_slots_v1/journal.py": "725161956661164b88cfd24f66c12610b70829285e90c83b3e75f4708da37fc2",
         "scripts/ops/scheduled_test_slots_v1/paper5_prestart.py": "3174e8f9b516df08af99507527470e2843a4be6c77b98553cc788664763bc108",
         "scripts/ops/scheduled_test_slots_v1/shadow1_abort.py": "098d7185d89ec748e9532a3b361cdbea62b053dd2ee3c8e672e8b26f074c9562",
+        "scripts/ops/scheduled_test_slots_v1/shadow1_prestart.py": "405d87f2cb4ba4150b313c8486cc3f631b4b85644feedaf06f8ed0d49eb16d9a",
         "scripts/ops/scheduled_test_slots_v1/shadow4_abort.py": "428a8086dd49e1229873fa2c23c22b44c5a5a53bd10d98e7c78d0e53091e887a",
         "scripts/ops/scheduled_test_slots_v1/shadow_abort.py": "b155f5f72d5a54f83489f7c697fa010d948c62e0aa4670bfef1777aa4e3b28c3",
         "scripts/ops/scheduled_test_slots_v1/shadow_evidence.py": "f7d08729ba45f87c83337fb23ee977855907cb82f0cbc053bfa6d4f135d36a6a",
