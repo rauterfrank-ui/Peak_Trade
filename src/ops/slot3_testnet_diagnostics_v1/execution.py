@@ -224,19 +224,34 @@ def sequence(s, timeline):
     for record in booked:
         oid = record["envelope_digest"]
         attempts = reversal_plans.get(oid, [])
-        require(
-            attempts and len({(a["cycle"], digest(a["signal"])) for a in attempts}) == 1,
-            "REVERSAL_PLAN",
-        )
-        plan = attempts[0]
-        mark = one([m for m in timeline["marks"] if m["cycle"] == plan["cycle"]], "REVERSAL_CYCLE")
+        if attempts:
+            require(
+                len({(a["cycle"], digest(a["signal"])) for a in attempts}) == 1,
+                "REVERSAL_PLAN",
+            )
+            plan = attempts[0]
+            mark = one(
+                [m for m in timeline["marks"] if m["cycle"] == plan["cycle"]], "REVERSAL_CYCLE"
+            )
+            require(mark["source_digest"] == digest(plan["signal"]), "REVERSAL_CAUSE")
+        else:
+            # Only a recorded loss on this exact signal permits a partial report.
+            # Require the independent N1 ledger and booking. Never infer a readback time.
+            mark = one(
+                [m for m in timeline["marks"] if m.get("assessed", {}).get("envelope") == oid],
+                "REVERSAL_PLAN",
+            )
+            fingerprint = digest(
+                dict(envelope=oid, cycle=mark["cycle"], signal=mark["source_digest"])
+            )
+            require(fingerprint in s.lost_plan_observations, "REVERSAL_PLAN")
+            s.gaps.add("MISSING_REVERSAL_PLAN_OBSERVATION")
         require(
             mark["recorded"]["switched"]
-            and mark["source_digest"] == digest(plan["signal"])
             and mark["episode"] == episode == record["previous_episode_id"],
             "REVERSAL_CAUSE",
         )
-        seals = s.by_cycle[("l10_seal_read", plan["cycle"])]
+        seals = s.by_cycle[("l10_seal_read", mark["cycle"])]
         if "assessed" in mark:
             assessed = mark["assessed"]
             require(
@@ -257,7 +272,7 @@ def sequence(s, timeline):
         mark["envelope"] = oid
         yield "reversal", oid, mark, record, rid, link
         episode = oid
-    if len(reversal_plans) != len(booked):
+    if set(reversal_plans) - {record["envelope_digest"] for record in booked}:
         s.gaps.add("UNBOOKED_REVERSAL")
     for mark in timeline["marks"]:
         if mark["recorded"]["switched"] and "envelope" not in mark:

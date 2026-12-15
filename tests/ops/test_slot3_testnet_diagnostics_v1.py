@@ -996,6 +996,149 @@ def test_isolated_schedule_and_revision(monkeypatch):
         schedule.require_checkout(REV)
 
 
+def test_slow_observation_overflow_is_local_and_never_replayed(tmp_path, monkeypatch):
+    from threading import Event
+    from types import SimpleNamespace
+    from src.ops import slot3_demo_observation_v1 as observation
+
+    started, release = Event(), Event()
+    seen = []
+    runtime = SimpleNamespace(_event_clock=True, _projection_writer=None, _projection_losses=[])
+
+    def blocked(path, row):
+        started.set()
+        if not release.wait(5):
+            raise OSError("writer stalled")
+        seen.append(row["sequence"])
+
+    monkeypatch.setattr(observation, "immutable_json_v1", blocked)
+    with observation.observation_writer_v1(runtime) as writer:
+        try:
+            size = writer.pending.maxsize
+            assert size > 0
+            source = {"sequence": 0}
+            observation._project(runtime, "core_input", tmp_path, source)
+            assert started.wait(5)
+            for i in range(1, size + 2):
+                source["sequence"] = i
+                observation._project(runtime, "core_input", tmp_path, source)
+            assert writer.take_losses() == {"core_input": 1}
+        finally:
+            release.set()
+    assert runtime._projection_writer is None and not writer.worker.is_alive()
+    assert seen == list(range(size + 1)) and not writer.take_losses()
+
+
+@pytest.mark.parametrize(
+    "fault,interrupt",
+    [
+        ("once", "continuous"),
+        ("always", "continuous"),
+        ("always", "plan_bound"),
+        ("always", "partial_after_timeout"),
+        ("slow", "continuous"),
+    ],
+)
+def test_reversal_does_not_wait_for_diagnostic_disk(runtime_case, monkeypatch, fault, interrupt):
+    from threading import Event, get_ident
+    from src.ops import slot3_demo_observation_v1 as observation
+
+    fixture, _, venue = runtime_case
+    owner = get_ident()
+    release = Event()
+    seen, attempts, timed_out = [], [], []
+    write = observation.immutable_json_v1
+    original_open = venue.open
+
+    def save(path, value):
+        if value.get("stage") == "reversal_plan_bound":
+            seen.append((get_ident(), venue.net_count, value["envelope"]))
+            if fault == "slow":
+                # The next reversal must be able to reach the venue even if
+                # the previous write has not completed yet.
+                if not release.wait(8):
+                    timed_out.append(path)
+            elif fault == "always" or len(seen) == 1:
+                raise OSError("private diagnostic error text")
+        return write(path, value)
+
+    def opened(request, timeout):
+        if request.get_method() == "POST":
+            attempts.append(json.loads(request.data)["clOrdId"])
+            if len(attempts) == 3:
+                release.set()
+        return original_open(request, timeout=timeout)
+
+    monkeypatch.setattr(observation, "immutable_json_v1", save)
+    monkeypatch.setattr(venue, "open", opened)
+    try:
+        host.test_two_flips_from_queued_demo_marks_and_terminal_readback(
+            runtime_case, interrupt, monkeypatch
+        )
+    finally:
+        release.set()
+    assert len(set(attempts)) == len(attempts) == 4
+    assert not timed_out and all(thread != owner for thread, _, _ in seen)
+    assert len(seen) == (3 if interrupt == "plan_bound" else 2)
+    assert len({envelope for _, _, envelope in seen}) == 2
+    if interrupt == "continuous":
+        assert seen[0][1] >= 1 and seen[1][1] == 2
+    snapshot = collect(fixture.root, REV)
+    stats = summarize(snapshot)
+    assert [o["kind"] for o in snapshot["execution"]["orders"]] == [
+        "entry",
+        "reversal",
+        "reversal",
+        "close",
+    ]
+    assert stats["switches"] == stats["confirmed_reversals"] == 2 and stats["close_confirmed"]
+    assert not snapshot["learning_export"] and not stats["productive_apply"]
+    if fault == "slow":
+        assert stats["status"] == "VERIFIED" and not stats["host_stops"]
+        return
+    assert stats["status"] == "OPEN"
+    missing = 1 if fault == "once" else len(seen)
+    assert stats["observation_losses"] == {"reversal_plan_bound": missing}
+    assert "private diagnostic error text" not in json.dumps(snapshot)
+    assert "MISSING_REVERSAL_PLAN_OBSERVATION" in snapshot["gaps"]
+    assert snapshot["execution"]["net_usdc"] is None
+    reactions = snapshot["execution"]["switch_reactions"]
+    assert all(r["confirmed"] for r in reactions)
+    assert reactions[0]["l10_to_http_ms"] is None and not reactions[0]["all_stages_observed"]
+    if interrupt == "continuous":
+        assert not stats["host_stops"]
+        assert stats["timed_reversals"] == 2 - missing
+    if fault == "once":
+        # A syntactically valid but unrelated loss receipt is insufficient.
+        event = next(
+            p
+            for p in (fixture.root / "host-events").glob("*.json")
+            if "observation_losses" in json.loads(p.read_bytes())
+        )
+        original = event.read_bytes()
+        try:
+            row = json.loads(original)
+            row["observation_losses"] = {"reversal_plan_bound:" + "0" * 64: 1}
+            event.write_text(json.dumps(row))
+            with pytest.raises(Invalid, match="REVERSAL_PLAN"):
+                collect(fixture.root, REV)
+        finally:
+            event.write_bytes(original)
+        # A loss on one order never licenses a missing plan on another one.
+        other = next(
+            p
+            for p in (fixture.root / "slot3-observations/events").glob("*.json")
+            if json.loads(p.read_bytes())["stage"] == "reversal_plan_bound"
+        )
+        data = other.read_bytes()
+        other.unlink()
+        try:
+            with pytest.raises(Invalid, match="REVERSAL_PLAN"):
+                collect(fixture.root, REV)
+        finally:
+            other.write_bytes(data)
+
+
 def test_reversal_does_not_wait_for_retired_gets_or_a_second_price(runtime_case, monkeypatch):
     from threading import Event, get_ident
     from src.ops import slot3_demo_observation_v1 as observation

@@ -999,7 +999,7 @@
     {
       "path": "docs/ops/runbooks/SLOT3_TESTNET_DIAGNOSTICS_V1.md",
       "before_sha256": null,
-      "sha256": "6d5024c50c226822aa59acdf770cc07b924f80a827526e765ac8ea9a5064dd2b"
+      "sha256": "e600d47b26bb624cc8ff2b3839f191f5b4f8e027c1d7f77656af1f2e9f4c8e2e"
     },
     {
       "path": "docs/ops/runbooks/SLOT3_TESTNET_MARK_CLOCK_V2.md",
@@ -1584,7 +1584,7 @@
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "c61bf1c77d5a9e15a250371839f843f7fefac1c3836d1a1f6cf6f497fb43ca51"
+      "sha256": "6c4b1921f7b41a893d94f9bfe5753c357fb8c22fd9a10f1591c60579a7c06713"
     },
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.md",
@@ -1629,7 +1629,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "1f3306ac074f68f923d25e6c5a6a3a3b32b21e4827f95f79e50356aae6db29a4"
+      "sha256": "a3ca4f065609cfe8be0081a4952c432fa9ff311796f89f334f380d833629a9d2"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -1869,7 +1869,7 @@
     {
       "path": "docs/system_atlas/policy_projection.py",
       "before_sha256": "b5ff5f54be5d0318df986e8569f233f8b09149822fe9c4e1f2fdaa922f2163ac",
-      "sha256": "d3c5630e6ad998a7eedee3f456793e39dc813e0743f857c51a74c4dac6d06554"
+      "sha256": "262b93389383b30119f623d0d625362dd4ad4f2242b06cea84a5fbc0136e9f01"
     },
     {
       "path": "docs/system_atlas/source/current-files.jsonl.gz",
@@ -3664,7 +3664,7 @@
     {
       "path": "src/ops/btc_demo_bounded_host_v1.py",
       "before_sha256": null,
-      "sha256": "e37932afdc5e2b4c08ffe1a78b0a41e8e2bf476dad1a36c720a4d50694eff8fd"
+      "sha256": "cbb5f10b91546d2339b9d14f0f2f26ac6196151f16555c34e1edd2e53f4e1a3a"
     },
     {
       "path": "src/ops/btc_demo_bounded_post_owner_v1.py",
@@ -3754,7 +3754,7 @@
     {
       "path": "src/ops/btc_demo_runtime_v1.py",
       "before_sha256": null,
-      "sha256": "bb1380c9424c34e61cd010b3c0f7c6458b266ecd7296a0327eb0c4f404764090"
+      "sha256": "2a3f2d0e44e2b5c279ae7e32d6817496d02786d2c8d3ec04233ee5e6f34db6f1"
     },
     {
       "path": "src/ops/btc_demo_session_close_reconciliation_v1.py",
@@ -5509,7 +5509,7 @@
     {
       "path": "src/ops/slot3_demo_observation_v1.py",
       "before_sha256": null,
-      "sha256": "8200644add8163f9207626397194da5dd5e4bcbac01ca028481ffb320a378450"
+      "sha256": "27abf940c2c0830d9913df7b8c60ed8d6ba73eebfbae1f492e0bef9bc3094711"
     },
     {
       "path": "src/ops/slot3_demo_permission_rejection_v1.py",
@@ -5544,7 +5544,7 @@
     {
       "path": "src/ops/slot3_testnet_diagnostics_v1/execution.py",
       "before_sha256": null,
-      "sha256": "e67a8e9f0ba0a412465a603d9acf84c75c5aa3241df7d971fd19b1bfe60e41f9"
+      "sha256": "d9f066c085059ff1263dd61ef68b7d291288e7eb9565fed75ad2868d237d29ad"
     },
     {
       "path": "src/ops/slot3_testnet_diagnostics_v1/reaction.py",
@@ -5554,7 +5554,7 @@
     {
       "path": "src/ops/slot3_testnet_diagnostics_v1/report.py",
       "before_sha256": null,
-      "sha256": "152dec414952628dbf1279615257cf7cd7d7198ce1a215e447cade3df709383d"
+      "sha256": "4e2f5ad0d7bc18774842f0cb95aaf60a5fbdfb78161afbf224e8d0d0257d5557"
     },
     {
       "path": "src/ops/slot3_testnet_diagnostics_v1/schedule.py",
@@ -5564,7 +5564,7 @@
     {
       "path": "src/ops/slot3_testnet_diagnostics_v1/sources.py",
       "before_sha256": null,
-      "sha256": "45d7feed44204b2b9548657d1a3512d415328a7b603c07da0e0ad8c095d56ffd"
+      "sha256": "3758abe454e1d1e03594cd812e1ff94a7bf3ed8657cffe45cbfd74185f4be402"
     },
     {
       "path": "src/ops/slot3_testnet_diagnostics_v1/timeline.py",
@@ -8209,7 +8209,7 @@
     {
       "path": "tests/ops/test_slot3_testnet_diagnostics_v1.py",
       "before_sha256": null,
-      "sha256": "4a2be30ee26340dad94fddebfed656deac881be93c43f4e3b8dffa64bb8731fb"
+      "sha256": "638505f13315f050088e4cd9ffbd30902115d5e302ac95ef76234c3aa848e1d5"
     },
     {
       "path": "tests/ops/test_slot3_testnet_position_age_v1.py",

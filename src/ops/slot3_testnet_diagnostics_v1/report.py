@@ -14,11 +14,34 @@ from src.ops.btc_demo_session_control_v1 import CLOSE_CONFIRMATION_TIMEOUT_SECON
 from .chain import bind_cycle
 from .execution import execution
 from .reaction import bind_order_time, switch_reactions
-from .sources import Session, digest, require, utc
+from .sources import Session, digest, require, token, utc
 from .timeline import market
 
 BRANCH = "SLOT3_TESTNET_DIAGNOSTICS_V1"
 VERSION = 1
+
+OBSERVATION_STAGES = frozenset(
+    {
+        "card_collected",
+        "core_input",
+        "l10_seal_read",
+        "mark_review",
+        "mark_view",
+        "rejected_mark",
+        "recovered_scope",
+        "occupied_account_reacquired",
+        "entry_plan_bound",
+        "reversal_plan_bound",
+        "order_binding",
+        "post_interrupted",
+        "transport_readback",
+        "fills_get_received",
+        "booking_readback",
+        "booking_copy",
+        "entry_booking_readback",
+        "close_booking_readback",
+    }
+)
 
 
 def decision_refs(s, marks):
@@ -95,6 +118,7 @@ def collect(root: Path, revision: str):
         bind_order_time(s, mark)
     decision_refs(s, timeline["marks"])
     host = s.rows(s.root / "host-events")
+    losses = Counter()
     for row in host:
         require(
             all(
@@ -103,6 +127,19 @@ def collect(root: Path, revision: str):
             ),
             "HOST_EVENT_SCOPE",
         )
+        failed = row.get("observation_losses", {})
+        require(type(failed) is dict, "OBSERVATION_LOSSES")
+        for key, count in failed.items():
+            stage, sep, fingerprint = key.partition(":")
+            require(
+                stage in OBSERVATION_STAGES and type(count) is int and count > 0, "OBSERVATION_LOSS"
+            )
+            if stage == "reversal_plan_bound":
+                s.lost_plan_observations.add(token(fingerprint))
+            else:
+                require(not sep, "OBSERVATION_LOSS_KEY")
+            losses[stage] += count
+            s.gaps.add("OBSERVATION_WRITE_FAILED_" + stage.upper())
     if s.progress not in host:
         s.gaps.add("MISSING_TERMINAL_EVENT")
     with localcontext() as ctx:
@@ -138,6 +175,7 @@ def collect(root: Path, revision: str):
         market=timeline,
         execution=ledger,
         host_interruptions=interruptions(host),
+        **({"observation_losses": dict(losses)} if losses else {}),
         account_reacquisitions=sum(e["stage"] == "occupied_account_reacquired" for e in s.events),
         gaps=sorted(s.gaps),
         authority="NONE",
@@ -191,6 +229,11 @@ def summarize(snapshot):
         scope="RETAINED_EVIDENCE",
         account_reacquisitions=snapshot.get("account_reacquisitions"),
         host_stops=dict(Counter(x["reason"] for x in snapshot.get("host_interruptions", []))),
+        **(
+            {"observation_losses": snapshot["observation_losses"]}
+            if snapshot.get("observation_losses")
+            else {}
+        ),
         assessed_reversals=sum("assessed" in m for m in marks),
         peak_inbox_at_dispatch=max((m["pending_at_dispatch"] for m in marks), default=None),
         pending_local_measurements=sum(m["core_to_review_ms"] is None for m in marks),

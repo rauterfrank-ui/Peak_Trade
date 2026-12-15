@@ -1914,7 +1914,7 @@ SLOT3_TESTNET_WINDOW_DELTAS = {
 SLOT3_TESTNET_DIAGNOSTIC_DELTAS = {
     "src/ops/btc_demo_bounded_host_v1.py": (
         "f7e35e47e17ed908a01847897a1127da50ae250fc1b881d516ed00788b606cab",
-        "e37932afdc5e2b4c08ffe1a78b0a41e8e2bf476dad1a36c720a4d50694eff8fd",
+        "cbb5f10b91546d2339b9d14f0f2f26ac6196151f16555c34e1edd2e53f4e1a3a",
     ),
     "src/ops/btc_demo_budget_owner_v3.py": (
         "5d32c1405635f264d7462d28f31274bce4a36791e85be131c2ade18b94c145ce",
@@ -1934,7 +1934,7 @@ SLOT3_TESTNET_DIAGNOSTIC_DELTAS = {
     ),
     "src/ops/btc_demo_runtime_v1.py": (
         "38365c89c3f1c6c5d6d7004315fcac888e89fdae15ccca0af8cf4b01502b246a",
-        "bb1380c9424c34e61cd010b3c0f7c6458b266ecd7296a0327eb0c4f404764090",
+        "2a3f2d0e44e2b5c279ae7e32d6817496d02786d2c8d3ec04233ee5e6f34db6f1",
     ),
     "src/ops/full_core_live_path_composition_root_v1/capital_admission_v1.py": (
         "bfe1b9e87ae693b8a2232f05d1f24fe1f2efd4e8f2cff7d6cf0657b9cf293dd6",
@@ -1954,7 +1954,7 @@ SLOT3_TESTNET_DIAGNOSTIC_DELTAS = {
     ),
     "src/ops/slot3_demo_observation_v1.py": (
         "b789c2f1d8accf1e4c5eff0e992d9827034deefacb7049e58ee2879d5493846a",
-        "8200644add8163f9207626397194da5dd5e4bcbac01ca028481ffb320a378450",
+        "27abf940c2c0830d9913df7b8c60ed8d6ba73eebfbae1f492e0bef9bc3094711",
     ),
     "src/trading/master_v2/naked_mv2_dp_explicit_layered_core_v1/durable_state_v1.py": (
         "e044fccc4104a51138e080d29773d865009a0b30294a2e39e2e39f7f5942ab39",

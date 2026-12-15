@@ -15,6 +15,7 @@ from urllib.parse import urlencode
 from uuid import uuid4
 
 from src.ops import btc_demo_lane3_v2 as demo
+from src.ops.slot3_demo_observation_v1 import after_step_v1, note_plan_v1
 from src.ops.slot3_demo_ranked_binding_v1 import RankedDemoBoundV1
 from src.ops.btc_demo_bounded_host_v1 import (
     Slot3StaleMarkWithBacklogV1,
@@ -237,6 +238,9 @@ class BtcDemoRuntimeV1:
         self._pretrade_read_lock = Lock()
         self._occupied_ddo_writer = None
         self._observation_clock_id = uuid4().hex if self._event_clock else None
+        self._projection_writer = None
+        self._projection_losses = []
+        self._projected_bookings = {}
 
     @property
     def owner(self):
@@ -656,6 +660,7 @@ class BtcDemoRuntimeV1:
             )
         return recovery, request
 
+    @after_step_v1
     def step_v1(self):
         self.owner.require_bounded_demo_risk_window_v1()
         links = self.owner.execution_links_v1(active_only=True)
@@ -736,7 +741,7 @@ class BtcDemoRuntimeV1:
                 ),
             )
         card.record_deferral_v1(entry.status)
-        from src.ops.slot3_demo_observation_v1 import publish_mark_v1, record_stage_v1
+        from src.ops.slot3_demo_observation_v1 import publish_mark_v1
 
         if self._event_clock:
             publish_mark_v1(
@@ -774,7 +779,7 @@ class BtcDemoRuntimeV1:
         from src.ops.btc_demo_entry_c1_source_v1 import retain_original_entry_g17_for_c1_v1
 
         if self._event_clock:
-            record_stage_v1(
+            note_plan_v1(
                 self,
                 "entry_plan_bound",
                 cycle=observation.cycle_id,
@@ -1153,7 +1158,7 @@ class BtcDemoRuntimeV1:
         from src.ops.full_core_live_path_composition_root_v1.current_productive_one_shot_fresh_envelope_permit_mint_durable_consume_and_post_join_v1 import (
             execute_authenticated_net_reversal_post_v1,
         )
-        from src.ops.slot3_demo_observation_v1 import record_stage_v1, observe_post_v1
+        from src.ops.slot3_demo_observation_v1 import observe_post_v1
 
         context = read_retained_net_reversal_post_context_v1(
             lane_pair=pair, recovery=recovery, authenticated_entry=request
@@ -1174,7 +1179,7 @@ class BtcDemoRuntimeV1:
                 raise ValueError("SLOT3_REVERSAL_PREVIOUS_ATTEMPT_REQUIRES_ORIGINAL_RECOVERY")
             context.inspect_position_v1()
         if self._event_clock:
-            record_stage_v1(
+            note_plan_v1(
                 self,
                 "reversal_plan_bound",
                 cycle=observation.cycle_id,
@@ -1271,6 +1276,7 @@ class BtcDemoRuntimeV1:
             self._retired_reads.close()
             self._retired_reads = None
 
+    @after_step_v1
     def finish_v1(self):
         self._stop_advance_reads_v1()
         from src.ops.btc_demo_session_close_v1 import prepare_btc_demo_session_close_v1

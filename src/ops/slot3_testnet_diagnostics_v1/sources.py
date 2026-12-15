@@ -87,6 +87,7 @@ class Session:
         self.hashes = {}
         self.collections = {}
         self.gaps = set()
+        self.lost_plan_observations = set()
         self.obs = self.root / "slot3-observations"
         self.lane = self.root / "testnet-state/LANE_3"
         self.progress = self.read(self.root / "bounded-host-progress.json")

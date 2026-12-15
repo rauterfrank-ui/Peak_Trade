@@ -46,6 +46,14 @@ Jeder lokale Zeitpunkt enthält die Prozesskennung und monotone Nanosekunden. Di
 
 Eine Sitzung mit ausschließlich bestätigten Halteentscheidungen ist zulässig. Sie liefert keine Messung der Wechselgeschwindigkeit. Es gibt keine Mindestzahl von Wechseln und keine aus dem Ergebnis abgeleitete Zeitgrenze. Aus der Auflösung der Uhr folgt keine Zusage über die Verarbeitungsgeschwindigkeit.
 
+### Schreibfehler der Beobachtung
+
+Im Ereignisprofil von Slot 3 erfasst der [Host](../../../src/ops/btc_demo_bounded_host_v1.py) die Messpunkte am ursprünglichen Aufruf. Er übergibt die Kopien eines Schritts erst nach dessen Ende oder Unterbrechung an einen eigenen Schreiber. Dieser erhält weder den Versandzugang noch eine Freigabe. Die Zeit der Speicherung geht nicht in die gemessene Reaktionszeit ein. Anzeige und lokale Kopien können dem tatsächlichen Stand nachlaufen.
+
+Die Warteschlange fasst 64 Pakete pro Host. Bei Überlauf oder Schreibfehler wird der Verlust je Messpunkt im Sitzungsjournal gezählt. Der Host wiederholt dafür keinen Auftrag. Vor der abschließenden Meldung wartet er nach dem Positionsabgleich auf die ausstehenden Kopien. Bei einer geordneten Unterbrechung hält ein zusätzlicher Journaleintrag verbleibende Verluste fest. Ein harter Prozessabbruch kann Kopien verlieren. Ein dauerhaft blockierter Datenträger kann die Abschlussmeldung verzögern.
+
+Der Originalplan, die Einmalfreigabe, der Abgleich der Ausführungen und der Ablehnungsbeleg vor dem Vorrücken der Mark-Inbox bleiben verbindlich. Bei ausgefallener Beobachtung des Umkehrplans darf der Leser die Buchung nur mit passender Verlustmeldung, eindeutigem Mark, N1-Original und bestätigter Positionsfolge zuordnen. Die Meldung bindet Auftrag, Zyklus und Quelle innerhalb derselben Sitzung. Der Bericht bleibt dann `OPEN`. Die fehlende Teilzeit und das Nettoergebnis bleiben leer. Ein fremder Beleg oder eine unerklärte Löschung reicht zur Zuordnung nicht aus.
+
 ## Lokale Übergabe
 
 Der private Host kann nach einem Abschluss die Projektion bereitstellen. Ein separater Leser kann sie unabhängig vom Handelsprozess prüfen. Für beide gilt dieselbe ausdrücklich festgelegte Quellrevision.

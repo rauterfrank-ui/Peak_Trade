@@ -2,9 +2,15 @@
 
 from __future__ import annotations
 
-from hashlib import sha256
+from collections import Counter
 from contextlib import contextmanager
+from contextvars import ContextVar
+from copy import deepcopy
+from functools import wraps
+from hashlib import sha256
 import json
+from queue import Full, Queue
+from threading import Lock, Thread
 import time
 from datetime import datetime
 from pathlib import Path
@@ -27,6 +33,137 @@ from trading.master_v2.naked_mv2_dp_explicit_layered_core_v1.durable_state_v1 im
 )
 
 
+_STEP = ContextVar("slot3_demo_observation_step", default=None)
+
+
+class _ProjectionWriter:
+    """One bounded FIFO per host. Only detached diagnostic copies reach this worker."""
+
+    def __init__(self):
+        self.pending = Queue(maxsize=64)
+        self.lock = Lock()
+        self.losses = Counter()
+        self.worker = Thread(target=self._run, name="slot3-demo-observations")
+
+    def lost(self, stage):
+        with self.lock:
+            self.losses[stage] += 1
+
+    def take_losses(self):
+        with self.lock:
+            losses, self.losses = self.losses, Counter()
+            return dict(losses)
+
+    def submit(self, batch):
+        try:
+            self.pending.put_nowait(batch)
+        except Full:
+            for stage, *_ in batch:
+                self.lost(stage)
+
+    def _run(self):
+        while True:
+            batch = self.pending.get()
+            try:
+                if batch is None:
+                    return
+                _persist(batch, self.lost)
+            finally:
+                self.pending.task_done()
+
+
+@contextmanager
+def observation_writer_v1(runtime):
+    if not runtime._event_clock:
+        yield None
+        return
+    writer = _ProjectionWriter()
+    writer.losses.update(runtime._projection_losses)
+    writer.worker.start()
+    runtime._projection_losses.clear()
+    runtime._projection_writer = writer
+    try:
+        yield writer
+    finally:
+        runtime._projection_writer = None
+        writer.pending.put(None)
+        writer.worker.join()
+
+
+def _persist(batch, lost):
+    for stage, path, value, replace in batch:
+        try:
+            if replace:
+                atomic_write_json(path=path, payload=value)
+            else:
+                immutable_json_v1(path, value)
+        except Exception:
+            # Only the optional copy is in this exception boundary. Never retry
+            # the host step and never copy exception text into the projection.
+            lost(stage)
+
+
+def after_step_v1(step):
+    """Take times inline, release writes only after the original step (also on unwind)."""
+
+    @wraps(step)
+    def run(runtime, *args, **kwargs):
+        if not runtime._event_clock:
+            return step(runtime, *args, **kwargs)
+        batch = []
+        token = _STEP.set((runtime, batch))
+        try:
+            return step(runtime, *args, **kwargs)
+        finally:
+            _STEP.reset(token)
+            if batch:
+                writer = runtime._projection_writer
+                if writer is None:
+                    # Individual offline steps have no bounded host lifecycle.
+                    _persist(batch, runtime._projection_losses.append)
+                else:
+                    writer.submit(batch)
+
+    return run
+
+
+def _project(runtime, stage, path, value, *, replace=False):
+    current = _STEP.get()
+    item = (stage, path, deepcopy(value), replace)
+    if current is not None and current[0] is runtime:
+        current[1].append(item)
+    elif runtime._projection_writer is not None:
+        # A fills GET can finish on a different thread from the host.
+        runtime._projection_writer.submit([item])
+    else:
+        _persist([item], runtime._projection_losses.append)
+
+
+def _loss_key(stage, details):
+    if stage == "reversal_plan_bound":
+        # The reader must be able to distinguish this loss from an unrelated
+        # missing or deleted plan. No request, timestamp or permission is copied.
+        binding = dict(
+            envelope=details["envelope"],
+            cycle=details["cycle"],
+            signal=canonical_digest_v1(details["signal"]),
+        )
+        return stage + ":" + canonical_digest_v1(binding)
+    return stage
+
+
+def note_plan_v1(runtime, stage, **details):
+    try:
+        record_stage_v1(runtime, stage, **details)
+    except OSError:
+        key = _loss_key(stage, details)
+        writer = runtime._projection_writer
+        if writer is None:
+            runtime._projection_losses.append(key)
+        else:
+            writer.lost(key)
+
+
 def record_stage_v1(runtime, stage, **details):
     row = dict(
         session=runtime.registration.session_id,
@@ -42,11 +179,19 @@ def record_stage_v1(runtime, stage, **details):
         **details,
     )
     root = runtime.root / "slot3-observations"
-    immutable_json_v1(root / "events" / (uuid4().hex + ".json"), row)
+    path = root / "events" / (uuid4().hex + ".json")
+    if stage == "rejected_mark" and "cycle" not in details:
+        # This receipt is required before advancing the original inbox.
+        immutable_json_v1(path, row)
+    else:
+        _project(runtime, _loss_key(stage, details), path, row)
     if stage == "rejected_mark":
-        atomic_write_json(
-            path=root / "last-rejection.json",
-            payload={"body": row, "sha256": canonical_digest_v1(row)},
+        _project(
+            runtime,
+            "mark_view",
+            root / "last-rejection.json",
+            {"body": row, "sha256": canonical_digest_v1(row)},
+            replace=True,
         )
     return row
 
@@ -190,15 +335,10 @@ def publish_mark_v1(
         scope=scope,
         **({"timing": timing} if timing is not None else {}),
     )
-    atomic_write_json(
-        path=runtime.root / "slot3-observations/latest.json",
-        payload={"body": row, "sha256": canonical_digest_v1(row)},
-    )
+    view = {"body": row, "sha256": canonical_digest_v1(row)}
+    _project(runtime, "mark_view", observations / "latest.json", view, replace=True)
     if accepted:
-        atomic_write_json(
-            path=observations / "last-valid.json",
-            payload={"body": row, "sha256": canonical_digest_v1(row)},
-        )
+        _project(runtime, "mark_view", observations / "last-valid.json", view, replace=True)
     else:
         record_stage_v1(
             runtime,
@@ -278,7 +418,9 @@ def observe_post_v1(runtime, context):
         envelope=envelope.envelope_digest,
         client_order_id=envelope.client_order_id,
     )
-    immutable_json_v1(
+    _project(
+        runtime,
+        "order_binding",
         runtime.root / "slot3-observations/plans" / (envelope.envelope_digest + ".json"),
         {"body": binding, "sha256": canonical_digest_v1(binding)},
     )
@@ -405,6 +547,12 @@ def record_reversal_booking_v1(runtime, booking):
         ):
             raise ValueError("SLOT3_TIMING_BOOKING_CHANGED")
         return
+    # A later poll can reach the same confirmed booking before the worker.
+    # This cache suppresses duplicate diagnostic copies only.
+    if envelope in runtime._projected_bookings:
+        if runtime._projected_bookings[envelope] != booking["booking_digest"]:
+            raise ValueError("SLOT3_TIMING_BOOKING_CHANGED")
+        return
     require_booked_net_reversal_readback_v1(root=runtime.proof_root, booking=booking)
     path = runtime.proof_root / ("net-reversal-" + booking["settlement_digest"] + ".json")
     proof = json.loads(path.read_bytes())["record"]
@@ -420,7 +568,8 @@ def record_reversal_booking_v1(runtime, booking):
         position_contracts=booking["position_contracts"],
         **timing,
     )
-    immutable_json_v1(target, row)
+    runtime._projected_bookings[envelope] = booking["booking_digest"]
+    _project(runtime, "booking_copy", target, row)
     record_stage_v1(runtime, "booking_readback", **row)
 
 
@@ -477,7 +626,7 @@ def record_entry_booking_v1(runtime, proof, rid):
 
     envelope = runtime.owner.execution_links_v1()[rid]["envelope"]["envelope_digest"]
     target = runtime.root / "slot3-observations/bookings" / (envelope + ".json")
-    if target.is_file():
+    if envelope in runtime._projected_bookings or target.is_file():
         return
     root = runtime.owner._store.root
     verified = read_authenticated_execution_reconciliation_source_v1(
@@ -506,7 +655,8 @@ def record_entry_booking_v1(runtime, proof, rid):
         snapshot_digest=proof.snapshot_digest,
         source_hashes=[s.body_sha256 for s in proof.gets],
     )
-    immutable_json_v1(target, row)
+    runtime._projected_bookings[envelope] = proof.snapshot_digest
+    _project(runtime, "booking_copy", target, row)
     record_stage_v1(runtime, "entry_booking_readback", **row)
 
 
@@ -515,7 +665,7 @@ def record_close_booking_v1(runtime, receipt):
 
     envelope = receipt["close_envelope_digest"]
     target = runtime.root / "slot3-observations/bookings" / (envelope + ".json")
-    if target.is_file():
+    if envelope in runtime._projected_bookings or target.is_file():
         return
     if receipt != validate_close_receipt_v1(
         runtime.owner, runtime.owner._bounded_demo_session_control
@@ -541,5 +691,6 @@ def record_close_booking_v1(runtime, receipt):
         source_sha256=receipt["proof_digest"],
         confirmed_utc=receipt["confirmed_at_utc"],
     )
-    immutable_json_v1(target, row)
+    runtime._projected_bookings[envelope] = receipt["settlement_digest"]
+    _project(runtime, "booking_copy", target, row)
     record_stage_v1(runtime, "close_booking_readback", **row)
