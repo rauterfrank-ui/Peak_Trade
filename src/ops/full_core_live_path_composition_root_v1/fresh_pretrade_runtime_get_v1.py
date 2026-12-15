@@ -16,6 +16,9 @@ from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import dataclass, replace
+from datetime import datetime
+import json
+import re
 from typing import Any, Mapping, Optional, Protocol, Tuple
 from urllib.parse import urlencode
 
@@ -153,6 +156,41 @@ class FreshPretradeGetTransportResultV1:
     data_safety_source_kind: str | None = None
     pretrade_decision_id: str = ""
     acquired_at_utc: str = ""
+
+
+@dataclass(frozen=True)
+class Slot3DemoQuantityGetV1(FreshPretradeGetTransportResultV1):
+    """Original quantity GET from the Slot 3 demo reader, with unchanged wire fields."""
+
+    def marker_text_v1(self) -> str:
+        # Inspect the semantic label, not random bits in a UUID or reservation
+        # digest. Unknown/noncanonical inputs retain the complete marker check.
+        original = self.pretrade_decision_id
+        if "6148" not in original:
+            return original
+        try:
+            data = json.loads(original)
+            if not isinstance(data, dict) or set(data) != {"cycle_id", "decision_epoch"}:
+                return original
+            cycle, epoch = data["cycle_id"], data["decision_epoch"]
+            if not isinstance(cycle, str) or not isinstance(epoch, str):
+                return original
+            if json.dumps(data, sort_keys=True, separators=(",", ":")) != original:
+                return original
+            if not re.fullmatch(
+                r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{6})?(?:Z|\+00:00)",
+                epoch,
+            ):
+                return original
+            datetime.fromisoformat(epoch.replace("Z", "+00:00"))
+        except (ValueError, RecursionError):
+            return original
+        if re.fullmatch(r"n1-occupied:[0-9a-f]{64}", cycle):
+            return "n1-occupied"
+        session, _, suffix = cycle.rpartition(":market:")
+        if session and re.fullmatch(r"[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}:LANE_3", suffix):
+            return session
+        return original
 
 
 class FullCoreFreshPretradeGetTransportV1(Protocol):
@@ -331,7 +369,18 @@ def _item_status_and_reasons(
         reasons.append(f"{prefix}_STALE_HISTORICAL_REUSE")
         reasons.append("FRESH_PRETRADE_GET_FIXTURE_REPLAY_NOT_PRODUCTIVE")
         return FreshPretradeGetStatusV1.STALE.value, tuple(reasons)
-    if _contains_fixture_or_historical_marker(pretrade_decision_id) or (
+    marker_text = pretrade_decision_id
+    if (
+        execution_environment == "TESTNET"
+        and type(result) is Slot3DemoQuantityGetV1
+        and spec.item_id in {"MAX_SIZE", "MAX_AVAILABLE"}
+        and result.transport_class == "OKX_EEA_DEMO_READ_ONLY_GET"
+        and result.historical_reuse is False
+        and type(pretrade_decision_id) is str
+        and result.pretrade_decision_id == pretrade_decision_id
+    ):
+        marker_text = result.marker_text_v1()
+    if _contains_fixture_or_historical_marker(marker_text) or (
         _contains_fixture_or_historical_marker(str(result.endpoint or ""))
     ):
         reasons.append(f"{prefix}_FIXTURE_OR_REPLAY_MARKER")

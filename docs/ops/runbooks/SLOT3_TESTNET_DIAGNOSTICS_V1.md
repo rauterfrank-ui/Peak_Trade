@@ -113,6 +113,15 @@ Die Aufnahme `ENTRY_DECIDED` ist ein Vorschlag. Scheitert später die Kapitalzul
 
 Alle Vorschläge bleiben unter `market.entry_marks` erhalten. Eine vom Host gemeldete Kapitalablehnung bleibt unter `host_stops` als `BTC_DEMO_V3_CAPITAL_NOT_ADMITTED` sichtbar. Eine bestätigte Belegkette sagt daher allein nichts über einen unterbrechungsfreien Lauf aus.
 
+### Herkunft von Mengen- und Kapitalbelegen
+
+Eine Ablehnung vor dem ersten Auftrag kann bereits bei der Quellenprüfung entstehen. Bei `VENUE_QUANTITY_SOURCE_NOT_TRUSTED` ist zuerst die Herkunft der öffentlichen und privaten Mengenangaben zu prüfen. Aus diesem Code allein lässt sich kein veralteter Funding-Wert ableiten.
+
+- Die [Einstiegsvorbereitung](../../../src/ops/btc_demo_entry_submit_v1.py) und die [Vorbereitung der Umkehr](../../../src/ops/btc_demo_net_reversal_pretrade_v1.py) kennzeichnen genau ihre beiden Demo-Abrufe für die Mengenprüfung. Die [Quellenprüfung](../../../src/ops/full_core_live_path_composition_root_v1/fresh_pretrade_runtime_get_v1.py) unterscheidet im kanonischen Beleg zwischen Sitzungsname, Markt-UUID des Slot-3-Zyklus, Zeitpunkt und Prüfsumme der bestehenden Reservierungsbindung. Die Ziffernfolge `6148` kann in einer technischen Kennung zufällig vorkommen. Im Sitzungsnamen und im Endpunkt bleibt sie ein historischer Hinweis. Ein ausdrücklicher Wiederverwendungsbeleg sperrt die Quelle weiter.
+- Der [Budgetverantwortliche von Slot 3](../../../src/ops/btc_demo_budget_owner_v3.py) liest das gespeicherte Einstiegspaket erneut, berechnet seine Prüfsumme und prüft unter anderem Konto, Instrument, Zyklus und Journalbezug. Erst dann übergibt er die SHA-256-Kennung als Prüfsumme an die [Kapitalprüfung](../../../src/ops/full_core_live_path_composition_root_v1/capital_admission_v1.py). Konto und Instrument bleiben der Markerprüfung unterworfen. Ein gültiger Herkunftsnachweis allein gibt kein Kapital frei.
+
+Beide Pfade behalten die Originalkennungen unverändert bei. Für unbekannte Formate gilt die vollständige Textprüfung. Die [Offline-Prüfungen](../../../tests/ops/test_slot3_testnet_source_identity_v1.py) decken die ursprüngliche UUID, die beiden Seiten der Funding-Altersgrenze, fremde Slots und unzulässige Quellen ab.
+
 ### Zeitgrenze am WebSocket-Eingang
 
 Im Ereignisprofil v2 prüft der [Slot-3-Host](../../../src/ops/btc_demo_runtime_v1.py) zuerst offene Versandvorgänge, den authentifizierten Bestand und die zur Reservierung gehörende Position. Solange nach einer Netto-Order nur die Schließung sichtbar ist, hat die Gegenposition noch keinen bestätigten Eröffnungszeitpunkt. Die originale Abgleichlogik bleibt zuständig. Ein bereits versiegelter Auslöser behält seine bisherige Wiederanlauflogik.

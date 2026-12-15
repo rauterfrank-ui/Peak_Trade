@@ -10,6 +10,9 @@ from hashlib import sha256
 from time import monotonic_ns
 
 from src.ops import btc_demo_lane3_v2 as demo
+from src.ops.full_core_live_path_composition_root_v1.fresh_pretrade_runtime_get_v1 import (
+    Slot3DemoQuantityGetV1,
+)
 from src.ops.portfolio_capital_reservation_budget_v1 import entry_execution_cost_v1 as cost
 from src.ops.portfolio_capital_reservation_budget_v1.native_initial_margin_v1 import (
     NativeInitialMarginObservationV1,
@@ -79,7 +82,7 @@ class BtcDemoNetReversalPretradeV1:
         ):
             payload, acquired, body = self.reads.read_original_v1(path, **query)
             originals[key] = body.hex()
-            rows[key] = cost.FreshPretradeGetTransportResultV1(
+            rows[key] = Slot3DemoQuantityGetV1(
                 get_performed=True,
                 method="GET",
                 endpoint=path + "?" + demo.urlencode(query),
