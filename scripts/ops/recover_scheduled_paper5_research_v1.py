@@ -367,7 +367,7 @@ def _one(run, row, item, entry, scope, code):
                 "RECOVERY_WINDOW_CHANGED",
             )
             spread = contract_v1(row["instrument"], venue["instId"], venue["instType"])
-            token = _scheduled_research_binding.set((row["instrument"], entry["digest"]))
+            research_context = _scheduled_research_binding.set((row["instrument"], entry["digest"]))
             try:
                 status = research._research(
                     run,
@@ -385,7 +385,7 @@ def _one(run, row, item, entry, scope, code):
                     scheduled_session=False,
                 )
             finally:
-                _scheduled_research_binding.reset(token)
+                _scheduled_research_binding.reset(research_context)
             require(status["status"] == "RESEARCH_VERIFIED", "RECOVERY_INCOMPLETE")
             chain = _read(work / "chain.json")
             require(

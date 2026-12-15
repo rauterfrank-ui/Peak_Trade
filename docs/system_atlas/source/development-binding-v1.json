@@ -1629,7 +1629,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "9086531f3578062d555997b029e3e1c6262e6b31edb8e3b2529d1e10e0cb7924"
+      "sha256": "e37d085749bd51ccea267de127fa9a6ce819865e4c72427a0662e725417a06cd"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2414,7 +2414,7 @@
     {
       "path": "scripts/ops/recover_scheduled_paper5_research_v1.py",
       "before_sha256": null,
-      "sha256": "5bf52198152055d750f17817d53a94f8e9b6533747416c394f352bd983f6c6f2"
+      "sha256": "556257f69cb4eab7672278f1c38f278059f5a8fd1c8009f0005e83aed1f7c1da"
     },
     {
       "path": "scripts/ops/replay_ol_slot4_handoff_v1.py",

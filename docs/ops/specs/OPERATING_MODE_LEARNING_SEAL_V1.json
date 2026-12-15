@@ -4452,7 +4452,7 @@
         "scripts/ops/pilot_go_no_go_eval_v1.py": "cd228c5522d6aa9fe07c0ffdfe597e4af7b6e3943579330a9de6ed09190d0f7c",
         "scripts/ops/prepare_scheduled_learning_v1.py": "4914526af6b36bbf921c2bdc9e133269495db22152a7dfd037b1529735e11d41",
         "scripts/ops/primary_evidence_retention_v0.py": "a6b44a6f7229be99f8e1c2c96bc40544534f9b07388d545411b6a4cc085c6be9",
-        "scripts/ops/recover_scheduled_paper5_research_v1.py": "5bf52198152055d750f17817d53a94f8e9b6533747416c394f352bd983f6c6f2",
+        "scripts/ops/recover_scheduled_paper5_research_v1.py": "556257f69cb4eab7672278f1c38f278059f5a8fd1c8009f0005e83aed1f7c1da",
         "scripts/ops/review_slot3_scope_for_learning_v1.py": "9484b1cd2e4c282bb902701eadaaa56eae5b38703fb605843a39efb31a61952e",
         "scripts/ops/run_economic_viability_evidence_evaluation_v1.py": "7b6e7d88e4f6490992452e792db744d9ce18ddca4064879f4dbe42d76bac4d4e",
         "scripts/ops/run_i17_candidate_comparison_v1.py": "1ca069449985963f815932e8d05337944cb97b3120820bd94cb237f04015a37a",
