@@ -480,3 +480,13 @@ def test_push_never_books_or_allows_early_reversal(local, direction):
     assert len(restore().accounting.funding_events) == 1
     h._drain()
     assert len(list(h.folder.glob("comparison-*.json"))) == 2
+
+
+@pytest.mark.parametrize(
+    "mode", ["normal", "stale", "tamper", "corrupt", "disconnect", "session", "session-restart"]
+)
+def test_scheduled_primary_funding(local, monkeypatch, mode):
+    import sys
+    from tests.ops.test_scheduled_funding_source_v1 import assert_paper
+
+    assert_paper(local, monkeypatch, sys.modules[__name__], mode)

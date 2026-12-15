@@ -9,7 +9,7 @@ import re
 from src.ops.full_core_live_path_composition_root_v1.fresh_pretrade_runtime_get_v1 import (
     FreshPretradeGetTransportResultV1,
 )
-from .slot2_paper_funding_v1 import FundingGet, FundingSelection, Slot2FundingReader
+from .slot2_paper_funding_v1 import FundingReading, FundingGet, FundingSelection, Slot2FundingReader
 from .zkp_paper_market_v1 import IndependentSlot5PaperV1
 
 
@@ -165,7 +165,13 @@ class Slot5FundingReader(Slot2FundingReader):
         if opening is None:
             return result
         prior, at = opening
-        current = self.latest
+        from src.ops.opening_funding_ws_v1 import FundingPush
+
+        current = (
+            FundingReading(observations["funding"], bodies["funding"])
+            if isinstance(observations["funding"], FundingPush)
+            else self.latest
+        )
         if (
             current.receipt.pretrade_decision_id != self.session + ":0:funding"
             or current.received < at
@@ -186,7 +192,11 @@ class Slot5FundingReader(Slot2FundingReader):
             check_terms(prior, now)
         elif current.received - current.event_ms / 1000 <= 180:
             return None
-        choice = Slot5FundingSelection(self.session, self.slot.native_id, current, prior)
+        if isinstance(prior.receipt, FundingPush):
+            raise ValueError("SLOT5_INITIAL_STALE_FALLBACK")
+        choice = Slot5FundingSelection(
+            self.session, self.slot.native_id, current, FundingGet(prior.receipt, prior.body)
+        )
         choice.validate(self.slot, now, observations["mark"].pretrade_decision_id)
         return choice
 
@@ -203,7 +213,9 @@ def initial_proof(market):
     current = (
         market.funding_selection.current
         if market.funding_selection
-        else FundingGet(market.source_observations["funding"], market.original_bodies["funding"])
+        else FundingReading(
+            market.source_observations["funding"], market.original_bodies["funding"]
+        )
     )
     return {
         "current": current.reference(),

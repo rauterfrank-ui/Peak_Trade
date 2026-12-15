@@ -1,5 +1,16 @@
 # Shadow 4 mit eigener öffentlicher WebSocket-Verbindung
 
+## Funding im geplanten Lauf ab dem lokalen Stand vom 15.12.2026
+
+Shadow 4 holt den ersten Funding-Push nach Bereitschaft des Workers vor dem ersten Marktzeitfenster. Der reguläre GET bleibt als Rückfall und für spätere Aufnahmen verfügbar.
+Die [Regeln für die vier Slots](../runbooks/SCHEDULED_TEST_SLOTS_V1.md)
+beschreiben Zeitgrenzen, Originalbelege und die Prüfung. Dieser Quellstand
+erteilt keine Betriebsfreigabe. Frühere Angaben zum Vorrang der GETs oder
+zur rein beobachtenden Rolle des Funding-Kanals gelten für den jeweiligen
+damaligen Stand.
+
+## Bisheriger Entwicklungsstand
+
 Stand 15.12.2026 · Lokaler Prüfstand auf Basis 35e7486ef
 
 ## Sitzungsgrenze

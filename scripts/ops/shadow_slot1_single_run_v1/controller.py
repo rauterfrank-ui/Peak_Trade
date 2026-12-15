@@ -325,7 +325,9 @@ class Slot1Control:
             )
             if self.stop_path.exists():
                 return dict(status="VOR_START_GESTOPPT")
-            prepare_test(self.lane, source, attempt, clock=time)
+            prepare_test(
+                self.lane, source, attempt, clock=time, funding_websocket=funding_websocket
+            )
             cfg = runner.read(attempt / "slot.json")
             profile = (
                 source

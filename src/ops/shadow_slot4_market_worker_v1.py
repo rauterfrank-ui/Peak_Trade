@@ -189,7 +189,11 @@ class _Worker:
             self.ready_seconds = monotonic() - self.started
             if self.ready_seconds >= STARTUP_SECONDS:
                 raise WorkerUnavailable("SHADOW_SLOT4_WORKER_START_TIMEOUT")
+        from src.ops.shadow_slot4_funding_ws_v1 import first_funding
+
+        initial = first_funding(self.bound, output, transport)
         self.active = _Window(self)
+        self.active.initial_funding = initial
         return self.active
 
 

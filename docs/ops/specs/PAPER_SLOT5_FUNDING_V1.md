@@ -7,6 +7,17 @@ runtime_authorization_effect: NONE
 
 # Paper 5 · Funding vom Auftrag bis zur Auswertung
 
+## Funding im geplanten Lauf ab dem lokalen Stand vom 15.12.2026
+
+Paper 5 verwendet den eigenen WebSocket-Satz vor dem Start, bei der ersten Marktaufnahme und bei laufenden Entscheidungen. REST bleibt der Rückfall. Die Abrechnung nutzt die Historie.
+Die [Regeln für die vier Slots](../runbooks/SCHEDULED_TEST_SLOTS_V1.md)
+beschreiben Zeitgrenzen, Originalbelege und die Prüfung. Dieser Quellstand
+erteilt keine Betriebsfreigabe. Frühere Angaben zum Vorrang der GETs oder
+zur rein beobachtenden Rolle des Funding-Kanals gelten für den jeweiligen
+damaligen Stand.
+
+## Bisheriger Entwicklungsstand
+
 Stand 15.12.2026 auf Basis von `197e96a87de7038ba67d30110c8b87b9ad34aaad`.
 Der Vertrag beschreibt die Offline-Implementierung für neu vorbereitete eigenständige
 Paper-5-Sitzungen mit periodischem Funding. Er aktiviert keinen Dienst.

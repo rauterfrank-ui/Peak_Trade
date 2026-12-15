@@ -213,6 +213,42 @@ def _collect_public_facts(assignment, output, clock, transport, window, *, fundi
     for name, (path, query) in queries.items():
         if stream is not None and name in CHANNELS:
             continue
+        first = getattr(window, "initial_funding", None) if name == "funding" else None
+        if first:
+            from src.ops.opening_funding_ws_v1 import FundingPush
+            from src.ops.ranked_shadow_ws_v1 import Push
+
+            item, body = first
+            if (
+                not isinstance(item, FundingPush)
+                or assignment.lane_id != "LANE_4"
+                or item.scope["native"] != n
+                or item.scope["canonical"] != i.canonical_instrument_id
+                or item.scope["session"] != assignment.prepared_slot4_session
+            ):
+                raise ValueError("SHADOW4_WS_SCOPE")
+            item.validate(item.scope, output.parent.name + ":" + output.name, body, clock())
+            acquired[name] = item.received
+            payloads[name] = item.payload
+            hashes[name] = item.body_sha256
+            observations[name] = Push(
+                body,
+                item.payload,
+                "funding-rate",
+                item.received,
+                _timestamp(_one(item.payload, n)),
+                monotonic(),
+                item.generation,
+            )
+            receipts[name] = dict(
+                source="WEBSOCKET",
+                path="funding-rate",
+                received_at_unix=item.received,
+                sha256=item.body_sha256,
+                proof=item.metadata(),
+            )
+            durable_bytes_v1(output / "funding.json", body)
+            continue
         response = (
             window.get(transport, name, path, query, clock)
             if window is not None

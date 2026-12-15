@@ -205,6 +205,8 @@ def _occupied_market_reader(
                     queries={k: queries[k] for k in names},
                     capture_id=label,
                     retain=archive,
+                    funding_reader=funding_reader,
+                    clock=clock,
                 )
 
             pending = worker.submit(read, history)
@@ -764,9 +766,7 @@ def _restore_flat_paper_entry(root, *, slot, policy, revision, duration, assignm
         CHECKPOINT_FILENAME,
         CHECKPOINT_PER_RUN_DIRNAME,
     )
-    from src.ops.full_core_live_path_composition_root_v1.fresh_pretrade_runtime_get_v1 import (
-        FreshPretradeGetTransportResultV1,
-    )
+    from src.ops.opening_funding_ws_v1 import restore_receipt
 
     if not pending and any(
         (root / artifact).exists()
@@ -797,7 +797,7 @@ def _restore_flat_paper_entry(root, *, slot, policy, revision, duration, assignm
         if sha256(body).hexdigest() != metadata["body_sha256"]:
             raise ValueError("UP_PAPER_ORIGINAL_INPUT_HASH_MISMATCH")
         bodies[name] = body
-        receipts[name] = FreshPretradeGetTransportResultV1(**metadata, payload=json.loads(body))
+        receipts[name] = restore_receipt(name, metadata, body)
     initial_reader = None
     if slot.lane_id == "LANE_2" and "slot2_initial_funding_v1" in profile:
         from src.ops.bounded_peaktrade_system_composition_v1.slot2_paper_initial_funding_v1 import (

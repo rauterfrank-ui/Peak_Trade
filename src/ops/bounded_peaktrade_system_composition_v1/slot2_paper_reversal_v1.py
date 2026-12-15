@@ -5,9 +5,7 @@ from decimal import Decimal
 from hashlib import sha256
 import json
 
-from src.ops.full_core_live_path_composition_root_v1.fresh_pretrade_runtime_get_v1 import (
-    FreshPretradeGetTransportResultV1,
-)
+from src.ops.opening_funding_ws_v1 import restore_receipt
 
 from .slot2_paper_funding_v1 import FundingGet, FundingSelection
 from .zkp_paper_entry_v1 import current_paper_slot_capital_v1
@@ -49,7 +47,7 @@ def _read_capture(record):
     fields = record["receipt"]
     if sha256(raw).hexdigest() != fields["body_sha256"]:
         raise ValueError("SLOT2_REVERSAL_SOURCE_MISMATCH")
-    return FreshPretradeGetTransportResultV1(payload=json.loads(raw), **fields), raw
+    return restore_receipt(fields["pretrade_decision_id"].rpartition(":")[2], fields, raw), raw
 
 
 def _evidence(market):
@@ -86,8 +84,17 @@ def read_slot2_reversal_market_v1(plan, *, slot, session, policy, stamp):
     # Replay may see a finalized pair held over at rollover. Live admission
     # remains with the original market binder, including the previous-pair gate.
     market = bind_replay_candle_pair_v1(
-        receipts, slot=slot, policy=policy, observed_unix=proof["observed_unix"]
+        receipts,
+        slot=slot,
+        policy=policy,
+        observed_unix=proof["observed_unix"],
+        original_bodies={key: pair[1] for key, pair in captures.items()},
     )
+    if market.funding_deadline is not None and (
+        not market.observed_unix <= stamp <= market.funding_deadline
+        or stamp >= market.trade_deadline
+    ):
+        raise ValueError("PAPER_WS_EXPIRED_AT_DECISION")
     selection = None
     if "current_funding" in proof:
         from .slot5_paper_funding_v1 import Slot5FundingSelection

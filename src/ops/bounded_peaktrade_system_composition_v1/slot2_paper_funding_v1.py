@@ -1,4 +1,4 @@
-"""Session-local comparison of two original public funding GETs for ranked Paper lane 2."""
+"""Typed current funding and the separate session-local REST fallback history."""
 
 import json
 from dataclasses import dataclass
@@ -9,6 +9,7 @@ from src.ops.full_core_live_path_composition_root_v1.fresh_pretrade_runtime_get_
     FreshPretradeGetTransportResultV1,
 )
 
+from src.ops.opening_funding_ws_v1 import FundingPush, check_paper, restore_receipt
 from .paper_market_liquidity_v1 import _decimal, _one, _timestamp, validate_public_paper_sources_v1
 
 
@@ -23,12 +24,14 @@ _TERMS = (
 
 
 @dataclass(frozen=True)
-class FundingGet:
-    receipt: FreshPretradeGetTransportResultV1
+class FundingReading:
+    receipt: FreshPretradeGetTransportResultV1 | FundingPush
     body: bytes
 
     @property
     def received(self):
+        if isinstance(self.receipt, FundingPush):
+            return self.receipt.received
         return datetime.fromisoformat(
             self.receipt.acquired_at_utc.replace("Z", "+00:00")
         ).timestamp()
@@ -59,6 +62,9 @@ class FundingGet:
             or json.loads(self.body) != self.receipt.payload
         ):
             raise ValueError("SLOT2_FUNDING_CAPTURE_MISMATCH")
+        if isinstance(self.receipt, FundingPush):
+            self.receipt.validate(check_paper(self.receipt, slot, session), capture, self.body, now)
+            return
         validate_public_paper_sources_v1(
             {"funding": self.receipt},
             queries={"funding": ("/api/v5/public/funding-rate", {"instId": slot.native_id})},
@@ -70,6 +76,16 @@ class FundingGet:
 
     def reference(self):
         return dict(
+            **(
+                {
+                    "source": "WEBSOCKET",
+                    "generation": self.receipt.generation,
+                    "known_at": self.receipt.known,
+                    "scope": self.receipt.scope,
+                }
+                if isinstance(self.receipt, FundingPush)
+                else {}
+            ),
             request_id=self.receipt.pretrade_decision_id,
             body_sha256=self.receipt.body_sha256,
             acquired_at_utc=self.receipt.acquired_at_utc,
@@ -79,6 +95,15 @@ class FundingGet:
                 for key in (*_TERMS, "fundingRate", "minFundingRate", "maxFundingRate")
             },
         )
+
+
+@dataclass(frozen=True)
+class FundingGet(FundingReading):
+    """Only REST observations participate in the legacy GET selection and cache."""
+
+    def __post_init__(self):
+        if isinstance(self.receipt, FundingPush):
+            raise ValueError("PAPER_PUSH_IS_NOT_GET")
 
 
 @dataclass(frozen=True)
@@ -135,6 +160,7 @@ class Slot2FundingReader:
     def restore(self, root, now):
         """Rebuild the recent session context from its original GET receipts under the driver lock."""
         recent = []
+        last_push_through = None
         initial = root.with_name(root.name + "-inputs")
         for manifest in (initial / "receipts.json", *(root / "public").glob("*/receipts.json")):
             if not manifest.is_file():
@@ -161,16 +187,38 @@ class Slot2FundingReader:
             ):
                 raise ValueError("SLOT2_FUNDING_ARCHIVE_SCOPE_MISMATCH")
             body = path.read_bytes()
-            get = FundingGet(
-                FreshPretradeGetTransportResultV1(payload=json.loads(body), **meta), body
-            )
+            source = restore_receipt("funding", meta, body)
+            if isinstance(source, FundingPush):
+                # A push clears the REST cache in choose(). Honour the same boundary
+                # on cold replay, even when the push served several captures.
+                source.validate(
+                    check_paper(source, self.slot, self.session), expected, body, source.known
+                )
+                mark = datetime.fromisoformat(
+                    records["mark"]["acquired_at_utc"].replace("Z", "+00:00")
+                )
+                if mark.utcoffset() is None or max(mark.timestamp(), source.known) > now:
+                    raise ValueError("SLOT2_FUNDING_ARCHIVE_SCOPE_MISMATCH")
+                last_push_through = max(last_push_through or 0, mark.timestamp(), source.known)
+                continue
+            get = FundingGet(source, body)
             get.validate(self.session, self.slot, now, expected + ":mark")
             recent.append(get)
+        if last_push_through is not None:
+            self.latest = None
+            recent = [r for r in recent if r.received > last_push_through]
         for get in sorted(recent, key=lambda source: source.received):
             self._select(get, now)
 
     def choose(self, observations, bodies, now):
         receipt = observations["funding"]
+        if isinstance(receipt, FundingPush):
+            current = FundingReading(receipt, bodies["funding"])
+            current.validate(
+                self.session, self.slot, now, observations["mark"].pretrade_decision_id
+            )
+            self.latest = None
+            return None
         current = FundingGet(receipt, bodies["funding"])
         current.validate(self.session, self.slot, now, observations["mark"].pretrade_decision_id)
         return self._select(current, now)

@@ -1,4 +1,4 @@
-"""Private to Paper 5. Public OKX pushes are hints, never money, orders or GETs."""
+"""Public Paper 5 funding. Validated session pushes and independent REST fallback."""
 
 from contextlib import closing, contextmanager, suppress
 from decimal import Decimal
@@ -165,6 +165,7 @@ def _hint(raw, arg, kind, received):
     require(
         message.get("arg") == arg
         and "event" not in message
+        and message.get("action", "snapshot") == "snapshot"
         and "code" not in message
         and type(message.get("data")) is list
         and len(message["data"]) == 1,
@@ -250,10 +251,11 @@ def _verify_hint(folder, scope, hint, used):
         and used <= expiry == hint["expires_ns"],
         "SLOT5_WS_ATTRIBUTION",
     )
+    return sub, event
 
 
 class FundingHints:
-    """One subscription. Only a readback-verified hint can reach the consumer."""
+    """One generation, with durable acknowledgement and original exchange frames."""
 
     def __init__(self, root, config, slot, phase):
         self.scope = _scope(root, config, slot, phase)
@@ -292,6 +294,7 @@ class FundingHints:
         response = _decode(raw)
         require(
             response.get("event") == "subscribe"
+            and "data" not in response
             and response.get("id") == self.generation
             and response.get("arg") == self.arg
             and "code" not in response
@@ -309,11 +312,15 @@ class FundingHints:
                 raw=raw,
             ),
         )
+        self.connection = response["connId"]
         self.ack_at = received
 
     def _push(self, raw, received):
         require(
             self.ack and received >= self.ack_at and not self.stop.is_set(), "SLOT5_WS_NOT_CURRENT"
+        )
+        require(
+            _decode(raw).get("connId", self.connection) == self.connection, "SLOT5_WS_CONNECTION"
         )
         stamp, expires = _hint(raw, self.arg, self.scope["kind"], received)
         if stamp < self.high:
@@ -504,7 +511,7 @@ def wait_for_retry(hints, rejected, guard, clock, sleep, timer):
 
 
 class ObservedReader:
-    """Compare a coalesced hint with an original session GET. Never replace reader state."""
+    """Supply the current verified push and keep GET fallback history separate."""
 
     def __init__(self, reader, hints):
         self.reader, self.hints = reader, hints
@@ -531,8 +538,18 @@ class ObservedReader:
         require(root == self.hints.root, "SLOT5_WS_RESTORE")
         return self.reader.restore(root, now)
 
+    def current_push(self, label, clock):
+        from src.ops.opening_funding_ws_v1 import active_paper
+
+        require(isinstance(self.hints, FundingHints), "PAPER_WS_READER_REQUIRED")
+        return active_paper(self, label, clock, _verify_hint)
+
     def choose(self, observations, bodies, now):
+        from src.ops.opening_funding_ws_v1 import FundingPush
+
         selected = self.reader.choose(observations, bodies, now)
+        if isinstance(observations["funding"], FundingPush):
+            return selected
         # Compare with the GET that actually arrived, even when the owner
         # subsequently prefers an earlier GET. Never report a WS fill or cost.
         if self.hints.pending is not None and not self.hints.stop.is_set():

@@ -10,6 +10,7 @@ from decimal import Decimal
 from time import time
 
 from src.ops.bounded_peaktrade_system_composition_v1.paper_market_liquidity_v1 import (
+    validate_public_paper_sources_v1 as validate_public_paper_sources_v1,
     PaperBookV1,
     PaperLiquidityPolicyV1,
     PaperLiquiditySnapshotV1,
@@ -20,7 +21,6 @@ from src.ops.bounded_peaktrade_system_composition_v1.paper_market_liquidity_v1 i
     _timestamp,
     collect_public_paper_sources_v1,
     load_paper_liquidity_policy_v1 as load_paper_liquidity_policy_v1,
-    validate_public_paper_sources_v1,
 )
 
 from .slot2_paper_funding_v1 import FundingAdmissionError, FundingSelection
@@ -209,6 +209,15 @@ class ZkpPaperMarketV1:
     venue_minimum: Decimal | None = None
     funding_selection: FundingSelection | None = None
 
+    @property
+    def funding_deadline(self):
+        from src.ops.opening_funding_ws_v1 import FundingPush
+
+        if self.funding_selection:
+            return self.funding_selection.deadline
+        receipt = (self.source_observations or {}).get("funding")
+        return receipt.deadline if isinstance(receipt, FundingPush) else None
+
     def funding_evidence(self):
         return (
             {"funding_selection": self.funding_selection.evidence()}
@@ -389,6 +398,8 @@ def collect_zkp_paper_market_v1(
         queries=zkp_public_queries_v1(policy.adv_days, slot=slot),
         capture_id=capture_id,
         retain=retained,
+        funding_reader=funding_reader,
+        clock=clock,
     )
     return bind_zkp_paper_market_v1(
         observations,
@@ -435,14 +446,14 @@ def bind_zkp_paper_market_v1(
     return replace(market, funding_selection=selection) if selection else market
 
 
-def bind_replay_candle_pair_v1(observations, *, policy, observed_unix, slot):
+def bind_replay_candle_pair_v1(observations, *, policy, observed_unix, slot, original_bodies=None):
     """Allow one previous finalized pair while the replay awaits the next pair."""
     return _bind_paper_market(
         observations,
         policy=policy,
         observed_unix=observed_unix,
         slot=slot,
-        original_bodies=None,
+        original_bodies=original_bodies,
         candle_age_limit=120,
     )
 
@@ -461,8 +472,21 @@ def _bind_paper_market(
     candle_age_limit,
     previous_market=None,
 ):
-    payloads, acquired, hashes = validate_public_paper_sources_v1(
+    from src.ops.opening_funding_ws_v1 import FundingPush, check_paper, validate_sources
+
+    push = observations.get("funding")
+    extra = {}
+    if isinstance(push, FundingPush):
+        label = observations["mark"].pretrade_decision_id.removesuffix(":mark")
+        session = label.rpartition(":")[0]
+        if not original_bodies or observations["mark"].pretrade_decision_id != label + ":mark":
+            raise ValueError("PAPER_WS_MARK_REQUIRED")
+        extra = dict(
+            body=original_bodies["funding"], expected=check_paper(push, slot, session), label=label
+        )
+    payloads, acquired, hashes = validate_sources(
         observations,
+        **extra,
         queries=zkp_public_queries_v1(policy.adv_days, slot=slot),
         observed_unix=observed_unix,
     )

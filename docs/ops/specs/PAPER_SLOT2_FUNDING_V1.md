@@ -7,6 +7,17 @@ runtime_authorization_effect: NONE
 
 # Paper Slot 2 · Funding vor dem Start und während der Sitzung
 
+## Funding im geplanten Lauf ab dem lokalen Stand vom 15.12.2026
+
+Paper 2 verwendet einen gültigen WebSocket-Satz vor dem Start, bei der ersten Marktaufnahme und bei laufenden Entscheidungen. REST bleibt der Rückfall. Die Abrechnung nutzt die Historie.
+Die [Regeln für die vier Slots](../runbooks/SCHEDULED_TEST_SLOTS_V1.md)
+beschreiben Zeitgrenzen, Originalbelege und die Prüfung. Dieser Quellstand
+erteilt keine Betriebsfreigabe. Frühere Angaben zum Vorrang der GETs oder
+zur rein beobachtenden Rolle des Funding-Kanals gelten für den jeweiligen
+damaligen Stand.
+
+## Bisheriger Entwicklungsstand
+
 **Phase 3C, Offline-Stand vom 15.12.2026.** Ausgangsstand für 3C ist Main
 `f66d35b5445dbc75df947aa33b17b139e85dff25` mit den Phasen 3A und 3B.
 Diese Spezifikation beschreibt

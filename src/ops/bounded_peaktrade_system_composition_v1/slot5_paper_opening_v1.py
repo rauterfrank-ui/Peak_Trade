@@ -7,13 +7,12 @@ from pathlib import Path
 import re
 
 from src.ops.exit_policy_producer_binding_v1.models_v1 import canonical_digest_v1
-from src.ops.full_core_live_path_composition_root_v1.fresh_pretrade_runtime_get_v1 import (
-    FreshPretradeGetTransportResultV1,
-)
+from src.ops.opening_funding_ws_v1 import FundingPush, restore_receipt, scope
 from src.ops.single_selected_future_runtime_binding_v1.constants_v1 import BINDING_RESULT_FILENAME
 from .paper_account_opening_v1 import read_paper_opening_receipt_v1
 from .paper_market_liquidity_v1 import _decimal, _timestamp
-from .slot5_paper_funding_v1 import FundingGet, Slot5FundingReader, PIN as RECEIPTS, PROOF
+from .slot2_paper_funding_v1 import FundingReading
+from .slot5_paper_funding_v1 import Slot5FundingReader, PIN as RECEIPTS, PROOF
 from .zkp_paper_market_v1 import (
     bind_zkp_paper_market_v1,
     load_paper_liquidity_policy_v1,
@@ -85,7 +84,7 @@ def _packet(folder, label, slot, policy):
         )
         body = _read(path)
         _require(sha256(body).hexdigest() == meta["body_sha256"], "SLOT5_FUNDING_BODY_CHANGED")
-        receipts[name] = FreshPretradeGetTransportResultV1(payload=json.loads(body), **meta)
+        receipts[name] = restore_receipt(name, meta, body)
         bodies[name] = body
     return receipts, bodies, sha256(raw).hexdigest()
 
@@ -138,7 +137,9 @@ def read_prepared(root, cfg, slot, policy):
         and not (folder / "funding-rejected.json").is_symlink(),
         "SLOT5_FUNDING_REJECTED_CAPTURE",
     )
-    prior = FundingGet(receipts["funding"], bodies["funding"])
+    if isinstance(receipts["funding"], FundingPush):
+        receipts["funding"].validate(scope(cfg, slot.instrument_type), label, bodies["funding"], at)
+    prior = FundingReading(receipts["funding"], bodies["funding"])
     prior.validate(root.name, slot, at, label + ":mark")
     check_terms(prior, at)
     _require(not stale_at(prior, at), "SLOT5_FUNDING_PREPARATION_EXPIRED")
@@ -153,6 +154,10 @@ def _replay(root, cfg, slot, policy, now):
     reader.prepare_initial(root, cfg)
     folder = root.with_name(root.name + "-inputs")
     receipts, bodies, digest = _packet(folder, root.name + ":0", slot, policy)
+    if isinstance(receipts["funding"], FundingPush):
+        receipts["funding"].validate(
+            scope(cfg, slot.instrument_type), root.name + ":0", bodies["funding"], now
+        )
     market = bind_zkp_paper_market_v1(
         receipts,
         slot=slot,
@@ -165,7 +170,7 @@ def _replay(root, cfg, slot, policy, now):
         observed_unix=now,
         inputs_sha256=digest,
         prepared=cfg["paper_account_opening"][PIN],
-        current=FundingGet(receipts["funding"], bodies["funding"]).reference(),
+        current=FundingReading(receipts["funding"], bodies["funding"]).reference(),
         funding_sha256=market.source_hashes["funding"],
         mark_sha256=market.source_hashes["mark"],
         **market.funding_evidence(),
@@ -188,7 +193,7 @@ def require_fresh(market, now):
         _require(not stale_at(selected.selected, now), "SLOT5_FUNDING_EXPIRED")
         selected.validate(market.slot, now, market.source_observations["mark"].pretrade_decision_id)
     else:
-        current = FundingGet(
+        current = FundingReading(
             market.source_observations["funding"], market.original_bodies["funding"]
         )
         check_terms(current, now)

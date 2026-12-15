@@ -249,7 +249,7 @@ def _slot2_opening_quantity_cap(market, sizing, fill_side, proposed):
 def paper_fill_fresh_v1(market, now):
     return (
         market.observed_unix <= now < market.trade_deadline
-        and (market.funding_selection is None or now <= market.funding_selection.deadline)
+        and (market.funding_deadline is None or now <= market.funding_deadline)
         and classify_live_mark_price_freshness_v1(
             age_seconds=now - market.market_event_unix
         ).publishable

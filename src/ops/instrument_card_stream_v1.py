@@ -146,8 +146,8 @@ def market_values_v1(market):
 
 def _source_deadline(market):
     limits = [market.trade_deadline]
-    if market.funding_selection:
-        limits.append(market.funding_selection.deadline)
+    if market.funding_deadline is not None:
+        limits.append(market.funding_deadline)
     for label in ("mark", "book", "index", "usdc-index", "ticker", "open-interest"):
         receipt = market.source_observations[label]
         age = float(
@@ -355,6 +355,13 @@ class InstrumentCardStreamV1:
 
     def update_v1(self, market, *, now):
         try:
+            from src.ops.opening_funding_ws_v1 import FundingPush
+
+            source = (market.source_observations or {}).get("funding")
+            if isinstance(source, FundingPush) and (
+                self.source_mode != "PAPER" or source.scope["session"] != self.session_id
+            ):
+                raise ValueError("PAPER_WS_SESSION_MISMATCH")
             if market.funding_selection and (
                 self.source_mode != "PAPER" or market.funding_selection.session != self.session_id
             ):

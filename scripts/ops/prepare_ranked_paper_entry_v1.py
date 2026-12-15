@@ -46,15 +46,15 @@ from src.ops.peak_trade_public_market_data_runtime_v1.freshness_v1 import (
 from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_market_v1 import _fresh
 
 
-def _capture(policy, *, label, output, slot):
+def _capture(policy, *, label, output, slot, push=None):
     if slot.lane_id == "LANE_2" and not slot.delivery_future and ":slot2-v1-opening-" in label:
         from scripts.ops.slot2_paper_preparation_v1 import capture_slot2
 
-        return capture_slot2(policy, label=label, output=output, slot=slot)
+        return capture_slot2(policy, label=label, output=output, slot=slot, push=push)
     if slot.lane_id == "LANE_5" and not slot.delivery_future and ":slot5-opening-" in label:
         from scripts.ops.slot5_paper_preparation_v1 import capture_slot5
 
-        return capture_slot5(policy, label=label, output=output, slot=slot)
+        return capture_slot5(policy, label=label, output=output, slot=slot, push=push)
     return _capture_market(policy, label=label, output=output, slot=slot)
 
 

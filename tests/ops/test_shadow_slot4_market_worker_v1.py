@@ -346,6 +346,27 @@ def test_stalled_start_has_no_market_window_or_get(local, monkeypatch):
     assert owner.process is None
 
 
+def test_stalled_replacement_after_capture_expiry(local, monkeypatch):
+    b, e, t = local
+    monkeypatch.setattr(worker, "_serve", _echo)
+    with worker.market_scope(b, e) as owner:
+        w = ready_window(owner, t)
+        first = owner.generation
+        assert w.get(t, "index", "test", "first", lambda: 1) == "first"
+        w.close()  # Incomplete capture retires this process.
+        assert owner.process is owner.pipe is None
+        monkeypatch.setattr(worker, "_serve", _silent)
+        output = owner.root / uuid4().hex
+        with pytest.raises(worker.WorkerStarting):
+            owner.window(b.assignment, output, t)
+        assert owner.generation != first
+        monkeypatch.setattr(worker, "monotonic", lambda: owner.started + worker.STARTUP_SECONDS)
+        with pytest.raises(worker.WorkerUnavailable, match="SHADOW_SLOT4_WORKER_START_TIMEOUT"):
+            owner.window(b.assignment, output, t)
+        assert not output.exists() and owner.sequence == 0 and owner.active is None
+    assert owner.process is None and worker._ACTIVE.get() is None
+
+
 def test_stop_during_boot_never_dispatches(local, monkeypatch):
     b, e, t = local
     monkeypatch.setattr(worker, "_serve", _silent)

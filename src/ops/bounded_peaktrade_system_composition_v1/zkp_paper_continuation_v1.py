@@ -675,7 +675,7 @@ class ZkpPaperContinuationV1:
             ):
                 raise ValueError("ZKP_PAPER_REOPEN_REQUIRED")
             self._recover_required = True
-            if market.funding_selection and clock() > market.funding_selection.deadline:
+            if market.funding_deadline is not None and clock() > market.funding_deadline:
                 self._recover_required = False
                 raise ValueError("SLOT2_FUNDING_EXPIRED_AT_DECISION")
             result = self._step(market, clock)

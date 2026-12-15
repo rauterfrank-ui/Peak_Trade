@@ -87,7 +87,7 @@ def test_period_boundaries_and_negative_rate():
         terms(row(fundingTime=ms(1)), NATIVE, "SWAP", NOW, NOW + 1)
 
 
-@pytest.mark.parametrize("fault", ["stale", "foreign", "session", "valid"])
+@pytest.mark.parametrize("fault", ["stale", "foreign", "session", "valid", "push", "fallback"])
 def test_one_funding_get_first_or_no_contact(tmp_path, monkeypatch, fault):
     slot = binding().assignment
     cfg = dict(
@@ -132,6 +132,34 @@ def test_one_funding_get_first_or_no_contact(tmp_path, monkeypatch, fault):
     monkeypatch.setattr(
         preflight, "FullCoreProductiveReadOnlyGetTransportV1", lambda **kw: Transport()
     )
+    if fault in ("push", "fallback"):
+        from tests.ops.test_scheduled_funding_source_v1 import install
+
+        cfg.update(
+            session_id="scheduled-123-s1",
+            n5_source=dict(
+                repository_sha="a" * 40, transition_id="transition", selection_digest="b" * 64
+            ),
+        )
+        slot.independent_shadow_session = cfg["session_id"]
+        (tmp_path / "slot.json").write_text(json.dumps(cfg))
+        sock = install(
+            monkeypatch, row(fundingRate="0.002", ts=ms(-181 if fault == "fallback" else 0))
+        )
+
+        def assess(cfg, slot, payloads, *args, **kwargs):
+            assert payloads["funding"]["data"][0]["fundingRate"] == (
+                "0.002" if fault == "push" else "0.001"
+            )
+            return dict(eligible=True)
+
+        monkeypatch.setattr(preflight, "assess", assess)
+        folder = tmp_path / "public-facts"
+        assert preflight.preflight(cfg, slot, folder, lambda: NOW, funding_websocket=True)
+        assert sock.closed and ("funding" in calls) == (fault == "fallback")
+        record = json.loads((folder / "receipts.json").read_bytes())["funding"]
+        assert ("generation" in record) == (fault == "push")
+        return
     if fault == "valid":
         monkeypatch.setattr(preflight, "assess", lambda *a, **k: dict(eligible=True))
         assert preflight.preflight(cfg, slot, tmp_path, lambda: NOW)

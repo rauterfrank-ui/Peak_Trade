@@ -14,7 +14,11 @@ from src.ops.bounded_peaktrade_system_composition_v1.paper_market_liquidity_v1 i
     collect_public_paper_sources_v1,
     retain_public_paper_sources_v1,
 )
-from src.ops.bounded_peaktrade_system_composition_v1.slot5_paper_funding_v1 import FundingGet
+from src.ops.bounded_peaktrade_system_composition_v1.slot2_paper_funding_v1 import (
+    FundingReading,
+    FundingGet as FundingGet,
+)
+from src.ops import opening_funding_ws_v1 as stream
 from src.ops.bounded_peaktrade_system_composition_v1.slot5_paper_opening_v1 import (
     check_terms,
     stale_at,
@@ -79,7 +83,7 @@ def _readback(folder, label, observations, bodies):
         )
 
 
-def capture_slot5(policy, *, label, output, slot):
+def capture_slot5(policy, *, label, output, slot, push=None):
     _session(slot, label)
     queries = zkp_public_queries_v1(policy.adv_days, slot=slot)
     transport = FullCoreProductiveReadOnlyGetTransportV1(
@@ -98,8 +102,14 @@ def capture_slot5(policy, *, label, output, slot):
                 transport, queries=part, capture_id=label, retain=archive
             )
 
-        observations = collect({"funding": queries.pop("funding")})
-        funding = FundingGet(observations["funding"], bodies["funding"])
+        route = queries.pop("funding")
+        if push is None:
+            observations = collect({"funding": route})
+        else:
+            receipt, body = push
+            archive("funding", receipt, body)
+            observations = {"funding": receipt}
+        funding = FundingReading(observations["funding"], bodies["funding"])
         now = time()
         try:
             check_funding(funding, slot, label, now)
@@ -183,8 +193,19 @@ class Slot5Opening:
 
                 decision_digest = save_retry(output, retry, label)
                 self.guard(extra=True)
+            extra = {}
+            if (
+                attempt == 1
+                and self.target.parent == stream.RECEIVER
+                and self.target.name.startswith("scheduled-")
+            ):
+                push = stream.before_open(
+                    self.config, self.slot.instrument_type, label, output, self.clock, self.guard
+                )
+                if push:
+                    extra["push"] = push
             try:
-                market = capture(policy, label=label, output=output, slot=self.slot)
+                market = capture(policy, label=label, output=output, slot=self.slot, **extra)
             except StaleFunding:
                 if attempt == 2:
                     raise
@@ -210,4 +231,6 @@ class Slot5Opening:
         _readback(output, label, observations, bodies)
         now = self.guard()
         require(market.observed_unix <= now, "SLOT5_OPENING_CLOCK_ROLLBACK")
-        check_funding(FundingGet(observations["funding"], bodies["funding"]), self.slot, label, now)
+        check_funding(
+            FundingReading(observations["funding"], bodies["funding"]), self.slot, label, now
+        )

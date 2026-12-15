@@ -158,6 +158,7 @@ class FundingProbe:
         self.thread = self.socket = self.sample = None
         self.status = "NO_CAPTURE"
         self.pair = None
+        self.primed = False
 
     def _receive(self):
         try:
@@ -212,7 +213,9 @@ class FundingProbe:
             == self.evidence.parent / "swap-public-facts" / self.bound.session
             and path.name == "receipts.json"
         )
-        if self.thread is None:
+        if receipt.get("source") == "WEBSOCKET" or (self.primed and self.sample is None):
+            return
+        if self.thread is None and not self.primed:
             self.thread = Thread(target=self._receive, daemon=True, name="shadow4-funding-sample")
             self.thread.start()
             return
@@ -252,6 +255,46 @@ class FundingProbe:
                 self.status = verify_comparison(self.bound, self.evidence, self.path)
                 return
         immutable_json_v1(self.path, dict(identity=self.identity, status=self.status))
+
+
+def first_funding(bound, output, transport):
+    """Only on the first authorized, ready worker. No contact while booting or replaying."""
+    probe = _ACTIVE.get()
+    if probe is None or probe.primed or not bound.session.startswith("scheduled-"):
+        return None
+    from src.ops import opening_funding_ws_v1 as stream
+
+    _require(
+        probe.bound is bound
+        and ranked_shadow_scope_v1() is bound
+        and transport.opened
+        and output.parent == probe.evidence.parent / "swap-public-facts" / bound.session
+    )
+    probe.primed = True
+
+    def guard():
+        bound.check_generation()
+        bound.assignment.require_current_v1(time())
+        _require(transport.opened and _identity(bound) == probe.identity)
+
+    guard()
+    config = json.loads(bound.path.read_bytes())
+    pair = stream.before_open(
+        config, probe.identity["kind"], bound.session + ":" + output.name, output, time, guard
+    )
+    if pair:
+        push, body = pair
+        probe.sample = dict(
+            ack=push.ack,
+            ack_at=push.ack_at,
+            generation=push.generation,
+            push=body.decode(),
+            push_at=push.received,
+        )
+        probe.status = "NO_SUBSEQUENT_GET"
+    else:
+        probe.status = "NO_VALID_PUSH"
+    return pair
 
 
 def observe_capture(slot, market, transport, receipt):
