@@ -730,6 +730,39 @@ def _run_research(
         )
 
 
+def _research_step(routes, stage, **kwargs):
+    """Gate scheduled Meta before native execution and check the actual consumer.
+
+    The native owner reopens its own immutable inputs. It receives neither an
+    alternative policy nor an extra request. Unscheduled sessions are unchanged.
+    """
+    if routes is None or not (kwargs["prior_artifact_ids"] or kwargs.get("campaign_history")):
+        return run_native_research_session_step_v1(**kwargs)
+    from src.experiments.canonical_research_result_to_meta_input_v1 import (
+        build_meta_learning_from_research_results_v1,
+    )
+    from src.experiments.scheduled_learning_feedback_v1 import research_choice
+
+    inputs = [
+        *kwargs.get("campaign_history", ()),
+        *(kwargs["archive"].get(k).next_meta_input for k in kwargs["prior_artifact_ids"]),
+    ]
+    binding = build_meta_learning_from_research_results_v1(
+        inputs,
+        created_at=kwargs["meta_created_at"],
+        policy=kwargs["meta_policy"],
+        compatibility_contract=kwargs["provider"].context.compatibility_contract,
+        offline_pair_receipt=kwargs.get("offline_pair_receipt"),
+    )
+    routes[stage] = research_choice(binding, kwargs["search_request"])
+    step = run_native_research_session_step_v1(**kwargs)
+    if not step.feedback_record or canonical_record_payload_v1(
+        step.feedback_record["meta_input_binding"]
+    ) != canonical_record_payload_v1(binding):
+        raise ValueError("SCHEDULED_META_CONSUMER_MISMATCH")
+    return step
+
+
 def _execute(
     workspace,
     bound,
@@ -792,7 +825,10 @@ def _execute(
         "evidence_source_class": request.evidence_source_class,
         "campaign_regions": campaign_regions,
     }
-    first = run_native_research_session_step_v1(
+    routes = {} if "scheduled_spread" in bound else None
+    first = _research_step(
+        routes,
+        "FIRST",
         search_request=first_search,
         provider=provider,
         prior_artifact_ids=(),
@@ -831,13 +867,17 @@ def _execute(
         "status": "FIRST_SEARCH_EXHAUSTED",
         "authority": "NONE",
     }
+    if routes is not None:
+        result["scheduled_routes"] = routes
     if follow_up_times is not None:
         result["follow_up"] = None
     if campaign_history:
         result["campaign_meta_feedback"] = canonical_record_payload_v1(first.feedback_record)
     if first.artifact_id is not None:
         artifact_ids = (first.artifact_id,)
-        second = run_native_research_session_step_v1(
+        second = _research_step(
+            routes,
+            "NEXT",
             search_request=next_search,
             provider=replace(
                 provider, context=replace(context, created_at=request.times.next_measurement)
@@ -882,6 +922,7 @@ def _execute(
                     search=next_search,
                     provider=provider,
                     step_args=step_args,
+                    routes=routes,
                 )
                 if evaluation["mechanism_status"] == "INCOMPLETE":
                     result["status"] = "MECHANISM_INCOMPLETE"
@@ -902,6 +943,7 @@ def _run_follow_up(
     search,
     provider,
     step_args,
+    routes=None,
     spread=None,
 ):
     # The replay owner supplies this verdict only after verifying the saved receipt
@@ -936,7 +978,9 @@ def _run_follow_up(
         prior = ()
         times = ResearchFollowUpTimesV1(**receipt["times"])
         extra["spread_return"] = receipt
-    step = run_native_research_session_step_v1(
+    step = _research_step(
+        routes,
+        "FOLLOW_UP",
         search_request=replace(search, created_at=times.search),
         provider=replace(provider, context=replace(provider.context, created_at=times.measurement)),
         prior_artifact_ids=prior,

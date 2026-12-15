@@ -389,6 +389,20 @@ def _series(revision, run_id, *, research=False):
             slots[str(slot)] = _slot(run, slot, report["slots"][str(slot)], research=research)
         except Exception as exc:
             slots[str(slot)] = [dict(status="BLOCKED", reason=host.reason(exc))]
+    if research:
+        for key, results in slots.items():
+            if not results or any(r["status"] != "RESEARCH_VERIFIED" for r in results):
+                continue
+            try:
+                from scripts.ops.scheduled_learning_economics_v1 import supplement
+
+                summary = supplement(
+                    BASE, STORE, APPROVAL, run, int(key), report["slots"][key], results
+                )
+            except Exception as exc:
+                summary = dict(status="UNAVAILABLE", reason=host.reason(exc))
+            for result in results:
+                result["economics_study"] = summary
     return slots
 
 

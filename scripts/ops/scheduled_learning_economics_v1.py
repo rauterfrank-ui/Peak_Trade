@@ -1,0 +1,248 @@
+"""Optional A research consumer. Never publishes to B or changes a learning admission."""
+
+import re
+import time
+
+from scripts.ops import admit_slot_economics_v1 as b
+from scripts.ops.scheduled_test_slots_v1.journal import Run, require
+from src.experiments import scheduled_economics_study_v1 as study
+from src.experiments.canonical_research_prepared_execution_v1 import digest_v1, publish_v1, read_v1
+from src.experiments.scheduled_learning_continuation_v1 import _sample, _utc
+from src.ops.nonlive_write_paths_v1 import require_nonlive_write_paths_v1
+
+NAME = "economics-study-v1.json"
+
+
+def _paths(base, store, approval):
+    b._paths()
+    require(
+        base == b.SOURCE
+        and store == b.STATE / "scheduled-learning-v1"
+        and store.resolve() == store
+        and approval == b.APPROVAL
+        and not (store / "PAUSE").is_symlink()
+        and not (store / "PAUSE").exists(),
+        "STUDY_UNBOUND",
+    )
+
+
+def _projection(run, slot):
+    """Replay the B owner against the same immutable originals, with no capital child."""
+    b._require_budget()
+    jobs, deadline = b._source_jobs(run)
+    now = b.time.time()
+    case = b._collect(run, slot, jobs[slot], deadline, now)
+    packet = case["packet"]
+    expected = dict(
+        branch_id=b.BRANCH,
+        contract_version=5 if slot in (1, 4) else 4,
+        run=run.identity(),
+        slot=slot,
+        session=run.session(slot),
+        purpose=b.ROLES[slot],
+        surface=b.SURFACES[slot],
+    )
+    require(
+        packet["identity"] == expected
+        and case["key"] == b.digest(expected)
+        and packet["authority"] == "NONE"
+        and packet["scope"] == "OFFLINE_SOURCE_ONLY"
+        and packet["revision"] == run.sha
+        and case["content_digest"] == b.digest(packet)
+        and run.created <= packet["source"]["started_at"] <= packet["returned_at"] <= now,
+        "STUDY_SOURCE",
+    )
+    path = b.STORE / run.session(slot) / (case["key"] + ".json")
+    require(path.resolve() == path, "STUDY_B_REDIRECT")
+    if path.exists():
+        receipt = b.source._read(path)
+        require(
+            receipt["receipt_digest"]
+            == b.digest({k: v for k, v in receipt.items() if k != "receipt_digest"})
+            and all(receipt[k] == v for k, v in case.items())
+            and 1 <= receipt["first_attempt_seen"] <= run.attempt
+            and packet["returned_at"] <= receipt["known_at_unix"] <= b.time.time(),
+            "STUDY_B_CONFLICT",
+        )
+    return case
+
+
+def _read(path):
+    return read_v1(b.source._regular(path))
+
+
+def _batch(store, run, slot, keys, results=None):
+    case = _projection(run, slot)
+    packet = case["packet"]
+    count = 1 if slot in (1, 4) else len(packet["source"]["episodes"])
+    require(len(keys) == len(set(keys)) == count, "STUDY_INCOMPLETE")
+    rows = []
+    end = packet["returned_at"]
+    for i, key in enumerate(keys):
+        require(re.fullmatch("[0-9a-f]{64}", key), "STUDY_PATH")
+        work = store / run.session(slot) / key / "research"
+        sample = _sample(work)
+        evidence = sample["learning_digest"]
+        require(re.fullmatch("[0-9a-f]{64}", evidence), "STUDY_EVIDENCE")
+        data = _read(work / "core/observation.json")
+        chain = _read(work / "chain.json")
+        done = _read(work / "completed" / (evidence + ".json"))
+        require(
+            chain["status"] == "MECHANISM_PASS"
+            and chain["authority"] == "NONE"
+            and chain["productive_apply_authorized"] is False
+            and chain["learning_digest"] == done["learning_digest"] == evidence
+            and chain["core_observation"] == done["core_observation"]
+            and chain["decision_event_ref"] == sample["decision"]
+            and (
+                results is None
+                or (
+                    results[i]["learning_digest"] == evidence
+                    and results[i]["core_observation"] == chain["core_observation"]
+                )
+            )
+            and run.created <= _utc(sample["decision_at"]).timestamp() <= packet["returned_at"]
+            and _utc(sample["known_at"])
+            <= _utc(sample["created_at"])
+            <= _utc(done["completed_utc"]),
+            "STUDY_A_CONFLICT",
+        )
+        end = max(end, _utc(done["completed_utc"]).timestamp())
+        row = study.observation(data, sample, packet)
+        rows.append(dict(**row, chain_digest=digest_v1(chain)))
+    require(len({row["source"] for row in rows}) == count, "STUDY_DUPLICATE")
+    return dict(
+        slot=slot,
+        session=run.session(slot),
+        revision=run.sha,
+        created=run.created,
+        attempt=run.attempt,
+        keys=keys,
+        instrument=packet["instrument"],
+        native=packet["native"],
+        b_projection=case["content_digest"],
+        completed=end,
+        rows=rows,
+    )
+
+
+def _history(store, run, slot, cutoff):
+    # Only the development lane is even opened. Never refit on the validation lane.
+    lane = study.DEVELOPMENT[slot]
+    prior = []
+    for path in sorted(store.glob(f"scheduled-*-s{lane}/{NAME}")):
+        session = path.parent.name
+        match = re.fullmatch(rf"scheduled-([0-9]+)-s{lane}", session)
+        require(match, "STUDY_PATH")
+        if session == run.session(lane):
+            continue
+        item = _read(path)
+        batch = item["batch"]
+        if item["frozen_at"] >= cutoff or batch["revision"] != run.sha:
+            continue
+        origin = Run(int(match[1]), run.sha, batch["created"], batch["attempt"])
+        require(
+            item["schema"] == "scheduled_economics_study.v1"
+            and item["authority"] == "NONE"
+            and item["role"] == b.ROLES[lane]
+            and item["productive_apply_authorized"] is False
+            and item["action"] == "HOLD"
+            and item["independent_quality_proven"] is False
+            and batch["slot"] == lane
+            and batch["session"] == session
+            and batch["created"] <= batch["completed"] <= item["frozen_at"]
+            and batch == _batch(store, origin, lane, batch["keys"]),
+            "STUDY_HISTORY_CHANGED",
+        )
+        prior.append(item)
+    ordered = sorted(prior, key=lambda x: x["frozen_at"])
+    require(len({x["frozen_at"] for x in ordered}) == len(ordered), "STUDY_AMBIGUOUS_FREEZE")
+    return ordered
+
+
+def _result(batch, prior):
+    slot = batch["slot"]
+    batches = [item["batch"] for item in prior]
+    pins = [dict(session=item["batch"]["session"], digest=digest_v1(item)) for item in prior]
+    # Prior receipts may have arrived after the current run began. Only
+    # parameters that were frozen beforehand can be tested on this observation.
+    eligible = [x for x in prior if x["frozen_at"] < batch["created"]]
+    frozen = eligible[-1] if eligible else None
+    if frozen:
+        train = batches[: len(eligible)]
+        require(
+            all(x["slot"] == study.DEVELOPMENT[slot] for x in train)
+            and frozen["previous"] == pins[: len(eligible) - 1]
+            and frozen["models"] == study.fit(study.DEVELOPMENT[slot], train)
+            and {r["source"] for prev in train for r in prev["rows"]}.isdisjoint(
+                r["source"] for r in batch["rows"]
+            ),
+            "STUDY_SPLIT",
+        )
+    if slot in (1, 2):
+        result = dict(previous=pins)
+        if slot == 1:
+            result["representation"] = study.development_question(batch, eligible)
+        result["models"] = study.fit(slot, [*batches, batch])
+        return result
+    require(len(eligible) == len(prior), "STUDY_LATE_VALIDATION")
+    models = frozen["models"] if frozen else {}
+    return dict(
+        frozen_plan=pins[-1] if pins else None,
+        scores=[study.score(slot, row, models) for row in batch["rows"]],
+    )
+
+
+def supplement(base, store, approval, run, slot, report, results):
+    _paths(base, store, approval)
+    items = report["episodes"] if slot in (2, 5) else [report]
+    require(
+        len(items) == len(results) and all(r["status"] == "RESEARCH_VERIFIED" for r in results),
+        "STUDY_NOT_VERIFIED",
+    )
+    path = store / run.session(slot) / NAME
+    lock = store / f".economics-study-s{study.DEVELOPMENT[slot]}.lock"
+    require_nonlive_write_paths_v1(lock, path)
+    for target in (lock, path):
+        require(target.resolve() == target, "STUDY_REDIRECT")
+        if target.exists():
+            b.source._regular(target)
+    with b.exclusive_v1(lock):
+        _paths(base, store, approval)
+        existing = _read(path) if path.exists() else None
+        batch = _batch(store, run, slot, [r["review_key"] for r in items], results)
+        if existing:
+            # Scheduler retries do not create a new case or change the original freeze.
+            require(1 <= existing["batch"]["attempt"] <= run.attempt, "STUDY_ATTEMPT")
+            batch["attempt"] = existing["batch"]["attempt"]
+        cutoff = run.created
+        if slot in (1, 2):
+            cutoff = existing["frozen_at"] if existing else time.time()
+        prior = _history(store, run, slot, cutoff)
+        result = _result(batch, prior)
+        frozen = existing["frozen_at"] if existing else time.time()
+        require(batch["completed"] <= frozen <= time.time() and cutoff <= frozen, "STUDY_CLOCK")
+        record = dict(
+            schema="scheduled_economics_study.v1",
+            authority="NONE",
+            role=b.ROLES[slot],
+            batch=batch,
+            frozen_at=frozen,
+            action="HOLD",
+            productive_apply_authorized=False,
+            independent_quality_proven=False,
+            **result,
+        )
+        _paths(base, store, approval)
+        publish_v1(path, record)
+        require(_read(path) == record, "STUDY_READBACK")
+    summary = dict(status="OFFLINE_VERIFIED", role=record["role"], cases=len(items))
+    if slot in (1, 2):
+        summary["models"] = len(result["models"])
+        if slot == 1:
+            summary["question"] = result["representation"]["cycle"]["routing_result"][
+                "semantic_routing_class"
+            ]
+    else:
+        summary["scores"] = [s["status"] for s in result["scores"]]
+    return summary

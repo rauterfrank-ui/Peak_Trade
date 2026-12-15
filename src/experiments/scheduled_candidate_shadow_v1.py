@@ -1,0 +1,414 @@
+"""Prospective research Shadow, isolated from the four slot processes.
+
+A strategy replay requires every original minute recorded under the frozen
+question. Never convert a second slot's PnL or a later downloaded day into
+evidence for the candidate. No transport, funding booking or live settings.
+"""
+
+from dataclasses import replace
+import json
+import math
+from pathlib import Path
+import tempfile
+
+import pandas as pd
+
+from src.experiments import scheduled_core_learning_v1 as core
+from src.experiments.canonical_research_prepared_execution_v1 import digest_v1, publish_v1, read_v1
+
+_require, _utc, _safe = core._require, core._utc, core._safe
+MINUTE = pd.Timedelta(minutes=1)
+
+
+def _clock():
+    return core._z(pd.Timestamp.now(tz="UTC"))
+
+
+def _plan(chain, trial, binding, stamp, *, registered, first_close, tolerance, underlying):
+    question = trial["shadow_question"]
+    first = _utc(first_close)
+    observed = trial["holdout"]
+    count = observed["observations"]
+    gvef = chain["optimization_review"]["gvef"]
+    _require(
+        chain["authority"] == "NONE"
+        and chain["productive_apply_authorized"] is False
+        and gvef
+        and gvef["action"] == "SEARCH_ONCE"
+        and question["status"] == "AWAITING_INDEPENDENT_CANDIDATE_SHADOW"
+        and not question["unresolved_before_shadow"]
+        and not trial["unresolved"]
+        and question["instrument"] == binding["instrument"]
+        and question["parameters"] == observed["parameters"]
+        and question["experiment_id"] == trial["experiment_id"]
+        and trial["supplemental"]["aggregate_status"] == trial["native_robustness"] == "PASS",
+        "SHADOW_NOT_QUALIFIED",
+    )
+    _require(
+        type(tolerance) in (float, int)
+        and math.isfinite(tolerance)
+        and tolerance >= 0
+        and first.floor("min") == first
+        and _utc(observed["end"]) < _utc(stamp) <= _utc(registered) < first - MINUTE
+        and _utc(observed["end"]) - _utc(observed["start"]) == (count - 1) * MINUTE
+        and isinstance(underlying, str)
+        and underlying
+        and (
+            binding["native"].startswith(underlying + "-")
+            or binding["native"].startswith(underlying + "_")
+        ),
+        "SHADOW_WINDOW",
+    )
+    return dict(
+        schema="scheduled_prospective_candidate.v1",
+        chain=digest_v1(chain),
+        question=question,
+        learning=chain["learning_digest"],
+        gvef=gvef["system_receipt"],
+        native=binding["native"],
+        registered=registered,
+        first_close=first_close,
+        underlying=underlying,
+        count=count,
+        expected=observed["total_return"],
+        tolerance=tolerance,
+        authority="NONE",
+    )
+
+
+def register(work, *, experiment_id, first_close, tolerance):
+    """No implicit tolerance. A changed plan cannot replace an earlier one."""
+    from src.experiments.scheduled_learning_continuation_v1 import _sample
+
+    sample = _sample(work)
+    binding = read_v1(_safe(work.parent, "admitted.json"))["binding"]
+    chain = read_v1(_safe(work, "chain.json"))
+    _require(chain["learning_digest"] == sample["learning_digest"], "SHADOW_PARENT")
+    (trial,) = (t for t in chain["research_panel"]["trials"] if t["experiment_id"] == experiment_id)
+    _require(not trial["shadow_question"]["unresolved_before_shadow"], "SHADOW_NOT_QUALIFIED")
+    venue = read_v1(_safe(work, "market/source.json"))["venue"]
+    _require(venue["instId"] == binding["native"], "SHADOW_INSTRUMENT")
+    path = _safe(work, "candidate-shadow/plan.json")
+    stamp = read_v1(_safe(work, "completion-clock.json"))["end"]
+    plan = _plan(
+        chain,
+        trial,
+        binding,
+        stamp,
+        registered=read_v1(path)["registered"] if path.exists() else _clock(),
+        first_close=first_close,
+        tolerance=tolerance,
+        underlying=venue["uly"],
+    )
+    publish_v1(path, plan)
+    return read_v1(path)
+
+
+def _minute(plan, close, row):
+    from scripts.ops import scheduled_research_market_data_v1 as public
+
+    _require(
+        row["plan"] == digest_v1(plan)
+        and _utc(row["close"]) == close
+        and close
+        <= _utc(row["requested"])
+        <= _utc(row["received"])
+        <= _utc(row["recorded"])
+        < close + MINUTE
+        and set(row["responses"]) == set(public.SERIES),
+        "SHADOW_MINUTE",
+    )
+    ms = (close - MINUTE).value // 1000000
+    selected = {}
+    for role, reply in row["responses"].items():
+        inst = plan["underlying"] if role == "index" else plan["native"]
+        raw = json.loads(reply["body"])
+        _require(
+            reply["endpoint"] == public.SERIES[role][0]
+            and reply["instId"] == inst
+            and raw["code"] == "0"
+            and raw["data"],
+            "SHADOW_REQUEST",
+        )
+        if role == "funding":
+            items = raw["data"]
+            _require(
+                all(x["instId"] == inst for x in items)
+                and len({int(x["fundingTime"]) for x in items}) == len(items),
+                "SHADOW_FUNDING",
+            )
+            prior = [x for x in items if int(x["fundingTime"]) <= ms]
+            _require(prior, "SHADOW_FUNDING_MISSING")
+            selected[role] = max(prior, key=lambda x: int(x["fundingTime"]))
+        else:
+            matches = [x for x in raw["data"] if int(x[0]) == ms]
+            _require(
+                reply["bar"] == "1m"
+                and len(matches) == 1
+                and public.okx._candle_is_final(matches[0]),
+                "SHADOW_FINAL_BAR",
+            )
+            selected[role] = matches[0]
+    return selected
+
+
+def record_minute(work, *, close, requested, received, responses):
+    """Append already received public responses during the original minute only."""
+    base = _safe(work, "candidate-shadow")
+    plan = read_v1(_safe(base, "plan.json"))
+    t = _utc(close)
+    _require(
+        t == t.floor("min")
+        and _utc(plan["first_close"]) <= t < _utc(plan["first_close"]) + plan["count"] * MINUTE,
+        "SHADOW_UNPLANNED_MINUTE",
+    )
+    path = _safe(base, f"observations/{t.value}.json")
+    row = dict(
+        plan=digest_v1(plan),
+        close=close,
+        requested=requested,
+        received=received,
+        recorded=read_v1(path)["recorded"] if path.exists() else _clock(),
+        responses=responses,
+    )
+    _minute(plan, t, row)
+    publish_v1(path, row)
+    return digest_v1(row)
+
+
+def _frame(base, plan):
+    from scripts.ops import run_scheduled_offline_research_v1 as owner
+    from scripts.ops import scheduled_research_market_data_v1 as public
+
+    grid = pd.date_range(_utc(plan["first_close"]), periods=plan["count"], freq="min")
+    sources = {role: {} for role in public.SERIES}
+    digests = []
+    for close in grid:
+        row = read_v1(_safe(base, f"observations/{close.value}.json"))
+        selected = _minute(plan, close, row)
+        digests.append(digest_v1(row))
+        for role, point in selected.items():
+            stamp = int(point["fundingTime"] if role == "funding" else point[0])
+            _require(sources[role].setdefault(stamp, point) == point, "SHADOW_REVISED_POINT")
+    # Same normalizer and first funding anchor as the scheduled research path.
+    _require((grid[0] - MINUTE).value // 1000000 in sources["funding"], "SHADOW_FUNDING_ANCHOR")
+    with tempfile.TemporaryDirectory() as tmp:
+        for role, points in sources.items():
+            (Path(tmp) / (role + "_p0000.json")).write_text(
+                json.dumps(dict(code="0", data=list(points.values())))
+            )
+        bars, checks = owner.normalize_economic_research_bars(
+            raw_dir=Path(tmp),
+            start_utc=public.utc_text(grid[0] - MINUTE),
+            end_utc=public.utc_text(grid[-1] - MINUTE),
+        )
+    bars.index = bars.index + MINUTE
+    _require(checks.passed and bars.index.equals(grid), "SHADOW_GRID")
+    bars["decision_time"] = bars.index
+    bars["bar_interval"] = "1min"
+    return (
+        owner.materialize_volatility_estimate_on_bars_v1(bars).bars,
+        digest_v1(digests),
+        row["recorded"],
+    )
+
+
+def _replay(plan, bars, measurement):
+    from src.experiments import canonical_native_research_measurements_v1 as owner
+
+    q = plan["question"]
+    cfg = json.loads(
+        (
+            Path(__file__).resolve().parents[2]
+            / "config/research/github_scheduled_offline_research_v1.json"
+        ).read_bytes()
+    )["engine"]
+    cfg["economic_evaluation_v1"]["strategy_params"] = q["parameters"]
+    (holdout,) = (run for run in measurement["runs"] if run["split"] == "holdout")
+    _require(
+        measurement["experiment_id"] == q["experiment_id"]
+        and measurement["parameters"] == q["parameters"]
+        and measurement["instrument_id"] == q["instrument"]
+        and measurement["source_hashes"]["config_sha256"] == digest_v1(cfg)
+        and plan["expected"] == holdout["statistics"]["total_return"]["value"]
+        and len(bars) == holdout["return_observations"],
+        "SHADOW_VARIANT",
+    )
+    profile = (
+        owner.load_profile_binding_from_cfg(cfg)
+        if owner.dataset_admissibility_binding_requested(cfg)
+        else None
+    )
+    wiring = owner.run_mv2_research_backtest_wiring_v1(
+        bars,
+        strategy_id="ma_crossover",
+        cfg=cfg,
+        instrument_id=q["instrument"],
+        profile_binding=profile,
+        step29l_instrument_admission_mode=measurement["instrument_admission_mode"],
+    )
+    equity = wiring.backtest_result.equity_curve
+    _require(
+        wiring.effective_cost_config.config_digest == holdout["cost_binding"]["config_digest"]
+        and wiring.strategy_signal_provenance.to_dict()["effective_strategy_params"]
+        == q["parameters"]
+        and equity.index.equals(bars.index.insert(0, bars.index[0]))
+        and equity.iloc[0] == holdout["equity"][0]["value"] == cfg["backtest"]["initial_cash"]
+        and all(math.isfinite(x) and x > 0 for x in equity),
+        "SHADOW_ENGINE",
+    )
+    return dict(
+        observed=float((equity.iloc[-1] - equity.iloc[0]) / equity.iloc[0]),
+        equity=digest_v1(list(map(float, equity))),
+        signals=wiring.backtest_engine_signal_digest,
+    )
+
+
+def _memory(base, plan, loop, observed, *, verify):
+    from src.experiments import canonical_reality_gap_store_v1 as sl
+    from src.experiments.canonical_reality_gap_store_persist_v1 import CanonicalRealityGapStoreV1
+    from src.experiments.campaign_reality_gap_return_v1 import persist_gap_failure_v1
+    from src.experiments.canonical_failure_memory_store_v1 import CanonicalFailureMemoryStoreV1
+
+    memory = loop["experiment_record"]
+    q = plan["question"]
+    _require(
+        q["experiment_id"] == memory["experiment_id"]
+        and q["memory"] == memory["integrity"]["content_sha256"],
+        "SHADOW_MEMORY",
+    )
+    refs = [
+        dict(kind="EXPERIMENT_RECORD", ref=q["experiment_id"], digest=q["memory"]),
+        dict(kind=sl.ARTIFACT_KIND_STORE_RELATIVE_REF, ref="plan.json", digest=digest_v1(plan)),
+        dict(
+            kind=sl.ARTIFACT_KIND_STORE_RELATIVE_REF,
+            ref="measurement.json",
+            digest=digest_v1(observed),
+        ),
+    ]
+    gap = sl.build_canonical_reality_gap_record_v1(
+        sl.CanonicalRealityGapRecordRequestV1(
+            experiment_identity=memory["experiment_identity"],
+            experiment_id=q["experiment_id"],
+            observed_surface="SHADOW",
+            metric_definitions="ENGINE_PRE_FUNDING_RETURN_ON_BEGINNING_EQUITY_V1",
+            threshold_policy_digest=digest_v1(plan),
+            created_at=observed["known"],
+            evidence_refs=refs,
+            gap_dimensions=[
+                sl.RealityGapDimensionV1(
+                    "pnl", plan["expected"], observed["observed"], plan["tolerance"], "ratio"
+                )
+            ],
+        )
+    )
+    store = CanonicalRealityGapStoreV1(_safe(base, "gaps"))
+    if not verify:
+        store.append(gap)
+    _require(store.get(gap["reality_gap_record_id"]) == gap, "SHADOW_GAP")
+    failure = persist_gap_failure_v1(base, loop, gap, refs, observed["known"], verify=verify)
+    late = CanonicalFailureMemoryStoreV1(_safe(base, "failures")).get(failure) if failure else None
+    return dict(
+        experiment=q["experiment_id"],
+        candidate_shadow_evidence=digest_v1(observed),
+        plan=digest_v1(plan),
+        gap=gap["reality_gap_record_id"],
+        disposition=gap["overall_disposition"],
+        failure=failure,
+        known=observed["known"],
+        next_question="INVESTIGATE_MODEL_DIVERGENCE" if failure else "REPLICATE_INDEPENDENTLY",
+        funding_cashflow_proven=False,
+        economic_acceptance=False,
+        authority="NONE",
+    ), late
+
+
+def _check(work, chain, packets, *, verify):
+    from src.experiments.scheduled_research_evaluation_v1 import measured_panel
+
+    base = _safe(work, "candidate-shadow")
+    plan = read_v1(_safe(base, "plan.json"))
+    stamp = read_v1(_safe(work, "completion-clock.json"))["end"]
+    panel = measured_panel(packets, stamp)
+    _require(digest_v1(panel) == digest_v1(chain["research_panel"]), "SHADOW_PANEL")
+    eid = plan["question"]["experiment_id"]
+    (trial,) = (t for t in panel["trials"] if t["experiment_id"] == eid)
+    binding = read_v1(_safe(work.parent, "admitted.json"))["binding"]
+    venue = read_v1(_safe(work, "market/source.json"))["venue"]
+    _require(
+        venue["instId"] == binding["native"]
+        and plan
+        == _plan(
+            chain,
+            trial,
+            binding,
+            stamp,
+            registered=plan["registered"],
+            first_close=plan["first_close"],
+            tolerance=plan["tolerance"],
+            underlying=venue["uly"],
+        ),
+        "SHADOW_PLAN",
+    )
+    unit, measurement = next(
+        (x.next_meta_input, m) for x, m in packets if m["experiment_id"] == eid
+    )
+    bars, tape, received = _frame(base, plan)
+    result = _replay(plan, bars, measurement)
+    path = _safe(base, "measurement.json")
+    known = read_v1(path)["known"] if verify or path.exists() else _clock()
+    _require(_utc(received) <= _utc(known) <= _utc(_clock()), "SHADOW_CLOCK")
+    record = dict(
+        **result, known=known, received=received, tape=tape, plan=digest_v1(plan), authority="NONE"
+    )
+    if not verify:
+        publish_v1(path, record)
+    _require(read_v1(path) == record, "SHADOW_RECEIPT")
+    row, late = _memory(base, plan, unit.research_loop_record, record, verify=verify)
+    ready = _safe(base, "ready.json")
+    if not verify:
+        publish_v1(ready, row)
+    _require(read_v1(ready) == row, "SHADOW_RETURN")
+    return row, late
+
+
+def finish_if_due(work, chain):
+    """Called only inside the original reverified scheduled handoff."""
+    from src.experiments.canonical_native_research_session_v1 import (
+        NativeResearchExecutionArchiveV1,
+    )
+
+    path = _safe(work, "candidate-shadow/plan.json")
+    if not path.exists():
+        return None
+    plan = read_v1(path)
+    if _utc(_clock()) < _utc(plan["first_close"]) + MINUTE * plan["count"]:
+        return None
+    archive = NativeResearchExecutionArchiveV1(
+        _safe(work, "offline-ddo-research/" + chain["learning_digest"] + "/native-archive")
+    )
+    packets = [archive._read_packet(m["artifact_id"]) for m in chain["measurements"]]
+    return _check(work, chain, packets, verify=_safe(work, "candidate-shadow/ready.json").exists())[
+        0
+    ]
+
+
+def prior_return(work, chain, packets, units, cutoff, pinned):
+    """Pass only the verified SL03 failure to SL11. Never admit a loose Shadow record."""
+    path = _safe(work, "candidate-shadow/ready.json")
+    if pinned is False or (pinned is None and not path.exists()):
+        return None, units
+    row = read_v1(path)
+    if pinned is None and _utc(row["known"]) >= cutoff:
+        return None, units
+    _require(_utc(row["known"]) < cutoff and (pinned is None or pinned == row), "SHADOW_PIN")
+    checked, failure = _check(work, chain, packets, verify=True)
+    _require(checked == row, "SHADOW_REREAD")
+    if failure:
+        units = [
+            replace(u, late_failures=(*u.late_failures, failure))
+            if u.research_loop_record["selected_experiment_id"] == row["experiment"]
+            else u
+            for u in units
+        ]
+    return row, units
