@@ -1,16 +1,42 @@
 {
   "schema": "peaktrade.exact_source_transition.v1",
-  "pull_request": 7695,
-  "candidate_source_commit": "652fb101180ff4dfd8d929eb639d1308b204207c",
+  "pull_request": 7697,
+  "candidate_source_commit": "a64462c0b7e8d1d6226ddf943e0e6b6f514d4bb3",
   "runtime_authorization_effect": "NONE",
-  "operating_delta_sha256": "2640f3029ad5a33053a06378f7cfefc42607e2719f2cd1ae21ee863a2c8c6fd5",
+  "operating_delta_sha256": "e5297959673e40c71d6328d3745d32f6f63272de057b875e14fffb6ae324f06a",
   "operating_paths": [
+    "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
     "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
-    "scripts/ops/run_i17_shadow_learning_companion_v1.py",
-    "scripts/ops/scheduled_test_slots_v1/host.py",
-    "src/ops/integrated_paper_shadow_observation_wallclock_session_execution_v1/session_runtime_v1.py",
-    "src/ops/ranked_swap_shadow_observation_v1.py"
+    "docs/system_atlas/policy_projection.py",
+    "docs/system_atlas/tests/test_policy_projection.py",
+    "src/ops/btc_demo_bounded_host_v1.py",
+    "src/ops/btc_demo_budget_owner_v3.py",
+    "src/ops/btc_demo_entry_c1_source_v1.py",
+    "src/ops/btc_demo_entry_submit_v1.py",
+    "src/ops/btc_demo_net_reversal_pretrade_v1.py",
+    "src/ops/btc_demo_runtime_v1.py",
+    "src/ops/full_core_live_path_composition_root_v1/capital_admission_v1.py",
+    "src/ops/full_core_live_path_composition_root_v1/current_productive_double_play_reversal_v1.py",
+    "src/ops/full_core_live_path_composition_root_v1/fresh_pretrade_runtime_get_v1.py",
+    "src/ops/slot3_demo_mark_stream_v1.py",
+    "src/ops/slot3_demo_observation_v1.py",
+    "src/trading/master_v2/naked_mv2_dp_explicit_layered_core_v1/durable_state_v1.py"
   ],
-  "n1_delta_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-  "n1_paths": []
+  "n1_delta_sha256": "89cd4fea7fc083c31c55e7432bf2f27fb8ff4f3fa7cad5ea02f35e45feebf8a9",
+  "n1_paths": [
+    "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
+    "docs/system_atlas/policy_projection.py",
+    "docs/system_atlas/tests/test_policy_projection.py",
+    "src/ops/btc_demo_bounded_host_v1.py",
+    "src/ops/btc_demo_budget_owner_v3.py",
+    "src/ops/btc_demo_entry_c1_source_v1.py",
+    "src/ops/btc_demo_entry_submit_v1.py",
+    "src/ops/btc_demo_net_reversal_pretrade_v1.py",
+    "src/ops/btc_demo_runtime_v1.py",
+    "src/ops/full_core_live_path_composition_root_v1/current_productive_double_play_reversal_v1.py",
+    "src/ops/full_core_live_path_composition_root_v1/fresh_pretrade_runtime_get_v1.py",
+    "src/ops/slot3_demo_mark_stream_v1.py",
+    "src/ops/slot3_demo_observation_v1.py",
+    "src/trading/master_v2/naked_mv2_dp_explicit_layered_core_v1/durable_state_v1.py"
+  ]
 }
