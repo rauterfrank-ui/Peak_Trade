@@ -201,6 +201,7 @@ def prepare(slot, root, cfg, sources, host, lock):
     if slot == 4:
         return [
             *base,
+            "--slot4-funding-websocket",
             *source_args,
             *duration,
             *auth,

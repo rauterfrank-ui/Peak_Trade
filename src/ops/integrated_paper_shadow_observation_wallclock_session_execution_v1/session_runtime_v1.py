@@ -1229,10 +1229,17 @@ class WallclockSessionRuntimeV1:
 
                         from decimal import DecimalException
                         from src.ops.shadow_slot1_capture_deadline_v1 import CaptureExpired
-                        from src.ops.shadow_slot1_market_worker_v1 import (
-                            WorkerStarting,
-                            WorkerUnavailable,
-                        )
+
+                        if ranked_slot.lane_id == "LANE_4":
+                            from src.ops.shadow_slot4_market_worker_v1 import (
+                                WorkerStarting,
+                                WorkerUnavailable,
+                            )
+                        else:
+                            from src.ops.shadow_slot1_market_worker_v1 import (
+                                WorkerStarting,
+                                WorkerUnavailable,
+                            )
 
                         capture_root = (
                             self.evidence_root.parent

@@ -161,6 +161,32 @@ Eine historische Beobachtung belegt keinen aktuellen Nullbestand. Der separate
 Rotationsprüfer, die Kapitalzustände, der Kill Switch und die Zulassungen zu A
 und B bleiben unverändert. Kein automatischer Start.
 
+## Marktdaten und Funding für Shadow 4 prüfen
+
+Der [Einzelstarter von Shadow 4](../specs/SHADOW_SLOT4_WS_V1.md) verwaltet den
+Marktdatenprozess innerhalb der vorbereiteten Sitzung. Der Empfänger verwendet
+ausschließlich für diesen Starter `--slot4-funding-websocket`. Automatischer
+Sitzungsneustart und die vier Marktkanäle bleiben im Zeitplan ausgeschaltet.
+
+1. Nur für die betreffende Run-ID den Ordner `scheduled-<run-id>-s4` verwenden.
+   Profil, Revision, N5-Bezug und vorbereitete Positionssitzung kontrollieren.
+   Unter `sources&#47;shadow&#47;<session>&#47;swap-public-facts&#47;<session>` die Aufnahmen
+   chronologisch auswerten. In `request-timing.json` und `capture-deadline.json`
+   Lane, Sitzung, Komponente und Profilprüfsumme vergleichen. Pro Generation
+   müssen die Abrufnummern ab eins fortlaufen. Nach einem Fristablauf darf die
+   alte Generation nicht weiterliefern. Die letzte angefragte Quelle allein
+   erklärt die Ursache einer Zeitüberschreitung nicht.
+2. Für periodische Kontrakte `sources&#47;shadow&#47;<session>&#47;shadow4-funding-ws.json`
+   mit `verify_comparison` des [Prüfers](../../../src/ops/shadow_slot4_funding_ws_v1.py)
+   gegen die gebundene Sitzung, den Evidence-Pfad und die Originalaufnahme lesen.
+   Nur gleiche Fälligkeit und gleiche Ereigniszeit erlauben `MATCH` oder
+   `CONFLICT`. `DIFFERENT_PERIOD`, `GET_NEWER` und `WS_NEWER` trennen Zeitstände.
+   Fehlende oder ungeprüfte Belege, `NO_CAPTURE`, `NO_VALID_PUSH`,
+   `NO_SUBSEQUENT_GET` und `UNVERIFIED` lassen den Vergleich offen.
+3. Rückkehr, DDO, Kapitalbindung und spätere [Lernzulassung](ADMIT_SCHEDULED_LEARNING_V1.md)
+   getrennt prüfen. Es gibt keine automatische Veröffentlichung des Funding-Vergleichs
+   in A, B oder der Optimierung und keinen Übergang zu Testnet.
+
 ## Marktdatenprozess von Shadow 1 prüfen
 
 Beim regulären [Shadow-1-Start](../specs/SHADOW_SLOT1_WS_V1.md) verwaltet der

@@ -138,11 +138,17 @@ def collect_ranked_swap_observation_v1(assignment, output: Path, clock, *, trans
         independent_one = assignment.lane_id == "LANE_1" and getattr(
             assignment, "independent_shadow_session", None
         )
-        funding_receipt = {} if independent_one else None
+        # A recorded REST restart must keep the original collector and replay order.
+        fresh_four = slot4_session and getattr(transport, "ranked_shadow_restart", None) is None
+        funding_receipt = {} if independent_one or fresh_four else None
         if independent_one:
             from src.ops.shadow_slot1_market_worker_v1 import slot1_window
 
             window = slot1_window(assignment, output, transport)
+        elif fresh_four:
+            from src.ops.shadow_slot4_market_worker_v1 import slot4_window
+
+            window = slot4_window(assignment, output, transport)
         else:
             window = RankedShadowCapture(slot4_session)
         try:
@@ -150,7 +156,7 @@ def collect_ranked_swap_observation_v1(assignment, output: Path, clock, *, trans
                 assignment, output, clock, transport, window, funding_receipt=funding_receipt
             )
             window.remaining()
-            if independent_one:
+            if independent_one or fresh_four:
                 window.complete = True
         except CaptureExpired:
             window.close()
@@ -168,7 +174,10 @@ def collect_ranked_swap_observation_v1(assignment, output: Path, clock, *, trans
         finally:
             window.close()
         if funding_receipt:
-            from src.ops.shadow_slot1_funding_ws_v1 import observe_capture
+            if fresh_four:
+                from src.ops.shadow_slot4_funding_ws_v1 import observe_capture
+            else:
+                from src.ops.shadow_slot1_funding_ws_v1 import observe_capture
 
             observe_capture(assignment, observation, transport, funding_receipt)
         return observation
@@ -276,7 +285,10 @@ def _collect_public_facts(assignment, output, clock, transport, window, *, fundi
         and now < _timestamp(rows["funding"], "fundingTime") / 1000
     )
     if funding_receipt is not None and expiry is None:
-        from src.ops.shadow_slot1_funding_v1 import FundingOutsideWindow, terms
+        if assignment.lane_id == "LANE_4":
+            from src.ops.shadow_slot4_funding_v1 import FundingOutsideWindow, terms
+        else:
+            from src.ops.shadow_slot1_funding_v1 import FundingOutsideWindow, terms
 
         funding_receipt.update(receipts["funding"])
         try:

@@ -469,6 +469,8 @@ def main(argv=None):
             "--ranked-slot-config", type=Path, help="Published N5 scope for a swap observation"
         )
     observe.add_argument("--slot4-websocket", action="store_true")
+    observe.add_argument("--slot4-market-worker", action="store_true")
+    observe.add_argument("--slot4-funding-websocket", action="store_true")
     observe.add_argument(
         "--restart-authorization",
         type=Path,
@@ -487,16 +489,25 @@ def main(argv=None):
         with ranked_shadow_observation_scope_v1(
             args.ranked_slot_config if args.mode == "observe" else None
         ) as bound:
-            if getattr(args, "slot4_websocket", False):
-                from src.ops.shadow_slot4_ws_v1 import require_slot4
-
+            if args.mode == "observe" and (
+                args.slot4_websocket or args.slot4_market_worker or args.slot4_funding_websocket
+            ):
                 if (
                     args.restart_authorization
                     or args.restart_confirm_token_file
                     or args.restart_worker
                 ):
                     raise ValueError("SLOT4_WS_RESTART_REPLAY_UNSUPPORTED")
-                require_slot4(bound)
+                if args.slot4_funding_websocket and not args.slot4_market_worker:
+                    raise ValueError("SLOT4_FUNDING_WORKER_REQUIRED")
+                if args.slot4_market_worker:
+                    from src.ops.shadow_slot4_market_worker_v1 import require_observer
+
+                    require_observer(bound, args.evidence_root)
+                if args.slot4_websocket:
+                    from src.ops.shadow_slot4_ws_v1 import require_slot4
+
+                    require_slot4(bound)
             return _dispatch(args, argv, parser)
     except (ValueError, KeyError, OSError) as exc:
         print(str(exc))
@@ -642,9 +653,19 @@ def _dispatch(args, argv, parser):
                     )
             from src.ops.shadow_slot4_ws_v1 import slot4_ws_scope
 
+            market, funding = nullcontext(), nullcontext()
+            if args.mode == "observe" and args.slot4_market_worker:
+                from src.ops.shadow_slot4_market_worker_v1 import market_scope
+                from src.ops.shadow_slot4_funding_ws_v1 import funding_scope
+
+                bound = ranked_shadow_scope_v1()
+                market = market_scope(bound, args.evidence_root)
+                funding = funding_scope(bound, args.evidence_root, args.slot4_funding_websocket)
             with (
                 research,
+                market,
                 slot4_ws_scope(ranked_shadow_scope_v1(), getattr(args, "slot4_websocket", False)),
+                funding,
             ):
                 result = run_productive_wallclock_session_v1(
                     prereg=prereg,

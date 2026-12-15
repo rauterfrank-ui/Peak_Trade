@@ -19,8 +19,19 @@ from tests.ops.test_checked_lane_selection_publication_v1 import (
 
 
 @pytest.mark.usefixtures("n1_path_reservation")
-@pytest.mark.parametrize("with_restart,websocket", [(False, False), (True, False), (False, True)])
-def test_start_slot4_from_published_lane_alone(tmp_path, monkeypatch, with_restart, websocket):
+@pytest.mark.parametrize(
+    "with_restart,websocket,funding",
+    [
+        (False, False, False),
+        (True, False, False),
+        (False, True, False),
+        (False, False, True),
+        (False, True, True),
+    ],
+)
+def test_start_slot4_from_published_lane_alone(
+    tmp_path, monkeypatch, with_restart, websocket, funding
+):
     folder = tmp_path.resolve()
     source = folder / "n5"
     source.mkdir()
@@ -93,6 +104,7 @@ def test_start_slot4_from_published_lane_alone(tmp_path, monkeypatch, with_resta
         approval="owner",
         with_restart=with_restart,
         websocket=websocket,
+        funding_websocket=funding,
     )
     monkeypatch.setattr(solo, "time", lambda: observed + 101)
     with pytest.raises(ValueError, match="RANKED_SLOT_CAP23_OUTSIDE_SELECTION_WINDOW"):
@@ -119,22 +131,39 @@ def test_start_slot4_from_published_lane_alone(tmp_path, monkeypatch, with_resta
     assert launch.call_count == 1
     args = launch.call_args.args[0]
     assert ("--slot4-websocket" in args) == websocket
+    assert ("--slot4-market-worker" in args) == (not with_restart)
+    assert ("--slot4-funding-websocket" in args) == funding
+    assert "--funding-websocket" not in args
     assert ("--restart-authorization" in args) == with_restart
     assert authorize.call_count == 1 + int(with_restart)
-    if websocket:
+    if not with_restart:
         from scripts.ops import run_i17_shadow_learning_companion_v1 as observer
         from src.ops import shadow_slot1_ws_v1 as one, shadow_slot4_ws_v1 as four
+
+        from src.ops import shadow_slot1_market_worker_v1 as w1, shadow_slot1_funding_ws_v1 as f1
+        from src.ops import shadow_slot4_market_worker_v1 as w4, shadow_slot4_funding_ws_v1 as f4
 
         opened = []
 
         def inspect_host(**kw):
             client = four.current_stream()
             assert one.current_stream() is None
-            assert client.bound.session == kw["prereg"].session_id == root.name
-            assert client.bound.assignment.prepared_slot4_session == root.name
-            assert client.native == profile["native_instrument_id"]
-            assert client.thread is None
-            opened.append(client)
+            assert w1._ACTIVE.get() is f1._ACTIVE.get() is None
+            worker = w4._ACTIVE.get()
+            probe = f4._ACTIVE.get()
+            assert worker.process is None and not worker.closed
+            assert worker.bound.session == kw["prereg"].session_id == root.name
+            assert worker.bound.assignment.prepared_slot4_session == root.name
+            assert worker.identity[-1] == profile["native_instrument_id"]
+            assert (client is not None) == websocket
+            assert (probe is not None) == funding
+            if client:
+                assert client.bound is worker.bound and client.thread is None
+                assert client.native == profile["native_instrument_id"]
+            if probe:
+                assert probe.bound is worker.bound and probe.thread is None
+                assert probe.path == kw["evidence_root"].parent / "shadow4-funding-ws.json"
+            opened.append((client, worker, probe))
             return SimpleNamespace(ok=True, to_dict=lambda: {})
 
         monkeypatch.setattr(observer, "run_productive_wallclock_session_v1", inspect_host)
@@ -142,7 +171,15 @@ def test_start_slot4_from_published_lane_alone(tmp_path, monkeypatch, with_resta
         assert observer.main([*args[3:], "--restart-worker", "original"]) == 2
         assert not opened
         assert observer.main(args[3:]) == 0
-        assert len(opened) == 1 and opened[0].closed and four.current_stream() is None
+        ((client, worker, probe),) = opened
+        assert worker.closed and worker.process is None
+        assert w4._ACTIVE.get() is f4._ACTIVE.get() is four.current_stream() is None
+        if client:
+            assert client.closed
+        if probe:
+            assert json.loads(probe.path.read_bytes())["status"] == "NO_CAPTURE"
+            assert observer.main([a for a in args[3:] if a != "--slot4-market-worker"]) == 2
+            assert len(opened) == 1
     if with_restart:
         grant = root / "successor/authorization/authorization_artifact.json"
         assert args[args.index("--restart-authorization") + 1] == str(grant)
