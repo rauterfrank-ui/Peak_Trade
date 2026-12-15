@@ -219,12 +219,22 @@ class SimulatedPortfolioEconomicsModelV1:
         observability_context: SimulatedEconomicsObservabilityContextV1 | None = None,
         book_fill_price: Decimal | None = None,
         slot4_book_fee: bool = False,
+        slot4_book_notional: Decimal | None = None,
     ) -> Optional[SimulatedFillV1]:
         """Apply a simulated intended action. Never emits broker writes."""
         if book_fill_price is not None and (
             not book_fill_price.is_finite() or book_fill_price <= 0
         ):
             raise PortfolioEconomicsModelError("BOOK_FILL_PRICE_MUST_BE_FINITE_AND_POSITIVE")
+        if slot4_book_notional is not None and (
+            not slot4_book_fee
+            or book_fill_price is None
+            or not slot4_book_notional.is_finite()
+            or slot4_book_notional <= 0
+            or quantity <= 0
+            or slot4_book_notional / quantity != book_fill_price
+        ):
+            raise PortfolioEconomicsModelError("SLOT4_BOOK_NOTIONAL_MISMATCH")
         self._last_observability_context = observability_context
         self._last_mark_price = mark_price
         side_u = str(side or "").strip().upper()
@@ -249,6 +259,19 @@ class SimulatedPortfolioEconomicsModelV1:
             adverse_move = fill_price - mark_price if side_u == "BUY" else mark_price - fill_price
             slippage_cost = max(_ZERO, adverse_move) * quantity
         notional = (quantity * fill_price).copy_abs()
+        if slot4_book_notional is not None:
+            # For a recurring average, multiplying the displayed price back
+            # by the quantity need not reproduce the sum of the book levels.
+            if notional != slot4_book_notional:
+                notional = slot4_book_notional
+            adverse = (
+                notional - quantity * mark_price
+                if side_u == "BUY"
+                else quantity * mark_price - notional
+            )
+            exact_slippage = max(_ZERO, adverse)
+            if slippage_cost != exact_slippage:
+                slippage_cost = exact_slippage
         fee = notional * (self.params.fee_rate_bps / Decimal("10000"))
         if slot4_book_fee:
             if book_fill_price is None:

@@ -165,13 +165,28 @@ def paper_sizing_v1(
 
 
 def _opening_costs(
-    market, fill_side, quantity, price, close_price, stop, distance, cap, equity, loss_limit
+    market,
+    fill_side,
+    quantity,
+    price,
+    close_price,
+    stop,
+    distance,
+    cap,
+    equity,
+    loss_limit,
+    *,
+    turnover=None,
 ):
     base = quantity * market.native_contract.contract_size
     direction = 1 if fill_side == "BUY" else -1
-    notional = base * price
+    notional = base * price if turnover is None else turnover * market.native_contract.contract_size
     fee = notional * PAPER_FEE_RATE
-    slip = base * max(_ZERO, direction * (price - market.mark))
+    slip = (
+        base * max(_ZERO, direction * (price - market.mark))
+        if turnover is None
+        else max(_ZERO, direction * (notional - base * market.mark))
+    )
     closing_slip = base * max(_ZERO, direction * (market.mark - close_price))
     worst_price = max(market.mark, stop, price, close_price)
     closing_fee = base * worst_price * PAPER_FEE_RATE
@@ -835,6 +850,31 @@ class ZkpPaperEntryV1:
             equity,
             loss_limit,
         )
+        # Sizing and admission use the conservative quote. For a ranked
+        # opening book the actual levels, just as on the net reversal.
+        from .slot2_paper_reversal_v1 import opening_book_proof_v1, ranked_book_required_v1
+
+        if covered and ranked_book_required_v1(self.slot):
+            execution = market.book.execution_v1(fill_side, intent.quantity)
+            if execution is None:
+                return {**result, "reason_codes": ["ZKP_PAPER_ENTRY_DEPTH_INSUFFICIENT"]}
+            average, turnover = execution
+            result["opening_book_v1"] = opening_book_proof_v1(market)
+            if price * intent.quantity != turnover:
+                price = average
+                costs, covered = _opening_costs(
+                    market,
+                    fill_side,
+                    intent.quantity,
+                    price,
+                    close_price,
+                    stop,
+                    distance,
+                    cap,
+                    equity,
+                    loss_limit,
+                    turnover=turnover,
+                )
         result["costs"] = {
             "currency": market.slot.quote_currency,
             **(

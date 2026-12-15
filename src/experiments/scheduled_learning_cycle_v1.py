@@ -407,6 +407,50 @@ def _market_plan(base, data, key, stamp):
     )
 
 
+def _market_roles(base, jobs, slot, *, register):
+    """Keep each realized mark bar in one population, including model ancestors."""
+    from src.experiments.canonical_research_prepared_execution_v1 import publish_v1
+    from src.learning.market_intelligence_forecast_calibration_offline_stack_v1.forecast_measurement_integration_v1 import (
+        read_frozen_market_forecast_v1,
+    )
+    from src.learning.market_intelligence_forecast_calibration_offline_stack_v1.offline_recorded_market_replay_v1 import (
+        recorded_market_target_from_frozen_v1,
+    )
+    from datetime import timedelta
+
+    claims = {}
+    for index, locator in enumerate(jobs):
+        frozen = read_frozen_market_forecast_v1(**locator)
+        request = recorded_market_target_from_frozen_v1(frozen)["market_request"]
+        role = "VALIDATION" if slot == 4 and index == len(jobs) - 1 else "DEVELOPMENT"
+        identity = request["market_identity"]
+        start = _utc(request["horizon_start_time_utc"])
+        _require(
+            start == start.floor("h")
+            and request["o4_interval_id"] == "PT1H"
+            and request["n_bars"] == 2,
+            "MARKET_ROLE_INTERVAL",
+        )
+        for hour in range(2):
+            bar = dict(
+                instrument=identity["instrument_ref"],
+                native=identity["native_instrument_ref"],
+                family=request["price_family"],
+                opened=core._z(start + timedelta(hours=hour)),
+            )
+            path = _safe(base, "roles/" + digest_v1(bar) + ".json")
+            claim = dict(bar=bar, role=role, authority="NONE")
+            _require(path not in claims or claims[path] == claim, "MARKET_ROLE_OVERLAP")
+            claims[path] = claim
+    for path, claim in claims.items():
+        if path.exists() or not register:
+            _require(read_v1(path) == claim, "MARKET_ROLE_CONFLICT")
+    if register:
+        for path, claim in sorted(claims.items()):
+            publish_v1(path, claim)
+            _require(read_v1(path) == claim, "MARKET_ROLE_CHANGED")
+
+
 def bind_market_study(work, job_key, *, evaluated_at):
     """Explicit local intake after the outcome. Fit a new offline version only."""
     from src.experiments.canonical_research_prepared_execution_v1 import publish_v1
@@ -417,6 +461,7 @@ def bind_market_study(work, job_key, *, evaluated_at):
     import pandas as pd
 
     sample = _sample(work)
+    _require(sample["scope"]["slot"] in (1, 2), "MARKET_DEVELOPMENT_ONLY")
     _require(
         _utc(evaluated_at) <= pd.Timestamp.now(tz="UTC")
         and _utc(sample["created_at"]) <= _utc(evaluated_at),
@@ -425,6 +470,7 @@ def bind_market_study(work, job_key, *, evaluated_at):
     data = read_v1(_safe(work, "core/observation.json"))
     base = _safe(work.parents[2], "market-research-v1")
     review, plan, jobs = _market_plan(base, data, job_key, evaluated_at)
+    _market_roles(base, jobs, sample["scope"]["slot"], register=True)
     child = ols.train_market_ols_model_v1(
         model_store_root=_safe(base, "models"),
         evidence_jobs=jobs,
@@ -450,6 +496,7 @@ def _market_readback(work, stored):
     child = ols.read_market_ols_model_v1(
         model_store_root=_safe(base, "models"), model_ref=stored["child"]
     )
+    _market_roles(base, jobs, data["binding"]["slot"], register=False)
     request = child["request"]
     _require(
         digest_v1(stored)
@@ -526,7 +573,8 @@ def forecast_next_market(
 def bind_safety_review(work, *, review, context, **proof):
     """Separate DDO ledger, never a strategy sample or a replacement for the gate."""
     from dataclasses import asdict
-    from src.experiments.offline_killswitch_learning_v1 import admit_offline_killswitch_v1
+    from datetime import datetime, timezone
+    from src.experiments.offline_killswitch_learning_v1 import _read, admit_offline_killswitch_v1
     from src.experiments.scheduled_learning_continuation_v1 import _sample
     from src.experiments.canonical_research_prepared_execution_v1 import publish_v1
     from src.learning.deterministic_decision_outcome_v0.optimization_provenance_eligibility_v1 import (
@@ -541,6 +589,7 @@ def bind_safety_review(work, *, review, context, **proof):
     _require(
         fields
         and b["session"] == review.session_id
+        and _utc(proof["evaluation_time_utc"]) <= datetime.now(timezone.utc)
         and review.config_hash == data["config"]
         and sample["scope"]["git_sha"] == review.repository_sha
         and original["decision_refs"]["cycle_id"]
@@ -557,6 +606,10 @@ def bind_safety_review(work, *, review, context, **proof):
         _safe(work, "core/safety"), review=review, context=context, **proof
     )
     evidence = result["learning_evidence"]
+
+    manifest_path = _safe(work, result["manifest_path"])
+    _require(manifest_path.parent.parent == work / "core/safety", "SAFETY_DIRECTORY")
+    manifest = _read(manifest_path, "offline_kill_switch_case_v1")
     _require(
         result["external_effect_authorized"] is False
         and not evaluate_optimization_provenance_eligibility_v1(evidence).admitted,
@@ -568,6 +621,10 @@ def bind_safety_review(work, *, review, context, **proof):
         review=review.digest(),
         learning_digest=sample["learning_digest"],
         safety_digest=evidence["content_hash"],
+        export=evidence,
+        state_digest=result["learning_state_record"]["content_hash"],
+        attribution_digest=result["attribution"]["content_hash"],
+        manifest_digest=digest_v1(manifest),
         classification=result["attribution"]["kill_switch_correctness"],
         observed_gate=fields["trading_gate"],
         blocked_in_replay=context.killswitch_blocked,

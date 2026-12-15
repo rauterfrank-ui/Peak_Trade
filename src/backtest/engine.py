@@ -42,8 +42,8 @@ from ..risk import (
     RiskLimits,
     RiskLimitsConfig,
     PositionRequest,
-    calc_position_size,
 )
+from .offline_evaluation_sizing_contract_v1 import size_fixed_stop_backtest_v1
 from .result import BacktestResult
 from .portfolio_resolver import resolve_portfolio_cfg
 from . import stats as stats_mod
@@ -838,8 +838,9 @@ class BacktestEngine:
                         risk_per_trade=self.config["risk"]["risk_per_trade"],
                     )
 
-                    pos_result = calc_position_size(
+                    pos_result = size_fixed_stop_backtest_v1(
                         req,
+                        fixed_stop_pct=stop_pct,
                         max_position_pct=self.config["risk"]["max_position_size"],
                         min_position_value=self.config["risk"]["min_position_value"],
                         min_stop_distance=self.config["risk"]["min_stop_distance"],

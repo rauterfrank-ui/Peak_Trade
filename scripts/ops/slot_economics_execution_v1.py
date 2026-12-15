@@ -5,6 +5,7 @@ from hashlib import sha256
 import json
 
 from scripts.ops.scheduled_test_slots_v1.journal import require
+from src.ops.bounded_peaktrade_system_composition_v1.paper_market_liquidity_v1 import PaperBookV1
 from src.ops.bounded_peaktrade_system_composition_v1.xperp_paper_episode_outcome_v1 import _Archive
 from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_market_v1 import (
     paper_fx_rate_v1,
@@ -61,12 +62,18 @@ def shadow_execution(slot, cycle, action):
     price = _positive(fill["fill_price"])
     opened = Decimal(action["opened_contracts"])
     closed = Decimal(action["closed_contracts"])
+    turnover = _positive(fill["notional"])
     require(
         opened + closed == quantity
-        and Decimal(fill["notional"]) == price * Decimal(fill["quantity"]),
+        and (
+            turnover == _positive(proof["notional"])
+            and turnover / _positive(fill["quantity"]) == price
+            if proof is not None
+            else turnover == price * Decimal(fill["quantity"])
+        ),
         "B_SHADOW_TURNOVER_MISMATCH",
     )
-    entry_value = opened * unit * price
+    entry_value = turnover * opened / quantity if proof else opened * unit * price
     fx = None
     if opening or reversal:
         valuation = record["valuation"]
@@ -98,7 +105,7 @@ def shadow_execution(slot, cycle, action):
         fx_digest=valuation["original_fx_sha256"] if fx is not None else None,
         turnover_quote=fill["notional"],
         opened_notional_quote=str(entry_value),
-        closed_notional_quote=str(closed * unit * price),
+        closed_notional_quote=str(turnover - entry_value if proof else closed * unit * price),
         position_after_at_mark_quote=str(
             abs(Decimal(action["after_contracts"])) * unit * Decimal(fill["mark_price"])
         ),
@@ -126,11 +133,31 @@ def _paper_price(slot, plan, fill, *, first):
     if first:
         info = plan["budget_assessment"]
         require(
-            info["lane_id"] == slot.lane_id
-            and info["venue_native_id"] == slot.native_id
-            and Decimal(liquidity[f"open_price_{quote}"]) == Decimal(fill["fill_price"]),
+            info["lane_id"] == slot.lane_id and info["venue_native_id"] == slot.native_id,
             "B_PAPER_OPENING_MISMATCH",
         )
+        risk_price = _positive(liquidity[f"open_price_{quote}"])
+        if "opening_book_v1" in plan:
+            proof = plan["opening_book_v1"]
+            require(
+                sha256(proof["body"].encode()).hexdigest() == liquidity["book_sha256"],
+                "B_PAPER_OPENING_BOOK_MISMATCH",
+            )
+            (row,) = json.loads(proof["body"])["data"]
+            tick = _positive(proof["tick_size"])
+            depth = PaperBookV1.from_okx_v1(row, tick=tick, lot=_positive(proof["lot_size"]))
+            count = _positive(fill["quantity"])
+            execution = depth.execution_v1(fill["side"], count)
+            require(
+                execution is not None
+                and depth.executable_price_v1(fill["side"], count, tick) == risk_price
+                and execution[0] == _positive(fill["fill_price"])
+                and execution[1] * _positive(proof["contract_size"]) == _positive(fill["notional"]),
+                "B_PAPER_OPENING_VWAP_MISMATCH",
+            )
+            return "BOOK_EXACT_VWAP", _positive(info[f"{quote}_per_usdc"])
+        # Legacy receipts explicitly used the conservative quote as their fill.
+        require(risk_price == _positive(fill["fill_price"]), "B_PAPER_OPENING_MISMATCH")
         return "BOOK_TICK_ROUNDED", _positive(info[f"{quote}_per_usdc"])
 
     key = "slot2_book" if slot.lane_id == "LANE_2" else "slot5_book"
@@ -266,10 +293,17 @@ class PaperExecutions:
         require(
             binding["fill_id"] == fill["fill_id"]
             and binding["decision_id"] == plan["decision_id"]
-            and amount
-            == _positive(binding["episode_contracts"])
-            * self.archive.contract_size
-            * _positive(fill["fill_price"]),
+            and (
+                amount == _positive(fill["notional"])
+                and _positive(binding["episode_contracts"]) == _positive(fill["quantity"])
+                and self.archive.contract_size
+                == _positive(plan["opening_book_v1"]["contract_size"])
+                if first and "opening_book_v1" in plan
+                else amount
+                == _positive(binding["episode_contracts"])
+                * self.archive.contract_size
+                * _positive(fill["fill_price"])
+            ),
             "B_PAPER_LEG_MISMATCH",
         )
         return dict(

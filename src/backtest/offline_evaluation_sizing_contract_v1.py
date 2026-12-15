@@ -13,10 +13,73 @@ import hashlib
 import json
 import math
 from dataclasses import dataclass, field
+from decimal import Decimal, localcontext
 from enum import Enum
+from fractions import Fraction
 from typing import Any, Mapping, MutableMapping, Optional
 
 from src.risk.position_sizer import PositionRequest, PositionResult, calc_position_size
+
+
+def fixed_stop_notional_fraction(risk_per_trade: float, stop_pct: float) -> Fraction:
+    """Keep configured decimal fractions exact through the admission decision."""
+    return Fraction(str(risk_per_trade)) / Fraction(str(stop_pct))
+
+
+def units_for_notional(value: float, entry: float) -> float:
+    """Represent the approved amount without rounding the booked exposure up."""
+    units = value / entry
+    if units * entry > value:
+        units = math.nextafter(units, 0.0)
+    return units
+
+
+def size_fixed_stop_backtest_v1(
+    req: PositionRequest,
+    *,
+    fixed_stop_pct: float,
+    max_position_pct: float,
+    min_position_value: float,
+    min_stop_distance: float,
+) -> PositionResult:
+    """Apply the existing risk gate in quote units for a percentage stop.
+
+    With entry normalized to one, size equals notional and the stop
+    distance equals the configured percentage. Only convert admitted
+    notional into units at the actual entry price. A rounded absolute
+    stop must never redefine the requested risk fraction.
+    """
+    if req.entry_price <= 0 or req.stop_price >= req.entry_price or fixed_stop_pct <= 0:
+        return calc_position_size(req, max_position_pct, min_position_value, min_stop_distance)
+    if req.stop_price != req.entry_price * (1 - fixed_stop_pct):
+        raise ValueError("fixed_stop_price_mismatch")
+    with localcontext() as ctx:
+        # Keep all significant digits of the configured decimal products
+        # and a guard margin for a non-terminating risk/stop ratio.
+        ctx.prec = 80
+        normalized = PositionRequest(
+            equity=Decimal(str(req.equity)),
+            entry_price=Decimal(1),
+            stop_price=Decimal(1) - Decimal(str(fixed_stop_pct)),
+            risk_per_trade=Decimal(str(req.risk_per_trade)),
+        )
+        result = calc_position_size(
+            normalized,
+            max_position_pct=Decimal(str(max_position_pct)),
+            min_position_value=Decimal(str(min_position_value)),
+            min_stop_distance=Decimal(str(min_stop_distance)),
+        )
+    value = float(result.value)
+    return PositionResult(
+        size=0.0 if result.rejected else units_for_notional(value, req.entry_price),
+        value=value,
+        risk_amount=float(result.risk_amount),
+        risk_percent=float(result.risk_percent),
+        stop_distance_percent=float(result.stop_distance_percent),
+        rejected=result.rejected,
+        reason=result.reason,
+    )
+
 
 SIZING_CONTRACT_VERSION = "offline_evaluation_sizing_contract_v1"
 CONTRACT_OWNER = "backtest.offline_evaluation_sizing_contract_v1"
@@ -233,7 +296,7 @@ def compute_requested_notional_pct_v1(contract: OfflineEvaluationSizingContractV
     _require_fraction("stop_pct", contract.stop_pct)
     if contract.stop_pct <= 0.0:
         raise OfflineEvaluationSizingError("stop_pct_invalid_for_notional_pct")
-    return contract.risk_per_trade / contract.stop_pct
+    return float(fixed_stop_notional_fraction(contract.risk_per_trade, contract.stop_pct))
 
 
 def evaluate_offline_evaluation_sizing_entry_feasibility_v1(
@@ -245,7 +308,9 @@ def evaluate_offline_evaluation_sizing_entry_feasibility_v1(
     max_position_pct = contract.max_position_pct
 
     if contract.oversize_policy == "REJECT_OVERSIZE":
-        if requested_notional_pct > max_position_pct:
+        if fixed_stop_notional_fraction(contract.risk_per_trade, contract.stop_pct) > Fraction(
+            str(max_position_pct)
+        ):
             return OfflineEvaluationSizingFeasibilityResultV1(
                 schema_valid=True,
                 entry_feasible=False,
@@ -442,8 +507,7 @@ def size_offline_evaluation_entry_v1(
 
     stop_pct = contract.stop_pct
     stop_price = entry_price * (1.0 - stop_pct)
-    stop_distance = abs(entry_price - stop_price)
-    stop_distance_pct = stop_distance / entry_price if entry_price > 0 else 0.0
+    stop_distance_pct = stop_pct
     min_stop_distance = resolve_min_stop_distance_v1(cfg)
     if stop_distance_pct < min_stop_distance:
         outcome = OfflineEntrySizingOutcomeV1(
@@ -459,10 +523,10 @@ def size_offline_evaluation_entry_v1(
             accounting.record_outcome(outcome)
         return outcome
 
-    risk_amount = equity * contract.risk_per_trade
-    requested_size = risk_amount / stop_distance if stop_distance > 0 else 0.0
-    requested_notional = requested_size * entry_price
-    max_notional = equity * contract.max_position_pct
+    requested_fraction = fixed_stop_notional_fraction(contract.risk_per_trade, stop_pct)
+    maximum_fraction = Fraction(str(contract.max_position_pct))
+    requested_notional = float(Fraction(str(equity)) * requested_fraction)
+    max_notional = float(Fraction(str(equity)) * maximum_fraction)
     min_notional = resolve_min_position_value_v1(cfg)
 
     if contract.oversize_policy == "REJECT_OVERSIZE":
@@ -472,8 +536,9 @@ def size_offline_evaluation_entry_v1(
             stop_price=stop_price,
             risk_per_trade=contract.risk_per_trade,
         )
-        pos_result = calc_position_size(
+        pos_result = size_fixed_stop_backtest_v1(
             req,
+            fixed_stop_pct=stop_pct,
             max_position_pct=contract.max_position_pct,
             min_position_value=min_notional,
             min_stop_distance=min_stop_distance,
@@ -521,7 +586,7 @@ def size_offline_evaluation_entry_v1(
         return outcome
 
     effective_notional = min(requested_notional, max_notional)
-    capped = requested_notional > max_notional
+    capped = requested_fraction > maximum_fraction
     if effective_notional < min_notional:
         outcome = OfflineEntrySizingOutcomeV1(
             accepted=False,
@@ -536,7 +601,7 @@ def size_offline_evaluation_entry_v1(
             accounting.record_outcome(outcome)
         return outcome
 
-    effective_size = effective_notional / entry_price if entry_price > 0 else 0.0
+    effective_size = units_for_notional(effective_notional, entry_price) if entry_price > 0 else 0.0
     if contract.quantity_rounding_policy == "NONE_v1":
         effective_size = float(effective_size)
     if effective_size <= 0.0:
@@ -554,7 +619,7 @@ def size_offline_evaluation_entry_v1(
         return outcome
 
     actual_notional = effective_size * entry_price
-    if actual_notional > max_notional + 1e-9:
+    if actual_notional > max_notional:
         raise OfflineEvaluationSizingError("rounding_increased_risk")
 
     reason = SizingReasonCode.OK if not capped else SizingReasonCode.POSITION_CAPPED_TO_MAX_POSITION

@@ -2283,6 +2283,7 @@ def run_hardened_bridge_cycle_v2(
                 raise
         fill_id = make_scoped_id("fill", intent_id, mark, qty, side)
     booking = {}
+    slot4_notional = None
     if fill_id is not None:
         for receipt in ((swap_purchase or {}).get("entry"), reversal, swap_exit):
             if receipt and "slot4_execution" in receipt:
@@ -2292,15 +2293,17 @@ def run_hardened_bridge_cycle_v2(
                 book = receipt.get("fill_book") or receipt["liquidity_book"]
                 booked_at = ranked_entry.clock()
                 try:
+                    slot4_notional = Decimal(proof["notional"])
                     if (
                         booking
                         or not ranked_entry.assignment.supports_net_reversal(session_id)
                         or ranked_entry.assignment.lane_id != "LANE_4"
                         or proof["side"] != side
                         or Decimal(proof["price"]) != book_fill_price
-                        or Decimal(proof["notional"]) != qty * book_fill_price
+                        or qty <= 0
+                        or slot4_notional / qty != book_fill_price
                         or Decimal(proof["fee"])
-                        != qty * book_fill_price * state.portfolio.model.params.fee_rate_bps / 10000
+                        != slot4_notional * state.portfolio.model.params.fee_rate_bps / 10000
                         or (
                             ranked_entry.session_ends_at is not None
                             and booked_at >= ranked_entry.session_ends_at
@@ -2325,7 +2328,7 @@ def run_hardened_bridge_cycle_v2(
         intent_id=intent_id,
         fill_id=fill_id,
         book_fill_price=book_fill_price,
-        **({"slot4_book_fee": True} if booking else {}),
+        **({"slot4_book_fee": True, "slot4_book_notional": slot4_notional} if booking else {}),
     )
     after_hash = portfolio_state_hash(state.portfolio.snapshot())
     if fill_obj is not None:

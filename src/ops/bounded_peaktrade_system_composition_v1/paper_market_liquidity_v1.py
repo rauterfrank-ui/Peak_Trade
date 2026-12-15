@@ -118,7 +118,14 @@ class PaperBookV1:
             raise ValueError("ZKP_PAPER_BOOK_LOCKED_OR_CROSSED")
         return cls(bids, asks)
 
-    def executable_price_v1(self, side, quantity, tick):
+    def execution_v1(self, side, quantity):
+        """Return (volume weighted price, turnover in contract-price units).
+
+        A tick applies to each level. The average may fall between ticks or
+        recur. Retain the sum of the legs for cash accounting in either case.
+        """
+        if side not in ("BUY", "SELL") or quantity <= 0:
+            raise ValueError("PAPER_BOOK_INVALID_SIDE_OR_QUANTITY")
         levels = self.asks if side == "BUY" else self.bids
         size_left, spent = quantity, Decimal(0)
         for price, available in levels:
@@ -126,10 +133,17 @@ class PaperBookV1:
             spent += price * take
             size_left -= take
             if size_left == 0:
-                vwap = spent / quantity
-                rounding = ROUND_CEILING if side == "BUY" else ROUND_FLOOR
-                return (vwap / tick).to_integral_value(rounding=rounding) * tick
+                return spent / quantity, spent
         return None
+
+    def executable_price_v1(self, side, quantity, tick):
+        """Conservative grid quote for sizing, liquidity and limit checks."""
+        execution = self.execution_v1(side, quantity)
+        if execution is None:
+            return None
+        vwap, _ = execution
+        rounding = ROUND_CEILING if side == "BUY" else ROUND_FLOOR
+        return (vwap / tick).to_integral_value(rounding=rounding) * tick
 
 
 def _adv(payload, *, now, days, contract_size):

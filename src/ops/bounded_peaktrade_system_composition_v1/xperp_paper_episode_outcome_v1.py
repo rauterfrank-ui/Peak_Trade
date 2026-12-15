@@ -495,7 +495,13 @@ def read_xperp_paper_episode_outcome_v1(
     entry_fee = initial.position.fees_paid
     closing_fee = close.fee - final.position.fees_paid
     fees = entry_fee + closing_fee
-    entry_notional = initial.position.qty * initial.contract.contract_size * opening.fill_price
+    # A full opening owns the exact book turnover. A subsequent reversal
+    # supplies an allocated share of a single net fill.
+    entry_notional = (
+        opening.notional
+        if len(before["fills"]) == 1 and "opening_book_v1" in plan
+        else initial.position.qty * initial.contract.contract_size * opening.fill_price
+    )
     close_notional = initial.position.qty * final.contract.contract_size * close.fill_price
     entry_slippage = opening.slippage_cost * initial.position.qty / opening.quantity
     close_slippage = close.slippage_cost - close.slippage_cost * final.position.qty / close.quantity

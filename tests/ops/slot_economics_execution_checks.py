@@ -76,7 +76,7 @@ def check_paper_execution(root, slot):
     original = json.loads((root / "opening-plan.json").read_bytes())
     fill = original["fill"]
     e = packet["episodes"][0]["execution"]
-    assert e["entry"]["price_source"] == "BOOK_TICK_ROUNDED"
+    assert e["entry"]["price_source"] == "BOOK_EXACT_VWAP"
     assert e["entry"]["fill_price"] == fill["fill_price"]
     assert e["close"]["price_source"] == "BOOK_NET_DELTA_VWAP"
     assert e["opened_notional_quote"] == fill["notional"]
@@ -108,6 +108,18 @@ def check_paper_execution(root, slot):
         assert combined + Decimal(e["close_fill_rounding_residual_quote"]) == Decimal(
             booking["fill"]["notional"]
         )
+    damaged = deepcopy(original)
+    damaged["opening_book_v1"]["body"] += " "
+    with pytest.raises(ValueError, match="B_PAPER_OPENING_BOOK_MISMATCH"):
+        _paper_price(reader.archive.slot, damaged, fill, first=True)
+    with pytest.raises(ValueError, match="B_PAPER_OPENING_VWAP_MISMATCH"):
+        _paper_price(reader.archive.slot, original, dict(fill, fill_price="999"), first=True)
+    legacy = deepcopy(original)
+    del legacy["opening_book_v1"]
+    historical = dict(fill, fill_price=legacy["liquidity"]["open_price_usdt"])
+    assert (
+        _paper_price(reader.archive.slot, legacy, historical, first=True)[0] == "BOOK_TICK_ROUNDED"
+    )
     plan = deepcopy(booking["plan"])
     key = f"slot{slot}_book"
     plan[f"slot{7 - slot}_book"] = plan[key]

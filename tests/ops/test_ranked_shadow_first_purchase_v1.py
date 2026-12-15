@@ -898,6 +898,32 @@ def test_prepared_slot4_matches_frozen_six_river_switches(tmp_path, monkeypatch)
     _check_rotated_global_slot(tmp_path, monkeypatch, 4, "SWAP", "USDT", "USDT", base="RIVER")
 
 
+def test_prepared_slot4_reconstructs_between_tick_book_fills(tmp_path, monkeypatch):
+    # The same marks must still drive one opening and six switches. Split a
+    # single lot at the best level to force off-grid VWAPs in both directions.
+    _check_rotated_global_slot(
+        tmp_path,
+        monkeypatch,
+        4,
+        "SWAP",
+        "USDT",
+        "USDT",
+        base="RIVER",
+        river_depth=[(1, "1"), (2, "100000")],
+    )
+    archive = tmp_path / "river-reversals" / "slot4-booking.json"
+    ledger = json.loads(archive.read_bytes())["cycle_ledger"]
+    booked = [cycle for cycle in ledger if cycle.get("fill_id")]
+    assert len(booked) == 7
+    assert {c["fill"]["side"] for c in booked} == {"BUY", "SELL"}
+    for cycle in booked:
+        fill = cycle["fill"]
+        assert D(fill["fill_price"]) % D("0.0001") != 0
+        if "ranked_shadow_reversal" in cycle:
+            rec = cycle["ranked_shadow_reversal"]
+            assert D(rec["liquidity_price"]) != D(rec["price"]) == D(fill["fill_price"])
+
+
 def test_prepared_slot4_retains_csop_execution_terms(tmp_path, monkeypatch):
     _check_rotated_global_slot(
         tmp_path, monkeypatch, 4, "SWAP", "USDT", "USDT", base="CSOPSKHYNIX2L"
@@ -1164,6 +1190,7 @@ def _check_rotated_global_slot(
     base="SOL",
     outage_seconds=0,
     replace_booking=False,
+    river_depth=None,
 ):
     from src.ops.current_mf_n5_durable_lane_assignment_persistence_v1.persistence_v1 import (
         load_completed_selection_publication_v1,
@@ -1552,7 +1579,9 @@ def _check_rotated_global_slot(
                 tmp_path, path, assigned, row, now, monkeypatch, restart_cut
             )
         if base == "RIVER":
-            check_six_river_switches(tmp_path / "river-reversals", path, assigned, row, now)
+            check_six_river_switches(
+                tmp_path / "river-reversals", path, assigned, row, now, depth=river_depth
+            )
             check_prepared_position_cycle(tmp_path / "protection", path, assigned, row, now)
             return
     with ranked_shadow_observation_scope_v1(path) as binding:
@@ -2257,7 +2286,7 @@ def check_slot4_booking(cycle):
         turnover += D(px) * consumed
         left -= consumed
     assert left == 0
-    assert turnover == D(fill["fill_price"]) * count
+    assert turnover / count == D(fill["fill_price"])
     assert turnover * (D(fill["quantity"]) / count) == D(fill["notional"])
     raw_fee = D(fill["notional"]) * D("0.0002")
     assert D(receipt["slot4_execution"]["fee"]) == raw_fee
@@ -2295,8 +2324,10 @@ def check_slot4_depth_limits(opening, reversal):
     proof = _slot4_execution(entry, multi, native, "SELL", count, now, D(2))
     assert D(proof["price"]) == D("2.0598")
     assert D(proof["notional"]) == D("51.495")
-    with pytest.raises(ValueError, match="VWAP_NOT_REPRESENTABLE"):
-        _slot4_execution(entry, depth("2.0598"), native, "SELL", count, now, D(2))
+    between = _slot4_execution(entry, depth("2.0598"), native, "SELL", count, now, D(2))
+    assert D(between["price"]) == D("2.05985")
+    assert D(between["notional"]) == D("51.49625")
+    assert D(between["fee"]) == D("0.01029925")
     with pytest.raises(ValueError, match="INSUFFICIENT_EXECUTABLE_DEPTH"):
         _slot4_execution(entry, multi, native, "SELL", count + 1, now, D(2))
     with pytest.raises(ValueError, match="SLOT4_BOOK_SCOPE_MISMATCH"):
@@ -2306,7 +2337,7 @@ def check_slot4_depth_limits(opening, reversal):
             slot4_booking_digest_v1(proof, other, clock, reversal["cycle_id"], reversal["fill_id"])
 
 
-def check_six_river_switches(root, path, assigned, row, now):
+def check_six_river_switches(root, path, assigned, row, now, *, depth=None):
     """The 85 accepted marks and six N1 crossings of the December 3 RIVER comparison."""
     from unittest.mock import patch
 
@@ -2318,6 +2349,8 @@ def check_six_river_switches(root, path, assigned, row, now):
             return super().get_json(path, query)
 
     transport = RiverQuotes(assigned.instrument, now)
+    if depth is not None:
+        transport.depth = depth
     observe, cycles, state, quotes, move = prepare_ranked_entry(
         root,
         path,

@@ -360,16 +360,13 @@ def _slot4_execution(entry, book, native, side, count, checked_at, fee_bps):
     depth = PaperBookV1.from_okx_v1(
         _one(json.loads(book["body"])), tick=native.tick_size, lot=native.lot_size
     )
-    left, turnover = count, Decimal(0)
-    for level, size in depth.asks if side == "BUY" else depth.bids:
-        take = min(left, size)
-        turnover += take * level
-        left -= take
-        if not left:
-            break
-    # Slot 1 V2 rejects a non-representable VWAP instead of inventing a tick.
-    if left or price * count != turnover:
-        raise ValueError("SLOT4_BOOK_VWAP_NOT_REPRESENTABLE")
+    execution = depth.execution_v1(side, count)
+    if execution is None:
+        raise ValueError("SHADOW_INSUFFICIENT_EXECUTABLE_DEPTH")
+    average, turnover = execution
+    # Preserve the original grid price representation for existing receipts.
+    if price * count != turnover:
+        price = average
     notional = turnover * native.contract_multiplier
     return dict(
         schema="slot4.shadow.book.v1",
@@ -412,7 +409,9 @@ def _slot4_check_fill(cycle, receipt, entry, book, native, side, count, checked_
     fill = cycle["fill"]
     price = Decimal(evidence["price"])
     mark = Decimal(str(cycle["feature_regime"]["mark_price"]))
-    adverse = price - mark if side == "BUY" else mark - price
+    mark_value = mark * count * native.contract_multiplier
+    notional = Decimal(evidence["notional"])
+    adverse = notional - mark_value if side == "BUY" else mark_value - notional
     if not (
         evidence == receipt["slot4_execution"]
         and fill["slot4_execution_digest"]
@@ -430,7 +429,7 @@ def _slot4_check_fill(cycle, receipt, entry, book, native, side, count, checked_
         == Decimal(evidence["fee"]).quantize(Decimal("0.00000001"), rounding=ROUND_HALF_EVEN)
         and Decimal(fill["slippage_cost"])
         == Decimal(fill["slippage_amount"])
-        == max(Decimal(0), adverse) * count * native.contract_multiplier
+        == max(Decimal(0), adverse)
     ):
         raise ValueError("SLOT4_BOOK_FILL_MISMATCH")
     return price
@@ -1585,6 +1584,19 @@ class RankedShadowFirstPurchaseV1:
                 assignment=current.reference(),
                 position_session=current.prepared_slot4_session,
             )
+            execution = {}
+            if "slot4_execution" in entry:
+                proof = _slot4_execution(
+                    entry,
+                    book,
+                    native,
+                    side,
+                    quantity,
+                    now,
+                    state.portfolio.model.params.fee_rate_bps,
+                )
+                execution["slot4_execution"] = proof
+                price = Decimal(proof["price"])
             return dict(
                 status="PRICED",
                 side=side,
@@ -1597,21 +1609,7 @@ class RankedShadowFirstPurchaseV1:
                     else {"price": str(price)}
                 ),
                 checked_at_unix=now,
-                **(
-                    {
-                        "slot4_execution": _slot4_execution(
-                            entry,
-                            book,
-                            native,
-                            side,
-                            quantity,
-                            now,
-                            state.portfolio.model.params.fee_rate_bps,
-                        )
-                    }
-                    if "slot4_execution" in entry
-                    else {}
-                ),
+                **execution,
                 opening_cycle_index=opening_index,
                 opening_fill_id=opening["fill_id"],
                 core_decision_id=replay.evidence.decision_id,
@@ -2098,7 +2096,7 @@ def verified_exit_price_v1(cycle, opening, snapshot, previous_exit):
         position_session=entry.get("slot4_position_session"),
     )
     if "slot4_execution" in entry:
-        _slot4_check_fill(
+        price = _slot4_check_fill(
             cycle,
             receipt,
             entry,
@@ -2127,7 +2125,7 @@ def verified_exit_price_v1(cycle, opening, snapshot, previous_exit):
         not (price == Decimal(fill["fill_price"]) == Decimal(fill["simulated_fill_price"]))
         or Decimal(fill["fee_amount"]) != Decimal(fill["fee"])
         or Decimal(fill["slippage_amount"]) != Decimal(fill["slippage_cost"])
-        or size * price != Decimal(fill["notional"])
+        or ("slot4_execution" not in entry and size * price != Decimal(fill["notional"]))
         or (
             "slot4_execution" not in entry
             and Decimal(fill["notional"]) * Decimal(snapshot["params"]["fee_rate_bps"]) / 10000

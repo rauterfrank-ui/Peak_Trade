@@ -235,6 +235,7 @@ def prepare_reversal(owner, state, market, distance, cycle_id):
         execution["slot4_execution"] = _slot4_execution(
             entry, book, native, side, delta, now, state.portfolio.model.params.fee_rate_bps
         )
+    fill_price = execution["slot4_execution"]["price"] if execution else str(liquidity_price)
     if (book_fill or execution) and not affordable_book_target(
         state.portfolio.snapshot(),
         market.canonical_id,
@@ -249,7 +250,7 @@ def prepare_reversal(owner, state, market, distance, cycle_id):
         **parent,
         status="PRICED",
         **execution,
-        **({"price": str(liquidity_price)} if book_fill or execution else {}),
+        **({"price": fill_price} if book_fill or execution else {}),
         decision_id=decision_id,
         side=side,
         position_before_contracts=str(signed),
@@ -436,8 +437,9 @@ def verify_reversal(cycle, opening, first, previous_book, before, previous_cycle
         ),
         Decimal(snap["policy"]["per_entry_notional_limit"]),
     )
+    fill_price = price
     if "slot4_execution" in entry:
-        _slot4_check_fill(
+        fill_price = _slot4_check_fill(
             cycle, r, entry, r["fill_book"], native, side, contracts, r["checked_at_unix"]
         )
     elif "slot4_execution" in r or "slot4_execution_digest" in fill:
@@ -446,8 +448,8 @@ def verify_reversal(cycle, opening, first, previous_book, before, previous_cycle
         limit = min(limit, Decimal("10"))
     if "fill_book" in entry or "slot4_execution" in entry:
         if (
-            r.get("price") != str(price)
-            or Decimal(fill["fill_price"]) != price
+            r.get("price") != str(fill_price)
+            or Decimal(fill["fill_price"]) != fill_price
             or not affordable_book_target(
                 before, instrument, mark, limit, fx, price, abs(target) * native.contract_multiplier
             )
