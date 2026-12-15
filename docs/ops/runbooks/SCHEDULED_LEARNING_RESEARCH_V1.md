@@ -190,3 +190,25 @@ Die Zusatzprüfung schreibt pro Sitzung einen unveränderlichen Beleg `economics
 Der Eintrag `economics_study` im Forschungsbericht fasst die Sitzung zusammen. Er kann bei mehreren Episoden derselben Sitzung mehrfach erscheinen. OFFLINE_VERIFIED bestätigt die Zuordnung und das Wiederlesen. Die Auswertung ist eine nachträgliche Anwendung vorher festgelegter Regeln. Eine tatsächlich vor dem Messfenster abgegebene Einzelprognose, eine unabhängige Messung einer Optimierungsvariante oder ein wirtschaftlicher Vorteil ist damit nicht belegt.
 
 Bei Pause, Konflikt oder Lesefehler steht die Ergänzung auf UNAVAILABLE. Die reguläre A-Forschung behält ihren Status und ihren Prozesscache. Ein neuer Durchlauf ohne diesen Cache prüft die Quellen wieder. Die [Prüfung mit gemeinsamen Originalen](../../../tests/ops/test_slot_economics_parallel_v1.py) und die [zeitlich getrennten Rollenprüfungen](../../../tests/ops/test_scheduled_learning_economics_v1.py) verwenden kontrollierte Testdaten. Die Änderung erteilt keine Betriebsrechte und ändert keinen Slot, Zeitplan, Rotationsmechanismus, Funding-Vertrag oder Testnet-Pfad.
+
+## Versionsgebundene Nachholung einer unterbrochenen Paper-5-Sitzung
+
+Die [Nachholung](../../../scripts/ops/recover_scheduled_paper5_research_v1.py) ist ein eigener manueller Offline-Aufruf. Sie verarbeitet bereits zugelassene, geschlossene Episoden eines früheren geplanten Laufs. Sie hat keinen Zugang zu freien Archiven und ruft weder Starter noch den Handelsprozess auf. Die laufende Aufnahme behält ihre Prüfung auf die aktuelle Revision.
+
+```bash
+./scripts/pt -B -m scripts.ops.recover_scheduled_paper5_research_v1 --run-id "$RUN_ID" --source-revision "$ORIGINAL_SHA"
+```
+
+Die Vorschau prüft GitHub, Abstammung, Empfänger, Journal, aktuelle Pausendateien, N5-Auswahl, Rückkehr, Abrechnung, DDO, ersten Kenntniszeitpunkt und alle gespeicherten Zulassungen. Sie bildet eine Prüfsumme über den Sitzungsbestand einschließlich der ursprünglichen Forschungsdateien. Vor dem Schreiben die Liste der offenen Fälle und die Versionsbindung mit dem gesicherten Bestand vergleichen. Bei Abweichung die Ursache klären. Keine fehlenden Belege ersetzen.
+
+```bash
+./scripts/pt -B -m scripts.ops.recover_scheduled_paper5_research_v1 --run-id "$RUN_ID" --source-revision "$ORIGINAL_SHA" --recover "$INVENTORY_SHA256"
+```
+
+Der zweite Aufruf verlangt einen sauberen, versionierten Auswerter. Er bindet dessen Commit und den ursprünglichen Commit separat. Sein Ziel liegt unter `scheduled-paper5-recovery-v1` neben dem regulären Lernspeicher, getrennt je Lauf. Die Zulassungskopie dient ausschließlich dem Rücklesen des Experimentgedächtnisses. Alle Fälle erhalten eine rückblickende Core-Beobachtung. Der Einstieg einer Folgeepisode kann auf dem L10-Ausstieg des Vorgängers beruhen. Der gemeinsame Fill ist keine zusätzliche unabhängige Prognose. Offene Nachfolger bleiben ausgeschlossen.
+
+Die Kategorien ARCHIVED, PLANNED und PENDING trennen frühere Abschlüsse, vollständige Marktaufnahme mit alter Planuhr und leere Forschung. Eine angefangene native Suche ohne Abschluss sperrt die Aufnahme. ARCHIVED behält das frühere Urteil mit dessen Quellstand. Nur PLANNED und PENDING erhalten neue native Aufträge. Erforderlich sind die gleiche Forschungskonfiguration, ein einziges übereinstimmendes vollständiges Marktfenster und eine belegte Aufnahme nach Kenntnis aller Episoden. Dieselbe Tagesstichprobe zählt einmal. Alte Planzeiten bleiben erhalten. Die neue Suche verwendet ihre echten Planzeiten, GVEF und pro berechtigter Variante eine eigene neue öffentliche Spread-Messung mit dem regulären Zeitlimit. Ein abgelaufenes Fenster bleibt gesperrt. Kein Kandidatenstart.
+
+Bei Unterbrechung denselben Befehl am gleichen Auswerterstand wiederholen. Unveränderliche Zwischenschritte werden zurückgelesen. Widersprüche stoppen die Nachholung. Erst nach erneutem vollständigem Quellenvergleich entsteht der Sitzungsabschluss in `result.json`. Die optionale Einstellung `--workers` begrenzt die gleichzeitigen lokalen Fallprüfungen auf höchstens vier. Der Standard ist eins.
+
+Diese Fassung behandelt den Kaltstart ohne vorab gespeicherte Paper-2-Regel. B liefert die gebundenen Kostenbelege. Der Gebührenvergleich bleibt offen. Der historische Bestand hat keinen Zugang zur laufenden Modellbildung, zur unabhängigen Validierungsstichprobe oder zur produktiven Freigabe. Die [Tests](../../../tests/ops/test_recover_scheduled_paper5_research_v1.py) prüfen unter anderem Austausch, Wiederholung, Quell- und Zeitbindung.

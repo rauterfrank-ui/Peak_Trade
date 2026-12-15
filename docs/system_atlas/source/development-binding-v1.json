@@ -989,7 +989,7 @@
     {
       "path": "docs/ops/runbooks/SCHEDULED_LEARNING_RESEARCH_V1.md",
       "before_sha256": null,
-      "sha256": "95023f67bdcf1360484e296d0055e111b819cd9b06fe122a8038b1fad8a308a2"
+      "sha256": "cde98fc3de7f56073b838aa48053af4f90506987f19b1cf77183ea95e4915afe"
     },
     {
       "path": "docs/ops/runbooks/SCHEDULED_TEST_SLOTS_V1.md",
@@ -1629,7 +1629,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "5d88e990b691e021d36f483f5c586f3bddce5683913795a43f276b662205a4b8"
+      "sha256": "3564c530fcfd6a8dda0862896d1461cba8111325ed7bb6004fd3a52f25653796"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2407,6 +2407,11 @@
       "sha256": "16efb386c4f4a58f79dcd5b7e93671e0fd4028b50b38603ff233b9587ffa2a42"
     },
     {
+      "path": "scripts/ops/recover_scheduled_paper5_research_v1.py",
+      "before_sha256": null,
+      "sha256": "5bf52198152055d750f17817d53a94f8e9b6533747416c394f352bd983f6c6f2"
+    },
+    {
       "path": "scripts/ops/replay_ol_slot4_handoff_v1.py",
       "before_sha256": null,
       "sha256": "a59dd0709b7132827536db76de0b1efa3daecf8a0ef502ac03ef871d0d7c12f8"
@@ -2664,7 +2669,7 @@
     {
       "path": "scripts/ops/scheduled_learning_research_v1.py",
       "before_sha256": null,
-      "sha256": "d042e94f3fd2636cc08dd41c800af1534e3a00e13f2d2ef165f59a80efff21f1"
+      "sha256": "f73ec8cb7827fc102271d1906f84104034afe38856cfe53ed00ff8026826d06f"
     },
     {
       "path": "scripts/ops/scheduled_research_market_data_v1.py",
@@ -8045,6 +8050,11 @@
       "path": "tests/ops/test_recorded_measurement_capture_exact_clock_v1.py",
       "before_sha256": null,
       "sha256": "42f17ce18f4addabb57fa99dff5bfd085d899c627470f0c654d66799abe53301"
+    },
+    {
+      "path": "tests/ops/test_recover_scheduled_paper5_research_v1.py",
+      "before_sha256": null,
+      "sha256": "2ba28db0bcc6bc6bdd5190aec3d52c31f1d8c5e7e76b719a00197627c07cee4d"
     },
     {
       "path": "tests/ops/test_representation_cohort_clock_binding_v1.py",
