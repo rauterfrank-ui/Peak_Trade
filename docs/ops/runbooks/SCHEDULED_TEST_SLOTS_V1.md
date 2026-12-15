@@ -174,6 +174,19 @@ ein einmaliger Ersatz aus der Vorbereitung infrage. Die Abschlussprüfung
 rekonstruiert diese Auswahl vor der Lernübergabe. Die Startbefehle und
 Freigaberegeln des Empfängers bleiben unverändert.
 
+Phase 3C bindet den öffentlichen OKX-EU-Kanal `funding-rate` nur an
+`scheduled-<Run-ID>-s2`, `PAPER_EXCHANGE`, `LANE_2` und die N5-Auswahl.
+Vorbereitung, Start und Wiederaufnahme erhalten getrennte Verbindungen.
+Ein isolierter Altersfehler darf ohne bestätigte Exklusivität des ausgehenden
+Zugangs weder ein Vorbereitungsabo noch einen zweiten GET auslösen. Eine
+feste IP ist dafür keine Voraussetzung. Die Beobachtung während einer
+zulässigen Sitzung bleibt davon unabhängig. Die Belege im Ordner
+`<S>-funding-ws` je Generation ausschließlich für den Zeitvergleich mit
+dem GET lesen. Bei der Prüfung Abo und Ereignis per Hash, Sitzung und
+Generation verbinden, dann die GET-ID und den Hash gegen die archivierte
+Antwort prüfen. Für die Abrechnung gilt die Historie der vorherigen Position.
+Für A und B gelten unverändert die vorhandenen Abschluss- und Lernprüfungen.
+
 ## Paper 5 nach belegter Funding-Ablehnung vor der Sitzung freigeben
 
 Der [Prüfer für Paper 5](../../../scripts/ops/scheduled_test_slots_v1/paper5_prestart.py)

@@ -1130,6 +1130,18 @@ def main(argv=None, *, slot2_only=False, standalone_lane=None):
                     funding_reader = Slot2StartReader(args.run_root, ranked_config, slot, policy)
                 else:
                     funding_reader = Slot2FundingReader(args.run_root.name, slot)
+                if (
+                    standalone_lane == slot.lane_id == "LANE_2"
+                    and "slot2_prepared_funding_v1"
+                    in ranked_config.get("paper_account_opening", {})
+                ):
+                    from scripts.ops.slot2_funding_ws_v1 import ObservedReader, observe
+
+                    hints = resources.enter_context(
+                        observe(args.run_root, ranked_config, slot, args.mode)
+                    )
+                    if hints is not None:
+                        funding_reader = ObservedReader(funding_reader, hints)
                 capture = partial(capture, funding_reader=funding_reader)
             occupied_capture = _occupied_market_reader(
                 resources, policy, slot, funding_reader=funding_reader
