@@ -190,7 +190,17 @@ Testnet und die getrennten Abrufbudgets bleiben unverändert.
 Die erste Aufnahme darf den geprüften Push direkt verwenden. Die spätere
 Vergleichsprobe benötigt einen eigenen, nachfolgenden GET. Eine verworfene
 Aufnahme führt zu keiner Wiederverwendung des Pushs durch einen Ersatzprozess.
-Die Bereitschaftsfrist von 60 Sekunden gilt auch für den Ersatzprozess.
+Die erste Bereitschaftsfrist beträgt 60 Sekunden, die des Ersatzprozesses
+höchstens 90 Sekunden. Die Wiederaufnahme muss weiterhin innerhalb von
+120 Sekunden ab dem letzten Marktereignis gelingen. Kontrolliere in den
+Abrufversuchen `worker_ready_seconds`, `worker_start_limit_seconds` und
+`evidence_preparation_seconds`. Der Ordner und die temporären Dateien
+werden vor der Marktfrist vorbereitet. Dauert das mindestens fünf Sekunden,
+steht in `capture-deadline.json` die Phase `EVIDENCE_PREPARATION` mit
+leerer Abrufliste. Der nächste Versuch braucht eine neue Generation.
+Bei einer Lücke über zehn Sekunden sind der neue Anker und der erfolgreiche
+Positionsabgleich vor der Fortsetzung zu prüfen. Nach einem Startabbruch
+vor dem ersten Abruf dieser Generation fehlen die Abrufzeitwerte.
 
 Der [Einzelstarter von Shadow 4](../specs/SHADOW_SLOT4_WS_V1.md) verwaltet den
 Marktdatenprozess innerhalb der vorbereiteten Sitzung. Der Empfänger verwendet

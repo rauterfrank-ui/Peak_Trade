@@ -5,18 +5,27 @@ capture. Transport pacing, retries, budgets, clock and durable facts stay in
 the original owners. The child cannot start a request on its own.
 """
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 from hashlib import sha256
 from multiprocessing import get_context
-from src.ops.shadow_slot4_market_binding_v1 import profile_bytes, profile_digest
+import os
+from pathlib import Path
 import re
+import tempfile
 from time import monotonic
 from urllib.parse import urlencode
 from uuid import uuid4
 
+from src.ops.shadow_slot4_market_binding_v1 import profile_bytes, profile_digest
+from src.ops.full_core_live_path_composition_root_v1.natural_enter_cross_session_outcome_closure_v1.retention_v1 import (
+    canonical_bytes_v1,
+    fsync_dir_v1,
+)
+
 from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.constants_v1 import (
     CANONICAL_HOST,
+    DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
 )
 from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.eea_public_md_transport_v1 import (
     EeaPublicMdTransportError,
@@ -35,10 +44,23 @@ _ACTIVE = ContextVar("shadow4_market_worker", default=None)
 # Cold imports can exceed 28 s under background scheduling. This cap never
 # extends the session, a recovery window or the five-second market deadline.
 STARTUP_SECONDS = 60.0
+# Leave headroom for the discarded capture and fresh recovery observations
+# within the independent 120 s gap gate, measured from the last market event.
+REPLACEMENT_STARTUP_SECONDS = 90.0
 
 
 class WorkerStarting(Exception):
     """No market capture yet. Return to stop, duration, lock and heartbeat checks."""
+
+
+class PreparationExpired(CaptureExpired):
+    """No GET was issued. The session must still reset confirmations and check the gap."""
+
+    def __init__(self, elapsed, generation):
+        super().__init__(4)
+        self.deadline_seconds = DEFAULT_HEARTBEAT_INTERVAL_SECONDS
+        self.elapsed = elapsed
+        self.generation = generation
 
 
 class WorkerUnavailable(RuntimeError):
@@ -107,6 +129,45 @@ def _serve(pipe, profile, identity, generation):
                 telemetry.events.clear()
 
 
+class _PreparedFacts:
+    """Reserve private files before the clock begins. Publish each response synchronously."""
+
+    def __init__(self, output, instrument, cleanup):
+        _require(output.resolve() == output)
+        output.mkdir(parents=True, exist_ok=False)
+        self.pending = {}
+        routes = swap_queries_v1(
+            instrument.venue_native_inst_id,
+            f"{instrument.base_currency}-{instrument.quote_currency}",
+            instrument_type=instrument.instrument_type,
+        )
+        for name in (*routes, "request-timing", "receipts"):
+            fd, tmp = tempfile.mkstemp(prefix=".publish-", dir=output)
+            tmp = Path(tmp)
+            cleanup.callback(tmp.unlink, missing_ok=True)
+            stream = cleanup.enter_context(os.fdopen(fd, "wb"))
+            self.pending[output / (name + ".json")] = tmp, stream
+
+    def publish(self, path, raw):
+        _require(path in self.pending and not os.path.lexists(path))
+        tmp, stream = self.pending.pop(path)
+        # Match durable_bytes_v1. Check that the reserved inode is still private.
+        with stream:
+            stat = os.fstat(stream.fileno())
+            _require(
+                stat.st_nlink == 1 and not stat.st_size and os.path.samestat(stat, tmp.lstat())
+            )
+            stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(tmp, path)
+        for parent in path.parents:
+            fsync_dir_v1(parent)
+
+    def record(self, path, value):
+        self.publish(path, canonical_bytes_v1(value))
+
+
 class _Worker:
     def __init__(self, bound, evidence):
         self.identity = _identity(bound)
@@ -115,6 +176,7 @@ class _Worker:
         self.root = evidence.parent / "swap-public-facts" / bound.session
         self.process = self.pipe = self.transport = self.active = None
         self.closed = False
+        self.startup_limit = STARTUP_SECONDS
 
     def retire(self):
         if self.process is None:
@@ -127,6 +189,7 @@ class _Worker:
         _require(not proc.is_alive())
         proc.close()
         self.process = self.pipe = None
+        self.startup_limit = REPLACEMENT_STARTUP_SECONDS
 
     def _start(self):
         ctx = get_context("spawn")
@@ -175,7 +238,7 @@ class _Worker:
             except (OSError, RuntimeError) as exc:
                 raise WorkerUnavailable("SHADOW_SLOT4_WORKER_START_FAILED") from exc
         if self.ready_seconds is None:
-            if monotonic() - self.started >= STARTUP_SECONDS:
+            if monotonic() - self.started >= self.startup_limit:
                 raise WorkerUnavailable("SHADOW_SLOT4_WORKER_START_TIMEOUT")
             if not self.pipe.poll():
                 if not self.process.is_alive():
@@ -187,18 +250,30 @@ class _Worker:
                 raise WorkerUnavailable("SHADOW_SLOT4_WORKER_START_FAILED") from exc
             _require(ready == ("ready", self.generation, self.identity))
             self.ready_seconds = monotonic() - self.started
-            if self.ready_seconds >= STARTUP_SECONDS:
+            if self.ready_seconds >= self.startup_limit:
                 raise WorkerUnavailable("SHADOW_SLOT4_WORKER_START_TIMEOUT")
         from src.ops.shadow_slot4_funding_ws_v1 import first_funding
 
-        initial = first_funding(self.bound, output, transport)
-        self.active = _Window(self)
-        self.active.initial_funding = initial
-        return self.active
+        with ExitStack() as cleanup:
+            started = monotonic()
+            facts = _PreparedFacts(output, slot.instrument, cleanup)
+            self.bound.check_generation()
+            prepared_seconds = monotonic() - started
+            if prepared_seconds >= DEFAULT_HEARTBEAT_INTERVAL_SECONDS:
+                # Route this gap through the same discard and reconciliation path.
+                self.retire()
+                raise PreparationExpired(prepared_seconds, self.generation)
+            initial = first_funding(self.bound, output, transport)
+            self.active = _Window(self, facts, prepared_seconds, cleanup.pop_all())
+            self.active.initial_funding = initial
+            return self.active
 
 
 class _Window(RankedShadowCapture):
-    def __init__(self, owner):
+    def __init__(self, owner, facts, prepared_seconds, cleanup):
+        self.prepared_facts = facts
+        self.prepared_seconds = prepared_seconds
+        self.cleanup = cleanup
         super().__init__(owner.bound.session)
         self.owner = owner
         self.channel = owner.pipe
@@ -220,6 +295,8 @@ class _Window(RankedShadowCapture):
             worker_generation=owner.generation,
             worker_request=owner.sequence,
             worker_ready_seconds=owner.ready_seconds,
+            worker_start_limit_seconds=owner.startup_limit,
+            evidence_preparation_seconds=self.prepared_seconds,
         )
         request["attempts"].append(timing)
         try:
@@ -241,9 +318,12 @@ class _Window(RankedShadowCapture):
         if self.closed.is_set():
             return
         self.closed.set()
-        if not self.complete:
-            self.owner.retire()
-        self.owner.active = None
+        try:
+            self.cleanup.close()
+        finally:
+            if not self.complete:
+                self.owner.retire()
+            self.owner.active = None
 
 
 @contextmanager
@@ -256,7 +336,11 @@ def market_scope(bound, evidence):
     finally:
         _ACTIVE.reset(token)
         owner.closed = True
-        owner.retire()
+        try:
+            if owner.active is not None:
+                owner.active.close()
+        finally:
+            owner.retire()
 
 
 def require_observer(bound, evidence):

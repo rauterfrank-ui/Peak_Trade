@@ -52,9 +52,18 @@ laufenden Sitzung ist von einem Neustart der gesamten Sitzung zu unterscheiden.
 2. Erst der geöffnete Transport startet den eigenen [Kindprozess](../../../src/ops/shadow_slot4_market_worker_v1.py).
    Er bestätigt Profil, Revision, Komponente, Sitzung, Instrument und Generation.
    Währenddessen bleiben Laufzeit, Stoppsignale, Sperre und Heartbeat wirksam.
-   Der Start ist je Generation auf 60 Sekunden begrenzt und zählt zur
-   Sitzungsdauer von 7.200 Sekunden. Ein gescheiterter Start führt zum
-   Transportabbruch. Die Marktfrist beginnt erst nach Bereitschaft.
+   Der erste Start ist auf 60 Sekunden begrenzt. Ein Ersatzprozess nach
+   verworfener Aufnahme erhält höchstens 90 Sekunden. Beide zählen zur
+   Sitzungsdauer von 7.200 Sekunden. Das Fenster für die Wiederaufnahme
+   bleibt bei 120 Sekunden ab dem letzten Marktereignis. Vorangegangene
+   Wartezeiten zählen mit. Ein gescheiterter Start führt zum Transportabbruch.
+   Nach Bereitschaft reserviert der Hauptprozess den Aufnahmeordner und
+   die temporären Dateien für die gewählten Quellen und Belege. Ab fünf
+   Sekunden Vorbereitung verwirft er die Generation vor dem ersten Abruf.
+   Die Sitzung setzt die Bestätigungen zurück und prüft beim nächsten
+   gültigen Marktwert die Lücke. Die nächste Runde reserviert neu. Erst nach erfolgreicher Vorbereitung
+   und gegebenenfalls dem Funding-Vorlauf beginnt die Marktfrist. Schreiben,
+   Synchronisieren und atomare Veröffentlichung bleiben Teil der Aufnahme.
 3. Pro Aufnahme bleiben höchstens fünf Sekunden einschließlich Wiederholungen.
    Marktalter kann diese Zeit weiter verkürzen. Der Hauptprozess bestimmt Abfolge
    und Budget. Vor jedem GET prüft das Kind Profil, Route und laufende Nummer.

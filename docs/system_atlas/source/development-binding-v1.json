@@ -994,7 +994,7 @@
     {
       "path": "docs/ops/runbooks/SCHEDULED_TEST_SLOTS_V1.md",
       "before_sha256": null,
-      "sha256": "a269be6a6f91b062ffa7f9bb1ea3c66d046f212909bf54ce0ed785a6abba075e"
+      "sha256": "903dbfcd5a046c1b2fd7b9741160388566cb943f1d7beb8bddb96c081515919e"
     },
     {
       "path": "docs/ops/runbooks/SLOT3_TESTNET_DIAGNOSTICS_V1.md",
@@ -1629,7 +1629,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "181cf1f200d17b7cc06d8ce487970054cc6fa0bee5dabe92c2b7300d8f220259"
+      "sha256": "0b611d5510e3d67a27dbf46c34688546d6c20dd94c2cfe157212c4eb65186675"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -1724,7 +1724,7 @@
     {
       "path": "docs/ops/specs/SHADOW_SLOT4_WS_V1.md",
       "before_sha256": null,
-      "sha256": "671144bf261b52bf56dc30218048870b09d2538e5166f6e51add3408102e45b6"
+      "sha256": "d8da53eb0b1ae70da33dca3e6838ecb93d86706d0638400ea15ef62b4bc70292"
     },
     {
       "path": "docs/ops/specs/SHADOW_WS_OFFLINE_V1.md",
@@ -5309,7 +5309,7 @@
     {
       "path": "src/ops/ranked_swap_shadow_observation_v1.py",
       "before_sha256": null,
-      "sha256": "8bd7af60702855cedefb4ad68be3651e7341195eed9dd587e74d6c7eaf4f496d"
+      "sha256": "50471dcb1ab76de0a5e813defb471432d92ddeef2d0c097c82d53cedb9d5d1bb"
     },
     {
       "path": "src/ops/rest_host_v1.py",
@@ -5444,7 +5444,7 @@
     {
       "path": "src/ops/shadow_slot4_market_worker_v1.py",
       "before_sha256": null,
-      "sha256": "b28ebdc2eb788691876148a72e16d2c0f1066ba72f5ec2274f732aac74131244"
+      "sha256": "b604e9578761023c57dc8da329bfc8b3827a92188094e17fcfea64caad3a81ab"
     },
     {
       "path": "src/ops/shadow_slot4_ws_v1.py",
@@ -8104,7 +8104,7 @@
     {
       "path": "tests/ops/test_shadow_slot4_market_worker_v1.py",
       "before_sha256": null,
-      "sha256": "8c6be009c88bc3848c076bc6e2190e0a1294d31e481e7eb4a1f4d7e94fd8ead3"
+      "sha256": "5014fbb41d6a1dbd6407aaf9bbae75cdac29a777c4e18709a1a128736432d529"
     },
     {
       "path": "tests/ops/test_shadow_slot4_ws_v1.py",
