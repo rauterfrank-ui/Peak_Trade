@@ -332,6 +332,15 @@ def read_learning_research_chain_v1(root: Path, learning_digest: str, completed=
         extra["optimization_review"] = continuation.optimization_review(
             run, bound, result, panel_inputs, verdict
         )
+        from src.experiments.scheduled_learning_cycle_v1 import optimization_return
+
+        extra["optimization_return"] = optimization_return(
+            continuation._sample(root),
+            job,
+            extra["research_panel"],
+            extra["optimization_review"],
+            completed["completed_utc"],
+        )
     provenance = evidence["outcome_evidence_provenance"]
     return {
         **extra,

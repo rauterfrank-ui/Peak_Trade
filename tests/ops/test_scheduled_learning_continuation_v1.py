@@ -76,7 +76,7 @@ def test_unavailable_trials_are_never_used(tmp_path, monkeypatch, reason):
     assert result["measurement"] is None and result["model"]["n"] == 1
 
 
-def paper_session(mp, day, rid):
+def paper_session(mp, day, rid, *, btc=False):
     iso = f"2026-09-{day:02d}"
     mp.setattr(inputs, "RUN", inputs.Run(rid, inputs.RUN.sha, 1777777777 + day * 86400, 1))
     mp.setattr(inputs, "REF", f"dec-chain-{rid}")
@@ -92,7 +92,7 @@ def paper_session(mp, day, rid):
         return row
 
     mp.setattr(inputs, "paper_case", changed)
-    row, root = native.prepare(2, mp)
+    row, root = native.prepare(2, mp, btc=btc)
     r = native.research
     bars, _ = r._dataset()
     bars.index = pd.date_range(
@@ -152,6 +152,16 @@ def test_two_actual_native_chains_consume_prior_failures(case, monkeypatch):
         b, second, replay = paper_session(mp, 6, 124)
         assert replay()["status"] == "RESEARCH_VERIFIED"
         portfolio_probe(b, second)
+        from src.experiments.scheduled_candidate_shadow_v1 import register
+
+        with pytest.raises(ValueError, match="SHADOW_NOT_QUALIFIED"):
+            register(
+                b,
+                experiment_id=second["measurements"][1]["experiment_id"],
+                first_close="2027-01-01T00:01:00Z",
+                tolerance=0.01,
+            )
+        assert not (b / "candidate-shadow").exists()
         # The new request must reread the earlier receipt even after its own completion.
         source = a / "offline-ddo-research" / first["learning_digest"]
         check = first["evaluation"]
@@ -321,6 +331,29 @@ def portfolio_probe(root, chain):
     stamp = completion["completed_utc"]
     panel = chain["research_panel"]
     assert len(panel["parameters"]) == 3 and len(panel["holdout_pairs"]) == 3
+    # Exercise the numeric and SL07/SL03 owners in isolation. This cannot grant eligibility.
+    from src.experiments import scheduled_candidate_shadow_v1 as candidate
+
+    trial = panel["trials"][1]
+    question = trial["shadow_question"]
+    executed, measured = packets[1]
+    plan = dict(question=question, expected=trial["holdout"]["total_return"], tolerance=0.0)
+    bars, _ = native.research._dataset()
+    frame = bars.tail(trial["holdout"]["observations"]).copy()
+    replayed = candidate._replay(plan, frame, measured)
+    assert replayed["observed"] == pytest.approx(plan["expected"])
+    with pytest.raises(ValueError, match="SHADOW_VARIANT"):
+        candidate._replay(dict(plan, question=dict(question, instrument="wrong")), frame, measured)
+    base = root / "isolated-gap-test"
+    follow.publish_v1(base / "plan.json", plan)
+    observation = dict(known=stamp, observed=plan["expected"] - 0.01)
+    follow.publish_v1(base / "measurement.json", observation)
+    args = (base, plan, executed.next_meta_input.research_loop_record, observation)
+    gap, failure = candidate._memory(*args, verify=False)
+    assert gap["failure"] == failure["failure_record_id"]
+    assert gap["disposition"] == "REJECTED_REALITY_GAP"
+    assert candidate._memory(*args, verify=True) == (gap, failure)
+    assert not (root / "candidate-shadow").exists()
     assert all(t["unresolved"] for t in panel["trials"])
     assert all(
         "PARAMETER_SENSITIVITY"
@@ -373,6 +406,22 @@ def portfolio_probe(root, chain):
 
     outcome = assess()
     assert outcome["authority"] == "NONE" and outcome["record"]["applied_allocation"] is False
+    from src.experiments.scheduled_research_evaluation_v1 import bind_study, read_late_reviews
+
+    study = bind_study(
+        root,
+        kind="portfolio",
+        data=observations,
+        source_digest=digest,
+        known_at=stamp,
+        policy=policy,
+    )
+    assert study["review"] == outcome and not study["source_authenticated"]
+    assert read_late_reviews(root, packets, chain, stamp, follow._utc(stamp), None) == {}
+    cutoff = follow._utc(stamp) + pd.Timedelta(days=1)
+    pinned = read_late_reviews(root, packets, chain, stamp, cutoff, None)
+    assert pinned["portfolio"]["digest"] == follow.digest_v1(study)
+    assert read_late_reviews(root, packets, chain, stamp, cutoff, pinned) == pinned
     observations["capacity"] = 3000.0
     with pytest.raises(ValueError, match="PORTFOLIO_OBSERVATIONS"):
         assess()
@@ -526,3 +575,36 @@ def test_rejected_feedback_never_starts_an_extra_native_step(case, monkeypatch):
     with pytest.raises(ValueError, match="DENIED_BEFORE_SEARCH"):
         paper_session(monkeypatch, 1, 237)
     assert calls == [1]
+
+
+def test_btc_rotation_and_return_reopens_only_pinned_prior(case, monkeypatch):
+    from src.backtest.mv2_research_wiring_v1 import (
+        _scheduled_research_binding,
+        scheduled_btc_admission_v1,
+    )
+
+    with monkeypatch.context() as mp:
+        a, first, _ = paper_session(mp, 1, 123, btc=True)
+    with monkeypatch.context() as mp:
+        _, other, _ = paper_session(mp, 6, 124)
+        assert other["prior_campaign"] == []
+    with monkeypatch.context() as mp:
+        b, second, replay = paper_session(mp, 11, 125, btc=True)
+        assert len(second["prior_campaign"]) == 1
+        job = follow.read_v1(b / "jobs" / (second["learning_digest"] + ".json"))
+        assert job["meta_digests"] == [first["learning_digest"]]
+        assert replay()["status"] == "RESEARCH_VERIFIED"
+        inst = follow._sample(a)["scope"]["instrument"]
+        assert _scheduled_research_binding.get() is None
+        with pytest.raises(ValueError, match="PRIOR_ACTIVE_CASE"):
+            follow.campaign(b, job["market_start"], job["research_config"], job["history"])
+        with pytest.raises(ValueError, match="original_admission_required"):
+            scheduled_btc_admission_v1(inst)
+        source = a / "chain.json"
+        bad = follow.read_v1(source)
+        bad["measurements"][0]["experiment_id"] = "0" * 64
+        source.unlink()
+        follow.publish_v1(source, bad)
+        with pytest.raises(ValueError, match="PRIOR_NATIVE"):
+            replay()
+        assert _scheduled_research_binding.get() is None

@@ -88,7 +88,28 @@ def _additional_suite(unit, measured, points, stamp):
         "ROBUSTNESS_POLICY",
     )
     runs, metrics = _splits(measured)
-    observations = dict(returns=_returns(runs["full"]).tolist(), split_metrics=metrics)
+    full = runs["full"]
+    values = _returns(full).tolist()
+    dimensions = {
+        name: full["statistics"][name]["value"]
+        for name in ("sharpe", "sortino", "profit_factor")
+        if full["statistics"][name]["status"] == "COMPUTED"
+    }
+    dimensions.update(max_dd=sl04._max_dd(values), sample_size=len(values))
+    observations = dict(returns=values, split_metrics=metrics, metrics=dimensions)
+    # These are independently executed splits, not slices of a full equity curve.
+    # No training trade can overlap holdout. Leave the entire validation interval
+    # unused between the two runs for the embargo contrast (fixed parameters).
+    train, test = metrics["train"], metrics["holdout"]
+    if train["sharpe"] is not None and test["sharpe"] is not None:
+        separated = dict(
+            train_sharpe=train["sharpe"],
+            test_sharpe=test["sharpe"],
+            sample_size=min(train["sample_size"], test["sample_size"]),
+        )
+        if runs["validation"]["return_observations"] > 0:
+            observations["embargo"] = separated
+        observations["purged_split"] = separated
     if len(points) > 1:
         observations["parameter_sensitivity"] = dict(points=points)
     original = sl04.canonical_record_payload(original)
@@ -216,10 +237,21 @@ def measured_panel(packets, stamp):
     for unit, measured in entries:
         loop = unit.research_loop_record
         extended = _additional_suite(unit, measured, points, stamp)
+        splits, split_metrics = _splits(measured)
+        test = splits["holdout"]
         trials.append(
             dict(
                 experiment_id=measured["experiment_id"],
                 shadow_question=_shadow_question(loop, measured, extended),
+                holdout=dict(
+                    parameters=dict(measured["parameters"]),
+                    start=test["period_start"],
+                    end=test["period_end"],
+                    sharpe=split_metrics["holdout"]["sharpe"],
+                    max_drawdown=test["statistics"]["max_drawdown"]["value"],
+                    total_return=test["statistics"]["total_return"]["value"],
+                    observations=split_metrics["holdout"]["sample_size"],
+                ),
                 native_robustness=loop["robustness_evidence"]["aggregate_status"],
                 champion_comparison=loop["comparison_result"]["overall_comparability"],
                 challenger=loop["challenger_report"]["overall_status"]
@@ -228,6 +260,11 @@ def measured_panel(packets, stamp):
                 funding_effect=measured["funding_effect_in_equity"],
                 failures=[r["failure_record_id"] for r in loop["failure_records"]],
                 supplemental=extended,
+                missing_metrics=sorted(
+                    n
+                    for n, metric in extended["evidence_dimensions"].items()
+                    if metric["status"] == sl04.DIMENSION_MISSING
+                ),
                 original_failed_gates=list(loop["robustness_evidence"]["failed_gates"]),
                 unresolved=[
                     r["test_id"]
@@ -432,3 +469,119 @@ def portfolio_review(
         authority="NONE",
         source_authenticated=False,
     )
+
+
+def _read_study(work, packets, chain, stamp, body):
+    """Late SL08 / SL09 observations can inform review only. Never infer allocations."""
+    from src.experiments.canonical_research_prepared_execution_v1 import digest_v1
+    from src.experiments.canonical_portfolio_learning_v1 import PortfolioPolicyV1
+
+    core._require(
+        body["chain"] == digest_v1(chain)
+        and body["authority"] == "NONE"
+        and body["learning"] == chain["learning_digest"]
+        and core._utc(stamp) <= core._utc(body["known"]),
+        "STUDY_SCOPE",
+    )
+    if body["kind"] == "regime":
+        slices = tuple(core.sl08.RegimeSliceV1(**row) for row in body["data"])
+        report = regime_review(
+            work, body["known"], slices=slices, observation_digest=body["source"]
+        )
+    else:
+        core._require(body["kind"] == "portfolio", "STUDY_KIND")
+        data = body["data"]
+        selected = [p for p in packets if p[1]["experiment_id"] in data["members"]]
+        panel = measured_panel(selected, stamp)
+        report = portfolio_review(
+            selected,
+            panel,
+            body["known"],
+            observations=data,
+            policy=PortfolioPolicyV1(**body["policy"]),
+            observation_digest=body["source"],
+        )
+    core._require(report["status"] == "OFFLINE_REVIEW", "STUDY_EVIDENCE")
+    return dict(
+        observation=body,
+        review=report,
+        source_authenticated=False,
+        productive_apply_authorized=False,
+        authority="NONE",
+    )
+
+
+def bind_study(work, *, kind, data, source_digest, known_at, policy=None):
+    """Attach an explicitly pinned study to an immutable original. Never alter chain.json."""
+    from dataclasses import asdict
+    from src.experiments.canonical_research_prepared_execution_v1 import (
+        digest_v1,
+        publish_v1,
+        read_v1,
+    )
+    from src.experiments.canonical_native_research_session_v1 import (
+        NativeResearchExecutionArchiveV1,
+    )
+    from src.experiments.scheduled_learning_continuation_v1 import _sample
+
+    sample = _sample(work)
+    key = sample["learning_digest"]
+    chain = read_v1(core._safe(work, "chain.json"))
+    completed = read_v1(core._safe(work, f"completed/{key}.json"))
+    root = core._safe(work, f"offline-ddo-research/{key}/native-archive")
+    archive = NativeResearchExecutionArchiveV1(root)
+    packets = [archive._read_packet(k) for k in completed["artifacts"]]
+    stamp = completed["completed_utc"]
+    core._require(
+        core._utc(known_at) <= pd.Timestamp.now(tz="UTC")
+        and chain["learning_digest"] == key == completed["learning_digest"]
+        and digest_v1(chain["research_panel"]) == digest_v1(measured_panel(packets, stamp))
+        and kind in ("regime", "portfolio")
+        and (policy is None) == (kind == "regime"),
+        "STUDY_ORIGINAL",
+    )
+    body = dict(
+        chain=digest_v1(chain),
+        learning=key,
+        kind=kind,
+        source=source_digest,
+        known=known_at,
+        data=[asdict(r) for r in data] if kind == "regime" else data,
+        policy=asdict(policy) if policy is not None else None,
+        authority="NONE",
+    )
+    result = _read_study(work, packets, chain, stamp, body)
+    path = core._safe(work, "core/" + kind + "-review.json")
+    publish_v1(path, result)
+    core._require(digest_v1(read_v1(path)) == digest_v1(result), "STUDY_SAVE")
+    return result
+
+
+def read_late_reviews(work, packets, chain, stamp, cutoff, pinned):
+    from src.experiments.canonical_research_prepared_execution_v1 import digest_v1, read_v1
+
+    results = {}
+    for kind in ("regime", "portfolio"):
+        path = core._safe(work, "core/" + kind + "-review.json")
+        if (pinned is not None and kind not in pinned) or (pinned is None and not path.exists()):
+            continue
+        row = read_v1(path)
+        body = row["observation"]
+        if core._utc(body["known"]) >= cutoff and pinned is None:
+            continue
+        core._require(
+            body["kind"] == kind
+            and core._utc(body["known"]) < cutoff
+            and digest_v1(_read_study(work, packets, chain, stamp, body)) == digest_v1(row),
+            "STUDY_CHANGED",
+        )
+        results[kind] = dict(
+            digest=digest_v1(row),
+            known=body["known"],
+            source=body["source"],
+            status=row["review"]["status"],
+            source_authenticated=False,
+            authority="NONE",
+        )
+    core._require(pinned is None or results == pinned, "PINNED_STUDIES")
+    return results

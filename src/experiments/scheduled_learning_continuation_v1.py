@@ -31,6 +31,16 @@ def _context(data):
         for name in (side + "_assessment", side + "_survival", side + "_suitability")
     }
     fields["composition"] = composition.get("composition_status")
+    # Use only pre-decision evidence. In particular no future costs or realized funding.
+    for field in (
+        "safety_mode",
+        "trading_gate",
+        "data_integrity_state",
+        "clock_trust_status",
+        "reconciliation_state",
+    ):
+        if field in original.get("policy_input", {}):
+            fields[field] = original["policy_input"][field]
     for field in (
         "decision_outcome",
         "previous_direction_state",
@@ -100,6 +110,7 @@ def _sample(work):
         experiment=eid,
         memory=memory["integrity"]["content_sha256"],
         source=b["source_digest"],
+        provenance=b.get("provenance"),
         decision=b["decision"],
         decision_at=b["measurement"]["decision_at"],
         known_at=b["known_at"],
@@ -351,7 +362,7 @@ def forward_test(work, *, now=None):
     )
 
 
-def _previous_research(root, sample, cutoff, config_digest):
+def _previous_research(root, sample, cutoff, config_digest, current, pinned):
     """Only reopen an already published, strictly earlier A chain. No network on replay."""
     key = sample["learning_digest"]
     _require(re.fullmatch("[0-9a-f]{64}", key), "PRIOR_KEY")
@@ -408,6 +419,7 @@ def _previous_research(root, sample, cutoff, config_digest):
         == digest_v1(row["forward_test"])
         == digest_v1(chain["forward_test"])
         and job["forward_test"]["digest"] == digest_v1(read_v1(_safe(root, "core/forward.json")))
+        and digest_v1(job["history"]) == digest_v1(chain["prior_campaign"])
         and _utc(sample["created_at"]) <= _utc(job["started_utc"]) <= _utc(row["completed_utc"])
         and ids == row["artifacts"] == [m["artifact_id"] for m in chain["measurements"]]
         and chain["authority"]
@@ -421,6 +433,51 @@ def _previous_research(root, sample, cutoff, config_digest):
     core.read_core_observation(
         root, job["core_observation"], bound["learning_evidence"], digest_v1(packet)
     )
+    admission = packet["optimization_admission"]
+    _require(
+        key == packet["learning_evidence"]["content_hash"] == admission["learning_evidence_digest"]
+        and sample["scope"] == current["scope"]
+        and key != current["learning_digest"]
+        and packet["binding"]["instrument"] == request["instrument_id"]
+        and packet["binding"]["decision"] == sample["decision"]
+        and packet["binding"]["source_digest"] == sample["source"]
+        and packet["authority"] == "NONE",
+        "PRIOR_ADMISSION",
+    )
+    args = root, sample, run, bound, result, ids, row, chain, job, cutoff, pinned
+    instrument = request["instrument_id"]
+    if instrument.split(":")[2] != "BTC":
+        return _read_archived_research(*args)
+
+    # A BTC measurement carries a replay token salted with its OWN learning digest.
+    # Require the caller's current case and never issue/replace a scheduled case.
+    from src.backtest.mv2_research_wiring_v1 import _scheduled_research_binding as binding
+    from src.learning.deterministic_decision_outcome_v0 import (
+        self_learning_provenance_eligibility_v1 as gate,
+    )
+
+    active = gate._scheduled_case.get()
+    _require(
+        binding.get() == (instrument, current["learning_digest"])
+        and active is not None
+        and active.surface == current["scope"]["surface"]
+        and active.decision_ref == current["decision"]
+        and active.provenance_digest == current["provenance"]
+        and active.code_sha == current["scope"]["producer"]
+        and active.config_hash == current["scope"]["config"],
+        "PRIOR_ACTIVE_CASE",
+    )
+    token = binding.set((instrument, key))
+    try:
+        return _read_archived_research(*args)
+    finally:
+        binding.reset(token)
+
+
+def _read_archived_research(root, sample, run, bound, result, ids, row, chain, job, cutoff, pinned):
+    key = sample["learning_digest"]
+    request = bound["request"]
+    follow = result.get("follow_up") or {}
     archive = NativeResearchExecutionArchiveV1(_safe(run, "native-archive"))
     units = []
     packets = []
@@ -477,6 +534,12 @@ def _previous_research(root, sample, cutoff, config_digest):
 
     panel = measured_panel(packets, row["completed_utc"])
     _require(digest_v1(panel) == digest_v1(chain["research_panel"]), "PRIOR_PANEL")
+    from src.experiments.scheduled_learning_cycle_v1 import optimization_return
+
+    returned = optimization_return(sample, job, panel, review, row["completed_utc"])
+    _require(
+        digest_v1(returned) == digest_v1(chain["optimization_return"]), "PRIOR_OPTIMIZATION_RETURN"
+    )
     failures = panel_failures(root, panel, verify=True)
     units = [
         replace(
@@ -488,13 +551,36 @@ def _previous_research(root, sample, cutoff, config_digest):
         )
         for unit in units
     ]
+    from src.experiments.scheduled_research_evaluation_v1 import read_late_reviews
+
+    reviews = read_late_reviews(
+        root,
+        packets,
+        chain,
+        row["completed_utc"],
+        cutoff,
+        pinned["reviews"] if pinned is not None else None,
+    )
+    from src.experiments.scheduled_candidate_shadow_v1 import prior_return
+
+    shadow, units = prior_return(
+        root,
+        chain,
+        packets,
+        units,
+        cutoff,
+        (pinned.get("candidate_return") or False) if pinned is not None else None,
+    )
     link = dict(
+        candidate_return=shadow,
+        reviews=reviews,
         case=sample["case"],
         learning_digest=key,
         chain=digest_v1(chain),
         completed=digest_v1(row),
         result_digest=row["result_digest"],
         optimization_digest=digest_v1(review),
+        optimization_return=returned,
         gvef_receipt=verdict["system_receipt"],
         artifacts=ids,
         window=dict(units[0].time_horizon),
@@ -513,6 +599,9 @@ def campaign(work, start, config_digest, pinned=None):
         if pinned is not None
         else _candidates(work, sample, "core/forward.json")
     )
+    from src.experiments.scheduled_learning_cycle_v1 import prior_market
+
+    pinned_by_case = {item["case"]: item for item in pinned or []}
     rows = []
     for path in cases:
         found = _prior(work, sample, path)
@@ -521,8 +610,14 @@ def campaign(work, start, config_digest, pinned=None):
         root, previous = found
         if _utc(previous["created_at"]) >= cutoff or not _safe(root, "chain.json").exists():
             continue
-        item = _previous_research(root, previous, cutoff, config_digest)
+        item = _previous_research(
+            root, previous, cutoff, config_digest, sample, pinned_by_case.get(path)
+        )
         if item:
+            expected = (
+                (pinned_by_case[path].get("market_return") or False) if pinned is not None else None
+            )
+            item[0]["market_return"] = prior_market(root, cutoff, expected)
             rows.append(item)
     history, units = [], []
     for link, group in sorted(

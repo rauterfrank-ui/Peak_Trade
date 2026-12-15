@@ -411,6 +411,9 @@ def continue_admission(run, root, packet, handoff):
             "PAPER_RESEARCH_MEASUREMENT_CHANGED",
         )
     publish_v1(work / "chain.json", chain)
+    from src.experiments.scheduled_candidate_shadow_v1 import finish_if_due
+
+    finish_if_due(work, chain)
     return dict(
         status="RESEARCH_VERIFIED",
         learning_digest=key,

@@ -84,6 +84,26 @@ def shadow_observation(binding, records, bundle, receipt):
         original = dict(
             label_as_of=row["event_time_utc"],
             input_ref=input_id,
+            # Preserve the actual policy arguments, including impediments to entry.
+            # A gate veto alone is not a classification of a kill switch.
+            policy_input={k: v for k, v in fields.items() if k != "composition_result"},
+            decision_refs={
+                k: records[ref].get(k)
+                for k in (
+                    "cycle_id",
+                    "decision_time_information_set_ref",
+                    "market_snapshot_ref",
+                    "feature_snapshot_ref",
+                    "data_quality_ref",
+                    "position_snapshot_ref",
+                    "risk_snapshot_ref",
+                    "core_state_before_ref",
+                    "core_state_after_ref",
+                    "artifact_model_version",
+                    "hard_block_reasons",
+                    "reason_codes",
+                )
+            },
             market_context_ref=fields["context_reference"],
             composition=composition,
             entry=sl02.canonical_record_payload(bundle.producer_canonical_payload),
@@ -244,6 +264,31 @@ def _direction(composition):
     return confirmed[0] if len(confirmed) == 1 else None
 
 
+def _policy_review(original):
+    fields = original.get("policy_input") or {}
+    entry = original.get("entry") or {}
+    if fields:
+        _require(
+            fields["direction_state"] == entry["previous_direction_state"]
+            and fields["position_state"] == entry["position_state"]
+            and fields["input_digest"] == entry["input_digest"]
+            and fields["trading_epoch"] == entry["trading_epoch"]
+            and fields["instrument_id"] == entry["instrument_id"],
+            "POLICY_DECISION",
+        )
+    return dict(
+        inputs=fields or None,
+        references=original.get("decision_refs"),
+        decision=entry.get("decision_outcome"),
+        precedence=entry.get("decision_precedence_trace"),
+        reasons=entry.get("reason_codes"),
+        sizing=entry.get("quantity_status"),
+        kill_switch_correctness="UNKNOWN",
+        independent_safety_reference_required=True,
+        can_mutate_safety=False,
+    )
+
+
 def _assessment(dataset, identity):
     b = dataset["binding"]
     original = dataset["original"]
@@ -323,6 +368,7 @@ def _assessment(dataset, identity):
         direction_status=reason,
         bull_bear_decision_quality=quality,
         core_logic_attribution=attribution,
+        policy_review=_policy_review(original),
         scope_ref=parent.get("current_scope_ref") or None,
         risk_sizing_ref=parent.get("risk_sizing_ref") or None,
         strategy_counterfactual_available=False,

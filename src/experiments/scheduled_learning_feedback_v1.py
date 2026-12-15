@@ -222,23 +222,31 @@ def research_choice(binding, search):
     )
 
 
-def representation(sample, measurement, outcome):
+def representation(
+    sample,
+    measurement,
+    outcome,
+    *,
+    question=QUESTION,
+    pattern=PATTERN,
+    schema="scheduled_core_forward_test.v1",
+):
     """Measure an original decision on the frozen model, then pose the next question."""
     measured = measurement is not None
     lineage = "core.learning_representation." + digest_v1(
         dict(
             scope=sample["scope"],
-            question=QUESTION,
+            question=question,
             fields=sorted(sample["context"] or {}),
         )
     )
     source = digest_v1(dict(sample=sample, measurement=measurement, prior_evaluation=outcome))
     cycle, evidence = _route(
         kind=Kind.LEARNING_REPRESENTATION if measured else Kind.UNKNOWN,
-        schema="scheduled_core_forward_test.v1",
+        schema=schema,
         source=source,
         ids=[sample["experiment"]] if measured else [],
-        pattern=PATTERN if measured else UNKNOWN,
+        pattern=pattern if measured else UNKNOWN,
         features=_exact(dict(measurement=measurement, prior_evaluation=outcome))
         if measured
         else UNKNOWN,
@@ -268,7 +276,7 @@ def representation(sample, measurement, outcome):
         and plan["source_meta_evidence_id"] == evidence["meta_evidence_id"]
         and plan["adaptation_input_result_digest"] == decision["result_digest"]
         and plan["adaptation_decision_identity"] == decision["adaptation_decision_identity"]
-        and plan["evaluation_fixture_label"] == PATTERN
+        and plan["evaluation_fixture_label"] == pattern
         and plan["research_purpose"]
         == plans.RepresentationResearchPurpose.INVESTIGATE_FEATURE_USEFULNESS.value
         and plan["plan_status"] == "PLAN_READY_OFFLINE_EVALUATION"
