@@ -189,9 +189,9 @@ def read_learning_research_chain_v1(root: Path, learning_digest: str, completed=
         from src.experiments import scheduled_learning_continuation_v1 as continuation
 
         _require(
-            job.get("forward_test")
-            == completed.get("forward_test")
-            == continuation.forward_test(root)
+            digest_v1(job.get("forward_test"))
+            == digest_v1(completed.get("forward_test"))
+            == digest_v1(continuation.forward_test(root))
             and "core_observation" in job
             and "scheduled_spread" in bound,
             "FORWARD_TEST",

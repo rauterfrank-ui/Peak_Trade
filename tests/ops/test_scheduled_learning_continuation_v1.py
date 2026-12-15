@@ -200,6 +200,16 @@ def test_two_actual_native_chains_consume_prior_failures(case, monkeypatch):
             follow.optimization_review(
                 source, bound, result, swapped, first["optimization_review"]["gvef"]
             )
+        from copy import deepcopy
+
+        forged = deepcopy(result)
+        forged["scheduled_routes"]["NEXT"]["cycle"]["routing_result"][
+            "learning_consumer_invoked"
+        ] = True
+        with pytest.raises(ValueError, match="CHOICE_READBACK"):
+            follow.optimization_review(
+                source, bound, forged, packets, first["optimization_review"]["gvef"]
+            )
         result["first_search"]["candidates"][0]["search_priority_score"] += 1
         with pytest.raises(ValueError, match="OPT_SEARCH_REPLAY"):
             follow.optimization_review(
@@ -211,6 +221,31 @@ def test_two_actual_native_chains_consume_prior_failures(case, monkeypatch):
             replay()
     review = second["optimization_review"]
     check = review["gvef"]
+    for row in second["research_panel"]["trials"]:
+        shadow = row["shadow_question"]
+        assert shadow["experiment_id"] == row["experiment_id"]
+        assert shadow["candidate_shadow_evidence"] is None
+        assert shadow["status"] == "HOLD_RESEARCH"
+        assert "ORIGINAL_ROBUSTNESS_NOT_PASSED" in shadow["unresolved_before_shadow"]
+    assert second["forward_test"]["representation"]["plan"] is None
+    raw = follow.read_v1(b / "offline-ddo-research" / second["learning_digest"] / "result.json")
+    route = raw["scheduled_routes"]["FIRST"]
+    assert route["cycle"]["routing_result"] == review["searches"][0]["feedback_route"]
+    assert route["cycle"]["routing_result"]["semantic_routing_class"] == "RESEARCH_CHOICE"
+    assert route["cycle"]["routing_result"]["optimization_consumer_invoked"]
+    assert not route["cycle"]["routing_result"]["learning_consumer_invoked"]
+    assert route["decision"]["search_executed"] is False
+    methods = [
+        d
+        for d in route["decision"]["feedback_items"]
+        if d["disposition"] == "SELECT_AUTHORIZED_RESEARCH_SEARCH_METHOD"
+    ]
+    assert len(methods) == 1 and methods[0]["outcome"] == "FAIL_CLOSED"
+    assert set(review["searches"][0]["actual"]["matching_proposals"]) <= set(route["proposal_ids"])
+    assert (
+        review["searches"][0]["actual"]["priority"]
+        != review["searches"][0]["without_meta"]["priority"]
+    )
     assert check["required_domains"] == ["self_learning"]
     from src.evaluation.golden_vectors.integration.domain_result_binding_v1 import CONTRACTS
 
@@ -383,6 +418,14 @@ def test_unfavorable_stage_rate_changes_the_next_research_question():
     assert plans[2]["next_hypothesis"]["recheck_stages"] == ["bull_assessment"]
     assert plans[3]["measurement"]["rechecked"]["bull_assessment"]["probability"] == 0.5
     assert plans[3]["action"] == "HOLD"
+    (result,) = plans[3]["representation"]["evaluation"]
+    assert result["plan_identity"] == plans[2]["next_hypothesis"]["plan_identity"]
+    assert result["pooled_minus_context"] == pytest.approx((1 - 1 / 3) ** 2 - 0.25)
+    assert (
+        result["stage_retests"]["bull_assessment"]["pooled_minus_stage"]
+        == result["pooled_minus_context"]
+    )
+    assert plans[3]["next_hypothesis"]["recheck_stages"] == []
 
 
 def test_mechanism_block_cannot_seed_next_campaign(case, monkeypatch):
@@ -399,3 +442,87 @@ def test_mechanism_block_cannot_seed_next_campaign(case, monkeypatch):
         _, later, _ = paper_session(mp, 6, 124)
     assert later["prior_campaign"] == []
     assert follow.read_v1(root / "chain.json") == blocked
+
+
+def test_representation_waits_for_observation_and_returns_to_meta(tmp_path, monkeypatch):
+    folder = tmp_path.resolve()
+    _, a = event(monkeypatch, folder, 0, 0.1)
+    source, b = event(monkeypatch, folder, 1, -0.1)
+    _, c = event(monkeypatch, folder, 2, 0)
+    target, d = event(monkeypatch, folder, 3, 0.2)
+    _, e = event(monkeypatch, folder, 4, -0.1)
+    for result in (a, c):
+        r = result["representation"]
+        route = r["cycle"]["routing_result"]
+        assert route["semantic_routing_class"] == "UNKNOWN"
+        assert not route["learning_consumer_invoked"] and not route["optimization_consumer_invoked"]
+        assert r["plan"] is None
+    b_plan = b["representation"]["plan"]
+    assert b_plan["evaluation_fixture_label"] == follow.feedback_routes.PATTERN
+    assert b_plan["plan_identity"] == b["next_hypothesis"]["plan_identity"]
+    assert b_plan["productive_apply_authorized"] is False
+    assert c["representation"]["evaluation"][0]["status"] == "WAITING_FOR_PAIRED_OBSERVATION"
+    result = d["representation"]
+    (observed,) = result["evaluation"]
+    assert observed["plan_identity"] == b_plan["plan_identity"]
+    assert observed["source_forward"] == b["digest"]
+    assert observed["source_meta_evidence_id"] == b_plan["source_meta_evidence_id"]
+    assert observed["lineage"] == result["plan"]["learning_representation_lineage_ref"]
+    assert observed["status"] == "MEASURED" and observed["pooled_minus_context"] == 0
+    assert observed["context_brier"] == 0.25 and observed["independent_quality_proven"] is False
+    route = result["cycle"]["routing_result"]
+    assert route["semantic_routing_class"] == "LEARNING_REPRESENTATION"
+    assert route["learning_consumer_invoked"] and not route["optimization_consumer_invoked"]
+    nested = result["cycle"]["meta_evidence"]["meta_learning_evidence"]
+    assert nested["source_optimization_experiment_evidence_digest"] is None
+    returned = json.loads(nested["predictive_evidence_features"]["utf8"])
+    assert returned["prior_evaluation"] == [observed]
+    assert [r["plan_identity"] for r in e["representation"]["evaluation"]] == [
+        result["plan"]["plan_identity"]
+    ]
+    assert follow.forward_test(target) == d
+    parent = source / "core/forward.json"
+    changed = follow.read_v1(parent)
+    changed["representation"]["plan"]["productive_apply_authorized"] = 0
+    parent.unlink()
+    follow.publish_v1(parent, changed)
+    with pytest.raises(ValueError, match="TRIAL_PARENT"):
+        follow.forward_test(target)
+
+
+def test_wrong_route_blocks_before_writing_forward_plan(tmp_path, monkeypatch):
+    folder = tmp_path.resolve()
+    event(monkeypatch, folder, 0, 0.1)
+    router = follow.feedback_routes.router
+    route = router.run_meta_evidence_dual_routing_cycle_v1
+
+    def broadcast(req):
+        value = dict(route(req))
+        if value["routing_result"]["learning_consumer_invoked"]:
+            value["routing_result"]["optimization_consumer_invoked"] = True
+        return value
+
+    monkeypatch.setattr(router, "run_meta_evidence_dual_routing_cycle_v1", broadcast)
+    with pytest.raises(ValueError, match="WRONG_FEEDBACK_ROUTE"):
+        event(monkeypatch, folder, 1, -0.1)
+    assert len(list(folder.rglob("forward.json"))) == 1
+
+
+def test_rejected_feedback_never_starts_an_extra_native_step(case, monkeypatch):
+    from src.experiments import offline_ddo_research_cycle_v1 as cycle
+
+    native_step = cycle.run_native_research_session_step_v1
+    calls = []
+
+    def track(**kw):
+        calls.append(kw["search_request"].budget)
+        return native_step(**kw)
+
+    def reject(*args):
+        raise ValueError("DENIED_BEFORE_SEARCH")
+
+    monkeypatch.setattr(cycle, "run_native_research_session_step_v1", track)
+    monkeypatch.setattr(follow.feedback_routes, "research_choice", reject)
+    with pytest.raises(ValueError, match="DENIED_BEFORE_SEARCH"):
+        paper_session(monkeypatch, 1, 237)
+    assert calls == [1]

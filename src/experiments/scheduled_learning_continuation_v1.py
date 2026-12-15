@@ -8,6 +8,7 @@ from decimal import Decimal
 import re
 
 from src.experiments import scheduled_core_learning_v1 as core
+from src.experiments import scheduled_learning_feedback_v1 as feedback_routes
 from src.experiments.canonical_research_prepared_execution_v1 import digest_v1, publish_v1, read_v1
 from src.experiments.canonical_native_research_session_v1 import NativeResearchExecutionArchiveV1
 from src.experiments.scheduled_spread_gap_v1 import return_v1
@@ -185,7 +186,7 @@ def _score(plan, current):
                 n=cell["n"], probability=rate, brier=(current["value"] - rate) ** 2
             )
     prob, base, label = group["probability"], model["baseline"], current["value"]
-    challenge = plan["next_hypothesis"]["recheck_stages"]
+    challenge = plan["representation"]["recheck_stages"]
     return dict(
         rechecked={key: stage_scores[key] for key in challenge if key in stage_scores},
         source_plan=digest_v1(plan),
@@ -203,30 +204,73 @@ def _score(plan, current):
     )
 
 
+def _evaluate_pending(ordered, sample):
+    """The first later scorable case consumes each outstanding frozen question."""
+    done = {
+        row["plan_identity"]
+        for parent in ordered
+        for row in parent["representation"]["evaluation"]
+        if row["status"] == "MEASURED"
+    }
+    evaluations = []
+    for parent in ordered:
+        pending = parent["representation"]
+        plan = pending["plan"]
+        if not plan or plan["plan_identity"] in done:
+            continue
+        test = _score(parent, sample)
+        row = dict(
+            plan_identity=plan["plan_identity"],
+            source_meta_evidence_id=plan["source_meta_evidence_id"],
+            lineage=plan["learning_representation_lineage_ref"],
+            source_forward=digest_v1(parent),
+            source_experiment=parent["sample"]["experiment"],
+            frozen_at=parent["frozen_at"],
+            observed_experiment=sample["experiment"],
+            observed_learning_digest=sample["learning_digest"],
+            status="WAITING_FOR_PAIRED_OBSERVATION",
+            authority="NONE",
+            independent_quality_proven=False,
+        )
+        if test:
+            row.update(
+                status="MEASURED",
+                observed=test["observed"],
+                pooled_brier=test["baseline_brier"],
+                context_brier=test["brier"],
+                pooled_minus_context=test["baseline_brier"] - test["brier"],
+                stage_retests={
+                    k: dict(**v, pooled_minus_stage=test["baseline_brier"] - v["brier"])
+                    for k, v in test["rechecked"].items()
+                },
+                missing_stages=sorted(set(pending["recheck_stages"]) - set(test["rechecked"])),
+            )
+        evaluations.append(row)
+    return evaluations
+
+
 def _plan(sample, stamp, earlier):
     _require(_utc(sample["created_at"]) <= _utc(stamp), "TRIAL_FREEZE")
     # Earlier plans are immutable and fully knowable before the current decision.
     ordered = sorted(earlier, key=lambda x: (_utc(x["frozen_at"]), x["sample"]["case"]))
     rows = [p["sample"] for p in ordered]
     for k in ("experiment", "decision", "learning_digest", "source"):
-        _require(len({r[k] for r in rows}) == len(rows), "TRIAL_DUPLICATE")
+        _require(len({r[k] for r in [*rows, sample]}) == len(rows) + 1, "TRIAL_DUPLICATE")
     previous = ordered[-1] if ordered else None
     measurement = _score(previous, sample)
+    representation = feedback_routes.representation(
+        sample, measurement, _evaluate_pending(ordered, sample)
+    )
     model = _fit([*rows, sample])
     hypothesis = dict(
-        question="DOES_ORIGINAL_CORE_CONTEXT_REDUCE_BRIER_LOSS_VS_POOLED_RATE",
+        question=feedback_routes.QUESTION,
+        plan_identity=(representation["plan"] or {}).get("plan_identity"),
         target=sample["scope"]["target"],
         model_digest=digest_v1(model),
         source_experiment=sample["experiment"],
         # An inferior single-stage forecast motivates a retest on the next
         # independent case. No rejection, ranking or causal label follows.
-        recheck_stages=sorted(
-            k
-            for k, v in measurement["stage_scores"].items()
-            if v["brier"] > measurement["baseline_brier"]
-        )
-        if measurement
-        else [],
+        recheck_stages=representation["recheck_stages"],
     )
     # Report paired losses only on the intersection. No deployment decision,
     # no iid assumption about multiple episodes of the same session.
@@ -245,6 +289,7 @@ def _plan(sample, stamp, earlier):
         sample=sample,
         frozen_at=stamp,
         next_hypothesis=hypothesis,
+        representation=representation,
         model=model,
         previous=[dict(case=p["sample"]["case"], digest=digest_v1(p)) for p in ordered],
         measurement=measurement,
@@ -271,7 +316,9 @@ def forward_test(work, *, now=None):
         plan = read_v1(_safe(root, "core/forward.json"))
         if _utc(plan["frozen_at"]) >= _utc(current["decision_at"]):
             continue
-        _require(plan["sample"] == sample and rel not in prior, "TRIAL_BINDING")
+        _require(
+            digest_v1(plan["sample"]) == digest_v1(sample) and rel not in prior, "TRIAL_BINDING"
+        )
         prior[rel] = plan
     for p in prior.values():
         parents = []
@@ -284,16 +331,19 @@ def forward_test(work, *, now=None):
                 "TRIAL_ANCESTRY",
             )
             parents.append(parent)
-        _require(p == _plan(p["sample"], p["frozen_at"], parents), "TRIAL_PARENT")
+        _require(
+            digest_v1(p) == digest_v1(_plan(p["sample"], p["frozen_at"], parents)), "TRIAL_PARENT"
+        )
     stamp = saved["frozen_at"] if saved is not None else now()
     expected = _plan(current, stamp, prior.values())
     if now is not None:
         publish_v1(path, expected)
-    _require(read_v1(path) == expected, "FORWARD_READBACK")
+    _require(digest_v1(read_v1(path)) == digest_v1(expected), "FORWARD_READBACK")
     return dict(
         digest=digest_v1(expected),
         frozen_at=stamp,
         next_hypothesis=expected["next_hypothesis"],
+        representation=expected["representation"],
         model=expected["model"],
         paired_scores=expected["paired_scores"],
         measurement=expected["measurement"],
@@ -354,7 +404,9 @@ def _previous_research(root, sample, cutoff, config_digest):
         and row["input_digest"] == job["input_digest"]
         and chain["evaluation"] == result.get("evaluation")
         and job["core_observation"] == row["core_observation"] == chain["core_observation"]
-        and job["forward_test"] == row["forward_test"] == chain["forward_test"]
+        and digest_v1(job["forward_test"])
+        == digest_v1(row["forward_test"])
+        == digest_v1(chain["forward_test"])
         and job["forward_test"]["digest"] == digest_v1(read_v1(_safe(root, "core/forward.json")))
         and _utc(sample["created_at"]) <= _utc(job["started_utc"]) <= _utc(row["completed_utc"])
         and ids == row["artifacts"] == [m["artifact_id"] for m in chain["measurements"]]
@@ -395,7 +447,7 @@ def _previous_research(root, sample, cutoff, config_digest):
     verdict = read_research_evaluation(run, bound, result, ids)
     review = optimization_review(run, bound, result, packets, verdict)
     _require(
-        chain["optimization_review"] == review
+        digest_v1(chain["optimization_review"]) == digest_v1(review)
         and chain["productive_apply_authorized"] is False
         and chain["economic_acceptance_inferred"] is False
         and chain["follow_up_status"] == follow.get("status")
@@ -424,7 +476,7 @@ def _previous_research(root, sample, cutoff, config_digest):
     from src.experiments.scheduled_research_evaluation_v1 import measured_panel, panel_failures
 
     panel = measured_panel(packets, row["completed_utc"])
-    _require(panel == chain["research_panel"], "PRIOR_PANEL")
+    _require(digest_v1(panel) == digest_v1(chain["research_panel"]), "PRIOR_PANEL")
     failures = panel_failures(root, panel, verify=True)
     units = [
         replace(
@@ -614,7 +666,7 @@ def optimization_review(run, bound, result, packets, verdict):
 
     failures = cycle.CanonicalFailureMemoryStoreV1(_safe(run, "failures"))
     gaps = cycle.CanonicalRealityGapStoreV1(_safe(run, "gaps"))
-    used, rows = {}, []
+    used, rows, routes = {}, [], {}
     failure_ids, gap_ids = set(), set()
     for stage, template, search, feedback, artifact in steps:
         if search is None:
@@ -652,6 +704,12 @@ def optimization_review(run, bound, result, packets, verdict):
                 and _utc(meta["created_at"]) <= _utc(template.created_at),
                 "OPT_META_RECEIPT",
             )
+            routes[stage] = feedback_routes.research_choice(feedback["meta_input_binding"], base)
+            _require(
+                digest_v1(routes[stage]) == digest_v1(result.get("scheduled_routes", {}).get(stage))
+                and routes[stage]["proposal_ids"] == [p["proposal_id"] for p in signals],
+                "CHOICE_READBACK",
+            )
         actual = (
             replay(
                 replace(
@@ -688,6 +746,7 @@ def optimization_review(run, bound, result, packets, verdict):
         rows.append(
             dict(
                 stage=stage,
+                feedback_route=routes[stage]["cycle"]["routing_result"] if feedback else None,
                 meta_id=meta["meta_learning_identity"] if meta else None,
                 proposals=[p["proposal_id"] for p in signals],
                 actual=selected,
@@ -700,6 +759,7 @@ def optimization_review(run, bound, result, packets, verdict):
             )
         )
     _require(len(used) == len(packets), "OPT_UNBOUND_MEASUREMENT")
+    _require(digest_v1(result.get("scheduled_routes")) == digest_v1(routes), "CHOICE_UNBOUND")
     return dict(
         schema="scheduled_optimization_review.v1",
         admission=admission["result_digest"],

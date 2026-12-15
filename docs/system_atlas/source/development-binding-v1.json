@@ -989,7 +989,7 @@
     {
       "path": "docs/ops/runbooks/SCHEDULED_LEARNING_RESEARCH_V1.md",
       "before_sha256": null,
-      "sha256": "fc1db0b1447dfbd15c6b642c380bc9f71c53bc2adf6dcbfca9506cdf7b0b2ba0"
+      "sha256": "ebd4a65df02fc28b0d3195ec0a7c5d9bb8f802a2cbf46ac3d08cec61680c19a4"
     },
     {
       "path": "docs/ops/runbooks/SCHEDULED_TEST_SLOTS_V1.md",
@@ -1629,7 +1629,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "2e5f033fbbd17919440a6c840d6616162a5d8db80c11315a00b207088c36389d"
+      "sha256": "6dfda0ec06ca268bae9a41cf8c20f3d75830206906a63923c0e644cc3ed59f91"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -3124,12 +3124,12 @@
     {
       "path": "src/experiments/learning_research_chain_readback_v1.py",
       "before_sha256": null,
-      "sha256": "7e63e813945e853823e2cb06eb3239017a803eb3f1cb920a12ed2eefa684ff39"
+      "sha256": "fbd3b697d4707141e8eddf766571af769834cf9dc040f403eb3e6751327c7f86"
     },
     {
       "path": "src/experiments/offline_ddo_research_cycle_v1.py",
       "before_sha256": null,
-      "sha256": "2588dd0b8f2725a03b74ddb7778ec27e8a184f3bcf937d013d572409982e598a"
+      "sha256": "28004dd45c446c55bf1164188b56adae89035b567afa73b664ae2c484b668e5b"
     },
     {
       "path": "src/experiments/offline_killswitch_feed_host_v1.py",
@@ -3179,12 +3179,17 @@
     {
       "path": "src/experiments/scheduled_learning_continuation_v1.py",
       "before_sha256": null,
-      "sha256": "5dc16b2ebbd0a4f8ec111d3e9fc2119d095271308d1a793b8e7d001b25270e7a"
+      "sha256": "dbbebd50ab3569eac5e1a55db233a16bbc88c3afcc8620825071cd7ab4ce34e3"
+    },
+    {
+      "path": "src/experiments/scheduled_learning_feedback_v1.py",
+      "before_sha256": null,
+      "sha256": "6cf182830a981438dfdc51eec2442692456e51c2ab802f2b660e53c7048e487b"
     },
     {
       "path": "src/experiments/scheduled_research_evaluation_v1.py",
       "before_sha256": null,
-      "sha256": "dff1ebb9f503af1ed5e72017ffa577d50ee07cf72d3ab417628170e7e9900eb0"
+      "sha256": "fdfb9d3c067eb802df940c15b0acf486f814dbcaa35a00b172a915762ea25ec9"
     },
     {
       "path": "src/experiments/scheduled_spread_gap_v1.py",
@@ -8059,7 +8064,7 @@
     {
       "path": "tests/ops/test_scheduled_learning_continuation_v1.py",
       "before_sha256": null,
-      "sha256": "fda4a522dcb606e750edae364d5f8bcdad0b4e097487d16276eb01668bee0508"
+      "sha256": "63e058665c706a6d2453a2c5186a73868635ced705924170a951615869caba1b"
     },
     {
       "path": "tests/ops/test_scheduled_learning_research_v1.py",

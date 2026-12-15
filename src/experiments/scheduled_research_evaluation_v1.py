@@ -9,6 +9,7 @@ from itertools import combinations
 import pandas as pd
 
 from src.experiments import canonical_comparison_ssot_v1 as sl05
+from src.experiments import canonical_champion_challenger_v1 as sl06
 from src.experiments import canonical_robustness_suite_v1 as sl04
 from src.experiments import scheduled_core_learning_v1 as core
 
@@ -118,6 +119,45 @@ def _additional_suite(unit, measured, points, stamp):
     return sl04.canonical_record_payload(result)
 
 
+def _shadow_question(loop, measured, extended):
+    """Report §22 prerequisites per exact experiment. Never infer a Shadow run."""
+    eid = measured["experiment_id"]
+    comparison = loop["comparison_result"]
+    challenger = loop["challenger_report"]
+    original = loop["robustness_evidence"]
+    reasons = []
+    if original["aggregate_status"] != sl04.STATUS_PASS:
+        reasons.append("ORIGINAL_ROBUSTNESS_NOT_PASSED")
+    if extended["aggregate_status"] != sl04.STATUS_PASS:
+        reasons.append("SUPPLEMENTAL_ROBUSTNESS_NOT_PASSED")
+    if comparison["overall_comparability"] != sl05.OVERALL_COMPARABLE:
+        reasons.append("CHAMPION_NOT_COMPARABLE")
+    if not challenger or not (
+        challenger["overall_status"] == sl06.EVALUATION_COMPLETE
+        and challenger["research_recommendation"] == sl06.DISPOSITION_RESEARCH_PREFERRED
+        and any(
+            row["challenger_experiment_id"] == eid
+            and row["disposition"] == sl06.DISPOSITION_RESEARCH_PREFERRED
+            for row in challenger["challenger_results"]
+        )
+    ):
+        reasons.append("NO_PREFERRED_CHALLENGER")
+    return dict(
+        experiment_id=eid,
+        instrument=measured["instrument_id"],
+        parameters=dict(measured["parameters"]),
+        memory=loop["experiment_record"]["integrity"]["content_sha256"],
+        comparison=comparison["comparison_identity"],
+        challenger=challenger["evaluation_identity"] if challenger else None,
+        research_recommendation=challenger["research_recommendation"] if challenger else None,
+        unresolved_before_shadow=reasons,
+        candidate_shadow_evidence=None,
+        status="HOLD_RESEARCH" if reasons else "AWAITING_INDEPENDENT_CANDIDATE_SHADOW",
+        action="HOLD",
+        authority="NONE",
+    )
+
+
 def measured_panel(packets, stamp):
     """One historical window. Pairs are research variants, never two actual slot accounts."""
     entries = []
@@ -179,6 +219,7 @@ def measured_panel(packets, stamp):
         trials.append(
             dict(
                 experiment_id=measured["experiment_id"],
+                shadow_question=_shadow_question(loop, measured, extended),
                 native_robustness=loop["robustness_evidence"]["aggregate_status"],
                 champion_comparison=loop["comparison_result"]["overall_comparability"],
                 challenger=loop["challenger_report"]["overall_status"]
