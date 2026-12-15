@@ -161,7 +161,46 @@ Eine historische Beobachtung belegt keinen aktuellen Nullbestand. Der separate
 Rotationsprüfer, die Kapitalzustände, der Kill Switch und die Zulassungen zu A
 und B bleiben unverändert. Kein automatischer Start.
 
+## Funding vor dem Start der vier Testslots
+
+Für periodische Kontrakte fragt der [öffentliche Leser](../../../src/ops/opening_funding_ws_v1.py)
+vor der ersten Marktaufnahme den Kanal `funding-rate` ab. Die aktuelle
+N5-Zuweisung bestimmt das Instrument bei jeder Rotation. Eine einmalige
+Verbindung pro Vorbereitung wartet auf die Bestätigung und einen Snapshot.
+Shadow 1 verwendet dafür die Vorprüfung. Shadow 4 wartet auf die Bereitschaft
+seines Marktdatenprozesses und fragt vor Beginn des ersten Marktzeitfensters ab.
+Die beiden Paper-Slots prüfen den Satz bereits vor der Kontoeröffnung.
+
+Ein gültiger Push liefert den aktuellen Satz einschließlich seiner Grenzen
+und der Fälligkeit. Die Aufnahme bewahrt die unveränderte Nachricht in
+`funding.json` und die Herkunft in `receipts.json` auf. Abo, Generation,
+Sitzung, Slot, Auswahl, Instrument, Zeitstempel und SHA-256 müssen zum
+Original passen. Die Börsenzeit darf höchstens 180 Sekunden zurückliegen,
+der Empfang höchstens 15 Sekunden. Die Fälligkeit muss noch bevorstehen.
+Ein Lesevorgang setzt keine dieser Uhren zurück.
+
+Fehlt ein geeigneter Snapshot, dokumentiert `funding-fallback.json` den Grund
+und der normale öffentliche Funding-GET bleibt verfügbar. Ein widerrufener
+Auftrag, eine ungültige Zuordnung oder ein veränderter gespeicherter Beleg
+sperrt die Aufnahme. Lieferkontrakte ohne Funding, Rotation, Zeitplan,
+Testnet und die getrennten Abrufbudgets bleiben unverändert.
+
 ## Marktdaten und Funding für Shadow 4 prüfen
+
+Die erste Aufnahme darf den geprüften Push direkt verwenden. Die spätere
+Vergleichsprobe benötigt einen eigenen, nachfolgenden GET. Eine verworfene
+Aufnahme führt zu keiner Wiederverwendung des Pushs durch einen Ersatzprozess.
+Die erste Bereitschaftsfrist beträgt 60 Sekunden, die des Ersatzprozesses
+höchstens 90 Sekunden. Die Wiederaufnahme muss weiterhin innerhalb von
+120 Sekunden ab dem letzten Marktereignis gelingen. Kontrolliere in den
+Abrufversuchen `worker_ready_seconds`, `worker_start_limit_seconds` und
+`evidence_preparation_seconds`. Der Ordner und die temporären Dateien
+werden vor der Marktfrist vorbereitet. Dauert das mindestens fünf Sekunden,
+steht in `capture-deadline.json` die Phase `EVIDENCE_PREPARATION` mit
+leerer Abrufliste. Der nächste Versuch braucht eine neue Generation.
+Bei einer Lücke über zehn Sekunden sind der neue Anker und der erfolgreiche
+Positionsabgleich vor der Fortsetzung zu prüfen. Nach einem Startabbruch
+vor dem ersten Abruf dieser Generation fehlen die Abrufzeitwerte.
 
 Der [Einzelstarter von Shadow 4](../specs/SHADOW_SLOT4_WS_V1.md) verwaltet den
 Marktdatenprozess innerhalb der vorbereiteten Sitzung. Der Empfänger verwendet
@@ -204,8 +243,9 @@ Lernzulassung ergeben sich weiterhin aus den Originalbelegen.
 
 Der Empfänger setzt nur beim Start von Slot 1 `--funding-websocket`. Die
 [Zuordnung](../specs/SHADOW_SLOT1_WS_V1.md) folgt der aktuellen N5-Auswahl.
-Die vier Marktkanäle werden dadurch nicht aktiviert. Der reguläre öffentliche
-GET bleibt maßgeblich. Eine gesperrte Vorprüfung erlaubt keinen Wiederholungsabruf.
+Die vier Marktkanäle bleiben ausgeschaltet. Auf die Vorprüfung mit Vorrang
+für den WebSocket folgt der bisherige Sitzungsablauf mit eigenen GETs.
+Eine gesperrte Vorprüfung erlaubt keinen Wiederholungsabruf.
 
 Nach Ende der Sitzung im zugehörigen Vorstartverzeichnis
 `shadow1-funding-ws.json` prüfen. Bei einem Lieferfuture entfällt die Probe.
@@ -219,31 +259,29 @@ Zeitstände. Eine fehlende Probe, `NO_CAPTURE`, `NO_VALID_PUSH`,
 `NO_SUBSEQUENT_GET` oder `UNVERIFIED` lassen den Vergleich offen. Keiner
 dieser Befunde verändert den Auftragsstatus, das Portfolio oder die Lernzulassung.
 
-## Funding für Paper 2
+## Funding für Paper 2 und Paper 5
 
-Die [eigenständige Funding-Versorgung von Paper 2](../specs/PAPER_SLOT2_FUNDING_V1.md)
-trennt Vorprüfung, ersten Abruf, laufende Entscheidungen und Abrechnung.
-Phase 3A prüft den öffentlichen Satz zuerst. Der Zusatzversuch bei einem
-isolierten Altersfehler erfordert einen gültigen Auftrag und ein bestätigtes
-Abrufbudget für den Empfänger. Ohne Bestätigung bleibt es bei einem Versuch.
-In Phase 3B erhält der gültige GET der Aufnahme 0 Vorrang. Nur bei einem
-bereits beim Empfang zu alten Startwert und passenden Konditionen kommt
-ein einmaliger Ersatz aus der Vorbereitung infrage. Die Abschlussprüfung
-rekonstruiert diese Auswahl vor der Lernübergabe. Die Startbefehle und
-Freigaberegeln des Empfängers bleiben unverändert.
+Die [Vorbereitung von Paper 2](../specs/PAPER_SLOT2_FUNDING_V1.md)
+und die [Vorbereitung von Paper 5](../specs/PAPER_SLOT5_FUNDING_V1.md)
+verwenden getrennte Abos. Start und Wiederaufnahme öffnen jeweils eine
+eigene Verbindung. Bei Aufnahme 0 wartet der Leser bis zu zwei Sekunden auf
+das erste Ereignis. Auch bei jeder laufenden Marktaufnahme verwendet er
+vorrangig den jüngsten geprüften Push der aktiven Generation. Für Markpreis
+und Orderbuch müssen bei Auswahl noch fünf Sekunden Gültigkeit verbleiben.
+Die zeitlichen Grenzen werden bei Verwendung und simuliertem Fill erneut geprüft.
 
-Phase 3C bindet den öffentlichen OKX-EU-Kanal `funding-rate` nur an
-`scheduled-<Run-ID>-s2`, `PAPER_EXCHANGE`, `LANE_2` und die N5-Auswahl.
-Vorbereitung, Start und Wiederaufnahme erhalten getrennte Verbindungen.
-Ein isolierter Altersfehler darf ohne bestätigte Exklusivität des ausgehenden
-Zugangs weder ein Vorbereitungsabo noch einen zweiten GET auslösen. Eine
-feste IP ist dafür keine Voraussetzung. Die Beobachtung während einer
-zulässigen Sitzung bleibt davon unabhängig. Die Belege im Ordner
-`<S>-funding-ws` je Generation ausschließlich für den Zeitvergleich mit
-dem GET lesen. Bei der Prüfung Abo und Ereignis per Hash, Sitzung und
-Generation verbinden, dann die GET-ID und den Hash gegen die archivierte
-Antwort prüfen. Für die Abrechnung gilt die Historie der vorherigen Position.
-Für A und B gelten unverändert die vorhandenen Abschluss- und Lernprüfungen.
+Bei fehlendem, zu altem oder abgelaufenem Push greift der reguläre GET.
+Die bisherige begrenzte Ersatzwahl zwischen zwei GETs gilt ausschließlich
+für echte GET-Belege. Ein zusätzlicher Versuch bei isoliertem Altersfehler
+erfordert weiterhin die gesonderte Bestätigung des Abrufbudgets je Slot.
+Der Wechsel der Quelle erteilt keine solche Bestätigung.
+
+Für die Prüfung die Originalnachricht und den Abo-Beleg je Generation im
+Sitzungsarchiv `<S>-funding-ws` mit der jeweiligen Marktaufnahme vergleichen.
+Ein direkter Push hat das Schema `scheduled.funding.ws.v1`. Ein vorhandener
+GET-Vergleich ist eine zusätzliche Diagnose. Die Abrechnung einer gehaltenen
+Position verwendet weiterhin die Funding-Historie und die zugehörigen
+abgeschlossenen Markpreis-Kerzen. Die Lernzulassung bleibt separat.
 
 ## Paper 5 nach belegter Funding-Ablehnung vor der Sitzung freigeben
 
@@ -288,19 +326,17 @@ bleiben die bisherigen Regeln für Abschlussprüfung und Wiederaufnahme maßgebl
 
 Der [Funding-Vertrag für Paper 5](../specs/PAPER_SLOT5_FUNDING_V1.md) beschreibt
 die Bindung von N5, Auftrag, eigenem öffentlichen WebSocket, GETs, Konto,
-DDO und Lernprüfung. Bei neuen eigenständigen Perpetual-Sitzungen prüft
-Paper 5 zuerst den Funding-GET. Der WebSocket für Slot 5 vergleicht in
-der Sitzung reguläre GETs. In der Vorbereitung darf er ausschließlich
-einen bereits zulässigen zweiten Versuch zeitlich steuern. Die separate
-Bestätigung für Paper 5 fehlt im Betrieb. Der Zusatzabruf bleibt gesperrt.
-Die Freigabe eines anderen Slots hat keine Wirkung auf diesen Vertrag.
+DDO und Lernprüfung. Der eigene WebSocket liefert bei periodischen Kontrakten
+den aktuellen Satz vor und während der Sitzung. Die gesonderte Bestätigung
+für einen weiteren GET bleibt erforderlich. Die Freigabe eines anderen Slots
+hat keine Wirkung auf diesen Vertrag.
 
 Bei neu vorbereiteten Perpetuals von Paper 5 bindet die Kontoeröffnung den
 SHA-256-Wert des Empfangsprotokolls an die Sitzung und ihre N5-Auswahl.
 Die erste Marktaufnahme fordert weiterhin alle Quellen an. Ein gültiger
-aktueller Funding-Beleg hat Vorrang. Nur wenn sein Börsenzeitstempel beim
-Empfang mehr als 180 Sekunden zurückliegt, darf der Starter einmalig den
-zeitlich neueren Funding-Stand aus der Vorbereitung prüfen.
+aktueller WebSocket-Beleg hat Vorrang. Bei REST-Rückfall darf der Starter
+einmalig einen zeitlich neueren GET aus der Vorbereitung prüfen, wenn der
+Start-GET beim Empfang bereits älter als 180 Sekunden ist.
 
 Dafür müssen Sitzung, Slot, Instrument, Methode, Abrechnungszeiten, Rate und
 Grenzen übereinstimmen. Der frühere Empfang darf höchstens 15 Sekunden und

@@ -43,11 +43,16 @@ def _offline_child(pipe, profile, identity, generation):
 
 @pytest.mark.usefixtures("n1_path_reservation")
 @pytest.mark.parametrize(
-    "kind,market_ws",
-    [("XPERP", False), ("SWAP", True), ("SWAP", False)],
-    ids=["xperp-rest", "swap-market-ws", "swap-scheduled-rest"],
+    "kind,market_ws,slow_setup",
+    [
+        ("XPERP", False, False),
+        ("SWAP", True, False),
+        ("SWAP", False, False),
+        ("XPERP", False, True),
+    ],
+    ids=["xperp-rest", "swap-market-ws", "swap-scheduled-rest", "slow-setup-recovery"],
 )
-def test_session_through_worker_and_ddo(tmp_path, monkeypatch, kind, market_ws):
+def test_session_through_worker_and_ddo(tmp_path, monkeypatch, kind, market_ws, slow_setup):
     full_window = kind == "SWAP"
     issue = auth._issue_bundle
 
@@ -127,6 +132,39 @@ def test_session_through_worker_and_ddo(tmp_path, monkeypatch, kind, market_ws):
             worker.market_scope(bound, evidence) as owner,
             funding.funding_scope(bound, evidence, True) as probe,
         ):
+            replacement = []
+            if slow_setup:
+                from tests.ops.test_ranked_shadow_first_purchase_v1 import RecordedQuotes
+                from src.ops import shadow_slot1_capture_deadline_v1 as deadlines
+                from src.ops import ranked_swap_shadow_observation_v1 as collector
+
+                kw["runtime_config"].max_session_duration_seconds = 110
+                prepare = worker._PreparedFacts
+                quote = RecordedQuotes.get_json
+                pause = []
+
+                def paused_reversal(quotes, path, query):
+                    # The short scenario drops one tick per 0.2 s after entry.
+                    # Pause that artificial decline across the outage, keeping real event times.
+                    if len(pause) == 2:
+                        quotes.mark += round((pause[1] - pause[0]) / 0.2) * quotes.tick
+                    return quote(quotes, path, query)
+
+                monkeypatch.setattr(RecordedQuotes, "get_json", paused_reversal)
+                monkeypatch.setattr(deadlines, "monotonic", kw["clock_mono"])
+                monkeypatch.setattr(collector, "monotonic", kw["clock_mono"])
+
+                def delayed_setup(output, instrument, cleanup):
+                    facts = prepare(output, instrument, cleanup)
+                    if owner.sequence == 6 * 15 and not replacement:
+                        pause.append(kw["clock_mono"]())
+                        original_sleep(8.031)
+                    elif len(pause) == 1:
+                        pause.append(kw["clock_mono"]())
+                    return facts
+
+                monkeypatch.setattr(worker, "_PreparedFacts", delayed_setup)
+                monkeypatch.setattr(worker, "monotonic", kw["clock_mono"])
 
             def pace(seconds):
                 if probe.thread and probe.thread.is_alive():
@@ -134,6 +172,19 @@ def test_session_through_worker_and_ddo(tmp_path, monkeypatch, kind, market_ws):
                     assert not probe.thread.is_alive()
                 if owner.process is not None and owner.ready_seconds is None:
                     # Synchronize the accelerated clock with the real child startup.
+                    if slow_setup and owner.startup_limit == 90:
+                        if not replacement:
+                            replacement.append(owner.generation)
+                            poll = owner.pipe.poll
+                            assert poll(10)
+
+                            # Deliver the real child's ready message only after the old cutoff.
+                            def late_ready(*args):
+                                return kw["clock_mono"]() - owner.started >= 60.157 and poll(*args)
+
+                            monkeypatch.setattr(owner.pipe, "poll", late_ready)
+                        original_sleep(seconds)
+                        return
                     assert owner.pipe.poll(worker.STARTUP_SECONDS)
                     if full_window:
                         # Keep the existing 800-tick test schedule after bootstrap.
@@ -171,6 +222,28 @@ def test_session_through_worker_and_ddo(tmp_path, monkeypatch, kind, market_ws):
     sources = (
         ["funding", "oi"] if market_ws else ["index", "funding", "oi", "ticker", "book", "mark"]
     )
+    if slow_setup:
+        (discard,) = owner.root.glob("*/capture-deadline.json")
+        loss = json.loads(discard.read_bytes())
+        assert loss["phase"] == "EVIDENCE_PREPARATION" and loss["requests"] == []
+        assert len(samples) == 43  # One fresh anchor outside the 42 strategy cycles.
+        (anchor,) = [
+            event
+            for event in map(
+                json.loads, (root / "connectivity_events.jsonl").read_bytes().splitlines()
+            )
+            if event["event"] == "shadow_gap_recovery_anchor"
+        ]
+        assert 68 < anchor["gap_seconds"] < 70
+        assert anchor["lane_id"] == "LANE_4"
+        stats = json.loads((root / "transport_telemetry.json").read_bytes())
+        assert stats["post_reconnect_reconciliation_count"] == 1
+        assert stats["post_reconnect_continuation_count"] == 1
+        first = samples[15][0]["attempts"][0]
+        assert first["worker_request"] == 1 and 60 < first["worker_ready_seconds"] < 90
+        assert first["worker_generation"] == owner.generation != loss["worker_generation"]
+        assert not list(owner.root.glob("*/.publish-*"))
+        return
     assert len(samples) == (800 if full_window else 42)
     assert len(attempts) == len(sources) * len(samples)
     all_requests = []
@@ -344,6 +417,122 @@ def test_stalled_start_has_no_market_window_or_get(local, monkeypatch):
             owner.window(b.assignment, output, t)
         assert not output.exists() and owner.sequence == 0 and owner.active is None
     assert owner.process is None
+
+
+def test_stalled_replacement_after_capture_expiry(local, monkeypatch):
+    b, e, t = local
+    monkeypatch.setattr(worker, "_serve", _echo)
+    with worker.market_scope(b, e) as owner:
+        w = ready_window(owner, t)
+        first = owner.generation
+        assert w.get(t, "index", "test", "first", lambda: 1) == "first"
+        w.close()  # Incomplete capture retires this process.
+        assert owner.process is owner.pipe is None
+        monkeypatch.setattr(worker, "_serve", _silent)
+        output = owner.root / uuid4().hex
+        with pytest.raises(worker.WorkerStarting):
+            owner.window(b.assignment, output, t)
+        assert owner.generation != first
+        monkeypatch.setattr(worker, "monotonic", lambda: owner.started + 60.157)
+        with pytest.raises(worker.WorkerStarting):
+            owner.window(b.assignment, output, t)
+        monkeypatch.setattr(worker, "monotonic", lambda: owner.started + 90)
+        with pytest.raises(worker.WorkerUnavailable, match="SHADOW_SLOT4_WORKER_START_TIMEOUT"):
+            owner.window(b.assignment, output, t)
+        assert not output.exists() and owner.sequence == 0 and owner.active is None
+    assert owner.process is None and worker._ACTIVE.get() is None
+
+
+def test_queued_replacement_after_old_cutoff_gets_fresh_window(local, monkeypatch):
+    b, e, t = local
+    monkeypatch.setattr(worker, "_serve", _echo)
+    with worker.market_scope(b, e) as owner:
+        w = ready_window(owner, t)
+        w.close()
+        output = owner.root / uuid4().hex
+        with pytest.raises(worker.WorkerStarting):
+            owner.window(b.assignment, output, t)
+        assert owner.pipe.poll(10)
+        monkeypatch.setattr(worker, "monotonic", lambda: owner.started + 60.157)
+        fresh = owner.window(b.assignment, output, t)
+        assert owner.ready_seconds == pytest.approx(60.157)
+        assert fresh.deadline - fresh.started == 5
+        assert fresh.get(t, "index", "test", "new", lambda: 1) == "new"
+        timing = fresh.requests[0]["attempts"][0]
+        assert timing["worker_start_limit_seconds"] == 90
+        assert timing["worker_request"] == 1
+        fresh.close()
+        assert not list(output.iterdir())
+
+
+def test_slow_evidence_setup_before_get_and_stale_price_still_rejected(local, monkeypatch):
+    from src.ops import shadow_slot1_capture_deadline_v1 as deadlines
+
+    b, e, t = local
+    monkeypatch.setattr(worker, "_serve", _echo)
+    with worker.market_scope(b, e) as owner:
+        output = owner.root / uuid4().hex
+        with pytest.raises(worker.WorkerStarting):
+            owner.window(b.assignment, output, t)
+        assert owner.pipe.poll(10)
+        now = [owner.started + 1]
+        monkeypatch.setattr(worker, "monotonic", lambda: now[0])
+        monkeypatch.setattr(deadlines, "monotonic", lambda: now[0])
+        reserve = worker.tempfile.mkstemp
+        delays = iter([3.855, 0, 0, 4.176, 0, 0, 0, 0, 3.855])
+
+        def slow(**kwargs):
+            assert owner.sequence == 0 and owner.active is None
+            if owner.process is not None:  # Exclude publication of the discard receipt.
+                now[0] += next(delays, 0)
+            return reserve(**kwargs)
+
+        monkeypatch.setattr(worker.tempfile, "mkstemp", slow)
+        # Both delays from the incident combined. Return to the session guard.
+        from src.ops.ranked_swap_shadow_observation_v1 import collect_ranked_swap_observation_v1
+
+        generation = owner.generation
+        with pytest.raises(worker.PreparationExpired):
+            collect_ranked_swap_observation_v1(b.assignment, output, lambda: 23, transport=t)
+        assert owner.process is None and owner.sequence == 0
+        receipt = output / "capture-deadline.json"
+        assert list(output.iterdir()) == [receipt]
+        detail = json.loads(receipt.read_bytes())
+        assert detail["phase"] == "EVIDENCE_PREPARATION" and detail["requests"] == []
+        assert detail["worker_generation"] == generation and detail["aborted_at_unix"] == 23
+        assert detail["deadline_seconds"] == 5
+        assert detail["elapsed_seconds"] == pytest.approx(8.031)
+        output = owner.root / uuid4().hex
+        with pytest.raises(worker.WorkerStarting):
+            owner.window(b.assignment, output, t)
+        assert owner.pipe.poll(10)
+        w = owner.window(b.assignment, output, t)
+        assert owner.generation != generation
+        assert w.remaining() == 5
+        assert w.get(t, "index", "test", "index", lambda: 1) == "index"
+        timing = w.requests[0]["attempts"][0]
+        assert timing["evidence_preparation_seconds"] == pytest.approx(3.855)
+        assert timing["worker_start_limit_seconds"] == 90
+        w.prepared_facts.publish(output / "index.json", b"raw")
+        with pytest.raises(CaptureExpired):
+            w.observe_event("index", 1, 6, now[0])
+        w.close()
+        assert list(output.iterdir()) == [output / "index.json"]
+        assert (output / "index.json").read_bytes() == b"raw"
+
+
+def test_reserved_fact_cannot_replace_existing_evidence(local, monkeypatch):
+    b, e, t = local
+    monkeypatch.setattr(worker, "_serve", _echo)
+    with worker.market_scope(b, e) as owner:
+        w = ready_window(owner, t)
+        path = next(owner.root.iterdir()) / "index.json"
+        path.write_bytes(b"existing")
+        with pytest.raises(worker.NetworkBoundaryError):
+            w.prepared_facts.publish(path, b"wrong")
+        w.close()
+        assert path.read_bytes() == b"existing"
+        assert not list(owner.root.glob("*/.publish-*"))
 
 
 def test_stop_during_boot_never_dispatches(local, monkeypatch):

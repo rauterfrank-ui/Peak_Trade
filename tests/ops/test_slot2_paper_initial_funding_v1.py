@@ -197,7 +197,7 @@ def matching_contract_grid(monkeypatch):
     monkeypatch.setattr(originals, "_perp", grid)
 
 
-def run_session(case, monkeypatch, *, interruption=False):
+def run_session(case, monkeypatch, *, interruption=False, primary=False):
     from src.ops.bounded_peaktrade_system_composition_v1 import zkp_paper_entry_v1 as writer
 
     root = case.root
@@ -214,6 +214,10 @@ def run_session(case, monkeypatch, *, interruption=False):
             receipts["funding"] = change(receipts["funding"], ts=str(round((now - 301) * 1000)))
         receipts["usdc-index"] = change(receipts["usdc-index"], idxPx="1.01")
         case.clock.now = now
+        if primary:
+            from tests.ops.test_scheduled_funding_source_v1 import collect_primary
+
+            return collect_primary(case, label, output, funding_reader, receipts, policy)
         bodies = {}
         with retain_public_paper_sources_v1(output) as retain:
             for name, response in receipts.items():

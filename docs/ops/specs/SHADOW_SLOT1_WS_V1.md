@@ -1,5 +1,16 @@
 # Shadow 1 mit eigenem öffentlichem WebSocket
 
+## Funding im geplanten Lauf ab dem lokalen Stand vom 15.12.2026
+
+Shadow 1 verwendet den geprüften Funding-Push bereits bei der Vorprüfung. Der reguläre GET bleibt als Rückfall und die spätere Vergleichsprobe bleibt getrennt verfügbar.
+Die [Regeln für die vier Slots](../runbooks/SCHEDULED_TEST_SLOTS_V1.md)
+beschreiben Zeitgrenzen, Originalbelege und die Prüfung. Dieser Quellstand
+erteilt keine Betriebsfreigabe. Frühere Angaben zum Vorrang der GETs oder
+zur rein beobachtenden Rolle des Funding-Kanals gelten für den jeweiligen
+damaligen Stand.
+
+## Bisheriger Entwicklungsstand
+
 Stand 15.12.2026 · Basis 1ffa74941 · Lokale Integration ohne Betriebsfreigabe
 
 ## Geltungsbereich

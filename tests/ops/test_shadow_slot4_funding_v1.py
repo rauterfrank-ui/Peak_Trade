@@ -294,3 +294,50 @@ def test_scheduler_maps_each_shadow_probe(tmp_path, monkeypatch):
         assert ("--funding-websocket" in args) == (slot == 1)
         assert ("--slot4-funding-websocket" in args) == (slot == 4)
         assert "--websocket" not in args and "--with-restart" not in args
+
+
+@pytest.mark.parametrize("stale", [False, True])
+def test_scheduled_first_capture_funding(tmp_path, monkeypatch, stale):
+    from src.ops import shadow_slot4_market_worker_v1 as worker
+    from src.ops.shadow_slot1_capture_deadline_v1 import RankedShadowCapture
+    from tests.ops.test_scheduled_funding_source_v1 import install
+
+    b = binding(tmp_path)
+    b.session = b.assignment.prepared_slot4_session = "scheduled-123-s4"
+    bind_profile(b)
+    cfg = json.loads(b.path.read_bytes())
+    cfg["n5_source"] = dict(repository_sha=b.revision, transition_id="t", selection_digest="c" * 64)
+    b.path.write_text(json.dumps(cfg))
+    evidence = tmp_path / b.session / "evidence"
+    monkeypatch.setattr(ws, "time", lambda: NOW)
+    monkeypatch.setattr(ws, "ranked_shadow_scope_v1", lambda: b)
+    sock = install(monkeypatch, row(ts=ms(-181 if stale else 0), fundingRate="0.002"))
+    venue = RecordedQuotes(b.assignment.instrument, NOW)
+    venue.opened = True
+    venue.mark = 2
+    calls = []
+
+    def window(slot, output, transport):
+        pair = ws.first_funding(b, output, transport)
+        w = RankedShadowCapture(b.session)
+        w.initial_funding = pair
+
+        def get(t, name, path, query, clock):
+            calls.append(name)
+            return t.get_json(path, query)
+
+        w.get = get
+        return w
+
+    monkeypatch.setattr(worker, "slot4_window", window)
+    with ws.funding_scope(b, evidence, True) as probe:
+        market = capture(b, evidence, venue)
+        assert sock.closed and probe.primed
+        assert ("funding" in calls) == stale
+        if not stale:
+            assert market.funding_rate == 0.002
+            assert json.loads(market.receipt_path.read_bytes())["funding"]["source"] == "WEBSOCKET"
+        other = capture(b, evidence, venue)
+        assert "funding" in calls and other.funding_rate != 0.002
+    if not stale:
+        assert ws.verify_comparison(b, evidence, probe.path) == "CONFLICT"

@@ -415,8 +415,8 @@ def test_comparison_distinguishes_selected_and_actual_get(local, monkeypatch, ag
 def test_push_never_books_or_allows_early_reversal(local, direction):
     from decimal import Decimal
     from tests.ops import test_zkp_lane1_paper_opening_v1 as markets
-    from src.ops.bounded_peaktrade_system_composition_v1.slot2_paper_funding_v1 import (
-        Slot2FundingReader,
+    from src.ops.bounded_peaktrade_system_composition_v1.paper_funding_source_v1 import (
+        PaperSessionFundingReader,
     )
     from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_entry_v1 import ZkpPaperEntryV1
     from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_continuation_v1 import (
@@ -431,7 +431,7 @@ def test_push_never_books_or_allows_early_reversal(local, direction):
     h._accept(
         json.dumps(dict(id=h.generation, event="subscribe", arg=h.arg, connId="b")), ws.time_ns()
     )
-    observed = ws.ObservedReader(Slot2FundingReader(c.root.name, c.slot), h)
+    observed = ws.ObservedReader(PaperSessionFundingReader(c.root.name, c.slot), h)
     args = dict(root=c.root, repo=markets.REPO, revision=c.run.sha, slot=c.slot)
 
     def packet(step, **changes):
@@ -480,3 +480,13 @@ def test_push_never_books_or_allows_early_reversal(local, direction):
     assert len(restore().accounting.funding_events) == 1
     h._drain()
     assert len(list(h.folder.glob("comparison-*.json"))) == 2
+
+
+@pytest.mark.parametrize(
+    "mode", ["normal", "stale", "tamper", "corrupt", "disconnect", "session", "session-restart"]
+)
+def test_scheduled_primary_funding(local, monkeypatch, mode):
+    import sys
+    from tests.ops.test_scheduled_funding_source_v1 import assert_paper
+
+    assert_paper(local, monkeypatch, sys.modules[__name__], mode)

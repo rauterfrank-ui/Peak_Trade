@@ -290,7 +290,9 @@ def retain_public_paper_sources_v1(output):
             immutable_json_v1(Path(output) / "receipts.json", records)
 
 
-def collect_public_paper_sources_v1(transport, *, queries, capture_id, retain=None):
+def collect_public_paper_sources_v1(
+    transport, *, queries, capture_id, retain=None, funding_reader=None, clock=None
+):
     observations = {}
     for label, (path, query) in queries.items():
         endpoint = f"{path}?{urlencode(query)}"
@@ -301,6 +303,13 @@ def collect_public_paper_sources_v1(transport, *, queries, capture_id, retain=No
             if retain is not None:
                 retain(label, result, body)
 
+        if label == "funding" and hasattr(funding_reader, "current_push"):
+            pair = funding_reader.current_push(capture_id, clock)
+            if pair is not None:
+                result, body = pair
+                archive(result=result, body=body)
+                observations[label] = result
+                continue
         transport.raw_response_sink_v1 = archive
         observations[label] = transport.get(
             endpoint=endpoint,

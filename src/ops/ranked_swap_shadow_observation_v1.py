@@ -146,9 +146,24 @@ def collect_ranked_swap_observation_v1(assignment, output: Path, clock, *, trans
 
             window = slot1_window(assignment, output, transport)
         elif fresh_four:
-            from src.ops.shadow_slot4_market_worker_v1 import slot4_window
+            from src.ops.shadow_slot4_market_worker_v1 import PreparationExpired, slot4_window
 
-            window = slot4_window(assignment, output, transport)
+            try:
+                window = slot4_window(assignment, output, transport)
+            except PreparationExpired as exc:
+                immutable_json_v1(
+                    output / "capture-deadline.json",
+                    {
+                        "status": "DEADLINE_EXCEEDED",
+                        "phase": "EVIDENCE_PREPARATION",
+                        "worker_generation": exc.generation,
+                        "requests": [],
+                        "aborted_at_unix": clock(),
+                        "deadline_seconds": exc.deadline_seconds,
+                        "elapsed_seconds": exc.elapsed,
+                    },
+                )
+                raise
         else:
             window = RankedShadowCapture(slot4_session)
         try:
@@ -208,10 +223,49 @@ def _collect_public_facts(assignment, output, clock, transport, window, *, fundi
         if window is None or not transport.opened:
             raise ValueError(f"SLOT{stream.number}_WS_TRANSPORT_CLOSED")
         stream.start(assignment, output.parent.name)
+    prepared = getattr(window, "prepared_facts", None)
+    publish = prepared.publish if prepared is not None else durable_bytes_v1
+    record = prepared.record if prepared is not None else immutable_json_v1
     observations, acquired, hashes, payloads, receipts = {}, {}, {}, {}, {}
     queries = swap_queries_v1(n, underlying, instrument_type=i.instrument_type)
     for name, (path, query) in queries.items():
         if stream is not None and name in CHANNELS:
+            continue
+        first = getattr(window, "initial_funding", None) if name == "funding" else None
+        if first:
+            from src.ops.opening_funding_ws_v1 import FundingPush
+            from src.ops.ranked_shadow_ws_v1 import Push
+
+            item, body = first
+            if (
+                not isinstance(item, FundingPush)
+                or assignment.lane_id != "LANE_4"
+                or item.scope["native"] != n
+                or item.scope["canonical"] != i.canonical_instrument_id
+                or item.scope["session"] != assignment.prepared_slot4_session
+            ):
+                raise ValueError("SHADOW4_WS_SCOPE")
+            item.validate(item.scope, output.parent.name + ":" + output.name, body, clock())
+            acquired[name] = item.received
+            payloads[name] = item.payload
+            hashes[name] = item.body_sha256
+            observations[name] = Push(
+                body,
+                item.payload,
+                "funding-rate",
+                item.received,
+                _timestamp(_one(item.payload, n)),
+                monotonic(),
+                item.generation,
+            )
+            receipts[name] = dict(
+                source="WEBSOCKET",
+                path="funding-rate",
+                received_at_unix=item.received,
+                sha256=item.body_sha256,
+                proof=item.metadata(),
+            )
+            publish(output / "funding.json", body)
             continue
         response = (
             window.get(transport, name, path, query, clock)
@@ -237,7 +291,7 @@ def _collect_public_facts(assignment, output, clock, transport, window, *, fundi
         observations[name] = response
         payloads[name] = response.payload
         hashes[name] = sha256(response.body).hexdigest()
-        durable_bytes_v1(output / (name + ".json"), response.body)
+        publish(output / (name + ".json"), response.body)
         receipts[name] = dict(
             path=path, query=query, received_at_unix=acquired[name], sha256=hashes[name]
         )
@@ -249,13 +303,13 @@ def _collect_public_facts(assignment, output, clock, transport, window, *, fundi
             payloads[name] = push.payload
             receipts[name] = stream.receipt(push)
             hashes[name] = receipts[name]["sha256"]
-            durable_bytes_v1(output / (name + ".json"), push.body)
+            publish(output / (name + ".json"), push.body)
     if window is not None:
-        immutable_json_v1(output / "request-timing.json", window.requests)
+        record(output / "request-timing.json", window.requests)
         window.remaining()
     if stream is not None:
         stream.check()
-    immutable_json_v1(output / "receipts.json", receipts)
+    record(output / "receipts.json", receipts)
     now = clock()
     rows = {
         k: _one(v, underlying if k == "index" else None if k == "book" else n)

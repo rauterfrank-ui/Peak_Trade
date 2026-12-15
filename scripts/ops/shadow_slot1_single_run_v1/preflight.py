@@ -1,5 +1,6 @@
 """Minimum tradable lot preflight for the independent, newly funded Slot 1 Shadow test."""
 
+import json
 from datetime import datetime, timezone
 from decimal import Decimal, ROUND_CEILING
 from pathlib import Path
@@ -19,7 +20,6 @@ from scripts.ops.prepared_five_slot_run_v1 import REPO
 from src.ops.bounded_peaktrade_system_composition_v1.paper_market_liquidity_v1 import (
     PaperBookV1,
     collect_public_paper_sources_v1,
-    validate_public_paper_sources_v1,
     retain_public_paper_sources_v1,
 )
 from src.ops.full_core_live_path_composition_root_v1.productive_read_only_get_transport_v1 import (
@@ -164,7 +164,7 @@ def assess(config, slot, payloads, acquired, hashes, *, now):
     )
 
 
-def preflight(config, slot, output, clock):
+def preflight(config, slot, output, clock, *, funding_websocket=False):
     i = slot.instrument
     session = config["session_id"]
     if not (
@@ -188,18 +188,38 @@ def preflight(config, slot, output, clock):
     transport = FullCoreProductiveReadOnlyGetTransportV1(
         timeout_seconds=5, max_request_count=len(queries)
     )
+    from src.ops import opening_funding_ws_v1 as stream
+
     observations = {}
+    extra = {}
     with retain_public_paper_sources_v1(output) as retain:
         if "funding" in remaining:
             first = {"funding": remaining.pop("funding")}
-            observations.update(
-                collect_public_paper_sources_v1(
-                    transport, queries=first, capture_id=session, retain=retain
+            push = None
+            if funding_websocket and session.startswith("scheduled-"):
+
+                def guard():
+                    slot.require_current_v1(clock())
+                    if json.loads((output.parent / "slot.json").read_bytes()) != config:
+                        raise ValueError("SHADOW_SLOT1_PREPARATION_CHANGED")
+
+                push = stream.before_open(config, i.instrument_type, session, output, clock, guard)
+            if push is None:
+                observations.update(
+                    collect_public_paper_sources_v1(
+                        transport, queries=first, capture_id=session, retain=retain
+                    )
                 )
-            )
+            else:
+                result, body = push
+                observations["funding"] = result
+                retain("funding", result, body)
+                extra = dict(
+                    body=body, expected=stream.scope(config, i.instrument_type), label=session
+                )
             seen = clock()
-            payloads, acquired, _ = validate_public_paper_sources_v1(
-                observations, queries=first, observed_unix=seen
+            payloads, acquired, _ = stream.validate_sources(
+                observations, queries=first, observed_unix=seen, **extra
             )
             terms(
                 _one(payloads["funding"], i.venue_native_inst_id),
@@ -214,15 +234,22 @@ def preflight(config, slot, output, clock):
             )
         )
     now = clock()
-    payloads, acquired, hashes = validate_public_paper_sources_v1(
-        observations, queries=queries, observed_unix=now
+    if extra:
+        raw = (output / "funding.json").read_bytes()
+        meta = json.loads((output / "receipts.json").read_bytes())["funding"]
+        if raw != extra["body"] or meta != dict(
+            observations["funding"].metadata(), file=str(output / "funding.json")
+        ):
+            raise ValueError("SHADOW_SLOT1_FUNDING_READBACK")
+    payloads, acquired, hashes = stream.validate_sources(
+        observations, queries=queries, observed_unix=now, **extra
     )
     receipt = assess(config, slot, payloads, acquired, hashes, now=now)
     immutable_json_v1(output / "minimum-lot.json", dict(receipt, sources=hashes))
     return receipt["eligible"]
 
 
-def prepare_test(folder, source, attempt, *, clock):
+def prepare_test(folder, source, attempt, *, clock, funding_websocket=False):
     """Emit the existing single-session producer only after a fresh, affordable selection."""
     from scripts.ops import prepared_five_slot_run_v1 as runner
     from scripts.ops.prepare_ranked_shadow_entry_v1 import prepare
@@ -319,7 +346,9 @@ def prepare_test(folder, source, attempt, *, clock):
     )
     attempt.mkdir(mode=0o700, parents=True, exist_ok=False)
     immutable_json_v1(attempt / "slot.json", assignment)
-    if not preflight(assignment, current, attempt / "public-facts", clock):
+    if not preflight(
+        assignment, current, attempt / "public-facts", clock, funding_websocket=funding_websocket
+    ):
         raise ValueError("SHADOW_FIRST_PURCHASE_MINIMUM_LOT_NOT_ADMITTED")
     args["--ranked-slot-config"] = str(attempt / "slot.json")
     immutable_json_v1(attempt / "vorbereitung.json", prepared)
