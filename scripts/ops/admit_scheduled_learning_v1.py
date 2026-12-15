@@ -380,7 +380,57 @@ def _slot(run, slot, row, *, research=False):
     return results
 
 
+def _original_review(run, slot, item, result):
+    from scripts.ops.scheduled_test_slots_v1.shadow_evidence import shadow_evidence
+    from scripts.ops import scheduled_shadow_forecast_v1 as forecasts
+    from src.experiments import scheduled_shadow_original_v1 as audit
+    from src.experiments.scheduled_learning_continuation_v1 import _sample
+
+    require(not (STORE / "PAUSE").exists() and not (STORE / "PAUSE").is_symlink(), "PAUSED")
+    root = _case_path(run, slot, item)
+    session = BASE / "receiver" / run.session(slot)
+    profile = session / "LANE_1/slot.json" if slot == 1 else session / "slot-gebunden.json"
+    with exclusive_v1(root / ".lock"), ranked_shadow_observation_scope_v1(profile) as bound:
+        work = root / "research"
+        sample = _sample(work)
+        require(
+            bound
+            and bound.session == run.session(slot)
+            and bound.revision == run.sha
+            and bound.instrument.native_id == item["native"] == sample["scope"]["native"]
+            and bound.instrument.canonical_id == item["instrument"] == sample["scope"]["instrument"]
+            and sample["scope"]["slot"] == slot
+            and sample["scope"]["git_sha"] == run.sha
+            and sample["learning_digest"] == result["learning_digest"]
+            and result["mechanism"] == "MECHANISM_PASS",
+            "ORIGINAL_PARENT",
+        )
+        evidence = shadow_evidence(session, slot, manifest_digest=item["manifest_digest"])
+        try:
+            result["original_cycles"] = audit.audit(work, evidence, item, run)
+        except Exception as exc:
+            result["original_cycles"] = dict(status="UNAVAILABLE", reason=host.reason(exc))
+        if item.get("forecast", {}).get("status") == "FROZEN":
+            result["prospective"] = forecasts.settle(work, run, slot, item)
+            if result["original_cycles"]["status"] == "ORIGINAL_CYCLES_VERIFIED":
+                try:
+                    result["forecast_comparison"] = forecasts.compare(
+                        work, result["original_cycles"]
+                    )
+                except Exception as exc:
+                    result["forecast_comparison"] = dict(
+                        status="UNAVAILABLE", reason=host.reason(exc)
+                    )
+        else:
+            result["prospective"] = item.get("forecast", dict(status="NO_DISPATCH_FORECAST"))
+
+
 def _shadow_reviews(run, slot, item, result):
+    if "manifest_digest" in item:
+        try:
+            _original_review(run, slot, item, result)
+        except Exception as exc:
+            result["prospective"] = dict(status="UNAVAILABLE", reason=host.reason(exc))
     # Independent optional paths. No change to a completed decision or to B.
     for name in ("safety", "market"):
         try:
@@ -400,7 +450,42 @@ def _shadow_reviews(run, slot, item, result):
                     and read_v1(root / "admitted.json")["binding"]["run"] == run.identity(),
                     "REVIEW_PARENT",
                 )
-                result[name + "_study"] = feedback.review(work, name, run.created)
+                if (
+                    name == "safety"
+                    and "manifest_digest" in item
+                    and result.get("original_cycles", {}).get("status")
+                    != "ORIGINAL_CYCLES_VERIFIED"
+                ):
+                    result["safety_study"] = dict(
+                        status="UNAVAILABLE", reason="ORIGINAL_UNVERIFIED"
+                    )
+                    continue
+                if (
+                    name == "market"
+                    and "forecast" in item
+                    and result.get("prospective", {}).get("status") != "OLS_MEASURED"
+                ):
+                    result["market_study"] = result.get(
+                        "prospective", dict(status="NO_DISPATCH_FORECAST")
+                    )
+                    continue
+                study = feedback.review(work, name, run.created)
+                if (
+                    name == "market"
+                    and slot == 1
+                    and study["status"] == "CHILD_VERIFIED"
+                    and "forecast" in item
+                ):
+                    from scripts.ops.scheduled_shadow_forecast_v1 import _register, ols
+
+                    base = STORE / "market-research-v1"
+                    _register(
+                        base,
+                        ols.read_market_ols_model_v1(
+                            model_store_root=base / "models", model_ref=study["child"]
+                        ),
+                    )
+                result[name + "_study"] = study
         except Exception as exc:
             result[name + "_study"] = dict(status="UNAVAILABLE", reason=host.reason(exc))
 

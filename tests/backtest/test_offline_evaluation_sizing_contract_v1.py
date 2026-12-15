@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 from src.research.longer_chronological_pit_acquisition_v1.archive_root import (
+    RUNTIME_EVIDENCE_20260520_REL,
     located_runtime_evidence_20260520,
 )
 
@@ -557,6 +558,13 @@ def test_macd_v1_evaluation_evidence_remains_immutable() -> None:
     assert summary_path.read_text(encoding="utf-8") == before
 
 
+def _historical_reference(evidence: Path) -> str:
+    # Step 29M records provenance in the original layout. Never open that path.
+    relative = evidence.relative_to(located_runtime_evidence_20260520())
+    stamp = Path(RUNTIME_EVIDENCE_20260520_REL).name
+    return f"/Users/frnkhrz/Documents/Peak_Trade_runtime_evidence_archive_{stamp}/{relative.as_posix()}"
+
+
 def test_registry_v2_reevaluation_complete() -> None:
     import re
 
@@ -591,9 +599,9 @@ def test_registry_v2_reevaluation_complete() -> None:
     assert field("ECONOMIC_REEVALUATION_ALLOWED") == "false"
     assert field("V2_CONFIG_DISPOSITION") == "RETAIN_AS_NEGATIVE_INFEASIBILITY_FIXTURE"
     assert field("RUNBOOK_STEP_29M_COMPLETE") == "true"
-    assert str(MACD_EVIDENCE) in field("INVALIDATED_EVALUATION_REF")
-    assert str(V2_EVIDENCE) in field("INVALIDATED_V2_EVALUATION_REF")
-    assert str(ROOT_CAUSE_EVIDENCE) in field("ROOT_CAUSE_EVIDENCE_REF")
+    assert _historical_reference(MACD_EVIDENCE) == field("INVALIDATED_EVALUATION_REF")
+    assert _historical_reference(V2_EVIDENCE) == field("INVALIDATED_V2_EVALUATION_REF")
+    assert _historical_reference(ROOT_CAUSE_EVIDENCE) == field("ROOT_CAUSE_EVIDENCE_REF")
     assert field("NEXT_EVALUATION_CONFIG_PATH").replace("&#47;", "/") == (
         "config/ops/step29m_okx_inst_eth_usdt_perp_vol_breakout_v1_economic_evaluation_v1.json"
     )

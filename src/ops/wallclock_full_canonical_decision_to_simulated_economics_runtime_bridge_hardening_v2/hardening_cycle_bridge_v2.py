@@ -1655,6 +1655,25 @@ def run_hardened_bridge_cycle_v2(
         ),
         state_root=None,
     )
+    # Capture the facts before any guard response. No future fill or post-cycle equity.
+    shadow_reference = None
+    if (
+        ranked_entry is not None
+        and ddo_capture_binding is not None
+        and ranked_entry.assignment.lane_id in ("LANE_1", "LANE_4")
+    ):
+        shadow_reference = dict(
+            session=session_id,
+            cycle=cycle_index,
+            instrument=state.instrument_id,
+            as_of=market_context.decision_time,
+            killstate=bool(state.killstate_active),
+            trigger=str(state.killstate_trigger or ""),
+            warmup=bool(features.warmup_complete),
+            regime_ok=bool(features.ok),
+            mid=float(basis.mid_price),
+            drawdown=float(metrics0.drawdown),
+        )
     _exit_bundle, exit_signals, _exit_safety_mode, _exit_trading_gate = (
         evaluate_host_exit_policy_producers_v1(
             state.exit_policy_binding,
@@ -1930,6 +1949,17 @@ def run_hardened_bridge_cycle_v2(
         )
     else:
         replay = run_integrated_offline_trading_logic_replay_v1(replay_input)
+    shadow_proof = {}
+    if shadow_reference is not None and replay.replay_execution_safety is not None:
+        shadow_proof["shadow_guard_v1"] = dict(
+            reference=shadow_reference,
+            side_state=replay_input.side_state.value,
+            kernel_output=replay.evidence.safety_boundary_ref,
+            switch_output=replay.evidence.killswitch_boundary_ref,
+            outcome=replay.evidence.decision_outcome,
+            mapper_guard=asdict(replay.replay_execution_safety),
+            authority="NONE",
+        )
     if card_geometry is not None:
         card_geometry.verify_consumption(replay.intermediate, mark=mark, carried=carried_scope)
     quantity_projection = None
@@ -2571,6 +2601,7 @@ def run_hardened_bridge_cycle_v2(
             if swap_purchase is not None
             else {}
         ),
+        **shadow_proof,
         "safety_evaluation": safety.to_dict(),
         "safety_result": safety.safety_result,
         "bridge_safety_role": BRIDGE_SAFETY_ROLE,
