@@ -43,7 +43,7 @@ def _write_manifest_pair(tmp_path: Path) -> tuple[Path, Path, Path]:
     sources = tmp_path / "reports/learning_manifests"
     sources.mkdir(parents=True, exist_ok=True)
     config_path = sources / "config_patch.json"
-    lineage_path = sources / "lineage.json"
+    lineage_path = tmp_path / "reports/lineage_manifests" / "lineage.json"
     config = build_empty_config_patch_manifest_v1(
         manifest_id=CONFIG_ID,
         lineage_manifest_ref=LINEAGE_ID,

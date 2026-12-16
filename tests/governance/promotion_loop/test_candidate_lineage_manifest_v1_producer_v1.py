@@ -240,19 +240,108 @@ def test_serialized_output_has_no_runtime_authority_fields() -> None:
     assert "patches" not in payload
 
 
+@pytest.fixture(autouse=True)
+def _isolated_checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("src.meta.learning_loop.learning_output_v1._CHECKOUT", tmp_path)
+
+
+@pytest.mark.parametrize(
+    "relative",
+    [
+        "config/override.toml",
+        "runtime/state.json",
+        "reports/lineage_refs/case.json",
+        "reports/lineage_manifests/../foreign.json",
+        "reports/lineage_manifests/case.toml",
+    ],
+)
+def test_manifest_boundary_rejects_foreign_paths(tmp_path, relative):
+    manifest = build_candidate_lineage_manifest_v1_from_producer_input(_full_input())
+    target = tmp_path / relative
+    with pytest.raises(CandidateLineageManifestError):
+        write_candidate_lineage_manifest_v1_atomic(manifest, target)
+    assert not target.exists()
+
+
+@pytest.mark.parametrize("kind", ["parent", "file", "hardlink"])
+def test_manifest_boundary_refuses_redirects(tmp_path, kind):
+    target = tmp_path / "reports/lineage_manifests" / "case.json"
+    marker = tmp_path / "case.json"
+    marker.write_bytes(b"untouched")
+    if kind == "parent":
+        target.parent.parent.mkdir()
+        target.parent.symlink_to(tmp_path, target_is_directory=True)
+    else:
+        target.parent.mkdir(parents=True)
+        if kind == "file":
+            target.symlink_to(marker)
+        else:
+            os.link(marker, target)
+    manifest = build_candidate_lineage_manifest_v1_from_producer_input(_full_input())
+    with pytest.raises((CandidateLineageManifestError, OSError)):
+        write_candidate_lineage_manifest_v1_atomic(manifest, target)
+    assert marker.read_bytes() == b"untouched"
+    assert target.samefile(marker)
+
+
+def test_manifest_boundary_allows_only_identical_retries(tmp_path):
+    out = tmp_path / "reports/lineage_manifests" / "case.json"
+    first = build_candidate_lineage_manifest_v1_from_producer_input(_full_input())
+    other = build_candidate_lineage_manifest_v1_from_producer_input(_minimal_input())
+    assert write_candidate_lineage_manifest_v1_atomic(first, out) == out
+    before = out.stat().st_ino, out.read_bytes()
+    assert write_candidate_lineage_manifest_v1_atomic(first, out) == out
+    with pytest.raises(CandidateLineageManifestError):
+        write_candidate_lineage_manifest_v1_atomic(other, out)
+    assert (out.stat().st_ino, out.read_bytes()) == before
+
+
+def test_manifest_boundary_never_overwrites_its_own_input(tmp_path):
+    path = tmp_path / "reports/lineage_manifests" / "raw.json"
+    path.parent.mkdir(parents=True)
+    original = json.dumps(_full_input()).encode()
+    path.write_bytes(original)
+    with pytest.raises(CandidateLineageManifestError):
+        produce_candidate_lineage_manifest_v1_from_paths(input_path=path, output_path=path)
+    assert path.read_bytes() == original
+
+
+def test_manifest_boundary_respects_a_racing_writer_and_legacy_temp(tmp_path, monkeypatch):
+    target = tmp_path / "reports/lineage_manifests" / "case.json"
+    target.parent.mkdir(parents=True)
+    marker = tmp_path / "marker"
+    marker.write_bytes(b"old")
+    legacy = target.with_name(target.name + ".tmp")
+    legacy.symlink_to(marker)
+    original = os.link
+
+    def collide(*args, **kwargs):
+        target.write_bytes(b"winner")
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(os, "link", collide)
+    manifest = build_candidate_lineage_manifest_v1_from_producer_input(_full_input())
+    with pytest.raises(CandidateLineageManifestError):
+        write_candidate_lineage_manifest_v1_atomic(manifest, target)
+    assert marker.read_bytes() == b"old"
+    assert target.read_bytes() == b"winner"
+    assert legacy.is_symlink()
+    assert set(target.parent.iterdir()) == {legacy, target}
+
+
 def test_atomic_writer_success(tmp_path: Path) -> None:
     manifest = build_candidate_lineage_manifest_v1_from_producer_input(
         _full_input(),
         created_at=FIXED_NOW,
     )
-    out = tmp_path / "lineage.json"
+    out = tmp_path / "reports/lineage_manifests" / "lineage.json"
     write_candidate_lineage_manifest_v1_atomic(manifest, out)
     loaded = deserialize_candidate_lineage_manifest_v1(json.loads(out.read_text(encoding="utf-8")))
     assert loaded.lineage_manifest_id == LINEAGE_ID
 
 
 def test_atomic_writer_validation_failure_leaves_existing_output_unchanged(tmp_path: Path) -> None:
-    out = tmp_path / "lineage.json"
+    out = tmp_path / "reports/lineage_manifests" / "lineage.json"
     good = build_candidate_lineage_manifest_v1_from_producer_input(
         _full_input(),
         created_at=FIXED_NOW,
@@ -276,7 +365,7 @@ def test_atomic_writer_validation_failure_leaves_existing_output_unchanged(tmp_p
 
 def test_produce_from_paths_end_to_end(tmp_path: Path) -> None:
     input_path = tmp_path / "input.json"
-    output_path = tmp_path / "output.json"
+    output_path = tmp_path / "reports/lineage_manifests" / "output.json"
     input_path.write_text(json.dumps(_full_input()), encoding="utf-8")
 
     manifest = produce_candidate_lineage_manifest_v1_from_paths(
@@ -294,7 +383,7 @@ def test_produce_from_paths_end_to_end(tmp_path: Path) -> None:
 
 def test_no_partial_output_on_production_validation_failure(tmp_path: Path) -> None:
     input_path = tmp_path / "input.json"
-    output_path = tmp_path / "output.json"
+    output_path = tmp_path / "reports/lineage_manifests" / "output.json"
     bad_input = _minimal_input()
     bad_input["refs"] = [
         {
@@ -318,10 +407,10 @@ def test_no_partial_output_on_production_validation_failure(tmp_path: Path) -> N
     assert not output_path.with_name(output_path.name + ".tmp").exists()
 
 
-def test_writer_replace_failure_cleans_temp_and_preserves_existing(
+def test_writer_publication_failure_cleans_temp_and_preserves_existing(
     tmp_path: Path, monkeypatch
 ) -> None:
-    out = tmp_path / "lineage.json"
+    out = tmp_path / "reports/lineage_manifests" / "lineage.json"
     good = build_candidate_lineage_manifest_v1_from_producer_input(
         _full_input(),
         created_at=FIXED_NOW,
@@ -329,16 +418,16 @@ def test_writer_replace_failure_cleans_temp_and_preserves_existing(
     write_candidate_lineage_manifest_v1_atomic(good, out)
     original = out.read_text(encoding="utf-8")
 
-    def _fail_replace(self, target):  # type: ignore[no-untyped-def]
-        raise OSError("replace failed")
+    def _fail_publish(*args, **kwargs):
+        raise OSError("publication failed")
 
-    monkeypatch.setattr(Path, "replace", _fail_replace, raising=True)
-
-    with pytest.raises(OSError, match="replace failed"):
-        write_candidate_lineage_manifest_v1_atomic(good, out)
+    monkeypatch.setattr(os, "link", _fail_publish)
+    fresh = out.with_name("new.json")
+    with pytest.raises(OSError, match="publication failed"):
+        write_candidate_lineage_manifest_v1_atomic(good, fresh)
 
     assert out.read_text(encoding="utf-8") == original
-    assert not out.with_name(out.name + ".tmp").exists()
+    assert list(out.parent.iterdir()) == [out]
 
 
 def test_load_input_rejects_non_json_suffix(tmp_path: Path) -> None:
@@ -357,7 +446,7 @@ def test_load_input_unknown_field_fail_closed(tmp_path: Path) -> None:
 
 def test_producer_does_not_mutate_registry_or_external_files(tmp_path: Path) -> None:
     input_path = tmp_path / "input.json"
-    output_path = tmp_path / "output.json"
+    output_path = tmp_path / "reports/lineage_manifests" / "output.json"
     registry = tmp_path / "registry.json"
     registry.write_text('{"unchanged": true}', encoding="utf-8")
     input_path.write_text(json.dumps(_full_input()), encoding="utf-8")

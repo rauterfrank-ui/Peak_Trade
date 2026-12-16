@@ -91,6 +91,15 @@ def publish_lineage_ref(path: Path, content: str, *, fail_closed_if_exists: bool
     _publish_once(target, content.encode("utf-8"), allow_identical=fail_closed_if_exists is False)
 
 
+def publish_lineage_manifest(path: Path, content: str) -> None:
+    """Keep candidate manifests separate from both references and config patches."""
+    target = path.absolute()
+    root = _CHECKOUT / "reports" / "lineage_manifests"
+    if not target.is_relative_to(root) or ".." in target.parts or target.suffix != ".json":
+        raise ValueError(f"Expected a JSON file below reports/lineage_manifests: {path}")
+    _publish_once(target, content.encode("utf-8"), allow_identical=True)
+
+
 def _publish_once(target: Path, body: bytes, *, allow_identical: bool) -> None:
     with _directory(target.parent.relative_to(_CHECKOUT)) as parent:
 

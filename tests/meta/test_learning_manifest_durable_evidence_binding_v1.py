@@ -144,7 +144,7 @@ def sources(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 def test_minimal_manifest_pair_binds_successfully(tmp_path: Path, sources: Path) -> None:
     config_path = sources / "config.json"
-    lineage_path = sources / "lineage.json"
+    lineage_path = tmp_path / "reports/lineage_manifests" / "lineage.json"
     out = _durable_output(tmp_path)
     _write_minimal_config_patch(config_path)
     _write_lineage(lineage_path)
@@ -166,7 +166,7 @@ def test_minimal_manifest_pair_binds_successfully(tmp_path: Path, sources: Path)
 
 def test_full_manifest_pair_passes_contract_validation(tmp_path: Path, sources: Path) -> None:
     config_path = sources / "config.json"
-    lineage_path = sources / "lineage.json"
+    lineage_path = tmp_path / "reports/lineage_manifests" / "lineage.json"
     out = _durable_output(tmp_path, "full")
     _write_minimal_config_patch(config_path, empty=False)
     _write_lineage(lineage_path, full=True)
@@ -199,7 +199,7 @@ def test_reference_consistency_pass_and_fail() -> None:
 
 def test_binding_index_has_no_payload_duplication(tmp_path: Path, sources: Path) -> None:
     config_path = sources / "config.json"
-    lineage_path = sources / "lineage.json"
+    lineage_path = tmp_path / "reports/lineage_manifests" / "lineage.json"
     out = _durable_output(tmp_path, "index")
     _write_minimal_config_patch(config_path, empty=False)
     _write_lineage(lineage_path)
@@ -248,7 +248,7 @@ def test_build_binding_index_rejects_forbidden_payload_key() -> None:
 
 def test_deterministic_index_and_manifest(tmp_path: Path, sources: Path) -> None:
     config_path = sources / "config.json"
-    lineage_path = sources / "lineage.json"
+    lineage_path = tmp_path / "reports/lineage_manifests" / "lineage.json"
     _write_minimal_config_patch(config_path)
     _write_lineage(lineage_path)
 
@@ -275,7 +275,7 @@ def test_deterministic_index_and_manifest(tmp_path: Path, sources: Path) -> None
 
 def test_byte_identical_artifact_copies(tmp_path: Path, sources: Path) -> None:
     config_path = sources / "config.json"
-    lineage_path = sources / "lineage.json"
+    lineage_path = tmp_path / "reports/lineage_manifests" / "lineage.json"
     out = _durable_output(tmp_path, "bytes")
     _write_minimal_config_patch(config_path)
     _write_lineage(lineage_path)
@@ -291,7 +291,7 @@ def test_byte_identical_artifact_copies(tmp_path: Path, sources: Path) -> None:
 
 def test_existing_output_dir_fail_closed(tmp_path: Path, sources: Path) -> None:
     config_path = sources / "config.json"
-    lineage_path = sources / "lineage.json"
+    lineage_path = tmp_path / "reports/lineage_manifests" / "lineage.json"
     out = _durable_output(tmp_path, "exists")
     out.mkdir(parents=True)
     _write_minimal_config_patch(config_path)
@@ -317,7 +317,7 @@ def test_missing_source_fail_closed(tmp_path: Path) -> None:
 
 def test_symlink_source_rejected(tmp_path: Path, sources: Path) -> None:
     config_path = sources / "config.json"
-    lineage_path = sources / "lineage.json"
+    lineage_path = tmp_path / "reports/lineage_manifests" / "lineage.json"
     _write_minimal_config_patch(config_path)
     _write_lineage(lineage_path)
     link = tmp_path / "config_link.json"
@@ -336,7 +336,7 @@ def test_copy_failure_leaves_no_final_bundle(
     tmp_path: Path, sources: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     config_path = sources / "config.json"
-    lineage_path = sources / "lineage.json"
+    lineage_path = tmp_path / "reports/lineage_manifests" / "lineage.json"
     out = _durable_output(tmp_path, "copy_fail")
     _write_minimal_config_patch(config_path)
     _write_lineage(lineage_path)
@@ -361,7 +361,7 @@ def test_manifest_write_failure_cleans_up(
     tmp_path: Path, sources: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     config_path = sources / "config.json"
-    lineage_path = sources / "lineage.json"
+    lineage_path = tmp_path / "reports/lineage_manifests" / "lineage.json"
     out = _durable_output(tmp_path, "manifest_fail")
     _write_minimal_config_patch(config_path)
     _write_lineage(lineage_path)
@@ -386,7 +386,7 @@ def test_verify_failure_before_publish_cleans_up(
     tmp_path: Path, sources: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     config_path = sources / "config.json"
-    lineage_path = sources / "lineage.json"
+    lineage_path = tmp_path / "reports/lineage_manifests" / "lineage.json"
     out = _durable_output(tmp_path, "verify_fail")
     _write_minimal_config_patch(config_path)
     _write_lineage(lineage_path)
@@ -406,7 +406,7 @@ def test_verify_failure_before_publish_cleans_up(
 
 def test_invalid_config_json_fail_closed(tmp_path: Path, sources: Path) -> None:
     config_path = sources / "config.json"
-    lineage_path = sources / "lineage.json"
+    lineage_path = tmp_path / "reports/lineage_manifests" / "lineage.json"
     out = _durable_output(tmp_path, "bad_config")
     config_path.write_text("{not json", encoding="utf-8")
     _write_lineage(lineage_path)
@@ -429,7 +429,7 @@ def test_output_under_tmp_rejected(
         real_is_under_tmp,
     )
     config_path = sources / "config.json"
-    lineage_path = sources / "lineage.json"
+    lineage_path = tmp_path / "reports/lineage_manifests" / "lineage.json"
     _write_minimal_config_patch(config_path)
     _write_lineage(lineage_path)
     out = Path("/tmp/peak_trade_pkg_g_binding_reject_test")
