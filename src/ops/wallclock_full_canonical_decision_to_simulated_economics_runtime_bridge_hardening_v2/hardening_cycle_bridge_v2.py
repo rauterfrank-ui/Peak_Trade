@@ -1925,7 +1925,22 @@ def run_hardened_bridge_cycle_v2(
             restrict_slot_scenario_entry_v1,
         )
 
-        replay_input, slot_reasons = restrict_slot_scenario_entry_v1(replay_input)
+        from src.ops.slot_entry_review_v1 import slot_entry_review_v1
+
+        with slot_entry_review_v1() as bind_review:
+            if ranked_inputs is not None:
+                bind_review(ranked_card, ranked_review, "RANKED_SHADOW")
+            elif card_review is not None:
+                from src.ops.master_v2_card_precheck_v1 import EntryCardV1
+
+                bind_review(
+                    EntryCardV1(
+                        instrument_card_bound, instrument_card_market, instrument_card_budget
+                    ),
+                    card_review,
+                    "SHADOW",
+                )
+            replay_input, slot_reasons = restrict_slot_scenario_entry_v1(replay_input)
         effective_trading_gate = replay_input.trading_gate
     if instrument_card_market is not None:
         from src.ops.instrument_card_input_observation_v1 import record_instrument_card_input_v1
@@ -2803,6 +2818,17 @@ def run_hardened_bridge_cycle_v2(
             )
     if cycle["execution_eligible"]:
         raise RuntimeError("EXECUTION_ELIGIBLE_MUST_REMAIN_FALSE")
+    if ranked_review is not None or card_review is not None:
+        from src.ops.slot_entry_followup_v1 import follow_rejections_v1
+
+        follow_rejections_v1(
+            state,
+            cycle,
+            ranked_swap_observation if ranked_review is not None else instrument_card_market,
+            mode="RANKED_SHADOW" if ranked_review is not None else "SHADOW",
+            session=session_id,
+            ranked=ranked_entry,
+        )
     state.cycle_ledger.append(cycle)
     return cycle
 

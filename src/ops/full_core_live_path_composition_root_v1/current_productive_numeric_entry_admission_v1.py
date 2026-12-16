@@ -123,6 +123,12 @@ def restrict_slot_scenario_entry_v1(inp):
         "market_context_digest": context.input_digest,
         "decision_time": context.decision_time,
     }
+    from src.ops.slot_entry_review_v1 import consume_slot_entry_review_v1
+
+    receipt = consume_slot_entry_review_v1(inp)
+    if receipt is not None:
+        binding["entry_economics_sha256"] = receipt["sha256"]
+        reasons += tuple("SLOT_ENTRY_" + r for r in receipt["body"]["reasons"])
     return _restricted_input(inp, inp.policies.survival, reasons, source_binding=binding), reasons
 
 

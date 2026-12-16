@@ -165,3 +165,135 @@ Ausstiege und tatsächlich beobachtete Fills getrennt halten. Auf zeitlich
 getrennten Daten je Instrument, Richtung und Signal prüfen, ob der geschätzte
 Nettonutzen und jede Risikoquote belastbar sind. Bis dahin fließt kein
 Vergleichswert als bestätigtes Lernziel oder Freigabe zurück.
+
+## Automatische Anwendung auf freie Paper- und Shadow-Slots
+
+Ausgangsstand `421e6b524ad474001b3abe460cb3b2fb1ccbf330`. Der obige
+Archivvergleich bleibt reproduzierbar. Die neue Anwendung ergänzt die
+Entscheidungsbelege der kartengebundenen Testwege. Sie erteilt keine
+Buchungsfreigabe. Die bereits aktive Sperre wegen fehlender Quellen bleibt
+bestehen. Das Ergebnis erklärt genauer, was vor einem Einstieg messbar war.
+
+1. **Zuordnung.** [Paper](../../../src/ops/bounded_peaktrade_system_composition_v1/zkp_paper_entry_v1.py)
+   bindet die unter dem Cursor geprüfte Karte oder die vom
+   [Paper-Treiber](../../../scripts/ops/run_zkp_lane1_paper_v1.py) vorgeprüfte
+   Karte. [Shadow](../../../src/ops/wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_hardening_v2/hardening_cycle_bridge_v2.py)
+   bindet die Standardkarte oder die veröffentlichte Ranked-Karte. Nur ein
+   freier, abgeglichener Slot am bisherigen Einstiegstor verbraucht diese
+   Bindung einmalig. Frühere Ablehnungen etwa wegen Liquidität, fehlendem
+   Budget oder einer strengeren Sperre behalten ihre eigenen Gründe.
+2. **Zeit und Seite.** Die [Einstiegsprüfung](../../../src/ops/slot_entry_review_v1.py)
+   vergleicht Mark, Ereigniszeit und Instrument mit der akzeptierten
+   C1-Beobachtung. Der Paper-Host führt in beiden C1-Feldern die kanonische
+   Kennung. Die native Kennung muss separat zwischen Markt, Bindung und
+   Prüfung übereinstimmen. Shadow führt die native Kennung zusätzlich in C1.
+   Der letzte verschiedene Mark und der aktuelle Mark ergeben die elementare
+   Richtung. Anstieg liefert BUY, Rückgang SELL. Ohne Richtung bleibt der
+   Vergleich offen. Diese Beobachtung ist noch keine bestätigte Orderseite.
+   Die Kartenprüfung verwendet ihre eigene Kenntniszeit `observed_unix`.
+   `decision_time` bezeichnet die Uhr des ursprünglichen Marktkontexts.
+3. **Menge.** Das endgültige Sizing liegt hinter der Sperre. Deshalb dient
+   ausschließlich die native Mindestmenge als prüfbare Vergleichsgröße.
+   Bei Standardkarten stammt sie aus der Marktbindung, bei Ranked Shadow
+   aus den originalen Kontraktbedingungen. Kapazität, Mindestmenge und
+   tatsächliche Fill-Menge bleiben getrennt. Auch ein positives Ergebnis
+   lässt sich wegen der Buchstaffelung nicht auf größere Mengen übertragen.
+4. **Zeiträume.** Das kleinste Intervall entspricht der G17-Minutenauflösung.
+   Alle vollständigen ganzzahligen H bis zur Länge der vorhandenen Historie
+   werden geprüft, sofern ihr Ende strikt vor Funding oder Verfall liegt.
+   Je H werden Fensterzahl, erster verwendeter Index, mittlere Bruttorendite,
+   mittlerer Nettobetrag in Kurswährung, Zahl kostendeckender Überschüsse
+   und die drei oben definierten Risikoanteile festgehalten. Die verschiedenen
+   H verwenden dieselben Quellen und sind keine unabhängigen Versuche.
+5. **Konsequenz.** Ist kein Nettomittel positiv, lautet der Befund
+   `NO_POSITIVE_WINDOW_MEAN`. Bei positiven und nicht positiven Mitteln
+   lautet er `NET_DEPENDS_ON_HORIZON`, sonst `POSITIVE_HISTORY_ONLY`.
+   Null ist die Kostendeckung. Es gibt keine zusätzliche Renditeschwelle.
+   Ein früherer [L10-Seitenwechsel](SLOT_SIGNAL_HORIZON_PLAN_V1.md)
+   setzt eine alte Position voraus. Seine Haltedauer und sein Ergebnis sind
+   für diese Eröffnung keine passenden Prognosewerte. Beide Felder bleiben
+   unbekannt. Die Einzelgründe und die Prüfsumme gehen vor dem Replay in
+   die bestehende Einschränkung ein. Der Slot bleibt frei.
+6. **Nachweis.** Paper führt `entry_review.entry_economics` im Entscheidungsbeleg,
+   Shadow `instrument_card_entry_review.entry_economics` im Zyklus.
+   Die Prüfsumme umfasst den Eingang vor der Einschränkung, Kartenquellen,
+   Messung und Gründe. Der [Verbraucher](../../../src/ops/full_core_live_path_composition_root_v1/current_productive_numeric_entry_admission_v1.py)
+   berücksichtigt sie im neuen Eingabedigest. Die [Tests](../../../tests/ops/test_slot_entry_review_v1.py)
+   prüfen auch vertauschte Belege und das Rücklesen. Es gibt keinen
+   zusätzlichen Writer für Lernziele, Konten oder Aufträge.
+
+Offen bleiben die zeitlich nachgelagerte Messung ungefüllter Chancen,
+eine eigene Validierung je Signal und die getrennten Folgeverläufe.
+Bestehende Positionen, einschließlich Ausstieg und sofortigem Neuöffnen,
+werden durch diese Änderung nicht umgestellt.
+
+## Spätere Beobachtung einer abgelehnten Eröffnung
+
+Ausgangsstand `4d7631cfe31999cf59b3e4f1e6b4fb91abada726`. Die
+[Nachverfolgung](../../../src/ops/slot_entry_followup_v1.py) prüft für
+jedes ursprünglich ausgewiesene H, wie das Mindestlos bei einer
+hypothetischen Glattstellung am später beobachteten Buch gegenüber
+dem Verbleib ohne Position abgeschnitten hätte.
+
+### Auslöser, Uhren und Identität
+
+- Erst die abgeschlossene Entscheidung `blocked` mit
+  `SLOT_ENTRY_NO_FLAT_FORECAST`, gültigem Vergleich und ohne Fill startet
+  einen Fall. Ein bloßer Impuls oder eine frühe Ablehnung ohne belegte
+  Menge und Zeitfenster reicht dafür nicht. Die Ablehnung und ihre Gründe
+  bleiben unverändert. Session, Modus, Lane, Marktbindung, Instrument,
+  native Kennung, Zyklus und Prüfsumme verbinden die Belege.
+- Messbeginn ist die Kenntniszeit der ursprünglichen Kartenprüfung in
+  Unix-Sekunden. Es gibt keinen Fill-Zeitpunkt. Zu jedem bereits festgelegten
+  H gehört das Ziel `observed_unix + 60 × H`. Der Faktor 60 rechnet Minuten
+  in Sekunden um. Die Nachverfolgung fügt keinen Prognosehorizont hinzu.
+- Jedes spätere geprüfte Kartenpaket desselben freien Slots verarbeitet
+  zuerst die offenen Fälle, danach seine eigene mögliche Ablehnung.
+  Das erste so verfügbare Buch ab Zielzeit wird für dieses H genau einmal
+  ausgewertet. Mark, Buch und Kenntniszeit sind getrennt. Nur wenn beide
+  Ereignisse genau am Ziel liegen, gilt `AT_TARGET`. Bei `AFTER_TARGET`
+  gilt die Rechnung ausschließlich für das tatsächlich erfasste Paket.
+  Beide Zeitabweichungen bleiben sichtbar. Die Fünf-Sekunden-Konvention
+  des älteren L10-Versuchs wird hier nicht als Qualitätsurteil übernommen.
+- Treffen mehrere Ziele auf dasselbe Buch, bleiben H und ursprünglicher
+  Mittelwert getrennt. Der gleiche Fall am gleichen Endbuch ist nur eine
+  wirtschaftliche Beobachtung. Überlappende Ergebnisse dürfen weder als
+  unabhängige Treffer gezählt noch als paralleler Kontogewinn summiert werden.
+
+### Beträge in der ursprünglichen Kurswährung
+
+| Größe | Quelle und Rechnung |
+|---|---|
+| B, s | Ursprüngliche Mindestmenge × Kontraktgröße und BUY = +1 oder SELL = −1 |
+| E | Ursprünglicher Einstiegsumsatz aus den belegten Buchstufen |
+| A | Späterer Umsatz der Gegenrichtung aus den benötigten Preisstufen über [execution_v1](../../../src/ops/bounded_peaktrade_system_composition_v1/paper_market_liquidity_v1.py) |
+| Gebühren | Ursprüngliche Einstiegsgebühr und A × ursprünglicher Modellgebührensatz |
+| Buchergebnis | s × (A − E) abzüglich beider Gebühren. Der Buchpreis enthält die Preiswirkung bereits |
+| Brutto | s × (späterer Mark − ursprünglicher Mark) × B |
+| Ausstiegsslippage | Maximum aus späterem Mark-Nominal × ursprünglicher Slippage-Untergrenze und s × (späteres Mark-Nominal − A) |
+| Vergleichsnetto | Brutto abzüglich beider Gebühren, ursprünglicher Einstiegsslippage und späterer Ausstiegsslippage. Der alte Ausstiegsplatzhalter entfällt |
+
+Positives Vergleichsnetto heißt entgangener Modellgewinn, negatives
+vermiedener Modellverlust. Exakt null ist Gleichstand mit der freien
+Position. Das Buchergebnis und das konservative Vergleichsnetto sind zwei
+Sichten auf dieselbe Menge. Die frühere historische Schätzung steht
+daneben und wird bei der späteren Messung nicht als Ergebnis verwendet.
+
+### Rücklesen und Grenzen
+
+Paper erweitert den jeweiligen Entscheidungsbeleg, Shadow den jeweiligen
+Brückenzyklus um `rejected_entry_followup`. Die vorherige Prüfsumme, der
+aktuelle Quellenbezug und die verwendete Tiefe erlauben ein erneutes
+Durchrechnen. Bei Wiederaufnahme lädt Paper die vorhandenen Entscheidungen.
+Shadow nutzt die vom Sitzungsinhaber bereitgestellten bisherigen Zyklen.
+Eine beschädigte Kette sperrt die Auswertung mit `UNPROVEN_CHAIN`.
+Die Prüfsummen ersetzen keine extern beglaubigte Vollständigkeitsprüfung.
+
+Fehlende Tiefe, ein zu früher Mark, ein anderer Kontrakt oder eine
+geänderte beziehungsweise erreichte Fälligkeit lassen den Betrag unbekannt.
+Bis zum Sitzungsende unbeobachtete Ziele bleiben im letzten Beleg offen.
+Die [Tests](../../../tests/ops/test_slot_entry_followup_v1.py) prüfen auch
+Gleichstand, Verlust, verspätete Bücher, vertauschte Belege und Neustart.
+Es entstehen weder Fills noch Kontobuchungen oder freigegebene Lernziele.
+Alternative Positionsverläufe, Schutzereignisse und unabhängige Güteprüfung
+bleiben gesonderte Aufgaben.
