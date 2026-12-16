@@ -510,6 +510,17 @@ def _series(revision, run_id, *, research=False):
             slots[str(slot)] = [dict(status="BLOCKED", reason=host.reason(exc))]
     if research:
         for key, results in slots.items():
+            # A hypothetical comparison has no admission or fill prerequisite.
+            # Preserve the original slot status and all native handoff gates.
+            if results:
+                try:
+                    from scripts.ops.scheduled_rejection_feedback_v1 import supplement as rejected
+
+                    feedback = rejected(BASE, STORE, APPROVAL, run, int(key), report["slots"][key])
+                except Exception as exc:
+                    feedback = dict(status="UNAVAILABLE", reason=host.reason(exc))
+                if feedback:
+                    results[0]["rejection_feedback"] = feedback
             if not results or any(r["status"] != "RESEARCH_VERIFIED" for r in results):
                 continue
             try:
@@ -639,7 +650,8 @@ def poll(revision, *, completed=None, research=False):
             if completed is not None and all(
                 rows
                 and all(
-                    r["status"]
+                    r.get("rejection_feedback", {}).get("status") != "UNAVAILABLE"
+                    and r["status"]
                     in (
                         "RESEARCH_VERIFIED",
                         "ADMITTED_OFFLINE_ONLY",

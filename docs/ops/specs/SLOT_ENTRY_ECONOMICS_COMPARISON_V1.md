@@ -297,3 +297,91 @@ Gleichstand, Verlust, verspätete Bücher, vertauschte Belege und Neustart.
 Es entstehen weder Fills noch Kontobuchungen oder freigegebene Lernziele.
 Alternative Positionsverläufe, Schutzereignisse und unabhängige Güteprüfung
 bleiben gesonderte Aufgaben.
+
+## Kontrollierte Rückführung abgelehnter Einstiege
+
+### Quelle und Zuständigkeit
+
+Am Stand `73c6db50e` liefert die Nachverfolgung die spätere Gegenrechnung.
+Der [Vorprüfer](../../../scripts/ops/prepare_scheduled_learning_v1.py)
+meldet Paper ohne Fill weiterhin als `NO_FILL`. Die reguläre Shadow-Messung
+bezieht sich auf den logarithmischen Markpreisreturn. Keine der beiden
+Größen ersetzt die hypothetische Gegenrechnung nach Kosten.
+
+Der [Forschungsdurchlauf](../../../scripts/ops/admit_scheduled_learning_v1.py)
+ruft ausschließlich im Forschungsmodus die [getrennte Auswertung](../../../scripts/ops/scheduled_rejection_feedback_v1.py)
+auf. Sie erfordert eine bestätigte planmäßige Rückgabe für die gebundene
+Revision. Manuelle Läufe, Testnet und ungeprüfte Rückgaben bleiben draußen.
+Sie ändert weder die Zulassung noch das ursprüngliche Sloturteil.
+Die Lernwege A und B und die Bezeichnungen der Schleifen bleiben getrennt.
+
+1. Paper gleicht jede Nachverfolgung mit der zweiten Entscheidungskopie
+   der versionierten Instrumentenkarte ab. Shadow prüft Sitzung, Instrument,
+   Ausführungssperre, Manifest und die Bytes des gesamten Zyklusprotokolls.
+2. Der ursprüngliche Nachverfolger reproduziert Registrierung, Zeitfolge,
+   Kosten der späteren Gegenrichtung, offene Fenster und Prüfsummenkette.
+   Ein fehlender Beleg zum erkannten Veto, ein Bruch oder ein Widerspruch
+   sperrt die Auswertung. Der Forschungsprozess kann sie erneut versuchen.
+3. Die [Vergleichsrechnung](../../../src/experiments/slot_rejection_feedback_v1.py)
+   prüft die ursprüngliche Mindestmenge, den Kontraktfaktor, Mark, beide
+   Modellumsätze, Gebühr und Slippage sowie die Summen erneut. Der
+   historische Bruttomittelwert stammt aus dem damals gebundenen
+   Vergleich. Die Auswertung lädt die historischen Kerzen nicht erneut.
+
+### Welche Erkenntnis wird geprüft?
+
+Die einzige untersuchte Zusatzinformation ist das Vorzeichen des damaligen
+historischen Nettomittels. Es ist vor der späteren Beobachtung verfügbar.
+Die Forschungsfrage lautet, ob dieses Vorzeichen die Wahrscheinlichkeit
+eines positiven hypothetischen Vergleichsnettos besser schätzen lässt.
+
+| Wert | Herleitung und Verwendung |
+|---|---|
+| Vergleichsgruppe | Gleiche Revision, Betriebsart, Lane, kanonisches und natives Instrument, Kontraktbeleg, Kurswährung, Richtung, Menge, Faktor, Gebühr, Slippage und Minutenhorizont |
+| Merkmal | Vorzeichen von historischem Bruttomittel als Anteil × Marknominal abzüglich der damaligen Gesamtkosten. Positiv, negativ und exakt null bleiben getrennt |
+| Zielzeit | Erste erfasste Buchbeobachtung ab der Zielminute. Eine spätere Beobachtung behält beide Verzögerungen in Sekunden. Das Ziel ist kein garantierter Preis exakt zur Zielminute |
+| Zielereignis | Vergleichsnetto größer null. Null bezeichnet Gleichstand und zählt wie ein Verlust nicht als positiver Ausgang. Unbekannte Beträge erhalten keinen Ereigniswert |
+| Beträge | Anzahl entgangener Modellgewinne, vermiedener Modellverluste und Gleichstände sowie Mittel, Minimum und Maximum in Kurswährung. Das alternative Buchergebnis wird nicht hinzugerechnet |
+| Vergleich ohne Merkmal | Anzahl positiver früherer Beobachtungen geteilt durch alle nutzbaren früheren Beobachtungen der Gruppe |
+| Vergleich mit Merkmal | Dieselbe Quote nur beim gleichen historischen Vorzeichen. Fehlt dieses Vorzeichen bisher, entfällt das Prognosepaar |
+| Brier-Fehler | Quadrat der Differenz aus Wahrscheinlichkeit und beobachtetem Ereigniswert 0 oder 1. Beide Mittel verwenden dieselben Paare mit ausgewiesener Anzahl. Kleiner ist besser |
+
+Der Nullpunkt folgt aus dem Vergleich mit dem Verbleib ohne Position.
+Es gibt keine zusätzliche Renditeschwelle, Glättung oder Ersatzquote.
+Fallen mehrere Ziele derselben Ablehnung auf ein Buch, hat die kürzeste
+fällige Dauer Vorrang. Pro Gruppe muss der nächste Start strikt nach der
+Kenntniszeit der letzten verwendeten Messung liegen. Verschiedene Gruppen
+können gemeinsam vom selben Marktverlauf abhängen. Die Fensterzahl ist
+keine Anzahl unabhängiger Trades. Alle Fenster verteilen sich vollständig
+auf offene, unmessbare, mehrfach am selben Buch fällige, überlappende
+und verwendete Fenster. Die ursprünglichen Einzelbelege bleiben erhalten.
+
+### Wann wird das Ergebnis wieder verwendet?
+
+Die [bestehende Schätzung und Bewertung](../../../src/experiments/scheduled_learning_continuation_v1.py)
+berechnet im zeitlich geordneten Rückblick zuerst die Schätzung aus den
+früheren Fällen. Erst nach der Bewertung fließt der aktuelle Fall in die
+nächste Schätzung ein. Der Rückblick rekonstruiert den damaligen
+Informationsstand. Eine seinerzeit veröffentlichte Prognose ist damit
+nicht belegt.
+
+Bei messbaren Paaren erzeugt der [Meta-Empfänger](../../../src/experiments/scheduled_learning_feedback_v1.py)
+eine Forschungsfrage zur Merkmalsnützlichkeit. Ist das Merkmal im Mittel
+schlechter als der Vergleich, wird es zur Nachprüfung markiert. Eine
+spätere Sitzung verwendet das jüngste vergleichbare Sitzungsmodell mit
+mindestens einer gemeinsamen Gruppe, das vor ihrem Start bereits
+gespeichert war. Sie prüft dessen Originale und lokale Rechnung erneut,
+liest die Modellzahlen und gegebenenfalls den Prüfauftrag und bewertet sie
+unverändert an den passenden neuen Fällen. Auch dieser Vergleich hat eine
+eigene Forschungsfrage. Die nächste lokale Schätzung beruht ausschließlich
+auf der neuen Sitzung. Frühere Prüfresultate werden nicht als zusätzliche
+Marktbeobachtungen gezählt.
+
+Pro Sitzung entsteht im separaten Offline-Speicher höchstens ein
+unveränderlicher Beleg `rejected-entry-feedback-v1.json`. Ohne
+Nachverfolgung entsteht keiner. Die [Tests](../../../tests/ops/test_scheduled_rejection_feedback_v1.py)
+prüfen unter anderem die zweite Sitzung, negative Ergebnisse, Gleichstand,
+fehlende Daten, überlappende Zeiträume und manipulierte Belege. Ein
+Forschungsplan bestätigt weder unabhängige Prognosegüte noch einen
+Kontogewinn. Es gibt keinen DDO-Eintrag, keinen Optimierungsauftrag,
+keine Änderung produktiver Parameter und keine Einstiegsfreigabe.

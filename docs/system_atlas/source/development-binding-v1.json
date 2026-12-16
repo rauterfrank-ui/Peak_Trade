@@ -1634,7 +1634,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "083ab8a5e4246a9be537b50377b5dd5fc59f69586bb03e84a3960337e57a5d0b"
+      "sha256": "a5a16e17e64dc312f75937bd3cd206604af2a3e6e42d881fda615ffee9308f22"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -1739,7 +1739,7 @@
     {
       "path": "docs/ops/specs/SLOT_ENTRY_ECONOMICS_COMPARISON_V1.md",
       "before_sha256": null,
-      "sha256": "adb2e9626e20e3cf67c40708855c5d4e494eeecea1509189051ba5dedcb47dce"
+      "sha256": "5708358dc68f2e70af2e75a7100f6db2665bf9783bdc8b15c182b1f92ba1a04f"
     },
     {
       "path": "docs/ops/specs/SLOT_SIGNAL_HORIZON_PLAN_V1.md",
@@ -2084,7 +2084,7 @@
     {
       "path": "scripts/ops/admit_scheduled_learning_v1.py",
       "before_sha256": null,
-      "sha256": "3493e5494292647a5911d4bfcd392d538fa8a646ef51f42b728c55d13054babb"
+      "sha256": "c47bf00178d0f844a357ee6b3eacc9f88dd12e3aa3702fbb70b29092bddfd49a"
     },
     {
       "path": "scripts/ops/admit_slot_economics_v1.py",
@@ -2735,6 +2735,11 @@
       "path": "scripts/ops/scheduled_learning_research_v1.py",
       "before_sha256": null,
       "sha256": "18c1c9d94a1a63c83aa3b16868c2f905d7d2bf8a8fa89d3c6a63b95df458d9c5"
+    },
+    {
+      "path": "scripts/ops/scheduled_rejection_feedback_v1.py",
+      "before_sha256": null,
+      "sha256": "db382f9a5fbe2dbd87c5b649bdc91657105cb7260a1dbfa8d92825faddd6684f"
     },
     {
       "path": "scripts/ops/scheduled_research_market_data_v1.py",
@@ -3390,6 +3395,11 @@
       "path": "src/experiments/slot_entry_economics_v1.py",
       "before_sha256": null,
       "sha256": "c89ad180c29e6bb645cb9c732e874d25387d90b6ed308d2c55998e69930984eb"
+    },
+    {
+      "path": "src/experiments/slot_rejection_feedback_v1.py",
+      "before_sha256": null,
+      "sha256": "b299fdc52e0ed9e726651469203e37715ec64a19465f87cdc293db5e3b360c1f"
     },
     {
       "path": "src/experiments/slot_signal_horizon_v1.py",
@@ -8560,6 +8570,11 @@
       "path": "tests/ops/test_scheduled_paper5_prestart_v1.py",
       "before_sha256": null,
       "sha256": "ff13d20b823e73db7c0603af8a037e5ff96c25fdbb9733e0dd2168add16a6b80"
+    },
+    {
+      "path": "tests/ops/test_scheduled_rejection_feedback_v1.py",
+      "before_sha256": null,
+      "sha256": "a9404b359d8043b32c45a6f4d8c7bbc3057fb1f6d80c60ce17021c8fca5e6110"
     },
     {
       "path": "tests/ops/test_scheduled_research_decision_v1.py",
