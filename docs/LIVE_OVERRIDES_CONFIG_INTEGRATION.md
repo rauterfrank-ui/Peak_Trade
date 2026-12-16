@@ -1,10 +1,13 @@
 # Live-Overrides Config Integration
 
-> ⚠️ **POLICY-SAFE NOTICE:**  
-> This document describes configuration mechanisms and environment detection. It does **not** provide live-enable instructions.  
-> All examples use safe defaults. Live mode activation requires formal governance approval.
+> **Historische Beschreibung · SUPERSEDED**
+>
+> Für den heutigen Stand gilt [§ 4.11 des Master-Runbooks](runbooks/canonical/PEAK_TRADE_MASTER_RUNBOOK.md#411-live-overrides-apply-fail-closed-binding-fnd-005).
+> Die Promotion-Funktion schreibt keine Override-Datei. Der zugehörige Lader gibt
+> ausschließlich die Basiskonfiguration zurück, auch bei `force_apply_overrides=True`.
+> Die folgenden Beispiele und Diagramme zeigen den früheren Entwurf und sind als Betriebsanleitung ungültig.
 
-## Überblick
+## Überblick über den früheren Entwurf
 
 Die `config&#47;live_overrides&#47;auto.toml` wird automatisch in die Laufzeit-Konfiguration eingebunden, wenn Peak_Trade in einem **Live-nahen Environment** läuft.
 
