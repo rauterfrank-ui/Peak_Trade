@@ -562,7 +562,7 @@ class ZkpPaperEntryV1:
         if read_ranked_run_slot_v1(self.ranked_config) != self.ranked_assignment:
             raise ValueError("RANKED_PAPER_GENERATION_CHANGED")
 
-    def step_v1(self, market, *, clock=time, paper_card=None):
+    def step_v1(self, market, *, clock=time, paper_card=None, prechecked_card=None):
         with exclusive_v1(self.root / ".paper-opening.lock"):
             if self._reconcile_only:
                 raise ValueError("SLOT2_PAPER_OPENING_RECONCILIATION_ONLY")
@@ -674,6 +674,7 @@ class ZkpPaperEntryV1:
                     str(self.root), self.scope.account_identity, self.root.name, False
                 ),
                 review_paper_card=card_check,
+                paper_card_prechecked=prechecked_card is not None,
             )
             if entry.cycle is None:
                 return {**evidence, "status": entry.status}

@@ -120,8 +120,9 @@ def test_build_proposals_returns_empty_without_accepted_decisions() -> None:
 
 
 def test_materialize_proposal_meta_carries_fk_refs_without_payload_duplication(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr("src.meta.learning_loop.learning_output_v1._CHECKOUT", tmp_path)
     patch = _immutability_compliant_patch()
     manifest_path = tmp_path / "input.json"
     _write_manifest(manifest_path, patches=[patch])
@@ -139,7 +140,7 @@ def test_materialize_proposal_meta_carries_fk_refs_without_payload_duplication(
     proposal = proposals[0]
     apply_promotion_input_references_to_proposal(proposal, refs)
 
-    output_dir = tmp_path / "proposals"
+    output_dir = tmp_path / "reports" / "live_promotion"
     materialize_promotion_proposals(proposals, output_dir)
 
     meta_path = output_dir / proposal.proposal_id / "proposal_meta.json"

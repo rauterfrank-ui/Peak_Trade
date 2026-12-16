@@ -1,0 +1,135 @@
+"""The three operator artifacts are one research proposal, never a partial update."""
+
+import json
+import os
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import pytest
+
+from src.governance.promotion_loop import PromotionProposal, materialize_promotion_proposals
+
+ROOT = Path("reports/live_promotion")
+NAMES = ["proposal_meta.json", "config_patches.json", "OPERATOR_CHECKLIST.md"]
+
+
+@pytest.fixture(autouse=True)
+def checkout(tmp_path, monkeypatch):
+    root = tmp_path / "checkout"
+    root.mkdir()
+    monkeypatch.chdir(root)
+    monkeypatch.setattr("src.meta.learning_loop.learning_output_v1._CHECKOUT", root)
+    return root
+
+
+def _proposal(key="trial", title="Trial"):
+    return PromotionProposal(key, title, "Offline", [])
+
+
+@pytest.mark.parametrize("kind", ["foreign", "cwd", "traversal", "absolute", "parent", "link"])
+def test_foreign_proposal_targets_are_untouched(checkout, tmp_path, monkeypatch, kind):
+    other = tmp_path / "outside"
+    other.mkdir()
+    proposal = _proposal()
+    base = ROOT
+    if kind == "foreign":
+        base = other
+    elif kind == "cwd":
+        monkeypatch.chdir(other)
+    elif kind == "traversal":
+        proposal.proposal_id = "../../config"
+    elif kind == "absolute":
+        proposal.proposal_id = str(other)
+    elif kind == "parent":
+        ROOT.parent.symlink_to(other, target_is_directory=True)
+    else:
+        ROOT.mkdir(parents=True)
+        (ROOT / "trial").symlink_to(other, target_is_directory=True)
+    with pytest.raises(ValueError):
+        materialize_promotion_proposals([proposal], base)
+    assert not list(other.iterdir())
+    assert not (checkout / "config").exists()
+    assert proposal.output_dir is None
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_one_redirected_file_blocks_the_entire_proposal(tmp_path, name):
+    marker = tmp_path / "foreign"
+    marker.write_bytes(b"untouched")
+    target = ROOT / "trial"
+    target.mkdir(parents=True)
+    (target / name).symlink_to(marker)
+    with pytest.raises(ValueError):
+        materialize_promotion_proposals([_proposal()], ROOT)
+    assert marker.read_bytes() == b"untouched"
+    assert list(target.iterdir()) == [target / name]
+
+
+def test_retry_retains_files_and_conflicting_reuse_keeps_original():
+    proposal = _proposal()
+    paths = materialize_promotion_proposals([proposal], ROOT)
+    assert paths == [ROOT / "trial" / name for name in NAMES]
+    assert proposal.output_dir == ROOT / "trial"
+    before = [(p.stat().st_ino, p.read_bytes()) for p in paths]
+    assert materialize_promotion_proposals([_proposal()], ROOT) == paths
+    with pytest.raises(ValueError):
+        materialize_promotion_proposals([_proposal(title="Different")], ROOT)
+    assert before == [(p.stat().st_ino, p.read_bytes()) for p in paths]
+    assert list(ROOT.iterdir()) == [ROOT / "trial"]
+
+
+def test_failed_render_leaves_no_visible_output():
+    proposal = _proposal()
+    proposal.meta["invalid"] = object()
+    with pytest.raises(TypeError):
+        materialize_promotion_proposals([proposal], ROOT)
+    assert not (ROOT / "trial").exists()
+    assert proposal.output_dir is None
+
+
+def test_existing_empty_directory_is_not_replaced():
+    target = ROOT / "trial"
+    target.mkdir(parents=True)
+    original = target.stat()
+    with pytest.raises(ValueError):
+        materialize_promotion_proposals([_proposal()], ROOT)
+    assert target.stat().st_ino == original.st_ino
+    assert not list(target.iterdir())
+    assert list(ROOT.iterdir()) == [target]
+
+
+def test_interrupted_second_file_cleans_only_own_staging_directory(monkeypatch):
+    proposal = _proposal()
+    original = os.fsync
+    calls = 0
+
+    def interrupt(fd):
+        nonlocal calls
+        calls += 1
+        assert not (ROOT / "trial").exists()
+        if calls == 2:
+            raise OSError("test interruption")
+        original(fd)
+
+    monkeypatch.setattr(os, "fsync", interrupt)
+    with pytest.raises(ValueError, match="test interruption"):
+        materialize_promotion_proposals([proposal], ROOT)
+    assert proposal.output_dir is None
+    assert not list(ROOT.iterdir())
+
+
+def test_concurrent_conflicts_cannot_mix_artifacts():
+    def attempt(title):
+        try:
+            materialize_promotion_proposals([_proposal(title=title)], ROOT)
+        except ValueError:
+            return None
+        return title
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        winners = [t for t in pool.map(attempt, ["first", "second"]) if t]
+    assert len(winners) == 1
+    target = ROOT / "trial"
+    assert json.loads((target / NAMES[0]).read_bytes())["title"] == winners[0]
+    assert f"**Title:** {winners[0]}" in (target / NAMES[2]).read_text()
+    assert list(ROOT.iterdir()) == [target]

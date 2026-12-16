@@ -67,6 +67,12 @@ def _result_manifest_dir(
     return result_path.parent, manifest
 
 
+@pytest.fixture(autouse=True)
+def _isolated_checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("src.meta.learning_loop.learning_output_v1._CHECKOUT", tmp_path)
+    (tmp_path / "reports" / "lineage_refs").mkdir(parents=True)
+
+
 def test_happy_path_produces_valid_comparison_ref(
     tmp_path: Path,
     ssot_durable_output_dir: Path,
@@ -171,7 +177,7 @@ def test_existing_output_fail_closed(
     ssot_durable_output_dir: Path,
 ) -> None:
     manifest_dir, _manifest = _result_manifest_dir(tmp_path, ssot_durable_output_dir)
-    output_path = tmp_path / "out.json"
+    output_path = tmp_path / "reports" / "lineage_refs" / "out.json"
     output_path.write_text('{"stale": true}', encoding="utf-8")
     with pytest.raises(ComparisonLineageRefProducerError, match="already exists"):
         produce_comparison_lineage_ref_v1_to_path(
@@ -187,7 +193,7 @@ def test_self_verification_roundtrip(
 ) -> None:
     manifest_dir, _manifest = _result_manifest_dir(tmp_path, ssot_durable_output_dir)
     ref = produce_comparison_lineage_ref_v1(manifest_dir=manifest_dir).ref
-    output_path = tmp_path / "ref.json"
+    output_path = tmp_path / "reports" / "lineage_refs" / "ref.json"
     write_comparison_lineage_ref_v1_atomic(ref, output_path)
     roundtrip = lineage_ref_from_mapping(json.loads(output_path.read_text(encoding="utf-8")))
     assert roundtrip == ref
@@ -240,9 +246,13 @@ def test_atomic_write_outside_tmp(
     tmp_path: Path,
     ssot_durable_output_dir: Path,
     lineage_ref_durable_output_dir: Callable[[], Path],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     manifest_dir, _manifest = _result_manifest_dir(tmp_path, ssot_durable_output_dir)
-    output_path = lineage_ref_durable_output_dir() / "comparison_ref.json"
+    root = lineage_ref_durable_output_dir()
+    root.mkdir()
+    monkeypatch.setattr("src.meta.learning_loop.learning_output_v1._CHECKOUT", root)
+    output_path = root / "reports" / "lineage_refs" / "comparison_ref.json"
     produce_comparison_lineage_ref_v1_to_path(
         manifest_dir=manifest_dir,
         output_path=output_path,
@@ -256,7 +266,7 @@ def test_non_writable_output_parent(
 ) -> None:
     manifest_dir, _manifest = _result_manifest_dir(tmp_path, ssot_durable_output_dir)
     ref = produce_comparison_lineage_ref_v1(manifest_dir=manifest_dir).ref
-    readonly_dir = tmp_path / "readonly"
+    readonly_dir = tmp_path / "reports" / "lineage_refs" / "readonly"
     readonly_dir.mkdir()
     output_path = readonly_dir / "out.json"
     os.chmod(readonly_dir, stat.S_IRUSR | stat.S_IXUSR)

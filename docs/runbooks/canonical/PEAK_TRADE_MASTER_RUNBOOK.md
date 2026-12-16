@@ -102,6 +102,147 @@ Die versionierten Konfigurationsdateien liegen unter `config/`; dazu gehören La
 
 Der vollständige Dateikatalog und die annotierten Klassen-/Parameterfelder liegen im [Atlas-Quellenindex](../../system_atlas/generated/SOURCE_INDEX.md). [Offlineprofil](../../../src/ops/bounded_peaktrade_system_composition_v1/profile_v1.py), [Session](../../../src/ops/bounded_peaktrade_system_composition_v1/session_v1.py) und [Readiness](../../../src/ops/bounded_peaktrade_system_composition_v1/readiness_v1.py) zeigen die explizite Bindung des begrenzten Sessionpfads.
 
+## 4.11 Live-overrides apply fail-closed binding (FND-005)
+
+**Ein Lernvorschlag verändert über diesen Pfad keine laufende Konfiguration.**
+Der frühere automatische Übergang ist an beiden Enden gesperrt. Es gibt weder
+einen Schreibvorgang durch die Promotion-Funktion noch eine Übernahme durch
+den zugehörigen Lader. Ein Protokolleintrag zu einem Vorschlag belegt deshalb
+auch bei positiver Bewertung keine wirksame Parameteränderung.
+
+Fortschreibung vom 16.12.2026 auf Basis von `e8ec51a75`. Der Status bezieht
+sich ausschließlich auf die Dokumentation dieser Schnittstellen. Die Angaben
+zu Berechtigungen beschreiben, was dieser Pfad und diese Klarstellung gewähren.
+Sie treffen keine Aussage über Kontostände oder separat gestartete Sitzungen.
+
+```text
+FND_005_ID=FND-005
+FND_005_STATUS=RESOLVED_DOCS_ONLY
+FND_005_RESOLUTION=DOCS_ONLY_FAIL_CLOSED_NON_AUTHORITY_BINDING
+FND_004_INCLUDED=false
+FND_010_INCLUDED=false
+FND_016_INCLUDED=false
+RUNTIME_AUTHORIZATION_EFFECT=NONE
+PRODUCTIVE_CODE_CHANGED=false
+APPLY_REENABLED=false
+AUTHORITY_EXPANDED=false
+LIVE_OVERRIDE_APPLY_ACTIVE=false
+LOAD_CONFIG_WITH_LIVE_OVERRIDES_MERGES=false
+APPLY_PROPOSALS_TO_LIVE_OVERRIDES_WRITES=false
+FORCE_APPLY_OVERRIDES_HAS_EFFECT=false
+LIVE_OVERRIDE_HAS_RUNTIME_AUTHORITY=false
+LIVE_OVERRIDE_HAS_LIVE_AUTHORITY=false
+LIVE_OVERRIDE_HAS_ORDER_AUTHORITY=false
+LIVE_OVERRIDE_HAS_AUTHORIZATION_AUTHORITY=false
+LIVE_OVERRIDE_CAN_UNLOCK_LIVE=false
+LIVE_OVERRIDE_CAN_SET_ENABLED=false
+LIVE_OVERRIDE_CAN_SET_ARMED=false
+LIVE_OVERRIDE_CAN_SUBMIT_ORDER=false
+LIVE_OVERRIDE_CAN_INCREASE_RISK_OR_EXPOSURE=false
+LIVE_OVERRIDE_CAN_BYPASS_FAIL_CLOSED_GATES=false
+SELF_LEARNING_EQUALS_SELF_AUTHORIZING=false
+COVER_USDC=UNINSTANTIATED
+NUMERIC_FUNDING_AMOUNT=NONE
+LIVE_AUTHORIZED=false
+FUNDING_AUTHORIZED=false
+ORDER_SUBMIT_AUTHORIZED=false
+CANARY_EXECUTE_AUTHORIZED=false
+TESTNET_AUTHORIZED=false
+GENERAL_LIVE_UNLOCKED=false
+```
+
+### 4.11.1 Proven surfaces and behavior
+
+1. [Promotion](../../../src/governance/promotion_loop/engine.py) — `apply_proposals_to_live_overrides` always returns `None` and never creates, reads or modifies an override file. The policy and proposal contents cannot change this result.
+2. [Compatibility file](../../../config/live_overrides/auto.toml) — The empty `[auto_applied]` table is path-compatibility only.
+3. [Configuration loader](../../../src/core/peak_config.py) — `load_config_with_live_overrides` ignores `auto_overrides_path` and `force_apply_overrides` in every environment. It returns `load_config(path)` only.
+4. The [historical integration guide](../../LIVE_OVERRIDES_CONFIG_INTEGRATION.md) describes an automatic merge. That description is **SUPERSEDED**. Its examples must not be read as current apply semantics.
+
+Für die Prüfung der tatsächlich geladenen Werte zuerst den Basispfad bestimmen.
+Vorrang hat ein expliziter Pfad, danach folgt `PEAK_TRADE_CONFIG_PATH`, zuletzt
+die [Standardkonfiguration](../../../config/config.toml). Wer eine Datei
+ausdrücklich als Basis angibt, bestimmt damit selbst die Quelle.
+Der separate Einstieg `load_config_with_bounded_live` prüft die benachbarte
+`bounded_live.toml`. Die Sperre für den alten Overlay-Pfad deckt diesen
+Einstieg und weitere frei gewählte Basispfade nicht ab.
+
+Die Gegenproben prüfen [Schreibversuche](../../../tests/governance/promotion_loop/test_apply_proposals_to_live_overrides_fail_closed_v1.py)
+und [Laden mit abweichenden Werten](../../../tests/test_legacy_learning_overlay_loader_non_authority_v1.py).
+Der [Dokumentationsvertrag](../../../tests/ops/test_section_4_11_live_overrides_fail_closed_fnd_005_v1.py)
+prüft davon getrennt die folgenden Aussagen.
+
+### 4.11.2 Mandatory non-equivalence
+
+```text
+COMMENT_CLAIM_APPLY != RUNTIME_APPLY
+LIVE_OVERRIDES_AUTO_TOML != LIVE_CONFIG_AUTHORITY
+LIVE_OVERRIDES_AUTO_TOML != LIVE_UNLOCK
+LIVE_OVERRIDES_AUTO_TOML != ENABLED
+LIVE_OVERRIDES_AUTO_TOML != ARMED
+LIVE_OVERRIDES_AUTO_TOML != ORDER_SUBMIT
+LIVE_OVERRIDES_AUTO_TOML != RISK_LIMIT_INCREASE
+LOAD_CONFIG_WITH_LIVE_OVERRIDES == LOAD_CONFIG
+APPLY_PROPOSALS_TO_LIVE_OVERRIDES == NONE
+FORCE_APPLY_OVERRIDES != APPLY_AUTHORIZATION
+PROMOTION_LOOP_PROPOSAL_ARTIFACTS != LIVE_OVERLAY_WRITE
+LEFTOVER_OVERRIDE_PARSER != RUNTIME_MERGE
+BOUNDED_LIVE_TOML != LIVE_OVERRIDE_AUTO_TOML
+SELF_LEARNING != SELF_AUTHORIZING
+CODE_EXISTS != RUNTIME_AUTHORITY
+```
+
+### 4.11.3 Standing fail-closed binding
+
+Canonical owner for this finding is this subsection. This subsection is not a Live unlock
+and not an apply re-enable. It does **not** authorize Live, Testnet, funding, orders,
+Canary execute, apply, re-enable, or unlock.
+
+```text
+SURFACE_ID=LO-01-AUTO-TOML-HEADER
+FILE=config/live_overrides/auto.toml
+ROLE=SUPERSEDED_FAIL_CLOSED_HEADER
+APPLIED_AT_RUNTIME=false
+
+SURFACE_ID=LO-02-LEGACY-OVERLAY-LOADER
+SYMBOL=load_config_with_live_overrides
+ROLE=PERMANENTLY_FAIL_CLOSED_BASE_CONFIG_ONLY
+MERGES_OVERLAY=false
+
+SURFACE_ID=LO-03-LEGACY-OVERLAY-WRITER
+SYMBOL=apply_proposals_to_live_overrides
+ROLE=PERMANENTLY_FAIL_CLOSED_NON_WRITER
+WRITES_OVERRIDE_FILE=false
+
+SURFACE_ID=LO-04-HISTORICAL-INTEGRATION-DOC
+FILE=docs/LIVE_OVERRIDES_CONFIG_INTEGRATION.md
+ROLE=HISTORICAL_SUPERSEDED_NON_SSOT
+AUTHORITY=NONE
+
+LIVE_OVERRIDE_HAS_RUNTIME_AUTHORITY=false
+LIVE_OVERRIDE_APPLY_ACTIVE=false
+LIVE_OVERRIDE_CAN_UNLOCK_LIVE=false
+LIVE_OVERRIDE_CAN_SET_ENABLED=false
+LIVE_OVERRIDE_CAN_SET_ARMED=false
+LIVE_OVERRIDE_CAN_SUBMIT_ORDER=false
+LIVE_OVERRIDE_CAN_INCREASE_RISK_OR_EXPOSURE=false
+LIVE_OVERRIDE_CAN_BYPASS_FAIL_CLOSED_GATES=false
+APPLY_REENABLED=false
+SELF_LEARNING_SELF_AUTHORIZING=false
+LIVE_AUTHORIZED=false
+FUNDING_AUTHORIZED=false
+ORDER_SUBMIT_AUTHORIZED=false
+CANARY_EXECUTE_AUTHORIZED=false
+TESTNET_AUTHORIZED=false
+```
+
+## 4.12 Canonical Experiment Identity non-equivalence (FND-010)
+
+Für die Zuordnung eines Lernvorschlags reicht die Kennung eines Laufs oder
+einer Versuchsreihe allein nicht aus. Die [kanonische Experimentidentität](../../../src/experiments/canonical_experiment_identity_v1.py)
+bindet unter anderem Revision, Strategieparameter, Daten, Kostenmodelle,
+Risikoregeln und Aufteilung der Stichprobe. Auch eine vollständige Identität
+erteilt dem Vorschlag keine Befugnis zur Änderung der Laufzeitkonfiguration.
+
 ## Zustaende und Persistenz
 
 - Factaufnahme und Replay besitzen Quell-/Capturepositionen und eigene durable Records.

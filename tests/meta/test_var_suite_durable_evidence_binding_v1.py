@@ -40,7 +40,8 @@ REPORT_DIR_NAME = "suite-run-k-001"
 
 
 @pytest.fixture(autouse=True)
-def _allow_tmp_output(monkeypatch: pytest.MonkeyPatch) -> None:
+def _allow_tmp_output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("src.meta.learning_loop.learning_output_v1._CHECKOUT", tmp_path)
     monkeypatch.setattr(
         "src.meta.learning_loop.var_suite_durable_evidence_binding_v1.is_under_tmp",
         lambda _path: False,
@@ -77,9 +78,35 @@ def _durable_output(tmp_path: Path, name: str = "bundle") -> Path:
 
 def _bind_inputs(tmp_path: Path) -> tuple[Path, Path, Path]:
     report_dir = _write_report_dir(tmp_path)
-    ref_path = tmp_path / "sources" / "var_suite_ref.json"
+    ref_path = tmp_path / "reports" / "lineage_refs" / "var_suite_ref.json"
     _write_lineage_ref(report_dir, ref_path)
     return report_dir, ref_path, _durable_output(tmp_path)
+
+
+@pytest.mark.parametrize("occupied", [False, True])
+def test_competing_evidence_directory_survives_publication(tmp_path, monkeypatch, occupied):
+    from src.meta.learning_loop import var_suite_durable_evidence_binding_v1 as binding
+
+    report_dir, ref_path, out = _bind_inputs(tmp_path)
+    original = binding.write_manifest_sha256
+
+    def competing_writer(staging):
+        original(staging)
+        out.mkdir()
+        if occupied:
+            (out / "other").write_bytes(b"retain")
+
+    monkeypatch.setattr(binding, "write_manifest_sha256", competing_writer)
+    with pytest.raises(binding.VarSuiteDurableEvidenceBindingError):
+        produce_var_suite_durable_evidence_bundle_v1(
+            report_dir=report_dir,
+            var_suite_lineage_ref_path=ref_path,
+            output_dir=out,
+        )
+    if occupied:
+        assert (out / "other").read_bytes() == b"retain"
+    else:
+        assert list(out.iterdir()) == []
 
 
 def test_happy_path_binds_successfully(tmp_path: Path) -> None:
@@ -130,7 +157,7 @@ def test_overall_result_present_but_not_interpreted(tmp_path: Path) -> None:
         report_dir = _write_report_dir(
             tmp_path, {"overall_result": value}, report_dir_name=f"r-{value}"
         )
-        ref_path = tmp_path / "sources" / f"ref-{value}.json"
+        ref_path = tmp_path / "reports" / "lineage_refs" / f"ref-{value}.json"
         _write_lineage_ref(report_dir, ref_path)
         out = _durable_output(tmp_path, f"out-{value}")
         produce_var_suite_durable_evidence_bundle_v1(
@@ -228,7 +255,7 @@ def test_inconsistent_owner_domain_fail_closed(tmp_path: Path) -> None:
 def test_missing_suite_report_fail_closed(tmp_path: Path) -> None:
     report_dir = tmp_path / "sources" / "empty-dir"
     report_dir.mkdir(parents=True)
-    ref_path = tmp_path / "sources" / "orphan_ref.json"
+    ref_path = tmp_path / "reports" / "lineage_refs" / "orphan_ref.json"
     result = produce_var_suite_lineage_ref_v1(report_dir=_write_report_dir(tmp_path))
     write_var_suite_lineage_ref_v1_atomic(result.ref, ref_path)
     out = _durable_output(tmp_path, "missing_report")
@@ -242,7 +269,7 @@ def test_missing_suite_report_fail_closed(tmp_path: Path) -> None:
 
 def test_missing_overall_result_fail_closed(tmp_path: Path) -> None:
     report_dir = _write_report_dir(tmp_path, {"observations": 1})
-    ref_path = tmp_path / "sources" / "ref-no-overall.json"
+    ref_path = tmp_path / "reports" / "lineage_refs" / "ref-no-overall.json"
     with pytest.raises(Exception):
         _write_lineage_ref(report_dir, ref_path)
 
@@ -251,7 +278,7 @@ def test_invalid_report_json_fail_closed(tmp_path: Path) -> None:
     report_dir = tmp_path / "sources" / "bad-json"
     report_dir.mkdir(parents=True)
     (report_dir / SUITE_REPORT_JSON).write_text("{broken", encoding="utf-8")
-    ref_path = tmp_path / "sources" / "ref.json"
+    ref_path = tmp_path / "reports" / "lineage_refs" / "ref.json"
     good_dir = _write_report_dir(tmp_path, report_dir_name="good")
     _write_lineage_ref(good_dir, ref_path)
     out = _durable_output(tmp_path, "bad-json")

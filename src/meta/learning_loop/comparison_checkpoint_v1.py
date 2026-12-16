@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import json
-import shutil
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
 
+from src.meta.learning_loop.evidence_output_v1 import stage_evidence
 from scripts.ops.primary_evidence_retention_v0 import (
     is_under_tmp,
     verify_manifest_sha256,
@@ -368,11 +368,6 @@ def _staging_dir_for(output_dir: Path) -> Path:
     return output_dir.parent / f"{STAGING_DIRNAME_PREFIX}{uuid.uuid4().hex}"
 
 
-def _cleanup_staging(staging: Path) -> None:
-    if staging.exists():
-        shutil.rmtree(staging)
-
-
 def reverify_comparison_checkpoint_v1(*, output_dir: Path | str) -> None:
     """Replay comparison checkpoint bundle without producer or upstream mutation."""
     bundle_dir = Path(output_dir)
@@ -433,11 +428,7 @@ def produce_comparison_checkpoint_v1(
     )
 
     staging = _staging_dir_for(final_dir)
-    if staging.exists():
-        raise ComparisonCheckpointError(f"staging directory collision: {staging}")
-
-    try:
-        staging.mkdir(parents=True, exist_ok=False)
+    with stage_evidence(staging, final_dir, ComparisonCheckpointError) as publish:
         index_path = staging / INDEX_ARTIFACT_REL
         index_path.write_text(serialize_checkpoint_index_v1(index_payload), encoding="utf-8")
 
@@ -449,18 +440,13 @@ def produce_comparison_checkpoint_v1(
             )
 
         reverify_comparison_checkpoint_v1(output_dir=staging)
-        staging.replace(final_dir)
+        publish()
 
         ok, msg = verify_manifest_sha256(final_dir)
         if not ok:
             raise ComparisonCheckpointError(
                 f"MANIFEST.sha256 verification failed after publish: {msg}"
             )
-    except Exception:
-        _cleanup_staging(staging)
-        if final_dir.exists():
-            shutil.rmtree(final_dir)
-        raise
 
     checkpoint_id = str(index_payload["integrity"]["content_sha256"])
     return ComparisonCheckpointResult(

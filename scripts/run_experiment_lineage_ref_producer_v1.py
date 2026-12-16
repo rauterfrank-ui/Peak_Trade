@@ -6,7 +6,7 @@ Produces a validated, deterministic EXPERIMENT LineageRef JSON artifact only.
 No experiment start, backtest start, promotion, apply, runtime, registry mutation, or live authority.
 
 Usage:
-    python3 scripts/run_experiment_lineage_ref_producer_v1.py \\
+    ./scripts/pt scripts/run_experiment_lineage_ref_producer_v1.py \\
         --manifest-dir reports/experiments/identity-run-001 \\
         --output reports/lineage_refs/experiment_run-001.json
 """
@@ -44,7 +44,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--output",
         type=Path,
         required=True,
-        help="Destination path for the validated EXPERIMENT LineageRef JSON file.",
+        help="New JSON file under reports/lineage_refs in this checkout.",
     )
     return parser.parse_args(argv)
 

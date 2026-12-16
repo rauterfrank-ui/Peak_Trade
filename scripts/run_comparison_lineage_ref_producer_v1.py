@@ -6,7 +6,7 @@ Produces a validated, deterministic COMPARISON LineageRef JSON artifact only.
 No comparison execution, promotion, apply, runtime, registry mutation, or live authority.
 
 Usage:
-    python3 scripts/run_comparison_lineage_ref_producer_v1.py \\
+    ./scripts/pt scripts/run_comparison_lineage_ref_producer_v1.py \\
         --manifest-dir reports/comparisons/def-id-abc \\
         --output reports/lineage_refs/comparison_def-id-abc.json
 """
@@ -44,7 +44,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--output",
         type=Path,
         required=True,
-        help="Destination path for the validated COMPARISON LineageRef JSON file.",
+        help="New JSON file under reports/lineage_refs in this checkout.",
     )
     return parser.parse_args(argv)
 

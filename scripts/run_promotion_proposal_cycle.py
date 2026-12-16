@@ -1,23 +1,15 @@
 #!/usr/bin/env python3
 """
-Run the Promotion Loop v0: build promotion candidates from config patches,
-apply governance filters, and materialize live promotion proposals.
+Evaluate offline ConfigPatch manifests and report governance decisions.
 
-Usage:
-    # Manual-only mode (only generate proposals, no auto-apply)
-    python scripts/run_promotion_proposal_cycle.py \
-        --promotion-input-manifest reports/learning_snippets/promotion_input_manifest.json \
+The CLI does not grant live eligibility. All three modes leave live overrides
+untouched. An audit receipt confirms persistence of the decision only.
+
+Example using the output of scripts.run_learning_manifest_bridge_v1
+
+    ./scripts/pt -m scripts.run_promotion_proposal_cycle \\
+        --promotion-input-manifest reports/learning_manifests/example_manifest.json \\
         --auto-apply-mode manual_only
-
-    # Bounded auto-apply mode (proposals + live overrides within bounds)
-    python scripts/run_promotion_proposal_cycle.py \
-        --promotion-input-manifest reports/learning_snippets/promotion_input_manifest.json \
-        --auto-apply-mode bounded_auto
-
-    # Disabled mode (no proposals, no auto-apply)
-    python scripts/run_promotion_proposal_cycle.py \
-        --promotion-input-manifest reports/learning_snippets/promotion_input_manifest.json \
-        --auto-apply-mode disabled
 """
 
 from __future__ import annotations
@@ -25,7 +17,7 @@ from __future__ import annotations
 import argparse
 import json
 from datetime import datetime
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import List
 
@@ -65,8 +57,8 @@ def parse_args() -> argparse.Namespace:
     """Parse command line arguments."""
     parser = argparse.ArgumentParser(
         description=(
-            "Run the Promotion Loop v0: build promotion candidates from config patches, "
-            "apply governance filters, and materialize live promotion proposals."
+            "Evaluate offline promotion candidates and report governance decisions. "
+            "This command does not grant live eligibility or write live overrides."
         )
     )
     parser.add_argument(
@@ -87,20 +79,20 @@ def parse_args() -> argparse.Namespace:
         "--output-dir",
         type=Path,
         default=Path("reports/live_promotion"),
-        help="Directory where promotion proposals will be written.",
+        help="Only reports/live_promotion in this checkout. Changed proposals need a new ID.",
     )
     parser.add_argument(
         "--live-overrides-path",
         type=Path,
         default=Path("config/live_overrides/auto.toml"),
-        help="Path to the live overrides TOML file for bounded auto-apply.",
+        help="Legacy compatibility argument. This file is never written.",
     )
     parser.add_argument(
         "--auto-apply-mode",
         type=str,
         default="manual_only",
         choices=["disabled", "manual_only", "bounded_auto"],
-        help="Auto-apply mode for live promotion.",
+        help="Governance evaluation mode. Even bounded_auto cannot enable writes to live configuration.",
     )
     return parser.parse_args()
 
@@ -232,27 +224,30 @@ def main() -> None:
     candidates = build_promotion_candidates_from_patches(patches)
     print(f"[promotion_loop] Built {len(candidates)} promotion candidate(s).")
 
-    # Demo mode: Mark candidates with high confidence as eligible for live
-    # In production, this would be done by policy or operator review
-    for candidate in candidates:
-        confidence = candidate.patch.confidence_score
-        if confidence and confidence >= 0.75:
-            candidate.eligible_for_live = False
-            print(
-                f"[promotion_loop] Marked {candidate.patch.id} as eligible_for_live (confidence: {confidence:.2f})"
-            )
-        else:
-            conf_str = f"{confidence:.2f}" if confidence else "N/A"
-            print(
-                f"[promotion_loop] Rejected {candidate.patch.id} due to low confidence ({conf_str})"
-            )
-
-    # Apply P0/P1 safety filters
+    # Eligibility stays with governance. A supplied score cannot grant it.
     decisions = filter_candidates_for_live(
         candidates,
         safety_config=safety_config,
         mode=args.auto_apply_mode,
     )
+    for decision in decisions:
+        candidate = decision.candidate
+        summary = {
+            "patch_id": candidate.patch.id,
+            "confidence_score": candidate.patch.confidence_score,
+            "eligible_for_live": candidate.eligible_for_live,
+            "decision_status": decision.status.value,
+            "decision_reasons": decision.reasons,
+            "safety_flags": candidate.safety_flags,
+        }
+        print(f"[promotion_loop] Decision {json.dumps(summary)}")
+        receipt = decision.audit_receipt
+        audit = {
+            "patch_id": candidate.patch.id,
+            "status": "VERIFIED" if receipt is not None else "UNCONFIRMED",
+            "receipt": asdict(receipt) if receipt is not None else None,
+        }
+        print(f"[promotion_loop] Audit {json.dumps(audit)}")
     accepted = [d for d in decisions if d.status is DecisionStatus.ACCEPTED_FOR_PROPOSAL]
 
     print(f"[promotion_loop] Accepted candidates: {len(accepted)}")
@@ -276,9 +271,12 @@ def main() -> None:
         for proposal in proposals:
             apply_promotion_input_references_to_proposal(proposal, load_result.input_references)
 
-    written = materialize_promotion_proposals(proposals, args.output_dir)
+    try:
+        written = materialize_promotion_proposals(proposals, args.output_dir)
+    except ValueError as exc:
+        raise SystemExit(f"[promotion_loop] Proposal output refused: {exc}") from exc
     print(
-        f"[promotion_loop] Written {len(written)} proposal artifact file(s) to {args.output_dir}."
+        f"[promotion_loop] Verified {len(written)} proposal artifact file(s) in {args.output_dir}."
     )
 
     # Auto-Apply

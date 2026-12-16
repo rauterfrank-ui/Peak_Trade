@@ -11,6 +11,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.ops._historical_slot_survival_v1 import historical_slot_scenario
+
 from scripts.ops import ranked_start_companion_v1 as companion
 from scripts.ops import prepare_ranked_shadow_entry_v1 as shadow
 from src.ops.ranked_slot_run_source_v1 import read_ranked_run_slot_v1
@@ -29,6 +31,7 @@ from src.ops.instrument_card_stream_v1 import InstrumentCardStreamV1, paper_budg
 
 @pytest.mark.usefixtures("n1_path_reservation")
 @pytest.mark.parametrize("unavailable_fourth", [False, True])
+@historical_slot_scenario()
 def test_shared_generation_expires_and_changes_during_last_binding(
     tmp_path, monkeypatch, unavailable_fourth
 ):

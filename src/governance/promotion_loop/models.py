@@ -34,6 +34,16 @@ class PromotionCandidate:
     safety_flags: List[str] = field(default_factory=list)  # P0/P1 safety violations
 
 
+@dataclass(frozen=True)
+class PromotionAuditReceipt:
+    """Location and digest of one verified JSONL record, including its newline."""
+
+    path: str
+    offset_bytes: int
+    length_bytes: int
+    sha256: str
+
+
 @dataclass
 class PromotionDecision:
     """
@@ -43,6 +53,7 @@ class PromotionDecision:
     candidate: PromotionCandidate
     status: DecisionStatus
     reasons: List[str] = field(default_factory=list)
+    audit_receipt: Optional[PromotionAuditReceipt] = field(default=None, init=False, compare=False)
 
 
 @dataclass

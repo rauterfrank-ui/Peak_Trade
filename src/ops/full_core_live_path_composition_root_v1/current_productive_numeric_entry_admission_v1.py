@@ -68,7 +68,7 @@ def _bind_flat_demo_entry(inp, preview):
     )
 
 
-def _restricted_input(inp, policy, reasons):
+def _restricted_input(inp, policy, reasons, *, source_binding=None):
     gate = inp.trading_gate
     if gate not in (TradingGate.BLOCKED, TradingGate.EXIT_ONLY):
         gate = TradingGate.EXIT_ONLY
@@ -79,12 +79,51 @@ def _restricted_input(inp, policy, reasons):
         trading_gate=gate.value,
         authority="NONE",
     )
+    if source_binding is not None:
+        material["source_binding"] = source_binding
     return replace(
         inp,
         trading_gate=gate,
         policies=replace(inp.policies, survival=policy),
         input_digest=hashlib.sha256(json.dumps(material, sort_keys=True).encode()).hexdigest(),
     )
+
+
+def restrict_slot_scenario_entry_v1(inp):
+    """Keep the sealed replay's scenario economics out of flat slot admission.
+
+    The current builder supplies the entire cost and metric blocks itself.
+    No field has a decision-bound external source. A valid market snapshot,
+    a numeric PASS or a change to the literals cannot remedy that. Preserve
+    the native assessment for attribution and restrict only new exposure.
+    """
+    if (
+        not inp.venue_flat
+        or inp.existing_position_side != ExistingPositionSide.NONE
+        or inp.position_state != PositionState.FLAT_RECONCILED
+        or inp.trading_gate in (TradingGate.EXIT_ONLY, TradingGate.BLOCKED)
+    ):
+        return inp, ()
+
+    reasons = (
+        "SURVIVAL_GROSS_EDGE_SOURCE_MISSING",
+        "SURVIVAL_ROUNDTRIP_COST_SOURCES_MISSING",
+        "SURVIVAL_VOLATILITY_RATIO_SOURCE_MISSING",
+        "SURVIVAL_SEQUENCE_RATIO_SOURCE_MISSING",
+        "SURVIVAL_DRAWDOWN_RATIO_SOURCE_MISSING",
+        "SURVIVAL_LIQUIDATION_BUFFER_SOURCE_MISSING",
+        "SURVIVAL_COMPLETENESS_SOURCE_MISSING",
+    )
+    context = inp.canonical_market_context
+    binding = {
+        "source": "integrated_offline_replay_scenario_v1",
+        "instrument_id": inp.instrument_id,
+        "trading_epoch": inp.trading_epoch,
+        "side_state": inp.side_state.value,
+        "market_context_digest": context.input_digest,
+        "decision_time": context.decision_time,
+    }
+    return _restricted_input(inp, inp.policies.survival, reasons, source_binding=binding), reasons
 
 
 def prepare_current_productive_numeric_entry_v1(inp, *, replay_runner):

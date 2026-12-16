@@ -8,6 +8,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.ops._historical_slot_survival_v1 import historical_slot_scenario
+
 from src.ops.instrument_card_stream_v1 import InstrumentCardStreamV1, paper_budget_source_v1
 from src.ops.master_v2_card_precheck_v1 import review_entry_cards_v1
 from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_entry_v1 import (
@@ -55,6 +57,7 @@ from tests.ops.test_zkp_lane1_paper_opening_v1 import REPO, _market, UP_PAPER_SL
     ],
 )
 @pytest.mark.parametrize("direction", [1, -1])
+@historical_slot_scenario()
 def test_up_deferral_keeps_mark_and_clears_confirmation(
     tmp_path, direction, slot, depth, exceeds_cost_limit, monkeypatch
 ):
@@ -205,6 +208,7 @@ def test_slot2_cost_cap_obeys_minimum_fractional_lot_and_loss_limit(fill_side):
 
 
 @pytest.mark.usefixtures("n1_path_reservation")
+@historical_slot_scenario()
 def test_up_paper_driver_binds_first_fill_to_reviewed_market_card(tmp_path, monkeypatch):
     from scripts.ops import run_zkp_lane1_paper_v1 as driver
 
@@ -263,6 +267,7 @@ def test_up_paper_driver_binds_first_fill_to_reviewed_market_card(tmp_path, monk
         pytest.param(XperpPaperSlotV1("LANE_5", "OL", "310912"), Decimal("0.00025"), 1, id="ol"),
     ],
 )
+@historical_slot_scenario()
 def test_flat_paper_driver_resumes_deferred_mark_once(
     tmp_path, monkeypatch, direction, carrier, slot, offset, blocked_step
 ):
@@ -430,6 +435,7 @@ def test_flat_paper_driver_resumes_deferred_mark_once(
     ],
 )
 @pytest.mark.usefixtures("n1_path_reservation")
+@historical_slot_scenario()
 def test_ol_paper_resumes_first_hit_and_books_once(
     tmp_path, monkeypatch, direction, carrier, outcome
 ):

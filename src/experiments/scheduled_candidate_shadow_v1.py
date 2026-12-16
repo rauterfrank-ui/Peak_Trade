@@ -25,23 +25,15 @@ def _clock():
 
 
 def _plan(chain, trial, binding, stamp, *, registered, first_close, tolerance, underlying):
+    from src.experiments.scheduled_research_decision_v1 import AWAITING, trial_decision
+
     question = trial["shadow_question"]
     first = _utc(first_close)
     observed = trial["holdout"]
     count = observed["observations"]
     gvef = chain["optimization_review"]["gvef"]
     _require(
-        chain["authority"] == "NONE"
-        and chain["productive_apply_authorized"] is False
-        and gvef
-        and gvef["action"] == "SEARCH_ONCE"
-        and question["status"] == "AWAITING_INDEPENDENT_CANDIDATE_SHADOW"
-        and not question["unresolved_before_shadow"]
-        and not trial["unresolved"]
-        and question["instrument"] == binding["instrument"]
-        and question["parameters"] == observed["parameters"]
-        and question["experiment_id"] == trial["experiment_id"]
-        and trial["supplemental"]["aggregate_status"] == trial["native_robustness"] == "PASS",
+        trial_decision(chain, trial, binding["instrument"])["status"] == AWAITING,
         "SHADOW_NOT_QUALIFIED",
     )
     _require(
@@ -78,6 +70,7 @@ def _plan(chain, trial, binding, stamp, *, registered, first_close, tolerance, u
 
 def register(work, *, experiment_id, first_close, tolerance):
     """No implicit tolerance. A changed plan cannot replace an earlier one."""
+    from src.experiments.learning_research_chain_readback_v1 import read_learning_research_chain_v1
     from src.experiments.scheduled_learning_continuation_v1 import _sample
 
     sample = _sample(work)
@@ -86,6 +79,12 @@ def register(work, *, experiment_id, first_close, tolerance):
     _require(chain["learning_digest"] == sample["learning_digest"], "SHADOW_PARENT")
     (trial,) = (t for t in chain["research_panel"]["trials"] if t["experiment_id"] == experiment_id)
     _require(not trial["shadow_question"]["unresolved_before_shadow"], "SHADOW_NOT_QUALIFIED")
+    # A rehashed summary cannot replace the original packets and GVEF receipts.
+    _require(
+        digest_v1(chain)
+        == digest_v1(read_learning_research_chain_v1(work, sample["learning_digest"])),
+        "SHADOW_CHAIN",
+    )
     venue = read_v1(_safe(work, "market/source.json"))["venue"]
     _require(venue["instId"] == binding["native"], "SHADOW_INSTRUMENT")
     path = _safe(work, "candidate-shadow/plan.json")

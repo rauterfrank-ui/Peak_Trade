@@ -78,6 +78,12 @@ def _write_run_dir(
     return run_dir
 
 
+@pytest.fixture(autouse=True)
+def _isolated_checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("src.meta.learning_loop.learning_output_v1._CHECKOUT", tmp_path)
+    (tmp_path / "reports" / "lineage_refs").mkdir(parents=True)
+
+
 def test_minimal_completed_run_produces_valid_backtest_ref(tmp_path: Path) -> None:
     run_dir = _write_run_dir(tmp_path, _minimal_run_summary_data())
     result = produce_backtest_lineage_ref_v1(run_dir=run_dir)
@@ -275,7 +281,7 @@ def test_run_summary_file_not_modified(tmp_path: Path) -> None:
 def test_atomic_writer_success_and_fail_closed_existing(tmp_path: Path) -> None:
     run_dir = _write_run_dir(tmp_path, _minimal_run_summary_data())
     ref = produce_backtest_lineage_ref_v1(run_dir=run_dir).ref
-    output_path = tmp_path / "ref.json"
+    output_path = tmp_path / "reports" / "lineage_refs" / "ref.json"
     write_backtest_lineage_ref_v1_atomic(ref, output_path)
     assert output_path.is_file()
     with pytest.raises(BacktestLineageRefProducerError, match="already exists"):
@@ -284,7 +290,7 @@ def test_atomic_writer_success_and_fail_closed_existing(tmp_path: Path) -> None:
 
 def test_end_to_end_producer_writes_output(tmp_path: Path) -> None:
     run_dir = _write_run_dir(tmp_path, _minimal_run_summary_data())
-    output_path = tmp_path / "out" / "backtest_ref.json"
+    output_path = tmp_path / "reports" / "lineage_refs" / "out" / "backtest_ref.json"
     produce_backtest_lineage_ref_v1_to_path(run_dir=run_dir, output_path=output_path)
     payload = json.loads(output_path.read_text(encoding="utf-8"))
     assert payload["ref_type"] == LineageRefType.BACKTEST.value
@@ -306,7 +312,7 @@ def test_digest_matches_compute_content_sha256_of_stable_summary_fields() -> Non
 
 def test_non_writable_output_parent_fails_without_partial_output(tmp_path: Path) -> None:
     run_dir = _write_run_dir(tmp_path, _minimal_run_summary_data())
-    readonly_parent = tmp_path / "readonly"
+    readonly_parent = tmp_path / "reports" / "lineage_refs" / "readonly"
     readonly_parent.mkdir()
     output_path = readonly_parent / "ref.json"
     os.chmod(readonly_parent, stat.S_IRUSR | stat.S_IXUSR)
@@ -319,27 +325,28 @@ def test_non_writable_output_parent_fails_without_partial_output(tmp_path: Path)
     assert not output_path.with_name(output_path.name + ".tmp").exists()
 
 
-def test_writer_replace_failure_cleans_tmp_and_leaves_existing_output(
+def test_writer_publication_failure_cleans_tmp_and_leaves_existing_output(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     run_dir = _write_run_dir(tmp_path, _minimal_run_summary_data())
     ref = produce_backtest_lineage_ref_v1(run_dir=run_dir).ref
-    output_path = tmp_path / "ref.json"
+    output_path = tmp_path / "reports" / "lineage_refs" / "ref.json"
     output_path.write_text('{"existing": true}', encoding="utf-8")
-    original = Path.replace
+    with pytest.raises(BacktestLineageRefProducerError, match="conflict"):
+        write_backtest_lineage_ref_v1_atomic(ref, output_path, fail_closed_if_exists=False)
 
-    def _fail_replace(self, target):  # type: ignore[no-untyped-def]
-        if self.name.endswith(".tmp"):
-            raise OSError("forced replace failure")
-        return original(self, target)
+    def _fail_publish(*args, **kwargs):
+        raise OSError("forced publication failure")
 
-    monkeypatch.setattr(Path, "replace", _fail_replace)
-    with pytest.raises(OSError, match="forced replace failure"):
+    monkeypatch.setattr(os, "link", _fail_publish)
+    fresh = output_path.with_name("fresh.json")
+    with pytest.raises(OSError, match="forced publication failure"):
         write_backtest_lineage_ref_v1_atomic(
             ref,
-            output_path,
+            fresh,
             fail_closed_if_exists=False,
         )
+    assert not fresh.exists()
     assert output_path.read_text(encoding="utf-8") == '{"existing": true}'
     assert list(output_path.parent.glob("*.tmp")) == []
 

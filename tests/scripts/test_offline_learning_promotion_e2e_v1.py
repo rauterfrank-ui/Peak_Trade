@@ -3,11 +3,21 @@
 from __future__ import annotations
 
 import json
+import sys
 from datetime import datetime, timezone
+from hashlib import sha256
 from pathlib import Path
 
 import pytest
 
+from scripts import run_learning_apply_cycle as preview
+from scripts import run_learning_manifest_bridge_v1 as bridge
+from scripts import run_promotion_proposal_cycle as promotion
+from src.core.peak_config import (
+    load_config,
+    load_config_with_bounded_live,
+    load_config_with_live_overrides,
+)
 from src.governance.promotion_loop import (
     build_promotion_candidates_from_patches,
     build_promotion_proposals,
@@ -21,6 +31,7 @@ from src.governance.promotion_loop.proposal_input_refs_v1 import (
     promotion_input_references_from_manifest,
 )
 from src.meta.learning_loop.config_patch_manifest_v1 import load_promotion_input_from_manifest_path
+from src.meta.learning_loop.emitter import emit_learning_snippet
 from src.meta.learning_loop.manifest_bridge_v1 import (
     LearningManifestBridgeError,
     produce_config_patch_manifest_v1_from_paths,
@@ -51,10 +62,124 @@ def _write_learning_input(path: Path) -> None:
     path.write_text(json.dumps(payload), encoding="utf-8")
 
 
+@pytest.fixture(autouse=True)
+def _isolated_checkout(tmp_path, monkeypatch):
+    monkeypatch.setattr("src.meta.learning_loop.learning_output_v1._CHECKOUT", tmp_path)
+
+
+@pytest.mark.parametrize("fmt", ["json", "jsonl"])
+@pytest.mark.parametrize("mode", ["disabled", "manual_only", "bounded_auto"])
+def test_unmodified_cli_patch_ends_at_a_verified_rejection(
+    tmp_path, monkeypatch, capsys, fmt, mode
+):
+    """Run both snippet consumers without granting eligibility in the test."""
+    monkeypatch.chdir(tmp_path)
+    config = Path("config")
+    live = config / "live_overrides/auto.toml"
+    live.parent.mkdir(parents=True)
+    live.write_text("[auto_applied]\n'research.offline.window_days' = 93\n")
+    base = config / "config.toml"
+    base.write_text("[research.offline]\nwindow_days = 30\n")
+    monkeypatch.setenv("PEAK_TRADE_CONFIG_PATH", str(base.absolute()))
+    (config / "bounded_live.toml").write_text("[bounded_live]\nprobe = true\n")
+    safety = config / "promotion_loop_config.toml"
+    safety.write_bytes((Path(__file__).resolve().parents[2] / safety).read_bytes())
+
+    def snapshot():
+        return {p: p.read_bytes() if p.is_file() else None for p in config.rglob("*")}
+
+    before = snapshot()
+    source = tmp_path / "input.json"
+    _write_learning_input(source)
+    (patch,) = json.loads(source.read_bytes())["patches"]
+    snippet = emit_learning_snippet([patch], fmt=fmt)
+    original = snippet.read_bytes()
+
+    monkeypatch.setattr(sys, "argv", ["run_learning_apply_cycle.py", "--dry-run"])
+    assert preview.main() == 0
+    plan = capsys.readouterr().out
+    assert "research.offline.window_days = 45" in plan
+    assert "patches_planned=1 patches_written=0" in plan
+    monkeypatch.setattr(sys, "argv", ["run_learning_apply_cycle.py"])
+    assert preview.main() == 1
+    assert preview.LEARNING_APPLY_WRITE_FORBIDDEN in capsys.readouterr().out
+    assert snapshot() == before
+
+    manifest = Path("reports/learning_manifests/proposal.json")
+    assert (
+        bridge.main(
+            [
+                "--input-path",
+                str(snippet),
+                "--output-path",
+                str(manifest),
+                "--manifest-id",
+                MANIFEST_ID,
+                "--lineage-manifest-ref",
+                LINEAGE_ID,
+                "--generated-at",
+                FIXED_NOW.isoformat(),
+            ]
+        )
+        == 0
+    )
+    serialized = manifest.read_bytes()
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "run_promotion_proposal_cycle.py",
+            "--promotion-input-manifest",
+            str(manifest),
+            "--auto-apply-mode",
+            mode,
+        ],
+    )
+    promotion.main()
+    output = capsys.readouterr().out.splitlines()
+
+    def event(kind):
+        prefix = f"[promotion_loop] {kind} "
+        (line,) = [line for line in output if line.startswith(prefix)]
+        return json.loads(line.removeprefix(prefix))
+
+    decision = event("Decision")
+    assert decision["patch_id"] == patch["id"]
+    assert decision["confidence_score"] == patch["confidence_score"]
+    assert decision["eligible_for_live"] is False
+    assert decision["decision_status"] == "REJECTED_BY_POLICY"
+    assert decision["decision_reasons"] == ["candidate not marked as eligible_for_live"]
+    audit = event("Audit")
+    assert audit["patch_id"] == patch["id"] and audit["status"] == "VERIFIED"
+    receipt = audit["receipt"]
+    log = Path("reports/promotion_audit/promotion_audit.jsonl")
+    assert receipt["path"] == str(log)
+    record = log.read_bytes()
+    assert receipt["offset_bytes"] == 0 and receipt["length_bytes"] == len(record)
+    assert sha256(record).hexdigest() == receipt["sha256"]
+    row = json.loads(record)
+    assert row["mode"] == mode
+    assert {k: row[k] for k in decision} == decision
+    for key in ("source_experiment_id", "target", "old_value", "new_value"):
+        assert row[key] == patch[key]
+
+    assert snippet.read_bytes() == original and manifest.read_bytes() == serialized
+    assert not Path("reports/live_promotion").exists()
+    assert load_config().get(patch["target"]) == patch["old_value"]
+    forced = load_config_with_live_overrides(
+        base, auto_overrides_path=live, force_apply_overrides=True
+    )
+    assert forced.get(patch["target"]) == patch["old_value"]
+    bounded = load_config_with_bounded_live()
+    assert bounded.get("bounded_live.probe") is True
+    assert bounded.get(patch["target"]) == patch["old_value"]
+    assert snapshot() == before
+
+
 def test_offline_learning_to_promotion_e2e_contract(tmp_path: Path) -> None:
     input_path = tmp_path / "learning_input.json"
-    manifest_path = tmp_path / "promotion_input_manifest.json"
-    proposal_root = tmp_path / "live_promotion"
+    manifest_path = tmp_path / "reports/learning_manifests/promotion_input_manifest.json"
+    proposal_root = tmp_path / "reports" / "live_promotion"
     live_override_path = tmp_path / "config" / "live_overrides" / "auto.toml"
 
     _write_learning_input(input_path)
@@ -107,7 +232,7 @@ def test_offline_learning_to_promotion_e2e_contract(tmp_path: Path) -> None:
 
 def test_offline_e2e_patch_empty_manifest_produces_zero_proposals(tmp_path: Path) -> None:
     input_path = tmp_path / "empty_input.json"
-    manifest_path = tmp_path / "empty_manifest.json"
+    manifest_path = tmp_path / "reports/learning_manifests/empty_manifest.json"
     input_path.write_text(json.dumps({"patches": []}), encoding="utf-8")
 
     produce_config_patch_manifest_v1_from_paths(
@@ -129,7 +254,7 @@ def test_offline_e2e_patch_empty_manifest_produces_zero_proposals(tmp_path: Path
 
 def test_offline_e2e_rejects_forbidden_strategy_target_at_bridge(tmp_path: Path) -> None:
     input_path = tmp_path / "forbidden_input.json"
-    manifest_path = tmp_path / "forbidden_manifest.json"
+    manifest_path = tmp_path / "reports/learning_manifests/forbidden_manifest.json"
     payload = {
         "patches": [
             {

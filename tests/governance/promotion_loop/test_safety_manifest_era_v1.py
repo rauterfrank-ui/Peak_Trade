@@ -87,13 +87,18 @@ def test_bounded_auto_guardrails_only_apply_in_bounded_auto_mode() -> None:
     assert bounded_violations
 
 
-def test_global_promotion_lock_warning_is_non_blocking_for_manual_only() -> None:
+def test_global_promotion_lock_warning_is_non_blocking_for_manual_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("src.meta.learning_loop.learning_output_v1._CHECKOUT", tmp_path)
     config = SafetyConfig(global_promotion_lock=True)
     warning = check_global_promotion_lock(config)
     assert warning is not None
     candidate = _candidate(eligible=True)
     decisions = filter_candidates_for_live([candidate], safety_config=config, mode="manual_only")
     assert decisions[0].status is DecisionStatus.ACCEPTED_FOR_PROPOSAL
+    assert decisions[0].audit_receipt is not None
 
 
 def test_bounds_violation_characterization() -> None:

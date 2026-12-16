@@ -23,6 +23,7 @@ from src.meta.learning_loop.contract_safety_v1 import (
     validate_schema_version,
     validate_trading_logic_immutability_ref,
 )
+from src.meta.learning_loop.learning_output_v1 import publish_lineage_manifest
 
 
 class CandidateLineageManifestError(ValueError):
@@ -699,23 +700,6 @@ def build_candidate_lineage_manifest_v1_from_producer_input(
     return deserialize_candidate_lineage_manifest_v1(payload)
 
 
-def _atomic_write_text(path: Path, content: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    try:
-        tmp.write_text(content, encoding="utf-8")
-    except OSError:
-        if tmp.exists():
-            tmp.unlink(missing_ok=True)
-        raise
-    try:
-        tmp.replace(path)
-    except OSError:
-        if tmp.exists():
-            tmp.unlink(missing_ok=True)
-        raise
-
-
 def write_candidate_lineage_manifest_v1_atomic(
     manifest: CandidateLineageManifestV1,
     output_path: Path | str,
@@ -733,7 +717,10 @@ def write_candidate_lineage_manifest_v1_atomic(
             verdict=verdict,
         )
 
-    _atomic_write_text(out, serialized)
+    try:
+        publish_lineage_manifest(out, serialized)
+    except ValueError as exc:
+        raise CandidateLineageManifestError(str(exc)) from exc
     return out
 
 

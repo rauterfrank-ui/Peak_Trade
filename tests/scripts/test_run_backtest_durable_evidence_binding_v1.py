@@ -27,7 +27,8 @@ FIXED_FINISHED = "2025-01-15T10:05:00+00:00"
 
 
 @pytest.fixture(autouse=True)
-def _allow_tmp_output(monkeypatch: pytest.MonkeyPatch) -> None:
+def _allow_tmp_output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("src.meta.learning_loop.learning_output_v1._CHECKOUT", tmp_path)
     monkeypatch.setattr(
         "src.meta.learning_loop.backtest_durable_evidence_binding_v1.is_under_tmp",
         lambda _path: False,
@@ -52,7 +53,7 @@ def _write_inputs(tmp_path: Path) -> tuple[Path, Path, Path]:
         ),
         encoding="utf-8",
     )
-    ref_path = sources / "backtest_ref.json"
+    ref_path = tmp_path / "reports" / "lineage_refs" / "backtest_ref.json"
     result = produce_backtest_lineage_ref_v1(run_dir=run_dir)
     write_backtest_lineage_ref_v1_atomic(result.ref, ref_path)
     out_root = tmp_path / "evidence_root"

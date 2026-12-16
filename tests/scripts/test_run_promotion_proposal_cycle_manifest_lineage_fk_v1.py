@@ -75,7 +75,8 @@ def _accepted_decision(patch: ConfigPatch) -> PromotionDecision:
     )
 
 
-def test_manifest_fk_reaches_proposal_meta_json(tmp_path: Path) -> None:
+def test_manifest_fk_reaches_proposal_meta_json(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("src.meta.learning_loop.learning_output_v1._CHECKOUT", tmp_path)
     manifest_path = tmp_path / "input.json"
     patch = ConfigPatch(
         id="patch-a",
@@ -94,7 +95,7 @@ def test_manifest_fk_reaches_proposal_meta_json(tmp_path: Path) -> None:
     assert len(proposals) == 1
 
     apply_promotion_input_references_to_proposal(proposals[0], refs)
-    written = materialize_promotion_proposals(proposals, tmp_path / "out")
+    written = materialize_promotion_proposals(proposals, tmp_path / "reports" / "live_promotion")
     meta_path = next(path for path in written if path.name == "proposal_meta.json")
     payload = json.loads(meta_path.read_text(encoding="utf-8"))
 
@@ -104,7 +105,8 @@ def test_manifest_fk_reaches_proposal_meta_json(tmp_path: Path) -> None:
     assert "integrity" not in payload["meta"]
 
 
-def test_multiple_patches_share_single_manifest_reference(tmp_path: Path) -> None:
+def test_multiple_patches_share_single_manifest_reference(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("src.meta.learning_loop.learning_output_v1._CHECKOUT", tmp_path)
     manifest_path = tmp_path / "input.json"
     patches = [
         ConfigPatch(
@@ -130,7 +132,7 @@ def test_multiple_patches_share_single_manifest_reference(tmp_path: Path) -> Non
     proposals = build_promotion_proposals(decisions)
     apply_promotion_input_references_to_proposal(proposals[0], refs)
 
-    written = materialize_promotion_proposals(proposals, tmp_path / "out")
+    written = materialize_promotion_proposals(proposals, tmp_path / "reports" / "live_promotion")
     meta_path = next(path for path in written if path.name == "proposal_meta.json")
     patches_path = next(path for path in written if path.name == "config_patches.json")
     meta_payload = json.loads(meta_path.read_text(encoding="utf-8"))

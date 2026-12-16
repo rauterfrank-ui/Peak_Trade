@@ -6,7 +6,7 @@ Produces a validated, deterministic CandidateLineageManifestV1 JSON artifact onl
 No promotion, apply, runtime, registry mutation, or live authority.
 
 Usage:
-    python3 scripts/run_candidate_lineage_manifest_v1.py \\
+    ./scripts/pt scripts/run_candidate_lineage_manifest_v1.py \\
         --input-path reports/lineage_inputs/example.json \\
         --output-path reports/lineage_manifests/example_lineage.json
 """
@@ -57,7 +57,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--output-path",
         type=Path,
         required=True,
-        help="Destination path for the validated CandidateLineageManifest v1 JSON file.",
+        help="JSON in reports/lineage_manifests. Changed contents require a new name.",
     )
     parser.add_argument(
         "--created-at",
@@ -103,7 +103,7 @@ def main(argv: list[str] | None = None) -> int:
         return EXIT_PRODUCER_ERROR
 
     print(
-        "[candidate_lineage_manifest] wrote validated CandidateLineageManifest v1 to "
+        "[candidate_lineage_manifest] validated CandidateLineageManifest v1 at "
         f"{args.output_path} (lineage_manifest_id={manifest.lineage_manifest_id}, "
         f"refs={len(manifest.refs)})"
     )

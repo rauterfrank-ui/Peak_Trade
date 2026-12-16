@@ -6,6 +6,8 @@ from urllib.parse import urlencode
 
 import pytest
 
+from tests.ops._historical_slot_survival_v1 import historical_slot_scenario
+
 from src.ops import ranked_shadow_slot4_successor_v1 as successor
 from src.ops.current_mf_n5_ranking_domain_occupied_lane_cap23_n1_produce_join_v1.checked_publication_v1 import (
     publish_checked_lane_selections_v1,
@@ -953,6 +955,7 @@ def _publish_up_and_pieverse_sources(directory, monkeypatch, ranks=(1, 2, 4, 5))
 
 @pytest.mark.parametrize(("active", "peer"), [(1, 4), (4, 1)], ids=["up-alone", "pieverse-alone"])
 @pytest.mark.parametrize("short", [False, True], ids=["long", "short"])
+@historical_slot_scenario()
 def test_missing_shadow_peer_allows_entry(tmp_path, monkeypatch, active, peer, short):
     from decimal import Decimal
     from src.ops.ranked_shadow_first_purchase_v1 import verify_ranked_first_purchase_v1
@@ -1109,6 +1112,7 @@ def _wait_with_up_first_hit(root, config, start, short):
     "repeat_reentry_mark", [False, True], ids=["fresh-reentry", "duplicate-reentry"]
 )
 @pytest.mark.usefixtures("n1_path_reservation")
+@historical_slot_scenario()
 def test_scoped_shadow_rotation(tmp_path, monkeypatch, short, up_waiting, repeat_reentry_mark):
     original_dir = tmp_path / "original"
     if up_waiting:

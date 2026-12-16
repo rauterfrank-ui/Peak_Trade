@@ -106,6 +106,12 @@ def _write_manifest_dir(
     return manifest_dir, manifest
 
 
+@pytest.fixture(autouse=True)
+def _isolated_checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("src.meta.learning_loop.learning_output_v1._CHECKOUT", tmp_path)
+    (tmp_path / "reports" / "lineage_refs").mkdir(parents=True)
+
+
 def test_happy_path_produces_valid_experiment_ref(
     durable_output_dir: Callable[[], Path],
 ) -> None:
@@ -350,7 +356,7 @@ def test_atomic_writer_success_and_fail_closed_existing(
 ) -> None:
     manifest_dir, _manifest = _write_manifest_dir(durable_output_dir)
     ref = produce_experiment_lineage_ref_v1(manifest_dir=manifest_dir).ref
-    output_path = tmp_path / "ref.json"
+    output_path = tmp_path / "reports" / "lineage_refs" / "ref.json"
     write_experiment_lineage_ref_v1_atomic(ref, output_path)
     assert output_path.is_file()
     with pytest.raises(ExperimentLineageRefProducerError, match="already exists"):
@@ -362,7 +368,7 @@ def test_end_to_end_producer_writes_output(
     durable_output_dir: Callable[[], Path],
 ) -> None:
     manifest_dir, manifest = _write_manifest_dir(durable_output_dir)
-    output_path = tmp_path / "out" / "experiment_ref.json"
+    output_path = tmp_path / "reports" / "lineage_refs" / "out" / "experiment_ref.json"
     produce_experiment_lineage_ref_v1_to_path(
         manifest_dir=manifest_dir,
         output_path=output_path,
@@ -379,7 +385,7 @@ def test_self_verification_roundtrip(
 ) -> None:
     manifest_dir, _manifest = _write_manifest_dir(durable_output_dir)
     ref = produce_experiment_lineage_ref_v1(manifest_dir=manifest_dir).ref
-    output_path = tmp_path / "ref.json"
+    output_path = tmp_path / "reports" / "lineage_refs" / "ref.json"
     write_experiment_lineage_ref_v1_atomic(ref, output_path)
     roundtrip = lineage_ref_from_mapping(json.loads(output_path.read_text(encoding="utf-8")))
     assert roundtrip == ref
@@ -437,9 +443,14 @@ def test_no_registry_or_mlflow_resolution(
         produce_experiment_lineage_ref_v1(manifest_dir=manifest_dir)
 
 
-def test_atomic_write_outside_tmp(durable_output_dir: Callable[[], Path]) -> None:
+def test_atomic_write_outside_tmp(
+    durable_output_dir: Callable[[], Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
     manifest_dir, _manifest = _write_manifest_dir(durable_output_dir)
-    output_path = durable_output_dir() / "experiment_ref.json"
+    root = durable_output_dir()
+    root.mkdir()
+    monkeypatch.setattr("src.meta.learning_loop.learning_output_v1._CHECKOUT", root)
+    output_path = root / "reports" / "lineage_refs" / "experiment_ref.json"
     produce_experiment_lineage_ref_v1_to_path(
         manifest_dir=manifest_dir,
         output_path=output_path,
@@ -453,7 +464,7 @@ def test_non_writable_output_parent(
 ) -> None:
     manifest_dir, _manifest = _write_manifest_dir(durable_output_dir)
     ref = produce_experiment_lineage_ref_v1(manifest_dir=manifest_dir).ref
-    readonly_dir = tmp_path / "readonly"
+    readonly_dir = tmp_path / "reports" / "lineage_refs" / "readonly"
     readonly_dir.mkdir()
     output_path = readonly_dir / "out.json"
     os.chmod(readonly_dir, stat.S_IRUSR | stat.S_IXUSR)

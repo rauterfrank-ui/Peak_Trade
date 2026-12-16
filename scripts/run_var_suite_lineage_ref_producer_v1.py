@@ -6,7 +6,7 @@ Produces a validated, deterministic VAR_SUITE LineageRef JSON artifact only.
 No VaR suite execution, promotion, apply, runtime, registry mutation, or live authority.
 
 Usage:
-    python3 scripts/run_var_suite_lineage_ref_producer_v1.py \\
+    ./scripts/pt scripts/run_var_suite_lineage_ref_producer_v1.py \\
         --report-dir reports/var_suite/run_pass_all \\
         --output reports/lineage_refs/var_suite_run_pass_all.json
 """
@@ -44,7 +44,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--output",
         type=Path,
         required=True,
-        help="Destination path for the validated VAR_SUITE LineageRef JSON file.",
+        help="New JSON file under reports/lineage_refs in this checkout.",
     )
     return parser.parse_args(argv)
 

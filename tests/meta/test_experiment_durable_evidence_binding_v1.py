@@ -46,7 +46,8 @@ _DURABLE_OUTPUT_ROOT = REPO_ROOT / ".package_e21_pytest_outputs"
 
 
 @pytest.fixture(autouse=True)
-def _allow_tmp_output(monkeypatch: pytest.MonkeyPatch) -> None:
+def _allow_tmp_output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("src.meta.learning_loop.learning_output_v1._CHECKOUT", tmp_path)
     monkeypatch.setattr(
         "src.meta.learning_loop.experiment_durable_evidence_binding_v1.is_under_tmp",
         lambda _path: False,
@@ -127,10 +128,36 @@ def _write_lineage_ref(manifest_dir: Path, ref_path: Path) -> None:
 
 def _bind_inputs(tmp_path: Path) -> tuple[Path, Path, Path]:
     manifest_dir, _manifest = _write_manifest_dir()
-    ref_path = tmp_path / "experiment_ref.json"
+    ref_path = tmp_path / "reports" / "lineage_refs" / "experiment_ref.json"
     ref_path.parent.mkdir(parents=True, exist_ok=True)
     _write_lineage_ref(manifest_dir, ref_path)
     return manifest_dir, ref_path, _next_durable_output()
+
+
+@pytest.mark.parametrize("occupied", [False, True])
+def test_competing_evidence_directory_survives_publication(tmp_path, monkeypatch, occupied):
+    from src.meta.learning_loop import experiment_durable_evidence_binding_v1 as binding
+
+    manifest_dir, ref_path, out = _bind_inputs(tmp_path)
+    original = binding.write_manifest_sha256
+
+    def competing_writer(staging):
+        original(staging)
+        out.mkdir()
+        if occupied:
+            (out / "other").write_bytes(b"retain")
+
+    monkeypatch.setattr(binding, "write_manifest_sha256", competing_writer)
+    with pytest.raises(binding.ExperimentDurableEvidenceBindingError):
+        produce_experiment_durable_evidence_bundle_v1(
+            manifest_dir=manifest_dir,
+            experiment_lineage_ref_path=ref_path,
+            output_dir=out,
+        )
+    if occupied:
+        assert (out / "other").read_bytes() == b"retain"
+    else:
+        assert list(out.iterdir()) == []
 
 
 def test_happy_path_binds_successfully(tmp_path: Path) -> None:
@@ -287,7 +314,7 @@ def test_missing_identity_manifest_fail_closed(tmp_path: Path) -> None:
     manifest_dir = tmp_path / "sources" / "empty_manifest_dir"
     manifest_dir.mkdir(parents=True)
     good_dir, _ = _write_manifest_dir()
-    ref_path = tmp_path / "sources" / "orphan_ref.json"
+    ref_path = tmp_path / "reports" / "lineage_refs" / "orphan_ref.json"
     _write_lineage_ref(good_dir, ref_path)
     out = _next_durable_output()
     with pytest.raises(ExperimentDurableEvidenceBindingError, match="not found"):
@@ -303,7 +330,7 @@ def test_invalid_manifest_json_fail_closed(tmp_path: Path) -> None:
     manifest_dir.mkdir(parents=True)
     (manifest_dir / ARTIFACT_FILENAME).write_text("{broken", encoding="utf-8")
     good_dir, _ = _write_manifest_dir()
-    ref_path = tmp_path / "sources" / "ref.json"
+    ref_path = tmp_path / "reports" / "lineage_refs" / "ref.json"
     _write_lineage_ref(good_dir, ref_path)
     out = _next_durable_output()
     with pytest.raises(ExperimentDurableEvidenceBindingError):

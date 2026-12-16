@@ -24,16 +24,15 @@ Output:
   - Historical default path (never written by this script):
       config/auto/learning.override.toml
 
-Format (minimal + deterministic):
-  [overrides]
-  "a.b.c" = 1.23
-
-  Keys are always quoted; keys are sorted lexicographically.
-  Only TOML-scalar values are written (int/float/bool/string). List/dict values are skipped.
+Summary:
+  patches_parsed counts input patch objects before filtering.
+  patches_planned counts distinct targets with scalar values after filtering.
+  The last valid value per target is shown in the sorted preview.
+  patches_written is always zero, including on a successful preview.
 
 CLI:
-  python3 scripts/run_learning_apply_cycle.py --dry-run
-  python3 scripts/run_learning_apply_cycle.py  # write refused (preview-only)
+  ./scripts/pt scripts/run_learning_apply_cycle.py --dry-run
+  ./scripts/pt scripts/run_learning_apply_cycle.py  # write refused (preview-only)
 """
 
 from __future__ import annotations
@@ -185,7 +184,12 @@ def _patch_to_override(patch: Dict[str, Any]) -> Optional[Tuple[str, Any]]:
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Run the Learning Apply Cycle (minimal bridge runner).")
     p.add_argument("--in-dir", type=Path, default=DEFAULT_IN_DIR, help="Input directory path.")
-    p.add_argument("--out-file", type=Path, default=DEFAULT_OUT_FILE, help="Output TOML path.")
+    p.add_argument(
+        "--out-file",
+        type=Path,
+        default=DEFAULT_OUT_FILE,
+        help="Reported TOML path (never written).",
+    )
     p.add_argument("--dry-run", action="store_true", help="Preview only; do not write files.")
     p.add_argument(
         "--max-files",
@@ -207,7 +211,6 @@ def main() -> int:
     files_seen = 0
     files_used = 0
     patches_parsed = 0
-    patches_written = 0
 
     input_files = _iter_input_files(args.in_dir)
     files_seen = len(input_files)
@@ -216,7 +219,7 @@ def main() -> int:
         print(f"[learning_apply] No input files found under: {args.in_dir}")
         print(
             f"[learning_apply] Summary: files_seen={files_seen} files_used=0 "
-            f"patches_parsed=0 patches_written=0 out_file={args.out_file}"
+            f"patches_parsed=0 patches_planned=0 patches_written=0 out_file={args.out_file}"
         )
         return 0
 
@@ -245,24 +248,20 @@ def main() -> int:
 
     # Filter to TOML scalars only
     scalar_overrides = {k: v for k, v in overrides.items() if _toml_format_value(v) is not None}
-    patches_written = len(scalar_overrides)
+    summary = (
+        f"[learning_apply] Summary: files_seen={files_seen} files_used={files_used} "
+        f"patches_parsed={patches_parsed} patches_planned={len(scalar_overrides)} patches_written=0"
+    )
 
     if args.dry_run:
         print("[learning_apply] Dry-run: planned overrides (sorted):")
         for k in sorted(scalar_overrides.keys()):
             print(f"  - {k} = {scalar_overrides[k]!r}")
-        print(
-            f"[learning_apply] Summary: files_seen={files_seen} files_used={files_used} "
-            f"patches_parsed={patches_parsed} patches_written={patches_written} out_file={args.out_file}"
-        )
+        print(f"{summary} out_file={args.out_file}")
         return 0
 
     print(f"[learning_apply] REFUSED: {LEARNING_APPLY_WRITE_FORBIDDEN}")
-    print(
-        f"[learning_apply] Summary: files_seen={files_seen} files_used={files_used} "
-        f"patches_parsed={patches_parsed} patches_written=0 write_forbidden=true "
-        f"out_file={args.out_file}"
-    )
+    print(f"{summary} write_forbidden=true out_file={args.out_file}")
     return 1
 
 

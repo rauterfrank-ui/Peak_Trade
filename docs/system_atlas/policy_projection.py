@@ -42,6 +42,43 @@ DECISION_ATTRIBUTION_LEARNING_DELTAS = {
     ),
 }
 
+# Offline evidence publication and promotion receipts. Keep each frozen
+# original paired with just its submitted successor and verify the Atlas row.
+OFFLINE_PROMOTION_EVIDENCE_DELTAS = {
+    "src/governance/promotion_loop/backtest_lineage_ref_producer_v1.py": (
+        "fb3bc363e7e48dbdcedfa254e10e242d54bb526214bf097948a0b4004d374770",
+        "289b313f1d8bfba622887b62c89dd5081faffeaaded8ef45350afff53fd1ab7f",
+    ),
+    "src/governance/promotion_loop/candidate_lineage_manifest_v1.py": (
+        "d6f4988fca336ce6b73745977e18387feb6b8b25b3ef9e120da86b718d6df7f7",
+        "7b9b6ce742203ada171b99531000c0edbea67c3b25b08e9cd1bc296208a3bf51",
+    ),
+    "src/governance/promotion_loop/comparison_lineage_ref_producer_v1.py": (
+        "de8919472dd781d22eebb3c1712435ea183f3eb28dd263c8e4617351516bc03c",
+        "ffc9426beb7f2d375f78ea438450b07762bfb62f420a46489b5bd57abdc09315",
+    ),
+    "src/governance/promotion_loop/engine.py": (
+        "67b0359f05dd4acbd4cadb4491e10050b47a5aa7f209d7cb97ec0a6e496f657d",
+        "c555d889ef3428db06459698d6bd15478565ebbab2e46dd9604e5921232411c4",
+    ),
+    "src/governance/promotion_loop/experiment_lineage_ref_producer_v1.py": (
+        "5f3f68a33997425d4f486c27b53e5efd1607831751713f76258141931560d5a7",
+        "f424dcec49b4819ba160db89e1c58e04c0dd34812a2d80baa9e8472991d76ae8",
+    ),
+    "src/governance/promotion_loop/models.py": (
+        "0142fa82a5bbaf5174ad1dd4cf15d0b3bc3c4e27f12d85b6ef0972b16a2579ee",
+        "233d84ab9c288b0104662f6486d92ea1ceb42785ca220842e212ea7ab3524fbb",
+    ),
+    "src/governance/promotion_loop/safety.py": (
+        "25a2fcf6688b415286c13133097cf299721df84633147be60c0c789ad7944dbd",
+        "151543c94e3c9416ae22487d0ee20e09b4d1f32d1a383886d9de65aa1ab4c8f3",
+    ),
+    "src/governance/promotion_loop/var_suite_lineage_ref_producer_v1.py": (
+        "b02efad715b1680b7d872e01436fcd0d5c2f2669a0b81be537e7b742a8bee6c7",
+        "bc9109124fe1bb82d1f53c590207b94a988fe36bb64a70b143e45499d81d200a",
+    ),
+}
+
 # Frank's 2026-11-22 offline causal-hardening instruction covers this exact
 # P5 artifact-admission/error-translation bundle. Frozen policy objects, source
 # tags and runtime grants stay; ordinary development hashes admit no other body.
@@ -1184,7 +1221,7 @@ SLOT3_FLAT_ENTRY_DELTAS = {
     ),
     "src/ops/full_core_live_path_composition_root_v1/current_productive_numeric_entry_admission_v1.py": (
         "b643de101aa462b245bd99162812a29d1b8e1a4772ca7063f6106346c1f8510e",
-        "368a644f4ddd3eea0818c5886a44d2e28f7b8f851a78ac30e7fa341e2252e27e",
+        "759283b79ab873ef9e26ebd3516dff66d9ff496b089361bf21329a59afa4d341",
     ),
     "tests/ops/test_btc_testnet_entry_card_binding_v1.py": (
         "bbcdd9e8e884cab45c5467530b244f3ddcc169f0770591303c1754bcf3c23790",
@@ -1380,7 +1417,7 @@ SLOT3_RANKED_DELIVERY_DELTAS = {
     ),
     "src/ops/full_core_live_path_composition_root_v1/current_productive_master_v2_runtime_cycle_v1.py": (
         "57f99e331367f6cb0edff72a4328f80da1a01a9592484eed5b03c12ab7848c62",
-        "fcc057a8e9e919e5f44c2a31ddfd30d7db14bee8f4a23e0a7a63fb5cde03859b",
+        "d6387018ebcfd661064a0fd3ff48441b378dff4ab7dc107e4db4ab2a74b800f8",
     ),
     "src/ops/full_core_live_path_composition_root_v1/current_productive_net_reversal_reconciliation_v1.py": (
         "6dc77faab538ce75c59aee9ceb1ff2bd8306ce4447750dfdcf8149fad03c6f5c",
@@ -1704,7 +1741,7 @@ SLOT3_TESTNET_CARD_LIQUIDITY_DELTAS = {
 SLOT3_TESTNET_SIDESTATE_DELTAS = {
     "src/ops/first_entry_mark_clock_v2.py": (
         "4268ab2731d9ed40432dfc6eebb9b8cb7038698c93dfb98be712ca4950679e07",
-        "86e5246913ed2b4e491a37f9b89072e0bf54e66300548fd3e69909c7cc45cad7",
+        "ecad9a82ecbf43b6b70f56e235cfcf0a50ce69fdfaf14539d7c2f5569aae1b90",
     ),
     "tests/ops/test_btc_testnet_entry_card_binding_v1.py": (
         "646ef3615eb966f327e1e1678908382b2f42b01d8059b0543c3caea65be3a70a",
@@ -2756,6 +2793,7 @@ def validate_policy_inventory(root: Path, doc: dict) -> dict:
                 and D01_D02_ADJUDICATION_DELTAS.get(path) != (policy["frozen_sha256"], actual)
                 and DECISION_ATTRIBUTION_LEARNING_DELTAS.get(path)
                 != (policy["frozen_sha256"], actual)
+                and OFFLINE_PROMOTION_EVIDENCE_DELTAS.get(path) != (policy["frozen_sha256"], actual)
                 and P5_ARTIFACT_ADMISSION_DELTAS.get(path) != (policy["frozen_sha256"], actual)
                 and P5_BINDING_CONTEXT_ADMISSION_DELTAS.get(path)
                 != (policy["frozen_sha256"], actual)

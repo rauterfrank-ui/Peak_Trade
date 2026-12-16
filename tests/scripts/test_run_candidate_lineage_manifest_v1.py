@@ -49,9 +49,15 @@ def _valid_input() -> dict:
     }
 
 
+@pytest.fixture(autouse=True)
+def _isolated_checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("src.meta.learning_loop.learning_output_v1._CHECKOUT", tmp_path)
+    (tmp_path / "reports" / "lineage_manifests").mkdir(parents=True)
+
+
 def test_cli_valid_run_produces_deterministic_output(tmp_path: Path) -> None:
     input_path = tmp_path / "input.json"
-    output_path = tmp_path / "output.json"
+    output_path = tmp_path / "reports/lineage_manifests" / "output.json"
     input_path.write_text(json.dumps(_valid_input()), encoding="utf-8")
 
     rc = main(
@@ -71,21 +77,22 @@ def test_cli_valid_run_produces_deterministic_output(tmp_path: Path) -> None:
     valid, _, errors, _ = validate_candidate_lineage_manifest_v1(payload)
     assert valid is True, errors
     assert payload["lineage_manifest_id"] == LINEAGE_ID
+    assert deserialize_candidate_lineage_manifest_v1(payload).lineage_manifest_id == LINEAGE_ID
 
     rc_second = main(
         [
             "--input-path",
             str(input_path),
             "--output-path",
-            str(tmp_path / "output2.json"),
+            str(tmp_path / "reports/lineage_manifests" / "output2.json"),
             "--created-at",
             FIXED_NOW.isoformat(),
         ]
     )
     assert rc_second == EXIT_OK
-    assert output_path.read_text(encoding="utf-8") == (tmp_path / "output2.json").read_text(
-        encoding="utf-8"
-    )
+    assert output_path.read_text(encoding="utf-8") == (
+        tmp_path / "reports/lineage_manifests" / "output2.json"
+    ).read_text(encoding="utf-8")
 
 
 def test_cli_missing_input_path_is_usage_error(tmp_path: Path) -> None:
@@ -94,16 +101,16 @@ def test_cli_missing_input_path_is_usage_error(tmp_path: Path) -> None:
             "--input-path",
             str(tmp_path / "missing.json"),
             "--output-path",
-            str(tmp_path / "out.json"),
+            str(tmp_path / "reports/lineage_manifests" / "out.json"),
         ]
     )
     assert rc == EXIT_USAGE_ERROR
-    assert not (tmp_path / "out.json").exists()
+    assert not (tmp_path / "reports/lineage_manifests" / "out.json").exists()
 
 
 def test_cli_invalid_json_is_producer_error(tmp_path: Path, capsys) -> None:
     input_path = tmp_path / "bad.json"
-    output_path = tmp_path / "out.json"
+    output_path = tmp_path / "reports/lineage_manifests" / "out.json"
     input_path.write_text("{not-json", encoding="utf-8")
 
     rc = main(["--input-path", str(input_path), "--output-path", str(output_path)])
@@ -116,7 +123,7 @@ def test_cli_invalid_json_is_producer_error(tmp_path: Path, capsys) -> None:
 
 def test_cli_contract_violation_is_producer_error(tmp_path: Path, capsys) -> None:
     input_path = tmp_path / "input.json"
-    output_path = tmp_path / "out.json"
+    output_path = tmp_path / "reports/lineage_manifests" / "out.json"
     bad = _valid_input()
     bad["lineage_manifest_id"] = "not-a-uuid"
     input_path.write_text(json.dumps(bad), encoding="utf-8")
@@ -138,7 +145,7 @@ def test_cli_contract_violation_is_producer_error(tmp_path: Path, capsys) -> Non
 
 def test_cli_no_partial_output_on_validation_failure(tmp_path: Path) -> None:
     input_path = tmp_path / "input.json"
-    output_path = tmp_path / "out.json"
+    output_path = tmp_path / "reports/lineage_manifests" / "out.json"
     bad = _valid_input()
     bad["refs"] = []
     input_path.write_text(json.dumps(bad), encoding="utf-8")
@@ -158,9 +165,9 @@ def test_cli_no_partial_output_on_validation_failure(tmp_path: Path) -> None:
     assert not output_path.with_name(output_path.name + ".tmp").exists()
 
 
-def test_cli_existing_output_atomically_replaced(tmp_path: Path) -> None:
+def test_cli_conflicting_output_is_preserved(tmp_path: Path, capsys) -> None:
     input_path = tmp_path / "input.json"
-    output_path = tmp_path / "out.json"
+    output_path = tmp_path / "reports/lineage_manifests" / "out.json"
     input_path.write_text(json.dumps(_valid_input()), encoding="utf-8")
     output_path.write_text('{"stale": true}', encoding="utf-8")
 
@@ -174,16 +181,14 @@ def test_cli_existing_output_atomically_replaced(tmp_path: Path) -> None:
             FIXED_NOW.isoformat(),
         ]
     )
-    assert rc == EXIT_OK
-    manifest = deserialize_candidate_lineage_manifest_v1(
-        json.loads(output_path.read_text(encoding="utf-8"))
-    )
-    assert manifest.lineage_manifest_id == LINEAGE_ID
+    assert rc == EXIT_PRODUCER_ERROR
+    assert "conflict" in capsys.readouterr().err
+    assert output_path.read_bytes() == b'{"stale": true}'
 
 
 def test_cli_non_writable_output_directory(tmp_path: Path) -> None:
     input_path = tmp_path / "input.json"
-    output_dir = tmp_path / "readonly"
+    output_dir = tmp_path / "reports/lineage_manifests" / "readonly"
     output_dir.mkdir()
     output_path = output_dir / "out.json"
     input_path.write_text(json.dumps(_valid_input()), encoding="utf-8")
@@ -211,7 +216,7 @@ def test_cli_validation_error_reports_verdict_on_stderr(
     tmp_path: Path, capsys, monkeypatch
 ) -> None:
     input_path = tmp_path / "input.json"
-    output_path = tmp_path / "out.json"
+    output_path = tmp_path / "reports/lineage_manifests" / "out.json"
     input_path.write_text(json.dumps(_valid_input()), encoding="utf-8")
 
     def _raise_validation(*args, **kwargs):  # type: ignore[no-untyped-def]

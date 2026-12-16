@@ -291,9 +291,14 @@ def test_producer_does_not_mutate_manifest(durable_output_dir: Callable[[], Path
     assert result.join.run_id == _RUN_ID
 
 
-def test_written_lineage_json_has_no_join_record(durable_output_dir: Callable[[], Path]) -> None:
+def test_written_lineage_json_has_no_join_record(
+    durable_output_dir: Callable[[], Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
     manifest_dir, manifest = _write_manifest_dir(durable_output_dir)
-    output_path = durable_output_dir() / "ref.json"
+    root = durable_output_dir()
+    root.mkdir()
+    monkeypatch.setattr("src.meta.learning_loop.learning_output_v1._CHECKOUT", root)
+    output_path = root / "reports" / "lineage_refs" / "ref.json"
     result = produce_experiment_lineage_ref_v1_to_path(
         manifest_dir=manifest_dir,
         output_path=output_path,

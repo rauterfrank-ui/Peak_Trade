@@ -6,6 +6,8 @@ from hashlib import sha256
 
 import pytest
 
+from tests.ops._historical_slot_survival_v1 import historical_slot_scenario
+
 from scripts.ops import prepare_ranked_paper_entry_v1 as entry
 from scripts.ops import run_zkp_lane1_paper_v1 as paper
 from scripts.ops import slot5_paper_v1 as solo
@@ -45,6 +47,7 @@ def files(root):
     ],
 )
 @pytest.mark.usefixtures("n1_path_reservation")
+@historical_slot_scenario()
 def test_independent_slot5_booking_funding_resume_reversal(
     tmp_path, monkeypatch, capsys, direction, dns_gap, gap, regressed
 ):

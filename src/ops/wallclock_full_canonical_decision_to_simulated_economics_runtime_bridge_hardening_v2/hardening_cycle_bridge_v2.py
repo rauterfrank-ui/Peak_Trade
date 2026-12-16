@@ -1917,6 +1917,16 @@ def run_hardened_bridge_cycle_v2(
                 last_evaluated_trading_epoch=state.last_evaluated_trading_epoch,
             ),
         )
+    slot_reasons = ()
+    if ranked_inputs is not None or (
+        instrument_card_market is not None and forced_actionable is None
+    ):
+        from src.ops.full_core_live_path_composition_root_v1.current_productive_numeric_entry_admission_v1 import (
+            restrict_slot_scenario_entry_v1,
+        )
+
+        replay_input, slot_reasons = restrict_slot_scenario_entry_v1(replay_input)
+        effective_trading_gate = replay_input.trading_gate
     if instrument_card_market is not None:
         from src.ops.instrument_card_input_observation_v1 import record_instrument_card_input_v1
 
@@ -2667,7 +2677,12 @@ def run_hardened_bridge_cycle_v2(
         "portfolio_state_after_hash": after_hash,
         "portfolio_snapshot": dict(state.portfolio.snapshot()),
         "economic_metrics": econ,
-        "reason_codes": list(replay.evidence.reason_codes),
+        "reason_codes": list(replay.evidence.reason_codes)
+        + (
+            list(slot_reasons)
+            if "trading_gate_blocks_entry" in replay.evidence.reason_codes
+            else []
+        ),
         "blockers": list(features.blockers),
         "call_graph": list(CALL_GRAPH_V2),
         # Cap6.3 numeric fields: LEGACY_FROZEN_CONFIG_EVIDENCE in cycle payload — not Layer-C runtime authority.

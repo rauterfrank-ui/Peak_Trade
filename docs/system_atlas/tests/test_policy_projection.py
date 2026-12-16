@@ -215,11 +215,34 @@ def test_reviewed_development_policies_are_explicit_in_validation_result():
         *PROJECTION["OWNER_ADJUDICATION_DELTAS"],
         *PROJECTION["D01_D02_ADJUDICATION_DELTAS"],
         *PROJECTION["DECISION_ATTRIBUTION_LEARNING_DELTAS"],
+        *PROJECTION["OFFLINE_PROMOTION_EVIDENCE_DELTAS"],
         *PROJECTION["P5_ARTIFACT_ADMISSION_DELTAS"],
         *PROJECTION["P5_BINDING_CONTEXT_ADMISSION_DELTAS"],
     }
     frozen = {row["path"] for row in PROJECTION["load_policies"](ROOT, LAW)}
     assert set(result["development_policy_files"]) == reviewed & frozen
+
+
+@pytest.mark.parametrize("relative", sorted(PROJECTION["OFFLINE_PROMOTION_EVIDENCE_DELTAS"]))
+def test_offline_promotion_rejects_rehashed_source(monkeypatch, relative):
+    source = ROOT / relative
+    binding_path = ROOT / "docs/system_atlas/source/development-binding-v1.json"
+    native = Path.read_bytes
+    changed = native(source) + b"\n# different offline publisher\n"
+    binding = json.loads(native(binding_path))
+    row = next(r for r in binding["files"] if r["path"] == relative)
+    row["sha256"] = hashlib.sha256(changed).hexdigest()
+
+    def read(path):
+        if path == source:
+            return changed
+        if path == binding_path:
+            return json.dumps(binding).encode()
+        return native(path)
+
+    monkeypatch.setattr(Path, "read_bytes", read)
+    with pytest.raises(ValueError, match="POLICY_SOURCE_DRIFT:" + relative):
+        PROJECTION["validate_policy_inventory"](ROOT, LAW)
 
 
 def test_attribution_handoff_has_exact_development_admission_without_runtime_grant():

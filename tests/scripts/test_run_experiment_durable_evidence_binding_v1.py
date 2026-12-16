@@ -32,7 +32,8 @@ _durable_paths: list[Path] = []
 
 
 @pytest.fixture(autouse=True)
-def _allow_tmp_output(monkeypatch: pytest.MonkeyPatch) -> None:
+def _allow_tmp_output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("src.meta.learning_loop.learning_output_v1._CHECKOUT", tmp_path)
     monkeypatch.setattr(
         "src.meta.learning_loop.experiment_durable_evidence_binding_v1.is_under_tmp",
         lambda _path: False,
@@ -82,7 +83,7 @@ def _sample_config(**overrides: Any) -> ExperimentConfig:
 def _write_inputs(tmp_path: Path) -> tuple[Path, Path, Path]:
     manifest_dir = _next_durable_output()
     produce_experiment_identity_manifest_v1(_sample_config(), manifest_dir)
-    ref_path = tmp_path / "experiment_ref.json"
+    ref_path = tmp_path / "reports" / "lineage_refs" / "experiment_ref.json"
     ref_path.parent.mkdir(parents=True, exist_ok=True)
     result = produce_experiment_lineage_ref_v1(manifest_dir=manifest_dir)
     write_experiment_lineage_ref_v1_atomic(result.ref, ref_path)

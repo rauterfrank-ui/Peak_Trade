@@ -104,13 +104,44 @@ def _produce_common_bundle(
     return common_out, offline.comparison_definition_id, result_binding, offline.result_path
 
 
-def _produce_lineage_ref(result_path: Path, durable_root: Path) -> Path:
-    ref_path = durable_root / "lineage_ref.json"
+def _produce_lineage_ref(result_path: Path, durable_root: Path, monkeypatch) -> Path:
+    monkeypatch.setattr("src.meta.learning_loop.learning_output_v1._CHECKOUT", durable_root)
+    ref_path = durable_root / "reports" / "lineage_refs" / "lineage_ref.json"
     produce_comparison_lineage_ref_v1_to_path(
         manifest_dir=result_path.parent,
         output_path=ref_path,
     )
     return ref_path
+
+
+@pytest.mark.parametrize("occupied", [False, True])
+def test_competing_evidence_directory_survives_publication(
+    tmp_path, monkeypatch, ssot_durable_output_dir, occupied
+):
+    from src.meta.learning_loop import comparison_checkpoint_v1 as binding
+
+    common_out, comparison_definition_id, _, _ = _produce_common_bundle(
+        tmp_path, ssot_durable_output_dir
+    )
+    out = _durable_output(tmp_path)
+    original = binding.write_manifest_sha256
+
+    def competing_writer(staging):
+        original(staging)
+        out.mkdir()
+        if occupied:
+            (out / "other").write_bytes(b"retain")
+
+    monkeypatch.setattr(binding, "write_manifest_sha256", competing_writer)
+    with pytest.raises(binding.ComparisonCheckpointError):
+        produce_comparison_checkpoint_v1(
+            common_bundle_dir=common_out,
+            output_dir=out,
+        )
+    if occupied:
+        assert (out / "other").read_bytes() == b"retain"
+    else:
+        assert list(out.iterdir()) == []
 
 
 def test_happy_path_checkpoint_from_verified_common_bundle(
@@ -193,9 +224,11 @@ def test_definition_and_result_binding_refs_verbatim(tmp_path, ssot_durable_outp
     assert index["result_binding_ref"] == common_index["result_binding_ref"]
 
 
-def test_optional_lineage_ref_cross_check_pass(tmp_path, ssot_durable_output_dir) -> None:
+def test_optional_lineage_ref_cross_check_pass(
+    tmp_path, ssot_durable_output_dir, monkeypatch
+) -> None:
     common_out, _, _, result_path = _produce_common_bundle(tmp_path, ssot_durable_output_dir)
-    ref_path = _produce_lineage_ref(result_path, ssot_durable_output_dir)
+    ref_path = _produce_lineage_ref(result_path, ssot_durable_output_dir, monkeypatch)
     out = _durable_output(tmp_path, "with_lineage")
     produce_comparison_checkpoint_v1(
         common_bundle_dir=common_out,
@@ -206,9 +239,11 @@ def test_optional_lineage_ref_cross_check_pass(tmp_path, ssot_durable_output_dir
     assert "lineage_ref_record" in index
 
 
-def test_lineage_ref_id_mismatch_fail_closed(tmp_path, ssot_durable_output_dir) -> None:
+def test_lineage_ref_id_mismatch_fail_closed(
+    tmp_path, ssot_durable_output_dir, monkeypatch
+) -> None:
     common_out, _, _, result_path = _produce_common_bundle(tmp_path, ssot_durable_output_dir)
-    ref_path = _produce_lineage_ref(result_path, ssot_durable_output_dir)
+    ref_path = _produce_lineage_ref(result_path, ssot_durable_output_dir, monkeypatch)
     payload = json.loads(ref_path.read_text(encoding="utf-8"))
     payload["ref_id"] = "00000000-0000-4000-8000-000000000001"
     bad_ref = ssot_durable_output_dir / "bad_lineage_ref.json"
@@ -222,9 +257,11 @@ def test_lineage_ref_id_mismatch_fail_closed(tmp_path, ssot_durable_output_dir) 
         )
 
 
-def test_lineage_ref_digest_mismatch_fail_closed(tmp_path, ssot_durable_output_dir) -> None:
+def test_lineage_ref_digest_mismatch_fail_closed(
+    tmp_path, ssot_durable_output_dir, monkeypatch
+) -> None:
     common_out, _, _, result_path = _produce_common_bundle(tmp_path, ssot_durable_output_dir)
-    ref_path = _produce_lineage_ref(result_path, ssot_durable_output_dir)
+    ref_path = _produce_lineage_ref(result_path, ssot_durable_output_dir, monkeypatch)
     payload = json.loads(ref_path.read_text(encoding="utf-8"))
     payload["digest"] = "0" * 64
     bad_ref = ssot_durable_output_dir / "bad_digest_ref.json"

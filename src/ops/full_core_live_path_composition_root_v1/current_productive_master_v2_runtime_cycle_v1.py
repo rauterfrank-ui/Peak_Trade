@@ -657,6 +657,7 @@ def run_current_productive_master_v2_runtime_cycle_v1(
     occupied_scope_mark: bool = False,
     simulated_entry_sizing: bool = False,
     slot3_demo_card_entry: bool = False,
+    paper_card_entry: bool = False,
 ) -> CurrentProductiveMasterV2CycleResultV1:
     # Candidate admission only. Never turn an occupied-position cycle into a
     # discarded candidate or bypass its existing risk/exit/reconciliation path.
@@ -1362,8 +1363,12 @@ def run_current_productive_master_v2_runtime_cycle_v1(
         )
     from .current_productive_numeric_entry_admission_v1 import (
         prepare_current_productive_numeric_entry_v1,
+        restrict_slot_scenario_entry_v1,
     )
 
+    slot_reasons = ()
+    if paper_card_entry:
+        bind_input, slot_reasons = restrict_slot_scenario_entry_v1(bind_input)
     bind_input, numeric_preview, numeric_admission_reasons = (
         prepare_current_productive_numeric_entry_v1(
             bind_input, replay_runner=run_integrated_offline_trading_logic_replay_v1
@@ -1518,6 +1523,10 @@ def run_current_productive_master_v2_runtime_cycle_v1(
         )
     outcome = str(replay.evidence.decision_outcome or "")
     reasons = tuple(str(x) for x in (replay.fail_reasons or ())) + numeric_admission_reasons
+    if slot_reasons and "trading_gate_blocks_entry" in replay.evidence.reason_codes:
+        reasons += slot_reasons
+    else:
+        slot_reasons = ()
     outgoing_cursor = _outgoing_cursor_from_replay_v1(
         bound_instrument=bound_instrument,
         trading_epoch=trading_epoch,
@@ -1553,7 +1562,7 @@ def run_current_productive_master_v2_runtime_cycle_v1(
         fail_reasons=reasons,
         provenance=CYCLE_OWNER,
         input_digest=input_digest,
-        input_blocker="",
+        input_blocker=",".join(slot_reasons),
         cursor_restore_status=restore.disposition.value,
         outgoing_cursor=outgoing_cursor,
         elementary_direction=elementary_direction,
