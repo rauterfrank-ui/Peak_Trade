@@ -17,6 +17,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List
 
+from src.meta.learning_loop.learning_output_v1 import publish_learning_output
 from src.meta.learning_loop.models import ConfigPatch, PatchStatus
 
 
@@ -129,7 +130,7 @@ def parse_args() -> argparse.Namespace:
         "--output",
         type=Path,
         default=Path("reports/learning_snippets/demo_patches_for_promotion.json"),
-        help="Output JSON path.",
+        help="New .json file below reports/learning_snippets in this checkout. Existing files are never replaced.",
     )
     p.add_argument(
         "--variant",
@@ -152,10 +153,17 @@ def main() -> None:
     patches = build_demo_patches(variant=args.variant, base_confidence=args.confidence)
 
     payload = [_serialize_patch(p) for p in patches]
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
+    try:
+        publish_learning_output(
+            args.output,
+            json.dumps(payload, indent=2, sort_keys=True),
+            manifest=False,
+            suffix=".json",
+        )
+    except ValueError as exc:
+        raise SystemExit(f"[demo_patches] {exc}") from exc
 
-    print(f"[demo_patches] Wrote {len(patches)} patch(es) to {args.output}")
+    print(f"[demo_patches] {len(patches)} patch(es) available at {args.output}")
 
 
 if __name__ == "__main__":
