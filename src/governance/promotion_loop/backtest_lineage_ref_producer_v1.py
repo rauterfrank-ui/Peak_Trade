@@ -18,6 +18,7 @@ from src.meta.learning_loop.contract_safety_v1 import (
     deterministic_json_dumps,
     is_valid_sha256_hex,
 )
+from src.meta.learning_loop.learning_output_v1 import publish_lineage_ref
 
 RUN_SUMMARY_REL_PATH = "run_summary.json"
 BACKTEST_OWNER_DOMAIN = "experiments/tracking"
@@ -169,23 +170,6 @@ def serialize_backtest_lineage_ref_v1(ref: LineageRef) -> str:
     return deterministic_json_dumps(lineage_ref_to_mapping(ref))
 
 
-def _atomic_write_text(path: Path, content: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    try:
-        tmp.write_text(content, encoding="utf-8")
-    except OSError:
-        if tmp.exists():
-            tmp.unlink(missing_ok=True)
-        raise
-    try:
-        tmp.replace(path)
-    except OSError:
-        if tmp.exists():
-            tmp.unlink(missing_ok=True)
-        raise
-
-
 def write_backtest_lineage_ref_v1_atomic(
     ref: LineageRef,
     output_path: Path | str,
@@ -194,10 +178,11 @@ def write_backtest_lineage_ref_v1_atomic(
 ) -> Path:
     """Validate and atomically write a BACKTEST LineageRef JSON file."""
     out = Path(output_path)
-    if fail_closed_if_exists and out.exists():
-        raise BacktestLineageRefProducerError(f"output path already exists (fail-closed): {out}")
     serialized = serialize_backtest_lineage_ref_v1(ref)
-    _atomic_write_text(out, serialized)
+    try:
+        publish_lineage_ref(out, serialized, fail_closed_if_exists=fail_closed_if_exists)
+    except ValueError as exc:
+        raise BacktestLineageRefProducerError(str(exc)) from exc
     return out
 
 

@@ -76,35 +76,55 @@ def publish_learning_output(path: Path, content: str, *, manifest: bool, suffix:
     ):
         raise ValueError(f"Learning output must be a {suffix} file below {root}: {path}")
 
-    body = content.encode("utf-8")
     try:
-        with _directory(target.parent.relative_to(_CHECKOUT)) as parent:
-            try:
-                if _same_file(parent, target.name, body):
-                    return
-                raise ValueError(f"Learning output conflict: {path}")
-            except FileNotFoundError:
-                pass
-            temporary = f".learning-{secrets.token_hex(16)}.tmp"
-            fd = os.open(temporary, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600, dir_fd=parent)
-            try:
-                with os.fdopen(fd, "wb") as stream:
-                    stream.write(body)
-                    stream.flush()
-                    os.fsync(stream.fileno())
-                # Unlike replace(), link() fails if another writer already published.
-                try:
-                    os.link(
-                        temporary,
-                        target.name,
-                        src_dir_fd=parent,
-                        dst_dir_fd=parent,
-                        follow_symlinks=False,
-                    )
-                except FileExistsError:
-                    if not _same_file(parent, target.name, body):
-                        raise ValueError(f"Learning output conflict: {path}") from None
-            finally:
-                os.unlink(temporary, dir_fd=parent)
+        _publish_once(target, content.encode("utf-8"), allow_identical=True)
     except OSError as exc:
         raise ValueError(f"Learning output refused: {path} ({exc.strerror})") from exc
+
+
+def publish_lineage_ref(path: Path, content: str, *, fail_closed_if_exists: bool) -> None:
+    """The legacy opt-out permits byte-identical retries only, never replacement."""
+    target = path.absolute()
+    root = _CHECKOUT / "reports" / "lineage_refs"
+    if not target.is_relative_to(root) or ".." in target.parts or target.suffix != ".json":
+        raise ValueError(f"Expected a JSON file below reports/lineage_refs: {path}")
+    _publish_once(target, content.encode("utf-8"), allow_identical=fail_closed_if_exists is False)
+
+
+def _publish_once(target: Path, body: bytes, *, allow_identical: bool) -> None:
+    with _directory(target.parent.relative_to(_CHECKOUT)) as parent:
+
+        def check_existing() -> None:
+            if not allow_identical:
+                raise ValueError(f"output path already exists (fail-closed): {target}")
+            if not _same_file(parent, target.name, body):
+                raise ValueError(f"Learning output conflict: {target}")
+
+        try:
+            os.stat(target.name, dir_fd=parent, follow_symlinks=False)
+        except FileNotFoundError:
+            pass
+        else:
+            check_existing()
+            return
+
+        temporary = f".learning-{secrets.token_hex(16)}.tmp"
+        fd = os.open(temporary, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600, dir_fd=parent)
+        try:
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(body)
+                stream.flush()
+                os.fsync(stream.fileno())
+            # Unlike replace(), link() fails if another writer already published.
+            try:
+                os.link(
+                    temporary,
+                    target.name,
+                    src_dir_fd=parent,
+                    dst_dir_fd=parent,
+                    follow_symlinks=False,
+                )
+            except FileExistsError:
+                check_existing()
+        finally:
+            os.unlink(temporary, dir_fd=parent)

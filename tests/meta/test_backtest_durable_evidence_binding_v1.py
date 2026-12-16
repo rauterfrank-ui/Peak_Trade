@@ -40,7 +40,8 @@ FIXED_FINISHED = "2025-01-15T10:05:00+00:00"
 
 
 @pytest.fixture(autouse=True)
-def _allow_tmp_output(monkeypatch: pytest.MonkeyPatch) -> None:
+def _allow_tmp_output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("src.meta.learning_loop.learning_output_v1._CHECKOUT", tmp_path)
     monkeypatch.setattr(
         "src.meta.learning_loop.backtest_durable_evidence_binding_v1.is_under_tmp",
         lambda _path: False,
@@ -83,7 +84,7 @@ def _durable_output(tmp_path: Path, name: str = "bundle") -> Path:
 
 def _bind_inputs(tmp_path: Path) -> tuple[Path, Path, Path]:
     run_dir = _write_run_dir(tmp_path)
-    ref_path = tmp_path / "sources" / "backtest_ref.json"
+    ref_path = tmp_path / "reports" / "lineage_refs" / "backtest_ref.json"
     _write_lineage_ref(run_dir, ref_path)
     return run_dir, ref_path, _durable_output(tmp_path)
 
@@ -139,7 +140,7 @@ def test_metrics_present_in_run_summary_but_not_in_index(tmp_path: Path) -> None
         "params": {"fast_period": 10},
     }
     run_dir = _write_run_dir(tmp_path, data, run_dir_name="metrics-run")
-    ref_path = tmp_path / "sources" / "metrics_ref.json"
+    ref_path = tmp_path / "reports" / "lineage_refs" / "metrics_ref.json"
     _write_lineage_ref(run_dir, ref_path)
     out = _durable_output(tmp_path, "metrics-out")
     produce_backtest_durable_evidence_bundle_v1(
@@ -215,7 +216,7 @@ def test_wrong_relation_fail_closed(tmp_path: Path) -> None:
 def test_missing_run_summary_fail_closed(tmp_path: Path) -> None:
     run_dir = tmp_path / "sources" / "empty-run"
     run_dir.mkdir(parents=True)
-    ref_path = tmp_path / "sources" / "orphan_ref.json"
+    ref_path = tmp_path / "reports" / "lineage_refs" / "orphan_ref.json"
     good_dir = _write_run_dir(tmp_path)
     _write_lineage_ref(good_dir, ref_path)
     out = _durable_output(tmp_path, "missing-summary")
@@ -230,7 +231,7 @@ def test_missing_run_summary_fail_closed(tmp_path: Path) -> None:
 def test_non_finished_status_fail_closed(tmp_path: Path) -> None:
     run_dir = _write_run_dir(tmp_path, _minimal_run_summary_data(status="RUNNING"))
     good_dir = _write_run_dir(tmp_path, run_dir_name="good-for-ref")
-    ref_path = tmp_path / "sources" / "running_ref.json"
+    ref_path = tmp_path / "reports" / "lineage_refs" / "running_ref.json"
     _write_lineage_ref(good_dir, ref_path)
     out = _durable_output(tmp_path, "running-out")
     with pytest.raises(BacktestDurableEvidenceBindingError, match="not completed"):
@@ -245,7 +246,7 @@ def test_invalid_run_summary_json_fail_closed(tmp_path: Path) -> None:
     run_dir = tmp_path / "sources" / "bad-json"
     run_dir.mkdir(parents=True)
     (run_dir / RUN_SUMMARY_REL_PATH).write_text("{broken", encoding="utf-8")
-    ref_path = tmp_path / "sources" / "ref.json"
+    ref_path = tmp_path / "reports" / "lineage_refs" / "ref.json"
     good_dir = _write_run_dir(tmp_path, run_dir_name="good-for-ref")
     _write_lineage_ref(good_dir, ref_path)
     out = _durable_output(tmp_path, "bad-json")
