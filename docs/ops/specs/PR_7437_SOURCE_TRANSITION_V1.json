@@ -1,14 +1,15 @@
 {
   "schema": "peaktrade.exact_source_transition.v1",
-  "pull_request": 7709,
-  "candidate_source_commit": "fcfa5835b821df8806a71a29dc3e80ac1ca06eb6",
+  "pull_request": 7711,
+  "candidate_source_commit": "fa88ff3705869c1042024ffd9ed9b64667acf303",
   "runtime_authorization_effect": "NONE",
-  "operating_delta_sha256": "8485aa53d72e2948192d99556346f54fcfa339ed3bc8c6c7f53fa504aeb162c6",
+  "operating_delta_sha256": "87c9ad193f69d583aca82df894696360d85899251ffbd0a9113e64e51329f454",
   "operating_paths": [
     "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
-    "scripts/ops/scheduled_test_slots_v1/__main__.py",
-    "scripts/ops/scheduled_test_slots_v1/host.py",
-    "scripts/ops/scheduled_test_slots_v1/journal.py"
+    "scripts/ops/admit_scheduled_learning_v1.py",
+    "scripts/ops/scheduled_double_play_source_v1.py",
+    "scripts/ops/scheduled_shadow_forecast_v1.py",
+    "src/ops/integrated_paper_shadow_observation_wallclock_session_execution_v1/session_runtime_v1.py"
   ],
   "n1_delta_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "n1_paths": []
