@@ -1469,7 +1469,7 @@
     {
       "path": "docs/ops/specs/DOUBLE_PLAY_ROBUSTNESS_V1.md",
       "before_sha256": null,
-      "sha256": "a5bb045b8a76fd1f04cc803153afd4a03142d5fc35a8b6a85a0c65d9bcfb509e"
+      "sha256": "ff56269d662e541c8a1c89e4415bbd8318f0263032f4122651aa6f397d9d9a7a"
     },
     {
       "path": "docs/ops/specs/ETH_MARK_PILOT_TARGET_BINDING_V1.md",

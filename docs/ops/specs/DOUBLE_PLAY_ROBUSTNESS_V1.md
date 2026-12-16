@@ -53,7 +53,7 @@ belegen einen Prognosevorteil.
    erneut auf Zuordnung geprüft. Je Konto liegen 20 Pflichtprüfungen,
    ein Schutz gegen Aufwertung durch eine Einzelkennzahl und sechs
    zurückgestellte Verfahren vor. Im JSON stehen unter `sessions` je
-   Konto `arms → baseline/candidate → details, observations, sl04, checks`.
+   Konto `arms → baseline oder candidate → details, observations, sl04, checks`.
 4. Erst danach liest [SL05](CANONICAL_COMPARISON_SSOT_V1.md) die beiden
    Belege. Bei `ab25a5a8b` prüft der Vertrag Daten, Aufteilung, Gebühren,
    Slippage, Funding, Risiko, Portfolio, Prüffassung, Kennzahlendefinition,
