@@ -462,7 +462,7 @@ gebuchtes Funding nicht erneut abziehen. Offene Positionen bleiben bewertet.
 Für gebuchte Ersteinstiege verknüpft `entry-schedule.json` die Fälligkeit
 mit den Originalzyklen. Der Forschungsdienst prüft auch nach Abschluss der
 ersten Aufnahme die spätere Fälligkeit. Pro Zielstunde zählt nur der erste
-Einstieg. Das Ergebnis in `entry-<Endzeit>/result.json` ist ein
+Einstieg. Das Ergebnis in `entry-<Endzeit>&#47;result.json` ist ein
 Markpreisvergleich ohne Handelsfreigabe. Die Zeitgrenze bleibt unverändert.
 Bei Paper können Signal und spätere Ausführung unterschiedliche Belege haben.
 Die Rekonstruktion benutzt für den Scope den ursprünglichen blockierten
