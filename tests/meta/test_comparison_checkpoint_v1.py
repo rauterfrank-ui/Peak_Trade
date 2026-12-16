@@ -114,6 +114,36 @@ def _produce_lineage_ref(result_path: Path, durable_root: Path, monkeypatch) -> 
     return ref_path
 
 
+@pytest.mark.parametrize("occupied", [False, True])
+def test_competing_evidence_directory_survives_publication(
+    tmp_path, monkeypatch, ssot_durable_output_dir, occupied
+):
+    from src.meta.learning_loop import comparison_checkpoint_v1 as binding
+
+    common_out, comparison_definition_id, _, _ = _produce_common_bundle(
+        tmp_path, ssot_durable_output_dir
+    )
+    out = _durable_output(tmp_path)
+    original = binding.write_manifest_sha256
+
+    def competing_writer(staging):
+        original(staging)
+        out.mkdir()
+        if occupied:
+            (out / "other").write_bytes(b"retain")
+
+    monkeypatch.setattr(binding, "write_manifest_sha256", competing_writer)
+    with pytest.raises(binding.ComparisonCheckpointError):
+        produce_comparison_checkpoint_v1(
+            common_bundle_dir=common_out,
+            output_dir=out,
+        )
+    if occupied:
+        assert (out / "other").read_bytes() == b"retain"
+    else:
+        assert list(out.iterdir()) == []
+
+
 def test_happy_path_checkpoint_from_verified_common_bundle(
     tmp_path, ssot_durable_output_dir
 ) -> None:
