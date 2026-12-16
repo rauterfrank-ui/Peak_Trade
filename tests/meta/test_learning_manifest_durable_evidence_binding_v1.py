@@ -142,6 +142,38 @@ def sources(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return _sources_dir(tmp_path)
 
 
+@pytest.mark.parametrize("occupied", [False, True])
+def test_competing_evidence_directory_survives_publication(
+    tmp_path, monkeypatch, sources, occupied
+):
+    from src.meta.learning_loop import manifest_durable_evidence_binding_v1 as binding
+
+    config_path = sources / "config.json"
+    lineage_path = tmp_path / "reports/lineage_manifests" / "lineage.json"
+    out = _durable_output(tmp_path)
+    _write_minimal_config_patch(config_path)
+    _write_lineage(lineage_path)
+    original = binding.write_manifest_sha256
+
+    def competing_writer(staging):
+        original(staging)
+        out.mkdir()
+        if occupied:
+            (out / "other").write_bytes(b"retain")
+
+    monkeypatch.setattr(binding, "write_manifest_sha256", competing_writer)
+    with pytest.raises(binding.ManifestDurableEvidenceBindingError):
+        produce_learning_manifest_durable_evidence_bundle_v1(
+            config_patch_manifest_path=config_path,
+            candidate_lineage_manifest_path=lineage_path,
+            output_dir=out,
+        )
+    if occupied:
+        assert (out / "other").read_bytes() == b"retain"
+    else:
+        assert list(out.iterdir()) == []
+
+
 def test_minimal_manifest_pair_binds_successfully(tmp_path: Path, sources: Path) -> None:
     config_path = sources / "config.json"
     lineage_path = tmp_path / "reports/lineage_manifests" / "lineage.json"
