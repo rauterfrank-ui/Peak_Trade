@@ -216,7 +216,23 @@ class ZkpPaperMarketV1:
         if self.funding_selection:
             return self.funding_selection.deadline
         receipt = (self.source_observations or {}).get("funding")
-        return receipt.deadline if isinstance(receipt, FundingPush) else None
+        if isinstance(receipt, FundingPush):
+            return receipt.deadline
+        if (
+            receipt is not None
+            and isinstance(self.slot, RankedPaperSlotV1)
+            and not self.slot.delivery_future
+        ):
+            from datetime import datetime
+
+            # A GET can still expire after admission but before the simulated fill.
+            received = datetime.fromisoformat(
+                receipt.acquired_at_utc.replace("Z", "+00:00")
+            ).timestamp()
+            return min(
+                received + 15, _timestamp(_one(receipt.payload, self.slot.native_id)) / 1000 + 180
+            )
+        return None
 
     def funding_evidence(self):
         return (

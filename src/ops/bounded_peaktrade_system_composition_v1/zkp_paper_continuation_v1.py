@@ -480,6 +480,23 @@ class ZkpPaperContinuationV1:
         cursor = parse_current_productive_sidestate_confirmation_cursor_v1(
             self.episode.binding.current_cursor_publication["outgoing_payload"]
         )
+        if "retry_review" in plan:
+            from .paper_switch_review_v1 import review_pending_switch
+
+            proof = plan["retry_review"]
+            scope = proof["scope"]
+            if (
+                scope["digest"] != plan["scope_digest"]
+                or scope["mark"]["seal_id"] != plan["scope_seal_id"]
+                or scope["mark"]["cycle_id"] != plan["cycle_id"]
+                or not proof["confirmed"]
+                or proof
+                != review_pending_switch(
+                    scope, market, plan["episode_id"], self.episode.identity.position_side
+                )
+            ):
+                raise ValueError("PAPER_RETRY_REPLAY_MISMATCH")
+            _scope_frame(cursor, scope["mark"])
         prepared = PaperReversalPlannerV1(
             accounting, self.budget, self.bound, self.funding_time
         ).prepare(
@@ -674,6 +691,8 @@ class ZkpPaperContinuationV1:
                 or (not self.slot.delivery_future and self._funding_path.exists())
             ):
                 raise ValueError("ZKP_PAPER_REOPEN_REQUIRED")
+            self.retry_review = None
+            self.confirmed_ns = None
             self._recover_required = True
             if market.funding_deadline is not None and clock() > market.funding_deadline:
                 self._recover_required = False
@@ -761,7 +780,27 @@ class ZkpPaperContinuationV1:
             if waiting is not None:
                 return waiting
         if mark and mark.get("pending_reversal_episode_id") == self.episode.identity.episode_id:
-            return self._reverse(scope, raw, market, clock)
+            review = None
+            if ranked_book_required_v1(self.slot):
+                from .paper_switch_review_v1 import review_pending_switch
+
+                try:
+                    review = review_pending_switch(
+                        scope,
+                        market,
+                        self.episode.identity.episode_id,
+                        self.episode.identity.position_side,
+                    )
+                except (ValueError, KeyError, TypeError, ArithmeticError, IndexError):
+                    return dict(status="SCOPE_RECHECK", reason="PAPER_RETRY_UNPROVEN")
+                self.retry_review = review
+                if not review["confirmed"]:
+                    return dict(
+                        status="SCOPE_RECHECK",
+                        reason="PAPER_RETRY_SWITCH_REVERSED",
+                        episode_id=self.episode.identity.episode_id,
+                    )
+            return self._reverse(scope, raw, market, clock, review=review)
 
         producer = self._producer(market)
         if producer is None:
@@ -855,7 +894,7 @@ class ZkpPaperContinuationV1:
             writer.observe(self, market, cycle)
         return cycle
 
-    def _reverse(self, scope, raw, market, clock):
+    def _reverse(self, scope, raw, market, clock, *, review=None):
         require_current_cursor_continuity_v1(
             episode=self.episode, incoming=raw, store_root=self.cursor_root
         )
@@ -897,6 +936,7 @@ class ZkpPaperContinuationV1:
             "episode_id": self.episode.identity.episode_id,
             "binding_digest": self.bound.selection_integrity_digest,
             "scope_digest": scope["digest"],
+            **({"retry_review": review} if review is not None else {}),
             "scope_seal_id": mark["seal_id"],
             "cycle_id": mark["cycle_id"],
             "decision_id": parent["decision_id"],
@@ -935,6 +975,7 @@ class ZkpPaperContinuationV1:
                 )
         immutable_json_v1(self._booking_path, record)
         result = self._publish_booking(_read(self._booking_path))
+        self.confirmed_ns, confirmed_mono_ns = time_ns(), monotonic_ns()
         directory = None
         if self.slot.native_id == UP_PAPER_SLOT.native_id and not isinstance(
             self.slot, IndependentSlot5PaperV1
@@ -947,7 +988,7 @@ class ZkpPaperContinuationV1:
         ):
             directory = self.root / "confirmations"
         if directory:
-            confirmed_ns, confirmed_mono_ns = time_ns(), monotonic_ns()
+            confirmed_ns = self.confirmed_ns
             # New bookings only. Recovery can republish an old fill at a later time.
             try:
                 immutable_json_v1(

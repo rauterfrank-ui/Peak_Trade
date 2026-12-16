@@ -490,3 +490,10 @@ def test_scheduled_primary_funding(local, monkeypatch, mode):
     from tests.ops.test_scheduled_funding_source_v1 import assert_paper
 
     assert_paper(local, monkeypatch, sys.modules[__name__], mode)
+
+
+def test_reconnect_after_failed_ack(local, monkeypatch):
+    import sys
+    from tests.ops.test_paper_market_supply_v1 import assert_reconnect
+
+    assert_reconnect(local, monkeypatch, sys.modules[__name__])

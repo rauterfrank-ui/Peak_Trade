@@ -78,6 +78,20 @@ def test_slot2_switch_on_settlement_packet_after_readback(
         pending = read_occupied_scope_mark_snapshot_v1(resumed.cursor_root)
         assert pending["mark"]["pending_reversal_episode_id"] == first["episode_id"]
         resumed = readback()
+        # The spread/age gate may have cleared after a rebound. A pending
+        # signal cannot fill simply because the new book is executable.
+        bounce = packet(
+            32,
+            price=Decimal(str(before["snapshot"]["running_reference"]["reference_price_r_t"])),
+            depth=1000,
+            settled_rate="0.0012",
+        )
+        refused = apply(resumed, bounce)
+        assert refused["reason"] == "PAPER_RETRY_SWITCH_REVERSED"
+        assert not resumed.retry_review["confirmed"]
+        assert not list((root / "reversals").glob("*.json"))
+        assert read_occupied_scope_mark_snapshot_v1(resumed.cursor_root) == pending
+        resumed = readback()
         execution = packet(34, price=switch_price, depth=1000, settled_rate="0.0012")
     reversal = apply(resumed, execution, delay=0.09)
     assert reversal["fill"]["event_time_unix"] == execution.observed_unix + 0.09
@@ -92,6 +106,8 @@ def test_slot2_switch_on_settlement_packet_after_readback(
     assert scope["mark"]["switch_condition_met"]
     if expired:
         assert scope["digest"] == pending["digest"]
+        assert resumed.retry_review["confirmed"]
+        assert resumed.confirmed_ns > 0
     assert scope["mark"]["position_episode_id"] == first["episode_id"]
 
     again = readback()
