@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import argparse
 from decimal import Decimal, DecimalException
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import ExitStack
 from functools import partial
 from hashlib import sha256
@@ -89,6 +89,12 @@ def _requires_entry_card(slot, assignment, root):
 
 
 def _next_poll_delay(slot, *, captured, elapsed, occupied=False):
+    if ranked_book_required_v1(slot):
+        # Two independent readers share IP quotas for tiers and index tickers.
+        # Pace complete acquisitions start-to-start, without a post-error sleep.
+        if elapsed is None:
+            return 0.0
+        return max(0.0, (0.7 if captured else 0.9) - elapsed)
     if elapsed is None and (occupied or slot.native_id in _CARD_ENTRY_NATIVE_IDS):
         return 0.0  # Read the first post-restart market immediately.
     if occupied or (standalone_paper_rules_v1(slot) and slot.native_id == UP_PAPER_SLOT.native_id):
@@ -147,6 +153,16 @@ def _paper_slot_from_config(config, *, resume=False):
 
 
 def _capture(policy, *, label, output=None, bound=None, slot=ZKP_PAPER_SLOT, funding_reader=None):
+    if (
+        bound is None
+        and output is not None
+        and output.parent.name == "public"
+        and ranked_book_required_v1(slot)
+    ):
+        # After the separate opening capture 0, including while awaiting first entry.
+        with ExitStack() as stack:
+            packet = _occupied_market_reader(stack, policy, slot, funding_reader=funding_reader)
+            return packet(label=label, output=output)
     transport = FullCoreProductiveReadOnlyGetTransportV1(
         timeout_seconds=6,
         max_request_count=(
@@ -184,8 +200,9 @@ def _occupied_market_reader(
     history = tuple(name for name in history if name in queries)
     latest = ("book", "mark")
     context = tuple(name for name in queries if name not in (*history, *latest))
+    ranked = ranked_book_required_v1(slot)
     worker = stack.enter_context(
-        ThreadPoolExecutor(max_workers=1, thread_name_prefix="paper-market")
+        ThreadPoolExecutor(max_workers=6 if ranked else 1, thread_name_prefix="paper-market")
     )
 
     def capture(*, label, output, previous_market=None):
@@ -193,14 +210,25 @@ def _occupied_market_reader(
         with retain_public_paper_sources_v1(output) as retain:
 
             def read(names):
+                recorded = {}
+
                 def archive(name, receipt, body):
                     # Each branch owns distinct response names. Join both before
                     # closing the archive or reading the final book and mark.
+                    if name == "funding" and ranked and hasattr(funding_reader, "late_push"):
+                        late = funding_reader.late_push(label, clock, receipt, body)
+                        if late is not None:
+                            with retain_public_paper_sources_v1(output / "stale-get") as rejected:
+                                rejected(name, receipt, body)
+                            receipt, body = late
                     retain(name, receipt, body)
+                    recorded[name] = receipt
                     bodies[name] = body
 
-                transport = transport_factory(timeout_seconds=6, max_request_count=len(names))
-                return collect_public_paper_sources_v1(
+                transport = transport_factory(
+                    timeout_seconds=0.8 if ranked else 6, max_request_count=len(names)
+                )
+                collected = collect_public_paper_sources_v1(
                     transport,
                     queries={k: queries[k] for k in names},
                     capture_id=label,
@@ -208,13 +236,32 @@ def _occupied_market_reader(
                     funding_reader=funding_reader,
                     clock=clock,
                 )
+                if collected.keys() != recorded.keys():
+                    raise ValueError("PAPER_ORIGINAL_PUBLIC_BODIES_REQUIRED")
+                return recorded
 
-            pending = worker.submit(read, history)
-            try:
-                observations.update(read(context))
-            finally:
-                observations.update(pending.result())
-            observations.update(read(latest))
+            if ranked:
+                # A worker owns one transport and its sink. Drain every writer even
+                # on errors before closing receipts or reading the execution quote.
+                def parallel(names):
+                    futures = []
+                    try:
+                        for name in names:
+                            futures.append(worker.submit(read, (name,)))
+                    finally:
+                        wait(futures)
+                    for future in futures:
+                        observations.update(future.result())
+
+                parallel((*history, *context))
+                parallel(latest)
+            else:
+                pending = worker.submit(read, history)
+                try:
+                    observations.update(read(context))
+                finally:
+                    observations.update(pending.result())
+                observations.update(read(latest))
         if bodies.keys() != queries.keys():
             raise ValueError("PAPER_ORIGINAL_PUBLIC_BODIES_REQUIRED")
         return bind_zkp_paper_market_v1(
@@ -228,10 +275,19 @@ def _occupied_market_reader(
         )
 
     if ranked_book_required_v1(slot) and not slot.delivery_future:
+        from collections import deque
+
+        recent = deque(maxlen=3)
 
         def scope_capture(*, label, output):
+            # Two index queries per full packet plus at most three gap samples
+            # in two seconds per Paper reader. Reserve the full-packet budget.
+            now = monotonic()
+            if len(recent) == recent.maxlen and now - recent[0] < 2.1:
+                return False
+            recent.append(now)
             # No account, book, funding, order or P5 writer in this reader.
-            transport = transport_factory(timeout_seconds=1, max_request_count=2)
+            transport = transport_factory(timeout_seconds=0.25, max_request_count=2)
             with retain_public_paper_sources_v1(output) as retain:
                 collect_public_paper_sources_v1(
                     transport,
@@ -496,7 +552,9 @@ def _watch_slot2_interval(host, capture, candles, until, active):
         poll = uuid4().hex
         folder = host.root / "scope-inputs" / poll
         try:
-            capture(label=f"{host.root.name}:{poll}", output=folder)
+            if capture(label=f"{host.root.name}:{poll}", output=folder) is False:
+                sleep(max(0, until - monotonic()))
+                return
         except (OSError, ValueError, TypeError, KeyError, DecimalException) as exc:
             immutable_json_v1(folder / "blocked.json", {"reason": str(exc)})
             if active():
@@ -577,9 +635,15 @@ def _drive_window(
             five_fresh(market, now)
         return now
 
+    from scripts.ops.paper_market_timing_v1 import record
+
+    timed = ranked_book_required_v1(session.slot)
+    start_ns = None
+    acquired_ns = perf_counter_ns()
     poll_started = monotonic() if market is not None else None
     while active():
         if market is not None:
+            episode = occupied.episode.identity.episode_id if occupied else None
             binding = {}
             if folder is None and initial_funding is not None:
                 from src.ops.bounded_peaktrade_system_composition_v1.slot2_paper_initial_funding_v1 import (
@@ -599,7 +663,14 @@ def _drive_window(
                 card_start = (
                     perf_counter_ns() if os.environ.get("PEAK_TRADE_NONLIVE_TIMING_DIR") else None
                 )
-                current_card = cards.update_v1(market, now=fill_clock())
+                card_clock = fill_clock()
+                if (
+                    timed
+                    and market.funding_deadline is not None
+                    and card_clock > market.funding_deadline
+                ):
+                    raise ValueError("PAPER_FUNDING_EXPIRED_AT_CARD")
+                current_card = cards.update_v1(market, now=card_clock)
                 card_times = (card_start, perf_counter_ns()) if card_start is not None else None
                 review = None
                 opening_kwargs = {}
@@ -669,6 +740,19 @@ def _drive_window(
             except (ValueError, TypeError, KeyError, DecimalException) as exc:
                 cards.unavailable_v1(exc, now=time())
                 result = {"status": "BLOCKED", "reason": str(exc), **binding}
+            if timed:
+                record(
+                    root,
+                    session.slot,
+                    folder,
+                    occupied,
+                    episode,
+                    market,
+                    result,
+                    start_ns,
+                    acquired_ns,
+                    time(),
+                )
             result_path = root / "initial-result.json" if folder is None else folder / "result.json"
             immutable_json_v1(result_path, result)
             if binding and result_path.read_bytes() != canonical_bytes_v1(result):
@@ -709,6 +793,7 @@ def _drive_window(
         if not active():
             break
         poll_started = monotonic()
+        start_ns = perf_counter_ns()
         poll = uuid4().hex
         folder = root / "public" / poll
         try:
@@ -718,7 +803,9 @@ def _drive_window(
                 )
             else:
                 market = capture(policy, label=f"{root.name}:{poll}", output=folder)
+            acquired_ns = perf_counter_ns()
         except (OSError, ValueError, TypeError, KeyError, DecimalException) as exc:
+            acquired_ns = perf_counter_ns()
             previous = cards.market
             cards.unavailable_v1(exc, now=time())
             from src.ops.bounded_peaktrade_system_composition_v1.slot2_paper_funding_v1 import (
@@ -729,6 +816,20 @@ def _drive_window(
             if isinstance(exc, FundingAdmissionError):
                 blocked["funding_comparison"] = exc.comparison
             immutable_json_v1(folder / "blocked.json", blocked)
+            if timed:
+                episode = occupied.episode.identity.episode_id if occupied else None
+                record(
+                    root,
+                    session.slot,
+                    folder,
+                    occupied,
+                    episode,
+                    None,
+                    blocked,
+                    start_ns,
+                    acquired_ns,
+                    time(),
+                )
             if (
                 watches_slot2(occupied)
                 and active()
@@ -1198,6 +1299,11 @@ def main(argv=None, *, slot2_only=False, standalone_lane=None):
                     )
                     if hints is not None:
                         funding_reader = ObservedReader(funding_reader, hints)
+                if hasattr(funding_reader, "current_push"):
+                    from scripts.ops.paper_funding_session_v1 import PaperFundingSession
+
+                    funding_reader = PaperFundingSession(funding_reader, ranked_config)
+                    resources.callback(funding_reader.close)
                 capture = partial(capture, funding_reader=funding_reader)
             occupied_capture = _occupied_market_reader(
                 resources, policy, slot, funding_reader=funding_reader

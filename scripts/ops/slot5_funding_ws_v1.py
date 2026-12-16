@@ -375,9 +375,11 @@ class FundingHints:
                 return
             self._accept(ack, time_ns())
             sock.settimeout(1)
-            last = monotonic()
+            last = last_event = monotonic()
             ping = False
             while not self.stop.is_set():
+                if self.scope["phase"] != "prepare" and monotonic() - last_event > 120:
+                    raise ValueError("SLOT5_WS_DATA_TIMEOUT")
                 self._drain()
                 try:
                     raw = sock.recv()
@@ -393,12 +395,18 @@ class FundingHints:
                     break
                 last = monotonic()
                 if raw != "pong":
+                    before = self.high
                     self._push(raw, received)
+                    if self.high > before:
+                        last_event = monotonic()
                 ping = False
         except (Exception, SystemExit) as exc:
             # No exception from this optional transport can grant an extra GET.
             if not self.stop.is_set():
-                self.failure = type(exc).__name__
+                reason = str(exc)
+                self.failure = (
+                    reason if re.fullmatch(r"SLOT5_WS_[A-Z_]+", reason) else type(exc).__name__
+                )
         finally:
             self.stop.set()
             with self.lock:

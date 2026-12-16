@@ -468,3 +468,46 @@ Bei Paper können Signal und spätere Ausführung unterschiedliche Belege haben.
 Die Rekonstruktion benutzt für den Scope den ursprünglichen blockierten
 Markt und für die Buchung das tatsächlich genutzte Orderbuch. Eine belegte
 Funding-Auswahl wird erneut mit dem zuständigen Prüfer validiert.
+
+## Marktversorgung und vorgemerkte Wechsel in Paper 2 und 5
+
+Nach der eigenständigen Aufnahme 0 sammelt der [Paper-Treiber](../../../scripts/ops/run_zkp_lane1_paper_v1.py)
+bei den beiden gerankten Paper-Slots bis zu sechs unabhängige Quellen parallel.
+Er wartet auf alle Schreiber, bevor er Buch und Mark parallel liest. Vollständige
+Pakete starten frühestens nach 700 ms, nach einer abgelehnten Erfassung nach
+900 ms, jeweils ab Abrufstart. Die zusätzliche Scope-Beobachtung bei
+Funding-Lücken bleibt ohne Ausführungsrecht und ist auf drei Paare je 2,1 s
+begrenzt. Ein langsames Netzwerk kann die Abstände verlängern.
+
+Die [Sitzungsverwaltung](../../../scripts/ops/paper_funding_session_v1.py) prüft
+nach einem Abbruch das Journal und dieselbe Zuordnung erneut. Auch 120 s
+ohne fortschreitenden Funding-Zeitstempel beenden die laufende Verbindung.
+Der Neuaufbau erhält ein eigenes Abo. Wiederholte Fehlversuche werden bis
+auf 30 s Abstand begrenzt. Ein erneuter Zeitstempel einer alten Generation
+frischt den Empfang nicht auf. Bei einer während des normalen GET eintreffenden
+gültigen Meldung darf diese eine nachweislich überalterte Antwort vor dem
+neuen Buch ersetzen. Dann liegen die abgewiesenen Originale im Unterordner
+`stale-get`. Es gibt keinen zusätzlichen Startversuch. Die Zeitgrenzen
+gelten auch für die Entscheidung und den simulierten Fill.
+
+Die [Wechselprüfung](../../../src/ops/bounded_peaktrade_system_composition_v1/paper_switch_review_v1.py)
+rekonstruiert aus der ursprünglichen Gegenbewegung und dem Referenzreset den
+vorherigen Extremwert. Sie prüft mit aktueller finalisierter G17-Historie und
+neuem Mark erneut L8 bis L10. Eine nicht mehr bestätigte Richtung oder ein
+fehlender Beleg führt zu `SCOPE_RECHECK`. Der bestehende Scope-Abgleich hat
+weiterhin Vorrang. Nur der ursprüngliche Owner kann nach bestandenen Prüfungen
+den Wechsel buchen. Die erneute Prüfung bleibt im Plan gebunden und wird beim
+Rücklesen nachgerechnet. Kein zusätzlicher Richtungsentscheid oder DDO-Eintrag.
+
+Für jeden vollständigen Versuch im öffentlichen Marktarchiv den
+[Zeitbeleg](../../../scripts/ops/paper_market_timing_v1.py) `market-timing.json`
+mit Abruf und Ergebnis abgleichen. Aufnahme 0 hat `initial-market-timing.json`
+ohne Dauer der vorangehenden Vorbereitung. Bei einem Fehler den Sperrgrund
+prüfen. Die Zeit bis zur Bestätigung des ersten Fills ist eine obere Grenze.
+Bei Wechseln gilt die Zeit nach dem Buchungs-Readback. Originalsignal, letzte
+Markaufnahme und Orderbuch haben getrennte Uhren. Lokale Dauern stammen aus
+der monotonen Uhr. Ereignisabstände über Geräte hinweg erfordern synchronisierte
+Uhren. Fehlende Zeitbelege separat zählen. Für jede Sitzung die Abdeckung,
+p50, p95, p99 und Maximum einschließlich der Sperren berichten. Der Diagnosewert
+für das Minutenvolumen stammt allein aus der finalen Handelskerze. Er verändert
+die Auswahl und die Entscheidungseingaben nicht.
