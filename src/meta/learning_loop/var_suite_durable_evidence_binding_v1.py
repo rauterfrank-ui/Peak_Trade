@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
 
+from src.meta.learning_loop.evidence_output_v1 import stage_evidence
 from scripts.ops.primary_evidence_retention_v0 import (
     is_under_tmp,
     verify_manifest_sha256,
@@ -367,11 +368,6 @@ def _staging_dir_for(output_dir: Path) -> Path:
     return output_dir.parent / f"{STAGING_DIRNAME_PREFIX}{token}"
 
 
-def _cleanup_staging(staging: Path) -> None:
-    if staging.exists():
-        shutil.rmtree(staging)
-
-
 def produce_var_suite_durable_evidence_bundle_v1(
     *,
     report_dir: Path | str,
@@ -403,12 +399,7 @@ def produce_var_suite_durable_evidence_bundle_v1(
         _validate_bundle_relative_path(rel)
 
     staging = _staging_dir_for(final_dir)
-    if staging.exists():
-        raise VarSuiteDurableEvidenceBindingError(f"staging directory collision: {staging}")
-
-    try:
-        staging.mkdir(parents=True, exist_ok=False)
-
+    with stage_evidence(staging, final_dir, VarSuiteDurableEvidenceBindingError) as publish:
         report_dest = staging / SUITE_REPORT_ARTIFACT_REL
         ref_dest = staging / LINEAGE_REF_ARTIFACT_REL
         report_digest = _copy_byte_identical(report_path, report_dest)
@@ -442,18 +433,13 @@ def produce_var_suite_durable_evidence_bundle_v1(
                 f"MANIFEST.sha256 verification failed before publish: {msg}"
             )
 
-        staging.replace(final_dir)
+        publish()
 
         ok, msg = verify_manifest_sha256(final_dir)
         if not ok:
             raise VarSuiteDurableEvidenceBindingError(
                 f"MANIFEST.sha256 verification failed after publish: {msg}"
             )
-    except Exception:
-        _cleanup_staging(staging)
-        if final_dir.exists():
-            shutil.rmtree(final_dir)
-        raise
 
     return VarSuiteDurableEvidenceBindingResult(
         output_dir=final_dir,

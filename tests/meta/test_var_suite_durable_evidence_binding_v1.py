@@ -83,6 +83,32 @@ def _bind_inputs(tmp_path: Path) -> tuple[Path, Path, Path]:
     return report_dir, ref_path, _durable_output(tmp_path)
 
 
+@pytest.mark.parametrize("occupied", [False, True])
+def test_competing_evidence_directory_survives_publication(tmp_path, monkeypatch, occupied):
+    from src.meta.learning_loop import var_suite_durable_evidence_binding_v1 as binding
+
+    report_dir, ref_path, out = _bind_inputs(tmp_path)
+    original = binding.write_manifest_sha256
+
+    def competing_writer(staging):
+        original(staging)
+        out.mkdir()
+        if occupied:
+            (out / "other").write_bytes(b"retain")
+
+    monkeypatch.setattr(binding, "write_manifest_sha256", competing_writer)
+    with pytest.raises(binding.VarSuiteDurableEvidenceBindingError):
+        produce_var_suite_durable_evidence_bundle_v1(
+            report_dir=report_dir,
+            var_suite_lineage_ref_path=ref_path,
+            output_dir=out,
+        )
+    if occupied:
+        assert (out / "other").read_bytes() == b"retain"
+    else:
+        assert list(out.iterdir()) == []
+
+
 def test_happy_path_binds_successfully(tmp_path: Path) -> None:
     report_dir, ref_path, out = _bind_inputs(tmp_path)
     result = produce_var_suite_durable_evidence_bundle_v1(
