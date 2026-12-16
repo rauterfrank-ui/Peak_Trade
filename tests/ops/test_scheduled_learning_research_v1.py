@@ -125,6 +125,33 @@ def test_native_research(case, monkeypatch, slot, btc):
     assert spread["disposition"] == (
         "REJECTED_REALITY_GAP" if slot in (1, 2) else "WITHIN_THRESHOLD"
     )
+    decision = result["research_decision"]
+    assert decision["authority"] == "NONE"
+    assert decision["action"] == "HOLD"
+    assert decision["productive_apply_authorized"] is decision["economic_acceptance"] is False
+    assert decision["system_receipt"] == chain["evaluation"]["receipt_id"]
+    assert decision["economic_status"] == "BLOCKED"
+    assert decision["learning_digest"] == chain["learning_digest"]
+    assert decision["slot"] == slot
+    assert len(decision["trials"]) == 3
+    assert len({trial["window"] for trial in decision["trials"]}) == 1
+    for trial, original in zip(decision["trials"], chain["research_panel"]["trials"], strict=True):
+        assert trial["experiment_id"] == original["experiment_id"]
+        assert trial["status"] == "HOLD_RESEARCH"
+        assert trial["next_question"] == "REVIEW_MISSING_EVIDENCE"
+        assert "WALK_FORWARD" in trial["open_tests"]
+        assert not trial["failed_tests"]
+    refusals = decision["retest_feedback"]
+    if slot in (1, 2):
+        (refusal,) = refusals
+        assert refusal["stage"] == "FOLLOW_UP"
+        assert refusal["status"] == "REJECTED_DUPLICATE_WITHOUT_RETEST"
+        assert refusal["prior_artifact"] == chain["measurements"][1]["artifact_id"]
+        assert refusal["failure_ids"] == spread["failure_ids"]
+        assert refusal["measured_instead"] == chain["measurements"][2]["experiment_id"]
+        assert refusal["new_market_observations"] == 0
+    else:
+        assert not refusals
     from src.experiments import research_public_spread_return_v1 as public
 
     monkeypatch.setattr(public, "_fetch_quote", lambda *_: pytest.fail("duplicate observation"))

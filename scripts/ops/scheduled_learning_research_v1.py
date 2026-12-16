@@ -450,6 +450,9 @@ def _research(
             == dict(value=m["simulated_net_pnl"], currency=m["currency"]),
             "PAPER_RESEARCH_MEASUREMENT_CHANGED",
         )
+    from src.experiments.scheduled_research_decision_v1 import research_decision
+
+    decision = research_decision(work, chain, timing)
     publish_v1(work / "chain.json", chain)
     from src.experiments.scheduled_candidate_shadow_v1 import finish_if_due
 
@@ -457,6 +460,7 @@ def _research(
         finish_if_due(work, chain)
     return dict(
         status="RESEARCH_VERIFIED",
+        research_decision=decision,
         learning_digest=key,
         core_observation=core_ref,
         mechanism=chain["status"],
