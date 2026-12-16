@@ -1437,6 +1437,11 @@
       "sha256": "065cab1e6f1da589c72176aa2dd8bae5c49efe62830f318c76a39ad14fae9b1e"
     },
     {
+      "path": "docs/ops/specs/DOUBLE_PLAY_COMPARISON_V1.md",
+      "before_sha256": null,
+      "sha256": "052f8d67c77d955bee53c85026c61f8cf7ee862f2b6c3a44fee8f989121a5c75"
+    },
+    {
       "path": "docs/ops/specs/DOUBLE_PLAY_MEASUREMENT_PLAN_V1.md",
       "before_sha256": null,
       "sha256": "324a0ac939f66ef824b81111030fccb5c7847ac98d6348043acdd9ca9cc25468"
@@ -1649,7 +1654,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "616c5bed2196869d960da15bedb138e5f54bcae34c622000f4027718be89b60c"
+      "sha256": "3dca9717a618d704b018c992145bd017fe0099f0ab2826cb0eebd4ac7fb0f548"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2400,6 +2405,11 @@
       "path": "scripts/ops/prepare_bounded_paper_start_v1.py",
       "before_sha256": null,
       "sha256": "fb9c93b4e003b5517a60c94dcc2d87f6381aa699ddd5fd0c58d95b1629d7bf79"
+    },
+    {
+      "path": "scripts/ops/prepare_double_play_comparison_v1.py",
+      "before_sha256": null,
+      "sha256": "39282f3d15db7f09b5cccc913ad225c763e726e78ae10f4d84aaad470ae1b2b4"
     },
     {
       "path": "scripts/ops/prepare_double_play_measurement_plan_v1.py",
@@ -3260,6 +3270,11 @@
       "path": "src/experiments/canonical_unified_blueprint_mi_crossing_bounded_multi_cycle_offline_replay_v1.py",
       "before_sha256": "2b52a395e159c6812fec59eb2eb309cb95560b335047fa19991d7e85c16554e0",
       "sha256": "d5bf8346e0bfddb747afd8fd2ab884d866a85eac96a9bfedc31bc6abb37e8eed"
+    },
+    {
+      "path": "src/experiments/double_play_comparison_v1.py",
+      "before_sha256": null,
+      "sha256": "dbf72c57536210533599b6addef442035620e214f7f6b701a11d9461179253f9"
     },
     {
       "path": "src/experiments/double_play_measurement_plan_v1.py",
@@ -7840,6 +7855,11 @@
       "path": "tests/ops/test_docs_reference_targets_resolution_v1.py",
       "before_sha256": null,
       "sha256": "32ab220f92dc7a279c3ac4b04e3271662b4eddbfd15e8de492d6e5f125c9965d"
+    },
+    {
+      "path": "tests/ops/test_double_play_comparison_v1.py",
+      "before_sha256": null,
+      "sha256": "beeb9b99f8910f2c59ad9196ec90b87014720e50a04363676b4e8f73978a5803"
     },
     {
       "path": "tests/ops/test_double_play_measurement_plan_v1.py",
