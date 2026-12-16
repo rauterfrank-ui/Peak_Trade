@@ -456,6 +456,10 @@ def drive(
             )
             clean_revision(run.sha)
             preflight()
+            if run.manual:
+                from .manual import before_start
+
+                before_start(journal, run, host)
             digest = binding["profile_digest"]
             now = binding["dispatch_at"]
             command = ["resume", "--run-root", root]
@@ -468,6 +472,10 @@ def drive(
                 journal.change(run, slot, state, "EXPIRED")
                 return "EXPIRED"
             require(isinstance(host, Host), "LOCAL_HOST_REQUIRED")
+            if run.manual:
+                from .manual import before_start
+
+                before_start(journal, run, host)
             preflight()
             try:
                 require_nonlive_write_paths_v1(
@@ -509,6 +517,8 @@ def drive(
                 command, digest = prepare(slot, root, cfg, sources, host, lock)
                 clean_revision(run.sha)
                 require(selection(run, slot, sources) == cfg, "N5_CHANGED_DURING_PREPARATION")
+                if run.manual:
+                    before_start(journal, run, host)
                 now = time.time()
                 require(run.created <= now < deadline, "TEST_START_WINDOW_ENDED")
             except SystemExit:

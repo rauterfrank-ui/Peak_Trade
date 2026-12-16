@@ -1,4 +1,4 @@
-# Vier Einzelaufträge aus dem GitHub-Zeitplan
+# Vier Einzelaufträge per Zeitplan oder lokalem Zwischenstart
 
 Der lokale Empfänger verwendet den erfolgreichen Abschluss von
 [Scheduled independent offline research](../../../.github/workflows/scheduled-offline-research.yml)
@@ -7,7 +7,7 @@ keine der vier Testsitzungen und liest keine ihrer Ergebnisse. Der Empfänger
 holt ausschließlich Metadaten über die GitHub-API. Kein Artefakt, Instrument,
 Kommando oder Freigabewert aus GitHub wird an einen Starter übergeben.
 
-## Zuordnung und Grenzen
+## GitHub-Quelle und gemeinsame Slotgrenzen
 
 Nur [rauterfrank-ui/Peak_Trade](https://github.com/rauterfrank-ui/Peak_Trade), Workflow-ID `434233593`, der gebundene Workflowpfad,
 `schedule`, `main`, abgeschlossen und erfolgreich. Der lokale saubere Checkout, die
@@ -54,6 +54,41 @@ des Repos und der drei Quellverzeichnisse auf einem lokalen Dateisystem mit SQLi
 und POSIX-Dateisperren. Keine zweite Initialisierung auf einem anderen Host
 oder mit einem anderen Verzeichnis für dieselbe Serie. Es gibt keine verteilte
 Sperre. Der Empfänger installiert keinen Dienst. Für GitHub genügt lesender Zugriff.
+
+## Manueller Zwischenstart am eingerichteten Empfänger
+
+Die [lokale Anforderung](../../../scripts/ops/scheduled_test_slots_v1/manual.py)
+nutzt den eingerichteten Empfänger mit einer Stunde Startfrist. Zuerst aus dem
+freigegebenen, sauberen Main-Checkout eine **lesende Vorschau** aufrufen.
+
+```sh
+./scripts/pt -m scripts.ops.scheduled_test_slots_v1.manual --approved-sha "$SHA" --operator "$OPERATOR" --freigabe-identitaet "$APPROVAL" --request-key "$KEY"
+```
+
+`PREVIEW_ONLY` reserviert keinen Platz und schreibt keinen Auftrag. Für eine
+ausdrücklich freigegebene Serie denselben Aufruf um `--start` ergänzen.
+Der Schlüssel besteht aus 8 bis 64 ASCII-Zeichen, beginnt mit einem Buchstaben
+oder einer Ziffer und darf zusätzlich Punkt, Unterstrich und Bindestrich enthalten.
+Für Wiederholungen denselben Schlüssel und dieselbe Revision verwenden.
+`EXISTING` zeigt den vorhandenen Auftrag mit ursprünglicher Frist an.
+`QUEUED` bestätigt die gemeinsame Speicherung von Beleg und vier Aufträgen.
+Erst der Empfänger beschafft die Eingaben über seinen üblichen N5-Pfad und
+prüft die Quelle vor der Übergabe erneut. Das Ergebnis jedes Slots einzeln prüfen.
+
+Der lokale Beleg bindet Schlüssel, Erstellungszeit, Checkout-Revision, Empfänger,
+Freigabeangaben und Umfang. Die Quelle heißt `local_test_request.v1`, ihre
+numerische ID liegt ab 2^52 und unter 2^53. Die Sitzungsnamen bleiben kompatibel
+mit Funding und Lernaufnahme. GitHub akzeptiert als Zeitsignal weiterhin nur
+den Zeitplan. Testnet-Slot 3 bleibt separat. Rotation und Funding gelten unverändert.
+
+Ein neuer Auftrag erfordert einen aktuellen Empfängerstatus (`POLL_OK`, maximal
+180 Sekunden alt), einen freien Empfänger ohne ungeklärten Start, die lokale
+Freigabekombination und bestandene Stoppprüfungen. Eine Pause des Empfangs oder
+der Lernaufnahme sperrt den Zwischenstart. Von 13:23 UTC bis vor 17:23 UTC
+ist die Anforderung gesperrt. Das hält eine Stunde Startfrist und zwei Stunden
+Laufzeit vor dem täglichen Termin um 16:23 UTC sowie die anschließende Startfrist
+frei. GitHub kann einen Zeitplan verspätet ausführen. Die Slotsperren und die
+Prüfung der tatsächlichen Belegung bleiben maßgeblich.
 
 ## Bedienung
 

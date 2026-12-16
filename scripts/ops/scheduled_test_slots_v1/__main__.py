@@ -16,7 +16,8 @@ from .host import (
     BackgroundSlots,
     preflight,
 )
-from .journal import Journal, PROJECT, WORKFLOW_ID, Run, require
+from .journal import Journal, PROJECT, WORKFLOW_ID, Run, require, MANUAL_BASE
+from . import manual
 
 
 def github(path):
@@ -30,6 +31,8 @@ def github(path):
 
 
 def checked_run(run_id, revision):
+    if run_id >= MANUAL_BASE:
+        return manual.checked(run_id, revision)
     data = github(f"actions/runs/{run_id}")
     run = Run.from_github(data, revision)
     require(run.id == run_id, "WORKFLOW_RUN_ID_MISMATCH")
@@ -42,7 +45,7 @@ def poll(journal, revision, host=None, workers=None):
     response = github(
         f"actions/workflows/{WORKFLOW_ID}/runs?event=schedule&branch=main&status=success&per_page=100"
     )
-    # Only the daily schedule within the local start window can be eligible.
+    # GitHub stays schedule-only. No remote parameter can request a local series.
     activated = journal.sweep()
     result = {}
     for item in reversed(response["workflow_runs"]):
@@ -60,6 +63,11 @@ def poll(journal, revision, host=None, workers=None):
             result[run.id] = dispatch(journal, run, host)
         else:
             result[run.id] = "ENQUEUED" if new else "EXISTING"
+    # Only the deployed input provider may pick up a local request. It rechecks
+    # main and the exact source after N5 publication just as for scheduled jobs.
+    if workers is not None and host is None and journal.root == manual.BASE / "receiver":
+        for run in manual.pending(journal, revision):
+            result[run.id] = workers.schedule(journal, run, None)
     return result
 
 
