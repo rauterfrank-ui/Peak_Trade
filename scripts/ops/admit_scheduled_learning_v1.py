@@ -411,6 +411,15 @@ def _original_review(run, slot, item, result):
         except Exception as exc:
             result["original_cycles"] = dict(status="UNAVAILABLE", reason=host.reason(exc))
         if item.get("forecast", {}).get("status") == "FROZEN":
+            if result["original_cycles"]["status"] == "ORIGINAL_CYCLES_VERIFIED":
+                try:
+                    from scripts.ops.scheduled_shadow_effect_v1 import supplement as effect
+
+                    result["entry_effect"] = effect(
+                        work, evidence, run, slot, item, result["original_cycles"]
+                    )
+                except Exception as exc:
+                    result["entry_effect"] = dict(status="UNAVAILABLE", reason=host.reason(exc))
             result["prospective"] = forecasts.settle(work, run, slot, item)
             if result["original_cycles"]["status"] == "ORIGINAL_CYCLES_VERIFIED":
                 try:
@@ -524,6 +533,27 @@ def _series(revision, run_id, *, research=False):
                     result["double_play_study"] = comparison
             elif int(key) in (1, 4):
                 _shadow_reviews(run, int(key), report["slots"][key], results[0])
+        if all(
+            slots[k]
+            and slots[k][0].get("entry_effect", {}).get("status") in ("OBSERVED", "NO_ENTRY")
+            for k in ("1", "4")
+        ):
+            try:
+                from scripts.ops.scheduled_shadow_effect_v1 import paired
+
+                paths = [
+                    _case_path(run, n, report["slots"][str(n)]) / "research/core/shadow-net.json"
+                    for n in (1, 4)
+                ]
+                require(all(p.resolve() == p for p in paths), "NET_REDIRECT")
+                comparison = paired(*(read_v1(p) for p in paths))
+                require(
+                    not (STORE / "PAUSE").exists() and not (STORE / "PAUSE").is_symlink(), "PAUSED"
+                )
+                publish_v1(paths[0].with_name("rank-comparison.json"), comparison)
+            except Exception as exc:
+                comparison = dict(status="UNAVAILABLE", reason=host.reason(exc))
+            slots["1"][0]["rank_comparison"] = comparison
     return slots
 
 
@@ -550,6 +580,8 @@ def _late_shadow_reviews(revision, run_id):
     """Only revisit completed Shadow cases when an optional source has arrived."""
     from src.experiments.scheduled_shadow_feedback_v1 import pending
 
+    from scripts.ops.scheduled_shadow_effect_v1 import due
+
     pending_slots = {}
     for slot in (1, 4):
         session = STORE / f"scheduled-{int(run_id)}-s{slot}"
@@ -562,7 +594,9 @@ def _late_shadow_reviews(revision, run_id):
             )
             for chain in session.glob("*/research/chain.json"):
                 require(chain.resolve() == chain, "REVIEW_REDIRECT")
-                if read_v1(chain)["status"] == "MECHANISM_PASS" and pending(chain.parent, slot):
+                if read_v1(chain)["status"] == "MECHANISM_PASS" and (
+                    due(chain.parent) or pending(chain.parent, slot)
+                ):
                     pending_slots[slot] = chain.parents[1].name
                     break
         except Exception as exc:

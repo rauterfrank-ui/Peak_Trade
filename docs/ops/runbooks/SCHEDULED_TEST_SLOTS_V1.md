@@ -438,3 +438,33 @@ Eine spätere Messung kann dem auslösenden GitHub-Lauf hier nicht vorliegen.
 Die vier Testbelegreihen bleiben getrennt. Es gibt keinen Import historischer
 Paper-Läufe, keine automatische Lernzulassung, keine Änderung an den Lernfenstern,
 keinen Slot 3 und keine Live-, Broker- oder Orderfreigabe.
+
+## Diagnostik für den nächsten Durchlauf
+
+Bei natürlichen DNS-Fehlern wartet die Shadow-Sitzung zwischen den Versuchen
+1, 2, 4 und danach höchstens 8 Sekunden. Die Obergrenzen für Versuche und
+Zeit gelten weiter. Ein `dns_retry_wait` ist kein Marktempfang. Für die
+Fortsetzung bleiben frische Daten und Bestandsabgleich erforderlich. Abbrüche
+nur mit den oben beschriebenen getrennten Prüfern abschließen.
+
+Die Offline-Forschung bindet vor dem Start die Vorstundenrendite als festen
+Vergleich für die drei möglichen Zielstunden. Die erste volle UTC-Stunde ist
+der gemeinsame Buchungszeitraum von Rang 1 und Rang 4. In der jeweiligen
+Forschung unter `core` enthalten `shadow-net.json` und auf Rang 1
+`rank-comparison.json` die Veränderung des simulierten Eigenkapitals und
+deren Differenz. Unterschiedliche Währungen, Modellparameter, Zeitfenster
+oder fehlende frische Randwerte verhindern den Vergleich. Die gleiche
+Währung prüft keine identische Instrumentengröße. Abweichende Rankings sind
+ausgewiesen. Rang 4 ist selbst ausgewählt. Ein Paar belegt keinen kausalen
+Vorteil gegenüber einer zufälligen Auswahl. Enthaltene Gebühren, Slippage und
+gebuchtes Funding nicht erneut abziehen. Offene Positionen bleiben bewertet.
+
+Für gebuchte Ersteinstiege verknüpft `entry-schedule.json` die Fälligkeit
+mit den Originalzyklen. Der Forschungsdienst prüft auch nach Abschluss der
+ersten Aufnahme die spätere Fälligkeit. Pro Zielstunde zählt nur der erste
+Einstieg. Das Ergebnis in `entry-<Endzeit>/result.json` ist ein
+Markpreisvergleich ohne Handelsfreigabe. Die Zeitgrenze bleibt unverändert.
+Bei Paper können Signal und spätere Ausführung unterschiedliche Belege haben.
+Die Rekonstruktion benutzt für den Scope den ursprünglichen blockierten
+Markt und für die Buchung das tatsächlich genutzte Orderbuch. Eine belegte
+Funding-Auswahl wird erneut mit dem zuständigen Prüfer validiert.

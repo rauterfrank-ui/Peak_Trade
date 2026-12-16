@@ -203,6 +203,9 @@ def _freeze(base, root, scope, run, unit, manifest, opened):
         forecast=frozen["exact_content_digest"],
         mean=mean,
     )
+    from scripts.ops.scheduled_shadow_effect_v1 import schedule
+
+    link["schedule"] = schedule(plan)
     path = _safe(root, "link.json")
     publish_v1(path, link)
     require(read_v1(path) == link, "FORECAST_LINK")

@@ -347,7 +347,34 @@ class WallclockSessionRuntimeV1:
         if now_mono - self.reconnect_window_start > self.config.max_reconnect_window_seconds:
             self._abort("RECONNECT_BUDGET_EXCEEDED", "window")
             return "abort"
-        self.sleep(0.001)
+        delay = 0.001
+        is_dns = "DNS_RESOLUTION_FAILED:" in msg and "GOVERNED_INJECTED" not in msg
+        if is_dns:
+            # DNS can fail synchronously. Space retries within the existing
+            # monotonic budget. A wakeup is not proof of recovered market data.
+            remaining = self.config.max_reconnect_window_seconds - (
+                self.clock_mono() - self.reconnect_window_start
+            )
+            if remaining <= 0:
+                self._abort("RECONNECT_BUDGET_EXCEEDED", "window")
+                return "abort"
+            delay = min(remaining, 2 ** min(self.reconnect_attempts - 1, 3))
+            self.writer.append_event(
+                "connectivity_events.jsonl",
+                dict(
+                    event="dns_retry_wait",
+                    attempt=self.reconnect_attempts,
+                    session_id=session_id,
+                    delay_seconds=delay,
+                ),
+            )
+        self.sleep(delay)
+        if is_dns and (
+            self.clock_mono() - self.reconnect_window_start
+            >= self.config.max_reconnect_window_seconds
+        ):
+            self._abort("RECONNECT_BUDGET_EXCEEDED", "window")
+            return "abort"
         if self.state == WallclockSessionState.RECONNECTING:
             self._transition(WallclockSessionState.RUNNING)
             self.reconnect_success_count += 1
