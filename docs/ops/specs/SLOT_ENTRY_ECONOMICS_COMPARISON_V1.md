@@ -1,0 +1,167 @@
+---
+docs_token: DOCS_TOKEN_SLOT_ENTRY_ECONOMICS_COMPARISON_V1
+authority: NONE
+runtime_authorization_effect: NONE
+---
+
+# Individuelle Einstiegsbewertung für Paper und Shadow
+
+Stand der untersuchten Quellen ist `599c152dedf215d71cc57122a67684640eeab0e3`.
+Die erste Fassung beantwortet eine Vergleichsfrage. Wie groß war die zurückliegende
+gerichtete Preisbewegung relativ zu den damals sichtbaren Kosten für diese Menge?
+Die Rechnung belegt weder einen Strategievorteil noch die Wirtschaftlichkeit einer
+früheren Buchung. Jede Ausgabe bleibt `COMPARISON_ONLY`, auch bei positivem Netto.
+
+## Herkunft der bisherigen Werte
+
+Im [integrierten Replay](../../../src/trading/master_v2/integrated_offline_trading_logic_replay_v1.py)
+setzt `_survival_input_for_assessment` seit mindestens dem eingefrorenen Stand
+`9397d04a3` vom 06.11.2026 das gesamte Szenario. Eine individuelle Herleitung
+dieser Zahlen ist dort nicht belegt.
+
+| Bisheriges Feld | Wert im Szenario | Behandlung im Vergleich |
+|---|---:|---|
+| Bruttovorteil | 2 % | Mittlere gerichtete Markpreisänderung der vollständigen Fenster |
+| Gebühr Einstieg | 5 Basispunkte | Gebühr des Simulationsmodells auf den Einstiegsumsatz |
+| Slippage Einstieg | 2 Basispunkte | Nachteil des ausführbaren Einstiegs gegenüber Mark |
+| Gebühr Ausstieg | 5 Basispunkte | Modellgebühr auf den geschätzten Gegenumsatz |
+| Slippage Ausstieg | 2 Basispunkte | Nachteil der Gegenseite im selben Buch |
+| Funding | 1 Basispunkt, immer Pflicht | Nur bis strikt vor Funding oder Verfall auswertbar |
+| Volatilität | 0,8 | Anteil ohne einzelnen kritischen Minutenschritt |
+| Sequenz | 0,8 | Anteil ohne kritische zusammenhängende Gegenbewegung |
+| Drawdown | 0,8 | Anteil ohne kritischen Rückgang vom bisherigen Höchststand |
+| Liquidationspuffer | 0,2 | Modellierter Marginüberschuss oder unbekannt |
+| Daten vollständig | wahr | Für die Zulassung immer falsch |
+
+Der alte Kostenblock summiert sich auf 15 Basispunkte. Die separaten
+[Regelgrenzen](../../../src/ops/master_v2_replay_configuration_v1.py) von 0,001
+netto, dreimal 0,5 und 0,1 Puffer sowie die Gültigkeit von drei Epochen bleiben
+im Replay. Keine dieser Vorgaben bestimmt Vergleichszeitraum oder Urteil.
+Die [bestehende Sperre](../../../src/ops/full_core_live_path_composition_root_v1/current_productive_numeric_entry_admission_v1.py)
+belässt neue Slot-Einstiege bei fehlenden Belegen auf `EXIT_ONLY` oder strenger.
+Pflichtausstiege, bestehende Positionen und die Zuständigkeit für eine neue
+Gegenposition bleiben unverändert.
+
+## Rechenweg und Grenzen
+
+1. **Zuordnung und Zeitpunkt.** Die [Kartenprüfung](../../../src/ops/master_v2_card_precheck_v1.py)
+   bindet Slot, Instrument, Quellen, Zeitpunkt, Budget und Seite. Die
+   [Auswertung](../../../src/experiments/slot_entry_economics_v1.py) verlangt
+   eine freie Position und eine explizite native Kontraktmenge im zulässigen
+   Raster und Volumen. Kein automatisches Sizing. Die Paper-Rechnung rekonstruiert
+   den Kontostand im Speicher. Shadow verwendet das analytische Portfolio.
+   Verfügbares USDC wird in die Kurswährung umgerechnet. Bei Ranked Shadow
+   ist der FX-Kurs umgekehrt angegeben.
+2. **Zeitfenster.** G17 liefert abgeschlossene, lückenlose Minuten-Markpreise.
+   Kenntniszeit und Ende der letzten abgeschlossenen Minute müssen belegt sein.
+   Vom jüngsten Ende aus werden ganze Fenster von H Minuten gebildet. Ein Rest
+   am Anfang entfällt. Benachbarte Fenster teilen nur den Grenzpreis. Für
+   BUY gilt s = +1, für SELL s = −1. Pro Fenster gilt
+   `g = s × (Endpreis − Startpreis) / Startpreis`. Das arithmetische Mittel
+   gewichtet jedes gleich lange Fenster gleich. Diese lokale Messung enthält
+   keine Auswahl nach historischen Strategiesignalen. Die Fenster stammen aus
+   derselben Marktphase und sind keine unabhängigen Versuche. H hat keinen
+   Standardwert. Größere H liefern weniger Beobachtungen.
+3. **Umsatz und Kosten.** Basisvolumen B = Kontrakte × Kontraktgröße.
+   Bezugswert N = B × Mark. Das Buch liefert beide Umsätze E und A aus den
+   tatsächlich benötigten Preisstufen. A modelliert eine sofortige Glattstellung
+   mit gleicher Menge. Die spätere Liquidität bleibt offen. Je Seite gilt
+   Gebühr = Umsatz × Modellsatz. Der [Paper-Satz](../../../src/ops/bounded_peaktrade_system_composition_v1/zkp_paper_market_v1.py)
+   von 0,0005 ist seit `78b6080fd` als Simulationsparameter nachweisbar.
+   Das Archivprofil muss dazu passen. Ein persönlicher Börsensatz ist nicht
+   belegt. Shadow liefert Gebühren und Slippage in Basispunkten, geteilt durch
+   10 000. Mit Slippage-Untergrenze L aus dem Modell (Paper null) gelten
+   `max(N × L, s × (E − N))` und `max(N × L, s × (N − A))`.
+   Dadurch zählen günstige Abweichungen nicht als Gewinn und der Spread wird
+   nicht nochmals addiert. Null Funding setzt voraus, dass vor dem nächsten
+   Zahlungstermin geschlossen würde. Bei Erreichen der Frist bricht die Rechnung
+   ab. Entsprechendes gilt für Verfall. Die Testbudgetregeln bleiben unberührt.
+4. **Netto.** K ist die Summe der fünf Kosten in Kurswährung.
+   `Netto = Mittel(g) × N − K`. Die vorhandenen [numerischen Funktionen](../../../src/trading/master_v2/survival_numeric_admission_v1.py)
+   berechnen daneben Kosten und Netto als Anteile von N. Der Bericht enthält
+   Anzahl und Einzelwerte der Fenster sowie die Anzahl mit `g × N > K`.
+   Häufigkeit und Höhe eines Überschusses sind getrennte Größen.
+5. **Drei Risikomaße als prüfbarer Vorschlag.** Die Grenze D stammt bei
+   Standardkarten aus der [G17-Geometrie](../../../src/ops/bounded_peaktrade_system_composition_v1/slot2_paper_scope_watch_v1.py)
+   aus Mark und Volatilität der 60 Minutenrenditen. Ranked Shadow bindet die
+   veröffentlichte adverse Distanz der Karte. Pro Fenster werden der größte
+   einzelne Verlustschritt, die betragsmäßig größte Gegenbewegung ohne
+   Unterbrechung und der größte Verlust vom bis dahin besten gerichteten
+   Zwischenstand einschließlich Start berechnet. Ein unveränderter Kurs beendet
+   die Serie. Eine Teilerholung setzt den Höchststand nicht zurück. Alle Verluste
+   beziehen sich auf den Fensterstart. Je Maß zählt der Anteil strikt unter
+   D / Mark. Gleichheit zählt als Berührung. Die gemeinsame Distanz dient
+   der Vergleichbarkeit. Bei H = 1 fallen die Maße zusammen. Minutenpreise
+   erfassen keine zwischenzeitlichen Ausschläge. Keine der Quoten ist kalibriert.
+6. **Margin.** Stresspreis P = Mark − s × D. Für den verfügbaren Betrag C in
+   Kurswährung und die Maintenance-Rate m der gebundenen ersten Kontraktstufe
+   lautet die Näherung `(C − K − B × D − B × P × m) / N`. Der Quotient kann
+   über eins liegen. Er bildet weder das gesamte Cross-Margin-Konto noch einen
+   Liquidationspreis ab. Ohne belegte Stufe bleibt er offen, insbesondere bei
+   Ranked Shadow. Auch mit Stufe bleibt die Zulassung unvollständig.
+7. **Verwendung.** Der Bericht enthält Quellenprüfsummen, Zeiten, Einheiten,
+   Einzelkosten, Fenster, Gründe und eine eigene Prüfsumme. Ungültige Belege
+   stoppen die Berechnung. Ein negativer Wert bleibt als Befund erhalten.
+   Kein Schreiben in Entscheidungen, Buchungen, Lernspeicher oder Optimierung.
+
+## Drei Originalkarten als Gegenprobe
+
+Die drei archivierten Paper-Karten wurden zum Veröffentlichungszeitpunkt geprüft.
+Die damaligen Mengen dienen ausschließlich der nachträglichen Empfindlichkeitsprüfung.
+Das Werkzeug liest weder spätere Fills noch Ergebnisdateien. Zeitangaben in UTC.
+Die Kurzkennungen sind Präfixe der Kartenprüfsummen.
+
+| Karte und Zeitpunkt | Instrument | Kontrakte × Größe | Mark | D gerundet | Kurswährung je USDC | C |
+|---|---|---:|---:|---:|---:|---:|
+| c93fc21798f2 · 16.12.2026 01:18:05 | UP-USDT-SWAP | 32 × 10 | 0,0766 | 0,00063727 | 1,001247 | 25,0304 USDT |
+| 53c9f10bba47 · 15.12.2026 16:38:58 | BTW-USD_UM_XPERP-311024 | 7 × 1 | 3,4592 | 0,02710179 | 1 | 25 USD |
+| 2f2d478ebc58 · 04.12.2026 23:26:21 | BTW-USDT-SWAP | 8 × 1 | 2,9441 | 0,05812902 | 1,001287 | 25,032175 USDT |
+
+Jede Karte belegt für ihre Familie `tier=1` und `mmr=0.02` über das jeweilige
+Tier-Dokument (158b2eb941da, dcc17f8d5baf, 556dd903f1fd). Das erklärt die
+2 % in der Marginrechnung unabhängig von der alten Bruttoannahme.
+
+| SELL, H = 3 | Gebühr ein | Slippage ein | Gebühr aus | Slippage aus | Schritt / Serie / Drawdown unter D | Puffer |
+|---|---:|---:|---:|---:|---|---:|
+| UP Swap | 0,012256 | 0 | 0,012272 | 0,0320 | 18 / 17 / 17 von 20 | 0,99036 |
+| BTW XPERP | 0,01211105 | 0 | 0,01212225 | 0,0301 | 15 / 15 / 15 von 20 | 1,00221 |
+| BTW Swap | 0,011762 | 0,0288 | 0,0117676 | 0 | 17 / 15 / 15 von 20 | 1,02045 |
+
+Alle Kosten oben in jeweiliger Kurswährung. Funding im betrachteten Zeitraum
+jeweils null. Folgende Ergebnisse sind Basispunkte vom Mark-Nominalwert.
+
+| Karte | SELL brutto 3 min | Kosten | SELL netto 1 min | 3 min | 5 min | BUY netto 3 min | SELL über Kosten 3 min |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| UP Swap | 55,0249 | 23,0614 | −4,7377 | +31,9636 | +67,8220 | −78,0863 | 10/20 |
+| BTW XPERP | 21,5592 | 22,4384 | −15,1876 | −0,8793 | +14,1187 | −43,9976 | 12/20 |
+| BTW Swap | −11,9814 | 22,2180 | −27,2741 | −34,1993 | −42,7863 | −10,2366 | 9/20 |
+
+Bei 16, 3 und 4 Kontrakten blieben die relativen Kosten in diesen Büchern gleich.
+Die absoluten Kosten sanken und die Puffer stiegen auf 2,01151, 2,37880 und
+2,08326. Ein positiver Mittelwert bei UP hängt bereits an der Wahl von H.
+Beim BTW XPERP deckten 12 von 20 Fenstern die Kosten, der Mittelwert blieb
+trotzdem negativ. Weder ein nachträglich günstiger Zeitraum noch die Trefferzahl
+allein rechtfertigt einen Einstieg.
+
+## Reproduktion und nächster Nachweis
+
+```sh
+./scripts/pt -m scripts.ops.compare_slot_entry_economics_v1 "$KARTENVERSION" \
+  --side SELL --quantity-contracts 32 --horizon-minutes 3
+```
+
+Der [Archivleser](../../../scripts/ops/compare_slot_entry_economics_v1.py)
+erwartet das einzelne Versionsverzeichnis mit Originalbelegen und zugehörigem
+Paper-Profil. Separate Funding-Auswahlbelege werden in diesem Leser abgewiesen.
+Shadow-Karten werden direkt über `compare_entry_card_v1` geprüft. Die
+[Tests](../../../tests/ops/test_slot_entry_economics_v1.py) verwenden isolierte
+Testdaten. Die privaten Archivdateien sind kein Bestandteil des Commits.
+
+Vor einer Verwendung für Entscheidungen müssen Haltedauer und Ausstiegsregel
+vorab aus dem jeweiligen Signal begründet werden. Auch abgewiesene Kandidaten
+mit ihrem damaligen Informationsstand getrennt erfassen. Erst nach Ablauf des
+Messfensters die spätere Bewegung und belegbare Kosten zuordnen. Hypothetische
+Ausstiege und tatsächlich beobachtete Fills getrennt halten. Auf zeitlich
+getrennten Daten je Instrument, Richtung und Signal prüfen, ob der geschätzte
+Nettonutzen und jede Risikoquote belastbar sind. Bis dahin fließt kein
+Vergleichswert als bestätigtes Lernziel oder Freigabe zurück.
