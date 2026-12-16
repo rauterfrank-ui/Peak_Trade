@@ -14,7 +14,7 @@ from src.governance.promotion_loop.candidate_lineage_manifest_v1 import (
 )
 
 ROOT = Path("reports/lineage_refs")
-KINDS = ["backtest", "var_suite"]
+KINDS = ["backtest", "var_suite", "comparison"]
 
 
 @pytest.fixture(params=KINDS)
