@@ -9,7 +9,7 @@ Usage:
         --promotion-input-manifest reports/learning_snippets/promotion_input_manifest.json \
         --auto-apply-mode manual_only
 
-    # Bounded auto-apply mode (proposals + live overrides within bounds)
+    # Evaluate bounded_auto guardrails. The legacy override writer stays closed.
     python scripts/run_promotion_proposal_cycle.py \
         --promotion-input-manifest reports/learning_snippets/promotion_input_manifest.json \
         --auto-apply-mode bounded_auto
@@ -232,27 +232,23 @@ def main() -> None:
     candidates = build_promotion_candidates_from_patches(patches)
     print(f"[promotion_loop] Built {len(candidates)} promotion candidate(s).")
 
-    # Demo mode: Mark candidates with high confidence as eligible for live
-    # In production, this would be done by policy or operator review
-    for candidate in candidates:
-        confidence = candidate.patch.confidence_score
-        if confidence and confidence >= 0.75:
-            candidate.eligible_for_live = False
-            print(
-                f"[promotion_loop] Marked {candidate.patch.id} as eligible_for_live (confidence: {confidence:.2f})"
-            )
-        else:
-            conf_str = f"{confidence:.2f}" if confidence else "N/A"
-            print(
-                f"[promotion_loop] Rejected {candidate.patch.id} due to low confidence ({conf_str})"
-            )
-
-    # Apply P0/P1 safety filters
+    # Eligibility stays with governance. A supplied score cannot grant it.
     decisions = filter_candidates_for_live(
         candidates,
         safety_config=safety_config,
         mode=args.auto_apply_mode,
     )
+    for decision in decisions:
+        candidate = decision.candidate
+        summary = {
+            "patch_id": candidate.patch.id,
+            "confidence_score": candidate.patch.confidence_score,
+            "eligible_for_live": candidate.eligible_for_live,
+            "decision_status": decision.status.value,
+            "decision_reasons": decision.reasons,
+            "safety_flags": candidate.safety_flags,
+        }
+        print(f"[promotion_loop] Decision {json.dumps(summary)}")
     accepted = [d for d in decisions if d.status is DecisionStatus.ACCEPTED_FOR_PROPOSAL]
 
     print(f"[promotion_loop] Accepted candidates: {len(accepted)}")

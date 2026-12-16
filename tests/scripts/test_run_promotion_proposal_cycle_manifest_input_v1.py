@@ -183,3 +183,67 @@ def test_invalid_manifest_returns_empty_without_demo_fallback(
 
     assert result.patches == []
     assert result.input_references is None
+
+
+@pytest.mark.parametrize("mode", ["manual_only", "bounded_auto", "disabled"])
+def test_console_matches_governance_audit_across_confidence_boundary(
+    promotion_cycle, tmp_path, monkeypatch, capsys, mode
+):
+    source = Path(__file__).resolve().parents[2] / "config/promotion_loop_config.toml"
+    monkeypatch.chdir(tmp_path)
+    Path("config").mkdir()
+    Path("config/promotion_loop_config.toml").write_bytes(source.read_bytes())
+    target = Path("config/live_overrides/auto.toml")
+    target.parent.mkdir()
+    target.write_bytes(b"[auto_applied]\n")
+    manifest = tmp_path / "input.json"
+    scores = [None, 0.0, 0.749, 0.75, 0.751, 0.799, 0.8, 0.99]
+    _write_manifest(
+        manifest,
+        patches=[
+            ConfigPatch(
+                id=f"case-{i}",
+                target="research.offline.window_days",
+                old_value=30,
+                new_value=45,
+                status=PatchStatus.APPLIED_OFFLINE,
+                confidence_score=score,
+            )
+            for i, score in enumerate(scores)
+        ],
+    )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["cycle", "--promotion-input-manifest", str(manifest), "--auto-apply-mode", mode],
+    )
+    promotion_cycle.main()
+    output = capsys.readouterr().out
+    assert "Marked " not in output and "due to low confidence" not in output
+    prefix = "[promotion_loop] Decision "
+    console = [
+        json.loads(line.removeprefix(prefix))
+        for line in output.splitlines()
+        if line.startswith(prefix)
+    ]
+    audit = Path("reports/promotion_audit/promotion_audit.jsonl")
+    rows = [json.loads(line) for line in audit.read_text().splitlines()]
+    assert [row["confidence_score"] for row in rows] == scores
+    fields = (
+        "patch_id",
+        "confidence_score",
+        "eligible_for_live",
+        "decision_status",
+        "decision_reasons",
+        "safety_flags",
+    )
+    assert console == [{key: row[key] for key in fields} for row in rows]
+    for row in rows:
+        assert row["eligible_for_live"] is False
+        assert row["decision_status"] == "REJECTED_BY_POLICY"
+        assert row["decision_reasons"] == ["candidate not marked as eligible_for_live"]
+    if mode == "bounded_auto":
+        assert any("P0_GUARDRAIL" in flag for flag in rows[5]["safety_flags"])
+        assert not rows[6]["safety_flags"]
+    assert not Path("reports/live_promotion").exists()
+    assert target.read_bytes() == b"[auto_applied]\n"
