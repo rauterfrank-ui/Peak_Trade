@@ -10,11 +10,27 @@ from pathlib import Path
 _CHECKOUT = Path(__file__).resolve().parents[3]
 _SNIPPETS = Path("reports/learning_snippets")
 _MANIFESTS = Path("reports/learning_manifests")
+_LINEAGE_REFS = Path("reports/lineage_refs")
+_LINEAGE_MANIFESTS = Path("reports/lineage_manifests")
+_PROPOSALS = Path("reports/live_promotion")
 PROMOTION_AUDIT_PATH = Path("reports/promotion_audit/promotion_audit.jsonl")
+_FILE_SUFFIXES = {
+    _SNIPPETS: (".json", ".jsonl"),
+    _MANIFESTS: (".json",),
+    _LINEAGE_REFS: (".json",),
+    _LINEAGE_MANIFESTS: (".json",),
+}
 
 
 @contextmanager
 def _directory(relative: Path):
+    # Validate before the first mkdir, including for direct internal calls.
+    if relative.is_absolute() or ".." in relative.parts:
+        raise ValueError(f"Expected a checkout-relative report directory: {relative}")
+    if relative not in (_PROPOSALS, PROMOTION_AUDIT_PATH.parent) and not any(
+        relative.is_relative_to(root) for root in _FILE_SUFFIXES
+    ):
+        raise ValueError(f"Unsupported research directory: {relative}")
     # Keep directory handles through publication. Never follow a redirected
     # component and never create directories outside the approved report tree.
     flags = os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW
@@ -34,10 +50,9 @@ def _directory(relative: Path):
 @contextmanager
 def promotion_proposal_directory(path: Path):
     """Keep operator review bundles in this checkout's designated directory."""
-    root = Path("reports/live_promotion")
-    if path.absolute() != _CHECKOUT / root:
-        raise ValueError(f"Expected {root} in this checkout")
-    with _directory(root) as parent:
+    if path.absolute() != _CHECKOUT / _PROPOSALS:
+        raise ValueError(f"Expected {_PROPOSALS} in this checkout")
+    with _directory(_PROPOSALS) as parent:
         yield parent
 
 
@@ -71,7 +86,7 @@ def publish_learning_output(path: Path, content: str, *, manifest: bool, suffix:
     if (
         not target.is_relative_to(_CHECKOUT / root)
         or ".." in target.parts
-        or suffix not in ((".json",) if manifest else (".json", ".jsonl"))
+        or suffix not in _FILE_SUFFIXES[root]
         or target.suffix != suffix
     ):
         raise ValueError(f"Learning output must be a {suffix} file below {root}: {path}")
@@ -85,7 +100,7 @@ def publish_learning_output(path: Path, content: str, *, manifest: bool, suffix:
 def publish_lineage_ref(path: Path, content: str, *, fail_closed_if_exists: bool) -> None:
     """The legacy opt-out permits byte-identical retries only, never replacement."""
     target = path.absolute()
-    root = _CHECKOUT / "reports" / "lineage_refs"
+    root = _CHECKOUT / _LINEAGE_REFS
     if not target.is_relative_to(root) or ".." in target.parts or target.suffix != ".json":
         raise ValueError(f"Expected a JSON file below reports/lineage_refs: {path}")
     _publish_once(target, content.encode("utf-8"), allow_identical=fail_closed_if_exists is False)
@@ -94,14 +109,21 @@ def publish_lineage_ref(path: Path, content: str, *, fail_closed_if_exists: bool
 def publish_lineage_manifest(path: Path, content: str) -> None:
     """Keep candidate manifests separate from both references and config patches."""
     target = path.absolute()
-    root = _CHECKOUT / "reports" / "lineage_manifests"
+    root = _CHECKOUT / _LINEAGE_MANIFESTS
     if not target.is_relative_to(root) or ".." in target.parts or target.suffix != ".json":
         raise ValueError(f"Expected a JSON file below reports/lineage_manifests: {path}")
     _publish_once(target, content.encode("utf-8"), allow_identical=True)
 
 
 def _publish_once(target: Path, body: bytes, *, allow_identical: bool) -> None:
-    with _directory(target.parent.relative_to(_CHECKOUT)) as parent:
+    # The audit and proposal owners have their own append and bundle contracts.
+    directory = target.parent.relative_to(_CHECKOUT)
+    if not any(
+        directory.is_relative_to(root) and target.suffix in suffixes
+        for root, suffixes in _FILE_SUFFIXES.items()
+    ):
+        raise ValueError(f"Unsupported research file: {target}")
+    with _directory(directory) as parent:
 
         def check_existing() -> None:
             if not allow_identical:

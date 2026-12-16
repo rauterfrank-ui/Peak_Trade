@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from src.meta.learning_loop import learning_output_v1 as outputs
 from src.meta.learning_loop.emitter import emit_learning_snippet
 from src.meta.learning_loop.manifest_bridge_v1 import (
     build_config_patch_manifest_v1_from_learning_input,
@@ -149,6 +150,50 @@ def test_concurrent_publication_cannot_be_overwritten(checkout, kind, monkeypatc
         _write(kind, target)
     assert target.read_bytes() == b"competing writer"
     assert list(target.parent.iterdir()) == [target]
+
+
+@pytest.mark.parametrize(
+    "relative",
+    [
+        "config/auto/example.toml",
+        "runtime/example.json",
+        "reports/learning_snippets/../../config/example.json",
+        "reports/learning_manifests/example.jsonl",
+        "reports/lineage_manifests/example.jsonl",
+        "reports/lineage_refs/example.toml",
+        "reports/live_promotion/other.json",
+        "reports/promotion_audit/promotion_audit.jsonl",
+    ],
+)
+def test_internal_file_publisher_rechecks_its_own_scope(checkout, relative):
+    with pytest.raises(ValueError):
+        outputs._publish_once(checkout / relative, b"example", allow_identical=False)
+    assert not list(checkout.iterdir())
+
+
+@pytest.mark.parametrize(
+    "relative",
+    [
+        "config/auto",
+        "runtime",
+        "reports/learning_snippets/../other",
+        "reports/live_promotion/foreign",
+        "reports/promotion_audit/foreign",
+    ],
+)
+def test_internal_directory_opener_rejects_before_creating_any_component(checkout, relative):
+    with pytest.raises(ValueError):
+        with outputs._directory(Path(relative)):
+            pass
+    assert not list(checkout.iterdir())
+
+
+def test_internal_directory_opener_rejects_absolute_path(checkout, tmp_path):
+    outside = tmp_path / "outside"
+    with pytest.raises(ValueError):
+        with outputs._directory(outside):
+            pass
+    assert not outside.exists()
 
 
 def test_default_and_foreign_working_directory(checkout, monkeypatch):
