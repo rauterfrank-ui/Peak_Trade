@@ -1467,6 +1467,11 @@
       "sha256": "3f07adfe4344a3f2cf388b80ff6b47e71290a523b0e21b149ce362723bf788fa"
     },
     {
+      "path": "docs/ops/specs/DOUBLE_PLAY_REALITY_GAP_V1.md",
+      "before_sha256": null,
+      "sha256": "e4f62906229db9ccb6ca4e3f9178a7296695bc001ede8ac2e64e06798bb9461a"
+    },
+    {
       "path": "docs/ops/specs/DOUBLE_PLAY_REOPENING_V1.md",
       "before_sha256": null,
       "sha256": "de8b67c44642557d779277d90169a7c8cb3d2d26a89bb01c7515dcb7563e1bf3"
@@ -1674,7 +1679,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "992be50077aac47ba576f23f17afae3595840c967399f0576b161d3bb047cbb8"
+      "sha256": "b34601f91e7c699d28c66c2b0e4692d97eb5def42d575668aa644151b98a4e0e"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2455,6 +2460,11 @@
       "path": "scripts/ops/prepare_double_play_paths_v1.py",
       "before_sha256": null,
       "sha256": "0398ea494b00979d7235eb1e735f0fc93139a76d790852328c14692815a25d65"
+    },
+    {
+      "path": "scripts/ops/prepare_double_play_reality_gap_v1.py",
+      "before_sha256": null,
+      "sha256": "9748ef970b1161e5e99141b160553e60f65b8b32c20ac9044039678b695be273"
     },
     {
       "path": "scripts/ops/prepare_double_play_reopening_v1.py",
@@ -3340,6 +3350,11 @@
       "path": "src/experiments/double_play_paths_v1.py",
       "before_sha256": null,
       "sha256": "4cc479fdf13def61d3f62c8143691555fabf0ba91e049a48f6e6971b90169ef0"
+    },
+    {
+      "path": "src/experiments/double_play_reality_gap_v1.py",
+      "before_sha256": null,
+      "sha256": "652351055dddc8de9a748149b74992192effd7acc91f60aa75346d194bca48e6"
     },
     {
       "path": "src/experiments/double_play_reopening_v1.py",
@@ -7945,6 +7960,11 @@
       "path": "tests/ops/test_double_play_paths_v1.py",
       "before_sha256": null,
       "sha256": "711a319417c153f64980eab321aaca474b975eed004a969507bf2e839db85a2d"
+    },
+    {
+      "path": "tests/ops/test_double_play_reality_gap_v1.py",
+      "before_sha256": null,
+      "sha256": "906cf105763eb684554c0c8b2720a148bbc5609f5eb9e2bd6e764ecdd9111522"
     },
     {
       "path": "tests/ops/test_double_play_reopening_v1.py",
