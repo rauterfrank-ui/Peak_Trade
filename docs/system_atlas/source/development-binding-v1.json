@@ -994,7 +994,7 @@
     {
       "path": "docs/ops/runbooks/SCHEDULED_TEST_SLOTS_V1.md",
       "before_sha256": null,
-      "sha256": "ad475030a66a00514d608f8d8eb7a5ed480b65c2f7fe151f32b6b06361080d5d"
+      "sha256": "36d1d85f3e33b174a04a2b1f7aa8aaf93f4b7a59d118048edc7c5a19bf0c09ef"
     },
     {
       "path": "docs/ops/runbooks/SLOT3_TESTNET_DIAGNOSTICS_V1.md",
@@ -1629,7 +1629,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "1bc61406a3e19c18643d3f9d6249bcf5dd55a4766c3d1ca97d084931203bdb84"
+      "sha256": "f42da113884c2ac712cdbf45e7a60cc903e9496712cf0d64e11fa547a6de7b42"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2059,7 +2059,7 @@
     {
       "path": "scripts/ops/admit_scheduled_learning_v1.py",
       "before_sha256": null,
-      "sha256": "07183febd7e92f5fbf5ad6b18425aace8e95929f4ea9a8b72feb1cb17a71c2eb"
+      "sha256": "3493e5494292647a5911d4bfcd392d538fa8a646ef51f42b728c55d13054babb"
     },
     {
       "path": "scripts/ops/admit_slot_economics_v1.py",
@@ -2669,7 +2669,7 @@
     {
       "path": "scripts/ops/scheduled_double_play_source_v1.py",
       "before_sha256": null,
-      "sha256": "e7bcb5e305bac802c04c8d95afda1f2509b0d613f44753e436f3aa7eb557bf14"
+      "sha256": "67c2fa98e08f47fee46f93b113040cd18ea6f0b3d4f5cb6a004875b5245c4de1"
     },
     {
       "path": "scripts/ops/scheduled_double_play_study_v1.py",
@@ -2697,9 +2697,14 @@
       "sha256": "fa0259bb71aa54c082ae3bf830fe8a53b8164690a65e07a233abe4a3c2ab39a8"
     },
     {
+      "path": "scripts/ops/scheduled_shadow_effect_v1.py",
+      "before_sha256": null,
+      "sha256": "644f11bff8611bb08aea5d12729497bd08bb778a7b629d27006a1d491e069ec8"
+    },
+    {
       "path": "scripts/ops/scheduled_shadow_forecast_v1.py",
       "before_sha256": null,
-      "sha256": "2d2633f8712102381dbc2b360ef7ee4e5a1f0533d85b5e915f9b9a97e1429c44"
+      "sha256": "2ca9cfb432748221bbd0213292bb8bdda7b86e83fe1ec88af3de2205dcc5e62a"
     },
     {
       "path": "scripts/ops/scheduled_test_slots_v1/__init__.py",
@@ -4799,7 +4804,7 @@
     {
       "path": "src/ops/integrated_paper_shadow_observation_wallclock_session_execution_v1/session_runtime_v1.py",
       "before_sha256": "7594d921bb5b54ff628713d602a06c91c6406fd409f119718ab131c88335e7a6",
-      "sha256": "5cce646ecbae839a201e224fdf94e9a44d6e7b4493f8577885fef2b7ec2a4378"
+      "sha256": "c41929c74b96b92a2381b86c79246e665a70c0e828882d4cda3c910e654b8851"
     },
     {
       "path": "src/ops/integrated_paper_shadow_observation_wallclock_session_execution_v1/wallclock_evidence_v1.py",
@@ -8250,6 +8255,11 @@
       "path": "tests/ops/test_scheduled_shadow_abort_v1.py",
       "before_sha256": null,
       "sha256": "8e60cd0b7be6a231c42a795fcbffdffd99fdd97ea913cfd60265789d04660e8c"
+    },
+    {
+      "path": "tests/ops/test_scheduled_shadow_effect_v1.py",
+      "before_sha256": null,
+      "sha256": "0cd5059fae1a00aa46b53f0f4499b1d5e8e2aa0d5180fe076ae59b8e648dca1f"
     },
     {
       "path": "tests/ops/test_scheduled_shadow_feedback_v1.py",

@@ -144,34 +144,96 @@ def _market(archive, policy, folder, result, batch, record):
             and result["episode_id"] == batch["episode"],
             "TURN_WAIT",
         )
-        receipts = source._read(folder / "receipts.json")
-        observations = {}
-        bodies = {}
-        queries = watch.mk.zkp_public_queries_v1(policy.adv_days, slot=archive.slot)
-        for name, meta in receipts.items():
-            require(
-                name in queries,
-                "TURN_QUERY",
-            )
-            raw = source._regular(folder / (name + ".json")).read_bytes()
-            require(sha256(raw).hexdigest() == meta["body_sha256"], "TURN_RECEIPT")
-            observations[name] = restore_receipt(
-                name, {k: v for k, v in meta.items() if k != "file"}, raw
-            )
-            bodies[name] = raw
-        # A hold has no fill clock. Use availability of the last original input,
-        # never a lag measured from later executions.
-        stamp = max(
-            datetime.fromisoformat(m.acquired_at_utc).timestamp() for m in observations.values()
+        market, stamp = _archived_market(archive, policy, folder)
+    require(
+        all(
+            market.source_observations[k].pretrade_decision_id
+            == f"{archive.root.name}:{folder.name}:{k}"
+            for k in ("book", "mark")
+        ),
+        "TURN_EXECUTION_ID",
+    )
+    return market, stamp
+
+
+def _archived_market(archive, policy, folder):
+    receipts = source._read(folder / "receipts.json")
+    observations = {}
+    bodies = {}
+    queries = watch.mk.zkp_public_queries_v1(policy.adv_days, slot=archive.slot)
+    for name, meta in receipts.items():
+        require(
+            name in queries,
+            "TURN_QUERY",
         )
-        market = watch.mk.bind_replay_candle_pair_v1(
-            observations,
-            slot=archive.slot,
-            policy=policy,
-            observed_unix=stamp,
-            original_bodies=bodies,
+        raw = source._regular(folder / (name + ".json")).read_bytes()
+        require(sha256(raw).hexdigest() == meta["body_sha256"], "TURN_RECEIPT")
+        observations[name] = restore_receipt(
+            name, {k: v for k, v in meta.items() if k != "file"}, raw
         )
-        market = replace(market, original_bodies=bodies)
+        bodies[name] = raw
+    # A hold has no fill clock. Use availability of the last original input,
+    # never a lag measured from later executions.
+    stamp = max(
+        datetime.fromisoformat(m.acquired_at_utc).timestamp() for m in observations.values()
+    )
+    selection = None
+    proof = source._read(folder / "result.json").get("funding_selection")
+    if proof:
+        from src.ops.bounded_peaktrade_system_composition_v1.slot5_paper_funding_v1 import (
+            Slot5FundingSelection,
+            FundingSelection,
+            FundingGet,
+        )
+        import re
+
+        session, key, kind = proof["selected"]["request_id"].split(":")
+        require(
+            session == archive.root.name
+            and re.fullmatch("[a-f0-9]{32}", key)
+            and kind == "funding",
+            "TURN_FUNDING_SCOPE",
+        )
+        parent = archive.root / "public" / key
+        meta = source._read(parent / "receipts.json")["funding"]
+        raw = source._regular(parent / "funding.json").read_bytes()
+        require(sha256(raw).hexdigest() == meta["body_sha256"], "TURN_FUNDING_HASH")
+        receipt = restore_receipt("funding", {k: v for k, v in meta.items() if k != "file"}, raw)
+        owner = Slot5FundingSelection if archive.slot.lane_id == "LANE_5" else FundingSelection
+        selection = owner(
+            session,
+            archive.slot.native_id,
+            FundingGet(observations["funding"], bodies["funding"]),
+            FundingGet(receipt, raw),
+        )
+        selection.validate(archive.slot, stamp, observations["mark"].pretrade_decision_id)
+        require(selection.evidence() == proof, "TURN_FUNDING_SELECTION")
+        observations["funding"], bodies["funding"] = receipt, raw
+    market = watch.mk.bind_replay_candle_pair_v1(
+        observations,
+        slot=archive.slot,
+        policy=policy,
+        observed_unix=stamp,
+        original_bodies=bodies,
+    )
+    market = replace(market, original_bodies=bodies, funding_selection=selection)
+    return market, stamp
+
+
+def _trigger(archive, policy, folder, batch, market, record, blocked):
+    if record and market.source_hashes["mark"] != batch["mark_hash"]:
+        # The pending switch can wait for liquidity. Rebuild scope only from
+        # the original blocked decision, keeping execution on the later book.
+        matches = blocked.get((batch["mark_hash"], batch["received"]), [])
+        require(len(matches) == 1, "TURN_TRIGGER_SOURCE")
+        folder = matches[0]
+        trigger, observed = _archived_market(archive, policy, folder)
+        require(
+            trigger.market_event_unix < market.market_event_unix
+            and observed < market.observed_unix,
+            "TURN_TRIGGER_ORDER",
+        )
+        market = trigger
     require(
         market.mark_acquired_at == batch["received"]
         and market.market_event_unix == batch["event"]
@@ -183,7 +245,18 @@ def _market(archive, policy, folder, result, batch, record):
         ),
         "TURN_MARKET",
     )
-    return market, stamp
+    return market
+
+
+def _blocked_sources(root):
+    blocked = {}
+    for path in (root / "public").glob("*/result.json"):
+        if source._read(path)["status"] == "REVERSAL_BLOCKED":
+            meta = source._read(path.parent / "receipts.json")["mark"]
+            blocked.setdefault((meta["body_sha256"], meta["acquired_at_utc"]), []).append(
+                path.parent
+            )
+    return blocked
 
 
 def _position(archive, identity):
@@ -317,6 +390,7 @@ def capture(root, packet):
         switches[s["decision"]] = s
     positions[successor.episode_id] = _position(archive, successor)
     opening, decisions = _index(root)
+    blocked = _blocked_sources(root)
     paths = sorted((handoff.directory / "cycles").glob("*.json"))
     require(len(paths) == len(decisions) == status["packets"], "TURN_COVERAGE")
     cache = {}
@@ -353,7 +427,8 @@ def capture(root, packet):
             )
         folder, result = decisions.pop(b["decision"])
         market, stamp = _market(archive, policy, folder, result, b, record)
-        state = _advance(state, b, market, cache)
+        trigger = _trigger(archive, policy, folder, b, market, record, blocked)
+        state = _advance(state, b, trigger, cache)
         yield _point(
             archive,
             b,
