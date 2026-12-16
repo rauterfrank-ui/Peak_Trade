@@ -1437,6 +1437,11 @@
       "sha256": "065cab1e6f1da589c72176aa2dd8bae5c49efe62830f318c76a39ad14fae9b1e"
     },
     {
+      "path": "docs/ops/specs/DOUBLE_PLAY_CHALLENGER_V1.md",
+      "before_sha256": null,
+      "sha256": "f415ecae97b74aa985a9994a396795c21c9a3a9cd3ff25946b419c9483a17526"
+    },
+    {
       "path": "docs/ops/specs/DOUBLE_PLAY_COMPARISON_V1.md",
       "before_sha256": null,
       "sha256": "052f8d67c77d955bee53c85026c61f8cf7ee862f2b6c3a44fee8f989121a5c75"
@@ -1669,7 +1674,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "afdca56b8678eab3eee827081952e1c71819ee0afb5dd53fe65a830282077cc4"
+      "sha256": "992be50077aac47ba576f23f17afae3595840c967399f0576b161d3bb047cbb8"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2420,6 +2425,11 @@
       "path": "scripts/ops/prepare_bounded_paper_start_v1.py",
       "before_sha256": null,
       "sha256": "fb9c93b4e003b5517a60c94dcc2d87f6381aa699ddd5fd0c58d95b1629d7bf79"
+    },
+    {
+      "path": "scripts/ops/prepare_double_play_challenger_v1.py",
+      "before_sha256": null,
+      "sha256": "6b8c98919eeb1991dfb0e6c9acb40b626d9400a03c109a82ce4a235a42e18fdd"
     },
     {
       "path": "scripts/ops/prepare_double_play_comparison_v1.py",
@@ -3300,6 +3310,11 @@
       "path": "src/experiments/canonical_unified_blueprint_mi_crossing_bounded_multi_cycle_offline_replay_v1.py",
       "before_sha256": "2b52a395e159c6812fec59eb2eb309cb95560b335047fa19991d7e85c16554e0",
       "sha256": "d5bf8346e0bfddb747afd8fd2ab884d866a85eac96a9bfedc31bc6abb37e8eed"
+    },
+    {
+      "path": "src/experiments/double_play_challenger_v1.py",
+      "before_sha256": null,
+      "sha256": "ea30b5df91562ee0da1d5b97e950d044c63db2a13aad27dcc6083e1e8de4ee91"
     },
     {
       "path": "src/experiments/double_play_comparison_v1.py",
@@ -7900,6 +7915,11 @@
       "path": "tests/ops/test_docs_reference_targets_resolution_v1.py",
       "before_sha256": null,
       "sha256": "32ab220f92dc7a279c3ac4b04e3271662b4eddbfd15e8de492d6e5f125c9965d"
+    },
+    {
+      "path": "tests/ops/test_double_play_challenger_v1.py",
+      "before_sha256": null,
+      "sha256": "fe5f84f17373e625fe97d730f20f10f041190b7570eab831dbd19b1f88a6ff23"
     },
     {
       "path": "tests/ops/test_double_play_comparison_v1.py",
