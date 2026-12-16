@@ -1,17 +1,14 @@
 {
   "schema": "peaktrade.exact_source_transition.v1",
-  "pull_request": 7707,
-  "candidate_source_commit": "1b665ea834f8d9ef4c60caccdebceb59deffaf7f",
+  "pull_request": 7709,
+  "candidate_source_commit": "fcfa5835b821df8806a71a29dc3e80ac1ca06eb6",
   "runtime_authorization_effect": "NONE",
-  "operating_delta_sha256": "43b1fa8e3d375bb2b4a6a720bf798b4d4b33f179228919a1cf5a4cbbb5f18396",
+  "operating_delta_sha256": "8485aa53d72e2948192d99556346f54fcfa339ed3bc8c6c7f53fa504aeb162c6",
   "operating_paths": [
     "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
-    "scripts/ops/admit_scheduled_learning_v1.py",
-    "scripts/ops/prepare_scheduled_learning_v1.py",
+    "scripts/ops/scheduled_test_slots_v1/__main__.py",
     "scripts/ops/scheduled_test_slots_v1/host.py",
-    "src/experiments/scheduled_shadow_original_v1.py",
-    "src/learning/deterministic_decision_outcome_v0/double_play_input_evidence_v1.py",
-    "src/ops/wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_hardening_v2/hardening_cycle_bridge_v2.py"
+    "scripts/ops/scheduled_test_slots_v1/journal.py"
   ],
   "n1_delta_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "n1_paths": []
