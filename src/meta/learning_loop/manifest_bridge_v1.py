@@ -25,6 +25,7 @@ from src.meta.learning_loop.contract_safety_v1 import (
     canonical_trading_logic_immutability_ref,
     is_valid_uuid,
 )
+from src.meta.learning_loop.learning_output_v1 import publish_learning_output
 from src.meta.learning_loop.models import ConfigPatch
 
 
@@ -238,18 +239,11 @@ def build_config_patch_manifest_v1_from_learning_input(
     return deserialize_config_patch_manifest_v1(payload)
 
 
-def _atomic_write_text(path: Path, content: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(content, encoding="utf-8")
-    tmp.replace(path)
-
-
 def write_config_patch_manifest_v1_atomic(
     manifest: ConfigPatchManifestV1,
     output_path: Path | str,
 ) -> Path:
-    """Validate, serialize, and atomically write a ConfigPatch-Manifest v1 JSON file."""
+    """Validate and publish an immutable JSON file under reports/learning_manifests."""
     out = Path(output_path)
     serialized = serialize_config_patch_manifest_v1(manifest)
     payload = json.loads(serialized)
@@ -262,7 +256,10 @@ def write_config_patch_manifest_v1_atomic(
             verdict=verdict,
         )
 
-    _atomic_write_text(out, serialized)
+    try:
+        publish_learning_output(out, serialized, manifest=True, suffix=".json")
+    except ValueError as exc:
+        raise LearningManifestBridgeError(str(exc)) from exc
     return out
 
 

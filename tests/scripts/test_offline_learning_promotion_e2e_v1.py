@@ -51,9 +51,14 @@ def _write_learning_input(path: Path) -> None:
     path.write_text(json.dumps(payload), encoding="utf-8")
 
 
+@pytest.fixture(autouse=True)
+def _isolated_checkout(tmp_path, monkeypatch):
+    monkeypatch.setattr("src.meta.learning_loop.learning_output_v1._CHECKOUT", tmp_path)
+
+
 def test_offline_learning_to_promotion_e2e_contract(tmp_path: Path) -> None:
     input_path = tmp_path / "learning_input.json"
-    manifest_path = tmp_path / "promotion_input_manifest.json"
+    manifest_path = tmp_path / "reports/learning_manifests/promotion_input_manifest.json"
     proposal_root = tmp_path / "live_promotion"
     live_override_path = tmp_path / "config" / "live_overrides" / "auto.toml"
 
@@ -107,7 +112,7 @@ def test_offline_learning_to_promotion_e2e_contract(tmp_path: Path) -> None:
 
 def test_offline_e2e_patch_empty_manifest_produces_zero_proposals(tmp_path: Path) -> None:
     input_path = tmp_path / "empty_input.json"
-    manifest_path = tmp_path / "empty_manifest.json"
+    manifest_path = tmp_path / "reports/learning_manifests/empty_manifest.json"
     input_path.write_text(json.dumps({"patches": []}), encoding="utf-8")
 
     produce_config_patch_manifest_v1_from_paths(
@@ -129,7 +134,7 @@ def test_offline_e2e_patch_empty_manifest_produces_zero_proposals(tmp_path: Path
 
 def test_offline_e2e_rejects_forbidden_strategy_target_at_bridge(tmp_path: Path) -> None:
     input_path = tmp_path / "forbidden_input.json"
-    manifest_path = tmp_path / "forbidden_manifest.json"
+    manifest_path = tmp_path / "reports/learning_manifests/forbidden_manifest.json"
     payload = {
         "patches": [
             {

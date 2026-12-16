@@ -31,7 +31,8 @@ CONTRACT_REF = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
 
 
 @pytest.fixture(autouse=True)
-def _allow_tmp_output(monkeypatch: pytest.MonkeyPatch) -> None:
+def _allow_tmp_output(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr("src.meta.learning_loop.learning_output_v1._CHECKOUT", tmp_path)
     monkeypatch.setattr(
         "src.meta.learning_loop.manifest_durable_evidence_binding_v1.is_under_tmp",
         lambda _path: False,
@@ -39,8 +40,8 @@ def _allow_tmp_output(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _write_manifest_pair(tmp_path: Path) -> tuple[Path, Path, Path]:
-    sources = tmp_path / "sources"
-    sources.mkdir(exist_ok=True)
+    sources = tmp_path / "reports/learning_manifests"
+    sources.mkdir(parents=True, exist_ok=True)
     config_path = sources / "config_patch.json"
     lineage_path = sources / "lineage.json"
     config = build_empty_config_patch_manifest_v1(

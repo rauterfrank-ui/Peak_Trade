@@ -41,6 +41,11 @@ MANIFEST_ID = "11111111-1111-4111-8111-111111111111"
 LINEAGE_ID = "22222222-2222-4222-8222-222222222222"
 
 
+@pytest.fixture(autouse=True)
+def _isolated_checkout(tmp_path, monkeypatch):
+    monkeypatch.setattr("src.meta.learning_loop.learning_output_v1._CHECKOUT", tmp_path)
+
+
 def _valid_patch_payload() -> dict:
     return {
         "patches": [
@@ -88,7 +93,7 @@ def test_deterministic_json_roundtrip_and_package_a_validation(tmp_path: Path) -
         lineage_manifest_ref=LINEAGE_ID,
         generated_at=FIXED_NOW,
     )
-    out = tmp_path / "manifest.json"
+    out = tmp_path / "reports/learning_manifests/manifest.json"
     write_config_patch_manifest_v1_atomic(manifest, out)
     loaded = load_config_patch_manifest_v1_from_json_path(out)
     assert loaded.manifest_id == MANIFEST_ID
@@ -127,7 +132,7 @@ def test_lineage_manifest_ref_preserved_unchanged() -> None:
 
 def test_cli_produces_validated_manifest_file(tmp_path: Path) -> None:
     input_path = tmp_path / "input.json"
-    output_path = tmp_path / "output.json"
+    output_path = tmp_path / "reports/learning_manifests/output.json"
     input_path.write_text(json.dumps(_valid_patch_payload()) + "\n", encoding="utf-8")
 
     rc = main(
@@ -285,7 +290,7 @@ def test_invalid_manifest_id_rejected() -> None:
 
 def test_no_partial_output_on_validation_failure(tmp_path: Path) -> None:
     input_path = tmp_path / "input.json"
-    output_path = tmp_path / "output.json"
+    output_path = tmp_path / "reports/learning_manifests/output.json"
     input_path.write_text(
         json.dumps(
             {
@@ -349,11 +354,11 @@ def test_emit_learning_snippet_optional_adapter_only(tmp_path: Path) -> None:
     """emit_learning_snippet is optional; bridge reads explicit files directly."""
     from src.meta.learning_loop.emitter import emit_learning_snippet
 
-    snippet_path = tmp_path / "snippet.json"
+    snippet_path = tmp_path / "reports/learning_snippets/snippet.json"
     emit_learning_snippet(_valid_patch_payload(), out_path=snippet_path)
     manifest = produce_config_patch_manifest_v1_from_paths(
         input_path=snippet_path,
-        output_path=tmp_path / "manifest.json",
+        output_path=tmp_path / "reports/learning_manifests/manifest.json",
         manifest_id=MANIFEST_ID,
         lineage_manifest_ref=LINEAGE_ID,
         generated_at=FIXED_NOW,

@@ -125,8 +125,8 @@ def _write_lineage(path: Path, *, full: bool = False) -> None:
 
 
 def _sources_dir(tmp_path: Path) -> Path:
-    path = tmp_path / "sources"
-    path.mkdir(exist_ok=True)
+    path = tmp_path / "reports/learning_manifests"
+    path.mkdir(parents=True, exist_ok=True)
     return path
 
 
@@ -137,7 +137,8 @@ def _durable_output(tmp_path: Path, name: str = "bundle") -> Path:
 
 
 @pytest.fixture
-def sources(tmp_path: Path) -> Path:
+def sources(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setattr("src.meta.learning_loop.learning_output_v1._CHECKOUT", tmp_path)
     return _sources_dir(tmp_path)
 
 

@@ -59,7 +59,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--output-path",
         type=Path,
         required=True,
-        help="Destination path for the validated ConfigPatch-Manifest v1 JSON file.",
+        help="New .json file under reports/learning_manifests in this checkout. Only identical retries are accepted.",
     )
     parser.add_argument(
         "--manifest-id",

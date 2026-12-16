@@ -1,0 +1,90 @@
+"""Private, create-only publication of learning snippets and manifests."""
+
+import os
+import secrets
+import stat
+from contextlib import contextmanager, ExitStack
+from pathlib import Path
+
+
+_CHECKOUT = Path(__file__).resolve().parents[3]
+_SNIPPETS = Path("reports/learning_snippets")
+_MANIFESTS = Path("reports/learning_manifests")
+
+
+@contextmanager
+def _directory(relative: Path):
+    # Keep directory handles through publication. Never follow a redirected
+    # component and never create directories outside the approved report tree.
+    flags = os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW
+    with ExitStack() as stack:
+        parent = os.open(_CHECKOUT, flags)
+        stack.callback(os.close, parent)
+        for part in relative.parts:
+            try:
+                os.mkdir(part, mode=0o700, dir_fd=parent)
+            except FileExistsError:
+                pass
+            parent = os.open(part, flags, dir_fd=parent)
+            stack.callback(os.close, parent)
+        yield parent
+
+
+def _same_file(parent: int, name: str, expected: bytes) -> bool:
+    info = os.stat(name, dir_fd=parent, follow_symlinks=False)
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size != len(expected):
+        return False
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    with os.fdopen(os.open(name, flags, dir_fd=parent), "rb") as stream:
+        actual = os.fstat(stream.fileno())
+        return (
+            os.path.samestat(info, actual)
+            and actual.st_nlink == 1
+            and stream.read(len(expected) + 1) == expected
+        )
+
+
+def publish_learning_output(path: Path, content: str, *, manifest: bool, suffix: str) -> None:
+    """Publish once. Identical retries succeed without replacing the existing file."""
+    root = _MANIFESTS if manifest else _SNIPPETS
+    target = path.absolute()
+    if (
+        not target.is_relative_to(_CHECKOUT / root)
+        or ".." in target.parts
+        or suffix not in ((".json",) if manifest else (".json", ".jsonl"))
+        or target.suffix != suffix
+    ):
+        raise ValueError(f"Learning output must be a {suffix} file below {root}: {path}")
+
+    body = content.encode("utf-8")
+    try:
+        with _directory(target.parent.relative_to(_CHECKOUT)) as parent:
+            try:
+                if _same_file(parent, target.name, body):
+                    return
+                raise ValueError(f"Learning output conflict: {path}")
+            except FileNotFoundError:
+                pass
+            temporary = f".learning-{secrets.token_hex(16)}.tmp"
+            fd = os.open(temporary, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600, dir_fd=parent)
+            try:
+                with os.fdopen(fd, "wb") as stream:
+                    stream.write(body)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                # Unlike replace(), link() fails if another writer already published.
+                try:
+                    os.link(
+                        temporary,
+                        target.name,
+                        src_dir_fd=parent,
+                        dst_dir_fd=parent,
+                        follow_symlinks=False,
+                    )
+                except FileExistsError:
+                    if not _same_file(parent, target.name, body):
+                        raise ValueError(f"Learning output conflict: {path}") from None
+            finally:
+                os.unlink(temporary, dir_fd=parent)
+    except OSError as exc:
+        raise ValueError(f"Learning output refused: {path} ({exc.strerror})") from exc

@@ -11,6 +11,8 @@ import json
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional, Union
 
+from src.meta.learning_loop.learning_output_v1 import publish_learning_output
+
 # Relativ zum Prozess-CWD (wie ``run_learning_apply_cycle.DEFAULT_IN_DIR``).
 DEFAULT_LEARNING_SNIPPETS_DIR = Path("reports/learning_snippets")
 
@@ -53,13 +55,6 @@ def _body_for_jsonl(payload: Union[Dict[str, Any], List[Dict[str, Any]]]) -> str
     return "\n".join(lines) + "\n"
 
 
-def _atomic_write_text(path: Path, content: str, *, encoding: str = "utf-8") -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(content, encoding=encoding)
-    tmp.replace(path)
-
-
 def emit_learning_snippet(
     payload: Union[Dict[str, Any], List[Dict[str, Any]]],
     *,
@@ -69,7 +64,8 @@ def emit_learning_snippet(
     fmt: Literal["json", "jsonl"] = "json",
 ) -> Path:
     """
-    Schreibt ein Learning-Snippet atomisch und deterministisch.
+    Schreibt einmalig unter ``reports/learning_snippets`` im aktuellen Checkout.
+    Bei geändertem Inhalt ist ein neuer Dateiname erforderlich.
 
     Args:
         payload: Ein Patch-Dict, ``{"patches": [dict, ...]}``, oder Liste von Patch-Dicts
@@ -85,6 +81,8 @@ def emit_learning_snippet(
     Raises:
         TypeError: Bei ungültigem ``payload``-Typ.
     """
+    if fmt not in ("json", "jsonl"):
+        raise ValueError("Expected json or jsonl")
     if fmt == "jsonl":
         body = _body_for_jsonl(payload)
     else:
@@ -92,10 +90,11 @@ def emit_learning_snippet(
 
     target = out_path
     if target is None:
-        ext = ".jsonl" if fmt == "jsonl" else ".json"
-        target = out_dir / f"{stem}{ext}"
+        if not stem or stem in (".", "..") or Path(stem).name != stem:
+            raise ValueError("Expected a single learning snippet name")
+        target = out_dir / f"{stem}.{fmt}"
 
-    _atomic_write_text(target, body)
+    publish_learning_output(target, body, manifest=False, suffix=f".{fmt}")
     return target
 
 
