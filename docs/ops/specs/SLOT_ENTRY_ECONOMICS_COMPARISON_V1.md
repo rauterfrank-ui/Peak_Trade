@@ -57,7 +57,7 @@ Gegenposition bleiben unverändert.
    Vom jüngsten Ende aus werden ganze Fenster von H Minuten gebildet. Ein Rest
    am Anfang entfällt. Benachbarte Fenster teilen nur den Grenzpreis. Für
    BUY gilt s = +1, für SELL s = −1. Pro Fenster gilt
-   `g = s × (Endpreis − Startpreis) / Startpreis`. Das arithmetische Mittel
+   `g = s × (Endpreis − Startpreis) ÷ Startpreis`. Das arithmetische Mittel
    gewichtet jedes gleich lange Fenster gleich. Diese lokale Messung enthält
    keine Auswahl nach historischen Strategiesignalen. Die Fenster stammen aus
    derselben Marktphase und sind keine unabhängigen Versuche. H hat keinen
@@ -95,7 +95,7 @@ Gegenposition bleiben unverändert.
    erfassen keine zwischenzeitlichen Ausschläge. Keine der Quoten ist kalibriert.
 6. **Margin.** Stresspreis P = Mark − s × D. Für den verfügbaren Betrag C in
    Kurswährung und die Maintenance-Rate m der gebundenen ersten Kontraktstufe
-   lautet die Näherung `(C − K − B × D − B × P × m) / N`. Der Quotient kann
+   lautet die Näherung `(C − K − B × D − B × P × m) ÷ N`. Der Quotient kann
    über eins liegen. Er bildet weder das gesamte Cross-Margin-Konto noch einen
    Liquidationspreis ab. Ohne belegte Stufe bleibt er offen, insbesondere bei
    Ranked Shadow. Auch mit Stufe bleibt die Zulassung unvollständig.
