@@ -126,6 +126,36 @@ def test_partial_prior_entry_is_preserved_and_no_receipt_is_issued(checkout):
     assert decision.status is DecisionStatus.REJECTED_BY_POLICY
 
 
+@pytest.mark.parametrize("foreign", [b'{"other":true}\n', b"[]\n", b"unrelated\n", b"\n"])
+def test_newline_alone_does_not_make_an_existing_file_an_audit(checkout, foreign):
+    LOG.parent.mkdir(parents=True)
+    LOG.write_bytes(foreign)
+    decision = _judge()
+    assert LOG.read_bytes() == foreign
+    assert decision.audit_receipt is None
+    assert decision.status is DecisionStatus.REJECTED_BY_POLICY
+
+
+def test_mixed_audit_boundaries_are_not_extended(checkout):
+    _verify(_judge())
+    row = LOG.read_bytes()
+    foreign = b'{"other":true}\n'
+    for existing in (foreign + row, row + foreign):
+        LOG.write_bytes(existing)
+        assert _judge().audit_receipt is None
+        assert LOG.read_bytes() == existing
+
+
+def test_variable_length_audit_line_survives_reopen_and_later_append(checkout):
+    from io import DEFAULT_BUFFER_SIZE
+
+    records = [_judge("first"), _judge("middle"), _judge("x" * (2 * DEFAULT_BUFFER_SIZE))]
+    records.append(_judge("last"))
+    assert len(LOG.read_bytes().splitlines()) == len(records)
+    for decision in records:
+        _verify(decision)
+
+
 def test_readback_failure_is_visible_even_if_a_line_exists(checkout, monkeypatch, capsys):
     monkeypatch.setattr(os, "pread", lambda *args: b"bad readback")
     decision = _judge()

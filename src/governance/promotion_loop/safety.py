@@ -17,6 +17,7 @@ import json
 import os
 import stat
 from datetime import datetime
+from io import DEFAULT_BUFFER_SIZE
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -239,6 +240,46 @@ def has_p0_violations(candidate: PromotionCandidate) -> bool:
 # =============================================================================
 
 
+def _check_audit_boundaries(fd: int, size: int, entry: dict) -> None:
+    """Check the first and last records on the locked file before appending.
+
+    A manifest or demo array can itself be the input via another path. A
+    trailing newline alone does not distinguish it from a promotion log.
+    """
+    if not size:
+        return
+    if os.pread(fd, 1, size - 1) != b"\n":
+        raise ValueError("Incomplete prior audit line")
+
+    def check_record(line: bytes) -> None:
+        record = json.loads(line)
+        if not isinstance(record, dict) or record.keys() != entry.keys():
+            raise ValueError("Unexpected promotion audit format")
+        DecisionStatus(record["decision_status"])
+        datetime.fromisoformat(record["timestamp"])
+
+    with os.fdopen(os.dup(fd), "rb") as stream:
+        stream.seek(0)
+        first = stream.readline()
+        check_record(first)
+        if len(first) == size:
+            return
+        # Find the last line without scanning the full history for every patch.
+        end = size - 1
+        while end > len(first):
+            start = max(len(first), end - DEFAULT_BUFFER_SIZE)
+            chunk = os.pread(fd, end - start, start)
+            if len(chunk) != end - start:
+                raise OSError("Incomplete audit read")
+            separator = chunk.rfind(b"\n")
+            if separator >= 0:
+                end = start + separator + 1
+                break
+            end = start
+        stream.seek(end)
+        check_record(stream.readline())
+
+
 def _append_and_verify(path: Path, entry: dict) -> PromotionAuditReceipt:
     line = (json.dumps(entry, allow_nan=False) + "\n").encode("utf-8")
     flags = os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
@@ -252,8 +293,7 @@ def _append_and_verify(path: Path, entry: dict) -> PromotionAuditReceipt:
             if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
                 raise ValueError("Expected a regular audit file with a single link")
             offset = info.st_size
-            if offset and os.pread(fd, 1, offset - 1) != b"\n":
-                raise ValueError("Incomplete prior audit line")
+            _check_audit_boundaries(fd, offset, entry)
             if os.write(fd, line) != len(line):
                 raise OSError("Incomplete audit write")
             os.fsync(fd)

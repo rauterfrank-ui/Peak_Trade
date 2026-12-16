@@ -263,8 +263,9 @@ def test_console_matches_governance_audit_across_confidence_boundary(
     assert target.read_bytes() == b"[auto_applied]\n"
 
 
+@pytest.mark.parametrize("collision", ["truncated", "manifest", "manifest_alias", "demo_alias"])
 def test_console_preserves_rejection_when_audit_is_unconfirmed(
-    promotion_cycle, tmp_path, monkeypatch, capsys
+    promotion_cycle, tmp_path, monkeypatch, capsys, collision
 ):
     monkeypatch.setattr("src.meta.learning_loop.learning_output_v1._CHECKOUT", tmp_path)
     monkeypatch.chdir(tmp_path)
@@ -286,8 +287,28 @@ def test_console_preserves_rejection_when_audit_is_unconfirmed(
     )
     log = Path("reports/promotion_audit/promotion_audit.jsonl")
     log.parent.mkdir(parents=True)
-    log.write_bytes(b'{"truncated":')
-    monkeypatch.setattr(sys, "argv", ["cycle", "--promotion-input-manifest", str(manifest)])
+    if collision == "truncated":
+        log.write_bytes(b'{"truncated":')
+    elif collision == "demo_alias":
+        demo = Path("reports/learning_snippets/demo_patches_for_promotion.json")
+        demo.parent.mkdir()
+        patches = json.loads(manifest.read_text())["patches"]
+        log.write_bytes(json.dumps(patches).encode() + b"\n")
+        demo.symlink_to(log.absolute())
+    else:
+        log.write_bytes(manifest.read_bytes().rstrip() + b"\n")
+        if collision == "manifest_alias":
+            manifest = tmp_path / "alias.json"
+            manifest.symlink_to(log.absolute())
+        else:
+            manifest = log
+    before = log.stat().st_ino, log.read_bytes()
+    args = (
+        ["--non-canonical-demo-legacy-patches"]
+        if collision == "demo_alias"
+        else ["--promotion-input-manifest", str(manifest)]
+    )
+    monkeypatch.setattr(sys, "argv", ["cycle", *args])
     promotion_cycle.main()
     output = capsys.readouterr().out
     assert '"decision_status": "REJECTED_BY_POLICY"' in output
@@ -298,6 +319,6 @@ def test_console_preserves_rejection_when_audit_is_unconfirmed(
         if line.startswith(prefix)
     ]
     assert receipts == [{"patch_id": "unconfirmed", "status": "UNCONFIRMED", "receipt": None}]
-    assert log.read_bytes() == b'{"truncated":'
+    assert (log.stat().st_ino, log.read_bytes()) == before
     assert not Path("reports/live_promotion").exists()
     assert not Path("config/live_overrides").exists()
