@@ -8,6 +8,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.ops._historical_slot_survival_v1 import historical_slot_scenario
+
 from scripts.ops.scheduled_test_slots_v1 import host
 from src.ops.bounded_peaktrade_system_composition_v1 import slot2_paper_initial_funding_v1 as start
 from src.ops.bounded_peaktrade_system_composition_v1.slot2_paper_funding_v1 import (
@@ -197,6 +199,7 @@ def matching_contract_grid(monkeypatch):
     monkeypatch.setattr(originals, "_perp", grid)
 
 
+@historical_slot_scenario()
 def run_session(case, monkeypatch, *, interruption=False, primary=False):
     from src.ops.bounded_peaktrade_system_composition_v1 import zkp_paper_entry_v1 as writer
 

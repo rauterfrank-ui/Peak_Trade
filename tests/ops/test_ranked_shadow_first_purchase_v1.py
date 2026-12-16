@@ -9,6 +9,8 @@ from urllib.parse import urlencode
 
 import pytest
 
+from tests.ops._historical_slot_survival_v1 import historical_slot_scenario
+
 from src.ops import ranked_shadow_entry_selection_v1 as selection
 from src.ops.governed_futures_universe_producer_v1.persistence_v1 import (
     load_and_validate_universe_snapshot_v1,
@@ -1174,6 +1176,7 @@ def check_deferred_minute(root, path, assigned, row, now):
     )
 
 
+@historical_slot_scenario()
 def _check_rotated_global_slot(
     tmp_path,
     monkeypatch,
@@ -2746,6 +2749,7 @@ def test_pieverse_book_uses_grid_from_renewed_admission(tmp_path, monkeypatch):
         if fault not in {"thin", "other_book"} or scope.native_id == "CSOPSKHYNIX2L-USDT-SWAP"
     ],
 )
+@historical_slot_scenario()
 def test_ranked_analytical_first_purchase(tmp_path, monkeypatch, scope, short, fault):
     row = dict(
         _perp(scope.native_id, base=scope.base, ct_val="2"),
@@ -2949,6 +2953,7 @@ def test_slot4_position_anchor_requires_booked_opening(tmp_path, monkeypatch, sh
 @pytest.mark.parametrize(
     "fault", ["trade-gap", "wrong-mark-minute", "missing-fx", "stale-fx", "foreign-window", None]
 )
+@historical_slot_scenario()
 def test_ranked_card_sources_gate_first_confirmation(tmp_path, monkeypatch, base, fault):
     from hashlib import sha256
     from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.network_boundary_guard_v1 import (
@@ -3056,6 +3061,7 @@ def _check_invalid_shadow_purchase(cycle):
 
 
 @pytest.mark.parametrize("base", ["UP", "PIEVERSE"])
+@historical_slot_scenario()
 def test_ranked_card_window_rolls_on_next_closed_minute(tmp_path, monkeypatch, base):
     from src.ops.ranked_swap_shadow_observation_v1 import prepare_ranked_card_inputs_v1
 
@@ -3117,6 +3123,7 @@ def test_ranked_card_window_rolls_on_next_closed_minute(tmp_path, monkeypatch, b
 @pytest.mark.parametrize(
     "fault", ["previous-version", "side-withheld", "market-replaced", "missing-review"]
 )
+@historical_slot_scenario()
 def test_ranked_confirmation_requires_this_published_card(
     tmp_path, monkeypatch, base, short, fault
 ):
@@ -3191,6 +3198,7 @@ def test_ranked_confirmation_requires_this_published_card(
 
 @pytest.mark.parametrize("base", ["UP", "PIEVERSE"])
 @pytest.mark.parametrize("short", [False, True], ids=["long-long", "short-short"])
+@historical_slot_scenario()
 def test_ranked_one_sided_card_blocks_only_unaffordable_direction(
     tmp_path, monkeypatch, base, short
 ):
@@ -3254,6 +3262,7 @@ class RedeliveredMark(RecordedQuotes):
 
 @pytest.mark.parametrize("short", [False, True], ids=["long-long", "short-short"])
 @pytest.mark.parametrize("waiting", ["waiting-card", "invalid-card", "duplicate-mark"])
+@historical_slot_scenario()
 def test_waiting_up_allows_pieverse_entry_then_resumes(tmp_path, monkeypatch, short, waiting):
     """Interleave real bridge cycles from two ranked Shadow sessions on one event clock."""
     assignments = {}
@@ -3397,6 +3406,7 @@ def test_waiting_up_allows_pieverse_entry_then_resumes(tmp_path, monkeypatch, sh
 
 @pytest.mark.parametrize("base", ["UP", "PIEVERSE"])
 @pytest.mark.parametrize("short", [False, True], ids=["long-long", "short-short"])
+@historical_slot_scenario()
 def test_redelivered_ranked_mark_preserves_first_hit(tmp_path, monkeypatch, base, short):
     scope = next(s for s in RANKED_SWAP_SCOPES if s.base == base)
     row = dict(_perp(scope.native_id, base=base), maxMktSz="1000")
@@ -3452,6 +3462,7 @@ def test_redelivered_ranked_mark_preserves_first_hit(tmp_path, monkeypatch, base
 
 @pytest.mark.parametrize("base", ["UP", "PIEVERSE"])
 @pytest.mark.parametrize("short", [False, True])
+@historical_slot_scenario()
 def test_offline_ranked_shadow_restart(tmp_path, monkeypatch, base, short):
     import os
     import shutil
@@ -3577,6 +3588,7 @@ def test_offline_ranked_shadow_restart(tmp_path, monkeypatch, base, short):
 )
 @pytest.mark.parametrize("seconds_into_minute", [0, 59.8])
 @pytest.mark.parametrize("pending_mark", [False, True], ids=["after-first-hit", "after-next-mark"])
+@historical_slot_scenario()
 def test_ranked_host_first_hit_survives_process_loss(
     tmp_path,
     monkeypatch,

@@ -8,6 +8,8 @@ import socket
 
 import pytest
 
+from tests.ops._historical_slot_survival_v1 import historical_slot_scenario
+
 from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_market_v1 import (
     IRYS_PAPER_SLOT,
     UP_PAPER_SLOT,
@@ -336,7 +338,9 @@ def test_ranking_assignment_carries_original_generation_and_rejects_rebinding(tm
 
 
 @pytest.mark.parametrize("entry_limit", [None, D("10")])
+@pytest.mark.parametrize("historical", [False, True], ids=["current", "historical"])
 def test_shadow_runtime_projects_real_full_inputs_to_actual_core_with_own_budget(
+    historical,
     entry_limit,
     run_two_hour_shadow,
     monkeypatch,
@@ -380,13 +384,16 @@ def test_shadow_runtime_projects_real_full_inputs_to_actual_core_with_own_budget
         captures.append(market)
         return market
 
-    root, result, _ = run_two_hour_shadow(
-        flat=False,
-        instrument=SOPH_I17,
-        card_source=source,
-        start_wall=first.observed_unix + 0.01,
-        entry_limit=entry_limit,
-    )
+    from contextlib import nullcontext
+
+    with historical_slot_scenario() if historical else nullcontext():
+        root, result, _ = run_two_hour_shadow(
+            flat=False,
+            instrument=SOPH_I17,
+            card_source=source,
+            start_wall=first.observed_unix + 0.01,
+            entry_limit=entry_limit,
+        )
     assert result.terminal_verdict == "PASS", result.to_dict()
     from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.bundle_verifier_v1 import (
         verify_wallclock_evidence_bundle_v1,
@@ -403,6 +410,25 @@ def test_shadow_runtime_projects_real_full_inputs_to_actual_core_with_own_budget
     marks = [
         json.loads(line) for line in (root / "market_data_sequence.jsonl").read_text().splitlines()
     ]
+    if not historical and entry_limit is not None:
+        # Without a purchase, the later rising quotes still see the flat-entry
+        # cost cap. Account for every deferred mark before matching core cycles.
+        reviews = sorted(
+            (
+                json.loads(p.read_bytes())["body"]
+                for p in root.parent.glob(
+                    "instrument-card-stream/*/instrument-cards/LANE_2/versions/*/entry-review-*.json"
+                )
+            ),
+            key=lambda row: row["mark_event_unix"],
+        )
+        assert reviews
+        for row, mark in zip(reviews, marks[len(cycles) :], strict=True):
+            assert row["master_v2"] is None
+            assert row["entry_review"]["reasons"] == ["CARD_MINIMUM_LOT_COST_NOT_ADMITTED"]
+            assert row["mark_event_unix"] == mark["event_ts_unix"]
+            assert row["market"]["mark_price"] == mark["mark_px"]
+        marks = marks[: len(cycles)]
     for cycle, mark in zip(cycles, marks, strict=True):
         assert cycle["price_basis"]["price_field"] == mark["mark_price_field"] == "markPx"
         assert cycle["price_basis"]["mid_price"] == mark["mark_px"]
@@ -478,6 +504,14 @@ def test_shadow_runtime_projects_real_full_inputs_to_actual_core_with_own_budget
         for row in evaluated
     }
     # The first confirmed budget comes from a natural C3 decision in this ascending fixture.
+    if not historical:
+        assert all(c["fill"] is None and not c["soph_confirmed_entry_budget"] for c in cycles)
+        assert any(
+            c["decision_outcome"] == "blocked"
+            and "SURVIVAL_GROSS_EDGE_SOURCE_MISSING" in c["reason_codes"]
+            for c in cycles
+        )
+        return
     entry_idx = next(i for i, c in enumerate(cycles) if c["soph_confirmed_entry_budget"])
     entry = cycles[entry_idx]
     assert entry["decision_outcome"] == "enter_long" and not entry["forced_wiring"]
@@ -823,6 +857,7 @@ def test_soph_card_reads_only_its_committed_slot_sources(tmp_path, monkeypatch):
         pytest.param(1, "revoked", True, id="n5-revoked-before-booking"),
     ],
 )
+@historical_slot_scenario()
 def test_soph_ranked_shadow_books_only_the_bound_first_purchase(
     tmp_path, monkeypatch, run_two_hour_shadow, direction, mismatch, lane_sources
 ):
@@ -994,6 +1029,7 @@ def test_soph_ranked_shadow_books_only_the_bound_first_purchase(
     "carry_ranking", [False, True], ids=["consumer-binding", "existing-ranking"]
 )
 @pytest.mark.usefixtures("n1_path_reservation")
+@historical_slot_scenario()
 def test_interrupted_paper_driver_resumes_cards_with_original_opening_and_cursor(
     tmp_path, monkeypatch, slot, carry_ranking
 ):
@@ -1039,9 +1075,12 @@ def test_interrupted_paper_driver_resumes_cards_with_original_opening_and_cursor
         monkeypatch.setattr(owner, "step_v1", observe_consumer(owner.step_v1, stage))
 
     def capture(policy, *, label, output):
-        nonlocal latest, index
+        nonlocal latest, index, elapsed
         index += 1
         latest = _market(index, slot=slot, depth=1000)
+        # A recorded tick advances the fixture's wall clock by two seconds.
+        # Include that elapsed time on resume, even during faster occupied polls.
+        elapsed = max(elapsed, latest.observed_unix - initial.observed_unix)
         return latest
 
     def pause(seconds):

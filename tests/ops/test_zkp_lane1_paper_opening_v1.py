@@ -13,6 +13,8 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 import pytest
 
+from tests.ops._historical_slot_survival_v1 import historical_slot_scenario
+
 from scripts.ops import run_zkp_lane1_paper_v1 as paper_cli
 from scripts.ops.run_zkp_lane1_paper_v1 import preflight_zkp_paper_v1
 from src.ops.bounded_peaktrade_system_composition_v1 import (
@@ -781,9 +783,12 @@ def test_occupied_paper_books_one_net_fill_and_cold_resumes(tmp_path, direction,
     ],
 )
 @pytest.mark.usefixtures("n1_path_reservation")
+@pytest.mark.parametrize("historical", [False, True], ids=["current", "historical"])
 def test_bounded_driver_continues_after_opening_and_leaves_position_at_end(
-    tmp_path, monkeypatch, slot
+    tmp_path, monkeypatch, slot, historical
 ):
+    from contextlib import nullcontext
+
     tmp_path = tmp_path.resolve()
     root = tmp_path / "paper" / (slot.lane_id.lower() + "-fixture")
     root.parent.mkdir()
@@ -871,19 +876,19 @@ def test_bounded_driver_continues_after_opening_and_leaves_position_at_end(
         monkeypatch.setattr(owner, "read_ranked_run_slot_v1", lambda config: original)
         with pytest.raises(ValueError, match="OUTSIDE_SELECTION_WINDOW"):
             original.require_current_v1((start + timedelta(hours=2)).timestamp())
-    result = paper_cli._run(
-        root,
-        initial,
-        policy=initial.policy,
-        duration=40,
-        started_at=initial.observed_unix,
-        deadline=40,
-        revision="f" * 40,
-        capture=capture,
-        card_assignment=assignment,
-        ranked_config=config,
-    )
-    assert result["status"] == "WINDOW_ENDED_OCCUPIED", result
+    with historical_slot_scenario() if historical else nullcontext():
+        result = paper_cli._run(
+            root,
+            initial,
+            policy=initial.policy,
+            duration=40,
+            started_at=initial.observed_unix,
+            deadline=40,
+            revision="f" * 40,
+            capture=capture,
+            card_assignment=assignment,
+            ranked_config=config,
+        )
     cards = root / "instrument-cards" / slot.lane_id
     retained = [
         json.loads(p.read_bytes())["body"] for p in (cards / "versions").glob("*/decision.json")
@@ -906,6 +911,20 @@ def test_bounded_driver_continues_after_opening_and_leaves_position_at_end(
     assert json.loads((cards / "latest.json").read_bytes())["body"]["status"] == "BLOCKED"
     initial_result = json.loads((root / "initial-result.json").read_bytes())
     assert initial_result["market_precheck"]["BUY"]["risk_admitted"]
+    if not historical:
+        assert result["status"] == "WINDOW_ENDED_BEFORE_FIRST_FILL"
+        assert result["last_booking"] is None
+        assert result["orders_sent"] == result["permits_created"] == 0
+        assert not (root / "opening-plan.json").exists()
+        assert not (root / "opening-fill.json").exists()
+        decisions = [row["master_v2"]["decision"] for row in evaluated]
+        assert any(
+            d["decision_outcome"] == "blocked"
+            and "SURVIVAL_GROSS_EDGE_SOURCE_MISSING" in d["reason"]
+            for d in decisions
+        )
+        return
+    assert result["status"] == "WINDOW_ENDED_OCCUPIED", result
     booking = result["last_booking"]
     assert booking["status"] == "NET_REVERSAL_BOOKED", booking
     assert booking["accounting"]["fill_count"] == 2
@@ -1109,6 +1128,7 @@ def test_occupied_reads_overlap_with_original_inputs_for_each_mark(tmp_path):
     [("BUY", -1, "bear_confirmation_state"), ("SELL", 1, "bull_confirmation_state")],
 )
 @pytest.mark.usefixtures("n1_path_reservation")
+@historical_slot_scenario()
 def test_flat_ol_checks_card_side_before_confirmation(
     tmp_path, monkeypatch, allowed, direction, carrier
 ):
@@ -1204,6 +1224,7 @@ def test_flat_ol_checks_card_side_before_confirmation(
 @pytest.mark.parametrize("cut", ["after_fill_receipt", "after_completed_poll"])
 @pytest.mark.parametrize("direction,side", [(1, "long"), (-1, "short")], ids=["long", "short"])
 @pytest.mark.usefixtures("n1_path_reservation")
+@historical_slot_scenario()
 def test_ol_paper_resumes_first_fill_once(tmp_path, monkeypatch, direction, side, cut):
     from src.ops.bounded_peaktrade_system_composition_v1 import zkp_paper_entry_v1 as entry
 
@@ -1422,6 +1443,7 @@ def _run_ol_reversals(
     ],
 )
 @pytest.mark.usefixtures("n1_path_reservation")
+@historical_slot_scenario()
 def test_ol_driver_books_first_net_reversal_and_continues(
     tmp_path, monkeypatch, direction, current, target, order_side
 ):
@@ -1485,6 +1507,7 @@ def test_ol_driver_books_first_net_reversal_and_continues(
     ],
 )
 @pytest.mark.usefixtures("n1_path_reservation")
+@historical_slot_scenario()
 def test_ol_driver_resumes_committed_reversal_before_successor(
     tmp_path, monkeypatch, direction, booking_number, target, following_step
 ):
@@ -1666,6 +1689,7 @@ def test_ol_driver_resumes_committed_reversal_before_successor(
     ],
 )
 @pytest.mark.usefixtures("n1_path_reservation")
+@historical_slot_scenario()
 def test_ol_driver_books_return_from_first_reversal_and_continues(
     tmp_path, monkeypatch, direction, current, target, side
 ):
@@ -1711,6 +1735,7 @@ def test_ol_driver_books_return_from_first_reversal_and_continues(
 
 @pytest.mark.parametrize("direction,target", [(1, 70), (-1, -75)], ids=["long", "short"])
 @pytest.mark.usefixtures("n1_path_reservation")
+@historical_slot_scenario()
 def test_ol_first_mark_of_new_minute_after_second_booking(tmp_path, monkeypatch, direction, target):
     slot = XperpPaperSlotV1("LANE_5", "OL", "310912")
     root = tmp_path.resolve() / "ol-return-minute"
@@ -1786,6 +1811,7 @@ def test_ol_first_mark_of_new_minute_after_second_booking(tmp_path, monkeypatch,
 
 @pytest.mark.parametrize("direction,target", [(1, 70), (-1, -75)], ids=["long", "short"])
 @pytest.mark.usefixtures("n1_path_reservation")
+@historical_slot_scenario()
 def test_ol_resume_after_first_mark_of_new_minute(tmp_path, monkeypatch, direction, target):
     slot = XperpPaperSlotV1("LANE_5", "OL", "310912")
     _run_ol_minute_restart(

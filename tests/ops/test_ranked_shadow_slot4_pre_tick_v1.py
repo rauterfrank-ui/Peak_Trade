@@ -9,6 +9,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.ops._historical_slot_survival_v1 import historical_slot_scenario
+
 from src.ops import ranked_shadow_slot4_successor_v1 as rotation
 from src.ops.ranked_shadow_slot4_pre_tick_v1 import CHECKPOINT
 from src.ops.ranked_slot_run_source_v1 import read_ranked_run_slot_v1
@@ -28,6 +30,7 @@ def bound_profile(tmp_path_factory):
 
 
 @pytest.fixture(scope="module")
+@historical_slot_scenario()
 def budget_receipt(bound_profile):
     # Produce a valid analytical hold with the native sizing owner on a separate offline
     # fixture. The crash subjects consume that binding before receiving any mark.

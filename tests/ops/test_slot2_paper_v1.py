@@ -11,6 +11,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.ops._historical_slot_survival_v1 import historical_slot_scenario
+
 from scripts.ops import prepare_ranked_paper_entry_v1 as entry
 from scripts.ops import run_zkp_lane1_paper_v1 as paper
 from scripts.ops import slot2_paper_v1 as solo
@@ -76,6 +78,7 @@ def files(root):
     ],
 )
 @pytest.mark.usefixtures("n1_path_reservation")
+@historical_slot_scenario()
 def test_slot2_alone_from_published_n5_through_paper_host(
     tmp_path, monkeypatch, capsys, interruption
 ):

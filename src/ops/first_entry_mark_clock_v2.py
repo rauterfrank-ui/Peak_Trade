@@ -100,6 +100,7 @@ def run_first_entry_mark_cycle_v2(
     dated_paper_contract=False,
     review_testnet_card=None,
     review_paper_card: Callable[[float, float], Mapping[str, Any]] | None = None,
+    paper_card_prechecked: bool = False,
     lane_id: str = LANE_ID,
     cursor_store_root: Path | None = None,
     capture_demo_decision: bool = False,
@@ -372,6 +373,7 @@ def run_first_entry_mark_cycle_v2(
         # Paper and Testnet evaluate the stored SideState with the same entry policy.
         cycle = run_current_productive_master_v2_runtime_cycle_v1(
             simulated_entry_sizing=True,
+            paper_card_entry=review_paper_card is not None or paper_card_prechecked,
             bound_instrument=bound,
             cycle_id=lane_cycle_id,
             ddo_durable_evidence_ledger_path=ledger_path,
