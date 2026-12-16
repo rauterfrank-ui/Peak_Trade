@@ -270,6 +270,11 @@ def compare_entry_card_v1(card, *, now, side, quantity_contracts, horizon_minute
         and horizon_minutes > 0,
         "INVALID_REQUEST",
     )
+    review, terms = _entry_terms(card, now, side, qty)
+    return _measure_entry(card, now, side, qty, horizon_minutes, review, terms)
+
+
+def _entry_terms(card, now, side, qty):
     standard = isinstance(card, EntryCardV1)
     if not standard:
         from src.ops.ranked_shadow_first_purchase_v1 import RankedShadowEntryCardV1
@@ -284,6 +289,11 @@ def compare_entry_card_v1(card, *, now, side, quantity_contracts, horizon_minute
         if standard
         else _ranked_shadow(card, now, side, qty, review)
     )
+    return review, x
+
+
+def _measure_entry(card, now, side, qty, horizon_minutes, review, terms):
+    x = terms.copy()
     samples = x.pop("samples")
     m = card.market
     _check(m.market_event_unix <= now and m.book_event_unix <= now, "FUTURE_EVENT")
@@ -303,10 +313,7 @@ def compare_entry_card_v1(card, *, now, side, quantity_contracts, horizon_minute
     )
     prices = [D(str(s.mark_price)) for s in samples]
     sign = 1 if side == "BUY" else -1
-    rows, ratios = _windows(
-        prices, minutes=horizon_minutes, sign=sign, distance_fraction=distance / mark
-    )
-    gross = sum(r["gross"] for r in rows) / len(rows)
+    rows, ratios, gross = _statistics(prices, horizon_minutes, sign, distance / mark)
     opening = m.book.execution_v1(side, qty)
     closing = m.book.execution_v1("SELL" if side == "BUY" else "BUY", qty)
     _check(opening and closing, "BOOK_DEPTH")
@@ -398,3 +405,79 @@ def compare_entry_card_v1(card, *, now, side, quantity_contracts, horizon_minute
         )
     )
     return dict(body=report, sha256=canonical_digest_v1(report))
+
+
+def _statistics(prices, minutes, sign, distance_fraction):
+    rows, ratios = _windows(prices, minutes=minutes, sign=sign, distance_fraction=distance_fraction)
+    return rows, ratios, sum(r["gross"] for r in rows) / len(rows)
+
+
+def compare_entry_range_v1(card, review, *, side, mode):
+    """Flat candidate only. No assumed size or holding period for a future fill."""
+    if isinstance(card, EntryCardV1):
+        m = card.market
+        qty = getattr(m, "minimum_order_quantity", m.native_contract.min_qty)
+    else:
+        from src.ops.ranked_shadow_first_purchase_v1 import _native_constraints
+
+        entry = card.entry
+        assignment = entry.assignment
+        qty = _native_constraints(
+            entry.inventory, assignment.instrument, global_assignment=assignment.global_assignment
+        ).minimum_quantity
+    now = review["observed_unix"]
+    _check(type(now) in (float, int) and isfinite(now) and side in ("BUY", "SELL"), "REQUEST")
+    _check(type(qty) is D and qty.is_finite() and qty > 0, "QUANTITY")
+    checked, terms = _entry_terms(card, now, side, qty)
+    _check(terms["mode"] == mode, "MODE")
+    _check(all(review.get(k) == v for k, v in checked.items()), "REVIEW_MISMATCH")
+    # The smallest observable interval supplies shared book costs and stress,
+    # never the chosen duration. The same book is used at every horizon.
+    unit = _measure_entry(card, now, side, qty, 1, checked, terms)["body"]
+    prices = [D(str(s.mark_price)) for s in terms["samples"]]
+    sign = 1 if side == "BUY" else -1
+    notional = D(unit["notional_quote"])
+    cost = D(unit["total_cost_quote"])
+    distance = terms["distance"] / terms["mark"]
+    windows = []
+    for minutes in range(1, len(prices)):
+        if now + minutes * 60 >= terms["deadline"]:
+            break
+        rows, ratios, gross = _statistics(prices, minutes, sign, distance)
+        windows.append(
+            dict(
+                minutes=minutes,
+                count=len(rows),
+                first_index=rows[0]["start"],
+                gross_fraction=str(gross),
+                net_quote=str(gross * notional - cost),
+                above_cost=sum(r["gross"] * notional > cost for r in rows),
+                **{key: str(value) for key, value in ratios.items()},
+            )
+        )
+    return dict(
+        quantity_source="NATIVE_MINIMUM_COMPARISON_ONLY",
+        **{
+            key: unit[key]
+            for key in (
+                "side",
+                "quantity_contracts",
+                "inputs",
+                "event",
+                "book_event",
+                "first_bar",
+                "last_bar",
+                "notional_quote",
+                "capital_quote",
+                "costs_quote",
+                "total_cost_quote",
+                "entry_turnover_quote",
+                "exit_proxy_quote",
+                "distance_fraction",
+                "stress_mark",
+            )
+        },
+        margin_proxy=unit["metric_inputs"]["liquidation_buffer_ratio"],
+        reasons=[r for r in unit["reasons"] if r != "NO_POSITIVE_NET_ESTIMATE"],
+        windows=windows,
+    )

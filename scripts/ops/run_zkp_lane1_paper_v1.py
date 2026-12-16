@@ -681,7 +681,9 @@ def _drive_window(
                         review = review_entry_cards_v1(
                             {session.slot.lane_id: cards.entry_card_v1()}, now=fill_clock()
                         )[session.slot.lane_id]
+                        review["card_version"] = current_card["version"]
                         opening_kwargs["prechecked_card"] = review
+                        opening_kwargs["prechecked_source"] = cards.entry_card_v1()
                 if review is not None and not any(
                     side["eligible"] for side in review["sides"].values()
                 ):
