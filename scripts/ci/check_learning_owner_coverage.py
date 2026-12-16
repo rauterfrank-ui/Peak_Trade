@@ -60,6 +60,15 @@ SLOT2_TEST_ENTRY = f"100644 blob 86fea06868fe86fb2c00549a8f45204f8039c4ba\t{SLOT
 SLOT2_OPENING_TEST_ENTRY = (
     f"100644 blob 13661c82a923b126b80327936faa89e9a5722f52\t{SLOT2_TEST}\0".encode()
 )
+# PR 7715 isolates the historical booking comparison. Pin the test and
+# the fixture it imports together, including both file modes.
+SLOT2_COMPARISON_TEST_ENTRY = (
+    f"100644 blob c79ed70a8b3206cb08c7702796b2d4ae23293d3a\t{SLOT2_TEST}\0".encode()
+)
+SLOT2_COMPARISON_FIXTURE = "tests/ops/_historical_slot_survival_v1.py"
+SLOT2_COMPARISON_FIXTURE_ENTRY = (
+    f"100644 blob 2ab533ec73f12e60aec0ee7ede636c7bc167ce1d\t{SLOT2_COMPARISON_FIXTURE}\0".encode()
+)
 SLOT2_FROZEN = (
     "scripts/ops/slot2_paper_v1.py",
     "src/ops/bounded_peaktrade_system_composition_v1/slot2_paper_funding_v1.py",
@@ -144,12 +153,17 @@ def only_companion_hashes(base, head, changes):
 
 def needs_review(base, head):
     drift = git("diff", "--no-renames", "--name-only", SLOT2_BASELINE, head, "--", *SLOT2_FROZEN)
-    if drift and not (
-        drift == f"{SLOT2_TEST}\n".encode()
-        and git("ls-tree", "-z", head, "--", SLOT2_TEST)
-        in (SLOT2_TEST_ENTRY, SLOT2_OPENING_TEST_ENTRY)
-    ):
-        raise ValueError("Slot 2 Paper freeze: " + drift.decode().strip())
+    if drift:
+        entry = git("ls-tree", "-z", head, "--", SLOT2_TEST)
+        comparison = (
+            entry == SLOT2_COMPARISON_TEST_ENTRY
+            and git("ls-tree", "-z", head, "--", SLOT2_COMPARISON_FIXTURE)
+            == SLOT2_COMPARISON_FIXTURE_ENTRY
+        )
+        if drift != f"{SLOT2_TEST}\n".encode() or not (
+            entry in (SLOT2_TEST_ENTRY, SLOT2_OPENING_TEST_ENTRY) or comparison
+        ):
+            raise ValueError("Slot 2 Paper freeze: " + drift.decode().strip())
     ancestor = git("merge-base", base, head).decode().strip()
     raw = git("diff", "--no-renames", "--name-only", "-z", ancestor, head)
     changes = {name.decode() for name in raw.split(b"\0") if name}
