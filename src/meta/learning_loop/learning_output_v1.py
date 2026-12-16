@@ -1,4 +1,4 @@
-"""Private, create-only publication of learning snippets and manifests."""
+"""Confined research outputs for learning snippets, manifests and the promotion audit."""
 
 import os
 import secrets
@@ -10,6 +10,7 @@ from pathlib import Path
 _CHECKOUT = Path(__file__).resolve().parents[3]
 _SNIPPETS = Path("reports/learning_snippets")
 _MANIFESTS = Path("reports/learning_manifests")
+PROMOTION_AUDIT_PATH = Path("reports/promotion_audit/promotion_audit.jsonl")
 
 
 @contextmanager
@@ -27,6 +28,15 @@ def _directory(relative: Path):
                 pass
             parent = os.open(part, flags, dir_fd=parent)
             stack.callback(os.close, parent)
+        yield parent
+
+
+@contextmanager
+def promotion_audit_directory(path: Path):
+    """Pin the one append-only audit destination to this checkout."""
+    if path.absolute() != _CHECKOUT / PROMOTION_AUDIT_PATH:
+        raise ValueError(f"Expected {PROMOTION_AUDIT_PATH} in this checkout")
+    with _directory(PROMOTION_AUDIT_PATH.parent) as parent:
         yield parent
 
 

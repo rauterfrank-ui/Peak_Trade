@@ -25,7 +25,7 @@ from __future__ import annotations
 import argparse
 import json
 from datetime import datetime
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import List
 
@@ -249,6 +249,13 @@ def main() -> None:
             "safety_flags": candidate.safety_flags,
         }
         print(f"[promotion_loop] Decision {json.dumps(summary)}")
+        receipt = decision.audit_receipt
+        audit = {
+            "patch_id": candidate.patch.id,
+            "status": "VERIFIED" if receipt is not None else "UNCONFIRMED",
+            "receipt": asdict(receipt) if receipt is not None else None,
+        }
+        print(f"[promotion_loop] Audit {json.dumps(audit)}")
     accepted = [d for d in decisions if d.status is DecisionStatus.ACCEPTED_FOR_PROPOSAL]
 
     print(f"[promotion_loop] Accepted candidates: {len(accepted)}")

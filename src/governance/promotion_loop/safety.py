@@ -11,12 +11,21 @@ P1 features add governance layers but don't block manual_only reviews.
 
 from __future__ import annotations
 
+import fcntl
+import hashlib
 import json
+import os
+import stat
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from .models import DecisionStatus, PromotionCandidate, PromotionDecision
+from src.meta.learning_loop.learning_output_v1 import (
+    PROMOTION_AUDIT_PATH,
+    promotion_audit_directory,
+)
+
+from .models import DecisionStatus, PromotionAuditReceipt, PromotionCandidate, PromotionDecision
 from .policy import AutoApplyBounds
 
 
@@ -38,9 +47,7 @@ class SafetyConfig:
         self.blacklist_tags = blacklist_tags or []
         self.bounds = bounds or {}
         self.global_promotion_lock = global_promotion_lock
-        self.audit_log_path = audit_log_path or Path(
-            "reports/promotion_audit/promotion_audit.jsonl"
-        )
+        self.audit_log_path = audit_log_path if audit_log_path is not None else PROMOTION_AUDIT_PATH
         self.min_confidence_for_auto_apply = min_confidence_for_auto_apply
 
 
@@ -232,16 +239,52 @@ def has_p0_violations(candidate: PromotionCandidate) -> bool:
 # =============================================================================
 
 
+def _append_and_verify(path: Path, entry: dict) -> PromotionAuditReceipt:
+    line = (json.dumps(entry, allow_nan=False) + "\n").encode("utf-8")
+    flags = os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
+    with promotion_audit_directory(path) as parent:
+        # Serialize first creation as well as append and readback. The directory
+        # descriptor releases the lock on exit without a separate lock file.
+        fcntl.flock(parent, fcntl.LOCK_EX)
+        fd = os.open(path.name, flags, 0o600, dir_fd=parent)
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise ValueError("Expected a regular audit file with a single link")
+            offset = info.st_size
+            if offset and os.pread(fd, 1, offset - 1) != b"\n":
+                raise ValueError("Incomplete prior audit line")
+            if os.write(fd, line) != len(line):
+                raise OSError("Incomplete audit write")
+            os.fsync(fd)
+            current = os.stat(path.name, dir_fd=parent, follow_symlinks=False)
+            if (
+                not os.path.samestat(info, current)
+                or current.st_nlink != 1
+                or os.pread(fd, len(line), offset) != line
+            ):
+                raise OSError("Audit readback mismatch")
+        finally:
+            os.close(fd)
+    return PromotionAuditReceipt(
+        path=str(PROMOTION_AUDIT_PATH),
+        offset_bytes=offset,
+        length_bytes=len(line),
+        sha256=hashlib.sha256(line).hexdigest(),
+    )
+
+
 def write_audit_log_entry(
     candidate: PromotionCandidate,
     decision: PromotionDecision,
     mode: str,
     config: SafetyConfig,
-) -> None:
+) -> Optional[PromotionAuditReceipt]:
     """
     P1: Write audit log entry for a promotion decision.
 
-    Logs all promotion decisions (accepted and rejected) with full context.
+    Return a receipt only after readback. A missing receipt leaves the verdict
+    intact and means that persistence could not be confirmed.
 
     Args:
         candidate: Promotion candidate
@@ -250,8 +293,8 @@ def write_audit_log_entry(
         config: Safety configuration
     """
     try:
-        # Ensure audit log directory exists
-        config.audit_log_path.parent.mkdir(parents=True, exist_ok=True)
+        if candidate is not decision.candidate:
+            raise ValueError("Audit candidate does not match the decision")
 
         # Build audit entry
         entry = {
@@ -271,14 +314,13 @@ def write_audit_log_entry(
             "meta": candidate.patch.meta,
         }
 
-        # Append to JSONL file (one JSON object per line)
-        with config.audit_log_path.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(entry) + "\n")
+        return _append_and_verify(config.audit_log_path, entry)
 
     except Exception as e:
         # Audit logging failures should not crash the promotion loop
         # Log warning but continue
-        print(f"[safety] WARNING: Failed to write audit log entry: {e}")
+        print(f"[safety] WARNING: Audit record unconfirmed: {e}")
+        return None
 
 
 def check_global_promotion_lock(config: SafetyConfig) -> Optional[str]:
@@ -351,5 +393,6 @@ def load_safety_config_from_toml(config_path: Path) -> SafetyConfig:
         blacklist_tags=safety_section.get("blacklist_tags", []),
         bounds=bounds,
         global_promotion_lock=governance_section.get("global_promotion_lock", False),
+        audit_log_path=Path(str(governance_section.get("audit_log_path", PROMOTION_AUDIT_PATH))),
         min_confidence_for_auto_apply=safety_section.get("min_confidence_for_auto_apply", 0.80),
     )

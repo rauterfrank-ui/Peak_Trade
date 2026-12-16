@@ -111,7 +111,9 @@ def filter_candidates_for_live(
 
             # P1: Write audit log
             if safety_config:
-                write_audit_log_entry(candidate, decision, mode, safety_config)
+                decision.audit_receipt = write_audit_log_entry(
+                    candidate, decision, mode, safety_config
+                )
 
             continue
 
@@ -128,7 +130,9 @@ def filter_candidates_for_live(
 
             # P1: Write audit log
             if safety_config:
-                write_audit_log_entry(candidate, decision, mode, safety_config)
+                decision.audit_receipt = write_audit_log_entry(
+                    candidate, decision, mode, safety_config
+                )
 
             continue
 
@@ -149,7 +153,9 @@ def filter_candidates_for_live(
 
                 # P1: Write audit log
                 if safety_config:
-                    write_audit_log_entry(candidate, decision, mode, safety_config)
+                    decision.audit_receipt = write_audit_log_entry(
+                        candidate, decision, mode, safety_config
+                    )
 
                 continue
 
@@ -163,7 +169,7 @@ def filter_candidates_for_live(
 
         # P1: Write audit log
         if safety_config:
-            write_audit_log_entry(candidate, decision, mode, safety_config)
+            decision.audit_receipt = write_audit_log_entry(candidate, decision, mode, safety_config)
 
     return decisions
 
