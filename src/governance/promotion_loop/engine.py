@@ -18,6 +18,7 @@ from .models import (
     PromotionProposal,
 )
 from .policy import AutoApplyPolicy
+from .proposal_output_v1 import publish_proposal
 from .safety import (
     SafetyConfig,
     apply_safety_filters,
@@ -210,16 +211,9 @@ def materialize_promotion_proposals(
     """
     Write proposal artifacts to disk under reports/live_promotion/<proposal_id>/.
     """
-    base_dir.mkdir(parents=True, exist_ok=True)
     written_paths: List[Path] = []
 
     for proposal in proposals:
-        proposal_dir = base_dir / proposal.proposal_id
-        proposal_dir.mkdir(parents=True, exist_ok=True)
-        proposal.output_dir = proposal_dir
-
-        # proposal_meta.json
-        meta_path = proposal_dir / "proposal_meta.json"
         meta_payload = {
             "proposal_id": proposal.proposal_id,
             "title": proposal.title,
@@ -227,11 +221,6 @@ def materialize_promotion_proposals(
             "meta": proposal.meta,
             "num_decisions": len(proposal.decisions),
         }
-        meta_path.write_text(_to_json(meta_payload), encoding="utf-8")
-        written_paths.append(meta_path)
-
-        # config_patches.json
-        patches_path = proposal_dir / "config_patches.json"
         patches_payload = []
         for decision in proposal.decisions:
             patch_dict = asdict(decision.candidate.patch)
@@ -243,13 +232,15 @@ def materialize_promotion_proposals(
                     "patch": patch_dict,
                 }
             )
-        patches_path.write_text(_to_json(patches_payload), encoding="utf-8")
-        written_paths.append(patches_path)
-
-        # OPERATOR_CHECKLIST.md
-        checklist_path = proposal_dir / "OPERATOR_CHECKLIST.md"
-        checklist_path.write_text(_build_operator_checklist_md(proposal), encoding="utf-8")
-        written_paths.append(checklist_path)
+        paths = publish_proposal(
+            base_dir,
+            proposal.proposal_id,
+            metadata=_to_json(meta_payload),
+            patches=_to_json(patches_payload),
+            checklist=_build_operator_checklist_md(proposal),
+        )
+        proposal.output_dir = paths[0].parent
+        written_paths.extend(paths)
 
     return written_paths
 

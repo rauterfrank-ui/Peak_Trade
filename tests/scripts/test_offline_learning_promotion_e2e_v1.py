@@ -59,7 +59,7 @@ def _isolated_checkout(tmp_path, monkeypatch):
 def test_offline_learning_to_promotion_e2e_contract(tmp_path: Path) -> None:
     input_path = tmp_path / "learning_input.json"
     manifest_path = tmp_path / "reports/learning_manifests/promotion_input_manifest.json"
-    proposal_root = tmp_path / "live_promotion"
+    proposal_root = tmp_path / "reports" / "live_promotion"
     live_override_path = tmp_path / "config" / "live_overrides" / "auto.toml"
 
     _write_learning_input(input_path)

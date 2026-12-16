@@ -32,6 +32,16 @@ def _directory(relative: Path):
 
 
 @contextmanager
+def promotion_proposal_directory(path: Path):
+    """Keep operator review bundles in this checkout's designated directory."""
+    root = Path("reports/live_promotion")
+    if path.absolute() != _CHECKOUT / root:
+        raise ValueError(f"Expected {root} in this checkout")
+    with _directory(root) as parent:
+        yield parent
+
+
+@contextmanager
 def promotion_audit_directory(path: Path):
     """Pin the one append-only audit destination to this checkout."""
     if path.absolute() != _CHECKOUT / PROMOTION_AUDIT_PATH:

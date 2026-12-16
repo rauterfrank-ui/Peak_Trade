@@ -87,7 +87,7 @@ def parse_args() -> argparse.Namespace:
         "--output-dir",
         type=Path,
         default=Path("reports/live_promotion"),
-        help="Directory where promotion proposals will be written.",
+        help="Only reports/live_promotion in this checkout. Changed proposals need a new ID.",
     )
     parser.add_argument(
         "--live-overrides-path",
@@ -279,9 +279,12 @@ def main() -> None:
         for proposal in proposals:
             apply_promotion_input_references_to_proposal(proposal, load_result.input_references)
 
-    written = materialize_promotion_proposals(proposals, args.output_dir)
+    try:
+        written = materialize_promotion_proposals(proposals, args.output_dir)
+    except ValueError as exc:
+        raise SystemExit(f"[promotion_loop] Proposal output refused: {exc}") from exc
     print(
-        f"[promotion_loop] Written {len(written)} proposal artifact file(s) to {args.output_dir}."
+        f"[promotion_loop] Verified {len(written)} proposal artifact file(s) in {args.output_dir}."
     )
 
     # Auto-Apply
