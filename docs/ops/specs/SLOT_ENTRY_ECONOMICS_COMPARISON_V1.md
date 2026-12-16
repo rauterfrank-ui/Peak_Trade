@@ -226,3 +226,74 @@ Offen bleiben die zeitlich nachgelagerte Messung ungefüllter Chancen,
 eine eigene Validierung je Signal und die getrennten Folgeverläufe.
 Bestehende Positionen, einschließlich Ausstieg und sofortigem Neuöffnen,
 werden durch diese Änderung nicht umgestellt.
+
+## Spätere Beobachtung einer abgelehnten Eröffnung
+
+Ausgangsstand `4d7631cfe31999cf59b3e4f1e6b4fb91abada726`. Die
+[Nachverfolgung](../../../src/ops/slot_entry_followup_v1.py) prüft für
+jedes ursprünglich ausgewiesene H, wie das Mindestlos bei einer
+hypothetischen Glattstellung am später beobachteten Buch gegenüber
+dem Verbleib ohne Position abgeschnitten hätte.
+
+### Auslöser, Uhren und Identität
+
+- Erst die abgeschlossene Entscheidung `blocked` mit
+  `SLOT_ENTRY_NO_FLAT_FORECAST`, gültigem Vergleich und ohne Fill startet
+  einen Fall. Ein bloßer Impuls oder eine frühe Ablehnung ohne belegte
+  Menge und Zeitfenster reicht dafür nicht. Die Ablehnung und ihre Gründe
+  bleiben unverändert. Session, Modus, Lane, Marktbindung, Instrument,
+  native Kennung, Zyklus und Prüfsumme verbinden die Belege.
+- Messbeginn ist die Kenntniszeit der ursprünglichen Kartenprüfung in
+  Unix-Sekunden. Es gibt keinen Fill-Zeitpunkt. Zu jedem bereits festgelegten
+  H gehört das Ziel `observed_unix + 60 × H`. Der Faktor 60 rechnet Minuten
+  in Sekunden um. Die Nachverfolgung fügt keinen Prognosehorizont hinzu.
+- Jedes spätere geprüfte Kartenpaket desselben freien Slots verarbeitet
+  zuerst die offenen Fälle, danach seine eigene mögliche Ablehnung.
+  Das erste so verfügbare Buch ab Zielzeit wird für dieses H genau einmal
+  ausgewertet. Mark, Buch und Kenntniszeit sind getrennt. Nur wenn beide
+  Ereignisse genau am Ziel liegen, gilt `AT_TARGET`. Bei `AFTER_TARGET`
+  gilt die Rechnung ausschließlich für das tatsächlich erfasste Paket.
+  Beide Zeitabweichungen bleiben sichtbar. Die Fünf-Sekunden-Konvention
+  des älteren L10-Versuchs wird hier nicht als Qualitätsurteil übernommen.
+- Treffen mehrere Ziele auf dasselbe Buch, bleiben H und ursprünglicher
+  Mittelwert getrennt. Der gleiche Fall am gleichen Endbuch ist nur eine
+  wirtschaftliche Beobachtung. Überlappende Ergebnisse dürfen weder als
+  unabhängige Treffer gezählt noch als paralleler Kontogewinn summiert werden.
+
+### Beträge in der ursprünglichen Kurswährung
+
+| Größe | Quelle und Rechnung |
+|---|---|
+| B, s | Ursprüngliche Mindestmenge × Kontraktgröße und BUY = +1 oder SELL = −1 |
+| E | Ursprünglicher Einstiegsumsatz aus den belegten Buchstufen |
+| A | Späterer Umsatz der Gegenrichtung aus den benötigten Preisstufen über [execution_v1](../../../src/ops/bounded_peaktrade_system_composition_v1/paper_market_liquidity_v1.py) |
+| Gebühren | Ursprüngliche Einstiegsgebühr und A × ursprünglicher Modellgebührensatz |
+| Buchergebnis | s × (A − E) abzüglich beider Gebühren. Der Buchpreis enthält die Preiswirkung bereits |
+| Brutto | s × (späterer Mark − ursprünglicher Mark) × B |
+| Ausstiegsslippage | Maximum aus späterem Mark-Nominal × ursprünglicher Slippage-Untergrenze und s × (späteres Mark-Nominal − A) |
+| Vergleichsnetto | Brutto abzüglich beider Gebühren, ursprünglicher Einstiegsslippage und späterer Ausstiegsslippage. Der alte Ausstiegsplatzhalter entfällt |
+
+Positives Vergleichsnetto heißt entgangener Modellgewinn, negatives
+vermiedener Modellverlust. Exakt null ist Gleichstand mit der freien
+Position. Das Buchergebnis und das konservative Vergleichsnetto sind zwei
+Sichten auf dieselbe Menge. Die frühere historische Schätzung steht
+daneben und wird bei der späteren Messung nicht als Ergebnis verwendet.
+
+### Rücklesen und Grenzen
+
+Paper erweitert den jeweiligen Entscheidungsbeleg, Shadow den jeweiligen
+Brückenzyklus um `rejected_entry_followup`. Die vorherige Prüfsumme, der
+aktuelle Quellenbezug und die verwendete Tiefe erlauben ein erneutes
+Durchrechnen. Bei Wiederaufnahme lädt Paper die vorhandenen Entscheidungen.
+Shadow nutzt die vom Sitzungsinhaber bereitgestellten bisherigen Zyklen.
+Eine beschädigte Kette sperrt die Auswertung mit `UNPROVEN_CHAIN`.
+Die Prüfsummen ersetzen keine extern beglaubigte Vollständigkeitsprüfung.
+
+Fehlende Tiefe, ein zu früher Mark, ein anderer Kontrakt oder eine
+geänderte beziehungsweise erreichte Fälligkeit lassen den Betrag unbekannt.
+Bis zum Sitzungsende unbeobachtete Ziele bleiben im letzten Beleg offen.
+Die [Tests](../../../tests/ops/test_slot_entry_followup_v1.py) prüfen auch
+Gleichstand, Verlust, verspätete Bücher, vertauschte Belege und Neustart.
+Es entstehen weder Fills noch Kontobuchungen oder freigegebene Lernziele.
+Alternative Positionsverläufe, Schutzereignisse und unabhängige Güteprüfung
+bleiben gesonderte Aufgaben.

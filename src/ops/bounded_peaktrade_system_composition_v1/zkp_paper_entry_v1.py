@@ -699,7 +699,17 @@ class ZkpPaperEntryV1:
             )
             decision_path = self.root / "decisions" / f"{int(market.market_event_unix * 1000)}.json"
             if entry.status != "ENTRY_DECIDED":
-                immutable_json_v1(decision_path, evidence)
+                if "entry_review" in evidence:
+                    from src.ops.slot_entry_followup_v1 import follow_rejections_v1
+
+                    follow_rejections_v1(
+                        self, evidence, market, mode="PAPER", session=self.root.name
+                    )
+                try:
+                    immutable_json_v1(decision_path, evidence)
+                except BaseException:
+                    self._slot_followup = None
+                    raise
                 return evidence
             if self.entry_admission is not None:
                 self.entry_admission.require_current_v1(clock())

@@ -1634,7 +1634,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "b6295ce58e7ccc8b95b29e91f4572432147bbeb09db611e19d3b69c14f5b06b1"
+      "sha256": "083ab8a5e4246a9be537b50377b5dd5fc59f69586bb03e84a3960337e57a5d0b"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -1739,7 +1739,7 @@
     {
       "path": "docs/ops/specs/SLOT_ENTRY_ECONOMICS_COMPARISON_V1.md",
       "before_sha256": null,
-      "sha256": "e25a642fc689de62d9a6e3458743fd1e24e857812607330ccb14132862eeb91d"
+      "sha256": "adb2e9626e20e3cf67c40708855c5d4e494eeecea1509189051ba5dedcb47dce"
     },
     {
       "path": "docs/ops/specs/SLOT_SIGNAL_HORIZON_PLAN_V1.md",
@@ -3979,7 +3979,7 @@
     {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/zkp_paper_entry_v1.py",
       "before_sha256": null,
-      "sha256": "3f24903c17e0cf06f0255657e65a0bea8a28114998171a47a291d5ee4ee91eb5"
+      "sha256": "05d28dd95010d486ca8d55db99543017c9f7b91a4ecc9c2b752a311ca872ab3f"
     },
     {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/zkp_paper_market_v1.py",
@@ -5902,6 +5902,11 @@
       "sha256": "f6972457e7ddf6e40d25308fdd2815501f39e872486fcc4bacd8a50f40bf2527"
     },
     {
+      "path": "src/ops/slot_entry_followup_v1.py",
+      "before_sha256": null,
+      "sha256": "56326e4701ad3e1b0c6df75564684395d5cd57658e6e6958c2219a1fae138d4e"
+    },
+    {
       "path": "src/ops/slot_entry_review_v1.py",
       "before_sha256": null,
       "sha256": "61e77efb03ef7c1b4a0ec7d7aa309d398c7a2ff6185c8ad6d933ae8ab0b3a2e2"
@@ -5979,7 +5984,7 @@
     {
       "path": "src/ops/wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_hardening_v2/hardening_cycle_bridge_v2.py",
       "before_sha256": "74190c75dab9f57067d336d2fb6f9e4a6391b6a351f67b75da2d55bf5dd2a96d",
-      "sha256": "12db47178877dd9557c11575295587c69da1f050b18980da14390136ba51b8a3"
+      "sha256": "738da0e31a5809ca5d3d3144f2f7ce184c74fe9047f47fb94d303d6083269cde"
     },
     {
       "path": "src/ops/wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_hardening_v2/idempotent_portfolio_v2.py",
@@ -8795,6 +8800,11 @@
       "path": "tests/ops/test_slot_entry_economics_v1.py",
       "before_sha256": null,
       "sha256": "876869b3e87a2cde37af951e48555c594efbb301b542384a907df78b6660aefc"
+    },
+    {
+      "path": "tests/ops/test_slot_entry_followup_v1.py",
+      "before_sha256": null,
+      "sha256": "b5fb2f1363f36ecaaf087cc79d7f81a3d9f32559a8915721ee855dce8c2a4f23"
     },
     {
       "path": "tests/ops/test_slot_entry_review_v1.py",

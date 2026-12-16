@@ -2818,6 +2818,17 @@ def run_hardened_bridge_cycle_v2(
             )
     if cycle["execution_eligible"]:
         raise RuntimeError("EXECUTION_ELIGIBLE_MUST_REMAIN_FALSE")
+    if ranked_review is not None or card_review is not None:
+        from src.ops.slot_entry_followup_v1 import follow_rejections_v1
+
+        follow_rejections_v1(
+            state,
+            cycle,
+            ranked_swap_observation if ranked_review is not None else instrument_card_market,
+            mode="RANKED_SHADOW" if ranked_review is not None else "SHADOW",
+            session=session_id,
+            ranked=ranked_entry,
+        )
     state.cycle_ledger.append(cycle)
     return cycle
 
