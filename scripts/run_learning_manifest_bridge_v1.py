@@ -6,7 +6,7 @@ Produces a validated, deterministic ConfigPatch-Manifest v1 JSON artifact only.
 No promotion, apply, runtime, or live authority.
 
 Usage:
-    python3 scripts/run_learning_manifest_bridge_v1.py \\
+    ./scripts/pt -m scripts.run_learning_manifest_bridge_v1 \\
         --input-path reports/learning_snippets/example.json \\
         --output-path reports/learning_manifests/example_manifest.json \\
         --manifest-id 11111111-1111-4111-8111-111111111111 \\

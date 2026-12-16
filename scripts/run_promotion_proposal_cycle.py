@@ -1,23 +1,15 @@
 #!/usr/bin/env python3
 """
-Run the Promotion Loop v0: build promotion candidates from config patches,
-apply governance filters, and materialize live promotion proposals.
+Evaluate offline ConfigPatch manifests and report governance decisions.
 
-Usage:
-    # Manual-only mode (only generate proposals, no auto-apply)
-    python scripts/run_promotion_proposal_cycle.py \
-        --promotion-input-manifest reports/learning_snippets/promotion_input_manifest.json \
+The CLI does not grant live eligibility. All three modes leave live overrides
+untouched. An audit receipt confirms persistence of the decision only.
+
+Example using the output of scripts.run_learning_manifest_bridge_v1
+
+    ./scripts/pt -m scripts.run_promotion_proposal_cycle \\
+        --promotion-input-manifest reports/learning_manifests/example_manifest.json \\
         --auto-apply-mode manual_only
-
-    # Evaluate bounded_auto guardrails. The legacy override writer stays closed.
-    python scripts/run_promotion_proposal_cycle.py \
-        --promotion-input-manifest reports/learning_snippets/promotion_input_manifest.json \
-        --auto-apply-mode bounded_auto
-
-    # Disabled mode (no proposals, no auto-apply)
-    python scripts/run_promotion_proposal_cycle.py \
-        --promotion-input-manifest reports/learning_snippets/promotion_input_manifest.json \
-        --auto-apply-mode disabled
 """
 
 from __future__ import annotations
@@ -65,8 +57,8 @@ def parse_args() -> argparse.Namespace:
     """Parse command line arguments."""
     parser = argparse.ArgumentParser(
         description=(
-            "Run the Promotion Loop v0: build promotion candidates from config patches, "
-            "apply governance filters, and materialize live promotion proposals."
+            "Evaluate offline promotion candidates and report governance decisions. "
+            "This command does not grant live eligibility or write live overrides."
         )
     )
     parser.add_argument(
@@ -93,14 +85,14 @@ def parse_args() -> argparse.Namespace:
         "--live-overrides-path",
         type=Path,
         default=Path("config/live_overrides/auto.toml"),
-        help="Path to the live overrides TOML file for bounded auto-apply.",
+        help="Legacy compatibility argument. This file is never written.",
     )
     parser.add_argument(
         "--auto-apply-mode",
         type=str,
         default="manual_only",
         choices=["disabled", "manual_only", "bounded_auto"],
-        help="Auto-apply mode for live promotion.",
+        help="Governance evaluation mode. Even bounded_auto cannot enable writes to live configuration.",
     )
     return parser.parse_args()
 
