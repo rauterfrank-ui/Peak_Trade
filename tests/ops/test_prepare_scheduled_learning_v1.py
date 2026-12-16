@@ -33,13 +33,21 @@ def hashes(folder):
 
 
 @pytest.fixture
-def series(env, approved, monkeypatch):
+def series(env, approved, monkeypatch, request):
     # Use the actual N5 producer and receiver journal, with isolated local input roots.
     j = journal.Journal(env.folder / "receiver")
     env.clock.now = NOW - 1
     j.initialize(3600)
     env.clock.now = NOW + 1
     env.j = j
+    manual = getattr(request, "param", "schedule") == "manual"
+    if manual:
+        from tests.ops.test_manual_test_slots_v1 import configure, issue
+
+        env.clock.now = NOW
+        configure(env, monkeypatch)
+        env.run = starters.cli.checked_run(issue(start=True)["run_id"], REV)
+        env.clock.now = NOW + 1
     inputs = env.folder / "inputs" / str(env.run.id)
     inputs.mkdir(parents=True)
     capture = inputs / ("capture-" + "a" * 32)
@@ -104,9 +112,21 @@ def series(env, approved, monkeypatch):
         universe_root=capture / "cap21-2",
     )
     starters.fake_starters(env, monkeypatch)
-    assert starters.cli.poll(j, REV, local)[env.run.id] == dict.fromkeys(
-        journal.SURFACES, "RETURNED"
-    )
+    if manual:
+
+        def schedule(queue, run, unused):
+            assert unused is None and run == env.run
+            return host.dispatch(queue, run, local)
+
+        args = dict(workers=SimpleNamespace(schedule=schedule))
+        assert starters.cli.poll(j, REV, **args)[env.run.id] == dict.fromkeys(
+            journal.SURFACES, "RETURNED"
+        )
+        assert starters.cli.poll(j, REV, **args) == {}
+    else:
+        assert starters.cli.poll(j, REV, local)[env.run.id] == dict.fromkeys(
+            journal.SURFACES, "RETURNED"
+        )
     for slot in journal.SURFACES:
         root = j.root / env.run.session(slot)
         if slot in (2, 5):

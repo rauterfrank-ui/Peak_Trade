@@ -288,10 +288,11 @@ def test_poll_isolates_failed_source_and_denies_stale_receiver(case, monkeypatch
 
 
 @pytest.mark.usefixtures("n1_path_reservation")
+@pytest.mark.parametrize("series", ["schedule", "manual"], indirect=True)
 def test_receiver_series_repeated_polls_do_not_start_or_invent_outcomes(series, monkeypatch):
     s = series
     monkeypatch.setattr(a, "BASE", s.folder)
-    monkeypatch.setattr(a, "STORE", s.folder.parent / "test-learning")
+    monkeypatch.setattr(a, "STORE", s.folder.parent / ("test-learning-" + s.folder.name))
     monkeypatch.setattr(a, "time", s.clock)
     monkeypatch.setattr(a, "github", cli.github)
     monkeypatch.setattr(a, "APPROVAL", GO)

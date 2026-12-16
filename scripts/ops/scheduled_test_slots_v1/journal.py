@@ -1,4 +1,4 @@
-"""Durable fan-out. A GitHub attempt is transport metadata, never a new session."""
+"""Durable fan-out for scheduled runs and explicitly requested local test series."""
 
 from contextlib import contextmanager, closing
 from dataclasses import dataclass
@@ -17,6 +17,10 @@ DURATION = 7200
 PROJECT = "rauterfrank-ui/Peak_Trade"
 WORKFLOW = ".github/workflows/scheduled-offline-research.yml"
 WORKFLOW_ID = 434233593
+# Disjoint, exactly representable JSON integers. Consumers keep their existing numeric
+# session format and the original source is explicit in every journal identity.
+MANUAL_BASE = 1 << 52
+MANUAL_LIMIT = 1 << 53
 SCHEMA = """
 CREATE TABLE host(root TEXT PRIMARY KEY, activated REAL NOT NULL, max_age INTEGER NOT NULL);
 CREATE TABLE runs(id INTEGER PRIMARY KEY, source TEXT NOT NULL, first_attempt INTEGER NOT NULL, deadline REAL NOT NULL);
@@ -61,6 +65,8 @@ class Run:
             and type(data["workflow_id"]) is int
             and data["workflow_id"] == WORKFLOW_ID
             and data["event"] == "schedule"
+            and type(data["id"]) is int
+            and data["id"] < MANUAL_BASE
             and data["head_branch"] == "main"
             and data["status"] == "completed"
             and data["conclusion"] == "success"
@@ -72,7 +78,25 @@ class Run:
         created = datetime.strptime(data["created_at"], "%Y-%m-%dT%H:%M:%S%z")
         return cls(data["id"], revision, int(created.timestamp()), data["run_attempt"])
 
+    @property
+    def manual(self):
+        return MANUAL_BASE <= self.id < MANUAL_LIMIT
+
     def identity(self):
+        if self.manual:
+            require(self.attempt == 1, "MANUAL_ATTEMPT")
+            return encode(
+                [
+                    PROJECT,
+                    "local_test_request.v1",
+                    None,
+                    "main",
+                    "manual",
+                    self.id,
+                    self.sha,
+                    self.created,
+                ]
+            )
         return encode(
             [PROJECT, WORKFLOW, WORKFLOW_ID, "main", "schedule", self.id, self.sha, self.created]
         )
@@ -144,22 +168,27 @@ class Journal:
             return run.created + host["max_age"]
 
     def enqueue(self, run):
+        require(0 < run.id < MANUAL_BASE, "GITHUB_RUN_ID_REQUIRED")
         deadline = self.deadline(run)
         with self.transaction() as db:
-            existing = db.execute("SELECT source FROM runs WHERE id=?", (run.id,)).fetchone()
-            if existing is None:
-                require(time.time() < deadline, "STALE_TEST_RUN")
+            return self._enqueue(db, run, deadline)
+
+    def _enqueue(self, db, run, deadline):
+        """One transaction covers the source and all four jobs."""
+        existing = db.execute("SELECT source FROM runs WHERE id=?", (run.id,)).fetchone()
+        if existing is None:
+            require(time.time() < deadline, "STALE_TEST_RUN")
+            db.execute(
+                "INSERT INTO runs VALUES(?,?,?,?)",
+                (run.id, run.identity(), run.attempt, deadline),
+            )
+            for slot, surface in SURFACES.items():
                 db.execute(
-                    "INSERT INTO runs VALUES(?,?,?,?)",
-                    (run.id, run.identity(), run.attempt, deadline),
+                    "INSERT INTO jobs VALUES(?,?,?,?,?,'QUEUED',NULL,NULL,?)",
+                    (run.id, slot, run.session(slot), surface, DURATION, time.time()),
                 )
-                for slot, surface in SURFACES.items():
-                    db.execute(
-                        "INSERT INTO jobs VALUES(?,?,?,?,?,'QUEUED',NULL,NULL,?)",
-                        (run.id, slot, run.session(slot), surface, DURATION, time.time()),
-                    )
-            self._verify(db, run)
-            return existing is None
+        self._verify(db, run)
+        return existing is None
 
     @staticmethod
     def _verify(db, run):
@@ -172,6 +201,10 @@ class Journal:
             == [(s, run.session(s), m, DURATION) for s, m in SURFACES.items()],
             "JOB_BINDING_CHANGED",
         )
+        if run.manual:
+            from .manual import verify_source
+
+            verify_source(db, run)
         return {j["slot"]: dict(j) for j in jobs}
 
     def job(self, run, slot):
