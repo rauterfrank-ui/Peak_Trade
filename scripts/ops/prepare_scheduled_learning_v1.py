@@ -430,6 +430,31 @@ def _inspect(base, run, slot, row, deadline, approval, now):
     else:
         require(row["reason"] == "SHADOW_BUNDLE_VERIFIED", "SHADOW_RETURN_REQUIRED")
         details = _shadow(root, cfg, run, slot, binding["dispatch_at"], now, approval)
+        if binding.get("guard_receipt"):
+            try:
+                gate = _read(root.with_name(root.name + "-preflight.json"))
+                require(
+                    host.canonical_digest_v1(gate) == binding["guard_receipt"]
+                    and gate["run"] == run.identity()
+                    and gate["session"] == root.name
+                    and gate["preflight"] == "PASSED"
+                    and gate["authority"] == "NONE",
+                    "GUARD_RECEIPT",
+                )
+                details["starter_guard"] = gate
+            except (OSError, ValueError, TypeError, KeyError):
+                details["starter_guard"] = dict(status="UNVERIFIED")
+        if "forecast" in binding:
+            pin = binding["forecast"]
+            if pin.get("status") == "FROZEN":
+                stamp = datetime.fromisoformat(pin["sealed_at"].replace("Z", "+00:00"))
+                require(
+                    stamp.tzinfo is not None
+                    and run.created <= stamp.timestamp() <= binding["dispatch_at"]
+                    and re.fullmatch("[0-9a-f]{64}", pin["digest"]),
+                    "FORECAST_PIN",
+                )
+            details["forecast"] = pin
     return dict(
         instrument=cfg["canonical_instrument_id"],
         native=cfg["native_instrument_id"],

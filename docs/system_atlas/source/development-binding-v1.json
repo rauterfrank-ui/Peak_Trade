@@ -989,7 +989,7 @@
     {
       "path": "docs/ops/runbooks/SCHEDULED_LEARNING_RESEARCH_V1.md",
       "before_sha256": null,
-      "sha256": "5c1503b890b47efe8ce481cd2994836daa02b0e4b9a377ff2be1668f08bb08f2"
+      "sha256": "79532b4c2b3696703faf6f30b3e2386f3ff4909a9960485c9a3cd65d45fc8bb9"
     },
     {
       "path": "docs/ops/runbooks/SCHEDULED_TEST_SLOTS_V1.md",
@@ -1629,7 +1629,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "e37d085749bd51ccea267de127fa9a6ce819865e4c72427a0662e725417a06cd"
+      "sha256": "4b1fcf07489fe86551e87c0c9d250b636a6c2f7183c27e70e0e838ef77efb0d9"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2059,7 +2059,7 @@
     {
       "path": "scripts/ops/admit_scheduled_learning_v1.py",
       "before_sha256": null,
-      "sha256": "9b901b85072dead8cdb75a53e45f683f175d372cef2a11d3205e269967ad8866"
+      "sha256": "07183febd7e92f5fbf5ad6b18425aace8e95929f4ea9a8b72feb1cb17a71c2eb"
     },
     {
       "path": "scripts/ops/admit_slot_economics_v1.py",
@@ -2359,7 +2359,7 @@
     {
       "path": "scripts/ops/prepare_scheduled_learning_v1.py",
       "before_sha256": null,
-      "sha256": "4914526af6b36bbf921c2bdc9e133269495db22152a7dfd037b1529735e11d41"
+      "sha256": "01dfb85406a64cb09c664691510f4bad0bb174e38b54bfea523abab50d83bf4e"
     },
     {
       "path": "scripts/ops/prepared_five_slot_run_v1.py",
@@ -2697,6 +2697,11 @@
       "sha256": "fa0259bb71aa54c082ae3bf830fe8a53b8164690a65e07a233abe4a3c2ab39a8"
     },
     {
+      "path": "scripts/ops/scheduled_shadow_forecast_v1.py",
+      "before_sha256": null,
+      "sha256": "2d2633f8712102381dbc2b360ef7ee4e5a1f0533d85b5e915f9b9a97e1429c44"
+    },
+    {
       "path": "scripts/ops/scheduled_test_slots_v1/__init__.py",
       "before_sha256": null,
       "sha256": "16d96b4ef8182f60ba832f8ed232b7bbd75a94349c75729c51ad1d4773768b58"
@@ -2709,7 +2714,7 @@
     {
       "path": "scripts/ops/scheduled_test_slots_v1/host.py",
       "before_sha256": null,
-      "sha256": "c5b7269efe082254d64462d48cff79a6aa4b77c046223b025bef2bc072904f9b"
+      "sha256": "60b5f0636fae7f3158881fe84daf15de3f04491e46d476b7d76834d278744dfa"
     },
     {
       "path": "scripts/ops/scheduled_test_slots_v1/journal.py",
@@ -3272,6 +3277,11 @@
       "sha256": "65db629ccf67eeacc44e1743061d990656d96dc0c23e88f89bc2d3dead42dd58"
     },
     {
+      "path": "src/experiments/scheduled_shadow_original_v1.py",
+      "before_sha256": null,
+      "sha256": "c60ea55802d6927fcacc331feddb4415d954fbe1194b27050ec8926136ab42fe"
+    },
+    {
       "path": "src/experiments/scheduled_spread_gap_v1.py",
       "before_sha256": null,
       "sha256": "24411243ba25d128a7393ad32c0bf00efd44a5d688ef0671ce8a779df9ef4eed"
@@ -3430,6 +3440,11 @@
       "path": "src/learning/deterministic_decision_outcome_v0/captured_decision_event_v1.py",
       "before_sha256": null,
       "sha256": "5c3575dd062ec9a3b11496de32d9fa0f0546e9b9c13ea427f88f98c7c4305f1b"
+    },
+    {
+      "path": "src/learning/deterministic_decision_outcome_v0/double_play_input_evidence_v1.py",
+      "before_sha256": "e72de933b6d5f1b7a1bedd6bba33164ec2633aafa9a2ab6877a85ee61b619d0b",
+      "sha256": "a2f61c7e0a0c3a9027dd29699ac0a8d9d8de814d5b4528d7963579b3748c57ba"
     },
     {
       "path": "src/learning/deterministic_decision_outcome_v0/enums_v0.py",
@@ -5754,7 +5769,7 @@
     {
       "path": "src/ops/wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_hardening_v2/hardening_cycle_bridge_v2.py",
       "before_sha256": "74190c75dab9f57067d336d2fb6f9e4a6391b6a351f67b75da2d55bf5dd2a96d",
-      "sha256": "6e5eff98059112927a5584fc101082a9d7f8a59c6e0a3f427bae4cce41a1276d"
+      "sha256": "d69028bd70d8189bb1243453caebd86ebf0a9f11a581b64414acb12658d6b326"
     },
     {
       "path": "src/ops/wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_hardening_v2/idempotent_portfolio_v2.py",
@@ -5949,7 +5964,7 @@
     {
       "path": "tests/backtest/test_offline_evaluation_sizing_contract_v1.py",
       "before_sha256": "e4cb13ca5cd5fed77af38a7455de751fb5cc6739106b4742c27f8f3a167afbaa",
-      "sha256": "796a049d889981420bfff2f27db18366080aee4fea690a18d95801fcc2c39807"
+      "sha256": "0e401c2a238c0c95b57cbfe6b00004733579fde3220175ec83c4a8927f6a89bb"
     },
     {
       "path": "tests/ci/test_aiops_promptfoo_cost_gate_workflow_contract_v0.py",
@@ -8230,6 +8245,11 @@
       "path": "tests/ops/test_scheduled_shadow_feedback_v1.py",
       "before_sha256": null,
       "sha256": "15b00298ff033d6f22082876fdd22a1d097ce72a71dcd4b241425d259318e3d4"
+    },
+    {
+      "path": "tests/ops/test_scheduled_shadow_original_v1.py",
+      "before_sha256": null,
+      "sha256": "78944e1d1c35b0d1122580eb8a7a5c75c29be45028e1111a89e64faf000bfba2"
     },
     {
       "path": "tests/ops/test_scheduled_spread_gap_v1.py",

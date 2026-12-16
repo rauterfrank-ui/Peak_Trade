@@ -9,6 +9,7 @@ from pathlib import Path
 import sqlite3
 import subprocess
 import time
+from time import monotonic_ns
 
 from scripts.ops.report_paper_shadow_247_preflight_status import (
     build_paper_shadow_247_preflight_status,
@@ -296,6 +297,98 @@ def read_completion(slot, root, cfg, revision, profile_digest, dispatch_at):
     return "SHADOW_BUNDLE_VERIFIED"
 
 
+def _state_observation():
+    """Never infer ACTIVE from the absence of the optional state file."""
+    from src.ops.gates import risk_gate
+    from src.ops.managed_filegate_v1 import managed_filegate_configured_v1
+    from hashlib import sha256
+
+    try:
+        path = Path(risk_gate.canonical_kill_switch_state_path())
+        if path.is_symlink() or managed_filegate_configured_v1(path):
+            return dict(source="MANAGED_OR_REDIRECTED", expected=None)
+        if not path.exists():
+            configured = bool(risk_gate.kill_switch_state_path_from_env())
+            return dict(
+                source="NO_FILE", expected=configured or os.getenv("PEAK_KILL_SWITCH") == "1"
+            )
+        if not path.is_file() or path.stat().st_size > 1048576:
+            return dict(source="UNVERIFIED", expected=None)
+        raw = path.read_bytes()
+        record = json.loads(raw)
+        state = str(record["state"]).strip().upper()
+        if "filegate_generation" in record or state not in (
+            "KILLED",
+            "RECOVERING",
+            "ACTIVE",
+            "DISABLED",
+        ):
+            return dict(source="UNVERIFIED", expected=None)
+        return dict(
+            source="FILE",
+            state=state,
+            digest=sha256(raw).hexdigest(),
+            expected=state in ("KILLED", "RECOVERING"),
+        )
+    except Exception:
+        return dict(source="UNVERIFIED", expected=None)
+
+
+def _observe_preflight(journal, run, slot):
+    """Bracket the real preflight. Even an incident stop must propagate unchanged."""
+    before = _state_observation()
+    start = monotonic_ns()
+    verdict = "STOPPED"
+    try:
+        preflight()
+        verdict = "PASSED"
+    finally:
+        elapsed = monotonic_ns() - start
+        same = _state_observation() == before
+        record = dict(
+            run=run.identity(),
+            session=run.session(slot),
+            reference=before,
+            stable=same,
+            preflight=verdict,
+            span_ns=elapsed,
+            authority="NONE",
+        )
+        try:
+            path = journal.root / (run.session(slot) + "-preflight.json")
+            require_nonlive_write_paths_v1(path)
+            immutable_json_v1(path, record)
+        except Exception:
+            print("SHADOW_PREFLIGHT_EVIDENCE_UNAVAILABLE")
+    return canonical_digest_v1(record)
+
+
+def _forecast(journal, run, slot, deadline, cfg):
+    """Bounded, offline companion. Its result has no authority over the starter."""
+    if journal.root != Path.home() / ".local/state/peak_trade/scheduled-test-slots-v1/receiver":
+        return dict(status="NOT_SCHEDULED_HOST")
+    try:
+        assignment = read_ranked_run_slot_v1(cfg)
+        # Preserve the starter margin, including the complete slot 4 selection horizon.
+        assignment.require_current_v1(time.time() + 90 + (DURATION if slot == 4 else 0))
+        remaining = deadline - time.time()
+        require(remaining > 90, "SHORT_START_WINDOW")
+        process = subprocess.run(
+            [str(REPO / "scripts/pt"), "-m", "scripts.ops.scheduled_shadow_forecast_v1"],
+            input=json.dumps(dict(run=vars(run), slot=slot)),
+            capture_output=True,
+            text=True,
+            cwd=REPO,
+            timeout=45,
+            check=True,
+        )
+        proof = json.loads(process.stdout.splitlines()[-1])
+        require(proof["status"] == "FROZEN", "FORECAST_MISSING")
+        return proof
+    except Exception as exc:
+        return dict(status="UNAVAILABLE", reason=reason(exc))
+
+
 def drive(
     journal: Journal,
     run: Run,
@@ -409,6 +502,10 @@ def drive(
                 journal.change(run, slot, state, state, reason=why)
                 return "QUEUED"
             try:
+                extra = {}
+                if slot in (1, 4):
+                    extra["forecast"] = _forecast(journal, run, slot, deadline, cfg)
+                    extra["guard_receipt"] = _observe_preflight(journal, run, slot)
                 command, digest = prepare(slot, root, cfg, sources, host, lock)
                 clean_revision(run.sha)
                 require(selection(run, slot, sources) == cfg, "N5_CHANGED_DURING_PREPARATION")
@@ -431,6 +528,7 @@ def drive(
                     config=cfg,
                     profile_digest=digest,
                     dispatch_at=now,
+                    **extra,
                 ),
             )
         try:

@@ -904,10 +904,12 @@ def _reconstruct_composition(payload: Mapping[str, Any], constructors: Mapping[s
 
 
 def _reconstruct_directional_ref(
-    payload: Mapping[str, Any],
+    payload: Mapping[str, Any] | None,
     constructors: Mapping[str, Any],
     side_cls: Any,
 ) -> Any:
+    if payload is None:  # Single-lane composition has no reference on the other side.
+        return None
     return constructors["DirectionalAssessmentRefV1"](
         assessment_id=str(payload["assessment_id"]),
         semantic_digest=str(payload["semantic_digest"]),
@@ -918,10 +920,12 @@ def _reconstruct_directional_ref(
 
 
 def _reconstruct_survival_ref(
-    payload: Mapping[str, Any],
+    payload: Mapping[str, Any] | None,
     constructors: Mapping[str, Any],
     side_cls: Any,
 ) -> Any:
+    if payload is None:  # Single-lane composition has no reference on the other side.
+        return None
     return constructors["SurvivalResultRefV1"](
         survival_id=str(payload["survival_id"]),
         semantic_digest=str(payload["semantic_digest"]),
@@ -932,10 +936,12 @@ def _reconstruct_survival_ref(
 
 
 def _reconstruct_suitability_ref(
-    payload: Mapping[str, Any],
+    payload: Mapping[str, Any] | None,
     constructors: Mapping[str, Any],
     side_cls: Any,
 ) -> Any:
+    if payload is None:  # Single-lane composition has no reference on the other side.
+        return None
     return constructors["SuitabilityResultRefV1"](
         suitability_id=str(payload["suitability_id"]),
         semantic_digest=str(payload["semantic_digest"]),
