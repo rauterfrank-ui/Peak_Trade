@@ -1634,7 +1634,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "1b4bc5a5388f7a89dbd1edd0d3356f0784b1b53ededce68a41c413c72b67f7ac"
+      "sha256": "b5fc9a94429f3bdfdc2cb1dfacee173f63d0be436daffbf6865372cbe3ce0ca1"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -1735,6 +1735,21 @@
       "path": "docs/ops/specs/SHADOW_WS_OFFLINE_V1.md",
       "before_sha256": null,
       "sha256": "a9bfe90dd9c053d2256a8c80394dfaf514e75586dbc60e5106f71351e6871a49"
+    },
+    {
+      "path": "docs/ops/specs/SLOT_ENTRY_ECONOMICS_COMPARISON_V1.md",
+      "before_sha256": null,
+      "sha256": "a173c5ad33085bf8815dd6e3cae9f7e2669ad63fb4d42a300f4240b70f3bdd02"
+    },
+    {
+      "path": "docs/ops/specs/SLOT_SIGNAL_HORIZON_PLAN_V1.md",
+      "before_sha256": null,
+      "sha256": "484fbf3992e2258af61a9bd4b219e8315a4ef8b7f49a352ebb4ffc6c7587f5ac"
+    },
+    {
+      "path": "docs/ops/specs/SLOT_SIGNAL_HORIZON_RESULTS_V1.md",
+      "before_sha256": null,
+      "sha256": "5075d1d821d889e9be598bc2c8499ef58664f87f410e97b9e7d4326547c651af"
     },
     {
       "path": "docs/ops/specs/SOPH_SHADOW_CAPITAL_RISK_OFFLINE_V1.md",
@@ -2150,6 +2165,16 @@
       "path": "scripts/ops/collect_eth_github_minutes_v1.py",
       "before_sha256": null,
       "sha256": "073c9b79109a918b9636b4df3bcc8b5ede84dcc66a4d782b661fd697bfce8c90"
+    },
+    {
+      "path": "scripts/ops/compare_slot_entry_economics_v1.py",
+      "before_sha256": null,
+      "sha256": "a550fc9277334c0a1f890eccb07dc31b52c30357bea78c5fcd81fd9a0cdd8db8"
+    },
+    {
+      "path": "scripts/ops/compare_slot_signal_horizon_v1.py",
+      "before_sha256": null,
+      "sha256": "e5965d6c1e2c8842248a7474a0c66797d372a5ea373e8e696727fa52b8307bb4"
     },
     {
       "path": "scripts/ops/diagnose_slot3_testnet_v1.py",
@@ -3360,6 +3385,16 @@
       "path": "src/experiments/scheduled_spread_gap_v1.py",
       "before_sha256": null,
       "sha256": "24411243ba25d128a7393ad32c0bf00efd44a5d688ef0671ce8a779df9ef4eed"
+    },
+    {
+      "path": "src/experiments/slot_entry_economics_v1.py",
+      "before_sha256": null,
+      "sha256": "0464546fb5d87e5e9955d3839a9d5810f0a771d46e8e04710629716981eb2e32"
+    },
+    {
+      "path": "src/experiments/slot_signal_horizon_v1.py",
+      "before_sha256": null,
+      "sha256": "9335a7ee8b7c9816f7ad7c4e8010dcb815c7606a3765a0d8585a047c49b92d83"
     },
     {
       "path": "src/features/canonical_alt_data_consumer_boundary_v1/verifier_v1.py",
@@ -8750,6 +8785,16 @@
       "path": "tests/ops/test_slot_economics_returns_v1.py",
       "before_sha256": null,
       "sha256": "4423e7920c7300e33de81b6dbd21d52a532807312817022250d257242405982a"
+    },
+    {
+      "path": "tests/ops/test_slot_entry_economics_v1.py",
+      "before_sha256": null,
+      "sha256": "876869b3e87a2cde37af951e48555c594efbb301b542384a907df78b6660aefc"
+    },
+    {
+      "path": "tests/ops/test_slot_signal_horizon_v1.py",
+      "before_sha256": null,
+      "sha256": "6e0b80d3e2c0a3a06608023edd5d50e6083fb2fb8b18fb1239f0fc6b0fe4fbf8"
     },
     {
       "path": "tests/ops/test_slot_survival_source_v1.py",
