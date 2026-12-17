@@ -1527,6 +1527,11 @@
       "sha256": "11c0e0173f19873bf76b28fc0b8e330b68537237ff30d1bc4c61f055e8935f70"
     },
     {
+      "path": "docs/ops/specs/DOUBLE_PLAY_TEST_REFERENCE_V1.md",
+      "before_sha256": null,
+      "sha256": "e5c475152216b1b0bac7db5477d00a625ddb6794722dbdcef9167f36196ff317"
+    },
+    {
       "path": "docs/ops/specs/ETH_MARK_PILOT_TARGET_BINDING_V1.md",
       "before_sha256": null,
       "sha256": "ecf4659178db8acc4a7db9ebfe2da8b6289936beb1911138dc3c62fb03be1dae"
@@ -1724,7 +1729,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "b84268cb75529438507111e67aa35930f62f169ad61f260b6037f4054f12353f"
+      "sha256": "816dfaac7b30398279631daef5ff4c4591afc21ddc4cffe039c7c5989cc1f4d7"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2565,6 +2570,11 @@
       "path": "scripts/ops/prepare_double_play_shadow_signal_v1.py",
       "before_sha256": null,
       "sha256": "76db193dfa9f82cc1c67217b6aff4a745df0238249c0c45b5315a8ee4ebbe180"
+    },
+    {
+      "path": "scripts/ops/prepare_double_play_test_reference_v1.py",
+      "before_sha256": null,
+      "sha256": "1c10f3e46a4ac3906cfc60643e8b5d5c8e7cf5484d00b4a981f67cb2e5f522d0"
     },
     {
       "path": "scripts/ops/prepare_five_slot_entry_selections_v1.py",
@@ -3500,6 +3510,11 @@
       "path": "src/experiments/double_play_shadow_signal_v1.py",
       "before_sha256": null,
       "sha256": "d27260ee3f991be6e01ae8fd2b604bcbe3ec88530347e39c8eb7864a3a396189"
+    },
+    {
+      "path": "src/experiments/double_play_test_reference_v1.py",
+      "before_sha256": null,
+      "sha256": "a3490a678d5d325704cd24e9b01665b282e08a2323a74e198cb0f3b79acfaba2"
     },
     {
       "path": "src/experiments/eth_github_daily_receipt_v1.py",
@@ -8155,6 +8170,11 @@
       "path": "tests/ops/test_double_play_shadow_signal_v1.py",
       "before_sha256": null,
       "sha256": "b224792663b584ee7448a984fe450089cf17d1499419e02b4da5ac35f65bddf7"
+    },
+    {
+      "path": "tests/ops/test_double_play_test_reference_v1.py",
+      "before_sha256": null,
+      "sha256": "2ad633ae0ca4075cdcc1dfbcf57b3de71183c4f98fd6fff5c2f89712a83e695e"
     },
     {
       "path": "tests/ops/test_durable_portfolio_budget_recovery_v1.py",
