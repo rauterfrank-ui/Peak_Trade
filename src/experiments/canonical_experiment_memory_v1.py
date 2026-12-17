@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass
+from datetime import datetime
 from types import MappingProxyType
 from typing import Any, Final, Mapping, Sequence
 
@@ -263,6 +264,10 @@ def validate_canonical_experiment_memory_record_v1(record: Mapping[str, Any]) ->
     if not isinstance(record, Mapping):
         raise ExperimentMemoryValidationError("memory record must be a mapping")
     record = _plain_mapping(record)
+    # Missing nullable fields must not silently turn a child into a root or
+    # erase a correction or rejection when reading a newly sealed record.
+    if not {"parent_experiment", "supersedes_experiment_id", "rejection_reason"} <= record.keys():
+        raise ExperimentMemoryValidationError("missing explicit memory reference or disposition")
     if record.get("record_schema_version") != SCHEMA_VERSION:
         raise ExperimentMemoryValidationError("record_schema_version mismatch")
     if record.get("memory_domain") != MEMORY_DOMAIN:
@@ -328,7 +333,8 @@ def validate_canonical_experiment_memory_record_v1(record: Mapping[str, Any]) ->
     _canonicalize_numeric_tree("metrics", record.get("metrics"))
     _canonicalize_numeric_tree("robustness_results", record.get("robustness_results"))
     _canonicalize_numeric_tree("regime_results", record.get("regime_results"))
-    _canonicalize_artifacts(record.get("artifacts"))
+    if _canonicalize_artifacts(record.get("artifacts")) != record.get("artifacts"):
+        raise ExperimentMemoryValidationError("non-canonical artifact reference")
 
     for field_name in _CORE_LOGIC_DIGEST_FIELDS:
         _require_sha256(field_name, identity.get(field_name))
@@ -364,7 +370,7 @@ def _require_identity(value: Any) -> dict[str, Any]:
 
 
 def _require_sha256(field_name: str, value: Any) -> str:
-    if not isinstance(value, str) or not is_valid_sha256_hex(value):
+    if not isinstance(value, str) or len(value) != 64 or not is_valid_sha256_hex(value):
         raise ExperimentMemoryValidationError(f"{field_name} must be a lowercase sha256 hex digest")
     return value
 
@@ -374,6 +380,10 @@ def _require_created_at(value: Any) -> str:
         raise ExperimentMemoryValidationError(
             "created_at must be an explicit UTC timestamp ending with Z"
         )
+    try:
+        datetime.fromisoformat(value[:19])
+    except ValueError as exc:
+        raise ExperimentMemoryValidationError("created_at is not a UTC calendar time") from exc
     return value
 
 

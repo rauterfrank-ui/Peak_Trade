@@ -63,6 +63,9 @@ class CanonicalExperimentMemoryStoreV1:
             raise ExperimentRecordConflictError(
                 "divergent canonical content for existing experiment_id is forbidden"
             )
+        # Check before creating anything. Existing IDs still follow the
+        # idempotency/conflict contract above.
+        self._verify_ancestors(payload)
         dest_dir = dest.parent
         if dest_dir.exists():
             leftovers = [
@@ -82,7 +85,27 @@ class CanonicalExperimentMemoryStoreV1:
         )
         return stored
 
+    def _verify_ancestors(self, child: Mapping[str, Any]) -> None:
+        """Resolve the entire declared chain against this store, newest first."""
+        while child["parent_experiment"] is not None:
+            parent_id = child["parent_experiment"]
+            # Only an explicit SL02 edge claims a parent experiment. A SL01
+            # reference alone may identify a DDO export or a study assignment.
+            if child["experiment_identity"]["parent_lineage"]["parent_lineage_ref"] != parent_id:
+                raise ExperimentMemoryValidationError("identity does not bind parent experiment")
+            parent = self._read_one(parent_id)
+            if child["lineage"]["ancestors"] != [parent_id, *parent["lineage"]["ancestors"]]:
+                raise ExperimentMemoryValidationError("inconsistent experiment ancestry")
+            if _time_key(parent["created_at"]) > _time_key(child["created_at"]):
+                raise ExperimentMemoryValidationError("parent experiment created after child")
+            child = parent
+
     def get(self, experiment_id: str) -> Mapping[str, Any]:
+        record = self._read_one(experiment_id)
+        self._verify_ancestors(record)
+        return freeze_canonical_experiment_memory_record_v1(record)
+
+    def _read_one(self, experiment_id: str) -> dict[str, Any]:
         path = self._record_path(experiment_id)
         if not path.is_file():
             raise ExperimentMemoryValidationError(f"experiment record not found: {experiment_id}")
@@ -100,7 +123,7 @@ class CanonicalExperimentMemoryStoreV1:
             raise ExperimentMemoryValidationError(
                 "stored experiment_id does not match requested id"
             )
-        return freeze_canonical_experiment_memory_record_v1(payload)
+        return payload
 
     def exists(self, experiment_id: str) -> bool:
         path = self._record_path(experiment_id)
@@ -135,13 +158,19 @@ class CanonicalExperimentMemoryStoreV1:
         return rows
 
     def _record_path(self, experiment_id: str) -> Path:
-        if not isinstance(experiment_id, str) or not is_valid_sha256_hex(experiment_id):
+        if (
+            not isinstance(experiment_id, str)
+            or len(experiment_id) != 64
+            or not is_valid_sha256_hex(experiment_id)
+        ):
             raise ExperimentMemoryValidationError(
                 "experiment_id must be a lowercase sha256 hex digest"
             )
         if ".." in experiment_id or "/" in experiment_id or "\\" in experiment_id:
             raise ExperimentMemoryValidationError("experiment_id path traversal is forbidden")
         root = self._root.resolve()
+        if (root / experiment_id).is_symlink():
+            raise ExperimentMemoryValidationError("linked experiment directory")
         dest_dir = (root / experiment_id).resolve()
         try:
             dest_dir.relative_to(root)
@@ -150,6 +179,8 @@ class CanonicalExperimentMemoryStoreV1:
                 "experiment record path escaped store root"
             ) from exc
         dest = dest_dir / RECORD_FILENAME
+        if dest.is_symlink() or (dest.exists() and dest.stat().st_nlink != 1):
+            raise ExperimentMemoryValidationError("linked experiment record")
         dest_resolved = dest.resolve()
         try:
             dest_resolved.relative_to(root)
@@ -158,6 +189,12 @@ class CanonicalExperimentMemoryStoreV1:
                 "experiment record path escaped store root"
             ) from exc
         return dest
+
+
+def _time_key(value: str) -> tuple[str, str]:
+    # Already validated UTC. Preserve all nine possible fractional digits.
+    seconds, _, fraction = value[:-1].partition(".")
+    return seconds, fraction.ljust(9, "0")
 
 
 def _serialize_record(payload: Mapping[str, Any]) -> str:

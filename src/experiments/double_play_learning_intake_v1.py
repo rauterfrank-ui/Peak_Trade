@@ -13,6 +13,7 @@ import stat
 import tempfile
 
 from src.experiments import double_play_offline_cycle_v1 as journal
+from src.experiments import double_play_memory_report_v1 as memory
 from src.experiments import double_play_feedback_v1 as feedback
 from src.experiments import double_play_reality_gap_v1 as gap_owner
 from src.experiments import scheduled_economics_study_v1 as economics
@@ -20,6 +21,10 @@ from src.experiments.double_play_comparison_lock_v1 import pin, read, stamp
 from src.experiments.double_play_offline_cycle_v1 import digest, sealed
 from src.experiments.scheduled_core_learning_v1 import _utc
 from src.experiments.offline_learning_permissions_v1 import reject_permission_claims
+from src.learning.deterministic_decision_outcome_v0.learning_outcome_evidence_ingest_v1 import (
+    compute_evaluation_bundle_fingerprint_v1,
+    derive_learning_state_record_id_v1,
+)
 from src.meta.learning_loop.learning_output_v1 import reject_reserved_learning_target
 
 VERSION = "double_play_learning_intake.v1"
@@ -519,6 +524,145 @@ def _offline(value):
             _offline(item)
 
 
+def _verify_lineage(rows):
+    """Check links again on receipt and restart, even for newly sealed inventories."""
+
+    def value(kind, key):
+        row = rows.get(digest([kind, key]))
+        require(row is not None, "MISSING_PARENT")
+        return row["value"]
+
+    reviews = {
+        (r["value"]["session"], r["value"]["review_ref"])
+        for r in rows.values()
+        if r["kind"] == "PLAN_ONLY"
+    }
+    for row in rows.values():
+        kind, key, parent, item = (row[k] for k in ("kind", "key", "parent", "value"))
+        if kind == "DELIVERY_A":
+            require(parent == item["source"] and item["measurement"] is None, "DELIVERY_PARENT")
+        elif kind == "FEEDBACK":
+            ref = item["receipt"]
+            event = item["event"]
+            binding = event["binding"]
+            require(
+                key == ref["key"] == digest([binding["source"], binding["purpose"]])
+                and parent == ref["digest"] == digest(event)
+                and ref["recipient"] == binding["recipient"],
+                "FEEDBACK_PARENT",
+            )
+        elif kind == "PROCESS_EVENT":
+            require(key == digest({k: item[k] for k in ("parent", "source", "gate")}), "EVENT_KEY")
+            if parent == item["parent"]:
+                value("EXPERIMENT", parent)
+            else:
+                binding = value("REGULAR_A", parent)["binding"]
+                evidence = item["evidence"]
+                require(
+                    (binding["session"], item["parent"]) in reviews
+                    and evidence["session"] == binding["session"]
+                    and evidence["decision"] == binding["measurement"]["closing_decision"]
+                    and evidence["episode"] == binding["measurement"]["episode"],
+                    "EVENT_PARENT",
+                )
+        elif kind == "REGULAR_A":
+            opt = item["optimization"]
+            binding = item["binding"]
+            require(
+                key == item["parent"] == opt["learning_evidence_digest"]
+                and item["state"] == opt["source_learning_state_record_ref"]
+                and binding["decision"] == item["provenance"]["decision_event_ref"]
+                and item["role"] == kind
+                and item["training_allowed"] is False
+                and opt["status"] == "ACCEPTED_OFFLINE_RESEARCH_INPUT",
+                "LEARNING_PARENT",
+            )
+            if "ddo" in item:
+                delivery = value("DELIVERY_A", parent)
+                ddo = item["ddo"]
+                require(
+                    delivery["session"] == binding["session"]
+                    and len(ddo["records"]) == 5
+                    and ddo["records"][0]["id"] == ddo["decision"] == binding["decision"]
+                    and ddo["records"][-1]["id"] == item["state"],
+                    "DDO_PARENT",
+                )
+                _, outcome, attribution, counterfactual, _ = ddo["records"]
+                fingerprint = compute_evaluation_bundle_fingerprint_v1(
+                    outcome_content_hash=outcome["content"],
+                    attribution_content_hash=attribution["content"],
+                    counterfactual_content_hash=counterfactual["content"],
+                )
+                require(
+                    fingerprint == ddo["fingerprint"]
+                    and item["state"]
+                    == derive_learning_state_record_id_v1(
+                        state_scope_id=opt["state_scope_id"], fingerprint=fingerprint
+                    ),
+                    "DDO_BUNDLE",
+                )
+            else:
+                require(parent == item["admission"], "ADMISSION_PARENT")
+        elif kind in ("EXPERIMENT", "PLAN_ONLY"):
+            record = item["record"]
+            memory.experiments.validate_canonical_experiment_memory_record_v1(record)
+            require(record["experiment_id"] == key, "TRIAL")
+            if kind == "PLAN_ONLY":
+                require(
+                    item["status"] == "PLANNED_ONLY" and digest(["EXPERIMENT", key]) not in rows,
+                    "PLANNED",
+                )
+                continue
+            original = value("REGULAR_A", parent)
+            ref = record["experiment_identity"]["parent_lineage"]["parent_lineage_ref"]
+            require(
+                all(
+                    record[k] == item[k]
+                    for k in ("strategy_family", "hypothesis_id", "hypothesis_fingerprint")
+                ),
+                "TRIAL_IDENTITY",
+            )
+            if record["strategy_family"] == "original_core_direction":
+                require(
+                    ref is None
+                    and item["artifact"] == original["observation"]
+                    and any(
+                        a["digest"] == item["artifact"]
+                        and a["ref"] == "observation.json"
+                        and a["kind"] == "STORE_RELATIVE"
+                        for a in record["artifacts"]
+                    ),
+                    "CORE_PARENT",
+                )
+            else:
+                require(ref == "ddo-learning-evidence:sha256:" + parent, "TRIAL_PARENT")
+        elif kind == "FAILURE":
+            require(
+                item["failure_record_id"] == key and item["experiment_id"] == parent,
+                "FAILURE_PARENT",
+            )
+            memory.join_failure(value("EXPERIMENT", parent)["record"], item)
+        elif kind == "ORIGINAL_B":
+            original = value("REGULAR_A", parent)
+            require(
+                original["binding"]["source_digest"] == key
+                and item["projection"]["parent"] == parent
+                and item["cash"]["episode"] == original["binding"]["measurement"]["episode"]
+                and item["cash"]["currency"] == original["outcome"]["currency"]
+                and D(item["cash"]["net"]) == D(original["outcome"]["simulated_net_pnl"]),
+                "COST_PARENT",
+            )
+        elif kind == "GAP_REVIEW":
+            original = value("REGULAR_A", parent)
+            require(
+                key == item["quote"]["source"]["gap_id"]
+                and item["score"]["original"] == parent
+                and item["chain"] == original["chain"]
+                and item["decision"] == original["binding"]["measurement"]["closing_decision"],
+                "GAP_PARENT",
+            )
+
+
 def _verified(batch, trusted):
     data = read(batch, trusted)
     reject_permission_claims(data, ValueError)
@@ -545,6 +689,7 @@ def _verified(batch, trusted):
             },
             "ROW",
         )
+    _verify_lineage(rows)
     return rows
 
 
