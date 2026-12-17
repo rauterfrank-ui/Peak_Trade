@@ -4743,6 +4743,7 @@
         "src/experiments/canonical_unified_blueprint_mi_crossing_bounded_multi_cycle_offline_replay_v1.py": "d5bf8346e0bfddb747afd8fd2ab884d866a85eac96a9bfedc31bc6abb37e8eed",
         "src/experiments/cross_lane_identity_join_record_v1.py": "4c8554d57c2b294b44912fa62d3590249d033ea2cfb1d0ffbea3dcd6e546cd0c",
         "src/experiments/cross_lane_identity_join_v1.py": "89e3ef88649a94e749e8d742ac38bf8be91e2eae8c16f26be06fe88df45bb72d",
+        "src/experiments/double_play_acceptance_v1.py": "e489c893cdba4b4f11e7bc7d52f1d4f2c50d098333820ccd3d9f79ea31cbc379",
         "src/experiments/double_play_challenger_v1.py": "ea30b5df91562ee0da1d5b97e950d044c63db2a13aad27dcc6083e1e8de4ee91",
         "src/experiments/double_play_comparison_lock_v1.py": "f23798185408523a8b72488e706eb5bc14e0950f3e6e2ecf3a5f4c34a656ade8",
         "src/experiments/double_play_comparison_v1.py": "dbf72c57536210533599b6addef442035620e214f7f6b701a11d9461179253f9",
