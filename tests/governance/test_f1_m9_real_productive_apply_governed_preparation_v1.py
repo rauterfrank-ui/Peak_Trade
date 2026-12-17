@@ -100,7 +100,6 @@ from src.trading.master_v2.canonical_volatility_typed_runtime_producer_scaffold_
 from tests.governance.test_optimization_proposal_governance_ingress_v1 import (
     _ingress_for_m9,
 )
-from tests.governance._f1_m9_isolated_caller_v1 import signed_f1_m9 as signed_f1_m9
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -272,9 +271,7 @@ def test_authorized_productive_apply_phase_blocked_without_binding(tmp_path: Pat
     assert real_productive_apply_authorized_v1(repo_root=REPO_ROOT) is True
 
 
-def test_authorized_productive_apply_test_path_when_digest_bound(
-    tmp_path: Path, signed_f1_m9
-) -> None:
+def test_authorized_productive_apply_test_path_when_digest_bound(tmp_path: Path) -> None:
     artifacts = _artifacts(tmp_path)
     apply_input = _apply_input(artifacts)
     digest = apply_input.owner_apply_authorization_record_digest
@@ -432,7 +429,7 @@ def test_wrong_bound_digest_rejects_even_if_flag_true(tmp_path: Path) -> None:
     assert result.productive_apply_occurred is False
 
 
-def test_runtime_apply_authority_remains_scoped_only(tmp_path: Path, signed_f1_m9) -> None:
+def test_runtime_apply_authority_remains_scoped_only(tmp_path: Path) -> None:
     artifacts = _artifacts(tmp_path)
     apply_input = _apply_input(artifacts)
     digest = apply_input.owner_apply_authorization_record_digest

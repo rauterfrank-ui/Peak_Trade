@@ -43,14 +43,7 @@ EVALUATED_AT = MARKET_AT + timedelta(minutes=10)
 
 
 @pytest.fixture
-def owner_state(tmp_path, signed_f1_m9, monkeypatch):
-    from functools import partial
-    from tempfile import TemporaryDirectory
-
-    monkeypatch.setattr(
-        "src.ops.f1_m9_applied_offline_replay_v1.TemporaryDirectory",
-        partial(TemporaryDirectory, dir=tmp_path),
-    )
+def owner_state(tmp_path):
     ledgers = tmp_path / "owner-ledgers"
     ledgers.mkdir()
     applies = F1M9ProductiveApplyLedgerPathsV1(

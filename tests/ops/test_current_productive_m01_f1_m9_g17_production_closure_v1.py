@@ -51,7 +51,7 @@ def test_m01_f1_m9_build_path_does_not_use_test_volatility_fixtures() -> None:
     assert "evaluate_f1_m9_productive_runtime_threshold_consumer_path_v1" in src
 
 
-def test_m01_f1_m9_evaluator_wires_with_lane1_g17_producer(tmp_path: Path, signed_f1_m9) -> None:
+def test_m01_f1_m9_evaluator_wires_with_lane1_g17_producer(tmp_path: Path) -> None:
     created = _apply(tmp_path / "g17", samples=_sixty_one_samples())
     assert created.producer is not None
     evaluator = _build_f1_m9_evaluator(
@@ -66,7 +66,7 @@ def test_m01_f1_m9_evaluator_wires_with_lane1_g17_producer(tmp_path: Path, signe
 
 
 def test_m01_f1_m9_bind_uses_lane1_producer_before_consume(
-    tmp_path: Path, signed_f1_m9, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     created = _apply(tmp_path / "g17", samples=_sixty_one_samples())
     assert created.producer is not None
@@ -105,9 +105,7 @@ def test_m01_f1_m9_bind_uses_lane1_producer_before_consume(
     assert seen_producers[0] is lane_producer
 
 
-def test_m01_f1_m9_evaluator_none_lane_producer_denied_fail_closed(
-    tmp_path: Path, signed_f1_m9
-) -> None:
+def test_m01_f1_m9_evaluator_none_lane_producer_denied_fail_closed(tmp_path: Path) -> None:
     evaluator = _build_f1_m9_evaluator(
         ledger_root=tmp_path / "f1_m9",
         g17_producers={"LANE_1": None},
@@ -119,7 +117,6 @@ def test_m01_f1_m9_evaluator_none_lane_producer_denied_fail_closed(
 
 def test_m01_f1_m9_evaluator_repeated_cycle_same_producer_handle_still_wires(
     tmp_path: Path,
-    signed_f1_m9,
 ) -> None:
     """CURRENT contract: one producer handle per run; no per-cycle re-ingest on F1 gate path."""
     created = _apply(tmp_path / "g17", samples=_sixty_one_samples())

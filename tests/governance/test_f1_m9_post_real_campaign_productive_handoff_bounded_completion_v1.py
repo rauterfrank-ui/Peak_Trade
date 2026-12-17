@@ -30,7 +30,6 @@ from src.ops.productive_pure_stack_numeric_policy_shadow_campaign_v1.constants_v
 from src.trading.master_v2.canonical_volatility_typed_runtime_producer_scaffold_v1 import (
     NUMERIC_MAX_AGE_DECIDED,
 )
-from tests.governance._f1_m9_isolated_caller_v1 import signed_f1_m9 as signed_f1_m9
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DECISION = (
@@ -67,9 +66,7 @@ def test_canonical_candidate_resolved_from_durable_evidence() -> None:
     assert adj.explicit_productive_authorization_resolved is True
 
 
-def test_bounded_handoff_complete_without_threshold_enforcement(
-    tmp_path: Path, signed_f1_m9
-) -> None:
+def test_bounded_handoff_complete_without_threshold_enforcement(tmp_path: Path) -> None:
     decision = json.loads(DECISION.read_text(encoding="utf-8"))
     assert decision["real_productive_apply_authorized"] is True
     assert decision["canonical_productive_candidate_resolved"] is True

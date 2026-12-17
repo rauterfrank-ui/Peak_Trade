@@ -37,7 +37,6 @@ from tests.trading.master_v2.test_double_play_runtime_typed_volatility_presence_
 from trading.master_v2.canonical_volatility_estimate_typed_consumption_contract_v1 import (
     build_canonical_volatility_estimate_v1,
 )
-from tests.governance._f1_m9_isolated_caller_v1 import signed_f1_m9 as signed_f1_m9
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -90,7 +89,7 @@ def test_decision_and_global_invariants() -> None:
     assert NUMERIC_MAX_AGE_DECIDED is False
 
 
-def test_bounded_closure_complete_through_order_intent(tmp_path: Path, signed_f1_m9) -> None:
+def test_bounded_closure_complete_through_order_intent(tmp_path: Path) -> None:
     fresh_ctx, fresh_est = _fresh_pair()
     stale_ctx, stale_est = _stale_pair()
     result = evaluate_f1_m9_threshold_enforcement_to_trading_order_effect_closure_v1(

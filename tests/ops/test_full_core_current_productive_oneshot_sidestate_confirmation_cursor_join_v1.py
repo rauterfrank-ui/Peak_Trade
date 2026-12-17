@@ -95,10 +95,7 @@ def _f1_m9_cycle_ledger_kwargs_v1() -> dict[str, object]:
 
         root = Path(tempfile.mkdtemp(prefix="peak-f1-m9-ledgers-"))
         _F1_M9_LEDGER_CACHE = materialize_f1_m9_runtime_applied_seam_ledgers_v1(root)
-    from tests.ops._current_productive_f1_m9_durable_seam_fixture_v1 import bind_isolated_ledger
-
     assert _F1_M9_LEDGER_CACHE is not None
-    bind_isolated_ledger(_F1_M9_LEDGER_CACHE["apply_ledger_paths"].apply_ledger_path.parent)
     return {
         "f1_m9_productive_apply_ledger_paths": _F1_M9_LEDGER_CACHE["apply_ledger_paths"],
         "f1_m9_threshold_ledger_paths": _F1_M9_LEDGER_CACHE["threshold_ledger_paths"],

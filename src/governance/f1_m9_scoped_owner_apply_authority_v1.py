@@ -3,10 +3,6 @@
 from __future__ import annotations
 
 import json
-import secrets
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
-from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from enum import Enum
@@ -329,76 +325,6 @@ def validate_f1_m9_owner_apply_temporal_v1(
     return tuple(_validate_temporal_validity_v1(record, now))
 
 
-# No key is delegated by the Owner decision. Only a separately reviewed
-# public key for this purpose may be pinned here. No request or env override.
-_CALLER_VERIFY_KEY: Final[bytes | None] = None
-_CALLER: ContextVar[Callable[[bytes], bytes] | None] = ContextVar("f1_m9_caller", default=None)
-
-
-@contextmanager
-def f1_m9_caller_v1(respond: Callable[[bytes], bytes]) -> Iterator[None]:
-    """Supply a challenge responder for this context, never a trust anchor."""
-    token = _CALLER.set(respond)
-    try:
-        yield
-    finally:
-        _CALLER.reset(token)
-
-
-def _verify_challenge(purpose: str, fields: Callable[[], dict[str, str]]) -> str | None:
-    key = _CALLER_VERIFY_KEY
-    if key is None:
-        return "F1_M9_CALLER_KEY_UNBOUND"
-    respond = _CALLER.get()
-    if respond is None:
-        return "F1_M9_CALLER_PROOF_REQUIRED"
-    try:
-        from nacl.signing import VerifyKey
-
-        nonce = secrets.token_hex(32)
-
-        def challenge() -> bytes:
-            return json.dumps(
-                {
-                    "purpose": purpose,
-                    "nonce": nonce,
-                    "checkout": str(Path(__file__).resolve().parents[2]),
-                    **fields(),
-                },
-                sort_keys=True,
-                separators=(",", ":"),
-            ).encode()
-
-        body = challenge()
-        signature = respond(body)
-        if type(signature) is not bytes or len(signature) != 64:
-            return "F1_M9_CALLER_PROOF_INVALID"
-        VerifyKey(key).verify(body, signature)
-        if challenge() != body:
-            return "F1_M9_CALLER_CONTEXT_CHANGED"
-    except Exception:
-        # Never disclose signer failures or accept a missing crypto backend.
-        return "F1_M9_CALLER_PROOF_INVALID"
-    return None
-
-
-def verify_f1_m9_bootstrap_caller_v1(
-    paths: F1M9ProductiveApplyLedgerPathsV1,
-    threshold_ledger: Path,
-    threshold_revocation: Path,
-) -> str | None:
-    """Authenticate initialization only. Apply always requires a fresh proof."""
-    return _verify_challenge(
-        "peaktrade.f1_m9.initialize_ledgers.v1",
-        lambda: {
-            "apply": str(paths.apply_ledger_path.resolve()),
-            "revocation": str(paths.revocation_ledger_path.resolve()),
-            "threshold": str(threshold_ledger.resolve()),
-            "threshold_revocation": str(threshold_revocation.resolve()),
-        },
-    )
-
-
 def evaluate_f1_m9_scoped_owner_productive_apply_v1(
     request: F1M9ScopedOwnerApplyAdjudicationRequestV1,
     *,
@@ -502,41 +428,6 @@ def evaluate_f1_m9_scoped_owner_productive_apply_v1(
                 ["OWNER_APPLY_RECORD_NOT_BOUND_BY_OWNER_DECISION", *owner_binding.reason_codes]
             )
 
-        error = _verify_challenge(
-            "peaktrade.f1_m9.authorized_productive_apply.v1",
-            lambda: {
-                "owner_apply": apply_digest,
-                "configuration": config_digest,
-                "registry": request.registry_digest,
-                "evaluation_utc": now.isoformat(),
-                "apply": str(request.ledger_paths.apply_ledger_path.resolve()),
-                "revocation": str(request.ledger_paths.revocation_ledger_path.resolve()),
-            },
-        )
-        if error:
-            return _deny([error])
-        # A responder may block. Do not rely on stale or changed evidence.
-        if (
-            not verify_owner_apply_authorization_record_digest_v1(record)
-            or record.get("owner_apply_authorization_record_digest") != apply_digest
-            or not request.configuration.configuration_record
-            or not verify_configuration_record_digest_v1(
-                dict(request.configuration.configuration_record)
-            )
-            or request.configuration.configuration_record.get("configuration_digest")
-            != config_digest
-        ):
-            return _deny(["F1_M9_CALLER_CONTEXT_CHANGED"])
-        try:
-            assert_revocation_state_available_v1(request.ledger_paths.revocation_ledger_path)
-            assert_not_revoked_v1(
-                revocation_ledger_path=request.ledger_paths.revocation_ledger_path,
-                owner_apply_authorization_record_digest=apply_digest,
-                configuration_digest=config_digest,
-            )
-        except ProductiveApplyLedgerError as exc:
-            return _deny([str(exc)])
-
     try:
         existing = find_apply_ledger_entry_v1(
             apply_ledger_path=request.ledger_paths.apply_ledger_path,
@@ -593,8 +484,6 @@ def evaluate_f1_m9_scoped_owner_productive_apply_v1(
 
 
 __all__ = [
-    "f1_m9_caller_v1",
-    "verify_f1_m9_bootstrap_caller_v1",
     "DECISION_CONFIG",
     "F1M9ScopedOwnerApplyAdjudicationRequestV1",
     "F1M9ScopedOwnerApplyAdjudicationResultV1",

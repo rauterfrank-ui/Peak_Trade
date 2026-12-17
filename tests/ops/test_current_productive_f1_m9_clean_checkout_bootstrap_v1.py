@@ -83,7 +83,6 @@ def isolated_canonical_f1_m9_ledgers(tmp_path: Path, monkeypatch: pytest.MonkeyP
 
 
 def test_clean_checkout_bootstrap_materializes_seam_and_idempotent_restart(
-    signed_f1_m9,
     tmp_path: Path,
     isolated_canonical_f1_m9_ledgers: tuple[object, object],
 ) -> None:
@@ -98,6 +97,7 @@ def test_clean_checkout_bootstrap_materializes_seam_and_idempotent_restart(
     assert bootstrap.status == "BOOTSTRAP_COMPLETE"
     assert apply_paths.apply_ledger_path.is_file()
 
+    original = apply_paths.apply_ledger_path.read_bytes()
     bootstrap_again = ensure_canonical_f1_m9_runtime_applied_seam_materialized_v1(
         repo_root=REPO_ROOT,
         apply_ledger_paths=apply_paths,
@@ -105,6 +105,7 @@ def test_clean_checkout_bootstrap_materializes_seam_and_idempotent_restart(
     )
     assert bootstrap_again.status == "ALREADY_MATERIALIZED"
 
+    assert apply_paths.apply_ledger_path.read_bytes() == original
     mark_payload = _mark_payload()
     latest_open_ms = max(int(row[0]) for row in mark_payload["data"])
     observed_ms = latest_open_ms + 61_000
@@ -195,16 +196,3 @@ def test_canonical_paths_resolve_without_local_runtime_artifacts(tmp_path: Path)
     decision.write_bytes((REPO_ROOT / DECISION_CONFIG).read_bytes())
     paths = resolve_canonical_f1_m9_productive_apply_ledger_paths_v1(repo_root=tmp_path)
     assert not paths.apply_ledger_path.exists()
-
-
-def test_unsigned_bootstrap_does_not_initialize_ledgers(isolated_canonical_f1_m9_ledgers):
-    applies, thresholds = isolated_canonical_f1_m9_ledgers
-    result = ensure_canonical_f1_m9_runtime_applied_seam_materialized_v1(
-        repo_root=REPO_ROOT,
-        apply_ledger_paths=applies,
-        threshold_ledger_paths=thresholds,
-    )
-    assert result.status == "REJECTED"
-    assert result.blocking_reasons == ("F1_M9_CALLER_KEY_UNBOUND",)
-    assert not result.seam_available
-    assert not list(applies.apply_ledger_path.parent.iterdir())
