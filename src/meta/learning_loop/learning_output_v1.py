@@ -61,7 +61,7 @@ def promotion_audit_directory(path: Path):
     """Pin the one append-only audit destination to this checkout."""
     if path.absolute() != _CHECKOUT / PROMOTION_AUDIT_PATH:
         raise ValueError(f"Expected {PROMOTION_AUDIT_PATH} in this checkout")
-    _reject_switch_target(path)
+    reject_reserved_learning_target(path)
     with _directory(PROMOTION_AUDIT_PATH.parent) as parent:
         yield parent
 
@@ -116,7 +116,7 @@ def publish_lineage_manifest(path: Path, content: str) -> None:
     _publish_once(target, content.encode("utf-8"), allow_identical=True)
 
 
-def _reject_switch_target(target: Path) -> None:
+def reject_reserved_learning_target(target: Path, *, directory: bool = False) -> None:
     # A missing configured state blocks execution. Publishing even a new file
     # at that address could turn a research payload into a release decision.
     from unicodedata import normalize
@@ -133,14 +133,27 @@ def _reject_switch_target(target: Path) -> None:
         except (OSError, RuntimeError) as exc:
             raise ValueError("Cannot verify kill-switch separation") from exc
 
-    output = identity(target)
+    from src.core.peak_config import resolve_config_path
+
+    output = Path(identity(target))
+
+    def overlaps(path: Path) -> bool:
+        for location in (path, _CHECKOUT / path):
+            reserved = Path(identity(location))
+            if reserved == output or (directory and reserved.is_relative_to(output)):
+                return True
+        return False
+
+    configured = resolve_config_path()
+    if overlaps(configured) or output.is_relative_to(Path(identity(_CHECKOUT / "config"))):
+        raise ValueError("Reserved configuration path")
     paths = [DEFAULT_KILL_SWITCH_STATE_PATH]
     paths.extend(os.getenv(key, "").strip() for key in KILL_SWITCH_STATE_PATH_ENV_VARS)
     for raw in paths:
         if not raw:
             continue
         path = Path(raw)
-        if output in (identity(path), identity(_CHECKOUT / path)):
+        if overlaps(path):
             raise ValueError("Reserved kill-switch state path")
 
 
@@ -152,7 +165,7 @@ def _publish_once(target: Path, body: bytes, *, allow_identical: bool) -> None:
         for root, suffixes in _FILE_SUFFIXES.items()
     ):
         raise ValueError(f"Unsupported research file: {target}")
-    _reject_switch_target(target)
+    reject_reserved_learning_target(target)
     with _directory(directory) as parent:
 
         def check_existing() -> None:

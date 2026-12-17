@@ -2828,6 +2828,7 @@ def run_hardened_bridge_cycle_v2(
             mode="RANKED_SHADOW" if ranked_review is not None else "SHADOW",
             session=session_id,
             ranked=ranked_entry,
+            replay=replay,
         )
     state.cycle_ledger.append(cycle)
     return cycle

@@ -299,7 +299,8 @@ def test_implementation_binding_guards_and_csrhr_unchanged() -> None:
     assert report["csrhr_unchanged"] is True
 
     csrhr = json.loads(CSRHR_BACKLOG.read_text(encoding="utf-8"))
-    assert csrhr["status"] == "OPEN_BACKLOG"
+    assert csrhr["status"] == "LANE_CLOSED_NO_FURTHER_RESEARCH"
+    assert csrhr["terminal_result"] == "FAIL_CLOSED_NO_RETRY"
     assert csrhr["development_run_count"] == 1
 
     program = json.loads(PROGRAM.read_text(encoding="utf-8"))

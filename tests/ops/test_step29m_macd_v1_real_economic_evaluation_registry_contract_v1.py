@@ -1,14 +1,19 @@
 """Registry contract for STEP 29M macd v1 real economic evaluation v2 reevaluation and v3 policy."""
 
 from __future__ import annotations
-from src.research.longer_chronological_pit_acquisition_v1.archive_root import (
-    located_runtime_evidence_20260520,
-)
 
 import hashlib
 import json
 import re
+from decimal import Decimal
 from pathlib import Path
+
+import pytest
+
+from src.research.longer_chronological_pit_acquisition_v1.archive_root import (
+    RUNTIME_EVIDENCE_20260520_REL,
+    located_runtime_evidence_20260520,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PROGRESS_REGISTRY = REPO_ROOT / "docs" / "governance" / "PEAK_TRADE_AUTONOMY_RUNBOOK_PROGRESS_V1.md"
@@ -85,16 +90,60 @@ def test_macd_v1_real_evaluation_registry_truth_v3_canonical_and_fleet_complete(
 
 def test_macd_v1_real_evaluation_evidence_ref_bound() -> None:
     section = _step_29m_section(_read_registry())
-    assert str(MACD_V3_EVIDENCE_DIR) in _field_value(
-        section, "MACD_V1_CONFIG_V3_REAL_EVALUATION_EVIDENCE_REF"
+    # The registry preserves the original reference even when the data root is relocated.
+    stamp = Path(RUNTIME_EVIDENCE_20260520_REL).name
+    for field, directory in (
+        ("MACD_V1_CONFIG_V3_REAL_EVALUATION_EVIDENCE_REF", MACD_V3_EVIDENCE_DIR),
+        ("MACD_V1_REAL_EVALUATION_EVIDENCE_REF", MACD_V3_EVIDENCE_DIR),
+        ("INVALIDATED_EVALUATION_REF", INVALIDATED_EVIDENCE_DIR),
+        ("INVALIDATED_V2_EVALUATION_REF", V2_EVIDENCE_DIR),
+    ):
+        relative = directory.relative_to(located_runtime_evidence_20260520())
+        expected = f"/Users/frnkhrz/Documents/Peak_Trade_runtime_evidence_archive_{stamp}/{relative.as_posix()}"
+        assert _field_value(section, field) == expected
+    for field in ("INVALIDATED_EVALUATION_STATUS", "INVALIDATED_V2_EVALUATION_STATUS"):
+        assert _field_value(section, field) == "TECHNICALLY_REPRODUCIBLE_ECONOMICALLY_INVALIDATED"
+
+
+def test_macd_v1_v3_policy_binding_and_historical_fleet_unchanged() -> None:
+    from src.backtest.offline_evaluation_sizing_contract_v1 import (
+        load_offline_evaluation_sizing_contract_v1,
     )
-    assert str(INVALIDATED_EVIDENCE_DIR) in _field_value(section, "INVALIDATED_EVALUATION_REF")
-    assert str(V2_EVIDENCE_DIR) in _field_value(section, "INVALIDATED_V2_EVALUATION_REF")
+    from src.backtest.step29m_macd_v1_economic_evaluation_admissibility_contract_v1 import (
+        compute_evaluation_config_digest_v1,
+    )
 
-
-def test_macd_v1_v3_policy_registry_ratified_and_historical_fleet_unchanged() -> None:
     section = _step_29m_section(_read_registry())
-    assert _field_value(section, "OPERATOR_POLICY_DECISION") == "RATIFIED"
+    # The generic operator decision is scoped to MA crossover. It cannot authorize MACD.
+    assert _field_value(section, "OPERATOR_POLICY_DECISION_SCOPE") == (
+        "STEP29M_MA_CROSSOVER_V1_OKX_INST_ETH_USDT_PERP"
+    )
+    assert _field_value(section, "OPERATOR_POLICY_DECISION") == (
+        "AUTHORIZE_BOUNDED_MULTI_CANDIDATE_FUTURES_RESEARCH_FLEET_V0"
+    )
+    assert _field_value(section, "REAL_EVALUATION_INPUT_STATUS") == (
+        "REGISTERED_POLICY_RATIFIED_STRATEGY_FLEET_EVALUATION_COMPLETE"
+    )
+    assert (
+        _field_value(section, "MACD_V1_CONFIG_V3_STATUS")
+        == "TECHNICALLY_VALID_ECONOMIC_POLICY_FAIL"
+    )
+    assert _field_value(section, "RUNTIME_AUTHORITY_GRANTED") == "false"
+    cfg = json.loads(V3_CONFIG.read_text(encoding="utf-8"))
+    assert compute_evaluation_config_digest_v1(cfg) == EXPECTED_V3_CONFIG_DIGEST
+    sizing = load_offline_evaluation_sizing_contract_v1(cfg)
+    risk = Decimal(str(sizing.risk_per_trade))
+    stop = Decimal(str(sizing.stop_pct))
+    cap = Decimal(str(sizing.max_position_pct))
+    assert risk == Decimal(_field_value(section, "V3_RISK_PER_TRADE"))
+    assert stop == Decimal(_field_value(section, "V3_STOP_PCT"))
+    assert cap == Decimal(_field_value(section, "V3_MAX_POSITION_PCT"))
+    assert sizing.oversize_policy == _field_value(section, "V3_OVERSIZE_POLICY")
+    assert risk <= cap * stop
+    assert risk / stop == Decimal(_field_value(section, "V3_REQUESTED_NOTIONAL_PCT"))
+    assert cap - risk / stop == Decimal(
+        _field_value(section, "V3_FEASIBILITY_HEADROOM_PCT_OF_EQUITY")
+    )
     assert _field_value(section, "POLICY_INVARIANT") == (
         "risk_per_trade <= max_position_pct * stop_pct"
     )
@@ -126,7 +175,7 @@ def test_v3_config_path_exists_with_expected_digest() -> None:
 
 def test_macd_v1_real_evaluation_evidence_manifest_immutable() -> None:
     if not V2_EVIDENCE_DIR.is_dir():
-        return
+        pytest.skip("MACD V2 original evaluation archive not present locally")
     summary = json.loads(
         (V2_EVIDENCE_DIR / "EVALUATION_RUN_SUMMARY.json").read_text(encoding="utf-8")
     )

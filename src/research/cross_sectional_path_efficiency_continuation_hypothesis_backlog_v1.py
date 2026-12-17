@@ -6,6 +6,10 @@ import json
 from pathlib import Path
 from typing import Any, Mapping
 
+from src.research.cross_sectional_path_efficiency_continuation_research_program_v1 import (
+    validate_closed_sibling,
+)
+
 from src.research.canonical_research_lane_post_terminal_lifecycle_contract_v1 import (
     CONTRACT_ID as LIFECYCLE_CONTRACT_ID,
 )
@@ -23,9 +27,6 @@ REQUIRED_WORKSTREAM_ID = "CROSS_SECTIONAL_PATH_EFFICIENCY_CONTINUATION_WORKSTREA
 REQUIRED_HYPOTHESIS_ID = "CROSS_SECTIONAL_PATH_EFFICIENCY_CONTINUATION_NON_BITCOIN_PERPETUALS_V1"
 REQUIRED_STRATEGY_IDENTITY = "CROSS_SECTIONAL_PATH_EFFICIENCY_CONTINUATION_V1"
 REQUIRED_HYP_STATUS = "DEVELOPMENT_EVALUATION_EXECUTED_TERMINAL"
-OPEN_CSRHR_BACKLOG = (
-    "config/research/cross_sectional_short_horizon_return_reversal_hypothesis_backlog_v1.json"
-)
 
 
 class BacklogValidationError(ValueError):
@@ -121,10 +122,7 @@ def validate_backlog_contract(
     if repo_root is not None:
         gov = repo_root / GOVERNANCE_REL_PATH
         _require(gov.is_file(), "GOVERNANCE_DOC_MISSING")
-        csrhr_bl = load_json(repo_root / OPEN_CSRHR_BACKLOG)
-        _require(csrhr_bl.get("status") == "OPEN_BACKLOG", "CSRHR_BACKLOG_NOT_OPEN")
-        _require(csrhr_bl.get("development_run_count") == 1, "CSRHR_DEV_RUN_MUTATED")
-        _require(csrhr_bl.get("evaluation_authorized") is False, "CSRHR_EVAL_AUTHORIZED")
+        validate_closed_sibling(repo_root)
 
     return {
         "valid": True,

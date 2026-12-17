@@ -1,0 +1,244 @@
+"""Read the pinned historical record. Never create an authorization or a test instance."""
+
+import argparse
+from collections import Counter
+from decimal import Decimal
+import gzip
+from hashlib import sha256
+import json
+from pathlib import Path
+import subprocess
+from types import SimpleNamespace
+
+from scripts.ops import prepare_double_play_test_reference_v1 as original
+from src.experiments import double_play_test_recovery_v1 as study
+from src.experiments.double_play_comparison_lock_v1 import digest, read, sealed
+from src.experiments.double_play_test_recovery_v1 import require
+
+PINS = {
+    "27": "dcc19f6d521d93df414d0679059d6498f7bb22a87004e9bb58561e9b4843a0f8",
+    "28": "f1d98e12a491759ea2abb05b5859145565c6f0ce443dd99efd15032bc51ed824",
+    "I10": "3f696968d7a8dab4616c5042fcda053367b3c9fb8a73b3172cd0117ecc6c2a5e",
+    "I12": "40bdc75293680e726d41d49b533f81db51b0c83039b13028665e8077c177e31a",
+    "I13": "6a64fdf8454e420600d1d95bc3c06a7815e98ea1b5550d6cf0cf78131e11b4b4",
+}
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def sources(record, anchor):
+    prepared = record["prepared"]
+    v = prepared["plan"]
+    require(
+        record["seal_sha256"]
+        == anchor
+        == digest(dict(prepared=prepared, sealed_at_ns=record["sealed_at_ns"]))
+        and digest(v) == prepared["plan_id"],
+        "PLAN",
+    )
+    hashes = {}
+    changed = {}
+    for pair in v["pairs"]:
+        for entry in pair["bindings"].values():
+            for path, h in entry["current_sha256"].items():
+                if path not in hashes:
+                    raw = subprocess.check_output(
+                        ["git", "show", v["git_sha"] + ":" + path], cwd=ROOT
+                    )
+                    hashes[path] = sha256(raw).hexdigest()
+                    current = sha256((ROOT / path).read_bytes()).hexdigest()
+                    if current != h:
+                        changed[path] = dict(historical=h, current=current)
+                require(hashes[path] == h, "HISTORY")
+    return dict(revision=v["git_sha"], seal=anchor, files=len(hashes), changed=changed)
+
+
+def reconcile(book):
+    after = book["after"]
+    require(
+        book["scope"] == "ISOLATED_PAPER_BOOKS"
+        and book["prior_gate"]["block"] is False
+        and all(
+            book[k]["block"] is True for k in ("entry", "reversal", "cancel", "exit", "reentry")
+        )
+        and book["exit"]["reduce"] is True
+        and book["reduce_fill"]["reduce_only"] is True
+        and book["cancellation"] == "NO_PENDING_ORDER"
+        and after["fills"] == 2
+        and Decimal(after["margin"]) == Decimal(after["position"]) == 0
+        and Decimal(after["free"])
+        == Decimal(after["equity"])
+        == Decimal(book["initial"]["equity"])
+        + Decimal(after["realized"])
+        - Decimal(after["fees"])
+        - Decimal(after["funding"])
+        and book["actual_slot_effect"] is None
+        and book["quality"] == "UNRESOLVED",
+        "RECONCILE",
+    )
+    return book
+
+
+def session(s, t, u, receipts):
+    signals = [event for event in s["cases"] if event["signal"]]
+    require(
+        s["session"] == t["session"] == u["session"]
+        and s["currency"] == t["currency"] == u["currency"]
+        and s["instrument"] == u["instrument"]
+        and t["system"] == u["gvef"]
+        and u["proposal"] is None
+        and u["decision"] == "WAIT"
+        and s["signals"] == len(signals) == u["cases"]
+        and [book["ledger"] for book in s["isolated"]] == ["PAPER", "SHADOW"],
+        "SESSION",
+    )
+    cases = []
+    for event, item in zip(signals, t["cases"], strict=True):
+        proof = receipts[digest([s["session"], event["key"]])]
+        require(
+            event["decision"] == item["decision"]
+            and proof["body"]["evidence"] == event
+            and (item["A"] is None) == (item["status"] == "INADMISSIBLE"),
+            "TRACE",
+        )
+        b = item["B"]
+        cases.append(
+            dict(
+                decision=item["decision"],
+                original=item["original"],
+                time=event["at"],
+                event=event["key"],
+                source=item["source"],
+                gvef=item["gvef_case"],
+                actions=item["actions"],
+                reached=item["reached"],
+                status=item["status"],
+                risk_and_portfolio=item["risk_and_portfolio"],
+                readers=item["readers"],
+                loops=dict(
+                    A=item["A"], B={k: b[k]["sha256"] for k in ("search", "meta")}, C=item["C"]
+                ),
+                learning_a=proof["sha256"],
+            )
+        )
+    require(len({x["decision"] for x in cases}) == len(cases), "DUPLICATE")
+    return dict(
+        reference=u,
+        observations=cases,
+        outcomes=dict(Counter(x["status"] for x in cases)),
+        reached=dict(Counter(x["status"] for x in cases if x["reached"])),
+        safety_rehearsals=[reconcile(x) for x in s["isolated"]],
+    )
+
+
+def prepare(root):
+    def one(pattern):
+        (p,) = root.glob(pattern)
+        require(p.is_file() and p.resolve() == p, "PATH")
+        return p
+
+    def step(n):
+        return one(f"Schritt-{n}-*.json*")
+
+    def load(n):
+        p = one("I12-Vorpruefung-*.json" if n == "I12" else f"{n}-*.json.gz")
+        raw = p.read_bytes()
+        return json.loads(gzip.decompress(raw) if p.suffix == ".gz" else raw)
+
+    cycle = read(json.loads(step(27).read_bytes()), PINS["27"])
+    old = read(json.loads(step(28).read_bytes()), PINS["28"])
+    args = SimpleNamespace(
+        judgment=step(17),
+        lock=step(24),
+        shadow=step(25),
+        paper=step(26),
+        cycle=step(27),
+        trusted_cycle=PINS["27"],
+    )
+    require(original.prepare(args) == sealed(old), "REFERENCE")
+    lock = read(
+        json.loads(args.lock.read_bytes()),
+        read(json.loads(args.paper.read_bytes()), cycle["source"])["lock"],
+    )
+    provenance = sources(json.loads(step(11).read_bytes()), lock["seal"])
+    packet = load("I10")
+    receipts = study.safety.read_learning(packet, PINS["I10"])
+    safety = packet["body"]
+    study12 = read(load("I12"), PINS["I12"])
+    portfolio = read(load("I13"), PINS["I13"])
+    require(
+        study12["registered_pairs"] == study12["registered_measurements"] == study12["started"] == 0
+        and all(x is None for x in study12["unresolved"].values())
+        and portfolio["inputs"]["I12"] == PINS["I12"]
+        and portfolio["portfolio"]["combined"] is None
+        and portfolio["status"] == "WAITING_FOR_SHARED_LEDGER"
+        and all(
+            x["equal_read_times"] == 0 and x["combined_net"] is None for x in portfolio["pairs"]
+        )
+        and all(
+            x["body"]["quality"] == "UNRESOLVED" and x["body"]["trainable"] is False
+            for x in receipts.values()
+        ),
+        "ELIGIBILITY",
+    )
+    shadow = []
+    for s, r, m in zip(safety["shadow_history"], study12["shadow"], cycle["missing"], strict=True):
+        require(
+            s == dict(r, preflight=s["preflight"])
+            and m["session"] == s["session"]
+            and m["reason"] == s["reason"]
+            and m["source"] == (s.get("manifest") or s["source"])
+            and m["measurement"] is s["measurement"] is None
+            and s["registered_comparison"] is False,
+            "SHADOW",
+        )
+        shadow.append(
+            dict(
+                event=s, route=m, learning_a=receipts[digest([s["session"], "TERMINAL"])]["sha256"]
+            )
+        )
+    rows = [
+        session(*values, receipts)
+        for values in zip(safety["sessions"], cycle["sessions"], old["sessions"], strict=True)
+    ]
+    require(
+        sum(len(x["observations"]) for x in rows) == cycle["counts"]["cases"]
+        and len(receipts) == len(shadow) + sum(len(s["cases"]) for s in safety["sessions"]),
+        "COVERAGE",
+    )
+    return sealed(
+        dict(
+            schema=study.VERSION,
+            versions=study.versions(),
+            inputs=PINS,
+            plan=provenance,
+            sessions=rows,
+            counts=cycle["counts"],
+            shadow=shadow,
+            learning_receipts=len(receipts),
+            required_reviews=old["required_reviews"],
+            unresolved=study12["unresolved"],
+            portfolio=portfolio["portfolio"],
+            pairs_reviewed=len(portfolio["pairs"]),
+            status=old["status"],
+            registered_pairs=old["registered_pairs"],
+            permission=None,
+            reference_change=None,
+            first_decision=None,
+            rollback=None,
+            **study.ref.boundary(),
+            **study.LIMITS,
+        )
+    )
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("archive", type=Path)
+    parser.add_argument("--verify", type=Path)
+    args = parser.parse_args()
+    report = prepare(args.archive.resolve(strict=True))
+    if args.verify:
+        read(json.loads(args.verify.read_bytes()), report["sha256"])
+        print(json.dumps(dict(verified=report["sha256"])))
+    else:
+        print(json.dumps(report, sort_keys=True, allow_nan=False, separators=(",", ":")))

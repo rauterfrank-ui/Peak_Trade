@@ -16,6 +16,10 @@ from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import Any, Final, Mapping, Sequence
 
+from src.experiments.offline_learning_permissions_v1 import (
+    require_offline_permissions,
+    reject_permission_claims,
+)
 from src.experiments.canonical_experiment_identity_v1 import (
     CanonicalExperimentIdentityError,
     CanonicalExperimentIdentityRequestV1,
@@ -572,6 +576,7 @@ def validate_canonical_advanced_search_v1(record: Mapping[str, Any]) -> None:
     if not isinstance(record, Mapping):
         raise AdvancedSearchValidationError("advanced-search record must be a mapping")
     payload = _plain_mapping(record)
+    require_offline_permissions(payload, "search", AdvancedSearchValidationError)
     if payload.get("schema_version") != SCHEMA_VERSION:
         raise AdvancedSearchValidationError("schema_version mismatch")
     if payload.get("advanced_search_domain") != ADVANCED_SEARCH_DOMAIN:
@@ -1195,6 +1200,7 @@ def _canonicalize_meta_signals(
         if not isinstance(item, Mapping):
             raise AdvancedSearchValidationError(f"meta_learning_signals[{index}] must be a mapping")
         payload = _plain_mapping(item)
+        reject_permission_claims(payload, AdvancedSearchValidationError)
         kind = payload.get("kind")
         if kind not in CANONICAL_PROPOSAL_KINDS:
             raise AdvancedSearchValidationError("meta-learning signal kind is not canonical")

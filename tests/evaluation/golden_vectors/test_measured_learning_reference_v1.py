@@ -1,7 +1,8 @@
 """Real archived numerical research binds to an independently registered SL vector."""
 
-from copy import deepcopy
 import json
+from copy import deepcopy
+from hashlib import sha256
 from pathlib import Path
 
 import pytest
@@ -10,8 +11,8 @@ from src.evaluation.golden_vectors.contracts.validation import (
     parse_domain_evaluation_context_v1,
     parse_vector_manifest_v1,
 )
-from src.evaluation.golden_vectors.corpus.registry_v1 import VectorCorpusRegistryV1
 from src.evaluation.golden_vectors.corpus.gate_v1 import VectorCorpusIntegrityGateV1
+from src.evaluation.golden_vectors.corpus.registry_v1 import VectorCorpusRegistryV1
 from src.evaluation.golden_vectors.evaluators.self_learning_v1 import SelfLearningEvaluatorV1
 from src.evaluation.golden_vectors.integration.measured_learning_reference_v1 import (
     MeasuredLearningReferenceError,
@@ -24,11 +25,16 @@ from src.evaluation.golden_vectors.runner.generic_runner_v1 import (
 )
 from src.evaluation.golden_vectors.runner.states import RunnerState
 from src.experiments.canonical_advanced_search_v1 import canonical_record_payload_v1
+from src.experiments.canonical_meta_learning_v1 import (
+    canonical_meta_learning_policy_v1,
+    validate_canonical_meta_learning_v1,
+)
 from src.experiments.canonical_native_research_session_v1 import NativeResearchExecutionArchiveV1
 from src.experiments.canonical_research_result_to_meta_input_v1 import (
+    _bind_unit,
     build_meta_learning_from_research_results_v1,
+    compute_content_sha256,
 )
-from src.experiments.canonical_meta_learning_v1 import canonical_meta_learning_policy_v1
 from tests.evaluation.golden_vectors.evaluator_fixtures_v1 import sl_context
 from tests.evaluation.golden_vectors.test_gvef_domain_evaluators_bwp456_v1 import _deps
 
@@ -69,14 +75,29 @@ def test_bound_measured_vector_runs_existing_gvef_and_preserves_exact_later_meta
     )
     assert record.candidate_result.metrics[0].metric_id == "sl.artifact_digest"
     assert len(record.candidate_result.metrics) == 1
-    later = build_meta_learning_from_research_results_v1(
-        [loaded.executed.next_meta_input],
-        created_at="2026-08-18T22:00:00Z",
-        policy=canonical_meta_learning_policy_v1(),
+    # The archived synthetic execution establishes lineage, never admission to current Meta.
+    original = (RESEARCH / "later_meta_fresh_process.json").read_bytes()
+    assert (
+        sha256(original).hexdigest()
+        == "8e8e7da22ec38ef7f14ab6b3fdc19adec0ed454bfeec922e1c1398f0e79b609d"
     )
-    assert canonical_record_payload_v1(later) == json.loads(
-        (RESEARCH / "later_meta_fresh_process.json").read_text()
+    later = json.loads(original)
+    assert later["content_digest"] == compute_content_sha256(
+        {k: v for k, v in later.items() if k != "content_digest"}
     )
+    meta = later["meta_learning_record"]
+    validate_canonical_meta_learning_v1(meta)
+    item = loaded.executed.next_meta_input
+    _, failures, gaps, binding = _bind_unit(item)
+    assert later["source_bindings"] == [binding]
+    lineage = meta["input_lineage"]
+    assert lineage["failure_record_ids"] == [x["failure_record_id"] for x in failures]
+    assert lineage["reality_gap_record_ids"] == [x["reality_gap_record_id"] for x in gaps]
+    assert [g["observed_surface"] for g in gaps] == ["SHADOW"]
+    with pytest.raises(ValueError, match="^TEST_MODE_EVIDENCE_EXCLUDED_FROM_LEARNING$"):
+        build_meta_learning_from_research_results_v1(
+            [item], created_at="2026-08-18T22:00:00Z", policy=canonical_meta_learning_policy_v1()
+        )
     (tmp_path / "measured_vector_result.json").write_text(
         json.dumps(
             dict(
@@ -84,7 +105,8 @@ def test_bound_measured_vector_runs_existing_gvef_and_preserves_exact_later_meta
                 state=record.state.value,
                 baseline=record.baseline_result.model_dump(mode="json", by_alias=True),
                 candidate=record.candidate_result.model_dump(mode="json", by_alias=True),
-                later_meta=canonical_record_payload_v1(later),
+                archived_later_meta=canonical_record_payload_v1(later),
+                current_meta_admitted=False,
                 source_authentication=False,
                 productive_authority=False,
                 quality_evaluation_scope="Reference binding only; existing synthetic metadata gates, not numerical-quality acceptance",

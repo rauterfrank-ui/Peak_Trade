@@ -182,6 +182,10 @@ def route_cost_hypotheses_v1(workspace, completed, result, grids):
         build_f2_meta_cost_model_follow_up_v1,
     )
 
+    from src.experiments.canonical_meta_learning_v1 import validate_canonical_meta_learning_v1
+
+    # Check every stage before the first durable request, even without a cost grid.
+    records = []
     for feedback in (
         result.get("campaign_meta_feedback"),
         result.get("meta_feedback"),
@@ -189,7 +193,10 @@ def route_cost_hypotheses_v1(workspace, completed, result, grids):
     ):
         if not feedback:
             continue
-        meta = feedback["meta_input_binding"]["meta_learning_record"]
+        meta = plain(feedback["meta_input_binding"]["meta_learning_record"])
+        validate_canonical_meta_learning_v1(meta)
+        records.append(meta)
+    for meta in records:
         for proposal in meta["research_proposals"]:
             if proposal["target_kind"] != "cost_model" or proposal["kind"] != "INVESTIGATE":
                 continue

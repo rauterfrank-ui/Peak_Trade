@@ -25,6 +25,11 @@ def series(session):
 
 
 def admit(inputs, anchors, contract, terms):
+    return _admit(inputs, anchors, contract, terms, development_shadow=None)
+
+
+def _admit(inputs, anchors, contract, terms, *, development_shadow):
+    """I12 links Paper 2 to Shadow 1. Standalone comparisons still require Shadow 4."""
     o, s, load, shadow, tape = (
         read(inputs[k], anchors[k]) for k in ("order", "selection", "load", "shadow", "tape")
     )
@@ -59,10 +64,16 @@ def admit(inputs, anchors, contract, terms):
         and load["expires_ns"] == r["expires_ns"],
         "LOAD",
     )
+    expected_slot = 4
+    if development_shadow is not None:
+        require(pin(development_shadow), "STUDY_PARENT")
+        if r["slot"] == 2:
+            require(anchors["shadow"] == development_shadow, "STUDY_SHADOW")
+            expected_slot = 1
     require(
         shadow["status"] == "MEASURED"
-        and shadow["slot"] == 4
-        and shadow["role"] == "INDEPENDENT"
+        and shadow["slot"] == expected_slot
+        and shadow["role"] == lock.SLOTS[expected_slot][1]
         and shadow["identity"]["pair"] == r["pair"]
         and shadow["completed_ns"] <= r["cutoff_ns"]
         and shadow["training_allowed"] is False
@@ -85,7 +96,7 @@ def admit(inputs, anchors, contract, terms):
             and dev["slot"] == 2
             and dev["status"] == "PAIRED"
             and dev["pair"] == r["pair"]
-            and dev["shadow"] == anchors["shadow"]
+            and dev["shadow"] == (development_shadow or anchors["shadow"])
             and dev["completed_ns"] <= r["cutoff_ns"]
             and dev["plan"] != r["plan"]
             and dev["data"] != r["data"]
@@ -272,7 +283,11 @@ def compare(inputs, *, anchors, contract, terms):
 
 
 def replay(inputs, anchors, contract, terms):
-    r, pair, load, tape = admit(inputs, anchors, contract, terms)
+    return _accounts(inputs, anchors, contract, terms, admit(inputs, anchors, contract, terms))
+
+
+def _accounts(inputs, anchors, contract, terms, admitted):
+    r, pair, load, tape = admitted
     initial = number(terms["profile"]["capital"])
     fee = number(terms["costs"]["taker"])
     deadline = terms["funding_due"]

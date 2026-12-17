@@ -973,6 +973,9 @@ def _compute_output_digest(body: Mapping[str, Any]) -> str:
 
 
 def _validate_output_target(path: Path) -> None:
+    from src.meta.learning_loop.learning_output_v1 import reject_reserved_learning_target
+
+    reject_reserved_learning_target(path, directory=True)
     if path.exists():
         raise KillSwitchWriterFencingError(f"output directory already exists: {path}")
     if is_under_tmp(path):

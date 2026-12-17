@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 from src.meta.learning_loop.learning_output_v1 import (
-    _reject_switch_target,
+    reject_reserved_learning_target,
     _same_file,
     promotion_proposal_directory,
 )
@@ -50,7 +50,7 @@ def publish_proposal(
         raise ValueError("Expected a single proposal ID")
     # Reject the complete bundle before creating even a staging directory.
     for name in ("proposal_meta.json", "config_patches.json", "OPERATOR_CHECKLIST.md"):
-        _reject_switch_target(base / key / name)
+        reject_reserved_learning_target(base / key / name)
     # Raw JSON alone cannot prove which candidate was reviewed.
     if (
         proposal is None

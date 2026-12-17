@@ -402,9 +402,53 @@ def _paper(root, cfg, run, slot, status):
     )
 
 
+def _abort_reason(root, slot, reason):
+    """The journal authenticates the manifest. Never use a free-standing shutdown file."""
+    from scripts.ops.scheduled_test_slots_v1.shadow_evidence import shadow_evidence
+
+    evidence = shadow_evidence(root, slot)
+    manifest = _regular(evidence / "evidence_manifest.sha256").read_bytes()
+    require(
+        reason == "ABORT_MANIFEST_SHA256=" + hashlib.sha256(manifest).hexdigest(),
+        "ABORT_MANIFEST_CHANGED",
+    )
+    pins = {}
+    for line in manifest.decode().splitlines():
+        pin, name = line.split("  ", 1)
+        require(name not in pins, "DUPLICATE_ABORT_SOURCE")
+        pins[name] = pin
+
+    def pinned(name):
+        data = _regular(evidence / name).read_bytes()
+        require(hashlib.sha256(data).hexdigest() == pins.get(name), "ABORT_SOURCE_CHANGED")
+        return json.loads(data)
+
+    session = pinned("session_manifest.json")
+    shutdown = pinned("shutdown_reason.json")
+    require(
+        session["session_id"] == root.name
+        and session["lane_id"] == f"LANE_{slot}"
+        and shutdown["state"] == "ABORTED",
+        "ABORT_SCOPE",
+    )
+    trigger = shutdown.get("killstate", {}).get("last_trigger")
+    return (
+        trigger
+        if isinstance(trigger, str) and re.fullmatch("[A-Z0-9_]+", trigger)
+        else "ABORT_TRIGGER_UNPROVEN"
+    )
+
+
 def _inspect(base, run, slot, row, deadline, approval, now):
     if row["state"] not in ("RETURNED", "RECONCILED"):
-        return dict(status="NO_CONFIRMED_RETURN")
+        # A terminal rejection is useful diagnostic evidence, never a measurement.
+        reason = row["reason"] or row["state"]
+        if slot in (1, 4) and row["state"] == f"SHADOW{slot}_ABORT_VERIFIED":
+            trigger = _abort_reason(base / "receiver" / run.session(slot), slot, reason)
+            reason = f"{row['state']}:{trigger}:{reason}"
+        elif row["state"].endswith("_VERIFIED"):
+            reason = f"{row['state']}:{reason}"
+        return dict(status="NO_CONFIRMED_RETURN", reason=reason)
     binding = _binding(base, run, slot, row, deadline, approval)
     cfg = binding["config"]
     root = base / "receiver" / run.session(slot)

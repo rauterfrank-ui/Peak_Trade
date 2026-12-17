@@ -6,6 +6,10 @@ import json
 from pathlib import Path
 from typing import Any, Mapping
 
+from src.research.cross_sectional_path_efficiency_continuation_research_program_v1 import (
+    validate_closed_sibling,
+)
+
 PACKAGE_MARKER = (
     "CROSS_SECTIONAL_PATH_EFFICIENCY_CONTINUATION_V1_STRATEGY_IMPLEMENTATION_BINDING=true"
 )
@@ -17,9 +21,6 @@ MEASUREMENT_REL_PATH = (
     "config/research/"
     "cross_sectional_path_efficiency_continuation_v1_preregistered_economic_hypothesis_"
     "measurement_contract_v1.json"
-)
-CSRHR_BACKLOG_REL_PATH = (
-    "config/research/cross_sectional_short_horizon_return_reversal_hypothesis_backlog_v1.json"
 )
 REQUIRED_DIGEST = "cf6168556a7ae36c15381ab78bc57f2c46d49e17257556ea5198dd3adf4aaec7"
 REQUIRED_IMPL_FILES = (
@@ -142,9 +143,7 @@ def validate_implementation_binding(
         )
         _require(measurement.get("evaluation_authorized") is False, "MEASUREMENT_EVAL_FLIPPED")
         _require(measurement.get("development_run_count") == 1, "MEASUREMENT_DEV_RUN_NOT_CONSUMED")
-        csrhr = json.loads((repo_root / CSRHR_BACKLOG_REL_PATH).read_text(encoding="utf-8"))
-        _require(csrhr.get("status") == "OPEN_BACKLOG", "CSRHR_MUTATED")
-        _require(csrhr.get("development_run_count") == 1, "CSRHR_DEV_RUN_MUTATED")
+        validate_closed_sibling(repo_root)
 
     return {
         "valid": True,

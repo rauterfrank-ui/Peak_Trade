@@ -220,7 +220,12 @@ def test_resealed_meta_proposal_cannot_bypass_its_original_cost_semantics(
         pytest.fail("Inconsistent Meta cost proposal reached the scenario consumer")
 
     monkeypatch.setattr(consumer, "_axis_assessment", forbidden_cost_assessment)
-    with pytest.raises(ValueError, match="F2_META_COST_PROPOSAL_CONTENT_MISMATCH"):
+    reason = (
+        "meta-learning proposal cannot apply to champion"
+        if fault in {"champion_apply", "numeric_apply_flag"}
+        else "F2_META_COST_PROPOSAL_CONTENT_MISMATCH"
+    )
+    with pytest.raises(ValueError, match=reason):
         consumer.build_f2_meta_cost_model_follow_up_v1(
             meta_record=meta,
             expected_meta_identity=meta["meta_learning_identity"],

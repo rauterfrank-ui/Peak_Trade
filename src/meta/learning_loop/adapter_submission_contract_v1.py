@@ -368,6 +368,9 @@ def _validate_bundle_dir(bundle_dir: Path, *, label: str) -> None:
 
 
 def _validate_output_target(output_dir: Path) -> None:
+    from src.meta.learning_loop.learning_output_v1 import reject_reserved_learning_target
+
+    reject_reserved_learning_target(output_dir, directory=True)
     if output_dir.exists():
         raise AdapterSubmissionContractError(f"output directory already exists: {output_dir}")
     if is_under_tmp(output_dir):
