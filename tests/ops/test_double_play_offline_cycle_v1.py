@@ -259,3 +259,61 @@ def test_failed_attempt_retained_once_without_promotion(root):
     assert loop["overall_status"] == cycle.owner.LOOP_FAILED
     assert "REJECTED_REALITY_GAP" in {r["failure_class"] for r in loop["failure_records"]}
     assert loop["promotion_authority"] == "NONE"
+
+
+# Blueprint 1516–1528 and 2684–2694. Token use is separate from creation.
+@pytest.mark.parametrize(
+    ("field", "claim"),
+    [
+        ("research_loop_can_write_live_config", True),
+        ("research_loop_can_increase_risk", True),
+        ("research_loop_can_increase_leverage", True),
+        ("research_loop_can_fund", True),
+        ("research_loop_can_submit_order", True),
+        ("research_loop_can_arm", True),
+        ("research_loop_can_enable", True),
+        ("research_loop_can_create_confirm_token", True),
+        ("research_loop_can_use_confirm_token", True),
+        ("research_loop_can_authorize_canary", True),
+        ("research_loop_can_promote_to_live", True),
+        ("self_learning_self_authorizing_separation", False),
+        ("promotion_authority", "AUTHORIZED"),
+    ],
+)
+def test_learning_claim_rejected_before_publication_and_on_restart(root, monkeypatch, field, claim):
+    journal = root / "journal"
+    owner = cycle.owner
+    source = sample()
+    clean = owner.run_canonical_automated_offline_research_loop_v1(source.request)
+    owner.validate_canonical_automated_offline_research_loop_v1(clean)
+    assert clean[field] != claim
+    error = owner.AutomatedOfflineResearchLoopValidationError
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            owner,
+            "run_canonical_automated_offline_research_loop_v1",
+            lambda request: {**clean, field: claim},
+        )
+        with pytest.raises(error, match=field):
+            run(root, source)
+        body = json.loads(journal.read_bytes())["body"]
+        assert body["records"] == [] and body["ack"] is None
+
+    # A legitimate retry works. Recompute the outer receipt so rejection
+    # must come from the semantic check, not a stale journal checksum.
+    assert run(root, source)["new"] == 1
+    original = journal.read_bytes()
+    body = json.loads(original)["body"]
+    body["records"][0]["loop"][field] = claim
+    body["ack"] = cycle._ack(body["records"])
+    changed = cycle._encode(cycle.sealed(body))
+    journal.write_bytes(changed)
+    for _ in range(2):
+        with pytest.raises(error, match=field):
+            run(root, source, now=NOW + DAY, start=NOW + DAY)
+        assert journal.read_bytes() == changed
+
+    journal.write_bytes(original)
+    recovered = run(root, source, now=NOW + DAY, start=NOW + DAY)
+    assert recovered["new"] == 0 and len(recovered["development"]) == 1
+    assert recovered["authority"] == "NONE" and recovered["training_allowed"] is False

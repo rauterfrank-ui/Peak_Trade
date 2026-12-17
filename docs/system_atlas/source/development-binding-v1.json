@@ -8369,7 +8369,7 @@
     {
       "path": "tests/ops/test_double_play_offline_cycle_v1.py",
       "before_sha256": null,
-      "sha256": "274e8a5ea0e1aa114704defcbfc26ac6c3074f0ce9bdd9db6895d416d6f8303f"
+      "sha256": "96aeefecd14d6006fbf24c5b6b36063b48047793d4ce6c28bca714dbd9391e5b"
     },
     {
       "path": "tests/ops/test_double_play_paper_pair_v1.py",
