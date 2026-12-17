@@ -1497,6 +1497,11 @@
       "sha256": "eabb2b68bc194774e4c2b86ee86b6a706177f55e37a06f9a0f4e1c85278536fe"
     },
     {
+      "path": "docs/ops/specs/DOUBLE_PLAY_INDEPENDENT_STUDY_I12_V1.md",
+      "before_sha256": null,
+      "sha256": "478397fa2a97a5ca31b8a35aab7f1196eafc3f784c1907ae21970d0fe8bc2e5e"
+    },
+    {
       "path": "docs/ops/specs/DOUBLE_PLAY_INDIVIDUAL_ECONOMICS_V1.md",
       "before_sha256": null,
       "sha256": "ea3b841d8893d6fe4a059ae58233344793f1a6121c8ab8d37d51ffa1f848e07e"
@@ -1844,7 +1849,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "cdf99937109e9636db26a1a8b8a56c369d47e0f6f364c140807d1010789ff946"
+      "sha256": "22450277af70c95d2c8009ff011ce805b9014729343ccec83c01fa3c1502af43"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2665,6 +2670,11 @@
       "path": "scripts/ops/prepare_double_play_full_cycle_v1.py",
       "before_sha256": null,
       "sha256": "32b0b8fa7e04a771c965773e883242698f7417f827d4441bbea2aa214bb65306"
+    },
+    {
+      "path": "scripts/ops/prepare_double_play_independent_study_v1.py",
+      "before_sha256": null,
+      "sha256": "e74e28b1bbde5431dca0bef08b95cf23cf6b7aff47a5ff33134aa5c33ab4a520"
     },
     {
       "path": "scripts/ops/prepare_double_play_individual_economics_v1.py",
@@ -3722,6 +3732,11 @@
       "sha256": "a3238b7a4bc907256bab23ab947bf2683fddab5e91f1941b3376474f46a93ea7"
     },
     {
+      "path": "src/experiments/double_play_independent_study_v1.py",
+      "before_sha256": null,
+      "sha256": "3456fbc0e4b911f305446ba13769324a642749086f216e435787ba86cea82282"
+    },
+    {
       "path": "src/experiments/double_play_individual_economics_v1.py",
       "before_sha256": null,
       "sha256": "79731c2697bf0246ad601ee5d3326f98f387bd747bcb003df08dc45e08dabdfd"
@@ -3764,7 +3779,7 @@
     {
       "path": "src/experiments/double_play_paper_pair_v1.py",
       "before_sha256": null,
-      "sha256": "224b110c0b60552476de79d2110830e0a5208785c00dbcdc9b59e463a522dc94"
+      "sha256": "0b2b06852fb3f735cc96334be6da96ec75ee9421e5ce12fc61799afb8b250558"
     },
     {
       "path": "src/experiments/double_play_path_efficiency_v1.py",
@@ -8565,6 +8580,11 @@
       "path": "tests/ops/test_double_play_full_cycle_v1.py",
       "before_sha256": null,
       "sha256": "1652181f2568654f17a96f96e2a3a8b9d5db8c7c6d2a6002289f6c331047a4ea"
+    },
+    {
+      "path": "tests/ops/test_double_play_independent_study_v1.py",
+      "before_sha256": null,
+      "sha256": "1c79d88ca3a31ca065dbb251d603ab69e59e7f9ee27ba7ad83b0e62687ce9c92"
     },
     {
       "path": "tests/ops/test_double_play_individual_economics_v1.py",
