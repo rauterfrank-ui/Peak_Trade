@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import shutil
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
@@ -16,6 +15,7 @@ from scripts.ops.primary_evidence_retention_v0 import (
     verify_manifest_sha256,
     write_manifest_sha256,
 )
+from src.meta.learning_loop.evidence_output_v1 import stage_research, validate_research_target
 from src.meta.learning_loop.comparison_common_durable_evidence_binding_v1 import (
     COMPARISON_AUTHORITY_INVARIANTS,
 )
@@ -258,6 +258,7 @@ def _validate_regular_file(path: Path, *, label: str) -> None:
 
 
 def _validate_output_target(output_dir: Path) -> None:
+    validate_research_target(output_dir, error=VenueCapabilitySnapshotError)
     if output_dir.exists():
         raise VenueCapabilitySnapshotError(f"output directory already exists: {output_dir}")
     if is_under_tmp(output_dir):
@@ -1201,8 +1202,7 @@ def produce_venue_capability_snapshot_v1(
     if staging.exists():
         raise VenueCapabilitySnapshotError(f"staging directory collision: {staging}")
 
-    try:
-        staging.mkdir(parents=True, exist_ok=False)
+    with stage_research(staging, final_dir, VenueCapabilitySnapshotError) as publish:
         artifact_path = staging / ARTIFACT_REL
         self_path = staging / SELF_VERIFICATION_REL
 
@@ -1230,19 +1230,13 @@ def produce_venue_capability_snapshot_v1(
         if finalized.get("snapshot_status") == "VENUE_CAPABILITY_SNAPSHOT_VALID":
             reverify_venue_capability_snapshot_v1(output_dir=staging)
 
-        staging.replace(final_dir)
+        publish()
 
         ok, msg = verify_manifest_sha256(final_dir)
         if not ok:
             raise VenueCapabilitySnapshotError(
                 f"MANIFEST.sha256 verification failed after publish: {msg}"
             )
-    except Exception:
-        if staging.exists():
-            shutil.rmtree(staging)
-        if final_dir.exists():
-            shutil.rmtree(final_dir)
-        raise
 
     return VenueCapabilitySnapshotResult(
         output_dir=final_dir,

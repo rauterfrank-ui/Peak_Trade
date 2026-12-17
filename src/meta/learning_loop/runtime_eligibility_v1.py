@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import shutil
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -14,6 +13,7 @@ from scripts.ops.primary_evidence_retention_v0 import (
     verify_manifest_sha256,
     write_manifest_sha256,
 )
+from src.meta.learning_loop.evidence_output_v1 import stage_research, validate_research_target
 from src.meta.learning_loop.comparison_common_durable_evidence_binding_v1 import (
     COMPARISON_AUTHORITY_INVARIANTS,
 )
@@ -1394,6 +1394,7 @@ def _compute_output_digest(body: Mapping[str, Any]) -> str:
 
 
 def _validate_output_target(path: Path) -> None:
+    validate_research_target(path, error=RuntimeEligibilityError)
     if path.exists():
         raise RuntimeEligibilityError(f"output directory already exists: {path}")
     if is_under_tmp(path):
@@ -1501,8 +1502,7 @@ def produce_runtime_eligibility_v1(
     if staging.exists():
         raise RuntimeEligibilityError(f"staging directory collision: {staging}")
 
-    try:
-        staging.mkdir(parents=True, exist_ok=False)
+    with stage_research(staging, final_dir, RuntimeEligibilityError) as publish:
         artifact_path = staging / ARTIFACT_REL
         self_path = staging / SELF_VERIFICATION_REL
 
@@ -1525,18 +1525,12 @@ def produce_runtime_eligibility_v1(
                 f"MANIFEST.sha256 verification failed before publish: {msg}"
             )
         reverify_runtime_eligibility_v1(output_dir=staging)
-        staging.replace(final_dir)
+        publish()
         ok, msg = verify_manifest_sha256(final_dir)
         if not ok:
             raise RuntimeEligibilityError(
                 f"MANIFEST.sha256 verification failed after publish: {msg}"
             )
-    except Exception:
-        if staging.exists():
-            shutil.rmtree(staging)
-        if final_dir.exists():
-            shutil.rmtree(final_dir)
-        raise
 
     return RuntimeEligibilityResult(
         output_dir=final_dir,

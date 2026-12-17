@@ -105,9 +105,9 @@ Der vollständige Dateikatalog und die annotierten Klassen-/Parameterfelder lieg
 ## 4.10 Top-N promotion non-authority (FND-004)
 
 Der Sweep-Export erzeugt eine Kandidatenliste für weitere Untersuchungen.
-Die folgende Einordnung gilt für die in I16 geprüften Aufrufe auf
-`73f133cf8`. Sie beschreibt deren Befugnisse und die Rolle der Dateien.
-Sie ist keine Zusicherung, dass frei gewählte Ausgabeziele technisch isoliert sind.
+I16a führt die in I16 auf `73f133cf8` geprüften Aufrufe fort. Die Angaben
+beschreiben deren Befugnisse und die Rolle der Dateien.
+Der Pfadschutz garantiert keine vollständige Isolation frei gewählter Ausgabeziele.
 
 ```text
 FND_004_ID=FND-004
@@ -145,9 +145,10 @@ GENERAL_LIVE_UNLOCKED=false
    The operator CLI calls `export_top_n` only. It does **not** call `apply_proposals_to_live_overrides`.
 2. The [exporter](../../../src/experiments/topn_promotion.py) writes ranks, metrics and parameters
    to a TOML file. The default destination under reports&#47;sweeps does **not** write productive configuration.
-   A caller can choose a directory. Opening the derived filename in write mode can overwrite a file.
+   A caller can choose a directory. Publication rejects reserved paths and existing filenames.
    The optional `export_top_n_with_policy_check` is **not** invoked by the operator CLI.
-   Its policy check follows the export. A rejection leaves the exported bytes in place.
+   When requested, the policy check evaluates the intended TOML before publication.
+   A rejection returns no export path and leaves earlier files unchanged.
 3. [Walk-forward](../../../src/backtest/walkforward.py) and stress, Monte Carlo and portfolio
    studies can read these candidates. A Top-N export must not be treated as activation of productive configuration.
    For historical context see [Phase 42](../../PHASE_42_TOPN_PROMOTION.md), but that document is not SSOT.

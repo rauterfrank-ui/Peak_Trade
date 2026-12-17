@@ -15,6 +15,7 @@ from scripts.ops.primary_evidence_retention_v0 import (
     verify_manifest_sha256,
     write_manifest_sha256,
 )
+from src.meta.learning_loop.evidence_output_v1 import stage_research, validate_research_target
 from src.meta.learning_loop.comparison_metric_input_v1.constants import (
     ARTIFACT_FILENAME,
     COMPARISON_METRIC_INPUT_CONTRACT_VERSION,
@@ -146,6 +147,7 @@ def _validate_regular_file(path: Path, *, label: str) -> None:
 
 
 def _validate_output_target(output_dir: Path) -> None:
+    validate_research_target(output_dir, error=ComparisonMetricInputDurableEvidenceBindingError)
     if output_dir.exists():
         raise ComparisonMetricInputDurableEvidenceBindingError(
             f"output directory already exists (fail-closed): {output_dir}"
@@ -337,11 +339,6 @@ def _staging_dir_for(output_dir: Path) -> Path:
     return output_dir.parent / f"{STAGING_DIRNAME_PREFIX}{token}"
 
 
-def _cleanup_staging(staging: Path) -> None:
-    if staging.exists():
-        shutil.rmtree(staging)
-
-
 def reverify_comparison_metric_input_durable_evidence_bundle_v1(
     *,
     output_dir: Path | str,
@@ -410,9 +407,9 @@ def produce_comparison_metric_input_durable_evidence_bundle_v1(
             f"staging directory collision: {staging}"
         )
 
-    try:
-        staging.mkdir(parents=True, exist_ok=False)
-
+    with stage_research(
+        staging, final_dir, ComparisonMetricInputDurableEvidenceBindingError
+    ) as publish:
         manifest_dest = staging / MANIFEST_ARTIFACT_REL
         manifest_file_digest = _copy_byte_identical(manifest_file, manifest_dest)
 
@@ -438,18 +435,13 @@ def produce_comparison_metric_input_durable_evidence_bundle_v1(
                 f"MANIFEST.sha256 verification failed before publish: {msg}"
             )
 
-        staging.replace(final_dir)
+        publish()
 
         ok, msg = verify_manifest_sha256(final_dir)
         if not ok:
             raise ComparisonMetricInputDurableEvidenceBindingError(
                 f"MANIFEST.sha256 verification failed after publish: {msg}"
             )
-    except Exception:
-        _cleanup_staging(staging)
-        if final_dir.exists():
-            shutil.rmtree(final_dir)
-        raise
 
     return ComparisonMetricInputDurableEvidenceBindingResult(
         output_dir=final_dir,

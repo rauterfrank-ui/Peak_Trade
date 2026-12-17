@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import re
-import shutil
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -16,6 +15,7 @@ from scripts.ops.primary_evidence_retention_v0 import (
     verify_manifest_sha256,
     write_manifest_sha256,
 )
+from src.meta.learning_loop.evidence_output_v1 import stage_research, validate_research_target
 from src.meta.learning_loop.authority_lease_and_revocation_v1 import (
     ARTIFACT_REL as AUTHORITY_LEASE_ARTIFACT_REL,
     CONTRACT_NAME as AUTHORITY_LEASE_CONTRACT_NAME,
@@ -311,6 +311,7 @@ def _validate_bundle_dir(bundle_dir: Path, *, label: str) -> None:
 
 
 def _validate_output_target(output_dir: Path) -> None:
+    validate_research_target(output_dir, error=SecureHandoffEnvelopeError)
     if output_dir.exists():
         raise SecureHandoffEnvelopeError(f"output directory already exists: {output_dir}")
     if is_under_tmp(output_dir):
@@ -1096,11 +1097,6 @@ def _staging_dir_for(output_dir: Path) -> Path:
     return output_dir.parent / f"{STAGING_DIRNAME_PREFIX}{uuid.uuid4().hex}"
 
 
-def _cleanup_staging(staging: Path) -> None:
-    if staging.exists():
-        shutil.rmtree(staging)
-
-
 def default_envelope_request(
     *, lease: VerifiedAuthorityLeaseBundle
 ) -> SecureHandoffEnvelopeRequest:
@@ -1181,8 +1177,7 @@ def produce_secure_handoff_envelope_v1(
     if staging.exists():
         raise SecureHandoffEnvelopeError(f"staging directory collision: {staging}")
 
-    try:
-        staging.mkdir(parents=True, exist_ok=False)
+    with stage_research(staging, final_dir, SecureHandoffEnvelopeError) as publish:
         artifact_path = staging / ARTIFACT_REL
         self_path = staging / SELF_VERIFICATION_REL
 
@@ -1209,18 +1204,13 @@ def produce_secure_handoff_envelope_v1(
             )
 
         reverify_secure_handoff_envelope_v1(output_dir=staging)
-        staging.replace(final_dir)
+        publish()
 
         ok, msg = verify_manifest_sha256(final_dir)
         if not ok:
             raise SecureHandoffEnvelopeError(
                 f"MANIFEST.sha256 verification failed after publish: {msg}"
             )
-    except Exception:
-        _cleanup_staging(staging)
-        if final_dir.exists():
-            shutil.rmtree(final_dir)
-        raise
 
     return SecureHandoffEnvelopeResult(
         output_dir=final_dir,

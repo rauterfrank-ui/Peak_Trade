@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import shutil
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,6 +13,7 @@ from scripts.ops.primary_evidence_retention_v0 import (
     verify_manifest_sha256,
     write_manifest_sha256,
 )
+from src.meta.learning_loop.evidence_output_v1 import stage_research, validate_research_target
 from src.experiments.experiment_identity_manifest_v1 import (
     ARTIFACT_FILENAME as EXPERIMENT_IDENTITY_ARTIFACT_REL,
     ExperimentIdentityManifestError,
@@ -326,6 +326,7 @@ def _validate_bundle_dir(bundle_dir: Path, *, label: str) -> None:
 
 
 def _validate_output_target(output_dir: Path) -> None:
+    validate_research_target(output_dir, error=VersionedStrategyModelParameterArtifactError)
     if output_dir.exists():
         raise VersionedStrategyModelParameterArtifactError(
             f"output directory already exists: {output_dir}"
@@ -1051,11 +1052,6 @@ def _staging_dir_for(output_dir: Path) -> Path:
     return output_dir.parent / f"{STAGING_DIRNAME_PREFIX}{uuid.uuid4().hex}"
 
 
-def _cleanup_staging(staging: Path) -> None:
-    if staging.exists():
-        shutil.rmtree(staging)
-
-
 def verify_artifact_inputs(
     inputs: VersionedStrategyModelParameterArtifactInputs,
 ) -> tuple[
@@ -1177,8 +1173,9 @@ def produce_versioned_strategy_model_parameter_artifact_v1(
             f"staging directory collision: {staging}"
         )
 
-    try:
-        staging.mkdir(parents=True, exist_ok=False)
+    with stage_research(
+        staging, final_dir, VersionedStrategyModelParameterArtifactError
+    ) as publish:
         artifact_path = staging / ARTIFACT_REL
         self_path = staging / SELF_VERIFICATION_REL
 
@@ -1207,18 +1204,13 @@ def produce_versioned_strategy_model_parameter_artifact_v1(
             )
 
         reverify_versioned_strategy_model_parameter_artifact_v1(output_dir=staging)
-        staging.replace(final_dir)
+        publish()
 
         ok, msg = verify_manifest_sha256(final_dir)
         if not ok:
             raise VersionedStrategyModelParameterArtifactError(
                 f"MANIFEST.sha256 verification failed after publish: {msg}"
             )
-    except Exception:
-        _cleanup_staging(staging)
-        if final_dir.exists():
-            shutil.rmtree(final_dir)
-        raise
 
     return VersionedStrategyModelParameterArtifactResult(
         output_dir=final_dir,

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import shutil
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,6 +13,7 @@ from scripts.ops.primary_evidence_retention_v0 import (
     verify_manifest_sha256,
     write_manifest_sha256,
 )
+from src.meta.learning_loop.evidence_output_v1 import stage_research, validate_research_target
 from src.meta.learning_loop.comparison_common_durable_evidence_binding_v1 import (
     COMPARISON_AUTHORITY_INVARIANTS,
 )
@@ -356,6 +356,7 @@ def _validate_bundle_dir(bundle_dir: Path, *, label: str) -> None:
 
 
 def _validate_output_target(output_dir: Path) -> None:
+    validate_research_target(output_dir, error=UnknownExecutionOutcomeRecoveryError)
     if output_dir.exists():
         raise UnknownExecutionOutcomeRecoveryError(f"output directory already exists: {output_dir}")
     if is_under_tmp(output_dir):
@@ -1457,8 +1458,7 @@ def produce_unknown_execution_outcome_recovery_v1(
     if staging.exists():
         raise UnknownExecutionOutcomeRecoveryError(f"staging directory collision: {staging}")
 
-    try:
-        staging.mkdir(parents=True, exist_ok=False)
+    with stage_research(staging, final_dir, UnknownExecutionOutcomeRecoveryError) as publish:
         artifact_path = staging / ARTIFACT_REL
         self_path = staging / SELF_VERIFICATION_REL
 
@@ -1484,18 +1484,13 @@ def produce_unknown_execution_outcome_recovery_v1(
             )
 
         reverify_unknown_execution_outcome_recovery_v1(output_dir=staging)
-        staging.replace(final_dir)
+        publish()
 
         ok, msg = verify_manifest_sha256(final_dir)
         if not ok:
             raise UnknownExecutionOutcomeRecoveryError(
                 f"MANIFEST.sha256 verification failed after publish: {msg}"
             )
-    except Exception:
-        _cleanup_staging(staging)
-        if final_dir.exists():
-            shutil.rmtree(final_dir)
-        raise
 
     return UnknownExecutionRecoveryResult(
         output_dir=final_dir,
@@ -1510,11 +1505,6 @@ def produce_unknown_execution_outcome_recovery_v1(
         resubmit_allowed=bool(finalized["resubmit_allowed"]),
         reconciliation_required=bool(finalized["reconciliation_required"]),
     )
-
-
-def _cleanup_staging(staging: Path) -> None:
-    if staging.exists():
-        shutil.rmtree(staging)
 
 
 __all__ = [

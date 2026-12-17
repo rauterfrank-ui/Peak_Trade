@@ -117,7 +117,7 @@ def test_confidence_cannot_grant_eligibility():
     assert engine.build_promotion_proposals(decisions) == []
 
 
-def test_topn_export_precedes_even_a_negative_review(tmp_path, monkeypatch):
+def test_topn_rejection_preserves_existing_export(tmp_path, monkeypatch):
     import pandas as pd
     from src.experiments import topn_promotion as top
     from src.governance.policy_critic import auto_apply_gate as gate
@@ -137,8 +137,9 @@ def test_topn_export_precedes_even_a_negative_review(tmp_path, monkeypatch):
         top.TopNPromotionConfig("sweep", output_path=tmp_path),
         auto_apply=True,
     )
-    assert path == file and b"sentinel" not in path.read_bytes()
-    assert seen == [path.read_bytes()]
+    assert path is None and report["export_path"] is None
+    assert file.read_bytes() == b"sentinel = true\n"
+    assert seen == [file.read_bytes()]
     assert report["auto_apply_decision"]["allowed"] is False
     assert set(tmp_path.iterdir()) == {file}
 
@@ -154,7 +155,7 @@ def staging_modules():
 
 @pytest.mark.parametrize("path", staging_modules())
 def test_evidence_directory_boundary(path, monkeypatch, tmp_path):
-    """Probe only validation. Do not require future versions to reproduce a missing guard."""
+    """I16a covers all 41 validators, including the 35 originally open paths."""
     import importlib
     from src.meta.learning_loop import learning_output_v1 as output
     from src.ops.gates.risk_gate import KILL_SWITCH_STATE_PATH_ENV_VARS
@@ -176,10 +177,7 @@ def test_evidence_directory_boundary(path, monkeypatch, tmp_path):
         except ValueError as exc:
             assert "Reserved" in str(exc)
             checked.append(directory)
-    with audit.REGISTER.open(encoding="utf-8", newline="") as stream:
-        row = next(row for row in csv.DictReader(stream, delimiter="\t") if row["path"] == path)
-    if "Zielschutz für reservierte Pfade" in row["reason"]:
-        assert len(checked) == 2
+    assert len(checked) == 2
     assert list(tmp_path.rglob("*")) == [tmp_path / "config"]
 
 
