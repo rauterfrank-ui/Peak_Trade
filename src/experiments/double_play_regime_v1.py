@@ -1,7 +1,7 @@
 """SL08. Attribute archived Paper decisions without teaching the runtime from outcomes."""
 
 from collections import defaultdict
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal as D
 
 from src.experiments import canonical_regime_aware_evaluation_v1 as regimes
@@ -68,13 +68,27 @@ def protection(
     )
 
 
+def _seconds(value):
+    """Keep the original UTC fraction until the comparison, including nanoseconds."""
+    stamp = regimes._require_created_at(value)
+    second, nanos = regimes._utc_order_key(stamp)
+    return (
+        D(int((second - datetime(1970, 1, 1, tzinfo=timezone.utc)).total_seconds()))
+        + D(nanos) / 10**9
+    )
+
+
 def before(r):
     """Only fields available at the mechanical decision enter this grouping."""
-    at = datetime.fromisoformat(r["decision_time"]).timestamp()
-    received = datetime.fromisoformat(r["mark_received"]).timestamp()
+    at = _seconds(r["decision_time"])
+    received = _seconds(r["mark_received"])
     require(
-        r["entry_time"] <= r["mark_time"] <= received <= at <= r["valid_until"]
-        and r["c1_open"] + 60 <= received,
+        D(str(r["entry_time"]))
+        <= D(str(r["mark_time"]))
+        <= received
+        <= at
+        <= D(str(r["valid_until"]))
+        and D(str(r["c1_open"])) + 60 <= received,
         "CLOCK",
     )
     x = r["exit_inputs"]
@@ -116,9 +130,9 @@ def decision(r, context):
     switch = context["switch"]
     require(
         switch
-        == r["L10_reset"]
-        == r["signal"]["triggered"]
-        == r["exit_inputs"]["strategy_invalidation_signal"]
+        is r["L10_reset"]
+        is r["signal"]["triggered"]
+        is r["exit_inputs"]["strategy_invalidation_signal"]
         and r["regime_post"]
         == (("bull" if r["side"] == "short" else "bear") if switch else r["regime_pre"])
         and r["reference_persisted"] == (float(r["mark"]) if switch else r["L8_reference_after"])
@@ -186,9 +200,8 @@ def execution(r, turn, pack, window, session):
         and attempts[-1]["status"] == "NET_REVERSAL_BOOKED"
         and all(a["status"] == "REVERSAL_BLOCKED" and a["reasons"] for a in attempts[:-1])
         and fill["fill_id"] == ack["fill_id"] == r["fill_id"]
-        and fill["event_time_unix"]
-        == r["fill_time"]
-        >= datetime.fromisoformat(r["decision_time"]).timestamp()
+        and fill["event_time_unix"] == r["fill_time"]
+        and D(str(r["fill_time"])) >= _seconds(r["decision_time"])
         and fill["side"] == ("BUY" if r["side"] == "short" else "SELL")
         and D(fill["quantity"]) == abs(D(r["target"]) - D(r["contracts"]))
         and D(fill["fee"]) == D(turn["costs"]["net_fee"])
@@ -245,7 +258,10 @@ def observed_control(w, switched, at):
     if w["exit_status"] != "BOOK_ONLY":
         require("exit_minus_hold" not in w, "MISSING")
         return result
-    require(at < w["target_time"] <= w["book_time"] <= w["receipt"], "ORDER")
+    require(
+        at < D(str(w["target_time"])) and w["target_time"] <= w["book_time"] <= w["receipt"],
+        "ORDER",
+    )
     close, hold = (w["legs"][k] for k in ("close", "hold"))
     require(close["change"] == hold["change"] and close["side"] == hold["side"], "POSITION")
     diff = D(close["net"]) - D(hold["net"])
@@ -418,11 +434,9 @@ def session_report(opening, seven, eight, measure, gaps):
                     control=observed_control(
                         m["windows"][primary],
                         ctx["switch"],
-                        datetime.fromisoformat(r["decision_time"]).timestamp(),
+                        _seconds(r["decision_time"]),
                     ),
-                    kill_switch=protection(
-                        key, int(datetime.fromisoformat(r["decision_time"]).timestamp() * 1_000_000)
-                    ),
+                    kill_switch=protection(key, int(_seconds(r["decision_time"]) * 1_000_000)),
                     key=key,
                 )
             )

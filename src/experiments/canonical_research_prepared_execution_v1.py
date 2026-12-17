@@ -263,8 +263,82 @@ def measured_champion_binding_v1(context):
     return champion_binding_v1(champion, score)
 
 
+def _check_regime_plan(context, started, artifacts, results, start):
+    """Match the original high-volatility proposal to the evidence used at this start."""
+    eid = started["experiment_id"]
+    name = f"sl08/{eid}/high-vol.json"
+    refs = [a for a in artifacts if a["ref"] == name]
+    if (
+        not refs
+        and "start_high_vol" not in results
+        and "regime_plan_digest" not in started
+        and "regime_proposal_id" not in started
+    ):
+        return
+    from src.experiments.high_vol_research_followup_v1 import (
+        recurring_high_vol,
+        reference_for_start,
+    )
+
+    path = context.experiment_memory_store.store_root / name
+    if (
+        len(refs) != 1
+        or refs[0]["kind"] != "STORE_RELATIVE"
+        or refs[0]["digest"] != started.get("regime_plan_digest")
+        or results.get("start_high_vol") != 1
+        or not path.is_file()
+        or path.parent.is_symlink()
+        or path.parent.parent.is_symlink()
+    ):
+        raise ResearchRecoveryError("REGIME_PLAN_ARCHIVE_MISMATCH")
+    plan = read_v1(path)
+    feedback = started["feedback"]
+    if not feedback or digest_v1(plan) != started["regime_plan_digest"]:
+        raise ResearchRecoveryError("REGIME_PLAN_ARCHIVE_MISMATCH")
+    proposal = recurring_high_vol(feedback["meta_input_binding"]["meta_learning_record"])
+    if not proposal or proposal["proposal_id"] != started.get("regime_proposal_id"):
+        raise ResearchRecoveryError("REGIME_PLAN_PROPOSAL_MISMATCH")
+    (candidate,) = [c for c in started["search"]["candidates"] if c["experiment_id"] == eid]
+    observation, reason = reference_for_start(
+        plan["observation"]["reference"],
+        instrument="inst-eth-usdt-perp",
+        source_class=started["source_class"],
+        decision_time=start,
+    )
+    expected = dict(
+        proposal,
+        observation=observation,
+        instrument="inst-eth-usdt-perp",
+        source_class=started["source_class"],
+        decision_as_of=start,
+        experiment_id=eid,
+        hypothesis_id=candidate["hypothesis_id"],
+        parameter_region=candidate["parameter_region"],
+    )
+    if (
+        reason
+        or candidate["offline_experiment_request"]["regime"] != "high_vol"
+        or digest_v1(expected) != digest_v1(plan)
+    ):
+        raise ResearchRecoveryError("REGIME_PLAN_SOURCE_MISMATCH")
+
+
 def verify_owner_records_v1(executed, context):
     loop = executed.next_meta_input.research_loop_record
+    memory = loop["experiment_record"]
+    if "start_high_vol" in memory["regime_results"] or any(
+        a["ref"].startswith("sl08/") for a in memory["artifacts"]
+    ):
+        start_path = journal_root_v1(context) / memory["experiment_id"] / "started.json"
+        if not start_path.is_file():
+            raise ResearchRecoveryError("REGIME_PLAN_MISSING_START")
+        _check_regime_plan(
+            context,
+            read_v1(start_path),
+            memory["artifacts"],
+            memory["regime_results"],
+            executed.next_meta_input.time_horizon["start"],
+        )
     if hasattr(context, "champion"):
         report = loop["challenger_report"]
         cid = loop["champion_experiment_id"]
@@ -326,6 +400,16 @@ def finish_prepared_v1(path, archive, context):
         hasattr(context, "gap_dimensions") and gap_binding_v1(context) != gap_binding_v1(request)
     ):
         raise ResearchRecoveryError("PREPARED_GAP_CONFLICT")
+    selected = next(
+        h for h in request.hypotheses if h.hypothesis_id == request.selected_hypothesis_id
+    )
+    _check_regime_plan(
+        context,
+        started,
+        request.experiment_observations.artifacts,
+        request.experiment_observations.regime_results,
+        selected.time_horizon["start"],
+    )
     # A store-only recovery worker has the retained start but no provider context.
     binding = champion_binding_v1(request.champion, request.champion_score)
     if started.get("champion_binding") != binding or (

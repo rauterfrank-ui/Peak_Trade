@@ -1260,6 +1260,7 @@ def _question_regime_failures(**kwargs: Any) -> dict[str, Any]:
     def collect(units: Sequence[Mapping[str, Any]]) -> tuple[list[dict[str, Any]], int]:
         missing = 0
         counts: dict[tuple[str, str], int] = {}
+        contributors: dict[tuple[str, str], set[str]] = {}
         for unit in units:
             failures = kwargs["failures_by_experiment"].get(unit["experiment_id"], [])
             if not failures:
@@ -1267,12 +1268,14 @@ def _question_regime_failures(**kwargs: Any) -> dict[str, Any]:
                 continue
             for failure in failures:
                 key = (str(failure["regime"]), str(failure["failure_class"]))
+                contributors.setdefault(key, set()).add(unit["experiment_id"])
                 counts[key] = counts.get(key, 0) + 1
         min_recurrence = int(kwargs["policy"]["min_recurrence_count"])
         findings = [
             {
                 "failure_class": failure_class,
                 "occurrence_count": counts[(regime, failure_class)],
+                "experiment_ids": sorted(contributors[(regime, failure_class)]),
                 "recurring": counts[(regime, failure_class)] >= min_recurrence,
                 "regime": regime,
             }

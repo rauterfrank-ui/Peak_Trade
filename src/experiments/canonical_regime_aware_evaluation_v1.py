@@ -287,6 +287,17 @@ class CanonicalRegimeAwareEvaluationRequestV1:
 def build_canonical_regime_aware_evaluation_v1(
     request: CanonicalRegimeAwareEvaluationRequestV1,
 ) -> Mapping[str, Any]:
+    record = _assemble(request)
+    validate_canonical_regime_aware_evaluation_v1(record)
+    _LOGGER.info(
+        "canonical_regime_aware_evaluation_v1 built identity=%s slices=%s",
+        record["evaluation_identity"],
+        len(record["regime_slices"]),
+    )
+    return _freeze(record)
+
+
+def _assemble(request: CanonicalRegimeAwareEvaluationRequestV1) -> dict[str, Any]:
     identity = _require_identity(request.experiment_identity)
     experiment_id = derive_experiment_id_v1(str(identity["identity_digest"]))
     if request.experiment_id is not None:
@@ -324,14 +335,12 @@ def build_canonical_regime_aware_evaluation_v1(
     regime_slices = _canonicalize_regime_slices(request.regime_slices, mapping_contract)
     core_logic_attribution = _canonicalize_attribution(request.core_logic_attribution, identity)
     bull_bear_decision_quality = _canonicalize_bull_bear_quality(request.bull_bear_decision_quality)
-    # Input-side check: retain the ability to read immutable historical v1 records.
-    for row in bull_bear_decision_quality:
-        if row["quality"] in (QUALITY_CORRECT, QUALITY_INCORRECT):
-            same_class = row["predicted_class"] == row["realized_class"]
-            if same_class != (row["quality"] == QUALITY_CORRECT):
-                raise RegimeAwareEvaluationError(
-                    "classification quality contradicts realized class"
-                )
+    cutoff = _utc_order_key(created_at)
+    if any(
+        _utc_order_key(r["decision_as_of"]) > cutoff
+        for r in (*regime_slices, *core_logic_attribution)
+    ) or any(_utc_order_key(r["evaluation_as_of"]) > cutoff for r in bull_bear_decision_quality):
+        raise RegimeAwareEvaluationError("lookahead: decision or evaluation after created_at")
 
     evidence_refs = _canonicalize_evidence_refs(request.evidence_refs, experiment_id)
     body = {
@@ -400,14 +409,7 @@ def build_canonical_regime_aware_evaluation_v1(
             {key: value for key, value in record.items() if key != "integrity"}
         )
     }
-    validate_canonical_regime_aware_evaluation_v1(record)
-    frozen = _freeze(record)
-    _LOGGER.info(
-        "canonical_regime_aware_evaluation_v1 built identity=%s slices=%s",
-        evaluation_identity,
-        len(regime_slices),
-    )
-    return frozen
+    return record
 
 
 def derive_regime_aware_evaluation_identity_v1(record_without_ids: Mapping[str, Any]) -> str:
@@ -519,41 +521,45 @@ def validate_canonical_regime_aware_evaluation_v1(record: Mapping[str, Any]) -> 
     mapping_contract = record.get("mapping_contract")
     if not isinstance(mapping_contract, Mapping):
         raise RegimeAwareEvaluationError("mapping_contract must be a mapping")
-    _canonicalize_mapping_contract(
-        RegimeMappingContractV1(
-            mapping_mode=str(mapping_contract.get("mapping_mode", "")),
-            mapping_contract_version=str(mapping_contract.get("mapping_contract_version", "")),
-            research_regime_taxonomy=str(mapping_contract.get("research_regime_taxonomy", "")),
-            runtime_regime_taxonomy=str(mapping_contract.get("runtime_regime_taxonomy", "")),
-            mappings=tuple(
-                RegimeMappingRuleV1(
-                    research_label=str(item.get("research_label", "")),
-                    runtime_label=str(item.get("runtime_label", "")),
-                )
-                for item in mapping_contract.get("mappings", ())
-            ),
-            documented_separation_reason=mapping_contract.get("documented_separation_reason"),
+    try:
+        mapping = RegimeMappingContractV1(
+            **dict(
+                mapping_contract,
+                mappings=tuple(RegimeMappingRuleV1(**m) for m in mapping_contract["mappings"]),
+            )
         )
-    )
-    _require_record_regime_slices(record.get("regime_slices"), mapping_contract)
-    _require_record_attribution(record.get("core_logic_attribution"), identity)
-    _require_record_bull_bear_quality(record.get("bull_bear_decision_quality"))
-    _canonicalize_evidence_refs(record.get("evidence_refs"), experiment_id)
-    evaluation_identity = _require_sha256("evaluation_identity", record.get("evaluation_identity"))
-    identity_payload = {
-        key: value
-        for key, value in record.items()
-        if key not in {"evaluation_identity", "integrity"}
-    }
-    expected_identity = derive_regime_aware_evaluation_identity_v1(identity_payload)
-    if evaluation_identity != expected_identity:
-        raise RegimeAwareEvaluationError("evaluation_identity does not match canonical content")
-    integrity = record.get("integrity")
-    expected_integrity = compute_content_sha256(
-        {key: value for key, value in record.items() if key != "integrity"}
-    )
-    if not isinstance(integrity, Mapping) or integrity.get("content_sha256") != expected_integrity:
-        raise RegimeAwareEvaluationError("integrity.content_sha256 mismatch")
+        slices = []
+        for row in record["regime_slices"]:
+            fields = dict(row)
+            fields.pop("research_regime")
+            fields["return_value"] = fields.pop("return")
+            slices.append(RegimeSliceV1(**fields))
+        stages = []
+        for row in record["core_logic_attribution"]:
+            fields = dict(row)
+            fields.pop("identity_digest_field", None)
+            fields.pop("identity_digest", None)
+            stages.append(CoreLogicAttributionV1(**fields))
+        quality = [BullBearDecisionQualityV1(**row) for row in record["bull_bear_decision_quality"]]
+        expected = _assemble(
+            CanonicalRegimeAwareEvaluationRequestV1(
+                experiment_identity=identity,
+                experiment_id=experiment_id,
+                mapping_contract=mapping,
+                regime_slices=slices,
+                core_logic_attribution=stages,
+                bull_bear_decision_quality=quality,
+                evidence_refs=record["evidence_refs"],
+                created_at=record["created_at"],
+                metric_definitions=metric_definitions,
+                robustness_suite_version=robustness_suite_version,
+            )
+        )
+    except (TypeError, KeyError, AttributeError) as exc:
+        raise RegimeAwareEvaluationError("malformed regime-aware record") from exc
+    # Compare serialized values as well as derived identity. Python treats 1 and True as equal.
+    if compute_content_sha256(record) != compute_content_sha256(expected):
+        raise RegimeAwareEvaluationError("regime evaluation canonical content mismatch")
 
 
 def canonical_record_payload(record: Mapping[str, Any]) -> dict[str, Any]:
@@ -561,6 +567,8 @@ def canonical_record_payload(record: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _canonicalize_mapping_contract(contract: RegimeMappingContractV1) -> dict[str, Any]:
+    if not isinstance(contract, RegimeMappingContractV1):
+        raise RegimeAwareEvaluationError("mapping contract required")
     mode = _require_token("mapping_mode", contract.mapping_mode)
     if mode not in CANONICAL_MAPPING_MODES:
         raise RegimeAwareEvaluationError("mapping_mode is unknown or unsupported")
@@ -607,7 +615,11 @@ def _canonicalize_mapping_contract(contract: RegimeMappingContractV1) -> dict[st
 def _canonicalize_mapping_rules(rules: Sequence[RegimeMappingRuleV1]) -> list[dict[str, str]]:
     canonical: list[dict[str, str]] = []
     seen: set[str] = set()
+    if not isinstance(rules, Sequence) or isinstance(rules, (str, bytes)):
+        raise RegimeAwareEvaluationError("mapping rules must be a sequence")
     for index, rule in enumerate(rules):
+        if not isinstance(rule, RegimeMappingRuleV1):
+            raise RegimeAwareEvaluationError("mapping rule required")
         research_label = _require_token(f"mappings[{index}].research_label", rule.research_label)
         runtime_label = _require_token(f"mappings[{index}].runtime_label", rule.runtime_label)
         if research_label in seen:
@@ -635,6 +647,8 @@ def _canonicalize_regime_slices(
     families: set[str] = set()
     research_labels: set[str] = set()
     for index, item in enumerate(slices):
+        if not isinstance(item, RegimeSliceV1):
+            raise RegimeAwareEvaluationError("regime slice required")
         family = _require_family(item.family)
         label = _require_family_label(family, item.label)
         key = (family, label)
@@ -686,6 +700,8 @@ def _canonicalize_attribution(
         raise RegimeAwareEvaluationError("core_logic_attribution must be a sequence")
     by_stage: dict[str, dict[str, Any]] = {}
     for index, item in enumerate(items):
+        if not isinstance(item, CoreLogicAttributionV1):
+            raise RegimeAwareEvaluationError("attribution required")
         stage = _require_token(f"core_logic_attribution[{index}].stage", item.stage)
         if stage not in REQUIRED_ATTRIBUTION_STAGES:
             raise RegimeAwareEvaluationError(f"unknown attribution stage: {stage}")
@@ -730,6 +746,8 @@ def _canonicalize_bull_bear_quality(
         raise RegimeAwareEvaluationError("bull_bear_decision_quality observations are required")
     canonical: list[dict[str, Any]] = []
     for index, item in enumerate(items):
+        if not isinstance(item, BullBearDecisionQualityV1):
+            raise RegimeAwareEvaluationError("quality observation required")
         predicted = _require_token(
             f"bull_bear_decision_quality[{index}].predicted_class", item.predicted_class
         )
@@ -746,6 +764,10 @@ def _canonicalize_bull_bear_quality(
         decision_as_of = _require_created_at(item.decision_as_of)
         label_as_of = _require_created_at(item.label_as_of)
         evaluation_as_of = _require_created_at(item.evaluation_as_of)
+        if quality in (QUALITY_CORRECT, QUALITY_INCORRECT) and (predicted == realized) != (
+            quality == QUALITY_CORRECT
+        ):
+            raise RegimeAwareEvaluationError("classification quality contradicts realized class")
         _reject_lookahead(label_as_of, decision_as_of, f"bull_bear_decision_quality[{index}]")
         if _utc_order_key(evaluation_as_of) < _utc_order_key(decision_as_of):
             raise RegimeAwareEvaluationError(
@@ -768,101 +790,6 @@ def _canonicalize_bull_bear_quality(
         key=lambda item: (item["predicted_class"], item["quality"], item["decision_as_of"])
     )
     return canonical
-
-
-def _require_record_regime_slices(value: Any, mapping_contract: Mapping[str, Any]) -> None:
-    if not isinstance(value, Sequence) or isinstance(value, (str, bytes)):
-        raise RegimeAwareEvaluationError("regime_slices must be a sequence")
-    reconstructed: list[RegimeSliceV1] = []
-    for index, item in enumerate(value):
-        if not isinstance(item, Mapping):
-            raise RegimeAwareEvaluationError(f"regime_slices[{index}] must be a mapping")
-        reconstructed.append(
-            RegimeSliceV1(
-                family=str(item.get("family", "")),
-                label=str(item.get("label", "")),
-                decision_as_of=str(item.get("decision_as_of", "")),
-                label_as_of=str(item.get("label_as_of", "")),
-                return_value=item.get("return"),  # type: ignore[arg-type]
-                sharpe=item.get("sharpe"),  # type: ignore[arg-type]
-                drawdown=item.get("drawdown"),  # type: ignore[arg-type]
-                turnover=item.get("turnover"),  # type: ignore[arg-type]
-                fee_drag=item.get("fee_drag"),  # type: ignore[arg-type]
-                slippage=item.get("slippage"),  # type: ignore[arg-type]
-                failure_rate=item.get("failure_rate"),  # type: ignore[arg-type]
-                sample_size=item.get("sample_size"),  # type: ignore[arg-type]
-            )
-        )
-        if item.get("research_regime") != item.get("label"):
-            raise RegimeAwareEvaluationError(
-                f"regime_slices[{index}].research_regime must equal label"
-            )
-        extra = set(str(key) for key in item.keys()) - {
-            "decision_as_of",
-            "drawdown",
-            "failure_rate",
-            "family",
-            "fee_drag",
-            "label",
-            "label_as_of",
-            "research_regime",
-            "return",
-            "sample_size",
-            "sharpe",
-            "slippage",
-            "turnover",
-        }
-        if extra:
-            raise RegimeAwareEvaluationError(
-                f"regime_slices[{index}] contains unsupported keys: {sorted(extra)}"
-            )
-    _canonicalize_regime_slices(reconstructed, mapping_contract)
-
-
-def _require_record_attribution(value: Any, identity: Mapping[str, Any]) -> None:
-    if not isinstance(value, Sequence) or isinstance(value, (str, bytes)):
-        raise RegimeAwareEvaluationError("core_logic_attribution must be a sequence")
-    reconstructed: list[CoreLogicAttributionV1] = []
-    for index, item in enumerate(value):
-        if not isinstance(item, Mapping):
-            raise RegimeAwareEvaluationError(f"core_logic_attribution[{index}] must be a mapping")
-        reconstructed.append(
-            CoreLogicAttributionV1(
-                stage=str(item.get("stage", "")),
-                attribution_class=str(item.get("attribution_class", "")),
-                sample_size=item.get("sample_size"),  # type: ignore[arg-type]
-                decision_as_of=str(item.get("decision_as_of", "")),
-                label_as_of=str(item.get("label_as_of", "")),
-            )
-        )
-    expected = _canonicalize_attribution(reconstructed, identity)
-    if _plain_mapping(value) != expected:
-        raise RegimeAwareEvaluationError("core_logic_attribution canonical content mismatch")
-
-
-def _require_record_bull_bear_quality(value: Any) -> None:
-    if not isinstance(value, Sequence) or isinstance(value, (str, bytes)):
-        raise RegimeAwareEvaluationError("bull_bear_decision_quality must be a sequence")
-    reconstructed: list[BullBearDecisionQualityV1] = []
-    for index, item in enumerate(value):
-        if not isinstance(item, Mapping):
-            raise RegimeAwareEvaluationError(
-                f"bull_bear_decision_quality[{index}] must be a mapping"
-            )
-        reconstructed.append(
-            BullBearDecisionQualityV1(
-                predicted_class=str(item.get("predicted_class", "")),
-                realized_class=str(item.get("realized_class", "")),
-                quality=str(item.get("quality", "")),
-                sample_size=item.get("sample_size"),  # type: ignore[arg-type]
-                decision_as_of=str(item.get("decision_as_of", "")),
-                label_as_of=str(item.get("label_as_of", "")),
-                evaluation_as_of=str(item.get("evaluation_as_of", "")),
-            )
-        )
-    expected = _canonicalize_bull_bear_quality(reconstructed)
-    if _plain_mapping(value) != expected:
-        raise RegimeAwareEvaluationError("bull_bear_decision_quality canonical content mismatch")
 
 
 def _require_mapping_coverage(
@@ -923,8 +850,9 @@ def _canonicalize_evidence_refs(value: Any, experiment_id: str) -> list[dict[str
         digest = _require_sha256(f"evidence_refs[{index}].digest", item.get("digest"))
         if kind == EVIDENCE_KIND_EXPERIMENT_RECORD:
             ref = _require_sha256(f"evidence_refs[{index}].ref", item.get("ref"))
-            if ref == experiment_id:
-                experiment_bound = True
+            if ref != experiment_id:
+                raise RegimeAwareEvaluationError("foreign EXPERIMENT_RECORD reference")
+            experiment_bound = True
         else:
             ref = _require_relative_artifact_ref(f"evidence_refs[{index}].ref", item.get("ref"))
         extra_keys = set(str(key) for key in item.keys()) - {"kind", "ref", "digest"}
@@ -946,7 +874,12 @@ def _canonicalize_evidence_refs(value: Any, experiment_id: str) -> list[dict[str
 def _require_relative_artifact_ref(field_name: str, value: Any) -> str:
     if not isinstance(value, str) or not value.strip() or value.startswith("/"):
         raise RegimeAwareEvaluationError(f"{field_name} must be a relative POSIX path")
-    if ".." in value.split("/"):
+    if (
+        any(p in {"", ".", ".."} for p in value.split("/"))
+        or value.startswith("~")
+        or re.match(r"^[A-Za-z]:", value)
+        or "\x00" in value
+    ):
         raise RegimeAwareEvaluationError(
             f"{field_name} path traversal or empty segments are forbidden"
         )
@@ -983,6 +916,7 @@ def _require_created_at(value: Any) -> str:
         raise RegimeAwareEvaluationError(
             "created_at must be an explicit UTC timestamp ending with Z"
         )
+    _utc_order_key(value)
     return value
 
 
@@ -1001,7 +935,12 @@ def _require_finite_number(field_name: str, value: Any) -> float:
         )
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise RegimeAwareEvaluationError(f"{field_name} must be an explicit finite number")
-    number = float(value)
+    try:
+        number = float(value)
+    except OverflowError as exc:
+        raise RegimeAwareEvaluationError(f"out of range in {field_name}") from exc
+    if isinstance(value, int) and number != value:
+        raise RegimeAwareEvaluationError(f"integer precision loss in {field_name}")
     if not math.isfinite(number):
         raise RegimeAwareEvaluationError(f"non-finite numeric values are forbidden in {field_name}")
     return number
@@ -1079,20 +1018,29 @@ def evaluate_direction_forecast_v1(
 
 
 def read_sl08_reference(store, experiment_id, *, artifact_root=None):
-    from src.experiments.high_vol_research_followup_v1 import reference_for_start
+    from src.experiments.high_vol_research_followup_v1 import instant, reference_for_start
     from src.experiments.canonical_research_prepared_execution_v1 import digest_v1, read_v1
 
     record = store.get(experiment_id)
     name = f"sl08/{experiment_id}/high-vol.json"
     path = store.store_root / name
     relative = path.relative_to(artifact_root or store.store_root).as_posix()
-    (ref,) = [r for r in record["artifacts"] if r["ref"] == relative]
+    refs = [r for r in record["artifacts"] if r["ref"] == relative]
+    if (
+        len(refs) != 1
+        or refs[0]["kind"] != ARTIFACT_KIND_STORE_RELATIVE
+        or path.parent.is_symlink()
+        or path.parent.parent.is_symlink()
+    ):
+        raise ValueError("SL08_REFERENCE_BINDING_MISMATCH")
+    (ref,) = refs
     body = read_v1(path)
     if body["experiment_id"] != experiment_id or digest_v1(body) != ref["digest"]:
         raise ValueError("SL08_REFERENCE_BINDING_MISMATCH")
     if (
         body["hypothesis_id"] != record["hypothesis_id"]
         or record["regime_results"].get("start_high_vol") != 1
+        or instant(body["decision_as_of"]) > instant(record["created_at"])
     ):
         raise ValueError("SL08_REFERENCE_HYPOTHESIS_MISMATCH")
     obs = body["observation"]
@@ -1102,6 +1050,6 @@ def read_sl08_reference(store, experiment_id, *, artifact_root=None):
         source_class=body["source_class"],
         decision_time=body["decision_as_of"],
     )
-    if reason or obs != checked:
+    if reason or digest_v1(obs) != digest_v1(checked):
         raise ValueError("SL08_REFERENCE_READBACK_MISMATCH")
     return body
