@@ -27,7 +27,10 @@ from src.experiments.canonical_advanced_search_v1 import (
 from src.experiments.canonical_comparison_ssot_v1 import ComparisonCandidateV1
 from src.experiments.canonical_experiment_identity_v1 import domain_separated_digest
 from src.experiments.canonical_experiment_memory_v1 import derive_experiment_id_v1
-from src.experiments.canonical_failure_memory_v1 import derive_hypothesis_fingerprint_v1
+from src.experiments.canonical_failure_memory_v1 import (
+    derive_hypothesis_fingerprint_v1,
+    validate_failure_parent_v1,
+)
 from src.experiments.canonical_meta_learning_v1 import MetaLearningPolicyV1
 from src.experiments.canonical_native_research_measurements_v1 import (
     NativeResearchExperimentProviderV1,
@@ -479,6 +482,10 @@ def _run_native_research_session_step_locked_v1(
             raise ResearchRecoveryError("MEASUREMENT_UNCERTAIN_ORIGINAL_REQUEST_MISSING")
         return finish_prepared_v1(incomplete[0], archive, ctx)
     failures = ctx.failure_memory_store.list_records()
+    for failure in failures:
+        validate_failure_parent_v1(
+            ctx.experiment_memory_store.get(failure["experiment_id"]), failure
+        )
     gaps = ctx.reality_gap_store.list_records()
     if archived_experiments:
         search_time = _time_key(search_request.created_at)

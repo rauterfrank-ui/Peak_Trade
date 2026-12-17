@@ -35,6 +35,7 @@ from src.experiments.canonical_failure_memory_v1 import (
     CanonicalFailureMemoryRecordRequestV1,
     FAILURE_CLASS_TO_FAILED_GATE,
     build_canonical_failure_memory_record_v1,
+    validate_failure_parent_v1,
 )
 from src.experiments.monte_carlo import MonteCarloConfig, run_monte_carlo_from_returns
 from src.experiments.stress_tests import (
@@ -549,6 +550,9 @@ def validate_canonical_robustness_evidence_v1(evidence: Mapping[str, Any]) -> No
 
 def build_failure_records_for_failed_gates_v1(
     evidence: Mapping[str, Any],
+    *,
+    experiment_record: Mapping[str, Any] | None = None,
+    retest_reason: str | None = None,
 ) -> tuple[Mapping[str, Any], ...]:
     validate_canonical_robustness_evidence_v1(evidence)
     payload = _plain_mapping(evidence)
@@ -575,14 +579,22 @@ def build_failure_records_for_failed_gates_v1(
                 {
                     "kind": "EXPERIMENT_RECORD",
                     "ref": payload["experiment_id"],
-                    "digest": payload["experiment_identity"]["identity_digest"],
+                    "digest": (
+                        experiment_record["integrity"]["content_sha256"]
+                        if experiment_record is not None
+                        else payload["experiment_identity"]["identity_digest"]
+                    ),
                 }
             ],
             created_at=str(payload["created_at"]),
             robustness_policy_digest=str(payload["robustness_policy_digest"]),
             experiment_id=str(payload["experiment_id"]),
+            retest_reason=retest_reason,
         )
-        records.append(build_canonical_failure_memory_record_v1(request))
+        record = build_canonical_failure_memory_record_v1(request)
+        if experiment_record is not None:
+            validate_failure_parent_v1(experiment_record, record)
+        records.append(record)
     return tuple(records)
 
 
