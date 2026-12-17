@@ -56,7 +56,8 @@ def _atomic_append_jsonl_line_v1(path: Path, line: str) -> None:
             existing += "\n"
         new_body = existing + line + "\n"
         tmp = path.with_suffix(path.suffix + ".tmp")
-        with tmp.open("w", encoding="utf-8") as handle:
+        # Never truncate another writer's staging file or follow a redirect.
+        with tmp.open("x", encoding="utf-8") as handle:
             handle.write(new_body)
             handle.flush()
             os.fsync(handle.fileno())

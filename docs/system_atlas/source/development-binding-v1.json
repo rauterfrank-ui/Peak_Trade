@@ -1754,7 +1754,7 @@
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "8f15e844a38a66d3984ed99d5c560b529579afb54471cf7ce6bbd6f05344ab7c"
+      "sha256": "6672982cc0252991f59a6395ebbb8bc785488ec3fdbf0c0c84dfb344a7358054"
     },
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.md",
@@ -1799,7 +1799,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "fb3ddeda4ff44d300fbd07e1677e0ba11ec0882ce49afaa5fd628f0d1b4bc669"
+      "sha256": "c6821777d7e9089401d5f215e35faed9c9f871612fe98c03ce4a8f9533c8104e"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2054,7 +2054,7 @@
     {
       "path": "docs/system_atlas/policy_projection.py",
       "before_sha256": "b5ff5f54be5d0318df986e8569f233f8b09149822fe9c4e1f2fdaa922f2163ac",
-      "sha256": "22889a008b06543484578cce2cb0ba0f748551ace0a80df3ca492fce19578ecc"
+      "sha256": "8608ac6943e6a6070d12a7bcd76e2550a27460262dab571e5633444eb27f0a8d"
     },
     {
       "path": "docs/system_atlas/source/current-files.jsonl.gz",
@@ -3932,6 +3932,11 @@
       "sha256": "a6e87080209373061f9926326f91b075d5ee0a5b21474168a3a736daae94fb1c"
     },
     {
+      "path": "src/governance/f1_m9_productive_apply_ledger_v1.py",
+      "before_sha256": "a96f774a66d6831bc69e5af85701feefee2792e837f1f8fef552dc7a7e94482e",
+      "sha256": "07586d8a882f8138fc130ca8c84f950a233f545f43642a57adfad4a8677900f3"
+    },
+    {
       "path": "src/governance/f1_m9_productive_runtime_threshold_consumer_wiring_v1.py",
       "before_sha256": "109cbc001d92daf042409b052530338cfa3575d057e5c3932fa4f07e3bb49279",
       "sha256": "b6a6f0f877a05ac0083fa50bbbde4e5b78209aef2c73e14b2403de0fe988547b"
@@ -3939,7 +3944,7 @@
     {
       "path": "src/governance/f1_m9_scoped_owner_apply_authority_v1.py",
       "before_sha256": "bbd03f7f131201c68e5a0d4e065b2f92428d34ca4d4c2cda486c81570181289b",
-      "sha256": "0512872ea352b2b8d375c826394656a51490b0c23fe2e56273aef91233ac13eb"
+      "sha256": "2597c46392bba00f964ae8fa0833ea4ac194fa59356e2a4e363acebe70c9b96c"
     },
     {
       "path": "src/governance/f1_m9_threshold_enforcement_to_trading_order_effect_closure_v1.py",
@@ -7139,7 +7144,7 @@
     {
       "path": "tests/governance/test_f1_m9_scoped_owner_apply_authority_v1.py",
       "before_sha256": "0ee754175c435210baa49c8201e6e902ad5b3c4afb9eee96f691dccb410b0d18",
-      "sha256": "20aeb97a03a8c80a14f40ddb7d72103a2f1a84b056a5afc2ff90bf5e292f3bcd"
+      "sha256": "661d20b7e05502e6aa5bfa0dea5a9ef45cfd48c44b3ed8ad3b9b1039be1e6b95"
     },
     {
       "path": "tests/governance/test_f1_m9_scoped_owner_threshold_value_authority_v1.py",

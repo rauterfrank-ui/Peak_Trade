@@ -375,26 +375,38 @@ def evaluate_f1_m9_scoped_owner_productive_apply_v1(
     if reason_codes:
         return _deny(reason_codes)
 
+    # The caller may supply a proof workspace, never the source of a real
+    # Owner decision. Keep the checkout anchor independent of the request.
+    checkout = Path(__file__).resolve().parents[2]
     if execution_proof is True:
         from src.governance.f1_m9_productive_apply_durable_ledger_paths_v1 import (
             resolve_canonical_f1_m9_productive_apply_ledger_paths_v1,
         )
 
         try:
-            durable_paths = resolve_canonical_f1_m9_productive_apply_ledger_paths_v1(
-                repo_root=repo_root
-            )
-            if request.ledger_paths.apply_ledger_path.resolve() == durable_paths.apply_ledger_path:
+            target = request.ledger_paths.apply_ledger_path
+            reserved = {request.ledger_paths.revocation_ledger_path.resolve()}
+            roots = {checkout}
+            if repo_root is not None:
+                roots.add(repo_root.resolve())
+            for root in roots:
+                durable = resolve_canonical_f1_m9_productive_apply_ledger_paths_v1(repo_root=root)
+                reserved.update((durable.apply_ledger_path, durable.revocation_ledger_path))
+            if target.resolve() in reserved or any(
+                path.exists() and target.exists() and path.samefile(target) for path in reserved
+            ):
                 return _deny(["EXECUTION_PROOF_REQUIRES_ISOLATED_APPLY_LEDGER"])
-        except (OSError, ValueError):
+        except (OSError, ValueError, RuntimeError):
             return _deny(["OWNER_APPLY_LEDGER_SCOPE_UNPROVEN"])
     else:
         try:
+            if repo_root is not None and repo_root.resolve() != checkout:
+                return _deny(["OWNER_APPLY_DECISION_ROOT_UNTRUSTED"])
             owner_binding = evaluate_real_productive_apply_with_runtime_apply_start_precedence_v1(
                 owner_apply_authorization_record_digest=apply_digest,
-                repo_root=repo_root,
+                repo_root=checkout,
             )
-        except (OSError, ValueError):
+        except (OSError, ValueError, RuntimeError):
             return _deny(["OWNER_APPLY_AUTHORITY_DECISION_UNREADABLE"])
         if not owner_binding.apply_permitted:
             return _deny(
