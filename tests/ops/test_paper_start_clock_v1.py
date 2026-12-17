@@ -75,3 +75,117 @@ def test_changed_input_not_trusted(tmp_path, change):
         (path / "mark.json").write_bytes(b"{}")
     with pytest.raises(ValueError, match="PAPER_CLOCK"):
         clk.clocks(path, "y:0" if change == "label" else "x:0")
+
+
+@pytest.mark.parametrize("lane", [2, 5])
+@pytest.mark.parametrize(
+    "issue", ["aligned", "still_split", "expired", "foreign", "window", "other"]
+)
+def test_real_market_recheck(tmp_path, monkeypatch, lane, issue):
+    from dataclasses import replace
+    from types import SimpleNamespace
+    from functools import partial
+    from time import monotonic
+    import time
+    from scripts.ops import run_zkp_lane1_paper_v1 as driver
+    from scripts.ops.scheduled_test_slots_v1 import host
+    from src.ops.bounded_peaktrade_system_composition_v1 import (
+        slot2_paper_initial_funding_v1 as two,
+        slot5_paper_opening_v1 as five,
+    )
+    from src.ops.bounded_peaktrade_system_composition_v1.slot2_paper_funding_v1 import FundingGet
+    from tests.ops import test_zkp_lane1_paper_opening_v1 as markets
+    from tests.ops.test_slot5_paper_v1 import _matched_slots
+
+    root = tmp_path.resolve() / "clock-session"
+    folder = root.with_name(root.name + "-inputs")
+    folder.mkdir()
+    slot = _matched_slots()[lane == 5]
+    owner = two if lane == 2 else five
+    cfg = dict(
+        config(lane),
+        session_id=root.name,
+        paper_account_opening={owner.PIN: {}, five.RECEIPTS: "pin"},
+    )
+    obs, policy, now = markets._observations(slot=slot)
+    monkeypatch.setattr(clk, "time", lambda: now)
+    monkeypatch.setattr(host, "preflight", lambda: None)
+    monkeypatch.setattr(time, "sleep", lambda delay: None)
+
+    def receipt(r, key, split):
+        data = json.loads(json.dumps(r.payload))
+        if key == "trade-candles" and split:
+            for row in data["data"]:
+                row[0] = str(int(row[0]) - 60000)
+        raw = json.dumps(data).encode()
+        return replace(
+            r,
+            payload=data,
+            body_sha256=sha256(raw).hexdigest(),
+            transport_class="FULL_CORE_PRODUCTIVE_READ_ONLY_GET_V1",
+            data_safety_source_kind="real",
+            pretrade_decision_id=root.name + ":0:" + key,
+        ), raw
+
+    old, body = receipt(obs["funding"], "funding", False)
+    monkeypatch.setattr(owner, "read_prepared", lambda *a: (FundingGet(old, body), now - 1))
+    requests = []
+
+    class Transport:
+        def __init__(self, **kw):
+            assert kw["max_request_count"] == len(obs) - 1
+
+        def get(self, *, endpoint, auth_required, pretrade_decision_id, get_cache_policy):
+            key = pretrade_decision_id.split(":")[-1]
+            assert not auth_required and key != "funding"
+            requests.append(key)
+            rec, raw = receipt(obs[key], key, issue == "still_split")
+            if issue == "foreign" and key == "mark":
+                rec = replace(rec, pretrade_decision_id="foreign:0:mark")
+            self.raw_response_sink_v1(result=rec, body=raw)
+            return rec
+
+    monkeypatch.setattr(driver, "FullCoreProductiveReadOnlyGetTransportV1", Transport)
+
+    def capture(policy, label, output):
+        with driver.retain_public_paper_sources_v1(output) as retain:
+            for k, v in obs.items():
+                retain(k, *receipt(v, k, True))
+        if issue == "other":
+            raise ValueError("NOT_A_CLOCK_FAILURE")
+        return owner._replay(root, cfg, slot, policy, now)[0]
+
+    def check(stamp):
+        if issue == "expired":
+            raise ValueError("EXPIRED")
+
+    retry = partial(
+        clk.refresh,
+        root=root,
+        config=cfg,
+        policy=policy,
+        slot=slot,
+        deadline=0 if issue == "window" else monotonic() + 60,
+        admission=SimpleNamespace(require_current_v1=check),
+        funding=None,
+    )
+
+    def run():
+        return clk.initial_packet(capture, policy, root, cfg, retry=retry)
+
+    if issue == "aligned":
+        market = run()
+        assert market.g17_c1_open_unix == markets.C1
+        assert owner._replay(root, cfg, slot, policy, now)[0] == market
+        assert len(requests) == len(obs) - 1
+        evidence = root.parent / "clock-session-prestart"
+        assert (
+            sha256((evidence / "rejected/receipts.json").read_bytes()).hexdigest()
+            == json.loads((evidence / "rejection.json").read_bytes())["receipts_sha256"]
+        )
+    else:
+        with pytest.raises(ValueError):
+            run()
+        if issue in {"other", "window", "expired"}:
+            assert not requests
+    assert not root.exists()

@@ -1333,9 +1333,19 @@ def main(argv=None, *, slot2_only=False, standalone_lane=None):
                 initial_root = root.with_name(root.name + "-inputs")
                 _new_root(initial_root).mkdir(mode=0o700)
                 if standalone_lane in ("LANE_2", "LANE_5") and ranked_config:
-                    from scripts.ops.paper_start_clock_v1 import initial_packet
+                    from scripts.ops.paper_start_clock_v1 import initial_packet, refresh
 
-                    market = initial_packet(capture, policy, root, ranked_config)
+                    retry = partial(
+                        refresh,
+                        root=root,
+                        config=ranked_config,
+                        policy=policy,
+                        slot=slot,
+                        deadline=deadline,
+                        admission=admission,
+                        funding=funding_reader,
+                    )
+                    market = initial_packet(capture, policy, root, ranked_config, retry=retry)
                 else:
                     market = capture(policy, label=f"{root.name}:0", output=initial_root)
                 if monotonic() >= deadline:
