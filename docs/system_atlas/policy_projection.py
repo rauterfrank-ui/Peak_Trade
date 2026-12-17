@@ -45,6 +45,10 @@ DECISION_ATTRIBUTION_LEARNING_DELTAS = {
 # Offline evidence publication and promotion receipts. Keep each frozen
 # original paired with just its submitted successor and verify the Atlas row.
 OFFLINE_PROMOTION_EVIDENCE_DELTAS = {
+    "src/governance/governed_productive_configuration_apply_authority_v1.py": (
+        "96232eccd42beece03a1bb718f1835fefb076caef7bcb4b941c26cb387bbd16c",
+        "01fee36e2f7916df99de24411ad70b75ef322af484a46f0d985573c266723ec0",
+    ),
     "src/governance/promotion_loop/backtest_lineage_ref_producer_v1.py": (
         "fb3bc363e7e48dbdcedfa254e10e242d54bb526214bf097948a0b4004d374770",
         "289b313f1d8bfba622887b62c89dd5081faffeaaded8ef45350afff53fd1ab7f",
@@ -59,7 +63,7 @@ OFFLINE_PROMOTION_EVIDENCE_DELTAS = {
     ),
     "src/governance/promotion_loop/engine.py": (
         "67b0359f05dd4acbd4cadb4491e10050b47a5aa7f209d7cb97ec0a6e496f657d",
-        "c555d889ef3428db06459698d6bd15478565ebbab2e46dd9604e5921232411c4",
+        "656a2e65ade77cd277cfe3287526fe59dd798034a33f09cdbe69c45e817ebb6c",
     ),
     "src/governance/promotion_loop/experiment_lineage_ref_producer_v1.py": (
         "5f3f68a33997425d4f486c27b53e5efd1607831751713f76258141931560d5a7",
@@ -67,7 +71,7 @@ OFFLINE_PROMOTION_EVIDENCE_DELTAS = {
     ),
     "src/governance/promotion_loop/models.py": (
         "0142fa82a5bbaf5174ad1dd4cf15d0b3bc3c4e27f12d85b6ef0972b16a2579ee",
-        "233d84ab9c288b0104662f6486d92ea1ceb42785ca220842e212ea7ab3524fbb",
+        "0a726884f874bbcb7ecdfea8cb05e18002c2726ba5d486234a627eec78cac6bc",
     ),
     "src/governance/promotion_loop/safety.py": (
         "25a2fcf6688b415286c13133097cf299721df84633147be60c0c789ad7944dbd",

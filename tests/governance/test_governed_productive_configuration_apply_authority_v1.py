@@ -119,6 +119,7 @@ def test_f1_m9_bounded_apply_eligible_and_authorized(tmp_path: Path) -> None:
     chain = _f1_m9_chain(tmp_path)
     eligible = evaluate_governed_productive_configuration_apply_v1(
         GovernedProductiveConfigurationApplyEvaluateRequestV1(
+            caller_class=ApplyAuthorityCallerClassV1.GOVERNED_APPLY_AUTHORITY,
             authorized_promotion_record=chain["promotion"],
             ingress=chain["ingress"],
             configuration=chain["configuration"],
@@ -137,6 +138,7 @@ def test_f1_m9_bounded_apply_eligible_and_authorized(tmp_path: Path) -> None:
 
     authorized = evaluate_governed_productive_configuration_apply_v1(
         GovernedProductiveConfigurationApplyEvaluateRequestV1(
+            caller_class=ApplyAuthorityCallerClassV1.GOVERNED_APPLY_AUTHORITY,
             authorized_promotion_record=chain["promotion"],
             ingress=chain["ingress"],
             configuration=chain["configuration"],
@@ -159,6 +161,7 @@ def test_missing_m10_authorization_denied(tmp_path: Path) -> None:
     promotion.pop("authorized_promotion_record_digest", None)
     result = evaluate_governed_productive_configuration_apply_v1(
         GovernedProductiveConfigurationApplyEvaluateRequestV1(
+            caller_class=ApplyAuthorityCallerClassV1.GOVERNED_APPLY_AUTHORITY,
             authorized_promotion_record=promotion,
             ingress=chain["ingress"],
             configuration=chain["configuration"],
@@ -175,6 +178,7 @@ def test_malformed_m10_authorization_denied(tmp_path: Path) -> None:
     promotion["authorized_promotion_record_digest"] = "0" * 64
     result = evaluate_governed_productive_configuration_apply_v1(
         GovernedProductiveConfigurationApplyEvaluateRequestV1(
+            caller_class=ApplyAuthorityCallerClassV1.GOVERNED_APPLY_AUTHORITY,
             authorized_promotion_record=promotion,
             ingress=chain["ingress"],
             configuration=chain["configuration"],
@@ -190,6 +194,7 @@ def test_surface_mismatch_denied(tmp_path: Path) -> None:
     promotion["surface_id"] = "wrong_surface"
     result = evaluate_governed_productive_configuration_apply_v1(
         GovernedProductiveConfigurationApplyEvaluateRequestV1(
+            caller_class=ApplyAuthorityCallerClassV1.GOVERNED_APPLY_AUTHORITY,
             authorized_promotion_record=promotion,
             ingress=chain["ingress"],
             configuration=chain["configuration"],
@@ -211,6 +216,7 @@ def test_unratified_f2_surface_denied(tmp_path: Path) -> None:
     promotion["surface_id"] = F2_SURFACE_ID
     result = evaluate_governed_productive_configuration_apply_v1(
         GovernedProductiveConfigurationApplyEvaluateRequestV1(
+            caller_class=ApplyAuthorityCallerClassV1.GOVERNED_APPLY_AUTHORITY,
             authorized_promotion_record=promotion,
             ingress=ingress,
             configuration=chain["configuration"],
@@ -227,6 +233,7 @@ def test_candidate_and_value_mismatch_denied(tmp_path: Path) -> None:
     promotion["candidate_ref"] = "wrong_candidate"
     result = evaluate_governed_productive_configuration_apply_v1(
         GovernedProductiveConfigurationApplyEvaluateRequestV1(
+            caller_class=ApplyAuthorityCallerClassV1.GOVERNED_APPLY_AUTHORITY,
             authorized_promotion_record=promotion,
             ingress=chain["ingress"],
             configuration=chain["configuration"],
@@ -269,6 +276,7 @@ def test_caller_class_negative_proofs(tmp_path: Path) -> None:
                 configuration=chain["configuration"],
                 seam=chain["seam"],
                 caller_class=caller,
+                request_apply_authorization=True,
             )
         )
         assert result.decision_state == ProductiveConfigurationApplyDecisionStateV1.APPLY_DENIED
@@ -290,3 +298,86 @@ def test_global_negative_invariants() -> None:
 def test_m10_surface_id_matches_m9(tmp_path: Path) -> None:
     chain = _f1_m9_chain(tmp_path)
     assert chain["promotion"]["surface_id"] == M9_SURFACE_ID
+
+
+def test_explicit_caller_and_boolean_required_even_for_valid_m10(tmp_path: Path) -> None:
+    chain = _f1_m9_chain(tmp_path)
+    params = dict(
+        authorized_promotion_record=chain["promotion"],
+        ingress=chain["ingress"],
+        configuration=chain["configuration"],
+        seam=chain["seam"],
+    )
+    role = ApplyAuthorityCallerClassV1.GOVERNED_APPLY_AUTHORITY
+    cases = [
+        ({}, "APPLY_CALLER_CLASS_FORBIDDEN"),
+        ({"request_apply_authorization": True}, "APPLY_CALLER_CLASS_FORBIDDEN"),
+        ({"caller_class": None}, "APPLY_CALLER_CLASS_FORBIDDEN"),
+        (
+            {"caller_class": role.value, "request_apply_authorization": True},
+            "APPLY_CALLER_CLASS_FORBIDDEN",
+        ),
+        *[
+            (
+                {"caller_class": role, "request_apply_authorization": flag},
+                "APPLY_AUTHORIZATION_REQUEST_INVALID",
+            )
+            for flag in ("false", "true", 1, 0, None, [], {})
+        ],
+    ]
+    for options, reason in cases:
+        for _ in range(2):
+            result = evaluate_governed_productive_configuration_apply_v1(
+                GovernedProductiveConfigurationApplyEvaluateRequestV1(**params, **options)
+            )
+            assert (
+                result.decision_state is ProductiveConfigurationApplyDecisionStateV1.APPLY_DENIED
+            ), options
+            assert reason in result.reason_codes
+            assert result.apply_record is None
+            assert result.external_effect_authorized is False
+            assert result.runtime_apply_started is False
+            assert result.runtime_materialization_performed is False
+
+
+def test_apply_record_cannot_replace_scoped_owner_proof(tmp_path: Path) -> None:
+    from tests.governance import test_f1_m9_scoped_owner_apply_authority_v1 as scoped
+
+    chain = _f1_m9_chain(tmp_path)
+    decision = evaluate_governed_productive_configuration_apply_v1(
+        GovernedProductiveConfigurationApplyEvaluateRequestV1(
+            caller_class=ApplyAuthorityCallerClassV1.GOVERNED_APPLY_AUTHORITY,
+            authorized_promotion_record=chain["promotion"],
+            ingress=chain["ingress"],
+            configuration=chain["configuration"],
+            seam=chain["seam"],
+            request_apply_authorization=True,
+        )
+    )
+    assert decision.decision_state is ProductiveConfigurationApplyDecisionStateV1.APPLY_AUTHORIZED
+    assert decision.apply_record is not None
+    record = decision.apply_record
+    isolated = tmp_path / "scoped"
+    isolated.mkdir()
+    artifacts = scoped._build_chain_artifacts(isolated)
+    paths = scoped._ledger_paths(isolated)
+    before = paths.revocation_ledger_path.read_bytes()
+    request = scoped.F1M9ScopedOwnerApplyAdjudicationRequestV1(
+        owner_apply_input=scoped.OwnerApplyAuthorizationInputV1(
+            record.apply_record, record.apply_record_digest
+        ),
+        per_ingress_binding=artifacts["binding"],
+        authorization=artifacts["authorization"],
+        configuration=artifacts["configuration"],
+        registry_digest=artifacts["registry_digest"],
+        ledger_paths=paths,
+    )
+    for proof in (False, True):
+        result = scoped.evaluate_f1_m9_scoped_owner_productive_apply_v1(
+            request, execution_proof=proof
+        )
+        assert "OWNER_APPLY_RECORD_DIGEST_INVALID" in result.reason_codes
+        assert result.productive_apply_authorized is False
+        assert result.configuration_after_apply is None
+        assert not paths.apply_ledger_path.exists()
+        assert paths.revocation_ledger_path.read_bytes() == before

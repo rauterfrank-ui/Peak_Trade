@@ -1754,7 +1754,7 @@
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "7e2ea0939ee41a11cccf94320cf0e0b00ccade537f68a9df87638b55c89ebead"
+      "sha256": "8f15e844a38a66d3984ed99d5c560b529579afb54471cf7ce6bbd6f05344ab7c"
     },
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.md",
@@ -1799,7 +1799,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "b38e5350ef17f98fff8d122a1b6a6ec21bc25144eb65e845a785fa63cd48b7d4"
+      "sha256": "fb3ddeda4ff44d300fbd07e1677e0ba11ec0882ce49afaa5fd628f0d1b4bc669"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2054,7 +2054,7 @@
     {
       "path": "docs/system_atlas/policy_projection.py",
       "before_sha256": "b5ff5f54be5d0318df986e8569f233f8b09149822fe9c4e1f2fdaa922f2163ac",
-      "sha256": "33d8d6de79fd12248d9f4414a129bfdede123e938e1cac587ad8e659e94869db"
+      "sha256": "22889a008b06543484578cce2cb0ba0f748551ace0a80df3ca492fce19578ecc"
     },
     {
       "path": "docs/system_atlas/source/current-files.jsonl.gz",
@@ -3965,6 +3965,11 @@
       "path": "src/governance/governed_m4_m8_evidence_return_to_meta_learning_optimization_feedback_real_mechanical_continuation_v1.py",
       "before_sha256": "8b56a8d02b5cc2ef584e1264a91454b9ee5636091a3f18e56afff91fd4d93a0c",
       "sha256": "0fa9bb43914ee82426817b7d6e180ab8675d9e95eb3530a3fa617bda35a18666"
+    },
+    {
+      "path": "src/governance/governed_productive_configuration_apply_authority_v1.py",
+      "before_sha256": "96232eccd42beece03a1bb718f1835fefb076caef7bcb4b941c26cb387bbd16c",
+      "sha256": "01fee36e2f7916df99de24411ad70b75ef322af484a46f0d985573c266723ec0"
     },
     {
       "path": "src/governance/governed_runtime_learning_input_to_optimization_universe_learning_input_binding_v1.py",
@@ -7175,6 +7180,11 @@
       "path": "tests/governance/test_governed_p4_l6_seam_to_runtime_apply_materialization_real_mechanical_continuation_v1.py",
       "before_sha256": "b7a345e31d03ff8c187d28ea21bce1382191e683c34eb79917be4c2007114bef",
       "sha256": "58fe3d2b3764c66614c2c3869055eeaf7d4f2f7601454de567b9eed5c8191eac"
+    },
+    {
+      "path": "tests/governance/test_governed_productive_configuration_apply_authority_v1.py",
+      "before_sha256": "07f54a223e310101eed16b4005a063f73e789037373f3fda2e7d6134f8f3b0b4",
+      "sha256": "c9c7be611fb84f2c0b06dd3974d5dc50a92103df5e7b8f5d1356989282338e77"
     },
     {
       "path": "tests/governance/test_governed_productive_learning_to_g2_primary_evidence_causal_closure_v1.py",

@@ -117,7 +117,7 @@ class GovernedProductiveConfigurationApplyEvaluateRequestV1:
     configuration: GovernedProductiveConfigurationResultV1
     seam: AuthorizedProductiveParameterSeamResultV1
     request_apply_authorization: bool = False
-    caller_class: ApplyAuthorityCallerClassV1 = ApplyAuthorityCallerClassV1.GOVERNED_APPLY_AUTHORITY
+    caller_class: ApplyAuthorityCallerClassV1 | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -154,7 +154,11 @@ def _deny(reason_codes: list[str]) -> GovernedProductiveConfigurationApplyEvalua
     )
 
 
-def _validate_caller_class_v1(caller: ApplyAuthorityCallerClassV1) -> list[str]:
+def _validate_caller_class_v1(caller: ApplyAuthorityCallerClassV1 | None) -> list[str]:
+    # The enum also compares equal to its text value. Require an explicit
+    # typed role here, independently of the M10 evidence and requested state.
+    if type(caller) is not ApplyAuthorityCallerClassV1:
+        return ["APPLY_CALLER_CLASS_FORBIDDEN"]
     if caller == ApplyAuthorityCallerClassV1.GOVERNED_APPLY_AUTHORITY:
         return []
     if caller == ApplyAuthorityCallerClassV1.OPTIMIZATION:
@@ -304,6 +308,8 @@ def evaluate_governed_productive_configuration_apply_v1(
     """Fail-closed apply eligibility/authorization without runtime materialization."""
     reason_codes: list[str] = []
     reason_codes.extend(_validate_caller_class_v1(request.caller_class))
+    if type(request.request_apply_authorization) is not bool:
+        reason_codes.append("APPLY_AUTHORIZATION_REQUEST_INVALID")
     reason_codes.extend(_validate_promotion_record_contract_v1(request.authorized_promotion_record))
     reason_codes.extend(
         _validate_lineage_bindings_v1(
