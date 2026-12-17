@@ -1527,6 +1527,11 @@
       "sha256": "79a4073872c1f337917315319e09c180809ad092022c44b85d7d7fe1d5e7283a"
     },
     {
+      "path": "docs/ops/specs/DOUBLE_PLAY_PORTFOLIO_EFFECT_V1.md",
+      "before_sha256": null,
+      "sha256": "dbc9b1a0d5db6d6758e903803e006d930d30249df375aac26f4926f645e2ddca"
+    },
+    {
       "path": "docs/ops/specs/DOUBLE_PLAY_PORTFOLIO_V1.md",
       "before_sha256": null,
       "sha256": "749fdc00a7ce8007616383e8c46dbbbba8086d275f4d18ea8c70223c4f2158f1"
@@ -1784,7 +1789,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "0f88c77b40b05821701281d8f2f89005b17c3cc3ed325f4160d30de5f97a2563"
+      "sha256": "ef4c52f0a37dfcbff2949ee112503ed93dbb096c74df36ae8d5fb8f17c54d58a"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2625,6 +2630,11 @@
       "path": "scripts/ops/prepare_double_play_pattern_evidence_v1.py",
       "before_sha256": null,
       "sha256": "92848cf54c96ad79ee2632f196876a383e4a6ad54ea765ce2bcf01b277f3856d"
+    },
+    {
+      "path": "scripts/ops/prepare_double_play_portfolio_effect_v1.py",
+      "before_sha256": null,
+      "sha256": "0c20f7a00f426db2bd94a42d75bc083b7e0ce0ea9c77674b3690221e031f4a3a"
     },
     {
       "path": "scripts/ops/prepare_double_play_portfolio_v1.py",
@@ -3620,6 +3630,11 @@
       "path": "src/experiments/double_play_pattern_evidence_v1.py",
       "before_sha256": null,
       "sha256": "b9db5a570089cabe6d3f7d794d12d4d606bf99ca8611f4ecc6e3ad3435c0a594"
+    },
+    {
+      "path": "src/experiments/double_play_portfolio_effect_v1.py",
+      "before_sha256": null,
+      "sha256": "c38ae495ab9e7883a8c617901e08a8babd0f1c49b3b9c84c430f8481164da5df"
     },
     {
       "path": "src/experiments/double_play_portfolio_v1.py",
@@ -8335,6 +8350,11 @@
       "path": "tests/ops/test_double_play_pattern_evidence_v1.py",
       "before_sha256": null,
       "sha256": "a14bc4d9fac1e8c961be21a2977c4cfd4413cb9b04514cb3f355d105efa2274e"
+    },
+    {
+      "path": "tests/ops/test_double_play_portfolio_effect_v1.py",
+      "before_sha256": null,
+      "sha256": "9ac08229cdbbf8e0a0e57042bc6b59c99dfa358edaa369d3b2df65f08928ffa4"
     },
     {
       "path": "tests/ops/test_double_play_portfolio_v1.py",
