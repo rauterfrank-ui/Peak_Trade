@@ -81,6 +81,22 @@ def ensure_canonical_f1_m9_runtime_applied_seam_materialized_v1(
             seam_available=True,
         )
 
+    from src.governance.f1_m9_scoped_owner_apply_authority_v1 import (
+        verify_f1_m9_bootstrap_caller_v1,
+    )
+
+    error = verify_f1_m9_bootstrap_caller_v1(
+        apply_ledger_paths,
+        threshold_ledger_paths.threshold_ledger_path,
+        threshold_ledger_paths.threshold_revocation_ledger_path,
+    )
+    if error:
+        return CurrentProductiveF1M9DurableBootstrapResultV1(
+            status="REJECTED",
+            blocking_reasons=(error,),
+            apply_start_status=None,
+            seam_available=False,
+        )
     _ensure_empty_revocation_ledgers_v1(
         apply_ledger_paths=apply_ledger_paths,
         threshold_ledger_paths=threshold_ledger_paths,

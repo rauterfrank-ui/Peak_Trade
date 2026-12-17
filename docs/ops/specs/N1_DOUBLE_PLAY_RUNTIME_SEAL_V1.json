@@ -20,7 +20,7 @@
     "docs/ops/specs/N1_TESTNET_ENTRY_SUBMIT_SOURCE_ACCEPTANCE_V1.json": "bf0bfafee332ed15b85d42e89231916f36c76c38870bdc56fa5fc2fe84eda35c",
     "docs/ops/specs/N1_TESTNET_PREPARATION_SOURCE_ACCEPTANCE_V1.json": "bf3a4797ff592339ae731d40d122bc6af2f9e0c93ced9e950e925efd75792539",
     "docs/ops/specs/N1_TESTNET_SESSION_CLOSE_SOURCE_ACCEPTANCE_V1.json": "94603eefba5c82bcfe79b0db30990b30c8c55af15b3c140822cc06d1b20a5bad",
-    "docs/system_atlas/policy_projection.py": "8608ac6943e6a6070d12a7bcd76e2550a27460262dab571e5633444eb27f0a8d",
+    "docs/system_atlas/policy_projection.py": "813f45dcbbbdeb017931565a6cbe899e5e2c7583845532b2bb5e3379f1e72ced",
     "docs/system_atlas/tests/test_policy_projection.py": "bcb9fbb5f4cd2169169f05d96384e04d6f78810544b01a367c2dcb6f255cd18c",
     "scripts/ops/check_clean_core_seal_v1.py": "6fb3114ab77d8292abb2350e9c3e2e7b916970528fb7d069515fa0cbc816301d",
     "scripts/ops/check_n1_double_play_runtime_seal_v1.py": "1ce08d5635eb1aa29ee9062c4cf7aa7329458bc506b6c4dfe45dd947eb86e295",

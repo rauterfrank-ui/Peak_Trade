@@ -69,6 +69,7 @@ from trading.master_v2.canonical_volatility_estimate_typed_consumption_contract_
     build_canonical_volatility_estimate_v1,
 )
 from src.meta.learning_loop.contract_safety_v1 import compute_content_sha256
+from tests.governance._f1_m9_isolated_caller_v1 import signed_f1_m9 as signed_f1_m9
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BOUND_THRESHOLD = "e556ea63f68df3651cf38ef4d49d675f94a0e20f67c5b72f9044f9492b9bf109"
@@ -108,13 +109,18 @@ def _re_digest_seam(seam: dict) -> dict:
 
 
 def _canonical_seam(tmp_path: Path) -> dict:
-    continuation = run_governed_f1_m9_productive_runtime_threshold_consumer_wiring_continuation_v1(
-        GovernedF1M9ThresholdConsumerWiringRequestV1(
-            apply_ledger_paths=_apply_ledger_paths(tmp_path),
-            threshold_ledger_paths=_threshold_ledger_paths(tmp_path),
-            repo_root=REPO_ROOT,
+    from tests.governance._f1_m9_isolated_caller_v1 import isolated_caller
+
+    with isolated_caller(tmp_path):
+        continuation = (
+            run_governed_f1_m9_productive_runtime_threshold_consumer_wiring_continuation_v1(
+                GovernedF1M9ThresholdConsumerWiringRequestV1(
+                    apply_ledger_paths=_apply_ledger_paths(tmp_path),
+                    threshold_ledger_paths=_threshold_ledger_paths(tmp_path),
+                    repo_root=REPO_ROOT,
+                )
+            )
         )
-    )
     assert continuation.status == "CONTINUATION_COMPLETE", continuation.blocking_reasons
     assert continuation.bound_seam_record is not None
     return dict(continuation.bound_seam_record)
@@ -134,7 +140,9 @@ def test_decision_and_global_invariants() -> None:
     assert prove_governed_f1_m9_productive_runtime_threshold_consumer_wiring_v1(repo_root=REPO_ROOT)
 
 
-def test_resolve_runtime_applied_seam_idempotent_after_durable_apply(tmp_path: Path) -> None:
+def test_resolve_runtime_applied_seam_idempotent_after_durable_apply(
+    tmp_path: Path, signed_f1_m9
+) -> None:
     ledger_root = tmp_path / "durable"
     ledger_root.mkdir()
     request = GovernedF1M9ThresholdConsumerWiringRequestV1(

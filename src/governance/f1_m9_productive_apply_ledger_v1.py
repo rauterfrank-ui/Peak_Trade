@@ -193,17 +193,20 @@ def append_apply_ledger_entry_v1(
     ingress_digest: str,
     applied_at: str,
 ) -> dict[str, Any]:
+    """A raw ledger row is not a scoped Owner decision or a caller proof."""
+    raise ProductiveApplyLedgerError("SCOPED_OWNER_APPLY_REQUIRED")
+
+
+def _build_apply_entry_v1(
+    *,
+    owner_apply_authorization_record_digest: str,
+    configuration_digest: str,
+    authorization_digest: str,
+    ingress_digest: str,
+    applied_at: str,
+) -> dict[str, Any]:
     if not is_valid_sha256_hex(owner_apply_authorization_record_digest):
         raise ProductiveApplyLedgerError("apply_digest_invalid")
-    existing = find_apply_ledger_entry_v1(
-        apply_ledger_path=apply_ledger_path,
-        owner_apply_authorization_record_digest=owner_apply_authorization_record_digest,
-    )
-    if existing is not None:
-        if existing["configuration_digest"] != configuration_digest:
-            raise ProductiveApplyLedgerError("apply_ledger_idempotency_configuration_mismatch")
-        return existing
-
     parse_aware_utc_datetime_v1(applied_at, field_name="applied_at")
     body = {
         "schema_version": SCHEMA_VERSION,
@@ -216,10 +219,7 @@ def append_apply_ledger_entry_v1(
         ),
     }
     body["apply_ledger_entry_digest"] = compute_apply_ledger_entry_digest_v1(body)
-    entry = parse_apply_ledger_entry_v1(body)
-    line = json.dumps(entry, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
-    _atomic_append_jsonl_line_v1(Path(apply_ledger_path), line)
-    return entry
+    return parse_apply_ledger_entry_v1(body)
 
 
 def append_revocation_ledger_entry_v1(

@@ -30,13 +30,11 @@ from src.ops.full_core_live_path_composition_root_v1.current_productive_master_v
 )
 from trading.master_v2.double_play_entry_exit_policy_v0 import ExistingPositionSide
 from tests.ops.test_current_productive_g17_dk_mv2_typed_vol_hot_path_join_v1 import (
-    CAPTURE_TS,
     _bound,
     _mark_payload,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-RUNTIME_GOVERNANCE = REPO_ROOT / "runtime" / "governance" / "f1_m9_scoped_owner_productive_apply_v1"
 
 
 @pytest.fixture
@@ -85,6 +83,7 @@ def isolated_canonical_f1_m9_ledgers(tmp_path: Path, monkeypatch: pytest.MonkeyP
 
 
 def test_clean_checkout_bootstrap_materializes_seam_and_idempotent_restart(
+    signed_f1_m9,
     tmp_path: Path,
     isolated_canonical_f1_m9_ledgers: tuple[object, object],
 ) -> None:
@@ -106,13 +105,20 @@ def test_clean_checkout_bootstrap_materializes_seam_and_idempotent_restart(
     )
     assert bootstrap_again.status == "ALREADY_MATERIALIZED"
 
+    mark_payload = _mark_payload()
+    latest_open_ms = max(int(row[0]) for row in mark_payload["data"])
+    observed_ms = latest_open_ms + 61_000
     g17 = prepare_current_productive_g17_dk_mv2_typed_vol_hot_path_v1(
         evidence_store_root=tmp_path / "g17",
         bound_instrument=_bound(),
-        mark_candles_payload=_mark_payload(),
-        receive_or_capture_timestamp=CAPTURE_TS,
+        mark_candles_payload=mark_payload,
+        receive_or_capture_timestamp=str(observed_ms),
     )
-    closes = tuple(100.0 + i * 0.01 for i in range(80))
+    from src.ops.full_core_live_path_composition_root_v1.current_productive_candidate_input_gate_v1 import (
+        REQUIRED_CANDIDATE_FINALIZED_CLOSES,
+    )
+
+    closes = tuple(100.0 + i * 0.01 for i in range(REQUIRED_CANDIDATE_FINALIZED_CLOSES))
     last = float(closes[-1])
     index_px = last * 0.995
     bound = _bound()
@@ -123,7 +129,7 @@ def test_clean_checkout_bootstrap_materializes_seam_and_idempotent_restart(
     cold = run_current_productive_master_v2_runtime_cycle_v1(
         bound_instrument=bound,
         cycle_id="clean-checkout-cold",
-        observed_unix=1_700_000_100.0,
+        observed_unix=observed_ms / 1000,
         mark_px=last,
         index_px=index_px,
         bid_px=last - 0.5,
@@ -132,7 +138,7 @@ def test_clean_checkout_bootstrap_materializes_seam_and_idempotent_restart(
         open_interest=1_000.0,
         funding_rate=0.0001,
         finalized_closes=closes,
-        last_finalized_event_ts_unix=1_700_000_000.0,
+        last_finalized_event_ts_unix=latest_open_ms / 1000,
         venue_flat=True,
         existing_position_side=ExistingPositionSide.NONE,
         g17_typed_vol_producer=g17.producer,
@@ -152,7 +158,7 @@ def test_clean_checkout_bootstrap_materializes_seam_and_idempotent_restart(
     warm = run_current_productive_master_v2_runtime_cycle_v1(
         bound_instrument=bound,
         cycle_id="clean-checkout-restart",
-        observed_unix=1_700_000_160.0,
+        observed_unix=observed_ms / 1000 + 60,
         mark_px=last,
         index_px=index_px,
         bid_px=last - 0.5,
@@ -161,7 +167,7 @@ def test_clean_checkout_bootstrap_materializes_seam_and_idempotent_restart(
         open_interest=1_000.0,
         funding_rate=0.0001,
         finalized_closes=closes,
-        last_finalized_event_ts_unix=1_700_000_060.0,
+        last_finalized_event_ts_unix=latest_open_ms / 1000 + 60,
         venue_flat=True,
         existing_position_side=ExistingPositionSide.NONE,
         incoming_cursor=cold.outgoing_cursor,
@@ -181,8 +187,24 @@ def test_clean_checkout_bootstrap_materializes_seam_and_idempotent_restart(
     assert warm.outgoing_cursor.trading_epoch == cold.outgoing_cursor.trading_epoch + 1
 
 
-def test_canonical_paths_resolve_without_local_runtime_artifacts() -> None:
-    if RUNTIME_GOVERNANCE.is_dir():
-        pytest.skip("Local runtime/governance present; path resolution only.")
-    paths = resolve_canonical_f1_m9_productive_apply_ledger_paths_v1(repo_root=REPO_ROOT)
+def test_canonical_paths_resolve_without_local_runtime_artifacts(tmp_path: Path) -> None:
+    from src.governance.f1_m9_productive_apply_execution_boundary_v1 import DECISION_CONFIG
+
+    decision = tmp_path / DECISION_CONFIG
+    decision.parent.mkdir(parents=True)
+    decision.write_bytes((REPO_ROOT / DECISION_CONFIG).read_bytes())
+    paths = resolve_canonical_f1_m9_productive_apply_ledger_paths_v1(repo_root=tmp_path)
     assert not paths.apply_ledger_path.exists()
+
+
+def test_unsigned_bootstrap_does_not_initialize_ledgers(isolated_canonical_f1_m9_ledgers):
+    applies, thresholds = isolated_canonical_f1_m9_ledgers
+    result = ensure_canonical_f1_m9_runtime_applied_seam_materialized_v1(
+        repo_root=REPO_ROOT,
+        apply_ledger_paths=applies,
+        threshold_ledger_paths=thresholds,
+    )
+    assert result.status == "REJECTED"
+    assert result.blocking_reasons == ("F1_M9_CALLER_KEY_UNBOUND",)
+    assert not result.seam_available
+    assert not list(applies.apply_ledger_path.parent.iterdir())

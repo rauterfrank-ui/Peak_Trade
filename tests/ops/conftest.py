@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.governance._f1_m9_isolated_caller_v1 import signed_f1_m9 as signed_f1_m9
 from tests.ops._current_productive_pre_external_shared_process_state_v1 import (
     reset_current_productive_pre_external_shared_test_process_state_v1,
 )
@@ -57,7 +58,16 @@ def _needs_current_productive_pre_external_process_isolation_v1(nodeid: str) -> 
 
 
 @pytest.fixture(autouse=True)
+def _f1_m9_ledger_scope():
+    from tests.ops._current_productive_f1_m9_durable_seam_fixture_v1 import isolated_ledger_scope
+
+    with isolated_ledger_scope():
+        yield
+
+
+@pytest.fixture(autouse=True)
 def _current_productive_pre_external_process_isolation_v1(
+    _f1_m9_ledger_scope,
     request: pytest.FixtureRequest,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path,

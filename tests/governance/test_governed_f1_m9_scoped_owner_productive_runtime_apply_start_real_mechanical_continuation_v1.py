@@ -35,6 +35,7 @@ from src.trading.master_v2.canonical_volatility_numeric_max_age_policy_contract_
     ENFORCEMENT_ENABLED,
     NUMERIC_MAX_AGE_DECIDED,
 )
+from tests.governance._f1_m9_isolated_caller_v1 import signed_f1_m9 as signed_f1_m9
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BOUND_APPLY = "3f0895951d0708d017326a8b4f779c433d609d09d67459fe47f1239f214a2f95"
@@ -59,7 +60,7 @@ def _threshold_ledger_paths(tmp_path: Path) -> F1M9ThresholdValueAuthorizationLe
     )
 
 
-def test_runtime_apply_start_continuation_complete(tmp_path: Path) -> None:
+def test_runtime_apply_start_continuation_complete(tmp_path: Path, signed_f1_m9) -> None:
     result = run_governed_f1_m9_scoped_owner_productive_runtime_apply_start_continuation_v1(
         GovernedF1M9RuntimeApplyStartRequestV1(
             apply_ledger_paths=_apply_ledger_paths(tmp_path),
@@ -85,7 +86,7 @@ def test_runtime_apply_start_continuation_complete(tmp_path: Path) -> None:
     )
 
 
-def test_apply_start_idempotent_replay_after_durable_apply(tmp_path: Path) -> None:
+def test_apply_start_idempotent_replay_after_durable_apply(tmp_path: Path, signed_f1_m9) -> None:
     ledger_root = tmp_path / "durable"
     ledger_root.mkdir()
     first = run_governed_f1_m9_scoped_owner_productive_runtime_apply_start_continuation_v1(
@@ -108,7 +109,9 @@ def test_apply_start_idempotent_replay_after_durable_apply(tmp_path: Path) -> No
     assert second.bound_seam_record.get("runtime_applied") is True
 
 
-def test_threshold_enforcement_closure_still_reachable_after_apply_start(tmp_path: Path) -> None:
+def test_threshold_enforcement_closure_still_reachable_after_apply_start(
+    tmp_path: Path, signed_f1_m9
+) -> None:
     from src.governance.f1_m9_threshold_enforcement_to_trading_order_effect_closure_v1 import (
         STATUS_CLOSURE_COMPLETE,
         evaluate_f1_m9_threshold_enforcement_to_trading_order_effect_closure_v1,
@@ -150,3 +153,26 @@ def test_global_invariants_and_closure_proof() -> None:
     assert NUMERIC_MAX_AGE_DECIDED is False
     assert ENFORCEMENT_ENABLED is False
     assert prove_governed_f1_m9_scoped_owner_productive_runtime_apply_start_v1(repo_root=REPO_ROOT)
+
+
+def test_unsigned_start_and_unsigned_replay_stop_before_any_apply(tmp_path: Path) -> None:
+    from tests.governance._f1_m9_isolated_caller_v1 import isolated_caller
+
+    request = GovernedF1M9RuntimeApplyStartRequestV1(
+        apply_ledger_paths=_apply_ledger_paths(tmp_path),
+        threshold_ledger_paths=_threshold_ledger_paths(tmp_path),
+        repo_root=REPO_ROOT,
+        persist_durable_evidence=False,
+    )
+    run = run_governed_f1_m9_scoped_owner_productive_runtime_apply_start_continuation_v1
+    for attempt in range(2):
+        before = {p.name: p.read_bytes() for p in tmp_path.iterdir()}
+        result = run(request)
+        assert "F1_M9_CALLER_KEY_UNBOUND" in result.blocking_reasons
+        assert not result.productive_apply_occurred
+        assert not result.runtime_apply_started
+        assert result.bound_seam_record is None
+        assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == before
+        if attempt == 0:
+            with isolated_caller(tmp_path):
+                assert run(request).productive_apply_occurred

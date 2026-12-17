@@ -41,6 +41,8 @@ from src.trading.master_v2.canonical_volatility_numeric_max_age_policy_contract_
     NUMERIC_MAX_AGE_DECIDED,
 )
 
+from tests.governance._f1_m9_isolated_caller_v1 import signed_f1_m9 as signed_f1_m9
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -62,7 +64,7 @@ def _threshold_ledger_paths(tmp_path: Path) -> F1M9ThresholdValueAuthorizationLe
     )
 
 
-def test_threshold_value_ratification_continuation_complete(tmp_path: Path) -> None:
+def test_threshold_value_ratification_continuation_complete(tmp_path: Path, signed_f1_m9) -> None:
     result = run_governed_f1_m9_scoped_owner_threshold_value_ratification_continuation_v1(
         GovernedF1M9ThresholdValueRatificationRequestV1(
             apply_ledger_paths=_apply_ledger_paths(tmp_path),

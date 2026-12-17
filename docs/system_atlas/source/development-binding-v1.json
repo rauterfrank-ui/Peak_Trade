@@ -1754,7 +1754,7 @@
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "6672982cc0252991f59a6395ebbb8bc785488ec3fdbf0c0c84dfb344a7358054"
+      "sha256": "a4f3a28e5872820d756241b8a64883b06c22ee9d16614f61a4bc57da4f382676"
     },
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.md",
@@ -1799,7 +1799,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "c6821777d7e9089401d5f215e35faed9c9f871612fe98c03ce4a8f9533c8104e"
+      "sha256": "e66b833cecda83c8cd4872f342647f27fb9e0e2157fed0d5ae9358c23d0d31eb"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2054,7 +2054,7 @@
     {
       "path": "docs/system_atlas/policy_projection.py",
       "before_sha256": "b5ff5f54be5d0318df986e8569f233f8b09149822fe9c4e1f2fdaa922f2163ac",
-      "sha256": "8608ac6943e6a6070d12a7bcd76e2550a27460262dab571e5633444eb27f0a8d"
+      "sha256": "813f45dcbbbdeb017931565a6cbe899e5e2c7583845532b2bb5e3379f1e72ced"
     },
     {
       "path": "docs/system_atlas/source/current-files.jsonl.gz",
@@ -3934,7 +3934,7 @@
     {
       "path": "src/governance/f1_m9_productive_apply_ledger_v1.py",
       "before_sha256": "a96f774a66d6831bc69e5af85701feefee2792e837f1f8fef552dc7a7e94482e",
-      "sha256": "07586d8a882f8138fc130ca8c84f950a233f545f43642a57adfad4a8677900f3"
+      "sha256": "5bdc71a6fe44ec20d21240f66bb37d87705e8c0b03faaf7f3203e291ea34daf8"
     },
     {
       "path": "src/governance/f1_m9_productive_runtime_threshold_consumer_wiring_v1.py",
@@ -3944,7 +3944,7 @@
     {
       "path": "src/governance/f1_m9_scoped_owner_apply_authority_v1.py",
       "before_sha256": "bbd03f7f131201c68e5a0d4e065b2f92428d34ca4d4c2cda486c81570181289b",
-      "sha256": "2597c46392bba00f964ae8fa0833ea4ac194fa59356e2a4e363acebe70c9b96c"
+      "sha256": "87c5899ee650791ef06b50dcfdbe25c5ab9cd160a31732c9678bf27cfcd38d70"
     },
     {
       "path": "src/governance/f1_m9_threshold_enforcement_to_trading_order_effect_closure_v1.py",
@@ -5095,6 +5095,11 @@
       "path": "src/ops/full_core_live_path_composition_root_v1/current_productive_exact_object_flatten_plan_v1.py",
       "before_sha256": "7f238b8811935187eb260f4778945f33a3b0486ee18109bafd05535852421128",
       "sha256": "6049f16aed82d20c322bc8cfd41a3973726b2f8e0e0136d8f53b53609b692258"
+    },
+    {
+      "path": "src/ops/full_core_live_path_composition_root_v1/current_productive_f1_m9_canonical_durable_bootstrap_v1.py",
+      "before_sha256": "114842ba1ddc441db0601ed8241ccae7dfe8e3a74c5b600a61bdddfb8c0287a9",
+      "sha256": "e522c968439d40dbb48500b55c9d401802f4ea3cbe7ba742fa32a7b5ab21c3c5"
     },
     {
       "path": "src/ops/full_core_live_path_composition_root_v1/current_productive_future_identity_semantics_v1.py",
@@ -7022,6 +7027,11 @@
       "sha256": "b0ae72442648307b79ce2e3b506adf0ed57d9644d88e8cd26121f779409e6c62"
     },
     {
+      "path": "tests/governance/_f1_m9_isolated_caller_v1.py",
+      "before_sha256": null,
+      "sha256": "5bf43d01ec1ff44246ed0e160608d5bd30818da55e881cfb3af4c709ce67fc7b"
+    },
+    {
       "path": "tests/governance/promotion_loop/test_backtest_lineage_ref_producer_v1.py",
       "before_sha256": "20ec868dc31a983d22717ed960f1dde34d98b2dabc54e7e48aea0bedabe00711",
       "sha256": "83163e9582e39d70c3b85f41d7bb16227ae16e2c35fb60394bcb1a42d1462831"
@@ -7137,19 +7147,34 @@
       "sha256": "a77529013afcf756040f4f99090d9181f802e5256a9fa47ab2b1f016e2096e91"
     },
     {
+      "path": "tests/governance/test_f1_m9_post_real_campaign_productive_handoff_bounded_completion_v1.py",
+      "before_sha256": "7a519e510c80d8477e5e02f88c10710398832fc117086f4819301b44e9822fa8",
+      "sha256": "b226a9d14a5c97fdf8a3dffbf050ac83a3fdf9c6802acc301c0d0447612148c6"
+    },
+    {
       "path": "tests/governance/test_f1_m9_productive_apply_execution_boundary_v1.py",
       "before_sha256": "7714cc9b4e5364b1bca61c9005dc3f0514b178e6fbf9ebf5914002590e344fa8",
       "sha256": "818035e204b92b7be467d0c5d4811025ddec30503637b10907c7bcdb2af291e7"
     },
     {
+      "path": "tests/governance/test_f1_m9_real_productive_apply_governed_preparation_v1.py",
+      "before_sha256": "01e1ab2591c4ae8a854084716e7918a568b818e9b223b64b326339e46d2ed766",
+      "sha256": "9bb4139f1a290d7c887187d15026d05b09e9d411e614cd4fd7fcd4b452f3ee9a"
+    },
+    {
       "path": "tests/governance/test_f1_m9_scoped_owner_apply_authority_v1.py",
       "before_sha256": "0ee754175c435210baa49c8201e6e902ad5b3c4afb9eee96f691dccb410b0d18",
-      "sha256": "661d20b7e05502e6aa5bfa0dea5a9ef45cfd48c44b3ed8ad3b9b1039be1e6b95"
+      "sha256": "c5d5d06d6000f08e64c9cb0d947e360a26b18b57319f49b11cc55caec25e9853"
     },
     {
       "path": "tests/governance/test_f1_m9_scoped_owner_threshold_value_authority_v1.py",
       "before_sha256": "751eba473b06a281df3838e094212f45535a999cc8f3a32540595a3c2a5ca135",
       "sha256": "16522c20ba7772633e8e3fce264813c0dc7a0a3530db515342317516f1124dd6"
+    },
+    {
+      "path": "tests/governance/test_f1_m9_threshold_enforcement_to_trading_order_effect_closure_v1.py",
+      "before_sha256": "fe9359351a34c463ebd34189d6cd3289b00abf717eddc870dbf70b4740bbdf64",
+      "sha256": "0dd3e5b759bd721ee89b9d789f0b224bb99b9b15db4fc98da51670314ce3b8d8"
     },
     {
       "path": "tests/governance/test_ghv_geometry_bridge_retirement_and_ddo_dynamic_scope_v1.py",
@@ -7169,12 +7194,22 @@
     {
       "path": "tests/governance/test_governed_f1_m9_productive_runtime_threshold_consumer_wiring_real_mechanical_continuation_v1.py",
       "before_sha256": "2bee373160c04b30c482c1cec8162106eff61d8b17942fa9571139f5e5009860",
-      "sha256": "6ae03bd5acec39d55d829c80997d8bb0342886d8b53a1c74d8df5af474027dfb"
+      "sha256": "ff229352f80ed6d7f2d317da4ffdd342759933b57bbb626cc7021f7ddf561526"
     },
     {
       "path": "tests/governance/test_governed_f1_m9_scoped_owner_apply_execution_real_mechanical_continuation_v1.py",
       "before_sha256": "deb2dd302c2916e2655de44fad3955c8db30781244834c2084318809c2dbf381",
       "sha256": "7a53bc59090d20a7bfa27d42f8217fbdf2f939d3c131418843689d2147460dda"
+    },
+    {
+      "path": "tests/governance/test_governed_f1_m9_scoped_owner_productive_runtime_apply_start_real_mechanical_continuation_v1.py",
+      "before_sha256": "fd52d0d6827d8b1e115690adf57921515714e847a038e728636b6c64be2dd915",
+      "sha256": "f419e62cb5d7ab423c50312da3b5f816de5e0fdec0adc67f97a2be4946c408ca"
+    },
+    {
+      "path": "tests/governance/test_governed_f1_m9_scoped_owner_threshold_value_ratification_real_mechanical_continuation_v1.py",
+      "before_sha256": "1a5833f857c469b62cf5d667da7d920aa634d50ecbf85797892f2bb29bc76f2f",
+      "sha256": "2109574808205262d656d82ef13bc61d6f37c06d3727a5029dd8e838f7e3e552"
     },
     {
       "path": "tests/governance/test_governed_m4_m8_evidence_return_to_meta_learning_optimization_feedback_real_mechanical_continuation_v1.py",
@@ -7632,6 +7667,11 @@
       "sha256": "9df00c5a5b228d43af6dd9d3ec815497d483eb7acd9f423132a7752ed71fe5bf"
     },
     {
+      "path": "tests/ops/_current_productive_f1_m9_durable_seam_fixture_v1.py",
+      "before_sha256": "77c889a53dea1b4c9c048c61708541f182198284a0a565283dbc087669eaa00c",
+      "sha256": "01a6ac889d123ce17f1ad24f6d6aa7355561f94afdf8c66a9ccd09a69638dd92"
+    },
+    {
       "path": "tests/ops/_current_productive_natural_mv2_dp_enter_fixture_v1.py",
       "before_sha256": "b8a3e0b178cc14089718c53e902bb16cfc0a2e5d2f353a6c0993b13132cfdf7c",
       "sha256": "7989d2883fbfce4bc0873b9bb4096f8388c58ac2c09829b3ca633d2ca7a098d7"
@@ -7684,7 +7724,7 @@
     {
       "path": "tests/ops/conftest.py",
       "before_sha256": "f07b06b59fdcc603c6d71e5cd9b93e5708fea6cd7cc3f1c9a85c09bec839ef80",
-      "sha256": "17f7fd0fcce776ec8330c5416a03265285bf6d323511e5f5c313a6cd48e83999"
+      "sha256": "cf4813ac3078da6212fefe34bbe5712927a711d6d05fb466c1caf70ecf4399f2"
     },
     {
       "path": "tests/ops/full_core_live_path_composition_root_v1/test_golden_happy_fresh_c1_dynamic_get_cache_repair_v1.py",
@@ -8137,6 +8177,11 @@
       "sha256": "4b6b278feeb1cbca6a8d8fe2b3fdb1730554d8ca4c50a3e034be6502bb97223f"
     },
     {
+      "path": "tests/ops/test_current_productive_f1_m9_clean_checkout_bootstrap_v1.py",
+      "before_sha256": "094001a304ef086d7563f39c08d576b009ce8da63f7d474b932bd968fdbd7155",
+      "sha256": "fc75cb6f7bc0361cfc38d42928a1f274776286847e6bba9f83b34440ad7306f8"
+    },
+    {
       "path": "tests/ops/test_current_productive_f1_m9_seam_master_v2_cold_start_restart_v1.py",
       "before_sha256": "b3269b64e6a70ed1ef79458aeec2e39f17013adb31dbe1c5e253689ec4051e97",
       "sha256": "76912d134337b27c907fc4bfb622cc6cc3f4edf5d456bb474df1cad3a30f88e2"
@@ -8155,6 +8200,11 @@
       "path": "tests/ops/test_current_productive_k1_runtime_binding_to_one_shot_actual_venue_post_pre_live_boundary_v1.py",
       "before_sha256": "5e46b0328de6eff0a6cffc1408d742cbf176d48d6bd82720524a8dbbb04fea62",
       "sha256": "11b67f2ea2892a637f16cff901ffe1a647d31bef5ce5228a7afcb932ca57eeb9"
+    },
+    {
+      "path": "tests/ops/test_current_productive_m01_f1_m9_g17_production_closure_v1.py",
+      "before_sha256": "dc60019bd17be27a41dfd272fec59e2a4ebf449b8e4323eeecfd11e9e5f7dd15",
+      "sha256": "05cbebdd169039e78cd4f7830434d11f0e7f00d9ffac16656899a2e911765fd8"
     },
     {
       "path": "tests/ops/test_current_productive_master_v2_ddo_learning_capture_join_v1.py",
@@ -8494,7 +8544,7 @@
     {
       "path": "tests/ops/test_f1_m9_applied_offline_replay_v1.py",
       "before_sha256": null,
-      "sha256": "b6fa1417ea1d74fdfbda5877060a98893dc9c29e0b102bdf89f6d85edf77be9e"
+      "sha256": "cfffcd097aa6a458e808daf3aff98eb808bf5b4c5eece3962899163b21224a0f"
     },
     {
       "path": "tests/ops/test_f1_m9_applied_replay_market_outcome_v1.py",
@@ -8579,7 +8629,7 @@
     {
       "path": "tests/ops/test_full_core_current_productive_oneshot_sidestate_confirmation_cursor_join_v1.py",
       "before_sha256": "ac4b6b059d65519bafdbd7c7f6cf3cd2acaf26b4514e4299d36a387ad45aba44",
-      "sha256": "42bf354e37854c99a629d1544ff0d7f9918581776e5cd06b2adc0526ecbcb4a4"
+      "sha256": "954d4dbadc9c145969296677fff7dc2140cfddd0ded74e3ae30c8344e88acea6"
     },
     {
       "path": "tests/ops/test_full_core_current_productive_pre_external_closure_v1.py",

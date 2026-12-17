@@ -535,3 +535,160 @@ def test_execution_proof_does_not_replace_foreign_staging_file(
     assert not staging.exists()
     assert paths.revocation_ledger_path.read_bytes() == b""
     assert len(paths.apply_ledger_path.read_bytes().splitlines()) == 1
+
+
+def _bound_owner(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Simulate the independent Owner decision, never the caller verifier.
+    from types import SimpleNamespace
+    from src.governance import f1_m9_scoped_owner_apply_authority_v1 as owner
+
+    monkeypatch.setattr(
+        owner,
+        "evaluate_real_productive_apply_with_runtime_apply_start_precedence_v1",
+        lambda **kwargs: SimpleNamespace(apply_permitted=True),
+    )
+
+
+def test_owner_decision_alone_cannot_identify_the_caller(tmp_path, monkeypatch):
+    _bound_owner(monkeypatch)
+    request = _isolated_request(tmp_path)
+    result = evaluate_f1_m9_scoped_owner_productive_apply_v1(request)
+    assert not result.productive_apply_authorized
+    assert result.configuration_after_apply is None
+    assert result.reason_codes == ("F1_M9_CALLER_KEY_UNBOUND",)
+    assert not request.ledger_paths.apply_ledger_path.exists()
+
+
+def test_unscoped_append_cannot_create_an_apply_record(tmp_path):
+    from src.governance import f1_m9_productive_apply_ledger_v1 as ledger
+
+    target = tmp_path / "direct.jsonl"
+    with pytest.raises(ledger.ProductiveApplyLedgerError, match="SCOPED_OWNER_APPLY_REQUIRED"):
+        ledger.append_apply_ledger_entry_v1(
+            apply_ledger_path=target,
+            owner_apply_authorization_record_digest="a" * 64,
+            configuration_digest="b" * 64,
+            authorization_digest="c" * 64,
+            ingress_digest="d" * 64,
+            applied_at="2026-01-01T00:00:00Z",
+        )
+    assert not target.exists()
+
+
+def test_fresh_signature_for_each_apply_and_replay(tmp_path, monkeypatch):
+    import json
+    from nacl.signing import SigningKey
+    from src.governance import f1_m9_scoped_owner_apply_authority_v1 as owner
+
+    _bound_owner(monkeypatch)
+    request = _isolated_request(tmp_path)
+    target = request.ledger_paths.apply_ledger_path
+    key = SigningKey.generate()
+    foreign = SigningKey.generate()
+    monkeypatch.setattr(owner, "_CALLER_VERIFY_KEY", bytes(key.verify_key))
+    evaluate = evaluate_f1_m9_scoped_owner_productive_apply_v1
+    assert evaluate(request).reason_codes == ("F1_M9_CALLER_PROOF_REQUIRED",)
+    messages = []
+
+    def sign(body):
+        payload = json.loads(body)
+        assert payload["purpose"] == "peaktrade.f1_m9.authorized_productive_apply.v1"
+        assert (
+            payload["owner_apply"]
+            == request.owner_apply_input.owner_apply_authorization_record_digest
+        )
+        assert payload["configuration"] == request.configuration.configuration_digest
+        assert payload["registry"] == request.registry_digest
+        assert payload["apply"] == str(target.resolve())
+        assert payload["revocation"] == str(request.ledger_paths.revocation_ledger_path.resolve())
+        messages.append(body)
+        return key.sign(body).signature
+
+    def fail(body):
+        raise RuntimeError("offline")
+
+    for respond in (
+        fail,
+        lambda body: None,
+        lambda body: b"",
+        lambda body: foreign.sign(body).signature,
+        lambda body: key.sign(body + b"other").signature,
+    ):
+        with owner.f1_m9_caller_v1(respond):
+            assert evaluate(request).reason_codes == ("F1_M9_CALLER_PROOF_INVALID",)
+        assert not target.exists()
+    with owner.f1_m9_caller_v1(sign):
+        first = evaluate(request)
+        assert first.productive_apply_authorized
+        original = target.read_bytes()
+        captured = key.sign(messages[0]).signature
+        with owner.f1_m9_caller_v1(lambda body: captured):
+            denied = evaluate(request)
+            assert not denied.productive_apply_authorized
+            assert denied.configuration_after_apply is None
+            assert denied.reason_codes == ("F1_M9_CALLER_PROOF_INVALID",)
+        replay = evaluate(request)
+        assert replay.apply_ledger_entry_digest == first.apply_ledger_entry_digest
+        assert replay.productive_apply_authorized
+    assert len(messages) == 2
+    assert json.loads(messages[0])["nonce"] != json.loads(messages[1])["nonce"]
+    assert evaluate(request).reason_codes == ("F1_M9_CALLER_PROOF_REQUIRED",)
+    assert target.read_bytes() == original
+
+
+def test_caller_cannot_redirect_target_during_signature(tmp_path, monkeypatch):
+    from nacl.signing import SigningKey
+    from src.governance import f1_m9_scoped_owner_apply_authority_v1 as owner
+
+    _bound_owner(monkeypatch)
+    request = _isolated_request(tmp_path)
+    target = request.ledger_paths.apply_ledger_path
+    other = tmp_path / "other.jsonl"
+    key = SigningKey.generate()
+    monkeypatch.setattr(owner, "_CALLER_VERIFY_KEY", bytes(key.verify_key))
+
+    def redirect(body):
+        target.symlink_to(other)
+        return key.sign(body).signature
+
+    with owner.f1_m9_caller_v1(redirect):
+        result = evaluate_f1_m9_scoped_owner_productive_apply_v1(request)
+    assert result.reason_codes == ("F1_M9_CALLER_CONTEXT_CHANGED",)
+    assert not other.exists()
+
+
+def test_revocation_during_signing_prevents_apply(tmp_path, monkeypatch):
+    from nacl.signing import SigningKey
+    from src.governance import f1_m9_scoped_owner_apply_authority_v1 as owner
+
+    _bound_owner(monkeypatch)
+    request = _isolated_request(tmp_path)
+    key = SigningKey.generate()
+    monkeypatch.setattr(owner, "_CALLER_VERIFY_KEY", bytes(key.verify_key))
+
+    def revoke(body):
+        record = request.owner_apply_input.owner_apply_authorization_record
+        append_revocation_ledger_entry_v1(
+            revocation_ledger_path=request.ledger_paths.revocation_ledger_path,
+            owner_apply_authorization_record_digest=record[
+                "owner_apply_authorization_record_digest"
+            ],
+            configuration_digest=record["configuration_digest"],
+            reason="operator_revoke",
+            operator_reference="test",
+            revoked_at=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        )
+        return key.sign(body).signature
+
+    with owner.f1_m9_caller_v1(revoke):
+        result = evaluate_f1_m9_scoped_owner_productive_apply_v1(request)
+    assert result.reason_codes == ("owner_apply_authorization_revoked",)
+    assert not request.ledger_paths.apply_ledger_path.exists()
+
+
+def test_proof_cannot_write_outside_temporary_workspace(tmp_path, monkeypatch):
+    request = _isolated_request(tmp_path)
+    monkeypatch.setattr("tempfile.gettempdir", lambda: str(tmp_path / "different"))
+    result = evaluate_f1_m9_scoped_owner_productive_apply_v1(request, execution_proof=True)
+    assert result.reason_codes == ("EXECUTION_PROOF_REQUIRES_ISOLATED_APPLY_LEDGER",)
+    assert not request.ledger_paths.apply_ledger_path.exists()
