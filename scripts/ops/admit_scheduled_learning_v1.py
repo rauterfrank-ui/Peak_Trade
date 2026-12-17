@@ -565,6 +565,18 @@ def _series(revision, run_id, *, research=False):
             except Exception as exc:
                 comparison = dict(status="UNAVAILABLE", reason=host.reason(exc))
             slots["1"][0]["rank_comparison"] = comparison
+    # Keep technical diagnostics separate even when there is no economic outcome.
+    for slot in (2, 5):
+        if not slots.get(str(slot)):
+            continue
+        try:
+            from scripts.ops.paper_clock_feedback_v1 import supplement as clock_feedback
+
+            feedback = clock_feedback(BASE, STORE, APPROVAL, run, slot, research=research)
+        except Exception as exc:
+            feedback = dict(status="UNAVAILABLE", reason=host.reason(exc))
+        if feedback:
+            slots[str(slot)][0]["market_delivery"] = feedback
     return slots
 
 
@@ -651,6 +663,8 @@ def poll(revision, *, completed=None, research=False):
                 rows
                 and all(
                     r.get("rejection_feedback", {}).get("status") != "UNAVAILABLE"
+                    and r.get("market_delivery", {}).get("status")
+                    not in ("UNAVAILABLE", "WAIT_FOR_CAPTURE")
                     and r["status"]
                     in (
                         "RESEARCH_VERIFIED",

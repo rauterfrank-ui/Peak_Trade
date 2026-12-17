@@ -13,7 +13,7 @@ from src.ops.nonlive_write_paths_v1 import require_nonlive_write_paths_v1
 MISMATCH = "ZKP_PAPER_G17_AND_C1_CLOCK_MISMATCH"
 
 
-def clocks(folder, label):
+def clocks(folder, label, *, original=None):
     """Use only the original responses. Exchange events and local receipt times differ."""
     raw = (folder / "receipts.json").read_bytes()
     receipts = json.loads(raw)
@@ -23,7 +23,7 @@ def clocks(folder, label):
         path = folder / (key + ".json")
         if (
             path.resolve() != path
-            or record["file"] != str(path)
+            or record["file"] != str((original or folder) / path.name)
             or record["pretrade_decision_id"] != label + ":" + key
         ):
             raise ValueError("PAPER_CLOCK_FOREIGN_RECEIPT")
@@ -61,30 +61,56 @@ def diagnosis(root, config, folder, reason, known):
     return record
 
 
+def safe_reason(exc, fallback):
+    code = str(exc)
+    if code in {
+        MISMATCH,
+        "ZKP_PAPER_FUNDING_CLOCK_OR_BOUNDS_INVALID",
+        "ZKP_PAPER_FINALIZED_TRADE_C1_REQUIRED",
+        "PAPER_FUNDING_GENERATION_ENDED",
+        "PAPER_CLOCK_NO_TIME_FOR_PACKET",
+        "PAPER_CLOCK_WINDOW_CLOSED",
+        "PAPER_CLOCK_REGRESSION",
+        "PAPER_CLOCK_PAIR_REGRESSED",
+        "PAPER_CLOCK_PACKET_EXPIRED",
+        "RANKED_SLOT_CAP23_OUTSIDE_SELECTION_WINDOW",
+        "SLOT2_OPENING_TERMS_OR_CLOCK",
+        "SLOT5_OPENING_TERMS_OR_CLOCK",
+        "PAPER_CLOCK_PACKET_CHANGED",
+        "PAPER_CLOCK_ALREADY_OBSERVED",
+    }:
+        return code
+    return fallback
+
+
 def initial_packet(capture, policy, root, config, *, retry=None):
     folder = root.with_name(root.name + "-inputs")
     try:
         return capture(policy, label=root.name + ":0", output=folder)
     except (ValueError, RuntimeError, OSError, KeyError, TypeError) as exc:
         # Never persist raw exceptions, subprocess output, headers or account data.
-        code = str(exc)
-        reason = (
-            code
-            if code
-            in {
-                MISMATCH,
-                "ZKP_PAPER_FUNDING_CLOCK_OR_BOUNDS_INVALID",
-                "ZKP_PAPER_FINALIZED_TRADE_C1_REQUIRED",
-                "PAPER_FUNDING_GENERATION_ENDED",
-            }
-            else "PAPER_INITIAL_PACKET_REJECTED"
-        )
+        reason = safe_reason(exc, "PAPER_INITIAL_PACKET_REJECTED")
         target = root.with_name(root.name + "-prestart") / "rejection.json"
         require_nonlive_write_paths_v1(target)
         event = diagnosis(root, config, folder, reason, time())
         immutable_json_v1(target, event)
         if reason == MISMATCH and retry is not None and rollover(event):
-            return retry(folder, event)
+            try:
+                return retry(folder, event)
+            except (ValueError, RuntimeError, OSError, KeyError, TypeError) as failure:
+                if not (target.parent / "refresh.json").exists():
+                    stopped = target.parent / "stopped.json"
+                    require_nonlive_write_paths_v1(stopped)
+                    immutable_json_v1(
+                        stopped,
+                        dict(
+                            reason=safe_reason(failure, "PAPER_CLOCK_REFRESH_REJECTED"),
+                            known_at=time(),
+                            prior=event["receipts_sha256"],
+                            authority="NONE",
+                        ),
+                    )
+                raise
         raise
 
 
@@ -276,7 +302,7 @@ def refresh(folder, event, *, root, config, policy, slot, deadline, admission, f
             raise ValueError("PAPER_CLOCK_PAIR_REGRESSED")
         _guard(root, admission, deadline)
     except (ValueError, RuntimeError, OSError, KeyError, TypeError) as exc:
-        reason = MISMATCH if str(exc) == MISMATCH else "PAPER_CLOCK_REFRESH_REJECTED"
+        reason = safe_reason(exc, "PAPER_CLOCK_REFRESH_REJECTED")
         immutable_json_v1(
             evidence / "refresh.json", diagnosis(root, config, folder, reason, time())
         )

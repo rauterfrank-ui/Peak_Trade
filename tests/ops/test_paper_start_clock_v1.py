@@ -97,7 +97,13 @@ def test_real_market_recheck(tmp_path, monkeypatch, lane, issue):
     from tests.ops import test_zkp_lane1_paper_opening_v1 as markets
     from tests.ops.test_slot5_paper_v1 import _matched_slots
 
-    root = tmp_path.resolve() / "clock-session"
+    from scripts.ops import paper_clock_feedback_v1 as feedback
+    from scripts.ops.scheduled_test_slots_v1.journal import Run
+
+    source = Run(91, "a" * 40, 100, 1)
+    base = tmp_path.resolve()
+    root = base / "receiver" / source.session(lane)
+    root.parent.mkdir()
     folder = root.with_name(root.name + "-inputs")
     folder.mkdir()
     slot = _matched_slots()[lane == 5]
@@ -105,6 +111,8 @@ def test_real_market_recheck(tmp_path, monkeypatch, lane, issue):
     cfg = dict(
         config(lane),
         session_id=root.name,
+        authority="NONE",
+        native_instrument_id=slot.native_id,
         paper_account_opening={owner.PIN: {}, five.RECEIPTS: "pin"},
     )
     obs, policy, now = markets._observations(slot=slot)
@@ -141,6 +149,11 @@ def test_real_market_recheck(tmp_path, monkeypatch, lane, issue):
             assert not auth_required and key != "funding"
             requests.append(key)
             rec, raw = receipt(obs[key], key, issue == "still_split")
+            from datetime import datetime, timezone
+
+            rec = replace(
+                rec, acquired_at_utc=datetime.fromtimestamp(now, timezone.utc).isoformat()
+            )
             if issue == "foreign" and key == "mark":
                 rec = replace(rec, pretrade_decision_id="foreign:0:mark")
             self.raw_response_sink_v1(result=rec, body=raw)
@@ -179,11 +192,30 @@ def test_real_market_recheck(tmp_path, monkeypatch, lane, issue):
         assert market.g17_c1_open_unix == markets.C1
         assert owner._replay(root, cfg, slot, policy, now)[0] == market
         assert len(requests) == len(obs) - 1
-        evidence = root.parent / "clock-session-prestart"
+        evidence = root.with_name(root.name + "-prestart")
         assert (
             sha256((evidence / "rejected/receipts.json").read_bytes()).hexdigest()
             == json.loads((evidence / "rejection.json").read_bytes())["receipts_sha256"]
         )
+        profile = host.profile_path(root)
+        profile.parent.mkdir(parents=True)
+        profile.write_text(json.dumps(cfg))
+        binding = dict(
+            config=cfg, profile_digest=host.canonical_digest_v1(cfg), dispatch_at=now - 1
+        )
+        row = dict(state="RETURNED", updated=now + 1)
+        monkeypatch.setattr(feedback.history.review, "_snapshot", lambda *a: ({lane: row}, now + 5))
+        monkeypatch.setattr(feedback.history.review, "_binding", lambda *a: binding)
+        monkeypatch.setattr(host, "read_ranked_paper_slot_v1", lambda c: (None, slot))
+
+        def consume(research):
+            return feedback.supplement(base, base / "store", None, source, lane, research=research)
+
+        assert consume(False)["status"] == "TECHNICAL_ONLY"
+        assert consume(True)["outcome"] == "PAIR_VALIDATED"
+        (folder / "book.json").write_bytes(b"{}")
+        with pytest.raises(ValueError):
+            consume(True)
     else:
         with pytest.raises(ValueError):
             run()
