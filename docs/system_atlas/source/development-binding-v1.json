@@ -1864,7 +1864,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "8f6bc08e628512dfa7cd721fa5c8106bdeb0bc0f2e60527d8e47da17e318eb26"
+      "sha256": "ed83774427ecdb0d7b4c33ef3ffc7b50c0bee143cac1035914d1480e62b95f8c"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -3255,6 +3255,11 @@
       "path": "scripts/ops/scheduled_test_slots_v1/paper5_prestart.py",
       "before_sha256": null,
       "sha256": "3174e8f9b516df08af99507527470e2843a4be6c77b98553cc788664763bc108"
+    },
+    {
+      "path": "scripts/ops/scheduled_test_slots_v1/paper_clock_prestart.py",
+      "before_sha256": null,
+      "sha256": "0d05985ce41d3e7b6e9d20dc4eb1c0a43f050a34f1196aab5d743e42aa7320d0"
     },
     {
       "path": "scripts/ops/scheduled_test_slots_v1/shadow1_abort.py",
@@ -9290,6 +9295,11 @@
       "path": "tests/ops/test_p5_binding_context_development_delta_v1.py",
       "before_sha256": null,
       "sha256": "829f3d6db782eb2f22e6f450a62d71e4d312a9b2cd81486dc2dc0ba7d5e70c09"
+    },
+    {
+      "path": "tests/ops/test_paper_clock_prestart_v1.py",
+      "before_sha256": null,
+      "sha256": "919217fd1d2a8fbc25669c48daff7233214b997b8205e91737790484d1ba4c68"
     },
     {
       "path": "tests/ops/test_paper_market_supply_v1.py",
