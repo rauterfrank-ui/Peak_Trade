@@ -1487,6 +1487,11 @@
       "sha256": "eabb2b68bc194774e4c2b86ee86b6a706177f55e37a06f9a0f4e1c85278536fe"
     },
     {
+      "path": "docs/ops/specs/DOUBLE_PLAY_INDIVIDUAL_ECONOMICS_V1.md",
+      "before_sha256": null,
+      "sha256": "ea3b841d8893d6fe4a059ae58233344793f1a6121c8ab8d37d51ffa1f848e07e"
+    },
+    {
       "path": "docs/ops/specs/DOUBLE_PLAY_MARKET_FLOW_V1.md",
       "before_sha256": null,
       "sha256": "c03a6b00fa281b5be3464308822ccffd9e5e1044b64ee6b9ef8aea9da78787a7"
@@ -1794,7 +1799,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "7764e520664452cef776adccd1b96d07959b6ebd6337331c37121a2379f0381b"
+      "sha256": "99f8c8f0c0008ae7379604e6d91a5e2205367907032e5d83f3dc865bb302cff1"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2595,6 +2600,11 @@
       "path": "scripts/ops/prepare_double_play_full_cycle_v1.py",
       "before_sha256": null,
       "sha256": "32b0b8fa7e04a771c965773e883242698f7417f827d4441bbea2aa214bb65306"
+    },
+    {
+      "path": "scripts/ops/prepare_double_play_individual_economics_v1.py",
+      "before_sha256": null,
+      "sha256": "aaf4fd23226d34a943f10ec5e9f347f9220c613e396d5765b2045b5f2e937993"
     },
     {
       "path": "scripts/ops/prepare_double_play_market_flow_v1.py",
@@ -3600,6 +3610,11 @@
       "path": "src/experiments/double_play_full_cycle_v1.py",
       "before_sha256": null,
       "sha256": "a3238b7a4bc907256bab23ab947bf2683fddab5e91f1941b3376474f46a93ea7"
+    },
+    {
+      "path": "src/experiments/double_play_individual_economics_v1.py",
+      "before_sha256": null,
+      "sha256": "79731c2697bf0246ad601ee5d3326f98f387bd747bcb003df08dc45e08dabdfd"
     },
     {
       "path": "src/experiments/double_play_market_flow_v1.py",
@@ -8325,6 +8340,11 @@
       "path": "tests/ops/test_double_play_full_cycle_v1.py",
       "before_sha256": null,
       "sha256": "1652181f2568654f17a96f96e2a3a8b9d5db8c7c6d2a6002289f6c331047a4ea"
+    },
+    {
+      "path": "tests/ops/test_double_play_individual_economics_v1.py",
+      "before_sha256": null,
+      "sha256": "77ecea97c48b9f603e220483b00a6a8fb1aa0650254bfa5d55d6d3d283a57e32"
     },
     {
       "path": "tests/ops/test_double_play_market_flow_v1.py",
