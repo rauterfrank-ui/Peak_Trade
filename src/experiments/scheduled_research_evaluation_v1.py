@@ -5,6 +5,7 @@ grid becomes available only after the search. No production or economic authorit
 """
 
 from itertools import combinations
+import math
 import re
 
 import pandas as pd
@@ -42,6 +43,7 @@ def _returns(run):
         and values.index[-1] == core._utc(run["period_end"])
         and values.index.is_monotonic_increasing
         and (values > 0).all()
+        and all(math.isfinite(x) for x in values)
         and len(values) == run["return_observations"] + 1,
         "EQUITY",
     )
@@ -62,6 +64,17 @@ def _splits(measured):
         ),
         "SPLIT_OVERLAP",
     )
+    full = _returns(runs["full"])
+    joined = []
+    for run in runs.values():
+        rets = _returns(run)
+        if run["split"] != "full":
+            joined.extend(rets.index)
+        std = rets.std(ddof=1)
+        expected = float(rets.mean() / std) if std else 0.0
+        score = run["statistics"]["sharpe"]
+        core._require(score["status"] == "COMPUTED" and score["value"] == expected, "SPLIT_SHARPE")
+    core._require(sorted(joined) == list(full.index), "SPLIT_COVERAGE")
     metrics = {}
     for run in pieces:
         core._require(
@@ -88,6 +101,7 @@ def _additional_suite(unit, measured, points, stamp):
         original["robustness_policy_digest"] == sl04.derive_robustness_policy_digest_v1(policy),
         "ROBUSTNESS_POLICY",
     )
+    sl04.validate_canonical_robustness_evidence_v1(original)
     runs, metrics = _splits(measured)
     full = runs["full"]
     values = _returns(full).tolist()
@@ -97,7 +111,18 @@ def _additional_suite(unit, measured, points, stamp):
         if full["statistics"][name]["status"] == "COMPUTED"
     }
     dimensions.update(max_dd=sl04._max_dd(values), sample_size=len(values))
-    observations = dict(returns=values, split_metrics=metrics, metrics=dimensions)
+    core._require(
+        original["experiment_id"] == measured["experiment_id"]
+        and original["observations"]["returns"] == values
+        and original["observations"]["split_metrics"] == metrics,
+        "ROBUSTNESS_MEASUREMENT",
+    )
+    observations = dict(
+        returns=values,
+        split_metrics=metrics,
+        metrics=dimensions,
+        rolling_holdout_returns=_returns(runs["holdout"]).tolist(),
+    )
     # These are independently executed splits, not slices of a full equity curve.
     # No training trade can overlap holdout. Leave the entire validation interval
     # unused between the two runs for the embargo contrast (fixed parameters).
@@ -109,10 +134,16 @@ def _additional_suite(unit, measured, points, stamp):
             sample_size=min(train["sample_size"], test["sample_size"]),
         )
         if runs["validation"]["return_observations"] > 0:
-            observations["embargo"] = separated
-        observations["purged_split"] = separated
+            observations["embargo"] = dict(
+                separated, embargo_bars=runs["validation"]["return_observations"]
+            )
+        observations["purged_split"] = dict(separated, purge_bars=0, disjoint_runs=True)
     if len(points) > 1:
-        observations["parameter_sensitivity"] = dict(points=points)
+        center = next(
+            p for p in points if p["fast_window"] == measured["parameters"]["fast_window"]
+        )
+        core._require(center["sharpe"] == dimensions.get("sharpe"), "PARAMETER_CENTER")
+        observations["parameter_sensitivity"] = dict(center=center, points=points)
     original = sl04.canonical_record_payload(original)
     request = sl04.CanonicalRobustnessSuiteRequestV1(
         **{

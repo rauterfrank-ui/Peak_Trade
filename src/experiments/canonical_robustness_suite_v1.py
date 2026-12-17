@@ -12,10 +12,13 @@ treated as PASS.
 
 from __future__ import annotations
 
+import json
 import logging
 import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
+from datetime import datetime
+from functools import lru_cache
 from types import MappingProxyType
 from typing import Any, Final, Mapping, Sequence
 
@@ -44,10 +47,12 @@ from src.experiments.stress_tests import (
 )
 from src.meta.learning_loop.contract_safety_v1 import (
     compute_content_sha256,
+    deterministic_json_dumps,
     is_valid_sha256_hex,
 )
 
 SCHEMA_VERSION: Final[str] = "canonical_robustness_suite_v1"
+EVALUATION_REVISION: Final[str] = "sl04.i20.v1"
 ROBUSTNESS_DOMAIN: Final[str] = "peak_trade.canonical_robustness_suite.v1"
 DIGEST_ALGORITHM: Final[str] = "sha256"
 RECORD_COMPLETENESS_COMPLETE: Final[str] = "COMPLETE"
@@ -308,6 +313,7 @@ def derive_robustness_suite_identity_v1(
     observations_digest: str,
     seed: int,
     metric_definition_version: str,
+    evaluation_revision: str | None = EVALUATION_REVISION,
 ) -> str:
     envelope = {
         "digest_algorithm": DIGEST_ALGORITHM,
@@ -323,11 +329,19 @@ def derive_robustness_suite_identity_v1(
         },
         "schema_version": SCHEMA_VERSION,
     }
+    if evaluation_revision is not None:
+        envelope["payload"]["evaluation_revision"] = evaluation_revision
     return compute_content_sha256(envelope)
 
 
 def build_canonical_robustness_evidence_v1(
     request: CanonicalRobustnessSuiteRequestV1,
+) -> Mapping[str, Any]:
+    return _build_evidence(request, historical=False)
+
+
+def _build_evidence(
+    request: CanonicalRobustnessSuiteRequestV1, *, historical: bool
 ) -> Mapping[str, Any]:
     identity = _require_identity(request.experiment_identity)
     experiment_id = derive_experiment_id_v1(str(identity["identity_digest"]))
@@ -339,7 +353,7 @@ def build_canonical_robustness_evidence_v1(
             )
     if request.metric_definition_version != METRIC_DEFINITION_VERSION:
         raise RobustnessSuiteValidationError("metric_definition_version mismatch")
-    if identity.get("seed") != request.seed:
+    if type(request.seed) is not int or request.seed < 0 or identity.get("seed") != request.seed:
         raise RobustnessSuiteValidationError("seed must match experiment_identity.seed")
     created_at = _require_created_at(request.created_at)
     candidate_ref = _require_token("candidate_ref", request.candidate_ref)
@@ -349,6 +363,8 @@ def build_canonical_robustness_evidence_v1(
     _validate_policy(policy)
     policy_digest = derive_robustness_policy_digest_v1(policy)
     observations = _canonicalize_tree("observations", request.observations)
+    if not isinstance(observations, Mapping) or not isinstance(request.parameter_region, Mapping):
+        raise RobustnessSuiteValidationError("observations and parameter_region must be mappings")
     observations_digest = compute_content_sha256(
         {
             "digest_algorithm": DIGEST_ALGORITHM,
@@ -368,6 +384,7 @@ def build_canonical_robustness_evidence_v1(
         observations=observations,
         seed=request.seed,
         promotion_intent=promotion_intent,
+        historical=historical,
     )
     failed_gates = [item["test_id"] for item in test_results if item["status"] == STATUS_FAIL]
     dimensions = _evidence_dimensions(observations, policy)
@@ -379,6 +396,7 @@ def build_canonical_robustness_evidence_v1(
         observations_digest=observations_digest,
         seed=request.seed,
         metric_definition_version=request.metric_definition_version,
+        evaluation_revision=None if historical else EVALUATION_REVISION,
     )
     evidence = {
         "aggregate_status": aggregate_status,
@@ -443,12 +461,23 @@ def build_canonical_robustness_evidence_v1(
         "split_policy_ref": split_policy_ref,
         "test_results": test_results,
     }
+    if historical:
+        if aggregate_status != STATUS_FAIL or observations.get("split_metrics") != {}:
+            raise RobustnessSuiteValidationError(
+                "historical replay restricted to failed diagnostics"
+            )
+    else:
+        evidence.update(
+            evaluation_revision=EVALUATION_REVISION,
+            observations=observations,
+            robustness_policy=policy,
+        )
     evidence["integrity"] = {
         "content_sha256": compute_content_sha256(
             {key: value for key, value in evidence.items() if key != "integrity"}
         )
     }
-    validate_canonical_robustness_evidence_v1(evidence)
+    require_offline_permissions(evidence, "robustness_suite", RobustnessSuiteValidationError)
     frozen = _freeze(evidence)
     _LOGGER.info(
         "canonical_robustness_suite_v1 built identity=%s aggregate=%s failed_gates=%s",
@@ -500,6 +529,9 @@ def validate_canonical_robustness_evidence_v1(evidence: Mapping[str, Any]) -> No
         raise RobustnessSuiteValidationError("seed must match experiment_identity.seed")
     for field_name in _CORE_LOGIC_DIGEST_FIELDS:
         _require_sha256(field_name, identity.get(field_name))
+    _require_created_at(payload.get("created_at"))
+    for name, _ in _IDENTITY_REF_BINDINGS:
+        _bound_ref(name, payload.get(name), identity)
     test_results = payload.get("test_results")
     if not isinstance(test_results, list):
         raise RobustnessSuiteValidationError("test_results must be a list")
@@ -521,6 +553,27 @@ def validate_canonical_robustness_evidence_v1(evidence: Mapping[str, Any]) -> No
         raise RobustnessSuiteValidationError(
             "catalog is incomplete; silent omissions are forbidden"
         )
+    expected_failures = [item["test_id"] for item in test_results if item["status"] == STATUS_FAIL]
+    if payload.get("failed_gates") != expected_failures or [
+        item["test_id"] for item in test_results
+    ] != list(ALL_CATALOG_TESTS):
+        raise RobustnessSuiteValidationError("failed_gates or catalog order mismatch")
+    for item in test_results:
+        test = item["test_id"]
+        if (
+            test in DEFERRED_STATISTICAL_CONTROLS
+            and item["status"] != STATUS_BLOCKED_MISSING_CAPABILITY
+        ):
+            raise RobustnessSuiteValidationError("deferred control has no measurement owner")
+        if item["status"] == STATUS_FAIL:
+            expected_class = TEST_FAILURE_CLASSES[test]
+            if (
+                item.get("failure_class") != expected_class
+                or item.get("failed_gate") != FAILURE_CLASS_TO_FAILED_GATE[expected_class]
+            ):
+                raise RobustnessSuiteValidationError("failure classification mismatch")
+        elif "failure_class" in item or "failed_gate" in item:
+            raise RobustnessSuiteValidationError("only a failed test can name a failure")
     if payload.get("aggregate_status") not in AGGREGATE_STATUSES:
         raise RobustnessSuiteValidationError("aggregate_status is invalid")
     if payload.get("aggregate_status") == STATUS_PASS:
@@ -546,6 +599,56 @@ def validate_canonical_robustness_evidence_v1(evidence: Mapping[str, Any]) -> No
     )
     if not isinstance(integrity, Mapping) or integrity.get("content_sha256") != expected:
         raise RobustnessSuiteValidationError("integrity.content_sha256 mismatch")
+    # Old non-passing diagnostics have no replay inputs. They cannot establish a PASS.
+    if set(integrity) != {"content_sha256"}:
+        raise RobustnessSuiteValidationError("unexpected integrity field")
+    if "evaluation_revision" not in payload:
+        _validate_historical_summary(payload)
+        return
+    if payload["evaluation_revision"] != EVALUATION_REVISION:
+        raise RobustnessSuiteValidationError("unknown evaluation revision")
+    try:
+        inputs = {f.name: payload[f.name] for f in fields(CanonicalRobustnessSuiteRequestV1)}
+    except KeyError as exc:
+        raise RobustnessSuiteValidationError("missing replay input") from exc
+    if _replay_digest(deterministic_json_dumps(inputs)) != expected:
+        raise RobustnessSuiteValidationError("robustness replay mismatch")
+
+
+@lru_cache
+def _replay_digest(inputs: str) -> str:
+    """Reuse only an identical canonical request in this process, never a supplied digest."""
+    request = CanonicalRobustnessSuiteRequestV1(**json.loads(inputs))
+    return build_canonical_robustness_evidence_v1(request)["integrity"]["content_sha256"]
+
+
+def _validate_historical_summary(payload: Mapping[str, Any]) -> None:
+    if (
+        "observations" in payload
+        or "robustness_policy" in payload
+        or payload["aggregate_status"] == STATUS_PASS
+    ):
+        raise RobustnessSuiteValidationError("unversioned robustness evidence")
+    dimensions = payload.get("evidence_dimensions")
+    if not isinstance(dimensions, Mapping) or set(dimensions) != set(REQUIRED_EVIDENCE_DIMENSIONS):
+        raise RobustnessSuiteValidationError("historical evidence dimensions mismatch")
+    expected = derive_robustness_suite_identity_v1(
+        experiment_id=payload["experiment_id"],
+        candidate_ref=_require_token("candidate_ref", payload.get("candidate_ref")),
+        robustness_policy_digest=_require_sha256(
+            "robustness_policy_digest", payload.get("robustness_policy_digest")
+        ),
+        observations_digest=_require_sha256(
+            "observations_digest", payload.get("observations_digest")
+        ),
+        seed=payload["seed"],
+        metric_definition_version=METRIC_DEFINITION_VERSION,
+        evaluation_revision=None,
+    )
+    if expected != payload.get("robustness_suite_identity") or payload[
+        "aggregate_status"
+    ] != _aggregate_status(payload["test_results"], dimensions, canonical_robustness_policy_v1()):
+        raise RobustnessSuiteValidationError("historical robustness summary mismatch")
 
 
 def build_failure_records_for_failed_gates_v1(
@@ -556,6 +659,13 @@ def build_failure_records_for_failed_gates_v1(
 ) -> tuple[Mapping[str, Any], ...]:
     validate_canonical_robustness_evidence_v1(evidence)
     payload = _plain_mapping(evidence)
+    # A validated historical block with no failed gate needs no projection.
+    if not payload["failed_gates"]:
+        return ()
+    if payload.get("evaluation_revision") != EVALUATION_REVISION:
+        raise RobustnessSuiteValidationError(
+            "failure projection requires replayable robustness evidence"
+        )
     records: list[Mapping[str, Any]] = []
     for item in payload["test_results"]:
         if item["status"] != STATUS_FAIL:
@@ -608,8 +718,13 @@ def _evaluate_catalog(
     observations: Mapping[str, Any],
     seed: int,
     promotion_intent: str,
+    historical: bool = False,
 ) -> list[dict[str, Any]]:
     returns = _optional_returns(observations.get("returns"))
+    # Reproduce the original Step 16 last-block and positive-base conventions
+    # only in its explicitly non-passing archive reader.
+    if historical:
+        policy = dict(policy, historical_step16=True)
     results = [
         _eval_train_validation_holdout(observations, policy, returns),
         _eval_walk_forward(observations, policy),
@@ -664,6 +779,8 @@ def _eval_train_validation_holdout(
     returns: list[float] | None,
 ) -> dict[str, Any]:
     split_metrics = observations.get("split_metrics")
+    if "split_metrics" in observations and not isinstance(split_metrics, Mapping):
+        raise RobustnessSuiteValidationError("explicit split_metrics must be a mapping")
     metrics = _three_way_metrics(split_metrics, returns, policy)
     if metrics is None:
         return _test_result(
@@ -695,9 +812,28 @@ def _eval_walk_forward(
         )
     test_sharpes: list[float] = []
     train_sharpes: list[float] = []
+    previous_start = None
+    clocks = any(
+        isinstance(w, Mapping) and ("selected_before" in w or "test_start" in w) for w in windows
+    )
     for index, window in enumerate(windows):
         if not isinstance(window, Mapping):
             raise RobustnessSuiteValidationError(f"walk_forward_windows[{index}] must be a mapping")
+        if clocks:
+            try:
+                selected, start = (
+                    pd.Timestamp(window[k]) for k in ("selected_before", "test_start")
+                )
+            except (TypeError, KeyError, ValueError) as exc:
+                raise RobustnessSuiteValidationError("missing walk-forward clock") from exc
+            if (
+                selected.tzinfo is None
+                or start.tzinfo is None
+                or not selected < start
+                or (previous_start is not None and start <= previous_start)
+            ):
+                raise RobustnessSuiteValidationError("non-causal walk-forward clock")
+            previous_start = start
         train_sharpes.append(
             _require_finite(
                 f"walk_forward_windows[{index}].train_sharpe",
@@ -711,13 +847,10 @@ def _eval_walk_forward(
             )
         )
         sample_size = window.get("sample_size")
-        if not isinstance(sample_size, int) or sample_size < int(policy["min_split_size"]):
-            return _test_result(
-                "WALK_FORWARD",
-                STATUS_FAIL,
-                "walk-forward window sample_size is below policy min_split_size",
-                failure_class="REJECTED_OVERFIT",
-            )
+        if type(sample_size) is not int or sample_size < 0:
+            raise RobustnessSuiteValidationError("invalid walk-forward sample_size")
+    if any(w["sample_size"] < policy["min_split_size"] for w in windows):
+        return _test_result("WALK_FORWARD", STATUS_BLOCKED, "insufficient walk-forward sample")
     collapse = float(policy["oos_sharpe_collapse_ratio"])
     for train_sharpe, test_sharpe in zip(train_sharpes, test_sharpes):
         if train_sharpe > 0 and test_sharpe < train_sharpe * collapse:
@@ -728,6 +861,12 @@ def _eval_walk_forward(
                 failure_class="REJECTED_OVERFIT",
                 details={"train_sharpes": train_sharpes, "test_sharpes": test_sharpes},
             )
+    if any(v <= 0 for v in train_sharpes):
+        return _test_result(
+            "WALK_FORWARD",
+            STATUS_BLOCKED,
+            "relative OOS collapse needs positive training references",
+        )
     return _test_result(
         "WALK_FORWARD",
         STATUS_PASS,
@@ -744,6 +883,10 @@ def _eval_rolling_oos(
 ) -> dict[str, Any]:
     windows = observations.get("walk_forward_windows")
     if isinstance(windows, list) and windows:
+        if "rolling_holdout_returns" in observations:
+            raise RobustnessSuiteValidationError("ambiguous rolling OOS source")
+        if _eval_walk_forward(observations, policy)["status"] == STATUS_BLOCKED or len(windows) < 2:
+            return _test_result("ROLLING_OOS", STATUS_BLOCKED, "insufficient window sample")
         test_sharpes = [
             _require_finite("rolling_oos.test_sharpe", window.get("test_sharpe"))
             for window in windows
@@ -774,18 +917,46 @@ def _eval_rolling_oos(
         )
     test_size = int(policy["rolling_test_size"])
     step = int(policy["rolling_step"])
-    train_size = max(int(policy["min_split_size"]), len(returns) - test_size)
+    if "rolling_holdout_returns" in observations:
+        held = _optional_returns(observations["rolling_holdout_returns"])
+        split = observations.get("split_metrics")
+        holdout = split.get("holdout") if isinstance(split, Mapping) else None
+        if not isinstance(holdout, Mapping) or not held or len(held) != holdout.get("sample_size"):
+            raise RobustnessSuiteValidationError("rolling holdout size mismatch")
+        if len(held) < policy["min_split_size"]:
+            return _test_result("ROLLING_OOS", STATUS_BLOCKED, "insufficient holdout")
+        series = pd.Series(held, dtype="float64")
+        std = series.std(ddof=1)
+        if not std and series.mean() != 0:
+            return _test_result("ROLLING_OOS", STATUS_BLOCKED, "undefined holdout Sharpe")
+        if (float(series.mean() / std) if std else 0.0) != holdout["sharpe"]:
+            raise RobustnessSuiteValidationError("rolling holdout Sharpe mismatch")
+        returns = held
+        train_size = 0
+    elif policy.get("historical_step16"):
+        train_size = max(int(policy["min_split_size"]), len(returns) - test_size)
+    else:
+        if "split_metrics" in observations:
+            return _test_result(
+                "ROLLING_OOS",
+                STATUS_BLOCKED,
+                "separately executed splits need their own rolling test observations",
+            )
+        train_size = max(policy["min_split_size"], int(len(returns) * policy["train_fraction"]))
     sharpes: list[float] = []
     index = 0
     while index + train_size + test_size <= len(returns):
         test = returns[index + train_size : index + train_size + test_size]
-        sharpes.append(_sharpe(test))
+        try:
+            sharpes.append(_sharpe(test))
+        except RobustnessSuiteValidationError:
+            return _test_result("ROLLING_OOS", STATUS_BLOCKED, "undefined rolling Sharpe")
         index += step
-    if not sharpes:
+    if not sharpes or (not policy.get("historical_step16") and len(sharpes) < 2):
         return _test_result(
             "ROLLING_OOS",
             STATUS_BLOCKED,
-            "returns series is too short to form a complete rolling OOS window",
+            "insufficient complete rolling OOS windows",
         )
     if any(value < float(policy["mc_min_p5_sharpe"]) for value in sharpes):
         return _test_result(
@@ -819,18 +990,28 @@ def _eval_monte_carlo(
             f"{test_id} requires a returns series of min_sample_size",
             implementation="REUSE:src.experiments.monte_carlo",
         )
+    if method == "block_bootstrap" and policy["mc_block_size"] >= len(returns):
+        return _test_result(test_id, STATUS_BLOCKED, "block requires multiple possible starts")
     config = MonteCarloConfig(
         num_runs=int(policy["mc_num_runs"]),
         method=method,  # type: ignore[arg-type]
         block_size=int(policy["mc_block_size"]),
         seed=seed,
     )
-    summary = run_monte_carlo_from_returns(
-        pd.Series(returns, dtype="float64"),
-        config,
-        stats_fn=_suite_stats,
-    )
-    p5 = float(summary.metric_quantiles["sharpe"]["p5"])
+    try:
+        summary = run_monte_carlo_from_returns(
+            pd.Series(returns, dtype="float64"), config, stats_fn=_suite_stats
+        )
+    except ValueError:
+        return _test_result(test_id, STATUS_BLOCKED, "resampling did not yield valid estimates")
+    if summary.num_runs != config.num_runs:
+        return _test_result(
+            test_id,
+            STATUS_BLOCKED,
+            "incomplete resampling",
+            details={"requested": config.num_runs, "completed": summary.num_runs},
+        )
+    p5 = _require_finite("p5_sharpe", summary.metric_quantiles["sharpe"]["p5"])
     details = {
         "num_runs": summary.num_runs,
         "p5_sharpe": p5,
@@ -884,6 +1065,31 @@ def _eval_parameter_sensitivity(payload: Any, policy: Mapping[str, Any]) -> dict
                 point.get("sharpe"),
             )
         )
+    center = payload.get("center")
+    if not isinstance(center, Mapping) or "sharpe" not in center:
+        return _test_result("PARAMETER_SENSITIVITY", STATUS_BLOCKED, "missing reference point")
+    # The Double Play horizon grid also carries path, coverage and result
+    # metadata. Only actual parameter coordinates distinguish neighbours.
+    axes = sorted(set(center) - {"sharpe"})
+    if not axes and all("seconds" in p for p in points):
+        axes = ["seconds"]
+    if not axes or any(any(k not in p for k in axes) for p in points):
+        return _test_result(
+            "PARAMETER_SENSITIVITY", STATUS_BLOCKED, "missing parameter coordinates"
+        )
+    coordinates = [tuple(_require_finite(k, p[k]) for k in axes) for p in points]
+    if len(set(coordinates)) != len(points):
+        return _test_result(
+            "PARAMETER_SENSITIVITY", STATUS_BLOCKED, "duplicate parameter coordinates"
+        )
+    center_sharpe = _require_finite("parameter_sensitivity.center.sharpe", center.get("sharpe"))
+    if not center_sharpe or not any(all(p.get(k) == v for k, v in center.items()) for p in points):
+        return _test_result(
+            "PARAMETER_SENSITIVITY",
+            STATUS_BLOCKED,
+            "reference missing or relative change undefined",
+        )
+    sharpes = [score for _, score in sorted(zip(coordinates, sharpes, strict=True))]
     sign_flips = sum(1 for left, right in zip(sharpes, sharpes[1:]) if (left > 0) != (right > 0))
     if sign_flips > int(policy["max_parameter_sign_flips"]):
         return _test_result(
@@ -893,19 +1099,15 @@ def _eval_parameter_sensitivity(payload: Any, policy: Mapping[str, Any]) -> dict
             failure_class="REJECTED_OVERFIT",
             details={"sign_flips": sign_flips, "sharpes": sharpes},
         )
-    center = payload.get("center")
-    if isinstance(center, Mapping) and "sharpe" in {str(key) for key in center.keys()}:
-        center_sharpe = _require_finite("parameter_sensitivity.center.sharpe", center.get("sharpe"))
-        if center_sharpe != 0:
-            degradation = max(abs((center_sharpe - value) / center_sharpe) for value in sharpes)
-            if degradation > float(policy["max_neighbor_degradation"]):
-                return _test_result(
-                    "PARAMETER_SENSITIVITY",
-                    STATUS_FAIL,
-                    "parameter neighbor degradation exceeds policy",
-                    failure_class="REJECTED_OVERFIT",
-                    details={"degradation": degradation},
-                )
+    degradation = max(abs((center_sharpe - value) / center_sharpe) for value in sharpes)
+    if degradation > float(policy["max_neighbor_degradation"]):
+        return _test_result(
+            "PARAMETER_SENSITIVITY",
+            STATUS_FAIL,
+            "parameter neighbor degradation exceeds policy",
+            failure_class="REJECTED_OVERFIT",
+            details={"degradation": degradation},
+        )
     return _test_result(
         "PARAMETER_SENSITIVITY",
         STATUS_PASS,
@@ -950,6 +1152,13 @@ def _eval_cost_axis(
         )
     baseline_sharpe = _require_finite(f"{test_id}.baseline.sharpe", baseline.get("sharpe"))
     stressed_sharpe = _require_finite(f"{test_id}.stressed.sharpe", stressed.get("sharpe"))
+    if baseline_sharpe <= 0 and not policy.get("historical_step16"):
+        return _test_result(
+            test_id,
+            STATUS_BLOCKED,
+            "relative cost collapse needs a positive baseline",
+            details={"baseline_sharpe": baseline_sharpe, "stressed_sharpe": stressed_sharpe},
+        )
     if baseline_sharpe > 0 and stressed_sharpe < baseline_sharpe * float(
         policy["cost_stress_sharpe_collapse_ratio"]
     ):
@@ -1009,9 +1218,11 @@ def _eval_crash_scenarios(
         scenarios,
         _suite_stats,
     )
-    worst_dd = 0.0
-    for result in suite.scenario_results:
-        worst_dd = max(worst_dd, float(result.stressed_metrics.get("max_dd", 0.0)))
+    if [r.scenario for r in suite.scenario_results] != scenarios:
+        return _test_result("CRASH_SCENARIOS", STATUS_BLOCKED, "incomplete crash scenarios")
+    worst_dd = max(
+        _require_finite("max_dd", r.stressed_metrics.get("max_dd")) for r in suite.scenario_results
+    )
     details = {
         "scenario_count": len(suite.scenario_results),
         "worst_stressed_max_dd": worst_dd,
@@ -1044,6 +1255,8 @@ def _eval_missing_data(payload: Any, policy: Mapping[str, Any]) -> dict[str, Any
     missing_fraction = _require_finite(
         "missing_data_stress.missing_fraction", payload.get("missing_fraction")
     )
+    if not 0 <= missing_fraction <= 1:
+        raise RobustnessSuiteValidationError("invalid missing_fraction")
     if missing_fraction > 0:
         return _test_result(
             "MISSING_DATA_STRESS",
@@ -1071,7 +1284,7 @@ def _eval_bad_tick(payload: Any, policy: Mapping[str, Any]) -> dict[str, Any]:
             "bad-tick injector is not bound to this contract; provide bad_tick_stress observations",
         )
     bad_tick_count = payload.get("bad_tick_count")
-    if not isinstance(bad_tick_count, int) or bad_tick_count < 0:
+    if type(bad_tick_count) is not int or bad_tick_count < 0:
         raise RobustnessSuiteValidationError(
             "bad_tick_stress.bad_tick_count must be a non-negative int"
         )
@@ -1099,23 +1312,19 @@ def _eval_regime_stress(payload: Any, policy: Mapping[str, Any]) -> dict[str, An
             "regime-aware evaluation is a later phase; provide regime_stress.regimes to gate concentration",
         )
     regimes = payload["regimes"]
-    if not regimes:
-        return _test_result(
-            "REGIME_STRESS",
-            STATUS_FAIL,
-            "regime_stress.regimes is empty",
-            failure_class="REJECTED_REGIME_CONCENTRATION",
-        )
+
     total = 0
     for name, item in regimes.items():
         if not isinstance(item, Mapping):
             raise RobustnessSuiteValidationError(f"regime_stress.regimes.{name} must be a mapping")
         sample_size = item.get("sample_size")
-        if not isinstance(sample_size, int) or sample_size < 1:
+        if type(sample_size) is not int or sample_size < 1:
             raise RobustnessSuiteValidationError(
                 f"regime_stress.regimes.{name}.sample_size must be a positive int"
             )
         total += sample_size
+    if len(regimes) < 2:
+        return _test_result("REGIME_STRESS", STATUS_BLOCKED, "need distinct regimes for coverage")
     min_share = float(policy["regime_min_share"])
     for name, item in regimes.items():
         share = int(item["sample_size"]) / total
@@ -1151,6 +1360,11 @@ def _eval_risk_stress(payload: Any, policy: Mapping[str, Any]) -> dict[str, Any]
             "risk_stress requires baseline and stressed max_dd observations",
         )
     stressed_dd = _require_finite("risk_stress.stressed.max_dd", stressed.get("max_dd"))
+    if (
+        _require_finite("risk_stress.baseline.max_dd", baseline.get("max_dd")) < 0
+        or stressed_dd < 0
+    ):
+        raise RobustnessSuiteValidationError("max_dd must be a loss magnitude")
     if stressed_dd > float(policy["crash_max_dd_limit"]):
         return _test_result(
             "RISK_STRESS",
@@ -1187,11 +1401,17 @@ def _eval_multiple_testing(payload: Any, policy: Mapping[str, Any]) -> dict[str,
     family_size = payload.get("family_size")
     p_value = payload.get("p_value")
     alpha = payload.get("alpha")
-    if not isinstance(family_size, int) or family_size < 1:
+    if type(family_size) is not int or family_size < 1:
         raise RobustnessSuiteValidationError("multiple_testing.family_size must be a positive int")
     p_value_f = _require_finite("multiple_testing.p_value", p_value)
     alpha_f = _require_finite("multiple_testing.alpha", alpha)
-    adjusted = p_value_f * family_size
+    if not 0 <= p_value_f <= 1 or not 0 < alpha_f < 1:
+        raise RobustnessSuiteValidationError("invalid probability or significance level")
+    if "discoveries" in payload and (
+        type(payload["discoveries"]) is not int or not 0 <= payload["discoveries"] <= family_size
+    ):
+        raise RobustnessSuiteValidationError("invalid discovery count")
+    adjusted = min(1.0, p_value_f * family_size)
     if adjusted > alpha_f:
         return _test_result(
             "MULTIPLE_TESTING_CONTROLS",
@@ -1220,14 +1440,24 @@ def _eval_observation_gate(
     train_sharpe = _require_finite(f"{test_id}.train_sharpe", payload.get("train_sharpe"))
     test_sharpe = _require_finite(f"{test_id}.test_sharpe", payload.get("test_sharpe"))
     sample_size = payload.get("sample_size")
-    if not isinstance(sample_size, int) or sample_size < int(policy["min_split_size"]):
+    spacing = "purge_bars" if test_id == "PURGED_SPLIT" else "embargo_bars"
+    if spacing not in payload:
+        return _test_result(test_id, STATUS_BLOCKED, "missing split separation evidence")
+    if type(payload[spacing]) is not int or payload[spacing] < 0:
+        raise RobustnessSuiteValidationError(f"invalid {spacing}")
+    if payload[spacing] == 0 and not (
+        test_id == "PURGED_SPLIT" and payload.get("disjoint_runs") is True
+    ):
+        return _test_result(test_id, STATUS_BLOCKED, "no separation demonstrated")
+    if type(sample_size) is not int or sample_size < 0:
+        raise RobustnessSuiteValidationError(f"invalid {test_id} sample_size")
+    if sample_size < policy["min_split_size"]:
+        return _test_result(test_id, STATUS_BLOCKED, f"insufficient {test_id} sample")
+    if train_sharpe <= 0:
         return _test_result(
-            test_id,
-            STATUS_FAIL,
-            f"{test_id} sample_size is below policy min_split_size",
-            failure_class="REJECTED_OVERFIT",
+            test_id, STATUS_BLOCKED, "relative OOS collapse needs a positive training reference"
         )
-    if train_sharpe > 0 and test_sharpe < train_sharpe * float(policy["oos_sharpe_collapse_ratio"]):
+    if test_sharpe < train_sharpe * float(policy["oos_sharpe_collapse_ratio"]):
         return _test_result(
             test_id,
             STATUS_FAIL,
@@ -1255,11 +1485,11 @@ def _eval_single_metric_promotion_guard(
             "promotion_intent other than FORBIDDEN is rejected; BEST_SHARPE => PROMOTE is forbidden",
             failure_class="REJECTED_POLICY",
         )
-    if metric_keys == {"sharpe"}:
+    if len(metric_keys) == 1:
         return _test_result(
             "SINGLE_METRIC_PROMOTION_GUARD",
             STATUS_FAIL,
-            "single-metric Sharpe payload cannot be treated as promotion evidence",
+            "single-metric payload cannot be treated as promotion evidence",
             failure_class="REJECTED_POLICY",
         )
     return _test_result(
@@ -1282,7 +1512,7 @@ def _three_way_metrics(
             if not isinstance(item, Mapping):
                 return None
             sample_size = item.get("sample_size")
-            if not isinstance(sample_size, int):
+            if type(sample_size) is not int or sample_size < 0:
                 raise RobustnessSuiteValidationError(
                     f"split_metrics.{name}.sample_size must be an int"
                 )
@@ -1322,15 +1552,30 @@ def _oos_gate(
         if metrics[name]["sample_size"] < min_size:
             return _test_result(
                 test_id,
-                STATUS_FAIL,
+                STATUS_BLOCKED,
                 f"{name} sample_size is below policy min_split_size",
-                failure_class="REJECTED_OVERFIT",
                 details=metrics,
             )
     train_sharpe = metrics["train"]["sharpe"]
     holdout_sharpe = metrics["holdout"]["sharpe"]
+    validation_sharpe = metrics["validation"]["sharpe"]
     collapse = float(policy["oos_sharpe_collapse_ratio"])
-    if train_sharpe > 0 and holdout_sharpe < train_sharpe * collapse:
+    if train_sharpe <= 0:
+        return _test_result(
+            test_id,
+            STATUS_BLOCKED,
+            "relative OOS collapse needs a positive training reference",
+            details=metrics,
+        )
+    if validation_sharpe < train_sharpe * collapse:
+        return _test_result(
+            test_id,
+            STATUS_FAIL,
+            "validation sharpe collapsed versus train",
+            failure_class="REJECTED_OVERFIT",
+            details=metrics,
+        )
+    if holdout_sharpe < train_sharpe * collapse:
         return _test_result(
             test_id,
             STATUS_FAIL,
@@ -1364,6 +1609,15 @@ def _evidence_dimensions(
             }
             continue
         value = _require_finite(f"metrics.{name}", metrics.get(name))
+        if name == "sample_size" and (not value.is_integer() or value < 1):
+            raise RobustnessSuiteValidationError("invalid metrics.sample_size")
+        if (
+            name in {"max_dd", "turnover", "tail_risk", "parameter_stability", "profit_factor"}
+            and value < 0
+        ):
+            raise RobustnessSuiteValidationError(f"negative metrics.{name}")
+        if name == "regime_concentration" and not 0 < value <= 1:
+            raise RobustnessSuiteValidationError("invalid regime concentration")
         dimensions[name] = {"status": DIMENSION_COMPUTED, "value": value}
     return dimensions
 
@@ -1428,7 +1682,10 @@ def _optional_returns(value: Any) -> list[float] | None:
         raise RobustnessSuiteValidationError(
             "observations.returns must be a non-empty list when provided"
         )
-    return [_require_finite(f"returns[{index}]", item) for index, item in enumerate(value)]
+    values = [_require_finite(f"returns[{index}]", item) for index, item in enumerate(value)]
+    if any(v < -1 for v in values):
+        raise RobustnessSuiteValidationError("return implies negative equity")
+    return values
 
 
 def _test_result(
@@ -1456,44 +1713,62 @@ def _test_result(
 
 
 def _validate_policy(policy: Mapping[str, Any]) -> None:
-    required_keys = {
-        "annualization",
-        "crash_max_dd_limit",
-        "crash_severity",
-        "crash_window",
-        "cost_stress_sharpe_collapse_ratio",
-        "max_neighbor_degradation",
-        "max_parameter_sign_flips",
-        "mc_block_size",
-        "mc_min_p5_sharpe",
-        "mc_num_runs",
-        "min_sample_size",
-        "min_split_size",
-        "multiple_testing_correction",
-        "oos_sharpe_collapse_ratio",
-        "policy_id",
-        "regime_min_share",
-        "required_evidence_dimensions",
-        "required_tests_for_pass",
-        "rolling_step",
-        "rolling_test_size",
-        "train_fraction",
-        "validation_fraction",
-    }
+    if not isinstance(policy, Mapping):
+        raise RobustnessSuiteValidationError("robustness_policy must be a mapping")
+    required_keys = set(canonical_robustness_policy_v1())
     missing = sorted(required_keys - set(policy.keys()))
     if missing:
         raise RobustnessSuiteValidationError(f"robustness_policy missing keys: {missing}")
+    if set(policy) != required_keys:
+        raise RobustnessSuiteValidationError("unknown robustness_policy fields")
+    _require_token("policy_id", policy.get("policy_id"))
+    for name in (
+        "crash_window",
+        "mc_block_size",
+        "mc_num_runs",
+        "min_sample_size",
+        "min_split_size",
+        "rolling_step",
+        "rolling_test_size",
+        "max_parameter_sign_flips",
+    ):
+        minimum = 0 if name == "max_parameter_sign_flips" else 1
+        if name in {
+            "min_sample_size",
+            "min_split_size",
+            "rolling_test_size",
+            "mc_block_size",
+            "mc_num_runs",
+        }:
+            minimum = 2
+        if type(policy[name]) is not int or policy[name] < minimum:
+            raise RobustnessSuiteValidationError(f"invalid robustness_policy.{name}")
+    for name in (
+        "train_fraction",
+        "validation_fraction",
+        "crash_severity",
+        "regime_min_share",
+        "oos_sharpe_collapse_ratio",
+        "cost_stress_sharpe_collapse_ratio",
+        "crash_max_dd_limit",
+    ):
+        if not 0 < _require_finite(name, policy[name]) <= 1:
+            raise RobustnessSuiteValidationError(f"invalid robustness_policy.{name}")
+    if policy["train_fraction"] + policy["validation_fraction"] >= 1:
+        raise RobustnessSuiteValidationError("holdout fraction must be positive")
+    _require_finite("mc_min_p5_sharpe", policy["mc_min_p5_sharpe"])
+    if _require_finite("max_neighbor_degradation", policy["max_neighbor_degradation"]) < 0:
+        raise RobustnessSuiteValidationError("negative max_neighbor_degradation")
+    if policy["multiple_testing_correction"] != "BONFERRONI":
+        raise RobustnessSuiteValidationError("unsupported correction")
     if policy.get("annualization") != "MEAN_OVER_SAMPLE_STD_NO_ANNUALIZATION":
         raise RobustnessSuiteValidationError("unsupported robustness_policy.annualization")
-    if tuple(policy["required_evidence_dimensions"]) != REQUIRED_EVIDENCE_DIMENSIONS:
+    if policy["required_evidence_dimensions"] != list(REQUIRED_EVIDENCE_DIMENSIONS):
         raise RobustnessSuiteValidationError(
             "required_evidence_dimensions cannot be silently reduced"
         )
-    extra_required = set(policy["required_tests_for_pass"]) - set(REQUIRED_ROBUSTNESS_TESTS)
-    if extra_required:
-        raise RobustnessSuiteValidationError(
-            f"required_tests_for_pass contains unknown tests: {sorted(extra_required)}"
-        )
+    if policy["required_tests_for_pass"] != list(REQUIRED_ROBUSTNESS_TESTS):
+        raise RobustnessSuiteValidationError("required_tests_for_pass must cover the full catalog")
 
 
 def _require_identity(value: Any) -> dict[str, Any]:
@@ -1540,6 +1815,10 @@ def _require_created_at(value: Any) -> str:
         raise RobustnessSuiteValidationError(
             "created_at must be an explicit UTC timestamp ending with Z"
         )
+    try:
+        datetime.fromisoformat(value[:19])
+    except ValueError as exc:
+        raise RobustnessSuiteValidationError("invalid UTC calendar instant") from exc
     return value
 
 
