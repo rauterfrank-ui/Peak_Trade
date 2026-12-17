@@ -1437,6 +1437,111 @@
       "sha256": "065cab1e6f1da589c72176aa2dd8bae5c49efe62830f318c76a39ad14fae9b1e"
     },
     {
+      "path": "docs/ops/specs/DOUBLE_PLAY_CHALLENGER_V1.md",
+      "before_sha256": null,
+      "sha256": "f415ecae97b74aa985a9994a396795c21c9a3a9cd3ff25946b419c9483a17526"
+    },
+    {
+      "path": "docs/ops/specs/DOUBLE_PLAY_COMPARISON_LOCK_V1.md",
+      "before_sha256": null,
+      "sha256": "e08b52eb21ba3c2755c512eb34b6fa13fc379bda9ae69a1c555eb25f7476220b"
+    },
+    {
+      "path": "docs/ops/specs/DOUBLE_PLAY_COMPARISON_V1.md",
+      "before_sha256": null,
+      "sha256": "052f8d67c77d955bee53c85026c61f8cf7ee862f2b6c3a44fee8f989121a5c75"
+    },
+    {
+      "path": "docs/ops/specs/DOUBLE_PLAY_DAILY_REPORT_V1.md",
+      "before_sha256": null,
+      "sha256": "fd6159d42afe146cd4484eaeddbada49a55a120523797e737afb2d248406ec98"
+    },
+    {
+      "path": "docs/ops/specs/DOUBLE_PLAY_DECISION_CYCLE_V1.md",
+      "before_sha256": null,
+      "sha256": "2c9ef2f60df7e89d49ac7be6e5259ebe1835baa4fe4a8af57b67afaed8ee3954"
+    },
+    {
+      "path": "docs/ops/specs/DOUBLE_PLAY_FEEDBACK_V1.md",
+      "before_sha256": null,
+      "sha256": "80d065ec29ca96507eec1725c57031cceefa4d9ede3a10dd9790b4ac1057447c"
+    },
+    {
+      "path": "docs/ops/specs/DOUBLE_PLAY_FORECAST_V1.md",
+      "before_sha256": null,
+      "sha256": "a0c10b928f572e0bbb2f6047fc697a0db0bbc1b031e26375e144eb9388d3f404"
+    },
+    {
+      "path": "docs/ops/specs/DOUBLE_PLAY_FULL_CYCLE_V1.md",
+      "before_sha256": null,
+      "sha256": "eabb2b68bc194774e4c2b86ee86b6a706177f55e37a06f9a0f4e1c85278536fe"
+    },
+    {
+      "path": "docs/ops/specs/DOUBLE_PLAY_MEASUREMENT_PLAN_V1.md",
+      "before_sha256": null,
+      "sha256": "324a0ac939f66ef824b81111030fccb5c7847ac98d6348043acdd9ca9cc25468"
+    },
+    {
+      "path": "docs/ops/specs/DOUBLE_PLAY_MEMORY_REPORT_V1.md",
+      "before_sha256": null,
+      "sha256": "bdd256a05cbd40fcedc010026ea7d296afa18562a58b260d6b806d791ef92d85"
+    },
+    {
+      "path": "docs/ops/specs/DOUBLE_PLAY_META_QUESTIONS_V1.md",
+      "before_sha256": null,
+      "sha256": "4dc012c83258df765373a72a011824c64dd797f7f56486485c4bc1c23810383f"
+    },
+    {
+      "path": "docs/ops/specs/DOUBLE_PLAY_OFFLINE_CYCLE_V1.md",
+      "before_sha256": null,
+      "sha256": "af11a46bf7f6255b7ea3518e38277f514feb5635082113d1cafe7cab8e198254"
+    },
+    {
+      "path": "docs/ops/specs/DOUBLE_PLAY_PAPER_PAIR_V1.md",
+      "before_sha256": null,
+      "sha256": "987a69049303caffd6e55bce1fd8e5dc5691578ce4ad7bf146d2954e55c0d68d"
+    },
+    {
+      "path": "docs/ops/specs/DOUBLE_PLAY_PATHS_V1.md",
+      "before_sha256": null,
+      "sha256": "3f07adfe4344a3f2cf388b80ff6b47e71290a523b0e21b149ce362723bf788fa"
+    },
+    {
+      "path": "docs/ops/specs/DOUBLE_PLAY_PORTFOLIO_V1.md",
+      "before_sha256": null,
+      "sha256": "749fdc00a7ce8007616383e8c46dbbbba8086d275f4d18ea8c70223c4f2158f1"
+    },
+    {
+      "path": "docs/ops/specs/DOUBLE_PLAY_REALITY_GAP_V1.md",
+      "before_sha256": null,
+      "sha256": "e4f62906229db9ccb6ca4e3f9178a7296695bc001ede8ac2e64e06798bb9461a"
+    },
+    {
+      "path": "docs/ops/specs/DOUBLE_PLAY_REGIME_V1.md",
+      "before_sha256": null,
+      "sha256": "05e3b7041907185e5c07cd7fd48c7d12d6ed29f683fb56454eb214ad98100644"
+    },
+    {
+      "path": "docs/ops/specs/DOUBLE_PLAY_REOPENING_V1.md",
+      "before_sha256": null,
+      "sha256": "de8b67c44642557d779277d90169a7c8cb3d2d26a89bb01c7515dcb7563e1bf3"
+    },
+    {
+      "path": "docs/ops/specs/DOUBLE_PLAY_ROBUSTNESS_V1.md",
+      "before_sha256": null,
+      "sha256": "ff56269d662e541c8a1c89e4415bbd8318f0263032f4122651aa6f397d9d9a7a"
+    },
+    {
+      "path": "docs/ops/specs/DOUBLE_PLAY_SHADOW_SIGNAL_V1.md",
+      "before_sha256": null,
+      "sha256": "11c0e0173f19873bf76b28fc0b8e330b68537237ff30d1bc4c61f055e8935f70"
+    },
+    {
+      "path": "docs/ops/specs/DOUBLE_PLAY_TEST_REFERENCE_V1.md",
+      "before_sha256": null,
+      "sha256": "e5c475152216b1b0bac7db5477d00a625ddb6794722dbdcef9167f36196ff317"
+    },
+    {
       "path": "docs/ops/specs/ETH_MARK_PILOT_TARGET_BINDING_V1.md",
       "before_sha256": null,
       "sha256": "ecf4659178db8acc4a7db9ebfe2da8b6289936beb1911138dc3c62fb03be1dae"
@@ -1634,7 +1739,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "a5a16e17e64dc312f75937bd3cd206604af2a3e6e42d881fda615ffee9308f22"
+      "sha256": "f43bdfac136a819637754c1b86e952808d9c675710af96d6db2b6ba4206c15e2"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2385,6 +2490,111 @@
       "path": "scripts/ops/prepare_bounded_paper_start_v1.py",
       "before_sha256": null,
       "sha256": "fb9c93b4e003b5517a60c94dcc2d87f6381aa699ddd5fd0c58d95b1629d7bf79"
+    },
+    {
+      "path": "scripts/ops/prepare_double_play_challenger_v1.py",
+      "before_sha256": null,
+      "sha256": "6b8c98919eeb1991dfb0e6c9acb40b626d9400a03c109a82ce4a235a42e18fdd"
+    },
+    {
+      "path": "scripts/ops/prepare_double_play_comparison_lock_v1.py",
+      "before_sha256": null,
+      "sha256": "93816c63f67ae69bc60edcb6da5f1d89e00b0859029ad9c3ef5b4eaf0986d0e7"
+    },
+    {
+      "path": "scripts/ops/prepare_double_play_comparison_v1.py",
+      "before_sha256": null,
+      "sha256": "39282f3d15db7f09b5cccc913ad225c763e726e78ae10f4d84aaad470ae1b2b4"
+    },
+    {
+      "path": "scripts/ops/prepare_double_play_daily_report_v1.py",
+      "before_sha256": null,
+      "sha256": "a829793ce6fd23f60c521481098ca3635cbe9ef4d87619d81546c0bb4ccd2550"
+    },
+    {
+      "path": "scripts/ops/prepare_double_play_decision_cycle_v1.py",
+      "before_sha256": null,
+      "sha256": "04fe695de50abe9e7dac558f19063b969c621101242e8dbd5ae142b130b4613e"
+    },
+    {
+      "path": "scripts/ops/prepare_double_play_feedback_v1.py",
+      "before_sha256": null,
+      "sha256": "66cfec0f8f0b81063960715ed1e61c9d60440fa04b798dd7471b1f464a08013c"
+    },
+    {
+      "path": "scripts/ops/prepare_double_play_forecast_v1.py",
+      "before_sha256": null,
+      "sha256": "5b92dfb9f52ed525ec9dc2bd340be451f2886e1ba112bddd4364358589384407"
+    },
+    {
+      "path": "scripts/ops/prepare_double_play_full_cycle_v1.py",
+      "before_sha256": null,
+      "sha256": "32b0b8fa7e04a771c965773e883242698f7417f827d4441bbea2aa214bb65306"
+    },
+    {
+      "path": "scripts/ops/prepare_double_play_measurement_plan_v1.py",
+      "before_sha256": null,
+      "sha256": "cb44734296a4708132b968f8db1885f82651c93dd4a864f10ec98c659e229186"
+    },
+    {
+      "path": "scripts/ops/prepare_double_play_memory_report_v1.py",
+      "before_sha256": null,
+      "sha256": "8038ff4377f232c5f96c9ccfebee3091126a07a33f964d6cf55d901844356c02"
+    },
+    {
+      "path": "scripts/ops/prepare_double_play_meta_questions_v1.py",
+      "before_sha256": null,
+      "sha256": "68301db4bf68ba3f6bb0ce1fdbfb382e4abb38db1e715b87a0a2d5d512b03c2d"
+    },
+    {
+      "path": "scripts/ops/prepare_double_play_offline_cycle_v1.py",
+      "before_sha256": null,
+      "sha256": "3c716450574cd826ca0801d9b1f40aad99998c8114247544db58eff3d653a2be"
+    },
+    {
+      "path": "scripts/ops/prepare_double_play_paper_pair_v1.py",
+      "before_sha256": null,
+      "sha256": "ded6c16b0d56421db37f210f83d6ad891c271be0f1a2ebb821facca82f6011d6"
+    },
+    {
+      "path": "scripts/ops/prepare_double_play_paths_v1.py",
+      "before_sha256": null,
+      "sha256": "0398ea494b00979d7235eb1e735f0fc93139a76d790852328c14692815a25d65"
+    },
+    {
+      "path": "scripts/ops/prepare_double_play_portfolio_v1.py",
+      "before_sha256": null,
+      "sha256": "6ce75c83a2dde3a04c93f20567db52ea19edfa80fdb16440d5679fd112667870"
+    },
+    {
+      "path": "scripts/ops/prepare_double_play_reality_gap_v1.py",
+      "before_sha256": null,
+      "sha256": "9748ef970b1161e5e99141b160553e60f65b8b32c20ac9044039678b695be273"
+    },
+    {
+      "path": "scripts/ops/prepare_double_play_regime_v1.py",
+      "before_sha256": null,
+      "sha256": "bf71c192a8a557bf02de6baac87fd9f0f940bce0c40b4c28e63982a58cca457a"
+    },
+    {
+      "path": "scripts/ops/prepare_double_play_reopening_v1.py",
+      "before_sha256": null,
+      "sha256": "ac7229a6be1e5f7d00fb6fcbc2f3bbfd7548a97bb03756fc94d254c1915ea587"
+    },
+    {
+      "path": "scripts/ops/prepare_double_play_robustness_v1.py",
+      "before_sha256": null,
+      "sha256": "920eeaada3c123ee4b1eabbc6582c1979d8a9325bcf78e18966d67b37a40d5a9"
+    },
+    {
+      "path": "scripts/ops/prepare_double_play_shadow_signal_v1.py",
+      "before_sha256": null,
+      "sha256": "76db193dfa9f82cc1c67217b6aff4a745df0238249c0c45b5315a8ee4ebbe180"
+    },
+    {
+      "path": "scripts/ops/prepare_double_play_test_reference_v1.py",
+      "before_sha256": null,
+      "sha256": "1c10f3e46a4ac3906cfc60643e8b5d5c8e7cf5484d00b4a981f67cb2e5f522d0"
     },
     {
       "path": "scripts/ops/prepare_five_slot_entry_selections_v1.py",
@@ -3230,6 +3440,111 @@
       "path": "src/experiments/canonical_unified_blueprint_mi_crossing_bounded_multi_cycle_offline_replay_v1.py",
       "before_sha256": "2b52a395e159c6812fec59eb2eb309cb95560b335047fa19991d7e85c16554e0",
       "sha256": "d5bf8346e0bfddb747afd8fd2ab884d866a85eac96a9bfedc31bc6abb37e8eed"
+    },
+    {
+      "path": "src/experiments/double_play_challenger_v1.py",
+      "before_sha256": null,
+      "sha256": "ea30b5df91562ee0da1d5b97e950d044c63db2a13aad27dcc6083e1e8de4ee91"
+    },
+    {
+      "path": "src/experiments/double_play_comparison_lock_v1.py",
+      "before_sha256": null,
+      "sha256": "f23798185408523a8b72488e706eb5bc14e0950f3e6e2ecf3a5f4c34a656ade8"
+    },
+    {
+      "path": "src/experiments/double_play_comparison_v1.py",
+      "before_sha256": null,
+      "sha256": "dbf72c57536210533599b6addef442035620e214f7f6b701a11d9461179253f9"
+    },
+    {
+      "path": "src/experiments/double_play_daily_report_v1.py",
+      "before_sha256": null,
+      "sha256": "00142473d65d39b3db83c11e5aefa74033b1e2811858ee370cc861d8a6401e2f"
+    },
+    {
+      "path": "src/experiments/double_play_decision_cycle_v1.py",
+      "before_sha256": null,
+      "sha256": "956424e6ff92947cf3d11d519158e2f166a857b5e8ee571f8bbd3fdb4c15aab4"
+    },
+    {
+      "path": "src/experiments/double_play_feedback_v1.py",
+      "before_sha256": null,
+      "sha256": "2ac6ffe6838926f76b4be0385202804c62d85a3186066cca933804753f2e86ff"
+    },
+    {
+      "path": "src/experiments/double_play_forecast_v1.py",
+      "before_sha256": null,
+      "sha256": "ad6a2f40c707419f5e393244bb90318a7566a73fb445f7b74b970b59e393a489"
+    },
+    {
+      "path": "src/experiments/double_play_full_cycle_v1.py",
+      "before_sha256": null,
+      "sha256": "a3238b7a4bc907256bab23ab947bf2683fddab5e91f1941b3376474f46a93ea7"
+    },
+    {
+      "path": "src/experiments/double_play_measurement_plan_v1.py",
+      "before_sha256": null,
+      "sha256": "b768ff8ae29c0cf37c8d5fe08f178138762b71117574a9de4301e77c53728272"
+    },
+    {
+      "path": "src/experiments/double_play_memory_report_v1.py",
+      "before_sha256": null,
+      "sha256": "a5958eef809eb3f07f7c79768c29cbd50ee6b8d33d46f31c15ae38ac95136f66"
+    },
+    {
+      "path": "src/experiments/double_play_meta_questions_v1.py",
+      "before_sha256": null,
+      "sha256": "59998644b6f6503367e00189b24293b98ea0caa01da526b946b163bafa901ea3"
+    },
+    {
+      "path": "src/experiments/double_play_offline_cycle_v1.py",
+      "before_sha256": null,
+      "sha256": "5a263a10cd7136990527d58367a480c774cebdcfe988015557984e6ec8b292ed"
+    },
+    {
+      "path": "src/experiments/double_play_paper_pair_v1.py",
+      "before_sha256": null,
+      "sha256": "224b110c0b60552476de79d2110830e0a5208785c00dbcdc9b59e463a522dc94"
+    },
+    {
+      "path": "src/experiments/double_play_paths_v1.py",
+      "before_sha256": null,
+      "sha256": "4cc479fdf13def61d3f62c8143691555fabf0ba91e049a48f6e6971b90169ef0"
+    },
+    {
+      "path": "src/experiments/double_play_portfolio_v1.py",
+      "before_sha256": null,
+      "sha256": "78cb5b6034c2e89d8273970557812dd5930edb75f0d07b09571e6df31e34f43d"
+    },
+    {
+      "path": "src/experiments/double_play_reality_gap_v1.py",
+      "before_sha256": null,
+      "sha256": "652351055dddc8de9a748149b74992192effd7acc91f60aa75346d194bca48e6"
+    },
+    {
+      "path": "src/experiments/double_play_regime_v1.py",
+      "before_sha256": null,
+      "sha256": "2a649598e44d7bfc1814c6a22e3acbed845745cb8fdfbb5955cde8af75d1db3b"
+    },
+    {
+      "path": "src/experiments/double_play_reopening_v1.py",
+      "before_sha256": null,
+      "sha256": "997aadda6111e4a07d42a41ce9d6046569ea5eb8de9fd572bf1b1311b02a9967"
+    },
+    {
+      "path": "src/experiments/double_play_robustness_v1.py",
+      "before_sha256": null,
+      "sha256": "f90651ca2c14d3cee238a6330f2a90f81c60fcbb8584e852c75853fb5b65d5a8"
+    },
+    {
+      "path": "src/experiments/double_play_shadow_signal_v1.py",
+      "before_sha256": null,
+      "sha256": "d27260ee3f991be6e01ae8fd2b604bcbe3ec88530347e39c8eb7864a3a396189"
+    },
+    {
+      "path": "src/experiments/double_play_test_reference_v1.py",
+      "before_sha256": null,
+      "sha256": "a3490a678d5d325704cd24e9b01665b282e08a2323a74e198cb0f3b79acfaba2"
     },
     {
       "path": "src/experiments/eth_github_daily_receipt_v1.py",
@@ -7795,6 +8110,111 @@
       "path": "tests/ops/test_docs_reference_targets_resolution_v1.py",
       "before_sha256": null,
       "sha256": "32ab220f92dc7a279c3ac4b04e3271662b4eddbfd15e8de492d6e5f125c9965d"
+    },
+    {
+      "path": "tests/ops/test_double_play_challenger_v1.py",
+      "before_sha256": null,
+      "sha256": "fe5f84f17373e625fe97d730f20f10f041190b7570eab831dbd19b1f88a6ff23"
+    },
+    {
+      "path": "tests/ops/test_double_play_comparison_lock_v1.py",
+      "before_sha256": null,
+      "sha256": "fb3d296a6af971d7f46944deb7dbf6613c2b46d80f3abdcdde98dc713f140b71"
+    },
+    {
+      "path": "tests/ops/test_double_play_comparison_v1.py",
+      "before_sha256": null,
+      "sha256": "beeb9b99f8910f2c59ad9196ec90b87014720e50a04363676b4e8f73978a5803"
+    },
+    {
+      "path": "tests/ops/test_double_play_daily_report_v1.py",
+      "before_sha256": null,
+      "sha256": "ad03074c15a27746faf6639efa327496d7573abe1d2c9345cc5c2005ca0ea86f"
+    },
+    {
+      "path": "tests/ops/test_double_play_decision_cycle_v1.py",
+      "before_sha256": null,
+      "sha256": "330e904ad956d07cc27a299daae827d160c790261658a1bcc6d72c88a2731746"
+    },
+    {
+      "path": "tests/ops/test_double_play_feedback_v1.py",
+      "before_sha256": null,
+      "sha256": "9a178b4e9d0b24ccc8a20609e0872409d44e42baa51ee87babb26b68dd780683"
+    },
+    {
+      "path": "tests/ops/test_double_play_forecast_v1.py",
+      "before_sha256": null,
+      "sha256": "50f7b92bacba737465921512dbb95566907f8f63ef7daf750d9714962becc003"
+    },
+    {
+      "path": "tests/ops/test_double_play_full_cycle_v1.py",
+      "before_sha256": null,
+      "sha256": "1652181f2568654f17a96f96e2a3a8b9d5db8c7c6d2a6002289f6c331047a4ea"
+    },
+    {
+      "path": "tests/ops/test_double_play_measurement_plan_v1.py",
+      "before_sha256": null,
+      "sha256": "061be8dbfe9c83a60bb68c7bb6e49b8d9c7f0dbfbbd10115a610ba09d0fe26d3"
+    },
+    {
+      "path": "tests/ops/test_double_play_memory_report_v1.py",
+      "before_sha256": null,
+      "sha256": "6d85d2f546ba3c0cc2bc9eccd04538f05e94e4381fba564a3c50a25f4329dcae"
+    },
+    {
+      "path": "tests/ops/test_double_play_meta_questions_v1.py",
+      "before_sha256": null,
+      "sha256": "5dfb68ee4f0bf58aeb623d9412b49fd45c985a08ad5b2b6a76ac833e68abfc74"
+    },
+    {
+      "path": "tests/ops/test_double_play_offline_cycle_v1.py",
+      "before_sha256": null,
+      "sha256": "274e8a5ea0e1aa114704defcbfc26ac6c3074f0ce9bdd9db6895d416d6f8303f"
+    },
+    {
+      "path": "tests/ops/test_double_play_paper_pair_v1.py",
+      "before_sha256": null,
+      "sha256": "dd8de868c032180aa8f64dbb04b1ec24eac81c2e00330ba24daa84036b1bf24b"
+    },
+    {
+      "path": "tests/ops/test_double_play_paths_v1.py",
+      "before_sha256": null,
+      "sha256": "711a319417c153f64980eab321aaca474b975eed004a969507bf2e839db85a2d"
+    },
+    {
+      "path": "tests/ops/test_double_play_portfolio_v1.py",
+      "before_sha256": null,
+      "sha256": "2cf116e19bde29b110f9382943f550b6e8c530856e3aa9b1fd830d92531b322d"
+    },
+    {
+      "path": "tests/ops/test_double_play_reality_gap_v1.py",
+      "before_sha256": null,
+      "sha256": "906cf105763eb684554c0c8b2720a148bbc5609f5eb9e2bd6e764ecdd9111522"
+    },
+    {
+      "path": "tests/ops/test_double_play_regime_v1.py",
+      "before_sha256": null,
+      "sha256": "b17c3443370abe9c5f0789c65bf9e50dad1685e18be5b312f20bad59a85a9b45"
+    },
+    {
+      "path": "tests/ops/test_double_play_reopening_v1.py",
+      "before_sha256": null,
+      "sha256": "b4756141fb5c5212a29affd7385db3a86339d756b72eb84a8287f21c198113c4"
+    },
+    {
+      "path": "tests/ops/test_double_play_robustness_v1.py",
+      "before_sha256": null,
+      "sha256": "411de6da7468f2ece2816a2cb018018c2750db1e2a76b0b1d70c13cfdb3903ad"
+    },
+    {
+      "path": "tests/ops/test_double_play_shadow_signal_v1.py",
+      "before_sha256": null,
+      "sha256": "b224792663b584ee7448a984fe450089cf17d1499419e02b4da5ac35f65bddf7"
+    },
+    {
+      "path": "tests/ops/test_double_play_test_reference_v1.py",
+      "before_sha256": null,
+      "sha256": "2ad633ae0ca4075cdcc1dfbcf57b3de71183c4f98fd6fff5c2f89712a83e695e"
     },
     {
       "path": "tests/ops/test_durable_portfolio_budget_recovery_v1.py",
