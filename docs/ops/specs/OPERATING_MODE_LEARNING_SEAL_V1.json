@@ -4751,6 +4751,7 @@
         "src/experiments/double_play_ehlers_v1.py": "2fc040a40c93585cf9392050ed8ca54bd634f4ead2cbcaaa4c400421a0a4a9de",
         "src/experiments/double_play_feedback_v1.py": "2ac6ffe6838926f76b4be0385202804c62d85a3186066cca933804753f2e86ff",
         "src/experiments/double_play_final_audit_v1.py": "18c08e2e9f7309e218e9f7a7ee4363771a935b73f5e6b32009371cec1fd82aa1",
+        "src/experiments/double_play_forecast_loop_v1.py": "5b849adfe720830b00692d21f0a63b008948a30363d4b37ceac7e29b3420b4e9",
         "src/experiments/double_play_forecast_v1.py": "ad6a2f40c707419f5e393244bb90318a7566a73fb445f7b74b970b59e393a489",
         "src/experiments/double_play_full_cycle_v1.py": "a3238b7a4bc907256bab23ab947bf2683fddab5e91f1941b3376474f46a93ea7",
         "src/experiments/double_play_individual_economics_v1.py": "79731c2697bf0246ad601ee5d3326f98f387bd747bcb003df08dc45e08dabdfd",
