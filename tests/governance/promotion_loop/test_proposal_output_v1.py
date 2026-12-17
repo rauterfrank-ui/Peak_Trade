@@ -214,10 +214,95 @@ def test_mixed_proposal_cannot_count_a_refusal_as_accepted(change):
         ("PENDING", "PROMOTED"),
     ],
 )
-def test_direct_bundle_writer_rechecks_decision_and_patch(decision, patch):
-    from src.governance.promotion_loop.proposal_output_v1 import publish_proposal
+def test_direct_bundle_writer_rechecks_decision_and_patch(decision, patch, monkeypatch):
+    from src.governance.promotion_loop import proposal_output_v1
 
     row = {"decision_status": decision, "patch": {"status": patch}}
+    monkeypatch.setattr(
+        proposal_output_v1,
+        "render_reviewed_proposal",
+        lambda proposal: (json.dumps({"num_decisions": 1}), json.dumps([row]), "trial"),
+    )
+    with pytest.raises(ValueError, match="not accepted"):
+        proposal_output_v1.publish_proposal(ROOT, "trial", proposal=_proposal())
+    assert not ROOT.exists()
+
+
+@pytest.mark.parametrize("count", [0, 2, True, None, "1"])
+def test_direct_bundle_writer_rejects_misreported_count(count, monkeypatch):
+    from src.governance.promotion_loop import proposal_output_v1
+
+    row = {"decision_status": "ACCEPTED_FOR_PROPOSAL", "patch": {"status": "APPLIED_OFFLINE"}}
+    monkeypatch.setattr(
+        proposal_output_v1,
+        "render_reviewed_proposal",
+        lambda proposal: (json.dumps({"num_decisions": count}), json.dumps([row]), "trial"),
+    )
+    with pytest.raises(ValueError, match="not accepted"):
+        proposal_output_v1.publish_proposal(ROOT, "trial", proposal=_proposal())
+    assert not ROOT.exists()
+
+
+@pytest.mark.parametrize("when", ["before_bundle", "after_bundle"])
+@pytest.mark.parametrize(
+    "change", ["target", "value", "type", "metadata", "source", "tags", "reasons"]
+)
+def test_decision_is_bound_to_the_reviewed_input(when, change):
+    from src.governance.promotion_loop import (
+        PromotionCandidate,
+        build_promotion_proposals,
+        filter_candidates_for_live,
+    )
+    from src.meta.learning_loop.models import ConfigPatch, PatchStatus
+
+    patch = ConfigPatch(
+        "case",
+        "research.window",
+        2,
+        1,
+        status=PatchStatus.APPLIED_OFFLINE,
+        source_experiment_id="original",
+        meta={"nested": ["first"]},
+    )
+    candidate = PromotionCandidate(patch, eligible_for_live=True)
+    decisions = filter_candidates_for_live([candidate])
+    if when == "after_bundle":
+        proposal = build_promotion_proposals(decisions)[0]
+    if change == "target":
+        patch.target = "research.other"
+    elif change == "value":
+        patch.new_value = 5
+    elif change == "type":
+        patch.new_value = True
+    elif change == "metadata":
+        patch.meta["nested"][0] = "changed"
+    elif change == "source":
+        patch.source_experiment_id = "other"
+    elif change == "tags":
+        candidate.tags.append("other")
+    else:
+        decisions[0].reasons.append("other")
+    if when == "before_bundle":
+        proposal = build_promotion_proposals(decisions)[0]
+    for _ in range(2):
+        with pytest.raises(ValueError, match="not accepted"):
+            materialize_promotion_proposals([proposal], ROOT)
+        assert not ROOT.exists()
+        assert proposal.output_dir is None
+
+    # Only a fresh evaluation can carry the changed candidate forward.
+    fresh = build_promotion_proposals(filter_candidates_for_live([candidate]))[0]
+    paths = materialize_promotion_proposals([fresh], ROOT)
+    assert materialize_promotion_proposals([fresh], ROOT) == paths
+
+
+def test_direct_writer_cannot_publish_an_unbound_acceptance():
+    from src.governance.promotion_loop.proposal_output_v1 import publish_proposal
+
+    row = {
+        "decision_status": "ACCEPTED_FOR_PROPOSAL",
+        "patch": {"status": "APPLIED_OFFLINE", "target": "other", "new_value": 1},
+    }
     with pytest.raises(ValueError, match="not accepted"):
         publish_proposal(
             ROOT,
@@ -229,17 +314,29 @@ def test_direct_bundle_writer_rechecks_decision_and_patch(decision, patch):
     assert not ROOT.exists()
 
 
-@pytest.mark.parametrize("count", [0, 2, True, None, "1"])
-def test_direct_bundle_writer_rejects_misreported_count(count):
+def test_relabeling_a_refusal_does_not_authorize_publication():
+    from src.governance.promotion_loop import (
+        DecisionStatus,
+        PromotionCandidate,
+        SafetyConfig,
+        filter_candidates_for_live,
+    )
     from src.governance.promotion_loop.proposal_output_v1 import publish_proposal
+    from src.meta.learning_loop.models import ConfigPatch, PatchStatus
 
-    row = {"decision_status": "ACCEPTED_FOR_PROPOSAL", "patch": {"status": "APPLIED_OFFLINE"}}
+    patch = ConfigPatch("case", "research.window", 1, 2, status=PatchStatus.APPLIED_OFFLINE)
+    candidate = PromotionCandidate(patch)
+    decision = filter_candidates_for_live([candidate], safety_config=SafetyConfig())[0]
+    assert decision.status is DecisionStatus.REJECTED_BY_POLICY
+    assert decision.audit_receipt is not None
+    log = Path(decision.audit_receipt.path)
+    before = log.read_bytes()
+    candidate.eligible_for_live = True
+    decision.status = DecisionStatus.ACCEPTED_FOR_PROPOSAL
+    decision.reasons.clear()
+    proposal = _proposal()
+    proposal.decisions.append(decision)
     with pytest.raises(ValueError, match="not accepted"):
-        publish_proposal(
-            ROOT,
-            "trial",
-            metadata=json.dumps({"num_decisions": count}),
-            patches=json.dumps([row]),
-            checklist="trial",
-        )
+        publish_proposal(ROOT, "trial", proposal=proposal)
+    assert log.read_bytes() == before
     assert not ROOT.exists()

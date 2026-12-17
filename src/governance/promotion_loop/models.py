@@ -4,7 +4,10 @@ Data models for the Promotion Loop v0.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import json
+from dataclasses import asdict, dataclass, field
+from datetime import datetime
+from hashlib import sha256
 from enum import Enum
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -54,6 +57,33 @@ class PromotionDecision:
     status: DecisionStatus
     reasons: List[str] = field(default_factory=list)
     audit_receipt: Optional[PromotionAuditReceipt] = field(default=None, init=False, compare=False)
+
+    _review_digest: str | None = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        # Bind the original verdict before the optional audit receipt is attached.
+        self._review_digest = self._digest()
+
+    def _digest(self) -> str | None:
+        def encode(value: Any) -> str:
+            if isinstance(value, datetime):
+                return value.isoformat()
+            raise TypeError("Unsupported proposal value")
+
+        try:
+            body = json.dumps(
+                [self.status, asdict(self.candidate), self.reasons],
+                sort_keys=True,
+                allow_nan=False,
+                default=encode,
+            )
+        except (TypeError, ValueError, RecursionError):
+            # Invalid data must not prevent a rejection from being reported.
+            return None
+        return sha256(body.encode()).hexdigest()
+
+    def matches_review(self) -> bool:
+        return self._review_digest is not None and self._review_digest == self._digest()
 
 
 @dataclass

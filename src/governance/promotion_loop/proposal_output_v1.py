@@ -15,7 +15,8 @@ from src.meta.learning_loop.learning_output_v1 import (
 )
 from src.meta.learning_loop.models import PatchStatus
 
-from .models import DecisionStatus
+from .engine import render_reviewed_proposal
+from .models import DecisionStatus, PromotionProposal
 
 
 def _publish(parent: int, staging: str, final: str) -> None:
@@ -36,19 +37,33 @@ def _publish(parent: int, staging: str, final: str) -> None:
 
 
 def publish_proposal(
-    base: Path, key: str, *, metadata: str, patches: str, checklist: str
+    base: Path,
+    key: str,
+    *,
+    proposal: PromotionProposal | None = None,
+    metadata: str | None = None,
+    patches: str | None = None,
+    checklist: str | None = None,
 ) -> list[Path]:
     """Only an identical, complete retry may reuse a proposal ID."""
     if not isinstance(key, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", key):
         raise ValueError("Expected a single proposal ID")
+    # Reject the complete bundle before creating even a staging directory.
+    for name in ("proposal_meta.json", "config_patches.json", "OPERATOR_CHECKLIST.md"):
+        _reject_switch_target(base / key / name)
+    # Raw JSON alone cannot prove which candidate was reviewed.
+    if (
+        proposal is None
+        or proposal.proposal_id != key
+        or any(value is not None for value in (metadata, patches, checklist))
+    ):
+        raise ValueError("Unbound proposal not accepted")
+    metadata, patches, checklist = render_reviewed_proposal(proposal)
     files = {
         "proposal_meta.json": metadata.encode("utf-8"),
         "config_patches.json": patches.encode("utf-8"),
         "OPERATOR_CHECKLIST.md": checklist.encode("utf-8"),
     }
-    # Reject the complete bundle before creating even a staging directory.
-    for name in files:
-        _reject_switch_target(base / key / name)
     # Validate exactly the bytes to be published, including direct calls.
     rows = json.loads(patches)
     meta = json.loads(metadata)
