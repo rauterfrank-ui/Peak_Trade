@@ -9809,7 +9809,7 @@
     {
       "path": "tests/ops/test_slot5_funding_ws_v1.py",
       "before_sha256": null,
-      "sha256": "2af0d409fb69e417670cb6669acf11af1645d0357bf54751a72bfd5764ec999c"
+      "sha256": "cf954d33acd83b4cd2449c25f272534fca35ab4863203a9f42fa565d93c200c4"
     },
     {
       "path": "tests/ops/test_slot5_paper_preparation_v1.py",

@@ -12,6 +12,7 @@ from scripts.ops import slot5_funding_ws_v1 as ws
 from scripts.ops import slot5_paper_preparation_v1 as prep
 from scripts.ops import prepare_scheduled_learning_v1 as review
 from scripts.ops.scheduled_test_slots_v1 import host
+from tests.ops._historical_slot_survival_v1 import historical_slot_scenario
 from tests.ops.test_slot5_paper_preparation_v1 import approved, env, job, queued_job  # noqa: F401
 from tests.ops import test_zkp_lane1_paper_opening_v1 as markets
 from tests.ops import test_single_selected_future_runtime_binding_v1 as originals
@@ -81,7 +82,15 @@ def matching_contract_grid(monkeypatch):
     monkeypatch.setattr(originals, "_perp", grid)
 
 
+@historical_slot_scenario()
 def run_session(case, monkeypatch, *, interruption=False, primary=False):
+    """Only the old fill and crash-recovery comparisons use replay economics."""
+    _exercise_session(
+        case, monkeypatch, interruption=interruption, primary=primary, historical=True
+    )
+
+
+def _exercise_session(case, monkeypatch, *, interruption=False, primary=False, historical=False):
     from src.ops.bounded_peaktrade_system_composition_v1 import zkp_paper_entry_v1 as writer
 
     root = case.root
@@ -119,7 +128,13 @@ def run_session(case, monkeypatch, *, interruption=False, primary=False):
 
     def wait(seconds):
         elapsed[0] += seconds
-        if (root / "opening-fill.json").exists():
+        # A current rejection ends this test after its persisted decision.
+        # The historical comparisons must still reach a real simulated fill.
+        rejected = not historical and any(
+            read(p).get("decision_outcome") == "blocked"
+            for p in (root / "public").glob("*/result.json")
+        )
+        if rejected or (root / "opening-fill.json").exists():
             (root / "STOP").touch()
 
     def revision(args, **kw):
@@ -148,14 +163,59 @@ def run_session(case, monkeypatch, *, interruption=False, primary=False):
             crash.setattr(writer, "immutable_json_v1", fail)
             with pytest.raises(Interrupted):
                 solo.main(args)
+        assert not (root / "opening-fill.json").exists()
         window = (root / "window.json").read_bytes()
         (root / "STOP").touch()
         assert solo.main(["resume", "--run-root", str(root)]) == 0
         assert (root / "window.json").read_bytes() == window
     else:
         assert solo.main(args) == 0
-    assert (root / "opening-fill.json").is_file()
     assert calls.count(root.name + ":0") == 1
+    if historical:
+        assert (root / "opening-fill.json").is_file()
+
+
+@pytest.mark.parametrize("primary", [False, True], ids=["prepared", "websocket"])
+def test_current_funding_cannot_authorize_scenario_entry(local, monkeypatch, primary):
+    from src.ops import opening_funding_ws_v1 as stream
+
+    c = local
+    c.mode = "fresh"
+    assert c.prepare() == 0
+    configure(c)
+    if primary:
+        monkeypatch.setattr(stream, "RECEIVER", c.root.parent)
+    obs, _, _ = markets._observations(0, slot=c.slot, funding_cut=markets.C1 + 1200)
+    row = obs["funding"].payload["data"][0]
+    stamp = round(c.clock.time() * 1000)
+    sock = Socket(frame(c.slot, stamp, **{k: v for k, v in row.items() if k != "ts"}))
+    monkeypatch.setattr(ws, "_connect", lambda: sock)
+    _exercise_session(c, monkeypatch, primary=primary)
+    assert sock.done.is_set()
+    proof = read(c.root / "paper-profile.json")["slot5_initial_funding_v1"]
+    if primary:
+        assert proof["current"]["source"] == "WEBSOCKET"
+        assert proof["funding_sha256"] == proof["current"]["body_sha256"]
+    else:
+        assert (
+            proof["funding_selection"]["selected"]["body_sha256"]
+            == sha256((c.packet / "funding.json").read_bytes()).hexdigest()
+        )
+        assert (
+            read(c.root / "initial-result.json")["funding_selection"] == proof["funding_selection"]
+        )
+    results = [read(p) for p in (c.root / "public").glob("*/result.json")]
+    (blocked,) = [r for r in results if r["decision_outcome"] == "blocked"]
+    assert {
+        "SURVIVAL_GROSS_EDGE_SOURCE_MISSING",
+        "SLOT_ENTRY_NO_FLAT_SIGNAL_DURATION",
+        "SLOT_ENTRY_NO_FLAT_FORECAST",
+    } <= set(blocked["reason"].split(","))
+    assert not (c.root / "opening-fill.json").exists()
+    outcome = host.read_completion(
+        5, c.root, c.cfg, c.run.sha, ws.canonical_digest_v1(c.config), c.run.created
+    )
+    assert review._paper(c.root, c.cfg, c.run, 5, outcome) == dict(status="NO_FILL", episodes=[])
 
 
 def frame(slot, stamp, **updates):
