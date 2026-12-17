@@ -1717,6 +1717,11 @@
       "sha256": "fef82b3091403170d2dbd905305d2a9b4cb3c1543f622e489eb4ff141bcfc5c0"
     },
     {
+      "path": "docs/ops/specs/INDIVIDUAL_SLOT_EVIDENCE_I05_V1.md",
+      "before_sha256": null,
+      "sha256": "e0356951d9643e10e639548b3cf709c10f8797e8dcf84e36a5522b4e419cb059"
+    },
+    {
       "path": "docs/ops/specs/INTELLIGENCE_EXACT_FORECAST_MEASUREMENT_HANDOFF_V1.md",
       "before_sha256": "36830b2a9726efbdeb61ca8e46d8e2512857ac17ad67a0009ea3bdced9a7696f",
       "sha256": "5d56c9b69fcde1ac1e1f00723b195a37c960feb6f17b0b551a87cc2deb882633"
@@ -1809,7 +1814,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "58df175c7e0d26832b0737a00e3f53c7e2081e2ba1fb5ccbf7f15e19a25e067c"
+      "sha256": "7a00c09d5f79cd1929e9a1ecaffa64957be227d4c2b9a8609d63c51425f2da24"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2349,7 +2354,7 @@
     {
       "path": "scripts/ops/compare_slot_entry_economics_v1.py",
       "before_sha256": null,
-      "sha256": "a550fc9277334c0a1f890eccb07dc31b52c30357bea78c5fcd81fd9a0cdd8db8"
+      "sha256": "eda7f5bc6d30b38881b7222f82a7bae3f47cbdea28990cb235cae94904c4fac9"
     },
     {
       "path": "scripts/ops/compare_slot_signal_horizon_v1.py",
@@ -2445,6 +2450,11 @@
       "path": "scripts/ops/independent_learning_window_v1.py",
       "before_sha256": null,
       "sha256": "95d0257c6ea6ba62b9d31e11f07e3d2e8f9c7d8ee286db6d4ea7d62be73bf879"
+    },
+    {
+      "path": "scripts/ops/individual_slot_sources_v1.py",
+      "before_sha256": null,
+      "sha256": "d89de7a72ab382e19a5f3774798be4c3add9ed47917cc93aee4e7dd3bc7ec007"
     },
     {
       "path": "scripts/ops/inspect_btc_demo_account_v1.py",
@@ -2740,6 +2750,11 @@
       "path": "scripts/ops/prepare_five_slot_entry_selections_v1.py",
       "before_sha256": null,
       "sha256": "9105a7f9ad325de59b2b35d7fc964cf734c6afee6fd66b622084f45fb7ccc80d"
+    },
+    {
+      "path": "scripts/ops/prepare_individual_slot_trials_v1.py",
+      "before_sha256": null,
+      "sha256": "cc5f9b6ee2aa8c3e6ad09f33b6618d8a29d471f8f464cdbdd9b8931e14470282"
     },
     {
       "path": "scripts/ops/prepare_ranked_paper_entry_v1.py",
@@ -8760,6 +8775,11 @@
       "path": "tests/ops/test_independent_learning_economics_v1.py",
       "before_sha256": null,
       "sha256": "75bfa6d742bfb843a14c8a65f2c085b17efa63cfab420e2dbf04c19aadf8aea9"
+    },
+    {
+      "path": "tests/ops/test_individual_slot_sources_v1.py",
+      "before_sha256": null,
+      "sha256": "68a117c980432d7f0f097109864b1b65fb63852585e1ae3d2ace8d4734064aca"
     },
     {
       "path": "tests/ops/test_inspect_btc_demo_account_v1.py",

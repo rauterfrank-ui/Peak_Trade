@@ -26,7 +26,7 @@ def _read_original(path):
     return path.read_bytes()
 
 
-def compare_archived_entry_v1(directory: Path, *, side, quantity_contracts, horizon_minutes):
+def read_archived_card_v1(directory: Path):
     """Rebuild the observation at publication time, using its original source bytes."""
     directory = directory.absolute()
     if (
@@ -105,6 +105,13 @@ def compare_archived_entry_v1(directory: Path, *, side, quantity_contracts, hori
     ):
         raise ValueError("COMPARISON_MARKET_MISMATCH")
     card = EntryCardV1(BoundInstrumentV1(**body["binding"]), snapshot, body["budget"])
+    return card, now
+
+
+def compare_archived_entry_v1(directory: Path, *, side, quantity_contracts, horizon_minutes):
+    directory = directory.absolute()
+    card, now = read_archived_card_v1(directory)
+    session = directory.parents[3]
     result = compare_entry_card_v1(
         card,
         now=now,

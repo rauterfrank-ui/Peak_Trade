@@ -4461,7 +4461,7 @@
         "scripts/ops/btc_demo_entry_learning_handoff_v1.py": "5f0ac4dc92b472b1c4aa29da195cc016d6bfb58bf12a0787db1c84900a592a0a",
         "scripts/ops/capture_offline_learning_mark_window_v1.py": "43643dceb9655c8ae0d421d1b58c9c3fd4bee6c47adb5df0763a65cd4a368fab",
         "scripts/ops/check_bounded_pilot_readiness.py": "f1ca29ba929ba4fe592f7ac39239c2178833c4611fdbca3deb2c1c0cb99f08df",
-        "scripts/ops/compare_slot_entry_economics_v1.py": "a550fc9277334c0a1f890eccb07dc31b52c30357bea78c5fcd81fd9a0cdd8db8",
+        "scripts/ops/compare_slot_entry_economics_v1.py": "eda7f5bc6d30b38881b7222f82a7bae3f47cbdea28990cb235cae94904c4fac9",
         "scripts/ops/compare_slot_signal_horizon_v1.py": "e5965d6c1e2c8842248a7474a0c66797d372a5ea373e8e696727fa52b8307bb4",
         "scripts/ops/independent_learning_window_v1.py": "95d0257c6ea6ba62b9d31e11f07e3d2e8f9c7d8ee286db6d4ea7d62be73bf879",
         "scripts/ops/ingest_okx_futures_public_market_data_canonical_dataset_staging_v1.py": "28cfb01a3609ffdb70a8b2df1b3db7bc338abde90bf613406ea06a6aa2e50eb9",
