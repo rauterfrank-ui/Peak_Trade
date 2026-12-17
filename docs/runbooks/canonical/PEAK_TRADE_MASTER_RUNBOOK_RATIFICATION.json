@@ -5,7 +5,7 @@
   "owner_requested_current_only": true,
   "source_tag": "freeze/clean-system-2026-11-06-v1",
   "source_commit": "c742a23c964901c1353fcf3468e618db9cb6ef42",
-  "canonical_document_sha256": "4455dc1ce734449a8f14398045bd89bda5ba70ac2f238a12a1d769d37223d3bf",
+  "canonical_document_sha256": "16a75c8082abe49d2fae3c58347d8e1ef2b003cb142761f19d0d614ffd722057",
   "runtime_authorization_effect": "NONE",
   "no_parallel_semantic_model": true,
   "live_authorized": false,
