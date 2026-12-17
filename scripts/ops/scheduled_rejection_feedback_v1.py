@@ -13,7 +13,7 @@ from scripts.ops.scheduled_test_slots_v1.shadow_evidence import shadow_evidence
 from src.experiments.canonical_research_prepared_execution_v1 import digest_v1, publish_v1
 from src.experiments.slot_rejection_feedback_v1 import evaluate, study
 from src.ops.nonlive_write_paths_v1 import require_nonlive_write_paths_v1
-from src.ops.slot_entry_followup_v1 import FIELD, digest
+from src.ops.slot_entry_followup_v1 import FIELD, SCENARIO, digest
 
 NAME = "rejected-entry-feedback-v1.json"
 PAPER = ("NO_FILL", "OPEN_POSITION_ONLY", "CLOSED_EPISODES_FOR_REVIEW")
@@ -21,7 +21,9 @@ SHADOW = ("O4_PENDING", "O4_DUE_UNVERIFIED")
 
 
 def _require_tracked(row, reasons):
-    if row["decision_outcome"] == "blocked" and "SLOT_ENTRY_NO_FLAT_FORECAST" in reasons:
+    if SCENARIO in row or (
+        row["decision_outcome"] == "blocked" and "SLOT_ENTRY_NO_FLAT_FORECAST" in reasons
+    ):
         require(FIELD in row, "REJECTION_MISSING")
 
 

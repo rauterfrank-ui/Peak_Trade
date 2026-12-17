@@ -1809,7 +1809,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "8669a2a0ffacc7ee3015b4eaaf5f5411dd1713339a412bed7d974e31be9e00c0"
+      "sha256": "58df175c7e0d26832b0737a00e3f53c7e2081e2ba1fb5ccbf7f15e19a25e067c"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -1915,6 +1915,11 @@
       "path": "docs/ops/specs/SLOT_ENTRY_ECONOMICS_COMPARISON_V1.md",
       "before_sha256": null,
       "sha256": "5708358dc68f2e70af2e75a7100f6db2665bf9783bdc8b15c182b1f92ba1a04f"
+    },
+    {
+      "path": "docs/ops/specs/SLOT_FIXED_VALUE_AUDIT_I04_V1.md",
+      "before_sha256": null,
+      "sha256": "ee49b77675ef2ebae265ea4fab22d8adfcc06ad58e12c62fcff7d5417897fa98"
     },
     {
       "path": "docs/ops/specs/SLOT_SIGNAL_HORIZON_PLAN_V1.md",
@@ -3084,7 +3089,7 @@
     {
       "path": "scripts/ops/scheduled_rejection_feedback_v1.py",
       "before_sha256": null,
-      "sha256": "db382f9a5fbe2dbd87c5b649bdc91657105cb7260a1dbfa8d92825faddd6684f"
+      "sha256": "bb2aa9b62bd1a90aa33af202af764a876c50d250a2dd646f51c4caccf8140601"
     },
     {
       "path": "scripts/ops/scheduled_research_market_data_v1.py",
@@ -4554,7 +4559,7 @@
     {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/zkp_paper_entry_v1.py",
       "before_sha256": null,
-      "sha256": "05d28dd95010d486ca8d55db99543017c9f7b91a4ecc9c2b752a311ca872ab3f"
+      "sha256": "730a4ec354523f8b98b61a79e22796e193e6ea5320e46ca0ba592b0ca254d5c0"
     },
     {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/zkp_paper_market_v1.py",
@@ -6479,7 +6484,7 @@
     {
       "path": "src/ops/slot_entry_followup_v1.py",
       "before_sha256": null,
-      "sha256": "56326e4701ad3e1b0c6df75564684395d5cd57658e6e6958c2219a1fae138d4e"
+      "sha256": "5a5953893d801900c0aec043acea2dc04ea444da2192a42213bac4c76220a6c9"
     },
     {
       "path": "src/ops/slot_entry_review_v1.py",
@@ -6559,7 +6564,7 @@
     {
       "path": "src/ops/wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_hardening_v2/hardening_cycle_bridge_v2.py",
       "before_sha256": "74190c75dab9f57067d336d2fb6f9e4a6391b6a351f67b75da2d55bf5dd2a96d",
-      "sha256": "738da0e31a5809ca5d3d3144f2f7ce184c74fe9047f47fb94d303d6083269cde"
+      "sha256": "7270eb7fc99808f60ba3fc9d6bf76d993e9a6867e5435c0a0f3e2ca5d3fe3e01"
     },
     {
       "path": "src/ops/wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_hardening_v2/idempotent_portfolio_v2.py",
@@ -9575,6 +9580,11 @@
       "path": "tests/ops/test_slot_entry_review_v1.py",
       "before_sha256": null,
       "sha256": "89d475b7fd6a486b230dfe5d99b35fef50b09c42c3075f4112261b47c3eff76c"
+    },
+    {
+      "path": "tests/ops/test_slot_fixed_value_isolation_v1.py",
+      "before_sha256": null,
+      "sha256": "adaeba5a9cc853ba9b04b5043f017dae753a7a7b58a84365c8500494fe3b469b"
     },
     {
       "path": "tests/ops/test_slot_signal_horizon_v1.py",

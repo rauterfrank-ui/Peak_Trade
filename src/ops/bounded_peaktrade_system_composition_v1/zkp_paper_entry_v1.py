@@ -703,7 +703,12 @@ class ZkpPaperEntryV1:
                     from src.ops.slot_entry_followup_v1 import follow_rejections_v1
 
                     follow_rejections_v1(
-                        self, evidence, market, mode="PAPER", session=self.root.name
+                        self,
+                        evidence,
+                        market,
+                        mode="PAPER",
+                        session=self.root.name,
+                        replay=cycle.replay,
                     )
                 try:
                     immutable_json_v1(decision_path, evidence)

@@ -13,6 +13,7 @@ from src.ops.exit_policy_producer_binding_v1.models_v1 import canonical_digest_v
 
 
 FIELD = "rejected_entry_followup"
+SCENARIO = "flat_comparison_after_scenario_failure"
 _ERRORS = (ValueError, KeyError, TypeError, ArithmeticError, AttributeError, IndexError, OSError)
 
 
@@ -79,10 +80,112 @@ def _observation(market, review, mode, ranked):
     )
 
 
+def _scenario_failure(status, reasons):
+    # Other failures (stale epoch, explicit veto, policy error, etc.) do not
+    # establish a comparison. Only the frozen cost/metric block is in scope.
+    if status == "fail":
+        return bool(reasons) and set(reasons) <= {
+            "net_edge_insufficient",
+            "data_completeness_fail",
+            "volatility_survival_fail",
+            "sequence_survival_fail",
+            "drawdown_survival_fail",
+            "liquidation_buffer_fail",
+        }
+    return (
+        status == "blocked"
+        and bool(reasons)
+        and set(reasons)
+        <= {
+            "input_gate_failed",
+            "cost_inputs_incomplete",
+            "data_completeness_unknown",
+            "volatility_survival_check_unknown",
+            "sequence_survival_check_unknown",
+            "drawdown_survival_check_unknown",
+            "liquidation_buffer_check_unknown",
+        }
+    )
+
+
+def _scenario_evidence(row, review, replay):
+    """Preserve a confirmed comparison when legacy survival hid the flat gate.
+
+    Never infer confirmation from the card or recast NO_ACTION as an order veto.
+    Only the actual decision's single active assessment can open this path.
+    """
+    if (
+        row["decision_outcome"] != "no_action"
+        or replay is None
+        or replay.replay_pass is not True
+        or replay.fail_reasons
+    ):
+        return None
+    m, e = replay.intermediate, replay.evidence
+    receipt = review.get("entry_economics") or {}
+    body = receipt.get("body") or {}
+    if (
+        m is None
+        or m.canonical_order_intent is not None
+        or e.decision_outcome != "no_action"
+        or not body.get("comparison")
+        or "NO_FLAT_FORECAST" not in body["reasons"]
+        or (e.replay_id, e.instrument_id, e.trading_epoch)
+        != (body["replay_id"], body["instrument"], body["epoch"])
+    ):
+        return None
+    side = body["observed_side"]
+    if side == "BUY" and m.bear_assessment is None:
+        assessment, survival = m.bull_assessment, m.bull_survival
+        refs = e.bull_assessment_ref, e.bull_survival_ref
+    elif side == "SELL" and m.bull_assessment is None:
+        assessment, survival = m.bear_assessment, m.bear_survival
+        refs = e.bear_assessment_ref, e.bear_survival_ref
+    else:
+        return None
+    if (
+        not assessment
+        or assessment.status.value != "confirmed"
+        or not survival
+        or not _scenario_failure(survival.status.value, survival.reason_codes)
+        or survival.side != assessment.side
+        or assessment.side.value != ("long" if side == "BUY" else "short")
+        or refs != (assessment.assessment_id, survival.survival_id)
+        or survival.directional_assessment_ref.assessment_id != assessment.assessment_id
+        or survival.directional_assessment_ref.semantic_digest != assessment.semantic_digest
+        or assessment.trading_epoch != e.trading_epoch
+        or survival.instrument_id != e.instrument_id
+        or survival.trading_epoch != e.trading_epoch
+    ):
+        return None
+    return dict(
+        source=receipt["sha256"],
+        cycle=row["cycle_id"],
+        side=side,
+        confirmed_assessment=refs[0],
+        survival=refs[1],
+        status=survival.status.value,
+        reasons=list(survival.reason_codes),
+        authority="NONE",
+    )
+
+
 def _start(row, review, mode, point):
     """A C1 direction, tentative review or earlier veto alone is not a rejection."""
     reasons = (row.get("reason") or "").split(",") if mode == "PAPER" else row["reason_codes"]
-    if row["decision_outcome"] != "blocked" or "SLOT_ENTRY_NO_FLAT_FORECAST" not in reasons:
+    if SCENARIO in row:
+        proof = row[SCENARIO]
+        _require(
+            row["decision_outcome"] == "no_action"
+            and proof["cycle"] == row["cycle_id"]
+            and proof["source"] == review["entry_economics"]["sha256"]
+            and proof["side"] == review["entry_economics"]["body"]["observed_side"]
+            and proof["confirmed_assessment"]
+            and proof["survival"]
+            and _scenario_failure(proof["status"], proof["reasons"])
+            and proof["authority"] == "NONE"
+        )
+    elif row["decision_outcome"] != "blocked" or "SLOT_ENTRY_NO_FLAT_FORECAST" not in reasons:
         return None
     receipt = review["entry_economics"]
     body = receipt["body"]
@@ -285,6 +388,8 @@ class _Tracker:
             simulated_fill=False,
             training_target=False,
         )
+        if SCENARIO in row:
+            body["scenario_digest"] = digest(row[SCENARIO])
         if results:
             body["depth"] = {
                 k: [[str(p), str(q)] for p, q in getattr(book, k)] for k in ("bids", "asks")
@@ -300,6 +405,7 @@ class _Tracker:
 
         for row in rows:
             if FIELD not in row:
+                _require(SCENARIO not in row)
                 # A session may contain older rows before tracking was introduced.
                 # A missing decision inside a started chain is not a clean restart.
                 if self.previous and _review(row, self.mode) and row.get("fill") is None:
@@ -324,7 +430,7 @@ class _Tracker:
             _require(self.advance(row, body["point"], book) == saved)
 
 
-def follow_rejections_v1(owner, row, market, *, mode, session, ranked=None):
+def follow_rejections_v1(owner, row, market, *, mode, session, ranked=None, replay=None):
     """Append evidence to this decision only. Never change its choice or a prior row."""
     review = _review(row, mode)
     if not review or row.get("fill") is not None:
@@ -340,6 +446,10 @@ def follow_rejections_v1(owner, row, market, *, mode, session, ranked=None):
             owner._slot_followup = tracker
         _require(tracker.session == session and tracker.mode == mode)
         point = _observation(market, review, mode, ranked)
+        _require(SCENARIO not in row)
+        proof = _scenario_evidence(row, review, replay)
+        if proof is not None:
+            row[SCENARIO] = proof
         record = tracker.advance(row, point, market.book)
         if record:
             row[FIELD] = record
