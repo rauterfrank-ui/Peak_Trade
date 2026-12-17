@@ -134,6 +134,7 @@ def test_real_market_recheck(tmp_path, monkeypatch, lane, issue):
     class Transport:
         def __init__(self, **kw):
             assert kw["max_request_count"] == len(obs) - 1
+            self.timeout_seconds = kw["timeout_seconds"]
 
         def get(self, *, endpoint, auth_required, pretrade_decision_id, get_cache_policy):
             key = pretrade_decision_id.split(":")[-1]
@@ -189,3 +190,48 @@ def test_real_market_recheck(tmp_path, monkeypatch, lane, issue):
         if issue in {"other", "window", "expired"}:
             assert not requests
     assert not root.exists()
+
+
+def timing_case():
+    from types import SimpleNamespace
+    from tests.ops.test_slot5_paper_v1 import _matched_slots
+
+    receipts = {
+        key: SimpleNamespace(acquired_at_utc=f"1970-01-01T00:03:0{v}Z")
+        for key, v in (("first", 0), ("last", 3))
+    }
+    event = {
+        "trade-candles_open_ms": 60000,
+        "mark-candles_open_ms": 120000,
+        "trade-candles_received": 181,
+        "mark-candles_received": 181.25,
+        "known_at": 183,
+        "mark_event_ms": 182900,
+    }
+    return event, receipts, _matched_slots()[0]
+
+
+def test_wait_uses_receipt_gap_and_existing_start_to_start_pace():
+    e, r, s = timing_case()
+    plan = clk.timing(e, r, s, 10, 183)
+    assert plan["period_ms"] == 60000 and plan["wait_seconds"] == 0.25
+    assert plan["projected_end"] == 186.25 and plan["budget_seconds"] == 10
+    e["mark-candles_received"] = 182.5
+    assert clk.timing(e, r, s, 120, 183)["wait_seconds"] == 1.5
+    assert clk.timing(e, r, s, 120, 183)["budget_seconds"] == 57
+
+
+@pytest.mark.parametrize(
+    "remaining,now", [(3.25, 183), (0, 183), (100, 239), (100, 182), (float("nan"), 183)]
+)
+def test_no_budget_or_clock_regression(remaining, now):
+    e, r, s = timing_case()
+    with pytest.raises(ValueError):
+        clk.timing(e, r, s, remaining, now)
+
+
+@pytest.mark.parametrize("stamp", [None, 0, 120000, 119999, 180000])
+def test_incomplete_or_nonadjacent_packet_never_retried(stamp):
+    e, _, _ = timing_case()
+    e["trade-candles_open_ms"] = stamp
+    assert not clk.rollover(e)

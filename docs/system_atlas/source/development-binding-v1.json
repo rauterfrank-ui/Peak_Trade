@@ -1864,7 +1864,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "7e57eac7218c12b6a8e480f5daad8d66b6b685fc029920783223aaee643a6d01"
+      "sha256": "9206b69678b1b01b7530cae6e4a76c38c6579c55b00090f283476fd4cc6dc7d2"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2619,7 +2619,7 @@
     {
       "path": "scripts/ops/paper_start_clock_v1.py",
       "before_sha256": null,
-      "sha256": "ba8a255d0b64b3b3ca8bfd2140af430c2f6bb978b68428c30ba2ffc760927194"
+      "sha256": "fcce3e246784005bda45b0415d75d07ff13cd81ed09875ca9013326b581bcc9b"
     },
     {
       "path": "scripts/ops/pre_external_convergence_natural_enter_reporting_v1.py",
@@ -9329,7 +9329,7 @@
     {
       "path": "tests/ops/test_paper_start_clock_v1.py",
       "before_sha256": null,
-      "sha256": "a7bf3d34c3239c5606b957812f9ac0a3e5fc153f7e76e1512d2f6b9b4332fde7"
+      "sha256": "fe031e0d98b834fff6dd1065871691b1d64d2fc69420b324e1d2baa48e4774e9"
     },
     {
       "path": "tests/ops/test_peak_trade_post_6149_max_size_normalization_adjudication_v1.py",

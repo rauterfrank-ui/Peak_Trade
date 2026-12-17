@@ -1,9 +1,9 @@
 """Non-economic evidence for the first public packet of independent Paper 2/5."""
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from hashlib import sha256
 import json
-from time import time
+from time import monotonic, time
 
 from src.ops.full_core_live_path_composition_root_v1.natural_enter_cross_session_outcome_closure_v1.retention_v1 import (
     immutable_json_v1,
@@ -88,10 +88,68 @@ def initial_packet(capture, policy, root, config, *, retry=None):
         raise
 
 
+def _period_ms():
+    from src.ops.full_core_live_path_composition_root_v1.current_productive_g17_pt1m_mark_sample_adapter_v1 import (
+        MARK_HISTORY_BAR,
+    )
+
+    if MARK_HISTORY_BAR != "1m":
+        raise ValueError("PAPER_CLOCK_UNSUPPORTED_BAR")
+    return int(timedelta(minutes=1).total_seconds() * 1000)
+
+
+def timing(event, receipts, slot, remaining, now):
+    """Estimate one complete reacquisition from the first observed receipt span."""
+    import math
+
+    from scripts.ops.run_zkp_lane1_paper_v1 import _next_poll_delay
+
+    period = _period_ms()
+    if not rollover(event):
+        raise ValueError("PAPER_CLOCK_NO_ROLLOVER")
+    arrivals = [
+        datetime.fromisoformat(x.acquired_at_utc.replace("Z", "+00:00")) for x in receipts.values()
+    ]
+    if not arrivals or any(a.utcoffset() is None for a in arrivals):
+        raise ValueError("PAPER_CLOCK_ZONE_REQUIRED")
+    first, last = min(arrivals).timestamp(), max(arrivals).timestamp()
+    # Existing pacing is start-to-start. The first receipt is a conservative
+    # lower bound for elapsed acquisition time, not an extra fixed pause.
+    pace = _next_poll_delay(slot, captured=False, elapsed=now - first)
+    if (
+        not all(map(math.isfinite, (now, remaining, pace)))
+        or pace < 0
+        or not first <= last <= event["known_at"] <= now
+    ):
+        raise ValueError("PAPER_CLOCK_REGRESSION")
+    gap = abs(event["trade-candles_received"] - event["mark-candles_received"])
+    if not math.isfinite(gap):
+        raise ValueError("PAPER_CLOCK_NONFINITE_GAP")
+    # This is an observed gap between local deliveries, not venue latency.
+    wait = max(pace, gap)
+    span = last - first
+    newer = max(event["trade-candles_open_ms"], event["mark-candles_open_ms"])
+    next_close = (newer + 2 * period) / 1000
+    budget = min(remaining, next_close - now)
+    if wait + span >= budget:
+        raise ValueError("PAPER_CLOCK_NO_TIME_FOR_PACKET")
+    return dict(
+        period_ms=period,
+        delivery_gap_seconds=gap,
+        prior_span_seconds=span,
+        pacing_floor_seconds=pace,
+        wait_seconds=wait,
+        budget_seconds=budget,
+        planned_at=now,
+        projected_end=now + wait + span,
+        next_close=next_close,
+    )
+
+
 def rollover(event):
     """Only adjacent, finalized minutes straddling a single publication lag."""
     trade, mark = event["trade-candles_open_ms"], event["mark-candles_open_ms"]
-    period = 60_000
+    period = _period_ms()
     return (
         trade is not None
         and mark is not None
@@ -106,7 +164,6 @@ def rollover(event):
 
 
 def _guard(root, admission, deadline):
-    from time import monotonic
     from scripts.ops.scheduled_test_slots_v1 import host
 
     if (
@@ -150,8 +207,24 @@ def refresh(folder, event, *, root, config, policy, slot, deadline, admission, f
     }:
         raise ValueError("PAPER_CLOCK_PACKET_CHANGED")
     _guard(root, admission, deadline)
-    sleep(driver._next_poll_delay(slot, captured=False, elapsed=0.0))
+    from src.ops.bounded_peaktrade_system_composition_v1.paper_funding_source_v1 import (
+        funding_reading,
+    )
+
+    plan = timing(event, original, slot, deadline - monotonic(), time())
+    reading = funding_reading(original["funding"], raw["funding"])
+
+    def viable(at):
+        admission.require_current_v1(at)
+        owner.check_terms(reading, at)
+        if owner.stale_at(reading, at) or at >= plan["next_close"]:
+            raise ValueError("PAPER_CLOCK_PACKET_EXPIRED")
+
+    viable(plan["projected_end"])
+    immutable_json_v1(evidence / "timing.json", dict(plan, source=digest, authority="NONE"))
+    sleep(plan["wait_seconds"])
     _guard(root, admission, deadline)
+    viable(time() + plan["prior_span_seconds"])
     # Quarantine the complete rejected capture without editing any receipt.
     # Its original file names remain relative to the original -inputs directory.
     folder.rename(rejected)
@@ -159,15 +232,33 @@ def refresh(folder, event, *, root, config, policy, slot, deadline, admission, f
     try:
         queries = driver.zkp_public_queries_v1(policy.adv_days, slot=slot)
         del queries["funding"]
-        transport = driver.FullCoreProductiveReadOnlyGetTransportV1(
-            timeout_seconds=6, max_request_count=len(queries)
-        )
+
+        # No request may extend the original window. Recompute the remaining
+        # budget before each GET. The driver also enforces its normal I/O cap.
+        class Window:
+            def __init__(self):
+                self.transport = driver.FullCoreProductiveReadOnlyGetTransportV1(
+                    timeout_seconds=6, max_request_count=len(queries)
+                )
+
+            def get(self, **kwargs):
+                now = time()
+                viable(now)
+                left = min(deadline - monotonic(), plan["next_close"] - now)
+                if left <= 0:
+                    raise ValueError("PAPER_CLOCK_WINDOW_CLOSED")
+                self.transport.timeout_seconds = min(self.transport.timeout_seconds, left)
+                self.transport.raw_response_sink_v1 = self.raw_response_sink_v1
+                return self.transport.get(**kwargs)
+
+        transport = Window()
         with driver.retain_public_paper_sources_v1(folder) as retain:
             retain("funding", original["funding"], raw["funding"])
             driver.collect_public_paper_sources_v1(
                 transport, queries=queries, capture_id=label, retain=retain
             )
         _guard(root, admission, deadline)
+        viable(time())
         if isinstance(original["funding"], FundingPush):
             hints = funding.active.hints
             if (
