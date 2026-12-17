@@ -30,9 +30,9 @@ CSRHR_BACKLOG = (
     REPO
     / "config/research/cross_sectional_short_horizon_return_reversal_hypothesis_backlog_v1.json"
 )
-# Fingerprints captured at GO base (f903e46) — CSRHR must remain byte-identical.
-CSRHR_PROGRAM_SHA256_PREFIX = "9520e0cf1d4d4b4a"
-CSRHR_BACKLOG_SHA256_PREFIX = "04059ed471484912"
+# Closed sibling in the clean baseline 9397d04a3. I10 checks the earlier f903e46 separately.
+CSRHR_PROGRAM_SHA256_PREFIX = "a5c55f7cddec1d0b"
+CSRHR_BACKLOG_SHA256_PREFIX = "6daa35c9ba982113"
 
 
 def _load(path: Path) -> dict:
@@ -103,8 +103,8 @@ def test_csrhr_sibling_unchanged() -> None:
     assert _sha_prefix(CSRHR_PROGRAM) == CSRHR_PROGRAM_SHA256_PREFIX
     assert _sha_prefix(CSRHR_BACKLOG) == CSRHR_BACKLOG_SHA256_PREFIX
     csrhr_bl = _load(CSRHR_BACKLOG)
-    assert csrhr_bl["status"] == "OPEN_BACKLOG"
-    assert csrhr_bl["development_run_count"] == 0
+    assert csrhr_bl["status"] == "LANE_CLOSED_NO_FURTHER_RESEARCH"
+    assert csrhr_bl["development_run_count"] == 1
     assert csrhr_bl["evaluation_authorized"] is False
 
 

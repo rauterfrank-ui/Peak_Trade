@@ -23,15 +23,7 @@ REQUIRED_STRATEGY_IDENTITY = "CROSS_SECTIONAL_PATH_EFFICIENCY_CONTINUATION_V1"
 REQUIRED_TREATMENT = "OWN_INSTRUMENT_CROSS_SECTIONAL_PATH_EFFICIENCY_CONTINUATION_ADMISSION"
 CLOSED_VOL = "config/research/volatility_regime_research_program_v1.json"
 CLOSED_CS_MOM = "config/research/material_different_cross_sectional_momentum_program_v1.json"
-OPEN_CSRHR = (
-    "config/research/cross_sectional_short_horizon_return_reversal_research_program_v1.json"
-)
-OPEN_CSRHR_BACKLOG = (
-    "config/research/cross_sectional_short_horizon_return_reversal_hypothesis_backlog_v1.json"
-)
 REQUIRED_CLOSED_PROGRAM = "PROGRAM_CLOSED_NO_FURTHER_RESEARCH"
-REQUIRED_CSRHR_STATUS = "DEFINITION_ONLY"
-REQUIRED_CSRHR_BACKLOG_STATUS = "OPEN_BACKLOG"
 
 
 class ProgramValidationError(ValueError):
@@ -45,6 +37,26 @@ def _require(cond: bool, code: str) -> None:
 
 def load_json(path: Path) -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def validate_closed_sibling(repo_root: Path) -> None:
+    """The historical open sibling in the definition has since exhausted its own run."""
+    from src.research import (
+        cross_sectional_short_horizon_return_reversal_hypothesis_backlog_v1 as backlog,
+    )
+    from src.research import (
+        cross_sectional_short_horizon_return_reversal_research_program_v1 as program,
+    )
+
+    lane = backlog.load_and_validate_repo_backlog(repo_root)
+    owner = program.load_and_validate_repo_program(repo_root)
+    _require(
+        owner["program_id"] == lane["program_id"]
+        and owner["program_closed"]
+        and lane["terminal_count"] == 1
+        and lane["next_eligible"] == "NONE",
+        "CSRHR_NOT_CLOSED",
+    )
 
 
 def validate_program_contract(
@@ -145,16 +157,9 @@ def validate_program_contract(
     if repo_root is not None:
         vol = load_json(repo_root / CLOSED_VOL)
         mom = load_json(repo_root / CLOSED_CS_MOM)
-        csrhr = load_json(repo_root / OPEN_CSRHR)
-        csrhr_bl = load_json(repo_root / OPEN_CSRHR_BACKLOG)
+        validate_closed_sibling(repo_root)
         _require(vol.get("status") == REQUIRED_CLOSED_PROGRAM, "VOL_REGIME_NOT_CLOSED")
         _require(mom.get("status") == REQUIRED_CLOSED_PROGRAM, "CS_MOMENTUM_NOT_CLOSED")
-        _require(csrhr.get("status") == REQUIRED_CSRHR_STATUS, "CSRHR_NOT_DEFINITION_ONLY")
-        _require(
-            csrhr_bl.get("status") == REQUIRED_CSRHR_BACKLOG_STATUS,
-            "CSRHR_BACKLOG_NOT_OPEN",
-        )
-        _require(csrhr_bl.get("development_run_count") == 1, "CSRHR_DEV_RUN_MUTATED")
         gov = repo_root / GOVERNANCE_REL_PATH
         _require(gov.is_file(), "GOVERNANCE_DOC_MISSING")
 

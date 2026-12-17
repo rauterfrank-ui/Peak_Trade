@@ -92,7 +92,8 @@ def test_evidence_development_fail_and_csrhr_unchanged() -> None:
     assert summary["gates"]["all_pass"] is False
     assert summary["hypothesis_id"] == HYPOTHESIS_ID
     csrhr = json.loads(CSRHR.read_text(encoding="utf-8"))
-    assert csrhr["status"] == "OPEN_BACKLOG"
+    assert csrhr["status"] == "LANE_CLOSED_NO_FURTHER_RESEARCH"
+    assert csrhr["terminal_result"] == "FAIL_CLOSED_NO_RETRY"
     assert csrhr["development_run_count"] == 1
 
 

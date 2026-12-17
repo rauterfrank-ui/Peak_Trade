@@ -1592,6 +1592,11 @@
       "sha256": "de8b67c44642557d779277d90169a7c8cb3d2d26a89bb01c7515dcb7563e1bf3"
     },
     {
+      "path": "docs/ops/specs/DOUBLE_PLAY_ROBUSTNESS_REVIEW_I10_V1.md",
+      "before_sha256": null,
+      "sha256": "8853cfa01e123fd20948a72a5a0c99d3301cc6a0967ccadc0689015767e38683"
+    },
+    {
       "path": "docs/ops/specs/DOUBLE_PLAY_ROBUSTNESS_V1.md",
       "before_sha256": null,
       "sha256": "ff56269d662e541c8a1c89e4415bbd8318f0263032f4122651aa6f397d9d9a7a"
@@ -1834,7 +1839,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "1af12fb3091b888f26eca415c8a44414032893ab68f220002666e58b85aab922"
+      "sha256": "bb186a7d34cfb8825bf4fef52cd34224baca9e02903c03ba479482f174212b9b"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2750,6 +2755,11 @@
       "path": "scripts/ops/prepare_double_play_reopening_v1.py",
       "before_sha256": null,
       "sha256": "ac7229a6be1e5f7d00fb6fcbc2f3bbfd7548a97bb03756fc94d254c1915ea587"
+    },
+    {
+      "path": "scripts/ops/prepare_double_play_robustness_review_v1.py",
+      "before_sha256": null,
+      "sha256": "3f7da3e36bd86b79ec476a11a1f6639a9fde8b9539382590e2f6df9171264351"
     },
     {
       "path": "scripts/ops/prepare_double_play_robustness_v1.py",
@@ -3795,6 +3805,11 @@
       "path": "src/experiments/double_play_reopening_v1.py",
       "before_sha256": null,
       "sha256": "997aadda6111e4a07d42a41ce9d6046569ea5eb8de9fd572bf1b1311b02a9967"
+    },
+    {
+      "path": "src/experiments/double_play_robustness_review_v1.py",
+      "before_sha256": null,
+      "sha256": "f3733c815834c3458e95fb5203c2a8f0ab02056ed28abc88f82ebfb581bba8dd"
     },
     {
       "path": "src/experiments/double_play_robustness_v1.py",
@@ -6707,6 +6722,21 @@
       "sha256": "2f0099d0ab2363f832922b9c843d70234778ee93e8123911bbe184318eefebd2"
     },
     {
+      "path": "src/research/cross_sectional_path_efficiency_continuation_hypothesis_backlog_v1.py",
+      "before_sha256": "c82920f0e1a7972d2fa59dd89c2574f3a0315fe07c6f4f60d43c6d7c331cce60",
+      "sha256": "6669a45a621199c2c159887f356e720a6bf0bb590c51a7b4ce662da836172226"
+    },
+    {
+      "path": "src/research/cross_sectional_path_efficiency_continuation_research_program_v1.py",
+      "before_sha256": "6bc1ccad9ae333d3513c4a0983ea3ce225e35e0da136555655a5af9383d77495",
+      "sha256": "bf86af8fc1f6300547cd5ab097e26d205330d74aaba1246522619fb69f6cdf12"
+    },
+    {
+      "path": "src/research/cross_sectional_path_efficiency_continuation_v1_strategy_implementation_binding_v1.py",
+      "before_sha256": "b2a21b13c1c0ee64bffe56bbd5c9cccac5d2b7e38cb0264293d572eb09e88e25",
+      "sha256": "bf26973de0b3c2f4a725878468dab960b6dea7ff4f499b75d6a8c0bc14f3159c"
+    },
+    {
       "path": "src/research/historical_eth_walk_forward_v1.py",
       "before_sha256": null,
       "sha256": "795c8cf112ff2b5382d039e8e497709a5a03a6084b6abfb3f36392a24f8cc1c2"
@@ -6950,6 +6980,11 @@
       "path": "tests/evaluation/golden_vectors/test_gvef_protected_semantic_digest_bwp0d_v1.py",
       "before_sha256": "e18c9828f96ce987d9d39842dffd62be8f118ddf2ff1c9955ab0deba7305aadc",
       "sha256": "4a63fa949f99ea640c02f835dcfbdba74cb931016766f71cae1335753a6e8490"
+    },
+    {
+      "path": "tests/evaluation/golden_vectors/test_measured_learning_reference_v1.py",
+      "before_sha256": "62b4defff0b187cb893dc745089955f70057b08f7c3002ac1a150b553e669535",
+      "sha256": "edf701c6a42a965351f69c09584d5bafdc46ccd56b2a82a5f240c8e6c7163e84"
     },
     {
       "path": "tests/experiments/test_ada_window_followup_v1.py",
@@ -8612,6 +8647,11 @@
       "sha256": "b4756141fb5c5212a29affd7385db3a86339d756b72eb84a8287f21c198113c4"
     },
     {
+      "path": "tests/ops/test_double_play_robustness_review_v1.py",
+      "before_sha256": null,
+      "sha256": "5d2e6e89a1cedc3e72f1c0d0d09823d31d64b37074e7bada53214c42f3162c52"
+    },
+    {
       "path": "tests/ops/test_double_play_robustness_v1.py",
       "before_sha256": null,
       "sha256": "411de6da7468f2ece2816a2cb018018c2750db1e2a76b0b1d70c13cfdb3903ad"
@@ -9810,6 +9850,21 @@
       "path": "tests/research/test_canonical_volatility_numeric_max_age_additional_evidence_session_authorization_v2.py",
       "before_sha256": "a601b2be458a48b7d7b911517aa68b103d95890ec6ad01ac2c8ede8ec8543d0b",
       "sha256": "b247441d34ec6bfbaebb0a9f681a8ec967818e005fa7c5f6afe6c6063adf4f16"
+    },
+    {
+      "path": "tests/research/test_cross_sectional_path_efficiency_continuation_research_program_v1.py",
+      "before_sha256": "27457f0124646a911cd360caf4a525f49dff34fcf2ce10a9cc3e01117c041d52",
+      "sha256": "e5adb9e7f4fe05d8456fb64c3d2f378ad5995d7482ab9535bd216b035e7102b6"
+    },
+    {
+      "path": "tests/research/test_cross_sectional_path_efficiency_continuation_v1_development_evaluation_v1.py",
+      "before_sha256": "1caf0b53accc09f7a72fd5edf3df60e8b0e707d970ff6f6475054e2fdc009af1",
+      "sha256": "690117c9bc33953180f44aaa978bf3fb8ef65014c2ad9c5088dee68018f66aa8"
+    },
+    {
+      "path": "tests/research/test_cross_sectional_path_efficiency_continuation_v1_score_and_selection_v1.py",
+      "before_sha256": "b650b26baaee5b29fb65ea0543afac10a78b0fd7ebac5e938d8d980d9524e804",
+      "sha256": "2accd73b53b8f61b875afb4db03ee7859a83169cae8fbbbad4b604af27366ebe"
     },
     {
       "path": "tests/research/test_offline_recorded_mark_horizon_source_v1.py",
