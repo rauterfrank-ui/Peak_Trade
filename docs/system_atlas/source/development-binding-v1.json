@@ -1864,7 +1864,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "c6e797992bfa5cfe11c9dac4e42f4d40dbab56e87aa1aa41c44bde570ba911c6"
+      "sha256": "8f6bc08e628512dfa7cd721fa5c8106bdeb0bc0f2e60527d8e47da17e318eb26"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2617,6 +2617,11 @@
       "sha256": "046b0c871052683adacc46b7ca1aa16c6838078dca3bc635580142967b524a98"
     },
     {
+      "path": "scripts/ops/paper_start_clock_v1.py",
+      "before_sha256": null,
+      "sha256": "6a324e75f56c756f17373eb0428b7c3e58198a2962776018d072424b4897a8c9"
+    },
+    {
       "path": "scripts/ops/pre_external_convergence_natural_enter_reporting_v1.py",
       "before_sha256": "768fab5f51709f5990c36770030ca9ef084c850f3ff6750ccb005ffb942dbad2",
       "sha256": "406515395e84ac653b558a815be7b72604331eb9e21fbdbe215ef0fcdc661799"
@@ -3174,7 +3179,7 @@
     {
       "path": "scripts/ops/run_zkp_lane1_paper_v1.py",
       "before_sha256": null,
-      "sha256": "78cf1e8693603d40be49557150bf93fd8303d613d696137d1e58fad93b8dcb6e"
+      "sha256": "e05f9004492b377500748938807a89c06d06eaedbe12ffd7f0655a5f42cbc447"
     },
     {
       "path": "scripts/ops/scheduled_double_play_source_v1.py",
@@ -9310,6 +9315,11 @@
       "path": "tests/ops/test_paper_shadow_mark_clock_offline_v1.py",
       "before_sha256": null,
       "sha256": "4ebfd9f4d53ca3fc56bbd4aa02a4520a2ca66e58bb942294724dd0aab8389f58"
+    },
+    {
+      "path": "tests/ops/test_paper_start_clock_v1.py",
+      "before_sha256": null,
+      "sha256": "1d9d95af37319d75016e3b3abd5787bb40488755fd749bbf906387131bd9e3ea"
     },
     {
       "path": "tests/ops/test_peak_trade_post_6149_max_size_normalization_adjudication_v1.py",
