@@ -102,6 +102,94 @@ Die versionierten Konfigurationsdateien liegen unter `config/`; dazu gehören La
 
 Der vollständige Dateikatalog und die annotierten Klassen-/Parameterfelder liegen im [Atlas-Quellenindex](../../system_atlas/generated/SOURCE_INDEX.md). [Offlineprofil](../../../src/ops/bounded_peaktrade_system_composition_v1/profile_v1.py), [Session](../../../src/ops/bounded_peaktrade_system_composition_v1/session_v1.py) und [Readiness](../../../src/ops/bounded_peaktrade_system_composition_v1/readiness_v1.py) zeigen die explizite Bindung des begrenzten Sessionpfads.
 
+## 4.10 Top-N promotion non-authority (FND-004)
+
+Der Sweep-Export erzeugt eine Kandidatenliste für weitere Untersuchungen.
+I16a führt die in I16 auf `73f133cf8` geprüften Aufrufe fort. Die Angaben
+beschreiben deren Befugnisse und die Rolle der Dateien.
+Der Pfadschutz garantiert keine vollständige Isolation frei gewählter Ausgabeziele.
+
+```text
+FND_004_ID=FND-004
+FND_004_STATUS=RESOLVED_DOCS_ONLY
+FND_004_RESOLUTION=DOCS_ONLY_NON_AUTHORITY_BINDING
+FND_005_INCLUDED=false
+FND_016_INCLUDED=false
+RUNTIME_AUTHORIZATION_EFFECT=NONE
+PRODUCTIVE_CODE_CHANGED=false
+AUTHORITY_EXPANDED=false
+TOPN_PROMOTION_HAS_RUNTIME_AUTHORITY=false
+TOPN_PROMOTION_HAS_LIVE_AUTHORITY=false
+TOPN_PROMOTION_HAS_TESTNET_AUTHORITY=false
+TOPN_PROMOTION_HAS_FUNDING_AUTHORITY=false
+TOPN_PROMOTION_HAS_ORDER_AUTHORITY=false
+TOPN_PROMOTION_HAS_CANARY_AUTHORITY=false
+TOPN_PROMOTION_CAN_AUTO_APPLY=false
+TOPN_PROMOTION_CAN_REENABLE=false
+TOPN_PROMOTION_CAN_UNLOCK=false
+SELF_LEARNING_SELF_AUTHORIZING=false
+COVER_USDC=UNINSTANTIATED
+NUMERIC_FUNDING_AMOUNT=NONE
+LIVE_AUTHORIZED=false
+FUNDING_AUTHORIZED=false
+ORDER_SUBMIT_AUTHORIZED=false
+CANARY_EXECUTE_AUTHORIZED=false
+TESTNET_AUTHORIZED=false
+GENERAL_LIVE_UNLOCKED=false
+```
+
+### 4.10.1 Proven surfaces and outputs
+
+1. [Operator CLI](../../../scripts/promote_sweep_topn.py) loads sweep results and selects
+   candidates. For export, the operator uses the direct writer.
+   The operator CLI calls `export_top_n` only. It does **not** call `apply_proposals_to_live_overrides`.
+2. The [exporter](../../../src/experiments/topn_promotion.py) writes ranks, metrics and parameters
+   to a TOML file. The default destination under reports&#47;sweeps does **not** write productive configuration.
+   A caller can choose a directory. Publication rejects reserved paths and existing filenames.
+   The optional `export_top_n_with_policy_check` is **not** invoked by the operator CLI.
+   When requested, the policy check evaluates the intended TOML before publication.
+   A rejection returns no export path and leaves earlier files unchanged.
+3. [Walk-forward](../../../src/backtest/walkforward.py) and stress, Monte Carlo and portfolio
+   studies can read these candidates. A Top-N export must not be treated as activation of productive configuration.
+   For historical context see [Phase 42](../../PHASE_42_TOPN_PROMOTION.md), but that document is not SSOT.
+
+### 4.10.2 Mandatory non-equivalence
+
+```text
+SWEEP_TOPN_EXPORT != RUNTIME_CONFIG
+SWEEP_TOPN_EXPORT != CHAMPION_CHALLENGER_SSOT
+SWEEP_TOPN_EXPORT != PROMOTION_LOOP_APPLY
+SWEEP_TOPN_EXPORT != LIVE_OVERRIDE
+SWEEP_TOPN_CANDIDATES != SINGLE_SELECTED_FUTURE
+SWEEP_TOPN_PROMOTION != SECTION_4_5_TOP_N_ACTIVE_SET
+RESEARCH_RANKING != EXECUTION_AUTHORITY
+SELF_LEARNING != SELF_AUTHORIZING
+CODE_EXISTS != RUNTIME_AUTHORITY
+TOML_EXPORT != AUTO_APPLY
+POLICY_CRITIC_CONSULTATION != APPLY
+```
+
+### 4.10.3 Standing fail-closed binding
+
+Canonical owner for this finding is this subsection. This subsection is not a Live unlock
+and not an apply re-enable. It does **not** authorize Live, Testnet, funding, orders,
+Canary execute, apply, re-enable, or unlock.
+
+```text
+TOPN_PROMOTION_HAS_RUNTIME_AUTHORITY=false
+TOPN_PROMOTION_HAS_LIVE_AUTHORITY=false
+TOPN_PROMOTION_CAN_AUTO_APPLY=false
+TOPN_PROMOTION_CAN_REENABLE=false
+TOPN_PROMOTION_CAN_UNLOCK=false
+SELF_LEARNING_SELF_AUTHORIZING=false
+LIVE_AUTHORIZED=false
+FUNDING_AUTHORIZED=false
+ORDER_SUBMIT_AUTHORIZED=false
+CANARY_EXECUTE_AUTHORIZED=false
+TESTNET_AUTHORIZED=false
+GENERAL_LIVE_UNLOCKED=false
+```
+
 ## 4.11 Live-overrides apply fail-closed binding (FND-005)
 
 **Ein Lernvorschlag verändert über diesen Pfad keine laufende Konfiguration.**

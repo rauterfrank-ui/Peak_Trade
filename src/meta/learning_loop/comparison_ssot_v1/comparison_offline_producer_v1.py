@@ -81,7 +81,6 @@ def produce_comparison_offline_v1(
     if replay_id != comparison_definition_id:
         raise ComparisonSsotError("definition id replay mismatch")
 
-    output_root.mkdir(parents=True, exist_ok=True)
     definition_path, result_path = publish_comparison_manifests_atomic(
         output_root=output_root,
         definition_body=definition_body,

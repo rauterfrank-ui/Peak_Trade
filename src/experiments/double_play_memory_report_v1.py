@@ -8,6 +8,7 @@ from src.experiments import canonical_experiment_identity_v1 as sl01
 from src.experiments import canonical_experiment_memory_v1 as experiments
 from src.experiments import canonical_failure_memory_v1 as failures
 from src.experiments import double_play_measurement_plan_v1 as plans
+from src.experiments.canonical_meta_learning_v1 import validate_research_evidence_known_at_v1
 from src.experiments.canonical_research_prepared_execution_v1 import digest_v1 as digest
 
 
@@ -126,45 +127,24 @@ def planned_records(sealed, artifact):
 
 def join_failure(record, failed):
     """The canonical schema checks ID shape. Also bind actual SL02 content and chronology."""
-    experiments.validate_canonical_experiment_memory_record_v1(record)
-    failures.validate_canonical_failure_memory_record_v1(failed)
-    refs = [r for r in failed["evidence_refs"] if r["kind"] == "EXPERIMENT_RECORD"]
-    require(
-        refs
-        == [
-            dict(
-                kind="EXPERIMENT_RECORD",
-                ref=record["experiment_id"],
-                digest=record["integrity"]["content_sha256"],
-            )
-        ]
-        and all(
-            record[k] == failed[k]
-            for k in (
-                "experiment_id",
-                "experiment_identity",
-                "hypothesis_id",
-                "hypothesis_fingerprint",
-            )
-        )
-        and record["dataset_ref"]["digest"] == failed["dataset_digest"]
-        and datetime.fromisoformat(record["created_at"].replace("Z", "+00:00"))
-        <= datetime.fromisoformat(failed["created_at"].replace("Z", "+00:00")),
-        "FAILURE_PARENT",
-    )
+    try:
+        failures.validate_failure_parent_v1(record, failed)
+    except ValueError as exc:
+        raise ValueError("REOPEN_MEMORY_FAILURE_PARENT") from exc
 
 
-def lookup(records, *, fingerprint, region, failure_class=None, retest=None):
+def lookup(records, *, fingerprint, region, failure_class=None, retest=None, known_at=None):
     """Reproduce SL03. OPT owns selection. A reason never grants admission here."""
     unique = {}
     for row in records:
-        register(unique, row["failure_record_id"], row)
+        register(unique, row["failure_record_id"], failures.canonical_record_payload(row))
     result = failures.canonical_record_payload(
         failures.assess_duplicate_hypothesis_v1(
             list(unique.values()),
             hypothesis_fingerprint=fingerprint,
             parameter_region=region,
             failure_class=failure_class,
+            known_at=known_at,
         )
     )
     status = "NO_PRIOR_REJECTION"
@@ -177,6 +157,21 @@ def lookup(records, *, fingerprint, region, failure_class=None, retest=None):
                 and all(
                     re.fullmatch(r"[a-f0-9]{64}", retest[k]) for k in ("new_evidence", "budget_ref")
                 )
+                and all(
+                    retest[k].strip().lower()
+                    not in {
+                        "unknown",
+                        "none",
+                        "n/a",
+                        "default",
+                        "unavailable",
+                        "null",
+                        "na",
+                        "implicit",
+                    }
+                    for k in ("reason", "question")
+                )
+                and retest["new_evidence"] != retest["budget_ref"]
                 and retest["new_evidence"]
                 not in {r["digest"] for f in unique.values() for r in f["evidence_refs"]},
                 "RETEST_BASIS",
@@ -285,6 +280,31 @@ def history_index(trials, failed, events):
         add("reason", row["reason"], key)
         add("event_region", digest(row["region"]), key)
     return index
+
+
+def prior_review(trials, failed, *, known_at, fingerprint, region, family, search_space):
+    """Keep broad historical associations separate from the exact OPT retest check."""
+    for trial in trials.values():
+        validate_research_evidence_known_at_v1(
+            evidence_created_at=trial["record"]["created_at"], consumer_created_at=known_at
+        )
+    exact = lookup(failed.values(), fingerprint=fingerprint, region=region, known_at=known_at)
+    index = history_index(trials, failed, {})
+    gates = {}
+    for fid, row in failed.items():
+        trial = trials[row["experiment_id"]]
+        if trial["strategy_family"] == family:
+            gates.setdefault(row["failed_gate"], set()).add(row["experiment_id"])
+    return dict(
+        known_at=known_at,
+        exact_trials=sorted(index["fingerprint"].get(fingerprint, [])),
+        exact_failure=exact,
+        same_space_failures=sorted(index.get("failed_space", {}).get(search_space, [])),
+        same_region_failures=sorted(index.get("failed_region", {}).get(digest(region), [])),
+        failure_modes={k: sorted(v) for k, v in index.get("failure_class", {}).items()},
+        family_gate_trials={k: sorted(v) for k, v in gates.items()},
+        authority="NONE",
+    )
 
 
 def finish(sealed, planned, trials, failed, events, cases):

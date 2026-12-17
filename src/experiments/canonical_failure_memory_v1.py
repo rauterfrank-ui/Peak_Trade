@@ -15,6 +15,7 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass
+from datetime import datetime
 from types import MappingProxyType
 from typing import Any, Final, Mapping, Sequence
 
@@ -28,6 +29,7 @@ from src.experiments.canonical_experiment_memory_v1 import (
     ARTIFACT_KIND_STORE_RELATIVE,
     CANONICAL_DISPOSITIONS,
     derive_experiment_id_v1,
+    validate_canonical_experiment_memory_record_v1,
 )
 from src.meta.learning_loop.contract_safety_v1 import (
     compute_content_sha256,
@@ -318,11 +320,18 @@ def validate_canonical_failure_memory_record_v1(record: Mapping[str, Any]) -> No
     _require_token("hypothesis_id", record.get("hypothesis_id"), _HYPOTHESIS_ID_RE)
     _require_token("regime", record.get("regime"), _REGIME_RE)
     _require_sha256("robustness_policy_digest", record.get("robustness_policy_digest"))
-    _optional_retest_reason(record.get("retest_reason"))
+    if (
+        "retest_reason" not in record
+        or _optional_retest_reason(record["retest_reason"]) != record["retest_reason"]
+    ):
+        raise FailureMemoryValidationError("missing or noncanonical retest_reason")
     _canonicalize_numeric_tree("parameter_region", record.get("parameter_region"))
     _canonicalize_numeric_tree("cost_sensitivity", record.get("cost_sensitivity"))
     _canonicalize_numeric_tree("instability_indicators", record.get("instability_indicators"))
-    _canonicalize_evidence_refs(record.get("evidence_refs"), experiment_id)
+    if _canonicalize_evidence_refs(record.get("evidence_refs"), experiment_id) != record.get(
+        "evidence_refs"
+    ):
+        raise FailureMemoryValidationError("noncanonical evidence_refs")
     for field_name in _CORE_LOGIC_DIGEST_FIELDS:
         _require_sha256(field_name, identity.get(field_name))
 
@@ -355,42 +364,70 @@ def validate_canonical_failure_memory_record_v1(record: Mapping[str, Any]) -> No
         raise FailureMemoryValidationError("integrity.content_sha256 mismatch")
 
 
+def _instant(value: str) -> tuple[str, str]:
+    whole, _, fraction = _require_created_at(value)[:-1].partition(".")
+    return whole, fraction.ljust(9, "0")
+
+
+def validate_failure_parent_v1(experiment: Mapping[str, Any], failure: Mapping[str, Any]) -> None:
+    """Resolve the SL03 claim against the actual immutable SL02 contents."""
+    validate_canonical_experiment_memory_record_v1(experiment)
+    validate_canonical_failure_memory_record_v1(failure)
+    refs = [r for r in failure["evidence_refs"] if r["kind"] == EVIDENCE_KIND_EXPERIMENT_RECORD]
+    if (
+        len(refs) != 1
+        or refs[0]["digest"] != experiment["integrity"]["content_sha256"]
+        or any(
+            experiment[k] != failure[k]
+            for k in ("experiment_id", "hypothesis_id", "hypothesis_fingerprint")
+        )
+        or _plain_mapping(experiment["experiment_identity"])
+        != _plain_mapping(failure["experiment_identity"])
+        or experiment["dataset_ref"]["digest"] != failure["dataset_digest"]
+        or _instant(experiment["created_at"]) > _instant(failure["created_at"])
+    ):
+        raise FailureMemoryValidationError("FAILURE_PARENT")
+
+
 def assess_duplicate_hypothesis_v1(
     existing_records: Sequence[Mapping[str, Any]],
     *,
     hypothesis_fingerprint: str,
     failure_class: str | None = None,
     parameter_region: Mapping[str, Any] | None = None,
+    known_at: str | None = None,
 ) -> Mapping[str, Any]:
+    cutoff = _instant(known_at) if known_at is not None else None
     fingerprint = _require_sha256("hypothesis_fingerprint", hypothesis_fingerprint)
-    matches: list[dict[str, Any]] = []
+    unique: dict[str, dict[str, Any]] = {}
     for item in existing_records:
         validate_canonical_failure_memory_record_v1(item)
         payload = _plain_mapping(item)
+        if cutoff is not None and _instant(payload["created_at"]) > cutoff:
+            raise FailureMemoryValidationError("failure memory lookahead")
         if payload.get("hypothesis_fingerprint") != fingerprint:
             continue
-        matches.append(payload)
+        unique[payload["failure_record_id"]] = payload
+    matches = [unique[key] for key in sorted(unique)]
     previously_rejected = bool(matches)
     same_failure_mode = False
     if failure_class is not None:
         canonical_class = _require_failure_class(failure_class)
         same_failure_mode = any(item.get("failure_class") == canonical_class for item in matches)
     same_parameter_region = False
-    if parameter_region is not None:
-        canonical_region = _canonicalize_numeric_tree("parameter_region", parameter_region)
-        same_parameter_region = (
-            sum(1 for item in matches if item.get("parameter_region") == canonical_region) >= 1
-        )
     repeatedly_unstable = False
     if parameter_region is not None:
         canonical_region = _canonicalize_numeric_tree("parameter_region", parameter_region)
-        region_hits = [
-            item
+        if any(
+            compute_content_sha256(item["parameter_region"])
+            != compute_content_sha256(canonical_region)
             for item in matches
-            if item.get("parameter_region") == canonical_region
-            and _has_instability(item.get("instability_indicators"))
-        ]
-        repeatedly_unstable = len(region_hits) >= 2
+        ):
+            raise FailureMemoryValidationError("parameter_region contradicts matched fingerprint")
+        same_parameter_region = bool(matches)
+        repeatedly_unstable = (
+            sum(_has_instability(item["instability_indicators"]) for item in matches) >= 2
+        )
     actions: list[str] = []
     if previously_rejected:
         actions.extend(("WARN", "ANNOTATE", "REQUIRE_EXPLICIT_RETEST_REASON"))
@@ -440,7 +477,7 @@ def _require_identity(value: Any) -> dict[str, Any]:
 
 
 def _require_sha256(field_name: str, value: Any) -> str:
-    if not isinstance(value, str) or not is_valid_sha256_hex(value):
+    if not isinstance(value, str) or len(value) != 64 or not is_valid_sha256_hex(value):
         raise FailureMemoryValidationError(f"{field_name} must be a lowercase sha256 hex digest")
     return value
 
@@ -450,6 +487,12 @@ def _require_created_at(value: Any) -> str:
         raise FailureMemoryValidationError(
             "created_at must be an explicit UTC timestamp ending with Z"
         )
+    try:
+        datetime.fromisoformat(value[:19])
+    except ValueError as exc:
+        raise FailureMemoryValidationError(
+            "created_at must be a valid UTC calendar instant"
+        ) from exc
     return value
 
 
@@ -529,8 +572,9 @@ def _canonicalize_evidence_refs(value: Any, experiment_id: str) -> list[dict[str
         digest = _require_sha256(f"evidence_refs[{index}].digest", item.get("digest"))
         if kind == EVIDENCE_KIND_EXPERIMENT_RECORD:
             ref = _require_sha256(f"evidence_refs[{index}].ref", item.get("ref"))
-            if ref == experiment_id:
-                experiment_bound = True
+            if ref != experiment_id:
+                raise FailureMemoryValidationError("unrelated EXPERIMENT_RECORD reference")
+            experiment_bound = True
         else:
             ref = _require_relative_artifact_ref(f"evidence_refs[{index}].ref", item.get("ref"))
         extra_keys = set(str(key) for key in item.keys()) - {"kind", "ref", "digest"}
@@ -627,4 +671,5 @@ __all__ = [
     "derive_hypothesis_fingerprint_v1",
     "freeze_canonical_failure_memory_record_v1",
     "validate_canonical_failure_memory_record_v1",
+    "validate_failure_parent_v1",
 ]

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import shutil
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -15,6 +14,7 @@ from scripts.ops.primary_evidence_retention_v0 import (
     verify_manifest_sha256,
     write_manifest_sha256,
 )
+from src.meta.learning_loop.evidence_output_v1 import stage_research, validate_research_target
 from src.governance.promotion_loop.candidate_lineage_manifest_v1 import (
     LineageRefType,
     validate_candidate_lineage_manifest_v1,
@@ -263,6 +263,9 @@ def _validate_bundle_dir(bundle_dir: Path, *, label: str) -> None:
 
 
 def _validate_output_target(output_dir: Path) -> None:
+    validate_research_target(
+        output_dir, error=ComparisonConfigPatchManifestCrossDomainLineageBindingError
+    )
     if output_dir.exists():
         raise ComparisonConfigPatchManifestCrossDomainLineageBindingError(
             f"output directory already exists: {output_dir}"
@@ -1133,11 +1136,6 @@ def _staging_dir_for(output_dir: Path) -> Path:
     return output_dir.parent / f"{STAGING_DIRNAME_PREFIX}{uuid.uuid4().hex}"
 
 
-def _cleanup_staging(staging: Path) -> None:
-    if staging.exists():
-        shutil.rmtree(staging)
-
-
 def verify_binding_inputs(
     inputs: ComparisonConfigPatchManifestCrossDomainLineageBindingInputs,
 ) -> tuple[VerifiedModelParameterIdentityBindingBundle, VerifiedConfigPatchManifestInput]:
@@ -1238,8 +1236,9 @@ def produce_comparison_config_patch_manifest_cross_domain_lineage_binding_v1(
             f"staging directory collision: {staging}"
         )
 
-    try:
-        staging.mkdir(parents=True, exist_ok=False)
+    with stage_research(
+        staging, final_dir, ComparisonConfigPatchManifestCrossDomainLineageBindingError
+    ) as publish:
         evidence_path = staging / ARTIFACT_REL
         self_path = staging / SELF_VERIFICATION_REL
 
@@ -1269,18 +1268,13 @@ def produce_comparison_config_patch_manifest_cross_domain_lineage_binding_v1(
         reverify_comparison_config_patch_manifest_cross_domain_lineage_binding_v1(
             output_dir=staging
         )
-        staging.replace(final_dir)
+        publish()
 
         ok, msg = verify_manifest_sha256(final_dir)
         if not ok:
             raise ComparisonConfigPatchManifestCrossDomainLineageBindingError(
                 f"MANIFEST.sha256 verification failed after publish: {msg}"
             )
-    except Exception:
-        _cleanup_staging(staging)
-        if final_dir.exists():
-            shutil.rmtree(final_dir)
-        raise
 
     return ComparisonConfigPatchManifestCrossDomainLineageBindingResult(
         output_dir=final_dir,

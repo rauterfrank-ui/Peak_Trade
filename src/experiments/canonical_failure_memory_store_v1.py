@@ -117,6 +117,8 @@ class CanonicalFailureMemoryStoreV1:
             return []
         rows: list[Mapping[str, Any]] = []
         for child in sorted(self._root.iterdir(), key=lambda item: item.name):
+            if child.is_symlink() and is_valid_sha256_hex(child.name):
+                raise FailureMemoryValidationError("linked failure directory")
             if not child.is_dir() or child.name.startswith("."):
                 continue
             if not is_valid_sha256_hex(child.name):
@@ -129,8 +131,10 @@ class CanonicalFailureMemoryStoreV1:
     def list_by_hypothesis_fingerprint(
         self, hypothesis_fingerprint: str
     ) -> list[Mapping[str, Any]]:
-        if not isinstance(hypothesis_fingerprint, str) or not is_valid_sha256_hex(
-            hypothesis_fingerprint
+        if (
+            not isinstance(hypothesis_fingerprint, str)
+            or len(hypothesis_fingerprint) != 64
+            or not is_valid_sha256_hex(hypothesis_fingerprint)
         ):
             raise FailureMemoryValidationError(
                 "hypothesis_fingerprint must be a lowercase sha256 hex digest"
@@ -147,28 +151,38 @@ class CanonicalFailureMemoryStoreV1:
         hypothesis_fingerprint: str,
         failure_class: str | None = None,
         parameter_region: Mapping[str, Any] | None = None,
+        known_at: str | None = None,
     ) -> Mapping[str, Any]:
         return assess_duplicate_hypothesis_v1(
             self.list_records(),
             hypothesis_fingerprint=hypothesis_fingerprint,
             failure_class=failure_class,
             parameter_region=parameter_region,
+            known_at=known_at,
         )
 
     def _record_path(self, failure_record_id: str) -> Path:
-        if not isinstance(failure_record_id, str) or not is_valid_sha256_hex(failure_record_id):
+        if (
+            not isinstance(failure_record_id, str)
+            or len(failure_record_id) != 64
+            or not is_valid_sha256_hex(failure_record_id)
+        ):
             raise FailureMemoryValidationError(
                 "failure_record_id must be a lowercase sha256 hex digest"
             )
         if ".." in failure_record_id or "/" in failure_record_id or "\\" in failure_record_id:
             raise FailureMemoryValidationError("failure_record_id path traversal is forbidden")
         root = self._root.resolve()
+        if (root / failure_record_id).is_symlink():
+            raise FailureMemoryValidationError("linked failure directory")
         dest_dir = (root / failure_record_id).resolve()
         try:
             dest_dir.relative_to(root)
         except ValueError as exc:
             raise FailureMemoryValidationError("failure record path escaped store root") from exc
         dest = dest_dir / RECORD_FILENAME
+        if dest.is_symlink() or (dest.exists() and dest.stat().st_nlink != 1):
+            raise FailureMemoryValidationError("linked failure record")
         dest_resolved = dest.resolve()
         try:
             dest_resolved.relative_to(root)

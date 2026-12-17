@@ -14,6 +14,7 @@ from scripts.ops.primary_evidence_retention_v0 import (
     verify_manifest_sha256,
     write_manifest_sha256,
 )
+from src.meta.learning_loop.evidence_output_v1 import stage_research, validate_research_target
 from src.meta.learning_loop.comparison_metric_input_durable_evidence_binding_v1 import (
     INDEX_ARTIFACT_REL as METRIC_INPUT_INDEX_ARTIFACT_REL,
     reverify_comparison_metric_input_durable_evidence_bundle_v1,
@@ -194,6 +195,7 @@ def _validate_bundle_dir(bundle_dir: Path, *, label: str) -> None:
 
 
 def _validate_output_target(output_dir: Path) -> None:
+    validate_research_target(output_dir, error=ComparisonCommonDurableEvidenceBindingError)
     if output_dir.exists():
         raise ComparisonCommonDurableEvidenceBindingError(
             f"output directory already exists (fail-closed): {output_dir}"
@@ -648,11 +650,6 @@ def _staging_dir_for(output_dir: Path) -> Path:
     return output_dir.parent / f"{STAGING_DIRNAME_PREFIX}{token}"
 
 
-def _cleanup_staging(staging: Path) -> None:
-    if staging.exists():
-        shutil.rmtree(staging)
-
-
 def _validate_chain_from_index(index: Mapping[str, Any]) -> None:
     if index.get("binding_relation") != BINDING_RELATION:
         raise ComparisonCommonDurableEvidenceBindingError("binding_relation mismatch")
@@ -794,8 +791,7 @@ def produce_comparison_common_durable_evidence_bundle_v1(
     if staging.exists():
         raise ComparisonCommonDurableEvidenceBindingError(f"staging directory collision: {staging}")
 
-    try:
-        staging.mkdir(parents=True, exist_ok=False)
+    with stage_research(staging, final_dir, ComparisonCommonDurableEvidenceBindingError) as publish:
         artifacts: list[BoundArtifactRecord] = []
 
         metric_binding_refs: list[MetricInputBindingRef] = []
@@ -876,18 +872,13 @@ def produce_comparison_common_durable_evidence_bundle_v1(
 
         reverify_comparison_common_durable_evidence_bundle_v1(output_dir=staging)
 
-        staging.replace(final_dir)
+        publish()
 
         ok, msg = verify_manifest_sha256(final_dir)
         if not ok:
             raise ComparisonCommonDurableEvidenceBindingError(
                 f"MANIFEST.sha256 verification failed after publish: {msg}"
             )
-    except Exception:
-        _cleanup_staging(staging)
-        if final_dir.exists():
-            shutil.rmtree(final_dir)
-        raise
 
     return ComparisonCommonDurableEvidenceBindingResult(
         output_dir=final_dir,

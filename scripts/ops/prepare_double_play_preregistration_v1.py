@@ -3,7 +3,7 @@
 import argparse
 from collections import Counter
 from decimal import Decimal
-from hashlib import sha256
+from hashlib import sha1, sha256
 import json
 from pathlib import Path
 import platform
@@ -51,12 +51,34 @@ EXTRA = {
 }
 
 
+def _components(revision):
+    """Match the exact bytes used for each digest to a tracked regular Git blob."""
+    groups = {k: paths + EXTRA.get(k, []) for k, paths in registration.FILES.items()}
+    paths = sorted(set().union(*groups.values()))
+    tree = subprocess.check_output(["git", "ls-tree", "-rz", revision, "--", *paths], cwd=ROOT)
+    objects = {}
+    for entry in tree.split(b"\0"):
+        if entry:
+            header, name = entry.split(b"\t", 1)
+            mode, kind, oid = header.split()
+            plan.require(kind == b"blob" and mode in (b"100644", b"100755"), "GIT_FILE")
+            objects[name.decode()] = oid.decode()
+    plan.require(set(objects) == set(paths), "GIT_PATHS")
+    hashes = {}
+    for name in paths:
+        path = ROOT / name
+        plan.require(path.resolve() == path and path.is_file(), "SOURCE_PATH")
+        data = path.read_bytes()
+        # Git uses SHA-1 for object IDs here. Research records retain SHA-256.
+        oid = sha1(b"blob %d\0" % len(data) + data, usedforsecurity=False).hexdigest()
+        plan.require(oid == objects[name], "GIT_CONTENT")
+        hashes[name] = sha256(data).hexdigest()
+    return {k: {p: hashes[p] for p in members} for k, members in groups.items()}
+
+
 def source():
     code = registration._clean()
-    components = {
-        k: {p: sha256((ROOT / p).read_bytes()).hexdigest() for p in paths + EXTRA.get(k, [])}
-        for k, paths in registration.FILES.items()
-    }
+    components = _components(code.git_sha)
     plan.require(registration._clean() == code, "CHANGED")
     return dict(
         revision=code.git_sha,

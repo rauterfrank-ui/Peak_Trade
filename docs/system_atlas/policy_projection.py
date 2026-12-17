@@ -42,6 +42,27 @@ DECISION_ATTRIBUTION_LEARNING_DELTAS = {
     ),
 }
 
+# I16a changes how four offline publishers stage and publish evidence.
+# Bind each reviewed writer to its frozen source and exact successor.
+OFFLINE_LEARNING_WRITER_DELTAS = {
+    "src/meta/learning_loop/comparison_eligibility_promotion_policy_input_binding_v1.py": (
+        "e4fa1900a0dca7ce3858052f38a7c9c35cf8b40fd4060aecc56c6bd5506b6ddf",
+        "769a2c93d73f01365527b3fdc6af097d65b4afabb7d5e3518c0fcbe2e9d52a2e",
+    ),
+    "src/meta/learning_loop/comparison_promotion_policy_decision_v1.py": (
+        "d86ec6fa9294a28593dc67b9c0d6f485144821304563d8d054d052a973e2bad9",
+        "0c16b23d8e72a3f81e76d2d6ea2f9c7e11640eb8c890166e9374ae40efad6185",
+    ),
+    "src/meta/learning_loop/comparison_promotion_policy_input_evidence_v1.py": (
+        "d006d42cf68de6a09048ee70b513b3d8224a563e0987379331ee883f657fa587",
+        "8e9b5f89b75f40dd716910fc844eb43cc8aa70c4870a909dd644d9a33fd8dc97",
+    ),
+    "src/meta/learning_loop/handoff_trust_policy_v1.py": (
+        "ec1b59b4e76a829978c8607db6c0f92fbda4e56faa4e5fad79a17ecd12db6fb9",
+        "91ad643ce476d299ea388d8e3320ccf7490506fa836b0acf333b9d99a6d863d3",
+    ),
+}
+
 # Offline evidence publication and promotion receipts. Keep each frozen
 # original paired with just its submitted successor and verify the Atlas row.
 OFFLINE_PROMOTION_EVIDENCE_DELTAS = {
@@ -2802,6 +2823,7 @@ def validate_policy_inventory(root: Path, doc: dict) -> dict:
                 and DECISION_ATTRIBUTION_LEARNING_DELTAS.get(path)
                 != (policy["frozen_sha256"], actual)
                 and OFFLINE_PROMOTION_EVIDENCE_DELTAS.get(path) != (policy["frozen_sha256"], actual)
+                and OFFLINE_LEARNING_WRITER_DELTAS.get(path) != (policy["frozen_sha256"], actual)
                 and P5_ARTIFACT_ADMISSION_DELTAS.get(path) != (policy["frozen_sha256"], actual)
                 and P5_BINDING_CONTEXT_ADMISSION_DELTAS.get(path)
                 != (policy["frozen_sha256"], actual)

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import shutil
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -14,6 +13,7 @@ from scripts.ops.primary_evidence_retention_v0 import (
     verify_manifest_sha256,
     write_manifest_sha256,
 )
+from src.meta.learning_loop.evidence_output_v1 import stage_research, validate_research_target
 from src.meta.learning_loop.comparison_common_durable_evidence_binding_v1 import (
     COMPARISON_AUTHORITY_INVARIANTS,
 )
@@ -956,6 +956,7 @@ def _compute_output_digest(body: Mapping[str, Any]) -> str:
 
 
 def _validate_output_target(path: Path) -> None:
+    validate_research_target(path, error=RuntimeObservationFeedbackError)
     if path.exists():
         raise RuntimeObservationFeedbackError(f"output directory already exists: {path}")
     if is_under_tmp(path):
@@ -1023,12 +1024,13 @@ def _produce_contract_bundle(
 ) -> tuple[Path, str, str]:
     final_dir = Path(output_dir)
     _validate_output_target(final_dir)
+    if not artifact_rel or Path(artifact_rel).name != artifact_rel or artifact_rel in (".", ".."):
+        raise RuntimeObservationFeedbackError("Invalid artifact name")
     staging = final_dir.parent / f"{staging_prefix}{uuid.uuid4().hex}"
     if staging.exists():
         raise RuntimeObservationFeedbackError(f"staging directory collision: {staging}")
 
-    try:
-        staging.mkdir(parents=True, exist_ok=False)
+    with stage_research(staging, final_dir, RuntimeObservationFeedbackError) as publish:
         artifact_path = staging / artifact_rel
         self_path = staging / SELF_VERIFICATION_REL
         manifest_digest = _compute_output_manifest_digest(contract_body, serialize=serialize)
@@ -1050,18 +1052,12 @@ def _produce_contract_bundle(
             )
         validate_integrity(read_manifest(artifact_path))
         reverify(output_dir=staging)
-        staging.replace(final_dir)
+        publish()
         ok, msg = verify_manifest_sha256(final_dir)
         if not ok:
             raise RuntimeObservationFeedbackError(
                 f"MANIFEST.sha256 verification failed after publish: {msg}"
             )
-    except Exception:
-        if staging.exists():
-            shutil.rmtree(staging)
-        if final_dir.exists():
-            shutil.rmtree(final_dir)
-        raise
 
     return final_dir, str(contract_body["output_digest"]), manifest_digest
 

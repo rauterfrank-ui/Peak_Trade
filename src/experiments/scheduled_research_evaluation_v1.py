@@ -5,6 +5,7 @@ grid becomes available only after the search. No production or economic authorit
 """
 
 from itertools import combinations
+import re
 
 import pandas as pd
 
@@ -290,22 +291,47 @@ def panel_failures(work, panel, *, verify):
     # SL03 is the only failure owner. Carry only newly measured failures,
     # never count an already known native gate twice.
     from src.experiments.canonical_failure_memory_store_v1 import CanonicalFailureMemoryStoreV1
+    from src.experiments.canonical_experiment_memory_store_v1 import (
+        CanonicalExperimentMemoryStoreV1,
+    )
 
+    # The panel lives one level above the run workspace. Resolve its one
+    # learning export and validate every trial before writing the first failure.
     store = CanonicalFailureMemoryStoreV1(core._safe(work, "panel-failures"))
-    result = {}
+    pending = {}
+    learning = None
     for trial in panel["trials"]:
-        new = []
+        eid = trial["experiment_id"]
         extended = trial["supplemental"]
-        records = sl04.build_failure_records_for_failed_gates_v1(extended)
-        for gate, record in zip(extended["failed_gates"], records, strict=True):
-            if gate in trial["original_failed_gates"]:
-                continue
+        ref = extended["experiment_identity"]["parent_lineage"]["parent_lineage_ref"]
+        match = re.fullmatch(r"ddo-learning-evidence:sha256:([a-f0-9]{64})", ref or "")
+        core._require(match and learning in (None, ref) and eid not in pending, "PANEL_EXPORT")
+        learning = ref
+        run = core._safe(core._safe(work, "offline-ddo-research"), match.group(1))
+        parent = CanonicalExperimentMemoryStoreV1(core._safe(run, "experiments")).get(eid)
+        question = trial["shadow_question"]
+        core._require(
+            extended["experiment_id"] == question["experiment_id"] == eid
+            and question["memory"] == parent["integrity"]["content_sha256"]
+            and extended["experiment_identity"] == parent["experiment_identity"],
+            "PANEL_PARENT",
+        )
+        records = sl04.build_failure_records_for_failed_gates_v1(extended, experiment_record=parent)
+        pending[eid] = [
+            record
+            for gate, record in zip(extended["failed_gates"], records, strict=True)
+            if gate not in trial["original_failed_gates"]
+        ]
+    result = {}
+    for eid, records in pending.items():
+        new = []
+        for record in records:
             if not verify:
                 store.append(record)
             saved = store.get(record["failure_record_id"])
             core._require(saved == record, "PANEL_FAILURE")
             new.append(saved)
-        result[trial["experiment_id"]] = tuple(new)
+        result[eid] = tuple(new)
     return result
 
 

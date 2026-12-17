@@ -216,6 +216,7 @@ def test_reviewed_development_policies_are_explicit_in_validation_result():
         *PROJECTION["D01_D02_ADJUDICATION_DELTAS"],
         *PROJECTION["DECISION_ATTRIBUTION_LEARNING_DELTAS"],
         *PROJECTION["OFFLINE_PROMOTION_EVIDENCE_DELTAS"],
+        *PROJECTION["OFFLINE_LEARNING_WRITER_DELTAS"],
         *PROJECTION["P5_ARTIFACT_ADMISSION_DELTAS"],
         *PROJECTION["P5_BINDING_CONTEXT_ADMISSION_DELTAS"],
     }
@@ -223,8 +224,14 @@ def test_reviewed_development_policies_are_explicit_in_validation_result():
     assert set(result["development_policy_files"]) == reviewed & frozen
 
 
-@pytest.mark.parametrize("relative", sorted(PROJECTION["OFFLINE_PROMOTION_EVIDENCE_DELTAS"]))
-def test_offline_promotion_rejects_rehashed_source(monkeypatch, relative):
+@pytest.mark.parametrize(
+    "relative",
+    sorted(
+        PROJECTION["OFFLINE_PROMOTION_EVIDENCE_DELTAS"]
+        | PROJECTION["OFFLINE_LEARNING_WRITER_DELTAS"]
+    ),
+)
+def test_offline_publisher_rejects_rehashed_source(monkeypatch, relative):
     source = ROOT / relative
     binding_path = ROOT / "docs/system_atlas/source/development-binding-v1.json"
     native = Path.read_bytes

@@ -40,6 +40,11 @@ from typing import Any, Dict, List, Optional, Tuple
 import pandas as pd
 import toml
 
+from src.meta.learning_loop.evidence_output_v1 import (
+    publish_research_file,
+    validate_research_target,
+)
+
 logger = logging.getLogger(__name__)
 
 
@@ -219,20 +224,26 @@ def select_top_n(df: pd.DataFrame, config: TopNPromotionConfig) -> Tuple[pd.Data
 
 
 def export_top_n(df_top: pd.DataFrame, config: TopNPromotionConfig) -> Path:
-    """
-    Exportiert Top-N Konfigurationen in TOML-Format.
+    """Export a new research artifact without changing an earlier selection."""
+    path, body = _render_top_n(df_top, config)
+    publish_research_file(path, body)
+    logger.info("Top-N Kandidaten exportiert: %s", path)
+    return path
 
-    Args:
-        df_top: DataFrame mit Top-N Runs (muss "rank" Spalte enthalten)
-        config: TopNPromotionConfig
-        metric_used: Die verwendete Metrik (aus select_top_n)
 
-    Returns:
-        Pfad zur erzeugten TOML-Datei
-    """
-    # Erstelle Output-Verzeichnis
-    config.output_path.mkdir(parents=True, exist_ok=True)
-
+def _render_top_n(df_top: pd.DataFrame, config: TopNPromotionConfig) -> Tuple[Path, bytes]:
+    name = config.sweep_name
+    if (
+        not isinstance(name, str)
+        or not name.strip()
+        or name in {".", ".."}
+        or Path(name).name != name
+        or "\\" in name
+        or any(ord(char) < 32 for char in name)
+    ):
+        raise ValueError("Expected one sweep name")
+    path = config.output_path / f"{name}_top_candidates.toml"
+    validate_research_target(path)
     # Bestimme verwendete Metrik (aus Config oder DataFrame)
     metric_used = config.metric_primary
     if metric_used not in df_top.columns:
@@ -292,13 +303,7 @@ def export_top_n(df_top: pd.DataFrame, config: TopNPromotionConfig) -> Path:
 
         toml_data["candidates"].append(candidate)
 
-    # Schreibe TOML-Datei
-    output_file = config.output_path / f"{config.sweep_name}_top_candidates.toml"
-    with open(output_file, "w") as f:
-        toml.dump(toml_data, f)
-
-    logger.info(f"Top-N Kandidaten exportiert: {output_file}")
-    return output_file
+    return path, toml.dumps(toml_data).encode("utf-8")
 
 
 # =============================================================================
@@ -582,111 +587,64 @@ def export_top_n_with_policy_check(
     context: Optional[Dict[str, Any]] = None,
     layer_id: Optional[str] = None,
     requested_surfaces: Optional[list[str]] = None,
-) -> Tuple[Path, Dict[str, Any]]:
+) -> Tuple[Optional[Path], Dict[str, Any]]:
+    """Review the rendered bytes before publication. No live application.
+
+    A denied, missing or invalid decision returns (None, report). The normal
+    research-only export and the approved export both refuse replacement.
     """
-    Export Top-N configs with optional policy critic check for auto-apply.
-
-    This demonstrates Phase G2 integration: Before any automated config
-    application (auto-apply), the policy critic MUST be consulted.
-
-    Args:
-        df_top: DataFrame with top-N runs
-        config: TopNPromotionConfig
-        auto_apply: If True, attempt automated application (requires policy approval)
-        context: Optional context for policy critic (justification, test_plan, etc.)
-        layer_id: Optional layer id (L0-L6) for learnable-surfaces gate; when provided
-            with requested_surfaces, the gate is enforced.
-        requested_surfaces: Optional list of learnable surface names; when provided
-            with layer_id, the gate is enforced.
-
-    Returns:
-        Tuple of (output_path, governance_report)
-
-    Example:
-        >>> df_top, metric = select_top_n(df, config)
-        >>> output_path, gov_report = export_top_n_with_policy_check(
-        ...     df_top,
-        ...     config,
-        ...     auto_apply=True,
-        ...     context={
-        ...         "run_id": "promo-123",
-        ...         "source": "topn_promotion",
-        ...         "justification": "Based on 6-month backtest results",
-        ...         "test_plan": "Shadow mode verification for 24h",
-        ...     }
-        ... )
-        >>> if not gov_report["auto_apply_decision"]["allowed"]:
-        ...     logger.warning("Auto-apply blocked by policy critic")
-    """
-    # Standard export (always happens)
-    output_path = export_top_n(df_top, config)
-
-    # Initialize governance report
-    governance_report = {
-        "export_path": str(output_path),
+    if type(auto_apply) is not bool:
+        raise ValueError("Expected a boolean policy request")
+    path, body = _render_top_n(df_top, config)
+    destination = path.absolute()
+    report: Dict[str, Any] = {
+        "export_path": None,
         "auto_apply_requested": auto_apply,
         "auto_apply_decision": None,
         "policy_critic": None,
     }
-
-    # If auto-apply requested, check policy critic
     if auto_apply:
         try:
             from src.governance.policy_critic.auto_apply_gate import (
+                ApplyMode,
                 evaluate_policy_critic_before_apply,
             )
 
-            # Generate diff from TOML export (simplified - in real scenario,
-            # this would be diff of actual config changes to be applied)
-            with open(output_path, "r") as f:
-                new_config_content = f.read()
-
-            # Simplified diff (in real scenario, compare against current config)
-            diff_text = f"+++ b/config/promoted_configs.toml\n{new_config_content}"
-            changed_files = [str(output_path.relative_to(Path.cwd()))]
-
-            # Merge learnable-surfaces context when provided (for gate at auto_apply_gate)
             ctx = dict(context or {})
             if layer_id is not None:
                 ctx["layer_id"] = layer_id
             if requested_surfaces is not None:
                 ctx["requested_surfaces"] = requested_surfaces
 
-            # Evaluate policy critic
+            relative = destination.relative_to(Path.cwd()).as_posix()
             decision = evaluate_policy_critic_before_apply(
-                diff_text=diff_text,
-                changed_files=changed_files,
+                diff_text=f"+++ b/{relative}\n{body.decode('utf-8')}",
+                changed_files=[relative],
                 context=ctx,
-                fail_closed=True,  # Always fail-closed
+                fail_closed=True,
             )
-
-            # Update governance report
-            governance_report["auto_apply_decision"] = decision.to_dict()
-
-            # Log decision
-            if decision.allowed:
-                logger.info(f"Policy critic ALLOWS auto-apply: {decision.reason}")
-            else:
-                logger.warning(f"Policy critic BLOCKS auto-apply: {decision.reason}")
-                logger.warning(f"Mode: {decision.mode.value}")
-
-        except ImportError:
-            # Policy critic not available - fail-closed
-            logger.warning("Policy critic not available - failing closed (manual only)")
-            governance_report["auto_apply_decision"] = {
+            result = decision.to_dict()
+            if (
+                type(decision.allowed) is not bool
+                or decision.allowed is not result["allowed"]
+                or decision.mode.value != result["mode"]
+                or (decision.allowed and decision.mode is not ApplyMode.AUTO)
+            ):
+                raise ValueError("Inconsistent policy decision")
+            report["auto_apply_decision"] = result
+            if not decision.allowed:
+                return None, report
+        except Exception as exc:
+            report["auto_apply_decision"] = {
                 "allowed": False,
                 "mode": "manual_only",
-                "reason": "Policy critic module not available (fail-closed)",
+                "reason": f"Policy critic evaluation failed: {exc}",
                 "decided_at": datetime.now().isoformat(),
             }
-        except Exception as e:
-            # Any error - fail-closed
-            logger.error(f"Policy critic evaluation failed: {e}", exc_info=True)
-            governance_report["auto_apply_decision"] = {
-                "allowed": False,
-                "mode": "manual_only",
-                "reason": f"Policy critic evaluation error (fail-closed): {str(e)}",
-                "decided_at": datetime.now().isoformat(),
-            }
+            return None, report
 
-    return output_path, governance_report
+    if path.absolute() != destination:
+        raise ValueError("Research destination changed")
+    publish_research_file(destination, body)
+    report["export_path"] = str(path)
+    return path, report

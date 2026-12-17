@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import shutil
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,6 +13,7 @@ from scripts.ops.primary_evidence_retention_v0 import (
     verify_manifest_sha256,
     write_manifest_sha256,
 )
+from src.meta.learning_loop.evidence_output_v1 import stage_research, validate_research_target
 from src.meta.learning_loop.comparison_common_durable_evidence_binding_v1 import (
     COMPARISON_AUTHORITY_INVARIANTS,
 )
@@ -208,6 +208,7 @@ def _validate_bundle_dir(bundle_dir: Path, *, label: str) -> None:
 
 
 def _validate_output_target(output_dir: Path) -> None:
+    validate_research_target(output_dir, error=ComparisonCompletionPromotionInputBindingError)
     if output_dir.exists():
         raise ComparisonCompletionPromotionInputBindingError(
             f"output directory already exists (fail-closed): {output_dir}"
@@ -748,11 +749,6 @@ def _staging_dir_for(output_dir: Path) -> Path:
     return output_dir.parent / f"{STAGING_DIRNAME_PREFIX}{uuid.uuid4().hex}"
 
 
-def _cleanup_staging(staging: Path) -> None:
-    if staging.exists():
-        shutil.rmtree(staging)
-
-
 def verify_binding_inputs(
     inputs: ComparisonCompletionPromotionInputBindingInputs,
 ) -> VerifiedUpstreamBindingBundle:
@@ -828,8 +824,9 @@ def produce_comparison_completion_promotion_input_binding_v1(
             f"staging directory collision: {staging}"
         )
 
-    try:
-        staging.mkdir(parents=True, exist_ok=False)
+    with stage_research(
+        staging, final_dir, ComparisonCompletionPromotionInputBindingError
+    ) as publish:
         evidence_path = staging / ARTIFACT_REL
         self_path = staging / SELF_VERIFICATION_REL
 
@@ -856,18 +853,13 @@ def produce_comparison_completion_promotion_input_binding_v1(
             )
 
         reverify_comparison_completion_promotion_input_binding_v1(output_dir=staging)
-        staging.replace(final_dir)
+        publish()
 
         ok, msg = verify_manifest_sha256(final_dir)
         if not ok:
             raise ComparisonCompletionPromotionInputBindingError(
                 f"MANIFEST.sha256 verification failed after publish: {msg}"
             )
-    except Exception:
-        _cleanup_staging(staging)
-        if final_dir.exists():
-            shutil.rmtree(final_dir)
-        raise
 
     artifact_id = str(finalized["artifact_id"])
     return ComparisonCompletionPromotionInputBindingResult(

@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import json
-import shutil
 import uuid
 from pathlib import Path
 from typing import Any, Mapping
 
 from scripts.ops.primary_evidence_retention_v0 import is_under_tmp
+from src.meta.learning_loop.evidence_output_v1 import (
+    stage_research,
+    validate_research_target,
+    validate_manifest_file,
+)
 from src.meta.learning_loop.comparison_metric_input_v1.constants import (
     ARTIFACT_FILENAME,
     STAGING_DIRNAME_PREFIX,
@@ -28,12 +32,8 @@ def _staging_dir_for(output_dir: Path) -> Path:
     return output_dir.parent / f"{STAGING_DIRNAME_PREFIX}{uuid.uuid4().hex}"
 
 
-def _cleanup_staging(staging: Path) -> None:
-    if staging.exists():
-        shutil.rmtree(staging)
-
-
 def _validate_output_target(output_dir: Path) -> None:
+    validate_research_target(output_dir, error=ComparisonMetricInputError)
     if is_under_tmp(output_dir):
         raise ComparisonMetricInputError("output directory must be outside /tmp")
     parent = output_dir.parent
@@ -68,7 +68,9 @@ def publish_manifest_atomic(*, output_root: Path, manifest_body: Mapping[str, An
     validate_comparison_metric_input_manifest_v1(manifest)
     comparison_metric_input_id = str(manifest["comparison_metric_input_id"])
     output_dir = output_root / comparison_metric_input_id
+    _validate_output_target(output_dir)
     manifest_path = output_dir / ARTIFACT_FILENAME
+    validate_manifest_file(manifest_path, ComparisonMetricInputError)
 
     if manifest_path.is_file():
         existing = read_manifest(manifest_path)
@@ -84,20 +86,12 @@ def publish_manifest_atomic(*, output_root: Path, manifest_body: Mapping[str, An
             f"output directory exists without manifest (fail-closed): {output_dir}"
         )
 
-    _validate_output_target(output_dir)
     staging = _staging_dir_for(output_dir)
-    staging.mkdir(parents=True, exist_ok=False)
-    try:
+    with stage_research(staging, output_dir, ComparisonMetricInputError) as publish:
         staged_manifest = staging / ARTIFACT_FILENAME
         staged_manifest.write_text(serialize_manifest(manifest), encoding="utf-8")
         _self_verify_manifest_file(staged_manifest)
-        staging.replace(output_dir)
-    except Exception:
-        _cleanup_staging(staging)
-        raise
-    finally:
-        if staging.exists():
-            _cleanup_staging(staging)
+        publish()
 
     _self_verify_manifest_file(manifest_path)
     return manifest_path

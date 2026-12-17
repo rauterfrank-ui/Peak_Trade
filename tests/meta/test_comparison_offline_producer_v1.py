@@ -60,18 +60,20 @@ def test_producer_atomic_no_partial_artifacts(
     first, second = produce_two_compatible_backtest_inputs(tmp_path, metric_root)
     out = ssot_durable_output_dir / "out"
 
-    def boom(self, target):
+    def boom(parent, staging, target):
         raise OSError("simulated publish failure")
 
     monkeypatch.setattr(
-        "pathlib.Path.replace",
+        "src.meta.learning_loop.evidence_output_v1._rename_exclusive",
         boom,
     )
-    with pytest.raises(OSError):
+    with pytest.raises(ComparisonSsotError, match="publication refused") as caught:
         produce_comparison_offline_v1(
             input_manifest_paths=[first, second], output_root=out, ranking_rule_version="NONE_V1"
         )
-    assert not any(out.iterdir()) if out.exists() else True
+    assert isinstance(caught.value.__cause__, OSError)
+    assert "simulated publish failure" in str(caught.value.__cause__)
+    assert not out.exists() or not any(out.iterdir())
 
 
 def test_snapshot_digest_consistency(tmp_path, ssot_durable_output_dir) -> None:
@@ -107,3 +109,29 @@ def test_unknown_ranking_version_fail_closed(tmp_path, ssot_durable_output_dir) 
             output_root=ssot_durable_output_dir / "out",
             ranking_rule_version="bad_rule_v9",
         )
+
+
+def test_reserved_bundle_member_blocks_before_root_creation(
+    tmp_path, ssot_durable_output_dir, monkeypatch
+):
+    metric_root = ssot_durable_output_dir / "metrics"
+    metric_root.mkdir()
+    first, second = produce_two_compatible_backtest_inputs(tmp_path, metric_root)
+
+    def produce(root):
+        return produce_comparison_offline_v1(
+            input_manifest_paths=[first, second], output_root=root, ranking_rule_version="NONE_V1"
+        )
+
+    valid = produce(ssot_durable_output_dir / "approved")
+    missing = ssot_durable_output_dir / "absent"
+    monkeypatch.setenv(
+        "PEAK_TRADE_CONFIG_PATH", str(missing / valid.output_dir.name / RESULT_ARTIFACT_FILENAME)
+    )
+    with pytest.raises(ComparisonSsotError, match="Reserved"):
+        produce(missing)
+    assert not missing.exists()
+    # Existing matching content cannot bypass the same reservation on retry.
+    monkeypatch.setenv("PEAK_TRADE_CONFIG_PATH", str(valid.result_path))
+    with pytest.raises(ComparisonSsotError, match="Reserved"):
+        produce(valid.output_dir.parent)

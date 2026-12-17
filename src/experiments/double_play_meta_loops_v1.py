@@ -17,6 +17,10 @@ from src.experiments.canonical_research_prepared_execution_v1 import (
 from src.experiments.double_play_feedback_v1 import digest, sealed
 from src.experiments.scheduled_core_learning_v1 import _utc
 from src.experiments.scheduled_learning_feedback_v1 import research_choice
+from src.learning.deterministic_decision_outcome_v0.learning_evidence_record_v1 import (
+    validate_learning_evidence_record_v1,
+)
+from src.meta.learning_loop.contract_safety_v1 import compute_content_sha256
 
 
 def require(ok, reason):
@@ -34,6 +38,36 @@ def controls(path, case, result, steps):
     )
     request = cycle.OfflineDdoResearchRequestV1.model_validate(bound["request"])
     identity = decode_request_value_v1(bound["identity"], ())
+    # Recheck the historical handoff, including old archives without a route
+    # receipt. This is not a request for a new admission.
+    evidence = validate_learning_evidence_record_v1(bound["learning_evidence"])
+    admission = bound["optimization_admission"]
+    require(
+        path.name
+        == evidence["content_hash"]
+        == request.learning_evidence_digest
+        == admission["learning_evidence_digest"]
+        == result["learning_evidence_digest"]
+        and evidence["decision_event_ref"] == case["entry"]
+        and identity.parent_lineage_ref == "ddo-learning-evidence:sha256:" + path.name
+        and identity.dataset_digest == request.dataset_sha256
+        and admission["status"] == "ACCEPTED_OFFLINE_RESEARCH_INPUT"
+        and admission["result_digest"]
+        == result["optimization_admission_digest"]
+        == compute_content_sha256({k: v for k, v in admission.items() if k != "result_digest"})
+        and all(
+            admission[k] == evidence[k]
+            for k in ("source_learning_state_record_ref", "state_scope_id", "state_version")
+        )
+        and admission["optimization_productive_authority"]
+        == admission["promotion_authority"]
+        == admission["runtime_authority_impact"]
+        == "NONE"
+        and admission["external_effect_authorized"]
+        is admission["optimizable_envelope_defined"]
+        is False,
+        "OPT_PARENT",
+    )
     _, first, later = cycle._searches(
         request, identity, cycle.canonical_robustness_policy_v1(), identity.strategy_params
     )
@@ -42,11 +76,14 @@ def controls(path, case, result, steps):
     gaps = cycle.CanonicalRealityGapStoreV1(path / "gaps")
     used = {}
     pairs = []
-    for template, search, feedback, row in zip(
+    for template, search, feedback, row, stage, measured, artifact in zip(
         [first, later, replace(later, created_at=follow["spread_return"]["times"]["search"])],
         [result["first_search"], result["next_search"], follow["search"]],
         [result.get("campaign_meta_feedback"), result["meta_feedback"], follow["meta_feedback"]],
         steps,
+        ("FIRST", "NEXT", "FOLLOW_UP"),
+        case["measurements"],
+        (result["first_artifact_id"], result["next_artifact_id"], follow["artifact_id"]),
         strict=True,
     ):
         lineage = search["input_lineage"]
@@ -101,7 +138,13 @@ def controls(path, case, result, steps):
             return choice
 
         old, new = selected(control), selected(actual)
-        measured = row["measurement"]
+        require(
+            row["stage"] == stage
+            and row["measurement"] == measured
+            and measured["artifact_id"] == artifact
+            and artifact not in used.values(),
+            "MEASUREMENT_PARENT",
+        )
         require(
             (meta or old == new)
             and new == measured["experiment_id"]
