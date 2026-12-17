@@ -1522,6 +1522,11 @@
       "sha256": "bdd256a05cbd40fcedc010026ea7d296afa18562a58b260d6b806d791ef92d85"
     },
     {
+      "path": "docs/ops/specs/DOUBLE_PLAY_META_LOOPS_I11_V1.md",
+      "before_sha256": null,
+      "sha256": "da5196410761fe898d01236943f38341c01c7a6e7932aa44ffe3cbdf6d1f9a69"
+    },
+    {
       "path": "docs/ops/specs/DOUBLE_PLAY_META_QUESTIONS_V1.md",
       "before_sha256": null,
       "sha256": "4dc012c83258df765373a72a011824c64dd797f7f56486485c4bc1c23810383f"
@@ -1839,7 +1844,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "bb186a7d34cfb8825bf4fef52cd34224baca9e02903c03ba479482f174212b9b"
+      "sha256": "cdf99937109e9636db26a1a8b8a56c369d47e0f6f364c140807d1010789ff946"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2685,6 +2690,11 @@
       "path": "scripts/ops/prepare_double_play_memory_report_v1.py",
       "before_sha256": null,
       "sha256": "8038ff4377f232c5f96c9ccfebee3091126a07a33f964d6cf55d901844356c02"
+    },
+    {
+      "path": "scripts/ops/prepare_double_play_meta_loops_v1.py",
+      "before_sha256": null,
+      "sha256": "6ea2ef6aab255b713643a062f608c77726da1ce530e0f04219c5d89eeb759edb"
     },
     {
       "path": "scripts/ops/prepare_double_play_meta_questions_v1.py",
@@ -3735,6 +3745,11 @@
       "path": "src/experiments/double_play_memory_report_v1.py",
       "before_sha256": null,
       "sha256": "a5958eef809eb3f07f7c79768c29cbd50ee6b8d33d46f31c15ae38ac95136f66"
+    },
+    {
+      "path": "src/experiments/double_play_meta_loops_v1.py",
+      "before_sha256": null,
+      "sha256": "3f75671b514e4699666a495f1038acb54241f3eb58664dc68be11ca2254d5907"
     },
     {
       "path": "src/experiments/double_play_meta_questions_v1.py",
@@ -8577,6 +8592,11 @@
       "sha256": "6d85d2f546ba3c0cc2bc9eccd04538f05e94e4381fba564a3c50a25f4329dcae"
     },
     {
+      "path": "tests/ops/test_double_play_meta_loops_v1.py",
+      "before_sha256": null,
+      "sha256": "08cd45ea4665358029bb3c3799bc717893d99e5a99b3872e002a1d2515f1cc1d"
+    },
+    {
       "path": "tests/ops/test_double_play_meta_questions_v1.py",
       "before_sha256": null,
       "sha256": "5dfb68ee4f0bf58aeb623d9412b49fd45c985a08ad5b2b6a76ac833e68abfc74"
@@ -9750,6 +9770,11 @@
       "path": "tests/ops/test_stateful_confirmation_and_c1_productive_binding_v1.py",
       "before_sha256": "114dcb0e940cb0cf5ee4128a4ba358150c05798046ad23ba04565a2b7669b2fb",
       "sha256": "73e37603e537f40686d8edce9e661d7ceee784a06d29749f9e3f595420bdfda1"
+    },
+    {
+      "path": "tests/ops/test_step29m_macd_v1_real_economic_evaluation_registry_contract_v1.py",
+      "before_sha256": "4bed06e7ec62a89db98febcad982d54266207da7c08711cbaf68a65013e91a1d",
+      "sha256": "12fd9ea67f3782ef4fa6c6f5ae3312bda0ba2d1b17ff340984f5e0e343defa7c"
     },
     {
       "path": "tests/ops/test_system_atlas_impact_v1.py",

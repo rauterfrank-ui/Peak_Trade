@@ -4759,6 +4759,7 @@
         "src/experiments/double_play_market_flow_v1.py": "7a06c510775bd5ee503a41b0335e1d73f120dbcbf228b0de0ef514aff1d741c3",
         "src/experiments/double_play_measurement_plan_v1.py": "b768ff8ae29c0cf37c8d5fe08f178138762b71117574a9de4301e77c53728272",
         "src/experiments/double_play_memory_report_v1.py": "a5958eef809eb3f07f7c79768c29cbd50ee6b8d33d46f31c15ae38ac95136f66",
+        "src/experiments/double_play_meta_loops_v1.py": "3f75671b514e4699666a495f1038acb54241f3eb58664dc68be11ca2254d5907",
         "src/experiments/double_play_meta_questions_v1.py": "59998644b6f6503367e00189b24293b98ea0caa01da526b946b163bafa901ea3",
         "src/experiments/double_play_offline_cycle_v1.py": "9e7af377ec05e26e7e19f60ad47be10a5fe98ccf15110d039514080d5870ef6c",
         "src/experiments/double_play_paper_pair_v1.py": "224b110c0b60552476de79d2110830e0a5208785c00dbcdc9b59e463a522dc94",
