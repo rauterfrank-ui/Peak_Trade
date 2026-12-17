@@ -171,3 +171,15 @@ def test_concurrent_rejections_can_be_read_back_independently(checkout):
     receipts = [_verify(d) for d in decisions]
     assert len({r.offset_bytes for r in receipts}) == len(decisions)
     assert len(LOG.read_bytes().splitlines()) == len(decisions)
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_switch_collision_never_appends_or_confirms_audit(checkout, monkeypatch, existing):
+    if existing:
+        _verify(_judge("prior"))
+    before = LOG.read_bytes() if existing else None
+    monkeypatch.setenv("PEAK_KILL_SWITCH_STATE_PATH", str(LOG))
+    for _ in range(2):
+        decision = _judge()
+        assert decision.audit_receipt is None
+        assert (LOG.read_bytes() if LOG.exists() else None) == before

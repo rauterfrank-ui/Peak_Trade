@@ -1487,6 +1487,11 @@
       "sha256": "eabb2b68bc194774e4c2b86ee86b6a706177f55e37a06f9a0f4e1c85278536fe"
     },
     {
+      "path": "docs/ops/specs/DOUBLE_PLAY_INDIVIDUAL_ECONOMICS_V1.md",
+      "before_sha256": null,
+      "sha256": "ea3b841d8893d6fe4a059ae58233344793f1a6121c8ab8d37d51ffa1f848e07e"
+    },
+    {
       "path": "docs/ops/specs/DOUBLE_PLAY_MARKET_FLOW_V1.md",
       "before_sha256": null,
       "sha256": "c03a6b00fa281b5be3464308822ccffd9e5e1044b64ee6b9ef8aea9da78787a7"
@@ -1749,7 +1754,7 @@
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "7e2ea0939ee41a11cccf94320cf0e0b00ccade537f68a9df87638b55c89ebead"
+      "sha256": "8b8a51457fba70f34e3751999ce76b20b2523389394c5a79c34011a038b0ec85"
     },
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.md",
@@ -1794,7 +1799,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "7764e520664452cef776adccd1b96d07959b6ebd6337331c37121a2379f0381b"
+      "sha256": "7156a4eabc040772efdb2f93832e42c2e7473f3a9ae98bc162ff2a4632d5dd76"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2049,7 +2054,7 @@
     {
       "path": "docs/system_atlas/policy_projection.py",
       "before_sha256": "b5ff5f54be5d0318df986e8569f233f8b09149822fe9c4e1f2fdaa922f2163ac",
-      "sha256": "33d8d6de79fd12248d9f4414a129bfdede123e938e1cac587ad8e659e94869db"
+      "sha256": "3fc6327d0f832c0abb78805af83e8b3f0f32a6e94867c49d1bb4d1c71643787f"
     },
     {
       "path": "docs/system_atlas/source/current-files.jsonl.gz",
@@ -2595,6 +2600,11 @@
       "path": "scripts/ops/prepare_double_play_full_cycle_v1.py",
       "before_sha256": null,
       "sha256": "32b0b8fa7e04a771c965773e883242698f7417f827d4441bbea2aa214bb65306"
+    },
+    {
+      "path": "scripts/ops/prepare_double_play_individual_economics_v1.py",
+      "before_sha256": null,
+      "sha256": "aaf4fd23226d34a943f10ec5e9f347f9220c613e396d5765b2045b5f2e937993"
     },
     {
       "path": "scripts/ops/prepare_double_play_market_flow_v1.py",
@@ -3602,6 +3612,11 @@
       "sha256": "a3238b7a4bc907256bab23ab947bf2683fddab5e91f1941b3376474f46a93ea7"
     },
     {
+      "path": "src/experiments/double_play_individual_economics_v1.py",
+      "before_sha256": null,
+      "sha256": "79731c2697bf0246ad601ee5d3326f98f387bd747bcb003df08dc45e08dabdfd"
+    },
+    {
       "path": "src/experiments/double_play_market_flow_v1.py",
       "before_sha256": null,
       "sha256": "7a06c510775bd5ee503a41b0335e1d73f120dbcbf228b0de0ef514aff1d741c3"
@@ -3917,6 +3932,11 @@
       "sha256": "a6e87080209373061f9926326f91b075d5ee0a5b21474168a3a736daae94fb1c"
     },
     {
+      "path": "src/governance/f1_m9_productive_apply_ledger_v1.py",
+      "before_sha256": "a96f774a66d6831bc69e5af85701feefee2792e837f1f8fef552dc7a7e94482e",
+      "sha256": "5bdc71a6fe44ec20d21240f66bb37d87705e8c0b03faaf7f3203e291ea34daf8"
+    },
+    {
       "path": "src/governance/f1_m9_productive_runtime_threshold_consumer_wiring_v1.py",
       "before_sha256": "109cbc001d92daf042409b052530338cfa3575d057e5c3932fa4f07e3bb49279",
       "sha256": "b6a6f0f877a05ac0083fa50bbbde4e5b78209aef2c73e14b2403de0fe988547b"
@@ -3924,7 +3944,7 @@
     {
       "path": "src/governance/f1_m9_scoped_owner_apply_authority_v1.py",
       "before_sha256": "bbd03f7f131201c68e5a0d4e065b2f92428d34ca4d4c2cda486c81570181289b",
-      "sha256": "0512872ea352b2b8d375c826394656a51490b0c23fe2e56273aef91233ac13eb"
+      "sha256": "37e39b24980f184a56117d2bbf8f241c09c175bf7666ee9b3476c94ceffb2722"
     },
     {
       "path": "src/governance/f1_m9_threshold_enforcement_to_trading_order_effect_closure_v1.py",
@@ -3950,6 +3970,11 @@
       "path": "src/governance/governed_m4_m8_evidence_return_to_meta_learning_optimization_feedback_real_mechanical_continuation_v1.py",
       "before_sha256": "8b56a8d02b5cc2ef584e1264a91454b9ee5636091a3f18e56afff91fd4d93a0c",
       "sha256": "0fa9bb43914ee82426817b7d6e180ab8675d9e95eb3530a3fa617bda35a18666"
+    },
+    {
+      "path": "src/governance/governed_productive_configuration_apply_authority_v1.py",
+      "before_sha256": "96232eccd42beece03a1bb718f1835fefb076caef7bcb4b941c26cb387bbd16c",
+      "sha256": "01fee36e2f7916df99de24411ad70b75ef322af484a46f0d985573c266723ec0"
     },
     {
       "path": "src/governance/governed_runtime_learning_input_to_optimization_universe_learning_input_binding_v1.py",
@@ -4034,7 +4059,7 @@
     {
       "path": "src/governance/promotion_loop/engine.py",
       "before_sha256": "67b0359f05dd4acbd4cadb4491e10050b47a5aa7f209d7cb97ec0a6e496f657d",
-      "sha256": "c555d889ef3428db06459698d6bd15478565ebbab2e46dd9604e5921232411c4"
+      "sha256": "656a2e65ade77cd277cfe3287526fe59dd798034a33f09cdbe69c45e817ebb6c"
     },
     {
       "path": "src/governance/promotion_loop/experiment_lineage_ref_producer_v1.py",
@@ -4044,12 +4069,12 @@
     {
       "path": "src/governance/promotion_loop/models.py",
       "before_sha256": "0142fa82a5bbaf5174ad1dd4cf15d0b3bc3c4e27f12d85b6ef0972b16a2579ee",
-      "sha256": "233d84ab9c288b0104662f6486d92ea1ceb42785ca220842e212ea7ab3524fbb"
+      "sha256": "0a726884f874bbcb7ecdfea8cb05e18002c2726ba5d486234a627eec78cac6bc"
     },
     {
       "path": "src/governance/promotion_loop/proposal_output_v1.py",
       "before_sha256": null,
-      "sha256": "4139c7c1893c818daaa0537be18498185642a76efa774694f28a1669ad075387"
+      "sha256": "4b7bfa50fce4a1ea66683502844b4aee8fd68071e8725052110d8259a04385c5"
     },
     {
       "path": "src/governance/promotion_loop/safety.py",
@@ -4319,7 +4344,7 @@
     {
       "path": "src/meta/learning_loop/learning_output_v1.py",
       "before_sha256": null,
-      "sha256": "8dcf1d1d15523977f452b2734c1ce082aed713a56d905990f9d778ddf7f037a5"
+      "sha256": "ca097bfe8ea417b68148b5e479fbd9056bdc443870cf65396720d4b0e7f9438f"
     },
     {
       "path": "src/meta/learning_loop/manifest_bridge_v1.py",
@@ -7034,12 +7059,12 @@
     {
       "path": "tests/governance/promotion_loop/test_promotion_audit_receipt_v1.py",
       "before_sha256": null,
-      "sha256": "e821e6ae10960b0e2aee63903c101fe0c151e48a896db2227cc8ae2c0e41b3d4"
+      "sha256": "f46fb935fc9d7f69f9773bfba139c1a3f8411963e65ce7214f9ad1cb51f96e2b"
     },
     {
       "path": "tests/governance/promotion_loop/test_proposal_output_v1.py",
       "before_sha256": null,
-      "sha256": "681b852e100f179df945b9b212cd3c85fc9838c509e602ffd31811b0172dd5c5"
+      "sha256": "b2a5035d9176263592964d4c0b7aa2b90b7391a562d1a31241fd2a803f8d44e9"
     },
     {
       "path": "tests/governance/promotion_loop/test_safety_manifest_era_v1.py",
@@ -7119,7 +7144,7 @@
     {
       "path": "tests/governance/test_f1_m9_scoped_owner_apply_authority_v1.py",
       "before_sha256": "0ee754175c435210baa49c8201e6e902ad5b3c4afb9eee96f691dccb410b0d18",
-      "sha256": "20aeb97a03a8c80a14f40ddb7d72103a2f1a84b056a5afc2ff90bf5e292f3bcd"
+      "sha256": "c5708d3e2346aa6407132a192bfeec0a2a81236c278658cc9ba866803e46051b"
     },
     {
       "path": "tests/governance/test_f1_m9_scoped_owner_threshold_value_authority_v1.py",
@@ -7160,6 +7185,11 @@
       "path": "tests/governance/test_governed_p4_l6_seam_to_runtime_apply_materialization_real_mechanical_continuation_v1.py",
       "before_sha256": "b7a345e31d03ff8c187d28ea21bce1382191e683c34eb79917be4c2007114bef",
       "sha256": "58fe3d2b3764c66614c2c3869055eeaf7d4f2f7601454de567b9eed5c8191eac"
+    },
+    {
+      "path": "tests/governance/test_governed_productive_configuration_apply_authority_v1.py",
+      "before_sha256": "07f54a223e310101eed16b4005a063f73e789037373f3fda2e7d6134f8f3b0b4",
+      "sha256": "c9c7be611fb84f2c0b06dd3974d5dc50a92103df5e7b8f5d1356989282338e77"
     },
     {
       "path": "tests/governance/test_governed_productive_learning_to_g2_primary_evidence_causal_closure_v1.py",
@@ -7574,7 +7604,7 @@
     {
       "path": "tests/meta/test_learning_output_v1.py",
       "before_sha256": null,
-      "sha256": "02feef1a0d880296a98720ca867484b89c77ffb818ec9daffccce9deda3ef838"
+      "sha256": "256ea0c4f4807d8f3be4bbdb43732b27e2211406bbd93d4da6d71b58f5358d38"
     },
     {
       "path": "tests/meta/test_var_suite_durable_evidence_binding_v1.py",
@@ -8107,6 +8137,11 @@
       "sha256": "4b6b278feeb1cbca6a8d8fe2b3fdb1730554d8ca4c50a3e034be6502bb97223f"
     },
     {
+      "path": "tests/ops/test_current_productive_f1_m9_clean_checkout_bootstrap_v1.py",
+      "before_sha256": "094001a304ef086d7563f39c08d576b009ce8da63f7d474b932bd968fdbd7155",
+      "sha256": "a5ba7790a0ea71d35be6b85c5471d5a1fe4b0060ccdb0e625da31037dd77ec05"
+    },
+    {
       "path": "tests/ops/test_current_productive_f1_m9_seam_master_v2_cold_start_restart_v1.py",
       "before_sha256": "b3269b64e6a70ed1ef79458aeec2e39f17013adb31dbe1c5e253689ec4051e97",
       "sha256": "76912d134337b27c907fc4bfb622cc6cc3f4edf5d456bb474df1cad3a30f88e2"
@@ -8327,6 +8362,11 @@
       "sha256": "1652181f2568654f17a96f96e2a3a8b9d5db8c7c6d2a6002289f6c331047a4ea"
     },
     {
+      "path": "tests/ops/test_double_play_individual_economics_v1.py",
+      "before_sha256": null,
+      "sha256": "77ecea97c48b9f603e220483b00a6a8fb1aa0650254bfa5d55d6d3d283a57e32"
+    },
+    {
       "path": "tests/ops/test_double_play_market_flow_v1.py",
       "before_sha256": null,
       "sha256": "aaf2d9d2a308db6721267d9220108b01e4c4a122a285aa8525f91c884d0eba58"
@@ -8349,7 +8389,7 @@
     {
       "path": "tests/ops/test_double_play_offline_cycle_v1.py",
       "before_sha256": null,
-      "sha256": "274e8a5ea0e1aa114704defcbfc26ac6c3074f0ce9bdd9db6895d416d6f8303f"
+      "sha256": "96aeefecd14d6006fbf24c5b6b36063b48047793d4ce6c28bca714dbd9391e5b"
     },
     {
       "path": "tests/ops/test_double_play_paper_pair_v1.py",

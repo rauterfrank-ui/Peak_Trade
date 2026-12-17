@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -444,3 +445,148 @@ def test_runtime_applied_does_not_ratify_threshold_admission(tmp_path: Path) -> 
     ok, reasons = validate_policy_admission_request_v1(admission)
     assert ok is False
     assert "THRESHOLD_VALUE_AUTHORIZATION_REQUIRED" in reasons
+
+
+def _isolated_request(tmp_path: Path) -> F1M9ScopedOwnerApplyAdjudicationRequestV1:
+    artifacts = _build_chain_artifacts(tmp_path)
+    return F1M9ScopedOwnerApplyAdjudicationRequestV1(
+        owner_apply_input=_apply_input_from_artifacts(artifacts),
+        per_ingress_binding=artifacts["binding"],
+        authorization=artifacts["authorization"],
+        configuration=artifacts["configuration"],
+        registry_digest=artifacts["registry_digest"],
+        ledger_paths=_ledger_paths(tmp_path),
+    )
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_caller_supplied_decision_root_cannot_grant_apply(tmp_path: Path, legacy: bool) -> None:
+    import json
+
+    from src.governance.f1_m9_productive_runtime_apply_start_artifacts_v1 import (
+        OWNER_RUNTIME_APPLY_START_WP_DECISION_CONFIG,
+    )
+
+    request = _isolated_request(tmp_path)
+    relative = DECISION_CONFIG if legacy else OWNER_RUNTIME_APPLY_START_WP_DECISION_CONFIG
+    decision = tmp_path / relative
+    decision.parent.mkdir(parents=True, exist_ok=True)
+    data = json.loads((REPO_ROOT / relative).read_bytes())
+    data["authorized_owner_apply_record_digest"] = (
+        request.owner_apply_input.owner_apply_authorization_record_digest
+    )
+    decision.write_text(json.dumps(data))
+    alias = tmp_path / "alias"
+    alias.symlink_to(tmp_path, target_is_directory=True)
+    for root in (tmp_path, alias):
+        result = evaluate_f1_m9_scoped_owner_productive_apply_v1(request, repo_root=root)
+        assert not result.productive_apply_authorized
+        assert result.reason_codes == ("OWNER_APPLY_DECISION_ROOT_UNTRUSTED",)
+        assert result.configuration_after_apply is None
+        assert not request.ledger_paths.apply_ledger_path.exists()
+
+
+@pytest.mark.parametrize("ledger", ["apply_ledger_path", "revocation_ledger_path"])
+def test_proof_cannot_reclassify_checkout_ledger_by_changing_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ledger: str
+) -> None:
+    from src.governance import f1_m9_productive_apply_durable_ledger_paths_v1 as durable
+
+    request = _isolated_request(tmp_path)
+    other = tmp_path / "other"
+    other.mkdir()
+    alternate = _ledger_paths(other)
+    protected = replace(alternate, **{ledger: request.ledger_paths.apply_ledger_path})
+    monkeypatch.setattr(
+        durable,
+        "resolve_canonical_f1_m9_productive_apply_ledger_paths_v1",
+        lambda *, repo_root=None: alternate if repo_root == other else protected,
+    )
+    result = evaluate_f1_m9_scoped_owner_productive_apply_v1(
+        request, repo_root=other, execution_proof=True
+    )
+    assert result.reason_codes == ("EXECUTION_PROOF_REQUIRES_ISOLATED_APPLY_LEDGER",)
+    assert not result.productive_apply_authorized
+    assert not request.ledger_paths.apply_ledger_path.exists()
+
+
+@pytest.mark.parametrize("linked", [True, False])
+def test_execution_proof_does_not_replace_foreign_staging_file(
+    tmp_path: Path, linked: bool
+) -> None:
+    request = _isolated_request(tmp_path)
+    paths = request.ledger_paths
+    staging = paths.apply_ledger_path.with_suffix(".jsonl.tmp")
+    if linked:
+        staging.symlink_to(paths.revocation_ledger_path)
+    else:
+        staging.write_bytes(b"other writer")
+    before = staging.read_bytes()
+    result = evaluate_f1_m9_scoped_owner_productive_apply_v1(request, execution_proof=True)
+    assert staging.read_bytes() == before
+    assert staging.is_symlink() is linked
+    assert paths.revocation_ledger_path.read_bytes() == b""
+    assert result.productive_apply_authorized is False
+    assert result.reason_codes[0].startswith("ledger_persist_error:")
+    assert not paths.apply_ledger_path.exists()
+    staging.unlink()
+    retry = evaluate_f1_m9_scoped_owner_productive_apply_v1(request, execution_proof=True)
+    assert retry.productive_apply_authorized is True
+    assert not staging.exists()
+    assert paths.revocation_ledger_path.read_bytes() == b""
+    assert len(paths.apply_ledger_path.read_bytes().splitlines()) == 1
+
+
+def test_unscoped_append_cannot_create_an_apply_record(tmp_path):
+    from src.governance import f1_m9_productive_apply_ledger_v1 as ledger
+
+    target = tmp_path / "direct.jsonl"
+    with pytest.raises(ledger.ProductiveApplyLedgerError, match="SCOPED_OWNER_APPLY_REQUIRED"):
+        ledger.append_apply_ledger_entry_v1(
+            apply_ledger_path=target,
+            owner_apply_authorization_record_digest="a" * 64,
+            configuration_digest="b" * 64,
+            authorization_digest="c" * 64,
+            ingress_digest="d" * 64,
+            applied_at="2026-01-01T00:00:00Z",
+        )
+    assert not target.exists()
+
+
+def test_owner_approved_replay_rechecks_revocation(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from src.governance import f1_m9_scoped_owner_apply_authority_v1 as owner
+
+    request = _isolated_request(tmp_path)
+    record = request.owner_apply_input.owner_apply_authorization_record
+    digest = record["owner_apply_authorization_record_digest"]
+    monkeypatch.setattr(
+        owner,
+        "evaluate_real_productive_apply_with_runtime_apply_start_precedence_v1",
+        lambda **kw: SimpleNamespace(
+            apply_permitted=kw["owner_apply_authorization_record_digest"] == digest
+        ),
+    )
+    evaluate = evaluate_f1_m9_scoped_owner_productive_apply_v1
+    first = evaluate(request)
+    assert first.productive_apply_authorized
+    target = request.ledger_paths.apply_ledger_path
+    original = target.read_bytes()
+    replay = evaluate(request)
+    assert replay.productive_apply_authorized
+    assert replay.apply_ledger_entry_digest == first.apply_ledger_entry_digest
+    assert target.read_bytes() == original
+
+    append_revocation_ledger_entry_v1(
+        revocation_ledger_path=request.ledger_paths.revocation_ledger_path,
+        owner_apply_authorization_record_digest=digest,
+        configuration_digest=record["configuration_digest"],
+        reason="operator_revoke",
+        operator_reference="test",
+        revoked_at=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    )
+    denied = evaluate(request)
+    assert not denied.productive_apply_authorized
+    assert denied.configuration_after_apply is None
+    assert "owner_apply_authorization_revoked" in denied.reason_codes
+    assert target.read_bytes() == original

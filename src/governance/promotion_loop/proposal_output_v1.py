@@ -1,13 +1,22 @@
 """Publish one complete, immutable offline proposal directory at a time."""
 
 import ctypes
+import json
 import os
 import re
 import secrets
 import sys
 from pathlib import Path
 
-from src.meta.learning_loop.learning_output_v1 import _same_file, promotion_proposal_directory
+from src.meta.learning_loop.learning_output_v1 import (
+    _reject_switch_target,
+    _same_file,
+    promotion_proposal_directory,
+)
+from src.meta.learning_loop.models import PatchStatus
+
+from .engine import render_reviewed_proposal
+from .models import DecisionStatus, PromotionProposal
 
 
 def _publish(parent: int, staging: str, final: str) -> None:
@@ -28,16 +37,50 @@ def _publish(parent: int, staging: str, final: str) -> None:
 
 
 def publish_proposal(
-    base: Path, key: str, *, metadata: str, patches: str, checklist: str
+    base: Path,
+    key: str,
+    *,
+    proposal: PromotionProposal | None = None,
+    metadata: str | None = None,
+    patches: str | None = None,
+    checklist: str | None = None,
 ) -> list[Path]:
     """Only an identical, complete retry may reuse a proposal ID."""
     if not isinstance(key, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", key):
         raise ValueError("Expected a single proposal ID")
+    # Reject the complete bundle before creating even a staging directory.
+    for name in ("proposal_meta.json", "config_patches.json", "OPERATOR_CHECKLIST.md"):
+        _reject_switch_target(base / key / name)
+    # Raw JSON alone cannot prove which candidate was reviewed.
+    if (
+        proposal is None
+        or proposal.proposal_id != key
+        or any(value is not None for value in (metadata, patches, checklist))
+    ):
+        raise ValueError("Unbound proposal not accepted")
+    metadata, patches, checklist = render_reviewed_proposal(proposal)
     files = {
         "proposal_meta.json": metadata.encode("utf-8"),
         "config_patches.json": patches.encode("utf-8"),
         "OPERATOR_CHECKLIST.md": checklist.encode("utf-8"),
     }
+    # Validate exactly the bytes to be published, including direct calls.
+    rows = json.loads(patches)
+    meta = json.loads(metadata)
+    if (
+        not isinstance(rows, list)
+        or not isinstance(meta, dict)
+        or type(meta.get("num_decisions")) is not int
+        or meta["num_decisions"] != len(rows)
+        or any(
+            not isinstance(row, dict)
+            or row.get("decision_status") != DecisionStatus.ACCEPTED_FOR_PROPOSAL.value
+            or not isinstance(row.get("patch"), dict)
+            or row["patch"].get("status") not in (PatchStatus.APPLIED_OFFLINE, PatchStatus.PROMOTED)
+            for row in rows
+        )
+    ):
+        raise ValueError("Proposal decision or patch not accepted")
     directory_flags = os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW
     try:
         with promotion_proposal_directory(base) as parent:

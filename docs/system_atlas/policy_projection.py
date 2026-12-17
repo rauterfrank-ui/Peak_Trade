@@ -45,6 +45,10 @@ DECISION_ATTRIBUTION_LEARNING_DELTAS = {
 # Offline evidence publication and promotion receipts. Keep each frozen
 # original paired with just its submitted successor and verify the Atlas row.
 OFFLINE_PROMOTION_EVIDENCE_DELTAS = {
+    "src/governance/governed_productive_configuration_apply_authority_v1.py": (
+        "96232eccd42beece03a1bb718f1835fefb076caef7bcb4b941c26cb387bbd16c",
+        "01fee36e2f7916df99de24411ad70b75ef322af484a46f0d985573c266723ec0",
+    ),
     "src/governance/promotion_loop/backtest_lineage_ref_producer_v1.py": (
         "fb3bc363e7e48dbdcedfa254e10e242d54bb526214bf097948a0b4004d374770",
         "289b313f1d8bfba622887b62c89dd5081faffeaaded8ef45350afff53fd1ab7f",
@@ -59,7 +63,7 @@ OFFLINE_PROMOTION_EVIDENCE_DELTAS = {
     ),
     "src/governance/promotion_loop/engine.py": (
         "67b0359f05dd4acbd4cadb4491e10050b47a5aa7f209d7cb97ec0a6e496f657d",
-        "c555d889ef3428db06459698d6bd15478565ebbab2e46dd9604e5921232411c4",
+        "656a2e65ade77cd277cfe3287526fe59dd798034a33f09cdbe69c45e817ebb6c",
     ),
     "src/governance/promotion_loop/experiment_lineage_ref_producer_v1.py": (
         "5f3f68a33997425d4f486c27b53e5efd1607831751713f76258141931560d5a7",
@@ -67,7 +71,7 @@ OFFLINE_PROMOTION_EVIDENCE_DELTAS = {
     ),
     "src/governance/promotion_loop/models.py": (
         "0142fa82a5bbaf5174ad1dd4cf15d0b3bc3c4e27f12d85b6ef0972b16a2579ee",
-        "233d84ab9c288b0104662f6486d92ea1ceb42785ca220842e212ea7ab3524fbb",
+        "0a726884f874bbcb7ecdfea8cb05e18002c2726ba5d486234a627eec78cac6bc",
     ),
     "src/governance/promotion_loop/safety.py": (
         "25a2fcf6688b415286c13133097cf299721df84633147be60c0c789ad7944dbd",
@@ -618,6 +622,10 @@ EXECUTION_AUTHORITY_AUDIT_DELTAS = {
         "afacbec4a05131b514278940a25ecd4276f63f11d30d0ff3798470fe41f4d65c",
         "8d4931570459765549bcd54f4a468dedb518e529af5aa2b0a50a7ab6db950555",
     ),
+    "src/governance/f1_m9_productive_apply_ledger_v1.py": (
+        "a96f774a66d6831bc69e5af85701feefee2792e837f1f8fef552dc7a7e94482e",
+        "5bdc71a6fe44ec20d21240f66bb37d87705e8c0b03faaf7f3203e291ea34daf8",
+    ),
     "src/governance/f1_m9_productive_apply_execution_boundary_v1.py": (
         "2042a614932c9ea06b2f1c52e9554183464107d88cc02f7c1b4ef39f32dfb12a",
         "a6e87080209373061f9926326f91b075d5ee0a5b21474168a3a736daae94fb1c",
@@ -628,7 +636,7 @@ EXECUTION_AUTHORITY_AUDIT_DELTAS = {
     ),
     "src/governance/f1_m9_scoped_owner_apply_authority_v1.py": (
         "bbd03f7f131201c68e5a0d4e065b2f92428d34ca4d4c2cda486c81570181289b",
-        "0512872ea352b2b8d375c826394656a51490b0c23fe2e56273aef91233ac13eb",
+        "37e39b24980f184a56117d2bbf8f241c09c175bf7666ee9b3476c94ceffb2722",
     ),
     "src/governance/f1_m9_threshold_enforcement_to_trading_order_effect_closure_v1.py": (
         "130d501e6973da96c866f4705b3b81a79155951799c99afdd718b70e535a5677",

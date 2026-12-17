@@ -4,6 +4,7 @@ Core engine functions for the Promotion Loop v0.
 
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
@@ -18,7 +19,6 @@ from .models import (
     PromotionProposal,
 )
 from .policy import AutoApplyPolicy
-from .proposal_output_v1 import publish_proposal
 from .safety import (
     SafetyConfig,
     apply_safety_filters,
@@ -211,38 +211,51 @@ def materialize_promotion_proposals(
     """
     Write proposal artifacts to disk under reports/live_promotion/<proposal_id>/.
     """
-    written_paths: List[Path] = []
+    from .proposal_output_v1 import publish_proposal
 
+    written_paths: List[Path] = []
     for proposal in proposals:
-        meta_payload = {
-            "proposal_id": proposal.proposal_id,
-            "title": proposal.title,
-            "description": proposal.description,
-            "meta": proposal.meta,
-            "num_decisions": len(proposal.decisions),
-        }
-        patches_payload = []
-        for decision in proposal.decisions:
-            patch_dict = asdict(decision.candidate.patch)
-            patches_payload.append(
-                {
-                    "decision_status": decision.status.value,
-                    "decision_reasons": decision.reasons,
-                    "candidate_tags": decision.candidate.tags,
-                    "patch": patch_dict,
-                }
-            )
-        paths = publish_proposal(
-            base_dir,
-            proposal.proposal_id,
-            metadata=_to_json(meta_payload),
-            patches=_to_json(patches_payload),
-            checklist=_build_operator_checklist_md(proposal),
-        )
+        paths = publish_proposal(base_dir, proposal.proposal_id, proposal=proposal)
         proposal.output_dir = paths[0].parent
         written_paths.extend(paths)
 
     return written_paths
+
+
+def render_reviewed_proposal(proposal: PromotionProposal) -> tuple[str, str, str]:
+    # Use one snapshot for the decision check, patch list and operator checklist.
+    proposal = deepcopy(proposal)
+    meta_payload = {
+        "proposal_id": proposal.proposal_id,
+        "title": proposal.title,
+        "description": proposal.description,
+        "meta": proposal.meta,
+        "num_decisions": len(proposal.decisions),
+    }
+    patches_payload = []
+    for decision in proposal.decisions:
+        # A caller can supply a bundle directly or change a candidate after
+        # selection. Recheck the existing flags and sanity rules without
+        # appending a second audit entry or granting any new eligibility.
+        candidate = decision.candidate
+        if (
+            not decision.matches_review()
+            or decision.status is not DecisionStatus.ACCEPTED_FOR_PROPOSAL
+            or candidate.eligible_for_live is not True
+            or filter_candidates_for_live([candidate])[0].status
+            is not DecisionStatus.ACCEPTED_FOR_PROPOSAL
+        ):
+            raise ValueError("Proposal decision not accepted")
+        patch_dict = asdict(candidate.patch)
+        patches_payload.append(
+            {
+                "decision_status": decision.status.value,
+                "decision_reasons": decision.reasons,
+                "candidate_tags": decision.candidate.tags,
+                "patch": patch_dict,
+            }
+        )
+    return _to_json(meta_payload), _to_json(patches_payload), _build_operator_checklist_md(proposal)
 
 
 def apply_proposals_to_live_overrides(

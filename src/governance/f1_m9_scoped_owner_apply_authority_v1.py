@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from enum import Enum
@@ -27,7 +28,8 @@ from src.governance.f1_m9_per_ingress_productive_authorization_binding_v1 import
 from src.governance.f1_m9_productive_apply_ledger_v1 import (
     F1M9ProductiveApplyLedgerPathsV1,
     ProductiveApplyLedgerError,
-    append_apply_ledger_entry_v1,
+    _atomic_append_jsonl_line_v1,
+    _build_apply_entry_v1,
     assert_not_revoked_v1,
     assert_revocation_state_available_v1,
     find_apply_ledger_entry_v1,
@@ -375,36 +377,64 @@ def evaluate_f1_m9_scoped_owner_productive_apply_v1(
     if reason_codes:
         return _deny(reason_codes)
 
+    # The caller may supply a proof workspace, never the source of a real
+    # Owner decision. Keep the checkout anchor independent of the request.
+    checkout = Path(__file__).resolve().parents[2]
+    if type(execution_proof) is not bool:
+        return _deny(["OWNER_APPLY_PHASE_INVALID"])
     if execution_proof is True:
+        from tempfile import gettempdir
+
         from src.governance.f1_m9_productive_apply_durable_ledger_paths_v1 import (
             resolve_canonical_f1_m9_productive_apply_ledger_paths_v1,
         )
 
         try:
-            durable_paths = resolve_canonical_f1_m9_productive_apply_ledger_paths_v1(
-                repo_root=repo_root
-            )
-            if request.ledger_paths.apply_ledger_path.resolve() == durable_paths.apply_ledger_path:
+            target = request.ledger_paths.apply_ledger_path
+            reserved = {request.ledger_paths.revocation_ledger_path.resolve()}
+            roots = {checkout}
+            if repo_root is not None:
+                roots.add(repo_root.resolve())
+            for root in roots:
+                durable = resolve_canonical_f1_m9_productive_apply_ledger_paths_v1(repo_root=root)
+                reserved.update((durable.apply_ledger_path, durable.revocation_ledger_path))
+            resolved = target.resolve()
+            temporary_root = Path(gettempdir()).resolve()
+            if (
+                not resolved.is_relative_to(temporary_root)
+                or resolved.parent == temporary_root
+                or resolved.is_relative_to(checkout)
+                or target.is_symlink()
+                or resolved in reserved
+                or any(
+                    path.exists() and target.exists() and path.samefile(target) for path in reserved
+                )
+            ):
                 return _deny(["EXECUTION_PROOF_REQUIRES_ISOLATED_APPLY_LEDGER"])
-        except (OSError, ValueError):
+        except (OSError, ValueError, RuntimeError):
             return _deny(["OWNER_APPLY_LEDGER_SCOPE_UNPROVEN"])
     else:
         try:
+            if repo_root is not None and repo_root.resolve() != checkout:
+                return _deny(["OWNER_APPLY_DECISION_ROOT_UNTRUSTED"])
             owner_binding = evaluate_real_productive_apply_with_runtime_apply_start_precedence_v1(
                 owner_apply_authorization_record_digest=apply_digest,
-                repo_root=repo_root,
+                repo_root=checkout,
             )
-        except (OSError, ValueError):
+        except (OSError, ValueError, RuntimeError):
             return _deny(["OWNER_APPLY_AUTHORITY_DECISION_UNREADABLE"])
         if not owner_binding.apply_permitted:
             return _deny(
                 ["OWNER_APPLY_RECORD_NOT_BOUND_BY_OWNER_DECISION", *owner_binding.reason_codes]
             )
 
-    existing = find_apply_ledger_entry_v1(
-        apply_ledger_path=request.ledger_paths.apply_ledger_path,
-        owner_apply_authorization_record_digest=apply_digest,
-    )
+    try:
+        existing = find_apply_ledger_entry_v1(
+            apply_ledger_path=request.ledger_paths.apply_ledger_path,
+            owner_apply_authorization_record_digest=apply_digest,
+        )
+    except ProductiveApplyLedgerError as exc:
+        return _deny([str(exc)])
     if existing is not None:
         applied_config = transition_configuration_for_valid_apply_v1(
             request.configuration,
@@ -430,14 +460,15 @@ def evaluate_f1_m9_scoped_owner_productive_apply_v1(
     applied_config_digest = str(applied_config.configuration_digest or config_digest)
 
     try:
-        ledger_entry = append_apply_ledger_entry_v1(
-            apply_ledger_path=request.ledger_paths.apply_ledger_path,
+        ledger_entry = _build_apply_entry_v1(
             owner_apply_authorization_record_digest=apply_digest,
             configuration_digest=applied_config_digest,
             authorization_digest=str(record.get("authorization_digest") or ""),
             ingress_digest=str(record.get("ingress_digest") or ""),
             applied_at=format_aware_utc_datetime_v1(now),
         )
+        line = json.dumps(ledger_entry, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+        _atomic_append_jsonl_line_v1(request.ledger_paths.apply_ledger_path, line)
     except ProductiveApplyLedgerError as exc:
         return _deny([str(exc)])
 
