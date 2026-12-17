@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from types import MappingProxyType
 from typing import Any, Final, Mapping, Sequence
 
+from src.experiments.offline_learning_permissions_v1 import require_offline_permissions
 from src.learning.deterministic_decision_outcome_v0.self_learning_provenance_eligibility_v1 import (
     require_learning_surface_v1,
 )
@@ -645,6 +646,7 @@ def validate_canonical_meta_learning_v1(record: Mapping[str, Any]) -> None:
     if not isinstance(record, Mapping):
         raise MetaLearningValidationError("meta-learning record must be a mapping")
     payload = _plain_mapping(record)
+    require_offline_permissions(payload, "meta_learning", MetaLearningValidationError)
     if payload.get("schema_version") != SCHEMA_VERSION:
         raise MetaLearningValidationError("schema_version mismatch")
     if payload.get("meta_learning_domain") != META_LEARNING_DOMAIN:
@@ -684,6 +686,8 @@ def validate_canonical_meta_learning_v1(record: Mapping[str, Any]) -> None:
         if question.get("claim_strength") == "STRONG":
             raise MetaLearningValidationError("STRONG claim_strength is forbidden")
     for proposal in payload.get("research_proposals") or []:
+        if proposal.get("applies_to_champion") is not False:
+            raise MetaLearningValidationError("meta-learning proposal cannot apply to champion")
         if proposal.get("kind") not in CANONICAL_PROPOSAL_KINDS:
             raise MetaLearningValidationError("research proposal kind is not canonical")
         if proposal.get("authority") != META_LEARNING_AUTHORITY:

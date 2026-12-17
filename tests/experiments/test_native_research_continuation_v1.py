@@ -26,6 +26,7 @@ from src.experiments.canonical_research_prepared_execution_v1 import (
 from tests.experiments.test_canonical_native_research_session_v1 import (
     _step,
     measured_session,  # noqa: F401
+    offline_meta_session,  # noqa: F401
 )
 from tests.experiments.test_research_preflight_recovery_v1 import _isolated
 
@@ -171,8 +172,27 @@ def test_measured_failure_retains_its_search_disposition(measured_session, tmp_p
     assert seen[-1].receipt["parameters"]["slow_window"] == 100
 
 
-def test_native_coverage_is_retained_when_meta_is_explicitly_requested(measured_session, tmp_path):
+def test_shadow_cannot_authorize_native_meta_continuation(measured_session, tmp_path):
     provider, request, archive, seen = _isolated(measured_session, tmp_path, gap=0.01)
+    first = _step(provider, request, archive)
+    provider, request = _next_request(provider, request)
+    with pytest.raises(ValueError, match="TEST_MODE_EVIDENCE_EXCLUDED_FROM_LEARNING"):
+        _step(
+            provider,
+            request,
+            archive,
+            ids=(first.artifact_id,),
+            continuation_artifact_ids=(first.artifact_id,),
+            meta_created_at="2026-08-18T18:30:00Z",
+            meta_policy=canonical_meta_learning_policy_v1(),
+        )
+    assert len(seen) == 1
+
+
+def test_native_coverage_is_retained_when_meta_is_explicitly_requested(
+    offline_meta_session, tmp_path
+):
+    provider, request, archive, seen = _isolated(offline_meta_session, tmp_path)
     first = _step(provider, request, archive)
     provider, request = _next_request(provider, request)
     second = _step(

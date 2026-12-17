@@ -110,6 +110,7 @@ def test_actual_owner_chain_has_bound_meta_and_no_economic_or_apply_claim(measur
         ("economics", "GVEF_PLAN_AND_CLAIM_SCOPE"),
         ("follow_up", "GVEF_RECEIPT_TO_FOLLOW_UP"),
         ("meta", "MEASURED_RESULTS_TO_META"),
+        ("meta_permission", "autonomous_promotion must be false"),
         ("missing_meta", "REQUIRED_HANDOFF_MISSING"),
         ("missing_follow_up", "REQUIRED_HANDOFF_MISSING"),
         ("missing_measurement", "FOLLOW_UP_TO_MEASUREMENT"),
@@ -145,6 +146,10 @@ def test_resealed_locally_valid_packets_cannot_cross_causal_edges(measured_chain
         result["follow_up"] = None
     elif fault == "missing_measurement":
         result["follow_up"]["status"] = "SEARCH_EXHAUSTED"
+    elif fault == "meta":
+        result["meta_feedback"]["meta_input_binding"]["meta_learning_record"][
+            "meta_learning_identity"
+        ] = "d" * 64
     else:
         result["meta_feedback"]["meta_input_binding"]["meta_learning_record"][
             "autonomous_promotion"

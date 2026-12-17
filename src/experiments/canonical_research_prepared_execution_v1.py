@@ -13,6 +13,8 @@ import json
 import os
 import tempfile
 from typing import Mapping
+from src.experiments.offline_learning_permissions_v1 import reject_permission_claims
+from src.meta.learning_loop.learning_output_v1 import reject_reserved_learning_target
 
 from src.experiments.canonical_automated_offline_research_loop_v1 import (
     CanonicalAutomatedOfflineResearchLoopRequestV1,
@@ -114,6 +116,10 @@ def _sync_dir(path):
 
 
 def publish_v1(path, body):
+    reject_reserved_learning_target(path)
+    # Check the same snapshot used for the digest, retry and first write.
+    body = json.loads(_bytes(body))
+    reject_permission_claims(body, ResearchRecoveryError)
     envelope = {"body": body, "sha256": digest_v1(body)}
     raw = _bytes(envelope)
     if path.is_symlink():
@@ -146,6 +152,7 @@ def read_v1(path):
     value = json.loads(path.read_bytes())
     if set(value) != {"body", "sha256"} or value["sha256"] != digest_v1(value["body"]):
         raise ResearchRecoveryError("RESEARCH_PACKET_DIGEST_MISMATCH")
+    reject_permission_claims(value["body"], ResearchRecoveryError)
     return value["body"]
 
 

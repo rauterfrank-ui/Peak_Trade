@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any, Final, Mapping, Sequence
 
+from src.experiments.offline_learning_permissions_v1 import require_offline_permissions
 from src.experiments.canonical_experiment_identity_v1 import (
     CanonicalExperimentIdentityError,
     validate_canonical_experiment_identity_v1,
@@ -374,6 +375,7 @@ def validate_canonical_comparison_result_v1(record: Mapping[str, Any]) -> None:
     if not isinstance(record, Mapping):
         raise ComparisonValidationError("comparison result must be a mapping")
     payload = _plain_mapping(record)
+    require_offline_permissions(payload, "comparison_ssot", ComparisonValidationError)
     if payload.get("schema_version") != SCHEMA_VERSION:
         raise ComparisonValidationError("schema_version mismatch")
     if payload.get("comparison_domain") != COMPARISON_DOMAIN:

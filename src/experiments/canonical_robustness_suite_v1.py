@@ -21,6 +21,7 @@ from typing import Any, Final, Mapping, Sequence
 
 import pandas as pd
 
+from src.experiments.offline_learning_permissions_v1 import require_offline_permissions
 from src.experiments.canonical_experiment_identity_v1 import (
     CanonicalExperimentIdentityError,
     canonicalize_value,
@@ -461,6 +462,7 @@ def validate_canonical_robustness_evidence_v1(evidence: Mapping[str, Any]) -> No
     if not isinstance(evidence, Mapping):
         raise RobustnessSuiteValidationError("robustness evidence must be a mapping")
     payload = _plain_mapping(evidence)
+    require_offline_permissions(payload, "robustness_suite", RobustnessSuiteValidationError)
     if payload.get("robustness_suite_version") != SCHEMA_VERSION:
         raise RobustnessSuiteValidationError("robustness_suite_version mismatch")
     if payload.get("robustness_domain") != ROBUSTNESS_DOMAIN:

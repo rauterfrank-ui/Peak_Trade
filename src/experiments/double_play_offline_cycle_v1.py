@@ -13,6 +13,7 @@ import stat
 import tempfile
 from uuid import uuid4
 
+from src.meta.learning_loop.learning_output_v1 import reject_reserved_learning_target
 from src.experiments import canonical_automated_offline_research_loop_v1 as owner
 from src.experiments.double_play_feedback_v1 import digest, sealed
 
@@ -154,6 +155,7 @@ def _save(fd, body):
 
 def new_replay():
     root = Path(tempfile.mkdtemp(prefix=PREFIX, dir=ROOT))
+    reject_reserved_learning_target(root / "journal")
     fd = os.open(root, os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         _save(
@@ -212,6 +214,7 @@ def replay(root, sources, proofs, *, trusted, now_ns, slot_start_ns):
     """Pinned full inventory, including old sources. Logical clock in UTC nanoseconds."""
     require(type(now_ns) is type(slot_start_ns) is int and 0 < slot_start_ns <= now_ns, "CLOCK")
     require(root.parent == ROOT and root.name.startswith(PREFIX), "ROOT")
+    reject_reserved_learning_target(root / "journal")
     fd = os.open(root, os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         info = os.fstat(fd)

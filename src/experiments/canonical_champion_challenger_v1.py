@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any, Final, Mapping, Sequence
 
+from src.experiments.offline_learning_permissions_v1 import require_offline_permissions
 from src.experiments.canonical_comparison_ssot_v1 import (
     COMPARISON_CONTRACT_VERSION,
     CanonicalComparisonRankingRequestV1,
@@ -272,6 +273,7 @@ def validate_canonical_champion_challenger_result_v1(record: Mapping[str, Any]) 
     if not isinstance(record, Mapping):
         raise ChampionChallengerValidationError("evaluation result must be a mapping")
     payload = _plain_mapping(record)
+    require_offline_permissions(payload, "champion_challenger", ChampionChallengerValidationError)
     if payload.get("schema_version") != SCHEMA_VERSION:
         raise ChampionChallengerValidationError("schema_version mismatch")
     if payload.get("champion_challenger_domain") != CHAMPION_CHALLENGER_DOMAIN:
