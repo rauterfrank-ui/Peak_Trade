@@ -1497,6 +1497,11 @@
       "sha256": "ea3b841d8893d6fe4a059ae58233344793f1a6121c8ab8d37d51ffa1f848e07e"
     },
     {
+      "path": "docs/ops/specs/DOUBLE_PLAY_LEARNING_INTAKE_I08_V1.md",
+      "before_sha256": null,
+      "sha256": "e0188636de6b6149ba2ad3cc6b63343dcf515ca55bb26d0b4ccee95d21ee729e"
+    },
+    {
       "path": "docs/ops/specs/DOUBLE_PLAY_MARKET_FLOW_V1.md",
       "before_sha256": null,
       "sha256": "c03a6b00fa281b5be3464308822ccffd9e5e1044b64ee6b9ef8aea9da78787a7"
@@ -1824,7 +1829,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "c191526bd600ce8b9846b6b7cc0b63ba3ea6cedec2842dd4ac7f82c49e18587f"
+      "sha256": "b38087e945587602d360a053eca0eef49c75dddf7cdcfae7a46f54b1e0cd9800"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2645,6 +2650,11 @@
       "path": "scripts/ops/prepare_double_play_individual_economics_v1.py",
       "before_sha256": null,
       "sha256": "aaf4fd23226d34a943f10ec5e9f347f9220c613e396d5765b2045b5f2e937993"
+    },
+    {
+      "path": "scripts/ops/prepare_double_play_learning_intake_v1.py",
+      "before_sha256": null,
+      "sha256": "5388014b49b285f42a5d71cc56d3643941c3009a76006e0974fa4df23b6bdb50"
     },
     {
       "path": "scripts/ops/prepare_double_play_market_flow_v1.py",
@@ -3680,6 +3690,11 @@
       "path": "src/experiments/double_play_individual_economics_v1.py",
       "before_sha256": null,
       "sha256": "79731c2697bf0246ad601ee5d3326f98f387bd747bcb003df08dc45e08dabdfd"
+    },
+    {
+      "path": "src/experiments/double_play_learning_intake_v1.py",
+      "before_sha256": null,
+      "sha256": "346b0d63d5dbed3d747ab8e50396aca6a7905ad8c29e835d2a67055977afed50"
     },
     {
       "path": "src/experiments/double_play_market_flow_v1.py",
@@ -8485,6 +8500,11 @@
       "path": "tests/ops/test_double_play_individual_economics_v1.py",
       "before_sha256": null,
       "sha256": "77ecea97c48b9f603e220483b00a6a8fb1aa0650254bfa5d55d6d3d283a57e32"
+    },
+    {
+      "path": "tests/ops/test_double_play_learning_intake_v1.py",
+      "before_sha256": null,
+      "sha256": "7059a2b638fb083ce66072734dd11f3aaa138776f9a41138f5bb3264d565f519"
     },
     {
       "path": "tests/ops/test_double_play_market_flow_v1.py",

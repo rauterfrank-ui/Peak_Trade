@@ -4754,6 +4754,7 @@
         "src/experiments/double_play_forecast_v1.py": "ad6a2f40c707419f5e393244bb90318a7566a73fb445f7b74b970b59e393a489",
         "src/experiments/double_play_full_cycle_v1.py": "a3238b7a4bc907256bab23ab947bf2683fddab5e91f1941b3376474f46a93ea7",
         "src/experiments/double_play_individual_economics_v1.py": "79731c2697bf0246ad601ee5d3326f98f387bd747bcb003df08dc45e08dabdfd",
+        "src/experiments/double_play_learning_intake_v1.py": "346b0d63d5dbed3d747ab8e50396aca6a7905ad8c29e835d2a67055977afed50",
         "src/experiments/double_play_market_flow_v1.py": "7a06c510775bd5ee503a41b0335e1d73f120dbcbf228b0de0ef514aff1d741c3",
         "src/experiments/double_play_measurement_plan_v1.py": "b768ff8ae29c0cf37c8d5fe08f178138762b71117574a9de4301e77c53728272",
         "src/experiments/double_play_memory_report_v1.py": "a5958eef809eb3f07f7c79768c29cbd50ee6b8d33d46f31c15ae38ac95136f66",
