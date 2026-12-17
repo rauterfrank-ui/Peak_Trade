@@ -37,6 +37,7 @@ from src.experiments.canonical_native_research_measurements_v1 import (
     NativeResearchMeasurementsV1,
     measure_native_research_candidate_v1,
     native_research_input_hashes_v1,
+    native_comparison_score_v1,
 )
 from src.experiments.canonical_robustness_suite_v1 import (
     CanonicalRobustnessSuiteRequestV1,
@@ -100,6 +101,18 @@ def _validate_measurement(receipt: Mapping[str, Any], executed: ExecutedSearchRe
         "dataset", {"source_digest": body["source_hashes"]["dataset_sha256"]}
     ):
         raise NativeResearchSessionError("MEASUREMENT_INPUT_IDENTITY_MISMATCH")
+    try:
+        score = native_comparison_score_v1(
+            body,
+            identity,
+            loop["experiment_record"]["metrics"],
+            executed.next_meta_input.time_horizon,
+            observed_returns=loop["robustness_evidence"].get("observations", {}).get("returns"),
+        )
+    except (ValueError, TypeError, KeyError) as exc:
+        raise NativeResearchSessionError(f"MEASUREMENT_METRIC_BINDING_MISMATCH:{exc}") from exc
+    if loop["challenger_report"]["scores"][body["experiment_id"]] != score:
+        raise NativeResearchSessionError("MEASUREMENT_COMPARISON_SCORE_MISMATCH")
     runs = {row["split"]: row for row in body["runs"]}
     if body["engine_invocations"] != 4 or set(runs) != {"full", "train", "validation", "holdout"}:
         raise NativeResearchSessionError("FOUR_ACTUAL_MEASUREMENTS_REQUIRED")

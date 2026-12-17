@@ -27,6 +27,8 @@ from src.experiments.canonical_comparison_ssot_v1 import (
     SCHEMA_VERSION as COMPARISON_SSOT_VERSION,
     build_canonical_comparison_result_v1,
     canonical_record_payload,
+    comparison_inputs_v1,
+    read_comparison_inputs_v1,
     rank_comparable_candidates_v1,
 )
 from src.experiments.canonical_experiment_identity_v1 import (
@@ -114,6 +116,12 @@ class CanonicalChampionChallengerRequestV1:
 def evaluate_canonical_champion_challenger_v1(
     request: CanonicalChampionChallengerRequestV1,
 ) -> Mapping[str, Any]:
+    record = _evaluate(request)
+    require_offline_permissions(record, "champion_challenger", ChampionChallengerValidationError)
+    return _freeze(record)
+
+
+def _evaluate(request: CanonicalChampionChallengerRequestV1) -> dict[str, Any]:
     if request.evaluation_policy_version != EVALUATION_POLICY_VERSION:
         raise ChampionChallengerValidationError("evaluation_policy_version mismatch")
     if request.score_metric != SCORE_METRIC:
@@ -145,6 +153,16 @@ def evaluate_canonical_champion_challenger_v1(
         created_at=created_at,
         compatibility_contract=request.compatibility_contract,
     )
+    # Compatibility with one common reference does not imply mutual comparability.
+    if ranking_payload is not None and ranking_payload["ranking_status"] != RANKING_STATUS_RANKED:
+        rejected_challengers.extend(
+            dict(
+                experiment_id=item["experiment_id"],
+                rejection_reasons=ranking_payload["rejection_reasons"],
+            )
+            for item in comparable_challengers
+        )
+        comparable_challengers = []
     challenger_results = _classify_challengers(
         champion_id=champion_id,
         scores=scores,
@@ -198,6 +216,9 @@ def evaluate_canonical_champion_challenger_v1(
         "comparable_challenger_experiment_ids": [
             item["experiment_id"] for item in comparable_challengers
         ],
+        "comparison_inputs": comparison_inputs_v1(
+            [request.champion, *request.challengers], request.compatibility_contract
+        ),
         "comparison_contract_version": COMPARISON_CONTRACT_VERSION,
         "comparison_ssot_version": COMPARISON_SSOT_VERSION,
         "completeness": RECORD_COMPLETENESS_COMPLETE,
@@ -232,14 +253,12 @@ def evaluate_canonical_champion_challenger_v1(
             {key: value for key, value in record.items() if key != "integrity"}
         )
     }
-    validate_canonical_champion_challenger_result_v1(record)
-    frozen = _freeze(record)
     _LOGGER.info(
         "canonical_champion_challenger_v1 built identity=%s recommendation=%s",
         evaluation_identity,
         research_recommendation,
     )
-    return frozen
+    return record
 
 
 def derive_champion_challenger_identity_v1(
@@ -331,6 +350,23 @@ def validate_canonical_champion_challenger_result_v1(record: Mapping[str, Any]) 
     integrity = payload.get("integrity")
     if not isinstance(integrity, Mapping) or integrity.get("content_sha256") != expected_integrity:
         raise ChampionChallengerValidationError("integrity.content_sha256 mismatch")
+    try:
+        candidates, contract = read_comparison_inputs_v1(payload.get("comparison_inputs"))
+        if len(candidates) < 2:
+            raise ChampionChallengerValidationError("comparison inputs incomplete")
+        expected = _evaluate(
+            CanonicalChampionChallengerRequestV1(
+                champion=candidates[0],
+                challengers=candidates[1:],
+                scores=payload.get("scores"),
+                compatibility_contract=contract,
+                created_at=payload.get("created_at"),
+            )
+        )
+    except (ValueError, TypeError, KeyError) as exc:
+        raise ChampionChallengerValidationError("comparison replay failed") from exc
+    if compute_content_sha256(expected) != compute_content_sha256(payload):
+        raise ChampionChallengerValidationError("comparison replay mismatch")
 
 
 def canonical_record_payload_v1(record: Mapping[str, Any]) -> dict[str, Any]:

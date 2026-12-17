@@ -17,6 +17,7 @@ from typing import Any, Final, Mapping, Sequence
 from src.experiments.canonical_champion_challenger_v1 import (
     CanonicalChampionChallengerRequestV1,
     evaluate_canonical_champion_challenger_v1,
+    validate_canonical_champion_challenger_result_v1,
 )
 from src.experiments.canonical_comparison_ssot_v1 import (
     CanonicalComparisonRequestV1,
@@ -280,15 +281,6 @@ def run_canonical_automated_offline_research_loop_v1(
         policy=policy,
         created_at=created_at,
     )
-    experiment_record, observation_binding = _bind_experiment_memory(
-        request=request,
-        identity=identity,
-        experiment_id=experiment_id,
-        fingerprint=fingerprint,
-        selected=selected,
-        created_at=created_at,
-    )
-    experiment_persisted = _binding_persist_id(observation_binding)
     challenger_candidate = ComparisonCandidateV1(
         experiment_identity=identity,
         robustness_suite_version=robustness_suite_version,
@@ -323,6 +315,15 @@ def run_canonical_automated_offline_research_loop_v1(
             compatibility_contract=request.compatibility_contract,
         )
     )
+    experiment_record, observation_binding = _bind_experiment_memory(
+        request=request,
+        identity=identity,
+        experiment_id=experiment_id,
+        fingerprint=fingerprint,
+        selected=selected,
+        created_at=created_at,
+    )
+    experiment_persisted = _binding_persist_id(observation_binding)
     if request.gap_dimensions or not request.allow_unmeasured_reality_gap:
         reality_gap_record = build_canonical_reality_gap_record_v1(
             CanonicalRealityGapRecordRequestV1(
@@ -686,6 +687,12 @@ def validate_canonical_automated_offline_research_loop_v1(record: Mapping[str, A
     except ExperimentMemoryValidationError as exc:
         raise AutomatedOfflineResearchLoopValidationError(str(exc)) from exc
     _validate_failure_history(payload)
+    try:
+        _validate_comparison_chain(payload, failed_steps)
+    except (ValueError, TypeError, KeyError, IndexError) as exc:
+        raise AutomatedOfflineResearchLoopValidationError(
+            f"comparison validation failed: {exc}"
+        ) from exc
     challenger_state = payload.get("challenger_report", {}).get("champion_state", {})
     if challenger_state.get("swapped") is True or challenger_state.get("mutated") is True:
         raise AutomatedOfflineResearchLoopValidationError("champion state mutation is forbidden")
@@ -891,6 +898,71 @@ def _collect_failure_records(
         records.append(record)
     unique = {item["failure_record_id"]: item for item in records}
     return tuple(unique[key] for key in sorted(unique))
+
+
+def _validate_comparison_chain(payload, failed_steps):
+    pair = payload["comparison_result"]
+    report = payload["challenger_report"]
+    robust = payload["robustness_evidence"]
+    metadata = payload["research_metadata"]
+    left, right = payload["champion_experiment_id"], payload["selected_experiment_id"]
+    status = pair["overall_comparability"]
+    steps = {step["step_id"]: step for step in payload["step_results"]}
+    if not (
+        left
+        == metadata["champion_experiment_id"]
+        == pair["left_experiment_id"]
+        == report["champion_experiment_id"]
+        and right == metadata["experiment_id"] == pair["right_experiment_id"]
+        and report["challenger_experiment_ids"] == [right]
+        and report["created_at"] == pair["created_at"]
+        and report["pair_results"]
+        == [
+            dict(
+                champion_experiment_id=left,
+                challenger_experiment_id=right,
+                comparison_identity=pair["comparison_identity"],
+                overall_comparability=status,
+                rejection_reasons=pair["rejection_reasons"],
+            )
+        ]
+        and steps[STEP_COMPARABILITY]
+        == _step(
+            STEP_COMPARABILITY,
+            STEP_STATUS_COMPLETE if status == OVERALL_COMPARABLE else STEP_STATUS_FAILED,
+            status,
+        )
+        and steps[STEP_CHALLENGER_REPORT]
+        == _step(STEP_CHALLENGER_REPORT, STEP_STATUS_COMPLETE, report["research_recommendation"])
+        and metadata["failed_steps"] == failed_steps
+    ):
+        raise AutomatedOfflineResearchLoopValidationError("comparison chain mismatch")
+    if (
+        "evaluation_revision" in robust
+        or "comparison_inputs" in pair
+        or "comparison_inputs" in report
+    ):
+        validate_canonical_champion_challenger_result_v1(report)
+        if pair.get("comparison_inputs") != report["comparison_inputs"]:
+            raise AutomatedOfflineResearchLoopValidationError("different comparison inputs")
+        candidate = report["comparison_inputs"]["candidates"][1]
+        if (
+            candidate["experiment_identity"] != payload["experiment_record"]["experiment_identity"]
+            or candidate["robustness_suite_version"] != robust["robustness_suite_version"]
+            or candidate["metric_definitions"] != robust["metric_definition_version"]
+        ):
+            raise AutomatedOfflineResearchLoopValidationError("comparison candidate mismatch")
+    else:
+        # Legacy loop packets retain the original one-pair report, never new rankings.
+        if report.get("integrity") != {
+            "content_sha256": compute_content_sha256(
+                {k: v for k, v in report.items() if k != "integrity"}
+            )
+        } or (
+            status != OVERALL_COMPARABLE
+            and (report["ranked_experiment_ids"] or report["ranking"] is not None)
+        ):
+            raise AutomatedOfflineResearchLoopValidationError("invalid historical comparison")
 
 
 def _validate_failure_history(payload: Mapping[str, Any]) -> None:

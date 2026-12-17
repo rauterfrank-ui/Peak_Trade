@@ -567,6 +567,9 @@ def series(ctx, path, opening_book, policy):
     return details, obs
 
 
+_STEP16_PROTOCOL = "28f0cc32c71d116bb7d71b5e2ea6586ebb52a08339d249160feebdb5b28c2e8e"
+
+
 def time_key(seconds):
     return _utc(int(D(str(seconds)) * 10**9))
 
@@ -640,7 +643,7 @@ def evaluate(ctx, role, path, pair, arm_ref, protocol_id, opening_book, created,
         promotion_intent=sl04.PROMOTION_INTENT_FORBIDDEN,
     )
     # Reconstruct only the pinned pre-I20 diagnostic under its original semantics.
-    if protocol_id == "28f0cc32c71d116bb7d71b5e2ea6586ebb52a08339d249160feebdb5b28c2e8e":
+    if protocol_id == _STEP16_PROTOCOL:
         result = sl04._build_evidence(request, historical=True)
     else:
         result = sl04.build_canonical_robustness_evidence_v1(request)
@@ -759,6 +762,13 @@ def compare(arms, context, session, created):
     )
     record = sl05.canonical_record_payload(result)
     sl05.validate_canonical_comparison_result_v1(record)
+    if left["observations"]["protocol"] == _STEP16_PROTOCOL:
+        # Project the recomputed pair into the pinned pre-I21 archive shape.
+        record.pop("comparison_revision")
+        record.pop("comparison_inputs")
+        record.pop("integrity")
+        record["integrity"] = {"content_sha256": sl05.compute_content_sha256(record)}
+        sl05.validate_canonical_comparison_result_v1(record)
     reasons = []
     if record["overall_comparability"] != sl05.OVERALL_COMPARABLE:
         reasons.append("INCOMPATIBLE")
