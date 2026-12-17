@@ -1482,6 +1482,11 @@
       "sha256": "af11a46bf7f6255b7ea3518e38277f514feb5635082113d1cafe7cab8e198254"
     },
     {
+      "path": "docs/ops/specs/DOUBLE_PLAY_PAPER_PAIR_V1.md",
+      "before_sha256": null,
+      "sha256": "987a69049303caffd6e55bce1fd8e5dc5691578ce4ad7bf146d2954e55c0d68d"
+    },
+    {
       "path": "docs/ops/specs/DOUBLE_PLAY_PATHS_V1.md",
       "before_sha256": null,
       "sha256": "3f07adfe4344a3f2cf388b80ff6b47e71290a523b0e21b149ce362723bf788fa"
@@ -1714,7 +1719,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "bd137ad605ff594a1e677ba5b412bd7bbd84438d25832558a393f4ca730a0d44"
+      "sha256": "d71d97d2f693504a420ec2fb4c563679bf0698421f0c0d25a38ab98c31c65b72"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2510,6 +2515,11 @@
       "path": "scripts/ops/prepare_double_play_offline_cycle_v1.py",
       "before_sha256": null,
       "sha256": "3c716450574cd826ca0801d9b1f40aad99998c8114247544db58eff3d653a2be"
+    },
+    {
+      "path": "scripts/ops/prepare_double_play_paper_pair_v1.py",
+      "before_sha256": null,
+      "sha256": "ded6c16b0d56421db37f210f83d6ad891c271be0f1a2ebb821facca82f6011d6"
     },
     {
       "path": "scripts/ops/prepare_double_play_paths_v1.py",
@@ -3435,6 +3445,11 @@
       "path": "src/experiments/double_play_offline_cycle_v1.py",
       "before_sha256": null,
       "sha256": "5a263a10cd7136990527d58367a480c774cebdcfe988015557984e6ec8b292ed"
+    },
+    {
+      "path": "src/experiments/double_play_paper_pair_v1.py",
+      "before_sha256": null,
+      "sha256": "224b110c0b60552476de79d2110830e0a5208785c00dbcdc9b59e463a522dc94"
     },
     {
       "path": "src/experiments/double_play_paths_v1.py",
@@ -8080,6 +8095,11 @@
       "path": "tests/ops/test_double_play_offline_cycle_v1.py",
       "before_sha256": null,
       "sha256": "274e8a5ea0e1aa114704defcbfc26ac6c3074f0ce9bdd9db6895d416d6f8303f"
+    },
+    {
+      "path": "tests/ops/test_double_play_paper_pair_v1.py",
+      "before_sha256": null,
+      "sha256": "dd8de868c032180aa8f64dbb04b1ec24eac81c2e00330ba24daa84036b1bf24b"
     },
     {
       "path": "tests/ops/test_double_play_paths_v1.py",
