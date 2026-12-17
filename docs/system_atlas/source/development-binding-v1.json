@@ -1462,6 +1462,11 @@
       "sha256": "2c9ef2f60df7e89d49ac7be6e5259ebe1835baa4fe4a8af57b67afaed8ee3954"
     },
     {
+      "path": "docs/ops/specs/DOUBLE_PLAY_EHLERS_V1.md",
+      "before_sha256": null,
+      "sha256": "4eccec4a5ddba6906af0775b54540a720e2930bcf56ccec34412075beec9d00e"
+    },
+    {
       "path": "docs/ops/specs/DOUBLE_PLAY_FEEDBACK_V1.md",
       "before_sha256": null,
       "sha256": "80d065ec29ca96507eec1725c57031cceefa4d9ede3a10dd9790b4ac1057447c"
@@ -1764,7 +1769,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "571fd1774ebe2e30d9433d75163fc176e7bcf57724ba88fa326e424f20005973"
+      "sha256": "e606324aad4635e1a4c724ea61634f13dafbb6eecee29708b44ae3d4edace4b6"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2540,6 +2545,11 @@
       "path": "scripts/ops/prepare_double_play_decision_cycle_v1.py",
       "before_sha256": null,
       "sha256": "04fe695de50abe9e7dac558f19063b969c621101242e8dbd5ae142b130b4613e"
+    },
+    {
+      "path": "scripts/ops/prepare_double_play_ehlers_v1.py",
+      "before_sha256": null,
+      "sha256": "a1a18f9f57dca795e7ce8874d117a1ccb2221a7936c1ca8cdd2117dd752a5fed"
     },
     {
       "path": "scripts/ops/prepare_double_play_feedback_v1.py",
@@ -3515,6 +3525,11 @@
       "path": "src/experiments/double_play_decision_cycle_v1.py",
       "before_sha256": null,
       "sha256": "956424e6ff92947cf3d11d519158e2f166a857b5e8ee571f8bbd3fdb4c15aab4"
+    },
+    {
+      "path": "src/experiments/double_play_ehlers_v1.py",
+      "before_sha256": null,
+      "sha256": "2fc040a40c93585cf9392050ed8ca54bd634f4ead2cbcaaa4c400421a0a4a9de"
     },
     {
       "path": "src/experiments/double_play_feedback_v1.py",
@@ -8210,6 +8225,11 @@
       "path": "tests/ops/test_double_play_decision_cycle_v1.py",
       "before_sha256": null,
       "sha256": "330e904ad956d07cc27a299daae827d160c790261658a1bcc6d72c88a2731746"
+    },
+    {
+      "path": "tests/ops/test_double_play_ehlers_v1.py",
+      "before_sha256": null,
+      "sha256": "9df1c5c3a2abfc724affeaba02051098b57c34a287efc2d2f8084d0250d66697"
     },
     {
       "path": "tests/ops/test_double_play_feedback_v1.py",
