@@ -7,7 +7,11 @@ import secrets
 import sys
 from pathlib import Path
 
-from src.meta.learning_loop.learning_output_v1 import _same_file, promotion_proposal_directory
+from src.meta.learning_loop.learning_output_v1 import (
+    _reject_switch_target,
+    _same_file,
+    promotion_proposal_directory,
+)
 
 
 def _publish(parent: int, staging: str, final: str) -> None:
@@ -38,6 +42,9 @@ def publish_proposal(
         "config_patches.json": patches.encode("utf-8"),
         "OPERATOR_CHECKLIST.md": checklist.encode("utf-8"),
     }
+    # Reject the complete bundle before creating even a staging directory.
+    for name in files:
+        _reject_switch_target(base / key / name)
     directory_flags = os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW
     try:
         with promotion_proposal_directory(base) as parent:

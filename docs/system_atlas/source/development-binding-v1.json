@@ -1799,7 +1799,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "0c366583471f9457386c2f76c2b6ffb450c28f44e4ef43d395ee5d947cbb8805"
+      "sha256": "565d5b6031faa1d4caa69d785a71b8d128094c5a7b22e914ec2a1796ad97bd09"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -4064,7 +4064,7 @@
     {
       "path": "src/governance/promotion_loop/proposal_output_v1.py",
       "before_sha256": null,
-      "sha256": "4139c7c1893c818daaa0537be18498185642a76efa774694f28a1669ad075387"
+      "sha256": "8d51ce1ac78e80eba5f0b11838b6cb4c28ef2259af722549ea09c39fdb84f727"
     },
     {
       "path": "src/governance/promotion_loop/safety.py",
@@ -4334,7 +4334,7 @@
     {
       "path": "src/meta/learning_loop/learning_output_v1.py",
       "before_sha256": null,
-      "sha256": "cda4a100f68783bf53a71e2bb80651796f4ca74c9f89a99e3a72a8ce1e171369"
+      "sha256": "ca097bfe8ea417b68148b5e479fbd9056bdc443870cf65396720d4b0e7f9438f"
     },
     {
       "path": "src/meta/learning_loop/manifest_bridge_v1.py",
@@ -7049,12 +7049,12 @@
     {
       "path": "tests/governance/promotion_loop/test_promotion_audit_receipt_v1.py",
       "before_sha256": null,
-      "sha256": "e821e6ae10960b0e2aee63903c101fe0c151e48a896db2227cc8ae2c0e41b3d4"
+      "sha256": "f46fb935fc9d7f69f9773bfba139c1a3f8411963e65ce7214f9ad1cb51f96e2b"
     },
     {
       "path": "tests/governance/promotion_loop/test_proposal_output_v1.py",
       "before_sha256": null,
-      "sha256": "681b852e100f179df945b9b212cd3c85fc9838c509e602ffd31811b0172dd5c5"
+      "sha256": "6944b6f49238ccda7a57cdd3565fce82b14dc8551409976df0eb49aa6d4328b9"
     },
     {
       "path": "tests/governance/promotion_loop/test_safety_manifest_era_v1.py",

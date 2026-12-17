@@ -61,6 +61,7 @@ def promotion_audit_directory(path: Path):
     """Pin the one append-only audit destination to this checkout."""
     if path.absolute() != _CHECKOUT / PROMOTION_AUDIT_PATH:
         raise ValueError(f"Expected {PROMOTION_AUDIT_PATH} in this checkout")
+    _reject_switch_target(path)
     with _directory(PROMOTION_AUDIT_PATH.parent) as parent:
         yield parent
 

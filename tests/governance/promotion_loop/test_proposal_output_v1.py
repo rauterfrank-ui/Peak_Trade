@@ -133,3 +133,24 @@ def test_concurrent_conflicts_cannot_mix_artifacts():
     assert json.loads((target / NAMES[0]).read_bytes())["title"] == winners[0]
     assert f"**Title:** {winners[0]}" in (target / NAMES[2]).read_text()
     assert list(ROOT.iterdir()) == [target]
+
+
+@pytest.mark.parametrize("name", NAMES)
+@pytest.mark.parametrize("redirect", [False, True])
+def test_switch_collision_prevents_entire_proposal(checkout, monkeypatch, name, redirect):
+    from src.governance.promotion_loop.proposal_output_v1 import publish_proposal
+
+    state = ROOT / "trial" / name
+    if redirect:
+        link = checkout / "switch.json"
+        link.symlink_to(state)
+        state = link
+    monkeypatch.setenv("PEAKTRADE_KILL_SWITCH_STATE_PATH", str(state))
+    for _ in range(2):
+        with pytest.raises(ValueError, match="kill-switch"):
+            materialize_promotion_proposals([_proposal()], ROOT)
+        with pytest.raises(ValueError, match="kill-switch"):
+            publish_proposal(ROOT, "trial", metadata="{}", patches="[]", checklist="review")
+        assert not ROOT.exists()
+    materialize_promotion_proposals([_proposal("other")], ROOT)
+    assert sorted(p.name for p in (ROOT / "other").iterdir()) == sorted(NAMES)
