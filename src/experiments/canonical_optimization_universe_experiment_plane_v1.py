@@ -289,8 +289,8 @@ def run_optimization_universe_experiment_plane_v1(
                     or derive_experiment_id_v1(
                         str(request.champion.experiment_identity["identity_digest"])
                     )
-                ): float(request.champion_score),
-                challenger_experiment_id: float(request.challenger_score),
+                ): request.champion_score,
+                challenger_experiment_id: request.challenger_score,
             },
             created_at=request.created_at,
         )
@@ -316,7 +316,11 @@ def run_optimization_universe_experiment_plane_v1(
             "identity_digest": str(challenger_identity["identity_digest"]),
             "template_identity_digest": str(template_identity["identity_digest"]),
             "search_identity": str(search_record["search_identity"]),
-            "challenger_evaluation_disposition": challenger_evaluation.get("overall_disposition"),
+            "challenger_evaluation_disposition": challenger_evaluation["research_recommendation"],
+            "challenger_evaluation_identity": challenger_evaluation["evaluation_identity"],
+            "preferred_challenger_experiment_id": challenger_evaluation[
+                "preferred_challenger_experiment_id"
+            ],
             "robustness_status": robustness_evidence["aggregate_status"],
             "robustness_suite_identity": robustness_evidence.get("robustness_suite_identity"),
             "external_effect_authorized": False,
@@ -373,6 +377,7 @@ def run_optimization_universe_experiment_plane_v1(
             learning_input_validation=dict(learning_input),
             plane_identity=_derive_plane_identity(
                 evidence_digest=evidence_digest,
+                evaluation_digest=challenger_evaluation["integrity"]["content_sha256"],
                 robustness_digest=robustness_evidence["integrity"]["content_sha256"],
                 search_identity=str(search_record["search_identity"]),
                 candidate_ref=str(selected["candidate_ref"]),
@@ -388,6 +393,7 @@ def _bound_ref(digest: str) -> dict[str, str]:
 def _derive_plane_identity(
     *,
     evidence_digest: str,
+    evaluation_digest: str,
     robustness_digest: str,
     search_identity: str,
     candidate_ref: str,
@@ -397,6 +403,7 @@ def _derive_plane_identity(
         "schema_version": SCHEMA_VERSION,
         "domain": EXPERIMENT_PLANE_DOMAIN,
         "learning_evidence_digest": evidence_digest,
+        "challenger_content_sha256": evaluation_digest,
         "robustness_content_sha256": robustness_digest,
         "search_identity": search_identity,
         "candidate_ref": candidate_ref,

@@ -26,6 +26,7 @@ from src.experiments.canonical_comparison_ssot_v1 import (
     ComparisonCandidateV1,
     ComparisonCompatibilityContractV1,
     CompatibilityRuleV1,
+    comparison_inputs_v1,
 )
 from src.experiments.canonical_reality_gap_store_v1 import RealityGapDimensionV1
 from src.experiments.canonical_advanced_search_v1 import canonical_record_payload_v1
@@ -192,8 +193,52 @@ def intent_digest_v1(request, prior_ids, provider_ref, source_class, meta_policy
     )
 
 
+def champion_binding_v1(candidate, score):
+    return digest_v1({"candidate": encode_request_value_v1(candidate), "score": score})
+
+
+def measured_champion_binding_v1(context):
+    from src.experiments.canonical_native_research_measurements_v1 import native_comparison_score_v1
+    from src.meta.learning_loop.contract_safety_v1 import compute_content_sha256
+
+    champion = context.champion
+    measured = context.champion_measurements
+    receipt = canonical_record_payload_v1(measured.receipt)
+    if (
+        receipt["content_digest"]
+        != compute_content_sha256({k: v for k, v in receipt.items() if k != "content_digest"})
+        or receipt["identity_digest"] != champion.experiment_identity["identity_digest"]
+        or receipt["source_authenticated"] is not False
+        or receipt["productive_apply_authorized"] is not False
+    ):
+        raise ResearchRecoveryError("RESEARCH_CHAMPION_RECEIPT_CONFLICT")
+    score = native_comparison_score_v1(
+        receipt,
+        champion.experiment_identity,
+        measured.observations.metrics,
+        context.time_horizon,
+        observed_returns=measured.observations.robustness_observations["returns"],
+    )
+    return champion_binding_v1(champion, score)
+
+
 def verify_owner_records_v1(executed, context):
     loop = executed.next_meta_input.research_loop_record
+    if hasattr(context, "champion"):
+        report = loop["challenger_report"]
+        cid = loop["champion_experiment_id"]
+        champion = context.champion
+        if (
+            context.champion_measurements.receipt["experiment_id"] != cid
+            or measured_champion_binding_v1(context)
+            != champion_binding_v1(champion, report["scores"][cid])
+            or (
+                "comparison_inputs" in report
+                and canonical_record_payload_v1(report["comparison_inputs"]["candidates"][0])
+                != comparison_inputs_v1([champion], None)["candidates"][0]
+            )
+        ):
+            raise ResearchRecoveryError("RESEARCH_CHAMPION_REUSE_CONFLICT")
     rows = [
         (context.experiment_memory_store, loop["experiment_record"], "experiment_id"),
     ]
@@ -236,6 +281,12 @@ def finish_prepared_v1(path, archive, context):
     )
     if not isinstance(request, CanonicalAutomatedOfflineResearchLoopRequestV1):
         raise ResearchRecoveryError("PREPARED_PHASE10_REQUEST_REQUIRED")
+    # A store-only recovery worker has the retained start but no provider context.
+    binding = champion_binding_v1(request.champion, request.champion_score)
+    if started.get("champion_binding") != binding or (
+        hasattr(context, "champion") and measured_champion_binding_v1(context) != binding
+    ):
+        raise ResearchRecoveryError("PREPARED_CHAMPION_CONFLICT")
     if (path / "ack.json").exists():
         ack = read_v1(path / "ack.json")
         if set(ack) != {"artifact_id", "prepared_digest"} or ack["prepared_digest"] != digest_v1(

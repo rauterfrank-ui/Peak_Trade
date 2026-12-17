@@ -403,6 +403,7 @@ def _run_native_research_session_step_locked_v1(
     from src.experiments.canonical_research_prepared_execution_v1 import (
         journal_root_v1,
         intent_digest_v1,
+        measured_champion_binding_v1,
         read_v1,
         finish_prepared_v1,
         publish_v1,
@@ -651,6 +652,7 @@ def _run_native_research_session_step_locked_v1(
         "schema_version": "research_started.v1",
         "intent_digest": intent,
         "context_digest": context_digest,
+        "champion_binding": measured_champion_binding_v1(ctx),
         "request_key": request_key,
         "experiment_id": selected["experiment_id"],
         "search": _plain(search),

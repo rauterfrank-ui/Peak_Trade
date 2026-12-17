@@ -53,10 +53,12 @@ from src.experiments.canonical_native_research_measurements_v1 import (
     NativeResearchExecutionContextV1,
     NativeResearchExperimentProviderV1,
     NativeResearchMeasurementsV1,
+    native_comparison_score_v1,
     native_research_identity_sources_v1,
     native_research_input_hashes_v1,
 )
 from src.experiments.canonical_native_research_session_v1 import (
+    MeasuredNativeResearchChampionV1,
     NativeResearchExecutionArchiveV1,
     measure_native_research_champion_v1,
     run_native_research_session_step_v1,
@@ -249,6 +251,97 @@ def _searches(request, identity, policy, params):
     )
 
 
+def _checked_baseline(packet, search, request, policy, *, expected_digest=None):
+    """Bind the designated baseline, its observations and receipt before reuse."""
+    from src.experiments import canonical_robustness_suite_v1 as sl04
+    from src.meta.learning_loop.contract_safety_v1 import compute_content_sha256
+
+    (selected,) = (row for row in search["candidates"] if row["status"] == "PROPOSED")
+    candidate = decode_request_value_v1(packet["candidate"], ())
+    observations = decode_request_value_v1(packet["observations"], ())
+    receipt = packet["receipt"]
+    robust = packet["robustness_evidence"]
+    sl04.validate_canonical_robustness_evidence_v1(robust)
+    identity = selected["experiment_identity"]
+    times = request.times
+    evidence = dict(
+        kind="ROBUSTNESS_EVIDENCE",
+        ref=selected["candidate_ref"],
+        digest=robust["integrity"]["content_sha256"],
+    )
+    if not (
+        set(packet) == {"candidate", "observations", "receipt", "robustness_evidence"}
+        and candidate.experiment_id
+        == selected["experiment_id"]
+        == robust["experiment_id"]
+        == receipt["experiment_id"]
+        and candidate.experiment_identity == identity == robust["experiment_identity"]
+        and identity["identity_digest"] == receipt["identity_digest"]
+        and candidate.metric_definitions == robust["metric_definition_version"]
+        and candidate.robustness_suite_version == robust["robustness_suite_version"]
+        and list(candidate.evidence_refs) == [evidence]
+        and tuple(candidate.market_universe) == tuple(request.market_universe)
+        and robust["candidate_ref"] == selected["candidate_ref"]
+        and robust["hypothesis_id"] == selected["hypothesis_id"]
+        and robust["parameter_region"] == selected["parameter_region"]
+        and robust["regime"] == request.regime
+        and robust["created_at"] == times.baseline_measurement
+        and pd.Timestamp(times.baseline_search)
+        < pd.Timestamp(times.baseline_measurement)
+        < pd.Timestamp(times.first_search)
+        and robust["robustness_policy_digest"] == derive_robustness_policy_digest_v1(policy)
+        and robust["observations_digest"]
+        == compute_content_sha256(
+            dict(
+                digest_algorithm=sl04.DIGEST_ALGORITHM,
+                digest_domain=f"{sl04.ROBUSTNESS_DOMAIN}.observations",
+                payload=sl04._canonicalize_tree(
+                    "observations", observations.robustness_observations
+                ),
+                schema_version=sl04.SCHEMA_VERSION,
+            )
+        )
+        and receipt["source_hashes"]
+        == dict(dataset_sha256=request.dataset_sha256, config_sha256=request.config_sha256)
+        and receipt["instrument_id"] == request.instrument_id
+        and receipt["strategy_id"] == request.strategy_id
+        and receipt["strategy_version"] == request.strategy_version
+        and receipt["source_authenticated"] is False
+        and receipt["productive_apply_authorized"] is False
+        and receipt["content_digest"]
+        == compute_content_sha256({k: v for k, v in receipt.items() if k != "content_digest"})
+        and (expected_digest is None or expected_digest == receipt["content_digest"])
+    ):
+        raise ValueError("OFFLINE_RESEARCH_CHAMPION_BINDING_MISMATCH")
+    native_comparison_score_v1(
+        receipt,
+        identity,
+        observations.metrics,
+        candidate.time_horizon,
+        observed_returns=observations.robustness_observations["returns"],
+    )
+    return MeasuredNativeResearchChampionV1(
+        candidate, NativeResearchMeasurementsV1(observations=observations, receipt=receipt), robust
+    )
+
+
+def read_research_baseline_v1(run, bound, result):
+    """Reconstruct only the single designated search point. Never run the engine."""
+    request = OfflineDdoResearchRequestV1.model_validate(bound["request"])
+    identity = decode_request_value_v1(bound["identity"], ())
+    policy = canonical_robustness_policy_v1()
+    spec, _, _ = _searches(request, identity, policy, identity.strategy_params)
+    expected = result["baseline_measurement_digest"]
+    require_sha256_hex(expected, field="baseline_measurement_digest")
+    return _checked_baseline(
+        read_v1(run / "baseline.json"),
+        build_canonical_advanced_search_v1(spec),
+        request,
+        policy,
+        expected_digest=expected,
+    )
+
+
 def _baseline(path, search, *, bars, cfg, request, horizon, policy, admission_mode):
     if not path.exists():
         (baseline,) = (row for row in search["candidates"] if row["status"] == "PROPOSED")
@@ -274,14 +367,10 @@ def _baseline(path, search, *, bars, cfg, request, horizon, policy, admission_mo
                 "robustness_evidence": canonical_record_payload_v1(measured.robustness_evidence),
             },
         )
-    packet = read_v1(path)
-    return (
-        decode_request_value_v1(packet["candidate"], ()),
-        NativeResearchMeasurementsV1(
-            observations=decode_request_value_v1(packet["observations"], ()),
-            receipt=packet["receipt"],
-        ),
-    )
+    verified = _checked_baseline(read_v1(path), search, request, policy)
+    if verified.candidate.time_horizon != horizon:
+        raise ValueError("OFFLINE_RESEARCH_CHAMPION_HORIZON_MISMATCH")
+    return verified.candidate, verified.measurements
 
 
 def run_offline_ddo_research_cycle_v1(

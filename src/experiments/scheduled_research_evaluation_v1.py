@@ -188,6 +188,13 @@ def _shadow_question(loop, measured, extended):
     if not challenger or not (
         challenger["overall_status"] == sl06.EVALUATION_COMPLETE
         and challenger["research_recommendation"] == sl06.DISPOSITION_RESEARCH_PREFERRED
+        and (
+            challenger.get("preferred_challenger_experiment_id") == eid
+            or (
+                "comparison_inputs" not in challenger
+                and list(challenger["challenger_experiment_ids"]) == [eid]
+            )
+        )
         and any(
             row["challenger_experiment_id"] == eid
             and row["disposition"] == sl06.DISPOSITION_RESEARCH_PREFERRED
