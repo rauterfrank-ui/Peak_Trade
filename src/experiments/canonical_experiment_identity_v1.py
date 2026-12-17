@@ -229,7 +229,9 @@ def canonicalize_mapping(payload: Mapping[str, Any], *, path: str = "$") -> dict
     if not isinstance(payload, Mapping):
         raise CanonicalExperimentIdentityError(f"expected mapping at {path}")
     canonical: dict[str, Any] = {}
-    for key in sorted((str(item) for item in payload.keys())):
+    if any(not isinstance(key, str) for key in payload):
+        raise CanonicalExperimentIdentityError(f"identity mapping keys must be strings at {path}")
+    for key in sorted(payload):
         _reject_secret_key(key, path=f"{path}.{key}")
         canonical[key] = canonicalize_value(payload[key], path=f"{path}.{key}")
     return canonical
@@ -275,7 +277,7 @@ def _require_sha256_digest(field_name: str, value: Any) -> str:
         raise CanonicalExperimentIdentityError(
             f"{field_name} is unavailable; COMPLETE identity is forbidden (fail-closed)"
         )
-    if not is_valid_sha256_hex(value):
+    if len(value) != 64 or not is_valid_sha256_hex(value):
         raise CanonicalExperimentIdentityError(
             f"{field_name} must be 64-char lowercase sha256 hex (fail-closed)"
         )
@@ -374,7 +376,9 @@ def _freeze(value: Any) -> Any:
 
 def _plain_mapping(value: Any) -> Any:
     if isinstance(value, Mapping):
-        return {str(key): _plain_mapping(item) for key, item in value.items()}
+        if any(not isinstance(key, str) for key in value):
+            raise CanonicalExperimentIdentityError("identity mapping keys must be strings")
+        return {key: _plain_mapping(item) for key, item in value.items()}
     if isinstance(value, list):
         return [_plain_mapping(item) for item in value]
     return value
@@ -430,6 +434,17 @@ def inspect_code_provenance_v1(repo_root: Path | str) -> CanonicalCodeProvenance
     )
 
 
+def _cost_digest(fee: str, slippage: str, funding: str) -> str:
+    return domain_separated_digest(
+        "cost_model",
+        {
+            "fee_model_digest": fee,
+            "slippage_model_digest": slippage,
+            "funding_model_digest": funding,
+        },
+    )
+
+
 def build_canonical_experiment_identity_v1(
     request: CanonicalExperimentIdentityRequestV1,
 ) -> Mapping[str, Any]:
@@ -464,14 +479,7 @@ def build_canonical_experiment_identity_v1(
     funding_model_digest = domain_separated_digest(
         "funding_model", {"source_digest": bound_digests["funding_model_digest"]}
     )
-    cost_model_digest = domain_separated_digest(
-        "cost_model",
-        {
-            "fee_model_digest": fee_model_digest,
-            "funding_model_digest": funding_model_digest,
-            "slippage_model_digest": slippage_model_digest,
-        },
-    )
+    cost_model_digest = _cost_digest(fee_model_digest, slippage_model_digest, funding_model_digest)
     risk_policy_digest = domain_separated_digest(
         "risk_policy", {"source_digest": bound_digests["risk_policy_digest"]}
     )
@@ -545,10 +553,50 @@ def build_canonical_experiment_identity_v1(
     return frozen
 
 
+_RECORD_FIELDS = frozenset(
+    {
+        *_CRITICAL_DIGEST_FIELDS,
+        "schema_version",
+        "identity_domain",
+        "digest_algorithm",
+        "completeness",
+        "working_tree_status",
+        "git_sha",
+        "seed",
+        "parent_lineage",
+        "strategy_identity",
+        "strategy_identity_digest",
+        "strategy_params_digest",
+        "environment",
+        "environment_digest",
+        "cost_model_digest",
+        "trading_decision_core_digest",
+        "experiment_identity_has_runtime_authority",
+        "runtime_authority_impact",
+        "canonical_trading_decision_core_bound",
+        "learning_may_research_core_logic_changes",
+        "learning_may_autonomously_replace_core_logic",
+        "self_learning_must_learn_from_canonical_trading_decision_path",
+        "identity_digest",
+        "integrity",
+    }
+)
+
+
 def validate_canonical_experiment_identity_v1(record: Mapping[str, Any]) -> None:
+    """Check all stored evidence. Source-only digests require a separate input replay."""
     if not isinstance(record, Mapping):
         raise CanonicalExperimentIdentityError("identity record must be a mapping")
+    if set(record) != _RECORD_FIELDS:
+        raise CanonicalExperimentIdentityError("incomplete or unexpected identity fields")
     record = _plain_mapping(record)
+    if record["digest_algorithm"] != DIGEST_ALGORITHM:
+        raise CanonicalExperimentIdentityError("digest_algorithm mismatch")
+    if (
+        record["learning_may_research_core_logic_changes"]
+        is not LEARNING_MAY_RESEARCH_CORE_LOGIC_CHANGES
+    ):
+        raise CanonicalExperimentIdentityError("learning_may_research_core_logic_changes mismatch")
     if record.get("schema_version") != SCHEMA_VERSION:
         raise CanonicalExperimentIdentityError("schema_version mismatch")
     if record.get("identity_domain") != IDENTITY_DOMAIN:
@@ -565,23 +613,36 @@ def validate_canonical_experiment_identity_v1(record: Mapping[str, Any]) -> None
         raise CanonicalExperimentIdentityError(
             "DIRTY_TREE_PROVENANCE_FAIL_CLOSED: COMPLETE identity requires CLEAN tree"
         )
-    _require_git_sha(str(record.get("git_sha") or ""))
-    _require_seed(record.get("seed"))
-    parent_lineage = record.get("parent_lineage")
-    if not isinstance(parent_lineage, Mapping):
-        raise CanonicalExperimentIdentityError("parent_lineage must be a mapping")
-    kind = parent_lineage.get("kind")
-    parent_ref = parent_lineage.get("parent_lineage_ref")
-    if kind == PARENT_KIND_ROOT:
-        if parent_ref is not None:
-            raise CanonicalExperimentIdentityError("ROOT parent_lineage_ref must be null")
-    elif kind == PARENT_KIND_PARENT_BOUND:
-        if not isinstance(parent_ref, str) or not parent_ref.strip():
-            raise CanonicalExperimentIdentityError(
-                "PARENT_BOUND parent_lineage_ref must be a non-empty string"
-            )
-    else:
-        raise CanonicalExperimentIdentityError("parent_lineage.kind is invalid")
+    _require_git_sha(record["git_sha"])
+    _require_seed(record["seed"])
+    parent = record["parent_lineage"]
+    if not isinstance(parent, Mapping) or parent != _parent_lineage_block(
+        parent.get("parent_lineage_ref")
+    ):
+        raise CanonicalExperimentIdentityError("parent_lineage mismatch")
+
+    for field in (*_CRITICAL_DIGEST_FIELDS, "strategy_params_digest"):
+        _require_sha256_digest(field, record[field])
+    strategy = _require_strategy_identity(record["strategy_identity"])
+    if strategy != record["strategy_identity"] or record[
+        "strategy_identity_digest"
+    ] != domain_separated_digest("strategy_identity", {"strategy_identity": strategy}):
+        raise CanonicalExperimentIdentityError("strategy_identity_digest mismatch")
+    environment = record["environment"]
+    if (
+        not isinstance(environment, Mapping)
+        or environment.get("identity_schema_version") != SCHEMA_VERSION
+    ):
+        raise CanonicalExperimentIdentityError("environment schema mismatch")
+    snapshot = _environment_snapshot(
+        {k: v for k, v in environment.items() if k != "identity_schema_version"}
+    )
+    if record["environment_digest"] != domain_separated_digest("environment", snapshot):
+        raise CanonicalExperimentIdentityError("environment_digest mismatch")
+    if record["cost_model_digest"] != _cost_digest(
+        record["fee_model_digest"], record["slippage_model_digest"], record["funding_model_digest"]
+    ):
+        raise CanonicalExperimentIdentityError("cost_model_digest mismatch")
 
     if record.get("canonical_trading_decision_core_bound") is not True:
         raise CanonicalExperimentIdentityError("canonical_trading_decision_core_bound must be true")
@@ -597,8 +658,6 @@ def validate_canonical_experiment_identity_v1(record: Mapping[str, Any]) -> None
         f"{component}_digest": record.get(f"{component}_digest")
         for component in _TRADING_DECISION_CORE_COMPONENTS
     }
-    for field_name, value in core_payload.items():
-        _require_sha256_digest(field_name, value)
     expected_core_digest = domain_separated_digest("trading_decision_core", core_payload)
     if record.get("trading_decision_core_digest") != expected_core_digest:
         raise CanonicalExperimentIdentityError("trading_decision_core_digest mismatch")
@@ -613,7 +672,7 @@ def validate_canonical_experiment_identity_v1(record: Mapping[str, Any]) -> None
         {key: value for key, value in record.items() if key != "integrity"}
     )
     integrity = record.get("integrity")
-    if not isinstance(integrity, Mapping) or integrity.get("content_sha256") != expected_integrity:
+    if integrity != {"content_sha256": expected_integrity}:
         raise CanonicalExperimentIdentityError("integrity.content_sha256 mismatch")
 
 
