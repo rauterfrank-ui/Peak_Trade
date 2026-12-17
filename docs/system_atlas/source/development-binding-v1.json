@@ -1799,7 +1799,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "99f8c8f0c0008ae7379604e6d91a5e2205367907032e5d83f3dc865bb302cff1"
+      "sha256": "0c366583471f9457386c2f76c2b6ffb450c28f44e4ef43d395ee5d947cbb8805"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -4334,7 +4334,7 @@
     {
       "path": "src/meta/learning_loop/learning_output_v1.py",
       "before_sha256": null,
-      "sha256": "8dcf1d1d15523977f452b2734c1ce082aed713a56d905990f9d778ddf7f037a5"
+      "sha256": "cda4a100f68783bf53a71e2bb80651796f4ca74c9f89a99e3a72a8ce1e171369"
     },
     {
       "path": "src/meta/learning_loop/manifest_bridge_v1.py",
@@ -7589,7 +7589,7 @@
     {
       "path": "tests/meta/test_learning_output_v1.py",
       "before_sha256": null,
-      "sha256": "02feef1a0d880296a98720ca867484b89c77ffb818ec9daffccce9deda3ef838"
+      "sha256": "256ea0c4f4807d8f3be4bbdb43732b27e2211406bbd93d4da6d71b58f5358d38"
     },
     {
       "path": "tests/meta/test_var_suite_durable_evidence_binding_v1.py",

@@ -252,3 +252,71 @@ def test_nested_symlink_cannot_escape_after_parent_creation(checkout, kind):
     with pytest.raises(ValueError):
         _write(kind, base / "study" / "new" / "case.json")
     assert not list(elsewhere.iterdir())
+
+
+@pytest.fixture
+def isolated_switch(checkout, monkeypatch):
+    from src.ops.gates import risk_gate
+
+    monkeypatch.delenv("PEAK_FILEGATE_AUTHORITY_ROOT", raising=False)
+    monkeypatch.delenv("PEAK_KILL_SWITCH", raising=False)
+    for key in risk_gate.KILL_SWITCH_STATE_PATH_ENV_VARS:
+        monkeypatch.delenv(key, raising=False)
+    return risk_gate
+
+
+@pytest.mark.parametrize(
+    "alias", ["PEAK_KILL_SWITCH_STATE_PATH", "PEAKTRADE_KILL_SWITCH_STATE_PATH"]
+)
+@pytest.mark.parametrize("route", ["relative", "absolute", "redirected"])
+def test_learning_cannot_release_missing_switch(
+    checkout, isolated_switch, monkeypatch, alias, route
+):
+    target = checkout / "reports/learning_snippets/state.json"
+    configured = target
+    if route == "relative":
+        configured = target.relative_to(checkout)
+    elif route == "redirected":
+        configured = checkout / "switch.json"
+        configured.symlink_to(target)
+    monkeypatch.setenv(alias, str(configured))
+    assert isolated_switch.kill_switch_should_block_trading()
+    for state in ("ACTIVE", "DISABLED", "ACTIVE"):
+        with pytest.raises(ValueError, match="kill-switch"):
+            emit_learning_snippet({"state": state}, out_path=target)
+        assert not target.exists()
+        assert isolated_switch.kill_switch_should_block_trading()
+    assert not target.parent.exists()
+    other = target.with_name("ordinary.json")
+    assert emit_learning_snippet({"state": "ACTIVE"}, out_path=other) == other
+    assert isolated_switch.kill_switch_should_block_trading()
+
+
+@pytest.mark.parametrize(
+    "family",
+    ["learning_snippets", "learning_manifests", "lineage_refs", "lineage_manifests"],
+)
+def test_reserved_switch_rejects_even_identical_retry(
+    checkout, isolated_switch, monkeypatch, family
+):
+    target = checkout / "reports" / family / "state.json"
+    target.parent.mkdir(parents=True)
+    original = b'{"state":"RECOVERING"}'
+    target.write_bytes(original)
+    monkeypatch.setenv("PEAK_KILL_SWITCH_STATE_PATH", str(target))
+    for body in (original, b'{"state":"ACTIVE"}'):
+        with pytest.raises(ValueError, match="kill-switch"):
+            outputs._publish_once(target, body, allow_identical=True)
+        assert target.read_bytes() == original
+        assert isolated_switch.kill_switch_should_block_trading()
+
+
+def test_default_switch_redirect_from_foreign_cwd(checkout, isolated_switch, monkeypatch, tmp_path):
+    target = checkout / "reports/learning_snippets/state.json"
+    default = checkout / isolated_switch.DEFAULT_KILL_SWITCH_STATE_PATH
+    default.parent.mkdir(parents=True)
+    default.symlink_to(target)
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(ValueError, match="kill-switch"):
+        emit_learning_snippet({"state": "ACTIVE"}, out_path=target)
+    assert not target.exists()
