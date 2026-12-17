@@ -4782,6 +4782,7 @@
         "src/experiments/double_play_shadow_signal_v1.py": "d27260ee3f991be6e01ae8fd2b604bcbe3ec88530347e39c8eb7864a3a396189",
         "src/experiments/double_play_split_v1.py": "0cb9999d971d88b0df6d4007c82a69264ce1a838b9901b96e09d476e2ebbdc01",
         "src/experiments/double_play_strategy_evidence_v1.py": "b84fa16c37a9db19230175a80cab40960ee8240fa71757a58d847a892dfdc1f9",
+        "src/experiments/double_play_synchronized_portfolio_v1.py": "e9ad6b5e9570f8ef950ab4afd9dc68596feef1dbd2b9c1599cd768840eb2f8c8",
         "src/experiments/double_play_test_reference_v1.py": "a3490a678d5d325704cd24e9b01665b282e08a2323a74e198cb0f3b79acfaba2",
         "src/experiments/dummy_returns_timeline.py": "f5728c45a180a67b41c04abda244ecf0160b333ce6953179f196f09d6b4f5acc",
         "src/experiments/eg_i82_end_to_end_live_owner_graph_attestation_v1.py": "d73495e19937bbd42a17343667aa20df4cd2f50cd5f22ea6f1a71d6498f9ff49",
