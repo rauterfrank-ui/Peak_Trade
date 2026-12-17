@@ -1799,7 +1799,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "565d5b6031faa1d4caa69d785a71b8d128094c5a7b22e914ec2a1796ad97bd09"
+      "sha256": "81c8062e5c337c7bcf4efdd5a26c580161b1218179c96523a7ca67b8549d93d2"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -4049,7 +4049,7 @@
     {
       "path": "src/governance/promotion_loop/engine.py",
       "before_sha256": "67b0359f05dd4acbd4cadb4491e10050b47a5aa7f209d7cb97ec0a6e496f657d",
-      "sha256": "c555d889ef3428db06459698d6bd15478565ebbab2e46dd9604e5921232411c4"
+      "sha256": "1e4b58599e441665a0ac4d99c8cf236e00a8f387a9fb309d4827d689e4eca316"
     },
     {
       "path": "src/governance/promotion_loop/experiment_lineage_ref_producer_v1.py",
@@ -4064,7 +4064,7 @@
     {
       "path": "src/governance/promotion_loop/proposal_output_v1.py",
       "before_sha256": null,
-      "sha256": "8d51ce1ac78e80eba5f0b11838b6cb4c28ef2259af722549ea09c39fdb84f727"
+      "sha256": "16d0a7ca181042c54c7ea9931b712550efabfe7921b07ec5f8efddde3b85aa32"
     },
     {
       "path": "src/governance/promotion_loop/safety.py",
@@ -7054,7 +7054,7 @@
     {
       "path": "tests/governance/promotion_loop/test_proposal_output_v1.py",
       "before_sha256": null,
-      "sha256": "6944b6f49238ccda7a57cdd3565fce82b14dc8551409976df0eb49aa6d4328b9"
+      "sha256": "89fdefd7a46e818a406c8188e72acb75dcb14ec1122561f61dd25a0afa0dca55"
     },
     {
       "path": "tests/governance/promotion_loop/test_safety_manifest_era_v1.py",

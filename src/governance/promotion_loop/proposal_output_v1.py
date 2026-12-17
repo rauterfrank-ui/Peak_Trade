@@ -1,6 +1,7 @@
 """Publish one complete, immutable offline proposal directory at a time."""
 
 import ctypes
+import json
 import os
 import re
 import secrets
@@ -12,6 +13,9 @@ from src.meta.learning_loop.learning_output_v1 import (
     _same_file,
     promotion_proposal_directory,
 )
+from src.meta.learning_loop.models import PatchStatus
+
+from .models import DecisionStatus
 
 
 def _publish(parent: int, staging: str, final: str) -> None:
@@ -45,6 +49,23 @@ def publish_proposal(
     # Reject the complete bundle before creating even a staging directory.
     for name in files:
         _reject_switch_target(base / key / name)
+    # Validate exactly the bytes to be published, including direct calls.
+    rows = json.loads(patches)
+    meta = json.loads(metadata)
+    if (
+        not isinstance(rows, list)
+        or not isinstance(meta, dict)
+        or type(meta.get("num_decisions")) is not int
+        or meta["num_decisions"] != len(rows)
+        or any(
+            not isinstance(row, dict)
+            or row.get("decision_status") != DecisionStatus.ACCEPTED_FOR_PROPOSAL.value
+            or not isinstance(row.get("patch"), dict)
+            or row["patch"].get("status") not in (PatchStatus.APPLIED_OFFLINE, PatchStatus.PROMOTED)
+            for row in rows
+        )
+    ):
+        raise ValueError("Proposal decision or patch not accepted")
     directory_flags = os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW
     try:
         with promotion_proposal_directory(base) as parent:

@@ -223,7 +223,18 @@ def materialize_promotion_proposals(
         }
         patches_payload = []
         for decision in proposal.decisions:
-            patch_dict = asdict(decision.candidate.patch)
+            # A caller can supply a bundle directly or change a candidate after
+            # selection. Recheck the existing flags and sanity rules without
+            # appending a second audit entry or granting any new eligibility.
+            candidate = decision.candidate
+            if (
+                decision.status is not DecisionStatus.ACCEPTED_FOR_PROPOSAL
+                or candidate.eligible_for_live is not True
+                or filter_candidates_for_live([candidate])[0].status
+                is not DecisionStatus.ACCEPTED_FOR_PROPOSAL
+            ):
+                raise ValueError("Proposal decision not accepted")
+            patch_dict = asdict(candidate.patch)
             patches_payload.append(
                 {
                     "decision_status": decision.status.value,
