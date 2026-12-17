@@ -4504,7 +4504,7 @@
         "scripts/ops/prepare_double_play_shadow_signal_v1.py": "76db193dfa9f82cc1c67217b6aff4a745df0238249c0c45b5315a8ee4ebbe180",
         "scripts/ops/prepare_double_play_strategy_evidence_v1.py": "467bbd490100081a87c3daa118aa602c2d7f6ce1af32e9efe944b03dea0b155e",
         "scripts/ops/prepare_double_play_test_reference_v1.py": "1c10f3e46a4ac3906cfc60643e8b5d5c8e7cf5484d00b4a981f67cb2e5f522d0",
-        "scripts/ops/prepare_scheduled_learning_v1.py": "01dfb85406a64cb09c664691510f4bad0bb174e38b54bfea523abab50d83bf4e",
+        "scripts/ops/prepare_scheduled_learning_v1.py": "8a5408a84b0614a6bee10dc0a11d7fe6c97ca28f59ec6b212f27affb4fe77b95",
         "scripts/ops/primary_evidence_retention_v0.py": "a6b44a6f7229be99f8e1c2c96bc40544534f9b07388d545411b6a4cc085c6be9",
         "scripts/ops/recover_scheduled_paper5_research_v1.py": "556257f69cb4eab7672278f1c38f278059f5a8fd1c8009f0005e83aed1f7c1da",
         "scripts/ops/review_slot3_scope_for_learning_v1.py": "9484b1cd2e4c282bb902701eadaaa56eae5b38703fb605843a39efb31a61952e",
