@@ -1794,7 +1794,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "61b14fcfed8ed4d371705f89d348cc5e25144203b857c7a42232c3b9d0fe78bc"
+      "sha256": "7764e520664452cef776adccd1b96d07959b6ebd6337331c37121a2379f0381b"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -3589,7 +3589,7 @@
     {
       "path": "src/experiments/double_play_final_audit_v1.py",
       "before_sha256": null,
-      "sha256": "7589b30e0833933bec2698781c02d499b7b6d1b89715e01445ac957cdc3cfef7"
+      "sha256": "18c08e2e9f7309e218e9f7a7ee4363771a935b73f5e6b32009371cec1fd82aa1"
     },
     {
       "path": "src/experiments/double_play_forecast_v1.py",

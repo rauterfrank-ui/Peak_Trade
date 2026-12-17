@@ -108,9 +108,9 @@ def examples(rows):
         "positiv": lambda x: x["status"] == "WIN" and not x["reached"],
         "negativ": lambda x: x["status"] == "LOSS" and x["reached"],
         "abgelehnt": lambda x: x["B"]["meta"]["body"]["status"] == "RETEST_CLOSED",
-        "offen": lambda x: x["status"] == "INSUFFICIENT_EVIDENCE"
-        and x["reason"] == "LATE"
-        and x["known"] is None,
+        "offen": lambda x: (
+            x["status"] == "INSUFFICIENT_EVIDENCE" and x["reason"] == "LATE" and x["known"] is None
+        ),
     }
     result = {}
     for role, rule in rules.items():
