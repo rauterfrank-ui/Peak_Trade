@@ -1,5 +1,6 @@
 """Append verified late I17 observations to campaign research memory."""
 
+from contextlib import nullcontext
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -13,19 +14,26 @@ from src.experiments.canonical_failure_memory_v1 import (
     CanonicalFailureMemoryRecordRequestV1,
     FAILURE_CLASS_TO_FAILED_GATE,
     build_canonical_failure_memory_record_v1,
+    validate_failure_parent_v1,
 )
 from src.experiments.canonical_native_research_session_v1 import NativeResearchExecutionArchiveV1
 from src.experiments.canonical_reality_gap_store_persist_v1 import CanonicalRealityGapStoreV1
 from src.experiments import canonical_reality_gap_store_v1 as sl
+from src.learning.deterministic_decision_outcome_v0.learning_state_record_v0 import (
+    learning_event_time_key_v0 as time_key,
+)
 from src.experiments.canonical_research_prepared_execution_v1 import digest_v1, publish_v1, read_v1
 from src.evaluation.golden_vectors.integration.evaluation_receipt_v1 import (
     EvaluationReceiptArchiveV1,
 )
 
 
-def persist_gap_failure_v1(base, loop, gap, refs, stamp, *, verify=False):
+def derive_late_failure_v1(loop, gap):
+    """Derive the only admissible SL03 consequence from the retained SL02 parent."""
     memory = loop["experiment_record"]
-    failure_id = None
+    sl.validate_gap_parent_v1(memory, gap)
+    refs = gap["evidence_refs"]
+    stamp = gap["created_at"]
     if gap["overall_disposition"] == sl.DISPOSITION_REJECTED_REALITY_GAP:
         failure = build_canonical_failure_memory_record_v1(
             CanonicalFailureMemoryRecordRequestV1(
@@ -44,6 +52,17 @@ def persist_gap_failure_v1(base, loop, gap, refs, stamp, *, verify=False):
                 robustness_policy_digest=loop["robustness_evidence"]["robustness_policy_digest"],
             )
         )
+        validate_failure_parent_v1(memory, failure)
+        return failure
+    return None
+
+
+def persist_gap_failure_v1(base, loop, gap, refs, stamp, *, verify=False):
+    if plain(refs) != plain(gap["evidence_refs"]) or stamp != gap["created_at"]:
+        raise ValueError("GAP_FAILURE_SOURCE_MISMATCH")
+    failure = derive_late_failure_v1(loop, gap)
+    failure_id = None
+    if failure is not None:
         store = CanonicalFailureMemoryStoreV1(base / "failures")
         failure_id = failure["failure_record_id"]
         if not verify:
@@ -53,8 +72,19 @@ def persist_gap_failure_v1(base, loop, gap, refs, stamp, *, verify=False):
     return failure_id
 
 
-def publish_gap_return_v1(state, plan, dimensions):
+def _check_source(dimensions):
     require_learning_surface_v1(dimensions["observed_surface"])
+    # The paired I17 producer emits Shadow evidence only. A changed label cannot admit it.
+    if dimensions.get("schema_version") == "i17_reality_gap_inputs.v1":
+        require_learning_surface_v1(sl.OBSERVED_SURFACE_SHADOW)
+
+
+def publish_gap_return_v1(state, plan, dimensions):
+    return _gap_return(state, plan, dimensions, verify=False)
+
+
+def _gap_return(state, plan, dimensions, *, verify):
+    _check_source(dimensions)
     workspace = EvaluationReceiptArchiveV1(state)
     digest = plan["learning_digest"]
     completed = read_v1(workspace.safe_path_v1(Path("completed") / (digest + ".json")))
@@ -65,20 +95,25 @@ def publish_gap_return_v1(state, plan, dimensions):
     archive = NativeResearchExecutionArchiveV1(
         workspace.safe_path_v1(Path("offline-ddo-research") / digest / "native-archive")
     )
+    if not plan["profiles"] or plan["profiles"].keys() != dimensions["profiles"].keys():
+        raise ValueError("GAP_RETURN_ROLES_MISMATCH")
     key = digest_v1(dimensions)
     base = workspace.safe_path_v1(Path("late-observations") / key)
-    with workspace.lease_v1():
-        publish_v1(base / "dimensions.json", dimensions)
+    with nullcontext() if verify else workspace.lease_v1():
         clock = base / "received.json"
-        if not clock.exists():
-            publish_v1(clock, {"at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")})
-        stamp = read_v1(clock)["at"]
-        if datetime.fromisoformat(stamp.replace("Z", "+00:00")) < datetime.fromisoformat(
-            dimensions["source_data_known_at_utc"]
-        ):
+        stamp = (
+            read_v1(clock)["at"]
+            if verify or clock.exists()
+            else datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        )
+        source = dimensions["source_data_known_at_utc"]
+        if source.endswith("+00:00"):
+            source = source[:-6] + "Z"
+        if time_key(stamp) < time_key(source):
             raise ValueError("GAP_RETURN_FUTURE_OBSERVATION")
         rows = []
-        for role, profile in plan["profiles"].items():
+        prepared = []
+        for role, profile in sorted(plan["profiles"].items()):
             obs = dimensions["profiles"][role]
             packet = obs["packet"]
             if packet != profile["packet"] or packet not in completed["artifacts"]:
@@ -116,63 +151,71 @@ def publish_gap_return_v1(state, plan, dimensions):
                     created_at=stamp,
                 )
             )
-            gap = CanonicalRealityGapStoreV1(base / "gaps").append(gap)
-            failure_id = persist_gap_failure_v1(base, loop, gap, refs, stamp)
+            derive_late_failure_v1(loop, gap)
+            prepared.append((loop, gap, refs))
+        if len({g["experiment_id"] for _, g, _ in prepared}) != len(prepared):
+            raise ValueError("GAP_RETURN_DUPLICATE_EXPERIMENT")
+        if not verify:
+            publish_v1(base / "plan.json", plan)
+            publish_v1(base / "dimensions.json", dimensions)
+            publish_v1(clock, {"at": stamp})
+        store = CanonicalRealityGapStoreV1(base / "gaps")
+        for loop, gap, refs in prepared:
+            if not verify:
+                store.append(gap)
+            if store.get(gap["reality_gap_record_id"]) != gap:
+                raise ValueError("GAP_RETURN_SOURCE_CHANGED")
+            failure_id = persist_gap_failure_v1(base, loop, gap, refs, stamp, verify=verify)
             rows.append(
                 dict(
-                    experiment_id=memory["experiment_id"],
+                    experiment_id=gap["experiment_id"],
                     gap=gap["reality_gap_record_id"],
                     failure=failure_id,
                 )
             )
-        publish_v1(base / "ready.json", dict(learning_digest=digest, received=stamp, records=rows))
+        ready = dict(learning_digest=digest, received=stamp, records=rows)
+        if not verify:
+            publish_v1(base / "ready.json", ready)
+        if read_v1(base / "ready.json") != ready:
+            raise ValueError("GAP_RETURN_RECEIPT_MISMATCH")
+        if verify:
+            return [(loop, gap, derive_late_failure_v1(loop, gap)) for loop, gap, _ in prepared]
     return key
 
 
 def known_returns_v1(root, history, now):
+    if now.utcoffset() is None:
+        raise ValueError("GAP_RETURN_AWARE_CLOCK_REQUIRED")
+    cutoff = time_key(now.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"))
     found = []
     for path in sorted((root / "late-observations").glob("*/ready.json")):
         receipt = read_v1(path)
-        if (
-            receipt["learning_digest"] in history
-            and datetime.fromisoformat(receipt["received"].replace("Z", "+00:00")) <= now
-        ):
+        if receipt["learning_digest"] in history and time_key(receipt["received"]) <= cutoff:
             found.append(path.parent.name)
     return found
 
 
 def with_returns_v1(unit, root, keys):
-    gaps, failures = [], []
+    gaps, failures = list(unit.late_gaps), list(unit.late_failures)
+    if len(set(keys)) != len(keys):
+        raise ValueError("GAP_RETURN_DUPLICATE")
     for key in keys:
         if len(key) != 64 or any(c not in "0123456789abcdef" for c in key):
             raise ValueError("INVALID_RETURN_DIGEST")
-        base = root / "late-observations" / key
+        base = EvaluationReceiptArchiveV1(root).safe_path_v1(Path("late-observations") / key)
         dimensions = read_v1(base / "dimensions.json")
-        require_learning_surface_v1(dimensions["observed_surface"])
+        _check_source(dimensions)
         if digest_v1(dimensions) != key:
             raise ValueError("GAP_RETURN_SOURCE_CHANGED")
-        for row in read_v1(base / "ready.json")["records"]:
-            if row["experiment_id"] != unit.research_loop_record["selected_experiment_id"]:
+        plan = read_v1(base / "plan.json")
+        for loop, gap, failure in _gap_return(root, plan, dimensions, verify=True):
+            if gap["experiment_id"] != unit.research_loop_record["selected_experiment_id"]:
                 continue
-            gap = plain(CanonicalRealityGapStoreV1(base / "gaps").get(row["gap"]))
-            if gap["experiment_id"] != row["experiment_id"] or not any(
-                ref["digest"] == key for ref in gap["evidence_refs"]
-            ):
+            if loop["integrity"] != unit.research_loop_record["integrity"]:
                 raise ValueError("GAP_RETURN_WRONG_MEMORY")
-            gaps.append(gap)
-            if bool(row["failure"]) != (
-                gap["overall_disposition"] == sl.DISPOSITION_REJECTED_REALITY_GAP
-            ):
-                raise ValueError("GAP_RETURN_FAILURE_MISMATCH")
-            if row["failure"]:
-                failure = plain(
-                    CanonicalFailureMemoryStoreV1(base / "failures").get(row["failure"])
-                )
-                if failure["experiment_id"] != row["experiment_id"] or not any(
-                    ref["digest"] == key for ref in failure["evidence_refs"]
-                ):
-                    raise ValueError("GAP_RETURN_WRONG_FAILURE")
-                failures.append(failure)
+            gaps.append(plain(gap))
+            if failure is not None:
+                failures.append(plain(failure))
     return replace(unit, late_gaps=tuple(gaps), late_failures=tuple(failures))
 
 

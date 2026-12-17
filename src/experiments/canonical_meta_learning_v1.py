@@ -494,6 +494,7 @@ def build_canonical_meta_learning_v1(
             gap["experiment_id"] == failure["experiment_id"]
             and gap["overall_disposition"] == failure["failure_class"]
             and gap["evidence_refs"] == failure["evidence_refs"]
+            and _utc_order_key(gap["created_at"]) == _utc_order_key(failure["created_at"])
             for gap in gap_records
         ):
             raise MetaLearningValidationError("REALITY_GAP_FAILURE_REQUIRES_BOUND_OBSERVATION")
@@ -869,7 +870,7 @@ def _canonicalize_gap_records(
     created_at: str,
     shadow_research_archive=None,
 ) -> list[dict[str, Any]]:
-    known_ids = {item["experiment_id"] for item in bound_units}
+    parents = {item["experiment_id"]: item for item in bound_units}
     bound: list[dict[str, Any]] = []
     seen: set[str] = set()
     for record in records:
@@ -885,10 +886,15 @@ def _canonicalize_gap_records(
             evidence_created_at=payload["created_at"], consumer_created_at=created_at
         )
         experiment_id = str(payload["experiment_id"])
-        if experiment_id not in known_ids:
+        if experiment_id not in parents:
             raise MetaLearningValidationError(
                 "reality-gap record experiment_id is not in the input experiment set"
             )
+        parent = parents[experiment_id]
+        if parent["experiment_identity"] != payload["experiment_identity"] or _utc_order_key(
+            payload["created_at"]
+        ) < _utc_order_key(parent["evidence_created_at"]):
+            raise MetaLearningValidationError("reality-gap parent identity or time mismatch")
         record_id = str(payload["reality_gap_record_id"])
         if record_id in seen:
             raise MetaLearningValidationError("reality_gap_record_id values must be unique")

@@ -183,6 +183,25 @@ def _bind_unit(request: ResearchResultMetaInputV1):
                 loop["created_at"]
             ):
                 raise ResearchResultMetaBindingError("QUOTE_REGISTERED_BEFORE_EXPERIMENT")
+    if request.late_gaps or request.late_failures:
+        from src.experiments.campaign_reality_gap_return_v1 import derive_late_failure_v1
+
+        # No missing failure, unmatched failure or substituted SL02 memory at Meta intake.
+        expected = [
+            failure
+            for item in request.late_gaps
+            if (failure := derive_late_failure_v1(loop, item)) is not None
+        ]
+
+        def ordered(records):
+            return sorted(
+                (canonical_record_payload_v1(r) for r in records),
+                key=lambda r: r["failure_record_id"],
+            )
+
+        _require_equal(
+            ordered(request.late_failures), ordered(expected), "late_observation.failure"
+        )
     if request.late_gaps:
         binding["late_gap_ids"] = [row["reality_gap_record_id"] for row in request.late_gaps]
     return (

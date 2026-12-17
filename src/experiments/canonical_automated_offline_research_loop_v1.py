@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import Any, Final, Mapping, Sequence
 
@@ -315,15 +315,22 @@ def run_canonical_automated_offline_research_loop_v1(
             compatibility_contract=request.compatibility_contract,
         )
     )
+    if (
+        type(request.allow_unmeasured_reality_gap) is not bool
+        or not isinstance(request.gap_dimensions, Sequence)
+        or isinstance(request.gap_dimensions, (str, bytes))
+    ):
+        raise AutomatedOfflineResearchLoopValidationError("invalid reality gap request")
+    # Obtain the real parent digest without committing a trial on malformed gap input.
+    preview = request.experiment_memory_store is not None
     experiment_record, observation_binding = _bind_experiment_memory(
-        request=request,
+        request=replace(request, experiment_memory_store=None) if preview else request,
         identity=identity,
         experiment_id=experiment_id,
         fingerprint=fingerprint,
         selected=selected,
         created_at=created_at,
     )
-    experiment_persisted = _binding_persist_id(observation_binding)
     if request.gap_dimensions or not request.allow_unmeasured_reality_gap:
         reality_gap_record = build_canonical_reality_gap_record_v1(
             CanonicalRealityGapRecordRequestV1(
@@ -352,13 +359,25 @@ def run_canonical_automated_offline_research_loop_v1(
         experiment_record=experiment_record,
         retest_reason=retest_reason,
     )
-    failure_persisted_ids = _append_failure_records(request.failure_memory_store, failure_records)
+    if preview:
+        stored, observation_binding = _bind_experiment_memory(
+            request=request,
+            identity=identity,
+            experiment_id=experiment_id,
+            fingerprint=fingerprint,
+            selected=selected,
+            created_at=created_at,
+        )
+        if stored != experiment_record:
+            raise AutomatedOfflineResearchLoopValidationError("reality gap parent changed")
+    experiment_persisted = _binding_persist_id(observation_binding)
     reality_gap_persisted = None
     if reality_gap_record is not None:
         reality_gap_persisted = _optional_append(
             request.reality_gap_store, reality_gap_record, "reality_gap_record_id"
         )
 
+    failure_persisted_ids = _append_failure_records(request.failure_memory_store, failure_records)
     robustness_status = (
         STEP_STATUS_FAILED
         if robustness_evidence["aggregate_status"] == STATUS_FAIL
@@ -424,6 +443,8 @@ def run_canonical_automated_offline_research_loop_v1(
         "robustness_suite_version": robustness_suite_version,
         "step_ids": list(CANONICAL_LOOP_STEPS),
     }
+    if reality_gap_record is not None:
+        research_metadata["reality_gap_record_id"] = reality_gap_record["reality_gap_record_id"]
     if retest_reason is not None:
         research_metadata["retest_reason"] = retest_reason
     body = {
@@ -991,8 +1012,44 @@ def _validate_failure_history(payload: Mapping[str, Any]) -> None:
             "duplicate without explicit retest_reason"
         )
     validate_canonical_comparison_result_v1(comparison)
+    step = next(s for s in payload["step_results"] if s["step_id"] == STEP_REALITY_GAP)
+    gap_id = None
+    expected_step = _step(
+        STEP_REALITY_GAP, STEP_STATUS_INCOMPLETE, "COMPARABLE_OBSERVATION_NOT_AVAILABLE"
+    )
     if gap is not None:
         validate_canonical_reality_gap_record_v1(gap)
+        gap_id = gap["reality_gap_record_id"]
+        disposition = gap["overall_disposition"]
+        expected_step = _step(
+            STEP_REALITY_GAP,
+            STEP_STATUS_FAILED
+            if disposition == DISPOSITION_REJECTED_REALITY_GAP
+            else STEP_STATUS_COMPLETE,
+            disposition,
+        )
+        if (
+            gap["experiment_identity"] != experiment["experiment_identity"]
+            or gap["metric_definitions"] != robustness["metric_definition_version"]
+            or gap["evidence_refs"]
+            != [
+                dict(
+                    kind=EVIDENCE_KIND_EXPERIMENT_RECORD,
+                    ref=eid,
+                    digest=experiment["integrity"]["content_sha256"],
+                )
+            ]
+        ):
+            raise AutomatedOfflineResearchLoopValidationError("reality gap parent mismatch")
+    if (
+        step != expected_step
+        or payload["persist"].get("reality_gap_record_id", "") not in (None, gap_id)
+        or (
+            "evaluation_revision" in robustness
+            and payload["research_metadata"].get("reality_gap_record_id") != gap_id
+        )
+    ):
+        raise AutomatedOfflineResearchLoopValidationError("reality gap step or storage mismatch")
     if not (
         experiment["experiment_id"]
         == robustness["experiment_id"]

@@ -193,6 +193,47 @@ def intent_digest_v1(request, prior_ids, provider_ref, source_class, meta_policy
     )
 
 
+def gap_binding_v1(source):
+    return digest_v1(
+        encode_request_value_v1(
+            {
+                "observed_surface": source.observed_surface,
+                "threshold_policy_digest": source.threshold_policy_digest,
+                "gap_dimensions": tuple(source.gap_dimensions),
+                "allow_unmeasured_reality_gap": source.allow_unmeasured_reality_gap,
+            }
+        )
+    )
+
+
+def verify_reused_gap_v1(executed, source):
+    """Check the bound archive itself, including when a start journal was re-sealed."""
+    from src.experiments.canonical_reality_gap_store_v1 import (
+        CanonicalRealityGapRecordRequestV1,
+        build_canonical_reality_gap_record_v1,
+    )
+
+    gap = executed.next_meta_input.research_loop_record["reality_gap_record"]
+    if gap is None:
+        if source.allow_unmeasured_reality_gap is True and not source.gap_dimensions:
+            return
+    elif source.gap_dimensions:
+        rebuilt = build_canonical_reality_gap_record_v1(
+            CanonicalRealityGapRecordRequestV1(
+                experiment_identity=gap["experiment_identity"],
+                observed_surface=source.observed_surface,
+                threshold_policy_digest=source.threshold_policy_digest,
+                gap_dimensions=source.gap_dimensions,
+                metric_definitions=gap["metric_definitions"],
+                evidence_refs=gap["evidence_refs"],
+                created_at=gap["created_at"],
+            )
+        )
+        if rebuilt["reality_gap_record_id"] == gap["reality_gap_record_id"]:
+            return
+    raise ResearchRecoveryError("RESEARCH_REUSE_GAP_CONFLICT")
+
+
 def champion_binding_v1(candidate, score):
     return digest_v1({"candidate": encode_request_value_v1(candidate), "score": score})
 
@@ -281,6 +322,10 @@ def finish_prepared_v1(path, archive, context):
     )
     if not isinstance(request, CanonicalAutomatedOfflineResearchLoopRequestV1):
         raise ResearchRecoveryError("PREPARED_PHASE10_REQUEST_REQUIRED")
+    if started.get("gap_binding") != gap_binding_v1(request) or (
+        hasattr(context, "gap_dimensions") and gap_binding_v1(context) != gap_binding_v1(request)
+    ):
+        raise ResearchRecoveryError("PREPARED_GAP_CONFLICT")
     # A store-only recovery worker has the retained start but no provider context.
     binding = champion_binding_v1(request.champion, request.champion_score)
     if started.get("champion_binding") != binding or (
@@ -295,6 +340,7 @@ def finish_prepared_v1(path, archive, context):
             raise ResearchRecoveryError("RESEARCH_ARCHIVE_ACK_MISMATCH")
         original = archive.get(ack["artifact_id"])
         _validate_measurement(prepared["receipt"], original)
+        verify_reused_gap_v1(original, request)
         verify_owner_records_v1(original, context)
         return NativeResearchSessionStepV1(
             started["search"], started["feedback"], original, ack["artifact_id"], "REUSE_ARCHIVED"

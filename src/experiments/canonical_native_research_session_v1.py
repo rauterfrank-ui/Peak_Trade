@@ -404,6 +404,7 @@ def _run_native_research_session_step_locked_v1(
         journal_root_v1,
         intent_digest_v1,
         measured_champion_binding_v1,
+        gap_binding_v1,
         read_v1,
         finish_prepared_v1,
         publish_v1,
@@ -500,7 +501,24 @@ def _run_native_research_session_step_locked_v1(
         validate_failure_parent_v1(
             ctx.experiment_memory_store.get(failure["experiment_id"]), failure
         )
+    from src.experiments.canonical_reality_gap_store_v1 import (
+        validate_gap_parent_v1,
+        DISPOSITION_REJECTED_REALITY_GAP,
+    )
+
     gaps = ctx.reality_gap_store.list_records()
+    for gap in gaps:
+        validate_gap_parent_v1(ctx.experiment_memory_store.get(gap["experiment_id"]), gap)
+
+    def gap_source(row):
+        return (row["experiment_id"], row["created_at"], digest_v1(_plain(row["evidence_refs"])))
+
+    if sorted(
+        gap_source(g) for g in gaps if g["overall_disposition"] == DISPOSITION_REJECTED_REALITY_GAP
+    ) != sorted(
+        gap_source(f) for f in failures if f["failure_class"] == DISPOSITION_REJECTED_REALITY_GAP
+    ):
+        raise NativeResearchSessionError("UNPAIRED_REALITY_GAP_FAILURE")
     if archived_experiments:
         search_time = _time_key(search_request.created_at)
         if any(_time_key(row["created_at"]) > search_time for row in (*failures, *gaps)):
@@ -653,6 +671,7 @@ def _run_native_research_session_step_locked_v1(
         "intent_digest": intent,
         "context_digest": context_digest,
         "champion_binding": measured_champion_binding_v1(ctx),
+        "gap_binding": gap_binding_v1(ctx),
         "request_key": request_key,
         "experiment_id": selected["experiment_id"],
         "search": _plain(search),
@@ -823,8 +842,13 @@ def _continuation_bindings_v1(
 
 
 def _require_reuse_inputs_v1(provider, selected, archive, key):
-    _, receipt = archive._read_packet(key)
+    from src.experiments.canonical_research_prepared_execution_v1 import (
+        verify_reused_gap_v1,
+    )
+
+    original, receipt = archive._read_packet(key)
     _require_measurement_inputs_v1(provider, selected, receipt)
+    verify_reused_gap_v1(original, provider.context)
 
 
 def _require_measurement_inputs_v1(provider, selected, receipt):

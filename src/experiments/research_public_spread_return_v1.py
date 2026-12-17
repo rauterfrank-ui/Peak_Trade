@@ -79,7 +79,11 @@ def observe_for_meta_v1(run, output, experiment_id, tolerance_bps):
     if digest_v1(cfg) != measurement["source_hashes"]["config_sha256"]:
         raise ValueError("RESEARCH_QUOTE_ORIGINAL_COST_CONFIG_MISMATCH")
     cost = resolve_economic_research_execution_cost_binding(cfg)
-    if not math.isfinite(tolerance_bps) or tolerance_bps < 0:
+    if (
+        type(tolerance_bps) not in (int, float)
+        or not math.isfinite(tolerance_bps)
+        or tolerance_bps < 0
+    ):
         raise ValueError("FINITE_NONNEGATIVE_TOLERANCE_REQUIRED")
     fields = dict(
         source=quote.URL,
@@ -121,6 +125,12 @@ def spread_unit_v1(workspace, unit, proof, *, verify=False):
     fields = proof["plan"]
     memory = unit.research_loop_record["experiment_record"]
     experiment_id = memory["experiment_id"]
+    if fields["memory_digest"] != memory["integrity"]["content_sha256"] or quote._instant(
+        fields["registered"]
+    ) < quote._instant(memory["created_at"]):
+        raise ValueError("RESEARCH_QUOTE_ORIGINAL_MEMORY_REQUIRED")
+    if read_v1(workspace.safe_path_v1("observation.json")) != proof:
+        raise ValueError("RESEARCH_QUOTE_WRONG_OBSERVATION")
     refs = [
         dict(kind="EXPERIMENT_RECORD", ref=experiment_id, digest=fields["memory_digest"]),
         dict(
