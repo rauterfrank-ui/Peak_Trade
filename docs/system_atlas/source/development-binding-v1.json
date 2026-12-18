@@ -1607,6 +1607,11 @@
       "sha256": "6896c77d3dac5affd49a423d494cef6826287448b43fdd9d2902730063b520fd"
     },
     {
+      "path": "docs/ops/specs/DOUBLE_PLAY_REACHED_CHOICE_I31_V1.md",
+      "before_sha256": null,
+      "sha256": "98599e609c3a221368cd4d77fefa103972a2017d35e5104406f13a6f2ab72ed7"
+    },
+    {
       "path": "docs/ops/specs/DOUBLE_PLAY_REALITY_GAP_V1.md",
       "before_sha256": null,
       "sha256": "e4f62906229db9ccb6ca4e3f9178a7296695bc001ede8ac2e64e06798bb9461a"
@@ -1924,7 +1929,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "57d714f1e1cd5bcd339fb591bf54777fc452d5b29e4185ef0247bea99e1fa438"
+      "sha256": "5a439c69dbb185ca385666646b9d5266c1c521c92a64b97cfa9df86b682393d0"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2784,7 +2789,7 @@
     {
       "path": "scripts/ops/prepare_double_play_forecast_loop_v1.py",
       "before_sha256": null,
-      "sha256": "0f3fbc829c1e349c47b17a44cba81912e008238a74dbda057a3c0151efefdffb"
+      "sha256": "80d489b18549bc1288f6f19f54412d813b93918e390becda00b771370abe561b"
     },
     {
       "path": "scripts/ops/prepare_double_play_forecast_v1.py",
@@ -3597,6 +3602,11 @@
       "sha256": "e5bb3e40cf77dd1e2a2274804ef39feab0d314298b547025aaaefaa0d9b5dc11"
     },
     {
+      "path": "scripts/ops/verify_reached_choice_i31_v1.py",
+      "before_sha256": null,
+      "sha256": "d81c05e756fba1b10e0b05a30bbd7fe11db9a6766acf89068946d3c67ed7cabd"
+    },
+    {
       "path": "scripts/ops/verify_reality_gap_i23_v1.py",
       "before_sha256": null,
       "sha256": "feb089df060492ef86dcfdb155f648f22d0da5f9cebd094ff4405eadf1c150c7"
@@ -4090,6 +4100,11 @@
       "path": "src/experiments/double_play_profit_patterns_v1.py",
       "before_sha256": null,
       "sha256": "9d78285d20b97495cab3a7a514370b8ab3f20744c4636f1b15efffd6039085aa"
+    },
+    {
+      "path": "src/experiments/double_play_reached_choice_v1.py",
+      "before_sha256": null,
+      "sha256": "f157a62bed3e0553d16d19b26319482e0ef7288aebc0e92fd8cf44e077c37add"
     },
     {
       "path": "src/experiments/double_play_reality_gap_v1.py",
@@ -9230,6 +9245,11 @@
       "path": "tests/ops/test_double_play_profit_patterns_v1.py",
       "before_sha256": null,
       "sha256": "13aa1c2c7067ca9925f75918947a87196084d724592832f92a2d23fb3c7e2dfa"
+    },
+    {
+      "path": "tests/ops/test_double_play_reached_choice_v1.py",
+      "before_sha256": null,
+      "sha256": "90475d5e763133bd41851574675b36ac6a233120b9e5abff47e9ecf3984d24d0"
     },
     {
       "path": "tests/ops/test_double_play_reality_gap_v1.py",

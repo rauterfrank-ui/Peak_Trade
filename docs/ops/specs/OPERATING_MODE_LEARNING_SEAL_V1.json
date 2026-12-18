@@ -4777,6 +4777,7 @@
         "src/experiments/double_play_preregistration_v1.py": "8e6d57d8f0c3a36b86f5e1a2cbc1e0a5caec665ede0af88d0b3dbae6f1f7d739",
         "src/experiments/double_play_profit_guard_v1.py": "139c960029512149d44ddcb4eb98ea87b0aa0ae97bf56eeeee730c311a4ff669",
         "src/experiments/double_play_profit_patterns_v1.py": "9d78285d20b97495cab3a7a514370b8ab3f20744c4636f1b15efffd6039085aa",
+        "src/experiments/double_play_reached_choice_v1.py": "f157a62bed3e0553d16d19b26319482e0ef7288aebc0e92fd8cf44e077c37add",
         "src/experiments/double_play_reality_gap_v1.py": "652351055dddc8de9a748149b74992192effd7acc91f60aa75346d194bca48e6",
         "src/experiments/double_play_regime_v1.py": "dbbdc2be2436d6f35ddba624d2b435a057f066b56f55d731195484823ad6c3d0",
         "src/experiments/double_play_reopening_v1.py": "997aadda6111e4a07d42a41ce9d6046569ea5eb8de9fd572bf1b1311b02a9967",
