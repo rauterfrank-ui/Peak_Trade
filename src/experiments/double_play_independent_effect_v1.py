@@ -1,5 +1,6 @@
 """I40. Prospective, independent REOPEN measurement on one registered I12 Paper 5 session."""
 
+from bisect import bisect_right
 from decimal import Context, Decimal as D, localcontext
 from fractions import Fraction
 from hashlib import sha256
@@ -212,7 +213,7 @@ def _cash(event, change, contract, rate, execution=None):
 
 
 def _ledger(events, arm, contract, rate):
-    """Fund before execution. The end valuation is a separate fill on a copy."""
+    """Keep balances by economic event time. The terminal valuation stays separate."""
     position = cash = D(0)
     path = []
     for event, row in zip(events, arm["events"], strict=True):
@@ -230,11 +231,12 @@ def _ledger(events, arm, contract, rate):
             )
             require(funding == number(row["funding"]), "FUNDING")
             cash += funding
-        path.append((position, cash))
+            path.append((ns(payment["event"]), position, cash))
         after = number(row["after"]["position"])
         if row["status"] == "FILLED":
             require(after != position, "POSITION")
             cash += _cash(event, after - position, contract, rate, row)
+            path.append((ns(event["at"]), after, cash))
         else:
             require(after == position and "fill" not in row, "POSITION")
         position = after
@@ -246,6 +248,15 @@ def _ledger(events, arm, contract, rate):
         require(terminal["kind"] == "FLAT_CASH", "TERMINAL")
     require(cash == number(arm["net"]), "CASH")
     return path
+
+
+def _at_book(path, book):
+    # Paper orders settlements after the preceding fill and before this packet's
+    # fill. Even an earlier packet can carry funding later than this book.
+    # Include funding due exactly at the book, before the hypothetical close.
+    stop = bisect_right(path, book, key=lambda entry: entry[0])
+    require(stop > 0, "BRANCH")
+    return path[stop - 1][1:]
 
 
 def _primary(events, paths, index, rules, contract, rate):
@@ -261,8 +272,8 @@ def _primary(events, paths, index, rules, contract, rate):
         if book >= goal:
             if book > goal + rules["book_lag_max_seconds"] * NS:
                 return pending("LATE")
-            position, cash = paths["baseline"][i]
-            flat, closed = paths["candidate"][i]
+            position, cash = _at_book(paths["baseline"], book)
+            flat, closed = _at_book(paths["candidate"], book)
             require(position and not flat, "BRANCH")
             end = _cash(e, -position, contract, rate)
             if end is None:

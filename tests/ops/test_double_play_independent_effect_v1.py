@@ -136,6 +136,98 @@ def test_first_exit_and_independent_net(monkeypatch, proof):
     assert checked["body"]["records"]["5"]["measurement"]["observed"] == body["account_delta"]
 
 
+def funding_at_end(tape, event, rate):
+    current = deepcopy(tape)
+    _, _, hold, end = current["events"]
+    hold["funding"]["next"] = event
+    end.update(
+        mark="108",
+        book=dict(bids=[["107", "5"]], asks=[["109", "5"]]),
+        known=481.9,
+        funding=dict(event=event, known=481.8, next=525, preceding_mark="108", realized_rate=rate),
+    )
+    return current
+
+
+@pytest.mark.parametrize("event", [480.5, 481, 481.5])
+@pytest.mark.parametrize("rate,account", [("0", "0.108"), (".01", "-0.972"), ("-.01", "1.188")])
+def test_funding_cutoff_is_the_book_not_its_receipt(monkeypatch, proof, event, rate, account):
+    run, args, tape = setup(monkeypatch, proof)
+    receipt = freeze(args, tape["events"][:2])
+    current = funding_at_end(tape, event, rate)
+    inputs = deliver(run, args, current, {"EXIT": receipt})
+    transition, report = effect.measure(**inputs)
+    body = effect.verify(report, trusted=report["sha256"], **inputs)
+    assert body["captures"] == {"EXIT": receipt["sha256"]}
+    assert body["account_delta"] == transition[1]["body"]["candidate_minus_baseline"] == account
+    assert D(body["costs"]["funding_difference"]) == D("-.110") - D(108) * D(rate)
+    assert ("POSITIVE_REGISTERED_NET" in body["unmet"]) == (D(account) <= 0)
+    primary = body["primary"]
+    assert primary["status"] == "MEASURED"
+    assert primary["target_ns"] == primary["book_ns"] == 481 * NS
+    assert primary["known_ns"] == 481_900_000_000
+    # Short one contract. Covering at 109 costs two fees of .109 less the earlier .110 credit.
+    expected = D(account) if event <= 481 else D(".108")
+    assert D(primary["candidate_minus_control"]) == expected
+    assert D(primary["turn_minus_close"]) == -expected
+    if expected != D(account):
+        wrong = dict(primary, candidate_minus_control=account, turn_minus_close=str(-D(account)))
+        fake = sealed(dict(body, primary=wrong))
+        with pytest.raises(ValueError, match="I40_READBACK"):
+            effect.verify(fake, trusted=fake["sha256"], **inputs)
+
+
+def test_funding_must_be_proven_by_packet_receipt(monkeypatch, proof):
+    run, args, tape = setup(monkeypatch, proof)
+    receipt = freeze(args, tape["events"][:2])
+    current = funding_at_end(tape, 481.5, ".01")
+    end = current["events"][-1]
+    end["funding"]["known"] = 481.91
+    with pytest.raises(ValueError, match="FUNDING"):
+        effect.measure(**deliver(run, args, current, {"EXIT": receipt}))
+    end["funding"] = None
+    body = effect.measure(**deliver(run, args, current, {"EXIT": receipt}))[1]["body"]
+    assert body["status"] == "INCOMPLETE"
+    assert body["account_delta"] is body["primary"] is None
+
+
+def test_prior_packet_can_already_contain_funding_after_the_next_book(monkeypatch, proof):
+    run, args, tape = setup(monkeypatch, proof)
+    receipt = freeze(args, tape["events"][:2])
+    current = funding_at_end(tape, 481.5, ".01")
+    _, _, hold, end = current["events"]
+    middle = dict(
+        deepcopy(hold),
+        at=481.95,
+        known=481.9,
+        expires=481.95,
+        mark_time=480,
+        book_time=480,
+        decision="receipt",
+        source=digest("receipt"),
+        funding=end["funding"],
+    )
+    for guard in middle["guards"].values():
+        guard.update(known=481.9, expires=481.95, decision="receipt")
+    current["events"].insert(3, middle)
+    end.update(known=481.99, funding=None)
+    body = effect.measure(**deliver(run, args, current, {"EXIT": receipt}))[1]["body"]
+    assert body["primary"]["candidate_minus_control"] == "0.108"
+    assert body["account_delta"] == "-0.972"
+
+
+@pytest.mark.parametrize("event,expected", [(480.999999999, "-0.972"), (481.000000001, "0.108")])
+def test_actual_book_boundary_to_one_nanosecond(monkeypatch, proof, event, expected):
+    run, args, tape = setup(monkeypatch, proof, at=420)
+    receipt = freeze(args, tape["events"][:2])
+    current = funding_at_end(tape, event, ".01")
+    body = effect.measure(**deliver(run, args, current, {"EXIT": receipt}))[1]["body"]
+    assert body["primary"]["target_ns"] == 480 * NS
+    assert body["primary"]["book_ns"] == 481 * NS
+    assert body["primary"]["candidate_minus_control"] == expected
+    assert body["account_delta"] == "-0.972"
+
+
 @pytest.mark.parametrize("at,status", [(422, "NO_END_BOOK"), (421, "MEASURED"), (417, "MEASURED")])
 def test_account_end_is_not_the_book_clock(monkeypatch, proof, at, status):
     _, args = sample(monkeypatch, proof, at=at)

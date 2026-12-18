@@ -1544,7 +1544,7 @@
     {
       "path": "docs/ops/specs/DOUBLE_PLAY_INDEPENDENT_EFFECT_I40_V1.md",
       "before_sha256": null,
-      "sha256": "b1198cdd3d72fd625c7ccc96342144544c6059e78c33021b469b88a247e7d8df"
+      "sha256": "c01a52f87bf7d1b27ecdccc161e132909b04098b4900dc6e802b15c88a8efc95"
     },
     {
       "path": "docs/ops/specs/DOUBLE_PLAY_INDEPENDENT_STUDY_I12_V1.md",
@@ -1974,7 +1974,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "d3b417a0bae7586c77ede7a0f89370e1f92825a8a68f710f6363357d57e003cf"
+      "sha256": "f130dd0289b6231a7ca97720baf6da3b960f47edb23352db94072cc8aea5a176"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -4099,7 +4099,7 @@
     {
       "path": "src/experiments/double_play_independent_effect_v1.py",
       "before_sha256": null,
-      "sha256": "19cf2d9489b1688fe6ef4d9afa6c1f3f3efc411b4a8c9f15df76ceb2d9141ed0"
+      "sha256": "5e49e8a508d9de975e802321d73d9e0c33ef8cab2cb516b7ef734ee4c8d6e7c1"
     },
     {
       "path": "src/experiments/double_play_independent_study_v1.py",
@@ -9274,7 +9274,7 @@
     {
       "path": "tests/ops/test_double_play_independent_effect_v1.py",
       "before_sha256": null,
-      "sha256": "d1845e61c6382103003eb375e2a067d814236761d8ebc8e511bd1ea5b045a601"
+      "sha256": "2fc3d46057ab1dc44cbb6719bc6dbb549c75389f5dd54c8da6be845ed7178d14"
     },
     {
       "path": "tests/ops/test_double_play_independent_study_v1.py",

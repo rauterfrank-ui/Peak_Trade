@@ -101,6 +101,15 @@ Buch ersetzt den ersten Treffer nicht. Ein Kontoende bei Sekunde 482
 mit Buchzeit 481 genügt für einen Fill bei 421, für einen Fill bei 422
 fehlt noch eine Sekunde. Das Kontoergebnis bleibt in beiden Fällen sichtbar.
 
+**Funding bei der ersten Abweichung (I47).** Maßgeblich ist die tatsächliche Buchzeit.
+Die rückblickende Bewertung berücksichtigt alle bis einschließlich dieses
+Zeitpunkts fälligen Zahlungen. Bei Gleichzeitigkeit trifft Funding gemäß
+der [Paper-Abrechnung](../../../src/experiments/double_play_paper_pair_v1.py)
+den bisherigen Bestand vor der hypothetischen Schließung. Der Empfang des
+Endpakets bestimmt, ab wann das Ergebnis bekannt ist. Eine nach der Buchzeit
+fällige Zahlung zählt erst zum späteren Kontostand, auch wenn sie in einem
+früher empfangenen Paket stand. Am Kontoende zählt jede Zahlung genau einmal.
+
 ### Synthetische Gegenrechnung in USD
 
 | Größe | Kontrolle dreht | Kandidat schließt | Kandidat minus Kontrolle |
