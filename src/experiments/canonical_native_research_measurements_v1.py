@@ -272,6 +272,7 @@ def measure_native_research_candidate_v1(
     raw_stats: dict[str, Mapping[str, float]] = {}
     runs = []
     full_returns = None
+    holdout_returns = None
     splits = split_bars_train_validation_oos_v1(local_bars)
     for name, frame in zip(("full", "train", "validation", "holdout"), (local_bars, *splits)):
         wiring = run_mv2_research_backtest_wiring_v1(
@@ -308,6 +309,8 @@ def measure_native_research_candidate_v1(
         raw_stats[name] = stats
         if name == "full":
             full_returns = [float(x) for x in returns]
+        elif name == "holdout":
+            holdout_returns = [float(x) for x in returns]
         runs.append(
             {
                 "split": name,
@@ -362,7 +365,11 @@ def measure_native_research_candidate_v1(
         robustness_results={},
         regime_results={},
         artifacts=(),
-        robustness_observations={"returns": full_returns, "split_metrics": split_metrics},
+        robustness_observations={
+            "returns": full_returns,
+            "split_metrics": split_metrics,
+            "rolling_holdout_returns": holdout_returns,
+        },
     )
     body = {
         "schema_version": "canonical_native_research_measurements_v1",

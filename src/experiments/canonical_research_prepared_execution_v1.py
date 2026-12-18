@@ -20,6 +20,7 @@ from src.experiments.canonical_automated_offline_research_loop_v1 import (
     CanonicalAutomatedOfflineResearchLoopRequestV1,
     ResearchHypothesisCandidateV1,
     OfflineExperimentObservationsV1,
+    validate_trial_binding_v1,
 )
 from src.experiments.canonical_experiment_identity_v1 import CanonicalExperimentIdentityRequestV1
 from src.experiments.canonical_comparison_ssot_v1 import (
@@ -366,8 +367,37 @@ def verify_owner_records_v1(executed, context):
     ]
     for owner, expected, key in rows:
         actual = owner.get(expected[key])
-        if canonical_record_payload_v1(actual) != canonical_record_payload_v1(expected):
+        if digest_v1(canonical_record_payload_v1(actual)) != digest_v1(
+            canonical_record_payload_v1(expected)
+        ):
             raise ResearchRecoveryError("RESEARCH_ORIGINAL_OWNER_READBACK_MISMATCH")
+
+
+def research_request_key_v1(intent, search_time, execution_time, meta_time):
+    return digest_v1(
+        {
+            "intent": intent,
+            "search_created_at": search_time,
+            "execution_created_at": execution_time,
+            "meta_created_at": meta_time,
+        }
+    )
+
+
+def _check_archive_binding(started, prepared, request, executed, receipt):
+    evidence = canonical_record_payload_v1(executed.evidence)
+    if (
+        evidence["experiment_id"] != started["experiment_id"]
+        or evidence["provider_ref"] != started["provider_ref"]
+        or evidence["declared_evidence_source_class"] != started["source_class"]
+        or digest_v1(evidence["search_record"]) != digest_v1(started["search"])
+        or digest_v1(prepared["receipt"]) != digest_v1(receipt)
+    ):
+        raise ResearchRecoveryError("RESEARCH_ARCHIVE_TRIAL_MISMATCH")
+    try:
+        validate_trial_binding_v1(evidence["research_loop_record"], request)
+    except ValueError as exc:
+        raise ResearchRecoveryError("RESEARCH_PREPARED_TRIAL_MISMATCH") from exc
 
 
 def finish_prepared_v1(path, archive, context):
@@ -416,14 +446,32 @@ def finish_prepared_v1(path, archive, context):
         hasattr(context, "champion") and measured_champion_binding_v1(context) != binding
     ):
         raise ResearchRecoveryError("PREPARED_CHAMPION_CONFLICT")
+    from src.experiments.canonical_search_candidate_research_execution_v1 import (
+        validate_feedback_v1,
+    )
+
+    if path != journal_root_v1(context) / started["experiment_id"] or path.resolve() != path:
+        raise ResearchRecoveryError("RESEARCH_STEP_PATH_MISMATCH")
+    meta_time = started.get("unused_meta_created_at")
+    if started["feedback"] is not None:
+        validate_feedback_v1(started["feedback"], started["search"])
+        meta_time = started["feedback"]["meta_input_binding"]["meta_learning_record"]["created_at"]
+    if started["request_key"] != research_request_key_v1(
+        started["intent_digest"], started["search"]["created_at"], request.created_at, meta_time
+    ):
+        raise ResearchRecoveryError("PREPARED_REQUEST_KEY_MISMATCH")
+    if digest_v1(encode_request_value_v1(request)) != digest_v1(prepared["request"]):
+        raise ResearchRecoveryError("RESEARCH_REQUEST_ENCODING_MISMATCH")
+    if any(getattr(request, name) is not getattr(context, name) for name in _STORE_FIELDS):
+        raise ResearchRecoveryError("PREPARED_OWNER_LOCATOR_MISMATCH")
     if (path / "ack.json").exists():
         ack = read_v1(path / "ack.json")
         if set(ack) != {"artifact_id", "prepared_digest"} or ack["prepared_digest"] != digest_v1(
             prepared
         ):
             raise ResearchRecoveryError("RESEARCH_ARCHIVE_ACK_MISMATCH")
-        original = archive.get(ack["artifact_id"])
-        _validate_measurement(prepared["receipt"], original)
+        original, receipt = archive._read_packet(ack["artifact_id"])
+        _check_archive_binding(started, prepared, request, original, receipt)
         verify_reused_gap_v1(original, request)
         verify_owner_records_v1(original, context)
         return NativeResearchSessionStepV1(
@@ -451,7 +499,9 @@ def finish_prepared_v1(path, archive, context):
     )
     _validate_measurement(prepared["receipt"], executed)
     key = archive.append(executed, prepared["receipt"])
-    verify_owner_records_v1(archive.get(key), context)
+    original, receipt = archive._read_packet(key)
+    _check_archive_binding(started, prepared, request, original, receipt)
+    verify_owner_records_v1(original, context)
     publish_v1(path / "ack.json", {"artifact_id": key, "prepared_digest": digest_v1(prepared)})
     return NativeResearchSessionStepV1(
         started["search"], started["feedback"], executed, key, "RESUMED_AND_ARCHIVED"

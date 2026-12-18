@@ -1897,6 +1897,11 @@
       "sha256": "9c86456b0a14d1bf3549488a31208890c5cc9f2227d4c150d597d71f8cd0504b"
     },
     {
+      "path": "docs/ops/specs/OFFLINE_RESEARCH_LOOP_I26_V1.md",
+      "before_sha256": null,
+      "sha256": "585adaae5ae9245d5d42e62e4d200e88301a6d7c96f411494fca780e8e2b3240"
+    },
+    {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_BOUNDARIES_V1.md",
       "before_sha256": null,
       "sha256": "157509a3f9b2e000abf641a9e2fefff78bde8e9560d9f1c833aad28d8ca6075a"
@@ -1904,7 +1909,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "3a0071f2357a446fc8a0b8c2695995711a54fdd6af5347290589c28008e9a8a5"
+      "sha256": "24be1b09ca4df4a551bcc109eaa561e9517e00c8a94f12447c05f0ab84afbc05"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -3547,6 +3552,11 @@
       "sha256": "72cf9632e4442af5496a414dbb20e58a423c10bf1374a1d7b5fa8a53e7bfba08"
     },
     {
+      "path": "scripts/ops/verify_offline_research_loop_i26_v1.py",
+      "before_sha256": null,
+      "sha256": "82b63d2351af1e050ce9670a7261c6df1d91363d23f3ccd6300e9ae7390556e5"
+    },
+    {
       "path": "scripts/ops/verify_portfolio_learning_i25_v1.py",
       "before_sha256": null,
       "sha256": "e5bb3e40cf77dd1e2a2274804ef39feab0d314298b547025aaaefaa0d9b5dc11"
@@ -3729,7 +3739,7 @@
     {
       "path": "src/experiments/canonical_automated_offline_research_loop_v1.py",
       "before_sha256": "48b3cccdc8034afbd9d6acd03f1225c3c2cc65b39365ff1ca42183bc68445524",
-      "sha256": "3bf572fde172a881b68d3bc72962bccaeaa384285df1bd4be9cd7f957b347d60"
+      "sha256": "bc3482b63ef9721eaee6f5feed813b1d6c351df1bf20c1f8c04d84cb1c2b7251"
     },
     {
       "path": "src/experiments/canonical_champion_challenger_v1.py",
@@ -3814,12 +3824,12 @@
     {
       "path": "src/experiments/canonical_native_research_measurements_v1.py",
       "before_sha256": "dbefcd3ce569971bd15dce4a3acccefe8b26852a6adb719bb4c1d1ca0fd5cead",
-      "sha256": "448753c68329c078920c42003fbfd453be8e05f230a9ee61bbfed058596db453"
+      "sha256": "c6591c0a5c8cbabf293225a774c073c6e0bdec31bea4b9347672fd519bb4bb88"
     },
     {
       "path": "src/experiments/canonical_native_research_session_v1.py",
       "before_sha256": "4b9b45a07df4c18c5b6e11bf197c42d5226a07fe75a21cb42790d7ea8a81b31b",
-      "sha256": "6c90946586809f4e3a33f157f086bb5572636a7332909928426c98269053a70a"
+      "sha256": "bda88edc36d210d8aad67a3cfaac17c4e5018d312d9df35bb126c77bbc3a87f0"
     },
     {
       "path": "src/experiments/canonical_optimization_experiment_evidence_v1.py",
@@ -3857,9 +3867,14 @@
       "sha256": "aa4fe92fea8273eb6b5036a8b6385efec45d81daa3af8a97ff9eb3d40f593139"
     },
     {
+      "path": "src/experiments/canonical_research_preflight_v1.py",
+      "before_sha256": "6b29bedef24e486e76942f4f01e213c1f500dc9086108162a651b9ca8d2c6e57",
+      "sha256": "382da107d90e790e62c755a78391da349e7f548ea56cab1f8a83cb96dd6bd9ba"
+    },
+    {
       "path": "src/experiments/canonical_research_prepared_execution_v1.py",
       "before_sha256": "c0b37369e0dceff8c40f02916fac70deed229846ed9b51b4f85d711516f95045",
-      "sha256": "c869c3fe98df95cbb9652bb62fbe16c6b91502e9a1b2fa3f0b2f21652b4123df"
+      "sha256": "020284367986f382e5b919bc160bf6576c43e9eb4c0f993c4739551466fc3727"
     },
     {
       "path": "src/experiments/canonical_research_result_to_meta_input_v1.py",
@@ -3870,6 +3885,11 @@
       "path": "src/experiments/canonical_robustness_suite_v1.py",
       "before_sha256": "ac295f491b091739f2141b8ff499c46b7fd9e49757a761aff1b52614f9ca525a",
       "sha256": "f4a7b12aee30b9edd9623a7e394307f5ffb0e124cef3f8545fa170146e8fd46c"
+    },
+    {
+      "path": "src/experiments/canonical_search_candidate_research_execution_v1.py",
+      "before_sha256": "8ce1830484cb1f592bac90ee78e9cfa11d693eece12ddaac8ab669e82aa78cfc",
+      "sha256": "4b325f2137841bce24ac0c97995f802bdb49c24aa9cf6aae4a1b513c196b1612"
     },
     {
       "path": "src/experiments/canonical_self_learning_optimization_return_input_v1.py",
@@ -3984,7 +4004,7 @@
     {
       "path": "src/experiments/double_play_offline_cycle_v1.py",
       "before_sha256": null,
-      "sha256": "9e7af377ec05e26e7e19f60ad47be10a5fe98ccf15110d039514080d5870ef6c"
+      "sha256": "d1c196a39a57b58501461f956a5cc39039930cfe06083ec6ba834bfd2b136328"
     },
     {
       "path": "src/experiments/double_play_paper_pair_v1.py",
@@ -7479,7 +7499,7 @@
     {
       "path": "tests/experiments/test_canonical_native_research_measurements_v1.py",
       "before_sha256": "e7c00f4e5d96e706c3100011fbe8fc9e14b0880e478763b2bd828fd0519e4e84",
-      "sha256": "14d545486923fb9a5d1fa59c4d12be5c83eed94b8dcfeeb2aeaf35292aaafe0e"
+      "sha256": "9957de03d6ec7974ffd525ad5c73cd3e1998867831b833dd2961d6e7c6ebd2a4"
     },
     {
       "path": "tests/experiments/test_canonical_native_research_session_v1.py",
@@ -7505,6 +7525,11 @@
       "path": "tests/experiments/test_canonical_research_result_to_meta_input_v1.py",
       "before_sha256": "ffc1373da345b2b6d3dd9502ad0beb675bd1aee75cc990b1249f60e9d1fd4751",
       "sha256": "ea8a1d0ea108ee17132778759c3546d93b9b38f706343ffd562ceeb53eb2f262"
+    },
+    {
+      "path": "tests/experiments/test_canonical_search_candidate_research_execution_v1.py",
+      "before_sha256": "0235b55910dc3fc8b472564311f69e73d241055be72f78bf2fc812adaaaae6a5",
+      "sha256": "4498d235bd36acc6fceeddd9ad7822608b5ce9585a5acb42865c25ab1613fab1"
     },
     {
       "path": "tests/experiments/test_champion_challenger_i22_v1.py",
@@ -7610,6 +7635,11 @@
       "path": "tests/experiments/test_offline_learning_permissions_v1.py",
       "before_sha256": null,
       "sha256": "933d091540a05d5ac34990f0f47d6f89a81c38ff9cfa1ba0705c27f86593ba1e"
+    },
+    {
+      "path": "tests/experiments/test_offline_research_loop_i26_v1.py",
+      "before_sha256": null,
+      "sha256": "1dde9c2cae362f4fe521967f654d567c7ff95e313b75766e4bc03841a1f5dad7"
     },
     {
       "path": "tests/experiments/test_offline_selection_window_v1.py",

@@ -86,6 +86,13 @@ def _validate_measurement(receipt: Mapping[str, Any], executed: ExecutedSearchRe
         loop["experiment_record"]["experiment_identity"]["identity_digest"],
     ):
         raise NativeResearchSessionError("MEASUREMENT_EXECUTION_IDENTITY_MISMATCH")
+    if (
+        body.get("schema_version") != "canonical_native_research_measurements_v1"
+        or body.get("productive_apply_authorized") is not False
+        or body.get("funding_unit_signal_is_actual_quantity") is not False
+        or type(body.get("engine_invocations")) is not int
+    ):
+        raise NativeResearchSessionError("MEASUREMENT_SCOPE_MISMATCH")
     if body.get("source_authenticated") is not False:
         raise NativeResearchSessionError("SOURCE_AUTHENTICATION_NOT_ESTABLISHED")
     _ensure_supported_instrument(
@@ -116,6 +123,21 @@ def _validate_measurement(receipt: Mapping[str, Any], executed: ExecutedSearchRe
     runs = {row["split"]: row for row in body["runs"]}
     if body["engine_invocations"] != 4 or set(runs) != {"full", "train", "validation", "holdout"}:
         raise NativeResearchSessionError("FOUR_ACTUAL_MEASUREMENTS_REQUIRED")
+    # Reuse the same dated, independently reset splits as the scheduled panel.
+    from src.experiments.scheduled_research_evaluation_v1 import _returns, _splits
+
+    try:
+        _, metrics = _splits(body)
+    except (ValueError, KeyError, TypeError, OverflowError) as exc:
+        raise NativeResearchSessionError("MEASUREMENT_SPLIT_MISMATCH") from exc
+    observations = loop["robustness_evidence"].get("observations")
+    if observations is not None and compute_content_sha256(
+        _plain(observations["split_metrics"])
+    ) != compute_content_sha256(metrics):
+        raise NativeResearchSessionError("MEASUREMENT_SPLIT_METRICS_MISMATCH")
+    if observations is not None and "rolling_holdout_returns" in observations:
+        if list(observations["rolling_holdout_returns"]) != _returns(runs["holdout"]).tolist():
+            raise NativeResearchSessionError("MEASUREMENT_HOLDOUT_RETURNS_MISMATCH")
     for split, name in (
         ("full", "engine_pre_funding_sharpe"),
         ("holdout", "engine_pre_funding_oos_sharpe"),
@@ -296,7 +318,13 @@ class NativeResearchExecutionArchiveV1:
         if hashlib.sha256(raw).hexdigest() != artifact_id:
             raise NativeResearchSessionError("ARCHIVE_BYTE_DIGEST_MISMATCH")
         body = json.loads(raw)
-        if body.get("schema_version") != "native_research_execution_archive_packet_v1":
+        if (
+            body.get("schema_version") != "native_research_execution_archive_packet_v1"
+            or set(body)
+            != {"schema_version", "gvef_reference", "execution_utf8", "measurement_receipt"}
+            or body["gvef_reference"]["artifact_ref"] != "execution.json"
+            or _bytes(body) != raw
+        ):
             raise NativeResearchSessionError("ARCHIVE_SCHEMA_MISMATCH")
         executed = read_research_execution_gvef_reference_v1(
             body["gvef_reference"], artifact_bytes=body["execution_utf8"].encode()
@@ -403,6 +431,7 @@ def _run_native_research_session_step_locked_v1(
     from src.experiments.canonical_research_prepared_execution_v1 import (
         journal_root_v1,
         intent_digest_v1,
+        research_request_key_v1,
         measured_champion_binding_v1,
         gap_binding_v1,
         read_v1,
@@ -463,39 +492,53 @@ def _run_native_research_session_step_locked_v1(
             replace(ctx, created_at="ORIGINAL_CLOCK_RETAINED", existing_failure_records=())
         )
     )
-    request_key = digest_v1(
-        {
-            "intent": intent,
-            "search_created_at": search_request.created_at,
-            "execution_created_at": ctx.created_at,
-            "meta_created_at": meta_created_at,
-        }
+    request_key = research_request_key_v1(
+        intent, search_request.created_at, ctx.created_at, meta_created_at
     )
+
+    def resume(path):
+        started = read_v1(path / "started.json")
+        prepared = read_v1(path / "prepared.json")
+        (selected,) = (
+            c
+            for c in started["search"]["candidates"]
+            if c["experiment_id"] == started["experiment_id"] and c["status"] == "PROPOSED"
+        )
+        _require_measurement_inputs_v1(provider, selected, prepared["receipt"])
+        if (
+            started["provider_ref"] != provider_ref
+            or started["source_class"] != evidence_source_class
+        ):
+            raise ResearchRecoveryError("RESEARCH_PROVIDER_OR_SOURCE_CONFLICT")
+        return finish_prepared_v1(path, archive, ctx)
+
     incomplete = []
+    unrelated_pending = False
     for path in sorted(journal_root_v1(ctx).glob("*/started.json")):
         started = read_v1(path)
         if (path.parent / "ack.json").exists() and started["request_key"] == request_key:
             if started["context_digest"] != context_digest:
                 raise ResearchRecoveryError("PREPARED_ORIGINAL_CONTEXT_CONFLICT")
-            original = finish_prepared_v1(path.parent, archive, ctx)
-            candidate = next(
-                c
-                for c in started["search"]["candidates"]
-                if c["experiment_id"] == started["experiment_id"]
-            )
-            _require_reuse_inputs_v1(provider, candidate, archive, original.artifact_id)
-            return original
+            if started["intent_digest"] != intent:
+                raise ResearchRecoveryError("RESEARCH_INTENT_CONFLICT")
+            return resume(path.parent)
         if not (path.parent / "ack.json").exists():
             if started["intent_digest"] == intent:
                 if started["context_digest"] != context_digest:
                     raise ResearchRecoveryError("PREPARED_ORIGINAL_CONTEXT_CONFLICT")
                 incomplete.append(path.parent)
+            else:
+                unrelated_pending = True
+    # A previous trial may have published only part of its owner records.
+    # Do not let a different search consume that partial history.
+    if unrelated_pending and not incomplete:
+        raise ResearchRecoveryError("OTHER_RESEARCH_STEP_INCOMPLETE")
     if len(incomplete) > 1:
         raise ResearchRecoveryError("MULTIPLE_INCOMPLETE_RESEARCH_STEPS")
     if incomplete:
         if not (incomplete[0] / "prepared.json").exists():
             raise ResearchRecoveryError("MEASUREMENT_UNCERTAIN_ORIGINAL_REQUEST_MISSING")
-        return finish_prepared_v1(incomplete[0], archive, ctx)
+        return resume(incomplete[0])
     failures = ctx.failure_memory_store.list_records()
     for failure in failures:
         validate_failure_parent_v1(
@@ -665,7 +708,7 @@ def _run_native_research_session_step_locked_v1(
             original.next_meta_input.search_record, None, original, key, disposition
         )
     if disposition == "RESUME_INCOMPLETE":
-        return finish_prepared_v1(step_path, archive, ctx)
+        return resume(step_path)
     started = {
         "schema_version": "research_started.v1",
         "intent_digest": intent,
@@ -679,6 +722,8 @@ def _run_native_research_session_step_locked_v1(
         "provider_ref": provider_ref,
         "source_class": evidence_source_class,
     }
+    if feedback is None and meta_created_at is not None:
+        started["unused_meta_created_at"] = meta_created_at
     if regime_plan is not None:
         started["regime_plan_digest"] = digest_v1(regime_plan)
         started["regime_proposal_id"] = regime_plan["proposal_id"]
@@ -762,7 +807,12 @@ def _run_native_research_session_step_locked_v1(
     if len(captured) != 1:
         raise NativeResearchSessionError("EXACTLY_ONE_MEASUREMENT_RECEIPT_REQUIRED")
     key = archive.append(executed, captured[0])
-    verify_owner_records_v1(archive.get(key), ctx)
+    original, stored_receipt = archive._read_packet(key)
+    if digest_v1(_plain(original.evidence)) != digest_v1(_plain(executed.evidence)) or digest_v1(
+        stored_receipt
+    ) != digest_v1(captured[0]):
+        raise ResearchRecoveryError("RESEARCH_ARCHIVE_TRIAL_MISMATCH")
+    verify_owner_records_v1(original, ctx)
     publish_v1(
         step_path / "ack.json",
         {"artifact_id": key, "prepared_digest": digest_v1(read_v1(step_path / "prepared.json"))},
@@ -782,6 +832,7 @@ def _continuation_bindings_v1(
     from src.experiments.canonical_research_prepared_execution_v1 import (
         digest_v1,
         journal_root_v1,
+        finish_prepared_v1,
         read_v1,
         verify_owner_records_v1,
     )
@@ -829,6 +880,8 @@ def _continuation_bindings_v1(
             }
         ):
             raise NativeResearchSessionError("CONTINUATION_ORIGINAL_STEP_NOT_ACKNOWLEDGED")
+        if step_path.exists():
+            finish_prepared_v1(step_path, archive, context)
         (selected,) = (
             row
             for row in source.search_record["candidates"]
