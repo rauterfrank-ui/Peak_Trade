@@ -61,6 +61,17 @@ def test_two_flips_from_queued_demo_marks_and_terminal_readback(
 ):
     fixture, start, venue = runtime_case
     config = dict(fixture.config, schema="btc_demo_bounded_host_preparation.v2")
+    lost = 65 if interrupt == "scheduled" else 0
+    if lost:
+        from copy import deepcopy
+
+        config = deepcopy(config)
+        config["session_id"] = "slot3-demo-scheduled-124"
+        config["testnet_root"] = str(fixture.root.parent / config["session_id"])
+        pin = config["fixed_pin"]
+        pin["receipt"]["session"] = config["session_id"]
+        pin["receipt_digest"] = digest(pin["receipt"])
+        start = replace(start, session_id=config["session_id"])
     first_pulse = True
     clocks = []
     expected = {}
@@ -83,7 +94,7 @@ def test_two_flips_from_queued_demo_marks_and_terminal_readback(
             if len(clocks) > 15:
                 pytest.fail("occupied reader did not complete two reversals")
             if venue.net_count >= 2:
-                venue.clock = venue.start + 7200
+                venue.clock = venue.start + 7200 + lost
                 return None
             if not self.pending:
                 episode = restore_layered_core_episode_v1(
@@ -135,8 +146,8 @@ def test_two_flips_from_queued_demo_marks_and_terminal_readback(
         if venue.position is None and not venue.net_count:
             venue.mark += venue.direction * venue.initial_mark * Decimal("0.009375")
         if venue.net_count >= 2:
-            venue.clock = max(venue.start + 7200, venue.clock)
-        if 45 < venue.clock - venue.start < 3500:
+            venue.clock = max(venue.start + 7200 + lost, venue.clock)
+        if 45 + lost < venue.clock - venue.start < 3500:
             pytest.fail((runtime.root / "bounded-host-progress.json").read_text())
         if venue.clock - venue.start > 3700:
             pytest.fail("unexpected close retry")
@@ -188,6 +199,8 @@ def test_two_flips_from_queued_demo_marks_and_terminal_readback(
 
             def interrupted_step():
                 result = step()
+                if lost and venue.post_count == 1 and venue.position is not None:
+                    raise Interrupted
                 if (
                     interrupt == "partial_after_timeout"
                     and result["status"] == "AWAITING_CONFIRMED_NET_REVERSAL"
@@ -217,6 +230,16 @@ def test_two_flips_from_queued_demo_marks_and_terminal_readback(
                     clock=lambda: venue.clock,
                     sleep=advance,
                 )
+            if lost:
+                from src.ops.btc_demo_bounded_host_v1 import scheduled_interruption_v1
+
+                scheduled_interruption_v1(
+                    runtime.root,
+                    runtime.registration,
+                    runtime.owner._store.head,
+                    observed_exit=venue.clock,
+                )
+                venue.clock += lost
             runtime.close()
             runtime = new_runtime()
             if interrupt == "partial_after_timeout":
@@ -242,6 +265,13 @@ def test_two_flips_from_queued_demo_marks_and_terminal_readback(
             sleep=advance,
         )
         assert result["status"] == "CONFIRMED_CLOSED", result
+        if lost:
+            from src.ops.btc_demo_session_control_v1 import utc_v1
+
+            assert (
+                utc_v1(runtime.registration.deadline_utc).timestamp() == venue.start + 7200 + lost
+            )
+            assert venue.clock >= venue.start + 7200 + lost
         assert venue.net_count == 2 and venue.post_count == 4
         assert len(clocks) >= 3 and 0 < clocks[1] - clocks[0] < 0.1
         view = read_slot3_mark_view_v1(runtime.root, now=venue.clock)

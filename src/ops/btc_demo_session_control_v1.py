@@ -1,6 +1,6 @@
 """Bounded Demo session clock, separate from Core/L10 and trading authority."""
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
@@ -34,7 +34,35 @@ class BoundedDemoSessionRegistrationV1:
     lane_id: str = "LANE_3"
     execution_environment: str = "TESTNET"
 
+    # Keep the original identity stable for grants, fills and earlier cost receipts.
+    interruptions: tuple[tuple[str, str, str], ...] = ()
+    clock_digest: str | None = None
+
+    def __post_init__(self):
+        if type(self.interruptions) is list:
+            object.__setattr__(
+                self, "interruptions", tuple(tuple(row) for row in self.interruptions)
+            )
+
+    def original_v1(self):
+        record = asdict(self)
+        del record["interruptions"], record["clock_digest"]
+        return record
+
+    def record_v1(self):
+        return json.loads(json.dumps(asdict(self))) if self.interruptions else self.original_v1()
+
+    def _clock_digest(self):
+        return sha256(
+            json.dumps(
+                [self.original_v1(), self.interruptions], sort_keys=True, separators=(",", ":")
+            ).encode()
+        ).hexdigest()
+
     def validate_v1(self):
+        self._validated_end()
+
+    def _validated_end(self):
         if (
             not all(
                 type(s) is str and s and s == s.strip()
@@ -50,18 +78,68 @@ class BoundedDemoSessionRegistrationV1:
             or not re.fullmatch(r"[A-Z0-9]+-USD_UM(?:_XPERP)?-[0-9]{6}", self.native_id)
         ):
             raise ValueError("BTC_DEMO_SESSION_REGISTRATION_SCOPE_INVALID")
-        utc_v1(self.started_at_utc)
+        previous = utc_v1(self.started_at_utc)
+        end = previous + timedelta(seconds=self.duration_seconds)
+        if type(self.interruptions) is not tuple or self.clock_digest != (
+            self._clock_digest() if self.interruptions else None
+        ):
+            raise ValueError("SLOT3_CLOCK_CHANGED")
+        seen = set()
+        for start, resume, head in self.interruptions:
+            begin, until = utc_v1(start), utc_v1(resume)
+            if (
+                not re.fullmatch(r"slot3-demo-scheduled-[1-9][0-9]*", self.session_id)
+                or self.duration_seconds != SLOT3_TESTNET_DURATION_SECONDS
+                or not _DIGEST.fullmatch(head)
+                or head in seen
+                or not previous <= begin < end
+                or until <= begin
+            ):
+                raise ValueError("SLOT3_INTERRUPTION_INVALID")
+            seen.add(head)
+            end += until - begin
+            previous = until
+        return end
 
     @property
     def deadline_utc(self):
-        self.validate_v1()
-        return (utc_v1(self.started_at_utc) + timedelta(seconds=self.duration_seconds)).isoformat()
+        return self._validated_end().isoformat()
 
     def digest_v1(self):
         self.validate_v1()
         return sha256(
-            json.dumps(asdict(self), sort_keys=True, separators=(",", ":")).encode()
+            json.dumps(self.original_v1(), sort_keys=True, separators=(",", ":")).encode()
         ).hexdigest()
+
+
+def _resume_scheduled_clock_v1(owner, original, interruption, now_utc, expiry_ms):
+    """Only the locked host resumes a previously registered RUNNING session."""
+    with owner._lock:
+        control = owner._bounded_demo_session_control
+        if (
+            owner._closed_owner
+            or owner._storage_failed
+            or owner._store is None
+            or validate_session_control_v1(owner, control) != original
+            or control["phase"] != "RUNNING"
+            or interruption["head"] != owner._store.head
+            or interruption["registration"] != original.digest_v1()
+            or interruption["clock"] != original.clock_digest
+        ):
+            raise ValueError("SLOT3_RECOVERY_HEAD_CHANGED")
+        window = (interruption["at"], now_utc, owner._store.head)
+        updated = replace(original, interruptions=original.interruptions + (window,))
+        updated = replace(updated, clock_digest=updated._clock_digest())
+        if (
+            utc_v1(updated.deadline_utc).timestamp() + CLOSE_CONFIRMATION_TIMEOUT_SECONDS
+            >= expiry_ms / 1000
+        ):
+            raise ValueError("SLOT3_RECOVERY_CONTRACT_EXPIRY")
+        record = dict(control, registration=updated.record_v1())
+        validate_session_control_v1(owner, record)
+        owner._bounded_demo_session_control = record
+        owner._persist_locked()
+        return updated
 
 
 def validate_session_control_v1(owner, record):
@@ -139,8 +217,13 @@ def require_risk_window_v1(owner, *, now_utc):
         # The future bounded-host entrypoint must require a registration.
         return None
     now = utc_v1(now_utc)
+    active_since = (
+        registration.interruptions[-1][1]
+        if registration.interruptions
+        else registration.started_at_utc
+    )
     if owner._bounded_demo_session_control["phase"] != "RUNNING" or not utc_v1(
-        registration.started_at_utc
+        active_since
     ) <= now < utc_v1(registration.deadline_utc):
         raise ValueError("BTC_DEMO_SESSION_NEW_RISK_WINDOW_CLOSED")
     return registration
@@ -150,7 +233,10 @@ def register_session_locked_v1(owner, registration, *, expected_head, now_utc):
     if type(registration) is not BoundedDemoSessionRegistrationV1:
         raise ValueError("BTC_DEMO_ORIGINAL_SESSION_REGISTRATION_REQUIRED")
     registration.validate_v1()
-    if registration.duration_seconds != SLOT3_TESTNET_DURATION_SECONDS:
+    if (
+        registration.interruptions
+        or registration.duration_seconds != SLOT3_TESTNET_DURATION_SECONDS
+    ):
         raise ValueError("BTC_DEMO_SESSION_REGISTRATION_SCOPE_INVALID")
     if (
         owner._store is None
@@ -163,7 +249,7 @@ def register_session_locked_v1(owner, registration, *, expected_head, now_utc):
     ):
         raise ValueError("BTC_DEMO_FRESH_SESSION_START_REQUIRED")
     record = dict(
-        registration=asdict(registration),
+        registration=registration.record_v1(),
         registration_digest=registration.digest_v1(),
         phase="RUNNING",
     )

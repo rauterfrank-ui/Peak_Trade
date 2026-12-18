@@ -93,6 +93,16 @@ class BtcDemoHostStartV1:
             existing_registration.duration_seconds != self.duration_seconds
             or existing_registration.operator_start_digest != self.digest_v1()
             or existing_registration.session_id != self.session_id
+            or (
+                existing_registration.interruptions
+                and (
+                    config["schema"] != SLOT3_EVENT_CONFIG
+                    or "manual_selection" in pin.get("receipt", {})
+                    or utc_v1(existing_registration.deadline_utc).timestamp()
+                    + CLOSE_CONFIRMATION_TIMEOUT_SECONDS
+                    >= int(pin["receipt"]["contract"]["expiry"]) / 1000
+                )
+            )
         ):
             raise ValueError("BTC_DEMO_BOUNDED_ORIGINAL_START_REQUIRED")
 
@@ -141,10 +151,46 @@ def validate_btc_demo_host_config_v1(config):
     return config
 
 
+def scheduled_interruption_v1(root, registration, head, *, observed_exit=None):
+    """One immutable exit per original budget clock. Only the receiver records exits."""
+    from src.ops.slot3_testnet_diagnostics_v1 import archive
+    from src.ops.btc_demo_session_control_v1 import utc_v1
+
+    if not re.fullmatch(r"slot3-demo-scheduled-[1-9][0-9]*", registration.session_id):
+        return None
+    folder = root / "scheduled-recovery"
+    path = folder / f"exit-{len(registration.interruptions)}.json"
+    expected = dict(
+        registration=registration.digest_v1(), clock=registration.clock_digest, head=head
+    )
+    if not path.exists() and not path.is_symlink():
+        if observed_exit is None or observed_exit >= utc_v1(registration.deadline_utc).timestamp():
+            return None
+        require_nonlive_write_paths_v1(path)
+        archive.directory(folder)
+        archive.publish(
+            path, dict(expected, at=datetime.fromtimestamp(observed_exit, timezone.utc).isoformat())
+        )
+    archive.directory(folder)
+    proof = archive.read(path)
+    last = (
+        registration.interruptions[-1][1]
+        if registration.interruptions
+        else registration.started_at_utc
+    )
+    if (
+        proof != dict(expected, at=proof["at"])
+        or root.name != registration.session_id
+        or not utc_v1(last) <= utc_v1(proof["at"]) < utc_v1(registration.deadline_utc)
+    ):
+        raise ValueError("SLOT3_INTERRUPTION_UNPROVEN")
+    return proof
+
+
 def run_btc_demo_bounded_host_v1(*, runtime, operator_start, clock=time.time, sleep=time.sleep):
     """Run only an explicit start; timeout or unknown evidence retains custody.
 
-    The original registration fixes the deadline. A separate bounded tail only
+    The registered active time fixes the deadline. A separate bounded tail only
     closes/reconciles; it never extends the window for entries or reversals.
     """
     from src.ops.btc_demo_runtime_v1 import BtcDemoRuntimeV1
@@ -176,7 +222,6 @@ def _run_bound_v1(runtime, operator_start, config, clock, sleep):
         operator_start.validate_v1(
             config=config, now_unix=clock(), existing_registration=registration
         )
-        deadline = datetime.fromisoformat(registration.deadline_utc).timestamp()
         receipt = root / "bounded-host-progress.json"
         previous = None
 
@@ -228,6 +273,32 @@ def _run_bound_v1(runtime, operator_start, config, clock, sleep):
                 operator_start.digest_v1(),
             ):
                 raise ValueError("BTC_DEMO_BOUNDED_HOST_START_CHANGED")
+        if (
+            config["schema"] == SLOT3_EVENT_CONFIG
+            and re.fullmatch(r"slot3-demo-scheduled-[1-9][0-9]*", registration.session_id)
+            and "manual_selection" not in config["fixed_pin"].get("receipt", {})
+            and runtime.owner._bounded_demo_session_control["phase"] == "RUNNING"
+        ):
+            from src.ops.btc_demo_session_control_v1 import _resume_scheduled_clock_v1
+
+            proof = scheduled_interruption_v1(root, registration, runtime.owner._store.head)
+            if proof is not None:
+                if receipt.exists() and (
+                    retained["status"]
+                    in {"CONFIRMED_CLOSED", "CONFIRMED_NO_ENTRY", "CLOSE_UNCONFIRMED_HOLD_RETAINED"}
+                    or datetime.fromisoformat(retained["observed_at_utc"])
+                    > datetime.fromisoformat(proof["at"])
+                ):
+                    raise ValueError("SLOT3_RECOVERY_PROGRESS_CHANGED")
+                registration = _resume_scheduled_clock_v1(
+                    runtime.owner,
+                    registration,
+                    proof,
+                    datetime.fromtimestamp(clock(), timezone.utc).isoformat(),
+                    int(config["fixed_pin"]["receipt"]["contract"]["expiry"]),
+                )
+                runtime.registration = runtime.post_owner.registration = registration
+        deadline = datetime.fromisoformat(registration.deadline_utc).timestamp()
         writer = None
         if runtime._event_clock:
             # ExitStack drains the writer before publishing any residual losses,

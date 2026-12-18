@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import platform
+import re
 import time
 from contextlib import nullcontext
 from dataclasses import asdict, dataclass, field, replace
@@ -1151,6 +1152,34 @@ class WallclockSessionRuntimeV1:
         last_tick: ObservationMarketTickV1 | None = None
         last_market_event = None
         ranked_event_prices = set()
+        scheduled = re.fullmatch(r"scheduled-([1-9][0-9]*)-s([14])", session_id)
+        recovery_clock = bool(
+            scheduled
+            and int(scheduled[1]) < 1 << 52
+            and duration == go.planned_duration_seconds == 7200
+            and shadow_capital is not None
+            and ranked_entry is not None
+            and ranked_entry.assignment.supports_net_reversal(session_id)
+            and ranked_slot.lane_id == f"LANE_{scheduled[2]}"
+            and shadow_restart is None
+        )
+        interrupted = None
+
+        def mark_outage():
+            nonlocal interrupted
+            if recovery_clock and interrupted is None:
+                interrupted = poll_started
+
+        def window_open(wall, mono):
+            # Keep polling during a recoverable outage, never beyond the grant.
+            if interrupted is None:
+                return wall - self.started_wall < duration
+            return (
+                0 <= mono - interrupted <= self.config.max_reconnect_window_seconds
+                and wall < min(go.expires_at, prereg.expires_at)
+                and wall - self.started_wall < duration + (mono - interrupted)
+            )
+
         discarded_capture_at = None
         recovery_anchor = None
         recovery_deadline = None
@@ -1166,6 +1195,7 @@ class WallclockSessionRuntimeV1:
                 self.sleep(delay)
 
         def record_shadow_reconnect_heartbeat():
+            mark_outage()
             # Only an accepted transport recovery can account for a missed beat.
             # The next mark must still pass the gap and reconciliation gates.
             if not (
@@ -1206,7 +1236,10 @@ class WallclockSessionRuntimeV1:
                 now_wall = self.clock_wall()
                 now_mono = self.clock_mono()
                 poll_started = now_mono
-                if now_wall - self.started_wall >= duration:
+                if not window_open(now_wall, now_mono):
+                    if interrupted is not None:
+                        self._abort("RECONNECT_BUDGET_EXCEEDED", "scheduled_shadow_clock")
+                        break
                     self._transition(WallclockSessionState.TIMED_OUT)
                     break
                 if recovery_deadline is not None and now_wall > recovery_deadline:
@@ -1286,6 +1319,8 @@ class WallclockSessionRuntimeV1:
                                 transport=self.transport,
                             )
                         except WorkerStarting:
+                            if last_tick is not None:
+                                mark_outage()
                             pace(poll_started)
                             continue
                         except WorkerUnavailable as exc:
@@ -1300,6 +1335,7 @@ class WallclockSessionRuntimeV1:
                                 ranked_slot.lane_id != "LANE_1" and not slot4_capture
                             ):
                                 raise
+                            mark_outage()
                             discarded_capture_at = self.clock_wall()
                             self.bridge_state.card_confirmation = None
                             self.bridge_state.card_scope_confirmation = None
@@ -1599,7 +1635,7 @@ class WallclockSessionRuntimeV1:
                                 and recovery_anchor is None
                                 and gap <= self.config.max_reconnect_window_seconds
                                 and fresh_mark
-                                and now_wall < self.started_wall + duration
+                                and window_open(now_wall, now_mono)
                             ):
                                 self._abort("DATA_GAP", f"gap={gap}")
                                 break
@@ -1630,7 +1666,7 @@ class WallclockSessionRuntimeV1:
                         if now_wall > recovery_deadline:
                             self._abort("RECONNECT_BUDGET_EXCEEDED", "shadow_gap_window")
                             break
-                        if now_wall >= self.started_wall + duration:
+                        if not window_open(now_wall, now_mono):
                             self._transition(WallclockSessionState.TIMED_OUT)
                             break
                         if tick.event_ts_unix <= recovery_anchor or not fresh_mark:
@@ -1683,6 +1719,39 @@ class WallclockSessionRuntimeV1:
                             recovery_anchor = None
                             recovery_deadline = None
                             self.post_reconnect_continuation_count += 1
+                        if interrupted is not None:
+                            if not fresh_mark:
+                                pace(poll_started)
+                                continue
+                            resumed = self.clock_mono()
+                            lost = resumed - interrupted
+                            end = self.started_wall + duration + lost
+                            try:
+                                if not (
+                                    0 <= lost <= self.config.max_reconnect_window_seconds
+                                    and self.clock_wall()
+                                    < end
+                                    <= min(go.expires_at, prereg.expires_at)
+                                ):
+                                    raise ValueError("SHADOW_RECOVERY_WINDOW")
+                                admission.require_current_v1(end)
+                            except ValueError as exc:
+                                self._abort("RECONNECT_BUDGET_EXCEEDED", str(exc))
+                                break
+                            self.writer.append_event(
+                                "connectivity_events.jsonl",
+                                dict(
+                                    event="scheduled_shadow_resume",
+                                    session_id=session_id,
+                                    lane_id=ranked_slot.lane_id,
+                                    interrupted_mono=interrupted,
+                                    resumed_mono=resumed,
+                                    session_end=end,
+                                ),
+                            )
+                            duration += lost
+                            ranked_entry.session_ends_at = end
+                            interrupted = None
                         ddo_capture_binding.clear_cycle_observations()
                         try:
                             with (

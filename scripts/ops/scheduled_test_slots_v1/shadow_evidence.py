@@ -24,6 +24,41 @@ def _exists(path):
     return path.is_symlink() or path.exists()
 
 
+def shadow_end(evidence, session, slot):
+    """Read the recorded monotonic outages from the verified observation."""
+    timing = _read(evidence / "planned_actual_timestamps.json")
+    started = timing["started_wall"]
+    end = started + DURATION
+    path = evidence / "connectivity_events.jsonl"
+    if not _exists(path):
+        return end
+    raw = _bytes(path)
+    last = 0
+    elapsed = DURATION
+    for line in raw.splitlines():
+        event = json.loads(line)
+        if event.get("event") != "scheduled_shadow_resume":
+            continue
+        a, b = event["interrupted_mono"], event["resumed_mono"]
+        elapsed += b - a
+        require(
+            event["session_id"] == session
+            and event["lane_id"] == f"LANE_{slot}"
+            and last <= a <= b
+            and end <= event["session_end"] <= timing["expires_at"]
+            and abs(started + elapsed - event["session_end"]) < 1e-6,
+            "SHADOW_CLOCK_CHANGED",
+        )
+        end, last = event["session_end"], b
+    if elapsed > DURATION:
+        require(
+            _read(evidence / "integrity_manifest.json")["digests"][path.name]
+            == sha256(raw).hexdigest(),
+            "SHADOW_CLOCK_UNSEALED",
+        )
+    return end
+
+
 def _grant(folder):
     from src.ops.canonical_durable_authorization_lifecycle_and_revocation_v1.authorization_artifact_v2 import (
         parse_authorization_artifact_v2,

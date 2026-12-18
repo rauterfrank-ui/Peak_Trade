@@ -33,7 +33,7 @@ def capital_replay(root):
     require(args.trusted_regime == pins["19"] and args.trusted_gaps == pins["18"], "PARENT")
     old = regime.paper.report(args.regimes, pins["19"])
     current = regime.paper.prepare(args)
-    regime.same_results(old, current["body"])
+    regime.paper.verify_replay(old, current["body"], pins["19"])
     links = old["source"]
     six = regime.paper.load(args.step06, links["opening"], plain=True)
     seven = regime.paper.load(args.step07, links["steps"][0])

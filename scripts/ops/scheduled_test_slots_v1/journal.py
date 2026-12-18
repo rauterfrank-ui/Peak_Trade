@@ -17,6 +17,21 @@ DURATION = 7200
 PROJECT = "rauterfrank-ui/Peak_Trade"
 WORKFLOW = ".github/workflows/scheduled-offline-research.yml"
 WORKFLOW_ID = 434233593
+FIVE_SLOT_TITLE = "PeakTrade v1 | Shadow 1 | Paper 2 | Testnet 3 | Shadow 4 | Paper 5"
+ALL_SLOTS = (1, 2, 3, 4, 5)
+ROLES = {
+    1: "DECISION",
+    2: "SIMULATED_ECONOMICS",
+    3: "TESTNET_DIAGNOSTICS",
+    4: "INDEPENDENT_DECISION",
+    5: "INDEPENDENT_SIMULATED_ECONOMICS",
+}
+# Keep the four existing job identities, CHECK constraint and authority intact.
+# Only a new scheduled run may add this fifth, separately owned handoff.
+PLAN = """CREATE TABLE IF NOT EXISTS slot_plans_v1(
+    run INTEGER PRIMARY KEY REFERENCES runs(id),
+    source TEXT NOT NULL, requested TEXT NOT NULL, session TEXT UNIQUE NOT NULL,
+    state TEXT NOT NULL, binding TEXT, result TEXT, updated REAL NOT NULL)"""
 # Disjoint, exactly representable JSON integers. Consumers keep their existing numeric
 # session format and the original source is explicit in every journal identity.
 MANUAL_BASE = 1 << 52
@@ -34,8 +49,8 @@ CREATE UNIQUE INDEX occupied ON jobs(slot) WHERE state IN ('PREPARING','STARTING
 CREATE TABLE events(run INTEGER, slot INTEGER, state TEXT, reason TEXT, at REAL);
 """
 TRANSITIONS = {
-    "QUEUED": {"QUEUED", "PREPARING", "EXPIRED"},
-    "PREPARING": {"STARTING", "BLOCKED"},
+    "QUEUED": {"QUEUED", "PREPARING", "EXPIRED", "NOT_REQUESTED"},
+    "PREPARING": {"PREPARING", "STARTING", "BLOCKED", "EXPIRED"},
     "STARTING": {"RETURNED", "UNCERTAIN"},
     "UNCERTAIN": {"STARTING", "RECONCILED"},
 }
@@ -48,6 +63,98 @@ def require(ok, reason):
 
 def encode(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def selection(slots):
+    require(
+        type(slots) is list
+        and slots
+        and all(type(s) is int and s in ALL_SLOTS for s in slots)
+        and sorted(set(slots)) == sorted(slots),
+        "INVALID_SLOT_SELECTION",
+    )
+    return sorted(slots)
+
+
+def assignments(slots):
+    return [
+        dict(
+            slot=s,
+            lane=f"LANE_{s}",
+            surface=SURFACES.get(s, "TESTNET"),
+            role=ROLES[s],
+            seconds=DURATION,
+            enabled=s in slots,
+            selection="DEMO_RANKED" if s == 3 else "N5",
+            gate="OPERATOR_START" if s == 3 else "LOCAL_TEST",
+            authority="NONE",
+        )
+        for s in ALL_SLOTS
+    ]
+
+
+def has_plans(db):
+    return (
+        db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='slot_plans_v1'"
+        ).fetchone()
+        is not None
+    )
+
+
+def recovery_check(slot, state, reason):
+    """Diagnostics only. All decisions stay with the original guarded consumers."""
+    if state == "EXPIRED":
+        return "NEXT_SCHEDULE_ONLY"
+    if reason in ("SCHEDULER_HOLD", "LOCAL_PAUSE"):
+        return "WAIT_FOR_CLEAR_STOP_AND_PREFLIGHT"
+    if reason in (
+        "SLOT_PLAN_CHANGED",
+        "SLOT3_SOURCE_CHANGED",
+        "PREPARATION_CHANGED",
+        "PAPER_APPROVAL_CHANGED",
+    ):
+        return "VERIFY_ORIGINAL_SELECTION_AND_APPROVAL"
+    if reason in ("PRIOR_SESSION_UNRESOLVED", "SLOT3_UNRESOLVED", "BUSY"):
+        return "WAIT_FOR_PRIOR_SESSION_RELEASE"
+    if slot == 4 and reason == "RANKED_SLOT_CAP23_OUTSIDE_SELECTION_WINDOW":
+        return "REQUIRE_N5_THROUGH_SLOT4_END"
+    if reason == "WAIT_REGISTERED_RECOVERY":
+        return "WAIT_FOR_ORIGINAL_START_TO_EXPIRE"
+    if slot == 3:
+        if state == "STARTING":
+            if reason == "SLOT3_RECOVERY_WINDOW_ENDED":
+                return "VERIFY_TERMINAL_EVIDENCE_ONLY"
+            return "VERIFY_ORIGINAL_REGISTRATION_OR_TERMINAL_EVIDENCE"
+        if state == "WAIT_START":
+            return "VERIFY_PREPARATION_AND_FRESH_LOCAL_START"
+        return "VERIFY_PUBLIC_INPUT_AND_RANKED_NOMINATION"
+    if state in ("QUEUED", "PREPARING"):
+        return "RECHECK_N5_AND_PREPARATION_BEFORE_DEADLINE"
+    if slot in (1, 4):
+        return "VERIFY_SHADOW_COMPLETION_OR_SEALED_ABORT"
+    if reason == "PAPER_ORIGINAL_WINDOW_REQUIRED":
+        return "VERIFY_ORIGINAL_WINDOW_OR_CLOSEOUT"
+    return "VERIFY_PAPER_CLOSEOUT_OR_RESUME_ORIGINAL_WINDOW"
+
+
+def plan_for(db, run):
+    if not has_plans(db):
+        return None
+    row = db.execute("SELECT * FROM slot_plans_v1 WHERE run=?", (run.id,)).fetchone()
+    if row is None:
+        return None
+    slots = selection(json.loads(row["requested"]))
+    require(
+        not run.manual
+        and row["source"] == encode([run.identity(), FIVE_SLOT_TITLE, assignments(slots)])
+        and row["session"] == run.session(3)
+        and row["state"]
+        in {"NOT_REQUESTED", "QUEUED", "WAIT_START", "STARTING", "RETURNED", "EXPIRED"}
+        and (row["state"] == "NOT_REQUESTED") == (3 not in slots),
+        "SLOT_PLAN_CHANGED",
+    )
+    return dict(row, requested=slots)
 
 
 @dataclass(frozen=True)
@@ -102,7 +209,87 @@ class Run:
         )
 
     def session(self, slot):
+        if slot == 3:
+            # The existing Testnet archive scanner recognizes this namespace.
+            return f"slot3-demo-scheduled-{self.id}"
         return f"scheduled-{self.id}-s{slot}"
+
+
+def paper_end(root, started, duration, revision, *, pending_at=None):
+    """Credit only paired exits and resumes from this scheduled lane's journal."""
+    end = started + duration
+    match = re.fullmatch(r"scheduled-([1-9][0-9]*)-s([25])", root.name)
+    if not match or int(match[1]) >= MANUAL_BASE:
+        return end
+    queue = Journal(root.parent)
+    require(
+        queue.db.is_file() and not queue.db.is_symlink() and root.resolve() == root,
+        "PAPER_CLOCK_JOURNAL_REQUIRED",
+    )
+    number, slot = map(int, match.groups())
+    with closing(sqlite3.connect(queue.db.as_uri() + "?mode=ro", uri=True, timeout=10)) as db:
+        db.row_factory = sqlite3.Row
+        db.execute("BEGIN")
+        if not has_plans(db):
+            return end
+        source = db.execute(
+            "SELECT source,first_attempt FROM runs WHERE id=?", (number,)
+        ).fetchone()
+        require(source is not None, "PAPER_CLOCK_RUN")
+        run = Run(number, revision, json.loads(source["source"])[-1], source["first_attempt"])
+        plan = plan_for(db, run)
+        if not plan:
+            return end
+        job = queue._verify(db, run)[slot]
+        binding = json.loads(job["binding"])
+        cfg = binding["config"]
+        require(
+            slot in plan["requested"]
+            and duration == DURATION
+            and db.execute("SELECT root FROM host").fetchone()[0] == str(root.parent)
+            and cfg["session_id"] == root.name
+            and cfg["lane"] == f"LANE_{slot}"
+            and cfg["n5_source"]["repository_sha"] == revision
+            and binding["dispatch_at"] <= started,
+            "PAPER_CLOCK_SCOPE",
+        )
+        events = db.execute(
+            "SELECT state,reason,at FROM events WHERE run=? AND slot=? ORDER BY rowid",
+            (number, slot),
+        ).fetchall()
+    require(
+        events and tuple(events[-1]) == (job["state"], job["reason"], job["updated"]),
+        "PAPER_CLOCK_HEAD",
+    )
+    if pending_at is not None:
+        require(job["state"] == "UNCERTAIN", "PAPER_CLOCK_NOT_INTERRUPTED")
+        events.append(("STARTING", "PAPER_RESUME", pending_at))
+    state, previous, active, cause = "QUEUED", run.created, False, None
+    for target, reason, at in events:
+        require(
+            target in TRANSITIONS[state] and previous <= at < float("inf"), "PAPER_CLOCK_HISTORY"
+        )
+        if target == "STARTING":
+            if active:
+                require(
+                    reason == "PAPER_RESUME"
+                    and started <= previous < end
+                    and (
+                        cause == "INTERRUPTED"
+                        or cause == f"SLOT_{slot}_EXIT_2"
+                        or re.fullmatch(rf"SLOT_{slot}_EXIT_-[1-9][0-9]*", cause or "")
+                    ),
+                    "PAPER_CLOCK_UNPROVEN",
+                )
+                end += at - previous
+            else:
+                require(
+                    reason is None and binding["dispatch_at"] <= at <= started, "PAPER_CLOCK_START"
+                )
+                active = True
+        state, cause, previous = target, reason, at
+    require(active, "PAPER_CLOCK_START")
+    return end
 
 
 class Journal:
@@ -154,6 +341,13 @@ class Journal:
     def sweep(self):
         with self.transaction() as db:
             now = time.time()
+            if has_plans(db):
+                db.execute(
+                    """UPDATE slot_plans_v1 SET state='EXPIRED', updated=?
+                        WHERE state IN ('QUEUED','WAIT_START') AND run IN
+                        (SELECT id FROM runs WHERE deadline<=?)""",
+                    (now, now),
+                )
             db.execute(
                 """UPDATE jobs SET state='EXPIRED',updated=?,reason='TEST_START_WINDOW_ENDED'
                 WHERE state='QUEUED' AND run IN (SELECT id FROM runs WHERE deadline<=?)""",
@@ -167,11 +361,77 @@ class Journal:
             require(host["activated"] <= run.created <= time.time(), "OUTSIDE_TEST_SERIES")
             return run.created + host["max_age"]
 
-    def enqueue(self, run):
+    def enqueue(self, run, *, requested=None):
         require(0 < run.id < MANUAL_BASE, "GITHUB_RUN_ID_REQUIRED")
         deadline = self.deadline(run)
         with self.transaction() as db:
-            return self._enqueue(db, run, deadline)
+            new = self._enqueue(db, run, deadline)
+            if requested is not None:
+                slots = selection(requested)
+                if new:
+                    db.execute(PLAN)
+                    db.execute(
+                        "INSERT INTO slot_plans_v1 VALUES(?,?,?,?,?,NULL,NULL,?)",
+                        (
+                            run.id,
+                            encode([run.identity(), FIVE_SLOT_TITLE, assignments(slots)]),
+                            encode(slots),
+                            run.session(3),
+                            "QUEUED" if 3 in slots else "NOT_REQUESTED",
+                            time.time(),
+                        ),
+                    )
+                bound = plan_for(db, run)
+                require(bound and bound["requested"] == slots, "SLOT_PLAN_CHANGED")
+            else:
+                require(plan_for(db, run) is None, "SLOT_PLAN_REQUIRED")
+            return new
+
+    def plan(self, run):
+        with self.transaction() as db:
+            self._verify(db, run)
+            return plan_for(db, run)
+
+    def pending_recovery(self, revision):
+        with self.transaction() as db:
+            if not has_plans(db):
+                return set()
+            return {
+                r[0]
+                for r in db.execute(
+                    """SELECT j.run FROM jobs j JOIN slot_plans_v1 p
+                ON p.run=j.run JOIN runs r ON r.id=j.run
+                WHERE json_extract(r.source,'$[6]')=? AND
+                (j.state IN ('STARTING','UNCERTAIN') OR
+                 (j.state='PREPARING' AND r.deadline<=?))""",
+                    (revision, time.time()),
+                )
+            }
+
+    def unfinished_preparation(self, run, slot):
+        """A missing PID or empty directory is never proof of a missed start."""
+        with self.transaction() as db:
+            row = self._verify(db, run)[slot]
+            plan = plan_for(db, run)
+            events = db.execute(
+                "SELECT state,reason,at FROM events WHERE run=? AND slot=? ORDER BY rowid",
+                (run.id, slot),
+            ).fetchall()
+            require(
+                plan
+                and slot in plan["requested"]
+                and row["state"] == "PREPARING"
+                and events
+                and events[-1]["at"] == row["updated"]
+                and events[-1]["reason"] == row["reason"]
+                and all(
+                    e["state"] in ("QUEUED", "PREPARING") and run.created <= e["at"] <= time.time()
+                    for e in events
+                )
+                and events[-1]["state"] == "PREPARING",
+                "PREPARATION_HISTORY",
+            )
+            return json.loads(row["binding"])
 
     def _enqueue(self, db, run, deadline):
         """One transaction covers the source and all four jobs."""
@@ -226,6 +486,73 @@ class Journal:
             )
             db.execute("INSERT INTO events VALUES(?,?,?,?,?)", (run.id, slot, new, reason, now))
 
+    def note_hold(self, run, slot, reason):
+        # A check cannot alter the session or reset its clock. A later state
+        # transition supersedes the diagnostic without changing evidence.
+        with self.transaction() as db:
+            plan = plan_for(db, run)
+            if not plan or slot not in plan["requested"]:
+                return
+            row = plan if slot == 3 else self._verify(db, run)[slot]
+            if row["state"] not in ("QUEUED", "PREPARING", "STARTING", "WAIT_START", "UNCERTAIN"):
+                return
+            db.execute("""CREATE TABLE IF NOT EXISTS slot_rechecks_v1(
+                run INTEGER, slot INTEGER, state TEXT, updated REAL, reason TEXT,
+                checked REAL, PRIMARY KEY(run,slot))""")
+            db.execute(
+                "INSERT OR REPLACE INTO slot_rechecks_v1 VALUES(?,?,?,?,?,?)",
+                (run.id, slot, row["state"], row["updated"], reason, time.time()),
+            )
+
     def status(self):
         with self.transaction() as db:
-            return [dict(j) for j in db.execute("SELECT * FROM jobs ORDER BY run,slot")]
+            jobs = [dict(j) for j in db.execute("SELECT * FROM jobs ORDER BY run,slot")]
+            if not has_plans(db):
+                return jobs
+            plans = {}
+            for record in db.execute("SELECT r.* FROM runs r JOIN slot_plans_v1 p ON p.run=r.id"):
+                source = json.loads(record["source"])
+                run = Run(record["id"], source[-2], source[-1], record["first_attempt"])
+                plan = plan_for(db, run)
+                plans[run.id] = plan["requested"]
+                jobs.append(
+                    dict(
+                        run=run.id,
+                        slot=3,
+                        session=plan["session"],
+                        surface="TESTNET",
+                        seconds=DURATION,
+                        state=plan["state"],
+                        binding=None,
+                        reason=None,
+                        updated=plan["updated"],
+                    )
+                )
+            checks = {}
+            if db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='slot_rechecks_v1'"
+            ).fetchone():
+                checks = {
+                    (r["run"], r["slot"], r["state"], r["updated"]): r
+                    for r in db.execute("SELECT * FROM slot_rechecks_v1")
+                }
+            for job in jobs:
+                if job["run"] in plans and job["slot"] not in plans[job["run"]]:
+                    job.update(state="NOT_REQUESTED", reason=None)
+                elif job["run"] in plans and job["state"] in (
+                    "QUEUED",
+                    "PREPARING",
+                    "WAIT_START",
+                    "UNCERTAIN",
+                    "STARTING",
+                    "EXPIRED",
+                ):
+                    check = checks.get((job["run"], job["slot"], job["state"], job["updated"]))
+                    cause = check["reason"] if check else job["reason"]
+                    if cause or job["state"] in ("EXPIRED", "WAIT_START", "UNCERTAIN"):
+                        job["recovery"] = dict(
+                            reason=cause or job["state"],
+                            checked_at=check["checked"] if check else job["updated"],
+                            next_check=recovery_check(job["slot"], job["state"], cause),
+                        )
+            return sorted(jobs, key=lambda job: (job["run"], job["slot"]))

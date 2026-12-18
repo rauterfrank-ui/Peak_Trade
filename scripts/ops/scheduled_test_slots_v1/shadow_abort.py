@@ -220,7 +220,7 @@ def _record(queue, run, row, digest, slot):
         db.execute("INSERT INTO events VALUES(?,?,?,?,?)", (run.id, slot, final, reason, now))
 
 
-def resolve(queue, run, approval, *, slot, confirm=None):
+def resolve(queue, run, approval, *, slot, confirm=None, automatic=False):
     require(type(slot) is int and slot in _FINALS, "SHADOW_ABORT_SCOPE")
     final = _FINALS[slot]
     root = queue.root / run.session(slot)
@@ -253,12 +253,27 @@ def resolve(queue, run, approval, *, slot, confirm=None):
             )
         binding = review._binding(queue.root.parent, run, slot, original, deadline, approval)
         digest = _evidence(root, run, binding, approval, original["updated"], slot)
+        if automatic:
+            plan = rows.get(3)
+            require(
+                plan
+                and slot in plan["requested"]
+                and confirm is None
+                and binding["local_approval"] == host.approval_digest(approval, run, slot),
+                "SHADOW_AUTOMATIC_SCOPE",
+            )
+            host.clean_revision(run.sha)
+            host._recovery_guard(queue, run, plan)
+            require(
+                digest == _evidence(root, run, binding, approval, original["updated"], slot),
+                "SHADOW_ABORT_CHANGED",
+            )
         require(confirm is None or confirm == digest, f"SHADOW{slot}_ABORT_DIGEST_CHANGED")
         if row["state"] == final:
             require(
                 row["reason"] == "ABORT_MANIFEST_SHA256=" + digest, f"SHADOW{slot}_ABORT_HISTORY"
             )
-        elif confirm is not None:
+        elif automatic or confirm is not None:
             _record(queue, run, row, digest, slot)
             after = queue.job(run, slot)
             require(
@@ -269,7 +284,7 @@ def resolve(queue, run, approval, *, slot, confirm=None):
             session=root.name,
             source_sha=run.sha,
             manifest_sha256=digest,
-            state=final if confirm is not None else row["state"],
+            state=final if automatic or confirm is not None else row["state"],
             authority="NONE",
         )
 

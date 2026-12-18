@@ -119,6 +119,8 @@ class Session:
             self.revisions = {}
             previous = ""
             seq = 0
+            windows = []
+            clock_digest = None
             for index, parent, checksum, raw in db.execute(
                 "SELECT seq,previous,digest,payload FROM states ORDER BY seq"
             ):
@@ -130,6 +132,33 @@ class Session:
                     and digest(dict(seq=seq, previous=parent, state=state)) == checksum,
                     "JOURNAL_CHAIN",
                 )
+                control = state.get("bounded_demo_session_control") or {}
+                record = control.get("registration", {})
+                if windows or record.get("interruptions"):
+                    current = BoundedDemoSessionRegistrationV1(**record)
+                    if len(current.interruptions) != len(windows):
+                        proof = self.sealed(
+                            self.root / "scheduled-recovery" / f"exit-{len(windows)}.json"
+                        )
+                        require(
+                            control["phase"] == "RUNNING"
+                            and proof
+                            == dict(
+                                registration=current.digest_v1(),
+                                clock=clock_digest,
+                                at=current.interruptions[-1][0],
+                                head=parent,
+                            )
+                            and current.interruptions[-1][2] == parent,
+                            "SLOT3_CLOCK_PROOF",
+                        )
+                        windows.append(current.interruptions[-1])
+                        clock_digest = current.clock_digest
+                    require(
+                        current.interruptions == tuple(windows)
+                        and current.clock_digest == clock_digest,
+                        "SLOT3_CLOCK_HISTORY",
+                    )
                 self.revisions[(seq, checksum)] = state.get("execution_links", {})
                 previous = checksum
             require(seq > 0, "EMPTY_JOURNAL")

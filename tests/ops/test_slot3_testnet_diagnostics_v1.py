@@ -2132,3 +2132,21 @@ def test_measurement_scope_closes_on_exception_and_excludes_all_other_profiles()
         with measure_occupied_v1(runtime) as timing:
             assert timing is None
             inactive()
+
+
+def test_scheduled_resume_replays_clock_and_confirmed_closure(runtime_case, monkeypatch):
+    host.test_two_flips_from_queued_demo_marks_and_terminal_readback(
+        runtime_case, "scheduled", monkeypatch
+    )
+    root = runtime_case[0].root.parent / "slot3-demo-scheduled-124"
+    snapshot = archive.collect(root, REV)
+    assert snapshot["terminal"] == "CONFIRMED_CLOSED"
+    from src.ops.slot3_testnet_diagnostics_v1.sources import utc
+
+    assert utc(snapshot["deadline_utc"]) - utc(snapshot["started_at_utc"]) == 7265
+    assert snapshot["duration_seconds"] == 7200
+    assert summarize(snapshot)["confirmed_reversals"] == 2
+    archive.validate(snapshot, REV)
+    (root / "scheduled-recovery/exit-0.json").unlink()
+    with pytest.raises((Invalid, FileNotFoundError)):
+        archive.collect(root, REV)

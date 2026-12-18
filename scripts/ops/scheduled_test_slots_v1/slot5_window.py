@@ -11,7 +11,9 @@ from .journal import DURATION, Run, require
 
 def slot5_run_id(name):
     """Keep the other receiver namespaces reserved, including case aliases on macOS."""
-    if not re.fullmatch(r"scheduled-[0-9]+-s[0-9]+", name, re.ASCII | re.IGNORECASE):
+    if not re.fullmatch(
+        r"scheduled-[0-9]+-s[0-9]+|slot3-demo-scheduled-[0-9]+", name, re.ASCII | re.IGNORECASE
+    ):
         return None
     match = re.fullmatch(r"scheduled-([1-9][0-9]*)-s5", name)
     require(match, "SLOT5_OPENING_FOREIGN_SESSION")

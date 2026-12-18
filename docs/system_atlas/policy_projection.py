@@ -2029,6 +2029,23 @@ SLOT3_TESTNET_DIAGNOSTIC_DELTAS = {
 }
 
 
+# I43 keeps the registered TESTNET identity and credits verified interruptions.
+SLOT3_TESTNET_RECOVERY_DELTAS = {
+    "src/ops/btc_demo_bounded_host_v1.py": (
+        "cbb5f10b91546d2339b9d14f0f2f26ac6196151f16555c34e1edd2e53f4e1a3a",
+        "1b38d62a16f93cd3f0cbd934f47a2ab6e02c6df0138c93c35a2d55058fe7cba9",
+    ),
+    "src/ops/btc_demo_session_control_v1.py": (
+        "a8637c0ccadf4fb33f538c47361742ad8d2a63c51a32649ee27bd5744788b2fa",
+        "c513864b6fa1d6fec57182b0536dddfdb191862da205db7e873fd5924c49eeff",
+    ),
+    "tests/ops/test_slot3_demo_mark_stream_v1.py": (
+        "83e34f722b5498d52d040bcabf0a251e0ec5b8dd3dbd00613acfb23fbc13049e",
+        "58dfc24b5b657de233397d8ab981dc14917054fad699b342fcd46809e4c7430b",
+    ),
+}
+
+
 def _nonlive_path_isolation_successor(root, parent, *, full_inventory=False):
     # A single successor file requires the whole exact bundle below. The new
     # stream supersedes the port notice, whose test already moved on with the
@@ -2241,6 +2258,7 @@ def _nonlive_path_isolation_successor(root, parent, *, full_inventory=False):
             for path, (before, _) in SLOT3_TESTNET_DIAGNOSTIC_DELTAS.items():
                 parent.setdefault(path, before)
         parent = _exact_double_play_successor(parent, SLOT3_TESTNET_DIAGNOSTIC_DELTAS)
+        parent = _exact_double_play_successor(parent, SLOT3_TESTNET_RECOVERY_DELTAS)
     return parent
 
 
