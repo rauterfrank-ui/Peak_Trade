@@ -20,7 +20,7 @@ def proof():
     return old.proof.__wrapped__()
 
 
-def source(patch, proof, series):
+def source(patch, proof, series, **criteria):
     # Separate tapes and run identities per comparison, same original policy.
     def key(x):
         return (
@@ -47,12 +47,45 @@ def source(patch, proof, series):
     patch.setattr(independent.paper, "build", books)
     run.shadow()
     run.account()
+    # One independent Paper outcome per disposable trial. Set its criteria on
+    # both requests before registration, never by editing a sealed result.
+    register = independent.reg.Trial.register
+
+    def single_pair(trial, previous=None):
+        trial.r["expires_ns"] = 900 * NS
+        limits = dict(
+            independent_sessions=1, effective_sample_size="1", independent_expiry=900 * NS
+        )
+        for key, value in (limits | criteria).items():
+            trial.r["criteria"][key]["value"] = value
+        return register(trial, previous)
+
+    patch.setattr(independent.reg.Trial, "register", single_pair)
     run.freeze()
     run.shadow(4)
     run.account(5)
     a, b = [old.previous.observe(run.routes[k], proof) for k in (2, 5)]
     plan, receipt = old.previous.independent(a, b)
-    receipt["status"] = "CONFIRMED"
+    controls = run.orders["5"]["body"]["request"]["criteria"]
+    state = run.state["body"]
+    plan["registration"] = digest(
+        dict(orders=state["orders"], model=run.spec["model"], criteria=controls)
+    )
+    receipt.update(loaded=deepcopy(plan), plan=digest(plan), status="CONFIRMED")
+    for field, key in (
+        ("uncertainty", "uncertainty_method"),
+        ("boundary", "decision_boundary"),
+        ("stopping", "independent_stopping_rule"),
+    ):
+        receipt[field] = dict(
+            method=controls[key]["value"], evidence=digest([series, field]), status="PASS"
+        )
+    receipt["uncertainty"]["effective_sample_size"] = "1"
+    methods = {
+        "risk": "risk_acceptance",
+        "costs": "cost_stress",
+        "multiple_testing": "multiplicity_correction",
+    }
     verdict = old.previous.verdict(a, b, plan, receipt)
     pair = sealed(run.spec["pair"])
     portfolio = portfolios.run(*portfolios.inputs())
@@ -60,6 +93,7 @@ def source(patch, proof, series):
         k: sealed(
             dict(
                 domain=k,
+                criterion=controls[methods[k]]["value"] if k in methods else None,
                 pair=pair["sha256"],
                 measurement=b["body"]["source"],
                 validation=verdict["sha256"],
@@ -87,6 +121,7 @@ def source(patch, proof, series):
             checks=independent.pins(checks),
         ),
         study=run.state,
+        registrations=run.orders,
         returns=run.evidence,
         portfolio=portfolio,
         pins=dict(
