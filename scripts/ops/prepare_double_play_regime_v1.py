@@ -10,6 +10,38 @@ from src.experiments import double_play_regime_v1 as study
 from src.experiments.double_play_regime_v1 import digest, require, sealed, regimes
 
 
+# Only this sealed Step 19 predates the I24 analysis and contract.
+# Its source hashes are reproducible at 73f133cf8. Never issue a new
+# report with these historical hashes.
+STEP19 = "a47040262d3ae9d17badd788403a63f2d3880a3689fd53e0494da38aeacc80ca"
+ORIGINAL = {
+    "reader": "bf71c192a8a557bf02de6baac87fd9f0f940bce0c40b4c28e63982a58cca457a",
+    "analysis": "2a649598e44d7bfc1814c6a22e3acbed845745cb8fdfbb5955cde8af75d1db3b",
+    "contract": "d11f78be013a8041dc5c8dc3577a1b742cbbffee95bdfd7949ea88e19a57b818",
+}
+
+
+def sources():
+    return {
+        key: sha256(Path(path).read_bytes()).hexdigest()
+        for key, path in (
+            ("reader", __file__),
+            ("analysis", study.__file__),
+            ("contract", regimes.__file__),
+        )
+    }
+
+
+def verify_replay(old, current, anchor):
+    """Compare every field, including the complete source map and boolean types."""
+    require(digest(old) == anchor, "REPORT")
+    expected = old
+    if anchor == STEP19:
+        require(all(old["source"].get(k) == v for k, v in ORIGINAL.items()), "ORIGINAL")
+        expected = dict(old, source={**old["source"], **sources()})
+    require(digest(expected) == digest(current), "READBACK")
+
+
 def load(path, anchor, plain=False):
     data = path.read_bytes()
     require(sha256(data).hexdigest() == anchor, "ARCHIVE")
@@ -21,7 +53,8 @@ def report(path, anchor):
         record = json.load(f)
     body = record["body"]
     require(
-        record["sha256"] == anchor == digest(body)
+        set(record) == {"body", "sha256"}
+        and record["sha256"] == anchor == digest(body)
         and body["authority"] == "NONE"
         and body["productive_apply_authorized"] is False,
         "REPORT",
@@ -71,9 +104,7 @@ def prepare(args):
             archive=source["archive"],
             opening=seven["evidence06"],
             steps=nine["sources"],
-            reader=sha256(Path(__file__).read_bytes()).hexdigest(),
-            analysis=sha256(Path(study.__file__).read_bytes()).hexdigest(),
-            contract=sha256(Path(regimes.__file__).read_bytes()).hexdigest(),
+            **sources(),
         ),
         mapping=regimes.MAPPING_MODE_SEPARATION,
         research_labels=dict.fromkeys(regimes.REQUIRED_REGIME_FAMILIES),
@@ -85,8 +116,14 @@ def prepare(args):
         independent_reference="MISSING",
     )
     if args.verify:
-        require(digest(report(args.verify, args.trusted_regime)) == digest(body), "READBACK")
-        return dict(status="REGIME_VERIFIED", sha256=digest(body), authority="NONE")
+        archive = report(args.verify, args.trusted_regime)
+        verify_replay(archive, body, args.trusted_regime)
+        return dict(
+            status="REGIME_VERIFIED",
+            sha256=args.trusted_regime,
+            replay_sha256=digest(body),
+            authority="NONE",
+        )
     return sealed(body)
 
 

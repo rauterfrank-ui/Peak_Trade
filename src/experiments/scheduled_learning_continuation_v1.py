@@ -681,6 +681,27 @@ def _proposal(search):
 
 
 def optimization_review(run, bound, result, packets, verdict):
+    return _optimization_review(run, bound, result, packets, verdict, historical=False)
+
+
+def archived_optimization_review_v1(run, bound, result, packets, verdict):
+    """Read-only comparison of the original routed searches before SL12 retained inputs."""
+    revision = bound["identity"]["fields"]["git_sha"]
+    _require(
+        revision
+        in {
+            "4613879321274e225bcba18a06444edc737151d6",
+            "e34039a59dd103eebd94be3963ad400326d7dfef",
+            "e876eb0ac77b9371223e46152a2f76734e7daa9f",
+        }
+        and result["request_digest"] == digest_v1(bound)
+        and result["authority"] == bound["authority"] == "NONE",
+        "OPT_ARCHIVE",
+    )
+    return _optimization_review(run, bound, result, packets, verdict, historical=True)
+
+
+def _optimization_review(run, bound, result, packets, verdict, *, historical):
     """Reconstruct bounded search choices without executing another experiment.
 
     Replay the actual choice and a no-Meta control. Experiment memory, previous
@@ -777,11 +798,15 @@ def optimization_review(run, bound, result, packets, verdict):
         )
 
         def replay(spec):
-            return canonical_record_payload_v1(
-                cycle.build_canonical_advanced_search_v1(
-                    spec, archived_experiment_artifacts=used or None
-                )
+            rebuilt = cycle.build_canonical_advanced_search_v1(
+                spec, archived_experiment_artifacts=used or None
             )
+            if historical:
+                from src.experiments.double_play_meta_loops_v1 import archived_search_view_v1
+
+                _require("search_inputs" not in search, "OPT_ARCHIVE_SCHEMA")
+                return archived_search_view_v1(rebuilt, search)
+            return canonical_record_payload_v1(rebuilt)
 
         control = replay(base)
         meta = feedback["meta_input_binding"]["meta_learning_record"] if feedback else None
@@ -816,7 +841,7 @@ def optimization_review(run, bound, result, packets, verdict):
             if signals
             else control
         )
-        _require(actual == search, "OPT_SEARCH_REPLAY")
+        _require(digest_v1(actual) == digest_v1(search), "OPT_SEARCH_REPLAY")
         selected, neutral = _proposal(actual), _proposal(control)
         _require(bool(selected) == bool(artifact), "OPT_ARTIFACT")
         if selected:

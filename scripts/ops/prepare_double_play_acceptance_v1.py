@@ -21,6 +21,9 @@ from src.experiments.double_play_comparison_lock_v1 import digest, read, sealed
 ROOT = Path(__file__).resolve().parents[2]
 DESKTOP = "b15ce827dd992551acdfedfa2f8d48a57f261132"
 PLAN = "0a57c24969be803e148da92844f7c59d06a7c7e6c9bb41fe016e651d4fa745d5"
+I15_PACKET = "ce2907a919318f7275c5dde218c3d94ee40cfb54ae8b324fb333495d9141a234"
+I15_REVISION = "30a0354581fd14666e6c6c9b2aad8e9722525359"
+I22_REVISION = "3800bbd6ad49f13ba2cb788637d7336e86eff184"
 HISTORY = "3f4fdbafc337716d8228edd45aba113564de9d83a452307760d2f6c0070c1dca"
 PINS = {
     "I01": "d7ec0d09df7a7bc946fdf6884bc18b9b2cd74bd29770ce806f3c21120f732074",
@@ -31,7 +34,7 @@ PINS = {
     "I11": "d89d6a8a54f0bd62801fbe14e260910d8948b2a223138ca6628d30bb6eaa71c1",
     "I12": recovery.PINS["I12"],
     "I13": recovery.PINS["I13"],
-    "I14": "cf7b62cf394b7382efb066e727f6ced7d509029d564e1fc43084e79a5ef14aa0",
+    "I14": recovery.I14_PACKET,
 }
 FILES = {
     "I02": "tests/experiments/test_offline_learning_permissions_v1.py",
@@ -158,7 +161,13 @@ def code():
         "docs/ops/specs/SLOT_FIXED_VALUE_AUDIT_I04_V1.md",
     ]:
         raw = checked(ROOT / path)
-        require(blob(study.BASE, path) == raw, "CODE_DRIFT")
+        # I21/I22 changed how the negative control reseals a challenger.
+        # Its current bytes are checked separately from the I15 test evidence.
+        require(
+            blob(study.BASE, path) == raw
+            or (path == FILES["I02"] and blob(I22_REVISION, path) == raw),
+            "CODE_DRIFT",
+        )
         result[path] = sha(raw)
     for path in (Path(__file__), Path(study.__file__)):
         result[str(path.relative_to(ROOT))] = sha(checked(path))
@@ -289,7 +298,7 @@ def prepare(archive, desktop, blueprint, handover, *, tests):
         (p,) = [p for p in archive.glob(key + "-*.json*") if "Einzel" not in p.name]
         packets[key] = unpack(checked(p))
     items = study.links(docs, packets, PINS)
-    require(recovery.prepare(archive) == packets["I14"], "REFERENCE")
+    recovery.verify_reference(packets["I14"], recovery.prepare(archive))
     proofs, examples = study.reproduce(report, docs, items["I09"], items["I11"], items["I14"])
     robustness = study.robustness(report, items["I10"], docs)
     master = study.master(report["master"], plan.decode().splitlines(), tests, rev)
@@ -350,6 +359,34 @@ def prepare(archive, desktop, blueprint, handover, *, tests):
     )
 
 
+def verify_saved(saved, report, *, trusted):
+    """Check I15 at its own revision, then compare the entire rebuilt result."""
+    if trusted != I15_PACKET:
+        return study.verify(saved, report, trusted=trusted)
+    archived = read(saved, I15_PACKET)
+    body = report["body"]
+    require(digest(report) == digest(sealed(body)), "REPLAY_SEAL")
+    paths = (FILES["I02"], str(Path(__file__).relative_to(ROOT)))
+    original = {path: sha(blob(I15_REVISION, path)) for path in paths}
+    require(all(archived["code"][p] == original[p] for p in paths), "SOURCE")
+    # Keep both generations attributable. No changes to the historical tests,
+    # rights, results, other source hashes or reviewer fields are admissible.
+    current = code()
+    require(body["code"] == current, "DRIFT")
+    expected = sealed(dict(body, code={**current, **original}))
+    result = study.verify(saved, expected, trusted=trusted)
+    return dict(
+        result,
+        replay_sha256=report["sha256"],
+        original_revision=I15_REVISION,
+        source_changes={
+            p: dict(historical=original[p], current=current[p])
+            for p in paths
+            if original[p] != current[p]
+        },
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
@@ -388,7 +425,9 @@ def main():
         args.handover.resolve(strict=True),
         tests=cases,
     )
-    result = study.verify(saved, report, trusted=args.trusted) if saved is not None else report
+    result = verify_saved(saved, report, trusted=args.trusted) if saved is not None else report
+    if saved is not None:
+        result["controls_executed"] = args.reproduce
     if args.case:
         result = report["body"]["examples"][args.case]
     print(json.dumps(result, sort_keys=True, allow_nan=False, separators=(",", ":")))

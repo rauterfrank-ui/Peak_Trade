@@ -69,11 +69,58 @@ def _created_at_key(value: str) -> tuple[str, str]:
     return whole, fraction.ljust(9, "0")
 
 
+def _measured_reference(search, loop, request):
+    """Recognize the single registered synthetic GVEF vector before SL04/SL12.
+
+    The archive 7735bcf7... uses experiment identity for both parents.
+    Bind both complete documents, never a self-declared version or a label.
+    This is only a provenance read. Current search and loop validators, and
+    the exclusion of test-mode evidence at Meta intake, remain strict.
+    """
+    if (
+        "search_inputs" in search
+        or not isinstance(search.get("search_space"), Mapping)
+        or search["search_space"].get("search_space_id") != "native.session.v1"
+    ):
+        return False
+    if (
+        compute_content_sha256([search, loop])
+        != "d15fbcd8c72120d3a6b7e9db8ed79486081a9bd1cdb65d890e6cdca089016554"
+    ):
+        return False
+    from src.experiments.canonical_failure_memory_v1 import (
+        validate_canonical_failure_memory_record_v1,
+    )
+    from src.experiments.canonical_reality_gap_store_v1 import (
+        validate_canonical_reality_gap_record_v1,
+    )
+
+    if request.late_gaps or request.late_failures:
+        raise ResearchResultMetaBindingError("REFERENCE_EXTENSION")
+    memory = loop["experiment_record"]
+    (failure,) = loop["failure_records"]
+    gap = loop["reality_gap_record"]
+    validate_canonical_failure_memory_record_v1(failure)
+    validate_canonical_reality_gap_record_v1(gap)
+    reference = dict(
+        kind="EXPERIMENT_RECORD",
+        ref=memory["experiment_id"],
+        digest=memory["experiment_identity"]["identity_digest"],
+    )
+    for item in (failure, gap):
+        _require_equal(item["evidence_refs"], [reference], "reference.parent")
+        _require_equal(
+            item["experiment_identity"], memory["experiment_identity"], "reference.identity"
+        )
+    return True
+
+
 def _bind_unit(request: ResearchResultMetaInputV1):
     search = canonical_record_payload_v1(request.search_record)
     loop = canonical_record_payload_v1(request.research_loop_record)
-    validate_canonical_advanced_search_v1(search)
-    validate_canonical_automated_offline_research_loop_v1(loop)
+    if not _measured_reference(search, loop, request):
+        validate_canonical_advanced_search_v1(search)
+        validate_canonical_automated_offline_research_loop_v1(loop)
     if _created_at_key(search["created_at"]) > _created_at_key(loop["created_at"]):
         raise ResearchResultMetaBindingError("SEARCH_AFTER_RESEARCH_EVIDENCE")
     if "search_inputs" in search:

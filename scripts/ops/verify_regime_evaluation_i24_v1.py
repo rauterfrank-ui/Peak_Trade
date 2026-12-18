@@ -13,26 +13,10 @@ from src.experiments.canonical_research_prepared_execution_v1 import digest_v1, 
 from src.experiments.double_play_regime_v1 import digest, sealed, regimes
 from src.experiments.high_vol_research_followup_v1 import recurring_high_vol
 
-# The old external digest includes the analysis and contract files as they were on I23.
-ORIGINAL = {
-    "analysis": "2a649598e44d7bfc1814c6a22e3acbed845745cb8fdfbb5955cde8af75d1db3b",
-    "contract": "d11f78be013a8041dc5c8dc3577a1b742cbbffee95bdfd7949ea88e19a57b818",
-}
-
 
 def require(ok, name):
     if not ok:
         raise ValueError("I24_" + name)
-
-
-def same_results(old, current):
-    for field, sha in ORIGINAL.items():
-        require(old["source"][field] == sha, "ORIGINAL")
-
-    def evidence(body):
-        return dict(body, source={k: v for k, v in body["source"].items() if k not in ORIGINAL})
-
-    require(digest(evidence(old)) == digest(evidence(current)), "REPLAY")
 
 
 def verify_case(session, row, history):
@@ -146,7 +130,7 @@ def audit(archive):
     old = paper.report(args.regimes, args.trusted_regime)
     args.verify = None
     current = paper.prepare(args)
-    same_results(old, current["body"])
+    paper.verify_replay(old, current["body"], args.trusted_regime)
     cases = {}
     sessions = []
     for session in current["body"]["sessions"]:

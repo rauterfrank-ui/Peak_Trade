@@ -311,12 +311,20 @@ def test_paper_clock_and_boolean_switch_are_exact():
         paper.decision(dict(r, L10_reset=1), paper.before(r))
 
 
-def test_historical_reader_allows_only_separate_code_provenance():
-    old = dict(source=dict(audit.ORIGINAL, reader="original"), sessions=[1])
-    fresh = dict(old, source=dict(old["source"], contract="current"))
-    audit.same_results(old, fresh)
-    with pytest.raises(ValueError, match="REPLAY"):
-        audit.same_results(old, dict(fresh, sessions=[2]))
+def test_historical_reader_allows_only_separate_code_provenance(monkeypatch):
+    old = dict(source=dict(audit.paper.ORIGINAL, archive="original"), sessions=[1])
+    pin = audit.digest(old)
+    monkeypatch.setattr(audit.paper, "STEP19", pin)
+    fresh = dict(old, source=dict(audit.paper.sources(), archive="original"))
+    audit.paper.verify_replay(old, fresh, pin)
+    for altered in (
+        dict(fresh, sessions=[2]),
+        dict(fresh, sessions=[True]),
+        dict(fresh, source=dict(fresh["source"], archive="other")),
+        dict(fresh, source=dict(fresh["source"], contract="unknown")),
+    ):
+        with pytest.raises(ValueError, match="READBACK"):
+            audit.paper.verify_replay(old, altered, pin)
 
 
 @pytest.mark.parametrize("bad", ["duplicate", "backward", "boolean", "float"])

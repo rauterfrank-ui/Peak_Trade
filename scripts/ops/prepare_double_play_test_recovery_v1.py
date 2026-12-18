@@ -23,6 +23,10 @@ PINS = {
     "I13": "6a64fdf8454e420600d1d95bc3c06a7815e98ea1b5550d6cf0cf78131e11b4b4",
 }
 ROOT = Path(__file__).resolve().parents[2]
+I14_PACKET = "cf7b62cf394b7382efb066e727f6ced7d509029d564e1fc43084e79a5ef14aa0"
+PORTFOLIO = "src.experiments.double_play_synchronized_portfolio_v1"
+I13_PORTFOLIO = "e9ad6b5e9570f8ef950ab4afd9dc68596feef1dbd2b9c1599cd768840eb2f8c8"
+I25_PORTFOLIO = "e413a7eefab0d752ef42ba16f4374b89547e6cfa02895d6836928c8e404376e6"
 
 
 def sources(record, anchor):
@@ -231,6 +235,19 @@ def prepare(root):
     )
 
 
+def verify_reference(packet, replay):
+    """I25 changed the portfolio code fingerprint, not the I14 reference decision."""
+    require(set(packet) == {"body", "sha256"}, "PACKET")
+    anchor = packet["sha256"]
+    body = read(packet, anchor)
+    expected = body
+    if anchor == I14_PACKET and replay["sha256"] != anchor:
+        require(body["versions"][PORTFOLIO] == I13_PORTFOLIO, "PORTFOLIO_SOURCE")
+        expected = dict(body, versions={**body["versions"], PORTFOLIO: I25_PORTFOLIO})
+    require(digest(sealed(expected)) == digest(replay), "REFERENCE")
+    return dict(verified=anchor, replay_sha256=replay["sha256"], authority="NONE")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
@@ -238,7 +255,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     report = prepare(args.archive.resolve(strict=True))
     if args.verify:
-        read(json.loads(args.verify.read_bytes()), report["sha256"])
-        print(json.dumps(dict(verified=report["sha256"])))
+        raw = args.verify.read_bytes()
+        saved = json.loads(gzip.decompress(raw) if raw[:2] == b"\x1f\x8b" else raw)
+        print(json.dumps(verify_reference(saved, report)))
     else:
         print(json.dumps(report, sort_keys=True, allow_nan=False, separators=(",", ":")))

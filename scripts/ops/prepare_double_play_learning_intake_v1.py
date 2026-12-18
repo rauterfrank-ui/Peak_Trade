@@ -21,7 +21,7 @@ from src.experiments.double_play_learning_intake_v1 import digest, read, require
 
 AUDIT = "d39d51816d53e4cf9f48169ba6095491dc4094dd06521f3551e14d8505c9f0bb"
 DIAGNOSTICS = "4d9a3be5a0723d5ce1eff8e69927a8b62169e39dc9d1c9f462ae86d390c8ef68"
-FEEDBACK = "3b10a7099108652056b900c69640764a697fec6687e499f5652c9fb922a7e580"
+FEEDBACK = step21.STEP21
 PREFLIGHT = "fc7c59514419512cb88c01e91b705a32852a3bd6d42f85e8b6d46c7bea53a1c7"
 
 
@@ -50,7 +50,7 @@ def sources(root):
         trusted_portfolio=source["portfolio"],
         verify=None,
     )
-    require(read(step21.prepare(args), FEEDBACK) == saved, "RETURN")
+    step21.verify_replay(saved, step21.prepare(args)["body"], FEEDBACK)
     preflight = read(json.loads(_file(root, "22").read_bytes()), PREFLIGHT)
     require(read(step22.preflight(saved, FEEDBACK), PREFLIGHT) == preflight, "PREFLIGHT")
     parents = source["parents"]

@@ -23,7 +23,7 @@ from src.experiments.canonical_native_research_session_v1 import NativeResearchE
 from src.experiments.canonical_research_prepared_execution_v1 import read_v1, digest_v1 as digest
 from src.experiments.double_play_memory_report_v1 import require
 from src.experiments.scheduled_core_learning_v1 import read_core_observation
-from src.experiments.scheduled_learning_continuation_v1 import optimization_review
+from src.experiments.scheduled_learning_continuation_v1 import archived_optimization_review_v1
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -252,7 +252,7 @@ def _records(session, link, trials, events):
             and original["domain_receipt"] == ref["gvef"]["domain_receipt_id"]
             and original["plan_id"] == verdict["plan"]
             and original["action"] == decision["action"]
-            and digest(optimization_review(run, bound, result, packets, original))
+            and digest(archived_optimization_review_v1(run, bound, result, packets, original))
             == digest(chain["optimization_review"]),
             "OPT_REPLAY",
         )

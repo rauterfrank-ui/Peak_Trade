@@ -26,6 +26,7 @@ from src.research import (
 
 REVISION = "d67355a6ed21d0d16a7e4d25c55bdc5a9a5c1a36"
 ROOT = Path(__file__).resolve().parents[2]
+I10_PACKET = "3f696968d7a8dab4616c5042fcda053367b3c9fb8a73b3172cd0117ecc6c2a5e"
 
 
 def require(ok, reason):
@@ -106,13 +107,17 @@ def rebuild(a):
     )
     prior = robust.prior
     with gzip.open(a.comparison) as f:
-        plan, m = prior.prior.verify_inputs(
-            json.loads(a.plan.read_bytes()),
-            json.load(f),
-            a.trusted_seal,
-            a.trusted_comparison,
-            time_ns(),
-        )
+        comparison = json.load(f)
+    # Authenticate the original before constructing a temporary source view.
+    # The Step 16 protocol independently checks the old Git blob and today's file.
+    m = read(comparison, a.trusted_comparison)
+    path = "scripts/ops/prepare_double_play_memory_report_v1.py"
+    if path in drift:
+        require(drift[path]["historical"] == m["sources"][path], "MEMORY_SOURCE")
+        comparison = sealed(dict(m, sources={**m["sources"], path: drift[path]["current"]}))
+    plan, _ = prior.prior.verify_inputs(
+        json.loads(a.plan.read_bytes()), comparison, a.trusted_seal, comparison["sha256"], time_ns()
+    )
     pred = robust.pinned(a.forecast, a.trusted_forecast)
     paths15 = robust.pinned(a.paths, a.trusted_paths)
     spec = prior.specification(a, plan, m)
@@ -137,7 +142,9 @@ def rebuild(a):
     trace = judge.plans.reopening.read_assignment(
         assignment, verified_sessions=assignment["body"]["sessions"], archive_sha256=m["archive"]
     )
-    context = read(regime.prepare(SimpleNamespace(**dict(vars(a), verify=None))), a.trusted_regime)
+    context = regime.report(a.regimes, a.trusted_regime)
+    replay = regime.prepare(SimpleNamespace(**dict(vars(a), verify=None)))
+    regime.verify_replay(context, replay["body"], a.trusted_regime)
     sessions = []
     for group in zip(
         *(s["sessions"] for s in (seven, eight, nine, m, pred)),
@@ -390,6 +397,19 @@ def prepare(root):
     )
 
 
+def verify_saved(saved, replay, args):
+    """The original I10 records drift against Step 16 as of I10, not today."""
+    anchor = saved["sha256"]
+    require(set(saved) == {"body", "sha256"}, "PACKET")
+    audit.read_learning(saved, anchor)
+    expected = saved
+    if anchor == I10_PACKET:
+        # Derive the entire drift map independently from the sealed source list.
+        updates = protocol(args, robust.pinned(args.verify, args.trusted_robustness))
+        expected = sealed(dict(saved["body"], source_changes=updates))
+    require(digest(expected) == digest(replay), "ARCHIVE")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
@@ -399,13 +419,13 @@ def main():
     if args.verify:
         with gzip.open(args.verify) as f:
             saved = json.load(f)
-            require(digest(saved) == digest(packet), "ARCHIVE")
-            audit.read_learning(saved, packet["sha256"])
+            verify_saved(saved, packet, paths(args.archive.resolve()))
         print(
             json.dumps(
                 dict(
                     status="REPRODUCED",
-                    sha256=packet["sha256"],
+                    sha256=saved["sha256"],
+                    replay_sha256=packet["sha256"],
                     ehlers=packet["body"]["ehlers"]["status"],
                 )
             )

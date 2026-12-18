@@ -1787,6 +1787,11 @@
       "sha256": "073664b39d07a27c64d4e7d498f5e4949c8f0d5f405ccba34b50686450bdfdcb"
     },
     {
+      "path": "docs/ops/specs/HISTORICAL_LEARNING_I29_V1.md",
+      "before_sha256": null,
+      "sha256": "c856505adac6ce44045a7c8529f88ece30e3de8bf597fc27af59f90ae3d97608"
+    },
+    {
       "path": "docs/ops/specs/INDEPENDENT_MARKET_OBSERVATION_V1.md",
       "before_sha256": "e456cd964b14eaba50c8c9d3ecb35e930eaf877a4cf369aa4036b3698d510092",
       "sha256": "7bbe44fcc56ae66766d84804b2f6edd184e5ec0a8808d90e3d3f0ee04f664b7f"
@@ -1919,7 +1924,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "5d2961af0619c282b5744b5f40f0f4081cd056369e99dea3242c1df24ddce99d"
+      "sha256": "a3eb6ea3a1625676bbd9c48c3f849fe390d7500db0564084ae7c8837ab15227c"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2724,7 +2729,7 @@
     {
       "path": "scripts/ops/prepare_double_play_acceptance_v1.py",
       "before_sha256": null,
-      "sha256": "c0435ce9ecd60075ab348c3e47f25ccf4b21f91e5eef1d2dcc71a966cafe6791"
+      "sha256": "876fd698dc37c64e78e40ac749f5cfc04b2159b466d50d1bd1de8da470a543a3"
     },
     {
       "path": "scripts/ops/prepare_double_play_challenger_v1.py",
@@ -2764,7 +2769,7 @@
     {
       "path": "scripts/ops/prepare_double_play_feedback_v1.py",
       "before_sha256": null,
-      "sha256": "66cfec0f8f0b81063960715ed1e61c9d60440fa04b798dd7471b1f464a08013c"
+      "sha256": "54163ab094217c8c9e114517e7481f2ccbc721633350186904c3af35d8565a57"
     },
     {
       "path": "scripts/ops/prepare_double_play_final_audit_v1.py",
@@ -2799,7 +2804,7 @@
     {
       "path": "scripts/ops/prepare_double_play_learning_intake_v1.py",
       "before_sha256": null,
-      "sha256": "5388014b49b285f42a5d71cc56d3643941c3009a76006e0974fa4df23b6bdb50"
+      "sha256": "37426ba4868d069679b06f13da43a4468baf54554c4286b166126bb54df72f12"
     },
     {
       "path": "scripts/ops/prepare_double_play_market_flow_v1.py",
@@ -2814,7 +2819,7 @@
     {
       "path": "scripts/ops/prepare_double_play_memory_report_v1.py",
       "before_sha256": null,
-      "sha256": "8038ff4377f232c5f96c9ccfebee3091126a07a33f964d6cf55d901844356c02"
+      "sha256": "4c4c1f8bdcabc925b4473a57c085828156334b480d15616c411540f02751b20b"
     },
     {
       "path": "scripts/ops/prepare_double_play_meta_loops_v1.py",
@@ -2884,7 +2889,7 @@
     {
       "path": "scripts/ops/prepare_double_play_regime_v1.py",
       "before_sha256": null,
-      "sha256": "bf71c192a8a557bf02de6baac87fd9f0f940bce0c40b4c28e63982a58cca457a"
+      "sha256": "c8f0b587e9320cbad8561052b5f205220642826fb27d7d90ce8af8f11399f638"
     },
     {
       "path": "scripts/ops/prepare_double_play_reopening_v1.py",
@@ -2894,7 +2899,7 @@
     {
       "path": "scripts/ops/prepare_double_play_robustness_review_v1.py",
       "before_sha256": null,
-      "sha256": "3f7da3e36bd86b79ec476a11a1f6639a9fde8b9539382590e2f6df9171264351"
+      "sha256": "79e48fa15286cae43bd64ad50310c10c9e0f9d674d258c462d19ffcdde100642"
     },
     {
       "path": "scripts/ops/prepare_double_play_robustness_v1.py",
@@ -2934,7 +2939,7 @@
     {
       "path": "scripts/ops/prepare_double_play_test_recovery_v1.py",
       "before_sha256": null,
-      "sha256": "a4a355ff38cafea39a3b8a356bb2592168a9cf03ed640b5eaf174f1c24cc7195"
+      "sha256": "0c17f8707d8448bbdd7acd9f3d166c1fda2f70118197abcdd975cf84ad4c9693"
     },
     {
       "path": "scripts/ops/prepare_double_play_test_reference_v1.py",
@@ -3567,6 +3572,11 @@
       "sha256": "72cf9632e4442af5496a414dbb20e58a423c10bf1374a1d7b5fa8a53e7bfba08"
     },
     {
+      "path": "scripts/ops/verify_historical_learning_i29_v1.py",
+      "before_sha256": null,
+      "sha256": "4bc174466ec97d3457e256f9453c98fda764daa1de952c47aae020c9d59c87cf"
+    },
+    {
       "path": "scripts/ops/verify_meta_learning_i27_v1.py",
       "before_sha256": null,
       "sha256": "2c43be874da21c99c35390b748056578a469ee3a834d81115964899d8fb6e6b5"
@@ -3589,7 +3599,7 @@
     {
       "path": "scripts/ops/verify_regime_evaluation_i24_v1.py",
       "before_sha256": null,
-      "sha256": "3ae04564a375d475c0f75581940c6039e0116c99f2fe5e730d400f2177ad92df"
+      "sha256": "76d0d0e49a54ddcad48dd7e949b445fc7817113e9056652b7e5b67751d99f026"
     },
     {
       "path": "scripts/ops/verify_shadow_restart_replay_v1.py",
@@ -3899,7 +3909,7 @@
     {
       "path": "src/experiments/canonical_research_result_to_meta_input_v1.py",
       "before_sha256": "26e183dbb85a23a9e93077c828a4913240df4cb9ce50693082bcfc9ed13da67b",
-      "sha256": "d7b49e2f338cbde5dde2d5b8497b08bb67d6dc92eb91a2b36a92a351c754abbc"
+      "sha256": "a8dd47d1579f0b92d88ef2f0145a037f6ca823c51fe552468a3b6e64a3503cf3"
     },
     {
       "path": "src/experiments/canonical_robustness_suite_v1.py",
@@ -4259,7 +4269,7 @@
     {
       "path": "src/experiments/scheduled_learning_continuation_v1.py",
       "before_sha256": null,
-      "sha256": "698836c2f4e9096c7019e2a7e875eac37a27895175630bef33459aba4f9a0661"
+      "sha256": "0e835bc5701878bf70978455d75b8ef3d55b19a6ebab4724740a7cb206ae095b"
     },
     {
       "path": "src/experiments/scheduled_learning_cycle_v1.py",
@@ -7689,7 +7699,7 @@
     {
       "path": "tests/experiments/test_regime_evaluation_i24_v1.py",
       "before_sha256": null,
-      "sha256": "21a7acd9f853a5fba6ddce0b14b6b5c50d5ae8fd6f6d2d402f3317b96faef015"
+      "sha256": "462c842ce812b313394bff31a2df214be80a6069736e05c246921b6b16cdf962"
     },
     {
       "path": "tests/experiments/test_representation_adaptation_decision_integrity_v1.py",
@@ -9475,6 +9485,11 @@
       "path": "tests/ops/test_hardening_v2_scope_direction_overlay_generator_inert_v1.py",
       "before_sha256": "faec3d6de490869aa8da19d712dfa6f664c8a0d7b518c54959cf779581cc58b1",
       "sha256": "aeba8967c6a6358a875140ef051882a678c5b8b3653cc2629a6ac367293dc8b5"
+    },
+    {
+      "path": "tests/ops/test_historical_learning_i29_v1.py",
+      "before_sha256": null,
+      "sha256": "ab0a0befa87e5de102316c580e10a3c896207112876ef63fb5b85ec9be0984d0"
     },
     {
       "path": "tests/ops/test_i17_recorded_mark_basis_readback_v1.py",
