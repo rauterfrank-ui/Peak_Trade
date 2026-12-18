@@ -1924,7 +1924,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "a3eb6ea3a1625676bbd9c48c3f849fe390d7500db0564084ae7c8837ab15227c"
+      "sha256": "57d714f1e1cd5bcd339fb591bf54777fc452d5b29e4185ef0247bea99e1fa438"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2035,6 +2035,11 @@
       "path": "docs/ops/specs/SELF_LEARNING_M6_META_LEARNING_INGEST_AND_EVIDENCE_NORMATIVE_V1.md",
       "before_sha256": "5a45612b388e887686103bb766de27877323a0a793f04237edf9871890d3e452",
       "sha256": "d83b25e4b3749507018df6d962f2390fec59d8b0785bc7d6406ed0bc58db8a4e"
+    },
+    {
+      "path": "docs/ops/specs/SHADOW_FEEDBACK_I30_V1.md",
+      "before_sha256": null,
+      "sha256": "6c57034c24d8c823d783a017775046aa7659b63502e857ef3b10bc005caed1c6"
     },
     {
       "path": "docs/ops/specs/SHADOW_SLOT1_WS_V1.md",
@@ -3319,7 +3324,7 @@
     {
       "path": "scripts/ops/scheduled_shadow_forecast_v1.py",
       "before_sha256": null,
-      "sha256": "2ca9cfb432748221bbd0213292bb8bdda7b86e83fe1ec88af3de2205dcc5e62a"
+      "sha256": "f2555aeec2d45ee1672248af71a88ef0192564fc47928b3df5bb8b93e488b895"
     },
     {
       "path": "scripts/ops/scheduled_test_slots_v1/__init__.py",
@@ -3600,6 +3605,11 @@
       "path": "scripts/ops/verify_regime_evaluation_i24_v1.py",
       "before_sha256": null,
       "sha256": "76d0d0e49a54ddcad48dd7e949b445fc7817113e9056652b7e5b67751d99f026"
+    },
+    {
+      "path": "scripts/ops/verify_shadow_feedback_i30_v1.py",
+      "before_sha256": null,
+      "sha256": "e9dc711961dd013a8cbf7ca941c1705800db2b8987a36ea49b8621579399a943"
     },
     {
       "path": "scripts/ops/verify_shadow_restart_replay_v1.py",
@@ -4304,7 +4314,7 @@
     {
       "path": "src/experiments/scheduled_shadow_original_v1.py",
       "before_sha256": null,
-      "sha256": "c60ea55802d6927fcacc331feddb4415d954fbe1194b27050ec8926136ab42fe"
+      "sha256": "07a125ce8923295f3aa6663e77f3cab335ca13bc4e5b0462cd7cb06e7338e46d"
     },
     {
       "path": "src/experiments/scheduled_spread_gap_v1.py",
@@ -10124,7 +10134,7 @@
     {
       "path": "tests/ops/test_scheduled_shadow_original_v1.py",
       "before_sha256": null,
-      "sha256": "78944e1d1c35b0d1122580eb8a7a5c75c29be45028e1111a89e64faf000bfba2"
+      "sha256": "aef26f9aba12d185ceb7ea76183a77d9a04c26f8e992b017b2742d875091c5e7"
     },
     {
       "path": "tests/ops/test_scheduled_spread_gap_v1.py",
