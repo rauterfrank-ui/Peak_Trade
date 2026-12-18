@@ -4796,6 +4796,7 @@
         "src/experiments/double_play_synchronized_portfolio_v1.py": "e413a7eefab0d752ef42ba16f4374b89547e6cfa02895d6836928c8e404376e6",
         "src/experiments/double_play_test_recovery_v1.py": "f6705720391d7d6fd2aac57c6ed1a18e4009db5bf77bc747c377f16eda4c7838",
         "src/experiments/double_play_test_reference_v1.py": "a3490a678d5d325704cd24e9b01665b282e08a2323a74e198cb0f3b79acfaba2",
+        "src/experiments/double_play_window_worker_v1.py": "2faa2159832052c65fa82d4e72a89a5cef0570c9eda91f23db3d2e1c1c0c8ed2",
         "src/experiments/dummy_returns_timeline.py": "f5728c45a180a67b41c04abda244ecf0160b333ce6953179f196f09d6b4f5acc",
         "src/experiments/eg_i82_end_to_end_live_owner_graph_attestation_v1.py": "d73495e19937bbd42a17343667aa20df4cd2f50cd5f22ea6f1a71d6498f9ff49",
         "src/experiments/eg_i82_join_verifier_v1.py": "f514fe2554cf74fba41f1a5d65aa97ed597e1e29c51119e9bc11724742ffa6d0",
