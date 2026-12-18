@@ -1492,6 +1492,11 @@
       "sha256": "92962ff555de1dcaf339d1847a9ff9bfa69a523bb44b139caddedfa8ed03ecdd"
     },
     {
+      "path": "docs/ops/specs/DOUBLE_PLAY_EFFECT_PORTFOLIO_I38_V1.md",
+      "before_sha256": null,
+      "sha256": "757946c90bfc8eaee9fd9373527542dcfdb92dc30d73295314ef2b4cb4820b9f"
+    },
+    {
       "path": "docs/ops/specs/DOUBLE_PLAY_EFFECT_RISK_I37_V1.md",
       "before_sha256": null,
       "sha256": "3c08825eb506f6f58660e30b25cce0798c6a5d58eea506a782970767919de407"
@@ -1959,7 +1964,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "24405106b5987fc8d7c37e2d72b0eb20baa85b178d6db525af5846fba5c8b475"
+      "sha256": "ccb8e6e01a27214d8df236a78dcee54798cbffce1f609a412e8e52e19458444f"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -3629,7 +3634,7 @@
     {
       "path": "scripts/ops/verify_portfolio_learning_i25_v1.py",
       "before_sha256": null,
-      "sha256": "e5bb3e40cf77dd1e2a2274804ef39feab0d314298b547025aaaefaa0d9b5dc11"
+      "sha256": "4e0313413e3f7a373035b5bf713d9bc0c7dc623963d6ac161af73af347b3eaec"
     },
     {
       "path": "scripts/ops/verify_reached_choice_i31_v1.py",
@@ -4020,6 +4025,11 @@
       "path": "src/experiments/double_play_effect_costs_v1.py",
       "before_sha256": null,
       "sha256": "ca815ad57f955978683bedf74153bb6ac27a1edd5cf4a9891380e30412ff649a"
+    },
+    {
+      "path": "src/experiments/double_play_effect_portfolio_v1.py",
+      "before_sha256": null,
+      "sha256": "26b81b3d6d28727db2e54bd47a3aa96823d58b9cbaf3f0a04541f64ec176f1e1"
     },
     {
       "path": "src/experiments/double_play_effect_risk_v1.py",
@@ -9170,6 +9180,11 @@
       "path": "tests/ops/test_double_play_effect_costs_v1.py",
       "before_sha256": null,
       "sha256": "1c5bf2a53b4dd3539dba9f06d3aa5cff082a6e71a223ca2c00357c0d3111f951"
+    },
+    {
+      "path": "tests/ops/test_double_play_effect_portfolio_v1.py",
+      "before_sha256": null,
+      "sha256": "0f8f1b9fbbe22b85d77deb11a25120ce459cca5af9b4a46b2c756679a4824a14"
     },
     {
       "path": "tests/ops/test_double_play_effect_risk_v1.py",
