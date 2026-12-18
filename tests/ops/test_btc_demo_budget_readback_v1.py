@@ -5,7 +5,6 @@ import json
 from pathlib import Path
 from runpy import run_path
 import sqlite3
-import subprocess
 
 import pytest
 
@@ -20,7 +19,8 @@ from src.ops.portfolio_capital_reservation_budget_v1.durable_store_v1 import (
 from tests.ops.test_btc_demo_budget_reconciliation_host_v1 import ACCOUNT, BOUND, owner_host
 
 ROOT = Path(__file__).resolve().parents[2]
-BASE = "f52d52a6e0cd47cbec048adba9e9ff8283f9f693"
+N1_SEAL = "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json"
+BOUNDARY_SEAL = "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json"
 
 
 def test_consumer_reads_original_committed_row_without_a_writer_transition(tmp_path):
@@ -41,23 +41,25 @@ def test_consumer_reads_original_committed_row_without_a_writer_transition(tmp_p
 
 
 def test_sealed_budget_store_policy_and_enforcement_remain_original():
+    # The independent operating boundaries bind the N1 manifest itself.
+    # A writer change and a matching edit to the N1 digest must still fail.
+    scopes = json.loads((ROOT / BOUNDARY_SEAL).read_bytes())["scopes"]
+    raw = (ROOT / N1_SEAL).read_bytes()
+    for scope in ("LIVE", "TEST"):
+        assert hashlib.sha256(raw).hexdigest() == scopes[scope]["files"][N1_SEAL], scope
+    seal = json.loads(raw)
+    assert seal["state"] == "SEALED" and seal["runtime_authorization_effect"] == "NONE"
     for path in (
         "src/ops/portfolio_capital_reservation_budget_v1/contract_v1.py",
         "src/ops/portfolio_capital_reservation_budget_v1/durable_store_v1.py",
         "docs/system_atlas/policy_projection.py",
-        "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
         "scripts/ops/check_n1_double_play_runtime_seal_v1.py",
         ".github/workflows/map_currency_gate_v1.yml",
     ):
-        # Slot 4 updated the separate rotation projection on main in 597b3b0e0.
-        revision = (
-            "597b3b0e0cf27d73e3b0eb704557fa7d41f57b43"
-            if path == "docs/system_atlas/policy_projection.py"
-            else BASE
-        )
-        assert (ROOT / path).read_bytes() == subprocess.check_output(
-            ["git", "show", revision + ":" + path], cwd=ROOT
-        )
+        source = ROOT / path
+        assert source.resolve() == source, path
+        checksum = hashlib.sha256(source.read_bytes()).hexdigest()
+        assert checksum == seal["files"][path] == scopes["LIVE"]["files"][path], path
 
 
 def test_original_policy_bundle_accepts_the_unchanged_original_budget_source():

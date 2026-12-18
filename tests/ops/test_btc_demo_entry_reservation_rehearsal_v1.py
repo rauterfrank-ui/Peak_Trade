@@ -202,19 +202,37 @@ def test_rejected_handoff_creates_no_obligation(scenario, monkeypatch, fault, re
     assert demo.budget.budget_revision_ref_v1() == before
 
 
-def test_bounded_policy_rejects_testnet_host_before_opening_store(tmp_path):
-    with pytest.raises(ValueError, match="SLOT_TEST_BUDGET_REQUIRES_SIMULATED_HOST"):
+@pytest.mark.parametrize(
+    "environment, lane, reason",
+    [
+        ("TESTNET", None, "BTC_TESTNET_BOUNDED_POLICY_REQUIRED"),
+        ("TESTNET", "LANE_2", "BTC_TESTNET_BOUNDED_POLICY_REQUIRED"),
+        ("LIVE", None, "SLOT_TEST_BUDGET_REQUIRES_SIMULATED_HOST"),
+    ],
+)
+def test_bounded_policy_rejects_wrong_scope_before_opening_store(
+    tmp_path, environment, lane, reason
+):
+    policy = financial.policy()
+    if lane is not None:
+        # Isolate lane identity from the five-slot policy's higher aggregate limit.
+        policy = replace(
+            policy, allowed_slot_ids=(lane,), aggregate_reserved_notional_limit=Decimal("25")
+        )
+    policy.validate_v1()
+    root = tmp_path / "budget-owner"
+    with pytest.raises(ValueError, match=f"^{reason}$"):
         financial.PortfolioBudgetHostV1(
-            root=tmp_path / "testnet",
+            root=root,
             private_rest_fetch=None,
             repository_sha="offline",
             session_id="offline",
             expected_account_identity=financial.ACCOUNT,
-            execution_environment="TESTNET",
+            execution_environment=environment,
             durable_mode="create",
-            entry_budget_policy=financial.policy(),
+            entry_budget_policy=policy,
         )
-    assert not (tmp_path / "testnet").exists()
+    assert not root.exists()
 
 
 @pytest.mark.parametrize("scenario", [1], indirect=True)
