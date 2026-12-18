@@ -14,6 +14,8 @@ from src.experiments import scheduled_shadow_original_v1 as original
 from src.experiments.canonical_research_prepared_execution_v1 import publish_v1, read_v1
 from tests.ops.test_scheduled_core_learning_v1 import captured_decision
 
+pytestmark = pytest.mark.usefixtures("n1_path_reservation")
+
 
 def _case(root, mp, day, slot=1, **change):
     at = datetime(2026, 10, day, 11, 25, 0, 123456, tzinfo=timezone.utc)
@@ -651,6 +653,40 @@ def test_forecast_rejects_bad_cut_or_source_before_calibration(tmp_path, monkeyp
     assert not list(root.rglob("measurement.json"))
     assert not (root / "market-research-v1/development").exists()
     assert not (root / "market-research-v1/roles").exists()
+
+
+@pytest.mark.parametrize("suffix", ["Z", "+00:00", "-00:00"])
+def test_archive_cutoff_retains_nanoseconds_and_inclusive_limits(tmp_path, monkeypatch, suffix):
+    work, _, _, _, sample = _case(tmp_path.resolve(), monkeypatch, 1)
+    source = sample["source_observation"]
+    archive = future.read_captured_mark_archive_v1(work.parent / "o4")
+
+    def measure(clock):
+        return future.recorded.measure_recorded_market_horizon_v1(
+            archive=archive, request=source["request"], evaluated_at_utc=clock
+        )
+
+    for time in ("14:00:04.000000000", "14:00:04.000000001", "14:10:00.000000000"):
+        cutoff = "2026-10-01T" + time + suffix
+        observation = measure(cutoff)
+        assert observation["evaluated_at_utc"] == cutoff
+        assert observation["measurement"] == source["measurement"]
+    with pytest.raises(ValueError, match="ARCHIVE_RESPONSE_NOT_YET_AVAILABLE"):
+        measure("2026-10-01T14:00:03.999999999" + suffix)
+    with pytest.raises(ValueError, match="MARKET_MEASUREMENT_STALE"):
+        measure("2026-10-01T14:10:00.000000001" + suffix)
+
+
+def test_archive_cutoff_rejects_non_utc_and_malformed_clocks(tmp_path, monkeypatch):
+    work, _, _, _, sample = _case(tmp_path.resolve(), monkeypatch, 1)
+    archive = future.read_captured_mark_archive_v1(work.parent / "o4")
+    for time in ("15:00:04+01:00", "14:00:04", "14:00:04.0000000001Z", "25:00:04Z"):
+        with pytest.raises(ValueError, match="UTC_INSTANT_INVALID"):
+            future.recorded.measure_recorded_market_horizon_v1(
+                archive=archive,
+                request=sample["source_observation"]["request"],
+                evaluated_at_utc="2026-10-01T" + time,
+            )
 
 
 def test_known_at_response_boundary_and_retry_after_expiry(tmp_path, monkeypatch):

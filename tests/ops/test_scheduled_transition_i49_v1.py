@@ -21,6 +21,8 @@ from tests.ops.test_scheduled_test_slots_v1 import approved as approved, env as 
 from tests.ops.test_slot3_demo_ranked_binding_v1 import prepared as prepared
 from tests.ops.test_slot3_ranked_xperp_session_v1 import ranked_config as ranked_config
 
+pytestmark = pytest.mark.usefixtures("n1_path_reservation")
+
 DAY = datetime(2025, 6, 12, 16, 23, tzinfo=timezone.utc)
 DUE = int(DAY.timestamp())
 CREATED = DUE + 300
@@ -175,7 +177,6 @@ def test_matching_terminal_event_without_source_proves_nothing(site, slot):
         report(site, site.item)
 
 
-@pytest.mark.usefixtures("n1_path_reservation")
 @pytest.mark.parametrize("series", ["schedule", "five", "manual"], indirect=True)
 def test_original_session_and_outcome_required_even_with_matching_event(series, monkeypatch):
     monkeypatch.setattr(manual, "BASE", series.folder)
@@ -203,7 +204,6 @@ def test_original_session_and_outcome_required_even_with_matching_event(series, 
         audit.snapshot(q, series.clock.now)
 
 
-@pytest.mark.usefixtures("n1_path_reservation")
 @pytest.mark.parametrize("returned", ["VERIFIED", "OPEN"], indirect=True)
 def test_slot3_readback_checks_archived_start_and_result(env, demo, returned, monkeypatch):
     monkeypatch.setattr(manual, "BASE", env.folder)
@@ -258,7 +258,6 @@ def test_sealed_paper_prestart(paper_case, monkeypatch):
     check_resolution(paper_case, 5, monkeypatch)
 
 
-@pytest.mark.usefixtures("n1_path_reservation")
 def test_slot3_wait_and_sweep_retain_nomination_but_never_a_start(env, demo, monkeypatch):
     monkeypatch.setattr(manual, "BASE", env.folder)
     assert audit.snapshot(env.j, env.clock.now)[2][0]["state"] == "WAIT_START"

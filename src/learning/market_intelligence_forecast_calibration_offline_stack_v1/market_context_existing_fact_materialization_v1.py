@@ -44,6 +44,8 @@ from src.trading.master_v2.canonical_volatility_estimate_materializer_v1 import 
     validate_finalized_mark_price_inputs_v1,
 )
 
+from .integration_contracts_v1 import instant_v1
+
 MATERIALIZATION_SCHEMA: Final[str] = "market_context_existing_fact_materialization_v1"
 MATERIALIZATION_OWNER: Final[str] = (
     "learning.market_intelligence_forecast_calibration_offline_stack_v1."
@@ -107,7 +109,7 @@ class MaterializationRejection(str, Enum):
 
 def _parse_utc(value: str) -> datetime:
     text = require_event_time_utc(value, "utc")
-    return datetime.fromisoformat(text.replace("Z", "+00:00")).astimezone(timezone.utc)
+    return instant_v1(text)
 
 
 def _ms_to_utc_iso(ms: int) -> str:

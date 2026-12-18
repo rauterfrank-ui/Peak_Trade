@@ -66,19 +66,11 @@ def _text(value, reason):
     return value
 
 
-def _instant(value):
+def _utc_order_key(value: str) -> tuple[datetime, int]:
+    # Check the original offset before the capture parser normalizes it.
+    # Only the whole seconds go through fromisoformat, including on Python 3.10.
     _text(value, "MARKET_UTC_REQUIRED")
-    result = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    _require(
-        result.utcoffset() is not None and result.utcoffset().total_seconds() == 0,
-        "MARKET_UTC_REQUIRED",
-    )
-    return result.astimezone(timezone.utc)
-
-
-def _utc_order_key(value):
-    # Keep the original UTC requirement and retain full source-clock precision.
-    _instant(value)
+    _require(value.endswith(("Z", "+00:00", "-00:00")), "MARKET_UTC_REQUIRED")
     return capture_order_key_v1(value)
 
 

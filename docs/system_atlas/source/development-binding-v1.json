@@ -1974,7 +1974,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "0ba7cba137eda8794951cb1b732efee609a861bb5c36558e714d99bba25ac947"
+      "sha256": "e25bfdf08043d69874404f13eb39e4e6b276060d487debb86be192596c878889"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -4689,7 +4689,7 @@
     {
       "path": "src/learning/deterministic_decision_outcome_v0/independent_market_horizon_v1.py",
       "before_sha256": "ba08937ca367fc851796b5eb5a98b94e55f3be0abb5b911359cb70ef16a401fe",
-      "sha256": "158ff6c9d229f3fee7029f66827ce29b0b313fb44f381168be67678c6085046b"
+      "sha256": "d2f6c45663d85682d0b40c65255bd09c2f8cb95a5fad7cd295fb32ebe0c67511"
     },
     {
       "path": "src/learning/deterministic_decision_outcome_v0/learning_evidence_export_v1.py",
@@ -4772,6 +4772,11 @@
       "sha256": "63ba38af4967e89ccc6811dc2aadba667c0aa5d8aa6187757813ed6d346b9a88"
     },
     {
+      "path": "src/learning/market_intelligence_forecast_calibration_offline_stack_v1/forecast_evidence_v1.py",
+      "before_sha256": "68a01235a03fb60e55eebf04a1e917c6e1d5725fc210623f467710627671d682",
+      "sha256": "88f899f81c7412cfb0a1f2c820be1eb87b83956b381056316e21520abac93439"
+    },
+    {
       "path": "src/learning/market_intelligence_forecast_calibration_offline_stack_v1/forecast_measurement_integration_v1.py",
       "before_sha256": "dcb00c640bf97c0a47d14c1cc621aba38301ba30d8f39e29136aa7555a4c528e",
       "sha256": "f2690f235d2411f08b5b62efe7b52e2246202079455a56b6ec2dc5eaceb24727"
@@ -4782,6 +4787,11 @@
       "sha256": "3b7618a7975c51d408f159f31d9fc1f2e374c75450f6c2440e0f4b48bc7cf7d8"
     },
     {
+      "path": "src/learning/market_intelligence_forecast_calibration_offline_stack_v1/integration_contracts_v1.py",
+      "before_sha256": "6c3e38f0a750d4fbe64d5bd9052d3cb5bc9e0883067d8760a627cb0b99174b03",
+      "sha256": "6751d503c397c2753edc8507121ab583c06adb670e5942bea60dc32f227e762d"
+    },
+    {
       "path": "src/learning/market_intelligence_forecast_calibration_offline_stack_v1/loop_a_conditioned_learning_evidence_v1.py",
       "before_sha256": "9c5e66d4fc9d6a1a48797c4d6fe890dbebbddc169702f39d6521496923ce63b3",
       "sha256": "b4de3695165c95cecce754dfac9cd4aeecca75c62caa4fe13f2ea71a37c13530"
@@ -4789,7 +4799,7 @@
     {
       "path": "src/learning/market_intelligence_forecast_calibration_offline_stack_v1/market_context_existing_fact_materialization_v1.py",
       "before_sha256": "19dcf5c7d58c5bad0ad76a46371c62fc6546e93682dacff4c89b328dbd4bac85",
-      "sha256": "16e19c329cb8c9ab223a0ac77ae79caef64879dabf86ece58d66530711de65a4"
+      "sha256": "0e3a4d7f97da8691e56aec89c5ad6d35a1b3f86ac1c93a0cb1c791b72af224c8"
     },
     {
       "path": "src/learning/market_intelligence_forecast_calibration_offline_stack_v1/market_context_v1.py",
@@ -8219,7 +8229,7 @@
     {
       "path": "tests/learning/test_forecast_freeze_exact_clock_v1.py",
       "before_sha256": null,
-      "sha256": "fa848cdebda6bb349241c0e49489ecadd1c8e53fdfffa3a723aa3437df12a10d"
+      "sha256": "eaf54849a5275a392f845c65065f1bb5514f7f1fb7dba04ec5ba82325ff26a16"
     },
     {
       "path": "tests/learning/test_forecast_probability_semantic_admission_v1.py",
@@ -10314,7 +10324,7 @@
     {
       "path": "tests/ops/test_scheduled_shadow_original_v1.py",
       "before_sha256": null,
-      "sha256": "33b8add15adb4ceae4a381fffa223ddab092b3a57a8d7d78b40e83885f6e72d8"
+      "sha256": "e363281b3b7bee1a6242e55a04936fa047554c5ed13f03127cd532d5f3318d7a"
     },
     {
       "path": "tests/ops/test_scheduled_spread_gap_v1.py",
@@ -10329,7 +10339,7 @@
     {
       "path": "tests/ops/test_scheduled_transition_i49_v1.py",
       "before_sha256": null,
-      "sha256": "a9dea548387a30ba052107180d14202a3ec8db84e332ed0831879be2f09686ea"
+      "sha256": "25cf958565f15a0127a5edbf7504ec31cffa47b1f085423697480b912bfa145f"
     },
     {
       "path": "tests/ops/test_section_11_13_5_productive_flatten_post_and_reconciliation_v1.py",
