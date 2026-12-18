@@ -160,6 +160,27 @@ def test_forged_even_if_resealed(change):
         audit.verify(changed, original, trusted=original["sha256"])
 
 
+def test_value_inventory_binds_both_demo_receipts_and_all_other_bytes(monkeypatch):
+    before = b"demo_registration=asdict(registration),\nexpected_profit_forecast=False,\n"
+    after = before.replace(b"asdict(registration)", b"registration.record_v1()")
+    blobs = {audit.BASE: before, cli.I43_MERGE: after}
+    monkeypatch.setattr(cli, "blob", lambda revision, path: blobs[revision])
+    monkeypatch.setattr(cli, "checked", lambda path: after)
+    assert cli._value_source(cli.MOVEMENT) == after.decode().splitlines()
+    with pytest.raises(ValueError, match="I15_VALUE_DRIFT"):
+        cli._value_source("other.py")
+    forged = after.replace(b"False", b"True")
+    for changed in (before, after + b"# other", forged):
+        monkeypatch.setattr(cli, "checked", lambda path, raw=changed: raw)
+        with pytest.raises(ValueError, match="I15_VALUE_DRIFT"):
+            cli._value_source(cli.MOVEMENT)
+    # Even matching successor and working bytes cannot authorize another edit.
+    blobs[cli.I43_MERGE] = forged
+    monkeypatch.setattr(cli, "checked", lambda path: forged)
+    with pytest.raises(ValueError, match="I15_VALUE_DRIFT"):
+        cli._value_source(cli.MOVEMENT)
+
+
 def test_path_and_packet_substitution(tmp_path):
     p = tmp_path / "report"
     p.write_bytes(b"{}")

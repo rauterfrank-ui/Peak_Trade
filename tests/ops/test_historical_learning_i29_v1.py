@@ -51,6 +51,31 @@ def test_portfolio_reference_is_exact_and_cannot_be_extended(monkeypatch):
         recovery.verify_reference(sealed(dict(saved["body"], training_allowed=True)), sealed(fresh))
 
 
+def test_i14_preserves_paper_drift_and_binds_only_the_i45_economics_transition(monkeypatch):
+    key = recovery.ECONOMICS
+    prior = {"entry": dict(historical="a", current="b")}
+    plan = dict(files=46, changed=prior)
+    saved = sealed(dict(plan=plan, versions={recovery.PORTFOLIO: recovery.I13_PORTFOLIO}))
+    monkeypatch.setattr(recovery, "I14_PACKET", saved["sha256"])
+    pair = dict(historical=recovery.PLAN_ECONOMICS, current=recovery.I45_ECONOMICS)
+    changes = {**prior, key: pair}
+    fresh = dict(
+        plan=dict(plan, changed=changes), versions={recovery.PORTFOLIO: recovery.I25_PORTFOLIO}
+    )
+    replay = sealed(fresh)
+    assert recovery.verify_reference(saved, replay)["replay_sha256"] == replay["sha256"]
+    for wrong in (
+        prior,
+        {key: pair},
+        {**changes, "extra": pair},
+        {**changes, key: dict(pair, historical="other")},
+        {**changes, key: dict(pair, current="other")},
+    ):
+        with pytest.raises(ValueError, match="I14_REFERENCE"):
+            recovery.verify_reference(saved, sealed(dict(fresh, plan=dict(plan, changed=wrong))))
+    assert saved["body"]["plan"]["changed"] == prior
+
+
 def test_i15_keeps_old_tests_and_reports_both_sources(monkeypatch):
     permissions = acceptance.FILES["I02"]
     reader = str(Path(acceptance.__file__).relative_to(acceptance.ROOT))

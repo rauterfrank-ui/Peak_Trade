@@ -47,6 +47,23 @@ getestete Slots und heutige Fundstellen. Die frühere Herkunftszuordnung aus
 I04 bleibt dort als solche gekennzeichnet. Die 15 externen Ursprünge
 128–142 wurden für I15 nicht erneut aus dem Novemberarchiv geladen.
 
+Beim erneuten Lesen ab I48 müssen 65 Dateien vollständig mit a529cd6ce
+übereinstimmen. Für [die Bewegungskosten](../../../src/ops/portfolio_capital_reservation_budget_v1/absolute_movement_cost_v1.py)
+prüft der Leser zusätzlich den Merge b1175486c. Nur der Wechsel von
+`asdict(registration)` zu `registration.record_v1()` im Startbeleg ist
+zulässig. Ohne Unterbrechung bleibt das ursprüngliche Format erhalten.
+Bei Unterbrechungen enthält der Beleg auch die Zeitnachweise. Nr. 98
+bleibt in Zeile 439 bei `survival_ratio_mapping=False`.
+
+Die eingebettete [I14-Prüfung](../../../scripts/ops/prepare_double_play_test_recovery_v1.py)
+vergleicht alle 46 Quellen des Messplans. Zu der bereits belegten Abweichung
+beim Paper-Einstieg kommt genau die Wirtschaftsauswertung aus 382708610
+hinzu. Sie prüft den angeforderten Slot und die Verfügbarkeit des Pakets.
+Erst nach Prüfung der vollständigen Neuberechnung rekonstruiert
+[I31](../../../scripts/ops/verify_reached_choice_i31_v1.py) die damalige
+[I33-Quittung](DOUBLE_PLAY_FIRST_READ_I33_V1.md) mit dem ursprünglichen
+Quellverzeichnis des Plans. I32 und I40 behalten ihre bisherigen Referenzen.
+
 106 Prüfparameter, 28 Ersatzwerte, 28 festgelegte Regeln, 27 Annahmen und
 15 ungenutzte Beispiele ergeben 204 Stellen. Für 22 Stellen enthält I04
 eine Slotspur. Die Kartenkontrolle variiert u. a. 0,02 und die drei 0,8

@@ -2,12 +2,52 @@
 
 from copy import deepcopy
 from decimal import Decimal as D
+import gzip
 import json
+from types import SimpleNamespace
 
 import pytest
 
 from src.experiments import double_play_reality_gap_v1 as gap
 from src.experiments import research_quote_evidence_v1 as quote
+
+
+@pytest.mark.parametrize("attack", ["seal", "memory", "comparison", "resealed"])
+def test_i23_paper_requires_the_pinned_historical_plan_and_parents(tmp_path, monkeypatch, attack):
+    from scripts.ops import prepare_double_play_forecast_loop_v1 as archive
+    from scripts.ops import prepare_double_play_robustness_review_v1 as review
+    from scripts.ops import verify_reality_gap_i23_v1 as reader
+
+    def store(name, **fields):
+        packet = reader.sealed(dict(authority="NONE", productive_apply_authorized=False, **fields))
+        path = tmp_path / name
+        path.write_bytes(gzip.compress(json.dumps(packet).encode()))
+        return path, packet["sha256"]
+
+    (tmp_path / "Schritt-11-test.json").write_text("{}")
+    comparison, pin = store(
+        "comparison", report="bad" if attack == "memory" else reader.meta.PINS["12"]
+    )
+    forecast, prediction = store(
+        "forecast",
+        seal="bad" if attack == "seal" else archive.PLAN,
+        comparison="bad" if attack == "comparison" else pin,
+    )
+    args = SimpleNamespace(
+        gaps=forecast,
+        trusted_gaps=prediction,
+        review=forecast,
+        trusted_review=prediction,
+        forecast=forecast,
+        trusted_forecast=prediction,
+        comparison=comparison,
+        trusted_comparison=pin,
+        trusted_seal=archive.PLAN,
+    )
+    monkeypatch.setattr(review, "paths", lambda root: args)
+    reason = "FORECAST_LOOP_COMPARISON" if attack == "resealed" else "I23_PAPER_LINEAGE"
+    with pytest.raises(ValueError, match=reason):
+        reader.replay_paper(tmp_path, {}, {})
 
 
 def proposal():

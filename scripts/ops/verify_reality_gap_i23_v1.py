@@ -167,6 +167,7 @@ def replay(key, case, failures):
 
 def replay_paper(root, history, rows):
     """Check the separate Paper diagnostic against its original, independently pinned report."""
+    from scripts.ops import prepare_double_play_forecast_loop_v1 as archive_reader
     from scripts.ops import prepare_double_play_reality_gap_v1 as paper
     from scripts.ops import prepare_double_play_robustness_review_v1 as review
 
@@ -175,17 +176,15 @@ def replay_paper(root, history, rows):
     old = prior.pinned(args.gaps, args.trusted_gaps)
     judged = prior.pinned(args.review, args.trusted_review)
     forecast = prior.pinned(args.forecast, args.trusted_forecast)
-    import gzip
-    from time import time_ns
-
-    with gzip.open(args.comparison) as f:
-        plan, comparison = prior.prior.prior.verify_inputs(
-            json.loads(args.plan.read_bytes()),
-            json.load(f),
-            args.trusted_seal,
-            args.trusted_comparison,
-            time_ns(),
-        )
+    comparison = prior.pinned(args.comparison, args.trusted_comparison)
+    require(
+        args.trusted_seal == archive_reader.PLAN == forecast["seal"]
+        and comparison["report"] == meta.PINS["12"]
+        and forecast["comparison"] == args.trusted_comparison,
+        "PAPER_LINEAGE",
+    )
+    # Verify the I29 replay of Step 12 but keep the original Step 13 for attribution.
+    plan = archive_reader.verified_plan(root, comparison, args.trusted_comparison)
     nine = prior.prior._read(args.step09, comparison["archive"], "schritt09.paper.1")
     counts = Counter()
     observed = set()

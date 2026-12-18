@@ -1454,7 +1454,7 @@
     {
       "path": "docs/ops/specs/DOUBLE_PLAY_ACCEPTANCE_I15_V1.md",
       "before_sha256": null,
-      "sha256": "dc590255dc0201c0c9cd700184c7adc9a04190b04723d79adcc774ad844371f8"
+      "sha256": "48146253c61ea6b5f7148e6d7509130785b61eca7a6f5f7ef90ab312ea54cebf"
     },
     {
       "path": "docs/ops/specs/DOUBLE_PLAY_CHALLENGER_V1.md",
@@ -2054,7 +2054,7 @@
     {
       "path": "docs/ops/specs/REALITY_GAP_I23_V1.md",
       "before_sha256": null,
-      "sha256": "8a75ab39a0127e28e37dcdd68eec31814d169fc379cdb349d3d26b71bd53789c"
+      "sha256": "435cd1645f0bc31e1bbce606afe5c94dbb30988f45a3ee6bdbfccb1bd7663884"
     },
     {
       "path": "docs/ops/specs/REAL_KEYCHAIN_ACCESS_OR_CREDENTIAL_MATERIAL_LOAD_POLICY_V1.md",
@@ -2784,7 +2784,7 @@
     {
       "path": "scripts/ops/prepare_double_play_acceptance_v1.py",
       "before_sha256": null,
-      "sha256": "b47c119e44bc55e1097f3cf85fe6d9c12fa7385843491ca996512a16185770ab"
+      "sha256": "b8b6f24f3bae6399321dc859231b63128835a61c052b26017896d2245f3da79a"
     },
     {
       "path": "scripts/ops/prepare_double_play_challenger_v1.py",
@@ -2994,7 +2994,7 @@
     {
       "path": "scripts/ops/prepare_double_play_test_recovery_v1.py",
       "before_sha256": null,
-      "sha256": "055d5f0a2675810ccdedfffec85e6f93ef006953220f3c1eb94a87d66e003440"
+      "sha256": "ed21c4e21723d1a87f82e62e0778ef3422b1ecb245a9b7587892c7215bfbc85e"
     },
     {
       "path": "scripts/ops/prepare_double_play_test_reference_v1.py",
@@ -3664,12 +3664,12 @@
     {
       "path": "scripts/ops/verify_reached_choice_i31_v1.py",
       "before_sha256": null,
-      "sha256": "d81c05e756fba1b10e0b05a30bbd7fe11db9a6766acf89068946d3c67ed7cabd"
+      "sha256": "5b64d0581f8218cb35bf3ef40194aac0fb7c2a4fdb5709668484074e18753e3e"
     },
     {
       "path": "scripts/ops/verify_reality_gap_i23_v1.py",
       "before_sha256": null,
-      "sha256": "feb089df060492ef86dcfdb155f648f22d0da5f9cebd094ff4405eadf1c150c7"
+      "sha256": "11efb308ed7f4cbb272900b54d076fcdc454c6c16707594b24f553dbd2b0a6d4"
     },
     {
       "path": "scripts/ops/verify_regime_evaluation_i24_v1.py",
@@ -8849,7 +8849,7 @@
     {
       "path": "tests/ops/test_current_law_impact_map_v1.py",
       "before_sha256": "0283ae8ddd9d17e5c23cecb522680f3258fec1214ad69e66293596a079a7a23f",
-      "sha256": "082ec902a4447d003f6b0b3e87d62dd48c8c732bf022649d77c533eea2f0b347"
+      "sha256": "8f12e1cd2a759744c30073c1a9010b50d63e070b173cb6ece5ca15cbe7dc4fa5"
     },
     {
       "path": "tests/ops/test_current_law_master_v2_source_guard_v1.py",
@@ -9179,7 +9179,7 @@
     {
       "path": "tests/ops/test_double_play_acceptance_v1.py",
       "before_sha256": null,
-      "sha256": "4eb8d98c552ed52aa8fbb192a183190817ff169a461092caea59b1b391f5b094"
+      "sha256": "81d77d94d8d5b10c6d451d2dd2222a188247c177ae758582dc7b5ce61cdb6e78"
     },
     {
       "path": "tests/ops/test_double_play_challenger_v1.py",
@@ -9384,7 +9384,7 @@
     {
       "path": "tests/ops/test_double_play_reality_gap_v1.py",
       "before_sha256": null,
-      "sha256": "906cf105763eb684554c0c8b2720a148bbc5609f5eb9e2bd6e764ecdd9111522"
+      "sha256": "c058deb2c00b19cbd829c93a4b2896f995dde416ec976dd03123fba54f3b1d24"
     },
     {
       "path": "tests/ops/test_double_play_regime_v1.py",
@@ -9664,7 +9664,7 @@
     {
       "path": "tests/ops/test_historical_learning_i29_v1.py",
       "before_sha256": null,
-      "sha256": "ab0a0befa87e5de102316c580e10a3c896207112876ef63fb5b85ec9be0984d0"
+      "sha256": "3d2396737a905f26389bcf8b2f6fbaff10fbde8821b35648c03292ce09b07ba8"
     },
     {
       "path": "tests/ops/test_i17_recorded_mark_basis_readback_v1.py",

@@ -31,6 +31,9 @@ I25_PORTFOLIO = "e413a7eefab0d752ef42ba16f4374b89547e6cfa02895d6836928c8e404376e
 
 I14_READER = "e2e949da1529ffa27fa000e9f9c866d7f40fc44d14d7e919872d096efb710e53"
 I33_READER = "f6705720391d7d6fd2aac57c6ed1a18e4009db5bf77bc747c377f16eda4c7838"
+ECONOMICS = "scripts/ops/scheduled_learning_economics_v1.py"
+PLAN_ECONOMICS = "6374bd30eb0679886fd61bf607532bbf4d6305fcacf625dc44abbe7277762053"
+I45_ECONOMICS = "ca070f9d04ceb518ce807f799fda3bbbdc3530709cec4ec3dcc2e59cf37439ce"
 
 
 def sources(record, anchor):
@@ -240,7 +243,7 @@ def prepare(root):
 
 
 def verify_reference(packet, replay):
-    """Only the pinned I25 portfolio and I33 review reader can differ from I14."""
+    """Bind the I25 portfolio, I33 reader and I45 plan source to their exact revisions."""
     require(set(packet) == {"body", "sha256"}, "PACKET")
     anchor = packet["sha256"]
     body = read(packet, anchor)
@@ -252,6 +255,12 @@ def verify_reference(packet, replay):
             require(versions["reader"] == I14_READER, "READER_SOURCE")
             versions["reader"] = I33_READER
         expected = dict(body, versions=versions)
+        if "plan" in body:
+            # sources() re-reads both generations. Preserve the existing Paper entry drift.
+            plan = body["plan"]
+            require(ECONOMICS not in plan["changed"], "ECONOMICS_SOURCE")
+            change = dict(historical=PLAN_ECONOMICS, current=I45_ECONOMICS)
+            expected["plan"] = dict(plan, changed={**plan["changed"], ECONOMICS: change})
     require(digest(sealed(expected)) == digest(replay), "REFERENCE")
     return dict(verified=anchor, replay_sha256=replay["sha256"], authority="NONE")
 
