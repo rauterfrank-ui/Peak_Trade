@@ -999,7 +999,7 @@
     {
       "path": "docs/ops/runbooks/SCHEDULED_TEST_SLOTS_V1.md",
       "before_sha256": null,
-      "sha256": "f97654ad8ed73cec9dd2a4969eaabb1b9339727ab0695ac6a1204c393867b826"
+      "sha256": "7d6316a6cc291685adfb0069a6904c71d1b546ad3ceb23d8482eae509aa7d6df"
     },
     {
       "path": "docs/ops/runbooks/SLOT3_TESTNET_DIAGNOSTICS_V1.md",
@@ -3684,7 +3684,7 @@
     {
       "path": "scripts/ops/verify_scheduled_transition_i49_v1.py",
       "before_sha256": null,
-      "sha256": "b523c3b12028d9a0c40a7756a2e7068b1b0ddbcfe055a42b0357b3e187af8375"
+      "sha256": "f90842a71008a1857411a4b2868b8dcf28849ecaa9e60f28dbbff2c4a021bfc3"
     },
     {
       "path": "scripts/ops/verify_shadow_feedback_i30_v1.py",
@@ -10329,7 +10329,7 @@
     {
       "path": "tests/ops/test_scheduled_transition_i49_v1.py",
       "before_sha256": null,
-      "sha256": "6ea64037c06da448e1becaacb4ca87e0952d5e9125739c24fc9bb0021db10b5d"
+      "sha256": "a9dea548387a30ba052107180d14202a3ec8db84e332ed0831879be2f09686ea"
     },
     {
       "path": "tests/ops/test_section_11_13_5_productive_flatten_post_and_reconciliation_v1.py",
