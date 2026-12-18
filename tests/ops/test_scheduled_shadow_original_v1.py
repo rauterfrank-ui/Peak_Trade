@@ -72,7 +72,7 @@ def _case(root, mp, day, slot=1, **change):
         instrument=scope["instrument"],
         native=scope["native"],
         initial_selection=scope["selection"],
-        measurement=dict(forecast=pin),
+        measurement=dict(forecast=pin, decision_at=future._z(at + timedelta(minutes=1))),
         decision="original",
         observed_at=future._z(start + timedelta(hours=2)),
         known_at=(received + timedelta(seconds=1)).isoformat(),
@@ -105,6 +105,164 @@ def _case(root, mp, day, slot=1, **change):
         source_observation=source,
     )
     return work, run, slot, dict(forecast=pin), sample
+
+
+@pytest.mark.parametrize("slot", [1, 4])
+@pytest.mark.parametrize("waiting", [False, True])
+@pytest.mark.parametrize("missing", ["context", "forecast"])
+def test_frozen_measurement_retries_on_service_tick(tmp_path, monkeypatch, slot, waiting, missing):
+    from scripts.ops import (
+        admit_scheduled_learning_v1 as admit,
+        paper_clock_feedback_v1 as clock,
+        scheduled_double_play_study_v1 as turns,
+        scheduled_learning_economics_v1 as economics,
+        scheduled_rejection_feedback_v1 as rejected,
+    )
+
+    root = tmp_path.resolve()
+    work, run, _, item, sample = _case(root, monkeypatch, 1, slot)
+    item.update(review_key=work.parent.name, manifest_digest="a" * 64, status="O4_DUE_UNVERIFIED")
+    key = str(slot)
+    items = {str(n): dict(status="NOT_REQUESTED") for n in range(1, 6)}
+    items[key] = item
+    items["2"] = dict(status="CLOSED_EPISODES_FOR_REVIEW")
+    if waiting:
+        items["3"] = dict(status="QUEUED")
+    publish_v1(work / "chain.json", dict(status="MECHANISM_PASS"))
+    monkeypatch.setattr(admit, "STORE", root)
+    monkeypatch.setattr(admit, "_require_current_receiver", lambda rev: None)
+    monkeypatch.setattr(admit, "checked_run", lambda rid, rev: run)
+    monkeypatch.setattr(
+        admit.review, "prepare", lambda *args: dict(available_run_ids=[run.id], slots=items)
+    )
+    monkeypatch.setattr(rejected, "supplement", lambda *args: None)
+    monkeypatch.setattr(clock, "supplement", lambda *args, **kw: None)
+    monkeypatch.setattr(economics, "supplement", lambda *args: dict(status="OFFLINE_VERIFIED"))
+    monkeypatch.setattr(turns, "supplement", lambda *args: dict(status="DEVELOPMENT"))
+    visits = []
+
+    def verified(r, s, source, *, research):
+        assert research and r == run and source == items[str(s)]
+        visits.append(s)
+        return [dict(status="RESEARCH_VERIFIED", mechanism="MECHANISM_PASS")]
+
+    def measure(r, s, source, result):
+        assert (r, s) == (run, slot)
+        result["prospective"] = future._settle(work, r, s, source, sample)
+
+    monkeypatch.setattr(admit, "_slot", verified)
+    monkeypatch.setattr(admit, "_original_review", measure)
+    done, progress = set(), {}
+
+    def tick():
+        return admit.poll(run.sha, completed=done, progress=progress, research=True)["runs"]
+
+    base = root / "market-research-v1"
+    path = base / "sessions" / run.session(slot) / "context/capture.json"
+    if missing == "forecast":
+        (path,) = (base / "evidence").rglob("forecast.json")
+    saved = path.rename(path.with_suffix(".missing"))
+    report = work / "core/prospective-market.json"
+    first = tick()[run.id][key][0]
+    assert first["prospective"]["status"] == "UNAVAILABLE"
+    assert not report.exists() and not done and key not in progress[run.id]
+    # The second failure must not become final either. Keep the finished Paper sibling.
+    assert tick()[run.id][key][0]["prospective"]["status"] == "UNAVAILABLE"
+    assert not done and not report.exists()
+    saved.rename(path)
+    measured = tick()[run.id][key][0]["prospective"]
+    assert measured["status"] == "BENCHMARK_MEASURED"
+    assert measured["realized"] == sample["source_observation"]["measurement"]["log_return"]
+    assert measured["authority"] == "NONE" and not measured["decision_consumption_proven"]
+    assert bool(done) == (not waiting)
+    if waiting:
+        assert key in progress[run.id]
+        items["3"]["status"] = "TESTNET_DIAGNOSTIC"
+        assert tick()[run.id][key][0]["prospective"] == measured
+    assert done == {run.id} and not progress and not tick()
+    assert visits == [slot, 2, slot, slot]
+    assert len(list((base / "development").glob("*.json"))) == int(slot == 1)
+    (ack,) = (base / "evidence").rglob("calibration_ack.json")
+    pinned = report.read_bytes(), ack.read_bytes()
+    done.clear()
+    assert tick()[run.id][key][0]["prospective"] == measured
+    assert (report.read_bytes(), ack.read_bytes()) == pinned
+
+
+@pytest.mark.parametrize(
+    ("dispatch", "error", "retry"),
+    [
+        ("UNAVAILABLE", FileNotFoundError(), False),
+        ("NOT_SCHEDULED_HOST", OSError(), False),
+        ("FROZEN", ValueError("FORECAST_WINDOW"), False),
+        ("FROZEN", ValueError("FORECAST_DISPATCH"), False),
+        ("FROZEN", ValueError("SOURCE_SHA256_MISMATCH"), False),
+        ("FROZEN", ValueError("PAUSED"), True),
+        ("FROZEN", OSError("TEMPORARY"), True),
+        ("FROZEN", ValueError("MODEL_ARTIFACT_NOT_FOUND"), True),
+        ("FROZEN", ValueError("ORIGINAL_MARKET_JOB_NOT_FOUND"), True),
+    ],
+)
+def test_forecast_retry_requires_existing_pin_and_unavailable_source(
+    tmp_path, monkeypatch, dispatch, error, retry
+):
+    from scripts.ops import admit_scheduled_learning_v1 as admit
+
+    def unavailable(*args):
+        raise error
+
+    monkeypatch.setattr(admit, "STORE", tmp_path.resolve())
+    monkeypatch.setattr(admit, "_original_review", unavailable)
+    run = Run(1, "a" * 40, 42, 1)
+    item = dict(review_key="b" * 64, manifest_digest="c" * 64, forecast=dict(status=dispatch))
+    row = dict(status="RESEARCH_VERIFIED", economics_study=dict(status="OFFLINE_VERIFIED"))
+    admit._shadow_reviews(run, 1, item, row)
+    assert row["prospective"]["status"] == "UNAVAILABLE"
+    assert admit._finished("1", [row], research=True) is not retry
+    assert row["economics_study"] == dict(status="OFFLINE_VERIFIED")
+
+
+def test_forecast_retry_after_registration_reuses_measurement_and_model(tmp_path, monkeypatch):
+    from scripts.ops import admit_scheduled_learning_v1 as admit
+
+    root = tmp_path.resolve()
+    base = root / "market-research-v1"
+    monkeypatch.setattr(admit, "STORE", root)
+    for day in range(1, 6):
+        assert future._settle(*_case(root, monkeypatch, day))["initial_model"] is None
+    work, run, slot, item, sample = _case(root, monkeypatch, 6)
+    item.update(review_key=work.parent.name, manifest_digest="a" * 64)
+
+    def settle(r, s, source, result):
+        result["prospective"] = future._settle(work, r, s, source, sample)
+
+    def review():
+        row = dict(status="RESEARCH_VERIFIED", economics_study=dict(status="OFFLINE_VERIFIED"))
+        admit._shadow_reviews(run, slot, item, row)
+        return row
+
+    register = future._register
+
+    def interrupt(*args):
+        register(*args)
+        raise OSError("AFTER_REGISTRATION")
+
+    monkeypatch.setattr(admit, "_original_review", settle)
+    with monkeypatch.context() as mp:
+        mp.setattr(future, "_register", interrupt)
+        failed = review()
+    assert failed["prospective"]["reason"] == "AFTER_REGISTRATION"
+    assert not admit._finished("1", [failed], research=True)
+    assert (work / "core/prospective-market.json").is_file()
+    assert len(list((base / "versions").glob("*.json"))) == 1
+    snapshot = {p: p.read_bytes() for p in root.rglob("*.json")}
+    recovered = review()
+    assert admit._finished("1", [recovered], research=True)
+    assert {p: p.read_bytes() for p in root.rglob("*.json")} == snapshot
+    validation = future._settle(*_case(root, monkeypatch, 7, 4))
+    assert validation["model"] == recovered["prospective"]["initial_model"]
+    assert validation["status"] == "OLS_MEASURED"
+    assert len(list((base / "development").glob("*.json"))) == 6
 
 
 def test_freeze_measure_train_and_reopen_from_actual_archives(tmp_path, monkeypatch):

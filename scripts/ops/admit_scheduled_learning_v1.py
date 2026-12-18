@@ -440,7 +440,18 @@ def _shadow_reviews(run, slot, item, result):
         try:
             _original_review(run, slot, item, result)
         except Exception as exc:
-            result["prospective"] = dict(status="UNAVAILABLE", reason=host.reason(exc))
+            reason = host.reason(exc)
+            result["prospective"] = dict(status="UNAVAILABLE", reason=reason)
+            # Only an existing dispatch pin can be measured later. A missed freeze
+            # or a conflicting horizon must never turn into a new forecast.
+            unavailable = isinstance(exc, OSError) or reason in {
+                "PAUSED",
+                "MARKET_FORECAST_MUST_BE_FROZEN_FIRST",
+                "ORIGINAL_MARKET_JOB_NOT_FOUND",
+                "MODEL_ARTIFACT_NOT_FOUND",
+            }
+            if unavailable and item.get("forecast", {}).get("status") == "FROZEN":
+                result["prospective"]["retry_pending"] = True
     # Independent optional paths. No change to a completed decision or to B.
     for name in ("safety", "market"):
         try:
@@ -535,6 +546,10 @@ def _finished(key, rows, *, research):
             status != "RESEARCH_VERIFIED"
             or row.get("economics_study", {}).get("status") != "OFFLINE_VERIFIED"
         ):
+            return False
+        # Both the sibling cache and the completed-run cache use this gate.
+        # Before calibration there may be no late-review marker to wake either.
+        if key in ("1", "4") and row.get("prospective", {}).get("retry_pending"):
             return False
         # A finished validation can legitimately have no eligible earlier model.
         if key in ("2", "5"):

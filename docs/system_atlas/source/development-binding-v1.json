@@ -1974,7 +1974,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "f130dd0289b6231a7ca97720baf6da3b960f47edb23352db94072cc8aea5a176"
+      "sha256": "0ba7cba137eda8794951cb1b732efee609a861bb5c36558e714d99bba25ac947"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2459,7 +2459,7 @@
     {
       "path": "scripts/ops/admit_scheduled_learning_v1.py",
       "before_sha256": null,
-      "sha256": "fba0f14ebe8f5192e7b37c0f857dc09f4825b75671ea4fe9b5561ce3cb6d48b4"
+      "sha256": "2ca61517b555a1a74615aee693e4640fb4791ec6c51fc360c8848f251a51e813"
     },
     {
       "path": "scripts/ops/admit_slot_economics_v1.py",
@@ -10314,7 +10314,7 @@
     {
       "path": "tests/ops/test_scheduled_shadow_original_v1.py",
       "before_sha256": null,
-      "sha256": "aef26f9aba12d185ceb7ea76183a77d9a04c26f8e992b017b2742d875091c5e7"
+      "sha256": "33b8add15adb4ceae4a381fffa223ddab092b3a57a8d7d78b40e83885f6e72d8"
     },
     {
       "path": "tests/ops/test_scheduled_spread_gap_v1.py",
