@@ -4769,6 +4769,7 @@
         "src/experiments/double_play_meta_loops_v1.py": "53337029b183c27ea83e98a693d13d5835b95a870d93cbbaa9f4a29575274524",
         "src/experiments/double_play_meta_questions_v1.py": "59998644b6f6503367e00189b24293b98ea0caa01da526b946b163bafa901ea3",
         "src/experiments/double_play_offline_cycle_v1.py": "d1c196a39a57b58501461f956a5cc39039930cfe06083ec6ba834bfd2b136328",
+        "src/experiments/double_play_outcome_effect_v1.py": "53c1830260c1672931a35e26f8b497e0ebf9147166425943c5c5021e9bb7056a",
         "src/experiments/double_play_paper_pair_v1.py": "0b2b06852fb3f735cc96334be6da96ec75ee9421e5ce12fc61799afb8b250558",
         "src/experiments/double_play_path_efficiency_v1.py": "a5eedd79ff3f293c1030869621afb0169d90e7930633a71facd7518c9f39b675",
         "src/experiments/double_play_paths_v1.py": "4cc479fdf13def61d3f62c8143691555fabf0ba91e049a48f6e6971b90169ef0",
