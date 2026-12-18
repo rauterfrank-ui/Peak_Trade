@@ -30,6 +30,7 @@ def _candidate(unit):
 
 
 def _returns(run):
+    core._require(all(type(x["value"]) in (int, float) for x in run["equity"]), "EQUITY")
     values = pd.Series(
         [x["value"] for x in run["equity"]],
         index=[core._utc(x["timestamp"]) for x in run["equity"]],
@@ -47,7 +48,9 @@ def _returns(run):
         and len(values) == run["return_observations"] + 1,
         "EQUITY",
     )
-    return values.pct_change(fill_method=None).iloc[1:]
+    returns = values.pct_change(fill_method=None).iloc[1:]
+    core._require(all(math.isfinite(x) for x in returns), "RETURNS")
+    return returns
 
 
 def _splits(measured):
@@ -218,14 +221,16 @@ def _shadow_question(loop, measured, extended):
     )
 
 
-def measured_panel(packets, stamp):
-    """One historical window. Pairs are research variants, never two actual slot accounts."""
+def _panel_pairs(packets, stamp):
+    """Replay the holdout from native packets independently of supplemental SL04 tests."""
     entries = []
     for executed, measured in packets:
         unit = executed.next_meta_input
         loop = unit.research_loop_record
         core._require(
-            loop["selected_experiment_id"] == measured["experiment_id"]
+            loop["selected_experiment_id"]
+            == measured["experiment_id"]
+            == loop["experiment_record"]["experiment_id"]
             and core._utc(loop["created_at"]) <= core._utc(stamp),
             "PANEL_EVIDENCE",
         )
@@ -252,11 +257,19 @@ def measured_panel(packets, stamp):
             core._require(left.index.equals(right.index), "UNALIGNED_RETURNS")
             if len(left) > 1:
                 row["covariance"] = float(left.cov(right))
+                core._require(math.isfinite(row["covariance"]), "COVARIANCE")
                 if left.nunique() > 1 and right.nunique() > 1:
                     row["correlation"] = float(left.corr(right))
+                    core._require(math.isfinite(row["correlation"]), "CORRELATION")
         else:
             comparable = False
         pairs.append(row)
+    return entries, pairs, comparable
+
+
+def measured_panel(packets, stamp):
+    """One historical window. Pairs are research variants, never two actual slot accounts."""
+    entries, pairs, comparable = _panel_pairs(packets, stamp)
     points = []
     if comparable and len({m["parameters"]["slow_window"] for _, m in entries}) == 1:
         points = sorted(
@@ -447,17 +460,21 @@ def regime_review(work, stamp, *, slices=(), observation_digest=None):
 
 
 def portfolio_review(
-    packets, panel, stamp, *, observations=None, policy=None, observation_digest=None
+    packets, panel, stamp, *, panel_at=None, observations=None, policy=None, observation_digest=None
 ):
     """SL09 evaluates research variants, never interprets unrelated slot balances as weights."""
     from dataclasses import asdict
     from src.experiments import canonical_portfolio_learning_v1 as owner
     from src.experiments.canonical_research_prepared_execution_v1 import digest_v1
 
-    if observations is None or policy is None:
+    if observations is None and policy is None and observation_digest is None:
         return dict(status="UNBOUND_ALLOCATION_POLICY_AND_MEMBER_OBSERVATIONS", authority="NONE")
     core._require(
-        panel == measured_panel(packets, stamp)
+        observations is not None
+        and type(policy) is owner.PortfolioPolicyV1
+        and (panel_at is None or core._utc(panel_at) <= core._utc(stamp))
+        and digest_v1(panel)
+        == digest_v1(measured_panel(packets, stamp if panel_at is None else panel_at))
         and observation_digest
         == digest_v1(
             dict(panel=digest_v1(panel), observations=observations, policy=asdict(policy))
@@ -465,7 +482,20 @@ def portfolio_review(
         "PORTFOLIO_OBSERVATIONS",
     )
     core._require(
-        len(packets) >= 2 and len(observations["members"]) == len(packets), "PORTFOLIO_MEMBERS"
+        len(packets) >= 2
+        and set(observations)
+        == {
+            "members",
+            "diversification",
+            "concentration",
+            "portfolio_drawdown",
+            "turnover",
+            "capacity",
+            "allocation_stability",
+        }
+        and len(observations["members"]) == len(packets)
+        and set(observations["members"]) == {m["experiment_id"] for _, m in packets},
+        "PORTFOLIO_MEMBERS",
     )
     refs = []
     members = []
@@ -477,20 +507,24 @@ def portfolio_review(
         refs.append(
             dict(kind="EXPERIMENT_RECORD", ref=eid, digest=memory["integrity"]["content_sha256"])
         )
+        core._require(
+            set(x)
+            == {
+                "strategy_layer",
+                "weight",
+                "marginal_risk",
+                "risk_contribution",
+                "fee_drag",
+                "slippage",
+            }
+            and set(x["strategy_layer"]) == set(owner.STRATEGY_LAYER_FIELDS),
+            "PORTFOLIO_MEMBER",
+        )
         members.append(
             owner.PortfolioMemberV1(
                 candidate=_candidate(unit),
                 strategy_layer=owner.StrategyLayerObservationV1(**x["strategy_layer"]),
-                **{
-                    name: x[name]
-                    for name in (
-                        "weight",
-                        "marginal_risk",
-                        "risk_contribution",
-                        "fee_drag",
-                        "slippage",
-                    )
-                },
+                **{name: value for name, value in x.items() if name != "strategy_layer"},
             )
         )
     pairs = []
@@ -512,17 +546,7 @@ def portfolio_review(
         policy=policy,
         created_at=stamp,
         evidence_refs=refs,
-        **{
-            name: observations[name]
-            for name in (
-                "diversification",
-                "concentration",
-                "portfolio_drawdown",
-                "turnover",
-                "capacity",
-                "allocation_stability",
-            )
-        },
+        **{name: value for name, value in observations.items() if name != "members"},
     )
     record = owner.build_canonical_portfolio_learning_v1(request)
     owner.validate_canonical_portfolio_learning_v1(record)
@@ -561,6 +585,7 @@ def _read_study(work, packets, chain, stamp, body):
             selected,
             panel,
             body["known"],
+            panel_at=stamp,
             observations=data,
             policy=PortfolioPolicyV1(**body["policy"]),
             observation_digest=body["source"],

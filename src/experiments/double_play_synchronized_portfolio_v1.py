@@ -1,5 +1,6 @@
 """I13. Reconcile a fixed two-member experiment before reading its portfolio metrics."""
 
+from copy import deepcopy
 from dataclasses import replace
 from datetime import datetime, timezone
 from decimal import Context, Decimal as D, localcontext
@@ -549,6 +550,8 @@ def evaluate(
             and set(reg["single_receipts"]) == set(reg["allocation"]),
             "SCOPE",
         )
+        # Even a blocked or constant path must have an explicit, valid policy.
+        learning._canonicalize_policy(learning.PortfolioPolicyV1(**profile["policy"]))
         trials = {}
         seen = set()
         for prior in reg["single_receipts"].values():
@@ -644,6 +647,7 @@ def evaluate(
         result = sealed(
             dict(
                 schema=VERSION,
+                inputs=deepcopy(dict(spec=spec, observations=observations, statements=statements)),
                 protocol=trusted_spec,
                 observations=trusted_observations,
                 statements=trusted_statements,
@@ -676,9 +680,20 @@ def deliver(index, report, *, trusted, cutoff):
         and b["known"] <= cutoff <= time(),
         "RETURN",
     )
+    require(set(report) == {"body", "sha256"} and "inputs" in b, "RETURN")
+    replay = evaluate(
+        **b["inputs"],
+        trusted_spec=b["protocol"],
+        trusted_observations=b["observations"],
+        trusted_statements=b["statements"],
+        known=b["known"],
+    )
+    require(replay["sha256"] == trusted, "REPLAY")
+    # Resolve both receipts before committing either one to the caller's index.
+    pending = dict(index)
     routes = {}
     for purpose in ("PORTFOLIO", "SEARCH_DECISION"):
-        event = effect.feedback.intake(
+        expected = effect.feedback.intake(
             {},
             trusted,
             purpose,
@@ -687,8 +702,11 @@ def deliver(index, report, *, trusted, cutoff):
             cutoff,
             b["status"],
             "NO_SEARCH_OR_APPLY",
-        )["event"]
-        routes[purpose] = effect.feedback.receive(
-            index, event, trusted=digest(event), binding=event["binding"], cutoff=cutoff
         )
+        event = expected["event"]
+        routes[purpose] = effect.feedback.receive(
+            pending, event, trusted=digest(event), binding=event["binding"], cutoff=cutoff
+        )
+        require(digest(routes[purpose][0]) == digest(expected["receipt"]), "RECEIPT")
+    index.update(pending)
     return routes

@@ -21,10 +21,15 @@ from src.experiments.canonical_comparison_ssot_v1 import (
     CanonicalComparisonRequestV1,
     ComparisonCandidateV1,
     ComparisonCompatibilityContractV1,
+    ComparisonValidationError,
     OVERALL_COMPARABLE,
     SCHEMA_VERSION as COMPARISON_SSOT_VERSION,
+    _canonicalize_contract,
+    _utc_key,
     build_canonical_comparison_result_v1,
     canonical_record_payload,
+    comparison_inputs_v1,
+    read_comparison_inputs_v1,
 )
 from src.experiments.canonical_experiment_identity_v1 import (
     CanonicalExperimentIdentityError,
@@ -184,6 +189,26 @@ class CanonicalPortfolioLearningRequestV1:
 def build_canonical_portfolio_learning_v1(
     request: CanonicalPortfolioLearningRequestV1,
 ) -> Mapping[str, Any]:
+    record = _assemble(request)
+    validate_canonical_portfolio_learning_v1(record)
+    _LOGGER.info(
+        "canonical_portfolio_learning_v1 built identity=%s disposition=%s",
+        record["evaluation_identity"],
+        record["overall_disposition"],
+    )
+    return _freeze(record)
+
+
+def _assemble(request: CanonicalPortfolioLearningRequestV1) -> dict[str, Any]:
+    try:
+        return _evaluate(request)
+    except PortfolioLearningValidationError:
+        raise
+    except (ComparisonValidationError, TypeError, KeyError, AttributeError, OverflowError) as exc:
+        raise PortfolioLearningValidationError(f"invalid portfolio inputs: {exc}") from exc
+
+
+def _evaluate(request: CanonicalPortfolioLearningRequestV1) -> dict[str, Any]:
     created_at = _require_created_at(request.created_at)
     metric_definitions = _require_token("metric_definitions", request.metric_definitions)
     if metric_definitions != METRIC_DEFINITION_VERSION:
@@ -204,6 +229,26 @@ def build_canonical_portfolio_learning_v1(
     comparable = all(
         item["overall_comparability"] == OVERALL_COMPARABLE for item in pairwise_results
     )
+    candidates = [m["candidate"] for m in bound_members]
+    _, _, rules = _canonicalize_contract(request.compatibility_contract)
+    for candidate in candidates:
+        horizon = candidate.time_horizon
+        if (
+            isinstance(horizon, Mapping)
+            and horizon.get("end")
+            and _utc_key(horizon["end"]) > _utc_key(created_at)
+        ):
+            raise PortfolioLearningValidationError("member horizon ends after created_at")
+        if comparable:
+            # Identical third-party tokens can match each other without matching SL04.
+            # Honor explicit SL05 compatibility with the versions used by this report.
+            for field, version in (
+                ("metric_definitions", metric_definitions),
+                ("robustness_suite_version", robustness_suite_version),
+            ):
+                actual = getattr(candidate, field)
+                if actual != version and (field, *sorted((actual, version))) not in rules:
+                    raise PortfolioLearningValidationError("member Phase 4 token mismatch")
     portfolio_metrics = _canonicalize_portfolio_metrics(
         diversification=request.diversification,
         concentration=request.concentration,
@@ -248,6 +293,7 @@ def build_canonical_portfolio_learning_v1(
         "applied_allocation": False,
         "autonomous_allocation_apply": AUTONOMOUS_ALLOCATION_APPLY,
         "autonomous_portfolio_promotion": AUTONOMOUS_PORTFOLIO_PROMOTION,
+        "comparison_inputs": comparison_inputs_v1(candidates, request.compatibility_contract),
         "comparison_contract_version": COMPARISON_CONTRACT_VERSION,
         "comparison_ssot_version": COMPARISON_SSOT_VERSION,
         "completeness": RECORD_COMPLETENESS_COMPLETE,
@@ -304,14 +350,7 @@ def build_canonical_portfolio_learning_v1(
             {key: value for key, value in record.items() if key != "integrity"}
         )
     }
-    validate_canonical_portfolio_learning_v1(record)
-    frozen = _freeze(record)
-    _LOGGER.info(
-        "canonical_portfolio_learning_v1 built identity=%s disposition=%s",
-        evaluation_identity,
-        overall_disposition,
-    )
-    return frozen
+    return record
 
 
 def derive_portfolio_learning_identity_v1(record_without_ids: Mapping[str, Any]) -> str:
@@ -426,6 +465,43 @@ def validate_canonical_portfolio_learning_v1(record: Mapping[str, Any]) -> None:
             )
         if item.get("layer") != LAYER_PORTFOLIO:
             raise PortfolioLearningValidationError("member layer must be PORTFOLIO_LAYER")
+    # Rebuild all pairs and gates from their inputs, including the SL05 contract.
+    # A self-consistent envelope alone cannot establish the disposition.
+    try:
+        candidates, contract = read_comparison_inputs_v1(record.get("comparison_inputs"))
+        request = CanonicalPortfolioLearningRequestV1(
+            members=[
+                PortfolioMemberV1(
+                    candidate=candidate,
+                    weight=row["weight"],
+                    strategy_layer=StrategyLayerObservationV1(**row["strategy_layer"]),
+                    marginal_risk=row["marginal_risk"],
+                    risk_contribution=row["risk_contribution"],
+                    fee_drag=row["fee_drag"],
+                    slippage=row["slippage"],
+                )
+                for row, candidate in zip(members, candidates, strict=True)
+            ],
+            pairwise=[
+                PairwiseObservationV1(
+                    row["left_experiment_id"],
+                    row["right_experiment_id"],
+                    row["correlation"],
+                    row["covariance"],
+                )
+                for row in record["pairwise_results"]
+            ],
+            policy=PortfolioPolicyV1(**record["evaluation_policy"]),
+            compatibility_contract=contract,
+            created_at=record["created_at"],
+            evidence_refs=record["evidence_refs"],
+            metric_definitions=record["metric_definitions"],
+            robustness_suite_version=record["robustness_suite_version"],
+            **record["portfolio_metrics"],
+        )
+    except (TypeError, KeyError, ValueError) as exc:
+        raise PortfolioLearningValidationError("missing or malformed portfolio inputs") from exc
+    expected = _assemble(request)
     evaluation_identity = _require_sha256("evaluation_identity", record.get("evaluation_identity"))
     identity_payload = {
         key: value
@@ -443,6 +519,8 @@ def validate_canonical_portfolio_learning_v1(record: Mapping[str, Any]) -> None:
     )
     if not isinstance(integrity, Mapping) or integrity.get("content_sha256") != expected_integrity:
         raise PortfolioLearningValidationError("integrity.content_sha256 mismatch")
+    if compute_content_sha256(record) != compute_content_sha256(expected):
+        raise PortfolioLearningValidationError("portfolio replay mismatch")
 
 
 def canonical_record_payload_v1(record: Mapping[str, Any]) -> dict[str, Any]:
@@ -471,6 +549,8 @@ def _canonicalize_policy(policy: PortfolioPolicyV1) -> dict[str, Any]:
     if max_turnover < 0.0:
         raise PortfolioLearningValidationError("max_turnover must be >= 0")
     min_capacity = _require_finite_number("min_capacity", policy.min_capacity)
+    if min_capacity < 0:
+        raise PortfolioLearningValidationError("min_capacity must be >= 0")
     min_allocation_stability = _require_finite_number(
         "min_allocation_stability", policy.min_allocation_stability
     )
@@ -499,7 +579,6 @@ def _canonicalize_members(members: Sequence[PortfolioMemberV1]) -> list[dict[str
         raise PortfolioLearningValidationError("at least two portfolio members are required")
     canonical: list[dict[str, Any]] = []
     seen: set[str] = set()
-    weight_sum = 0.0
     for index, member in enumerate(members):
         experiment_id = _experiment_id(member.candidate)
         if experiment_id in seen:
@@ -510,7 +589,6 @@ def _canonicalize_members(members: Sequence[PortfolioMemberV1]) -> list[dict[str
         weight = _require_finite_number(f"members[{index}].weight", member.weight)
         if weight <= 0.0:
             raise PortfolioLearningValidationError("member weight must be positive")
-        weight_sum += weight
         strategy_layer = {
             field_name: _require_finite_number(
                 f"members[{index}].strategy_layer.{field_name}",
@@ -534,6 +612,7 @@ def _canonicalize_members(members: Sequence[PortfolioMemberV1]) -> list[dict[str
                 "weight": weight,
             }
         )
+    weight_sum = math.fsum(item["weight"] for item in canonical)
     if abs(weight_sum - 1.0) > WEIGHT_SUM_ABS_TOLERANCE:
         raise PortfolioLearningValidationError("member weights must sum to 1")
     canonical.sort(key=lambda item: item["experiment_id"])
@@ -574,6 +653,8 @@ def _canonicalize_pairwise(
         if correlation < -1.0 or correlation > 1.0:
             raise PortfolioLearningValidationError("correlation must be in [-1, 1]")
         covariance = _require_finite_number(f"pairwise[{index}].covariance", item.covariance)
+        if (correlation > 0) != (covariance > 0) or (correlation < 0) != (covariance < 0):
+            raise PortfolioLearningValidationError("correlation and covariance signs disagree")
         left_member = members_by_id[pair_key[0]]
         right_member = members_by_id[pair_key[1]]
         comparison = canonical_record_payload(
@@ -626,6 +707,8 @@ def _canonicalize_portfolio_metrics(
         "portfolio_drawdown": _require_finite_number("portfolio_drawdown", portfolio_drawdown),
         "turnover": _require_finite_number("turnover", turnover),
     }
+    if metrics["turnover"] < 0 or metrics["capacity"] < 0 or metrics["concentration"] > 1:
+        raise PortfolioLearningValidationError("invalid turnover, capacity or concentration")
     if metrics["concentration"] + WEIGHT_SUM_ABS_TOLERANCE < max_weight:
         raise PortfolioLearningValidationError(
             "concentration cannot be below the maximum explicit member weight"
@@ -706,8 +789,9 @@ def _canonicalize_evidence_refs(value: Any, experiment_ids: Sequence[str]) -> li
         digest = _require_sha256(f"evidence_refs[{index}].digest", item.get("digest"))
         if kind == EVIDENCE_KIND_EXPERIMENT_RECORD:
             ref = _require_sha256(f"evidence_refs[{index}].ref", item.get("ref"))
-            if ref in experiment_ids:
-                bound_ids.add(ref)
+            if ref not in experiment_ids:
+                raise PortfolioLearningValidationError("foreign EXPERIMENT_RECORD")
+            bound_ids.add(ref)
         else:
             ref = _require_relative_artifact_ref(f"evidence_refs[{index}].ref", item.get("ref"))
         extra_keys = set(str(key) for key in item.keys()) - {"kind", "ref", "digest"}
@@ -732,7 +816,7 @@ def _canonicalize_evidence_refs(value: Any, experiment_ids: Sequence[str]) -> li
 def _require_relative_artifact_ref(field_name: str, value: Any) -> str:
     if not isinstance(value, str) or not value.strip() or value.startswith("/"):
         raise PortfolioLearningValidationError(f"{field_name} must be a relative POSIX path")
-    if ".." in value.split("/"):
+    if any(part in {"", ".", ".."} for part in value.split("/")) or "\x00" in value or ":" in value:
         raise PortfolioLearningValidationError(
             f"{field_name} path traversal or empty segments are forbidden"
         )
@@ -777,6 +861,8 @@ def _require_finite_number(field_name: str, value: Any) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise PortfolioLearningValidationError(f"{field_name} must be an explicit finite number")
     number = float(value)
+    if isinstance(value, int) and number != value:
+        raise PortfolioLearningValidationError(f"{field_name} loses precision")
     if not math.isfinite(number):
         raise PortfolioLearningValidationError(
             f"non-finite numeric values are forbidden in {field_name}"
