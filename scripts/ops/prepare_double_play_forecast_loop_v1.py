@@ -21,6 +21,38 @@ CYCLE = "dcc19f6d521d93df414d0679059d6498f7bb22a87004e9bb58561e9b4843a0f8"
 PLAN = "9d5b38e162e80b278fb90b19a772ac2b16b7d7fed4e971a3966881547d778ec8"
 
 
+# Step 13 bound the original Step 12 reader. I29 changed only this source
+# in its manifest. The historical and replay projections have distinct pins.
+STEP13 = "ca3f663a539230b621de55c32ebd2517c50e822adef13346dd869e7932c84024"
+STEP13_I29 = "6ffc440d271648ef72eee2a0329ab2a0073ad74e24ecb0c23cc755ac770bdb2d"
+MEMORY = "scripts/ops/prepare_double_play_memory_report_v1.py"
+# SHA-256 of the Git blobs at 693a3f702 and 84094ce9e respectively.
+# Neither local feature commit needs to survive a squash merge.
+ORIGINAL_MEMORY = "8038ff4377f232c5f96c9ccfebee3091126a07a33f964d6cf55d901844356c02"
+I29_MEMORY = "4c4c1f8bdcabc925b4473a57c085828156334b480d15616c411540f02751b20b"
+
+
+def verified_plan(root, comparison, anchor):
+    """Retain the archived Step 13 identity and check its Step 12 result under I29."""
+    started = time_ns()
+    path = prior._file(root, "11")
+    require(digest(comparison) == anchor == STEP13, "COMPARISON")
+    require(comparison["sources"][MEMORY] == ORIGINAL_MEMORY, "ORIGINAL_READER")
+    require(sha256((original.ROOT / MEMORY).read_bytes()).hexdigest() == I29_MEMORY, "I29_READER")
+    # No new pin derived from the archive is trusted. The complete replay
+    # body must match the second, fixed digest before calling the same owner.
+    comparison = dict(comparison, sources={**comparison["sources"], MEMORY: I29_MEMORY})
+    require(digest(comparison) == STEP13_I29, "REPLAY_SOURCE")
+    rebuilt = prior.memory.prepare(path, prior._file(root, "09"), PLAN, started)
+    prior.memory.report.read_report(
+        json.loads(prior._file(root, "12").read_bytes()), rebuilt, comparison["report"]
+    )
+    plan, _ = original.verify_inputs(
+        json.loads(path.read_bytes()), sealed(comparison), PLAN, STEP13_I29, started
+    )
+    return plan
+
+
 def _intake(root):
     path = root / "I08-Lernbelege-2026-12-17.json.gz"
     require(path.is_file() and path.resolve() == path, "PATH")
@@ -178,13 +210,7 @@ def prepare(root):
     review = report(file("17"), parents["review"])
     forecast = report(file("14"), parents["forecast"])
     comparison = report(file("13"), parents["comparison"])
-    plan, _ = original.verify_inputs(
-        json.loads(file("11").read_bytes()),
-        sealed(comparison),
-        PLAN,
-        parents["comparison"],
-        time_ns(),
-    )
+    plan = verified_plan(root, comparison, parents["comparison"])
     require(
         cycle["feedback"] == prior.FEEDBACK
         and cycle["training_allowed"] is back["training_allowed"] is False

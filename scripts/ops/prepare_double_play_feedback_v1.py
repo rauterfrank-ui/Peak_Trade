@@ -16,6 +16,28 @@ from src.experiments import scheduled_learning_continuation_v1 as native
 from src.experiments.double_play_feedback_v1 import digest, require, sealed
 
 report = previous.previous.report
+STEP21 = "3b10a7099108652056b900c69640764a697fec6687e499f5652c9fb922a7e580"
+
+
+def _modules(modules):
+    return {m.__name__: sha256(Path(m.__file__).read_bytes()).hexdigest() for m in modules}
+
+
+def verify_replay(old, current, anchor):
+    require(digest(old) == anchor, "REPORT")
+    expected = old
+    if anchor == STEP21:
+        # The I29 readers rebuild the old SL12 representation in memory.
+        # All other module pins, upstream anchors and observed results must match.
+        source = old["source"]
+        modules = {**source["modules"], **_modules((native, memory))}
+        expected = dict(
+            old,
+            source=dict(
+                source, reader=sha256(Path(__file__).read_bytes()).hexdigest(), modules=modules
+            ),
+        )
+    require(digest(expected) == digest(current), "READBACK")
 
 
 def recover(args, started):
@@ -196,10 +218,7 @@ def prepare(args):
             regime=args.trusted_regime,
             gaps=args.trusted_gaps,
             parents=gaps["source"],
-            modules={
-                m.__name__: sha256(Path(m.__file__).read_bytes()).hexdigest()
-                for m in (study, study.model, study.routes, native, memory)
-            },
+            modules=_modules((study, study.model, study.routes, native, memory)),
             reader=sha256(Path(__file__).read_bytes()).hexdigest(),
         ),
         archive_cutoff=cutoff,
@@ -213,8 +232,14 @@ def prepare(args):
         training_allowed=False,
     )
     if args.verify:
-        require(digest(report(args.verify, args.trusted_feedback)) == digest(body), "READBACK")
-        return dict(status="FEEDBACK_VERIFIED", sha256=digest(body), authority="NONE")
+        archive = report(args.verify, args.trusted_feedback)
+        verify_replay(archive, body, args.trusted_feedback)
+        return dict(
+            status="FEEDBACK_VERIFIED",
+            sha256=args.trusted_feedback,
+            replay_sha256=digest(body),
+            authority="NONE",
+        )
     return sealed(body)
 
 

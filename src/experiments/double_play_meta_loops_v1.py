@@ -9,7 +9,10 @@ from src.experiments import double_play_market_flow_v1 as flow
 from src.experiments import double_play_meta_questions_v1 as study
 from src.experiments import double_play_pattern_evidence_v1 as patterns
 from src.experiments import offline_ddo_research_cycle_v1 as cycle
-from src.experiments.canonical_advanced_search_v1 import canonical_record_payload_v1
+from src.experiments.canonical_advanced_search_v1 import (
+    canonical_record_payload_v1,
+    derive_search_identity_v1,
+)
 from src.experiments.canonical_research_prepared_execution_v1 import (
     decode_request_value_v1,
     read_v1,
@@ -21,6 +24,18 @@ from src.learning.deterministic_decision_outcome_v0.learning_evidence_record_v1 
     validate_learning_evidence_record_v1,
 )
 from src.meta.learning_loop.contract_safety_v1 import compute_content_sha256
+
+
+def archived_search_view_v1(result, original):
+    """Project a fresh replay for equality checks against the pre-I28 archive only."""
+    payload = canonical_record_payload_v1(result)
+    if "search_inputs" not in original:
+        payload.pop("search_inputs")
+        payload["input_lineage"].pop("search_inputs_digest")
+        payload.pop("integrity")
+        payload["search_identity"] = derive_search_identity_v1(payload)
+        payload["integrity"] = {"content_sha256": compute_content_sha256(payload)}
+    return payload
 
 
 def require(ok, reason):
@@ -99,10 +114,11 @@ def controls(path, case, result, steps):
         )
 
         def run(spec):
-            return canonical_record_payload_v1(
+            return archived_search_view_v1(
                 cycle.build_canonical_advanced_search_v1(
                     spec, archived_experiment_artifacts=used or None
-                )
+                ),
+                search,
             )
 
         control = run(base)

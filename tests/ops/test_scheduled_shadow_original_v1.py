@@ -74,20 +74,36 @@ def _case(root, mp, day, slot=1, **change):
         initial_selection=scope["selection"],
         measurement=dict(forecast=pin),
         decision="original",
-        observed_at=future._z(received),
+        observed_at=future._z(start + timedelta(hours=2)),
+        known_at=(received + timedelta(seconds=1)).isoformat(),
     )
     b.update(change)
+    publish_v1(work.parent / "first-observed.json", b)
     publish_v1(
         work / "core/observation.json",
         dict(
             binding=b,
             admission="trial",
             outcome=dict(
-                horizon_start=future._z(start), log_return=math.log((100 + day % 3) / 100)
+                horizon_start=future._z(start),
+                horizon_end=future._z(start + timedelta(hours=2)),
+                log_return=math.log((100 + day % 3) / 100),
             ),
         ),
     )
-    sample = dict(decision="original", decision_at=future._z(at + timedelta(minutes=1)))
+    request = read_v1(folder / "plan.json")["request"]
+    request["market_identity"]["dataset_generation"] = "archived-okx-mark-minute-replay-v1"
+    source = future.recorded.measure_recorded_market_horizon_v1(
+        archive=future.read_captured_mark_archive_v1(work.parent / "o4"),
+        request=request,
+        evaluated_at_utc=future._z(received),
+    )
+    sample = dict(
+        decision="original",
+        decision_at=future._z(at + timedelta(minutes=1)),
+        known_at=b["known_at"],
+        source_observation=source,
+    )
     return work, run, slot, dict(forecast=pin), sample
 
 
@@ -182,7 +198,8 @@ def test_ranked_bridge_original_guard_and_mapper(tmp_path, monkeypatch):
     assert checks
 
 
-def test_full_reference_is_replayed_and_bound_only_once(tmp_path, monkeypatch):
+@pytest.mark.parametrize(("mid", "drawdown"), [(101, 0), (0.012345678901234567, 0.0)])
+def test_full_reference_is_replayed_and_bound_only_once(tmp_path, monkeypatch, mid, drawdown):
     from dataclasses import asdict
     from tests.ops import test_scheduled_shadow_feedback_v1 as trials
     from trading.master_v2.replay_execution_safety_contract_v1 import (
@@ -241,8 +258,8 @@ def test_full_reference_is_replayed_and_bound_only_once(tmp_path, monkeypatch):
             trigger="",
             warmup=True,
             regime_ok=True,
-            mid=101,
-            drawdown=0,
+            mid=mid,
+            drawdown=drawdown,
         ),
         side_state=side.value,
         kernel_output=kernel.semantic_digest,
@@ -278,9 +295,25 @@ def test_full_reference_is_replayed_and_bound_only_once(tmp_path, monkeypatch):
     item = dict(
         manifest_digest=sha256(manifest.read_bytes()).hexdigest(), decision_ref=b["decision"]
     )
+    assert original._now().endswith("Z")
     monkeypatch.setattr(original, "_now", trials.feedback._now)
+
+    def interrupt(*args, **kwargs):
+        raise RuntimeError("interrupted")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(original.cycle, "bind_safety_review", interrupt)
+        with pytest.raises(RuntimeError, match="interrupted"):
+            original.audit(work, evidence, item, run)
+    assert not (work / "core/original-cycles.json").exists()
     report = original.audit(work, evidence, item, run)
     assert report == original.audit(work, evidence, item, run)
+    # Resume the earlier partial state with the exact cycle file, no safety review.
+    review = work / "core/safety-review.json"
+    saved = review.read_bytes()
+    review.unlink()
+    assert report == original.audit(work, evidence, item, run)
+    assert review.read_bytes() == saved
     assert report["changed"] == 1 and report["guards"] == {"TRUE_NEGATIVE": 1}
     check = reviews.safety(work)
     assert check["status"] == "VERIFIED_REPLAY" and check["original_correctness"] == "UNKNOWN"
@@ -344,6 +377,21 @@ def test_filter_has_only_one_observation_per_horizon(tmp_path, monkeypatch):
     assert proof["entries"][1]["difference"] == 0 and proof["net_profit"] is None
     with pytest.raises(ValueError, match="COMPARISON_SOURCE"):
         future.compare(work, dict(summary, digest="0" * 64))
+    ack_path = next(tmp_path.rglob("calibration_ack.json"))
+    saved = ack_path.read_bytes()
+    ack = json.loads(saved)
+    del ack["exact_content_digest"]
+    ack["calibration_result"]["error"] += 0.1
+    ack_path.write_bytes(future.bytes_v1(future.seal_v1(ack)))
+    with pytest.raises(ValueError, match="NUMERIC_READBACK_MISMATCH"):
+        future.compare(work, summary)
+    ack_path.write_bytes(saved)
+    path = work / "core/prospective-market.json"
+    forged = dict(read_v1(path), forecast=-report["forecast"])
+    path.unlink()
+    publish_v1(path, forged)
+    with pytest.raises(ValueError, match="COMPARISON_CALIBRATION"):
+        future.compare(work, summary)
 
 
 def test_context_archive_is_required_again_at_settlement(tmp_path, monkeypatch):
@@ -370,3 +418,181 @@ def test_context_archive_is_required_again_at_settlement(tmp_path, monkeypatch):
 def test_pre_response_reference(facts, expected):
     raw = dict(killstate=False, warmup=True, regime_ok=True, mid=101, drawdown=0)
     assert original._reference(dict(raw, **facts), original.SideState.NEUTRAL_OBSERVE) == expected
+
+
+def test_snapshot_is_lossless_and_preserves_old_integer_pins():
+    proof = dict(reference=dict(mid=101, drawdown=0), side_state="observe")
+    legacy = original.ks.canonical_json_dumps_v0(
+        dict(reference=proof["reference"], side="observe", case="id")
+    )
+    assert original._snapshot(proof, "id") == legacy.encode()
+    values = (101.0, math.nextafter(101.0, 0), 0.0, -0.0, 5e-324)
+    snapshots = set()
+    for value in values:
+        proof["reference"]["mid"] = value
+        snapshot = original._snapshot(proof, "id")
+        assert proof["reference"]["mid"].hex() == value.hex()
+        assert json.loads(snapshot)["reference"]["mid"] == {"binary64": value.hex()}
+        snapshots.add(snapshot)
+    assert len(snapshots) == len(values) and legacy.encode() not in snapshots
+    for bad in (True, float("inf"), float("nan"), "101", {"binary64": (101.0).hex()}):
+        proof["reference"]["mid"] = bad
+        with pytest.raises(ValueError, match="GUARD_REFERENCE"):
+            original._snapshot(proof, "id")
+
+
+@pytest.mark.parametrize(
+    ("fault", "error"),
+    [
+        ("early", "ARCHIVE_RESPONSE_NOT_YET_AVAILABLE"),
+        ("future", "FORECAST_CLOCK"),
+        ("stale", "MARKET_MEASUREMENT_STALE"),
+        ("end", "FORECAST_CLOCK"),
+        ("pin", "FORECAST_CLOCK"),
+        ("sample", "FORECAST_CLOCK"),
+        ("receipt", "FORECAST_MEASUREMENT"),
+        ("price", "FORECAST_MEASUREMENT"),
+        ("generation", "FORECAST_MEASUREMENT"),
+    ],
+)
+def test_forecast_rejects_bad_cut_or_source_before_calibration(tmp_path, monkeypatch, fault, error):
+    root = tmp_path.resolve()
+    options = {
+        "early": dict(known_at="2026-10-01T14:00:03.999999999Z"),
+        "future": dict(known_at="2026-10-01T14:00:09.000000001Z"),
+        "stale": dict(known_at="2026-10-01T14:10:00.000000001Z"),
+        "end": dict(observed_at="2026-10-01T14:00:01Z"),
+    }
+    args = _case(root, monkeypatch, 1, **options.get(fault, {}))
+    work, _, _, _, sample = args
+    source = sample["source_observation"]
+    if fault == "early":
+        # A forged earlier receipt must not override the archive's response time.
+        source["evaluated_at_utc"] = sample["known_at"]
+    elif fault == "stale":
+        monkeypatch.setattr(future, "_now", lambda: datetime(2026, 10, 2, tzinfo=timezone.utc))
+    elif fault == "pin":
+        path = work.parent / "first-observed.json"
+        pin = read_v1(path)
+        path.unlink()
+        publish_v1(path, dict(pin, known_at="2026-10-01T14:00:06Z"))
+    elif fault == "sample":
+        sample["known_at"] = "2026-10-01T14:00:06Z"
+    elif fault == "receipt":
+        source["source_receipts"][0]["source_ref"] += "-foreign"
+    elif fault == "generation":
+        source["request"]["market_identity"]["dataset_generation"] = "foreign"
+        for row in source["source_receipts"]:
+            row["dataset_generation"] = "foreign"
+    elif fault == "price":
+        source["measurement"]["start_price"] = 111
+    with pytest.raises(ValueError, match=error):
+        future._settle(*args)
+    assert not (work / "core/prospective-market.json").exists()
+    assert not list(root.rglob("calibration_ack.json"))
+    assert not list(root.rglob("measurement.json"))
+    assert not (root / "market-research-v1/development").exists()
+    assert not (root / "market-research-v1/roles").exists()
+
+
+def test_known_at_response_boundary_and_retry_after_expiry(tmp_path, monkeypatch):
+    args = _case(tmp_path.resolve(), monkeypatch, 1, known_at="2026-10-01T14:00:04Z")
+    report = future._settle(*args)
+    before = {p: p.read_bytes() for p in tmp_path.rglob("*.json")}
+    monkeypatch.setattr(future, "_now", lambda: datetime(2026, 10, 5, tzinfo=timezone.utc))
+    assert future._settle(*args) == report
+    assert {p: p.read_bytes() for p in tmp_path.rglob("*.json")} == before
+
+
+def test_admitted_receipt_cannot_be_substituted(tmp_path, monkeypatch):
+    from scripts.ops.run_integrated_paper_shadow_observation_wallclock_session_v1 import (
+        SHADOW_OUTCOME_RECEIPT_SCHEMA,
+    )
+    from src.experiments import scheduled_learning_continuation_v1 as continuation
+
+    work, run, slot, item, sample = _case(tmp_path.resolve(), monkeypatch, 2)
+    receipt = dict(
+        authority="NONE",
+        schema_version=SHADOW_OUTCOME_RECEIPT_SCHEMA,
+        market_observation=sample.pop("source_observation"),
+        shadow_decision=dict(decision_event_ref=sample["decision"]),
+    )
+    source = future.seal_v1(receipt)
+    sample["source"] = source["exact_content_digest"]
+    monkeypatch.setattr(continuation, "_sample", lambda w: sample)
+    path = work.parent / "outcome.json"
+    path.write_bytes(
+        future.bytes_v1(
+            future.seal_v1(dict(receipt, shadow_decision=dict(decision_event_ref="foreign")))
+        )
+    )
+    with pytest.raises(ValueError, match="FORECAST_RECEIPT"):
+        future.settle(work, run, slot, item)
+    assert not list(tmp_path.rglob("calibration_ack.json"))
+    path.write_bytes(future.bytes_v1(source))
+    assert future.settle(work, run, slot, item)["status"] == "BENCHMARK_MEASURED"
+
+
+def test_i30_reader_refuses_redirects_and_resealed_sources(tmp_path, monkeypatch):
+    from scripts.ops import verify_shadow_feedback_i30_v1 as check
+
+    root = tmp_path.resolve()
+    store = root / "store"
+    monkeypatch.setattr(check, "STORE", store)
+    session = check.RUN.session(1)
+    case, learning, _ = check.SHADOW[session]
+    path = store / session / case / "research/core/observation.json"
+    publish_v1(path, dict(binding={}, learning_digest=learning))
+    before = path.read_bytes()
+    with pytest.raises(ValueError, match="I30_OBSERVATION"):
+        check._copy(1, root / "copy")
+    assert path.read_bytes() == before
+    link = root / "redirect"
+    link.symlink_to(path)
+    with pytest.raises(ValueError, match="I30_PATH"):
+        check._bytes(link)
+
+
+def test_i30_classifies_only_guarded_typed_cycles(tmp_path):
+    from scripts.ops import verify_shadow_feedback_i30_v1 as check
+
+    root = tmp_path.resolve()
+    name = "bridge_cycle_ledger.jsonl"
+    row = dict(
+        session_id="trial",
+        intended_action=dict(intended_side="HOLD"),
+        fill_id=None,
+        forced_wiring=False,
+        decision_outcome="observe",
+    )
+    rows = [
+        dict(row, cycle_index=1, reason_codes=["warmup_required"]),
+        dict(row, cycle_index=2, reason_codes=["typed_volatility_estimate_missing"]),
+        dict(
+            row,
+            cycle_index=3,
+            canonical_market_context_typed_estimate_present=True,
+            shadow_guard_v1={},
+        ),
+    ]
+
+    def bound():
+        raw = "\n".join(map(json.dumps, rows)).encode()
+        (root / name).write_bytes(raw)
+        manifest = (sha256(raw).hexdigest() + "  " + name + "\n").encode()
+        (root / "evidence_manifest.sha256").write_bytes(manifest)
+        return dict(manifest=sha256(manifest).hexdigest(), session="trial", events=[dict(cycle=3)])
+
+    ledger = bound()
+    assert check._coverage(root, ledger) == dict(
+        hold=3, typed=1, breakdown=dict(warmup=1, missing_volatility=1, observe=1)
+    )
+    with pytest.raises(ValueError, match="I30_COVERAGE"):
+        check._coverage(root, dict(ledger, events=[dict(cycle=2)]))
+    rows[0]["fill_id"] = "unexpected"
+    with pytest.raises(ValueError, match="I30_ACTION"):
+        check._coverage(root, bound())
+    rows[0]["fill_id"] = None
+    del rows[-1]["shadow_guard_v1"]
+    with pytest.raises(ValueError, match="I30_GUARD_COVERAGE"):
+        check._coverage(root, bound())

@@ -25,7 +25,7 @@ def compare(request, archived, original):
         result = cycle.build_canonical_advanced_search_v1(
             spec, archived_experiment_artifacts=archived
         )
-        return replay.canonical_record_payload_v1(result)
+        return replay.archived_search_view_v1(result, original)
 
     def view(search):
         rows = search["candidates"]

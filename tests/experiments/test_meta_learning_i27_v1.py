@@ -257,7 +257,7 @@ def test_only_the_region_penalty_changes_this_choice(result, omit, slow):
 @pytest.mark.parametrize(
     "field", ["score", "matches", "budget", "hypotheses", "requests", "regions", "count"]
 )
-def test_feedback_replays_search_even_when_all_hashes_are_recomputed(result, field):
+def test_feedback_replays_search_even_when_all_hashes_are_recomputed(result, field, monkeypatch):
     record = meta.canonical_record_payload_v1(result[1])
     actual = record["next_search_record"]
     row = next(r for r in actual["candidates"] if r["status"] == "PROPOSED")
@@ -276,7 +276,12 @@ def test_feedback_replays_search_even_when_all_hashes_are_recomputed(result, fie
     else:
         actual["search_evidence"]["proposed_count"] += 1
     reseal(actual, "search_identity", search.derive_search_identity_v1)
-    search.validate_canonical_advanced_search_v1(actual)
+    with pytest.raises(search.AdvancedSearchValidationError):
+        search.validate_canonical_advanced_search_v1(actual)
+    # Isolate the independent SL11 checks after proving SL12 rejects this record.
+    monkeypatch.setattr(
+        feedback, "validate_canonical_advanced_search_v1", search._validate_envelope
+    )
     record.pop("content_digest")
     record["content_digest"] = meta.compute_content_sha256(record)
     with pytest.raises(feedback.ResearchResultMetaBindingError):
@@ -284,12 +289,17 @@ def test_feedback_replays_search_even_when_all_hashes_are_recomputed(result, fie
 
 
 @pytest.mark.parametrize("field", ["candidate_ref", "hypothesis_fingerprint"])
-def test_rehashed_search_must_still_identify_the_trial(field):
+def test_rehashed_search_must_still_identify_the_trial(field, monkeypatch):
     trial, _ = source._source()
     before = meta.canonical_record_payload_v1(trial.search_record)
     row = next(r for r in before["candidates"] if r["status"] == "PROPOSED")
     row[field] = "f" * 64
     reseal(before, "search_identity", search.derive_search_identity_v1)
+    with pytest.raises(search.AdvancedSearchValidationError):
+        search.validate_canonical_advanced_search_v1(before)
+    monkeypatch.setattr(
+        feedback, "validate_canonical_advanced_search_v1", search._validate_envelope
+    )
     with pytest.raises(feedback.ResearchResultMetaBindingError, match="candidate"):
         source._analyze([replace(trial, search_record=before)])
 

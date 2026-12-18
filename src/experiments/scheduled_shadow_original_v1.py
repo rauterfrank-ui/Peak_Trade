@@ -42,12 +42,41 @@ def _reference(raw, side):
     return "ABSENT"
 
 
+def _snapshot(proof, decision):
+    """Keep the original numeric inputs exact without adding floats to DDO JSON."""
+    raw = dict(proof["reference"])
+    for name in ("mid", "drawdown"):
+        value = raw[name]
+        _require(type(value) in (float, int) and math.isfinite(value), "GUARD_REFERENCE")
+        if type(value) is float:
+            # Tagged, reversible IEEE-754 value. Existing integer references retain their pins.
+            raw[name] = {"binary64": value.hex()}
+    return ks.canonical_json_dumps_v0(
+        dict(reference=raw, side=proof["side_state"], case=decision)
+    ).encode()
+
+
 def _guard(row, inp, decision):
     proof = row["shadow_guard_v1"]
     raw = proof["reference"]
     side = SideState(proof["side_state"])
     _require(
         proof["authority"] == "NONE"
+        and set(raw)
+        == {
+            "session",
+            "cycle",
+            "instrument",
+            "as_of",
+            "killstate",
+            "trigger",
+            "warmup",
+            "regime_ok",
+            "mid",
+            "drawdown",
+        }
+        and type(raw["cycle"]) is type(row["cycle_index"]) is int
+        and type(raw["trigger"]) is str
         and raw["session"] == row["session_id"]
         and raw["cycle"] == row["cycle_index"]
         and raw["instrument"] == inp.instrument_id
@@ -200,7 +229,7 @@ def _isolated(row, source, obs, decision, start, realized):
 
 
 def _now():
-    return datetime.now(timezone.utc).isoformat()
+    return core._z(datetime.now(timezone.utc))
 
 
 def audit(work, evidence, item, run):
@@ -280,6 +309,10 @@ def audit(work, evidence, item, run):
         )
         event["guard"] = dict(classification="UNKNOWN")
         if "shadow_guard_v1" in row:
+            _require(
+                row["shadow_guard_v1"]["outcome"] == event["original"] == event["bridge_outcome"],
+                "GUARD_OUTCOME",
+            )
             ctx, guard = _guard(row, inp, decision)
             event["guard"] = guard
             if event["decision"] == b["decision"] and guard["condition"] != "UNKNOWN":
@@ -309,14 +342,14 @@ def audit(work, evidence, item, run):
         net_profit=None,
     )
     path = _safe(work, "core/original-cycles.json")
-    publish_v1(path, result)
-    _require(read_v1(path) == result, "AUDIT_READBACK")
+    # Earlier attempts could leave only the cycle file. Check it before
+    # binding any children, then complete and re-read the independent review.
+    if path.exists():
+        _require(digest_v1(read_v1(path)) == digest_v1(result), "AUDIT_READBACK")
     if seed:
         row, ctx, guard = seed
         proof = row["shadow_guard_v1"]
-        snapshot = ks.canonical_json_dumps_v0(
-            dict(reference=proof["reference"], side=proof["side_state"], case=b["decision"])
-        ).encode()
+        snapshot = _snapshot(proof, b["decision"])
         at = b["measurement"]["decision_at"]
         review = ks.OfflineKillSwitchReviewV1(
             "INDEPENDENT_OFFLINE_SAFETY_REVIEW_V1",
@@ -345,7 +378,19 @@ def audit(work, evidence, item, run):
             ),
             evaluation_time_utc=evaluated,
         )
-        _require(bound["classification"] == guard["classification"], "GUARD_ATTRIBUTION")
+        from src.experiments.scheduled_parallel_reviews_v1 import safety
+
+        checked = safety(work)
+        _require(
+            checked["status"] == "VERIFIED_REPLAY"
+            and checked["digest"] == digest_v1(bound)
+            and checked["review"] == review.digest()
+            and checked["snapshot"] == review.reference_snapshot_digest
+            and checked["replay_correctness"] == bound["classification"] == guard["classification"],
+            "GUARD_ATTRIBUTION",
+        )
+    publish_v1(path, result)
+    _require(digest_v1(read_v1(path)) == digest_v1(result), "AUDIT_READBACK")
     return dict(
         status="ORIGINAL_CYCLES_VERIFIED",
         digest=digest_v1(result),

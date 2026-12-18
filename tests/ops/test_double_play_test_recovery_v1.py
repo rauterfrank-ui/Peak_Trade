@@ -20,7 +20,7 @@ def proof():
     return old.proof.__wrapped__()
 
 
-def source(patch, proof, series):
+def source(patch, proof, series, **criteria):
     # Separate tapes and run identities per comparison, same original policy.
     def key(x):
         return (
@@ -47,12 +47,45 @@ def source(patch, proof, series):
     patch.setattr(independent.paper, "build", books)
     run.shadow()
     run.account()
+    # One independent Paper outcome per disposable trial. Set its criteria on
+    # both requests before registration, never by editing a sealed result.
+    register = independent.reg.Trial.register
+
+    def single_pair(trial, previous=None):
+        trial.r["expires_ns"] = 900 * NS
+        limits = dict(
+            independent_sessions=1, effective_sample_size="1", independent_expiry=900 * NS
+        )
+        for key, value in (limits | criteria).items():
+            trial.r["criteria"][key]["value"] = value
+        return register(trial, previous)
+
+    patch.setattr(independent.reg.Trial, "register", single_pair)
     run.freeze()
     run.shadow(4)
     run.account(5)
     a, b = [old.previous.observe(run.routes[k], proof) for k in (2, 5)]
     plan, receipt = old.previous.independent(a, b)
-    receipt["status"] = "CONFIRMED"
+    controls = run.orders["5"]["body"]["request"]["criteria"]
+    state = run.state["body"]
+    plan["registration"] = digest(
+        dict(orders=state["orders"], model=run.spec["model"], criteria=controls)
+    )
+    receipt.update(loaded=deepcopy(plan), plan=digest(plan), status="CONFIRMED")
+    for field, key in (
+        ("uncertainty", "uncertainty_method"),
+        ("boundary", "decision_boundary"),
+        ("stopping", "independent_stopping_rule"),
+    ):
+        receipt[field] = dict(
+            method=controls[key]["value"], evidence=digest([series, field]), status="PASS"
+        )
+    receipt["uncertainty"]["effective_sample_size"] = "1"
+    methods = {
+        "risk": "risk_acceptance",
+        "costs": "cost_stress",
+        "multiple_testing": "multiplicity_correction",
+    }
     verdict = old.previous.verdict(a, b, plan, receipt)
     pair = sealed(run.spec["pair"])
     portfolio = portfolios.run(*portfolios.inputs())
@@ -60,6 +93,7 @@ def source(patch, proof, series):
         k: sealed(
             dict(
                 domain=k,
+                criterion=controls[methods[k]]["value"] if k in methods else None,
                 pair=pair["sha256"],
                 measurement=b["body"]["source"],
                 validation=verdict["sha256"],
@@ -87,6 +121,7 @@ def source(patch, proof, series):
             checks=independent.pins(checks),
         ),
         study=run.state,
+        registrations=run.orders,
         returns=run.evidence,
         portfolio=portfolio,
         pins=dict(
@@ -150,8 +185,46 @@ class Trial:
     def submit(self, cmd):
         return study.submit(self.path, cmd, trusted=cmd["sha256"])
 
+    def candidate_input(self, t, *, approval=None, data=None, selector=None, rotation=None):
+        state = self.body
+        head = state["history"][-1]
+        setup, select = old.prior.setup, old.prior.selection
+
+        def bound(slot):
+            pair, r = setup(slot)
+            r["approval"] = head["sha256"] if approval is None else approval
+            return pair, r
+
+        def selection(o):
+            s = select(o)
+            if selector is not None:
+                s["selector"] = selector
+            if rotation is not None:
+                s["rotation"] = rotation
+            return s
+
+        issue = old.prior.issue
+
+        def register(pair, r):
+            if data is not None:
+                r["data"] = data
+            return issue(pair, r)
+
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(old.prior, "setup", bound)
+            patch.setattr(old.prior, "selection", selection)
+            patch.setattr(old.prior, "issue", register)
+            raw = old.inputs((self.clock, None), t, "candidate")
+        raw["model"] = digest("model")
+        raw["forecast"]["training_known_at"] = 4
+        return raw
+
     def read(self, t, role="baseline", **kw):
-        raw = old.inputs((self.clock, None), t, role)
+        raw = (
+            self.candidate_input(t)
+            if role == "candidate"
+            else old.inputs((self.clock, None), t, role)
+        )
         return self.send(t + 21, "READ", input=sealed(raw), **kw)
 
     def review(self, t=500, index=0):
@@ -458,7 +531,7 @@ def test_review_does_not_confer_rights(trial, bad):
 def test_bad_candidate_restores_only_verified_base(trial, bad):
     trial.switch()
     original = trial.body["history"][1]["sha256"]
-    x = old.inputs((trial.clock, None), 530, "candidate")
+    x = trial.candidate_input(530)
     if bad == "forecast":
         x["forecast"] = None
     if bad == "artifact":
@@ -626,7 +699,7 @@ def test_concurrent_retries(trial):
     from concurrent.futures import ThreadPoolExecutor
 
     trial.switch()
-    data = old.inputs((trial.clock, None), 530, "candidate")
+    data = trial.candidate_input(530)
     cmd = sealed(dict(kind="READ", head=trial.head, guard=trial.guard(551), input=sealed(data)))
     trial.clock[0] = 551
     with ThreadPoolExecutor(max_workers=2) as pool:
@@ -646,7 +719,7 @@ def test_danger_during_wait_invalidates_release(trial):
 
 def test_no_change_is_not_an_improvement(trial):
     trial.switch()
-    data = old.inputs((trial.clock, None), 530, "candidate")
+    data = trial.candidate_input(530)
     data["forecast"]["expected_net_quote"] = "0.4"
     out = trial.send(551, "READ", input=sealed(data))
     assert out["decision"]["first"]["action"] == out["decision"]["original_action"] == "TURN"

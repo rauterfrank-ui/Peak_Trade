@@ -12,7 +12,8 @@ import itertools
 import logging
 import math
 import re
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, fields, replace
+from datetime import datetime
 from types import MappingProxyType
 from typing import Any, Final, Mapping, Sequence
 
@@ -190,6 +191,13 @@ FORBIDDEN_SEARCH_AXIS_TOKENS: Final[frozenset[str]] = frozenset(
         "capital",
         "champion",
         "confirm_token",
+        "core_logic",
+        "double_play",
+        "bull_bear",
+        "state_switch",
+        "survival",
+        "suitability",
+        "entry_position_exit",
         "dataset",
         "enable",
         "enabled",
@@ -348,6 +356,21 @@ def build_canonical_advanced_search_v1(
     *,
     archived_experiment_artifacts: Mapping[str, str] | None = None,
 ) -> Mapping[str, Any]:
+    record = _compute_search(request, archived_experiment_artifacts)
+    _validate_envelope(record)
+    _LOGGER.info(
+        "canonical_advanced_search_v1 built identity=%s proposed=%s authority=%s",
+        record["search_identity"],
+        record["search_evidence"]["proposed_count"],
+        ADVANCED_SEARCH_AUTHORITY,
+    )
+    return _freeze(record)
+
+
+def _compute_search(
+    request: CanonicalAdvancedSearchRequestV1,
+    archived_experiment_artifacts: Mapping[str, str] | None,
+) -> dict[str, Any]:
     created_at = _require_created_at(request.created_at)
     search_method = _require_search_method(request.search_method)
     search_method_version = _require_token("search_method_version", request.search_method_version)
@@ -534,6 +557,28 @@ def build_canonical_advanced_search_v1(
         body["search_evidence"]["already_measured_count"] = _count_status(
             candidates, STATUS_ALREADY_MEASURED
         )
+    # Retain the normalized inputs which cannot be inferred from the winning rows.
+    body["search_inputs"] = {
+        "revision": "sl12.i28.v1",
+        "identity_template": canonicalize_mapping(
+            {
+                field.name: getattr(request.identity_template, field.name)
+                for field in fields(CanonicalExperimentIdentityRequestV1)
+            }
+        ),
+        "lineage_kind": lineage_kind,
+        "parent_experiment_identity": parent_identity,
+        "hypothesis_kind": hypothesis_kind,
+        "strategy_family": strategy_family,
+        "regime": regime,
+        "robustness_policy_digest": robustness_policy_digest,
+        "search_space_cardinality_limit": cardinality_limit,
+        "retest_reason": retest_reason,
+        "failure_records": failure_records,
+        "reality_gap_records": gap_records,
+        "meta_learning_signals": meta_signals,
+    }
+    input_lineage["search_inputs_digest"] = compute_content_sha256(body["search_inputs"])
     search_identity = derive_search_identity_v1(body)
     record = dict(body)
     record["search_identity"] = search_identity
@@ -542,15 +587,7 @@ def build_canonical_advanced_search_v1(
             {key: value for key, value in record.items() if key != "integrity"}
         )
     }
-    validate_canonical_advanced_search_v1(record)
-    frozen = _freeze(record)
-    _LOGGER.info(
-        "canonical_advanced_search_v1 built identity=%s proposed=%s authority=%s",
-        search_identity,
-        len(proposed),
-        ADVANCED_SEARCH_AUTHORITY,
-    )
-    return frozen
+    return record
 
 
 def derive_search_identity_v1(record_without_ids: Mapping[str, Any]) -> str:
@@ -572,7 +609,103 @@ def canonical_record_payload_v1(record: Mapping[str, Any]) -> dict[str, Any]:
     return _plain_mapping(record)
 
 
-def validate_canonical_advanced_search_v1(record: Mapping[str, Any]) -> None:
+def validate_canonical_advanced_search_v1(
+    record: Mapping[str, Any], *, require_replay: bool = False
+) -> None:
+    """Read historical evidence, requiring full replay for every new proposal and execution."""
+    try:
+        payload = _validate_envelope(record)
+        if "search_inputs" not in payload:
+            if require_replay or "search_inputs_digest" in payload["input_lineage"]:
+                raise AdvancedSearchValidationError("search_inputs required for replay")
+            _validate_neutral_archive(payload)
+            return
+        inputs = dict(payload["search_inputs"])
+        if inputs.pop("revision") != "sl12.i28.v1":
+            raise AdvancedSearchValidationError("unsupported search_inputs revision")
+        space = payload["search_space"]
+        axes = tuple(SearchAxisV1(**axis) for axis in space["axes"])
+        # A re-sealed limit must never amplify a small document during readback.
+        count = 1
+        for axis in axes:
+            count *= len(axis.values)
+            if count > len(payload["candidates"]):
+                raise AdvancedSearchValidationError("candidate cardinality mismatch")
+        if count != len(payload["candidates"]):
+            raise AdvancedSearchValidationError("candidate cardinality mismatch")
+        lineage = payload["input_lineage"]
+        request = CanonicalAdvancedSearchRequestV1(
+            identity_template=CanonicalExperimentIdentityRequestV1(
+                **inputs.pop("identity_template")
+            ),
+            search_space=SearchSpaceV1(space["search_space_id"], axes),
+            search_method=payload["search_method"],
+            search_method_version=payload["search_method_version"],
+            objective=SearchObjectiveV1(**payload["objective"]),
+            constraint=SearchConstraintV1(**payload["constraint"]),
+            seed=payload["seed"],
+            budget=payload["budget"],
+            created_at=payload["created_at"],
+            parent_hypothesis_id=lineage["parent_hypothesis_id"],
+            meta_learning_identity=lineage["meta_learning_identity"],
+            **inputs,
+        )
+        expected = _compute_search(request, lineage.get("archived_experiment_artifacts"))
+        if compute_content_sha256(expected) != compute_content_sha256(payload):
+            raise AdvancedSearchValidationError("candidate or search evidence replay mismatch")
+    except AdvancedSearchValidationError:
+        raise
+    except (AttributeError, KeyError, TypeError, ValueError, OverflowError) as exc:
+        raise AdvancedSearchValidationError("invalid search replay inputs") from exc
+
+
+def _validate_neutral_archive(payload):
+    """The original report readers need the single-choice, signal-free archive.
+
+    Only the external request and native archive can establish historical
+    provenance. A read here cannot substitute for a replay at execution.
+    """
+    lineage = payload["input_lineage"]
+    candidates = payload["candidates"]
+    selected = [c for c in candidates if c["status"] == STATUS_PROPOSED]
+    if (
+        _require_positive_int("budget", payload["budget"]) != 1
+        or payload["search_method_version"] != SEARCH_METHOD_VERSION
+        or payload["search_space"]["search_space_id"] != "scheduled.ma_crossover.v1"
+        or lineage["meta_learning_identity"] is not None
+        or any(
+            type(c["search_priority_score"]) is not int
+            or c["search_priority_score"] != PRIORITY_NEUTRAL
+            or c["matched_meta_learning_proposal_ids"] != []
+            for c in candidates
+        )
+        or len(selected) != 1
+        or payload["hypotheses"] != [_hypothesis_projection(selected[0])]
+        or payload["offline_experiment_requests"] != [selected[0]["offline_experiment_request"]]
+        or payload["search_evidence"]["candidate_count"] != len(candidates)
+        or payload["search_evidence"]["proposed_count"] != 1
+    ):
+        raise AdvancedSearchValidationError("historical search requires original inputs")
+    _require_created_at(payload["created_at"])
+    _canonicalize_constraint(SearchConstraintV1(**payload["constraint"]))
+    _canonicalize_objective(SearchObjectiveV1(**payload["objective"]))
+    space = payload["search_space"]
+    _, expected, regions = _canonicalize_search_space(
+        SearchSpaceV1(space["search_space_id"], tuple(SearchAxisV1(**a) for a in space["axes"])),
+        cardinality_limit=len(candidates),
+    )
+    if expected != payload["search_space_digest"] or regions != [
+        c["parameter_region"] for c in candidates
+    ]:
+        raise AdvancedSearchValidationError("historical search space mismatch")
+    for row in candidates:
+        identity = row["experiment_identity"]
+        validate_canonical_experiment_identity_v1(identity)
+        if derive_experiment_id_v1(identity["identity_digest"]) != row["experiment_id"]:
+            raise AdvancedSearchValidationError("historical experiment identity mismatch")
+
+
+def _validate_envelope(record: Mapping[str, Any]) -> dict[str, Any]:
     if not isinstance(record, Mapping):
         raise AdvancedSearchValidationError("advanced-search record must be a mapping")
     payload = _plain_mapping(record)
@@ -673,6 +806,7 @@ def validate_canonical_advanced_search_v1(record: Mapping[str, Any]) -> None:
     integrity = payload.get("integrity")
     if not isinstance(integrity, Mapping) or integrity.get("content_sha256") != expected_integrity:
         raise AdvancedSearchValidationError("integrity.content_sha256 mismatch")
+    return payload
 
 
 def _evaluate_combination(
@@ -838,7 +972,7 @@ def _canonicalize_archived_experiments(
         return {}
     if not isinstance(archives, Mapping):
         raise AdvancedSearchValidationError("archived experiment artifacts must be a mapping")
-    return dict(
+    result = dict(
         sorted(
             (
                 _require_sha256("archived_experiment_id", experiment_id),
@@ -847,6 +981,9 @@ def _canonicalize_archived_experiments(
             for experiment_id, artifact_id in archives.items()
         )
     )
+    if len(set(result.values())) != len(result):
+        raise AdvancedSearchValidationError("measurement archive cannot cover multiple experiments")
+    return result
 
 
 def _bind_candidate_identity(
@@ -912,8 +1049,7 @@ def _canonicalize_search_space(
         raise AdvancedSearchValidationError("search_space.axes must not be empty")
     axes: list[dict[str, Any]] = []
     seen_names: set[str] = set()
-    value_lists: list[list[Any]] = []
-    names: list[str] = []
+    count = 1
     for index, axis in enumerate(space.axes):
         if not isinstance(axis, SearchAxisV1):
             raise AdvancedSearchValidationError(f"search_space.axes[{index}] must be SearchAxisV1")
@@ -921,20 +1057,17 @@ def _canonicalize_search_space(
         if name in seen_names:
             raise AdvancedSearchValidationError(f"duplicate search axis: {name}")
         seen_names.add(name)
+        if isinstance(axis.values, Sequence) and len(axis.values) > cardinality_limit // count:
+            raise AdvancedSearchValidationError(
+                "search space cardinality exceeds search_space_cardinality_limit"
+            )
         values = _canonicalize_axis_values(name, axis.values)
+        count *= len(values)
         axes.append({"name": name, "values": values})
-        names.append(name)
-        value_lists.append(values)
     axes.sort(key=lambda item: str(item["name"]))
     names = [str(item["name"]) for item in axes]
     value_lists = [list(item["values"]) for item in axes]
-    product = list(itertools.product(*value_lists))
-    if not product:
-        raise AdvancedSearchValidationError("search space produced no combinations")
-    if len(product) > cardinality_limit:
-        raise AdvancedSearchValidationError(
-            "search space cardinality exceeds search_space_cardinality_limit"
-        )
+    product = itertools.product(*value_lists)
     combinations = [
         {name: value for name, value in zip(names, row, strict=True)} for row in product
     ]
@@ -999,21 +1132,12 @@ def _reject_forbidden_param_keys(field_name: str, payload: Mapping[str, Any]) ->
     if not isinstance(payload, Mapping):
         raise AdvancedSearchValidationError(f"{field_name} must be a mapping")
     for raw_key in payload:
-        key = str(raw_key).strip().lower()
-        normalized = key.replace("-", "_")
-        if normalized in FORBIDDEN_SEARCH_AXIS_TOKENS:
+        key = re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", "_", str(raw_key))
+        normalized = re.sub("[^a-z0-9]+", "_", key.lower())
+        if any(f"_{token}_" in f"_{normalized}_" for token in FORBIDDEN_SEARCH_AXIS_TOKENS):
             raise AdvancedSearchValidationError(
                 f"{field_name} contains forbidden search dimension {raw_key}"
             )
-        for token in FORBIDDEN_SEARCH_AXIS_TOKENS:
-            if (
-                normalized == token
-                or normalized.startswith(f"{token}_")
-                or f"_{token}_" in (f"_{normalized}_")
-            ):
-                raise AdvancedSearchValidationError(
-                    f"{field_name} contains forbidden search dimension {raw_key}"
-                )
 
 
 def _constraint_violation(parameter_region: Mapping[str, Any]) -> str | None:
@@ -1201,6 +1325,8 @@ def _canonicalize_meta_signals(
             raise AdvancedSearchValidationError(f"meta_learning_signals[{index}] must be a mapping")
         payload = _plain_mapping(item)
         reject_permission_claims(payload, AdvancedSearchValidationError)
+        if payload.get("meta_learning_identity", identity) != identity:
+            raise AdvancedSearchValidationError("meta-learning signal identity mismatch")
         kind = payload.get("kind")
         if kind not in CANONICAL_PROPOSAL_KINDS:
             raise AdvancedSearchValidationError("meta-learning signal kind is not canonical")
@@ -1497,6 +1623,10 @@ def _require_search_method(value: Any) -> str:
 def _require_created_at(value: Any) -> str:
     if not isinstance(value, str) or _CREATED_AT_RE.fullmatch(value) is None:
         raise AdvancedSearchValidationError("created_at must be a canonical UTC timestamp")
+    try:
+        datetime.fromisoformat(value[:19])
+    except ValueError as exc:
+        raise AdvancedSearchValidationError("created_at must be a valid UTC timestamp") from exc
     return value
 
 

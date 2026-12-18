@@ -324,9 +324,20 @@ def _train(base, request, key, at):
 
 def settle(work, run, slot, item):
     from src.experiments.scheduled_learning_continuation_v1 import _sample
+    from scripts.ops.run_integrated_paper_shadow_observation_wallclock_session_v1 import (
+        _read_shadow_outcome_receipt,
+    )
 
     sample = _sample(work)
-    return _settle(work, run, slot, item, sample)
+    receipt = _read_shadow_outcome_receipt(_safe(work.parent, "outcome.json"))
+    require(
+        receipt["exact_content_digest"] == sample["source"]
+        and receipt["shadow_decision"]["decision_event_ref"] == sample["decision"],
+        "FORECAST_RECEIPT",
+    )
+    return _settle(
+        work, run, slot, item, dict(sample, source_observation=receipt["market_observation"])
+    )
 
 
 def _settle(work, run, slot, item, sample):
@@ -407,24 +418,67 @@ def _settle(work, run, slot, item, sample):
             and frozen["forecast_evidence"]["provenance"]["successor_plan_digest"] == link["plan"],
             "FORECAST_BENCHMARK",
         )
-    cycle._market_roles(base, [locator], slot, register=True)
-    capture = read_captured_mark_archive_v1(_safe(work.parent, "o4"))
-    recorded.complete_recorded_market_forecast_v1(
-        **locator, archive=capture, evaluated_at_utc=b["observed_at"]
-    )
-    packet = calibration.read_independent_market_calibration_v1(**locator)
-    realized = packet["measurement_inputs"]["market_observation"]["measurement"]["log_return"]
-    mean = link["mean"]
-    error = packet["calibration_ack"]["calibration_result"]["error"]
+    # The close is the event time. The admission clock is the immutable
+    # knowledge cut, even on a retry days later. The archive owner checks
+    # each response against this cut and enforces the original freshness limit.
+    source = sample["source_observation"]
+    known = b["known_at"]
+    end = _utc(data["outcome"]["horizon_end"])
+    path = _safe(work, "core/prospective-market.json")
     require(
-        math.isfinite(mean)
-        and packet["frozen"] == frozen
-        and error == realized - mean
-        and realized == data["outcome"]["log_return"],
+        digest_v1(read_v1(_safe(work.parent, "first-observed.json"))) == digest_v1(b)
+        and sample["known_at"] == known
+        and end
+        == _utc(request["horizon_start_time_utc"]) + timedelta(hours=2)
+        == _utc(b["observed_at"])
+        and end <= _utc(source["evaluated_at_utc"]) <= _utc(known) <= _utc(_now()),
+        "FORECAST_CLOCK",
+    )
+    capture = read_captured_mark_archive_v1(_safe(work.parent, "o4"))
+    observation = recorded.measure_recorded_market_horizon_v1(
+        archive=capture, request=request, evaluated_at_utc=known
+    )
+    # Archive and forecast name different dataset generations. Match every
+    # underlying receipt, including source reference, raw bars and availability.
+    identity = source["request"]["market_identity"]
+    generation = request["market_identity"]["dataset_generation"]
+    measured = observation["measurement"]
+    realized = measured["log_return"]
+    mean = link["mean"]
+    require(
+        capture.repository_sha == run.sha
+        and identity["dataset_generation"] == "archived-okx-mark-minute-replay-v1"
+        and generation == "scheduled.mark.v1." + run.sha
+        and dict(source["request"], market_identity=dict(identity, dataset_generation=generation))
+        == request
+        and all(
+            r["dataset_generation"] == identity["dataset_generation"]
+            for r in source["source_receipts"]
+        )
+        and digest_v1([dict(r, dataset_generation=generation) for r in source["source_receipts"]])
+        == digest_v1(observation["source_receipts"])
+        and digest_v1(measured) == digest_v1(source["measurement"])
+        and _utc(measured["evaluation_time_utc"]) == end
+        and realized == data["outcome"]["log_return"]
+        and math.isfinite(mean)
+        and mean == frozen["forecast_evidence"]["probabilistic_payload"]["mean_return"],
         "FORECAST_MEASUREMENT",
     )
-    path = _safe(work, "core/prospective-market.json")
+    cycle._market_roles(base, [locator], slot, register=True)
+    ack = calibration.calibrate_frozen_market_forecast_v1(
+        store_root=store, frozen=frozen, market_observation=observation
+    )
+    packet = calibration.read_independent_market_calibration_v1(**locator)
+    error = packet["calibration_ack"]["calibration_result"]["error"]
+    require(
+        packet["frozen"] == frozen
+        and packet["calibration_ack"] == ack
+        and digest_v1(packet["measurement_inputs"]["market_observation"]) == digest_v1(observation)
+        and error == realized - mean,
+        "FORECAST_CALIBRATION",
+    )
     at = read_v1(path)["evaluated"] if path.exists() else _z(_now())
+    require(_utc(known) <= _utc(at) <= _utc(_now()), "FORECAST_REPORT_CLOCK")
     result = dict(
         status="OLS_MEASURED" if plan["model"] else "BENCHMARK_MEASURED",
         digest=link["forecast"],
@@ -465,6 +519,22 @@ def compare(work, summary):
         and ledger["admission"] == data["admission"]
         and forecast["realized"] == data["outcome"]["log_return"],
         "COMPARISON_SOURCE",
+    )
+    base = _safe(work.parents[2], "market-research-v1")
+    link = read_v1(_safe(base, "sessions/" + b["session"] + "/link.json"))
+    require(digest_v1(link) == b["measurement"]["forecast"]["digest"], "COMPARISON_LINK")
+    packet = calibration.read_independent_market_calibration_v1(
+        store_root=_safe(base, "evidence"), job_key=link["job"]
+    )
+    observation = packet["measurement_inputs"]["market_observation"]
+    require(
+        forecast["digest"] == link["forecast"] == packet["frozen"]["exact_content_digest"]
+        and forecast["forecast"]
+        == link["mean"]
+        == packet["frozen"]["forecast_evidence"]["probabilistic_payload"]["mean_return"]
+        and observation["evaluated_at_utc"] == b["known_at"]
+        and observation["measurement"]["log_return"] == forecast["realized"],
+        "COMPARISON_CALIBRATION",
     )
     start = _utc(data["outcome"]["horizon_start"])
     pin = _utc(b["measurement"]["forecast"]["sealed_at"])
