@@ -30,8 +30,10 @@ def _projection(run, slot):
     """Replay the B owner against the same immutable originals, with no capital child."""
     b._require_budget()
     jobs, deadline = b._source_jobs(run)
+    require(type(slot) is int and slot in jobs, "STUDY_SLOT_NOT_REQUESTED")
     now = b.time.time()
     case = b._collect(run, slot, jobs[slot], deadline, now)
+    require("packet" in case, "STUDY_SOURCE_NOT_READY")
     packet = case["packet"]
     expected = dict(
         branch_id=b.BRANCH,

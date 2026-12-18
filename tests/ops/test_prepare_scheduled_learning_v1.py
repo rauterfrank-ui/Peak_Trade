@@ -40,7 +40,8 @@ def series(env, approved, monkeypatch, request):
     j.initialize(3600)
     env.clock.now = NOW + 1
     env.j = j
-    manual = getattr(request, "param", "schedule") == "manual"
+    mode = getattr(request, "param", "schedule")
+    manual = mode == "manual"
     if manual:
         from tests.ops.test_manual_test_slots_v1 import configure, issue
 
@@ -124,9 +125,11 @@ def series(env, approved, monkeypatch, request):
         )
         assert starters.cli.poll(j, REV, **args) == {}
     else:
-        assert starters.cli.poll(j, REV, local)[env.run.id] == dict.fromkeys(
-            journal.SURFACES, "RETURNED"
-        )
+        expected = dict.fromkeys(journal.SURFACES, "RETURNED")
+        if mode == "five":
+            env.data["display_title"] = journal.FIVE_SLOT_TITLE
+            expected[3] = "QUEUED"
+        assert starters.cli.poll(j, REV, local)[env.run.id] == expected
     for slot in journal.SURFACES:
         root = j.root / env.run.session(slot)
         if slot in (2, 5):
