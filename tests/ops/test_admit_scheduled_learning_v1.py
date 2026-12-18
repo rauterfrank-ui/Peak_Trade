@@ -14,6 +14,8 @@ from src.learning.deterministic_decision_outcome_v0.decision_event_v0 import bui
 from tests.learning.test_ddo_o4_n_bars_productive_chain_v1 import _decision, _snapshot
 from tests.ops.test_prepare_scheduled_learning_v1 import hashes
 
+pytestmark = pytest.mark.usefixtures("n1_path_reservation")
+
 RUN = Run(123, "a" * 40, 1777777777, 1)
 START = "2026-09-01T12:00:00Z"
 END = "2026-09-01T14:00:00Z"
@@ -287,7 +289,6 @@ def test_poll_isolates_failed_source_and_denies_stale_receiver(case, monkeypatch
         a.poll("b" * 40)
 
 
-@pytest.mark.usefixtures("n1_path_reservation")
 @pytest.mark.parametrize("series", ["schedule", "manual"], indirect=True)
 def test_receiver_series_repeated_polls_do_not_start_or_invent_outcomes(series, monkeypatch):
     s = series

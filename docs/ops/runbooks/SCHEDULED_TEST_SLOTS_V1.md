@@ -113,9 +113,10 @@ lokal vorliegen. Eine unvollständige GitHub-Liste bricht die Prüfung ab.
    Eine laufende Forschung belegt noch keine verarbeitete Studie.
 3. Für Slot 3 bezeichnet `TESTNET_LABEL` den separaten lokalen LaunchAgent.
    Ohne ihn bleibt die Prüfung bei ausgewähltem Slot 3 gesperrt. Ist Slot 3
-   abgewählt, kann die Option entfallen. Die Prüfung umfasst die private
-   Vorlagenstruktur und die Revision. Rangwahl, Startbeleg und Abschluss
-   bleiben Aufgabe des Sitzungsprozesses.
+   abgewählt, kann die Option entfallen. Die Dienstprüfung umfasst die private
+   Vorlagenstruktur und die Revision. Bei einem gemeldeten Abschluss prüft
+   I49 zusätzlich den archivierten Start, die Registrierung und das Ergebnis
+   über den lesenden Slot-3-Prüfer.
 4. Nach einem separat freigegebenen Wechsel den Abgleich wiederholen.
    Exitcode 2 zeigt Blockaden in `blockers`. Exitcode 0 betrifft nur diese
    Bindungen. Die Lieferhistorie steht unabhängig davon in `days`.
@@ -128,6 +129,13 @@ vor dem Solltermin bleiben mehrdeutig. `MISSED_DEADLINE` bezeichnet einen
 erfolgreichen GitHub-Lauf ohne lokale Annahme nach Fristende. `JOURNALLED`
 belegt die Annahme, nicht den Sitzungserfolg. Bei Wiederholungen derselben
 Run-ID bleibt die erste Frist bestehen.
+
+Seit I52 prüft I49 für die Slots 1, 2, 4 und 5 den Ereignisverlauf gegen
+Zustand, Grund und Zeitpunkt im Journal. Die reguläre Fristbereinigung
+wartender Jobs darf ohne eigenes Ereignis erfolgen. Rückgaben, nachträglich
+bestätigte Abschlüsse, Abbrüche und Startablehnungen benötigen die zugehörigen
+Originalbelege. Bei Widersprüchen oder fehlenden Belegen bricht die Diagnose
+ab. Ein leeres `pending` belegt weder Lernerfolg noch Betriebsfreigabe.
 
 Ein späteres Fenster benötigt eine eigene Run-ID und eigene Sitzungen.
 Lokale Zwischenstarts erscheinen unter `local_only` mit `manual=true`.

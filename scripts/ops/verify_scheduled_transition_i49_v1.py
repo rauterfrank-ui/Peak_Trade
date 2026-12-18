@@ -13,7 +13,18 @@ import time
 from types import SimpleNamespace
 
 from scripts.ops import admit_scheduled_learning_v1 as learning
-from scripts.ops.scheduled_test_slots_v1 import __main__ as receiver, journal as j, manual, testnet
+from scripts.ops.scheduled_test_slots_v1 import (
+    __main__ as receiver,
+    host,
+    journal as j,
+    manual,
+    paper5_prestart,
+    paper_clock_prestart as clock,
+    shadow1_prestart,
+    shadow_abort,
+    testnet,
+)
+from scripts.ops.scheduled_test_slots_v1.shadow_evidence import shadow_end, shadow_evidence
 
 LABELS = {
     "receiver": "de.peaktrade.scheduled-test-slots.v1",
@@ -26,12 +37,12 @@ ADAPTER = "78a7dd6497532e13916a6034958d57105f9e1c05de5066ad3dc759f566f30ebc"
 CLOCK = "85ef964d4ef30938fc9623bafe96a0abb68300f397523482373401ddccc3bfa6"
 LEGACY_CLOCK = "7a79ec0c08a3a5d3ac688570785a01f180274f7d844a46823a609bce8299d247"
 UTC = timezone.utc
-JOB_STATES = set().union(*j.TRANSITIONS.values())
+
 TERMINAL = {
-    1: {"SHADOW1_ABORT_VERIFIED", "SHADOW1_PRESTART_REJECTION_VERIFIED"},
-    2: {"PAPER_CLOCK_PRESTART_REJECTION_VERIFIED"},
-    4: {"SHADOW4_ABORT_VERIFIED"},
-    5: {"PAPER_CLOCK_PRESTART_REJECTION_VERIFIED", "PAPER5_PRESTART_REJECTION_VERIFIED"},
+    1: {shadow_abort._FINALS[1], shadow1_prestart.FINAL},
+    2: {clock.FINAL},
+    4: {shadow_abort._FINALS[4]},
+    5: {clock.FINAL, paper5_prestart.FINAL},
 }
 
 
@@ -163,9 +174,203 @@ def services(root, approved, slots, testnet_label, now):
     return observed, problems
 
 
+def _history(run, job, events, deadline, now, requested, five):
+    """Replay in insertion order. Enqueue and the queued sweep have no event."""
+    slot = job["slot"]
+    state, reason, at = "QUEUED", None, run.created
+    for event in events:
+        target, why, stamp = event["state"], event["reason"], event["at"]
+        j.require(
+            type(stamp) in (float, int)
+            and at <= stamp <= now
+            and (why is None or isinstance(why, str) and why)
+            and (target, why) != (state, reason)
+            and (
+                target in j.TRANSITIONS.get(state, ())
+                or state == "UNCERTAIN"
+                and target in TERMINAL[slot]
+            ),
+            "JOB_HISTORY",
+        )
+        if target == "PREPARING":
+            j.require(requested and (state == "PREPARING" or why is None), "JOB_PREPARATION")
+        if target == "STARTING":
+            if state == "UNCERTAIN":
+                j.require(slot in (2, 5) and why == "PAPER_RESUME", "JOB_RESUME")
+            else:
+                j.require(why is None, "JOB_START")
+        if target == "NOT_REQUESTED":
+            j.require(not requested and why is None, "JOB_SELECTION")
+        if target == "EXPIRED":
+            j.require(stamp >= deadline and why in (None, "TEST_START_WINDOW_ENDED"), "JOB_EXPIRY")
+        if target in ("BLOCKED", "UNCERTAIN"):
+            j.require(why and (target != "BLOCKED" or not five), "JOB_REASON")
+        state, reason, at = target, why, stamp
+
+    if state == "QUEUED" and job["state"] == "EXPIRED":
+        j.require(job["updated"] >= max(deadline, at), "JOB_SWEEP")
+        state, reason, at = "EXPIRED", "TEST_START_WINDOW_ENDED", job["updated"]
+    elif not events:
+        at = job["updated"]
+    j.require((state, reason, at) == (job["state"], job["reason"], job["updated"]), "JOB_HEAD")
+    if state in ("QUEUED", "NOT_REQUESTED") or (
+        state == "EXPIRED" and not any(e["state"] == "PREPARING" for e in events)
+    ):
+        j.require(job["binding"] is None, "UNSTARTED_BINDING")
+    elif state in ("EXPIRED", "BLOCKED"):
+        # A stopped preparation has a reservation, never a dispatch.
+        j.require(job["binding"] is not None, "MISSING_PREPARATION")
+        bound = json.loads(job["binding"])
+        cfg = bound["config"]
+        j.require(
+            set(bound) <= {"config", "scope", "local_approval", "shadow"}
+            and bound["scope"] == host.SCOPE
+            and bound["local_approval"] == host.approval_digest(learning.APPROVAL, run, slot)
+            and cfg["session_id"] == run.session(slot)
+            and cfg["lane"] == f"LANE_{slot}"
+            and cfg["surface"] == j.SURFACES[slot]
+            and cfg["authority"] == "NONE"
+            and cfg["n5_source"]["repository_sha"] == run.sha,
+            "PREPARATION_CHANGED",
+        )
+
+
+def _completion(root, run, slot, job, binding):
+    """Check the starter's technical result without requiring a learning outcome."""
+    cfg = binding["config"]
+    dispatch = binding["dispatch_at"]
+    if slot in (1, 4):
+        profile = root / ("LANE_1/slot.json" if slot == 1 else "slot-gebunden.json")
+        host.verify_profile(learning.review._regular(profile), cfg)
+    else:
+        for path in (
+            host.profile_path(root),
+            root / "paper-profile.json",
+            root / "window.json",
+            root / "closeout.json",
+        ):
+            learning.review._regular(path)
+    result = host.read_completion(slot, root, cfg, run.sha, binding["profile_digest"], dispatch)
+    j.require(result == job["reason"], "JOB_RESULT")
+    if slot in (1, 4):
+        evidence = shadow_evidence(root, slot)
+        timing = learning.review._read(evidence / "planned_actual_timestamps.json")
+        j.require(dispatch <= timing["started_wall"], "SHADOW_START")
+        end = shadow_end(evidence, root.name, slot)
+    else:
+        started = learning.review._read(root / "window.json")["started_at"]
+        end = started if result == "BLOCKED" else j.paper_end(root, started, j.DURATION, run.sha)
+    j.require(end <= job["updated"], "EARLY_JOB_RETURN")
+
+
+def _rejection(root, run, slot, job, original, binding, deadline):
+    # Recompute the sealed reason from the pre-resolution job. Never call resolve()
+    # here: the writers acquire service locks and may record a resolution.
+    if job["state"] == shadow_abort._FINALS.get(slot):
+        digest = shadow_abort._evidence(
+            root, run, binding, learning.APPROVAL, original["updated"], slot
+        )
+        expected = "ABORT_MANIFEST_SHA256=" + digest
+    elif job["state"] == clock.FINAL:
+        j.require(
+            run.id == clock.INCIDENT
+            and run.sha == clock.SOURCE
+            and run.attempt == 1
+            and job["updated"] > max(deadline, original["updated"] + j.DURATION),
+            "CLOCK_SOURCE",
+        )
+        digest = clock._digest(run, clock._original(job, slot), clock._inventory(root))
+        j.require(digest == clock.PINS[slot], "CLOCK_PROOF")
+        expected = clock.PREFIX + digest
+    else:
+        proof = shadow1_prestart if slot == 1 else paper5_prestart
+        j.require(proof._original(job) == original, "PRESTART_ORIGINAL")
+        if slot == 1:
+            j.require(run.sha == proof.REFERENCE, "PRESTART_SOURCE")
+            market, attempt = proof._attempt(root)
+            current, earliest = proof._selection(
+                root, market, attempt, run, binding, original["events"][-2]["at"]
+            )
+            funding = proof._funding(
+                attempt / "public-facts",
+                root.name,
+                current.instrument,
+                earliest,
+                original["updated"],
+            )
+            current.require_current_v1(proof._clock(funding["acquired_at_utc"]))
+            current.require_current_v1(original["updated"])
+        else:
+            proof._source(run)
+            proof._verify(root, run, original, binding)
+        sealed = dict(
+            source=run.identity(),
+            job=original,
+            files=proof._inventory(root),
+            rejection=proof.REJECTION,
+        )
+        expected = proof.PREFIX + _sha(j.encode(sealed).encode())
+    j.require(job["reason"] == expected, "JOB_REJECTION_PROOF")
+
+
+def _terminal(queue, run, slot, job, deadline):
+    original = job
+    if job["state"] in TERMINAL[slot]:
+        prior = job["events"][-2]
+        original = dict(
+            job,
+            state=prior["state"],
+            reason=prior["reason"],
+            updated=prior["at"],
+            events=job["events"][:-1],
+        )
+    root = queue.root / run.session(slot)
+    j.require(root.resolve() == root, "JOB_ROOT")
+    binding = learning.review._binding(
+        queue.root.parent, run, slot, original, deadline, learning.APPROVAL
+    )
+    if original is job:
+        _completion(root, run, slot, job, binding)
+    else:
+        _rejection(root, run, slot, job, original, binding, deadline)
+
+
+def _plan(queue, run, plan, deadline, now):
+    # Slot 3 has no events. Its start archive, registration and terminal
+    # diagnostic are private and must never be copied into the report.
+    state = plan["state"]
+    if state == "RETURNED":
+        testnet.readback(queue, run, plan, deadline, now)
+        return
+    j.require(plan["result"] is None, "SLOT3_UNEXPECTED_RESULT")
+    if state == "EXPIRED":
+        j.require(plan["updated"] >= deadline, "SLOT3_EXPIRY")
+    else:
+        j.require(plan["updated"] < deadline, "SLOT3_LATE_START")
+    if state in ("NOT_REQUESTED", "QUEUED") or state == "EXPIRED" and plan["binding"] is None:
+        j.require(plan["binding"] is None, "SLOT3_UNEXPECTED_BINDING")
+        return
+    binding = testnet.decode(plan["binding"])
+    if state == "STARTING":
+        testnet.token(binding.pop("start"))
+    j.require(
+        set(binding)
+        == {"generation", "ranking", "topology", "config", "native", "canonical", "selection"},
+        "SLOT3_BINDING",
+    )
+    for key in ("generation", "ranking", "topology", "config", "selection"):
+        testnet.token(binding[key])
+    for key in ("native", "canonical"):
+        j.require(isinstance(binding[key], str) and binding[key], "SLOT3_INSTRUMENT")
+
+
 def snapshot(queue, now):
     records = {}
     pending = []
+    # Compare both reads even when an intervening retry has the same
+    # public state. Keep the fingerprint internal to the observation.
+    evidence = sha256()
+    readbacks = []
     with manual._reader(queue) as db:
         owner = manual._owner(db)
         j.require(
@@ -173,6 +378,24 @@ def snapshot(queue, now):
             and not db.execute("PRAGMA foreign_key_check").fetchall(),
             "JOURNAL",
         )
+        # events has no foreign keys. Consume each history exactly once.
+        histories = {}
+        for event in db.execute("SELECT run,slot,state,reason,at FROM events ORDER BY rowid"):
+            key = event["run"], event["slot"]
+            histories.setdefault(key, []).append(
+                dict(state=event["state"], reason=event["reason"], at=event["at"])
+            )
+        j.require(
+            not db.execute("SELECT 1 FROM jobs WHERE run IS NULL LIMIT 1").fetchone(), "ORPHAN_JOB"
+        )
+        if j.has_plans(db):
+            j.require(
+                db.execute("SELECT count(*) FROM slot_plans_v1 WHERE state='STARTING'").fetchone()[
+                    0
+                ]
+                <= 1,
+                "SLOT3_CONFLICT",
+            )
         for row in db.execute("SELECT * FROM runs ORDER BY id"):
             source = json.loads(row["source"])
             run = j.Run(row["id"], _revision(source[-2]), source[-1], row["first_attempt"])
@@ -194,16 +417,23 @@ def snapshot(queue, now):
             states = {}
             for slot, job in sorted(jobs.items()):
                 state = job["state"]
+                j.require(
+                    type(job["updated"]) in (float, int) and run.created <= job["updated"] <= now,
+                    "JOB_TIME",
+                )
+                if slot != 3:
+                    events = histories.pop((run.id, slot), [])
+                    _history(
+                        run, job, events, row["deadline"], now, slot in requested, plan is not None
+                    )
+                    job = dict(job, events=events)
+                if slot == 3 or state in ("RETURNED", "RECONCILED") or state in TERMINAL[slot]:
+                    readbacks.append((run, slot, job, row["deadline"]))
+                evidence.update(j.encode(job).encode())
                 if slot not in requested:
                     j.require(state in {"QUEUED", "NOT_REQUESTED", "EXPIRED"}, "UNREQUESTED_JOB")
                     state = "NOT_REQUESTED"
                 else:
-                    # plan_for already checks Slot 3's separate state machine.
-                    if slot != 3:
-                        j.require(
-                            state != "NOT_REQUESTED" and state in JOB_STATES | TERMINAL[slot],
-                            "UNKNOWN_JOB_STATE",
-                        )
                     if state in ("QUEUED", "PREPARING", "WAIT_START", "STARTING", "UNCERTAIN"):
                         pending.append(
                             dict(
@@ -224,7 +454,17 @@ def snapshot(queue, now):
                 states=states,
                 sessions={str(s): run.session(s) for s in requested},
             )
-    return dict(owner), records, pending
+        j.require(not histories, "ORPHAN_JOB_HISTORY")
+    # Do not keep a SQLite reader lock while verifying large external archives.
+    for run, slot, job, deadline in readbacks:
+        try:
+            if slot == 3:
+                _plan(queue, run, job, deadline, now)
+            else:
+                _terminal(queue, run, slot, job, deadline)
+        except Exception:
+            raise ValueError(f"SLOT{slot}_HANDOFF_UNVERIFIED") from None
+    return dict(owner, journal_digest=evidence.hexdigest()), records, pending
 
 
 def _workflow(revision):

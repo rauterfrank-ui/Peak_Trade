@@ -256,3 +256,13 @@ def test_equal_measurement_availability_keeps_original_receipt_and_cold_read(
     )
     assert packet["measurement_inputs"]["measurement_available_at"] == available
     assert packet["calibration_ack"] == ack
+
+
+def test_forecast_creation_must_precede_outcome_by_at_least_one_nanosecond():
+    args = market_case()[1]
+    end = args["forecast_evidence"]["outcome_horizon_end_utc"]
+    _remint(args, forecast_created_at_utc=_stamp(end, 1), outcome_horizon_end_utc=_stamp(end, 2))
+    assert args["forecast_evidence"]["forecast_created_at_utc"] == _stamp(end, 1)
+    for nanos in (2, 3):
+        with pytest.raises(ValueError, match="FORECAST_CREATED_NOT_BEFORE_OUTCOME_BOUNDARY"):
+            _remint(args, forecast_created_at_utc=_stamp(end, nanos))

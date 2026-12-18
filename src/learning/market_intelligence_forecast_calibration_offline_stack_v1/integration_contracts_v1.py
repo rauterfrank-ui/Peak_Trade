@@ -9,6 +9,8 @@ import json
 import math
 from typing import Any, Mapping
 
+from src.capture_timestamp_v1 import capture_order_key_v1
+
 
 class IntelligenceIntegrationError(ValueError):
     """A concrete offline consumer contract cannot be satisfied."""
@@ -27,6 +29,11 @@ def text_v1(value: Any, name: str) -> str:
 def instant_v1(value: str) -> datetime:
     text_v1(value, "UTC_INSTANT")
     try:
+        # Python 3.10 cannot parse all 1–9 digit fractions. This datetime is
+        # only a projection. Ordering uses the original text and full nanoseconds.
+        if value[19:20] == "." and value[10] == "T" and value.endswith(("Z", "+00:00", "-00:00")):
+            whole, nanos = capture_order_key_v1(value)
+            return whole.replace(microsecond=nanos // 1000)
         result = datetime.fromisoformat(value.replace("Z", "+00:00"))
         require_v1(result.utcoffset() is not None, "UTC_OFFSET_REQUIRED")
         require_v1(result.utcoffset().total_seconds() == 0, "UTC_REQUIRED")

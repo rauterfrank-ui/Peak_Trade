@@ -27,6 +27,7 @@ from scripts.ops.scheduled_test_slots_v1.journal import (
     TRANSITIONS,
     require,
 )
+from src.capture_timestamp_v1 import capture_order_key_v1
 from src.learning.deterministic_decision_outcome_v0.enums_v0 import (
     NET_PNL_QUOTE_CURRENCY_V1,
     SIMULATED_POSITION_LIFECYCLE_V1,
@@ -269,12 +270,16 @@ def _shadow(root, cfg, run, slot, dispatch, as_of, approval):
     at = decision["decision_event_time_utc"]
     start = shadow_o4_window_start_v1(at)
     end = start + timedelta(hours=2)
+    # Compare the original event against the recorded wall clock without
+    # rounding the event to a datetime microsecond or a float Unix timestamp.
+    whole, nanos = capture_order_key_v1(at)
+    decision_wall = Decimal(int(whole.timestamp())) + Decimal(nanos).scaleb(-9)
     require(
         timing["planned_duration_seconds"] == DURATION
         and dispatch <= timing["started_wall"] <= as_of
-        and timing["started_wall"]
-        <= datetime.fromisoformat(at.replace("Z", "+00:00")).timestamp()
-        <= min(as_of, shadow_end(evidence, root.name, slot)),
+        and Decimal(str(timing["started_wall"]))
+        <= decision_wall
+        <= Decimal(str(min(as_of, shadow_end(evidence, root.name, slot)))),
         "SHADOW_WINDOW_MISMATCH",
     )
     return dict(

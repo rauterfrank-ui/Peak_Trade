@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime
 from types import MappingProxyType
 from typing import Any, Final, Mapping, Sequence
 
+from src.capture_timestamp_v1 import capture_order_key_v1
 from src.learning.deterministic_decision_outcome_v0.common_v0 import (
     require_event_time_utc,
     require_mapping,
@@ -66,9 +67,9 @@ class ForecastEvidenceValidationError(ValueError):
     """Fail-closed forecast evidence validation."""
 
 
-def _parse_utc(value: str) -> datetime:
+def _parse_utc(value: str) -> tuple[datetime, int]:
     text = require_event_time_utc(value, "utc")
-    return datetime.fromisoformat(text.replace("Z", "+00:00")).astimezone(timezone.utc)
+    return capture_order_key_v1(text)
 
 
 def derive_outcome_horizon_end_utc_v1(
