@@ -1974,7 +1974,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "e25bfdf08043d69874404f13eb39e4e6b276060d487debb86be192596c878889"
+      "sha256": "2482c9b0001067f1f5b719e8e85fdb9d70f99628a16bcf94b49c37bfaa732a63"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -3024,7 +3024,7 @@
     {
       "path": "scripts/ops/prepare_scheduled_learning_v1.py",
       "before_sha256": null,
-      "sha256": "15aa9c8cc0fda7b2473b97939a8d36ccccb13b422a8ba4381905d9c1e55e39b2"
+      "sha256": "8f293914665ca9d87021f6a3afae159c129cba3e389396e36b12f2931e1298c7"
     },
     {
       "path": "scripts/ops/prepared_five_slot_run_v1.py",
@@ -8599,7 +8599,7 @@
     {
       "path": "tests/ops/test_admit_scheduled_learning_v1.py",
       "before_sha256": null,
-      "sha256": "ee59816076363111096134ebcd91e06ec7b386bd656dbdb4be5238a84d65f268"
+      "sha256": "061c6ee483602adce3fc601c485fbaa5eccdec09a284ec3331bdc978a808f7d6"
     },
     {
       "path": "tests/ops/test_admit_slot_economics_v1.py",
@@ -10094,7 +10094,7 @@
     {
       "path": "tests/ops/test_prepare_scheduled_learning_v1.py",
       "before_sha256": null,
-      "sha256": "b72a058cba599b88310c9f606d68584020f6e45202c95c1dd0dbd3f74b648ed5"
+      "sha256": "c7fa3e8dbb81137e89eca783225b2a75fee74e1dd8f81bc7c78b7e4a5615b17d"
     },
     {
       "path": "tests/ops/test_prepared_five_slot_run_v1.py",

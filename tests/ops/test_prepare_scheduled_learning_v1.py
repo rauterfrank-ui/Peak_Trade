@@ -245,6 +245,27 @@ def report(s):
     return review.prepare(s.folder, REV, GO, s.run)["slots"]
 
 
+def test_shadow_decision_window_preserves_nanoseconds(series):
+    def event(seconds, nanos):
+        whole = datetime.fromtimestamp(seconds, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+        return f"{whole}.{nanos:09d}Z"
+
+    start = NOW + 1
+    end = start + journal.DURATION
+    for at in (event(start, 0), event(end, 0)):
+        series.decision = at
+        rows = report(series)
+        for slot in ("1", "4"):
+            assert rows[slot]["decision_at"] == series.decision
+            assert rows[slot]["status"] == "O4_PENDING"
+    for at in (event(start - 1, 999999999), event(end, 1)):
+        series.decision = at
+        rows = report(series)
+        for slot in ("1", "4"):
+            assert rows[slot]["status"] == "SOURCE_REVIEW_BLOCKED"
+            assert rows[slot]["reason"] == "SHADOW_WINDOW_MISMATCH"
+
+
 def test_isolated_series_and_idempotent_readback(series):
     before = hashes(series.folder)
     assert review.prepare(series.folder, REV, GO)["available_run_ids"] == [series.run.id]
