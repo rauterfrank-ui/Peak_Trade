@@ -1,9 +1,9 @@
-# Vier Einzelaufträge per Zeitplan oder lokalem Zwischenstart
+# Fünf einzelne Slots per Zeitplan und lokaler Zwischenstart für Paper und Shadow
 
 Der lokale Empfänger verwendet den erfolgreichen Abschluss von
-[Scheduled independent offline research](../../../.github/workflows/scheduled-offline-research.yml)
-als Zeitsignal. Der GitHub-Lauf verarbeitet seine eigene Forschung. Er wartet auf
-keine der vier Testsitzungen und liest keine ihrer Ergebnisse. Der Empfänger
+[Scheduled PeakTrade test slots](../../../.github/workflows/scheduled-offline-research.yml)
+um 16:23 UTC als tägliches Zeitsignal. Der GitHub-Lauf führt keine Marktforschung
+aus und wartet auf keine Sitzung. Der Empfänger
 holt ausschließlich Metadaten über die GitHub-API. Kein Artefakt, Instrument,
 Kommando oder Freigabewert aus GitHub wird an einen Starter übergeben.
 
@@ -15,14 +15,16 @@ lokal vorgegebene Revision, der GitHub-Head des Laufs und der beim Abruf gelesen
 Stand von main müssen übereinstimmen. Bei einem neuen main muss der lokale Stand
 bewusst nachgeführt werden. Es gibt keinen automatischen Checkout.
 
-Eine Transaktion legt pro ursprünglicher Run-ID vier Aufträge an. Die Sitzung
-heißt `scheduled-<run-id>-s<slot>`. Ein weiterer GitHub-Versuch mit derselben
+Eine Transaktion bindet die vier bisherigen Aufträge und die separate Testnet-Übergabe
+an den Plan der ursprünglichen Run-ID. Die Sitzung heißt `scheduled-<run-id>-s<slot>`,
+für Slot 3 `slot3-demo-scheduled-<run-id>`. Ein weiterer GitHub-Versuch mit derselben
 Run-ID verlängert keine Frist und erzeugt keine zweite Sitzung.
 
 | Slot | Bestehender Einzelstarter | Bindung und Rückmeldung |
 | --- | --- | --- |
 | 1 Shadow | `shadow_slot1_single_run_v1.controller` | Vorbereitetes Instrument, eigene Sitzung. Eine zulässige Aktualisierung der Auswahl bleibt beim Controller. Manifest, Instrument, Revision, Sitzungsbezug und Shadow-Bundle prüfen. |
 | 2 Paper | `slot2_paper_v1` | Eigenes Eingangsprofil und Konto. Gebundenes Laufzeitprofil, ursprüngliches Fenster und Abschluss mit null Orders und Permits prüfen. |
+| 3 Testnet | `run_btc_demo_bounded_host_v1` | Eigene gerankte Demo-Auswahl, Startbeleg und bestätigter Abschluss. Nur technische Diagnose, kein Lernexport. |
 | 4 Shadow | `slot4_shadow_v1` | Publikation muss bis zum Sitzungsende reichen. Der Starter prüft den erwarteten Konfigurationsdigest vor der Autorisierung. Auswahl, Übergang, Manifest und Bundle zurücklesen. |
 | 5 Paper | `slot5_paper_v1` | Eigene Slot-5-Sitzung, eigenständiges Profil und Konto. Dieselben Abschlussprüfungen wie für Slot 2, mit eigener Instrument- und Sitzungsidentität. |
 
@@ -34,6 +36,32 @@ Die Einzelstarter behalten ihre Prüfungen. Die Budgetgrenze bleibt 25 USDC
 je Einstieg und Slot. Die Sitzung läuft 7.200 Sekunden nach der eigenen Uhr
 des Starters. Die Frist zur Auftragsannahme, Rotationsregeln, Positionsalter,
 Erstkauf, N1, Double Play und Dynamic Scope haben jeweils eigene Bedeutungen.
+
+## Auswahl pro GitHub-Termin
+
+Ohne `$HOST_ROOT/active-slots.json` sind alle fünf Slots vorgesehen. Die Datei
+begrenzt die Auswahl für neue Termine auf einzelne Slots. Sie enthält entweder
+`{"revision":"<40-stellige SHA>","slots":[2]}` oder die vollständige Ausgabe
+dieser lesenden Vorschau. Für mehrere Slots `--slot` wiederholen.
+
+```sh
+./scripts/pt -m scripts.ops.scheduled_test_slots_v1 --root "$HOST_ROOT" plan --approved-sha "$SHA" --slot 2
+```
+
+Die Zuordnung von Lane, Betriebsart, Rolle, Dauer, Auswahl und Freigabe ist
+je Slot fest. Der Empfänger prüft sie vor der Übernahme. Ein bereits gebundener
+Termin lässt sich nicht umwidmen. Die gemeinsame N5-Publikation bleibt erforderlich,
+auch wenn nur ein Slot läuft. Kein Slot wartet auf das Ergebnis eines anderen.
+
+Für Slot 3 benötigt der eingerichtete Empfänger einen separaten lokalen Prozess
+`./scripts/pt -m scripts.ops.scheduled_test_slots_v1.testnet --approved-sha "$SHA" --template "$TEMPLATE" --serve`.
+Die private Vorlage (absoluter Pfad, Modus 0600) folgt dem
+[Demo-Vertrag](../../../src/ops/btc_demo_bounded_host_v1.py) mit Schema
+`btc_demo_bounded_host_preparation.v2` ohne `session_id`, `testnet_root` und `fixed_pin`.
+Diese drei Felder stammen aus dem Termin und der gerankten Auswahl.
+Neben dem Empfängerverzeichnis liegt `slot3-requests/<Sitzung>/prepared.json`.
+Dort wartet der Prozess auf einen separaten, passenden und höchstens fünf Minuten
+gültigen Beleg `operator-start.json`. Ohne ihn verfällt die Startmöglichkeit.
 
 ## Lokale Betriebsgrenze
 
@@ -121,6 +149,12 @@ starten nicht erneut. Pro Slot schützt eine an den Starter vererbte Dateisperre
 die Ausführung. Ein unklarer Start belegt den Slot auch im Journal.
 Bei erneuter Prüfung ohne Sperrinhaber wird `PREPARING` zu `BLOCKED` und
 `STARTING` zu `UNCERTAIN`. Andere Slots können unabhängig fortfahren.
+
+Bei neuen Zeitplanaufträgen prüft der Hintergrundempfänger unklare Abschlüsse
+erneut. Bei unterbrochenem Paper kann er mit derselben verfügbaren lokalen
+Freigabe im ursprünglichen Fenster fortsetzen. Slot 3 kann die Vorbereitung
+aus der gespeicherten Auswahl wiederherstellen. Ab `STARTING` liest er nur
+noch den Originalabschluss zurück. Ein zweiter Start bleibt gesperrt.
 
 `reconcile` prüft vorhandene Ergebnisse ohne neuen Start. Falls bei Paper
 noch kein Abschluss vorliegt, kann `resume-paper` nur innerhalb des ursprünglichen

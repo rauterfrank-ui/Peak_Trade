@@ -17,6 +17,21 @@ DURATION = 7200
 PROJECT = "rauterfrank-ui/Peak_Trade"
 WORKFLOW = ".github/workflows/scheduled-offline-research.yml"
 WORKFLOW_ID = 434233593
+FIVE_SLOT_TITLE = "PeakTrade v1 | Shadow 1 | Paper 2 | Testnet 3 | Shadow 4 | Paper 5"
+ALL_SLOTS = (1, 2, 3, 4, 5)
+ROLES = {
+    1: "DECISION",
+    2: "SIMULATED_ECONOMICS",
+    3: "TESTNET_DIAGNOSTICS",
+    4: "INDEPENDENT_DECISION",
+    5: "INDEPENDENT_SIMULATED_ECONOMICS",
+}
+# Keep the four existing job identities, CHECK constraint and authority intact.
+# Only a new scheduled run may add this fifth, separately owned handoff.
+PLAN = """CREATE TABLE IF NOT EXISTS slot_plans_v1(
+    run INTEGER PRIMARY KEY REFERENCES runs(id),
+    source TEXT NOT NULL, requested TEXT NOT NULL, session TEXT UNIQUE NOT NULL,
+    state TEXT NOT NULL, binding TEXT, result TEXT, updated REAL NOT NULL)"""
 # Disjoint, exactly representable JSON integers. Consumers keep their existing numeric
 # session format and the original source is explicit in every journal identity.
 MANUAL_BASE = 1 << 52
@@ -34,7 +49,7 @@ CREATE UNIQUE INDEX occupied ON jobs(slot) WHERE state IN ('PREPARING','STARTING
 CREATE TABLE events(run INTEGER, slot INTEGER, state TEXT, reason TEXT, at REAL);
 """
 TRANSITIONS = {
-    "QUEUED": {"QUEUED", "PREPARING", "EXPIRED"},
+    "QUEUED": {"QUEUED", "PREPARING", "EXPIRED", "NOT_REQUESTED"},
     "PREPARING": {"STARTING", "BLOCKED"},
     "STARTING": {"RETURNED", "UNCERTAIN"},
     "UNCERTAIN": {"STARTING", "RECONCILED"},
@@ -48,6 +63,62 @@ def require(ok, reason):
 
 def encode(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def selection(slots):
+    require(
+        type(slots) is list
+        and slots
+        and all(type(s) is int and s in ALL_SLOTS for s in slots)
+        and sorted(set(slots)) == sorted(slots),
+        "INVALID_SLOT_SELECTION",
+    )
+    return sorted(slots)
+
+
+def assignments(slots):
+    return [
+        dict(
+            slot=s,
+            lane=f"LANE_{s}",
+            surface=SURFACES.get(s, "TESTNET"),
+            role=ROLES[s],
+            seconds=DURATION,
+            enabled=s in slots,
+            selection="DEMO_RANKED" if s == 3 else "N5",
+            gate="OPERATOR_START" if s == 3 else "LOCAL_TEST",
+            authority="NONE",
+        )
+        for s in ALL_SLOTS
+    ]
+
+
+def has_plans(db):
+    return (
+        db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='slot_plans_v1'"
+        ).fetchone()
+        is not None
+    )
+
+
+def plan_for(db, run):
+    if not has_plans(db):
+        return None
+    row = db.execute("SELECT * FROM slot_plans_v1 WHERE run=?", (run.id,)).fetchone()
+    if row is None:
+        return None
+    slots = selection(json.loads(row["requested"]))
+    require(
+        not run.manual
+        and row["source"] == encode([run.identity(), FIVE_SLOT_TITLE, assignments(slots)])
+        and row["session"] == run.session(3)
+        and row["state"]
+        in {"NOT_REQUESTED", "QUEUED", "WAIT_START", "STARTING", "RETURNED", "EXPIRED"}
+        and (row["state"] == "NOT_REQUESTED") == (3 not in slots),
+        "SLOT_PLAN_CHANGED",
+    )
+    return dict(row, requested=slots)
 
 
 @dataclass(frozen=True)
@@ -102,6 +173,9 @@ class Run:
         )
 
     def session(self, slot):
+        if slot == 3:
+            # The existing Testnet archive scanner recognizes this namespace.
+            return f"slot3-demo-scheduled-{self.id}"
         return f"scheduled-{self.id}-s{slot}"
 
 
@@ -154,6 +228,13 @@ class Journal:
     def sweep(self):
         with self.transaction() as db:
             now = time.time()
+            if has_plans(db):
+                db.execute(
+                    """UPDATE slot_plans_v1 SET state='EXPIRED', updated=?
+                        WHERE state IN ('QUEUED','WAIT_START') AND run IN
+                        (SELECT id FROM runs WHERE deadline<=?)""",
+                    (now, now),
+                )
             db.execute(
                 """UPDATE jobs SET state='EXPIRED',updated=?,reason='TEST_START_WINDOW_ENDED'
                 WHERE state='QUEUED' AND run IN (SELECT id FROM runs WHERE deadline<=?)""",
@@ -167,11 +248,46 @@ class Journal:
             require(host["activated"] <= run.created <= time.time(), "OUTSIDE_TEST_SERIES")
             return run.created + host["max_age"]
 
-    def enqueue(self, run):
+    def enqueue(self, run, *, requested=None):
         require(0 < run.id < MANUAL_BASE, "GITHUB_RUN_ID_REQUIRED")
         deadline = self.deadline(run)
         with self.transaction() as db:
-            return self._enqueue(db, run, deadline)
+            new = self._enqueue(db, run, deadline)
+            if requested is not None:
+                slots = selection(requested)
+                if new:
+                    db.execute(PLAN)
+                    db.execute(
+                        "INSERT INTO slot_plans_v1 VALUES(?,?,?,?,?,NULL,NULL,?)",
+                        (
+                            run.id,
+                            encode([run.identity(), FIVE_SLOT_TITLE, assignments(slots)]),
+                            encode(slots),
+                            run.session(3),
+                            "QUEUED" if 3 in slots else "NOT_REQUESTED",
+                            time.time(),
+                        ),
+                    )
+                bound = plan_for(db, run)
+                require(bound and bound["requested"] == slots, "SLOT_PLAN_CHANGED")
+            else:
+                require(plan_for(db, run) is None, "SLOT_PLAN_REQUIRED")
+            return new
+
+    def plan(self, run):
+        with self.transaction() as db:
+            self._verify(db, run)
+            return plan_for(db, run)
+
+    def pending_recovery(self):
+        with self.transaction() as db:
+            if not has_plans(db):
+                return set()
+            return {
+                r[0]
+                for r in db.execute("""SELECT j.run FROM jobs j JOIN slot_plans_v1 p
+                ON p.run=j.run WHERE j.state IN ('STARTING','UNCERTAIN')""")
+            }
 
     def _enqueue(self, db, run, deadline):
         """One transaction covers the source and all four jobs."""
@@ -228,4 +344,29 @@ class Journal:
 
     def status(self):
         with self.transaction() as db:
-            return [dict(j) for j in db.execute("SELECT * FROM jobs ORDER BY run,slot")]
+            jobs = [dict(j) for j in db.execute("SELECT * FROM jobs ORDER BY run,slot")]
+            if not has_plans(db):
+                return jobs
+            plans = {}
+            for record in db.execute("SELECT r.* FROM runs r JOIN slot_plans_v1 p ON p.run=r.id"):
+                source = json.loads(record["source"])
+                run = Run(record["id"], source[-2], source[-1], record["first_attempt"])
+                plan = plan_for(db, run)
+                plans[run.id] = plan["requested"]
+                jobs.append(
+                    dict(
+                        run=run.id,
+                        slot=3,
+                        session=plan["session"],
+                        surface="TESTNET",
+                        seconds=DURATION,
+                        state=plan["state"],
+                        binding=None,
+                        reason=None,
+                        updated=plan["updated"],
+                    )
+                )
+            for job in jobs:
+                if job["run"] in plans and job["slot"] not in plans[job["run"]]:
+                    job.update(state="NOT_REQUESTED", reason=None)
+            return sorted(jobs, key=lambda job: (job["run"], job["slot"]))

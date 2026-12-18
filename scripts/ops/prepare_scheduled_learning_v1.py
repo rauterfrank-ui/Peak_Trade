@@ -20,6 +20,9 @@ from scripts.ops.scheduled_test_slots_v1.journal import (
     DURATION,
     SURFACES,
     Journal,
+    ROLES as SLOT_ROLES,
+    assignments,
+    plan_for,
     TRANSITIONS,
     require,
 )
@@ -47,12 +50,7 @@ from src.ops.ranked_slot_run_source_v1 import (
     read_recorded_paper_slot_v1,
 )
 
-ROLES = {
-    1: "DECISION",
-    2: "SIMULATED_ECONOMICS",
-    4: "INDEPENDENT_DECISION",
-    5: "INDEPENDENT_SIMULATED_ECONOMICS",
-}
+ROLES = {s: SLOT_ROLES[s] for s in SURFACES}
 
 
 def _review_key(run, slot, ref, metric, horizon):
@@ -111,6 +109,9 @@ def _snapshot(queue, run):
                     (run.id, slot),
                 )
             ]
+        plan = plan_for(db, run)
+        if plan:
+            rows[3] = plan
         return rows, deadline
 
 
@@ -540,6 +541,44 @@ def prepare(base, revision, approval, run=None):
     )
     if run is None:
         report["available_run_ids"] = data
+    elif 3 in data[0]:
+        plan = data[0][3]
+        report["assignments"] = [
+            dict(a, session=run.session(a["slot"]), deadline=data[1])
+            for a in assignments(plan["requested"])
+        ]
+        # A diagnostic is never passed to a measurement or an optimizer.
+        item = dict(
+            surface="TESTNET",
+            role=SLOT_ROLES[3],
+            session=run.session(3),
+            admitted=False,
+            authority="NONE",
+            learning_export=False,
+            job_state=plan["state"],
+            status=plan["state"],
+        )
+        if plan["state"] == "RETURNED":
+            try:
+                result = json.loads(plan["result"])
+                binding = json.loads(plan["binding"])
+                require(
+                    result["instrument"] == binding["native"]
+                    and result["terminal"] in ("CONFIRMED_CLOSED", "CONFIRMED_NO_ENTRY")
+                    and result["diagnostic"] in ("OPEN", "VERIFIED")
+                    and re.fullmatch("[0-9a-f]{64}", result["source"]),
+                    "TESTNET_READBACK",
+                )
+                item.update(
+                    status="TESTNET_DIAGNOSTIC",
+                    native=result["instrument"],
+                    terminal=result["terminal"],
+                    diagnostic=result["diagnostic"],
+                    source=result["source"],
+                )
+            except (TypeError, KeyError, ValueError):
+                item.update(status="SOURCE_REVIEW_BLOCKED")
+        report["slots"]["3"] = item
     for slot, surface in SURFACES.items():
         try:
             require_learning_surface_v1(surface)
@@ -559,6 +598,10 @@ def prepare(base, revision, approval, run=None):
         if row is None:
             entry["status"] = "SELECT_EXPLICIT_RUN" if data else "NO_NEW_RUN"
         else:
+            if 3 in data[0] and slot not in data[0][3]["requested"]:
+                entry.update(status="NOT_REQUESTED")
+                report["slots"][str(slot)] = entry
+                continue
             try:
                 entry.update(_inspect(base, run, slot, row, data[1], approval, now))
             except Exception as exc:

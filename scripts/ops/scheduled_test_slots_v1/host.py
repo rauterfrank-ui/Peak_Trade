@@ -409,6 +409,13 @@ def drive(
             return "BUSY"
         row = journal.job(run, slot)
         state = row["state"]
+        # Route after public N5 publication. Even an exclusively Testnet
+        # schedule needs that publication, never a Paper or Shadow start.
+        plan = journal.plan(run)
+        if plan and slot not in plan["requested"]:
+            if state == "QUEUED":
+                journal.change(run, slot, state, "NOT_REQUESTED")
+            return "NOT_REQUESTED"
         root = journal.root / run.session(slot)
         if state in ("STARTING", "PREPARING"):
             # No lock holder remains. Never infer that a child failed to start.
@@ -555,10 +562,41 @@ def drive(
         return "RETURNED"
 
 
+def _result(future):
+    try:
+        return future.result()
+    except Exception as exc:
+        # A local worker error must not suppress a sibling or imply completion.
+        return "WORKER_ERROR:" + reason(exc)
+
+
 def dispatch(journal, run, host):
     with ThreadPoolExecutor(max_workers=len(SURFACES)) as pool:
         workers = {slot: pool.submit(drive, journal, run, slot, host) for slot in SURFACES}
-        return {slot: future.result() for slot, future in workers.items()}
+        return {slot: _result(future) for slot, future in workers.items()}
+
+
+def recover(journal, run, slot, approval):
+    """Reconcile first. Only the original bounded Paper owner can resume."""
+    root = journal.root / run.session(slot)
+    if (
+        slot in (2, 5)
+        and approval
+        and not (root / "closeout.json").exists()
+        and (root / "window.json").is_file()
+    ):
+        require(
+            not (root / "window.json").is_symlink() and not (root / "closeout.json").is_symlink(),
+            "PAPER_RECOVERY_REDIRECT",
+        )
+        row = journal.job(run, slot)
+        if (
+            row["state"] == "STARTING"
+            or row["reason"] == "INTERRUPTED"
+            or (row["reason"] or "").startswith(f"SLOT_{slot}_EXIT_-")
+        ):
+            return drive(journal, run, slot, approval, resume=True)
+    return drive(journal, run, slot, None, reconcile=True)
 
 
 class BackgroundSlots(ThreadPoolExecutor):
@@ -567,9 +605,28 @@ class BackgroundSlots(ThreadPoolExecutor):
     def __init__(self):
         super().__init__(max_workers=len(SURFACES))
         self.active = {}
+        self.approvals = {}
+
+    def recover_pending(self, journal, run, approval, *, allow_resume):
+        bound = (approval or self.approvals.get(run.id)) if allow_resume else None
+        states = {}
+        for slot in SURFACES:
+            if journal.job(run, slot)["state"] not in ("UNCERTAIN", "STARTING"):
+                continue
+            previous = self.active.get(slot)
+            if previous is not None:
+                if not previous.done():
+                    continue
+                states[slot] = _result(previous)
+                del self.active[slot]
+            self.active[slot] = self.submit(recover, journal, run, slot, bound)
+            states.setdefault(slot, "RECOVERY_PENDING")
+        return states
 
     def schedule(self, journal, run, host):
         result = {}
+        if host is not None and not run.manual:
+            self.approvals[run.id] = LocalApproval(host.operator, host.approval)
         for slot in SURFACES:
             previous = self.active.get(slot)
             if previous is not None:
@@ -577,7 +634,10 @@ class BackgroundSlots(ThreadPoolExecutor):
                     result[slot] = "BUSY"
                     continue
                 del self.active[slot]
-                previous.result()
+                outcome = _result(previous)
+                if isinstance(outcome, str) and outcome.startswith("WORKER_ERROR:"):
+                    result[slot] = outcome
+                    continue
             state = journal.job(run, slot)["state"]
             if state in ("QUEUED", "STARTING", "PREPARING"):
                 self.active[slot] = self.submit(drive, journal, run, slot, host)

@@ -1,0 +1,363 @@
+"""Local Slot 3 consumer. GitHub supplies time and identity, never a Demo start."""
+
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import time
+
+from src.ops.btc_demo_bounded_host_v1 import (
+    BtcDemoHostStartV1,
+    SLOT3_EVENT_CONFIG,
+    validate_btc_demo_host_config_v1,
+)
+from src.ops.nonlive_write_paths_v1 import require_nonlive_write_paths_v1
+from src.ops.slot3_demo_ranked_binding_v1 import ranked_demo_bound_v1
+from src.ops.slot3_testnet_diagnostics_v1 import archive
+from src.ops.slot3_testnet_diagnostics_v1.sources import check_file, decode, digest, utc
+from . import host, manual
+from .journal import Journal, REPO, Run, encode, has_plans, plan_for, require
+
+
+def _read(path):
+    return decode(check_file(path).read_bytes())
+
+
+def _private(path):
+    info = check_file(path).stat()
+    require(info.st_uid == os.getuid() and not info.st_mode & 0o077, "TESTNET_PRIVATE_INPUT")
+    return _read(path)
+
+
+def _paths(queue, run):
+    base = queue.root.parent
+    session = run.session(3)
+    return base / "slot3-requests" / session, base.parent / "slot3-einzelbetrieb" / session
+
+
+def _sources(queue, run):
+    """The same public generation as 1/2/4/5. No sibling outcome is needed."""
+    parent = queue.root.parent / "inputs" / str(run.id)
+    gen = _read(parent / "generation.json")
+    require(
+        gen["identity"] == run.identity()
+        and re.fullmatch("capture-[a-f0-9]{32}", gen["folder"])
+        and type(gen["round"]) is int
+        and gen["round"] > 0,
+        "SLOT3_GENERATION",
+    )
+    root = parent / gen["folder"]
+    capture = _read(root / "market-capture.json")
+    require(
+        capture["source"] == "PUBLIC_OKX_EEA_FUTURES_AND_SWAP"
+        and capture["revision"] == run.sha
+        and capture["final_cap21_round"] == gen["round"]
+        and not capture["missing_collections"]
+        and capture["private_gets"] == capture["orders_sent"] == capture["permits_created"] == 0
+        and run.created
+        <= utc(capture["started_at_utc"])
+        <= capture["final_observed_unix"]
+        <= time.time(),
+        "SLOT3_CAPTURE",
+    )
+    folders = [root / "topology", root / "ranking", root / f"cap21-{gen['round']}"]
+    require(all(p.resolve() == p and p.is_dir() for p in folders), "SLOT3_N5")
+    from src.ops.current_mf_n5_durable_lane_assignment_persistence_v1.persistence_v1 import (
+        load_completed_selection_publication_v1,
+        load_pending_selection_publication_v1,
+        topology_integrity_digest_v1,
+    )
+
+    receipt = load_completed_selection_publication_v1(folders[0])
+    require(
+        receipt
+        and not load_pending_selection_publication_v1(folders[0])
+        and topology_integrity_digest_v1(receipt["topology"]) == receipt["topology_digest"]
+        and receipt["topology"]["ranking_integrity_digest"] == gen["ranking"],
+        "SLOT3_PUBLICATION",
+    )
+    return dict(
+        generation=digest(gen), ranking=gen["ranking"], topology=receipt["topology_digest"]
+    ), [
+        "--topology",
+        folders[0],
+        "--ranking",
+        folders[1],
+        "--universe",
+        folders[2],
+        "--features",
+        check_file(root / "features.json"),
+        "--revision",
+        run.sha,
+    ]
+
+
+def _guard(queue, run):
+    from .__main__ import checked_run, github, requested_slots
+
+    host.clean_revision(run.sha)
+    try:
+        host.preflight()
+    except SystemExit as exc:
+        raise RuntimeError("SCHEDULER_HOLD") from exc
+    current = checked_run(run.id, run.sha, five=True)
+    require(
+        github("branches/main")["commit"]["sha"] == run.sha
+        and current.identity() == run.identity()
+        and current.attempt >= run.attempt
+        and requested_slots(queue, run) == queue.plan(run)["requested"],
+        "SLOT3_SOURCE_CHANGED",
+    )
+    for p in (
+        queue.root.parent / "PAUSE",
+        queue.root.parent.parent / "scheduled-learning-v1/PAUSE",
+    ):
+        require(not p.exists() and not p.is_symlink(), "LOCAL_PAUSE")
+    require(time.time() < queue.deadline(run), "SLOT3_EXPIRED")
+
+
+def _call(module, args, lock, *, timeout=None):
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("GH_", "GITHUB_"))}
+    return subprocess.run(
+        [str(REPO / "scripts/pt"), "-B", "-m", "scripts.ops." + module, *map(str, args)],
+        cwd=REPO,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        stdout=subprocess.PIPE if timeout is not None else subprocess.DEVNULL,
+        pass_fds=(lock.fileno(),),
+        timeout=timeout,
+        check=True,
+    ).stdout
+
+
+def _nominate(queue, run, cfg, args, folder, lock):
+    # The existing nomination owner checks the complete ranking, exclusions,
+    # account universe, minimum lot and prepared host. No manual instrument.
+    with tempfile.TemporaryDirectory(dir=folder) as temp:
+        path = Path(temp) / "request.json"
+        path.write_text(encode(cfg))
+        raw = _call(
+            "inspect_slot3_demo_nomination_v1",
+            [*args, "--demo-config", path, "--prepare"],
+            lock,
+            timeout=queue.deadline(run) - time.time(),
+        )
+    reply = decode(raw)
+    require(
+        reply["authority"] == "NONE"
+        and reply["preparation"]["status"] == "PREPARED_NO_START"
+        and "manual_session_selection" not in reply,
+        "SLOT3_NOMINATION",
+    )
+    return reply["prepared_pin"]
+
+
+def _binding(cfg, sources):
+    pin = cfg["fixed_pin"]
+    bound = ranked_demo_bound_v1(pin, config=cfg)
+    witness = pin["receipt"]
+    require(
+        "manual_selection" not in witness
+        and witness["ranking_digest"] == sources["ranking"]
+        and witness["topology_digest"] == sources["topology"],
+        "SLOT3_NOMINATION_SOURCE",
+    )
+    return dict(
+        **sources,
+        config=digest(cfg),
+        native=bound.venue_native_id,
+        canonical=bound.instrument_id,
+        selection=bound.selection_integrity_digest,
+    )
+
+
+def _transition(queue, run, prior, state, *, binding=None, result=None):
+    allowed = {
+        "QUEUED": {"WAIT_START", "EXPIRED"},
+        "WAIT_START": {"STARTING", "EXPIRED"},
+        "STARTING": {"RETURNED"},
+    }
+    require(state in allowed.get(prior["state"], ()), "SLOT3_TRANSITION")
+    with queue.transaction() as db:
+        require(plan_for(db, run) == prior, "SLOT3_CONFLICT")
+        now = time.time()
+        if state in ("WAIT_START", "STARTING"):
+            deadline = db.execute("SELECT deadline FROM runs WHERE id=?", (run.id,)).fetchone()[0]
+            require(run.created <= now < deadline, "SLOT3_EXPIRED")
+        if state == "STARTING":
+            require(
+                not db.execute("SELECT 1 FROM slot_plans_v1 WHERE state='STARTING'").fetchone(),
+                "SLOT3_UNRESOLVED",
+            )
+        db.execute(
+            """UPDATE slot_plans_v1 SET state=?, binding=coalesce(?,binding),result=?,updated=?
+                      WHERE run=?""",
+            (
+                state,
+                encode(binding) if binding else None,
+                encode(result) if result else None,
+                now,
+                run.id,
+            ),
+        )
+        return plan_for(db, run)
+
+
+def _finish(queue, run, row, root):
+    # STARTING is a durable fence. An interrupted writer is only ever read back.
+    binding = json.loads(row["binding"])
+    snapshot = archive.collect(root, run.sha)
+    archive.validate(snapshot, run.sha)
+    identity = snapshot["identity"]
+    progress = _read(root / "bounded-host-progress.json")
+    require(
+        identity["session"] == row["session"]
+        and identity["instrument"] == binding["native"]
+        and identity["selection_digest"] == binding["selection"]
+        and snapshot["canonical"] == binding["canonical"]
+        and snapshot["selection_mode"] == "RANKED"
+        and snapshot["ranking_digest"] == binding["ranking"]
+        and snapshot["topology_digest"] == binding["topology"]
+        and progress["operator_start_digest"] == binding["start"]
+        and progress["registration_digest"] == identity["registration_digest"]
+        and row["updated"] <= utc(snapshot["started_at_utc"]) < queue.deadline(run)
+        and snapshot["terminal"] in ("CONFIRMED_CLOSED", "CONFIRMED_NO_ENTRY"),
+        "SLOT3_UNCONFIRMED",
+    )
+    report = archive.summarize(snapshot)
+    # Only the public technical projection goes back to the schedule. Never a DDO input.
+    result = dict(
+        source=snapshot["source_digest"],
+        terminal=snapshot["terminal"],
+        diagnostic=report["status"],
+        instrument=identity["instrument"],
+    )
+    return _transition(queue, run, row, "RETURNED", result=result)["state"]
+
+
+def process(queue, run, template, lock):
+    row = queue.plan(run)
+    require(row is not None, "SLOT3_PLAN_REQUIRED")
+    folder, root = _paths(queue, run)
+    if row["state"] == "STARTING":
+        return _finish(queue, run, row, root)
+    if row["state"] not in ("QUEUED", "WAIT_START"):
+        return row["state"]
+    if time.time() >= queue.deadline(run):
+        return _transition(queue, run, row, "EXPIRED")["state"]
+    _guard(queue, run)
+    require_nonlive_write_paths_v1(folder, root)
+    require(not root.exists() and not root.is_symlink(), "SLOT3_ALREADY_PRESENT")
+    if not (queue.root.parent / "inputs" / str(run.id) / "generation.json").exists():
+        return "WAIT_PUBLIC_INPUT"
+    sources, args = _sources(queue, run)
+    archive.directory(folder)
+    supplied = _private(template)
+    require(
+        not {"fixed_pin", "session_id", "testnet_root"}.intersection(supplied),
+        "SLOT3_TEMPLATE_OVERRIDE",
+    )
+    cfg = dict(supplied, session_id=run.session(3), testnet_root=str(root), fixed_pin={})
+    validate_btc_demo_host_config_v1(cfg)
+    require(
+        cfg["schema"] == SLOT3_EVENT_CONFIG and cfg["repository_sha"] == run.sha, "SLOT3_TEMPLATE"
+    )
+    path = folder / "prepared.json"
+    if row["state"] == "QUEUED":
+        require(not path.exists() and not path.is_symlink(), "SLOT3_UNBOUND_PREPARATION")
+        pin = _nominate(queue, run, cfg, args, folder, lock)
+        nominated = dict(cfg, fixed_pin=pin)
+        binding = _binding(nominated, sources)
+        require(_sources(queue, run)[0] == sources, "SLOT3_DRIFT")
+        # Account-bound terms stay private. The shared journal only receives the digest.
+        archive.publish(folder / (binding["selection"] + ".json"), pin)
+        row = _transition(queue, run, row, "WAIT_START", binding=binding)
+    expected = json.loads(row["binding"])
+    require(re.fullmatch("[a-f0-9]{64}", expected["selection"]), "SLOT3_PIN")
+    pin = archive.read(folder / (expected["selection"] + ".json"))
+    require(_binding(dict(cfg, fixed_pin=pin), sources) == expected, "SLOT3_BINDING_CHANGED")
+    require(not path.is_symlink(), "SLOT3_REDIRECT")
+    host.immutable_json_v1(path, dict(cfg, fixed_pin=pin))
+    prepared = _private(path)
+    require(prepared == dict(cfg, fixed_pin=prepared["fixed_pin"]), "SLOT3_TEMPLATE_CHANGED")
+    binding = _binding(prepared, sources)
+    require(expected == binding, "SLOT3_BINDING_CHANGED")
+    ticket = folder / "operator-start.json"
+    if not ticket.exists() and not ticket.is_symlink():
+        return "WAIT_START"
+    record = _private(ticket)
+    start = BtcDemoHostStartV1.from_record_v1(record)
+    start.validate_v1(config=prepared, now_unix=time.time())
+    require(row["updated"] <= utc(start.authorized_at_utc), "SLOT3_EARLY_START")
+    # Pass copies of the validated bytes, never mutable pointers from the inbox.
+    with tempfile.TemporaryDirectory(dir=folder) as temp:
+        config = Path(temp) / "config.json"
+        auth = Path(temp) / "start.json"
+        config.write_text(encode(prepared))
+        auth.write_text(encode(record))
+        _guard(queue, run)
+        require(
+            _sources(queue, run)[0] == sources and not root.exists() and not root.is_symlink(),
+            "SLOT3_DRIFT",
+        )
+        start.validate_v1(config=prepared, now_unix=time.time())
+        row = _transition(
+            queue, run, row, "STARTING", binding=dict(binding, start=start.digest_v1())
+        )
+        _call(
+            "run_btc_demo_bounded_host_v1",
+            ["--config", config, "--run", "--operator-start", auth],
+            lock,
+        )
+    return _finish(queue, run, row, root)
+
+
+def tick(queue, revision, template):
+    path = queue.root / "slot-3.lock"
+    require_nonlive_write_paths_v1(path)
+    with path.open("ab") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with queue.transaction() as db:
+            if not has_plans(db):
+                return {}
+            rows = db.execute("""SELECT r.* FROM runs r JOIN slot_plans_v1 p ON p.run=r.id
+                WHERE p.state IN ('QUEUED','WAIT_START','STARTING')
+                ORDER BY p.state='STARTING' DESC,r.id""").fetchall()
+        result = {}
+        for row in rows:
+            try:
+                source = json.loads(row["source"])
+                run = Run(row["id"], revision, source[-1], row["first_attempt"])
+                require(run.identity() == row["source"], "SLOT3_REVISION")
+                result[run.id] = process(queue, run, template, lock)
+            except Exception as exc:
+                result[row["id"]] = dict(status="BLOCKED", reason=host.reason(exc))
+        return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--approved-sha", required=True)
+    parser.add_argument("--template", type=Path, required=True)
+    parser.add_argument("--serve", action="store_true")
+    args = parser.parse_args()
+    os.umask(0o077)
+    queue = Journal(manual.BASE / "receiver")
+    while True:
+        try:
+            result = tick(queue, args.approved_sha, args.template)
+        except Exception as exc:
+            result = dict(status="BLOCKED", reason=host.reason(exc))
+        print(encode(result), flush=True)
+        if not args.serve:
+            return 2 if "BLOCKED" in encode(result) else 0
+        time.sleep(60)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

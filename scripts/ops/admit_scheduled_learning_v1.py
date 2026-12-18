@@ -505,6 +505,8 @@ def _series(revision, run_id, *, research=False):
     slots = {}
     for slot in (1, 4, 2, 5):
         try:
+            if report["slots"][str(slot)].get("status") == "NOT_REQUESTED":
+                continue
             slots[str(slot)] = _slot(run, slot, report["slots"][str(slot)], research=research)
         except Exception as exc:
             slots[str(slot)] = [dict(status="BLOCKED", reason=host.reason(exc))]
@@ -545,7 +547,7 @@ def _series(revision, run_id, *, research=False):
             elif int(key) in (1, 4):
                 _shadow_reviews(run, int(key), report["slots"][key], results[0])
         if all(
-            slots[k]
+            slots.get(k)
             and slots[k][0].get("entry_effect", {}).get("status") in ("OBSERVED", "NO_ENTRY")
             for k in ("1", "4")
         ):
@@ -577,6 +579,10 @@ def _series(revision, run_id, *, research=False):
             feedback = dict(status="UNAVAILABLE", reason=host.reason(exc))
         if feedback:
             slots[str(slot)][0]["market_delivery"] = feedback
+    # Append only after every A/B consumer, including both optional comparisons.
+    for key, entry in report["slots"].items():
+        if key == "3" or entry.get("status") == "NOT_REQUESTED":
+            slots[key] = [entry]
     return slots
 
 
@@ -672,6 +678,8 @@ def poll(revision, *, completed=None, research=False):
                         "NO_FILL",
                         "PAPER_BLOCKED",
                         "OPEN_POSITION_ONLY",
+                        "TESTNET_DIAGNOSTIC",
+                        "NOT_REQUESTED",
                     )
                     for r in rows
                 )
