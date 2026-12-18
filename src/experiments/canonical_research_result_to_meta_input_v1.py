@@ -76,6 +76,12 @@ def _bind_unit(request: ResearchResultMetaInputV1):
     validate_canonical_automated_offline_research_loop_v1(loop)
     if _created_at_key(search["created_at"]) > _created_at_key(loop["created_at"]):
         raise ResearchResultMetaBindingError("SEARCH_AFTER_RESEARCH_EVIDENCE")
+    if "search_inputs" in search:
+        _require_equal(
+            search["search_inputs"]["retest_reason"],
+            loop["research_metadata"].get("retest_reason"),
+            "retest_reason",
+        )
     memory = loop["experiment_record"]
     robustness = loop["robustness_evidence"]
     comparison = loop["comparison_result"]
@@ -281,6 +287,8 @@ def validate_meta_search_effect_v1(meta, search):
     identity = meta["meta_learning_identity"] if proposals else None
     _require_equal(search["input_lineage"]["meta_learning_identity"], identity, "meta.identity")
     signals = owner._canonicalize_meta_signals(proposals, meta_learning_identity=identity)
+    if "search_inputs" in search:
+        _require_equal(search["search_inputs"]["meta_learning_signals"], signals, "meta.signals")
     eligible = []
     candidates = search["candidates"]
     _require_equal(

@@ -111,7 +111,7 @@ def run_search_candidate_research_execution_v1(
     It is not a sandbox for arbitrary provider code and installs no service.
     """
     search = canonical_record_payload_v1(search_record)
-    validate_canonical_advanced_search_v1(search)
+    validate_canonical_advanced_search_v1(search, require_replay=True)
     if _time_key(created_at) < _time_key(search["created_at"]):
         raise SearchResearchExecutionError("EXECUTION_PRECEDES_SEARCH")
     for field, value in (
@@ -128,6 +128,7 @@ def run_search_candidate_research_execution_v1(
     if not isinstance(request, CanonicalAutomatedOfflineResearchLoopRequestV1):
         raise SearchResearchExecutionError("PHASE10_REQUEST_REQUIRED")
     _equal(request.created_at, created_at, "created_at")
+    _equal(request.retest_reason, search["search_inputs"]["retest_reason"], "retest_reason")
     _equal(request.selected_hypothesis_id, candidate["hypothesis_id"], "selected_hypothesis_id")
     if len(request.hypotheses) != 1:
         raise SearchResearchExecutionError("SINGLE_EXECUTED_HYPOTHESIS_REQUIRED")

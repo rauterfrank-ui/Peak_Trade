@@ -25,6 +25,7 @@ from src.experiments.canonical_research_result_to_meta_input_v1 import (
     build_meta_learning_from_research_results_v1,
 )
 from src.experiments.canonical_search_candidate_research_execution_v1 import validate_feedback_v1
+from src.experiments.double_play_meta_loops_v1 import archived_search_view_v1
 from src.experiments.double_play_comparison_lock_v1 import digest, sealed
 
 plain = loop.canonical_record_payload_v1
@@ -176,7 +177,11 @@ def replay_search(spec, coverage, search, eid, inputs, feedback):
     def selected(result):
         return [r["experiment_id"] for r in result["candidates"] if r["status"] == "PROPOSED"]
 
-    require(digest(plain(actual)) == digest(search) and selected(actual) == [eid], "SEARCH")
+    require(
+        digest(archived_search_view_v1(actual, search)) == digest(search)
+        and selected(actual) == [eid],
+        "SEARCH",
+    )
     if coverage:
         alternative = selected(cycle.build_canonical_advanced_search_v1(spec))
         require(len(alternative) == 1 and alternative[0] in coverage, "ARCHIVE_COUNTERFACTUAL")
