@@ -18,6 +18,7 @@ from scripts.ops.scheduled_test_slots_v1 import host
 from scripts.ops.scheduled_test_slots_v1.__main__ import checked_run
 from scripts.ops.scheduled_test_slots_v1.journal import (
     DURATION,
+    paper_end,
     SURFACES,
     Journal,
     ROLES as SLOT_ROLES,
@@ -207,7 +208,7 @@ def _shadow(root, cfg, run, slot, dispatch, as_of, approval):
         == root.name,
         "SHADOW_PROFILE_MISMATCH",
     )
-    from scripts.ops.scheduled_test_slots_v1.shadow_evidence import shadow_evidence
+    from scripts.ops.scheduled_test_slots_v1.shadow_evidence import shadow_evidence, shadow_end
 
     evidence = shadow_evidence(root, slot)
     require(evidence.resolve() == evidence, "FOREIGN_SHADOW_ROOT")
@@ -273,7 +274,7 @@ def _shadow(root, cfg, run, slot, dispatch, as_of, approval):
         and dispatch <= timing["started_wall"] <= as_of
         and timing["started_wall"]
         <= datetime.fromisoformat(at.replace("Z", "+00:00")).timestamp()
-        <= min(as_of, timing["started_wall"] + DURATION),
+        <= min(as_of, shadow_end(evidence, root.name, slot)),
         "SHADOW_WINDOW_MISMATCH",
     )
     return dict(
@@ -468,7 +469,8 @@ def _inspect(base, run, slot, row, deadline, approval, now):
         require(row["reason"] == outcome, "CLOSEOUT_CHANGED")
         if outcome != "BLOCKED":
             require(
-                _read(root / "window.json")["started_at"] + DURATION <= row["updated"],
+                paper_end(root, _read(root / "window.json")["started_at"], DURATION, run.sha)
+                <= row["updated"],
                 "PREMATURE_PAPER_RETURN",
             )
         details = _paper(root, cfg, run, slot, outcome)

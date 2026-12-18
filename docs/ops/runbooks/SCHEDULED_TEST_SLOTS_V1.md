@@ -33,13 +33,13 @@ Empfänger erzeugt keine Publikation. Eine Stunde Gültigkeit genügt für Slot 
 nicht. Bei fehlender gültiger Auswahl wartet der Auftrag vor der Vorbereitung.
 Ändert sie sich während der Vorbereitung, endet dieser Versuch gesperrt.
 Die Einzelstarter behalten ihre Prüfungen. Die Budgetgrenze bleibt 25 USDC
-je Einstieg und Slot. Die Sitzung läuft 7.200 Sekunden nach der eigenen Uhr
-des Starters. Die Frist zur Auftragsannahme, Rotationsregeln, Positionsalter,
+je Einstieg und Slot. Der Starter plant 7.200 Sekunden je Sitzung. Bei einem
+Fünf-Slot-Termin verschiebt sich das Ende um belegte Unterbrechungen. Die Frist zur Auftragsannahme, Rotationsregeln, Positionsalter,
 Erstkauf, N1, Double Play und Dynamic Scope haben jeweils eigene Bedeutungen.
 
 ## Auswahl pro GitHub-Termin
 
-Ohne `$HOST_ROOT/active-slots.json` sind alle fünf Slots vorgesehen. Die Datei
+Ohne `active-slots.json` im Verzeichnis `$HOST_ROOT` sind alle fünf Slots vorgesehen. Die Datei
 begrenzt die Auswahl für neue Termine auf einzelne Slots. Sie enthält entweder
 `{"revision":"<40-stellige SHA>","slots":[2]}` oder die vollständige Ausgabe
 dieser lesenden Vorschau. Für mehrere Slots `--slot` wiederholen.
@@ -59,7 +59,8 @@ Die private Vorlage (absoluter Pfad, Modus 0600) folgt dem
 [Demo-Vertrag](../../../src/ops/btc_demo_bounded_host_v1.py) mit Schema
 `btc_demo_bounded_host_preparation.v2` ohne `session_id`, `testnet_root` und `fixed_pin`.
 Diese drei Felder stammen aus dem Termin und der gerankten Auswahl.
-Neben dem Empfängerverzeichnis liegt `slot3-requests/<Sitzung>/prepared.json`.
+Neben dem Empfängerverzeichnis liegt `slot3-requests`. Darin enthält der
+Unterordner der jeweiligen Sitzung die Datei `prepared.json`.
 Dort wartet der Prozess auf einen separaten, passenden und höchstens fünf Minuten
 gültigen Beleg `operator-start.json`. Ohne ihn verfällt die Startmöglichkeit.
 
@@ -147,18 +148,69 @@ SQLite speichert Quelle, Frist, Slot, Modus, Sitzung, Bindung und Übergänge.
 `QUEUED` kann vor Fristablauf erneut geprüft werden. `EXPIRED` und `BLOCKED`
 starten nicht erneut. Pro Slot schützt eine an den Starter vererbte Dateisperre
 die Ausführung. Ein unklarer Start belegt den Slot auch im Journal.
-Bei erneuter Prüfung ohne Sperrinhaber wird `PREPARING` zu `BLOCKED` und
-`STARTING` zu `UNCERTAIN`. Andere Slots können unabhängig fortfahren.
+Bei Altaufträgen und manuellen Zwischenstarts wird ein verwaistes `PREPARING`
+zu `BLOCKED`. Bei Paper und Shadow wird ein verwaistes `STARTING` zu
+`UNCERTAIN`. Die anderen Slots behalten ihre eigenen Sperren und Fristen.
 
-Bei neuen Zeitplanaufträgen prüft der Hintergrundempfänger unklare Abschlüsse
-erneut. Bei unterbrochenem Paper kann er mit derselben verfügbaren lokalen
-Freigabe im ursprünglichen Fenster fortsetzen. Slot 3 kann die Vorbereitung
-aus der gespeicherten Auswahl wiederherstellen. Ab `STARTING` liest er nur
-noch den Originalabschluss zurück. Ein zweiter Start bleibt gesperrt.
+### Automatische Nachprüfung für den Fünf-Slot-Zeitplan
+
+Der laufende Empfänger prüft offene Fälle bei jedem Abruf. Bei Bedarf fragt er
+die ursprüngliche GitHub-ID auch außerhalb der ersten Ergebnisseite ab.
+`status` zeigt unter `recovery` den Grund, den Prüfzeitpunkt und die nächste
+Prüfung. Bei einer globalen Sperre vor dem Journalzugriff gilt die Meldung
+des Empfängers. Der nächste Abruf prüft den Stopp erneut. Der Empfänger
+löscht keine Pause und ändert keinen Kill-Switch.
+
+| Sperre | Voraussetzung für den nächsten Schritt |
+| --- | --- |
+| Vorbereitung unterbrochen | Gleiche Revision, Auswahl und lokale Freigabe, freie Sperre und Ereignisverlauf ohne Start. Der ursprüngliche Starter prüft vorhandene Eingaben. Die Startfrist bleibt unverändert. |
+| Shadow 1 oder 4 unklar | Vollständigen Originalabschluss zurücklesen oder versiegelten Abbruch zweimal unter Sperre prüfen. Nur der bestätigte Abbruch gibt die Belegung für einen anderen Termin frei. Fehlende Beobachtungen bleiben Lücken. |
+| Paper 2 oder 5 unterbrochen | Vorhandenen Abschluss prüfen. Andernfalls nach Prozessabbruch das gebundene Profil und die ursprüngliche Uhr prüfen und die fehlende aktive Zeit nachholen. Auch nach Empfängerneustart muss der lokale Freigabedigest übereinstimmen. |
+| Testnet 3 unterbrochen | Der separate Prozess prüft die ursprüngliche Registrierung, Kontozuordnung, Kontraktbindung und den privat gesicherten Startbeleg. Zur Fortsetzung wartet er dessen Erststartgültigkeit ab. Der Originalhost akzeptiert den abgelaufenen Beleg nur für diese Registrierung. Die letzten 120 Sekunden nach dem Sitzungsfenster sind ausschließlich für den Abschluss bestimmt. |
+| Unbestätigter Start oder Widerspruch | Originalbelege erneut prüfen. Kein neuer Start aufgrund fehlender Dateien. Eine ungeklärte Belegung bleibt bis zum Nachweis erhalten. |
+| Startfrist verstrichen | Keine nachträgliche Sitzung. Der nächste reguläre Termin hat eine eigene ID. Die N5-Auswahl muss bei Slot 4 bis zum Sitzungsende reichen. |
+
+Die Diagnose kann keine Freigabe erteilen. Sie entfällt mit dem zugehörigen
+Zustand. Weder ein neuer Testnet-Erststart noch ein zweiter Handelsauftrag
+folgt aus der Wiederaufnahme. Die bestehenden Prüfungen im Originalhost gelten weiter.
+
+### Sitzungszeit nach einer Unterbrechung
+
+Die Startfrist gilt bis zum ersten Start. Ein späterer Start erhält keine
+zusätzlichen Minuten. Bei einer laufenden Sitzung zählt jede nachgewiesene
+Unterbrechung genau einmal. Eine Stunde Ausfall verschiebt das Sitzungsende
+um eine Stunde, soweit die ursprünglichen Belege und Grenzen das zulassen.
+Marktzeit, Positionsalter, Funding und der Messhorizont einer Prognose laufen
+weiter. Es entstehen keine nachträglichen Marktbeobachtungen.
+
+- Shadow 1 und 4 messen die Pause ab der fehlgeschlagenen Abfrage mit der
+  monotonen Uhr. Ein frischer Marktkurs und der erforderliche Bestandsabgleich
+  erlauben die Fortsetzung. Der Starter schreibt das neue Ende in die
+  Verbindungsereignisse. N5-Auswahl, Startfreigabe und Wiederverbindungsfrist
+  müssen weiterhin reichen. Ein versiegelter Abbruch bleibt abgeschlossen.
+- Paper 2 und 5 verbinden den protokollierten Abbruch mit der Wiederaufnahme
+  derselben Sitzung. Fehlt das Übergabeprofil, rekonstruiert der Empfänger es
+  aus der gespeicherten Sitzungskopie mit demselben Prüfsummenwert. Abweichende
+  Daten werden nicht überschrieben. Treiber und Auswertung lesen dieselben
+  Zeitpaare aus dem Journal.
+- Testnet 3 sichert den beobachteten Prozessausfall unter der Slotsperre im
+  privaten Sitzungsverzeichnis. Der Host prüft Start, Registrierung und letzten
+  Budgetstand. Er speichert die Pause beim Wiederanlauf in derselben
+  Budgethistorie. Die 7.200 Sekunden des Startbelegs sind aktive Sitzungszeit.
+  Die verschobene Frist gilt für Risiko, Kostenprüfung, Schließung und
+  Abschlussnachweis. Das Ende einschließlich der 120 Sekunden für den Abschluss
+  muss vor Kontraktablauf liegen. Der Erststart benötigt weiterhin den
+  lokalen Startbeleg. Bei der Wiederaufnahme wird keiner neu ausgestellt.
+
+Ohne protokolliertes Prozessende zählt frühestens die Feststellung unter der
+wieder freien Sperre während des gültigen Fensters. Eine fehlende Meldung,
+eine normale Wartephase oder ein bereits geschlossener Lauf begründet keine
+Gutschrift. Für einen vollständig ausgefallenen Rechner lässt sich aus dem
+letzten Marktwert allein keine verlässliche Pausendauer ableiten.
 
 `reconcile` prüft vorhandene Ergebnisse ohne neuen Start. Falls bei Paper
-noch kein Abschluss vorliegt, kann `resume-paper` nur innerhalb des ursprünglichen
-Fensters mit identischer lokaler Zuordnung fortsetzen. Beide benötigen die
+noch kein Abschluss vorliegt, kann `resume-paper` mit identischer lokaler
+Zuordnung innerhalb des belegten Fensters fortsetzen. Beide benötigen die
 ursprüngliche Revision und den nachprüfbaren GitHub-Lauf. Bei fehlenden Belegen
 bleibt der Fall offen. Das Journal nicht löschen oder zurücksetzen.
 
@@ -177,7 +229,9 @@ Erstfill ist möglich. Weder ein Fill noch Gewinn oder Lernfortschritt folgt dar
 ## Verifizierten Abbruch von Shadow 1 abschließen
 
 Der [separate Prüfer](../../../scripts/ops/scheduled_test_slots_v1/shadow1_abort.py)
-bearbeitet ausschließlich Slot 1. Der planmäßige Empfänger ruft ihn nicht automatisch auf.
+bearbeitet ausschließlich Slot 1. Für den Fünf-Slot-Zeitplan verwendet der
+Empfänger das gemeinsame Abbruchprotokoll automatisch. Für die manuelle
+Prüfung und für Altaufträge gilt folgender Ablauf.
 Die Vorschau benötigt den sauberen aktuellen Main als SHA und den ursprünglichen
 GitHub-Commit des Laufs als SOURCE_SHA. Beide dürfen verschieden sein.
 

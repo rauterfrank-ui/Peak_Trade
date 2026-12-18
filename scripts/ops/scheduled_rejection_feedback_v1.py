@@ -8,8 +8,8 @@ import time
 
 from scripts.ops import prepare_scheduled_learning_v1 as review
 from scripts.ops import scheduled_learning_economics_v1 as bridge
-from scripts.ops.scheduled_test_slots_v1.journal import DURATION, SURFACES, Run, require
-from scripts.ops.scheduled_test_slots_v1.shadow_evidence import shadow_evidence
+from scripts.ops.scheduled_test_slots_v1.journal import DURATION, SURFACES, Run, paper_end, require
+from scripts.ops.scheduled_test_slots_v1.shadow_evidence import shadow_evidence, shadow_end
 from src.experiments.canonical_research_prepared_execution_v1 import digest_v1, publish_v1
 from src.experiments.slot_rejection_feedback_v1 import evaluate, study
 from src.ops.nonlive_write_paths_v1 import require_nonlive_write_paths_v1
@@ -94,11 +94,17 @@ def _local(base, run, slot, item, frozen):
     lane = f"LANE_{slot}"
     if paper:
         started = review._read(root / "window.json")["started_at"]
+        end = (
+            paper_end(root, started, DURATION, run.sha)
+            if (root.parent / "jobs.sqlite").exists()
+            else started + DURATION
+        )
         rows = _paper(root, lane)
         mode = "PAPER"
     else:
         evidence = shadow_evidence(root, slot, manifest_digest=item["manifest_digest"])
         started = review._read(evidence / "planned_actual_timestamps.json")["started_wall"]
+        end = shadow_end(evidence, root.name, slot)
         rows = _shadow(evidence, item)
         first = next((r for r in rows if FIELD in r), None)
         if first is None:
@@ -106,7 +112,7 @@ def _local(base, run, slot, item, frozen):
         mode = first[FIELD]["body"]["scope"]["mode"]
         require(mode in ("RANKED_SHADOW", "SHADOW"), "REJECTION_MODE")
         rows = chain([first], rows)
-    require(run.created <= started <= started + DURATION <= frozen <= time.time(), "REJECTION_TIME")
+    require(run.created <= started <= end <= frozen <= time.time(), "REJECTION_TIME")
     local = study(
         rows,
         revision=run.sha,
@@ -116,13 +122,13 @@ def _local(base, run, slot, item, frozen):
         instrument=item["instrument"],
         native=item["native"],
         started=started,
-        end=started + DURATION,
+        end=end,
         frozen=frozen,
     )
     if local:
         local.update(
             started=started,
-            session_end=started + DURATION,
+            session_end=end,
             selection=item["initial_selection"],
             manifest=None if paper else item["manifest_digest"],
         )

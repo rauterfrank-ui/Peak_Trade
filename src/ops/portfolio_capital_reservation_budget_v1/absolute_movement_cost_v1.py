@@ -324,7 +324,7 @@ def _demo_entry_comparison(registration, sizing, values):
     return comparison, dict(
         schema="btc_demo_entry_movement_cost_receipt.v1",
         rule="OBSERVED_MOVEMENT_GT_OPEN_CLOSE_AND_FUNDING_THROUGH_CLOSE_WINDOW",
-        demo_registration=asdict(registration),
+        demo_registration=registration.record_v1(),
         demo_registration_digest=registration.digest_v1(),
         close_window_end_utc=close_end.isoformat(),
         upcoming_funding_time_ms=funding["upcoming_funding_time_ms"],

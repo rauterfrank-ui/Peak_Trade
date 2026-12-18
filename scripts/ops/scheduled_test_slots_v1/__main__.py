@@ -89,7 +89,12 @@ def poll(journal, revision, host=None, workers=None):
     activated = journal.sweep()
     result = {}
     pool = getattr(workers, "workers", workers)
-    pending = journal.pending_recovery() if isinstance(pool, BackgroundSlots) else set()
+    pending = journal.pending_recovery(revision) if isinstance(pool, BackgroundSlots) else set()
+    # A cold receiver has lost the pool's in-memory approvals. Only the installed
+    # receiver can supply its original local identity. Each lane rechecks its digest.
+    approval = host
+    if pending and host is None and journal.root == manual.BASE / "receiver":
+        approval = manual._approval()
     for item in reversed(response["workflow_runs"]):
         if item["head_sha"] != revision:
             continue
@@ -112,10 +117,11 @@ def poll(journal, revision, host=None, workers=None):
         )
         require(listed == run, "RUN_CHANGED_DURING_POLL")
         if run.id in pending:
+            pending.remove(run.id)
             plan = journal.plan(run)
             require(five and plan, "SLOT_PLAN_REQUIRED")
             allow_resume = plan["requested"] == requested_slots(journal, run)
-            recovered = pool.recover_pending(journal, run, host, allow_resume=allow_resume)
+            recovered = pool.recover_pending(journal, run, approval, allow_resume=allow_resume)
             if recovered:
                 result[run.id] = recovered
             if expired:
@@ -129,6 +135,20 @@ def poll(journal, revision, host=None, workers=None):
             result[run.id] = "ENQUEUED" if new else "EXISTING"
         if five and isinstance(result[run.id], dict):
             result[run.id][3] = journal.plan(run)["state"]
+    # The first page may no longer contain an interrupted run. Only recover
+    # journalled work, never enqueue an absent run or extend its deadline.
+    for rid in sorted(pending):
+        try:
+            run = checked_run(rid, revision, five=True)
+            plan = journal.plan(run)
+            result[rid] = pool.recover_pending(
+                journal,
+                run,
+                approval,
+                allow_resume=plan["requested"] == requested_slots(journal, run),
+            )
+        except Exception as exc:
+            result[rid] = dict(status="BLOCKED", reason=reason(exc))
     # Only the deployed input provider may pick up a local request. It rechecks
     # main and the exact source after N5 publication just as for scheduled jobs.
     if workers is not None and host is None and journal.root == manual.BASE / "receiver":
@@ -181,7 +201,7 @@ def main(argv=None):
         print(json.dumps(journal.status(), indent=2))
         return
     revision = args.approved_sha
-    if args.action not in ("collect", "reconcile"):
+    if args.action not in ("collect", "reconcile", "serve"):
         preflight()
     if args.action in ("resume-paper", "reconcile"):
         # Explicit recovery only, never choose a new ranking or start time.
@@ -216,8 +236,21 @@ def main(argv=None):
     with BackgroundSlots() as workers:
         while True:
             try:
-                preflight()
-                print(json.dumps(poll(journal, revision, host, workers)), flush=True)
+                try:
+                    preflight()
+                except SystemExit:
+                    print(
+                        json.dumps(
+                            dict(
+                                status="BLOCKED",
+                                reason="SCHEDULER_HOLD",
+                                next_check="WAIT_FOR_CLEAR_STOP_AND_PREFLIGHT",
+                            )
+                        ),
+                        flush=True,
+                    )
+                else:
+                    print(json.dumps(poll(journal, revision, host, workers)), flush=True)
             except Exception as exc:
                 print(json.dumps({"poll_error": reason(exc)}), flush=True)
             time.sleep(60)

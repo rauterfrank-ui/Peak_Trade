@@ -1192,6 +1192,7 @@ def _check_rotated_global_slot(
     prepared_ws_scenario=False,
     base="SOL",
     outage_seconds=0,
+    scheduled=False,
     replace_booking=False,
     river_depth=None,
 ):
@@ -1271,7 +1272,11 @@ def _check_rotated_global_slot(
     def config(selected, rank_root):
         receipt = load_completed_selection_publication_v1(topology)
         return dict(
-            session_id=f"solo-{native}" if solo else "rotation-test",
+            session_id=f"scheduled-124-s{count}"
+            if scheduled
+            else f"solo-{native}"
+            if solo
+            else "rotation-test",
             **(
                 {"independent_shadow_cycle": True}
                 if solo or ((delayed_mark or outage_seconds) and count == 1)
@@ -1335,7 +1340,7 @@ def _check_rotated_global_slot(
             options["selection_validity_seconds"] = selection_horizon(
                 replacement_rank["event_time"], now
             )
-        if prepared_ws_scenario and full_window:
+        if (prepared_ws_scenario and full_window) or scheduled:
             # Synthetic proposal covers the complete prepared observation.
             options["selection_validity_seconds"] = 7200 + 120
         updated = publication.publish_checked_lane_selections_v1(**options)
@@ -1593,6 +1598,7 @@ def _check_rotated_global_slot(
             session_id=cfg["session_id"],
             venue_instrument_id=native,
             duration=7200 if full_window or outage_seconds else 120,
+            reserve=120 if scheduled else 0,
         )
         assert require_shadow_preregistration_scope_v1(prereg) == binding.instrument
         assert prereg.instrument_allowlist == go.instrument_allowlist == (native,)
@@ -1753,7 +1759,7 @@ def _check_rotated_global_slot(
                 max_cycles=None if full_window else (42 if extended else 18),
                 poll_interval_seconds=9 if full_window else None,
                 max_session_duration_seconds=7200
-                if full_window
+                if full_window or scheduled
                 else (
                     outage_seconds + 10 if outage_seconds else 12 if delayed_mark or extended else 6
                 ),
@@ -1789,6 +1795,22 @@ def _check_rotated_global_slot(
             assert not terminal["killstate"]["active"], terminal
             assert stats["post_reconnect_reconciliation_count"] == 1
             assert stats["post_reconnect_continuation_count"] == 1
+            if scheduled:
+                (receipt,) = [
+                    e
+                    for e in map(
+                        json.loads, (root / "connectivity_events.jsonl").read_bytes().splitlines()
+                    )
+                    if e["event"] == "scheduled_shadow_resume"
+                ]
+                assert receipt["session_id"] == session_id
+                assert receipt["lane_id"] == lane
+                loss = receipt["resumed_mono"] - receipt["interrupted_mono"]
+                assert outage_seconds <= loss < outage_seconds + 3
+                assert receipt["session_end"] == now + 7200 + loss
+                from scripts.ops.scheduled_test_slots_v1.shadow_evidence import shadow_end
+
+                assert shadow_end(root, session_id, count) == receipt["session_end"]
             evidence = json.loads(
                 (
                     root

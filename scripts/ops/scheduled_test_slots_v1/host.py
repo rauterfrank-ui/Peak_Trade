@@ -30,7 +30,7 @@ from src.ops.ranked_slot_run_source_v1 import (
     read_ranked_run_slot_v1,
 )
 
-from .journal import DURATION, REPO, SURFACES, Journal, Run, require
+from .journal import DURATION, REPO, SURFACES, Journal, Run, paper_end, require
 
 MODULES = {
     1: "shadow_slot1_single_run_v1.controller",
@@ -186,7 +186,31 @@ def verify_profile(path, cfg):
     return canonical_digest_v1(actual)
 
 
-def prepare(slot, root, cfg, sources, host, lock):
+def _restore_paper_profile(root, binding):
+    """Only restore the exact missing handoff from the running session's copy."""
+    target = profile_path(root)
+    require(not target.is_symlink() and target.resolve() == target, "PAPER_RECOVERY_REDIRECT")
+    if target.exists():
+        return
+    original = root / "paper-profile.json"
+    require(
+        original.resolve() == original and original.is_file(), "PAPER_ORIGINAL_PROFILE_REQUIRED"
+    )
+    record = json.loads(original.read_bytes())
+    cfg = binding["config"]
+    profile = record["ranked_config"]
+    require(
+        canonical_digest_v1(profile) == binding["profile_digest"]
+        and all(profile.get(key) == value for key, value in cfg.items())
+        and record["binding"]["session_id"] == root.name
+        and record["binding"]["lane_id"] == cfg["lane"],
+        "PAPER_PROFILE_CHANGED",
+    )
+    require_nonlive_write_paths_v1(target)
+    immutable_json_v1(target, profile)
+
+
+def prepare(slot, root, cfg, sources, host, lock, *, recovering=False):
     source_args = [arg for k, v in sources.items() for arg in ("--" + k.replace("_", "-"), v)]
     auth = ["--operator", host.operator, "--freigabe-identitaet", host.approval]
     base = ["--run-root", root]
@@ -194,9 +218,17 @@ def prepare(slot, root, cfg, sources, host, lock):
     if slot == 1:
         seed = root.with_suffix(".json")
         immutable_json_v1(seed, cfg)
-        call_starter(
-            slot, ["--folder", root, "prepare", "--slot-config", seed, "--session", root.name], lock
-        )
+        if recovering and (root / "LANE_1").exists():
+            from scripts.ops.shadow_slot1_single_run_v1.controller import Slot1Control
+
+            control = Slot1Control(root)
+            require(control.session == root.name, "SLOT1_PREPARATION_CHANGED")
+        else:
+            call_starter(
+                slot,
+                ["--folder", root, "prepare", "--slot-config", seed, "--session", root.name],
+                lock,
+            )
         verify_profile(root / "LANE_1/slot.json", cfg)
         return ["--folder", root, "start", "--funding-websocket", *auth], None
     if slot == 4:
@@ -389,6 +421,40 @@ def _forecast(journal, run, slot, deadline, cfg):
         return dict(status="UNAVAILABLE", reason=reason(exc))
 
 
+def _recovery_guard(journal, run, plan):
+    from .__main__ import requested_slots
+
+    require(plan["requested"] == requested_slots(journal, run), "SLOT_PLAN_CHANGED")
+    for path in (
+        journal.root.parent / "PAUSE",
+        journal.root.parent.parent / "scheduled-learning-v1/PAUSE",
+    ):
+        require(not path.exists() and not path.is_symlink(), "LOCAL_PAUSE")
+
+
+def _preparation_paths(root, slot, recovering):
+    entry = profile_path(root).parent
+    seed = root.with_suffix(".json")
+    paths = [root, entry, seed, root.with_name(root.name + "-inputs")]
+    require_nonlive_write_paths_v1(*paths)
+    if recovering and slot == 1:
+        # A committed lane may be reused, but no start control or session output.
+        if root.exists():
+            require(
+                root.is_dir()
+                and all(
+                    p.name in ("vorbereitung.lock", "LANE_1") and not p.is_symlink()
+                    for p in root.iterdir()
+                ),
+                "SLOT1_PREPARATION_CHANGED",
+            )
+        paths = [entry, paths[-1]]
+    elif recovering and slot in (2, 5):
+        # The Paper preparation owner revalidates the original Cap24 and opening receipts.
+        paths = [root, seed, paths[-1]]
+    require(not any(p.exists() or p.is_symlink() for p in paths), "SESSION_ALREADY_PRESENT")
+
+
 def drive(
     journal: Journal,
     run: Run,
@@ -417,7 +483,13 @@ def drive(
                 journal.change(run, slot, state, "NOT_REQUESTED")
             return "NOT_REQUESTED"
         root = journal.root / run.session(slot)
-        if state in ("STARTING", "PREPARING"):
+        retry = bool(plan and state == "PREPARING")
+        if retry:
+            original = journal.unfinished_preparation(run, slot)
+            if time.time() >= journal.deadline(run):
+                journal.change(run, slot, state, "EXPIRED", reason="TEST_START_WINDOW_ENDED")
+                return "EXPIRED"
+        elif state in ("STARTING", "PREPARING"):
             # No lock holder remains. Never infer that a child failed to start.
             target = "UNCERTAIN" if state == "STARTING" else "BLOCKED"
             journal.change(run, slot, state, target, reason="INTERRUPTED")
@@ -448,21 +520,26 @@ def drive(
                 "PAPER_APPROVAL_CHANGED",
             )
             require(not (root / "closeout.json").exists(), "PAPER_CLOSEOUT_READBACK_REQUIRED")
-            require(
-                verify_profile(profile_path(root), cfg) == binding["profile_digest"],
-                "PAPER_PROFILE_CHANGED",
-            )
             window = json.loads((root / "window.json").read_bytes())
             start = window["started_at"]
             require(
                 type(start) in (float, int)
                 and binding["dispatch_at"] <= start <= time.time()
                 and window["duration_seconds"] == DURATION
-                and time.time() < start + DURATION,
+                and not (root / "STOP").exists()
+                and time.time() < paper_end(root, start, DURATION, run.sha, pending_at=time.time()),
                 "PAPER_ORIGINAL_WINDOW_REQUIRED",
             )
             clean_revision(run.sha)
+            if plan:
+                _recovery_guard(journal, run, plan)
             preflight()
+            if plan:
+                _restore_paper_profile(root, binding)
+            require(
+                verify_profile(profile_path(root), cfg) == binding["profile_digest"],
+                "PAPER_PROFILE_CHANGED",
+            )
             if run.manual:
                 from .manual import before_start
 
@@ -472,7 +549,7 @@ def drive(
             command = ["resume", "--run-root", root]
             journal.change(run, slot, state, "STARTING", reason="PAPER_RESUME")
         else:
-            if state != "QUEUED":
+            if state != "QUEUED" and not retry:
                 return state
             deadline = journal.deadline(run)
             if time.time() >= deadline:
@@ -485,29 +562,32 @@ def drive(
                 before_start(journal, run, host)
             preflight()
             try:
-                require_nonlive_write_paths_v1(
-                    root, profile_path(root).parent, root.with_suffix(".json")
-                )
-                require(
-                    not root.exists()
-                    and not profile_path(root).parent.exists()
-                    and not root.with_suffix(".json").exists(),
-                    "SESSION_ALREADY_PRESENT",
-                )
+                if plan:
+                    _recovery_guard(journal, run, plan)
+                    _preparation_paths(root, slot, retry)
+                else:
+                    require_nonlive_write_paths_v1(
+                        root, profile_path(root).parent, root.with_suffix(".json")
+                    )
+                    require(
+                        not root.exists()
+                        and not profile_path(root).parent.exists()
+                        and not root.with_suffix(".json").exists(),
+                        "SESSION_ALREADY_PRESENT",
+                    )
                 sources = host.sources(journal)
                 cfg = selection(run, slot, sources)
                 clean_revision(run.sha)
-                journal.change(
-                    run,
-                    slot,
-                    state,
-                    "PREPARING",
-                    binding={
-                        "config": cfg,
-                        "scope": SCOPE,
-                        "local_approval": approval_digest(host, run, slot),
-                    },
+                bound = dict(
+                    config=cfg, scope=SCOPE, local_approval=approval_digest(host, run, slot)
                 )
+                if retry:
+                    require(
+                        {k: v for k, v in original.items() if k != "shadow"} == bound,
+                        "PREPARATION_CHANGED",
+                    )
+                else:
+                    journal.change(run, slot, state, "PREPARING", binding=bound)
             except Exception as exc:
                 why = (
                     "PRIOR_SESSION_UNRESOLVED"
@@ -515,23 +595,50 @@ def drive(
                     else reason(exc)
                 )
                 journal.change(run, slot, state, state, reason=why)
-                return "QUEUED"
+                return state
             try:
                 extra = {}
-                if slot in (1, 4):
+                if retry and slot in (1, 4) and "shadow" in original:
+                    extra = original["shadow"]
+                    require(
+                        set(extra) == {"forecast", "guard_receipt"}, "SHADOW_PREPARATION_CHANGED"
+                    )
+                elif slot in (1, 4):
                     extra["forecast"] = _forecast(journal, run, slot, deadline, cfg)
                     extra["guard_receipt"] = _observe_preflight(journal, run, slot)
-                command, digest = prepare(slot, root, cfg, sources, host, lock)
+                    if plan:
+                        journal.change(
+                            run,
+                            slot,
+                            "PREPARING",
+                            "PREPARING",
+                            reason="SHADOW_INPUTS_BOUND",
+                            binding=dict(bound, shadow=extra),
+                        )
+                command, digest = prepare(
+                    slot, root, cfg, sources, host, lock, **({"recovering": True} if retry else {})
+                )
                 clean_revision(run.sha)
                 require(selection(run, slot, sources) == cfg, "N5_CHANGED_DURING_PREPARATION")
+                if plan:
+                    _recovery_guard(journal, run, plan)
+                    preflight()
                 if run.manual:
                     before_start(journal, run, host)
                 now = time.time()
                 require(run.created <= now < deadline, "TEST_START_WINDOW_ENDED")
             except SystemExit:
+                if plan:
+                    journal.change(run, slot, "PREPARING", "PREPARING", reason="SCHEDULER_HOLD")
+                    return "PREPARING"
                 journal.change(run, slot, "PREPARING", "BLOCKED", reason="SCHEDULER_HOLD")
                 raise
             except Exception as exc:
+                # No starter has been dispatched. Keep the original reservation
+                # until its proofs are valid again or its acceptance window ends.
+                if plan:
+                    journal.change(run, slot, "PREPARING", "PREPARING", reason=reason(exc))
+                    return "PREPARING"
                 journal.change(run, slot, "PREPARING", "BLOCKED", reason=reason(exc))
                 return "BLOCKED"
             journal.change(
@@ -570,14 +677,38 @@ def _result(future):
         return "WORKER_ERROR:" + reason(exc)
 
 
+def _watched(action, journal, run, slot, local):
+    try:
+        outcome = action(journal, run, slot, local)
+    except SystemExit:
+        if not journal.plan(run):
+            raise
+        journal.note_hold(run, slot, "SCHEDULER_HOLD")
+        return "SCHEDULER_HOLD"
+    except Exception as exc:
+        journal.note_hold(run, slot, reason(exc))
+        raise
+    if outcome in ("QUEUED", "PREPARING", "UNCERTAIN"):
+        journal.note_hold(run, slot, journal.job(run, slot)["reason"] or outcome)
+    return outcome
+
+
 def dispatch(journal, run, host):
     with ThreadPoolExecutor(max_workers=len(SURFACES)) as pool:
-        workers = {slot: pool.submit(drive, journal, run, slot, host) for slot in SURFACES}
+        workers = {
+            slot: pool.submit(_watched, drive, journal, run, slot, host) for slot in SURFACES
+        }
         return {slot: _result(future) for slot, future in workers.items()}
 
 
 def recover(journal, run, slot, approval):
-    """Reconcile first. Only the original bounded Paper owner can resume."""
+    """Reconcile original output or continue via the bound Paper owner."""
+    plan = journal.plan(run)
+    require(plan and slot in plan["requested"], "SLOT_PLAN_REQUIRED")
+    row = journal.job(run, slot)
+    if row["state"] == "PREPARING":
+        require(time.time() >= journal.deadline(run), "PREPARATION_NOT_EXPIRED")
+        return drive(journal, run, slot, None)
     root = journal.root / run.session(slot)
     if (
         slot in (2, 5)
@@ -589,14 +720,22 @@ def recover(journal, run, slot, approval):
             not (root / "window.json").is_symlink() and not (root / "closeout.json").is_symlink(),
             "PAPER_RECOVERY_REDIRECT",
         )
-        row = journal.job(run, slot)
         if (
             row["state"] == "STARTING"
-            or row["reason"] == "INTERRUPTED"
+            or row["reason"] in ("INTERRUPTED", f"SLOT_{slot}_EXIT_2")
             or (row["reason"] or "").startswith(f"SLOT_{slot}_EXIT_-")
         ):
             return drive(journal, run, slot, approval, resume=True)
-    return drive(journal, run, slot, None, reconcile=True)
+    try:
+        return drive(journal, run, slot, None, reconcile=True)
+    except ValueError as exc:
+        if slot not in (1, 4) or not approval or str(exc) != "SHADOW_READBACK_FAILED":
+            raise
+        # A verified incomplete ABORT can release just this scheduler lane.
+        # No failed observation can be resumed as if its missing ticks existed.
+        from .shadow_abort import resolve
+
+        return resolve(journal, run, approval, slot=slot, automatic=True)["state"]
 
 
 class BackgroundSlots(ThreadPoolExecutor):
@@ -611,7 +750,10 @@ class BackgroundSlots(ThreadPoolExecutor):
         bound = (approval or self.approvals.get(run.id)) if allow_resume else None
         states = {}
         for slot in SURFACES:
-            if journal.job(run, slot)["state"] not in ("UNCERTAIN", "STARTING"):
+            state = journal.job(run, slot)["state"]
+            if state not in ("UNCERTAIN", "STARTING") and not (
+                state == "PREPARING" and time.time() >= journal.deadline(run)
+            ):
                 continue
             previous = self.active.get(slot)
             if previous is not None:
@@ -619,7 +761,7 @@ class BackgroundSlots(ThreadPoolExecutor):
                     continue
                 states[slot] = _result(previous)
                 del self.active[slot]
-            self.active[slot] = self.submit(recover, journal, run, slot, bound)
+            self.active[slot] = self.submit(_watched, recover, journal, run, slot, bound)
             states.setdefault(slot, "RECOVERY_PENDING")
         return states
 
@@ -640,6 +782,6 @@ class BackgroundSlots(ThreadPoolExecutor):
                     continue
             state = journal.job(run, slot)["state"]
             if state in ("QUEUED", "STARTING", "PREPARING"):
-                self.active[slot] = self.submit(drive, journal, run, slot, host)
+                self.active[slot] = self.submit(_watched, drive, journal, run, slot, host)
             result[slot] = state
         return result

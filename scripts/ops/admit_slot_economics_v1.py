@@ -91,7 +91,9 @@ def _shadow_series(evidence, session, row, returned, slot, capital=None):
             require(name not in pins, "B_DUPLICATE_SOURCE")
             pins[name] = checksum
     start = source._read(evidence / "planned_actual_timestamps.json")["started_wall"]
-    require(start + DURATION <= returned, "B_SHORT_SHADOW_SESSION")
+    from scripts.ops.scheduled_test_slots_v1.shadow_evidence import shadow_end
+
+    require(shadow_end(evidence, session, slot) <= returned, "B_SHORT_SHADOW_SESSION")
     marks = {}
     for mark in _pinned_rows(evidence, "market_data_sequence.jsonl", pins):
         seq = mark["sequence"]

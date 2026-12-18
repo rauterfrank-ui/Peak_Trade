@@ -13,9 +13,15 @@ import time
 from src.ops.btc_demo_bounded_host_v1 import (
     BtcDemoHostStartV1,
     SLOT3_EVENT_CONFIG,
+    scheduled_interruption_v1,
     validate_btc_demo_host_config_v1,
 )
 from src.ops.nonlive_write_paths_v1 import require_nonlive_write_paths_v1
+from src.ops.btc_demo_session_control_v1 import BoundedDemoSessionRegistrationV1
+from src.ops.portfolio_capital_reservation_budget_v1.durable_store_v1 import (
+    read_latest_budget_revision_read_only_v1,
+)
+from src.ops.portfolio_capital_reservation_budget_v1.recovery_v1 import lane_bindings_v1
 from src.ops.slot3_demo_ranked_binding_v1 import ranked_demo_bound_v1
 from src.ops.slot3_testnet_diagnostics_v1 import archive
 from src.ops.slot3_testnet_diagnostics_v1.sources import check_file, decode, digest, utc
@@ -96,7 +102,7 @@ def _sources(queue, run):
     ]
 
 
-def _guard(queue, run):
+def _guard(queue, run, *, recovery=False):
     from .__main__ import checked_run, github, requested_slots
 
     host.clean_revision(run.sha)
@@ -117,7 +123,8 @@ def _guard(queue, run):
         queue.root.parent.parent / "scheduled-learning-v1/PAUSE",
     ):
         require(not p.exists() and not p.is_symlink(), "LOCAL_PAUSE")
-    require(time.time() < queue.deadline(run), "SLOT3_EXPIRED")
+    if not recovery:
+        require(time.time() < queue.deadline(run), "SLOT3_EXPIRED")
 
 
 def _call(module, args, lock, *, timeout=None):
@@ -209,7 +216,7 @@ def _transition(queue, run, prior, state, *, binding=None, result=None):
 
 
 def _finish(queue, run, row, root):
-    # STARTING is a durable fence. An interrupted writer is only ever read back.
+    # Only the existing terminal evidence can mark this session returned.
     binding = json.loads(row["binding"])
     snapshot = archive.collect(root, run.sha)
     archive.validate(snapshot, run.sha)
@@ -240,12 +247,131 @@ def _finish(queue, run, row, root):
     return _transition(queue, run, row, "RETURNED", result=result)["state"]
 
 
+def _run_host(queue, run, row, config, auth, lock):
+    try:
+        _call(
+            "run_btc_demo_bounded_host_v1",
+            ["--config", config, "--run", "--operator-start", auth],
+            lock,
+        )
+    except subprocess.CalledProcessError:
+        # Only the actual host's exit can start the gap here, never a failed gh command.
+        _recover(queue, run, row, *_paths(queue, run), lock, exited_at=time.time())
+        raise
+
+
+def _recover(queue, run, row, folder, root, lock, *, exited_at=None):
+    """Only a registered host can consume an expired original start."""
+    progress = root / "bounded-host-progress.json"
+    if progress.exists() or progress.is_symlink():
+        previous = _read(progress)
+        # A partial receipt is readback-only. The original archive verifier
+        # must independently prove completion before the lane is released.
+        if not previous.get("status") or previous["status"] in (
+            "CONFIRMED_CLOSED",
+            "CONFIRMED_NO_ENTRY",
+            "CLOSE_UNCONFIRMED_HOLD_RETAINED",
+        ):
+            return _finish(queue, run, row, root)
+    else:
+        previous = None
+    binding = json.loads(row["binding"])
+    require(re.fullmatch("[a-f0-9]{64}", binding["start"]), "SLOT3_START_DIGEST")
+    original = archive.read(folder / ("start-" + binding["start"] + ".json"))
+    start = BtcDemoHostStartV1.from_record_v1(original["start"])
+    cfg = original["prepared"]
+    validate_btc_demo_host_config_v1(cfg)
+    sources = {k: binding[k] for k in ("generation", "ranking", "topology")}
+    require(
+        cfg["session_id"] == run.session(3)
+        and cfg["testnet_root"] == str(root)
+        and cfg["repository_sha"] == run.sha
+        and cfg["schema"] == SLOT3_EVENT_CONFIG
+        and dict(_binding(cfg, sources), start=start.digest_v1()) == binding,
+        "SLOT3_RECOVERY_BINDING",
+    )
+    budget = root / "testnet-state/budget-owner/owner"
+    check_file(budget / "reservations.sqlite3")
+    revision = read_latest_budget_revision_read_only_v1(
+        budget, account_identity=cfg["account_identity"]
+    )
+    state = revision["state"]
+    control = state["bounded_demo_session_control"]
+    reg = BoundedDemoSessionRegistrationV1(**control["registration"])
+    reg.validate_v1()
+    now = time.time()
+    start.validate_v1(config=cfg, now_unix=now, existing_registration=reg)
+    began = utc(reg.started_at_utc)
+    require(
+        control["phase"] in ("RUNNING", "CLOSING")
+        and reg.digest_v1() == control["registration_digest"]
+        and state["execution_environment"] == "TESTNET"
+        and reg.account_identity == cfg["account_identity"]
+        and reg.native_id == binding["native"]
+        and reg.instrument_id == binding["canonical"]
+        and state["lane_bindings"]
+        == lane_bindings_v1({"LANE_3": ranked_demo_bound_v1(cfg["fixed_pin"], config=cfg)})
+        and row["updated"] <= began < queue.deadline(run)
+        and utc(start.authorized_at_utc) <= began < utc(start.expires_at_utc)
+        and began <= now
+        and (
+            previous is None
+            or (
+                previous["schema"] == "btc_demo_bounded_host_progress.v1"
+                and previous["session_id"] == reg.session_id
+                and previous["registration_digest"] == reg.digest_v1()
+                and previous["operator_start_digest"] == start.digest_v1()
+                and began <= utc(previous["observed_at_utc"]) <= now
+            )
+        ),
+        "SLOT3_RECOVERY_REGISTRATION",
+    )
+    # The child inherits slot-3.lock. We either observed its exit or have
+    # reacquired the lock and verified its last nonterminal progress.
+    proof = None
+    if control["phase"] == "RUNNING":
+        observed = exited_at
+        if observed is None and (previous or now >= utc(start.expires_at_utc)):
+            observed = now
+        proof = scheduled_interruption_v1(root, reg, revision["digest"], observed_exit=observed)
+        if proof:
+            require(
+                utc(proof["at"]) <= now
+                and (not previous or utc(previous["observed_at_utc"]) <= utc(proof["at"])),
+                "SLOT3_RECOVERY_PROGRESS_CHANGED",
+            )
+    if exited_at is not None:
+        return "INTERRUPTED"
+    # Even loss of the database between the check and the original CLI must
+    # never turn recovery into a fresh registration. Never mint a new ticket.
+    if now < utc(start.expires_at_utc):
+        return "WAIT_REGISTERED_RECOVERY"
+    end = utc(reg.deadline_utc) + cfg["close_confirmation_timeout_seconds"]
+    require(proof or now < end, "SLOT3_RECOVERY_WINDOW_ENDED")
+    require_nonlive_write_paths_v1(folder, root)
+    _guard(queue, run, recovery=True)
+    path = folder / "prepared.json"
+    require(not path.is_symlink(), "SLOT3_REDIRECT")
+    host.immutable_json_v1(path, cfg)
+    require(_private(path) == cfg, "SLOT3_RECOVERY_BINDING")
+    with tempfile.TemporaryDirectory(dir=folder) as temp:
+        config, auth = Path(temp) / "config.json", Path(temp) / "start.json"
+        config.write_text(encode(cfg))
+        auth.write_text(encode(original["start"]))
+        require(
+            queue.plan(run) == row and now <= time.time() and (proof or time.time() < end),
+            "SLOT3_RECOVERY_CHANGED",
+        )
+        _run_host(queue, run, row, config, auth, lock)
+    return _finish(queue, run, row, root)
+
+
 def process(queue, run, template, lock):
     row = queue.plan(run)
     require(row is not None, "SLOT3_PLAN_REQUIRED")
     folder, root = _paths(queue, run)
     if row["state"] == "STARTING":
-        return _finish(queue, run, row, root)
+        return _recover(queue, run, row, folder, root, lock)
     if row["state"] not in ("QUEUED", "WAIT_START"):
         return row["state"]
     if time.time() >= queue.deadline(run):
@@ -306,14 +432,13 @@ def process(queue, run, template, lock):
             "SLOT3_DRIFT",
         )
         start.validate_v1(config=prepared, now_unix=time.time())
+        archive.publish(
+            folder / ("start-" + start.digest_v1() + ".json"), dict(start=record, prepared=prepared)
+        )
         row = _transition(
             queue, run, row, "STARTING", binding=dict(binding, start=start.digest_v1())
         )
-        _call(
-            "run_btc_demo_bounded_host_v1",
-            ["--config", config, "--run", "--operator-start", auth],
-            lock,
-        )
+        _run_host(queue, run, row, config, auth, lock)
     return _finish(queue, run, row, root)
 
 
@@ -334,7 +459,13 @@ def tick(queue, revision, template):
                 source = json.loads(row["source"])
                 run = Run(row["id"], revision, source[-1], row["first_attempt"])
                 require(run.identity() == row["source"], "SLOT3_REVISION")
-                result[run.id] = process(queue, run, template, lock)
+                try:
+                    result[run.id] = process(queue, run, template, lock)
+                except Exception as exc:
+                    queue.note_hold(run, 3, host.reason(exc))
+                    raise
+                if result[run.id].startswith("WAIT_"):
+                    queue.note_hold(run, 3, result[run.id])
             except Exception as exc:
                 result[row["id"]] = dict(status="BLOCKED", reason=host.reason(exc))
         return result

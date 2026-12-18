@@ -1028,7 +1028,10 @@ def _resume(
             result = json.loads(closeout.read_bytes())
             seal_xperp_paper_archive_v1(root, result)
             return result
-        deadline = monotonic() + max(0, started + duration - now)
+        from scripts.ops.scheduled_test_slots_v1.journal import paper_end
+
+        end = paper_end(root, started, duration, revision)
+        deadline = monotonic() + max(0, end - now)
         opening = occupied = None
         if not (root / "opening-fill.json").exists() and _requires_entry_card(
             slot, original_assignment, root

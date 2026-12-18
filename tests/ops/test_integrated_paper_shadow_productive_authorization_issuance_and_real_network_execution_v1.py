@@ -177,6 +177,7 @@ def _issue_bundle(
     tmp_path: Path,
     *,
     duration: int = 120,
+    reserve: int = 0,
     candidate_plan_digest=None,
     restart_authorization_digest=None,
     session_id="pso_wallclock_prod_test_session_01",
@@ -199,7 +200,7 @@ def _issue_bundle(
     # expires_at window must satisfy MIN_TTL_SECONDS (60) independently of session duration
     sid = session_id
     start = NOW
-    end = NOW + max(float(duration), 600.0)
+    end = NOW + max(float(duration), 600.0) + reserve
     placeholder = mint_productive_confirm_token_v1()
     provisional = build_productive_preregistration_dict_v1(
         session_id=sid,
