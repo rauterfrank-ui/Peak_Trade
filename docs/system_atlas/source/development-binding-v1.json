@@ -1974,7 +1974,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "6576163860b7f5ff02a34b0f7bdf7a7ace8e5ee0d3387667c52af665cab35155"
+      "sha256": "d3b417a0bae7586c77ede7a0f89370e1f92825a8a68f710f6363357d57e003cf"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -3024,7 +3024,7 @@
     {
       "path": "scripts/ops/prepare_scheduled_learning_v1.py",
       "before_sha256": null,
-      "sha256": "5fecd991074c958054a0b09fe70185e698c7f147c5407d6a020a44ede13d6955"
+      "sha256": "15aa9c8cc0fda7b2473b97939a8d36ccccb13b422a8ba4381905d9c1e55e39b2"
     },
     {
       "path": "scripts/ops/prepared_five_slot_run_v1.py",
@@ -3454,7 +3454,7 @@
     {
       "path": "scripts/ops/scheduled_test_slots_v1/testnet.py",
       "before_sha256": null,
-      "sha256": "5138d664c3df54c991187cfc4d8dc25df8b683973210fc2c9f6dbb8ff3ec0896"
+      "sha256": "c091299e9d87dd7113128cb09474a0d409f761e62ea506f6fe98ab4db3252a83"
     },
     {
       "path": "scripts/ops/shadow_capital_history_v1.py",
@@ -9509,7 +9509,7 @@
     {
       "path": "tests/ops/test_five_slot_schedule_i42_v1.py",
       "before_sha256": null,
-      "sha256": "5364116c01b55647c786f7dbbf82f47bbc8e47d895d3ed9c4222123da19dd518"
+      "sha256": "2e5e55b18dfd2cb79501f0c892d3b6521448b0f88f10ff4393de21ebd278cc6b"
     },
     {
       "path": "tests/ops/test_full_core_current_productive_29p_cap24_bound_instrument_provenance_handoff_v1.py",
@@ -10464,7 +10464,7 @@
     {
       "path": "tests/ops/test_slot3_testnet_diagnostics_v1.py",
       "before_sha256": null,
-      "sha256": "d1e7a0b790e5c151c502e5728ed53ec7488ac2bb8a44db2260c1d1a20beaec03"
+      "sha256": "89cc27ec6915c631d55bd8b80b8ab120f40001ad1a23896ff8b6badaa834dfae"
     },
     {
       "path": "tests/ops/test_slot3_testnet_position_age_v1.py",

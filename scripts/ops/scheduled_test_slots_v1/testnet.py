@@ -24,7 +24,7 @@ from src.ops.portfolio_capital_reservation_budget_v1.durable_store_v1 import (
 from src.ops.portfolio_capital_reservation_budget_v1.recovery_v1 import lane_bindings_v1
 from src.ops.slot3_demo_ranked_binding_v1 import ranked_demo_bound_v1
 from src.ops.slot3_testnet_diagnostics_v1 import archive
-from src.ops.slot3_testnet_diagnostics_v1.sources import check_file, decode, digest, utc
+from src.ops.slot3_testnet_diagnostics_v1.sources import check_file, decode, digest, token, utc
 from . import host, manual
 from .journal import Journal, REPO, Run, encode, has_plans, plan_for, require
 
@@ -215,15 +215,14 @@ def _transition(queue, run, prior, state, *, binding=None, result=None):
         return plan_for(db, run)
 
 
-def _finish(queue, run, row, root):
-    # Only the existing terminal evidence can mark this session returned.
-    binding = json.loads(row["binding"])
+def _terminal(run, root, binding, earliest, deadline):
+    """Reconstruct terminal evidence without starting, recovering or writing a session."""
     snapshot = archive.collect(root, run.sha)
     archive.validate(snapshot, run.sha)
     identity = snapshot["identity"]
     progress = _read(root / "bounded-host-progress.json")
     require(
-        identity["session"] == row["session"]
+        identity["session"] == run.session(3)
         and identity["instrument"] == binding["native"]
         and identity["selection_digest"] == binding["selection"]
         and snapshot["canonical"] == binding["canonical"]
@@ -232,18 +231,75 @@ def _finish(queue, run, row, root):
         and snapshot["topology_digest"] == binding["topology"]
         and progress["operator_start_digest"] == binding["start"]
         and progress["registration_digest"] == identity["registration_digest"]
-        and row["updated"] <= utc(snapshot["started_at_utc"]) < queue.deadline(run)
+        and earliest <= utc(snapshot["started_at_utc"]) < deadline
         and snapshot["terminal"] in ("CONFIRMED_CLOSED", "CONFIRMED_NO_ENTRY"),
         "SLOT3_UNCONFIRMED",
     )
+    return snapshot, progress
+
+
+def _diagnostic(snapshot):
     report = archive.summarize(snapshot)
+    require(report["status"] in ("OPEN", "VERIFIED"), "SLOT3_DIAGNOSTIC")
     # Only the public technical projection goes back to the schedule. Never a DDO input.
-    result = dict(
+    return dict(
         source=snapshot["source_digest"],
         terminal=snapshot["terminal"],
         diagnostic=report["status"],
-        instrument=identity["instrument"],
+        instrument=snapshot["identity"]["instrument"],
     )
+
+
+def readback(queue, run, row, deadline, now):
+    """Verify a returned diagnostic against its original start and retained host evidence."""
+    require(
+        row["state"] == "RETURNED" and 3 in row["requested"] and row["session"] == run.session(3),
+        "SLOT3_READBACK_SCOPE",
+    )
+    binding = decode(row["binding"])
+    folder, root = _paths(queue, run)
+    original = archive.read(folder / ("start-" + token(binding["start"]) + ".json"))
+    cfg = validate_btc_demo_host_config_v1(original["prepared"])
+    start = BtcDemoHostStartV1.from_record_v1(original["start"])
+    sources, _ = _sources(queue, run)
+    require(
+        cfg["session_id"] == row["session"]
+        and cfg["testnet_root"] == str(root)
+        and cfg["repository_sha"] == run.sha
+        and cfg["schema"] == SLOT3_EVENT_CONFIG
+        and dict(_binding(cfg, sources), start=start.digest_v1()) == binding,
+        "SLOT3_READBACK_BINDING",
+    )
+    # RETURNED overwrites the STARTING timestamp. Check the original ticket at
+    # registration time, never against today's clock or a replacement inbox file.
+    snapshot, progress = _terminal(run, root, binding, run.created, deadline)
+    start.validate_v1(config=cfg, now_unix=utc(snapshot["started_at_utc"]))
+    registration = BoundedDemoSessionRegistrationV1(
+        session_id=row["session"],
+        account_identity=cfg["account_identity"],
+        instrument_id=binding["canonical"],
+        native_id=binding["native"],
+        started_at_utc=snapshot["started_at_utc"],
+        operator_start_digest=binding["start"],
+    )
+    require(
+        registration.digest_v1() == snapshot["identity"]["registration_digest"]
+        and run.created <= utc(start.authorized_at_utc)
+        and progress["status"] == snapshot["terminal"]
+        and utc(snapshot["deadline_utc"])
+        <= utc(progress["observed_at_utc"])
+        <= row["updated"]
+        <= now,
+        "SLOT3_READBACK_REGISTRATION",
+    )
+    result = _diagnostic(snapshot)
+    require(result == decode(row["result"]), "SLOT3_READBACK_CHANGED")
+    return result
+
+
+def _finish(queue, run, row, root):
+    snapshot, _ = _terminal(run, root, decode(row["binding"]), row["updated"], queue.deadline(run))
+    result = _diagnostic(snapshot)
     return _transition(queue, run, row, "RETURNED", result=result)["state"]
 
 

@@ -2147,6 +2147,78 @@ def test_scheduled_resume_replays_clock_and_confirmed_closure(runtime_case, monk
     assert snapshot["duration_seconds"] == 7200
     assert summarize(snapshot)["confirmed_reversals"] == 2
     archive.validate(snapshot, REV)
+    review = _scheduled_review(runtime_case, root, monkeypatch)
+    before = hashes(root)
+    diagnostic = review()
+    assert diagnostic["status"] == "TESTNET_DIAGNOSTIC", diagnostic
+    assert diagnostic["terminal"] == "CONFIRMED_CLOSED"
+    assert diagnostic["source"] == snapshot["source_digest"]
+    assert diagnostic["diagnostic"] == summarize(snapshot)["status"]
+    assert diagnostic["admitted"] is diagnostic["learning_export"] is False
+    assert diagnostic["authority"] == "NONE" and hashes(root) == before
+    # Same decoded progress, different original bytes. A new source digest is not a repair.
+    path = root / "bounded-host-progress.json"
+    original = path.read_bytes()
+    path.write_bytes(original + b"\n")
+    assert review()["status"] == "SOURCE_REVIEW_BLOCKED"
+    path.write_bytes(original)
+    assert review() == diagnostic
     (root / "scheduled-recovery/exit-0.json").unlink()
     with pytest.raises((Invalid, FileNotFoundError)):
         archive.collect(root, REV)
+    assert review()["status"] == "SOURCE_REVIEW_BLOCKED"
+
+
+def _scheduled_review(runtime_case, root, monkeypatch):
+    """Attach the offline host's originals to the scheduler at its historical clock."""
+    from copy import deepcopy
+    from dataclasses import asdict
+    from types import SimpleNamespace
+
+    from scripts.ops import prepare_scheduled_learning_v1 as review
+    from scripts.ops.scheduled_test_slots_v1 import journal, testnet
+
+    fixture, start, venue = runtime_case
+    run = journal.Run(124, REV, int(venue.start) - 5, 1)
+    base = root.parent / "scheduled-test-slots-v1"
+    base.mkdir()
+    queue = journal.Journal(base / "receiver")
+    clock = SimpleNamespace(now=run.created - 1)
+    clock.time = lambda: clock.now
+    for module in (journal, testnet, review):
+        monkeypatch.setattr(module, "time", clock)
+    queue.initialize(3600)
+    clock.now = venue.start
+    queue.enqueue(run, requested=[3])
+    cfg = deepcopy(fixture.config)
+    cfg.update(session_id=root.name, testnet_root=str(root), schema=testnet.SLOT3_EVENT_CONFIG)
+    pin = cfg["fixed_pin"]
+    witness = pin["receipt"]
+    witness["session"] = root.name
+    pin["receipt_digest"] = host.digest(witness)
+    start = replace(start, session_id=root.name, prepared_config_digest=host.digest(cfg))
+    sources = dict(
+        generation="d" * 64, ranking=witness["ranking_digest"], topology=witness["topology_digest"]
+    )
+    folder = archive.directory(base / "slot3-requests" / root.name)
+    monkeypatch.setattr(testnet, "_paths", lambda *_: (folder, root))
+    monkeypatch.setattr(testnet, "_sources", lambda *_: (sources, []))
+    archive.publish(
+        folder / f"start-{start.digest_v1()}.json", dict(start=asdict(start), prepared=cfg)
+    )
+    binding = testnet._binding(cfg, sources)
+    waiting = testnet._transition(queue, run, queue.plan(run), "WAIT_START", binding=binding)
+    starting = testnet._transition(
+        queue, run, waiting, "STARTING", binding=dict(binding, start=start.digest_v1())
+    )
+    clock.now = venue.clock + 1
+    assert testnet._finish(queue, run, starting, root) == "RETURNED"
+    clock.now += 86400
+    original = hashes(base)
+
+    def read():
+        result = review.prepare(base, REV, testnet.host.LocalApproval("Codex", "Frank"), run)
+        assert hashes(base) == original
+        return result["slots"]["3"]
+
+    return read

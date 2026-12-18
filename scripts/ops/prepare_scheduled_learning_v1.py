@@ -562,15 +562,11 @@ def prepare(base, revision, approval, run=None):
         )
         if plan["state"] == "RETURNED":
             try:
-                result = json.loads(plan["result"])
-                binding = json.loads(plan["binding"])
-                require(
-                    result["instrument"] == binding["native"]
-                    and result["terminal"] in ("CONFIRMED_CLOSED", "CONFIRMED_NO_ENTRY")
-                    and result["diagnostic"] in ("OPEN", "VERIFIED")
-                    and re.fullmatch("[0-9a-f]{64}", result["source"]),
-                    "TESTNET_READBACK",
-                )
+                from scripts.ops.scheduled_test_slots_v1.testnet import readback
+
+                result = readback(queue, run, plan, data[1], now)
+                current, deadline = _snapshot(queue, run)
+                require(current.get(3) == plan and deadline == data[1], "TESTNET_READBACK_CHANGED")
                 item.update(
                     status="TESTNET_DIAGNOSTIC",
                     native=result["instrument"],
@@ -578,7 +574,8 @@ def prepare(base, revision, approval, run=None):
                     diagnostic=result["diagnostic"],
                     source=result["source"],
                 )
-            except (TypeError, KeyError, ValueError):
+            except Exception:
+                # Never expose private host data or suppress the four independent slots.
                 item.update(status="SOURCE_REVIEW_BLOCKED")
         report["slots"]["3"] = item
     for slot, surface in SURFACES.items():
