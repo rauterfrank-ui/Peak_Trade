@@ -281,12 +281,26 @@ def assess(bundle, *, trusted, now):
     reason = _registered_review(x, b, now)
     if reason:
         return sealed(dict(p, action="WAIT", reason=reason))
-    # The pointer receives hashes and exclusions only. Holdout labels stay at review.
+    # Carry only model provenance and exclusions. No holdout labels or observations.
+    spec = b["spec"]
+    windows = x["registrations"]["5"]["body"]["request"]["windows"]
     return sealed(
         dict(
             p,
             verification=trusted,
             registration=args["plan"]["registration"],
+            continuation=dict(
+                model=spec["model"],
+                trained_ns=spec["trained_ns"],
+                train_start_ns=windows["train"]["start_ns"],
+                selector=spec["contract"]["selector"],
+                rotation=spec["contract"]["rotation"],
+            ),
+            reserved_inputs=[
+                key
+                for kind in ("train", "validation")
+                for key in (windows[kind]["data"], *windows[kind]["groups"])
+            ],
             study=report["sha256"],
             portfolio=pins["portfolio"],
             groups=[
@@ -382,13 +396,63 @@ def _gate(path, report, now, after):
     return result
 
 
+def _candidate_source(s, head, x):
+    """Match the first Paper input to the accepted study and this exact switch."""
+    switched = head["body"]
+    proposal = read(s["proposal"], switched["proposal"])
+    continuation = proposal["continuation"]
+    r = x["order"]["body"]["registration"]
+    selection = x["selection"]["body"]
+    forecast = x["forecast"]
+    require(
+        switched["event"] == "SWITCH"
+        and proposal["pair"] == switched["pair"] == s["pair"]["sha256"]
+        and r["approval"] == head["sha256"]
+        and stamp(r["cutoff_ns"])
+        and switched["time_ns"] <= r["cutoff_ns"]
+        and selection["selector"] == continuation["selector"]
+        and selection["rotation"] == continuation["rotation"],
+        "TRIAL_BINDING",
+    )
+    require(
+        forecast is not None
+        and x["model"] == continuation["model"]
+        and continuation["train_start_ns"]
+        <= study.shadow.ns(forecast["training_known_at"])
+        <= continuation["trained_ns"],
+        "TRIAL_TRAINING",
+    )
+    return dict(
+        generation=s["generation"],
+        switch=head["sha256"],
+        permit=switched["permit"],
+        proposal=switched["proposal"],
+        registration=proposal["registration"],
+        model=x["model"],
+        trained_ns=continuation["trained_ns"],
+        training_known_ns=study.shadow.ns(forecast["training_known_at"]),
+        forecast=digest(forecast),
+        frozen_ns=study.shadow.ns(forecast["frozen_at"]),
+        selection=x["selection"]["sha256"],
+        loaded_ns=x["load"]["body"]["loaded_ns"],
+        observed_ns=study.shadow.ns(x["case"]["packet"]["observed"]),
+        cutoff_ns=study.shadow.ns(x["case"]["fill_cutoff"]),
+    )
+
+
 def _read_first(s, box, packet, now):
     x = read(packet, packet["sha256"])
-    require(set(x) == {"order", "selection", "load", "case", "forecast", "guard"}, "INPUT")
+    fields = {"order", "selection", "load", "case", "forecast", "guard"}
+    candidate = s["stage"] == "TRIAL"
+    if candidate:
+        fields.add("model")
+    require(set(x) == fields, "INPUT")
     data = x["order"]["body"]["registration"]["data"]
     run = ref.cycle.paper.series(x["selection"]["body"]["session"])
     require(
-        data not in s["data"] + s["groups"] and run not in s["runs"] and run not in study.EXCLUDED,
+        data not in s["data"] + s["groups"] + s["reserved_inputs"]
+        and run not in s["runs"]
+        and run not in study.EXCLUDED,
         "REUSE",
     )
     require(
@@ -397,13 +461,12 @@ def _read_first(s, box, packet, now):
         "LATE",
     )
     head = box.snapshot()
-    require(head["body"]["blocked"] is False, "BLOCKED")
-    selected = box.first_decision(
-        packet, trusted=packet["sha256"], expected=head["sha256"], now=now
+    require(
+        head["body"]["blocked"] is False
+        and head["body"]["role"] == ("candidate" if candidate else "baseline"),
+        "BLOCKED",
     )
-    first = selected["body"]["first"]
-    if first is None:
-        return None
+    source = _candidate_source(s, head, x) if candidate else None
     original = s["original"]
     receipt = x["load"]
     view = encode(
@@ -412,6 +475,16 @@ def _read_first(s, box, packet, now):
         )
     )
     require(sha256(ref.lock.policy_bytes("baseline")).hexdigest() == original["sha256"], "ORIGINAL")
+    require(
+        read(receipt, receipt["sha256"])["loaded"]["baseline"] == sha256(view).hexdigest(),
+        "BASE_LOAD",
+    )
+    selected = box.first_decision(
+        packet, trusted=packet["sha256"], expected=head["sha256"], now=now
+    )
+    first = selected["body"]["first"]
+    if first is None:
+        return None
     base = ref.lock.decide(
         view,
         receipt,
@@ -430,6 +503,7 @@ def _read_first(s, box, packet, now):
     s["data"].append(data)
     return dict(
         first=first,
+        candidate_source=source,
         original_arm=digest(original),
         original_action=base,
         changed=first["action"] != base,
@@ -553,12 +627,15 @@ def _step(s, req, now, path):
                 require(
                     not set(row["runs"]).intersection(s["runs"] + list(study.EXCLUDED))
                     and not set(row["data"] + row["groups"]).intersection(s["data"] + s["groups"])
+                    and set(row["reserved_inputs"]).isdisjoint(s["data"] + s["groups"])
+                    and set(row["data"] + row["groups"]).isdisjoint(s["reserved_inputs"])
                     and len(set(row["data"])) == len(set(row["runs"])) == 4,
                     "REUSE",
                 )
                 s["runs"].extend(row["runs"])
                 s["data"].extend(row["data"])
                 s["groups"].extend(row["groups"])
+                s["reserved_inputs"] = sorted(set(s["reserved_inputs"] + row["reserved_inputs"]))
                 s.update(stage="PROPOSED", proposal=p)
             return row["action"]
         require(
@@ -612,10 +689,14 @@ def _step(s, req, now, path):
             s.update(stage="TRIAL", safety_file=gate["file"])
             return "SWITCH"
         try:
-            decision = _read_first(s, box, req["input"], now)
+            # A late comparator failure must roll back from SWITCH, never from
+            # an unpublished FIRST_READ at the very same timestamp.
+            pending = _restore_box(s)
+            decision = _read_first(s, pending, req["input"], now)
             require(decision is not None, "DECISION")
         except (ValueError, TypeError, KeyError, IndexError, ArithmeticError, AttributeError):
             return _stop(s, box, now, "READ_FAILED", digest(req))
+        s["history"] = pending.history()
         result["decision"] = decision
         s["stage"] = {"BASELINE": "READY", "TRIAL": "OBSERVED", "CLEARED": "RESTORED"}[stage]
         return "FIRST_READ"
@@ -632,6 +713,44 @@ def _append(db, s, previous, request):
     row = sealed(dict(s, previous=previous, request=request))
     db.execute("INSERT INTO journal VALUES (?, ?, ?)", (s["version"], request, encode(row)))
     return row
+
+
+def _audit_candidate(previous, current):
+    """Cold read of the accepted transition. No new forecast or fresh authorization."""
+    switch = previous["history"][-1]
+    proposal = read(previous["proposal"], switch["body"]["proposal"])
+    policy = proposal["continuation"]
+    result = current["result"]
+    first = current["history"][-1]
+    decision = result["decision"]
+    src = decision["candidate_source"]
+    learning = read(result["learning_a"], result["learning_a"]["sha256"])
+    require(
+        previous["stage"] == "TRIAL"
+        and result["status"] == first["body"]["event"] == "FIRST_READ"
+        and first["body"]["role"] == "candidate"
+        and first["body"]["prior"] == src["switch"] == decision["first"]["head"] == switch["sha256"]
+        and first["body"]["first"] == decision["first"]
+        and src["generation"] == current["generation"] == previous["generation"]
+        and src["permit"] == switch["body"]["permit"]
+        and src["proposal"] == switch["body"]["proposal"]
+        and src["registration"] == proposal["registration"]
+        and src["model"] == policy["model"]
+        and policy["train_start_ns"]
+        <= src["training_known_ns"]
+        <= src["trained_ns"]
+        == policy["trained_ns"]
+        and previous["at"]
+        < src["loaded_ns"]
+        <= src["observed_ns"]
+        <= src["frozen_ns"]
+        <= current["at"]
+        < min(src["cutoff_ns"], switch["body"]["expires_ns"])
+        and learning["reference"] == first["sha256"]
+        and digest(learning["decision"]) == digest(decision)
+        and learning["trainable"] is False,
+        "TRIAL_READBACK",
+    )
 
 
 def _audit(db):
@@ -662,6 +781,8 @@ def _audit(db):
             ),
             "JOURNAL",
         )
+        if b["stage"] == "OBSERVED":
+            _audit_candidate(rows[-1]["body"], b)
         rows.append(row)
         parent = row["sha256"]
     require(rows and rows[-1]["body"]["versions"] == versions(), "DRIFT")
@@ -686,6 +807,7 @@ def sandbox(pair, *, trusted_pair, owner):
         history=box.history(),
         instance=box.snapshot()["body"]["instance"],
         data=[],
+        reserved_inputs=[],
         groups=[],
         runs=[],
         incident=None,

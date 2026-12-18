@@ -30,7 +30,7 @@ I25_PORTFOLIO = "e413a7eefab0d752ef42ba16f4374b89547e6cfa02895d6836928c8e404376e
 
 
 I14_READER = "e2e949da1529ffa27fa000e9f9c866d7f40fc44d14d7e919872d096efb710e53"
-I32_READER = "44ca595d0b3c1ed589a3ea5f4d8f8310b488e22b9bce324c0537a1df51c904f5"
+I33_READER = "f6705720391d7d6fd2aac57c6ed1a18e4009db5bf77bc747c377f16eda4c7838"
 
 
 def sources(record, anchor):
@@ -240,7 +240,7 @@ def prepare(root):
 
 
 def verify_reference(packet, replay):
-    """Only the pinned I25 portfolio and I32 review reader can differ from I14."""
+    """Only the pinned I25 portfolio and I33 review reader can differ from I14."""
     require(set(packet) == {"body", "sha256"}, "PACKET")
     anchor = packet["sha256"]
     body = read(packet, anchor)
@@ -250,7 +250,7 @@ def verify_reference(packet, replay):
         versions = {**body["versions"], PORTFOLIO: I25_PORTFOLIO}
         if "reader" in versions:
             require(versions["reader"] == I14_READER, "READER_SOURCE")
-            versions["reader"] = I32_READER
+            versions["reader"] = I33_READER
         expected = dict(body, versions=versions)
     require(digest(sealed(expected)) == digest(replay), "REFERENCE")
     return dict(verified=anchor, replay_sha256=replay["sha256"], authority="NONE")

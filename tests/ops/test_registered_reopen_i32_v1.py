@@ -199,8 +199,8 @@ def test_failed_common_attempt_remains_in_coverage_denominator(case):
 
 
 def test_historical_reader_and_fixture_are_exact_pins(monkeypatch):
-    assert sha256(Path(reader.__file__).read_bytes()).hexdigest() == archive.I32_READER
-    assert sha256(Path(fixtures.__file__).read_bytes()).hexdigest() == acceptance.I32_REHEARSAL_TEST
+    assert sha256(Path(reader.__file__).read_bytes()).hexdigest() == archive.I33_READER
+    assert sha256(Path(fixtures.__file__).read_bytes()).hexdigest() == acceptance.I33_REHEARSAL_TEST
     original = sealed(
         dict(
             versions={archive.PORTFOLIO: archive.I13_PORTFOLIO, "reader": archive.I14_READER},
@@ -209,7 +209,7 @@ def test_historical_reader_and_fixture_are_exact_pins(monkeypatch):
     )
     monkeypatch.setattr(archive, "I14_PACKET", original["sha256"])
     new = dict(
-        versions={archive.PORTFOLIO: archive.I25_PORTFOLIO, "reader": archive.I32_READER},
+        versions={archive.PORTFOLIO: archive.I25_PORTFOLIO, "reader": archive.I33_READER},
         permission=None,
     )
     assert archive.verify_reference(original, sealed(new))["verified"] == original["sha256"]

@@ -185,8 +185,46 @@ class Trial:
     def submit(self, cmd):
         return study.submit(self.path, cmd, trusted=cmd["sha256"])
 
+    def candidate_input(self, t, *, approval=None, data=None, selector=None, rotation=None):
+        state = self.body
+        head = state["history"][-1]
+        setup, select = old.prior.setup, old.prior.selection
+
+        def bound(slot):
+            pair, r = setup(slot)
+            r["approval"] = head["sha256"] if approval is None else approval
+            return pair, r
+
+        def selection(o):
+            s = select(o)
+            if selector is not None:
+                s["selector"] = selector
+            if rotation is not None:
+                s["rotation"] = rotation
+            return s
+
+        issue = old.prior.issue
+
+        def register(pair, r):
+            if data is not None:
+                r["data"] = data
+            return issue(pair, r)
+
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(old.prior, "setup", bound)
+            patch.setattr(old.prior, "selection", selection)
+            patch.setattr(old.prior, "issue", register)
+            raw = old.inputs((self.clock, None), t, "candidate")
+        raw["model"] = digest("model")
+        raw["forecast"]["training_known_at"] = 4
+        return raw
+
     def read(self, t, role="baseline", **kw):
-        raw = old.inputs((self.clock, None), t, role)
+        raw = (
+            self.candidate_input(t)
+            if role == "candidate"
+            else old.inputs((self.clock, None), t, role)
+        )
         return self.send(t + 21, "READ", input=sealed(raw), **kw)
 
     def review(self, t=500, index=0):
@@ -493,7 +531,7 @@ def test_review_does_not_confer_rights(trial, bad):
 def test_bad_candidate_restores_only_verified_base(trial, bad):
     trial.switch()
     original = trial.body["history"][1]["sha256"]
-    x = old.inputs((trial.clock, None), 530, "candidate")
+    x = trial.candidate_input(530)
     if bad == "forecast":
         x["forecast"] = None
     if bad == "artifact":
@@ -661,7 +699,7 @@ def test_concurrent_retries(trial):
     from concurrent.futures import ThreadPoolExecutor
 
     trial.switch()
-    data = old.inputs((trial.clock, None), 530, "candidate")
+    data = trial.candidate_input(530)
     cmd = sealed(dict(kind="READ", head=trial.head, guard=trial.guard(551), input=sealed(data)))
     trial.clock[0] = 551
     with ThreadPoolExecutor(max_workers=2) as pool:
@@ -681,7 +719,7 @@ def test_danger_during_wait_invalidates_release(trial):
 
 def test_no_change_is_not_an_improvement(trial):
     trial.switch()
-    data = old.inputs((trial.clock, None), 530, "candidate")
+    data = trial.candidate_input(530)
     data["forecast"]["expected_net_quote"] = "0.4"
     out = trial.send(551, "READ", input=sealed(data))
     assert out["decision"]["first"]["action"] == out["decision"]["original_action"] == "TURN"

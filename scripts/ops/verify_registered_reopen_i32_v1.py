@@ -10,7 +10,9 @@ from src.experiments.double_play_comparison_lock_v1 import digest, read, sealed
 
 I31 = "4cbed1a30c2563afc1e9d60a4f03be27c873691011322c455131470346161165"
 PRIOR_REPLAY = "8c7ec281b0118bd5249a714a9b4fd2a5619fa23edfd16341a97ec9bd530f5a77"
-CURRENT_REPLAY = "88685306b89fc8bc2d7a4a09e01e58f329daed40284b7fee5b835cf48c1f4c94"
+CURRENT_REPLAY = "bfb6499fb0544d61569e120e1c044a2667ad3912be6bb47eba5111a6f08f7f8b"
+I32_INPUT = "131ee2128e0042caef01ad08f242ce021c47e10ecb79adf6daf5c578600d456f"
+I32_REPORT = "799c09df34630a060b7cf09eef9c3d5153fca9a5c544960be0f2b14b265772f3"
 
 
 def require(ok, reason):
@@ -23,7 +25,7 @@ def reconcile(study, replay):
     registration = b["registration"]
     review = registration["readback"]
     require(review["replay_sha256"] == CURRENT_REPLAY, "READER")
-    # I32 changes the reviewer source binding. The entire previous I31 result
+    # I32 and I33 change the reviewer source binding. The entire previous I31 result
     # must still match once just that derived reference is projected back.
     old = dict(registration, readback=dict(review, replay_sha256=PRIOR_REPLAY))
     require(digest(dict(b, registration=old)) == I31, "HISTORY")
@@ -104,7 +106,10 @@ def verify(root):
     anchor = choices.recovery.PINS["I12"]
     saved = read(choices._packet(root, "I12-Vorpruefung-*.json"), anchor)
     require(read(inventory.prepare(root), anchor) == saved, "INVENTORY")
-    return reconcile(saved, choices.verify(root))
+    result = reconcile(saved, choices.verify(root))
+    # I33 must also preserve the aggregate I32 judgement, including every exclusion.
+    require(digest(dict(result["body"], replay=I32_INPUT)) == I32_REPORT, "INVENTORY_DRIFT")
+    return result
 
 
 if __name__ == "__main__":

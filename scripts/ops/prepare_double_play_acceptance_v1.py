@@ -24,7 +24,7 @@ PLAN = "0a57c24969be803e148da92844f7c59d06a7c7e6c9bb41fe016e651d4fa745d5"
 I15_PACKET = "ce2907a919318f7275c5dde218c3d94ee40cfb54ae8b324fb333495d9141a234"
 I15_REVISION = "30a0354581fd14666e6c6c9b2aad8e9722525359"
 I22_REVISION = "3800bbd6ad49f13ba2cb788637d7336e86eff184"
-I32_REHEARSAL_TEST = "53276bac614da1bf134f2c681134d03ab0380b8f5f9f05ca3c868a701ebdd390"
+I33_REHEARSAL_TEST = "f1600fa6e2219d846dca98179347eaa0a4b7edbad77ea2eadf9e4b6d653d2163"
 HISTORY = "3f4fdbafc337716d8228edd45aba113564de9d83a452307760d2f6c0070c1dca"
 PINS = {
     "I01": "d7ec0d09df7a7bc946fdf6884bc18b9b2cd74bd29770ce806f3c21120f732074",
@@ -163,11 +163,11 @@ def code():
     ]:
         raw = checked(ROOT / path)
         # I21/I22 changed how the negative control reseals a challenger.
-        # I32 binds the rehearsal fixture to both original registration requests.
+        # I33 binds the rehearsal fixture to both registrations and the approved switch.
         require(
             blob(study.BASE, path) == raw
             or (path == FILES["I02"] and blob(I22_REVISION, path) == raw)
-            or (path == FILES["I14"] and sha(raw) == I32_REHEARSAL_TEST),
+            or (path == FILES["I14"] and sha(raw) == I33_REHEARSAL_TEST),
             "CODE_DRIFT",
         )
         result[path] = sha(raw)
