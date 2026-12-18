@@ -27,6 +27,10 @@ from src.experiments.canonical_comparison_ssot_v1 import (
     OVERALL_COMPARABLE,
     SCHEMA_VERSION as COMPARISON_SSOT_VERSION,
     build_canonical_comparison_result_v1,
+    comparison_inputs_v1,
+    read_comparison_inputs_v1,
+    _optional_time_horizon,
+    _optional_market_universe,
 )
 from src.experiments.canonical_experiment_identity_v1 import (
     CanonicalExperimentIdentityError,
@@ -191,6 +195,10 @@ _LOGGER = logging.getLogger(__name__)
 
 class MetaLearningValidationError(ValueError):
     """Fail-closed Canonical Meta-Learning v1 validation error."""
+
+
+class MetaAnalysisMismatch(MetaLearningValidationError):
+    """Rehashed findings diverge from their measurement inputs."""
 
 
 @dataclass(frozen=True)
@@ -410,6 +418,11 @@ def _offline_replication_question(receipt, units, created_at):
         or body["authority"] != "NONE"
         or _utc_order_key(_require_created_at(body["known_at"])) > _utc_order_key(created_at)
         or body["reference"] == body["candidate"]
+        or any(
+            _utc_order_key(unit["evidence_created_at"]) > _utc_order_key(body["known_at"])
+            for unit in units
+            if unit["experiment_id"] in (body["reference"], body["candidate"])
+        )
         or not {body["reference"], body["candidate"]} <= by_id.keys()
     ):
         raise MetaLearningValidationError("OFFLINE_PAIR_RECEIPT_BINDING_MISMATCH")
@@ -427,6 +440,10 @@ def _offline_replication_question(receipt, units, created_at):
         low, high = min(deltas), max(deltas)
     else:
         low, high = body["within_day_interval_usdt"]
+        if _require_finite_number("interval.low", low) > _require_finite_number(
+            "interval.high", high
+        ):
+            raise MetaLearningValidationError("OFFLINE_PAIR_RECEIPT_INTERVAL")
     proposals = []
     if low <= 0 <= high:
         proposals.append(
@@ -464,6 +481,18 @@ def canonical_meta_learning_policy_v1() -> MetaLearningPolicyV1:
 def build_canonical_meta_learning_v1(
     request: CanonicalMetaLearningRequestV1,
 ) -> Mapping[str, Any]:
+    record = _compute_analysis(request)
+    _validate_envelope(record)
+    _LOGGER.info(
+        "canonical_meta_learning_v1 built identity=%s experiments=%s authority=%s",
+        record["meta_learning_identity"],
+        record["input_lineage"]["experiment_ids"],
+        META_LEARNING_AUTHORITY,
+    )
+    return _freeze(record)
+
+
+def _compute_analysis(request):
     created_at = _require_created_at(request.created_at)
     metric_definitions = _require_phase4_token(
         "metric_definitions", request.metric_definitions, METRIC_DEFINITION_VERSION
@@ -553,6 +582,16 @@ def build_canonical_meta_learning_v1(
     if functional_ids:
         input_lineage["functional_only_experiment_ids"] = sorted(functional_ids)
     body = {
+        "analysis_inputs": {
+            "revision": "sl11.i27.v1",
+            "units": bound_units,
+            "failure_records": failure_records,
+            "reality_gap_records": gap_records,
+            "compatibility_contract": comparison_inputs_v1((), request.compatibility_contract)[
+                "compatibility_contract"
+            ],
+            "offline_pair_receipt": _plain_mapping(request.offline_pair_receipt),
+        },
         "autonomous_champion_swap": AUTONOMOUS_CHAMPION_SWAP,
         "autonomous_promotion": AUTONOMOUS_PROMOTION,
         "champion_experiment_id": None,
@@ -613,15 +652,7 @@ def build_canonical_meta_learning_v1(
             {key: value for key, value in record.items() if key != "integrity"}
         )
     }
-    validate_canonical_meta_learning_v1(record)
-    frozen = _freeze(record)
-    _LOGGER.info(
-        "canonical_meta_learning_v1 built identity=%s experiments=%s authority=%s",
-        meta_learning_identity,
-        input_lineage["experiment_ids"],
-        META_LEARNING_AUTHORITY,
-    )
-    return frozen
+    return record
 
 
 def derive_meta_learning_identity_v1(record_without_ids: Mapping[str, Any]) -> str:
@@ -643,7 +674,77 @@ def canonical_record_payload_v1(record: Mapping[str, Any]) -> dict[str, Any]:
     return _plain_mapping(record)
 
 
-def validate_canonical_meta_learning_v1(record: Mapping[str, Any]) -> None:
+def validate_canonical_meta_learning_v1(
+    record: Mapping[str, Any], *, shadow_research_archive=None
+) -> None:
+    try:
+        payload = _validate_envelope(record)
+        if "analysis_inputs" in payload:
+            _replay_analysis(payload, shadow_research_archive)
+        else:
+            _require_neutral_archive(payload)
+    except (TypeError, KeyError, AttributeError, IndexError, OverflowError) as exc:
+        raise MetaLearningValidationError("malformed meta evidence") from exc
+
+
+def _replay_analysis(payload, shadow_research_archive):
+    inputs = payload["analysis_inputs"]
+
+    def read_unit(row):
+        data = dict(row)
+        data.pop("experiment_id")
+        data.pop("identity_digest")
+        if data["later_outcome"] is not None:
+            data["later_outcome"] = MetaLearningLaterOutcomeV1(**data["later_outcome"])
+        return MetaLearningExperimentUnitV1(**data)
+
+    _, contract = read_comparison_inputs_v1(
+        {"candidates": [], "compatibility_contract": inputs["compatibility_contract"]}
+    )
+    request = CanonicalMetaLearningRequestV1(
+        units=tuple(read_unit(row) for row in inputs["units"]),
+        created_at=payload["created_at"],
+        policy=MetaLearningPolicyV1(**payload["evaluation_policy"]),
+        failure_records=inputs["failure_records"],
+        reality_gap_records=inputs["reality_gap_records"],
+        compatibility_contract=contract,
+        offline_pair_receipt=inputs["offline_pair_receipt"],
+        shadow_research_archive=shadow_research_archive,
+    )
+    expected = _compute_analysis(request)
+    if compute_content_sha256(expected) != compute_content_sha256(payload):
+        raise MetaAnalysisMismatch("META_ANALYSIS_REPLAY_MISMATCH")
+
+
+def _require_neutral_archive(payload):
+    """Pre-I27 summaries have no replay inputs. Never accept them as a source of hints."""
+    count = len(payload["input_lineage"]["experiment_ids"])
+    if (
+        count not in (1, 2)
+        or payload["evaluation_policy"] != _canonicalize_policy(canonical_meta_learning_policy_v1())
+        or payload["research_proposals"] != []
+        or len(payload["questions"]) != len(CANONICAL_QUESTIONS)
+        or any(
+            q["findings"] != []
+            or q["research_proposals"] != []
+            or q["claim_type"] != CLAIM_TYPE_NONE
+            or q["claim_strength"] != CLAIM_STRENGTH_NONE
+            or type(q["comparable_sample_size"]) is not int
+            or q["comparable_sample_size"] != count
+            or type(q["sample_size"]) is not int
+            or q["sample_size"]
+            != (0 if q["question_id"] == QUESTION_PARAMETER_INSTABILITY else count)
+            or type(q["missing_evidence_count"]) is not int
+            or not 0 <= q["missing_evidence_count"] <= count
+            or q["evidence_status"]
+            not in (EVIDENCE_INSUFFICIENT_EVIDENCE, EVIDENCE_INSUFFICIENT_SAMPLE)
+            for q in payload["questions"]
+        )
+    ):
+        raise MetaLearningValidationError("historical meta evidence requires original inputs")
+
+
+def _validate_envelope(record):
     if not isinstance(record, Mapping):
         raise MetaLearningValidationError("meta-learning record must be a mapping")
     payload = _plain_mapping(record)
@@ -708,6 +809,7 @@ def validate_canonical_meta_learning_v1(record: Mapping[str, Any]) -> None:
     integrity = payload.get("integrity")
     if not isinstance(integrity, Mapping) or integrity.get("content_sha256") != expected_integrity:
         raise MetaLearningValidationError("integrity.content_sha256 mismatch")
+    return payload
 
 
 def _canonicalize_policy(policy: MetaLearningPolicyV1) -> dict[str, Any]:
@@ -765,6 +867,29 @@ def _canonicalize_units(
         evidence_created_at = _require_created_at(unit.evidence_created_at)
         if _utc_order_key(evidence_created_at) > _utc_order_key(created_at):
             raise MetaLearningValidationError("evidence_created_at lookahead is forbidden")
+        if isinstance(unit.market_universe, (str, bytes)) or not _optional_market_universe(
+            unit.market_universe
+        ):
+            raise MetaLearningValidationError("market_universe required")
+        horizon = unit.time_horizon
+        if not isinstance(horizon, Mapping):
+            raise MetaLearningValidationError("time_horizon required")
+        if set(horizon) == {"out_of_sample"}:
+            # F2 supplies a UTC period from its archived admissibility contract.
+            period = horizon["out_of_sample"]
+            if not isinstance(period, str) or period.count("..") != 1:
+                raise MetaLearningValidationError("invalid out_of_sample period")
+            start, end = period.split("..")
+
+            def instant(value):
+                return value.replace(" ", "T").replace("+00:00", "Z")
+
+            horizon = {"start": instant(start), "end": instant(end)}
+        if unit.opening_reference_digest is None:
+            if not _optional_time_horizon(horizon):
+                raise MetaLearningValidationError("time_horizon required")
+            if _utc_order_key(horizon["end"]) > _utc_order_key(evidence_created_at):
+                raise MetaLearningValidationError("time_horizon lookahead")
         later = _canonicalize_later_outcome(unit.later_outcome, evidence_created_at, created_at)
         bound.append(
             {
@@ -796,12 +921,20 @@ def _canonicalize_units(
             }
         )
         if unit.opening_reference_digest is not None:
+            # SL08 preserves datetime.isoformat() in the signed opening reference.
+            # Normalize only for the UTC comparison, retaining the original spelling.
+            point = unit.time_horizon.get("start")
+            if not isinstance(point, str):
+                raise MetaLearningValidationError("missing opening instant")
+            instant_utc = point[:-6] + "Z" if point.endswith("+00:00") else point
             if (
                 not re.fullmatch(r"[a-f0-9]{64}", unit.opening_reference_digest)
                 or unit.hypothesis_kind != "opening_regime"
                 or unit.regime != "high_vol"
-                or unit.time_horizon["start"] != unit.time_horizon["end"]
-                or _utc_order_key(unit.time_horizon["start"]) > _utc_order_key(evidence_created_at)
+                or set(unit.time_horizon) != {"start", "end"}
+                or point != unit.time_horizon["end"]
+                or _utc_order_key(_require_created_at(instant_utc))
+                > _utc_order_key(evidence_created_at)
             ):
                 raise MetaLearningValidationError("invalid point-in-time opening observation")
             bound[-1]["opening_reference_digest"] = unit.opening_reference_digest
@@ -840,7 +973,7 @@ def _canonicalize_failure_records(
     *,
     created_at: str,
 ) -> list[dict[str, Any]]:
-    known_ids = {item["experiment_id"] for item in bound_units}
+    parents = {item["experiment_id"]: item for item in bound_units}
     bound: list[dict[str, Any]] = []
     seen: set[str] = set()
     for record in records:
@@ -850,10 +983,19 @@ def _canonicalize_failure_records(
             evidence_created_at=payload["created_at"], consumer_created_at=created_at
         )
         experiment_id = str(payload["experiment_id"])
-        if experiment_id not in known_ids:
+        if experiment_id not in parents:
             raise MetaLearningValidationError(
                 "failure record experiment_id is not in the input experiment set"
             )
+        parent = parents[experiment_id]
+        if _utc_order_key(payload["created_at"]) < _utc_order_key(
+            parent["evidence_created_at"]
+        ) or any(
+            compute_content_sha256({"value": payload[key]})
+            != compute_content_sha256({"value": parent[key]})
+            for key in ("experiment_identity", "hypothesis_id", "regime", "parameter_region")
+        ):
+            raise MetaLearningValidationError("failure parent identity, context or time mismatch")
         record_id = str(payload["failure_record_id"])
         if record_id in seen:
             raise MetaLearningValidationError("failure_record_id values must be unique")
@@ -1006,13 +1148,13 @@ def _evaluate_questions(
 
 
 def _question_oos_survival(**kwargs: Any) -> dict[str, Any]:
-    def collect(units: Sequence[Mapping[str, Any]]) -> tuple[list[dict[str, Any]], int]:
-        missing = 0
+    def collect(units: Sequence[Mapping[str, Any]]) -> tuple[list[dict[str, Any]], set[str]]:
+        missing = set()
         counts: dict[str, dict[str, int]] = {}
         for unit in units:
             status = _oos_status(unit)
             if status == OOS_UNKNOWN:
-                missing += 1
+                missing.add(unit["experiment_id"])
                 continue
             family = str(unit["strategy_family"])
             bucket = counts.setdefault(family, {"failed": 0, "survived": 0})
@@ -1030,7 +1172,7 @@ def _question_oos_survival(**kwargs: Any) -> dict[str, Any]:
         ]
         return findings, missing
 
-    return _cohort_descriptive_question(
+    return _cohort_question(
         QUESTION_STRATEGY_FAMILY_OOS_SURVIVAL,
         collect,
         kwargs["cohorts"],
@@ -1040,34 +1182,35 @@ def _question_oos_survival(**kwargs: Any) -> dict[str, Any]:
 
 
 def _question_repeated_overfit(**kwargs: Any) -> dict[str, Any]:
-    def collect(units: Sequence[Mapping[str, Any]]) -> tuple[list[dict[str, Any]], int]:
-        missing = 0
-        counts: dict[str, int] = {}
+    def collect(units: Sequence[Mapping[str, Any]]) -> tuple[list[dict[str, Any]], set[str]]:
+        missing = set()
+        contributors = []
         regions: dict[str, Mapping[str, Any]] = {}
         for unit in units:
             failures = kwargs["failures_by_experiment"].get(unit["experiment_id"], [])
             overfit = [item for item in failures if item.get("failure_class") == "REJECTED_OVERFIT"]
             if not overfit:
                 if not failures:
-                    missing += 1
+                    missing.add(unit["experiment_id"])
                 continue
             key = derive_meta_parameter_region_digest_v1(unit["parameter_region"])
-            counts[key] = counts.get(key, 0) + len(overfit)
+            contributors.append(unit["experiment_id"])
             regions[key] = unit["parameter_region"]
         min_recurrence = int(kwargs["policy"]["min_recurrence_count"])
         findings = [
             {
-                "occurrence_count": counts[key],
+                "occurrence_count": len(contributors),
+                "experiment_ids": contributors,
                 "parameter_region": regions[key],
                 "parameter_region_digest": key,
-                "recurring": counts[key] >= min_recurrence,
+                "recurring": True,
             }
-            for key in sorted(counts)
-            if counts[key] >= min_recurrence
+            for key in sorted(regions)
+            if len(contributors) >= min_recurrence
         ]
         return findings, missing
 
-    return _cohort_descriptive_question(
+    return _cohort_question(
         QUESTION_PARAMETER_REGION_REPEATED_OVERFIT,
         collect,
         kwargs["cohorts"],
@@ -1077,8 +1220,8 @@ def _question_repeated_overfit(**kwargs: Any) -> dict[str, Any]:
 
 
 def _question_false_positives(**kwargs: Any) -> dict[str, Any]:
-    def collect(units: Sequence[Mapping[str, Any]]) -> tuple[list[dict[str, Any]], int]:
-        missing = 0
+    def collect(units: Sequence[Mapping[str, Any]]) -> tuple[list[dict[str, Any]], set[str]]:
+        missing = set()
         counts: dict[str, int] = {}
         for unit in units:
             statuses = unit["robustness_test_statuses"]
@@ -1087,7 +1230,7 @@ def _question_false_positives(**kwargs: Any) -> dict[str, Any]:
             if in_sample not in {STATUS_PASS, STATUS_FAIL} or any(
                 status not in {STATUS_PASS, STATUS_FAIL} for status in oos_statuses
             ):
-                missing += 1
+                missing.add(unit["experiment_id"])
                 continue
             if in_sample == STATUS_PASS and STATUS_FAIL in oos_statuses:
                 search_space = str(unit["search_space_id"])
@@ -1097,7 +1240,7 @@ def _question_false_positives(**kwargs: Any) -> dict[str, Any]:
         ]
         return findings, missing
 
-    return _cohort_descriptive_question(
+    return _cohort_question(
         QUESTION_SEARCH_SPACE_FALSE_POSITIVES,
         collect,
         kwargs["cohorts"],
@@ -1107,83 +1250,95 @@ def _question_false_positives(**kwargs: Any) -> dict[str, Any]:
 
 
 def _question_robustness_gap_association(**kwargs: Any) -> dict[str, Any]:
-    def collect(units: Sequence[Mapping[str, Any]]) -> tuple[list[dict[str, Any]], int]:
-        missing = 0
-        stats: dict[str, dict[str, int]] = {}
+    def collect(units):
+        missing = set()
+        stats = {}
         for unit in units:
-            gaps = kwargs["gaps_by_experiment"].get(unit["experiment_id"], [])
-            statuses = unit["robustness_test_statuses"]
-            if not gaps or not statuses:
-                missing += 1
-                continue
-            exceeds = any(
-                item.get("overall_disposition") == "REJECTED_REALITY_GAP" for item in gaps
-            )
-            for test_id, status in statuses.items():
-                if status not in {STATUS_PASS, STATUS_FAIL}:
-                    continue
-                bucket = stats.setdefault(
-                    test_id,
-                    {
-                        "n_fail_and_gap_exceeds": 0,
-                        "n_fail_and_gap_within": 0,
-                        "n_paired": 0,
-                        "n_pass_and_gap_exceeds": 0,
-                        "n_pass_and_gap_within": 0,
-                    },
-                )
-                bucket["n_paired"] += 1
-                if status == STATUS_FAIL and exceeds:
-                    bucket["n_fail_and_gap_exceeds"] += 1
-                elif status == STATUS_FAIL:
-                    bucket["n_fail_and_gap_within"] += 1
-                elif exceeds:
-                    bucket["n_pass_and_gap_exceeds"] += 1
-                else:
-                    bucket["n_pass_and_gap_within"] += 1
-        findings = [
-            {
-                "causal_claim": False,
-                "claim_type": CLAIM_TYPE_ASSOCIATION,
-                "test_id": test_id,
-                **stats[test_id],
+            eid = unit["experiment_id"]
+            gaps = kwargs["gaps_by_experiment"].get(eid, [])
+            statuses = {
+                k: v
+                for k, v in unit["robustness_test_statuses"].items()
+                if v in {STATUS_PASS, STATUS_FAIL}
             }
-            for test_id in sorted(stats)
-        ]
-        return findings, missing
+            if not gaps or not statuses:
+                missing.add(eid)
+                continue
+            # One binary outcome per experiment and observation protocol.
+            exceeded = {}
+            for gap in gaps:
+                key = (
+                    gap["observed_surface"],
+                    gap["metric_definitions"],
+                    gap["threshold_policy_digest"],
+                )
+                exceeded[key] = (
+                    exceeded.get(key, False) or gap["overall_disposition"] == "REJECTED_REALITY_GAP"
+                )
+            for protocol, exceeds in exceeded.items():
+                for test_id, status in statuses.items():
+                    bucket = stats.setdefault(
+                        (test_id, *protocol),
+                        dict(
+                            experiment_ids=[],
+                            n_fail_and_gap_exceeds=0,
+                            n_fail_and_gap_within=0,
+                            n_paired=0,
+                            n_pass_and_gap_exceeds=0,
+                            n_pass_and_gap_within=0,
+                        ),
+                    )
+                    bucket["experiment_ids"].append(eid)
+                    bucket["n_paired"] += 1
+                    outcome = "exceeds" if exceeds else "within"
+                    bucket[f"n_{status.lower()}_and_gap_{outcome}"] += 1
+        return [
+            dict(
+                claim_type=CLAIM_TYPE_ASSOCIATION,
+                test_id=test_id,
+                observed_surface=surface,
+                metric_definitions=metric,
+                threshold_policy_digest=threshold,
+                **bucket,
+            )
+            for (test_id, surface, metric, threshold), bucket in sorted(stats.items())
+        ], missing
 
-    return _cohort_associative_question(
+    return _cohort_question(
         QUESTION_ROBUSTNESS_REALITY_GAP_ASSOCIATION,
         collect,
         kwargs["cohorts"],
         kwargs["policy"],
-        sample_key="n_paired",
+        associative=True,
         proposal_builder=_association_proposals,
     )
 
 
 def _question_metric_predictive_association(**kwargs: Any) -> dict[str, Any]:
-    def collect(units: Sequence[Mapping[str, Any]]) -> tuple[list[dict[str, Any]], int]:
-        missing = 0
-        stats: dict[str, dict[str, int]] = {}
+    def collect(units: Sequence[Mapping[str, Any]]) -> tuple[list[dict[str, Any]], set[str]]:
+        missing = set()
+        stats = {}
         for unit in units:
             later = unit["later_outcome"]
             metrics = unit["backtest_metrics"]
             if later is None:
-                missing += 1
+                missing.add(unit["experiment_id"])
                 continue
             metric_name = str(later["metric_name"])
             if metric_name not in metrics:
-                missing += 1
+                missing.add(unit["experiment_id"])
                 continue
-            bucket = stats.setdefault(
-                metric_name, {"n_pairs": 0, "n_same_sign": 0, "n_opposite_sign": 0}
-            )
-            bucket["n_pairs"] += 1
             backtest_value = float(metrics[metric_name])
             later_value = float(later["value"])
             if backtest_value == 0.0 or later_value == 0.0:
+                missing.add(unit["experiment_id"])
                 continue
+            bucket = stats.setdefault(
+                (metric_name, later["observed_surface"]),
+                {"n_pairs": 0, "n_same_sign": 0, "n_opposite_sign": 0, "experiment_ids": []},
+            )
+            bucket["experiment_ids"].append(unit["experiment_id"])
+            bucket["n_pairs"] += 1
             if (backtest_value > 0.0) == (later_value > 0.0):
                 bucket["n_same_sign"] += 1
             else:
@@ -1193,98 +1348,107 @@ def _question_metric_predictive_association(**kwargs: Any) -> dict[str, Any]:
                 "causal_claim": False,
                 "claim_type": CLAIM_TYPE_ASSOCIATION,
                 "metric_name": metric_name,
-                **stats[metric_name],
+                "observed_surface": surface,
+                **stats[metric_name, surface],
             }
-            for metric_name in sorted(stats)
+            for metric_name, surface in sorted(stats)
         ]
         return findings, missing
 
-    return _cohort_associative_question(
+    return _cohort_question(
         QUESTION_BACKTEST_METRIC_PREDICTIVE_ASSOCIATION,
         collect,
         kwargs["cohorts"],
         kwargs["policy"],
-        sample_key="n_pairs",
+        associative=True,
         proposal_builder=_metric_proposals,
     )
 
 
 def _question_cost_underestimation(**kwargs: Any) -> dict[str, Any]:
-    def collect(units: Sequence[Mapping[str, Any]]) -> tuple[list[dict[str, Any]], int]:
-        missing = 0
-        counts: dict[tuple[str, str], dict[str, Any]] = {}
+    def collect(units):
+        missing = set()
+        counts = {}
         for unit in units:
-            gaps = kwargs["gaps_by_experiment"].get(unit["experiment_id"], [])
-            if not gaps:
-                missing += 1
-                continue
-            identity = unit["experiment_identity"]
-            for gap in gaps:
-                for dimension in gap.get("dimension_results") or []:
-                    name = str(dimension.get("name"))
+            eid = unit["experiment_id"]
+            missing.add(eid)
+            for gap in kwargs["gaps_by_experiment"].get(eid, []):
+                for dimension in gap["dimension_results"]:
+                    name = dimension["name"]
                     if name not in COST_GAP_DIMENSIONS:
                         continue
-                    digest_field = COST_DIMENSION_DIGEST_FIELDS[name]
-                    digest = str(identity[digest_field])
-                    key = (name, digest)
+                    missing.discard(eid)
+                    model = unit["experiment_identity"][COST_DIMENSION_DIGEST_FIELDS[name]]
+                    key = (
+                        name,
+                        model,
+                        dimension["unit"],
+                        gap["observed_surface"],
+                        gap["metric_definitions"],
+                    )
                     bucket = counts.setdefault(
                         key,
-                        {
-                            "cost_model_digest": digest,
-                            "dimension": name,
-                            "sample_size": 0,
-                            "underestimation_count": 0,
-                            "within_or_overestimate_count": 0,
-                        },
+                        dict(
+                            cost_model_digest=model,
+                            dimension=name,
+                            unit=dimension["unit"],
+                            observed_surface=gap["observed_surface"],
+                            metric_definitions=gap["metric_definitions"],
+                            experiment_ids=[],
+                            observation_count=0,
+                            underestimation_count=0,
+                            within_or_overestimate_count=0,
+                        ),
                     )
-                    bucket["sample_size"] += 1
-                    observed = float(dimension["observed"])
-                    expected = float(dimension["expected"])
-                    if observed > expected:
+                    if eid not in bucket["experiment_ids"]:
+                        bucket["experiment_ids"].append(eid)
+                    bucket["observation_count"] += 1
+                    if dimension["observed"] > dimension["expected"]:
                         bucket["underestimation_count"] += 1
                     else:
                         bucket["within_or_overestimate_count"] += 1
-        findings = [counts[key] for key in sorted(counts)]
-        return findings, missing
+        return [
+            dict(bucket, sample_size=len(bucket["experiment_ids"]))
+            for _, bucket in sorted(counts.items())
+        ], missing
 
-    return _cohort_descriptive_question(
+    return _cohort_question(
         QUESTION_COST_MODEL_REALITY_UNDERESTIMATION,
         collect,
         kwargs["cohorts"],
         kwargs["policy"],
+        associative=False,
         proposal_builder=_cost_proposals,
     )
 
 
 def _question_regime_failures(**kwargs: Any) -> dict[str, Any]:
-    def collect(units: Sequence[Mapping[str, Any]]) -> tuple[list[dict[str, Any]], int]:
-        missing = 0
-        counts: dict[tuple[str, str], int] = {}
+    def collect(units: Sequence[Mapping[str, Any]]) -> tuple[list[dict[str, Any]], set[str]]:
+        missing = set()
         contributors: dict[tuple[str, str], set[str]] = {}
         for unit in units:
             failures = kwargs["failures_by_experiment"].get(unit["experiment_id"], [])
             if not failures:
-                missing += 1
+                missing.add(unit["experiment_id"])
                 continue
             for failure in failures:
                 key = (str(failure["regime"]), str(failure["failure_class"]))
                 contributors.setdefault(key, set()).add(unit["experiment_id"])
-                counts[key] = counts.get(key, 0) + 1
         min_recurrence = int(kwargs["policy"]["min_recurrence_count"])
         findings = [
             {
                 "failure_class": failure_class,
-                "occurrence_count": counts[(regime, failure_class)],
+                "occurrence_count": len(contributors[(regime, failure_class)]),
                 "experiment_ids": sorted(contributors[(regime, failure_class)]),
-                "recurring": counts[(regime, failure_class)] >= min_recurrence,
+                "recurring": len(contributors[(regime, failure_class)]) >= min_recurrence,
                 "regime": regime,
             }
-            for regime, failure_class in sorted(counts)
-            if counts[(regime, failure_class)] >= min_recurrence
+            for regime, failure_class in sorted(contributors)
+            if len(contributors[(regime, failure_class)]) >= min_recurrence
         ]
         return findings, missing
 
-    return _cohort_descriptive_question(
+    return _cohort_question(
         QUESTION_REGIME_RECURRING_FAILURE_MODES,
         collect,
         kwargs["cohorts"],
@@ -1294,13 +1458,13 @@ def _question_regime_failures(**kwargs: Any) -> dict[str, Any]:
 
 
 def _question_parameter_instability(**kwargs: Any) -> dict[str, Any]:
-    def collect(units: Sequence[Mapping[str, Any]]) -> tuple[list[dict[str, Any]], int]:
-        missing = 0
+    def collect(units: Sequence[Mapping[str, Any]]) -> tuple[list[dict[str, Any]], set[str]]:
+        missing = set()
         unstable: dict[str, int] = {}
         for unit in units:
             stability = unit["parameter_stability"]
             if stability is None:
-                missing += 1
+                missing.add(unit["experiment_id"])
                 continue
             if float(stability) < float(kwargs["policy"]["min_parameter_stability"]):
                 family = str(unit["strategy_family"])
@@ -1311,41 +1475,42 @@ def _question_parameter_instability(**kwargs: Any) -> dict[str, Any]:
         ]
         return findings, missing
 
-    return _cohort_descriptive_question(
+    return _cohort_question(
         QUESTION_PARAMETER_INSTABILITY,
         collect,
         kwargs["cohorts"],
         kwargs["policy"],
         proposal_builder=_instability_proposals,
-        exclude_missing_units=True,
     )
 
 
 def _question_hypothesis_kind(**kwargs: Any) -> dict[str, Any]:
-    def collect(units: Sequence[Mapping[str, Any]]) -> tuple[list[dict[str, Any]], int]:
-        missing = 0
+    def collect(units: Sequence[Mapping[str, Any]]) -> tuple[list[dict[str, Any]], set[str]]:
+        missing = set()
         counts: dict[str, dict[str, int]] = {}
         for unit in units:
             kind = str(unit["hypothesis_kind"])
-            bucket = counts.setdefault(kind, {"failed": 0, "observed": 0})
-            bucket["observed"] += 1
             failures = kwargs["failures_by_experiment"].get(unit["experiment_id"], [])
             oos = _oos_status(unit)
+            if not failures and oos == OOS_UNKNOWN:
+                missing.add(unit["experiment_id"])
+                continue
+            bucket = counts.setdefault(kind, {"failed": 0, "observed": 0})
+            bucket["observed"] += 1
             if failures or oos == OOS_FAILED:
                 bucket["failed"] += 1
-            elif oos == OOS_UNKNOWN and not failures:
-                missing += 1
         findings = [
             {
                 "failed_count": counts[kind]["failed"],
                 "hypothesis_kind": kind,
                 "observed_count": counts[kind]["observed"],
+                "recurring": counts[kind]["failed"] >= kwargs["policy"]["min_recurrence_count"],
             }
             for kind in sorted(counts)
         ]
         return findings, missing
 
-    return _cohort_descriptive_question(
+    return _cohort_question(
         QUESTION_HYPOTHESIS_KIND_POOR_RESULTS,
         collect,
         kwargs["cohorts"],
@@ -1355,13 +1520,13 @@ def _question_hypothesis_kind(**kwargs: Any) -> dict[str, Any]:
 
 
 def _question_research_path(**kwargs: Any) -> dict[str, Any]:
-    def collect(units: Sequence[Mapping[str, Any]]) -> tuple[list[dict[str, Any]], int]:
-        missing = 0
+    def collect(units: Sequence[Mapping[str, Any]]) -> tuple[list[dict[str, Any]], set[str]]:
+        missing = set()
         paths: dict[str, dict[str, Any]] = {}
         for unit in units:
             path_id = unit["research_path_id"]
             if path_id is None:
-                missing += 1
+                missing.add(unit["experiment_id"])
                 continue
             bucket = paths.setdefault(
                 str(path_id),
@@ -1390,7 +1555,7 @@ def _question_research_path(**kwargs: Any) -> dict[str, Any]:
         )
         return findings, missing
 
-    return _cohort_descriptive_question(
+    return _cohort_question(
         QUESTION_RESEARCH_PATH_INFORMATION_GAIN,
         collect,
         kwargs["cohorts"],
@@ -1399,45 +1564,25 @@ def _question_research_path(**kwargs: Any) -> dict[str, Any]:
     )
 
 
-def _cohort_descriptive_question(
-    question_id: str,
-    collector: Any,
-    cohorts: Sequence[Mapping[str, Any]],
-    policy: Mapping[str, Any],
-    *,
-    proposal_builder: Any,
-    exclude_missing_units: bool = False,
-) -> dict[str, Any]:
-    return _cohort_question(
-        question_id,
-        collector,
-        cohorts,
-        policy,
-        associative=False,
-        sample_key=None,
-        exclude_missing_units=exclude_missing_units,
-        proposal_builder=proposal_builder,
-    )
-
-
-def _cohort_associative_question(
-    question_id: str,
-    collector: Any,
-    cohorts: Sequence[Mapping[str, Any]],
-    policy: Mapping[str, Any],
-    *,
-    sample_key: str,
-    proposal_builder: Any,
-) -> dict[str, Any]:
-    return _cohort_question(
-        question_id,
-        collector,
-        cohorts,
-        policy,
-        associative=True,
-        sample_key=sample_key,
-        proposal_builder=proposal_builder,
-    )
+def _question_groups(question_id, units):
+    # A cohort can contain several targets. An unrelated family or region must
+    # never complete the descriptive sample for another target.
+    field = {
+        QUESTION_STRATEGY_FAMILY_OOS_SURVIVAL: "strategy_family",
+        QUESTION_PARAMETER_REGION_REPEATED_OVERFIT: "parameter_region",
+        QUESTION_SEARCH_SPACE_FALSE_POSITIVES: "search_space_id",
+        QUESTION_REGIME_RECURRING_FAILURE_MODES: "regime",
+        QUESTION_PARAMETER_INSTABILITY: "strategy_family",
+        QUESTION_HYPOTHESIS_KIND_POOR_RESULTS: "hypothesis_kind",
+        QUESTION_RESEARCH_PATH_INFORMATION_GAIN: "research_path_id",
+    }.get(question_id)
+    groups = {}
+    for unit in units:
+        key = unit[field] if field else None
+        if field == "parameter_region":
+            key = derive_meta_parameter_region_digest_v1(key)
+        groups.setdefault(key, []).append(unit)
+    return groups.values()
 
 
 def _cohort_question(
@@ -1446,59 +1591,48 @@ def _cohort_question(
     cohorts: Sequence[Mapping[str, Any]],
     policy: Mapping[str, Any],
     *,
-    associative: bool,
-    sample_key: str | None,
+    associative: bool = False,
     proposal_builder: Any,
-    exclude_missing_units: bool = False,
 ) -> dict[str, Any]:
     comparable_n = sum(len(cohort["units"]) for cohort in cohorts)
     missing = 0
-    findings: list[dict[str, Any]] = []
-    proposals: list[dict[str, Any]] = []
-    statuses: list[str] = []
+    findings = []
+    proposals = []
+    statuses = []
     for cohort in cohorts:
-        units = list(cohort["units"])
-        cohort_findings, cohort_missing = collector(units)
-        missing += cohort_missing
-        if associative and sample_key is not None:
-            supported_findings = []
-            for finding in cohort_findings:
-                bucket_status, _, _ = _claim_gate(
-                    sample_size=int(finding.get(sample_key, 0)),
-                    findings=[finding],
-                    policy=policy,
-                    associative=True,
+        supported = []
+        for units in _question_groups(question_id, cohort["units"]):
+            observed, absent = collector(units)
+            missing += len(absent)
+            contributors = [u["experiment_id"] for u in units if u["experiment_id"] not in absent]
+            for item in observed:
+                ids = sorted(item.get("experiment_ids", contributors))
+                status, _, _ = _claim_gate(
+                    sample_size=len(ids), findings=[item], policy=policy, associative=associative
                 )
-                statuses.append(bucket_status)
-                if bucket_status == EVIDENCE_COMPUTED:
-                    supported_findings.append(finding)
-            cohort_findings = supported_findings
-        sample_size = (
-            len(units) if sample_key is None else _finding_sample(cohort_findings, sample_key)
-        )
-        if exclude_missing_units:
-            # The stability collector counts exactly one missing value per unit.
-            sample_size -= cohort_missing
-        evidence_status, claim_type, _claim_strength = _claim_gate(
-            sample_size=sample_size,
-            findings=cohort_findings,
-            policy=policy,
-            associative=associative,
-        )
-        statuses.append(evidence_status)
-        if evidence_status != EVIDENCE_COMPUTED:
-            continue
-        wrapped = [
-            {
-                "causal_claim": False,
-                "cohort_id": cohort["cohort_id"],
-                "experiment_ids": list(cohort["experiment_ids"]),
-                **item,
-            }
-            for item in cohort_findings
-        ]
-        findings.extend(wrapped)
-        proposals.extend(proposal_builder(wrapped, question_id=question_id, claim_type=claim_type))
+                statuses.append(status)
+                if status == EVIDENCE_COMPUTED:
+                    supported.append(
+                        {
+                            **item,
+                            "causal_claim": False,
+                            "cohort_id": cohort["cohort_id"],
+                            "experiment_ids": ids,
+                        }
+                    )
+        if supported:
+            if question_id == QUESTION_RESEARCH_PATH_INFORMATION_GAIN:
+                supported.sort(
+                    key=lambda item: (-item["distinct_failure_classes"], item["research_path_id"])
+                )
+            findings.extend(supported)
+            proposals.extend(
+                proposal_builder(
+                    supported,
+                    question_id=question_id,
+                    claim_type=CLAIM_TYPE_ASSOCIATION if associative else CLAIM_TYPE_DESCRIPTIVE,
+                )
+            )
     if findings:
         evidence_status = EVIDENCE_COMPUTED
         claim_type = CLAIM_TYPE_ASSOCIATION if associative else CLAIM_TYPE_DESCRIPTIVE
@@ -1523,7 +1657,7 @@ def _cohort_question(
         "question_id": question_id,
         "rejected_comparability_count": comparable_n if len(cohorts) > 1 else 0,
         "research_proposals": proposals,
-        "sample_size": comparable_n - missing if exclude_missing_units else comparable_n,
+        "sample_size": comparable_n - missing,
     }
 
 
@@ -1543,10 +1677,6 @@ def _claim_gate(
     if associative:
         return EVIDENCE_COMPUTED, CLAIM_TYPE_ASSOCIATION, CLAIM_STRENGTH_WEAK
     return EVIDENCE_COMPUTED, CLAIM_TYPE_DESCRIPTIVE, CLAIM_STRENGTH_NONE
-
-
-def _finding_sample(findings: Sequence[Mapping[str, Any]], sample_key: str) -> int:
-    return sum(int(item.get(sample_key, 0)) for item in findings)
 
 
 def _oos_status(unit: Mapping[str, Any]) -> str:
@@ -1737,7 +1867,7 @@ def _hypothesis_kind_proposals(
             **kwargs,
         )
         for item in findings
-        if int(item["failed_count"]) > 0
+        if item["recurring"]
     ]
 
 
@@ -1745,6 +1875,11 @@ def _path_proposals(findings: Sequence[Mapping[str, Any]], **kwargs: Any) -> lis
     if not findings:
         return []
     best = findings[0]
+    if not best["distinct_failure_classes"] or (
+        len(findings) > 1
+        and findings[1]["distinct_failure_classes"] == best["distinct_failure_classes"]
+    ):
+        return []
     return [
         _proposal(
             PROPOSAL_PRIORITIZE_RESEARCH,

@@ -37,6 +37,7 @@ from src.experiments.canonical_robustness_suite_v1 import derive_robustness_poli
 from src.experiments.canonical_research_result_to_meta_input_v1 import (
     ResearchResultMetaInputV1,
     _bind_unit,
+    validate_meta_search_effect_v1,
     run_research_result_meta_search_feedback_v1,
 )
 from src.meta.learning_loop.contract_safety_v1 import compute_content_sha256
@@ -307,6 +308,7 @@ def validate_feedback_v1(feedback, search):
         and compute_content_sha256(feedback["next_search_record"]) == compute_content_sha256(search)
     ):
         raise SearchResearchExecutionError("FEEDBACK_SEARCH_MISMATCH")
+    validate_meta_search_effect_v1(meta, search)
 
 
 def _validate_execution(executed, payload, inner):

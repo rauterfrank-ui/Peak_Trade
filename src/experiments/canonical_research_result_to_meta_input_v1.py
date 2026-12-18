@@ -96,6 +96,12 @@ def _bind_unit(request: ResearchResultMetaInputV1):
         )
         _require_equal(payload["created_at"], loop["created_at"], f"{owner}.created_at")
     _require_equal(candidate["experiment_identity"], identity, "candidate.identity")
+    _require_equal(candidate["candidate_ref"], robustness["candidate_ref"], "candidate.ref")
+    _require_equal(
+        candidate["hypothesis_fingerprint"],
+        memory["hypothesis_fingerprint"],
+        "candidate.fingerprint",
+    )
     _require_equal(
         candidate["hypothesis_id"], loop["selected_hypothesis_id"], "candidate.hypothesis_id"
     )
@@ -265,6 +271,81 @@ def build_meta_learning_from_research_results_v1(
     return MappingProxyType(body)
 
 
+def validate_meta_search_effect_v1(meta, search):
+    """Check the typed priority and budget actually consumed by the follow-up search."""
+    from src.experiments import canonical_advanced_search_v1 as owner
+
+    search = canonical_record_payload_v1(search)
+    validate_canonical_advanced_search_v1(search)
+    proposals = meta["research_proposals"]
+    identity = meta["meta_learning_identity"] if proposals else None
+    _require_equal(search["input_lineage"]["meta_learning_identity"], identity, "meta.identity")
+    signals = owner._canonicalize_meta_signals(proposals, meta_learning_identity=identity)
+    eligible = []
+    candidates = search["candidates"]
+    _require_equal(
+        search["parameter_region_proposals"],
+        [
+            {field: row[field] for field in ("hypothesis_id", "parameter_region", "status")}
+            for row in candidates
+        ],
+        "meta.regions",
+    )
+    budget = search["budget"]
+    if type(budget) is not int or budget < 1:
+        raise ResearchResultMetaBindingError("META_BUDGET")
+    for row in candidates:
+        if row["status"] not in (
+            owner.STATUS_PROPOSED,
+            owner.STATUS_BUDGET_EXCLUDED,
+            owner.STATUS_ALREADY_MEASURED,
+        ):
+            expected = (
+                owner.PRIORITY_DEPRIORITIZE
+                if row["status"] == owner.STATUS_DEPRIORITIZED_KNOWN_FAILURE
+                else owner.PRIORITY_NEUTRAL
+            )
+            if (
+                type(row["search_priority_score"]) is not int
+                or row["search_priority_score"] != expected
+            ):
+                raise ResearchResultMetaBindingError("META_EXCLUDED_PRIORITY_MISMATCH")
+            _require_equal(row["matched_meta_learning_proposal_ids"], [], "excluded.matches")
+            continue
+        matched, score = owner._priority_from_signals(
+            signals,
+            strategy_family=row["strategy_family"],
+            search_space_id=row["search_space_id"],
+            hypothesis_kind=row["hypothesis_kind"],
+            parameter_region=row["parameter_region"],
+            duplicate_assessment=row["duplicate_assessment"],
+        )
+        _require_equal(row["matched_meta_learning_proposal_ids"], matched, "meta.matches")
+        if type(row["search_priority_score"]) is not int or row["search_priority_score"] != score:
+            raise ResearchResultMetaBindingError("META_PRIORITY_MISMATCH")
+        if row["status"] != owner.STATUS_ALREADY_MEASURED:
+            eligible.append(dict(row, status=owner.STATUS_PROPOSED))
+    owner._assign_proposal_budget(eligible, budget=budget)
+    chosen = [row for row in eligible if row["status"] == owner.STATUS_PROPOSED]
+    actual = [row for row in candidates if row["status"] == owner.STATUS_PROPOSED]
+    _require_equal(
+        [row["hypothesis_id"] for row in actual],
+        [row["hypothesis_id"] for row in chosen],
+        "meta.budget",
+    )
+    _require_equal(
+        search["hypotheses"],
+        [owner._hypothesis_projection(row) for row in actual],
+        "meta.hypotheses",
+    )
+    _require_equal(
+        search["offline_experiment_requests"],
+        [row["offline_experiment_request"] for row in actual],
+        "meta.requests",
+    )
+    _require_equal(search["search_evidence"]["proposed_count"], len(actual), "meta.count")
+
+
 def run_research_result_meta_search_feedback_v1(
     inputs: Sequence[ResearchResultMetaInputV1],
     *,
@@ -296,6 +377,7 @@ def run_research_result_meta_search_feedback_v1(
         ),
         archived_experiment_artifacts=archived_experiment_artifacts,
     )
+    validate_meta_search_effect_v1(meta, search)
     if _created_at_key(search["created_at"]) < _created_at_key(meta["created_at"]):
         raise ResearchResultMetaBindingError("NEXT_SEARCH_PRECEDES_META_EVIDENCE")
     body = {

@@ -241,20 +241,24 @@ def test_two_actual_native_chains_consume_prior_failures(case, monkeypatch):
     raw = follow.read_v1(b / "offline-ddo-research" / second["learning_digest"] / "result.json")
     route = raw["scheduled_routes"]["FIRST"]
     assert route["cycle"]["routing_result"] == review["searches"][0]["feedback_route"]
-    assert route["cycle"]["routing_result"]["semantic_routing_class"] == "RESEARCH_CHOICE"
-    assert route["cycle"]["routing_result"]["optimization_consumer_invoked"]
-    assert not route["cycle"]["routing_result"]["learning_consumer_invoked"]
-    assert route["decision"]["search_executed"] is False
-    methods = [
-        d
-        for d in route["decision"]["feedback_items"]
-        if d["disposition"] == "SELECT_AUTHORIZED_RESEARCH_SEARCH_METHOD"
-    ]
-    assert len(methods) == 1 and methods[0]["outcome"] == "FAIL_CLOSED"
-    assert set(review["searches"][0]["actual"]["matching_proposals"]) <= set(route["proposal_ids"])
+    # Three previous trials, but only the one observed spread failure is known.
+    # A missing walk-forward is neither a success nor a repeated failure.
+    report = raw["campaign_meta_feedback"]["meta_input_binding"]["meta_learning_record"]
+    poor = next(
+        q for q in report["questions"] if q["question_id"] == "HYPOTHESIS_KIND_POOR_RESULTS"
+    )
+    assert len(report["input_lineage"]["failure_record_ids"]) == 1
+    assert poor["comparable_sample_size"] == 3 and poor["sample_size"] == 1
+    assert poor["missing_evidence_count"] == 2 and poor["evidence_status"] == "INSUFFICIENT_SAMPLE"
+    assert report["research_proposals"] == route["proposal_ids"] == []
+    routing = route["cycle"]["routing_result"]
+    assert routing["semantic_routing_class"] == "UNKNOWN" and routing["route"] == "NONE_FAIL_CLOSED"
+    assert routing["optimization_consumer_invoked"] is routing["learning_consumer_invoked"] is False
+    assert route["decision"] is None
+    assert review["searches"][0]["actual"]["matching_proposals"] == []
     assert (
         review["searches"][0]["actual"]["priority"]
-        != review["searches"][0]["without_meta"]["priority"]
+        == review["searches"][0]["without_meta"]["priority"]
     )
     assert check["required_domains"] == ["self_learning"]
     from src.evaluation.golden_vectors.integration.domain_result_binding_v1 import CONTRACTS

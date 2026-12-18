@@ -14,7 +14,10 @@ from src.experiments.canonical_automated_offline_research_loop_v1 import (
     AutomatedOfflineResearchLoopValidationError,
 )
 from src.experiments.canonical_meta_learning_v1 import canonical_meta_learning_policy_v1
-from src.experiments.canonical_robustness_suite_v1 import canonical_robustness_policy_v1
+from src.experiments.canonical_robustness_suite_v1 import (
+    canonical_robustness_policy_v1,
+    derive_robustness_policy_digest_v1,
+)
 from src.experiments.canonical_experiment_identity_v1 import build_canonical_experiment_identity_v1
 from src.experiments.canonical_research_result_to_meta_input_v1 import (
     ResearchResultMetaInputV1,
@@ -79,7 +82,12 @@ def _source(seed=12, *, fail_oos=True):
         ),
     )
     search_request = _search_request(
-        identity_template=template, budget=1, regime="controlled_hourly_scenario"
+        identity_template=template,
+        budget=1,
+        regime="controlled_hourly_scenario",
+        robustness_policy_digest=derive_robustness_policy_digest_v1(
+            canonical_robustness_policy_v1()
+        ),
     )
     search = build_canonical_advanced_search_v1(search_request)
     chosen = next(row for row in search["candidates"] if row["status"] == "PROPOSED")

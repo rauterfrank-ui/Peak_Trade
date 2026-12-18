@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from scripts.ops import prepare_double_play_memory_report_v1 as memory
 from scripts.ops import prepare_double_play_meta_loops_v1 as meta
 from scripts.ops import prepare_double_play_offline_cycle_v1 as intake
+from scripts.ops.verify_reality_gap_i23_v1 import archived_binding
 from src.evaluation.golden_vectors.integration.evaluation_receipt_v1 import (
     EvaluationReceiptArchiveV1,
 )
@@ -164,7 +165,9 @@ def replay_search(spec, coverage, search, eid, inputs, feedback):
             policy=MetaLearningPolicyV1(**record["evaluation_policy"]),
         )
         require(
-            digest(plain(rebuilt)) == digest(binding) and not record["research_proposals"], "META"
+            digest(archived_binding(rebuilt)) == digest(binding)
+            and not record["research_proposals"],
+            "META",
         )
     actual = cycle.build_canonical_advanced_search_v1(
         spec, archived_experiment_artifacts=coverage or None

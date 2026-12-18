@@ -11,6 +11,7 @@ from scripts.ops import verify_double_play_failures_i19_v1 as prior
 from src.evaluation.golden_vectors.integration.evaluation_receipt_v1 import (
     EvaluationReceiptArchiveV1,
 )
+from src.experiments import canonical_meta_learning_v1 as owner
 from src.experiments import offline_ddo_research_cycle_v1 as cycle
 from src.experiments import scheduled_spread_gap_v1 as scheduled
 from src.experiments import double_play_reality_gap_v1 as paired
@@ -24,6 +25,40 @@ from src.experiments.double_play_comparison_lock_v1 import digest, sealed
 def require(ok, reason):
     if not ok:
         raise ValueError("I23_" + reason)
+
+
+def archived_binding(rebuilt):
+    """Project a verified neutral I27 analysis onto the original one/two-trial wire format."""
+    packet = cycle.canonical_record_payload_v1(rebuilt)
+    report = packet["meta_learning_record"]
+    owner.validate_canonical_meta_learning_v1(report)
+    inputs = report.pop("analysis_inputs")
+    n = len(inputs["units"])
+    gaps = inputs["reality_gap_records"]
+    require(
+        n in (1, 2)
+        and not report["research_proposals"]
+        and not any(q["findings"] for q in report["questions"])
+        and all(g["observed_surface"] == "RESEARCH_PUBLIC_QUOTE" for g in gaps)
+        and all(u["parameter_stability"] is None for u in inputs["units"])
+        and inputs["offline_pair_receipt"] is None,
+        "LEGACY_META_SCOPE",
+    )
+    for q in report["questions"]:
+        # The old denominator included missing units except for stability.
+        if q["question_id"] != owner.QUESTION_PARAMETER_INSTABILITY:
+            q["sample_size"] = n
+        if q["question_id"] == owner.QUESTION_COST_MODEL_REALITY_UNDERESTIMATION:
+            q["missing_evidence_count"] = n - len({g["experiment_id"] for g in gaps})
+        if q["question_id"] == owner.QUESTION_HYPOTHESIS_KIND_POOR_RESULTS:
+            q["evidence_status"] = owner.EVIDENCE_INSUFFICIENT_SAMPLE
+    report.pop("integrity")
+    report["meta_learning_identity"] = owner.derive_meta_learning_identity_v1(report)
+    report["integrity"] = dict(content_sha256=owner.compute_content_sha256(report))
+    owner.validate_canonical_meta_learning_v1(report)
+    packet.pop("content_digest")
+    packet["content_digest"] = owner.compute_content_sha256(packet)
+    return packet
 
 
 def replay(key, case, failures):
@@ -75,7 +110,7 @@ def replay(key, case, failures):
     )
     search = follow["search"]
     require(
-        cycle.canonical_record_payload_v1(rebuilt) == binding
+        archived_binding(rebuilt) == binding
         and not original["research_proposals"]
         and search == follow["meta_feedback"]["next_search_record"]
         and all(
