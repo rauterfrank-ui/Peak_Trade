@@ -16,6 +16,7 @@ from src.experiments.canonical_advanced_search_v1 import (
 )
 from src.experiments.canonical_champion_challenger_v1 import (
     SCHEMA_VERSION as CHAMPION_CHALLENGER_SCHEMA_VERSION,
+    validate_canonical_champion_challenger_result_v1,
 )
 from src.experiments.canonical_optimizable_envelope_v1 import (
     ENVELOPE_CONTRACT_VERSION,
@@ -23,6 +24,8 @@ from src.experiments.canonical_optimizable_envelope_v1 import (
 )
 from src.experiments.canonical_optimization_universe_experiment_plane_v1 import (
     PLANE_STATUS_COMPLETE,
+    PROPOSAL_DISPOSITION,
+    _derive_plane_identity,
     SCHEMA_VERSION as EXPERIMENT_PLANE_SCHEMA_VERSION,
 )
 from src.experiments.canonical_optimization_universe_learning_input_v1 import (
@@ -30,6 +33,7 @@ from src.experiments.canonical_optimization_universe_learning_input_v1 import (
 )
 from src.experiments.canonical_robustness_suite_v1 import (
     SCHEMA_VERSION as ROBUSTNESS_SUITE_SCHEMA_VERSION,
+    validate_canonical_robustness_evidence_v1,
 )
 from src.learning.deterministic_decision_outcome_v0.common_v0 import (
     SCHEMA_VERSION_LEARNING_EVIDENCE_RECORD_V1,
@@ -85,6 +89,49 @@ def _json_safe(value: Any) -> Any:
     return value
 
 
+def _oos_statuses(robust):
+    return {
+        t["test_id"]: t["status"]
+        for t in robust["test_results"]
+        if t["test_id"]
+        in {"TRAIN_VALIDATION_HOLDOUT", "WALK_FORWARD", "ROLLING_OOS", "PURGED_SPLIT", "EMBARGO"}
+    }
+
+
+def _challenger_slice(report, robust):
+    """Only the M4 single-search-candidate path has this projection."""
+    try:
+        validate_canonical_champion_challenger_result_v1(report)
+        candidate = report["comparison_inputs"]["candidates"][1]
+        identity = robust["experiment_identity"]
+        if not (
+            list(report["challenger_experiment_ids"]) == [robust["experiment_id"]]
+            and report["created_at"] == robust["created_at"]
+            and candidate["experiment_identity"] == identity
+            and candidate["metric_definitions"] == robust["metric_definition_version"]
+            and candidate["robustness_suite_version"] == robust["robustness_suite_version"]
+            and candidate["evidence_refs"]
+            == [
+                dict(
+                    kind="SEARCH_CANDIDATE",
+                    ref=robust["candidate_ref"],
+                    digest=identity["identity_digest"],
+                )
+            ]
+        ):
+            raise ValueError("unbound comparison")
+    except (ValueError, TypeError, KeyError, IndexError) as exc:
+        raise CanonicalOptimizationExperimentEvidenceError("CHALLENGER_BINDING_MISMATCH") from exc
+    return {
+        "schema_version": CHAMPION_CHALLENGER_SCHEMA_VERSION,
+        "evaluation_digest": compute_content_sha256(_json_safe(report)),
+        "evaluation": _json_safe(report),
+        "overall_disposition": report["research_recommendation"],
+        "preferred_challenger_experiment_id": report["preferred_challenger_experiment_id"],
+        "proposal_disposition": PROPOSAL_DISPOSITION,
+    }
+
+
 def derive_optimization_experiment_evidence_id_v1(*, plane_identity: str) -> str:
     digest = hashlib.sha256(plane_identity.encode("utf-8")).hexdigest()
     return f"opt.exp_ev.{digest[:40]}"
@@ -137,6 +184,43 @@ def build_optimization_experiment_evidence_from_plane_v1(
     if not isinstance(robustness_digest, Mapping):
         raise CanonicalOptimizationExperimentEvidenceError("ROBUSTNESS_EVIDENCE_DIGEST_MISSING")
 
+    robust = chain.get("robustness_evidence")
+    validate_canonical_robustness_evidence_v1(robust)
+    challenger_slice = _challenger_slice(challenger_eval, robust)
+    if not (
+        proposal.get("challenger_evaluation_identity") == challenger_eval["evaluation_identity"]
+        and proposal.get("challenger_evaluation_disposition")
+        == challenger_slice["overall_disposition"]
+        and "preferred_challenger_experiment_id" in proposal
+        and proposal["preferred_challenger_experiment_id"]
+        == challenger_slice["preferred_challenger_experiment_id"]
+        and proposal.get("identity_digest") == robust["experiment_identity"]["identity_digest"]
+        and proposal.get("search_identity") == search_identity
+        and proposal.get("disposition") == PROPOSAL_DISPOSITION
+        and proposal.get("proposal_not_authority") is True
+        and proposal.get("promotion_authority") == "NONE"
+        and proposal.get("external_effect_authorized") is False
+        and proposal.get("productive_config_mutation") is False
+        and plane_result.get("champion_promotion_authority") == "NONE"
+    ):
+        raise CanonicalOptimizationExperimentEvidenceError("CHALLENGER_PROPOSAL_MISMATCH")
+    if not (
+        plane_identity
+        == _derive_plane_identity(
+            evidence_digest=learning_evidence_digest,
+            evaluation_digest=challenger_eval["integrity"]["content_sha256"],
+            robustness_digest=robust["integrity"]["content_sha256"],
+            search_identity=search_identity,
+            candidate_ref=robust["candidate_ref"],
+        )
+        and robust["integrity"] == robustness_digest
+        and robust["experiment_id"] == selected["experiment_id"] == proposal["experiment_id"]
+        and robust["candidate_ref"] == selected["candidate_ref"] == proposal["candidate_ref"]
+        and robust["robustness_suite_identity"] == proposal["robustness_suite_identity"]
+        and robust["aggregate_status"] == proposal["robustness_status"]
+    ):
+        raise CanonicalOptimizationExperimentEvidenceError("ROBUSTNESS_BINDING_MISMATCH")
+
     mi_lineage = chain.get("mi_lineage_refs")
     mi_lineage_digest = None
     if isinstance(mi_lineage, Mapping):
@@ -151,19 +235,17 @@ def build_optimization_experiment_evidence_from_plane_v1(
             "candidate_ref": selected.get("candidate_ref"),
             "experiment_id": selected.get("experiment_id"),
         },
-        CLASS_CHALLENGER_EVIDENCE: {
-            "schema_version": CHAMPION_CHALLENGER_SCHEMA_VERSION,
-            "evaluation_digest": compute_content_sha256(_json_safe(challenger_eval)),
-            "overall_disposition": challenger_eval.get("overall_disposition"),
-            "proposal_disposition": proposal.get("disposition"),
-        },
+        CLASS_CHALLENGER_EVIDENCE: challenger_slice,
         CLASS_OOS_EVIDENCE: {
             "schema_version": ROBUSTNESS_SUITE_SCHEMA_VERSION,
             "observation_kind": "OFFLINE_OOS_PROJECTION",
+            "test_statuses": _oos_statuses(robust),
             "robustness_evidence_integrity": dict(robustness_digest),
         },
         CLASS_ROBUSTNESS_EVIDENCE: {
             "schema_version": ROBUSTNESS_SUITE_SCHEMA_VERSION,
+            "aggregate_status": robust["aggregate_status"],
+            "evidence": _json_safe(robust),
             "robustness_suite_identity": proposal.get("robustness_suite_identity"),
             "robustness_evidence_integrity": dict(robustness_digest),
         },
@@ -322,6 +404,36 @@ def validate_optimization_experiment_evidence_v1(
             economic = slices[CLASS_ECONOMIC_EVIDENCE]
             if not isinstance(search, Mapping) or not isinstance(economic, Mapping):
                 raise CanonicalOptimizationExperimentEvidenceError("REPRODUCIBILITY_INPUT_INVALID")
+            robust_slice = slices[CLASS_ROBUSTNESS_EVIDENCE]
+            robust = robust_slice["evidence"]
+            validate_canonical_robustness_evidence_v1(robust)
+            challenger = slices[CLASS_CHALLENGER_EVIDENCE]
+            if (
+                not isinstance(challenger, Mapping)
+                or challenger != _challenger_slice(challenger.get("evaluation"), robust)
+                or payload.get("candidate_experiment_id") != robust["experiment_id"]
+                or payload.get("proposal_not_authority") is not True
+            ):
+                raise CanonicalOptimizationExperimentEvidenceError("CHALLENGER_READBACK_MISMATCH")
+            if not (
+                robust["aggregate_status"] == robust_slice["aggregate_status"]
+                and robust["robustness_suite_identity"] == robust_slice["robustness_suite_identity"]
+                and robust["experiment_id"] == search["experiment_id"]
+                and robust["candidate_ref"] == search["candidate_ref"] == payload["candidate_ref"]
+                and robust["integrity"]
+                == robust_slice["robustness_evidence_integrity"]
+                == slices[CLASS_OOS_EVIDENCE]["robustness_evidence_integrity"]
+                and _oos_statuses(robust) == slices[CLASS_OOS_EVIDENCE]["test_statuses"]
+                and plane_identity
+                == _derive_plane_identity(
+                    evidence_digest=payload["learning_evidence_digest"],
+                    evaluation_digest=challenger["evaluation"]["integrity"]["content_sha256"],
+                    robustness_digest=robust["integrity"]["content_sha256"],
+                    search_identity=search["search_identity"],
+                    candidate_ref=robust["candidate_ref"],
+                )
+            ):
+                raise CanonicalOptimizationExperimentEvidenceError("ROBUSTNESS_READBACK_MISMATCH")
             reproducibility_body = {
                 "plane_identity": plane_identity,
                 "learning_evidence_digest": payload["learning_evidence_digest"],

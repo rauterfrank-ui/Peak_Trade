@@ -10,13 +10,14 @@ from __future__ import annotations
 import logging
 import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import Any, Final, Mapping, Sequence
 
 from src.experiments.canonical_champion_challenger_v1 import (
     CanonicalChampionChallengerRequestV1,
     evaluate_canonical_champion_challenger_v1,
+    validate_canonical_champion_challenger_result_v1,
 )
 from src.experiments.canonical_comparison_ssot_v1 import (
     CanonicalComparisonRequestV1,
@@ -24,6 +25,7 @@ from src.experiments.canonical_comparison_ssot_v1 import (
     ComparisonCompatibilityContractV1,
     OVERALL_COMPARABLE,
     SCHEMA_VERSION as COMPARISON_SSOT_VERSION,
+    _utc_key,
     build_canonical_comparison_result_v1,
     validate_canonical_comparison_result_v1,
 )
@@ -36,6 +38,8 @@ from src.experiments.canonical_experiment_identity_v1 import (
 from src.experiments.canonical_experiment_memory_store_v1 import CanonicalExperimentMemoryStoreV1
 from src.experiments.canonical_experiment_memory_v1 import (
     ExperimentRecordConflictError,
+    ExperimentMemoryValidationError,
+    validate_canonical_experiment_memory_record_v1,
     derive_experiment_id_v1,
 )
 from src.experiments.canonical_identity_bound_offline_observation_binding_v1 import (
@@ -70,6 +74,7 @@ from src.experiments.canonical_robustness_suite_v1 import (
     METRIC_DEFINITION_VERSION,
     SCHEMA_VERSION as ROBUSTNESS_SUITE_VERSION,
     STATUS_FAIL,
+    STATUS_BLOCKED,
     build_canonical_robustness_evidence_v1,
     build_failure_records_for_failed_gates_v1,
     canonical_robustness_policy_v1,
@@ -222,6 +227,38 @@ class CanonicalAutomatedOfflineResearchLoopRequestV1:
 def run_canonical_automated_offline_research_loop_v1(
     request: CanonicalAutomatedOfflineResearchLoopRequestV1,
 ) -> Mapping[str, Any]:
+    record = _prepare_trial(request)
+    validate_canonical_automated_offline_research_loop_v1(record)
+    # Complete semantic validation precedes the first append. These stores are
+    # independent. A partial write is retried from the immutable prepared trial.
+    if request.experiment_memory_store is not None:
+        memory = record["experiment_record"]
+        stored, observation_binding = _bind_experiment_memory(
+            request=request,
+            identity=memory["experiment_identity"],
+            experiment_id=memory["experiment_id"],
+            fingerprint=memory["hypothesis_fingerprint"],
+            selected=_select_hypothesis(request),
+            created_at=memory["created_at"],
+        )
+        experiment_id = _binding_persist_id(observation_binding)
+        if experiment_id != memory["experiment_id"] or _plain_mapping(stored) != memory:
+            raise AutomatedOfflineResearchLoopValidationError("experiment binding changed")
+        _check_readback(request.experiment_memory_store, experiment_id, memory)
+    reality_gap_record = record["reality_gap_record"]
+    if reality_gap_record is not None:
+        _optional_append(request.reality_gap_store, reality_gap_record, "reality_gap_record_id")
+    _append_failure_records(request.failure_memory_store, record["failure_records"])
+    _LOGGER.info(
+        "canonical_automated_offline_research_loop_v1 built identity=%s status=%s",
+        record["loop_identity"],
+        record["overall_status"],
+    )
+    return _freeze(record)
+
+
+def _prepare_trial(request: CanonicalAutomatedOfflineResearchLoopRequestV1) -> dict[str, Any]:
+    """Derive expected evidence without publishing, invoking a provider or measuring."""
     created_at = _require_created_at(request.created_at)
     metric_definitions = _require_token("metric_definitions", request.metric_definitions)
     if metric_definitions != METRIC_DEFINITION_VERSION:
@@ -269,15 +306,6 @@ def run_canonical_automated_offline_research_loop_v1(
             "duplicate hypothesis requires explicit retest_reason"
         )
 
-    experiment_record, observation_binding = _bind_experiment_memory(
-        request=request,
-        identity=identity,
-        experiment_id=experiment_id,
-        fingerprint=fingerprint,
-        selected=selected,
-        created_at=created_at,
-    )
-    experiment_persisted = _binding_persist_id(observation_binding)
     robustness_evidence = _run_robustness(
         request=request,
         identity=identity,
@@ -320,6 +348,21 @@ def run_canonical_automated_offline_research_loop_v1(
             compatibility_contract=request.compatibility_contract,
         )
     )
+    if (
+        type(request.allow_unmeasured_reality_gap) is not bool
+        or not isinstance(request.gap_dimensions, Sequence)
+        or isinstance(request.gap_dimensions, (str, bytes))
+    ):
+        raise AutomatedOfflineResearchLoopValidationError("invalid reality gap request")
+    # Obtain the real parent digest without committing a trial on malformed gap input.
+    experiment_record, observation_binding = _bind_experiment_memory(
+        request=replace(request, experiment_memory_store=None),
+        identity=identity,
+        experiment_id=experiment_id,
+        fingerprint=fingerprint,
+        selected=selected,
+        created_at=created_at,
+    )
     if request.gap_dimensions or not request.allow_unmeasured_reality_gap:
         reality_gap_record = build_canonical_reality_gap_record_v1(
             CanonicalRealityGapRecordRequestV1(
@@ -348,16 +391,69 @@ def run_canonical_automated_offline_research_loop_v1(
         experiment_record=experiment_record,
         retest_reason=retest_reason,
     )
-    failure_persisted_ids = _append_failure_records(request.failure_memory_store, failure_records)
-    reality_gap_persisted = None
-    if reality_gap_record is not None:
-        reality_gap_persisted = _optional_append(
-            request.reality_gap_store, reality_gap_record, "reality_gap_record_id"
-        )
+    prior = {r["failure_record_id"]: _plain_mapping(r) for r in request.existing_failure_records}
+    return _assemble(
+        experiment_record=experiment_record,
+        observation_binding=observation_binding,
+        robustness_evidence=robustness_evidence,
+        comparison_result=comparison_result,
+        challenger_report=challenger_report,
+        reality_gap_record=reality_gap_record,
+        failure_records=failure_records,
+        retest_reason=retest_reason,
+        candidate_ids=_candidate_ids(request.hypotheses),
+        prior_failures=[prior[k] for k in duplicate_assessment["matching_failure_record_ids"]],
+        duplicate_assessment=duplicate_assessment,
+        persist_experiment=request.experiment_memory_store is not None,
+        persist_gap=request.reality_gap_store is not None,
+        persist_failures=request.failure_memory_store is not None,
+    )
 
+
+def _assemble(
+    *,
+    experiment_record,
+    observation_binding,
+    robustness_evidence,
+    comparison_result,
+    challenger_report,
+    reality_gap_record,
+    failure_records,
+    retest_reason,
+    candidate_ids,
+    prior_failures,
+    duplicate_assessment,
+    persist_experiment,
+    persist_gap,
+    persist_failures,
+):
+    identity = experiment_record["experiment_identity"]
+    experiment_id = experiment_record["experiment_id"]
+    hypothesis_id = experiment_record["hypothesis_id"]
+    created_at = experiment_record["created_at"]
+    champion_id = comparison_result["left_experiment_id"]
+    fingerprint = experiment_record["hypothesis_fingerprint"]
+    policy_digest = robustness_evidence["robustness_policy_digest"]
+    metric_definitions = METRIC_DEFINITION_VERSION
+    robustness_suite_version = ROBUSTNESS_SUITE_VERSION
+    experiment_persisted = experiment_id if persist_experiment else None
+    observation_binding = dict(
+        observation_binding, persist={"experiment_record_id": experiment_persisted}
+    )
+    reality_gap_persisted = (
+        reality_gap_record["reality_gap_record_id"]
+        if persist_gap and reality_gap_record is not None
+        else None
+    )
+    failure_persisted_ids = (
+        [r["failure_record_id"] for r in failure_records] if persist_failures else []
+    )
     robustness_status = (
         STEP_STATUS_FAILED
         if robustness_evidence["aggregate_status"] == STATUS_FAIL
+        else STEP_STATUS_INCOMPLETE
+        if robustness_evidence["aggregate_status"] == STATUS_BLOCKED
+        and "evaluation_revision" in robustness_evidence
         else STEP_STATUS_COMPLETE
     )
     comparability_status = (
@@ -375,7 +471,7 @@ def run_canonical_automated_offline_research_loop_v1(
             else STEP_STATUS_COMPLETE
         )
     step_results = [
-        _step(STEP_HYPOTHESIS_SELECTION, STEP_STATUS_COMPLETE, selected.hypothesis_id),
+        _step(STEP_HYPOTHESIS_SELECTION, STEP_STATUS_COMPLETE, hypothesis_id),
         _step(STEP_HYPOTHESIS_PREPARATION, STEP_STATUS_COMPLETE, experiment_id),
         _step(STEP_OFFLINE_EXPERIMENT, STEP_STATUS_COMPLETE, experiment_id),
         _step(STEP_ROBUSTNESS, robustness_status, str(robustness_evidence["aggregate_status"])),
@@ -401,7 +497,9 @@ def run_canonical_automated_offline_research_loop_v1(
         item["step_id"] for item in step_results if item["status"] == STEP_STATUS_FAILED
     ]
     overall_status = LOOP_FAILED if failed_steps else LOOP_COMPLETE
-    if not failed_steps and reality_gap_record is None:
+    if not failed_steps and (
+        reality_gap_record is None or robustness_status == STEP_STATUS_INCOMPLETE
+    ):
         overall_status = LOOP_INCOMPLETE
     research_metadata = {
         "champion_experiment_id": champion_id,
@@ -410,12 +508,14 @@ def run_canonical_automated_offline_research_loop_v1(
         "experiment_id": experiment_id,
         "failed_steps": failed_steps,
         "hypothesis_fingerprint": fingerprint,
-        "hypothesis_id": selected.hypothesis_id,
+        "hypothesis_id": hypothesis_id,
         "identity_digest": identity["identity_digest"],
         "metric_definitions": metric_definitions,
         "robustness_suite_version": robustness_suite_version,
         "step_ids": list(CANONICAL_LOOP_STEPS),
     }
+    if reality_gap_record is not None and "evaluation_revision" in robustness_evidence:
+        research_metadata["reality_gap_record_id"] = reality_gap_record["reality_gap_record_id"]
     if retest_reason is not None:
         research_metadata["retest_reason"] = retest_reason
     body = {
@@ -441,8 +541,8 @@ def run_canonical_automated_offline_research_loop_v1(
             "robustness_policy_digest": policy_digest,
         },
         "hypothesis_selection": {
-            "candidate_hypothesis_ids": _candidate_ids(request.hypotheses),
-            "selected_hypothesis_id": selected.hypothesis_id,
+            "candidate_hypothesis_ids": candidate_ids,
+            "selected_hypothesis_id": hypothesis_id,
             "selection_policy": SELECTION_POLICY_EXPLICIT_HYPOTHESIS_ID,
         },
         "learning_may_autonomously_replace_core_logic": (
@@ -476,11 +576,13 @@ def run_canonical_automated_offline_research_loop_v1(
         "runtime_authority_impact": RUNTIME_AUTHORITY_IMPACT,
         "schema_version": SCHEMA_VERSION,
         "selected_experiment_id": experiment_id,
-        "selected_hypothesis_id": selected.hypothesis_id,
+        "selected_hypothesis_id": hypothesis_id,
         "self_learning_self_authorizing_separation": SELF_LEARNING_SELF_AUTHORIZING_SEPARATION,
         "step_results": step_results,
         "overall_status": overall_status,
     }
+    if prior_failures:
+        body["duplicate_sources"] = prior_failures
     loop_identity = derive_loop_identity_v1(body)
     record = dict(body)
     record["loop_identity"] = loop_identity
@@ -489,14 +591,15 @@ def run_canonical_automated_offline_research_loop_v1(
             {key: value for key, value in record.items() if key != "integrity"}
         )
     }
-    validate_canonical_automated_offline_research_loop_v1(record)
-    frozen = _freeze(record)
-    _LOGGER.info(
-        "canonical_automated_offline_research_loop_v1 built identity=%s status=%s",
-        loop_identity,
-        overall_status,
-    )
-    return frozen
+    return record
+
+
+def validate_trial_binding_v1(record, request):
+    """Match retained inputs to their result, including expected owner receipts."""
+    if compute_content_sha256(_plain_mapping(record)) != compute_content_sha256(
+        _prepare_trial(request)
+    ):
+        raise AutomatedOfflineResearchLoopValidationError("offline trial request mismatch")
 
 
 def derive_loop_identity_v1(record_without_ids: Mapping[str, Any]) -> str:
@@ -630,7 +733,7 @@ def validate_canonical_automated_offline_research_loop_v1(record: Mapping[str, A
             raise AutomatedOfflineResearchLoopValidationError(f"duplicate loop step_id: {step_id}")
         seen.append(str(step_id))
         allowed_statuses = {STEP_STATUS_COMPLETE, STEP_STATUS_FAILED}
-        if step_id == STEP_REALITY_GAP:
+        if step_id in (STEP_REALITY_GAP, STEP_ROBUSTNESS):
             allowed_statuses.add(STEP_STATUS_INCOMPLETE)
         if item.get("status") not in allowed_statuses:
             raise AutomatedOfflineResearchLoopValidationError(f"invalid status for {step_id}")
@@ -647,8 +750,24 @@ def validate_canonical_automated_offline_research_loop_v1(record: Mapping[str, A
         raise AutomatedOfflineResearchLoopValidationError(
             "reality gap status disagrees with record"
         )
+    robust = payload["robustness_evidence"]
+    robust_step = next(item for item in step_results if item["step_id"] == STEP_ROBUSTNESS)
+    incomplete = robust["aggregate_status"] == STATUS_BLOCKED and "evaluation_revision" in robust
+    status = (
+        STEP_STATUS_FAILED
+        if robust["aggregate_status"] == STATUS_FAIL
+        else STEP_STATUS_INCOMPLETE
+        if incomplete
+        else STEP_STATUS_COMPLETE
+    )
+    if (
+        robust_step != _step(STEP_ROBUSTNESS, status, robust["aggregate_status"])
+        or robust["robustness_policy_digest"]
+        != payload["hypothesis_preparation"]["robustness_policy_digest"]
+    ):
+        raise AutomatedOfflineResearchLoopValidationError("robustness step or policy mismatch")
     if not failed_steps:
-        expected_status = LOOP_INCOMPLETE if gap_missing else LOOP_COMPLETE
+        expected_status = LOOP_INCOMPLETE if gap_missing or incomplete else LOOP_COMPLETE
         if payload["overall_status"] != expected_status:
             raise AutomatedOfflineResearchLoopValidationError("overall_status disagrees with steps")
     identity = payload.get("experiment_record", {}).get("experiment_identity")
@@ -658,7 +777,17 @@ def validate_canonical_automated_offline_research_loop_v1(record: Mapping[str, A
         identity=identity,
         experiment_id=str(payload.get("selected_experiment_id")),
     )
+    try:
+        validate_canonical_experiment_memory_record_v1(payload["experiment_record"])
+    except ExperimentMemoryValidationError as exc:
+        raise AutomatedOfflineResearchLoopValidationError(str(exc)) from exc
     _validate_failure_history(payload)
+    try:
+        _validate_comparison_chain(payload, failed_steps)
+    except (ValueError, TypeError, KeyError, IndexError) as exc:
+        raise AutomatedOfflineResearchLoopValidationError(
+            f"comparison validation failed: {exc}"
+        ) from exc
     challenger_state = payload.get("challenger_report", {}).get("champion_state", {})
     if challenger_state.get("swapped") is True or challenger_state.get("mutated") is True:
         raise AutomatedOfflineResearchLoopValidationError("champion state mutation is forbidden")
@@ -675,6 +804,60 @@ def validate_canonical_automated_offline_research_loop_v1(record: Mapping[str, A
         raise AutomatedOfflineResearchLoopValidationError("integrity.content_sha256 mismatch")
     if payload.get("loop_identity") != derive_loop_identity_v1(payload):
         raise AutomatedOfflineResearchLoopValidationError("loop_identity mismatch")
+    _validate_projection(payload)
+
+
+def _validate_projection(payload):
+    """Use the same canonical projection for creation and cold readback."""
+    memory = payload["experiment_record"]
+    robust = payload["robustness_evidence"]
+    for key in ("hypothesis_selection", "research_metadata", "persist"):
+        if not isinstance(payload.get(key), Mapping):
+            raise AutomatedOfflineResearchLoopValidationError(f"invalid {key}")
+    candidates = payload["hypothesis_selection"].get("candidate_hypothesis_ids")
+    if (
+        not isinstance(candidates, list)
+        or candidates != sorted(_require_token("hypothesis_id", item) for item in candidates)
+        or candidates.count(memory["hypothesis_id"]) != 1
+    ):
+        raise AutomatedOfflineResearchLoopValidationError("invalid hypothesis selection")
+    if (
+        robust["experiment_identity"] != memory["experiment_identity"]
+        or robust["metric_definition_version"] != METRIC_DEFINITION_VERSION
+        or robust["robustness_suite_version"] != ROBUSTNESS_SUITE_VERSION
+        or robust["promotion_intent"] != "FORBIDDEN"
+    ):
+        raise AutomatedOfflineResearchLoopValidationError("robustness parent mismatch")
+    prior = payload.get("duplicate_sources", [])
+    if not isinstance(prior, list):
+        raise AutomatedOfflineResearchLoopValidationError("invalid duplicate sources")
+    duplicate = assess_duplicate_hypothesis_v1(
+        prior,
+        hypothesis_fingerprint=memory["hypothesis_fingerprint"],
+        parameter_region=robust["parameter_region"],
+        known_at=memory["created_at"],
+    )
+    if [r["failure_record_id"] for r in prior] != duplicate["matching_failure_record_ids"]:
+        raise AutomatedOfflineResearchLoopValidationError("foreign or repeated duplicate sources")
+    persist = payload["persist"]
+    expected = _assemble(
+        experiment_record=memory,
+        observation_binding=payload["observation_binding"],
+        robustness_evidence=robust,
+        comparison_result=payload["comparison_result"],
+        challenger_report=payload["challenger_report"],
+        reality_gap_record=payload["reality_gap_record"],
+        failure_records=payload["failure_records"],
+        retest_reason=_retest_reason(payload["research_metadata"].get("retest_reason")),
+        candidate_ids=candidates,
+        prior_failures=prior,
+        duplicate_assessment=duplicate,
+        persist_experiment=persist.get("experiment_record_id") is not None,
+        persist_gap=persist.get("reality_gap_record_id") is not None,
+        persist_failures=bool(persist.get("failure_record_ids")),
+    )
+    if compute_content_sha256(expected) != compute_content_sha256(payload):
+        raise AutomatedOfflineResearchLoopValidationError("loop evidence replay mismatch")
 
 
 def _select_hypothesis(
@@ -866,6 +1049,81 @@ def _collect_failure_records(
     return tuple(unique[key] for key in sorted(unique))
 
 
+def _validate_comparison_chain(payload, failed_steps):
+    pair = payload["comparison_result"]
+    report = payload["challenger_report"]
+    robust = payload["robustness_evidence"]
+    metadata = payload["research_metadata"]
+    left, right = payload["champion_experiment_id"], payload["selected_experiment_id"]
+    status = pair["overall_comparability"]
+    steps = {step["step_id"]: step for step in payload["step_results"]}
+    if not (
+        left
+        == metadata["champion_experiment_id"]
+        == pair["left_experiment_id"]
+        == report["champion_experiment_id"]
+        and right == metadata["experiment_id"] == pair["right_experiment_id"]
+        and report["challenger_experiment_ids"] == [right]
+        and report["created_at"] == pair["created_at"]
+        and report["pair_results"]
+        == [
+            dict(
+                champion_experiment_id=left,
+                challenger_experiment_id=right,
+                comparison_identity=pair["comparison_identity"],
+                overall_comparability=status,
+                rejection_reasons=pair["rejection_reasons"],
+            )
+        ]
+        and steps[STEP_COMPARABILITY]
+        == _step(
+            STEP_COMPARABILITY,
+            STEP_STATUS_COMPLETE if status == OVERALL_COMPARABLE else STEP_STATUS_FAILED,
+            status,
+        )
+        and steps[STEP_CHALLENGER_REPORT]
+        == _step(STEP_CHALLENGER_REPORT, STEP_STATUS_COMPLETE, report["research_recommendation"])
+        and metadata["failed_steps"] == failed_steps
+    ):
+        raise AutomatedOfflineResearchLoopValidationError("comparison chain mismatch")
+    if (
+        "evaluation_revision" in robust
+        or "comparison_inputs" in pair
+        or "comparison_inputs" in report
+    ):
+        validate_canonical_champion_challenger_result_v1(report)
+        if pair.get("comparison_inputs") != report["comparison_inputs"]:
+            raise AutomatedOfflineResearchLoopValidationError("different comparison inputs")
+        for item in report["comparison_inputs"]["candidates"]:
+            horizon = item["time_horizon"]
+            if (
+                isinstance(horizon, Mapping)
+                and horizon.get("end")
+                and _utc_key(horizon["end"]) > _utc_key(payload["created_at"])
+            ):
+                raise AutomatedOfflineResearchLoopValidationError(
+                    "measurement horizon ends after loop"
+                )
+        candidate = report["comparison_inputs"]["candidates"][1]
+        if (
+            candidate["experiment_identity"] != payload["experiment_record"]["experiment_identity"]
+            or candidate["robustness_suite_version"] != robust["robustness_suite_version"]
+            or candidate["metric_definitions"] != robust["metric_definition_version"]
+        ):
+            raise AutomatedOfflineResearchLoopValidationError("comparison candidate mismatch")
+    else:
+        # Legacy loop packets retain the original one-pair report, never new rankings.
+        if report.get("integrity") != {
+            "content_sha256": compute_content_sha256(
+                {k: v for k, v in report.items() if k != "integrity"}
+            )
+        } or (
+            status != OVERALL_COMPARABLE
+            and (report["ranked_experiment_ids"] or report["ranking"] is not None)
+        ):
+            raise AutomatedOfflineResearchLoopValidationError("invalid historical comparison")
+
+
 def _validate_failure_history(payload: Mapping[str, Any]) -> None:
     """Rebuild the claimed failures from the three actual gate results on readback."""
     experiment = payload["experiment_record"]
@@ -873,14 +1131,63 @@ def _validate_failure_history(payload: Mapping[str, Any]) -> None:
     comparison = payload["comparison_result"]
     gap = payload["reality_gap_record"]
     eid = payload["selected_experiment_id"]
+    fingerprint = derive_hypothesis_fingerprint_v1(
+        identity_digest=experiment["experiment_identity"]["identity_digest"],
+        hypothesis_id=robustness["hypothesis_id"],
+        parameter_region=robustness["parameter_region"],
+        regime=robustness["regime"],
+        robustness_policy_digest=robustness["robustness_policy_digest"],
+        parent_lineage_ref=_parent_lineage_ref(experiment["experiment_identity"]),
+    )
+    if (
+        fingerprint != payload["hypothesis_preparation"]["hypothesis_fingerprint"]
+        or fingerprint != experiment["hypothesis_fingerprint"]
+    ):
+        raise AutomatedOfflineResearchLoopValidationError("robustness hypothesis binding mismatch")
     reason = _retest_reason(payload["research_metadata"].get("retest_reason"))
     if payload["duplicate_assessment"]["detected"] and not reason:
         raise AutomatedOfflineResearchLoopValidationError(
             "duplicate without explicit retest_reason"
         )
     validate_canonical_comparison_result_v1(comparison)
+    step = next(s for s in payload["step_results"] if s["step_id"] == STEP_REALITY_GAP)
+    gap_id = None
+    expected_step = _step(
+        STEP_REALITY_GAP, STEP_STATUS_INCOMPLETE, "COMPARABLE_OBSERVATION_NOT_AVAILABLE"
+    )
     if gap is not None:
         validate_canonical_reality_gap_record_v1(gap)
+        gap_id = gap["reality_gap_record_id"]
+        disposition = gap["overall_disposition"]
+        expected_step = _step(
+            STEP_REALITY_GAP,
+            STEP_STATUS_FAILED
+            if disposition == DISPOSITION_REJECTED_REALITY_GAP
+            else STEP_STATUS_COMPLETE,
+            disposition,
+        )
+        if (
+            gap["experiment_identity"] != experiment["experiment_identity"]
+            or gap["metric_definitions"] != robustness["metric_definition_version"]
+            or gap["evidence_refs"]
+            != [
+                dict(
+                    kind=EVIDENCE_KIND_EXPERIMENT_RECORD,
+                    ref=eid,
+                    digest=experiment["integrity"]["content_sha256"],
+                )
+            ]
+        ):
+            raise AutomatedOfflineResearchLoopValidationError("reality gap parent mismatch")
+    if (
+        step != expected_step
+        or payload["persist"].get("reality_gap_record_id", "") not in (None, gap_id)
+        or (
+            "evaluation_revision" in robustness
+            and payload["research_metadata"].get("reality_gap_record_id") != gap_id
+        )
+    ):
+        raise AutomatedOfflineResearchLoopValidationError("reality gap step or storage mismatch")
     if not (
         experiment["experiment_id"]
         == robustness["experiment_id"]
@@ -916,24 +1223,24 @@ def _validate_failure_history(payload: Mapping[str, Any]) -> None:
         raise AutomatedOfflineResearchLoopValidationError("failure evidence mismatch")
 
 
-def _optional_append(store: Any, record: Mapping[str, Any], id_field: str) -> str | None:
-    if store is None:
-        return None
-    stored = store.append(record)
-    return str(stored[id_field])
+def _check_readback(store, key, expected):
+    if compute_content_sha256(_plain_mapping(store.get(key))) != compute_content_sha256(
+        _plain_mapping(expected)
+    ):
+        raise AutomatedOfflineResearchLoopValidationError("original owner readback mismatch")
 
 
-def _append_failure_records(
-    store: CanonicalFailureMemoryStoreV1 | None,
-    records: Sequence[Mapping[str, Any]],
-) -> list[str]:
-    if store is None:
-        return []
-    persisted: list[str] = []
-    for item in records:
-        stored = store.append(item)
-        persisted.append(str(stored["failure_record_id"]))
-    return persisted
+def _optional_append(store: Any, record: Mapping[str, Any], id_field: str) -> None:
+    if store is not None:
+        stored = store.append(record)
+        if stored[id_field] != record[id_field]:
+            raise AutomatedOfflineResearchLoopValidationError("original owner receipt mismatch")
+        _check_readback(store, record[id_field], record)
+
+
+def _append_failure_records(store, records):
+    for record in records:
+        _optional_append(store, record, "failure_record_id")
 
 
 def selected_policy(policy: Mapping[str, Any] | None) -> Mapping[str, Any]:
@@ -1141,4 +1448,5 @@ __all__ = [
     "canonical_record_payload_v1",
     "run_canonical_automated_offline_research_loop_v1",
     "validate_canonical_automated_offline_research_loop_v1",
+    "validate_trial_binding_v1",
 ]

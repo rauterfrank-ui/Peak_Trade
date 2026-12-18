@@ -8,6 +8,8 @@ from src.experiments.canonical_research_prepared_execution_v1 import (
     read_v1,
     digest_v1,
     verify_owner_records_v1,
+    verify_reused_gap_v1,
+    finish_prepared_v1,
 )
 
 
@@ -28,12 +30,16 @@ def research_preflight_v1(*, candidate, context, archive, step_path: Path, retes
     if matches:
         if retest_reason:
             raise ResearchRecoveryError("REPLICATION_NOT_SUPPORTED_V1")
+        if step_path.exists() and not (step_path / "prepared.json").is_file():
+            raise ResearchRecoveryError("RESEARCH_ORIGINAL_PREPARED_MISSING")
         if (step_path / "prepared.json").exists():
             p = read_v1(step_path / "prepared.json")
             if (step_path / "ack.json").exists():
                 ack = read_v1(step_path / "ack.json")
                 if ack != {"artifact_id": matches[0][0], "prepared_digest": digest_v1(p)}:
                     raise ResearchRecoveryError("RESEARCH_ARCHIVE_ACK_MISMATCH")
+                verify_reused_gap_v1(matches[0][1], context)
+                finish_prepared_v1(step_path, archive, context)
             else:
                 return "RESUME_INCOMPLETE", None
         return "REUSE_ARCHIVED", matches[0]

@@ -16,7 +16,8 @@ from __future__ import annotations
 import logging
 import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
+from datetime import datetime
 from types import MappingProxyType
 from typing import Any, Final, Mapping, Sequence
 
@@ -173,6 +174,12 @@ class CanonicalComparisonRankingRequestV1:
 def build_canonical_comparison_result_v1(
     request: CanonicalComparisonRequestV1,
 ) -> Mapping[str, Any]:
+    record = _build_pair(request)
+    require_offline_permissions(record, "comparison_ssot", ComparisonValidationError)
+    return _freeze(record)
+
+
+def _build_pair(request: CanonicalComparisonRequestV1) -> dict[str, Any]:
     left = _bound_candidate(request.left)
     right = _bound_candidate(request.right)
     created_at = _require_created_at(request.created_at)
@@ -186,6 +193,7 @@ def build_canonical_comparison_result_v1(
         compatibility_contract_version=contract_version,
         dimension_results=dimension_results,
         overall_comparability=overall,
+        compatibility_contract=contract,
     )
     record = {
         "champion_challenger_implemented": CHAMPION_CHALLENGER_IMPLEMENTED,
@@ -193,6 +201,10 @@ def build_canonical_comparison_result_v1(
         "comparison_contract_version": COMPARISON_CONTRACT_VERSION,
         "comparison_domain": COMPARISON_DOMAIN,
         "comparison_identity": comparison_identity,
+        "comparison_revision": "sl05.i21.v1",
+        "comparison_inputs": comparison_inputs_v1(
+            (request.left, request.right), request.compatibility_contract
+        ),
         "comparison_ssot_can_arm": COMPARISON_SSOT_CAN_ARM,
         "comparison_ssot_can_authorize_canary": COMPARISON_SSOT_CAN_AUTHORIZE_CANARY,
         "comparison_ssot_can_create_confirm_token": COMPARISON_SSOT_CAN_CREATE_CONFIRM_TOKEN,
@@ -234,15 +246,13 @@ def build_canonical_comparison_result_v1(
             {key: value for key, value in record.items() if key != "integrity"}
         )
     }
-    validate_canonical_comparison_result_v1(record)
-    frozen = _freeze(record)
     _LOGGER.info(
         "canonical_comparison_ssot_v1 built identity=%s overall=%s reasons=%s",
         comparison_identity,
         overall,
         rejection_reasons,
     )
-    return frozen
+    return record
 
 
 def rank_comparable_candidates_v1(
@@ -319,6 +329,9 @@ def rank_comparable_candidates_v1(
         "created_at": created_at,
         "digest_algorithm": DIGEST_ALGORITHM,
         "pair_results": pair_results,
+        "comparison_inputs": comparison_inputs_v1(
+            request.candidates, request.compatibility_contract
+        ),
         "promotion_authority": PROMOTION_AUTHORITY,
         "ranked_experiment_ids": ranked_ids,
         "ranking_identity": ranking_identity,
@@ -354,6 +367,7 @@ def derive_comparison_identity_v1(
     compatibility_contract_version: str,
     dimension_results: Sequence[Mapping[str, Any]],
     overall_comparability: str,
+    compatibility_contract: Mapping[str, Any] | None = None,
 ) -> str:
     envelope = {
         "digest_algorithm": DIGEST_ALGORITHM,
@@ -368,7 +382,120 @@ def derive_comparison_identity_v1(
         },
         "schema_version": SCHEMA_VERSION,
     }
+    if compatibility_contract is not None:
+        envelope["payload"]["compatibility_contract"] = _plain_mapping(compatibility_contract)
     return compute_content_sha256(envelope)
+
+
+def comparison_inputs_v1(candidates, contract):
+    """Keep the original candidate identities and explicit inputs, never experiment outcomes."""
+    inputs = []
+    for c in candidates:
+        inputs.append(
+            {f.name: _plain_mapping(getattr(c, f.name)) for f in fields(ComparisonCandidateV1)}
+        )
+    return {"candidates": inputs, "compatibility_contract": _canonicalize_contract(contract)[0]}
+
+
+def _read_contract(raw):
+    if raw is None:
+        return None
+    if (
+        not isinstance(raw, Mapping)
+        or set(raw) != {"contract_version", "rules"}
+        or not isinstance(raw["rules"], list)
+    ):
+        raise ComparisonValidationError("malformed compatibility contract")
+    try:
+        contract = ComparisonCompatibilityContractV1(
+            raw["contract_version"], tuple(CompatibilityRuleV1(**row) for row in raw["rules"])
+        )
+    except TypeError as exc:
+        raise ComparisonValidationError("malformed compatibility rule") from exc
+    if _canonicalize_contract(contract)[0] != raw:
+        raise ComparisonValidationError("noncanonical compatibility contract")
+    return contract
+
+
+def read_comparison_inputs_v1(raw):
+    data = _plain_mapping(raw)
+    if (
+        not isinstance(data, dict)
+        or set(data) != {"candidates", "compatibility_contract"}
+        or not isinstance(data["candidates"], list)
+    ):
+        raise ComparisonValidationError("missing comparison inputs")
+    try:
+        candidates = tuple(ComparisonCandidateV1(**row) for row in data["candidates"])
+    except TypeError as exc:
+        raise ComparisonValidationError("invalid candidate inputs") from exc
+    return candidates, _read_contract(data["compatibility_contract"])
+
+
+def validate_canonical_comparison_ranking_v1(record: Mapping[str, Any]) -> None:
+    if not isinstance(record, Mapping):
+        raise ComparisonValidationError("missing ranking")
+    row = _plain_mapping(record)
+    candidates, contract = read_comparison_inputs_v1(row.get("comparison_inputs"))
+    expected = rank_comparable_candidates_v1(
+        CanonicalComparisonRankingRequestV1(
+            candidates=candidates,
+            compatibility_contract=contract,
+            created_at=row.get("created_at"),
+            scores=row.get("scores"),
+            score_metric=row.get("score_metric"),
+        )
+    )
+    if compute_content_sha256(row) != compute_content_sha256(_plain_mapping(expected)):
+        raise ComparisonValidationError("ranking replay mismatch")
+
+
+def _check_summary(payload, rows):
+    """Replay the declared values, including for historical diagnostics without raw inputs."""
+    contract = _read_contract(payload.get("compatibility_contract"))
+    _, version, rules = _canonicalize_contract(contract)
+    if (
+        version != payload.get("compatibility_contract_version")
+        or payload.get("digest_algorithm") != DIGEST_ALGORITHM
+    ):
+        raise ComparisonValidationError("comparison contract mismatch")
+    sides = []
+    for side in ("left", "right"):
+        identity = payload[side + "_identity_digest"]
+        eid = payload[side + "_experiment_id"]
+        if derive_experiment_id_v1(identity) != eid:
+            raise ComparisonValidationError("experiment_id is not bound to identity")
+        values = {}
+        for item in rows:
+            dimension = item["dimension"]
+            value = item.get(side + "_value")
+            parse = (
+                _optional_token
+                if dimension in ("metric_definitions", "robustness_suite_version")
+                else _optional_digest
+            )
+            if value is not None and parse(dimension, value) is None:
+                raise ComparisonValidationError("noncanonical dimension value")
+            values[dimension] = value
+        sides.append({"dimensions": values})
+    expected, reasons = _compare_dimensions(*sides, rules)
+    if rows != expected or reasons != payload["rejection_reasons"]:
+        raise ComparisonValidationError("comparison verdict disagrees with dimensions")
+    refs = payload.get("evidence_refs")
+    if not isinstance(refs, list):
+        raise ComparisonValidationError("missing comparison evidence")
+    bindings = {
+        payload[side + "_experiment_id"]: payload[side + "_identity_digest"]
+        for side in ("left", "right")
+    }
+    for eid, identity in bindings.items():
+        if refs != _canonicalize_evidence_refs(refs, experiment_id=eid, identity_digest=identity):
+            raise ComparisonValidationError("comparison references mismatch")
+    if any(
+        item["kind"] == "EXPERIMENT_RECORD" and bindings.get(item["ref"]) != item["digest"]
+        for item in refs
+    ):
+        raise ComparisonValidationError("unbound experiment reference")
 
 
 def validate_canonical_comparison_result_v1(record: Mapping[str, Any]) -> None:
@@ -409,6 +536,8 @@ def validate_canonical_comparison_result_v1(record: Mapping[str, Any]) -> None:
         COMPARISON_DIMENSIONS
     ):
         raise ComparisonValidationError("dimension_results must cover every comparison dimension")
+    if any(not isinstance(item, Mapping) for item in dimension_results):
+        raise ComparisonValidationError("malformed dimension row")
     observed_ids = [item.get("dimension") for item in dimension_results]
     if observed_ids != list(COMPARISON_DIMENSIONS):
         raise ComparisonValidationError("dimension_results order must be canonical")
@@ -426,12 +555,25 @@ def validate_canonical_comparison_result_v1(record: Mapping[str, Any]) -> None:
     _require_sha256("left_identity_digest", payload.get("left_identity_digest"))
     _require_sha256("right_identity_digest", payload.get("right_identity_digest"))
     _require_created_at(payload.get("created_at"))
+    _check_summary(payload, dimension_results)
+    if "comparison_inputs" in payload or "comparison_revision" in payload:
+        candidates, contract = read_comparison_inputs_v1(payload.get("comparison_inputs"))
+        if len(candidates) != 2:
+            raise ComparisonValidationError("comparison requires two candidates")
+        expected = _build_pair(
+            CanonicalComparisonRequestV1(*candidates, payload["created_at"], contract)
+        )
+        if compute_content_sha256(expected) != compute_content_sha256(payload):
+            raise ComparisonValidationError("comparison replay mismatch")
+        return
+    # Historical diagnostics have only the declared dimension values.
     expected_identity = derive_comparison_identity_v1(
         left_experiment_id=str(payload["left_experiment_id"]),
         right_experiment_id=str(payload["right_experiment_id"]),
         compatibility_contract_version=str(payload["compatibility_contract_version"]),
         dimension_results=dimension_results,
         overall_comparability=str(overall),
+        compatibility_contract=payload.get("compatibility_contract"),
     )
     if payload.get("comparison_identity") != expected_identity:
         raise ComparisonValidationError("comparison_identity mismatch")
@@ -439,7 +581,7 @@ def validate_canonical_comparison_result_v1(record: Mapping[str, Any]) -> None:
         {key: value for key, value in payload.items() if key != "integrity"}
     )
     integrity = payload.get("integrity")
-    if not isinstance(integrity, Mapping) or integrity.get("content_sha256") != expected_integrity:
+    if integrity != {"content_sha256": expected_integrity}:
         raise ComparisonValidationError("integrity.content_sha256 mismatch")
 
 
@@ -462,6 +604,12 @@ def _bound_candidate(candidate: ComparisonCandidateV1) -> dict[str, Any]:
         experiment_id=experiment_id,
         identity_digest=str(identity["identity_digest"]),
     )
+    if any(
+        r["kind"] == "EXPERIMENT_RECORD"
+        and (r["ref"] != experiment_id or r["digest"] != identity["identity_digest"])
+        for r in evidence_refs
+    ):
+        raise ComparisonValidationError("unbound experiment reference")
     return {
         "dimensions": dimensions,
         "evidence_refs": evidence_refs,
@@ -542,14 +690,21 @@ def _canonicalize_contract(
         dimension = _require_dimension(rule.dimension)
         left_value = _require_comparison_value("compatibility_rule.left_value", rule.left_value)
         right_value = _require_comparison_value("compatibility_rule.right_value", rule.right_value)
+        validate = (
+            _require_token
+            if dimension in ("robustness_suite_version", "metric_definitions")
+            else _require_sha256
+        )
+        validate("compatibility_rule.left_value", left_value)
+        validate("compatibility_rule.right_value", right_value)
         if left_value == right_value:
             raise ComparisonValidationError(
                 "compatibility rules cannot map a value to itself; identity is implicit"
             )
         canonical = {
             "dimension": dimension,
-            "left_value": left_value,
-            "right_value": right_value,
+            "left_value": min(left_value, right_value),
+            "right_value": max(left_value, right_value),
         }
         ordered = (dimension, *sorted((left_value, right_value)))
         if ordered in index:
@@ -674,10 +829,14 @@ def _optional_time_horizon(value: Any) -> str | None:
         raise ComparisonValidationError(
             "time_horizon.start/end must be UTC timestamps ending with Z"
         )
+    start, end = _utc_key(start), _utc_key(end)
     if start >= end:
         raise ComparisonValidationError(
             "time_horizon.start must be strictly before time_horizon.end"
         )
+    # Retain the established whole-second representation in native archives.
+    start = start.removesuffix(".000000000Z") + "Z" if start.endswith(".000000000Z") else start
+    end = end.removesuffix(".000000000Z") + "Z" if end.endswith(".000000000Z") else end
     extra = set(str(key) for key in value.keys()) - {"start", "end"}
     if extra:
         raise ComparisonValidationError(f"time_horizon has unsupported keys: {sorted(extra)}")
@@ -708,7 +867,7 @@ def _optional_market_universe(value: Any) -> str | None:
             return None
         if item.strip().lower() in _UNAVAILABLE_TOKENS:
             return None
-        if not _INSTRUMENT_RE.fullmatch(item):
+        if item.startswith("okx_eea:") or not _INSTRUMENT_RE.fullmatch(item):
             # A canonical dated OKX contract can exceed 64 characters. Preserve
             # the full expiry-bearing identity, never truncate it for comparison.
             from src.research.instrument_id_canonicalization_v1 import (
@@ -716,10 +875,17 @@ def _optional_market_universe(value: Any) -> str | None:
             )
 
             if not (
-                64 < len(item) <= 256
+                0 < len(item) <= 256
                 and item.startswith(("okx_eea:linear_dated_future:", "okx_eea:linear_perpetual:"))
                 and validate_instrument_id_format_v1(item)
-                and item.split(":")[5].startswith(item.split(":")[2].lower() + "-")
+                and (
+                    item.split(":")[5].startswith(item.split(":")[2].lower() + "-")
+                    or (item.split(":")[1] == "linear_perpetual" and item.split(":")[5] == "perp")
+                    or (
+                        item.split(":")[1] == "linear_dated_future"
+                        and re.fullmatch(r"[0-9]{8}", item.split(":")[5])
+                    )
+                )
             ):
                 raise ComparisonValidationError(f"market_universe[{index}] is malformed")
         instruments.append(item)
@@ -756,11 +922,23 @@ def _require_sha256(field_name: str, value: Any) -> str:
     return value
 
 
+def _utc_key(value: str) -> str:
+    if not isinstance(value, str) or not _CREATED_AT_RE.fullmatch(value):
+        raise ComparisonValidationError("explicit UTC timestamp ending with Z required")
+    try:
+        datetime.fromisoformat(value[:19])
+    except ValueError as exc:
+        raise ComparisonValidationError("invalid UTC calendar timestamp") from exc
+    # Compare exact integer nanoseconds, including timestamps without fractions.
+    return value[:19] + "." + value[20:-1].ljust(9, "0") + "Z"
+
+
 def _require_created_at(value: Any) -> str:
     if not isinstance(value, str) or not _CREATED_AT_RE.fullmatch(value):
         raise ComparisonValidationError(
             "created_at must be an explicit UTC timestamp ending with Z"
         )
+    _utc_key(value)
     return value
 
 
@@ -798,7 +976,7 @@ def _freeze(value: Any) -> Any:
 def _plain_mapping(value: Any) -> Any:
     if isinstance(value, Mapping):
         return {str(key): _plain_mapping(item) for key, item in value.items()}
-    if isinstance(value, list):
+    if isinstance(value, (list, tuple)):
         return [_plain_mapping(item) for item in value]
     return value
 
@@ -829,5 +1007,8 @@ __all__ = [
     "canonical_record_payload",
     "derive_comparison_identity_v1",
     "rank_comparable_candidates_v1",
+    "validate_canonical_comparison_ranking_v1",
+    "comparison_inputs_v1",
+    "read_comparison_inputs_v1",
     "validate_canonical_comparison_result_v1",
 ]

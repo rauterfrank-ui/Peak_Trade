@@ -24,13 +24,20 @@ from src.experiments.canonical_advanced_search_v1 import (
 from src.experiments.canonical_automated_offline_research_loop_v1 import (
     CanonicalAutomatedOfflineResearchLoopRequestV1,
     run_canonical_automated_offline_research_loop_v1,
-    validate_canonical_automated_offline_research_loop_v1,
+    selected_policy,
 )
 from src.experiments.canonical_comparison_ssot_v1 import ComparisonCompatibilityContractV1
 from src.experiments.canonical_experiment_identity_v1 import build_canonical_experiment_identity_v1
-from src.experiments.canonical_meta_learning_v1 import MetaLearningPolicyV1
+from src.experiments.canonical_meta_learning_v1 import (
+    MetaLearningPolicyV1,
+    validate_canonical_meta_learning_v1,
+)
+from src.experiments.canonical_failure_memory_v1 import derive_hypothesis_fingerprint_v1
+from src.experiments.canonical_robustness_suite_v1 import derive_robustness_policy_digest_v1
 from src.experiments.canonical_research_result_to_meta_input_v1 import (
     ResearchResultMetaInputV1,
+    _bind_unit,
+    validate_meta_search_effect_v1,
     run_research_result_meta_search_feedback_v1,
 )
 from src.meta.learning_loop.contract_safety_v1 import compute_content_sha256
@@ -131,6 +138,17 @@ def run_search_candidate_research_execution_v1(
     for field in ("parameter_region", "strategy_family", "candidate_ref"):
         _equal(getattr(hypothesis, field), candidate[field], field)
     _equal(hypothesis.regime, candidate["offline_experiment_request"]["regime"], "regime")
+    fingerprint = derive_hypothesis_fingerprint_v1(
+        identity_digest=identity["identity_digest"],
+        hypothesis_id=hypothesis.hypothesis_id,
+        parameter_region=hypothesis.parameter_region,
+        regime=hypothesis.regime,
+        robustness_policy_digest=derive_robustness_policy_digest_v1(
+            selected_policy(request.experiment_observations.robustness_policy)
+        ),
+        parent_lineage_ref=identity["parent_lineage"]["parent_lineage_ref"],
+    )
+    _equal(fingerprint, candidate["hypothesis_fingerprint"], "hypothesis_fingerprint")
     if prepared_request_hook is not None:
         from src.experiments.canonical_research_prepared_execution_v1 import encode_request_value_v1
 
@@ -142,28 +160,14 @@ def run_search_candidate_research_execution_v1(
     loop = canonical_record_payload_v1(run_canonical_automated_offline_research_loop_v1(request))
     _equal(loop["selected_experiment_id"], experiment_id, "result.experiment_id")
     frozen_search, frozen_loop = _freeze(search), _freeze(loop)
-    body = {
-        "schema_version": "canonical_search_candidate_research_execution_v1",
-        "search_record": search,
-        "research_loop_record": loop,
-        "provider_ref": provider_ref,
-        "declared_evidence_source_class": evidence_source_class,
-        "source_class_authenticated": False,
-        "provider_invocations": 1,
-        "phase10_invocations": 1,
-        "created_at": created_at,
-        "experiment_id": experiment_id,
-        "hypothesis_id": hypothesis.hypothesis_id,
-        "time_horizon": dict(hypothesis.time_horizon),
-        "market_universe": list(hypothesis.market_universe),
-        "search_identity": search["search_identity"],
-        "search_content_sha256": search["integrity"]["content_sha256"],
-        "loop_identity": loop["loop_identity"],
-        "loop_content_sha256": loop["integrity"]["content_sha256"],
-        "productive_apply_authorized": False,
-        "scheduler_installed": False,
-    }
-    body["content_digest"] = compute_content_sha256(body)
+    body = _execution_body(
+        search,
+        loop,
+        provider_ref,
+        evidence_source_class,
+        dict(hypothesis.time_horizon),
+        list(hypothesis.market_universe),
+    )
     return ExecutedSearchResearchV1(
         evidence=_freeze(body),
         next_meta_input=ResearchResultMetaInputV1(
@@ -173,6 +177,32 @@ def run_search_candidate_research_execution_v1(
             tuple(hypothesis.market_universe),
         ),
     )
+
+
+def _execution_body(search, loop, provider_ref, evidence_source_class, horizon, universe):
+    body = {
+        "schema_version": "canonical_search_candidate_research_execution_v1",
+        "search_record": search,
+        "research_loop_record": loop,
+        "provider_ref": provider_ref,
+        "declared_evidence_source_class": evidence_source_class,
+        "source_class_authenticated": False,
+        "provider_invocations": 1,
+        "phase10_invocations": 1,
+        "created_at": loop["created_at"],
+        "experiment_id": loop["selected_experiment_id"],
+        "hypothesis_id": loop["selected_hypothesis_id"],
+        "time_horizon": horizon,
+        "market_universe": universe,
+        "search_identity": search["search_identity"],
+        "search_content_sha256": search["integrity"]["content_sha256"],
+        "loop_identity": loop["loop_identity"],
+        "loop_content_sha256": loop["integrity"]["content_sha256"],
+        "productive_apply_authorized": False,
+        "scheduler_installed": False,
+    }
+    body["content_digest"] = compute_content_sha256(body)
+    return body
 
 
 def run_research_feedback_next_execution_v1(
@@ -225,6 +255,105 @@ def run_research_feedback_next_execution_v1(
 class ResearchExecutionGvefReferenceV1:
     artifact_bytes: bytes
     learning_artifact: Mapping[str, Any]
+
+
+def validate_feedback_v1(feedback, search):
+    """Check that the only output of the bounded Meta step is this exact next search."""
+    binding = feedback["meta_input_binding"]
+    meta = binding["meta_learning_record"]
+    validate_canonical_meta_learning_v1(meta)
+    for packet in (feedback, binding):
+        _equal(
+            packet["content_digest"],
+            compute_content_sha256({k: v for k, v in packet.items() if k != "content_digest"}),
+            "feedback_digest",
+        )
+    ids = [row["experiment_id"] for row in binding["source_bindings"]]
+    if not (
+        set(feedback)
+        == {
+            "schema_version",
+            "content_digest",
+            "next_search_record",
+            "meta_input_binding",
+            "productive_apply_authorized",
+            "experiment_execution_performed",
+        }
+        and feedback["schema_version"] == "canonical_research_result_meta_search_feedback_v1"
+        and set(binding)
+        == {
+            "schema_version",
+            "source_bindings",
+            "meta_learning_record",
+            "content_digest",
+            "productive_apply_authorized",
+            "research_execution_performed",
+            "missing_later_outcome_inferred",
+            "missing_parameter_stability_inferred",
+        }
+        and binding["schema_version"] == "canonical_research_result_to_meta_input_v1"
+        and feedback["productive_apply_authorized"]
+        is feedback["experiment_execution_performed"]
+        is False
+        and binding["productive_apply_authorized"]
+        is binding["research_execution_performed"]
+        is False
+        and binding["missing_later_outcome_inferred"]
+        is binding["missing_parameter_stability_inferred"]
+        is False
+        and ids == sorted(meta["input_lineage"]["experiment_ids"])
+        and _time_key(meta["created_at"]) <= _time_key(search["created_at"])
+        and search["input_lineage"]["meta_learning_identity"]
+        == (meta["meta_learning_identity"] if meta["research_proposals"] else None)
+        and compute_content_sha256(feedback["next_search_record"]) == compute_content_sha256(search)
+    ):
+        raise SearchResearchExecutionError("FEEDBACK_SEARCH_MISMATCH")
+    validate_meta_search_effect_v1(meta, search)
+
+
+def _validate_execution(executed, payload, inner):
+    unit = executed.next_meta_input
+    _bind_unit(unit)
+    search, loop = inner["search_record"], inner["research_loop_record"]
+    (candidate,) = (
+        r for r in search["candidates"] if r["experiment_id"] == loop["selected_experiment_id"]
+    )
+    _equal(
+        candidate["candidate_ref"], loop["robustness_evidence"]["candidate_ref"], "candidate_ref"
+    )
+    _equal(
+        candidate["hypothesis_fingerprint"],
+        loop["experiment_record"]["hypothesis_fingerprint"],
+        "fingerprint",
+    )
+    if any(
+        not isinstance(inner.get(k), str) or not inner[k].strip()
+        for k in ("provider_ref", "declared_evidence_source_class")
+    ):
+        raise SearchResearchExecutionError("EXECUTION_ORIGIN_REQUIRED")
+    expected = _execution_body(
+        search,
+        loop,
+        inner["provider_ref"],
+        inner["declared_evidence_source_class"],
+        dict(unit.time_horizon),
+        list(unit.market_universe),
+    )
+    _equal(compute_content_sha256(inner), compute_content_sha256(expected), "execution")
+    if payload is not inner:
+        if (
+            set(payload)
+            != {
+                "schema_version",
+                "meta_search_feedback",
+                "executed_research",
+                "productive_apply_authorized",
+                "content_digest",
+            }
+            or payload["productive_apply_authorized"] is not False
+        ):
+            raise SearchResearchExecutionError("FEEDBACK_WRAPPER_MISMATCH")
+        validate_feedback_v1(payload["meta_search_feedback"], search)
 
 
 def build_research_execution_gvef_reference_v1(
@@ -280,6 +409,7 @@ def build_research_execution_gvef_reference_v1(
         inner["market_universe"],
         "next_meta_input.market_universe",
     )
+    _validate_execution(executed, payload, inner)
     artifact_bytes = json.dumps(
         payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
     ).encode("utf-8")
@@ -336,16 +466,5 @@ def read_research_execution_gvef_reference_v1(
         canonical_record_payload_v1(reference),
         canonical_record_payload_v1(rebuilt.learning_artifact),
         "gvef_reference",
-    )
-    validate_canonical_advanced_search_v1(result.next_meta_input.search_record)
-    validate_canonical_automated_offline_research_loop_v1(
-        result.next_meta_input.research_loop_record
-    )
-    _equal(inner["search_identity"], inner["search_record"]["search_identity"], "search_identity")
-    _equal(inner["loop_identity"], inner["research_loop_record"]["loop_identity"], "loop_identity")
-    _equal(
-        inner["experiment_id"],
-        inner["research_loop_record"]["selected_experiment_id"],
-        "experiment_id",
     )
     return result

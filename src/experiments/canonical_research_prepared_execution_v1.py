@@ -20,12 +20,14 @@ from src.experiments.canonical_automated_offline_research_loop_v1 import (
     CanonicalAutomatedOfflineResearchLoopRequestV1,
     ResearchHypothesisCandidateV1,
     OfflineExperimentObservationsV1,
+    validate_trial_binding_v1,
 )
 from src.experiments.canonical_experiment_identity_v1 import CanonicalExperimentIdentityRequestV1
 from src.experiments.canonical_comparison_ssot_v1 import (
     ComparisonCandidateV1,
     ComparisonCompatibilityContractV1,
     CompatibilityRuleV1,
+    comparison_inputs_v1,
 )
 from src.experiments.canonical_reality_gap_store_v1 import RealityGapDimensionV1
 from src.experiments.canonical_advanced_search_v1 import canonical_record_payload_v1
@@ -192,8 +194,167 @@ def intent_digest_v1(request, prior_ids, provider_ref, source_class, meta_policy
     )
 
 
+def gap_binding_v1(source):
+    return digest_v1(
+        encode_request_value_v1(
+            {
+                "observed_surface": source.observed_surface,
+                "threshold_policy_digest": source.threshold_policy_digest,
+                "gap_dimensions": tuple(source.gap_dimensions),
+                "allow_unmeasured_reality_gap": source.allow_unmeasured_reality_gap,
+            }
+        )
+    )
+
+
+def verify_reused_gap_v1(executed, source):
+    """Check the bound archive itself, including when a start journal was re-sealed."""
+    from src.experiments.canonical_reality_gap_store_v1 import (
+        CanonicalRealityGapRecordRequestV1,
+        build_canonical_reality_gap_record_v1,
+    )
+
+    gap = executed.next_meta_input.research_loop_record["reality_gap_record"]
+    if gap is None:
+        if source.allow_unmeasured_reality_gap is True and not source.gap_dimensions:
+            return
+    elif source.gap_dimensions:
+        rebuilt = build_canonical_reality_gap_record_v1(
+            CanonicalRealityGapRecordRequestV1(
+                experiment_identity=gap["experiment_identity"],
+                observed_surface=source.observed_surface,
+                threshold_policy_digest=source.threshold_policy_digest,
+                gap_dimensions=source.gap_dimensions,
+                metric_definitions=gap["metric_definitions"],
+                evidence_refs=gap["evidence_refs"],
+                created_at=gap["created_at"],
+            )
+        )
+        if rebuilt["reality_gap_record_id"] == gap["reality_gap_record_id"]:
+            return
+    raise ResearchRecoveryError("RESEARCH_REUSE_GAP_CONFLICT")
+
+
+def champion_binding_v1(candidate, score):
+    return digest_v1({"candidate": encode_request_value_v1(candidate), "score": score})
+
+
+def measured_champion_binding_v1(context):
+    from src.experiments.canonical_native_research_measurements_v1 import native_comparison_score_v1
+    from src.meta.learning_loop.contract_safety_v1 import compute_content_sha256
+
+    champion = context.champion
+    measured = context.champion_measurements
+    receipt = canonical_record_payload_v1(measured.receipt)
+    if (
+        receipt["content_digest"]
+        != compute_content_sha256({k: v for k, v in receipt.items() if k != "content_digest"})
+        or receipt["identity_digest"] != champion.experiment_identity["identity_digest"]
+        or receipt["source_authenticated"] is not False
+        or receipt["productive_apply_authorized"] is not False
+    ):
+        raise ResearchRecoveryError("RESEARCH_CHAMPION_RECEIPT_CONFLICT")
+    score = native_comparison_score_v1(
+        receipt,
+        champion.experiment_identity,
+        measured.observations.metrics,
+        context.time_horizon,
+        observed_returns=measured.observations.robustness_observations["returns"],
+    )
+    return champion_binding_v1(champion, score)
+
+
+def _check_regime_plan(context, started, artifacts, results, start):
+    """Match the original high-volatility proposal to the evidence used at this start."""
+    eid = started["experiment_id"]
+    name = f"sl08/{eid}/high-vol.json"
+    refs = [a for a in artifacts if a["ref"] == name]
+    if (
+        not refs
+        and "start_high_vol" not in results
+        and "regime_plan_digest" not in started
+        and "regime_proposal_id" not in started
+    ):
+        return
+    from src.experiments.high_vol_research_followup_v1 import (
+        recurring_high_vol,
+        reference_for_start,
+    )
+
+    path = context.experiment_memory_store.store_root / name
+    if (
+        len(refs) != 1
+        or refs[0]["kind"] != "STORE_RELATIVE"
+        or refs[0]["digest"] != started.get("regime_plan_digest")
+        or results.get("start_high_vol") != 1
+        or not path.is_file()
+        or path.parent.is_symlink()
+        or path.parent.parent.is_symlink()
+    ):
+        raise ResearchRecoveryError("REGIME_PLAN_ARCHIVE_MISMATCH")
+    plan = read_v1(path)
+    feedback = started["feedback"]
+    if not feedback or digest_v1(plan) != started["regime_plan_digest"]:
+        raise ResearchRecoveryError("REGIME_PLAN_ARCHIVE_MISMATCH")
+    proposal = recurring_high_vol(feedback["meta_input_binding"]["meta_learning_record"])
+    if not proposal or proposal["proposal_id"] != started.get("regime_proposal_id"):
+        raise ResearchRecoveryError("REGIME_PLAN_PROPOSAL_MISMATCH")
+    (candidate,) = [c for c in started["search"]["candidates"] if c["experiment_id"] == eid]
+    observation, reason = reference_for_start(
+        plan["observation"]["reference"],
+        instrument="inst-eth-usdt-perp",
+        source_class=started["source_class"],
+        decision_time=start,
+    )
+    expected = dict(
+        proposal,
+        observation=observation,
+        instrument="inst-eth-usdt-perp",
+        source_class=started["source_class"],
+        decision_as_of=start,
+        experiment_id=eid,
+        hypothesis_id=candidate["hypothesis_id"],
+        parameter_region=candidate["parameter_region"],
+    )
+    if (
+        reason
+        or candidate["offline_experiment_request"]["regime"] != "high_vol"
+        or digest_v1(expected) != digest_v1(plan)
+    ):
+        raise ResearchRecoveryError("REGIME_PLAN_SOURCE_MISMATCH")
+
+
 def verify_owner_records_v1(executed, context):
     loop = executed.next_meta_input.research_loop_record
+    memory = loop["experiment_record"]
+    if "start_high_vol" in memory["regime_results"] or any(
+        a["ref"].startswith("sl08/") for a in memory["artifacts"]
+    ):
+        start_path = journal_root_v1(context) / memory["experiment_id"] / "started.json"
+        if not start_path.is_file():
+            raise ResearchRecoveryError("REGIME_PLAN_MISSING_START")
+        _check_regime_plan(
+            context,
+            read_v1(start_path),
+            memory["artifacts"],
+            memory["regime_results"],
+            executed.next_meta_input.time_horizon["start"],
+        )
+    if hasattr(context, "champion"):
+        report = loop["challenger_report"]
+        cid = loop["champion_experiment_id"]
+        champion = context.champion
+        if (
+            context.champion_measurements.receipt["experiment_id"] != cid
+            or measured_champion_binding_v1(context)
+            != champion_binding_v1(champion, report["scores"][cid])
+            or (
+                "comparison_inputs" in report
+                and canonical_record_payload_v1(report["comparison_inputs"]["candidates"][0])
+                != comparison_inputs_v1([champion], None)["candidates"][0]
+            )
+        ):
+            raise ResearchRecoveryError("RESEARCH_CHAMPION_REUSE_CONFLICT")
     rows = [
         (context.experiment_memory_store, loop["experiment_record"], "experiment_id"),
     ]
@@ -206,8 +367,37 @@ def verify_owner_records_v1(executed, context):
     ]
     for owner, expected, key in rows:
         actual = owner.get(expected[key])
-        if canonical_record_payload_v1(actual) != canonical_record_payload_v1(expected):
+        if digest_v1(canonical_record_payload_v1(actual)) != digest_v1(
+            canonical_record_payload_v1(expected)
+        ):
             raise ResearchRecoveryError("RESEARCH_ORIGINAL_OWNER_READBACK_MISMATCH")
+
+
+def research_request_key_v1(intent, search_time, execution_time, meta_time):
+    return digest_v1(
+        {
+            "intent": intent,
+            "search_created_at": search_time,
+            "execution_created_at": execution_time,
+            "meta_created_at": meta_time,
+        }
+    )
+
+
+def _check_archive_binding(started, prepared, request, executed, receipt):
+    evidence = canonical_record_payload_v1(executed.evidence)
+    if (
+        evidence["experiment_id"] != started["experiment_id"]
+        or evidence["provider_ref"] != started["provider_ref"]
+        or evidence["declared_evidence_source_class"] != started["source_class"]
+        or digest_v1(evidence["search_record"]) != digest_v1(started["search"])
+        or digest_v1(prepared["receipt"]) != digest_v1(receipt)
+    ):
+        raise ResearchRecoveryError("RESEARCH_ARCHIVE_TRIAL_MISMATCH")
+    try:
+        validate_trial_binding_v1(evidence["research_loop_record"], request)
+    except ValueError as exc:
+        raise ResearchRecoveryError("RESEARCH_PREPARED_TRIAL_MISMATCH") from exc
 
 
 def finish_prepared_v1(path, archive, context):
@@ -236,14 +426,53 @@ def finish_prepared_v1(path, archive, context):
     )
     if not isinstance(request, CanonicalAutomatedOfflineResearchLoopRequestV1):
         raise ResearchRecoveryError("PREPARED_PHASE10_REQUEST_REQUIRED")
+    if started.get("gap_binding") != gap_binding_v1(request) or (
+        hasattr(context, "gap_dimensions") and gap_binding_v1(context) != gap_binding_v1(request)
+    ):
+        raise ResearchRecoveryError("PREPARED_GAP_CONFLICT")
+    selected = next(
+        h for h in request.hypotheses if h.hypothesis_id == request.selected_hypothesis_id
+    )
+    _check_regime_plan(
+        context,
+        started,
+        request.experiment_observations.artifacts,
+        request.experiment_observations.regime_results,
+        selected.time_horizon["start"],
+    )
+    # A store-only recovery worker has the retained start but no provider context.
+    binding = champion_binding_v1(request.champion, request.champion_score)
+    if started.get("champion_binding") != binding or (
+        hasattr(context, "champion") and measured_champion_binding_v1(context) != binding
+    ):
+        raise ResearchRecoveryError("PREPARED_CHAMPION_CONFLICT")
+    from src.experiments.canonical_search_candidate_research_execution_v1 import (
+        validate_feedback_v1,
+    )
+
+    if path != journal_root_v1(context) / started["experiment_id"] or path.resolve() != path:
+        raise ResearchRecoveryError("RESEARCH_STEP_PATH_MISMATCH")
+    meta_time = started.get("unused_meta_created_at")
+    if started["feedback"] is not None:
+        validate_feedback_v1(started["feedback"], started["search"])
+        meta_time = started["feedback"]["meta_input_binding"]["meta_learning_record"]["created_at"]
+    if started["request_key"] != research_request_key_v1(
+        started["intent_digest"], started["search"]["created_at"], request.created_at, meta_time
+    ):
+        raise ResearchRecoveryError("PREPARED_REQUEST_KEY_MISMATCH")
+    if digest_v1(encode_request_value_v1(request)) != digest_v1(prepared["request"]):
+        raise ResearchRecoveryError("RESEARCH_REQUEST_ENCODING_MISMATCH")
+    if any(getattr(request, name) is not getattr(context, name) for name in _STORE_FIELDS):
+        raise ResearchRecoveryError("PREPARED_OWNER_LOCATOR_MISMATCH")
     if (path / "ack.json").exists():
         ack = read_v1(path / "ack.json")
         if set(ack) != {"artifact_id", "prepared_digest"} or ack["prepared_digest"] != digest_v1(
             prepared
         ):
             raise ResearchRecoveryError("RESEARCH_ARCHIVE_ACK_MISMATCH")
-        original = archive.get(ack["artifact_id"])
-        _validate_measurement(prepared["receipt"], original)
+        original, receipt = archive._read_packet(ack["artifact_id"])
+        _check_archive_binding(started, prepared, request, original, receipt)
+        verify_reused_gap_v1(original, request)
         verify_owner_records_v1(original, context)
         return NativeResearchSessionStepV1(
             started["search"], started["feedback"], original, ack["artifact_id"], "REUSE_ARCHIVED"
@@ -270,7 +499,9 @@ def finish_prepared_v1(path, archive, context):
     )
     _validate_measurement(prepared["receipt"], executed)
     key = archive.append(executed, prepared["receipt"])
-    verify_owner_records_v1(archive.get(key), context)
+    original, receipt = archive._read_packet(key)
+    _check_archive_binding(started, prepared, request, original, receipt)
+    verify_owner_records_v1(original, context)
     publish_v1(path / "ack.json", {"artifact_id": key, "prepared_digest": digest_v1(prepared)})
     return NativeResearchSessionStepV1(
         started["search"], started["feedback"], executed, key, "RESUMED_AND_ARCHIVED"

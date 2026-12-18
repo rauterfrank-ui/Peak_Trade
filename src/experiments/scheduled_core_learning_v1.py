@@ -301,6 +301,17 @@ def _assessment(dataset, identity):
         "LOOKAHEAD",
     )
     composition = original.get("composition") or {}
+    if outcome["kind"] == "SHADOW_COUNTERFACTUAL":
+        start, end = _utc(outcome["horizon_start"]), _utc(outcome["horizon_end"])
+        _require(
+            type(outcome["log_return"]) in (float, int)
+            and math.isfinite(outcome["log_return"])
+            and type(outcome["n_bars"]) is int
+            and outcome["n_bars"] == 2
+            and decision <= start < end <= observed
+            and end - start == pd.Timedelta(hours=2),
+            "O4_HORIZON",
+        )
     predicted = _direction(composition)
     quality = None
     if not predicted:
@@ -691,7 +702,18 @@ def read_core_observation(work: Path, ref, evidence, admission):
         == sl02.canonical_record_payload(
             _memory(dataset, identity, eid, saved["created_at"], assessment)
         )
-        and all(report[k] == v for k, v in assessment.items()),
+        and set(report)
+        == set(assessment)
+        | {
+            "schema",
+            "direction_history",
+            "owner",
+            "experiment_id",
+            "learning_digest",
+            "decision",
+            "evidence_refs",
+        }
+        and digest_v1({k: report[k] for k in assessment}) == digest_v1(assessment),
         "READBACK",
     )
     return report

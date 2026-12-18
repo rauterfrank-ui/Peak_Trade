@@ -9,7 +9,7 @@ from src.experiments import eth_okx_mark_service_v1 as feed
 from src.experiments import canonical_meta_learning_v1 as meta
 from src.experiments import canonical_regime_aware_evaluation_v1 as sl08
 from src.experiments.canonical_experiment_memory_v1 import canonical_record_payload
-from src.experiments.high_vol_research_followup_v1 import reference_for_start
+from src.experiments.high_vol_research_followup_v1 import instant, reference_for_start
 from src.experiments.canonical_research_prepared_execution_v1 import digest_v1, publish_v1, read_v1
 
 SOURCE = "RESEARCH_PUBLIC_OKX_MARK"
@@ -82,7 +82,7 @@ def observation(root, plan, first_received):
     expected = dict(rule=RULE, source=SOURCE, deadline=start.isoformat(), url=feed.URLS["marks"])
     if plan["opening_reference"] != expected:
         raise ValueError("foreign opening reference policy")
-    if datetime.fromisoformat(first_received) < start:
+    if instant(first_received) < start:
         raise ValueError("first window observation precedes start")
     if not (root / "opening-seal.json").exists():
         return None, "MISSING_PRESTART_SEAL"
@@ -92,7 +92,7 @@ def observation(root, plan, first_received):
     (item,) = reference["pages"]
     page = item["page"]
     requested, received, persisted = (
-        datetime.fromisoformat(t) for t in (page["requested"], page["received"], seal["persisted"])
+        instant(t) for t in (page["requested"], page["received"], seal["persisted"])
     )
     if not (
         packet["plan"] == digest_v1(plan)
@@ -100,7 +100,7 @@ def observation(root, plan, first_received):
         and reference["manifest"]["schema"] == SCHEMA
         and reference["manifest"]["pages"] == [page]
         and start - timedelta(minutes=1) <= requested <= received <= persisted < start
-        and datetime.fromisoformat(reference["end_close"]) == start - timedelta(minutes=1)
+        and instant(reference["end_close"]) == start - timedelta(minutes=1)
     ):
         raise ValueError("opening reference time or window binding mismatch")
     return reference_for_start(

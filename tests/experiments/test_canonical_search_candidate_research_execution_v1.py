@@ -18,6 +18,10 @@ from src.experiments.canonical_research_result_to_meta_input_v1 import (
     ResearchResultMetaInputV1,
     build_meta_learning_from_research_results_v1,
 )
+from src.experiments.canonical_robustness_suite_v1 import (
+    canonical_robustness_policy_v1,
+    derive_robustness_policy_digest_v1,
+)
 from src.experiments.canonical_search_candidate_research_execution_v1 import (
     SearchResearchExecutionError,
     run_search_candidate_research_execution_v1,
@@ -41,6 +45,16 @@ from tests.experiments.test_canonical_research_result_to_meta_input_v1 import (
 )
 
 AT = "2026-08-18T18:00:00Z"
+
+
+def _provider_search_request():
+    # The generic search fixture has a placeholder digest. This provider uses SL04 defaults.
+    return search_request(
+        budget=1,
+        robustness_policy_digest=derive_robustness_policy_digest_v1(
+            canonical_robustness_policy_v1()
+        ),
+    )
 
 
 def _proposed(search):
@@ -79,6 +93,21 @@ def _provider(template, *, observations=None, horizon=_HORIZON, universe=_UNIVER
     return execute
 
 
+def _offline_provider(template, **kwargs):
+    # Synthetic bars supply no observed execution gap. Keep separate SHADOW tests.
+    delegate = _provider(template, **kwargs)
+
+    def offline(candidate):
+        return replace(
+            delegate(candidate),
+            observed_surface="UNOBSERVED",
+            gap_dimensions=(),
+            allow_unmeasured_reality_gap=True,
+        )
+
+    return offline
+
+
 def _run(search, provider, **kwargs):
     return run_search_candidate_research_execution_v1(
         search_record=search,
@@ -92,10 +121,10 @@ def _run(search, provider, **kwargs):
 
 
 def test_provider_once_exact_identity_and_immutable_source_then_actual_meta():
-    req = search_request(budget=1)
+    req = _provider_search_request()
     search = build_canonical_advanced_search_v1(req)
     seen = []
-    result = _run(search, _provider(req.identity_template, seen=seen))
+    result = _run(search, _offline_provider(req.identity_template, seen=seen))
     assert seen == [_proposed(search)["experiment_id"]]
     assert result.evidence["provider_invocations"] == 1
     assert result.next_meta_input.research_loop_record["selected_experiment_id"] == seen[0]
@@ -115,7 +144,7 @@ def test_provider_once_exact_identity_and_immutable_source_then_actual_meta():
     ["identity", "parameter_region", "regime", "candidate_ref", "hypothesis_id", "created_at"],
 )
 def test_request_mismatch_does_not_invoke_loop_or_persist(monkeypatch, field):
-    req = search_request(budget=1)
+    req = _provider_search_request()
     search = build_canonical_advanced_search_v1(req)
     provider = _provider(req.identity_template)
 
@@ -204,6 +233,7 @@ def _native_sources():
         )
         request = replace(
             generic,
+            robustness_policy_digest=_provider_search_request().robustness_policy_digest,
             identity_template=template,
             search_space=SearchSpaceV1(
                 search_space_id="test_only.native_windows.v1",
@@ -237,7 +267,7 @@ def _native_sources():
             },
         )
         loop_request = replace(
-            _provider(template, observations=observations)(chosen),
+            _offline_provider(template, observations=observations)(chosen),
             created_at="2026-08-18T15:30:00Z",
         )
         loop = run_canonical_automated_offline_research_loop_v1(loop_request)
@@ -349,7 +379,9 @@ def _native_measured_case(artifact_root):
             regime_results={},
             robustness_observations={"split_metrics": split_metrics},
         )
-        return _provider(template, observations=obs, horizon=horizon, universe=universe)(candidate)
+        return _offline_provider(template, observations=obs, horizon=horizon, universe=universe)(
+            candidate
+        )
 
     executed = run_research_feedback_next_execution_v1(
         sources,
@@ -406,7 +438,8 @@ def test_native_next_candidate_actually_measured_and_seen_by_later_meta(measured
     assert later["source_bindings"][0]["research_loop_identity"] == loop["loop_identity"]
     assert executed.evidence["executed_research"]["phase10_invocations"] == 1
     assert not executed.evidence["productive_apply_authorized"]
-    # Controlled identity/gap scaffolding, funding and economic boundaries stay open.
+    # No venue observation. Funding and economic boundaries stay open.
+    assert loop["reality_gap_record"] is None
     assert {row["funding_model_ref"] for row in observations} == {"NOT_BOUND"}
     assert loop["robustness_evidence"]["aggregate_status"] != "PASS"
     for row in observations:
@@ -472,7 +505,7 @@ def test_feedback_budget_above_one_never_executes_provider():
 
 
 def test_provider_cannot_edit_candidate_or_nested_lists():
-    request = search_request(budget=1)
+    request = _provider_search_request()
     search = build_canonical_advanced_search_v1(request)
     delegate = _provider(request.identity_template)
 
@@ -530,7 +563,7 @@ def test_existing_stores_persist_then_reload_without_new_memory_owner(tmp_path):
     from src.experiments.canonical_reality_gap_store_persist_v1 import CanonicalRealityGapStoreV1
     from tests.experiments.test_canonical_automated_offline_research_loop_v1 import _dimension
 
-    request = search_request(budget=1)
+    request = _provider_search_request()
     search = build_canonical_advanced_search_v1(request)
     delegate = _provider(request.identity_template)
     stores = dict(
@@ -570,7 +603,7 @@ def test_divergent_candidate_leaves_actual_stores_unwritten(tmp_path):
         CanonicalExperimentMemoryStoreV1,
     )
 
-    request = search_request(budget=1)
+    request = _provider_search_request()
     search = build_canonical_advanced_search_v1(request)
     delegate = _provider(request.identity_template)
 

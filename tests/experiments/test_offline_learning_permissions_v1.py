@@ -96,7 +96,17 @@ def reseal(body):
     if "reality_gap_record_id" in body:
         body.pop("reality_gap_record_id")
         body["reality_gap_record_id"] = reality_gap.derive_reality_gap_record_id_v1(body)
-    if "evaluation_identity" in body:
+    if "champion_challenger_domain" in body:
+        body["evaluation_identity"] = champion.derive_champion_challenger_identity_v1(
+            evaluation_inputs_digest=body["evaluation_inputs_digest"],
+            champion_experiment_id=body["champion_experiment_id"],
+            challenger_experiment_ids=body["challenger_experiment_ids"],
+            pair_results=body["pair_results"],
+            challenger_results=body["challenger_results"],
+            ranked_experiment_ids=body["ranked_experiment_ids"],
+            research_recommendation=body["research_recommendation"],
+        )
+    elif "evaluation_identity" in body:
         derive = (
             portfolio_learning.derive_portfolio_learning_identity_v1
             if "portfolio_learning_can_fund" in body

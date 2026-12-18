@@ -75,9 +75,10 @@ def _validate(source):
         and 0 < source.closed_ns <= source.due_ns,
         "CLOSURE",
     )
-    stamp = datetime.fromisoformat(req.created_at.removesuffix("Z") + "+00:00")
+    stamp_text = owner._utc_key(req.created_at)
+    stamp = datetime.fromisoformat(stamp_text[:19] + "+00:00")
     delta = stamp - datetime(1970, 1, 1, tzinfo=timezone.utc)
-    created_ns = (delta.days * 86400 + delta.seconds) * 10**9 + delta.microseconds * 1000
+    created_ns = (delta.days * 86400 + delta.seconds) * 10**9 + int(stamp_text[20:-1])
     require(
         req.created_at.endswith("Z") and source.closed_ns <= created_ns <= source.due_ns, "CREATED"
     )
@@ -179,7 +180,9 @@ def _check(records, jobs, now):
     for entry in records:
         job = entry["job"]
         require(
-            job in jobs
+            set(entry) == {"job", "session", "published_ns", "scores", "loop"}
+            and type(entry["published_ns"]) is int
+            and job in jobs
             and job not in seen
             and previous <= entry["published_ns"] <= now
             and jobs[job].due_ns <= entry["published_ns"],
@@ -188,8 +191,10 @@ def _check(records, jobs, now):
         previous = entry["published_ns"]
         seen.add(job)
         owner.validate_canonical_automated_offline_research_loop_v1(entry["loop"])
+        owner.validate_trial_binding_v1(entry["loop"], jobs[job].request)
         require(
-            entry["session"] == jobs[job].session and entry["scores"] == _scores(jobs[job]),
+            entry["session"] == jobs[job].session
+            and digest(entry["scores"]) == digest(_scores(jobs[job])),
             "SCORES",
         )
     return seen
@@ -225,10 +230,18 @@ def replay(root, sources, proofs, *, trusted, now_ns, slot_start_ns):
         require(digest(plan) == trusted, "SEAL")
         jobs = dict(zip(plan["jobs"], sources, strict=True))
         body = _read(fd)
-        require(body["folder"] == root.name, "ROOT")
-        require(body["proofs"] in (None, digest(proofs)), "VERSION")
         require(
-            set(body["inventory"]) <= jobs.keys() and all(s.closed_ns <= now_ns for s in sources),
+            set(body) == {"version", "folder", "inventory", "proofs", "records", "ack"}
+            and isinstance(body["records"], list)
+            and isinstance(body["inventory"], list)
+            and body["inventory"] == sorted(set(body["inventory"])),
+            "CORRUPT",
+        )
+        require(body["folder"] == root.name, "ROOT")
+        require(body["proofs"] == (digest(proofs) if body["inventory"] else None), "VERSION")
+        require(
+            {row["job"] for row in body["records"]} <= set(body["inventory"]) <= jobs.keys()
+            and all(s.closed_ns <= now_ns for s in sources),
             "INVENTORY",
         )
         seen = _check(body["records"], jobs, now_ns)
@@ -250,6 +263,7 @@ def replay(root, sources, proofs, *, trusted, now_ns, slot_start_ns):
             require(fingerprint(source) == key, "CHANGED")
             result = owner.run_canonical_automated_offline_research_loop_v1(source.request)
             owner.validate_canonical_automated_offline_research_loop_v1(result)
+            owner.validate_trial_binding_v1(result, source.request)
             require(
                 fingerprint(source) == key
                 and not result["automated_runtime_authority"]

@@ -327,13 +327,19 @@ def test_actual_session_rejects_same_id_replication_before_engine(
         "src.experiments.canonical_native_research_measurements_v1.measure_native_research_candidate_v1",
         forbidden,
     )
+    from src.experiments.canonical_advanced_search_v1 import AdvancedSearchValidationError
+
+    # At the original search clock the retained gap is still in the future.
+    reason = "same-identity-replication"
+    retry = replace(provider, context=replace(provider.context, retest_reason=reason))
+    search = replace(request, retest_reason=reason)
+    with pytest.raises(AdvancedSearchValidationError, match="reality_gap_records.*lookahead"):
+        _step(retry, search, archive)
+    # Only a later search reaches preflight with the same measured identity.
     with pytest.raises(ResearchRecoveryError, match="REPLICATION_NOT_SUPPORTED"):
         _step(
-            replace(
-                provider,
-                context=replace(provider.context, retest_reason="same-identity-replication"),
-            ),
-            replace(request, retest_reason="same-identity-replication"),
+            replace(retry, context=replace(retry.context, created_at="2026-08-19T18:00:00Z")),
+            replace(search, created_at="2026-08-19T17:00:00Z"),
             archive,
         )
     assert len(seen) == 1

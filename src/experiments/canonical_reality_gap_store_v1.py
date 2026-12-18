@@ -12,6 +12,8 @@ slippage, funding, or other gap values are never defaulted to zero.
 
 from __future__ import annotations
 
+from datetime import datetime
+from fractions import Fraction
 import logging
 import math
 import re
@@ -20,6 +22,7 @@ from types import MappingProxyType
 from typing import Any, Final, Mapping, Sequence
 
 from src.experiments import research_quote_evidence_v1 as quote
+from src.experiments.offline_learning_permissions_v1 import reject_permission_claims
 from src.experiments.canonical_experiment_identity_v1 import (
     CanonicalExperimentIdentityError,
     validate_canonical_experiment_identity_v1,
@@ -29,6 +32,7 @@ from src.experiments.canonical_experiment_memory_v1 import (
     ARTIFACT_KIND_STORE_RELATIVE,
     CANONICAL_DISPOSITIONS,
     derive_experiment_id_v1,
+    validate_canonical_experiment_memory_record_v1,
 )
 from src.experiments.canonical_failure_memory_v1 import FAILURE_CLASS_TO_FAILED_GATE
 from src.meta.learning_loop.contract_safety_v1 import (
@@ -175,6 +179,18 @@ class CanonicalRealityGapRecordRequestV1:
 def build_canonical_reality_gap_record_v1(
     request: CanonicalRealityGapRecordRequestV1,
 ) -> Mapping[str, Any]:
+    record = _assemble(request)
+    validate_canonical_reality_gap_record_v1(record)
+    _LOGGER.info(
+        "canonical_reality_gap_store_v1 built identity=%s disposition=%s surface=%s",
+        record["reality_gap_record_id"],
+        record["overall_disposition"],
+        record["observed_surface"],
+    )
+    return _freeze(record)
+
+
+def _assemble(request: CanonicalRealityGapRecordRequestV1) -> dict[str, Any]:
     identity = _require_identity(request.experiment_identity)
     experiment_id = derive_experiment_id_v1(str(identity["identity_digest"]))
     if request.experiment_id is not None:
@@ -247,15 +263,7 @@ def build_canonical_reality_gap_record_v1(
             {key: value for key, value in record.items() if key != "integrity"}
         )
     }
-    validate_canonical_reality_gap_record_v1(record)
-    frozen = _freeze(record)
-    _LOGGER.info(
-        "canonical_reality_gap_store_v1 built identity=%s disposition=%s surface=%s",
-        reality_gap_record_id,
-        overall_disposition,
-        observed_surface,
-    )
-    return frozen
+    return record
 
 
 def derive_reality_gap_record_id_v1(record_without_ids: Mapping[str, Any]) -> str:
@@ -272,6 +280,7 @@ def validate_canonical_reality_gap_record_v1(record: Mapping[str, Any]) -> None:
     if not isinstance(record, Mapping):
         raise RealityGapValidationError("reality gap record must be a mapping")
     record = _plain_mapping(record)
+    reject_permission_claims(record, RealityGapValidationError)
     if record.get("record_schema_version") != SCHEMA_VERSION:
         raise RealityGapValidationError("record_schema_version mismatch")
     if record.get("reality_gap_domain") != REALITY_GAP_DOMAIN:
@@ -340,11 +349,34 @@ def validate_canonical_reality_gap_record_v1(record: Mapping[str, Any]) -> None:
     _canonicalize_evidence_refs(record.get("evidence_refs"), experiment_id)
     for field_name in _CORE_LOGIC_DIGEST_FIELDS:
         _require_sha256(field_name, identity.get(field_name))
-    dimension_results = _require_dimension_results(record.get("dimension_results"), identity)
+    dimensions = _read_dimensions(record.get("dimension_results"))
+    expected = _assemble(
+        CanonicalRealityGapRecordRequestV1(
+            experiment_identity=identity,
+            experiment_id=experiment_id,
+            observed_surface=record["observed_surface"],
+            metric_definitions=record["metric_definitions"],
+            threshold_policy_digest=record["threshold_policy_digest"],
+            gap_dimensions=dimensions,
+            evidence_refs=record["evidence_refs"],
+            created_at=record["created_at"],
+            research_quote_evidence=record.get("research_quote_evidence"),
+        )
+    )
+    dimension_results = expected["dimension_results"]
+    if compute_content_sha256(dimension_results) != compute_content_sha256(
+        record["dimension_results"]
+    ):
+        raise RealityGapValidationError("dimension_results are not canonically derived")
     exceeds = any(item["status"] == DIMENSION_EXCEEDS_THRESHOLD for item in dimension_results)
     if record["observed_surface"] == quote.SURFACE:
         try:
-            quote.validate_quote_record(_plain_mapping(record))
+            quote.validate_quote_record(record)
+            if {(r["kind"], r["ref"]) for r in record["evidence_refs"]} != {
+                (EVIDENCE_KIND_EXPERIMENT_RECORD, experiment_id),
+                (ARTIFACT_KIND_STORE_RELATIVE_REF, "observation.json"),
+            }:
+                raise RealityGapValidationError("quote evidence references")
         except (ValueError, KeyError, TypeError, ArithmeticError, IndexError, OverflowError) as exc:
             raise RealityGapValidationError("RESEARCH_QUOTE_INVALID") from exc
     elif "research_quote_evidence" in record:
@@ -366,22 +398,30 @@ def validate_canonical_reality_gap_record_v1(record: Mapping[str, Any]) -> None:
         if failed_gate != FAILED_GATE_NOT_TRIGGERED:
             raise RealityGapValidationError("failed_gate must be NOT_TRIGGERED")
 
-    body = {
-        key: value
-        for key, value in record.items()
-        if key not in {"reality_gap_record_id", "integrity"}
-    }
-    expected_record_id = derive_reality_gap_record_id_v1(body)
-    if record.get("reality_gap_record_id") != expected_record_id:
+    if record.get("reality_gap_record_id") != expected["reality_gap_record_id"]:
         raise RealityGapValidationError("reality_gap_record_id is not bound to canonical content")
-    expected_integrity = compute_content_sha256(
-        {key: value for key, value in record.items() if key != "integrity"}
-    )
-    integrity = record.get("integrity")
-    if not isinstance(integrity, Mapping) or integrity.get("content_sha256") != (
-        expected_integrity
-    ):
+    if record.get("integrity") != expected["integrity"]:
         raise RealityGapValidationError("integrity.content_sha256 mismatch")
+    if compute_content_sha256(record) != compute_content_sha256(expected):
+        raise RealityGapValidationError("noncanonical reality gap record")
+
+
+def validate_gap_parent_v1(memory, gap):
+    """Resolve the experiment reference where the original SL02 record is available."""
+    from src.learning.deterministic_decision_outcome_v0.learning_state_record_v0 import (
+        learning_event_time_key_v0 as time_key,
+    )
+
+    validate_canonical_experiment_memory_record_v1(memory)
+    validate_canonical_reality_gap_record_v1(gap)
+    refs = [ref for ref in gap["evidence_refs"] if ref["kind"] == EVIDENCE_KIND_EXPERIMENT_RECORD]
+    if (
+        gap["experiment_id"] != memory["experiment_id"]
+        or gap["experiment_identity"] != memory["experiment_identity"]
+        or [ref["digest"] for ref in refs] != [memory["integrity"]["content_sha256"]]
+        or time_key(gap["created_at"]) < time_key(memory["created_at"])
+    ):
+        raise RealityGapValidationError("GAP_RETURN_WRONG_MEMORY")
 
 
 def canonical_record_payload(record: Mapping[str, Any]) -> dict[str, Any]:
@@ -418,11 +458,20 @@ def _evaluate_dimensions(
         if threshold < 0:
             raise RealityGapValidationError(f"gap_dimensions[{index}].threshold must be >= 0")
         unit = _require_token(f"gap_dimensions[{index}].unit", item.unit)
-        delta = observed - expected
+        if name in ("latency", "spread") and min(expected, observed) < 0:
+            raise RealityGapValidationError(f"{name} cannot be negative")
+        if name == "fill" and unit == "ratio" and not (0 <= expected <= 1 and 0 <= observed <= 1):
+            raise RealityGapValidationError("fill ratio outside [0,1]")
+        # Retain v1 float diagnostics. Decide on the serialized decimal inputs,
+        # without an epsilon or ambient Decimal precision changing the boundary.
+        delta = _require_finite_number("delta", observed - expected)
         abs_delta = abs(delta)
-        status = (
-            DIMENSION_EXCEEDS_THRESHOLD if abs_delta > threshold else DIMENSION_WITHIN_THRESHOLD
-        )
+        distance = abs(Fraction(str(observed)) - Fraction(str(expected)))
+        limit = Fraction(str(threshold))
+        if distance == limit:
+            abs_delta = threshold
+            delta = math.copysign(threshold, delta)
+        status = DIMENSION_EXCEEDS_THRESHOLD if distance > limit else DIMENSION_WITHIN_THRESHOLD
         result: dict[str, Any] = {
             "abs_delta": abs_delta,
             "delta": delta,
@@ -443,7 +492,7 @@ def _evaluate_dimensions(
     return results
 
 
-def _require_dimension_results(value: Any, identity: Mapping[str, Any]) -> list[dict[str, Any]]:
+def _read_dimensions(value: Any) -> list[RealityGapDimensionV1]:
     if not isinstance(value, Sequence) or isinstance(value, (str, bytes)):
         raise RealityGapValidationError("dimension_results must be a sequence")
     if not value:
@@ -467,11 +516,7 @@ def _require_dimension_results(value: Any, identity: Mapping[str, Any]) -> list[
                 unit=str(item.get("unit")),
             )
         )
-    expected_results = _evaluate_dimensions(rebuilt, identity)
-    actual = [_plain_mapping(item) for item in value]
-    if actual != expected_results:
-        raise RealityGapValidationError("dimension_results are not canonically derived")
-    return expected_results
+    return rebuilt
 
 
 def _require_identity(value: Any) -> dict[str, Any]:
@@ -498,6 +543,10 @@ def _require_created_at(value: Any) -> str:
         raise RealityGapValidationError(
             "created_at must be an explicit UTC timestamp ending with Z"
         )
+    try:
+        datetime.fromisoformat(value[:-1])
+    except ValueError as exc:
+        raise RealityGapValidationError("created_at must be a valid UTC instant") from exc
     return value
 
 
@@ -533,7 +582,12 @@ def _require_dimension_name(value: Any) -> str:
 def _require_finite_number(field_name: str, value: Any) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise RealityGapValidationError(f"{field_name} must be an explicit finite number")
-    number = float(value)
+    try:
+        number = float(value)
+    except OverflowError as exc:
+        raise RealityGapValidationError(f"number outside float range in {field_name}") from exc
+    if isinstance(value, int) and number != value:
+        raise RealityGapValidationError(f"integer precision loss in {field_name}")
     if not math.isfinite(number):
         raise RealityGapValidationError(f"non-finite numeric values are forbidden in {field_name}")
     return number
@@ -554,8 +608,9 @@ def _canonicalize_evidence_refs(value: Any, experiment_id: str) -> list[dict[str
         digest = _require_sha256(f"evidence_refs[{index}].digest", item.get("digest"))
         if kind == EVIDENCE_KIND_EXPERIMENT_RECORD:
             ref = _require_sha256(f"evidence_refs[{index}].ref", item.get("ref"))
-            if ref == experiment_id:
-                experiment_bound = True
+            if ref != experiment_id:
+                raise RealityGapValidationError("foreign EXPERIMENT_RECORD reference")
+            experiment_bound = True
         else:
             ref = _require_relative_artifact_ref(f"evidence_refs[{index}].ref", item.get("ref"))
         extra_keys = set(str(key) for key in item.keys()) - {"kind", "ref", "digest"}
@@ -608,7 +663,7 @@ def _freeze(value: Any) -> Any:
 def _plain_mapping(value: Any) -> Any:
     if isinstance(value, Mapping):
         return {str(key): _plain_mapping(item) for key, item in value.items()}
-    if isinstance(value, list):
+    if isinstance(value, (list, tuple)):
         return [_plain_mapping(item) for item in value]
     return value
 
@@ -647,4 +702,5 @@ __all__ = [
     "derive_reality_gap_record_id_v1",
     "freeze_canonical_reality_gap_record_v1",
     "validate_canonical_reality_gap_record_v1",
+    "validate_gap_parent_v1",
 ]

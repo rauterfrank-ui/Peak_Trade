@@ -567,6 +567,9 @@ def series(ctx, path, opening_book, policy):
     return details, obs
 
 
+_STEP16_PROTOCOL = "28f0cc32c71d116bb7d71b5e2ea6586ebb52a08339d249160feebdb5b28c2e8e"
+
+
 def time_key(seconds):
     return _utc(int(D(str(seconds)) * 10**9))
 
@@ -639,7 +642,12 @@ def evaluate(ctx, role, path, pair, arm_ref, protocol_id, opening_book, created,
         parameter_region=arm["parameters"],
         promotion_intent=sl04.PROMOTION_INTENT_FORBIDDEN,
     )
-    evidence = sl04.canonical_record_payload(sl04.build_canonical_robustness_evidence_v1(request))
+    # Reconstruct only the pinned pre-I20 diagnostic under its original semantics.
+    if protocol_id == _STEP16_PROTOCOL:
+        result = sl04._build_evidence(request, historical=True)
+    else:
+        result = sl04.build_canonical_robustness_evidence_v1(request)
+    evidence = sl04.canonical_record_payload(result)
     sl04.validate_canonical_robustness_evidence_v1(evidence)
     tests = evidence["test_results"]
     require([x["test_id"] for x in tests] == list(sl04.ALL_CATALOG_TESTS), "CATALOG")
@@ -650,7 +658,14 @@ def checks(tests):
     limits = {
         "TRAIN_VALIDATION_HOLDOUT": "NO_UNTOUCHED_TEST",
         "WALK_FORWARD": "NO_PRIOR_INDEPENDENT_SESSION",
-        "ROLLING_OOS": "LAST_PACKET_BLOCK_ONLY_SEE_FORECAST_CLOCKS",
+        "ROLLING_OOS": (
+            "NO_INDEPENDENT_ROLLING_SERIES"
+            if any(
+                row["test_id"] == "ROLLING_OOS" and row["status"] == sl04.STATUS_BLOCKED
+                for row in tests
+            )
+            else "LAST_PACKET_BLOCK_ONLY_SEE_FORECAST_CLOCKS"
+        ),
         "PURGED_SPLIT": "LABEL_PURGE_ONLY_NO_INDEPENDENT_SPLIT",
         "EMBARGO": "NO_REGISTERED_EMBARGO",
         "MONTE_CARLO": "EVENT_RETURNS_ONLY",
@@ -747,6 +762,13 @@ def compare(arms, context, session, created):
     )
     record = sl05.canonical_record_payload(result)
     sl05.validate_canonical_comparison_result_v1(record)
+    if left["observations"]["protocol"] == _STEP16_PROTOCOL:
+        # Project the recomputed pair into the pinned pre-I21 archive shape.
+        record.pop("comparison_revision")
+        record.pop("comparison_inputs")
+        record.pop("integrity")
+        record["integrity"] = {"content_sha256": sl05.compute_content_sha256(record)}
+        sl05.validate_canonical_comparison_result_v1(record)
     reasons = []
     if record["overall_comparability"] != sl05.OVERALL_COMPARABLE:
         reasons.append("INCOMPATIBLE")

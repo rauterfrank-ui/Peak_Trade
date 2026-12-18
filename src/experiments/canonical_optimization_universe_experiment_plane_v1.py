@@ -54,6 +54,7 @@ from src.experiments.canonical_robustness_suite_v1 import (
     build_canonical_robustness_evidence_v1,
     build_failure_records_for_failed_gates_v1,
     canonical_robustness_policy_v1,
+    derive_robustness_policy_digest_v1,
 )
 from src.governance.m9_volatility_numeric_max_age_numeric_productive_target_v1 import (
     zero_authorized_productive_targets_v1,
@@ -190,9 +191,10 @@ def run_optimization_universe_experiment_plane_v1(
         learning_input_reason=str(learning_input["reason"]),
     )
 
-    policy_digest = request.robustness_policy_digest or compute_content_sha256(
-        canonical_robustness_policy_v1()
-    )
+    policy = canonical_robustness_policy_v1()
+    policy_digest = derive_robustness_policy_digest_v1(policy)
+    if request.robustness_policy_digest not in (None, policy_digest):
+        raise OptimizationUniverseExperimentPlaneError("ROBUSTNESS_POLICY_MISMATCH")
     search_record = build_canonical_advanced_search_v1(
         CanonicalAdvancedSearchRequestV1(
             identity_template=request.identity_template,
@@ -255,24 +257,9 @@ def run_optimization_universe_experiment_plane_v1(
             },
         ),
     )
-    challenger_evaluation = evaluate_canonical_champion_challenger_v1(
-        CanonicalChampionChallengerRequestV1(
-            champion=request.champion,
-            challengers=(challenger_candidate,),
-            scores={
-                str(
-                    request.champion.experiment_id
-                    or derive_experiment_id_v1(
-                        str(request.champion.experiment_identity["identity_digest"])
-                    )
-                ): float(request.champion_score),
-                challenger_experiment_id: float(request.challenger_score),
-            },
-            created_at=request.created_at,
-        )
-    )
-
-    observations = _observations_or_default(request.robustness_observations)
+    observations = request.robustness_observations
+    if observations is None:
+        observations = {}
     robustness_evidence = build_canonical_robustness_evidence_v1(
         CanonicalRobustnessSuiteRequestV1(
             experiment_identity=challenger_identity,
@@ -283,7 +270,7 @@ def run_optimization_universe_experiment_plane_v1(
             risk_policy_ref=_bound_ref(str(challenger_identity["risk_policy_digest"])),
             seed=int(challenger_identity["seed"]),
             created_at=request.created_at,
-            robustness_policy=canonical_robustness_policy_v1(),
+            robustness_policy=policy,
             observations=observations,
             hypothesis_id=str(selected["hypothesis_id"]),
             regime=request.regime,
@@ -292,6 +279,23 @@ def run_optimization_universe_experiment_plane_v1(
             experiment_id=challenger_experiment_id,
         )
     )
+    challenger_evaluation = evaluate_canonical_champion_challenger_v1(
+        CanonicalChampionChallengerRequestV1(
+            champion=request.champion,
+            challengers=(challenger_candidate,),
+            scores={
+                str(
+                    request.champion.experiment_id
+                    or derive_experiment_id_v1(
+                        str(request.champion.experiment_identity["identity_digest"])
+                    )
+                ): request.champion_score,
+                challenger_experiment_id: request.challenger_score,
+            },
+            created_at=request.created_at,
+        )
+    )
+
     failure_records = list(build_failure_records_for_failed_gates_v1(robustness_evidence))
     if selected.get("failure_signals"):
         failure_records.append(
@@ -312,7 +316,12 @@ def run_optimization_universe_experiment_plane_v1(
             "identity_digest": str(challenger_identity["identity_digest"]),
             "template_identity_digest": str(template_identity["identity_digest"]),
             "search_identity": str(search_record["search_identity"]),
-            "challenger_evaluation_disposition": challenger_evaluation.get("overall_disposition"),
+            "challenger_evaluation_disposition": challenger_evaluation["research_recommendation"],
+            "challenger_evaluation_identity": challenger_evaluation["evaluation_identity"],
+            "preferred_challenger_experiment_id": challenger_evaluation[
+                "preferred_challenger_experiment_id"
+            ],
+            "robustness_status": robustness_evidence["aggregate_status"],
             "robustness_suite_identity": robustness_evidence.get("robustness_suite_identity"),
             "external_effect_authorized": False,
             "productive_config_mutation": False,
@@ -332,6 +341,7 @@ def run_optimization_universe_experiment_plane_v1(
             "parameter_region": dict(selected.get("parameter_region") or {}),
         },
         "challenger_evaluation": dict(challenger_evaluation),
+        "robustness_evidence": _json_safe(robustness_evidence),
         "robustness_evidence_digest": robustness_evidence.get("integrity"),
         "failure_evidence_count": len(failure_records),
         "failure_evidence": failure_records,
@@ -367,6 +377,8 @@ def run_optimization_universe_experiment_plane_v1(
             learning_input_validation=dict(learning_input),
             plane_identity=_derive_plane_identity(
                 evidence_digest=evidence_digest,
+                evaluation_digest=challenger_evaluation["integrity"]["content_sha256"],
+                robustness_digest=robustness_evidence["integrity"]["content_sha256"],
                 search_identity=str(search_record["search_identity"]),
                 candidate_ref=str(selected["candidate_ref"]),
             ),
@@ -378,83 +390,11 @@ def _bound_ref(digest: str) -> dict[str, str]:
     return {"kind": "IDENTITY_DIGEST_BOUND", "digest": digest}
 
 
-def _observations_or_default(raw: Mapping[str, Any] | None) -> dict[str, Any]:
-    if raw is not None:
-        return dict(raw)
-    returns = [0.01, -0.004, 0.006, -0.002, 0.005, -0.003, 0.007, -0.001] * 4
-    metrics = {
-        "exposure": 0.4,
-        "fee_drag": 0.01,
-        "funding_sensitivity": 0.02,
-        "max_dd": 0.08,
-        "oos_stability": 0.85,
-        "parameter_stability": 0.9,
-        "profit_factor": 1.4,
-        "regime_concentration": 0.35,
-        "sample_size": 32.0,
-        "sharpe": 1.2,
-        "slippage_sensitivity": 0.04,
-        "sortino": 1.5,
-        "tail_risk": 0.07,
-        "turnover": 0.2,
-    }
-    return {
-        "metrics": metrics,
-        "returns": returns,
-        "walk_forward_windows": [
-            {"sample_size": 16, "test_sharpe": 1.0, "train_sharpe": 1.2},
-            {"sample_size": 16, "test_sharpe": 0.95, "train_sharpe": 1.1},
-        ],
-        "split_metrics": {
-            "holdout": {"sample_size": 16, "sharpe": 1.0},
-            "train": {"sample_size": 32, "sharpe": 1.2},
-            "validation": {"sample_size": 16, "sharpe": 1.1},
-        },
-        "cost_stress": {
-            "baseline": {"sharpe": 1.2},
-            "fee": {"sharpe": 1.0},
-            "funding": {"sharpe": 1.05},
-            "slippage": {"sharpe": 1.02},
-        },
-        "parameter_sensitivity": {
-            "center": {"fast": 10.0, "sharpe": 1.2},
-            "points": [
-                {"fast": 10.0, "sharpe": 1.2},
-                {"fast": 12.0, "sharpe": 1.15},
-            ],
-        },
-        "regime_stress": {
-            "regimes": {
-                "high_vol": {"sample_size": 16, "sharpe": 0.9},
-                "low_vol": {"sample_size": 16, "sharpe": 1.1},
-            }
-        },
-        "purged_split": {
-            "purge_bars": 2,
-            "sample_size": 16,
-            "test_sharpe": 1.0,
-            "train_sharpe": 1.2,
-        },
-        "embargo": {"embargo_bars": 2, "sample_size": 16, "test_sharpe": 1.0, "train_sharpe": 1.2},
-        "multiple_testing": {
-            "alpha": 0.05,
-            "correction": "BONFERRONI",
-            "discoveries": 1,
-            "family_size": 1,
-            "p_value": 0.01,
-        },
-        "bad_tick_stress": {"bad_tick_count": 0, "max_abs_return": 0.04},
-        "latency_stress": {"baseline": {"sharpe": 1.2}, "stressed": {"sharpe": 1.1}},
-        "liquidity_stress": {"baseline": {"sharpe": 1.2}, "stressed": {"sharpe": 1.08}},
-        "missing_data_stress": {"missing_fraction": 0.0, "sharpe": 1.2},
-        "risk_stress": {"baseline": {"max_dd": 0.08}, "stressed": {"max_dd": 0.12}},
-        "spread_stress": {"baseline": {"sharpe": 1.2}, "stressed": {"sharpe": 1.09}},
-    }
-
-
 def _derive_plane_identity(
     *,
     evidence_digest: str,
+    evaluation_digest: str,
+    robustness_digest: str,
     search_identity: str,
     candidate_ref: str,
 ) -> str:
@@ -463,6 +403,8 @@ def _derive_plane_identity(
         "schema_version": SCHEMA_VERSION,
         "domain": EXPERIMENT_PLANE_DOMAIN,
         "learning_evidence_digest": evidence_digest,
+        "challenger_content_sha256": evaluation_digest,
+        "robustness_content_sha256": robustness_digest,
         "search_identity": search_identity,
         "candidate_ref": candidate_ref,
         "authorized_surface_count": registry["authorized_surface_count"],

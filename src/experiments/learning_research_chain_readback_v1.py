@@ -42,6 +42,75 @@ def _require(condition, edge):
         raise ValueError("LEARNING_RESEARCH_CHAIN_MISMATCH:" + edge)
 
 
+def verify_champion_comparison_v1(baseline, unit):
+    """Replay both roles from measured sources, including legacy one-pair decisions."""
+    from src.learning.deterministic_decision_outcome_v0.learning_state_record_v0 import (
+        learning_event_time_key_v0 as time_key,
+    )
+    from src.experiments import canonical_champion_challenger_v1 as sl06
+    from src.experiments.canonical_comparison_ssot_v1 import ComparisonCandidateV1
+
+    loop = unit.research_loop_record
+    robust = loop["robustness_evidence"]
+    original = loop["challenger_report"]
+    champion = baseline.candidate
+    experiment = loop["experiment_record"]
+    identity = experiment["experiment_identity"]
+    eid = loop["selected_experiment_id"]
+    _require(
+        champion.experiment_id == loop["champion_experiment_id"]
+        and champion.time_horizon == unit.time_horizon
+        and tuple(champion.market_universe) == tuple(unit.market_universe)
+        and all(
+            baseline.robustness_evidence[k] == robust[k]
+            for k in ("regime", "robustness_policy_digest")
+        )
+        and time_key(baseline.robustness_evidence["created_at"]) < time_key(loop["created_at"]),
+        "CHAMPION_SCOPE",
+    )
+    challenger = ComparisonCandidateV1(
+        experiment_identity=identity,
+        experiment_id=eid,
+        robustness_suite_version=robust["robustness_suite_version"],
+        metric_definitions=robust["metric_definition_version"],
+        time_horizon=dict(unit.time_horizon),
+        market_universe=list(unit.market_universe),
+        evidence_refs=(
+            {"kind": "EXPERIMENT_RECORD", "ref": eid, "digest": identity["identity_digest"]},
+        ),
+    )
+    metric = "engine_pre_funding_sharpe"
+    replay = sl06.evaluate_canonical_champion_challenger_v1(
+        sl06.CanonicalChampionChallengerRequestV1(
+            champion=champion,
+            challengers=(challenger,),
+            created_at=loop["created_at"],
+            scores={
+                champion.experiment_id: baseline.measurements.observations.metrics[metric],
+                eid: experiment["metrics"][metric],
+            },
+        )
+    )
+    actual, expected = map(canonical_record_payload_v1, (original, replay))
+    if "comparison_inputs" not in original:
+        # Legacy summaries predate input-bound identities and per-role references.
+        # Compare all judgments and permissions, retaining their original envelope.
+        for record in (actual, expected):
+            for field in (
+                "integrity",
+                "evidence_refs",
+                "evaluation_identity",
+                "comparison_inputs",
+                "evaluation_inputs_digest",
+                "preferred_challenger_experiment_id",
+            ):
+                record.pop(field, None)
+            if record["ranking"] is not None:
+                record["ranking"].pop("ranking_identity")
+    _require(digest_v1(actual) == digest_v1(expected), "MEASURED_CHAMPION_COMPARISON")
+    return replay
+
+
 def read_learning_research_chain_v1(root: Path, learning_digest: str, completed=None) -> dict:
     """Bind retained receipts; a mechanical PASS never becomes economic acceptance."""
     workspace = EvaluationReceiptArchiveV1(root)
@@ -128,6 +197,9 @@ def read_learning_research_chain_v1(root: Path, learning_digest: str, completed=
         if value is not None
     ]
     _require(completed["artifacts"] == expected, "MEASURED_ARTIFACT_ORDER")
+    from src.experiments.offline_ddo_research_cycle_v1 import read_research_baseline_v1
+
+    baseline = read_research_baseline_v1(run, bound, result)
     archive = NativeResearchExecutionArchiveV1(run / "native-archive")
     measurements = []
     panel_inputs = []
@@ -144,6 +216,7 @@ def read_learning_research_chain_v1(root: Path, learning_digest: str, completed=
     _require(len(searches) == len(expected), "SEARCH_MEASUREMENT_COUNT")
     for key in expected:
         executed, measured = archive._read_packet(key)
+        verify_champion_comparison_v1(baseline, executed.next_meta_input)
         panel_inputs.append((executed, measured))
         loop = executed.next_meta_input.research_loop_record
         _require(

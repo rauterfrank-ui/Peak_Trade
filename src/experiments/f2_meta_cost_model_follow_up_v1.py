@@ -40,6 +40,7 @@ from src.experiments.canonical_meta_learning_v1 import (
     PROPOSAL_INVESTIGATE,
     QUESTION_COST_MODEL_REALITY_UNDERESTIMATION,
     CanonicalMetaLearningRequestV1,
+    MetaAnalysisMismatch,
     MetaLearningExperimentUnitV1,
     build_canonical_meta_learning_v1,
     canonical_meta_learning_policy_v1,
@@ -217,7 +218,10 @@ def _consume_meta_proposal(
     identity: Mapping[str, Any],
 ) -> dict[str, Any]:
     meta = canonical_record_payload_v1(meta_record)
-    validate_canonical_meta_learning_v1(meta)
+    try:
+        validate_canonical_meta_learning_v1(meta)
+    except MetaAnalysisMismatch as exc:
+        raise ValueError("F2_META_COST_PROPOSAL_CONTENT_MISMATCH") from exc
     if meta["meta_learning_identity"] != expected_meta_identity:
         raise ValueError("F2_META_RECORD_IDENTITY_MISMATCH")
     question = next(

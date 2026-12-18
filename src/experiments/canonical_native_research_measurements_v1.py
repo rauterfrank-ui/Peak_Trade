@@ -272,6 +272,7 @@ def measure_native_research_candidate_v1(
     raw_stats: dict[str, Mapping[str, float]] = {}
     runs = []
     full_returns = None
+    holdout_returns = None
     splits = split_bars_train_validation_oos_v1(local_bars)
     for name, frame in zip(("full", "train", "validation", "holdout"), (local_bars, *splits)):
         wiring = run_mv2_research_backtest_wiring_v1(
@@ -308,6 +309,8 @@ def measure_native_research_candidate_v1(
         raw_stats[name] = stats
         if name == "full":
             full_returns = [float(x) for x in returns]
+        elif name == "holdout":
+            holdout_returns = [float(x) for x in returns]
         runs.append(
             {
                 "split": name,
@@ -362,7 +365,11 @@ def measure_native_research_candidate_v1(
         robustness_results={},
         regime_results={},
         artifacts=(),
-        robustness_observations={"returns": full_returns, "split_metrics": split_metrics},
+        robustness_observations={
+            "returns": full_returns,
+            "split_metrics": split_metrics,
+            "rolling_holdout_returns": holdout_returns,
+        },
     )
     body = {
         "schema_version": "canonical_native_research_measurements_v1",
@@ -391,6 +398,77 @@ def measure_native_research_candidate_v1(
     }
     body["content_digest"] = compute_content_sha256(body)
     return NativeResearchMeasurementsV1(observations, MappingProxyType(body))
+
+
+def native_comparison_score_v1(receipt, identity, metrics, horizon, *, observed_returns=None):
+    """Recompute the nonannual pre-funding score from the dated full equity path."""
+    if (
+        receipt.get("sharpe_convention") != "MEAN_OVER_SAMPLE_STD_NO_ANNUALIZATION"
+        or receipt.get("returns_basis") != "FULL_ENGINE_EQUITY_NOT_CONCATENATED_RESET_SPLITS"
+        or receipt.get("funding_effect_in_equity") != "NOT_ESTABLISHED_BY_SIGNAL_OR_MODEL_BINDING"
+        or receipt.get("engine_invocations") != 4
+        or len(receipt["runs"]) != 4
+        or {run["split"] for run in receipt["runs"]} != {"full", "train", "validation", "holdout"}
+    ):
+        raise NativeResearchMeasurementError("COMPARISON_MEASUREMENT_BASIS")
+    if (
+        identity["dataset_digest"]
+        != domain_separated_digest(
+            "dataset", {"source_digest": receipt["source_hashes"]["dataset_sha256"]}
+        )
+        or identity["strategy_params_digest"]
+        != domain_separated_digest("strategy_params", receipt["parameters"])
+        or identity["strategy_identity"]
+        != f"{receipt['strategy_id']}.{receipt['strategy_version']}"
+    ):
+        raise NativeResearchMeasurementError("COMPARISON_MEASUREMENT_SOURCE")
+    sources = receipt["verified_identity_source_fields"]
+    if set(sources) != {
+        "fee_model_digest",
+        "slippage_model_digest",
+        "funding_model_digest",
+        "split_policy_digest",
+        "risk_policy_digest",
+        "portfolio_digest",
+    } or any(
+        identity[field]
+        != domain_separated_digest(field.removesuffix("_digest"), {"source_digest": value})
+        for field, value in sources.items()
+    ):
+        raise NativeResearchMeasurementError("COMPARISON_MODEL_SOURCE")
+    full = next(run for run in receipt["runs"] if run["split"] == "full")
+    clock = pd.DatetimeIndex([pd.Timestamp(point["timestamp"]) for point in full["equity"]])
+    values = [point["value"] for point in full["equity"]]
+    if not (
+        len(values) >= 3
+        and len(values) == full["return_observations"] + 1
+        and clock.tz is not None
+        and clock.is_monotonic_increasing
+        and clock[1:].is_unique
+        and clock[0]
+        == clock[1]
+        == pd.Timestamp(full["period_start"])
+        == pd.Timestamp(horizon["start"])
+        and clock[-1] == pd.Timestamp(full["period_end"]) == pd.Timestamp(horizon["end"])
+        and all(type(v) in (float, int) and math.isfinite(v) and v > 0 for v in values)
+    ):
+        raise NativeResearchMeasurementError("COMPARISON_EQUITY_CLOCK")
+    returns = pd.Series(values, index=clock, dtype=float).pct_change(fill_method=None).iloc[1:]
+    std = returns.std(ddof=1)
+    score = float(returns.mean() / std) if std else 0.0
+    supplied = full["statistics"]["sharpe"]
+    metric = metrics["engine_pre_funding_sharpe"]
+    if (
+        supplied["status"] != "COMPUTED"
+        or not math.isfinite(score)
+        or isinstance(supplied["value"], bool)
+        or isinstance(metric, bool)
+        or supplied["value"] != score
+        or metric != score
+        or (observed_returns is not None and list(observed_returns) != returns.tolist())
+    ):
+        raise NativeResearchMeasurementError("COMPARISON_EQUITY_SCORE")
+    return score
 
 
 @dataclass(frozen=True)
@@ -507,6 +585,17 @@ class NativeResearchExperimentProviderV1:
         cfg = _plain(self.base_cfg)
         cfg["economic_evaluation_v1"]["strategy_params"] = params
         hashes = native_research_input_hashes_v1(self.bars, cfg)
+        champion_score = native_comparison_score_v1(
+            champion_receipt,
+            ctx.champion.experiment_identity,
+            ctx.champion_measurements.observations.metrics,
+            ctx.time_horizon,
+            observed_returns=ctx.champion_measurements.observations.robustness_observations[
+                "returns"
+            ],
+        )
+        if champion_receipt["source_hashes"]["dataset_sha256"] != hashes["dataset_sha256"]:
+            raise NativeResearchMeasurementError("CHAMPION_BAR_DATASET_MISMATCH")
         measured = measure_native_research_candidate_v1(
             candidate=candidate,
             bars=self.bars,
@@ -518,9 +607,7 @@ class NativeResearchExperimentProviderV1:
             instrument_id=self.instrument_id,
             instrument_admission_mode=ctx.instrument_admission_mode,
         )
-        full = next(row for row in champion_receipt["runs"] if row["split"] == "full")
-        if full["statistics"]["sharpe"]["status"] != "COMPUTED":
-            raise NativeResearchMeasurementError("MEASURED_CHAMPION_SCORE_REQUIRED")
+
         if self.measurement_observer is not None:
             # Observation must not become a write port into metrics or decisions.
             observed = measured.observations
@@ -555,7 +642,7 @@ class NativeResearchExperimentProviderV1:
                 measured.observations, robustness_policy=policy_snapshot
             ),
             champion=ctx.champion,
-            champion_score=full["statistics"]["sharpe"]["value"],
+            champion_score=champion_score,
             challenger_score=measured.observations.metrics["engine_pre_funding_sharpe"],
             gap_dimensions=tuple(ctx.gap_dimensions),
             allow_unmeasured_reality_gap=ctx.allow_unmeasured_reality_gap,

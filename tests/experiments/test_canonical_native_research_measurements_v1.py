@@ -27,7 +27,8 @@ from tests.experiments.test_canonical_advanced_search_v1 import (
     SearchAxisV1,
 )
 from tests.experiments.test_canonical_search_candidate_research_execution_v1 import (
-    _provider,
+    _offline_provider,
+    _provider_search_request,
     _proposed,
     AT,
 )
@@ -55,6 +56,7 @@ def _case(*, modelled_l1=False):
         **native_research_identity_sources_v1(cfg, instrument_id="inst-eth-usdt-perp", bars=bars),
     )
     request = _request(
+        robustness_policy_digest=_provider_search_request().robustness_policy_digest,
         identity_template=template,
         budget=1,
         search_space=SearchSpaceV1(
@@ -87,7 +89,7 @@ def measured(tmp_path_factory):
         "start": bars.index[0].strftime("%Y-%m-%dT%H:%M:%SZ"),
         "end": bars.index[-1].strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
-    provider = _provider(
+    provider = _offline_provider(
         template,
         observations=observed.observations,
         horizon=horizon,
@@ -626,7 +628,7 @@ def test_meta_selected_next_region_runs_through_regular_provider_and_later_meta(
         )
         # Controlled historical input setup; the next actual attempt uses the regular provider below.
         loop_request = replace(
-            _provider(template, observations=observations)(_proposed(search)),
+            _offline_provider(template, observations=observations)(_proposed(search)),
             created_at="2026-08-18T15:30:00Z",
         )
         loop = run_canonical_automated_offline_research_loop_v1(loop_request)
@@ -637,7 +639,16 @@ def test_meta_selected_next_region_runs_through_regular_provider_and_later_meta(
         inputs.append(ResearchResultMetaInputV1(search, loop, _HORIZON, _UNIVERSE))
     provider, _, _, _ = regular_provider_case
     seen = []
-    provider = replace(provider, measurement_observer=seen.append)
+    provider = replace(
+        provider,
+        measurement_observer=seen.append,
+        context=replace(
+            provider.context,
+            observed_surface="UNOBSERVED",
+            gap_dimensions=(),
+            allow_unmeasured_reality_gap=True,
+        ),
+    )
     next_request = _request(
         identity_template=provider.context.identity_template,
         budget=1,

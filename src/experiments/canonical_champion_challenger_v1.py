@@ -27,6 +27,8 @@ from src.experiments.canonical_comparison_ssot_v1 import (
     SCHEMA_VERSION as COMPARISON_SSOT_VERSION,
     build_canonical_comparison_result_v1,
     canonical_record_payload,
+    comparison_inputs_v1,
+    read_comparison_inputs_v1,
     rank_comparable_candidates_v1,
 )
 from src.experiments.canonical_experiment_identity_v1 import (
@@ -114,6 +116,12 @@ class CanonicalChampionChallengerRequestV1:
 def evaluate_canonical_champion_challenger_v1(
     request: CanonicalChampionChallengerRequestV1,
 ) -> Mapping[str, Any]:
+    record = _evaluate(request)
+    require_offline_permissions(record, "champion_challenger", ChampionChallengerValidationError)
+    return _freeze(record)
+
+
+def _evaluate(request: CanonicalChampionChallengerRequestV1) -> dict[str, Any]:
     if request.evaluation_policy_version != EVALUATION_POLICY_VERSION:
         raise ChampionChallengerValidationError("evaluation_policy_version mismatch")
     if request.score_metric != SCORE_METRIC:
@@ -145,6 +153,16 @@ def evaluate_canonical_champion_challenger_v1(
         created_at=created_at,
         compatibility_contract=request.compatibility_contract,
     )
+    # Compatibility with one common reference does not imply mutual comparability.
+    if ranking_payload is not None and ranking_payload["ranking_status"] != RANKING_STATUS_RANKED:
+        rejected_challengers.extend(
+            dict(
+                experiment_id=item["experiment_id"],
+                rejection_reasons=ranking_payload["rejection_reasons"],
+            )
+            for item in comparable_challengers
+        )
+        comparable_challengers = []
     challenger_results = _classify_challengers(
         champion_id=champion_id,
         scores=scores,
@@ -162,8 +180,24 @@ def evaluate_canonical_champion_challenger_v1(
         "mutated": False,
         "swapped": False,
     }
-    evidence_refs = _evidence_refs(champion_id, pair_results)
+    preferred_id = (
+        ranked_ids[0] if research_recommendation == DISPOSITION_RESEARCH_PREFERRED else None
+    )
+    inputs = comparison_inputs_v1(
+        [request.champion, *request.challengers], request.compatibility_contract
+    )
+    inputs_digest = compute_content_sha256(
+        {
+            "comparison_inputs": inputs,
+            "scores": scores,
+            "score_metric": SCORE_METRIC,
+            "created_at": created_at,
+            "ranking": ranking_payload,
+        }
+    )
+    evidence_refs = _evidence_refs(inputs, pair_results)
     evaluation_identity = derive_champion_challenger_identity_v1(
+        evaluation_inputs_digest=inputs_digest,
         champion_experiment_id=champion_id,
         challenger_experiment_ids=challenger_ids,
         pair_results=pair_results,
@@ -198,6 +232,9 @@ def evaluate_canonical_champion_challenger_v1(
         "comparable_challenger_experiment_ids": [
             item["experiment_id"] for item in comparable_challengers
         ],
+        "comparison_inputs": inputs,
+        "evaluation_inputs_digest": inputs_digest,
+        "preferred_challenger_experiment_id": preferred_id,
         "comparison_contract_version": COMPARISON_CONTRACT_VERSION,
         "comparison_ssot_version": COMPARISON_SSOT_VERSION,
         "completeness": RECORD_COMPLETENESS_COMPLETE,
@@ -232,18 +269,17 @@ def evaluate_canonical_champion_challenger_v1(
             {key: value for key, value in record.items() if key != "integrity"}
         )
     }
-    validate_canonical_champion_challenger_result_v1(record)
-    frozen = _freeze(record)
     _LOGGER.info(
         "canonical_champion_challenger_v1 built identity=%s recommendation=%s",
         evaluation_identity,
         research_recommendation,
     )
-    return frozen
+    return record
 
 
 def derive_champion_challenger_identity_v1(
     *,
+    evaluation_inputs_digest: str,
     champion_experiment_id: str,
     challenger_experiment_ids: Sequence[str],
     pair_results: Sequence[Mapping[str, Any]],
@@ -255,6 +291,9 @@ def derive_champion_challenger_identity_v1(
         "digest_algorithm": DIGEST_ALGORITHM,
         "digest_domain": f"{CHAMPION_CHALLENGER_DOMAIN}.evaluation_identity",
         "payload": {
+            "evaluation_inputs_digest": _require_sha256(
+                "evaluation_inputs_digest", evaluation_inputs_digest
+            ),
             "challenger_experiment_ids": list(challenger_experiment_ids),
             "challenger_results": list(challenger_results),
             "champion_experiment_id": champion_experiment_id,
@@ -331,6 +370,23 @@ def validate_canonical_champion_challenger_result_v1(record: Mapping[str, Any]) 
     integrity = payload.get("integrity")
     if not isinstance(integrity, Mapping) or integrity.get("content_sha256") != expected_integrity:
         raise ChampionChallengerValidationError("integrity.content_sha256 mismatch")
+    try:
+        candidates, contract = read_comparison_inputs_v1(payload.get("comparison_inputs"))
+        if len(candidates) < 2:
+            raise ChampionChallengerValidationError("comparison inputs incomplete")
+        expected = _evaluate(
+            CanonicalChampionChallengerRequestV1(
+                champion=candidates[0],
+                challengers=candidates[1:],
+                scores=payload.get("scores"),
+                compatibility_contract=contract,
+                created_at=payload.get("created_at"),
+            )
+        )
+    except (ValueError, TypeError, KeyError) as exc:
+        raise ChampionChallengerValidationError("comparison replay failed") from exc
+    if compute_content_sha256(expected) != compute_content_sha256(payload):
+        raise ChampionChallengerValidationError("comparison replay mismatch")
 
 
 def canonical_record_payload_v1(record: Mapping[str, Any]) -> dict[str, Any]:
@@ -400,7 +456,7 @@ def _rank_comparable_subset(
                 scores={experiment_id: scores[experiment_id] for experiment_id in subset_ids},
                 created_at=created_at,
                 compatibility_contract=compatibility_contract,
-                score_metric="explicit_score",
+                score_metric=SCORE_METRIC,
             )
         )
     )
@@ -480,16 +536,19 @@ def _overall_recommendation(challenger_results: Sequence[Mapping[str, Any]]) -> 
 
 
 def _evidence_refs(
-    champion_id: str,
+    inputs: Mapping[str, Any],
     pair_results: Sequence[Mapping[str, Any]],
 ) -> list[dict[str, str]]:
-    refs = [
-        {
-            "digest": champion_id,
-            "kind": "EXPERIMENT_RECORD",
-            "ref": champion_id,
-        }
-    ]
+    refs = []
+    for candidate in inputs["candidates"]:
+        identity = candidate["experiment_identity"]["identity_digest"]
+        refs.append(
+            {
+                "digest": identity,
+                "kind": "EXPERIMENT_RECORD",
+                "ref": derive_experiment_id_v1(identity),
+            }
+        )
     for item in pair_results:
         refs.append(
             {
@@ -540,14 +599,19 @@ def _canonicalize_scores(
             raise ChampionChallengerValidationError(
                 f"scores[{experiment_id}] must be a finite number"
             )
-        number = float(value)
+        try:
+            number = float(value)
+        except OverflowError as exc:
+            raise ChampionChallengerValidationError("score outside float range") from exc
+        if isinstance(value, int) and number != value:
+            raise ChampionChallengerValidationError("score loses integer precision")
         if not math.isfinite(number):
             raise ChampionChallengerValidationError(f"scores[{experiment_id}] must be finite")
         canonical[experiment_id] = number
-    extra = set(str(key) for key in scores.keys()) - set(experiment_ids)
+    extra = set(scores) - set(experiment_ids)
     if extra:
         raise ChampionChallengerValidationError(
-            f"scores contain unknown experiment_id values: {sorted(extra)}"
+            f"scores contain unknown experiment_id values: {sorted(map(str, extra))}"
         )
     return canonical
 

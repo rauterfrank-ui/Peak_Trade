@@ -39,7 +39,7 @@ class CanonicalRealityGapStoreV1:
 
     def __init__(self, store_root: Path | str) -> None:
         root = Path(store_root)
-        if root.exists() and not root.is_dir():
+        if root.is_symlink() or (root.exists() and not root.is_dir()):
             raise RealityGapValidationError("store_root must be a directory")
         self._root = root
 
@@ -48,8 +48,8 @@ class CanonicalRealityGapStoreV1:
         return self._root
 
     def append(self, record: Mapping[str, Any]) -> Mapping[str, Any]:
-        validate_canonical_reality_gap_record_v1(record)
         payload = canonical_record_payload(record)
+        validate_canonical_reality_gap_record_v1(payload)
         reality_gap_record_id = str(payload["reality_gap_record_id"])
         dest = self._record_path(reality_gap_record_id)
         serialized = _serialize_record(payload)
@@ -65,17 +65,16 @@ class CanonicalRealityGapStoreV1:
                 "divergent canonical content for existing reality_gap_record_id is forbidden"
             )
         dest_dir = dest.parent
-        if dest_dir.exists():
-            leftovers = [
-                path.name for path in dest_dir.iterdir() if not path.name.startswith(_TMP_PREFIX)
-            ]
-            if leftovers:
-                raise RealityGapValidationError(
-                    "reality gap directory exists without a complete immutable record"
-                )
-        else:
-            dest_dir.mkdir(parents=True, exist_ok=False)
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        if any(
+            path != dest and not path.name.startswith(_TMP_PREFIX) for path in dest_dir.iterdir()
+        ):
+            raise RealityGapValidationError(
+                "reality gap directory exists without a complete immutable record"
+            )
+        _sync_directory(dest_dir.parent)
         _atomic_create_exclusive(dest, serialized)
+        _sync_directory(dest_dir)
         stored = self.get(reality_gap_record_id)
         _LOGGER.info(
             "canonical_reality_gap_store_v1 appended reality_gap_record_id=%s disposition=%s",
@@ -91,14 +90,16 @@ class CanonicalRealityGapStoreV1:
                 f"reality gap record not found: {reality_gap_record_id}"
             )
         try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
-        except json.JSONDecodeError as exc:
+            raw = path.read_bytes()
+            payload = json.loads(raw.decode("utf-8"))
+        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
             raise RealityGapValidationError(
                 f"corrupt reality gap record JSON: {reality_gap_record_id}"
             ) from exc
         if not isinstance(payload, dict):
             raise RealityGapValidationError("corrupt reality gap record root")
-        validate_canonical_reality_gap_record_v1(payload)
+        if raw != _serialize_record(payload).encode("utf-8"):
+            raise RealityGapValidationError("noncanonical reality gap record bytes")
         stored_id = str(payload.get("reality_gap_record_id") or "")
         if stored_id != reality_gap_record_id:
             raise RealityGapValidationError(
@@ -114,10 +115,14 @@ class CanonicalRealityGapStoreV1:
         return True
 
     def list_records(self) -> list[Mapping[str, Any]]:
+        if self._root.is_symlink():
+            raise RealityGapValidationError("reality gap store symlink")
         if not self._root.exists():
             return []
         rows: list[Mapping[str, Any]] = []
         for child in sorted(self._root.iterdir(), key=lambda item: item.name):
+            if child.is_symlink() or (is_valid_sha256_hex(child.name) and not child.is_dir()):
+                raise RealityGapValidationError("invalid reality gap directory")
             if not child.is_dir() or child.name.startswith("."):
                 continue
             if not is_valid_sha256_hex(child.name):
@@ -147,6 +152,9 @@ class CanonicalRealityGapStoreV1:
             or "\\" in reality_gap_record_id
         ):
             raise RealityGapValidationError("reality_gap_record_id path traversal is forbidden")
+        directory = self._root / reality_gap_record_id
+        if any(path.is_symlink() for path in (self._root, directory, directory / RECORD_FILENAME)):
+            raise RealityGapValidationError("reality gap store symlink")
         root = self._root.resolve()
         dest_dir = (root / reality_gap_record_id).resolve()
         try:
@@ -166,6 +174,14 @@ def _serialize_record(payload: Mapping[str, Any]) -> str:
     return deterministic_json_dumps(payload) + "\n"
 
 
+def _sync_directory(directory: Path) -> None:
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def _atomic_create_exclusive(path: Path, content: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(
@@ -181,8 +197,7 @@ def _atomic_create_exclusive(path: Path, content: str) -> None:
         try:
             os.link(tmp_name, path)
         except FileExistsError as exc:
-            existing = Path(path).read_text(encoding="utf-8")
-            if existing != content:
+            if path.is_symlink() or path.read_bytes() != content.encode("utf-8"):
                 raise RealityGapRecordConflictError(
                     "divergent canonical content for existing reality_gap_record_id is forbidden"
                 ) from exc
