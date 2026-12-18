@@ -1487,6 +1487,11 @@
       "sha256": "ae4faa6f6a01cd2d1a126063dd3ebdeaeac2f47f4bd15da8a9fa9388d85c84df"
     },
     {
+      "path": "docs/ops/specs/DOUBLE_PLAY_EFFECT_COSTS_I36_V1.md",
+      "before_sha256": null,
+      "sha256": "92962ff555de1dcaf339d1847a9ff9bfa69a523bb44b139caddedfa8ed03ecdd"
+    },
+    {
       "path": "docs/ops/specs/DOUBLE_PLAY_EHLERS_V1.md",
       "before_sha256": null,
       "sha256": "4eccec4a5ddba6906af0775b54540a720e2930bcf56ccec34412075beec9d00e"
@@ -1949,7 +1954,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "629b3fa5c5422881f98972e89058cc0c710bf72b727440a27b829c3a12770f96"
+      "sha256": "837cdce803316b182e5a9202f19696d4bb018e14207448b1f70f30a9c64dd1c3"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -4007,6 +4012,11 @@
       "sha256": "956424e6ff92947cf3d11d519158e2f166a857b5e8ee571f8bbd3fdb4c15aab4"
     },
     {
+      "path": "src/experiments/double_play_effect_costs_v1.py",
+      "before_sha256": null,
+      "sha256": "ca815ad57f955978683bedf74153bb6ac27a1edd5cf4a9891380e30412ff649a"
+    },
+    {
       "path": "src/experiments/double_play_ehlers_v1.py",
       "before_sha256": null,
       "sha256": "2fc040a40c93585cf9392050ed8ca54bd634f4ead2cbcaaa4c400421a0a4a9de"
@@ -4089,7 +4099,7 @@
     {
       "path": "src/experiments/double_play_outcome_effect_v1.py",
       "before_sha256": null,
-      "sha256": "53c1830260c1672931a35e26f8b497e0ebf9147166425943c5c5021e9bb7056a"
+      "sha256": "423704fc5cf50ec9e043e8f13002bc396f1faaf1dd451f216b4db5728583480e"
     },
     {
       "path": "src/experiments/double_play_paper_pair_v1.py",
@@ -9145,6 +9155,11 @@
       "path": "tests/ops/test_double_play_delivery_audit_v1.py",
       "before_sha256": null,
       "sha256": "541b0372d9873b676aedadef9b46953766d3eaf230d447d6895689d488ea9396"
+    },
+    {
+      "path": "tests/ops/test_double_play_effect_costs_v1.py",
+      "before_sha256": null,
+      "sha256": "1c5bf2a53b4dd3539dba9f06d3aa5cff082a6e71a223ca2c00357c0d3111f951"
     },
     {
       "path": "tests/ops/test_double_play_ehlers_v1.py",

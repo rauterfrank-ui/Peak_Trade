@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 from decimal import Context, Decimal as D, localcontext
+from fractions import Fraction
 
 from src.experiments import double_play_first_outcome_v1 as first
 from src.experiments import double_play_forecast_loop_v1 as loop
@@ -133,7 +134,28 @@ def _freeze(origin, packet, cutoff, samples):
     )
 
 
-def _compare(frame, net=None, legs=None):
+def _vwap_difference(point, change, receipt):
+    """Exact signed difference between the booked average and the level sum."""
+    fill = receipt["fill"]
+    leg = paper.paths.leg(point, change)
+    units = abs(change) * point.unit
+    price = number(fill["fill_price"])
+    amount = number(fill["notional"])
+    require(
+        leg is not None
+        and receipt["levels"] == leg["levels"]
+        and fill["side"] == leg["side"]
+        and number(fill["quantity"]) == abs(change)
+        and number(fill["fee"]) == number(leg["fee"])
+        and amount == number(leg["turnover"])
+        and price == amount / units,
+        "VWAP",
+    )
+    difference = Fraction(price) * Fraction(abs(change)) * Fraction(point.unit) - Fraction(amount)
+    return difference if change < 0 else -difference
+
+
+def _compare(frame, net=None, legs=None, account_minus_cash=D(0)):
     b = frame["body"]
     if not b["used"]:
         return None
@@ -143,9 +165,10 @@ def _compare(frame, net=None, legs=None):
     if comparison["paired"] and net is not None:
         included = legs[new["action"]]["terminal"]
         omitted = legs[old["action"]]["terminal"]
+        weight = int(new["action"] == "TURN") - int(old["action"] == "TURN")
         require(
             number(included["equity"]) - number(omitted["equity"])
-            == number(comparison["net_effect"]),
+            == number(comparison["net_effect"]) + weight * account_minus_cash,
             "ACCOUNT_EFFECT",
         )
         comparison.update(with_equity=included["equity"], without_equity=omitted["equity"])
@@ -185,11 +208,33 @@ def _value(branches, point, end, path, step, completed):
     turn, close = paper.snapshot(flat), paper.snapshot(branches["CLOSE"])
     old = number(step["before"]["position"])
     target = number(step["after"]["TURN"]["position"])
-    net = number(turn["equity"]) - number(close["equity"])
+    booked = number(turn["equity"]) - number(close["equity"])
+    cash = point.cash(target - old) + end.cash(-target) - point.cash(-old)
+    difference = booked - cash
+    if difference:
+        # Keep the actual Paper snapshots. Only a fully explained VWAP residual
+        # can be separated from the label. Never use a monetary tolerance.
+        fills = step["executions"]
+        exact = (
+            _vwap_difference(point, target - old, fills["TURN"])
+            + _vwap_difference(end, -target, proof)
+            - _vwap_difference(point, -old, fills["CLOSE"])
+        )
+        require(
+            Fraction(turn["equity"]) - Fraction(close["equity"])
+            == Fraction(turn["realized"])
+            - Fraction(close["realized"])
+            - Fraction(turn["fees"])
+            + Fraction(close["fees"])
+            == Fraction(booked)
+            == Fraction(cash) + exact
+            and Fraction(difference) == exact,
+            "RECONCILIATION",
+        )
+    net = cash if difference else booked
     require(
         paper.paths.signed(carried) == target
-        and net
-        == point.cash(target - old) + end.cash(-target) - point.cash(-old)
+        and booked
         == number(turn["realized"])
         - number(close["realized"])
         - (number(turn["fees"]) - number(close["fees"]))
@@ -211,11 +256,12 @@ def _value(branches, point, end, path, step, completed):
             alternatives=legs,
             measurement=dict(
                 turn_minus_close=str(net),
+                **({"account_minus_cash": str(difference)} if difference else {}),
                 absolute_error=str(abs(number(quote) - net)) if quote is not None else None,
             ),
         )
     )
-    step["comparison"] = _compare(step["frame"], net, legs)
+    step["comparison"] = _compare(step["frame"], net, legs, difference)
     return "MEASURED"
 
 
