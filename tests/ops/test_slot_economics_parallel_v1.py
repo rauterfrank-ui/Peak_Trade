@@ -94,6 +94,8 @@ def downstream(s, mp, receipts, overlap=None):
         for name in ("binding.json", "outcome.json"):
             (p.parent / name).write_text("controlled archive")
     results = a.poll(REV, research=True)["runs"][s.run.id]
+    if "3" in results:
+        assert results.pop("3") == [report(s)["3"]]
     chains = {}
     for path in s.a.rglob("chain.json"):
         if path.parent.name == "research":
@@ -276,6 +278,32 @@ def setup_sources(branch, monkeypatch):
     )
     (s.a / "admitted.json").unlink()  # synthetic sentinel from the B-only fixture
     return archives(s, monkeypatch)
+
+
+@pytest.mark.parametrize("series", ["five"], indirect=True)
+def test_five_slot_studies_reopen_original_receipts(branch, monkeypatch):
+    s = branch
+    _, receipts = setup_sources(s, monkeypatch)
+    s.clock.now = a._stamp(report(s)["1"]["measurement_end"]) + 30
+    save(s.folder / "status.json", dict(state="POLL_OK", revision=REV, utc=utc(s.clock.now)))
+    original = hashes(s.folder)
+    admitted = a.poll(REV)["runs"][s.run.id]
+    assert admitted["3"][0]["learning_export"] is False
+    sources = run(s)
+    assert set(sources) == {"1", "2", "4", "5"}
+    assert all(r["admitted"] for r in sources.values())
+    with monkeypatch.context() as mp:
+        results, _ = downstream(s, mp, receipts)
+    assert set(results) == set(sources)
+    for key, rows in results.items():
+        slot = int(key)
+        assert all(r["economics_study"]["status"] == "OFFLINE_VERIFIED" for r in rows)
+        record = a.read_v1(s.a / s.run.session(slot) / "economics-study-v1.json")
+        assert record["batch"]["b_projection"] == sources[key]["digest"]
+        assert record["role"] == b.ROLES[slot] and record["authority"] == "NONE"
+        assert record["action"] == "HOLD" and not record["productive_apply_authorized"]
+    assert not any((root / s.run.session(3)).exists() for root in (s.a, b.STORE))
+    assert hashes(s.folder) == original
 
 
 def test_parallel(branch, monkeypatch):

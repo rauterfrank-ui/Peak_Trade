@@ -2,13 +2,17 @@
 
 from datetime import datetime, timezone
 import hashlib
+from itertools import combinations
 import json
 import sqlite3
 
 import pytest
 
 from scripts.ops import admit_slot_economics_v1 as b
+from scripts.ops import scheduled_learning_economics_v1 as study
 from scripts.ops.scheduled_test_slots_v1 import __main__ as cli
+from scripts.ops.scheduled_test_slots_v1 import journal
+from tests.ops.test_five_slot_schedule_i42_v1 import choose
 from src.learning.deterministic_decision_outcome_v0 import (
     self_learning_provenance_eligibility_v1 as gate,
 )
@@ -196,6 +200,92 @@ def closed(s, monkeypatch):
 
 def run(s, publish=True):
     return b.inspect_series(s.run.id, REV, publish=publish)["slots"]
+
+
+@pytest.fixture
+def receiver(env, monkeypatch):
+    env.j = journal.Journal(env.folder / "receiver")
+    env.clock.now = NOW - 1
+    env.j.initialize(3600)
+    env.clock.now = NOW + 1
+    state = env.folder.parent
+    monkeypatch.setattr(b, "STATE", state)
+    monkeypatch.setattr(b, "SOURCE", env.folder)
+    monkeypatch.setattr(b, "STORE", state / "scheduled-slot-economics-v1")
+    monkeypatch.setattr(b, "time", env.clock)
+    monkeypatch.setattr(b, "github", cli.github)
+    save(env.folder / "status.json", dict(state="POLL_OK", revision=REV, utc=utc(env.clock.now)))
+    return env
+
+
+@pytest.mark.parametrize(
+    "slots", [group for n in range(1, 6) for group in combinations(journal.ALL_SLOTS, n)]
+)
+def test_frozen_plan_filters_before_collection_and_comparison(receiver, monkeypatch, slots):
+    s = receiver
+    choose(s, *slots)
+    cli.poll(s.j, REV)
+    # A later local selection must not retrospectively change this run.
+    choose(s, 3 if slots != (3,) else 1)
+    expected = [k for k in (1, 2, 4, 5) if k in slots]
+    jobs, deadline = b._source_jobs(s.run)
+    assert list(jobs) == expected and deadline == NOW + 3600
+    calls = []
+    collect = b._collect
+
+    def trace(run, slot, job, *args):
+        calls.append(slot)
+        assert job["session"] == run.session(slot)
+        return collect(run, slot, job, *args)
+
+    monkeypatch.setattr(b, "_collect", trace)
+    check = b.inspect_series(s.run.id, REV, publish=True)
+    assert calls == expected and check["authority"] == "NONE"
+    assert check["slots"] == {
+        str(k): (
+            dict(status="NO_CONFIRMED_RETURN", job_state="QUEUED", admitted=False)
+            if k in expected
+            else dict(status="NOT_REQUESTED", admitted=False)
+        )
+        for k in b.ROLES
+    }
+    assert [p["slots"] for p in check["comparison"]["pairs"]] == [
+        list(pair) for pair in combinations(expected, 2)
+    ]
+    for k in (*journal.ALL_SLOTS, True, 1.0, "2", 6):
+        ready = type(k) is int and k in expected
+        reason = "STUDY_SOURCE_NOT_READY" if ready else "STUDY_SLOT_NOT_REQUESTED"
+        with pytest.raises(ValueError, match=reason):
+            study._projection(s.run, k)
+    assert calls == expected * 2 and not b.STORE.exists()
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        "UPDATE slot_plans_v1 SET requested='[2,3]'",
+        "UPDATE slot_plans_v1 SET requested='[true,3]'",
+        "UPDATE slot_plans_v1 SET source='foreign'",
+        "UPDATE slot_plans_v1 SET session='other'",
+        "UPDATE slot_plans_v1 SET state='NOT_REQUESTED'",
+        "UPDATE jobs SET state='NOT_REQUESTED' WHERE slot=1",
+        "UPDATE jobs SET seconds=7201 WHERE slot=5",
+        "DELETE FROM jobs WHERE slot=4",
+        "UPDATE runs SET deadline=deadline+1",
+    ],
+)
+def test_changed_plan_or_job_never_reaches_b(receiver, monkeypatch, damage):
+    s = receiver
+    choose(s, 1, 3)
+    cli.poll(s.j, REV)
+    with s.j.transaction() as db:
+        db.execute(damage)
+    monkeypatch.setattr(b, "_collect", lambda *args: pytest.fail("unbound source"))
+    with pytest.raises(ValueError):
+        run(s)
+    with pytest.raises(ValueError):
+        study._projection(s.run, 1)
+    assert not b.STORE.exists()
 
 
 def test_separate_four_slot_readback(branch, monkeypatch):

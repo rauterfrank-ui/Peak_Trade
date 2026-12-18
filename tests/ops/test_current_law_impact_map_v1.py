@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import copy
+from hashlib import sha256
 import importlib.util
+import json
 import subprocess
 from pathlib import Path
 
@@ -14,7 +16,9 @@ MODULE_PATH = REPO / "scripts/ops/current_law_impact_map_v1.py"
 MASTER_V2 = REPO / "src/trading/master_v2"
 # PR #7385 added native contract constraints to two offline adapters on top of
 # the #7302 Core. Their SHA-256s are in SOPH_SHADOW_CAPITAL_RISK_OFFLINE_2026_11_22.json.
-ACCEPTED_MASTER_V2_SOURCE = "b2b590de68bd7287296e437527eadd2ac84b2ac5"
+SOPH_MASTER_V2_SOURCE = "b2b590de68bd7287296e437527eadd2ac84b2ac5"
+# PR #7697 added the instrument-scoped Slot 3 observation after L10.
+ACCEPTED_MASTER_V2_SOURCE = "6fe834f15da0463bb7d5fc876462f0a1ec0d6f57"
 
 
 def _load():
@@ -119,6 +123,31 @@ def _frozen_source() -> str:
     ).strip()
     assert resolved == doc["baseline_sha"] == atlas["source_commit"]
     return resolved
+
+
+def test_master_v2_transition_is_only_the_sealed_slot3_observation() -> None:
+    path = "src/trading/master_v2/naked_mv2_dp_explicit_layered_core_v1/durable_state_v1.py"
+    before, after = SOPH_MASTER_V2_SOURCE, ACCEPTED_MASTER_V2_SOURCE
+    changes = subprocess.check_output(
+        ["git", "diff", "--name-status", before, after, "--", "src/trading/master_v2"],
+        cwd=REPO,
+        text=True,
+    )
+    assert changes.splitlines() == [f"M\t{path}"]
+
+    def blob(revision, name):
+        return subprocess.check_output(["git", "show", f"{revision}:{name}"], cwd=REPO)
+
+    seal = json.loads(blob(after, "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json"))
+    assert seal["state"] == "SEALED"
+    assert sha256(blob(before, path)).hexdigest() == (
+        "e044fccc4104a51138e080d29773d865009a0b30294a2e39e2e39f7f5942ab39"
+    )
+    assert (
+        sha256(blob(after, path)).hexdigest()
+        == seal["files"][path]
+        == ("6de176cb9380370711a5dc0d3c0cb1f1edafdff67a25ad32c49e4b96e3114f95")
+    )
 
 
 def test_master_v2_unchanged_against_accepted_current_source() -> None:

@@ -18,6 +18,7 @@ from src.experiments.double_play_comparison_lock_v1 import digest, policy_bytes,
 from src.experiments.double_play_reached_choice_v1 import require
 
 ACCOUNTS = "c6ca7d90698acd9942411799770c5ba034f8110b6a94406f86b2157e4a66ac34"
+I33_REPLAY = "bfb6499fb0544d61569e120e1c044a2667ad3912be6bb47eba5111a6f08f7f8b"
 
 
 def _packet(root, pattern):
@@ -40,7 +41,12 @@ def _registration(root):
     protocol = draft["protocol"]
     packet = _packet(root, "I14-Testwechsel-*.json")
     history = read(packet, recovery.I14_PACKET)
-    checked = recovery.verify_reference(packet, recovery.prepare(root))
+    replay = recovery.prepare(root)
+    checked = recovery.verify_reference(packet, replay)
+    # I32 consumes the I33 receipt. Only after full current verification, restore
+    # the plan's original source map and authenticate the entire I33 result.
+    historical = dict(replay["body"], plan=history["plan"])
+    require(digest(historical) == I33_REPLAY, "I33_REPLAY")
     require(
         before["inputs"]["I07"] == acceptance.PINS["I07"]
         and draft["order"] is None
@@ -70,7 +76,7 @@ def _registration(root):
         unresolved=sorted(protocol["unresolved"]),
         generation_change=history["reference_change"],
         first_decision=history["first_decision"],
-        readback=checked,
+        readback=dict(checked, replay_sha256=I33_REPLAY),
     )
 
 

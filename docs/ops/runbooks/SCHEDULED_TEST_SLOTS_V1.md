@@ -84,6 +84,57 @@ und POSIX-Dateisperren. Keine zweite Initialisierung auf einem anderen Host
 oder mit einem anderen Verzeichnis für dieselbe Serie. Es gibt keine verteilte
 Sperre. Der Empfänger installiert keinen Dienst. Für GitHub genügt lesender Zugriff.
 
+## I49 · Betriebsübergang und Lieferlücken prüfen
+
+Der [lesende Prüfer](../../../scripts/ops/verify_scheduled_transition_i49_v1.py)
+vergleicht unter macOS den vorgesehenen Commit mit GitHub-main, dem
+Dienst-Checkout und den von launchd geladenen Argumenten. `SHA` ist der
+Vergleichsstand. Der Aufruf erteilt keine Freigabe und schreibt weder
+Dienstdateien noch Aufträge.
+
+```sh
+./scripts/pt -B -m scripts.ops.verify_scheduled_transition_i49_v1 \
+  --approved-sha "$SHA" --checkout "$DIENST_CHECKOUT" --since "$ERSTER_UTC_TAG" \
+  --testnet-label "$TESTNET_LABEL"
+```
+
+Der absolute Checkout-Pfad bezeichnet den installierten Dienst. Der erste
+Tag hat das Format `JJJJ-MM-TT`. Das Fenster umfasst bis zu 31 UTC-Tage
+einschließlich heute. Die Git-Objekte der geprüften Workflowstände müssen
+lokal vorliegen. Eine unvollständige GitHub-Liste bricht die Prüfung ab.
+
+1. Vor dem Übergang offene Jobs einschließlich unklarer Übernahmen am
+   ursprünglichen Stand abgleichen. Auch bei abgelaufener Startfrist
+   bleibt der gespeicherte Zustand sichtbar. Der Prüfer bereinigt nichts.
+2. Empfänger, Aufnahme und Forschung brauchen getrennte laufende Prozesse
+   aus demselben sauberen Checkout. Der Empfängeradapter und sein Startschutz
+   sind an die geprüfte Fassung gebunden. Die Statusdatei muss zur PID passen
+   und einen höchstens 180 Sekunden alten `POLL_OK` derselben Revision enthalten.
+   Eine laufende Forschung belegt noch keine verarbeitete Studie.
+3. Für Slot 3 bezeichnet `TESTNET_LABEL` den separaten lokalen LaunchAgent.
+   Ohne ihn bleibt die Prüfung bei ausgewähltem Slot 3 gesperrt. Ist Slot 3
+   abgewählt, kann die Option entfallen. Die Prüfung umfasst die private
+   Vorlagenstruktur und die Revision. Rangwahl, Startbeleg und Abschluss
+   bleiben Aufgabe des Sitzungsprozesses.
+4. Nach einem separat freigegebenen Wechsel den Abgleich wiederholen.
+   Exitcode 2 zeigt Blockaden in `blockers`. Exitcode 0 betrifft nur diese
+   Bindungen. Die Lieferhistorie steht unabhängig davon in `days`.
+
+Der Solltermin liegt bei 16:23 UTC. Maßgeblich für die Annahmefrist ist
+die tatsächliche GitHub-Erstellung zuzüglich der im Journal gebundenen
+3.600 Sekunden. `NO_GITHUB_RUN_OBSERVED` bedeutet, dass bis zum Abruf
+kein Lauf für diesen UTC-Tag sichtbar war. Mehrere Läufe oder eine Erstellung
+vor dem Solltermin bleiben mehrdeutig. `MISSED_DEADLINE` bezeichnet einen
+erfolgreichen GitHub-Lauf ohne lokale Annahme nach Fristende. `JOURNALLED`
+belegt die Annahme, nicht den Sitzungserfolg. Bei Wiederholungen derselben
+Run-ID bleibt die erste Frist bestehen.
+
+Ein späteres Fenster benötigt eine eigene Run-ID und eigene Sitzungen.
+Lokale Zwischenstarts erscheinen unter `local_only` mit `manual=true`.
+Sie schließen keine historische Lücke. Ohne eingefrorenen Plan lässt sich
+die damalige lokale Slot-Auswahl nicht aus der heutigen Konfiguration
+ableiten. Der Prüfer startet weder Ersatzläufe noch rückdatierte Sitzungen.
+
 ## Manueller Zwischenstart am eingerichteten Empfänger
 
 Die [lokale Anforderung](../../../scripts/ops/scheduled_test_slots_v1/manual.py)

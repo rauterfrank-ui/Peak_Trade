@@ -2,6 +2,7 @@
 
 import argparse
 from contextlib import nullcontext
+from copy import deepcopy
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
@@ -499,19 +500,82 @@ def _shadow_reviews(run, slot, item, result):
             result[name + "_study"] = dict(status="UNAVAILABLE", reason=host.reason(exc))
 
 
-def _series(revision, run_id, *, research=False):
+def _shadow_due(work, slot):
+    from src.experiments.scheduled_shadow_feedback_v1 import pending
+
+    from scripts.ops.scheduled_shadow_effect_v1 import due
+
+    require(work.resolve() == work, "REVIEW_REDIRECT")
+    return due(work) or pending(work, slot)
+
+
+def _finished(key, rows, *, research):
+    """A verified research chain alone does not close its offline studies."""
+    if not rows:
+        return False
+    for row in rows:
+        status = row["status"]
+        if row.get("rejection_feedback", {}).get("status") == "UNAVAILABLE":
+            return False
+        if row.get("market_delivery", {}).get("status") in ("UNAVAILABLE", "WAIT_FOR_CAPTURE"):
+            return False
+        if status == "NOT_REQUESTED":
+            continue
+        if key == "3":
+            if status not in ("TESTNET_DIAGNOSTIC", "EXPIRED"):
+                return False
+            continue
+        if status in ("NO_FILL", "PAPER_BLOCKED", "OPEN_POSITION_ONLY"):
+            continue
+        if not research:
+            if status != "ADMITTED_OFFLINE_ONLY":
+                return False
+            continue
+        if (
+            status != "RESEARCH_VERIFIED"
+            or row.get("economics_study", {}).get("status") != "OFFLINE_VERIFIED"
+        ):
+            return False
+        # A finished validation can legitimately have no eligible earlier model.
+        if key in ("2", "5"):
+            terminal = ("DEVELOPMENT",) if key == "2" else ("SCORED", "NO_MATCH", "NO_FROZEN_PLAN")
+            if row.get("double_play_study", {}).get("status") not in terminal:
+                return False
+    return True
+
+
+def _series(revision, run_id, *, research=False, progress=None):
     run = checked_run(run_id, revision)
     report = review.prepare(BASE, revision, APPROVAL, run)
     slots = {}
+    reused = set()
     for slot in (1, 4, 2, 5):
         try:
-            if report["slots"][str(slot)].get("status") == "NOT_REQUESTED":
+            key = str(slot)
+            item = report["slots"][key]
+            if item.get("status") == "NOT_REQUESTED":
                 continue
-            slots[str(slot)] = _slot(run, slot, report["slots"][str(slot)], research=research)
+            # Always re-read the receiver. Reuse only finished siblings of this
+            # exact attempt, plan and source review while another slot is pending.
+            if research and progress is not None and key in progress:
+                binding, rows = progress.pop(key)
+                if binding == (run, report.get("assignments"), item) and not (
+                    slot in (1, 4)
+                    and rows[0]["status"] == "RESEARCH_VERIFIED"
+                    and _shadow_due(
+                        STORE / run.session(slot) / item["review_key"] / "research", slot
+                    )
+                ):
+                    slots[key] = rows
+                    reused.add(key)
+                    continue
+            slots[key] = _slot(run, slot, item, research=research)
         except Exception as exc:
             slots[str(slot)] = [dict(status="BLOCKED", reason=host.reason(exc))]
     if research:
         for key, results in slots.items():
+            if key in reused:
+                continue
             # A hypothetical comparison has no admission or fill prerequisite.
             # Preserve the original slot status and all native handoff gates.
             if results:
@@ -546,7 +610,9 @@ def _series(revision, run_id, *, research=False):
                     result["double_play_study"] = comparison
             elif int(key) in (1, 4):
                 _shadow_reviews(run, int(key), report["slots"][key], results[0])
-        if all(
+        if "1" in reused and "4" not in reused:
+            slots["1"][0].pop("rank_comparison", None)
+        if not {"1", "4"} <= reused and all(
             slots.get(k)
             and slots[k][0].get("entry_effect", {}).get("status") in ("OBSERVED", "NO_ENTRY")
             for k in ("1", "4")
@@ -569,7 +635,7 @@ def _series(revision, run_id, *, research=False):
             slots["1"][0]["rank_comparison"] = comparison
     # Keep technical diagnostics separate even when there is no economic outcome.
     for slot in (2, 5):
-        if not slots.get(str(slot)):
+        if str(slot) in reused or not slots.get(str(slot)):
             continue
         try:
             from scripts.ops.paper_clock_feedback_v1 import supplement as clock_feedback
@@ -579,6 +645,12 @@ def _series(revision, run_id, *, research=False):
             feedback = dict(status="UNAVAILABLE", reason=host.reason(exc))
         if feedback:
             slots[str(slot)][0]["market_delivery"] = feedback
+    if research and progress is not None:
+        progress.clear()
+        for key, rows in slots.items():
+            if _finished(key, rows, research=True):
+                binding = (run, report.get("assignments"), report["slots"][key])
+                progress[key] = deepcopy((binding, rows))
     # Append only after every A/B consumer, including both optional comparisons.
     for key, entry in report["slots"].items():
         if key == "3" or entry.get("status") == "NOT_REQUESTED":
@@ -607,10 +679,6 @@ def _require_current_receiver(revision):
 
 def _late_shadow_reviews(revision, run_id):
     """Only revisit completed Shadow cases when an optional source has arrived."""
-    from src.experiments.scheduled_shadow_feedback_v1 import pending
-
-    from scripts.ops.scheduled_shadow_effect_v1 import due
-
     pending_slots = {}
     for slot in (1, 4):
         session = STORE / f"scheduled-{int(run_id)}-s{slot}"
@@ -623,9 +691,7 @@ def _late_shadow_reviews(revision, run_id):
             )
             for chain in session.glob("*/research/chain.json"):
                 require(chain.resolve() == chain, "REVIEW_REDIRECT")
-                if read_v1(chain)["status"] == "MECHANISM_PASS" and (
-                    due(chain.parent) or pending(chain.parent, slot)
-                ):
+                if read_v1(chain)["status"] == "MECHANISM_PASS" and _shadow_due(chain.parent, slot):
                     pending_slots[slot] = chain.parents[1].name
                     break
         except Exception as exc:
@@ -647,7 +713,7 @@ def _late_shadow_reviews(revision, run_id):
             yield str(slot), [dict(status="UNAVAILABLE", reason=host.reason(exc))]
 
 
-def poll(revision, *, completed=None, research=False):
+def poll(revision, *, completed=None, research=False, progress=None):
     _require_current_receiver(revision)
     ids = review.prepare(BASE, revision, APPROVAL)["available_run_ids"]
     results = {}
@@ -662,30 +728,18 @@ def poll(revision, *, completed=None, research=False):
                     if late:
                         results[run_id] = late
                 continue
-            slots = _series(revision, run_id, research=research)
+            partial = progress.setdefault(run_id, {}) if research and progress is not None else None
+            slots = _series(revision, run_id, research=research, progress=partial)
             results[run_id] = slots
             # This cache is process-local. A cold start always verifies the original records again.
-            if completed is not None and all(
-                rows
-                and all(
-                    r.get("rejection_feedback", {}).get("status") != "UNAVAILABLE"
-                    and r.get("market_delivery", {}).get("status")
-                    not in ("UNAVAILABLE", "WAIT_FOR_CAPTURE")
-                    and r["status"]
-                    in (
-                        "RESEARCH_VERIFIED",
-                        "ADMITTED_OFFLINE_ONLY",
-                        "NO_FILL",
-                        "PAPER_BLOCKED",
-                        "OPEN_POSITION_ONLY",
-                        "TESTNET_DIAGNOSTIC",
-                        "NOT_REQUESTED",
-                    )
-                    for r in rows
-                )
-                for rows in slots.values()
+            if (
+                completed is not None
+                and slots
+                and all(_finished(key, rows, research=research) for key, rows in slots.items())
             ):
                 completed.add(run_id)
+                if partial is not None:
+                    progress.pop(run_id)
         except Exception as exc:
             results[run_id] = dict(status="BLOCKED", reason=host.reason(exc))
     return dict(authority="NONE", revision=revision, runs=results)
@@ -701,9 +755,12 @@ def main():
     args = parser.parse_args()
     os.umask(0o077)
     completed = set()
+    progress = {}
     while True:
         try:
-            report = poll(args.approved_sha, completed=completed, research=args.research)
+            report = poll(
+                args.approved_sha, completed=completed, research=args.research, progress=progress
+            )
         except Exception as exc:
             report = dict(status="BLOCKED", reason=host.reason(exc))
         print(json.dumps(report, allow_nan=False), flush=True)

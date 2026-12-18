@@ -343,17 +343,31 @@ def test_wrong_start_never_runs(demo, change):
     assert tick()["status"] == "BLOCKED" and not root.exists() and len(calls) == 1
 
 
-def test_slot3_no_repeat_after_unknown_outcome(env, demo, monkeypatch):
+@pytest.fixture
+def returned(env, demo, monkeypatch, request):
     tick, folder, root, start, calls, _ = demo
     write(folder / "operator-start.json", asdict(start))
     assert tick()["reason"] == "INTERRUPTED"
     assert env.j.plan(env.run)["state"] == "STARTING"
     assert tick()["status"] == "BLOCKED" and len(calls) == 2
     binding = json.loads(env.j.plan(env.run)["binding"])
+    registration = testnet.BoundedDemoSessionRegistrationV1(
+        session_id=start.session_id,
+        account_identity=testnet._private(folder / "prepared.json")["account_identity"],
+        instrument_id=binding["canonical"],
+        native_id=start.native_id,
+        started_at_utc=stamp(NOW + 2),
+        operator_start_digest=start.digest_v1(),
+    )
     root.mkdir(parents=True)
     write(
         root / "bounded-host-progress.json",
-        dict(operator_start_digest=start.digest_v1(), registration_digest="b" * 64),
+        dict(
+            operator_start_digest=start.digest_v1(),
+            registration_digest=registration.digest_v1(),
+            observed_at_utc=registration.deadline_utc,
+            status="CONFIRMED_NO_ENTRY",
+        ),
     )
     snapshot = dict(
         branch=testnet.archive.BRANCH,
@@ -365,7 +379,7 @@ def test_slot3_no_repeat_after_unknown_outcome(env, demo, monkeypatch):
             environment="TESTNET",
             instrument=start.native_id,
             selection_digest=binding["selection"],
-            registration_digest="b" * 64,
+            registration_digest=registration.digest_v1(),
         ),
         authority="NONE",
         learning_export=False,
@@ -376,10 +390,12 @@ def test_slot3_no_repeat_after_unknown_outcome(env, demo, monkeypatch):
         ranking_digest=binding["ranking"],
         topology_digest=binding["topology"],
         started_at_utc=stamp(NOW + 2),
+        deadline_utc=registration.deadline_utc,
         terminal="CONFIRMED_NO_ENTRY",
     )
     monkeypatch.setattr(testnet.archive, "collect", lambda *_: snapshot)
-    monkeypatch.setattr(testnet.archive, "summarize", lambda _: dict(status="VERIFIED"))
+    diagnostic = getattr(request, "param", "VERIFIED")
+    monkeypatch.setattr(testnet.archive, "summarize", lambda _: dict(status=diagnostic))
     env.clock.now = NOW + 7300
     snapshot["identity"]["instrument"] = "FOREIGN"
     assert tick()["status"] == "BLOCKED"
@@ -389,9 +405,153 @@ def test_slot3_no_repeat_after_unknown_outcome(env, demo, monkeypatch):
     monkeypatch.setattr(admission, "BASE", env.folder)
     monkeypatch.setattr(admission, "checked_run", cli.checked_run)
     monkeypatch.setattr(admission, "_slot", lambda *a, **kw: pytest.fail("Not a research input"))
+    return snapshot
+
+
+@pytest.mark.parametrize("returned", ["VERIFIED", "OPEN"], indirect=True)
+def test_slot3_no_repeat_after_unknown_outcome(env, demo, returned):
+    _, folder, _, start, calls, _ = demo
+    (folder / "operator-start.json").unlink()
+    (folder / "prepared.json").unlink()
+    env.clock.now += 86400
     result = admission._series(REV, 124, research=True)["3"][0]
     assert result["status"] == "TESTNET_DIAGNOSTIC" and result["native"] == start.native_id
+    assert result["terminal"] == "CONFIRMED_NO_ENTRY"
+    assert result["diagnostic"] == testnet.archive.summarize(returned)["status"]
     assert result["admitted"] is result["learning_export"] is False
+    assert result["source"] == returned["source_digest"] and len(calls) == 2
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "source",
+        "terminal",
+        "diagnostic",
+        "instrument",
+        "extra",
+        "duplicate",
+        "config",
+        "generation",
+        "native",
+        "canonical",
+        "selection",
+        "ranking",
+        "topology",
+        "start",
+        "ticket",
+        "redirect",
+        "registration",
+        "progress",
+        "start_window",
+        "revision",
+        "manual",
+        "updated",
+        "unconfirmed",
+        "archive",
+        "during_read",
+    ],
+)
+def test_returned_diagnostic_never_trusts_the_journal(env, demo, returned, monkeypatch, field):
+    _, folder, root, start, calls, _ = demo
+    row = env.j.plan(env.run)
+    binding, result = (json.loads(row[k]) for k in ("binding", "result"))
+    ticket = folder / ("start-" + start.digest_v1() + ".json")
+    if field in binding:
+        binding[field] = "0" * 64
+    elif field == "ticket":
+        ticket.unlink()
+    elif field == "redirect":
+        other = ticket.rename(folder / "other.json")
+        ticket.symlink_to(other)
+    elif field == "registration":
+        returned["identity"]["registration_digest"] = "0" * 64
+        path = root / "bounded-host-progress.json"
+        write(path, dict(testnet._read(path), registration_digest="0" * 64))
+    elif field == "progress":
+        path = root / "bounded-host-progress.json"
+        write(path, dict(testnet._read(path), observed_at_utc=stamp(NOW + 7201)))
+    elif field == "start_window":
+        returned["started_at_utc"] = start.expires_at_utc
+    elif field == "revision":
+        returned["revision"] = "0" * 40
+    elif field == "manual":
+        returned["selection_mode"] = "MANUAL_RANKED"
+    elif field == "unconfirmed":
+        returned["terminal"] = result["terminal"] = "CLOSE_UNCONFIRMED_HOLD_RETAINED"
+    elif field == "archive":
+        returned["source_digest"] = "0" * 64
+    elif field == "during_read":
+
+        def changed(*args):
+            with env.j.transaction() as db:
+                db.execute("UPDATE slot_plans_v1 SET result=NULL")
+            return returned
+
+        monkeypatch.setattr(testnet.archive, "collect", changed)
+    elif field == "updated":
+        row["updated"] = NOW + 2
+    elif field != "duplicate":
+        result[field] = {"terminal": "CONFIRMED_CLOSED", "diagnostic": "OPEN"}.get(field, "0" * 64)
+    raw = journal.encode(result)
+    if field == "duplicate":
+        raw = '{"diagnostic":"OPEN",' + raw[1:]
+    with env.j.transaction() as db:
+        db.execute(
+            "UPDATE slot_plans_v1 SET binding=?,result=?,updated=?",
+            (journal.encode(binding), raw, row["updated"]),
+        )
+    assert admission._series(REV, 124, research=True)["3"] == [
+        dict(
+            surface="TESTNET",
+            role="TESTNET_DIAGNOSTICS",
+            session=env.run.session(3),
+            status="SOURCE_REVIEW_BLOCKED",
+            job_state="RETURNED",
+            authority="NONE",
+            admitted=False,
+            learning_export=False,
+        )
+    ]
+    assert len(calls) == 2
+
+
+def test_slot3_missing_evidence_is_retried_without_restarting(env, demo, returned, monkeypatch):
+    _, _, root, _, calls, _ = demo
+    monkeypatch.setattr(admission, "_require_current_receiver", lambda *_: None)
+    monkeypatch.setattr(admission, "STORE", env.folder / "empty")
+    done, progress = set(), {}
+
+    def poll():
+        return admission.poll(REV, completed=done, progress=progress, research=True)["runs"]
+
+    path = root / "bounded-host-progress.json"
+    saved = path.rename(root / "retained")
+    assert poll()[124]["3"][0]["status"] == "SOURCE_REVIEW_BLOCKED" and not done
+    saved.rename(path)
+    assert poll()[124]["3"][0]["diagnostic"] == "VERIFIED"
+    assert done == {124} and not poll() and len(calls) == 2
+
+
+def test_fabricated_return_is_local_to_slot3(env):
+    env.j = journal.Journal(env.folder / "receiver")
+    env.clock.now = NOW - 1
+    env.j.initialize(3600)
+    env.clock.now = NOW + 1
+    choose(env, *journal.ALL_SLOTS)
+    cli.poll(env.j, REV)
+    fake = dict(
+        instrument="FICTITIOUS", terminal="CONFIRMED_CLOSED", diagnostic="VERIFIED", source="0" * 64
+    )
+    with env.j.transaction() as db:
+        db.execute(
+            "UPDATE slot_plans_v1 SET state='RETURNED',binding=?,result=?",
+            (journal.encode(dict(native=fake["instrument"])), journal.encode(fake)),
+        )
+    slots = review.prepare(env.folder, REV, admission.APPROVAL, env.run)["slots"]
+    assert slots["3"]["status"] == "SOURCE_REVIEW_BLOCKED"
+    assert "FICTITIOUS" not in journal.encode(slots) and "source" not in slots["3"]
+    assert all(slots[str(i)]["status"] == "NO_CONFIRMED_RETURN" for i in journal.SURFACES)
 
 
 def test_generation_change_and_old_permission(env, demo):

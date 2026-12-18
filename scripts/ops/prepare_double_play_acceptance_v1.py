@@ -24,6 +24,8 @@ PLAN = "0a57c24969be803e148da92844f7c59d06a7c7e6c9bb41fe016e651d4fa745d5"
 I15_PACKET = "ce2907a919318f7275c5dde218c3d94ee40cfb54ae8b324fb333495d9141a234"
 I15_REVISION = "30a0354581fd14666e6c6c9b2aad8e9722525359"
 I22_REVISION = "3800bbd6ad49f13ba2cb788637d7336e86eff184"
+I43_MERGE = "b1175486cedc6f7e5a2289547411ee7657fa444c"
+MOVEMENT = "src/ops/portfolio_capital_reservation_budget_v1/absolute_movement_cost_v1.py"
 I33_REHEARSAL_TEST = "f1600fa6e2219d846dca98179347eaa0a4b7edbad77ea2eadf9e4b6d653d2163"
 HISTORY = "3f4fdbafc337716d8228edd45aba113564de9d83a452307760d2f6c0070c1dca"
 PINS = {
@@ -233,6 +235,23 @@ def previous(archive, desktop, blueprint):
     return report, docs
 
 
+def _value_source(path):
+    original = blob(study.BASE, path)
+    current = checked(ROOT / path)
+    if path == MOVEMENT:
+        # I43 changed only the demo registration receipt, not fixed value 98.
+        old = b"demo_registration=asdict(registration),"
+        new = b"demo_registration=registration.record_v1(),"
+        require(
+            original.count(old) == 1
+            and original.replace(old, new) == blob(I43_MERGE, path) == current,
+            "VALUE_DRIFT",
+        )
+    else:
+        require(original == current, "VALUE_DRIFT")
+    return current.decode().splitlines()
+
+
 def inventory(rows):
     source = checked(ROOT / "docs/ops/specs/SLOT_FIXED_VALUE_AUDIT_I04_V1.md").decode()
     files = {}
@@ -251,9 +270,7 @@ def inventory(rows):
             "VALUE_ID",
         )
         if path not in files:
-            raw = checked(ROOT / path)
-            require(blob(study.BASE, path) == raw, "VALUE_DRIFT")
-            files[path] = raw.decode().splitlines()
+            files[path] = _value_source(path)
         text = files[path]
         require(text[int(pos) - 1].strip() == r["source"], "VALUE_LOCATION")
         result.append(

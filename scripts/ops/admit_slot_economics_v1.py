@@ -25,7 +25,13 @@ from scripts.ops.slot_economics_shadow_actions_v1 import ShadowActions
 from scripts.ops.slot_economics_execution_v1 import PaperExecutions, shadow_execution
 from scripts.ops.scheduled_test_slots_v1 import host
 from scripts.ops.scheduled_test_slots_v1.__main__ import checked_run, github
-from scripts.ops.scheduled_test_slots_v1.journal import DURATION, SURFACES, Journal, require
+from scripts.ops.scheduled_test_slots_v1.journal import (
+    DURATION,
+    SURFACES,
+    Journal,
+    require,
+    selection,
+)
 from src.ops.full_core_live_path_composition_root_v1.natural_enter_cross_session_outcome_closure_v1.retention_v1 import (
     exclusive_v1,
     immutable_json_v1,
@@ -464,10 +470,16 @@ def _source_jobs(run):
         deadline == run.created + 3600
         and DURATION == 7200
         and SURFACES == {1: "SHADOW", 2: "PAPER_EXCHANGE", 4: "SHADOW", 5: "PAPER_EXCHANGE"}
-        and set(jobs) == set(ROLES),
+        and set(ROLES) == set(SURFACES)
+        and set(jobs) in (set(ROLES), set(ROLES) | {3}),
         "B_SERIES_CHANGED",
     )
-    return jobs, deadline
+    # _snapshot verifies the four job identities and, for new runs, the frozen
+    # assignments in the same transaction. Key 3 is the plan, never a B job.
+    requested = selection(jobs[3]["requested"]) if 3 in jobs else ROLES
+    selected = {slot: jobs[slot] for slot in ROLES if slot in requested}
+    require(all(job["state"] != "NOT_REQUESTED" for job in selected.values()), "B_SERIES_CHANGED")
+    return selected, deadline
 
 
 def inspect_series(run_id, revision, *, publish=False):
@@ -489,6 +501,9 @@ def inspect_series(run_id, revision, *, publish=False):
     results = {}
     scopes = {}
     for slot in ROLES:
+        if slot not in jobs:
+            results[str(slot)] = dict(status="NOT_REQUESTED", admitted=False)
+            continue
         try:
             capital = None
             if slot == 1:
@@ -527,7 +542,7 @@ def inspect_series(run_id, revision, *, publish=False):
         run_id=run.id,
         authority="NONE",
         slots=results,
-        comparison=screen_series(ROLES, scopes),
+        comparison=screen_series(jobs, scopes),
     )
 
 

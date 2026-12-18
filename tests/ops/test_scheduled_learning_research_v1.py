@@ -6,6 +6,8 @@ from tests.ops import test_admit_scheduled_learning_v1 as inputs
 from tests.ops.test_admit_scheduled_learning_v1 import case as case
 from tests.learning.test_offline_ddo_research_cycle_v1 import native_research_fixture
 from scripts.ops import scheduled_learning_research_v1 as research
+from scripts.ops import scheduled_learning_economics_v1 as economics
+from scripts.ops import scheduled_double_play_study_v1 as turns
 from scripts.ops import admit_scheduled_learning_v1 as intake
 from src.experiments.canonical_experiment_identity_v1 import CanonicalCodeProvenanceV1
 
@@ -244,11 +246,120 @@ def test_research_poll_requires_admission_and_caches_only_verified_run(case, mon
         return [dict(status="WAITING_FOR_ADMISSION" if len(visited) <= 4 else "RESEARCH_VERIFIED")]
 
     monkeypatch.setattr(intake, "_slot", visit)
+    monkeypatch.setattr(economics, "supplement", lambda *args: dict(status="OFFLINE_VERIFIED"))
+    monkeypatch.setattr(
+        turns,
+        "supplement",
+        lambda *args: dict(status="DEVELOPMENT" if args[4] == 2 else "NO_MATCH"),
+    )
     done = set()
     for expected in [4, 8, 8]:
         intake.poll(run.sha, completed=done, research=True)
         assert len(visited) == expected
     assert visited == [1, 4, 2, 5] * 2 and done == {run.id}
+
+
+@pytest.mark.parametrize("failed", [1, 2, 4, 5])
+def test_serve_retries_only_unfinished_studies_and_rechecks_after_restart(
+    case, monkeypatch, failed
+):
+    from scripts.ops import paper_clock_feedback_v1, scheduled_rejection_feedback_v1
+
+    run = inputs.RUN
+    monkeypatch.setattr(intake, "_require_current_receiver", lambda rev: None)
+    monkeypatch.setattr(intake, "checked_run", lambda rid, rev: run)
+    items = {str(s): dict(inputs.sample(s), review_key="d" * 64) for s in intake.SURFACES}
+    items["3"] = dict(status="QUEUED", learning_export=False)
+    monkeypatch.setattr(
+        intake.review,
+        "prepare",
+        lambda *args: dict(available_run_ids=[run.id]) if len(args) == 3 else dict(slots=items),
+    )
+    monkeypatch.setattr(scheduled_rejection_feedback_v1, "supplement", lambda *args: None)
+    monkeypatch.setattr(paper_clock_feedback_v1, "supplement", lambda *args, **kw: None)
+    monkeypatch.setattr(intake, "_shadow_reviews", lambda *args: None)
+    visited, studies, comparisons = [], [], []
+
+    def verified(r, s, item, *, research):
+        assert r == run and research and s != 3
+        visited.append(s)
+        return [dict(status="RESEARCH_VERIFIED") for _ in range(2 if s in (2, 5) else 1)]
+
+    def measure(base, store, approval, r, s, item, rows):
+        studies.append(s)
+        if s == failed and studies.count(s) == 1:
+            raise ValueError("STUDY_SOURCE_NOT_READY")
+        return dict(status="OFFLINE_VERIFIED")
+
+    def compare(base, store, approval, r, s):
+        comparisons.append(s)
+        if s == failed and comparisons.count(s) == 1:
+            raise ValueError("TURN_BINDING")
+        return dict(status="DEVELOPMENT" if s == 2 else "NO_FROZEN_PLAN")
+
+    monkeypatch.setattr(intake, "_slot", verified)
+    monkeypatch.setattr(economics, "supplement", measure)
+    monkeypatch.setattr(turns, "supplement", compare)
+    done, progress = set(), {}
+
+    def tick():
+        return intake.poll(run.sha, completed=done, progress=progress, research=True)["runs"]
+
+    first = tick()[run.id]
+    key = str(failed)
+    assert not done and failed not in comparisons
+    assert all(
+        row["status"] == "RESEARCH_VERIFIED"
+        and row["economics_study"]["status"] == "UNAVAILABLE"
+        and "double_play_study" not in row
+        for row in first[key]
+    )
+    second = tick()[run.id]
+    assert not done and all(
+        r["economics_study"]["status"] == "OFFLINE_VERIFIED" for r in second[key]
+    )
+    expected = [1, 4, 2, 5, failed]
+    assert visited == studies == expected
+    if failed in (2, 5):
+        assert all(r["double_play_study"]["status"] == "UNAVAILABLE" for r in second[key])
+        tick()
+        expected.append(failed)
+        assert comparisons.count(failed) == 2 and not done
+    assert visited == studies == expected
+    # A pending sibling must not let a timed Shadow measurement expire.
+    with monkeypatch.context() as mp:
+        mp.setattr(intake, "_shadow_due", lambda work, slot: slot == 4)
+        tick()
+        expected.append(4)
+        assert visited == studies == expected and not done
+    # A changed sibling must invalidate its cached success, even in the same process.
+    changed = 4 if failed == 1 else 1
+    items[str(changed)]["initial_selection"] = "new-source"
+    items["3"]["status"] = "TESTNET_DIAGNOSTIC"
+    last = tick()[run.id]
+    assert visited == studies == expected + [changed]
+    assert last["3"] == [items["3"]] and done == {run.id} and not progress and not tick()
+    done.clear()
+    assert tick()[run.id] == last and done == {run.id}
+    assert visited == studies == expected + [changed, 1, 4, 2, 5]
+
+
+@pytest.mark.parametrize(
+    "slot,terminal", [("2", "DEVELOPMENT"), ("5", "NO_MATCH"), ("5", "SCORED")]
+)
+def test_each_paper_episode_must_have_both_studies(slot, terminal):
+    row = dict(status="RESEARCH_VERIFIED", economics_study=dict(status="OFFLINE_VERIFIED"))
+    valid = dict(row, double_play_study=dict(status=terminal))
+    assert intake._finished(slot, [valid, valid], research=True)
+    for incomplete in (
+        row,
+        dict(status="RESEARCH_VERIFIED"),
+        dict(valid, economics_study=dict(status="UNAVAILABLE")),
+        dict(valid, double_play_study=dict(status="UNKNOWN")),
+        dict(valid, double_play_study=dict(status="SCORED" if slot == "2" else "DEVELOPMENT")),
+        dict(valid, market_delivery=dict(status="WAIT_FOR_CAPTURE")),
+    ):
+        assert not intake._finished(slot, [valid, incomplete], research=True)
 
 
 def test_btc_admission_cannot_be_reused():

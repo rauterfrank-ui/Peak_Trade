@@ -107,7 +107,16 @@ liest das örtliche Prüfarchiv und die ursprünglichen regulären und
 wiederhergestellten Sitzungspakete. Aufruf im isolierten Checkout mit
 `./scripts/pt -B -m scripts.ops.verify_reality_gap_i23_v1 "$ARCHIV"`.
 Die Variable bezeichnet den Ordner des Prüfarchivs.
-Er vergleicht Anforderung, Kostenkonfiguration, Messbelege, Entscheidung,
+
+Seit I48 prüft I23 den Bezug der Prognose auf Schritt 11 und 13 und den
+Bezug des Vergleichs auf Schritt 12. Der [Archivleser](../../../scripts/ops/prepare_double_play_forecast_loop_v1.py)
+prüft den Originalvergleich und die gesondert gebundene Fassung mit dem
+[I29-Leser](HISTORICAL_LEARNING_I29_V1.md). Er berechnet das Versuchsgedächtnis
+aus den ursprünglichen Eingaben erneut und vergleicht den vollständigen
+Bericht. Für die Zuordnung der Paper-Fälle bleibt der Originalvergleich
+maßgeblich. Die sieben Quellbindungen werden weiterhin geprüft.
+
+I23 vergleicht Anforderung, Kostenkonfiguration, Messbelege, Entscheidung,
 [Originalantwort](../../../src/experiments/research_quote_evidence_v1.py),
 Speicher, Meta-Eingang, Suchergebnis und tatsächlich gemessenen dritten
 Versuch. Die öffentliche Antwort muss genau ein Buch des vorgesehenen
