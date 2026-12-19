@@ -975,14 +975,7 @@ def test_development_model_rechecks_binding_after_staging(tmp_path, monkeypatch)
     assert not list(session.glob(".prepared-*"))
 
 
-@pytest.mark.parametrize(
-    "target", ["control", "study", "read", "witness", "comparison", "replacement"]
-)
-@pytest.mark.parametrize("late", [False, True])
-def test_paper_publications_survive_until_poll_completion(tmp_path, monkeypatch, target, late):
-    from scripts.ops import paper_clock_feedback_v1 as clock
-    from tests.ops import test_scheduled_learning_economics_v1 as economics
-
+def _witnessed_series(tmp_path, monkeypatch):
     s = _series_fixture(tmp_path, monkeypatch)
     assert s.offer()["status"] == "BUFFERED" and s.buffer.persist_one() == "stored"
     observer = s.buffer.turn_observer
@@ -997,6 +990,18 @@ def test_paper_publications_survive_until_poll_completion(tmp_path, monkeypatch,
     monkeypatch.setattr(s.turn, "witness_times", times)
     observer.save(s.directory)
     s.clock.time = lambda: s.t + 400
+    return s
+
+
+@pytest.mark.parametrize(
+    "target", ["control", "study", "read", "witness", "comparison", "replacement", "binding"]
+)
+@pytest.mark.parametrize("late", [False, True])
+def test_paper_publications_survive_until_poll_completion(tmp_path, monkeypatch, target, late):
+    from scripts.ops import paper_clock_feedback_v1 as clock
+    from tests.ops import test_scheduled_learning_economics_v1 as economics
+
+    s = _witnessed_series(tmp_path, monkeypatch)
     a = economics.a
     run = study.Run(5, "a" * 40, s.t, 1)
     real_paper = study.supplement
@@ -1011,6 +1016,7 @@ def test_paper_publications_survive_until_poll_completion(tmp_path, monkeypatch,
         witness=s.directory / s.turn.WITNESS,
         comparison=comparison,
         replacement=comparison,
+        binding=study._binding_path(s.store, session.name),
     )
     slots["3"]["status"] = "TESTNET_DIAGNOSTIC"
 
@@ -1084,3 +1090,160 @@ def test_development_completion_requires_both_paper_files(tmp_path, monkeypatch,
     assert not a._verify_study(run, "2", rows, {session: receipt})
     assert rows[0]["double_play_study"]["status"] == "UNAVAILABLE"
     assert not a._finished("2", rows, research=True)
+
+
+@pytest.mark.parametrize("edge", ["study", "comparison", "readback"])
+@pytest.mark.parametrize("target", ["study", "read", "witness", "binding"])
+def test_first_paper_publication_pins_inputs_before_either_link(
+    tmp_path, monkeypatch, edge, target
+):
+    s = _witnessed_series(tmp_path, monkeypatch)
+    session = s.store / "scheduled-5-s5"
+    plan = session / study.NAME
+    comparison = session / study.COMPARISON
+    pin = study._binding_path(s.store, session.name)
+    files = dict(
+        study=plan,
+        read=s.directory / s.turn.READ,
+        witness=s.directory / s.turn.WITNESS,
+        binding=pin,
+    )
+    publish = study.publish_v1
+    lost = tmp_path / "lost"
+
+    def interrupt(path, body, **kwargs):
+        if path == plan:
+            bound = study.bridge._read(pin)
+            assert bound["study"] == study.digest_v1(body) and bound["decision"]
+        if path == comparison:
+            assert body["result"]["status"] == "CONSUMED"
+            assert study.bridge._read(pin)["decision"] == study.digest_v1(body)
+        if edge == "study" and path == plan and target != "study":
+            files[target].rename(lost)
+        if edge == "comparison" and path == comparison:
+            files[target].rename(lost)
+        publish(path, body, **kwargs)
+        if (edge == "readback" and path == comparison) or (
+            edge == "study" and path == plan and target == "study"
+        ):
+            files[target].rename(lost)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(study, "publish_v1", interrupt)
+        with pytest.raises(
+            ValueError, match="TURN_READ_CHANGED|UNBOUND_SOURCE_FILE|TURN_RECEIPT_CHANGED"
+        ):
+            s.call(5)
+    assert lost.is_file() and not files[target].exists()
+    assert comparison.exists() == (edge == "readback")
+    s.clock.time = lambda: s.t + 401
+    for _ in range(2):
+        with pytest.raises(ValueError, match="TURN_RECEIPT_CHANGED"):
+            s.call(5)
+        assert not files[target].exists() and comparison.exists() == (edge == "readback")
+
+
+@pytest.mark.parametrize("loss", ["control", "plan", "read", "witness", "pin", "comparison"])
+def test_cold_paper_replay_never_replaces_publications(tmp_path, monkeypatch, loss):
+    s = _witnessed_series(tmp_path, monkeypatch)
+    session = s.store / "scheduled-5-s5"
+    plan = session / study.NAME
+    comparison = session / study.COMPARISON
+    pin = study._binding_path(s.store, session.name)
+    original = s.call(5)
+    assert original["status"] == "CONSUMED"
+    files = dict(
+        plan=plan,
+        read=s.directory / s.turn.READ,
+        witness=s.directory / s.turn.WITNESS,
+        pin=pin,
+        comparison=comparison,
+    )
+    if loss != "control":
+        comparison.unlink()
+        if loss != "comparison":
+            files[loss].unlink()
+        if loss == "pin":
+            plan.unlink()
+    before = {p: p.stat().st_ctime_ns for p in files.values() if p.exists()}
+    s.clock.time = lambda: s.t + 500
+    monkeypatch.setattr(study, "publish_v1", lambda *a, **kw: pytest.fail("cold replay wrote"))
+    if loss == "control":
+        assert s.call(5) == original
+    else:
+        with pytest.raises(ValueError, match="TURN_RECEIPT_CHANGED"):
+            s.call(5)
+    assert before == {p: p.stat().st_ctime_ns for p in files.values() if p.exists()}
+
+
+@pytest.mark.parametrize("target", [study.NAME, study.turn.MODEL, "binding"])
+def test_lost_development_cannot_be_refrozen_or_ignored(tmp_path, monkeypatch, target):
+    s = _series_fixture(tmp_path, monkeypatch)
+    session = s.store / "scheduled-2-s2"
+    path = study._binding_path(s.store, session.name) if target == "binding" else session / target
+    path.unlink()
+    s.clock.time = lambda: s.t + 400
+    for slot in (2, 5):
+        with pytest.raises(ValueError, match="TURN_RECEIPT_CHANGED|TURN_NET_CHANGED"):
+            s.call(slot)
+        assert not path.exists()
+    assert not (s.store / "scheduled-5-s5" / study.NAME).exists()
+
+
+@pytest.mark.parametrize("change", ["freeze", "read", "binding", "attempt_type"])
+def test_cold_paper_replay_rejects_resealed_outputs(tmp_path, monkeypatch, change):
+    s = _witnessed_series(tmp_path, monkeypatch)
+    assert s.call(5)["status"] == "CONSUMED"
+    session = s.store / "scheduled-5-s5"
+    plan = session / study.NAME
+    comparison = session / study.COMPARISON
+    pin = study._binding_path(s.store, session.name)
+
+    def replace_packet(path, body):
+        path.unlink()
+        study.publish_v1(path, body)
+
+    s.clock.time = lambda: s.t + 401
+    result = study.bridge._read(comparison)
+    if change == "attempt_type":
+        record = study.bridge._read(plan)
+        assert record["batch"]["attempt"] == 1
+        record["batch"]["attempt"] = True
+        replace_packet(plan, record)
+    elif change == "freeze":
+        record = dict(study.bridge._read(plan), frozen_at=s.clock.time())
+        replace_packet(plan, record)
+        replace_packet(comparison, dict(result, study=study.digest_v1(record)))
+    elif change == "read":
+        (s.directory / s.turn.READ).unlink()
+        replace_packet(comparison, dict(result, receipt=None, result=dict(status="MISSING_READ")))
+    else:
+        replace_packet(pin, dict(study.bridge._read(pin), prior=None))
+    with pytest.raises(ValueError, match="TURN_RECEIPT_CHANGED"):
+        s.call(5)
+
+
+def test_receipt_must_still_match_its_commitment_before_first_study(tmp_path, monkeypatch):
+    s = _witnessed_series(tmp_path, monkeypatch)
+    session = s.store / "scheduled-5-s5"
+    pin = study._binding_path(s.store, session.name)
+    read = s.directory / s.turn.READ
+    publish = study.publish_v1
+
+    def change_after_binding(path, body, **kwargs):
+        publish(path, body, **kwargs)
+        if path == pin:
+            receipt = study.bridge._read(read)
+            packet = receipt["packet"]
+            deadline = packet["funding_deadline"]
+            packet["funding_deadline"] = (
+                int(deadline) if isinstance(deadline, float) else float(deadline)
+            )
+            assert packet["funding_deadline"] == deadline
+            read.unlink()
+            publish(read, receipt)
+
+    monkeypatch.setattr(study, "publish_v1", change_after_binding)
+    with pytest.raises(ValueError, match="TURN_READ_CHANGED"):
+        s.call(5)
+    assert pin.exists() and not (session / study.NAME).exists()
