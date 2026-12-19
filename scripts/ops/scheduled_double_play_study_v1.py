@@ -23,8 +23,7 @@ NAME = "double-play-study-v1.json"
 
 @accounting_decimal_context_v1()
 def _batch(base, store, run, slot):
-    path = store / run.session(slot) / bridge.NAME
-    original = bridge._read(path)
+    original = bridge._bound_study(store, run.session(slot))
     a = original["batch"]
     require(
         original["schema"] == "scheduled_economics_study.v1"
@@ -38,6 +37,17 @@ def _batch(base, store, run, slot):
         and 1 <= a["attempt"] <= run.attempt,
         "TURN_ADMISSION",
     )
+    cutoff = original["frozen_at"] if slot == 2 else run.created
+    prior = bridge._published_history(store, run, slot, cutoff)
+    pins = bridge._pins(prior)
+    if slot == 2:
+        require(original["previous"] == pins, "TURN_A_HISTORY")
+    else:
+        require(
+            original["frozen_plan"] == (pins[-1] if pins else None)
+            and (not prior or prior[-1]["previous"] == pins[:-1]),
+            "TURN_A_HISTORY",
+        )
     replay = Run(run.id, run.sha, run.created, a["attempt"])
     require(
         digest_v1(a) == digest_v1(bridge._batch(store, replay, slot, a["keys"])), "TURN_A_CHANGED"

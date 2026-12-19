@@ -287,16 +287,22 @@ def test_late_rule_link_cannot_validate_even_on_retry(offline, monkeypatch, lane
         assert not (offline.store / f"scheduled-2-s{slot}" / bridge.NAME).exists()
 
 
-def test_restored_development_directory_blocks_previous_validation(offline):
+@pytest.mark.parametrize("binding", [False, True])
+def test_restored_development_directory_blocks_previous_validation(offline, binding):
     created = int(time.time()) - 200
     offline.visit(1, 2, [fee("20", "0.02")], created=created)
-    session = offline.store / "scheduled-1-s2"
+    path = (
+        bridge._binding_path(offline.store, "scheduled-1-s2")
+        if binding
+        else offline.store / "scheduled-1-s2" / bridge.NAME
+    )
+    session = path.parent
     time.sleep(0.01)
     cutoff = time.time()
     previous = offline.visit(2, 5, [fee("20", "0.02")], created=cutoff)
     assert previous["scores"][0]["status"] == "FEE_REPLAY"
     session.rename(offline.store / "away").rename(session)
-    assert (session / bridge.NAME).stat().st_ctime < cutoff < session.stat().st_ctime
+    assert path.stat().st_ctime < cutoff < session.stat().st_ctime
     with pytest.raises(ValueError, match="STUDY_PUBLICATION_CLOCK"):
         offline.visit(2, 5, [fee("20", "0.02")], created=cutoff)
     assert a.read_v1(offline.store / "scheduled-2-s5" / bridge.NAME) == previous
@@ -469,3 +475,104 @@ def test_unfinished_shadow_keeps_receipt_through_blocked_retry(offline, monkeypa
     bridge.publish_v1(path, original)
     assert poll()["economics_study"]["status"] == "OFFLINE_VERIFIED"
     assert done == {run.id} and not progress
+
+
+@pytest.mark.parametrize("slot", [1, 4, 2, 5])
+@pytest.mark.parametrize("change", ["lost", "replaced", "both", "prior", "rule"])
+def test_cold_poll_cannot_rebind_study_or_prior(offline, monkeypatch, slot, change):
+    lane = study.DEVELOPMENT[slot]
+    labels = age(1, 1) if lane == 1 else [fee("20", "0.02")]
+    offline.visit(1, lane, labels)
+    original = offline.visit(2, slot, labels)
+    run = Run(2, "a" * 40, original["batch"]["created"], 2)
+    path = offline.store / run.session(slot) / bridge.NAME
+    prior = offline.store / f"scheduled-1-s{lane}" / bridge.NAME
+
+    def restart():
+        poll, slots, progress, done = _pending_poll(offline, monkeypatch, run, slot)
+        slots["3"]["status"] = "TESTNET_DIAGNOSTIC"
+        return poll(), done
+
+    row, done = restart()
+    assert done == {run.id} and row["economics_study"]["status"] == "OFFLINE_VERIFIED"
+    if change != "prior":
+        path.unlink()
+    if change == "replaced":
+        bridge.publish_v1(path, dict(original, frozen_at=original["frozen_at"] - 1))
+    if change == "rule":
+        field = dict(previous=[]) if slot == lane else dict(frozen_plan=None)
+        bridge.publish_v1(path, dict(original, **field))
+    if change in ("prior", "both"):
+        prior.unlink()
+    before = path.read_bytes() if path.exists() else None
+    for _ in range(2):
+        row, done = restart()
+        assert not done and row["status"] == "RESEARCH_VERIFIED"
+        assert row["economics_study"]["status"] == "UNAVAILABLE"
+        assert "double_play_study" not in row
+        assert (path.read_bytes() if path.exists() else None) == before
+
+
+@pytest.mark.parametrize("slot", [1, 4, 2, 5])
+def test_first_use_cannot_silently_drop_missing_development(offline, slot):
+    lane = study.DEVELOPMENT[slot]
+    labels = age(1, 1) if lane == 1 else [fee("20", "0.02")]
+    offline.visit(1, lane, labels)
+    (offline.store / f"scheduled-1-s{lane}" / bridge.NAME).unlink()
+    with pytest.raises(ValueError, match="STUDY_HISTORY_CHANGED"):
+        offline.visit(2, slot, labels)
+    assert not (offline.store / f"scheduled-2-s{slot}" / bridge.NAME).exists()
+
+
+@pytest.mark.parametrize("change", ["legacy", "empty", "redirect", "linked", "revision", "late"])
+def test_binding_cannot_be_rebuilt_or_hide_prior(offline, change):
+    original = offline.visit(1, 1, age(1, 1))
+    session = original["batch"]["session"]
+    path = offline.store / session / bridge.NAME
+    pin = bridge._binding_path(offline.store, session)
+    backup = offline.store / "backup"
+    pin.rename(backup)
+    if change == "legacy":
+        pin.parent.rmdir()
+    elif change == "empty":
+        path.unlink()
+    elif change == "redirect":
+        pin.symlink_to(backup)
+    elif change == "linked":
+        pin.hardlink_to(backup)
+    else:
+        binding = bridge._read(backup)
+        if change == "revision":
+            binding["revision"] = "b" * 40
+        else:
+            binding["frozen_at"] += 500
+        bridge.publish_v1(pin, binding)
+    for rid, slot in ((1, 1), (2, 4)):
+        with pytest.raises(ValueError, match="STUDY_|UNBOUND_SOURCE_FILE|N1_TEST_WRITE_ALIAS"):
+            offline.visit(rid, slot, age(1, 1))
+    assert not (offline.store / "scheduled-2-s4" / bridge.NAME).exists()
+    assert (bridge._read(path) if path.exists() else None) == (
+        None if change == "empty" else original
+    )
+    if change in ("legacy", "empty"):
+        assert not pin.exists()
+
+
+def test_interrupted_publication_never_chooses_another_freeze(offline, monkeypatch):
+    path = offline.store / "scheduled-1-s1" / bridge.NAME
+    pin = bridge._binding_path(offline.store, path.parent.name)
+    publish = bridge.publish_v1
+
+    def stop(target, record):
+        if target == path:
+            raise OSError("interrupted")
+        publish(target, record)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(bridge, "publish_v1", stop)
+        with pytest.raises(OSError, match="interrupted"):
+            offline.visit(1, 1, age(1, 1))
+    before = pin.read_bytes()
+    with pytest.raises(ValueError, match="STUDY_RECEIPT_CHANGED"):
+        offline.visit(1, 1, age(1, 1), now=190)
+    assert pin.read_bytes() == before and not path.exists()

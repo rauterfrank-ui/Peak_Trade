@@ -311,17 +311,23 @@ def _series_fixture(tmp_path, monkeypatch):
             b_projection=projection,
         )
         batches[slot] = a
-        study.publish_v1(
-            store / name / study.bridge.NAME,
-            dict(
-                schema="scheduled_economics_study.v1",
-                action="HOLD",
-                authority="NONE",
-                productive_apply_authorized=False,
-                batch=a,
-                frozen_at=offset + 330,
-            ),
+        record = dict(
+            schema="scheduled_economics_study.v1",
+            action="HOLD",
+            authority="NONE",
+            productive_apply_authorized=False,
+            independent_quality_proven=False,
+            role=study.bridge.b.ROLES[slot],
+            batch=a,
+            frozen_at=offset + 330,
         )
+        if slot == 2:
+            record["previous"] = []
+            prior = dict(session=name, digest=study.digest_v1(record))
+        else:
+            record["frozen_plan"] = prior
+        study.publish_v1(study.bridge._binding_path(store, name), study.bridge._binding(record))
+        study.publish_v1(store / name / study.bridge.NAME, record)
 
     def capture(root, p, *, switches_out):
         points, switches = captures[p["identity"]["slot"]]
@@ -888,3 +894,14 @@ def test_store_publication_requires_one_pre_cutoff_directory_clock(tmp_path, mon
     (store / "other-session").mkdir()
     with pytest.raises(ValueError, match="CLOCK"):
         check(path, body, after, "CLOCK")
+
+
+@pytest.mark.parametrize("session", ["scheduled-2-s2", "scheduled-5-s5"])
+def test_direct_paper_reader_requires_economic_binding(tmp_path, monkeypatch, session):
+    s = _series_fixture(tmp_path, monkeypatch)
+    s.clock.time = lambda: s.t + 400
+    pin = study.bridge._binding_path(s.store, session)
+    pin.unlink()
+    with pytest.raises(ValueError, match="STUDY_(BINDING_MISSING|RECEIPT_CHANGED)"):
+        s.call(5)
+    assert not (s.store / "scheduled-5-s5" / study.NAME).exists()
