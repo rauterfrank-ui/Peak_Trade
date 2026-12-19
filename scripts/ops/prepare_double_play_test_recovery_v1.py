@@ -38,6 +38,7 @@ I45_ECONOMICS = "ca070f9d04ceb518ce807f799fda3bbbdc3530709cec4ec3dcc2e59cf37439c
 
 I62_ECONOMICS = "7e53bc4bc678f4d5f60103421ff5b36dae3dae4b8cb8ad2241eb1eec6d468196"
 I64_ECONOMICS = "01e2bd333293bc497a3110dfa403478047fbf3cbed6bb1524d802da950cacc2b"
+I66_ECONOMICS = "322b371a4d50e330f7c2299a6d273d5ba0a565903f716d2621d6c2fb65e8032d"
 
 
 def _plan_sources():
@@ -53,6 +54,7 @@ def _plan_sources():
             (forecast_loop.PLAN_ACCOUNTING, I45_ECONOMICS),
             (forecast_loop.I62_ACCOUNTING, I62_ECONOMICS),
             (forecast_loop.I62_ACCOUNTING, I64_ECONOMICS),
+            (forecast_loop.I62_ACCOUNTING, I66_ECONOMICS),
         ),
         "PLAN_SOURCE",
     )

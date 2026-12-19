@@ -260,9 +260,7 @@ def test_research_poll_requires_admission_and_caches_only_verified_run(case, mon
 
 
 @pytest.mark.parametrize("failed", [1, 2, 4, 5])
-def test_serve_retries_only_unfinished_studies_and_rechecks_after_restart(
-    case, monkeypatch, failed
-):
+def test_serve_reuses_research_but_rechecks_studies_before_completion(case, monkeypatch, failed):
     from scripts.ops import paper_clock_feedback_v1, scheduled_rejection_feedback_v1
 
     run = inputs.RUN
@@ -285,7 +283,7 @@ def test_serve_retries_only_unfinished_studies_and_rechecks_after_restart(
         visited.append(s)
         return [dict(status="RESEARCH_VERIFIED") for _ in range(2 if s in (2, 5) else 1)]
 
-    def measure(base, store, approval, r, s, item, rows):
+    def measure(base, store, approval, r, s, item, rows, receipt):
         studies.append(s)
         if s == failed and studies.count(s) == 1:
             raise ValueError("STUDY_SOURCE_NOT_READY")
@@ -319,29 +317,34 @@ def test_serve_retries_only_unfinished_studies_and_rechecks_after_restart(
         r["economics_study"]["status"] == "OFFLINE_VERIFIED" for r in second[key]
     )
     expected = [1, 4, 2, 5, failed]
-    assert visited == studies == expected
+    assert visited == expected
     if failed in (2, 5):
         assert all(r["double_play_study"]["status"] == "UNAVAILABLE" for r in second[key])
         tick()
         expected.append(failed)
         assert comparisons.count(failed) == 2 and not done
-    assert visited == studies == expected
+    assert visited == expected
+    rounds = 3 if failed in (2, 5) else 2
+    assert studies == [1, 4, 2, 5] * rounds
     # A pending sibling must not let a timed Shadow measurement expire.
     with monkeypatch.context() as mp:
         mp.setattr(intake, "_shadow_due", lambda work, slot: slot == 4)
         tick()
         expected.append(4)
-        assert visited == studies == expected and not done
+        assert visited == expected and not done
+        assert studies == [1, 4, 2, 5] * (rounds + 1)
     # A changed sibling must invalidate its cached success, even in the same process.
     changed = 4 if failed == 1 else 1
     items[str(changed)]["initial_selection"] = "new-source"
     items["3"]["status"] = "TESTNET_DIAGNOSTIC"
     last = tick()[run.id]
-    assert visited == studies == expected + [changed]
+    assert visited == expected + [changed]
+    assert studies == [1, 4, 2, 5] * (rounds + 2)
     assert last["3"] == [items["3"]] and done == {run.id} and not progress and not tick()
     done.clear()
     assert tick()[run.id] == last and done == {run.id}
-    assert visited == studies == expected + [changed, 1, 4, 2, 5]
+    assert visited == expected + [changed, 1, 4, 2, 5]
+    assert studies == [1, 4, 2, 5] * (rounds + 3)
 
 
 @pytest.mark.parametrize(

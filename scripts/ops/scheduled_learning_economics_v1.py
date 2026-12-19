@@ -207,7 +207,7 @@ def _result(batch, prior):
     )
 
 
-def supplement(base, store, approval, run, slot, report, results):
+def supplement(base, store, approval, run, slot, report, results, receipt=None):
     _paths(base, store, approval)
     items = report["episodes"] if slot in (2, 5) else [report]
     require(
@@ -224,6 +224,14 @@ def supplement(base, store, approval, run, slot, report, results):
     with b.exclusive_v1(lock):
         _paths(base, store, approval)
         existing = _read(path) if path.exists() else None
+        # Cached research rows may be reused, but their economic verdict
+        # must still refer to the exact receipt and replay its inputs.
+        previous = receipt.get("digest") if receipt is not None else None
+        if previous is not None:
+            require(
+                existing is not None and previous == digest_v1(existing),
+                "STUDY_RECEIPT_CHANGED",
+            )
         batch = _batch(store, run, slot, [r["review_key"] for r in items], results)
         if existing:
             # Scheduler retries do not create a new case or change the original freeze.
@@ -248,8 +256,13 @@ def supplement(base, store, approval, run, slot, report, results):
             **result,
         )
         _paths(base, store, approval)
-        publish_v1(path, record)
+        if previous is None:
+            publish_v1(path, record)
+        else:
+            require(previous == digest_v1(record), "STUDY_REPLAY_CHANGED")
         require(_read(path) == record, "STUDY_READBACK")
+        if receipt is not None:
+            receipt["digest"] = digest_v1(record)
     summary = dict(status="OFFLINE_VERIFIED", role=record["role"], cases=len(items))
     if slot in (1, 2):
         summary["models"] = len(result["models"])

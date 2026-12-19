@@ -300,3 +300,91 @@ def test_restored_development_directory_blocks_previous_validation(offline):
     with pytest.raises(ValueError, match="STUDY_PUBLICATION_CLOCK"):
         offline.visit(2, 5, [fee("20", "0.02")], created=cutoff)
     assert a.read_v1(offline.store / "scheduled-2-s5" / bridge.NAME) == previous
+
+
+@pytest.mark.parametrize("lane,slot", [(1, 1), (1, 4), (2, 5)])
+def test_store_return_invalidates_prior_but_other_sessions_do_not(offline, lane, slot):
+    labels = age(1, 1) if lane == 1 else [fee("20", "0.02")]
+    offline.visit(1, lane, labels, created=int(time.time()) - 200)
+    time.sleep(0.01)
+    cutoff = time.time()
+    store = offline.store
+    time.sleep(0.01)
+    (store / "scheduled-99-s5").mkdir()
+    previous = offline.visit(2, slot, labels, created=cutoff)
+    assert offline.visit(2, slot, labels, created=cutoff) == previous
+    store.rename(store.with_name("away")).rename(store)
+    for _ in range(2):
+        with pytest.raises(ValueError, match="STUDY_PUBLICATION_CLOCK"):
+            offline.visit(2, slot, labels, created=cutoff)
+    assert a.read_v1(store / f"scheduled-2-s{slot}" / bridge.NAME) == previous
+
+
+@pytest.mark.parametrize(
+    "change", ["store", "session", "missing", "extra", "receipt", "replaced", "batch"]
+)
+def test_pending_sibling_revalidates_economics_before_completion(offline, monkeypatch, change):
+    from scripts.ops import paper_clock_feedback_v1, scheduled_double_play_study_v1
+    from scripts.ops import scheduled_rejection_feedback_v1
+
+    labels = [fee("20", "0.02")]
+    offline.visit(1, 2, labels, created=int(time.time()) - 200)
+    time.sleep(0.01)
+    run = Run(2, "a" * 40, time.time(), 1)
+    store = offline.store
+    slots = {key: dict(status="NOT_REQUESTED") for key in "124"}
+    slots["5"] = dict(status="CLOSED_EPISODES_FOR_REVIEW", episodes=[dict(review_key="0")])
+    slots["3"] = dict(status="QUEUED")
+    monkeypatch.setattr(a, "BASE", bridge.b.SOURCE)
+    monkeypatch.setattr(a, "STORE", store)
+    monkeypatch.setattr(a, "_require_current_receiver", lambda rev: None)
+    monkeypatch.setattr(a, "checked_run", lambda *args: run)
+    monkeypatch.setattr(
+        a.review, "prepare", lambda *args: dict(available_run_ids=[run.id], slots=slots)
+    )
+    monkeypatch.setattr(a, "_slot", lambda *args, **kw: [dict(status="RESEARCH_VERIFIED")])
+    monkeypatch.setattr(scheduled_rejection_feedback_v1, "supplement", lambda *args: None)
+    monkeypatch.setattr(paper_clock_feedback_v1, "supplement", lambda *args, **kw: None)
+    monkeypatch.setattr(
+        scheduled_double_play_study_v1, "supplement", lambda *args: dict(status="NO_FROZEN_PLAN")
+    )
+    progress, done = {}, set()
+
+    def poll():
+        report = a.poll(run.sha, research=True, completed=done, progress=progress)
+        return report["runs"][run.id]["5"][0]
+
+    previous = offline.visit(2, 5, labels, created=run.created)
+    first = poll()
+    assert first["economics_study"]["scores"] == ["FEE_REPLAY"]
+    assert "digest" not in first["economics_study"]
+    assert progress[run.id]["5"][2]["digest"] == bridge.digest_v1(previous)
+    assert poll() == first and "5" in progress[run.id]
+    prior = store / "scheduled-1-s2"
+    receipt = store / run.session(5) / bridge.NAME
+    time.sleep(0.01)
+    if change in ("store", "session"):
+        target = store if change == "store" else prior
+        target.rename(target.with_name("away")).rename(target)
+    elif change == "missing":
+        (prior / bridge.NAME).unlink()
+    elif change == "extra":
+        (prior / "extra").touch()
+    elif change in ("receipt", "replaced"):
+        receipt.unlink()
+        if change == "replaced":
+            previous = dict(previous, frozen_at=previous["frozen_at"] - 1)
+            bridge.publish_v1(receipt, previous)
+    else:
+        offline.batches[prior.name]["rows"][0]["source"] = "changed"
+    slots["3"]["status"] = "TESTNET_DIAGNOSTIC"
+    result = poll()
+    assert result["economics_study"]["status"] == "UNAVAILABLE"
+    if change in ("receipt", "replaced"):
+        assert result["economics_study"]["reason"] == "STUDY_RECEIPT_CHANGED"
+    assert "double_play_study" not in result and not done and "5" not in progress[run.id]
+    assert first["economics_study"]["status"] == "OFFLINE_VERIFIED"
+    if change == "receipt":
+        assert not receipt.exists()
+    else:
+        assert a.read_v1(receipt) == previous

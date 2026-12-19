@@ -570,6 +570,7 @@ def _series(revision, run_id, *, research=False, progress=None):
     report = review.prepare(BASE, revision, APPROVAL, run)
     slots = {}
     reused = set()
+    receipts = {}
     for slot in (1, 4, 2, 5):
         try:
             key = str(slot)
@@ -579,7 +580,7 @@ def _series(revision, run_id, *, research=False, progress=None):
             # Always re-read the receiver. Reuse only finished siblings of this
             # exact attempt, plan and source review while another slot is pending.
             if research and progress is not None and key in progress:
-                binding, rows = progress.pop(key)
+                binding, rows, receipt = progress.pop(key)
                 if binding == (run, report.get("assignments"), item) and not (
                     slot in (1, 4)
                     and rows[0]["status"] == "RESEARCH_VERIFIED"
@@ -588,6 +589,7 @@ def _series(revision, run_id, *, research=False, progress=None):
                     )
                 ):
                     slots[key] = rows
+                    receipts[key] = receipt
                     reused.add(key)
                     continue
             slots[key] = _slot(run, slot, item, research=research)
@@ -595,11 +597,9 @@ def _series(revision, run_id, *, research=False, progress=None):
             slots[str(slot)] = [dict(status="BLOCKED", reason=host.reason(exc))]
     if research:
         for key, results in slots.items():
-            if key in reused:
-                continue
             # A hypothetical comparison has no admission or fill prerequisite.
             # Preserve the original slot status and all native handoff gates.
-            if results:
+            if results and key not in reused:
                 try:
                     from scripts.ops.scheduled_rejection_feedback_v1 import supplement as rejected
 
@@ -614,12 +614,21 @@ def _series(revision, run_id, *, research=False, progress=None):
                 from scripts.ops.scheduled_learning_economics_v1 import supplement
 
                 summary = supplement(
-                    BASE, STORE, APPROVAL, run, int(key), report["slots"][key], results
+                    BASE,
+                    STORE,
+                    APPROVAL,
+                    run,
+                    int(key),
+                    report["slots"][key],
+                    results,
+                    receipts.setdefault(key, {}) if progress is not None else None,
                 )
             except Exception as exc:
                 summary = dict(status="UNAVAILABLE", reason=host.reason(exc))
             for result in results:
                 result["economics_study"] = summary
+                # A cached Paper comparison depends on the freshly checked study.
+                result.pop("double_play_study", None)
             if int(key) in (2, 5) and summary["status"] == "OFFLINE_VERIFIED":
                 try:
                     from scripts.ops.scheduled_double_play_study_v1 import supplement as turns
@@ -629,7 +638,7 @@ def _series(revision, run_id, *, research=False, progress=None):
                     comparison = dict(status="UNAVAILABLE", reason=host.reason(exc))
                 for result in results:
                     result["double_play_study"] = comparison
-            elif int(key) in (1, 4):
+            elif int(key) in (1, 4) and key not in reused:
                 _shadow_reviews(run, int(key), report["slots"][key], results[0])
         if "1" in reused and "4" not in reused:
             slots["1"][0].pop("rank_comparison", None)
@@ -671,7 +680,9 @@ def _series(revision, run_id, *, research=False, progress=None):
         for key, rows in slots.items():
             if _finished(key, rows, research=True):
                 binding = (run, report.get("assignments"), report["slots"][key])
-                progress[key] = deepcopy((binding, rows))
+                # Pin the receipt privately. Its freeze time is specific to
+                # this run and must not affect independent report comparisons.
+                progress[key] = deepcopy((binding, rows, receipts.get(key, {})))
     # Append only after every A/B consumer, including both optional comparisons.
     for key, entry in report["slots"].items():
         if key == "3" or entry.get("status") == "NOT_REQUESTED":
