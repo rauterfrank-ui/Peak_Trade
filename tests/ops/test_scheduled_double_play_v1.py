@@ -9,6 +9,8 @@ from scripts.ops import scheduled_double_play_study_v1 as study
 from src.experiments import scheduled_double_play_v1 as dp
 from src.ops.bounded_peaktrade_system_composition_v1.paper_market_liquidity_v1 import PaperBookV1
 
+pytestmark = pytest.mark.usefixtures("n1_path_reservation")
+
 
 def point(n, mid, *, episode="open", old=1, target=-1, switch=False):
     book = PaperBookV1(bids=((D(mid) - 1, D(50)),), asks=((D(mid) + 1, D(50)),))
