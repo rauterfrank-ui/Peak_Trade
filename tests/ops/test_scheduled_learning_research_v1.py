@@ -246,7 +246,15 @@ def test_research_poll_requires_admission_and_caches_only_verified_run(case, mon
         return [dict(status="WAITING_FOR_ADMISSION" if len(visited) <= 4 else "RESEARCH_VERIFIED")]
 
     monkeypatch.setattr(intake, "_slot", visit)
-    monkeypatch.setattr(economics, "supplement", lambda *args: dict(status="OFFLINE_VERIFIED"))
+
+    def measure(*args):
+        args[-1]["digest"] = "mock"
+        return dict(status="OFFLINE_VERIFIED")
+
+    monkeypatch.setattr(economics, "supplement", measure)
+    monkeypatch.setattr(economics, "_paths", lambda *args: None)
+    monkeypatch.setattr(economics, "verify_receipt", lambda *args: None)
+    monkeypatch.setattr(economics, "check_snapshot", lambda *args: None)
     monkeypatch.setattr(
         turns,
         "supplement",
@@ -284,12 +292,17 @@ def test_serve_reuses_research_but_rechecks_studies_before_completion(case, monk
         return [dict(status="RESEARCH_VERIFIED") for _ in range(2 if s in (2, 5) else 1)]
 
     def measure(base, store, approval, r, s, item, rows, receipt):
+        receipt["digest"] = "mock"
         studies.append(s)
         if s == failed and studies.count(s) == 1:
             raise ValueError("STUDY_SOURCE_NOT_READY")
         return dict(status="OFFLINE_VERIFIED")
 
-    def compare(base, store, approval, r, s):
+    monkeypatch.setattr(economics, "_paths", lambda *args: None)
+    monkeypatch.setattr(economics, "verify_receipt", lambda *args: None)
+    monkeypatch.setattr(economics, "check_snapshot", lambda *args: None)
+
+    def compare(base, store, approval, r, s, admission, completion):
         comparisons.append(s)
         if s == failed and comparisons.count(s) == 1:
             raise ValueError("TURN_BINDING")

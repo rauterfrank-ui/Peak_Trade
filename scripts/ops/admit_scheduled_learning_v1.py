@@ -565,6 +565,32 @@ def _finished(key, rows, *, research):
     return True
 
 
+def _verify_study(run, key, rows, receipts):
+    if not rows or rows[0].get("economics_study", {}).get("status") != "OFFLINE_VERIFIED":
+        return True
+    try:
+        from scripts.ops import scheduled_learning_economics_v1 as economics
+
+        slot = int(key)
+        economics._paths(BASE, STORE, APPROVAL)
+        receipt = receipts[run.session(slot)]
+        economics.verify_receipt(STORE, run, slot, receipt["digest"])
+        economics.check_snapshot(receipt.get("economics"), "STUDY_RECEIPT_CHANGED")
+    except Exception as exc:
+        for row in rows:
+            row["economics_study"] = dict(status="UNAVAILABLE", reason=host.reason(exc))
+            row.pop("double_play_study", None)
+        return False
+    if slot in (2, 5) and rows[0].get("double_play_study", {}).get("status") != "UNAVAILABLE":
+        try:
+            economics.check_snapshot(receipt.get("paper"), "TURN_RECEIPT_CHANGED")
+        except Exception as exc:
+            for row in rows:
+                row["double_play_study"] = dict(status="UNAVAILABLE", reason=host.reason(exc))
+            return False
+    return True
+
+
 def _series(revision, run_id, *, research=False, progress=None):
     run = checked_run(run_id, revision)
     report = review.prepare(BASE, revision, APPROVAL, run)
@@ -572,11 +598,11 @@ def _series(revision, run_id, *, research=False, progress=None):
     reused = set()
     # A study belongs to the session, even across scheduler retries. Its digest
     # must outlive rejected replays, unfinished rows and due Shadow reviews.
-    receipts = progress.setdefault("receipts", {}) if research and progress is not None else None
+    receipts = progress.setdefault("receipts", {}) if research and progress is not None else {}
     for slot in (1, 4, 2, 5):
         try:
             key = str(slot)
-            cached = progress.pop(key, None) if receipts is not None else None
+            cached = progress.pop(key, None) if research and progress is not None else None
             item = report["slots"][key]
             if item.get("status") == "NOT_REQUESTED":
                 continue
@@ -623,9 +649,7 @@ def _series(revision, run_id, *, research=False, progress=None):
                     int(key),
                     report["slots"][key],
                     results,
-                    receipts.setdefault(run.session(int(key)), {})
-                    if receipts is not None
-                    else None,
+                    receipts.setdefault(run.session(int(key)), {}),
                 )
             except Exception as exc:
                 summary = dict(status="UNAVAILABLE", reason=host.reason(exc))
@@ -637,7 +661,15 @@ def _series(revision, run_id, *, research=False, progress=None):
                 try:
                     from scripts.ops.scheduled_double_play_study_v1 import supplement as turns
 
-                    comparison = turns(BASE, STORE, APPROVAL, run, int(key))
+                    comparison = turns(
+                        BASE,
+                        STORE,
+                        APPROVAL,
+                        run,
+                        int(key),
+                        receipts[run.session(int(key))]["digest"],
+                        receipts[run.session(int(key))],
+                    )
                 except Exception as exc:
                     comparison = dict(status="UNAVAILABLE", reason=host.reason(exc))
                 for result in results:
@@ -679,9 +711,12 @@ def _series(revision, run_id, *, research=False, progress=None):
             feedback = dict(status="UNAVAILABLE", reason=host.reason(exc))
         if feedback:
             slots[str(slot)][0]["market_delivery"] = feedback
-    if research and progress is not None:
+    if research:
+        # A later sibling, Shadow review or clock diagnostic may outlive the receipt.
         for key, rows in slots.items():
-            if _finished(key, rows, research=True):
+            if not _verify_study(run, key, rows, receipts):
+                continue
+            if progress is not None and _finished(key, rows, research=True):
                 binding = (run, report.get("assignments"), report["slots"][key])
                 progress[key] = deepcopy((binding, rows))
     # Append only after every A/B consumer, including both optional comparisons.
@@ -746,6 +781,27 @@ def _late_shadow_reviews(revision, run_id):
             yield str(slot), [dict(status="UNAVAILABLE", reason=host.reason(exc))]
 
 
+def _confirm_completion(completed, run_id, slots, partial):
+    # This poll alone owns the process-local marker. Keep it only if the
+    # original publications survived every sibling check and the update.
+    confirmed = False
+    try:
+        completed.add(run_id)
+        invalid = []
+        for key, rows in slots.items():
+            if key in partial:
+                binding, _ = partial[key]
+                if not _verify_study(binding[0], key, rows, partial["receipts"]):
+                    invalid.append(key)
+        for key in invalid:
+            partial.pop(key)
+        confirmed = not invalid
+        return confirmed
+    finally:
+        if not confirmed:
+            completed.discard(run_id)
+
+
 def poll(revision, *, completed=None, research=False, progress=None):
     _require_current_receiver(revision)
     ids = review.prepare(BASE, revision, APPROVAL)["available_run_ids"]
@@ -761,7 +817,7 @@ def poll(revision, *, completed=None, research=False, progress=None):
                     if late:
                         results[run_id] = late
                 continue
-            partial = progress.setdefault(run_id, {}) if research and progress is not None else None
+            partial = progress.setdefault(run_id, {}) if research and progress is not None else {}
             slots = _series(revision, run_id, research=research, progress=partial)
             results[run_id] = slots
             # This cache is process-local. A cold start always verifies the original records again.
@@ -770,9 +826,19 @@ def poll(revision, *, completed=None, research=False, progress=None):
                 and slots
                 and all(_finished(key, rows, research=research) for key, rows in slots.items())
             ):
-                completed.add(run_id)
-                if partial is not None:
-                    progress.pop(run_id)
+                if not research:
+                    completed.add(run_id)
+                    continue
+                valid = True
+                for key, rows in slots.items():
+                    if key in partial:
+                        binding, _ = partial[key]
+                        if not _verify_study(binding[0], key, rows, partial["receipts"]):
+                            partial.pop(key)
+                            valid = False
+                if valid and _confirm_completion(completed, run_id, slots, partial):
+                    if progress is not None:
+                        progress.pop(run_id)
         except Exception as exc:
             results[run_id] = dict(status="BLOCKED", reason=host.reason(exc))
     return dict(authority="NONE", revision=revision, runs=results)

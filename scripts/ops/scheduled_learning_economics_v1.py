@@ -1,6 +1,9 @@
 """Optional A research consumer. Never publishes to B or changes a learning admission."""
 
+import os
+from pathlib import Path
 import re
+import tempfile
 import time
 
 from scripts.ops import admit_slot_economics_v1 as b
@@ -9,15 +12,42 @@ from src.ops.productive_futures_accounting_runtime_binding_v1.accounting_engine_
     accounting_decimal_context_v1,
 )
 from src.experiments import scheduled_economics_study_v1 as study
-from src.experiments.canonical_research_prepared_execution_v1 import digest_v1, publish_v1, read_v1
+from src.experiments import canonical_research_prepared_execution_v1 as packets
+from src.experiments.canonical_research_prepared_execution_v1 import digest_v1, read_v1
+from src.meta.learning_loop.learning_output_v1 import reject_reserved_learning_target
 from src.experiments.scheduled_learning_continuation_v1 import _sample, _utc
 from src.ops.bounded_peaktrade_system_composition_v1.scheduled_turn_observer_v1 import (
+    file_identity,
     require_publication,
 )
 from src.ops.nonlive_write_paths_v1 import require_nonlive_write_paths_v1
 
 NAME = "economics-study-v1.json"
 BINDING = "binding-v1.json"
+
+
+def publish_v1(path, body, *, before_link=None):
+    if before_link is None:
+        return packets.publish_v1(path, body)
+    reject_reserved_learning_target(path)
+    require(path.resolve() == path, "STUDY_REDIRECT")
+    if path.exists():
+        # A retry must not touch the publication clock of the session directory.
+        raw = packets._bytes(dict(body=body, sha256=digest_v1(body)))
+        require(b.source._regular(path).read_bytes() == raw, "RESEARCH_IMMUTABLE_CONFLICT")
+        before_link()
+        return
+    # Stage a canonical, durable packet privately on the same filesystem.
+    # Only the final link makes it discoverable by study readers.
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".prepared-", dir=path.parent) as directory:
+        staged = Path(directory) / path.name
+        packets.publish_v1(staged, body)
+        require(digest_v1(_read(staged)) == digest_v1(body), "STUDY_STAGING")
+        before_link()
+        require(path.resolve() == path, "STUDY_REDIRECT")
+        os.link(staged, path)
+    packets._sync_dir(path.parent)
 
 
 def _paths(base, store, approval):
@@ -281,6 +311,59 @@ def _result(batch, prior):
     )
 
 
+def require_history(store, run, slot, record, reason="STUDY_HISTORY_CHANGED"):
+    development = slot in (1, 2)
+    cutoff = record["frozen_at"] if development else run.created
+    prior = _published_history(store, run, slot, cutoff)
+    pins = _pins(prior)
+    if development:
+        require(record["previous"] == pins, reason)
+    else:
+        require(
+            record["frozen_plan"] == (pins[-1] if pins else None)
+            and (not prior or prior[-1]["previous"] == pins[:-1]),
+            reason,
+        )
+    return pins
+
+
+def file_snapshot(paths):
+    """Process-local identities of the files behind an already checked verdict."""
+    return {path: file_identity(b.source._regular(path)) for path in paths}
+
+
+def check_snapshot(snapshot, reason):
+    require(snapshot, reason)
+    present = {path: info for path, info in snapshot.items() if info is not None}
+    require(file_snapshot(present) == present, reason)
+    # A missing read or witness is itself an input to a diagnostic verdict.
+    # Only ENOENT counts as absence. A dangling symlink is a change too.
+    for path in snapshot.keys() - present.keys():
+        require(path.resolve() == path, reason)
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            continue
+        raise ValueError(reason)
+
+
+def verify_receipt(store, run, slot, digest, *, completion=None):
+    record = _bound_study(store, run.session(slot))
+    require(digest_v1(record) == digest, "STUDY_RECEIPT_CHANGED")
+    pins = require_history(store, run, slot, record)
+    # Bracket the last current-pair read with all the publications it depends
+    # on. Validation uses the entire prefix behind the selected frozen rule.
+    paths = []
+    for session in [run.session(slot), *(item["session"] for item in pins)]:
+        paths.extend((store / session / NAME, _binding_path(store, session)))
+    files = file_snapshot(paths)
+    require(_bound_study(store, run.session(slot)) == record, "STUDY_READBACK")
+    check_snapshot(files, "STUDY_RECEIPT_CHANGED")
+    if completion is not None:
+        completion.update(digest=digest, economics=files)
+    return pins
+
+
 def supplement(base, store, approval, run, slot, report, results, receipt=None):
     _paths(base, store, approval)
     items = report["episodes"] if slot in (2, 5) else [report]
@@ -336,17 +419,25 @@ def supplement(base, store, approval, run, slot, report, results, receipt=None):
         if existing is None:
             # Publish the commitment first. An interrupted pair stays blocked
             # rather than permitting a retry to choose another freeze.
-            publish_v1(pin, _binding(record))
-            require(_read(pin) == _binding(record), "STUDY_BINDING_READBACK")
-            publish_v1(path, record)
+            binding = _binding(record)
+
+            def check_history():
+                _paths(base, store, approval)
+                require_history(store, run, slot, record)
+
+            def check_binding():
+                check_history()
+                require(_read(pin) == binding, "STUDY_BINDING_READBACK")
+
+            check_history()
+            publish_v1(pin, binding, before_link=check_history)
+            publish_v1(path, record, before_link=check_binding)
         else:
             require(
                 digest_v1(existing) == digest_v1(record),
                 "STUDY_REPLAY_CHANGED" if previous is not None else "RESEARCH_IMMUTABLE_CONFLICT",
             )
-        require(_bound_study(store, run.session(slot)) == record, "STUDY_READBACK")
-        if receipt is not None:
-            receipt["digest"] = digest_v1(record)
+        verify_receipt(store, run, slot, digest_v1(record), completion=receipt)
     summary = dict(status="OFFLINE_VERIFIED", role=record["role"], cases=len(items))
     if slot in (1, 2):
         summary["models"] = len(result["models"])
