@@ -139,7 +139,14 @@ def test_frozen_measurement_retries_on_service_tick(tmp_path, monkeypatch, slot,
     )
     monkeypatch.setattr(rejected, "supplement", lambda *args: None)
     monkeypatch.setattr(clock, "supplement", lambda *args, **kw: None)
-    monkeypatch.setattr(economics, "supplement", lambda *args: dict(status="OFFLINE_VERIFIED"))
+
+    def measure(*args):
+        args[-1]["digest"] = "mock"
+        return dict(status="OFFLINE_VERIFIED")
+
+    monkeypatch.setattr(economics, "supplement", measure)
+    monkeypatch.setattr(economics, "_paths", lambda *args: None)
+    monkeypatch.setattr(economics, "verify_receipt", lambda *args: None)
     monkeypatch.setattr(turns, "supplement", lambda *args: dict(status="DEVELOPMENT"))
     visits = []
 

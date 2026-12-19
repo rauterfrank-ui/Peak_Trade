@@ -563,10 +563,10 @@ def test_interrupted_publication_never_chooses_another_freeze(offline, monkeypat
     pin = bridge._binding_path(offline.store, path.parent.name)
     publish = bridge.publish_v1
 
-    def stop(target, record):
+    def stop(target, record, **kwargs):
         if target == path:
             raise OSError("interrupted")
-        publish(target, record)
+        publish(target, record, **kwargs)
 
     with monkeypatch.context() as mp:
         mp.setattr(bridge, "publish_v1", stop)
@@ -576,3 +576,101 @@ def test_interrupted_publication_never_chooses_another_freeze(offline, monkeypat
     with pytest.raises(ValueError, match="STUDY_RECEIPT_CHANGED"):
         offline.visit(1, 1, age(1, 1), now=190)
     assert pin.read_bytes() == before and not path.exists()
+
+
+@pytest.mark.parametrize("slot", [1, 4, 2, 5])
+@pytest.mark.parametrize("edge", ["calculation", "binding", "receipt", "readback"])
+@pytest.mark.parametrize("lost", ["rule", "pin"])
+def test_publication_requires_history_through_readback(offline, monkeypatch, slot, edge, lost):
+    lane = study.DEVELOPMENT[slot]
+    labels = age(1, 1) if lane == 1 else [fee("20", "0.02")]
+    original = offline.visit(1, lane, labels)
+    session = original["batch"]["session"]
+    source = (
+        offline.store / session / bridge.NAME
+        if lost == "rule"
+        else bridge._binding_path(offline.store, session)
+    )
+    target = offline.store / f"scheduled-2-s{slot}" / bridge.NAME
+    pin = bridge._binding_path(offline.store, target.parent.name)
+    calculate, publish = bridge._result, bridge.publish_v1
+
+    def result(*args):
+        value = calculate(*args)
+        if edge == "calculation":
+            source.unlink()
+        return value
+
+    def write(path, body, **kwargs):
+        if (edge == "binding" and path == pin) or (edge == "receipt" and path == target):
+            source.unlink()
+        publish(path, body, **kwargs)
+        if edge == "readback" and path == target:
+            source.unlink()
+
+    monkeypatch.setattr(bridge, "_result", result)
+    monkeypatch.setattr(bridge, "publish_v1", write)
+    with pytest.raises(ValueError, match="STUDY_(HISTORY_CHANGED|BINDING_MISSING)"):
+        offline.visit(2, slot, labels)
+    assert not source.exists()
+    assert pin.exists() == (edge in ("receipt", "readback"))
+    assert target.exists() == (edge == "readback")
+    assert not list(target.parent.glob(".prepared-*"))
+    assert not list(pin.parent.glob(".prepared-*"))
+
+
+@pytest.mark.parametrize("slot", [1, 4, 2, 5])
+@pytest.mark.parametrize("loss", ["current", "prior"])
+def test_final_gate_invalidates_cached_verdict(offline, monkeypatch, slot, loss):
+    lane = study.DEVELOPMENT[slot]
+    labels = age(1, 1) if lane == 1 else [fee("20", "0.02")]
+    prior = offline.visit(1, lane, labels)
+    current = offline.visit(2, slot, labels)
+    run = Run(2, "a" * 40, current["batch"]["created"], 1)
+    poll, slots, progress, done = _pending_poll(offline, monkeypatch, run, slot)
+    assert poll()["economics_study"]["status"] == "OFFLINE_VERIFIED"
+    slots["3"]["status"] = "TESTNET_DIAGNOSTIC"
+    source = current if loss == "current" else prior
+    pin = bridge._binding_path(offline.store, source["batch"]["session"])
+    finished = a._finished
+
+    def finish(key, rows, **kwargs):
+        ready = finished(key, rows, **kwargs)
+        if key == "3" and ready and pin.exists():
+            pin.unlink()
+        return ready
+
+    monkeypatch.setattr(a, "_finished", finish)
+    row = poll()
+    assert not pin.exists() and not done and str(slot) not in progress[run.id]
+    assert row["economics_study"]["status"] == "UNAVAILABLE"
+    assert "double_play_study" not in row
+    assert progress[run.id]["receipts"][run.session(slot)]["digest"] == bridge.digest_v1(current)
+    assert poll()["economics_study"]["status"] == "UNAVAILABLE" and not done
+
+
+@pytest.mark.parametrize("with_progress", [False, True])
+def test_clock_feedback_cannot_leave_a_stale_paper_result(offline, monkeypatch, with_progress):
+    from scripts.ops import paper_clock_feedback_v1
+
+    labels = [fee("20", "0.02")]
+    prior = offline.visit(1, 2, labels)
+    current = offline.visit(2, 5, labels)
+    run = Run(2, "a" * 40, current["batch"]["created"], 1)
+    _, slots, progress, done = _pending_poll(offline, monkeypatch, run, 5)
+    path = offline.store / prior["batch"]["session"] / bridge.NAME
+
+    def feedback(*args, **kwargs):
+        path.unlink()
+        return dict(status="OBSERVED")
+
+    monkeypatch.setattr(paper_clock_feedback_v1, "supplement", feedback)
+    slots["3"]["status"] = "TESTNET_DIAGNOSTIC"
+    result = a.poll(
+        run.sha, completed=done, research=True, progress=progress if with_progress else None
+    )
+    row = result["runs"][run.id]["5"][0]
+    assert row["market_delivery"]["status"] == "OBSERVED"
+    assert row["economics_study"]["status"] == "UNAVAILABLE"
+    assert "double_play_study" not in row and not done
+    assert "5" not in progress.get(run.id, {})

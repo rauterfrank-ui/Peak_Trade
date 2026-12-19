@@ -134,7 +134,7 @@ def test_restore_bound_development_and_validate_only(tmp_path, monkeypatch):
     origin = int(study.time.time()) - 90
     data = {2: batch(2, origin), 5: batch(5, origin + 100)}
     for value in data.values():
-        value.update(attempt=1, open_tail_excluded=0)
+        value.update(attempt=1, open_tail_excluded=0, admission="mock")
         value["scope"] = dict(implementation="a" * 40)
 
     def replay(base, store, run, slot):
@@ -142,6 +142,11 @@ def test_restore_bound_development_and_validate_only(tmp_path, monkeypatch):
         return data[slot]
 
     monkeypatch.setattr(study, "_batch", replay)
+    monkeypatch.setattr(
+        study.bridge,
+        "verify_receipt",
+        lambda *args: [dict(session="scheduled-2-s2", digest="mock")],
+    )
     monkeypatch.setattr(study.bridge, "_paths", lambda *args: None)
     import types
 
@@ -176,14 +181,17 @@ def test_automatic_consumer_only_after_both_branches_verified(monkeypatch):
         "_slot",
         lambda r, s, *args, **kw: [dict(status="RESEARCH_VERIFIED" if s in (2, 5) else "BLOCKED")],
     )
-    monkeypatch.setattr(
-        study.bridge,
-        "supplement",
-        lambda *args: dict(status="OFFLINE_VERIFIED" if args[4] == 2 else "UNAVAILABLE"),
-    )
+
+    def measure(*args):
+        args[-1]["digest"] = "mock"
+        return dict(status="OFFLINE_VERIFIED" if args[4] == 2 else "UNAVAILABLE")
+
+    monkeypatch.setattr(study.bridge, "supplement", measure)
+    monkeypatch.setattr(study.bridge, "_paths", lambda *args: None)
+    monkeypatch.setattr(study.bridge, "verify_receipt", lambda *args: None)
     calls = []
 
-    def invoke(base, store, approval, r, s):
+    def invoke(base, store, approval, r, s, admission):
         calls.append(s)
         raise ValueError("TURN_SCOPE")
 
@@ -905,3 +913,62 @@ def test_direct_paper_reader_requires_economic_binding(tmp_path, monkeypatch, se
     with pytest.raises(ValueError, match="STUDY_(BINDING_MISSING|RECEIPT_CHANGED)"):
         s.call(5)
     assert not (s.store / "scheduled-5-s5" / study.NAME).exists()
+
+
+@pytest.mark.parametrize("source", ["scheduled-2-s2", "scheduled-5-s5"])
+@pytest.mark.parametrize("edge", ["study", "comparison", "readback"])
+def test_lost_economic_pin_blocks_paper_publication(tmp_path, monkeypatch, source, edge):
+    s = _series_fixture(tmp_path, monkeypatch)
+    assert s.offer()["status"] == "BUFFERED"
+    assert s.buffer.persist_one() == "stored"
+    observer = s.buffer.turn_observer
+    actual = s.turn.witness_times
+    stamp = actual(s.directory / s.turn.WITNESS, s.turn.digest(observer.receipt))[0]
+    offset = observer.receipt["read_ns"] + 1000000 - stamp
+    monkeypatch.setattr(
+        s.turn, "witness_times", lambda p, h: tuple(t + offset for t in actual(p, h))
+    )
+    observer.save(s.directory)
+    s.clock.time = lambda: s.t + 400
+    pin = study.bridge._binding_path(s.store, source)
+    session = s.store / "scheduled-5-s5"
+    plan = session / study.NAME
+    comparison = session / "turn-comparison-60-v1.json"
+    publish = study.publish_v1
+
+    def interrupt(path, body, **kwargs):
+        if path == comparison:
+            assert body["result"]["status"] == "CONSUMED"
+        if (edge == "study" and path == plan) or (edge == "comparison" and path == comparison):
+            pin.unlink()
+        publish(path, body, **kwargs)
+        if edge == "readback" and path == comparison:
+            pin.unlink()
+
+    monkeypatch.setattr(study, "publish_v1", interrupt)
+    for _ in range(2):
+        with pytest.raises(ValueError, match="STUDY_(BINDING_MISSING|RECEIPT_CHANGED)"):
+            s.call(5)
+        assert not pin.exists()
+        assert plan.exists() == (edge != "study")
+        assert comparison.exists() == (edge == "readback")
+
+
+def test_development_model_rechecks_binding_after_staging(tmp_path, monkeypatch):
+    store = tmp_path.resolve() / "scheduled-learning-v1"
+    session = store / "scheduled-2-s2"
+    pin = study.bridge._binding_path(store, session.name)
+    publish = study.bridge.packets.publish_v1
+
+    def interrupt(path, body):
+        publish(path, body)
+        if path.name == study.turn.MODEL:
+            assert path.parent.parent == session and path.is_file()
+            pin.unlink()
+
+    monkeypatch.setattr(study.bridge.packets, "publish_v1", interrupt)
+    with pytest.raises(ValueError, match="STUDY_RECEIPT_CHANGED"):
+        _series_fixture(tmp_path, monkeypatch)
+    assert (session / study.NAME).is_file()
+    assert not (session / study.turn.MODEL).exists()
+    assert not list(session.glob(".prepared-*"))

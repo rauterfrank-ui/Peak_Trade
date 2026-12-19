@@ -15,7 +15,8 @@ from src.experiments import double_play_reopening_v1 as reopening
 from src.experiments import slot_signal_horizon_v1 as signal
 from src.experiments.scheduled_learning_continuation_v1 import forward_test
 from src.ops.bounded_peaktrade_system_composition_v1 import scheduled_turn_observer_v1 as turn
-from src.experiments.canonical_research_prepared_execution_v1 import digest_v1, publish_v1
+from src.experiments.canonical_research_prepared_execution_v1 import digest_v1
+from scripts.ops.scheduled_learning_economics_v1 import publish_v1
 from src.ops.nonlive_write_paths_v1 import require_nonlive_write_paths_v1
 
 NAME = "double-play-study-v1.json"
@@ -37,17 +38,7 @@ def _batch(base, store, run, slot):
         and 1 <= a["attempt"] <= run.attempt,
         "TURN_ADMISSION",
     )
-    cutoff = original["frozen_at"] if slot == 2 else run.created
-    prior = bridge._published_history(store, run, slot, cutoff)
-    pins = bridge._pins(prior)
-    if slot == 2:
-        require(original["previous"] == pins, "TURN_A_HISTORY")
-    else:
-        require(
-            original["frozen_plan"] == (pins[-1] if pins else None)
-            and (not prior or prior[-1]["previous"] == pins[:-1]),
-            "TURN_A_HISTORY",
-        )
+    bridge.require_history(store, run, slot, original, "TURN_A_HISTORY")
     replay = Run(run.id, run.sha, run.created, a["attempt"])
     require(
         digest_v1(a) == digest_v1(bridge._batch(store, replay, slot, a["keys"])), "TURN_A_CHANGED"
@@ -161,7 +152,7 @@ def _record(batch, frozen, prior):
     )
 
 
-def _prior(base, store, batch):
+def _selected(store, batch):
     if batch["slot"] == 2:
         return None
     eligible = []
@@ -177,14 +168,21 @@ def _prior(base, store, batch):
     if not eligible:
         return None
     require(len(set(x[0] for x in eligible)) == len(eligible), "TURN_AMBIGUOUS_FREEZE")
-    frozen, rid, item = max(eligible)
+    return max(eligible)
+
+
+def _prior(base, store, batch):
+    selected = _selected(store, batch)
+    if selected is None:
+        return None
+    frozen, rid, item = selected
     old = item["batch"]
     origin = Run(rid, old["scope"]["implementation"], old["created"], old["attempt"])
     require(item == _record(_batch(base, store, origin, 2), frozen, None), "TURN_PRIOR_CHANGED")
     return item
 
 
-def supplement(base, store, approval, run, slot):
+def supplement(base, store, approval, run, slot, admission=None):
     bridge._paths(base, store, approval)
     require(slot in (2, 5), "TURN_PAPER_ONLY")
     path = store / run.session(slot) / NAME
@@ -197,13 +195,31 @@ def supplement(base, store, approval, run, slot):
     with bridge.b.exclusive_v1(lock):
         bridge._paths(base, store, approval)
         batch = _batch(base, store, run, slot)
+        if admission is not None:
+            require(batch["admission"] == admission, "TURN_ADMISSION")
         prior = _prior(base, store, batch)
         frozen = bridge._read(path)["frozen_at"] if path.exists() else time.time()
         record = _record(batch, frozen, prior)
-        bridge._paths(base, store, approval)
-        publish_v1(path, record)
-        require(bridge._read(path) == record, "TURN_READBACK")
-        decision = _decision(base, store, approval, batch, record)
+
+        def check_sources():
+            bridge._paths(base, store, approval)
+            selected = _selected(store, batch)
+            require((selected[2] if selected else None) == prior, "TURN_PRIOR_CHANGED")
+            pins = bridge.verify_receipt(store, run, slot, batch["admission"])
+            if prior:
+                old = prior["batch"]
+                require(
+                    dict(session=old["session"], digest=old["admission"]) in pins, "TURN_A_HISTORY"
+                )
+            return pins
+
+        def check_study():
+            require(bridge._read(path) == record, "TURN_READBACK")
+            return check_sources()
+
+        publish_v1(path, record, before_link=check_sources)
+        check_study()
+        decision = _decision(base, store, batch, record, check_study)
     return dict(
         status=record["result"]["status"],
         digest=digest_v1(record),
@@ -402,7 +418,7 @@ def _compare(batch, row, evidence, model, receipt, witness_path):
     )
 
 
-def _decision(base, store, approval, batch, record):
+def _decision(base, store, batch, record, check_study):
     first = next(_turns(batch), None)
     if first is None:
         return dict(status="NO_TURN")
@@ -440,7 +456,32 @@ def _decision(base, store, approval, batch, record):
             receipt=receipt,
             result=summary,
         )
-    bridge._paths(base, store, approval)
-    publish_v1(path, body)
+
+    def check_decision():
+        if not development:
+            require(
+                turn.latest(store, evidence["contract"], batch["created"]) == model,
+                "TURN_NET_CHANGED",
+            )
+            current = bridge._read(read_path) if read_path.exists() else None
+            require(current == receipt, "TURN_READ_CHANGED")
+            if receipt is not None:
+                source = store / model["session"] / NAME
+                plan = bridge._read(source)
+                turn.require_publication(source, plan, batch["created"] * 10**9, "TURN_PLAN_CLOCK")
+                require(digest_v1(plan) == model["study"], "TURN_NET_CHANGED")
+                require(
+                    _compare(batch, row, evidence, model, receipt, read_path.parent / turn.WITNESS)
+                    == summary,
+                    "TURN_READ_CHANGED",
+                )
+        pins = check_study()
+        if not development and receipt is not None:
+            require(
+                dict(session=model["session"], digest=model["admission"]) in pins, "TURN_A_HISTORY"
+            )
+
+    publish_v1(path, body, before_link=check_decision)
     require(digest_v1(bridge._read(path)) == digest_v1(body), "TURN_NET_READBACK")
+    check_decision()
     return dict(**summary, digest=digest_v1(body))
