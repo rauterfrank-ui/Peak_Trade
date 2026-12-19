@@ -17,6 +17,7 @@ from src.experiments.canonical_research_prepared_execution_v1 import digest_v1, 
 from src.meta.learning_loop.learning_output_v1 import reject_reserved_learning_target
 from src.experiments.scheduled_learning_continuation_v1 import _sample, _utc
 from src.ops.bounded_peaktrade_system_composition_v1.scheduled_turn_observer_v1 import (
+    file_identity,
     require_publication,
 )
 from src.ops.nonlive_write_paths_v1 import require_nonlive_write_paths_v1
@@ -328,21 +329,22 @@ def require_history(store, run, slot, record, reason="STUDY_HISTORY_CHANGED"):
 
 def file_snapshot(paths):
     """Process-local identities of the files behind an already checked verdict."""
-    snapshot = {}
-    for path in paths:
-        info = b.source._regular(path).stat()
-        snapshot[path] = (
-            info.st_dev,
-            info.st_ino,
-            info.st_size,
-            info.st_mtime_ns,
-            info.st_ctime_ns,
-        )
-    return snapshot
+    return {path: file_identity(b.source._regular(path)) for path in paths}
 
 
 def check_snapshot(snapshot, reason):
-    require(snapshot and file_snapshot(snapshot) == snapshot, reason)
+    require(snapshot, reason)
+    present = {path: info for path, info in snapshot.items() if info is not None}
+    require(file_snapshot(present) == present, reason)
+    # A missing read or witness is itself an input to a diagnostic verdict.
+    # Only ENOENT counts as absence. A dangling symlink is a change too.
+    for path in snapshot.keys() - present.keys():
+        require(path.resolve() == path, reason)
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            continue
+        raise ValueError(reason)
 
 
 def verify_receipt(store, run, slot, digest, *, completion=None):

@@ -225,8 +225,20 @@ def choice(model, trigger, *, version):
     )
 
 
+def file_identity(path):
+    info = path.lstat()
+    require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, "TURN_RECEIPT_CHANGED")
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
 class Observer:
-    def __init__(self, model, directory):
+    def __init__(self, model, directory, files, store, cutoff):
+        self.store = store
+        self.cutoff = cutoff
+        self.root = store.lstat()
+        self.anchor = store.parent.lstat()
+        self.sessions = {p.parent for p in files}
+        self.files = files
         self.target = witness_target(directory)
         self.model = model
         self.version = digest(model)
@@ -261,14 +273,53 @@ class Observer:
             queue._verify(db, run)
             plan = plan_for(db, run)
             require(plan is None or 5 in plan["requested"], "TURN_SLOT_NOT_REQUESTED")
-        model = latest(STATE / "scheduled-learning-v1", contract(profile), run.created)
-        return cls(model, handoff.directory) if model else None
+        store = STATE / "scheduled-learning-v1"
+        model = latest(store, contract(profile), run.created)
+        if model is None:
+            return None
+        # The study writer imports this module. Load its read-only verifier
+        # only for a selected model, outside the decision buffer.
+        from scripts.ops.scheduled_double_play_study_v1 import model_snapshot
+
+        return cls(
+            model,
+            handoff.directory,
+            model_snapshot(store, model, run.created),
+            store,
+            run.created * 10**9,
+        )
+
+    def _check_model(self):
+        # No packet reads or writer locks on the trigger path.
+        require(digest(self.model) == self.version, "TURN_NET_CHANGED")
+        root = self.store.lstat()
+        anchor = self.store.parent.lstat()
+        pause = self.store / "PAUSE"
+        require(
+            os.path.samestat(root, self.root)
+            and os.path.samestat(anchor, self.anchor)
+            and (root.st_ctime_ns < self.cutoff or anchor.st_ctime_ns < self.cutoff)
+            and not pause.exists()
+            and not pause.is_symlink(),
+            "TURN_STORE",
+        )
+        for directory in self.sessions:
+            info = directory.lstat()
+            require(
+                stat.S_ISDIR(info.st_mode) and 0 < info.st_ctime_ns < self.cutoff,
+                "TURN_MODEL_CLOCK",
+            )
+        for path, expected in self.files.items():
+            require(file_identity(path) == expected, "TURN_RECEIPT_CHANGED")
 
     def observe(self, raw, market):
         if self.receipt is None:
             ddo = json.loads(raw)
             if ddo["batch"]["switched"]:
-                result = choice(self.model, packet(ddo, market), version=self.version)
+                trigger = packet(ddo, market)
+                self._check_model()
+                result = choice(self.model, trigger, version=self.version)
+                self._check_model()
                 self.receipt = dict(**result, loaded_ns=self.loaded_ns, read_ns=time.time_ns())
                 return self.target, digest(self.receipt)
         return None

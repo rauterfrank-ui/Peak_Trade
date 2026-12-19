@@ -233,6 +233,75 @@ def _prior(base, store, batch):
     return item
 
 
+def model_snapshot(store, model, created):
+    """Read-only admission of the selected model before the first Paper trigger."""
+    name = model["session"]
+    root = store / name
+    pin = _binding_path(store, name)
+    plan = bridge._read(root / NAME)
+    batch = plan["batch"]
+    cutoff = created * 10**9
+    files = bridge.file_snapshot([root / turn.MODEL, root / NAME, pin])
+    require(
+        plan["schema"] == "scheduled_double_play.v1"
+        and plan["action"] == "HOLD"
+        and plan["authority"] == "NONE"
+        and plan["productive_apply_authorized"] is False
+        and batch["session"] == name
+        and batch["slot"] == 2
+        and batch["created"] == model["created"]
+        and batch["completed"] <= plan["frozen_at"] <= model["frozen_at"] < created
+        and batch["scope"]["implementation"] == model["contract"]["revision"]
+        and batch["admission"] == model["admission"]
+        and digest_v1(plan) == model["study"]
+        and model["horizon_seconds"] == 60,
+        "TURN_NET_CHANGED",
+    )
+    _selected(store, dict(slot=5, scope=batch["scope"], created=created))
+    binding = _binding(plan, None, model)
+    _require_packet(pin, binding, "TURN_NET_CHANGED")
+    for path, body in ((root / turn.MODEL, model), (root / NAME, plan), (pin, binding)):
+        turn.require_publication(path, body, cutoff, "TURN_MODEL_CLOCK")
+
+    origin = Run(
+        int(name.split("-")[1]),
+        batch["scope"]["implementation"],
+        batch["created"],
+        batch["attempt"],
+    )
+    receipt = {}
+    bridge.verify_receipt(store, origin, 2, batch["admission"], completion=receipt)
+    files.update(receipt["economics"])
+    economics = bridge._bound_study(store, name)
+    require(
+        economics["schema"] == "scheduled_economics_study.v1"
+        and economics["role"] == bridge.b.ROLES[2]
+        and economics["action"] == "HOLD"
+        and economics["authority"] == "NONE"
+        and economics["productive_apply_authorized"] is False
+        and economics["batch"]["slot"] == 2
+        and economics["batch"]["instrument"] == batch["instrument"]
+        and economics["batch"]["native"] == batch["native"]
+        and economics["batch"]["b_projection"] == batch["projection"]
+        and economics["batch"]["completed"] <= economics["frozen_at"]
+        and economics["batch"]["revision"] == origin.sha
+        and economics["batch"]["created"] == origin.created
+        and economics["batch"]["attempt"] == origin.attempt
+        and economics["frozen_at"] <= plan["frozen_at"]
+        and digest_v1(economics) == batch["admission"],
+        "TURN_ADMISSION",
+    )
+    turn.require_publication(root / bridge.NAME, economics, cutoff, "STUDY_PUBLICATION_CLOCK")
+    turn.require_publication(
+        bridge._binding_path(store, name),
+        bridge._binding(economics),
+        cutoff,
+        "STUDY_PUBLICATION_CLOCK",
+    )
+    bridge.check_snapshot(files, "TURN_RECEIPT_CHANGED")
+    return files
+
+
 def supplement(base, store, approval, run, slot, admission=None, completion=None):
     bridge._paths(base, store, approval)
     require(slot in (2, 5), "TURN_PAPER_ONLY")
@@ -272,7 +341,7 @@ def supplement(base, store, approval, run, slot, admission=None, completion=None
                 )
             return pins
 
-        body, decision, sources, check_inputs = _prepare_decision(
+        body, decision, sources, missing, check_inputs = _prepare_decision(
             base, store, batch, record, output
         )
         if prior:
@@ -287,6 +356,7 @@ def supplement(base, store, approval, run, slot, admission=None, completion=None
         else:
             publish_v1(pin, binding, before_link=check_sources)
         files = bridge.file_snapshot([pin, *sources])
+        files.update(dict.fromkeys(missing))
 
         def check_binding():
             _require_packet(pin, binding, "TURN_RECEIPT_CHANGED")
@@ -510,7 +580,7 @@ def _compare(batch, row, evidence, model, receipt, witness_path):
 def _prepare_decision(base, store, batch, record, path):
     first = next(_turns(batch), None)
     if first is None:
-        return None, dict(status="NO_TURN"), [], lambda pins: None
+        return None, dict(status="NO_TURN"), [], [], lambda pins: None
     row, evidence = first
     session = batch["session"]
     development = batch["slot"] == 2
@@ -571,6 +641,7 @@ def _prepare_decision(base, store, batch, record, path):
     # The selected model can originate from a different study than the
     # latest compatible plan. Keep both sources and the actual read evidence.
     sources = []
+    missing = []
     if not development:
         if model is not None:
             origin = store / model["session"]
@@ -579,6 +650,10 @@ def _prepare_decision(base, store, batch, record, path):
                 sources.append(origin / NAME)
         if receipt is not None:
             sources.append(read_path)
-            if "witness" in summary:
+            if "witness" in summary or summary.get("reason") == "WITNESS_CLOCK":
                 sources.append(read_path.parent / turn.WITNESS)
-    return body, dict(**summary, digest=digest_v1(body)), sources, check_inputs
+            elif summary.get("reason") == "MISSING_WITNESS":
+                missing.append(read_path.parent / turn.WITNESS)
+        else:
+            missing.append(read_path)
+    return body, dict(**summary, digest=digest_v1(body)), sources, missing, check_inputs

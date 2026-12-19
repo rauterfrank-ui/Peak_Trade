@@ -502,11 +502,14 @@ def test_cold_replay_rejects_resealed_model(tmp_path, monkeypatch):
     body["arms"]["SHORT"]["full"]["expected_quote"] = "0.5"
     path.write_text(json.dumps(dict(body=body, sha256=s.turn.digest(body))))
     s.clock.time = lambda: s.t + 1
-    observer = s.turn.Observer.open(s.handoff, s.profile)
-    s.buffer.turn_observer = observer
+    with pytest.raises(ValueError, match="TURN_NET_CHANGED"):
+        s.turn.Observer.open(s.handoff, s.profile)
     s.clock.time = lambda: s.t + 10.2
     assert s.offer()["status"] == "BUFFERED"
-    observer.save(s.directory)
+    assert s.buffer.turn_observer is None
+    assert s.buffer.persist_one() == "stored"
+    assert not (s.directory / s.turn.READ).exists()
+    assert not (s.directory / s.turn.WITNESS).exists()
     s.clock.time = lambda: s.t + 400
     with pytest.raises(ValueError, match="TURN_NET_CHANGED"):
         s.call(5)
@@ -993,21 +996,35 @@ def _witnessed_series(tmp_path, monkeypatch):
     return s
 
 
-@pytest.mark.parametrize(
-    "target", ["control", "study", "read", "witness", "comparison", "replacement", "binding"]
-)
-@pytest.mark.parametrize("late", [False, True])
-def test_paper_publications_survive_until_poll_completion(tmp_path, monkeypatch, target, late):
-    from scripts.ops import paper_clock_feedback_v1 as clock
+def _paper_poll(s, tmp_path, monkeypatch):
     from tests.ops import test_scheduled_learning_economics_v1 as economics
 
-    s = _witnessed_series(tmp_path, monkeypatch)
     a = economics.a
     run = study.Run(5, "a" * 40, s.t, 1)
     real_paper = study.supplement
     poll, slots, progress, done = economics._pending_poll(s, monkeypatch, run, 5)
     monkeypatch.setattr(study, "supplement", real_paper)
     monkeypatch.setattr(a, "BASE", tmp_path.resolve() / "scheduled-test-slots-v1")
+    slots["3"]["status"] = "TESTNET_DIAGNOSTIC"
+
+    def measure(base, store, approval, r, slot, item, results, receipt):
+        digest = study.digest_v1(study.bridge._bound_study(store, r.session(slot)))
+        study.bridge.verify_receipt(store, r, slot, digest, completion=receipt)
+        return dict(status="OFFLINE_VERIFIED")
+
+    monkeypatch.setattr(study.bridge, "supplement", measure)
+    return a, run, poll, slots, progress, done
+
+
+@pytest.mark.parametrize(
+    "target", ["control", "study", "read", "witness", "comparison", "replacement", "binding"]
+)
+@pytest.mark.parametrize("late", [False, True])
+def test_paper_publications_survive_until_poll_completion(tmp_path, monkeypatch, target, late):
+    from scripts.ops import paper_clock_feedback_v1 as clock
+
+    s = _witnessed_series(tmp_path, monkeypatch)
+    a, run, poll, _, progress, done = _paper_poll(s, tmp_path, monkeypatch)
     session = s.store / run.session(5)
     comparison = session / "turn-comparison-60-v1.json"
     files = dict(
@@ -1018,14 +1035,6 @@ def test_paper_publications_survive_until_poll_completion(tmp_path, monkeypatch,
         replacement=comparison,
         binding=study._binding_path(s.store, session.name),
     )
-    slots["3"]["status"] = "TESTNET_DIAGNOSTIC"
-
-    def measure(base, store, approval, r, slot, item, results, receipt):
-        digest = study.digest_v1(study.bridge._bound_study(store, r.session(slot)))
-        study.bridge.verify_receipt(store, r, slot, digest, completion=receipt)
-        return dict(status="OFFLINE_VERIFIED")
-
-    monkeypatch.setattr(study.bridge, "supplement", measure)
     interrupted = False
 
     def interrupt():
@@ -1247,3 +1256,116 @@ def test_receipt_must_still_match_its_commitment_before_first_study(tmp_path, mo
     with pytest.raises(ValueError, match="TURN_READ_CHANGED"):
         s.call(5)
     assert pin.exists() and not (session / study.NAME).exists()
+
+
+@pytest.mark.parametrize(
+    "target", ["paper", "study", "economics", "binding", "model", "pause", "memory"]
+)
+def test_observer_requires_bound_publications_at_choice(tmp_path, monkeypatch, target):
+    s = _series_fixture(tmp_path, monkeypatch)
+    observer = s.buffer.turn_observer
+    root = s.store / "scheduled-2-s2"
+    paths = dict(
+        paper=study._binding_path(s.store, root.name),
+        study=root / study.NAME,
+        economics=root / study.bridge.NAME,
+        binding=study.bridge._binding_path(s.store, root.name),
+        model=root / s.turn.MODEL,
+    )
+    if target == "memory":
+        observer.model["arms"]["SHORT"]["full"]["expected_quote"] = "0.5"
+    else:
+        if target == "pause":
+            (s.store / "PAUSE").touch()
+        else:
+            paths[target].unlink()
+        if target == "model":
+            assert s.turn.Observer.open(s.handoff, s.profile) is None
+        else:
+            with pytest.raises(
+                ValueError, match="UNBOUND_SOURCE_FILE|STUDY_RECEIPT_CHANGED|TURN_STORE"
+            ):
+                s.turn.Observer.open(s.handoff, s.profile)
+    monkeypatch.setattr(s.turn, "choice", lambda *a, **kw: pytest.fail("unbound model"))
+    assert s.offer()["status"] == "BUFFERED"
+    assert s.buffer.turn_observer is None and observer.receipt is None
+    assert s.buffer.persist_one() == "stored"
+    assert not (s.directory / s.turn.READ).exists()
+    assert not (s.directory / s.turn.WITNESS).exists()
+
+
+def test_observer_discards_choice_on_concurrent_loss(tmp_path, monkeypatch):
+    s = _series_fixture(tmp_path, monkeypatch)
+    observer = s.buffer.turn_observer
+    choice = s.turn.choice
+    pin = study._binding_path(s.store, "scheduled-2-s2")
+
+    def interrupt(*args, **kwargs):
+        result = choice(*args, **kwargs)
+        pin.unlink()
+        return result
+
+    monkeypatch.setattr(s.turn, "choice", interrupt)
+    assert s.offer()["status"] == "BUFFERED" and not pin.exists()
+    assert s.buffer.turn_observer is None and observer.receipt is None
+    assert s.buffer.persist_one() == "stored"
+    assert not (s.directory / s.turn.WITNESS).exists()
+
+
+@pytest.mark.parametrize("filename", [study.turn.READ, study.turn.WITNESS])
+@pytest.mark.parametrize("when", ["absent", "pending", "market", "before", "after", "dangling"])
+def test_missing_turn_evidence_is_bound_through_completion(tmp_path, monkeypatch, filename, when):
+    s = _witnessed_series(tmp_path, monkeypatch)
+    path = s.directory / filename
+    data = path.read_bytes()
+    path.unlink()
+    a, run, _, slots, progress, _ = _paper_poll(s, tmp_path, monkeypatch)
+
+    if when == "market":
+        from scripts.ops import paper_clock_feedback_v1 as clock
+
+        def deliver(*args, **kwargs):
+            if not path.exists():
+                path.write_bytes(data)
+            return dict(status="OBSERVED")
+
+        monkeypatch.setattr(clock, "supplement", deliver)
+
+    class During(set):
+        def add(self, rid):
+            if when == "before":
+                path.write_bytes(data)
+            super().add(rid)
+            if when == "after":
+                path.write_bytes(data)
+            if when == "dangling":
+                path.symlink_to(tmp_path / "missing")
+
+    done = During()
+
+    def poll():
+        response = a.poll(run.sha, research=True, completed=done, progress=progress)
+        return response["runs"][run.id]["5"][0]["double_play_study"]
+
+    if when == "pending":
+        slots["3"]["status"] = "QUEUED"
+    result = poll()
+    if when in ("absent", "pending"):
+        decision = result["turn_decision"]
+        if filename == s.turn.READ:
+            assert decision["status"] == "MISSING_READ"
+        else:
+            assert decision["reason"] == "MISSING_WITNESS"
+        if when == "absent":
+            assert done == {run.id} and not progress
+            return
+        assert not done
+        path.write_bytes(data)
+        slots["3"]["status"] = "TESTNET_DIAGNOSTIC"
+        result = poll()
+    if when == "dangling":
+        assert path.is_symlink() and not path.exists()
+    else:
+        assert path.read_bytes() == data
+    assert result["status"] == "UNAVAILABLE" and not done
+    assert poll()["status"] == "UNAVAILABLE" and not done
