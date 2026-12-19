@@ -172,7 +172,7 @@ def choice(model, trigger, *, version):
             continue
         value = Decimal(estimate["expected_quote"])
         require(estimate["status"] == "ESTIMATE" and value.is_finite(), "TURN_ESTIMATE")
-        result[name] = dict(fraction=str(value), candidate="TURN" if value > 0 else "CLOSE")
+        result[name] = dict(fraction=str(value).upper(), candidate="TURN" if value > 0 else "CLOSE")
     return dict(
         schema="scheduled_turn_read.v1",
         authority="NONE",

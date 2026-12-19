@@ -238,6 +238,17 @@ def previous(archive, desktop, blueprint):
 def _value_source(path):
     original = blob(study.BASE, path)
     current = checked(ROOT / path)
+    reader = recovery.forecast_loop
+    if path == reader.ACCOUNTING and current != original:
+        # I15 reports the sealed coordinates. I62 moves value 99 from line 205
+        # to 228 without changing any line of the risk_state implementation.
+        require(
+            sha(original) == reader.PLAN_ACCOUNTING
+            and sha(current) == reader.I62_ACCOUNTING
+            and original.splitlines()[195:235] == current.splitlines()[218:258],
+            "VALUE_DRIFT",
+        )
+        return original.decode().splitlines()
     if path == MOVEMENT:
         # I43 changed only the demo registration receipt, not fixed value 98.
         old = b"demo_registration=asdict(registration),"

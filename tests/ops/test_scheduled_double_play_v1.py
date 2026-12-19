@@ -1,6 +1,7 @@
 """Golden cash flows and split/recovery checks for offline Paper studies."""
 
 from dataclasses import replace
+import decimal
 from decimal import Decimal as D
 
 import pytest
@@ -414,6 +415,17 @@ def test_regular_net_consumed_before_first_fill_and_replayed(tmp_path, monkeypat
     assert not (s.directory / s.turn.READ).exists()
     observer.save(s.directory)
     s.clock.time = lambda: s.t + 400
+    for precision in (12, 40, 60):
+        with decimal.localcontext() as caller:
+            caller.prec = precision
+            caller.rounding = decimal.ROUND_UP
+            caller.capitals = 0
+            caller.traps[decimal.Inexact] = True
+            caller.clear_flags()
+            before = repr(caller)
+            replay = s.call(5)
+            assert decimal.getcontext() is caller and repr(caller) == before
+        assert replay == s.call(5)
     result = s.call(5)
     assert result == s.call(5) and result["changed"] is True and result["status"] == "CONSUMED"
     assert result["witness"]["sha256"] == commitment
@@ -456,6 +468,11 @@ def test_missing_direction_and_empty_control_are_not_close(tmp_path, monkeypatch
     selected = s.turn.choice(m, {"side": "LONG"}, version=s.turn.digest(m))
     assert selected["choices"]["full"]["candidate"] == "CLOSE"
     assert selected["choices"]["without_latest"] is None
+    m["arms"]["LONG"]["full"]["expected_quote"] = "1E-12"
+    with decimal.localcontext() as caller:
+        caller.capitals = 0
+        tiny = s.turn.choice(m, {"side": "LONG"}, version=s.turn.digest(m))
+        assert tiny["choices"]["full"] == {"fraction": "1E-12", "candidate": "TURN"}
     m["arms"]["LONG"]["full"] = dict(status="NO_HISTORY", n=0)
     empty = s.turn.choice(m, {"side": "LONG"}, version=s.turn.digest(m))
     assert empty["choices"] == {"full": None, "without_latest": None}

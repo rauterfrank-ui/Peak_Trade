@@ -408,3 +408,46 @@ def test_cap24_entrypoint_call_graph_includes_accounting() -> None:
     assert CALL_GRAPH.index("canonical_futures_accounting") > CALL_GRAPH.index(
         "simulated_fill_fee_slippage"
     )
+
+
+@pytest.mark.parametrize("precision", [12, 60])
+def test_accounting_replays_with_original_context_and_rejects_tampering(precision):
+    import decimal
+
+    source = _session()
+    fills = [
+        _fill(source, fill_id="one", side="BUY", qty="2", mark="100"),
+        _fill(source, fill_id="two", side="BUY", qty="1", mark="101"),
+        _fill(source, fill_id="three", side="SELL", qty="1", mark="102", reduce_only=True),
+    ]
+
+    def book():
+        session = _session()
+        for fill in fills:
+            session.apply_fill(fill)
+        session.apply_funding_observation_v1(
+            event_id="fund",
+            amount="-0.0000000000000015",
+            currency="USDT",
+            instrument_id=session.contract.symbol,
+        )
+        session.mark_to_market("103.25")
+        return session.to_durable_dict()
+
+    restore = ProductiveFuturesAccountingSessionV1.from_durable_dict
+    saved = book()
+    expected = restore(saved).to_durable_dict()
+    with decimal.localcontext() as caller:
+        caller.prec = precision
+        caller.rounding = decimal.ROUND_UP
+        caller.capitals = 0
+        caller.traps[decimal.Inexact] = True
+        caller.clear_flags()
+        before = repr(caller)
+        assert book() == saved
+        assert restore(saved).to_durable_dict() == expected
+        assert decimal.getcontext() is caller and repr(caller) == before
+        saved["portfolio_state"]["equity"] = "0"
+        with pytest.raises(ValueError, match="CHECKPOINT_DERIVED_STATE_MISMATCH"):
+            restore(saved)
+        assert decimal.getcontext() is caller and repr(caller) == before

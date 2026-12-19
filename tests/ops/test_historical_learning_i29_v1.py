@@ -58,14 +58,26 @@ def test_checkout_paper_reader_matches_the_i55_replay_pin():
     assert reader.I55_PAPER != reader.ORIGINAL_PAPER
 
 
-@pytest.mark.parametrize("i55", [False, True])
-def test_i14_preserves_paper_drift_and_binds_exact_i45_i55_sources(monkeypatch, tmp_path, i55):
+@pytest.mark.parametrize("i55,i62", [(False, False), (True, False), (True, True)])
+def test_i14_preserves_paper_drift_and_binds_exact_sources(monkeypatch, tmp_path, i55, i62):
+    for name in ("PLAN_ACCOUNTING", "I45_ECONOMICS", "I62_ACCOUNTING", "I62_ECONOMICS"):
+        monkeypatch.setattr(
+            recovery.forecast_loop if name.endswith("ACCOUNTING") else recovery,
+            name,
+            sha256(name.encode()).hexdigest(),
+        )
+    accounting = tmp_path / recovery.forecast_loop.ACCOUNTING
+    economics = tmp_path / recovery.ECONOMICS
+    for path in (accounting, economics):
+        path.parent.mkdir(parents=True, exist_ok=True)
+    accounting.write_bytes(b"I62_ACCOUNTING" if i62 else b"PLAN_ACCOUNTING")
+    economics.write_bytes(b"I62_ECONOMICS" if i62 else b"I45_ECONOMICS")
     reader = recovery.forecast_loop
     monkeypatch.setattr(recovery, "ROOT", tmp_path)
     monkeypatch.setattr(reader, "ORIGINAL_PAPER", sha256(b"old").hexdigest())
     monkeypatch.setattr(reader, "I55_PAPER", sha256(b"new").hexdigest())
     source = tmp_path / reader.PAPER_SOURCE
-    source.parent.mkdir(parents=True)
+    source.parent.mkdir(parents=True, exist_ok=True)
     source.write_bytes(b"new" if i55 else b"old")
     key = recovery.ECONOMICS
     prior = {"entry": dict(historical="a", current="b")}
@@ -77,6 +89,15 @@ def test_i14_preserves_paper_drift_and_binds_exact_i45_i55_sources(monkeypatch, 
     paper = dict(historical=reader.ORIGINAL_PAPER, current=reader.I55_PAPER)
     new = {**old, reader.PAPER_SOURCE: paper}
     changes = new if i55 else old
+    if i62:
+        changes = {
+            **new,
+            key: dict(pair, current=recovery.I62_ECONOMICS),
+            recovery.forecast_loop.ACCOUNTING: dict(
+                historical=recovery.forecast_loop.PLAN_ACCOUNTING,
+                current=recovery.forecast_loop.I62_ACCOUNTING,
+            ),
+        }
     fresh = dict(
         plan=dict(plan, changed=changes), versions={recovery.PORTFOLIO: recovery.I25_PORTFOLIO}
     )
@@ -95,6 +116,14 @@ def test_i14_preserves_paper_drift_and_binds_exact_i45_i55_sources(monkeypatch, 
         with pytest.raises(ValueError, match="I14_REFERENCE"):
             recovery.verify_reference(saved, sealed(dict(fresh, plan=dict(plan, changed=wrong))))
     assert saved["body"]["plan"]["changed"] == prior
+    if i62:
+        with pytest.raises(ValueError, match="I14_REFERENCE"):
+            recovery.verify_reference(saved, sealed(dict(fresh, plan=dict(plan, changed=new))))
+        for mixed in (b"PLAN_ACCOUNTING", b"unknown"):
+            accounting.write_bytes(mixed)
+            with pytest.raises(ValueError, match="PLAN_SOURCE"):
+                recovery.verify_reference(saved, replay)
+        accounting.write_bytes(b"I62_ACCOUNTING")
     source.write_bytes(b"unknown")
     with pytest.raises(ValueError, match="PAPER_SOURCE"):
         recovery.verify_reference(saved, replay)
@@ -116,8 +145,21 @@ def test_step13_requires_both_pinned_projections_and_preserves_input(tmp_path, m
     assert reader.paper_replay(before) == (before, digest(before))
     path.write_bytes(b"new")
     assert reader.paper_replay(before) == (after, digest(after))
-    assert reader.historical_paths_spec(after) == original
-    assert reader.historical_paths_spec(dict(after, value=2)) != original
+    account = tmp_path / reader.ACCOUNTING
+    account.parent.mkdir(parents=True)
+    account.write_bytes(b"current")
+    monkeypatch.setattr(reader, "I62_ACCOUNTING", sha256(account.read_bytes()).hexdigest())
+    current = dict(after, sources={**after["sources"], reader.ACCOUNTING: reader.I62_ACCOUNTING})
+    historical = dict(
+        original, sources={**original["sources"], reader.ACCOUNTING: reader.PLAN_ACCOUNTING}
+    )
+    assert reader.historical_paths_spec(current) == historical
+    with pytest.raises(ValueError, match="ACCOUNTING_SOURCE"):
+        reader.historical_paths_spec(
+            historical
+            | {"sources": {**historical["sources"], reader.PAPER_SOURCE: reader.I55_PAPER}}
+        )
+    assert reader.historical_paths_spec(dict(current, value=2)) != historical
     with pytest.raises(ValueError, match="PATHS_SOURCE"):
         reader.historical_paths_spec(before)
     for wrong in (after, dict(before, value=True), dict(before, authority="NONE")):
@@ -130,6 +172,22 @@ def test_step13_requires_both_pinned_projections_and_preserves_input(tmp_path, m
     with pytest.raises(ValueError, match="PAPER_SOURCE"):
         reader.paper_replay(before)
     assert before == original
+
+
+def test_i15_value_99_projects_only_the_exact_accounting_revision(monkeypatch):
+    path = recovery.forecast_loop.ACCOUNTING
+    current = acceptance.checked(acceptance.ROOT / path)
+    original = acceptance.blob(acceptance.study.BASE, path)
+    lines = acceptance._value_source(path)
+    assert lines == original.decode().splitlines()
+    assert lines[204] == current.decode().splitlines()[227]
+    for wrong in (
+        current + b" ",
+        current.replace(b'mark_price=Decimal("0")', b'mark_price=Decimal("1")'),
+    ):
+        monkeypatch.setattr(acceptance, "checked", lambda p: wrong)
+        with pytest.raises(ValueError, match="I15_VALUE_DRIFT"):
+            acceptance._value_source(path)
 
 
 def test_i15_keeps_old_tests_and_reports_both_sources(monkeypatch):

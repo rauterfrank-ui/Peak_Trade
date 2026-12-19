@@ -22,6 +22,9 @@ from scripts.ops.run_integrated_paper_shadow_observation_wallclock_session_v1 im
 from scripts.ops.scheduled_test_slots_v1 import host
 from scripts.ops.scheduled_test_slots_v1.__main__ import checked_run, github
 from scripts.ops.scheduled_test_slots_v1.journal import require, SURFACES
+from src.ops.productive_futures_accounting_runtime_binding_v1.accounting_engine_v1 import (
+    accounting_decimal_context_v1,
+)
 from src.experiments.canonical_research_prepared_execution_v1 import publish_v1, read_v1
 from src.experiments.canonical_optimization_universe_learning_input_v1 import (
     CanonicalOptimizationUniverseLearningInputRequestV1,
@@ -97,6 +100,7 @@ def _binding(run, slot, row, evidence, root):
     return path, sha256(data).hexdigest()
 
 
+@accounting_decimal_context_v1()
 def _shadow(run, slot, row, session, root):
     from scripts.ops.scheduled_test_slots_v1.shadow_evidence import shadow_evidence
 
@@ -174,6 +178,7 @@ def _shadow(run, slot, row, session, root):
     return bundle["outcome"], receipt["exact_content_digest"], source, handoff
 
 
+@accounting_decimal_context_v1()
 def _paper(run, slot, row, item, session, root):
     lane = f"LANE_{slot}"
     m = review.read_paper_episode_outcome_v1(
@@ -212,6 +217,7 @@ def _paper(run, slot, row, item, session, root):
     return bundle["outcome"], m["outcome_digest"], source, handoff
 
 
+@accounting_decimal_context_v1()
 def _consume(run, slot, row, item, root, prepared, *, research=False):
     outcome, digest, source, handoff = prepared
     p = outcome["outcome_evidence_provenance"]

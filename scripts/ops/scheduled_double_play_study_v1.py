@@ -7,6 +7,9 @@ from decimal import Decimal as D
 from scripts.ops import scheduled_learning_economics_v1 as bridge
 from scripts.ops.scheduled_double_play_source_v1 import capture
 from scripts.ops.scheduled_test_slots_v1.journal import Run, require
+from src.ops.productive_futures_accounting_runtime_binding_v1.accounting_engine_v1 import (
+    accounting_decimal_context_v1,
+)
 from src.experiments import scheduled_double_play_v1 as research
 from src.experiments import double_play_reopening_v1 as reopening
 from src.experiments import slot_signal_horizon_v1 as signal
@@ -18,6 +21,7 @@ from src.ops.nonlive_write_paths_v1 import require_nonlive_write_paths_v1
 NAME = "double-play-study-v1.json"
 
 
+@accounting_decimal_context_v1()
 def _batch(base, store, run, slot):
     path = store / run.session(slot) / bridge.NAME
     original = bridge._read(path)
@@ -131,6 +135,7 @@ def _join(root, p, a, completed, admission):
     )
 
 
+@accounting_decimal_context_v1()
 def _record(batch, frozen, prior):
     require(batch["completed"] <= frozen <= time.time(), "TURN_CLOCK")
     return dict(
@@ -225,6 +230,7 @@ def _nominal(row, evidence):
     return abs(D(row["target"])) * D(evidence["unit"]) * D(row["mark"])
 
 
+@accounting_decimal_context_v1()
 def _model(batch, record, frozen):
     require(batch["slot"] == 2 and record["frozen_at"] <= frozen <= time.time(), "TURN_NET_CLOCK")
     samples = {"LONG": [], "SHORT": []}
@@ -317,6 +323,7 @@ def _unix_ns(seconds):
     return ns
 
 
+@accounting_decimal_context_v1()
 def _compare(batch, row, evidence, model, receipt, witness_path):
     packet = evidence["packet"]
     if evidence["retry"]:
