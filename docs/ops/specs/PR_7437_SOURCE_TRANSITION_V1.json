@@ -1,11 +1,13 @@
 {
   "schema": "peaktrade.exact_source_transition.v1",
-  "pull_request": 7740,
-  "candidate_source_commit": "61aaad8dbad0be5e09d545b960726f4a89c79b32",
+  "pull_request": 7742,
+  "candidate_source_commit": "3fafa338616b3566afae7b3aa74a3c76f47e41e5",
   "runtime_authorization_effect": "NONE",
-  "operating_delta_sha256": "ce21f49edfcd6dc87f4c4e89297c0251b5c4c1f34a76ff62cdef2491d943661e",
+  "operating_delta_sha256": "2c5c95d36f576fda4ce535f82a3e467a35a2f5b624f3d24e6d8981ae5797f10e",
   "operating_paths": [
     "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
+    "scripts/ops/admit_scheduled_learning_v1.py",
+    "scripts/ops/scheduled_double_play_study_v1.py",
     "scripts/ops/scheduled_learning_economics_v1.py",
     "src/ops/bounded_peaktrade_system_composition_v1/scheduled_turn_observer_v1.py"
   ],
