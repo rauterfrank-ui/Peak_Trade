@@ -185,3 +185,299 @@ def test_automatic_consumer_only_after_both_branches_verified(monkeypatch):
     assert result["2"][0]["status"] == "RESEARCH_VERIFIED"
     assert "double_play_study" not in result["5"][0]
     assert "double_play_study" not in a._series(run.sha, run.id)["2"][0]
+
+
+def _series_fixture(tmp_path, monkeypatch):
+    """Real journal, episode join, market windows and cold study files. No running receiver."""
+    from types import SimpleNamespace
+    from datetime import datetime, timezone
+    import time
+    import json
+    from scripts.ops.scheduled_test_slots_v1 import journal
+    from src.ops.bounded_peaktrade_system_composition_v1.slot2_paper_ddo_v1 import (
+        Slot2PaperDdoBuffer,
+    )
+
+    turn = study.turn
+    state = tmp_path.resolve()
+    store = state / "scheduled-learning-v1"
+    base = state / "scheduled-test-slots-v1"
+    base.mkdir()
+    queue = journal.Journal(base / "receiver")
+    queue.initialize(3600)
+    t = int(time.time()) + 10
+    sha = "a" * 40
+    runs = {2: journal.Run(2, sha, t - 500, 1), 5: journal.Run(5, sha, t, 1)}
+    monkeypatch.setattr(journal, "time", SimpleNamespace(time=lambda: t))
+    queue.enqueue(runs[5], requested=[5])
+    monkeypatch.setattr(turn, "STATE", state)
+    monkeypatch.setattr(study.bridge, "_paths", lambda *a: None)
+    profile = dict(
+        repository_sha=sha,
+        contract=dict(quote_currency="USD", contract_size="1"),
+        binding=dict(instrument_id="X", venue_native_id="X-SWAP"),
+    )
+    contract = turn.contract(profile)
+    batches = {}
+    packets = {}
+    captures = {}
+    raw = {}
+    markets = {}
+    for slot, run in runs.items():
+        name = run.session(slot)
+        offset = run.created
+        episodes, rows, points, switches = [], [], [], {}
+        last = "first-" + name
+        for i, mid in enumerate(([94, 100, 115] if slot == 2 else [90])):
+            episode = name + str(i)
+            start = offset + 10 + 80 * i
+            sign = 1 if i % 2 == 0 else -1
+            p = point(start, 100, episode=episode, switch=True, old=sign, target=-sign)
+            p = replace(p, stamp=start + 0.4, deadline=offset + 900)
+            q = point(start + 61, mid, episode=name + str(i + 1), old=-sign, target=sign)
+            points += [p, replace(q, deadline=p.deadline)]
+            ddo = dict(
+                batch=dict(
+                    switched=True,
+                    regime="bear" if sign > 0 else "bull",
+                    decision=p.decision,
+                    context=dict(session=name, instrument="X-SWAP"),
+                )
+            )
+            ddo["digest"] = turn.digest(ddo["batch"])
+            market = SimpleNamespace(
+                observed_unix=p.observed, trade_deadline=p.deadline, source_hashes={"book": episode}
+            )
+            raw[p.decision] = json.dumps(ddo).encode()
+            markets[p.decision] = market
+            switches[p.decision] = dict(
+                packet=turn.packet(ddo, market), contract=contract, unit="1", retry=False
+            )
+            episodes.append(
+                dict(
+                    episode=episode,
+                    source_digest=episode,
+                    currency="USD",
+                    execution=dict(
+                        settlement_currency="USD", fee_model="linear", funding_model="fixed"
+                    ),
+                    fills=[dict(decision_id=last), dict(decision_id=p.decision)],
+                )
+            )
+            rows.append(
+                dict(
+                    decision=last,
+                    case=name + "/" + episode,
+                    label=dict(episode=episode),
+                    chain_digest="chain-" + episode,
+                    learning_digest="learn-" + episode,
+                    source=episode,
+                    scope={},
+                )
+            )
+            last = p.decision
+        captures[slot] = (points, switches)
+        packet = dict(
+            identity=dict(slot=slot, session=name),
+            revision=sha,
+            instrument="X",
+            native="X-SWAP",
+            returned_at=offset + 300,
+            source=dict(episodes=episodes),
+        )
+        projection = study.bridge.b.digest(packet)
+        packets[slot] = dict(packet=packet, content_digest=projection)
+        a = dict(
+            slot=slot,
+            session=name,
+            revision=sha,
+            created=offset,
+            attempt=1,
+            keys=[r["source"] for r in rows],
+            completed=offset + 320,
+            rows=rows,
+            instrument="X",
+            native="X-SWAP",
+            b_projection=projection,
+        )
+        batches[slot] = a
+        study.publish_v1(
+            store / name / study.bridge.NAME,
+            dict(
+                schema="scheduled_economics_study.v1",
+                action="HOLD",
+                authority="NONE",
+                productive_apply_authorized=False,
+                batch=a,
+                frozen_at=offset + 330,
+            ),
+        )
+
+    def capture(root, p, *, switches_out):
+        points, switches = captures[p["identity"]["slot"]]
+        switches_out.update(switches)
+        return points
+
+    monkeypatch.setattr(study, "capture", capture)
+    monkeypatch.setattr(study.bridge, "_projection", lambda run, slot: packets[slot])
+    monkeypatch.setattr(study.bridge, "_batch", lambda store, run, slot, keys: batches[slot])
+    monkeypatch.setattr(
+        study,
+        "forward_test",
+        lambda work: dict(
+            digest=work.parent.name,
+            frozen_at=datetime.fromtimestamp(t - 190, tz=timezone.utc).isoformat(),
+        ),
+    )
+    clock = SimpleNamespace(time=lambda: t - 100)
+    monkeypatch.setattr(study, "time", clock)
+    monkeypatch.setattr(
+        turn, "time", SimpleNamespace(time_ns=lambda: int(D(str(clock.time())) * 10**9))
+    )
+
+    def call(slot):
+        return study.supplement(base, store, None, runs[slot], slot)["turn_decision"]
+
+    assert call(2)["counts"] == {"SHORT": 2, "LONG": 1}
+    clock.time = lambda: t + 1
+    root = queue.root / runs[5].session(5)
+    directory = root / "slot5-ddo"
+    directory.mkdir(parents=True)
+    decision = captures[5][0][0].decision
+    handoff = SimpleNamespace(
+        root=root,
+        directory=directory,
+        lane="LANE_5",
+        _context=lambda: {},
+        _freeze=lambda *a: raw[decision],
+    )
+    buffer = Slot2PaperDdoBuffer(handoff, capacity=2)
+    buffer.turn_observer = turn.Observer.open(handoff, profile)
+    clock.time = lambda: t + 10.2
+    cycle = SimpleNamespace(replay=SimpleNamespace(evidence=SimpleNamespace(decision_id=decision)))
+
+    def offer():
+        return buffer.offer(None, markets[decision], cycle, None)
+
+    return SimpleNamespace(
+        turn=turn,
+        store=store,
+        contract=contract,
+        t=t,
+        clock=clock,
+        call=call,
+        buffer=buffer,
+        handoff=handoff,
+        profile=profile,
+        directory=directory,
+        decision=decision,
+        raw=raw,
+        captures=captures,
+        batches=batches,
+        offer=offer,
+    )
+
+
+def test_regular_net_consumed_before_first_fill_and_replayed(tmp_path, monkeypatch):
+    s = _series_fixture(tmp_path, monkeypatch)
+    assert s.offer()["status"] == "BUFFERED"
+    observer = s.buffer.turn_observer
+    original = observer.receipt.copy()
+    assert original["choices"]["full"]["candidate"] == "CLOSE"
+    assert original["choices"]["without_latest"]["candidate"] == "TURN"
+    assert s.offer()["status"] == "BUFFERED" and observer.receipt == original
+    assert not (s.directory / s.turn.READ).exists()
+    observer.save(s.directory)
+    s.clock.time = lambda: s.t + 400
+    result = s.call(5)
+    assert result == s.call(5) and result["changed"] is True and result["status"] == "CONSUMED"
+    assert result["comparison"]["full"]["baseline"] == "TURN"
+    # Short sale at 99, buyback at 95 or 116, fees charged on each leg.
+    assert D(result["comparison"]["full"]["expected_quote"]) == (D("3.806") - D("17.215")) / 2
+    assert D(result["comparison"]["without_latest"]["expected_quote"]) == D("3.806")
+    assert D(result["outcome"]["turn_minus_exit"]) > 0  # outcome cannot turn CLOSE back into TURN
+    samples = observer.model["arms"]["SHORT"]["samples"]
+    assert samples[1]["entry"] == s.captures[2][0][2].decision
+    assert samples[1]["learning"] == "learn-scheduled-2-s22"
+    assert samples[1]["forward"] == "scheduled-2-s22"
+    s.batches[2]["rows"][2]["learning_digest"] = "substitution"
+    with pytest.raises(ValueError, match="TURN_A_CHANGED"):
+        s.call(5)
+
+
+def test_no_backfill_or_substitution(tmp_path, monkeypatch):
+    s = _series_fixture(tmp_path, monkeypatch)
+    observer = s.buffer.turn_observer
+    model = observer.model
+    assert s.turn.latest(s.store, s.contract, model["frozen_at"]) is None
+    assert s.turn.latest(s.store, dict(s.contract, revision="b" * 40), s.t) is None
+    assert s.turn.latest(s.store, dict(s.contract, binding={}), s.t) is None
+    with monkeypatch.context() as patch:
+        patch.setattr(s.handoff, "lane", "LANE_2")
+        assert s.turn.Observer.open(s.handoff, s.profile) is None
+    (s.store / "PAUSE").touch()
+    with pytest.raises(ValueError, match="TURN_STORE"):
+        s.turn.Observer.open(s.handoff, s.profile)
+    (s.store / "PAUSE").unlink()
+    s.clock.time = lambda: s.t + 400
+    assert s.call(5)["status"] == "MISSING_READ"
+    assert observer.receipt is None
+
+
+def test_missing_direction_and_empty_control_are_not_close(tmp_path, monkeypatch):
+    s = _series_fixture(tmp_path, monkeypatch)
+    m = s.buffer.turn_observer.model
+    selected = s.turn.choice(m, {"side": "LONG"}, version=s.turn.digest(m))
+    assert selected["choices"]["full"]["candidate"] == "CLOSE"
+    assert selected["choices"]["without_latest"] is None
+    m["arms"]["LONG"]["full"] = dict(status="NO_HISTORY", n=0)
+    empty = s.turn.choice(m, {"side": "LONG"}, version=s.turn.digest(m))
+    assert empty["choices"] == {"full": None, "without_latest": None}
+
+
+def test_cold_replay_rejects_resealed_model(tmp_path, monkeypatch):
+    import json
+
+    s = _series_fixture(tmp_path, monkeypatch)
+    path = s.store / "scheduled-2-s2" / s.turn.MODEL
+    body = study.bridge._read(path)
+    body["arms"]["SHORT"]["full"]["expected_quote"] = "0.5"
+    path.write_text(json.dumps(dict(body=body, sha256=s.turn.digest(body))))
+    s.clock.time = lambda: s.t + 1
+    observer = s.turn.Observer.open(s.handoff, s.profile)
+    s.buffer.turn_observer = observer
+    s.clock.time = lambda: s.t + 10.2
+    assert s.offer()["status"] == "BUFFERED"
+    observer.save(s.directory)
+    s.clock.time = lambda: s.t + 400
+    with pytest.raises(ValueError, match="TURN_NET_CHANGED"):
+        s.call(5)
+
+
+@pytest.mark.parametrize("error", ["time", "book", "choice", "model", "retry", "capture"])
+def test_changed_read_is_never_consumption(tmp_path, monkeypatch, error):
+    s = _series_fixture(tmp_path, monkeypatch)
+    observer = s.buffer.turn_observer
+    if error == "capture":
+        s.raw[s.decision] = b"broken"
+        assert s.offer()["status"] == "BUFFERED" and s.buffer.turn_observer is None
+        return
+    assert s.offer()["status"] == "BUFFERED"
+    r = observer.receipt
+    if error == "time":
+        r["read_ns"] = (s.t + 10) * 10**9 + 400000000
+    elif error == "book":
+        r["packet"]["book"] = "wrong"
+    elif error == "choice":
+        r["choices"]["full"]["candidate"] = "TURN"
+    elif error == "model":
+        r["model"] = "substitute"
+    elif error == "retry":
+        s.captures[5][1][s.decision]["retry"] = True
+    observer.save(s.directory)
+    s.clock.time = lambda: s.t + 400
+    if error == "retry":
+        assert s.call(5)["status"] == "EXCLUDED_RETRY"
+    else:
+        with pytest.raises(ValueError, match="TURN_READ_(CLOCK|CHANGED)"):
+            s.call(5)

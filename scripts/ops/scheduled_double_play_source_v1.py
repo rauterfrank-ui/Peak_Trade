@@ -11,6 +11,7 @@ from scripts.ops import prepare_scheduled_learning_v1 as source
 from scripts.ops.observe_paper_scope_returns_v1 import _switch
 from scripts.ops.scheduled_test_slots_v1.journal import require
 from src.experiments.scheduled_double_play_v1 import Point
+from src.ops.bounded_peaktrade_system_composition_v1 import scheduled_turn_observer_v1 as turn
 from src.ops.bounded_peaktrade_system_composition_v1 import (
     slot2_paper_scope_watch_v1 as watch,
     zkp_paper_continuation_v1 as pc,
@@ -341,7 +342,7 @@ def _point(archive, b, packet, market, stamp, result, state, position, budget, b
     )
 
 
-def capture(root, packet):
+def capture(root, packet, *, switches_out=None):
     slot = packet["identity"]["slot"]
     require(
         slot in (2, 5)
@@ -428,6 +429,13 @@ def capture(root, packet):
         folder, result = decisions.pop(b["decision"])
         market, stamp = _market(archive, policy, folder, result, b, record)
         trigger = _trigger(archive, policy, folder, b, market, record, blocked)
+        if record and switches_out is not None:
+            switches_out[b["decision"]] = dict(
+                packet=turn.packet(packet, market),
+                retry=trigger is not market or "retry_review" in record["plan"],
+                contract=turn.contract(profile),
+                unit=str(archive.contract_size),
+            )
         state = _advance(state, b, trigger, cache)
         yield _point(
             archive,

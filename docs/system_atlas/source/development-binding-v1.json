@@ -994,7 +994,7 @@
     {
       "path": "docs/ops/runbooks/SCHEDULED_LEARNING_RESEARCH_V1.md",
       "before_sha256": null,
-      "sha256": "be4ac58ba5c0608d6d4bcccb37a341451968b1847b6326f78db0e9dfbed2b9d9"
+      "sha256": "c253c007a20eb65e7b53201cf74f33204e792d71ceb27879b3c5c81211c8d3e5"
     },
     {
       "path": "docs/ops/runbooks/SCHEDULED_TEST_SLOTS_V1.md",
@@ -1974,7 +1974,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "2482c9b0001067f1f5b719e8e85fdb9d70f99628a16bcf94b49c37bfaa732a63"
+      "sha256": "7c07a2e6bf1614a2ed625d98d137827d306d582ae7861e0f05d46d0267e2cab3"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -3339,12 +3339,12 @@
     {
       "path": "scripts/ops/scheduled_double_play_source_v1.py",
       "before_sha256": null,
-      "sha256": "67c2fa98e08f47fee46f93b113040cd18ea6f0b3d4f5cb6a004875b5245c4de1"
+      "sha256": "ea453b0b4f10895cc1083dad6899da7799e52af4a886085755ade0f938c016ed"
     },
     {
       "path": "scripts/ops/scheduled_double_play_study_v1.py",
       "before_sha256": null,
-      "sha256": "b85e5dd05e305a198f4434e4295fd208ebe1371481787850481b810ad4c54b18"
+      "sha256": "615eb3db4cefc72dceaf568031383aeb4eec15e5636ced427d28bbbbec801daf"
     },
     {
       "path": "scripts/ops/scheduled_eth_mark_window_v1.py",
@@ -5197,6 +5197,11 @@
       "sha256": "12de80cc8e0047bf12e205f86923efe2d5b7bc8bbeb60ab3405ee19b2309cc9a"
     },
     {
+      "path": "src/ops/bounded_peaktrade_system_composition_v1/scheduled_turn_observer_v1.py",
+      "before_sha256": null,
+      "sha256": "c93984f966a73c27cb98272ef90e525498b6215d723930362587db622d989af8"
+    },
+    {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/slot2_paper_capital_v1.py",
       "before_sha256": null,
       "sha256": "11553264b1e386b7a15dfa1fdde3fa4f69c755e973420226ae3ebdb01ac872a7"
@@ -5209,7 +5214,7 @@
     {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/slot2_paper_ddo_v1.py",
       "before_sha256": null,
-      "sha256": "6c758d3ada84676a13a85c930db06cfedd450cb497aee3f2da5db4189888ed2f"
+      "sha256": "1dcffedeb18f4b22d12ff91ea32acbe06ba9332b70eaa5fa7b293eb40b7d9e56"
     },
     {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/slot2_paper_funding_v1.py",
@@ -10254,7 +10259,7 @@
     {
       "path": "tests/ops/test_scheduled_double_play_v1.py",
       "before_sha256": null,
-      "sha256": "961567a4993aba22233364f9413703723d875d159789c0a2b278a8a1a99ebf78"
+      "sha256": "ebea8cd5de6be23c84801f5780448ec11ae3d1caffe6bf8ef26ee0f42c1c453f"
     },
     {
       "path": "tests/ops/test_scheduled_funding_source_v1.py",
