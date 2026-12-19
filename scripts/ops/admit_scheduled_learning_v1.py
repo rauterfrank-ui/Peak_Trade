@@ -570,17 +570,20 @@ def _series(revision, run_id, *, research=False, progress=None):
     report = review.prepare(BASE, revision, APPROVAL, run)
     slots = {}
     reused = set()
-    receipts = {}
+    # A study belongs to the session, even across scheduler retries. Its digest
+    # must outlive rejected replays, unfinished rows and due Shadow reviews.
+    receipts = progress.setdefault("receipts", {}) if research and progress is not None else None
     for slot in (1, 4, 2, 5):
         try:
             key = str(slot)
+            cached = progress.pop(key, None) if receipts is not None else None
             item = report["slots"][key]
             if item.get("status") == "NOT_REQUESTED":
                 continue
             # Always re-read the receiver. Reuse only finished siblings of this
             # exact attempt, plan and source review while another slot is pending.
-            if research and progress is not None and key in progress:
-                binding, rows, receipt = progress.pop(key)
+            if cached is not None:
+                binding, rows = cached
                 if binding == (run, report.get("assignments"), item) and not (
                     slot in (1, 4)
                     and rows[0]["status"] == "RESEARCH_VERIFIED"
@@ -589,7 +592,6 @@ def _series(revision, run_id, *, research=False, progress=None):
                     )
                 ):
                     slots[key] = rows
-                    receipts[key] = receipt
                     reused.add(key)
                     continue
             slots[key] = _slot(run, slot, item, research=research)
@@ -621,7 +623,9 @@ def _series(revision, run_id, *, research=False, progress=None):
                     int(key),
                     report["slots"][key],
                     results,
-                    receipts.setdefault(key, {}) if progress is not None else None,
+                    receipts.setdefault(run.session(int(key)), {})
+                    if receipts is not None
+                    else None,
                 )
             except Exception as exc:
                 summary = dict(status="UNAVAILABLE", reason=host.reason(exc))
@@ -676,13 +680,10 @@ def _series(revision, run_id, *, research=False, progress=None):
         if feedback:
             slots[str(slot)][0]["market_delivery"] = feedback
     if research and progress is not None:
-        progress.clear()
         for key, rows in slots.items():
             if _finished(key, rows, research=True):
                 binding = (run, report.get("assignments"), report["slots"][key])
-                # Pin the receipt privately. Its freeze time is specific to
-                # this run and must not affect independent report comparisons.
-                progress[key] = deepcopy((binding, rows, receipts.get(key, {})))
+                progress[key] = deepcopy((binding, rows))
     # Append only after every A/B consumer, including both optional comparisons.
     for key, entry in report["slots"].items():
         if key == "3" or entry.get("status") == "NOT_REQUESTED":
