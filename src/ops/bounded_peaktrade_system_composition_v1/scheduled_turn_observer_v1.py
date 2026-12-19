@@ -3,6 +3,7 @@
 from contextlib import closing
 from decimal import Decimal
 import json
+import os
 from pathlib import Path
 import re
 import sqlite3
@@ -18,6 +19,55 @@ from src.ops.nonlive_write_paths_v1 import require_nonlive_write_paths_v1
 STATE = Path.home() / ".local/state/peak_trade"
 MODEL = "turn-net-60-v1.json"
 READ = "turn-read-60-v1.json"
+WITNESS = "turn-read-60-v1.sha256"
+
+
+def witness_target(directory):
+    """Check the non-live reservation before starting the Paper writer."""
+    path = directory / WITNESS
+    require_nonlive_write_paths_v1(path)
+    require(path.resolve() == path and not path.exists(), "TURN_WITNESS_PATH")
+    directory.mkdir(parents=True, exist_ok=True)
+    require(directory.resolve() == directory, "TURN_WITNESS_PATH")
+    return directory.stat()
+
+
+def witness(directory, commitment):
+    """DDO consumer only. Bind the exclusive write to the prechecked directory."""
+    target, checksum = commitment
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        require(os.path.samestat(target, os.fstat(fd)), "TURN_WITNESS_PATH")
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+        with os.fdopen(os.open(WITNESS, flags, 0o600, dir_fd=fd), "wb") as stream:
+            stream.write(checksum.encode("ascii"))
+            stream.flush()
+            os.fsync(stream.fileno())
+    finally:
+        os.close(fd)
+
+
+def witness_times(path, commitment):
+    """Bind the exact bytes to filesystem clocks independent of the receipt."""
+    require(path.resolve() == path, "TURN_WITNESS_PATH")
+    if not path.exists():
+        return None
+    require(path.is_file(), "TURN_WITNESS_PATH")
+    with path.open("rb") as stream:
+        before = os.fstat(stream.fileno())
+        require(stream.read(65) == commitment.encode("ascii"), "TURN_WITNESS_CHANGED")
+        after = os.fstat(stream.fileno())
+        current = path.lstat()
+    for entry in (before, current):
+        require(
+            os.path.samestat(entry, after)
+            and entry.st_nlink == after.st_nlink == 1
+            and entry.st_size == after.st_size == 64
+            and entry.st_ctime_ns == after.st_ctime_ns
+            and entry.st_mtime_ns == after.st_mtime_ns,
+            "TURN_WITNESS_PATH",
+        )
+    return after.st_mtime_ns, after.st_ctime_ns
 
 
 def contract(profile):
@@ -107,7 +157,8 @@ def choice(model, trigger, *, version):
 
 
 class Observer:
-    def __init__(self, model):
+    def __init__(self, model, directory):
+        self.target = witness_target(directory)
         self.model = model
         self.version = digest(model)
         self.loaded_ns = time.time_ns()
@@ -122,6 +173,7 @@ class Observer:
             or not match
             or root.parent != STATE / "scheduled-test-slots-v1/receiver"
             or (handoff.directory / READ).exists()
+            or (handoff.directory / WITNESS).exists()
         ):
             return None
         queue = Journal(root.parent)
@@ -141,7 +193,7 @@ class Observer:
             plan = plan_for(db, run)
             require(plan is None or 5 in plan["requested"], "TURN_SLOT_NOT_REQUESTED")
         model = latest(STATE / "scheduled-learning-v1", contract(profile), run.created)
-        return cls(model) if model else None
+        return cls(model, handoff.directory) if model else None
 
     def observe(self, raw, market):
         if self.receipt is None:
@@ -149,6 +201,8 @@ class Observer:
             if ddo["batch"]["switched"]:
                 result = choice(self.model, packet(ddo, market), version=self.version)
                 self.receipt = dict(**result, loaded_ns=self.loaded_ns, read_ns=time.time_ns())
+                return self.target, digest(self.receipt)
+        return None
 
     def save(self, directory):
         if self.receipt is not None:

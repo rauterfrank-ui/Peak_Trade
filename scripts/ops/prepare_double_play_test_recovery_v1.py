@@ -10,6 +10,7 @@ from pathlib import Path
 import subprocess
 from types import SimpleNamespace
 
+from scripts.ops import prepare_double_play_forecast_loop_v1 as forecast_loop
 from scripts.ops import prepare_double_play_test_reference_v1 as original
 from src.experiments import double_play_test_recovery_v1 as study
 from src.experiments.double_play_comparison_lock_v1 import digest, read, sealed
@@ -243,7 +244,7 @@ def prepare(root):
 
 
 def verify_reference(packet, replay):
-    """Bind the I25 portfolio, I33 reader and I45 plan source to their exact revisions."""
+    """Bind the I25 portfolio, I33 reader and I45/I55 plan sources to their exact revisions."""
     require(set(packet) == {"body", "sha256"}, "PACKET")
     anchor = packet["sha256"]
     body = read(packet, anchor)
@@ -260,7 +261,14 @@ def verify_reference(packet, replay):
             plan = body["plan"]
             require(ECONOMICS not in plan["changed"], "ECONOMICS_SOURCE")
             change = dict(historical=PLAN_ECONOMICS, current=I45_ECONOMICS)
-            expected["plan"] = dict(plan, changed={**plan["changed"], ECONOMICS: change})
+            changes = {**plan["changed"], ECONOMICS: change}
+            # Derive the required delta from the checkout, never from the proposed replay.
+            paper = forecast_loop.PAPER_SOURCE
+            require(paper not in changes, "PAPER_SOURCE")
+            current = forecast_loop.paper_source(ROOT)
+            if current == forecast_loop.I55_PAPER:
+                changes[paper] = dict(historical=forecast_loop.ORIGINAL_PAPER, current=current)
+            expected["plan"] = dict(plan, changed=changes)
     require(digest(sealed(expected)) == digest(replay), "REFERENCE")
     return dict(verified=anchor, replay_sha256=replay["sha256"], authority="NONE")
 

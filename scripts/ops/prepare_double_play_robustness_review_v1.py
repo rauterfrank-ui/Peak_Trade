@@ -11,6 +11,7 @@ from time import time_ns
 from types import SimpleNamespace
 
 from scripts.ops import prepare_double_play_challenger_v1 as challenger
+from scripts.ops import prepare_double_play_forecast_loop_v1 as forecast_loop
 from scripts.ops import prepare_double_play_regime_v1 as regime
 from scripts.ops import prepare_double_play_robustness_v1 as robust
 from scripts.ops import prepare_double_play_shadow_signal_v1 as shadow
@@ -111,16 +112,18 @@ def rebuild(a):
     # Authenticate the original before constructing a temporary source view.
     # The Step 16 protocol independently checks the old Git blob and today's file.
     m = read(comparison, a.trusted_comparison)
-    path = "scripts/ops/prepare_double_play_memory_report_v1.py"
+    path = forecast_loop.MEMORY
     if path in drift:
         require(drift[path]["historical"] == m["sources"][path], "MEMORY_SOURCE")
-        comparison = sealed(dict(m, sources={**m["sources"], path: drift[path]["current"]}))
+        view = dict(m, sources={**m["sources"], path: drift[path]["current"]})
+        replay, _ = forecast_loop.paper_replay(view)
+        comparison = sealed(replay)
     plan, _ = prior.prior.verify_inputs(
         json.loads(a.plan.read_bytes()), comparison, a.trusted_seal, comparison["sha256"], time_ns()
     )
     pred = robust.pinned(a.forecast, a.trusted_forecast)
     paths15 = robust.pinned(a.paths, a.trusted_paths)
-    spec = prior.specification(a, plan, m)
+    spec = forecast_loop.historical_paths_spec(prior.specification(a, plan, m))
     prior.check_rules(json.loads(a.rules.read_bytes()), spec, a.trusted_rules, time_ns())
     memory = read(json.loads(a.memory.read_bytes()), m["report"])
     require(

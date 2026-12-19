@@ -303,7 +303,7 @@ def _recheck(base, store, model, batch):
     )
 
 
-def _compare(batch, row, evidence, model, receipt):
+def _compare(batch, row, evidence, model, receipt, witness_path):
     packet = evidence["packet"]
     if evidence["retry"]:
         # A waiting trigger has a different book and clock from the eventual fill.
@@ -329,6 +329,13 @@ def _compare(batch, row, evidence, model, receipt):
         **turn.choice(model, packet, version=digest_v1(model)), loaded_ns=loaded, read_ns=read
     )
     require(digest_v1(receipt) == digest_v1(expected), "TURN_READ_CHANGED")
+    commitment = digest_v1(receipt)
+    times = turn.witness_times(witness_path, commitment)
+    if times is None:
+        return dict(status="UNVERIFIED_READ", reason="MISSING_WITNESS")
+    modified, changed_ns = times
+    if not read <= modified <= changed_ns < D(str(row["stamp"])) * 10**9:
+        return dict(status="UNVERIFIED_READ", reason="WITNESS_CLOCK")
     # Only the first common exit. The recorded future path cannot continue after CLOSE.
     bound = dict(**packet, currency=batch["scope"]["currency"])
     case = dict(status="COMMON_EXIT", divergence=None, packet=bound, fill_cutoff=row["stamp"])
@@ -351,6 +358,7 @@ def _compare(batch, row, evidence, model, receipt):
     previous = results["without_latest"]["candidate"]
     return dict(
         status="CONSUMED" if full else "NO_HISTORY",
+        witness=dict(sha256=commitment, modified_ns=modified, changed_ns=changed_ns),
         comparison=results,
         nominal=str(nominal),
         currency=bound["currency"],
@@ -385,7 +393,9 @@ def _decision(base, store, approval, batch, record):
         else:
             require(model is not None, "TURN_MODEL_MISSING")
             _recheck(base, store, model, batch)
-            summary = _compare(batch, row, evidence, model, receipt)
+            summary = _compare(
+                batch, row, evidence, model, receipt, read_path.parent / turn.WITNESS
+            )
         body = dict(
             schema="scheduled_turn_comparison.v1",
             authority="NONE",

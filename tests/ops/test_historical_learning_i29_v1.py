@@ -51,14 +51,32 @@ def test_portfolio_reference_is_exact_and_cannot_be_extended(monkeypatch):
         recovery.verify_reference(sealed(dict(saved["body"], training_allowed=True)), sealed(fresh))
 
 
-def test_i14_preserves_paper_drift_and_binds_only_the_i45_economics_transition(monkeypatch):
+def test_checkout_paper_reader_matches_the_i55_replay_pin():
+    # Keep source drift visible in CI even without the external archive.
+    reader = recovery.forecast_loop
+    assert reader.paper_source(recovery.ROOT) == reader.I55_PAPER
+    assert reader.I55_PAPER != reader.ORIGINAL_PAPER
+
+
+@pytest.mark.parametrize("i55", [False, True])
+def test_i14_preserves_paper_drift_and_binds_exact_i45_i55_sources(monkeypatch, tmp_path, i55):
+    reader = recovery.forecast_loop
+    monkeypatch.setattr(recovery, "ROOT", tmp_path)
+    monkeypatch.setattr(reader, "ORIGINAL_PAPER", sha256(b"old").hexdigest())
+    monkeypatch.setattr(reader, "I55_PAPER", sha256(b"new").hexdigest())
+    source = tmp_path / reader.PAPER_SOURCE
+    source.parent.mkdir(parents=True)
+    source.write_bytes(b"new" if i55 else b"old")
     key = recovery.ECONOMICS
     prior = {"entry": dict(historical="a", current="b")}
     plan = dict(files=46, changed=prior)
     saved = sealed(dict(plan=plan, versions={recovery.PORTFOLIO: recovery.I13_PORTFOLIO}))
     monkeypatch.setattr(recovery, "I14_PACKET", saved["sha256"])
     pair = dict(historical=recovery.PLAN_ECONOMICS, current=recovery.I45_ECONOMICS)
-    changes = {**prior, key: pair}
+    old = {**prior, key: pair}
+    paper = dict(historical=reader.ORIGINAL_PAPER, current=reader.I55_PAPER)
+    new = {**old, reader.PAPER_SOURCE: paper}
+    changes = new if i55 else old
     fresh = dict(
         plan=dict(plan, changed=changes), versions={recovery.PORTFOLIO: recovery.I25_PORTFOLIO}
     )
@@ -66,6 +84,9 @@ def test_i14_preserves_paper_drift_and_binds_only_the_i45_economics_transition(m
     assert recovery.verify_reference(saved, replay)["replay_sha256"] == replay["sha256"]
     for wrong in (
         prior,
+        old if i55 else new,
+        {**new, reader.PAPER_SOURCE: dict(paper, historical="other")},
+        {**new, reader.PAPER_SOURCE: dict(paper, current="other")},
         {key: pair},
         {**changes, "extra": pair},
         {**changes, key: dict(pair, historical="other")},
@@ -74,6 +95,41 @@ def test_i14_preserves_paper_drift_and_binds_only_the_i45_economics_transition(m
         with pytest.raises(ValueError, match="I14_REFERENCE"):
             recovery.verify_reference(saved, sealed(dict(fresh, plan=dict(plan, changed=wrong))))
     assert saved["body"]["plan"]["changed"] == prior
+    source.write_bytes(b"unknown")
+    with pytest.raises(ValueError, match="PAPER_SOURCE"):
+        recovery.verify_reference(saved, replay)
+
+
+def test_step13_requires_both_pinned_projections_and_preserves_input(tmp_path, monkeypatch):
+    reader = recovery.forecast_loop
+    monkeypatch.setattr(reader.original, "ROOT", tmp_path)
+    monkeypatch.setattr(reader, "ORIGINAL_PAPER", sha256(b"old").hexdigest())
+    monkeypatch.setattr(reader, "I55_PAPER", sha256(b"new").hexdigest())
+    path = tmp_path / reader.PAPER_SOURCE
+    path.parent.mkdir(parents=True)
+    before = dict(sources={reader.PAPER_SOURCE: reader.ORIGINAL_PAPER, "other": "fixed"}, value=1)
+    after = dict(before, sources={**before["sources"], reader.PAPER_SOURCE: reader.I55_PAPER})
+    original = deepcopy(before)
+    monkeypatch.setattr(reader, "STEP13_I29", digest(before))
+    monkeypatch.setattr(reader, "STEP13_I55", digest(after))
+    path.write_bytes(b"old")
+    assert reader.paper_replay(before) == (before, digest(before))
+    path.write_bytes(b"new")
+    assert reader.paper_replay(before) == (after, digest(after))
+    assert reader.historical_paths_spec(after) == original
+    assert reader.historical_paths_spec(dict(after, value=2)) != original
+    with pytest.raises(ValueError, match="PATHS_SOURCE"):
+        reader.historical_paths_spec(before)
+    for wrong in (after, dict(before, value=True), dict(before, authority="NONE")):
+        with pytest.raises(ValueError, match="REPLAY_SOURCE"):
+            reader.paper_replay(wrong)
+    monkeypatch.setattr(reader, "STEP13_I55", digest(before))
+    with pytest.raises(ValueError, match="I55_REPLAY_SOURCE"):
+        reader.paper_replay(before)
+    path.write_bytes(b"unknown")
+    with pytest.raises(ValueError, match="PAPER_SOURCE"):
+        reader.paper_replay(before)
+    assert before == original
 
 
 def test_i15_keeps_old_tests_and_reports_both_sources(monkeypatch):

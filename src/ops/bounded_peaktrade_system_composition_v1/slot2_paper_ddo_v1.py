@@ -31,7 +31,7 @@ from src.ops.full_core_live_path_composition_root_v1.current_productive_master_v
 )
 from .slot2_paper_ddo_memory_v1 import Slot2PaperDdoMemory
 from .slot2_paper_scope_watch_v1 import watches_slot2
-from .scheduled_turn_observer_v1 import Observer as TurnObserver
+from .scheduled_turn_observer_v1 import Observer as TurnObserver, witness
 
 
 @dataclass(frozen=True)
@@ -429,13 +429,14 @@ class Slot2PaperDdoBuffer:
                 except (OSError, ValueError, OverflowError, MemoryError) as exc:
                     self.memory_error = type(exc).__name__
                     pos = None
-                self._items.append((pos, raw))
+                commitment = None
                 if self.turn_observer is not None:
                     try:
-                        self.turn_observer.observe(raw, market)
+                        commitment = self.turn_observer.observe(raw, market)
                     except Exception:
                         # A missing research read must never reject a buffered DDO packet.
                         self.turn_observer = None
+                self._items.append((pos, raw, commitment))
                 return dict(status="BUFFERED", decision=decision, authority="NONE")
         self.gaps += 1
         return dict(status="OBSERVATION_GAP", decision=decision, reason=reason, authority="NONE")
@@ -445,7 +446,16 @@ class Slot2PaperDdoBuffer:
         with self._consumer:
             if not self._items:
                 return None
-            pos, raw = self._items[0]
+            pos, raw, commitment = self._items[0]
+            if commitment is not None:
+                # The research write must never block DDO recovery or be retried on replay.
+                self._items[0] = (pos, raw, None)
+                try:
+                    witness(self.handoff.directory, commitment)
+                except Exception as exc:
+                    logging.getLogger(__name__).warning(
+                        "TURN_WITNESS_FAILED %s", type(exc).__name__
+                    )
             digest = self.handoff._store(raw)
             if pos is not None:
                 self.memory.release(pos)
