@@ -229,7 +229,7 @@ def _verify(root):
         source["seal_sha256"] == archive.PLAN
         and digest(plan) == prices["plan"] == prediction["plan"]
         and seconds == spec["primary"]
-        and spec == accounts.specification(args, plan, prices),
+        and spec == archive.historical_paths_spec(accounts.specification(args, plan, prices)),
         "PLAN",
     )
     accounts.check_rules(

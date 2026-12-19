@@ -2834,7 +2834,7 @@
     {
       "path": "scripts/ops/prepare_double_play_forecast_loop_v1.py",
       "before_sha256": null,
-      "sha256": "80d489b18549bc1288f6f19f54412d813b93918e390becda00b771370abe561b"
+      "sha256": "c5b346e3603161142103ff4723792694aee9e5d52fc9f2ad68406bce3d1a9a6e"
     },
     {
       "path": "scripts/ops/prepare_double_play_forecast_v1.py",
@@ -2954,7 +2954,7 @@
     {
       "path": "scripts/ops/prepare_double_play_robustness_review_v1.py",
       "before_sha256": null,
-      "sha256": "79e48fa15286cae43bd64ad50310c10c9e0f9d674d258c462d19ffcdde100642"
+      "sha256": "feb000c60b4f0644b3e0826b4343138588110f487119e09601ff3dcf11e441fe"
     },
     {
       "path": "scripts/ops/prepare_double_play_robustness_v1.py",
@@ -2994,7 +2994,7 @@
     {
       "path": "scripts/ops/prepare_double_play_test_recovery_v1.py",
       "before_sha256": null,
-      "sha256": "ed21c4e21723d1a87f82e62e0778ef3422b1ecb245a9b7587892c7215bfbc85e"
+      "sha256": "fe6722412846eaef0ba262c7ca36b311dbb4df0572af74f2e1600428bedfd7e8"
     },
     {
       "path": "scripts/ops/prepare_double_play_test_reference_v1.py",
@@ -3664,7 +3664,7 @@
     {
       "path": "scripts/ops/verify_reached_choice_i31_v1.py",
       "before_sha256": null,
-      "sha256": "5b64d0581f8218cb35bf3ef40194aac0fb7c2a4fdb5709668484074e18753e3e"
+      "sha256": "83ec78622984858f7a2df09125cec508c6e3ca323d143bb5d6095528602d30fe"
     },
     {
       "path": "scripts/ops/verify_reality_gap_i23_v1.py",
@@ -9684,7 +9684,7 @@
     {
       "path": "tests/ops/test_historical_learning_i29_v1.py",
       "before_sha256": null,
-      "sha256": "3d2396737a905f26389bcf8b2f6fbaff10fbde8821b35648c03292ce09b07ba8"
+      "sha256": "74780032f018529a99bbd20d6a73cd5a5e24289203e12372f1f5b64a10d9ae1a"
     },
     {
       "path": "tests/ops/test_i17_recorded_mark_basis_readback_v1.py",

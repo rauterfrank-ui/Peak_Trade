@@ -32,8 +32,43 @@ ORIGINAL_MEMORY = "8038ff4377f232c5f96c9ccfebee3091126a07a33f964d6cf55d901844356
 I29_MEMORY = "4c4c1f8bdcabc925b4473a57c085828156334b480d15616c411540f02751b20b"
 
 
+# I55 added optional switch evidence. Historical capture still uses two arguments.
+# Bind both byte generations and the entire derived Step 13 document independently.
+PAPER_SOURCE = "scripts/ops/scheduled_double_play_source_v1.py"
+ORIGINAL_PAPER = "67c2fa98e08f47fee46f93b113040cd18ea6f0b3d4f5cb6a004875b5245c4de1"
+I55_PAPER = "ea453b0b4f10895cc1083dad6899da7799e52af4a886085755ade0f938c016ed"
+STEP13_I55 = "d505601c151be24ceab5418551e55749ac972dce82c4dffc1173e8c90a559cd9"
+
+
+def paper_source(root):
+    path = root / PAPER_SOURCE
+    require(path.resolve() == path and path.is_file(), "PAPER_PATH")
+    current = sha256(path.read_bytes()).hexdigest()
+    require(current in (ORIGINAL_PAPER, I55_PAPER), "PAPER_SOURCE")
+    return current
+
+
+def historical_paths_spec(spec):
+    """Project only the verified Paper reader back to the sealed Step 15 rules."""
+    sources = spec["sources"]
+    require(sources[PAPER_SOURCE] == paper_source(original.ROOT), "PATHS_SOURCE")
+    return dict(spec, sources={**sources, PAPER_SOURCE: ORIGINAL_PAPER})
+
+
+def paper_replay(comparison):
+    # I31 retains the exact I29 projection as its historical reader receipt.
+    require(digest(comparison) == STEP13_I29, "REPLAY_SOURCE")
+    sources = comparison["sources"]
+    require(sources[PAPER_SOURCE] == ORIGINAL_PAPER, "ORIGINAL_PAPER")
+    if paper_source(original.ROOT) == ORIGINAL_PAPER:
+        return comparison, STEP13_I29
+    replay = dict(comparison, sources={**sources, PAPER_SOURCE: I55_PAPER})
+    require(digest(replay) == STEP13_I55, "I55_REPLAY_SOURCE")
+    return replay, STEP13_I55
+
+
 def verified_plan(root, comparison, anchor):
-    """Retain the archived Step 13 identity and check its Step 12 result under I29."""
+    """Retain the archived Step 13 identity and check the I29 and Paper source projections."""
     started = time_ns()
     path = prior._file(root, "11")
     require(digest(comparison) == anchor == STEP13, "COMPARISON")
@@ -42,13 +77,13 @@ def verified_plan(root, comparison, anchor):
     # No new pin derived from the archive is trusted. The complete replay
     # body must match the second, fixed digest before calling the same owner.
     comparison = dict(comparison, sources={**comparison["sources"], MEMORY: I29_MEMORY})
-    require(digest(comparison) == STEP13_I29, "REPLAY_SOURCE")
+    comparison, replay_id = paper_replay(comparison)
     rebuilt = prior.memory.prepare(path, prior._file(root, "09"), PLAN, started)
     prior.memory.report.read_report(
         json.loads(prior._file(root, "12").read_bytes()), rebuilt, comparison["report"]
     )
     plan, _ = original.verify_inputs(
-        json.loads(path.read_bytes()), sealed(comparison), PLAN, STEP13_I29, started
+        json.loads(path.read_bytes()), sealed(comparison), PLAN, replay_id, started
     )
     return plan
 
