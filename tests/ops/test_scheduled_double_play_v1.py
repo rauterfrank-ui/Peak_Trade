@@ -686,7 +686,7 @@ def test_publication_requires_stable_identity_and_strict_cutoff(tmp_path, monkey
     s = _series_fixture(tmp_path, monkeypatch)
     path = s.store / "scheduled-2-s2" / (s.turn.MODEL if target == "model" else study.NAME)
     body = study.bridge._read(path)
-    cutoff = path.stat().st_ctime_ns
+    cutoff = max(path.stat().st_ctime_ns, path.parent.stat().st_ctime_ns)
     check = s.turn.require_publication
     check(path, body, cutoff + 1, "CLOCK")
     with pytest.raises(ValueError, match="CLOCK"):
@@ -781,3 +781,60 @@ def test_unix_ns_is_exact_independent_of_decimal_precision():
         for invalid in (True, "1", 0, -1, float("nan"), float("inf"), 1e-10):
             with pytest.raises(ValueError, match="TURN_READ_CLOCK"):
                 study._unix_ns(invalid)
+
+
+@pytest.mark.parametrize("restore", [False, True])
+def test_late_session_directory_blocks_model_plan_and_recheck(tmp_path, monkeypatch, restore):
+    import time
+
+    s = _series_fixture(tmp_path, monkeypatch)
+    base = s.handoff.root.parent.parent
+    s.clock.time = lambda: s.t + 400
+    batch = study._batch(base, s.store, study.Run(5, "a" * 40, s.t, 1), 5)
+    model = s.buffer.turn_observer.model
+    session = s.store / "scheduled-2-s2"
+    staged = session.with_name("staged")
+    if restore:
+        session.rename(staged)
+    else:
+        staged.mkdir()
+        for name in (study.NAME, s.turn.MODEL):
+            study.publish_v1(staged / name, study.bridge._read(session / name))
+        session.rename(session.with_name("other"))
+    time.sleep(0.01)
+    cutoff = time.time()
+    assert s.turn.latest(s.store, s.contract, cutoff) is None
+    time.sleep(0.01)
+    staged.rename(session)
+    assert (
+        max((session / n).stat().st_ctime_ns for n in (study.NAME, s.turn.MODEL)) < cutoff * 10**9
+    )
+    assert session.stat().st_ctime_ns > cutoff * 10**9
+    for _ in range(2):
+        with pytest.raises(ValueError, match="TURN_MODEL_CLOCK"):
+            s.turn.latest(s.store, s.contract, cutoff)
+        with pytest.raises(ValueError, match="TURN_PLAN_CLOCK"):
+            study._prior(base, s.store, dict(batch, created=cutoff))
+        with pytest.raises(ValueError, match="TURN_PLAN_CLOCK"):
+            study._recheck(base, s.store, model, dict(batch, created=cutoff))
+
+
+def test_session_moved_away_and_back_during_publication_check(tmp_path, monkeypatch):
+    import json
+    import time
+
+    s = _series_fixture(tmp_path, monkeypatch)
+    session = s.store / "scheduled-2-s2"
+    path = session / s.turn.MODEL
+    body = study.bridge._read(path)
+    load = json.load
+
+    def move(stream):
+        packet = load(stream)
+        time.sleep(0.01)
+        session.rename(s.store / "away").rename(session)
+        return packet
+
+    monkeypatch.setattr(json, "load", move)
+    with pytest.raises(ValueError, match="TURN_MODEL_CLOCK"):
+        s.turn.require_publication(path, body, s.t * 10**9, "TURN_MODEL_CLOCK")

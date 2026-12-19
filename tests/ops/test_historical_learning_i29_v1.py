@@ -56,6 +56,7 @@ def test_checkout_paper_reader_matches_the_i55_replay_pin():
     reader = recovery.forecast_loop
     assert reader.paper_source(recovery.ROOT) == reader.I55_PAPER
     assert reader.I55_PAPER != reader.ORIGINAL_PAPER
+    assert recovery._plan_sources() == (reader.I62_ACCOUNTING, recovery.I64_ECONOMICS)
 
 
 @pytest.mark.parametrize("i55,i62", [(False, False), (True, False), (True, True)])

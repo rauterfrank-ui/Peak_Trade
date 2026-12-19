@@ -1,5 +1,6 @@
 """One-way research use of B with a chronological split and immutable A receipts."""
 
+import time
 from copy import deepcopy
 from types import SimpleNamespace
 import pytest
@@ -21,6 +22,8 @@ def offline(tmp_path, monkeypatch):
     base.mkdir()
     for k, v in dict(STATE=state, SOURCE=base, STORE=state / "scheduled-slot-economics-v1").items():
         monkeypatch.setattr(bridge.b, k, v)
+    # Synthetic offsets must follow real filesystem publication times.
+    epoch = int(time.time()) + 10
     batches = {}
     clock = SimpleNamespace(now=0)
     monkeypatch.setattr(bridge, "time", SimpleNamespace(time=lambda: clock.now))
@@ -44,8 +47,8 @@ def offline(tmp_path, monkeypatch):
         revision="a" * 40,
         duplicate=None,
     ):
-        run = Run(rid, revision, created or rid * 100, 1)
-        clock.now = now or run.created + 80
+        run = Run(rid, revision, created or epoch + rid * 100, 1)
+        clock.now = epoch + now if now is not None else run.created + 80
         session = run.session(slot)
         rows = [
             dict(
@@ -254,3 +257,46 @@ def test_b_cost_owner_supplies_observed_fee_only(offline):
     (score,) = offline.visit(2, 5, [other])["scores"]
     assert score["expected_bps"] == score["observed_bps"] == "5.00"
     assert score["error_bps"] == "0.00"
+
+
+@pytest.mark.parametrize("lane,slot", [(1, 4), (2, 5), (1, 1)])
+def test_late_rule_link_cannot_validate_even_on_retry(offline, monkeypatch, lane, slot):
+    import os
+    from pathlib import Path
+
+    link = os.link
+    prior = offline.store / f"scheduled-1-s{lane}" / bridge.NAME
+    cutoff = None
+
+    def delayed(source, target):
+        nonlocal cutoff
+        if target == prior:
+            time.sleep(0.01)
+            cutoff = time.time()
+            assert not prior.exists() and Path(source).stat().st_mtime < cutoff
+            time.sleep(0.01)
+        return link(source, target)
+
+    monkeypatch.setattr(os, "link", delayed)
+    labels = age(1, 1) if lane == 1 else [fee("20", "0.02")]
+    first = offline.visit(1, lane, labels, created=int(time.time()) - 200)
+    assert first["frozen_at"] < cutoff < prior.stat().st_ctime
+    for _ in range(2):
+        with pytest.raises(ValueError, match="STUDY_PUBLICATION_CLOCK"):
+            offline.visit(2, slot, labels, created=cutoff)
+        assert not (offline.store / f"scheduled-2-s{slot}" / bridge.NAME).exists()
+
+
+def test_restored_development_directory_blocks_previous_validation(offline):
+    created = int(time.time()) - 200
+    offline.visit(1, 2, [fee("20", "0.02")], created=created)
+    session = offline.store / "scheduled-1-s2"
+    time.sleep(0.01)
+    cutoff = time.time()
+    previous = offline.visit(2, 5, [fee("20", "0.02")], created=cutoff)
+    assert previous["scores"][0]["status"] == "FEE_REPLAY"
+    session.rename(offline.store / "away").rename(session)
+    assert (session / bridge.NAME).stat().st_ctime < cutoff < session.stat().st_ctime
+    with pytest.raises(ValueError, match="STUDY_PUBLICATION_CLOCK"):
+        offline.visit(2, 5, [fee("20", "0.02")], created=cutoff)
+    assert a.read_v1(offline.store / "scheduled-2-s5" / bridge.NAME) == previous

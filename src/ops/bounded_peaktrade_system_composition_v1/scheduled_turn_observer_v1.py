@@ -81,17 +81,31 @@ def contract(profile):
 
 
 def require_publication(path, body, cutoff_ns, reason):
-    """Bind the selected Paper 2 payload to one stable, already published file."""
+    """Bind a study payload to its final session directory and file before cutoff."""
     # The writer fsyncs a temporary file before linking it into the store.
     # mtime alone can predate publication, including after a metadata-preserving copy.
     require(path.resolve() == path, reason)
-    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
-    with os.fdopen(os.open(path, flags), "rb") as stream:
-        before = os.fstat(stream.fileno())
-        require(stat.S_ISREG(before.st_mode) and before.st_nlink == 1, reason)
-        envelope = json.load(stream)
-        after = os.fstat(stream.fileno())
-        current = path.lstat()
+    # Renaming the session leaves file clocks unchanged. Pin the directory
+    # beneath the trusted store and check its identity again at the final path.
+    directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        session = os.fstat(directory)
+        flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+        with os.fdopen(os.open(path.name, flags, dir_fd=directory), "rb") as stream:
+            before = os.fstat(stream.fileno())
+            require(stat.S_ISREG(before.st_mode) and before.st_nlink == 1, reason)
+            envelope = json.load(stream)
+            after = os.fstat(stream.fileno())
+            current = path.lstat()
+        final = path.parent.lstat()
+        require(
+            path.resolve() == path
+            and os.path.samestat(session, final)
+            and 0 < session.st_ctime_ns == final.st_ctime_ns < cutoff_ns,
+            reason,
+        )
+    finally:
+        os.close(directory)
     for entry in (before, current):
         require(
             os.path.samestat(entry, after)

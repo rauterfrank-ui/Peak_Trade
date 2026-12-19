@@ -11,6 +11,9 @@ from src.ops.productive_futures_accounting_runtime_binding_v1.accounting_engine_
 from src.experiments import scheduled_economics_study_v1 as study
 from src.experiments.canonical_research_prepared_execution_v1 import digest_v1, publish_v1, read_v1
 from src.experiments.scheduled_learning_continuation_v1 import _sample, _utc
+from src.ops.bounded_peaktrade_system_composition_v1.scheduled_turn_observer_v1 import (
+    require_publication,
+)
 from src.ops.nonlive_write_paths_v1 import require_nonlive_write_paths_v1
 
 NAME = "economics-study-v1.json"
@@ -146,6 +149,10 @@ def _history(store, run, slot, cutoff):
         batch = item["batch"]
         if item["frozen_at"] >= cutoff or batch["revision"] != run.sha:
             continue
+        # Development can train on later arrivals, but may score only rules
+        # already published when the run was created (including Shadow 1).
+        deadline = run.created if item["frozen_at"] < run.created else cutoff
+        require_publication(path, item, deadline * 10**9, "STUDY_PUBLICATION_CLOCK")
         origin = Run(int(match[1]), run.sha, batch["created"], batch["attempt"])
         require(
             item["schema"] == "scheduled_economics_study.v1"
