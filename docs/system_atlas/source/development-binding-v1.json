@@ -994,7 +994,7 @@
     {
       "path": "docs/ops/runbooks/SCHEDULED_LEARNING_RESEARCH_V1.md",
       "before_sha256": null,
-      "sha256": "c253c007a20eb65e7b53201cf74f33204e792d71ceb27879b3c5c81211c8d3e5"
+      "sha256": "702f0f34ff272e381d27a4bc46c0f37b9d029de4da528840853e274ee6841731"
     },
     {
       "path": "docs/ops/runbooks/SCHEDULED_TEST_SLOTS_V1.md",
@@ -1974,7 +1974,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "7c07a2e6bf1614a2ed625d98d137827d306d582ae7861e0f05d46d0267e2cab3"
+      "sha256": "5b9bf796f253bd3f92d13a554cc40ec41e2059be9bdce80ef97a206df0c3e950"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -3344,7 +3344,7 @@
     {
       "path": "scripts/ops/scheduled_double_play_study_v1.py",
       "before_sha256": null,
-      "sha256": "615eb3db4cefc72dceaf568031383aeb4eec15e5636ced427d28bbbbec801daf"
+      "sha256": "8390eedc0e521fed73d6ee527ed2fc8ebfa87fe97104f4e774c5f90dd8ef1a18"
     },
     {
       "path": "scripts/ops/scheduled_eth_mark_window_v1.py",
@@ -5199,7 +5199,7 @@
     {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/scheduled_turn_observer_v1.py",
       "before_sha256": null,
-      "sha256": "c93984f966a73c27cb98272ef90e525498b6215d723930362587db622d989af8"
+      "sha256": "466c1a58f0fd39b2b081a2c9ac26be07e06fce487d2f6d0376add02e70bdf5a2"
     },
     {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/slot2_paper_capital_v1.py",
@@ -5214,7 +5214,7 @@
     {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/slot2_paper_ddo_v1.py",
       "before_sha256": null,
-      "sha256": "1dcffedeb18f4b22d12ff91ea32acbe06ba9332b70eaa5fa7b293eb40b7d9e56"
+      "sha256": "7554f403d5142cf6fa2efb5bbf8d4b7c648d5f1fc17977f2af2ea75448f4f4bb"
     },
     {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/slot2_paper_funding_v1.py",
@@ -10259,7 +10259,7 @@
     {
       "path": "tests/ops/test_scheduled_double_play_v1.py",
       "before_sha256": null,
-      "sha256": "93d7e87a2f7cf7593a2b8bf5f60e203dc5ffd1095e7b2e0d73f9861fec98af67"
+      "sha256": "107298bf3071064696afdfff8a39b3ffd96a88e42a7ecd6a85fc0d11c7ac40e3"
     },
     {
       "path": "tests/ops/test_scheduled_funding_source_v1.py",

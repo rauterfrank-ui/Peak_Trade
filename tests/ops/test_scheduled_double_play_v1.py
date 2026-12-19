@@ -352,6 +352,7 @@ def _series_fixture(tmp_path, monkeypatch):
         lane="LANE_5",
         _context=lambda: {},
         _freeze=lambda *a: raw[decision],
+        _store=lambda data: "stored",
     )
     buffer = Slot2PaperDdoBuffer(handoff, capacity=2)
     buffer.turn_observer = turn.Observer.open(handoff, profile)
@@ -388,11 +389,27 @@ def test_regular_net_consumed_before_first_fill_and_replayed(tmp_path, monkeypat
     assert original["choices"]["full"]["candidate"] == "CLOSE"
     assert original["choices"]["without_latest"]["candidate"] == "TURN"
     assert s.offer()["status"] == "BUFFERED" and observer.receipt == original
+    path = s.directory / s.turn.WITNESS
+    assert not path.exists()
+    assert s.buffer.persist_one() == "stored"
+    commitment = s.turn.digest(original)
+    times = s.turn.witness_times(path, commitment)
+    assert times and times[0] <= times[1]
+    assert s.buffer.persist_one() == "stored"
+    assert s.turn.witness_times(path, commitment) == times
+    assert s.turn.Observer.open(s.handoff, s.profile) is None
+    # Map the real file clocks into this fixture's future session.
+    actual = s.turn.witness_times
+    offset = original["read_ns"] + 1000000 - times[0]
+    monkeypatch.setattr(
+        s.turn, "witness_times", lambda p, h: tuple(t + offset for t in actual(p, h))
+    )
     assert not (s.directory / s.turn.READ).exists()
     observer.save(s.directory)
     s.clock.time = lambda: s.t + 400
     result = s.call(5)
     assert result == s.call(5) and result["changed"] is True and result["status"] == "CONSUMED"
+    assert result["witness"]["sha256"] == commitment
     assert result["comparison"]["full"]["baseline"] == "TURN"
     # Short sale at 99, buyback at 95 or 116, fees charged on each leg.
     assert D(result["comparison"]["full"]["expected_quote"]) == (D("3.806") - D("17.215")) / 2
@@ -483,3 +500,128 @@ def test_changed_read_is_never_consumption(tmp_path, monkeypatch, error):
     else:
         with pytest.raises(ValueError, match="TURN_READ_(CLOCK|CHANGED)"):
             s.call(5)
+
+
+def test_reconstructed_read_without_offer_is_not_consumed(tmp_path, monkeypatch):
+    s = _series_fixture(tmp_path, monkeypatch)
+    obs = s.buffer.turn_observer
+    s.clock.time = lambda: s.t + 400
+    packet = s.captures[5][1][s.decision]["packet"]
+    obs.receipt = dict(
+        **s.turn.choice(obs.model, packet, version=obs.version),
+        loaded_ns=(s.t + 1) * 10**9,
+        read_ns=(s.t + 10) * 10**9 + 200000000,
+    )
+    obs.save(s.directory)
+    assert s.buffer.persist_one() is None
+    result = s.call(5)
+    assert result == s.call(5)
+    assert result["status"] == "UNVERIFIED_READ" and result["reason"] == "MISSING_WITNESS"
+    assert "comparison" not in result
+
+
+@pytest.mark.parametrize("offset", [-200000001, 0, 1])
+def test_witness_must_follow_read_and_precede_fill(tmp_path, monkeypatch, offset):
+    s = _series_fixture(tmp_path, monkeypatch)
+    assert s.offer()["status"] == "BUFFERED"
+    assert s.buffer.persist_one() == "stored"
+    s.buffer.turn_observer.save(s.directory)
+    t = (s.t + 10) * 10**9 + 400000000 + offset
+    monkeypatch.setattr(s.turn, "witness_times", lambda *args: (t, t))
+    s.clock.time = lambda: s.t + 400
+    result = s.call(5)
+    assert result["status"] == "UNVERIFIED_READ" and result["reason"] == "WITNESS_CLOCK"
+
+
+def test_witness_is_bound_at_offer_not_save(tmp_path, monkeypatch):
+    s = _series_fixture(tmp_path, monkeypatch)
+    assert s.offer()["status"] == "BUFFERED"
+    obs = s.buffer.turn_observer
+    obs.receipt["read_ns"] += 1
+    assert s.buffer.persist_one() == "stored"
+    obs.save(s.directory)
+    s.clock.time = lambda: s.t + 400
+    with pytest.raises(ValueError, match="TURN_WITNESS_CHANGED"):
+        s.call(5)
+
+
+def test_partial_witness_never_replaced_or_retried(tmp_path, monkeypatch):
+    s = _series_fixture(tmp_path, monkeypatch)
+    assert s.offer()["status"] == "BUFFERED"
+    path = s.directory / s.turn.WITNESS
+    path.write_bytes(b"partial")
+
+    def fail(raw):
+        raise OSError("DDO")
+
+    s.handoff._store = fail
+    with pytest.raises(OSError, match="DDO"):
+        s.buffer.persist_one()
+    assert path.read_bytes() == b"partial"
+    path.unlink()
+    s.handoff._store = lambda raw: "stored"
+    assert s.buffer.persist_one() == "stored" and not path.exists()
+
+
+def test_witness_rejects_relinks_and_retimestamping(tmp_path):
+    import os
+    import time
+
+    directory = tmp_path.resolve()
+    path = directory / study.turn.WITNESS
+    commitment = "a" * 64
+    study.turn.witness(directory, (study.turn.witness_target(directory), commitment))
+    modified, changed = study.turn.witness_times(path, commitment)
+    assert modified <= changed <= time.time_ns()
+    cutoff = changed - 500000000
+    os.utime(path, ns=(modified - 10**9, modified - 10**9))
+    mtime, ctime = study.turn.witness_times(path, commitment)
+    assert mtime < cutoff <= ctime
+    alias = directory / "alias"
+    alias.hardlink_to(path)
+    with pytest.raises(ValueError, match="TURN_WITNESS_PATH"):
+        study.turn.witness_times(path, commitment)
+    path.unlink()
+    path.symlink_to(alias)
+    with pytest.raises(ValueError, match="TURN_WITNESS_PATH"):
+        study.turn.witness_times(path, commitment)
+
+
+def test_real_file_clock_cannot_be_backfilled_by_setting_mtime(tmp_path, monkeypatch):
+    import os
+    import time
+
+    s = _series_fixture(tmp_path, monkeypatch)
+    model = s.buffer.turn_observer.model
+    start = int(time.time()) - 4
+    packet = dict(s.captures[5][1][s.decision]["packet"], observed=start + 1)
+    receipt = dict(
+        **s.turn.choice(model, packet, version=s.turn.digest(model)),
+        loaded_ns=start * 10**9,
+        read_ns=(start + 2) * 10**9,
+    )
+    path = s.directory / s.turn.WITNESS
+    batch = dict(created=start, scope=dict(currency="USD"))
+    evidence = dict(retry=False, packet=packet, unit="1")
+    row = dict(observed=packet["observed"], mark="100", target="-1", windows={"60": {}})
+
+    def compare(stamp):
+        return study._compare(batch, dict(row, stamp=stamp), evidence, model, receipt, path)
+
+    s.turn.witness(s.directory, (s.turn.witness_target(s.directory), s.turn.digest(receipt)))
+    assert compare(time.time() + 1)["status"] == "CONSUMED"
+    # Same claimed read, but the original fill happened before file creation.
+    cutoff = start + 3
+    assert compare(cutoff)["reason"] == "WITNESS_CLOCK"
+    stamp = receipt["read_ns"] + 1000000
+    os.utime(path, ns=(stamp, stamp))
+    assert compare(cutoff)["reason"] == "WITNESS_CLOCK"
+
+
+def test_replaced_witness_directory_gets_no_write(tmp_path, monkeypatch):
+    s = _series_fixture(tmp_path, monkeypatch)
+    assert s.offer()["status"] == "BUFFERED"
+    s.directory.rename(s.directory.with_name("prior"))
+    s.directory.mkdir()
+    assert s.buffer.persist_one() == "stored"
+    assert not (s.directory / s.turn.WITNESS).exists()
