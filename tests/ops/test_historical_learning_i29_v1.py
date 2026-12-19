@@ -56,7 +56,36 @@ def test_checkout_paper_reader_matches_the_i55_replay_pin():
     reader = recovery.forecast_loop
     assert reader.paper_source(recovery.ROOT) == reader.I55_PAPER
     assert reader.I55_PAPER != reader.ORIGINAL_PAPER
-    assert recovery._plan_sources() == (reader.I62_ACCOUNTING, recovery.I66_ECONOMICS)
+    assert recovery._plan_sources() == (reader.I62_ACCOUNTING, recovery.I70_ECONOMICS)
+
+
+def test_i70_requires_exact_development_pair(monkeypatch):
+    reader = recovery.forecast_loop
+    old = sealed(dict(plan=dict(changed={}), versions={recovery.PORTFOLIO: recovery.I13_PORTFOLIO}))
+    monkeypatch.setattr(recovery, "I14_PACKET", old["sha256"])
+    changes = {
+        recovery.ECONOMICS: dict(
+            historical=recovery.PLAN_ECONOMICS, current=recovery.I70_ECONOMICS
+        ),
+        reader.ACCOUNTING: dict(historical=reader.PLAN_ACCOUNTING, current=reader.I62_ACCOUNTING),
+        reader.PAPER_SOURCE: dict(historical=reader.ORIGINAL_PAPER, current=reader.I55_PAPER),
+        **recovery.I70_DEV,
+    }
+
+    def replay(entries):
+        return sealed(
+            dict(plan=dict(changed=entries), versions={recovery.PORTFOLIO: recovery.I25_PORTFOLIO})
+        )
+
+    recovery.verify_reference(old, replay(changes))
+    for name in ("pyproject.toml", "uv.lock"):
+        wrong = dict(changes)
+        wrong.pop(name)
+        with pytest.raises(ValueError, match="I14_REFERENCE"):
+            recovery.verify_reference(old, replay(wrong))
+        wrong[name] = dict(changes[name], current="other")
+        with pytest.raises(ValueError, match="I14_REFERENCE"):
+            recovery.verify_reference(old, replay(wrong))
 
 
 @pytest.mark.parametrize("i55,i62", [(False, False), (True, False), (True, True)])

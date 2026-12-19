@@ -40,6 +40,18 @@ I62_ECONOMICS = "7e53bc4bc678f4d5f60103421ff5b36dae3dae4b8cb8ad2241eb1eec6d46819
 I64_ECONOMICS = "01e2bd333293bc497a3110dfa403478047fbf3cbed6bb1524d802da950cacc2b"
 I66_ECONOMICS = "322b371a4d50e330f7c2299a6d273d5ba0a565903f716d2621d6c2fb65e8032d"
 
+I70_ECONOMICS = "925e701372fccc14e464c47053cef6d4e0f00a6e1aea6c06c31d5caa0afa2ce2"
+I70_DEV = {
+    "pyproject.toml": {
+        "historical": "060a5b5751e1b2b6188fcb1c33c879101c11cee03d2b2494d859fa934915c014",
+        "current": "fc03bbfeef57e495eff63bd4f2d36da9f489c84579c5a74d9a914b28e72da130",
+    },
+    "uv.lock": {
+        "historical": "3f522959780c4a36ba3cd739cb7b6edd5e96ee0cab3c5c64e5ffba413acba280",
+        "current": "5652ceb21a2b59f1b014b69655286c4056a7cfebb66b419cd3d77e2814e417d3",
+    },
+}
+
 
 def _plan_sources():
     def current(name):
@@ -55,6 +67,7 @@ def _plan_sources():
             (forecast_loop.I62_ACCOUNTING, I62_ECONOMICS),
             (forecast_loop.I62_ACCOUNTING, I64_ECONOMICS),
             (forecast_loop.I62_ACCOUNTING, I66_ECONOMICS),
+            (forecast_loop.I62_ACCOUNTING, I70_ECONOMICS),
         ),
         "PLAN_SOURCE",
     )
@@ -299,6 +312,17 @@ def verify_reference(packet, replay):
                 )
             if current == forecast_loop.I55_PAPER:
                 changes[paper] = dict(historical=forecast_loop.ORIGINAL_PAPER, current=current)
+            if economics == I70_ECONOMICS:
+                for name, pair in I70_DEV.items():
+                    path = ROOT / name
+                    require(
+                        name not in changes
+                        and path.resolve() == path
+                        and path.is_file()
+                        and sha256(path.read_bytes()).hexdigest() == pair["current"],
+                        "DEV_SOURCE",
+                    )
+                    changes[name] = pair
             expected["plan"] = dict(plan, changed=changes)
     require(digest(sealed(expected)) == digest(replay), "REFERENCE")
     return dict(verified=anchor, replay_sha256=replay["sha256"], authority="NONE")

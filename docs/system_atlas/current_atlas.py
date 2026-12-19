@@ -23,11 +23,11 @@ TOOLS = {
 }
 
 
-# The Safety signature implementation adds PyNaCl and preserves the locked web extra.
+# PyNaCl for Safety signatures and websocket-client for the default development group.
 FILEGATE_DEPENDENCY_DELTA = {
     "requirements.txt": "4f5666c408eebfa758db3112a12e8234900336f06aa223b6898f90b549b174d6",
-    "pyproject.toml": "060a5b5751e1b2b6188fcb1c33c879101c11cee03d2b2494d859fa934915c014",
-    "uv.lock": "3f522959780c4a36ba3cd739cb7b6edd5e96ee0cab3c5c64e5ffba413acba280",
+    "pyproject.toml": "fc03bbfeef57e495eff63bd4f2d36da9f489c84579c5a74d9a914b28e72da130",
+    "uv.lock": "5652ceb21a2b59f1b014b69655286c4056a7cfebb66b419cd3d77e2814e417d3",
 }
 
 
