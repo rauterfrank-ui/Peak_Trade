@@ -267,6 +267,8 @@ Der unveränderliche Sitzungsbeleg `double-play-study-v1.json` enthält die Mess
 
 [Prüffälle](../../../tests/ops/test_scheduled_double_play_v1.py) decken die Ausführungsanteile, Zeitgrenzen, Kosteneffekte, fehlende Quellen, Trennung der Rollen und Wiederholung ab. Für die bereits eingesehene historische Paper-5-Sitzung bleibt nur der beschreibende Vergleich zulässig.
 
+Für den Paper-2-Studienplan und das Wechselmodell gilt derselbe Stichtag. Die interne Einfrierzeit und beide Dateizeiten müssen vor der Erstellung des Paper-5-Laufs liegen. Die letzte Inhaltsänderung darf höchstens so spät wie die letzte Metadatenänderung sein. Der Leser bindet die ausgewählten Daten an eine unveränderte, einfach verlinkte Datei am endgültigen Pfad. Eine erst später verlinkte oder wiederhergestellte Datei mit erhaltener Inhaltszeit scheitert mit `TURN_PLAN_CLOCK` oder `TURN_MODEL_CLOCK`. Das gilt auch beim erneuten Prüfen. Eine spätere reine Metadatenänderung kann den Nachweis ebenfalls ungültig machen. Die Prüfung setzt eine gemeinsame verlässliche Uhr und vertrauenswürdige lokale Dateisystemmetadaten voraus.
+
 ### Späterer Entscheidungsverbrauch in Paper 5
 
 Nach bestätigter regulärer Aufnahme und Wirtschaftsprüfung liest die [Studie](../../../scripts/ops/scheduled_double_play_study_v1.py) den Kernplan jeder Episode erneut. Sie verbindet die Eintrittsentscheidung über Episode und Quellbeleg mit dem gebuchten L10-Ausstieg. Das Vorzeichen des Episodenergebnisses beantwortet die Frage nach der zusätzlichen Wiedereröffnung nicht. Dafür zählt die Differenz zwischen Drehen und Schließen nach Gebühren am gemeinsamen 60-Sekunden-Buch. Die bestehenden Grenzen für Buchzeit, Tiefe und Funding gelten weiterhin.

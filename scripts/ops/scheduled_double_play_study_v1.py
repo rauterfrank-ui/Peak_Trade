@@ -157,6 +157,7 @@ def _prior(base, store, batch):
             continue
         match = re.fullmatch("scheduled-([0-9]+)-s2", path.parent.name)
         require(match and old["slot"] == 2 and old["session"] == path.parent.name, "TURN_HISTORY")
+        turn.require_publication(path, item, batch["created"] * 10**9, "TURN_PLAN_CLOCK")
         eligible.append((item["frozen_at"], int(match[1]), item))
     if not eligible:
         return None
@@ -284,7 +285,9 @@ def _model(batch, record, frozen):
 
 def _recheck(base, store, model, batch):
     name = model["session"]
-    item = bridge._read(store / name / NAME)
+    path = store / name / NAME
+    item = bridge._read(path)
+    turn.require_publication(path, item, batch["created"] * 10**9, "TURN_PLAN_CLOCK")
     old = item["batch"]
     origin = Run(
         int(name.split("-")[1]), old["scope"]["implementation"], old["created"], old["attempt"]

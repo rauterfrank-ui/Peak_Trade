@@ -87,7 +87,12 @@ def test_missing_windows_preserve_reason_and_clock():
 
 
 def batch(slot, offset):
-    rows = dp.measure([point(10 + offset, 100), point(11 + offset, 100), point(71 + offset, 90)])
+    rows = dp.measure(
+        [
+            replace(point(n + offset, mid), deadline=offset + 900)
+            for n, mid in ((10, 100), (11, 100), (71, 90))
+        ]
+    )
     return dict(
         rows=rows,
         slot=slot,
@@ -124,7 +129,9 @@ def test_restore_bound_development_and_validate_only(tmp_path, monkeypatch):
     from scripts.ops.scheduled_test_slots_v1.journal import Run
 
     store = tmp_path.resolve()
-    data = {2: batch(2, 0), 5: batch(5, 100)}
+    # The validation cutoff must follow the actual publication on disk.
+    origin = int(study.time.time()) - 90
+    data = {2: batch(2, origin), 5: batch(5, origin + 100)}
     for value in data.values():
         value.update(attempt=1, open_tail_excluded=0)
         value["scope"] = dict(implementation="a" * 40)
@@ -137,7 +144,7 @@ def test_restore_bound_development_and_validate_only(tmp_path, monkeypatch):
     monkeypatch.setattr(study.bridge, "_paths", lambda *args: None)
     import types
 
-    now = types.SimpleNamespace(time=lambda: 100)
+    now = types.SimpleNamespace(time=lambda: origin + 100)
     monkeypatch.setattr(study, "time", now)
 
     def call(slot):
@@ -146,7 +153,7 @@ def test_restore_bound_development_and_validate_only(tmp_path, monkeypatch):
         )
 
     assert call(2)["status"] == "DEVELOPMENT"
-    now.time = lambda: 200
+    now.time = lambda: origin + 200
     receipt = call(5)
     assert receipt["status"] == "SCORED" and receipt == call(5)
     data[2]["rows"][0]["source"] = "other"
@@ -625,3 +632,72 @@ def test_replaced_witness_directory_gets_no_write(tmp_path, monkeypatch):
     s.directory.mkdir()
     assert s.buffer.persist_one() == "stored"
     assert not (s.directory / s.turn.WITNESS).exists()
+
+
+@pytest.mark.parametrize("target", ["model", "plan"])
+def test_late_publication_with_old_mtime_is_not_a_prior(tmp_path, monkeypatch, target):
+    import os
+    import time
+
+    s = _series_fixture(tmp_path, monkeypatch)
+    model = target == "model"
+    path = s.store / "scheduled-2-s2" / (s.turn.MODEL if model else study.NAME)
+    # Retain a pre-cutoff modification time while publishing after the cutoff.
+    cutoff = int(time.time()) - 1
+    assert s.buffer.turn_observer.model["frozen_at"] < cutoff
+    staging = path.with_suffix(".prepared")
+    path.rename(staging)
+    os.utime(staging, ns=((cutoff - 1) * 10**9,) * 2)
+    os.link(staging, path)
+    staging.unlink()
+    assert path.stat().st_mtime_ns < cutoff * 10**9 <= path.stat().st_ctime_ns
+    s.clock.time = lambda: s.t + 400
+    base = s.handoff.root.parent.parent
+    batch = study._batch(base, s.store, study.Run(5, "a" * 40, s.t, 1), 5)
+    with pytest.raises(ValueError, match="TURN_MODEL_CLOCK" if model else "TURN_PLAN_CLOCK"):
+        if model:
+            s.turn.latest(s.store, s.contract, cutoff)
+        else:
+            study._prior(base, s.store, dict(batch, created=cutoff))
+
+
+@pytest.mark.parametrize("target", ["model", "plan"])
+def test_publication_requires_stable_identity_and_strict_cutoff(tmp_path, monkeypatch, target):
+    import json
+    import shutil
+
+    s = _series_fixture(tmp_path, monkeypatch)
+    path = s.store / "scheduled-2-s2" / (s.turn.MODEL if target == "model" else study.NAME)
+    body = study.bridge._read(path)
+    cutoff = path.stat().st_ctime_ns
+    check = s.turn.require_publication
+    check(path, body, cutoff + 1, "CLOCK")
+    with pytest.raises(ValueError, match="CLOCK"):
+        check(path, body, cutoff, "CLOCK")
+    with pytest.raises(ValueError, match="CLOCK"):
+        check(path, dict(body, frozen_at=1), cutoff + 1, "CLOCK")
+
+    # The new inode has identical bytes, a matching mtime and ample time to qualify.
+    replacement = path.with_suffix(".replacement")
+    shutil.copy2(path, replacement)
+    load = json.load
+
+    def swap(stream):
+        packet = load(stream)
+        replacement.replace(path)
+        return packet
+
+    monkeypatch.setattr(json, "load", swap)
+    with pytest.raises(ValueError, match="CLOCK"):
+        check(path, body, s.t * 10**9, "CLOCK")
+
+
+def test_recheck_binds_the_model_source_plan_even_on_replay(tmp_path, monkeypatch):
+    s = _series_fixture(tmp_path, monkeypatch)
+    base = s.handoff.root.parent.parent
+    s.clock.time = lambda: s.t + 400
+    batch = study._batch(base, s.store, study.Run(5, "a" * 40, s.t, 1), 5)
+    model = s.buffer.turn_observer.model
+    study._recheck(base, s.store, model, batch)
+    with pytest.raises(ValueError, match="TURN_PLAN_CLOCK"):
+        study._recheck(base, s.store, model, dict(batch, created=s.t - 30))

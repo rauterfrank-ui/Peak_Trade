@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import stat
 import time
 
 from scripts.ops.scheduled_test_slots_v1.journal import Journal, Run, plan_for, require
@@ -79,6 +80,34 @@ def contract(profile):
     )
 
 
+def require_publication(path, body, cutoff_ns, reason):
+    """Bind the selected Paper 2 payload to one stable, already published file."""
+    # The writer fsyncs a temporary file before linking it into the store.
+    # mtime alone can predate publication, including after a metadata-preserving copy.
+    require(path.resolve() == path, reason)
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    with os.fdopen(os.open(path, flags), "rb") as stream:
+        before = os.fstat(stream.fileno())
+        require(stat.S_ISREG(before.st_mode) and before.st_nlink == 1, reason)
+        envelope = json.load(stream)
+        after = os.fstat(stream.fileno())
+        current = path.lstat()
+    for entry in (before, current):
+        require(
+            os.path.samestat(entry, after)
+            and entry.st_nlink == after.st_nlink == 1
+            and entry.st_size == after.st_size
+            and entry.st_mtime_ns == after.st_mtime_ns
+            and entry.st_ctime_ns == after.st_ctime_ns,
+            reason,
+        )
+    require(
+        0 < after.st_mtime_ns <= after.st_ctime_ns < cutoff_ns
+        and envelope["sha256"] == digest(envelope["body"]) == digest(body),
+        reason,
+    )
+
+
 def latest(store, scope, created):
     """Same instrument and costs. No outcome, side or forecast in the selection rule."""
     require(
@@ -109,11 +138,10 @@ def latest(store, scope, created):
         if digest(m["contract"]) != contract_digest or frozen >= created:
             continue
         require(
-            0 < m["created"] < frozen
-            and path.stat().st_mtime_ns < created * 10**9
-            and frozen not in eligible,
+            0 < m["created"] < frozen and frozen not in eligible,
             "TURN_MODEL_CLOCK",
         )
+        require_publication(path, m, created * 10**9, "TURN_MODEL_CLOCK")
         eligible[frozen] = m
     return eligible[max(eligible)] if eligible else None
 
