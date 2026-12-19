@@ -4521,7 +4521,7 @@
         "scripts/ops/run_research_candidate_shadow_v1.py": "ab12fef3a40614c98c0c104fa908c7666ba96ddcf1483614b60d1e1b2721b716",
         "scripts/ops/run_scheduled_offline_research_v1.py": "b0958f02374be89d76a94cfbd55a3c8b1c5a20a6ee22dff14f94814adb7ed424",
         "scripts/ops/scheduled_double_play_source_v1.py": "ea453b0b4f10895cc1083dad6899da7799e52af4a886085755ade0f938c016ed",
-        "scripts/ops/scheduled_double_play_study_v1.py": "8d930e89a4a7a4cea51b1c95b8b552f3aea2f3b7a546ea9b3ee87d74ea325f51",
+        "scripts/ops/scheduled_double_play_study_v1.py": "8d5fbbb5b2580e213f4b62df58ae36b948d9463a9d1c6b0c5d664ef7bc596833",
         "scripts/ops/scheduled_learning_economics_v1.py": "ca070f9d04ceb518ce807f799fda3bbbdc3530709cec4ec3dcc2e59cf37439ce",
         "scripts/ops/scheduled_learning_research_v1.py": "18c1c9d94a1a63c83aa3b16868c2f905d7d2bf8a8fa89d3c6a63b95df458d9c5",
         "scripts/ops/scheduled_rejection_feedback_v1.py": "3003d5bcc9ae14252c98b821fab606beb1f677c1592cb3bce83659f82927ae77",

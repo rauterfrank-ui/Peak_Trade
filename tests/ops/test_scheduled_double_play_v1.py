@@ -701,3 +701,66 @@ def test_recheck_binds_the_model_source_plan_even_on_replay(tmp_path, monkeypatc
     study._recheck(base, s.store, model, batch)
     with pytest.raises(ValueError, match="TURN_PLAN_CLOCK"):
         study._recheck(base, s.store, model, dict(batch, created=s.t - 30))
+
+
+@pytest.mark.parametrize(
+    "offset, accepted",
+    [(-300_000_001, False), (-300_000_000, True), (-1, True), (0, False), (1, False)],
+)
+def test_read_nanoseconds_survive_choice_and_replay(tmp_path, monkeypatch, offset, accepted):
+    s = _series_fixture(tmp_path, monkeypatch)
+    fill = (s.t + 10) * 10**9 + 400_000_000
+    read = fill + offset
+    monkeypatch.setattr(s.turn.time, "time_ns", lambda: read)
+    assert s.offer()["status"] == "BUFFERED"
+    assert s.buffer.persist_one() == "stored"
+    observer = s.buffer.turn_observer
+    observer.save(s.directory)
+    actual = s.turn.witness_times
+
+    def witness(path, commitment):
+        # Check the real file, then place both clocks at the simulated read.
+        assert actual(path, commitment) is not None
+        return read, read
+
+    monkeypatch.setattr(s.turn, "witness_times", witness)
+    s.clock.time = lambda: s.t + 400
+    if not accepted:
+        with pytest.raises(ValueError, match="TURN_READ_CLOCK"):
+            s.call(5)
+        return
+    compare = study.reopening.compare_choice
+
+    def checked(case, *, forecast):
+        clocks = (
+            forecast["training_known_at"],
+            case["packet"]["observed"],
+            forecast["frozen_at"],
+            case["fill_cutoff"],
+            case["packet"]["funding_deadline"],
+        )
+        assert all(type(t) is int for t in clocks)
+        assert clocks == ((s.t - 100) * 10**9, fill - 300_000_000, read, fill, (s.t + 900) * 10**9)
+        return compare(case, forecast=forecast)
+
+    monkeypatch.setattr(study.reopening, "compare_choice", checked)
+    result = s.call(5)
+    assert result == s.call(5) and result["status"] == "CONSUMED"
+    assert result["comparison"]["full"]["candidate"] == "CLOSE"
+    assert result["comparison"]["without_latest"]["candidate"] == "TURN"
+    saved = study.bridge._read(s.store / "scheduled-5-s5" / "turn-comparison-60-v1.json")
+    assert saved["receipt"] == observer.receipt
+    assert saved["receipt"]["read_ns"] == read
+    assert saved["receipt"]["packet"]["observed"] == s.t + 10.1
+
+
+def test_unix_ns_is_exact_independent_of_decimal_precision():
+    from decimal import localcontext
+
+    with localcontext() as ctx:
+        ctx.prec = 6
+        assert study._unix_ns(1_797_684_904.4) == 1_797_684_904_400_000_000
+        assert study._unix_ns(1e-9) == 1
+        for invalid in (True, "1", 0, -1, float("nan"), float("inf"), 1e-10):
+            with pytest.raises(ValueError, match="TURN_READ_CLOCK"):
+                study._unix_ns(invalid)

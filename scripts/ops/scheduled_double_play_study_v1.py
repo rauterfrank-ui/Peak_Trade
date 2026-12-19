@@ -306,6 +306,17 @@ def _recheck(base, store, model, batch):
     )
 
 
+def _unix_ns(seconds):
+    """Scale recorded decimal seconds without float or Decimal context rounding."""
+    require(type(seconds) in (int, float), "TURN_READ_CLOCK")
+    value = D(str(seconds))
+    require(value.is_finite() and value > 0, "TURN_READ_CLOCK")
+    numerator, denominator = value.as_integer_ratio()
+    ns, remainder = divmod(numerator * 10**9, denominator)
+    require(remainder == 0, "TURN_READ_CLOCK")
+    return ns
+
+
 def _compare(batch, row, evidence, model, receipt, witness_path):
     packet = evidence["packet"]
     if evidence["retry"]:
@@ -317,15 +328,13 @@ def _compare(batch, row, evidence, model, receipt, witness_path):
         )
         return dict(status="EXCLUDED_RETRY")
     loaded, read = receipt["loaded_ns"], receipt["read_ns"]
+    observed_ns = _unix_ns(row["observed"])
+    fill_ns = _unix_ns(row["stamp"])
     require(
         type(loaded) is int
         and type(read) is int
         and model["frozen_at"] < batch["created"]
-        and batch["created"] * 10**9
-        <= loaded
-        <= D(str(row["observed"])) * 10**9
-        <= read
-        < D(str(row["stamp"])) * 10**9,
+        and batch["created"] * 10**9 <= loaded <= observed_ns <= read < fill_ns,
         "TURN_READ_CLOCK",
     )
     expected = dict(
@@ -337,11 +346,17 @@ def _compare(batch, row, evidence, model, receipt, witness_path):
     if times is None:
         return dict(status="UNVERIFIED_READ", reason="MISSING_WITNESS")
     modified, changed_ns = times
-    if not read <= modified <= changed_ns < D(str(row["stamp"])) * 10**9:
+    if not read <= modified <= changed_ns < fill_ns:
         return dict(status="UNVERIFIED_READ", reason="WITNESS_CLOCK")
     # Only the first common exit. The recorded future path cannot continue after CLOSE.
-    bound = dict(**packet, currency=batch["scope"]["currency"])
-    case = dict(status="COMMON_EXIT", divergence=None, packet=bound, fill_cutoff=row["stamp"])
+    # Only the transient comparator packet uses ns. Keep the witnessed receipt intact.
+    bound = dict(
+        packet,
+        currency=batch["scope"]["currency"],
+        observed=observed_ns,
+        funding_deadline=_unix_ns(packet["funding_deadline"]),
+    )
+    case = dict(status="COMMON_EXIT", divergence=None, packet=bound, fill_cutoff=fill_ns)
     nominal = _nominal(row, evidence)
     results = {}
     for key, observed in receipt["choices"].items():
@@ -350,8 +365,8 @@ def _compare(batch, row, evidence, model, receipt, witness_path):
             forecast = dict(
                 packet=digest_v1(bound),
                 currency=bound["currency"],
-                training_known_at=model["frozen_at"],
-                frozen_at=read / 10**9,
+                training_known_at=_unix_ns(model["frozen_at"]),
+                frozen_at=read,
                 expected_net_quote=str(D(observed["fraction"]) * nominal),
             )
         decision = reopening.compare_choice(case, forecast=forecast)
