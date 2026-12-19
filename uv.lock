@@ -3309,6 +3309,7 @@ dev = [
     { name = "pytest" },
     { name = "pytest-cov" },
     { name = "ruff" },
+    { name = "websocket-client" },
 ]
 
 [package.metadata]
@@ -3359,6 +3360,7 @@ dev = [
     { name = "pytest", specifier = ">=8.4.2" },
     { name = "pytest-cov", specifier = ">=7.0.0" },
     { name = "ruff", specifier = ">=0.14.0" },
+    { name = "websocket-client" },
 ]
 
 [[package]]

@@ -1,6 +1,6 @@
 """One passive, pre-sizing Paper 5 research read. No output to the position owner."""
 
-from contextlib import closing
+from contextlib import closing, contextmanager
 from decimal import Decimal
 import json
 import os
@@ -80,15 +80,44 @@ def contract(profile):
     )
 
 
+@contextmanager
+def _publication_session(path, cutoff_ns, reason):
+    """Pin the store below its trusted parent and open the session relative to it."""
+    store = path.parent.parent
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    parent = store.parent.lstat()
+    root = os.open(store, flags)
+    try:
+        initial = os.fstat(root)
+        directory = os.open(path.parent.name, flags, dir_fd=root)
+        try:
+            yield directory
+        finally:
+            os.close(directory)
+        current = store.lstat()
+        anchor = store.parent.lstat()
+        # Moving the root changes both its ctime and the parent's directory
+        # entries. Creating another session changes only the former.
+        require(
+            os.path.samestat(parent, anchor)
+            and os.path.samestat(initial, current)
+            and 0 < initial.st_ctime_ns == current.st_ctime_ns
+            and (
+                current.st_ctime_ns < cutoff_ns
+                or 0 < parent.st_ctime_ns == anchor.st_ctime_ns < cutoff_ns
+            ),
+            reason,
+        )
+    finally:
+        os.close(root)
+
+
 def require_publication(path, body, cutoff_ns, reason):
     """Bind a study payload to its final session directory and file before cutoff."""
     # The writer fsyncs a temporary file before linking it into the store.
     # mtime alone can predate publication, including after a metadata-preserving copy.
     require(path.resolve() == path, reason)
-    # Renaming the session leaves file clocks unchanged. Pin the directory
-    # beneath the trusted store and check its identity again at the final path.
-    directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    try:
+    with _publication_session(path, cutoff_ns, reason) as directory:
         session = os.fstat(directory)
         flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
         with os.fdopen(os.open(path.name, flags, dir_fd=directory), "rb") as stream:
@@ -104,8 +133,6 @@ def require_publication(path, body, cutoff_ns, reason):
             and 0 < session.st_ctime_ns == final.st_ctime_ns < cutoff_ns,
             reason,
         )
-    finally:
-        os.close(directory)
     for entry in (before, current):
         require(
             os.path.samestat(entry, after)

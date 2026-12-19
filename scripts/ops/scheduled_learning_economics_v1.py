@@ -17,6 +17,7 @@ from src.ops.bounded_peaktrade_system_composition_v1.scheduled_turn_observer_v1 
 from src.ops.nonlive_write_paths_v1 import require_nonlive_write_paths_v1
 
 NAME = "economics-study-v1.json"
+BINDING = "binding-v1.json"
 
 
 def _paths(base, store, approval):
@@ -135,25 +136,82 @@ def _batch(store, run, slot, keys, results=None):
     )
 
 
-def _history(store, run, slot, cutoff):
+def _binding_path(store, session):
+    # Independent of the session directory and its publication clock.
+    require(re.fullmatch(r"scheduled-[0-9]+-s[1245]", session), "STUDY_PATH")
+    path = store / (".economics-" + session) / BINDING
+    require(path.resolve() == path, "STUDY_REDIRECT")
+    return path
+
+
+def _binding(record):
+    # The full receipt commits to the freeze, sources, result and either the
+    # development sequence (previous) or the selected frozen_plan, including None.
+    return dict(
+        schema="scheduled_economics_binding.v1",
+        session=record["batch"]["session"],
+        revision=record["batch"]["revision"],
+        frozen_at=record["frozen_at"],
+        digest=digest_v1(record),
+    )
+
+
+def _bound_study(store, session):
+    path = store / session / NAME
+    pin = _binding_path(store, session)
+    require(path.resolve() == path, "STUDY_REDIRECT")
+    require(pin.is_file() and path.is_file(), "STUDY_RECEIPT_CHANGED")
+    record = _read(path)
+    require(
+        record["batch"]["session"] == session and _read(pin) == _binding(record),
+        "STUDY_RECEIPT_CHANGED",
+    )
+    return record
+
+
+def _published_history(store, run, slot, cutoff):
     # Only the development lane is even opened. Never refit on the validation lane.
     lane = study.DEVELOPMENT[slot]
     prior = []
-    for path in sorted(store.glob(f"scheduled-*-s{lane}/{NAME}")):
+    # A missing development file must not disappear from the candidate set.
+    paths = set(store.glob(f"scheduled-*-s{lane}/{NAME}"))
+    for directory in store.glob(f".economics-scheduled-*-s{lane}"):
+        paths.add(store / directory.name.removeprefix(".economics-") / NAME)
+    for path in sorted(paths):
         session = path.parent.name
         match = re.fullmatch(rf"scheduled-([0-9]+)-s{lane}", session)
         require(match, "STUDY_PATH")
         if session == run.session(lane):
             continue
-        item = _read(path)
-        batch = item["batch"]
-        if item["frozen_at"] >= cutoff or batch["revision"] != run.sha:
+        pin = _binding_path(store, session)
+        require(path.resolve() == path, "STUDY_REDIRECT")
+        binding = _read(pin) if pin.exists() else None
+        item = _read(path) if path.exists() else None
+        require(item is not None or binding is not None, "STUDY_HISTORY_CHANGED")
+        # Either side can identify an eligible case. A conflicting revision
+        # or timestamp on the other side must not hide it.
+        if not (
+            (
+                binding is not None
+                and binding["frozen_at"] < cutoff
+                and binding["revision"] == run.sha
+            )
+            or (
+                item is not None
+                and item["frozen_at"] < cutoff
+                and item["batch"]["revision"] == run.sha
+            )
+        ):
             continue
+        require(item is not None, "STUDY_HISTORY_CHANGED")
+        require(binding is not None, "STUDY_BINDING_MISSING")
+        require(binding == _binding(item), "STUDY_SPLIT")
+        batch = item["batch"]
         # Development can train on later arrivals, but may score only rules
         # already published when the run was created (including Shadow 1).
         deadline = run.created if item["frozen_at"] < run.created else cutoff
+        require_publication(pin, binding, deadline * 10**9, "STUDY_PUBLICATION_CLOCK")
         require_publication(path, item, deadline * 10**9, "STUDY_PUBLICATION_CLOCK")
-        origin = Run(int(match[1]), run.sha, batch["created"], batch["attempt"])
         require(
             item["schema"] == "scheduled_economics_study.v1"
             and item["authority"] == "NONE"
@@ -163,8 +221,7 @@ def _history(store, run, slot, cutoff):
             and item["independent_quality_proven"] is False
             and batch["slot"] == lane
             and batch["session"] == session
-            and batch["created"] <= batch["completed"] <= item["frozen_at"]
-            and batch == _batch(store, origin, lane, batch["keys"]),
+            and batch["created"] <= batch["completed"] <= item["frozen_at"],
             "STUDY_HISTORY_CHANGED",
         )
         prior.append(item)
@@ -173,11 +230,28 @@ def _history(store, run, slot, cutoff):
     return ordered
 
 
+def _history(store, run, slot, cutoff):
+    prior = _published_history(store, run, slot, cutoff)
+    for item in prior:
+        batch = item["batch"]
+        rid = int(batch["session"].split("-")[1])
+        origin = Run(rid, run.sha, batch["created"], batch["attempt"])
+        require(
+            batch == _batch(store, origin, batch["slot"], batch["keys"]),
+            "STUDY_HISTORY_CHANGED",
+        )
+    return prior
+
+
+def _pins(prior):
+    return [dict(session=item["batch"]["session"], digest=digest_v1(item)) for item in prior]
+
+
 @accounting_decimal_context_v1()
 def _result(batch, prior):
     slot = batch["slot"]
     batches = [item["batch"] for item in prior]
-    pins = [dict(session=item["batch"]["session"], digest=digest_v1(item)) for item in prior]
+    pins = _pins(prior)
     # Prior receipts may have arrived after the current run began. Only
     # parameters that were frozen beforehand can be tested on this observation.
     eligible = [x for x in prior if x["frozen_at"] < batch["created"]]
@@ -207,7 +281,7 @@ def _result(batch, prior):
     )
 
 
-def supplement(base, store, approval, run, slot, report, results):
+def supplement(base, store, approval, run, slot, report, results, receipt=None):
     _paths(base, store, approval)
     items = report["episodes"] if slot in (2, 5) else [report]
     require(
@@ -216,14 +290,25 @@ def supplement(base, store, approval, run, slot, report, results):
     )
     path = store / run.session(slot) / NAME
     lock = store / f".economics-study-s{study.DEVELOPMENT[slot]}.lock"
-    require_nonlive_write_paths_v1(lock, path)
-    for target in (lock, path):
+    pin = _binding_path(store, run.session(slot))
+    require_nonlive_write_paths_v1(lock, path, pin)
+    for target in (lock, path, pin):
         require(target.resolve() == target, "STUDY_REDIRECT")
         if target.exists():
             b.source._regular(target)
     with b.exclusive_v1(lock):
         _paths(base, store, approval)
-        existing = _read(path) if path.exists() else None
+        existing = None
+        if path.exists() or pin.parent.exists():
+            existing = _bound_study(store, run.session(slot))
+        # Cached research rows may be reused, but their economic verdict
+        # must still refer to the exact receipt and replay its inputs.
+        previous = receipt.get("digest") if receipt is not None else None
+        if previous is not None:
+            require(
+                existing is not None and previous == digest_v1(existing),
+                "STUDY_RECEIPT_CHANGED",
+            )
         batch = _batch(store, run, slot, [r["review_key"] for r in items], results)
         if existing:
             # Scheduler retries do not create a new case or change the original freeze.
@@ -248,8 +333,20 @@ def supplement(base, store, approval, run, slot, report, results):
             **result,
         )
         _paths(base, store, approval)
-        publish_v1(path, record)
-        require(_read(path) == record, "STUDY_READBACK")
+        if existing is None:
+            # Publish the commitment first. An interrupted pair stays blocked
+            # rather than permitting a retry to choose another freeze.
+            publish_v1(pin, _binding(record))
+            require(_read(pin) == _binding(record), "STUDY_BINDING_READBACK")
+            publish_v1(path, record)
+        else:
+            require(
+                digest_v1(existing) == digest_v1(record),
+                "STUDY_REPLAY_CHANGED" if previous is not None else "RESEARCH_IMMUTABLE_CONFLICT",
+            )
+        require(_bound_study(store, run.session(slot)) == record, "STUDY_READBACK")
+        if receipt is not None:
+            receipt["digest"] = digest_v1(record)
     summary = dict(status="OFFLINE_VERIFIED", role=record["role"], cases=len(items))
     if slot in (1, 2):
         summary["models"] = len(result["models"])

@@ -311,17 +311,23 @@ def _series_fixture(tmp_path, monkeypatch):
             b_projection=projection,
         )
         batches[slot] = a
-        study.publish_v1(
-            store / name / study.bridge.NAME,
-            dict(
-                schema="scheduled_economics_study.v1",
-                action="HOLD",
-                authority="NONE",
-                productive_apply_authorized=False,
-                batch=a,
-                frozen_at=offset + 330,
-            ),
+        record = dict(
+            schema="scheduled_economics_study.v1",
+            action="HOLD",
+            authority="NONE",
+            productive_apply_authorized=False,
+            independent_quality_proven=False,
+            role=study.bridge.b.ROLES[slot],
+            batch=a,
+            frozen_at=offset + 330,
         )
+        if slot == 2:
+            record["previous"] = []
+            prior = dict(session=name, digest=study.digest_v1(record))
+        else:
+            record["frozen_plan"] = prior
+        study.publish_v1(study.bridge._binding_path(store, name), study.bridge._binding(record))
+        study.publish_v1(store / name / study.bridge.NAME, record)
 
     def capture(root, p, *, switches_out):
         points, switches = captures[p["identity"]["slot"]]
@@ -819,7 +825,8 @@ def test_late_session_directory_blocks_model_plan_and_recheck(tmp_path, monkeypa
             study._recheck(base, s.store, model, dict(batch, created=cutoff))
 
 
-def test_session_moved_away_and_back_during_publication_check(tmp_path, monkeypatch):
+@pytest.mark.parametrize("move_store", [False, True])
+def test_directory_moved_away_and_back_during_publication_check(tmp_path, monkeypatch, move_store):
     import json
     import time
 
@@ -832,9 +839,69 @@ def test_session_moved_away_and_back_during_publication_check(tmp_path, monkeypa
     def move(stream):
         packet = load(stream)
         time.sleep(0.01)
-        session.rename(s.store / "away").rename(session)
+        target = s.store if move_store else session
+        target.rename(target.with_name("away")).rename(target)
         return packet
 
     monkeypatch.setattr(json, "load", move)
     with pytest.raises(ValueError, match="TURN_MODEL_CLOCK"):
         s.turn.require_publication(path, body, s.t * 10**9, "TURN_MODEL_CLOCK")
+
+
+@pytest.mark.parametrize("restore", [False, True])
+def test_late_store_blocks_model_plan_and_recheck(tmp_path, monkeypatch, restore):
+    import time
+
+    s = _series_fixture(tmp_path, monkeypatch)
+    base = s.handoff.root.parent.parent
+    s.clock.time = lambda: s.t + 400
+    batch = study._batch(base, s.store, study.Run(5, "a" * 40, s.t, 1), 5)
+    model = s.buffer.turn_observer.model
+    store = s.store if restore else s.store.with_name("first-publication")
+    session = s.store / "scheduled-2-s2"
+    original = session.stat().st_ctime_ns
+    staged = s.store.rename(s.store.with_name("staged"))
+    time.sleep(0.01)
+    cutoff = time.time()
+    assert s.turn.latest(store, s.contract, cutoff) is None
+    time.sleep(0.01)
+    staged.rename(store)
+    assert (store / session.name).stat().st_ctime_ns == original
+    assert original < cutoff * 10**9 < store.stat().st_ctime_ns
+    for _ in range(2):
+        with pytest.raises(ValueError, match="TURN_MODEL_CLOCK"):
+            s.turn.latest(store, s.contract, cutoff)
+        with pytest.raises(ValueError, match="TURN_PLAN_CLOCK"):
+            study._prior(base, store, dict(batch, created=cutoff))
+        with pytest.raises(ValueError, match="TURN_PLAN_CLOCK"):
+            study._recheck(base, store, model, dict(batch, created=cutoff))
+
+
+def test_store_publication_requires_one_pre_cutoff_directory_clock(tmp_path, monkeypatch):
+    s = _series_fixture(tmp_path, monkeypatch)
+    store = s.store
+    path = store / "scheduled-2-s2" / s.turn.MODEL
+    body = study.bridge._read(path)
+    check = s.turn.require_publication
+    store.rename(store.with_name("away")).rename(store)
+    cutoff = min(store.stat().st_ctime_ns, store.parent.stat().st_ctime_ns)
+    with pytest.raises(ValueError, match="CLOCK"):
+        check(path, body, cutoff, "CLOCK")
+    after = max(store.stat().st_ctime_ns, store.parent.stat().st_ctime_ns) + 1
+    check(path, body, after, "CLOCK")
+    (store.parent / "other-store").mkdir()
+    check(path, body, after, "CLOCK")
+    (store / "other-session").mkdir()
+    with pytest.raises(ValueError, match="CLOCK"):
+        check(path, body, after, "CLOCK")
+
+
+@pytest.mark.parametrize("session", ["scheduled-2-s2", "scheduled-5-s5"])
+def test_direct_paper_reader_requires_economic_binding(tmp_path, monkeypatch, session):
+    s = _series_fixture(tmp_path, monkeypatch)
+    s.clock.time = lambda: s.t + 400
+    pin = study.bridge._binding_path(s.store, session)
+    pin.unlink()
+    with pytest.raises(ValueError, match="STUDY_(BINDING_MISSING|RECEIPT_CHANGED)"):
+        s.call(5)
+    assert not (s.store / "scheduled-5-s5" / study.NAME).exists()
