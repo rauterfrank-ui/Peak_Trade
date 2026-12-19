@@ -2,11 +2,16 @@
 
 import re
 import time
+from decimal import Decimal as D
 
 from scripts.ops import scheduled_learning_economics_v1 as bridge
 from scripts.ops.scheduled_double_play_source_v1 import capture
 from scripts.ops.scheduled_test_slots_v1.journal import Run, require
 from src.experiments import scheduled_double_play_v1 as research
+from src.experiments import double_play_reopening_v1 as reopening
+from src.experiments import slot_signal_horizon_v1 as signal
+from src.experiments.scheduled_learning_continuation_v1 import forward_test
+from src.ops.bounded_peaktrade_system_composition_v1 import scheduled_turn_observer_v1 as turn
 from src.experiments.canonical_research_prepared_execution_v1 import digest_v1, publish_v1
 from src.ops.nonlive_write_paths_v1 import require_nonlive_write_paths_v1
 
@@ -30,11 +35,24 @@ def _batch(base, store, run, slot):
         "TURN_ADMISSION",
     )
     replay = Run(run.id, run.sha, run.created, a["attempt"])
-    require(a == bridge._batch(store, replay, slot, a["keys"]), "TURN_A_CHANGED")
+    require(
+        digest_v1(a) == digest_v1(bridge._batch(store, replay, slot, a["keys"])), "TURN_A_CHANGED"
+    )
     projection = bridge._projection(replay, slot)
     p = projection["packet"]
     require(projection["content_digest"] == a["b_projection"], "TURN_B_CHANGED")
-    return _join(base / "receiver" / a["session"], p, a, original["frozen_at"], digest_v1(original))
+    batch = _join(
+        base / "receiver" / a["session"], p, a, original["frozen_at"], digest_v1(original)
+    )
+    for row, key in zip(a["rows"], a["keys"], strict=True):
+        work = store / a["session"] / key / "research"
+        plan = forward_test(work)
+        stamp = bridge._utc(plan["frozen_at"]).timestamp()
+        require(row["case"] == a["session"] + "/" + key and stamp <= a["completed"], "TURN_CORE")
+        batch["switches"][row["label"]["episode"]].update(
+            forward=plan["digest"], forward_at=stamp, chain=row["chain_digest"]
+        )
+    return batch
 
 
 def _join(root, p, a, completed, admission):
@@ -49,7 +67,8 @@ def _join(root, p, a, completed, admission):
         and bridge.b.digest(p) == a["b_projection"],
         "TURN_IDENTITY",
     )
-    points = list(capture(root, p))
+    triggers = {}
+    points = list(capture(root, p, switches_out=triggers))
     episodes = p["source"]["episodes"]
     index = {r["label"]["episode"]: r for r in a["rows"]}
     scopes = {digest_v1(r["scope"]) for r in a["rows"]}
@@ -61,12 +80,19 @@ def _join(root, p, a, completed, admission):
         and points[-1].stamp <= p["returned_at"],
         "TURN_BINDING",
     )
+    switches = {}
     for e in episodes:
         row = index[e["episode"]]
+        exit_id = e["fills"][1]["decision_id"]
         require(
-            row["source"] == e["source_digest"] and row["decision"] == e["fills"][0]["decision_id"],
+            row["source"] == e["source_digest"]
+            and row["decision"] == e["fills"][0]["decision_id"]
+            and exit_id != row["decision"]
+            and exit_id in triggers,
             "TURN_EPISODE",
         )
+        switches[e["episode"]] = dict(**triggers.pop(exit_id), entry=row["decision"])
+    require(not triggers, "TURN_UNBOUND_EXIT")
     rows = research.measure(points)
     for row in rows:
         binding = index.get(row["episode"])
@@ -100,6 +126,7 @@ def _join(root, p, a, completed, admission):
         projection=a["b_projection"],
         completed=completed,
         rows=rows,
+        switches=switches,
         open_tail_excluded=len(points) - len(rows),
     )
 
@@ -113,7 +140,7 @@ def _record(batch, frozen, prior):
         productive_apply_authorized=False,
         independent_quality_proven=False,
         frozen_at=frozen,
-        batch=batch,
+        batch={k: v for k, v in batch.items() if k != "switches"},
         summary=research.summary(batch["rows"]),
         result=research.evaluate(batch, prior),
     )
@@ -160,10 +187,215 @@ def supplement(base, store, approval, run, slot):
         bridge._paths(base, store, approval)
         publish_v1(path, record)
         require(bridge._read(path) == record, "TURN_READBACK")
+        decision = _decision(base, store, approval, batch, record)
     return dict(
         status=record["result"]["status"],
         digest=digest_v1(record),
         counts=record["summary"],
+        turn_decision=decision,
         open_tail_excluded=batch["open_tail_excluded"],
         authority="NONE",
     )
+
+
+def _turns(batch):
+    for row in batch["rows"]:
+        if row["features"]["action"] != "TURN":
+            continue
+        evidence = batch["switches"][row["episode"]]
+        packet = evidence["packet"]
+        scope = evidence["contract"]
+        require(
+            packet["decision"] == row["decision"]
+            and packet["session"] == batch["session"]
+            and packet["instrument"] == scope["binding"]["venue_native_id"] == batch["native"]
+            and scope["binding"]["instrument_id"] == batch["instrument"]
+            and scope["revision"] == batch["scope"]["implementation"]
+            and scope["contract"]["quote_currency"] == batch["scope"]["currency"]
+            and D(scope["contract"]["contract_size"]) == D(evidence["unit"])
+            and packet["observed"] == row["observed"] >= batch["created"]
+            and packet["side"] == ("LONG" if D(row["target"]) > 0 else "SHORT"),
+            "TURN_DECISION_BINDING",
+        )
+        yield row, evidence
+
+
+def _nominal(row, evidence):
+    return abs(D(row["target"])) * D(evidence["unit"]) * D(row["mark"])
+
+
+def _model(batch, record, frozen):
+    require(batch["slot"] == 2 and record["frozen_at"] <= frozen <= time.time(), "TURN_NET_CLOCK")
+    samples = {"LONG": [], "SHORT": []}
+    seen = set()
+    for row, evidence in _turns(batch):
+        w = row["windows"]["60"]
+        if evidence["retry"] or w["status"] != "MEASURED":
+            continue
+        group = samples[evidence["packet"]["side"]]
+        if group and row["observed"] <= group[-1]["known_at"]:
+            continue
+        require(
+            w["label"] == "BOOKED_TURN"
+            and row["stamp"] < w["known_at"] <= batch["completed"]
+            and row["parent"] not in seen,
+            "TURN_NET_SOURCE",
+        )
+        seen.add(row["parent"])
+        nominal = _nominal(row, evidence)
+        group.append(
+            dict(
+                episode=row["episode"],
+                entry=evidence["entry"],
+                decision=row["decision"],
+                learning=row["parent"],
+                source=row["source_episode"],
+                chain=evidence["chain"],
+                forward=evidence["forward"],
+                forward_at=evidence["forward_at"],
+                known_at=w["known_at"],
+                nominal=str(nominal),
+                net=w["turn_minus_exit"],
+                net_fraction=str(D(w["turn_minus_exit"]) / nominal),
+            )
+        )
+
+    def fit(group):
+        inputs = [dict(decision=x["decision"], net_fraction=D(x["net_fraction"])) for x in group]
+        return signal._fit(inputs, {}, (), D(1))
+
+    return dict(
+        schema="scheduled_turn_net.v1",
+        authority="NONE",
+        productive_apply_authorized=False,
+        session=batch["session"],
+        created=batch["created"],
+        frozen_at=frozen,
+        contract=next(iter(batch["switches"].values()))["contract"],
+        study=digest_v1(record),
+        admission=batch["admission"],
+        horizon_seconds=60,
+        arms={
+            side: dict(samples=g, full=fit(g), without_latest=fit(g[:-1]))
+            for side, g in samples.items()
+        },
+    )
+
+
+def _recheck(base, store, model, batch):
+    name = model["session"]
+    item = bridge._read(store / name / NAME)
+    old = item["batch"]
+    origin = Run(
+        int(name.split("-")[1]), old["scope"]["implementation"], old["created"], old["attempt"]
+    )
+    source = _batch(base, store, origin, 2)
+    require(
+        source["scope"] == batch["scope"]
+        and source["session"] == name
+        and source["projection"] != batch["projection"]
+        and source["admission"] != batch["admission"]
+        and {r["parent"] for r in source["rows"]}.isdisjoint(r["parent"] for r in batch["rows"])
+        and {r["decision"] for r in source["rows"]}.isdisjoint(r["decision"] for r in batch["rows"])
+        and digest_v1(item) == digest_v1(_record(source, item["frozen_at"], None))
+        and digest_v1(model) == digest_v1(_model(source, item, model["frozen_at"])),
+        "TURN_NET_CHANGED",
+    )
+
+
+def _compare(batch, row, evidence, model, receipt):
+    packet = evidence["packet"]
+    if evidence["retry"]:
+        # A waiting trigger has a different book and clock from the eventual fill.
+        # Do not replace the first trigger with a more convenient later switch.
+        require(
+            receipt["packet"]["ddo"] == packet["ddo"] and receipt["model"] == digest_v1(model),
+            "TURN_READ_CHANGED",
+        )
+        return dict(status="EXCLUDED_RETRY")
+    loaded, read = receipt["loaded_ns"], receipt["read_ns"]
+    require(
+        type(loaded) is int
+        and type(read) is int
+        and model["frozen_at"] < batch["created"]
+        and batch["created"] * 10**9
+        <= loaded
+        <= D(str(row["observed"])) * 10**9
+        <= read
+        < D(str(row["stamp"])) * 10**9,
+        "TURN_READ_CLOCK",
+    )
+    expected = dict(
+        **turn.choice(model, packet, version=digest_v1(model)), loaded_ns=loaded, read_ns=read
+    )
+    require(digest_v1(receipt) == digest_v1(expected), "TURN_READ_CHANGED")
+    # Only the first common exit. The recorded future path cannot continue after CLOSE.
+    bound = dict(**packet, currency=batch["scope"]["currency"])
+    case = dict(status="COMMON_EXIT", divergence=None, packet=bound, fill_cutoff=row["stamp"])
+    nominal = _nominal(row, evidence)
+    results = {}
+    for key, observed in receipt["choices"].items():
+        forecast = None
+        if observed:
+            forecast = dict(
+                packet=digest_v1(bound),
+                currency=bound["currency"],
+                training_known_at=model["frozen_at"],
+                frozen_at=read / 10**9,
+                expected_net_quote=str(D(observed["fraction"]) * nominal),
+            )
+        decision = reopening.compare_choice(case, forecast=forecast)
+        require(decision["candidate"] == (observed and observed["candidate"]), "TURN_SIGN")
+        results[key] = dict(**decision, expected_quote=forecast and forecast["expected_net_quote"])
+    full = results["full"]["candidate"]
+    previous = results["without_latest"]["candidate"]
+    return dict(
+        status="CONSUMED" if full else "NO_HISTORY",
+        comparison=results,
+        nominal=str(nominal),
+        currency=bound["currency"],
+        changed=full != previous if previous else None,
+        outcome=row["windows"]["60"],
+    )
+
+
+def _decision(base, store, approval, batch, record):
+    first = next(_turns(batch), None)
+    if first is None:
+        return dict(status="NO_TURN")
+    row, evidence = first
+    session = batch["session"]
+    development = batch["slot"] == 2
+    path = store / session / (turn.MODEL if development else "turn-comparison-60-v1.json")
+    require_nonlive_write_paths_v1(path)
+    require(path.resolve() == path, "TURN_REDIRECT")
+    if development:
+        frozen = bridge._read(path)["frozen_at"] if path.exists() else time.time()
+        body = _model(batch, record, frozen)
+        summary = dict(
+            status="FROZEN", counts={side: arm["full"]["n"] for side, arm in body["arms"].items()}
+        )
+    else:
+        model = turn.latest(store, evidence["contract"], batch["created"])
+        read_path = base / "receiver" / session / "slot5-ddo" / turn.READ
+        require(read_path.resolve() == read_path, "TURN_READ_REDIRECT")
+        receipt = bridge._read(read_path) if read_path.exists() else None
+        if receipt is None:
+            summary = dict(status="MISSING_READ" if model else "NO_PRIOR")
+        else:
+            require(model is not None, "TURN_MODEL_MISSING")
+            _recheck(base, store, model, batch)
+            summary = _compare(batch, row, evidence, model, receipt)
+        body = dict(
+            schema="scheduled_turn_comparison.v1",
+            authority="NONE",
+            productive_apply_authorized=False,
+            study=digest_v1(record),
+            model=digest_v1(model) if model else None,
+            receipt=receipt,
+            result=summary,
+        )
+    bridge._paths(base, store, approval)
+    publish_v1(path, body)
+    require(digest_v1(bridge._read(path)) == digest_v1(body), "TURN_NET_READBACK")
+    return dict(**summary, digest=digest_v1(body))

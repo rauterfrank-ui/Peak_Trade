@@ -31,6 +31,7 @@ from src.ops.full_core_live_path_composition_root_v1.current_productive_master_v
 )
 from .slot2_paper_ddo_memory_v1 import Slot2PaperDdoMemory
 from .slot2_paper_scope_watch_v1 import watches_slot2
+from .scheduled_turn_observer_v1 import Observer as TurnObserver
 
 
 @dataclass(frozen=True)
@@ -376,6 +377,7 @@ class Slot2PaperDdoBuffer:
         self.memory_error = None
         self._prior = deque()
         self._prior_bookings = None
+        self.turn_observer = None
 
     def enable_restart(self):
         """Driver lock held. Accept only the original session's complete packets."""
@@ -428,6 +430,12 @@ class Slot2PaperDdoBuffer:
                     self.memory_error = type(exc).__name__
                     pos = None
                 self._items.append((pos, raw))
+                if self.turn_observer is not None:
+                    try:
+                        self.turn_observer.observe(raw, market)
+                    except Exception:
+                        # A missing research read must never reject a buffered DDO packet.
+                        self.turn_observer = None
                 return dict(status="BUFFERED", decision=decision, authority="NONE")
         self.gaps += 1
         return dict(status="OBSERVATION_GAP", decision=decision, reason=reason, authority="NONE")
@@ -471,6 +479,11 @@ class Slot2PaperDdoWriter:
         try:
             self.buffer = Slot2PaperDdoBuffer(self.handoff, capacity=self.capacity)
             self.buffer.enable_restart()
+            if self.handoff.lane == "LANE_5":
+                try:
+                    self.buffer.turn_observer = TurnObserver.open(self.handoff, self.host.profile)
+                except Exception as exc:
+                    logging.getLogger(__name__).warning("TURN_LOAD_FAILED %s", type(exc).__name__)
             self._wake.set()
             self._thread.start()
         except (OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
@@ -577,3 +590,8 @@ class Slot2PaperDdoWriter:
                 logging.getLogger(__name__).warning("SLOT2_DDO_INCOMPLETE %s", path)
         except Exception as exc:
             logging.getLogger(__name__).warning("SLOT2_DDO_REPORT_FAILED %s", type(exc).__name__)
+        if self.buffer and self.buffer.turn_observer is not None:
+            try:
+                self.buffer.turn_observer.save(self.handoff.directory)
+            except Exception as exc:
+                logging.getLogger(__name__).warning("TURN_READ_FAILED %s", type(exc).__name__)

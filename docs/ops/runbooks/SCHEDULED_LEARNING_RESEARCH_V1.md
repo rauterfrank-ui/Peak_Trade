@@ -267,6 +267,16 @@ Der unveränderliche Sitzungsbeleg `double-play-study-v1.json` enthält die Mess
 
 [Prüffälle](../../../tests/ops/test_scheduled_double_play_v1.py) decken die Ausführungsanteile, Zeitgrenzen, Kosteneffekte, fehlende Quellen, Trennung der Rollen und Wiederholung ab. Für die bereits eingesehene historische Paper-5-Sitzung bleibt nur der beschreibende Vergleich zulässig.
 
+### Späterer Entscheidungsverbrauch in Paper 5
+
+Nach bestätigter regulärer Aufnahme und Wirtschaftsprüfung liest die [Studie](../../../scripts/ops/scheduled_double_play_study_v1.py) den Kernplan jeder Episode erneut. Sie verbindet die Eintrittsentscheidung über Episode und Quellbeleg mit dem gebuchten L10-Ausstieg. Das Vorzeichen des Episodenergebnisses beantwortet die Frage nach der zusätzlichen Wiedereröffnung nicht. Dafür zählt die Differenz zwischen Drehen und Schließen nach Gebühren am gemeinsamen 60-Sekunden-Buch. Die bestehenden Grenzen für Buchzeit, Tiefe und Funding gelten weiterhin.
+
+Paper 2 speichert je Sitzung `turn-net-60-v1.json`. Je Zielseite zählen die chronologisch ersten überlappungsfreien, unmittelbar gebuchten und messbaren Wechsel. Der Mittelwert der Differenzen je damaligem Zielnominal wird einmal vollständig und einmal ohne den jüngsten Beitrag festgehalten. Ein leeres Teilmodell liefert keine Wahl. Die getrennte Häufigkeitsstudie bleibt erhalten.
+
+Der [Beobachter](../../../src/ops/bounded_peaktrade_system_composition_v1/scheduled_turn_observer_v1.py) lädt beim Öffnen des Paper-5-Schreibers die jüngste zur Revision und zum konkreten Instrument samt Vertrags- und Kostenbindung passende Fassung aus Paper 2. Sie muss bereits vor Erstellung des neuen Laufs gespeichert sein. Beim ersten Scopewechsel bestimmt der Beobachter vor der Größenberechnung die Forschungswahl für beide Varianten. Ein positiver Anteil ergibt Drehen, sonst Schließen. Die spätere Multiplikation mit dem positiven Zielnominal dient der Umrechnung in Kontowährung. Die Wahl geht an keinen Order-, Kapital- oder Positionspfad.
+
+Der Schreiber legt beim Beenden `turn-read-60-v1.json` neben den DDO-Belegen ab. Bei Abbruch kann dieser Beleg fehlen. Es gibt keine nachträgliche Ersatzwahl. Die Lernaufnahme prüft die Ausgangsversion und den ersten Wechsel gegen die Originale, einschließlich Marktdaten, Abrufzeit und Fill. Eine Ausführung nach erneutem Anlauf bleibt ausgeschlossen. Das Ergebnis steht in `turn-comparison-60-v1.json` und unter `double_play_study.turn_decision`. Nur `CONSUMED` bestätigt die gelesene Schätzung. Bei fehlendem Vergleichswert bleibt die Änderung offen. Ein unmessbares Folgefenster bleibt auch bei bestätigtem Abruf ungemessen. Der Vergleich endet am ersten Wechsel und begründet weder eine unabhängige Qualitätsabnahme noch eine produktive Freigabe.
+
 ### Technische Fragen aus Testnet
 
 Der [technische Leser](../../../scripts/ops/review_slot3_scope_for_learning_v1.py) verwendet auf der isolierten Leserseite ausschließlich die [bestehende C-Übergabe](SLOT3_TESTNET_DIAGNOSTICS_V1.md) und die bereits abgeglichenen Berichte. Vor dem Lesen müssen ein sauberer, zur Übergabe passender Commit, eine aktuelle Bereitschaftsmeldung, ein schreibgeschützter Eingang und eine vollständige Belegkette vorliegen. Nur die letzte Fassung je Sitzung wird betrachtet. Ein fehlender Abschluss bleibt offen. Eine Sitzung ohne Einstieg liefert keine Halteentscheidung.
