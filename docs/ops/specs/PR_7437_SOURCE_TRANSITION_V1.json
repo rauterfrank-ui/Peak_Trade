@@ -1,14 +1,18 @@
 {
   "schema": "peaktrade.exact_source_transition.v1",
-  "pull_request": 7736,
-  "candidate_source_commit": "b98a9632a0c281d76fc9cb850db745555d3735f4",
+  "pull_request": 7738,
+  "candidate_source_commit": "c6e29206e30b1a31aa4d50a1a1a9f30dd8d93913",
   "runtime_authorization_effect": "NONE",
-  "operating_delta_sha256": "5a6fc5228e403951c015264a6930b7afc308e1d6854c81e8d544092f5cff594f",
+  "operating_delta_sha256": "34d19e814c91a26d3f91154f7e5f742114e7a8418d2429cf9dedd743315bf66d",
   "operating_paths": [
     "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
+    "scripts/ops/admit_scheduled_learning_v1.py",
+    "scripts/ops/admit_slot_economics_v1.py",
+    "scripts/ops/prepare_scheduled_learning_v1.py",
     "scripts/ops/scheduled_double_play_study_v1.py",
+    "scripts/ops/scheduled_learning_economics_v1.py",
     "src/ops/bounded_peaktrade_system_composition_v1/scheduled_turn_observer_v1.py",
-    "src/ops/bounded_peaktrade_system_composition_v1/slot2_paper_ddo_v1.py"
+    "src/ops/productive_futures_accounting_runtime_binding_v1/accounting_engine_v1.py"
   ],
   "n1_delta_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "n1_paths": []
