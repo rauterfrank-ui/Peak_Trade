@@ -147,6 +147,7 @@ def test_frozen_measurement_retries_on_service_tick(tmp_path, monkeypatch, slot,
     monkeypatch.setattr(economics, "supplement", measure)
     monkeypatch.setattr(economics, "_paths", lambda *args: None)
     monkeypatch.setattr(economics, "verify_receipt", lambda *args: None)
+    monkeypatch.setattr(economics, "check_snapshot", lambda *args: None)
     monkeypatch.setattr(turns, "supplement", lambda *args: dict(status="DEVELOPMENT"))
     visits = []
 

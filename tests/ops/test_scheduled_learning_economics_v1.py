@@ -348,11 +348,13 @@ def _pending_poll(offline, monkeypatch, run, slot):
     monkeypatch.setattr(a, "_slot", lambda *args, **kw: [dict(status="RESEARCH_VERIFIED")])
     monkeypatch.setattr(scheduled_rejection_feedback_v1, "supplement", lambda *args: None)
     monkeypatch.setattr(paper_clock_feedback_v1, "supplement", lambda *args, **kw: None)
-    monkeypatch.setattr(
-        scheduled_double_play_study_v1,
-        "supplement",
-        lambda *args: dict(status="DEVELOPMENT" if slot == 2 else "NO_FROZEN_PLAN"),
-    )
+
+    def paper(*args):
+        # This fixture isolates economics. Its stand-in uses the same files.
+        args[-1]["paper"] = args[-1]["economics"]
+        return dict(status="DEVELOPMENT" if slot == 2 else "NO_FROZEN_PLAN")
+
+    monkeypatch.setattr(scheduled_double_play_study_v1, "supplement", paper)
     progress, done = {}, set()
 
     def poll():
@@ -674,3 +676,94 @@ def test_clock_feedback_cannot_leave_a_stale_paper_result(offline, monkeypatch, 
     assert row["economics_study"]["status"] == "UNAVAILABLE"
     assert "double_play_study" not in row and not done
     assert "5" not in progress.get(run.id, {})
+
+
+@pytest.mark.parametrize("slot", [1, 4, 2, 5])
+@pytest.mark.parametrize("binding", [False, True])
+def test_loss_after_final_history_read_blocks_completion(offline, monkeypatch, slot, binding):
+    lane = study.DEVELOPMENT[slot]
+    labels = age(1, 1) if lane == 1 else [fee("20", "0.02")]
+    prior = offline.visit(1, lane, labels)["batch"]["session"]
+    current = offline.visit(2, slot, labels)
+    run = Run(2, "a" * 40, current["batch"]["created"], 1)
+    poll, slots, progress, done = _pending_poll(offline, monkeypatch, run, slot)
+    slots["3"]["status"] = "TESTNET_DIAGNOSTIC"
+    path = (
+        bridge._binding_path(offline.store, prior)
+        if binding
+        else offline.store / prior / bridge.NAME
+    )
+    finished, read = a._finished, bridge._bound_study
+    reads = None
+
+    def final(key, rows, **kwargs):
+        nonlocal reads
+        if key == "3":
+            reads = 0
+        return finished(key, rows, **kwargs)
+
+    def interrupted(store, session):
+        nonlocal reads
+        if reads is not None and session == run.session(slot):
+            reads += 1
+            if reads == 2:
+                path.unlink()
+        return read(store, session)
+
+    monkeypatch.setattr(a, "_finished", final)
+    monkeypatch.setattr(bridge, "_bound_study", interrupted)
+    row = poll()
+    assert not path.exists() and not done and str(slot) not in progress[run.id]
+    assert row["economics_study"]["status"] == "UNAVAILABLE"
+    assert "double_play_study" not in row
+
+
+def test_later_slot_cannot_invalidate_already_verified_sibling(offline, monkeypatch):
+    first = offline.visit(1, 1, age(1, 1))
+    offline.visit(1, 4, age(1, 1))
+    run = Run(1, "a" * 40, first["batch"]["created"], 1)
+    poll, slots, progress, done = _pending_poll(offline, monkeypatch, run, 1)
+    slots["4"] = dict(slots["1"])
+    slots["3"]["status"] = "TESTNET_DIAGNOSTIC"
+    pin = bridge._binding_path(offline.store, run.session(1))
+    verify = a._verify_study
+
+    def interrupt(r, key, rows, receipts):
+        result = verify(r, key, rows, receipts)
+        # After the series has populated the cache and before the marker.
+        if key == "4" and "4" in progress[run.id] and not done:
+            pin.unlink()
+        return result
+
+    monkeypatch.setattr(a, "_verify_study", interrupt)
+    assert poll()["economics_study"]["status"] == "UNAVAILABLE"
+    assert not pin.exists() and not done
+    assert "1" not in progress[run.id] and "4" in progress[run.id]
+
+
+@pytest.mark.parametrize("restore_directory", [False, True])
+def test_receipt_must_survive_the_completion_transition(offline, monkeypatch, restore_directory):
+    prior = offline.visit(1, 1, age(1, 1), created=int(time.time()) - 200)
+    time.sleep(0.01)
+    current = offline.visit(2, 4, age(1, 1), created=time.time())
+    run = Run(2, "a" * 40, current["batch"]["created"], 1)
+    _, slots, progress, _ = _pending_poll(offline, monkeypatch, run, 4)
+    slots["3"]["status"] = "TESTNET_DIAGNOSTIC"
+    path = offline.store / prior["batch"]["session"] / bridge.NAME
+
+    class Interrupted(set):
+        def add(self, value):
+            if restore_directory:
+                path.parent.rename(offline.store / "away").rename(path.parent)
+            else:
+                path.unlink()
+            super().add(value)
+
+    done = Interrupted()
+    result = a.poll(run.sha, completed=done, research=True, progress=progress)
+    assert path.exists() == restore_directory and not done
+    verdict = result["runs"][run.id]["4"][0]["economics_study"]
+    assert verdict["status"] == "UNAVAILABLE"
+    if restore_directory:
+        assert verdict["reason"] == "STUDY_PUBLICATION_CLOCK"
+    assert "4" not in progress[run.id]

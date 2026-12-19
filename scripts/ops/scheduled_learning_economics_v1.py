@@ -326,11 +326,39 @@ def require_history(store, run, slot, record, reason="STUDY_HISTORY_CHANGED"):
     return pins
 
 
-def verify_receipt(store, run, slot, digest):
+def file_snapshot(paths):
+    """Process-local identities of the files behind an already checked verdict."""
+    snapshot = {}
+    for path in paths:
+        info = b.source._regular(path).stat()
+        snapshot[path] = (
+            info.st_dev,
+            info.st_ino,
+            info.st_size,
+            info.st_mtime_ns,
+            info.st_ctime_ns,
+        )
+    return snapshot
+
+
+def check_snapshot(snapshot, reason):
+    require(snapshot and file_snapshot(snapshot) == snapshot, reason)
+
+
+def verify_receipt(store, run, slot, digest, *, completion=None):
     record = _bound_study(store, run.session(slot))
     require(digest_v1(record) == digest, "STUDY_RECEIPT_CHANGED")
     pins = require_history(store, run, slot, record)
+    # Bracket the last current-pair read with all the publications it depends
+    # on. Validation uses the entire prefix behind the selected frozen rule.
+    paths = []
+    for session in [run.session(slot), *(item["session"] for item in pins)]:
+        paths.extend((store / session / NAME, _binding_path(store, session)))
+    files = file_snapshot(paths)
     require(_bound_study(store, run.session(slot)) == record, "STUDY_READBACK")
+    check_snapshot(files, "STUDY_RECEIPT_CHANGED")
+    if completion is not None:
+        completion.update(digest=digest, economics=files)
     return pins
 
 
@@ -407,10 +435,7 @@ def supplement(base, store, approval, run, slot, report, results, receipt=None):
                 digest_v1(existing) == digest_v1(record),
                 "STUDY_REPLAY_CHANGED" if previous is not None else "RESEARCH_IMMUTABLE_CONFLICT",
             )
-        digest = digest_v1(record)
-        verify_receipt(store, run, slot, digest)
-        if receipt is not None:
-            receipt["digest"] = digest
+        verify_receipt(store, run, slot, digest_v1(record), completion=receipt)
     summary = dict(status="OFFLINE_VERIFIED", role=record["role"], cases=len(items))
     if slot in (1, 2):
         summary["models"] = len(result["models"])

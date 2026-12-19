@@ -189,9 +189,10 @@ def test_automatic_consumer_only_after_both_branches_verified(monkeypatch):
     monkeypatch.setattr(study.bridge, "supplement", measure)
     monkeypatch.setattr(study.bridge, "_paths", lambda *args: None)
     monkeypatch.setattr(study.bridge, "verify_receipt", lambda *args: None)
+    monkeypatch.setattr(study.bridge, "check_snapshot", lambda *args: None)
     calls = []
 
-    def invoke(base, store, approval, r, s, admission):
+    def invoke(base, store, approval, r, s, admission, completion):
         calls.append(s)
         raise ValueError("TURN_SCOPE")
 
@@ -972,3 +973,114 @@ def test_development_model_rechecks_binding_after_staging(tmp_path, monkeypatch)
     assert (session / study.NAME).is_file()
     assert not (session / study.turn.MODEL).exists()
     assert not list(session.glob(".prepared-*"))
+
+
+@pytest.mark.parametrize(
+    "target", ["control", "study", "read", "witness", "comparison", "replacement"]
+)
+@pytest.mark.parametrize("late", [False, True])
+def test_paper_publications_survive_until_poll_completion(tmp_path, monkeypatch, target, late):
+    from scripts.ops import paper_clock_feedback_v1 as clock
+    from tests.ops import test_scheduled_learning_economics_v1 as economics
+
+    s = _series_fixture(tmp_path, monkeypatch)
+    assert s.offer()["status"] == "BUFFERED" and s.buffer.persist_one() == "stored"
+    observer = s.buffer.turn_observer
+    actual = s.turn.witness_times
+    stamp = actual(s.directory / s.turn.WITNESS, s.turn.digest(observer.receipt))[0]
+    offset = observer.receipt["read_ns"] + 1000000 - stamp
+
+    def times(path, digest):
+        pair = actual(path, digest)
+        return tuple(t + offset for t in pair) if pair else None
+
+    monkeypatch.setattr(s.turn, "witness_times", times)
+    observer.save(s.directory)
+    s.clock.time = lambda: s.t + 400
+    a = economics.a
+    run = study.Run(5, "a" * 40, s.t, 1)
+    real_paper = study.supplement
+    poll, slots, progress, done = economics._pending_poll(s, monkeypatch, run, 5)
+    monkeypatch.setattr(study, "supplement", real_paper)
+    monkeypatch.setattr(a, "BASE", tmp_path.resolve() / "scheduled-test-slots-v1")
+    session = s.store / run.session(5)
+    comparison = session / "turn-comparison-60-v1.json"
+    files = dict(
+        study=session / study.NAME,
+        read=s.directory / s.turn.READ,
+        witness=s.directory / s.turn.WITNESS,
+        comparison=comparison,
+        replacement=comparison,
+    )
+    slots["3"]["status"] = "TESTNET_DIAGNOSTIC"
+
+    def measure(base, store, approval, r, slot, item, results, receipt):
+        digest = study.digest_v1(study.bridge._bound_study(store, r.session(slot)))
+        study.bridge.verify_receipt(store, r, slot, digest, completion=receipt)
+        return dict(status="OFFLINE_VERIFIED")
+
+    monkeypatch.setattr(study.bridge, "supplement", measure)
+    interrupted = False
+
+    def interrupt():
+        nonlocal interrupted
+        if interrupted:
+            return
+        assert study.bridge._read(comparison)["result"]["status"] == "CONSUMED"
+        interrupted = True
+        if target != "control":
+            path = files[target]
+            path.rename(tmp_path / "lost")
+            if target == "replacement":
+                path.write_bytes((tmp_path / "lost").read_bytes())
+
+    finished = a._finished
+
+    def final(key, rows, **kwargs):
+        if key == "3":
+            interrupt()
+        return finished(key, rows, **kwargs)
+
+    if late:
+        monkeypatch.setattr(a, "_finished", final)
+    else:
+        monkeypatch.setattr(clock, "supplement", lambda *args, **kwargs: interrupt())
+    row = poll()
+    assert interrupted and row["economics_study"]["status"] == "OFFLINE_VERIFIED"
+    if target == "control":
+        assert done == {run.id} and not progress
+        assert row["double_play_study"]["turn_decision"]["status"] == "CONSUMED"
+        return
+    assert row["double_play_study"]["status"] == "UNAVAILABLE"
+    assert not done and "5" not in progress[run.id]
+    assert poll()["double_play_study"]["status"] == "UNAVAILABLE" and not done
+    assert files[target].exists() == (target == "replacement")
+
+
+@pytest.mark.parametrize("filename", [study.NAME, study.turn.MODEL])
+def test_development_completion_requires_both_paper_files(tmp_path, monkeypatch, filename):
+    from scripts.ops import admit_scheduled_learning_v1 as a
+
+    s = _series_fixture(tmp_path, monkeypatch)
+    run = study.Run(2, "a" * 40, s.t - 500, 1)
+    session = run.session(2)
+    base = tmp_path.resolve() / "scheduled-test-slots-v1"
+    monkeypatch.setattr(a, "BASE", base)
+    monkeypatch.setattr(a, "STORE", s.store)
+    current = study.bridge._bound_study(s.store, session)
+    receipt = {}
+    study.bridge.verify_receipt(s.store, run, 2, study.digest_v1(current), completion=receipt)
+    result = study.supplement(base, s.store, None, run, 2, receipt["digest"], receipt)
+    assert result["turn_decision"]["status"] == "FROZEN"
+    rows = [
+        dict(
+            status="RESEARCH_VERIFIED",
+            economics_study=dict(status="OFFLINE_VERIFIED"),
+            double_play_study=result,
+        )
+    ]
+    assert a._verify_study(run, "2", rows, {session: receipt})
+    (s.store / session / filename).unlink()
+    assert not a._verify_study(run, "2", rows, {session: receipt})
+    assert rows[0]["double_play_study"]["status"] == "UNAVAILABLE"
+    assert not a._finished("2", rows, research=True)

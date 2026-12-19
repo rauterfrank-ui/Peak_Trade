@@ -182,7 +182,7 @@ def _prior(base, store, batch):
     return item
 
 
-def supplement(base, store, approval, run, slot, admission=None):
+def supplement(base, store, approval, run, slot, admission=None, completion=None):
     bridge._paths(base, store, approval)
     require(slot in (2, 5), "TURN_PAPER_ONLY")
     path = store / run.session(slot) / NAME
@@ -194,6 +194,9 @@ def supplement(base, store, approval, run, slot, admission=None):
             bridge.b.source._regular(f)
     with bridge.b.exclusive_v1(lock):
         bridge._paths(base, store, approval)
+        if completion is not None and "paper" in completion:
+            # Never repair a lost publication as a side effect of a pending poll.
+            bridge.check_snapshot(completion["paper"], "TURN_RECEIPT_CHANGED")
         batch = _batch(base, store, run, slot)
         if admission is not None:
             require(batch["admission"] == admission, "TURN_ADMISSION")
@@ -218,8 +221,15 @@ def supplement(base, store, approval, run, slot, admission=None):
             return check_sources()
 
         publish_v1(path, record, before_link=check_sources)
+        paths = [path]
+        if prior:
+            paths.append(store / prior["batch"]["session"] / NAME)
+        files = bridge.file_snapshot(paths)
         check_study()
-        decision = _decision(base, store, batch, record, check_study)
+        decision = _decision(base, store, batch, record, check_study, files)
+        bridge.check_snapshot(files, "TURN_RECEIPT_CHANGED")
+        if completion is not None:
+            completion["paper"] = files
     return dict(
         status=record["result"]["status"],
         digest=digest_v1(record),
@@ -418,7 +428,7 @@ def _compare(batch, row, evidence, model, receipt, witness_path):
     )
 
 
-def _decision(base, store, batch, record, check_study):
+def _decision(base, store, batch, record, check_study, files):
     first = next(_turns(batch), None)
     if first is None:
         return dict(status="NO_TURN")
@@ -481,7 +491,22 @@ def _decision(base, store, batch, record, check_study):
                 dict(session=model["session"], digest=model["admission"]) in pins, "TURN_A_HISTORY"
             )
 
+    # The selected model can originate from a different study than the
+    # latest compatible plan. Keep both sources and the actual read evidence.
+    sources = []
+    if not development:
+        if model is not None:
+            origin = store / model["session"]
+            sources.append(origin / turn.MODEL)
+            if receipt is not None:
+                sources.append(origin / NAME)
+        if receipt is not None:
+            sources.append(read_path)
+            if "witness" in summary:
+                sources.append(read_path.parent / turn.WITNESS)
+    files.update(bridge.file_snapshot(sources))
     publish_v1(path, body, before_link=check_decision)
+    files.update(bridge.file_snapshot([path]))
     require(digest_v1(bridge._read(path)) == digest_v1(body), "TURN_NET_READBACK")
     check_decision()
     return dict(**summary, digest=digest_v1(body))

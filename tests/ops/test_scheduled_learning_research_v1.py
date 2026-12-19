@@ -254,6 +254,7 @@ def test_research_poll_requires_admission_and_caches_only_verified_run(case, mon
     monkeypatch.setattr(economics, "supplement", measure)
     monkeypatch.setattr(economics, "_paths", lambda *args: None)
     monkeypatch.setattr(economics, "verify_receipt", lambda *args: None)
+    monkeypatch.setattr(economics, "check_snapshot", lambda *args: None)
     monkeypatch.setattr(
         turns,
         "supplement",
@@ -299,8 +300,9 @@ def test_serve_reuses_research_but_rechecks_studies_before_completion(case, monk
 
     monkeypatch.setattr(economics, "_paths", lambda *args: None)
     monkeypatch.setattr(economics, "verify_receipt", lambda *args: None)
+    monkeypatch.setattr(economics, "check_snapshot", lambda *args: None)
 
-    def compare(base, store, approval, r, s, admission):
+    def compare(base, store, approval, r, s, admission, completion):
         comparisons.append(s)
         if s == failed and comparisons.count(s) == 1:
             raise ValueError("TURN_BINDING")

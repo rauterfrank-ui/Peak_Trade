@@ -573,13 +573,22 @@ def _verify_study(run, key, rows, receipts):
 
         slot = int(key)
         economics._paths(BASE, STORE, APPROVAL)
-        economics.verify_receipt(STORE, run, slot, receipts[run.session(slot)]["digest"])
-        return True
+        receipt = receipts[run.session(slot)]
+        economics.verify_receipt(STORE, run, slot, receipt["digest"])
+        economics.check_snapshot(receipt.get("economics"), "STUDY_RECEIPT_CHANGED")
     except Exception as exc:
         for row in rows:
             row["economics_study"] = dict(status="UNAVAILABLE", reason=host.reason(exc))
             row.pop("double_play_study", None)
         return False
+    if slot in (2, 5) and rows[0].get("double_play_study", {}).get("status") != "UNAVAILABLE":
+        try:
+            economics.check_snapshot(receipt.get("paper"), "TURN_RECEIPT_CHANGED")
+        except Exception as exc:
+            for row in rows:
+                row["double_play_study"] = dict(status="UNAVAILABLE", reason=host.reason(exc))
+            return False
+    return True
 
 
 def _series(revision, run_id, *, research=False, progress=None):
@@ -659,6 +668,7 @@ def _series(revision, run_id, *, research=False, progress=None):
                         run,
                         int(key),
                         receipts[run.session(int(key))]["digest"],
+                        receipts[run.session(int(key))],
                     )
                 except Exception as exc:
                     comparison = dict(status="UNAVAILABLE", reason=host.reason(exc))
@@ -771,6 +781,27 @@ def _late_shadow_reviews(revision, run_id):
             yield str(slot), [dict(status="UNAVAILABLE", reason=host.reason(exc))]
 
 
+def _confirm_completion(completed, run_id, slots, partial):
+    # This poll alone owns the process-local marker. Keep it only if the
+    # original publications survived every sibling check and the update.
+    confirmed = False
+    try:
+        completed.add(run_id)
+        invalid = []
+        for key, rows in slots.items():
+            if key in partial:
+                binding, _ = partial[key]
+                if not _verify_study(binding[0], key, rows, partial["receipts"]):
+                    invalid.append(key)
+        for key in invalid:
+            partial.pop(key)
+        confirmed = not invalid
+        return confirmed
+    finally:
+        if not confirmed:
+            completed.discard(run_id)
+
+
 def poll(revision, *, completed=None, research=False, progress=None):
     _require_current_receiver(revision)
     ids = review.prepare(BASE, revision, APPROVAL)["available_run_ids"]
@@ -795,19 +826,19 @@ def poll(revision, *, completed=None, research=False, progress=None):
                 and slots
                 and all(_finished(key, rows, research=research) for key, rows in slots.items())
             ):
-                if research:
-                    valid = True
-                    for key, rows in slots.items():
-                        if key in partial:
-                            binding, _ = partial[key]
-                            if not _verify_study(binding[0], key, rows, partial["receipts"]):
-                                partial.pop(key)
-                                valid = False
-                    if not valid:
-                        continue
-                completed.add(run_id)
-                if research and progress is not None:
-                    progress.pop(run_id)
+                if not research:
+                    completed.add(run_id)
+                    continue
+                valid = True
+                for key, rows in slots.items():
+                    if key in partial:
+                        binding, _ = partial[key]
+                        if not _verify_study(binding[0], key, rows, partial["receipts"]):
+                            partial.pop(key)
+                            valid = False
+                if valid and _confirm_completion(completed, run_id, slots, partial):
+                    if progress is not None:
+                        progress.pop(run_id)
         except Exception as exc:
             results[run_id] = dict(status="BLOCKED", reason=host.reason(exc))
     return dict(authority="NONE", revision=revision, runs=results)
