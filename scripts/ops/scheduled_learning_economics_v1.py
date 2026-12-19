@@ -5,6 +5,9 @@ import time
 
 from scripts.ops import admit_slot_economics_v1 as b
 from scripts.ops.scheduled_test_slots_v1.journal import Run, require
+from src.ops.productive_futures_accounting_runtime_binding_v1.accounting_engine_v1 import (
+    accounting_decimal_context_v1,
+)
 from src.experiments import scheduled_economics_study_v1 as study
 from src.experiments.canonical_research_prepared_execution_v1 import digest_v1, publish_v1, read_v1
 from src.experiments.scheduled_learning_continuation_v1 import _sample, _utc
@@ -73,6 +76,7 @@ def _read(path):
     return read_v1(b.source._regular(path))
 
 
+@accounting_decimal_context_v1()
 def _batch(store, run, slot, keys, results=None):
     case = _projection(run, slot)
     packet = case["packet"]
@@ -162,6 +166,7 @@ def _history(store, run, slot, cutoff):
     return ordered
 
 
+@accounting_decimal_context_v1()
 def _result(batch, prior):
     slot = batch["slot"]
     batches = [item["batch"] for item in prior]

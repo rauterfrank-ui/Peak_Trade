@@ -267,6 +267,19 @@ Der unveränderliche Sitzungsbeleg `double-play-study-v1.json` enthält die Mess
 
 [Prüffälle](../../../tests/ops/test_scheduled_double_play_v1.py) decken die Ausführungsanteile, Zeitgrenzen, Kosteneffekte, fehlende Quellen, Trennung der Rollen und Wiederholung ab. Für die bereits eingesehene historische Paper-5-Sitzung bleibt nur der beschreibende Vergleich zulässig.
 
+Für den Paper-2-Studienplan und das Wechselmodell gilt derselbe Stichtag. Die interne Einfrierzeit und beide Dateizeiten müssen vor der Erstellung des Paper-5-Laufs liegen. Die letzte Inhaltsänderung darf höchstens so spät wie die letzte Metadatenänderung sein. Der Leser bindet die ausgewählten Daten an eine unveränderte, einfach verlinkte Datei am endgültigen Pfad. Eine erst später verlinkte oder wiederhergestellte Datei mit erhaltener Inhaltszeit scheitert mit `TURN_PLAN_CLOCK` oder `TURN_MODEL_CLOCK`. Das gilt auch beim erneuten Prüfen. Eine spätere reine Metadatenänderung kann den Nachweis ebenfalls ungültig machen. Die Prüfung setzt eine gemeinsame verlässliche Uhr und vertrauenswürdige lokale Dateisystemmetadaten voraus.
+
+### Reproduzierbare Dezimalrechnung
+
+Paper-Buchung und Kontorücklesung, die Prüfung und Lernaufnahme der
+Paper- und Shadow-Originale sowie die
+planmäßige Wirtschafts- und Wechselstudie rechnen lokal mit 28 signifikanten
+Stellen und Rundung zur nächsten geraden Endziffer bei Gleichstand
+(`ROUND_HALF_EVEN`). Damit bleiben auch periodische Quotienten wie der Spread
+in Basispunkten bei späterer Wiederholung identisch. Der aufrufende
+Dezimalkontext bleibt erhalten. Abweichende Kontostände und Studienbelege
+werden weiterhin strikt abgewiesen. Historische Originale werden nicht umgerechnet.
+
 ### Späterer Entscheidungsverbrauch in Paper 5
 
 Nach bestätigter regulärer Aufnahme und Wirtschaftsprüfung liest die [Studie](../../../scripts/ops/scheduled_double_play_study_v1.py) den Kernplan jeder Episode erneut. Sie verbindet die Eintrittsentscheidung über Episode und Quellbeleg mit dem gebuchten L10-Ausstieg. Das Vorzeichen des Episodenergebnisses beantwortet die Frage nach der zusätzlichen Wiedereröffnung nicht. Dafür zählt die Differenz zwischen Drehen und Schließen nach Gebühren am gemeinsamen 60-Sekunden-Buch. Die bestehenden Grenzen für Buchzeit, Tiefe und Funding gelten weiterhin.
@@ -277,7 +290,7 @@ Der [Beobachter](../../../src/ops/bounded_peaktrade_system_composition_v1/schedu
 
 Beim ersten Abruf übernimmt der DDO-Puffer die Prüfsumme des vollständigen Abrufbelegs zusammen mit dem zugehörigen Paket. Der Hintergrundschreiber versucht genau einmal, sie im Verzeichnis `slot5-ddo` als `turn-read-60-v1.sha256` exklusiv abzulegen. Die Ausführung wartet darauf nicht. Beim Beenden speichert der Schreiber den Abrufbeleg unter `turn-read-60-v1.json`. Bei Abbruch kann dieser Beleg fehlen. Es gibt keine nachträgliche Ersatzwahl.
 
-Für die Bestätigung müssen die Prüfsumme und beide Dateisystemzeiten zum Abruf passen. Es gilt `read_ns ≤ mtime_ns ≤ ctime_ns < Fillzeit in ns`. Die Fillzeit stammt aus der geprüften Paper-Buchung. Die Prüfung setzt eine gemeinsame verlässliche Systemuhr und vertrauenswürdige lokale Dateisystemmetadaten voraus. Sie ist keine externe Zeitbeglaubigung. Ohne rechtzeitigen Nachweis bleibt der Abruf `UNVERIFIED_READ` mit `MISSING_WITNESS` oder `WITNESS_CLOCK`. Das betrifft auch verspätete Hintergrundschreiber und ältere Einzelbelege. Bei abweichendem Inhalt oder umgeleiteten Dateien scheitert die Prüfung. Wiederanlauf und Kaltstart erzeugen keinen Ersatznachweis für das alte Paket.
+Für die Bestätigung müssen die Prüfsumme und beide Dateisystemzeiten zum Abruf passen. Es gilt `read_ns ≤ mtime_ns ≤ ctime_ns < Fillzeit in ns`. Die Fillzeit stammt aus der geprüften Paper-Buchung. Beim Vergleich beider Varianten werden Einfrierzeit des Modells, Marktbeobachtung, Abruf, Fill und Handelsfrist in ganzen Nanosekunden verglichen. Ein Abruf genau bei Beobachtung oder eine Nanosekunde vor dem Fill ist zeitlich zulässig. Gleichzeitigkeit mit dem Fill ist ausgeschlossen. Die Umrechnung verwendet die aufgezeichneten Sekunden ohne zusätzliche Rundung. Die Originalbelege behalten ihre Zeiteinheiten. Die Prüfung setzt eine gemeinsame verlässliche Systemuhr und vertrauenswürdige lokale Dateisystemmetadaten voraus. Sie ist keine externe Zeitbeglaubigung. Ohne rechtzeitigen Nachweis bleibt der Abruf `UNVERIFIED_READ` mit `MISSING_WITNESS` oder `WITNESS_CLOCK`. Das betrifft auch verspätete Hintergrundschreiber und ältere Einzelbelege. Bei abweichendem Inhalt oder umgeleiteten Dateien scheitert die Prüfung. Wiederanlauf und Kaltstart erzeugen keinen Ersatznachweis für das alte Paket.
 
 Die Lernaufnahme prüft die Ausgangsversion und den ersten Wechsel gegen die Originale, einschließlich Marktdaten, Abrufzeit und Fill. Eine Ausführung nach erneutem Anlauf bleibt ausgeschlossen. Das Ergebnis steht in `turn-comparison-60-v1.json` und unter `double_play_study.turn_decision`. Nur `CONSUMED` bestätigt die gelesene Schätzung. Bei fehlendem Vergleichswert bleibt die Änderung offen. Ein unmessbares Folgefenster bleibt auch bei bestätigtem Abruf ungemessen. Der Vergleich endet am ersten Wechsel und begründet weder eine unabhängige Qualitätsabnahme noch eine produktive Freigabe.
 

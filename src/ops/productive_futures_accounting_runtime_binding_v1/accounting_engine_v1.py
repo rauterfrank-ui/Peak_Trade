@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass, field
-from decimal import Decimal
+from decimal import Context, Decimal, DivisionByZero, InvalidOperation, Overflow, localcontext
 import math
 from typing import Any, Mapping, Optional
 
@@ -21,6 +22,7 @@ from src.execution.paper.futures_accounting import (
 from src.ops.productive_futures_accounting_runtime_binding_v1.constants_v1 import (
     CANONICAL_KERNEL_OWNER,
     DEFAULT_INITIAL_EQUITY,
+    ROUNDING_MODE_NAME,
     SINGLE_WRITER_IDENTITY,
 )
 from src.ops.productive_futures_accounting_runtime_binding_v1.models_v1 import (
@@ -37,6 +39,24 @@ from src.ops.productive_futures_accounting_runtime_binding_v1.reason_codes_v1 im
     AccountingFailureCodeV1,
     AccountingSuccessCodeV1,
 )
+
+
+@contextmanager
+def accounting_decimal_context_v1():
+    """Replay the original Decimal defaults independently of caller and DefaultContext."""
+    with localcontext(
+        Context(
+            prec=28,
+            rounding=ROUNDING_MODE_NAME,
+            Emin=-999999,
+            Emax=999999,
+            capitals=1,
+            clamp=0,
+            flags=[],
+            traps=[InvalidOperation, DivisionByZero, Overflow],
+        )
+    ):
+        yield
 
 
 class AccountingEngineError(RuntimeError):
@@ -135,6 +155,7 @@ class ProductiveFuturesAccountingSessionV1:
     funding_events: dict[str, dict[str, Any]] = field(default_factory=dict)
     last_fill_time: Optional[float] = None
 
+    @accounting_decimal_context_v1()
     def __post_init__(self) -> None:
         validate_contract_metadata_v1(self.contract)
         self.initial_equity = _to_decimal("initial_equity", self.initial_equity)
@@ -147,6 +168,7 @@ class ProductiveFuturesAccountingSessionV1:
     def kernel_owner(self) -> str:
         return CANONICAL_KERNEL_OWNER
 
+    @accounting_decimal_context_v1()
     def portfolio_state(self) -> AccountingPortfolioStateV1:
         positions: list[AccountingPositionStateV1] = []
         unreal = Decimal("0")
@@ -193,6 +215,7 @@ class ProductiveFuturesAccountingSessionV1:
             funding_pnl=self.funding_pnl,
         )
 
+    @accounting_decimal_context_v1()
     def risk_state(self, *, mark_price: Optional[Decimal] = None) -> AccountingRiskStateV1:
         mark = mark_price if mark_price is not None else self.last_mark
         if mark is None or mark <= 0:
@@ -233,6 +256,7 @@ class ProductiveFuturesAccountingSessionV1:
             contract_size=self.contract.contract_size,
         )
 
+    @accounting_decimal_context_v1()
     def mark_to_market(self, mark_price: Decimal | str | int | float) -> AccountingApplyResultV1:
         from copy import copy
 
@@ -276,9 +300,11 @@ class ProductiveFuturesAccountingSessionV1:
             notes=("KERNEL_UNREALIZED_PNL",),
         )
 
+    @accounting_decimal_context_v1()
     def apply_fill(self, fill: SimulatedFillInputV1) -> AccountingApplyResultV1:
         return self._apply_atomic_fill_v1(fill)
 
+    @accounting_decimal_context_v1()
     def apply_simulated_net_reversal_v1(
         self, fill: SimulatedFillInputV1, *, current_contracts: Decimal, target_contracts: Decimal
     ) -> AccountingApplyResultV1:
@@ -568,6 +594,7 @@ class ProductiveFuturesAccountingSessionV1:
             self.last_fill_time = float(event_time)
         return result
 
+    @accounting_decimal_context_v1()
     def apply_funding_observation_v1(
         self,
         *,
@@ -667,6 +694,7 @@ class ProductiveFuturesAccountingSessionV1:
             self.position = replace(self.position, funding_pnl=self.position.funding_pnl + delta)
         return {"idempotent_replay": False, "portfolio": self.portfolio_state().to_dict()}
 
+    @accounting_decimal_context_v1()
     def to_durable_dict(self) -> dict[str, Any]:
         return {
             "checkpoint_version": 2,
@@ -700,6 +728,7 @@ class ProductiveFuturesAccountingSessionV1:
         }
 
     @classmethod
+    @accounting_decimal_context_v1()
     def from_durable_dict(cls, payload: Mapping[str, Any]) -> ProductiveFuturesAccountingSessionV1:
         required = {
             "checkpoint_version",

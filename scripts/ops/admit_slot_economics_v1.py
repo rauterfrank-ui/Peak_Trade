@@ -32,6 +32,9 @@ from scripts.ops.scheduled_test_slots_v1.journal import (
     require,
     selection,
 )
+from src.ops.productive_futures_accounting_runtime_binding_v1.accounting_engine_v1 import (
+    accounting_decimal_context_v1,
+)
 from src.ops.full_core_live_path_composition_root_v1.natural_enter_cross_session_outcome_closure_v1.retention_v1 import (
     exclusive_v1,
     immutable_json_v1,
@@ -273,6 +276,7 @@ def _paper(root, slot, row, returned, capital=None):
     )
 
 
+@accounting_decimal_context_v1()
 def _collect(run, slot, job, deadline, now, capital=None):
     generation_path = SOURCE / "inputs" / str(run.id) / "generation.json"
     if job["state"] not in {"RETURNED", "RECONCILED"}:

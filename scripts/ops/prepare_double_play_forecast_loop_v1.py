@@ -40,6 +40,11 @@ I55_PAPER = "ea453b0b4f10895cc1083dad6899da7799e52af4a886085755ade0f938c016ed"
 STEP13_I55 = "d505601c151be24ceab5418551e55749ac972dce82c4dffc1173e8c90a559cd9"
 
 
+ACCOUNTING = "src/ops/productive_futures_accounting_runtime_binding_v1/accounting_engine_v1.py"
+PLAN_ACCOUNTING = "cd7552a96e0be1426919d56d811fa38ead68e46bc55b482acfe0b0308b8077f8"
+I62_ACCOUNTING = "1e038b515e32e750959510fbba2e4cd80e4d6341e8137be74f57a8811151a96a"
+
+
 def paper_source(root):
     path = root / PAPER_SOURCE
     require(path.resolve() == path and path.is_file(), "PAPER_PATH")
@@ -49,10 +54,19 @@ def paper_source(root):
 
 
 def historical_paths_spec(spec):
-    """Project only the verified Paper reader back to the sealed Step 15 rules."""
+    """Project only verified Paper and accounting sources back to the sealed Step 15 rules."""
     sources = spec["sources"]
     require(sources[PAPER_SOURCE] == paper_source(original.ROOT), "PATHS_SOURCE")
-    return dict(spec, sources={**sources, PAPER_SOURCE: ORIGINAL_PAPER})
+    path = original.ROOT / ACCOUNTING
+    require(path.resolve() == path and path.is_file(), "ACCOUNTING_PATH")
+    current = sha256(path.read_bytes()).hexdigest()
+    require(
+        current in (PLAN_ACCOUNTING, I62_ACCOUNTING) and sources.get(ACCOUNTING) == current,
+        "ACCOUNTING_SOURCE",
+    )
+    return dict(
+        spec, sources={**sources, PAPER_SOURCE: ORIGINAL_PAPER, ACCOUNTING: PLAN_ACCOUNTING}
+    )
 
 
 def paper_replay(comparison):

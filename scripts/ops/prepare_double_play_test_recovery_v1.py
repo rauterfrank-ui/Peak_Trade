@@ -36,6 +36,26 @@ ECONOMICS = "scripts/ops/scheduled_learning_economics_v1.py"
 PLAN_ECONOMICS = "6374bd30eb0679886fd61bf607532bbf4d6305fcacf625dc44abbe7277762053"
 I45_ECONOMICS = "ca070f9d04ceb518ce807f799fda3bbbdc3530709cec4ec3dcc2e59cf37439ce"
 
+I62_ECONOMICS = "7e53bc4bc678f4d5f60103421ff5b36dae3dae4b8cb8ad2241eb1eec6d468196"
+
+
+def _plan_sources():
+    def current(name):
+        path = ROOT / name
+        require(path.resolve() == path and path.is_file(), "PLAN_SOURCE")
+        return sha256(path.read_bytes()).hexdigest()
+
+    pair = current(forecast_loop.ACCOUNTING), current(ECONOMICS)
+    require(
+        pair
+        in (
+            (forecast_loop.PLAN_ACCOUNTING, I45_ECONOMICS),
+            (forecast_loop.I62_ACCOUNTING, I62_ECONOMICS),
+        ),
+        "PLAN_SOURCE",
+    )
+    return pair
+
 
 def sources(record, anchor):
     prepared = record["prepared"]
@@ -244,7 +264,7 @@ def prepare(root):
 
 
 def verify_reference(packet, replay):
-    """Bind the I25 portfolio, I33 reader and I45/I55 plan sources to their exact revisions."""
+    """Bind the I25 portfolio, I33 reader and I45/I55/I62 plan sources to their exact revisions."""
     require(set(packet) == {"body", "sha256"}, "PACKET")
     anchor = packet["sha256"]
     body = read(packet, anchor)
@@ -260,12 +280,19 @@ def verify_reference(packet, replay):
             # sources() re-reads both generations. Preserve the existing Paper entry drift.
             plan = body["plan"]
             require(ECONOMICS not in plan["changed"], "ECONOMICS_SOURCE")
-            change = dict(historical=PLAN_ECONOMICS, current=I45_ECONOMICS)
+            require(forecast_loop.ACCOUNTING not in plan["changed"], "ACCOUNTING_SOURCE")
+            accounting, economics = _plan_sources()
+            change = dict(historical=PLAN_ECONOMICS, current=economics)
             changes = {**plan["changed"], ECONOMICS: change}
             # Derive the required delta from the checkout, never from the proposed replay.
             paper = forecast_loop.PAPER_SOURCE
             require(paper not in changes, "PAPER_SOURCE")
             current = forecast_loop.paper_source(ROOT)
+            if accounting == forecast_loop.I62_ACCOUNTING:
+                require(current == forecast_loop.I55_PAPER, "PAPER_SOURCE")
+                changes[forecast_loop.ACCOUNTING] = dict(
+                    historical=forecast_loop.PLAN_ACCOUNTING, current=accounting
+                )
             if current == forecast_loop.I55_PAPER:
                 changes[paper] = dict(historical=forecast_loop.ORIGINAL_PAPER, current=current)
             expected["plan"] = dict(plan, changed=changes)

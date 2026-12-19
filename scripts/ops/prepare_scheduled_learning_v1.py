@@ -27,6 +27,9 @@ from scripts.ops.scheduled_test_slots_v1.journal import (
     TRANSITIONS,
     require,
 )
+from src.ops.productive_futures_accounting_runtime_binding_v1.accounting_engine_v1 import (
+    accounting_decimal_context_v1,
+)
 from src.capture_timestamp_v1 import capture_order_key_v1
 from src.learning.deterministic_decision_outcome_v0.enums_v0 import (
     NET_PNL_QUOTE_CURRENCY_V1,
@@ -446,6 +449,7 @@ def _abort_reason(root, slot, reason):
     )
 
 
+@accounting_decimal_context_v1()
 def _inspect(base, run, slot, row, deadline, approval, now):
     if row["state"] not in ("RETURNED", "RECONCILED"):
         # A terminal rejection is useful diagnostic evidence, never a measurement.

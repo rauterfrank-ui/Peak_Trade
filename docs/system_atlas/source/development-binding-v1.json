@@ -994,7 +994,7 @@
     {
       "path": "docs/ops/runbooks/SCHEDULED_LEARNING_RESEARCH_V1.md",
       "before_sha256": null,
-      "sha256": "4e3b1fde4c76c2fe7704ea5bf9489e5555768ad63d181fd28f70654d4e80fab5"
+      "sha256": "43296d8a6e69018bac4c867d57da4d520d7f1dbc50fb9a51249ba2a9a3d49ce0"
     },
     {
       "path": "docs/ops/runbooks/SCHEDULED_TEST_SLOTS_V1.md",
@@ -1974,7 +1974,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "5b9bf796f253bd3f92d13a554cc40ec41e2059be9bdce80ef97a206df0c3e950"
+      "sha256": "3de299bacd4c169db63eabf231074ead07bd018bc51a851fc52e8dae5fc8b1f1"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2459,12 +2459,12 @@
     {
       "path": "scripts/ops/admit_scheduled_learning_v1.py",
       "before_sha256": null,
-      "sha256": "2ca61517b555a1a74615aee693e4640fb4791ec6c51fc360c8848f251a51e813"
+      "sha256": "d2abc73a78d294926cf10976e6c0e12d7dec8bce72fa7e27a39be73ae8b1c396"
     },
     {
       "path": "scripts/ops/admit_slot_economics_v1.py",
       "before_sha256": null,
-      "sha256": "3797ded53243fb9a7b2774a5d3fa054f7e494294f8a8c7c76656dedac3bc3029"
+      "sha256": "7530683369cf60bad4f78b286b6d13153e066163ca91045e26d545128ef57df6"
     },
     {
       "path": "scripts/ops/aws_export_smoke.py",
@@ -2784,7 +2784,7 @@
     {
       "path": "scripts/ops/prepare_double_play_acceptance_v1.py",
       "before_sha256": null,
-      "sha256": "b8b6f24f3bae6399321dc859231b63128835a61c052b26017896d2245f3da79a"
+      "sha256": "9d598cb6a88080bff2ccfc66d919439f0a51699abc61a4986c84ef1e37338b80"
     },
     {
       "path": "scripts/ops/prepare_double_play_challenger_v1.py",
@@ -2834,7 +2834,7 @@
     {
       "path": "scripts/ops/prepare_double_play_forecast_loop_v1.py",
       "before_sha256": null,
-      "sha256": "c5b346e3603161142103ff4723792694aee9e5d52fc9f2ad68406bce3d1a9a6e"
+      "sha256": "15914b32823b76571bcad899fd5b908ff5d1d3a11aedfbf55233108f27470193"
     },
     {
       "path": "scripts/ops/prepare_double_play_forecast_v1.py",
@@ -2994,7 +2994,7 @@
     {
       "path": "scripts/ops/prepare_double_play_test_recovery_v1.py",
       "before_sha256": null,
-      "sha256": "fe6722412846eaef0ba262c7ca36b311dbb4df0572af74f2e1600428bedfd7e8"
+      "sha256": "d26f90128a2980ae0b76f891a0f590c8a01f60b06eeae94c114071c9382f6014"
     },
     {
       "path": "scripts/ops/prepare_double_play_test_reference_v1.py",
@@ -3024,7 +3024,7 @@
     {
       "path": "scripts/ops/prepare_scheduled_learning_v1.py",
       "before_sha256": null,
-      "sha256": "8f293914665ca9d87021f6a3afae159c129cba3e389396e36b12f2931e1298c7"
+      "sha256": "66151460e5a7c9fe7f9ea688cb20a70d2353f5313179fa8562f795a038667c24"
     },
     {
       "path": "scripts/ops/prepared_five_slot_run_v1.py",
@@ -3344,7 +3344,7 @@
     {
       "path": "scripts/ops/scheduled_double_play_study_v1.py",
       "before_sha256": null,
-      "sha256": "8390eedc0e521fed73d6ee527ed2fc8ebfa87fe97104f4e774c5f90dd8ef1a18"
+      "sha256": "71b7e02d65a3d79e1057a6c8f2c233f4d7c8c22cabfc3ba6ae77f5ae3cdf0883"
     },
     {
       "path": "scripts/ops/scheduled_eth_mark_window_v1.py",
@@ -3354,7 +3354,7 @@
     {
       "path": "scripts/ops/scheduled_learning_economics_v1.py",
       "before_sha256": null,
-      "sha256": "ca070f9d04ceb518ce807f799fda3bbbdc3530709cec4ec3dcc2e59cf37439ce"
+      "sha256": "7e53bc4bc678f4d5f60103421ff5b36dae3dae4b8cb8ad2241eb1eec6d468196"
     },
     {
       "path": "scripts/ops/scheduled_learning_research_v1.py",
@@ -5199,7 +5199,7 @@
     {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/scheduled_turn_observer_v1.py",
       "before_sha256": null,
-      "sha256": "466c1a58f0fd39b2b081a2c9ac26be07e06fce487d2f6d0376add02e70bdf5a2"
+      "sha256": "686b34a181027ffb00ef4735a90af79f9a9a45998c5e6c8e933998550a1c3d32"
     },
     {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/slot2_paper_capital_v1.py",
@@ -6834,7 +6834,7 @@
     {
       "path": "src/ops/productive_futures_accounting_runtime_binding_v1/accounting_engine_v1.py",
       "before_sha256": "5622a632cfcd28bb31a194d81efea55edd68a04df830d6cdcded3c51b3335283",
-      "sha256": "cd7552a96e0be1426919d56d811fa38ead68e46bc55b482acfe0b0308b8077f8"
+      "sha256": "1e038b515e32e750959510fbba2e4cd80e4d6341e8137be74f57a8811151a96a"
     },
     {
       "path": "src/ops/productive_futures_accounting_runtime_binding_v1/fill_model_v1.py",
@@ -9684,7 +9684,7 @@
     {
       "path": "tests/ops/test_historical_learning_i29_v1.py",
       "before_sha256": null,
-      "sha256": "74780032f018529a99bbd20d6a73cd5a5e24289203e12372f1f5b64a10d9ae1a"
+      "sha256": "802c96bef4fd0bc3293d9768b5b35cbd4c84da3817733591bdd4bef0d12da384"
     },
     {
       "path": "tests/ops/test_i17_recorded_mark_basis_readback_v1.py",
@@ -10099,7 +10099,7 @@
     {
       "path": "tests/ops/test_prepare_scheduled_learning_v1.py",
       "before_sha256": null,
-      "sha256": "c7fa3e8dbb81137e89eca783225b2a75fee74e1dd8f81bc7c78b7e4a5615b17d"
+      "sha256": "5b674396934d396f2cd32f388ce1134fcba4fdec711764543b12b047b3885f8b"
     },
     {
       "path": "tests/ops/test_prepared_five_slot_run_v1.py",
@@ -10124,7 +10124,7 @@
     {
       "path": "tests/ops/test_productive_futures_accounting_runtime_binding_v1.py",
       "before_sha256": "902ed9e52f06dfbf75ad2c989dbcc28aed86fd5c3f815f4cefba4f63d6eab556",
-      "sha256": "33391c13ebc19f73c99f616e6c950671a8e131234e053b105c3a389cd6cb6f3c"
+      "sha256": "be6657e50dd21cf1b2588998fc5c348f4b026d3b15cc767d496b5077850a1e78"
     },
     {
       "path": "tests/ops/test_productive_futures_ranking_producer_v1.py",
@@ -10259,7 +10259,7 @@
     {
       "path": "tests/ops/test_scheduled_double_play_v1.py",
       "before_sha256": null,
-      "sha256": "107298bf3071064696afdfff8a39b3ffd96a88e42a7ecd6a85fc0d11c7ac40e3"
+      "sha256": "ebb72ca5da976beb9e246768f611ea9f0a10dea15994373bff00d3dd50c30a28"
     },
     {
       "path": "tests/ops/test_scheduled_funding_source_v1.py",

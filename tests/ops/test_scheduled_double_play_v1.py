@@ -1,6 +1,7 @@
 """Golden cash flows and split/recovery checks for offline Paper studies."""
 
 from dataclasses import replace
+import decimal
 from decimal import Decimal as D
 
 import pytest
@@ -87,7 +88,12 @@ def test_missing_windows_preserve_reason_and_clock():
 
 
 def batch(slot, offset):
-    rows = dp.measure([point(10 + offset, 100), point(11 + offset, 100), point(71 + offset, 90)])
+    rows = dp.measure(
+        [
+            replace(point(n + offset, mid), deadline=offset + 900)
+            for n, mid in ((10, 100), (11, 100), (71, 90))
+        ]
+    )
     return dict(
         rows=rows,
         slot=slot,
@@ -124,7 +130,9 @@ def test_restore_bound_development_and_validate_only(tmp_path, monkeypatch):
     from scripts.ops.scheduled_test_slots_v1.journal import Run
 
     store = tmp_path.resolve()
-    data = {2: batch(2, 0), 5: batch(5, 100)}
+    # The validation cutoff must follow the actual publication on disk.
+    origin = int(study.time.time()) - 90
+    data = {2: batch(2, origin), 5: batch(5, origin + 100)}
     for value in data.values():
         value.update(attempt=1, open_tail_excluded=0)
         value["scope"] = dict(implementation="a" * 40)
@@ -137,7 +145,7 @@ def test_restore_bound_development_and_validate_only(tmp_path, monkeypatch):
     monkeypatch.setattr(study.bridge, "_paths", lambda *args: None)
     import types
 
-    now = types.SimpleNamespace(time=lambda: 100)
+    now = types.SimpleNamespace(time=lambda: origin + 100)
     monkeypatch.setattr(study, "time", now)
 
     def call(slot):
@@ -146,7 +154,7 @@ def test_restore_bound_development_and_validate_only(tmp_path, monkeypatch):
         )
 
     assert call(2)["status"] == "DEVELOPMENT"
-    now.time = lambda: 200
+    now.time = lambda: origin + 200
     receipt = call(5)
     assert receipt["status"] == "SCORED" and receipt == call(5)
     data[2]["rows"][0]["source"] = "other"
@@ -407,6 +415,17 @@ def test_regular_net_consumed_before_first_fill_and_replayed(tmp_path, monkeypat
     assert not (s.directory / s.turn.READ).exists()
     observer.save(s.directory)
     s.clock.time = lambda: s.t + 400
+    for precision in (12, 40, 60):
+        with decimal.localcontext() as caller:
+            caller.prec = precision
+            caller.rounding = decimal.ROUND_UP
+            caller.capitals = 0
+            caller.traps[decimal.Inexact] = True
+            caller.clear_flags()
+            before = repr(caller)
+            replay = s.call(5)
+            assert decimal.getcontext() is caller and repr(caller) == before
+        assert replay == s.call(5)
     result = s.call(5)
     assert result == s.call(5) and result["changed"] is True and result["status"] == "CONSUMED"
     assert result["witness"]["sha256"] == commitment
@@ -449,6 +468,11 @@ def test_missing_direction_and_empty_control_are_not_close(tmp_path, monkeypatch
     selected = s.turn.choice(m, {"side": "LONG"}, version=s.turn.digest(m))
     assert selected["choices"]["full"]["candidate"] == "CLOSE"
     assert selected["choices"]["without_latest"] is None
+    m["arms"]["LONG"]["full"]["expected_quote"] = "1E-12"
+    with decimal.localcontext() as caller:
+        caller.capitals = 0
+        tiny = s.turn.choice(m, {"side": "LONG"}, version=s.turn.digest(m))
+        assert tiny["choices"]["full"] == {"fraction": "1E-12", "candidate": "TURN"}
     m["arms"]["LONG"]["full"] = dict(status="NO_HISTORY", n=0)
     empty = s.turn.choice(m, {"side": "LONG"}, version=s.turn.digest(m))
     assert empty["choices"] == {"full": None, "without_latest": None}
@@ -625,3 +649,135 @@ def test_replaced_witness_directory_gets_no_write(tmp_path, monkeypatch):
     s.directory.mkdir()
     assert s.buffer.persist_one() == "stored"
     assert not (s.directory / s.turn.WITNESS).exists()
+
+
+@pytest.mark.parametrize("target", ["model", "plan"])
+def test_late_publication_with_old_mtime_is_not_a_prior(tmp_path, monkeypatch, target):
+    import os
+    import time
+
+    s = _series_fixture(tmp_path, monkeypatch)
+    model = target == "model"
+    path = s.store / "scheduled-2-s2" / (s.turn.MODEL if model else study.NAME)
+    # Retain a pre-cutoff modification time while publishing after the cutoff.
+    cutoff = int(time.time()) - 1
+    assert s.buffer.turn_observer.model["frozen_at"] < cutoff
+    staging = path.with_suffix(".prepared")
+    path.rename(staging)
+    os.utime(staging, ns=((cutoff - 1) * 10**9,) * 2)
+    os.link(staging, path)
+    staging.unlink()
+    assert path.stat().st_mtime_ns < cutoff * 10**9 <= path.stat().st_ctime_ns
+    s.clock.time = lambda: s.t + 400
+    base = s.handoff.root.parent.parent
+    batch = study._batch(base, s.store, study.Run(5, "a" * 40, s.t, 1), 5)
+    with pytest.raises(ValueError, match="TURN_MODEL_CLOCK" if model else "TURN_PLAN_CLOCK"):
+        if model:
+            s.turn.latest(s.store, s.contract, cutoff)
+        else:
+            study._prior(base, s.store, dict(batch, created=cutoff))
+
+
+@pytest.mark.parametrize("target", ["model", "plan"])
+def test_publication_requires_stable_identity_and_strict_cutoff(tmp_path, monkeypatch, target):
+    import json
+    import shutil
+
+    s = _series_fixture(tmp_path, monkeypatch)
+    path = s.store / "scheduled-2-s2" / (s.turn.MODEL if target == "model" else study.NAME)
+    body = study.bridge._read(path)
+    cutoff = path.stat().st_ctime_ns
+    check = s.turn.require_publication
+    check(path, body, cutoff + 1, "CLOCK")
+    with pytest.raises(ValueError, match="CLOCK"):
+        check(path, body, cutoff, "CLOCK")
+    with pytest.raises(ValueError, match="CLOCK"):
+        check(path, dict(body, frozen_at=1), cutoff + 1, "CLOCK")
+
+    # The new inode has identical bytes, a matching mtime and ample time to qualify.
+    replacement = path.with_suffix(".replacement")
+    shutil.copy2(path, replacement)
+    load = json.load
+
+    def swap(stream):
+        packet = load(stream)
+        replacement.replace(path)
+        return packet
+
+    monkeypatch.setattr(json, "load", swap)
+    with pytest.raises(ValueError, match="CLOCK"):
+        check(path, body, s.t * 10**9, "CLOCK")
+
+
+def test_recheck_binds_the_model_source_plan_even_on_replay(tmp_path, monkeypatch):
+    s = _series_fixture(tmp_path, monkeypatch)
+    base = s.handoff.root.parent.parent
+    s.clock.time = lambda: s.t + 400
+    batch = study._batch(base, s.store, study.Run(5, "a" * 40, s.t, 1), 5)
+    model = s.buffer.turn_observer.model
+    study._recheck(base, s.store, model, batch)
+    with pytest.raises(ValueError, match="TURN_PLAN_CLOCK"):
+        study._recheck(base, s.store, model, dict(batch, created=s.t - 30))
+
+
+@pytest.mark.parametrize(
+    "offset, accepted",
+    [(-300_000_001, False), (-300_000_000, True), (-1, True), (0, False), (1, False)],
+)
+def test_read_nanoseconds_survive_choice_and_replay(tmp_path, monkeypatch, offset, accepted):
+    s = _series_fixture(tmp_path, monkeypatch)
+    fill = (s.t + 10) * 10**9 + 400_000_000
+    read = fill + offset
+    monkeypatch.setattr(s.turn.time, "time_ns", lambda: read)
+    assert s.offer()["status"] == "BUFFERED"
+    assert s.buffer.persist_one() == "stored"
+    observer = s.buffer.turn_observer
+    observer.save(s.directory)
+    actual = s.turn.witness_times
+
+    def witness(path, commitment):
+        # Check the real file, then place both clocks at the simulated read.
+        assert actual(path, commitment) is not None
+        return read, read
+
+    monkeypatch.setattr(s.turn, "witness_times", witness)
+    s.clock.time = lambda: s.t + 400
+    if not accepted:
+        with pytest.raises(ValueError, match="TURN_READ_CLOCK"):
+            s.call(5)
+        return
+    compare = study.reopening.compare_choice
+
+    def checked(case, *, forecast):
+        clocks = (
+            forecast["training_known_at"],
+            case["packet"]["observed"],
+            forecast["frozen_at"],
+            case["fill_cutoff"],
+            case["packet"]["funding_deadline"],
+        )
+        assert all(type(t) is int for t in clocks)
+        assert clocks == ((s.t - 100) * 10**9, fill - 300_000_000, read, fill, (s.t + 900) * 10**9)
+        return compare(case, forecast=forecast)
+
+    monkeypatch.setattr(study.reopening, "compare_choice", checked)
+    result = s.call(5)
+    assert result == s.call(5) and result["status"] == "CONSUMED"
+    assert result["comparison"]["full"]["candidate"] == "CLOSE"
+    assert result["comparison"]["without_latest"]["candidate"] == "TURN"
+    saved = study.bridge._read(s.store / "scheduled-5-s5" / "turn-comparison-60-v1.json")
+    assert saved["receipt"] == observer.receipt
+    assert saved["receipt"]["read_ns"] == read
+    assert saved["receipt"]["packet"]["observed"] == s.t + 10.1
+
+
+def test_unix_ns_is_exact_independent_of_decimal_precision():
+    from decimal import localcontext
+
+    with localcontext() as ctx:
+        ctx.prec = 6
+        assert study._unix_ns(1_797_684_904.4) == 1_797_684_904_400_000_000
+        assert study._unix_ns(1e-9) == 1
+        for invalid in (True, "1", 0, -1, float("nan"), float("inf"), 1e-10):
+            with pytest.raises(ValueError, match="TURN_READ_CLOCK"):
+                study._unix_ns(invalid)
