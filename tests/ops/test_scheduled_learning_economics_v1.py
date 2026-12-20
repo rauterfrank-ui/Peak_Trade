@@ -767,3 +767,68 @@ def test_receipt_must_survive_the_completion_transition(offline, monkeypatch, re
     if restore_directory:
         assert verdict["reason"] == "STUDY_PUBLICATION_CLOCK"
     assert "4" not in progress[run.id]
+
+
+@pytest.mark.parametrize("binding", [False, True])
+def test_completion_binds_earlier_sibling_during_last_review(offline, monkeypatch, binding):
+    prior = offline.visit(1, 1, age(1, 1))
+    current = offline.visit(2, 1, age(1, 1))
+    validation = offline.visit(2, 4, age(1, 1))
+    assert validation["frozen_plan"]["session"] == prior["batch"]["session"]
+    run = Run(2, "a" * 40, current["batch"]["created"], 1)
+    poll, slots, progress, done = _pending_poll(offline, monkeypatch, run, 1)
+    slots["4"] = dict(slots["1"])
+    slots["3"]["status"] = "TESTNET_DIAGNOSTIC"
+    session = run.session(1)
+    path = (
+        bridge._binding_path(offline.store, session)
+        if binding
+        else offline.store / session / bridge.NAME
+    )
+    verify = a._verify_study
+
+    def interrupt(r, key, rows, receipts):
+        if key == "4" and done and path.exists():
+            path.unlink()
+        return verify(r, key, rows, receipts)
+
+    monkeypatch.setattr(a, "_verify_study", interrupt)
+    for _ in range(2):
+        assert poll()["economics_study"]["status"] == "UNAVAILABLE"
+        assert not done and not path.exists()
+        assert "1" not in progress[run.id] and "4" in progress[run.id]
+        assert session in progress[run.id]["receipts"]
+
+
+@pytest.mark.parametrize("move", [False, True])
+def test_final_confirmation_binds_store_but_allows_other_sessions(offline, monkeypatch, move):
+    offline.visit(1, 1, age(1, 1), created=int(time.time()) - 200)
+    time.sleep(0.01)
+    current = offline.visit(2, 4, age(1, 1), created=time.time())
+    run = Run(2, "a" * 40, current["batch"]["created"], 1)
+    poll, slots, progress, done = _pending_poll(offline, monkeypatch, run, 4)
+    slots["3"]["status"] = "TESTNET_DIAGNOSTIC"
+    verify = a._verify_study
+    store = offline.store
+    changed = False
+
+    def interrupt(*args):
+        nonlocal changed
+        result = verify(*args)
+        if done and not changed:
+            changed = True
+            if move:
+                store.rename(store.with_name("away")).rename(store)
+            else:
+                (store / "scheduled-99-s5").mkdir()
+        return result
+
+    monkeypatch.setattr(a, "_verify_study", interrupt)
+    verdict = poll()["economics_study"]
+    assert changed
+    if move:
+        assert verdict == dict(status="UNAVAILABLE", reason="STUDY_PUBLICATION_CLOCK")
+        assert not done and "4" not in progress[run.id]
+        assert poll()["economics_study"] == verdict and not done
+    else:
+        assert verdict["status"] == "OFFLINE_VERIFIED" and done == {run.id} and not progress

@@ -747,10 +747,23 @@ def test_read_nanoseconds_survive_choice_and_replay(tmp_path, monkeypatch, offse
     fill = (s.t + 10) * 10**9 + 400_000_000
     read = fill + offset
     monkeypatch.setattr(s.turn.time, "time_ns", lambda: read)
+    observer = s.buffer.turn_observer
     assert s.offer()["status"] == "BUFFERED"
     assert s.buffer.persist_one() == "stored"
-    observer = s.buffer.turn_observer
-    observer.save(s.directory)
+    if offset < -300_000_000:
+        assert s.buffer.turn_observer is None and observer.receipt is None
+        assert not (s.directory / s.turn.WITNESS).exists()
+        assert not (s.directory / s.turn.READ).exists()
+        # A legacy receipt can still reach replay independently of the observer.
+        packet = s.captures[5][1][s.decision]["packet"]
+        receipt = dict(
+            **s.turn.choice(observer.model, packet, version=observer.version),
+            loaded_ns=observer.loaded_ns,
+            read_ns=read,
+        )
+        study.publish_v1(s.directory / s.turn.READ, receipt)
+    else:
+        observer.save(s.directory)
     actual = s.turn.witness_times
 
     def witness(path, commitment):
@@ -1369,3 +1382,159 @@ def test_missing_turn_evidence_is_bound_through_completion(tmp_path, monkeypatch
         assert path.read_bytes() == data
     assert result["status"] == "UNAVAILABLE" and not done
     assert poll()["status"] == "UNAVAILABLE" and not done
+
+
+@pytest.mark.parametrize("session", ["scheduled-2-s2", "scheduled-5-s5"])
+@pytest.mark.parametrize("binding", [False, True])
+def test_economics_survives_final_paper_check(tmp_path, monkeypatch, session, binding):
+    s = _witnessed_series(tmp_path, monkeypatch)
+    _, run, poll, _, progress, done = _paper_poll(s, tmp_path, monkeypatch)
+    bridge = study.bridge
+    path = bridge._binding_path(s.store, session) if binding else s.store / session / bridge.NAME
+    check = bridge.check_snapshot
+
+    def interrupt(snapshot, reason):
+        if done and reason == "TURN_RECEIPT_CHANGED" and path.exists():
+            path.unlink()
+        check(snapshot, reason)
+
+    monkeypatch.setattr(bridge, "check_snapshot", interrupt)
+    for _ in range(2):
+        row = poll()
+        assert not path.exists() and not done
+        assert row["economics_study"]["status"] == "UNAVAILABLE"
+        assert "double_play_study" not in row
+        assert "5" not in progress[run.id]
+        assert run.session(5) in progress[run.id]["receipts"]
+
+
+@pytest.mark.parametrize("change", ["loss", "replace", "transient"])
+def test_run_snapshot_covers_the_last_file_scan(tmp_path, monkeypatch, change):
+    s = _witnessed_series(tmp_path, monkeypatch)
+    a, run, _, _, progress, done = _paper_poll(s, tmp_path, monkeypatch)
+    check = study.bridge.check_snapshot
+    path = s.directory / s.turn.READ
+    before = path.read_bytes()
+    checks = []
+
+    def interrupt(snapshot, reason):
+        check(snapshot, reason)
+        if reason == "RUN_RECEIPT_CHANGED" and not checks:
+            assert path in snapshot and s.store / run.session(5) / study.bridge.NAME in snapshot
+            assert s.store / "scheduled-2-s2" / study.bridge.NAME in snapshot
+            checks.append(reason)
+            if change == "transient":
+                raise ValueError(reason)
+            path.unlink()
+            if change == "replace":
+                path.write_bytes(before)
+
+    monkeypatch.setattr(study.bridge, "check_snapshot", interrupt)
+
+    def poll():
+        return a.poll(run.sha, research=True, completed=done, progress=progress)["runs"][run.id]
+
+    result = poll()
+    assert checks and not done and run.session(5) in progress[run.id]["receipts"]
+    if change == "transient":
+        assert result == dict(status="BLOCKED", reason="RUN_RECEIPT_CHANGED")
+        assert poll()["5"][0]["double_play_study"]["turn_decision"]["status"] == "CONSUMED"
+        assert done == {run.id} and not progress
+    else:
+        for report in (result, poll()):
+            row = report["5"][0]
+            assert row["economics_study"]["status"] == "OFFLINE_VERIFIED"
+            assert row["double_play_study"]["status"] == "UNAVAILABLE"
+        assert not done and "5" not in progress[run.id]
+
+
+@pytest.mark.parametrize("change", ["full", "without_latest", "other_side", "refit", "source"])
+def test_open_rederives_model_even_with_matching_paper_binding(tmp_path, monkeypatch, change):
+    s = _series_fixture(tmp_path, monkeypatch)
+    root = s.store / "scheduled-2-s2"
+    path = root / s.turn.MODEL
+    pin = study._binding_path(s.store, root.name)
+    plan = study.bridge._read(root / study.NAME)
+    model = study.bridge._read(path)
+    arm = model["arms"]["SHORT"]
+    if change == "source":
+        s.batches[2]["rows"][2]["learning_digest"] = "substitution"
+    else:
+        if change == "refit":
+            # Both estimates agree with the new samples, but not the original market windows.
+            inputs = []
+            for sample in arm["samples"]:
+                sample["net_fraction"] = "0.5"
+                sample["net"] = str(D(sample["nominal"]) / 2)
+                inputs.append(dict(decision=sample["decision"], net_fraction=D("0.5")))
+            arm["full"] = study.signal._fit(inputs, {}, (), D(1))
+            arm["without_latest"] = study.signal._fit(inputs[:-1], {}, (), D(1))
+        elif change == "other_side":
+            model["arms"]["LONG"]["full"]["expected_quote"] = "0.5"
+        else:
+            arm[change]["expected_quote"] = "0.5"
+        path.unlink()
+        pin.unlink()
+        study.publish_v1(path, model)
+        study.publish_v1(pin, study._binding(plan, None, model))
+    assert s.turn.latest(s.store, s.contract, s.t) == model
+    with pytest.raises(
+        ValueError, match="TURN_A_CHANGED" if change == "source" else "TURN_NET_CHANGED"
+    ):
+        s.turn.Observer.open(s.handoff, s.profile)
+    assert not (s.directory / s.turn.READ).exists()
+    assert not (s.directory / s.turn.WITNESS).exists()
+
+
+@pytest.mark.parametrize(
+    "fault", ["before_start", "late_load", "future", "expired", "rollback", "expires_during_choice"]
+)
+def test_invalid_clock_does_not_publish_a_choice(tmp_path, monkeypatch, fault):
+    s = _series_fixture(tmp_path, monkeypatch)
+    observer = s.buffer.turn_observer
+    start = s.t * 10**9
+    observed = start + 10_100_000_000
+    deadline = start + 900_000_000_000
+    if fault == "before_start":
+        observer.loaded_ns = start - 1
+    if fault == "late_load":
+        observer.loaded_ns = observed + 1
+    now = {"future": observed - 1, "expired": deadline}.get(fault, observed + 2)
+    after = {"rollback": now - 1, "expires_during_choice": deadline}.get(fault, now)
+    times = iter([now, after])
+    monkeypatch.setattr(s.turn.time, "time_ns", lambda: next(times))
+    calls = []
+    choice = s.turn.choice
+
+    def track(*args, **kwargs):
+        calls.append(True)
+        return choice(*args, **kwargs)
+
+    monkeypatch.setattr(s.turn, "choice", track)
+    assert s.offer()["status"] == "BUFFERED"
+    assert len(calls) == int(fault in ("rollback", "expires_during_choice"))
+    assert s.buffer.turn_observer is None and observer.receipt is None
+    assert s.buffer.persist_one() == "stored"
+    assert not (s.directory / s.turn.READ).exists()
+    assert not (s.directory / s.turn.WITNESS).exists()
+
+
+def test_development_replayed_only_at_load_and_clock_equality_allowed(tmp_path, monkeypatch):
+    s = _series_fixture(tmp_path, monkeypatch)
+    batch = study._batch
+    calls = []
+
+    def track(base, store, run, slot):
+        calls.append((run.id, slot))
+        return batch(base, store, run, slot)
+
+    monkeypatch.setattr(study, "_batch", track)
+    observed = s.t * 10**9 + 10_100_000_000
+    monkeypatch.setattr(s.turn.time, "time_ns", lambda: observed)
+    observer = s.turn.Observer.open(s.handoff, s.profile)
+    assert calls == [(2, 2)]
+    s.buffer.turn_observer = observer
+    assert s.offer()["status"] == "BUFFERED"
+    assert observer.receipt["loaded_ns"] == observer.receipt["read_ns"] == observed
+    assert observer.receipt["choices"]["full"]["candidate"] == "CLOSE"
+    assert calls == [(2, 2)]

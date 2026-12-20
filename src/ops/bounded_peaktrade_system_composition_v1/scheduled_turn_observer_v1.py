@@ -187,6 +187,17 @@ def latest(store, scope, created):
     return eligible[max(eligible)] if eligible else None
 
 
+def unix_ns(seconds):
+    """Scale recorded decimal seconds without float or Decimal context rounding."""
+    require(type(seconds) in (int, float), "TURN_READ_CLOCK")
+    value = Decimal(str(seconds))
+    require(value.is_finite() and value > 0, "TURN_READ_CLOCK")
+    numerator, denominator = value.as_integer_ratio()
+    ns, remainder = divmod(numerator * 10**9, denominator)
+    require(remainder == 0, "TURN_READ_CLOCK")
+    return ns
+
+
 def packet(ddo, market):
     b = ddo["batch"]
     require(b["regime"] in ("bull", "bear") and b["switched"] is True, "TURN_TRIGGER")
@@ -284,7 +295,7 @@ class Observer:
         return cls(
             model,
             handoff.directory,
-            model_snapshot(store, model, run.created),
+            model_snapshot(root.parent.parent, store, model, run.created),
             store,
             run.created * 10**9,
         )
@@ -318,9 +329,22 @@ class Observer:
             if ddo["batch"]["switched"]:
                 trigger = packet(ddo, market)
                 self._check_model()
+                # The fill is known only on replay. Bound the choice now by
+                # the observed market and the strict deadline for that fill.
+                observed = unix_ns(trigger["observed"])
+                deadline = unix_ns(trigger["funding_deadline"])
+                before = time.time_ns()
+                require(
+                    type(self.loaded_ns) is int
+                    and type(before) is int
+                    and self.cutoff <= self.loaded_ns <= observed <= before < deadline,
+                    "TURN_READ_CLOCK",
+                )
                 result = choice(self.model, trigger, version=self.version)
                 self._check_model()
-                self.receipt = dict(**result, loaded_ns=self.loaded_ns, read_ns=time.time_ns())
+                read = time.time_ns()
+                require(type(read) is int and before <= read < deadline, "TURN_READ_CLOCK")
+                self.receipt = dict(**result, loaded_ns=self.loaded_ns, read_ns=read)
                 return self.target, digest(self.receipt)
         return None
 
