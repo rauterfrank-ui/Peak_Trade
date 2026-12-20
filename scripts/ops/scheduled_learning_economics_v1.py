@@ -1,6 +1,7 @@
 """Optional A research consumer. Never publishes to B or changes a learning admission."""
 
 import os
+from contextlib import contextmanager
 from pathlib import Path
 import re
 import tempfile
@@ -15,7 +16,12 @@ from src.experiments import scheduled_economics_study_v1 as study
 from src.experiments import canonical_research_prepared_execution_v1 as packets
 from src.experiments.canonical_research_prepared_execution_v1 import digest_v1, read_v1
 from src.meta.learning_loop.learning_output_v1 import reject_reserved_learning_target
-from src.experiments.scheduled_learning_continuation_v1 import _sample, _utc
+from src.experiments.scheduled_learning_continuation_v1 import (
+    _sample,
+    _utc,
+    observe_sources,
+    original_source,
+)
 from src.ops.bounded_peaktrade_system_composition_v1.scheduled_turn_observer_v1 import (
     file_identity,
     require_publication,
@@ -125,8 +131,8 @@ def _batch(store, run, slot, keys, results=None):
         evidence = sample["learning_digest"]
         require(re.fullmatch("[0-9a-f]{64}", evidence), "STUDY_EVIDENCE")
         data = _read(work / "core/observation.json")
-        chain = _read(work / "chain.json")
-        done = _read(work / "completed" / (evidence + ".json"))
+        chain = _read(original_source(work / "chain.json"))
+        done = _read(original_source(work / "completed" / (evidence + ".json")))
         require(
             chain["status"] == "MECHANISM_PASS"
             and chain["authority"] == "NONE"
@@ -332,6 +338,22 @@ def file_snapshot(paths):
     return {path: file_identity(b.source._regular(path)) for path in paths}
 
 
+@contextmanager
+def original_inputs(reason):
+    # Capture before each semantic read, including previous episodes read
+    # through _history and forward_test. Repeated reads must agree.
+    files = {}
+
+    def record(path):
+        identity = file_identity(b.source._regular(path))
+        require(files.setdefault(path, identity) == identity, reason)
+
+    with observe_sources(record):
+        yield files
+    if files:
+        check_snapshot(files, reason)
+
+
 def check_snapshot(snapshot, reason):
     require(snapshot, reason)
     present = {path: info for path, info in snapshot.items() if info is not None}
@@ -379,7 +401,7 @@ def supplement(base, store, approval, run, slot, report, results, receipt=None):
         require(target.resolve() == target, "STUDY_REDIRECT")
         if target.exists():
             b.source._regular(target)
-    with b.exclusive_v1(lock):
+    with b.exclusive_v1(lock), original_inputs("STUDY_RECEIPT_CHANGED") as originals:
         _paths(base, store, approval)
         existing = None
         if path.exists() or pin.parent.exists():
@@ -392,6 +414,8 @@ def supplement(base, store, approval, run, slot, report, results, receipt=None):
                 existing is not None and previous == digest_v1(existing),
                 "STUDY_RECEIPT_CHANGED",
             )
+        if receipt is not None and "originals" in receipt:
+            check_snapshot(receipt["originals"], "STUDY_RECEIPT_CHANGED")
         batch = _batch(store, run, slot, [r["review_key"] for r in items], results)
         if existing:
             # Scheduler retries do not create a new case or change the original freeze.
@@ -422,6 +446,8 @@ def supplement(base, store, approval, run, slot, report, results, receipt=None):
             binding = _binding(record)
 
             def check_history():
+                if originals:
+                    check_snapshot(originals, "STUDY_RECEIPT_CHANGED")
                 _paths(base, store, approval)
                 require_history(store, run, slot, record)
 
@@ -438,6 +464,11 @@ def supplement(base, store, approval, run, slot, report, results, receipt=None):
                 "STUDY_REPLAY_CHANGED" if previous is not None else "RESEARCH_IMMUTABLE_CONFLICT",
             )
         verify_receipt(store, run, slot, digest_v1(record), completion=receipt)
+        if receipt is not None and originals:
+            require(
+                receipt.setdefault("originals", originals) == originals, "STUDY_RECEIPT_CHANGED"
+            )
+            receipt["economics"].update(originals)
     summary = dict(status="OFFLINE_VERIFIED", role=record["role"], cases=len(items))
     if slot in (1, 2):
         summary["models"] = len(result["models"])

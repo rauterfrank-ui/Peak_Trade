@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 from collections import Counter
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import replace
 from decimal import Decimal
 import re
 
 from src.experiments import scheduled_core_learning_v1 as core
 from src.experiments import scheduled_learning_feedback_v1 as feedback_routes
+from src.experiments.canonical_experiment_memory_store_v1 import RECORD_FILENAME
 from src.experiments.canonical_research_prepared_execution_v1 import digest_v1, publish_v1, read_v1
 from src.experiments.canonical_native_research_session_v1 import NativeResearchExecutionArchiveV1
 from src.experiments.scheduled_spread_gap_v1 import return_v1
@@ -19,6 +22,31 @@ from src.evaluation.golden_vectors.integration.evaluation_receipt_v1 import (
 _safe = core._safe
 _utc = core._utc
 _require = core._require
+
+
+# Only an active study reader collects dependencies. Keep local filesystem
+# identities out of the canonical sample, plan and experiment digests.
+_source_observer = ContextVar("scheduled_source_observer", default=None)
+
+
+@contextmanager
+def observe_sources(observer):
+    token = _source_observer.set(observer)
+    try:
+        yield
+    finally:
+        _source_observer.reset(token)
+
+
+def original_source(path):
+    observer = _source_observer.get()
+    if observer is not None:
+        observer(path)
+    return path
+
+
+def _source(root, name):
+    return original_source(_safe(root, name))
 
 
 def _context(data):
@@ -52,15 +80,16 @@ def _context(data):
 
 
 def _sample(work):
-    data = read_v1(_safe(work, "core/observation.json"))
+    data = read_v1(_source(work, "core/observation.json"))
     b = data["binding"]
-    report = read_v1(_safe(work, "core/intake.json"))
+    report = read_v1(_source(work, "core/intake.json"))
     eid = report["experiment_id"]
     _require(re.fullmatch("[0-9a-f]{64}", eid), "TRIAL_ID")
-    _safe(work, "core/" + eid)
+    directory = _safe(work, "core/" + eid)
+    original_source(directory / RECORD_FILENAME)
     memory = core.CanonicalExperimentMemoryStoreV1(work / "core").get(eid)
     identity = memory["experiment_identity"]
-    packet = read_v1(_safe(work.parent, "admitted.json"))
+    packet = read_v1(_source(work.parent, "admitted.json"))
     assessment = core._assessment(data, identity)
     _require(
         work.parent.name == b["review_key"]
@@ -127,7 +156,7 @@ def _prior(work, current, relative):
     root = _safe(work.parents[2], relative + "/research")
     _require(root.parent.parent != work.parent.parent, "TRIAL_SAME_SESSION")
     # Do not dereference a different instrument's experiment memory.
-    binding = read_v1(_safe(root.parent, "admitted.json"))["binding"]
+    binding = read_v1(_source(root.parent, "admitted.json"))["binding"]
     _require(relative == binding["session"] + "/" + binding["review_key"], "TRIAL_PATH")
     if any(binding[k] != current["scope"][k] for k in ("native", "surface", "instrument", "slot")):
         return None
@@ -311,7 +340,7 @@ def _plan(sample, stamp, earlier):
 def forward_test(work, *, now=None):
     """Replay the pinned ancestry in time order; never use a later plan for a past decision."""
     path = _safe(work, "core/forward.json")
-    saved = read_v1(path) if path.exists() or now is None else None
+    saved = read_v1(original_source(path)) if path.exists() or now is None else None
     current = _sample(work)
     prior = {}
     paths = (
@@ -324,7 +353,7 @@ def forward_test(work, *, now=None):
         if found is None:
             continue
         root, sample = found
-        plan = read_v1(_safe(root, "core/forward.json"))
+        plan = read_v1(_source(root, "core/forward.json"))
         if _utc(plan["frozen_at"]) >= _utc(current["decision_at"]):
             continue
         _require(

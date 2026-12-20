@@ -298,7 +298,11 @@ def model_snapshot(base, store, model, created):
         cutoff,
         "STUDY_PUBLICATION_CLOCK",
     )
-    _verified_development(base, store, origin, plan, model)
+    with bridge.original_inputs("TURN_RECEIPT_CHANGED") as originals:
+        if economics["previous"]:
+            bridge._history(store, origin, 2, economics["frozen_at"])
+        _verified_development(base, store, origin, plan, model)
+    files.update(originals)
     bridge.check_snapshot(files, "TURN_RECEIPT_CHANGED")
     return files
 
@@ -315,7 +319,7 @@ def supplement(base, store, approval, run, slot, admission=None, completion=None
         require(f.resolve() == f, "TURN_REDIRECT")
         if f.exists():
             bridge.b.source._regular(f)
-    with bridge.b.exclusive_v1(lock):
+    with bridge.b.exclusive_v1(lock), bridge.original_inputs("TURN_RECEIPT_CHANGED") as originals:
         bridge._paths(base, store, approval)
         if completion is not None and "paper" in completion:
             # Never repair a lost publication as a side effect of a pending poll.
@@ -331,6 +335,8 @@ def supplement(base, store, approval, run, slot, admission=None, completion=None
         record = _record(batch, frozen, prior)
 
         def check_sources():
+            if originals:
+                bridge.check_snapshot(originals, "TURN_RECEIPT_CHANGED")
             bridge._paths(base, store, approval)
             selected = _selected(store, batch)
             require((selected[2] if selected else None) == prior, "TURN_PRIOR_CHANGED")
@@ -358,6 +364,7 @@ def supplement(base, store, approval, run, slot, admission=None, completion=None
             publish_v1(pin, binding, before_link=check_sources)
         files = bridge.file_snapshot([pin, *sources])
         files.update(dict.fromkeys(missing))
+        files.update(originals)
 
         def check_binding():
             _require_packet(pin, binding, "TURN_RECEIPT_CHANGED")
@@ -379,7 +386,7 @@ def supplement(base, store, approval, run, slot, admission=None, completion=None
             _require_packet(output, body, "TURN_NET_READBACK")
             check_study()
         if completion is not None:
-            completion["paper"] = files
+            require(completion.setdefault("paper", files) == files, "TURN_RECEIPT_CHANGED")
     return dict(
         status=record["result"]["status"],
         digest=digest_v1(record),

@@ -56,21 +56,22 @@ def test_checkout_paper_reader_matches_the_i55_replay_pin():
     reader = recovery.forecast_loop
     assert reader.paper_source(recovery.ROOT) == reader.I55_PAPER
     assert reader.I55_PAPER != reader.ORIGINAL_PAPER
-    assert recovery._plan_sources() == (reader.I62_ACCOUNTING, recovery.I78_ECONOMICS)
+    assert recovery._plan_sources() == (reader.I62_ACCOUNTING, recovery.I85_ECONOMICS)
+    assert recovery.I85_ECONOMICS != recovery.I78_ECONOMICS
     assert recovery.I78_ECONOMICS != recovery.I70_ECONOMICS
 
 
-@pytest.mark.parametrize("version", ["I70_ECONOMICS", "I78_ECONOMICS"])
+@pytest.mark.parametrize("version", ["I70_ECONOMICS", "I78_ECONOMICS", "I85_ECONOMICS"])
 def test_i14_requires_exact_economics_and_development_pair(monkeypatch, tmp_path, version):
     reader = recovery.forecast_loop
-    # Exercise both generations even in a shallow checkout without the I70 blob.
+    # Exercise all generations even in a shallow checkout without older blobs.
     for name in (reader.ACCOUNTING, reader.PAPER_SOURCE, recovery.ECONOMICS, *recovery.I70_DEV):
         path = tmp_path / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes((recovery.ROOT / name).read_bytes())
     economics = tmp_path / recovery.ECONOMICS
-    if version == "I70_ECONOMICS":
-        economics.write_bytes(b"I70_ECONOMICS")
+    if version != "I85_ECONOMICS":
+        economics.write_bytes(version.encode())
         monkeypatch.setattr(recovery, version, sha256(economics.read_bytes()).hexdigest())
     monkeypatch.setattr(recovery, "ROOT", tmp_path)
     old = sealed(dict(plan=dict(changed={}), versions={recovery.PORTFOLIO: recovery.I13_PORTFOLIO}))
