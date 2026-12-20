@@ -56,16 +56,28 @@ def test_checkout_paper_reader_matches_the_i55_replay_pin():
     reader = recovery.forecast_loop
     assert reader.paper_source(recovery.ROOT) == reader.I55_PAPER
     assert reader.I55_PAPER != reader.ORIGINAL_PAPER
-    assert recovery._plan_sources() == (reader.I62_ACCOUNTING, recovery.I70_ECONOMICS)
+    assert recovery._plan_sources() == (reader.I62_ACCOUNTING, recovery.I78_ECONOMICS)
+    assert recovery.I78_ECONOMICS != recovery.I70_ECONOMICS
 
 
-def test_i70_requires_exact_development_pair(monkeypatch):
+@pytest.mark.parametrize("version", ["I70_ECONOMICS", "I78_ECONOMICS"])
+def test_i14_requires_exact_economics_and_development_pair(monkeypatch, tmp_path, version):
     reader = recovery.forecast_loop
+    # Exercise both generations even in a shallow checkout without the I70 blob.
+    for name in (reader.ACCOUNTING, reader.PAPER_SOURCE, recovery.ECONOMICS, *recovery.I70_DEV):
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes((recovery.ROOT / name).read_bytes())
+    economics = tmp_path / recovery.ECONOMICS
+    if version == "I70_ECONOMICS":
+        economics.write_bytes(b"I70_ECONOMICS")
+        monkeypatch.setattr(recovery, version, sha256(economics.read_bytes()).hexdigest())
+    monkeypatch.setattr(recovery, "ROOT", tmp_path)
     old = sealed(dict(plan=dict(changed={}), versions={recovery.PORTFOLIO: recovery.I13_PORTFOLIO}))
     monkeypatch.setattr(recovery, "I14_PACKET", old["sha256"])
     changes = {
         recovery.ECONOMICS: dict(
-            historical=recovery.PLAN_ECONOMICS, current=recovery.I70_ECONOMICS
+            historical=recovery.PLAN_ECONOMICS, current=getattr(recovery, version)
         ),
         reader.ACCOUNTING: dict(historical=reader.PLAN_ACCOUNTING, current=reader.I62_ACCOUNTING),
         reader.PAPER_SOURCE: dict(historical=reader.ORIGINAL_PAPER, current=reader.I55_PAPER),
@@ -78,6 +90,11 @@ def test_i70_requires_exact_development_pair(monkeypatch):
         )
 
     recovery.verify_reference(old, replay(changes))
+    other = recovery.I78_ECONOMICS if version == "I70_ECONOMICS" else recovery.I70_ECONOMICS
+    wrong = dict(changes)
+    wrong[recovery.ECONOMICS] = dict(changes[recovery.ECONOMICS], current=other)
+    with pytest.raises(ValueError, match="I14_REFERENCE"):
+        recovery.verify_reference(old, replay(wrong))
     for name in ("pyproject.toml", "uv.lock"):
         wrong = dict(changes)
         wrong.pop(name)
@@ -86,6 +103,16 @@ def test_i70_requires_exact_development_pair(monkeypatch):
         wrong[name] = dict(changes[name], current="other")
         with pytest.raises(ValueError, match="I14_REFERENCE"):
             recovery.verify_reference(old, replay(wrong))
+        path = tmp_path / name
+        original = path.read_bytes()
+        path.write_bytes(original + b" ")
+        with pytest.raises(ValueError, match="I14_DEV_SOURCE"):
+            recovery.verify_reference(old, replay(changes))
+        path.write_bytes(original)
+
+    economics.write_bytes(economics.read_bytes() + b" ")
+    with pytest.raises(ValueError, match="I14_PLAN_SOURCE"):
+        recovery.verify_reference(old, replay(changes))
 
 
 @pytest.mark.parametrize("i55,i62", [(False, False), (True, False), (True, True)])

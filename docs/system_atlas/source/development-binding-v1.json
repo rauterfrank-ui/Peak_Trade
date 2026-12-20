@@ -2994,7 +2994,7 @@
     {
       "path": "scripts/ops/prepare_double_play_test_recovery_v1.py",
       "before_sha256": null,
-      "sha256": "626bc2ef5c9dd99e76dac13fc3fdac7e852828342aeba683f062d20d7064c9d9"
+      "sha256": "5a927efbaa0a6fbdbcdcf5c59b97b475fde3e0684bb58ca045435eb7cd9a25be"
     },
     {
       "path": "scripts/ops/prepare_double_play_test_reference_v1.py",
@@ -9684,7 +9684,7 @@
     {
       "path": "tests/ops/test_historical_learning_i29_v1.py",
       "before_sha256": null,
-      "sha256": "b36bb50e3be74142928932dd581e02ba1ac17ab8c4caa4ae4160df7da5a0c937"
+      "sha256": "4343820c6da48d8822a1c1b402b57ad5f984291a172e05f5157f8a6abed2fc88"
     },
     {
       "path": "tests/ops/test_i17_recorded_mark_basis_readback_v1.py",
