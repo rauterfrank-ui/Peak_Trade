@@ -1,5 +1,6 @@
 """One-way research use of B with a chronological split and immutable A receipts."""
 
+import json
 import time
 from copy import deepcopy
 from types import SimpleNamespace
@@ -949,3 +950,68 @@ def test_original_change_blocks_confirmation_and_reuse(
         interrupt()
     assert tick()[run.id]["1"][0]["economics_study"]["status"] == "UNAVAILABLE"
     assert not done and source.exists() == (change != "loss")
+
+
+def test_interrupted_retry_publication_can_resume_but_deleted_proof_cannot(tmp_path, monkeypatch):
+    store = tmp_path / "scheduled-learning-v1"
+    store.mkdir()
+    run = Run(1, "a" * 40, 100, 2)
+    session = run.session(2)
+    monkeypatch.setattr(bridge.b, "STORE", tmp_path / "scheduled-slot-economics-v1")
+    key = bridge.b.digest(bridge._identity(run, 2))
+    source = bridge.b.STORE / session / (key + ".json")
+    source.parent.mkdir(parents=True)
+    source.write_text(
+        json.dumps(dict(first_attempt_seen=2, key=key, content_digest="abc", known_at_unix=101))
+    )
+    record = dict(batch=dict(slot=2, attempt=1, b_projection="abc"))
+    pin = bridge._retry_path(store, session)
+    verified = bridge.file_snapshot([source])
+
+    def attest():
+        return bridge._retry_evidence(store, run, record, verified=verified)
+
+    def interrupt(*args, **kwargs):
+        raise OSError("interrupted publication")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(bridge.os, "link", interrupt)
+        with pytest.raises(OSError, match="interrupted publication"):
+            attest()
+    assert not pin.parent.exists()
+    assert attest() == run
+    before = bridge.file_snapshot([pin])
+    assert attest() == run and bridge.file_snapshot([pin]) == before
+    pin.unlink()
+    with pytest.raises(ValueError, match="STUDY_B_CONFLICT"):
+        attest()
+    assert not pin.exists()
+
+
+def test_retry_publication_checks_sources_and_never_replaces_a_competing_directory(
+    tmp_path, monkeypatch
+):
+    from src.meta.learning_loop import evidence_output_v1 as evidence
+
+    store = tmp_path / "scheduled-learning-v1"
+    store.mkdir()
+    source = tmp_path / "receipt.json"
+    source.write_bytes(b"original")
+    pin = bridge._retry_path(store, "scheduled-1-s2")
+    verified = bridge.file_snapshot([source])
+    source.write_bytes(b"changed")
+    with pytest.raises(ValueError, match="STUDY_RECEIPT_CHANGED"):
+        bridge._publish_retry(pin, {}, verified)
+    assert not list(store.iterdir())
+
+    rename = evidence._rename_exclusive
+
+    def race(parent, staging, destination):
+        assert not pin.parent.exists() and bridge._read(store / staging / pin.name) == {}
+        pin.parent.mkdir()
+        rename(parent, staging, destination)
+
+    monkeypatch.setattr(evidence, "_rename_exclusive", race)
+    with pytest.raises(ValueError, match="Evidence publication refused"):
+        bridge._publish_retry(pin, {}, bridge.file_snapshot([source]))
+    assert list(store.iterdir()) == [pin.parent] and not list(pin.parent.iterdir())

@@ -734,11 +734,31 @@ def test_retry_corroborates_frozen_studies_without_rewriting_history(branch, mon
             with pytest.raises(Joined):
                 paper._batch(s.folder, s.a, latest, slot)
         receipt = cached[slot]
+        if slot == 2:
+            # Publication succeeded but the caller never observed the acknowledgement.
+            proof = econ._retry_path(s.a, latest.session(slot))
+            sync = econ.packets._sync_dir
+
+            def interrupted(directory):
+                if directory == s.a and proof.exists():
+                    raise OSError("after publication")
+                sync(directory)
+
+            with monkeypatch.context() as mp:
+                mp.setattr(econ.packets, "_sync_dir", interrupted)
+                with pytest.raises(OSError, match="after publication"):
+                    econ.supplement(
+                        a.BASE, s.a, GO, latest, slot, report(s)[key], initial[key], receipt
+                    )
+            assert proof not in receipt["originals"]
+            published = econ.file_snapshot([proof])
         for _ in range(2):
             econ.supplement(a.BASE, s.a, GO, latest, slot, report(s)[key], initial[key], receipt)
         session = latest.session(slot)
         assert econ._bound_study(s.a, session) == frozen[slot]
         pin = econ._retry_path(s.a, session)
+        if slot == 2:
+            assert econ.file_snapshot([pin]) == published
         assert pin in receipt["originals"] and econ._read(pin)["first_attempt_seen"] == 2
         assert econ._history(s.a, later, slot, cutoff) == [frozen[1 if slot in (1, 4) else 2]]
         if slot in (2, 5):

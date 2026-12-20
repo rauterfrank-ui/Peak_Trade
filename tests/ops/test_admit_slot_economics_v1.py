@@ -419,6 +419,30 @@ def test_shared_rejection(branch, damage):
     assert hashes(s.a) == before
 
 
+@pytest.mark.parametrize("series", ["five"], indirect=True)
+def test_a_and_b_require_the_same_first_attempt_on_readback(branch):
+    s = branch
+    sources = run(s)
+    case = study._projection(s.run, 4)
+    path = b.STORE / s.run.session(4) / (sources["4"]["key"] + ".json")
+    original = path.read_bytes()
+    for first in (True, 1.0, False, 0, 2, "1", None):
+        receipt = json.loads(original)
+        receipt["first_attempt_seen"] = first
+        receipt.pop("receipt_digest")
+        receipt["receipt_digest"] = b.digest(receipt)
+        save(path, receipt)
+        before = path.read_bytes()
+        with pytest.raises(ValueError, match="B_READBACK_CONFLICT"):
+            b._publish(case, s.run, 4)
+        with pytest.raises(ValueError, match="STUDY_B_CONFLICT"):
+            study._projection(s.run, 4)
+        assert path.read_bytes() == before
+    path.write_bytes(original)
+    assert b._publish(case, s.run, 4)["admitted"]
+    assert study._projection(s.run, 4) == case
+
+
 def test_new_attempt_reuses_b_receipts(branch):
     first = run(branch)
     assert first["1"]["admitted"]

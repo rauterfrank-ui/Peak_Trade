@@ -354,8 +354,15 @@ def _paths():
     require_nonlive_write_paths_v1(STORE)
 
 
+def valid_first_attempt(receipt, run):
+    # JSON booleans and integral floats compare equal to scheduling integers.
+    first = receipt.get("first_attempt_seen")
+    return type(first) is int and 1 <= first <= run.attempt
+
+
 def _publish(case, run, slot, *, capital=False):
     _paths()
+    require(type(run.attempt) is int and run.attempt >= 1, "B_READBACK_CONFLICT")
     folder = STORE / run.session(slot)
     if capital:
         require(
@@ -392,6 +399,7 @@ def _publish(case, run, slot, *, capital=False):
             require(
                 parent["receipt_digest"]
                 == digest({k: v for k, v in parent.items() if k != "receipt_digest"})
+                and valid_first_attempt(parent, run)
                 and parent_key
                 == parent["key"]
                 == identity["parent_key"]
@@ -420,7 +428,7 @@ def _publish(case, run, slot, *, capital=False):
             and digest(receipt["packet"]) == receipt["content_digest"] == case["content_digest"]
             and receipt["key"] == case["key"]
             and (not capital or parent["known_at_unix"] <= receipt["known_at_unix"])
-            and 1 <= receipt["first_attempt_seen"] <= run.attempt
+            and valid_first_attempt(receipt, run)
             and case["packet"]["returned_at"] <= receipt["known_at_unix"] <= time.time(),
             "B_READBACK_CONFLICT",
         )

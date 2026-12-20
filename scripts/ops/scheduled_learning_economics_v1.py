@@ -4,6 +4,7 @@ import os
 from contextlib import contextmanager
 from pathlib import Path
 import re
+import secrets
 import tempfile
 import time
 
@@ -15,6 +16,7 @@ from src.ops.productive_futures_accounting_runtime_binding_v1.accounting_engine_
 from src.experiments import scheduled_economics_study_v1 as study
 from src.experiments import canonical_research_prepared_execution_v1 as packets
 from src.experiments.canonical_research_prepared_execution_v1 import digest_v1, read_v1
+from src.meta.learning_loop.evidence_output_v1 import stage_research
 from src.meta.learning_loop.learning_output_v1 import reject_reserved_learning_target
 from src.experiments.scheduled_learning_continuation_v1 import (
     _sample,
@@ -118,8 +120,7 @@ def _projection(run, slot):
             == b.digest({k: v for k, v in receipt.items() if k != "receipt_digest"})
             and b.digest(receipt["packet"]) == receipt["content_digest"] == case["content_digest"]
             and all(receipt[k] == v for k, v in case.items())
-            and type(receipt["first_attempt_seen"]) is int
-            and 1 <= receipt["first_attempt_seen"] <= run.attempt
+            and b.valid_first_attempt(receipt, run)
             and packet["returned_at"] <= receipt["known_at_unix"] <= b.time.time(),
             "STUDY_B_CONFLICT",
         )
@@ -286,6 +287,21 @@ def _retry_path(store, session):
     return store / (".b-retry-" + session) / BINDING
 
 
+def _publish_retry(path, body, verified):
+    # The directory itself is evidence of publication. A visible empty directory
+    # must keep signalling loss of a proof, even after an interrupted first write.
+    require_nonlive_write_paths_v1(path)
+    staging = path.parent.with_name(".prepared-retry-" + secrets.token_hex(16))
+    with stage_research(staging, path.parent, ValueError) as publish:
+        staged = staging / path.name
+        packets.publish_v1(staged, body)
+        packets._sync_dir(staging)
+        require(digest_v1(_read(staged)) == digest_v1(body), "STUDY_STAGING")
+        check_snapshot(verified, "STUDY_RECEIPT_CHANGED")
+        publish()
+    packets._sync_dir(path.parent.parent)
+
+
 def _retry_evidence(store, run, record, *, verified=None):
     """Only a checked scheduler retry may attest to a later first B publication."""
     batch = record["batch"]
@@ -303,12 +319,12 @@ def _retry_evidence(store, run, record, *, verified=None):
         require(not exists, "STUDY_B_CONFLICT")
         return run
     receipt = b.source._read(source)
-    first = receipt["first_attempt_seen"]
+    first = receipt.get("first_attempt_seen")
+    require(type(first) is int and first >= 1, "STUDY_B_CONFLICT")
     if not exists and first <= batch["attempt"]:
         return run
     require(
         not run.manual
-        and type(first) is int
         and batch["attempt"] < first
         and (verified is None or first <= run.attempt)
         and key == receipt["key"]
@@ -326,10 +342,7 @@ def _retry_evidence(store, run, record, *, verified=None):
         receipt=b.digest(receipt),
     )
     if not exists:
-        require_nonlive_write_paths_v1(path)
-        publish_v1(
-            path, body, before_link=lambda: check_snapshot(verified, "STUDY_RECEIPT_CHANGED")
-        )
+        _publish_retry(path, body, verified)
     proof = _read(original_source(path))
     require(digest_v1(proof) == digest_v1(body), "STUDY_B_CONFLICT")
     return Run(run.id, run.sha, run.created, max(first, run.attempt))
