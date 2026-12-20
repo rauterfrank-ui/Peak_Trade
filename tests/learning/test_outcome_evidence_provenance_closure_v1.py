@@ -174,7 +174,7 @@ def test_c12_incompatible_pool_classes_fail_closed() -> None:
         ProvenanceProducerBindingV1.TESTNET_CONFIRMED_ENTRY,
     ],
 )
-def test_test_sources_are_ineligible_even_after_export(binding):
+def test_test_sources_require_their_explicit_offline_intake_even_after_export(binding):
     ctx = ProvenanceBindingContextV1(decision_event_ref="ddo.dec.archived", producer_id="archive")
     provenance = resolve_provenance_for_binding_v1(binding, ctx)
     exported = {
@@ -190,6 +190,30 @@ def test_test_sources_are_ineligible_even_after_export(binding):
         decision = gate(exported)
         assert not decision.admitted
         assert decision.reason_code == "TEST_MODE_EVIDENCE_EXCLUDED_FROM_LEARNING"
+
+    from src.learning.deterministic_decision_outcome_v0.self_learning_provenance_eligibility_v1 import (
+        offline_test_intake_v1,
+    )
+
+    source = {
+        ProvenanceProducerBindingV1.INTERNAL_SIM_BRIDGE: "PAPER_EXCHANGE",
+        ProvenanceProducerBindingV1.I67_PAPER_SIM: "PAPER_EXCHANGE",
+        ProvenanceProducerBindingV1.BOUNDED_PAPER_POSITION: "PAPER_EXCHANGE",
+        ProvenanceProducerBindingV1.I17_SHADOW_COUNTERFACTUAL: "SHADOW",
+        ProvenanceProducerBindingV1.TESTNET_BOUNDED_OBSERVATION: "TESTNET",
+        ProvenanceProducerBindingV1.TESTNET_CONFIRMED_ENTRY: "TESTNET",
+    }[binding]
+    for surface in ("PAPER_EXCHANGE", "SHADOW", "TESTNET"):
+        with offline_test_intake_v1(surface):
+            for gate in (
+                evaluate_self_learning_provenance_eligibility_v1,
+                evaluate_optimization_provenance_eligibility_v1,
+            ):
+                assert gate(exported).admitted == (surface == source)
+            assert not evaluate_self_learning_provenance_eligibility_v1(
+                dict(exported, decision_event_ref="foreign")
+            ).admitted
+        assert not evaluate_self_learning_provenance_eligibility_v1(exported).admitted
 
 
 def test_fill_source_alone_excludes_an_otherwise_native_measurement():

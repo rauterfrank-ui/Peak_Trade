@@ -304,3 +304,36 @@ def test_closure_and_decision_binding() -> None:
     decision = json.loads((REPO_ROOT / DECISION_CONFIG).read_text(encoding="utf-8"))
     assert decision["field_mapping_ledger"] == FIELD_MAPPING_LEDGER
     assert decision["g2_end_to_end_status"] in {G2_END_TO_END_STATUS, "PROVEN_FIXTURE_BOUNDED"}
+
+
+@pytest.mark.parametrize("mode", list(RuntimePrimarySourceModeV1))
+def test_offline_archive_projects_observation_only_in_its_own_scope(tmp_path, mode):
+    from src.learning.deterministic_decision_outcome_v0.self_learning_provenance_eligibility_v1 import (
+        offline_test_intake_v1,
+    )
+
+    root = build_mode_bundle(tmp_path, mode)
+    request = projection_request(source_mode=mode, primary_root=root)
+    surface = "PAPER_EXCHANGE" if mode.value == "PAPER" else mode.value
+    with offline_test_intake_v1(surface):
+        result = run_governed_runtime_primary_to_offline_observation_projection_v1(request)
+        assert result.status == "PROJECTED", result.blocking_reasons
+        assert (
+            result.runtime_learning_input["source_environment"]
+            == mode.value + "_BOUNDED_OBSERVATION"
+        )
+        assert result.provenance.source_execution_mode == mode.value
+        assert (
+            result.runtime_learning_input["source_observation_digest"]
+            == result.runtime_observation_bundle["output_digest"]
+        )
+        binding = bind_from_g2_projection_result_v1(result)
+        assert binding.status == "REJECTED"
+        assert "G2_ORIGINAL_OUTCOME_EVIDENCE_REQUIRED" in binding.blocking_reasons
+    with offline_test_intake_v1("SHADOW" if surface != "SHADOW" else "TESTNET"):
+        wrong = run_governed_runtime_primary_to_offline_observation_projection_v1(request)
+        assert "TEST_MODE_EVIDENCE_EXCLUDED_FROM_LEARNING" in wrong.blocking_reasons
+    assert (
+        run_governed_runtime_primary_to_offline_observation_projection_v1(request).status
+        == "REJECTED"
+    )

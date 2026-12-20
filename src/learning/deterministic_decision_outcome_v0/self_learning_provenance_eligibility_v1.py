@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Final, Mapping
@@ -40,8 +41,58 @@ def is_test_surface_v1(surface: str) -> bool:
     }
 
 
+# Test hosts never set this scope. The separate offline reader opens one
+# source at a time. It is not persisted in an evidence packet or environment.
+_ARCHIVE_CLASSES = {
+    # Never infer an execution from an observation or turn a simulated fill
+    # into venue evidence, even when both were exported by the same lane.
+    "SHADOW": {
+        ("SHADOW_COUNTERFACTUAL", "I17_SHADOW_OBSERVATION", "NO_FILL"),
+        ("SHADOW_COUNTERFACTUAL", "DDO_CHALLENGER_V0", "NO_FILL"),
+    },
+    "PAPER_EXCHANGE": {
+        ("PAPER_SIMULATED_POSITION_OUTCOME", "SEALED_BOUNDED_PAPER_EPISODE", "SIMULATED"),
+        ("I67_PAPER_SIM_OUTCOME", "I67_PAPER_SIMULATOR", "SIMULATED"),
+        ("INTERNAL_SIMULATED_OUTCOME", "CAP7_WALLCLOCK_BRIDGE", "SIMULATED"),
+    },
+    "TESTNET": {
+        ("TESTNET_VENUE_EVIDENCE", "BOUNDED_TESTNET_OBSERVATION", "NO_FILL"),
+        ("TESTNET_VENUE_EVIDENCE", "V2_CONFIRMED_TESTNET_ENTRY", "VENUE_TESTNET"),
+    },
+}
+_archive_surface: ContextVar[str | None] = ContextVar("offline_test_archive", default=None)
+
+
+@contextmanager
+def offline_test_intake_v1(surface: str):
+    """Explicit test archive -> offline learning boundary. No execution rights."""
+    if surface not in _ARCHIVE_CLASSES or _scheduled_case.get() is not None:
+        raise ValueError("INVALID_OFFLINE_TEST_INTAKE")
+    if _archive_surface.get() not in (None, surface):
+        raise ValueError("MIXED_TEST_ARCHIVES")
+    token = _archive_surface.set(surface)
+    try:
+        yield
+    finally:
+        _archive_surface.reset(token)
+
+
+def matches_offline_observation_v1(environment: str) -> bool:
+    surface = _archive_surface.get()
+    return (
+        surface is not None
+        and _scheduled_case.get() is None
+        and environment
+        == {
+            "SHADOW": "SHADOW_BOUNDED_OBSERVATION",
+            "PAPER_EXCHANGE": "PAPER_BOUNDED_OBSERVATION",
+            "TESTNET": "TESTNET_BOUNDED_OBSERVATION",
+        }[surface]
+    )
+
+
 def require_learning_surface_v1(surface: str) -> None:
-    if is_test_surface_v1(surface):
+    if is_test_surface_v1(surface) and surface != _archive_surface.get():
         raise ValueError(TEST_SOURCE_EXCLUDED)
 
 
@@ -62,6 +113,8 @@ _scheduled_case: ContextVar[_ScheduledCase | None] = ContextVar("scheduled_case"
 
 def _require_scheduled_handoff(surface, *source):
     case = _scheduled_case.get()
+    if case is None and _archive_surface.get() == surface:
+        return
     if case is None or case.surface != surface or case.source != source:
         raise ValueError(TEST_SOURCE_EXCLUDED)
 
@@ -212,6 +265,23 @@ def evaluate_self_learning_provenance_eligibility_v1(
             oclass,
         ):
             return SelfLearningEligibilityResultV1(True, "SCHEDULED_OFFLINE_ONLY", oclass, digest)
+        surface = _archive_surface.get()
+        if (
+            surface is not None
+            and _scheduled_case.get() is None
+            and (oclass, provenance["outcome_source"], provenance["fill_source_type"])
+            in _ARCHIVE_CLASSES[surface]
+            and outcome_record.get("decision_event_ref", provenance["decision_event_ref"])
+            == provenance["decision_event_ref"]
+            and outcome_record.get("outcome_evidence_provenance_digest", digest) == digest
+            and outcome_record.get("outcome_semantic_class", oclass) == oclass
+            and status == "KNOWN"
+            and ext == ExternalCapitalFlowClassV1.NONE.value
+            and prior_outcome_semantic_class in (None, oclass)
+        ):
+            return SelfLearningEligibilityResultV1(
+                True, "TEST_ARCHIVE_OFFLINE_ONLY", oclass, digest
+            )
         return SelfLearningEligibilityResultV1(False, TEST_SOURCE_EXCLUDED, oclass, digest)
     if oclass not in _ADMITTED_CLASSES:
         return SelfLearningEligibilityResultV1(

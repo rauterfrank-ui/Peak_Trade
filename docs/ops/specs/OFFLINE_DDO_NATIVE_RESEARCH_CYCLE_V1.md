@@ -18,7 +18,7 @@
 
 Das Profil verwendet `observed_surface=UNOBSERVED` und eine leere Liste `gap_dimensions`. Damit bleibt der externe Vergleich offen. Die eigene N-Bars-Messung, die native Versuchsmessung und die anschließende Meta-Auswahl behalten ihre eigene Bedeutung. Der DDO-Offline-Supplier kennzeichnet seine Evidenz als synthetisch. Netzwerkbetrieb und echter Handel benötigen eigene Betriebsnachweise.
 
-Der Ausschluss von Paper, Shadow und Testnet gilt für automatische Archivsuche, manuelle Übergaben und die erneute Aufnahme älterer Exporte. Ein gespeicherter simulierter Fill ist auch nach einem früheren Export als LearningEvidence ausgeschlossen. Eine eigene synthetische Kursmessung trägt ausdrücklich `NO_FILL` und `NO_EXECUTION`.
+Der reguläre Start liest keine Testarchive. Eine eigene synthetische Kursmessung trägt ausdrücklich `NO_FILL` und `NO_EXECUTION`. Für Testdaten gilt die [gesonderte Archivschnittstelle](#schnittstelle-vom-testarchiv-ins-offline-lernen).
 
 ### Wirtschaftlicher Vergleich auf einem zurückgehaltenen Markttag
 
@@ -148,13 +148,19 @@ by the native research owner.
 
 ## Recurring offline research
 
-Der frühere Kampagneneingang für Testarchive ist stillgelegt. Der reguläre Aufruf und das Eingabeformat stehen am Anfang dieses Dokuments.
+### Schnittstelle vom Testarchiv ins Offline-Lernen
 
-### Historischer Kampagnenvertrag vor der Entkopplung
+Der gesonderte Aufruf `--test-archive <Datei>` wählt den Vertrag `ResearchCampaignV1`. Er ist mit `--campaign` unvereinbar. Er läuft offline in einem sauberen Checkout. Die [Betriebsgrenzen](OPERATING_MODE_LEARNING_BOUNDARIES_V1.md#schnittstellen-zwischen-testbetrieb-und-offline-lernen) unterscheiden diesen Eingang vom planmäßigen Einzelimport. Ein Aufruf verarbeitet einen begrenzten Durchlauf und installiert keinen Zeitgeber.
+
+Alle drei Verzeichnisse für Paper und Shadow müssen vorhanden sein. Unbenutzte Eingänge können leer bleiben. Das Lernverzeichnis `state` darf sich mit keinem Quellverzeichnis und keinem Teil des Checkouts überschneiden. Das Profil enthält die tatsächliche `observed_surface` des jeweiligen Falls, also `PAPER_EXCHANGE`, `SHADOW` oder `TESTNET`. Die Auswahl von Daten und Versuchshistorie berücksichtigt diese Herkunft. `offline_test_intake_v1` begrenzt den Zugriff auf eine Herkunft während der Verarbeitung. Auch bei einem Fehler endet diese Zulassung.
+
+Für Testnet sind `testnet_root` und ein exakter `slot` zusammen erforderlich. Der Slot enthält `surface=TESTNET`, `lane_id=LANE_3`, `session_id`, `instrument_id`, `venue_native_id`, `starts_at` und `ends_at` mit Zeitzone. Nur das gebundene Instrument darf in `research_inputs` stehen. Ohne `testnet_source` liest der Import archivierte Erstfills aus `research-first-fills`. Mit `testnet_source=BOUNDED_HOST_ENTRY` prüft er den archivierten Hosteinstieg. Beide benötigen die zugehörige Entscheidung. Sie belegen keinen vollständigen Positionsverlauf.
+
+Für vorhandene I17-Belege gibt es vorgelagerte Offline-Aufrufe. `run_i17_shadow_learning_companion_v1 evaluate --test-archive` nutzt den archivierten O4-Beleg. Bei `run_offline_ddo_learning_follow_up_v1` gehört `--test-archive` zum Unterbefehl `complete-shadow`, `verify-shadow-g2` oder `research` mit `--shadow-handoff-digest`. Diese Optionen verwenden die jeweiligen regulären Pflichtargumente. Sie starten keine Beobachtung. Die Archivfreigabe bleibt auf den zugehörigen Lese- und Lernvorgang begrenzt.
 
 The [campaign command](../../../scripts/ops/run_recurrent_offline_research_v1.py)
-performs one bounded tick. Schedule it with the host scheduler at the desired
-interval. Each tick discovers finalized Paper archives and completed I17
+performs one bounded tick. The cost grid and research data remain offline.
+Each tick discovers finalized Paper archives and completed I17
 follow-ups, checks their original evidence, and handles up to the configured
 number of jobs. Each admitted learning digest gets one durable job and one
 completion record. A retry uses the original paths, exact dataset and
@@ -170,14 +176,14 @@ instrument ID in `research_inputs` to a list of descriptors containing
 `instrument_id`, `bars_csv_sha256`, `backtest_json_sha256`, and `profile`.
 The profile uses the existing research profile fields. Set
 `gap_dimensions` to an empty list and omit phase clocks. The tick supplies
-phase clocks and the actual observed surface. New dataset versions have
+phase clocks and verifies the declared observation surface. New dataset versions have
 distinct `bars_known_at` values. Keep previously selected files available
 for restart. New jobs use the latest version already available at the tick.
 With no eligible dataset, the source waits. The state is outside the repo
 and source archives.
 
 ```bash
-./scripts/pt scripts/ops/run_recurrent_offline_research_v1.py --campaign /absolute/campaign.json
+./scripts/pt -m scripts.ops.run_recurrent_offline_research_v1 --test-archive /absolute/campaign.json
 ```
 
 - Paper uses the sealed original decision, fills and Accounting close. The
