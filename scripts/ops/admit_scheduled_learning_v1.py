@@ -1,7 +1,7 @@
 """Consume confirmed scheduled sessions in a separate offline process. No archive import CLI."""
 
 import argparse
-from contextlib import nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 from copy import deepcopy
 from datetime import datetime, timezone
 from hashlib import sha256
@@ -835,52 +835,169 @@ def _verify_slots(slots, partial):
     return valid
 
 
-def _confirm_completion(completed, run_id, slots, partial):
+def _watch_completion(files, stack):
+    """Queue writes even to an inode already visited by the final scan."""
+    import select
+    import sys
+
+    paths = {path for path, identity in files.items() if identity is not None}
+    # A missing optional input is also evidence. Watch its closest existing
+    # directory so a late creation cannot slip past the absence check.
+    for path in files.keys() - paths:
+        parent = path.parent
+        while not parent.exists() and parent != parent.parent:
+            parent = parent.parent
+        paths.add(parent)
+
+    if hasattr(select, "kqueue"):
+        queue = select.kqueue()
+        stack.callback(queue.close)
+        flags = (
+            select.KQ_NOTE_WRITE
+            | select.KQ_NOTE_ATTRIB
+            | select.KQ_NOTE_DELETE
+            | select.KQ_NOTE_RENAME
+            | select.KQ_NOTE_REVOKE
+        )
+        for path in paths:
+            fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+            stack.callback(os.close, fd)
+            event = select.kevent(
+                fd, filter=select.KQ_FILTER_VNODE, flags=select.KQ_EV_ADD, fflags=flags
+            )
+            queue.control([event], 0, 0)
+        return lambda: bool(queue.control(None, 1, 0))
+
+    # Linux CI and offline replay. Any event, including overflow or removal
+    # of a watch, invalidates the entire scan. Never fall back to polling.
+    require(sys.platform == "linux", "RUN_WATCH_UNAVAILABLE")
+    import ctypes
+
+    libc = ctypes.CDLL(None, use_errno=True)
+    fd = libc.inotify_init1(os.O_CLOEXEC | os.O_NONBLOCK)
+    require(fd >= 0, "RUN_WATCH_UNAVAILABLE")
+    stack.callback(os.close, fd)
+    # MODIFY, ATTRIB, MOVED_TO, CREATE, DELETE_SELF, MOVE_SELF, DONT_FOLLOW
+    mask = 0x02 | 0x04 | 0x80 | 0x100 | 0x400 | 0x800 | 0x02000000
+    for path in paths:
+        require(libc.inotify_add_watch(fd, os.fsencode(path), mask) >= 0, "RUN_WATCH_UNAVAILABLE")
+    poller = select.poll()
+    poller.register(fd, select.POLLIN)
+    return lambda: bool(poller.poll(0))
+
+
+# The caller owns a plain set of ids. Scope its evidence to that exact set's
+# lifetime, independently of the optional unfinished-slot progress dictionary.
+_completion_cache = {}
+
+
+def _proofs(completed):
+    import weakref
+
+    key = id(completed)
+    if key not in _completion_cache:
+        weakref.finalize(completed, _completion_cache.pop, key, None)
+        _completion_cache[key] = {}
+    return _completion_cache[key]
+
+
+@contextmanager
+def _completion_guard(files, directories):
     from scripts.ops import scheduled_learning_economics_v1 as economics
 
+    if not files:
+        yield
+        return
+    with ExitStack() as stack:
+        changed = _watch_completion(files, stack)
+        economics.check_snapshot(files, "RUN_RECEIPT_CHANGED")
+        _check_completion_directories(files, directories)
+        require(not changed(), "RUN_RECEIPT_CHANGED")
+        yield
+        _check_completion_directories(files, directories)
+        # This event read commits the provisional state. Later changes are
+        # checked again before the next reuse, including late Shadow reviews.
+        require(not changed(), "RUN_RECEIPT_CHANGED")
+
+
+def _confirm_completion(completed, run_id, slots, partial, progress=None):
     files = _completion_files(slots, partial)
     directories = _completion_directories(files) if files else None
+    proofs = _proofs(completed)
     confirmed = False
     try:
         completed.add(run_id)
-
-        # The marker is provisional. Establish one common verification
-        # point after all semantic reads, including the last Paper check.
         if not _verify_slots(slots, partial):
             return False
-        if files:
-            try:
-                economics.check_snapshot(files, "RUN_RECEIPT_CHANGED")
-                _check_completion_directories(files, directories)
-            except Exception:
-                # Attribute persistent losses to their owners. A transient
-                # mismatch also fails this poll, even if a reread now passes.
-                if _verify_slots(slots, partial):
-                    raise
-                return False
+        try:
+            with _completion_guard(files, directories):
+                proofs[run_id] = (files, directories, deepcopy(partial)) if files else None
+                if progress is not None:
+                    progress.pop(run_id)
+        except Exception:
+            # Attribute persistent losses to their owners. A transient
+            # mismatch also fails this poll, even if a reread now passes.
+            if _verify_slots(slots, partial):
+                raise
+            return False
         confirmed = True
         return True
     finally:
         if not confirmed:
             completed.discard(run_id)
+            proofs.pop(run_id, None)
+            if progress is not None:
+                progress[run_id] = partial
+
+
+def _completed_reviews(revision, run_id, completed, progress):
+    def late_reviews():
+        try:
+            return dict(_late_shadow_reviews(revision, run_id))
+        except Exception as exc:
+            return dict(status="UNAVAILABLE", reason=host.reason(exc))
+
+    proof = _proofs(completed)[run_id]
+    if proof is None:  # A verified terminal run with no studies.
+        return late_reviews()
+    files, directories, partial = proof
+    try:
+        # Validate before invoking a due review, and cover its whole duration.
+        with _completion_guard(files, directories):
+            return late_reviews()
+    except Exception:
+        completed.discard(run_id)
+        # Re-attribute the loss without invoking a writer. Keep the original
+        # receipts for retries even when the caller supplied no progress map.
+        slots = {key: value[1] for key, value in partial.items() if key != "receipts"}
+        if progress is not None:
+            progress[run_id] = partial
+        if _verify_slots(slots, partial):
+            raise
+        return slots
 
 
 def poll(revision, *, completed=None, research=False, progress=None):
     _require_current_receiver(revision)
     ids = review.prepare(BASE, revision, APPROVAL)["available_run_ids"]
     results = {}
+    proofs = _proofs(completed) if research and completed is not None else {}
     for run_id in reversed(ids):
         try:
             if completed is not None and run_id in completed:
-                if research:
-                    try:
-                        late = dict(_late_shadow_reviews(revision, run_id))
-                    except Exception as exc:
-                        late = dict(status="UNAVAILABLE", reason=host.reason(exc))
+                if not research:
+                    continue
+                if run_id in proofs:
+                    late = _completed_reviews(revision, run_id, completed, progress)
                     if late:
                         results[run_id] = late
-                continue
+                    continue
+                # A copied or preseeded id alone proves no research completion.
+                completed.discard(run_id)
             partial = progress.setdefault(run_id, {}) if research and progress is not None else {}
+            previous = proofs.get(run_id)
+            if previous:
+                partial.setdefault("receipts", previous[2]["receipts"])
             slots = _series(revision, run_id, research=research, progress=partial)
             results[run_id] = slots
             # This cache is process-local. A cold start always verifies the original records again.
@@ -892,11 +1009,8 @@ def poll(revision, *, completed=None, research=False, progress=None):
                 if not research:
                     completed.add(run_id)
                     continue
-                if _verify_slots(slots, partial) and _confirm_completion(
-                    completed, run_id, slots, partial
-                ):
-                    if progress is not None:
-                        progress.pop(run_id)
+                if _verify_slots(slots, partial):
+                    _confirm_completion(completed, run_id, slots, partial, progress)
         except Exception as exc:
             results[run_id] = dict(status="BLOCKED", reason=host.reason(exc))
     return dict(authority="NONE", revision=revision, runs=results)

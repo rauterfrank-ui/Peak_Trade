@@ -1538,3 +1538,83 @@ def test_development_replayed_only_at_load_and_clock_equality_allowed(tmp_path, 
     assert observer.receipt["loaded_ns"] == observer.receipt["read_ns"] == observed
     assert observer.receipt["choices"]["full"]["candidate"] == "CLOSE"
     assert calls == [(2, 2)]
+
+
+@pytest.mark.parametrize(
+    "stage", ["scan", "directories", "cleanup", "completed", "late", "warm_scan"]
+)
+def test_completion_detects_in_place_witness_change(tmp_path, monkeypatch, stage):
+    s = _witnessed_series(tmp_path, monkeypatch)
+    a, run, _, _, progress, done = _paper_poll(s, tmp_path, monkeypatch)
+    path = s.directory / s.turn.WITNESS
+    original = path.read_bytes()
+    altered = (b"0" if original[:1] != b"0" else b"1") + original[1:]
+
+    def change():
+        before = path.stat()
+        with path.open("r+b") as stream:
+            stream.write(altered[:1])
+        assert path.stat().st_ino == before.st_ino and path.read_bytes() == altered
+
+    def tick():
+        return a.poll(run.sha, research=True, completed=done, progress=progress)["runs"]
+
+    if stage not in ("scan", "directories", "cleanup"):
+        assert tick()[run.id]["5"][0]["double_play_study"]["status"] == "SCORED"
+        assert not tick() and done == {run.id} and not progress
+    if stage in ("scan", "warm_scan"):
+        check = study.bridge.check_snapshot
+
+        def interrupt(snapshot, reason):
+            check(snapshot, reason)
+            if reason == "RUN_RECEIPT_CHANGED" and path.read_bytes() == original:
+                change()
+
+        monkeypatch.setattr(study.bridge, "check_snapshot", interrupt)
+    elif stage == "directories":
+        check = a._check_completion_directories
+
+        def interrupt(*args):
+            check(*args)
+            change()
+
+        monkeypatch.setattr(a, "_check_completion_directories", interrupt)
+    elif stage == "cleanup":
+
+        class Interrupt(dict):
+            def pop(self, key):
+                value = super().pop(key)
+                assert key in done
+                change()
+                return value
+
+        progress = Interrupt()
+    elif stage == "late":
+
+        def late(*args):
+            change()
+            return {}
+
+        monkeypatch.setattr(a, "_late_shadow_reviews", late)
+    else:
+        change()
+    for _ in range(2):
+        result = tick()[run.id]["5"][0]
+        assert result["economics_study"]["status"] == "OFFLINE_VERIFIED"
+        assert result["double_play_study"]["status"] == "UNAVAILABLE"
+        assert not done and "5" not in progress[run.id] and path.read_bytes() == altered
+
+
+@pytest.mark.parametrize("filename", [study.turn.READ, study.turn.WITNESS])
+def test_completed_missing_input_cannot_be_filled_after_skip(tmp_path, monkeypatch, filename):
+    s = _witnessed_series(tmp_path, monkeypatch)
+    path = s.directory / filename
+    data = path.read_bytes()
+    path.unlink()
+    a, run, poll, _, progress, done = _paper_poll(s, tmp_path, monkeypatch)
+    assert poll()["double_play_study"]["status"] == "SCORED"
+    assert not a.poll(run.sha, research=True, completed=done, progress=progress)["runs"]
+    path.write_bytes(data)
+    for _ in range(2):
+        assert poll()["double_play_study"]["status"] == "UNAVAILABLE"
+        assert not done and path.read_bytes() == data

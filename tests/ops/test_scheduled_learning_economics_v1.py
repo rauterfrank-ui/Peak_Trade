@@ -832,3 +832,40 @@ def test_final_confirmation_binds_store_but_allows_other_sessions(offline, monke
         assert poll()["economics_study"] == verdict and not done
     else:
         assert verdict["status"] == "OFFLINE_VERIFIED" and done == {run.id} and not progress
+
+
+@pytest.mark.parametrize("with_progress", [False, True])
+@pytest.mark.parametrize("shared", [False, True])
+def test_completed_run_rechecks_prior_receipt_before_skip(
+    offline, monkeypatch, with_progress, shared
+):
+    prior = offline.visit(1, 1, age(1, 1))
+    current = offline.visit(2, 1, age(1, 1))
+    validation = offline.visit(2, 4, age(1, 1))
+    assert validation["frozen_plan"]["session"] == prior["batch"]["session"]
+    run = Run(2, "a" * 40, current["batch"]["created"], 1)
+    _, slots, progress, done = _pending_poll(offline, monkeypatch, run, 1)
+    slots["4"] = dict(slots["1"])
+    slots["3"]["status"] = "TESTNET_DIAGNOSTIC"
+    # Both histories include the older development. Slot 4 cannot use the
+    # development of its own run as the frozen rule.
+    path = offline.store / (prior if shared else current)["batch"]["session"] / bridge.NAME
+
+    def tick():
+        return a.poll(
+            run.sha, research=True, completed=done, progress=progress if with_progress else None
+        )["runs"]
+
+    done.add(run.id)
+    assert tick()[run.id]["4"][0]["economics_study"]["status"] == "OFFLINE_VERIFIED"
+    assert not tick() and done == {run.id} and not progress
+    path.unlink()
+    for _ in range(2):
+        result = tick()[run.id]
+        assert result["1"][0]["economics_study"]["status"] == "UNAVAILABLE"
+        assert result["4"][0]["economics_study"]["status"] == (
+            "UNAVAILABLE" if shared else "OFFLINE_VERIFIED"
+        )
+        assert not done and not path.exists()
+        if with_progress:
+            assert "1" not in progress[run.id] and ("4" in progress[run.id]) == (not shared)

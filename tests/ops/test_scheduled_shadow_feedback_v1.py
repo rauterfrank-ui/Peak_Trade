@@ -275,7 +275,9 @@ def test_late_independent_review_after_regular_completion(tmp_path, monkeypatch)
     monkeypatch.setattr(admit, "checked_run", lambda rid, revision: run)
     monkeypatch.setattr(admit.review, "prepare", prepared)
     monkeypatch.setattr(admit, "_slot", checked_slot)
-    completed = {run.id}
+    # Exercise the late path with a confirmed marker, not a bare run id.
+    completed = set()
+    assert admit._confirm_completion(completed, run.id, {"1": [dict(status="NO_FILL")]}, {})
 
     def poll():
         return admit.poll(run.sha, completed=completed, research=True)["runs"]
