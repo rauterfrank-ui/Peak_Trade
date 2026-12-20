@@ -120,6 +120,18 @@ def read_learning_research_chain_v1(root: Path, learning_digest: str, completed=
     if completed is None:
         completed = read_v1(workspace.safe_path_v1(Path("completed") / (learning_digest + ".json")))
     job = read_v1(workspace.safe_path_v1(Path("jobs") / (learning_digest + ".json")))
+    recovery = workspace.safe_path_v1(Path("utc-recovery") / (learning_digest + ".json"))
+    if "utc_recovery_digest" in completed or recovery.exists():
+        recovered = read_v1(recovery)
+        _require(
+            "forward_test" not in job
+            and not job["profile"]["times"]["baseline_search"].endswith("Z")
+            and digest_v1(job) == recovered["original_job_digest"]
+            and digest_v1(recovered) == completed.get("utc_recovery_digest")
+            and all(job[key] == recovered[key] for key in ("source", "input", "input_digest")),
+            "UTC_RECOVERY_BINDING",
+        )
+        job = recovered
     run = workspace.safe_path_v1(Path("offline-ddo-research") / learning_digest)
     bound, result = (read_v1(run / name) for name in ("request.json", "result.json"))
     evidence = validate_learning_evidence_record_v1(bound["learning_evidence"])

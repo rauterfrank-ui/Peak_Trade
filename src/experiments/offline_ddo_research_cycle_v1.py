@@ -215,6 +215,34 @@ def _require_dataset_time(bars, request):
         raise ValueError("OFFLINE_RESEARCH_DATASET_TIME_MISMATCH")
 
 
+def validate_research_times_v1(bars, request, evidence, *, has_history: bool):
+    """Apply the same clock contract before job publication and native execution."""
+    profile = request if isinstance(request, OfflineDdoResearchProfileV1) else None
+    times = [
+        learning_event_time_key_v0(require_iso8601_utc_z(value, field=name))
+        for name, value in request.times.model_dump().items()
+    ]
+    if profile is not None:
+        times.extend(
+            learning_event_time_key_v0(require_iso8601_utc_z(value, field=f"follow_up_{name}"))
+            for name, value in profile.follow_up_times.model_dump().items()
+        )
+    campaign_meta = profile.campaign_meta if profile is not None else None
+    if campaign_meta is not None:
+        times.insert(
+            0,
+            learning_event_time_key_v0(require_iso8601_utc_z(campaign_meta, field="campaign_meta")),
+        )
+    if times != sorted(set(times)) or times[0] <= learning_event_time_key_v0(
+        evidence["observed_at_utc"]
+    ):
+        raise ValueError("OFFLINE_RESEARCH_TIME_ORDER_MISMATCH")
+    if bool(campaign_meta) != has_history:
+        raise ValueError("OFFLINE_RESEARCH_CAMPAIGN_META_TIME_MISMATCH")
+    _require_dataset_time(bars, request)
+    return campaign_meta
+
+
 def _searches(request, identity, policy, params):
     common = CanonicalAdvancedSearchRequestV1(
         identity_template=identity,
@@ -689,28 +717,9 @@ def _run_research(
                 "instrument_id": instrument_id,
             }
         )
-    times = [
-        learning_event_time_key_v0(require_iso8601_utc_z(value, field=name))
-        for name, value in request.times.model_dump().items()
-    ]
-    if profile is not None:
-        times.extend(
-            learning_event_time_key_v0(require_iso8601_utc_z(value, field=f"follow_up_{name}"))
-            for name, value in profile.follow_up_times.model_dump().items()
-        )
-    campaign_meta = profile.campaign_meta if profile is not None else None
-    if campaign_meta is not None:
-        times.insert(
-            0,
-            learning_event_time_key_v0(require_iso8601_utc_z(campaign_meta, field="campaign_meta")),
-        )
-    if times != sorted(set(times)) or times[0] <= learning_event_time_key_v0(
-        evidence["observed_at_utc"]
-    ):
-        raise ValueError("OFFLINE_RESEARCH_TIME_ORDER_MISMATCH")
-    if bool(campaign_meta) != bool(campaign_history):
-        raise ValueError("OFFLINE_RESEARCH_CAMPAIGN_META_TIME_MISMATCH")
-    _require_dataset_time(bars, request)
+    campaign_meta = validate_research_times_v1(
+        bars, profile or request, evidence, has_history=bool(campaign_history)
+    )
     require_sha256_hex(request.threshold_policy_digest, field="threshold_policy_digest")
     if len({value.name for value in request.gap_dimensions}) != len(request.gap_dimensions):
         raise ValueError("OFFLINE_RESEARCH_DUPLICATE_GAP_DIMENSION")

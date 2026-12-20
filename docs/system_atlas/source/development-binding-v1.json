@@ -1954,7 +1954,7 @@
     {
       "path": "docs/ops/specs/OFFLINE_DDO_NATIVE_RESEARCH_CYCLE_V1.md",
       "before_sha256": null,
-      "sha256": "55aa1887d1e10e2788c55d78c5a9bf4e5540db4f74cb3436cafe6130948ed290"
+      "sha256": "a448db9b28dee9074afb1f7f06182ce65669927a04b26190abbffd7d8e49bd2b"
     },
     {
       "path": "docs/ops/specs/OFFLINE_LEARNING_PERMISSIONS_I02_V1.md",
@@ -1974,7 +1974,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "4703e70ee9042db652fe9b792d9e95bb65e25c2afe1151aef056e1a132d3d244"
+      "sha256": "d3b0251fdaf66f472fd85312907d702d1e19a4324255e85cedcd1c52267dad8c"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -3319,7 +3319,7 @@
     {
       "path": "scripts/ops/run_recurrent_offline_research_v1.py",
       "before_sha256": null,
-      "sha256": "dc20bb25eb85b0ff38a1f39d574c62ccbc633f0aca2629be7800d076bb0ac32d"
+      "sha256": "a8dd2bcb0f309bfff0d2b40894ea5d38599c788d7c1cb746eb829eb825aa1352"
     },
     {
       "path": "scripts/ops/run_research_candidate_shadow_v1.py",
@@ -4324,12 +4324,12 @@
     {
       "path": "src/experiments/learning_research_chain_readback_v1.py",
       "before_sha256": null,
-      "sha256": "bab91297961e7806db49485038bbcfdb592bf4c4125c978cabfb7e5ea307aa45"
+      "sha256": "03aed8ab07a555fa66a5a1fcba9560829f660b09940bdb130a2db0adbebf9bfe"
     },
     {
       "path": "src/experiments/offline_ddo_research_cycle_v1.py",
       "before_sha256": null,
-      "sha256": "539940358145a1637848975741246eb17fa740617aac53ba9a555ca01305ef32"
+      "sha256": "d253ec4609138bc1e557577f7a1cbd96de73d03d65d60cf47384e846d7a169a1"
     },
     {
       "path": "src/experiments/offline_killswitch_feed_host_v1.py",
@@ -8409,7 +8409,7 @@
     {
       "path": "tests/learning/test_offline_test_intake_v1.py",
       "before_sha256": null,
-      "sha256": "745359ba63f2cf368235b849bcef6c6351a01e99d2ef104628afe010d746db2a"
+      "sha256": "71c9aa8decfffd9bc43f8c6e32e40c6ae84974524f169d8710181a99f98ac6db"
     },
     {
       "path": "tests/learning/test_outcome_evidence_provenance_closure_v1.py",

@@ -160,12 +160,36 @@ Für vorhandene I17-Belege gibt es vorgelagerte Offline-Aufrufe. `run_i17_shadow
 
 The [campaign command](../../../scripts/ops/run_recurrent_offline_research_v1.py)
 performs one bounded tick. The cost grid and research data remain offline.
-Each tick discovers finalized Paper archives and completed I17
-follow-ups, checks their original evidence, and handles up to the configured
-number of jobs. Each admitted learning digest gets one durable job and one
-completion record. A retry uses the original paths, exact dataset and
-configuration hashes, profile, original logical phase clocks, and selected
-history. Blocked sources get a retry time.
+Each tick discovers finalized Paper archives, completed I17 follow-ups
+or entries in the selected Testnet slot. A mixed scan interleaves Paper
+and Shadow. Inside the workspace lease the reader records the last source
+digest atomically in `archive-cursors`, separately for the mixed scan and
+each slot scope. The next tick resumes after that source, wrapping once.
+If the source disappeared, scanning starts at the beginning. A waiting,
+incomplete or blocked attempt consumes one budget unit and advances the
+cursor. A pending retry or a verified completion consumes none. For a stable
+set of N sources and a positive budget, each continuously eligible source
+gets a turn within N completed ticks, including across process restarts.
+
+An injected clock must include a time zone. Before taking a history snapshot,
+assigning logical phase times or computing retry deadlines, the reader converts
+the instant to UTC. The cutoff includes completions at that instant. Equal
+instants sort by learning digest. The reader and the native research cycle
+check the same phase order and dataset times before the first job is stored.
+Retries retain the original input paths, dataset, configuration, code revision,
+logical phase times and history.
+
+An older job with a nonzero offset can have been frozen before its first
+research phase was rejected. Only the exact old phase sequence with matching
+source and dataset and no existing execution directory qualifies for a
+correction. The original job stays immutable. The reader reconstructs the
+cutoff from the first logical phase minus one microsecond, selects history
+and known returns as of that instant, and persists one correction under
+`utc-recovery` with the original job digest and current code revision. A
+retry reuses that correction. The completion binds its digest and the cold
+reader checks both records. Existing valid jobs and completed experiments
+keep their original provenance checks. An evaluation bound to a different
+source generation remains subject to its own validation.
 
 The campaign file is local JSON. Set absolute canonical paths for `state`,
 `paper_runs`, `shadow_runs`, and `shadow_follow_ups`. Set positive
