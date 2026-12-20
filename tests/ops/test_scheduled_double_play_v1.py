@@ -1369,3 +1369,67 @@ def test_missing_turn_evidence_is_bound_through_completion(tmp_path, monkeypatch
         assert path.read_bytes() == data
     assert result["status"] == "UNAVAILABLE" and not done
     assert poll()["status"] == "UNAVAILABLE" and not done
+
+
+@pytest.mark.parametrize("session", ["scheduled-2-s2", "scheduled-5-s5"])
+@pytest.mark.parametrize("binding", [False, True])
+def test_economics_survives_final_paper_check(tmp_path, monkeypatch, session, binding):
+    s = _witnessed_series(tmp_path, monkeypatch)
+    _, run, poll, _, progress, done = _paper_poll(s, tmp_path, monkeypatch)
+    bridge = study.bridge
+    path = bridge._binding_path(s.store, session) if binding else s.store / session / bridge.NAME
+    check = bridge.check_snapshot
+
+    def interrupt(snapshot, reason):
+        if done and reason == "TURN_RECEIPT_CHANGED" and path.exists():
+            path.unlink()
+        check(snapshot, reason)
+
+    monkeypatch.setattr(bridge, "check_snapshot", interrupt)
+    for _ in range(2):
+        row = poll()
+        assert not path.exists() and not done
+        assert row["economics_study"]["status"] == "UNAVAILABLE"
+        assert "double_play_study" not in row
+        assert "5" not in progress[run.id]
+        assert run.session(5) in progress[run.id]["receipts"]
+
+
+@pytest.mark.parametrize("change", ["loss", "replace", "transient"])
+def test_run_snapshot_covers_the_last_file_scan(tmp_path, monkeypatch, change):
+    s = _witnessed_series(tmp_path, monkeypatch)
+    a, run, _, _, progress, done = _paper_poll(s, tmp_path, monkeypatch)
+    check = study.bridge.check_snapshot
+    path = s.directory / s.turn.READ
+    before = path.read_bytes()
+    checks = []
+
+    def interrupt(snapshot, reason):
+        check(snapshot, reason)
+        if reason == "RUN_RECEIPT_CHANGED" and not checks:
+            assert path in snapshot and s.store / run.session(5) / study.bridge.NAME in snapshot
+            assert s.store / "scheduled-2-s2" / study.bridge.NAME in snapshot
+            checks.append(reason)
+            if change == "transient":
+                raise ValueError(reason)
+            path.unlink()
+            if change == "replace":
+                path.write_bytes(before)
+
+    monkeypatch.setattr(study.bridge, "check_snapshot", interrupt)
+
+    def poll():
+        return a.poll(run.sha, research=True, completed=done, progress=progress)["runs"][run.id]
+
+    result = poll()
+    assert checks and not done and run.session(5) in progress[run.id]["receipts"]
+    if change == "transient":
+        assert result == dict(status="BLOCKED", reason="RUN_RECEIPT_CHANGED")
+        assert poll()["5"][0]["double_play_study"]["turn_decision"]["status"] == "CONSUMED"
+        assert done == {run.id} and not progress
+    else:
+        for report in (result, poll()):
+            row = report["5"][0]
+            assert row["economics_study"]["status"] == "OFFLINE_VERIFIED"
+            assert row["double_play_study"]["status"] == "UNAVAILABLE"
+        assert not done and "5" not in progress[run.id]

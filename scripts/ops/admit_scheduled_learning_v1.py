@@ -781,22 +781,85 @@ def _late_shadow_reviews(revision, run_id):
             yield str(slot), [dict(status="UNAVAILABLE", reason=host.reason(exc))]
 
 
+def _completion_files(slots, partial):
+    # Use only the active sessions. A retry can still hold receipts for an
+    # earlier selection. Shared history must have one identity across slots.
+    files = {}
+    for key, rows in slots.items():
+        if rows[0].get("economics_study", {}).get("status") != "OFFLINE_VERIFIED":
+            continue
+        binding, _ = partial[key]
+        receipt = partial["receipts"][binding[0].session(int(key))]
+        for kind in ("economics", "paper") if key in ("2", "5") else ("economics",):
+            for path, identity in receipt.get(kind, {}).items():
+                require(files.setdefault(path, identity) == identity, "STUDY_RECEIPT_CONFLICT")
+    return files
+
+
+def _completion_directories(files):
+    # Also detect unlinks and replacements behind the final file scan.
+    stamps = {}
+    for parent in {path.parent for path in files}:
+        try:
+            info = parent.lstat()
+        except FileNotFoundError:
+            # The directory of an absent optional read can itself be absent.
+            stamps[parent] = None
+        else:
+            stamps[parent] = info.st_dev, info.st_ino, info.st_ctime_ns
+    return stamps, STORE.lstat(), STORE.parent.lstat()
+
+
+def _check_completion_directories(files, before):
+    # A store move changes both clocks. A new session changes only the
+    # store clock, as in the publication check for a frozen prior rule.
+    sessions, store, anchor = before
+    current, root, parent = _completion_directories(files)
+    require(
+        current == sessions
+        and os.path.samestat(store, root)
+        and os.path.samestat(anchor, parent)
+        and (store.st_ctime_ns == root.st_ctime_ns or anchor.st_ctime_ns == parent.st_ctime_ns),
+        "RUN_RECEIPT_CHANGED",
+    )
+
+
+def _verify_slots(slots, partial):
+    valid = True
+    for key, rows in slots.items():
+        if key in partial:
+            binding, _ = partial[key]
+            if not _verify_study(binding[0], key, rows, partial["receipts"]):
+                partial.pop(key)
+                valid = False
+    return valid
+
+
 def _confirm_completion(completed, run_id, slots, partial):
-    # This poll alone owns the process-local marker. Keep it only if the
-    # original publications survived every sibling check and the update.
+    from scripts.ops import scheduled_learning_economics_v1 as economics
+
+    files = _completion_files(slots, partial)
+    directories = _completion_directories(files) if files else None
     confirmed = False
     try:
         completed.add(run_id)
-        invalid = []
-        for key, rows in slots.items():
-            if key in partial:
-                binding, _ = partial[key]
-                if not _verify_study(binding[0], key, rows, partial["receipts"]):
-                    invalid.append(key)
-        for key in invalid:
-            partial.pop(key)
-        confirmed = not invalid
-        return confirmed
+
+        # The marker is provisional. Establish one common verification
+        # point after all semantic reads, including the last Paper check.
+        if not _verify_slots(slots, partial):
+            return False
+        if files:
+            try:
+                economics.check_snapshot(files, "RUN_RECEIPT_CHANGED")
+                _check_completion_directories(files, directories)
+            except Exception:
+                # Attribute persistent losses to their owners. A transient
+                # mismatch also fails this poll, even if a reread now passes.
+                if _verify_slots(slots, partial):
+                    raise
+                return False
+        confirmed = True
+        return True
     finally:
         if not confirmed:
             completed.discard(run_id)
@@ -829,14 +892,9 @@ def poll(revision, *, completed=None, research=False, progress=None):
                 if not research:
                     completed.add(run_id)
                     continue
-                valid = True
-                for key, rows in slots.items():
-                    if key in partial:
-                        binding, _ = partial[key]
-                        if not _verify_study(binding[0], key, rows, partial["receipts"]):
-                            partial.pop(key)
-                            valid = False
-                if valid and _confirm_completion(completed, run_id, slots, partial):
+                if _verify_slots(slots, partial) and _confirm_completion(
+                    completed, run_id, slots, partial
+                ):
                     if progress is not None:
                         progress.pop(run_id)
         except Exception as exc:

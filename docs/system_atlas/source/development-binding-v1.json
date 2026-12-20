@@ -1974,7 +1974,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "e4ff2b429da57f05eba8d2909d1900ec18261f67f7a7ead509a038e66019757b"
+      "sha256": "d83e50baed9b4587145260d85ddf284b6101dcaf04d3cf98606ce6dbc5379801"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2459,7 +2459,7 @@
     {
       "path": "scripts/ops/admit_scheduled_learning_v1.py",
       "before_sha256": null,
-      "sha256": "232d46f0557a8cf32d3f6d4b8e39c5c3e2b3fb95044648c021409877e489dad2"
+      "sha256": "7754518ac7819cd8c4f45b8c31347d10c5070a3796fc57c8ab5e3e5d62e7b8d2"
     },
     {
       "path": "scripts/ops/admit_slot_economics_v1.py",
@@ -10259,7 +10259,7 @@
     {
       "path": "tests/ops/test_scheduled_double_play_v1.py",
       "before_sha256": null,
-      "sha256": "b7eb1dcf831d430ecd4f7060ef1a23dd22607c5c145b5a93014e0dd59dad481b"
+      "sha256": "4ef459a63a1622368f18520f74b00698c34c6c155c4b55ddee2f5534b0b3af2e"
     },
     {
       "path": "tests/ops/test_scheduled_funding_source_v1.py",
@@ -10279,7 +10279,7 @@
     {
       "path": "tests/ops/test_scheduled_learning_economics_v1.py",
       "before_sha256": null,
-      "sha256": "c57fe08ebb6fb169708622e395c0843ef53d782ab7b7de028829ee7e8488b9a5"
+      "sha256": "07f8a9f8b62b3a1d66efba59da7f0943ed4cb36dedf8497fa8a55ced9bf77b72"
     },
     {
       "path": "tests/ops/test_scheduled_learning_research_v1.py",

@@ -4458,7 +4458,7 @@
         "scripts/__init__.py": null,
         "scripts/check_live_readiness.py": "0ed6ac30e1f1540e1d8273ccc979bfdde4f6f7fc0e5e05921cf90e01d608d17a",
         "scripts/ops/__init__.py": null,
-        "scripts/ops/admit_scheduled_learning_v1.py": "232d46f0557a8cf32d3f6d4b8e39c5c3e2b3fb95044648c021409877e489dad2",
+        "scripts/ops/admit_scheduled_learning_v1.py": "7754518ac7819cd8c4f45b8c31347d10c5070a3796fc57c8ab5e3e5d62e7b8d2",
         "scripts/ops/admit_slot_economics_v1.py": "7530683369cf60bad4f78b286b6d13153e066163ca91045e26d545128ef57df6",
         "scripts/ops/btc_demo_bounded_learning_source_v1.py": "51791c9ef73da18d2201343180b5bcb18442cdbc1695275b32a4223dc964e958",
         "scripts/ops/btc_demo_entry_learning_handoff_v1.py": "5f0ac4dc92b472b1c4aa29da195cc016d6bfb58bf12a0787db1c84900a592a0a",
