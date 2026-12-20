@@ -1724,7 +1724,8 @@ def test_original_ddo_and_market_reads_stay_bound_after_open(tmp_path, monkeypat
 
 
 @pytest.mark.parametrize("when", ["completion", "skip", "offer", "witness", "save", "unrelated"])
-def test_market_result_set_survives_confirmation_and_model_use(tmp_path, monkeypatch, when):
+@pytest.mark.parametrize("collection", ["public", "slot2-ddo/cycles", "reversals"])
+def test_source_set_survives_confirmation_and_model_use(tmp_path, monkeypatch, when, collection):
     from scripts.ops import scheduled_double_play_source_v1 as source
 
     s = (
@@ -1732,23 +1733,33 @@ def test_market_result_set_survives_confirmation_and_model_use(tmp_path, monkeyp
         if when in ("completion", "skip")
         else _series_fixture(tmp_path, monkeypatch)
     )
-    public = s.handoff.root.parent / "scheduled-2-s2/public"
-    original = public / "one/result.json"
+    root = s.handoff.root.parent / "scheduled-2-s2"
+    public = root / collection
+    market = collection == "public"
+    status = root / "slot2-ddo/status.json"
+    status.parent.mkdir(parents=True, exist_ok=True)
+    status.write_bytes(b"{}")
+    original = public / ("one/result.json" if market else "one.json")
     original.parent.mkdir(parents=True)
     original.write_text('{"status":"FIRST_FILL_BOOKED"}')
-    extra = public / "two"
-    extra.mkdir()
+    extra = public / "two" if market else public
+    if market:
+        extra.mkdir()
     capture = study.capture
 
     def read(root, packet, **kwargs):
-        source._index(public.parent)
+        if market:
+            source._index(public.parent)
+        else:
+            source.source._read(status)
+            source.source._read(original)
         return capture(root, packet, **kwargs)
 
     def add():
         if when == "unrelated":
             (extra / "note.txt").write_text("ok")
         else:
-            (extra / "result.json").write_bytes(original.read_bytes())
+            (extra / ("result.json" if market else "two.json")).write_bytes(original.read_bytes())
 
     monkeypatch.setattr(study, "capture", read)
     if when in ("completion", "skip"):
@@ -1913,4 +1924,30 @@ def test_market_insertion_behind_last_scan(tmp_path, monkeypatch, new_child):
     with ExitStack() as stack:
         changed = turn.watch_files(files, stack, turn.source_directories(files, tmp_path))
         monkeypatch.setattr(turn, "check_market_results", insert)
+        assert changed()
+
+
+@pytest.mark.parametrize("folder", ["slot2-ddo/cycles", "slot5-ddo/cycles", "reversals"])
+def test_ddo_insertion_after_final_scan(tmp_path, monkeypatch, folder):
+    from contextlib import ExitStack
+
+    turn = study.turn
+    directory = tmp_path / folder
+    directory.mkdir(parents=True)
+    first = directory / "one.json"
+    first.write_bytes(b"{}")
+    files = {first: turn.file_identity(first)}
+    status = tmp_path / "slot2-ddo/status.json"
+    status.parent.mkdir(exist_ok=True)
+    status.write_bytes(b"{}")
+    files[status] = turn.file_identity(status)
+    original = turn.check_ddo_results
+
+    def insert(*args):
+        original(*args)
+        (directory / "two.json").write_bytes(first.read_bytes())
+
+    with ExitStack() as stack:
+        changed = turn.watch_files(files, stack, turn.source_directories(files, tmp_path))
+        monkeypatch.setattr(turn, "check_ddo_results", insert)
         assert changed()

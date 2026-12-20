@@ -23,6 +23,8 @@ from src.experiments.scheduled_learning_continuation_v1 import (
     original_source,
 )
 from src.ops.bounded_peaktrade_system_composition_v1.scheduled_turn_observer_v1 import (
+    _ddo_groups,
+    check_ddo_results,
     check_market_results,
     file_identity,
     require_publication,
@@ -70,6 +72,18 @@ def _paths(base, store, approval):
     )
 
 
+def _identity(run, slot):
+    return dict(
+        branch_id=b.BRANCH,
+        contract_version=5 if slot in (1, 4) else 4,
+        run=run.identity(),
+        slot=slot,
+        session=run.session(slot),
+        purpose=b.ROLES[slot],
+        surface=b.SURFACES[slot],
+    )
+
+
 def _projection(run, slot):
     """Replay the B owner against the same immutable originals, with no capital child."""
     b._require_budget()
@@ -79,15 +93,7 @@ def _projection(run, slot):
     case = b._collect(run, slot, jobs[slot], deadline, now)
     require("packet" in case, "STUDY_SOURCE_NOT_READY")
     packet = case["packet"]
-    expected = dict(
-        branch_id=b.BRANCH,
-        contract_version=5 if slot in (1, 4) else 4,
-        run=run.identity(),
-        slot=slot,
-        session=run.session(slot),
-        purpose=b.ROLES[slot],
-        surface=b.SURFACES[slot],
-    )
+    expected = _identity(run, slot)
     require(
         packet["identity"] == expected
         and case["key"] == b.digest(expected)
@@ -110,7 +116,9 @@ def _projection(run, slot):
         require(
             receipt["receipt_digest"]
             == b.digest({k: v for k, v in receipt.items() if k != "receipt_digest"})
+            and b.digest(receipt["packet"]) == receipt["content_digest"] == case["content_digest"]
             and all(receipt[k] == v for k, v in case.items())
+            and type(receipt["first_attempt_seen"]) is int
             and 1 <= receipt["first_attempt_seen"] <= run.attempt
             and packet["returned_at"] <= receipt["known_at_unix"] <= b.time.time(),
             "STUDY_B_CONFLICT",
@@ -272,16 +280,78 @@ def _published_history(store, run, slot, cutoff):
     return ordered
 
 
+def _retry_path(store, session):
+    # Neither the original study nor its binding directory can be touched:
+    # their publication clocks are part of the pre-decision proof.
+    return store / (".b-retry-" + session) / BINDING
+
+
+def _retry_evidence(store, run, record, *, verified=None):
+    """Only a checked scheduler retry may attest to a later first B publication."""
+    batch = record["batch"]
+    slot = batch["slot"]
+    session = run.session(slot)
+    path = _retry_path(store, session)
+    require(path.resolve() == path, "STUDY_REDIRECT")
+    exists = path.exists()
+    require(exists or not path.parent.exists(), "STUDY_B_CONFLICT")
+    if not exists and (verified is None or run.attempt == batch["attempt"]):
+        return run
+    key = b.digest(_identity(run, slot))
+    source = b.STORE / session / (key + ".json")
+    if verified is not None and verified.get(source) is None:
+        require(not exists, "STUDY_B_CONFLICT")
+        return run
+    receipt = b.source._read(source)
+    first = receipt["first_attempt_seen"]
+    if not exists and first <= batch["attempt"]:
+        return run
+    require(
+        not run.manual
+        and type(first) is int
+        and batch["attempt"] < first
+        and (verified is None or first <= run.attempt)
+        and key == receipt["key"]
+        and receipt["content_digest"] == batch["b_projection"],
+        "STUDY_B_CONFLICT",
+    )
+    # The current projection has already verified the full receipt. Record
+    # only corroboration, never new model inputs or a new training cutoff.
+    body = dict(
+        schema="scheduled_b_retry.v1",
+        study=digest_v1(record),
+        key=key,
+        first_attempt_seen=first,
+        known_at_unix=receipt["known_at_unix"],
+        receipt=b.digest(receipt),
+    )
+    if not exists:
+        require_nonlive_write_paths_v1(path)
+        publish_v1(
+            path, body, before_link=lambda: check_snapshot(verified, "STUDY_RECEIPT_CHANGED")
+        )
+    proof = _read(original_source(path))
+    require(digest_v1(proof) == digest_v1(body), "STUDY_B_CONFLICT")
+    return Run(run.id, run.sha, run.created, max(first, run.attempt))
+
+
+def replay_batch(store, run, record):
+    batch = record["batch"]
+    require(type(batch["attempt"]) is int and 1 <= batch["attempt"] <= run.attempt, "STUDY_ATTEMPT")
+    verified = _retry_evidence(store, run, record)
+    replayed = _batch(store, verified, batch["slot"], batch["keys"])
+    # The retry can validate the receipt but cannot rewrite the frozen case.
+    return verified, dict(replayed, attempt=batch["attempt"])
+
+
 def _history(store, run, slot, cutoff):
     prior = _published_history(store, run, slot, cutoff)
     for item in prior:
         batch = item["batch"]
         rid = int(batch["session"].split("-")[1])
         origin = Run(rid, run.sha, batch["created"], batch["attempt"])
-        require(
-            batch == _batch(store, origin, batch["slot"], batch["keys"]),
-            "STUDY_HISTORY_CHANGED",
-        )
+        _, replayed = replay_batch(store, origin, item)
+        require(digest_v1(batch) == digest_v1(replayed), "STUDY_HISTORY_CHANGED")
     return prior
 
 
@@ -365,6 +435,7 @@ def check_snapshot(snapshot, reason):
     present = {path: info for path, info in snapshot.items() if info is not None}
     require(file_snapshot(present) == present, reason)
     check_market_results(present, reason)
+    check_ddo_results(_ddo_groups(present), reason)
     # A missing read or witness is itself an input to a diagnostic verdict.
     # Only ENOENT counts as absence. A dangling symlink is a change too.
     for path in snapshot.keys() - present.keys():
@@ -390,6 +461,17 @@ def replay_snapshot(snapshot, reason):
             expected.update(file_snapshot([path]))
     check_snapshot(expected, reason)
     return expected
+
+
+def require_replay(store, previous, expected, actual, reason):
+    # A previously absent B receipt can bring its independently verified
+    # retry evidence with it. Never rebind an already observed publication.
+    for source, identity in previous.items():
+        if identity is None and source.parent.parent == b.STORE and expected[source] is not None:
+            pin = _retry_path(store, source.parent.name)
+            if pin in actual and pin not in previous:
+                expected.update(file_snapshot([pin]))
+    require(expected == actual, reason)
 
 
 def verify_receipt(store, run, slot, digest, *, completion=None):
@@ -489,7 +571,12 @@ def supplement(base, store, approval, run, slot, report, results, receipt=None):
             )
         verified = {}
         verify_receipt(store, run, slot, digest_v1(record), completion=verified)
-        require(expected is None or expected == originals, "STUDY_RECEIPT_CHANGED")
+        if existing:
+            _retry_evidence(store, run, record, verified=originals)
+        if expected is not None:
+            require_replay(
+                store, receipt["originals"], expected, originals, "STUDY_RECEIPT_CHANGED"
+            )
     if receipt is not None:
         if originals:
             verified["originals"] = originals

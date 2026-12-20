@@ -665,6 +665,17 @@ def test_late_b_requires_replay_and_remains_bound(branch, monkeypatch, pending):
     study = s.a / s.run.session(4) / "economics-study-v1.json"
     frozen = study.read_bytes()
     pending = False
+    changed = json.loads(original)
+    changed["packet"]["identity"]["slot"] = 4.0
+    changed["receipt_digest"] = b.digest(
+        {k: v for k, v in changed.items() if k != "receipt_digest"}
+    )
+    assert changed["packet"] == json.loads(original)["packet"]
+    assert b.digest(changed["packet"]) != changed["content_digest"]
+    save(receipt, changed)
+    for _ in range(2):
+        assert poll()[s.run.id]["4"][0]["economics_study"]["status"] == "UNAVAILABLE"
+        assert not done
     receipt.write_bytes(b"{}")
     for _ in range(2):
         assert poll()[s.run.id]["4"][0]["economics_study"]["status"] == "UNAVAILABLE"
@@ -677,3 +688,74 @@ def test_late_b_requires_replay_and_remains_bound(branch, monkeypatch, pending):
     receipt.unlink()
     assert poll()[s.run.id]["4"][0]["economics_study"]["status"] == "UNAVAILABLE"
     assert not done
+
+
+@pytest.mark.parametrize("series", ["five"], indirect=True)
+def test_retry_corroborates_frozen_studies_without_rewriting_history(branch, monkeypatch):
+    from scripts.ops import scheduled_double_play_study_v1 as paper
+    from scripts.ops import scheduled_learning_economics_v1 as econ
+
+    s = branch
+    _, receipts = setup_sources(s, monkeypatch)
+    s.clock.now = a._stamp(report(s)["1"]["measurement_end"]) + 30
+    save(s.folder / "status.json", dict(state="POLL_OK", revision=REV, utc=utc(s.clock.now)))
+    a.poll(REV)
+    setup_downstream(s, monkeypatch, receipts)
+    initial = a.poll(REV, research=True)["runs"][s.run.id]
+    slots = (1, 2, 4, 5)
+    frozen = {i: econ._bound_study(s.a, s.run.session(i)) for i in slots}
+    assert not list(b.STORE.glob("scheduled-*/*.json"))
+    cached = {}
+    for slot in slots:
+        key = str(slot)
+        cached[slot] = {}
+        econ.supplement(a.BASE, s.a, GO, s.run, slot, report(s)[key], initial[key], cached[slot])
+    s.data["run_attempt"] = 2
+    sources = run(s)
+    latest = a.checked_run(s.run.id, REV)
+    assert latest.attempt == 2
+
+    class Joined(Exception):
+        pass
+
+    def stop(*args):
+        raise Joined
+
+    monkeypatch.setattr(paper, "_join", stop)
+    cutoff = int(econ.time.time()) + 10
+    later = econ.Run(latest.id + 1, REV, cutoff, 1)
+    for slot in slots:
+        key = str(slot)
+        batch = frozen[slot]["batch"]
+        assert batch["attempt"] == 1 and sources[key]["digest"] == batch["b_projection"]
+        with pytest.raises(ValueError, match="STUDY_B_CONFLICT"):
+            econ._projection(s.run, slot)
+        if slot in (2, 5):
+            with pytest.raises(Joined):
+                paper._batch(s.folder, s.a, latest, slot)
+        receipt = cached[slot]
+        for _ in range(2):
+            econ.supplement(a.BASE, s.a, GO, latest, slot, report(s)[key], initial[key], receipt)
+        session = latest.session(slot)
+        assert econ._bound_study(s.a, session) == frozen[slot]
+        pin = econ._retry_path(s.a, session)
+        assert pin in receipt["originals"] and econ._read(pin)["first_attempt_seen"] == 2
+        assert econ._history(s.a, later, slot, cutoff) == [frozen[1 if slot in (1, 4) else 2]]
+        if slot in (2, 5):
+            with pytest.raises(Joined):
+                paper._batch(s.folder, s.a, s.run, slot)
+    proof = econ._retry_path(s.a, latest.session(2))
+    source = b.STORE / latest.session(2) / (sources["2"]["key"] + ".json")
+    raw = source.read_bytes()
+    altered = json.loads(raw)
+    altered["first_attempt_seen"] = 3
+    altered["receipt_digest"] = b.digest(
+        {k: v for k, v in altered.items() if k != "receipt_digest"}
+    )
+    save(source, altered)
+    with pytest.raises(ValueError, match="STUDY_B_CONFLICT"):
+        econ._history(s.a, later, 5, cutoff)
+    source.write_bytes(raw)
+    proof.unlink()
+    with pytest.raises(ValueError, match="STUDY_B_CONFLICT"):
+        econ._history(s.a, later, 5, cutoff)

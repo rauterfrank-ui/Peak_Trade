@@ -40,10 +40,8 @@ def _batch(base, store, run, slot):
         "TURN_ADMISSION",
     )
     bridge.require_history(store, run, slot, original, "TURN_A_HISTORY")
-    replay = Run(run.id, run.sha, run.created, a["attempt"])
-    require(
-        digest_v1(a) == digest_v1(bridge._batch(store, replay, slot, a["keys"])), "TURN_A_CHANGED"
-    )
+    replay, replayed = bridge.replay_batch(store, run, original)
+    require(digest_v1(a) == digest_v1(replayed), "TURN_A_CHANGED")
     projection = bridge._projection(replay, slot)
     p = projection["packet"]
     require(projection["content_digest"] == a["b_projection"], "TURN_B_CHANGED")
@@ -386,7 +384,10 @@ def supplement(base, store, approval, run, slot, admission=None, completion=None
             files.update(bridge.file_snapshot([output]))
             _require_packet(output, body, "TURN_NET_READBACK")
             check_study()
-        require(expected is None or expected == files, "TURN_RECEIPT_CHANGED")
+        if expected is not None:
+            bridge.require_replay(
+                store, completion["paper"], expected, files, "TURN_RECEIPT_CHANGED"
+            )
     if completion is not None:
         completion["paper"] = files
     return dict(
