@@ -26,6 +26,7 @@ from src.ops.bounded_peaktrade_system_composition_v1.xperp_paper_episode_outcome
 )
 from src.ops.opening_funding_ws_v1 import restore_receipt
 from src.ops.p5_productive_layered_core_authority_seam_v1.occupied_mark_state_v1 import (
+    SNAPSHOT_FILENAME,
     read_occupied_scope_mark_snapshot_v1,
     _snapshot_digest,
 )
@@ -71,7 +72,7 @@ def _initial(archive, folder, last, count, cache):
     # The first recorded DDO digest must authenticate the reconstructed parent.
     original = archive.read("opening-plan.json")
     receipt = source._read(folder / "receipts.json")["mark-candles"]
-    raw = source._regular(folder / "mark-candles.json").read_bytes()
+    raw = source._input(folder / "mark-candles.json").read_bytes()
     require(
         sha256(raw).hexdigest()
         == receipt["body_sha256"]
@@ -167,7 +168,7 @@ def _archived_market(archive, policy, folder):
             name in queries,
             "TURN_QUERY",
         )
-        raw = source._regular(folder / (name + ".json")).read_bytes()
+        raw = source._input(folder / (name + ".json")).read_bytes()
         require(sha256(raw).hexdigest() == meta["body_sha256"], "TURN_RECEIPT")
         observations[name] = restore_receipt(
             name, {k: v for k, v in meta.items() if k != "file"}, raw
@@ -197,7 +198,7 @@ def _archived_market(archive, policy, folder):
         )
         parent = archive.root / "public" / key
         meta = source._read(parent / "receipts.json")["funding"]
-        raw = source._regular(parent / "funding.json").read_bytes()
+        raw = source._input(parent / "funding.json").read_bytes()
         require(sha256(raw).hexdigest() == meta["body_sha256"], "TURN_FUNDING_HASH")
         receipt = restore_receipt("funding", {k: v for k, v in meta.items() if k != "file"}, raw)
         owner = Slot5FundingSelection if archive.slot.lane_id == "LANE_5" else FundingSelection
@@ -395,10 +396,11 @@ def capture(root, packet, *, switches_out=None):
     paths = sorted((handoff.directory / "cycles").glob("*.json"))
     require(len(paths) == len(decisions) == status["packets"], "TURN_COVERAGE")
     cache = {}
+    source._input(handoff.ledger_path.parent / SNAPSHOT_FILENAME)
     last = read_occupied_scope_mark_snapshot_v1(handoff.ledger_path.parent)
     state = _initial(archive, opening, last, len(paths), cache)
     for path in paths:
-        packet = handoff._read_packet(source._regular(path), context)
+        packet = handoff._read_packet(source._input(path), context)
         b = packet["batch"]
         handoff._check_booking(b, bookings)
         handoff._validate_rows(b)

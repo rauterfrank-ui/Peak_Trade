@@ -29,7 +29,7 @@ from tests.ops.test_admit_scheduled_learning_v1 import _decision, _snapshot, bui
 pytestmark = pytest.mark.usefixtures("n1_path_reservation")
 
 
-def downstream(s, mp, receipts, overlap=None):
+def setup_downstream(s, mp, receipts, overlap=None):
     from tests.ops.test_scheduled_learning_research_v1 import (
         research,
         native_research_fixture,
@@ -93,6 +93,11 @@ def downstream(s, mp, receipts, overlap=None):
         (p.parent / "o4").mkdir(exist_ok=True)
         for name in ("binding.json", "outcome.json"):
             (p.parent / name).write_text("controlled archive")
+    return wide
+
+
+def downstream(s, mp, receipts, overlap=None):
+    wide = setup_downstream(s, mp, receipts, overlap)
     results = a.poll(REV, research=True)["runs"][s.run.id]
     if "3" in results:
         assert results.pop("3") == [report(s)["3"]]
@@ -145,11 +150,20 @@ def archives(s, mp):
         )
     data = closed(s, mp)
     for root, episodes in data.items():
+        # The synthetic episode reader has no archive writer. Seal its actual
+        # input files so the projection can bind the same inventory on replay.
+        manifest = root / "MANIFEST.sha256"
+        manifest.write_text(
+            "".join(
+                f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n"
+                for path in sorted(root.glob("*.json"))
+            )
+        )
         for key in list(episodes):
             m = episodes.pop(key)
             eid = "simulated-accounting:" + b.digest([root.name, key])
             m["observed_at_utc"] = m["observed_at_utc"].replace("+00:00", "Z")
-            m["archive_manifest_sha256"] = "b" * 64
+            m["archive_manifest_sha256"] = hashlib.sha256(manifest.read_bytes()).hexdigest()
             m.update(episode_id=eid, source_tree_sha256="a" * 64)
             for f in m["fill_bindings"]:
                 f["decision_id"] = "dec-chain-000" + f["decision_id"][-1]
@@ -586,3 +600,80 @@ def test_b_failure_during_a_admission(branch, monkeypatch, fault):
         future.result(timeout=12)
     assert observed == baseline and hashes(s.folder) == before
     assert {p.parent.name: a.read_v1(p) for p in s.a.rglob("admitted.json")} == expected
+
+
+@pytest.mark.parametrize("series", ["five"], indirect=True)
+def test_projection_binds_selection_and_optional_b_receipt(branch, monkeypatch):
+    from scripts.ops import scheduled_learning_economics_v1 as economics
+
+    s = branch
+    setup_sources(s, monkeypatch)
+    sources = run(s)
+    generation = s.folder / "inputs" / str(s.run.id) / "generation.json"
+    receipt = b.STORE / s.run.session(4) / (sources["4"]["key"] + ".json")
+    with economics.original_inputs("CHANGED") as files:
+        economics._projection(s.run, 4)
+    assert generation in files and receipt in files
+    assert any(p.name == "market-capture.json" for p in files)
+    data = receipt.read_bytes()
+    receipt.unlink()
+    with pytest.raises(ValueError):
+        economics.check_snapshot(files, "CHANGED")
+    with economics.original_inputs("CHANGED") as missing:
+        economics._projection(s.run, 4)
+    assert missing[receipt] is None
+    receipt.write_bytes(data)
+    with pytest.raises(ValueError, match="CHANGED"):
+        economics.check_snapshot(missing, "CHANGED")
+
+
+@pytest.mark.parametrize("series", ["five"], indirect=True)
+@pytest.mark.parametrize("pending", [True, False])
+def test_late_b_requires_replay_and_remains_bound(branch, monkeypatch, pending):
+    from scripts.ops import scheduled_rejection_feedback_v1 as rejection
+
+    s = branch
+    _, receipts = setup_sources(s, monkeypatch)
+    s.clock.now = a._stamp(report(s)["1"]["measurement_end"]) + 30
+    save(s.folder / "status.json", dict(state="POLL_OK", revision=REV, utc=utc(s.clock.now)))
+    a.poll(REV)
+    sources = run(s)
+    setup_downstream(s, monkeypatch, receipts)
+    prepare = a.review.prepare
+
+    def isolate(*args, **kwargs):
+        data = prepare(*args, **kwargs)
+        if "slots" in data:
+            for key in ("1", "2", "5"):
+                data["slots"][key] = dict(status="NOT_REQUESTED")
+            data["slots"]["3"] = dict(status="QUEUED" if pending else "TESTNET_DIAGNOSTIC")
+        return data
+
+    monkeypatch.setattr(a.review, "prepare", isolate)
+    monkeypatch.setattr(rejection, "supplement", lambda *args: None)
+    monkeypatch.setattr(a, "_shadow_reviews", lambda *args: None)
+    done, progress = set(), {}
+
+    def poll():
+        return a.poll(REV, research=True, completed=done, progress=progress)["runs"]
+
+    receipt = b.STORE / s.run.session(4) / (sources["4"]["key"] + ".json")
+    original = receipt.read_bytes()
+    receipt.unlink()
+    assert poll()[s.run.id]["4"][0]["economics_study"]["status"] == "OFFLINE_VERIFIED"
+    assert bool(done) != pending
+    study = s.a / s.run.session(4) / "economics-study-v1.json"
+    frozen = study.read_bytes()
+    pending = False
+    receipt.write_bytes(b"{}")
+    for _ in range(2):
+        assert poll()[s.run.id]["4"][0]["economics_study"]["status"] == "UNAVAILABLE"
+        assert not done
+    receipt.unlink()
+    assert run(s)["4"]["digest"] == sources["4"]["digest"]
+    assert receipt.read_bytes() == original
+    assert poll()[s.run.id]["4"][0]["economics_study"]["status"] == "OFFLINE_VERIFIED"
+    assert done == {s.run.id} and not poll() and study.read_bytes() == frozen
+    receipt.unlink()
+    assert poll()[s.run.id]["4"][0]["economics_study"]["status"] == "UNAVAILABLE"
+    assert not done

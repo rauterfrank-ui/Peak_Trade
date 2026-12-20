@@ -23,6 +23,7 @@ from src.experiments.scheduled_learning_continuation_v1 import (
     original_source,
 )
 from src.ops.bounded_peaktrade_system_composition_v1.scheduled_turn_observer_v1 import (
+    check_market_results,
     file_identity,
     require_publication,
 )
@@ -99,7 +100,12 @@ def _projection(run, slot):
     )
     path = b.STORE / run.session(slot) / (case["key"] + ".json")
     require(path.resolve() == path, "STUDY_B_REDIRECT")
-    if path.exists():
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        # A later publication must be validated before reusing this verdict.
+        original_source(path, missing=True)
+    else:
         receipt = b.source._read(path)
         require(
             receipt["receipt_digest"]
@@ -344,8 +350,8 @@ def original_inputs(reason):
     # through _history and forward_test. Repeated reads must agree.
     files = {}
 
-    def record(path):
-        identity = file_identity(b.source._regular(path))
+    def record(path, *, missing=False):
+        identity = None if missing else file_identity(b.source._regular(path))
         require(files.setdefault(path, identity) == identity, reason)
 
     with observe_sources(record):
@@ -358,6 +364,7 @@ def check_snapshot(snapshot, reason):
     require(snapshot, reason)
     present = {path: info for path, info in snapshot.items() if info is not None}
     require(file_snapshot(present) == present, reason)
+    check_market_results(present, reason)
     # A missing read or witness is itself an input to a diagnostic verdict.
     # Only ENOENT counts as absence. A dangling symlink is a change too.
     for path in snapshot.keys() - present.keys():
@@ -367,6 +374,22 @@ def check_snapshot(snapshot, reason):
         except FileNotFoundError:
             continue
         raise ValueError(reason)
+
+
+def replay_snapshot(snapshot, reason):
+    # Only B permits publication after an otherwise valid projection.
+    # Stage its identity locally. It must also appear in the freshly
+    # validated projection before replacing the old absence in the cache.
+    expected = snapshot.copy()
+    for path, identity in snapshot.items():
+        if identity is None and path.parent.parent == b.STORE:
+            try:
+                path.lstat()
+            except FileNotFoundError:
+                continue
+            expected.update(file_snapshot([path]))
+    check_snapshot(expected, reason)
+    return expected
 
 
 def verify_receipt(store, run, slot, digest, *, completion=None):
@@ -414,8 +437,9 @@ def supplement(base, store, approval, run, slot, report, results, receipt=None):
                 existing is not None and previous == digest_v1(existing),
                 "STUDY_RECEIPT_CHANGED",
             )
+        expected = None
         if receipt is not None and "originals" in receipt:
-            check_snapshot(receipt["originals"], "STUDY_RECEIPT_CHANGED")
+            expected = replay_snapshot(receipt["originals"], "STUDY_RECEIPT_CHANGED")
         batch = _batch(store, run, slot, [r["review_key"] for r in items], results)
         if existing:
             # Scheduler retries do not create a new case or change the original freeze.
@@ -463,12 +487,14 @@ def supplement(base, store, approval, run, slot, report, results, receipt=None):
                 digest_v1(existing) == digest_v1(record),
                 "STUDY_REPLAY_CHANGED" if previous is not None else "RESEARCH_IMMUTABLE_CONFLICT",
             )
-        verify_receipt(store, run, slot, digest_v1(record), completion=receipt)
-        if receipt is not None and originals:
-            require(
-                receipt.setdefault("originals", originals) == originals, "STUDY_RECEIPT_CHANGED"
-            )
-            receipt["economics"].update(originals)
+        verified = {}
+        verify_receipt(store, run, slot, digest_v1(record), completion=verified)
+        require(expected is None or expected == originals, "STUDY_RECEIPT_CHANGED")
+    if receipt is not None:
+        if originals:
+            verified["originals"] = originals
+            verified["economics"].update(originals)
+        receipt.update(verified)
     summary = dict(status="OFFLINE_VERIFIED", role=record["role"], cases=len(items))
     if slot in (1, 2):
         summary["models"] = len(result["models"])

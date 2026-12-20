@@ -51,26 +51,40 @@ def test_portfolio_reference_is_exact_and_cannot_be_extended(monkeypatch):
         recovery.verify_reference(sealed(dict(saved["body"], training_allowed=True)), sealed(fresh))
 
 
-def test_checkout_paper_reader_matches_the_i55_replay_pin():
+def test_checkout_paper_reader_matches_the_i87_replay_pin():
     # Keep source drift visible in CI even without the external archive.
     reader = recovery.forecast_loop
-    assert reader.paper_source(recovery.ROOT) == reader.I55_PAPER
+    assert reader.paper_source(recovery.ROOT) == reader.I87_PAPER
+    assert reader.I87_PAPER != reader.I55_PAPER
     assert reader.I55_PAPER != reader.ORIGINAL_PAPER
-    assert recovery._plan_sources() == (reader.I62_ACCOUNTING, recovery.I85_ECONOMICS)
+    assert recovery._plan_sources() == (reader.I62_ACCOUNTING, recovery.I89_ECONOMICS)
+    assert recovery.I89_ECONOMICS != recovery.I87_ECONOMICS
+    assert recovery.I87_ECONOMICS != recovery.I85_ECONOMICS
     assert recovery.I85_ECONOMICS != recovery.I78_ECONOMICS
     assert recovery.I78_ECONOMICS != recovery.I70_ECONOMICS
 
 
-@pytest.mark.parametrize("version", ["I70_ECONOMICS", "I78_ECONOMICS", "I85_ECONOMICS"])
+@pytest.mark.parametrize(
+    "version", ["I70_ECONOMICS", "I78_ECONOMICS", "I85_ECONOMICS", "I87_ECONOMICS", "I89_ECONOMICS"]
+)
 def test_i14_requires_exact_economics_and_development_pair(monkeypatch, tmp_path, version):
     reader = recovery.forecast_loop
     # Exercise all generations even in a shallow checkout without older blobs.
-    for name in (reader.ACCOUNTING, reader.PAPER_SOURCE, recovery.ECONOMICS, *recovery.I70_DEV):
+    inputs = dict(recovery.I70_DEV)
+    current_paper = version in ("I87_ECONOMICS", "I89_ECONOMICS")
+    if current_paper:
+        inputs.update(recovery.I87_FUNDING)
+    for name in (reader.ACCOUNTING, reader.PAPER_SOURCE, recovery.ECONOMICS, *inputs):
         path = tmp_path / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes((recovery.ROOT / name).read_bytes())
     economics = tmp_path / recovery.ECONOMICS
-    if version != "I85_ECONOMICS":
+    source = tmp_path / reader.PAPER_SOURCE
+    current = source.read_bytes()
+    monkeypatch.setattr(reader, "I55_PAPER", sha256(b"I55").hexdigest())
+    if not current_paper:
+        source.write_bytes(b"I55")
+    if version != "I89_ECONOMICS":
         economics.write_bytes(version.encode())
         monkeypatch.setattr(recovery, version, sha256(economics.read_bytes()).hexdigest())
     monkeypatch.setattr(recovery, "ROOT", tmp_path)
@@ -81,8 +95,10 @@ def test_i14_requires_exact_economics_and_development_pair(monkeypatch, tmp_path
             historical=recovery.PLAN_ECONOMICS, current=getattr(recovery, version)
         ),
         reader.ACCOUNTING: dict(historical=reader.PLAN_ACCOUNTING, current=reader.I62_ACCOUNTING),
-        reader.PAPER_SOURCE: dict(historical=reader.ORIGINAL_PAPER, current=reader.I55_PAPER),
-        **recovery.I70_DEV,
+        reader.PAPER_SOURCE: dict(
+            historical=reader.ORIGINAL_PAPER, current=reader.paper_source(tmp_path)
+        ),
+        **inputs,
     }
 
     def replay(entries):
@@ -91,12 +107,17 @@ def test_i14_requires_exact_economics_and_development_pair(monkeypatch, tmp_path
         )
 
     recovery.verify_reference(old, replay(changes))
+    valid = source.read_bytes()
+    source.write_bytes(b"I55" if current_paper else current)
+    with pytest.raises(ValueError, match="I14_PAPER_SOURCE"):
+        recovery.verify_reference(old, replay(changes))
+    source.write_bytes(valid)
     other = recovery.I78_ECONOMICS if version == "I70_ECONOMICS" else recovery.I70_ECONOMICS
     wrong = dict(changes)
     wrong[recovery.ECONOMICS] = dict(changes[recovery.ECONOMICS], current=other)
     with pytest.raises(ValueError, match="I14_REFERENCE"):
         recovery.verify_reference(old, replay(wrong))
-    for name in ("pyproject.toml", "uv.lock"):
+    for name in inputs:
         wrong = dict(changes)
         wrong.pop(name)
         with pytest.raises(ValueError, match="I14_REFERENCE"):
@@ -107,7 +128,8 @@ def test_i14_requires_exact_economics_and_development_pair(monkeypatch, tmp_path
         path = tmp_path / name
         original = path.read_bytes()
         path.write_bytes(original + b" ")
-        with pytest.raises(ValueError, match="I14_DEV_SOURCE"):
+        reason = "I14_FUNDING_SOURCE" if name in recovery.I87_FUNDING else "I14_DEV_SOURCE"
+        with pytest.raises(ValueError, match=reason):
             recovery.verify_reference(old, replay(changes))
         path.write_bytes(original)
 
@@ -226,6 +248,13 @@ def test_step13_requires_both_pinned_projections_and_preserves_input(tmp_path, m
     monkeypatch.setattr(reader, "STEP13_I55", digest(before))
     with pytest.raises(ValueError, match="I55_REPLAY_SOURCE"):
         reader.paper_replay(before)
+    path.write_bytes(b"I87")
+    monkeypatch.setattr(reader, "I87_PAPER", sha256(b"I87").hexdigest())
+    latest = dict(before, sources={**before["sources"], reader.PAPER_SOURCE: reader.I87_PAPER})
+    with pytest.raises(ValueError, match="I87_REPLAY_SOURCE"):
+        reader.paper_replay(before)
+    monkeypatch.setattr(reader, "STEP13_I87", digest(latest))
+    assert reader.paper_replay(before) == (latest, digest(latest))
     path.write_bytes(b"unknown")
     with pytest.raises(ValueError, match="PAPER_SOURCE"):
         reader.paper_replay(before)

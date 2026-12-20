@@ -38,11 +38,28 @@ def observe_sources(observer):
         _source_observer.reset(token)
 
 
-def original_source(path):
+def original_source(path, *, missing=False):
     observer = _source_observer.get()
     if observer is not None:
-        observer(path)
+        if missing:
+            observer(path, missing=True)
+        else:
+            observer(path)
     return path
+
+
+def original_manifest(path):
+    # Register indirect reads before their owner validates the sealed bundle.
+    # Never enumerate unrelated siblings, lock files or later publications.
+    if _source_observer.get() is None:
+        return
+    root = path.parent
+    for line in original_source(path).read_text(encoding="utf-8").splitlines():
+        if line.strip():
+            _, name = line.split(None, 1)
+            target = root / name
+            _require(target.is_relative_to(root) and target.resolve() == target, "SOURCE_PATH")
+            original_source(target)
 
 
 def _source(root, name):

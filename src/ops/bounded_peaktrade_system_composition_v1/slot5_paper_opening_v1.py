@@ -11,7 +11,7 @@ from src.ops.opening_funding_ws_v1 import FundingPush, restore_receipt, scope
 from src.ops.single_selected_future_runtime_binding_v1.constants_v1 import BINDING_RESULT_FILENAME
 from .paper_account_opening_v1 import read_paper_opening_receipt_v1
 from .paper_market_liquidity_v1 import _decimal, _timestamp
-from .paper_funding_source_v1 import funding_reading
+from .paper_funding_source_v1 import funding_reading, read_opening_bytes
 from .slot5_paper_funding_v1 import Slot5FundingReader, PIN as RECEIPTS, PROOF
 from .zkp_paper_market_v1 import (
     bind_zkp_paper_market_v1,
@@ -33,7 +33,7 @@ def _read(path):
         path.resolve() == path and path.is_file() and path.stat().st_nlink == 1,
         "SLOT5_FUNDING_UNSAFE_PATH",
     )
-    return path.read_bytes()
+    return read_opening_bytes(path)
 
 
 def pin(folder, account_digest):

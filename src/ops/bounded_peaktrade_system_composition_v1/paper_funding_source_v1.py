@@ -1,5 +1,7 @@
 """Typed current funding and the separate session-local REST fallback history."""
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 import json
 from dataclasses import dataclass
 from datetime import datetime
@@ -8,6 +10,27 @@ from hashlib import sha256
 from src.ops.opening_funding_ws_v1 import FundingPush, check_paper, restore_receipt
 from .paper_market_liquidity_v1 import _decimal, _one, _timestamp
 from .slot2_paper_funding_v1 import FundingGet, Slot2FundingReader, _TERMS
+
+
+# The offline replay observes the files selected by the original reader.
+# Live preparation and funding selection have no learning dependency.
+_opening_observer = ContextVar("paper_opening_observer", default=None)
+
+
+@contextmanager
+def observe_opening_sources(observer):
+    token = _opening_observer.set(observer)
+    try:
+        yield
+    finally:
+        _opening_observer.reset(token)
+
+
+def read_opening_bytes(path):
+    observer = _opening_observer.get()
+    if observer is not None:
+        observer(path)
+    return path.read_bytes()
 
 
 @dataclass(frozen=True)
