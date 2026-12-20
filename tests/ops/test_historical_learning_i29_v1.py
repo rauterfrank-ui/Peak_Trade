@@ -57,20 +57,22 @@ def test_checkout_paper_reader_matches_the_i87_replay_pin():
     assert reader.paper_source(recovery.ROOT) == reader.I87_PAPER
     assert reader.I87_PAPER != reader.I55_PAPER
     assert reader.I55_PAPER != reader.ORIGINAL_PAPER
-    assert recovery._plan_sources() == (reader.I62_ACCOUNTING, recovery.I87_ECONOMICS)
+    assert recovery._plan_sources() == (reader.I62_ACCOUNTING, recovery.I89_ECONOMICS)
+    assert recovery.I89_ECONOMICS != recovery.I87_ECONOMICS
     assert recovery.I87_ECONOMICS != recovery.I85_ECONOMICS
     assert recovery.I85_ECONOMICS != recovery.I78_ECONOMICS
     assert recovery.I78_ECONOMICS != recovery.I70_ECONOMICS
 
 
 @pytest.mark.parametrize(
-    "version", ["I70_ECONOMICS", "I78_ECONOMICS", "I85_ECONOMICS", "I87_ECONOMICS"]
+    "version", ["I70_ECONOMICS", "I78_ECONOMICS", "I85_ECONOMICS", "I87_ECONOMICS", "I89_ECONOMICS"]
 )
 def test_i14_requires_exact_economics_and_development_pair(monkeypatch, tmp_path, version):
     reader = recovery.forecast_loop
     # Exercise all generations even in a shallow checkout without older blobs.
     inputs = dict(recovery.I70_DEV)
-    if version == "I87_ECONOMICS":
+    current_paper = version in ("I87_ECONOMICS", "I89_ECONOMICS")
+    if current_paper:
         inputs.update(recovery.I87_FUNDING)
     for name in (reader.ACCOUNTING, reader.PAPER_SOURCE, recovery.ECONOMICS, *inputs):
         path = tmp_path / name
@@ -80,8 +82,9 @@ def test_i14_requires_exact_economics_and_development_pair(monkeypatch, tmp_path
     source = tmp_path / reader.PAPER_SOURCE
     current = source.read_bytes()
     monkeypatch.setattr(reader, "I55_PAPER", sha256(b"I55").hexdigest())
-    if version != "I87_ECONOMICS":
+    if not current_paper:
         source.write_bytes(b"I55")
+    if version != "I89_ECONOMICS":
         economics.write_bytes(version.encode())
         monkeypatch.setattr(recovery, version, sha256(economics.read_bytes()).hexdigest())
     monkeypatch.setattr(recovery, "ROOT", tmp_path)
@@ -105,7 +108,7 @@ def test_i14_requires_exact_economics_and_development_pair(monkeypatch, tmp_path
 
     recovery.verify_reference(old, replay(changes))
     valid = source.read_bytes()
-    source.write_bytes(b"I55" if version == "I87_ECONOMICS" else current)
+    source.write_bytes(b"I55" if current_paper else current)
     with pytest.raises(ValueError, match="I14_PAPER_SOURCE"):
         recovery.verify_reference(old, replay(changes))
     source.write_bytes(valid)

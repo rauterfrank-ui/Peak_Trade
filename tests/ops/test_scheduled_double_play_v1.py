@@ -1711,6 +1711,7 @@ def test_original_ddo_and_market_reads_stay_bound_after_open(tmp_path, monkeypat
         return capture(root, packet, **kwargs)
 
     monkeypatch.setattr(study, "capture", read)
+    s.clock.time = lambda: s.t + 1
     observer = s.turn.Observer.open(s.handoff, s.profile)
     assert path in observer.files
     s.buffer.turn_observer = observer
@@ -1720,3 +1721,196 @@ def test_original_ddo_and_market_reads_stay_bound_after_open(tmp_path, monkeypat
     assert observer.receipt is None
     assert not (s.directory / s.turn.WITNESS).exists()
     assert not (s.directory / s.turn.READ).exists()
+
+
+@pytest.mark.parametrize("when", ["completion", "skip", "offer", "witness", "save", "unrelated"])
+def test_market_result_set_survives_confirmation_and_model_use(tmp_path, monkeypatch, when):
+    from scripts.ops import scheduled_double_play_source_v1 as source
+
+    s = (
+        _witnessed_series(tmp_path, monkeypatch)
+        if when in ("completion", "skip")
+        else _series_fixture(tmp_path, monkeypatch)
+    )
+    public = s.handoff.root.parent / "scheduled-2-s2/public"
+    original = public / "one/result.json"
+    original.parent.mkdir(parents=True)
+    original.write_text('{"status":"FIRST_FILL_BOOKED"}')
+    extra = public / "two"
+    extra.mkdir()
+    capture = study.capture
+
+    def read(root, packet, **kwargs):
+        source._index(public.parent)
+        return capture(root, packet, **kwargs)
+
+    def add():
+        if when == "unrelated":
+            (extra / "note.txt").write_text("ok")
+        else:
+            (extra / "result.json").write_bytes(original.read_bytes())
+
+    monkeypatch.setattr(study, "capture", read)
+    if when in ("completion", "skip"):
+        a, run, _, _, _, done = _paper_poll(s, tmp_path, monkeypatch)
+
+        class Progress(dict):
+            def pop(self, key):
+                partial = super().pop(key)
+                if when == "completion":
+                    add()
+                return partial
+
+        progress = Progress()
+
+        def poll():
+            return a.poll(run.sha, research=True, completed=done, progress=progress)["runs"]
+
+        if when == "skip":
+            poll()
+            assert done == {run.id} and not poll()
+            add()
+        row = poll()[run.id]["5"][0]
+        assert row["economics_study"]["status"] == "OFFLINE_VERIFIED"
+        assert row["double_play_study"]["status"] == "UNAVAILABLE" and not done
+        return
+
+    s.clock.time = lambda: s.t + 1
+    observer = s.turn.Observer.open(s.handoff, s.profile)
+    assert original in observer.files
+    s.buffer.turn_observer = observer
+    s.clock.time = lambda: s.t + 10.2
+    if when not in ("save", "witness"):
+        add()
+    assert s.offer()["status"] == "BUFFERED"
+    if when == "witness":
+        add()
+    assert s.buffer.persist_one() == "stored"
+    assert (s.directory / s.turn.WITNESS).exists() == (when in ("save", "unrelated"))
+    if when == "save":
+        add()
+        with pytest.raises(ValueError, match="TURN_RECEIPT_CHANGED"):
+            observer.save(s.directory)
+    elif when == "unrelated":
+        observer.save(s.directory)
+    elif when == "offer":
+        assert observer.receipt is None
+    assert (s.directory / s.turn.READ).exists() == (when == "unrelated")
+
+
+@pytest.mark.parametrize("finite", [False, True])
+def test_low_descriptor_limit_preserves_all_vnode_watches(tmp_path, monkeypatch, finite):
+    import os
+    import select
+    from contextlib import ExitStack
+
+    if not hasattr(select, "kqueue"):
+        pytest.skip("kqueue only")
+    import resource
+
+    get, set_limit = resource.getrlimit, resource.setrlimit
+    limit = get(resource.RLIMIT_NOFILE)
+    if limit[1] != resource.RLIM_INFINITY and limit[1] < 2048:
+        pytest.skip("insufficient hard limit for kqueue")
+    files = {}
+    for i in range(384):
+        path = tmp_path / str(i)
+        path.write_bytes(b"before")
+        files[path] = study.turn.file_identity(path)
+    # Exercise a finite ceiling without irreversibly lowering pytest's hard limit.
+    if finite:
+
+        def capped(which, pair):
+            assert pair[0] <= pair[1] == 960
+            set_limit(which, (pair[0], limit[1]))
+
+        monkeypatch.setattr(resource, "getrlimit", lambda which: (get(which)[0], 960))
+        monkeypatch.setattr(resource, "setrlimit", capped)
+    low = (256, 960 if finite else limit[1])
+    before = set(os.listdir("/dev/fd"))
+    try:
+        resource.setrlimit(resource.RLIMIT_NOFILE, low)
+        for i in (0, 383):
+            with ExitStack() as stack:
+                changed = study.turn.watch_files(files, stack, set())
+                assert resource.getrlimit(resource.RLIMIT_NOFILE) == low
+                assert not changed()
+                with ExitStack() as nested:
+                    inner = study.turn.watch_files(files, nested, set())
+                    assert resource.getrlimit(resource.RLIMIT_NOFILE) == low
+                    if finite:
+                        assert max(map(int, os.listdir("/dev/fd"))) < 960
+                    assert not inner()
+                    (tmp_path / str(i)).write_bytes(b"after")
+                    assert inner() and changed()
+        with pytest.raises(FileNotFoundError), ExitStack() as stack:
+            study.turn.watch_files({**files, tmp_path / "missing": True}, stack, set())
+        assert resource.getrlimit(resource.RLIMIT_NOFILE) == low
+    finally:
+        set_limit(resource.RLIMIT_NOFILE, limit)
+    assert set(os.listdir("/dev/fd")) == before
+
+
+def test_paper_replay_promotes_only_a_revalidated_b_absence(tmp_path, monkeypatch):
+    s = _witnessed_series(tmp_path, monkeypatch)
+    a, run, _, _, progress, done = _paper_poll(s, tmp_path, monkeypatch)
+    store = tmp_path.resolve() / "scheduled-slot-economics-v1"
+    monkeypatch.setattr(study.bridge.b, "STORE", store)
+    source = store / "scheduled-2-s2" / ("a" * 64 + ".json")
+    source.parent.mkdir(parents=True)
+    projection = study.bridge._projection
+
+    def replay(origin, slot):
+        if slot == 2:
+            if source.exists():
+                if study.bridge.original_source(source).read_bytes() != b"valid":
+                    raise ValueError("STUDY_B_CONFLICT")
+            else:
+                study.bridge.original_source(source, missing=True)
+        return projection(origin, slot)
+
+    monkeypatch.setattr(study.bridge, "_projection", replay)
+
+    def poll():
+        return a.poll(run.sha, research=True, completed=done, progress=progress)["runs"]
+
+    assert poll()[run.id]["5"][0]["double_play_study"]["status"] == "SCORED"
+    assert a._proofs(done)[run.id][0][source] is None
+    source.write_bytes(b"invalid")
+    for _ in range(2):
+        assert poll()[run.id]["5"][0]["double_play_study"]["status"] == "UNAVAILABLE"
+        assert not done
+    source.write_bytes(b"valid")
+    assert poll()[run.id]["5"][0]["double_play_study"]["status"] == "SCORED"
+    assert not poll() and a._proofs(done)[run.id][0][source] == s.turn.file_identity(source)
+    source.write_bytes(b"valid")
+    for _ in range(2):
+        assert poll()[run.id]["5"][0]["double_play_study"]["status"] == "UNAVAILABLE"
+        assert not done
+
+
+@pytest.mark.parametrize("new_child", [False, True])
+def test_market_insertion_behind_last_scan(tmp_path, monkeypatch, new_child):
+    from contextlib import ExitStack
+
+    turn = study.turn
+    public = tmp_path / "public"
+    first = public / "first/result.json"
+    first.parent.mkdir(parents=True)
+    first.write_bytes(b"{}")
+    second = public / "second/result.json"
+    if not new_child:
+        second.parent.mkdir()
+    files = {first: turn.file_identity(first)}
+    original = turn.check_market_results
+
+    def insert(*args):
+        original(*args)
+        if new_child:
+            second.parent.mkdir()
+        second.write_bytes(b"{}")
+
+    with ExitStack() as stack:
+        changed = turn.watch_files(files, stack, turn.source_directories(files, tmp_path))
+        monkeypatch.setattr(turn, "check_market_results", insert)
+        assert changed()

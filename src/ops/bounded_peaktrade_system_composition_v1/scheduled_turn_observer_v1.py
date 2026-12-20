@@ -9,6 +9,7 @@ import re
 import sqlite3
 import stat
 import time
+from threading import RLock
 
 from scripts.ops.scheduled_test_slots_v1.journal import Journal, Run, plan_for, require
 from src.ops.exit_policy_producer_binding_v1.models_v1 import canonical_digest_v1 as digest
@@ -256,11 +257,79 @@ def source_directories(files, store):
     }
 
 
+def _markets(files):
+    groups = {}
+    for path in files:
+        if path.name == "result.json" and path.parent.parent.name == "public":
+            groups.setdefault(path.parent.parent, set()).add(path.parent)
+    return groups
+
+
+def _children(public):
+    # glob can silently skip unreadable directories. A redirect is never
+    # a valid source, even if it points back into this same collection.
+    with os.scandir(public) as entries:
+        children = set()
+        for entry in entries:
+            require(not entry.is_symlink(), "TURN_RECEIPT_CHANGED")
+            if entry.is_dir(follow_symlinks=False):
+                children.add(Path(entry.path))
+        return children
+
+
+def check_market_results(files, reason):
+    # The regular-file checks cover each selected result. Also prove that
+    # no other child acquired one, including previously empty children.
+    for public, expected in _markets(files).items():
+        children = _children(public)
+        require(expected <= children, reason)
+        for directory in children - expected:
+            try:
+                (directory / "result.json").lstat()
+            except FileNotFoundError:
+                continue
+            raise ValueError(reason)
+
+
+_descriptor_lock = RLock()
+
+
+@contextmanager
+def _vnode_descriptors(count):
+    # kqueue needs live FDs until the last event read. On macOS a launchd
+    # child can start with only 256 slots. Reserve high numbers for a large
+    # watch so the original low slots remain available to ordinary I/O.
+    import fcntl
+    import resource
+
+    with _descriptor_lock:
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        if soft == resource.RLIM_INFINITY or soft == hard:
+            yield None
+            return
+        # The final membership scan runs inside the original file guard.
+        # Its high slots are still occupied even after restoring the limit.
+        opened = [int(name) for name in os.listdir("/dev/fd") if name.isdecimal()]
+        if count + sum(fd < soft for fd in opened) + 8 <= soft:
+            yield None
+            return
+        floor = soft
+        needed = soft + count + sum(fd >= soft for fd in opened)
+        if hard != resource.RLIM_INFINITY and needed > hard:
+            # Use some of the original range when the hard limit cannot
+            # accommodate a second, entirely disjoint range.
+            needed = hard
+            floor = hard - count - len(opened)
+            require(floor > 0, "RUN_WATCH_UNAVAILABLE")
+        resource.setrlimit(resource.RLIMIT_NOFILE, (needed, hard))
+        try:
+            yield lambda fd: fcntl.fcntl(fd, fcntl.F_DUPFD_CLOEXEC, floor)
+        finally:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
+
+
 def watch_files(files, stack, directories):
     """Queue writes even to an inode already visited by the final scan."""
-    import select
-    import sys
-
     paths = {path for path, identity in files.items() if identity is not None}
     # A missing optional input is also evidence. Watch its closest existing
     # directory so a late creation cannot slip past the absence check.
@@ -273,6 +342,33 @@ def watch_files(files, stack, directories):
     # Moving an ancestor need not generate any event on the file itself.
     # Watch the directory's own lifetime, not unrelated sibling writes.
     parents = directories - paths
+    register, changed = _watch_queue(stack)
+    register(paths | parents, parents)
+    markets = _markets(files)
+
+    def check(*, final=True):
+        if markets:
+            # Only the committing scan needs directory write events. A new
+            # child with no result between scans must not invalidate a run.
+            # Arm the parent first, then all unselected children, then scan
+            # again. One event read covers both membership and file writes.
+            if final:
+                register(set(markets))
+                empty = set()
+                for public, expected in markets.items():
+                    empty.update(_children(public) - expected)
+                if empty:
+                    register(empty)
+            check_market_results(files, "TURN_RECEIPT_CHANGED")
+        return changed()
+
+    return check
+
+
+def _watch_queue(stack):
+    import select
+    import sys
+
     if hasattr(select, "kqueue"):
         queue = select.kqueue()
         stack.callback(queue.close)
@@ -284,17 +380,27 @@ def watch_files(files, stack, directories):
             | select.KQ_NOTE_REVOKE
         )
         moves = select.KQ_NOTE_DELETE | select.KQ_NOTE_RENAME | select.KQ_NOTE_REVOKE
-        for path in paths | parents:
-            fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
-            stack.callback(os.close, fd)
-            event = select.kevent(
-                fd,
-                filter=select.KQ_FILTER_VNODE,
-                flags=select.KQ_EV_ADD,
-                fflags=moves if path in parents else flags,
-            )
-            queue.control([event], 0, 0)
-        return lambda: bool(queue.control(None, 1, 0))
+
+        def register(watched, parents=()):
+            with _vnode_descriptors(len(watched)) as reserve:
+                for path in watched:
+                    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+                    if reserve:
+                        original = fd
+                        try:
+                            fd = reserve(fd)
+                        finally:
+                            os.close(original)
+                    stack.callback(os.close, fd)
+                    event = select.kevent(
+                        fd,
+                        filter=select.KQ_FILTER_VNODE,
+                        flags=select.KQ_EV_ADD,
+                        fflags=moves if path in parents else flags,
+                    )
+                    queue.control([event], 0, 0)
+
+        return register, lambda: bool(queue.control(None, 1, 0))
 
     # Linux CI and offline replay. Any event, including overflow or removal
     # of a watch, invalidates the entire scan. Never fall back to polling.
@@ -307,12 +413,17 @@ def watch_files(files, stack, directories):
     stack.callback(os.close, fd)
     # MODIFY, ATTRIB, MOVED_TO, CREATE, DELETE_SELF, MOVE_SELF, DONT_FOLLOW
     mask = 0x02 | 0x04 | 0x80 | 0x100 | 0x400 | 0x800 | 0x02000000
-    for path in paths | parents:
-        events = (0x400 | 0x800 | 0x02000000) if path in parents else mask
-        require(libc.inotify_add_watch(fd, os.fsencode(path), events) >= 0, "RUN_WATCH_UNAVAILABLE")
+
+    def register(watched, parents=()):
+        for path in watched:
+            events = (0x400 | 0x800 | 0x02000000) if path in parents else mask
+            require(
+                libc.inotify_add_watch(fd, os.fsencode(path), events) >= 0, "RUN_WATCH_UNAVAILABLE"
+            )
+
     poller = select.poll()
     poller.register(fd, select.POLLIN)
-    return lambda: bool(poller.poll(0))
+    return register, lambda: bool(poller.poll(0))
 
 
 class Observer:
@@ -405,6 +516,7 @@ class Observer:
                     continue
                 raise ValueError("TURN_RECEIPT_CHANGED")
             require(file_identity(path) == expected, "TURN_RECEIPT_CHANGED")
+        check_market_results(self.files, "TURN_RECEIPT_CHANGED")
 
     def observe(self, raw, market):
         if self.receipt is None:

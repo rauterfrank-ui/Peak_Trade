@@ -871,7 +871,7 @@ def _completion_guard(files, directories):
         changed = turn.watch_files(files, stack, turn.source_directories(files, STORE))
         economics.check_snapshot(files, "RUN_RECEIPT_CHANGED")
         _check_completion_directories(files, directories)
-        require(not changed(), "RUN_RECEIPT_CHANGED")
+        require(not changed(final=False), "RUN_RECEIPT_CHANGED")
         yield
         economics.check_snapshot(files, "RUN_RECEIPT_CHANGED")
         _check_completion_directories(files, directories)

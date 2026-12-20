@@ -321,9 +321,10 @@ def supplement(base, store, approval, run, slot, admission=None, completion=None
             bridge.b.source._regular(f)
     with bridge.b.exclusive_v1(lock), bridge.original_inputs("TURN_RECEIPT_CHANGED") as originals:
         bridge._paths(base, store, approval)
+        expected = None
         if completion is not None and "paper" in completion:
             # Never repair a lost publication as a side effect of a pending poll.
-            bridge.check_snapshot(completion["paper"], "TURN_RECEIPT_CHANGED")
+            expected = bridge.replay_snapshot(completion["paper"], "TURN_RECEIPT_CHANGED")
         batch = _batch(base, store, run, slot)
         if admission is not None:
             require(batch["admission"] == admission, "TURN_ADMISSION")
@@ -385,8 +386,9 @@ def supplement(base, store, approval, run, slot, admission=None, completion=None
             files.update(bridge.file_snapshot([output]))
             _require_packet(output, body, "TURN_NET_READBACK")
             check_study()
-        if completion is not None:
-            require(completion.setdefault("paper", files) == files, "TURN_RECEIPT_CHANGED")
+        require(expected is None or expected == files, "TURN_RECEIPT_CHANGED")
+    if completion is not None:
+        completion["paper"] = files
     return dict(
         status=record["result"]["status"],
         digest=digest_v1(record),

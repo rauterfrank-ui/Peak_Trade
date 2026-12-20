@@ -44,6 +44,7 @@ I70_ECONOMICS = "925e701372fccc14e464c47053cef6d4e0f00a6e1aea6c06c31d5caa0afa2ce
 I78_ECONOMICS = "2d9499b89e2fb30ac3ef6cf6541767ef2d9a0dd79b4527543004c44782f1e2f8"
 I85_ECONOMICS = "b3f50860d4cab6acafd9cab17ca1765ba4d628eb068d268c49f61f80d76cd72d"
 I87_ECONOMICS = "5083137c3d13cf7c1d6a090db5ed20b4dc64a0e3d0bde04457611e4daa27c82d"
+I89_ECONOMICS = "f93f35f02d9d4204dd366f98da00bbbf6df0f410e2b66532ae884ed6159c8fef"
 I87_FUNDING = {
     "src/ops/bounded_peaktrade_system_composition_v1/paper_funding_source_v1.py": {
         "historical": "22ec141789ec043515f2ae9b82e2aecff18ba0cdc0fe47f51bb9619d0e734f0b",
@@ -84,6 +85,7 @@ def _plan_sources():
             (forecast_loop.I62_ACCOUNTING, I78_ECONOMICS),
             (forecast_loop.I62_ACCOUNTING, I85_ECONOMICS),
             (forecast_loop.I62_ACCOUNTING, I87_ECONOMICS),
+            (forecast_loop.I62_ACCOUNTING, I89_ECONOMICS),
         ),
         "PLAN_SOURCE",
     )
@@ -297,7 +299,7 @@ def prepare(root):
 
 
 def verify_reference(packet, replay):
-    """Bind the I25 portfolio, I33 reader and plan sources through I87 to their exact revisions."""
+    """Bind the I25 portfolio, I33 reader and plan sources through I89 to their exact revisions."""
     require(set(packet) == {"body", "sha256"}, "PACKET")
     anchor = packet["sha256"]
     body = read(packet, anchor)
@@ -322,7 +324,9 @@ def verify_reference(packet, replay):
             require(paper not in changes, "PAPER_SOURCE")
             current = forecast_loop.paper_source(ROOT)
             require(
-                (current == forecast_loop.I87_PAPER) == (economics == I87_ECONOMICS), "PAPER_SOURCE"
+                (current == forecast_loop.I87_PAPER)
+                == (economics in (I87_ECONOMICS, I89_ECONOMICS)),
+                "PAPER_SOURCE",
             )
             if accounting == forecast_loop.I62_ACCOUNTING:
                 require(current != forecast_loop.ORIGINAL_PAPER, "PAPER_SOURCE")
@@ -331,9 +335,15 @@ def verify_reference(packet, replay):
                 )
             if current != forecast_loop.ORIGINAL_PAPER:
                 changes[paper] = dict(historical=forecast_loop.ORIGINAL_PAPER, current=current)
-            if economics in (I70_ECONOMICS, I78_ECONOMICS, I85_ECONOMICS, I87_ECONOMICS):
+            if economics in (
+                I70_ECONOMICS,
+                I78_ECONOMICS,
+                I85_ECONOMICS,
+                I87_ECONOMICS,
+                I89_ECONOMICS,
+            ):
                 inputs = dict(I70_DEV)
-                if economics == I87_ECONOMICS:
+                if economics in (I87_ECONOMICS, I89_ECONOMICS):
                     inputs.update(I87_FUNDING)
                 for name, pair in inputs.items():
                     path = ROOT / name
