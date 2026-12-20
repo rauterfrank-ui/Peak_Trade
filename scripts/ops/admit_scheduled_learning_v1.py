@@ -835,57 +835,6 @@ def _verify_slots(slots, partial):
     return valid
 
 
-def _watch_completion(files, stack):
-    """Queue writes even to an inode already visited by the final scan."""
-    import select
-    import sys
-
-    paths = {path for path, identity in files.items() if identity is not None}
-    # A missing optional input is also evidence. Watch its closest existing
-    # directory so a late creation cannot slip past the absence check.
-    for path in files.keys() - paths:
-        parent = path.parent
-        while not parent.exists() and parent != parent.parent:
-            parent = parent.parent
-        paths.add(parent)
-
-    if hasattr(select, "kqueue"):
-        queue = select.kqueue()
-        stack.callback(queue.close)
-        flags = (
-            select.KQ_NOTE_WRITE
-            | select.KQ_NOTE_ATTRIB
-            | select.KQ_NOTE_DELETE
-            | select.KQ_NOTE_RENAME
-            | select.KQ_NOTE_REVOKE
-        )
-        for path in paths:
-            fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
-            stack.callback(os.close, fd)
-            event = select.kevent(
-                fd, filter=select.KQ_FILTER_VNODE, flags=select.KQ_EV_ADD, fflags=flags
-            )
-            queue.control([event], 0, 0)
-        return lambda: bool(queue.control(None, 1, 0))
-
-    # Linux CI and offline replay. Any event, including overflow or removal
-    # of a watch, invalidates the entire scan. Never fall back to polling.
-    require(sys.platform == "linux", "RUN_WATCH_UNAVAILABLE")
-    import ctypes
-
-    libc = ctypes.CDLL(None, use_errno=True)
-    fd = libc.inotify_init1(os.O_CLOEXEC | os.O_NONBLOCK)
-    require(fd >= 0, "RUN_WATCH_UNAVAILABLE")
-    stack.callback(os.close, fd)
-    # MODIFY, ATTRIB, MOVED_TO, CREATE, DELETE_SELF, MOVE_SELF, DONT_FOLLOW
-    mask = 0x02 | 0x04 | 0x80 | 0x100 | 0x400 | 0x800 | 0x02000000
-    for path in paths:
-        require(libc.inotify_add_watch(fd, os.fsencode(path), mask) >= 0, "RUN_WATCH_UNAVAILABLE")
-    poller = select.poll()
-    poller.register(fd, select.POLLIN)
-    return lambda: bool(poller.poll(0))
-
-
 # The caller owns a plain set of ids. Scope its evidence to that exact set's
 # lifetime, independently of the optional unfinished-slot progress dictionary.
 _completion_cache = {}
@@ -908,8 +857,10 @@ def _completion_guard(files, directories):
     if not files:
         yield
         return
+    from src.ops.bounded_peaktrade_system_composition_v1 import scheduled_turn_observer_v1 as turn
+
     with ExitStack() as stack:
-        changed = _watch_completion(files, stack)
+        changed = turn.watch_files(files, stack, turn.source_directories(files, STORE))
         economics.check_snapshot(files, "RUN_RECEIPT_CHANGED")
         _check_completion_directories(files, directories)
         require(not changed(), "RUN_RECEIPT_CHANGED")

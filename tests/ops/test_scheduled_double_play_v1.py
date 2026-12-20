@@ -1618,3 +1618,74 @@ def test_completed_missing_input_cannot_be_filled_after_skip(tmp_path, monkeypat
     for _ in range(2):
         assert poll()["double_play_study"]["status"] == "UNAVAILABLE"
         assert not done and path.read_bytes() == data
+
+
+@pytest.mark.parametrize(
+    "stage", ["before", "choice", "final_scan", "directory", "replacement", "witness", "save"]
+)
+def test_original_plan_required_through_model_read(tmp_path, monkeypatch, stage):
+    from src.experiments.scheduled_learning_continuation_v1 import original_source
+
+    s = _series_fixture(tmp_path, monkeypatch)
+    plan = s.store / "scheduled-2-s2/research/core/forward.json"
+    plan.parent.mkdir(parents=True)
+    plan.write_bytes(b"original")
+    forward = study.forward_test
+
+    def replay(work):
+        original_source(plan).read_bytes()
+        return forward(work)
+
+    monkeypatch.setattr(study, "forward_test", replay)
+    s.clock.time = lambda: s.t + 1
+    observer = s.turn.Observer.open(s.handoff, s.profile)
+    s.clock.time = lambda: s.t + 10.2
+    s.buffer.turn_observer = observer
+    assert plan in observer.files
+    choice = s.turn.choice
+
+    def interrupt(*args, **kwargs):
+        assert stage != "before"
+        result = choice(*args, **kwargs)
+        if stage == "choice":
+            plan.unlink()
+        if stage == "replacement":
+            copy = plan.with_suffix(".copy")
+            copy.write_bytes(plan.read_bytes())
+            copy.replace(plan)
+        if stage in ("final_scan", "directory"):
+            identity = s.turn.file_identity
+
+            def change_after_read(path):
+                value = identity(path)
+                if path == plan and stage == "directory":
+                    plan.parent.rename(plan.parent.with_name("away"))
+                elif path == plan:
+                    plan.write_bytes(b"modified")
+                return value
+
+            monkeypatch.setattr(s.turn, "file_identity", change_after_read)
+        return result
+
+    monkeypatch.setattr(s.turn, "choice", interrupt)
+    if stage == "before":
+        plan.unlink()
+    assert s.offer()["status"] == "BUFFERED"
+    if stage in ("witness", "save"):
+        assert observer.receipt["choices"]["full"]["candidate"] == "CLOSE"
+    if stage in ("choice", "directory"):
+        assert not plan.exists()
+    if stage == "final_scan":
+        assert plan.read_bytes() == b"modified"
+    if stage == "witness":
+        plan.unlink()
+    assert s.buffer.persist_one() == "stored"
+    if stage == "save":
+        plan.unlink()
+    if stage in ("save", "witness"):
+        with pytest.raises((OSError, ValueError)):
+            observer.save(s.directory)
+    else:
+        assert s.buffer.turn_observer is None and observer.receipt is None
+    assert (s.directory / s.turn.WITNESS).exists() == (stage == "save")
+    assert not (s.directory / s.turn.READ).exists()

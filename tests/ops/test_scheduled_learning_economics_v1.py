@@ -869,3 +869,83 @@ def test_completed_run_rechecks_prior_receipt_before_skip(
         assert not done and not path.exists()
         if with_progress:
             assert "1" not in progress[run.id] and ("4" in progress[run.id]) == (not shared)
+
+
+def test_original_inputs_include_forward_ancestors(tmp_path, monkeypatch):
+    from src.experiments import scheduled_learning_continuation_v1 as follow
+    from tests.ops.test_scheduled_learning_continuation_v1 import event
+
+    first, _ = event(monkeypatch, tmp_path.resolve(), 0, 0.01)
+    second, plan = event(monkeypatch, tmp_path.resolve(), 1, -0.01)
+    with bridge.original_inputs("CHANGED") as files:
+        assert follow.forward_test(second) == plan
+    expected = set()
+    for work in (first, second):
+        expected.add(work.parent / "admitted.json")
+        expected.update(
+            work / "core" / name for name in ("observation.json", "intake.json", "forward.json")
+        )
+        expected.add(next((work / "core").glob("*/canonical_experiment_memory_record_v1.json")))
+    assert files.keys() == expected
+    original = first / "core/forward.json"
+    with pytest.raises(ValueError, match="CHANGED"):
+        with bridge.original_inputs("CHANGED"):
+            follow.forward_test(second)
+            original.write_bytes(original.read_bytes())
+    with pytest.raises(ValueError, match="CHANGED"):
+        bridge.check_snapshot(files, "CHANGED")
+
+
+@pytest.mark.parametrize("stage", ["completion", "skip"])
+@pytest.mark.parametrize("history", [False, True])
+@pytest.mark.parametrize("change", ["loss", "rewrite", "replacement"])
+def test_original_change_blocks_confirmation_and_reuse(
+    offline, monkeypatch, stage, history, change
+):
+    from src.experiments.scheduled_learning_continuation_v1 import original_source
+
+    prior = offline.visit(1, 1, age(1, 1))
+    current = offline.visit(2, 1, age(1, 1))
+    run = Run(2, "a" * 40, current["batch"]["created"], 1)
+    _, slots, _, done = _pending_poll(offline, monkeypatch, run, 1)
+    slots["3"]["status"] = "TESTNET_DIAGNOSTIC"
+    selected = (prior if history else current)["batch"]["session"]
+    source = offline.store / selected / "research/chain.json"
+    source.parent.mkdir()
+    source.write_bytes(b"original")
+    batch = bridge._batch
+
+    def replay(store, origin, slot, *args):
+        if origin.session(slot) == selected:
+            original_source(source).read_bytes()
+        return batch(store, origin, slot, *args)
+
+    def interrupt():
+        if change == "loss":
+            source.unlink()
+        elif change == "rewrite":
+            source.write_bytes(b"modified")
+        else:
+            copy = source.with_suffix(".copy")
+            copy.write_bytes(source.read_bytes())
+            copy.replace(source)
+
+    class Progress(dict):
+        def pop(self, key):
+            result = super().pop(key)
+            if stage == "completion":
+                interrupt()
+            return result
+
+    monkeypatch.setattr(bridge, "_batch", replay)
+    progress = Progress()
+
+    def tick():
+        return a.poll(run.sha, research=True, completed=done, progress=progress)["runs"]
+
+    if stage == "skip":
+        assert tick()[run.id]["1"][0]["economics_study"]["status"] == "OFFLINE_VERIFIED"
+        assert not tick() and done == {run.id}
+        interrupt()
+    assert tick()[run.id]["1"][0]["economics_study"]["status"] == "UNAVAILABLE"
+    assert not done and source.exists() == (change != "loss")

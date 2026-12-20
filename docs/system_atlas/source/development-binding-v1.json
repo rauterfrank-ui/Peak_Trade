@@ -1974,7 +1974,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "30feb775b2cb155761eb3f8a6a21d68f406caf48fd5ac788d37a2481bb3140f8"
+      "sha256": "4f4aeee93687babc6648e3aa653596903f2b7166e78031a09de39910cbbd71c0"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2459,7 +2459,7 @@
     {
       "path": "scripts/ops/admit_scheduled_learning_v1.py",
       "before_sha256": null,
-      "sha256": "98705a16c04f0979fe7ef00d5984cbae794db039b187e116677fed6626d8ab37"
+      "sha256": "8592876ace6cb4bb5259b8e89b7836ca79d9abdeb2838fea5960b2c97e13b45f"
     },
     {
       "path": "scripts/ops/admit_slot_economics_v1.py",
@@ -2994,7 +2994,7 @@
     {
       "path": "scripts/ops/prepare_double_play_test_recovery_v1.py",
       "before_sha256": null,
-      "sha256": "5a927efbaa0a6fbdbcdcf5c59b97b475fde3e0684bb58ca045435eb7cd9a25be"
+      "sha256": "569af66792eb2dd3925877e3b5b0519242ecad6dd724aa9464d180cfb2dadc1d"
     },
     {
       "path": "scripts/ops/prepare_double_play_test_reference_v1.py",
@@ -3344,7 +3344,7 @@
     {
       "path": "scripts/ops/scheduled_double_play_study_v1.py",
       "before_sha256": null,
-      "sha256": "b9ed6a298d370b296b90562c2edaadbe7b1d82bb6b837b3eeb2b1722e4ad3fbf"
+      "sha256": "ac6d0b5eec2a7d169b875e4f0cf7b8ae656efe8e3b218227282fa9f299ddbe55"
     },
     {
       "path": "scripts/ops/scheduled_eth_mark_window_v1.py",
@@ -3354,7 +3354,7 @@
     {
       "path": "scripts/ops/scheduled_learning_economics_v1.py",
       "before_sha256": null,
-      "sha256": "2d9499b89e2fb30ac3ef6cf6541767ef2d9a0dd79b4527543004c44782f1e2f8"
+      "sha256": "b3f50860d4cab6acafd9cab17ca1765ba4d628eb068d268c49f61f80d76cd72d"
     },
     {
       "path": "scripts/ops/scheduled_learning_research_v1.py",
@@ -4399,7 +4399,7 @@
     {
       "path": "src/experiments/scheduled_learning_continuation_v1.py",
       "before_sha256": null,
-      "sha256": "0e835bc5701878bf70978455d75b8ef3d55b19a6ebab4724740a7cb206ae095b"
+      "sha256": "bb12dfca005bb42798e327e8a672f67613e02ded6bcbd0faa67807e8cd20f614"
     },
     {
       "path": "src/experiments/scheduled_learning_cycle_v1.py",
@@ -5199,7 +5199,7 @@
     {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/scheduled_turn_observer_v1.py",
       "before_sha256": null,
-      "sha256": "c042fee59a3322070d8735241ad213f7fd32ce2cd036897626ec90e026e4e463"
+      "sha256": "d39ff2199498ca74c6056257f46ad5cb8c8be3ae3b93495e769e91ab5655cdb9"
     },
     {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/slot2_paper_capital_v1.py",
@@ -9684,7 +9684,7 @@
     {
       "path": "tests/ops/test_historical_learning_i29_v1.py",
       "before_sha256": null,
-      "sha256": "4343820c6da48d8822a1c1b402b57ad5f984291a172e05f5157f8a6abed2fc88"
+      "sha256": "1cf0df7f4909502d14200e760615b6249cb9f6b1b5f0f7d0db95048e556b406e"
     },
     {
       "path": "tests/ops/test_i17_recorded_mark_basis_readback_v1.py",
@@ -10259,7 +10259,7 @@
     {
       "path": "tests/ops/test_scheduled_double_play_v1.py",
       "before_sha256": null,
-      "sha256": "802bc6830bbac0b61c948f23da697d7d7122d7b1a4902354f5bb0be6ac1b7d63"
+      "sha256": "55e38c86d1cdf3edd51ca393229052e192a52c2887c14084eb92a0dcebec0df6"
     },
     {
       "path": "tests/ops/test_scheduled_funding_source_v1.py",
@@ -10279,7 +10279,7 @@
     {
       "path": "tests/ops/test_scheduled_learning_economics_v1.py",
       "before_sha256": null,
-      "sha256": "8d7ae6674da9cbbff633d01f95ddc1214e474fb4a3b396ae5097c4f6a9a18b70"
+      "sha256": "345ac1ab4d98ee91e23bf9b731c35c7482227f8b712da0d8f9a026a30fddd98e"
     },
     {
       "path": "tests/ops/test_scheduled_learning_research_v1.py",

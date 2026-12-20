@@ -42,6 +42,7 @@ I66_ECONOMICS = "322b371a4d50e330f7c2299a6d273d5ba0a565903f716d2621d6c2fb65e8032
 
 I70_ECONOMICS = "925e701372fccc14e464c47053cef6d4e0f00a6e1aea6c06c31d5caa0afa2ce2"
 I78_ECONOMICS = "2d9499b89e2fb30ac3ef6cf6541767ef2d9a0dd79b4527543004c44782f1e2f8"
+I85_ECONOMICS = "b3f50860d4cab6acafd9cab17ca1765ba4d628eb068d268c49f61f80d76cd72d"
 I70_DEV = {
     "pyproject.toml": {
         "historical": "060a5b5751e1b2b6188fcb1c33c879101c11cee03d2b2494d859fa934915c014",
@@ -70,6 +71,7 @@ def _plan_sources():
             (forecast_loop.I62_ACCOUNTING, I66_ECONOMICS),
             (forecast_loop.I62_ACCOUNTING, I70_ECONOMICS),
             (forecast_loop.I62_ACCOUNTING, I78_ECONOMICS),
+            (forecast_loop.I62_ACCOUNTING, I85_ECONOMICS),
         ),
         "PLAN_SOURCE",
     )
@@ -283,7 +285,7 @@ def prepare(root):
 
 
 def verify_reference(packet, replay):
-    """Bind the I25 portfolio, I33 reader and plan sources through I78 to their exact revisions."""
+    """Bind the I25 portfolio, I33 reader and plan sources through I85 to their exact revisions."""
     require(set(packet) == {"body", "sha256"}, "PACKET")
     anchor = packet["sha256"]
     body = read(packet, anchor)
@@ -314,7 +316,7 @@ def verify_reference(packet, replay):
                 )
             if current == forecast_loop.I55_PAPER:
                 changes[paper] = dict(historical=forecast_loop.ORIGINAL_PAPER, current=current)
-            if economics in (I70_ECONOMICS, I78_ECONOMICS):
+            if economics in (I70_ECONOMICS, I78_ECONOMICS, I85_ECONOMICS):
                 for name, pair in I70_DEV.items():
                     path = ROOT / name
                     require(

@@ -1,6 +1,6 @@
 """One passive, pre-sizing Paper 5 research read. No output to the position owner."""
 
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from decimal import Decimal
 import json
 import os
@@ -35,7 +35,11 @@ def witness_target(directory):
 
 def witness(directory, commitment):
     """DDO consumer only. Bind the exclusive write to the prechecked directory."""
-    target, checksum = commitment
+    if len(commitment) == 3:
+        target, checksum, observer = commitment
+        observer._confirm_model()
+    else:
+        target, checksum = commitment
     fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         require(os.path.samestat(target, os.fstat(fd)), "TURN_WITNESS_PATH")
@@ -242,13 +246,83 @@ def file_identity(path):
     return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
 
+def source_directories(files, store):
+    return {
+        d
+        for p, identity in files.items()
+        if identity is not None
+        for d in p.parents
+        if store in d.parents
+    }
+
+
+def watch_files(files, stack, directories):
+    """Queue writes even to an inode already visited by the final scan."""
+    import select
+    import sys
+
+    paths = {path for path, identity in files.items() if identity is not None}
+    # A missing optional input is also evidence. Watch its closest existing
+    # directory so a late creation cannot slip past the absence check.
+    for path in files.keys() - paths:
+        parent = path.parent
+        while not parent.exists() and parent != parent.parent:
+            parent = parent.parent
+        paths.add(parent)
+
+    # Moving an ancestor need not generate any event on the file itself.
+    # Watch the directory's own lifetime, not unrelated sibling writes.
+    parents = directories - paths
+    if hasattr(select, "kqueue"):
+        queue = select.kqueue()
+        stack.callback(queue.close)
+        flags = (
+            select.KQ_NOTE_WRITE
+            | select.KQ_NOTE_ATTRIB
+            | select.KQ_NOTE_DELETE
+            | select.KQ_NOTE_RENAME
+            | select.KQ_NOTE_REVOKE
+        )
+        moves = select.KQ_NOTE_DELETE | select.KQ_NOTE_RENAME | select.KQ_NOTE_REVOKE
+        for path in paths | parents:
+            fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+            stack.callback(os.close, fd)
+            event = select.kevent(
+                fd,
+                filter=select.KQ_FILTER_VNODE,
+                flags=select.KQ_EV_ADD,
+                fflags=moves if path in parents else flags,
+            )
+            queue.control([event], 0, 0)
+        return lambda: bool(queue.control(None, 1, 0))
+
+    # Linux CI and offline replay. Any event, including overflow or removal
+    # of a watch, invalidates the entire scan. Never fall back to polling.
+    require(sys.platform == "linux", "RUN_WATCH_UNAVAILABLE")
+    import ctypes
+
+    libc = ctypes.CDLL(None, use_errno=True)
+    fd = libc.inotify_init1(os.O_CLOEXEC | os.O_NONBLOCK)
+    require(fd >= 0, "RUN_WATCH_UNAVAILABLE")
+    stack.callback(os.close, fd)
+    # MODIFY, ATTRIB, MOVED_TO, CREATE, DELETE_SELF, MOVE_SELF, DONT_FOLLOW
+    mask = 0x02 | 0x04 | 0x80 | 0x100 | 0x400 | 0x800 | 0x02000000
+    for path in paths | parents:
+        events = (0x400 | 0x800 | 0x02000000) if path in parents else mask
+        require(libc.inotify_add_watch(fd, os.fsencode(path), events) >= 0, "RUN_WATCH_UNAVAILABLE")
+    poller = select.poll()
+    poller.register(fd, select.POLLIN)
+    return lambda: bool(poller.poll(0))
+
+
 class Observer:
     def __init__(self, model, directory, files, store, cutoff):
         self.store = store
         self.cutoff = cutoff
         self.root = store.lstat()
         self.anchor = store.parent.lstat()
-        self.sessions = {p.parent for p in files}
+        self.sessions = {p.parent for p in files if p.parent.parent == store}
+        self.directories = source_directories(files, store)
         self.files = files
         self.target = witness_target(directory)
         self.model = model
@@ -320,6 +394,8 @@ class Observer:
                 stat.S_ISDIR(info.st_mode) and 0 < info.st_ctime_ns < self.cutoff,
                 "TURN_MODEL_CLOCK",
             )
+        for directory in self.directories - self.sessions:
+            require(stat.S_ISDIR(directory.lstat().st_mode), "TURN_RECEIPT_CHANGED")
         for path, expected in self.files.items():
             require(file_identity(path) == expected, "TURN_RECEIPT_CHANGED")
 
@@ -328,29 +404,39 @@ class Observer:
             ddo = json.loads(raw)
             if ddo["batch"]["switched"]:
                 trigger = packet(ddo, market)
-                self._check_model()
-                # The fill is known only on replay. Bound the choice now by
-                # the observed market and the strict deadline for that fill.
-                observed = unix_ns(trigger["observed"])
-                deadline = unix_ns(trigger["funding_deadline"])
-                before = time.time_ns()
-                require(
-                    type(self.loaded_ns) is int
-                    and type(before) is int
-                    and self.cutoff <= self.loaded_ns <= observed <= before < deadline,
-                    "TURN_READ_CLOCK",
-                )
-                result = choice(self.model, trigger, version=self.version)
-                self._check_model()
-                read = time.time_ns()
-                require(type(read) is int and before <= read < deadline, "TURN_READ_CLOCK")
-                self.receipt = dict(**result, loaded_ns=self.loaded_ns, read_ns=read)
-                return self.target, digest(self.receipt)
+                with ExitStack() as stack:
+                    changed = watch_files(self.files, stack, self.directories)
+                    self._check_model()
+                    # The fill is known only on replay. Bound the choice now by
+                    # the observed market and the strict deadline for that fill.
+                    observed = unix_ns(trigger["observed"])
+                    deadline = unix_ns(trigger["funding_deadline"])
+                    before = time.time_ns()
+                    require(
+                        type(self.loaded_ns) is int
+                        and type(before) is int
+                        and self.cutoff <= self.loaded_ns <= observed <= before < deadline,
+                        "TURN_READ_CLOCK",
+                    )
+                    result = choice(self.model, trigger, version=self.version)
+                    self._check_model()
+                    read = time.time_ns()
+                    require(type(read) is int and before <= read < deadline, "TURN_READ_CLOCK")
+                    require(not changed(), "TURN_RECEIPT_CHANGED")
+                    self.receipt = dict(**result, loaded_ns=self.loaded_ns, read_ns=read)
+                    return self.target, digest(self.receipt), self
         return None
+
+    def _confirm_model(self):
+        with ExitStack() as stack:
+            changed = watch_files(self.files, stack, self.directories)
+            self._check_model()
+            require(not changed(), "TURN_RECEIPT_CHANGED")
 
     def save(self, directory):
         if self.receipt is not None:
             path = directory / READ
             require_nonlive_write_paths_v1(path)
             require(path.resolve() == path and not path.exists(), "TURN_READ_PATH")
+            self._confirm_model()
             immutable_json_v1(path, dict(body=self.receipt, sha256=digest(self.receipt)))
