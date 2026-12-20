@@ -924,7 +924,7 @@
     {
       "path": "docs/ops/runbooks/ADMIT_SLOT_ECONOMICS_V1.md",
       "before_sha256": null,
-      "sha256": "87dd47e8d9b70965eb14e822b158d7d517a0ffeecdd09c53673996e4f29ea957"
+      "sha256": "45f40c9c706e8e2dfb672908277dd3b5ae780e020ba12d81aa265829bf39a19d"
     },
     {
       "path": "docs/ops/runbooks/CANONICAL_WALLCLOCK_AUTHORIZATION_CONSUMPTION_AUTHORITY_AND_MANDATORY_BINDINGS_V1.md",
@@ -1974,7 +1974,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "d2369c1693e318fd3a328a037a4d83c85ab177c3427d51bc79868195715b669e"
+      "sha256": "4703e70ee9042db652fe9b792d9e95bb65e25c2afe1151aef056e1a132d3d244"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2464,7 +2464,7 @@
     {
       "path": "scripts/ops/admit_slot_economics_v1.py",
       "before_sha256": null,
-      "sha256": "72cf69b60eec7acd6ee1465799e3509616c7843c99891378bcbd2ab144ac8301"
+      "sha256": "443a09af0d3eef94b8402573d5820b74bf34220dbff1acfc32772c2b06898b7f"
     },
     {
       "path": "scripts/ops/aws_export_smoke.py",
@@ -8599,12 +8599,12 @@
     {
       "path": "tests/ops/slot1_capital_checks.py",
       "before_sha256": null,
-      "sha256": "2226dc9a1ebad8147e9f8664d402cf466a3014174887f078b956d45a4b97e9cd"
+      "sha256": "49728ca3517a4cd4337b6ac3bcc5434b6ba499362c422ff1d640810ea5a68aca"
     },
     {
       "path": "tests/ops/slot_economics_execution_checks.py",
       "before_sha256": null,
-      "sha256": "60759c68d4751f01a6f369aca03394ea1d1437b2a84cb3356d7b2690b150894f"
+      "sha256": "8ab07d785b371742c7439c3312e9f78bfa103a8a01c9a54b7f87f0f3ca7bbced"
     },
     {
       "path": "tests/ops/test_absolute_movement_cost_admission_v1.py",
@@ -8619,7 +8619,7 @@
     {
       "path": "tests/ops/test_admit_slot_economics_v1.py",
       "before_sha256": null,
-      "sha256": "0fc3c6ec8162618e6c1cfde8d042370cd413448b4249ecc98cb5dcab3bcebeb6"
+      "sha256": "6a53c1b2c2964f6257d7bb3fd5e88488628941362fb80f41851131198d4cef0a"
     },
     {
       "path": "tests/ops/test_authenticated_net_reversal_booking_v1.py",

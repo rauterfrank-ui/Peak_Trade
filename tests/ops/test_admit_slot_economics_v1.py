@@ -420,6 +420,56 @@ def test_shared_rejection(branch, damage):
 
 
 @pytest.mark.parametrize("series", ["five"], indirect=True)
+def test_clock_rollback_before_first_b_write_keeps_retry_and_a_projection_possible(
+    branch, monkeypatch
+):
+    s = branch
+    closed(s, monkeypatch)
+    originals = hashes(s.folder), hashes(s.a)
+    cases = {slot: study._projection(s.run, slot) for slot in b.ROLES}
+    for slot, case in cases.items():
+        path = b.STORE / s.run.session(slot) / (case["key"] + ".json")
+        returned = case["packet"]["returned_at"]
+        with monkeypatch.context() as mp:
+            mp.setattr(s.clock, "now", returned - 0.5)
+            with pytest.raises(ValueError, match="B_CLOCK_MISMATCH"):
+                b._publish(case, s.run, slot)
+        assert not path.exists()
+        assert study._projection(s.run, slot) == case
+    s.data["run_attempt"] = 2
+    admitted = run(s)
+    retry = journal.Run.from_github(s.data, REV)
+    for slot, case in cases.items():
+        receipt = b.source._read(b.STORE / retry.session(slot) / (case["key"] + ".json"))
+        assert receipt["first_attempt_seen"] == 2
+        assert admitted[str(slot)]["known_at_unix"] == s.clock.now
+        assert study._projection(retry, slot) == case
+    saved = hashes(b.STORE)
+    s.clock.now += 1
+    assert run(s) == admitted and hashes(b.STORE) == saved
+    assert (hashes(s.folder), hashes(s.a)) == originals
+
+
+@pytest.mark.parametrize("series", ["five"], indirect=True)
+def test_preexisting_early_b_receipt_stays_blocked_and_unchanged(branch):
+    s = branch
+    result = run(s)["4"]
+    case = study._projection(s.run, 4)
+    path = b.STORE / s.run.session(4) / (result["key"] + ".json")
+    receipt = json.loads(path.read_bytes())
+    receipt["known_at_unix"] = receipt["packet"]["returned_at"] - 0.5
+    receipt.pop("receipt_digest")
+    receipt["receipt_digest"] = b.digest(receipt)
+    save(path, receipt)
+    before = path.read_bytes()
+    with pytest.raises(ValueError, match="B_READBACK_CONFLICT"):
+        b._publish(case, s.run, 4)
+    with pytest.raises(ValueError, match="STUDY_B_CONFLICT"):
+        study._projection(s.run, 4)
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("series", ["five"], indirect=True)
 def test_a_and_b_require_the_same_first_attempt_on_readback(branch):
     s = branch
     sources = run(s)

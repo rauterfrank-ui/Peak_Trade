@@ -4459,7 +4459,7 @@
         "scripts/check_live_readiness.py": "0ed6ac30e1f1540e1d8273ccc979bfdde4f6f7fc0e5e05921cf90e01d608d17a",
         "scripts/ops/__init__.py": null,
         "scripts/ops/admit_scheduled_learning_v1.py": "575493b8351ed8f654e735a59c94e30ae89c7c955447a5486bc3b1141bcdc450",
-        "scripts/ops/admit_slot_economics_v1.py": "72cf69b60eec7acd6ee1465799e3509616c7843c99891378bcbd2ab144ac8301",
+        "scripts/ops/admit_slot_economics_v1.py": "443a09af0d3eef94b8402573d5820b74bf34220dbff1acfc32772c2b06898b7f",
         "scripts/ops/btc_demo_bounded_learning_source_v1.py": "51791c9ef73da18d2201343180b5bcb18442cdbc1695275b32a4223dc964e958",
         "scripts/ops/btc_demo_entry_learning_handoff_v1.py": "5f0ac4dc92b472b1c4aa29da195cc016d6bfb58bf12a0787db1c84900a592a0a",
         "scripts/ops/capture_offline_learning_mark_window_v1.py": "43643dceb9655c8ae0d421d1b58c9c3fd4bee6c47adb5df0763a65cd4a368fab",

@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from scripts.ops import admit_slot_economics_v1 as b
+from tests.ops.slot_economics_execution_checks import check_capital_receipt_order
 
 
 def check_shadow_history(root, manifest, kind, lane, tmp_path, monkeypatch):
@@ -134,6 +135,7 @@ def check_shadow_history(root, manifest, kind, lane, tmp_path, monkeypatch):
             and not state.exists()
         )
         assert b._capital_result(history, parent, run, True, slot=lane)["status"] == "UNAVAILABLE"
+        check_capital_receipt_order(parent, history, run, lane, mp)
         b._publish(parent, run, lane)
         folder = b.STORE / session
         path = folder / (parent["key"] + ".json")
