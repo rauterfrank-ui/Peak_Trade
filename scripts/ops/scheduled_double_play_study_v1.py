@@ -233,7 +233,7 @@ def _prior(base, store, batch):
     return item
 
 
-def model_snapshot(store, model, created):
+def model_snapshot(base, store, model, created):
     """Read-only admission of the selected model before the first Paper trigger."""
     name = model["session"]
     root = store / name
@@ -298,6 +298,7 @@ def model_snapshot(store, model, created):
         cutoff,
         "STUDY_PUBLICATION_CLOCK",
     )
+    _verified_development(base, store, origin, plan, model)
     bridge.check_snapshot(files, "TURN_RECEIPT_CHANGED")
     return files
 
@@ -474,6 +475,18 @@ def _model(batch, record, frozen):
     )
 
 
+def _verified_development(base, store, origin, plan, model):
+    # Rebuild the switches omitted from the saved plan. A matching Paper
+    # binding alone cannot prove the samples or either estimate on either side.
+    source = _batch(base, store, origin, 2)
+    require(
+        digest_v1(plan) == digest_v1(_record(source, plan["frozen_at"], None))
+        and digest_v1(model) == digest_v1(_model(source, plan, model["frozen_at"])),
+        "TURN_NET_CHANGED",
+    )
+    return source
+
+
 def _recheck(base, store, model, batch):
     name = model["session"]
     path = store / name / NAME
@@ -483,29 +496,21 @@ def _recheck(base, store, model, batch):
     origin = Run(
         int(name.split("-")[1]), old["scope"]["implementation"], old["created"], old["attempt"]
     )
-    source = _batch(base, store, origin, 2)
+    source = _verified_development(base, store, origin, item, model)
     require(
         source["scope"] == batch["scope"]
         and source["session"] == name
         and source["projection"] != batch["projection"]
         and source["admission"] != batch["admission"]
         and {r["parent"] for r in source["rows"]}.isdisjoint(r["parent"] for r in batch["rows"])
-        and {r["decision"] for r in source["rows"]}.isdisjoint(r["decision"] for r in batch["rows"])
-        and digest_v1(item) == digest_v1(_record(source, item["frozen_at"], None))
-        and digest_v1(model) == digest_v1(_model(source, item, model["frozen_at"])),
+        and {r["decision"] for r in source["rows"]}.isdisjoint(
+            r["decision"] for r in batch["rows"]
+        ),
         "TURN_NET_CHANGED",
     )
 
 
-def _unix_ns(seconds):
-    """Scale recorded decimal seconds without float or Decimal context rounding."""
-    require(type(seconds) in (int, float), "TURN_READ_CLOCK")
-    value = D(str(seconds))
-    require(value.is_finite() and value > 0, "TURN_READ_CLOCK")
-    numerator, denominator = value.as_integer_ratio()
-    ns, remainder = divmod(numerator * 10**9, denominator)
-    require(remainder == 0, "TURN_READ_CLOCK")
-    return ns
+_unix_ns = turn.unix_ns
 
 
 @accounting_decimal_context_v1()
