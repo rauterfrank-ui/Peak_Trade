@@ -57,7 +57,9 @@ def test_checkout_paper_reader_matches_the_i87_replay_pin():
     assert reader.paper_source(recovery.ROOT) == reader.I87_PAPER
     assert reader.I87_PAPER != reader.I55_PAPER
     assert reader.I55_PAPER != reader.ORIGINAL_PAPER
-    assert recovery._plan_sources() == (reader.I62_ACCOUNTING, recovery.I89_ECONOMICS)
+    assert recovery._plan_sources() == (reader.I62_ACCOUNTING, recovery.I93_ECONOMICS)
+    assert recovery.I93_ECONOMICS != recovery.I91_ECONOMICS
+    assert recovery.I91_ECONOMICS != recovery.I89_ECONOMICS
     assert recovery.I89_ECONOMICS != recovery.I87_ECONOMICS
     assert recovery.I87_ECONOMICS != recovery.I85_ECONOMICS
     assert recovery.I85_ECONOMICS != recovery.I78_ECONOMICS
@@ -65,13 +67,22 @@ def test_checkout_paper_reader_matches_the_i87_replay_pin():
 
 
 @pytest.mark.parametrize(
-    "version", ["I70_ECONOMICS", "I78_ECONOMICS", "I85_ECONOMICS", "I87_ECONOMICS", "I89_ECONOMICS"]
+    "version",
+    [
+        "I70_ECONOMICS",
+        "I78_ECONOMICS",
+        "I85_ECONOMICS",
+        "I87_ECONOMICS",
+        "I89_ECONOMICS",
+        "I91_ECONOMICS",
+        "I93_ECONOMICS",
+    ],
 )
 def test_i14_requires_exact_economics_and_development_pair(monkeypatch, tmp_path, version):
     reader = recovery.forecast_loop
     # Exercise all generations even in a shallow checkout without older blobs.
     inputs = dict(recovery.I70_DEV)
-    current_paper = version in ("I87_ECONOMICS", "I89_ECONOMICS")
+    current_paper = version in ("I87_ECONOMICS", "I89_ECONOMICS", "I91_ECONOMICS", "I93_ECONOMICS")
     if current_paper:
         inputs.update(recovery.I87_FUNDING)
     for name in (reader.ACCOUNTING, reader.PAPER_SOURCE, recovery.ECONOMICS, *inputs):
@@ -84,7 +95,7 @@ def test_i14_requires_exact_economics_and_development_pair(monkeypatch, tmp_path
     monkeypatch.setattr(reader, "I55_PAPER", sha256(b"I55").hexdigest())
     if not current_paper:
         source.write_bytes(b"I55")
-    if version != "I89_ECONOMICS":
+    if version != "I93_ECONOMICS":
         economics.write_bytes(version.encode())
         monkeypatch.setattr(recovery, version, sha256(economics.read_bytes()).hexdigest())
     monkeypatch.setattr(recovery, "ROOT", tmp_path)

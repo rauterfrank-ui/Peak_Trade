@@ -77,6 +77,8 @@ def _check_source(dimensions):
     # The paired I17 producer emits Shadow evidence only. A changed label cannot admit it.
     if dimensions.get("schema_version") == "i17_reality_gap_inputs.v1":
         require_learning_surface_v1(sl.OBSERVED_SURFACE_SHADOW)
+        if dimensions["observed_surface"] != sl.OBSERVED_SURFACE_SHADOW:
+            raise ValueError("I17_OBSERVATION_SURFACE_MISMATCH")
 
 
 def publish_gap_return_v1(state, plan, dimensions):

@@ -745,10 +745,18 @@ def evaluate_runtime_to_learning_input_v1(
     from src.learning.deterministic_decision_outcome_v0.self_learning_provenance_eligibility_v1 import (
         TEST_SOURCE_EXCLUDED,
         is_test_surface_v1,
+        matches_offline_observation_v1,
     )
 
     if is_test_surface_v1(source_env):
-        blocking.append(TEST_SOURCE_EXCLUDED)
+        if not matches_offline_observation_v1(source_env):
+            blocking.append(TEST_SOURCE_EXCLUDED)
+        else:
+            _validate_observation_integrity(obs)
+            if obs_status != obs["observation_status"] or request.source_observation_ref != (
+                f"bundle://{obs['observation_bundle_id']}"
+            ):
+                blocking.append("SOURCE_OBSERVATION_BINDING_MISMATCH")
     source_venue = str(obs.get("venue", ""))
     source_instrument = str(obs.get("instrument", ""))
     source_session = str(obs.get("runtime_session_id", ""))

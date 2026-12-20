@@ -95,6 +95,16 @@ Unter `~/.local/state/peak_trade/` liest B aus `scheduled-test-slots-v1` und sch
 
 Die Quellenzulassung erlaubt ausschließlich Offline-Forschung. Eigene Messfenster, Kalibrierung, unabhängige Validierung, GVEF, Reality Gap und jede Regeländerung liegen außerhalb dieser Stufe. Vor Aktivierung den Parallelbetrieb mit identischen A-Ergebnissen und unabhängigen Ausfällen nachweisen.
 
+### Zeitfolge und erste Zustellung
+
+Für die Slots 1, 2, 4 und 5 prüft B unter der Schreibsperre die Kenntniszeit `known_at_unix` vor der ersten Ablage und beim Wiederlesen. Die Quelle muss spätestens zu dieser Zeit zurückgekehrt sein. Ein zusätzlicher Kapitalbeleg unter `capital-v1` muss dieselbe Rückkehrzeit tragen und darf frühestens mit seinem Hauptbeleg bekannt sein. Gleichzeitige Kenntnis ist zulässig.
+
+Die Nummer `first_attempt_seen` bezeichnet den Zustellversuch, in dem B den jeweiligen Beleg erstmals abgelegt hat. Sie ist eine positive ganze Zahl. Bei derselben Laufidentität gilt `Erstversuch Hauptbeleg ≤ Erstversuch Kapitalbeleg ≤ aktueller Versuch`. Eine spätere Nachlieferung darf den Hauptbeleg verwenden. Die Uhrzeit allein belegt diese Reihenfolge nicht.
+
+- Bei `B_CLOCK_MISMATCH` vor der ersten Ablage bleibt der betroffene Dateipfad frei. Nach Prüfung der Uhr dieselbe Laufidentität erneut verarbeiten.
+- Ein vorhandener widersprüchlicher Beleg bleibt unverändert und gesperrt. Die ursprüngliche Quelle, die Zustellversuche und die Zeiten getrennt prüfen.
+- Betrifft der Fehler nur den Kapitalbeleg, bleibt der gültige Hauptbeleg nutzbar. Die Kapitalmessung meldet `UNAVAILABLE` und `persisted=false`. Dieser Status bestätigt keine gültige Speicherung und lässt offen, ob eine ältere Datei vorliegt.
+
 ## Lokale Prüfung
 
 ```sh

@@ -291,6 +291,36 @@ def check_market_results(files, reason):
             raise ValueError(reason)
 
 
+def _ddo_groups(files):
+    # Both owner selections are non-empty for admitted closed Paper episodes.
+    # The economics reader alone uses sealed manifest entries, without
+    # enumerating reversals. Only the DDO consumer selects all bookings.
+    sessions = {
+        p.parent.parent
+        for p in files
+        if p.name == "status.json" and p.parent.name in ("slot2-ddo", "slot5-ddo")
+    }
+    groups = {}
+    for path in files:
+        directory = path.parent
+        if path.name.endswith(".json") and (
+            (directory.name == "reversals" and directory.parent in sessions)
+            or (directory.name == "cycles" and directory.parent.name in ("slot2-ddo", "slot5-ddo"))
+        ):
+            groups.setdefault(directory, set()).add(path.name)
+    return groups
+
+
+def check_ddo_results(groups, reason):
+    # Match the owners' *.json selection exactly, including unexpected aliases
+    # and directories. Never let a failed enumeration look like an empty set.
+    for directory, expected in groups.items():
+        require(directory.resolve() == directory, reason)
+        with os.scandir(directory) as entries:
+            actual = {entry.name for entry in entries if entry.name.endswith(".json")}
+        require(actual == expected, reason)
+
+
 _descriptor_lock = RLock()
 
 
@@ -345,6 +375,7 @@ def watch_files(files, stack, directories):
     register, changed = _watch_queue(stack)
     register(paths | parents, parents)
     markets = _markets(files)
+    ddo = _ddo_groups(files)
 
     def check(*, final=True):
         if markets:
@@ -360,6 +391,12 @@ def watch_files(files, stack, directories):
                 if empty:
                     register(empty)
             check_market_results(files, "TURN_RECEIPT_CHANGED")
+        if ddo:
+            # Arm before the last enumeration, including additions behind
+            # the scan. Earlier unrelated directory writes are immaterial.
+            if final:
+                register(set(ddo))
+            check_ddo_results(ddo, "TURN_RECEIPT_CHANGED")
         return changed()
 
     return check
@@ -517,6 +554,7 @@ class Observer:
                 raise ValueError("TURN_RECEIPT_CHANGED")
             require(file_identity(path) == expected, "TURN_RECEIPT_CHANGED")
         check_market_results(self.files, "TURN_RECEIPT_CHANGED")
+        check_ddo_results(_ddo_groups(self.files), "TURN_RECEIPT_CHANGED")
 
     def observe(self, raw, market):
         if self.receipt is None:

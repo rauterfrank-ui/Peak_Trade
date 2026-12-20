@@ -354,8 +354,24 @@ def _paths():
     require_nonlive_write_paths_v1(STORE)
 
 
+def valid_first_attempt(receipt, run, *, parent=None):
+    # JSON booleans and integral floats compare equal to scheduling integers.
+    first = receipt.get("first_attempt_seen")
+    # A capital measurement may arrive later, but can never precede its verified source.
+    earliest = 1 if parent is None else parent["first_attempt_seen"]
+    return type(first) is int and earliest <= first <= run.attempt
+
+
+def _valid_known_at(receipt, returned_at, parent):
+    known = receipt["known_at_unix"]
+    return returned_at <= known <= time.time() and (
+        parent is None or parent["known_at_unix"] <= known
+    )
+
+
 def _publish(case, run, slot, *, capital=False):
     _paths()
+    require(type(run.attempt) is int and run.attempt >= 1, "B_READBACK_CONFLICT")
     folder = STORE / run.session(slot)
     if capital:
         require(
@@ -374,6 +390,7 @@ def _publish(case, run, slot, *, capital=False):
             source._regular(target)
     with exclusive_v1(lock):
         _paths()
+        parent = None
         if capital:
             # The child has no independent admission path. Re-open the immutable parent.
             identity = case["packet"]["identity"]
@@ -392,6 +409,9 @@ def _publish(case, run, slot, *, capital=False):
             require(
                 parent["receipt_digest"]
                 == digest({k: v for k, v in parent.items() if k != "receipt_digest"})
+                and valid_first_attempt(parent, run)
+                and parent["packet"]["returned_at"] == case["packet"]["returned_at"]
+                and parent["packet"]["returned_at"] <= parent["known_at_unix"]
                 and parent_key
                 == parent["key"]
                 == identity["parent_key"]
@@ -410,6 +430,10 @@ def _publish(case, run, slot, *, capital=False):
             receipt = source._read(path)
         else:
             receipt = dict(**case, first_attempt_seen=run.attempt, known_at_unix=time.time())
+            # An invalid first timestamp would permanently occupy the immutable key.
+            require(
+                _valid_known_at(receipt, case["packet"]["returned_at"], parent), "B_CLOCK_MISMATCH"
+            )
             receipt["receipt_digest"] = digest(receipt)
             immutable_json_v1(path, receipt)
         require(
@@ -419,9 +443,8 @@ def _publish(case, run, slot, *, capital=False):
             and receipt["packet"] == case["packet"]
             and digest(receipt["packet"]) == receipt["content_digest"] == case["content_digest"]
             and receipt["key"] == case["key"]
-            and (not capital or parent["known_at_unix"] <= receipt["known_at_unix"])
-            and 1 <= receipt["first_attempt_seen"] <= run.attempt
-            and case["packet"]["returned_at"] <= receipt["known_at_unix"] <= time.time(),
+            and valid_first_attempt(receipt, run, parent=parent)
+            and _valid_known_at(receipt, case["packet"]["returned_at"], parent),
             "B_READBACK_CONFLICT",
         )
     return dict(

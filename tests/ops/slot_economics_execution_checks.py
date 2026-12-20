@@ -3,6 +3,7 @@
 from copy import deepcopy
 from decimal import Decimal
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -136,9 +137,59 @@ def check_paper_execution(root, slot):
     return row, returned
 
 
-def check_paper_capital(root, row, returned, monkeypatch, tmp_path, slot):
-    from types import SimpleNamespace
+def check_capital_receipt_order(parent, history, run, slot, monkeypatch):
+    """Use the same original history with a delayed parent and a separate receipt store."""
+    state = b.STATE.parent / "delayed-parent"
+    known = parent["packet"]["returned_at"] + 2
+    with monkeypatch.context() as mp:
+        mp.setattr(b, "STATE", state)
+        mp.setattr(b, "SOURCE", state / "scheduled-test-slots-v1")
+        mp.setattr(b, "STORE", state / "scheduled-slot-economics-v1")
+        mp.setattr(b, "time", SimpleNamespace(time=lambda: now))
+        mp.setattr(run, "attempt", 2)
+        now = known
+        b._publish(parent, run, slot)
+        folder = b.STORE / run.session(slot)
+        path = folder / (parent["key"] + ".json")
+        before = path.read_bytes()
+        target = folder / "capital-v1" / (history.child(parent, run)["key"] + ".json")
 
+        def publish():
+            return b._capital_result(history, parent, run, True, slot=slot)
+
+        # The source has returned, but knowledge would predate the parent.
+        now = known - 0.5
+        blocked = publish()
+        assert blocked["status"] == "UNAVAILABLE" and not blocked["persisted"]
+        assert not target.exists()
+        now = known + 1
+        run.attempt = 1
+        assert publish()["reason"] == "B_CAPITAL_PARENT_READBACK_CONFLICT"
+        assert not target.exists()
+        run.attempt = 3
+        delayed = publish()
+        assert delayed["persisted"] and delayed["known_at_unix"] == now
+        original = target.read_bytes()
+        receipt = json.loads(original)
+        assert receipt["first_attempt_seen"] == 3
+        run.attempt = 4
+        assert publish() == delayed and target.read_bytes() == original
+
+        # Only the claimed attempt changes. The packet and the clocks still match.
+        receipt["first_attempt_seen"] = 1
+        receipt.pop("receipt_digest")
+        receipt["receipt_digest"] = b.digest(receipt)
+        target.write_text(json.dumps(receipt))
+        changed = target.read_bytes()
+        for attempt in (2, 4):
+            run.attempt = attempt
+            invalid = publish()
+            assert invalid["status"] == "UNAVAILABLE" and not invalid["persisted"]
+            assert invalid["reason"] == "B_READBACK_CONFLICT"
+            assert target.read_bytes() == changed and path.read_bytes() == before
+
+
+def check_paper_capital(root, row, returned, monkeypatch, tmp_path, slot):
     reader = {2: b.Slot2CapitalHistory, 5: b.Slot5CapitalHistory}[slot]
     field_name = reader.field
 
@@ -285,6 +336,7 @@ def check_paper_capital(root, row, returned, monkeypatch, tmp_path, slot):
             and not state.exists()
         )
         assert b._capital_result(history, parent, run, True, slot=slot)["status"] == "UNAVAILABLE"
+        check_capital_receipt_order(parent, history, run, slot, mp)
         b._publish(parent, run, slot)
         folder = b.STORE / root.name
         path = folder / (parent["key"] + ".json")

@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from scripts.ops import admit_slot_economics_v1 as b
+from tests.ops.slot_economics_execution_checks import check_capital_receipt_order
 
 
 def check_shadow_history(root, manifest, kind, lane, tmp_path, monkeypatch):
@@ -134,6 +135,7 @@ def check_shadow_history(root, manifest, kind, lane, tmp_path, monkeypatch):
             and not state.exists()
         )
         assert b._capital_result(history, parent, run, True, slot=lane)["status"] == "UNAVAILABLE"
+        check_capital_receipt_order(parent, history, run, lane, mp)
         b._publish(parent, run, lane)
         folder = b.STORE / session
         path = folder / (parent["key"] + ".json")
@@ -150,6 +152,20 @@ def check_shadow_history(root, manifest, kind, lane, tmp_path, monkeypatch):
         for c in cycles:
             again.observe(c, root)
         assert b._capital_result(again, parent, run, True, slot=lane) == result
+        # Neither the parent nor its capital child may substitute a JSON boolean
+        # or float for the original scheduler attempt, even under a new digest.
+        for receipt_path, first_attempt in ((path, True), (target, 1.0)):
+            raw = receipt_path.read_bytes()
+            receipt = json.loads(raw)
+            receipt["first_attempt_seen"] = first_attempt
+            receipt.pop("receipt_digest")
+            receipt["receipt_digest"] = b.digest(receipt)
+            receipt_path.write_text(json.dumps(receipt))
+            assert (
+                b._capital_result(history, parent, run, True, slot=lane)["status"] == "UNAVAILABLE"
+            )
+            receipt_path.write_bytes(raw)
+            assert b._capital_result(history, parent, run, True, slot=lane) == result
         target.write_text("{}")
         assert b._capital_result(history, parent, run, True, slot=lane)["status"] == "UNAVAILABLE"
         assert path.read_bytes() == before

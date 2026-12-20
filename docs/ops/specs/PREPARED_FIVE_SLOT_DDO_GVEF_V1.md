@@ -30,7 +30,7 @@ Die Paper-Slots 2 und 5 verwenden den ursprünglichen Paperdriver. Für den Absc
 
 ### Aufbewahrung der Testbelege
 
-Die Belege verbleiben bei den jeweiligen Test-Slots. Der eigenständige Lernkreislauf sperrt die automatische und manuelle Übernahme dieser Belege. Sein Start und seine eigenen Eingänge sind im [Forschungsvertrag](OFFLINE_DDO_NATIVE_RESEARCH_CYCLE_V1.md) beschrieben.
+Die Belege verbleiben bei den jeweiligen Test-Slots. Der Fünferlauf führt kein Training durch. Erst der getrennte Lernprozess darf die Originale über die [ausgewiesenen Eingänge](OPERATING_MODE_LEARNING_BOUNDARIES_V1.md#schnittstellen-zwischen-testbetrieb-und-offline-lernen) prüfen und übernehmen. Für Slot 3 steht der [Offline-Archivimport](OFFLINE_DDO_NATIVE_RESEARCH_CYCLE_V1.md#schnittstelle-vom-testarchiv-ins-offline-lernen) zur Verfügung. Ein bestätigter Slotabschluss ist für sich allein keine Lernmessung.
 
 Slot 3 gehört zum Testbetriebssystem. Die Steuerung startet den BTC-Handel über `scripts.ops.run_btc_demo_bounded_host_v1`. Dafür braucht sie die Hostkonfiguration und einen gültigen Operatorstart für diese Sitzung. Bei der Erstellung eines neuen Plans kann sie die Hostkonfiguration aus einer älteren Vorbereitung lesen. Ein früherer Plan mit kombiniertem Lern- und Handelsstart ist für diesen Aufruf ungültig.
 

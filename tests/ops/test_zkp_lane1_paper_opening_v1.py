@@ -974,6 +974,45 @@ def test_bounded_driver_continues_after_opening_and_leaves_position_at_end(
                 verify=verify,
             )
     assert not (tmp_path / "learning").exists()
+    from src.learning.deterministic_decision_outcome_v0.self_learning_provenance_eligibility_v1 import (
+        offline_test_intake_v1,
+    )
+
+    with offline_test_intake_v1("PAPER_EXCHANGE"):
+        source = dict(
+            archive_root=root,
+            episode_id=episode_id,
+            expected_lane_id=slot.lane_id,
+            output_root=tmp_path / "learning",
+        )
+        exported = learning.paper_episode_learning_handoff_v1(**source)
+        assert exported == learning.paper_episode_learning_handoff_v1(**source, verify=True)
+        assert (
+            exported["learning_evidence"]["outcome_semantic_class"]
+            == "PAPER_SIMULATED_POSITION_OUTCOME"
+        )
+    from scripts.ops import run_recurrent_offline_research_v1 as worker
+    from src.experiments.canonical_experiment_identity_v1 import CanonicalCodeProvenanceV1
+
+    shadow = tmp_path / "shadow-unused"
+    followups = tmp_path / "followups-unused"
+    shadow.mkdir()
+    followups.mkdir()
+    campaign = worker.ResearchCampaignV1(
+        state=tmp_path / "research",
+        paper_runs=root.parent,
+        shadow_runs=shadow,
+        shadow_follow_ups=followups,
+        research_inputs={},
+        jobs_per_tick=2,
+        history_jobs=1,
+        retry_seconds=30,
+    )
+    result = worker.tick_test_archive_v1(
+        campaign, code=CanonicalCodeProvenanceV1("b" * 40, "CLEAN")
+    )
+    assert [job["status"] for job in result["jobs"]] == ["WAITING_FOR_RESEARCH_INPUT"], result
+    assert result["jobs"][0]["source"]["episode"] == episode_id
     assert manifest.read_bytes() == original
     reversal_path = next((root / "reversals").glob("*.json"))
     reversal_path.write_bytes(reversal_path.read_bytes() + b"\n")

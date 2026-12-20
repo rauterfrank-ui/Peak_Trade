@@ -171,6 +171,12 @@ def main(argv: list[str] | None = None) -> int:
     research.add_argument(
         "--config", type=Path, required=True, help="Explicit resolved backtest JSON"
     )
+    for action in (shadow, shadow_g2, research):
+        action.add_argument(
+            "--test-archive",
+            action="store_true",
+            help="Separate offline intake of verified Shadow records",
+        )
     args = parser.parse_args(argv)
     if args.action == "research":
         sources = (args.shadow_evidence, args.o4_mark_archive, args.shadow_outcome_receipt)
@@ -178,6 +184,19 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("Shadow research requires both original archives and the outcome receipt")
         if args.plan_digest is not None and any(sources):
             parser.error("Shadow sources require --shadow-handoff-digest")
+    if getattr(args, "test_archive", False):
+        if args.action == "research" and not args.shadow_handoff_digest:
+            parser.error("--test-archive requires a Shadow handoff")
+        from src.learning.deterministic_decision_outcome_v0.self_learning_provenance_eligibility_v1 import (
+            offline_test_intake_v1,
+        )
+
+        with offline_test_intake_v1("SHADOW"):
+            return _execute(args, parser)
+    return _execute(args, parser)
+
+
+def _execute(args, parser):
     try:
         if args.action in {"complete-shadow", "verify-shadow-g2"} or getattr(
             args, "shadow_handoff_digest", None

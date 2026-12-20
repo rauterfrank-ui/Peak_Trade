@@ -4,6 +4,9 @@ Controlled research-policy intervention, not market causality or evidence of
 independent replications. Explicit seeds are fixed before trials; no same-ID retry.
 """
 
+from src.learning.deterministic_decision_outcome_v0.self_learning_provenance_eligibility_v1 import (
+    offline_test_intake_v1,
+)
 from dataclasses import replace
 import json
 
@@ -21,20 +24,22 @@ from src.experiments.canonical_research_result_to_meta_input_v1 import (
 )
 
 
+@offline_test_intake_v1("SHADOW")
 def test_measured_policy_intervention_changes_next_native_trial_with_unrelated_control(
     measured_session, tmp_path
 ):
     outputs = {}
-    for scenario, collapse, region in [
-        ("control", 0.5, 50),
-        ("relevant_failure", 100.0, 50),
-        ("unrelated_failure", 100.0, 75),
+    for scenario, floor, region in [
+        ("control", -1.0, 50),
+        ("relevant_failure", 0.0, 50),
+        ("unrelated_failure", 0.0, 75),
     ]:
         provider, request, archive, seen = _isolated(
             measured_session, tmp_path / scenario / "history", gap=0.01
         )
         policy = dict(provider.context.robustness_policy)
-        policy["oos_sharpe_collapse_ratio"] = collapse
+        # Synthetic rolling OOS contains a negative window. Only tighten its policy floor.
+        policy["mc_min_p5_sharpe"] = floor
         ids = []
         for i, seed in enumerate((55, 56, 57)):
             # Fixed, separately owned planned experiments; prior failed regions

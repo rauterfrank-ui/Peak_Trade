@@ -919,11 +919,12 @@ def run_two_hour_shadow(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         ranking_bound=None,
         selection_root=None,
         funding_stale_on_first_poll=False,
+        archive_layout=False,
     ):
         base = _load_wallclock_prereg()
         root = (
             tmp_path / "shadow-runs" / base.session_id / "evidence"
-            if instrument.lane_id is not None
+            if instrument.lane_id is not None or archive_layout
             else tmp_path / "shadow-evidence"
         )
         prereg = replace(
@@ -1071,7 +1072,7 @@ def test_offline_o4_receipt_binds_the_original_shadow_decision(
         validate_seal_v1,
     )
 
-    root, run, _ = run_two_hour_shadow(flat=False)
+    root, run, _ = run_two_hour_shadow(flat=False, archive_layout=True)
     assert run.terminal_verdict == "PASS"
     rows = [
         json.loads(line) for line in (root / "bridge_cycle_ledger.jsonl").read_text().splitlines()
@@ -1122,7 +1123,9 @@ def test_offline_o4_receipt_binds_the_original_shadow_decision(
             rows.append([str(opened), price, price, price, price, "1"])
         return 200, json.dumps({"code": "0", "data": rows}).encode()
 
-    archive = tmp_path / "archived-market-fixture"
+    followup = tmp_path / "follow-ups" / "i17"
+    followup.mkdir(parents=True)
+    archive = followup / "o4"
     capture.capture_public_mark_window_v1(
         output=archive,
         start_utc=start.isoformat(),
@@ -1199,7 +1202,7 @@ def test_offline_o4_receipt_binds_the_original_shadow_decision(
         )
         return code, json.loads(capsys.readouterr().out)
 
-    stored = tmp_path / "outcome.json"
+    stored = followup / "shadow-outcome.json"
     measure_options = [
         "--decision-event-ref",
         decision["record_id"],
@@ -1253,6 +1256,45 @@ def test_offline_o4_receipt_binds_the_original_shadow_decision(
         learning_main([*learning_args, *sources])
     assert "TEST_MODE_EVIDENCE_EXCLUDED" in capsys.readouterr().err
     assert not offline_root.exists()
+    assert archive_digests() == original_digests
+
+    separate = followup / "learning"
+    declared = [
+        "--root",
+        str(separate),
+        "--cycle",
+        "i17",
+        "complete-shadow",
+        "--test-archive",
+        *sources,
+    ]
+    assert learning_main(declared) == 0
+    imported = json.loads(capsys.readouterr().out)
+    assert imported["learning_evidence"]["outcome_semantic_class"] == "SHADOW_COUNTERFACTUAL"
+    assert archive_digests() == original_digests
+
+    from scripts.ops import run_recurrent_offline_research_v1 as worker
+    from src.experiments.canonical_experiment_identity_v1 import CanonicalCodeProvenanceV1
+
+    (followup / "completion.json").write_text(json.dumps(imported))
+    (followup / "window-plan.json").write_text(json.dumps({"shadow_archive": str(root)}))
+    paper = tmp_path / "paper-unused"
+    paper.mkdir()
+    campaign = worker.ResearchCampaignV1(
+        state=tmp_path / "research",
+        paper_runs=paper,
+        shadow_runs=root.parent.parent,
+        shadow_follow_ups=followup.parent,
+        research_inputs={},
+        jobs_per_tick=1,
+        history_jobs=1,
+        retry_seconds=30,
+    )
+    result = worker.tick_test_archive_v1(
+        campaign, code=CanonicalCodeProvenanceV1("b" * 40, "CLEAN")
+    )
+    assert [job["status"] for job in result["jobs"]] == ["WAITING_FOR_RESEARCH_INPUT"], result
+    assert result["jobs"][0]["source"]["surface"] == "SHADOW"
     assert archive_digests() == original_digests
 
     def fails(ref, at, reason):

@@ -401,6 +401,11 @@ def main(argv=None):
     run = modes.add_parser("run", help="Run an explicitly authorized I17 Shadow and its follow-up")
     observe = modes.add_parser("observe", help="Run only the authorized Shadow observation")
     evaluate = modes.add_parser("evaluate", help="Evaluate a retained Shadow observation")
+    evaluate.add_argument(
+        "--test-archive",
+        action="store_true",
+        help="Read retained O4 data offline, without starting Shadow or fetching data",
+    )
     evaluate.add_argument("--evidence-root", type=Path, required=True)
     evaluate.add_argument("--o4-instrument-binding", type=Path, required=True)
     resume = modes.add_parser("resume", help="Continue the DDO follow-up of a sealed Shadow only")
@@ -508,6 +513,13 @@ def main(argv=None):
                     from src.ops.shadow_slot4_ws_v1 import require_slot4
 
                     require_slot4(bound)
+            if args.mode == "evaluate" and args.test_archive:
+                from src.learning.deterministic_decision_outcome_v0.self_learning_provenance_eligibility_v1 import (
+                    offline_test_intake_v1,
+                )
+
+                with offline_test_intake_v1("SHADOW"):
+                    return _dispatch(args, argv, parser)
             return _dispatch(args, argv, parser)
     except (ValueError, KeyError, OSError) as exc:
         print(str(exc))
@@ -569,7 +581,8 @@ def _dispatch(args, argv, parser):
                 root=args.companion_root,
                 evidence=args.evidence_root,
                 binding_path=args.o4_instrument_binding,
-                allow_public_capture=os.environ.get(REAL_NETWORK_ENV) == "1",
+                allow_public_capture=not args.test_archive
+                and os.environ.get(REAL_NETWORK_ENV) == "1",
             )
             print(json.dumps(handoff, sort_keys=True, indent=2))
             return 0
