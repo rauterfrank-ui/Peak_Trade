@@ -145,11 +145,20 @@ def archives(s, mp):
         )
     data = closed(s, mp)
     for root, episodes in data.items():
+        # The synthetic episode reader has no archive writer. Seal its actual
+        # input files so the projection can bind the same inventory on replay.
+        manifest = root / "MANIFEST.sha256"
+        manifest.write_text(
+            "".join(
+                f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n"
+                for path in sorted(root.glob("*.json"))
+            )
+        )
         for key in list(episodes):
             m = episodes.pop(key)
             eid = "simulated-accounting:" + b.digest([root.name, key])
             m["observed_at_utc"] = m["observed_at_utc"].replace("+00:00", "Z")
-            m["archive_manifest_sha256"] = "b" * 64
+            m["archive_manifest_sha256"] = hashlib.sha256(manifest.read_bytes()).hexdigest()
             m.update(episode_id=eid, source_tree_sha256="a" * 64)
             for f in m["fill_bindings"]:
                 f["decision_id"] = "dec-chain-000" + f["decision_id"][-1]
@@ -586,3 +595,28 @@ def test_b_failure_during_a_admission(branch, monkeypatch, fault):
         future.result(timeout=12)
     assert observed == baseline and hashes(s.folder) == before
     assert {p.parent.name: a.read_v1(p) for p in s.a.rglob("admitted.json")} == expected
+
+
+@pytest.mark.parametrize("series", ["five"], indirect=True)
+def test_projection_binds_selection_and_optional_b_receipt(branch, monkeypatch):
+    from scripts.ops import scheduled_learning_economics_v1 as economics
+
+    s = branch
+    setup_sources(s, monkeypatch)
+    sources = run(s)
+    generation = s.folder / "inputs" / str(s.run.id) / "generation.json"
+    receipt = b.STORE / s.run.session(4) / (sources["4"]["key"] + ".json")
+    with economics.original_inputs("CHANGED") as files:
+        economics._projection(s.run, 4)
+    assert generation in files and receipt in files
+    assert any(p.name == "market-capture.json" for p in files)
+    data = receipt.read_bytes()
+    receipt.unlink()
+    with pytest.raises(ValueError):
+        economics.check_snapshot(files, "CHANGED")
+    with economics.original_inputs("CHANGED") as missing:
+        economics._projection(s.run, 4)
+    assert missing[receipt] is None
+    receipt.write_bytes(data)
+    with pytest.raises(ValueError, match="CHANGED"):
+        economics.check_snapshot(missing, "CHANGED")

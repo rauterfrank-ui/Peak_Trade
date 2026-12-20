@@ -10,7 +10,7 @@ from src.ops.full_core_live_path_composition_root_v1.fresh_pretrade_runtime_get_
     FreshPretradeGetTransportResultV1,
 )
 from .slot2_paper_funding_v1 import FundingGet, FundingSelection
-from .paper_funding_source_v1 import PaperSessionFundingReader, funding_reading
+from .paper_funding_source_v1 import PaperSessionFundingReader, funding_reading, read_opening_bytes
 from .zkp_paper_market_v1 import IndependentSlot5PaperV1
 
 
@@ -21,7 +21,7 @@ PROOF = "slot5_initial_funding_v1"
 def _read(path):
     if path.resolve() != path or not path.is_file() or path.stat().st_nlink != 1:
         raise ValueError("SLOT5_FUNDING_UNSAFE_PATH")
-    return path.read_bytes()
+    return read_opening_bytes(path)
 
 
 def _get(folder, raw, capture):

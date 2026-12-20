@@ -43,6 +43,17 @@ I66_ECONOMICS = "322b371a4d50e330f7c2299a6d273d5ba0a565903f716d2621d6c2fb65e8032
 I70_ECONOMICS = "925e701372fccc14e464c47053cef6d4e0f00a6e1aea6c06c31d5caa0afa2ce2"
 I78_ECONOMICS = "2d9499b89e2fb30ac3ef6cf6541767ef2d9a0dd79b4527543004c44782f1e2f8"
 I85_ECONOMICS = "b3f50860d4cab6acafd9cab17ca1765ba4d628eb068d268c49f61f80d76cd72d"
+I87_ECONOMICS = "5083137c3d13cf7c1d6a090db5ed20b4dc64a0e3d0bde04457611e4daa27c82d"
+I87_FUNDING = {
+    "src/ops/bounded_peaktrade_system_composition_v1/paper_funding_source_v1.py": {
+        "historical": "22ec141789ec043515f2ae9b82e2aecff18ba0cdc0fe47f51bb9619d0e734f0b",
+        "current": "a214610fcd42f074bc8f7be1dbff4374f63581bc36dcb462f6b7ba9b4d15ea28",
+    },
+    "src/ops/bounded_peaktrade_system_composition_v1/slot5_paper_funding_v1.py": {
+        "historical": "ea17eff9457fdfe28f84c431ca9f684d1a224a67a9a9bbb7c4ad3dff72c95be5",
+        "current": "27119e1513b8c21ecf19165fd17dbe07819ec2f5cb014156bbcf2c063f175ea3",
+    },
+}
 I70_DEV = {
     "pyproject.toml": {
         "historical": "060a5b5751e1b2b6188fcb1c33c879101c11cee03d2b2494d859fa934915c014",
@@ -72,6 +83,7 @@ def _plan_sources():
             (forecast_loop.I62_ACCOUNTING, I70_ECONOMICS),
             (forecast_loop.I62_ACCOUNTING, I78_ECONOMICS),
             (forecast_loop.I62_ACCOUNTING, I85_ECONOMICS),
+            (forecast_loop.I62_ACCOUNTING, I87_ECONOMICS),
         ),
         "PLAN_SOURCE",
     )
@@ -285,7 +297,7 @@ def prepare(root):
 
 
 def verify_reference(packet, replay):
-    """Bind the I25 portfolio, I33 reader and plan sources through I85 to their exact revisions."""
+    """Bind the I25 portfolio, I33 reader and plan sources through I87 to their exact revisions."""
     require(set(packet) == {"body", "sha256"}, "PACKET")
     anchor = packet["sha256"]
     body = read(packet, anchor)
@@ -309,22 +321,28 @@ def verify_reference(packet, replay):
             paper = forecast_loop.PAPER_SOURCE
             require(paper not in changes, "PAPER_SOURCE")
             current = forecast_loop.paper_source(ROOT)
+            require(
+                (current == forecast_loop.I87_PAPER) == (economics == I87_ECONOMICS), "PAPER_SOURCE"
+            )
             if accounting == forecast_loop.I62_ACCOUNTING:
-                require(current == forecast_loop.I55_PAPER, "PAPER_SOURCE")
+                require(current != forecast_loop.ORIGINAL_PAPER, "PAPER_SOURCE")
                 changes[forecast_loop.ACCOUNTING] = dict(
                     historical=forecast_loop.PLAN_ACCOUNTING, current=accounting
                 )
-            if current == forecast_loop.I55_PAPER:
+            if current != forecast_loop.ORIGINAL_PAPER:
                 changes[paper] = dict(historical=forecast_loop.ORIGINAL_PAPER, current=current)
-            if economics in (I70_ECONOMICS, I78_ECONOMICS, I85_ECONOMICS):
-                for name, pair in I70_DEV.items():
+            if economics in (I70_ECONOMICS, I78_ECONOMICS, I85_ECONOMICS, I87_ECONOMICS):
+                inputs = dict(I70_DEV)
+                if economics == I87_ECONOMICS:
+                    inputs.update(I87_FUNDING)
+                for name, pair in inputs.items():
                     path = ROOT / name
                     require(
                         name not in changes
                         and path.resolve() == path
                         and path.is_file()
                         and sha256(path.read_bytes()).hexdigest() == pair["current"],
-                        "DEV_SOURCE",
+                        "FUNDING_SOURCE" if name in I87_FUNDING else "DEV_SOURCE",
                     )
                     changes[name] = pair
             expected["plan"] = dict(plan, changed=changes)

@@ -99,7 +99,12 @@ def _projection(run, slot):
     )
     path = b.STORE / run.session(slot) / (case["key"] + ".json")
     require(path.resolve() == path, "STUDY_B_REDIRECT")
-    if path.exists():
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        # A later publication must be validated before reusing this verdict.
+        original_source(path, missing=True)
+    else:
         receipt = b.source._read(path)
         require(
             receipt["receipt_digest"]
@@ -344,8 +349,8 @@ def original_inputs(reason):
     # through _history and forward_test. Repeated reads must agree.
     files = {}
 
-    def record(path):
-        identity = file_identity(b.source._regular(path))
+    def record(path, *, missing=False):
+        identity = None if missing else file_identity(b.source._regular(path))
         require(files.setdefault(path, identity) == identity, reason)
 
     with observe_sources(record):

@@ -799,6 +799,11 @@ def _completion_files(slots, partial):
 def _completion_directories(files):
     # Also detect unlinks and replacements behind the final file scan.
     stamps = {}
+    feedback_dirs = {
+        path.parent
+        for path in files
+        if path.name in ("admitted.json", "chain.json", "observation.json")
+    }
     for parent in {path.parent for path in files}:
         try:
             info = parent.lstat()
@@ -806,7 +811,10 @@ def _completion_directories(files):
             # The directory of an absent optional read can itself be absent.
             stamps[parent] = None
         else:
-            stamps[parent] = info.st_dev, info.st_ino, info.st_ctime_ns
+            # Shadow feedback publishes beside immutable core inputs. The
+            # file watches and directory move watches still cover those inputs.
+            stamp = None if parent in feedback_dirs else info.st_ctime_ns
+            stamps[parent] = info.st_dev, info.st_ino, stamp
     return stamps, STORE.lstat(), STORE.parent.lstat()
 
 
@@ -865,6 +873,7 @@ def _completion_guard(files, directories):
         _check_completion_directories(files, directories)
         require(not changed(), "RUN_RECEIPT_CHANGED")
         yield
+        economics.check_snapshot(files, "RUN_RECEIPT_CHANGED")
         _check_completion_directories(files, directories)
         # This event read commits the provisional state. Later changes are
         # checked again before the next reuse, including late Shadow reviews.

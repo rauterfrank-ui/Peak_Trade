@@ -80,8 +80,16 @@ def _regular(path):
     return path
 
 
+def _input(path):
+    # Only immutable source reads participate. The receiver journal is a
+    # shared, mutable transaction database, not a per-run evidence file.
+    from src.experiments.scheduled_learning_continuation_v1 import original_source
+
+    return original_source(_regular(path))
+
+
 def _read(path):
-    return json.loads(_regular(path).read_bytes())
+    return json.loads(_input(path).read_bytes())
 
 
 def _snapshot(queue, run):
@@ -188,6 +196,16 @@ def _binding(base, run, slot, row, deadline, approval):
         ),
         "FOREIGN_N5_ROOT",
     )
+    from src.experiments.scheduled_learning_continuation_v1 import (
+        original_manifest,
+        original_source,
+    )
+
+    topology, ranking, universe = paths
+    assignment = topology / "durable_lane_assignment_v1"
+    original_source(assignment / "selection_publication_completed_v1.json")
+    for folder in (assignment, topology / cfg["lane"], ranking, universe):
+        original_manifest(folder / "MANIFEST.sha256")
     if slot in (2, 5):
         original, _ = read_ranked_paper_slot_v1(cfg)
     else:
@@ -205,7 +223,7 @@ def _binding(base, run, slot, row, deadline, approval):
 
 def _shadow(root, cfg, run, slot, dispatch, as_of, approval):
     path = root / "LANE_1/slot.json" if slot == 1 else root / "slot-gebunden.json"
-    host.verify_profile(_regular(path), cfg)
+    host.verify_profile(_input(path), cfg)
     prepared = read_ranked_run_slot_v1(_read(path))
     require(
         (prepared.independent_shadow_session if slot == 1 else prepared.prepared_slot4_session)
@@ -216,6 +234,9 @@ def _shadow(root, cfg, run, slot, dispatch, as_of, approval):
 
     evidence = shadow_evidence(root, slot)
     require(evidence.resolve() == evidence, "FOREIGN_SHADOW_ROOT")
+    from src.experiments.scheduled_learning_continuation_v1 import original_manifest
+
+    original_manifest(evidence / "evidence_manifest.sha256")
     checked = verify_wallclock_evidence_bundle_v1(
         evidence_root=evidence, select_first_typed_shadow_decision=True
     )
@@ -257,7 +278,7 @@ def _shadow(root, cfg, run, slot, dispatch, as_of, approval):
         and decision["repository_sha"] == run.sha
         and decision["canonical_instrument_id"] == cfg["canonical_instrument_id"]
         and decision["venue_instrument_id"] == cfg["native_instrument_id"]
-        and hashlib.sha256(_regular(evidence / "evidence_manifest.sha256").read_bytes()).hexdigest()
+        and hashlib.sha256(_input(evidence / "evidence_manifest.sha256").read_bytes()).hexdigest()
         == decision["shadow_manifest_sha256"],
         "SHADOW_SOURCE_MISMATCH",
     )
@@ -335,9 +356,12 @@ def _paper(root, cfg, run, slot, status):
     if status == "BLOCKED":
         return dict(status="PAPER_BLOCKED", episodes=[])
     require(status == "WINDOW_ENDED_OCCUPIED", "PAPER_RETURN_MISMATCH")
-    _regular(root / "opening-fill.json")
+    from src.experiments.scheduled_learning_continuation_v1 import original_manifest
+
+    _input(root / "opening-fill.json")
     if not last or last["status"] != "NET_REVERSAL_BOOKED":
         return dict(status="OPEN_POSITION_ONLY", episodes=[])
+    original_manifest(root / "MANIFEST.sha256")
     episodes = []
     for eid in closed_paper_episode_ids_v1(root):
         m = read_paper_episode_outcome_v1(
@@ -471,10 +495,16 @@ def _inspect(base, run, slot, row, deadline, approval, now):
             root / "window.json",
             root / "closeout.json",
         ):
-            _regular(path)
-        outcome = host.read_completion(
-            slot, root, cfg, run.sha, binding["profile_digest"], binding["dispatch_at"]
+            _input(path)
+        from src.experiments.scheduled_learning_continuation_v1 import original_source
+        from src.ops.bounded_peaktrade_system_composition_v1.paper_funding_source_v1 import (
+            observe_opening_sources,
         )
+
+        with observe_opening_sources(original_source):
+            outcome = host.read_completion(
+                slot, root, cfg, run.sha, binding["profile_digest"], binding["dispatch_at"]
+            )
         require(row["reason"] == outcome, "CLOSEOUT_CHANGED")
         if outcome != "BLOCKED":
             require(

@@ -252,7 +252,7 @@ def source_directories(files, store):
         for p, identity in files.items()
         if identity is not None
         for d in p.parents
-        if store in d.parents
+        if store.parent in d.parents and d != store
     }
 
 
@@ -397,6 +397,13 @@ class Observer:
         for directory in self.directories - self.sessions:
             require(stat.S_ISDIR(directory.lstat().st_mode), "TURN_RECEIPT_CHANGED")
         for path, expected in self.files.items():
+            if expected is None:
+                require(path.resolve() == path, "TURN_RECEIPT_CHANGED")
+                try:
+                    path.lstat()
+                except FileNotFoundError:
+                    continue
+                raise ValueError("TURN_RECEIPT_CHANGED")
             require(file_identity(path) == expected, "TURN_RECEIPT_CHANGED")
 
     def observe(self, raw, market):

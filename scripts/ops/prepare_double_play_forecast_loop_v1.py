@@ -33,11 +33,16 @@ I29_MEMORY = "4c4c1f8bdcabc925b4473a57c085828156334b480d15616c411540f02751b20b"
 
 
 # I55 added optional switch evidence. Historical capture still uses two arguments.
-# Bind both byte generations and the entire derived Step 13 document independently.
+# Bind the exact byte generations and the entire derived Step 13 document independently.
 PAPER_SOURCE = "scripts/ops/scheduled_double_play_source_v1.py"
 ORIGINAL_PAPER = "67c2fa98e08f47fee46f93b113040cd18ea6f0b3d4f5cb6a004875b5245c4de1"
 I55_PAPER = "ea453b0b4f10895cc1083dad6899da7799e52af4a886085755ade0f938c016ed"
 STEP13_I55 = "d505601c151be24ceab5418551e55749ac972dce82c4dffc1173e8c90a559cd9"
+
+
+# I87 registers the original inputs without changing the historical calculation.
+I87_PAPER = "ed61edf1f8981a506ae1249da35b8073ac0bc87926eecc09a3da6591aa17881f"
+STEP13_I87 = "84e4f790483a1e87c12508584a886c6cfdd15e6e7e8a5f1bc54cf531c25e942d"
 
 
 ACCOUNTING = "src/ops/productive_futures_accounting_runtime_binding_v1/accounting_engine_v1.py"
@@ -49,7 +54,7 @@ def paper_source(root):
     path = root / PAPER_SOURCE
     require(path.resolve() == path and path.is_file(), "PAPER_PATH")
     current = sha256(path.read_bytes()).hexdigest()
-    require(current in (ORIGINAL_PAPER, I55_PAPER), "PAPER_SOURCE")
+    require(current in (ORIGINAL_PAPER, I55_PAPER, I87_PAPER), "PAPER_SOURCE")
     return current
 
 
@@ -74,9 +79,13 @@ def paper_replay(comparison):
     require(digest(comparison) == STEP13_I29, "REPLAY_SOURCE")
     sources = comparison["sources"]
     require(sources[PAPER_SOURCE] == ORIGINAL_PAPER, "ORIGINAL_PAPER")
-    if paper_source(original.ROOT) == ORIGINAL_PAPER:
+    current = paper_source(original.ROOT)
+    if current == ORIGINAL_PAPER:
         return comparison, STEP13_I29
-    replay = dict(comparison, sources={**sources, PAPER_SOURCE: I55_PAPER})
+    replay = dict(comparison, sources={**sources, PAPER_SOURCE: current})
+    if current == I87_PAPER:
+        require(digest(replay) == STEP13_I87, "I87_REPLAY_SOURCE")
+        return replay, STEP13_I87
     require(digest(replay) == STEP13_I55, "I55_REPLAY_SOURCE")
     return replay, STEP13_I55
 

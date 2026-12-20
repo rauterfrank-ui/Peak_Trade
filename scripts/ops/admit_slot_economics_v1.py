@@ -67,7 +67,7 @@ def _utc(value):
 def _pinned_rows(root, name, pins):
     # Exhaust both streams and check hashes before a packet can leave this reader.
     sha = hashlib.sha256()
-    with source._regular(root / name).open("rb") as stream:
+    with source._input(root / name).open("rb") as stream:
         for line in stream:
             sha.update(line)
             if line.strip():
@@ -91,7 +91,7 @@ def _shadow(root, slot, row, returned, capital=None):
 
 
 def _shadow_series(evidence, session, row, returned, slot, capital=None):
-    manifest = source._regular(evidence / "evidence_manifest.sha256").read_bytes()
+    manifest = source._input(evidence / "evidence_manifest.sha256").read_bytes()
     require(hashlib.sha256(manifest).hexdigest() == row["manifest_digest"], "B_MANIFEST_CHANGED")
     pins = {}
     for line in manifest.decode().splitlines():

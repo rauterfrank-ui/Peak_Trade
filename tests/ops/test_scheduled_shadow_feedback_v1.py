@@ -249,7 +249,10 @@ def test_forecast_weight_effect_on_same_context_and_independent_follow_up(tmp_pa
         feedback.review(second, "market", later.created)
 
 
-def test_late_independent_review_after_regular_completion(tmp_path, monkeypatch):
+@pytest.mark.parametrize("with_sources", [False, True])
+def test_late_independent_review_after_regular_completion(tmp_path, monkeypatch, with_sources):
+    from scripts.ops import scheduled_learning_economics_v1 as economics
+
     root = tmp_path.resolve()
     work, run = _trial(root, monkeypatch, 7, 1)
     item = dict(review_key=work.parent.name)
@@ -275,14 +278,25 @@ def test_late_independent_review_after_regular_completion(tmp_path, monkeypatch)
     monkeypatch.setattr(admit, "checked_run", lambda rid, revision: run)
     monkeypatch.setattr(admit.review, "prepare", prepared)
     monkeypatch.setattr(admit, "_slot", checked_slot)
-    # Exercise the late path with a confirmed marker, not a bare run id.
     completed = set()
-    assert admit._confirm_completion(completed, run.id, {"1": [dict(status="NO_FILL")]}, {})
+    feedback.publish_v1(work / "chain.json", dict(status="MECHANISM_PASS"))
+    if with_sources:
+        with economics.original_inputs("CHANGED") as files:
+            feedback._sample(work)
+        files.update(economics.file_snapshot([work / "chain.json"]))
+        rows = [dict(economics_study=dict(status="OFFLINE_VERIFIED"))]
+        partial = {
+            "1": ((run, None, item), rows),
+            "receipts": {run.session(1): dict(economics=files)},
+        }
+        monkeypatch.setattr(admit, "_verify_study", lambda *args: True)
+        assert admit._confirm_completion(completed, run.id, {"1": rows}, partial)
+    else:
+        assert admit._confirm_completion(completed, run.id, {"1": [dict(status="NO_FILL")]}, {})
 
     def poll():
         return admit.poll(run.sha, completed=completed, research=True)["runs"]
 
-    feedback.publish_v1(work / "chain.json", dict(status="MECHANISM_PASS"))
     assert not poll()
     _bind(work, True, "ABSENT")
     assert not admit.poll(run.sha, completed=completed, research=False)["runs"]

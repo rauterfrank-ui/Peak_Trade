@@ -1689,3 +1689,34 @@ def test_original_plan_required_through_model_read(tmp_path, monkeypatch, stage)
         assert s.buffer.turn_observer is None and observer.receipt is None
     assert (s.directory / s.turn.WITNESS).exists() == (stage == "save")
     assert not (s.directory / s.turn.READ).exists()
+
+
+@pytest.mark.parametrize(
+    "name", ["status.json", "cycles/1.json", "receipts/1.json", "public/1/result.json"]
+)
+def test_original_ddo_and_market_reads_stay_bound_after_open(tmp_path, monkeypatch, name):
+    from scripts.ops import scheduled_double_play_source_v1 as source
+
+    s = _series_fixture(tmp_path, monkeypatch)
+    capture = study.capture
+    path = s.handoff.root.parent / "scheduled-2-s2" / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("{}")
+
+    def read(root, packet, **kwargs):
+        if name.startswith("cycles/"):
+            source.source._input(path).read_bytes()
+        else:
+            source.source._read(path)
+        return capture(root, packet, **kwargs)
+
+    monkeypatch.setattr(study, "capture", read)
+    observer = s.turn.Observer.open(s.handoff, s.profile)
+    assert path in observer.files
+    s.buffer.turn_observer = observer
+    s.clock.time = lambda: s.t + 10.2
+    path.unlink()
+    assert s.offer()["status"] == "BUFFERED"
+    assert observer.receipt is None
+    assert not (s.directory / s.turn.WITNESS).exists()
+    assert not (s.directory / s.turn.READ).exists()
