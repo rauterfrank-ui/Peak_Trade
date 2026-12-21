@@ -161,11 +161,83 @@ def validate(folder, revision, expected):
     return data
 
 
-def idle(*, allow_queued=False, held_demo=None):
+def handoff_id(run, row):
+    start = json.loads(row["binding"])["start"]
+    check(
+        row["run"] == run.id
+        and row["state"] == "STARTING"
+        and row["session"] == run.session(3)
+        and 3 in row["requested"]
+        and re.fullmatch("[a-f0-9]{64}", start),
+        "HANDOFF_ID",
+    )
+    return sha(json.dumps([run.identity(), row], sort_keys=True, allow_nan=False).encode())
+
+
+def match_handoff(c, expected, rev):
+    from scripts.ops.scheduled_test_slots_v1.journal import Run, plan_for
+
+    rows = c.execute(
+        "SELECT r.id,r.source,r.first_attempt,r.deadline FROM runs r JOIN slot_plans_v1 p ON p.run=r.id WHERE p.state='STARTING'"
+    ).fetchall()
+    check(len(rows) == 1, "HANDOFF_COUNT")
+    number, source, attempt, deadline = rows[0]
+    run = Run(number, rev, json.loads(source)[-1], attempt)
+    row = plan_for(c, run)
+    check(run.identity() == source and handoff_id(run, row) == expected, "HANDOFF_CHANGED")
+    return dict(
+        number=number,
+        revision=rev,
+        deadline=deadline,
+        source=sha(source.encode()),
+        binding=sha(row["binding"].encode()),
+    )
+
+
+def confirmed_return(proof, rev):
+    from scripts.ops.scheduled_test_slots_v1 import journal, testnet
+
+    queue = journal.Journal(receiver / "receiver")
+    check(queue.db.resolve() == queue.db and queue.db.is_file(), "JOURNAL")
+
+    def snapshot():
+        with closing(sqlite3.connect(queue.db.as_uri() + "?mode=ro", uri=True)) as c:
+            c.row_factory = sqlite3.Row
+            c.execute("BEGIN")
+            original = c.execute("SELECT * FROM runs WHERE id=?", (proof["number"],)).fetchone()
+            check(
+                original
+                and original["deadline"] == proof["deadline"]
+                and sha(original["source"].encode()) == proof["source"],
+                "HANDOFF_CHANGED",
+            )
+            run = journal.Run(
+                proof["number"], rev, json.loads(original["source"])[-1], original["first_attempt"]
+            )
+            check(run.identity() == original["source"], "HANDOFF_REVISION")
+            row = journal.plan_for(c, run)
+            check(row and sha(row["binding"].encode()) == proof["binding"], "HANDOFF_CHANGED")
+            return run, row, original["deadline"]
+
+    run, row, deadline = snapshot()
+    if row["state"] != "RETURNED":
+        return False
+    testnet.readback(queue, run, row, deadline, time.time())
+    check(snapshot() == (run, row, deadline), "HANDOFF_CHANGED")
+    return True
+
+
+def idle(*, allow_queued=False, held_demo=None, handoff=None, rev=None):
     db = receiver / "receiver/jobs.sqlite"
     check(db.is_file() and db.resolve() == db, "JOURNAL")
     with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as c:
-        check(c.execute("pragma quick_check").fetchall() == [("ok",)], "SQLITE")
+        c.row_factory = sqlite3.Row
+        c.execute("BEGIN")
+        proof = None
+        if handoff is not None:
+            check(held_demo is not None and allow_queued, "HANDOFF_LOCK")
+            proof = match_handoff(c, handoff, rev)
+        check([tuple(r) for r in c.execute("pragma quick_check")] == [("ok",)], "SQLITE")
         from scripts.ops.verify_scheduled_transition_i49_v1 import TERMINAL
 
         for slot, state in c.execute("select slot,state from jobs"):
@@ -181,7 +253,8 @@ def idle(*, allow_queued=False, held_demo=None):
         if c.execute("select 1 from sqlite_master where name='slot_plans_v1'").fetchone():
             check(
                 all(
-                    state in ("NOT_REQUESTED", "RETURNED", "EXPIRED")
+                    (state == "STARTING" and handoff is not None)
+                    or state in ("NOT_REQUESTED", "RETURNED", "EXPIRED")
                     or (allow_queued and state == "QUEUED")
                     for (state,) in c.execute("select state from slot_plans_v1")
                 ),
@@ -194,6 +267,7 @@ def idle(*, allow_queued=False, held_demo=None):
             continue
         with p.open("rb") as f:
             fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    return proof
 
 
 def watch_paths(base, role):
@@ -206,8 +280,17 @@ def watch_paths(base, role):
 REPLAY = {
     "test-slots": {"sweep", "source", "enqueue"},
     "learning": {"review", "admission_readback"},
-    "research": {"review", "admission_readback"},
-    "testnet": {"plan_scan", "queued_preflight"},
+    "research": {
+        "review",
+        "admission_readback",
+        "study_compute",
+        "study_readback",
+        "model_fit",
+        "model_readback",
+        "ols_training",
+        "chain_readback",
+    },
+    "testnet": {"plan_scan", "queued_preflight", "handoff_readback"},
 }
 _section = ContextVar("scheduled_section", default=None)
 
@@ -253,7 +336,7 @@ class PhaseOwnershipLost(BaseException):
 
 
 @contextmanager
-def replay_point(phase, *, demo_lock=None):
+def replay_point(phase, *, demo_lock=None, handoff=None):
     state = _section.get()
     if state is None:
         yield
@@ -274,6 +357,10 @@ def replay_point(phase, *, demo_lock=None):
         )
         fcntl.flock(demo_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         extra["demo_lock"] = file_id(path.stat())
+        if phase == "handoff_readback":
+            run, row = handoff
+            check(run.sha == revision, "HANDOFF_REVISION")
+            extra["handoff"] = handoff_id(run, row)
     with fence.open("ab") as handle:
         identity = file_id(os.fstat(handle.fileno()))
         check(identity == file_id(fence.stat()) and not os.path.lexists(marker), "PHASE_CONFLICT")
@@ -371,7 +458,10 @@ def watch_stall(manager, label, pid, row, plan, rev, current, persist):
                 path = receiver / "receiver/slot-3.lock"
                 require_held(path, held_demo)
         gated(plan, rev)
-        idle(allow_queued=True, held_demo=held_demo)
+        handoff = pulse["handoff"] if phase == "handoff_readback" else None
+        if phase == "handoff_readback":
+            check(isinstance(handoff, str) and re.fullmatch("[a-f0-9]{64}", handoff), "HANDOFF_ID")
+        proof = idle(allow_queued=True, held_demo=held_demo, handoff=handoff, rev=rev)
         check(manager.bound(label) and manager.listing().get(label) == pid, "WORKER_CHANGED")
         check(
             not paused()
@@ -380,6 +470,8 @@ def watch_stall(manager, label, pid, row, plan, rev, current, persist):
             and os.path.samestat(os.fstat(handle.fileno()), lock.stat()),
             "BINDING_CHANGED",
         )
+        if proof is not None:
+            check(row.setdefault("unresolved", proof) == proof, "HANDOFF_CHANGED")
         row["attempts"].append(now)
         row["replacing"] = dict(pid=pid, at=now, output=output)
         row.pop("suspect", None)
@@ -395,6 +487,18 @@ def watch_stall(manager, label, pid, row, plan, rev, current, persist):
             and deployed() == current,
             "WORKER_CHANGED",
         )
+        if handoff is not None:
+            require_held(path, held_demo)
+            check(
+                idle(allow_queued=True, held_demo=held_demo, handoff=handoff, rev=rev) == proof,
+                "HANDOFF_CHANGED",
+            )
+            check(
+                not paused()
+                and json.loads(private(directory / "enabled.json")) == plan
+                and permitted(plan, rev),
+                "CHANGED",
+            )
         if phase is not None:
             # Even a timed-out launch request must fence the original poll.
             dump(marker, dict(pulse, withdrawn=True))
@@ -692,10 +796,16 @@ def cycle(manager):
     check(fingerprint(data) == item["digest"], "PACKAGE_CHANGED")
     current = deployed()
     target = {k: data[k] for k in current}
+    retries = directory / "retries.json"
+    old = json.loads(private(retries)) if retries.exists() else {}
+    if current != target and "unresolved" in old.get(labels[3], {}):
+        demo = old[labels[3]]
+        if not confirmed_return(demo["unresolved"], demo["unresolved"]["revision"]):
+            return "WAIT_HANDOFF_RECONCILIATION"
+        del demo["unresolved"]
+        dump(retries, old)
     if current == target:
         # Wait for the operating system's own restart interval before intervening.
-        retries = directory / "retries.json"
-        old = json.loads(private(retries)) if retries.exists() else {}
         listing = manager.listing()
         check(set(listing) == set(labels), "SERVICE_UNLOADED")
         failures = []
@@ -752,6 +862,12 @@ def cycle(manager):
             return "WAIT_RESTART_PROOF"
         if any(old[l].get("suspect") for l in labels[:4]):
             return "WATCH_STALLED"
+        demo = old[labels[3]]
+        if "unresolved" in demo:
+            if not confirmed_return(demo["unresolved"], rev):
+                return "WAIT_HANDOFF_RECONCILIATION"
+            del demo["unresolved"]
+            dump(retries, old)
         return readiness(manager, rev, "RECEIVER_OK")
     check(item["from"] == fingerprint(current), "UNKNOWN_PREDECESSOR")
     check(validate(folder, rev, item["digest"]) == data, "PACKAGE_RACE")

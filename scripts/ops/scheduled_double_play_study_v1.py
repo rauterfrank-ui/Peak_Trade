@@ -4,6 +4,7 @@ import re
 import time
 from decimal import Decimal as D
 
+from scripts.ops.autonomy_control_v1.steuerung import replay_point
 from scripts.ops import scheduled_learning_economics_v1 as bridge
 from scripts.ops.scheduled_double_play_source_v1 import capture
 from scripts.ops.scheduled_test_slots_v1.journal import Run, require
@@ -347,9 +348,10 @@ def supplement(base, store, approval, run, slot, admission=None, completion=None
                 )
             return pins
 
-        body, decision, sources, missing, check_inputs = _prepare_decision(
-            base, store, batch, record, output
-        )
+        with replay_point("model_fit"):
+            body, decision, sources, missing, check_inputs = _prepare_decision(
+                base, store, batch, record, output
+            )
         if prior:
             name = prior["batch"]["session"]
             sources.extend((store / name / NAME, _binding_path(store, name)))
@@ -381,9 +383,10 @@ def supplement(base, store, approval, run, slot, admission=None, completion=None
         if body is not None:
             if not replay:
                 publish_v1(output, body, before_link=check_study)
-            files.update(bridge.file_snapshot([output]))
-            _require_packet(output, body, "TURN_NET_READBACK")
-            check_study()
+            with replay_point("model_readback"):
+                files.update(bridge.file_snapshot([output]))
+                _require_packet(output, body, "TURN_NET_READBACK")
+                check_study()
         if expected is not None:
             bridge.require_replay(
                 store, completion["paper"], expected, files, "TURN_RECEIPT_CHANGED"

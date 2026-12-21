@@ -322,70 +322,73 @@ def _run_host(queue, run, row, config, auth, lock):
 
 def _recover(queue, run, row, folder, root, lock, *, exited_at=None):
     """Only a registered host can consume an expired original start."""
-    progress = root / "bounded-host-progress.json"
-    if progress.exists() or progress.is_symlink():
-        previous = _read(progress)
-        # A partial receipt is readback-only. The original archive verifier
-        # must independently prove completion before the lane is released.
-        if not previous.get("status") or previous["status"] in (
-            "CONFIRMED_CLOSED",
-            "CONFIRMED_NO_ENTRY",
-            "CLOSE_UNCONFIRMED_HOLD_RETAINED",
-        ):
-            return _finish(queue, run, row, root)
-    else:
-        previous = None
-    binding = json.loads(row["binding"])
-    require(re.fullmatch("[a-f0-9]{64}", binding["start"]), "SLOT3_START_DIGEST")
-    original = archive.read(folder / ("start-" + binding["start"] + ".json"))
-    start = BtcDemoHostStartV1.from_record_v1(original["start"])
-    cfg = original["prepared"]
-    validate_btc_demo_host_config_v1(cfg)
-    sources = {k: binding[k] for k in ("generation", "ranking", "topology")}
-    require(
-        cfg["session_id"] == run.session(3)
-        and cfg["testnet_root"] == str(root)
-        and cfg["repository_sha"] == run.sha
-        and cfg["schema"] == SLOT3_EVENT_CONFIG
-        and dict(_binding(cfg, sources), start=start.digest_v1()) == binding,
-        "SLOT3_RECOVERY_BINDING",
-    )
-    budget = root / "testnet-state/budget-owner/owner"
-    check_file(budget / "reservations.sqlite3")
-    revision = read_latest_budget_revision_read_only_v1(
-        budget, account_identity=cfg["account_identity"]
-    )
-    state = revision["state"]
-    control = state["bounded_demo_session_control"]
-    reg = BoundedDemoSessionRegistrationV1(**control["registration"])
-    reg.validate_v1()
-    now = time.time()
-    start.validate_v1(config=cfg, now_unix=now, existing_registration=reg)
-    began = utc(reg.started_at_utc)
-    require(
-        control["phase"] in ("RUNNING", "CLOSING")
-        and reg.digest_v1() == control["registration_digest"]
-        and state["execution_environment"] == "TESTNET"
-        and reg.account_identity == cfg["account_identity"]
-        and reg.native_id == binding["native"]
-        and reg.instrument_id == binding["canonical"]
-        and state["lane_bindings"]
-        == lane_bindings_v1({"LANE_3": ranked_demo_bound_v1(cfg["fixed_pin"], config=cfg)})
-        and row["updated"] <= began < queue.deadline(run)
-        and utc(start.authorized_at_utc) <= began < utc(start.expires_at_utc)
-        and began <= now
-        and (
-            previous is None
-            or (
-                previous["schema"] == "btc_demo_bounded_host_progress.v1"
-                and previous["session_id"] == reg.session_id
-                and previous["registration_digest"] == reg.digest_v1()
-                and previous["operator_start_digest"] == start.digest_v1()
-                and began <= utc(previous["observed_at_utc"]) <= now
-            )
-        ),
-        "SLOT3_RECOVERY_REGISTRATION",
-    )
+    # The child has exited or tick has reacquired its inherited slot lock.
+    # End the replayable phase before any call capable of resuming a host.
+    with replay_point("handoff_readback", demo_lock=lock, handoff=(run, row)):
+        progress = root / "bounded-host-progress.json"
+        if progress.exists() or progress.is_symlink():
+            previous = _read(progress)
+            # A partial receipt is readback-only. The original archive verifier
+            # must independently prove completion before the lane is released.
+            if not previous.get("status") or previous["status"] in (
+                "CONFIRMED_CLOSED",
+                "CONFIRMED_NO_ENTRY",
+                "CLOSE_UNCONFIRMED_HOLD_RETAINED",
+            ):
+                return _finish(queue, run, row, root)
+        else:
+            previous = None
+        binding = json.loads(row["binding"])
+        require(re.fullmatch("[a-f0-9]{64}", binding["start"]), "SLOT3_START_DIGEST")
+        original = archive.read(folder / ("start-" + binding["start"] + ".json"))
+        start = BtcDemoHostStartV1.from_record_v1(original["start"])
+        cfg = original["prepared"]
+        validate_btc_demo_host_config_v1(cfg)
+        sources = {k: binding[k] for k in ("generation", "ranking", "topology")}
+        require(
+            cfg["session_id"] == run.session(3)
+            and cfg["testnet_root"] == str(root)
+            and cfg["repository_sha"] == run.sha
+            and cfg["schema"] == SLOT3_EVENT_CONFIG
+            and dict(_binding(cfg, sources), start=start.digest_v1()) == binding,
+            "SLOT3_RECOVERY_BINDING",
+        )
+        budget = root / "testnet-state/budget-owner/owner"
+        check_file(budget / "reservations.sqlite3")
+        revision = read_latest_budget_revision_read_only_v1(
+            budget, account_identity=cfg["account_identity"]
+        )
+        state = revision["state"]
+        control = state["bounded_demo_session_control"]
+        reg = BoundedDemoSessionRegistrationV1(**control["registration"])
+        reg.validate_v1()
+        now = time.time()
+        start.validate_v1(config=cfg, now_unix=now, existing_registration=reg)
+        began = utc(reg.started_at_utc)
+        require(
+            control["phase"] in ("RUNNING", "CLOSING")
+            and reg.digest_v1() == control["registration_digest"]
+            and state["execution_environment"] == "TESTNET"
+            and reg.account_identity == cfg["account_identity"]
+            and reg.native_id == binding["native"]
+            and reg.instrument_id == binding["canonical"]
+            and state["lane_bindings"]
+            == lane_bindings_v1({"LANE_3": ranked_demo_bound_v1(cfg["fixed_pin"], config=cfg)})
+            and row["updated"] <= began < queue.deadline(run)
+            and utc(start.authorized_at_utc) <= began < utc(start.expires_at_utc)
+            and began <= now
+            and (
+                previous is None
+                or (
+                    previous["schema"] == "btc_demo_bounded_host_progress.v1"
+                    and previous["session_id"] == reg.session_id
+                    and previous["registration_digest"] == reg.digest_v1()
+                    and previous["operator_start_digest"] == start.digest_v1()
+                    and began <= utc(previous["observed_at_utc"]) <= now
+                )
+            ),
+            "SLOT3_RECOVERY_REGISTRATION",
+        )
     # The child inherits slot-3.lock. We either observed its exit or have
     # reacquired the lock and verified its last nonterminal progress.
     proof = None
@@ -423,7 +426,8 @@ def _recover(queue, run, row, folder, root, lock, *, exited_at=None):
             "SLOT3_RECOVERY_CHANGED",
         )
         _run_host(queue, run, row, config, auth, lock)
-    return _finish(queue, run, row, root)
+    with replay_point("handoff_readback", demo_lock=lock, handoff=(run, row)):
+        return _finish(queue, run, row, root)
 
 
 def _delegated_start(queue, run, supplied, prepared, binding):
@@ -582,7 +586,8 @@ def process(queue, run, template, lock):
             queue, run, row, "STARTING", binding=dict(binding, start=start.digest_v1())
         )
         _run_host(queue, run, row, config, auth, lock)
-    return _finish(queue, run, row, root)
+    with replay_point("handoff_readback", demo_lock=lock, handoff=(run, row)):
+        return _finish(queue, run, row, root)
 
 
 def tick(queue, revision, template):

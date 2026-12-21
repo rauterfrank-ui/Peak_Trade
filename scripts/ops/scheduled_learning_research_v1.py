@@ -9,6 +9,7 @@ import time
 
 import pandas as pd
 
+from scripts.ops.autonomy_control_v1.steuerung import replay_point
 from scripts.ops import run_scheduled_offline_research_v1 as scheduled
 from scripts.ops import scheduled_research_market_data_v1 as public
 from scripts.ops import prepare_scheduled_learning_v1 as review
@@ -405,8 +406,9 @@ def _research(
         )
         from src.experiments.scheduled_research_evaluation_v1 import panel_failures
 
-        checked = read_learning_research_chain_v1(work, key, completed=record)
-        panel_failures(work, checked["research_panel"], verify=False)
+        with replay_point("chain_readback"):
+            checked = read_learning_research_chain_v1(work, key, completed=record)
+            panel_failures(work, checked["research_panel"], verify=False)
         publish_v1(completed, record)
     timing = read_v1(completed)
     require(
@@ -416,7 +418,8 @@ def _research(
         <= pd.Timestamp.now(tz="UTC"),
         "RESEARCH_EXECUTION_CLOCK_INVALID",
     )
-    chain = read_learning_research_chain_v1(work, key)
+    with replay_point("chain_readback"):
+        chain = read_learning_research_chain_v1(work, key)
     bound = read_v1(work / "offline-ddo-research" / key / "request.json")
     require(
         bound["learning_evidence"] == evidence

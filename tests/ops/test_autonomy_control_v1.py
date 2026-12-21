@@ -591,6 +591,10 @@ def test_queue_does_not_authorize_switch_but_can_resume(rig, monkeypatch):
         ("learning", "review"),
         ("research", "review"),
         ("testnet", "plan_scan"),
+        ("testnet", "handoff_readback"),
+        ("research", "study_compute"),
+        ("research", "study_readback"),
+        ("research", "ols_training"),
     ],
 )
 def test_stop_inside_section(rig, monkeypatch, role, phase):
@@ -640,6 +644,78 @@ if role=='test-slots':
     with cli.BackgroundSlots() as pool:
         workers=SimpleNamespace(workers=pool,schedule=lambda *args:{})
         cli.poll(q,rev,workers=workers)
+elif phase=='handoff_readback':
+    run=journal.Run(124,rev,9500,1)
+    testnet.time=s.time
+    if attempt=='0':
+        q.enqueue(run,requested=[3])
+        row=testnet._transition(q,run,q.plan(run),"WAIT_START")
+        testnet._transition(q,run,row,"STARTING",binding=dict(start="a"*64))
+    def no_host(*args):
+        (base/"forbidden-host").touch()
+        raise AssertionError
+    testnet._run_host=no_host
+    original=testnet.archive.read
+    def read(path):
+        freeze()
+        return original(path)
+    testnet.archive.read=read
+    with s.work_section(base,role,rev):
+        result=testnet.tick(q,rev,base/'unused')
+        assert result[124]["status"]=="BLOCKED" and q.plan(run)["state"]=="STARTING"
+        assert not (base/"forbidden-host").exists()
+elif phase in ("study_compute","study_readback"):
+    from scripts.ops import scheduled_learning_economics_v1 as bridge
+    run=journal.Run(124,rev,9500,1)
+    store=base/'study-store'
+    store.mkdir(exist_ok=True)
+    bridge._paths=lambda *a:None
+    bridge._batch=lambda *a:dict(slot=1,session=run.session(1),revision=rev,attempt=1,keys=["0"],
+        created=9500,completed=9550,instrument="test",rows=[dict(case=run.session(1),
+        experiment="a"*64,learning_digest="b"*64,source="one",scope=dict(config="same",currency="USDT"),
+        label=dict(age_seconds=1,correct=1))])
+    original=bridge._result if phase=="study_compute" else bridge.verify_receipt
+    def interrupted(*args,**kwargs):
+        freeze()
+        return original(*args,**kwargs)
+    if phase=="study_compute":bridge._result=interrupted
+    else:bridge.verify_receipt=interrupted
+    path=store/run.session(1)/bridge.NAME
+    prior=path.read_bytes() if path.exists() else None
+    with s.work_section(base,role,rev):
+        result=bridge.supplement(base,store,None,run,1,dict(review_key="0"),[dict(status="RESEARCH_VERIFIED")])
+        assert result["status"]=="OFFLINE_VERIFIED"
+        assert (prior is not None)==(phase=="study_readback")
+        assert prior is None or prior==path.read_bytes()
+elif phase=="ols_training":
+    import pytest
+    from tests.ops.test_scheduled_shadow_original_v1 import _case,future
+    mp=pytest.MonkeyPatch()
+    root=base/"forecast"
+    model_root=root/"market-research-v1"
+    fit=base/"fit.json"
+    if attempt=="0":
+        original=future._train
+        def train(base,request,key,at):
+            fit.write_text(json.dumps([request,key,at]))
+            return original(base,request,key,at)
+        future._train=train
+        append=future.ols._append
+        def interrupt(path,value):
+            if path.name=="model_receipt.json":freeze()
+            append(path,value)
+        future.ols._append=interrupt
+        with s.work_section(base,role,rev):
+            for day in range(1,7):future._settle(*_case(root,mp,day))
+    else:
+        saved=list((model_root/'models/models').glob("*.json"))
+        assert len(saved)==1
+        before=saved[0].read_bytes()
+        with s.work_section(base,role,rev):
+            ref=future._train(model_root,*json.loads(fit.read_text()))
+        assert ref==saved[0].stem and before==saved[0].read_bytes()
+        assert len(list((model_root/"versions").glob("*.json")))==1
+        assert future._settle(*_case(root,mp,7,4))["model"]==ref
 elif role=='testnet':
     testnet.has_plans=lambda db:freeze() or False
     with s.work_section(base,role,rev):
@@ -695,7 +771,9 @@ time.sleep(60)
             "enqueue" if phase == "committed" else phase
         )
         with sqlite3.connect(db) as c:
-            assert c.execute("select count(*) from runs").fetchone() == (int(phase == "committed"),)
+            assert c.execute("select count(*) from runs").fetchone() == (
+                int(phase in ("committed", "handoff_readback")),
+            )
 
         def replace(target):
             assert target == label
@@ -715,7 +793,9 @@ time.sleep(60)
             time.sleep(0.02)
         assert len(children) == 2
         clock[0] += 1
-        assert s.cycle(rig) == "RECEIVER_OK"
+        assert s.cycle(rig) == (
+            "WAIT_HANDOFF_RECONCILIATION" if phase == "handoff_readback" else "RECEIVER_OK"
+        )
         assert "phase" not in json.loads(marker.read_bytes())
         with sqlite3.connect(db) as c:
             assert c.execute("pragma integrity_check").fetchall() == [("ok",)]
@@ -727,6 +807,9 @@ time.sleep(60)
                 assert c.execute("select slot,state from jobs order by slot").fetchall() == [
                     (i, "QUEUED") for i in (1, 2, 4, 5)
                 ]
+            elif phase == "handoff_readback":
+                assert c.execute("select state from slot_plans_v1").fetchall() == [("STARTING",)]
+                assert not (s.receiver / "forbidden-host").exists()
             else:
                 assert c.execute("select count(*) from jobs").fetchone() == (0,)
 
@@ -809,3 +892,50 @@ def test_unlisted_write_and_stale_owner_never_allow_restart(rig, monkeypatch):
     with pytest.raises(ValueError, match="PHASE_OWNER_GONE"):
         s.cycle(rig)
     assert rig.events[3:] == []
+
+
+@pytest.mark.parametrize("change", ["binding", "source", "state", "duplicate"])
+def test_handoff_requires_original_still_pending(rig, monkeypatch, change):
+    from scripts.ops.scheduled_test_slots_v1 import journal
+
+    clock, label, _ = _watch_setup(rig, monkeypatch, "testnet")
+    root = s.receiver / "receiver"
+    db = root / "jobs.sqlite"
+    db.unlink()
+    with sqlite3.connect(db) as c:
+        c.executescript(journal.SCHEMA)
+        c.execute("insert into host values(?,?,?)", (str(root), 9000, 3600))
+    run = journal.Run(124, rev, 9500, 1)
+    q = journal.Journal(root)
+    q.enqueue(run, requested=[3])
+    with q.transaction() as c:
+        c.execute(
+            "update slot_plans_v1 set state='STARTING',binding=?",
+            (json.dumps(dict(start="a" * 64)),),
+        )
+    row = q.plan(run)
+    with (root / "slot-3.lock").open("ab") as lock, s.work_section(s.receiver, "testnet", rev):
+        s.fcntl.flock(lock, s.fcntl.LOCK_EX)
+        with s.replay_point("handoff_readback", demo_lock=lock, handoff=(run, row)):
+            clock[0] += 181
+            assert s.cycle(rig) == "WATCH_STALLED"
+            if change == "duplicate":
+                q.enqueue(journal.Run(125, rev, 9501, 1), requested=[3])
+            with q.transaction() as c:
+                if change == "binding":
+                    c.execute(
+                        "update slot_plans_v1 set binding=?", (json.dumps(dict(start="b" * 64)),)
+                    )
+                if change == "source":
+                    c.execute(
+                        "update runs set source=?",
+                        (journal.Run(124, "a" * 40, 9500, 1).identity(),),
+                    )
+                if change == "state":
+                    c.execute("update slot_plans_v1 set state='RETURNED'")
+                if change == "duplicate":
+                    c.execute("update slot_plans_v1 set state='STARTING'")
+            clock[0] += 121
+            with pytest.raises(ValueError, match="HANDOFF_COUNT|HANDOFF_CHANGED"):
+                s.cycle(rig)
+    assert ("replace", label) not in rig.events
