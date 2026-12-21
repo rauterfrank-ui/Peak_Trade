@@ -280,7 +280,7 @@ def _dependencies(job):
 
 
 def _inputs(workspace, job, verified):
-    from src.experiments.campaign_reality_gap_return_v1 import with_returns_v1
+    from src.experiments.campaign_reality_gap_return_v1 import gap_available_at_v1, with_returns_v1
 
     references = _dependencies(job)
     if not references:
@@ -293,9 +293,12 @@ def _inputs(workspace, job, verified):
     returns = job.get("gap_returns", ())
     for key in returns:
         receipt = read_v1(workspace.safe_path_v1(Path("late-observations") / key / "ready.json"))
+        # A frozen legacy job retains its explicit keys and original arrival
+        # check. Receipts without a completion time cannot enter new selections.
+        available = gap_available_at_v1(receipt)
         _require(
             receipt["learning_digest"] in job["meta_digests"]
-            and time_key(receipt["received"]) <= limit,
+            and time_key(available if available is not None else receipt["received"]) <= limit,
             "GAP_RETURN_CUTOFF",
         )
     units, regions = {}, {}

@@ -310,7 +310,7 @@ def test_public_gap_requires_original_memory_and_exact_failure(tmp_path):
             sl.validate_canonical_reality_gap_record_v1(seal_gap(mutated))
 
 
-def test_pair_readback_reconstructs_roles_clock_and_source(measured_chain):
+def _measured_pair(measured_chain):
     root, run, key = measured_chain
     archive = campaign.NativeResearchExecutionArchiveV1(run / "native-archive")
     result = journal.read_v1(run / "result.json")
@@ -340,6 +340,11 @@ def test_pair_readback_reconstructs_roles_clock_and_source(measured_chain):
             ],
         )
     dimensions["observed_plan_digest"] = journal.digest_v1(plan)
+    return root, plan, dimensions, execution.next_meta_input
+
+
+def test_pair_readback_reconstructs_roles_clock_and_source(measured_chain):
+    root, plan, dimensions, source = _measured_pair(measured_chain)
     with pytest.raises(ValueError, match="TEST_MODE_EVIDENCE_EXCLUDED"):
         campaign.publish_gap_return_v1(
             root, plan, dict(dimensions, schema_version="i17_reality_gap_inputs.v1")
@@ -352,7 +357,6 @@ def test_pair_readback_reconstructs_roles_clock_and_source(measured_chain):
     token = campaign.publish_gap_return_v1(root, plan, dimensions)
     assert campaign.publish_gap_return_v1(root, plan, dimensions) == token
     base = root / "late-observations" / token
-    source = execution.next_meta_input
 
     def read():
         return campaign.with_returns_v1(source, root, [token])
@@ -408,8 +412,86 @@ def test_late_gap_does_not_arrive_a_nanosecond_early(tmp_path):
 
     path = tmp_path / "late-observations" / "entry" / "ready.json"
     journal.publish_v1(
-        path, dict(learning_digest="case", received="2026-01-01T00:00:00.000000001Z")
+        path,
+        dict(
+            learning_digest="case",
+            received="2026-01-01T00:00:00Z",
+            available_at_utc="2026-01-01T00:00:00.000000001Z",
+        ),
     )
     now = datetime(2026, 1, 1, tzinfo=timezone.utc)
     assert not campaign.known_returns_v1(tmp_path, {"case"}, now)
     assert campaign.known_returns_v1(tmp_path, {"case"}, now.replace(microsecond=1)) == ["entry"]
+
+
+@pytest.mark.parametrize("stop", ["first", "ready"])
+def test_late_pair_is_eligible_only_at_first_complete_publication(
+    measured_chain, monkeypatch, stop
+):
+    from datetime import datetime, timezone, timedelta
+    from src.experiments import learning_research_chain_readback_v1 as chain
+
+    root, plan, dimensions, source = _measured_pair(measured_chain)
+    key = plan["learning_digest"]
+    token = journal.digest_v1(dimensions)
+    base = root / "late-observations" / token
+    now = datetime(2026, 12, 26, tzinfo=timezone.utc)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz):
+            return now
+
+    monkeypatch.setattr(campaign, "datetime", Clock)
+
+    def interrupt(*args, **kwargs):
+        raise OSError("STOP")
+
+    def publish(path, body):
+        if path.name == "ready.json":
+            interrupt()
+        journal.publish_v1(path, body)
+
+    with monkeypatch.context() as errors:
+        if stop == "first":
+            errors.setattr(campaign.CanonicalRealityGapStoreV1, "append", interrupt)
+        else:
+            errors.setattr(campaign, "publish_v1", publish)
+        with pytest.raises(OSError, match="STOP"):
+            campaign.publish_gap_return_v1(root, plan, dimensions)
+    assert not (base / "ready.json").exists()
+    cutoff = now + timedelta(hours=1)
+    assert not campaign.known_returns_v1(root, [key], cutoff)
+    now += timedelta(days=1)
+    assert campaign.publish_gap_return_v1(root, plan, dimensions) == token
+    assert not campaign.known_returns_v1(root, [key], cutoff)
+    assert not campaign.known_returns_v1(root, [key], now - timedelta(microseconds=1))
+    assert campaign.known_returns_v1(root, [key], now) == [token]
+    ready = journal.read_v1(base / "ready.json")
+    assert ready["received"] == journal.read_v1(base / "received.json")["at"]
+    assert ready["available_at_utc"] == "2026-12-27T00:00:00Z"
+    job = dict(
+        history=[dict(learning_digest=key)],
+        meta_digests=[key],
+        gap_returns=[token],
+        profile=dict(campaign_meta="2026-12-26T01:00:00Z"),
+    )
+    with pytest.raises(ValueError, match="GAP_RETURN_CUTOFF"):
+        chain._inputs(campaign.EvaluationReceiptArchiveV1(root), job, {})
+    now += timedelta(days=1)
+    assert campaign.publish_gap_return_v1(root, plan, dimensions) == token
+    assert journal.read_v1(base / "ready.json") == ready
+    assert len(campaign.with_returns_v1(source, root, [token]).late_gaps) == 1
+    bad = dict(ready, available_at_utc="2026-12-25T23:59:59Z")
+    _reseal(base / "ready.json", bad)
+    with pytest.raises(ValueError, match="COMPLETION_BEFORE_RECEIPT"):
+        campaign.known_returns_v1(root, [key], now)
+    with pytest.raises(ValueError, match="COMPLETION_BEFORE_RECEIPT"):
+        campaign.with_returns_v1(source, root, [token])
+    legacy = dict(ready)
+    del legacy["available_at_utc"]
+    _reseal(base / "ready.json", legacy)
+    assert not campaign.known_returns_v1(root, [key], now)
+    assert len(campaign.with_returns_v1(source, root, [token]).late_gaps) == 1
+    assert campaign.publish_gap_return_v1(root, plan, dimensions) == token
+    assert journal.read_v1(base / "ready.json") == legacy

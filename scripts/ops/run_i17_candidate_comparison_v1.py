@@ -70,12 +70,16 @@ from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.
     _capture_last_response,
     _capture_scope_path,
     _decision_time_window,
+    _extend_last,
     _last_query,
+    _ma_history,
     _parse_last,
     _read_capture_journal,
+    _require_ma_history,
     _strategy_binding,
     _utc,
     _validated_last_snapshots,
+    _warmup_offsets,
     candidate_plan_component_v1,
     capture_decision_time_last_v1 as capture_decision_time_last_v1,
 )
@@ -186,8 +190,10 @@ def _read_i17_scope(root, manifest_sha):
     return scope
 
 
-def _last_source(workspace, query, *, capture_last, fetch=_public_get):
-    path = workspace.safe_path_v1("last-candles.json")
+def _last_source(
+    workspace, query, *, capture_last, filename="last-candles.json", fetch=_public_get
+):
+    path = workspace.safe_path_v1(filename)
     if path.exists() or not capture_last:
         record = read_v1(path)
         return record, _parse_last(record, query)
@@ -195,6 +201,44 @@ def _last_source(workspace, query, *, capture_last, fetch=_public_get):
     frame = _parse_last(record, query)
     publish_v1(path, record)
     return record, frame
+
+
+def _historical_last(workspace, plan, rows, *, capture_last):
+    # Historical replay only. Never backfill a decision-time archive.
+    query = _last_query(plan["instrument_id"], rows[-1][0])
+    source, candles = _last_source(workspace, query, capture_last=capture_last)
+    first = datetime.fromtimestamp(rows[0][0], timezone.utc).replace(
+        minute=0, second=0, microsecond=0
+    )
+    if first not in candles.index:
+        raise ValueError("I17_COMPARISON_HOUR_MISSING_AT_DECISION")
+    received = source["received_at_utc"]
+    prior = []
+    previous = None
+    for hours in _warmup_offsets(_ma_history(plan) - len(candles.loc[:first])):
+        close = candles.index[-1] - hours * HOUR
+        page, frame = _last_source(
+            workspace,
+            _last_query(plan["instrument_id"], close.timestamp()),
+            filename=f"last-warmup-{hours}.json",
+            capture_last=capture_last,
+        )
+        previous = frame if previous is None else _extend_last(previous, frame)
+        prior.append(page)
+        received = max(received, page["received_at_utc"], key=_utc)
+    if previous is not None:
+        candles = _extend_last(previous, candles)
+        source = {"warmup": prior, "last": source}
+    _require_ma_history(plan, candles.loc[:first])
+    return source, candles, received
+
+
+def _check_initial_history(plan, rows, snapshots):
+    first = datetime.fromtimestamp(rows[0][0], timezone.utc)
+    available = bisect_right([item[0] for item in snapshots], first)
+    if not available:
+        raise ValueError("I17_DECISION_TIME_LAST_NOT_YET_AVAILABLE")
+    _require_ma_history(plan, snapshots[available - 1][1])
 
 
 def seal_decision_time_last_v1(journal, *, plan, evidence_root):
@@ -215,8 +259,7 @@ def seal_decision_time_last_v1(journal, *, plan, evidence_root):
             "captures": captures,
         }
         snapshots = _decision_time_last_snapshots(plan, rows, archive, manifest_sha=manifest_sha)
-        if snapshots[0][0].timestamp() > rows[0][0]:
-            raise ValueError("I17_DECISION_TIME_LAST_NOT_YET_AVAILABLE")
+        _check_initial_history(plan, rows, snapshots)
         target = journal.safe_path_v1(namespace / "captures.json")
         publish_v1(target, archive)
         return target
@@ -303,11 +346,9 @@ def compare_v1(
         scope = "HISTORICAL_I17_COMPARISON"
         snapshots = None
         if decision_time_archive is None:
-            query = _last_query(plan["instrument_id"], rows[-1][0])
-            source, candles = _last_source(
-                workspace, query, capture_last=capture_last and not verify
+            source, candles, last_received = _historical_last(
+                workspace, plan, rows, capture_last=capture_last and not verify
             )
-            last_received = source["received_at_utc"]
         else:
             if capture_last:
                 raise ValueError("I17_DECISION_TIME_PREFLIGHT_REQUIRES_OFFLINE_INPUT")
@@ -318,6 +359,7 @@ def compare_v1(
             ] != _read_i17_scope(evidence_root, manifest_sha):
                 raise ValueError("I17_DECISION_TIME_ORIGINAL_SCOPE_MISMATCH")
             snapshots = _decision_time_last_snapshots(plan, rows, source, manifest_sha=manifest_sha)
+            _check_initial_history(plan, rows, snapshots)
             last_received = snapshots[-1][0].isoformat()
         binding = {
             "plan_digest": digest_v1(plan),
@@ -1201,7 +1243,18 @@ def prepare_i17_reality_gap_input_v1(
         return read_v1(output)
 
 
-def _offline_shadow_return(destination, plan, expected, dimensions, *, verify):
+def _check_shadow_return_parent(destination, plan, expected):
+    from src.learning.deterministic_decision_outcome_v0.self_learning_provenance_eligibility_v1 import (
+        offline_test_intake_v1,
+    )
+
+    _decision_time_window(expected)
+    _decision_time_window(plan)
+    with offline_test_intake_v1("SHADOW"):
+        _check_parent(plan, destination, expected=expected)
+
+
+def _offline_shadow_return(destination, plan, dimensions, *, verify):
     """I17 Shadow receipts -> isolated Shadow research archive. No host or apply scope."""
     from src.experiments.campaign_reality_gap_return_v1 import _gap_return, publish_gap_return_v1
     from src.learning.deterministic_decision_outcome_v0.self_learning_provenance_eligibility_v1 import (
@@ -1210,9 +1263,7 @@ def _offline_shadow_return(destination, plan, expected, dimensions, *, verify):
 
     if dimensions["observed_surface"] != "SHADOW":
         raise ValueError("I17_OBSERVATION_SURFACE_MISMATCH")
-    _decision_time_window(expected)
     with offline_test_intake_v1("SHADOW"):
-        _check_parent(plan, destination, expected=expected)
         if not verify:
             publish_gap_return_v1(destination, plan, dimensions)
             return
@@ -1258,6 +1309,8 @@ def _gap_main(argv):
                 _absolute(args.observed),
                 _absolute(args.policy),
             )
+            # Reject an unrelated pair before the immutable dimensions writer.
+            _check_shadow_return_parent(destination, observed_plan, expected_plan)
         elif not args.verify:
             raise ValueError("GAP_RETURN_CAMPAIGN_REQUIRED")
         result = prepare_i17_reality_gap_input_v1(
@@ -1270,9 +1323,7 @@ def _gap_main(argv):
             verify=args.verify,
         )
         if destination is not None:
-            _offline_shadow_return(
-                destination, observed_plan, expected_plan, result, verify=args.verify
-            )
+            _offline_shadow_return(destination, observed_plan, result, verify=args.verify)
         print(json.dumps(result, sort_keys=True))
         return 0
     except (OSError, ValueError, KeyError, TypeError, InvalidOperation) as exc:

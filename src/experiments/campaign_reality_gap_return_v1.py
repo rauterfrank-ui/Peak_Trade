@@ -176,13 +176,32 @@ def _gap_return(state, plan, dimensions, *, verify):
                 )
             )
         ready = dict(learning_digest=digest, received=stamp, records=rows)
-        if not verify:
-            publish_v1(base / "ready.json", ready)
-        if read_v1(base / "ready.json") != ready:
+        path = base / "ready.json"
+        if not verify and not path.exists():
+            # Only now have both records and any derived failures been read back.
+            # Retrying an interrupted write must not backdate this boundary.
+            available = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+            completed_pair = dict(ready, available_at_utc=available)
+            gap_available_at_v1(completed_pair)
+            publish_v1(path, completed_pair)
+        saved = read_v1(path)
+        if "available_at_utc" in saved:
+            ready["available_at_utc"] = gap_available_at_v1(saved)
+        if saved != ready:
             raise ValueError("GAP_RETURN_RECEIPT_MISMATCH")
         if verify:
             return [(loop, gap, derive_late_failure_v1(loop, gap)) for loop, gap, _ in prepared]
     return key
+
+
+def gap_available_at_v1(receipt):
+    """Legacy receipts prove arrival only, never the first complete publication."""
+    if "available_at_utc" not in receipt:
+        return None
+    available = receipt["available_at_utc"]
+    if time_key(available) < time_key(receipt["received"]):
+        raise ValueError("GAP_RETURN_COMPLETION_BEFORE_RECEIPT")
+    return available
 
 
 def known_returns_v1(root, history, now):
@@ -192,7 +211,10 @@ def known_returns_v1(root, history, now):
     found = []
     for path in sorted((root / "late-observations").glob("*/ready.json")):
         receipt = read_v1(path)
-        if receipt["learning_digest"] in history and time_key(receipt["received"]) <= cutoff:
+        if receipt["learning_digest"] not in history:
+            continue
+        available = gap_available_at_v1(receipt)
+        if available is not None and time_key(available) <= cutoff:
             found.append(path.parent.name)
     return found
 
