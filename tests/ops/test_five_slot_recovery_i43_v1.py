@@ -597,3 +597,700 @@ def test_demo_clock_rejects_unproven_credit(env, registered, problem):
 
     reopen(guard)
     assert len(reopen().interruptions) == int(problem == "duplicate")
+
+
+_host_call = testnet._call
+
+
+@pytest.fixture
+def supervision(registered, env, monkeypatch):
+    import plistlib
+    import os
+
+    control = testnet.controller
+    monkeypatch.setattr(control.Launch, "bound", lambda self, label: label == control.labels[3])
+    monkeypatch.setattr(
+        control.Launch, "listing", lambda self: {control.labels[3]: str(os.getpid())}
+    )
+    monkeypatch.setattr(control, "receiver", env.folder)
+    monkeypatch.setattr(control, "learning", env.folder.parent / "learning")
+    monkeypatch.setattr(control, "directory", env.folder / "autonomy-v1")
+    monkeypatch.setattr(control, "head", lambda: REV)
+    monkeypatch.setattr(control, "time", env.clock)
+    monkeypatch.setattr(testnet, "monotonic", env.clock.time)
+    control.directory.mkdir(mode=0o700)
+    package = env.folder / "release"
+    package.mkdir()
+    for name in control.names:
+        control.save(package / name, name.encode())
+    control.save(
+        package / (control.labels[3] + ".plist"), plistlib.dumps(dict(Label=control.labels[3]))
+    )
+    files = control.payload(package)
+    monkeypatch.setattr(control, "deployed", lambda: files)
+    control.dump(
+        control.directory / "enabled.json",
+        dict(
+            scope="LOCAL_SCHEDULED_TEST_SERVICES_V1",
+            expires=int(NOW + 20000),
+            releases={REV: dict(path=str(package), digest=control.fingerprint(files))},
+        ),
+    )
+    return registered
+
+
+@pytest.fixture
+def watched(supervision, env):
+    with testnet.controller.work_section(env.folder, "testnet", REV):
+        yield supervision
+
+
+def _offline_host():
+    """Run the original bounded loop in a separate process with no transport."""
+    import os
+    from pathlib import Path
+    import signal
+    import socket
+    import sys
+    from src.ops import nonlive_write_paths_v1 as boundary
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("OFFLINE_ONLY")
+
+    socket.socket.connect = forbidden
+    _, config, auth, home, now, attempt, phase = sys.argv
+    boundary._account_home = lambda: Path(home)
+    cfg = testnet._private(Path(config))
+    start = testnet.BtcDemoHostStartV1.from_record_v1(testnet._private(Path(auth)))
+    handle = bounded.bind_already_held_k1_venue_auth_session_v1(
+        api_key="fixture-key",
+        api_secret="fixture-secret",
+        passphrase="fixture-phrase",
+        execution_environment="TESTNET",
+    )
+    runtime = bounded.BtcDemoRuntimeV1(
+        config=cfg,
+        signing_handle=handle,
+        clock=lambda: float(now),
+        execution_integrity_backend=bounded.MockCurrentProductive29PIntegrityBackendV1(
+            origin_main=REV, head=REV, drift=""
+        ),
+    )
+
+    def stall():
+        os.kill(os.getpid(), signal.SIGSTOP)
+        raise AssertionError("Unexpected continuation")
+
+    def step():
+        if attempt == "0" and (
+            phase in ("first", "delayed")
+            or (
+                phase == "active"
+                and (Path(cfg["testnet_root"]) / "bounded-host-progress.json").exists()
+            )
+        ):
+            stall()
+        return dict(status="WAITING", attempt=attempt)
+
+    def sleep(_):
+        nonlocal now
+        if attempt == "1":
+            raise SystemExit(17)
+        if phase == "closing":
+            now = testnet.utc(runtime.registration.deadline_utc)
+
+    def finish():
+        if attempt == "0":
+            stall()
+        raise SystemExit(18)
+
+    try:
+        runtime.step_v1 = step
+        runtime.occupied_stream_ready_v1 = lambda: False
+        runtime.finish_v1 = finish
+        bounded.run_btc_demo_bounded_host_v1(
+            runtime=runtime, operator_start=start, clock=lambda: float(now), sleep=sleep
+        )
+    finally:
+        runtime.close()
+        bounded.release_k1_venue_auth_session_v1(handle)
+
+
+@pytest.mark.parametrize("phase", ["first", "active", "closing", "delayed"])
+def test_hung_host_is_reaped_then_original_resumes(watched, env, monkeypatch, request, phase):
+    import os
+    import signal
+    import subprocess
+    import time
+    from types import SimpleNamespace
+    from src.ops import nonlive_write_paths_v1 as boundary
+
+    tick, folder, root, start, reg, reopen = watched
+    monkeypatch.delenv("PEAK_KILL_SWITCH_STATE_PATH", raising=False)
+    bounded.write_demo_gate_v1(testnet._private(folder / "prepared.json"), initialize=True)
+    children = []
+    began = env.clock.now + 1 if phase != "closing" else testnet.utc(reg.deadline_utc) + 1
+
+    def spawn(cmd, **options):
+        assert cmd[3] == "scripts.ops.run_btc_demo_bounded_host_v1"
+        assert testnet._read(folder / "prepared.json") == testnet._private(testnet.Path(cmd[5]))
+        assert asdict(start) == testnet._private(testnet.Path(cmd[-1]))
+        assert len(options["pass_fds"]) == 1
+        attempt = len(children)
+        if not attempt:
+            env.clock.now += 1
+        options["stderr"] = None
+        child = subprocess.Popen(
+            [
+                cmd[0],
+                "-B",
+                "-c",
+                "from tests.ops.test_five_slot_recovery_i43_v1 import _offline_host; _offline_host()",
+                cmd[5],
+                cmd[-1],
+                str(boundary._account_home()),
+                str(env.clock.now),
+                str(attempt),
+                phase,
+            ],
+            **options,
+        )
+        children.append(child)
+        wait = child.wait
+        kill = child.kill
+
+        def cleanup():
+            if child.poll() is None:
+                kill()
+                wait(timeout=5)
+
+        request.addfinalizer(cleanup)
+        if attempt:
+            return child
+        env.clock.now = began
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            pid, wait_status = os.waitpid(child.pid, os.WNOHANG | os.WUNTRACED)
+            if pid:
+                if not os.WIFSTOPPED(wait_status):
+                    child.returncode = os.waitstatus_to_exitcode(wait_status)
+                    pytest.fail("child exited before stall")
+                assert os.WSTOPSIG(wait_status) == signal.SIGSTOP
+                break
+            time.sleep(0.01)
+        else:
+            pytest.fail("No actual stop")
+
+        requests = []
+
+        def stop():
+            requests.append(env.clock.now)
+            if phase != "delayed":
+                kill()
+
+        child.kill = stop
+
+        def advance(timeout=None):
+            if timeout is None or (requests and phase != "delayed"):
+                return wait(timeout=5)
+            if requests:
+                assert len(requests) == 1 and child.poll() is None
+                if env.clock.now - requests[0] >= 25:
+                    assert status(env.j, 3)["recovery"]["reason"] == "WAIT_HOST_EXIT"
+                    assert not (root / "scheduled-recovery/exit-1.json").exists()
+                    c = testnet.controller
+                    assert json.loads(c.watch_paths(env.folder, "testnet")[1].read_bytes())[
+                        "stopping"
+                    ]
+                    assert c.cycle(_local_manager(os.getpid())) == "WAIT_HOST_EXIT"
+                    kill()
+                    return wait(timeout=5)
+            env.clock.now += timeout
+            if env.clock.now - began > 360:
+                cleanup()
+                pytest.fail(str(env.j.status()))
+            return wait(timeout=0.005)
+
+        child.wait = advance
+        return child
+
+    monkeypatch.setattr(
+        testnet,
+        "subprocess",
+        SimpleNamespace(
+            Popen=spawn,
+            DEVNULL=subprocess.DEVNULL,
+            PIPE=subprocess.PIPE,
+            TimeoutExpired=subprocess.TimeoutExpired,
+            CalledProcessError=subprocess.CalledProcessError,
+        ),
+    )
+    monkeypatch.setattr(testnet, "_call", _host_call)
+    result = tick()
+    assert result["status"] == "BLOCKED" and children[0].returncode == -signal.SIGKILL, result
+    assert result["reason"] == "HostReaped"
+    delay = {"closing": 45, "delayed": 325}.get(phase, 300)
+    assert delay <= env.clock.now - began <= delay + 5
+    first = reopen()
+    exit_path = root / f"scheduled-recovery/exit-{len(first.interruptions)}.json"
+    if phase == "closing":
+        assert not exit_path.exists()
+    else:
+        assert testnet.utc(testnet.archive.read(exit_path)["at"]) == env.clock.now
+    env.clock.now += 1
+    assert tick()["status"] == "BLOCKED"
+    assert len(children) == 2
+    if phase == "closing":
+        assert children[1].returncode == 18
+    else:
+        assert children[1].returncode == 17
+        assert testnet._read(root / "bounded-host-progress.json")["result"]["attempt"] == "1"
+    resumed = reopen()
+    assert resumed.digest_v1() == first.digest_v1() == reg.digest_v1()
+    assert testnet.utc(resumed.deadline_utc) == testnet.utc(first.deadline_utc) + (
+        0 if phase == "closing" else 1
+    )
+    assert not (folder / "operator-start.json").exists()
+    c = testnet.controller
+    role = testnet._private(c.directory / "retries.json")[c.labels[3]]
+    assert len(role["attempts"]) == 1 and role["unresolved"]["number"] == env.run.id
+    assert env.j.plan(env.run)["state"] == "STARTING"
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "pulse",
+        "budget",
+        "stop",
+        "revoked",
+        "foreign_worker",
+        "limit",
+        "scope",
+        "package",
+        "transition",
+        "handoff",
+        "registration",
+        "terminal",
+        "released",
+        "late_pulse",
+        "late_stop",
+        "new_main",
+        "expired",
+    ],
+)
+def test_host_veto_keeps_custody(watched, env, monkeypatch, fault):
+    import fcntl
+    import subprocess
+    from types import SimpleNamespace
+    from contextlib import ExitStack
+
+    _, folder, root, start, reg, _ = watched
+    control = testnet.controller
+    row = env.j.plan(env.run)
+    retries = control.directory / "retries.json"
+    auth = folder / "copy.json"
+    write(auth, asdict(start))
+    args = ["--config", folder / "prepared.json", "--run", "--operator-start", auth]
+    progress = root / "bounded-host-progress.json"
+    budget = root / "testnet-state/budget-owner/owner"
+    if fault == "expired":
+        env.clock.now = testnet.utc(reg.deadline_utc) + 121
+    began = env.clock.now
+    seen = []
+
+    def change():
+        seen.append(fault)
+        if fault == "pulse":
+            write(progress, dict(status="WAITING"))
+        elif fault == "budget":
+            read = testnet.read_latest_budget_revision_read_only_v1
+            monkeypatch.setattr(
+                testnet,
+                "read_latest_budget_revision_read_only_v1",
+                lambda *a, **kw: dict(read(*a, **kw), digest="e" * 64),
+            )
+        elif fault == "stop":
+            (env.folder / "PAUSE").touch()
+        elif fault == "revoked":
+            (control.directory / "enabled.json").unlink()
+        elif fault == "foreign_worker":
+            monkeypatch.setattr(control.Launch, "listing", lambda self: {control.labels[3]: "0"})
+        elif fault == "limit":
+            control.dump(retries, {control.labels[3]: dict(attempts=[began] * 3)})
+        elif fault == "scope":
+            write(auth, {})
+        elif fault == "package":
+            control.save(env.folder / "release" / control.names[0], b"changed")
+        elif fault == "transition":
+            control.dump(control.directory / "transaction.json", dict(phase="HELD"))
+        elif fault == "handoff":
+            control.dump(
+                retries, {control.labels[3]: dict(attempts=[], unresolved={"number": 999})}
+            )
+        elif fault == "registration":
+            (budget / "reservations.sqlite3").unlink()
+        elif fault == "terminal":
+            write(progress, dict(status="CONFIRMED_NO_ENTRY"))
+        elif fault == "released":
+            writer.close()
+        elif fault in ("late_pulse", "late_stop", "new_main"):
+
+            def head():
+                if fault == "late_pulse":
+                    write(progress, dict(status="WAITING"))
+                if fault == "late_stop":
+                    (env.folder / "PAUSE").touch()
+                return REV if fault != "new_main" else "0" * 40
+
+            monkeypatch.setattr(control, "head", head)
+
+    def wait(timeout):
+        env.clock.now += timeout
+        elapsed = env.clock.now - began
+        if elapsed == 295:
+            change()
+        if elapsed >= 330:
+            return 0
+        raise subprocess.TimeoutExpired("offline", timeout)
+
+    def forbidden():
+        pytest.fail("A stall alone must never authorize termination")
+
+    with ExitStack() as stack:
+
+        def held(path):
+            handle = stack.enter_context(path.open("ab"))
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return handle
+
+        lock = held(env.j.root / "slot-3.lock")
+        held(root / "bounded-host.lock")
+        writer = held(budget / "writer.lock")
+        child = SimpleNamespace(wait=wait, poll=lambda: None, kill=forbidden)
+        assert testnet._wait_host(child, env.j, env.run, row, lock, args) == 0
+    assert seen == [fault]
+    assert (
+        not retries.exists() or "host_attempt" not in testnet._private(retries)[control.labels[3]]
+    )
+    assert env.j.plan(env.run) == row
+    assert not (root / "scheduled-recovery").exists()
+
+
+def test_host_watch_only_shortens_poll_for_confirmed_interruption(monkeypatch, capsys):
+    import sys
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    delays = []
+    results = iter(["CalledProcessError", "HostReaped", "HOST_WINDOW_ENDED"])
+    monkeypatch.setattr(testnet, "os", SimpleNamespace(umask=lambda _: None))
+    monkeypatch.setattr(
+        sys, "argv", ["testnet", "--approved-sha", REV, "--template", "offline", "--serve"]
+    )
+    monkeypatch.setattr(testnet.controller, "work_section", lambda *a: nullcontext())
+    monkeypatch.setattr(testnet, "Journal", lambda root: None)
+    monkeypatch.setattr(
+        testnet, "tick", lambda *a: {124: dict(status="BLOCKED", reason=next(results))}
+    )
+
+    def sleep(delay):
+        delays.append(delay)
+        if len(delays) == 3:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(testnet, "time", SimpleNamespace(sleep=sleep))
+    with pytest.raises(KeyboardInterrupt):
+        testnet.main()
+    assert delays == [60, 1, 60]
+
+
+def _local_manager(pid):
+    from types import SimpleNamespace
+
+    control = testnet.controller
+    return SimpleNamespace(
+        listing=lambda: {label: str(pid) for label in control.labels},
+        bound=lambda label: label == control.labels[3],
+        health=lambda revision: True,
+        replace=lambda label: pytest.fail("unexpected replacement"),
+    )
+
+
+def _freeze_receiver():
+    """Isolated test receiver. Its real child stops inside the bounded host."""
+    import fcntl
+    import os
+    from pathlib import Path
+    import signal
+    import subprocess
+    import sys
+    from types import SimpleNamespace
+    from src.ops import nonlive_write_paths_v1 as boundary
+
+    _, base, home, created, now, event = sys.argv
+    boundary._account_home = lambda: Path(home)
+    c = testnet.controller
+    c.receiver = Path(base)
+    c.time = testnet.time = journal.time = SimpleNamespace(time=lambda: float(now))
+    q = journal.Journal(c.receiver / "receiver")
+    run = journal.Run(124, REV, int(created), 1)
+    row = q.plan(run)
+    folder, _ = testnet._paths(q, run)
+    with c.work_section(c.receiver, "testnet", REV), (q.root / "slot-3.lock").open("ab") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        child = subprocess.Popen(
+            [
+                "./scripts/pt",
+                "-B",
+                "-c",
+                "from tests.ops.test_five_slot_recovery_i43_v1 import _offline_host; _offline_host()",
+                str(folder / "prepared.json"),
+                str(folder / "copy.json"),
+                home,
+                now,
+                "0",
+                "active",
+            ],
+            pass_fds=(lock.fileno(),),
+        )
+        assert os.WIFSTOPPED(os.waitpid(child.pid, os.WUNTRACED)[1])
+        if event == "exited":
+            child.kill()
+            assert child.wait(timeout=5) == -signal.SIGKILL
+        with c.replay_point("host_wait", demo_lock=lock, handoff=(run, row)) as beat:
+            beat(False)
+            os.kill(os.getpid(), signal.SIGSTOP)
+            raise AssertionError("test process resumed")
+
+
+@pytest.mark.parametrize("event", ["stalled", "boot", "progress", "pause", "exited"])
+def test_stopped_receiver_and_host(supervision, env, monkeypatch, event):
+    from src.ops import nonlive_write_paths_v1 as boundary
+    import os
+    import signal
+    import time
+    import subprocess
+    import fcntl
+
+    tick, folder, root, start, reg, reopen = supervision
+    c = testnet.controller
+    monkeypatch.delenv("PEAK_KILL_SWITCH_STATE_PATH", raising=False)
+    bounded.write_demo_gate_v1(testnet._private(folder / "prepared.json"), initialize=True)
+    write(folder / "copy.json", asdict(start))
+    log = env.folder / "log/slot3.log"
+    log.parent.mkdir()
+    log.write_text("before")
+    os.utime(log, (env.clock.now, env.clock.now))
+    worker = subprocess.Popen(
+        [
+            "./scripts/pt",
+            "-B",
+            "-c",
+            "from tests.ops.test_five_slot_recovery_i43_v1 import _freeze_receiver; _freeze_receiver()",
+            str(env.folder),
+            str(boundary._account_home()),
+            str(env.run.created),
+            str(env.clock.now),
+            event,
+        ],
+        start_new_session=True,
+    )
+    manager = _local_manager(worker.pid)
+    replacements = []
+
+    def stop_group():
+        # Only the private test session created just above.
+        if worker.poll() is None:
+            assert os.getpgid(worker.pid) == worker.pid
+            os.killpg(worker.pid, signal.SIGKILL)
+            assert worker.wait(timeout=10) == -signal.SIGKILL
+
+    def replace(label):
+        assert label == c.labels[3]
+        assert json.loads(c.watch_paths(env.folder, "testnet")[1].read_bytes())["withdrawn"]
+        replacements.append(label)
+        stop_group()
+
+    manager.replace = replace
+    try:
+        until = time.monotonic() + 35
+        while time.monotonic() < until:
+            pid, code = os.waitpid(worker.pid, os.WNOHANG | os.WUNTRACED)
+            if pid:
+                if not os.WIFSTOPPED(code):
+                    worker.returncode = os.waitstatus_to_exitcode(code)
+                    pytest.fail("worker exited early")
+                assert os.WSTOPSIG(code) == signal.SIGSTOP
+                break
+            time.sleep(0.02)
+        else:
+            pytest.fail("no worker stop")
+        with (env.j.root / "slot-3.lock").open("rb") as f, pytest.raises(BlockingIOError):
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        assert not (root / "scheduled-recovery").exists()
+        env.clock.now += 181
+        assert c.cycle(manager) == "WATCH_STALLED"
+        env.clock.now += 121
+        path = c.directory / "retries.json"
+        if event == "pause":
+            (env.folder / "PAUSE").touch()
+            assert c.cycle(manager) == "OPERATOR_PAUSE"
+            assert not replacements
+            return
+        if event == "progress":
+            progress = root / "bounded-host-progress.json"
+            c.save(progress, progress.read_bytes())
+            assert c.cycle(manager) == "WATCH_STALLED"
+            assert not replacements
+            return
+        if event == "boot":
+            stop_group()
+            # Same PID in a different simulated kernel session, stale marker
+            # and no previous in-memory proof of the interrupted transfer.
+            old = testnet._private(path)
+            role = old[c.labels[3]]
+            role.pop("unresolved", None)
+            role["attempts"] = [env.clock.now - 40]
+            role["replacing"] = dict(pid=str(worker.pid), at=env.clock.now, output=0)
+            c.dump(path, old)
+            monkeypatch.setattr(c, "boot_session", lambda: "11111111-2222-3333-4444-555555555555")
+            # No inherited controller memory or SQLite connection on cold read.
+            subprocess.run(
+                [
+                    "./scripts/pt",
+                    "-B",
+                    "-c",
+                    """
+from scripts.ops.autonomy_control_v1 import steuerung as c
+import json,sys
+from pathlib import Path
+c.receiver=Path(sys.argv[1])
+c.boot_session=lambda:sys.argv[2]
+path=c.receiver/"autonomy-v1/retries.json"
+old=json.loads(c.private(path))
+c.recover_boot(old,sys.argv[3])
+c.dump(path,old)
+""",
+                    str(env.folder),
+                    c.boot_session(),
+                    REV,
+                ],
+                check=True,
+                timeout=30,
+            )
+            assert c.cycle(manager) == "WAIT_BOOT_PROOF"
+            role = testnet._private(path)[c.labels[3]]
+            assert not replacements and "suspect" not in role and "replacing" not in role
+            assert role["attempts"] == [env.clock.now - 40]
+        else:
+            assert c.cycle(manager) == "WAIT_RESTART_PROOF"
+            assert replacements == [c.labels[3]]
+        role = testnet._private(path)[c.labels[3]]
+        assert role["unresolved"]["number"] == env.run.id
+        assert not (root / "scheduled-recovery").exists()
+        # The replacement can act only after the inherited lock has gone.
+        with (env.j.root / "slot-3.lock").open("rb") as f:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        resumed = []
+
+        def resume(module, args, lock, **kwargs):
+            assert testnet._private(args[-1]) == asdict(start)
+            resumed.append(reopen())
+            raise RuntimeError("ORIGINAL_RECOVERED")
+
+        monkeypatch.setattr(testnet, "_call", resume)
+        with c.work_section(env.folder, "testnet", REV):
+            assert tick()["reason"] == "ORIGINAL_RECOVERED"
+        assert resumed == [reg]
+        proof = testnet.archive.read(root / "scheduled-recovery/exit-0.json")
+        assert testnet.utc(proof["at"]) == env.clock.now
+        assert env.j.plan(env.run)["state"] == "STARTING"
+        assert not (folder / "operator-start.json").exists()
+    finally:
+        stop_group()
+
+
+def _interrupt_sqlite(db, table):
+    """Force an uncommitted page spill, then die without SQLite cleanup."""
+    import sqlite3
+    import subprocess
+    from contextlib import closing
+
+    assert table in ("states", "runs")
+    child = subprocess.run(
+        [
+            "./scripts/pt",
+            "-B",
+            "-c",
+            """
+import os,sqlite3,sys
+c=sqlite3.connect(sys.argv[1])
+c.execute('pragma synchronous=FULL')
+c.execute('pragma cache_size=2')
+c.execute('begin immediate')
+c.execute("update states set payload='torn'" if sys.argv[2]=='states' else "update runs set source='torn'")
+c.execute('create table unfinished(x blob)')
+c.executemany('insert into unfinished values(zeroblob(6000))',[()]*64)
+os._exit(17)
+""",
+            str(db),
+            table,
+        ],
+        timeout=20,
+    )
+    assert child.returncode == 17
+    with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as reader:
+        with pytest.raises(sqlite3.OperationalError) as error:
+            reader.execute("pragma quick_check")
+        assert getattr(error.value, "sqlite_errorcode", 776) == 776
+
+
+@pytest.mark.parametrize("event", ["journal", "budget", "paused", "writer", "changed"])
+def test_hot_rollback_before_recovery(supervision, env, monkeypatch, event):
+    import fcntl
+    from contextlib import ExitStack
+
+    c = testnet.controller
+    tick, folder, root, start, reg, reopen = supervision
+    budget = root / "testnet-state/budget-owner/owner"
+    db = env.j.db if event == "journal" else budget / "reservations.sqlite3"
+    account = testnet._private(folder / "prepared.json")["account_identity"]
+    original = testnet.read_latest_budget_revision_read_only_v1(budget, account_identity=account)
+    row = env.j.plan(env.run)
+    (root / "bounded-host.lock").touch(mode=0o600)
+    _interrupt_sqlite(db, "runs" if event == "journal" else "states")
+    rollback = db.with_name(db.name + "-journal")
+    assert rollback.exists()
+    if event == "journal":
+        assert c.cycle(_local_manager(123)) == "WAIT_HANDOFF_RECONCILIATION"
+        assert not rollback.exists()
+        assert env.j.plan(env.run) == row
+    calls = []
+
+    def receive(module, args, lock, **kwargs):
+        assert testnet._private(args[-1]) == asdict(start)
+        calls.append(reopen())
+        raise RuntimeError("ORIGINAL_RECOVERED")
+
+    monkeypatch.setattr(testnet, "_call", receive)
+    with ExitStack() as stack:
+        if event == "paused":
+            (env.folder / "PAUSE").touch()
+        elif event == "writer":
+            lock = stack.enter_context((budget / "writer.lock").open("rb"))
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        elif event == "changed":
+            (folder / ("start-" + start.digest_v1() + ".json")).unlink()
+        result = tick()
+        if event in ("paused", "writer", "changed"):
+            assert result["status"] == "BLOCKED" and not calls
+            assert rollback.exists() and not (root / "scheduled-recovery").exists()
+            return
+    assert result["reason"] == "ORIGINAL_RECOVERED", result
+    assert calls == [reg] and not rollback.exists()
+    assert env.j.plan(env.run) == row
+    assert (
+        testnet.read_latest_budget_revision_read_only_v1(budget, account_identity=account)
+        == original
+    )

@@ -9,6 +9,7 @@ import time
 
 import pandas as pd
 
+from scripts.ops.autonomy_control_v1.steuerung import consumer_revision, replay_point
 from scripts.ops import run_scheduled_offline_research_v1 as scheduled
 from scripts.ops import scheduled_research_market_data_v1 as public
 from scripts.ops import prepare_scheduled_learning_v1 as review
@@ -232,12 +233,13 @@ def continue_admission(run, root, packet, handoff):
         "UNBOUND_SCHEDULED_RESEARCH",
     )
     work.mkdir(mode=0o700, exist_ok=True)
-    _require_current_receiver(run.sha)
+    _require_current_receiver(consumer_revision(BASE, run))
     from scripts.ops.admit_scheduled_learning_v1 import paper, shadow
 
     initial_code = scheduled.inspect_code_provenance_v1(scheduled.ROOT)
     require(
-        initial_code.git_sha == run.sha and initial_code.working_tree_status == "CLEAN",
+        initial_code.git_sha == consumer_revision(BASE, run)
+        and initial_code.working_tree_status == "CLEAN",
         "RESEARCH_REVISION_CHANGED",
     )
     if b["slot"] in (1, 4):
@@ -274,7 +276,7 @@ def continue_admission(run, root, packet, handoff):
         config,
         spread,
         initial_code,
-        lambda: _require_current_receiver(run.sha),
+        lambda: _require_current_receiver(consumer_revision(BASE, run)),
         scheduled_session=True,
     )
 
@@ -405,8 +407,9 @@ def _research(
         )
         from src.experiments.scheduled_research_evaluation_v1 import panel_failures
 
-        checked = read_learning_research_chain_v1(work, key, completed=record)
-        panel_failures(work, checked["research_panel"], verify=False)
+        with replay_point("chain_readback"):
+            checked = read_learning_research_chain_v1(work, key, completed=record)
+            panel_failures(work, checked["research_panel"], verify=False)
         publish_v1(completed, record)
     timing = read_v1(completed)
     require(
@@ -416,7 +419,8 @@ def _research(
         <= pd.Timestamp.now(tz="UTC"),
         "RESEARCH_EXECUTION_CLOCK_INVALID",
     )
-    chain = read_learning_research_chain_v1(work, key)
+    with replay_point("chain_readback"):
+        chain = read_learning_research_chain_v1(work, key)
     bound = read_v1(work / "offline-ddo-research" / key / "request.json")
     require(
         bound["learning_evidence"] == evidence

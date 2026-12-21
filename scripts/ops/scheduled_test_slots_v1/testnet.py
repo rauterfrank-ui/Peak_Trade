@@ -1,6 +1,12 @@
 """Local Slot 3 consumer. GitHub supplies time and identity, never a Demo start."""
 
+from scripts.ops.autonomy_control_v1.steuerung import replay_point
+from scripts.ops.autonomy_control_v1 import steuerung as controller
+from time import monotonic
 import argparse
+from dataclasses import asdict
+from datetime import datetime, timezone
+from hashlib import sha256
 import fcntl
 import json
 import os
@@ -127,19 +133,30 @@ def _guard(queue, run, *, recovery=False):
         require(time.time() < queue.deadline(run), "SLOT3_EXPIRED")
 
 
-def _call(module, args, lock, *, timeout=None):
+class HostReaped(subprocess.CalledProcessError):
+    """The supervisor observed the end of its stalled child."""
+
+
+def _call(module, args, lock, *, timeout=None, watch=None):
     env = {k: v for k, v in os.environ.items() if not k.startswith(("GH_", "GITHUB_"))}
-    return subprocess.run(
-        [str(REPO / "scripts/pt"), "-B", "-m", "scripts.ops." + module, *map(str, args)],
+    command = [str(REPO / "scripts/pt"), "-B", "-m", "scripts.ops." + module, *map(str, args)]
+    options = dict(
         cwd=REPO,
         env=env,
         stdin=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         stdout=subprocess.PIPE if timeout is not None else subprocess.DEVNULL,
         pass_fds=(lock.fileno(),),
-        timeout=timeout,
-        check=True,
-    ).stdout
+    )
+    if watch is not None:
+        require(module == "run_btc_demo_bounded_host_v1" and timeout is None, "HOST_WATCH_SCOPE")
+        with subprocess.Popen(command, **options) as child:
+            with replay_point("host_wait", demo_lock=lock, handoff=watch[1:]) as heartbeat:
+                code = _wait_host(child, *watch, lock, args, heartbeat=heartbeat)
+        if code:
+            raise subprocess.CalledProcessError(code, command)
+        return None
+    return subprocess.run(command, **options, timeout=timeout, check=True).stdout
 
 
 def _nominate(queue, run, cfg, args, folder, lock):
@@ -303,34 +320,7 @@ def _finish(queue, run, row, root):
     return _transition(queue, run, row, "RETURNED", result=result)["state"]
 
 
-def _run_host(queue, run, row, config, auth, lock):
-    try:
-        _call(
-            "run_btc_demo_bounded_host_v1",
-            ["--config", config, "--run", "--operator-start", auth],
-            lock,
-        )
-    except subprocess.CalledProcessError:
-        # Only the actual host's exit can start the gap here, never a failed gh command.
-        _recover(queue, run, row, *_paths(queue, run), lock, exited_at=time.time())
-        raise
-
-
-def _recover(queue, run, row, folder, root, lock, *, exited_at=None):
-    """Only a registered host can consume an expired original start."""
-    progress = root / "bounded-host-progress.json"
-    if progress.exists() or progress.is_symlink():
-        previous = _read(progress)
-        # A partial receipt is readback-only. The original archive verifier
-        # must independently prove completion before the lane is released.
-        if not previous.get("status") or previous["status"] in (
-            "CONFIRMED_CLOSED",
-            "CONFIRMED_NO_ENTRY",
-            "CLOSE_UNCONFIRMED_HOLD_RETAINED",
-        ):
-            return _finish(queue, run, row, root)
-    else:
-        previous = None
+def _original_start(run, row, folder, root):
     binding = json.loads(row["binding"])
     require(re.fullmatch("[a-f0-9]{64}", binding["start"]), "SLOT3_START_DIGEST")
     original = archive.read(folder / ("start-" + binding["start"] + ".json"))
@@ -346,6 +336,11 @@ def _recover(queue, run, row, folder, root, lock, *, exited_at=None):
         and dict(_binding(cfg, sources), start=start.digest_v1()) == binding,
         "SLOT3_RECOVERY_BINDING",
     )
+    return original, start, cfg, binding
+
+
+def _registration(queue, run, row, folder, root, previous):
+    original, start, cfg, binding = _original_start(run, row, folder, root)
     budget = root / "testnet-state/budget-owner/owner"
     check_file(budget / "reservations.sqlite3")
     revision = read_latest_budget_revision_read_only_v1(
@@ -382,6 +377,236 @@ def _recover(queue, run, row, folder, root, lock, *, exited_at=None):
         ),
         "SLOT3_RECOVERY_REGISTRATION",
     )
+    return original, start, cfg, revision, control, reg, now
+
+
+def _progress_id(path):
+    if not os.path.lexists(path):
+        return None
+    info = check_file(path).stat()
+    return info.st_dev, info.st_ino, info.st_mtime_ns, info.st_size
+
+
+def parent_wait_snapshot(queue, run, row):
+    """The host can already have exited while its parent is still frozen."""
+    folder, root = _paths(queue, run)
+    slot = queue.root / "slot-3.lock"
+    controller.require_held(slot, controller.file_id(slot.stat()))
+    guards = (root / "bounded-host.lock", root / "testnet-state/budget-owner/owner/writer.lock")
+    with check_file(guards[0]).open("rb") as host_lock:
+        try:
+            fcntl.flock(host_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return ("occupied", _host_snapshot(queue, run, row))
+        with check_file(guards[1]).open("rb") as writer:
+            fcntl.flock(writer, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            require(queue.plan(run) == row, "HOST_BINDING_CHANGED")
+            path = root / "bounded-host-progress.json"
+            stamp = _progress_id(path)
+            previous = _read(path) if stamp is not None else None
+            if previous is not None and previous.get("status") in (
+                "CONFIRMED_CLOSED",
+                "CONFIRMED_NO_ENTRY",
+            ):
+                snapshot, _ = _terminal(
+                    run, root, decode(row["binding"]), row["updated"], queue.deadline(run)
+                )
+                return ("terminal", stamp, _diagnostic(snapshot))
+            require(
+                previous is None
+                or (
+                    previous.get("status")
+                    and previous["status"] != "CLOSE_UNCONFIRMED_HOLD_RETAINED"
+                ),
+                "HOST_TERMINAL",
+            )
+            _, start, _, revision, _, _, _ = _registration(queue, run, row, folder, root, previous)
+            require(_progress_id(path) == stamp, "HOST_ADVANCED")
+            return ("released", stamp, revision["digest"], start.digest_v1())
+
+
+def _host_snapshot(queue, run, row, lock=None, args=None):
+    folder, root = _paths(queue, run)
+    path = root / "bounded-host-progress.json"
+    stamp = _progress_id(path)
+    previous = _read(path) if stamp is not None else None
+    if previous is not None:
+        require(
+            previous.get("status")
+            and previous["status"]
+            not in ("CONFIRMED_CLOSED", "CONFIRMED_NO_ENTRY", "CLOSE_UNCONFIRMED_HOLD_RETAINED"),
+            "HOST_TERMINAL",
+        )
+    original, start, cfg, revision, control, reg, now = _registration(
+        queue, run, row, folder, root, previous
+    )
+    require(queue.plan(run) == row, "HOST_BINDING_CHANGED")
+    if lock is not None:
+        require(
+            _private(args[1]) == cfg
+            and _private(args[-1]) == original["start"]
+            and os.path.samestat(os.fstat(lock.fileno()), (queue.root / "slot-3.lock").stat()),
+            "HOST_BINDING_CHANGED",
+        )
+    for guard in (
+        queue.root / "slot-3.lock",
+        root / "bounded-host.lock",
+        root / "testnet-state/budget-owner/owner/writer.lock",
+    ):
+        controller.require_held(guard, controller.file_id(guard.stat()))
+    require(_progress_id(path) == stamp, "HOST_ADVANCED")
+    deadline = utc(reg.deadline_utc)
+    require(now < deadline + cfg["close_confirmation_timeout_seconds"], "HOST_WINDOW_ENDED")
+    closing = control["phase"] == "CLOSING" or now >= deadline
+    return (stamp, revision["digest"], start.digest_v1(), closing)
+
+
+def _wait_host(child, queue, run, row, lock, args, *, heartbeat=None):
+    """Wait for this child only. A timeout alone never proves an interruption."""
+    progress = _paths(queue, run)[1] / "bounded-host-progress.json"
+    since = monotonic()
+    stamp = None
+    candidate = None
+    reported = None
+    stopping = False
+    while True:
+        try:
+            code = child.wait(timeout=5)
+            if stopping and code:
+                raise HostReaped(code, child.args)
+            return code
+        except subprocess.TimeoutExpired:
+            pass
+        try:
+            if heartbeat is not None:
+                heartbeat(stopping)
+            # A requested kill is not an exit. Keep the inherited slot under
+            # custody until waitpid has actually collected this very child.
+            require(not stopping, "WAIT_HOST_EXIT")
+            current = _progress_id(progress)
+            if current != stamp:
+                since, stamp, candidate = monotonic(), current, None
+                continue
+            if monotonic() - since < 30:
+                continue
+            snapshot = _host_snapshot(queue, run, row, lock, args)
+            # Closing has only 120 s for detection, restart and reconciliation.
+            silent, confirm = (30, 15) if snapshot[-1] else (180, 120)
+            if monotonic() - since < silent:
+                continue
+            plan = controller.host_plan(run.sha)
+            if candidate is None or candidate[:2] != (snapshot, plan):
+                candidate = (snapshot, plan, monotonic())
+                continue
+            if monotonic() - candidate[2] < confirm or child.poll() is not None:
+                continue
+            with controller.host_intervention(queue, run, row, plan) as reserve:
+                host.clean_revision(run.sha)
+                require(
+                    _host_snapshot(queue, run, row, lock, args) == snapshot
+                    and controller.host_plan(run.sha) == plan
+                    and not controller.paused(),
+                    "HOST_ADVANCED",
+                )
+                if child.poll() is not None:
+                    return child.returncode
+                reserve()
+                require(
+                    controller.host_plan(run.sha) == plan
+                    and _host_snapshot(queue, run, row, lock, args) == snapshot
+                    and not controller.paused()
+                    and _progress_id(progress) == stamp,
+                    "HOST_ADVANCED",
+                )
+                child.kill()
+                stopping = True
+        except Exception as exc:
+            # Missing or changing evidence, a busy controller or a revoked plan:
+            # keep ownership of the child and require a fresh observation.
+            candidate = None
+            reason = host.reason(exc)
+            if reason != reported:
+                try:
+                    queue.note_hold(run, 3, reason)
+                    reported = reason
+                except Exception:
+                    # An unavailable journal cannot authorize an intervention.
+                    pass
+
+
+def _run_host(queue, run, row, config, auth, lock):
+    try:
+        _call(
+            "run_btc_demo_bounded_host_v1",
+            ["--config", config, "--run", "--operator-start", auth],
+            lock,
+            **(
+                {"watch": (queue, run, row)}
+                if controller.supervised_demo(queue.root.parent, run.sha)
+                else {}
+            ),
+        )
+    except subprocess.CalledProcessError:
+        # Only the actual host's exit can start the gap here, never a failed gh command.
+        _recover(queue, run, row, *_paths(queue, run), lock, exited_at=time.time())
+        raise
+
+
+def _recover_budget_journal(queue, run, row, folder, root, lock):
+    """Use only the original budget owner, under the slot and host locks."""
+    budget = root / "testnet-state/budget-owner/owner"
+    db = budget / "reservations.sqlite3"
+    if not controller.hot_rollback(db):
+        return
+    from src.ops.portfolio_capital_reservation_budget_v1.durable_store_v1 import (
+        DurableBudgetStoreV1,
+    )
+
+    _, _, cfg, _ = _original_start(run, row, folder, root)
+    _guard(queue, run, recovery=True)
+    require_nonlive_write_paths_v1(folder, root, budget / "writer.lock", root / "bounded-host.lock")
+    check_file(budget / "writer.lock")
+    require(
+        os.path.samestat(os.fstat(lock.fileno()), (queue.root / "slot-3.lock").stat()),
+        "SLOT_LOCK_CHANGED",
+    )
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with check_file(root / "bounded-host.lock").open("rb") as guard:
+        fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        require(queue.plan(run) == row and not controller.paused(), "SLOT3_RECOVERY_CHANGED")
+        if controller.hot_rollback(db):
+            owner = DurableBudgetStoreV1(
+                budget, account_identity=cfg["account_identity"], mode="recover"
+            )
+            try:
+                owner.load()
+            finally:
+                owner.close()
+
+
+def _recover(queue, run, row, folder, root, lock, *, exited_at=None):
+    """Only a registered host can consume an expired original start."""
+    # SQLite must finish any hot rollback before read-only admission.
+    _recover_budget_journal(queue, run, row, folder, root, lock)
+    # The child has exited or tick has reacquired its inherited slot lock.
+    # End the replayable phase before any call capable of resuming a host.
+    with replay_point("handoff_readback", demo_lock=lock, handoff=(run, row)):
+        progress = root / "bounded-host-progress.json"
+        if progress.exists() or progress.is_symlink():
+            previous = _read(progress)
+            # A partial receipt is readback-only. The original archive verifier
+            # must independently prove completion before the lane is released.
+            if not previous.get("status") or previous["status"] in (
+                "CONFIRMED_CLOSED",
+                "CONFIRMED_NO_ENTRY",
+                "CLOSE_UNCONFIRMED_HOLD_RETAINED",
+            ):
+                return _finish(queue, run, row, root)
+        else:
+            previous = None
+        original, start, cfg, revision, control, reg, now = _registration(
+            queue, run, row, folder, root, previous
+        )
     # The child inherits slot-3.lock. We either observed its exit or have
     # reacquired the lock and verified its last nonterminal progress.
     proof = None
@@ -414,12 +639,69 @@ def _recover(queue, run, row, folder, root, lock, *, exited_at=None):
         config, auth = Path(temp) / "config.json", Path(temp) / "start.json"
         config.write_text(encode(cfg))
         auth.write_text(encode(original["start"]))
+        config.chmod(0o600)
+        auth.chmod(0o600)
         require(
             queue.plan(run) == row and now <= time.time() and (proof or time.time() < end),
             "SLOT3_RECOVERY_CHANGED",
         )
         _run_host(queue, run, row, config, auth, lock)
-    return _finish(queue, run, row, root)
+    with replay_point("handoff_readback", demo_lock=lock, handoff=(run, row)):
+        return _finish(queue, run, row, root)
+
+
+def _delegated_start(queue, run, supplied, prepared, binding):
+    """One local opt-in per UTC schedule day, never a permission from GitHub."""
+    path = queue.root.parent / "slot3-delegation.json"
+    if not os.path.lexists(path):
+        return None
+    grant = _private(path)
+    now = time.time()
+    day = datetime.fromtimestamp(run.created, timezone.utc).date().isoformat()
+    require(
+        set(grant)
+        == {
+            "scope",
+            "revision",
+            "template_digest",
+            "days",
+            "native_ids",
+            "valid_from",
+            "expires",
+            "duration_seconds",
+            "close_at_end",
+        }
+        and grant["scope"] == "DELEGATE_SCHEDULED_SLOT3_TESTNET_V1"
+        and grant["revision"] == run.sha == supplied["repository_sha"]
+        and not run.manual
+        and grant["template_digest"] == digest(supplied)
+        and type(grant["days"]) is list
+        and day in grant["days"]
+        and type(grant["native_ids"]) is list
+        and binding["native"] in grant["native_ids"]
+        and type(grant["duration_seconds"]) is int
+        and grant["duration_seconds"] == 7200
+        and grant["close_at_end"] is True
+        and utc(grant["valid_from"]) <= run.created <= now < utc(grant["expires"]),
+        "SLOT3_DELEGATION_SCOPE",
+    )
+    budget = Path(supplied["entry_budget_policy_path"])
+    require(
+        budget.is_absolute()
+        and budget.resolve() == budget
+        and sha256(budget.read_bytes()).hexdigest() == supplied["entry_budget_policy_sha256"],
+        "SLOT3_DELEGATION_BUDGET",
+    )
+    until = min(now + 300, utc(grant["expires"]), queue.deadline(run))
+
+    def stamp(value):
+        return datetime.fromtimestamp(value, timezone.utc).isoformat()
+
+    receipt = BtcDemoHostStartV1(
+        run.session(3), digest(prepared), stamp(now), stamp(until), binding["native"]
+    )
+    receipt.validate_v1(config=prepared, now_unix=now)
+    return path, grant, asdict(receipt), day
 
 
 def process(queue, run, template, lock):
@@ -432,7 +714,11 @@ def process(queue, run, template, lock):
         return row["state"]
     if time.time() >= queue.deadline(run):
         return _transition(queue, run, row, "EXPIRED")["state"]
-    _guard(queue, run)
+    if row["state"] == "QUEUED":
+        with replay_point("queued_preflight", demo_lock=lock):
+            _guard(queue, run)
+    else:
+        _guard(queue, run)
     require_nonlive_write_paths_v1(folder, root)
     require(not root.exists() and not root.is_symlink(), "SLOT3_ALREADY_PRESENT")
     if not (queue.root.parent / "inputs" / str(run.id) / "generation.json").exists():
@@ -470,9 +756,14 @@ def process(queue, run, template, lock):
     binding = _binding(prepared, sources)
     require(expected == binding, "SLOT3_BINDING_CHANGED")
     ticket = folder / "operator-start.json"
-    if not ticket.exists() and not ticket.is_symlink():
-        return "WAIT_START"
-    record = _private(ticket)
+    delegated = None
+    if os.path.lexists(ticket):
+        record = _private(ticket)
+    else:
+        delegated = _delegated_start(queue, run, supplied, prepared, binding)
+        if delegated is None:
+            return "WAIT_START"
+        grant_path, grant, record, day = delegated
     start = BtcDemoHostStartV1.from_record_v1(record)
     start.validate_v1(config=prepared, now_unix=time.time())
     require(row["updated"] <= utc(start.authorized_at_utc), "SLOT3_EARLY_START")
@@ -482,12 +773,34 @@ def process(queue, run, template, lock):
         auth = Path(temp) / "start.json"
         config.write_text(encode(prepared))
         auth.write_text(encode(record))
+        config.chmod(0o600)
+        auth.chmod(0o600)
         _guard(queue, run)
         require(
             _sources(queue, run)[0] == sources and not root.exists() and not root.is_symlink(),
             "SLOT3_DRIFT",
         )
         start.validate_v1(config=prepared, now_unix=time.time())
+        if delegated is not None:
+            # Serialized by tick's slot lock. An interrupted reservation can only
+            # resume for the same run, policy and exact prepared configuration.
+            claims = archive.directory(queue.root.parent / "slot3-delegated-days")
+            claim = dict(run=run.identity(), grant=digest(grant), config=digest(prepared))
+            archive.publish(claims / (day + ".json"), claim)
+            archive.publish(folder / ("delegated-" + start.digest_v1() + ".json"), claim)
+            _guard(queue, run)
+            require(
+                not os.path.lexists(ticket)
+                and _private(grant_path) == grant
+                and _private(template) == supplied
+                and _private(path) == prepared
+                and _sources(queue, run)[0] == sources
+                and not os.path.lexists(root)
+                and sha256(Path(supplied["entry_budget_policy_path"]).read_bytes()).hexdigest()
+                == supplied["entry_budget_policy_sha256"],
+                "SLOT3_DELEGATION_CHANGED",
+            )
+            start.validate_v1(config=prepared, now_unix=time.time())
         archive.publish(
             folder / ("start-" + start.digest_v1() + ".json"), dict(start=record, prepared=prepared)
         )
@@ -495,15 +808,17 @@ def process(queue, run, template, lock):
             queue, run, row, "STARTING", binding=dict(binding, start=start.digest_v1())
         )
         _run_host(queue, run, row, config, auth, lock)
-    return _finish(queue, run, row, root)
+    with replay_point("handoff_readback", demo_lock=lock, handoff=(run, row)):
+        return _finish(queue, run, row, root)
 
 
 def tick(queue, revision, template):
     path = queue.root / "slot-3.lock"
-    require_nonlive_write_paths_v1(path)
+    with replay_point("preflight"):
+        require_nonlive_write_paths_v1(path)
     with path.open("ab") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        with queue.transaction() as db:
+        with replay_point("plan_scan", demo_lock=lock), queue.transaction() as db:
             if not has_plans(db):
                 return {}
             rows = db.execute("""SELECT r.* FROM runs r JOIN slot_plans_v1 p ON p.run=r.id
@@ -537,13 +852,23 @@ def main():
     queue = Journal(manual.BASE / "receiver")
     while True:
         try:
-            result = tick(queue, args.approved_sha, args.template)
+            if args.serve:
+                from scripts.ops.autonomy_control_v1.steuerung import work_section
+
+                with work_section(manual.BASE, "testnet", args.approved_sha):
+                    result = tick(queue, args.approved_sha, args.template)
+            else:
+                result = tick(queue, args.approved_sha, args.template)
         except Exception as exc:
             result = dict(status="BLOCKED", reason=host.reason(exc))
         print(encode(result), flush=True)
         if not args.serve:
             return 2 if "BLOCKED" in encode(result) else 0
-        time.sleep(60)
+        # A confirmed interruption can be inside the short close-only window.
+        reaped = any(
+            isinstance(v, dict) and v.get("reason") == HostReaped.__name__ for v in result.values()
+        )
+        time.sleep(1 if reaped else 60)
 
 
 if __name__ == "__main__":

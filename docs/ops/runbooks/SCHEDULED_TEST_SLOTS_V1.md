@@ -61,8 +61,35 @@ Die private Vorlage (absoluter Pfad, Modus 0600) folgt dem
 Diese drei Felder stammen aus dem Termin und der gerankten Auswahl.
 Neben dem Empfängerverzeichnis liegt `slot3-requests`. Darin enthält der
 Unterordner der jeweiligen Sitzung die Datei `prepared.json`.
-Dort wartet der Prozess auf einen separaten, passenden und höchstens fünf Minuten
-gültigen Beleg `operator-start.json`. Ohne ihn verfällt die Startmöglichkeit.
+Der Erststart benötigt einen sitzungsgebundenen Beleg mit höchstens fünf Minuten
+Gültigkeit. Ein lokaler Einzelbeleg `operator-start.json` hat Vorrang. Ein ungültiger
+Einzelbeleg sperrt den Versuch. Ohne Beleg und ohne lokale Vorabfreigabe bleibt
+der Prozess bis zum Ablauf der Annahmefrist in `WAIT_START`.
+
+### Optionale Vorabfreigabe für planmäßige Demo-Sitzungen
+
+Nur eine gesondert erteilte, private `slot3-delegation.json` neben dem
+Empfängerverzeichnis ermöglicht den automatischen Erststart. Der Zugang zur
+Datei liegt beim lokalen Benutzer. Ein GitHub-Lauf kann keine Freigabe erteilen.
+Die Datei ist standardmäßig abwesend. Ihre Felder sind abschließend festgelegt.
+
+| Feld | Bindung |
+|---|---|
+| `scope` | `DELEGATE_SCHEDULED_SLOT3_TESTNET_V1` |
+| `revision`, `template_digest` | Exakter Commit und kanonischer Digest der vollständigen privaten Vorlage einschließlich Konto und Budgetbindung |
+| `days`, `native_ids` | Listen zulässiger UTC-Erstellungstage im Format YYYY-MM-DD und nativer Instrumentkennungen der gerankten Auswahl |
+| `valid_from`, `expires` | Zeitstempel mit Zeitzone. Beginn spätestens bei Erstellung des Laufs, Ende exklusiv für den Erststart |
+| `duration_seconds`, `close_at_end` | 7200 und true |
+
+Der Dienst reserviert unter der Slot-Sperre höchstens einen delegierten Lauf je
+UTC-Erstellungstag in `slot3-delegated-days`. Der dauerhafte Beleg bindet Lauf,
+Freigabe und vorbereitete Konfiguration. Ein Abbruch gibt diese Reservierung
+nicht für einen anderen Lauf frei. Der frische Startbeleg endet spätestens
+mit der Vorabfreigabe oder der Annahmefrist. Vor der Übergabe prüft der
+Prozess die lokalen Bindungen erneut. Entfernen der Freigabe sperrt weitere
+delegierte Erststarts ab der nächsten Prüfung. Bereits gestartete Sitzungen
+behalten ihre Abschluss- und Wiederanlaufregeln. Ein Versionswechsel verlangt
+eine neue Freigabe. Kein Live-Recht, keine Änderung der Budgetgrenze.
 
 ## Lokale Betriebsgrenze
 

@@ -7,6 +7,7 @@ import math
 import re
 import time
 
+from scripts.ops.autonomy_control_v1.steuerung import replay_point
 from scripts.ops.capture_offline_learning_mark_window_v1 import (
     capture_public_mark_window_v1,
     read_captured_mark_archive_v1,
@@ -299,25 +300,26 @@ def _train(base, request, key, at):
             jobs.append(dict(store_root=_safe(base, "evidence"), job_key=rec["job"]))
     cycle._market_roles(base, jobs, 1, register=False)
     if len(jobs) >= 6:
-        model = ols.train_market_ols_model_v1(
-            model_store_root=_safe(base, "models"),
-            evidence_jobs=jobs,
-            features=[
-                ols.MarketOlsFeatureV1(
-                    "mark",
-                    "price_o4",
-                    0,
-                    "FinalizedPt1hO4BarFactV1",
-                    "close",
-                    request["price_unit"],
-                )
-            ],
-            policy=ols.MarketOlsPolicyV1(0.25, 4, 2, 0, 2 * 86400),
-            trained_as_of=at,
-            available_at=at,
-            parent_model_ref=None,
-        )
-        _register(base, model)
+        with replay_point("ols_training"):
+            model = ols.train_market_ols_model_v1(
+                model_store_root=_safe(base, "models"),
+                evidence_jobs=jobs,
+                features=[
+                    ols.MarketOlsFeatureV1(
+                        "mark",
+                        "price_o4",
+                        0,
+                        "FinalizedPt1hO4BarFactV1",
+                        "close",
+                        request["price_unit"],
+                    )
+                ],
+                policy=ols.MarketOlsPolicyV1(0.25, 4, 2, 0, 2 * 86400),
+                trained_as_of=at,
+                available_at=at,
+                parent_model_ref=None,
+            )
+            _register(base, model)
         return model["model_ref"]
     return None
 

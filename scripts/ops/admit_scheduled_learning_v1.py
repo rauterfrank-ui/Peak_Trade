@@ -1,5 +1,6 @@
 """Consume confirmed scheduled sessions in a separate offline process. No archive import CLI."""
 
+from scripts.ops.autonomy_control_v1.steuerung import consumer_revision, replay_point
 import argparse
 from contextlib import ExitStack, contextmanager, nullcontext
 from copy import deepcopy
@@ -301,9 +302,11 @@ def _consume(run, slot, row, item, root, prepared, *, research=False):
     if research:
         from scripts.ops.scheduled_learning_research_v1 import continue_admission
 
-        require(
-            read_v1(review._regular(root / "admitted.json")) == packet, "RESEARCH_ADMISSION_CHANGED"
-        )
+        with replay_point("admission_readback"):
+            require(
+                read_v1(review._regular(root / "admitted.json")) == packet,
+                "RESEARCH_ADMISSION_CHANGED",
+            )
         from src.backtest.mv2_research_wiring_v1 import _scheduled_research_binding
 
         token = gate._scheduled_case.set(case)
@@ -314,7 +317,8 @@ def _consume(run, slot, row, item, root, prepared, *, research=False):
             _scheduled_research_binding.reset(selected)
             gate._scheduled_case.reset(token)
     publish_v1(root / "admitted.json", packet)
-    require(read_v1(root / "admitted.json") == packet, "ADMISSION_READBACK_CHANGED")
+    with replay_point("admission_readback"):
+        require(read_v1(root / "admitted.json") == packet, "ADMISSION_READBACK_CHANGED")
     return dict(
         status="ADMITTED_OFFLINE_ONLY",
         review_key=item["review_key"],
@@ -407,7 +411,7 @@ def _original_review(run, slot, item, result):
             and bound.instrument.native_id == item["native"] == sample["scope"]["native"]
             and bound.instrument.canonical_id == item["instrument"] == sample["scope"]["instrument"]
             and sample["scope"]["slot"] == slot
-            and sample["scope"]["git_sha"] == run.sha
+            and sample["scope"]["git_sha"] == consumer_revision(BASE, run)
             and sample["learning_digest"] == result["learning_digest"]
             and result["mechanism"] == "MECHANISM_PASS",
             "ORIGINAL_PARENT",
@@ -472,7 +476,7 @@ def _shadow_reviews(run, slot, item, result):
                 require(
                     sample["learning_digest"] == result["learning_digest"]
                     and sample["scope"]["slot"] == slot
-                    and sample["scope"]["git_sha"] == run.sha
+                    and sample["scope"]["git_sha"] == consumer_revision(BASE, run)
                     and result["mechanism"] == "MECHANISM_PASS"
                     and read_v1(root / "admitted.json")["binding"]["run"] == run.identity(),
                     "REVIEW_PARENT",
@@ -592,8 +596,9 @@ def _verify_study(run, key, rows, receipts):
 
 
 def _series(revision, run_id, *, research=False, progress=None):
-    run = checked_run(run_id, revision)
-    report = review.prepare(BASE, revision, APPROVAL, run)
+    with replay_point("review"):
+        run = checked_run(run_id, revision)
+        report = review.prepare(BASE, revision, APPROVAL, run)
     slots = {}
     reused = set()
     # A study belongs to the session, even across scheduler retries. Its digest
@@ -766,8 +771,9 @@ def _late_shadow_reviews(revision, run_id):
             yield str(slot), [dict(status="UNAVAILABLE", reason=host.reason(exc))]
     if not pending_slots:
         return
-    run = checked_run(run_id, revision)
-    report = review.prepare(BASE, revision, APPROVAL, run)
+    with replay_point("review"):
+        run = checked_run(run_id, revision)
+        report = review.prepare(BASE, revision, APPROVAL, run)
     for slot, key in pending_slots.items():
         try:
             item = report["slots"][str(slot)]
@@ -937,18 +943,40 @@ def _completed_reviews(revision, run_id, completed, progress):
         return slots
 
 
-def poll(revision, *, completed=None, research=False, progress=None):
-    _require_current_receiver(revision)
-    ids = review.prepare(BASE, revision, APPROVAL)["available_run_ids"]
+def poll(revision, *, completed=None, research=False, progress=None, supervised=False):
+    from scripts.ops.autonomy_control_v1 import steuerung as control
+
+    role = "research" if research else "learning"
+    guard = control.work_section(BASE, role, revision) if supervised else nullcontext()
+    with guard:
+        tracked = supervised and BASE == control.receiver and control.directory.is_dir()
+        with replay_point("preflight"):
+            _require_current_receiver(revision)
+            ids = review.prepare(BASE, revision, APPROVAL)["available_run_ids"]
+            origins = control.continuations(revision) if tracked else {}
+        report = _consume_runs(revision, ids, completed, research, progress, origins)
+        if tracked:
+            try:
+                control.record_poll(role, report)
+            except Exception:
+                # A failed durable handoff must be replayed, even in this process.
+                if completed is not None:
+                    completed.difference_update(report["runs"])
+                raise
+        return report
+
+
+def _consume_runs(revision, ids, completed, research, progress, origins=None):
     results = {}
     proofs = _proofs(completed) if research and completed is not None else {}
     for run_id in reversed(ids):
+        source = (origins or {}).get(str(run_id), revision)
         try:
             if completed is not None and run_id in completed:
                 if not research:
                     continue
                 if run_id in proofs:
-                    late = _completed_reviews(revision, run_id, completed, progress)
+                    late = _completed_reviews(source, run_id, completed, progress)
                     if late:
                         results[run_id] = late
                     continue
@@ -958,7 +986,7 @@ def poll(revision, *, completed=None, research=False, progress=None):
             previous = proofs.get(run_id)
             if previous:
                 partial.setdefault("receipts", previous[2]["receipts"])
-            slots = _series(revision, run_id, research=research, progress=partial)
+            slots = _series(source, run_id, research=research, progress=partial)
             results[run_id] = slots
             # This cache is process-local. A cold start always verifies the original records again.
             if (
@@ -990,7 +1018,11 @@ def main():
     while True:
         try:
             report = poll(
-                args.approved_sha, completed=completed, research=args.research, progress=progress
+                args.approved_sha,
+                completed=completed,
+                research=args.research,
+                progress=progress,
+                supervised=args.serve,
             )
         except Exception as exc:
             report = dict(status="BLOCKED", reason=host.reason(exc))

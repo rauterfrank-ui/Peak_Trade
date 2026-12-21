@@ -8,6 +8,7 @@ import secrets
 import tempfile
 import time
 
+from scripts.ops.autonomy_control_v1.steuerung import replay_point
 from scripts.ops import admit_slot_economics_v1 as b
 from scripts.ops.scheduled_test_slots_v1.journal import Run, require
 from src.ops.productive_futures_accounting_runtime_binding_v1.accounting_engine_v1 import (
@@ -543,8 +544,9 @@ def supplement(base, store, approval, run, slot, report, results, receipt=None):
         cutoff = run.created
         if slot in (1, 2):
             cutoff = existing["frozen_at"] if existing else time.time()
-        prior = _history(store, run, slot, cutoff)
-        result = _result(batch, prior)
+        with replay_point("study_compute"):
+            prior = _history(store, run, slot, cutoff)
+            result = _result(batch, prior)
         frozen = existing["frozen_at"] if existing else time.time()
         require(batch["completed"] <= frozen <= time.time() and cutoff <= frozen, "STUDY_CLOCK")
         record = dict(
@@ -583,7 +585,8 @@ def supplement(base, store, approval, run, slot, report, results, receipt=None):
                 "STUDY_REPLAY_CHANGED" if previous is not None else "RESEARCH_IMMUTABLE_CONFLICT",
             )
         verified = {}
-        verify_receipt(store, run, slot, digest_v1(record), completion=verified)
+        with replay_point("study_readback"):
+            verify_receipt(store, run, slot, digest_v1(record), completion=verified)
         if existing:
             _retry_evidence(store, run, record, verified=originals)
         if expected is not None:

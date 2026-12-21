@@ -1,0 +1,82 @@
+"""Build a version-specific candidate beside the old package. Never grant or launch."""
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import plistlib
+import runpy
+import sys
+import tempfile
+
+
+def build(source, target, root, module):
+    data = module["payload"](source)
+    sha = module["sha"]
+    check = module["check"]
+    command = module["command"]
+    check(
+        target.parent.resolve() == source.parent == target.parent and not os.path.lexists(target),
+        "TARGET",
+    )
+    revision = command("git", "rev-parse", "HEAD", cwd=root)
+    check(revision == module["head"]() and root.resolve() == root, "MAIN")
+    old = json.loads(data["active-slots.json"])["revision"]
+    module["validate"](source, old, module["fingerprint"](data))
+    before = module["fingerprint"]({name: data[name] for name in module["files"]()})
+    for key in ("active-slots.json", "testnet-v2.json", "receiver_host.py", "lieferkontrolle.py"):
+        check(data[key].count(old.encode()) == 1, "REVISION_COUNT")
+        data[key] = data[key].replace(old.encode(), revision.encode())
+    template = json.loads(data["testnet-v2.json"])
+    policy = root / "docs/ops/specs/BOUNDED_MULTISLOT_TEST_ENTRY_BUDGET_V11.json"
+    check(
+        policy.resolve() == policy
+        and sha(policy.read_bytes()) == template["entry_budget_policy_sha256"],
+        "BUDGET_CHANGED",
+    )
+    template["entry_budget_policy_path"] = str(policy)
+    data["testnet-v2.json"] = json.dumps(template, sort_keys=True, indent=2).encode()
+    for label in module["labels"]:
+        key = label + ".plist"
+        spec = plistlib.loads(data[key])
+        args = spec["ProgramArguments"]
+        spec["WorkingDirectory"] = str(root)
+        args[0] = str(root / "scripts/pt")
+        if label == module["labels"][0]:
+            args[5] = sha(data["receiver_host.py"])
+        elif label == module["labels"][-1]:
+            args[2] = str(target / "lieferkontrolle.py")
+            for k in ("StandardOutPath", "StandardErrorPath"):
+                spec[k] = str(target / Path(spec[k]).name)
+        else:
+            args[5] = revision
+            if label == module["labels"][3]:
+                args[7] = str(target / "testnet-v2.json")
+        data[key] = plistlib.dumps(spec)
+    with tempfile.TemporaryDirectory(dir=target.parent) as temp:
+        for name, value in data.items():
+            module["save"](Path(temp) / name, value)
+        os.rename(temp, target)
+    fingerprint = module["fingerprint"](data)
+    module["validate"](target, revision, fingerprint)
+    check(revision == module["head"](), "MAIN_CHANGED")
+    return dict(
+        revision=revision,
+        path=str(target),
+        digest=fingerprint,
+        predecessor=before,
+        authority="NONE",
+    )
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    source, target, root = map(Path, sys.argv[1:])
+    print(
+        json.dumps(
+            build(
+                source, target, root, runpy.run_path(str(Path(__file__).with_name("steuerung.py")))
+            ),
+            indent=2,
+        )
+    )

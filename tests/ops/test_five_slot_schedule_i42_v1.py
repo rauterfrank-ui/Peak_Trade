@@ -577,3 +577,85 @@ def test_only_testnet_never_routes_to_admission(env, monkeypatch):
         slots = admission._series(REV, 124, research=research)
         assert slots["3"][0]["learning_export"] is False
         assert all(slots[str(i)][0]["status"] == "NOT_REQUESTED" for i in journal.SURFACES)
+
+
+def _delegate(env, demo, **changes):
+    tick, folder, root, start, calls, _ = demo
+    template = testnet._private(env.folder / "template.json")
+    grant = dict(
+        scope="DELEGATE_SCHEDULED_SLOT3_TESTNET_V1",
+        revision=REV,
+        template_digest=testnet.digest(template),
+        days=[stamp(NOW)[:10]],
+        native_ids=[start.native_id],
+        valid_from=stamp(NOW - 1),
+        expires=stamp(NOW + 82),
+        duration_seconds=7200,
+        close_at_end=True,
+    )
+    grant.update(changes)
+    path = env.folder / "slot3-delegation.json"
+    write(path, grant)
+    return path
+
+
+def test_delegation_fresh_per_session(env, demo, monkeypatch):
+    tick, folder, root, start, calls, _ = demo
+    _delegate(env, demo)
+    seen = []
+
+    def mock_host(queue, run, row, config, auth, lock):
+        parsed = testnet.BtcDemoHostStartV1.from_record_v1(json.loads(auth.read_bytes()))
+        parsed.validate_v1(config=json.loads(config.read_bytes()), now_unix=env.clock.now)
+        assert parsed.expires_at_utc == stamp(NOW + 82)
+        seen.append(parsed.session_id)
+        raise RuntimeError("INTERRUPTED")
+
+    monkeypatch.setattr(testnet, "_run_host", mock_host)
+    assert tick()["reason"] == "INTERRUPTED"
+    assert seen == [env.run.session(3)] and not (folder / "operator-start.json").exists()
+    assert env.j.plan(env.run)["state"] == "STARTING"
+    assert tick()["status"] == "BLOCKED" and len(seen) == 1
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        dict(scope="LIVE"),
+        dict(revision="1" * 40),
+        dict(days=[]),
+        dict(expires=stamp(NOW + 1)),
+        dict(valid_from=stamp(NOW + 1)),
+        dict(native_ids=[]),
+        dict(close_at_end=False),
+        dict(duration_seconds=1),
+        dict(template_digest="a" * 64),
+    ],
+)
+def test_wrong_delegation_keeps_session_closed(env, demo, change):
+    _delegate(env, demo, **change)
+    assert demo[0]()["reason"] == "SLOT3_DELEGATION_SCOPE"
+    assert env.j.plan(env.run)["state"] == "WAIT_START"
+
+
+def test_delegated_day_cannot_be_reused(env, demo):
+    _delegate(env, demo)
+    claims = testnet.archive.directory(env.folder / "slot3-delegated-days")
+    testnet.archive.publish(claims / (stamp(NOW)[:10] + ".json"), dict(run="unrelated"))
+    assert demo[0]()["status"] == "BLOCKED"
+    assert env.j.plan(env.run)["state"] == "WAIT_START"
+
+
+def test_delegation_revocation_before_dispatch(env, demo, monkeypatch):
+    grant = _delegate(env, demo)
+    publish = testnet.archive.publish
+
+    def revoke(path, body):
+        publish(path, body)
+        if path.name.startswith("delegated-"):
+            grant.unlink()
+
+    monkeypatch.setattr(testnet.archive, "publish", revoke)
+    assert demo[0]()["status"] == "BLOCKED"
+    assert env.j.plan(env.run)["state"] == "WAIT_START"
+    assert demo[0]() == "WAIT_START" and len(demo[4]) == 1
