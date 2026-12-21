@@ -24,7 +24,8 @@ from tests.learning.test_offline_ddo_research_cycle_v1 import native_research_fi
 from tests.trading.master_v2 import test_double_play_entry_exit_policy_v0 as policy_inputs
 
 
-def test_tick_latches_dataset_excludes_open_paper_and_skips_completed_source(tmp_path, monkeypatch):
+@pytest.fixture
+def paper_tick(tmp_path, monkeypatch):
     root = tmp_path.resolve()
     instrument = "okx_eea:linear_perpetual:ETH:USDT:USDT:eth-usdt-swap"
     start = datetime(2026, 11, 14, 20, 0, tzinfo=timezone.utc)
@@ -115,6 +116,11 @@ def test_tick_latches_dataset_excludes_open_paper_and_skips_completed_source(tmp
     # Complete original-owner chain admission is tested with actual engine
     # packets in test_learning_research_chain_readback_v1.
     monkeypatch.setattr(campaign_ops, "read_learning_research_chain_v1", lambda *args: {})
+    return campaign, code, start, digest, observed
+
+
+def test_tick_latches_dataset_excludes_open_paper_and_skips_completed_source(paper_tick):
+    campaign, code, start, digest, observed = paper_tick
     tick = campaign_ops.tick_test_archive_v1
     assert tick(campaign, code=code, now=start)["jobs"][0]["status"] == "MECHANISM_INCOMPLETE"
     job = campaign.state / "jobs" / (digest + ".json")
@@ -233,7 +239,7 @@ def _demo_original(tmp_path, monkeypatch):
     return root, source, measurement
 
 
-def test_archive_tick_reads_demo_ledger_and_reopens_completed_research(tmp_path, monkeypatch):
+def _demo_campaign(tmp_path, monkeypatch):
     root, source, measurement = _demo_original(tmp_path, monkeypatch)
     instrument = measurement["instrument_id"]
     start = datetime(2026, 9, 5, 12, tzinfo=timezone.utc)
@@ -246,7 +252,6 @@ def test_archive_tick_reads_demo_ledger_and_reopens_completed_research(tmp_path,
     (lane / "ddo").mkdir()
     ledger = lane / "ddo" / campaign_ops.LEDGER_FILENAME_DEFAULT
     source.rename(ledger)
-    before = ledger.read_bytes()
     # The fixture stands in for the Demo archive reader. The decision join,
     # learning state, native search, GVEF and cold chain readback are real.
     monkeypatch.setattr(
@@ -303,6 +308,14 @@ def test_archive_tick_reads_demo_ledger_and_reopens_completed_research(tmp_path,
     )
     for folder in (campaign.paper_runs, campaign.shadow_runs, campaign.shadow_follow_ups):
         folder.mkdir()
+
+    return campaign, measurement, fills, ledger
+
+
+def test_archive_tick_reads_demo_ledger_and_reopens_completed_research(tmp_path, monkeypatch):
+    campaign, _, _, ledger = _demo_campaign(tmp_path, monkeypatch)
+    before = ledger.read_bytes()
+    start = campaign.slot.starts_at
 
     def tick():
         return campaign_ops.tick_test_archive_v1(
@@ -392,3 +405,410 @@ def test_archive_cli_is_explicit_and_never_uses_test_storage_for_learning(
         assert exc.value.code == 2
         assert "SEPARATE_WORKSPACE_REQUIRED" in capsys.readouterr().err
         assert not list(source.iterdir())
+
+
+@pytest.mark.parametrize("hours", [-2, 0, 2])
+def test_archive_history_uses_instants_including_exact_cutoff(tmp_path, hours):
+    workspace = campaign_ops.EvaluationReceiptArchiveV1(tmp_path.resolve())
+    cut = datetime(2026, 12, 31, 23, 30, tzinfo=timezone.utc)
+    for key, stamp in [
+        ("a", "2026-12-31T23:30:00.000000001Z"),
+        ("b", "2026-12-31T23:30:00Z"),
+        ("c", "2026-12-31T23:29:59.999999Z"),
+        ("d", "2026-12-31T23:30:00.000Z"),
+    ]:
+        campaign_ops.publish_v1(
+            tmp_path / "completed" / (key + ".json"),
+            dict(
+                instrument_id="asset",
+                strategy_id="ma",
+                strategy_version="1",
+                artifacts=["trial"],
+                learning_digest=key,
+                completed_at_utc=stamp,
+            ),
+        )
+    as_of = cut.astimezone(timezone(timedelta(hours=hours)))
+    rows = campaign_ops._history(workspace, "asset", "ma", "1", as_of)
+    assert [r["learning_digest"] for r in rows] == ["c", "b", "d"]
+
+
+def test_archive_normalizes_before_freeze_and_retry(paper_tick):
+    campaign, code, start, digest, observed = paper_tick
+    tick = campaign_ops.tick_test_archive_v1
+    with pytest.raises(ValueError, match="CLOCK_REQUIRES_TIMEZONE"):
+        tick(campaign, code=code, now=start.replace(tzinfo=None))
+    assert not campaign.state.exists()
+    offset = start.astimezone(timezone(timedelta(hours=5, minutes=30)))
+    assert tick(campaign, code=code, now=offset)["jobs"][0]["status"] == "MECHANISM_INCOMPLETE"
+    job = campaign.state / "jobs" / (digest + ".json")
+    frozen = job.read_bytes()
+    profile = read_v1(job)["profile"]
+    assert profile["times"]["baseline_search"] == "2026-11-14T20:00:00.000001Z"
+    assert all(value.endswith("Z") for value in profile["follow_up_times"].values())
+    retry = json.loads(next((campaign.state / "retry").glob("*.json")).read_text())
+    assert retry["retry_at_utc"] == "2026-11-14T20:01:00.000000Z"
+    assert (
+        tick(campaign, code=code, now=start + timedelta(minutes=1))["jobs"][0]["status"]
+        == "FIRST_SEARCH_EXHAUSTED"
+    )
+    assert observed[0] == observed[1] and job.read_bytes() == frozen
+
+
+@pytest.mark.parametrize(
+    "surfaces", [("PAPER_EXCHANGE", "SHADOW"), ("PAPER_EXCHANGE",), ("SHADOW",)]
+)
+def test_archive_fair_across_ticks_and_waiting_sources(paper_tick, monkeypatch, surfaces):
+    campaign, code, start, _, _ = paper_tick
+    for name in ("a", "b"):
+        folder = campaign.shadow_follow_ups / name
+        folder.mkdir()
+        (folder / "completion.json").touch()
+    if "SHADOW" not in surfaces:
+        monkeypatch.setattr(campaign_ops, "_discover_shadow", lambda _: [])
+    episodes = ("p1", "p2") if "PAPER_EXCHANGE" in surfaces else ()
+    monkeypatch.setattr(campaign_ops, "closed_paper_episode_ids_v1", lambda _: episodes)
+    monkeypatch.setattr(campaign_ops, "_read_source", lambda *_: ({}, {}))
+    monkeypatch.setattr(campaign_ops, "_run_one", lambda *_: "WAITING_FOR_RESEARCH_INPUT")
+    tick = campaign_ops.tick_test_archive_v1
+    seen = []
+    for i in range(len(surfaces) * 2):
+        reopened = campaign_ops.ResearchCampaignV1.model_validate_json(campaign.model_dump_json())
+        jobs = tick(reopened, code=code, now=start + timedelta(minutes=5 * i))["jobs"]
+        assert len(jobs) == 1
+        seen.append(jobs[0]["source"])
+    assert len({campaign_ops.digest_v1(s) for s in seen}) == len(seen)
+    assert [s["surface"] for s in seen] == list(surfaces) * 2
+
+
+def test_archive_rejects_bad_phase_before_publication(paper_tick, monkeypatch):
+    campaign, code, start, digest, observed = paper_tick
+    build = campaign_ops._profile
+
+    def reversed_times(*args):
+        profile = build(*args)
+        return profile.model_copy(
+            update={
+                "times": profile.times.model_copy(
+                    update={"first_search": profile.times.baseline_search}
+                )
+            }
+        )
+
+    with monkeypatch.context() as mp:
+        mp.setattr(campaign_ops, "_profile", reversed_times)
+        result = campaign_ops.tick_test_archive_v1(campaign, code=code, now=start)
+    assert result["jobs"][0]["reason"] == "OFFLINE_RESEARCH_TIME_ORDER_MISMATCH"
+    assert not observed
+    path = campaign.state / "jobs" / (digest + ".json")
+    assert not path.exists()
+    campaign_ops.tick_test_archive_v1(campaign, code=code, now=start + timedelta(minutes=1))
+    assert path.is_file() and len(observed) == 1
+
+
+@pytest.mark.parametrize("fault", [None, "phase", "started", "code"])
+def test_archive_offset_reissue_is_narrow_and_immutable(paper_tick, fault):
+    campaign, code, start, digest, observed = paper_tick
+    (instrument,) = campaign.research_inputs
+    (selected,) = campaign.research_inputs[instrument]
+    template, _, _, input_digest = campaign_ops._input_bundle(selected)
+    archive = campaign.paper_runs / "001"
+    (episode,) = campaign_ops.closed_paper_episode_ids_v1(archive)
+    source = dict(surface="PAPER_EXCHANGE", archive=str(archive), episode=episode)
+    old = campaign_ops._profile(template, source, start, False).model_dump(
+        mode="json", exclude_none=True
+    )
+    old["campaign_meta"] = None
+    if fault != "code":
+        for group in ("times", "follow_up_times"):
+            for name, value in old[group].items():
+                old[group][name] = (
+                    datetime.fromisoformat(value.replace("Z", "+00:00"))
+                    .astimezone(timezone(timedelta(hours=-2)))
+                    .isoformat(timespec="microseconds")
+                )
+    if fault == "phase":
+        old["follow_up_times"]["meta"] = old["times"]["evaluation"]
+    if fault == "started":
+        (campaign.state / "offline-ddo-research" / digest).mkdir(parents=True)
+    path = campaign.state / "jobs" / (digest + ".json")
+    packet = dict(
+        source=source,
+        input=selected.model_dump(mode="json"),
+        input_digest=input_digest,
+        code_sha="a" * 40,
+        profile=old,
+        history=[],
+        meta_digests=[],
+    )
+    campaign_ops.publish_v1(path, packet)
+    original = path.read_bytes()
+    tick = campaign_ops.tick_test_archive_v1
+    recovery = campaign.state / "utc-recovery" / path.name
+    result = tick(campaign, code=code, now=start + timedelta(minutes=2))["jobs"][0]
+    assert path.read_bytes() == original
+    if fault:
+        assert result["status"] == "BLOCKED"
+        assert (
+            result["reason"]
+            == {
+                "phase": "RESEARCH_INVALID_LEGACY_PROFILE",
+                "started": "RESEARCH_LEGACY_EXECUTION_EXISTS",
+                "code": "RESEARCH_CAMPAIGN_ORIGINAL_JOB_CHANGED",
+            }[fault]
+        )
+        assert not recovery.exists() and not observed
+        return
+    assert result["status"] == "MECHANISM_INCOMPLETE"
+    frozen = recovery.read_bytes()
+    repaired = read_v1(recovery)
+    assert repaired["original_job_digest"] == campaign_ops.digest_v1(packet)
+    assert repaired["code_sha"] == code.git_sha
+    assert repaired["profile"]["times"]["baseline_search"] == "2026-11-14T20:00:00.000001Z"
+    assert (
+        tick(campaign, code=code, now=start + timedelta(minutes=3))["jobs"][0]["status"]
+        == "FIRST_SEARCH_EXHAUSTED"
+    )
+    done = read_v1(campaign.state / "completed" / path.name)
+    assert done["utc_recovery_digest"] == campaign_ops.digest_v1(repaired)
+    assert recovery.read_bytes() == frozen and path.read_bytes() == original
+    assert len(observed) == 2 and observed[0] == observed[1]
+
+
+def _archive_pair(tmp_path, monkeypatch, *, ahead=False):
+    campaign, measurement, fills, _ = _demo_campaign(tmp_path, monkeypatch)
+    state = campaign.state
+    code = CanonicalCodeProvenanceV1("b" * 40, "CLEAN")
+
+    def tick(now):
+        rows = campaign_ops.tick_test_archive_v1(campaign, code=code, now=now)["jobs"]
+        (row,) = rows
+        return row
+
+    now = max(datetime.now(timezone.utc), campaign.slot.ends_at + timedelta(hours=1))
+    first = now + timedelta(hours=int(ahead))
+    assert tick(first)["status"] == "MECHANISM_PASS"
+    done = next((state / "completed").glob("*.json"))
+    parent = read_v1(done)
+    assert len(parent["artifacts"]) == 3
+    # Discover only the child. The parent is now reachable solely through history.
+    (fills / (measurement["episode_id"] + ".json")).rename(tmp_path / "first.json")
+    second = dict(
+        measurement,
+        episode_id="c" * 64,
+        source_digest="e" * 64,
+        confirmed_at_utc="2026-09-05T12:00:04Z",
+    )
+    (fills / (second["episode_id"] + ".json")).write_text(json.dumps(second))
+    return tick, state, done, parent
+
+
+def test_archive_checks_both_consumers_before_publication_and_on_readback(tmp_path, monkeypatch):
+    tick, state, done, parent = _archive_pair(tmp_path, monkeypatch)
+    original = state / "jobs" / done.name
+    run = state / "offline-ddo-research" / done.stem
+    at = datetime.fromisoformat(parent["available_at_utc"])
+    mandatory = (original, done, run / "request.json", run / "result.json", run / "native-archive")
+    for path in mandatory:
+        saved = path.rename(tmp_path / "held")
+        row = tick(at)
+        assert row["status"] == "BLOCKED"
+        assert not any(p != original for p in (state / "jobs").glob("*.json"))
+        saved.rename(path)
+        at += timedelta(minutes=2)
+    assert tick(at)["status"] == "FIRST_SEARCH_EXHAUSTED"
+    child = next(p for p in (state / "jobs").glob("*.json") if p != original)
+    job = read_v1(child)
+    assert job["history"] == [parent] and job["meta_digests"] == [done.stem]
+    bound = read_v1(state / "offline-ddo-research" / child.stem / "request.json")
+    assert bound["campaign_regions"] and bound["campaign_history"]
+    with offline_test_intake_v1("TESTNET"):
+        for path in mandatory:
+            saved = path.rename(tmp_path / "held")
+            with pytest.raises((OSError, ValueError)):
+                campaign_ops.read_learning_research_chain_v1(state, child.stem)
+            saved.rename(path)
+        assert (
+            campaign_ops.read_learning_research_chain_v1(state, child.stem)["status"]
+            == "FIRST_SEARCH_EXHAUSTED"
+        )
+        workspace = campaign_ops.EvaluationReceiptArchiveV1(state)
+        for changes in (dict(meta_digests=[]), dict(input_digest="f" * 64)):
+            # An independently selected region or Meta input needs the same proof.
+            one_consumer = dict(job, **changes)
+            meta, coverage = campaign_ops.read_archive_inputs_v1(workspace, one_consumer)
+            assert bool(meta) != bool(coverage)
+            held = original.rename(tmp_path / "held")
+            with pytest.raises(FileNotFoundError):
+                campaign_ops.read_archive_inputs_v1(workspace, one_consumer)
+            held.rename(original)
+        # No matching input and no selected Meta row means no dependency.
+        assert campaign_ops.read_archive_inputs_v1(
+            workspace, dict(job, meta_digests=[], input_digest="f" * 64)
+        ) == ((), ())
+
+
+def test_archive_clock_rollback_excludes_future_measurements_from_both_paths(tmp_path, monkeypatch):
+    tick, state, done, parent = _archive_pair(tmp_path, monkeypatch, ahead=True)
+    physical = datetime.fromisoformat(parent["completed_at_utc"])
+    logical = datetime.fromisoformat(parent["available_at_utc"])
+    assert physical < logical
+    workspace = campaign_ops.EvaluationReceiptArchiveV1(state)
+    for offset in (-7, 0, 9):
+        for delta in (-1, 0, 1):
+            clock = (logical + timedelta(microseconds=delta)).astimezone(
+                timezone(timedelta(hours=offset))
+            )
+            selected = campaign_ops._history(
+                workspace,
+                parent["instrument_id"],
+                parent["strategy_id"],
+                parent["strategy_version"],
+                clock,
+                surface="TESTNET",
+            )
+            assert selected == ([parent] if delta >= 0 else [])
+    at = max(physical + timedelta(seconds=60), logical - timedelta(minutes=40))
+    assert tick(at)["status"] == "MECHANISM_PASS"
+    child = next(p for p in (state / "jobs").glob("*.json") if p.name != done.name)
+    job = read_v1(child)
+    assert not job["history"] and job["profile"]["campaign_meta"] is None
+    bound = read_v1(state / "offline-ddo-research" / child.stem / "request.json")
+    assert "campaign_history" not in bound and "campaign_regions" not in bound
+    with offline_test_intake_v1("TESTNET"):
+        with pytest.raises(ValueError, match="ARCHIVE_PREDECESSOR_CUTOFF"):
+            campaign_ops.read_archive_inputs_v1(workspace, dict(job, history=[parent]))
+
+
+def test_archive_reissues_only_proven_failed_meta_and_retains_originals(tmp_path, monkeypatch):
+    tick, state, done, parent = _archive_pair(tmp_path, monkeypatch, ahead=True)
+    logical = datetime.fromisoformat(parent["available_at_utc"])
+    early = logical - timedelta(minutes=30)
+    # Reproduce the former selection using a late cutoff. The actual consumer
+    # must still reject it at the original, earlier campaign Meta instant.
+    inputs = campaign_ops.read_archive_inputs_v1
+
+    def premature(workspace, job):
+        return inputs(
+            workspace,
+            dict(
+                job,
+                profile=dict(
+                    job["profile"], campaign_meta=campaign_ops._utc(logical + timedelta(seconds=1))
+                ),
+            ),
+        )
+
+    with monkeypatch.context() as mp:
+        mp.setattr(campaign_ops, "_history", lambda *a, **kw: [parent])
+        mp.setattr(campaign_ops, "read_archive_inputs_v1", premature)
+        assert "evidence_created_at lookahead" in tick(early)["reason"]
+    child = next(p for p in (state / "jobs").glob("*.json") if p.name != done.name)
+    run = state / "offline-ddo-research" / child.stem
+    retained = state / "clock-originals" / child.stem
+    recovery = state / "utc-recovery" / child.name
+    before = child.read_bytes()
+    files = {name: (run / name).read_bytes() for name in ("request.json", "baseline.json")}
+    extra = run / "native-archive"
+    extra.mkdir()
+    assert "CLOCK_EXECUTION_EXISTS" in tick(logical)["reason"]
+    assert not recovery.exists() and not retained.exists()
+    extra.rmdir()
+    with monkeypatch.context() as mp:
+
+        def interrupted(*args):
+            raise OSError("interrupted before rename")
+
+        mp.setattr(campaign_ops, "_retain_clock_original", interrupted)
+        assert "interrupted" in tick(logical + timedelta(minutes=2))["reason"]
+    frozen = recovery.read_bytes()
+    assert tick(logical + timedelta(minutes=4))["status"] == "MECHANISM_PASS"
+    assert frozen == recovery.read_bytes() and child.read_bytes() == before
+    assert {name: (retained / name).read_bytes() for name in files} == files
+    repaired = read_v1(recovery)
+    assert repaired["history"] == [] and repaired["meta_digests"] == []
+    assert repaired["profile"]["times"]["baseline_search"] == campaign_ops._utc(
+        early + timedelta(microseconds=1)
+    )
+    with offline_test_intake_v1("TESTNET"):
+        campaign_ops.read_learning_research_chain_v1(state, child.stem)
+        for path in (recovery, retained / "baseline.json", retained / "request.json", child):
+            held = path.rename(tmp_path / "held")
+            with pytest.raises((FileNotFoundError, ValueError)):
+                campaign_ops.read_learning_research_chain_v1(state, child.stem)
+            held.rename(path)
+
+
+@pytest.mark.parametrize("key", ["dataset_sha256", "config_sha256"])
+def test_profile_hash_must_match_before_freeze(paper_tick, key):
+    campaign, code, start, digest, observed = paper_tick
+    selected = next(iter(campaign.research_inputs.values()))[0]
+    original = selected.template.read_bytes()
+    descriptor = json.loads(original)
+    descriptor["profile"][key] = "f" * 64
+    selected.template.write_text(json.dumps(descriptor))
+    tick = campaign_ops.tick_test_archive_v1
+    assert tick(campaign, code=code, now=start)["jobs"][0]["reason"] == (
+        "OFFLINE_RESEARCH_INPUT_DIGEST_MISMATCH"
+    )
+    job = campaign.state / "jobs" / (digest + ".json")
+    assert not observed and not job.exists()
+    selected.template.write_bytes(original)
+    tick(campaign, code=code, now=start + timedelta(minutes=2))
+    assert job.exists() and len(observed) == 1
+
+
+@pytest.mark.parametrize("fault", ["", "started", "other_change"])
+def test_reissue_only_unstarted_bad_input_preserving_history(paper_tick, fault):
+    campaign, code, start, digest, observed = paper_tick
+    selected = next(iter(campaign.research_inputs.values()))[0]
+    original = selected.template.read_bytes()
+    descriptor = json.loads(original)
+    descriptor["profile"]["config_sha256"] = "f" * 64
+    if fault == "other_change":
+        descriptor["profile"]["seed"] += 1
+    selected.template.write_text(json.dumps(descriptor))
+    template, _, _, binding = campaign_ops._input_bundle(selected)
+    selected.template.write_bytes(original)
+    archive = campaign.paper_runs / "001"
+    (episode,) = campaign_ops.closed_paper_episode_ids_v1(archive)
+    source = dict(surface="PAPER_EXCHANGE", archive=str(archive), episode=episode)
+    frozen = campaign_ops._profile(template, source, start, False).model_dump(
+        mode="json", exclude_none=True
+    )
+    frozen["campaign_meta"] = None
+    packet = dict(
+        source=source,
+        input=selected.model_dump(mode="json"),
+        input_digest=binding,
+        code_sha="a" * 40,
+        profile=frozen,
+        history=[],
+        meta_digests=[],
+    )
+    job = campaign.state / "jobs" / (digest + ".json")
+    campaign_ops.publish_v1(job, packet)
+    before = job.read_bytes()
+    recovery = campaign.state / "input-recovery" / job.name
+    if fault == "started":
+        (campaign.state / "offline-ddo-research" / digest).mkdir(parents=True)
+    tick = campaign_ops.tick_test_archive_v1
+    result = tick(campaign, code=code, now=start + timedelta(minutes=3))["jobs"][0]
+    assert job.read_bytes() == before
+    if fault:
+        assert result["status"] == "BLOCKED" and not observed and not recovery.exists()
+        return
+    assert result["status"] == "MECHANISM_INCOMPLETE"
+    saved = recovery.read_bytes()
+    assert read_v1(recovery)["profile"]["times"] == frozen["times"]
+    assert (
+        tick(campaign, code=code, now=start + timedelta(minutes=6))["jobs"][0]["status"]
+        == "FIRST_SEARCH_EXHAUSTED"
+    )
+    done = read_v1(campaign.state / "completed" / job.name)
+    ws = campaign_ops.EvaluationReceiptArchiveV1(campaign.state)
+    assert campaign_ops.archive_job_v1(ws, done) == read_v1(recovery)
+    assert recovery.read_bytes() == saved and job.read_bytes() == before
+    recovery.unlink()
+    with pytest.raises((OSError, ValueError)):
+        campaign_ops.archive_job_v1(ws, done)

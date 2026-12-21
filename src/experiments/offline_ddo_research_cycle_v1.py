@@ -215,6 +215,34 @@ def _require_dataset_time(bars, request):
         raise ValueError("OFFLINE_RESEARCH_DATASET_TIME_MISMATCH")
 
 
+def validate_research_times_v1(bars, request, evidence, *, has_history: bool):
+    """Apply the same clock contract before job publication and native execution."""
+    profile = request if isinstance(request, OfflineDdoResearchProfileV1) else None
+    times = [
+        learning_event_time_key_v0(require_iso8601_utc_z(value, field=name))
+        for name, value in request.times.model_dump().items()
+    ]
+    if profile is not None:
+        times.extend(
+            learning_event_time_key_v0(require_iso8601_utc_z(value, field=f"follow_up_{name}"))
+            for name, value in profile.follow_up_times.model_dump().items()
+        )
+    campaign_meta = profile.campaign_meta if profile is not None else None
+    if campaign_meta is not None:
+        times.insert(
+            0,
+            learning_event_time_key_v0(require_iso8601_utc_z(campaign_meta, field="campaign_meta")),
+        )
+    if times != sorted(set(times)) or times[0] <= learning_event_time_key_v0(
+        evidence["observed_at_utc"]
+    ):
+        raise ValueError("OFFLINE_RESEARCH_TIME_ORDER_MISMATCH")
+    if bool(campaign_meta) != has_history:
+        raise ValueError("OFFLINE_RESEARCH_CAMPAIGN_META_TIME_MISMATCH")
+    _require_dataset_time(bars, request)
+    return campaign_meta
+
+
 def _searches(request, identity, policy, params):
     common = CanonicalAdvancedSearchRequestV1(
         identity_template=identity,
@@ -634,6 +662,39 @@ def run_offline_testnet_ddo_research_cycle_v1(
     )
 
 
+def campaign_history_binding_v1(campaign_history):
+    """Bind the ordered measurements and any late returns for writer and reader."""
+    return [
+        {
+            "experiment_id": unit.research_loop_record["selected_experiment_id"],
+            "result_sha256": unit.research_loop_record["integrity"]["content_sha256"],
+            **(
+                {"late_gap_ids": [g["reality_gap_record_id"] for g in unit.late_gaps]}
+                if unit.late_gaps
+                else {}
+            ),
+        }
+        for unit in campaign_history
+    ]
+
+
+def validate_research_inputs_v1(bars, cfg, request):
+    """Use the same normalized bars and configuration before freezing and executing."""
+    if (
+        not isinstance(bars.index, pd.DatetimeIndex)
+        or bars.empty
+        or bars.index.tz is None
+        or bars.index.hasnans
+        or not bars.index.is_unique
+        or not bars.index.is_monotonic_increasing
+    ):
+        raise ValueError("ORDERED_UNIQUE_TIMEZONE_BOUND_BARS_REQUIRED")
+    hashes = dict(native_research_input_hashes_v1(bars, cfg))
+    if hashes != {"dataset_sha256": request.dataset_sha256, "config_sha256": request.config_sha256}:
+        raise ValueError("OFFLINE_RESEARCH_INPUT_DIGEST_MISMATCH")
+    return hashes
+
+
 def _run_research(
     root,
     cycle_key,
@@ -665,18 +726,7 @@ def _run_research(
         and request.learning_evidence_digest != evidence["content_hash"]
     ):
         raise ValueError("OFFLINE_RESEARCH_REQUEST_LEARNING_BINDING_MISMATCH")
-    if (
-        not isinstance(bars.index, pd.DatetimeIndex)
-        or bars.empty
-        or bars.index.tz is None
-        or bars.index.hasnans
-        or not bars.index.is_unique
-        or not bars.index.is_monotonic_increasing
-    ):
-        raise ValueError("ORDERED_UNIQUE_TIMEZONE_BOUND_BARS_REQUIRED")
-    hashes = dict(native_research_input_hashes_v1(bars, cfg))
-    if hashes != {"dataset_sha256": request.dataset_sha256, "config_sha256": request.config_sha256}:
-        raise ValueError("OFFLINE_RESEARCH_INPUT_DIGEST_MISMATCH")
+    hashes = validate_research_inputs_v1(bars, cfg, request)
 
     profile = request if isinstance(request, OfflineDdoResearchProfileV1) else None
     if profile is not None:
@@ -689,28 +739,9 @@ def _run_research(
                 "instrument_id": instrument_id,
             }
         )
-    times = [
-        learning_event_time_key_v0(require_iso8601_utc_z(value, field=name))
-        for name, value in request.times.model_dump().items()
-    ]
-    if profile is not None:
-        times.extend(
-            learning_event_time_key_v0(require_iso8601_utc_z(value, field=f"follow_up_{name}"))
-            for name, value in profile.follow_up_times.model_dump().items()
-        )
-    campaign_meta = profile.campaign_meta if profile is not None else None
-    if campaign_meta is not None:
-        times.insert(
-            0,
-            learning_event_time_key_v0(require_iso8601_utc_z(campaign_meta, field="campaign_meta")),
-        )
-    if times != sorted(set(times)) or times[0] <= learning_event_time_key_v0(
-        evidence["observed_at_utc"]
-    ):
-        raise ValueError("OFFLINE_RESEARCH_TIME_ORDER_MISMATCH")
-    if bool(campaign_meta) != bool(campaign_history):
-        raise ValueError("OFFLINE_RESEARCH_CAMPAIGN_META_TIME_MISMATCH")
-    _require_dataset_time(bars, request)
+    campaign_meta = validate_research_times_v1(
+        bars, profile or request, evidence, has_history=bool(campaign_history)
+    )
     require_sha256_hex(request.threshold_policy_digest, field="threshold_policy_digest")
     if len({value.name for value in request.gap_dimensions}) != len(request.gap_dimensions):
         raise ValueError("OFFLINE_RESEARCH_DUPLICATE_GAP_DIMENSION")
@@ -776,18 +807,7 @@ def _run_research(
         bound["offline_pair_receipt"] = offline_pair_receipt
     if campaign_history:
         bound["campaign_meta_at"] = campaign_meta
-        bound["campaign_history"] = [
-            {
-                "experiment_id": unit.research_loop_record["selected_experiment_id"],
-                "result_sha256": unit.research_loop_record["integrity"]["content_sha256"],
-                **(
-                    {"late_gap_ids": [g["reality_gap_record_id"] for g in unit.late_gaps]}
-                    if unit.late_gaps
-                    else {}
-                ),
-            }
-            for unit in campaign_history
-        ]
+        bound["campaign_history"] = campaign_history_binding_v1(campaign_history)
     if campaign_regions:
         bound["campaign_regions"] = list(campaign_regions)
 

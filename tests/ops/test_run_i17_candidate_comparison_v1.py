@@ -913,7 +913,16 @@ def test_i17_host_binds_both_profiles_to_one_observation_in_the_real_cycle(
 
 @pytest.mark.parametrize(
     "failure",
-    ("", "unbound_policy", "reused_tape", "window", "model", "fill_count", "net_return"),
+    (
+        "",
+        "unbound_policy",
+        "reused_tape",
+        "window",
+        "model",
+        "fill_count",
+        "net_return",
+        "precision",
+    ),
 )
 def test_i17_reality_gap_admits_only_prebound_comparable_receipts(tmp_path, failure):
     expected_plan, _ = _pair_and_candles()
@@ -1005,7 +1014,12 @@ def test_i17_reality_gap_admits_only_prebound_comparable_receipts(tmp_path, fail
         "reality_gap_policy_digest": digest_v1(policy),
     }
     observed = measurement(observed_plan, observed_start, observed_end, backtest=False)
-    if failure == "unbound_policy":
+    if failure == "precision":
+        observed["futures_portfolios"]["candidate"]["equity"] = "100299.99999999999999"
+        observed["futures_measurement"]["profiles"]["candidate"]["net_return_fraction"] = (
+            "0.0029999999999999999"
+        )
+    elif failure == "unbound_policy":
         policy["max_abs_net_return_gap"] = "0.003"
     elif failure == "reused_tape":
         observed["original_market_sequence_sha256"] = expected["original_market_sequence_sha256"]
@@ -1049,6 +1063,7 @@ def test_i17_reality_gap_admits_only_prebound_comparable_receipts(tmp_path, fail
             "model": "RISK_OR_EXECUTION_MODEL_MISMATCH",
             "fill_count": "EQUITY_OR_SAMPLE_INVALID",
             "net_return": "RETURN_READBACK_MISMATCH",
+            "precision": "FLOAT_REPRESENTATION_INVALID",
         }
         with pytest.raises(ValueError, match=errors[failure]):
             comparison.prepare_i17_reality_gap_input_v1(workspace, **args)
@@ -1124,3 +1139,329 @@ def test_candidate_bridge_rejects_state_persistence_before_cycle(tmp_path):
         )
     assert state.cycle_index == 0
     assert not (tmp_path / "runtime").exists()
+
+
+@pytest.mark.parametrize("registered", [True, False])
+def test_gap_cli_limits_the_shadow_return_to_its_target(tmp_path, monkeypatch, registered):
+    from src.experiments import campaign_reality_gap_return_v1 as gap
+    from src.learning.deterministic_decision_outcome_v0.self_learning_provenance_eligibility_v1 import (
+        offline_test_intake_v1,
+        require_learning_surface_v1,
+    )
+
+    root = tmp_path.resolve()
+    target = root / "research"
+    plan, _ = _pair_and_candles()
+    plan.update(
+        schema_version=comparison.PLAN_SCHEMA,
+        authority="NONE",
+        mode="PROSPECTIVE_PUBLIC_DATA_OFFLINE_REPLAY",
+        registered_at_utc="2026-12-01T10:00:00Z",
+        candidate_known_at_utc="2026-12-01T09:00:00Z",
+        parent_data_known_at_utc="2026-12-01T08:00:00Z",
+        start_utc="2026-12-01T11:00:00Z",
+        end_utc="2026-12-01T13:00:00Z",
+        parent_revision="a" * 40,
+        learning_digest="b" * 64,
+        parent_dataset_sha256="c" * 64,
+        gvef_receipt="d" * 64,
+    )
+    observed = dict(plan)
+    if registered:
+        observed["gap_return_campaign"] = str(target)
+    forward.publish_v1(root / "pair-plan", observed)
+    forward.publish_v1(root / "expected-plan", plan)
+    argv = ["reality-gap"]
+    for name in ("state", "expected-plan", "pair-plan", "expected", "observed", "policy"):
+        argv.extend(["--" + name, str(root / name)])
+    if not registered:
+        argv.extend(["--campaign-state", str(target)])
+    dimensions = {"observed_surface": "SHADOW"}
+
+    def prepare(*args, **kwargs):
+        with pytest.raises(ValueError, match="TEST_MODE_EVIDENCE_EXCLUDED"):
+            require_learning_surface_v1("SHADOW")
+        return dimensions
+
+    monkeypatch.setattr(comparison, "prepare_i17_reality_gap_input_v1", prepare)
+    seen = []
+
+    def check(current, path, **kwargs):
+        assert current == observed and path == target
+        require_learning_surface_v1("SHADOW")
+        seen.append("parent")
+
+    def publish(path, current, values):
+        require_learning_surface_v1("SHADOW")
+        assert (path, current, values) == (target, observed, dimensions)
+        seen.append("published")
+
+    def reject(*args, **kwargs):
+        raise ValueError("RESEARCH_FORWARD_PARENT_MISMATCH")
+
+    def unexpected_write(*args, **kwargs):
+        pytest.fail("A rejected parent must not reach the dimensions writer")
+
+    with monkeypatch.context() as rejection:
+        rejection.setattr(comparison, "_check_parent", reject)
+        rejection.setattr(comparison, "prepare_i17_reality_gap_input_v1", unexpected_write)
+        with pytest.raises(SystemExit):
+            comparison.main(argv)
+
+    monkeypatch.setattr(comparison, "_check_parent", check)
+    monkeypatch.setattr(gap, "publish_gap_return_v1", publish)
+    assert comparison.main(argv) == 0
+    assert seen == ["parent", "published"]
+    with pytest.raises(SystemExit):
+        comparison.main(argv + ["--verify"])  # no durable original behind the mocked publisher
+    assert seen == ["parent", "published", "parent"]
+    for surface in ("PAPER_EXCHANGE", "TESTNET"):
+        with offline_test_intake_v1(surface), pytest.raises(SystemExit):
+            comparison.main(argv)
+    if registered:
+        with pytest.raises(SystemExit):
+            comparison.main(argv + ["--campaign-state", str(root / "other")])
+    else:
+        with pytest.raises(SystemExit):
+            comparison.main(argv[:-2])
+    assert seen == ["parent", "published", "parent"]
+    with pytest.raises(ValueError, match="TEST_MODE_EVIDENCE_EXCLUDED"):
+        require_learning_surface_v1("SHADOW")
+
+
+def _long_pair():
+    plan, rows, archive = _decision_time_inputs()
+    for role, slow in (("reference", 100), ("candidate", 75)):
+        profile = plan["profiles"][role]
+        profile["parameters"]["slow_window"] = slow
+        profile["config"]["economic_evaluation_v1"]["strategy_params"] = profile["parameters"]
+    times = pd.date_range(end=plan["start_utc"], periods=101, freq="h")
+    prices = [1900.0 - i for i in range(101)]
+    prices[-1] += 600
+    bars = pd.DataFrame({k: prices for k in ("open", "high", "low", "close")}, index=times)
+    bars["volume"] = 1.0
+    archive["plan_digest"] = digest_v1(plan)
+    archive["captures"] = []
+    for i, frame in enumerate((bars.iloc[:-1], bars.iloc[1:]), 1):
+        now = datetime.fromisoformat(plan["start_utc"]) + timedelta(seconds=i)
+        capture = _capture_last(frame, now.isoformat(), now.isoformat())
+        capture["query"] = comparison._last_query(
+            plan["instrument_id"], frame.index[-1].timestamp()
+        )
+        archive["captures"].append(capture)
+    return plan, rows[:1], archive
+
+
+def test_ma_cross_needs_the_previous_average_at_the_first_decision(tmp_path, monkeypatch):
+    plan, rows, archive = _long_pair()
+    monkeypatch.setattr(comparison, "_read_i17", lambda *_: ("1" * 64, rows))
+    workspace = EvaluationReceiptArchiveV1(tmp_path / "compare")
+    kwargs = dict(plan=plan, evidence_root=tmp_path / "source", code_sha="2" * 40)
+    first, last = archive["captures"]
+    for incomplete in ([last], [first, dict(last, received_at_utc="2026-11-14T18:00:00+00:00")]):
+        with pytest.raises(ValueError, match="I17_COMPARISON_MA_WARMUP_INCOMPLETE"):
+            comparison.compare_v1(
+                workspace, decision_time_archive=dict(archive, captures=incomplete), **kwargs
+            )
+        assert not (workspace.root / "result.json").exists()
+    result = comparison.compare_v1(workspace, decision_time_archive=archive, **kwargs)
+    assert [a["material"]["cycle_signal_value"] for a in result["cycles"][0]["arms"].values()] == [
+        1,
+        1,
+    ]
+    assert (
+        comparison.compare_v1(workspace, decision_time_archive=archive, verify=True, **kwargs)
+        == result
+    )
+
+
+def test_host_primes_both_pages_before_first_mark_for_ma100(tmp_path):
+    from types import SimpleNamespace
+
+    plan, rows, archive = _long_pair()
+    journal = EvaluationReceiptArchiveV1(tmp_path / "journal")
+    host = I17CandidateHostObservationV1(plan=plan, journal=journal)
+    start = datetime.fromisoformat(plan["start_utc"]).timestamp()
+    prereg = SimpleNamespace(
+        strategy_component_identities=(candidate_plan_component_v1(plan),),
+        instrument_allowlist=(plan["instrument_id"],),
+        earliest_start=start,
+        planned_duration_seconds=7200,
+        scope_digest=lambda: "2" * 64,
+        session_id="paired-ma",
+    )
+    host.bind(prereg, evidence_root=tmp_path / "host", repo_root=REPO_ROOT)
+    now = start + 3603
+    requests = []
+
+    def fetch(path, query):
+        nonlocal now
+        requests.append(query)
+        now += 0.125
+        return SimpleNamespace(
+            body=bytes.fromhex(archive["captures"][len(requests) - 1]["raw_hex"])
+        )
+
+    # The first available close is the previous finalized hour.
+    host.refresh_last(transport=SimpleNamespace(get_json=fetch), clock=lambda: now)
+    assert requests == [c["query"] for c in archive["captures"]]
+    assert len(list(journal.root.rglob("*.json"))) == 2
+    tick = comparison.ObservationMarketTickV1(
+        instrument_id=plan["instrument_id"],
+        venue=comparison.VENUE_OKX,
+        market_type=comparison.MARKET_TYPE_FUTURES,
+        sequence=1,
+        event_ts_unix=now - 0.1,
+        receive_ts_unix=now - 0.02,
+        mono_ts=0.0,
+        mid_price=1801.0,
+        source="caller_supplied_offline",
+    )
+    result = host.observe(tick, parent_decision_id=rows[0][2], clock=lambda: now)
+    assert result["status"] == "COMPARED"
+    assert result["last_candle_close_utc"] == plan["start_utc"]
+    assert [a["material"]["cycle_signal_value"] for a in result["arms"].values()] == [1, 1]
+
+
+@pytest.mark.parametrize("slow", [100, 500])
+def test_maximum_ma_history_is_contiguous_and_pinned_on_historical_replay(
+    tmp_path, monkeypatch, slow
+):
+    plan, rows, _ = _long_pair()
+    profile = plan["profiles"]["reference"]
+    profile["parameters"]["slow_window"] = slow
+    start = datetime.fromisoformat(plan["start_utc"])
+    journal = EvaluationReceiptArchiveV1(tmp_path / "historical")
+    # Pre-record consecutive public pages. No network access on either read.
+    calls = []
+
+    def fetch(path, query):
+        close = datetime.fromtimestamp(int(query["after"]) / 1000, timezone.utc)
+        calls.append(close)
+        times = pd.date_range(end=close, periods=100, freq="h")
+        prices = [1900.0 + (start - time) / comparison.HOUR for time in times]
+        if close == start:
+            prices[-1] += 3000
+        frame = pd.DataFrame({k: prices for k in ("open", "high", "low", "close")}, index=times)
+        frame["volume"] = 1.0
+        return bytes.fromhex(_capture_last(frame, close.isoformat(), close.isoformat())["raw_hex"])
+
+    last_source = comparison._last_source
+
+    def load(*args, **kwargs):
+        return last_source(*args, **kwargs, fetch=fetch)
+
+    monkeypatch.setattr(comparison, "_last_source", load)
+    monkeypatch.setattr(comparison, "_clock", lambda: start + comparison.HOUR)
+    monkeypatch.setattr(comparison, "_read_i17", lambda *_: ("1" * 64, rows))
+    args = dict(plan=plan, evidence_root=tmp_path / "source", code_sha="2" * 40)
+    recorded = comparison.compare_v1(journal, **args, capture_last=True)
+    assert recorded["cycles"][0]["arms"]["reference"]["material"]["cycle_signal_value"] == 1
+    assert min(calls) == start - (slow - 99) * comparison.HOUR
+    expected_count = 2 if slow == 100 else 6
+    assert len(calls) == expected_count
+    assert comparison.compare_v1(journal, **args, verify=True) == recorded
+    assert len(calls) == expected_count
+    next(journal.root.glob("last-warmup-*.json")).unlink()
+    with pytest.raises(FileNotFoundError):
+        comparison.compare_v1(journal, **args, verify=True)
+
+
+def test_registered_warmup_excludes_the_candle_closing_at_its_open():
+    plan, rows, _ = _long_pair()
+    start = datetime.fromisoformat(plan["start_utc"])
+    opening = start - 101 * comparison.HOUR
+    plan["warmup_start_utc"] = opening.isoformat()
+    times = pd.date_range(opening, start, freq="h")
+    for old in (1900.0, 1840.0):
+        prices = [1900.0 - i / 100 for i in range(len(times))]
+        prices[0], prices[-2:] = old, [1905.0, 1905.0]
+        bars = pd.DataFrame({k: prices for k in ("open", "high", "low", "close")}, index=times)
+        bars["volume"] = 1.0
+        # The previous close, however early it arrived, cannot replace a missing planned bar.
+        with pytest.raises(ValueError, match="WARMUP_INCOMPLETE"):
+            comparison._check_initial_history(plan, rows, [(start, bars.iloc[:-1], {})])
+        for prior in (bars, bars.iloc[1:]):
+            cycles = _compare(plan, rows[:1], prior, identifier="1" * 64)
+            assert cycles[0]["arms"]["reference"]["material"]["cycle_signal_value"] == 0
+    # Carry the in-plan crossing forward, including beyond a rolling 101-bar slice.
+    later = bars.iloc[1:].copy()
+    later.loc[start - comparison.HOUR, ["open", "high", "low", "close"]] = 1899.0
+    later.loc[start + comparison.HOUR] = [1905.0] * 4 + [1.0]
+    _, rows, _ = _decision_time_inputs()
+    cycles = _compare(plan, rows, later, identifier="2" * 64)
+    assert [c["arms"]["reference"]["material"]["cycle_signal_value"] for c in cycles] == [1, 1, 1]
+
+
+def test_registered_warmup_is_required_also_for_late_first_mark():
+    plan, _, archive = _long_pair()
+    _, rows, _ = _decision_time_inputs()
+    start = datetime.fromisoformat(plan["start_utc"])
+    plan["warmup_start_utc"] = (start - 101 * comparison.HOUR).isoformat()
+    snaps = comparison._validated_last_snapshots(
+        plan, archive["captures"], registered=start, end=start + 2 * comparison.HOUR
+    )
+    at, frame, trace = snaps[-1]
+    shifted = frame.shift(freq="h")
+    with pytest.raises(ValueError, match="WARMUP_INCOMPLETE"):
+        comparison._check_initial_history(plan, rows[2:], [(at + comparison.HOUR, shifted, trace)])
+
+
+def test_registered_host_takes_the_start_close_before_the_first_mark(tmp_path):
+    from types import SimpleNamespace
+
+    plan, _, archive = _long_pair()
+    start = datetime.fromisoformat(plan["start_utc"])
+    plan["warmup_start_utc"] = (start - 101 * comparison.HOUR).isoformat()
+    host = I17CandidateHostObservationV1(
+        plan=plan, journal=EvaluationReceiptArchiveV1(tmp_path / "journal")
+    )
+    prereg = SimpleNamespace(
+        strategy_component_identities=(candidate_plan_component_v1(plan),),
+        instrument_allowlist=(plan["instrument_id"],),
+        earliest_start=start.timestamp(),
+        planned_duration_seconds=7200,
+        scope_digest=lambda: "2" * 64,
+        session_id="paired-boundary",
+    )
+    host.bind(prereg, evidence_root=tmp_path / "host", repo_root=REPO_ROOT)
+    now = start.timestamp() + 3
+    requests = []
+
+    def fetch(path, query):
+        nonlocal now
+        requests.append(query)
+        now += 0.125
+        return SimpleNamespace(
+            body=bytes.fromhex(archive["captures"][len(requests) - 1]["raw_hex"])
+        )
+
+    host.refresh_last(transport=SimpleNamespace(get_json=fetch), clock=lambda: now)
+    assert requests == [c["query"] for c in archive["captures"]]
+    assert host.captured_close_ms == int(start.timestamp() * 1000)
+    host.refresh_last(transport=SimpleNamespace(get_json=fetch), clock=lambda: now)
+    assert len(requests) == 2
+
+
+def test_measurement_identity_normalizes_only_equivalent_decimal_values():
+    def receipt(amount, net, fills=2):
+        return {
+            "futures_portfolios": {
+                role: dict(initial_equity="100000", equity=amount, fill_count=fills)
+                for role in ("candidate", "reference")
+            },
+            "futures_measurement": {
+                "profiles": {
+                    role: dict(net_return_fraction=net) for role in ("candidate", "reference")
+                }
+            },
+        }
+
+    original = receipt("100400", "0.004")
+    canonical = comparison._measurement_digest(original)
+    assert canonical == digest_v1(original)
+    equivalent = receipt("100400.0", "0.00400")
+    assert canonical == comparison._measurement_digest(equivalent)
+    assert equivalent["futures_portfolios"]["candidate"]["equity"] == "100400.0"
+    assert canonical != comparison._measurement_digest(receipt("100400", "0.004", fills=3))
+    assert canonical != comparison._measurement_digest(receipt("100401", "0.00401"))

@@ -160,12 +160,75 @@ Für vorhandene I17-Belege gibt es vorgelagerte Offline-Aufrufe. `run_i17_shadow
 
 The [campaign command](../../../scripts/ops/run_recurrent_offline_research_v1.py)
 performs one bounded tick. The cost grid and research data remain offline.
-Each tick discovers finalized Paper archives and completed I17
-follow-ups, checks their original evidence, and handles up to the configured
-number of jobs. Each admitted learning digest gets one durable job and one
-completion record. A retry uses the original paths, exact dataset and
-configuration hashes, profile, original logical phase clocks, and selected
-history. Blocked sources get a retry time.
+Each tick discovers finalized Paper archives, completed I17 follow-ups
+or entries in the selected Testnet slot. A mixed scan interleaves Paper
+and Shadow. Inside the workspace lease the reader records the last source
+digest atomically in `archive-cursors`, separately for the mixed scan and
+each slot scope. The next tick resumes after that source, wrapping once.
+If the source disappeared, scanning starts at the beginning. A waiting,
+incomplete or blocked attempt consumes one budget unit and advances the
+cursor. A pending retry or a verified completion consumes none. For a stable
+set of N sources and a positive budget, each continuously eligible source
+gets a turn within N completed ticks, including across process restarts.
+
+An injected clock must include a time zone. Before taking a history snapshot,
+assigning logical phase times or computing retry deadlines, the reader converts
+the instant to UTC. An archive completion records physical wall time in
+`completed_at_utc`. The whole experiment becomes eligible at the later of
+that time and its final logical phase. New completions retain this instant in
+`available_at_utc` and bind the effective job in `archive_job_digest`. Readers
+derive availability from the same fields for older jobs. Equality at the
+selection cutoff qualifies. Eligible rows retain their chronological completion
+order with the learning digest breaking ties. A future experiment contributes
+neither Meta input nor parameter regions to this selection.
+
+Before writing a job, the reader checks the native phase and dataset clocks,
+then validates every experiment selected for Meta or same-input coverage.
+It checks the original job, any time correction, current completion, request,
+baseline, result, measurement archive and applicable evaluation receipts.
+A source receipt without its corresponding completion signals a missing record.
+The reader compares the frozen rows with the current completions and checks
+surface, instrument, strategy, measurement and return times against the
+original cutoff. It traverses dependencies iteratively and validates shared
+ancestors once per read. Cycles fail closed. Cold readback reconstructs both
+the ordered Meta references and the covered parameter regions and compares
+them with the stored research request. Ordinary retries retain their input
+paths, dataset, configuration, code revision, logical phases and history.
+
+The worker checks the normalized data and configuration digests with the
+native runner's validator before writing the immutable job. For a previously
+blocked input, restore the correct inner hashes in the descriptor at its
+original path. The next eligible tick can retain a separate `input-recovery`
+record only if substituting the old hashes reproduces the original descriptor
+binding and there is no execution directory or clock recovery. The original
+job, raw file bindings, source, phase times, history and late returns remain
+fixed. The correction binds the current code generation. Its digest and the
+original job are checked again on retry and cold readback.
+
+An older job with a nonzero offset can have been frozen before its first
+research phase was rejected. Only the exact old phase sequence with matching
+source and dataset and no existing execution directory qualifies for a
+correction. The original job stays immutable. The reader reconstructs the
+cutoff from the first logical phase minus one microsecond, selects history
+and known returns as of that instant, and persists one correction under
+`utc-recovery` with the original job digest and current code revision. A
+retry reuses that correction. The completion binds its digest and the cold
+reader checks both records. Existing valid jobs and completed experiments
+keep their original provenance checks. An evaluation bound to a different
+source generation remains subject to its own validation.
+
+An earlier UTC job may already have reached the baseline before Meta
+rejected a measurement created after its consumption time. Recovery requires
+the exact generated phase sequence, matching evidence, input hashes, job,
+request, verified baseline and a later measurement identified in the rejected
+Meta input. A result, candidate archive, symlink or unexpected file blocks
+recovery. The correction retains the original cutoff and removes unavailable
+history without adding new predecessors. It binds the original job digest and
+the byte hashes of the rejected request and baseline. Under the workspace and
+execution leases, the reader moves the old execution directory intact into
+`clock-originals` before starting the corrected run. An interrupted retry
+reuses the single published correction. Cold readback requires both originals
+and the correction. No historical evaluation is upgraded to a new generation.
 
 The campaign file is local JSON. Set absolute canonical paths for `state`,
 `paper_runs`, `shadow_runs`, and `shadow_follow_ups`. Set positive
@@ -222,7 +285,12 @@ It checks the strategy version, effective parameter values, original data
 digest and resolved configuration of both packets before registering a
 future UTC window. The first packet is the GVEF reference. The second is the
 candidate under observation for this experiment. The later follow-up experiment
-has its own identity.
+has its own identity. Registration and replay both require the complete
+research chain, including prior experiments used in the search. New plans
+bind the absolute campaign directory and completion digest. The pair must
+already be available when registered, including its logical measurement time.
+The first scored hour must start strictly later. A legacy plan without that
+binding cannot serve as a newly verified prospective replay.
 
 ```bash
 ./scripts/pt scripts/ops/run_research_candidate_shadow_v1.py --state /absolute/forward-state prepare \
@@ -237,8 +305,13 @@ After the registered window closes, `observe` requests original finalized
 hourly Last, Mark and Index candles and settled funding-rate history from
 public OKX EEA endpoints. The original response bytes, endpoint, query and
 receipt time are retained. Both profiles consume the same complete window.
-The earlier warmup initializes each replay's simulated state and the existing
-hourly research volatility feature. The score starts from the simulated equity
+For MA crossover v1, the common pre-window history through the boundary
+close includes the larger of the volatility lookback and both slow windows,
+plus one close for the preceding comparison. Unsupported warmup rules fail
+before registration. Each additional 100-hour page is bound to an explicit
+exclusive cursor for Last, Mark and Index and retained for offline readback.
+Both replays initialize their simulated state before the scored interval.
+The funding history must cover the entire input window. The score starts from the simulated equity
 at the window boundary and uses candle-close timestamps. The funding series is
 a market context input dated by the funding event. The replay result reports
 engine equity before verified funding cashflows, with the execution cost model
@@ -363,8 +436,20 @@ The Last-candle capture entry point is `capture_decision_time_last_v1`.
 It takes an isolated archive, the frozen plan, the intended I17
 preregistration scope digest, an explicit transport and a UTC clock. It
 stamps the request and receipt around the transport call, validates the
-finalized OHLCV and both MA warmups, and stores one immutable response per
-hour. A repeated request for that hour reads the saved response.
+finalized OHLCV and stores one immutable response per hour. A repeated
+request for that hour reads the saved response. Each request is limited to
+100 bars. The host primes overlapping pages before the first Mark when
+needed. The joined prefix available at the first decision must include
+at least one more close than the longer slow window. This supplies both
+averages needed to detect a crossing. For a registered warmup, the first
+eligible candle opens at `warmup_start_utc`. The close at that timestamp
+belongs to the preceding candle and cannot initialize the target.
+Host, replay and preflight require the complete registered prefix through
+the selected close, including the close at the scheduled start. They keep
+all later crossings in that prefix. Older plans without a registered
+warmup retain the minimum history check. A short prefix blocks comparison
+and sealing. A later receipt cannot repair an earlier decision. Historical
+replay may load additional pages and binds all of them to the result.
 `seal_decision_time_last_v1` checks the original I17 manifest and the scope
 bound by its preregistration, then writes the archive consumed by
 `--decision-time-last-captures`. The comparison verifies the scope again.
@@ -561,7 +646,13 @@ consume a gap after that owner records it under a compatible identity.
 
 ### Rückgabe einer späteren gepaarten Messung
 
-Eine neue Forward-Präregistrierung mit Reality-Gap-Policy bindet ihre Ursprungskampagne. Der reguläre I17-Schritt `reality-gap` publiziert nach erfolgreicher Dimensionsprüfung je Profil den SL07-Record. Bei historischen Plänen kann der Aufruf das Ziel mit `--campaign-state` angeben. `--verify` bleibt lesend. Paket, vollständiges Experiment, Parameter, Policy und Wissenszeit identifizieren den Vergleich. Eine Schwellenüberschreitung erzeugt einen gebundenen Failure-Memory-Record. Erst wenn beide Profile vollständig gespeichert sind, wird die Übergabe sichtbar.
+Eine neue Forward-Präregistrierung mit Reality-Gap-Policy bindet ihre Ursprungskampagne. Der reguläre I17-Schritt `reality-gap` publiziert nach erfolgreicher Dimensionsprüfung je Profil den SL07-Record. Bei historischen Plänen kann der Aufruf das Ziel mit `--campaign-state` angeben. Beide Pläne müssen mit dem geprüften Forschungspaar und seinen Kenntniszeiten übereinstimmen. Bei gebundenem oder angegebenem Ziel prüft der Aufruf diese Zuordnung vor der ersten unveränderlichen Ablage der Dimensionen. Ein abgelehnter Plan lässt das Ausgabeverzeichnis für eine Korrektur frei. Ein Schreibaufruf ohne Ziel wird abgewiesen. Das Kampagnenarchiv liegt getrennt von Messbelegen und Zwischenablage. Nur die Rückgabe öffnet den Offline-Kontext für Shadow. `--verify` prüft mit Ziel auch die gespeicherten Originale, beide SL07-Einträge und den gemeinsamen Abschluss. Ohne Ziel prüft es nur die Dimensionen. Paket, vollständiges Experiment, Parameter, Policy und Wissenszeit identifizieren den Vergleich. Eine Schwellenüberschreitung erzeugt einen gebundenen Failure-Memory-Record. Erst wenn beide Profile vollständig gespeichert sind, wird die Übergabe sichtbar.
+
+Plan und beobachtete Marktsequenz identifizieren ein I17-Messpaar innerhalb der Kampagne. Die erste Originalquittung bleibt gebunden. Bei abweichender Dezimalschreibweise von Anfangswert, Endwert oder Nettorendite belegt `observed_measurement_digest` die wertgleiche Darstellung, sofern ihr Digest vom Original abweicht. Ein gleichwertiger Wiederholungsversuch verwendet die erste Ablage einschließlich ihrer Uhrzeiten. Widersprüche zum selben Paar sperren die Rückgabe. Eine andere Marktsequenz bleibt eigenständig. Mehrfach vorhandene Paare werden bei der Auswahl und beim Lesen gesperrt. Es erfolgt keine automatische Umschreibung alter Belege.
+
+Der Vergleich prüft vor der Ablage, ob die Umwandlung der Nettorenditen und der Grenze in das Zahlenformat von SL07 das Urteil ändern würde. Bei einem Wechsel zwischen zulässig und überschritten stoppt die Übergabe. Die exakte Grenze selbst ist zulässig.
+
+Der erste Eingang (`received`) bindet die Messungen und bleibt bei Wiederholung erhalten. Erst nach dem Rücklesen beider Profile und ihrer gegebenenfalls nötigen Fehlereinträge erhält der gemeinsame Abschluss in `ready.json` die Zeit `available_at_utc`. Neue Auswahlen nutzen die Übergabe frühestens zu diesem Zeitpunkt. Ein Abbruch davor verschiebt die Verfügbarkeit auf den erfolgreichen Wiederanlauf. Das erneute Lesen eines Auftrags prüft dieselbe Zeitgrenze. Bei alten Abschlüssen ohne belegten Abschlusszeitpunkt bleibt die Verfügbarkeit unbekannt. Solche Einträge werden für neue Auswahlen ausgelassen. Bereits eingefrorene Schlüssel bleiben unter der bisherigen Eingangsprüfung lesbar, soweit die übrigen Bindungen stimmen.
 
 Der nächste Forschungsjob friert die verfügbaren Übergaben für seine ausgewählte Experimenthistorie ein. Meta erhält die Originalmessungen und spätere Gap- und Fehlereinträge. Kostenbefunde verwenden die typisierte Kostendimension und ihre Modellidentität. Ein PnL-Gap allein erlaubt keine Attribution an Gebühren. Parameter- und Hypothesenvorschläge werden am Suchkandidaten gebunden. Ein Modelluntersuchungsauftrag trägt den Zielmodelldigest und kann mit dem passenden F2-Szenarioarchiv untersucht werden. Die tatsächliche Auswahl und ihre Messung bleiben am Such- und Ausführungsrecord nachlesbar. Bei einem ausgeschöpften Suchraum bleibt das Ergebnis erschöpft.
 

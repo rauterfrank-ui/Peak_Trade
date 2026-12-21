@@ -6,8 +6,10 @@ from __future__ import annotations
 import argparse
 from bisect import bisect_right
 from collections import Counter, deque
+from copy import deepcopy
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
+from fractions import Fraction
 from hashlib import sha256
 from io import BytesIO
 from math import isfinite
@@ -24,6 +26,8 @@ from scripts.ops.primary_evidence_retention_v0 import verify_manifest_sha256  # 
 from scripts.ops.run_research_candidate_shadow_v1 import (  # noqa: E402
     _absolute,
     _clock,
+    _check_parent,
+    _check_pair_plan,
     _head,
     _pair,
     _public_get,
@@ -68,12 +72,16 @@ from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.
     _capture_last_response,
     _capture_scope_path,
     _decision_time_window,
+    _extend_last,
     _last_query,
+    _history_hours,
     _parse_last,
     _read_capture_journal,
+    _signal_prefix,
     _strategy_binding,
     _utc,
     _validated_last_snapshots,
+    _warmup_offsets,
     candidate_plan_component_v1,
     capture_decision_time_last_v1 as capture_decision_time_last_v1,
 )
@@ -184,8 +192,10 @@ def _read_i17_scope(root, manifest_sha):
     return scope
 
 
-def _last_source(workspace, query, *, capture_last, fetch=_public_get):
-    path = workspace.safe_path_v1("last-candles.json")
+def _last_source(
+    workspace, query, *, capture_last, filename="last-candles.json", fetch=_public_get
+):
+    path = workspace.safe_path_v1(filename)
     if path.exists() or not capture_last:
         record = read_v1(path)
         return record, _parse_last(record, query)
@@ -193,6 +203,44 @@ def _last_source(workspace, query, *, capture_last, fetch=_public_get):
     frame = _parse_last(record, query)
     publish_v1(path, record)
     return record, frame
+
+
+def _historical_last(workspace, plan, rows, *, capture_last):
+    # Historical replay only. Never backfill a decision-time archive.
+    query = _last_query(plan["instrument_id"], rows[-1][0])
+    source, candles = _last_source(workspace, query, capture_last=capture_last)
+    first = datetime.fromtimestamp(rows[0][0], timezone.utc).replace(
+        minute=0, second=0, microsecond=0
+    )
+    if first not in candles.index:
+        raise ValueError("I17_COMPARISON_HOUR_MISSING_AT_DECISION")
+    received = source["received_at_utc"]
+    prior = []
+    previous = None
+    for hours in _warmup_offsets(_history_hours(plan, first) - len(candles.loc[:first])):
+        close = candles.index[-1] - hours * HOUR
+        page, frame = _last_source(
+            workspace,
+            _last_query(plan["instrument_id"], close.timestamp()),
+            filename=f"last-warmup-{hours}.json",
+            capture_last=capture_last,
+        )
+        previous = frame if previous is None else _extend_last(previous, frame)
+        prior.append(page)
+        received = max(received, page["received_at_utc"], key=_utc)
+    if previous is not None:
+        candles = _extend_last(previous, candles)
+        source = {"warmup": prior, "last": source}
+    _signal_prefix(plan, candles.loc[:first])
+    return source, candles, received
+
+
+def _check_initial_history(plan, rows, snapshots):
+    first = datetime.fromtimestamp(rows[0][0], timezone.utc)
+    available = bisect_right([item[0] for item in snapshots], first)
+    if not available:
+        raise ValueError("I17_DECISION_TIME_LAST_NOT_YET_AVAILABLE")
+    _signal_prefix(plan, snapshots[available - 1][1])
 
 
 def seal_decision_time_last_v1(journal, *, plan, evidence_root):
@@ -213,8 +261,7 @@ def seal_decision_time_last_v1(journal, *, plan, evidence_root):
             "captures": captures,
         }
         snapshots = _decision_time_last_snapshots(plan, rows, archive, manifest_sha=manifest_sha)
-        if snapshots[0][0].timestamp() > rows[0][0]:
-            raise ValueError("I17_DECISION_TIME_LAST_NOT_YET_AVAILABLE")
+        _check_initial_history(plan, rows, snapshots)
         target = journal.safe_path_v1(namespace / "captures.json")
         publish_v1(target, archive)
         return target
@@ -301,11 +348,9 @@ def compare_v1(
         scope = "HISTORICAL_I17_COMPARISON"
         snapshots = None
         if decision_time_archive is None:
-            query = _last_query(plan["instrument_id"], rows[-1][0])
-            source, candles = _last_source(
-                workspace, query, capture_last=capture_last and not verify
+            source, candles, last_received = _historical_last(
+                workspace, plan, rows, capture_last=capture_last and not verify
             )
-            last_received = source["received_at_utc"]
         else:
             if capture_last:
                 raise ValueError("I17_DECISION_TIME_PREFLIGHT_REQUIRES_OFFLINE_INPUT")
@@ -316,6 +361,7 @@ def compare_v1(
             ] != _read_i17_scope(evidence_root, manifest_sha):
                 raise ValueError("I17_DECISION_TIME_ORIGINAL_SCOPE_MISMATCH")
             snapshots = _decision_time_last_snapshots(plan, rows, source, manifest_sha=manifest_sha)
+            _check_initial_history(plan, rows, snapshots)
             last_received = snapshots[-1][0].isoformat()
         binding = {
             "plan_digest": digest_v1(plan),
@@ -1029,6 +1075,26 @@ def _measured_net_return(receipt, role, *, minimum_fills):
     return initial, value
 
 
+def _measurement_digest(receipt):
+    """Ignore insignificant decimal places, retaining all other evidence."""
+
+    def amount(value):
+        number = Decimal(value)
+        if not number:
+            return "0"
+        text = format(number, "f")
+        return text.rstrip("0").rstrip(".") if "." in text else text
+
+    normalized = deepcopy(receipt)
+    for role in ("candidate", "reference"):
+        portfolio = normalized["futures_portfolios"][role]
+        for field in ("initial_equity", "equity"):
+            portfolio[field] = amount(portfolio[field])
+        profile = normalized["futures_measurement"]["profiles"][role]
+        profile["net_return_fraction"] = amount(profile["net_return_fraction"])
+    return digest_v1(normalized)
+
+
 def prepare_i17_reality_gap_input_v1(
     workspace,
     *,
@@ -1038,6 +1104,7 @@ def prepare_i17_reality_gap_input_v1(
     observed_path,
     policy_path,
     verify=False,
+    campaign=None,
 ):
     """Admit a paired measurement and prepare existing Phase 7 dimension inputs."""
     expected_path, observed_path, policy_path = (
@@ -1167,6 +1234,12 @@ def prepare_i17_reality_gap_input_v1(
             for value, scalar in zip(values, numeric, strict=True)
         ):
             raise ValueError("I17_REALITY_GAP_FLOAT_REPRESENTATION_INVALID")
+        # SL07 compares the decimal spelling of the serialized floats. Never
+        # hand it a rounded triple that changes the predeclared verdict.
+        exact = abs(Fraction(net_observed) - Fraction(net_expected)) > Fraction(threshold)
+        left, right, limit = (Fraction(str(value)) for value in numeric)
+        if exact != (abs(right - left) > limit):
+            raise ValueError("I17_REALITY_GAP_FLOAT_REPRESENTATION_INVALID")
         dimension = ResearchGapDimensionV1(
             name="pnl", expected=numeric[0], observed=numeric[1], threshold=numeric[2], unit="ratio"
         )
@@ -1189,6 +1262,19 @@ def prepare_i17_reality_gap_input_v1(
         ).isoformat(),
         "profiles": profiles,
     }
+    canonical = _measurement_digest(observed)
+    if canonical != result["observed_receipt_digest"]:
+        result["observed_measurement_digest"] = canonical
+    if campaign is not None:
+        from src.experiments.campaign_reality_gap_return_v1 import original_return_v1
+        from src.learning.deterministic_decision_outcome_v0.self_learning_provenance_eligibility_v1 import (
+            offline_test_intake_v1,
+        )
+
+        # Preflight before committing the local output. The writer repeats
+        # this check while holding the campaign lease.
+        with offline_test_intake_v1("SHADOW"):
+            result = original_return_v1(EvaluationReceiptArchiveV1(campaign), result)
     output = workspace.safe_path_v1("i17-reality-gap-inputs.json")
     with workspace.lease_v1():
         if verify:
@@ -1197,6 +1283,38 @@ def prepare_i17_reality_gap_input_v1(
         else:
             publish_v1(output, result)
         return read_v1(output)
+
+
+def _check_shadow_return_parent(destination, plan, expected):
+    from src.learning.deterministic_decision_outcome_v0.self_learning_provenance_eligibility_v1 import (
+        offline_test_intake_v1,
+    )
+
+    _decision_time_window(expected)
+    _decision_time_window(plan)
+    with offline_test_intake_v1("SHADOW"):
+        _check_parent(plan, destination, expected=expected)
+
+
+def _offline_shadow_return(destination, plan, dimensions, *, verify):
+    """I17 Shadow receipts -> isolated Shadow research archive. No host or apply scope."""
+    from src.experiments.campaign_reality_gap_return_v1 import _gap_return, publish_gap_return_v1
+    from src.learning.deterministic_decision_outcome_v0.self_learning_provenance_eligibility_v1 import (
+        offline_test_intake_v1,
+    )
+
+    if dimensions["observed_surface"] != "SHADOW":
+        raise ValueError("I17_OBSERVATION_SURFACE_MISMATCH")
+    with offline_test_intake_v1("SHADOW"):
+        if not verify:
+            publish_gap_return_v1(destination, plan, dimensions)
+            return
+        base = EvaluationReceiptArchiveV1(destination).safe_path_v1(
+            Path("late-observations") / digest_v1(dimensions)
+        )
+        if read_v1(base / "plan.json") != plan or read_v1(base / "dimensions.json") != dimensions:
+            raise ValueError("GAP_RETURN_SOURCE_CHANGED")
+        _gap_return(destination, plan, dimensions, verify=True)
 
 
 def _gap_main(argv):
@@ -1215,15 +1333,6 @@ def _gap_main(argv):
         plan_paths = tuple(_absolute(path) for path in (args.expected_plan, args.pair_plan))
         _assert_capture_journal_separate(workspace, *plan_paths)
         expected_plan, observed_plan = (read_v1(path) for path in plan_paths)
-        result = prepare_i17_reality_gap_input_v1(
-            workspace,
-            expected_plan=expected_plan,
-            observed_plan=observed_plan,
-            expected_path=args.expected,
-            observed_path=args.observed,
-            policy_path=args.policy,
-            verify=args.verify,
-        )
         registered = observed_plan.get("gap_return_campaign")
         if (
             registered
@@ -1232,10 +1341,32 @@ def _gap_main(argv):
         ):
             raise ValueError("GAP_RETURN_CAMPAIGN_MISMATCH")
         destination = Path(registered) if registered else args.campaign_state
-        if destination is not None and not args.verify:
-            from src.experiments.campaign_reality_gap_return_v1 import publish_gap_return_v1
-
-            publish_gap_return_v1(_absolute(destination), observed_plan, result)
+        if destination is not None:
+            destination = _absolute(destination)
+            _assert_capture_journal_separate(workspace, destination)
+            _assert_capture_journal_separate(
+                EvaluationReceiptArchiveV1(destination),
+                *plan_paths,
+                _absolute(args.expected),
+                _absolute(args.observed),
+                _absolute(args.policy),
+            )
+            # Reject an unrelated pair before the immutable dimensions writer.
+            _check_shadow_return_parent(destination, observed_plan, expected_plan)
+        elif not args.verify:
+            raise ValueError("GAP_RETURN_CAMPAIGN_REQUIRED")
+        result = prepare_i17_reality_gap_input_v1(
+            workspace,
+            expected_plan=expected_plan,
+            observed_plan=observed_plan,
+            expected_path=args.expected,
+            observed_path=args.observed,
+            policy_path=args.policy,
+            campaign=destination,
+            verify=args.verify,
+        )
+        if destination is not None:
+            _offline_shadow_return(destination, observed_plan, result, verify=args.verify)
         print(json.dumps(result, sort_keys=True))
         return 0
     except (OSError, ValueError, KeyError, TypeError, InvalidOperation) as exc:
@@ -1294,10 +1425,10 @@ def main(argv=None):
         if (
             plan["schema_version"] != PLAN_SCHEMA
             or plan["authority"] != "NONE"
-            or any(plan[key] != value for key, value in pair.items())
             or plan["strategy_id"] != "ma_crossover"
         ):
             raise ValueError("I17_COMPARISON_GVEF_PLAN_MISMATCH")
+        _check_pair_plan(plan, pair, allow_legacy=True)
         if args.backtest_economics:
             if not all(
                 (args.decision_time_last_captures, args.paper_terms_evidence, args.funding_evidence)

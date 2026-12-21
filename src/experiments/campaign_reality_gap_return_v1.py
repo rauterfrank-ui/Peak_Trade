@@ -81,6 +81,44 @@ def _check_source(dimensions):
             raise ValueError("I17_OBSERVATION_SURFACE_MISMATCH")
 
 
+def _observation(dimensions):
+    if dimensions.get("schema_version") != "i17_reality_gap_inputs.v1":
+        return None
+    return dimensions["observed_plan_digest"], dimensions["observed_market_sequence_sha256"]
+
+
+def _measurement(dimensions):
+    # Keep the original receipt pin on disk. Compare normalized amounts only
+    # for retries; all non-numeric fields and the entire pair must still agree.
+    fields = dict(dimensions)
+    original = fields.pop("observed_receipt_digest")
+    fields["observed_measurement_digest"] = fields.get("observed_measurement_digest", original)
+    return fields
+
+
+def original_return_v1(workspace, dimensions):
+    """Recover the first binding, including a write interrupted before ready.json."""
+    observation = _observation(dimensions)
+    if observation is None:
+        return dimensions
+    _check_source(dimensions)
+    original = None
+    for path in workspace.safe_path_v1("late-observations").glob("*/dimensions.json"):
+        saved = read_v1(workspace.safe_path_v1(path.relative_to(workspace.root)))
+        if _observation(saved) != observation:
+            continue
+        if digest_v1(saved) != path.parent.name:
+            raise ValueError("GAP_RETURN_SOURCE_CHANGED")
+        # A legacy receipt can be verified against its exact original pin.
+        if saved != {k: v for k, v in dimensions.items() if k != "observed_measurement_digest"}:
+            if _measurement(saved) != _measurement(dimensions):
+                raise ValueError("GAP_RETURN_OBSERVATION_CONFLICT")
+        if original is not None:
+            raise ValueError("GAP_RETURN_DUPLICATE_OBSERVATION")
+        original = saved
+    return original if original is not None else dimensions
+
+
 def publish_gap_return_v1(state, plan, dimensions):
     return _gap_return(state, plan, dimensions, verify=False)
 
@@ -99,9 +137,11 @@ def _gap_return(state, plan, dimensions, *, verify):
     )
     if not plan["profiles"] or plan["profiles"].keys() != dimensions["profiles"].keys():
         raise ValueError("GAP_RETURN_ROLES_MISMATCH")
-    key = digest_v1(dimensions)
-    base = workspace.safe_path_v1(Path("late-observations") / key)
     with nullcontext() if verify else workspace.lease_v1():
+        if not verify:
+            dimensions = original_return_v1(workspace, dimensions)
+        key = digest_v1(dimensions)
+        base = workspace.safe_path_v1(Path("late-observations") / key)
         clock = base / "received.json"
         stamp = (
             read_v1(clock)["at"]
@@ -176,13 +216,32 @@ def _gap_return(state, plan, dimensions, *, verify):
                 )
             )
         ready = dict(learning_digest=digest, received=stamp, records=rows)
-        if not verify:
-            publish_v1(base / "ready.json", ready)
-        if read_v1(base / "ready.json") != ready:
+        path = base / "ready.json"
+        if not verify and not path.exists():
+            # Only now have both records and any derived failures been read back.
+            # Retrying an interrupted write must not backdate this boundary.
+            available = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+            completed_pair = dict(ready, available_at_utc=available)
+            gap_available_at_v1(completed_pair)
+            publish_v1(path, completed_pair)
+        saved = read_v1(path)
+        if "available_at_utc" in saved:
+            ready["available_at_utc"] = gap_available_at_v1(saved)
+        if saved != ready:
             raise ValueError("GAP_RETURN_RECEIPT_MISMATCH")
         if verify:
             return [(loop, gap, derive_late_failure_v1(loop, gap)) for loop, gap, _ in prepared]
     return key
+
+
+def gap_available_at_v1(receipt):
+    """Legacy receipts prove arrival only, never the first complete publication."""
+    if "available_at_utc" not in receipt:
+        return None
+    available = receipt["available_at_utc"]
+    if time_key(available) < time_key(receipt["received"]):
+        raise ValueError("GAP_RETURN_COMPLETION_BEFORE_RECEIPT")
+    return available
 
 
 def known_returns_v1(root, history, now):
@@ -192,23 +251,43 @@ def known_returns_v1(root, history, now):
     found = []
     for path in sorted((root / "late-observations").glob("*/ready.json")):
         receipt = read_v1(path)
-        if receipt["learning_digest"] in history and time_key(receipt["received"]) <= cutoff:
+        if receipt["learning_digest"] not in history:
+            continue
+        available = gap_available_at_v1(receipt)
+        if available is not None and time_key(available) <= cutoff:
             found.append(path.parent.name)
+    if len(found) > 1:
+        # Never choose between competing historical pins by directory order.
+        _selected_dimensions(root, found)
     return found
 
 
-def with_returns_v1(unit, root, keys):
-    gaps, failures = list(unit.late_gaps), list(unit.late_failures)
+def _selected_dimensions(root, keys):
     if len(set(keys)) != len(keys):
         raise ValueError("GAP_RETURN_DUPLICATE")
+    observations = set()
+    selected = []
     for key in keys:
         if len(key) != 64 or any(c not in "0123456789abcdef" for c in key):
             raise ValueError("INVALID_RETURN_DIGEST")
         base = EvaluationReceiptArchiveV1(root).safe_path_v1(Path("late-observations") / key)
         dimensions = read_v1(base / "dimensions.json")
-        _check_source(dimensions)
         if digest_v1(dimensions) != key:
             raise ValueError("GAP_RETURN_SOURCE_CHANGED")
+        # Also protect frozen selections created by older writers.
+        observation = _observation(dimensions)
+        if observation is not None:
+            if observation in observations:
+                raise ValueError("GAP_RETURN_DUPLICATE_OBSERVATION")
+            observations.add(observation)
+        selected.append((base, dimensions))
+    return selected
+
+
+def with_returns_v1(unit, root, keys):
+    gaps, failures = list(unit.late_gaps), list(unit.late_failures)
+    for base, dimensions in _selected_dimensions(root, keys):
+        _check_source(dimensions)
         plan = read_v1(base / "plan.json")
         for loop, gap, failure in _gap_return(root, plan, dimensions, verify=True):
             if gap["experiment_id"] != unit.research_loop_record["selected_experiment_id"]:

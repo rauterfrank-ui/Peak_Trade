@@ -38,8 +38,10 @@ from src.ops.wallclock_full_canonical_decision_to_simulated_economics_runtime_br
 from src.ops.wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_hardening_v2.wallclock_hardening_binding_v2 import (
     run_hardened_wallclock_bridge_observation_cycle_v2,
 )
+from src.strategies.ma_crossover import MACrossoverStrategy
 from src.strategies.registry import build_registry_snapshot
 from src.strategies.suitability_registry_adapter_v1 import build_suitability_registry_from_snapshot
+from src.trading.master_v2.canonical_volatility_estimate_feature_contract_v1 import LOOKBACK_BARS
 from trading.market_state.distinct_market_observation_acceptor_v1 import (
     InstrumentObservationKeyV1,
     ObservationCandidateV1,
@@ -54,6 +56,7 @@ PLAN_SCHEMA = "native_research_candidate_forward_plan.v1"
 LAST_ENDPOINT = CANDIDATE_LAST_CANDLE_PATH
 CANDIDATE_COMPONENT_PREFIX = "i17_candidate_plan_sha256:"
 LAST_CAPTURE_RETRY_SECONDS = 15
+LAST_PAGE_SIZE = 100
 
 
 def _utc(value):
@@ -71,7 +74,12 @@ def _last_query(instrument, last_decision):
     cutoff = datetime.fromtimestamp(last_decision, timezone.utc).replace(
         minute=0, second=0, microsecond=0
     )
-    return {"instId": instrument, "bar": "1H", "after": str(_milliseconds(cutoff)), "limit": "100"}
+    return {
+        "instId": instrument,
+        "bar": "1H",
+        "after": str(_milliseconds(cutoff)),
+        "limit": str(LAST_PAGE_SIZE),
+    }
 
 
 def _parse_last(capture, query):
@@ -123,8 +131,52 @@ def _parse_last(capture, query):
     )
 
 
+def _ma_history(plan):
+    # A crossing needs a previous rolling average for BOTH profiles.
+    slow = next(p for p in MACrossoverStrategy.parameter_schema if p.name == "slow_window")
+    windows = [p["parameters"]["slow_window"] for p in plan["profiles"].values()]
+    if any(type(n) is not int or not slow.low <= n <= slow.high for n in windows):
+        raise ValueError("I17_COMPARISON_INVALID_MA_WINDOW")
+    return 1 + max(windows)
+
+
+def _warmup_offsets(missing):
+    """Extra pages in hours before the newest close, with at least one shared bar."""
+    offsets = []
+    while missing > 0:
+        offsets.append(missing)
+        missing -= LAST_PAGE_SIZE - 1
+    return offsets
+
+
+def _history_hours(plan, close):
+    minimum = _ma_history(plan)
+    if "warmup_start_utc" not in plan:
+        return minimum
+    start, opening = _utc(plan["start_utc"]), _utc(plan["warmup_start_utc"])
+    if (
+        start != start.replace(minute=0, second=0, microsecond=0)
+        or start - opening != max(minimum, LOOKBACK_BARS + 1) * HOUR
+        or close >= _utc(plan["end_utc"])
+    ):
+        raise ValueError("I17_COMPARISON_PLAN_HISTORY_MISMATCH")
+    if close < start:
+        raise ValueError("I17_COMPARISON_MA_WARMUP_INCOMPLETE")
+    return (close - opening) // HOUR
+
+
+def _signal_prefix(plan, bars):
+    # Forward selects by opening time. Last is indexed by closing time.
+    # Retain ALL in-plan crossings as the target persists until the next one.
+    if "warmup_start_utc" in plan:
+        bars = bars.loc[bars.index > _utc(plan["warmup_start_utc"])]
+    if bars.empty or len(bars) < _history_hours(plan, bars.index[-1]):
+        raise ValueError("I17_COMPARISON_MA_WARMUP_INCOMPLETE")
+    return bars
+
+
 def _strategy_binding(plan, profile, bars):
-    if len(bars) < profile["parameters"]["slow_window"]:
+    if len(bars) <= profile["parameters"]["slow_window"]:
         raise ValueError("I17_COMPARISON_MA_WARMUP_INCOMPLETE")
     binding = execute_configured_strategy_signal_series_v1(
         bars, strategy_id=plan["strategy_id"], cfg=profile["config"]
@@ -221,10 +273,25 @@ def capture_decision_time_last_v1(journal, *, plan, scope_digest, fetch, clock, 
         if not requested <= _utc(capture["received_at_utc"]) < end:
             raise ValueError("I17_DECISION_TIME_CAPTURE_CLOCK_INVALID")
         candles = _parse_last(capture, query)
-        for profile in plan["profiles"].values():
-            _strategy_binding(plan, profile, candles)
+        # A page is a source fragment. Only a joined prefix can authorize scoring.
+        if "warmup_start_utc" not in plan and len(candles) >= _ma_history(plan):
+            for profile in plan["profiles"].values():
+                _strategy_binding(plan, profile, candles)
         publish_v1(target, {**binding, "capture": capture})
         return capture
+
+
+def _extend_last(previous, frame):
+    overlap = frame.index.intersection(previous.index)
+    new_bars = frame.loc[frame.index > previous.index[-1]]
+    if (
+        overlap.empty
+        or new_bars.empty
+        or new_bars.index[0] - previous.index[-1] != HOUR
+        or not previous.loc[overlap].equals(frame.loc[overlap])
+    ):
+        raise ValueError("I17_DECISION_TIME_LAST_PREFIX_CHANGED_OR_NOT_EXTENDED")
+    return pd.concat([previous, new_bars])
 
 
 def _validated_last_snapshots(plan, captures, *, registered, end):
@@ -243,16 +310,7 @@ def _validated_last_snapshots(plan, captures, *, registered, end):
         query = _last_query(plan["instrument_id"], cutoff / 1000)
         frame = _parse_last(capture, query)
         if previous is not None:
-            overlap = frame.index.intersection(previous.index)
-            new_bars = frame.loc[frame.index > previous.index[-1]]
-            if (
-                overlap.empty
-                or new_bars.empty
-                or new_bars.index[0] - previous.index[-1] != HOUR
-                or not previous.loc[overlap].equals(frame.loc[overlap])
-            ):
-                raise ValueError("I17_DECISION_TIME_LAST_PREFIX_CHANGED_OR_NOT_EXTENDED")
-            frame = pd.concat([previous, new_bars])
+            frame = _extend_last(previous, frame)
         snapshots.append(
             (
                 received,
@@ -321,7 +379,7 @@ class I17CandidatePairV1:
         if close_time != self.last_close:
             if close_time not in candles.index:
                 raise ValueError("I17_COMPARISON_HOUR_MISSING_AT_DECISION")
-            prefix = candles.loc[:close_time]
+            prefix = _signal_prefix(self.plan, candles.loc[:close_time])
             self.bindings = {
                 role: _strategy_binding(self.plan, profile, prefix)
                 for role, profile in self.plan["profiles"].items()
@@ -462,20 +520,32 @@ class I17CandidateHostObservationV1:
         if self.failure or now < self.next_capture_attempt:
             return
         latest = int(_last_query(self.plan["instrument_id"], now)["after"])
-        # Prime from the previous finalized hour. Its publication does not depend on
-        # the newly closed candle being available on the first session poll.
-        target = latest - 3_600_000 if self.captured_close_ms is None else latest
+        # A registered grid needs the boundary close, even on the first poll.
+        target = latest
+        if self.captured_close_ms is None and (
+            "warmup_start_utc" not in self.plan or latest > _milliseconds(self.start)
+        ):
+            target -= 3_600_000
         if self.captured_close_ms == target:
             return
         try:
-            capture_decision_time_last_v1(
-                self.journal,
-                plan=self.plan,
-                scope_digest=self.scope_digest,
-                fetch=lambda path, query: transport.get_json(path, query).body,
-                clock=lambda: datetime.fromtimestamp(clock(), timezone.utc),
-                close_at=target / 1000,
-            )
+            targets = []
+            if self.captured_close_ms is None:
+                # The transport contract caps each request at 100. Prime the
+                # entire prefix before the first Mark, oldest page first.
+                close_at = datetime.fromtimestamp(target / 1000, timezone.utc)
+                offsets = _warmup_offsets(_history_hours(self.plan, close_at) - LAST_PAGE_SIZE)
+                targets = [target - hours * 3_600_000 for hours in offsets]
+            targets.append(target)
+            for close in targets:
+                capture_decision_time_last_v1(
+                    self.journal,
+                    plan=self.plan,
+                    scope_digest=self.scope_digest,
+                    fetch=lambda path, query: transport.get_json(path, query).body,
+                    clock=lambda: datetime.fromtimestamp(clock(), timezone.utc),
+                    close_at=close / 1000,
+                )
         except (EeaPublicMdTransportError, NetworkBoundaryError):
             raise
         except (OSError, ValueError, RuntimeError, KeyError, TypeError) as exc:
