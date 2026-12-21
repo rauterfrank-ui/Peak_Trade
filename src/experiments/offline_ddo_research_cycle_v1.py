@@ -662,6 +662,22 @@ def run_offline_testnet_ddo_research_cycle_v1(
     )
 
 
+def campaign_history_binding_v1(campaign_history):
+    """Bind the ordered measurements and any late returns for writer and reader."""
+    return [
+        {
+            "experiment_id": unit.research_loop_record["selected_experiment_id"],
+            "result_sha256": unit.research_loop_record["integrity"]["content_sha256"],
+            **(
+                {"late_gap_ids": [g["reality_gap_record_id"] for g in unit.late_gaps]}
+                if unit.late_gaps
+                else {}
+            ),
+        }
+        for unit in campaign_history
+    ]
+
+
 def _run_research(
     root,
     cycle_key,
@@ -785,18 +801,7 @@ def _run_research(
         bound["offline_pair_receipt"] = offline_pair_receipt
     if campaign_history:
         bound["campaign_meta_at"] = campaign_meta
-        bound["campaign_history"] = [
-            {
-                "experiment_id": unit.research_loop_record["selected_experiment_id"],
-                "result_sha256": unit.research_loop_record["integrity"]["content_sha256"],
-                **(
-                    {"late_gap_ids": [g["reality_gap_record_id"] for g in unit.late_gaps]}
-                    if unit.late_gaps
-                    else {}
-                ),
-            }
-            for unit in campaign_history
-        ]
+        bound["campaign_history"] = campaign_history_binding_v1(campaign_history)
     if campaign_regions:
         bound["campaign_regions"] = list(campaign_regions)
 

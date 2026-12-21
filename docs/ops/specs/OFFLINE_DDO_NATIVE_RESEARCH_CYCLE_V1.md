@@ -173,11 +173,27 @@ gets a turn within N completed ticks, including across process restarts.
 
 An injected clock must include a time zone. Before taking a history snapshot,
 assigning logical phase times or computing retry deadlines, the reader converts
-the instant to UTC. The cutoff includes completions at that instant. Equal
-instants sort by learning digest. The reader and the native research cycle
-check the same phase order and dataset times before the first job is stored.
-Retries retain the original input paths, dataset, configuration, code revision,
-logical phase times and history.
+the instant to UTC. An archive completion records physical wall time in
+`completed_at_utc`. The whole experiment becomes eligible at the later of
+that time and its final logical phase. New completions retain this instant in
+`available_at_utc` and bind the effective job in `archive_job_digest`. Readers
+derive availability from the same fields for older jobs. Equality at the
+selection cutoff qualifies. Eligible rows retain their chronological completion
+order with the learning digest breaking ties. A future experiment contributes
+neither Meta input nor parameter regions to this selection.
+
+Before writing a job, the reader checks the native phase and dataset clocks,
+then validates every experiment selected for Meta or same-input coverage.
+It checks the original job, any time correction, current completion, request,
+baseline, result, measurement archive and applicable evaluation receipts.
+A source receipt without its corresponding completion signals a missing record.
+The reader compares the frozen rows with the current completions and checks
+surface, instrument, strategy, measurement and return times against the
+original cutoff. It traverses dependencies iteratively and validates shared
+ancestors once per read. Cycles fail closed. Cold readback reconstructs both
+the ordered Meta references and the covered parameter regions and compares
+them with the stored research request. Ordinary retries retain their input
+paths, dataset, configuration, code revision, logical phases and history.
 
 An older job with a nonzero offset can have been frozen before its first
 research phase was rejected. Only the exact old phase sequence with matching
@@ -190,6 +206,19 @@ retry reuses that correction. The completion binds its digest and the cold
 reader checks both records. Existing valid jobs and completed experiments
 keep their original provenance checks. An evaluation bound to a different
 source generation remains subject to its own validation.
+
+An earlier UTC job may already have reached the baseline before Meta
+rejected a measurement created after its consumption time. Recovery requires
+the exact generated phase sequence, matching evidence, input hashes, job,
+request, verified baseline and a later measurement identified in the rejected
+Meta input. A result, candidate archive, symlink or unexpected file blocks
+recovery. The correction retains the original cutoff and removes unavailable
+history without adding new predecessors. It binds the original job digest and
+the byte hashes of the rejected request and baseline. Under the workspace and
+execution leases, the reader moves the old execution directory intact into
+`clock-originals` before starting the corrected run. An interrupted retry
+reuses the single published correction. Cold readback requires both originals
+and the correction. No historical evaluation is upgraded to a new generation.
 
 The campaign file is local JSON. Set absolute canonical paths for `state`,
 `paper_runs`, `shadow_runs`, and `shadow_follow_ups`. Set positive

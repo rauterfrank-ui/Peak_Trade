@@ -28,9 +28,15 @@ from src.evaluation.golden_vectors.integration.evaluation_receipt_v1 import (  #
     EvaluationReceiptArchiveV1,
 )
 from src.experiments.canonical_experiment_identity_v1 import inspect_code_provenance_v1  # noqa: E402
-from src.experiments.canonical_native_research_session_v1 import NativeResearchExecutionArchiveV1  # noqa: E402
 from src.experiments.campaign_reality_gap_return_v1 import route_cost_hypotheses_v1  # noqa: E402
-from src.experiments.learning_research_chain_readback_v1 import read_learning_research_chain_v1  # noqa: E402
+from src.experiments.learning_research_chain_readback_v1 import (  # noqa: E402
+    archive_available_v1,
+    archive_job_v1,
+    check_clock_failure_v1,
+    clock_original_v1,
+    read_archive_inputs_v1,
+    read_learning_research_chain_v1,
+)
 from src.experiments.canonical_research_prepared_execution_v1 import digest_v1, publish_v1, read_v1  # noqa: E402
 from src.experiments.offline_ddo_research_cycle_v1 import (  # noqa: E402
     OfflineDdoResearchProfileV1,
@@ -317,7 +323,23 @@ def _read_source(workspace, source, campaign):
     return handoff, {"shadow_measurement": receipt}
 
 
-def _history(workspace, instrument, strategy_id, strategy_version, as_of):
+def _history(workspace, instrument, strategy_id, strategy_version, as_of, *, surface=None):
+    if surface is not None:
+        # A receipt is issued only after completion. A lost completion must not
+        # silently reopen previously measured regions as unexplored.
+        for path in workspace.safe_path_v1("sources").glob("*.json"):
+            receipt = read_v1(path)
+            if receipt["source"]["surface"] != surface:
+                continue
+            name = receipt["learning_digest"] + ".json"
+            if not workspace.safe_path_v1(Path("completed") / name).is_file():
+                profile = read_v1(workspace.safe_path_v1(Path("jobs") / name))["profile"]
+                if (
+                    profile["instrument_id"],
+                    profile["strategy_id"],
+                    profile["strategy_version"],
+                ) == (instrument, strategy_id, strategy_version):
+                    raise ValueError("RESEARCH_ARCHIVE_MISSING_COMPLETION")
     cutoff = learning_event_time_key_v0(_utc(as_of))
     prior = []
     for path in workspace.safe_path_v1("completed").glob("*.json"):
@@ -326,64 +348,20 @@ def _history(workspace, instrument, strategy_id, strategy_version, as_of):
             row["instrument_id"] == instrument
             and row["strategy_id"] == strategy_id
             and row["strategy_version"] == strategy_version
+            and (surface is None or row["source"]["surface"] == surface)
             and row["artifacts"]
         ):
             completed = learning_event_time_key_v0(row["completed_at_utc"])
             if completed <= cutoff:
+                if surface is not None:
+                    if path.stem != row["learning_digest"]:
+                        raise ValueError("RESEARCH_ARCHIVE_COMPLETION_ID")
+                    available = archive_available_v1(archive_job_v1(workspace, row), row)
+                    if learning_event_time_key_v0(available) > cutoff:
+                        continue
                 prior.append((completed, row))
     prior.sort(key=lambda item: (item[0], item[1]["learning_digest"]))
     return [row for _, row in prior]
-
-
-def _history_units(workspace, references, meta_digests, input_digest, surface, returns=()):
-    from src.experiments.campaign_reality_gap_return_v1 import with_returns_v1
-
-    units = {}
-    regions = {}
-    for row in references:
-        for_meta = row["learning_digest"] in meta_digests
-        for_coverage = row["input_digest"] == input_digest and row["source"]["surface"] == surface
-        if not for_meta and not for_coverage:
-            continue
-        if row["source"]["surface"] != surface:
-            raise ValueError("RESEARCH_CAMPAIGN_MIXED_HISTORY")
-        result = read_v1(
-            workspace.safe_path_v1(
-                Path("offline-ddo-research") / row["learning_digest"] / "result.json"
-            )
-        )
-        if digest_v1(result) != row["result_digest"]:
-            raise ValueError("RESEARCH_CAMPAIGN_PRIOR_RESULT_MISMATCH")
-        archive = NativeResearchExecutionArchiveV1(
-            workspace.safe_path_v1(
-                Path("offline-ddo-research") / row["learning_digest"] / "native-archive"
-            )
-        )
-        if result["evaluation"] is not None:
-            evidence_root = archive.root.parent / "gvef" / "evidence"
-            evaluation = EvaluationReceiptArchiveV1(evidence_root).get_v1(
-                "system", result["evaluation"]["receipt_id"]
-            )
-            if (
-                evaluation["mechanism_status"] != result["evaluation"]["mechanism_status"]
-                or evaluation["economic_quality"]["status"]
-                != result["evaluation"]["economic_status"]
-            ):
-                raise ValueError("RESEARCH_CAMPAIGN_PRIOR_GVEF_MISMATCH")
-        for artifact in row["artifacts"]:
-            unit = archive.get(artifact).next_meta_input
-            if for_meta:
-                if returns:
-                    unit = with_returns_v1(unit, workspace.root, returns)
-                units[unit.research_loop_record["selected_experiment_id"]] = unit
-            if for_coverage:
-                region = dict(unit.research_loop_record["robustness_evidence"]["parameter_region"])
-                regions[digest_v1(region)] = {
-                    "artifact_id": artifact,
-                    "parameter_region": region,
-                    "input_digest": input_digest,
-                }
-    return tuple(units.values()), tuple(regions.values())
 
 
 def _profile(template, source, now, has_history):
@@ -431,40 +409,92 @@ def _legacy_cutoff(packet, template, source):
     return cutoff
 
 
-def _resume_archive_job(workspace, path, packet, template, source, input_digest, code, now):
+def _resume_archive_job(
+    workspace, path, packet, template, source, input_digest, code, now, evidence, bars, cfg
+):
     recovery = workspace.safe_path_v1(Path("utc-recovery") / path.name)
+    retained = workspace.safe_path_v1(Path("clock-originals") / path.stem)
+    if retained.exists() and not recovery.exists():
+        raise ValueError("RESEARCH_RECOVERY_BINDING_MISMATCH")
     if packet is None:
         if recovery.exists():
             raise ValueError("RESEARCH_RECOVERY_BINDING_MISMATCH")
-        return path, None, None, now
+        return path, None, {}, now
 
     if (packet["input_digest"], packet["source"]) != (input_digest, source):
         raise ValueError("RESEARCH_CAMPAIGN_ORIGINAL_JOB_CHANGED")
     stored = OfflineDdoResearchProfileV1.model_validate(packet["profile"])
-    if stored.times.baseline_search.endswith("Z"):
-        if recovery.exists() or packet["code_sha"] != code.git_sha:
-            raise ValueError("RESEARCH_CAMPAIGN_ORIGINAL_JOB_CHANGED")
-        return path, packet, None, now
-
-    # Only an exact legacy clock can enter this branch. Before native execution
-    # a new revision may issue a separate correction bound to the entire original.
-    cutoff = _legacy_cutoff(packet, template, source)
+    utc = stored.times.baseline_search.endswith("Z")
+    run = workspace.safe_path_v1(Path("offline-ddo-research") / path.stem)
+    if utc:
+        # Ordinary retries keep the frozen profile and generation. Only a
+        # demonstrably premature, pre-candidate Meta request qualifies below.
+        meta = stored.campaign_meta
+        premature = (
+            not recovery.exists()
+            and meta
+            and any(
+                row["learning_digest"] in packet["meta_digests"]
+                and learning_event_time_key_v0(
+                    archive_available_v1(archive_job_v1(workspace, row), row)
+                )
+                > learning_event_time_key_v0(meta)
+                for row in packet["history"]
+            )
+        )
+        if not recovery.exists() and not premature:
+            if packet["code_sha"] != code.git_sha:
+                raise ValueError("RESEARCH_CAMPAIGN_ORIGINAL_JOB_CHANGED")
+            return path, packet, {}, now
+        if not meta:
+            raise ValueError("RESEARCH_RECOVERY_BINDING_MISMATCH")
+        cutoff = datetime.fromisoformat(meta.replace("Z", "+00:00")) - timedelta(microseconds=1)
+        expected = _profile(template, source, cutoff, True)
+        if packet["profile"] != {
+            **expected.model_dump(mode="json", exclude_none=True),
+            "campaign_meta": expected.campaign_meta,
+        }:
+            raise ValueError("RESEARCH_INVALID_LEGACY_PROFILE")
+    else:
+        cutoff = _legacy_cutoff(packet, template, source)
     if cutoff > now:
         raise ValueError("RESEARCH_LEGACY_CLOCK_IN_FUTURE")
-    original_digest = digest_v1(packet)
+    correction = {"original_job_digest": digest_v1(packet)}
     if not recovery.exists():
-        if workspace.safe_path_v1(Path("offline-ddo-research") / path.stem).exists():
+        if utc:
+            correction["clock_original"] = check_clock_failure_v1(
+                workspace, path.stem, packet, evidence, bars, cfg
+            )
+        elif run.exists():
             raise ValueError("RESEARCH_LEGACY_EXECUTION_EXISTS")
-        return recovery, None, original_digest, cutoff
+        return recovery, None, correction, cutoff
 
     repaired = read_v1(recovery)
     if (
-        repaired["original_job_digest"] != original_digest
+        repaired["original_job_digest"] != correction["original_job_digest"]
+        or ("clock_original" in repaired) != utc
         or repaired["code_sha"] != code.git_sha
         or any(repaired[k] != packet[k] for k in ("input", "input_digest", "source"))
     ):
         raise ValueError("RESEARCH_RECOVERY_BINDING_MISMATCH")
-    return recovery, repaired, original_digest, cutoff
+    return recovery, repaired, correction, cutoff
+
+
+def _retain_clock_original(workspace, digest, expected):
+    # The outer workspace lease serializes recovery publication and restart.
+    # A stop between publication and rename resumes here on the next tick.
+    retained = workspace.safe_path_v1(Path("clock-originals") / digest)
+    if not retained.exists():
+        run = workspace.safe_path_v1(Path("offline-ddo-research") / digest)
+        if not run.is_dir():
+            raise ValueError("RESEARCH_CLOCK_ORIGINAL_MISSING")
+        with EvaluationReceiptArchiveV1(run).lease_v1():
+            if clock_original_v1(run) != expected:
+                raise ValueError("RESEARCH_CLOCK_ORIGINAL_CHANGED")
+            retained.parent.mkdir(parents=True, exist_ok=True)
+            run.rename(retained)
+    if clock_original_v1(retained) != expected:
+        raise ValueError("RESEARCH_CLOCK_ORIGINAL_CHANGED")
 
 
 def _input_bundle(selected):
@@ -549,21 +579,50 @@ def _run_one(workspace, source, handoff, source_measurements, campaign, code, no
             ],
         }
         source_measurements = {"paper_fee_observation": {**fee, "threshold_policy": policy}}
-    path, packet, original_digest, cutoff = _resume_archive_job(
-        workspace, path, packet, template, source, input_digest, code, now
+    original = packet
+    research_bars = load_offline_research_bars_v1(bars)
+    path, packet, correction, cutoff = _resume_archive_job(
+        workspace,
+        path,
+        packet,
+        template,
+        source,
+        input_digest,
+        code,
+        now,
+        evidence,
+        research_bars,
+        config,
     )
     new_job = packet is None
     if new_job:
         # History is taken before the experiment and frozen for every retry.
-        history = _history(
-            workspace,
-            instrument,
-            template["strategy_id"],
-            template["strategy_version"],
-            cutoff,
-        )
-        history = [row for row in history if row["source"]["surface"] == source["surface"]]
-        meta_digests = [row["learning_digest"] for row in history[-campaign.history_jobs :]]
+        if "clock_original" in correction:
+            # Remove unavailable rows only. Never backfill the old selection
+            # with another experiment or with a subsequently received return.
+            history = [
+                row
+                for row in original["history"]
+                if learning_event_time_key_v0(
+                    archive_available_v1(archive_job_v1(workspace, row), row)
+                )
+                <= learning_event_time_key_v0(_utc(cutoff))
+            ]
+            meta_digests = [
+                row["learning_digest"]
+                for row in history
+                if row["learning_digest"] in original["meta_digests"]
+            ]
+        else:
+            history = _history(
+                workspace,
+                instrument,
+                template["strategy_id"],
+                template["strategy_version"],
+                cutoff,
+                surface=source["surface"],
+            )
+            meta_digests = [row["learning_digest"] for row in history[-campaign.history_jobs :]]
         profile = _profile(template, source, cutoff, bool(meta_digests))
         packet = {
             "source": source,
@@ -579,33 +638,33 @@ def _run_one(workspace, source, handoff, source_measurements, campaign, code, no
         }
         from src.experiments.campaign_reality_gap_return_v1 import known_returns_v1
 
-        if original_digest is not None:
-            packet["original_job_digest"] = original_digest
+        packet.update(correction)
         returns = known_returns_v1(workspace.root, meta_digests, cutoff)
+        if "clock_original" in correction:
+            returns = [key for key in original.get("gap_returns", ()) if key in returns]
         if returns:
             packet["gap_returns"] = returns
     request = OfflineDdoResearchProfileV1.model_validate(packet["profile"])
     if request.observed_surface != source["surface"]:
         raise ValueError("RESEARCH_CAMPAIGN_SURFACE_MISMATCH")
-    research_bars = load_offline_research_bars_v1(bars)
+    first = request.campaign_meta or request.times.baseline_search
+    if learning_event_time_key_v0(first) > learning_event_time_key_v0(
+        _utc(now + timedelta(microseconds=1))
+    ):
+        raise ValueError("RESEARCH_ARCHIVE_FROZEN_CLOCK_IN_FUTURE")
     validate_research_times_v1(
         research_bars, request, evidence, has_history=bool(packet["meta_digests"])
     )
+    prior_units, coverage = read_archive_inputs_v1(workspace, packet)
     if new_job:
         publish_v1(path, packet)
+    if "clock_original" in packet:
+        _retain_clock_original(workspace, digest, packet["clock_original"])
     runner = {
         "PAPER_EXCHANGE": run_offline_paper_ddo_research_cycle_v1,
         "SHADOW": run_offline_shadow_ddo_research_cycle_v1,
         "TESTNET": run_offline_testnet_ddo_research_cycle_v1,
     }[source["surface"]]
-    prior_units, coverage = _history_units(
-        workspace,
-        packet["history"],
-        packet["meta_digests"],
-        input_digest,
-        source["surface"],
-        packet.get("gap_returns", ()),
-    )
     result = runner(
         workspace.root,
         digest,
@@ -641,7 +700,9 @@ def _run_one(workspace, source, handoff, source_measurements, campaign, code, no
             if artifact is not None
         ],
     }
-    if original_digest is not None:
+    completed["archive_job_digest"] = digest_v1(packet)
+    completed["available_at_utc"] = archive_available_v1(packet, completed)
+    if correction:
         completed["utc_recovery_digest"] = digest_v1(packet)
     read_learning_research_chain_v1(workspace.root, digest, completed)
     route_cost_hypotheses_v1(workspace, completed, result, campaign.cost_grids)

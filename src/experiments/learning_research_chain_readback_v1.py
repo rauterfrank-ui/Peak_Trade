@@ -5,7 +5,12 @@ owner. This reader binds their retained identities across a completed campaign
 job. It neither re-executes historical research nor authenticates venue sources.
 """
 
+from datetime import datetime, timedelta
 from pathlib import Path
+
+from src.learning.deterministic_decision_outcome_v0.learning_state_record_v0 import (
+    learning_event_time_key_v0 as time_key,
+)
 
 from src.evaluation.golden_vectors.integration.bounded_required_domain_fanout_v1 import (
     validate_domain_receipt_v1,
@@ -111,27 +116,241 @@ def verify_champion_comparison_v1(baseline, unit):
     return replay
 
 
-def read_learning_research_chain_v1(root: Path, learning_digest: str, completed=None) -> dict:
-    """Bind retained receipts; a mechanical PASS never becomes economic acceptance."""
-    workspace = EvaluationReceiptArchiveV1(root)
-    # safe_path rejects non-relative components; the evidence owner checks the
-    # complete learning digest below, including its original canonical schema.
-    cold = completed is None
-    if completed is None:
-        completed = read_v1(workspace.safe_path_v1(Path("completed") / (learning_digest + ".json")))
+def archive_job_v1(workspace, completed):
+    learning_digest = completed["learning_digest"]
     job = read_v1(workspace.safe_path_v1(Path("jobs") / (learning_digest + ".json")))
     recovery = workspace.safe_path_v1(Path("utc-recovery") / (learning_digest + ".json"))
     if "utc_recovery_digest" in completed or recovery.exists():
         recovered = read_v1(recovery)
         _require(
             "forward_test" not in job
-            and not job["profile"]["times"]["baseline_search"].endswith("Z")
+            and job["profile"]["times"]["baseline_search"].endswith("Z")
+            == ("clock_original" in recovered)
             and digest_v1(job) == recovered["original_job_digest"]
             and digest_v1(recovered) == completed.get("utc_recovery_digest")
             and all(job[key] == recovered[key] for key in ("source", "input", "input_digest")),
             "UTC_RECOVERY_BINDING",
         )
+        if "clock_original" in recovered:
+            original = workspace.safe_path_v1(Path("clock-originals") / learning_digest)
+            _require(clock_original_v1(original) == recovered["clock_original"], "CLOCK_ORIGINAL")
         job = recovered
+    if "archive_job_digest" in completed:
+        _require(digest_v1(job) == completed["archive_job_digest"], "ARCHIVE_JOB")
+    return job
+
+
+def archive_available_v1(job, completed):
+    # This archive publishes the whole experiment, never a partial set of phases.
+    available = max(
+        completed["completed_at_utc"],
+        job["profile"]["follow_up_times"]["measurement"],
+        key=time_key,
+    )
+    _require(completed.get("available_at_utc", available) == available, "ARCHIVE_AVAILABILITY")
+    return available
+
+
+def _check_profile(job, bound):
+    from src.experiments.offline_ddo_research_cycle_v1 import OfflineDdoResearchProfileV1
+
+    profile = OfflineDdoResearchProfileV1.model_validate(job["profile"])
+    _require(
+        bound["profile_digest"] == digest_v1(profile.model_dump(mode="json"))
+        and profile.times.baseline_search.endswith("Z")
+        and bound["request"]["times"] == profile.times.model_dump(mode="json")
+        and bound["follow_up_times"] == profile.follow_up_times.model_dump(mode="json")
+        and bound.get("campaign_meta_at") == profile.campaign_meta
+        and profile.observed_surface == job["source"]["surface"],
+        "ARCHIVE_PROFILE",
+    )
+
+
+def clock_original_v1(run):
+    """Only the retained, pre-candidate layout of an interrupted Meta search."""
+    from hashlib import sha256
+
+    allowed = {
+        "request.json",
+        "baseline.json",
+        ".fanout.lock",
+        "experiments",
+        "experiments/.research_step_v1.lock",
+    }
+    for path in run.rglob("*"):
+        _require(
+            not path.is_symlink()
+            and path.relative_to(run).as_posix() in allowed
+            and (path.is_dir() if path.name == "experiments" else path.is_file()),
+            "CLOCK_EXECUTION_EXISTS",
+        )
+    return {
+        name: sha256((run / name).read_bytes()).hexdigest()
+        for name in ("request.json", "baseline.json")
+    }
+
+
+def check_clock_failure_v1(workspace, key, job, evidence, bars, cfg):
+    """Prove a later measurement was bound to this rejected request. Never admit it."""
+    from src.experiments.offline_ddo_research_cycle_v1 import read_research_baseline_v1
+
+    from src.experiments.canonical_native_research_measurements_v1 import (
+        native_research_input_hashes_v1,
+    )
+
+    run = workspace.safe_path_v1(Path("offline-ddo-research") / key)
+    original = clock_original_v1(run)
+    bound = read_v1(run / "request.json")
+    _check_profile(job, bound)
+    _require(
+        bound["authority"] == "NONE"
+        and bound["learning_evidence"] == evidence
+        and bound["request"]["learning_evidence_digest"] == key
+        and all(
+            bound["request"][k] == v for k, v in native_research_input_hashes_v1(bars, cfg).items()
+        )
+        and bound["identity"]["fields"]["git_sha"] == job["code_sha"],
+        "CLOCK_REQUEST",
+    )
+    baseline = read_v1(run / "baseline.json")
+    read_research_baseline_v1(
+        run, bound, {"baseline_measurement_digest": baseline["receipt"]["content_digest"]}
+    )
+    for row in _dependencies(job):
+        prior = row["learning_digest"]
+        if prior not in job["meta_digests"]:
+            continue
+        _require(
+            read_v1(workspace.safe_path_v1(Path("completed") / (prior + ".json"))) == row
+            and row["source"]["surface"] == job["source"]["surface"],
+            "CLOCK_PREDECESSOR",
+        )
+        parent = workspace.safe_path_v1(Path("offline-ddo-research") / prior)
+        archive = NativeResearchExecutionArchiveV1(parent / "native-archive")
+        for artifact in row["artifacts"]:
+            loop = archive.get(artifact).next_meta_input.research_loop_record
+            if time_key(loop["created_at"]) > time_key(bound["campaign_meta_at"]) and any(
+                ref["experiment_id"] == loop["selected_experiment_id"]
+                and ref["result_sha256"] == loop["integrity"]["content_sha256"]
+                for ref in bound["campaign_history"]
+            ):
+                return original
+    raise ValueError("RESEARCH_CLOCK_FAILURE_NOT_PROVEN")
+
+
+def _dependencies(job):
+    if "forward_test" in job:
+        return []
+    meta = job["meta_digests"]
+    used = [
+        row
+        for row in job["history"]
+        if row["learning_digest"] in meta or row["input_digest"] == job["input_digest"]
+    ]
+    keys = [row["learning_digest"] for row in used]
+    _require(
+        len(keys) == len(set(keys)) and [key for key in keys if key in meta] == meta,
+        "ARCHIVE_HISTORY",
+    )
+    return used
+
+
+def _inputs(workspace, job, verified):
+    from src.experiments.campaign_reality_gap_return_v1 import with_returns_v1
+
+    references = _dependencies(job)
+    if not references:
+        _require(not job.get("gap_returns"), "UNBOUND_RETURNS")
+        return (), ()
+    profile = job["profile"]
+    first = profile.get("campaign_meta") or profile["times"]["baseline_search"]
+    cutoff = datetime.fromisoformat(first.replace("Z", "+00:00")) - timedelta(microseconds=1)
+    limit = time_key(cutoff.isoformat().replace("+00:00", "Z"))
+    returns = job.get("gap_returns", ())
+    for key in returns:
+        receipt = read_v1(workspace.safe_path_v1(Path("late-observations") / key / "ready.json"))
+        _require(
+            receipt["learning_digest"] in job["meta_digests"]
+            and time_key(receipt["received"]) <= limit,
+            "GAP_RETURN_CUTOFF",
+        )
+    units, regions = {}, {}
+    for row in references:
+        key = row["learning_digest"]
+        saved, available, measurements = verified[key]
+        _require(
+            saved == row
+            and row["artifacts"]
+            and row["source"]["surface"] == job["source"]["surface"]
+            and all(
+                row[k] == profile[k] for k in ("instrument_id", "strategy_id", "strategy_version")
+            ),
+            "ARCHIVE_PREDECESSOR",
+        )
+        _require(time_key(available) <= limit, "ARCHIVE_PREDECESSOR_CUTOFF")
+        for artifact, unit in measurements:
+            loop = unit.research_loop_record
+            _require(time_key(loop["created_at"]) <= limit, "ARCHIVE_MEASUREMENT_CUTOFF")
+            if key in job["meta_digests"]:
+                units[loop["selected_experiment_id"]] = (
+                    with_returns_v1(unit, workspace.root, returns) if returns else unit
+                )
+            if row["input_digest"] == job["input_digest"]:
+                region = dict(loop["robustness_evidence"]["parameter_region"])
+                regions[digest_v1(region)] = {
+                    "artifact_id": artifact,
+                    "parameter_region": region,
+                    "input_digest": job["input_digest"],
+                }
+    return tuple(units.values()), tuple(regions.values())
+
+
+def read_archive_inputs_v1(workspace, job):
+    """Check all used ancestors once per read, even for long, overlapping histories."""
+    verified = {}
+    active = set()
+    stack = [(row, None) for row in reversed(_dependencies(job))]
+    while stack:
+        row, parent = stack.pop()
+        key = row["learning_digest"]
+        if key in verified:
+            continue
+        if parent is None:
+            _require(key not in active, "CYCLIC_HISTORY")
+            active.add(key)
+            saved = read_v1(workspace.safe_path_v1(Path("completed") / (key + ".json")))
+            _require(row == saved, "ARCHIVE_COMPLETION")
+            parent = archive_job_v1(workspace, saved)
+            _require("forward_test" not in parent, "ARCHIVE_SOURCE")
+            stack.append((row, parent))
+            stack.extend(
+                (prior, None)
+                for prior in reversed(_dependencies(parent))
+                if prior["learning_digest"] not in verified
+            )
+        else:
+            inputs = _inputs(workspace, parent, verified)
+            _, measurements = _read_one(workspace, key, row, parent, inputs, cold=True)
+            verified[key] = row, archive_available_v1(parent, row), measurements
+            active.remove(key)
+    return _inputs(workspace, job, verified)
+
+
+def read_learning_research_chain_v1(root: Path, learning_digest: str, completed=None) -> dict:
+    """Bind retained receipts; a mechanical PASS never becomes economic acceptance."""
+    workspace = EvaluationReceiptArchiveV1(root)
+    cold = completed is None
+    if cold:
+        completed = read_v1(workspace.safe_path_v1(Path("completed") / (learning_digest + ".json")))
+    _require(completed["learning_digest"] == learning_digest, "DDO_TO_RESEARCH_IDENTITY")
+    job = archive_job_v1(workspace, completed)
+    inputs = read_archive_inputs_v1(workspace, job) if "forward_test" not in job else None
+    report, _ = _read_one(workspace, learning_digest, completed, job, inputs, cold=cold)
+    return report
+
+
+def _read_one(workspace, learning_digest, completed, job, inputs, *, cold):
+    root = workspace.root
     run = workspace.safe_path_v1(Path("offline-ddo-research") / learning_digest)
     bound, result = (read_v1(run / name) for name in ("request.json", "result.json"))
     evidence = validate_learning_evidence_record_v1(bound["learning_evidence"])
@@ -293,20 +512,18 @@ def read_learning_research_chain_v1(root: Path, learning_digest: str, completed=
             eid = unit.research_loop_record["selected_experiment_id"]
             _require(eid not in units, "DUPLICATE_PRIOR")
             units[eid] = unit
-    for prior in [] if "forward_test" in job else job["history"]:
-        if prior["learning_digest"] not in job["meta_digests"]:
-            continue
-        prior_run = workspace.safe_path_v1(Path("offline-ddo-research") / prior["learning_digest"])
-        _require(
-            digest_v1(read_v1(prior_run / "result.json")) == prior["result_digest"], "META_HISTORY"
-        )
-        prior_archive = NativeResearchExecutionArchiveV1(prior_run / "native-archive")
-        for key in prior["artifacts"]:
-            unit = prior_archive.get(key).next_meta_input
-            if job.get("gap_returns"):
-                from src.experiments.campaign_reality_gap_return_v1 import with_returns_v1
+    elif "profile" in job or "completed_at_utc" in completed or "archive_job_digest" in completed:
+        from src.experiments.offline_ddo_research_cycle_v1 import campaign_history_binding_v1
 
-                unit = with_returns_v1(unit, root, job["gap_returns"])
+        _check_profile(job, bound)
+        archive_available_v1(job, completed)
+        history, regions = inputs
+        _require(
+            bound.get("campaign_history", []) == campaign_history_binding_v1(history)
+            and bound.get("campaign_regions", []) == list(regions),
+            "ARCHIVE_INPUTS",
+        )
+        for unit in history:
             units[unit.research_loop_record["selected_experiment_id"]] = unit
     spread = bound.get("scheduled_spread")
     extra = {}
@@ -446,7 +663,10 @@ def read_learning_research_chain_v1(root: Path, learning_digest: str, completed=
         "source_authentication_performed": False,
         "economic_acceptance_inferred": False,
         "productive_apply_authorized": False,
-    }
+    }, tuple(
+        (key, executed.next_meta_input)
+        for key, (executed, _) in zip(expected, panel_inputs, strict=True)
+    )
 
 
 def read_research_evaluation(run, bound, result, expected):
