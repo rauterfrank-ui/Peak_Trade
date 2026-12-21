@@ -3,6 +3,8 @@
 import base64
 import fcntl
 import hashlib
+from functools import lru_cache
+from uuid import UUID
 import json
 import os
 from pathlib import Path
@@ -276,7 +278,7 @@ def watch_paths(base, role):
 
 
 # Only these operations can be retried from the authoritative journal or
-# immutable inputs. No host handoff, model update or execution is covered.
+# immutable inputs. The host wait has its own independent evidence checks.
 REPLAY = {
     "test-slots": {"sweep", "source", "enqueue"},
     "learning": {"review", "admission_readback"},
@@ -290,7 +292,7 @@ REPLAY = {
         "ols_training",
         "chain_readback",
     },
-    "testnet": {"plan_scan", "queued_preflight", "handoff_readback"},
+    "testnet": {"plan_scan", "queued_preflight", "handoff_readback", "host_wait"},
 }
 _section = ContextVar("scheduled_section", default=None)
 
@@ -356,8 +358,23 @@ def file_id(stat):
     return [stat.st_dev, stat.st_ino]
 
 
+@lru_cache(maxsize=1)
+def boot_session():
+    # A PID can be reused after a reboot. Use the kernel epoch, not wall time.
+    linux = Path("/proc/sys/kernel/random/boot_id")
+    value = (
+        linux.read_text().strip()
+        if linux.is_file()
+        else subprocess.check_output(
+            ["/usr/sbin/sysctl", "-n", "kern.bootsessionuuid"], text=True, timeout=5
+        ).strip()
+    )
+    return str(UUID(value))
+
+
 def pulse(role, revision, **extra):
     return dict(
+        boot=boot_session(),
         pid=os.getpid(),
         role=role,
         revision=revision,
@@ -414,7 +431,7 @@ def replay_point(phase, *, demo_lock=None, handoff=None):
         )
         fcntl.flock(demo_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         extra["demo_lock"] = file_id(path.stat())
-        if phase == "handoff_readback":
+        if phase in ("handoff_readback", "host_wait"):
             run, row = handoff
             check(run.sha == revision, "HANDOFF_REVISION")
             extra["handoff"] = handoff_id(run, row)
@@ -422,9 +439,26 @@ def replay_point(phase, *, demo_lock=None, handoff=None):
         identity = file_id(os.fstat(handle.fileno()))
         check(identity == file_id(fence.stat()) and not os.path.lexists(marker), "PHASE_CONFLICT")
         record = pulse(role, revision, phase=phase, fence=identity, **extra)
+
+        def heartbeat(stopping):
+            # A frozen parent cannot refresh this record. Synchronize with the
+            # external observer, including the final withdrawal before replace.
+            now = time.time()
+            if 0 <= now - record["at"] < 20 and stopping == record.get("stopping", False):
+                return
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            try:
+                if identity != file_id(fence.stat()) or json.loads(private(marker)) != record:
+                    raise PhaseOwnershipLost("PHASE_OWNERSHIP_LOST")
+                updated = dict(record, at=now, stopping=stopping)
+                dump(marker, updated)
+                record.update(updated)
+            finally:
+                fcntl.flock(handle, fcntl.LOCK_UN)
+
         try:
             dump(marker, record)
-            yield
+            yield heartbeat if phase == "host_wait" else None
         finally:
             # Never proceed to a write while the supervisor is making its
             # decision. A changed permit must not be swallowed by a poll retry.
@@ -460,9 +494,29 @@ def last_output(role):
     return path.stat().st_mtime_ns
 
 
+def host_observation(expected, rev):
+    """Independently match the unique handoff, registration, budget and progress."""
+    from scripts.ops.scheduled_test_slots_v1 import journal, testnet
+
+    queue = journal.Journal(receiver / "receiver")
+    check(queue.db.resolve() == queue.db and queue.db.is_file(), "JOURNAL")
+    with closing(sqlite3.connect(queue.db.as_uri() + "?mode=ro", uri=True)) as db:
+        db.row_factory = sqlite3.Row
+        db.execute("BEGIN")
+        proof = match_handoff(db, expected, rev)
+        source, attempt = db.execute(
+            "select source,first_attempt from runs where id=?", (proof["number"],)
+        ).fetchone()
+        run = journal.Run(proof["number"], rev, json.loads(source)[-1], attempt)
+        row = journal.plan_for(db, run)
+    snapshot = testnet.parent_wait_snapshot(queue, run, row)
+    return proof, sha(json.dumps(snapshot).encode())
+
+
 def watch_stall(manager, label, pid, row, plan, rev, current, persist):
     role = roles[labels.index(label)]
     lock, marker = watch_paths(receiver, role)
+    row.pop("waiting_exit", None)
     if not marker.exists():
         row.pop("suspect", None)
         return
@@ -474,12 +528,27 @@ def watch_stall(manager, label, pid, row, plan, rev, current, persist):
         check(phase in REPLAY[role], "UNSAFE_PHASE")
         lock = receiver / (role + ".phase.lock")
     now = time.time()
+    if pulse.get("boot") != boot_session():
+        row["cold"] = True
+        row.pop("suspect", None)
+        return
     if (
         str(pulse["pid"]) != pid
         or pulse["revision"] != rev
         or pulse["role"] != role
         or not 0 <= now - pulse["at"]
     ):
+        row.pop("suspect", None)
+        return
+    waiting = phase == "host_wait"
+    if waiting and pulse.get("stopping"):
+        row["waiting_exit"] = True
+    if row.get("cold") and phase is None and now - pulse["at"] < 180:
+        if 0 <= now - last_output(role) / 1e9 < 180:
+            row.pop("cold")
+    if pulse.get("withdrawn") and row.get("replacing", {}).get("pid") == pid:
+        # An indeterminate launchd response cannot permit another in-flight
+        # replacement or a write by the revoked worker.
         row.pop("suspect", None)
         return
     if now - pulse["at"] < 180:
@@ -495,8 +564,17 @@ def watch_stall(manager, label, pid, row, plan, rev, current, persist):
         row.pop("suspect", None)
         return
     seen = row.get("suspect", {})
-    if seen.get("digest") != sha(raw) or seen.get("output") != output or now < seen["at"]:
-        row["suspect"] = dict(digest=sha(raw), output=output, at=now)
+    evidence = None
+    if waiting:
+        # A healthy child may still make progress while its parent is stuck.
+        testnet_proof, evidence = host_observation(pulse["handoff"], rev)
+    if (
+        seen.get("digest") != sha(raw)
+        or seen.get("output") != output
+        or seen.get("host") != evidence
+        or now < seen["at"]
+    ):
+        row["suspect"] = dict(digest=sha(raw), output=output, at=now, host=evidence)
         return
     if now - seen["at"] < 120:
         return
@@ -515,10 +593,22 @@ def watch_stall(manager, label, pid, row, plan, rev, current, persist):
                 path = receiver / "receiver/slot-3.lock"
                 require_held(path, held_demo)
         gated(plan, rev)
-        handoff = pulse["handoff"] if phase == "handoff_readback" else None
-        if phase == "handoff_readback":
+        handoff = pulse["handoff"] if phase == "handoff_readback" or waiting else None
+        if handoff is not None:
             check(isinstance(handoff, str) and re.fullmatch("[a-f0-9]{64}", handoff), "HANDOFF_ID")
-        proof = idle(allow_queued=True, held_demo=held_demo, handoff=handoff, rev=rev)
+        if waiting:
+            check(
+                host_plan(rev) == plan
+                and host_observation(handoff, rev) == (testnet_proof, evidence),
+                "HOST_ADVANCED",
+            )
+            check(
+                not plistlib.loads(current[label + ".plist"]).get("AbandonProcessGroup", False),
+                "HOST_GROUP",
+            )
+            proof = testnet_proof
+        else:
+            proof = idle(allow_queued=True, held_demo=held_demo, handoff=handoff, rev=rev)
         check(manager.bound(label) and manager.listing().get(label) == pid, "WORKER_CHANGED")
         check(
             not paused()
@@ -546,10 +636,16 @@ def watch_stall(manager, label, pid, row, plan, rev, current, persist):
         )
         if handoff is not None:
             require_held(path, held_demo)
-            check(
-                idle(allow_queued=True, held_demo=held_demo, handoff=handoff, rev=rev) == proof,
-                "HANDOFF_CHANGED",
-            )
+            if waiting:
+                check(
+                    host_observation(handoff, rev) == (proof, evidence) and private(marker) == raw,
+                    "HOST_ADVANCED",
+                )
+            else:
+                check(
+                    idle(allow_queued=True, held_demo=held_demo, handoff=handoff, rev=rev) == proof,
+                    "HANDOFF_CHANGED",
+                )
             check(
                 not paused()
                 and json.loads(private(directory / "enabled.json")) == plan
@@ -831,6 +927,75 @@ def probation(manager, txn, gate, journal):
     return "ACCEPTED"
 
 
+def hot_rollback(db):
+    """Only SQLite can identify and undo an interrupted DELETE transaction."""
+    sidecar = db.with_name(db.name + "-journal")
+    if not os.path.lexists(sidecar):
+        return False
+    from src.ops.nonlive_write_paths_v1 import require_nonlive_write_paths_v1
+
+    require_nonlive_write_paths_v1(db, sidecar)
+    for path in (db, sidecar):
+        check(
+            path.resolve() == path
+            and path.is_file()
+            and path.stat().st_nlink == 1
+            and path.stat().st_uid == os.getuid(),
+            "SQLITE_ROLLBACK_PATH",
+        )
+    check(
+        not any(os.path.lexists(str(db) + suffix) for suffix in ("-wal", "-shm")),
+        "SQLITE_JOURNAL_MODE",
+    )
+    try:
+        with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True, timeout=0)) as reader:
+            reader.execute("PRAGMA schema_version").fetchone()
+    except sqlite3.OperationalError as error:
+        # SQLITE_READONLY_ROLLBACK. 3.10 does not expose extended result codes.
+        code = getattr(error, "sqlite_errorcode", None)
+        if code == 776 or (code is None and str(error) == "attempt to write a readonly database"):
+            return True
+        raise
+    return False
+
+
+def recover_boot(old, rev):
+    """Discard volatile suspicions, retaining retry limits and external custody."""
+    from scripts.ops.scheduled_test_slots_v1 import journal
+
+    boot = boot_session()
+    if old.get("boot") == boot:
+        return
+    previous = bool(old)
+    db = receiver / "receiver/jobs.sqlite"
+    check(db.is_file() and db.resolve() == db, "JOURNAL")
+    with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as c:
+        c.row_factory = sqlite3.Row
+        c.execute("BEGIN")
+        check([tuple(r) for r in c.execute("pragma quick_check")] == [("ok",)], "SQLITE")
+        if journal.has_plans(c):
+            active = c.execute("SELECT * FROM slot_plans_v1 WHERE state='STARTING'").fetchall()
+            check(len(active) <= 1, "HANDOFF_COUNT")
+            if active:
+                number = active[0]["run"]
+                source, attempt = c.execute(
+                    "SELECT source,first_attempt FROM runs WHERE id=?", (number,)
+                ).fetchone()
+                run = journal.Run(number, rev, json.loads(source)[-1], attempt)
+                expected = handoff_id(run, journal.plan_for(c, run))
+                proof = match_handoff(c, expected, rev)
+                demo = old.setdefault(labels[3], dict(since=time.time(), attempts=[]))
+                check(demo.setdefault("unresolved", proof) == proof, "HANDOFF_CHANGED")
+    for label in labels[:4]:
+        role = old.setdefault(label, dict(since=time.time(), attempts=[]))
+        for key in ("suspect", "replacing", "waiting_exit"):
+            role.pop(key, None)
+        role["since"] = time.time()
+        if previous:
+            role["cold"] = True
+    old["boot"] = boot
+
+
 def cycle(manager):
     gate = directory / "enabled.json"
     journal = directory / "transaction.json"
@@ -865,6 +1030,16 @@ def cycle(manager):
         # Wait for the operating system's own restart interval before intervening.
         listing = manager.listing()
         check(set(listing) == set(labels), "SERVICE_UNLOADED")
+        if old.get("boot") != boot_session():
+            if hot_rollback(receiver / "receiver/jobs.sqlite"):
+                from scripts.ops.scheduled_test_slots_v1.journal import Journal
+
+                gated(plan, rev)
+                check(not paused() and deployed() == current, "BINDING_CHANGED")
+                with Journal(receiver / "receiver").transaction() as db:
+                    check(db.execute("PRAGMA quick_check").fetchone()[0] == "ok", "SQLITE")
+            recover_boot(old, rev)
+            dump(retries, old)
         failures = []
         for label in labels[:4]:
             now = time.time()
@@ -890,6 +1065,8 @@ def cycle(manager):
                     KeyError,
                     TypeError,
                 ) as error:
+                    # An interrupted observation is not continuous evidence.
+                    row.pop("suspect", None)
                     failures.append(
                         str(error)
                         if type(error) is ValueError and re.fullmatch("[A-Z_]+", str(error))
@@ -915,6 +1092,10 @@ def cycle(manager):
         dump(retries, old)
         if failures:
             raise ValueError(failures[0])
+        if old[labels[3]].get("waiting_exit"):
+            return "WAIT_HOST_EXIT"
+        if any(old[l].get("cold") for l in labels[:4]):
+            return "WAIT_BOOT_PROOF"
         if any(old[l].get("replacing") for l in labels[:4]):
             return "WAIT_RESTART_PROOF"
         if any(old[l].get("suspect") for l in labels[:4]):

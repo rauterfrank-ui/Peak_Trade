@@ -151,7 +151,8 @@ def _call(module, args, lock, *, timeout=None, watch=None):
     if watch is not None:
         require(module == "run_btc_demo_bounded_host_v1" and timeout is None, "HOST_WATCH_SCOPE")
         with subprocess.Popen(command, **options) as child:
-            code = _wait_host(child, *watch, lock, args)
+            with replay_point("host_wait", demo_lock=lock, handoff=watch[1:]) as heartbeat:
+                code = _wait_host(child, *watch, lock, args, heartbeat=heartbeat)
         if code:
             raise subprocess.CalledProcessError(code, command)
         return None
@@ -319,7 +320,7 @@ def _finish(queue, run, row, root):
     return _transition(queue, run, row, "RETURNED", result=result)["state"]
 
 
-def _registration(queue, run, row, folder, root, previous):
+def _original_start(run, row, folder, root):
     binding = json.loads(row["binding"])
     require(re.fullmatch("[a-f0-9]{64}", binding["start"]), "SLOT3_START_DIGEST")
     original = archive.read(folder / ("start-" + binding["start"] + ".json"))
@@ -335,6 +336,11 @@ def _registration(queue, run, row, folder, root, previous):
         and dict(_binding(cfg, sources), start=start.digest_v1()) == binding,
         "SLOT3_RECOVERY_BINDING",
     )
+    return original, start, cfg, binding
+
+
+def _registration(queue, run, row, folder, root, previous):
+    original, start, cfg, binding = _original_start(run, row, folder, root)
     budget = root / "testnet-state/budget-owner/owner"
     check_file(budget / "reservations.sqlite3")
     revision = read_latest_budget_revision_read_only_v1(
@@ -381,7 +387,45 @@ def _progress_id(path):
     return info.st_dev, info.st_ino, info.st_mtime_ns, info.st_size
 
 
-def _host_snapshot(queue, run, row, lock, args):
+def parent_wait_snapshot(queue, run, row):
+    """The host can already have exited while its parent is still frozen."""
+    folder, root = _paths(queue, run)
+    slot = queue.root / "slot-3.lock"
+    controller.require_held(slot, controller.file_id(slot.stat()))
+    guards = (root / "bounded-host.lock", root / "testnet-state/budget-owner/owner/writer.lock")
+    with check_file(guards[0]).open("rb") as host_lock:
+        try:
+            fcntl.flock(host_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return ("occupied", _host_snapshot(queue, run, row))
+        with check_file(guards[1]).open("rb") as writer:
+            fcntl.flock(writer, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            require(queue.plan(run) == row, "HOST_BINDING_CHANGED")
+            path = root / "bounded-host-progress.json"
+            stamp = _progress_id(path)
+            previous = _read(path) if stamp is not None else None
+            if previous is not None and previous.get("status") in (
+                "CONFIRMED_CLOSED",
+                "CONFIRMED_NO_ENTRY",
+            ):
+                snapshot, _ = _terminal(
+                    run, root, decode(row["binding"]), row["updated"], queue.deadline(run)
+                )
+                return ("terminal", stamp, _diagnostic(snapshot))
+            require(
+                previous is None
+                or (
+                    previous.get("status")
+                    and previous["status"] != "CLOSE_UNCONFIRMED_HOLD_RETAINED"
+                ),
+                "HOST_TERMINAL",
+            )
+            _, start, _, revision, _, _, _ = _registration(queue, run, row, folder, root, previous)
+            require(_progress_id(path) == stamp, "HOST_ADVANCED")
+            return ("released", stamp, revision["digest"], start.digest_v1())
+
+
+def _host_snapshot(queue, run, row, lock=None, args=None):
     folder, root = _paths(queue, run)
     path = root / "bounded-host-progress.json"
     stamp = _progress_id(path)
@@ -396,13 +440,14 @@ def _host_snapshot(queue, run, row, lock, args):
     original, start, cfg, revision, control, reg, now = _registration(
         queue, run, row, folder, root, previous
     )
-    require(
-        _private(args[1]) == cfg
-        and _private(args[-1]) == original["start"]
-        and queue.plan(run) == row
-        and os.path.samestat(os.fstat(lock.fileno()), (queue.root / "slot-3.lock").stat()),
-        "HOST_BINDING_CHANGED",
-    )
+    require(queue.plan(run) == row, "HOST_BINDING_CHANGED")
+    if lock is not None:
+        require(
+            _private(args[1]) == cfg
+            and _private(args[-1]) == original["start"]
+            and os.path.samestat(os.fstat(lock.fileno()), (queue.root / "slot-3.lock").stat()),
+            "HOST_BINDING_CHANGED",
+        )
     for guard in (
         queue.root / "slot-3.lock",
         root / "bounded-host.lock",
@@ -416,19 +461,28 @@ def _host_snapshot(queue, run, row, lock, args):
     return (stamp, revision["digest"], start.digest_v1(), closing)
 
 
-def _wait_host(child, queue, run, row, lock, args):
+def _wait_host(child, queue, run, row, lock, args, *, heartbeat=None):
     """Wait for this child only. A timeout alone never proves an interruption."""
     progress = _paths(queue, run)[1] / "bounded-host-progress.json"
     since = monotonic()
     stamp = None
     candidate = None
     reported = None
+    stopping = False
     while True:
         try:
-            return child.wait(timeout=5)
+            code = child.wait(timeout=5)
+            if stopping and code:
+                raise HostReaped(code, child.args)
+            return code
         except subprocess.TimeoutExpired:
             pass
         try:
+            if heartbeat is not None:
+                heartbeat(stopping)
+            # A requested kill is not an exit. Keep the inherited slot under
+            # custody until waitpid has actually collected this very child.
+            require(not stopping, "WAIT_HOST_EXIT")
             current = _progress_id(progress)
             if current != stamp:
                 since, stamp, candidate = monotonic(), current, None
@@ -465,12 +519,7 @@ def _wait_host(child, queue, run, row, lock, args):
                     "HOST_ADVANCED",
                 )
                 child.kill()
-            code = child.wait()
-            if code:
-                raise HostReaped(code, child.args)
-            return code
-        except HostReaped:
-            raise
+                stopping = True
         except Exception as exc:
             # Missing or changing evidence, a busy controller or a revoked plan:
             # keep ownership of the child and require a fresh observation.
@@ -503,8 +552,42 @@ def _run_host(queue, run, row, config, auth, lock):
         raise
 
 
+def _recover_budget_journal(queue, run, row, folder, root, lock):
+    """Use only the original budget owner, under the slot and host locks."""
+    budget = root / "testnet-state/budget-owner/owner"
+    db = budget / "reservations.sqlite3"
+    if not controller.hot_rollback(db):
+        return
+    from src.ops.portfolio_capital_reservation_budget_v1.durable_store_v1 import (
+        DurableBudgetStoreV1,
+    )
+
+    _, _, cfg, _ = _original_start(run, row, folder, root)
+    _guard(queue, run, recovery=True)
+    require_nonlive_write_paths_v1(folder, root, budget / "writer.lock", root / "bounded-host.lock")
+    check_file(budget / "writer.lock")
+    require(
+        os.path.samestat(os.fstat(lock.fileno()), (queue.root / "slot-3.lock").stat()),
+        "SLOT_LOCK_CHANGED",
+    )
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with check_file(root / "bounded-host.lock").open("rb") as guard:
+        fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        require(queue.plan(run) == row and not controller.paused(), "SLOT3_RECOVERY_CHANGED")
+        if controller.hot_rollback(db):
+            owner = DurableBudgetStoreV1(
+                budget, account_identity=cfg["account_identity"], mode="recover"
+            )
+            try:
+                owner.load()
+            finally:
+                owner.close()
+
+
 def _recover(queue, run, row, folder, root, lock, *, exited_at=None):
     """Only a registered host can consume an expired original start."""
+    # SQLite must finish any hot rollback before read-only admission.
+    _recover_budget_journal(queue, run, row, folder, root, lock)
     # The child has exited or tick has reacquired its inherited slot lock.
     # End the replayable phase before any call capable of resuming a host.
     with replay_point("handoff_readback", demo_lock=lock, handoff=(run, row)):

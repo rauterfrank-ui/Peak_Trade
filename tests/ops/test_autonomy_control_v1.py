@@ -939,3 +939,102 @@ def test_handoff_requires_original_still_pending(rig, monkeypatch, change):
             with pytest.raises(ValueError, match="HANDOFF_COUNT|HANDOFF_CHANGED"):
                 s.cycle(rig)
     assert ("replace", label) not in rig.events
+
+
+def test_boot_requires_new_worker_and_output_per_role(rig, monkeypatch):
+    clock, label, _ = _watch_setup(rig, monkeypatch, "research")
+    assert s.cycle(rig) == "RECEIVER_OK"
+    retries = s.directory / "retries.json"
+    old = json.loads(s.private(retries))
+    old[label].update(attempts=[clock[0]], suspect={"at": 1}, replacing={"pid": rig.live[label]})
+    s.dump(retries, old)
+    monkeypatch.setattr(s, "boot_session", lambda: "new-test-boot")
+    clock[0] += 200
+    assert s.cycle(rig) == "WAIT_BOOT_PROOF"
+    state = json.loads(s.private(retries))
+    assert state[label]["attempts"] == [10000]
+    assert "replacing" not in state[label] and "suspect" not in state[label]
+    assert all(state[l]["cold"] for l in s.labels[:4])
+    rig.live[label] = "-"
+    clock[0] += 119
+    assert s.cycle(rig) == "WAIT_BOOT_PROOF"
+    assert not rig.events[3:]
+    clock[0] += 2
+    assert s.cycle(rig) == "WAIT_BOOT_PROOF"
+    assert rig.events[3:] == [("repair", label)]
+    for role, service in zip(s.roles[:4], s.labels[:4]):
+        rig.live[service] = str(s.os.getpid())
+        output = {
+            "test-slots": s.receiver / "status.json",
+            "testnet": s.receiver / "log/slot3.log",
+        }.get(role, s.learning / "log" / (role + ".log"))
+        output.parent.mkdir(exist_ok=True)
+        output.write_text("new")
+        with s.work_section(s.receiver, role, rev):
+            pass
+        s.os.utime(output, (10000, 10000))
+        assert s.cycle(rig) == "WAIT_BOOT_PROOF"
+        s.os.utime(output, (clock[0], clock[0]))
+    assert s.cycle(rig) == "RECEIVER_OK"
+    assert rig.events[3:] == [("repair", label)]
+
+
+@pytest.mark.parametrize("event", ["pause", "disabled", "expired", "broken", "multiple"])
+def test_cold_start_preserves_veto_and_journal(rig, monkeypatch, event):
+    _, label, _ = _watch_setup(rig, monkeypatch, "learning")
+    assert s.cycle(rig) == "RECEIVER_OK"
+    monkeypatch.setattr(s, "boot_session", lambda: "new-test-boot")
+    db = s.receiver / "receiver/jobs.sqlite"
+    path = s.directory / "retries.json"
+    before = path.read_bytes()
+    if event == "pause":
+        (s.learning / "PAUSE").touch()
+    if event == "disabled":
+        del rig.live[label]
+    if event == "expired":
+        monkeypatch.setattr(s.time, "time", lambda: 50100)
+    if event == "broken":
+        db.write_bytes(b"not sqlite")
+    if event == "multiple":
+        with sqlite3.connect(db) as conn:
+            conn.execute("create table slot_plans_v1(run integer,state text)")
+            conn.executemany("insert into slot_plans_v1 values(?,'STARTING')", [(123,), (124,)])
+    original = db.read_bytes()
+    if event == "pause":
+        assert s.cycle(rig) == "OPERATOR_PAUSE"
+    elif event == "broken":
+        with pytest.raises(sqlite3.DatabaseError):
+            s.cycle(rig)
+    else:
+        with pytest.raises(
+            ValueError,
+            match={
+                "multiple": "HANDOFF_COUNT",
+                "disabled": "SERVICE_UNLOADED",
+                "expired": "NO_CURRENT_APPROVAL",
+            }[event],
+        ):
+            s.cycle(rig)
+    assert db.read_bytes() == original and path.read_bytes() == before
+    assert not rig.events[3:]
+
+
+def test_unconfirmed_worker_exit_never_starts_a_second_writer(rig, monkeypatch):
+    clock, label, output = _watch_setup(rig, monkeypatch, "research")
+    with pytest.raises(s.PhaseOwnershipLost):
+        with s.work_section(s.receiver, "research", rev):
+            with s.replay_point("review"):
+                clock[0] += 181
+                assert s.cycle(rig) == "WATCH_STALLED"
+                clock[0] += 121
+                assert s.cycle(rig) == "WAIT_RESTART_PROOF"
+                for delta in (181, 121, 3601):
+                    clock[0] += delta
+                    assert s.cycle(rig) == "WAIT_RESTART_PROOF"
+                assert rig.events[3:] == [("replace", label)]
+    rig.live[label] = "99887"
+    marker = s.watch_paths(s.receiver, "research")[1]
+    s.dump(marker, dict(s.pulse("research", rev), pid=99887))
+    assert s.cycle(rig) == "WAIT_RESTART_PROOF"
+    s.os.utime(output, (clock[0], clock[0]))
+    assert s.cycle(rig) == "RECEIVER_OK"
