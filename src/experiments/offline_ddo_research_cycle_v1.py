@@ -678,6 +678,23 @@ def campaign_history_binding_v1(campaign_history):
     ]
 
 
+def validate_research_inputs_v1(bars, cfg, request):
+    """Use the same normalized bars and configuration before freezing and executing."""
+    if (
+        not isinstance(bars.index, pd.DatetimeIndex)
+        or bars.empty
+        or bars.index.tz is None
+        or bars.index.hasnans
+        or not bars.index.is_unique
+        or not bars.index.is_monotonic_increasing
+    ):
+        raise ValueError("ORDERED_UNIQUE_TIMEZONE_BOUND_BARS_REQUIRED")
+    hashes = dict(native_research_input_hashes_v1(bars, cfg))
+    if hashes != {"dataset_sha256": request.dataset_sha256, "config_sha256": request.config_sha256}:
+        raise ValueError("OFFLINE_RESEARCH_INPUT_DIGEST_MISMATCH")
+    return hashes
+
+
 def _run_research(
     root,
     cycle_key,
@@ -709,18 +726,7 @@ def _run_research(
         and request.learning_evidence_digest != evidence["content_hash"]
     ):
         raise ValueError("OFFLINE_RESEARCH_REQUEST_LEARNING_BINDING_MISMATCH")
-    if (
-        not isinstance(bars.index, pd.DatetimeIndex)
-        or bars.empty
-        or bars.index.tz is None
-        or bars.index.hasnans
-        or not bars.index.is_unique
-        or not bars.index.is_monotonic_increasing
-    ):
-        raise ValueError("ORDERED_UNIQUE_TIMEZONE_BOUND_BARS_REQUIRED")
-    hashes = dict(native_research_input_hashes_v1(bars, cfg))
-    if hashes != {"dataset_sha256": request.dataset_sha256, "config_sha256": request.config_sha256}:
-        raise ValueError("OFFLINE_RESEARCH_INPUT_DIGEST_MISMATCH")
+    hashes = validate_research_inputs_v1(bars, cfg, request)
 
     profile = request if isinstance(request, OfflineDdoResearchProfileV1) else None
     if profile is not None:

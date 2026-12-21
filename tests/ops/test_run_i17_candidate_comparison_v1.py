@@ -1124,3 +1124,79 @@ def test_candidate_bridge_rejects_state_persistence_before_cycle(tmp_path):
         )
     assert state.cycle_index == 0
     assert not (tmp_path / "runtime").exists()
+
+
+@pytest.mark.parametrize("registered", [True, False])
+def test_gap_cli_limits_the_shadow_return_to_its_target(tmp_path, monkeypatch, registered):
+    from src.experiments import campaign_reality_gap_return_v1 as gap
+    from src.learning.deterministic_decision_outcome_v0.self_learning_provenance_eligibility_v1 import (
+        offline_test_intake_v1,
+        require_learning_surface_v1,
+    )
+
+    root = tmp_path.resolve()
+    target = root / "research"
+    plan, _ = _pair_and_candles()
+    plan.update(
+        schema_version=comparison.PLAN_SCHEMA,
+        authority="NONE",
+        mode="PROSPECTIVE_PUBLIC_DATA_OFFLINE_REPLAY",
+        registered_at_utc="2026-12-01T10:00:00Z",
+        candidate_known_at_utc="2026-12-01T09:00:00Z",
+        parent_data_known_at_utc="2026-12-01T08:00:00Z",
+        start_utc="2026-12-01T11:00:00Z",
+        end_utc="2026-12-01T13:00:00Z",
+        parent_revision="a" * 40,
+        learning_digest="b" * 64,
+        parent_dataset_sha256="c" * 64,
+        gvef_receipt="d" * 64,
+    )
+    observed = dict(plan)
+    if registered:
+        observed["gap_return_campaign"] = str(target)
+    forward.publish_v1(root / "pair-plan", observed)
+    forward.publish_v1(root / "expected-plan", plan)
+    argv = ["reality-gap"]
+    for name in ("state", "expected-plan", "pair-plan", "expected", "observed", "policy"):
+        argv.extend(["--" + name, str(root / name)])
+    if not registered:
+        argv.extend(["--campaign-state", str(target)])
+    dimensions = {"observed_surface": "SHADOW"}
+
+    def prepare(*args, **kwargs):
+        with pytest.raises(ValueError, match="TEST_MODE_EVIDENCE_EXCLUDED"):
+            require_learning_surface_v1("SHADOW")
+        return dimensions
+
+    monkeypatch.setattr(comparison, "prepare_i17_reality_gap_input_v1", prepare)
+    seen = []
+
+    def check(current, path, **kwargs):
+        assert current == observed and path == target
+        require_learning_surface_v1("SHADOW")
+        seen.append("parent")
+
+    def publish(path, current, values):
+        require_learning_surface_v1("SHADOW")
+        assert (path, current, values) == (target, observed, dimensions)
+        seen.append("published")
+
+    monkeypatch.setattr(comparison, "_check_parent", check)
+    monkeypatch.setattr(gap, "publish_gap_return_v1", publish)
+    assert comparison.main(argv) == 0
+    assert seen == ["parent", "published"]
+    with pytest.raises(SystemExit):
+        comparison.main(argv + ["--verify"])  # no durable original behind the mocked publisher
+    assert seen == ["parent", "published", "parent"]
+    for surface in ("PAPER_EXCHANGE", "TESTNET"):
+        with offline_test_intake_v1(surface), pytest.raises(SystemExit):
+            comparison.main(argv)
+    if registered:
+        with pytest.raises(SystemExit):
+            comparison.main(argv + ["--campaign-state", str(root / "other")])
+    else:
+        with pytest.raises(SystemExit):
+            comparison.main(argv[:-2])
+    assert seen == ["parent", "published", "parent"]
+    with pytest.raises(ValueError, match="TEST_MODE_EVIDENCE_EXCLUDED"):
+        require_learning_surface_v1("SHADOW")

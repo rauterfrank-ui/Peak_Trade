@@ -47,6 +47,7 @@ from src.experiments.offline_ddo_research_cycle_v1 import (  # noqa: E402
     run_offline_shadow_ddo_research_cycle_v1,
     run_offline_testnet_ddo_research_cycle_v1,
     validate_research_times_v1,
+    validate_research_inputs_v1,
 )
 from src.learning.deterministic_decision_outcome_v0.errors_v0 import DdoError  # noqa: E402
 from src.learning.deterministic_decision_outcome_v0.learning_state_record_v0 import (  # noqa: E402
@@ -409,11 +410,55 @@ def _legacy_cutoff(packet, template, source):
     return cutoff
 
 
+def _correct_input_job(workspace, path, packet, template, input_digest, code):
+    """Prove that ONLY the declared inner hashes changed, retaining the original cutoff."""
+    selected = ResearchInputV1.model_validate(packet["input"])
+    descriptor = _read_json(selected.template)
+    old = packet["profile"]
+    hashes = ("dataset_sha256", "config_sha256")
+    previous = {**descriptor, "profile": {**descriptor["profile"], **{k: old[k] for k in hashes}}}
+    first = old["campaign_meta"] or old["times"]["baseline_search"]
+    cutoff = _as_utc(datetime.fromisoformat(first.replace("Z", "+00:00"))) - timedelta(
+        microseconds=1
+    )
+    profile = _profile(template, packet["source"], cutoff, bool(packet["meta_digests"]))
+    corrected = {
+        **profile.model_dump(mode="json", exclude_none=True),
+        "campaign_meta": profile.campaign_meta,
+    }
+    if (
+        _input_digest(selected, descriptor) != input_digest
+        or _input_digest(selected, previous) != packet["input_digest"]
+        or corrected != {**old, **{k: template[k] for k in hashes}}
+        or not any(old[k] != corrected[k] for k in hashes)
+    ):
+        raise ValueError("RESEARCH_CAMPAIGN_ORIGINAL_JOB_CHANGED")
+    target = workspace.safe_path_v1(Path("input-recovery") / path.name)
+    repaired = dict(
+        packet,
+        profile=corrected,
+        input_digest=input_digest,
+        code_sha=code.git_sha,
+        original_job_digest=digest_v1(packet),
+    )
+    if target.exists():
+        if read_v1(target) != repaired:
+            raise ValueError("RESEARCH_RECOVERY_BINDING_MISMATCH")
+    elif workspace.safe_path_v1(Path("offline-ddo-research") / path.stem).exists():
+        raise ValueError("RESEARCH_LEGACY_EXECUTION_EXISTS")
+    # Repeat the immutable publication only after the same checks as a fresh job.
+    return target, repaired, {"input_recovery_digest": digest_v1(repaired)}, cutoff
+
+
 def _resume_archive_job(
     workspace, path, packet, template, source, input_digest, code, now, evidence, bars, cfg
 ):
     recovery = workspace.safe_path_v1(Path("utc-recovery") / path.name)
     retained = workspace.safe_path_v1(Path("clock-originals") / path.stem)
+    if workspace.safe_path_v1(Path("input-recovery") / path.name).exists() and (
+        packet is None or packet["input_digest"] == input_digest
+    ):
+        raise ValueError("RESEARCH_RECOVERY_BINDING_MISMATCH")
     if retained.exists() and not recovery.exists():
         raise ValueError("RESEARCH_RECOVERY_BINDING_MISMATCH")
     if packet is None:
@@ -421,8 +466,12 @@ def _resume_archive_job(
             raise ValueError("RESEARCH_RECOVERY_BINDING_MISMATCH")
         return path, None, {}, now
 
-    if (packet["input_digest"], packet["source"]) != (input_digest, source):
+    if packet["source"] != source:
         raise ValueError("RESEARCH_CAMPAIGN_ORIGINAL_JOB_CHANGED")
+    if packet["input_digest"] != input_digest:
+        if recovery.exists() or retained.exists():
+            raise ValueError("RESEARCH_RECOVERY_BINDING_MISMATCH")
+        return _correct_input_job(workspace, path, packet, template, input_digest, code)
     stored = OfflineDdoResearchProfileV1.model_validate(packet["profile"])
     utc = stored.times.baseline_search.endswith("Z")
     run = workspace.safe_path_v1(Path("offline-ddo-research") / path.stem)
@@ -497,6 +546,12 @@ def _retain_clock_original(workspace, digest, expected):
         raise ValueError("RESEARCH_CLOCK_ORIGINAL_CHANGED")
 
 
+def _input_digest(selected, template):
+    return digest_v1(
+        {"descriptor": template, "paper_fee_tolerance_bps": selected.paper_fee_tolerance_bps}
+    )
+
+
 def _input_bundle(selected):
     bars = _absolute(selected.bars).read_bytes()
     config = _absolute(selected.config).read_bytes()
@@ -520,12 +575,7 @@ def _input_bundle(selected):
         template["profile"],
         bars,
         config,
-        digest_v1(
-            {
-                "descriptor": template,
-                "paper_fee_tolerance_bps": selected.paper_fee_tolerance_bps,
-            }
-        ),
+        _input_digest(selected, template),
     )
 
 
@@ -652,11 +702,12 @@ def _run_one(workspace, source, handoff, source_measurements, campaign, code, no
         _utc(now + timedelta(microseconds=1))
     ):
         raise ValueError("RESEARCH_ARCHIVE_FROZEN_CLOCK_IN_FUTURE")
+    validate_research_inputs_v1(research_bars, config, request)
     validate_research_times_v1(
         research_bars, request, evidence, has_history=bool(packet["meta_digests"])
     )
     prior_units, coverage = read_archive_inputs_v1(workspace, packet)
-    if new_job:
+    if new_job or "input_recovery_digest" in correction:
         publish_v1(path, packet)
     if "clock_original" in packet:
         _retain_clock_original(workspace, digest, packet["clock_original"])
@@ -702,7 +753,9 @@ def _run_one(workspace, source, handoff, source_measurements, campaign, code, no
     }
     completed["archive_job_digest"] = digest_v1(packet)
     completed["available_at_utc"] = archive_available_v1(packet, completed)
-    if correction:
+    if "input_recovery_digest" in correction:
+        completed.update(correction)
+    elif correction:
         completed["utc_recovery_digest"] = digest_v1(packet)
     read_learning_research_chain_v1(workspace.root, digest, completed)
     route_cost_hypotheses_v1(workspace, completed, result, campaign.cost_grids)

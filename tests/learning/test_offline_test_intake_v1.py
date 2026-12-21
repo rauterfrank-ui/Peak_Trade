@@ -737,3 +737,78 @@ def test_archive_reissues_only_proven_failed_meta_and_retains_originals(tmp_path
             with pytest.raises((FileNotFoundError, ValueError)):
                 campaign_ops.read_learning_research_chain_v1(state, child.stem)
             held.rename(path)
+
+
+@pytest.mark.parametrize("key", ["dataset_sha256", "config_sha256"])
+def test_profile_hash_must_match_before_freeze(paper_tick, key):
+    campaign, code, start, digest, observed = paper_tick
+    selected = next(iter(campaign.research_inputs.values()))[0]
+    original = selected.template.read_bytes()
+    descriptor = json.loads(original)
+    descriptor["profile"][key] = "f" * 64
+    selected.template.write_text(json.dumps(descriptor))
+    tick = campaign_ops.tick_test_archive_v1
+    assert tick(campaign, code=code, now=start)["jobs"][0]["reason"] == (
+        "OFFLINE_RESEARCH_INPUT_DIGEST_MISMATCH"
+    )
+    job = campaign.state / "jobs" / (digest + ".json")
+    assert not observed and not job.exists()
+    selected.template.write_bytes(original)
+    tick(campaign, code=code, now=start + timedelta(minutes=2))
+    assert job.exists() and len(observed) == 1
+
+
+@pytest.mark.parametrize("fault", ["", "started", "other_change"])
+def test_reissue_only_unstarted_bad_input_preserving_history(paper_tick, fault):
+    campaign, code, start, digest, observed = paper_tick
+    selected = next(iter(campaign.research_inputs.values()))[0]
+    original = selected.template.read_bytes()
+    descriptor = json.loads(original)
+    descriptor["profile"]["config_sha256"] = "f" * 64
+    if fault == "other_change":
+        descriptor["profile"]["seed"] += 1
+    selected.template.write_text(json.dumps(descriptor))
+    template, _, _, binding = campaign_ops._input_bundle(selected)
+    selected.template.write_bytes(original)
+    archive = campaign.paper_runs / "001"
+    (episode,) = campaign_ops.closed_paper_episode_ids_v1(archive)
+    source = dict(surface="PAPER_EXCHANGE", archive=str(archive), episode=episode)
+    frozen = campaign_ops._profile(template, source, start, False).model_dump(
+        mode="json", exclude_none=True
+    )
+    frozen["campaign_meta"] = None
+    packet = dict(
+        source=source,
+        input=selected.model_dump(mode="json"),
+        input_digest=binding,
+        code_sha="a" * 40,
+        profile=frozen,
+        history=[],
+        meta_digests=[],
+    )
+    job = campaign.state / "jobs" / (digest + ".json")
+    campaign_ops.publish_v1(job, packet)
+    before = job.read_bytes()
+    recovery = campaign.state / "input-recovery" / job.name
+    if fault == "started":
+        (campaign.state / "offline-ddo-research" / digest).mkdir(parents=True)
+    tick = campaign_ops.tick_test_archive_v1
+    result = tick(campaign, code=code, now=start + timedelta(minutes=3))["jobs"][0]
+    assert job.read_bytes() == before
+    if fault:
+        assert result["status"] == "BLOCKED" and not observed and not recovery.exists()
+        return
+    assert result["status"] == "MECHANISM_INCOMPLETE"
+    saved = recovery.read_bytes()
+    assert read_v1(recovery)["profile"]["times"] == frozen["times"]
+    assert (
+        tick(campaign, code=code, now=start + timedelta(minutes=6))["jobs"][0]["status"]
+        == "FIRST_SEARCH_EXHAUSTED"
+    )
+    done = read_v1(campaign.state / "completed" / job.name)
+    ws = campaign_ops.EvaluationReceiptArchiveV1(campaign.state)
+    assert campaign_ops.archive_job_v1(ws, done) == read_v1(recovery)
+    assert recovery.read_bytes() == saved and job.read_bytes() == before
+    recovery.unlink()
+    with pytest.raises((OSError, ValueError)):
+        campaign_ops.archive_job_v1(ws, done)

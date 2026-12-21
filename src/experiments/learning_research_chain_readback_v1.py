@@ -120,6 +120,30 @@ def archive_job_v1(workspace, completed):
     learning_digest = completed["learning_digest"]
     job = read_v1(workspace.safe_path_v1(Path("jobs") / (learning_digest + ".json")))
     recovery = workspace.safe_path_v1(Path("utc-recovery") / (learning_digest + ".json"))
+    corrected = workspace.safe_path_v1(Path("input-recovery") / (learning_digest + ".json"))
+    if "input_recovery_digest" in completed or corrected.exists():
+        repaired = read_v1(corrected)
+        hashes = ("dataset_sha256", "config_sha256")
+        expected = dict(
+            job,
+            original_job_digest=digest_v1(job),
+            code_sha=repaired["code_sha"],
+            input_digest=completed["input_digest"],
+            profile={**job["profile"], **{k: repaired["profile"][k] for k in hashes}},
+        )
+        _require(
+            "forward_test" not in job
+            and not recovery.exists()
+            and "utc_recovery_digest" not in completed
+            and repaired == expected
+            and repaired["profile"] != job["profile"]
+            and repaired["input_digest"] != job["input_digest"]
+            and digest_v1(repaired)
+            == completed.get("input_recovery_digest")
+            == completed.get("archive_job_digest"),
+            "INPUT_RECOVERY_BINDING",
+        )
+        job = repaired
     if "utc_recovery_digest" in completed or recovery.exists():
         recovered = read_v1(recovery)
         _require(

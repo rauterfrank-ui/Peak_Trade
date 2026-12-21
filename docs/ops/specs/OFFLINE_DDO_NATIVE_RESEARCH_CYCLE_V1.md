@@ -195,6 +195,16 @@ the ordered Meta references and the covered parameter regions and compares
 them with the stored research request. Ordinary retries retain their input
 paths, dataset, configuration, code revision, logical phases and history.
 
+The worker checks the normalized data and configuration digests with the
+native runner's validator before writing the immutable job. For a previously
+blocked input, restore the correct inner hashes in the descriptor at its
+original path. The next eligible tick can retain a separate `input-recovery`
+record only if substituting the old hashes reproduces the original descriptor
+binding and there is no execution directory or clock recovery. The original
+job, raw file bindings, source, phase times, history and late returns remain
+fixed. The correction binds the current code generation. Its digest and the
+original job are checked again on retry and cold readback.
+
 An older job with a nonzero offset can have been frozen before its first
 research phase was rejected. Only the exact old phase sequence with matching
 source and dataset and no existing execution directory qualifies for a
@@ -275,7 +285,12 @@ It checks the strategy version, effective parameter values, original data
 digest and resolved configuration of both packets before registering a
 future UTC window. The first packet is the GVEF reference. The second is the
 candidate under observation for this experiment. The later follow-up experiment
-has its own identity.
+has its own identity. Registration and replay both require the complete
+research chain, including prior experiments used in the search. New plans
+bind the absolute campaign directory and completion digest. The pair must
+already be available when registered, including its logical measurement time.
+The first scored hour must start strictly later. A legacy plan without that
+binding cannot serve as a newly verified prospective replay.
 
 ```bash
 ./scripts/pt scripts/ops/run_research_candidate_shadow_v1.py --state /absolute/forward-state prepare \
@@ -290,8 +305,13 @@ After the registered window closes, `observe` requests original finalized
 hourly Last, Mark and Index candles and settled funding-rate history from
 public OKX EEA endpoints. The original response bytes, endpoint, query and
 receipt time are retained. Both profiles consume the same complete window.
-The earlier warmup initializes each replay's simulated state and the existing
-hourly research volatility feature. The score starts from the simulated equity
+For MA crossover v1, the common pre-window history through the boundary
+close includes the larger of the volatility lookback and both slow windows,
+plus one close for the preceding comparison. Unsupported warmup rules fail
+before registration. Each additional 100-hour page is bound to an explicit
+exclusive cursor for Last, Mark and Index and retained for offline readback.
+Both replays initialize their simulated state before the scored interval.
+The funding history must cover the entire input window. The score starts from the simulated equity
 at the window boundary and uses candle-close timestamps. The funding series is
 a market context input dated by the funding event. The replay result reports
 engine equity before verified funding cashflows, with the execution cost model
@@ -614,7 +634,7 @@ consume a gap after that owner records it under a compatible identity.
 
 ### Rückgabe einer späteren gepaarten Messung
 
-Eine neue Forward-Präregistrierung mit Reality-Gap-Policy bindet ihre Ursprungskampagne. Der reguläre I17-Schritt `reality-gap` publiziert nach erfolgreicher Dimensionsprüfung je Profil den SL07-Record. Bei historischen Plänen kann der Aufruf das Ziel mit `--campaign-state` angeben. `--verify` bleibt lesend. Paket, vollständiges Experiment, Parameter, Policy und Wissenszeit identifizieren den Vergleich. Eine Schwellenüberschreitung erzeugt einen gebundenen Failure-Memory-Record. Erst wenn beide Profile vollständig gespeichert sind, wird die Übergabe sichtbar.
+Eine neue Forward-Präregistrierung mit Reality-Gap-Policy bindet ihre Ursprungskampagne. Der reguläre I17-Schritt `reality-gap` publiziert nach erfolgreicher Dimensionsprüfung je Profil den SL07-Record. Bei historischen Plänen kann der Aufruf das Ziel mit `--campaign-state` angeben. Beide Pläne müssen mit dem geprüften Forschungspaar und seinen Kenntniszeiten übereinstimmen. Ein Schreibaufruf ohne Ziel wird abgewiesen. Das Kampagnenarchiv liegt getrennt von Messbelegen und Zwischenablage. Nur die Rückgabe öffnet den Offline-Kontext für Shadow. `--verify` prüft mit Ziel auch die gespeicherten Originale, beide SL07-Einträge und den gemeinsamen Abschluss. Ohne Ziel prüft es nur die Dimensionen. Paket, vollständiges Experiment, Parameter, Policy und Wissenszeit identifizieren den Vergleich. Eine Schwellenüberschreitung erzeugt einen gebundenen Failure-Memory-Record. Erst wenn beide Profile vollständig gespeichert sind, wird die Übergabe sichtbar.
 
 Der nächste Forschungsjob friert die verfügbaren Übergaben für seine ausgewählte Experimenthistorie ein. Meta erhält die Originalmessungen und spätere Gap- und Fehlereinträge. Kostenbefunde verwenden die typisierte Kostendimension und ihre Modellidentität. Ein PnL-Gap allein erlaubt keine Attribution an Gebühren. Parameter- und Hypothesenvorschläge werden am Suchkandidaten gebunden. Ein Modelluntersuchungsauftrag trägt den Zielmodelldigest und kann mit dem passenden F2-Szenarioarchiv untersucht werden. Die tatsächliche Auswahl und ihre Messung bleiben am Such- und Ausführungsrecord nachlesbar. Bei einem ausgeschöpften Suchraum bleibt das Ergebnis erschöpft.
 

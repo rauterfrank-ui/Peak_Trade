@@ -24,6 +24,8 @@ from scripts.ops.primary_evidence_retention_v0 import verify_manifest_sha256  # 
 from scripts.ops.run_research_candidate_shadow_v1 import (  # noqa: E402
     _absolute,
     _clock,
+    _check_parent,
+    _check_pair_plan,
     _head,
     _pair,
     _public_get,
@@ -1199,6 +1201,29 @@ def prepare_i17_reality_gap_input_v1(
         return read_v1(output)
 
 
+def _offline_shadow_return(destination, plan, expected, dimensions, *, verify):
+    """I17 Shadow receipts -> isolated Shadow research archive. No host or apply scope."""
+    from src.experiments.campaign_reality_gap_return_v1 import _gap_return, publish_gap_return_v1
+    from src.learning.deterministic_decision_outcome_v0.self_learning_provenance_eligibility_v1 import (
+        offline_test_intake_v1,
+    )
+
+    if dimensions["observed_surface"] != "SHADOW":
+        raise ValueError("I17_OBSERVATION_SURFACE_MISMATCH")
+    _decision_time_window(expected)
+    with offline_test_intake_v1("SHADOW"):
+        _check_parent(plan, destination, expected=expected)
+        if not verify:
+            publish_gap_return_v1(destination, plan, dimensions)
+            return
+        base = EvaluationReceiptArchiveV1(destination).safe_path_v1(
+            Path("late-observations") / digest_v1(dimensions)
+        )
+        if read_v1(base / "plan.json") != plan or read_v1(base / "dimensions.json") != dimensions:
+            raise ValueError("GAP_RETURN_SOURCE_CHANGED")
+        _gap_return(destination, plan, dimensions, verify=True)
+
+
 def _gap_main(argv):
     parser = argparse.ArgumentParser(description="Prepare paired I17 Phase 7 measurement inputs.")
     parser.add_argument("--state", type=Path, required=True)
@@ -1215,6 +1240,26 @@ def _gap_main(argv):
         plan_paths = tuple(_absolute(path) for path in (args.expected_plan, args.pair_plan))
         _assert_capture_journal_separate(workspace, *plan_paths)
         expected_plan, observed_plan = (read_v1(path) for path in plan_paths)
+        registered = observed_plan.get("gap_return_campaign")
+        if (
+            registered
+            and args.campaign_state is not None
+            and str(args.campaign_state) != registered
+        ):
+            raise ValueError("GAP_RETURN_CAMPAIGN_MISMATCH")
+        destination = Path(registered) if registered else args.campaign_state
+        if destination is not None:
+            destination = _absolute(destination)
+            _assert_capture_journal_separate(workspace, destination)
+            _assert_capture_journal_separate(
+                EvaluationReceiptArchiveV1(destination),
+                *plan_paths,
+                _absolute(args.expected),
+                _absolute(args.observed),
+                _absolute(args.policy),
+            )
+        elif not args.verify:
+            raise ValueError("GAP_RETURN_CAMPAIGN_REQUIRED")
         result = prepare_i17_reality_gap_input_v1(
             workspace,
             expected_plan=expected_plan,
@@ -1224,18 +1269,10 @@ def _gap_main(argv):
             policy_path=args.policy,
             verify=args.verify,
         )
-        registered = observed_plan.get("gap_return_campaign")
-        if (
-            registered
-            and args.campaign_state is not None
-            and str(args.campaign_state) != registered
-        ):
-            raise ValueError("GAP_RETURN_CAMPAIGN_MISMATCH")
-        destination = Path(registered) if registered else args.campaign_state
-        if destination is not None and not args.verify:
-            from src.experiments.campaign_reality_gap_return_v1 import publish_gap_return_v1
-
-            publish_gap_return_v1(_absolute(destination), observed_plan, result)
+        if destination is not None:
+            _offline_shadow_return(
+                destination, observed_plan, expected_plan, result, verify=args.verify
+            )
         print(json.dumps(result, sort_keys=True))
         return 0
     except (OSError, ValueError, KeyError, TypeError, InvalidOperation) as exc:
@@ -1294,10 +1331,10 @@ def main(argv=None):
         if (
             plan["schema_version"] != PLAN_SCHEMA
             or plan["authority"] != "NONE"
-            or any(plan[key] != value for key, value in pair.items())
             or plan["strategy_id"] != "ma_crossover"
         ):
             raise ValueError("I17_COMPARISON_GVEF_PLAN_MISMATCH")
+        _check_pair_plan(plan, pair, allow_legacy=True)
         if args.backtest_economics:
             if not all(
                 (args.decision_time_last_captures, args.paper_terms_evidence, args.funding_evidence)

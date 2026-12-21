@@ -93,11 +93,32 @@ def _config_hash(cfg):
     return native_research_input_hashes_v1(pd.DataFrame(), cfg)["config_sha256"]
 
 
-def _pair(campaign, evidence_digest, config):
+def _pair(campaign, evidence_digest, config, *, frozen_profiles=None):
+    """Cold-read the original campaign before trusting either numeric packet."""
+    from src.experiments.learning_research_chain_readback_v1 import (
+        archive_available_v1,
+        archive_job_v1,
+        read_learning_research_chain_v1,
+    )
+    from src.learning.deterministic_decision_outcome_v0.self_learning_provenance_eligibility_v1 import (
+        offline_test_intake_v1,
+    )
+
     if not re.fullmatch(r"[0-9a-f]{64}", evidence_digest):
         raise ValueError("LEARNING_DIGEST_REQUIRED")
     campaign = EvaluationReceiptArchiveV1(_absolute(campaign))
     completed = read_v1(campaign.safe_path_v1(Path("completed") / f"{evidence_digest}.json"))
+    with offline_test_intake_v1(completed["source"]["surface"]):
+        chain = read_learning_research_chain_v1(campaign.root, evidence_digest)
+    job = archive_job_v1(campaign, completed)
+    available = archive_available_v1(job, completed)
+    if (
+        chain["status"] != "MECHANISM_PASS"
+        or chain["source"] != completed["source"]
+        or read_v1(campaign.safe_path_v1(Path("completed") / f"{evidence_digest}.json"))
+        != completed
+    ):
+        raise ValueError("RESEARCH_FORWARD_PARENT_MISMATCH")
     run = EvaluationReceiptArchiveV1(
         campaign.safe_path_v1(Path("offline-ddo-research") / evidence_digest)
     )
@@ -109,7 +130,7 @@ def _pair(campaign, evidence_digest, config):
         or completed["learning_digest"] != evidence_digest
         or completed["result_digest"] != digest_v1(result)
         or result["request_digest"] != digest_v1(request)
-        or request["request"]["config_sha256"] != _config_hash(config)
+        or (frozen_profiles is None and request["request"]["config_sha256"] != _config_hash(config))
     ):
         raise ValueError("RESEARCH_FORWARD_PARENT_MISMATCH")
     evaluation = result["evaluation"]
@@ -131,7 +152,7 @@ def _pair(campaign, evidence_digest, config):
     latest_parent_bar = _utc(base["bars_known_at"])
     for role, ref in zip(("reference", "candidate"), domain["numeric_evidence"], strict=True):
         receipt = validate_numeric_packet_v1(evidence, ref)
-        cfg = deepcopy(config)
+        cfg = deepcopy(config if frozen_profiles is None else frozen_profiles[role]["config"])
         cfg["economic_evaluation_v1"]["strategy_params"] = receipt["parameters"]
         if (
             (receipt["instrument_id"], receipt["strategy_id"], receipt["strategy_version"])
@@ -157,7 +178,9 @@ def _pair(campaign, evidence_digest, config):
         "learning_digest": evidence_digest,
         "parent_revision": source_revision,
         "parent_dataset_sha256": base["dataset_sha256"],
-        "candidate_known_at_utc": completed["completed_at_utc"],
+        "candidate_known_at_utc": available,
+        "parent_campaign": str(campaign.root),
+        "parent_completion_digest": digest_v1(completed),
         "parent_data_known_at_utc": latest_parent_bar.isoformat(),
         "instrument_id": base["instrument_id"],
         "strategy_id": base["strategy_id"],
@@ -218,6 +241,61 @@ def _reality_gap_policy_window(policy, *, registered, start, end):
     return expected, observed, *numbers
 
 
+def _warmup_hours(pair):
+    # The boundary close must already have a valid current AND previous MA.
+    from src.strategies.ma_crossover import MACrossoverStrategy
+
+    if pair["strategy_id"] != MACrossoverStrategy.KEY or pair["strategy_version"] != "v1":
+        raise ValueError("FORWARD_UNSUPPORTED_WARMUP")
+    maximum = LOOKBACK_BARS
+    for profile in pair["profiles"].values():
+        params = profile["parameters"]
+        for field in MACrossoverStrategy.parameter_schema:
+            value = params[field.name]
+            if type(value) is not int or not field.low <= value <= field.high:
+                raise ValueError("FORWARD_INVALID_MA_WINDOW")
+        if params["fast_window"] >= params["slow_window"]:
+            raise ValueError("FORWARD_INVALID_MA_WINDOW")
+        maximum = max(maximum, params["slow_window"])
+    return maximum + 1
+
+
+def _check_window(pair, registered, start, hours):
+    if (
+        not max(_utc(pair["candidate_known_at_utc"]), _utc(pair["parent_data_known_at_utc"]))
+        <= registered
+        < start
+        or start != start.replace(minute=0, second=0, microsecond=0)
+        or type(hours) is not int
+        or not 2 <= hours <= 100 - (LOOKBACK_BARS + 1)
+    ):
+        raise ValueError("FUTURE_GRID_ALIGNED_BOUNDED_WINDOW_REQUIRED")
+
+
+def _check_pair_plan(plan, pair, *, allow_legacy=False):
+    # Pre-binding I17 plans may only be reconstructed with a caller-supplied
+    # archive. Partial bindings and stale knowledge times are never accepted.
+    additions = {"parent_campaign", "parent_completion_digest"}
+    legacy = allow_legacy and additions.isdisjoint(plan)
+    if any(plan.get(k) != v for k, v in pair.items() if not (legacy and k in additions)):
+        raise ValueError("RESEARCH_FORWARD_PARENT_MISMATCH")
+    start = _utc(plan["start_utc"])
+    hours, remainder = divmod(_utc(plan["end_utc"]) - start, HOUR)
+    _check_window(plan, _utc(plan["registered_at_utc"]), start, hours)
+    if remainder or (
+        (not allow_legacy or "warmup_start_utc" in plan)
+        and _utc(plan["warmup_start_utc"]) != start - _warmup_hours(plan) * HOUR
+    ):
+        raise ValueError("FORWARD_PLAN_HISTORY_MISMATCH")
+
+
+def _check_parent(plan, campaign, *, expected=None):
+    pair = _pair(campaign, plan["learning_digest"], None, frozen_profiles=plan["profiles"])
+    _check_pair_plan(plan, pair, allow_legacy=expected is not None)
+    if expected is not None:
+        _check_pair_plan(expected, pair, allow_legacy=True)
+
+
 def prepare_v1(
     workspace,
     *,
@@ -231,6 +309,9 @@ def prepare_v1(
     now,
     reality_gap_policy=None,
 ):
+    campaign = _absolute(campaign)
+    if campaign.is_relative_to(workspace.root) or workspace.root.is_relative_to(campaign):
+        raise ValueError("FORWARD_STATE_MUST_BE_SEPARATE_FROM_INPUTS")
     pair = _pair(campaign, evidence_digest, config)
     _require_original_replay_code(pair["parent_revision"], revision)
     instrument = pair["instrument_id"]
@@ -245,15 +326,7 @@ def prepare_v1(
     target = workspace.safe_path_v1("plan.json")
     registered = _utc(read_v1(target)["registered_at_utc"]) if target.exists() else now
     start = _utc(start)
-    if (
-        start
-        <= max(
-            registered, _utc(pair["candidate_known_at_utc"]), _utc(pair["parent_data_known_at_utc"])
-        )
-        or start != start.replace(minute=0, second=0, microsecond=0)
-        or not 2 <= hours <= 100 - (LOOKBACK_BARS + 1)
-    ):
-        raise ValueError("FUTURE_GRID_ALIGNED_BOUNDED_WINDOW_REQUIRED")
+    _check_window(pair, registered, start, hours)
     plan = {
         "schema_version": PLAN_SCHEMA,
         "authority": "NONE",
@@ -261,7 +334,7 @@ def prepare_v1(
         "registered_at_utc": registered.isoformat(),
         "start_utc": start.isoformat(),
         "end_utc": (start + hours * HOUR).isoformat(),
-        "warmup_start_utc": (start - (LOOKBACK_BARS + 1) * HOUR).isoformat(),
+        "warmup_start_utc": (start - _warmup_hours(pair) * HOUR).isoformat(),
         "revision": revision,
         "public_source": {"host": PUBLIC_HTTP_HOST, "index_id": index_id, "price_unit": price_unit},
         "instrument_binding": binding,
@@ -272,8 +345,7 @@ def prepare_v1(
             reality_gap_policy, registered=registered, start=start, end=_utc(plan["end_utc"])
         )
         plan["reality_gap_policy_digest"] = digest_v1(reality_gap_policy)
-        if not target.exists() or "gap_return_campaign" in read_v1(target):
-            plan["gap_return_campaign"] = str(_absolute(campaign))
+        plan["gap_return_campaign"] = str(_absolute(campaign))
     publish_v1(target, plan)
     return read_v1(target)
 
@@ -286,6 +358,13 @@ def _requests(plan):
         if role != "funding":
             query["bar"] = "1H"
         yield role, path, query
+        if role != "funding" and "warmup_start_utc" in plan:
+            # Backward pages use exclusive hour-open cursors, fixed by the plan.
+            end = _utc(plan["end_utc"])
+            count = (end - _utc(plan["warmup_start_utc"])) // HOUR
+            for offset in range(100, count, 100):
+                before = _milliseconds(end - offset * HOUR)
+                yield f"{role}/{offset}", path, {**query, "after": str(before)}
 
 
 def _public_get(path, query):
@@ -306,7 +385,7 @@ def _capture(workspace, plan, fetch, clock):
         requested = clock()
         raw = fetch(path, query)
         received = clock()
-        # Hex preserves the original bytes and keeps all four sources in one atomic packet.
+        # Keep every original page of all four sources in one atomic packet.
         records[role] = {
             "host": PUBLIC_HTTP_HOST,
             "endpoint": path,
@@ -323,10 +402,15 @@ def _capture(workspace, plan, fetch, clock):
 
 
 def _raw_rows(plan, archive):
-    if archive["plan_digest"] != digest_v1(plan) or set(archive["records"]) != set(ROLE_PATHS):
+    requests = list(_requests(plan))
+    if archive["plan_digest"] != digest_v1(plan) or set(archive["records"]) != {
+        k for k, _, _ in requests
+    }:
         raise ValueError("FORWARD_ARCHIVE_PLAN_MISMATCH")
-    for role, path, query in _requests(plan):
-        record = archive["records"][role]
+    combined = {role: [] for role in ROLE_PATHS}
+    for key, path, query in requests:
+        role = key.split("/")[0]
+        record = archive["records"][key]
         raw = bytes.fromhex(record["raw_hex"])
         if (
             (record["host"], record["endpoint"], record["query"]) != (PUBLIC_HTTP_HOST, path, query)
@@ -339,7 +423,8 @@ def _raw_rows(plan, archive):
         payload = json.loads(raw)
         if payload["code"] != "0" or not isinstance(payload["data"], list):
             raise ValueError("FORWARD_OKX_SOURCE_REJECTED")
-        yield role, payload["data"]
+        combined[role].extend(payload["data"])
+    yield from combined.items()
 
 
 def _bars(plan, archive):
@@ -487,6 +572,9 @@ def observe_v1(workspace, *, revision, verify=False, fetch=_public_get, clock=_c
         or not _utc(plan["registered_at_utc"]) < _utc(plan["start_utc"]) < _utc(plan["end_utc"])
     ):
         raise ValueError("FORWARD_PLAN_REVISION_OR_SCOPE_MISMATCH")
+    if "parent_campaign" not in plan or "parent_completion_digest" not in plan:
+        raise ValueError("FORWARD_BOUND_CAMPAIGN_REQUIRED")
+    _check_parent(plan, Path(plan["parent_campaign"]))
     input_file = workspace.safe_path_v1("public-input.json")
     result_file = workspace.safe_path_v1("result.json")
     with workspace.lease_v1():
