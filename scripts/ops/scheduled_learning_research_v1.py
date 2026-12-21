@@ -1,6 +1,7 @@
 """One bounded research chain per reverified scheduled observation, never live apply."""
 
 from contextlib import nullcontext
+from dataclasses import replace
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -203,6 +204,33 @@ def _profile(root, packet, bars, market, config, *, with_history=False):
     )
 
 
+def _experiment_identity_code(work, run, packet, executor):
+    """Reuse only an independently reverified, immutable experiment on transfer."""
+    evidence = packet["learning_evidence"]
+    path = work / "jobs" / (evidence["content_hash"] + ".json")
+    if executor.git_sha == run.sha or not path.exists():
+        return executor
+    prior = read_v1(review._regular(path))
+    admission = digest_v1(packet)
+    require(
+        prior["code_sha"] in (run.sha, executor.git_sha)
+        and prior["source"]["run"] == run.identity()
+        and prior["source"]["admission"] == admission
+        and prior["authority"] == "NONE",
+        "RESEARCH_ORIGIN_CHANGED",
+    )
+    ref = prior["core_observation"]
+    core.read_core_observation(work, ref, evidence, admission)
+    experiment = replace(executor, git_sha=prior["code_sha"])
+    dataset = read_v1(review._regular(work / "core/observation.json"))
+    identity = core._identity(dataset, experiment)
+    require(
+        core.sl02.derive_experiment_id_v1(identity["identity_digest"]) == ref["experiment_id"],
+        "RESEARCH_ORIGIN_CHANGED",
+    )
+    return experiment
+
+
 def continue_admission(run, root, packet, handoff):
     from scripts.ops.admit_scheduled_learning_v1 import (
         BASE,
@@ -251,8 +279,9 @@ def continue_admission(run, root, packet, handoff):
         observation = core.shadow_observation(b, records, bundle, receipt)
     else:
         observation = core.paper_observation(b, handoff["measurement"], paper)
+    experiment = _experiment_identity_code(work, run, packet, initial_code)
     core_ref = core.record_core_observation(
-        work, packet, case, initial_code, *observation, now=scheduled.now
+        work, packet, case, experiment, *observation, now=scheduled.now
     )
     forward = continuation.forward_test(work, now=scheduled.now)
     metadata = _venue(BASE, run, b["native"])
@@ -278,6 +307,7 @@ def continue_admission(run, root, packet, handoff):
         initial_code,
         lambda: _require_current_receiver(consumer_revision(BASE, run)),
         scheduled_session=True,
+        experiment=experiment,
     )
 
 
@@ -296,6 +326,7 @@ def _research(
     checkpoint,
     *,
     scheduled_session,
+    experiment=None,
 ):
     """Same native worker and causal readback for current and isolated historical cases."""
     b = packet["binding"]
@@ -314,6 +345,8 @@ def _research(
     require(
         code == initial_code and code.working_tree_status == "CLEAN", "RESEARCH_REVISION_CHANGED"
     )
+    if experiment is None:
+        experiment = code
     source = dict(
         admission=digest_v1(packet),
         run=b["run"],
@@ -336,7 +369,7 @@ def _research(
         core_observation=core_ref,
         scheduled_spread=spread,
         input_digest=inputs,
-        code_sha=code.git_sha,
+        code_sha=experiment.git_sha,
         forward_test=forward,
         research_config=digest_v1(config),
         market_start=market_start,
@@ -346,6 +379,23 @@ def _research(
         gap_returns=[r["gap"] for r in history if r["gap"]],
         authority="NONE",
     )
+    if experiment != code:
+        require(
+            scheduled_session and prior is not None and digest_v1(prior) == digest_v1(job),
+            "RESEARCH_RESUME_CHANGED",
+        )
+        # Keep the actual reader revision outside the original identity.
+        resume = work / "resumptions" / (code.git_sha + ".json")
+        require(resume.resolve() == resume, "RESEARCH_RESUME_PATH")
+        publish_v1(
+            resume,
+            dict(
+                job=digest_v1(job),
+                experiment=experiment.git_sha,
+                executor=code.git_sha,
+                authority="NONE",
+            ),
+        )
     publish_v1(job_path, job)
     completed = work / "completed" / (key + ".json")
     if not completed.exists():
@@ -366,7 +416,7 @@ def _research(
                 request=profile,
                 bars=bars,
                 cfg=config["engine"],
-                code=code,
+                code=experiment,
                 campaign_history=units,
                 **options,
             )

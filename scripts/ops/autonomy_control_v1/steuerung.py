@@ -409,7 +409,10 @@ def work_section(base, role, revision, *, safe=lambda: True):
         finally:
             _section.reset(token)
         if safe():
-            dump(marker, pulse(role, revision))
+            # A successful poll precedes publication by the service loop.
+            # Bind cold-start proof to a subsequent output, even after PID reuse.
+            before = last_output(role, first=True) if base == receiver else None
+            dump(marker, pulse(role, revision, before_output=before))
 
 
 class PhaseOwnershipLost(BaseException):
@@ -553,7 +556,12 @@ def watch_stall(manager, label, pid, row, plan, rev, current, persist):
     if waiting and pulse.get("stopping"):
         row["waiting_exit"] = True
     if row.get("cold") and phase is None and now - pulse["at"] < 180:
-        if 0 <= now - last_output(role) / 1e9 < 180:
+        output = last_output(role, first=True)
+        if (
+            pulse.get("before_output") is not None
+            and output != pulse["before_output"]
+            and pulse["at"] <= output / 1e9 <= now
+        ):
             row.pop("cold")
     if pulse.get("withdrawn") and row.get("replacing", {}).get("pid") == pid:
         # An indeterminate launchd response cannot permit another in-flight
@@ -786,7 +794,7 @@ def run_facts():
     return facts
 
 
-def carried_runs(rev, facts):
+def carried_runs(rev, facts, *, changed=None):
     path = directory / "transaction.json"
     if not os.path.lexists(path):
         return {}
@@ -794,16 +802,22 @@ def carried_runs(rev, facts):
     if txn["phase"] not in ("ACCEPTED", "PROBATION") or txn["revision"] != rev:
         return {}
     carried = txn.get("continuations", {})
+    valid = {}
     for number, record in carried.items():
-        check(number in facts and record == origin(facts[number]), "CONTINUATION_CHANGED")
-    return carried
+        if number in facts and record == origin(facts[number]):
+            valid[number] = record
+        else:
+            # Release transfers and health checks still require every binding.
+            check(changed is not None, "CONTINUATION_CHANGED")
+            changed.add(number)
+    return valid
 
 
 def origin(fact):
     return dict(revision=fact["revision"], binding=fact["binding"])
 
 
-def continuations(rev):
+def continuations(rev, *, changed=None):
     """Only supervised offline consumers may reopen exactly the drained sources."""
     path = directory / "transaction.json"
     if not os.path.lexists(path):
@@ -824,7 +838,7 @@ def continuations(rev):
         and not paused(),
         "CONTINUATION_BINDING",
     )
-    return {k: v["revision"] for k, v in carried_runs(rev, run_facts()).items()}
+    return {k: v["revision"] for k, v in carried_runs(rev, run_facts(), changed=changed).items()}
 
 
 def consumer_revision(base, run):
@@ -836,7 +850,7 @@ def consumer_revision(base, run):
     check(
         root == base == receiver
         and role in ("learning", "research")
-        and continuations(revision).get(str(run.id)) == run.sha,
+        and continuations(revision, changed=set()).get(str(run.id)) == run.sha,
         "CONTINUATION_SOURCE",
     )
     return revision
@@ -876,13 +890,14 @@ def record_poll(role, report):
         return
     rev = report["revision"]
     facts = run_facts()
-    carried = carried_runs(rev, facts)
+    changed = set()
+    carried = carried_runs(rev, facts, changed=changed)
     saved = poll_receipts(role, rev)
     updated = saved.copy()
     for number, slots in report["runs"].items():
         key = str(number)
         fact = facts.get(key)
-        if not fact or (fact["revision"] != rev and key not in carried):
+        if key in changed or not fact or (fact["revision"] != rev and key not in carried):
             continue
         late = saved.get(key) == fact["binding"] and role == "research"
         if bound_outcome(fact, slots, role == "research", late) == "FINISHED":
@@ -1020,6 +1035,8 @@ def processing_status(rev, *, manager=None):
                     and slots.get("status") == "BLOCKED"
                     and slots.get("reason") in ("MANUAL_REVISION", "SCHEDULED_TEST_SOURCE_REJECTED")
                 ):
+                    # A transient lookup failure is superseded by verified exclusion.
+                    runs.pop(number, None)
                     continue
                 runs[number] = "BLOCKED"
                 continue

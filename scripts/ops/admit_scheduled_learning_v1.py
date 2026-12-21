@@ -953,8 +953,14 @@ def poll(revision, *, completed=None, research=False, progress=None, supervised=
         with replay_point("preflight"):
             _require_current_receiver(revision)
             ids = review.prepare(BASE, revision, APPROVAL)["available_run_ids"]
-            origins = control.continuations(revision) if tracked else {}
+            changed = set()
+            origins = control.continuations(revision, changed=changed) if tracked else {}
+            if changed:
+                ids = [number for number in ids if str(number) not in changed]
+                require(ids, "CONTINUATION_CHANGED")
         report = _consume_runs(revision, ids, completed, research, progress, origins)
+        for key in changed:
+            report["runs"][int(key)] = dict(status="BLOCKED", reason="CONTINUATION_CHANGED")
         if tracked:
             try:
                 control.record_poll(role, report)

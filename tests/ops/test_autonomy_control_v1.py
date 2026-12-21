@@ -310,6 +310,10 @@ def test_processing_requires_positive_readback(rig, monkeypatch):
     }
     monkeypatch.setattr(s, "latest", reports.get)
     assert s.processing_status(rev) == "PROCESSING_UNVERIFIED"
+    reports["learning"]["runs"]["123"]["reason"] = "TimeoutError"
+    assert s.processing_status(rev) == "PROCESSING_BLOCKED"
+    reports["learning"]["runs"]["123"]["reason"] = "SCHEDULED_TEST_SOURCE_REJECTED"
+    assert s.processing_status(rev) == "PROCESSING_UNVERIFIED"
     learning = reports["learning"]["runs"]
     research = reports["research"]["runs"]
     finished = {k: [dict(status="NOT_REQUESTED")] for k in "12345"}
@@ -986,9 +990,13 @@ def test_boot_requires_new_worker_and_output_per_role(rig, monkeypatch):
             "testnet": s.receiver / "log/slot3.log",
         }.get(role, s.learning / "log" / (role + ".log"))
         output.parent.mkdir(exist_ok=True)
-        output.write_text("new")
+        output.write_text("prior boot")
+        s.os.utime(output, (clock[0] - 70, clock[0] - 70))
         with s.work_section(s.receiver, role, rev):
             pass
+        assert s.cycle(rig) == "WAIT_BOOT_PROOF"
+        assert json.loads(s.private(retries))[service]["cold"]
+        output.write_text("new")
         s.os.utime(output, (10000, 10000))
         assert s.cycle(rig) == "WAIT_BOOT_PROOF"
         s.os.utime(output, (clock[0], clock[0]))
@@ -1107,7 +1115,8 @@ def test_contended_host_budget_preserves_both_reservations(rig, monkeypatch):
 
 
 @pytest.mark.usefixtures("n1_path_reservation")
-def test_transfer_to_native_research(rig, monkeypatch):
+@pytest.mark.parametrize("started", [False, True])
+def test_transfer_to_native_research(rig, monkeypatch, started):
     from types import SimpleNamespace
     from scripts.ops.scheduled_test_slots_v1 import journal
     from tests.ops import test_scheduled_learning_research_v1 as native
@@ -1152,6 +1161,27 @@ def test_transfer_to_native_research(rig, monkeypatch):
     monkeypatch.setattr(a, "_require_current_receiver", checks.append)
     report = a.poll(run.sha, supervised=True)
     assert report["runs"][run.id]["1"][0]["status"] == "O4_PENDING"
+    if started:
+        now[0] += 630
+        monkeypatch.setattr(s, "time", SimpleNamespace(time=lambda: 10060))
+        monkeypatch.setattr(time, "time", lambda: time.time_ns() / 1e9)
+        row, root = native.prepare(1, monkeypatch)
+        store = native.research.publish_v1
+
+        class Interrupt(BaseException):
+            pass
+
+        def stop_after_job(path, value):
+            store(path, value)
+            if path.parent.name == "jobs":
+                raise Interrupt()
+
+        with monkeypatch.context() as fault:
+            fault.setattr(native.research, "publish_v1", stop_after_job)
+            with s.work_section(s.receiver, "research", run.sha), pytest.raises(Interrupt):
+                a._slot(run, 1, row, research=True)
+        (job,) = (root / "research/jobs").glob("*.json")
+        before = job.read_bytes()
     rig.drain = lambda: s.transfer(
         run.sha,
         {
@@ -1163,11 +1193,11 @@ def test_transfer_to_native_research(rig, monkeypatch):
     )
     assert s.cycle(rig) == "WAIT_HEALTH"
     assert s.cycle(rig) == "ACCEPTED"
-    assert a.poll(rev, supervised=True)["runs"] == report["runs"]
-    now[0] += 630
-    # Controlled evidence and market sources. Exercise the original admission and native job writers.
-    with s.work_section(s.receiver, "learning", rev):
-        row, root = native.prepare(1, monkeypatch)
+    if not started:
+        assert a.poll(rev, supervised=True)["runs"] == report["runs"]
+        now[0] += 630
+        with s.work_section(s.receiver, "learning", rev):
+            row, root = native.prepare(1, monkeypatch)
     monkeypatch.setattr(a, "_require_current_receiver", checks.append)
     monkeypatch.setattr(
         native.research.scheduled,
@@ -1196,7 +1226,37 @@ def test_transfer_to_native_research(rig, monkeypatch):
         completed.clear()
     assert checks[0] == run.sha and set(checks[1:]) == {rev}
     (job,) = (root / "research/jobs").glob("*.json")
-    assert a.read_v1(job)["code_sha"] == rev
+    assert a.read_v1(job)["code_sha"] == (run.sha if started else rev)
+    if started:
+        assert job.read_bytes() == before
+        assert (
+            len(list((root / "research/core").glob("*/canonical_experiment_memory_record_v1.json")))
+            == 1
+        )
+        resume = a.read_v1(root / "research/resumptions" / (rev + ".json"))
+        assert resume["experiment"] == run.sha and resume["executor"] == rev
+        # A relabelled old job must fail before a second memory can be created.
+        with monkeypatch.context() as drift:
+            read = native.research.read_v1
+
+            def relabel(path):
+                data = read(path)
+                return dict(data, code_sha=rev) if path == job else data
+
+            drift.setattr(native.research, "read_v1", relabel)
+            with s.work_section(s.receiver, "research", rev):
+                (result,) = a._slot(run, 1, row, research=True)
+            assert result["reason"] == "RESEARCH_ORIGIN_CHANGED"
+            assert (
+                len(
+                    list(
+                        (root / "research/core").glob(
+                            "*/canonical_experiment_memory_record_v1.json"
+                        )
+                    )
+                )
+                == 1
+            )
     assert a.read_v1(root / "admitted.json")["binding"]["run"] == run.identity()
     assert len(list((root / "research/completed").glob("*.json"))) == 1
     assert not a.read_v1(root / "research/chain.json")["productive_apply_authorized"]
@@ -1204,3 +1264,47 @@ def test_transfer_to_native_research(rig, monkeypatch):
         db.execute("UPDATE jobs SET updated=updated+1 WHERE slot=1")
     with pytest.raises(ValueError, match="CONTINUATION_CHANGED"):
         a.poll(rev, supervised=True)
+
+    # A bad inherited binding must not veto an unrelated current run.
+    other = journal.Run(run.id + 1, rev, run.created, 1)
+    q.enqueue(other, requested=[3])
+    monkeypatch.setattr(
+        a.review, "prepare", lambda *args: dict(available_run_ids=[run.id, other.id])
+    )
+    calls = []
+
+    def series(sha, number, **kwargs):
+        calls.append((sha, number))
+        return {"3": [dict(status="WAIT_START")]}
+
+    monkeypatch.setattr(a, "_series", series)
+    out = a.poll(rev, supervised=True)["runs"]
+    assert out[run.id]["reason"] == "CONTINUATION_CHANGED"
+    assert calls == [(rev, other.id)]
+
+
+def test_stale_receiver_expires_only_unstarted_work(rig, monkeypatch):
+    from scripts.ops.scheduled_test_slots_v1 import __main__ as cli, journal
+
+    q = journal.Journal(s.receiver / "receiver")
+    q.db.unlink()
+    with sqlite3.connect(q.db) as db:
+        db.executescript(journal.SCHEMA)
+        db.execute("INSERT INTO host VALUES(?,?,?)", (str(q.root), 9999, 60))
+    run = journal.Run(123, rev, 10000, 1)
+    q.enqueue(run, requested=[1, 2, 3])
+    with q.transaction() as db:
+        db.execute("UPDATE jobs SET state='PREPARING' WHERE slot=2")
+        db.execute("UPDATE slot_plans_v1 SET state='STARTING'")
+    monkeypatch.setattr(cli.manual, "BASE", s.receiver)
+    monkeypatch.setattr(cli, "clean_revision", lambda _: None)
+    monkeypatch.setattr(cli, "github", lambda _: dict(commit=dict(sha="a" * 40)))
+    with cli.BackgroundSlots() as pool:
+        for tick, expected in [(10059, "QUEUED"), (10060, "EXPIRED")]:
+            monkeypatch.setattr(s.time, "time", lambda: tick)
+            with pytest.raises(ValueError, match="MAIN_REVISION_MISMATCH"):
+                cli.poll(q, rev, workers=pool)
+            assert q.job(run, 1)["state"] == expected
+            assert q.job(run, 2)["state"] == "PREPARING"
+            with q.transaction() as db:
+                assert db.execute("select state from slot_plans_v1").fetchone()[0] == "STARTING"

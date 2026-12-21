@@ -95,8 +95,15 @@ def poll(journal, revision, host=None, workers=None):
             revision,
             safe=lambda: all(f.done() for f in pool.active.values()),
         ):
-            with replay_point("preflight"):
-                response = _deliveries(revision)
+            try:
+                with replay_point("preflight"):
+                    response = _deliveries(revision)
+            except ValueError as exc:
+                # The old receiver still owns expiry, never a new dispatch.
+                if str(exc) == "MAIN_REVISION_MISMATCH":
+                    with replay_point("sweep"):
+                        journal.sweep()
+                raise
             return _apply_poll(journal, revision, host, workers, response)
     return _apply_poll(journal, revision, host, workers, _deliveries(revision))
 
