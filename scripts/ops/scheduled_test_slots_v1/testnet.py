@@ -1,6 +1,9 @@
 """Local Slot 3 consumer. GitHub supplies time and identity, never a Demo start."""
 
 import argparse
+from dataclasses import asdict
+from datetime import datetime, timezone
+from hashlib import sha256
 import fcntl
 import json
 import os
@@ -422,6 +425,60 @@ def _recover(queue, run, row, folder, root, lock, *, exited_at=None):
     return _finish(queue, run, row, root)
 
 
+def _delegated_start(queue, run, supplied, prepared, binding):
+    """One local opt-in per UTC schedule day, never a permission from GitHub."""
+    path = queue.root.parent / "slot3-delegation.json"
+    if not os.path.lexists(path):
+        return None
+    grant = _private(path)
+    now = time.time()
+    day = datetime.fromtimestamp(run.created, timezone.utc).date().isoformat()
+    require(
+        set(grant)
+        == {
+            "scope",
+            "revision",
+            "template_digest",
+            "days",
+            "native_ids",
+            "valid_from",
+            "expires",
+            "duration_seconds",
+            "close_at_end",
+        }
+        and grant["scope"] == "DELEGATE_SCHEDULED_SLOT3_TESTNET_V1"
+        and grant["revision"] == run.sha == supplied["repository_sha"]
+        and not run.manual
+        and grant["template_digest"] == digest(supplied)
+        and type(grant["days"]) is list
+        and day in grant["days"]
+        and type(grant["native_ids"]) is list
+        and binding["native"] in grant["native_ids"]
+        and type(grant["duration_seconds"]) is int
+        and grant["duration_seconds"] == 7200
+        and grant["close_at_end"] is True
+        and utc(grant["valid_from"]) <= run.created <= now < utc(grant["expires"]),
+        "SLOT3_DELEGATION_SCOPE",
+    )
+    budget = Path(supplied["entry_budget_policy_path"])
+    require(
+        budget.is_absolute()
+        and budget.resolve() == budget
+        and sha256(budget.read_bytes()).hexdigest() == supplied["entry_budget_policy_sha256"],
+        "SLOT3_DELEGATION_BUDGET",
+    )
+    until = min(now + 300, utc(grant["expires"]), queue.deadline(run))
+
+    def stamp(value):
+        return datetime.fromtimestamp(value, timezone.utc).isoformat()
+
+    receipt = BtcDemoHostStartV1(
+        run.session(3), digest(prepared), stamp(now), stamp(until), binding["native"]
+    )
+    receipt.validate_v1(config=prepared, now_unix=now)
+    return path, grant, asdict(receipt), day
+
+
 def process(queue, run, template, lock):
     row = queue.plan(run)
     require(row is not None, "SLOT3_PLAN_REQUIRED")
@@ -470,9 +527,14 @@ def process(queue, run, template, lock):
     binding = _binding(prepared, sources)
     require(expected == binding, "SLOT3_BINDING_CHANGED")
     ticket = folder / "operator-start.json"
-    if not ticket.exists() and not ticket.is_symlink():
-        return "WAIT_START"
-    record = _private(ticket)
+    delegated = None
+    if os.path.lexists(ticket):
+        record = _private(ticket)
+    else:
+        delegated = _delegated_start(queue, run, supplied, prepared, binding)
+        if delegated is None:
+            return "WAIT_START"
+        grant_path, grant, record, day = delegated
     start = BtcDemoHostStartV1.from_record_v1(record)
     start.validate_v1(config=prepared, now_unix=time.time())
     require(row["updated"] <= utc(start.authorized_at_utc), "SLOT3_EARLY_START")
@@ -488,6 +550,26 @@ def process(queue, run, template, lock):
             "SLOT3_DRIFT",
         )
         start.validate_v1(config=prepared, now_unix=time.time())
+        if delegated is not None:
+            # Serialized by tick's slot lock. An interrupted reservation can only
+            # resume for the same run, policy and exact prepared configuration.
+            claims = archive.directory(queue.root.parent / "slot3-delegated-days")
+            claim = dict(run=run.identity(), grant=digest(grant), config=digest(prepared))
+            archive.publish(claims / (day + ".json"), claim)
+            archive.publish(folder / ("delegated-" + start.digest_v1() + ".json"), claim)
+            _guard(queue, run)
+            require(
+                not os.path.lexists(ticket)
+                and _private(grant_path) == grant
+                and _private(template) == supplied
+                and _private(path) == prepared
+                and _sources(queue, run)[0] == sources
+                and not os.path.lexists(root)
+                and sha256(Path(supplied["entry_budget_policy_path"]).read_bytes()).hexdigest()
+                == supplied["entry_budget_policy_sha256"],
+                "SLOT3_DELEGATION_CHANGED",
+            )
+            start.validate_v1(config=prepared, now_unix=time.time())
         archive.publish(
             folder / ("start-" + start.digest_v1() + ".json"), dict(start=record, prepared=prepared)
         )

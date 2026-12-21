@@ -999,7 +999,7 @@
     {
       "path": "docs/ops/runbooks/SCHEDULED_TEST_SLOTS_V1.md",
       "before_sha256": null,
-      "sha256": "7d6316a6cc291685adfb0069a6904c71d1b546ad3ceb23d8482eae509aa7d6df"
+      "sha256": "6255043a904164c269add03d7f47e828296a0c43c2a6a69b7ca908172e9be9b6"
     },
     {
       "path": "docs/ops/runbooks/SLOT3_TESTNET_DIAGNOSTICS_V1.md",
@@ -1974,7 +1974,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "6397a32c16762dcc1a31bc375a8cffb954c1d24b02f2906eea151e713b26fa96"
+      "sha256": "cce41d4f7356fcd4b9718e5167fa1aaf2f83d3938c5f9293b374940180e894ec"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2465,6 +2465,16 @@
       "path": "scripts/ops/admit_slot_economics_v1.py",
       "before_sha256": null,
       "sha256": "443a09af0d3eef94b8402573d5820b74bf34220dbff1acfc32772c2b06898b7f"
+    },
+    {
+      "path": "scripts/ops/autonomy_control_v1/paket.py",
+      "before_sha256": null,
+      "sha256": "6684706b801d4156ae88dbe7e3d362af26c8f8644fdf3770581559f7bc766102"
+    },
+    {
+      "path": "scripts/ops/autonomy_control_v1/steuerung.py",
+      "before_sha256": null,
+      "sha256": "4c924adfcb5ab2db5de3bc8f060228643fe7355c6c5fec996d11e5f483154df8"
     },
     {
       "path": "scripts/ops/aws_export_smoke.py",
@@ -3454,7 +3464,7 @@
     {
       "path": "scripts/ops/scheduled_test_slots_v1/testnet.py",
       "before_sha256": null,
-      "sha256": "c091299e9d87dd7113128cb09474a0d409f761e62ea506f6fe98ab4db3252a83"
+      "sha256": "3af7a555c1bb85e722cacf058df3518eed8af62b201ee1a328a335c1bfd66712"
     },
     {
       "path": "scripts/ops/shadow_capital_history_v1.py",
@@ -8627,6 +8637,11 @@
       "sha256": "3ff8807b89fce49cc14805704e4c3f263e2975996bf8343e9ee953c82d1c3216"
     },
     {
+      "path": "tests/ops/test_autonomy_control_v1.py",
+      "before_sha256": null,
+      "sha256": "fb97874288b90e30af5495b353bcdebfc157328d3c8fa20b101a733cf2c9b45b"
+    },
+    {
       "path": "tests/ops/test_aws_export_smoke_contract.py",
       "before_sha256": "897a28e09e3d2bc572f6221ac473318558d693e9a5586a7c2cf7ca8a09bfae53",
       "sha256": null
@@ -9539,7 +9554,7 @@
     {
       "path": "tests/ops/test_five_slot_schedule_i42_v1.py",
       "before_sha256": null,
-      "sha256": "2e5e55b18dfd2cb79501f0c892d3b6521448b0f88f10ff4393de21ebd278cc6b"
+      "sha256": "b6a49b2ecf6e80d6b4431bbebe87bc9db4a0c9831682f3070b3493e885f6bda7"
     },
     {
       "path": "tests/ops/test_full_core_current_productive_29p_cap24_bound_instrument_provenance_handoff_v1.py",
