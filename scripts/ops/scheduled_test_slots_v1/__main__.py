@@ -81,11 +81,6 @@ def requested_slots(journal, run):
 
 
 def poll(journal, revision, host=None, workers=None):
-    clean_revision(revision)
-    require(github("branches/main")["commit"]["sha"] == revision, "MAIN_REVISION_MISMATCH")
-    response = github(
-        f"actions/workflows/{WORKFLOW_ID}/runs?event=schedule&branch=main&status=success&per_page=100"
-    )
     pool = getattr(workers, "workers", workers)
     if (
         isinstance(pool, BackgroundSlots)
@@ -100,8 +95,18 @@ def poll(journal, revision, host=None, workers=None):
             revision,
             safe=lambda: all(f.done() for f in pool.active.values()),
         ):
+            with replay_point("preflight"):
+                response = _deliveries(revision)
             return _apply_poll(journal, revision, host, workers, response)
-    return _apply_poll(journal, revision, host, workers, response)
+    return _apply_poll(journal, revision, host, workers, _deliveries(revision))
+
+
+def _deliveries(revision):
+    clean_revision(revision)
+    require(github("branches/main")["commit"]["sha"] == revision, "MAIN_REVISION_MISMATCH")
+    return github(
+        f"actions/workflows/{WORKFLOW_ID}/runs?event=schedule&branch=main&status=success&per_page=100"
+    )
 
 
 def _apply_poll(journal, revision, host, workers, response):

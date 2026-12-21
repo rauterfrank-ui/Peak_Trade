@@ -1974,7 +1974,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "8ca06a04b0e491a9ca2cf59e49c626cc679090115e0c32da1615aa0fda7506fa"
+      "sha256": "dfe3b7a773ae3bd0578c2014b686f0e0b238651bb45fd18587dd63ae11eac5b2"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2459,7 +2459,7 @@
     {
       "path": "scripts/ops/admit_scheduled_learning_v1.py",
       "before_sha256": null,
-      "sha256": "3a4e7e6faa9ec68faaf86899284e56a643096dee524750f041a362352e33be15"
+      "sha256": "eea878636bccdad6275a291736f3ee4d46460dccbadea765a4edd011ab2f8237"
     },
     {
       "path": "scripts/ops/admit_slot_economics_v1.py",
@@ -2474,7 +2474,7 @@
     {
       "path": "scripts/ops/autonomy_control_v1/steuerung.py",
       "before_sha256": null,
-      "sha256": "0713c07f77406e1675aea9a9704c53d9dd00c9301e99c1766c55a30e7cbe7e94"
+      "sha256": "9bc8a1ad24658208c9c0f21437bcf3e8c6d6d83ea10ed04f8c73ffcc4abbb4c9"
     },
     {
       "path": "scripts/ops/aws_export_smoke.py",
@@ -3369,7 +3369,7 @@
     {
       "path": "scripts/ops/scheduled_learning_research_v1.py",
       "before_sha256": null,
-      "sha256": "a71cfd237cbb23d5bb6c48b1d08d1424434e409d88f1e515ec739c0af3269270"
+      "sha256": "b4eaef4899c873078e7e0473ede36ece2a89625d76f954008cb35c7eaa41705a"
     },
     {
       "path": "scripts/ops/scheduled_rejection_feedback_v1.py",
@@ -3399,7 +3399,7 @@
     {
       "path": "scripts/ops/scheduled_test_slots_v1/__main__.py",
       "before_sha256": null,
-      "sha256": "ced9b2d9568298504868f574b1dd3b81bf031eca933ebf125946c1ad05757480"
+      "sha256": "321842c3d1e5c1239584d61cd020c437f050218dda4c7f94ae2574a498693c0f"
     },
     {
       "path": "scripts/ops/scheduled_test_slots_v1/host.py",
@@ -3464,7 +3464,7 @@
     {
       "path": "scripts/ops/scheduled_test_slots_v1/testnet.py",
       "before_sha256": null,
-      "sha256": "5a212873b9f488b4d9c189b941584cfacdda9b6cf2f8b06ddd6607fc4abc3727"
+      "sha256": "0b511a75e627397481f5e4679c77dd84b5e6ce847952cd6b67295be437cf1fb2"
     },
     {
       "path": "scripts/ops/shadow_capital_history_v1.py",
@@ -8639,7 +8639,7 @@
     {
       "path": "tests/ops/test_autonomy_control_v1.py",
       "before_sha256": null,
-      "sha256": "d48c5d23e2f9aeb8a8fb671c0d2bb29b2841913a6f7c0b1afc0770c20ef8a762"
+      "sha256": "72d02062def6017a67ca1b7d0ca69e92d5d4fc49403c5b58f1d8fd47cc19fbad"
     },
     {
       "path": "tests/ops/test_aws_export_smoke_contract.py",

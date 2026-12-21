@@ -287,12 +287,20 @@ def test_withdrawal_during_probation(rig, monkeypatch, fault):
 
 
 def test_processing_requires_positive_readback(rig, monkeypatch):
-    from scripts.ops.scheduled_test_slots_v1.journal import Run
+    from scripts.ops.scheduled_test_slots_v1.journal import Journal, Run
 
-    with sqlite3.connect(s.receiver / "receiver/jobs.sqlite") as db:
-        db.execute("create table runs(id integer, source text, first_attempt integer)")
-        for run in (Run(123, "a" * 40, 500, 1), Run(124, rev, 700, 1)):
-            db.execute("insert into runs values(?,?,1)", (run.id, run.identity()))
+    queue = Journal(s.receiver / "receiver")
+    queue.db.unlink()
+    (queue.root / "active-slots.json").unlink()
+    queue.root.rmdir()
+    clock = [400]
+    monkeypatch.setattr(s.time, "time", lambda: clock[0])
+    queue.initialize(20000)
+    clock[0] = 10000
+    for run in (Run(123, "a" * 40, 500, 1), Run(124, rev, 700, 1)):
+        queue.enqueue(run, requested=[1])
+    with queue.transaction() as db:
+        db.execute("UPDATE jobs SET state='RETURNED' WHERE slot=1")
     reports = {
         role: {
             "revision": rev,
@@ -304,7 +312,7 @@ def test_processing_requires_positive_readback(rig, monkeypatch):
     assert s.processing_status(rev) == "PROCESSING_UNVERIFIED"
     learning = reports["learning"]["runs"]
     research = reports["research"]["runs"]
-    finished = {k: [dict(status="NOT_REQUESTED")] for k in "1245"}
+    finished = {k: [dict(status="NOT_REQUESTED")] for k in "12345"}
     learning["124"] = {**finished, "1": [dict(status="ADMITTED_OFFLINE_ONLY")]}
     research["124"] = dict(status="BLOCKED", reason="SCHEDULED_TEST_SOURCE_REJECTED")
     assert s.processing_status(rev) == "PROCESSING_BLOCKED"
@@ -317,9 +325,16 @@ def test_processing_requires_positive_readback(rig, monkeypatch):
     assert s.processing_status(rev) == "PROCESSING_BLOCKED"
     row["economics_study"]["status"] = "OFFLINE_VERIFIED"
     assert s.processing_status(rev) == "PROCESSING_FINISHED"
+    for role, report in reports.items():
+        s.record_poll(role, report)
     learning.clear()
     research.clear()
+    # No final log record or controller cache survives this observation gap.
+    (s.directory / "processing.json").unlink()
     assert s.processing_status(rev) == "PROCESSING_FINISHED"
+    with queue.transaction() as db:
+        db.execute("UPDATE jobs SET updated=updated+1 WHERE slot=1")
+    assert s.processing_status(rev) == "PROCESSING_UNVERIFIED"
 
 
 @pytest.mark.parametrize(
@@ -586,6 +601,7 @@ def test_queue_does_not_authorize_switch_but_can_resume(rig, monkeypatch):
 @pytest.mark.parametrize(
     "role,phase",
     [
+        *((role, "preflight") for role in s.roles[:4]),
         ("test-slots", "enqueue"),
         ("test-slots", "committed"),
         ("learning", "review"),
@@ -637,7 +653,7 @@ if role=='test-slots':
     journal.Run.from_github=lambda *args:run
     cli.checked_run=lambda *args,**kwargs:run
     cli.requested_slots=lambda *args:list(journal.ALL_SLOTS)
-    cli.clean_revision=lambda *args:None
+    cli.clean_revision=lambda *args:freeze() if phase=="preflight" else None
     cli.github=lambda path:dict(commit=dict(sha=rev),workflow_runs=[dict(head_sha=rev,display_title=journal.FIVE_SLOT_TITLE)])
     manual.BASE=base
     manual.pending=lambda *args:[]
@@ -717,12 +733,13 @@ elif phase=="ols_training":
         assert len(list((model_root/"versions").glob("*.json")))==1
         assert future._settle(*_case(root,mp,7,4))["model"]==ref
 elif role=='testnet':
+    if phase=="preflight":testnet.require_nonlive_write_paths_v1=lambda *args:freeze()
     testnet.has_plans=lambda db:freeze() or False
     with s.work_section(base,role,rev):
         assert testnet.tick(q,rev,base/'unused')=={}
 else:
     a.BASE=base
-    a._require_current_receiver=lambda *args:None
+    a._require_current_receiver=lambda *args:freeze() if phase=="preflight" else None
     a.checked_run=lambda *args:freeze() or 124
     def review(*args):
         return dict(available_run_ids=[124],slots={str(k):dict(status='NOT_REQUESTED') for k in (1,2,4,5)})
@@ -1038,3 +1055,152 @@ def test_unconfirmed_worker_exit_never_starts_a_second_writer(rig, monkeypatch):
     assert s.cycle(rig) == "WAIT_RESTART_PROOF"
     s.os.utime(output, (clock[0], clock[0]))
     assert s.cycle(rig) == "RECEIVER_OK"
+
+
+@pytest.mark.parametrize("role", ["learning", "research"])
+def test_claim_cannot_override_requested_demo_or_original_session(rig, role):
+    fact = dict(states={"3": ("WAIT_START", "slot3-demo-scheduled-124")})
+    for status in ("NOT_REQUESTED", "TESTNET_DIAGNOSTIC", "EXPIRED"):
+        assert s.bound_outcome(fact, {"3": [dict(status=status)]}, role == "research") == "BLOCKED"
+    fact["states"]["3"] = ("EXPIRED", "slot3-demo-scheduled-124")
+    assert (
+        s.bound_outcome(
+            fact, {"3": [dict(status="EXPIRED", session="foreign")]}, role == "research"
+        )
+        == "BLOCKED"
+    )
+    assert s.bound_outcome(fact, {"3": [dict(status="EXPIRED")]}, role == "research") == "FINISHED"
+
+
+@pytest.mark.parametrize("progress", ["PROCESSING_ACTIVE", "PROCESSING_WAITING"])
+def test_start_accepts_verified_work_and_keeps_supervising(rig, monkeypatch, progress):
+    assert s.cycle(rig) == "WAIT_HEALTH"
+    rig.processing = progress
+    assert s.cycle(rig) == "ACCEPTED"
+    rig.live[s.labels[2]] = "-"
+    rig.ok = False
+    monkeypatch.setattr(s.time, "time", lambda: 10401)
+    assert s.cycle(rig) == "CHECK_SERVICES"
+    assert rig.events[3:] == [("repair", s.labels[2])]
+    assert json.loads(s.private(s.directory / "transaction.json"))["phase"] == "ACCEPTED"
+
+
+def test_contended_host_budget_preserves_both_reservations(rig, monkeypatch):
+    s.cycle(rig)
+    assert s.cycle(rig) == "ACCEPTED"
+    rig.live[s.labels[2]] = "-"
+    path = s.directory / "retries.json"
+    with (s.directory / "host-budget.lock").open("ab") as lock:
+        s.fcntl.flock(lock, s.fcntl.LOCK_EX)
+        before = json.loads(s.private(path))
+        monkeypatch.setattr(s.time, "time", lambda: 10121)
+        assert s.cycle(rig) == "HOST_BUDGET_BUSY"
+        assert rig.events[3:] == [("repair", s.labels[2])]
+        assert json.loads(s.private(path)) == before
+        before[s.labels[3]]["attempts"] = [10121]
+        s.dump(path, before)
+    rig.live[s.labels[2]] = "26"
+    assert s.cycle(rig) == "RECEIVER_OK"
+    restored = json.loads(s.private(path))
+    assert all(restored[label]["attempts"] == [10121] for label in s.labels[2:4])
+    assert not (s.directory / "independent-retries.json").exists()
+
+
+@pytest.mark.usefixtures("n1_path_reservation")
+def test_transfer_to_native_research(rig, monkeypatch):
+    from types import SimpleNamespace
+    from scripts.ops.scheduled_test_slots_v1 import journal
+    from tests.ops import test_scheduled_learning_research_v1 as native
+    from scripts.ops import admit_scheduled_learning_v1 as a
+    from src.experiments.canonical_experiment_identity_v1 import CanonicalCodeProvenanceV1
+    from src.experiments import research_public_spread_return_v1 as public
+    import time
+
+    run = native.inputs.RUN
+    q = journal.Journal(s.receiver / "receiver")
+    q.db.unlink()
+    with sqlite3.connect(q.db) as db:
+        db.executescript(journal.SCHEMA)
+        db.execute("INSERT INTO host VALUES(?,?,?)", (str(q.root), run.created - 1, 3600))
+    monkeypatch.setattr(journal, "time", SimpleNamespace(time=lambda: run.created + 1))
+    q.enqueue(run, requested=[1])
+    with q.transaction() as db:
+        db.execute(
+            "UPDATE jobs SET state=CASE WHEN slot=1 THEN 'RETURNED' ELSE 'NOT_REQUESTED' END"
+        )
+    monkeypatch.setattr(a, "BASE", s.receiver)
+    monkeypatch.setattr(a, "STORE", s.learning)
+    now = [a._stamp(native.inputs.END) - 600]
+    monkeypatch.setattr(a, "time", SimpleNamespace(time=lambda: now[0]))
+
+    def source(number, sha):
+        assert number == run.id and sha == run.sha
+        return run
+
+    monkeypatch.setattr(a, "checked_run", source)
+    row = native.inputs.shadow_case(1, monkeypatch)
+    row["status"] = "O4_PENDING"
+
+    def prepare(base, revision, approval, original=None):
+        if original is None:
+            return dict(available_run_ids=[run.id])
+        assert original == run and revision == run.sha
+        return dict(slots={**{k: dict(status="NOT_REQUESTED") for k in "2345"}, "1": row})
+
+    monkeypatch.setattr(a.review, "prepare", prepare)
+    checks = []
+    monkeypatch.setattr(a, "_require_current_receiver", checks.append)
+    report = a.poll(run.sha, supervised=True)
+    assert report["runs"][run.id]["1"][0]["status"] == "O4_PENDING"
+    rig.drain = lambda: s.transfer(
+        run.sha,
+        {
+            run.id: dict(
+                revision=run.sha,
+                states={k: ("RETURNED" if k == "1" else "NOT_REQUESTED") for k in "12345"},
+            )
+        },
+    )
+    assert s.cycle(rig) == "WAIT_HEALTH"
+    assert s.cycle(rig) == "ACCEPTED"
+    assert a.poll(rev, supervised=True)["runs"] == report["runs"]
+    now[0] += 630
+    # Controlled evidence and market sources. Exercise the original admission and native job writers.
+    with s.work_section(s.receiver, "learning", rev):
+        row, root = native.prepare(1, monkeypatch)
+    monkeypatch.setattr(a, "_require_current_receiver", checks.append)
+    monkeypatch.setattr(
+        native.research.scheduled,
+        "inspect_code_provenance_v1",
+        lambda root: CanonicalCodeProvenanceV1(rev, "CLEAN"),
+    )
+    monkeypatch.setattr(time, "time", lambda: time.time_ns() / 1e9)
+    monkeypatch.setattr(s, "time", SimpleNamespace(time=lambda: 10060))
+    completed = set()
+    with monkeypatch.context() as interrupted:
+
+        def fail_receipt(*args):
+            raise OSError("interrupted receipt")
+
+        interrupted.setattr(s, "record_poll", fail_receipt)
+        with pytest.raises(OSError, match="interrupted receipt"):
+            a.poll(rev, supervised=True, completed=completed)
+        assert not completed
+    for _ in range(2):
+        result = a.poll(rev, supervised=True, completed=completed)["runs"][run.id]["1"][0]
+        assert result["status"] == "ADMITTED_OFFLINE_ONLY", result
+        with s.work_section(s.receiver, "research", rev):
+            (result,) = a._slot(run, 1, row, research=True)
+        assert result["status"] == "RESEARCH_VERIFIED", result
+        monkeypatch.setattr(public, "_fetch_quote", lambda *args: pytest.fail("second quote"))
+        completed.clear()
+    assert checks[0] == run.sha and set(checks[1:]) == {rev}
+    (job,) = (root / "research/jobs").glob("*.json")
+    assert a.read_v1(job)["code_sha"] == rev
+    assert a.read_v1(root / "admitted.json")["binding"]["run"] == run.identity()
+    assert len(list((root / "research/completed").glob("*.json"))) == 1
+    assert not a.read_v1(root / "research/chain.json")["productive_apply_authorized"]
+    with q.transaction() as db:
+        db.execute("UPDATE jobs SET updated=updated+1 WHERE slot=1")
+    with pytest.raises(ValueError, match="CONTINUATION_CHANGED"):
+        a.poll(rev, supervised=True)

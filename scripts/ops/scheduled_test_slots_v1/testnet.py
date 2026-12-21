@@ -814,7 +814,8 @@ def process(queue, run, template, lock):
 
 def tick(queue, revision, template):
     path = queue.root / "slot-3.lock"
-    require_nonlive_write_paths_v1(path)
+    with replay_point("preflight"):
+        require_nonlive_write_paths_v1(path)
     with path.open("ab") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         with replay_point("plan_scan", demo_lock=lock), queue.transaction() as db:

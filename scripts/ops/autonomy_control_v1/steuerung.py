@@ -280,9 +280,10 @@ def watch_paths(base, role):
 # Only these operations can be retried from the authoritative journal or
 # immutable inputs. The host wait has its own independent evidence checks.
 REPLAY = {
-    "test-slots": {"sweep", "source", "enqueue"},
-    "learning": {"review", "admission_readback"},
+    "test-slots": {"preflight", "sweep", "source", "enqueue"},
+    "learning": {"preflight", "review", "admission_readback"},
     "research": {
+        "preflight",
         "review",
         "admission_readback",
         "study_compute",
@@ -292,7 +293,7 @@ REPLAY = {
         "ols_training",
         "chain_readback",
     },
-    "testnet": {"plan_scan", "queued_preflight", "handoff_readback", "host_wait"},
+    "testnet": {"preflight", "plan_scan", "queued_preflight", "handoff_readback", "host_wait"},
 }
 _section = ContextVar("scheduled_section", default=None)
 
@@ -329,14 +330,20 @@ def host_plan(revision):
 def host_intervention(queue, run, row, plan):
     """Serialize host recovery with controller actions and share the role budget."""
     check(supervised_demo(queue.root.parent, run.sha), "HOST_WATCH_DISABLED")
-    with (directory / "controller.lock").open("ab") as lock:
+    gated(plan, run.sha)
+    manager = Launch()
+    check(
+        manager.bound(labels[3]) and manager.listing().get(labels[3]) == str(os.getpid()),
+        "WORKER_CHANGED",
+    )
+    with (directory / "host-budget.lock").open("ab") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        gated(plan, run.sha)
-        manager = Launch()
-        check(
-            manager.bound(labels[3]) and manager.listing().get(labels[3]) == str(os.getpid()),
-            "WORKER_CHANGED",
-        )
+        marker = watch_paths(receiver, "testnet")[1]
+        if marker.exists():
+            pulse_now = json.loads(private(marker))
+            check(
+                not pulse_now.get("withdrawn") and pulse_now["pid"] == os.getpid(), "WORKER_CHANGED"
+            )
         check(host_plan(run.sha) == plan, "HOST_PLAN_CHANGED")
         with closing(sqlite3.connect(queue.db.as_uri() + "?mode=ro", uri=True)) as db:
             db.row_factory = sqlite3.Row
@@ -421,7 +428,7 @@ def replay_point(phase, *, demo_lock=None, handoff=None):
         yield
         return
     extra = {"owner": file_id(watch_paths(base, role)[0].stat())}
-    if role == "testnet":
+    if role == "testnet" and phase != "preflight":
         path = base / "receiver/slot-3.lock"
         check(
             demo_lock is not None
@@ -483,13 +490,15 @@ def require_held(path, identity):
         raise ValueError("PHASE_OWNER_GONE")
 
 
-def last_output(role):
+def last_output(role, *, first=False):
     if role == "test-slots":
         path = receiver / "status.json"
     elif role == "testnet":
         path = receiver / "log/slot3.log"
     else:
         path = learning / "log" / (role + ".log")
+    if first and path.resolve() == path and not os.path.lexists(path):
+        return 0
     check(path.resolve() == path and path.is_file(), "WATCH_OUTPUT")
     return path.stat().st_mtime_ns
 
@@ -559,7 +568,7 @@ def watch_stall(manager, label, pid, row, plan, rev, current, persist):
             if output != pending["output"] and 0 <= now - output / 1e9 < 180:
                 row.pop("replacing")
         return
-    output = last_output(role)
+    output = last_output(role, first=phase == "preflight")
     if now - output / 1e9 < 180:
         row.pop("suspect", None)
         return
@@ -588,7 +597,7 @@ def watch_stall(manager, label, pid, row, plan, rev, current, persist):
         if phase is not None:
             check(file_id(os.fstat(handle.fileno())) == pulse["fence"], "PHASE_CHANGED")
             require_held(watch_paths(receiver, role)[0], pulse["owner"])
-            if role == "testnet":
+            if role == "testnet" and phase != "preflight":
                 held_demo = pulse["demo_lock"]
                 path = receiver / "receiver/slot-3.lock"
                 require_held(path, held_demo)
@@ -626,7 +635,7 @@ def watch_stall(manager, label, pid, row, plan, rev, current, persist):
         # Launch by loaded label only. Hold the lock until launchd returns.
         check(
             manager.listing().get(label) == pid
-            and last_output(role) == output
+            and last_output(role, first=phase == "preflight") == output
             and not paused()
             and json.loads(private(directory / "enabled.json")) == plan
             and permitted(plan, rev)
@@ -663,7 +672,7 @@ class Launch:
         # The old revision has already refused the new main. Never interrupt a running study.
         from scripts.ops import verify_scheduled_transition_i49_v1 as audit
 
-        _, _, pending = audit.snapshot(audit.j.Journal(receiver / "receiver"), time.time())
+        _, records, pending = audit.snapshot(audit.j.Journal(receiver / "receiver"), time.time())
         check(not pending, "OPEN_OR_UNCERTAIN")
         state = json.loads((receiver / "status.json").read_bytes())
         listing = self.listing()
@@ -682,6 +691,10 @@ class Launch:
                 and report.get("reason") == "SCHEDULED_LEARNING_PAUSED_OR_STALE",
                 "WAIT_CONSUMER",
             )
+
+        previous = json.loads(private(receiver / "receiver/active-slots.json"))["revision"]
+        check(previous == state["revision"], "DRAIN_REVISION")
+        return transfer(previous, records)
 
     def listing(self):
         return {
@@ -724,7 +737,7 @@ class Launch:
         ):
             return False
         status = json.loads((receiver / "status.json").read_bytes())
-        self.processing = processing_status(rev)
+        self.processing = processing_status(rev, manager=self)
         return (
             status.get("state") == "POLL_OK"
             and status.get("revision") == rev
@@ -736,25 +749,206 @@ class Launch:
         )
 
 
-def run_revisions():
-    from scripts.ops.scheduled_test_slots_v1.journal import Run, has_plans
+def run_facts():
+    """One read transaction binds role receipts to the original jobs and slot plan."""
+    from scripts.ops.scheduled_test_slots_v1.journal import Journal, Run, plan_for
 
     db = receiver / "receiver/jobs.sqlite"
     check(db.is_file() and db.resolve() == db, "JOURNAL")
-    revisions = {}
+    facts = {}
     with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as c:
+        c.row_factory = sqlite3.Row
         c.execute("BEGIN")
-        demo = (
-            {str(r[0]) for r in c.execute("select run from slot_plans_v1")}
-            if has_plans(c)
-            else set()
-        )
-        for number, raw, attempt in c.execute("select id,source,first_attempt from runs"):
+        for record in c.execute("SELECT * FROM runs ORDER BY id"):
+            number, raw, attempt = record["id"], record["source"], record["first_attempt"]
             source = json.loads(raw)
             run = Run(number, source[-2], source[-1], attempt)
             check(run.identity() == raw and re.fullmatch("[a-f0-9]{40}", run.sha), "RUN_IDENTITY")
-            revisions[str(number)] = run.sha
-    return revisions, demo
+            jobs = Journal._verify(c, run)
+            plan = plan_for(c, run)
+            requested = set(plan["requested"] if plan else jobs)
+            if plan:
+                jobs[3] = plan
+            states = {}
+            for slot, row in jobs.items():
+                state = row["state"]
+                if slot not in requested:
+                    check(state in ("QUEUED", "NOT_REQUESTED", "EXPIRED"), "UNREQUESTED_JOB")
+                    state = "NOT_REQUESTED"
+                    # sweep may expire a never-requested sibling. That cannot
+                    # change the identity of the selected original returns.
+                    jobs[slot] = dict(session=row["session"], state=state)
+                states[str(slot)] = (state, row["session"])
+            binding = sha(
+                json.dumps([dict(record), jobs], sort_keys=True, allow_nan=False).encode()
+            )
+            facts[str(number)] = dict(revision=run.sha, binding=binding, states=states)
+    return facts
+
+
+def carried_runs(rev, facts):
+    path = directory / "transaction.json"
+    if not os.path.lexists(path):
+        return {}
+    txn = json.loads(private(path))
+    if txn["phase"] not in ("ACCEPTED", "PROBATION") or txn["revision"] != rev:
+        return {}
+    carried = txn.get("continuations", {})
+    for number, record in carried.items():
+        check(number in facts and record == origin(facts[number]), "CONTINUATION_CHANGED")
+    return carried
+
+
+def origin(fact):
+    return dict(revision=fact["revision"], binding=fact["binding"])
+
+
+def continuations(rev):
+    """Only supervised offline consumers may reopen exactly the drained sources."""
+    path = directory / "transaction.json"
+    if not os.path.lexists(path):
+        return {}
+    txn = json.loads(private(path))
+    if not txn.get("continuations"):
+        return {}
+    check(
+        txn["revision"] == rev and txn["phase"] in ("PROBATION", "ACCEPTED"),
+        "CONTINUATION_TRANSITION",
+    )
+    plan = json.loads(private(directory / "enabled.json"))
+    item = permitted(plan, rev)
+    check(
+        item == txn["release"]
+        and fingerprint(deployed()) == txn["target"]
+        and fingerprint(payload(Path(item["path"]))) == item["digest"]
+        and not paused(),
+        "CONTINUATION_BINDING",
+    )
+    return {k: v["revision"] for k, v in carried_runs(rev, run_facts()).items()}
+
+
+def consumer_revision(base, run):
+    """Separate the producer's immutable source from the currently executing reader."""
+    section = _section.get()
+    if section is None or section[2] == run.sha:
+        return run.sha
+    root, role, revision, *_ = section
+    check(
+        root == base == receiver
+        and role in ("learning", "research")
+        and continuations(revision).get(str(run.id)) == run.sha,
+        "CONTINUATION_SOURCE",
+    )
+    return revision
+
+
+def transfer(rev, records):
+    facts = run_facts()
+    inherited = carried_runs(rev, facts)
+    receipts = [poll_receipts(role, rev) for role in ("learning", "research")]
+    carry = {}
+    check(set(facts) == {str(n) for n in records}, "DRAIN_CHANGED")
+    for number, fact in facts.items():
+        row = records[int(number)]
+        check(
+            row["revision"] == fact["revision"]
+            and row["states"] == {k: v[0] for k, v in fact["states"].items()},
+            "DRAIN_CHANGED",
+        )
+        if fact["revision"] != rev and number not in inherited:
+            continue
+        if not all(r.get(number) == fact["binding"] for r in receipts):
+            carry[number] = origin(fact)
+    return carry
+
+
+def poll_receipts(role, rev):
+    path = directory / (role + "-completed.json")
+    if not os.path.lexists(path):
+        return {}
+    saved = json.loads(private(path))
+    return saved["runs"] if saved["revision"] == rev else {}
+
+
+def record_poll(role, report):
+    """Persist only bound completion digests. Never copy payloads into control state."""
+    if not report["runs"]:
+        return
+    rev = report["revision"]
+    facts = run_facts()
+    carried = carried_runs(rev, facts)
+    saved = poll_receipts(role, rev)
+    updated = saved.copy()
+    for number, slots in report["runs"].items():
+        key = str(number)
+        fact = facts.get(key)
+        if not fact or (fact["revision"] != rev and key not in carried):
+            continue
+        late = saved.get(key) == fact["binding"] and role == "research"
+        if bound_outcome(fact, slots, role == "research", late) == "FINISHED":
+            updated[key] = fact["binding"]
+        else:
+            updated.pop(key, None)
+    if updated != saved:
+        from src.ops.nonlive_write_paths_v1 import require_nonlive_write_paths_v1
+
+        path = directory / (role + "-completed.json")
+        require_nonlive_write_paths_v1(path)
+        dump(path, dict(revision=rev, runs=updated))
+
+
+def bound_outcome(fact, slots, research, late=False):
+    """Transport success never overrides slot selection or the journal's state."""
+    if not isinstance(slots, dict) or not slots or "status" in slots:
+        return "BLOCKED"
+    states = fact["states"]
+    if set(slots) != set(states) and not (late and set(slots) <= {"1", "4"}):
+        return "UNVERIFIED"
+    active = False
+    completed = {}
+    for key, rows in slots.items():
+        if key not in states or not isinstance(rows, list) or not rows:
+            return "BLOCKED"
+        state, session = states[key]
+        for row in rows:
+            if not isinstance(row, dict) or row.get("session", session) != session:
+                return "BLOCKED"
+            status = row.get("status")
+            if state != "NOT_REQUESTED" and row.get("job_state", state) != state:
+                return "BLOCKED"
+            if (state == "NOT_REQUESTED") != (status == "NOT_REQUESTED"):
+                return "BLOCKED"
+            if state == "NOT_REQUESTED":
+                continue
+            if state in ("QUEUED", "PREPARING", "STARTING", "WAIT_START"):
+                if status != (state if key == "3" else "NO_CONFIRMED_RETURN"):
+                    return "BLOCKED"
+                active = True
+                continue
+            if key == "3":
+                expected = {"RETURNED": "TESTNET_DIAGNOSTIC", "EXPIRED": "EXPIRED"}.get(state)
+                if not expected or status != expected:
+                    return "BLOCKED"
+            elif (
+                state == "EXPIRED"
+                and status == "NO_CONFIRMED_RETURN"
+                and row.get("reason") == "TEST_START_WINDOW_ENDED"
+            ):
+                continue
+            elif state not in ("RETURNED", "RECONCILED"):
+                reason = str(row.get("reason", "")).split(":")[0]
+                if status != "NO_CONFIRMED_RETURN" or reason != state:
+                    return "BLOCKED"
+            elif status in ("NO_CONFIRMED_RETURN", "EXPIRED", "TESTNET_DIAGNOSTIC") or (
+                key in ("1", "4") and status in ("NO_FILL", "PAPER_BLOCKED", "OPEN_POSITION_ONLY")
+            ):
+                return "BLOCKED"
+        if state == "EXPIRED" and key != "3":
+            completed[key] = [dict(row, reason="EXPIRED") for row in rows]
+        elif state not in ("QUEUED", "PREPARING", "STARTING", "WAIT_START"):
+            completed[key] = rows
+    result = outcome(completed, research) if completed else "FINISHED"
+    return "ACTIVE" if active and result != "BLOCKED" else result
 
 
 def outcome(slots, research):
@@ -794,12 +988,15 @@ def outcome(slots, research):
     return "WAITING" if waiting else "FINISHED"
 
 
-def processing_status(rev):
-    # Completed runs disappear from poll(). Silence alone cannot clear a known failure.
-    revisions, demo = run_revisions()
+def processing_status(rev, *, manager=None):
+    facts = run_facts()
+    carried = carried_runs(rev, facts)
+    scope = {k: v for k, v in facts.items() if v["revision"] == rev or k in carried}
     path = directory / "processing.json"
     previous = json.loads(private(path)) if path.exists() else {}
-    state = previous.get("roles", {}) if previous.get("revision") == rev else {}
+    same = previous.get("revision") == rev
+    state = previous["roles"] if same else {}
+    bindings = previous.get("bindings", {}) if same else {}
     for role in ("learning", "research"):
         report = latest(role)
         check(
@@ -809,28 +1006,39 @@ def processing_status(rev):
             "PROCESSING_UNVERIFIED",
         )
         runs = state.setdefault(role, {})
-        for number, revision in revisions.items():
-            if revision == rev:
-                runs.setdefault(number, "UNVERIFIED")
+        saved = poll_receipts(role, rev)
+        for number, fact in scope.items():
+            if bindings.get(number) != fact["binding"]:
+                runs[number] = "UNVERIFIED"
+            if number not in report["runs"] and saved.get(number) == fact["binding"]:
+                runs[number] = "FINISHED"
         for number, slots in report["runs"].items():
-            if (
-                number in revisions
-                and revisions[number] != rev
-                and isinstance(slots, dict)
-                and slots.get("status") == "BLOCKED"
-                and slots.get("reason") in ("MANUAL_REVISION", "SCHEDULED_TEST_SOURCE_REJECTED")
-            ):
+            if number not in scope:
+                if (
+                    number in facts
+                    and isinstance(slots, dict)
+                    and slots.get("status") == "BLOCKED"
+                    and slots.get("reason") in ("MANUAL_REVISION", "SCHEDULED_TEST_SOURCE_REJECTED")
+                ):
+                    continue
+                runs[number] = "BLOCKED"
                 continue
-            result = outcome(slots, role == "research")
-            if result == "FINISHED":
-                expected = set("12345" if number in demo else "1245")
-                late_review = role == "research" and runs.get(number) == "FINISHED"
-                if revisions.get(number) != rev or (set(slots) != expected and not late_review):
-                    result = "UNVERIFIED"
-            runs[number] = result
-        dump(path, dict(revision=rev, roles=state))
+            late = role == "research" and runs.get(number) == "FINISHED"
+            runs[number] = bound_outcome(scope[number], slots, role == "research", late)
+        check(not (set(bindings) - set(scope)), "PROCESSING_SOURCE_LOST")
+    dump(
+        path, dict(revision=rev, roles=state, bindings={k: v["binding"] for k, v in scope.items()})
+    )
+    if manager is not None:
+        # A known failure in inherited research remains visible. It is not
+        # evidence that this installation or a new job has failed.
+        manager.inherited_block = bool(carried) and all(
+            number in carried or value in ("ACTIVE", "WAITING", "FINISHED")
+            for runs in state.values()
+            for number, value in runs.items()
+        )
     values = {value for runs in state.values() for value in runs.values()}
-    for value in ("BLOCKED", "UNVERIFIED", "WAITING"):
+    for value in ("BLOCKED", "UNVERIFIED", "ACTIVE", "WAITING"):
         if value in values:
             return "PROCESSING_" + value
     return "PROCESSING_FINISHED" if values else "NO_CURRENT_WORK"
@@ -910,21 +1118,40 @@ def probation(manager, txn, gate, journal):
         if not authorized():
             return rollback("APPROVAL_WITHDRAWN_OR_CHANGED")
         if time.time() >= txn["deadline"]:
-            return rollback("DEADLINE")
+            # A failed health check may require rollback, but never drop
+            # supervision while a live job prevents safe restoration.
+            try:
+                idle()
+            except ValueError as exc:
+                if str(exc) not in ("DEMO_UNFINISHED", "OPEN_OR_UNCERTAIN"):
+                    raise
+            else:
+                return rollback("DEADLINE")
         if head() != rev:
             return rollback("MAIN_CHANGED")
         check(fingerprint(deployed()) == txn["target"], "CHANGED_BINDING")
         if not final:
+            retries, old = retry_state(False)
+            pending = supervise(manager, json.loads(private(gate)), rev, deployed(), retries, old)
+            if pending:
+                return pending
             result = readiness(manager, rev, "ACCEPTED")
-            if result != "ACCEPTED":
+            inherited_failure = result == "PROCESSING_BLOCKED" and getattr(
+                manager, "inherited_block", False
+            )
+            if not inherited_failure and result not in (
+                "ACCEPTED",
+                "PROCESSING_WAITING",
+                "PROCESSING_ACTIVE",
+            ):
                 return result
     if paused():
         return "OPERATOR_PAUSE"
-    if not authorized() or time.time() >= txn["deadline"]:
+    if not authorized():
         return rollback("APPROVAL_OR_DEADLINE")
     txn["phase"] = "ACCEPTED"
     dump(journal, txn)
-    return "ACCEPTED"
+    return result if inherited_failure else "ACCEPTED"
 
 
 def hot_rollback(db):
@@ -996,12 +1223,128 @@ def recover_boot(old, rev):
     old["boot"] = boot
 
 
+def supervise(manager, plan, rev, current, retries, old, busy=False):
+    # Wait for the operating system's own restart interval before intervening.
+    listing = manager.listing()
+    check(set(listing) == set(labels), "SERVICE_UNLOADED")
+    if old.get("boot") != boot_session():
+        if hot_rollback(receiver / "receiver/jobs.sqlite"):
+            from scripts.ops.scheduled_test_slots_v1.journal import Journal
+
+            gated(plan, rev)
+            check(not paused() and deployed() == current, "BINDING_CHANGED")
+            with Journal(receiver / "receiver").transaction() as db:
+                check(db.execute("PRAGMA quick_check").fetchone()[0] == "ok", "SQLITE")
+        recover_boot(old, rev)
+        dump(retries, old)
+    failures = []
+    for label in labels[:3] if busy else labels[:4]:
+        now = time.time()
+        row = old.setdefault(label, dict(since=now, attempts=[]))
+        row["attempts"] = [x for x in row["attempts"] if now - x < 3600]
+        if listing[label] != "-":
+            row["since"] = now
+            try:
+                watch_stall(
+                    manager,
+                    label,
+                    listing[label],
+                    row,
+                    plan,
+                    rev,
+                    current,
+                    lambda: dump(retries, old),
+                )
+            except (
+                ValueError,
+                OSError,
+                subprocess.SubprocessError,
+                KeyError,
+                TypeError,
+            ) as error:
+                # An interrupted observation is not continuous evidence.
+                row.pop("suspect", None)
+                failures.append(
+                    str(error)
+                    if type(error) is ValueError and re.fullmatch("[A-Z_]+", str(error))
+                    else "WATCH_UNVERIFIED"
+                )
+            continue
+        row.pop("suspect", None)
+        if now - row["since"] < 120:
+            continue
+        if len(row["attempts"]) >= 3:
+            failures.append("RESTART_LIMIT")
+            continue
+        gated(plan, rev)
+        check(not paused(), "PAUSED")
+        row["attempts"].append(now)
+        row["since"] = now
+        dump(retries, old)
+        check(deployed() == current and not paused(), "BINDING_CHANGED")
+        try:
+            manager.repair(label)
+        except (ValueError, OSError, subprocess.SubprocessError):
+            failures.append("RESTART_FAILED")
+    dump(retries, old)
+    if failures:
+        raise ValueError(failures[0])
+    if busy:
+        return "HOST_BUDGET_BUSY"
+    if old[labels[3]].get("waiting_exit"):
+        return "WAIT_HOST_EXIT"
+    if any(old[l].get("cold") for l in labels[:4]):
+        return "WAIT_BOOT_PROOF"
+    if any(old[l].get("replacing") for l in labels[:4]):
+        return "WAIT_RESTART_PROOF"
+    if any(old[l].get("suspect") for l in labels[:4]):
+        return "WATCH_STALLED"
+    demo = old[labels[3]]
+    if "unresolved" in demo:
+        if not confirmed_return(demo["unresolved"], rev):
+            return "WAIT_HANDOFF_RECONCILIATION"
+        del demo["unresolved"]
+        dump(retries, old)
+    return None
+
+
 def cycle(manager):
+    if paused():
+        return "OPERATOR_PAUSE"
+    with (directory / "host-budget.lock").open("ab") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return control_cycle(manager, busy=True)
+        return control_cycle(manager, busy=False)
+
+
+def retry_state(busy):
+    # Only a host intervention can own the budget concurrently with main().
+    # Keep the other three roles durable without overwriting its reservation.
+    path = directory / "retries.json"
+    side = directory / "independent-retries.json"
+    original = json.loads(private(path)) if path.exists() else {}
+    if side.exists():
+        independent = json.loads(private(side))
+        if busy:
+            return side, independent
+        for label in labels[:3]:
+            if label in independent:
+                original[label] = independent[label]
+        dump(path, original)
+        side.unlink()
+    return (side if busy else path), original
+
+
+def control_cycle(manager, *, busy):
     gate = directory / "enabled.json"
     journal = directory / "transaction.json"
     if paused():
         return "OPERATOR_PAUSE"
     txn = json.loads(private(journal)) if os.path.lexists(journal) else None
+    if busy and txn and txn["phase"] != "ACCEPTED":
+        return "HOST_BUDGET_BUSY"
     if txn and txn["phase"] == "HELD":
         return "REVIEW_REQUIRED"
     if txn and txn["phase"] in ("INSTALLING", "ROLLBACK_PENDING"):
@@ -1018,8 +1361,8 @@ def cycle(manager):
     check(fingerprint(data) == item["digest"], "PACKAGE_CHANGED")
     current = deployed()
     target = {k: data[k] for k in current}
-    retries = directory / "retries.json"
-    old = json.loads(private(retries)) if retries.exists() else {}
+    retries, old = retry_state(busy)
+    check(not busy or current == target, "HOST_BUDGET_BUSY")
     if current != target and "unresolved" in old.get(labels[3], {}):
         demo = old[labels[3]]
         if not confirmed_return(demo["unresolved"], demo["unresolved"]["revision"]):
@@ -1027,95 +1370,18 @@ def cycle(manager):
         del demo["unresolved"]
         dump(retries, old)
     if current == target:
-        # Wait for the operating system's own restart interval before intervening.
-        listing = manager.listing()
-        check(set(listing) == set(labels), "SERVICE_UNLOADED")
-        if old.get("boot") != boot_session():
-            if hot_rollback(receiver / "receiver/jobs.sqlite"):
-                from scripts.ops.scheduled_test_slots_v1.journal import Journal
-
-                gated(plan, rev)
-                check(not paused() and deployed() == current, "BINDING_CHANGED")
-                with Journal(receiver / "receiver").transaction() as db:
-                    check(db.execute("PRAGMA quick_check").fetchone()[0] == "ok", "SQLITE")
-            recover_boot(old, rev)
-            dump(retries, old)
-        failures = []
-        for label in labels[:4]:
-            now = time.time()
-            row = old.setdefault(label, dict(since=now, attempts=[]))
-            row["attempts"] = [x for x in row["attempts"] if now - x < 3600]
-            if listing[label] != "-":
-                row["since"] = now
-                try:
-                    watch_stall(
-                        manager,
-                        label,
-                        listing[label],
-                        row,
-                        plan,
-                        rev,
-                        current,
-                        lambda: dump(retries, old),
-                    )
-                except (
-                    ValueError,
-                    OSError,
-                    subprocess.SubprocessError,
-                    KeyError,
-                    TypeError,
-                ) as error:
-                    # An interrupted observation is not continuous evidence.
-                    row.pop("suspect", None)
-                    failures.append(
-                        str(error)
-                        if type(error) is ValueError and re.fullmatch("[A-Z_]+", str(error))
-                        else "WATCH_UNVERIFIED"
-                    )
-                continue
-            row.pop("suspect", None)
-            if now - row["since"] < 120:
-                continue
-            if len(row["attempts"]) >= 3:
-                failures.append("RESTART_LIMIT")
-                continue
-            gated(plan, rev)
-            check(not paused(), "PAUSED")
-            row["attempts"].append(now)
-            row["since"] = now
-            dump(retries, old)
-            check(deployed() == current and not paused(), "BINDING_CHANGED")
-            try:
-                manager.repair(label)
-            except (ValueError, OSError, subprocess.SubprocessError):
-                failures.append("RESTART_FAILED")
-        dump(retries, old)
-        if failures:
-            raise ValueError(failures[0])
-        if old[labels[3]].get("waiting_exit"):
-            return "WAIT_HOST_EXIT"
-        if any(old[l].get("cold") for l in labels[:4]):
-            return "WAIT_BOOT_PROOF"
-        if any(old[l].get("replacing") for l in labels[:4]):
-            return "WAIT_RESTART_PROOF"
-        if any(old[l].get("suspect") for l in labels[:4]):
-            return "WATCH_STALLED"
-        demo = old[labels[3]]
-        if "unresolved" in demo:
-            if not confirmed_return(demo["unresolved"], rev):
-                return "WAIT_HANDOFF_RECONCILIATION"
-            del demo["unresolved"]
-            dump(retries, old)
-        return readiness(manager, rev, "RECEIVER_OK")
+        pending = supervise(manager, plan, rev, current, retries, old, busy)
+        return pending or readiness(manager, rev, "RECEIVER_OK")
     check(item["from"] == fingerprint(current), "UNKNOWN_PREDECESSOR")
     check(validate(folder, rev, item["digest"]) == data, "PACKAGE_RACE")
     idle()
-    manager.drain()
+    carry = manager.drain() or {}
     idle()
     gated(plan, rev)
     check(not paused() and deployed() == current, "PRECONDITIONS_CHANGED")
     txn = dict(
         phase="INSTALLING",
+        continuations=carry,
         release=item,
         revision=rev,
         before=fingerprint(current),
@@ -1165,7 +1431,10 @@ def main():
         "CONTROL_DIR",
     )
     with (directory / "controller.lock").open("ab") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return "CONTROLLER_BUSY"
         try:
             manager = Launch()
             status = cycle(manager)

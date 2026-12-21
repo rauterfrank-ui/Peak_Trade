@@ -1,6 +1,6 @@
 """Consume confirmed scheduled sessions in a separate offline process. No archive import CLI."""
 
-from scripts.ops.autonomy_control_v1.steuerung import replay_point
+from scripts.ops.autonomy_control_v1.steuerung import consumer_revision, replay_point
 import argparse
 from contextlib import ExitStack, contextmanager, nullcontext
 from copy import deepcopy
@@ -411,7 +411,7 @@ def _original_review(run, slot, item, result):
             and bound.instrument.native_id == item["native"] == sample["scope"]["native"]
             and bound.instrument.canonical_id == item["instrument"] == sample["scope"]["instrument"]
             and sample["scope"]["slot"] == slot
-            and sample["scope"]["git_sha"] == run.sha
+            and sample["scope"]["git_sha"] == consumer_revision(BASE, run)
             and sample["learning_digest"] == result["learning_digest"]
             and result["mechanism"] == "MECHANISM_PASS",
             "ORIGINAL_PARENT",
@@ -476,7 +476,7 @@ def _shadow_reviews(run, slot, item, result):
                 require(
                     sample["learning_digest"] == result["learning_digest"]
                     and sample["scope"]["slot"] == slot
-                    and sample["scope"]["git_sha"] == run.sha
+                    and sample["scope"]["git_sha"] == consumer_revision(BASE, run)
                     and result["mechanism"] == "MECHANISM_PASS"
                     and read_v1(root / "admitted.json")["binding"]["run"] == run.identity(),
                     "REVIEW_PARENT",
@@ -944,29 +944,39 @@ def _completed_reviews(revision, run_id, completed, progress):
 
 
 def poll(revision, *, completed=None, research=False, progress=None, supervised=False):
-    _require_current_receiver(revision)
-    ids = review.prepare(BASE, revision, APPROVAL)["available_run_ids"]
-    from scripts.ops.autonomy_control_v1.steuerung import work_section
+    from scripts.ops.autonomy_control_v1 import steuerung as control
 
-    guard = (
-        work_section(BASE, "research" if research else "learning", revision)
-        if supervised
-        else nullcontext()
-    )
+    role = "research" if research else "learning"
+    guard = control.work_section(BASE, role, revision) if supervised else nullcontext()
     with guard:
-        return _consume_runs(revision, ids, completed, research, progress)
+        tracked = supervised and BASE == control.receiver and control.directory.is_dir()
+        with replay_point("preflight"):
+            _require_current_receiver(revision)
+            ids = review.prepare(BASE, revision, APPROVAL)["available_run_ids"]
+            origins = control.continuations(revision) if tracked else {}
+        report = _consume_runs(revision, ids, completed, research, progress, origins)
+        if tracked:
+            try:
+                control.record_poll(role, report)
+            except Exception:
+                # A failed durable handoff must be replayed, even in this process.
+                if completed is not None:
+                    completed.difference_update(report["runs"])
+                raise
+        return report
 
 
-def _consume_runs(revision, ids, completed, research, progress):
+def _consume_runs(revision, ids, completed, research, progress, origins=None):
     results = {}
     proofs = _proofs(completed) if research and completed is not None else {}
     for run_id in reversed(ids):
+        source = (origins or {}).get(str(run_id), revision)
         try:
             if completed is not None and run_id in completed:
                 if not research:
                     continue
                 if run_id in proofs:
-                    late = _completed_reviews(revision, run_id, completed, progress)
+                    late = _completed_reviews(source, run_id, completed, progress)
                     if late:
                         results[run_id] = late
                     continue
@@ -976,7 +986,7 @@ def _consume_runs(revision, ids, completed, research, progress):
             previous = proofs.get(run_id)
             if previous:
                 partial.setdefault("receipts", previous[2]["receipts"])
-            slots = _series(revision, run_id, research=research, progress=partial)
+            slots = _series(source, run_id, research=research, progress=partial)
             results[run_id] = slots
             # This cache is process-local. A cold start always verifies the original records again.
             if (
