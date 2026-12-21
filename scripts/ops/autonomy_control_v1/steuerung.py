@@ -250,9 +250,7 @@ class Launch:
             ):
                 return False
         status = json.loads((receiver / "status.json").read_bytes())
-        for role in ("learning", "research"):
-            if latest(role).get("revision") != rev:
-                return False
+        self.processing = processing_status(rev)
         return (
             status.get("state") == "POLL_OK"
             and status.get("revision") == rev
@@ -262,6 +260,113 @@ class Launch:
             - datetime.fromisoformat(status["utc"].replace("Z", "+00:00")).timestamp()
             <= 180
         )
+
+
+def run_revisions():
+    from scripts.ops.scheduled_test_slots_v1.journal import Run, has_plans
+
+    db = receiver / "receiver/jobs.sqlite"
+    check(db.is_file() and db.resolve() == db, "JOURNAL")
+    revisions = {}
+    with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as c:
+        c.execute("BEGIN")
+        demo = (
+            {str(r[0]) for r in c.execute("select run from slot_plans_v1")}
+            if has_plans(c)
+            else set()
+        )
+        for number, raw, attempt in c.execute("select id,source,first_attempt from runs"):
+            source = json.loads(raw)
+            run = Run(number, source[-2], source[-1], attempt)
+            check(run.identity() == raw and re.fullmatch("[a-f0-9]{40}", run.sha), "RUN_IDENTITY")
+            revisions[str(number)] = run.sha
+    return revisions, demo
+
+
+def outcome(slots, research):
+    from scripts.ops.admit_scheduled_learning_v1 import _finished, _stamp
+
+    if not isinstance(slots, dict) or not slots:
+        return "BLOCKED"
+    waiting = False
+    for key, rows in slots.items():
+        if key not in ("1", "2", "3", "4", "5") or not isinstance(rows, list) or not rows:
+            return "BLOCKED"
+        for row in rows:
+            if not isinstance(row, dict) or not isinstance(row.get("status"), str):
+                return "BLOCKED"
+            if any(
+                row.get(name, {}).get("status") == "UNAVAILABLE"
+                for name in ("market_delivery", "rejection_feedback")
+            ):
+                return "BLOCKED"
+            if _finished(key, [row], research=research):
+                continue
+            if row["status"] == "O4_PENDING" and key in ("1", "4"):
+                if _stamp(row["due"]) > time.time():
+                    waiting = True
+                    continue
+            if row["status"] == "WAITING_FOR_ADMISSION" and research and key != "3":
+                waiting = True
+                continue
+            if row["status"] == "NO_CONFIRMED_RETURN":
+                from scripts.ops.verify_scheduled_transition_i49_v1 import TERMINAL
+
+                if row.get("reason", "").split(":")[0] in TERMINAL.get(int(key), set()) | {
+                    "EXPIRED"
+                }:
+                    continue
+            return "BLOCKED"
+    return "WAITING" if waiting else "FINISHED"
+
+
+def processing_status(rev):
+    # Completed runs disappear from poll(). Silence alone cannot clear a known failure.
+    revisions, demo = run_revisions()
+    path = directory / "processing.json"
+    previous = json.loads(private(path)) if path.exists() else {}
+    state = previous.get("roles", {}) if previous.get("revision") == rev else {}
+    for role in ("learning", "research"):
+        report = latest(role)
+        check(
+            report.get("revision") == rev
+            and "status" not in report
+            and isinstance(report.get("runs"), dict),
+            "PROCESSING_UNVERIFIED",
+        )
+        runs = state.setdefault(role, {})
+        for number, revision in revisions.items():
+            if revision == rev:
+                runs.setdefault(number, "UNVERIFIED")
+        for number, slots in report["runs"].items():
+            if (
+                number in revisions
+                and revisions[number] != rev
+                and isinstance(slots, dict)
+                and slots.get("status") == "BLOCKED"
+                and slots.get("reason") in ("MANUAL_REVISION", "SCHEDULED_TEST_SOURCE_REJECTED")
+            ):
+                continue
+            result = outcome(slots, role == "research")
+            if result == "FINISHED":
+                expected = set("12345" if number in demo else "1245")
+                late_review = role == "research" and runs.get(number) == "FINISHED"
+                if revisions.get(number) != rev or (set(slots) != expected and not late_review):
+                    result = "UNVERIFIED"
+            runs[number] = result
+        dump(path, dict(revision=rev, roles=state))
+    values = {value for runs in state.values() for value in runs.values()}
+    for value in ("BLOCKED", "UNVERIFIED", "WAITING"):
+        if value in values:
+            return "PROCESSING_" + value
+    return "PROCESSING_FINISHED" if values else "NO_CURRENT_WORK"
+
+
+def readiness(manager, rev, ready):
+    if not manager.health(rev):
+        return "WAIT_HEALTH" if ready == "ACCEPTED" else "CHECK_SERVICES"
+    result = getattr(manager, "processing", "NO_CURRENT_WORK")
+    return ready if result in ("PROCESSING_FINISHED", "NO_CURRENT_WORK") else result
 
 
 def permitted(plan, rev):
@@ -287,17 +392,65 @@ def paused():
 
 def restore(manager, txn):
     # A previous main may no longer be admissible. Restore its files, never run it blindly.
+    backup = {k: base64.b64decode(txn["backup"][k], validate=True) for k in files()}
+    check(fingerprint(backup) == txn["before"], "RESTORE")
+    for k, data in deployed().items():
+        check(sha(data) in {sha(backup[k]), txn["after"][k]}, "EXTERNAL_EDIT")
     idle()
+    check(not paused(), "PAUSED")
     manager.stop()
     idle()
     for k, p in files().items():
-        old = base64.b64decode(txn["backup"][k], validate=True)
+        old = backup[k]
         check(sha(private(p)) in {sha(old), txn["after"][k]}, "EXTERNAL_EDIT")
+        check(not paused(), "PAUSED")
         save(p, old)
     check(fingerprint(deployed()) == txn["before"], "RESTORE")
     txn["phase"] = "HELD"
     dump(directory / "transaction.json", txn)
     return "ROLLED_BACK_STOPPED"
+
+
+def probation(manager, txn, gate, journal):
+    rev = txn["revision"]
+
+    def rollback(reason):
+        txn.update(phase="ROLLBACK_PENDING", reason=reason)
+        dump(journal, txn)
+        return restore(manager, txn)
+
+    def authorized():
+        try:
+            plan = json.loads(private(gate))
+            item = permitted(plan, rev)
+            return (
+                item == txn.get("release")
+                and fingerprint(payload(Path(item["path"]))) == item["digest"]
+            )
+        except (ValueError, TypeError, KeyError, OSError):
+            return False
+
+    for final in (False, True):
+        if paused():
+            return "OPERATOR_PAUSE"
+        if not authorized():
+            return rollback("APPROVAL_WITHDRAWN_OR_CHANGED")
+        if time.time() >= txn["deadline"]:
+            return rollback("DEADLINE")
+        if head() != rev:
+            return rollback("MAIN_CHANGED")
+        check(fingerprint(deployed()) == txn["target"], "CHANGED_BINDING")
+        if not final:
+            result = readiness(manager, rev, "ACCEPTED")
+            if result != "ACCEPTED":
+                return result
+    if paused():
+        return "OPERATOR_PAUSE"
+    if not authorized() or time.time() >= txn["deadline"]:
+        return rollback("APPROVAL_OR_DEADLINE")
+    txn["phase"] = "ACCEPTED"
+    dump(journal, txn)
+    return "ACCEPTED"
 
 
 def cycle(manager):
@@ -308,23 +461,14 @@ def cycle(manager):
     txn = json.loads(private(journal)) if os.path.lexists(journal) else None
     if txn and txn["phase"] == "HELD":
         return "REVIEW_REQUIRED"
-    if txn and txn["phase"] == "INSTALLING":
+    if txn and txn["phase"] in ("INSTALLING", "ROLLBACK_PENDING"):
         return restore(manager, txn)
+    if txn and txn["phase"] == "PROBATION":
+        return probation(manager, txn, gate, journal)
     if not os.path.lexists(gate):
         return "NOT_ENABLED"
     plan = json.loads(private(gate))
     rev = head()
-    if txn and txn["phase"] == "PROBATION":
-        if rev != txn["revision"] or time.time() > txn["deadline"]:
-            return restore(manager, txn)
-        gated(plan, rev)
-        check(fingerprint(deployed()) == txn["target"], "CHANGED_BINDING")
-        if not manager.health(rev):
-            return "WAIT_HEALTH"
-        gated(plan, rev)
-        txn["phase"] = "ACCEPTED"
-        dump(journal, txn)
-        return "ACCEPTED"
     item = permitted(plan, rev)
     folder = Path(item["path"])
     data = payload(folder)
@@ -337,6 +481,7 @@ def cycle(manager):
         old = json.loads(private(retries)) if retries.exists() else {}
         listing = manager.listing()
         check(set(listing) == set(labels), "SERVICE_UNLOADED")
+        failures = []
         for label in labels[:4]:
             now = time.time()
             row = old.setdefault(label, dict(since=now, attempts=[]))
@@ -346,16 +491,23 @@ def cycle(manager):
                 continue
             if now - row["since"] < 120:
                 continue
-            check(len(row["attempts"]) < 3, "RESTART_LIMIT")
+            if len(row["attempts"]) >= 3:
+                failures.append("RESTART_LIMIT")
+                continue
             gated(plan, rev)
             check(not paused(), "PAUSED")
             row["attempts"].append(now)
             row["since"] = now
             dump(retries, old)
             check(deployed() == current and not paused(), "BINDING_CHANGED")
-            manager.repair(label)
+            try:
+                manager.repair(label)
+            except (ValueError, OSError, subprocess.SubprocessError):
+                failures.append("RESTART_FAILED")
         dump(retries, old)
-        return "RECEIVER_OK" if manager.health(rev) else "CHECK_SERVICES"
+        if failures:
+            raise ValueError(failures[0])
+        return readiness(manager, rev, "RECEIVER_OK")
     check(item["from"] == fingerprint(current), "UNKNOWN_PREDECESSOR")
     check(validate(folder, rev, item["digest"]) == data, "PACKAGE_RACE")
     idle()
@@ -365,6 +517,7 @@ def cycle(manager):
     check(not paused() and deployed() == current, "PRECONDITIONS_CHANGED")
     txn = dict(
         phase="INSTALLING",
+        release=item,
         revision=rev,
         before=fingerprint(current),
         target=fingerprint(target),
@@ -415,14 +568,22 @@ def main():
     with (directory / "controller.lock").open("ab") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         try:
-            status = cycle(Launch())
+            manager = Launch()
+            status = cycle(manager)
         except Exception as exc:
             status = (
                 str(exc)
                 if type(exc) is ValueError and re.fullmatch("[A-Z_]+", str(exc))
                 else type(exc).__name__
             )
-        dump(directory / "status.json", dict(at=time.time(), status=status))
+        dump(
+            directory / "status.json",
+            dict(
+                at=time.time(),
+                status=status,
+                processing=getattr(manager, "processing", "NOT_CHECKED"),
+            ),
+        )
         return status
 
 

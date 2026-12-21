@@ -2474,7 +2474,7 @@
     {
       "path": "scripts/ops/autonomy_control_v1/steuerung.py",
       "before_sha256": null,
-      "sha256": "4c924adfcb5ab2db5de3bc8f060228643fe7355c6c5fec996d11e5f483154df8"
+      "sha256": "fa12178bed4d963af3aa27bbddd898ab1c158a4654955e2fd2b0ab47ecc481ab"
     },
     {
       "path": "scripts/ops/aws_export_smoke.py",
@@ -8639,7 +8639,7 @@
     {
       "path": "tests/ops/test_autonomy_control_v1.py",
       "before_sha256": null,
-      "sha256": "fb97874288b90e30af5495b353bcdebfc157328d3c8fa20b101a733cf2c9b45b"
+      "sha256": "92bfe193cd61f957d0e5083359f11ad2830b62a0af54eb3936ac8fa57cb50cf4"
     },
     {
       "path": "tests/ops/test_aws_export_smoke_contract.py",

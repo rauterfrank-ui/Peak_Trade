@@ -212,3 +212,126 @@ def test_refuse_repair_for_unloaded_service(rig):
     with pytest.raises(ValueError, match="SERVICE_UNLOADED"):
         s.cycle(rig)
     assert rig.events == ["drain", "stop", "start"]
+
+
+@pytest.mark.parametrize("fault", ["limit", "kick_error"])
+def test_restart_isolation(rig, monkeypatch, fault):
+    s.cycle(rig)
+    s.cycle(rig)
+    first, other = s.labels[0], s.labels[2]
+    rig.live[first] = rig.live[other] = "-"
+    s.cycle(rig)
+    if fault == "limit":
+        for tick in (10121, 10242, 10363):
+            rig.live[other] = "42"
+            monkeypatch.setattr(s.time, "time", lambda: tick)
+            s.cycle(rig)
+        rig.live[other] = "-"
+    else:
+
+        def repair(label):
+            if label == first:
+                raise subprocess.CalledProcessError(1, "kickstart")
+            rig.events.append(("repair", label))
+
+        rig.repair = repair
+    monkeypatch.setattr(s.time, "time", lambda: 10484)
+    with pytest.raises(ValueError, match="RESTART_LIMIT" if fault == "limit" else "RESTART_FAILED"):
+        s.cycle(rig)
+    assert rig.events[-1] == ("repair", other)
+    assert rig.events.count(("repair", first)) == (3 if fault == "limit" else 0)
+
+
+@pytest.mark.parametrize(
+    "fault", ["missing", "damaged", "expired", "replaced", "during_health", "uncertain", "paused"]
+)
+def test_withdrawal_during_probation(rig, monkeypatch, fault):
+    assert s.cycle(rig) == "WAIT_HEALTH"
+    gate = s.directory / "enabled.json"
+    journal = s.directory / "transaction.json"
+    plan = json.loads(gate.read_bytes())
+    if fault == "during_health":
+        rig.health = lambda rev: gate.unlink() is None
+    elif fault == "expired":
+        plan["expires"] = 10000
+        s.dump(gate, plan)
+    elif fault == "damaged":
+        gate.write_text("{")
+    elif fault == "replaced":
+        plan["releases"][rev]["digest"] = "0" * 64
+        s.dump(gate, plan)
+    else:
+        gate.unlink()
+    if fault == "paused":
+        marker = s.learning / "PAUSE"
+        marker.touch()
+        assert s.cycle(rig) == "OPERATOR_PAUSE"
+        marker.unlink()
+    if fault == "uncertain":
+        with sqlite3.connect(s.receiver / "receiver/jobs.sqlite") as db:
+            db.execute("update jobs set state='UNCERTAIN' where slot=1")
+        with pytest.raises(ValueError, match="OPEN_OR_UNCERTAIN"):
+            s.cycle(rig)
+        assert json.loads(journal.read_bytes())["phase"] == "ROLLBACK_PENDING"
+        assert rig.events == ["drain", "stop", "start"]
+        assert set(s.deployed().values()) == {b"new"}
+        s.dump(gate, plan)
+        with sqlite3.connect(s.receiver / "receiver/jobs.sqlite") as db:
+            db.execute("update jobs set state='RECONCILED' where slot=1")
+    if fault != "during_health":
+        monkeypatch.setattr(s, "head", lambda: pytest.fail("remote required after withdrawal"))
+    assert s.cycle(rig) == "ROLLED_BACK_STOPPED"
+    assert s.cycle(rig) == "REVIEW_REQUIRED"
+    assert set(s.deployed().values()) == {b"old"}
+    assert rig.events == ["drain", "stop", "start", "stop"]
+
+
+def test_processing_requires_positive_readback(rig, monkeypatch):
+    from scripts.ops.scheduled_test_slots_v1.journal import Run
+
+    with sqlite3.connect(s.receiver / "receiver/jobs.sqlite") as db:
+        db.execute("create table runs(id integer, source text, first_attempt integer)")
+        for run in (Run(123, "a" * 40, 500, 1), Run(124, rev, 700, 1)):
+            db.execute("insert into runs values(?,?,1)", (run.id, run.identity()))
+    reports = {
+        role: {
+            "revision": rev,
+            "runs": {"123": {"status": "BLOCKED", "reason": "SCHEDULED_TEST_SOURCE_REJECTED"}},
+        }
+        for role in ("learning", "research")
+    }
+    monkeypatch.setattr(s, "latest", reports.get)
+    assert s.processing_status(rev) == "PROCESSING_UNVERIFIED"
+    learning = reports["learning"]["runs"]
+    research = reports["research"]["runs"]
+    finished = {k: [dict(status="NOT_REQUESTED")] for k in "1245"}
+    learning["124"] = {**finished, "1": [dict(status="ADMITTED_OFFLINE_ONLY")]}
+    research["124"] = dict(status="BLOCKED", reason="SCHEDULED_TEST_SOURCE_REJECTED")
+    assert s.processing_status(rev) == "PROCESSING_BLOCKED"
+    del research["124"]
+    assert s.processing_status(rev) == "PROCESSING_BLOCKED"
+    research["124"] = {"2": [dict(status="NO_FILL")]}
+    assert s.processing_status(rev) == "PROCESSING_UNVERIFIED"
+    row = dict(status="RESEARCH_VERIFIED", economics_study=dict(status="UNAVAILABLE"))
+    research["124"] = {**finished, "1": [row]}
+    assert s.processing_status(rev) == "PROCESSING_BLOCKED"
+    row["economics_study"]["status"] = "OFFLINE_VERIFIED"
+    assert s.processing_status(rev) == "PROCESSING_FINISHED"
+    learning.clear()
+    research.clear()
+    assert s.processing_status(rev) == "PROCESSING_FINISHED"
+
+
+@pytest.mark.parametrize(
+    "status,expected",
+    [
+        (dict(status="O4_PENDING", due="1970-01-01T03:00:00Z"), "WAITING"),
+        (dict(status="O4_PENDING", due="1970-01-01T02:00:00Z"), "BLOCKED"),
+        (dict(status="WAITING_FOR_ADMISSION"), "WAITING"),
+        (dict(status="SOURCE_REVIEW_BLOCKED"), "BLOCKED"),
+        (dict(status="NO_CONFIRMED_RETURN", reason="UNCERTAIN"), "BLOCKED"),
+        (dict(status="NO_CONFIRMED_RETURN", reason="SHADOW1_ABORT_VERIFIED:reason"), "FINISHED"),
+    ],
+)
+def test_processing_outcomes(rig, status, expected):
+    assert s.outcome({"1": [status]}, True) == expected
