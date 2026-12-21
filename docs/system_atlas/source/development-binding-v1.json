@@ -1954,7 +1954,7 @@
     {
       "path": "docs/ops/specs/OFFLINE_DDO_NATIVE_RESEARCH_CYCLE_V1.md",
       "before_sha256": null,
-      "sha256": "b52e1f13107e9e07a1f472e900ff64c6a452280c8e218fc308ae11680bb85d67"
+      "sha256": "451318238e795777d13b181aa0160a082973b153546954667b5ff37e832f6938"
     },
     {
       "path": "docs/ops/specs/OFFLINE_LEARNING_PERMISSIONS_I02_V1.md",
@@ -1974,7 +1974,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "e10d5b4b0b7ea2a4891cbb1a9614b07afe45cf3bd40399883da932ad36fa8ccf"
+      "sha256": "6397a32c16762dcc1a31bc375a8cffb954c1d24b02f2906eea151e713b26fa96"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -3189,7 +3189,7 @@
     {
       "path": "scripts/ops/run_i17_candidate_comparison_v1.py",
       "before_sha256": null,
-      "sha256": "2c6ad9581d6ea834e35f4799a0207076d422b0f7b33f0dd1a7e5213d1860346e"
+      "sha256": "edfad8c761dd2e6bab3becb072afc8ad07f7e7fe386d718e6b2507470ba77013"
     },
     {
       "path": "scripts/ops/run_i17_shadow_learning_companion_v1.py",
@@ -3849,7 +3849,7 @@
     {
       "path": "src/experiments/campaign_reality_gap_return_v1.py",
       "before_sha256": null,
-      "sha256": "147cf2b8f532e7065d6adb40009bf14a1676d0b5d0562000970b1badc805db44"
+      "sha256": "eeb4cc90de151be795af5e1b590a0566a32657902758d8c52858389cf56cb82d"
     },
     {
       "path": "src/experiments/canonical_advanced_search_v1.py",
@@ -6259,7 +6259,7 @@
     {
       "path": "src/ops/integrated_paper_shadow_observation_wallclock_session_execution_v1/candidate_observation_v1.py",
       "before_sha256": null,
-      "sha256": "1d3bf4bce60c1d4152fbacb3fcbfebd2766c6c1de1827478e812aa67c986f769"
+      "sha256": "02deb8c91f9add276cc9d45f770d89707df4083a20949dd080f073e39b8916af"
     },
     {
       "path": "src/ops/integrated_paper_shadow_observation_wallclock_session_execution_v1/constants_v1.py",
@@ -7844,7 +7844,7 @@
     {
       "path": "tests/experiments/test_reality_gap_i23_v1.py",
       "before_sha256": null,
-      "sha256": "39da443136203ed11f85aa7b01e6e89b8fb8b15fb20ed01f4b99a1dfa6d4c9fc"
+      "sha256": "fd8482bc5ae5835cc7d2076f42fc3550b7462826572a90ab11f5f0f2f6569077"
     },
     {
       "path": "tests/experiments/test_regime_evaluation_i24_v1.py",
@@ -10244,7 +10244,7 @@
     {
       "path": "tests/ops/test_run_i17_candidate_comparison_v1.py",
       "before_sha256": null,
-      "sha256": "f0effc026ab462a0ad86d9b7765f51b47affeec9cecefa5e43aa149c3fdeaa81"
+      "sha256": "4142fba411c1332fb5156c199bb56f177bb756bcb9e33cbdcaa52e371969c61e"
     },
     {
       "path": "tests/ops/test_run_offline_learning_mark_measurement_v1.py",

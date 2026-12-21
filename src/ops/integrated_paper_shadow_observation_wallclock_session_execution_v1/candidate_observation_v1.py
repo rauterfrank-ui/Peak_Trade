@@ -41,6 +41,7 @@ from src.ops.wallclock_full_canonical_decision_to_simulated_economics_runtime_br
 from src.strategies.ma_crossover import MACrossoverStrategy
 from src.strategies.registry import build_registry_snapshot
 from src.strategies.suitability_registry_adapter_v1 import build_suitability_registry_from_snapshot
+from src.trading.master_v2.canonical_volatility_estimate_feature_contract_v1 import LOOKBACK_BARS
 from trading.market_state.distinct_market_observation_acceptor_v1 import (
     InstrumentObservationKeyV1,
     ObservationCandidateV1,
@@ -148,9 +149,30 @@ def _warmup_offsets(missing):
     return offsets
 
 
-def _require_ma_history(plan, bars):
-    if len(bars) < _ma_history(plan):
+def _history_hours(plan, close):
+    minimum = _ma_history(plan)
+    if "warmup_start_utc" not in plan:
+        return minimum
+    start, opening = _utc(plan["start_utc"]), _utc(plan["warmup_start_utc"])
+    if (
+        start != start.replace(minute=0, second=0, microsecond=0)
+        or start - opening != max(minimum, LOOKBACK_BARS + 1) * HOUR
+        or close >= _utc(plan["end_utc"])
+    ):
+        raise ValueError("I17_COMPARISON_PLAN_HISTORY_MISMATCH")
+    if close < start:
         raise ValueError("I17_COMPARISON_MA_WARMUP_INCOMPLETE")
+    return (close - opening) // HOUR
+
+
+def _signal_prefix(plan, bars):
+    # Forward selects by opening time. Last is indexed by closing time.
+    # Retain ALL in-plan crossings as the target persists until the next one.
+    if "warmup_start_utc" in plan:
+        bars = bars.loc[bars.index > _utc(plan["warmup_start_utc"])]
+    if bars.empty or len(bars) < _history_hours(plan, bars.index[-1]):
+        raise ValueError("I17_COMPARISON_MA_WARMUP_INCOMPLETE")
+    return bars
 
 
 def _strategy_binding(plan, profile, bars):
@@ -252,7 +274,7 @@ def capture_decision_time_last_v1(journal, *, plan, scope_digest, fetch, clock, 
             raise ValueError("I17_DECISION_TIME_CAPTURE_CLOCK_INVALID")
         candles = _parse_last(capture, query)
         # A page is a source fragment. Only a joined prefix can authorize scoring.
-        if len(candles) >= _ma_history(plan):
+        if "warmup_start_utc" not in plan and len(candles) >= _ma_history(plan):
             for profile in plan["profiles"].values():
                 _strategy_binding(plan, profile, candles)
         publish_v1(target, {**binding, "capture": capture})
@@ -357,8 +379,7 @@ class I17CandidatePairV1:
         if close_time != self.last_close:
             if close_time not in candles.index:
                 raise ValueError("I17_COMPARISON_HOUR_MISSING_AT_DECISION")
-            prefix = candles.loc[:close_time]
-            _require_ma_history(self.plan, prefix)
+            prefix = _signal_prefix(self.plan, candles.loc[:close_time])
             self.bindings = {
                 role: _strategy_binding(self.plan, profile, prefix)
                 for role, profile in self.plan["profiles"].items()
@@ -499,9 +520,12 @@ class I17CandidateHostObservationV1:
         if self.failure or now < self.next_capture_attempt:
             return
         latest = int(_last_query(self.plan["instrument_id"], now)["after"])
-        # Prime from the previous finalized hour. Its publication does not depend on
-        # the newly closed candle being available on the first session poll.
-        target = latest - 3_600_000 if self.captured_close_ms is None else latest
+        # A registered grid needs the boundary close, even on the first poll.
+        target = latest
+        if self.captured_close_ms is None and (
+            "warmup_start_utc" not in self.plan or latest > _milliseconds(self.start)
+        ):
+            target -= 3_600_000
         if self.captured_close_ms == target:
             return
         try:
@@ -509,7 +533,8 @@ class I17CandidateHostObservationV1:
             if self.captured_close_ms is None:
                 # The transport contract caps each request at 100. Prime the
                 # entire prefix before the first Mark, oldest page first.
-                offsets = _warmup_offsets(_ma_history(self.plan) - LAST_PAGE_SIZE)
+                close_at = datetime.fromtimestamp(target / 1000, timezone.utc)
+                offsets = _warmup_offsets(_history_hours(self.plan, close_at) - LAST_PAGE_SIZE)
                 targets = [target - hours * 3_600_000 for hours in offsets]
             targets.append(target)
             for close in targets:

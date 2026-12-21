@@ -6,8 +6,10 @@ from __future__ import annotations
 import argparse
 from bisect import bisect_right
 from collections import Counter, deque
+from copy import deepcopy
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
+from fractions import Fraction
 from hashlib import sha256
 from io import BytesIO
 from math import isfinite
@@ -72,10 +74,10 @@ from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.
     _decision_time_window,
     _extend_last,
     _last_query,
-    _ma_history,
+    _history_hours,
     _parse_last,
     _read_capture_journal,
-    _require_ma_history,
+    _signal_prefix,
     _strategy_binding,
     _utc,
     _validated_last_snapshots,
@@ -215,7 +217,7 @@ def _historical_last(workspace, plan, rows, *, capture_last):
     received = source["received_at_utc"]
     prior = []
     previous = None
-    for hours in _warmup_offsets(_ma_history(plan) - len(candles.loc[:first])):
+    for hours in _warmup_offsets(_history_hours(plan, first) - len(candles.loc[:first])):
         close = candles.index[-1] - hours * HOUR
         page, frame = _last_source(
             workspace,
@@ -229,7 +231,7 @@ def _historical_last(workspace, plan, rows, *, capture_last):
     if previous is not None:
         candles = _extend_last(previous, candles)
         source = {"warmup": prior, "last": source}
-    _require_ma_history(plan, candles.loc[:first])
+    _signal_prefix(plan, candles.loc[:first])
     return source, candles, received
 
 
@@ -238,7 +240,7 @@ def _check_initial_history(plan, rows, snapshots):
     available = bisect_right([item[0] for item in snapshots], first)
     if not available:
         raise ValueError("I17_DECISION_TIME_LAST_NOT_YET_AVAILABLE")
-    _require_ma_history(plan, snapshots[available - 1][1])
+    _signal_prefix(plan, snapshots[available - 1][1])
 
 
 def seal_decision_time_last_v1(journal, *, plan, evidence_root):
@@ -1073,6 +1075,26 @@ def _measured_net_return(receipt, role, *, minimum_fills):
     return initial, value
 
 
+def _measurement_digest(receipt):
+    """Ignore insignificant decimal places, retaining all other evidence."""
+
+    def amount(value):
+        number = Decimal(value)
+        if not number:
+            return "0"
+        text = format(number, "f")
+        return text.rstrip("0").rstrip(".") if "." in text else text
+
+    normalized = deepcopy(receipt)
+    for role in ("candidate", "reference"):
+        portfolio = normalized["futures_portfolios"][role]
+        for field in ("initial_equity", "equity"):
+            portfolio[field] = amount(portfolio[field])
+        profile = normalized["futures_measurement"]["profiles"][role]
+        profile["net_return_fraction"] = amount(profile["net_return_fraction"])
+    return digest_v1(normalized)
+
+
 def prepare_i17_reality_gap_input_v1(
     workspace,
     *,
@@ -1082,6 +1104,7 @@ def prepare_i17_reality_gap_input_v1(
     observed_path,
     policy_path,
     verify=False,
+    campaign=None,
 ):
     """Admit a paired measurement and prepare existing Phase 7 dimension inputs."""
     expected_path, observed_path, policy_path = (
@@ -1211,6 +1234,12 @@ def prepare_i17_reality_gap_input_v1(
             for value, scalar in zip(values, numeric, strict=True)
         ):
             raise ValueError("I17_REALITY_GAP_FLOAT_REPRESENTATION_INVALID")
+        # SL07 compares the decimal spelling of the serialized floats. Never
+        # hand it a rounded triple that changes the predeclared verdict.
+        exact = abs(Fraction(net_observed) - Fraction(net_expected)) > Fraction(threshold)
+        left, right, limit = (Fraction(str(value)) for value in numeric)
+        if exact != (abs(right - left) > limit):
+            raise ValueError("I17_REALITY_GAP_FLOAT_REPRESENTATION_INVALID")
         dimension = ResearchGapDimensionV1(
             name="pnl", expected=numeric[0], observed=numeric[1], threshold=numeric[2], unit="ratio"
         )
@@ -1233,6 +1262,19 @@ def prepare_i17_reality_gap_input_v1(
         ).isoformat(),
         "profiles": profiles,
     }
+    canonical = _measurement_digest(observed)
+    if canonical != result["observed_receipt_digest"]:
+        result["observed_measurement_digest"] = canonical
+    if campaign is not None:
+        from src.experiments.campaign_reality_gap_return_v1 import original_return_v1
+        from src.learning.deterministic_decision_outcome_v0.self_learning_provenance_eligibility_v1 import (
+            offline_test_intake_v1,
+        )
+
+        # Preflight before committing the local output. The writer repeats
+        # this check while holding the campaign lease.
+        with offline_test_intake_v1("SHADOW"):
+            result = original_return_v1(EvaluationReceiptArchiveV1(campaign), result)
     output = workspace.safe_path_v1("i17-reality-gap-inputs.json")
     with workspace.lease_v1():
         if verify:
@@ -1320,6 +1362,7 @@ def _gap_main(argv):
             expected_path=args.expected,
             observed_path=args.observed,
             policy_path=args.policy,
+            campaign=destination,
             verify=args.verify,
         )
         if destination is not None:

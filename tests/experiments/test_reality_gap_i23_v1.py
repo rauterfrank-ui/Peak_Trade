@@ -495,3 +495,46 @@ def test_late_pair_is_eligible_only_at_first_complete_publication(
     assert len(campaign.with_returns_v1(source, root, [token]).late_gaps) == 1
     assert campaign.publish_gap_return_v1(root, plan, dimensions) == token
     assert journal.read_v1(base / "ready.json") == legacy
+
+
+def test_return_identity_distinguishes_new_tapes_from_changed_receipts(measured_chain):
+    from datetime import datetime, timezone
+    from src.learning.deterministic_decision_outcome_v0.self_learning_provenance_eligibility_v1 import (
+        offline_test_intake_v1,
+    )
+
+    root, plan, dimensions, source = _measured_pair(measured_chain)
+    dimensions.update(
+        schema_version="i17_reality_gap_inputs.v1",
+        observed_surface="SHADOW",
+        observed_market_sequence_sha256="b" * 64,
+        observed_receipt_digest="c" * 64,
+    )
+    retry = dict(dimensions, observed_receipt_digest="d" * 64, observed_measurement_digest="c" * 64)
+    key = plan["learning_digest"]
+    with offline_test_intake_v1("SHADOW"):
+        original = campaign.publish_gap_return_v1(root, plan, dimensions)
+        assert campaign.publish_gap_return_v1(root, plan, retry) == original
+        with pytest.raises(ValueError, match="OBSERVATION_CONFLICT"):
+            campaign.publish_gap_return_v1(
+                root, plan, dict(dimensions, observed_receipt_digest="e" * 64)
+            )
+        assert campaign.known_returns_v1(root, [key], datetime.now(timezone.utc)) == [original]
+        other = dict(
+            dimensions, observed_market_sequence_sha256="f" * 64, observed_receipt_digest="a" * 64
+        )
+        new_key = campaign.publish_gap_return_v1(root, plan, other)
+        assert original != new_key
+        assert len(campaign.with_returns_v1(source, root, [original, new_key]).late_gaps) == 2
+
+        # A previously written duplicate must not enter either a new selection
+        # or a frozen list, even if its raw receipt differs.
+        duplicate = journal.digest_v1(retry)
+        old = root / "late-observations" / original
+        copy = root / "late-observations" / duplicate
+        journal.publish_v1(copy / "dimensions.json", retry)
+        journal.publish_v1(copy / "ready.json", journal.read_v1(old / "ready.json"))
+        with pytest.raises(ValueError, match="DUPLICATE_OBSERVATION"):
+            campaign.known_returns_v1(root, [key], datetime.now(timezone.utc))
+        with pytest.raises(ValueError, match="DUPLICATE_OBSERVATION"):
+            campaign.with_returns_v1(source, root, [original, duplicate])

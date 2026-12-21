@@ -913,7 +913,16 @@ def test_i17_host_binds_both_profiles_to_one_observation_in_the_real_cycle(
 
 @pytest.mark.parametrize(
     "failure",
-    ("", "unbound_policy", "reused_tape", "window", "model", "fill_count", "net_return"),
+    (
+        "",
+        "unbound_policy",
+        "reused_tape",
+        "window",
+        "model",
+        "fill_count",
+        "net_return",
+        "precision",
+    ),
 )
 def test_i17_reality_gap_admits_only_prebound_comparable_receipts(tmp_path, failure):
     expected_plan, _ = _pair_and_candles()
@@ -1005,7 +1014,12 @@ def test_i17_reality_gap_admits_only_prebound_comparable_receipts(tmp_path, fail
         "reality_gap_policy_digest": digest_v1(policy),
     }
     observed = measurement(observed_plan, observed_start, observed_end, backtest=False)
-    if failure == "unbound_policy":
+    if failure == "precision":
+        observed["futures_portfolios"]["candidate"]["equity"] = "100299.99999999999999"
+        observed["futures_measurement"]["profiles"]["candidate"]["net_return_fraction"] = (
+            "0.0029999999999999999"
+        )
+    elif failure == "unbound_policy":
         policy["max_abs_net_return_gap"] = "0.003"
     elif failure == "reused_tape":
         observed["original_market_sequence_sha256"] = expected["original_market_sequence_sha256"]
@@ -1049,6 +1063,7 @@ def test_i17_reality_gap_admits_only_prebound_comparable_receipts(tmp_path, fail
             "model": "RISK_OR_EXECUTION_MODEL_MISMATCH",
             "fill_count": "EQUITY_OR_SAMPLE_INVALID",
             "net_return": "RETURN_READBACK_MISMATCH",
+            "precision": "FLOAT_REPRESENTATION_INVALID",
         }
         with pytest.raises(ValueError, match=errors[failure]):
             comparison.prepare_i17_reality_gap_input_v1(workspace, **args)
@@ -1350,3 +1365,103 @@ def test_maximum_ma_history_is_contiguous_and_pinned_on_historical_replay(
     next(journal.root.glob("last-warmup-*.json")).unlink()
     with pytest.raises(FileNotFoundError):
         comparison.compare_v1(journal, **args, verify=True)
+
+
+def test_registered_warmup_excludes_the_candle_closing_at_its_open():
+    plan, rows, _ = _long_pair()
+    start = datetime.fromisoformat(plan["start_utc"])
+    opening = start - 101 * comparison.HOUR
+    plan["warmup_start_utc"] = opening.isoformat()
+    times = pd.date_range(opening, start, freq="h")
+    for old in (1900.0, 1840.0):
+        prices = [1900.0 - i / 100 for i in range(len(times))]
+        prices[0], prices[-2:] = old, [1905.0, 1905.0]
+        bars = pd.DataFrame({k: prices for k in ("open", "high", "low", "close")}, index=times)
+        bars["volume"] = 1.0
+        # The previous close, however early it arrived, cannot replace a missing planned bar.
+        with pytest.raises(ValueError, match="WARMUP_INCOMPLETE"):
+            comparison._check_initial_history(plan, rows, [(start, bars.iloc[:-1], {})])
+        for prior in (bars, bars.iloc[1:]):
+            cycles = _compare(plan, rows[:1], prior, identifier="1" * 64)
+            assert cycles[0]["arms"]["reference"]["material"]["cycle_signal_value"] == 0
+    # Carry the in-plan crossing forward, including beyond a rolling 101-bar slice.
+    later = bars.iloc[1:].copy()
+    later.loc[start - comparison.HOUR, ["open", "high", "low", "close"]] = 1899.0
+    later.loc[start + comparison.HOUR] = [1905.0] * 4 + [1.0]
+    _, rows, _ = _decision_time_inputs()
+    cycles = _compare(plan, rows, later, identifier="2" * 64)
+    assert [c["arms"]["reference"]["material"]["cycle_signal_value"] for c in cycles] == [1, 1, 1]
+
+
+def test_registered_warmup_is_required_also_for_late_first_mark():
+    plan, _, archive = _long_pair()
+    _, rows, _ = _decision_time_inputs()
+    start = datetime.fromisoformat(plan["start_utc"])
+    plan["warmup_start_utc"] = (start - 101 * comparison.HOUR).isoformat()
+    snaps = comparison._validated_last_snapshots(
+        plan, archive["captures"], registered=start, end=start + 2 * comparison.HOUR
+    )
+    at, frame, trace = snaps[-1]
+    shifted = frame.shift(freq="h")
+    with pytest.raises(ValueError, match="WARMUP_INCOMPLETE"):
+        comparison._check_initial_history(plan, rows[2:], [(at + comparison.HOUR, shifted, trace)])
+
+
+def test_registered_host_takes_the_start_close_before_the_first_mark(tmp_path):
+    from types import SimpleNamespace
+
+    plan, _, archive = _long_pair()
+    start = datetime.fromisoformat(plan["start_utc"])
+    plan["warmup_start_utc"] = (start - 101 * comparison.HOUR).isoformat()
+    host = I17CandidateHostObservationV1(
+        plan=plan, journal=EvaluationReceiptArchiveV1(tmp_path / "journal")
+    )
+    prereg = SimpleNamespace(
+        strategy_component_identities=(candidate_plan_component_v1(plan),),
+        instrument_allowlist=(plan["instrument_id"],),
+        earliest_start=start.timestamp(),
+        planned_duration_seconds=7200,
+        scope_digest=lambda: "2" * 64,
+        session_id="paired-boundary",
+    )
+    host.bind(prereg, evidence_root=tmp_path / "host", repo_root=REPO_ROOT)
+    now = start.timestamp() + 3
+    requests = []
+
+    def fetch(path, query):
+        nonlocal now
+        requests.append(query)
+        now += 0.125
+        return SimpleNamespace(
+            body=bytes.fromhex(archive["captures"][len(requests) - 1]["raw_hex"])
+        )
+
+    host.refresh_last(transport=SimpleNamespace(get_json=fetch), clock=lambda: now)
+    assert requests == [c["query"] for c in archive["captures"]]
+    assert host.captured_close_ms == int(start.timestamp() * 1000)
+    host.refresh_last(transport=SimpleNamespace(get_json=fetch), clock=lambda: now)
+    assert len(requests) == 2
+
+
+def test_measurement_identity_normalizes_only_equivalent_decimal_values():
+    def receipt(amount, net, fills=2):
+        return {
+            "futures_portfolios": {
+                role: dict(initial_equity="100000", equity=amount, fill_count=fills)
+                for role in ("candidate", "reference")
+            },
+            "futures_measurement": {
+                "profiles": {
+                    role: dict(net_return_fraction=net) for role in ("candidate", "reference")
+                }
+            },
+        }
+
+    original = receipt("100400", "0.004")
+    canonical = comparison._measurement_digest(original)
+    assert canonical == digest_v1(original)
+    equivalent = receipt("100400.0", "0.00400")
+    assert canonical == comparison._measurement_digest(equivalent)
+    assert equivalent["futures_portfolios"]["candidate"]["equity"] == "100400.0"
+    assert canonical != comparison._measurement_digest(receipt("100400", "0.004", fills=3))
+    assert canonical != comparison._measurement_digest(receipt("100401", "0.00401"))

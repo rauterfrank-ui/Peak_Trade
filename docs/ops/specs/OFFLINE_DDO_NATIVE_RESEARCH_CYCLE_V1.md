@@ -441,7 +441,13 @@ request for that hour reads the saved response. Each request is limited to
 100 bars. The host primes overlapping pages before the first Mark when
 needed. The joined prefix available at the first decision must include
 at least one more close than the longer slow window. This supplies both
-averages needed to detect a crossing. A short prefix blocks comparison
+averages needed to detect a crossing. For a registered warmup, the first
+eligible candle opens at `warmup_start_utc`. The close at that timestamp
+belongs to the preceding candle and cannot initialize the target.
+Host, replay and preflight require the complete registered prefix through
+the selected close, including the close at the scheduled start. They keep
+all later crossings in that prefix. Older plans without a registered
+warmup retain the minimum history check. A short prefix blocks comparison
 and sealing. A later receipt cannot repair an earlier decision. Historical
 replay may load additional pages and binds all of them to the result.
 `seal_decision_time_last_v1` checks the original I17 manifest and the scope
@@ -641,6 +647,10 @@ consume a gap after that owner records it under a compatible identity.
 ### Rückgabe einer späteren gepaarten Messung
 
 Eine neue Forward-Präregistrierung mit Reality-Gap-Policy bindet ihre Ursprungskampagne. Der reguläre I17-Schritt `reality-gap` publiziert nach erfolgreicher Dimensionsprüfung je Profil den SL07-Record. Bei historischen Plänen kann der Aufruf das Ziel mit `--campaign-state` angeben. Beide Pläne müssen mit dem geprüften Forschungspaar und seinen Kenntniszeiten übereinstimmen. Bei gebundenem oder angegebenem Ziel prüft der Aufruf diese Zuordnung vor der ersten unveränderlichen Ablage der Dimensionen. Ein abgelehnter Plan lässt das Ausgabeverzeichnis für eine Korrektur frei. Ein Schreibaufruf ohne Ziel wird abgewiesen. Das Kampagnenarchiv liegt getrennt von Messbelegen und Zwischenablage. Nur die Rückgabe öffnet den Offline-Kontext für Shadow. `--verify` prüft mit Ziel auch die gespeicherten Originale, beide SL07-Einträge und den gemeinsamen Abschluss. Ohne Ziel prüft es nur die Dimensionen. Paket, vollständiges Experiment, Parameter, Policy und Wissenszeit identifizieren den Vergleich. Eine Schwellenüberschreitung erzeugt einen gebundenen Failure-Memory-Record. Erst wenn beide Profile vollständig gespeichert sind, wird die Übergabe sichtbar.
+
+Plan und beobachtete Marktsequenz identifizieren ein I17-Messpaar innerhalb der Kampagne. Die erste Originalquittung bleibt gebunden. Bei abweichender Dezimalschreibweise von Anfangswert, Endwert oder Nettorendite belegt `observed_measurement_digest` die wertgleiche Darstellung, sofern ihr Digest vom Original abweicht. Ein gleichwertiger Wiederholungsversuch verwendet die erste Ablage einschließlich ihrer Uhrzeiten. Widersprüche zum selben Paar sperren die Rückgabe. Eine andere Marktsequenz bleibt eigenständig. Mehrfach vorhandene Paare werden bei der Auswahl und beim Lesen gesperrt. Es erfolgt keine automatische Umschreibung alter Belege.
+
+Der Vergleich prüft vor der Ablage, ob die Umwandlung der Nettorenditen und der Grenze in das Zahlenformat von SL07 das Urteil ändern würde. Bei einem Wechsel zwischen zulässig und überschritten stoppt die Übergabe. Die exakte Grenze selbst ist zulässig.
 
 Der erste Eingang (`received`) bindet die Messungen und bleibt bei Wiederholung erhalten. Erst nach dem Rücklesen beider Profile und ihrer gegebenenfalls nötigen Fehlereinträge erhält der gemeinsame Abschluss in `ready.json` die Zeit `available_at_utc`. Neue Auswahlen nutzen die Übergabe frühestens zu diesem Zeitpunkt. Ein Abbruch davor verschiebt die Verfügbarkeit auf den erfolgreichen Wiederanlauf. Das erneute Lesen eines Auftrags prüft dieselbe Zeitgrenze. Bei alten Abschlüssen ohne belegten Abschlusszeitpunkt bleibt die Verfügbarkeit unbekannt. Solche Einträge werden für neue Auswahlen ausgelassen. Bereits eingefrorene Schlüssel bleiben unter der bisherigen Eingangsprüfung lesbar, soweit die übrigen Bindungen stimmen.
 
