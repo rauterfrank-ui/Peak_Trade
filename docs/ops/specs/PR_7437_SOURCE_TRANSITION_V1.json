@@ -1,22 +1,19 @@
 {
   "schema": "peaktrade.exact_source_transition.v1",
-  "pull_request": 7752,
-  "candidate_source_commit": "a783796877334c1d819971726fce2b33f3829ef9",
+  "pull_request": 7754,
+  "candidate_source_commit": "cb0fc33ca20d53dc01baa858f7d87494321b0698",
   "runtime_authorization_effect": "NONE",
-  "operating_delta_sha256": "40a4fd6bf7444e152ae07cbbc1f3531292124bab2b122e41ddd36e8955326d0b",
+  "operating_delta_sha256": "7aa3c9ae1dee6a51eae7b283c3e19d5e93da5f5bca3e01fe8a0f7e78c0ffb133",
   "operating_paths": [
     "docs/ops/specs/OPERATING_MODE_LEARNING_BOUNDARIES_V1.md",
     "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
-    "scripts/ops/admit_slot_economics_v1.py",
-    "scripts/ops/run_i17_shadow_learning_companion_v1.py",
-    "scripts/ops/run_offline_ddo_learning_follow_up_v1.py",
+    "scripts/ops/run_i17_candidate_comparison_v1.py",
     "scripts/ops/run_recurrent_offline_research_v1.py",
-    "scripts/ops/scheduled_double_play_study_v1.py",
-    "scripts/ops/scheduled_learning_economics_v1.py",
+    "scripts/ops/run_research_candidate_shadow_v1.py",
     "src/experiments/campaign_reality_gap_return_v1.py",
-    "src/learning/deterministic_decision_outcome_v0/self_learning_provenance_eligibility_v1.py",
-    "src/meta/learning_loop/runtime_observation_feedback_v1.py",
-    "src/ops/bounded_peaktrade_system_composition_v1/scheduled_turn_observer_v1.py"
+    "src/experiments/learning_research_chain_readback_v1.py",
+    "src/experiments/offline_ddo_research_cycle_v1.py",
+    "src/ops/integrated_paper_shadow_observation_wallclock_session_execution_v1/candidate_observation_v1.py"
   ],
   "n1_delta_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "n1_paths": []
