@@ -1,5 +1,6 @@
 """Local Slot 3 consumer. GitHub supplies time and identity, never a Demo start."""
 
+from scripts.ops.autonomy_control_v1.steuerung import replay_point
 import argparse
 from dataclasses import asdict
 from datetime import datetime, timezone
@@ -489,7 +490,11 @@ def process(queue, run, template, lock):
         return row["state"]
     if time.time() >= queue.deadline(run):
         return _transition(queue, run, row, "EXPIRED")["state"]
-    _guard(queue, run)
+    if row["state"] == "QUEUED":
+        with replay_point("queued_preflight", demo_lock=lock):
+            _guard(queue, run)
+    else:
+        _guard(queue, run)
     require_nonlive_write_paths_v1(folder, root)
     require(not root.exists() and not root.is_symlink(), "SLOT3_ALREADY_PRESENT")
     if not (queue.root.parent / "inputs" / str(run.id) / "generation.json").exists():
@@ -585,7 +590,7 @@ def tick(queue, revision, template):
     require_nonlive_write_paths_v1(path)
     with path.open("ab") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        with queue.transaction() as db:
+        with replay_point("plan_scan", demo_lock=lock), queue.transaction() as db:
             if not has_plans(db):
                 return {}
             rows = db.execute("""SELECT r.* FROM runs r JOIN slot_plans_v1 p ON p.run=r.id

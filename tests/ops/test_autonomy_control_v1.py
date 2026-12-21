@@ -581,3 +581,231 @@ def test_queue_does_not_authorize_switch_but_can_resume(rig, monkeypatch):
     with sqlite3.connect(s.receiver / "receiver/jobs.sqlite") as db:
         assert db.execute("select state from slot_plans_v1").fetchone() == ("QUEUED",)
         assert db.execute("select state from jobs where slot=1").fetchone() == ("QUEUED",)
+
+
+@pytest.mark.parametrize(
+    "role,phase",
+    [
+        ("test-slots", "enqueue"),
+        ("test-slots", "committed"),
+        ("learning", "review"),
+        ("research", "review"),
+        ("testnet", "plan_scan"),
+    ],
+)
+def test_stop_inside_section(rig, monkeypatch, role, phase):
+    import signal
+    import time
+    from contextlib import ExitStack
+    from scripts.ops.scheduled_test_slots_v1 import journal
+
+    clock, label, output = _watch_setup(rig, monkeypatch, role)
+    queue = s.receiver / "receiver"
+    db = queue / "jobs.sqlite"
+    db.unlink()
+    with sqlite3.connect(db) as c:
+        c.executescript(journal.SCHEMA)
+        c.execute("insert into host values(?,?,?)", (str(queue), 9000, 3600))
+    code = """
+import sys,os,signal,time,json
+from pathlib import Path
+from types import SimpleNamespace
+from scripts.ops.autonomy_control_v1 import steuerung as s
+from scripts.ops.scheduled_test_slots_v1 import journal,testnet,manual,__main__ as cli
+from scripts.ops import admit_scheduled_learning_v1 as a
+base,role,phase,rev,out,attempt=sys.argv[1:]
+base=Path(base)
+stamp=10000 if attempt=='0' else 10301
+s.time=journal.time=cli.time=SimpleNamespace(time=lambda:stamp)
+q=journal.Journal(base/'receiver')
+def freeze():
+    if attempt=='0':
+        os.kill(os.getpid(),signal.SIGSTOP)
+if role=='test-slots':
+    run=journal.Run(124,rev,9500,1)
+    original=q._enqueue if phase=='enqueue' else q.enqueue
+    def intercepted(*args,**kwargs):
+        result=original(*args,**kwargs)
+        freeze()
+        return result
+    if phase=='enqueue':q._enqueue=intercepted
+    else:q.enqueue=intercepted
+    journal.Run.from_github=lambda *args:run
+    cli.checked_run=lambda *args,**kwargs:run
+    cli.requested_slots=lambda *args:list(journal.ALL_SLOTS)
+    cli.clean_revision=lambda *args:None
+    cli.github=lambda path:dict(commit=dict(sha=rev),workflow_runs=[dict(head_sha=rev,display_title=journal.FIVE_SLOT_TITLE)])
+    manual.BASE=base
+    manual.pending=lambda *args:[]
+    with cli.BackgroundSlots() as pool:
+        workers=SimpleNamespace(workers=pool,schedule=lambda *args:{})
+        cli.poll(q,rev,workers=workers)
+elif role=='testnet':
+    testnet.has_plans=lambda db:freeze() or False
+    with s.work_section(base,role,rev):
+        assert testnet.tick(q,rev,base/'unused')=={}
+else:
+    a.BASE=base
+    a._require_current_receiver=lambda *args:None
+    a.checked_run=lambda *args:freeze() or 124
+    def review(*args):
+        return dict(available_run_ids=[124],slots={str(k):dict(status='NOT_REQUESTED') for k in (1,2,4,5)})
+    a.review.prepare=review
+    result=a.poll(rev,supervised=True,research=role=='research')
+    assert set(result['runs'][124])==set('1245'),result
+Path(out).write_text(str(os.getpid()))
+os.utime(out,(stamp,stamp))
+time.sleep(60)
+"""
+    with ExitStack() as stack:
+        children = []
+
+        def start():
+            child = subprocess.Popen(
+                [
+                    "./scripts/pt",
+                    "-B",
+                    "-c",
+                    code,
+                    str(s.receiver),
+                    role,
+                    phase,
+                    rev,
+                    str(output),
+                    str(len(children)),
+                ]
+            )
+            stack.callback(child.wait, timeout=10)
+            stack.callback(child.kill)
+            children.append(child)
+            rig.live[label] = str(child.pid)
+
+        start()
+        first = children[0]
+        deadline = time.monotonic() + 25
+        while True:
+            pid, status = s.os.waitpid(first.pid, s.os.WNOHANG | s.os.WUNTRACED)
+            if pid:
+                assert s.os.WIFSTOPPED(status)
+                break
+            assert time.monotonic() < deadline
+            time.sleep(0.02)
+        marker = s.watch_paths(s.receiver, role)[1]
+        assert json.loads(marker.read_bytes())["phase"] == (
+            "enqueue" if phase == "committed" else phase
+        )
+        with sqlite3.connect(db) as c:
+            assert c.execute("select count(*) from runs").fetchone() == (int(phase == "committed"),)
+
+        def replace(target):
+            assert target == label
+            assert json.loads(marker.read_bytes())["withdrawn"]
+            first.kill()
+            first.wait(timeout=10)
+            start()
+
+        rig.replace = replace
+        clock[0] = 10181
+        assert s.cycle(rig) == "WATCH_STALLED"
+        clock[0] = 10301
+        assert s.cycle(rig) == "WAIT_RESTART_PROOF"
+        deadline = time.monotonic() + 25
+        while output.read_text() != str(children[-1].pid) or output.stat().st_mtime != 10301:
+            assert children[-1].poll() is None and time.monotonic() < deadline
+            time.sleep(0.02)
+        assert len(children) == 2
+        clock[0] += 1
+        assert s.cycle(rig) == "RECEIVER_OK"
+        assert "phase" not in json.loads(marker.read_bytes())
+        with sqlite3.connect(db) as c:
+            assert c.execute("pragma integrity_check").fetchall() == [("ok",)]
+            if role == "test-slots":
+                assert c.execute("select run,state from slot_plans_v1").fetchall() == [
+                    (124, "QUEUED")
+                ]
+                assert c.execute("select id from runs").fetchall() == [(124,)]
+                assert c.execute("select slot,state from jobs order by slot").fetchall() == [
+                    (i, "QUEUED") for i in (1, 2, 4, 5)
+                ]
+            else:
+                assert c.execute("select count(*) from jobs").fetchone() == (0,)
+
+
+def test_late_worker_cannot_write_after_transport_timeout(rig, monkeypatch):
+    clock, label, _ = _watch_setup(rig, monkeypatch, "research")
+
+    def timeout(target):
+        assert target == label
+        raise subprocess.TimeoutExpired("launchctl", 30)
+
+    rig.replace = timeout
+    with pytest.raises(s.PhaseOwnershipLost):
+        with s.work_section(s.receiver, "research", rev):
+            with s.replay_point("review"):
+                clock[0] += 181
+                assert s.cycle(rig) == "WATCH_STALLED"
+                clock[0] += 121
+                with pytest.raises(ValueError, match="WATCH_UNVERIFIED"):
+                    s.cycle(rig)
+            pytest.fail("late worker entered a write")
+    assert s.cycle(rig) == "WAIT_RESTART_PROOF"
+
+
+@pytest.mark.parametrize(
+    "fault",
+    ["pause", "active", "changed_pid", "revoked", "other_slot", "uncertain", "demo", "resumed"],
+)
+def test_protected_restart_veto(rig, monkeypatch, fault):
+    clock, label, _ = _watch_setup(rig, monkeypatch, "test-slots")
+    marker = s.watch_paths(s.receiver, "test-slots")[1]
+    with s.work_section(s.receiver, "test-slots", rev, safe=lambda: fault != "active"):
+        with s.replay_point("enqueue"):
+            assert marker.exists() == (fault != "active")
+            clock[0] += 181
+            s.cycle(rig)
+            if fault == "pause":
+                (s.receiver / "PAUSE").touch()
+            if fault == "changed_pid":
+                rig.live[label] = "987654"
+            if fault == "revoked":
+                (s.directory / "enabled.json").unlink()
+            if fault in ("uncertain", "demo"):
+                with sqlite3.connect(s.receiver / "receiver/jobs.sqlite") as db:
+                    if fault == "uncertain":
+                        db.execute("update jobs set state='UNCERTAIN' where slot=1")
+                    else:
+                        db.execute("create table slot_plans_v1(state text)")
+                        db.execute("insert into slot_plans_v1 values ('STARTING')")
+            clock[0] += 121
+            if fault == "other_slot":
+                with (s.receiver / "receiver/slot-1.lock").open("ab") as slot:
+                    s.fcntl.flock(slot, s.fcntl.LOCK_EX)
+                    with pytest.raises(ValueError, match="WATCH_UNVERIFIED"):
+                        s.cycle(rig)
+            elif fault in ("uncertain", "demo"):
+                with pytest.raises(ValueError, match="OPEN_OR_UNCERTAIN|DEMO_UNFINISHED"):
+                    s.cycle(rig)
+            elif fault != "resumed":
+                s.cycle(rig)
+        assert not marker.exists()
+        if fault == "resumed":
+            s.cycle(rig)
+    assert rig.events[3:] == []
+
+
+def test_unlisted_write_and_stale_owner_never_allow_restart(rig, monkeypatch):
+    clock, _, _ = _watch_setup(rig, monkeypatch, "learning")
+    marker = s.watch_paths(s.receiver, "learning")[1]
+    with s.work_section(s.receiver, "learning", rev):
+        with pytest.raises(ValueError, match="UNSAFE_PHASE"):
+            with s.replay_point("handoff"):
+                pytest.fail()
+        with s.replay_point("admission_readback"):
+            stale = marker.read_bytes()
+    s.save(marker, stale)
+    clock[0] += 181
+    assert s.cycle(rig) == "WATCH_STALLED"
+    clock[0] += 120
+    with pytest.raises(ValueError, match="PHASE_OWNER_GONE"):
+        s.cycle(rig)
+    assert rig.events[3:] == []

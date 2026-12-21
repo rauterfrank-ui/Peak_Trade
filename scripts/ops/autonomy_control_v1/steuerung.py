@@ -13,6 +13,7 @@ import subprocess
 import tempfile
 import time
 from contextlib import closing, contextmanager
+from contextvars import ContextVar
 from datetime import datetime
 
 roles = ("test-slots", "learning", "research", "testnet", "delivery-check")
@@ -160,7 +161,7 @@ def validate(folder, revision, expected):
     return data
 
 
-def idle(*, allow_queued=False):
+def idle(*, allow_queued=False, held_demo=None):
     db = receiver / "receiver/jobs.sqlite"
     check(db.is_file() and db.resolve() == db, "JOURNAL")
     with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as c:
@@ -187,6 +188,10 @@ def idle(*, allow_queued=False):
                 "DEMO_UNFINISHED",
             )
     for p in (receiver / "receiver").glob("slot-*.lock"):
+        # Only the supervised pre-host scan owns this exact descriptor.
+        if held_demo is not None and p.name == "slot-3.lock":
+            check(file_id(p.stat()) == held_demo, "SLOT_LOCK_CHANGED")
+            continue
         with p.open("rb") as f:
             fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
@@ -196,30 +201,108 @@ def watch_paths(base, role):
     return base / (role + ".watch.lock"), base / (role + ".watch.json")
 
 
+# Only these operations can be retried from the authoritative journal or
+# immutable inputs. No host handoff, model update or execution is covered.
+REPLAY = {
+    "test-slots": {"sweep", "source", "enqueue"},
+    "learning": {"review", "admission_readback"},
+    "research": {"review", "admission_readback"},
+    "testnet": {"plan_scan", "queued_preflight"},
+}
+_section = ContextVar("scheduled_section", default=None)
+
+
+def file_id(stat):
+    return [stat.st_dev, stat.st_ino]
+
+
+def pulse(role, revision, **extra):
+    return dict(
+        pid=os.getpid(),
+        role=role,
+        revision=revision,
+        at=time.time(),
+        tick=os.urandom(16).hex(),
+        **extra,
+    )
+
+
 @contextmanager
 def work_section(base, role, revision, *, safe=lambda: True):
-    """Only between sections may the controller replace an unresponsive worker."""
+    """Keep the worker lock even while a narrower retryable phase is advertised."""
     from src.ops.nonlive_write_paths_v1 import require_nonlive_write_paths_v1
 
     lock, marker = watch_paths(base, role)
-    require_nonlive_write_paths_v1(lock, marker)
+    fence = base / (role + ".phase.lock")
+    require_nonlive_write_paths_v1(lock, marker, fence)
     with lock.open("ab") as handle:
         fcntl.flock(handle, fcntl.LOCK_EX)
         check(os.path.samestat(os.fstat(handle.fileno()), lock.stat()), "WATCH_LOCK")
-        # No stale idle permit survives a write or an interrupted poll.
         marker.unlink(missing_ok=True)
-        yield
+        token = _section.set((base, role, revision, safe, fence, marker))
+        try:
+            yield
+        finally:
+            _section.reset(token)
         if safe():
-            dump(
-                marker,
-                dict(
-                    pid=os.getpid(),
-                    role=role,
-                    revision=revision,
-                    at=time.time(),
-                    tick=os.urandom(16).hex(),
-                ),
-            )
+            dump(marker, pulse(role, revision))
+
+
+class PhaseOwnershipLost(BaseException):
+    """Stop the worker even if its poll loop handles Exception and SystemExit."""
+
+
+@contextmanager
+def replay_point(phase, *, demo_lock=None):
+    state = _section.get()
+    if state is None:
+        yield
+        return
+    base, role, revision, safe, fence, marker = state
+    check(phase in REPLAY[role], "UNSAFE_PHASE")
+    if not safe():
+        yield
+        return
+    extra = {"owner": file_id(watch_paths(base, role)[0].stat())}
+    if role == "testnet":
+        path = base / "receiver/slot-3.lock"
+        check(
+            demo_lock is not None
+            and path.resolve() == path
+            and os.path.samestat(os.fstat(demo_lock.fileno()), path.stat()),
+            "SLOT_LOCK_CHANGED",
+        )
+        fcntl.flock(demo_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        extra["demo_lock"] = file_id(path.stat())
+    with fence.open("ab") as handle:
+        identity = file_id(os.fstat(handle.fileno()))
+        check(identity == file_id(fence.stat()) and not os.path.lexists(marker), "PHASE_CONFLICT")
+        record = pulse(role, revision, phase=phase, fence=identity, **extra)
+        try:
+            dump(marker, record)
+            yield
+        finally:
+            # Never proceed to a write while the supervisor is making its
+            # decision. A changed permit must not be swallowed by a poll retry.
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX)
+                check(
+                    identity == file_id(fence.stat()) and json.loads(private(marker)) == record,
+                    "PHASE_CHANGED",
+                )
+                marker.unlink()
+            except Exception as exc:
+                raise PhaseOwnershipLost("PHASE_OWNERSHIP_LOST") from exc
+
+
+def require_held(path, identity):
+    with path.open("rb") as f:
+        check(path.resolve() == path and file_id(os.fstat(f.fileno())) == identity, "PHASE_CHANGED")
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        raise ValueError("PHASE_OWNER_GONE")
 
 
 def last_output(role):
@@ -242,6 +325,10 @@ def watch_stall(manager, label, pid, row, plan, rev, current, persist):
     check(pid.isdigit() and int(pid) > 0, "WORKER_PID")
     raw = private(marker)
     pulse = json.loads(raw)
+    phase = pulse.get("phase")
+    if phase is not None:
+        check(phase in REPLAY[role], "UNSAFE_PHASE")
+        lock = receiver / (role + ".phase.lock")
     now = time.time()
     if (
         str(pulse["pid"]) != pid
@@ -254,7 +341,7 @@ def watch_stall(manager, label, pid, row, plan, rev, current, persist):
     if now - pulse["at"] < 180:
         row.pop("suspect", None)
         pending = row.get("replacing")
-        if pending and pending["pid"] != pid and pulse["at"] >= pending["at"]:
+        if phase is None and pending and pending["pid"] != pid and pulse["at"] >= pending["at"]:
             output = last_output(role)
             if output != pending["output"] and 0 <= now - output / 1e9 < 180:
                 row.pop("replacing")
@@ -275,8 +362,16 @@ def watch_stall(manager, label, pid, row, plan, rev, current, persist):
         if not marker.exists() or private(marker) != raw:
             row.pop("suspect", None)
             return
+        held_demo = None
+        if phase is not None:
+            check(file_id(os.fstat(handle.fileno())) == pulse["fence"], "PHASE_CHANGED")
+            require_held(watch_paths(receiver, role)[0], pulse["owner"])
+            if role == "testnet":
+                held_demo = pulse["demo_lock"]
+                path = receiver / "receiver/slot-3.lock"
+                require_held(path, held_demo)
         gated(plan, rev)
-        idle(allow_queued=True)
+        idle(allow_queued=True, held_demo=held_demo)
         check(manager.bound(label) and manager.listing().get(label) == pid, "WORKER_CHANGED")
         check(
             not paused()
@@ -300,6 +395,9 @@ def watch_stall(manager, label, pid, row, plan, rev, current, persist):
             and deployed() == current,
             "WORKER_CHANGED",
         )
+        if phase is not None:
+            # Even a timed-out launch request must fence the original poll.
+            dump(marker, dict(pulse, withdrawn=True))
         manager.replace(label)
 
 

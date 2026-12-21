@@ -1,5 +1,6 @@
 """Read-only GitHub polling. No remote arguments, approval tokens or archive imports."""
 
+from scripts.ops.autonomy_control_v1.steuerung import replay_point
 import argparse
 import json
 from pathlib import Path
@@ -105,7 +106,8 @@ def poll(journal, revision, host=None, workers=None):
 
 def _apply_poll(journal, revision, host, workers, response):
     # GitHub stays schedule-only. No remote parameter can request a local series.
-    activated = journal.sweep()
+    with replay_point("sweep"):
+        activated = journal.sweep()
     result = {}
     pool = getattr(workers, "workers", workers)
     pending = journal.pending_recovery(revision) if isinstance(pool, BackgroundSlots) else set()
@@ -129,11 +131,12 @@ def _apply_poll(journal, revision, host, workers, response):
                 "display_title" not in item and not (journal.root / "active-slots.json").exists(),
                 "SLOT_PLAN_TITLE",
             )
-        run = (
-            checked_run(listed.id, revision, five=True)
-            if five
-            else checked_run(listed.id, revision)
-        )
+        with replay_point("source"):
+            run = (
+                checked_run(listed.id, revision, five=True)
+                if five
+                else checked_run(listed.id, revision)
+            )
         require(listed == run, "RUN_CHANGED_DURING_POLL")
         if run.id in pending:
             pending.remove(run.id)
@@ -145,7 +148,8 @@ def _apply_poll(journal, revision, host, workers, response):
                 result[run.id] = recovered
             if expired:
                 continue
-        new = journal.enqueue(run, requested=requested_slots(journal, run) if five else None)
+        with replay_point("enqueue"):
+            new = journal.enqueue(run, requested=requested_slots(journal, run) if five else None)
         if workers is not None:
             result[run.id] = workers.schedule(journal, run, host)
         elif host is not None:
