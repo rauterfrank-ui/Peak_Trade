@@ -1974,7 +1974,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "86c68146432bd3e11b2f961e095cb56c86c8e0db6982796ec4103b64c5eb21ef"
+      "sha256": "ee52d04eadd5e1d995d6d903a146c0d18dee22790217ae8eccfd42f191f81356"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2474,7 +2474,7 @@
     {
       "path": "scripts/ops/autonomy_control_v1/steuerung.py",
       "before_sha256": null,
-      "sha256": "1b7a8321d500c2a502429b8784c4e70985ee29a70cc4c97c412d0c86f8d7e923"
+      "sha256": "6cadf0f0057ca8ac4af284c615456ee24e95374f6f24b10e6e5cb9ede9fe19ce"
     },
     {
       "path": "scripts/ops/aws_export_smoke.py",
@@ -3464,7 +3464,7 @@
     {
       "path": "scripts/ops/scheduled_test_slots_v1/testnet.py",
       "before_sha256": null,
-      "sha256": "88d400c538bae449b1c4633e5588cd8e195f275eaa88063f189a88093e768e1f"
+      "sha256": "7cd318a5efd7f0eef000aacade65aeeb874acce7c82d6c01ef0ae449ff785aea"
     },
     {
       "path": "scripts/ops/shadow_capital_history_v1.py",
@@ -9549,7 +9549,7 @@
     {
       "path": "tests/ops/test_five_slot_recovery_i43_v1.py",
       "before_sha256": null,
-      "sha256": "9cf466ed28a678ca4c47f508b8a1ceb743e5475486ac2c2a5204e1b8b872e10a"
+      "sha256": "6655969c33db8426a9ff2b8239a548f4859f4b008c5883ffeafb7782d836486d"
     },
     {
       "path": "tests/ops/test_five_slot_schedule_i42_v1.py",

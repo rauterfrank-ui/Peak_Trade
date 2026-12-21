@@ -597,3 +597,378 @@ def test_demo_clock_rejects_unproven_credit(env, registered, problem):
 
     reopen(guard)
     assert len(reopen().interruptions) == int(problem == "duplicate")
+
+
+_host_call = testnet._call
+
+
+@pytest.fixture
+def watched(registered, env, monkeypatch):
+    import os
+
+    control = testnet.controller
+    monkeypatch.setattr(control.Launch, "bound", lambda self, label: label == control.labels[3])
+    monkeypatch.setattr(
+        control.Launch, "listing", lambda self: {control.labels[3]: str(os.getpid())}
+    )
+    monkeypatch.setattr(control, "receiver", env.folder)
+    monkeypatch.setattr(control, "learning", env.folder.parent / "learning")
+    monkeypatch.setattr(control, "directory", env.folder / "autonomy-v1")
+    monkeypatch.setattr(control, "head", lambda: REV)
+    monkeypatch.setattr(control, "time", env.clock)
+    monkeypatch.setattr(testnet, "monotonic", env.clock.time)
+    control.directory.mkdir(mode=0o700)
+    package = env.folder / "release"
+    package.mkdir()
+    for name in control.names:
+        control.save(package / name, name.encode())
+    files = control.payload(package)
+    monkeypatch.setattr(control, "deployed", lambda: files)
+    control.dump(
+        control.directory / "enabled.json",
+        dict(
+            scope="LOCAL_SCHEDULED_TEST_SERVICES_V1",
+            expires=int(NOW + 20000),
+            releases={REV: dict(path=str(package), digest=control.fingerprint(files))},
+        ),
+    )
+    with control.work_section(env.folder, "testnet", REV):
+        yield registered
+
+
+def _offline_host():
+    """Run the original bounded loop in a separate process with no transport."""
+    import os
+    from pathlib import Path
+    import signal
+    import socket
+    import sys
+    from src.ops import nonlive_write_paths_v1 as boundary
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("OFFLINE_ONLY")
+
+    socket.socket.connect = forbidden
+    _, config, auth, home, now, attempt, phase = sys.argv
+    boundary._account_home = lambda: Path(home)
+    cfg = testnet._private(Path(config))
+    start = testnet.BtcDemoHostStartV1.from_record_v1(testnet._private(Path(auth)))
+    handle = bounded.bind_already_held_k1_venue_auth_session_v1(
+        api_key="fixture-key",
+        api_secret="fixture-secret",
+        passphrase="fixture-phrase",
+        execution_environment="TESTNET",
+    )
+    runtime = bounded.BtcDemoRuntimeV1(
+        config=cfg,
+        signing_handle=handle,
+        clock=lambda: float(now),
+        execution_integrity_backend=bounded.MockCurrentProductive29PIntegrityBackendV1(
+            origin_main=REV, head=REV, drift=""
+        ),
+    )
+
+    def stall():
+        os.kill(os.getpid(), signal.SIGSTOP)
+        raise AssertionError("Unexpected continuation")
+
+    def step():
+        if attempt == "0" and (
+            phase == "first"
+            or (
+                phase == "active"
+                and (Path(cfg["testnet_root"]) / "bounded-host-progress.json").exists()
+            )
+        ):
+            stall()
+        return dict(status="WAITING", attempt=attempt)
+
+    def sleep(_):
+        nonlocal now
+        if attempt == "1":
+            raise SystemExit(17)
+        if phase == "closing":
+            now = testnet.utc(runtime.registration.deadline_utc)
+
+    def finish():
+        if attempt == "0":
+            stall()
+        raise SystemExit(18)
+
+    try:
+        runtime.step_v1 = step
+        runtime.occupied_stream_ready_v1 = lambda: False
+        runtime.finish_v1 = finish
+        bounded.run_btc_demo_bounded_host_v1(
+            runtime=runtime, operator_start=start, clock=lambda: float(now), sleep=sleep
+        )
+    finally:
+        runtime.close()
+        bounded.release_k1_venue_auth_session_v1(handle)
+
+
+@pytest.mark.parametrize("phase", ["first", "active", "closing"])
+def test_hung_host_is_reaped_then_original_resumes(watched, env, monkeypatch, request, phase):
+    import os
+    import signal
+    import subprocess
+    import time
+    from types import SimpleNamespace
+    from src.ops import nonlive_write_paths_v1 as boundary
+
+    tick, folder, root, start, reg, reopen = watched
+    monkeypatch.delenv("PEAK_KILL_SWITCH_STATE_PATH", raising=False)
+    bounded.write_demo_gate_v1(testnet._private(folder / "prepared.json"), initialize=True)
+    children = []
+    began = env.clock.now + 1 if phase != "closing" else testnet.utc(reg.deadline_utc) + 1
+
+    def spawn(cmd, **options):
+        assert cmd[3] == "scripts.ops.run_btc_demo_bounded_host_v1"
+        assert testnet._read(folder / "prepared.json") == testnet._private(testnet.Path(cmd[5]))
+        assert asdict(start) == testnet._private(testnet.Path(cmd[-1]))
+        assert len(options["pass_fds"]) == 1
+        attempt = len(children)
+        if not attempt:
+            env.clock.now += 1
+        options["stderr"] = None
+        child = subprocess.Popen(
+            [
+                cmd[0],
+                "-B",
+                "-c",
+                "from tests.ops.test_five_slot_recovery_i43_v1 import _offline_host; _offline_host()",
+                cmd[5],
+                cmd[-1],
+                str(boundary._account_home()),
+                str(env.clock.now),
+                str(attempt),
+                phase,
+            ],
+            **options,
+        )
+        children.append(child)
+        wait = child.wait
+
+        def cleanup():
+            if child.poll() is None:
+                child.kill()
+                wait(timeout=5)
+
+        request.addfinalizer(cleanup)
+        if attempt:
+            return child
+        env.clock.now = began
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            pid, status = os.waitpid(child.pid, os.WNOHANG | os.WUNTRACED)
+            if pid:
+                if not os.WIFSTOPPED(status):
+                    child.returncode = os.waitstatus_to_exitcode(status)
+                    pytest.fail("child exited before stall")
+                assert os.WSTOPSIG(status) == signal.SIGSTOP
+                break
+            time.sleep(0.01)
+        else:
+            pytest.fail("No actual stop")
+
+        def advance(timeout=None):
+            if timeout is None:
+                return wait(timeout=5)
+            env.clock.now += timeout
+            if env.clock.now - began > 360:
+                cleanup()
+                pytest.fail(str(env.j.status()))
+            return wait(timeout=0.005)
+
+        child.wait = advance
+        return child
+
+    monkeypatch.setattr(
+        testnet,
+        "subprocess",
+        SimpleNamespace(
+            Popen=spawn,
+            DEVNULL=subprocess.DEVNULL,
+            PIPE=subprocess.PIPE,
+            TimeoutExpired=subprocess.TimeoutExpired,
+            CalledProcessError=subprocess.CalledProcessError,
+        ),
+    )
+    monkeypatch.setattr(testnet, "_call", _host_call)
+    result = tick()
+    assert result["status"] == "BLOCKED" and children[0].returncode == -signal.SIGKILL, result
+    assert result["reason"] == "HostReaped"
+    delay = 45 if phase == "closing" else 300
+    assert delay <= env.clock.now - began <= delay + 5
+    first = reopen()
+    exit_path = root / f"scheduled-recovery/exit-{len(first.interruptions)}.json"
+    if phase == "closing":
+        assert not exit_path.exists()
+    else:
+        assert testnet.utc(testnet.archive.read(exit_path)["at"]) == env.clock.now
+    env.clock.now += 1
+    assert tick()["status"] == "BLOCKED"
+    assert len(children) == 2
+    if phase == "closing":
+        assert children[1].returncode == 18
+    else:
+        assert children[1].returncode == 17
+        assert testnet._read(root / "bounded-host-progress.json")["result"]["attempt"] == "1"
+    resumed = reopen()
+    assert resumed.digest_v1() == first.digest_v1() == reg.digest_v1()
+    assert testnet.utc(resumed.deadline_utc) == testnet.utc(first.deadline_utc) + (
+        0 if phase == "closing" else 1
+    )
+    assert not (folder / "operator-start.json").exists()
+    c = testnet.controller
+    role = testnet._private(c.directory / "retries.json")[c.labels[3]]
+    assert len(role["attempts"]) == 1 and role["unresolved"]["number"] == env.run.id
+    assert env.j.plan(env.run)["state"] == "STARTING"
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "pulse",
+        "budget",
+        "stop",
+        "revoked",
+        "foreign_worker",
+        "limit",
+        "scope",
+        "package",
+        "transition",
+        "handoff",
+        "registration",
+        "terminal",
+        "released",
+        "late_pulse",
+        "late_stop",
+        "new_main",
+        "expired",
+    ],
+)
+def test_host_veto_keeps_custody(watched, env, monkeypatch, fault):
+    import fcntl
+    import subprocess
+    from types import SimpleNamespace
+    from contextlib import ExitStack
+
+    _, folder, root, start, reg, _ = watched
+    control = testnet.controller
+    row = env.j.plan(env.run)
+    retries = control.directory / "retries.json"
+    auth = folder / "copy.json"
+    write(auth, asdict(start))
+    args = ["--config", folder / "prepared.json", "--run", "--operator-start", auth]
+    progress = root / "bounded-host-progress.json"
+    budget = root / "testnet-state/budget-owner/owner"
+    if fault == "expired":
+        env.clock.now = testnet.utc(reg.deadline_utc) + 121
+    began = env.clock.now
+    seen = []
+
+    def change():
+        seen.append(fault)
+        if fault == "pulse":
+            write(progress, dict(status="WAITING"))
+        elif fault == "budget":
+            read = testnet.read_latest_budget_revision_read_only_v1
+            monkeypatch.setattr(
+                testnet,
+                "read_latest_budget_revision_read_only_v1",
+                lambda *a, **kw: dict(read(*a, **kw), digest="e" * 64),
+            )
+        elif fault == "stop":
+            (env.folder / "PAUSE").touch()
+        elif fault == "revoked":
+            (control.directory / "enabled.json").unlink()
+        elif fault == "foreign_worker":
+            monkeypatch.setattr(control.Launch, "listing", lambda self: {control.labels[3]: "0"})
+        elif fault == "limit":
+            control.dump(retries, {control.labels[3]: dict(attempts=[began] * 3)})
+        elif fault == "scope":
+            write(auth, {})
+        elif fault == "package":
+            control.save(env.folder / "release" / control.names[0], b"changed")
+        elif fault == "transition":
+            control.dump(control.directory / "transaction.json", dict(phase="HELD"))
+        elif fault == "handoff":
+            control.dump(
+                retries, {control.labels[3]: dict(attempts=[], unresolved={"number": 999})}
+            )
+        elif fault == "registration":
+            (budget / "reservations.sqlite3").unlink()
+        elif fault == "terminal":
+            write(progress, dict(status="CONFIRMED_NO_ENTRY"))
+        elif fault == "released":
+            writer.close()
+        elif fault in ("late_pulse", "late_stop", "new_main"):
+
+            def head():
+                if fault == "late_pulse":
+                    write(progress, dict(status="WAITING"))
+                if fault == "late_stop":
+                    (env.folder / "PAUSE").touch()
+                return REV if fault != "new_main" else "0" * 40
+
+            monkeypatch.setattr(control, "head", head)
+
+    def wait(timeout):
+        env.clock.now += timeout
+        elapsed = env.clock.now - began
+        if elapsed == 295:
+            change()
+        if elapsed >= 330:
+            return 0
+        raise subprocess.TimeoutExpired("offline", timeout)
+
+    def forbidden():
+        pytest.fail("A stall alone must never authorize termination")
+
+    with ExitStack() as stack:
+
+        def held(path):
+            handle = stack.enter_context(path.open("ab"))
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return handle
+
+        lock = held(env.j.root / "slot-3.lock")
+        held(root / "bounded-host.lock")
+        writer = held(budget / "writer.lock")
+        child = SimpleNamespace(wait=wait, poll=lambda: None, kill=forbidden)
+        assert testnet._wait_host(child, env.j, env.run, row, lock, args) == 0
+    assert seen == [fault]
+    assert (
+        not retries.exists() or "host_attempt" not in testnet._private(retries)[control.labels[3]]
+    )
+    assert env.j.plan(env.run) == row
+    assert not (root / "scheduled-recovery").exists()
+
+
+def test_host_watch_only_shortens_poll_for_confirmed_interruption(monkeypatch, capsys):
+    import sys
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    delays = []
+    results = iter(["CalledProcessError", "HostReaped", "HOST_WINDOW_ENDED"])
+    monkeypatch.setattr(testnet, "os", SimpleNamespace(umask=lambda _: None))
+    monkeypatch.setattr(
+        sys, "argv", ["testnet", "--approved-sha", REV, "--template", "offline", "--serve"]
+    )
+    monkeypatch.setattr(testnet.controller, "work_section", lambda *a: nullcontext())
+    monkeypatch.setattr(testnet, "Journal", lambda root: None)
+    monkeypatch.setattr(
+        testnet, "tick", lambda *a: {124: dict(status="BLOCKED", reason=next(results))}
+    )
+
+    def sleep(delay):
+        delays.append(delay)
+        if len(delays) == 3:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(testnet, "time", SimpleNamespace(sleep=sleep))
+    with pytest.raises(KeyboardInterrupt):
+        testnet.main()
+    assert delays == [60, 1, 60]

@@ -295,6 +295,63 @@ REPLAY = {
 _section = ContextVar("scheduled_section", default=None)
 
 
+def supervised_demo(base, revision):
+    state = _section.get()
+    return state is not None and state[:3] == (base, "testnet", revision) and base == receiver
+
+
+def host_plan(revision):
+    check(
+        not paused()
+        and directory.resolve() == directory
+        and directory.stat().st_uid == os.getuid()
+        and directory.stat().st_mode & 0o077 == 0,
+        "HOST_WATCH_DISABLED",
+    )
+    txn = directory / "transaction.json"
+    check(
+        not os.path.lexists(txn) or json.loads(private(txn))["phase"] == "ACCEPTED",
+        "HOST_TRANSITION",
+    )
+    plan = json.loads(private(directory / "enabled.json"))
+    item = permitted(plan, revision)
+    data = payload(Path(item["path"]))
+    check(
+        fingerprint(data) == item["digest"] and all(data[k] == v for k, v in deployed().items()),
+        "HOST_PACKAGE",
+    )
+    return plan
+
+
+@contextmanager
+def host_intervention(queue, run, row, plan):
+    """Serialize host recovery with controller actions and share the role budget."""
+    check(supervised_demo(queue.root.parent, run.sha), "HOST_WATCH_DISABLED")
+    with (directory / "controller.lock").open("ab") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        gated(plan, run.sha)
+        manager = Launch()
+        check(
+            manager.bound(labels[3]) and manager.listing().get(labels[3]) == str(os.getpid()),
+            "WORKER_CHANGED",
+        )
+        check(host_plan(run.sha) == plan, "HOST_PLAN_CHANGED")
+        with closing(sqlite3.connect(queue.db.as_uri() + "?mode=ro", uri=True)) as db:
+            db.row_factory = sqlite3.Row
+            db.execute("BEGIN")
+            proof = match_handoff(db, handoff_id(run, row), run.sha)
+        path = directory / "retries.json"
+        retries = json.loads(private(path)) if path.exists() else {}
+        now = time.time()
+        role = retries.setdefault(labels[3], dict(since=now, attempts=[]))
+        attempts = [v for v in role["attempts"] if now - v < 3600]
+        check(len(attempts) < 3, "RESTART_LIMIT")
+        check(role.setdefault("unresolved", proof) == proof, "HANDOFF_CHANGED")
+        role["attempts"] = [*attempts, now]
+        role["host_attempt"] = now
+        yield lambda: dump(path, retries)
+
+
 def file_id(stat):
     return [stat.st_dev, stat.st_ino]
 
