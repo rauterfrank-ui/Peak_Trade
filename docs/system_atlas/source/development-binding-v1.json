@@ -1974,7 +1974,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "cce41d4f7356fcd4b9718e5167fa1aaf2f83d3938c5f9293b374940180e894ec"
+      "sha256": "c806bece8c1216cb7cac79f8a754e11b3b8ee1f9cd61aa7f80206fce95b30dd8"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2459,7 +2459,7 @@
     {
       "path": "scripts/ops/admit_scheduled_learning_v1.py",
       "before_sha256": null,
-      "sha256": "575493b8351ed8f654e735a59c94e30ae89c7c955447a5486bc3b1141bcdc450"
+      "sha256": "95960fcfce1708c6b85013fc2e7ae5a99ff194ac41e37d8277fe9a95fe30fa19"
     },
     {
       "path": "scripts/ops/admit_slot_economics_v1.py",
@@ -2474,7 +2474,7 @@
     {
       "path": "scripts/ops/autonomy_control_v1/steuerung.py",
       "before_sha256": null,
-      "sha256": "fa12178bed4d963af3aa27bbddd898ab1c158a4654955e2fd2b0ab47ecc481ab"
+      "sha256": "f15990ef827f933e849eda010858f2a261cd3886a8ac6f85193abf44b856cc3f"
     },
     {
       "path": "scripts/ops/aws_export_smoke.py",
@@ -3399,7 +3399,7 @@
     {
       "path": "scripts/ops/scheduled_test_slots_v1/__main__.py",
       "before_sha256": null,
-      "sha256": "8fa2e5e06c608216f63483542e4db6ea200d7c5a7fa39ad42d2d426592a17426"
+      "sha256": "b587cac22b9c7ba4355b68a090bb9b04c1bf351e86344f2c453b2dbb18cfc7dc"
     },
     {
       "path": "scripts/ops/scheduled_test_slots_v1/host.py",
@@ -3464,7 +3464,7 @@
     {
       "path": "scripts/ops/scheduled_test_slots_v1/testnet.py",
       "before_sha256": null,
-      "sha256": "3af7a555c1bb85e722cacf058df3518eed8af62b201ee1a328a335c1bfd66712"
+      "sha256": "d64bf6f671e7f665ffa4c5b8ef4ae7b1363b8943647303a479f4a8b363f7e847"
     },
     {
       "path": "scripts/ops/shadow_capital_history_v1.py",
@@ -8639,7 +8639,7 @@
     {
       "path": "tests/ops/test_autonomy_control_v1.py",
       "before_sha256": null,
-      "sha256": "92bfe193cd61f957d0e5083359f11ad2830b62a0af54eb3936ac8fa57cb50cf4"
+      "sha256": "97ce183fee984503f3feeb879be8426712d657ef122c08d4a693dfd81651bf8f"
     },
     {
       "path": "tests/ops/test_aws_export_smoke_contract.py",

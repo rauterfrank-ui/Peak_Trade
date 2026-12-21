@@ -85,6 +85,25 @@ def poll(journal, revision, host=None, workers=None):
     response = github(
         f"actions/workflows/{WORKFLOW_ID}/runs?event=schedule&branch=main&status=success&per_page=100"
     )
+    pool = getattr(workers, "workers", workers)
+    if (
+        isinstance(pool, BackgroundSlots)
+        and journal.root == manual.BASE / "receiver"
+        and host is None
+    ):
+        from scripts.ops.autonomy_control_v1.steuerung import work_section
+
+        with work_section(
+            manual.BASE,
+            "test-slots",
+            revision,
+            safe=lambda: all(f.done() for f in pool.active.values()),
+        ):
+            return _apply_poll(journal, revision, host, workers, response)
+    return _apply_poll(journal, revision, host, workers, response)
+
+
+def _apply_poll(journal, revision, host, workers, response):
     # GitHub stays schedule-only. No remote parameter can request a local series.
     activated = journal.sweep()
     result = {}

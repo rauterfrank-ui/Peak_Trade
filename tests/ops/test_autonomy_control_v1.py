@@ -335,3 +335,249 @@ def test_processing_requires_positive_readback(rig, monkeypatch):
 )
 def test_processing_outcomes(rig, status, expected):
     assert s.outcome({"1": [status]}, True) == expected
+
+
+def _watch_setup(rig, monkeypatch, role):
+    s.cycle(rig)
+    s.cycle(rig)
+    label = s.labels[s.roles.index(role)]
+    rig.live[label] = str(s.os.getpid())
+    rig.bound = lambda label: True
+    rig.replace = lambda label: rig.events.append(("replace", label))
+    clock = [10000]
+    monkeypatch.setattr(s.time, "time", lambda: clock[0])
+    output = {
+        "test-slots": s.receiver / "status.json",
+        "testnet": s.receiver / "log/slot3.log",
+    }.get(role, s.learning / "log" / (role + ".log"))
+    output.parent.mkdir(exist_ok=True)
+    output.write_text("{}\n")
+    s.os.utime(output, (10000, 10000))
+    with s.work_section(s.receiver, role, rev):
+        pass
+    return clock, label, output
+
+
+@pytest.mark.parametrize("role", s.roles[:4])
+def test_watchdog_needs_stale_output_same_process_and_new_proof(rig, monkeypatch, role):
+    clock, label, output = _watch_setup(rig, monkeypatch, role)
+    for elapsed, expected in [
+        (0, "RECEIVER_OK"),
+        (61, "RECEIVER_OK"),
+        (181, "WATCH_STALLED"),
+        (300, "WATCH_STALLED"),
+        (600, "WAIT_RESTART_PROOF"),
+    ]:
+        clock[0] = 10000 + elapsed
+        assert s.cycle(rig) == expected
+    assert rig.events[3:] == [("replace", label)]
+    rig.live[label] = "987654"
+    assert s.cycle(rig) == "WAIT_RESTART_PROOF"
+    marker = s.watch_paths(s.receiver, role)[1]
+    pulse = json.loads(marker.read_bytes())
+    pulse.update(pid=987654, at=clock[0])
+    s.dump(marker, pulse)
+    assert s.cycle(rig) == "WAIT_RESTART_PROOF"
+    s.os.utime(output, (clock[0], clock[0]))
+    assert s.cycle(rig) == "RECEIVER_OK"
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "recovered",
+        "output",
+        "pid",
+        "pause",
+        "gate",
+        "changed",
+        "uncertain",
+        "demo",
+        "active",
+        "lock",
+        "missing",
+        "limit",
+        "revoked_late",
+    ],
+)
+def test_stall_veto(rig, monkeypatch, fault):
+    role = "research"
+    clock, label, output = _watch_setup(rig, monkeypatch, role)
+    clock[0] += 180
+    assert s.cycle(rig) == "WATCH_STALLED"
+    clock[0] += 120
+    marker = s.watch_paths(s.receiver, role)[1]
+    gate = s.directory / "enabled.json"
+    if fault == "recovered":
+        with s.work_section(s.receiver, role, rev):
+            pass
+    if fault == "output":
+        s.os.utime(output, (clock[0], clock[0]))
+    if fault == "pid":
+        rig.live[label] = "99999"
+    if fault == "pause":
+        (s.learning / "PAUSE").touch()
+    if fault == "gate":
+        gate.unlink()
+    if fault == "revoked_late":
+        rig.bound = lambda label: gate.unlink() is None
+    if fault == "changed":
+        rig.bound = lambda label: False
+    if fault in ("uncertain", "demo"):
+        with sqlite3.connect(s.receiver / "receiver/jobs.sqlite") as db:
+            if fault == "uncertain":
+                db.execute("update jobs set state='UNCERTAIN' where slot=1")
+            else:
+                db.execute("create table slot_plans_v1(state text)")
+                db.execute("insert into slot_plans_v1 values ('STARTING')")
+    if fault == "active":
+        with s.work_section(s.receiver, role, rev, safe=lambda: False):
+            assert not marker.exists()
+            s.cycle(rig)
+        assert not marker.exists()
+    if fault == "lock":
+        with s.watch_paths(s.receiver, role)[0].open("rb") as handle:
+            s.fcntl.flock(handle, s.fcntl.LOCK_EX)
+            with pytest.raises(ValueError, match="WATCH_UNVERIFIED"):
+                s.cycle(rig)
+        assert rig.events[3:] == []
+        return
+    if fault == "missing":
+        marker.unlink()
+    if fault == "limit":
+        path = s.directory / "retries.json"
+        state = json.loads(path.read_bytes())
+        state[label]["attempts"] = [9600, 9800, 9950]
+        s.dump(path, state)
+    if fault in ("changed", "uncertain", "demo", "limit", "revoked_late"):
+        with pytest.raises(
+            ValueError,
+            match={
+                "changed": "WORKER_CHANGED",
+                "uncertain": "OPEN_OR_UNCERTAIN",
+                "demo": "DEMO_UNFINISHED",
+                "limit": "RESTART_LIMIT",
+                "revoked_late": "WATCH_UNVERIFIED",
+            }[fault],
+        ):
+            s.cycle(rig)
+    else:
+        s.cycle(rig)
+    assert rig.events[3:] == []
+
+
+def test_stopped_research_process_recovers_pending_input(rig, monkeypatch):
+    import signal
+    import time
+    from types import SimpleNamespace
+    from contextlib import ExitStack
+
+    s.cycle(rig)
+    s.cycle(rig)
+    label = s.labels[2]
+    base = s.receiver
+    output = s.learning / "log/research.log"
+    output.parent.mkdir()
+    child_code = """
+import sys,sqlite3,time,os
+from pathlib import Path
+from scripts.ops import admit_scheduled_learning_v1 as a
+from scripts.ops.autonomy_control_v1 import steuerung
+from types import SimpleNamespace
+stamp=int(sys.argv[3])
+steuerung.time=SimpleNamespace(time=lambda:stamp)
+a.BASE=Path(sys.argv[1])
+a._require_current_receiver=lambda rev:None
+a.review.prepare=lambda *args:dict(available_run_ids=[124])
+def consume(*args,**kwargs):
+    with sqlite3.connect(a.BASE/'probe.sqlite') as db:
+        db.execute('insert into results select id from inputs')
+        db.execute('delete from inputs')
+    return {}
+a._series=consume
+a.poll(sys.argv[2],research=True,supervised=True)
+print(os.getpid(),flush=True)
+os.utime(1,(stamp,stamp))
+time.sleep(60)
+"""
+    with sqlite3.connect(base / "probe.sqlite") as db, ExitStack() as stack:
+        db.execute("create table inputs(id integer)")
+        db.execute("create table results(id integer)")
+        children = []
+
+        def start():
+            child = subprocess.Popen(
+                [
+                    "./scripts/pt",
+                    "-B",
+                    "-c",
+                    child_code,
+                    str(base),
+                    rev,
+                    "10301" if children else "10000",
+                ],
+                stdout=stack.enter_context(output.open("a")),
+            )
+            stack.callback(child.wait, timeout=10)
+            stack.callback(child.kill)
+            children.append(child)
+            rig.live[label] = str(child.pid)
+
+        def ready():
+            until = time.monotonic() + 15
+            while (
+                str(children[-1].pid) not in output.read_text().splitlines()
+                or output.stat().st_mtime > 10301
+            ):
+                assert children[-1].poll() is None and time.monotonic() < until
+                time.sleep(0.02)
+
+        start()
+        ready()
+        first = children[0]
+        first.send_signal(signal.SIGSTOP)
+        assert s.os.WIFSTOPPED(s.os.waitpid(first.pid, s.os.WUNTRACED)[1])
+        db.execute("insert into inputs values(73)")
+        db.commit()
+        now = 10000
+        clock = [now + 181]
+        monkeypatch.setattr(s, "time", SimpleNamespace(time=lambda: clock[0]))
+        rig.bound = lambda l: l == label
+
+        def adapter(*args):
+            assert args == ("launchctl", "kickstart", "-k", "-p", s.domain + "/" + label)
+            first.kill()
+            first.wait(timeout=10)
+            start()
+
+        monkeypatch.setattr(s, "command", adapter)
+        rig.replace = s.Launch().replace
+        assert s.cycle(rig) == "WATCH_STALLED"
+        clock[0] = now + 301
+        assert s.cycle(rig) == "WAIT_RESTART_PROOF"
+        ready()
+        assert len(children) == 2 and children[1].pid != first.pid
+        assert db.execute("select * from results").fetchall() == [(73,)]
+        assert db.execute("select * from inputs").fetchall() == []
+        clock[0] = now + 302
+        assert s.cycle(rig) == "RECEIVER_OK"
+        assert s.cycle(rig) == "RECEIVER_OK"
+        assert len(children) == 2
+
+
+def test_queue_does_not_authorize_switch_but_can_resume(rig, monkeypatch):
+    clock, label, _ = _watch_setup(rig, monkeypatch, "test-slots")
+    with sqlite3.connect(s.receiver / "receiver/jobs.sqlite") as db:
+        db.execute("update jobs set state='QUEUED' where slot=1")
+        db.execute("create table slot_plans_v1(state text)")
+        db.execute("insert into slot_plans_v1 values ('QUEUED')")
+    with pytest.raises(ValueError, match="OPEN_OR_UNCERTAIN"):
+        s.idle()
+    clock[0] += 181
+    assert s.cycle(rig) == "WATCH_STALLED"
+    clock[0] += 121
+    assert s.cycle(rig) == "WAIT_RESTART_PROOF"
+    assert rig.events[3:] == [("replace", label)]
+    with sqlite3.connect(s.receiver / "receiver/jobs.sqlite") as db:
+        assert db.execute("select state from slot_plans_v1").fetchone() == ("QUEUED",)
+        assert db.execute("select state from jobs where slot=1").fetchone() == ("QUEUED",)

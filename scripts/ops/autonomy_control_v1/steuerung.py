@@ -12,7 +12,7 @@ import sqlite3
 import subprocess
 import tempfile
 import time
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import datetime
 
 roles = ("test-slots", "learning", "research", "testnet", "delivery-check")
@@ -160,7 +160,7 @@ def validate(folder, revision, expected):
     return data
 
 
-def idle():
+def idle(*, allow_queued=False):
     db = receiver / "receiver/jobs.sqlite"
     check(db.is_file() and db.resolve() == db, "JOURNAL")
     with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as c:
@@ -171,21 +171,136 @@ def idle():
             check(
                 slot in TERMINAL
                 and (
-                    state in TERMINAL[slot]
+                    (allow_queued and state == "QUEUED")
+                    or state in TERMINAL[slot]
                     or state in ("NOT_REQUESTED", "RETURNED", "RECONCILED", "BLOCKED", "EXPIRED")
                 ),
                 "OPEN_OR_UNCERTAIN",
             )
         if c.execute("select 1 from sqlite_master where name='slot_plans_v1'").fetchone():
             check(
-                not c.execute(
-                    "select 1 from slot_plans_v1 where state not in ('NOT_REQUESTED','RETURNED','EXPIRED') limit 1"
-                ).fetchone(),
+                all(
+                    state in ("NOT_REQUESTED", "RETURNED", "EXPIRED")
+                    or (allow_queued and state == "QUEUED")
+                    for (state,) in c.execute("select state from slot_plans_v1")
+                ),
                 "DEMO_UNFINISHED",
             )
     for p in (receiver / "receiver").glob("slot-*.lock"):
         with p.open("rb") as f:
             fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def watch_paths(base, role):
+    check(role in roles[:4], "WATCH_ROLE")
+    return base / (role + ".watch.lock"), base / (role + ".watch.json")
+
+
+@contextmanager
+def work_section(base, role, revision, *, safe=lambda: True):
+    """Only between sections may the controller replace an unresponsive worker."""
+    from src.ops.nonlive_write_paths_v1 import require_nonlive_write_paths_v1
+
+    lock, marker = watch_paths(base, role)
+    require_nonlive_write_paths_v1(lock, marker)
+    with lock.open("ab") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        check(os.path.samestat(os.fstat(handle.fileno()), lock.stat()), "WATCH_LOCK")
+        # No stale idle permit survives a write or an interrupted poll.
+        marker.unlink(missing_ok=True)
+        yield
+        if safe():
+            dump(
+                marker,
+                dict(
+                    pid=os.getpid(),
+                    role=role,
+                    revision=revision,
+                    at=time.time(),
+                    tick=os.urandom(16).hex(),
+                ),
+            )
+
+
+def last_output(role):
+    if role == "test-slots":
+        path = receiver / "status.json"
+    elif role == "testnet":
+        path = receiver / "log/slot3.log"
+    else:
+        path = learning / "log" / (role + ".log")
+    check(path.resolve() == path and path.is_file(), "WATCH_OUTPUT")
+    return path.stat().st_mtime_ns
+
+
+def watch_stall(manager, label, pid, row, plan, rev, current, persist):
+    role = roles[labels.index(label)]
+    lock, marker = watch_paths(receiver, role)
+    if not marker.exists():
+        row.pop("suspect", None)
+        return
+    check(pid.isdigit() and int(pid) > 0, "WORKER_PID")
+    raw = private(marker)
+    pulse = json.loads(raw)
+    now = time.time()
+    if (
+        str(pulse["pid"]) != pid
+        or pulse["revision"] != rev
+        or pulse["role"] != role
+        or not 0 <= now - pulse["at"]
+    ):
+        row.pop("suspect", None)
+        return
+    if now - pulse["at"] < 180:
+        row.pop("suspect", None)
+        pending = row.get("replacing")
+        if pending and pending["pid"] != pid and pulse["at"] >= pending["at"]:
+            output = last_output(role)
+            if output != pending["output"] and 0 <= now - output / 1e9 < 180:
+                row.pop("replacing")
+        return
+    output = last_output(role)
+    if now - output / 1e9 < 180:
+        row.pop("suspect", None)
+        return
+    seen = row.get("suspect", {})
+    if seen.get("digest") != sha(raw) or seen.get("output") != output or now < seen["at"]:
+        row["suspect"] = dict(digest=sha(raw), output=output, at=now)
+        return
+    if now - seen["at"] < 120:
+        return
+    check(len(row["attempts"]) < 3, "RESTART_LIMIT")
+    with lock.open("rb") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if not marker.exists() or private(marker) != raw:
+            row.pop("suspect", None)
+            return
+        gated(plan, rev)
+        idle(allow_queued=True)
+        check(manager.bound(label) and manager.listing().get(label) == pid, "WORKER_CHANGED")
+        check(
+            not paused()
+            and deployed() == current
+            and private(marker) == raw
+            and os.path.samestat(os.fstat(handle.fileno()), lock.stat()),
+            "BINDING_CHANGED",
+        )
+        row["attempts"].append(now)
+        row["replacing"] = dict(pid=pid, at=now, output=output)
+        row.pop("suspect", None)
+        persist()
+        # Launch by loaded label only. Hold the lock until launchd returns.
+        check(
+            manager.listing().get(label) == pid
+            and last_output(role) == output
+            and not paused()
+            and json.loads(private(directory / "enabled.json")) == plan
+            and permitted(plan, rev)
+            and private(marker) == raw
+            and deployed() == current,
+            "WORKER_CHANGED",
+        )
+        manager.replace(label)
 
 
 class Launch:
@@ -235,20 +350,24 @@ class Launch:
         check(self.listing().get(label) == "-", "NOT_EXITED")
         command("launchctl", "kickstart", domain + "/" + label)
 
+    def replace(self, label):
+        command("launchctl", "kickstart", "-k", "-p", domain + "/" + label)
+
+    def bound(self, label):
+        cfg = plistlib.loads(private(agents / (label + ".plist")))
+        info = command("launchctl", "print", domain + "/" + label)
+        return (
+            "\targuments = {\n"
+            + "".join("\t\t" + arg + "\n" for arg in cfg["ProgramArguments"])
+            + "\t}\n"
+        ) in info
+
     def health(self, rev):
         listing = self.listing()
-        if len(listing) != len(labels) or not all(listing[x].isdigit() for x in labels[:4]):
+        if len(listing) != len(labels) or not all(
+            listing[x].isdigit() and self.bound(x) for x in labels[:4]
+        ):
             return False
-        for label in labels[:4]:
-            cfg = plistlib.loads(private(agents / (label + ".plist")))
-            info = command("launchctl", "print", domain + "/" + label)
-            if (
-                "\targuments = {\n"
-                + "".join("\t\t" + arg + "\n" for arg in cfg["ProgramArguments"])
-                + "\t}\n"
-                not in info
-            ):
-                return False
         status = json.loads((receiver / "status.json").read_bytes())
         self.processing = processing_status(rev)
         return (
@@ -488,7 +607,31 @@ def cycle(manager):
             row["attempts"] = [x for x in row["attempts"] if now - x < 3600]
             if listing[label] != "-":
                 row["since"] = now
+                try:
+                    watch_stall(
+                        manager,
+                        label,
+                        listing[label],
+                        row,
+                        plan,
+                        rev,
+                        current,
+                        lambda: dump(retries, old),
+                    )
+                except (
+                    ValueError,
+                    OSError,
+                    subprocess.SubprocessError,
+                    KeyError,
+                    TypeError,
+                ) as error:
+                    failures.append(
+                        str(error)
+                        if type(error) is ValueError and re.fullmatch("[A-Z_]+", str(error))
+                        else "WATCH_UNVERIFIED"
+                    )
                 continue
+            row.pop("suspect", None)
             if now - row["since"] < 120:
                 continue
             if len(row["attempts"]) >= 3:
@@ -507,6 +650,10 @@ def cycle(manager):
         dump(retries, old)
         if failures:
             raise ValueError(failures[0])
+        if any(old[l].get("replacing") for l in labels[:4]):
+            return "WAIT_RESTART_PROOF"
+        if any(old[l].get("suspect") for l in labels[:4]):
+            return "WATCH_STALLED"
         return readiness(manager, rev, "RECEIVER_OK")
     check(item["from"] == fingerprint(current), "UNKNOWN_PREDECESSOR")
     check(validate(folder, rev, item["digest"]) == data, "PACKAGE_RACE")

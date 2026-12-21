@@ -619,7 +619,13 @@ def main():
     queue = Journal(manual.BASE / "receiver")
     while True:
         try:
-            result = tick(queue, args.approved_sha, args.template)
+            if args.serve:
+                from scripts.ops.autonomy_control_v1.steuerung import work_section
+
+                with work_section(manual.BASE, "testnet", args.approved_sha):
+                    result = tick(queue, args.approved_sha, args.template)
+            else:
+                result = tick(queue, args.approved_sha, args.template)
         except Exception as exc:
             result = dict(status="BLOCKED", reason=host.reason(exc))
         print(encode(result), flush=True)

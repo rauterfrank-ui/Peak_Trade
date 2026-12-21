@@ -937,9 +937,21 @@ def _completed_reviews(revision, run_id, completed, progress):
         return slots
 
 
-def poll(revision, *, completed=None, research=False, progress=None):
+def poll(revision, *, completed=None, research=False, progress=None, supervised=False):
     _require_current_receiver(revision)
     ids = review.prepare(BASE, revision, APPROVAL)["available_run_ids"]
+    from scripts.ops.autonomy_control_v1.steuerung import work_section
+
+    guard = (
+        work_section(BASE, "research" if research else "learning", revision)
+        if supervised
+        else nullcontext()
+    )
+    with guard:
+        return _consume_runs(revision, ids, completed, research, progress)
+
+
+def _consume_runs(revision, ids, completed, research, progress):
     results = {}
     proofs = _proofs(completed) if research and completed is not None else {}
     for run_id in reversed(ids):
@@ -990,7 +1002,11 @@ def main():
     while True:
         try:
             report = poll(
-                args.approved_sha, completed=completed, research=args.research, progress=progress
+                args.approved_sha,
+                completed=completed,
+                research=args.research,
+                progress=progress,
+                supervised=args.serve,
             )
         except Exception as exc:
             report = dict(status="BLOCKED", reason=host.reason(exc))
