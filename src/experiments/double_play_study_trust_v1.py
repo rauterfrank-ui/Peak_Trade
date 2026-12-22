@@ -76,13 +76,24 @@ class VerifiedDirectory(Directory):
         check(self.unwrap(group, key, packet) == value, "SIGNER")
         return packet
 
-    def get(self, group, key, optional=False):
+    def get(self, group, key, optional=False, *, max_bytes=None):
         check(group in ROLE and pin(key), "ADDRESS")
         folder = self.inbox if group == "inbox" else self.owner / group
         file = folder / (key + ".json")
         if optional and not file.exists():
             return None
-        return self.unwrap(group, key, json.loads(raw(file)))
+        from src.experiments.double_play_study_market_v2 import decode
+        from src.experiments.double_play_comparison_lock_v1 import encode
+
+        if max_bytes is not None:
+            check(file.stat().st_size <= max_bytes, "ORIGINAL_PACKET_BYTES")
+        data = raw(file)
+        if max_bytes is not None:
+            check(len(data) <= max_bytes, "ORIGINAL_PACKET_BYTES")
+        packet = decode(data)
+        if group == "originals":
+            check(data == encode(packet), "ORIGINAL_ENCODING")
+        return self.unwrap(group, key, packet)
 
     def feed(self, task, context):
         return self.get("inbox", task["head"], optional=True)

@@ -172,6 +172,13 @@ class Bridge:
                 peer.check(time.monotonic() < end, "FRAME_TIMEOUT")
                 if frame is not None:
                     peer.check(frame["request"] == payload, "FRAME")
+                    if "originals" in self.c.p:
+                        row = study.originals.row_for(
+                            self.c.directory, self.c.key, head, "frame", self.c.p
+                        )
+                        peer.check(
+                            row["data"] == dict(ref=ref, model=frame["model"]), "FRAME_ORIGINAL"
+                        )
                     return frame["model"]
                 wait(min(0.002, max(0, end - time.monotonic())))
 
@@ -233,6 +240,21 @@ class Bridge:
             target = self.folder / "signatures" if kind == "producer" else folder
             name = address if kind == "producer" else key
             if (target / (name + ".json")).exists():
+                if "originals" in self.c.p:
+                    original = "frame" if kind == "producer" else kind
+                    row = study.originals.row_for(d, self.c.key, head, original, self.c.p)
+                    if kind == "frame":
+                        peer.check(
+                            d.get(group, key) == dict(request=value, model=row["data"]["model"])
+                            and row["data"]["ref"] == value["ref"],
+                            "FRAME_ORIGINAL",
+                        )
+                    elif kind in ("selection", "shadow"):
+                        current = d.get(group, key)
+                        peer.check(
+                            read(current, current["sha256"])["data"] == row["data"],
+                            "ORIGINAL_CHANGED",
+                        )
                 if kind in ("selection", "shadow"):
                     ticket = digest([self.c.key, "RECEIVE", head])
                     if not (self.folder / "RECEIVE" / (ticket + ".json")).exists():
@@ -300,7 +322,7 @@ class Bridge:
             ),
             "REQUEST",
         )
-        if getattr(self, "_previous", None) == key:
+        if "originals" not in self.c.p and getattr(self, "_previous", None) == key:
             current = self.c.directory.get(*self._target, optional=True)
             if current is not None:
                 peer.check(current == self._receipt, "RECEIPT_CHANGED")

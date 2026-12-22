@@ -11,6 +11,7 @@ import re
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qs
 from src.experiments.double_play_comparison_lock_v1 import digest
+from src.experiments import double_play_study_market_v2 as ranked
 from src.experiments.double_play_independent_effect_v1 import ns
 from src.ops.productive_futures_accounting_runtime_binding_v1.models_v1 import ContractMetadataV1
 
@@ -24,6 +25,13 @@ ROUTES = {
     "funding-history": "public/funding-rate-history",
     "mark-candles": "market/history-mark-price-candles",
 }
+
+
+FULL_ROUTES = (*ROUTES, "adv", "trade-candles", "open-interest", "ticker", "index", "usdc-index")
+
+
+def routes(ref):
+    return FULL_ROUTES if ref.get("schema") == ranked.VERSION else ROUTES
 
 
 def check(ok, why):
@@ -47,9 +55,11 @@ def raw(path):
 
 
 def _utc(text):
-    time = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    match = re.fullmatch(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?(?:Z|\+00:00)", text)
+    check(match is not None, "UTC")
+    time = datetime.fromisoformat(match[1] + "+00:00")
     delta = time - datetime(1970, 1, 1, tzinfo=timezone.utc)
-    return ((delta.days * 86400 + delta.seconds) * 10**6 + delta.microseconds) * 1000
+    return (delta.days * 86400 + delta.seconds) * 10**9 + int((match[2] or "").ljust(9, "0"))
 
 
 def _paths(receiver, session, capture):
@@ -85,12 +95,17 @@ def _previous(receiver, session, capture, proof):
 def reference(receiver, session, capture, *, funding=None):
     """For the independent archive owner. A reference does not grant permission."""
     profile, folder = _paths(receiver, session, capture)
+    config = raw(profile)
     ref = dict(
         session=session,
         capture=capture,
-        profile=sha256(raw(profile)).hexdigest(),
+        profile=sha256(config).hexdigest(),
         receipts=sha256(raw(folder / "receipts.json")).hexdigest(),
     )
+    if "ranked_config" in ranked.decode(config) and session.endswith("-s5"):
+        ref.update(schema=ranked.VERSION, observation=ranked.pin(folder, raw))
+        if os.path.lexists(folder / "stale-get"):
+            ref["rejected"] = sha256(raw(folder / "stale-get" / "receipts.json")).hexdigest()
     if funding is not None:
         _, _, manifest = _previous(receiver, session, capture, funding)
         ref.update(funding=funding, selected_receipts=sha256(manifest).hexdigest())
@@ -128,6 +143,13 @@ def _opening_funding(folder, cfg, slot, records, current, proof):
     root = folder.parent / session
     if initial.PIN in cfg.get("paper_account_opening", {}):
         policy = initial.load_paper_liquidity_policy_v1(Path(__file__).resolve().parents[2])
+        prepared = Path(cfg["paper_account_opening"]["market_dir"])
+        check(
+            not any(
+                os.path.lexists(prepared / name) for name in ("incomplete.json", "blocked.json")
+            ),
+            "FUNDING_BLOCKED",
+        )
         market, expected_proof = initial._replay(root, cfg, slot, policy, now)
         check(proof == expected_proof, "FUNDING_OPENING")
         choice = market.funding_selection
@@ -208,7 +230,8 @@ def _funding(receiver, profile, folder, records, ref, body, latest):
         # A non-opening selection always points to an earlier GET of the same session.
         previous, request, manifest = _previous(receiver, session, cid, proof)
         check(sha256(manifest).hexdigest() == ref["selected_receipts"], "FUNDING_PIN")
-        prior = json.loads(manifest)
+        prior = ranked.decode(manifest)
+        check(not os.path.lexists(previous / "incomplete.json"), "FUNDING_BLOCKED")
         check(prior["mark"]["pretrade_decision_id"] == request + ":mark", "FUNDING_SCOPE")
         used = _funding_get(previous, prior["funding"], request, raw(previous / "funding.json"))
         choice = five.Slot5FundingSelection(session, slot.native_id, current, used)
@@ -268,7 +291,18 @@ def capture(receiver, ref):
         "PIN",
     )
     check(("funding" in ref) == ("selected_receipts" in ref), "FUNDING_REFERENCE")
-    p, m = json.loads(config), json.loads(manifest)
+    p, m = ranked.decode(config), ranked.decode(manifest)
+    full = "ranked_config" in p and session.endswith("-s5")
+    check(ref.get("schema") == ranked.VERSION if full else "schema" not in ref, "VERSION")
+    check(not os.path.lexists(folder / "incomplete.json"), "INCOMPLETE")
+    if full:
+        check(
+            set(ref)
+            == {"session", "capture", "profile", "receipts", "schema", "observation"}
+            | ({"funding", "selected_receipts"} if "funding" in ref else set())
+            | ({"rejected"} if "rejected" in ref else set()),
+            "REFERENCE",
+        )
     a = p["contract"]
     s = a["symbol"]
     b = p["binding"]
@@ -281,7 +315,10 @@ def capture(receiver, ref):
         and metadata(a).to_dict() == a,
         "PROFILE",
     )
-    check(isinstance(m, dict) and set(ROUTES) <= m.keys(), "INCOMPLETE")
+    check(isinstance(m, dict) and set(routes(ref)) <= m.keys(), "INCOMPLETE")
+    if session.endswith("-s5"):
+        check(set(m) == set(routes(ref)), "INCOMPLETE")
+    used = None
     data = {}
     times = {}
     hashes = {}
@@ -338,6 +375,25 @@ def capture(receiver, ref):
             raise ValueError(
                 "ORIGINAL_FUNDING_" + ("WS" if "schema" in m["funding"] else "GET")
             ) from exc
+    extra = {}
+    if full:
+        try:
+            extra = ranked.replay(
+                receiver, folder, ref, p, m, used, funding_proof, known, times, data, hashes
+            )
+            first = min(first, min(times.values()))
+            known = max(known, max(times.values()), ns(extra["observed"]))
+        except (
+            ValueError,
+            TypeError,
+            KeyError,
+            AttributeError,
+            ArithmeticError,
+            IndexError,
+        ) as exc:
+            if isinstance(exc, ValueError) and str(exc).startswith("ORIGINAL_"):
+                raise
+            raise ValueError("ORIGINAL_MARKET") from exc
     (inst,), (mark,), (book,), (fund,) = map(data.get, ("instrument", "mark", "book", "funding"))
     (tier,) = [
         v for v in data["tiers"] if v["instFamily"] == inst["instFamily"] and v["tier"] == "1"
@@ -371,6 +427,7 @@ def capture(receiver, ref):
         known_ns=known,
         times=times,
         raw=data,
+        **extra,
     )
 
 
@@ -459,7 +516,13 @@ def _originals(receiver, session, refs):
     """Rehash every original byte in receipt order, including the shared profile."""
     root = Path(receiver)
     check(root.resolve(strict=True) == root, "PATH")
-    profile = sha256(raw(root / session / "paper-profile.json")).hexdigest()
+    config = raw(root / session / "paper-profile.json")
+    profile = sha256(config).hexdigest()
+    full = session.endswith("-s5") and "ranked_config" in ranked.decode(config)
+    check(
+        all((r.get("schema") == ranked.VERSION if full else "schema" not in r) for r in refs),
+        "VERSION",
+    )
     public = root / session / "public"
     if any(ref["capture"] != "0" for ref in refs):
         check(public.resolve(strict=True) == public, "PATH")
@@ -525,17 +588,32 @@ def _read_hashes(root, session, profile, refs):
         check_time()
         check(ref["session"] == session and ref["profile"] == profile, "PIN")
         _, folder = _paths(root, session, ref["capture"])
-        if ref["capture"] == "0" or "funding" in ref:
+        special = ref["capture"] == "0" or "funding" in ref or "rejected" in ref
+        if not special and "schema" in ref:
+            check(
+                not os.path.lexists(folder / "incomplete.json")
+                and not os.path.lexists(folder / "stale-get"),
+                "INCOMPLETE",
+            )
+            # A witnessed ordinary GET/WS prefix can reuse interpretation.
+            # Rollover, earlier funding or a rejected auxiliary attempt cannot.
+            if ref["observation"] is not None:
+                saved = raw(folder / "observation.json")
+                check(sha256(saved).hexdigest() == ref["observation"], "OBSERVATION")
+                special = ranked.decode(saved)["previous"] is not None
+            else:
+                special = True
+        if special:
             # Hash the effective body, but also reopen both inputs of any selection.
             snapshot = capture(root, ref)
-            for name in ROUTES:
+            for name in routes(ref):
                 hashes.extend(bytes.fromhex(snapshot["hashes"][name]))
             continue
         check(not os.path.lexists(folder / "blocked.json"), "BLOCKED")
         fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
             check(_file_hash(fd, "receipts").hex() == ref["receipts"], "PIN")
-            for name in ROUTES:
+            for name in routes(ref):
                 hashes.extend(_file_hash(fd, name))
         finally:
             os.close(fd)
@@ -587,7 +665,7 @@ def guard(events, refs, ctx, rule, authority, now, *, parent=None, attest=False)
             "SESSION",
         )
         snap = capture(authority.receiver, ref)
-        for name in ROUTES:
+        for name in routes(ref):
             h.update(bytes.fromhex(snap["hashes"][name]))
         validate(snap, rule, ctx["native"]["body"]["spec"]["contract"], ns(e["known"]))
         d = snap["raw"]

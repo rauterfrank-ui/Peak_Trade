@@ -813,6 +813,7 @@ def study_successor(root, *, expected, trusted_program, directory):
     _require(isinstance(directory, VerifiedDirectory), "TRUST")
     p = read(directory.get("programs", trusted_program), trusted_program)
     with control.store.reader(root) as db:
+        control.originals.audit(db, p, directory)
         return control.successor(db, p, expected, directory.identity)
 
 
@@ -879,6 +880,7 @@ def _study_report(root, *, expected, trusted_program, directory):
     _require(isinstance(directory, VerifiedDirectory), "TRUST")
     p = read(directory.get("programs", trusted_program), trusted_program)
     with control.store.reader(root) as db:
+        control.originals.audit(db, p, directory)
         report, at = control.research_readback(db, p, expected, directory.identity)
     return p, report, at
 
@@ -898,6 +900,10 @@ def study_prepare_followup(draft, *, previous, base, store, scope):
     old, report, at = _study_report(**previous)
     _require(at < draft["request"]["issued_ns"], "PREDECESSOR")
     new = research.reformulate(old, report, draft)
+    if "originals" in old:
+        from src.experiments.double_play_study_originals_v2 import limits
+
+        limits(new)
     if "learning" in old:
         replicate = report["body"]["disposition"] == "REPLICATE"
         new["learning"] = study_prepare_learning(

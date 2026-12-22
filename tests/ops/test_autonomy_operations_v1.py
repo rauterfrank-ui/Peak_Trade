@@ -10,7 +10,26 @@ from tests.ops import test_double_play_study_paper_v1 as fixture
 
 @pytest.fixture
 def bound(tmp_path, monkeypatch):
-    s = fixture.SignedSeries(tmp_path, monkeypatch)
+    return _bound(tmp_path, monkeypatch, archive=False)
+
+
+def _bound(tmp_path, monkeypatch, *, archive):
+    class Session(fixture.SignedSeries):
+        def enroll(self):
+            if archive:
+                from src.experiments import double_play_study_originals_v2 as originals
+
+                self.p["originals"] = dict(
+                    schema=originals.VERSION,
+                    market=originals.market.VERSION,
+                    events=4,
+                    captures=5,
+                    capture_bytes=131072,
+                    packet_bytes=65536,
+                )
+            super().enroll()
+
+    s = Session(tmp_path, monkeypatch)
     run = fixture.study.prior.Run(monkeypatch, fixture.study.native.proof.__wrapped__())
     run.shadow()
     run.account()
@@ -413,7 +432,7 @@ def test_diagnostic_redaction_and_action():
 
 
 @pytest.fixture
-def enrolled(tmp_path, monkeypatch, bound):
+def enrolled(tmp_path, monkeypatch):
     """Cold entry through the installed receiver contract, entirely in scratch space."""
     import sqlite3
     from contextlib import closing
@@ -421,7 +440,7 @@ def enrolled(tmp_path, monkeypatch, bound):
     from scripts.ops.autonomy_control_v1 import termine, steuerung as ctl
     from scripts.ops.scheduled_test_slots_v1 import journal
 
-    s, c, run = bound
+    s, c, run = _bound(tmp_path, monkeypatch, archive=True)
     ns = 10**9
     for field, value in (("DURATION", 69), ("UTC", 13 * ns), ("DAY", 100 * ns)):
         monkeypatch.setattr(termine, field, value)

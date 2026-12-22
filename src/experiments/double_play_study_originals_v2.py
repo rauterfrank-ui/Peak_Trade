@@ -1,0 +1,284 @@
+"""Versioned research original chain, independent of the producer's request directory."""
+
+from hashlib import sha256
+from pathlib import Path
+
+from src.experiments.double_play_comparison_lock_v1 import digest, encode, read, stamp, pin
+from src.experiments import double_play_study_market_v2 as market
+from src.experiments import double_play_study_sources_v1 as sources
+from src.experiments import double_play_study_store_v1 as store
+from src.ops import ranked_slot_run_source_v1 as ranked
+
+VERSION = "study.originals.v2"
+
+
+def check(ok, code):
+    if not ok:
+        raise ValueError("STUDY_ORIGINAL_" + code)
+
+
+def limits(p):
+    policy = p.get("originals")
+    check(
+        isinstance(policy, dict)
+        and set(policy)
+        == {"schema", "market", "events", "captures", "capture_bytes", "packet_bytes"}
+        and policy["schema"] == VERSION
+        and policy["market"] == market.VERSION,
+        "VERSION",
+    )
+    check(
+        all(
+            type(policy[k]) is int and policy[k] > 0
+            for k in ("events", "captures", "capture_bytes", "packet_bytes")
+        )
+        and policy["events"] <= policy["captures"],
+        "LIMITS",
+    )
+    return policy
+
+
+def address(key, head, kind):
+    return digest([VERSION, key, head, kind])
+
+
+def scope(p, task, identity):
+    limits(p)
+    return digest(
+        [
+            VERSION,
+            p["rule"],
+            identity,
+            task["block"],
+            task["slot"],
+            task["step"],
+            task["window"],
+            task["start_ns"],
+            task["end_ns"],
+        ]
+    )
+
+
+def assignment(config, session, slot, revision, selected):
+    """The original writer supplies the N5 inputs separately from the request."""
+    check(
+        config
+        and config["session_id"] == session
+        and config["lane"] == f"LANE_{slot}"
+        and config["n5_source"]["repository_sha"] == revision,
+        "ASSIGNMENT",
+    )
+    if slot == 5:
+        initial, _ = ranked.read_ranked_paper_slot_v1(config)
+        entry = ranked.read_paper_entry_admission_v1(config, initial)
+    else:
+        initial = ranked.read_ranked_run_slot_v1(config)
+        entry = ranked.read_shadow_entry_admission_v1(config, initial)
+    entry.require_current_v1(selected / 10**9)
+    return digest([initial.reference(), entry.reference()])
+
+
+def require_market(snap, ref, selection):
+    check(
+        ref.get("schema") == market.VERSION
+        and pin(ref.get("observation"))
+        and snap.get("selection") == selection
+        and pin(selection),
+        "MARKET",
+    )
+
+
+def row_for(directory, key, head, kind, program, *, optional=False):
+    locator = address(key, head, kind)
+    row = directory.get(
+        "originals", locator, optional=optional, max_bytes=limits(program)["packet_bytes"]
+    )
+    if row is None and optional:
+        return None
+    check(row["study"] == key and row["head"] == head and row["kind"] == kind, "IDENTITY")
+    return row
+
+
+def verify(p, d, task, ctx, body, now):
+    """Rebuild the signed ingress before the reviewer or controller accepts it."""
+    from src.experiments import double_play_study_paper_v1 as paper
+    from scripts.ops.autonomy_control_v1.originale import reconstruct
+
+    key = body["study"]
+    head = body["parent"]
+    check(
+        key == digest(p) and body["producer"] == p["producer"] and body["rule"] == p["rule"],
+        "PROGRAM",
+    )
+    step = task["step"]
+    kind = (
+        "selection" if step.endswith("_BIND") else ("frame" if step == "PAPER_EVENT" else "shadow")
+    )
+    row = row_for(d, key, head, kind, p)
+    rule = read(d.get("rules", p["rule"]), p["rule"])
+    known = row["known_ns"]
+    sent = body["known_ns"]
+    check(
+        row["scope"] == scope(p, task, d.identity)
+        and row["revision"] == rule["revision"]
+        and stamp(known)
+        and stamp(sent)
+        and task["start_ns"] <= known <= sent <= now < task["end_ns"],
+        "SCOPE",
+    )
+    data = row["data"]
+    bodies = None
+    if kind == "selection":
+        sel = read(data["selection"], data["selection"]["sha256"])
+        check(
+            sel["slot"] == task["slot"]
+            and sel["session"] == row["session"]
+            and sel["selected_ns"] <= known,
+            "SELECTION",
+        )
+        config = row["assignment"]
+        check(config["native_instrument_id"] == p["request"]["instrument"], "INSTRUMENT")
+        selected = assignment(
+            config, row["session"], task["slot"], row["revision"], sel["selected_ns"]
+        )
+    else:
+        check(ctx["selection"]["body"]["session"] == row["session"], "SESSION")
+        selected = ctx["original_selection"]
+        if kind == "frame":
+            ref = data["ref"]
+            frame = data["model"]
+            snap = sources.capture(d.receiver, ref)
+            require_market(snap, ref, selected)
+            check(
+                len(ctx.get("prefix", [])) < limits(p)["events"]
+                and ref["session"] == row["session"]
+                and snap["revision"] == row["revision"]
+                and frame["source"] == digest([ref, snap["hashes"]])
+                and snap["known_ns"] <= paper.ns(frame["known"]) <= known,
+                "FRAME",
+            )
+            check(frame["kind"] == "END" or known < paper.ns(frame["at"]), "LATE")
+            bodies = snap["hashes"]
+            data = reconstruct(p, dict(task=task, context=ctx), ref, snap, frame, body, known, sent)
+        else:
+            check(step in ("SHADOW_COMMIT", "SHADOW_OUTCOME"), "STAGE")
+    check(encode(data) == encode(body["data"]) and (kind == "frame" or known == sent), "CONTENT")
+    return dict(
+        address=address(key, head, kind),
+        kind=kind,
+        original=digest(row),
+        entry=digest(body),
+        selection=selected,
+        session=row["session"],
+        bodies=bodies,
+    )
+
+
+def audit(db, p, d):
+    """Reopen signed roots in journal order, including compacted deltas and closed blocks."""
+    if "originals" not in p:
+        return None
+    limits(p)
+    key = digest(p)
+    chain = digest([VERSION, key, d.identity])
+    parent = None
+    closed = None
+    histories = {}
+    witnessed = set()
+    for _, raw, head in store.journal_rows(db, key):
+        from src.experiments.double_play_study_peer_v1 import check_time
+
+        check_time()
+        row = market.decode(raw)
+        record = row["record"]
+        if "peer" in record:
+            from src.experiments.double_play_study_paper_v1 import reconcile
+
+            verdict = record["record"]
+            check(
+                closed is not None
+                and d.get("reviews", verdict["report"]) == verdict
+                and verdict["chain"] == chain
+                and verdict["bookings"] == reconcile(d.receiver, closed),
+                "CLOSED",
+            )
+            closed = None
+        if "body" in record:
+            body = read(record, record["sha256"])
+            proof = record["origin"]
+            check(
+                body["parent"] == parent
+                and body["study"] == key
+                and proof["entry"] == digest(body),
+                "JOURNAL",
+            )
+            src = row_for(d, key, parent, proof["kind"], p)
+            receipt = d.get("events", parent)
+            check(
+                proof["address"] == address(key, parent, proof["kind"])
+                and digest(src) == proof["original"]
+                and receipt["origin"] == proof
+                and receipt["digest"] == proof["entry"]
+                and receipt["reviewer"] == p["reviewer"],
+                "CHANGED",
+            )
+            if proof["kind"] == "selection":
+                sel = src["data"]["selection"]["body"]
+                check(
+                    assignment(
+                        src["assignment"],
+                        src["session"],
+                        sel["slot"],
+                        src["revision"],
+                        sel["selected_ns"],
+                    )
+                    == proof["selection"],
+                    "ASSIGNMENT",
+                )
+            elif proof["kind"] == "frame":
+                ref = src["data"]["ref"]
+                check(src["data"]["model"]["source"] == digest([ref, proof["bodies"]]), "FRAME")
+                refs, expected = histories.setdefault(ref["session"], ([], sha256()))
+                refs.append(ref)
+                for name in sources.routes(ref):
+                    expected.update(bytes.fromhex(proof["bodies"][name]))
+            chain = digest([chain, parent, proof])
+            check(row["state"]["original_chain"] == chain, "CHAIN")
+        tokens = (
+            [row["delta"]["witness"]]
+            if "delta" in row
+            else row["state"].get("context", {}).get("witnesses", [])
+        )
+        for token in tokens:
+            target = token["head"]
+            if target not in witnessed:
+                check(target == parent and d.get("witnesses", target) == token, "WITNESS")
+                witnessed.add(target)
+        if row["state"]["step"] == "REVIEW":
+            closed = row["state"]["context"]
+        parent = head
+    for session, (refs, expected) in histories.items():
+        check(sources._originals(d.receiver, session, refs).digest() == expected.digest(), "BYTES")
+    return chain
+
+
+def check_capacity(folder, selection):
+    """Count complete and partial attempts against the approved per-block budget."""
+    root = Path(folder)
+    policy = limits(selection)
+    paths = [root.with_name(root.name + "-inputs")]
+    public = root / "public"
+    if public.exists():
+        check(public.resolve(strict=True) == public, "STORAGE")
+        paths.extend(public.iterdir())
+    check(len(paths) <= policy["captures"], "CAPTURES")
+    for path in paths:
+        check(path.is_dir() and path.resolve(strict=True) == path, "STORAGE")
+        total = 0
+        for f in path.rglob("*"):
+            check(not f.is_symlink(), "STORAGE")
+            if f.is_file():
+                stat = f.stat()
+                total += max(stat.st_blocks * 512, stat.st_size)
+        check(total <= policy["capture_bytes"], "CAPTURE_BYTES")
+    store.require_capacity(root, planned=policy["capture_bytes"])

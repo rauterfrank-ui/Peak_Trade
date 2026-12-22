@@ -286,6 +286,14 @@ def retain_public_paper_sources_v1(output):
         immutable_json_v1,
     )
 
+    if output is not None:
+        from .slot5_originals_v2 import capture_folder, retain_once
+
+        if capture_folder(Path(output)):
+            with retain_once(Path(output)) as sink:
+                yield sink
+            return
+
     records = {}
 
     def retain(name, result, body):

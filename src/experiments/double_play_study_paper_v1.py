@@ -31,8 +31,7 @@ def _check_choice(result, snapshot):
     if result.get("status") == "WAIT":
         hashes = result.get("source_hashes")
         check(
-            isinstance(hashes, dict)
-            and all(hashes.get(k) == v for k, v in snapshot["hashes"].items()),
+            hashes == snapshot["hashes"],
             "WAIT_SOURCES",
         )
     if snapshot["initial_digest"] is not None:
@@ -57,6 +56,8 @@ def _check_choice(result, snapshot):
         ),
         "FUNDING_SELECTION",
     )
+    if "source_hashes" in result:
+        check(result["source_hashes"] == snapshot["hashes"], "RESULT_SOURCES")
 
 
 def _path(receiver, ref):
@@ -108,10 +109,17 @@ def _booking(receiver, ref, e, witness, old):
         and actual["accounting_output_digest"] == result["accounting_output_digest"]
         and plan["decision_id"] == e["decision"]
         and fill["instrument_id"] == snapshot["spec"]["symbol"]
-        and all(plan["source_hashes"][k] == v for k, v in snapshot["hashes"].items()),
+        and plan["source_hashes"] == snapshot["hashes"],
         "ORIGINAL",
     )
     spec = sources.metadata(snapshot["spec"])
+    if "quantities" in snapshot:
+        bounds = snapshot["quantities"]
+        check(
+            Q(bounds["minimum"]) <= abs(delta) <= Q(bounds["maximum"])
+            and abs(delta) % Q(bounds["lot"]) == 0,
+            "QUANTITY",
+        )
     book = PaperBookV1.from_okx_v1(e["book"], tick=spec.tick_size, lot=spec.min_qty)
     average, turnover = book.execution_v1(fill["side"], D(fill["quantity"]))
     notional = turnover * spec.contract_size
@@ -327,6 +335,9 @@ class PaperSession:
     def begin(self, root, revision, instrument):
         self._try(self._begin, root, revision, instrument)
 
+    def archive_error(self):
+        self._try(check, False, "ORIGINAL_PUBLICATION")
+
     def observe(self):
         """Attach only around an independently admitted, regular slot-5 invocation."""
         from scripts.ops.run_zkp_lane1_paper_v1 import observe_paper5
@@ -388,6 +399,8 @@ class PaperSession:
                                 study_funding=choice[0] if choice else None,
                             ),
                         )
+                    elif method == "archive_error":
+                        raise ValueError("ORIGINAL_PUBLICATION")
                     elif method == "before":
                         self.before(*args)
                     elif method == "after":
@@ -407,7 +420,9 @@ class PaperSession:
         self.session = root.name
         self.program = self.directory.get("programs", self.key)
         self.p = read(self.program, self.key)
-        self.ack = control.current(self.root, program=self.program, trusted=self.key)
+        self.ack = control.current(
+            self.root, program=self.program, trusted=self.key, directory=self.directory
+        )
         check(
             root == self.directory.receiver / root.name
             and self.ack["head"] == self.head
@@ -434,10 +449,13 @@ class PaperSession:
         snap = sources.capture(self.directory.receiver, ref)
         check(
             snap["spec"] == market.native_contract.to_dict()
-            and all(market.source_hashes[k] == v for k, v in snap["hashes"].items())
+            and market.source_hashes == snap["hashes"]
             and Q(market.mark) == Q(snap["raw"]["mark"][0]["markPx"]),
             "CAPTURE",
         )
+        if "originals" in getattr(self, "p", {}):
+            control.originals.require_market(snap, ref, self.ack["context"]["original_selection"])
+            control.originals.check_capacity(self.directory.receiver / self.session, self.p)
         self.last = (ref, snap)
 
     def before(self, kind, decision, target):
