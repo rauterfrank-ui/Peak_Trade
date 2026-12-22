@@ -5,6 +5,8 @@ from decimal import Decimal as D
 from fractions import Fraction as Q
 from hashlib import sha256
 import json
+import os
+import stat
 import re
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qs
@@ -229,20 +231,88 @@ def recheck(p, plan, rule, authority, now):
     check(r["economics"]["support_proof"]["basis"] == digest([p["archive"], rule]), "DRIFT")
 
 
-def guard(events, refs, ctx, rule, authority, now):
-    """Validate the entire known prefix before accepting each I40 decision and again at END."""
+def _file_hash(folder, name):
+    """Hash the opened regular file, without resolving any link in the capture."""
+    fd = os.open(name + ".json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
+    try:
+        info = os.fstat(fd)
+        check(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, "PATH")
+        h = sha256()
+        while chunk := os.read(fd, 65536):
+            h.update(chunk)
+        return h.digest()
+    finally:
+        os.close(fd)
+
+
+def _originals(receiver, session, refs):
+    """Rehash every original byte in receipt order, including the shared profile."""
+    root = Path(receiver)
+    check(root.resolve(strict=True) == root, "PATH")
+    profile = sha256(raw(root / session / "paper-profile.json")).hexdigest()
+    public = root / session / "public"
+    if any(ref["capture"] != "0" for ref in refs):
+        check(public.resolve(strict=True) == public, "PATH")
+    h = sha256()
+    for ref in refs:
+        check(ref["session"] == session and ref["profile"] == profile, "PIN")
+        _, folder = _paths(root, session, ref["capture"])
+        fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            check(_file_hash(fd, "receipts").hex() == ref["receipts"], "PIN")
+            for name in ROUTES:
+                h.update(_file_hash(fd, name))
+        finally:
+            os.close(fd)
+    return h
+
+
+def _prefix(events, refs, ctx, rule, receiver):
+    return digest([str(receiver), events, refs, ctx["native"], ctx["selection"], rule])
+
+
+def guard(events, refs, ctx, rule, authority, now, *, parent=None, attest=False):
+    """Only reuse interpretation of an exact, independently witnessed prefix.
+
+    Rehash all prior bytes on every extension. END and both final reviews
+    always parse and validate every original again, even with a witness.
+    """
     terms = ctx["native"]["body"]["test_terms"]
     due = terms["funding_due"]
     exits = 0
     settled = {}
     start = ctx["selection"]["body"]["start_ns"]
     check(events and len(events) == len(refs), "COVERAGE")
-    for e, ref in zip(events, refs, strict=True):
+    h = sha256()
+    offset = 0
+    if parent is not None and len(events) > 1 and events[-1]["kind"] != "END":
+        token = authority.get("witnesses", parent)
+        proof = token["originals"]
+        check(
+            token["head"] == parent
+            and token["at_ns"] <= now
+            and proof["prefix"] == _prefix(events[:-1], refs[:-1], ctx, rule, authority.receiver),
+            "PREFIX",
+        )
+        h = _originals(authority.receiver, ctx["selection"]["body"]["session"], refs[:-1])
+        check(h.hexdigest() == proof["bodies"], "RECEIPT")
+        # Carry limits and the calendar across the entire witnessed history.
+        for e in events[:-1]:
+            check(ns(e["known"]) <= now, "SESSION")
+            exits += int(e["kind"] == "EXIT")
+            payment = e["funding"]
+            if payment is not None:
+                settled[ns(payment["event"])] = Q(payment["realized_rate"])
+                due = payment["next"]
+        offset = len(events) - 1
+    for e, ref in zip(events[offset:], refs[offset:], strict=True):
         check(
             ref["session"] == ctx["selection"]["body"]["session"] and ns(e["known"]) <= now,
             "SESSION",
         )
         snap = capture(authority.receiver, ref)
+        for name in ROUTES:
+            h.update(bytes.fromhex(snap["hashes"][name]))
         validate(snap, rule, ctx["native"]["body"]["spec"]["contract"], ns(e["known"]))
         d = snap["raw"]
         mark, book, f = (d[k][0] for k in ("mark", "book", "funding"))
@@ -317,4 +387,9 @@ def guard(events, refs, ctx, rule, authority, now):
             and exits <= rule["max_exits"]
             and len(settled) <= rule["max_settlements"],
             "LIMIT",
+        )
+    if attest:
+        check(events[-1]["kind"] != "END", "TERMINAL")
+        return dict(
+            prefix=_prefix(events, refs, ctx, rule, authority.receiver), bodies=h.hexdigest()
         )

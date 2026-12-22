@@ -4,6 +4,7 @@ from copy import deepcopy
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
+from time import monotonic
 from fractions import Fraction as Q
 from decimal import Decimal as D
 from src.ops.bounded_peaktrade_system_composition_v1.paper_market_liquidity_v1 import PaperBookV1
@@ -267,44 +268,49 @@ class PaperSession:
         parent, child = socket.socketpair()
         with parent, child:
             with ThreadPoolExecutor(max_workers=1) as pool:
-                future = pool.submit(self._try, self._receive, root, parent)
+                future = pool.submit(self._try, self._receive, root, parent, timeout)
                 try:
                     yield child.fileno(), float(timeout)
                 finally:
                     child.close()
                     future.result()
 
-    def _receive(self, root, parent):
+    def _receive(self, root, parent, timeout):
+        from src.experiments import double_play_study_peer_v1 as peer
+
         with parent, parent.makefile("rb") as f:
             first = True
             while True:
                 line = f.readline(65537)
                 check(line and len(line) <= 65536 and line.endswith(b"\n"), "DISCONNECTED")
-                method, *args = json.loads(line)
-                check(first == (method == "begin"), "SEQUENCE")
-                first = False
-                if method == "begin":
-                    path, revision, instrument = args
-                    check(path == str(root), "ROOT")
-                    self.begin(root, revision, instrument)
-                elif method == "market":
-                    capture, spec, hashes, mark = args
-                    self.market(
-                        capture,
-                        SimpleNamespace(
-                            native_contract=sources.metadata(spec), source_hashes=hashes, mark=mark
-                        ),
-                    )
-                elif method == "before":
-                    self.before(*args)
-                elif method == "after":
-                    (path,) = args
-                    self.after(Path(path))
-                else:
-                    check(method == "finish" and not args, "METHOD")
-                    self.finish()
-                if self.failure:
-                    return
+                with peer.budget(monotonic() + timeout):
+                    method, *args = json.loads(line)
+                    check(first == (method == "begin"), "SEQUENCE")
+                    first = False
+                    if method == "begin":
+                        path, revision, instrument = args
+                        check(path == str(root), "ROOT")
+                        self.begin(root, revision, instrument)
+                    elif method == "market":
+                        capture, spec, hashes, mark = args
+                        self.market(
+                            capture,
+                            SimpleNamespace(
+                                native_contract=sources.metadata(spec),
+                                source_hashes=hashes,
+                                mark=mark,
+                            ),
+                        )
+                    elif method == "before":
+                        self.before(*args)
+                    elif method == "after":
+                        (path,) = args
+                        self.after(Path(path))
+                    else:
+                        check(method == "finish" and not args, "METHOD")
+                        self.finish()
+                    if self.failure:
+                        return
                 parent.sendall(b"+")
                 if method == "finish" or self.done:
                     return
@@ -348,6 +354,9 @@ class PaperSession:
         self._try(self._emit, kind, decision, target)
 
     def _emit(self, kind, decision, target):
+        from src.experiments import double_play_study_peer_v1 as peer
+
+        started = monotonic()
         ref, snap = self.last
         ctx = self.ack["context"]
         previous = ctx.get("prefix", [])
@@ -379,9 +388,9 @@ class PaperSession:
             )
             data = dict(kind="END", tape=tape, archive=refs)
         elif kind == "EXIT":
-            data = dict(kind="CAPTURE", parents=model["parents"], prefix=prefix, archive=refs)
+            data = dict(kind="CAPTURE", parents=model["parents"], append=event, ref=ref)
         else:
-            data = dict(kind="POINT", prefix=prefix, archive=refs)
+            data = dict(kind="POINT", append=event, ref=ref)
         message = sealed(
             dict(
                 study=self.key,
@@ -392,8 +401,33 @@ class PaperSession:
                 data=data,
             )
         )
+        end_ns = self.ack["task"]["end_ns"]
+        if kind != "END":
+            end_ns = min(
+                end_ns,
+                ns(event["at"]),
+                ns(event["expires"]),
+                min(ns(event["book_time"]), ns(event["mark_time"])) + self.fresh_ns,
+                ns(event["funding"]["next"] if event["funding"] else due),
+            )
+        now = monotonic()
+        stop = now + (end_ns - control.registration.time_ns()) / 1e9
+        if isinstance(self.transport, peer.Exchange):
+            stop = min(stop, started + self.transport.timeout)
+        with peer.budget(stop):
+            token = self._deliver(message, prefix, event)
+        if kind == "END":
+            self.done = True
+        elif kind in ("OPEN", "EXIT"):
+            self.pending = (event, token)
+
+    def _deliver(self, message, prefix, event):
+        from src.experiments import double_play_study_peer_v1 as peer
+
+        kind = event["kind"]
         self.transport.submit(message)
         check(self.directory.feed(dict(head=self.head), None) == message, "DELIVERY")
+        peer.check_time()
         self._advance()
         check(self.ack["context"]["prefix"] == prefix, "READBACK")
         if kind == "END":
@@ -401,7 +435,6 @@ class PaperSession:
             self.transport.review(self.head, self.ack["context"]["report"]["sha256"])
             self._advance()
             check(self.ack["step"] != "REVIEW", "REVIEW")
-            self.done = True
             return
         self.transport.review(self.head)
         token = self.directory.get("witnesses", self.head)
@@ -411,8 +444,7 @@ class PaperSession:
             and token["at_ns"] <= control.registration.time_ns() < ns(event["at"]),
             "LATE",
         )
-        if kind in ("OPEN", "EXIT"):
-            self.pending = (event, token)
+        return token
 
     def _advance(self):
         old = self.head

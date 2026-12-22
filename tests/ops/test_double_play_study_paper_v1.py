@@ -573,3 +573,238 @@ def test_signed_series_across_channel(tmp_path, monkeypatch, proof):
 
         monkeypatch.setattr(paper, "PaperSession", Proxy)
         complete(SignedSeries(tmp_path, monkeypatch), monkeypatch, proof)
+
+
+@pytest.mark.parametrize("stage", ["notify", "wrap", "get"])
+def test_blocked_transport_quarantines_late_work(stage, tmp_path):
+    from threading import Event, current_thread
+    from time import monotonic
+
+    release = Event()
+    worker = []
+    calls = []
+
+    def act(name):
+        calls.append(name)
+        if name == stage:
+            worker.append(current_thread())
+            release.wait(2)
+        return {}
+
+    directory = SimpleNamespace(
+        inbox=tmp_path.resolve(), wrap=lambda *args: act("wrap"), get=lambda *args, **kw: act("get")
+    )
+    channel = peer.Exchange(directory, None, lambda *args: act("notify"), 1.5)
+    key = digest("head")
+    start = monotonic()
+    try:
+        with pytest.raises(ValueError, match="PEER_TIMEOUT"), peer.budget(start + 0.08):
+            channel.submit(dict(body=dict(parent=key)))
+        assert monotonic() - start < 1 and worker and worker[0].is_alive()
+        with pytest.raises(ValueError, match="PEER_TIMEOUT"):
+            channel.review(key)
+    finally:
+        release.set()
+        for thread in worker:
+            thread.join(2)
+    assert not worker[0].is_alive()
+    assert calls == ["wrap", "notify", "get"][: ["wrap", "notify", "get"].index(stage) + 1]
+    assert (tmp_path / (key + ".json")).exists() == (stage != "wrap")
+    with pytest.raises(ValueError, match="PEER_TIMEOUT"):
+        channel.review(key)
+
+
+def test_transport_uses_earliest_deadline_and_preserves_errors():
+    from time import monotonic
+
+    def notify(*args):
+        raise RuntimeError("reviewer stopped")
+
+    channel = peer.Exchange(None, None, notify, 1)
+    with pytest.raises(ValueError, match="PEER_TIMEOUT"), peer.budget(monotonic() - 1):
+        channel.review("late")
+    with pytest.raises(RuntimeError, match="reviewer stopped"):
+        channel.review("timely")
+
+
+def test_signed_prefix_matches_full_replay_and_detects_drift(tmp_path, monkeypatch, proof):
+    from copy import deepcopy
+
+    s = SignedSeries(tmp_path, monkeypatch)
+    run, data, _ = s.sample(monkeypatch, proof)
+    ctx = s.adapter.ack["context"]
+    sources = paper.sources
+    refs = ctx["archive"]
+    events = ctx["prefix"]
+    parent = ctx["witnesses"][-1]["head"]
+
+    def extension(rows=events, archive=refs, head=parent, rule=s.rule):
+        return sources.guard(rows, archive, ctx, rule, s.d, 484 * NS, parent=head, attest=True)
+
+    full = extension(head=None)
+    assert full == s.d.get("witnesses", s.head)["originals"]
+    seen = []
+    original = sources.capture
+
+    def count(receiver, ref):
+        seen.append(ref)
+        return original(receiver, ref)
+
+    monkeypatch.setattr(sources, "capture", count)
+    assert extension() == full
+    assert seen == refs[-1:]
+    # A previous settlement must survive the incremental path.
+    following = [*events, deepcopy(data["tape"]["body"]["events"][-1])]
+    following[-1]["kind"] = "HOLD"
+    assert extension(following, data["archive"], s.head) == extension(
+        following, data["archive"], None
+    )
+    seen.clear()
+    sources.guard(
+        data["tape"]["body"]["events"], data["archive"], ctx, s.rule, s.d, 484 * NS, parent=s.head
+    )
+    assert seen == data["archive"]
+    for change in (
+        dict(rows=[events[1], events[0], events[2]]),
+        dict(archive=refs[::-1]),
+        dict(head=s.head),
+        dict(rule=dict(s.rule, max_exits=999)),
+    ):
+        with pytest.raises(ValueError, match="ORIGINAL_PREFIX"):
+            extension(**change)
+    old = refs[0]
+    folder = s.d.receiver / old["session"] / "public" / old["capture"]
+    for name in ("receipts", *sources.ROUTES):
+        path = folder / (name + ".json")
+        before = path.read_bytes()
+        path.write_bytes(before + b" ")
+        with pytest.raises(ValueError, match="ORIGINAL_(PIN|RECEIPT)"):
+            extension()
+        path.write_bytes(before)
+    assert extension() == full
+    path = folder / "book.json"
+    backup = folder / "same.json"
+    path.rename(backup)
+    path.symlink_to(backup)
+    with pytest.raises(OSError):
+        extension()
+
+
+def test_timeout_after_signed_response_durably_stops_series(tmp_path, monkeypatch, proof):
+    from threading import Event, current_thread
+
+    s = SignedSeries(tmp_path, monkeypatch)
+    release = Event()
+    waiting = []
+
+    def signed_then_stuck(kind, head):
+        s.notify(kind, head)
+        if kind == "VERIFY" and getattr(s, "adapter", None) is not None:
+            waiting.append(current_thread())
+            release.wait(5)
+
+    s.exchange.notify = signed_then_stuck
+    market = s.market
+
+    def before_first_point(ref):
+        market(ref)
+        s.exchange.timeout = 0.5
+
+    monkeypatch.setattr(s, "market", before_first_point)
+    try:
+        with pytest.raises(AssertionError, match="ValueError"):
+            s.sample(monkeypatch, proof)
+        assert waiting and waiting[0].is_alive()
+        assert s.adapter.pending is None
+        assert s.d.get("witnesses", s.adapter.head)["originals"]
+        stopped = study.c.current(s.root, program=sealed(s.p), trusted=s.key)
+        assert stopped["step"] == "STOP" and stopped["action"] == "INVALID_PAPER_OBSERVATION_FAILED"
+    finally:
+        release.set()
+        for thread in waiting:
+            thread.join(2)
+    assert study.c.current(s.root, program=sealed(s.p), trusted=s.key) == stopped
+
+
+def test_incremental_journal_reopens_and_rejects_changed_history(tmp_path, monkeypatch, proof):
+    s = SignedSeries(tmp_path, monkeypatch)
+    s.sample(monkeypatch, proof)
+    key = s.key
+    store = peer.store
+    with store.reader(s.root) as db:
+        state = store.latest(db, key)
+        assert state["context"] == s.adapter.ack["context"]
+        last = state["sequence"]
+        for n in (last - 1, last):
+            message, head = store.last_message(db, key, n)
+            assert message["body"] == s.d.get("inbox", head)["body"]
+            data = message["body"]["data"]
+            assert (
+                "append" in data
+                and "ref" in data
+                and "prefix" not in data
+                and "archive" not in data
+            )
+        (raw,) = db.execute("SELECT payload FROM study_v1 WHERE seq=?", (last - 1,)).fetchone()
+        delta = json.loads(raw)
+        assert delta["delta"]["count"] == 2
+        assert not set(delta["state"]["context"]).intersection(("prefix", "archive", "witnesses"))
+    with pytest.raises(RuntimeError):
+        with store.locked(s.root) as db:
+            db.execute("DELETE FROM study_v1 WHERE seq=?", (last,))
+            raise RuntimeError("interruption")
+    with store.reader(s.root) as db:
+        assert store.latest(db, key) == state
+    with store.locked(s.root) as db:
+        db.execute("UPDATE study_v1 SET payload=? WHERE seq=?", (raw + b" ", last - 1))
+    with store.reader(s.root) as db, pytest.raises(ValueError, match="STUDY_CHAIN"):
+        store.latest(db, key)
+
+
+def test_extension_rejects_ambiguous_full_and_incremental_data():
+    with pytest.raises(ValueError, match="EXTENSION"):
+        peer.review.extend(dict(kind="POINT", append={}, ref={}, prefix=[]), {})
+
+
+@pytest.mark.parametrize(
+    "free_gib,pressure,result",
+    [
+        (21, "NORMAL", "OK"),
+        (20, "NORMAL", "WARN"),
+        (10, "NORMAL", "STOP"),
+        (50, "WARN", "WARN"),
+        (50, "CRITICAL", "STOP"),
+        (50, "UNKNOWN", "WARN"),
+    ],
+)
+def test_local_capacity_boundaries(tmp_path, monkeypatch, free_gib, pressure, result):
+    store = peer.store
+    gib = 1024**3
+    monkeypatch.setattr(store, "_memory_pressure", lambda: pressure)
+    monkeypatch.setattr(
+        store.os,
+        "statvfs",
+        lambda path: SimpleNamespace(f_blocks=460, f_frsize=gib, f_bavail=free_gib),
+    )
+    info = store.capacity(tmp_path)
+    assert info["status"] == result and info["reserve_bytes"] == 10 * gib
+    if result == "STOP":
+        with pytest.raises(ValueError, match="STUDY_CAPACITY_STOP"):
+            peer.publish(tmp_path.resolve(), digest("test"), {})
+        assert not list(tmp_path.iterdir())
+    else:
+        store.require_capacity(tmp_path)
+    if free_gib == 21:
+        assert store.capacity(tmp_path, planned=11 * gib)["status"] == "STOP"
+
+
+def test_pressure_mid_study_keeps_abort_and_cold_read_available(tmp_path, monkeypatch, proof):
+    s = SignedSeries(tmp_path, monkeypatch)
+    s.sample(monkeypatch, proof)
+    monkeypatch.setattr(peer.store, "_memory_pressure", lambda: "CRITICAL")
+    with pytest.raises(ValueError, match="STUDY_CAPACITY_STOP"):
+        s.tick()
+    assert study.c.current(s.root, program=sealed(s.p), trusted=s.key)["head"] == s.head
+    study.c.abort(s.root, s.key, s.head, "PAPER_OBSERVATION_FAILED")
+    check = study.c.current(s.root, program=sealed(s.p), trusted=s.key)
+    assert check["step"] == "STOP" and check["action"] == "INVALID_PAPER_OBSERVATION_FAILED"

@@ -109,6 +109,27 @@ def rule(p, authority, now):
     return locked
 
 
+def extend(data, ctx, *, committed=False):
+    """The signed parent fixes the entire history before this one new point."""
+    if "append" not in data:
+        return data
+    kind = data["kind"]
+    check(
+        kind in ("POINT", "CAPTURE")
+        and set(data)
+        == (
+            {"kind", "append", "ref", "parents"} if kind == "CAPTURE" else {"kind", "append", "ref"}
+        ),
+        "EXTENSION",
+    )
+    previous = ctx.get("prefix", [])
+    refs = ctx.get("archive", [])
+    if committed:
+        check(previous and refs, "PREFIX")
+        previous, refs = previous[:-1], refs[:-1]
+    return dict(data, prefix=[*previous, data["append"]], archive=[*refs, data["ref"]])
+
+
 def event(p, authority, message, key, parent, now):
     receipt = authority.get("events", parent)
     body = read(message, receipt["digest"])
@@ -258,10 +279,20 @@ def evaluate(root, *, expected, trusted_program, directory, source=None):
             message, parent = store.last_message(db, trusted_program, state["sequence"])
             data = event(p, directory, message, trusted_program, parent, now)
             if state["step"] == "PAPER_EVENT":
+                data = extend(data, ctx, committed=True)
                 check(
                     ctx["prefix"] == data["prefix"] and ctx["archive"] == data["archive"], "PREFIX"
                 )
-                sources.guard(ctx["prefix"], ctx["archive"], ctx, limits, directory, now)
+                originals = sources.guard(
+                    ctx["prefix"],
+                    ctx["archive"],
+                    ctx,
+                    limits,
+                    directory,
+                    now,
+                    parent=parent,
+                    attest=True,
+                )
                 last = ctx["prefix"][-1]
                 if last["kind"] == "EXIT":
                     if "learning" in p:
@@ -283,7 +314,10 @@ def evaluate(root, *, expected, trusted_program, directory, source=None):
             check(
                 state["pending"] == deadline and now <= end < min(deadline, task["end_ns"]), "LATE"
             )
-            return dict(head=expected, study=trusted_program, reviewer=p["reviewer"], at_ns=end)
+            token = dict(head=expected, study=trusted_program, reviewer=p["reviewer"], at_ns=end)
+            if state["step"] == "PAPER_EVENT":
+                token["originals"] = originals
+            return token
         for token in ctx["witnesses"]:
             check(directory.get("witnesses", token["head"]) == token, "WITNESS")
         tape = ctx["tape"]

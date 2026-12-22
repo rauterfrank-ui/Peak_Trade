@@ -454,6 +454,7 @@ def _transition(db, key, program, plan, state, source, authority, feed, now, loo
     if step == "SHADOW_OUTCOME":
         store.claim(db, key, "manifest", event["outcome"]["body"]["manifest"])
     if step == "PAPER_EVENT":
+        event = review.extend(event, ctx)
         events = event["prefix"] if event["kind"] != "END" else event["tape"]["body"]["events"]
         refs = event["archive"]
         old = ctx.get("archive", [])
@@ -495,7 +496,15 @@ def _transition(db, key, program, plan, state, source, authority, feed, now, loo
             for row in event["parents"]["prior"]["body"]["arms"]["baseline"]["events"]:
                 store.reserve(db, "event", row["source"], key)
         require(old == refs[: len(old)], "ARCHIVE_DRIFT")
-        sources.guard(events, refs, ctx, review.rule(program, authority, now), authority, now)
+        sources.guard(
+            events,
+            refs,
+            ctx,
+            review.rule(program, authority, now),
+            authority,
+            now,
+            parent=state["head"],
+        )
         for ref in refs[len(old) :]:
             store.claim(db, key, "capture", ref["receipts"])
         ctx["archive"] = refs
@@ -634,6 +643,7 @@ def tick(root, expected, *, program, trusted, authority, feed, source=None):
         ),
         "STORE_LOCATION",
     )
+    store.require_capacity(root)
     with store.locked(root) as db:
         state, panel = _resume(db, trusted, loop)
         now = registration.time_ns()
@@ -641,6 +651,7 @@ def tick(root, expected, *, program, trusted, authority, feed, source=None):
         trust = getattr(authority, "identity", None)
         require(not state or state["trust"] == trust, "TRUST_CHANGED")
         store.audit_others(db, trusted)
+        old = None
         if state is None:
             plan = _setup(p, source, authority, now)
             store.claim(db, trusted, "family", p["family"])
@@ -741,7 +752,7 @@ def tick(root, expected, *, program, trusted, authority, feed, source=None):
             panel = loop._panel_read(db, trusted)
         if trust is not None and state["step"] != "STOP":
             record = dict(record, contract_provenance=authority.provenance)
-        state = store.append(db, trusted, state, record, now)
+        state = store.append(db, trusted, state, record, now, previous=old)
         return _view(p, state, panel, now)
 
 
