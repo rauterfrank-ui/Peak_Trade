@@ -105,6 +105,54 @@ def deployed():
     return {k: private(v) for k, v in files().items()}
 
 
+def slot_binding(raw, revision):
+    from scripts.ops.scheduled_test_slots_v1.journal import assignments, selection
+
+    spec = json.loads(raw)
+    if "slots" in spec:
+        chosen = selection(spec["slots"])
+        exact = dict(revision=revision, slots=chosen)
+    else:
+        chosen = selection([a["slot"] for a in spec["assignments"] if a["enabled"] is True])
+        exact = dict(revision=revision, assignments=assignments(chosen))
+    check(json.dumps(spec, sort_keys=True) == json.dumps(exact, sort_keys=True), "PLAN")
+    return chosen
+
+
+def agent_role(label, args, revision, folder):
+    """Match the actual entry point and arguments, including the research switch."""
+    if label in labels[1:3]:
+        expected = ["-m", "scripts.ops.admit_scheduled_learning_v1", "--approved-sha", revision]
+        if label == labels[2]:
+            expected.append("--research")
+        check(args[2:] == expected + ["--serve"], "AGENT_ROLE")
+    elif label == labels[3]:
+        check(
+            args[2:]
+            == [
+                "-m",
+                "scripts.ops.scheduled_test_slots_v1.testnet",
+                "--approved-sha",
+                revision,
+                "--template",
+                str(folder / "testnet-v2.json"),
+                "--serve",
+            ],
+            "DEMO_PATH",
+        )
+    elif label == labels[0]:
+        check(
+            len(args) == 6
+            and args[2] == "-c"
+            and args[3]
+            == "import hashlib,sys,runpy\nfrom pathlib import Path\nf=Path(sys.argv[1])\n"
+            "if f.resolve()!=f or hashlib.sha256(f.read_bytes()).hexdigest()!=sys.argv[2]:\n"
+            "    raise SystemExit('LOCAL_RECEIVER_BINDING_CHANGED')\n"
+            "runpy.run_path(str(f),run_name='__main__')",
+            "ADAPTER_ENTRY",
+        )
+
+
 def validate(folder, revision, expected):
     data = payload(folder)
     check(fingerprint(data) == expected, "RELEASE_DIGEST")
@@ -125,6 +173,12 @@ def validate(folder, revision, expected):
             and args[:2] == [str(root / "scripts/pt"), "-B"],
             "AGENT_ROOT",
         )
+        agent_role(l, args, revision, folder)
+        check(
+            a.get("RunAtLoad") is True
+            and a.get("StartInterval") == (300 if l == labels[-1] else 60),
+            "AGENT_INTERVAL",
+        )
         if l == labels[0]:
             check(
                 args[4:] == [str(receiver / "receiver_host.py"), sha(data["receiver_host.py"])]
@@ -137,19 +191,13 @@ def validate(folder, revision, expected):
                 and revision.encode() in data["lieferkontrolle.py"],
                 "MONITOR",
             )
-        else:
-            check(
-                args[4:6] == ["--approved-sha", revision] and args[-1] == "--serve",
-                "AGENT_REVISION",
-            )
-            if l == labels[3]:
-                check(args[6:8] == ["--template", str(folder / "testnet-v2.json")], "DEMO_PATH")
     check(
         json.loads(data["active-slots.json"])["revision"]
         == json.loads(data["testnet-v2.json"])["repository_sha"]
         == revision,
         "PLAN",
     )
+    slot_binding(data["active-slots.json"], revision)
     command("./scripts/pt", "runtime-check", cwd=root)
     command(
         "./scripts/pt",
@@ -702,7 +750,52 @@ def watch_stall(manager, label, pid, row, plan, rev, current, persist):
         manager.replace(label)
 
 
+def delivery_health(folder, revision, pid, now):
+    # A launchd interval worker normally has no PID between successive checks.
+    try:
+        if pid != "-":
+            start = json.loads(private(folder / "Kontrolllauf.json"))
+            if not (
+                str(start["pid"]) == pid
+                and start["revision"] == revision
+                and 0 <= now - start["start"] <= 255
+            ):
+                return "DELIVERY_STALLED"
+        result = json.loads(private(folder / "Lieferstatus.json"))
+        stamp = datetime.fromisoformat(result["utc"].replace("Z", "+00:00"))
+        if not (
+            result["revision"] == revision
+            and stamp.tzinfo is not None
+            and 0 <= now - stamp.timestamp() <= 555
+            and type(result["pid"]) is int
+            and result["pid"] > 0
+            and result["authority"] == "NONE"
+            and result["scope"] == "RECEIVER_AND_DELIVERY_ONLY"
+            and len(result["days"]) == 31
+            and isinstance(result["attention"], list)
+        ):
+            return "DELIVERY_STALE"
+        if any(a.startswith("READBACK_INCOMPLETE") for a in result["attention"]):
+            return "DELIVERY_INCOMPLETE"
+        return "CURRENT"
+    except (OSError, ValueError, TypeError, LookupError, AttributeError, OverflowError):
+        return "DELIVERY_UNVERIFIED"
+
+
 class Launch:
+    active = labels
+
+    def configure(self, item, data, rev):
+        slots = slot_binding(data["active-slots.json"], rev)
+        paper = item.get("paper_only", False)
+        check(type(paper) is bool and (not paper or 3 not in slots), "PAPER_PLAN")
+        if labels[0] + ".plist" in data:
+            env = plistlib.loads(data[labels[0] + ".plist"]).get("EnvironmentVariables", {})
+            check(env.get("PEAK_TRADE_PAPER_ONLY") == ("1" if paper else None), "PAPER_SCOPE")
+        self.active = labels[:3] + labels[4:] if paper else labels
+        self.monitor = Path(item["path"])
+        self.release = item
+
     def drain(self):
         # The old revision has already refused the new main. Never interrupt a running study.
         from scripts.ops import verify_scheduled_transition_i49_v1 as audit
@@ -712,7 +805,7 @@ class Launch:
         state = json.loads((receiver / "status.json").read_bytes())
         listing = self.listing()
         check(
-            set(listing) == set(labels)
+            set(listing) == set(self.active)
             and str(state.get("pid")) == listing[labels[0]]
             and state.get("reason") == "MAIN_REVISION_MISMATCH"
             and state.get("revision") != head()
@@ -729,7 +822,15 @@ class Launch:
 
         previous = json.loads(private(receiver / "receiver/active-slots.json"))["revision"]
         check(previous == state["revision"], "DRAIN_REVISION")
+        self.check_study(previous)
         return transfer(previous, records)
+
+    def check_study(self, previous):
+        if "study" in getattr(self, "release", {}):
+            from scripts.ops.autonomy_control_v1.studien import require_drained
+            from scripts.ops.scheduled_test_slots_v1.journal import Journal
+
+            require_drained(Journal(receiver / "receiver"), previous)
 
     def listing(self):
         return {
@@ -744,16 +845,20 @@ class Launch:
                 command("launchctl", "bootout", domain + "/" + label)
         check(not self.listing(), "NOT_STOPPED")
 
-    def start(self):
-        for l in reversed(labels):
+    def start(self, *, check_release):
+        for l in reversed(self.active):
+            check_release()
+            check(not paused(), "PAUSED")
             command("launchctl", "bootstrap", domain, str(agents / (l + ".plist")))
 
     def repair(self, label):
         # A missing or administratively disabled service is never enabled.
         check(self.listing().get(label) == "-", "NOT_EXITED")
+        check(not paused(), "PAUSED")
         command("launchctl", "kickstart", domain + "/" + label)
 
     def replace(self, label):
+        check(not paused(), "PAUSED")
         command("launchctl", "kickstart", "-k", "-p", domain + "/" + label)
 
     def bound(self, label):
@@ -767,12 +872,22 @@ class Launch:
 
     def health(self, rev):
         listing = self.listing()
-        if len(listing) != len(labels) or not all(
-            listing[x].isdigit() and self.bound(x) for x in labels[:4]
+        if set(listing) != set(getattr(self, "active", labels)) or not all(
+            listing[x].isdigit() and self.bound(x) for x in getattr(self, "active", labels)[:-1]
         ):
+            return False
+        self.delivery = delivery_health(self.monitor, rev, listing[labels[-1]], time.time())
+        if self.delivery != "CURRENT" or not self.bound(labels[-1]):
             return False
         status = json.loads((receiver / "status.json").read_bytes())
         self.processing = processing_status(rev, manager=self)
+        if "study" in getattr(self, "release", {}):
+            from scripts.ops.autonomy_control_v1 import aufsicht, studien
+            from scripts.ops.scheduled_test_slots_v1.journal import Journal
+
+            campaign = studien.enrollment(Journal(receiver / "receiver"), rev)
+            check(campaign is not None, "STUDY_RELEASE")
+            self.study = sorted(aufsicht.study_state(campaign, time.time_ns()))
         return (
             status.get("state") == "POLL_OK"
             and status.get("revision") == rev
@@ -1096,6 +1211,52 @@ def outcome(slots, research):
     return "WAITING" if waiting else "FINISHED"
 
 
+def evidence_levels(slots):
+    """Per original result, distinguish processing, measurement, learning and use.
+    A scheduled report by itself never proves deployment or economic approval.
+    """
+    result = {}
+    for slot, items in slots.items():
+        counts = dict(
+            processed=0,
+            measured=0,
+            learned=0,
+            forecast_changed=0,
+            applied=0,
+            economically_confirmed=0,
+        )
+        result[slot] = counts
+        for row in items:
+            if row["status"] == "NOT_REQUESTED":
+                continue
+            counts["processed"] += 1
+            if row["status"] != "RESEARCH_VERIFIED":
+                continue
+            if slot in ("2", "5"):
+                counts["measured"] += int(
+                    row.get("double_play_study", {}).get("status") == "SCORED"
+                )
+                continue
+            p = row.get("prospective", {})
+            if slot not in ("1", "4") or p.get("status") not in (
+                "OLS_MEASURED",
+                "BENCHMARK_MEASURED",
+            ):
+                continue
+            counts["measured"] += 1
+            online = p.get("online", {})
+            consumed = online.get("distribution", {}).get("consumption")
+            if (
+                consumed
+                and consumed["prior"] != consumed["current"]
+                and consumed["prediction_change"]
+            ):
+                counts["forecast_changed"] += 1
+            if slot == "1" and online.get("training") and online.get("parameters_changed"):
+                counts["learned"] += 1
+    return result
+
+
 def processing_status(rev, *, manager=None):
     facts = run_facts()
     quarantined = set()
@@ -1106,6 +1267,11 @@ def processing_status(rev, *, manager=None):
     same = previous.get("revision") == rev
     state = previous["roles"] if same else {}
     bindings = previous.get("bindings", {}) if same else {}
+    levels = {
+        k: v
+        for k, v in previous.get("levels", {}).items()
+        if same and k in scope and bindings.get(k) == scope[k]["binding"] and k not in quarantined
+    }
     for role in ("learning", "research"):
         report = latest(role)
         check(
@@ -1140,9 +1306,20 @@ def processing_status(rev, *, manager=None):
                 continue
             late = role == "research" and runs.get(number) == "FINISHED"
             runs[number] = bound_outcome(scope[number], slots, role == "research", late)
+            if role == "research":
+                if runs[number] == "FINISHED":
+                    levels[number] = evidence_levels(slots)
+                else:
+                    levels.pop(number, None)
         check(not (set(bindings) - set(scope)), "PROCESSING_SOURCE_LOST")
     dump(
-        path, dict(revision=rev, roles=state, bindings={k: v["binding"] for k, v in scope.items()})
+        path,
+        dict(
+            revision=rev,
+            roles=state,
+            levels=levels,
+            bindings={k: v["binding"] for k, v in scope.items()},
+        ),
     )
     if manager is not None:
         # A known failure in inherited research remains visible. It is not
@@ -1253,6 +1430,8 @@ def probation(manager, txn, gate, journal):
         check(fingerprint(deployed()) == txn["target"], "CHANGED_BINDING")
         if not final:
             retries, old = retry_state(False)
+            if isinstance(manager, Launch):
+                manager.configure(txn["release"], deployed(), rev)
             pending = supervise(manager, json.loads(private(gate)), rev, deployed(), retries, old)
             if pending:
                 return pending
@@ -1353,7 +1532,8 @@ def recover_boot(old, rev):
 def supervise(manager, plan, rev, current, retries, old, busy=False, *, draining=False):
     # Wait for the operating system's own restart interval before intervening.
     listing = manager.listing()
-    check(set(listing) == set(labels), "SERVICE_UNLOADED")
+    active = getattr(manager, "active", labels)
+    check(set(listing) == set(active), "SERVICE_UNLOADED")
     if old.get("boot") != boot_session():
         if hot_rollback(receiver / "receiver/jobs.sqlite"):
             from scripts.ops.scheduled_test_slots_v1.journal import Journal
@@ -1365,7 +1545,7 @@ def supervise(manager, plan, rev, current, retries, old, busy=False, *, draining
         recover_boot(old, rev)
         dump(retries, old)
     failures = []
-    for label in labels[:3] if busy or draining else labels[:4]:
+    for label in labels[:3] if busy or draining else active[:-1]:
         now = time.time()
         row = old.setdefault(label, dict(since=now, attempts=[]))
         row["attempts"] = [x for x in row["attempts"] if now - x < 3600]
@@ -1431,13 +1611,13 @@ def supervise(manager, plan, rev, current, retries, old, busy=False, *, draining
         return "WAIT_DRAIN_RESTART"
     if busy:
         return "HOST_BUDGET_BUSY"
-    if old[labels[3]].get("waiting_exit"):
+    if old.setdefault(labels[3], dict(since=time.time(), attempts=[])).get("waiting_exit"):
         return "WAIT_HOST_EXIT"
-    if any(old[l].get("cold") for l in labels[:4]):
+    if any(old[l].get("cold") for l in active[:-1]):
         return "WAIT_BOOT_PROOF"
-    if any(old[l].get("replacing") for l in labels[:4]):
+    if any(old[l].get("replacing") for l in active[:-1]):
         return "WAIT_RESTART_PROOF"
-    if any(old[l].get("suspect") for l in labels[:4]):
+    if any(old[l].get("suspect") for l in active[:-1]):
         return "WATCH_STALLED"
     demo = old[labels[3]]
     if "unresolved" in demo:
@@ -1510,6 +1690,9 @@ def control_cycle(manager, *, busy):
         del demo["unresolved"]
         dump(retries, old)
     if current == target:
+        if isinstance(manager, Launch):
+            manager.configure(item, data, rev)
+            check(validate(folder, rev, item["digest"]) == data, "PACKAGE_RACE")
         pending = supervise(manager, plan, rev, current, retries, old, busy)
         return pending or readiness(manager, rev, "RECEIVER_OK")
     check(item["from"] == fingerprint(current), "UNKNOWN_PREDECESSOR")
@@ -1517,6 +1700,16 @@ def control_cycle(manager, *, busy):
     # Drain needs fresh refusals from the previous receiver and both readers.
     # Only repair exited, still loaded workers on a verified predecessor.
     listing = manager.listing()
+    if isinstance(manager, Launch):
+        previous = json.loads(current["active-slots.json"])["revision"]
+        prior = permitted(plan, previous)
+        prior_data = payload(Path(prior["path"]))
+        check(
+            fingerprint(prior_data) == prior["digest"]
+            and current == {k: prior_data[k] for k in current},
+            "UNKNOWN_PREDECESSOR",
+        )
+        manager.configure(prior, current, previous)
     if any(listing.get(label) == "-" for label in labels[:3]):
         previous = json.loads(private(receiver / "receiver/active-slots.json"))["revision"]
         prior = permitted(plan, previous)
@@ -1549,6 +1742,8 @@ def control_cycle(manager, *, busy):
         check(not paused(), "PAUSED")
         manager.stop()
         idle()
+        if isinstance(manager, Launch):
+            manager.check_study(previous)
         for k, p in files().items():
             check(private(p) == current[k] and not paused(), "EXTERNAL_EDIT")
             save(p, target[k])
@@ -1557,7 +1752,21 @@ def control_cycle(manager, *, busy):
         check(validate(folder, rev, item["digest"]) == data, "PACKAGE_RACE")
         gated(plan, rev)
         check(not paused(), "PAUSED")
-        manager.start()
+        if isinstance(manager, Launch):
+            manager.configure(item, data, rev)
+
+            def recheck_release():
+                approved = gated(plan, rev)
+                check(
+                    approved == item
+                    and deployed() == target
+                    and fingerprint(payload(folder)) == item["digest"],
+                    "CHANGED",
+                )
+
+            manager.start(check_release=recheck_release)
+        else:
+            manager.start()
         txn.update(phase="PROBATION", deadline=time.time() + 300)
         dump(journal, txn)
         return "WAIT_HEALTH"
@@ -1631,6 +1840,9 @@ def main():
                 at=time.time(),
                 status=status,
                 processing=getattr(manager, "processing", "NOT_CHECKED"),
+                study=getattr(manager, "study", None),
+                delivery=getattr(manager, "delivery", "NOT_CHECKED"),
+                boot=boot_session(),
                 quarantined=getattr(manager, "quarantined", []),
             ),
         )

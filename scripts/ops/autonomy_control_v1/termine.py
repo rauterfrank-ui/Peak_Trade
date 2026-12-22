@@ -1,0 +1,110 @@
+"""Plan against the regular daily signal. Dates never substitute for run identities."""
+
+from scripts.ops.scheduled_test_slots_v1.journal import DURATION, require
+from src.experiments.double_play_study_control_v1 import effect
+
+NS = 10**9
+DAY = 86400 * NS
+UTC = (16 * 3600 + 23 * 60) * NS
+
+
+def calendar(program, ops):
+    """First feasible signal per window, allowing late delivery and preparation."""
+    delay, prep = ops["delivery_s"], ops["preparation_s"]
+    require(
+        all(type(s) is int and s > 0 for s in (delay, prep))
+        and delay + prep < ops["max_age_s"] <= 86400,
+        "STUDY_MARGIN",
+    )
+    r = program["request"]
+    earliest = r["issued_ns"]
+    gap = r["embargo_ns"]
+    queue = []
+    for i, (b, w) in enumerate(zip(program["calendar"], r["windows"], strict=True)):
+        for slot, window in ((4, b["shadow"]), (5, w)):
+            start, stop = window["start_ns"], window["end_ns"]
+            require(earliest + gap < start < stop < r["expiry_ns"], "STUDY_ORDER")
+            lower = start
+            upper = stop - DURATION * NS
+            if slot == 5:
+                due, end = effect.ns(b["funding_due"]), effect.ns(b["end"])
+                require(start < due < end < stop, "STUDY_FUNDING")
+                lower = max(lower, end - DURATION * NS)
+                upper = min(upper, due - 1)
+            mark = UTC + ((lower - UTC + DAY - 1) // DAY) * DAY
+            latest = upper - (delay + prep) * NS
+            require(mark <= latest, "STUDY_NO_DELIVERY")
+            queue.append(
+                dict(
+                    block=i,
+                    slot=slot,
+                    first_ns=mark,
+                    last_ns=mark + ((latest - mark) // DAY) * DAY,
+                    prepare_by_ns=upper - prep * NS,
+                    start_by_ns=upper,
+                )
+            )
+            earliest = stop
+    require(bool(queue), "STUDY_EMPTY")
+    return queue
+
+
+def check_run(c, task, run, now, deadline):
+    ops = c.cfg["operations"]
+    row = c.schedule[task["block"] * 2 + task["slot"] - 4]
+    require(deadline == run.created + ops["max_age_s"], "STUDY_HOST_AGE")
+    # Original admission, including deadline and funding, is still checked by the host.
+    return (
+        row["first_ns"] <= run.created * NS <= now <= row["prepare_by_ns"]
+        and now + ops["preparation_s"] * NS < deadline * NS
+    )
+
+
+def select(offer, needed, ops):
+    """Choose disjoint signed pairs by earliest finish. Never synthesize observations."""
+    from copy import deepcopy
+    from src.experiments.double_play_comparison_lock_v1 import pin
+
+    template = deepcopy(offer["template"])
+    r = template["request"]
+    require(
+        type(needed) is int
+        and 0 < needed <= r["design"]["capacity"]
+        and not r.get("windows")
+        and not template.get("calendar"),
+        "STUDY_OFFER",
+    )
+    pairs = sorted(offer["pairs"], key=lambda p: p["window"]["end_ns"])
+    prior = r["issued_ns"]
+    ids = set()
+    template["calendar"] = []
+    r["windows"] = []
+    for pair in pairs:
+        block, w = pair["block"], pair["window"]
+        shadow = block["shadow"]
+        tags = [k for v in (shadow, w) for k in (v["data"], *v["groups"])]
+        require(
+            all(pin(k) for k in tags) and len(tags) == len(set(tags)) and ids.isdisjoint(tags),
+            "STUDY_OFFER_REUSE",
+        )
+        ids.update(tags)
+        if shadow["start_ns"] <= prior + r["embargo_ns"]:
+            continue
+        only = dict(template, calendar=[block], request=dict(r, windows=[w]))
+        try:
+            if ops:
+                calendar(only, ops)
+            else:
+                from scripts.ops.autonomy_control_v1.folge import feasible
+
+                feasible(only)
+        except ValueError as exc:
+            if str(exc) not in ("STUDY_NO_DELIVERY", "STUDY_WINDOW_SHORT", "STUDY_FUNDING"):
+                raise
+            continue
+        template["calendar"].append(block)
+        r["windows"].append(w)
+        prior = w["end_ns"]
+        if len(r["windows"]) == needed:
+            return template
+    return None

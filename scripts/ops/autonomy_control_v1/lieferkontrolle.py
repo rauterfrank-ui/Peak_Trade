@@ -128,7 +128,18 @@ def main():
         return observe(home)
 
 
+def needs_demo(home):
+    path = home / "receiver/active-slots.json"
+    if not path.exists():
+        return True
+    plan = json.loads(path.read_bytes())
+    if "slots" in plan:
+        return 3 in plan["slots"]
+    return any(x["slot"] == 3 and x["enabled"] for x in plan["assignments"])
+
+
 def observe(home):
+    write(ROOT / "Kontrolllauf.json", dict(revision=REV, pid=os.getpid(), start=time.time()))
     history = home / "delivery-history.json"
     old_history = None
     now = datetime.now(timezone.utc)
@@ -151,8 +162,8 @@ def observe(home):
                 REV,
                 "--since",
                 str(now.date() - timedelta(days=30)),
-                "--testnet-label",
-                LABEL,
+                # Audit infers the Testnet requirement from the actual slot plan.
+                *(["--testnet-label", LABEL] if needs_demo(home) else []),
             ],
             capture_output=True,
             timeout=240,
@@ -177,6 +188,7 @@ def observe(home):
             out["attention"].append("UNOBSERVED_INTERVAL")
     read_logs(out)
     out["utc"] = datetime.now(timezone.utc).isoformat()
+    out.update(pid=os.getpid(), revision=REV)
     dest = ROOT / "Lieferstatus.json"
     try:
         old = json.loads(dest.read_bytes())

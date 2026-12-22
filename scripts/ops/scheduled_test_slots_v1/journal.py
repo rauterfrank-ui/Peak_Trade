@@ -14,6 +14,7 @@ from src.ops.nonlive_write_paths_v1 import require_nonlive_write_paths_v1
 REPO = Path(__file__).resolve().parents[3]
 SURFACES = {1: "SHADOW", 2: "PAPER_EXCHANGE", 4: "SHADOW", 5: "PAPER_EXCHANGE"}
 DURATION = 7200
+RECEIVER_MAX_AGE_S = 3600
 PROJECT = "rauterfrank-ui/Peak_Trade"
 WORKFLOW = ".github/workflows/scheduled-offline-research.yml"
 WORKFLOW_ID = 434233593
@@ -361,10 +362,16 @@ class Journal:
             require(host["activated"] <= run.created <= time.time(), "OUTSIDE_TEST_SERIES")
             return run.created + host["max_age"]
 
-    def enqueue(self, run, *, requested=None):
+    def enqueue(self, run, *, requested=None, study=None):
         require(0 < run.id < MANUAL_BASE, "GITHUB_RUN_ID_REQUIRED")
         deadline = self.deadline(run)
         with self.transaction() as db:
+            if study is not None:
+                from scripts.ops.autonomy_control_v1.studien import reserve
+
+                require(time.time() < deadline, "STUDY_DEADLINE")
+                if not reserve(db, run, study, requested):
+                    return None
             new = self._enqueue(db, run, deadline)
             if requested is not None:
                 slots = selection(requested)

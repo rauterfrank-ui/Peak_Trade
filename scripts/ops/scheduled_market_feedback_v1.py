@@ -15,6 +15,8 @@ from src.ops.full_core_live_path_composition_root_v1.natural_enter_cross_session
     exclusive_v1,
 )
 
+from src.experiments import double_play_uncertainty_v1 as uncertainty
+
 HOUR = 3600 * 10**9
 
 
@@ -130,7 +132,23 @@ def _head(rows):
     return next((v["context_after"] for v in reversed(rows.values()) if "context_after" in v), None)
 
 
-def freeze(base, plan, archive):
+def freeze(base, plan, archive, *, original=None):
+    predictions, prior, scope, at = _freeze(base, plan, archive)
+    if original is not None:
+        predictions["uncertainty"] = uncertainty.freeze(
+            scope,
+            at,
+            plan["prior_hour"],
+            predictions,
+            prior,
+            original=original["mean"],
+            sigma=original["sigma"],
+            receipt=original["receipt"],
+        )
+    return predictions
+
+
+def _freeze(base, plan, archive):
     scope, root = _stream(base, plan)
     at = _utc(plan["forecast_at_utc"]).value
     # Immutable atomic records. A simultaneous admission may finish after the
@@ -140,23 +158,33 @@ def freeze(base, plan, archive):
     path, _ = _context(plan, archive)
     ref = _head(rows)
     if rows and at - max(r["known"] for r in rows.values()) > 48 * HOUR:
-        return dict(
-            status="STALE",
-            version=version["sha256"],
-            context_parent=ref,
-            context=dict(status="STALE", input=online.digest(path)),
+        return (
+            dict(
+                status="STALE",
+                version=version["sha256"],
+                context_parent=ref,
+                context=dict(status="STALE", input=online.digest(path)),
+            ),
+            rows,
+            scope,
+            at,
         )
     model = _weights(root, scope, ref)
-    return dict(
-        context_parent=ref,
-        context=attention.predict(model, path, at),
-        status="FROZEN",
-        checkpoint=version,
-        prediction=online.predict(version, plan["prior_hour"], at),
+    return (
+        dict(
+            context_parent=ref,
+            context=attention.predict(model, path, at),
+            status="FROZEN",
+            checkpoint=version,
+            prediction=online.predict(version, plan["prior_hour"], at),
+        ),
+        rows,
+        scope,
+        at,
     )
 
 
-def settle(base, plan, link, result, known, slot, archive):
+def settle(base, plan, link, result, known, slot, archive, *, sigma=None):
     """Invoked only after source, role and calibration readback by the original owner."""
     scope, root = _stream(base, plan)
     start = _utc(plan["request"]["horizon_start_time_utc"]).value
@@ -204,6 +232,21 @@ def settle(base, plan, link, result, known, slot, archive):
                 for name, y in checked.get("predictions", {}).items()
             },
         )
+    if "uncertainty" in frozen:
+        issued = _utc(plan["forecast_at_utc"]).value
+        _, prior = _records(root, scope, cutoff=issued)
+        calibration = uncertainty.freeze(
+            scope,
+            issued,
+            feature,
+            frozen,
+            prior,
+            original=link["mean"],
+            sigma=sigma,
+            receipt=link["forecast"],
+        )
+        online.check(calibration == frozen["uncertainty"], "UNCERTAINTY_REPLAY")
+        report["distribution"] = uncertainty.measure(calibration, target, prior)
     if slot == 4:
         return dict(report, training=False, after=None)
     if path_data is not None:
@@ -240,4 +283,19 @@ def settle(base, plan, link, result, known, slot, archive):
             row = dict(report, after=after)
             publish_v1(path, row)
             online.check(read_v1(path) == row, "STORE")
-    return dict(report, training=True, after=after["sha256"])
+    parent = online.initial("MARK_LOG_RETURN", scope)
+    for row in rows.values():
+        if row["after"]["sha256"] == after["body"]["parent"]:
+            parent = row["after"]
+    online.check(parent["sha256"] == after["body"]["parent"], "PARENT_READBACK")
+    changed = any(
+        parent["body"][key] != after["body"][key]
+        for key in ("linear", "network", "ols", "adaptive")
+    )
+    return dict(
+        report,
+        training=True,
+        before=parent["sha256"],
+        parameters_changed=changed,
+        after=after["sha256"],
+    )

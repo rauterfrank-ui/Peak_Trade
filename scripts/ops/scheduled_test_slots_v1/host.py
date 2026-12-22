@@ -3,6 +3,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from contextlib import contextmanager, ExitStack
+from contextvars import ContextVar
 from threading import Lock
 import fcntl
 import json
@@ -456,7 +457,16 @@ def _forecast(journal, run, slot, deadline, cfg):
 def _recovery_guard(journal, run, plan):
     from .__main__ import requested_slots
 
-    require(plan["requested"] == requested_slots(journal, run), "SLOT_PLAN_CHANGED")
+    from scripts.ops.autonomy_control_v1 import studien
+
+    selected = requested_slots(journal, run)
+    held = studien.reservation(journal, run)
+    campaign = studien.enrollment(journal, run.sha)
+    if held:
+        require(campaign is not None and held["study"] == campaign.key, "STUDY_SCOPE")
+    if campaign:
+        selected = studien.selection(selected, held)
+    require(plan["requested"] == selected, "SLOT_PLAN_CHANGED")
     for path in (
         journal.root.parent / "PAUSE",
         journal.root.parent.parent / "scheduled-learning-v1/PAUSE",
@@ -498,6 +508,9 @@ def drive(
 ):
     require(slot in SURFACES and (not resume or slot in (2, 5)), "SLOT_NOT_ALLOWED")
     require(not (resume and reconcile), "MUTUALLY_EXCLUSIVE_RECOVERY")
+    from scripts.ops.autonomy_control_v1 import studien
+
+    observer = None
     lane_lock = journal.root / f"slot-{slot}.lock"
     require_nonlive_write_paths_v1(lane_lock)
     with lane_lock.open("ab") as lock:
@@ -547,6 +560,10 @@ def drive(
                 )
                 journal.change(run, slot, "UNCERTAIN", "RECONCILED", reason=result)
                 return "RECONCILED"
+            if slot == 5 and plan:
+                # The scheduled research channel is single-use. A resumed Paper
+                # clock cannot reconstruct a missing independently witnessed prefix.
+                require(studien.reservation(journal, run) is None, "STUDY_RESUME_REVIEW")
             require(
                 host is not None and approval_digest(host, run, slot) == binding["local_approval"],
                 "PAPER_APPROVAL_CHANGED",
@@ -657,6 +674,19 @@ def drive(
                     preflight()
                 if run.manual:
                     before_start(journal, run, host)
+                if slot in (4, 5) and plan:
+
+                    def recheck_after_selection():
+                        _recovery_guard(journal, run, plan)
+                        preflight()
+                        clean_revision(run.sha)
+                        require(
+                            selection(run, slot, sources) == cfg, "N5_CHANGED_DURING_PREPARATION"
+                        )
+
+                    observer = studien.prepared(
+                        journal, run, slot, cfg, root, recheck=recheck_after_selection
+                    )
                 now = time.time()
                 require(run.created <= now < deadline, "TEST_START_WINDOW_ENDED")
             except SystemExit:
@@ -688,7 +718,7 @@ def drive(
                 ),
             )
         try:
-            call_starter(slot, command, lock)
+            studien.dispatch(observer, root, lambda: call_starter(slot, command, lock))
             result = read_completion(slot, root, cfg, run.sha, digest, now)
         except SystemExit:
             journal.change(run, slot, "STARTING", "UNCERTAIN", reason="SCHEDULER_HOLD")
@@ -725,10 +755,25 @@ def _watched(action, journal, run, slot, local):
     return outcome
 
 
+_independent = ContextVar("independent_lanes_only", default=False)
+
+
+@contextmanager
+def scheduling_scope(independent_only):
+    """Keep the deployed synchronous input provider's three-argument interface."""
+    token = _independent.set(_independent.get() or independent_only)
+    try:
+        yield
+    finally:
+        _independent.reset(token)
+
+
 def dispatch(journal, run, host):
     with ThreadPoolExecutor(max_workers=len(SURFACES)) as pool:
         workers = {
-            slot: pool.submit(_watched, drive, journal, run, slot, host) for slot in SURFACES
+            slot: pool.submit(_watched, drive, journal, run, slot, host)
+            for slot in SURFACES
+            if not _independent.get() or slot in (1, 2)
         }
         return {slot: _result(future) for slot, future in workers.items()}
 
@@ -778,7 +823,7 @@ class BackgroundSlots(ThreadPoolExecutor):
         self.active = {}
         self.approvals = {}
 
-    def recover_pending(self, journal, run, approval, *, allow_resume):
+    def recover_pending(self, journal, run, approval, *, allow_resume, independent_only=False):
         bound = (approval or self.approvals.get(run.id)) if allow_resume else None
         states = {}
         for slot in SURFACES:
@@ -793,7 +838,9 @@ class BackgroundSlots(ThreadPoolExecutor):
                     continue
                 states[slot] = _result(previous)
                 del self.active[slot]
-            self.active[slot] = self.submit(_watched, recover, journal, run, slot, bound)
+            # Read back existing outcomes, but never resume a held study.
+            permission = None if independent_only and slot not in (1, 2) else bound
+            self.active[slot] = self.submit(_watched, recover, journal, run, slot, permission)
             states.setdefault(slot, "RECOVERY_PENDING")
         return states
 
@@ -802,6 +849,8 @@ class BackgroundSlots(ThreadPoolExecutor):
         if host is not None and not run.manual:
             self.approvals[run.id] = LocalApproval(host.operator, host.approval)
         for slot in SURFACES:
+            if _independent.get() and slot not in (1, 2):
+                continue
             previous = self.active.get(slot)
             if previous is not None:
                 if not previous.done():

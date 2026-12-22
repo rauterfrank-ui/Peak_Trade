@@ -2,6 +2,7 @@
 
 from scripts.ops.autonomy_control_v1.steuerung import replay_point
 import argparse
+import os
 import json
 from pathlib import Path
 import subprocess
@@ -15,6 +16,7 @@ from .host import (
     drive,
     reason,
     BackgroundSlots,
+    scheduling_scope,
     preflight,
 )
 from .journal import (
@@ -58,6 +60,13 @@ def requested_slots(journal, run):
     """Local narrowing only. Freeze the choice at the first successful delivery."""
     path = journal.root / "active-slots.json"
     if not path.exists() and not path.is_symlink():
+        require(
+            not (
+                journal.root == manual.BASE / "receiver"
+                and os.path.lexists(manual.BASE / "autonomy-v1/enabled.json")
+            ),
+            "AUTONOMY_PLAN_MISSING",
+        )
         return list(ALL_SLOTS)
     from src.ops.slot3_testnet_diagnostics_v1.sources import check_file, decode
 
@@ -98,11 +107,24 @@ def poll(journal, revision, host=None, workers=None):
             try:
                 with replay_point("preflight"):
                     response = _deliveries(revision)
+            except (subprocess.SubprocessError, OSError, json.JSONDecodeError):
+                # No new run, activation, registration or successor without the remote gate.
+                # Previously bound sessions may still collect proofs or record a gap.
+                from scripts.ops.autonomy_control_v1 import studien
+
+                clean_revision(revision)
+                campaign = studien.enrollment(journal, revision)
+                if campaign and "operations" in campaign.cfg:
+                    campaign.progress(recovery=True)
+                raise
             except ValueError as exc:
                 # The old receiver still owns expiry, never a new dispatch.
                 if str(exc) == "MAIN_REVISION_MISMATCH":
                     with replay_point("sweep"):
                         journal.sweep()
+                    from scripts.ops.autonomy_control_v1 import studien
+
+                    studien.retire_expired(journal, revision)
                 raise
             return _apply_poll(journal, revision, host, workers, response)
     return _apply_poll(journal, revision, host, workers, _deliveries(revision))
@@ -121,6 +143,38 @@ def _apply_poll(journal, revision, host, workers, response):
     with replay_point("sweep"):
         activated = journal.sweep()
     result = {}
+    from scripts.ops.autonomy_control_v1 import deckung, studien
+
+    campaign = studien.enrollment(journal, revision)
+    independent_only = False
+    try:
+        ack = campaign.progress(polling=True) if campaign else None
+    except deckung.CoverageHold:
+        # Keep the original plan for previously bound runs. The study can
+        # neither claim a new lane nor start or resume an old measurement.
+        ack = None
+        independent_only = True
+
+    def recheck():
+        if independent_only:
+            current = studien.enrollment(journal, revision)
+            require(
+                current is not None and current.cfg == campaign.cfg and current.key == campaign.key,
+                "STUDY_RELEASE",
+            )
+
+    def choice(run):
+        recheck()
+        selected = requested_slots(journal, run)
+        if campaign:
+            held = studien.reservation(journal, run)
+            if held:
+                require(
+                    held["study"] == campaign.key and held["slot"] in selected, "STUDY_RESERVATION"
+                )
+            return studien.selection(selected, held)
+        return selected
+
     pool = getattr(workers, "workers", workers)
     pending = journal.pending_recovery(revision) if isinstance(pool, BackgroundSlots) else set()
     # A cold receiver has lost the pool's in-memory approvals. Only the installed
@@ -154,20 +208,48 @@ def _apply_poll(journal, revision, host, workers, response):
             pending.remove(run.id)
             plan = journal.plan(run)
             require(five and plan, "SLOT_PLAN_REQUIRED")
-            allow_resume = plan["requested"] == requested_slots(journal, run)
-            recovered = pool.recover_pending(journal, run, approval, allow_resume=allow_resume)
+            allow_resume = plan["requested"] == choice(run)
+            recovered = pool.recover_pending(
+                journal, run, approval, allow_resume=allow_resume, independent_only=independent_only
+            )
             if recovered:
                 result[run.id] = recovered
             if expired:
                 continue
         with replay_point("enqueue"):
-            new = journal.enqueue(run, requested=requested_slots(journal, run) if five else None)
-        if workers is not None:
-            result[run.id] = workers.schedule(journal, run, host)
-        elif host is not None:
-            result[run.id] = dispatch(journal, run, host)
-        else:
-            result[run.id] = "ENQUEUED" if new else "EXISTING"
+            if campaign:
+                recheck()
+                require(five, "STUDY_SCHEDULE")
+                held = studien.reservation(journal, run)
+                if held and held["study"] != campaign.key:
+                    # An earlier, already journalled session cannot be reassigned to the child.
+                    continue
+                slots = requested_slots(journal, run)
+                if held is None and not independent_only:
+                    with journal.transaction() as db:
+                        known = db.execute("SELECT 1 FROM runs WHERE id=?", (run.id,)).fetchone()
+                    if not known:
+                        held = campaign.choose(ack, run, time.time_ns(), journal.deadline(run))
+                selected = studien.selection(slots, held)
+                if not selected:
+                    continue
+                new = journal.enqueue(run, requested=selected, study=held)
+                if new is None:
+                    independent = studien.selection(slots, None)
+                    if not independent:
+                        continue
+                    new = journal.enqueue(run, requested=independent)
+            else:
+                new = journal.enqueue(
+                    run, requested=requested_slots(journal, run) if five else None
+                )
+        with scheduling_scope(independent_only):
+            if workers is not None:
+                result[run.id] = workers.schedule(journal, run, host)
+            elif host is not None:
+                result[run.id] = dispatch(journal, run, host)
+            else:
+                result[run.id] = "ENQUEUED" if new else "EXISTING"
         if five and isinstance(result[run.id], dict):
             result[run.id][3] = journal.plan(run)["state"]
     # The first page may no longer contain an interrupted run. Only recover
@@ -180,7 +262,8 @@ def _apply_poll(journal, revision, host, workers, response):
                 journal,
                 run,
                 approval,
-                allow_resume=plan["requested"] == requested_slots(journal, run),
+                allow_resume=plan["requested"] == choice(run),
+                independent_only=independent_only,
             )
         except Exception as exc:
             result[rid] = dict(status="BLOCKED", reason=reason(exc))
@@ -188,7 +271,9 @@ def _apply_poll(journal, revision, host, workers, response):
     # main and the exact source after N5 publication just as for scheduled jobs.
     if workers is not None and host is None and journal.root == manual.BASE / "receiver":
         for run in manual.pending(journal, revision):
-            result[run.id] = workers.schedule(journal, run, None)
+            recheck()
+            with scheduling_scope(independent_only):
+                result[run.id] = workers.schedule(journal, run, None)
     return result
 
 

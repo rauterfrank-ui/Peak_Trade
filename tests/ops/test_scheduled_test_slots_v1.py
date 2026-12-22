@@ -369,6 +369,20 @@ def test_resume_bound_paper_only_with_original_window(env, approved, monkeypatch
         host.drive(j, r, slot, approved, resume=True)
 
 
+def test_interrupted_study_cannot_resume_without_witness(env, approved, monkeypatch):
+    from scripts.ops.autonomy_control_v1 import studien
+
+    calls = fake_starters(env, monkeypatch, interrupted=5)
+    j, r = env.j, env.run
+    j.enqueue(r)
+    assert host.drive(j, r, 5, approved) == "UNCERTAIN"
+    monkeypatch.setattr(j, "plan", lambda run: dict(requested=[5]))
+    monkeypatch.setattr(studien, "reservation", lambda *a: dict(study="a" * 64))
+    with pytest.raises(ValueError, match="STUDY_RESUME_REVIEW"):
+        host.drive(j, r, 5, approved, resume=True)
+    assert j.job(r, 5)["state"] == "UNCERTAIN" and len(calls) == 2
+
+
 def test_unresolved_shadow_blocks_later_run(env, approved, monkeypatch):
     calls = fake_starters(env, monkeypatch, interrupted=4)
     j, r = env.j, env.run

@@ -208,7 +208,16 @@ def _freeze(base, root, scope, run, unit, manifest, opened):
     from scripts.ops.scheduled_shadow_effect_v1 import schedule
 
     link["schedule"] = schedule(plan)
-    link["online"] = feedback.freeze(base, plan, archive)
+    link["online"] = feedback.freeze(
+        base,
+        plan,
+        archive,
+        original=dict(
+            mean=mean,
+            sigma=frozen["forecast_evidence"]["probabilistic_payload"]["std_return"],
+            receipt=link["forecast"],
+        ),
+    )
     path = _safe(root, "link.json")
     publish_v1(path, link)
     require(read_v1(path) == link, "FORECAST_LINK")
@@ -501,7 +510,16 @@ def _settle(work, run, slot, item, sample):
     publish_v1(path, result)
     require(read_v1(path) == result, "FORECAST_REPORT")
     if "online" in link:
-        result["online"] = feedback.settle(base, plan, link, result, known, slot, earlier)
+        result["online"] = feedback.settle(
+            base,
+            plan,
+            link,
+            result,
+            known,
+            slot,
+            earlier,
+            sigma=frozen["forecast_evidence"]["probabilistic_payload"]["std_return"],
+        )
         publish_v1(_safe(work, "core/online-feedback.json"), result["online"])
     if slot == 1 and plan["model"] is None:
         result["initial_model"] = _train(base, request, key, at)

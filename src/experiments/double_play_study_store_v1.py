@@ -6,31 +6,77 @@ from hashlib import sha256
 import os
 import json
 import sqlite3
-import subprocess
+from functools import cache
 import sys
 import logging
 import struct
 import time
+from threading import Lock, RLock
+from weakref import WeakValueDictionary
 import zlib
 from src.ops.nonlive_write_paths_v1 import require_nonlive_write_paths_v1
 from src.experiments.double_play_comparison_lock_v1 import digest, encode, pin
 
 
 _GIB = 1024**3
+_connections = WeakValueDictionary()
+_registry = Lock()
+
+
+@contextmanager
+def _local_transaction(file):
+    """Keep simultaneous read-only and writable handles apart within this process.
+
+    macOS returned SQLITE_IOERR_LOCK at BEGIN IMMEDIATE during concurrent
+    read-only discovery. Other processes still synchronize through SQLite.
+    Never retry a transaction or mask an I/O error.
+    """
+    with _registry:
+        gate = _connections.setdefault((os.getpid(), file), RLock())
+    if not gate.acquire(timeout=10):
+        raise TimeoutError("STUDY_LOCAL_TRANSACTION")
+    try:
+        yield
+    finally:
+        gate.release()
+
+
+@cache
+def _pressure_query():
+    """Bind the native function once. The measurement itself is never cached."""
+    import ctypes
+
+    query = ctypes.CDLL(None).sysctlbyname
+    query.argtypes = (
+        ctypes.c_char_p,
+        ctypes.c_void_p,
+        ctypes.POINTER(ctypes.c_size_t),
+        ctypes.c_void_p,
+        ctypes.c_size_t,
+    )
+    query.restype = ctypes.c_int
+    return query
+
+
+def _darwin_pressure():
+    import ctypes
+
+    query = _pressure_query()
+    level = ctypes.c_int()
+    size = ctypes.c_size_t(ctypes.sizeof(level))
+    result = query(
+        b"kern.memorystatus_vm_pressure_level", ctypes.byref(level), ctypes.byref(size), None, 0
+    )
+    if result != 0 or size.value != ctypes.sizeof(level):
+        return "UNKNOWN"
+    return {1: "NORMAL", 2: "WARN", 4: "CRITICAL"}.get(level.value, "UNKNOWN")
 
 
 def _memory_pressure():
     """OS pressure signal on macOS, available-memory estimate on Linux."""
     try:
         if sys.platform == "darwin":
-            level = int(
-                subprocess.check_output(
-                    ["/usr/sbin/sysctl", "-n", "kern.memorystatus_vm_pressure_level"],
-                    stderr=subprocess.DEVNULL,
-                    timeout=1,
-                )
-            )
-            return {1: "NORMAL", 2: "WARN", 4: "CRITICAL"}.get(level, "UNKNOWN")
+            return _darwin_pressure()
         if sys.platform.startswith("linux"):
             fields = {
                 line.split(":")[0]: int(line.split()[1])
@@ -45,7 +91,8 @@ def _memory_pressure():
         KeyError,
         IndexError,
         ZeroDivisionError,
-        subprocess.SubprocessError,
+        AttributeError,
+        ImportError,
     ):
         pass
     return "UNKNOWN"
@@ -181,7 +228,10 @@ def locked(root):
     require_nonlive_write_paths_v1(
         file, *(Path(str(file) + suffix) for suffix in ("-journal", "-wal", "-shm"))
     )
-    with closing(sqlite3.connect(file, timeout=10, isolation_level=None)) as db:
+    with (
+        _local_transaction(file),
+        closing(sqlite3.connect(file, timeout=10, isolation_level=None)) as db,
+    ):
         db.execute("PRAGMA synchronous=FULL")
         db.execute("PRAGMA fullfsync=ON")
         db.execute("BEGIN IMMEDIATE")
@@ -493,7 +543,10 @@ def reader(root):
     file = root / "study-v1.sqlite"
     if file.resolve(strict=True) != file or not file.is_file() or file.stat().st_nlink != 1:
         raise ValueError("STUDY_READER")
-    with closing(sqlite3.connect(file.as_uri() + "?mode=ro", uri=True)) as db:
+    with (
+        _local_transaction(file),
+        closing(sqlite3.connect(file.as_uri() + "?mode=ro", uri=True)) as db,
+    ):
         db.execute("PRAGMA query_only=ON")
         db.execute("BEGIN")
         yield db

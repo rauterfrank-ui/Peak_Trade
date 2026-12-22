@@ -12,15 +12,23 @@ from src.experiments.double_play_study_sources_v1 import raw
 ROLE = {
     "orders": "mandate",
     "programs": "mandate",
+    "drafts": "mandate",
+    "offers": "mandate",
+    "paper_trials": "mandate",
     "rules": "mandate",
     "guarantees": "issuer",
     "coverage": "assessor",
+    "checkpoints": "assessor",
     "status": "issuer",
     "phases": "assessor",
     "events": "reviewer",
     "witnesses": "reviewer",
     "reviews": "reviewer",
     "inbox": "producer",
+    "frames": "producer",
+    "originals": "producer",
+    "producer_health": "producer",
+    "reviewer_health": "reviewer",
 }
 DOMAIN = "double_play_paper5_document.v1"
 
@@ -47,6 +55,7 @@ class VerifiedDirectory(Directory):
         self.keys = dict(keys)
         self.identity = digest(self.keys)
         self.checkpoint = checkpoint
+        self._checked_program = None
 
     def unwrap(self, group, key, packet):
         check(digest(self.keys) == self.identity and group in ROLE and pin(key), "ADDRESS")
@@ -78,8 +87,32 @@ class VerifiedDirectory(Directory):
     def feed(self, task, context):
         return self.get("inbox", task["head"], optional=True)
 
-    def verify_coverage(self, p, rule, terms, now):
-        study = digest(p)
+    def _check_program(self, p, study):
+        """Reopen the signed original every time. Remember only one verified identity.
+
+        A match binds the entire envelope, including its signature, to this
+        study and mandate key. Never reuse status, terms or a mutable object.
+        """
+        check(pin(study) and digest(self.keys) == self.identity, "ADDRESS")
+        packet = raw(self.owner / "programs" / (study + ".json"))
+        marker = (
+            DOMAIN,
+            self.identity,
+            self.keys[ROLE["programs"]],
+            study,
+            sha256(packet).digest(),
+        )
+        if self._checked_program != marker:
+            program = self.unwrap("programs", study, json.loads(packet))
+            check(read(program, study) == p, "PROGRAM")
+            self._checked_program = marker
+        # The caller or a checkpoint callback may have changed the in-memory program.
+        check(digest(p) == study, "PROGRAM")
+
+    def verify_coverage(self, p, rule, terms, now, *, study=None):
+        if study is None:
+            study = digest(p)
+        check(pin(study), "ADDRESS")
         ref = rule["guarantee"]
         proof = self.get("coverage", ref)
         status = self.get("status", study)
@@ -122,5 +155,5 @@ class VerifiedDirectory(Directory):
             and rule["known_ns"] <= status["known_ns"] <= now < status["expires_ns"],
             "REVOCATION",
         )
-        check(read(self.get("programs", study), study) == p, "PROGRAM")
+        self._check_program(p, study)
         return dict(coverage=digest(proof), document=document, status=digest(status))
