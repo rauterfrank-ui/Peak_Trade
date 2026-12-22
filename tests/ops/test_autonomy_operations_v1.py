@@ -20,7 +20,9 @@ def _bound(tmp_path, monkeypatch, *, archive):
                 from src.experiments import double_play_study_originals_v2 as originals
 
                 self.p["originals"] = dict(
-                    schema=originals.VERSION,
+                    schema=originals.provenance.VERSION,
+                    shadow_bytes=131072,
+                    finish_ns=1,
                     market=originals.market.VERSION,
                     events=4,
                     captures=5,
@@ -267,6 +269,10 @@ def test_full_duration_calendar_and_late_delivery():
     )
     schedule = termine.calendar(p, ops)
     assert len({item["first_ns"] for item in schedule}) == 62
+    tight = dict(p, originals=dict(finish_ns=540 * ns))
+    assert termine.calendar(tight, ops)[0]["start_by_ns"] == schedule[0]["start_by_ns"] - 540 * ns
+    with pytest.raises(ValueError, match="STUDY_NO_DELIVERY"):
+        termine.calendar(dict(p, originals=dict(finish_ns=540 * ns + 1)), ops)
     c = SimpleNamespace(cfg=dict(operations=ops), schedule=schedule)
     run = Run(102, "a" * 40, origin + 86400 + 200, 1)
     task = dict(slot=5, block=0)
@@ -598,6 +604,12 @@ def test_missing_checkpoint_keeps_independent_lanes_only(enrolled, monkeypatch):
     monkeypatch.setattr(ctl.time, "time_ns", lambda: clock.clock[0] * 10**9)
     monkeypatch.setattr(studien, "DURATION", 69)
     monkeypatch.setattr(store, "_load", lambda: [0, 0, 0])
+    clock.clock[0] = 314
+    # This routing test exercises availability only, before host preparation.
+    v = studien.study.originals.provenance
+    task = dict(block=0, slot=4, window=s.p["calendar"][0]["shadow"])
+    clock.clock[0] = 311
+    v.supply(s.d, s.p, task, "basis", None, dict(known_ns=311 * 10**9), s.sign("assessor"))
     clock.clock[0] = 314
 
     def feed(rid, workers=None):

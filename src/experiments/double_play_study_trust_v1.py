@@ -21,6 +21,7 @@ ROLE = {
     "checkpoints": "assessor",
     "status": "issuer",
     "phases": "assessor",
+    "measurements": "assessor",
     "events": "reviewer",
     "witnesses": "reviewer",
     "reviews": "reviewer",
@@ -91,7 +92,7 @@ class VerifiedDirectory(Directory):
         if max_bytes is not None:
             check(len(data) <= max_bytes, "ORIGINAL_PACKET_BYTES")
         packet = decode(data)
-        if group == "originals":
+        if group in ("originals", "measurements"):
             check(data == encode(packet), "ORIGINAL_ENCODING")
         return self.unwrap(group, key, packet)
 

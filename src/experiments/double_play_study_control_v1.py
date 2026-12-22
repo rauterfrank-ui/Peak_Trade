@@ -570,9 +570,18 @@ def _build():
     )
 
     from scripts.ops.autonomy_control_v1 import originale
+    from scripts.ops.scheduled_test_slots_v1 import shadow_evidence
+    from src.learning.deterministic_decision_outcome_v0 import current_decision_consumer_v1
+    from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1 import (
+        bundle_verifier_v1,
+    )
 
     modules = (
         originals,
+        originals.provenance,
+        shadow_evidence,
+        current_decision_consumer_v1,
+        bundle_verifier_v1,
         originale,
         sources.ranked,
         sources.ranked.archive,
@@ -674,8 +683,7 @@ def research_readback(db, program, expected, trust):
 def _check_parent(db, program, authority, trust):
     link = program["research_parent"]
     old = read(authority.get("programs", link["study"]), link["study"])
-    if "originals" in old:
-        originals.limits(program)
+    originals.successor(old, program)
     originals.audit(db, old, authority)
     report, at = research_readback(db, old, link["head"], trust)
     require(
@@ -804,8 +812,7 @@ def tick(root, expected, *, program, trusted, authority, feed, source=None):
                 if "predecessor" in p["learning"]:
                     prior = p["learning"]["predecessor"]
                     predecessor = read(authority.get("programs", prior["study"]), prior["study"])
-                    if "originals" in predecessor:
-                        originals.limits(p)
+                    originals.successor(predecessor, p)
                     originals.audit(db, predecessor, authority)
                     require(
                         trust
@@ -912,7 +919,7 @@ def tick(root, expected, *, program, trusted, authority, feed, source=None):
             if state["panel"] != panel["sha256"]:
                 panel = loop._panel_read(db, trusted)
         if "originals" in p and not old:
-            state["original_chain"] = digest([originals.VERSION, trusted, trust])
+            state["original_chain"] = digest([p["originals"]["schema"], trusted, trust])
         if trust is not None and state["step"] != "STOP":
             record = dict(record, contract_provenance=authority.provenance)
         if state["step"] in CLOSED:

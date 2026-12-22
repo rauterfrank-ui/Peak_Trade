@@ -9,6 +9,7 @@ from src.experiments.double_play_comparison_lock_v1 import digest, sealed, read,
 from src.experiments import double_play_study_originals_v2 as originals
 
 address = originals.address
+provenance = originals.provenance
 
 
 def publish(c, head, kind, session, data, known_ns, signer, *, assignment=None):
@@ -34,9 +35,34 @@ def publish(c, head, kind, session, data, known_ns, signer, *, assignment=None):
         ack and ack["head"] == head and ack["task"] and ack["task"]["due"], "STUDY_ORIGINAL_HEAD"
     )
     value["scope"] = originals.scope(c.p, ack["task"], c.directory.identity)
+    if provenance.active(c.p):
+        step = ack["task"]["step"]
+        require(
+            kind
+            == {
+                "SHADOW_BIND": "selection",
+                "PAPER_BIND": "selection",
+                "SHADOW_COMMIT": "shadow",
+                "SHADOW_OUTCOME": "shadow",
+                "PAPER_EVENT": "frame",
+            }.get(step),
+            "STUDY_ORIGINAL_STAGE",
+        )
     if kind == "selection":
         require(assignment is not None, "STUDY_ORIGINAL_ASSIGNMENT")
         value["assignment"] = assignment
+    if kind == "shadow" and ack["task"]["step"] == "SHADOW_OUTCOME":
+        originals.outcome_time(data, known_ns)
+    if kind != "frame" and provenance.active(c.p):
+        actual = provenance.derive(
+            c.directory, c.p, ack["task"], ack["context"], c.cfg["revision"], known_ns
+        )
+        value["proof"] = actual["proof"]
+        provenance.compare_original(actual, value)
+    _store(c, key, value, signer)
+
+
+def _store(c, key, value, signer):
     packet = c.directory.wrap("originals", key, value, signer)
     require(
         len(encode(packet)) <= originals.limits(c.p)["packet_bytes"], "STUDY_ORIGINAL_PACKET_BYTES"
@@ -45,13 +71,71 @@ def publish(c, head, kind, session, data, known_ns, signer, *, assignment=None):
 
 
 class Archive:
-    def __init__(self, campaign):
+    def __init__(self, campaign, signer=None):
         self.c = campaign
+        self.signer = signer
 
     def __call__(self, kind, head, request):
         c = self.c
         original = "frame" if kind == "producer" else kind
         row = originals.row_for(c.directory, c.key, head, original, c.p, optional=True)
+        produced = None
+        if row is None and self.signer and original != "frame" and provenance.active(c.p):
+            # Missing upstream documents can wait. Never turn a missing file
+            # from an already accepted original into a fresh publication.
+            ack = c.snapshot()
+            require(
+                ack and ack["head"] == head and ack["task"] and ack["task"]["due"],
+                "STUDY_ORIGINAL_HEAD",
+            )
+            task = ack["task"]
+            if original == "shadow":
+                session = ack["context"]["selection"]["body"]["session"]
+                require(
+                    task["step"] in ("SHADOW_COMMIT", "SHADOW_OUTCOME")
+                    and request == dict(task=task, session=session, head=head),
+                    "STUDY_ORIGINAL_SHADOW",
+                )
+            else:
+                require(
+                    original == "selection"
+                    and task["step"] in ("SHADOW_BIND", "PAPER_BIND")
+                    and request["study"] == c.key
+                    and request["reservation"]["block"] == task["block"]
+                    and request["reservation"]["window"] == digest(task["window"]),
+                    "STUDY_ORIGINAL_SELECTION",
+                )
+            if task["step"] == "SHADOW_COMMIT":
+                provenance.load_arms(c.directory, c.p, task, ack["context"], self.signer)
+            at = study.registration.time_ns()
+            try:
+                src = provenance.derive(
+                    c.directory, c.p, task, ack["context"], c.cfg["revision"], at
+                )
+            except FileNotFoundError:
+                return None
+            if original == "selection":
+                require(
+                    request["session"] == src["session"] and request["config"] == src["assignment"],
+                    "STUDY_ORIGINAL_SELECTION",
+                )
+            require(
+                c.snapshot()["head"] == head
+                and at <= study.registration.time_ns() < task["end_ns"],
+                "STUDY_ORIGINAL_HEAD",
+            )
+            produced = dict(
+                src,
+                study=c.key,
+                head=head,
+                kind=original,
+                revision=c.cfg["revision"],
+                known_ns=at,
+                scope=originals.scope(c.p, task, c.directory.identity),
+            )
+            _store(c, address(c.key, head, original), produced, self.signer)
+            row = originals.row_for(c.directory, c.key, head, original, c.p)
+            require(encode(produced) == encode(row), "STUDY_ORIGINAL_READBACK")
         if row is None:
             return None
         ack = c.snapshot()
@@ -74,6 +158,8 @@ class Archive:
             "STUDY_ORIGINAL_SCOPE",
         )
         data = row["data"]
+        if produced is None and original != "frame" and provenance.active(c.p):
+            provenance.compare(c.directory, c.p, task, ctx, row)
         if kind == "selection":
             s = data["selection"]
             selection = read(s, s["sha256"])

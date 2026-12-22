@@ -52,6 +52,10 @@ def proposal(c):
             owner=(n + 1) * size + 2 * n * 4096,
             root=2 * n * 4096,
         )
+        if "shadow_bytes" in bounds:
+            # Six external notices and staging, one host preparation per slot.
+            extra["receiver"] += bounds["shadow_bytes"] + 2 * size
+            extra["owner"] += 8 * size
     amounts = {}
     volumes = {}
     for name, p in paths.items():

@@ -35,7 +35,7 @@ def calendar(program, ops):
             start, stop = window["start_ns"], window["end_ns"]
             require(earliest + gap < start < stop < r["expiry_ns"], "STUDY_ORDER")
             lower = start
-            upper = stop - DURATION * NS
+            upper = stop - DURATION * NS - program.get("originals", {}).get("finish_ns", 0)
             if slot == 5:
                 due, end = effect.ns(b["funding_due"]), effect.ns(b["end"])
                 require(start < due < end < stop, "STUDY_FUNDING")
