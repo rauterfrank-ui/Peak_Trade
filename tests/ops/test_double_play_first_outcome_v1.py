@@ -527,3 +527,54 @@ def test_incident_known_before_end_reported_later(trial, offset, status):
     args["rollback"] = sealed(wrong)
     with pytest.raises(ValueError, match="SEAL"):
         retry(args)
+
+
+@pytest.mark.parametrize("mark,delta", [(115, "7.225"), (105, "-2.785")])
+def test_followup_bound_loss_restores_next_read(monkeypatch, bundle, mark, delta):
+    """Inject a relative loss in the disposable rehearsal, with separate recovery approval."""
+    with contextmanager(old.trial.__wrapped__)(monkeypatch, [bundle]) as t:
+        permit = t.review()
+        assert t.body["proposal"]["body"]["action"] == "PROPOSE"
+        original = t.body["history"][-1]
+        assert original["body"]["first"]["action"] == "TURN"
+        # This fixture's permit covers the full follow-up. No expiry-triggered fallback.
+        permit["expires_ns"] = 680 * NS
+        t.send(524, "SWITCH", permit=permit)
+        args = setup(t)
+        read = t.body["result"]["decision"]
+        assert read["changed"] and read["first"]["action"] == "CLOSE"
+        tape = args["followup"]["body"]
+        tape["events"][-1] = event(mark=mark)
+        args.update(followup=sealed(tape), trusted_followup=digest(tape))
+        saved = outcome.measure(**args)
+        r = outcome.verify(saved, trusted=saved["sha256"], **args)
+        assert r["status"] == "MEASURED" and r["authority"] == "NONE"
+        assert not r["training_allowed"] and r["independent_improvement"] is None
+        effect = D(r["measurement"]["candidate_minus_baseline"])
+        assert effect == D(delta)
+        if effect >= 0:
+            assert t.body["stage"] == "OBSERVED"
+            return
+        # The test supplies the incident. A single pair confers no authority.
+        incident = dict(
+            head=t.body["history"][-1]["sha256"],
+            reason="LOSS",
+            evidence=saved["sha256"],
+            known_ns=621 * NS,
+        )
+        t.send(623, "ROLLBACK", incident=incident)
+        assert t.body["stage"] == "STOP" and t.body["history"][-1]["body"]["blocked"]
+        assert t.body["history"][-1]["body"]["restored"] == original["sha256"]
+        args.update(expected=t.head, rollback=t.cmd, as_of_ns=624 * NS)
+        t.clock[0] = 624
+        assert outcome.verify(saved, trusted=saved["sha256"], **args) == r
+        with pytest.raises(ValueError, match="STAGE"):
+            t.send(625, "RESUME")
+        t.send(626, "AUTHORIZE", release=t.release(572))
+        t.send(627, "RESUME")
+        assert t.body["result"]["status"] == "WAIT_FOR_COOLDOWN"
+        t.send(629, "RESUME")
+        y = t.read(632)["decision"]
+        assert t.body["stage"] == "RESTORED" and not y["changed"]
+        assert y["first"]["action"] == "TURN"
+        assert y["first"]["arm"] == original["body"]["first"]["arm"] == read["original_arm"]

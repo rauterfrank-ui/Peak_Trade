@@ -6,7 +6,8 @@ from __future__ import annotations
 import argparse
 from decimal import Decimal, DecimalException
 from concurrent.futures import ThreadPoolExecutor, wait
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
+from contextvars import ContextVar
 from functools import partial
 from hashlib import sha256
 import json
@@ -565,6 +566,83 @@ def _watch_slot2_interval(host, capture, candles, until, active):
         _observe_slot2_packet(host, folder, candles, time())
 
 
+# Optional Paper 5 evidence only. No configuration or authority enters the host.
+_study = ContextVar("scheduled_paper5_study", default=None)
+
+
+@contextmanager
+def observe_paper5(observer):
+    """Bind the receiver to this invocation, never to other sessions or threads."""
+    if _study.get() is not None:
+        raise ValueError("PAPER5_OBSERVER_ALREADY_BOUND")
+    token = _study.set(observer)
+    try:
+        yield
+    finally:
+        _study.reset(token)
+
+
+class _PaperReceiptChannel:
+    """The child can receive just one confirmation byte, never instructions."""
+
+    def __init__(self, stream):
+        self.stream = stream
+
+    def send(self, *data):
+        if self.stream.fileno() < 0:
+            return
+        try:
+            self.stream.sendall(json.dumps(data, allow_nan=False).encode() + b"\n")
+            if self.stream.recv(1) != b"+":
+                self.stream.close()
+        except (ValueError, TypeError, OSError):
+            self.stream.close()
+
+    def begin(self, root, revision, instrument):
+        self.send("begin", str(root), revision, instrument)
+
+    def market(self, capture, market):
+        self.send(
+            "market",
+            capture,
+            market.native_contract.to_dict(),
+            market.source_hashes,
+            str(market.mark),
+        )
+
+    def before(self, kind, decision, target):
+        self.send("before", kind, decision, target)
+
+    def after(self, path):
+        self.send("after", str(path))
+
+    def finish(self):
+        self.send("finish")
+
+
+def _paper_receiver(observers):
+    local = _study.get()
+    handle = os.environ.pop("PEAK_TRADE_PAPER5_RECEIPT_FD", None)
+    if local is not None or not handle:
+        return local
+    import socket
+    import stat
+
+    try:
+        fd, timeout = handle.split(":")
+        fd, timeout = int(fd), float(timeout)
+        if fd < 3 or not 0 < timeout < float("inf") or not stat.S_ISSOCK(os.fstat(fd).st_mode):
+            return None
+        stream = observers.enter_context(socket.socket(fileno=fd))
+        if stream.family != socket.AF_UNIX or stream.type != socket.SOCK_STREAM:
+            return None
+        stream.set_inheritable(False)
+        stream.settimeout(timeout)
+        return _PaperReceiptChannel(stream)
+    except (OSError, ValueError, OverflowError):
+        return None
+
+
 def _drive(root, *args, **kwargs):
     # Both admission paths still hold the original Paper driver lock here.
     with ExitStack() as observers:
@@ -600,6 +678,11 @@ def _drive_window(
     watch = False
     folder = None
     session = occupied or opening
+    research = _paper_receiver(observers) if session.slot.lane_id == "LANE_5" else None
+    if research is not None:
+        research.begin(root, revision, session.slot.native_id)
+        observers.callback(research.finish)
+
     require_card = opening is not None and _requires_entry_card(session.slot, card_assignment, root)
     cards = InstrumentCardStreamV1(
         root=root,
@@ -635,6 +718,13 @@ def _drive_window(
             five_fresh(market, now)
         return now
 
+    if research is not None:
+
+        def before_paper_fill(kind, decision, target):
+            research.before(kind, decision, str(target))
+
+        fill_clock.before_paper_fill = before_paper_fill
+
     from scripts.ops.paper_market_timing_v1 import record
 
     timed = ranked_book_required_v1(session.slot)
@@ -643,6 +733,8 @@ def _drive_window(
     poll_started = monotonic() if market is not None else None
     while active():
         if market is not None:
+            if research is not None:
+                research.market("0" if folder is None else folder.name, market)
             episode = occupied.episode.identity.episode_id if occupied else None
             binding = {}
             if folder is None and initial_funding is not None:
@@ -758,6 +850,8 @@ def _drive_window(
                 )
             result_path = root / "initial-result.json" if folder is None else folder / "result.json"
             immutable_json_v1(result_path, result)
+            if research is not None:
+                research.after(result_path)
             if binding and result_path.read_bytes() != canonical_bytes_v1(result):
                 raise ValueError(
                     "SLOT5_FUNDING_RESULT_READBACK"

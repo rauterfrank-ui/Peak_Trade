@@ -20,8 +20,12 @@ def proof():
     return prior.proof.__wrapped__()
 
 
-def setup(patch, proof, *, at=421, net="-1", single=True, minimum="0"):
+def setup(patch, proof, *, at=421, net="-1", single=True, minimum="0", block=0):
     run = prior.Run(patch, proof)
+    run.block = block
+    run.series.update({k: str(100 + k + 2 * block) for k in (4, 5)})
+    offset = 200 * block
+    at += offset
     run.shadow()
     run.account()
     if single:
@@ -37,15 +41,15 @@ def setup(patch, proof, *, at=421, net="-1", single=True, minimum="0"):
         patch.setattr(prior.reg.Trial, "register", register)
     run.freeze()
     run.shadow(4)
-    raw, _ = prior.paper.build((run.clock, run.results[4]), 5, run.results[2], net=net)
+    raw, _ = prior.paper.build((run.clock, run.results[4]), 5, run.results[2], net=net, block=block)
     original = raw.pop("tape")["body"]
     order = raw["order"]
-    selection = dict(raw["selection"]["body"], session="scheduled-105-s5")
+    selection = dict(raw["selection"]["body"], session=f"scheduled-{run.series[5]}-s5")
     raw["selection"] = sealed(selection)
     original["session"] = selection["session"]
-    run.clock[0] = 413
+    run.clock[0] = 413 + offset
     link = run.link(selection)
-    run.clock[0] = 414
+    run.clock[0] = 414 + offset
     _, raw["load"] = prior.lock.load(
         order, prior.lock.bind(order, selection), prior.lock.artifacts()
     )
@@ -64,7 +68,7 @@ def setup(patch, proof, *, at=421, net="-1", single=True, minimum="0"):
                 currency="USD",
                 decision="EXIT",
                 observed=at - 1,
-                funding_deadline=435,
+                funding_deadline=435 + offset,
             )
         ),
     )
@@ -88,7 +92,7 @@ def freeze(args, prefix):
 
 
 def deliver(run, args, tape, receipts):
-    run.clock[0] = 484
+    run.clock[0] = 484 + 200 * run.block
     inputs = dict(args["inputs"], tape=sealed(tape))
     return dict(
         args,

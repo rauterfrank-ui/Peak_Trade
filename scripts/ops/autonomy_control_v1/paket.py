@@ -27,6 +27,12 @@ def build(source, target, root, module):
     for key in ("active-slots.json", "testnet-v2.json", "receiver_host.py", "lieferkontrolle.py"):
         check(data[key].count(old.encode()) == 1, "REVISION_COUNT")
         data[key] = data[key].replace(old.encode(), revision.encode())
+    # Ship the monitor from the same checkout as the verified release.
+    monitor = root / "scripts/ops/autonomy_control_v1/lieferkontrolle.py"
+    check(monitor.resolve() == monitor and monitor.is_file(), "MONITOR_SOURCE")
+    source_bytes = monitor.read_bytes()
+    check(source_bytes.count(b"__RELEASE_REVISION__") == 1, "MONITOR_REVISION")
+    data["lieferkontrolle.py"] = source_bytes.replace(b"__RELEASE_REVISION__", revision.encode())
     template = json.loads(data["testnet-v2.json"])
     policy = root / "docs/ops/specs/BOUNDED_MULTISLOT_TEST_ENTRY_BUDGET_V11.json"
     check(

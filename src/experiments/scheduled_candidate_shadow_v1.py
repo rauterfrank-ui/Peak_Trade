@@ -151,10 +151,11 @@ def _minute(plan, close, row):
     return selected
 
 
-def record_minute(work, *, close, requested, received, responses):
+def record_minute(work, *, close, requested, received, responses, expected_plan=None):
     """Append already received public responses during the original minute only."""
     base = _safe(work, "candidate-shadow")
     plan = read_v1(_safe(base, "plan.json"))
+    _require(expected_plan is None or digest_v1(plan) == expected_plan, "SHADOW_MINUTE_BINDING")
     t = _utc(close)
     _require(
         t == t.floor("min")
@@ -390,6 +391,64 @@ def finish_if_due(work, chain):
     return _check(work, chain, packets, verify=_safe(work, "candidate-shadow/ready.json").exists())[
         0
     ]
+
+
+def advance(work, chain, *, instruction=None, trusted=None, minute=None):
+    """Continue a prospective MA question from the original verified handoff.
+
+    The caller must independently pin the exact trial, tolerance and start.
+    No clock-based defaults, market fetch, fallback experiment or backfill.
+    """
+    base = _safe(work, "candidate-shadow")
+    path = _safe(base, "plan.json")
+    if instruction is None:
+        _require(trusted is None and minute is None, "SHADOW_INSTRUCTION")
+        if not path.exists():
+            return None
+    else:
+        _require(
+            set(instruction) == {"chain", "experiment_id", "first_close", "tolerance"}
+            and digest_v1(instruction) == trusted
+            and instruction["chain"]
+            == digest_v1(chain)
+            == digest_v1(read_v1(_safe(work, "chain.json"))),
+            "SHADOW_INSTRUCTION",
+        )
+        # A first observation cannot retrospectively authorize its own registration.
+        if minute is not None:
+            _require(path.is_file(), "SHADOW_NOT_REGISTERED")
+        plan = register(
+            work,
+            experiment_id=instruction["experiment_id"],
+            first_close=instruction["first_close"],
+            tolerance=instruction["tolerance"],
+        )
+        _require(plan["chain"] == instruction["chain"], "SHADOW_PARENT")
+        if minute is not None:
+            _require(
+                set(minute) == {"plan", "close", "requested", "received", "responses"}
+                and minute["plan"] == digest_v1(plan),
+                "SHADOW_MINUTE_BINDING",
+            )
+            record_minute(
+                work,
+                close=minute["close"],
+                requested=minute["requested"],
+                received=minute["received"],
+                responses=minute["responses"],
+                expected_plan=minute["plan"],
+            )
+    plan = read_v1(path)
+    _require(plan["chain"] == digest_v1(chain), "SHADOW_PARENT")
+    ready = finish_if_due(work, chain)
+    _require(digest_v1(read_v1(path)) == digest_v1(plan), "SHADOW_CHANGED")
+    return dict(
+        plan=digest_v1(plan),
+        status="VERIFIED" if ready else "WAIT_FOR_ORIGINAL_MINUTES",
+        result=ready,
+        authority="NONE",
+        economic_acceptance=False,
+    )
 
 
 def prior_return(work, chain, packets, units, cutoff, pinned):

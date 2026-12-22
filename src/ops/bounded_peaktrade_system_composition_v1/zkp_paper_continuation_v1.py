@@ -1130,6 +1130,8 @@ class PaperReversalPlannerV1:
             base * distance + costs > loss_limit
         ):
             return {**result, "reason_codes": ["ZKP_PAPER_REVERSAL_NOTIONAL_OR_COST_LIMIT"]}
+        if market.slot.lane_id == "LANE_5" and hasattr(clock, "before_paper_fill"):
+            clock.before_paper_fill("EXIT", decision_id, target)
         now = clock()
         if now >= self.funding_time or not paper_fill_fresh_v1(market, now):
             return {**result, "reason_codes": ["ZKP_PAPER_MARKET_EXPIRED_AT_FILL"]}

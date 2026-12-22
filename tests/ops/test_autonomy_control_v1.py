@@ -1115,7 +1115,7 @@ def test_contended_host_budget_preserves_both_reservations(rig, monkeypatch):
 
 
 @pytest.mark.usefixtures("n1_path_reservation")
-@pytest.mark.parametrize("started", [False, True])
+@pytest.mark.parametrize("started", [False, True, "legacy_core"])
 def test_transfer_to_native_research(rig, monkeypatch, started):
     from types import SimpleNamespace
     from scripts.ops.scheduled_test_slots_v1 import journal
@@ -1177,11 +1177,22 @@ def test_transfer_to_native_research(rig, monkeypatch, started):
                 raise Interrupt()
 
         with monkeypatch.context() as fault:
-            fault.setattr(native.research, "publish_v1", stop_after_job)
+            if started == "legacy_core":
+
+                def stop_before_job(*args):
+                    raise Interrupt()
+
+                fault.setattr(native.research, "_dataset", stop_before_job)
+            else:
+                fault.setattr(native.research, "publish_v1", stop_after_job)
             with s.work_section(s.receiver, "research", run.sha), pytest.raises(Interrupt):
                 a._slot(run, 1, row, research=True)
-        (job,) = (root / "research/jobs").glob("*.json")
-        before = job.read_bytes()
+        if started == "legacy_core":
+            assert not list((root / "research/jobs").glob("*.json"))
+            (root / "research/experiment-origin.json").unlink()
+        else:
+            (job,) = (root / "research/jobs").glob("*.json")
+            before = job.read_bytes()
     rig.drain = lambda: s.transfer(
         run.sha,
         {
@@ -1228,13 +1239,28 @@ def test_transfer_to_native_research(rig, monkeypatch, started):
     (job,) = (root / "research/jobs").glob("*.json")
     assert a.read_v1(job)["code_sha"] == (run.sha if started else rev)
     if started:
-        assert job.read_bytes() == before
+        if started is True:
+            assert job.read_bytes() == before
         assert (
             len(list((root / "research/core").glob("*/canonical_experiment_memory_record_v1.json")))
             == 1
         )
         resume = a.read_v1(root / "research/resumptions" / (rev + ".json"))
         assert resume["experiment"] == run.sha and resume["executor"] == rev
+        from src.experiments.scheduled_learning_continuation_v1 import _sample
+
+        sample = _sample(root / "research")
+        with s.work_section(s.receiver, "research", rev):
+            assert a._review_origin(root / "research", run, sample)
+            with pytest.raises(ValueError, match="RESEARCH_ORIGIN_CHANGED"):
+                s.verified_origin(s.receiver, run, "8" * 40)
+            resume_file = root / "research/resumptions" / (rev + ".json")
+            saved = resume_file.read_bytes()
+            resume_file.unlink()
+            a.publish_v1(resume_file, dict(resume, job="0" * 64))
+            with pytest.raises(ValueError, match="RESEARCH_RESUME_CHANGED"):
+                a._review_origin(root / "research", run, sample)
+            resume_file.write_bytes(saved)
         # A relabelled old job must fail before a second memory can be created.
         with monkeypatch.context() as drift:
             read = native.research.read_v1
@@ -1308,3 +1334,78 @@ def test_stale_receiver_expires_only_unstarted_work(rig, monkeypatch):
             assert q.job(run, 2)["state"] == "PREPARING"
             with q.transaction() as db:
                 assert db.execute("select state from slot_plans_v1").fetchone()[0] == "STARTING"
+
+
+def test_delivery_gap_survives_new_release_and_failed_readback(tmp_path, monkeypatch):
+    from datetime import datetime, timezone, timedelta
+    from types import SimpleNamespace
+    from scripts.ops.autonomy_control_v1 import lieferkontrolle as monitor
+
+    home = tmp_path / "scheduled-test-slots-v1"
+    start = datetime(2026, 1, 1, 19, tzinfo=timezone.utc)
+    now = start
+    response = {}
+
+    def check(command, **kwargs):
+        assert command[command.index("--since") + 1] == str(now.date() - timedelta(days=30))
+        return SimpleNamespace(returncode=0, stdout=json.dumps(response))
+
+    monkeypatch.setattr(monitor, "subprocess", SimpleNamespace(run=check))
+    monkeypatch.setattr(monitor, "datetime", SimpleNamespace(now=lambda tz: now))
+    monkeypatch.setattr(monitor, "read_logs", lambda out: None)
+
+    def observe(revision, *, outage=False):
+        root = home / "verification" / revision
+        root.mkdir(parents=True, exist_ok=True)
+        monkeypatch.setattr(monitor, "ROOT", root)
+        monkeypatch.setattr(monitor, "REV", revision)
+        days = {
+            str(now.date() - timedelta(days=i)): dict(status="JOURNALLED", runs=[])
+            for i in range(31)
+        }
+        if now == start:
+            days[str(start.date())]["status"] = "NO_GITHUB_RUN_OBSERVED"
+        response.update(
+            main=revision,
+            approved=revision,
+            checkout=revision,
+            pending=[],
+            blockers=[],
+            days={} if outage else days,
+        )
+        result = monitor.observe(home)
+        report = json.loads((root / "Lieferstatus.json").read_bytes())
+        assert result == (2 if report["attention"] else 0)
+        return report
+
+    original = observe("a")
+    history = home / "delivery-history.json"
+    before = history.read_bytes()
+    now += timedelta(days=1)
+    assert observe("b", outage=True)["history"] == original["history"]
+    assert history.read_bytes() == before
+    now += timedelta(days=40)
+    report = observe("c")
+    assert report["history"]["gaps"] == original["history"]["gaps"]
+    assert report["history"]["unobserved"] == [["2026-01-02", "2026-01-11"]]
+    assert "2026-01-01 UNRESOLVED_DELIVERY" in report["attention"]
+    assert "UNOBSERVED_INTERVAL" in report["attention"]
+    before = history.read_bytes()
+    now = start
+    assert "READBACK_INCOMPLETE ValueError" in observe("d")["attention"]
+    assert history.read_bytes() == before
+
+
+def test_output_identity_and_large_complete_line(rig):
+    import os
+
+    path = s.learning / "log/research.log"
+    path.parent.mkdir(exist_ok=True)
+    path.write_text("{}\n" + json.dumps(dict(output_id="old", large="x" * 1145944)) + "\n")
+    os.utime(path, (10000, 10000))
+    assert not s.publication_matches("research", dict(output_id="new"))
+    assert s.publication_matches("research", dict(output_id="old"))
+    with path.open("ab") as f:
+        f.write(b'{"output_id":"new"')
+    os.utime(path, (10000, 10000))
+    assert not s.publication_matches("research", dict(output_id="new"))

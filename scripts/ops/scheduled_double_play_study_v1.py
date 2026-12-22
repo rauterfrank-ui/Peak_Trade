@@ -25,7 +25,7 @@ COMPARISON = "turn-comparison-60-v1.json"
 
 
 @accounting_decimal_context_v1()
-def _batch(base, store, run, slot):
+def _batch(base, store, run, slot, *, quotes=None):
     original = bridge._bound_study(store, run.session(slot))
     a = original["batch"]
     require(
@@ -47,7 +47,12 @@ def _batch(base, store, run, slot):
     p = projection["packet"]
     require(projection["content_digest"] == a["b_projection"], "TURN_B_CHANGED")
     batch = _join(
-        base / "receiver" / a["session"], p, a, original["frozen_at"], digest_v1(original)
+        base / "receiver" / a["session"],
+        p,
+        a,
+        original["frozen_at"],
+        digest_v1(original),
+        quotes=quotes,
     )
     for row, key in zip(a["rows"], a["keys"], strict=True):
         work = store / a["session"] / key / "research"
@@ -60,7 +65,7 @@ def _batch(base, store, run, slot):
     return batch
 
 
-def _join(root, p, a, completed, admission):
+def _join(root, p, a, completed, admission, *, quotes=None):
     slot = a["slot"]
     require(
         p["identity"]["slot"] == slot
@@ -107,6 +112,13 @@ def _join(root, p, a, completed, admission):
             row["source_episode"] = binding["source"]
         else:
             require(row["features"]["action"] == "HOLD", "TURN_OPEN_SUCCESSOR")
+    if quotes is not None:
+        from src.experiments.double_play_market_memory_v1 import development
+
+        require(slot == 2 and not quotes, "TRAINING_ONLY")
+        quotes.extend(
+            development([point for point, row in zip(points, rows, strict=True) if "parent" in row])
+        )
     rows = [r for r in rows if "parent" in r]
     scope = dict(
         implementation=a["revision"],
@@ -232,7 +244,7 @@ def _prior(base, store, batch):
     return item
 
 
-def model_snapshot(base, store, model, created):
+def model_snapshot(base, store, model, created, *, quotes=None):
     """Read-only admission of the selected model before the first Paper trigger."""
     name = model["session"]
     root = store / name
@@ -300,7 +312,7 @@ def model_snapshot(base, store, model, created):
     with bridge.original_inputs("TURN_RECEIPT_CHANGED") as originals:
         if economics["previous"]:
             bridge._history(store, origin, 2, economics["frozen_at"])
-        _verified_development(base, store, origin, plan, model)
+        _verified_development(base, store, origin, plan, model, quotes=quotes)
     files.update(originals)
     bridge.check_snapshot(files, "TURN_RECEIPT_CHANGED")
     return files
@@ -488,10 +500,10 @@ def _model(batch, record, frozen):
     )
 
 
-def _verified_development(base, store, origin, plan, model):
+def _verified_development(base, store, origin, plan, model, *, quotes=None):
     # Rebuild the switches omitted from the saved plan. A matching Paper
     # binding alone cannot prove the samples or either estimate on either side.
-    source = _batch(base, store, origin, 2)
+    source = _batch(base, store, origin, 2, **({} if quotes is None else dict(quotes=quotes)))
     require(
         digest_v1(plan) == digest_v1(_record(source, plan["frozen_at"], None))
         and digest_v1(model) == digest_v1(_model(source, plan, model["frozen_at"])),
@@ -595,6 +607,122 @@ def _compare(batch, row, evidence, model, receipt, witness_path):
     )
 
 
+@accounting_decimal_context_v1()
+def _economic_feedback(comparison):
+    """Attribute a single observed choice. Never fit the development arm on Paper 5."""
+    row = comparison["result"]
+    result = dict(
+        schema="scheduled_turn_effect.v1",
+        comparison=digest_v1(comparison),
+        authority="NONE",
+        training_allowed=False,
+        productive_apply_authorized=False,
+        independent_improvement=None,
+        candidate_minus_baseline=None,
+        latest_sample_effect=None,
+        next_step="REQUIRE_VERIFIED_READ",
+    )
+    if row["status"] != "CONSUMED":
+        return dict(result, status=row["status"])
+    window = row["outcome"]
+    choices = row["comparison"]
+    chosen = choices["full"]["candidate"]
+    omitted = choices["without_latest"]["candidate"]
+    result.update(
+        currency=row["currency"], horizon_seconds=60, chosen=chosen, without_latest=omitted
+    )
+    if window["status"] != "MEASURED":
+        return dict(result, status=window["status"], next_step="REVIEW_MEASUREMENT")
+    # TURN minus immediate exit includes book depth and both taker legs.
+    # A missing comparator is not an implicit CLOSE and has no marginal effect.
+    delta = D(window["turn_minus_exit"])
+    require(
+        delta.is_finite()
+        and chosen in ("TURN", "CLOSE")
+        and omitted in ("TURN", "CLOSE", None)
+        and choices["full"]["baseline"] == "TURN",
+        "TURN_EFFECT",
+    )
+    relative = delta.copy_negate() if chosen == "CLOSE" else D(0)
+    marginal = None if omitted is None else (int(chosen == "TURN") - int(omitted == "TURN")) * delta
+    if window["crossed_protection_distance"]:
+        step = "REVIEW_PROTECTION_PATH"
+    elif relative < 0 or (marginal is not None and marginal < 0):
+        step = "INVESTIGATE_NET_DETERIORATION"
+    elif relative > 0:
+        step = "REQUIRE_INDEPENDENT_REPLICATION"
+    else:
+        step = "RETAIN_BASELINE"
+    return dict(
+        result,
+        status="MEASURED",
+        known_at=window["known_at"],
+        next_step=step,
+        candidate_minus_baseline=str(relative),
+        latest_sample_effect=str(marginal) if marginal is not None else None,
+    )
+
+
+@accounting_decimal_context_v1()
+def _diagnose(feedback, comparison, windows, model):
+    """Explain a witnessed outcome without choosing a new arm or horizon on the holdout."""
+    if feedback["status"] != "MEASURED":
+        return feedback
+    row = comparison["result"]
+    side = comparison["receipt"]["packet"]["side"]
+    arm = model["arms"][side]
+    latest = arm["samples"][-1]
+    require(
+        model["horizon_seconds"] == 60
+        and digest_v1(windows["60"]) == digest_v1(row["outcome"])
+        and latest["decision"] == arm["full"]["parents"][-1],
+        "TURN_ATTRIBUTION",
+    )
+    actual = D(row["outcome"]["turn_minus_exit"])
+    errors = {
+        name: str(abs(D(choice["expected_quote"]) - actual))
+        if choice["expected_quote"] is not None
+        else None
+        for name, choice in row["comparison"].items()
+    }
+    # The forecast target is TURN minus CLOSE. The economic effect depends
+    # on the branch that consumed it. Better calibration alone has no cash value.
+    diagnostic = dict(
+        development=model["session"],
+        side=side,
+        latest=latest["decision"],
+        learning=latest["learning"],
+        latest_known_at=latest["known_at"],
+        expected_turn_minus_exit={k: v["expected_quote"] for k, v in row["comparison"].items()},
+        absolute_error=errors,
+        error_reduction=str(D(errors["without_latest"]) - D(errors["full"]))
+        if errors["without_latest"] is not None
+        else None,
+        changed=row["changed"],
+        sensitivity=None,
+        candidate_minus_recorded=str(
+            D(feedback["candidate_minus_baseline"]) + D(row["outcome"]["turn_minus_recorded"])
+        ),
+    )
+    if feedback["next_step"] in ("REVIEW_PROTECTION_PATH", "INVESTIGATE_NET_DETERIORATION"):
+        # Retain ALL existing horizons including missing and censored windows.
+        # They share an entry and never count as independent replications.
+        sensitivity = {}
+        for seconds in research.HORIZONS:
+            window = windows[str(seconds)]
+            r = dict(status=window["status"], candidate_minus_baseline=None)
+            if window["status"] == "MEASURED":
+                effect = -D(window["turn_minus_exit"]) if feedback["chosen"] == "CLOSE" else D(0)
+                r.update(
+                    candidate_minus_baseline=str(effect),
+                    known_at=window["known_at"],
+                    protection_crossed=window["crossed_protection_distance"],
+                )
+            sensitivity[str(seconds)] = r
+        diagnostic["sensitivity"] = sensitivity
+    return dict(feedback, diagnostic=diagnostic)
+
+
 def _prepare_decision(base, store, batch, record, path):
     first = next(_turns(batch), None)
     if first is None:
@@ -630,6 +758,11 @@ def _prepare_decision(base, store, batch, record, path):
             receipt=receipt,
             result=summary,
         )
+
+        feedback = _diagnose(_economic_feedback(body), body, row["windows"], model)
+        # Reconstruct legacy receipts without backfilling the original publication.
+        if not path.exists() or "economic_feedback" in bridge._read(path):
+            body["economic_feedback"] = feedback
 
     def check_inputs(pins):
         if not development:
@@ -674,4 +807,7 @@ def _prepare_decision(base, store, batch, record, path):
                 missing.append(read_path.parent / turn.WITNESS)
         else:
             missing.append(read_path)
-    return body, dict(**summary, digest=digest_v1(body)), sources, missing, check_inputs
+    decision = dict(**summary, digest=digest_v1(body))
+    if not development:
+        decision["economic_feedback"] = feedback
+    return body, decision, sources, missing, check_inputs

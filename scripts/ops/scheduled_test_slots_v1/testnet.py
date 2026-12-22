@@ -820,7 +820,7 @@ def tick(queue, revision, template):
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         with replay_point("plan_scan", demo_lock=lock), queue.transaction() as db:
             if not has_plans(db):
-                return {}
+                return controller.bind_publication({})
             rows = db.execute("""SELECT r.* FROM runs r JOIN slot_plans_v1 p ON p.run=r.id
                 WHERE p.state IN ('QUEUED','WAIT_START','STARTING')
                 ORDER BY p.state='STARTING' DESC,r.id""").fetchall()
@@ -839,7 +839,7 @@ def tick(queue, revision, template):
                     queue.note_hold(run, 3, result[run.id])
             except Exception as exc:
                 result[row["id"]] = dict(status="BLOCKED", reason=host.reason(exc))
-        return result
+        return controller.bind_publication(result)
 
 
 def main():
@@ -861,7 +861,7 @@ def main():
                 result = tick(queue, args.approved_sha, args.template)
         except Exception as exc:
             result = dict(status="BLOCKED", reason=host.reason(exc))
-        print(encode(result), flush=True)
+        print(encode({str(k): v for k, v in result.items()}), flush=True)
         if not args.serve:
             return 2 if "BLOCKED" in encode(result) else 0
         # A confirmed interruption can be inside the short close-only window.

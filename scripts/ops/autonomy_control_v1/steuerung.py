@@ -298,6 +298,16 @@ REPLAY = {
 _section = ContextVar("scheduled_section", default=None)
 
 
+def bind_publication(report):
+    """Tie a supervised worker's actual output to this one successful poll."""
+    state = _section.get()
+    if state is not None and state[0] == receiver:
+        publication = state[-1]
+        publication["output_id"] = os.urandom(16).hex()
+        report.update(publication)
+    return report
+
+
 def supervised_demo(base, revision):
     state = _section.get()
     return state is not None and state[:3] == (base, "testnet", revision) and base == receiver
@@ -403,7 +413,8 @@ def work_section(base, role, revision, *, safe=lambda: True):
         fcntl.flock(handle, fcntl.LOCK_EX)
         check(os.path.samestat(os.fstat(handle.fileno()), lock.stat()), "WATCH_LOCK")
         marker.unlink(missing_ok=True)
-        token = _section.set((base, role, revision, safe, fence, marker))
+        publication = {}
+        token = _section.set((base, role, revision, safe, fence, marker, publication))
         try:
             yield
         finally:
@@ -412,7 +423,7 @@ def work_section(base, role, revision, *, safe=lambda: True):
             # A successful poll precedes publication by the service loop.
             # Bind cold-start proof to a subsequent output, even after PID reuse.
             before = last_output(role, first=True) if base == receiver else None
-            dump(marker, pulse(role, revision, before_output=before))
+            dump(marker, pulse(role, revision, before_output=before, **publication))
 
 
 class PhaseOwnershipLost(BaseException):
@@ -425,7 +436,7 @@ def replay_point(phase, *, demo_lock=None, handoff=None):
     if state is None:
         yield
         return
-    base, role, revision, safe, fence, marker = state
+    base, role, revision, safe, fence, marker, _ = state
     check(phase in REPLAY[role], "UNSAFE_PHASE")
     if not safe():
         yield
@@ -525,6 +536,17 @@ def host_observation(expected, rev):
     return proof, sha(json.dumps(snapshot).encode())
 
 
+def publication_matches(role, marker):
+    expected = marker.get("output_id")
+    if expected is None:
+        # Receiver health independently checks its atomic PID-bound status.
+        return True
+    try:
+        return latest(role).get("output_id") == expected
+    except (ValueError, AttributeError, OSError):
+        return False
+
+
 def watch_stall(manager, label, pid, row, plan, rev, current, persist):
     role = roles[labels.index(label)]
     lock, marker = watch_paths(receiver, role)
@@ -561,6 +583,7 @@ def watch_stall(manager, label, pid, row, plan, rev, current, persist):
             pulse.get("before_output") is not None
             and output != pulse["before_output"]
             and pulse["at"] <= output / 1e9 <= now
+            and publication_matches(role, pulse)
         ):
             row.pop("cold")
     if pulse.get("withdrawn") and row.get("replacing", {}).get("pid") == pid:
@@ -573,7 +596,11 @@ def watch_stall(manager, label, pid, row, plan, rev, current, persist):
         pending = row.get("replacing")
         if phase is None and pending and pending["pid"] != pid and pulse["at"] >= pending["at"]:
             output = last_output(role)
-            if output != pending["output"] and 0 <= now - output / 1e9 < 180:
+            if (
+                output != pending["output"]
+                and 0 <= now - output / 1e9 < 180
+                and publication_matches(role, pulse)
+            ):
                 row.pop("replacing")
         return
     output = last_output(role, first=phase == "preflight")
@@ -790,34 +817,55 @@ def run_facts():
             binding = sha(
                 json.dumps([dict(record), jobs], sort_keys=True, allow_nan=False).encode()
             )
-            facts[str(number)] = dict(revision=run.sha, binding=binding, states=states)
+            fact = dict(revision=run.sha, binding=binding, states=states)
+            # Only a never-started, expired demo plan can be isolated. Prove
+            # that every bit except its expiry timestamp is unchanged.
+            if (
+                plan
+                and plan["state"] == "EXPIRED"
+                and plan["binding"] is None
+                and plan["result"] is None
+            ):
+                normalized = {**jobs, 3: dict(plan, updated=None)}
+                fact["expiry_scope"] = sha(
+                    json.dumps([dict(record), normalized], sort_keys=True, allow_nan=False).encode()
+                )
+            facts[str(number)] = fact
     return facts
 
 
-def carried_runs(rev, facts, *, changed=None):
+def carried_runs(rev, facts, *, changed=None, quarantined=None):
     path = directory / "transaction.json"
     if not os.path.lexists(path):
         return {}
     txn = json.loads(private(path))
     if txn["phase"] not in ("ACCEPTED", "PROBATION") or txn["revision"] != rev:
         return {}
-    carried = txn.get("continuations", {})
     valid = {}
-    for number, record in carried.items():
-        if number in facts and record == origin(facts[number]):
+    for number, record in txn.get("continuations", {}).items():
+        fact = facts.get(number)
+        if fact and record["binding"] == fact["binding"] and record["revision"] == fact["revision"]:
             valid[number] = record
         else:
-            # Release transfers and health checks still require every binding.
+            if (
+                quarantined is not None
+                and record.get("quarantine")
+                and fact
+                and record.get("expiry_scope") == fact.get("expiry_scope")
+                and fact.get("expiry_scope")
+            ):
+                quarantined.add(number)
+                continue
             check(changed is not None, "CONTINUATION_CHANGED")
             changed.add(number)
     return valid
 
 
 def origin(fact):
-    return dict(revision=fact["revision"], binding=fact["binding"])
+    return {k: fact[k] for k in ("revision", "binding", "expiry_scope") if k in fact}
 
 
-def continuations(rev, *, changed=None):
+def continuations(rev, *, changed=None, quarantined=None):
     """Only supervised offline consumers may reopen exactly the drained sources."""
     path = directory / "transaction.json"
     if not os.path.lexists(path):
@@ -838,7 +886,10 @@ def continuations(rev, *, changed=None):
         and not paused(),
         "CONTINUATION_BINDING",
     )
-    return {k: v["revision"] for k, v in carried_runs(rev, run_facts(), changed=changed).items()}
+    return {
+        k: v["revision"]
+        for k, v in carried_runs(rev, run_facts(), changed=changed, quarantined=quarantined).items()
+    }
 
 
 def consumer_revision(base, run):
@@ -856,12 +907,50 @@ def consumer_revision(base, run):
     return revision
 
 
+def verified_origin(base, run, experiment):
+    """Only readers on this run's supervised handoff path may originate its experiment."""
+    reader = consumer_revision(base, run)
+    if experiment in (reader, run.sha):
+        return reader
+    check(reader != run.sha, "RESEARCH_ORIGIN_CHANGED")
+    txn = json.loads(private(directory / "transaction.json"))
+    record = txn["continuations"][str(run.id)]
+    readers = record.get("readers", [])
+    check(
+        txn["revision"] == reader
+        and record["revision"] == run.sha
+        and isinstance(readers, list)
+        and experiment in readers,
+        "RESEARCH_ORIGIN_CHANGED",
+    )
+    return reader
+
+
 def transfer(rev, records):
     facts = run_facts()
-    inherited = carried_runs(rev, facts)
+    changed = set()
+    inherited = carried_runs(rev, facts, changed=changed)
     receipts = [poll_receipts(role, rev) for role in ("learning", "research")]
     carry = {}
     check(set(facts) == {str(n) for n in records}, "DRAIN_CHANGED")
+    if changed:
+        originals = json.loads(private(directory / "transaction.json"))["continuations"]
+        for number in changed:
+            prior = originals[number]
+            fact = facts.get(number)
+            check(
+                fact
+                and fact.get("expiry_scope")
+                and prior.get("expiry_scope") == fact["expiry_scope"]
+                and fact["revision"] == prior["revision"]
+                and (
+                    prior.get("quarantine")
+                    or all(r.get(number) == prior["binding"] for r in receipts)
+                ),
+                "CONTINUATION_CHANGED",
+            )
+            # Preserve the old binding. Never issue a receipt for the changed one.
+            carry[number] = dict(prior, quarantine=True)
     for number, fact in facts.items():
         row = records[int(number)]
         check(
@@ -869,10 +958,14 @@ def transfer(rev, records):
             and row["states"] == {k: v[0] for k, v in fact["states"].items()},
             "DRAIN_CHANGED",
         )
-        if fact["revision"] != rev and number not in inherited:
+        if number in changed or (fact["revision"] != rev and number not in inherited):
             continue
         if not all(r.get(number) == fact["binding"] for r in receipts):
             carry[number] = origin(fact)
+            if number in inherited:
+                # A reader may itself have created the first experiment for an older run.
+                readers = inherited[number].get("readers", [])
+                carry[number]["readers"] = list(dict.fromkeys([*readers, rev]))
     return carry
 
 
@@ -1005,7 +1098,8 @@ def outcome(slots, research):
 
 def processing_status(rev, *, manager=None):
     facts = run_facts()
-    carried = carried_runs(rev, facts)
+    quarantined = set()
+    carried = carried_runs(rev, facts, quarantined=quarantined)
     scope = {k: v for k, v in facts.items() if v["revision"] == rev or k in carried}
     path = directory / "processing.json"
     previous = json.loads(private(path)) if path.exists() else {}
@@ -1022,12 +1116,16 @@ def processing_status(rev, *, manager=None):
         )
         runs = state.setdefault(role, {})
         saved = poll_receipts(role, rev)
+        for number in quarantined:
+            runs[number] = "BLOCKED"
         for number, fact in scope.items():
             if bindings.get(number) != fact["binding"]:
                 runs[number] = "UNVERIFIED"
             if number not in report["runs"] and saved.get(number) == fact["binding"]:
                 runs[number] = "FINISHED"
         for number, slots in report["runs"].items():
+            if number in quarantined:
+                continue
             if number not in scope:
                 if (
                     number in facts
@@ -1049,8 +1147,14 @@ def processing_status(rev, *, manager=None):
     if manager is not None:
         # A known failure in inherited research remains visible. It is not
         # evidence that this installation or a new job has failed.
-        manager.inherited_block = bool(carried) and all(
-            number in carried or value in ("ACTIVE", "WAITING", "FINISHED")
+        manager.quarantined = sorted(quarantined)
+        manager.only_quarantine = bool(quarantined) and all(
+            number in quarantined or value in ("ACTIVE", "WAITING", "FINISHED")
+            for runs in state.values()
+            for number, value in runs.items()
+        )
+        manager.inherited_block = bool(carried or quarantined) and all(
+            number in carried or number in quarantined or value in ("ACTIVE", "WAITING", "FINISHED")
             for runs in state.values()
             for number, value in runs.items()
         )
@@ -1168,7 +1272,13 @@ def probation(manager, txn, gate, journal):
         return rollback("APPROVAL_OR_DEADLINE")
     txn["phase"] = "ACCEPTED"
     dump(journal, txn)
-    return result if inherited_failure else "ACCEPTED"
+    # Acceptance concerns the release only. The processing status and
+    # individual quarantine remain visible on this and every subsequent tick.
+    return (
+        result
+        if inherited_failure and not getattr(manager, "only_quarantine", False)
+        else "ACCEPTED"
+    )
 
 
 def hot_rollback(db):
@@ -1240,7 +1350,7 @@ def recover_boot(old, rev):
     old["boot"] = boot
 
 
-def supervise(manager, plan, rev, current, retries, old, busy=False):
+def supervise(manager, plan, rev, current, retries, old, busy=False, *, draining=False):
     # Wait for the operating system's own restart interval before intervening.
     listing = manager.listing()
     check(set(listing) == set(labels), "SERVICE_UNLOADED")
@@ -1255,12 +1365,14 @@ def supervise(manager, plan, rev, current, retries, old, busy=False):
         recover_boot(old, rev)
         dump(retries, old)
     failures = []
-    for label in labels[:3] if busy else labels[:4]:
+    for label in labels[:3] if busy or draining else labels[:4]:
         now = time.time()
         row = old.setdefault(label, dict(since=now, attempts=[]))
         row["attempts"] = [x for x in row["attempts"] if now - x < 3600]
         if listing[label] != "-":
             row["since"] = now
+            if draining:
+                continue
             try:
                 watch_stall(
                     manager,
@@ -1288,6 +1400,9 @@ def supervise(manager, plan, rev, current, retries, old, busy=False):
                 )
             continue
         row.pop("suspect", None)
+        # A backwards wall clock must not postpone observation for hours.
+        # Keep future reservations charged until their original expiry.
+        row["since"] = min(row["since"], now)
         if now - row["since"] < 120:
             continue
         if len(row["attempts"]) >= 3:
@@ -1300,12 +1415,20 @@ def supervise(manager, plan, rev, current, retries, old, busy=False):
         dump(retries, old)
         check(deployed() == current and not paused(), "BINDING_CHANGED")
         try:
+            if draining:
+                check(
+                    manager.bound(label) and manager.listing().get(label) == "-", "WORKER_CHANGED"
+                )
+                gated(plan, rev)
+                check(not paused() and deployed() == current, "BINDING_CHANGED")
             manager.repair(label)
         except (ValueError, OSError, subprocess.SubprocessError):
             failures.append("RESTART_FAILED")
     dump(retries, old)
     if failures:
         raise ValueError(failures[0])
+    if draining:
+        return "WAIT_DRAIN_RESTART"
     if busy:
         return "HOST_BUDGET_BUSY"
     if old[labels[3]].get("waiting_exit"):
@@ -1391,6 +1514,21 @@ def control_cycle(manager, *, busy):
         return pending or readiness(manager, rev, "RECEIVER_OK")
     check(item["from"] == fingerprint(current), "UNKNOWN_PREDECESSOR")
     check(validate(folder, rev, item["digest"]) == data, "PACKAGE_RACE")
+    # Drain needs fresh refusals from the previous receiver and both readers.
+    # Only repair exited, still loaded workers on a verified predecessor.
+    listing = manager.listing()
+    if any(listing.get(label) == "-" for label in labels[:3]):
+        previous = json.loads(private(receiver / "receiver/active-slots.json"))["revision"]
+        prior = permitted(plan, previous)
+        prior_data = payload(Path(prior["path"]))
+        check(
+            fingerprint(prior_data) == prior["digest"]
+            and current == {k: prior_data[k] for k in current}
+            and validate(Path(prior["path"]), previous, prior["digest"]) == prior_data,
+            "UNKNOWN_PREDECESSOR",
+        )
+        idle(allow_queued=True)
+        return supervise(manager, plan, rev, current, retries, old, draining=True)
     idle()
     carry = manager.drain() or {}
     idle()
@@ -1430,11 +1568,37 @@ def control_cycle(manager, *, busy):
 
 
 def latest(role):
-    log = learning / "log" / (role + ".log")
-    check(0 <= time.time() - log.stat().st_mtime < 180, "NO_RECENT_LOG")
+    log = receiver / "log/slot3.log" if role == "testnet" else learning / "log" / (role + ".log")
+    check(log.resolve() == log, "WATCH_OUTPUT")
     with log.open("rb") as f:
-        f.seek(max(0, log.stat().st_size - 1048576))
-        return json.loads(f.read().splitlines()[-1])
+        stat = os.fstat(f.fileno())
+        check(0 <= time.time() - stat.st_mtime < 180, "NO_RECENT_LOG")
+        # A cold consumer can report the whole journal in a single JSON line.
+        # Read backwards to the preceding newline, never parse a truncated suffix.
+        end = stat.st_size
+        check(end > 0, "NO_RECENT_LOG")
+        f.seek(end - 1)
+        if f.read(1) == b"\n":
+            end -= 1
+        pos = end
+        while pos:
+            start = max(0, pos - 65536)
+            f.seek(start)
+            cut = f.read(pos - start).rfind(b"\n")
+            if cut >= 0:
+                pos = start + cut + 1
+                break
+            pos = start
+        f.seek(pos)
+        raw = f.read(end - pos)
+        after = log.stat()
+        check(
+            os.path.samestat(stat, after)
+            and stat.st_size == after.st_size
+            and stat.st_mtime_ns == after.st_mtime_ns,
+            "WATCH_OUTPUT",
+        )
+        return json.loads(raw)
 
 
 def main():
@@ -1467,6 +1631,7 @@ def main():
                 at=time.time(),
                 status=status,
                 processing=getattr(manager, "processing", "NOT_CHECKED"),
+                quarantined=getattr(manager, "quarantined", []),
             ),
         )
         return status

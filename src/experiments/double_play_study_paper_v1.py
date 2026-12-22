@@ -1,0 +1,462 @@
+"""One-way observation of the scheduled Paper 5 driver. Never a fill or a permit."""
+
+from copy import deepcopy
+from contextlib import contextmanager
+from pathlib import Path
+from types import SimpleNamespace
+from fractions import Fraction as Q
+from decimal import Decimal as D
+from src.ops.bounded_peaktrade_system_composition_v1.paper_market_liquidity_v1 import PaperBookV1
+from src.ops.productive_futures_accounting_runtime_binding_v1.accounting_engine_v1 import (
+    accounting_decimal_context_v1,
+)
+import json
+
+from src.experiments import double_play_economic_loop_v1 as loop
+from src.experiments import double_play_study_control_v1 as control
+from src.experiments import double_play_study_sources_v1 as sources
+from src.experiments.double_play_comparison_lock_v1 import digest, sealed, read, pin
+from src.experiments.double_play_shadow_signal_v1 import ns
+
+
+def check(ok, code):
+    if not ok:
+        raise ValueError("PAPER5_STUDY_" + code)
+
+
+def _path(receiver, ref):
+    root = receiver / ref["session"]
+    return (
+        root / "initial-result.json"
+        if ref["capture"] == "0"
+        else root / "public" / ref["capture"] / "result.json"
+    )
+
+
+@accounting_decimal_context_v1()
+def _booking(receiver, ref, e, witness, old):
+    result = json.loads(sources.raw(_path(receiver, ref)))
+    fill = result["fill"]
+    target = Q(e["target"])
+    delta = target - old
+    opened = e["kind"] == "OPEN"
+    check(
+        result["status"] == ("FIRST_FILL_BOOKED" if opened else "NET_REVERSAL_BOOKED")
+        and result["authority"] == "NONE"
+        and result["orders_sent"] == result["permits_created"] == 0
+        and result["lane_id"] == "LANE_5"
+        and result["decision_id"] == e["decision"]
+        and pin(result["accounting_output_digest"])
+        and fill["side"] == ("BUY" if delta > 0 else "SELL")
+        and Q(fill["quantity"]) == abs(delta)
+        and Q(fill["mark_price"]) == Q(e["mark"])
+        and ns(e["known"]) <= witness["at_ns"] <= ns(fill["event_time_unix"]) <= ns(e["at"]),
+        "FILL",
+    )
+    root = receiver / ref["session"]
+    if opened:
+        actual = json.loads(sources.raw(root / "opening-fill.json"))
+        plan = json.loads(sources.raw(root / "opening-plan.json"))
+    else:
+        prev = result["previous_episode_id"]
+        check(prev and "/" not in prev and prev not in (".", ".."), "EPISODE")
+        actual = json.loads(sources.raw(root / "reversals" / (prev + ".json")))
+        plan = actual["plan"]
+        check(
+            Q(result["current_contracts"]) == old and Q(result["target_contracts"]) == target,
+            "POSITION",
+        )
+    snapshot = sources.capture(receiver, ref)
+    check(
+        actual["fill"] == fill
+        and actual["accounting_output_digest"] == result["accounting_output_digest"]
+        and plan["decision_id"] == e["decision"]
+        and fill["instrument_id"] == snapshot["spec"]["symbol"]
+        and all(plan["source_hashes"][k] == v for k, v in snapshot["hashes"].items()),
+        "ORIGINAL",
+    )
+    spec = sources.metadata(snapshot["spec"])
+    book = PaperBookV1.from_okx_v1(e["book"], tick=spec.tick_size, lot=spec.min_qty)
+    average, turnover = book.execution_v1(fill["side"], D(fill["quantity"]))
+    notional = turnover * spec.contract_size
+    direction = 1 if delta > 0 else -1
+    impact = (
+        max(D(0), direction * (turnover - D(fill["quantity"]) * D(e["mark"]))) * spec.contract_size
+    )
+    check(
+        D(fill["fill_price"]) == average
+        and D(fill["notional"]) == notional
+        and D(fill["fee"]) == notional * D(snapshot["fee"])
+        and D(fill["slippage_cost"]) == impact,
+        "COSTS",
+    )
+    return digest([result, actual, plan])
+
+
+def _funding(receiver, ref, payment, position, spec):
+    event = payment["event"]
+    ms = ns(event) // 10**6
+    row = json.loads(sources.raw(receiver / ref["session"] / "funding" / (str(ms) + ".json")))
+    terms = row["terms"]
+    currency = spec["quote_currency"]
+    snapshot = sources.capture(receiver, ref)
+    amount = (
+        -position
+        * Q(spec["contract_size"])
+        * Q(payment["preceding_mark"])
+        * Q(payment["realized_rate"])
+    )
+    check(
+        row["event_id"] == f"paper-funding:{spec['symbol']}:{ms}"
+        and pin(row["accounting_digest"])
+        and terms["instrument_id"] == spec["symbol"]
+        and terms["currency"] == currency
+        and terms["position_side"].lower() == ("long" if position > 0 else "short")
+        and Q(terms["position_contracts"]) == abs(position) > 0
+        and Q(terms["contract_size"]) == Q(spec["contract_size"])
+        and ns(terms["event_time_unix"])
+        == ns(event)
+        <= ns(terms["observed_unix"])
+        <= ns(payment["known"])
+        and ns(terms["next_funding_unix"]) == ns(payment["next"])
+        and Q(terms["realized_rate"]) == Q(payment["realized_rate"])
+        and Q(terms[f"preceding_mark_close_{currency.lower()}"]) == Q(payment["preceding_mark"])
+        and Q(row[f"amount_{currency.lower()}"]) == amount
+        and all(
+            terms["source_hashes"][k] == snapshot["hashes"][k]
+            for k in ("funding", "funding-history", "mark-candles")
+        ),
+        "FUNDING",
+    )
+    return digest(row)
+
+
+def reconcile(receiver, ctx):
+    """Match both original booking files and result files independently of I40."""
+    events = ctx["prefix"]
+    refs = ctx["archive"]
+    witnesses = ctx["witnesses"][1:]  # Shadow precedes Paper.
+    check(len(witnesses) == len(events) - 1 and events[-1]["kind"] == "END", "COVERAGE")
+    position = Q()
+    receipts = []
+    for e, ref, w in zip(events, refs, [*witnesses, None], strict=True):
+        if e["funding"] is not None:
+            receipts.append(_funding(receiver, ref, e["funding"], position, ctx["spec"]))
+        if e["kind"] == "END":
+            break
+        if e["kind"] in ("OPEN", "EXIT"):
+            receipts.append(_booking(receiver, ref, e, w, position))
+            position = Q(e["target"])
+        else:
+            result = json.loads(sources.raw(_path(receiver, ref)))
+            check(result["status"] == "WAIT" and result["decision_id"] == e["decision"], "HOLD")
+            receipts.append(digest(result))
+    # Every actual posting in the observation interval must be represented.
+    root = receiver / refs[0]["session"]
+    end = ns(events[-1]["at"])
+    for directory, key, count in (
+        ("reversals", "fill", sum(e["kind"] == "EXIT" for e in events)),
+        ("funding", "terms", sum(e["funding"] is not None for e in events)),
+    ):
+        postings = [json.loads(sources.raw(p))[key] for p in (root / directory).glob("*.json")]
+        check(sum(ns(v["event_time_unix"]) <= end for v in postings) == count, "POSTINGS")
+    return digest(receipts)
+
+
+def point(snapshot, ref, kind, decision, target, model, due):
+    """Use only the original levels and settled funding. The model supplies
+    the prospective comparison clock, frozen forecast and role-specific guards.
+    """
+    raw = snapshot["raw"]
+    mark, book, funding = (raw[k][0] for k in ("mark", "book", "funding"))
+    known = model["known"]
+    check(snapshot["known_ns"] <= ns(known) < ns(model["at"]) <= ns(model["expires"]), "CLOCK")
+    payment = None
+    if ns(known) >= ns(due):
+        ms = ns(due) // 10**6
+        (row,) = [v for v in raw["funding-history"] if int(v["fundingTime"]) == ms]
+        (candle,) = [v for v in raw["mark-candles"] if int(v[0]) == ms - 60000 and v[-1] == "1"]
+        payment = dict(
+            event=due,
+            known=known,
+            next=int(funding["fundingTime"]) / 1000,
+            realized_rate=row["realizedRate"],
+            preceding_mark=candle[4],
+        )
+    e = dict(
+        kind=kind,
+        decision=decision,
+        target=target,
+        source=digest([ref, snapshot["hashes"]]),
+        known=known,
+        at=model["at"],
+        expires=model["expires"],
+        guards=model["guards"],
+        mark=mark["markPx"],
+        mark_time=int(mark["ts"]) / 1000,
+        book_time=int(book["ts"]) / 1000,
+        book={side: [v[:2] for v in book[side]] for side in ("bids", "asks")},
+        funding=payment,
+    )
+    if kind == "EXIT":
+        e["forecast"] = model["forecast"]
+    return e
+
+
+class PaperSession:
+    """Supply a separately approved model reader and an independent message transport.
+    Failures end the research series. They do not clear a normal Paper position.
+    """
+
+    def __init__(self, root, expected, trusted, directory, model, transport):
+        from src.experiments.double_play_study_trust_v1 import VerifiedDirectory
+
+        check(isinstance(directory, VerifiedDirectory), "TRUST")
+        self.directory = directory
+        self.root = root
+        self.head = expected
+        self.key = trusted
+        self.model = model
+        self.transport = transport
+        self.failure = None
+        self.done = False
+        self.last = None
+        self.pending = None
+        self.ack = None
+
+    def _try(self, operation, *args):
+        if self.failure or self.done:
+            return
+        try:
+            operation(*args)
+        except Exception as exc:
+            self.failure = type(exc).__name__
+            # A rejected study has no fallback to a later market packet.
+            try:
+                control.abort(self.root, self.key, self.head, "PAPER_OBSERVATION_FAILED")
+            except Exception:
+                # A stale observer cannot abort a different checkpoint.
+                self.failure = "UNCONFIRMED_STUDY_ABORT"
+
+    def begin(self, root, revision, instrument):
+        self._try(self._begin, root, revision, instrument)
+
+    def observe(self):
+        """Attach only around an independently admitted, regular slot-5 invocation."""
+        from scripts.ops.run_zkp_lane1_paper_v1 import observe_paper5
+
+        return observe_paper5(self)
+
+    def scheduled(self, root, *, timeout):
+        """Arm the research receiver only. The scheduler retains its normal admission."""
+        from scripts.ops.scheduled_test_slots_v1 import host
+
+        check(
+            root.parent == self.directory.receiver
+            and self.ack is None
+            and 0 < timeout < float("inf"),
+            "CHANNEL",
+        )
+        return host.observe_start(root, lambda: self._channel(root, timeout))
+
+    @contextmanager
+    def _channel(self, root, timeout):
+        import socket
+        from concurrent.futures import ThreadPoolExecutor
+
+        parent, child = socket.socketpair()
+        with parent, child:
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                future = pool.submit(self._try, self._receive, root, parent)
+                try:
+                    yield child.fileno(), float(timeout)
+                finally:
+                    child.close()
+                    future.result()
+
+    def _receive(self, root, parent):
+        with parent, parent.makefile("rb") as f:
+            first = True
+            while True:
+                line = f.readline(65537)
+                check(line and len(line) <= 65536 and line.endswith(b"\n"), "DISCONNECTED")
+                method, *args = json.loads(line)
+                check(first == (method == "begin"), "SEQUENCE")
+                first = False
+                if method == "begin":
+                    path, revision, instrument = args
+                    check(path == str(root), "ROOT")
+                    self.begin(root, revision, instrument)
+                elif method == "market":
+                    capture, spec, hashes, mark = args
+                    self.market(
+                        capture,
+                        SimpleNamespace(
+                            native_contract=sources.metadata(spec), source_hashes=hashes, mark=mark
+                        ),
+                    )
+                elif method == "before":
+                    self.before(*args)
+                elif method == "after":
+                    (path,) = args
+                    self.after(Path(path))
+                else:
+                    check(method == "finish" and not args, "METHOD")
+                    self.finish()
+                if self.failure:
+                    return
+                parent.sendall(b"+")
+                if method == "finish" or self.done:
+                    return
+
+    def _begin(self, root, revision, instrument):
+        check(self.ack is None, "REUSE")
+        self.session = root.name
+        self.program = self.directory.get("programs", self.key)
+        self.p = read(self.program, self.key)
+        self.ack = control.current(self.root, program=self.program, trusted=self.key)
+        check(
+            root == self.directory.receiver / root.name
+            and self.ack["head"] == self.head
+            and self.ack["step"] == "PAPER_EVENT"
+            and self.ack["context"]["selection"]["body"]["session"] == self.session
+            and self.p["request"]["instrument"] == instrument
+            and self.directory.get("rules", self.p["rule"])["body"]["revision"] == revision,
+            "SCOPE",
+        )
+        self.fresh_ns = self.directory.get("rules", self.p["rule"])["body"]["fresh_ns"]
+        self.end = self.ack["context"]["native"]["body"]["test_terms"]["end"]
+
+    def market(self, capture, market):
+        self._try(self._market, capture, market)
+
+    def _market(self, capture, market):
+        if control.registration.time_ns() >= ns(self.end):
+            self._finish()
+            return
+        ref = sources.reference(self.directory.receiver, self.session, capture)
+        snap = sources.capture(self.directory.receiver, ref)
+        check(
+            snap["spec"] == market.native_contract.to_dict()
+            and all(market.source_hashes[k] == v for k, v in snap["hashes"].items())
+            and Q(market.mark) == Q(snap["raw"]["mark"][0]["markPx"]),
+            "CAPTURE",
+        )
+        self.last = (ref, snap)
+
+    def before(self, kind, decision, target):
+        self._try(self._emit, kind, decision, target)
+
+    def _emit(self, kind, decision, target):
+        ref, snap = self.last
+        ctx = self.ack["context"]
+        previous = ctx.get("prefix", [])
+        due = ctx["native"]["body"]["test_terms"]["funding_due"]
+        for e in previous:
+            if e["funding"]:
+                due = e["funding"]["next"]
+        model = self.model(kind, decision, target, deepcopy(ref), deepcopy(ctx))
+        event = point(snap, ref, kind, decision, target, model, due)
+        if kind == "END":
+            check(
+                all(v["receipts"] != ref["receipts"] for v in ctx.get("archive", [])),
+                "DUPLICATE_TERMINAL",
+            )
+        prefix = [*previous, event]
+        refs = [*ctx.get("archive", []), ref]
+        if kind == "END":
+            check(event["at"] == self.end and control.registration.time_ns() >= ns(self.end), "END")
+            tape = sealed(
+                dict(
+                    session=self.session,
+                    data=self.ack["task"]["window"]["data"],
+                    load=ctx["parents"]["load"]["sha256"],
+                    model=self.p["request"]["model"],
+                    training_allowed=False,
+                    completed_ns=control.registration.time_ns(),
+                    events=prefix,
+                )
+            )
+            data = dict(kind="END", tape=tape, archive=refs)
+        elif kind == "EXIT":
+            data = dict(kind="CAPTURE", parents=model["parents"], prefix=prefix, archive=refs)
+        else:
+            data = dict(kind="POINT", prefix=prefix, archive=refs)
+        message = sealed(
+            dict(
+                study=self.key,
+                parent=self.head,
+                producer=self.p["producer"],
+                rule=self.p["rule"],
+                known_ns=control.registration.time_ns(),
+                data=data,
+            )
+        )
+        self.transport.submit(message)
+        check(self.directory.feed(dict(head=self.head), None) == message, "DELIVERY")
+        self._advance()
+        check(self.ack["context"]["prefix"] == prefix, "READBACK")
+        if kind == "END":
+            check(self.ack["step"] == "REVIEW", "MEASUREMENT")
+            self.transport.review(self.head, self.ack["context"]["report"]["sha256"])
+            self._advance()
+            check(self.ack["step"] != "REVIEW", "REVIEW")
+            self.done = True
+            return
+        self.transport.review(self.head)
+        token = self.directory.get("witnesses", self.head)
+        check(
+            token["head"] == self.head
+            and token["study"] == self.key
+            and token["at_ns"] <= control.registration.time_ns() < ns(event["at"]),
+            "LATE",
+        )
+        if kind in ("OPEN", "EXIT"):
+            self.pending = (event, token)
+
+    def _advance(self):
+        old = self.head
+        self.ack = loop.study_step(
+            self.root, expected=old, trusted_program=self.key, directory=self.directory
+        )
+        self.head = self.ack["head"]
+        check(
+            self.head != old and not self.ack["action"].startswith(("INVALID_", "MISSED_")),
+            "ADVANCE",
+        )
+
+    def after(self, path):
+        self._try(self._after, path)
+
+    def _after(self, path):
+        ref, _ = self.last
+        check(path == _path(self.directory.receiver, ref), "PATH")
+        result = json.loads(sources.raw(path))
+        if self.pending:
+            e, w = self.pending
+            old = Q() if e["kind"] == "OPEN" else Q(result["current_contracts"])
+            _booking(self.directory.receiver, ref, e, w, old)
+            self.pending = None
+        elif result["status"] == "WAIT":
+            # Keep the last fresh non-fill quote for the prescribed terminal
+            # valuation. It must not be used twice as a HOLD and as an END.
+            if ns(self.end) - self.last[1]["known_ns"] <= self.fresh_ns:
+                return
+            self._emit("HOLD", result["decision_id"], None)
+        elif result["status"] in (
+            "FIRST_FILL_BOOKED",
+            "NET_REVERSAL_BOOKED",
+            "BLOCKED",
+            "REVERSAL_BLOCKED",
+        ):
+            raise ValueError("PAPER5_STUDY_MISSING_DECISION")
+
+    def finish(self):
+        self._try(self._finish)
+
+    def _finish(self):
+        check(
+            self.last and not self.pending and control.registration.time_ns() >= ns(self.end),
+            "EARLY",
+        )
+        self._emit("END", "END", None)

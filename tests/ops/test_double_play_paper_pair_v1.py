@@ -45,13 +45,13 @@ def chain(monkeypatch):
     return clock, shadow.settle(rec, p, x, reference)
 
 
-def build(chain, slot=2, development=None, net="-1"):
+def build(chain, slot=2, development=None, net="-1", *, block=0):
     clock, evidence = chain
-    t = 400 if slot == 5 else 200
+    t = 400 + 200 * block if slot == 5 else 200
     pair, r = prior.setup(slot)
     terms = dict(profile=dict(PROFILE), costs=dict(COSTS), end=t + 82, funding_due=t + 35)
     r.update(
-        data=digest(slot),
+        data=digest(slot + 2 * block),
         cutoff_ns=(t + 6) * NS,
         completed_ns=(t + 7) * NS,
         registered_ns=(t + 8) * NS,

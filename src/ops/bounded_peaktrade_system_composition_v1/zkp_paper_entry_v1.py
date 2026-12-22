@@ -913,6 +913,13 @@ class ZkpPaperEntryV1:
         }
         if not covered:
             return {**result, "reason_codes": ["ZKP_PAPER_ENTRY_NOTIONAL_OR_COST_LIMIT"]}
+        if self.slot.lane_id == "LANE_5" and hasattr(clock, "before_paper_fill"):
+            clock.before_paper_fill(
+                "OPEN", parent.decision_id, intent.quantity if side == "LONG" else -intent.quantity
+            )
+            now = clock()
+            if not paper_fill_fresh_v1(market, now):
+                return {**result, "reason_codes": ["ZKP_PAPER_MARKET_EXPIRED_AT_FILL"]}
         return {
             **result,
             "status": "SIMULATED_FILL_ADMITTED",
