@@ -80,11 +80,35 @@ Der reguläre Empfänger prüft bei gebundener Studie das zusätzliche Objekt `o
 
 ### Kalender und gemeinsame Kapazität
 
-Der [Kalender](termine.py) ordnet jedem Fenster den ersten und letzten passenden Solltermin um 16.23 Uhr UTC zu. Er prüft die volle Slotdauer, die zeitliche Trennung und den Zahlungstermin auch unter Berücksichtigung der vorgesehenen Verzögerungen. Für 31 reguläre Paare müssen mindestens 62 Tageslieferungen möglich sein. Die tatsächliche Laufkennung, der Branchstand und die ursprüngliche Startfrist werden beim Empfang erneut geprüft. Bei einem Verbindungsfehler der Terminabfrage kann der Empfänger offene lokale Belege einsammeln. Er erstellt dabei weder eine neue Registrierung noch einen neuen Ausführungsauftrag.
+Im Standardmodus ordnet der [Kalender](termine.py) jedem Fenster den ersten und letzten passenden Solltermin um 16.23 Uhr UTC zu. Er prüft die volle Slotdauer, die zeitliche Trennung und den Zahlungstermin auch unter Berücksichtigung der vorgesehenen Verzögerungen. Für 31 reguläre Paare müssen mindestens 62 Tageslieferungen möglich sein. Die tatsächliche Laufkennung, der Branchstand und die ursprüngliche Startfrist werden beim Empfang erneut geprüft. Bei einem Verbindungsfehler der Terminabfrage kann der Empfänger offene lokale Belege einsammeln. Er erstellt dabei weder eine neue Registrierung noch einen neuen Ausführungsauftrag.
 
 Die [Ressourcenprüfung](ressourcen.py) addiert die geplanten Zuwächse aller teilnehmenden Studien je Dateisystem. Unter exklusiver Sperre schreibt und prüft sie zuerst den vollständigen Buchungsstand in der Datei `committed.json` im Unterverzeichnis `reservations-v1`. Danach aktualisiert sie die Ansicht `allocations.json` im Budgetverzeichnis. Fehlt die Ansicht oder zeigt sie einen erkennbaren Vorzustand, meldet die Leseprüfung `LEDGER_REPAIR`. Die nächste schreibende Prüfung stellt sie vor der Zulassung wieder her. Ein widersprüchlicher Bestand, ein beschädigter Hauptbeleg oder ein Altbestand mit alleiniger `allocations.json` erfordert einen Abgleich mit den Studienjournalen. Ein gemeinsam verlorenes oder zurückgesetztes Budgetverzeichnis lässt sich aus sich selbst nicht rekonstruieren.
 
 Die ganze Schätzung bleibt bis zum bestätigten Studienende gebunden. Eine verwaiste Reservierung bleibt zur Klärung bestehen. Andere Programme können weiter Platz verbrauchen. Die Schreibkontrollen, die verlustfreie Archivierung abgeschlossener Blöcke und die Vorsorge für Abbruchbelege gelten zusätzlich. Es findet keine automatische Löschung von Originalmessungen statt.
+
+### Optionaler lokaler Forschungstermin
+
+Die Einstellung `operations.signal` fehlt im bisherigen Manifest oder hat den Wert `github`. Die Alternative `study_clock_v1` erfordert vor Studienbeginn ein eigenes gebundenes Manifest und zusätzlich `study_clock` mit demselben Wert im ausdrücklich genehmigten Paper-Release. Der [Empfänger](../scheduled_test_slots_v1/__main__.py) verwendet seine bestehende Abfrage. Es entsteht kein weiterer Dienst. Bei unverändertem Hauptstand versorgt der GitHub-Termin weiterhin die ausgewählten Entwicklungsrollen 1 und 2. Die lokale Forschungsuhr bedient ausschließlich die gerade fällige Rolle 4 oder 5. Slot 3 bleibt ausgeschlossen.
+
+Der [Kalender](termine.py) wählt im signierten Fenster die erste volle Unix-Sekunde, für Paper frühestens das geplante Ende abzüglich der Sitzungsdauer. Danach gibt es im Abstand der Annahmefrist weitere mögliche Termine innerhalb desselben Fensters. Jeder Termin muss noch Zustellung, Vorbereitung und die gesamte Sitzung erlauben. Für Paper muss der Start strikt vor Funding liegen. Beim Festlegen von `delivery_s` sind Abfragetakt, Netzlaufzeit und Last einzurechnen. Ein zu kurzer Vorlauf kann zu einer Lücke führen.
+
+Die [Forschungsuhr](forschungszeit.py) nimmt nur den gerade erreichbaren Termin bis einschließlich seiner Zustellgrenze an. Sie speichert Sollzeit und tatsächliche Empfangszeit in Nanosekunden getrennt. Die Sitzungskennung verwendet den Bereich ab 2^51 bis ausschließlich 2^52. Der Plan bindet den vollständigen Digest des Empfangsbelegs. Beleg, Reservierung, Rollenauswahl und Aufträge werden in derselben SQLite-Transaktion geschrieben. Eine Wiederholung prüft die gespeicherte Zuordnung. Nur die bereits geregelte einmalige Ersetzung einer abgelaufenen, nie vorbereiteten Zustellung bleibt zulässig. Keine Wiederholung ersetzt einen fehlenden Messpunkt. Die Anzahl der Termine ist keine effektive Stichprobengröße.
+
+### Fortsetzung auf dem ursprünglichen Forschungsstand
+
+Ein Wechsel von main sperrt auch im lokalen Modus standardmäßig neue Starts. Der Betreiber kann für eine bereits registrierte, offene und reservierte Studie eine eng begrenzte Ausnahme im bestehenden lokalen Plan hinterlegen. Der Schlüssel in `research_continuations` ist der exakte neue Hauptcommit. Der Eintrag ist vollständig festgelegt.
+
+| Feld | Bindung |
+|---|---|
+| `scope` | `CONTINUE_EXISTING_STUDY_V1` |
+| `revision`, `main` | Unveränderter Forschungscommit und geprüfter neuer Hauptcommit |
+| `study`, `release` | Aktueller Programmdigest und kanonischer Digest des vollständigen bisherigen Release-Eintrags |
+| `expires` | Absolute Unix-Sekunde, spätestens beim Ablauf des lokalen Plans |
+| `compatibility`, `safety` | Ausdrückliche Betreiberbewertung `REVIEWED` und `APPROVED` für genau dieses Paar |
+
+Die fachliche Kompatibilitäts- und Sicherheitsbewertung obliegt dem Betreiber. Der Empfänger prüft zusätzlich die lokale Git-Abstammung, den sauberen Checkout, dessen eigene Laufzeit, Paket, Manifest, Pausen, Ressourcenzuordnung und Studienzustand. Ein fehlendes Git-Objekt sperrt die Fortsetzung. Eine neue Hauptrevision braucht eine eigene Bewertung. Bei Rücknahme der Ausnahme bleibt der bisherige Fristablauf mit dokumentierter Lücke zuständig. Laufende Sitzungen unterliegen weiter ihren bisherigen Schutzmechanismen.
+
+Der Wechselpfad lässt ausschließlich die registrierte Studie auf dem bisherigen Stand fortschreiten. Er kann weder Folgeprogramme registrieren noch neue Entwicklungs-, manuelle oder Testnet-Aufträge erteilen. Nach N5 und vor dem Start vergleicht der Empfänger den Hauptcommit vor und nach der Journal- und Checkpoint-Prüfung. Bei einem Wechsel oder einer fehlenden Antwort bleibt der Start gesperrt. Nach der letzten Abfrage prüft er den lokalen Plan, die Pause, die Gültigkeitsfristen der Belege und das Startfenster erneut. Eine spätere Änderung zwischen letzter Prüfung und tatsächlichem Start bleibt möglich. Die installierte Lieferkontrolle und die allgemeinen Lernprozesse prüfen weiter den aktuellen Hauptstand. Eine dort gemeldete Abweichung bleibt sichtbar. Ein tatsächlicher Releasewechsel erfordert weiterhin Abschluss, Buchungsfreigabe und erneute Prüfung durch die Steuerung.
 
 ### Externe Datenlieferung und Prüfstelle
 

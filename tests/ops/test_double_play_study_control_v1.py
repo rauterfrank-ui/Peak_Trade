@@ -249,6 +249,10 @@ class Series:
             k = s["slot"]
             if k not in (4, 5):
                 return {}
+            if getattr(self, "clock_run", None):
+                delivered = self.clock_run(k)
+                run.series[k] = str(delivered.id)
+                s["session"] = delivered.session(k)
             group = run.orders[str(k)]["body"]["request"]["windows"]["independent"]["groups"][0]
             ctx = self.send(
                 dict(selection=sealed(s), group=group, regime="early"),
@@ -275,7 +279,7 @@ class Series:
 
         def refs(events):
             return [
-                archive(self.a, f"scheduled-{105 + 2 * i}-s5", e["known"], 200 * i, e)
+                archive(self.a, f"scheduled-{current[0].series[5]}-s5", e["known"], 200 * i, e)
                 for e in events
             ]
 

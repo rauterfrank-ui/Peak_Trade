@@ -28,6 +28,7 @@ from .journal import (
     Run,
     require,
     MANUAL_BASE,
+    RESEARCH_BASE,
     selection,
     assignments,
 )
@@ -48,12 +49,27 @@ def checked_run(run_id, revision, *, five=False):
     if run_id >= MANUAL_BASE:
         require(not five, "GITHUB_RUN_ID_REQUIRED")
         return manual.checked(run_id, revision)
+    if run_id >= RESEARCH_BASE:
+        from scripts.ops.autonomy_control_v1.forschungszeit import checked
+
+        require(not five, "GITHUB_RUN_ID_REQUIRED")
+        return checked(run_id, revision)
     data = github(f"actions/runs/{run_id}")
     run = Run.from_github(data, revision)
     require(run.id == run_id, "WORKFLOW_RUN_ID_MISMATCH")
     if five:
         require(data.get("display_title") == FIVE_SLOT_TITLE, "SLOT_PLAN_TITLE")
     return run
+
+
+def dispatch_source(journal, run, revision):
+    """Called by the pinned Paper adapter after the N5 publication."""
+    upstream = github("branches/main")["commit"]["sha"]
+    if run.research:
+        from scripts.ops.autonomy_control_v1.forschungszeit import before_start
+
+        return run.sha == revision and before_start(journal, run, upstream)
+    return upstream == revision
 
 
 def requested_slots(journal, run):
@@ -118,37 +134,64 @@ def poll(journal, revision, host=None, workers=None):
                     campaign.progress(recovery=True)
                 raise
             except ValueError as exc:
-                # The old receiver still owns expiry, never a new dispatch.
+                # Only an explicit continuation can keep an already registered study open.
                 if str(exc) == "MAIN_REVISION_MISMATCH":
                     with replay_point("sweep"):
                         journal.sweep()
-                    from scripts.ops.autonomy_control_v1 import studien
+                    from scripts.ops.autonomy_control_v1 import forschungszeit, studien
 
+                    if isinstance(exc, MainChanged) and forschungszeit.continuing(
+                        journal, revision, exc.upstream
+                    ):
+                        return _apply_poll(
+                            journal,
+                            revision,
+                            host,
+                            workers,
+                            {"workflow_runs": []},
+                            continuation=exc.upstream,
+                        )
                     studien.retire_expired(journal, revision)
                 raise
             return _apply_poll(journal, revision, host, workers, response)
     return _apply_poll(journal, revision, host, workers, _deliveries(revision))
 
 
+class MainChanged(ValueError):
+    def __init__(self, upstream):
+        super().__init__("MAIN_REVISION_MISMATCH")
+        self.upstream = upstream
+
+
 def _deliveries(revision):
     clean_revision(revision)
-    require(github("branches/main")["commit"]["sha"] == revision, "MAIN_REVISION_MISMATCH")
+    upstream = github("branches/main")["commit"]["sha"]
+    if upstream != revision:
+        raise MainChanged(upstream)
     return github(
         f"actions/workflows/{WORKFLOW_ID}/runs?event=schedule&branch=main&status=success&per_page=100"
     )
 
 
-def _apply_poll(journal, revision, host, workers, response):
+def _apply_poll(journal, revision, host, workers, response, *, continuation=None):
     # GitHub stays schedule-only. No remote parameter can request a local series.
     with replay_point("sweep"):
         activated = journal.sweep()
     result = {}
-    from scripts.ops.autonomy_control_v1 import deckung, studien
+    from scripts.ops.autonomy_control_v1 import deckung, studien, forschungszeit
 
     campaign = studien.enrollment(journal, revision)
+    local = forschungszeit.enabled(campaign)
+    if continuation:
+        require(local and not response["workflow_runs"], "STUDY_CONTINUATION")
+    if local:
+        forschungszeit.authorize(journal, campaign, continuation or revision)
     independent_only = False
     try:
-        ack = campaign.progress(polling=True) if campaign else None
+        if continuation:
+            ack = campaign.progress(polling=True, continuation=True)
+        else:
+            ack = campaign.progress(polling=True) if campaign else None
     except deckung.CoverageHold:
         # Keep the original plan for previously bound runs. The study can
         # neither claim a new lane nor start or resume an old measurement.
@@ -225,7 +268,7 @@ def _apply_poll(journal, revision, host, workers, response):
                     # An earlier, already journalled session cannot be reassigned to the child.
                     continue
                 slots = requested_slots(journal, run)
-                if held is None and not independent_only:
+                if held is None and not independent_only and not local:
                     with journal.transaction() as db:
                         known = db.execute("SELECT 1 FROM runs WHERE id=?", (run.id,)).fetchone()
                     if not known:
@@ -252,11 +295,27 @@ def _apply_poll(journal, revision, host, workers, response):
                 result[run.id] = "ENQUEUED" if new else "EXISTING"
         if five and isinstance(result[run.id], dict):
             result[run.id][3] = journal.plan(run)["state"]
+    if local and not independent_only:
+        upstream = github("branches/main")["commit"]["sha"]
+        require(upstream == (continuation or revision), "STUDY_MAIN_CHANGED")
+        if not continuation or ack["step"] not in studien.study.CLOSED:
+            forschungszeit.authorize(journal, campaign, upstream)
+            run = forschungszeit.issue(journal, campaign, ack, upstream)
+            if run and run.id not in pending:
+                require(journal.plan(run)["requested"] == choice(run), "STUDY_SIGNAL_SCOPE")
+                if workers is not None:
+                    result[run.id] = workers.schedule(journal, run, host)
+                elif host is not None:
+                    result[run.id] = dispatch(journal, run, host)
+                else:
+                    result[run.id] = "ENQUEUED"
     # The first page may no longer contain an interrupted run. Only recover
     # journalled work, never enqueue an absent run or extend its deadline.
     for rid in sorted(pending):
         try:
-            run = checked_run(rid, revision, five=True)
+            if continuation and rid < RESEARCH_BASE:
+                continue
+            run = checked_run(rid, revision, five=rid < RESEARCH_BASE)
             plan = journal.plan(run)
             result[rid] = pool.recover_pending(
                 journal,
@@ -269,7 +328,12 @@ def _apply_poll(journal, revision, host, workers, response):
             result[rid] = dict(status="BLOCKED", reason=reason(exc))
     # Only the deployed input provider may pick up a local request. It rechecks
     # main and the exact source after N5 publication just as for scheduled jobs.
-    if workers is not None and host is None and journal.root == manual.BASE / "receiver":
+    if (
+        not continuation
+        and workers is not None
+        and host is None
+        and journal.root == manual.BASE / "receiver"
+    ):
         for run in manual.pending(journal, revision):
             recheck()
             with scheduling_scope(independent_only):

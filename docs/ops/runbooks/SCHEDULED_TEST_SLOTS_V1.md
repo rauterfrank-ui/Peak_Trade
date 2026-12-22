@@ -7,6 +7,8 @@ aus und wartet auf keine Sitzung. Der Empfänger
 holt ausschließlich Metadaten über die GitHub-API. Kein Artefakt, Instrument,
 Kommando oder Freigabewert aus GitHub wird an einen Starter übergeben.
 
+Für eine ausdrücklich gebundene Paper-Studie gibt es zusätzlich einen [lokalen Forschungstermin](../../../scripts/ops/autonomy_control_v1/README.md#optionaler-lokaler-forschungstermin). Er ist auf je eine der Rollen 4 und 5 begrenzt. Die [Fortsetzung auf dem ursprünglichen Stand](../../../scripts/ops/autonomy_control_v1/README.md#fortsetzung-auf-dem-ursprünglichen-forschungsstand) braucht eine gesonderte Freigabe je neuem Hauptcommit. Alle folgenden GitHub-Regeln für die Tageslieferung bleiben bestehen.
+
 ## GitHub-Quelle und gemeinsame Slotgrenzen
 
 Nur [rauterfrank-ui/Peak_Trade](https://github.com/rauterfrank-ui/Peak_Trade), Workflow-ID `434233593`, der gebundene Workflowpfad,

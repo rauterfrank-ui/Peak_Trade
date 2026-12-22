@@ -223,9 +223,11 @@ class Campaign:
             self.root, expected=expected, trusted_program=self.key, directory=self.directory
         )
 
-    def progress(self, *, session=None, recovery=False, polling=False):
+    def progress(self, *, session=None, recovery=False, polling=False, continuation=False):
         """Read the real clock and durable input queue. Never replay a Paper event here."""
         ack = self.snapshot()
+        if continuation:
+            require(ack and ack["step"] not in study.CLOSED, "STUDY_CONTINUATION")
         if recovery and (not ack or ack["step"] in study.CLOSED or ack["step"] == "REGISTER"):
             return ack
         # Before expiry require current authority. After expiry the existing
@@ -312,6 +314,8 @@ class Campaign:
                 ressourcen.inspect(self, commit=True, release=True) == "RELEASED",
                 "STUDY_BUDGET_BUSY",
             )
+        if continuation:
+            return ack
         if ack["step"] in study.CLOSED and self.cfg.get("followups") and session is None:
             from scripts.ops.autonomy_control_v1.folge import follow
 
@@ -385,10 +389,14 @@ class Campaign:
             revision=run.sha,
             identity=run.identity(),
             end_ns=w["end_ns"],
+            **({"signal": "study_clock_v1"} if run.research else {}),
         )
 
 
 def selection(slots, held):
+    if held and held.get("signal") == "study_clock_v1":
+        require(3 not in slots and held["slot"] in slots and held["slot"] in (4, 5), "STUDY_SCOPE")
+        return [held["slot"]]
     require(3 not in slots and (not held or held["slot"] in slots), "STUDY_SCOPE")
     return [s for s in slots if s in (1, 2) or (held and held["slot"] == s)]
 
@@ -442,7 +450,8 @@ def reserve(db, run, record, selected):
         and selected == selection(selected, record)
         and record["revision"] == run.sha
         and record["slot"] in (4, 5)
-        and not run.manual,
+        and not run.manual
+        and run.research == (record.get("signal") == "study_clock_v1"),
         "STUDY_IDENTITY",
     )
     db.execute("""CREATE TABLE IF NOT EXISTS study_slots_v1(

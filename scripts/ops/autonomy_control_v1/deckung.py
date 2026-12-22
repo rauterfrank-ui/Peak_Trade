@@ -35,7 +35,7 @@ def checkpoint(directory, key, packet, ops, now):
     return value["digest"]
 
 
-def inspect(c, now):
+def inspect(c, now, *, include_all=False):
     """Read the three originals again. A new request never extends any expiry."""
     rule = study.review.rule(c.p, c.directory, now)
     status = c.directory.get("status", c.key)
@@ -64,7 +64,7 @@ def inspect(c, now):
             authority="NONE",
         )
         for name, expires in limits.items()
-        if expires - now <= ops["renew_before_s"] * NS
+        if include_all or expires - now <= ops["renew_before_s"] * NS
     }
 
 
