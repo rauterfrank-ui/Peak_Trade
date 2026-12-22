@@ -14,6 +14,7 @@ from src.experiments import double_play_study_sources_v1 as sources
 from src.experiments.double_play_comparison_lock_v1 import digest, encode, read, sealed, stamp, pin
 
 VERSION = "study.originals.v3"
+PAPER_VERSION = "study.originals.v4"
 NS = 10**9
 KINDS = ("basis", "decision", "start", "target", "protection")
 
@@ -24,7 +25,10 @@ def check(ok, code):
 
 
 def active(p):
-    return isinstance(p.get("originals"), dict) and p["originals"].get("schema") == VERSION
+    return isinstance(p.get("originals"), dict) and p["originals"].get("schema") in (
+        VERSION,
+        PAPER_VERSION,
+    )
 
 
 def locator(p, task, kind, session):
@@ -730,6 +734,10 @@ def derive(d, p, task, ctx, revision, known):
     )
     if step.endswith("_BIND"):
         if slot == 5:
+            if p["originals"]["schema"] == PAPER_VERSION:
+                from . import double_play_study_frame_v4 as frames
+
+                frames.mandate(p, basis)
             start = registered_start_ns(p, p["calendar"][task["block"]])
             if known < start:
                 raise FileNotFoundError("Waiting for the registered start")

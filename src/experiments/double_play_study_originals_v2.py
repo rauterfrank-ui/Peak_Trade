@@ -10,6 +10,8 @@ from src.experiments import double_play_study_store_v1 as store
 from src.experiments import double_play_study_provenance_v3 as provenance
 from src.ops import ranked_slot_run_source_v1 as ranked
 
+from . import double_play_study_frame_v4 as frames
+
 VERSION = "study.originals.v2"
 
 
@@ -20,12 +22,15 @@ def check(ok, code):
 
 def limits(p):
     policy = p.get("originals")
+    paper = {"paper"} if frames.active(p) else set()
     extra = {"shadow_bytes", "finish_ns"} if provenance.active(p) else set()
     check(
         isinstance(policy, dict)
         and set(policy)
-        == {"schema", "market", "events", "captures", "capture_bytes", "packet_bytes"} | extra
-        and policy["schema"] in (VERSION, provenance.VERSION)
+        == {"schema", "market", "events", "captures", "capture_bytes", "packet_bytes"}
+        | extra
+        | paper
+        and policy["schema"] in (VERSION, provenance.VERSION, frames.VERSION)
         and policy["market"] == market.VERSION,
         "VERSION",
     )
@@ -37,12 +42,19 @@ def limits(p):
         and policy["events"] <= policy["captures"],
         "LIMITS",
     )
+    if paper:
+        check(
+            isinstance(policy["paper"], dict)
+            and len(encode(policy["paper"])) <= policy["packet_bytes"],
+            "MODEL_SIZE",
+        )
     return policy
 
 
 def successor(old, new):
     if "originals" in old:
         limits(new)
+        check(not frames.active(old) or frames.active(new), "DOWNGRADE")
         check(not provenance.active(old) or provenance.active(new), "DOWNGRADE")
 
 
@@ -128,6 +140,10 @@ def row_for(directory, key, head, kind, program, *, optional=False):
 
 def verify(p, d, task, ctx, body, now):
     """Rebuild the signed ingress before the reviewer or controller accepts it."""
+    return _verify(p, d, task, ctx, body, now, {})
+
+
+def _verify(p, d, task, ctx, body, now, starts):
     from src.experiments import double_play_study_paper_v1 as paper
     from scripts.ops.autonomy_control_v1.originale import reconstruct
 
@@ -175,14 +191,42 @@ def verify(p, d, task, ctx, body, now):
         check(ctx["selection"]["body"]["session"] == row["session"], "SESSION")
         selected = ctx["original_selection"]
         if kind == "frame":
-            if provenance.active(p):
-                extra["start"] = provenance.paper_start(d, p, task, row, selected)
+            # A single audit reads the shared start and counts the session
+            # tree once. Never carry cached evidence to another audit.
             ref = data["ref"]
+            check(ref["session"] == row["session"], "SESSION")
+            group = (task["block"], row["session"], selected, row["revision"])
+            if group not in starts:
+                start = (
+                    provenance.paper_start(d, p, task, row, selected)
+                    if provenance.active(p)
+                    else None
+                )
+                check_capacity(d.receiver / row["session"], p)
+                starts[group] = (known, start)
+            first, start = starts[group]
+            check(first <= known, "START_TIME")
+            if provenance.active(p):
+                extra["start"] = start
             frame = data["model"]
             snap = sources.capture(d.receiver, ref)
             require_market(snap, ref, selected)
-            # Enforce the signed budget independently of the observer.
-            check_capacity(d.receiver / ref["session"], p)
+            if frames.active(p):
+                extra["frame"] = frames.compare(d, p, task, ctx, row, snapshot=snap)
+                model = data["model"]
+                request = dict(
+                    study=key,
+                    head=head,
+                    ref=ref,
+                    selection=ctx["selection"]["sha256"],
+                    kind=model["kind"],
+                    decision=model["decision"],
+                    target=model["target"],
+                )
+                answer = d.get("frames", digest(request), max_bytes=limits(p)["packet_bytes"])
+                check(
+                    encode(answer) == encode(dict(request=request, model=model)), "FRAME_RESPONSE"
+                )
             check(
                 len(ctx.get("prefix", [])) < limits(p)["events"]
                 and ref["session"] == row["session"]
@@ -223,6 +267,9 @@ def audit(db, p, d):
     closed = None
     histories = {}
     witnessed = set()
+    starts = {}
+    if frames.active(p):
+        frames.validate(p, read(d.get("rules", p["rule"]), p["rule"]))
     for _, raw, head in store.journal_rows(db, key):
         from src.experiments.double_play_study_peer_v1 import check_time
 
@@ -251,6 +298,18 @@ def audit(db, p, d):
                 "JOURNAL",
             )
             src = row_for(d, key, parent, proof["kind"], p)
+            if frames.active(p) and proof["kind"] == "frame":
+                from src.experiments.double_play_study_control_v1 import _next
+
+                task = _next(p, {"body": {"request": p["request"]}}, previous, src["known_ns"])
+                check(
+                    task
+                    and task["due"]
+                    and task["step"] == "PAPER_EVENT"
+                    and _verify(p, d, task, previous["context"], body, body["known_ns"], starts)
+                    == proof,
+                    "COLD_FRAME",
+                )
             if provenance.active(p) and proof["kind"] != "frame":
                 from src.experiments.double_play_study_control_v1 import _next
 
@@ -290,7 +349,7 @@ def audit(db, p, d):
                 outcome_time(src["data"], src["known_ns"])
             elif proof["kind"] == "frame":
                 ref = src["data"]["ref"]
-                if provenance.active(p):
+                if provenance.active(p) and not frames.active(p):
                     i = previous["block"]
                     window = p["request"]["windows"][i]
                     task = dict(
@@ -325,6 +384,20 @@ def audit(db, p, d):
         if row["state"]["step"] == "REVIEW":
             closed = row["state"]["context"]
         parent = head
+        if frames.active(p) and "delta" in row:
+            # Deltas omit the context. Rebuild the exact historical prefix
+            # before verifying the next event, including after compaction.
+            ctx = previous["context"]
+            ctx.update(row["state"]["context"])
+            data = row["record"]["body"]["data"]
+            for field, value in (
+                ("prefix", data["append"]),
+                ("archive", data["ref"]),
+                ("witnesses", row["delta"]["witness"]),
+            ):
+                ctx[field].append(value)
+                check(len(ctx[field]) == row["delta"]["count"], "COLD_PREFIX")
+            row["state"]["context"] = ctx
         previous = row["state"]
     for session, (refs, expected) in histories.items():
         check(sources._originals(d.receiver, session, refs).digest() == expected.digest(), "BYTES")

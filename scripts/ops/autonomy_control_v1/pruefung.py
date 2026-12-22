@@ -243,6 +243,12 @@ class Bridge:
                 if "originals" in self.c.p:
                     original = "frame" if kind == "producer" else kind
                     row = study.originals.row_for(d, self.c.key, head, original, self.c.p)
+                    if kind in ("frame", "producer") and study.originals.frames.active(self.c.p):
+                        ack = self.c.snapshot()
+                        peer.check(ack["head"] == head, "HEAD")
+                        study.originals.frames.compare(
+                            d, self.c.p, ack["task"], ack["context"], row
+                        )
                     if kind == "frame":
                         peer.check(
                             d.get(group, key) == dict(request=value, model=row["data"]["model"])
@@ -290,6 +296,16 @@ class Bridge:
             packet = d.wrap(group, key, answer, sign_producer)
             study.review.rule(self.c.p, d, study.registration.time_ns())
             peer.check(self.head() == head, "HEAD")
+            if kind == "frame" and study.originals.frames.active(self.c.p):
+                peer.check(
+                    len(study.originals.encode(packet)) <= self.c.p["originals"]["packet_bytes"],
+                    "FRAME_SIZE",
+                )
+                peer.check(
+                    independent["kind"] == "END"
+                    or study.registration.time_ns() < study.effect.ns(independent["at"]),
+                    "FRAME_LATE",
+                )
             peer.publish(target, name, packet)
             if kind in ("selection", "shadow"):
                 self.notify("RECEIVE", head)

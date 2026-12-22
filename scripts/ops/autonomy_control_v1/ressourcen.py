@@ -56,6 +56,11 @@ def proposal(c):
             # Six external notices and staging, one host preparation per slot.
             extra["receiver"] += bounds["shadow_bytes"] + 2 * size
             extra["owner"] += 8 * size
+        if "paper" in bounds:
+            # Separate load, decision cursors, settlement receipts and staging.
+            extra["receiver"] += (2 * n + 2) * size
+            extra["owner"] += (n + 2) * size
+            extra["root"] += n * size
     amounts = {}
     volumes = {}
     for name, p in paths.items():

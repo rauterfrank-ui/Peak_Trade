@@ -95,6 +95,8 @@ def _setup(program, source, authority, now):
         "CUTOFF",
     )
     rule = review.rule(program, authority, now)
+    if originals.frames.active(program):
+        originals.frames.validate(program, rule)
     require(source()["revision"] == rule["revision"], "REVISION")
     require("support_proof" not in r["economics"], "SUPPLIED_PROOF")
     study._separate(
@@ -579,6 +581,7 @@ def _build():
     modules = (
         originals,
         originals.provenance,
+        originals.frames,
         shadow_evidence,
         current_decision_consumer_v1,
         bundle_verifier_v1,

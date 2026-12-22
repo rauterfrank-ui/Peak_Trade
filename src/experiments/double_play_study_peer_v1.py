@@ -49,6 +49,31 @@ def budget(stop):
         _stop.reset(token)
 
 
+def within_budget(call, *args):
+    """Bound even a non-cooperative model reader. A late return has no consumer."""
+    from concurrent.futures import Future
+
+    check_time()
+    stop = _stop.get()
+    check(stop is not None, "TIMEOUT")
+    result = Future()
+
+    def obtain():
+        try:
+            check_time()
+            result.set_result(call(*args))
+        except BaseException as exc:
+            result.set_exception(exc)
+
+    Thread(target=copy_context().run, args=(obtain,), daemon=True, name="paper5-frame").start()
+    try:
+        answer = result.result(timeout=max(0, stop - monotonic()))
+    except TimeoutError as exc:
+        raise ValueError("PEER_TIMEOUT") from exc
+    check_time()
+    return answer
+
+
 @contextmanager
 def mailbox_wait(*folders, fallback=sleep):
     """Wake on a directory change. Only the subsequent verified read is evidence.
