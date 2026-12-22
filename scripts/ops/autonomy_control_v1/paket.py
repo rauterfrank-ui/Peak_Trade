@@ -82,6 +82,7 @@ def build(source, target, root, module, *, paper_only=False):
         path=str(target),
         digest=fingerprint,
         predecessor=before,
+        **{"from": before},
         paper_only=paper_only,
         authority="NONE",
     )

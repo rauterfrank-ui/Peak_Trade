@@ -119,6 +119,40 @@ def slot_binding(raw, revision):
     return chosen
 
 
+def agent_role(label, args, revision, folder):
+    """Match the actual entry point and arguments, including the research switch."""
+    if label in labels[1:3]:
+        expected = ["-m", "scripts.ops.admit_scheduled_learning_v1", "--approved-sha", revision]
+        if label == labels[2]:
+            expected.append("--research")
+        check(args[2:] == expected + ["--serve"], "AGENT_ROLE")
+    elif label == labels[3]:
+        check(
+            args[2:]
+            == [
+                "-m",
+                "scripts.ops.scheduled_test_slots_v1.testnet",
+                "--approved-sha",
+                revision,
+                "--template",
+                str(folder / "testnet-v2.json"),
+                "--serve",
+            ],
+            "DEMO_PATH",
+        )
+    elif label == labels[0]:
+        check(
+            len(args) == 6
+            and args[2] == "-c"
+            and args[3]
+            == "import hashlib,sys,runpy\nfrom pathlib import Path\nf=Path(sys.argv[1])\n"
+            "if f.resolve()!=f or hashlib.sha256(f.read_bytes()).hexdigest()!=sys.argv[2]:\n"
+            "    raise SystemExit('LOCAL_RECEIVER_BINDING_CHANGED')\n"
+            "runpy.run_path(str(f),run_name='__main__')",
+            "ADAPTER_ENTRY",
+        )
+
+
 def validate(folder, revision, expected):
     data = payload(folder)
     check(fingerprint(data) == expected, "RELEASE_DIGEST")
@@ -139,6 +173,12 @@ def validate(folder, revision, expected):
             and args[:2] == [str(root / "scripts/pt"), "-B"],
             "AGENT_ROOT",
         )
+        agent_role(l, args, revision, folder)
+        check(
+            a.get("RunAtLoad") is True
+            and a.get("StartInterval") == (300 if l == labels[-1] else 60),
+            "AGENT_INTERVAL",
+        )
         if l == labels[0]:
             check(
                 args[4:] == [str(receiver / "receiver_host.py"), sha(data["receiver_host.py"])]
@@ -151,13 +191,6 @@ def validate(folder, revision, expected):
                 and revision.encode() in data["lieferkontrolle.py"],
                 "MONITOR",
             )
-        else:
-            check(
-                args[4:6] == ["--approved-sha", revision] and args[-1] == "--serve",
-                "AGENT_REVISION",
-            )
-            if l == labels[3]:
-                check(args[6:8] == ["--template", str(folder / "testnet-v2.json")], "DEMO_PATH")
     check(
         json.loads(data["active-slots.json"])["revision"]
         == json.loads(data["testnet-v2.json"])["repository_sha"]
@@ -804,16 +837,20 @@ class Launch:
                 command("launchctl", "bootout", domain + "/" + label)
         check(not self.listing(), "NOT_STOPPED")
 
-    def start(self):
+    def start(self, *, check_release):
         for l in reversed(self.active):
+            check_release()
+            check(not paused(), "PAUSED")
             command("launchctl", "bootstrap", domain, str(agents / (l + ".plist")))
 
     def repair(self, label):
         # A missing or administratively disabled service is never enabled.
         check(self.listing().get(label) == "-", "NOT_EXITED")
+        check(not paused(), "PAUSED")
         command("launchctl", "kickstart", domain + "/" + label)
 
     def replace(self, label):
+        check(not paused(), "PAUSED")
         command("launchctl", "kickstart", "-k", "-p", domain + "/" + label)
 
     def bound(self, label):
@@ -836,6 +873,13 @@ class Launch:
             return False
         status = json.loads((receiver / "status.json").read_bytes())
         self.processing = processing_status(rev, manager=self)
+        if "study" in getattr(self, "release", {}):
+            from scripts.ops.autonomy_control_v1 import aufsicht, studien
+            from scripts.ops.scheduled_test_slots_v1.journal import Journal
+
+            campaign = studien.enrollment(Journal(receiver / "receiver"), rev)
+            check(campaign is not None, "STUDY_RELEASE")
+            self.study = sorted(aufsicht.study_state(campaign, time.time_ns()))
         return (
             status.get("state") == "POLL_OK"
             and status.get("revision") == rev
@@ -1700,7 +1744,19 @@ def control_cycle(manager, *, busy):
         check(not paused(), "PAUSED")
         if isinstance(manager, Launch):
             manager.configure(item, data, rev)
-        manager.start()
+
+            def recheck_release():
+                approved = gated(plan, rev)
+                check(
+                    approved == item
+                    and deployed() == target
+                    and fingerprint(payload(folder)) == item["digest"],
+                    "CHANGED",
+                )
+
+            manager.start(check_release=recheck_release)
+        else:
+            manager.start()
         txn.update(phase="PROBATION", deadline=time.time() + 300)
         dump(journal, txn)
         return "WAIT_HEALTH"
@@ -1774,6 +1830,7 @@ def main():
                 at=time.time(),
                 status=status,
                 processing=getattr(manager, "processing", "NOT_CHECKED"),
+                study=getattr(manager, "study", None),
                 delivery=getattr(manager, "delivery", "NOT_CHECKED"),
                 boot=boot_session(),
                 quarantined=getattr(manager, "quarantined", []),

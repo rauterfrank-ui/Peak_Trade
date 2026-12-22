@@ -4,6 +4,7 @@ This reader has no order, sizing, model-store or grant interface. The old accoun
 remains the control throughout. Never join parts of different measured paths.
 """
 
+from copy import deepcopy
 from fractions import Fraction
 import json
 from src.experiments import double_play_model_selection_v1 as selection
@@ -18,6 +19,8 @@ from scripts.ops.scheduled_test_slots_v1.journal import require
 class Comparison:
     def __init__(self, bridge):
         self.bridge = bridge
+        self.observed = {}
+        self.fallback = set()
         self.c = bridge.c
         self.key = self.c.cfg["paper_trial"]
         require(pin(self.key), "TRIAL_KEY")
@@ -54,10 +57,11 @@ class Comparison:
         )
         research.fresh(old, active)
         exposure = {
-            (x["regime"], x["side"]) for x in body["outcomes"]["exposures"] if x["count"] > 0
+            (x["regime"], x["side"]) for x in body["outcomes"]["paired_exposures"] if x["count"] > 0
         }
         require(
-            all(
+            all(t["methods"].values())
+            and all(
                 (regime, side) in exposure for regime in t["methods"] for side in ("LONG", "SHORT")
             ),
             "TRIAL_EXPOSURE",
@@ -80,7 +84,8 @@ class Comparison:
         forecast = ctx["predictions"][decision]
         name = self.trial["methods"][ctx["regime"]]
         allowed = (
-            self.current()
+            session not in self.fallback
+            and self.current()
             and forecast["status"] == "FROZEN"
             and forecast["models"] == self.trial["models"]
         )
@@ -99,6 +104,13 @@ class Comparison:
             authority="NONE",
             status="CONSUMED" if use else "FALLBACK",
         )
+        # A local mailbox file alone cannot prove use. Retain the exact pre-fill
+        # input until the signed comparison is read back, including every fallback.
+        record = (deepcopy(forecast), digest(result))
+        observations = self.observed.setdefault(session, {})
+        require(observations.setdefault(decision, record) == record, "TRIAL_REUSE")
+        if not use:
+            self.fallback.add(session)
         self.bridge.request("consumption", digest([session, decision]), result)
         return result
 
@@ -106,11 +118,22 @@ class Comparison:
         with study.store.reader(self.c.root) as db:
             rows = [r for r in selection.history(db, self.c.key) if r["session"] == session]
         require(len(rows) == 1, "TRIAL_ROW")
-        return self.compare(rows[0])
+        row = rows[0]
+        facts = self.c.directory.get("reviews", row["report"])
+        require(
+            facts["study"] == self.c.key
+            and facts["report"] == row["report"]
+            and facts["comparison"] == row,
+            "TRIAL_REVIEW",
+        )
+        return self.compare(row)
 
     def compare(self, row):
         session = row["session"]
         observed = []
+        forecasts = []
+        original = self.observed.get(session, {})
+        require(list(original) == row["decisions"], "TRIAL_SEQUENCE")
         for decision in row["decisions"]:
             key = digest([session, decision])
             address = digest([self.c.key, "consumption", key])
@@ -131,7 +154,17 @@ class Comparison:
                 and value["models"] == row["models"] == self.trial["models"],
                 "TRIAL_INPUT",
             )
+            forecast, pinned = original[decision]
+            require(
+                pinned == digest(value) and value["forecast"] == digest(forecast),
+                "TRIAL_CONSUMPTION",
+            )
+            forecasts.append(forecast)
             observed.append(value)
+        require(
+            row["forecast"] == digest(forecasts[0] if len(forecasts) == 1 else forecasts),
+            "TRIAL_FORECAST",
+        )
         name = self.trial["methods"][row["regime"]]
         result = dict(
             approval=self.key,
@@ -143,6 +176,8 @@ class Comparison:
         )
         if (
             observed
+            and session not in self.fallback
+            and self.current()
             and row["status"] == "PAIRED"
             and all(v["method"] == name and v["status"] == "CONSUMED" for v in observed)
         ):
@@ -151,6 +186,11 @@ class Comparison:
                 selection._follow([v["choice"] for v in observed]) == outcome["path"]
                 and outcome["terminal_net"] is not None
             ):
+                require(
+                    outcome["choice"] in ("CLOSE", "TURN")
+                    and outcome["terminal_net"] == row["accounts"][outcome["choice"]],
+                    "TRIAL_ACCOUNT",
+                )
                 result.update(
                     status="PAIRED",
                     method=name,

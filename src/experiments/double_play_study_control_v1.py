@@ -115,7 +115,7 @@ def _setup(program, source, authority, now):
             cutoff + r["embargo_ns"] < shadow["start_ns"]
             and shadow["end_ns"] + r["embargo_ns"] < w["start_ns"]
             and w["start_ns"] < effect.ns(block["end"]) < w["end_ns"]
-            and w["start_ns"] < effect.ns(block["funding_due"]),
+            and w["start_ns"] < effect.ns(block["funding_due"]) < effect.ns(block["end"]),
             "CALENDAR",
         )
         windows.extend((shadow, w))
@@ -591,7 +591,7 @@ def _view(program, state, panel, now):
         task=_next(program, panel["body"]["plan"], state, now),
         authenticated=state["trust"] is not None,
         witness_before_ns=state.get("pending") if state["step"] not in CLOSED else None,
-        **{k: state[k] for k in ("comparison", "preflight", "research") if k in state},
+        **{k: state[k] for k in ("comparison", "preflight", "research", "diagnosis") if k in state},
         context=state["context"],
         receipt=panel,
         step=state["step"],
@@ -893,7 +893,7 @@ def tick(root, expected, *, program, trusted, authority, feed, source=None):
         return _view(p, state, panel, now)
 
 
-def abort(root, key, expected, reason):
+def abort(root, key, expected, reason, *, diagnosis=None):
     """Persist an observation gap without changing the Paper host or its position."""
     from src.experiments import double_play_economic_loop_v1 as loop
 
@@ -903,6 +903,8 @@ def abort(root, key, expected, reason):
         if state["step"] not in CLOSED:
             require(state["step"] in ("PAPER_EVENT", "REVIEW"), "ABORT_STAGE")
             record = dict(failed=state["step"], reason=reason)
+            if diagnosis is not None:
+                record["diagnosis"] = state["diagnosis"] = dict(diagnosis, parent=expected)
             _finish(state, "INVALID_" + reason)
             initial, _ = store.last_message(db, key, 1)
             p = read(initial["program"], key)

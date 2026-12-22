@@ -1,7 +1,13 @@
 """One-shot Paper research mailbox. Review signing belongs to the separate worker."""
 
+import ctypes
+import errno
+import json
+from functools import cache
 import os
-from contextlib import contextmanager
+import select
+import sys
+from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar, copy_context
 from math import isfinite
 from threading import Event, Lock, Thread, TIMEOUT_MAX
@@ -43,6 +49,62 @@ def budget(stop):
         _stop.reset(token)
 
 
+@contextmanager
+def mailbox_wait(*folders, fallback=sleep):
+    """Wake on a directory change. Only the subsequent verified read is evidence.
+
+    Arm before looking up the response to cover publication between lookup and
+    sleep. Poll as before on other systems or when a watch is unavailable.
+    """
+    if not hasattr(select, "kqueue") or not folders or None in folders:
+        yield fallback
+        return
+    with ExitStack() as stack:
+        try:
+            queue = select.kqueue()
+            stack.callback(queue.close)
+            events = []
+            for folder in folders:
+                fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+                stack.callback(os.close, fd)
+                events.append(
+                    select.kevent(
+                        fd,
+                        filter=select.KQ_FILTER_VNODE,
+                        flags=select.KQ_EV_ADD | select.KQ_EV_CLEAR,
+                        fflags=select.KQ_NOTE_WRITE,
+                    )
+                )
+            queue.control(events, 0, 0)
+        except OSError:
+            stack.close()
+            yield fallback
+            return
+
+        def wait(seconds):
+            try:
+                queue.control(None, len(events), seconds)
+            except OSError:
+                fallback(seconds)
+
+        yield wait
+
+
+@cache
+def _exclusive_rename():
+    """Same no-replace semantics as offline proposal publication, for regular files."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    if sys.platform == "darwin" and hasattr(libc, "renameatx_np"):
+        rename, flag = libc.renameatx_np, 0x00000004  # RENAME_EXCL
+    elif sys.platform == "linux" and hasattr(libc, "renameat2"):
+        rename, flag = libc.renameat2, 1  # RENAME_NOREPLACE
+    else:
+        raise OSError("Exclusive mailbox publication unavailable")
+    rename.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+    rename.restype = ctypes.c_int
+    return rename, flag
+
+
 def publish(folder, key, packet):
     """Atomic no-replace delivery. Retry only with identical contents."""
     check(pin(key), "ADDRESS")
@@ -53,21 +115,28 @@ def publish(folder, key, packet):
     data = encode(packet)
     store.require_capacity(folder, planned=len(data))
     check_time()
-    with tempfile.NamedTemporaryFile(dir=folder, delete=False) as file:
-        tmp = Path(file.name)
-        try:
-            file.write(data)
-            file.flush()
-            os.fsync(file.fileno())
-            try:
-                check_time()
-                os.link(tmp, path)
-            except FileExistsError:
-                pass
-        finally:
-            tmp.unlink(missing_ok=True)
-    fd = os.open(folder, os.O_RDONLY)
+    rename, flag = _exclusive_rename()
+    fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
+        # A link followed by unlink briefly exposes a file with two names.
+        # An awakened reader must be able to enforce nlink == 1 immediately.
+        with tempfile.NamedTemporaryFile(dir=folder, delete=False) as file:
+            tmp = Path(file.name)
+            published = False
+            try:
+                file.write(data)
+                file.flush()
+                os.fsync(file.fileno())
+                check_time()
+                if rename(fd, os.fsencode(tmp.name), fd, os.fsencode(path.name), flag) == 0:
+                    published = True
+                else:
+                    code = ctypes.get_errno()
+                    if code != errno.EEXIST:
+                        raise OSError(code, os.strerror(code))
+            finally:
+                if not published:
+                    tmp.unlink(missing_ok=True)
         os.fsync(fd)
     finally:
         os.close(fd)
@@ -107,11 +176,13 @@ class Exchange:
                             publish(self.directory.inbox, head, packet)
                         check_time()
                         self.notify(kind, head)
-                        while True:
-                            check_time()
-                            if self.directory.get(group, key, optional=True) is not None:
-                                break
-                            sleep(min(0.01, max(0, stop - monotonic())))
+                        owner = getattr(self.directory, "owner", None)
+                        with mailbox_wait(owner / group if owner else None) as wait:
+                            while True:
+                                check_time()
+                                if self.directory.get(group, key, optional=True) is not None:
+                                    break
+                                wait(min(0.01, max(0, stop - monotonic())))
                 except BaseException as exc:
                     errors.append(exc)
                 finally:
@@ -142,7 +213,7 @@ class Exchange:
         self._request("VERIFY", head, "reviews" if report else "witnesses", report or head)
 
 
-def process(root, *, directory, trusted, expected, kind, sign_reviewer):
+def process(root, *, directory, trusted, expected, kind, sign_reviewer, retain=False):
     """Invoke in the reviewer environment. Never accepts evidence from the notification."""
     from src.experiments.double_play_study_trust_v1 import VerifiedDirectory
 
@@ -164,7 +235,36 @@ def process(root, *, directory, trusted, expected, kind, sign_reviewer):
             check("pending" in state, "PENDING")
             group, key = "witnesses", expected
         prior = directory.get(group, key, optional=True)
-        if prior is not None:
+        if retain:
+            # Keep the identical signed bytes across a lost delivery or a cold reviewer.
+            copies = directory.owner / "reviewer-copies"
+            require_nonlive_write_paths_v1(copies)
+            copies.mkdir(exist_ok=True, mode=0o700)
+            check(copies.resolve() == copies, "COPY_PATH")
+            address = digest([directory.identity, trusted, expected, group, key])
+            copy = copies / (address + ".json")
+            if os.path.lexists(copy):
+                packet = json.loads(raw(copy))
+                saved = directory.unwrap(group, key, packet)
+                if prior is not None:
+                    check(saved == prior, "RECEIPT_CHANGED")
+                else:
+                    if kind == "RECEIVE":
+                        message = directory.feed(dict(head=expected), None)
+                        check(
+                            message and saved["digest"] == digest(read(message, message["sha256"])),
+                            "INPUT_CHANGED",
+                        )
+                    _delivery_window(p, directory, now, task, group, state)
+                    publish(directory.owner / group, key, packet)
+                    check(directory.get(group, key) == saved, "READBACK")
+                return group, key, saved
+            if prior is not None:
+                packet = json.loads(raw(directory.owner / group / (key + ".json")))
+                check(directory.unwrap(group, key, packet) == prior, "RECEIPT_CHANGED")
+                publish(copies, address, packet)
+                return group, key, prior
+        elif prior is not None:
             return prior
         if kind == "RECEIVE":
             message = directory.feed(dict(head=expected), None)
@@ -195,13 +295,25 @@ def process(root, *, directory, trusted, expected, kind, sign_reviewer):
         else:
             value = review._evaluate_snapshot(db, p, state, panel, expected, trusted, directory)
         packet = directory.wrap(group, key, value, sign_reviewer)
-        finished = control.registration.time_ns()
-        check(
-            now <= finished < task["end_ns"]
-            and (group != "witnesses" or finished < state["pending"]),
-            "LATE",
-        )
-        review.rule(p, directory, finished)
+        _delivery_window(p, directory, now, task, group, state)
+        if retain:
+            publish(copies, address, packet)
+            _delivery_window(p, directory, now, task, group, state)
         publish(directory.owner / group, key, packet)
         check(directory.get(group, key) == value, "READBACK")
-        return value
+        return (group, key, value) if retain else value
+
+
+def _delivery_window(p, directory, now, task, group, state):
+    finished = control.registration.time_ns()
+    check(
+        now <= finished < task["end_ns"] and (group != "witnesses" or finished < state["pending"]),
+        "LATE",
+    )
+    review.rule(p, directory, finished)
+    rechecked = control.registration.time_ns()
+    check(
+        finished <= rechecked < task["end_ns"]
+        and (group != "witnesses" or rechecked < state["pending"]),
+        "LATE",
+    )

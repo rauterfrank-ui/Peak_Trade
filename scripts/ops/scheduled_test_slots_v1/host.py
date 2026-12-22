@@ -674,7 +674,18 @@ def drive(
                 if run.manual:
                     before_start(journal, run, host)
                 if slot in (4, 5) and plan:
-                    observer = studien.prepared(journal, run, slot, cfg, root)
+
+                    def recheck_after_selection():
+                        _recovery_guard(journal, run, plan)
+                        preflight()
+                        clean_revision(run.sha)
+                        require(
+                            selection(run, slot, sources) == cfg, "N5_CHANGED_DURING_PREPARATION"
+                        )
+
+                    observer = studien.prepared(
+                        journal, run, slot, cfg, root, recheck=recheck_after_selection
+                    )
                 now = time.time()
                 require(run.created <= now < deadline, "TEST_START_WINDOW_ENDED")
             except SystemExit:

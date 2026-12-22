@@ -31,7 +31,9 @@ def test_paper_only_restart_and_no_missing_plan_fallback(tmp_path, monkeypatch):
     mgr.configure(item, data, rev)
     calls = []
     monkeypatch.setattr(ctl, "command", lambda *a: calls.append(str(a)))
-    mgr.start()
+    monkeypatch.setattr(ctl, "receiver", tmp_path)
+    monkeypatch.setattr(ctl, "learning", tmp_path)
+    mgr.start(check_release=lambda: None)
     assert len(calls) == 4 and "testnet" not in repr(calls)
     with pytest.raises(ValueError, match="PLAN"):
         mgr.configure(item, data, "c" * 40)
@@ -122,7 +124,7 @@ def test_calendar_genuine_identifiers_restart_replacement_and_no_reuse(tmp_path,
 
     s.p = dict(
         request=dict(windows=[w(start + 9000)]),
-        calendar=[dict(shadow=w(start), funding_due=start + 13000)],
+        calendar=[dict(shadow=w(start), funding_due=start + 13000, end=start + 16200)],
     )
 
     def ack(slot, t):
@@ -164,7 +166,15 @@ def test_calendar_genuine_identifiers_restart_replacement_and_no_reuse(tmp_path,
         choose(104, start + 9000, 5)
 
 
-def test_registered_campaign_cold_reviewer_through_paper(tmp_path, monkeypatch):
+@pytest.mark.parametrize("automatic", [False, True, "archive"])
+def test_registered_campaign_cold_reviewer_through_paper(tmp_path, monkeypatch, automatic):
+    from concurrent.futures import ThreadPoolExecutor
+    from contextlib import ExitStack
+    from threading import Event
+    import time
+
+    stop = Event()
+    jobs = []
     from tests.ops import test_double_play_study_paper_v1 as fixture
     from scripts.ops.autonomy_control_v1 import studien, pruefung
 
@@ -198,8 +208,55 @@ def test_registered_campaign_cold_reviewer_through_paper(tmp_path, monkeypatch):
                 checkpoints=str(cp),
                 revision=self.rule["revision"],
                 timeout=3,
+                selection_wait=3 if automatic else 0,
                 requests=str(requests),
             )
+            if automatic == "archive":
+                from scripts.ops.autonomy_control_v1 import termine
+
+                for field, value in (("DURATION", 69), ("UTC", 13 * 10**9), ("DAY", 100 * 10**9)):
+                    monkeypatch.setattr(termine, field, value)
+                (requests / "renewal").mkdir()
+                budget = tmp_path / "budget"
+                budget.mkdir(mode=0o700)
+                cfg.update(
+                    authority="NONE",
+                    measurement_from_ns=1,
+                    operations=dict(
+                        budget=str(budget),
+                        delivery_s=1,
+                        preparation_s=1,
+                        max_age_s=60,
+                        checkpoint_age_s=400,
+                        renew_before_s=10,
+                        bytes_per_block=dict.fromkeys(
+                            (
+                                "budget",
+                                "receiver",
+                                "root",
+                                "owner",
+                                "inbox",
+                                "requests",
+                                "checkpoints",
+                            ),
+                            100000,
+                        ),
+                    ),
+                )
+                ctl.dump(
+                    cp / (self.key + ".json"),
+                    self.d.wrap(
+                        "checkpoints",
+                        self.key,
+                        dict(
+                            study=self.key,
+                            digest=self.latest,
+                            at_ns=295 * 10**9,
+                            expires_ns=500 * 10**9,
+                        ),
+                        self.sign("assessor"),
+                    ),
+                )
             self.campaign = studien.Campaign(cfg, self.d.receiver)
             self.bridge = pruefung.Bridge(self.campaign)
             self.d = self.campaign.directory
@@ -215,9 +272,107 @@ def test_registered_campaign_cold_reviewer_through_paper(tmp_path, monkeypatch):
                 q.root / "active-slots.json",
                 dict(revision=self.rule["revision"], slots=[1, 2, 4, 5]),
             )
+            if automatic == "archive":
+                from scripts.ops.autonomy_control_v1 import betrieb
+
+                assert len(self.campaign.schedule) == 62
+                assert betrieb.validate(self.campaign)["bytes"]
             monkeypatch.setattr(studien, "enrollment", lambda *a: self.campaign)
             # Scale down the regular duration for the existing synthetic 200-second block.
-            monkeypatch.setattr(studien, "DURATION", 1)
+            monkeypatch.setattr(studien, "DURATION", 69)
+            if automatic:
+                from scripts.ops.autonomy_control_v1 import originale
+
+                independent = originale.Archive(self.campaign)
+
+                def delegate(kind, head, value):
+                    if automatic == "archive":
+                        # Independent fixture observations, no proposed Paper values.
+                        if kind == "frame":
+                            snap = fixture.paper.sources.capture(self.d.receiver, self.last_ref)
+                            data = dict(
+                                ref=self.last_ref,
+                                model=dict(
+                                    self.frame,
+                                    source=fixture.digest([self.last_ref, snap["hashes"]]),
+                                ),
+                            )
+                            session = self.last_ref["session"]
+                        elif kind == "producer":
+                            return independent(kind, head, value)
+                        else:
+                            original = getattr(self, "ready", None)
+                            if not original or original["body"]["parent"] != head:
+                                return None
+                            data = original["body"]["data"]
+                            session = (
+                                data["selection"]["body"]["session"]
+                                if kind == "selection"
+                                else self.campaign.snapshot()["context"]["selection"]["body"][
+                                    "session"
+                                ]
+                            )
+                        originale.publish(
+                            self.campaign,
+                            head,
+                            kind,
+                            session,
+                            data,
+                            fixture.study.c.registration.time_ns(),
+                            self.sign("producer"),
+                        )
+                        return independent(kind, head, value)
+                    if kind == "producer":
+                        # Only a synthetic transport fixture. There is no independent venue here.
+                        return value["value"]
+                    if kind == "frame":
+                        return self.frame
+                    data = getattr(self, "ready", None)
+                    return data if data and data["body"]["parent"] == head else None
+
+                def review():
+                    peer = pruefung.Bridge(studien.Campaign(cfg, self.d.receiver))
+                    while not stop.wait(0.005):
+                        receipt = peer.review_once(self.sign("reviewer"))
+                        peer.pulse("reviewer", self.sign("reviewer"))
+                        if receipt == "WAIT_PHASE":
+                            current = self.campaign.snapshot()
+                            assert current["step"] == "REVIEW"
+                            self.issue(
+                                "phases",
+                                current["head"],
+                                dict(
+                                    head=current["head"],
+                                    study=self.key,
+                                    reviewer=self.p["reviewer"],
+                                    rule=self.p["rule"],
+                                    regime="early",
+                                    window=current["task"]["window"],
+                                    at_ns=fixture.study.c.registration.time_ns(),
+                                    phase=fixture.digest("market"),
+                                    dependence_basis=fixture.digest("groups"),
+                                    stationarity_basis=fixture.digest("test"),
+                                    stationarity="PASS",
+                                    independent="PASS",
+                                    risk="PASS",
+                                ),
+                            )
+
+                jobs.append(
+                    pool.submit(
+                        pruefung.serve_producer,
+                        studien.Campaign(cfg, self.d.receiver),
+                        delegate,
+                        self.sign("producer"),
+                        stop,
+                        interval=0.005,
+                    )
+                )
+                jobs.append(pool.submit(review))
+
+        def market(self, ref):
+            self.last_ref = ref
+            return super().market(ref)
 
         def scheduled(self, session):
             from scripts.ops.scheduled_test_slots_v1 import host
@@ -262,6 +417,15 @@ def test_registered_campaign_cold_reviewer_through_paper(tmp_path, monkeypatch):
                 def prepare():
                     return studien.prepared(q, run, slot, cfg, q.root / session)
 
+                if automatic:
+                    observer = prepare()
+                    if slot == 5:
+                        channel_for_child(
+                            q.root / session, observer, monkeypatch, fixture, pool, stack, jobs
+                        )
+                    else:
+                        assert observer is None
+                    return
                 with pytest.raises(ValueError, match="STUDY_WAIT_SELECTION"):
                     prepare()
                 assert (
@@ -271,6 +435,13 @@ def test_registered_campaign_cold_reviewer_through_paper(tmp_path, monkeypatch):
                 with pytest.raises(ValueError, match="STUDY_WAIT_SELECTION"):
                     prepare()
                 assert isinstance(self.bridge.review_once(self.sign("reviewer")), dict)
+
+                def unavailable():
+                    raise ValueError("PAUSED_DURING_PREPARATION")
+
+                with pytest.raises(ValueError, match="PAUSED_DURING_PREPARATION"):
+                    studien.prepared(q, run, slot, cfg, q.root / session, recheck=unavailable)
+                # Resume the same bound session, without a premature shadow request.
                 observer = prepare()
                 if slot == 5:
                     assert observer[0].head == self.campaign.snapshot()["head"]
@@ -304,6 +475,14 @@ def test_registered_campaign_cold_reviewer_through_paper(tmp_path, monkeypatch):
             if session:
                 self.scheduled(session)
                 self.ack = self.campaign.snapshot()
+            elif automatic and data:
+                end = time.monotonic() + 3
+                while True:
+                    self.ack = self.campaign.progress()
+                    if self.ack["head"] != self.head:
+                        break
+                    assert time.monotonic() < end
+                    time.sleep(0.01)
             else:
                 if data:
                     assert self.campaign.progress()["head"] == self.head
@@ -315,13 +494,38 @@ def test_registered_campaign_cold_reviewer_through_paper(tmp_path, monkeypatch):
                     assert isinstance(self.bridge.review_once(self.sign("reviewer")), dict)
                 self.ack = self.campaign.progress()
             self.head = self.ack["head"]
-            if self.ack["witness_before_ns"]:
+            if automatic and self.ack["witness_before_ns"]:
+                # Do not jump the test clock over a still-open witness deadline.
+                end = time.monotonic() + 3
+                while self.d.get("witnesses", self.head, optional=True) is None:
+                    assert time.monotonic() < end
+                    time.sleep(0.005)
+            if self.ack["witness_before_ns"] and not automatic:
                 assert isinstance(self.bridge.review_once(self.sign("reviewer")), dict)
             self.steps.append(self.ack["step"])
             return self.ack
 
     series = Sample(tmp_path, monkeypatch)
-    fixture.complete(series, monkeypatch, proof)
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        try:
+            with ExitStack() as stack:
+                fixture.complete(series, monkeypatch, proof)
+        finally:
+            stop.set()
+            for job in jobs:
+                job.result(timeout=30)
+    if automatic:
+        (done,) = list((tmp_path / "mail" / "completion").glob("*.json"))
+        assert json.loads(done.read_bytes())["value"]["completed"]
+        latest = max(
+            json.loads(p.read_bytes())["body"]["value"]["at_ns"]
+            for p in (tmp_path / "mail").glob("*_health.json")
+        )
+        assert not series.bridge.alerts(latest)
+        assert len(series.bridge.alerts(latest + 181 * 10**9)) == 2
+        producer = tmp_path / "mail" / "producer_health.json"
+        producer.write_bytes((tmp_path / "mail" / "reviewer_health.json").read_bytes())
+        assert series.bridge.alerts(latest) == {"STUDY_PRODUCER_UNVERIFIED"}
     assert series.steps[:6] == [
         "REGISTER",
         "SHADOW_BIND",
@@ -332,6 +536,18 @@ def test_registered_campaign_cold_reviewer_through_paper(tmp_path, monkeypatch):
     ]
     assert series.adapter.done and series.campaign.snapshot()["head"] == series.adapter.head
     ctl.dump(tmp_path / "checkpoint" / (series.key + ".json"), dict(digest="0" * 64))
+    if automatic == "archive":
+        with pytest.raises(ValueError, match="SIGNATURE_UNPROVEN"):
+            fixture.study.c.review.rule(series.p, series.d, fixture.study.c.registration.time_ns())
+        ctl.dump(
+            tmp_path / "checkpoint" / (series.key + ".json"),
+            series.d.wrap(
+                "checkpoints",
+                series.key,
+                dict(study=series.key, digest="0" * 64, at_ns=480 * 10**9, expires_ns=500 * 10**9),
+                series.sign("assessor"),
+            ),
+        )
     with pytest.raises(ValueError, match="REVOCATION"):
         fixture.study.c.review.rule(series.p, series.d, fixture.study.c.registration.time_ns())
 
@@ -386,13 +602,14 @@ def test_standardized_t_and_gaussian_thresholds():
             )
 
 
-def test_followup_from_closed_research_to_second_decision(tmp_path, monkeypatch):
+@pytest.mark.parametrize("offers", [False, True])
+def test_followup_from_closed_research_to_second_decision(tmp_path, monkeypatch, offers):
     from tests.ops import test_double_play_research_v1 as fixture
     from scripts.ops.autonomy_control_v1 import studien, folge
     from src.experiments.double_play_comparison_lock_v1 import digest, sealed
 
     # Short synthetic slots only. Production scheduling keeps its native 7200 seconds.
-    monkeypatch.setattr(folge, "DURATION", 1)
+    monkeypatch.setattr(folge, "DURATION", 69)
 
     class Plain(fixture.Prevent):
         def enroll(self):
@@ -436,6 +653,7 @@ def test_followup_from_closed_research_to_second_decision(tmp_path, monkeypatch)
     assert aufsicht.study_state(reopen(), 0) == {"STUDY_AWAITING_SUCCESSOR"}
     for _ in range(2):
         assert reopen().progress()["followup"] == "WAIT_ORIGINAL_WINDOWS"
+    assert aufsicht.study_state(reopen(), 0) == {"STUDY_WAIT_ORIGINAL_WINDOWS"}
     (path,) = list((req / "followup").iterdir())
     demand = json.loads(path.read_bytes())["value"]
     assert demand["requirements"]["total"] == n
@@ -453,8 +671,21 @@ def test_followup_from_closed_research_to_second_decision(tmp_path, monkeypatch)
         ref,
         dict(s.coverage, terms=ref, limits=replacement["body"]["coverage"], through_ns=end),
     )
-    s.issue("drafts", path.stem, dict(demand=digest(demand), draft=draft))
+    if offers:
+        pairs = [
+            dict(block=b, window=w)
+            for b, w in zip(draft["calendar"], draft["request"]["windows"], strict=True)
+        ]
+        template = dict(draft, calendar=[], request=dict(draft["request"], windows=[]))
+        s.issue(
+            "offers",
+            path.stem,
+            dict(demand=digest(demand), template=template, pairs=list(reversed(pairs))),
+        )
+    else:
+        s.issue("drafts", path.stem, dict(demand=digest(demand), draft=draft))
     assert reopen().progress()["followup"] == "WAIT_MANDATE"
+    assert aufsicht.study_state(reopen(), 0) == {"STUDY_WAIT_MANDATE"}
     (packet,) = list((req / "approval").iterdir())
     child = json.loads(packet.read_bytes())["value"]
     key = digest(child)
@@ -464,6 +695,22 @@ def test_followup_from_closed_research_to_second_decision(tmp_path, monkeypatch)
     s.issue("status", key, status)
     ctl.dump(cp / (key + ".json"), dict(digest=digest(status)))
     s.clock[0] = 7000
+    # Lose the process immediately after publishing the successor link.
+    prior_campaign = reopen()
+    assert folge.follow(prior_campaign, prior_campaign.snapshot()) == ("AUTHORIZED_CHILD", key)
+    (link,) = list((req / "next").iterdir())
+    saved = link.read_bytes()
+    bad = json.loads(saved)
+    bad["value"]["head"] = digest("different predecessor")
+    ctl.dump(link, bad)
+    with pytest.raises(ValueError, match="STUDY_PARENT"):
+        reopen()
+    ctl.save(link, saved)
+    approval = packet.read_bytes()
+    ctl.dump(packet, dict(json.loads(approval), study=digest("wrong")))
+    with pytest.raises(ValueError, match="STUDY_APPROVAL"):
+        reopen()
+    ctl.save(packet, approval)
     assert reopen().progress()["step"] == "REGISTER"
     s.clock[0] = 7001
     assert reopen().progress()["step"] == "SHADOW_BIND"
@@ -521,22 +768,59 @@ def test_replicated_paper_reader_withdrawal_and_paired_path(tmp_path, monkeypatc
         signed.latest = cfg["paper_trial"] = digest(trial)
         signed.issue("paper_trials", signed.latest, trial)
 
-    # This fixture has a genuine numerical conclusion but no closed study database.
-    monkeypatch.setattr(papiermodell.loop, "_study_report", lambda *a, **kw: (old, report, 1))
+    # Exercise the one-sided refusal in isolation, then read the positive case from disk.
     monkeypatch.setattr(papiermodell.study.registration, "time_ns", lambda: 7200 * 10**9)
     bridge = pruefung.Bridge(c)
     grant()
-    with pytest.raises(ValueError, match="TRIAL_EXPOSURE"):
-        bridge.exchange()
+    with monkeypatch.context() as refusal:
+        refusal.setattr(papiermodell.loop, "_study_report", lambda *a, **kw: (old, report, 1))
+        with pytest.raises(ValueError, match="TRIAL_EXPOSURE"):
+            bridge.exchange()
+    assert report["body"]["outcomes"]["missing_exposures"] == [
+        dict(regime=r, side="SHORT") for r in ("early", "late")
+    ]
+    seen = set()
     for row in rows:
-        row["sides"] = ["LONG", "SHORT"]
+        if row["regime"] in seen:
+            row["sides"] = ["SHORT"]
+        seen.add(row["regime"])
     result = research.selection.select(plan, panel, rows, models, True)
     report = conclude()
+    # Synthetic numerical history. Real delta writes, chain, signed program and
+    # cold result reconstruction. This does not claim independent market inputs.
+    from src.experiments.double_play_comparison_lock_v1 import sealed
+
+    store = papiermodell.study.store
+    c.root = tmp_path / "numeric"
+    c.root.mkdir(mode=0o700)
+    key = digest(old)
+    signed.issue("programs", key, sealed(old))
+    state = dict(build=papiermodell.study._build(), trust=signed.d.identity, step="REGISTER")
+    previous = None
+    observations = panel["body"]["observations"]
+    with store.locked(c.root) as db:
+        for i, score in enumerate(rows, 1):
+            partial = sealed(dict(panel["body"], observations=observations[:i]))
+            previous = papiermodell.loop._panel_append(db, key, plan, 1, previous, partial)
+            state.update(panel=previous["sha256"])
+            if i == len(rows):
+                state.update(
+                    step="DONE",
+                    comparison=result,
+                    action=panel["body"]["next_step"],
+                    research=report,
+                )
+            state = store.append(
+                db, key, state, dict(peer={"fixture": True}, record=dict(comparison=score)), i
+            )
+    trial["head"] = state["head"]
     grant()
     exchange = bridge.exchange()
+    assert report["body"]["outcomes"]["adverse"]["below_control"] == 120
+
+    forecast = dict(status="FROZEN", models=models["sha256"], choices=dict(sgd="CLOSE"))
 
     def observe(session, decision):
-        forecast = dict(status="FROZEN", models=models["sha256"], choices=dict(sgd="CLOSE"))
         return exchange.observe(
             dict(
                 head=digest("s"),
@@ -557,15 +841,52 @@ def test_replicated_paper_reader_withdrawal_and_paired_path(tmp_path, monkeypatc
         regime="early",
         models=models["sha256"],
         status="PAIRED",
-        observations=dict(sgd=dict(path=["CLOSE"], terminal_net="1/2")),
-        accounts=dict(TURN="1/4"),
+        forecast=digest(forecast),
+        observations=dict(sgd=dict(path=["CLOSE"], choice="CLOSE", terminal_net="1/2")),
+        accounts=dict(TURN="1/4", CLOSE="1/2"),
     )
+    with pytest.raises(ValueError, match="TRIAL_FORECAST"):
+        bridge.comparison.compare(dict(row, forecast=digest("other")))
+    (file,) = list((tmp_path / "consumption").iterdir())
+    saved = file.read_bytes()
+    altered = json.loads(saved)
+    altered["value"]["head"] = digest("different witness")
+    ctl.dump(file, altered)
+    with pytest.raises(ValueError, match="TRIAL_CONSUMPTION"):
+        bridge.comparison.compare(row)
+    ctl.save(file, saved)
     assert bridge.comparison.compare(row)["delta"] == "1/4"
+    signed.issue("reviews", row["report"], dict(study=c.key, report=row["report"], comparison=row))
+    with store.locked(c.root) as db:
+        store.append(
+            db,
+            c.key,
+            dict(step="DONE"),
+            dict(peer={"fixture": True}, record=dict(comparison=row)),
+            7200 * 10**9,
+        )
+    assert bridge.comparison.settle("a")["delta"] == "1/4"
+    signed.issue(
+        "reviews",
+        row["report"],
+        dict(study=c.key, report=row["report"], comparison=dict(row, session="other")),
+    )
+    with pytest.raises(ValueError, match="TRIAL_REVIEW"):
+        bridge.comparison.settle("a")
     assert observe("b", "next")["method"] == "sgd"
     signed.latest = digest("withdrawn")
     assert observe("b", "last")["choice"] == "TURN"
+    signed.latest = cfg["paper_trial"]
+    assert observe("b", "restored")["status"] == "FALLBACK"
     assert (
-        bridge.comparison.compare(dict(row, session="b", decisions=["next", "last"]))["status"]
+        bridge.comparison.compare(
+            dict(
+                row,
+                session="b",
+                decisions=["next", "last", "restored"],
+                forecast=digest([forecast] * 3),
+            )
+        )["status"]
         == "NO_COMPARISON"
     )
     signed.latest = cfg["paper_trial"]
@@ -611,12 +932,17 @@ def test_real_mailbox_rejects_mismatch_and_reads_original(tmp_path, monkeypatch)
     from scripts.ops.autonomy_control_v1 import pruefung
 
     signed = fixture.SignedSeries(tmp_path, monkeypatch)
-    head = fixture.digest("head")
-    public = dict(rule=fixture.digest("rule"), producer=fixture.digest("producer"))
+    run = fixture.study.prior.Run(monkeypatch, fixture.study.native.proof.__wrapped__())
+    run.shadow()
+    run.account()
+    signed.start(run)
+    run.clock[0] = 301
+    head = signed.head
+    public = dict(rule=signed.p["rule"], producer=signed.p["producer"])
     cfg = dict(requests=str(tmp_path), timeout=4)
     for name in ("producer", "signatures", "frame"):
         (tmp_path / name).mkdir()
-    campaign = SimpleNamespace(directory=signed.d, key=fixture.digest(public), cfg=cfg, p=public)
+    campaign = SimpleNamespace(directory=signed.d, key=signed.key, cfg=cfg, p=signed.p)
     b = pruefung.Bridge(campaign)
     monkeypatch.setattr(b, "head", lambda: head)
     original = fixture.sealed(
@@ -671,3 +997,84 @@ def test_storage_pressure_and_release_withdrawal(tmp_path, monkeypatch):
     monkeypatch.setenv("PEAK_TRADE_PAPER_ONLY", "1")
     with pytest.raises(ValueError, match="APPROVAL_WITHDRAWN"):
         studien.enrollment(SimpleNamespace(root=tmp_path / "receiver"), "a" * 40)
+
+
+def channel_for_child(root, observer, patch, fixture, pool, stack, jobs):
+    """The test replaces the market driver. A real child receives the scheduled channel."""
+    import fcntl
+    import subprocess
+    from queue import Queue
+    from scripts.ops.scheduled_test_slots_v1 import host
+    from scripts.ops.autonomy_control_v1 import studien
+
+    child = Queue()
+    script = """
+from contextlib import ExitStack
+from types import SimpleNamespace
+import json,sys
+from scripts.ops import run_zkp_lane1_paper_v1 as driver
+from src.experiments.double_play_study_sources_v1 import metadata
+with ExitStack() as stack:
+    remote=driver._paper_receiver(stack)
+    assert remote
+    print("ready",flush=True)
+    for line in sys.stdin:
+        method,*args=json.loads(line)
+        if method=="market":
+            capture,spec,hashes,mark=args
+            args=[capture, SimpleNamespace(native_contract=metadata(spec),source_hashes=hashes,mark=mark)]
+        getattr(remote,method)(*args)
+        print("ok",flush=True)
+"""
+
+    def probe(command, **kwargs):
+        assert len(kwargs["pass_fds"]) == 2 and command[2] == "scripts.ops.slot5_paper_v1"
+        kwargs.update(stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=None, text=True)
+        kwargs.pop("check")
+        with subprocess.Popen([command[0], "-B", "-c", script], **kwargs) as p:
+            child.put(p)
+            try:
+                p.wait(timeout=45)
+            finally:
+                if p.poll() is None:
+                    p.kill()
+            return p
+
+    patch.setattr(host, "subprocess", SimpleNamespace(run=probe, DEVNULL=subprocess.DEVNULL))
+    patch.setattr(host, "preflight", lambda: None)
+
+    def dispatch():
+        with (root.parent / "slot-5.lock").open("ab") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            studien.dispatch(
+                observer, root, lambda: host.call_starter(5, ["start", "--run-root", root], lock)
+            )
+
+    jobs.append(pool.submit(dispatch))
+    proc = child.get(timeout=10)
+    stack.callback(proc.stdin.close)
+    assert proc.stdout.readline().strip() == "ready"
+
+    class Driver:
+        def __init__(self, *args):
+            assert observer[0].head == args[1]
+
+        def __getattr__(self, key):
+            if key not in ("begin", "before", "after", "finish", "market"):
+                return getattr(observer[0], key)
+
+            def send(*args):
+                if key == "market":
+                    capture, value = args
+                    args = [
+                        capture,
+                        value.native_contract.to_dict(),
+                        value.source_hashes,
+                        str(value.mark),
+                    ]
+                print(json.dumps([key, *args], default=str), file=proc.stdin, flush=True)
+                assert proc.stdout.readline().strip() == "ok"
+
+            return send
+
+    patch.setattr(fixture.paper, "PaperSession", Driver)

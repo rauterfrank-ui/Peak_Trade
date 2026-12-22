@@ -1,12 +1,13 @@
 """Approved, prospective study scheduling. No original IDs, signatures or fills are generated."""
 
 from __future__ import annotations
+import fcntl
 import json
 import os
 from pathlib import Path
 import time
 
-from scripts.ops.autonomy_control_v1 import steuerung as ctl
+from scripts.ops.autonomy_control_v1 import steuerung as ctl, ressourcen
 from scripts.ops.scheduled_test_slots_v1.journal import DURATION, require, encode
 from src.experiments import double_play_study_control_v1 as study
 from src.experiments import double_play_economic_loop_v1 as loop
@@ -47,7 +48,41 @@ def enrollment(journal, revision):
     require(ctl.sha(raw) == binding["digest"], "STUDY_MANIFEST")
     cfg = json.loads(raw)
     require(cfg["revision"] == revision and cfg["authority"] == "NONE", "STUDY_MANIFEST")
-    return Campaign(cfg, journal.root)
+    from scripts.ops.autonomy_control_v1 import betrieb
+
+    require(isinstance(cfg.get("operations"), dict), "STUDY_OPERATIONS")
+    campaign = Campaign(cfg, journal.root)
+    betrieb.validate(campaign)
+    return campaign
+
+
+def fresh_measurements(program, cutoff):
+    """Admission boundary for a new prospective series. Historical training remains labelled."""
+    request = program["request"]
+    require(
+        type(cutoff) is int
+        and cutoff > 0
+        and request["issued_ns"] >= cutoff
+        and all(
+            w["start_ns"] >= cutoff and c["shadow"]["start_ns"] >= cutoff
+            for w, c in zip(request["windows"], program["calendar"], strict=True)
+        ),
+        "STUDY_OLD_GENERATION",
+    )
+
+
+def active_paper(receiver):
+    """The host and its child inherit the exclusive lock until both exit."""
+    try:
+        stream = (receiver / "slot-5.lock").open("rb")
+    except FileNotFoundError:
+        return False
+    with stream:
+        try:
+            fcntl.flock(stream, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        return False
 
 
 class Campaign:
@@ -62,10 +97,22 @@ class Campaign:
             path = Path(cfg["checkpoints"]) / (key + ".json")
             from src.experiments.double_play_study_sources_v1 import raw
 
-            return json.loads(raw(path))["digest"]
+            return json.loads(raw(path))
+
+        self.checkpoint_packet = checkpoint
+
+        def current(key):
+            packet = checkpoint(key)
+            if "operations" in cfg:
+                from scripts.ops.autonomy_control_v1 import deckung
+
+                return deckung.checkpoint(
+                    self.directory, key, packet, cfg["operations"], study.registration.time_ns()
+                )
+            return packet["digest"]
 
         self.directory = VerifiedDirectory(
-            cfg["owner"], receiver, cfg["inbox"], keys=cfg["keys"], checkpoint=checkpoint
+            cfg["owner"], receiver, cfg["inbox"], keys=cfg["keys"], checkpoint=current
         )
         for folder in (
             self.directory.owner,
@@ -105,6 +152,12 @@ class Campaign:
     def load(self):
         self.signed = self.directory.get("programs", self.key)
         self.p = read(self.signed, self.key)
+        if "measurement_from_ns" in self.cfg:
+            fresh_measurements(self.p, self.cfg["measurement_from_ns"])
+        if "operations" in self.cfg:
+            from scripts.ops.autonomy_control_v1.termine import calendar
+
+            self.schedule = calendar(self.p, self.cfg["operations"])
         rule = self.directory.get("rules", self.p["rule"])
         require(read(rule, self.p["rule"])["revision"] == self.cfg["revision"], "STUDY_REVISION")
 
@@ -123,12 +176,26 @@ class Campaign:
             self.root, expected=expected, trusted_program=self.key, directory=self.directory
         )
 
-    def progress(self, *, session=None):
+    def progress(self, *, session=None, recovery=False):
         """Read the real clock and durable input queue. Never replay a Paper event here."""
         ack = self.snapshot()
+        if recovery and (not ack or ack["step"] in study.CLOSED or ack["step"] == "REGISTER"):
+            return ack
+        # Before expiry require current authority. After expiry the existing
+        # journal transition must be able to record the unmeasured gap even
+        # when the checkpoint is gone. It rejects every late measurement.
+        if "operations" in self.cfg and (
+            not ack or (ack["task"] and study.registration.time_ns() < ack["task"]["end_ns"])
+        ):
+            from scripts.ops.autonomy_control_v1 import deckung
+
+            deckung.refresh(self, study.registration.time_ns())
         if ack is None:
+            ressourcen.admit(self)
             ack = self.advance(None)
         for _ in range(8):
+            if recovery and ack["step"] in ("REGISTER", "SHADOW_BIND", "PAPER_BIND"):
+                break
             task = ack["task"]
             if not task or (not task["due"] and study.registration.time_ns() < task["end_ns"]):
                 break
@@ -144,6 +211,8 @@ class Campaign:
                     selected["session"] == session and selected["slot"] == task["slot"],
                     "STUDY_WRONG_SESSION",
                 )
+            if ack["step"] in ("REVIEW", "PAPER_EVENT") and active_paper(self.directory.receiver):
+                break
             if ack["step"] == "REVIEW" and task["due"]:
                 from scripts.ops.autonomy_control_v1.pruefung import Bridge
 
@@ -187,16 +256,41 @@ class Campaign:
             ack = self.advance(before)
             if ack["head"] == before or ack["step"] == "SHADOW_COMMIT" and session is not None:
                 break
+        if recovery:
+            return ack
+        if ack["step"] in study.CLOSED and session is None and "operations" in self.cfg:
+            if active_paper(self.directory.receiver):
+                return ack
+            require(
+                ressourcen.inspect(self, commit=True, release=True) == "RELEASED",
+                "STUDY_BUDGET_BUSY",
+            )
         if ack["step"] in study.CLOSED and self.cfg.get("followups") and session is None:
             from scripts.ops.autonomy_control_v1.folge import follow
 
             status, child = follow(self, ack)
             if child is None:
+                if status in (
+                    "WAIT_ORIGINAL_WINDOWS",
+                    "WAIT_MANDATE",
+                    "WAIT_COVERAGE",
+                    "WAIT_RESOURCES",
+                ):
+                    from scripts.ops.autonomy_control_v1.folge import note_wait
+
+                    note_wait(self, ack, status)
                 return dict(ack, followup=status)
             self.key = child
             self.load()
             existing = self.snapshot()
-            return existing if existing else self.advance(None)
+            if existing:
+                return existing
+            if "operations" in self.cfg:
+                from scripts.ops.autonomy_control_v1 import deckung
+
+                deckung.refresh(self, study.registration.time_ns())
+            ressourcen.admit(self)
+            return self.advance(None)
         return ack
 
     def choose(self, ack, run, now, deadline):
@@ -224,7 +318,18 @@ class Campaign:
             return None
         if slot == 5:
             due = study.effect.ns(self.p["calendar"][block]["funding_due"])
-            require(now < due, "STUDY_FUNDING")
+            end = study.effect.ns(self.p["calendar"][block]["end"])
+            require(now < due < end < w["end_ns"], "STUDY_FUNDING")
+            if end > now + DURATION * NS:
+                return None
+        if "operations" in self.cfg:
+            from scripts.ops.autonomy_control_v1.termine import check_run
+
+            if (
+                not check_run(self, task, run, now, deadline)
+                or ressourcen.inspect(self, commit=True) != "OK"
+            ):
+                return None
         return dict(
             study=self.key,
             block=block,
@@ -239,6 +344,48 @@ class Campaign:
 def selection(slots, held):
     require(3 not in slots and (not held or held["slot"] in slots), "STUDY_SCOPE")
     return [s for s in slots if s in (1, 2) or (held and held["slot"] == s)]
+
+
+def replacement(db, prior, run, record):
+    """Keep both original identities. Only a never-prepared, expired delivery is replaceable."""
+    db.execute("""CREATE TABLE IF NOT EXISTS study_replacements_v1(
+        run INTEGER PRIMARY KEY,prior INTEGER UNIQUE NOT NULL REFERENCES study_slots_v1(run),
+        binding TEXT NOT NULL)""")
+    existing = db.execute(
+        "SELECT run,binding FROM study_replacements_v1 WHERE prior=?", (prior[0],)
+    ).fetchone()
+    if existing is not None:
+        if existing[0] != run.id:
+            return False
+        require(existing[1] == encode(record), "STUDY_RESERVATION_CHANGED")
+        return True
+    source = json.loads(prior[1])
+    require(source == dict(record, identity=source["identity"]), "STUDY_WINDOW_CHANGED")
+    slot = record["slot"]
+    job = db.execute(
+        """SELECT r.source,r.deadline,j.binding,j.state,j.reason,j.updated
+        FROM runs r JOIN jobs j ON j.run=r.id WHERE r.id=? AND j.slot=?""",
+        (prior[0], slot),
+    ).fetchone()
+    require(job and job[0] == source["identity"], "STUDY_PREVIOUS")
+    if (
+        job[2] is not None
+        or job[3] != "EXPIRED"
+        or job[4] != "TEST_START_WINDOW_ENDED"
+        or not job[1] <= run.created <= time.time()
+        or not job[1] <= job[5] <= time.time()
+        or db.execute(
+            "SELECT 1 FROM events WHERE run=? AND slot=? AND state!='QUEUED'", (prior[0], slot)
+        ).fetchone()
+    ):
+        return False
+    require(
+        not db.execute("SELECT 1 FROM runs WHERE id=?", (run.id,)).fetchone(), "STUDY_REUSE_RUN"
+    )
+    db.execute(
+        "INSERT INTO study_replacements_v1 VALUES (?,?,?)", (run.id, prior[0], encode(record))
+    )
+    return True
 
 
 def reserve(db, run, record, selected):
@@ -260,7 +407,7 @@ def reserve(db, run, record, selected):
     ).fetchone()
     if existing is not None:
         if existing[0] != run.id:
-            return False
+            return replacement(db, existing, run, record)
         require(existing[1] == encode(record), "STUDY_RESERVATION_CHANGED")
         return True
     require(
@@ -279,6 +426,17 @@ def reservation(journal, run):
         row = db.execute(
             "SELECT study,block,slot,binding FROM study_slots_v1 WHERE run=?", (run.id,)
         ).fetchone()
+        if (
+            not row
+            and db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='study_replacements_v1'"
+            ).fetchone()
+        ):
+            row = db.execute(
+                """SELECT s.study,s.block,s.slot,r.binding FROM study_replacements_v1 r
+                JOIN study_slots_v1 s ON s.run=r.prior WHERE r.run=?""",
+                (run.id,),
+            ).fetchone()
         if not row:
             return None
         value = json.loads(row[3])
@@ -292,7 +450,7 @@ def reservation(journal, run):
         return value
 
 
-def prepared(journal, run, slot, cfg, root):
+def prepared(journal, run, slot, cfg, root, *, recheck=None):
     """Bind the selected original session before the existing host enters STARTING."""
     if slot not in (4, 5) or run.manual:
         return None
@@ -321,16 +479,50 @@ def prepared(journal, run, slot, cfg, root):
         and before["task"]["due"]
         and before["task"]["slot"] == slot
         and digest(before["task"]["window"]) == held["window"]
+        and before["task"]["window"]["end_ns"] == held["end_ns"]
         and cfg["native_instrument_id"] == campaign.p["request"]["instrument"],
         "STUDY_ORIGINAL",
     )
+    if slot == 5:
+        block = campaign.p["calendar"][held["block"]]
+        now = study.registration.time_ns()
+        require(
+            now
+            < study.effect.ns(block["funding_due"])
+            < study.effect.ns(block["end"])
+            <= now + DURATION * NS,
+            "STUDY_FUNDING",
+        )
     if before["step"].endswith("_BIND"):
         bridge.request(
             "selection",
             before["head"],
             dict(reservation=held, config=cfg, session=run.session(slot), study=campaign.key),
         )
-    ack = campaign.progress(session=run.session(slot))
+    wait = campaign.cfg.get("selection_wait", bridge.timeout)
+    require(type(wait) in (float, int) and 0 <= wait <= bridge.timeout, "STUDY_WAIT_BUDGET")
+    stop = time.monotonic() + wait
+    deadline = min(journal.deadline(run) * NS, held["end_ns"] - DURATION * NS + 1)
+    if slot == 5:
+        deadline = min(deadline, study.effect.ns(block["funding_due"]))
+    ack = before
+    while before["step"].endswith("_BIND"):
+        require(study.registration.time_ns() < deadline, "STUDY_WAIT_EXPIRED")
+        ack = campaign.progress(session=run.session(slot))
+        if ack["head"] != before["head"] or not ack["step"].endswith("_BIND"):
+            break
+        remaining = stop - time.monotonic()
+        require(remaining > 0, "STUDY_WAIT_SELECTION")
+        time.sleep(min(0.02, remaining))
+    if wait:
+        require(time.monotonic() < stop, "STUDY_WAIT_SELECTION")
+    if recheck is not None:
+        recheck()
+    current = enrollment(journal, run.sha)
+    require(
+        current and current.key == campaign.key and current.cfg == campaign.cfg, "STUDY_RELEASE"
+    )
+    require(study.registration.time_ns() < deadline, "STUDY_WAIT_EXPIRED")
     require(
         ack["step"] == ("PAPER_EVENT" if slot == 5 else "SHADOW_COMMIT")
         and ack["context"]["selection"]["body"]["session"] == run.session(slot)
@@ -338,7 +530,11 @@ def prepared(journal, run, slot, cfg, root):
         and study.registration.time_ns() + DURATION * NS <= held["end_ns"],
         "STUDY_WAIT_SELECTION",
     )
+    from scripts.ops.autonomy_control_v1 import betrieb
+
+    betrieb.ready(campaign)
     study.review.rule(campaign.p, campaign.directory, study.registration.time_ns())
+    require(study.registration.time_ns() < deadline, "STUDY_WAIT_EXPIRED")
     if slot == 4:
         return None
     from src.experiments.double_play_study_paper_v1 import PaperSession
@@ -369,6 +565,7 @@ def dispatch(observer, root, start):
             head=session.head,
             completed=session.done,
             failure=session.failure,
+            diagnosis=getattr(session, "diagnosis", None),
         ),
     )
     if session.done and hasattr(bridge, "comparison"):

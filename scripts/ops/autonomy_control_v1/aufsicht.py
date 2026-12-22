@@ -50,8 +50,16 @@ def study_alerts(release):
     control.check(control.sha(body) == binding["digest"], "STUDY_MANIFEST")
     cfg = json.loads(body)
     root = Path(cfg["root"])
-    for item in ("root", "requests", "owner", "inbox", "checkpoints"):
-        folder = Path(cfg[item])
+    paths = {
+        k: Path(cfg[k])
+        for k in ("root", "requests", "owner", "inbox", "checkpoints", "learning_store")
+        if k in cfg
+    }
+    if "operations" in cfg:
+        paths.update(
+            receiver=control.receiver / "receiver", budget=Path(cfg["operations"]["budget"])
+        )
+    for item, folder in paths.items():
         control.check(folder.is_dir() and folder.resolve() == folder, "STUDY_STORAGE")
         status = store.capacity(folder)["status"]
         if status != "OK":
@@ -70,34 +78,58 @@ def study_state(campaign, now_ns):
     from src.experiments import double_play_study_control_v1 as study
 
     ack = campaign.snapshot()
+    issues = set()
+    if "operations" in campaign.cfg and (not ack or ack["task"] is not None):
+        from scripts.ops.autonomy_control_v1 import ressourcen, deckung
+
+        state = ressourcen.inspect(campaign)
+        if state != "OK":
+            issues.add("STUDY_" + state)
+        try:
+            issues.update(
+                "STUDY_" + name + "_EXPIRING" for name in deckung.inspect(campaign, now_ns)
+            )
+        except (ValueError, TypeError, LookupError, OSError):
+            issues.add("STUDY_COVERAGE_UNVERIFIED")
     if not ack:
-        return {"STUDY_NOT_REGISTERED"}
+        return issues | {"STUDY_NOT_REGISTERED"}
     if ack["task"] is None:
         report = ack.get("research")
         if not report:
             return {"STUDY_" + ack["action"]}
         body = report["body"]
         status = body["disposition"]
+        if status == "REPLICATED" and body["outcomes"]["missing_exposures"]:
+            return {"STUDY_UNPAIRED_DIRECTIONS"}
         if status in ("REPLICATED", "WITHDRAW_PROPOSAL") or not campaign.cfg.get("followups"):
             return {"STUDY_" + status}
         needed = demand(report)["requirements"]["total"]
         if needed is None or needed > campaign.cfg["max_blocks"]:
             return {"STUDY_CAPACITY_HOLD"}
-        return {"STUDY_AWAITING_SUCCESSOR"}
+        from scripts.ops.autonomy_control_v1.folge import waiting
+
+        return {"STUDY_" + waiting(campaign, ack)}
     if now_ns >= ack["task"]["end_ns"]:
-        return {"STUDY_MISSED_" + ack["step"]}
+        return issues | {"STUDY_MISSED_" + ack["step"]}
     try:
-        study.review.rule(campaign.p, campaign.directory, now_ns)
+        if "operations" not in campaign.cfg:
+            study.review.rule(campaign.p, campaign.directory, now_ns)
     except (ValueError, TypeError, LookupError, OSError):
         return {"STUDY_COVERAGE_UNVERIFIED"}
+    from scripts.ops.autonomy_control_v1.pruefung import Bridge
+
+    bridge = Bridge(campaign)
+    issues.update(bridge.alerts(now_ns))
+    if "operations" in campaign.cfg:
+        issues.update(bridge.overdue(ack, now_ns))
     due = ack["witness_before_ns"]
     if (
         due
         and now_ns >= due
         and campaign.directory.get("witnesses", ack["head"], optional=True) is None
     ):
-        return {"STUDY_WITNESS_MISSED"}
-    return set()
+        issues.add("STUDY_WITNESS_MISSED")
+    return issues
 
 
 def collect(now):
@@ -141,6 +173,9 @@ def collect(now):
             campaign = enrollment(Journal(control.receiver / "receiver"), rev)
             control.check(campaign is not None, "STUDY_RELEASE")
             reasons.update(study_state(campaign, time.time_ns()))
+            ack = campaign.snapshot()
+            if ack and "diagnosis" in ack:
+                reasons.add("STUDY_" + ack["diagnosis"]["code"])
         pid = control.Launch().listing()[control.labels[-1]]
         status = control.delivery_health(folder, rev, pid, now)
         if status != "CURRENT":

@@ -105,7 +105,7 @@ def rule(p, authority, now):
         "GUARANTEE",
     )
     if hasattr(authority, "verify_coverage"):
-        authority.provenance = authority.verify_coverage(p, locked, terms, now)
+        authority.provenance = authority.verify_coverage(p, locked, terms, now, study=key)
     return locked
 
 

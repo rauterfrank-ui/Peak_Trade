@@ -260,9 +260,11 @@ def _originals(receiver, session, refs):
             h.update(_read_hashes(root, session, profile, refs[i : i + _BATCH]))
         return h
     from concurrent.futures import ThreadPoolExecutor
+    from contextvars import copy_context
 
-    def read(group):
-        return _read_hashes(root, session, profile, group)
+    def read(item):
+        context, group = item
+        return context.run(_read_hashes, root, session, profile, group)
 
     # Keep one bounded wave in flight. map yields capture order even when
     # later folders finish first. Every descriptor closes before returning.
@@ -271,7 +273,7 @@ def _originals(receiver, session, refs):
             wave = refs[i : i + lanes * _BATCH]
             width = (len(wave) + lanes - 1) // lanes
             groups = (wave[j : j + width] for j in range(0, len(wave), width))
-            for hashes in pool.map(read, groups):
+            for hashes in pool.map(read, ((copy_context(), group) for group in groups)):
                 h.update(hashes)
     return h
 
@@ -285,14 +287,32 @@ def _readers(root, count):
     from src.experiments import double_play_study_store_v1 as store
 
     capacity = store.capacity(root)
-    if capacity["status"] != "OK" or capacity["load_per_cpu"] is None:
+    if capacity["load_per_cpu"] is None:
         return 1
-    return min(3, max(1, (os.cpu_count() or 1) - 1))
+    available = max(1, (os.cpu_count() or 1) - 1)
+    if capacity["status"] == "OK":
+        return min(3, available)
+    # A disk-only warning does not constrain a second bounded, read-only
+    # verifier. Preserve the single reader on any other pressure or unknown.
+    if (
+        capacity["status"] == "WARN"
+        and capacity.get("cpu_busy") is False
+        and capacity.get("memory_pressure") == "NORMAL"
+        and 0
+        < capacity.get("reserve_bytes", 0)
+        < capacity.get("free_bytes", 0)
+        <= capacity.get("warning_bytes", 0)
+    ):
+        return min(2, available)
+    return 1
 
 
 def _read_hashes(root, session, profile, refs):
+    from src.experiments.double_play_study_peer_v1 import check_time
+
     hashes = bytearray()
     for ref in refs:
+        check_time()
         check(ref["session"] == session and ref["profile"] == profile, "PIN")
         _, folder = _paths(root, session, ref["capture"])
         fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -302,6 +322,7 @@ def _read_hashes(root, session, profile, refs):
                 hashes.extend(_file_hash(fd, name))
         finally:
             os.close(fd)
+    check_time()
     return hashes
 
 

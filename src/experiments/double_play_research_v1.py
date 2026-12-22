@@ -243,6 +243,7 @@ def _outcomes(plan, result, rows, models):
     totals = Counter()
     phases = Counter()
     exposures = Counter()
+    paired = Counter()
     missing = Counter()
     accounts = []
     scores = {name: [] for name in methods}
@@ -280,8 +281,23 @@ def _outcomes(plan, result, rows, models):
         totals[row["status"]] += 1
         for issue in row["missing"]:
             missing[(issue["side"], issue["reason"])] += 1
+        _check(len(row["sides"]) == row["exit_count"], "EXIT_COUNT")
         for side in row["sides"]:
             exposures[(phase, side)] += 1
+        # The primary divergence is the one exit matched on the two continuous
+        # accounts. Reversals after CLOSE cannot earn another independent pair.
+        if row["status"] == "PAIRED" and not row["missing"] and obs["net"] is not None:
+            common = row.get("common", cov["reached"])
+            _check(
+                type(common) is int
+                and 0 < common <= row["exit_count"]
+                and common == cov["reached"] == cov["filled"]
+                and cov["changed"],
+                "PRIMARY_PAIR",
+            )
+            side = row["sides"][common - 1]
+            _check(side in ("SHORT", "LONG"), "PRIMARY_SIDE")
+            paired[(phase, side)] += 1
         identities.append(row["forecast"])
         for name, value in row.get("observations", {}).items():
             if value["terminal_net"] is not None:
@@ -327,6 +343,23 @@ def _outcomes(plan, result, rows, models):
         accounted=len(accounts),
         currency=p["request"]["currency"],
         account_totals=booked,
+        adverse=dict(
+            candidate_losses=sum(a["candidate"] < 0 for a in accounts),
+            below_control=sum(a["net"] < 0 for a in accounts),
+        )
+        if accounts
+        else None,
+        paired_exposures=[
+            dict(regime=r, side=s, count=paired[(r, s)])
+            for r in sorted(p["request"]["regimes"])
+            for s in ("LONG", "SHORT")
+        ],
+        missing_exposures=[
+            dict(regime=r, side=s)
+            for r in sorted(p["request"]["regimes"])
+            for s in ("LONG", "SHORT")
+            if not paired[(r, s)]
+        ],
         coverage=dict(totals),
         by_regime=dict(phases),
         exposures=[dict(regime=r, side=s, count=n) for (r, s), n in sorted(exposures.items())],

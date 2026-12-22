@@ -1,0 +1,248 @@
+"""Integration boundaries for approved research. No key, activation or service installation."""
+
+from contextlib import closing
+import fcntl
+import json
+import os
+from pathlib import Path
+import sqlite3
+import time
+
+from scripts.ops.autonomy_control_v1 import steuerung as ctl
+from scripts.ops.scheduled_test_slots_v1.journal import require
+from src.experiments.double_play_comparison_lock_v1 import stamp
+from src.ops.nonlive_write_paths_v1 import require_nonlive_write_paths_v1
+
+
+def validate(c):
+    from scripts.ops.autonomy_control_v1 import ressourcen
+
+    cfg = c.cfg
+    ops = cfg["operations"]
+    require(
+        cfg["authority"] == "NONE"
+        and stamp(cfg["measurement_from_ns"])
+        and stamp(ops["checkpoint_age_s"])
+        and stamp(ops["renew_before_s"])
+        and ops["renew_before_s"] < ops["checkpoint_age_s"]
+        and all(stamp(ops[k]) for k in ("delivery_s", "preparation_s", "max_age_s")),
+        "STUDY_OPERATIONS",
+    )
+    if cfg.get("followups"):
+        require(
+            stamp(cfg["max_blocks"]) and "learning_store" in cfg and "scope" in cfg,
+            "STUDY_FOLLOWUPS",
+        )
+    folders = ressourcen.folders(c)
+    ledger = folders.pop("budget")
+    require(
+        all(not (ledger.is_relative_to(v) or v.is_relative_to(ledger)) for v in folders.values()),
+        "STUDY_LEDGER_SCOPE",
+    )
+    names = [
+        "selection",
+        "shadow",
+        "frame",
+        "producer",
+        "signatures",
+        "RECEIVE",
+        "VERIFY",
+        "completion",
+        "renewal",
+    ]
+    if cfg.get("followups"):
+        names.extend(["capacity", "followup", "approval", "next"])
+    if cfg.get("paper_trial"):
+        names.extend(["comparison", "consumption"])
+    for kind in names:
+        path = folders["requests"] / kind
+        require(path.is_dir() and path.resolve() == path, "STUDY_MAILBOX")
+    file = c.directory.receiver / "jobs.sqlite"
+    require(file.is_file() and file.resolve() == file, "STUDY_HOST")
+    with closing(sqlite3.connect(file.as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
+        host = db.execute("SELECT root,max_age FROM host").fetchall()
+    require(host == [(str(c.directory.receiver), ops["max_age_s"])], "STUDY_HOST_AGE")
+    return ressourcen.proposal(c)[2]
+
+
+def ready(c):
+    """Last check before binding the regular host to a new study session."""
+    if "operations" not in c.cfg:
+        return
+    from scripts.ops.autonomy_control_v1 import pruefung, ressourcen
+    from src.experiments import double_play_study_control_v1 as study
+
+    require(not pruefung.Bridge(c).alerts(study.registration.time_ns()), "STUDY_PEER_UNAVAILABLE")
+    ressourcen.admit(c)
+
+
+def supervise_role(c, role, sign, permitted, stop, *, interval=0.02):
+    """Called in one role's independent environment with its own local revocation gate."""
+    from scripts.ops.autonomy_control_v1 import pruefung
+
+    require(
+        role in ("producer", "reviewer") and callable(permitted) and callable(sign), "STUDY_ROLE"
+    )
+    home = c.directory.owner / ("role-" + role)
+    require_nonlive_write_paths_v1(home)
+    home.mkdir(mode=0o700, exist_ok=True)
+    require(
+        home.resolve() == home
+        and home.stat().st_uid == os.getuid()
+        and home.stat().st_mode & 0o077 == 0,
+        "STUDY_ROLE_ROOT",
+    )
+    state = home / "attempts.json"
+
+    def gate():
+        require(
+            not stop.is_set() and permitted(role, c.key, c.cfg["revision"]) is True,
+            "STUDY_ROLE_PAUSED",
+        )
+
+    def guarded(body):
+        gate()
+        from src.experiments.double_play_study_trust_v1 import ROLE
+
+        require(
+            ROLE[body["group"]] == role and body["trust"] == c.directory.identity,
+            "STUDY_ROLE_SCOPE",
+        )
+        value = sign(body)
+        gate()
+        return value
+
+    class Guard:
+        def is_set(self):
+            return stop.is_set() or permitted(role, c.key, c.cfg["revision"]) is not True
+
+        def wait(self, delay):
+            return stop.wait(delay)
+
+    fd = os.open(home, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        while not stop.is_set():
+            gate()
+            now = time.time()
+            attempts = json.loads(ctl.private(state)) if os.path.lexists(state) else []
+            require(
+                isinstance(attempts, list)
+                and all(type(t) in (float, int) and 0 < t <= now for t in attempts),
+                "STUDY_RETRY_STATE",
+            )
+            attempts = [t for t in attempts if now - t < 3600]
+            if len(attempts) >= 3:
+                return "RESTART_LIMIT"
+            try:
+                if role == "producer":
+                    pruefung.serve_producer(c, None, guarded, Guard(), interval=interval)
+                else:
+                    pruefung.serve(c, guarded, Guard(), interval=interval)
+                return "STOPPED"
+            except (OSError, sqlite3.OperationalError):
+                attempts.append(time.time())
+                ctl.dump(state, attempts)
+                require(json.loads(ctl.private(state)) == attempts, "STUDY_RETRY_READBACK")
+                if len(attempts) >= 3:
+                    return "RESTART_LIMIT"
+                if stop.wait(2 ** len(attempts)):
+                    break
+        return "STOPPED"
+    finally:
+        os.close(fd)
+
+
+def setup_plan(folder, revision, expected, controller):
+    """Read-only installer input for a separate, explicitly authorised first setup."""
+    from scripts.ops.autonomy_control_v1 import aufsicht
+
+    data = ctl.validate(folder, revision, expected)
+    mgr = ctl.Launch()
+    mgr.configure(dict(paper_only=True, path=str(folder)), data, revision)
+    require({4, 5}.issubset(ctl.slot_binding(data["active-slots.json"], revision)), "STUDY_SLOTS")
+    require(
+        ctl.command("git", "rev-parse", "HEAD", cwd=controller) == revision
+        and not ctl.command("git", "status", "--porcelain", cwd=controller),
+        "CONTROL_CHECKOUT",
+    )
+    ctl.command("./scripts/pt", "runtime-check", cwd=controller)
+    paths = ctl.files()
+    desired = {p: data[k] for k, p in paths.items()}
+    templates = dict(aufsicht.templates(controller))
+    desired.update({ctl.agents / (label + ".plist"): v for label, v in templates.items()})
+    rows = []
+    for path, raw in desired.items():
+        current = ctl.sha(ctl.private(path)) if os.path.lexists(path) else None
+        rows.append(
+            dict(
+                path=str(path),
+                current=current,
+                expected=ctl.sha(raw),
+                action="MISSING"
+                if current is None
+                else "MATCH"
+                if current == ctl.sha(raw)
+                else "DIFFERENT",
+            )
+        )
+    return dict(
+        revision=revision,
+        package=expected,
+        files=rows,
+        roles=[*mgr.active, *templates],
+        stopped=ctl.paused(),
+        authority="NONE",
+    )
+
+
+def stage(folder, revision, expected, controller, destination):
+    """Build an inert first-install set outside operational locations. No approvals."""
+    import tempfile
+    from scripts.ops.autonomy_control_v1 import aufsicht
+
+    plan = setup_plan(folder, revision, expected, controller)
+    require(
+        destination.parent.resolve(strict=True) == destination.parent
+        and not os.path.lexists(destination)
+        and not any(
+            destination.is_relative_to(p) for p in (ctl.store, ctl.agents, controller, folder)
+        ),
+        "SETUP_DESTINATION",
+    )
+    require_nonlive_write_paths_v1(destination)
+    data = ctl.payload(folder)
+    require(ctl.fingerprint(data) == expected, "RELEASE_DIGEST")
+    content = {name: data[name] for name in ctl.files()}
+    content.update({name + ".plist": body for name, body in aufsicht.templates(controller)})
+    with tempfile.TemporaryDirectory(dir=destination.parent) as tmp:
+        staging = Path(tmp)
+        for row in plan["files"]:
+            name = Path(row["path"]).name
+            file = staging / name
+            ctl.save(file, content[name])
+            require(ctl.sha(ctl.private(file)) == row["expected"], "SETUP_READBACK")
+        ctl.dump(staging / "setup.json", plan)
+        require(
+            plan
+            == setup_plan(folder, revision, expected, controller)
+            == json.loads(ctl.private(staging / "setup.json")),
+            "SETUP_CHANGED",
+        )
+        require(not os.path.lexists(destination), "SETUP_DESTINATION")
+        os.rename(staging, destination)
+    return plan
+
+
+if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("folder", type=Path)
+    parser.add_argument("revision")
+    parser.add_argument("expected")
+    parser.add_argument("controller", type=Path)
+    parser.add_argument("--stage", type=Path)
+    args = parser.parse_args()
+    inputs = (args.folder, args.revision, args.expected, args.controller)
+    print(json.dumps(stage(*inputs, args.stage) if args.stage else setup_plan(*inputs), indent=2))

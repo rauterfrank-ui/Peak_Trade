@@ -204,6 +204,40 @@ def point(snapshot, ref, kind, decision, target, model, due):
     return e
 
 
+def diagnosis(exc, phase):
+    """Only stable protocol codes cross the journal boundary. No foreign messages."""
+    code = "OBSERVATION_ERROR"
+    if isinstance(exc, TimeoutError):
+        code = "CHANNEL_TIMEOUT"
+    elif isinstance(exc, FileNotFoundError):
+        code = "ORIGINAL_MISSING"
+    elif isinstance(exc, OSError):
+        code = "IO_ERROR"
+    elif isinstance(exc, ValueError):
+        import re
+
+        if re.fullmatch(r"(PEER|PAPER5_STUDY|STUDY|ORIGINAL)_[A-Z0-9_]{1,60}", str(exc)):
+            code = str(exc)
+    if code.startswith("PEER_") or code == "CHANNEL_TIMEOUT":
+        component, remedy = "TRANSPORT", "VERIFY_PEERS"
+    elif code.startswith("ORIGINAL_"):
+        component, remedy = "ORIGINALS", "RECHECK_SOURCE"
+    elif code.startswith("STUDY_TRUST_"):
+        component, remedy = "TRUST", "RECHECK_COVERAGE"
+    elif code == "IO_ERROR" or code.startswith("STUDY_CAPACITY"):
+        component, remedy = "STORAGE", "RECHECK_STORAGE"
+    else:
+        component, remedy = "PAPER", "REVIEW_OBSERVATION"
+    return dict(
+        code=code,
+        phase=phase,
+        component=component,
+        remedy=remedy,
+        at_ns=control.registration.time_ns(),
+        authority="NONE",
+    )
+
+
 class PaperSession:
     """Supply a separately approved model reader and an independent message transport.
     Failures end the research series. They do not clear a normal Paper position.
@@ -220,6 +254,7 @@ class PaperSession:
         self.model = model
         self.transport = transport
         self.failure = None
+        self.diagnosis = None
         self.done = False
         self.last = None
         self.pending = None
@@ -229,12 +264,26 @@ class PaperSession:
         if self.failure or self.done:
             return
         try:
+            self._phase = None
             operation(*args)
         except Exception as exc:
+            phase = getattr(operation, "__name__", "").strip("_").upper()
+            if args and isinstance(args[0], str) and args[0] in ("OPEN", "HOLD", "EXIT", "END"):
+                phase = args[0]
+            elif phase not in ("BEGIN", "MARKET", "AFTER", "FINISH", "RECEIVE"):
+                phase = "OBSERVATION"
+            self.diagnosis = diagnosis(exc, self._phase or phase)
+            # Keep the existing observer protocol. The structured diagnosis carries the cause.
             self.failure = type(exc).__name__
             # A rejected study has no fallback to a later market packet.
             try:
-                control.abort(self.root, self.key, self.head, "PAPER_OBSERVATION_FAILED")
+                control.abort(
+                    self.root,
+                    self.key,
+                    self.head,
+                    "PAPER_OBSERVATION_FAILED",
+                    diagnosis=self.diagnosis,
+                )
             except Exception:
                 # A stale observer cannot abort a different checkpoint.
                 self.failure = "UNCONFIRMED_STUDY_ABORT"
@@ -356,6 +405,7 @@ class PaperSession:
     def _emit(self, kind, decision, target):
         from src.experiments import double_play_study_peer_v1 as peer
 
+        self._phase = kind if kind in ("OPEN", "HOLD", "EXIT", "END") else "OBSERVATION"
         started = monotonic()
         ref, snap = self.last
         ctx = self.ack["context"]

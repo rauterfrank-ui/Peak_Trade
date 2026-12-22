@@ -730,6 +730,10 @@ def test_timeout_after_signed_response_durably_stops_series(tmp_path, monkeypatc
         assert s.d.get("witnesses", s.adapter.head)["originals"]
         stopped = study.c.current(s.root, program=sealed(s.p), trusted=s.key)
         assert stopped["step"] == "STOP" and stopped["action"] == "INVALID_PAPER_OBSERVATION_FAILED"
+        assert stopped["diagnosis"]["code"] == "PEER_TIMEOUT"
+        assert stopped["diagnosis"]["phase"] == "OPEN"
+        assert stopped["diagnosis"]["parent"] == s.adapter.head
+        assert stopped["diagnosis"]["remedy"] == "VERIFY_PEERS"
     finally:
         release.set()
         for thread in waiting:

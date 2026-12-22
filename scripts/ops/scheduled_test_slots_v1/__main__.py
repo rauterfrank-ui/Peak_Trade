@@ -106,6 +106,16 @@ def poll(journal, revision, host=None, workers=None):
             try:
                 with replay_point("preflight"):
                     response = _deliveries(revision)
+            except (subprocess.SubprocessError, OSError, json.JSONDecodeError):
+                # No new run, activation, registration or successor without the remote gate.
+                # Previously bound sessions may still collect proofs or record a gap.
+                from scripts.ops.autonomy_control_v1 import studien
+
+                clean_revision(revision)
+                campaign = studien.enrollment(journal, revision)
+                if campaign and "operations" in campaign.cfg:
+                    campaign.progress(recovery=True)
+                raise
             except ValueError as exc:
                 # The old receiver still owns expiry, never a new dispatch.
                 if str(exc) == "MAIN_REVISION_MISMATCH":
