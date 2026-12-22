@@ -284,9 +284,16 @@ def host(d, p, task, revision, basis):
         return cfg, created, row["selected"], job
 
 
-def selection(p, task, native, cfg, basis, created, selected, known):
+def registered_start_ns(p, block):
+    """Last admissible Paper selection, also the registered economic start."""
     from src.experiments import double_play_independent_effect_v1 as effect
 
+    duration = p["request"]["economics"]["duration_ns"]
+    check(stamp(duration), "DURATION")
+    return effect.ns(block["end"]) - duration
+
+
+def selection(p, task, native, cfg, basis, created, selected, known):
     slot = task["slot"]
     spec = native["spec"]
     contract = spec["contract"]
@@ -313,10 +320,7 @@ def selection(p, task, native, cfg, basis, created, selected, known):
             "TARGET",
         )
     else:
-        start = (
-            effect.ns(p["calendar"][task["block"]]["end"])
-            - p["request"]["economics"]["duration_ns"]
-        )
+        start = registered_start_ns(p, p["calendar"][task["block"]])
     check(created <= selected <= start <= known < task["end_ns"], "PRESTART")
     mode, role = lock.SLOTS[slot]
     s = sealed(
@@ -726,12 +730,7 @@ def derive(d, p, task, ctx, revision, known):
     )
     if step.endswith("_BIND"):
         if slot == 5:
-            from src.experiments import double_play_independent_effect_v1 as effect
-
-            start = (
-                effect.ns(p["calendar"][task["block"]]["end"])
-                - p["request"]["economics"]["duration_ns"]
-            )
+            start = registered_start_ns(p, p["calendar"][task["block"]])
             if known < start:
                 raise FileNotFoundError("Waiting for the registered start")
         data = selection(p, task, native, cfg, basis, created, selected, known)
@@ -845,8 +844,9 @@ def paper_start(d, p, task, row, assignment):
     window = market.decode(bounded(root / "window.json", limit))
     profile = market.decode(bounded(root / "paper-profile.json", limit))
     started = signal.ns(window["started_at"])
+    registered = registered_start_ns(p, p["calendar"][task["block"]])
     check(
-        selected <= signal.ns(job["dispatch_at"]) <= started <= row["known_ns"]
+        selected <= registered <= signal.ns(job["dispatch_at"]) <= started <= row["known_ns"]
         and window["duration_seconds"] == DURATION
         and started + DURATION * NS + p["originals"]["finish_ns"] <= task["end_ns"]
         and originals.assignment(profile["ranked_config"], session, 5, row["revision"], started)

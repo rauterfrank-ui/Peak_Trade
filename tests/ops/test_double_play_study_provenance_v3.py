@@ -362,6 +362,15 @@ def test_external_paper_selection(poll, tmp_path, monkeypatch):  # noqa: F811
         db.execute("UPDATE study_preparation_v3 SET selected=selected-1")
     with pytest.raises(ValueError):
         originals.verify(p, directory, task, ctx, row["body"], now)
+    with q.transaction() as db:
+        db.execute("UPDATE study_preparation_v3 SET selected=?", (now - NS,))
+        db.execute(
+            "UPDATE jobs SET binding=? WHERE run=? AND slot=5",
+            (json.dumps(dict(config=cfg, dispatch_at=now / NS - 0.5)), run.id),
+        )
+    # Ordered relative to selection and window, but earlier than the registered start.
+    with pytest.raises(ValueError, match="PAPER_START"):
+        v.paper_start(directory, p, task, frame, assignment)
 
 
 def cold(repo, d, program, expected, *, missing=False):
@@ -379,8 +388,11 @@ d=VerifiedDirectory(owner,receiver,inbox,keys=keys,checkpoint=lambda _:None)
 with reader(folder) as db:
     try:
         result=audit(db,p,d)
-    except FileNotFoundError:
-        assert missing
+    except FileNotFoundError as exc:
+        if missing is not True:
+            # The fast Paper reader opens the body relative to a verified directory fd.
+            assert missing and not Path(missing).exists()
+            assert exc.filename in (missing, Path(missing).name), (exc.filename, missing)
     else:
         assert not missing and result==expected
 """
@@ -509,6 +521,49 @@ def test_commitment_replays_point_model(monkeypatch):
     ):
         with pytest.raises(ValueError):
             v.point(dict(b, **change), native, 111 * NS)
+
+
+def exit_observation(session, symbol, ref, origin, t, currency="USD"):
+    packet = dict(
+        session=session,
+        decision=ref,
+        instrument=symbol,
+        currency=currency,
+        observed=t + 20,
+        funding_deadline=t + 100,
+    )
+    return sealed(
+        dict(
+            case=dict(packet=packet, status="COMMON_EXIT", divergence=None, fill_cutoff=t + 22),
+            forecast=dict(
+                packet=v.lock.owner.digest(packet),
+                currency=currency,
+                training_known_at=t - 40,
+                frozen_at=t + 20,
+                expected_net_quote="-0.4",
+                horizon_seconds=60,
+                candidate=digest("candidate"),
+            ),
+            market=dict(
+                decision=ref,
+                instrument=symbol,
+                mark="98",
+                source=origin,
+                mark_ns=(t + 18) * NS,
+                book_ns=(t + 19) * NS,
+                known_ns=(t + 20) * NS,
+                expires_ns=(t + 22) * NS,
+                book=dict(
+                    old="-1",
+                    target="1",
+                    asks=[["99", "3"]],
+                    bids=[["97", "3"]],
+                    unit="NATIVE_CONTRACTS",
+                ),
+            ),
+            response=None,
+        )
+    )
 
 
 def capture_exit(root, cfg, sec, ref_mark="98"):
@@ -780,46 +835,7 @@ def test_shadow_commit_from_ranked_host_and_ddo(env, approved, monkeypatch):  # 
     assert supply("shadow", ack["head"], query) is None
     ref, origin = capture_exit(evidence, cfg, t + 20)
     clock[0] = t + 21
-    packet = dict(
-        session=session,
-        decision=ref,
-        instrument=symbol,
-        currency="USD",
-        observed=t + 20,
-        funding_deadline=t + 100,
-    )
-    observation = sealed(
-        dict(
-            case=dict(packet=packet, status="COMMON_EXIT", divergence=None, fill_cutoff=t + 22),
-            forecast=dict(
-                packet=v.lock.owner.digest(packet),
-                currency="USD",
-                training_known_at=t - 40,
-                frozen_at=t + 20,
-                expected_net_quote="-0.4",
-                horizon_seconds=60,
-                candidate=digest("candidate"),
-            ),
-            market=dict(
-                decision=ref,
-                instrument=symbol,
-                mark="98",
-                source=origin,
-                mark_ns=(t + 18) * NS,
-                book_ns=(t + 19) * NS,
-                known_ns=(t + 20) * NS,
-                expires_ns=(t + 22) * NS,
-                book=dict(
-                    old="-1",
-                    target="1",
-                    asks=[["99", "3"]],
-                    bids=[["97", "3"]],
-                    unit="NATIVE_CONTRACTS",
-                ),
-            ),
-            response=None,
-        )
-    )
+    observation = exit_observation(session, symbol, ref, origin, t)
     source = dict(observation=observation, known_ns=(t + 21) * NS)
     v.supply(d, p, task, "decision", session, source, sign("assessor"))
     message = supply("shadow", ack["head"], query)

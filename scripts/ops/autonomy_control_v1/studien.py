@@ -393,13 +393,15 @@ class Campaign:
             if basis["published_ns"] >= (now if run.research else run.created * NS):
                 return None
         if slot == 5:
-            due = study.effect.ns(self.p["calendar"][block]["funding_due"])
-            end = study.effect.ns(self.p["calendar"][block]["end"])
-            if (
-                study.originals.provenance.active(self.p)
-                and now > end - self.p["request"]["economics"]["duration_ns"]
-            ):
-                return None
+            item = self.p["calendar"][block]
+            due = study.effect.ns(item["funding_due"])
+            end = study.effect.ns(item["end"])
+            if study.originals.provenance.active(self.p):
+                from scripts.ops.autonomy_control_v1.termine import paper_bounds
+
+                earliest, registered = paper_bounds(self.p, item, w, DURATION * NS)
+                if not earliest <= now <= registered < deadline * NS:
+                    return None
             require(now < due < end < w["end_ns"], "STUDY_FUNDING")
             if end > now + DURATION * NS:
                 return None

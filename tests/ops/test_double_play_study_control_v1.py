@@ -21,11 +21,11 @@ def put(file, data):
     return sha256(file.read_bytes()).hexdigest()
 
 
-def archive(a, session, at, offset=0, event=None):
+def archive(a, session, at, offset=0, event=None, *, profile=None):
     cid = digest([session, at])[:32]
     root = a.receiver / session
     folder = root / "public" / cid
-    profile = dict(
+    profile = profile or dict(
         contract=prior.paper.CONTRACT.to_dict(),
         authority="NONE",
         fee_rate=".001",
@@ -39,44 +39,58 @@ def archive(a, session, at, offset=0, event=None):
         ),
     )
     put(root / "paper-profile.json", profile)
+    spec = profile["contract"]
+    symbol = spec["symbol"]
+    family = symbol.removesuffix("-SWAP")
     mark = event["mark"] if event else "100"
     book = event["book"] if event else dict(bids=[["99", "5"]], asks=[["101", "5"]])
     due = 435 + offset
     data = dict(
         instrument=[
             dict(
-                instId="TEST",
-                instFamily="TEST",
-                settleCcy="USD",
+                instId=symbol,
+                instFamily=family,
+                settleCcy=spec["quote_currency"],
                 ctType="linear",
                 state="live",
                 lotSz="1",
                 minSz="1",
                 maxMktSz="50",
-                ctVal="1",
+                ctVal=spec["contract_size"],
                 ctMult="1",
-                tickSz="1",
+                tickSz=spec["tick_size"],
             )
         ],
-        tiers=[dict(instFamily="TEST", tier="1", mmr=".02", imr=".1", maxLever="10", maxSz="10")],
-        mark=[dict(instId="TEST", ts=at * 1000, markPx=mark)],
+        tiers=[
+            dict(
+                instFamily=family,
+                tier="1",
+                mmr=spec["maintenance_margin_rate"],
+                imr=spec["initial_margin_rate"],
+                maxLever=spec["max_leverage"],
+                maxSz="10",
+            )
+        ],
+        mark=[dict(instId=symbol, ts=at * 1000, markPx=mark)],
         book=[dict(book, ts=at * 1000)],
         funding=[
             dict(
-                instId="TEST",
+                instId=symbol,
                 fundingTime=(due if at < due else due + 90) * 1000,
                 prevFundingTime=(due if at >= due else due - 90) * 1000,
             )
         ],
     )
     data["funding-history"] = (
-        [] if at < due else [dict(instId="TEST", fundingTime=due * 1000, realizedRate=".001")]
+        [] if at < due else [dict(instId=symbol, fundingTime=due * 1000, realizedRate=".001")]
     )
     data["mark-candles"] = [] if at < due else [[(due - 60) * 1000, "", "", "", "110", "1"]]
     records = {}
     for name, rows in data.items():
         path = folder / (name + ".json")
-        query = "instFamily=TEST&tdMode=cross" if name == "tiers" else "instId=TEST&bar=1m"
+        query = (
+            f"instFamily={family}&tdMode=cross" if name == "tiers" else f"instId={symbol}&bar=1m"
+        )
         records[name] = dict(
             body_sha256=put(path, dict(code="0", data=rows)),
             auth_header_sent=False,
@@ -96,6 +110,8 @@ def archive(a, session, at, offset=0, event=None):
 
 
 class Series:
+    duration_ns = 69 * NS
+
     def __init__(self, tmp):
         folders = [tmp.resolve() / k for k in ("owner", "receiver", "inbox", "state")]
         for d in folders:
@@ -109,6 +125,7 @@ class Series:
 
     def start(self, run):
         r = t.economic_mandate(run.contract)
+        r["economics"]["duration_ns"] = self.duration_ns
         r["windows"] = [prior.window(5 + 2 * i, 400 + 200 * i) for i in range(31)]
         r["expiry_ns"] = 6600 * NS
         for axis in ("candidate", "delta"):
@@ -116,7 +133,7 @@ class Series:
         rule = dict(
             known_ns=280 * NS,
             through_ns=r["expiry_ns"],
-            duration_ns=69 * NS,
+            duration_ns=self.duration_ns,
             quantity="1",
             max_exits=1,
             low="95",

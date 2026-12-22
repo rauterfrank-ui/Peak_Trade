@@ -15,6 +15,9 @@ def bound(tmp_path, monkeypatch):
 
 def _bound(tmp_path, monkeypatch, *, archive):
     class Session(fixture.SignedSeries):
+        # Leave one second each for delivery and preparation in the V3 test clock.
+        duration_ns = (67 if archive else 69) * 10**9
+
         def enroll(self):
             if archive:
                 from src.experiments import double_play_study_originals_v2 as originals

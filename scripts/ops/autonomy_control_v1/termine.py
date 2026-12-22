@@ -1,6 +1,7 @@
 """Prospective windows for daily GitHub signals or an explicitly bound study clock."""
 
 from scripts.ops.scheduled_test_slots_v1.journal import DURATION, require
+from src.experiments import double_play_study_provenance_v3 as provenance
 from src.experiments.double_play_study_control_v1 import effect
 
 NS = 10**9
@@ -12,6 +13,21 @@ def local(ops):
     source = ops.get("signal", "github")
     require(source in ("github", "study_clock_v1"), "STUDY_SIGNAL")
     return source == "study_clock_v1"
+
+
+def paper_bounds(program, block, window, duration):
+    """Inclusive time range in ns for Paper preparation and original selection."""
+    start, stop = window["start_ns"], window["end_ns"]
+    due, end = effect.ns(block["funding_due"]), effect.ns(block["end"])
+    require(start < due < end < stop, "STUDY_FUNDING")
+    lower = max(start, end - duration)
+    upper = min(stop - duration - program.get("originals", {}).get("finish_ns", 0), due - 1)
+    if provenance.active(program):
+        # A V3 selection may be prepared early, but dispatch must wait for binding.
+        registered = provenance.registered_start_ns(program, block)
+        require(lower <= registered <= upper, "STUDY_FUNDING")
+        upper = registered
+    return lower, upper
 
 
 def calendar(program, ops):
@@ -34,13 +50,14 @@ def calendar(program, ops):
         for slot, window in ((4, b["shadow"]), (5, w)):
             start, stop = window["start_ns"], window["end_ns"]
             require(earliest + gap < start < stop < r["expiry_ns"], "STUDY_ORDER")
-            lower = start
-            upper = stop - DURATION * NS - program.get("originals", {}).get("finish_ns", 0)
             if slot == 5:
-                due, end = effect.ns(b["funding_due"]), effect.ns(b["end"])
-                require(start < due < end < stop, "STUDY_FUNDING")
-                lower = max(lower, end - DURATION * NS)
-                upper = min(upper, due - 1)
+                lower, upper = paper_bounds(program, b, w, DURATION * NS)
+                if provenance.active(program):
+                    # The host deadline is exclusive, including while awaiting binding.
+                    lower = max(lower, upper - ops["max_age_s"] * NS + 1)
+            else:
+                lower = start
+                upper = stop - DURATION * NS - program.get("originals", {}).get("finish_ns", 0)
             mark = UTC + ((lower - UTC + DAY - 1) // DAY) * DAY
             if continuous:
                 mark = ((lower + NS - 1) // NS) * NS
