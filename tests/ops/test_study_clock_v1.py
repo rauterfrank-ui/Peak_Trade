@@ -1,0 +1,416 @@
+"""Private study and receiver journals only. No market, launchd or remote calls."""
+
+from contextlib import nullcontext
+import json
+import plistlib
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from scripts.ops.autonomy_control_v1 import forschungszeit as clock, paket, ressourcen, studien
+from scripts.ops.autonomy_control_v1 import steuerung as ctl, termine
+from scripts.ops.scheduled_test_slots_v1 import __main__ as poll, host, journal as j, manual
+from scripts.ops import verify_scheduled_transition_i49_v1 as audit
+from src.experiments import double_play_study_store_v1 as store
+from src.experiments.double_play_comparison_lock_v1 import digest
+from tests.ops.test_autonomy_operations_v1 import bound, enrolled  # noqa: F401
+
+NS = 10**9
+
+
+@pytest.fixture
+def local_series(enrolled, monkeypatch):  # noqa: F811
+    s, timer, rev, queue, cfg, cp, budget, manifest = enrolled
+    monkeypatch.setattr(ctl.time, "time_ns", lambda: int(timer.clock[0] * NS))
+    monkeypatch.setattr(studien, "DURATION", 69)
+    monkeypatch.setattr(store, "_load", lambda: [0, 0, 0])
+    monkeypatch.setattr(manual, "BASE", queue.root.parent)
+    monkeypatch.setattr(ctl, "work_section", lambda *a, **k: nullcontext())
+    monkeypatch.setattr(host, "clean_revision", lambda sha: ctl.check(sha == rev, "CHECKOUT"))
+    monkeypatch.setattr(poll, "clean_revision", host.clean_revision)
+    monkeypatch.setattr(
+        ctl,
+        "command",
+        lambda *a, **k: ctl.check(a[:4] == ("git", "merge-base", "--is-ancestor", rev), "ANCESTRY"),
+    )
+    monkeypatch.setenv("PEAK_TRADE_PAPER_ONLY", "1")
+    ctl.directory.chmod(0o700)
+    gate = ctl.directory / "enabled.json"
+    cfg["operations"]["signal"] = "study_clock_v1"
+    ctl.dump(manifest, cfg)
+    plan = json.loads(ctl.private(gate))
+    release = plan["releases"][rev]
+    release["study"]["digest"] = ctl.sha(ctl.private(manifest))
+    release["study_clock"] = "study_clock_v1"
+    name = ctl.labels[0] + ".plist"
+    adapter = plistlib.dumps(
+        dict(
+            WorkingDirectory=str(host.REPO),
+            ProgramArguments=[str(host.REPO / "scripts/pt"), "-B"],
+            EnvironmentVariables=dict(PEAK_TRADE_PAPER_ONLY="1"),
+        )
+    )
+    folder = Path(release["path"])
+    ctl.save(folder / name, adapter)
+    ctl.save(ctl.files()[name], adapter)
+    release["digest"] = ctl.fingerprint(ctl.payload(folder))
+    ctl.dump(gate, plan)
+    campaign = studien.enrollment(queue, rev)
+    timer.clock[0] = campaign.schedule[0]["first_ns"] // NS
+    remote = dict(sha=rev)
+
+    def github(path):
+        if path == "branches/main":
+            return dict(commit=remote)
+        assert path.startswith("actions/workflows/")
+        return {"workflow_runs": []}
+
+    monkeypatch.setattr(poll, "github", github)
+    return SimpleNamespace(
+        q=queue,
+        c=campaign,
+        timer=timer.clock,
+        gate=gate,
+        plan=plan,
+        release=release,
+        cp=cp / (s.key + ".json"),
+        remote=remote,
+        rev=rev,
+        head=s.head,
+    )
+
+
+def grant(x, upstream):
+    x.remote["sha"] = upstream
+    approval = dict(
+        scope="CONTINUE_EXISTING_STUDY_V1",
+        study=x.c.key,
+        revision=x.rev,
+        main=upstream,
+        release=digest(x.release),
+        expires=490,
+        compatibility="REVIEWED",
+        safety="APPROVED",
+    )
+    x.plan["research_continuations"] = {upstream: approval}
+    ctl.dump(x.gate, x.plan)
+    return approval
+
+
+def issue(x):
+    result = poll._apply_poll(x.q, x.rev, None, None, {"workflow_runs": []})
+    (rid,) = result
+    return poll.checked_run(rid, x.rev)
+
+
+def test_same_day_disjoint_pairs_and_funding():
+    ops = dict(delivery_s=300, preparation_s=60, max_age_s=3600, signal="study_clock_v1")
+
+    def window(i):
+        start = 1000 + i * 8500
+        return dict(
+            start_ns=start * NS + 1,
+            end_ns=(start + 8100) * NS,
+            data=digest(i),
+            groups=[digest([i])],
+        )
+
+    windows = [window(i) for i in range(62)]
+    p = dict(
+        request=dict(issued_ns=NS, expiry_ns=700000 * NS, windows=windows[1::2], embargo_ns=NS),
+        calendar=[
+            dict(
+                shadow=windows[i - 1],
+                funding_due=1000 + i * 8500 + 1800,
+                end=1000 + i * 8500 + 6500,
+            )
+            for i in range(1, 62, 2)
+        ],
+    )
+    with pytest.raises(ValueError, match="STUDY_NO_DELIVERY"):
+        termine.calendar(p, dict(ops, signal="github"))
+    rows = termine.calendar(p, ops)
+    assert len({r["first_ns"] for r in rows}) == 62
+    assert rows[0]["first_ns"] == 1001 * NS and rows[1]["first_ns"] == 9501 * NS
+    assert rows[-1]["first_ns"] < 7 * 86400 * NS
+    p["calendar"][1]["shadow"]["start_ns"] = windows[1]["end_ns"] + NS
+    with pytest.raises(ValueError, match="STUDY_ORDER"):
+        termine.calendar(p, ops)
+    p["calendar"][1]["shadow"] = window(2)
+    p["calendar"][0]["funding_due"] = 9500 + 360
+    with pytest.raises(ValueError, match="STUDY_NO_DELIVERY"):
+        termine.calendar(p, ops)
+
+
+def test_atomic_local_origin_and_cold_read(local_series):
+    x = local_series
+    run = issue(x)
+    assert run.research and not run.manual and run.created == x.timer[0]
+    assert x.q.plan(run)["requested"] == [4] and x.q.plan(run)["state"] == "NOT_REQUESTED"
+    assert x.q.deadline(run) == run.created + 3600
+    assert issue(x) == run
+    assert poll.dispatch_source(x.q, run, x.rev)
+    with pytest.raises(ValueError, match="GITHUB_RUN_ID_REQUIRED"):
+        poll.checked_run(run.id, x.rev, five=True)
+    with pytest.raises(ValueError, match="STUDY_SIGNAL_SOURCE"):
+        x.q.enqueue(run, requested=[3])
+    with pytest.raises(ValueError, match="STUDY_SIGNAL_SOURCE"):
+        x.c.choose(
+            x.c.snapshot(), j.Run(1, x.rev, run.created, 1), run.created * NS, run.created + 3600
+        )
+    _, records, pending = audit.snapshot(x.q, run.created + 0.1)
+    assert records[run.id]["research"] and [entry["slot"] for entry in pending] == [4]
+    with x.q.transaction() as db:
+        db.execute("UPDATE research_ticks_v1 SET mark_ns=mark_ns+1")
+    with pytest.raises(ValueError, match="STUDY_TICK_CHANGED"):
+        poll.checked_run(run.id, x.rev)
+
+
+def test_no_backfill_or_missing_proof(local_series):
+    x = local_series
+    x.timer[0] += 2
+    assert poll._apply_poll(x.q, x.rev, None, None, {"workflow_runs": []}) == {}
+    assert x.c.snapshot()["head"] == x.head
+    with x.q.transaction() as db:
+        assert not db.execute("SELECT id FROM runs").fetchall()
+
+
+def test_missing_checkpoint(local_series):
+    x = local_series
+    x.cp.unlink()
+    assert poll._apply_poll(x.q, x.rev, None, None, {"workflow_runs": []}) == {}
+    assert x.c.snapshot()["head"] == x.head
+
+
+def test_rollback_of_interrupted_delivery(local_series, monkeypatch):
+    x = local_series
+    with monkeypatch.context() as patch:
+
+        def crash(*args):
+            raise OSError("interrupted")
+
+        patch.setattr(j.Journal, "_enqueue", crash)
+        with pytest.raises(OSError, match="interrupted"):
+            issue(x)
+    with x.q.transaction() as db:
+        assert not db.execute("SELECT id FROM runs").fetchall()
+        assert not db.execute(
+            "SELECT name FROM sqlite_master WHERE name='study_slots_v1'"
+        ).fetchall()
+    assert issue(x).research
+
+
+def test_pinned_poll_after_two_main_changes(local_series):
+    x = local_series
+    ressourcen.admit(x.c)
+    pool = object.__new__(poll.BackgroundSlots)
+    pool.active = {}
+    seen = []
+    workers = SimpleNamespace(workers=pool, schedule=lambda q, r, h: seen.append(r))
+    for head in ("d" * 40, "b" * 40):
+        assert head != x.rev
+        grant(x, head)
+        poll.poll(x.q, x.rev, workers=workers)
+        assert seen[-1].sha == x.rev and seen[-1] == seen[0]
+        assert poll.dispatch_source(x.q, seen[-1], x.rev)
+        assert x.c.snapshot()["head"] == x.head
+        with pytest.raises(ValueError, match="STUDY_REVISION_PENDING"):
+            studien.require_drained(x.q, x.rev)
+    assert len(seen) == 2
+    x.remote["sha"] = "c" * 40
+    with pytest.raises(ValueError, match="MAIN_REVISION_MISMATCH"):
+        poll.poll(x.q, x.rev, workers=workers)
+    assert len(seen) == 2
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("study", "1" * 64),
+        ("scope", "PAPER"),
+        ("expires", 300),
+        ("expires", 501),
+        ("compatibility", "UNKNOWN"),
+        ("safety", "REVOKED"),
+        ("release", "0" * 64),
+        ("main", "c" * 40),
+        ("revision", "2" * 40),
+    ],
+)
+def test_recheck_revocation_before_start(local_series, field, value):
+    x = local_series
+    run = issue(x)
+    approval = grant(x, "b" * 40)
+    assert poll.dispatch_source(x.q, run, x.rev)
+    approval[field] = value
+    ctl.dump(x.gate, x.plan)
+    with pytest.raises(ValueError, match="STUDY_CONTINUATION_DENIED"):
+        poll.dispatch_source(x.q, run, x.rev)
+    assert x.q.job(run, 4)["state"] == "QUEUED"
+
+
+def test_pause_and_missing_reservation(local_series):
+    x = local_series
+    grant(x, "b" * 40)
+    with pytest.raises(ValueError, match="STUDY_CONTINUATION"):
+        clock.continuing(x.q, x.rev, x.remote["sha"])
+    ctl.dump(ctl.receiver / "PAUSE", {})
+    with pytest.raises(ValueError, match="STUDY_RELEASE"):
+        clock.continuing(x.q, x.rev, x.remote["sha"])
+
+
+def test_adapter_requires_exact_gate():
+    source = b'receiver.github("branches/main")["commit"]["sha"] == REV'
+    new = paket.paper_adapter(source, ctl.check)
+    assert new == paket.paper_adapter(new, ctl.check)
+    for invalid in (b"", source + source, new + source):
+        with pytest.raises(ValueError, match="PAPER_ADAPTER_GATE"):
+            paket.paper_adapter(invalid, ctl.check)
+
+
+def test_real_session_boundaries_and_one_unused_replacement(tmp_path, monkeypatch):
+    assert studien.DURATION == termine.DURATION == 7200
+    now = [900]
+    monkeypatch.setattr(ctl.time, "time", lambda: now[0])
+    monkeypatch.setattr(ctl.time, "time_ns", lambda: now[0] * NS)
+    queue = j.Journal(tmp_path / "jobs")
+    queue.initialize(3600)
+    ops = dict(signal="study_clock_v1", delivery_s=120, preparation_s=60, max_age_s=3600)
+    c = studien.Campaign.__new__(studien.Campaign)
+    c.key = digest("study")
+    c.cfg = dict(operations=ops, revision="a" * 40)
+    shadow = dict(start_ns=1000 * NS, end_ns=16000 * NS)
+    paper = dict(start_ns=17000 * NS, end_ns=26000 * NS)
+    c.p = dict(
+        calendar=[dict(shadow=shadow, funding_due=18400, end=25000)],
+        request=dict(issued_ns=NS, windows=[paper], embargo_ns=100 * NS, expiry_ns=27000 * NS),
+    )
+    c.schedule = termine.calendar(c.p, ops)
+    assert c.schedule[1]["first_ns"] == (25000 - 7200) * NS
+    assert c.schedule[1]["start_by_ns"] == 18400 * NS - 1
+    calls = []
+
+    def capacity(campaign, *, commit):
+        assert commit
+        calls.append(campaign.key)
+        return "OK"
+
+    monkeypatch.setattr(ressourcen, "inspect", capacity)
+
+    def at(t, slot, window):
+        now[0] = t
+        queue.sweep()
+        task = dict(
+            step="SHADOW_BIND" if slot == 4 else "PAPER_BIND",
+            due=True,
+            block=0,
+            slot=slot,
+            window=window,
+            end_ns=window["end_ns"],
+        )
+        return clock.issue(queue, c, dict(task=task), c.cfg["revision"])
+
+    a = at(1000, 4, shadow)
+    assert a and at(1001, 4, shadow) == a
+    b = at(4600, 4, shadow)
+    assert b and b.id != a.id and queue.job(a, 4)["state"] == "EXPIRED"
+    assert at(8200, 4, shadow) is None
+    assert at(17799, 5, paper) is None
+    last = at(17800, 5, paper)
+    assert last and last.id not in (a.id, b.id)
+    assert queue.plan(last)["requested"] == [5]
+    assert all(queue.job(last, slot)["state"] == "NOT_REQUESTED" for slot in (1, 2, 4))
+    assert len(calls) == 4
+    with queue.transaction() as db:
+        assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert not db.execute("PRAGMA foreign_key_check").fetchall()
+        assert db.execute("SELECT COUNT(*) FROM research_ticks_v1").fetchone()[0] == 3
+
+
+def test_preparation_does_not_spend_second_run(local_series):
+    x = local_series
+    run = issue(x)
+    x.q.change(run, 4, "QUEUED", "PREPARING", binding={"frozen": True})
+    task = dict(x.c.snapshot()["task"], step="SHADOW_COMMIT")
+    assert clock.issue(x.q, x.c, dict(task=task), x.rev) == run
+    x.q.change(run, 4, "PREPARING", "STARTING")
+    assert clock.issue(x.q, x.c, dict(task=task), x.rev) is None
+    with x.q.transaction() as db:
+        db.execute("DELETE FROM slot_plans_v1")
+    with pytest.raises(ValueError, match="STUDY_TICK_PLAN"):
+        x.q.plan(run)
+
+
+def test_combined_registration_failure_and_revision_change(local_series, monkeypatch, tmp_path):
+    # A separate empty journal reproduces the boundary between the two writers.
+    # No release or regeneration of the missing registration is admissible on drift.
+    x = local_series
+    blank = tmp_path / "unregistered"
+    blank.mkdir()
+    x.c.root = blank
+    x.c.cfg["root"] = str(blank)
+
+    def abort(expected):
+        assert expected is None
+        raise OSError("cut after claim")
+
+    monkeypatch.setattr(x.c, "advance", abort)
+    with pytest.raises(OSError, match="cut after claim"):
+        x.c.progress(polling=True)
+    assert x.c.snapshot() is None
+    monkeypatch.setattr(studien, "enrollment", lambda *a: x.c)
+    grant(x, "b" * 40)
+    assert not clock.continuing(x.q, x.rev, x.remote["sha"])
+    studien.retire_expired(x.q, x.rev)
+    with pytest.raises(ValueError, match="STUDY_BUDGET_PENDING"):
+        studien.require_drained(x.q, x.rev)
+    assert ressourcen.inspect(x.c, check_released=True) == "RESERVED"
+
+
+def test_expired_exception_cannot_prevent_normal_expiry(local_series):
+    x = local_series
+    ressourcen.admit(x.c)
+    grant(x, "b" * 40)["expires"] = x.timer[0]
+    ctl.dump(x.gate, x.plan)
+    before = x.c.snapshot()
+    pool = object.__new__(poll.BackgroundSlots)
+    for at in (x.timer[0], before["task"]["end_ns"] // NS):
+        x.timer[0] = at
+        with pytest.raises(ValueError, match="MAIN_REVISION_MISMATCH"):
+            poll.poll(x.q, x.rev, workers=pool)
+    stopped = x.c.snapshot()
+    assert stopped["step"] == "STOP" and stopped["diagnosis"]["parent"] == x.head
+    studien.require_drained(x.q, x.rev)
+
+
+def test_wrong_runtime_or_unavailable_ancestry(local_series, monkeypatch):
+    x = local_series
+    run = issue(x)
+    grant(x, "d" * 40)
+
+    def missing(*args, **kw):
+        raise OSError("no local ancestor")
+
+    monkeypatch.setattr(ctl, "command", missing)
+    with pytest.raises(OSError, match="no local ancestor"):
+        poll.dispatch_source(x.q, run, x.rev)
+    with monkeypatch.context() as patch:
+        patch.setattr(clock.sys, "prefix", str(x.q.root))
+        with pytest.raises(ValueError, match="STUDY_CLOCK_RUNTIME"):
+            poll.dispatch_source(x.q, run, x.rev)
+    assert x.q.job(run, 4)["state"] == "QUEUED"
+
+
+def test_original_session_and_paper_only_gate(local_series):
+    x = local_series
+    run = issue(x)
+    held = studien.reservation(x.q, run)
+    assert held["identity"] == run.identity() and held["slot"] == 4
+    cfg = dict(session_id=run.session(4), native_instrument_id="WRONG")
+    with pytest.raises(ValueError, match="STUDY_ORIGINAL"):
+        studien.prepared(x.q, run, 4, cfg, x.q.root / run.session(4))
+    x.release.pop("study_clock")
+    ctl.dump(x.gate, x.plan)
+    with pytest.raises(ValueError, match="STUDY_CLOCK_RELEASE"):
+        poll.dispatch_source(x.q, run, x.rev)

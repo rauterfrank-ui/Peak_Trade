@@ -450,6 +450,7 @@ def snapshot(queue, now):
                 created=run.created,
                 first_attempt=run.attempt,
                 manual=run.manual,
+                **({"research": True} if run.research else {}),
                 deadline=row["deadline"],
                 states=states,
                 sessions={str(s): run.session(s) for s in requested},
@@ -484,7 +485,7 @@ def _delivery(item, local, owner, now):
         and item["event"] == "schedule"
         and item["head_branch"] == "main"
         and type(item["id"]) is int
-        and 0 < item["id"] < j.MANUAL_BASE
+        and 0 < item["id"] < j.RESEARCH_BASE
         and type(item["run_attempt"]) is int
         and item["run_attempt"] > 0,
         "SCHEDULE_SOURCE",
@@ -553,7 +554,7 @@ def coverage(first, now, owner, records, response):
     for row in days.values():
         due = learning._stamp(row["due"])
         events = row["runs"]
-        if any(not r["manual"] for r in row["local_only"]):
+        if any(not r["manual"] and not r.get("research") for r in row["local_only"]):
             row["status"] = "UNMATCHED_GITHUB_SOURCE"
         elif len(events) > 1 or any(r["created"] < due for r in events):
             row["status"] = "AMBIGUOUS_SCHEDULE"

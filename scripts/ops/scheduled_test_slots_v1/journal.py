@@ -35,6 +35,7 @@ PLAN = """CREATE TABLE IF NOT EXISTS slot_plans_v1(
     state TEXT NOT NULL, binding TEXT, result TEXT, updated REAL NOT NULL)"""
 # Disjoint, exactly representable JSON integers. Consumers keep their existing numeric
 # session format and the original source is explicit in every journal identity.
+RESEARCH_BASE = 1 << 51
 MANUAL_BASE = 1 << 52
 MANUAL_LIMIT = 1 << 53
 SCHEMA = """
@@ -139,16 +140,32 @@ def recovery_check(slot, state, reason):
     return "VERIFY_PAPER_CLOSEOUT_OR_RESUME_ORIGINAL_WINDOW"
 
 
+def _plan_source(run, slots, tick=None):
+    if run.research:
+        from src.experiments.double_play_comparison_lock_v1 import digest
+
+        require(tick is not None, "STUDY_TICK_MISSING")
+        return encode([run.identity(), "study_clock.v1", assignments(slots), digest(tick)])
+    return encode([run.identity(), FIVE_SLOT_TITLE, assignments(slots)])
+
+
 def plan_for(db, run):
     if not has_plans(db):
+        require(not run.research, "STUDY_TICK_PLAN")
         return None
     row = db.execute("SELECT * FROM slot_plans_v1 WHERE run=?", (run.id,)).fetchone()
     if row is None:
+        require(not run.research, "STUDY_TICK_PLAN")
         return None
     slots = selection(json.loads(row["requested"]))
+    tick = None
+    if run.research:
+        from scripts.ops.autonomy_control_v1.forschungszeit import verify
+
+        tick = verify(db, run, slots)
     require(
         not run.manual
-        and row["source"] == encode([run.identity(), FIVE_SLOT_TITLE, assignments(slots)])
+        and row["source"] == _plan_source(run, slots, tick)
         and row["session"] == run.session(3)
         and row["state"]
         in {"NOT_REQUESTED", "QUEUED", "WAIT_START", "STARTING", "RETURNED", "EXPIRED"}
@@ -174,7 +191,7 @@ class Run:
             and data["workflow_id"] == WORKFLOW_ID
             and data["event"] == "schedule"
             and type(data["id"]) is int
-            and data["id"] < MANUAL_BASE
+            and data["id"] < RESEARCH_BASE
             and data["head_branch"] == "main"
             and data["status"] == "completed"
             and data["conclusion"] == "success"
@@ -190,7 +207,25 @@ class Run:
     def manual(self):
         return MANUAL_BASE <= self.id < MANUAL_LIMIT
 
+    @property
+    def research(self):
+        return RESEARCH_BASE <= self.id < MANUAL_BASE
+
     def identity(self):
+        if self.research:
+            require(self.attempt == 1, "STUDY_ATTEMPT")
+            return encode(
+                [
+                    PROJECT,
+                    "study_clock.v1",
+                    None,
+                    "pinned",
+                    "research",
+                    self.id,
+                    self.sha,
+                    self.created,
+                ]
+            )
         if self.manual:
             require(self.attempt == 1, "MANUAL_ATTEMPT")
             return encode(
@@ -362,8 +397,11 @@ class Journal:
             require(host["activated"] <= run.created <= time.time(), "OUTSIDE_TEST_SERIES")
             return run.created + host["max_age"]
 
-    def enqueue(self, run, *, requested=None, study=None):
+    def enqueue(self, run, *, requested=None, study=None, tick=None):
         require(0 < run.id < MANUAL_BASE, "GITHUB_RUN_ID_REQUIRED")
+        require(run.research == (tick is not None), "STUDY_SIGNAL_SOURCE")
+        if run.research:
+            require(study is not None and requested == [study["slot"]], "STUDY_SIGNAL_SCOPE")
         deadline = self.deadline(run)
         with self.transaction() as db:
             if study is not None:
@@ -372,6 +410,10 @@ class Journal:
                 require(time.time() < deadline, "STUDY_DEADLINE")
                 if not reserve(db, run, study, requested):
                     return None
+            if run.research:
+                from scripts.ops.autonomy_control_v1.forschungszeit import record
+
+                record(db, run, study, tick)
             new = self._enqueue(db, run, deadline)
             if requested is not None:
                 slots = selection(requested)
@@ -381,13 +423,25 @@ class Journal:
                         "INSERT INTO slot_plans_v1 VALUES(?,?,?,?,?,NULL,NULL,?)",
                         (
                             run.id,
-                            encode([run.identity(), FIVE_SLOT_TITLE, assignments(slots)]),
+                            _plan_source(run, slots, tick),
                             encode(slots),
                             run.session(3),
                             "QUEUED" if 3 in slots else "NOT_REQUESTED",
                             time.time(),
                         ),
                     )
+                if run.research:
+                    # Never submit the other lanes, even briefly, or wait on their locks.
+                    at = time.time()
+                    for slot in SURFACES.keys() - set(slots):
+                        db.execute(
+                            "UPDATE jobs SET state='NOT_REQUESTED',updated=? WHERE run=? AND slot=?",
+                            (at, run.id, slot),
+                        )
+                        db.execute(
+                            "INSERT INTO events VALUES(?,?, 'NOT_REQUESTED',NULL,?)",
+                            (run.id, slot, at),
+                        )
                 bound = plan_for(db, run)
                 require(bound and bound["requested"] == slots, "SLOT_PLAN_CHANGED")
             else:

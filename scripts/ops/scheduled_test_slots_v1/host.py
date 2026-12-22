@@ -687,6 +687,10 @@ def drive(
                     observer = studien.prepared(
                         journal, run, slot, cfg, root, recheck=recheck_after_selection
                     )
+                if run.research:
+                    from .__main__ import dispatch_source
+
+                    require(dispatch_source(journal, run, run.sha), "STUDY_CLOCK_RELEASE")
                 now = time.time()
                 require(run.created <= now < deadline, "TEST_START_WINDOW_ENDED")
             except SystemExit:

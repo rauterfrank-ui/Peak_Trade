@@ -166,7 +166,7 @@ def test_calendar_genuine_identifiers_restart_replacement_and_no_reuse(tmp_path,
         choose(104, start + 9000, 5)
 
 
-@pytest.mark.parametrize("automatic", [False, True, "archive"])
+@pytest.mark.parametrize("automatic", [False, True, "archive", "clock"])
 def test_registered_campaign_cold_reviewer_through_paper(tmp_path, monkeypatch, automatic):
     from concurrent.futures import ThreadPoolExecutor
     from contextlib import ExitStack
@@ -211,7 +211,7 @@ def test_registered_campaign_cold_reviewer_through_paper(tmp_path, monkeypatch, 
                 selection_wait=3 if automatic else 0,
                 requests=str(requests),
             )
-            if automatic == "archive":
+            if automatic in ("archive", "clock"):
                 from scripts.ops.autonomy_control_v1 import termine
 
                 for field, value in (("DURATION", 69), ("UTC", 13 * 10**9), ("DAY", 100 * 10**9)):
@@ -257,6 +257,25 @@ def test_registered_campaign_cold_reviewer_through_paper(tmp_path, monkeypatch, 
                         self.sign("assessor"),
                     ),
                 )
+            if automatic == "clock":
+                cfg["operations"]["signal"] = "study_clock_v1"
+                self.deliveries = {}
+
+                def clock_run(slot):
+                    from scripts.ops.autonomy_control_v1 import forschungszeit
+
+                    now = fixture.study.c.registration.time_ns()
+                    with monkeypatch.context() as tick:
+                        tick.setattr(journal.time, "time", lambda: now / 10**9)
+                        tick.setattr(journal.time, "time_ns", lambda: now)
+                        run = forschungszeit.issue(
+                            q, self.campaign, self.campaign.snapshot(), cfg["revision"]
+                        )
+                        assert run and run.research and q.plan(run)["requested"] == [slot]
+                        self.deliveries[slot] = run
+                        return run
+
+                self.clock_run = clock_run
             self.campaign = studien.Campaign(cfg, self.d.receiver)
             self.bridge = pruefung.Bridge(self.campaign)
             self.d = self.campaign.directory
@@ -272,7 +291,7 @@ def test_registered_campaign_cold_reviewer_through_paper(tmp_path, monkeypatch, 
                 q.root / "active-slots.json",
                 dict(revision=self.rule["revision"], slots=[1, 2, 4, 5]),
             )
-            if automatic == "archive":
+            if automatic in ("archive", "clock"):
                 from scripts.ops.autonomy_control_v1 import betrieb
 
                 assert len(self.campaign.schedule) == 62
@@ -286,7 +305,7 @@ def test_registered_campaign_cold_reviewer_through_paper(tmp_path, monkeypatch, 
                 independent = originale.Archive(self.campaign)
 
                 def delegate(kind, head, value):
-                    if automatic == "archive":
+                    if automatic in ("archive", "clock"):
                         # Independent fixture observations, no proposed Paper values.
                         if kind == "frame":
                             snap = fixture.paper.sources.capture(self.d.receiver, self.last_ref)
@@ -405,12 +424,19 @@ def test_registered_campaign_cold_reviewer_through_paper(tmp_path, monkeypatch, 
                 patch.setattr(journal.time, "time_ns", lambda: now)
                 for state in ("ENQUEUED", "EXISTING"):
                     q = journal.Journal(self.d.receiver)
-                    response = receiver._apply_poll(
-                        q, run.sha, None, None, dict(workflow_runs=[item])
-                    )
-                    assert response[run.id] == state
+                    if automatic == "clock":
+                        run = self.deliveries[slot]
+                        assert run.session(slot) == session
+                        assert self.clock_run(slot) == run
+                        expected = [slot]
+                    else:
+                        response = receiver._apply_poll(
+                            q, run.sha, None, None, dict(workflow_runs=[item])
+                        )
+                        assert response[run.id] == state
+                        expected = [1, 2, slot]
                     plan = q.plan(run)
-                    assert plan["requested"] == [1, 2, slot] and plan["state"] == "NOT_REQUESTED"
+                    assert plan["requested"] == expected and plan["state"] == "NOT_REQUESTED"
                     host._recovery_guard(q, run, plan)
                 cfg = dict(session_id=session, native_instrument_id=self.p["request"]["instrument"])
 
@@ -526,6 +552,9 @@ def test_registered_campaign_cold_reviewer_through_paper(tmp_path, monkeypatch, 
         producer = tmp_path / "mail" / "producer_health.json"
         producer.write_bytes((tmp_path / "mail" / "reviewer_health.json").read_bytes())
         assert series.bridge.alerts(latest) == {"STUDY_PRODUCER_UNVERIFIED"}
+    if automatic == "clock":
+        assert series.deliveries[4].id != series.deliveries[5].id
+        assert series.deliveries[4].created < series.deliveries[5].created
     assert series.steps[:6] == [
         "REGISTER",
         "SHADOW_BIND",
@@ -536,7 +565,7 @@ def test_registered_campaign_cold_reviewer_through_paper(tmp_path, monkeypatch, 
     ]
     assert series.adapter.done and series.campaign.snapshot()["head"] == series.adapter.head
     ctl.dump(tmp_path / "checkpoint" / (series.key + ".json"), dict(digest="0" * 64))
-    if automatic == "archive":
+    if automatic in ("archive", "clock"):
         with pytest.raises(ValueError, match="SIGNATURE_UNPROVEN"):
             fixture.study.c.review.rule(series.p, series.d, fixture.study.c.registration.time_ns())
         ctl.dump(

@@ -10,6 +10,14 @@ import sys
 import tempfile
 
 
+def paper_adapter(source, check):
+    """Upgrade only the known post-publication gate of the private, pinned adapter."""
+    old = b'receiver.github("branches/main")["commit"]["sha"] == REV'
+    new = b"receiver.dispatch_source(journal, run, REV)"
+    check(source.count(old) + source.count(new) == 1, "PAPER_ADAPTER_GATE")
+    return source.replace(old, new)
+
+
 def build(source, target, root, module, *, paper_only=False):
     data = module["payload"](source)
     sha = module["sha"]
@@ -30,6 +38,7 @@ def build(source, target, root, module, *, paper_only=False):
     if paper_only:
         from scripts.ops.scheduled_test_slots_v1.journal import assignments
 
+        data["receiver_host.py"] = paper_adapter(data["receiver_host.py"], check)
         data["active-slots.json"] = json.dumps(
             dict(revision=revision, assignments=assignments([1, 2, 4, 5])), sort_keys=True
         ).encode()

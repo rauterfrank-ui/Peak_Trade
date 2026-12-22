@@ -45,10 +45,11 @@ def setup(patch, proof, *, at=421, net="-1", single=True, minimum="0", block=0):
     original = raw.pop("tape")["body"]
     order = raw["order"]
     selection = dict(raw["selection"]["body"], session=f"scheduled-{run.series[5]}-s5")
+    run.clock[0] = 413 + offset
+    # A study fixture may obtain the actual session at the binding boundary.
+    link = run.link(selection)
     raw["selection"] = sealed(selection)
     original["session"] = selection["session"]
-    run.clock[0] = 413 + offset
-    link = run.link(selection)
     run.clock[0] = 414 + offset
     _, raw["load"] = prior.lock.load(
         order, prior.lock.bind(order, selection), prior.lock.artifacts()

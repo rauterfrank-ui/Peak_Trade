@@ -1,4 +1,4 @@
-"""Plan against the regular daily signal. Dates never substitute for run identities."""
+"""Prospective windows for daily GitHub signals or an explicitly bound study clock."""
 
 from scripts.ops.scheduled_test_slots_v1.journal import DURATION, require
 from src.experiments.double_play_study_control_v1 import effect
@@ -6,6 +6,12 @@ from src.experiments.double_play_study_control_v1 import effect
 NS = 10**9
 DAY = 86400 * NS
 UTC = (16 * 3600 + 23 * 60) * NS
+
+
+def local(ops):
+    source = ops.get("signal", "github")
+    require(source in ("github", "study_clock_v1"), "STUDY_SIGNAL")
+    return source == "study_clock_v1"
 
 
 def calendar(program, ops):
@@ -16,6 +22,10 @@ def calendar(program, ops):
         and delay + prep < ops["max_age_s"] <= 86400,
         "STUDY_MARGIN",
     )
+    # The independent receiver polls the real clock. Each future window
+    # supplies an anchor, never evidence of delivery or of an observation.
+    continuous = local(ops)
+    period = ops["max_age_s"] * NS if continuous else DAY
     r = program["request"]
     earliest = r["issued_ns"]
     gap = r["embargo_ns"]
@@ -32,6 +42,8 @@ def calendar(program, ops):
                 lower = max(lower, end - DURATION * NS)
                 upper = min(upper, due - 1)
             mark = UTC + ((lower - UTC + DAY - 1) // DAY) * DAY
+            if continuous:
+                mark = ((lower + NS - 1) // NS) * NS
             latest = upper - (delay + prep) * NS
             require(mark <= latest, "STUDY_NO_DELIVERY")
             queue.append(
@@ -39,7 +51,7 @@ def calendar(program, ops):
                     block=i,
                     slot=slot,
                     first_ns=mark,
-                    last_ns=mark + ((latest - mark) // DAY) * DAY,
+                    last_ns=mark + ((latest - mark) // period) * period,
                     prepare_by_ns=upper - prep * NS,
                     start_by_ns=upper,
                 )
@@ -53,6 +65,7 @@ def check_run(c, task, run, now, deadline):
     ops = c.cfg["operations"]
     row = c.schedule[task["block"] * 2 + task["slot"] - 4]
     require(deadline == run.created + ops["max_age_s"], "STUDY_HOST_AGE")
+    require(local(ops) == run.research, "STUDY_SIGNAL_SOURCE")
     # Original admission, including deadline and funding, is still checked by the host.
     return (
         row["first_ns"] <= run.created * NS <= now <= row["prepare_by_ns"]
