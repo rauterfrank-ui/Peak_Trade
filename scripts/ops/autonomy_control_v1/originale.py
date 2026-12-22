@@ -94,7 +94,10 @@ class Archive:
                 ref = data["ref"]
                 require(
                     ref["session"] == session
-                    and sources.reference(c.directory.receiver, session, ref["capture"]) == ref,
+                    and sources.reference(
+                        c.directory.receiver, session, ref["capture"], funding=ref.get("funding")
+                    )
+                    == ref,
                     "STUDY_ORIGINAL_REFERENCE",
                 )
                 snapshot = sources.capture(c.directory.receiver, ref)

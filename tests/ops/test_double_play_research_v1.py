@@ -421,7 +421,7 @@ def test_signed_reversal_after_closure(tmp_path, monkeypatch):
     ref = data["archive"][-1]
     s.market(ref)
     file = t.paper._path(s.d.receiver, ref)
-    t.study.put(file, dict(status="WAIT", decision_id="FINAL_HOLD"))
+    t.study.put(file, dict(status="WAIT", decision_id="FINAL_HOLD", source_hashes=s.snap["hashes"]))
     s.adapter.after(file)
     run.clock[0] = 484
     s.adapter.finish()

@@ -352,7 +352,9 @@ def test_signed_economic_review(tmp_path, monkeypatch):
     ref = data["archive"][-1]
     s.market(ref)
     file = signed.paper._path(s.d.receiver, ref)
-    signed.study.put(file, dict(status="WAIT", decision_id="FINAL_HOLD"))
+    signed.study.put(
+        file, dict(status="WAIT", decision_id="FINAL_HOLD", source_hashes=s.snap["hashes"])
+    )
     s.adapter.after(file)
     run.clock[0] = 484
     s.adapter.finish()
