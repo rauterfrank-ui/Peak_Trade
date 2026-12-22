@@ -53,6 +53,7 @@ def enrollment(journal, revision):
     require(isinstance(cfg.get("operations"), dict), "STUDY_OPERATIONS")
     campaign = Campaign(cfg, journal.root)
     study.originals.limits(campaign.p)
+    require(study.originals.provenance.active(campaign.p), "STUDY_PROVENANCE_REQUIRED")
     betrieb.validate(campaign)
     return campaign
 
@@ -198,8 +199,12 @@ class Campaign:
             restore(self)
 
     def load(self):
+        pinned = hasattr(self, "p") and study.originals.provenance.active(self.p)
         self.signed = self.directory.get("programs", self.key)
         self.p = read(self.signed, self.key)
+        require(
+            not pinned or study.originals.provenance.active(self.p), "STUDY_PROVENANCE_DOWNGRADE"
+        )
         if "originals" in self.p:
             study.originals.limits(self.p)
         if "measurement_from_ns" in self.cfg:
@@ -293,6 +298,15 @@ class Campaign:
                 from scripts.ops.autonomy_control_v1.pruefung import Bridge
 
                 bridge = Bridge(self)
+                if ack["step"] == "SHADOW_OUTCOME" and study.originals.provenance.active(self.p):
+                    # The normal 7200-second observation is not a late mailbox reply.
+                    session_id = ack["context"]["selection"]["body"]["session"]
+                    if not study.originals.provenance.finished(
+                        self.directory.receiver / session_id,
+                        self.p["originals"]["shadow_bytes"],
+                        study.registration.time_ns(),
+                    ):
+                        break
                 if ack["step"].startswith("SHADOW") and ack["step"] != "SHADOW_BIND":
                     bridge.request(
                         "shadow",
@@ -369,11 +383,25 @@ class Campaign:
         require(w == task["window"], "STUDY_WINDOW")
         if not (w["start_ns"] <= run.created * NS <= now < min(deadline * NS, w["end_ns"])):
             return None
-        if now + DURATION * NS > w["end_ns"]:
+        if now + DURATION * NS + self.p.get("originals", {}).get("finish_ns", 0) > w["end_ns"]:
             return None
+        if study.originals.provenance.active(self.p):
+            try:
+                basis = study.originals.provenance.fetch(self.directory, self.p, task, "basis")
+            except FileNotFoundError:
+                return None
+            if basis["published_ns"] >= (now if run.research else run.created * NS):
+                return None
         if slot == 5:
-            due = study.effect.ns(self.p["calendar"][block]["funding_due"])
-            end = study.effect.ns(self.p["calendar"][block]["end"])
+            item = self.p["calendar"][block]
+            due = study.effect.ns(item["funding_due"])
+            end = study.effect.ns(item["end"])
+            if study.originals.provenance.active(self.p):
+                from scripts.ops.autonomy_control_v1.termine import paper_bounds
+
+                earliest, registered = paper_bounds(self.p, item, w, DURATION * NS)
+                if not earliest <= now <= registered < deadline * NS:
+                    return None
             require(now < due < end < w["end_ns"], "STUDY_FUNDING")
             if end > now + DURATION * NS:
                 return None
@@ -479,35 +507,40 @@ def reserve(db, run, record, selected):
 
 def reservation(journal, run):
     with journal.transaction() as db:
-        if not db.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='study_slots_v1'"
-        ).fetchone():
-            return None
-        row = db.execute(
-            "SELECT study,block,slot,binding FROM study_slots_v1 WHERE run=?", (run.id,)
+        return reservation_in(db, run)
+
+
+def reservation_in(db, run):
+    """Same original or approved replacement inside the caller's read transaction."""
+    if not db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='study_slots_v1'"
+    ).fetchone():
+        return None
+    row = db.execute(
+        "SELECT study,block,slot,binding FROM study_slots_v1 WHERE run=?", (run.id,)
+    ).fetchone()
+    if (
+        not row
+        and db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='study_replacements_v1'"
         ).fetchone()
-        if (
-            not row
-            and db.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='study_replacements_v1'"
-            ).fetchone()
-        ):
-            row = db.execute(
-                """SELECT s.study,s.block,s.slot,r.binding FROM study_replacements_v1 r
-                JOIN study_slots_v1 s ON s.run=r.prior WHERE r.run=?""",
-                (run.id,),
-            ).fetchone()
-        if not row:
-            return None
-        value = json.loads(row[3])
-        require(
-            tuple(row[:3]) == (value["study"], value["block"], value["slot"])
-            and value["identity"] == run.identity()
-            and value["revision"] == run.sha
-            and value["slot"] in (4, 5),
-            "STUDY_RESERVATION",
-        )
-        return value
+    ):
+        row = db.execute(
+            """SELECT s.study,s.block,s.slot,r.binding FROM study_replacements_v1 r
+            JOIN study_slots_v1 s ON s.run=r.prior WHERE r.run=?""",
+            (run.id,),
+        ).fetchone()
+    if not row:
+        return None
+    value = json.loads(row[3])
+    require(
+        tuple(row[:3]) == (value["study"], value["block"], value["slot"])
+        and value["identity"] == run.identity()
+        and value["revision"] == run.sha
+        and value["slot"] in (4, 5),
+        "STUDY_RESERVATION",
+    )
+    return value
 
 
 def prepared(journal, run, slot, cfg, root, *, recheck=None):
@@ -554,6 +587,12 @@ def prepared(journal, run, slot, cfg, root, *, recheck=None):
             "STUDY_FUNDING",
         )
     if before["step"].endswith("_BIND"):
+        if study.originals.provenance.active(campaign.p):
+            v = study.originals.provenance
+            basis = v.fetch(campaign.directory, campaign.p, before["task"], "basis")
+            v.remember(
+                journal, run, before["task"], cfg, campaign.key, basis, study.registration.time_ns()
+            )
         bridge.request(
             "selection",
             before["head"],
@@ -562,7 +601,8 @@ def prepared(journal, run, slot, cfg, root, *, recheck=None):
     wait = campaign.cfg.get("selection_wait", bridge.timeout)
     require(type(wait) in (float, int) and 0 <= wait <= bridge.timeout, "STUDY_WAIT_BUDGET")
     stop = time.monotonic() + wait
-    deadline = min(journal.deadline(run) * NS, held["end_ns"] - DURATION * NS + 1)
+    reserve_ns = campaign.p.get("originals", {}).get("finish_ns", 0)
+    deadline = min(journal.deadline(run) * NS, held["end_ns"] - DURATION * NS - reserve_ns + 1)
     if slot == 5:
         deadline = min(deadline, study.effect.ns(block["funding_due"]))
     ack = before
@@ -587,7 +627,7 @@ def prepared(journal, run, slot, cfg, root, *, recheck=None):
         ack["step"] == ("PAPER_EVENT" if slot == 5 else "SHADOW_COMMIT")
         and ack["context"]["selection"]["body"]["session"] == run.session(slot)
         and ack["task"]["due"]
-        and study.registration.time_ns() + DURATION * NS <= held["end_ns"],
+        and study.registration.time_ns() + DURATION * NS + reserve_ns <= held["end_ns"],
         "STUDY_WAIT_SELECTION",
     )
     from scripts.ops.autonomy_control_v1 import betrieb

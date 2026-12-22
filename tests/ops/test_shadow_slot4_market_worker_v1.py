@@ -262,6 +262,93 @@ def test_session_through_worker_and_ddo(tmp_path, monkeypatch, kind, market_ws, 
     assert all_requests == list(range(1, len(attempts) + 1))
     assert not list(owner.root.glob("*/capture-deadline.json"))
     assert (root / "ddo_ledger_v0.jsonl").stat().st_size > 0
+    if kind == "XPERP" and not slow_setup:
+        _verify_study_decision(root)
+
+
+def _verify_study_decision(root):
+    """A valid session alone is insufficient to identify one prospective decision."""
+    from hashlib import sha256
+    from src.experiments import double_play_study_provenance_v3 as source
+    from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.bundle_verifier_v1 import (
+        verify_wallclock_evidence_bundle_v1 as verify,
+    )
+
+    ref = verify(
+        evidence_root=root, select_first_typed_shadow_decision=True
+    ).selected_shadow_decision
+    revision = (root / "repo_sha.txt").read_text().strip()
+    manifest = sha256((root / "evidence_manifest.sha256").read_bytes()).hexdigest()
+    record = dict(
+        session=ref["session_id"],
+        decision=ref["decision_event_ref"],
+        identity=dict(compatibility=dict(instrument=ref["venue_instrument_id"])),
+        observed_ns=source.sources._utc(ref["decision_event_time_utc"]),
+        market=dict(
+            source=ref["decision_input_digest"], mark_ns=source.signal.ns(ref["mark_event_ts_unix"])
+        ),
+    )
+    result = verify(evidence_root=root, select_shadow_decision_ref=record["decision"])
+    source.selected_decision(result, record, revision, manifest)
+    for other in (
+        dict(decision="wrong"),
+        dict(session="other"),
+        dict(observed_ns=record["observed_ns"] + 1),
+        dict(market=dict(record["market"], source="0" * 64)),
+    ):
+        with pytest.raises(ValueError, match="BUNDLE"):
+            source.selected_decision(result, dict(record, **other), revision, manifest)
+    absent = verify(evidence_root=root, select_shadow_decision_ref="ddo.dec:" + "0" * 24)
+    assert absent.verified and absent.selected_shadow_decision is None
+    with pytest.raises(ValueError, match="BUNDLE"):
+        source.selected_decision(absent, record, revision, manifest)
+    # Replay the true final manifest against independently supplied price fixtures.
+    ns = source.NS
+    start = (record["observed_ns"] // ns + 1) * ns
+    record["identity"]["arms"] = {"candidate": {"experiment": source.digest("candidate")}}
+    record.update(cutoff_ns=start, target_ns=start + 60 * ns, data=source.digest("series"))
+
+    def price(at, value):
+        body = json.dumps(
+            {
+                "code": "0",
+                "data": [
+                    {"ts": str(at // 10**6), "markPx": value, "instId": ref["venue_instrument_id"]}
+                ],
+            }
+        )
+        return dict(
+            response=body,
+            body_sha256=sha256(body.encode()).hexdigest(),
+            endpoint="/api/v5/public/mark-price",
+            method="GET",
+            http_status=200,
+            auth_header_sent=False,
+            historical_reuse=False,
+            query={"instId": ref["venue_instrument_id"]},
+            known_ns=at + 1,
+            valid_until_ns=at + 2,
+            final=True,
+        )
+
+    data = source.finish(
+        root,
+        revision,
+        source.sealed(record),
+        price(start, "100"),
+        price(start + 60 * ns, "99"),
+        dict(known_ns=record["observed_ns"], decision=record["decision"], reference=None),
+        start + 61 * ns,
+        10**9,
+    )
+    actual = data["outcome"]["body"]
+    assert (
+        actual["manifest"] == manifest and actual["start_mark"] == "100" and actual["mark"] == "99"
+    )
+    for changed in (dict(start_mark="98"), dict(mark="103"), dict(manifest="0" * 64)):
+        proposed = dict(data, outcome=source.sealed(dict(actual, **changed)))
+        with pytest.raises(ValueError, match="ORIGINAL"):
+            source.compare_original(dict(data=data), dict(data=proposed))
 
 
 def _stall(pipe, path, identity, generation):

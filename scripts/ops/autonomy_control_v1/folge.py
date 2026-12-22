@@ -31,21 +31,21 @@ def demand(report):
 
 
 def feasible(draft):
-    from src.experiments.double_play_study_control_v1 import effect
+    from scripts.ops.autonomy_control_v1.termine import paper_bounds
+    from src.experiments import double_play_study_provenance_v3 as provenance
 
     duration = DURATION * 10**9
+    reserve = draft["originals"]["finish_ns"] if provenance.active(draft) else 0
     for item, w in zip(draft["calendar"], draft["request"]["windows"], strict=True):
         require(
-            all(v["end_ns"] - v["start_ns"] > duration for v in (item["shadow"], w)),
+            all(
+                v["end_ns"] - v["start_ns"] >= duration + max(1, reserve)
+                for v in (item["shadow"], w)
+            ),
             "STUDY_WINDOW_SHORT",
         )
-        due = effect.ns(item["funding_due"])
-        end = effect.ns(item["end"])
-        earliest = max(w["start_ns"], end - duration)
-        require(
-            earliest < due < end < w["end_ns"] and earliest + duration <= w["end_ns"],
-            "STUDY_FUNDING",
-        )
+        lower, upper = paper_bounds(draft, item, w, duration)
+        require(lower <= upper, "STUDY_FUNDING")
 
 
 def follow(campaign, ack):

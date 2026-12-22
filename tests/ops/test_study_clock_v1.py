@@ -57,7 +57,14 @@ def local_series(enrolled, monkeypatch):  # noqa: F811
     release["digest"] = ctl.fingerprint(ctl.payload(folder))
     ctl.dump(gate, plan)
     campaign = studien.enrollment(queue, rev)
-    timer.clock[0] = campaign.schedule[0]["first_ns"] // NS
+    # Routing alone requires an earlier signed availability notice. Actual
+    # measurement and assignment validation are exercised by the provenance suite.
+    v = studien.study.originals.provenance
+    first = campaign.schedule[0]["first_ns"]
+    timer.clock[0] = first // NS - 1
+    task = dict(block=0, slot=4, window=s.p["calendar"][0]["shadow"])
+    v.supply(s.d, s.p, task, "basis", None, dict(known_ns=first - NS), s.sign("assessor"))
+    timer.clock[0] = first // NS
     remote = dict(sha=rev)
 
     def github(path):
@@ -165,6 +172,34 @@ def test_atomic_local_origin_and_cold_read(local_series):
         db.execute("UPDATE research_ticks_v1 SET mark_ns=mark_ns+1")
     with pytest.raises(ValueError, match="STUDY_TICK_CHANGED"):
         poll.checked_run(run.id, x.rev)
+
+
+def test_research_clock_keeps_subsecond_delivery(local_series):
+    x = local_series
+    x.timer[0] += 0.125
+    run = issue(x)
+    v = studien.study.originals.provenance
+    task = x.c.snapshot()["task"]
+    basis = v.fetch(x.c.directory, x.c.p, task, "basis")
+    cfg = dict(session_id=run.session(4), native_instrument_id=x.c.p["request"]["instrument"])
+    x.q.change(run, 4, "QUEUED", "PREPARING", binding=dict(config=cfg))
+    now = run.created * NS + 125000000
+    v.remember(x.q, run, task, cfg, x.c.key, basis, now + 1)
+    assert v.host(x.c.directory, x.c.p, task, x.rev, basis)[1:3] == (now, now + 1)
+    with x.q.transaction() as db:
+        db.execute("UPDATE study_preparation_v3 SET selected=?", (now - 1,))
+    with pytest.raises(ValueError, match="CREATION"):
+        v.host(x.c.directory, x.c.p, task, x.rev, basis)
+
+
+def test_no_delivery_without_earlier_basis(local_series):
+    x = local_series
+    v = studien.study.originals.provenance
+    key = v.locator(x.c.p, x.c.snapshot()["task"], "basis", None)
+    (x.c.directory.owner / "measurements" / (key + ".json")).unlink()
+    assert poll._apply_poll(x.q, x.rev, None, None, {"workflow_runs": []}) == {}
+    with x.q.transaction() as db:
+        assert not db.execute("SELECT id FROM runs").fetchall()
 
 
 def test_no_backfill_or_missing_proof(local_series):

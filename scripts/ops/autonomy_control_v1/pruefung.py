@@ -368,7 +368,7 @@ def serve_producer(campaign, source, sign_producer, stop, *, interval=0.02):
     if source is None:
         from scripts.ops.autonomy_control_v1.originale import Archive
 
-        source = Archive(campaign)
+        source = Archive(campaign, sign_producer)
     folders = [bridge.folder / kind for kind in ("producer", "frame", "selection", "shadow")]
     with peer.mailbox_wait(*folders, fallback=stop.wait) as wait:
         while not stop.is_set():

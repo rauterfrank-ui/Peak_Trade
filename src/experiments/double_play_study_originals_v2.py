@@ -7,6 +7,7 @@ from src.experiments.double_play_comparison_lock_v1 import digest, encode, read,
 from src.experiments import double_play_study_market_v2 as market
 from src.experiments import double_play_study_sources_v1 as sources
 from src.experiments import double_play_study_store_v1 as store
+from src.experiments import double_play_study_provenance_v3 as provenance
 from src.ops import ranked_slot_run_source_v1 as ranked
 
 VERSION = "study.originals.v2"
@@ -19,23 +20,30 @@ def check(ok, code):
 
 def limits(p):
     policy = p.get("originals")
+    extra = {"shadow_bytes", "finish_ns"} if provenance.active(p) else set()
     check(
         isinstance(policy, dict)
         and set(policy)
-        == {"schema", "market", "events", "captures", "capture_bytes", "packet_bytes"}
-        and policy["schema"] == VERSION
+        == {"schema", "market", "events", "captures", "capture_bytes", "packet_bytes"} | extra
+        and policy["schema"] in (VERSION, provenance.VERSION)
         and policy["market"] == market.VERSION,
         "VERSION",
     )
     check(
         all(
             type(policy[k]) is int and policy[k] > 0
-            for k in ("events", "captures", "capture_bytes", "packet_bytes")
+            for k in ("events", "captures", "capture_bytes", "packet_bytes", *extra)
         )
         and policy["events"] <= policy["captures"],
         "LIMITS",
     )
     return policy
+
+
+def successor(old, new):
+    if "originals" in old:
+        limits(new)
+        check(not provenance.active(old) or provenance.active(new), "DOWNGRADE")
 
 
 def address(key, head, kind):
@@ -46,7 +54,7 @@ def scope(p, task, identity):
     limits(p)
     return digest(
         [
-            VERSION,
+            p["originals"]["schema"],
             p["rule"],
             identity,
             task["block"],
@@ -74,8 +82,27 @@ def assignment(config, session, slot, revision, selected):
     else:
         initial = ranked.read_ranked_run_slot_v1(config)
         entry = ranked.read_shadow_entry_admission_v1(config, initial)
-    entry.require_current_v1(selected / 10**9)
+    # The host also checks the admission in wall seconds. At study precision
+    # converting a contemporary UNIX timestamp to float loses the outer ns.
+    check(
+        stamp(selected)
+        and sources._utc(entry.selection.valid_from)
+        <= selected
+        <= sources._utc(entry.selection.valid_until),
+        "OUTSIDE_SELECTION_WINDOW",
+    )
     return digest([initial.reference(), entry.reference()])
+
+
+def outcome_time(data, known):
+    x = read(data["outcome"], data["outcome"]["sha256"])
+    check(
+        stamp(x["target_ns"])
+        and stamp(x["known_ns"])
+        and stamp(x["completed_ns"])
+        and x["target_ns"] <= x["known_ns"] <= x["completed_ns"] <= known,
+        "OUTCOME_TIME",
+    )
 
 
 def require_market(snap, ref, selection):
@@ -128,6 +155,9 @@ def verify(p, d, task, ctx, body, now):
     )
     data = row["data"]
     bodies = None
+    extra = {}
+    if kind != "frame" and provenance.active(p):
+        provenance.compare(d, p, task, ctx, row)
     if kind == "selection":
         sel = read(data["selection"], data["selection"]["sha256"])
         check(
@@ -145,6 +175,8 @@ def verify(p, d, task, ctx, body, now):
         check(ctx["selection"]["body"]["session"] == row["session"], "SESSION")
         selected = ctx["original_selection"]
         if kind == "frame":
+            if provenance.active(p):
+                extra["start"] = provenance.paper_start(d, p, task, row, selected)
             ref = data["ref"]
             frame = data["model"]
             snap = sources.capture(d.receiver, ref)
@@ -164,6 +196,8 @@ def verify(p, d, task, ctx, body, now):
             data = reconstruct(p, dict(task=task, context=ctx), ref, snap, frame, body, known, sent)
         else:
             check(step in ("SHADOW_COMMIT", "SHADOW_OUTCOME"), "STAGE")
+            if step == "SHADOW_OUTCOME":
+                outcome_time(data, known)
     check(encode(data) == encode(body["data"]) and (kind == "frame" or known == sent), "CONTENT")
     return dict(
         address=address(key, head, kind),
@@ -173,6 +207,7 @@ def verify(p, d, task, ctx, body, now):
         selection=selected,
         session=row["session"],
         bodies=bodies,
+        **extra,
     )
 
 
@@ -182,7 +217,8 @@ def audit(db, p, d):
         return None
     limits(p)
     key = digest(p)
-    chain = digest([VERSION, key, d.identity])
+    chain = digest([p["originals"]["schema"], key, d.identity])
+    previous = None
     parent = None
     closed = None
     histories = {}
@@ -215,6 +251,19 @@ def audit(db, p, d):
                 "JOURNAL",
             )
             src = row_for(d, key, parent, proof["kind"], p)
+            if provenance.active(p) and proof["kind"] != "frame":
+                from src.experiments.double_play_study_control_v1 import _next
+
+                task = _next(p, {"body": {"request": p["request"]}}, previous, src["known_ns"])
+                check(
+                    task
+                    and task["due"]
+                    and src["scope"] == scope(p, task, d.identity)
+                    and src["known_ns"] == body["known_ns"]
+                    and encode(src["data"]) == encode(body["data"]),
+                    "COLD_SCOPE",
+                )
+                provenance.compare(d, p, task, previous["context"], src)
             receipt = d.get("events", parent)
             check(
                 proof["address"] == address(key, parent, proof["kind"])
@@ -237,8 +286,25 @@ def audit(db, p, d):
                     == proof["selection"],
                     "ASSIGNMENT",
                 )
+            elif proof["kind"] == "shadow" and "outcome" in src["data"]:
+                outcome_time(src["data"], src["known_ns"])
             elif proof["kind"] == "frame":
                 ref = src["data"]["ref"]
+                if provenance.active(p):
+                    i = previous["block"]
+                    window = p["request"]["windows"][i]
+                    task = dict(
+                        block=i,
+                        slot=5,
+                        window=window,
+                        start_ns=window["start_ns"],
+                        end_ns=window["end_ns"],
+                    )
+                    check(
+                        provenance.paper_start(d, p, task, src, proof["selection"])
+                        == proof["start"],
+                        "PAPER_START",
+                    )
                 check(src["data"]["model"]["source"] == digest([ref, proof["bodies"]]), "FRAME")
                 refs, expected = histories.setdefault(ref["session"], ([], sha256()))
                 refs.append(ref)
@@ -259,6 +325,7 @@ def audit(db, p, d):
         if row["state"]["step"] == "REVIEW":
             closed = row["state"]["context"]
         parent = head
+        previous = row["state"]
     for session, (refs, expected) in histories.items():
         check(sources._originals(d.receiver, session, refs).digest() == expected.digest(), "BYTES")
     return chain

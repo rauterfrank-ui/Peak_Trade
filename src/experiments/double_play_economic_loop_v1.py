@@ -901,9 +901,9 @@ def study_prepare_followup(draft, *, previous, base, store, scope):
     _require(at < draft["request"]["issued_ns"], "PREDECESSOR")
     new = research.reformulate(old, report, draft)
     if "originals" in old:
-        from src.experiments.double_play_study_originals_v2 import limits
+        from src.experiments.double_play_study_originals_v2 import successor
 
-        limits(new)
+        successor(old, new)
     if "learning" in old:
         replicate = report["body"]["disposition"] == "REPLICATE"
         new["learning"] = study_prepare_learning(
