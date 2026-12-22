@@ -1,14 +1,17 @@
 {
   "schema": "peaktrade.exact_source_transition.v1",
-  "pull_request": 7760,
-  "candidate_source_commit": "c82b204ef32996a3afa76ba532479d2386a45c1b",
+  "pull_request": 7762,
+  "candidate_source_commit": "8287442206b9ac182c795c4e1f1313227637358a",
   "runtime_authorization_effect": "NONE",
-  "operating_delta_sha256": "2454b58441d5c1fe513fb233643f467c5d0c888b77258815a36f0b0ef7bced04",
+  "operating_delta_sha256": "8f815c186845b6845a28739db2d700bab9c40cf5fd449348d7ec34762c5a1fb2",
   "operating_paths": [
     "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
-    "src/experiments/double_play_economic_loop_v1.py",
-    "src/experiments/double_play_model_selection_v1.py",
-    "src/experiments/double_play_online_learning_v1.py",
+    "scripts/ops/scheduled_market_feedback_v1.py",
+    "scripts/ops/scheduled_shadow_forecast_v1.py",
+    "scripts/ops/scheduled_test_slots_v1/__main__.py",
+    "scripts/ops/scheduled_test_slots_v1/host.py",
+    "scripts/ops/scheduled_test_slots_v1/journal.py",
+    "scripts/ops/scheduled_test_slots_v1/manual.py",
     "src/experiments/double_play_research_v1.py",
     "src/experiments/double_play_study_control_v1.py",
     "src/experiments/double_play_study_paper_v1.py",
@@ -16,7 +19,8 @@
     "src/experiments/double_play_study_review_v1.py",
     "src/experiments/double_play_study_sources_v1.py",
     "src/experiments/double_play_study_store_v1.py",
-    "src/experiments/double_play_training_evidence_v1.py"
+    "src/experiments/double_play_study_trust_v1.py",
+    "src/experiments/double_play_uncertainty_v1.py"
   ],
   "n1_delta_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "n1_paths": []
