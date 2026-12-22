@@ -1,23 +1,16 @@
 {
   "schema": "peaktrade.exact_source_transition.v1",
-  "pull_request": 7768,
-  "candidate_source_commit": "26b0ed1aaae0d512f18c67cbdf5c40731be939f6",
+  "pull_request": 7770,
+  "candidate_source_commit": "78f317f92d51f51c3eb825c891fe5bc9faf93bdc",
   "runtime_authorization_effect": "NONE",
-  "operating_delta_sha256": "90591163f4653c28542f0ceda9299196a55d50e8e430c9430fd157734fd6e3de",
+  "operating_delta_sha256": "3b66c9b66b0246957b3ed314cc4b221d9aafac0c9fa040d71bedbab92840b9a0",
   "operating_paths": [
     "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
-    "scripts/ops/run_zkp_lane1_paper_v1.py",
     "src/experiments/double_play_economic_loop_v1.py",
     "src/experiments/double_play_study_control_v1.py",
-    "src/experiments/double_play_study_market_v2.py",
     "src/experiments/double_play_study_originals_v2.py",
-    "src/experiments/double_play_study_paper_v1.py",
-    "src/experiments/double_play_study_peer_v1.py",
-    "src/experiments/double_play_study_review_v1.py",
-    "src/experiments/double_play_study_sources_v1.py",
-    "src/experiments/double_play_study_trust_v1.py",
-    "src/ops/bounded_peaktrade_system_composition_v1/paper_market_liquidity_v1.py",
-    "src/ops/bounded_peaktrade_system_composition_v1/slot5_originals_v2.py"
+    "src/experiments/double_play_study_provenance_v3.py",
+    "src/experiments/double_play_study_trust_v1.py"
   ],
   "n1_delta_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "n1_paths": []
