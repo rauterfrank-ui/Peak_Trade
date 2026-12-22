@@ -2,6 +2,7 @@
 
 from scripts.ops.autonomy_control_v1.steuerung import replay_point
 import argparse
+import os
 import json
 from pathlib import Path
 import subprocess
@@ -58,6 +59,13 @@ def requested_slots(journal, run):
     """Local narrowing only. Freeze the choice at the first successful delivery."""
     path = journal.root / "active-slots.json"
     if not path.exists() and not path.is_symlink():
+        require(
+            not (
+                journal.root == manual.BASE / "receiver"
+                and os.path.lexists(manual.BASE / "autonomy-v1/enabled.json")
+            ),
+            "AUTONOMY_PLAN_MISSING",
+        )
         return list(ALL_SLOTS)
     from src.ops.slot3_testnet_diagnostics_v1.sources import check_file, decode
 
@@ -121,6 +129,22 @@ def _apply_poll(journal, revision, host, workers, response):
     with replay_point("sweep"):
         activated = journal.sweep()
     result = {}
+    from scripts.ops.autonomy_control_v1 import studien
+
+    campaign = studien.enrollment(journal, revision)
+    ack = campaign.progress() if campaign else None
+
+    def choice(run):
+        selected = requested_slots(journal, run)
+        if campaign:
+            held = studien.reservation(journal, run)
+            if held:
+                require(
+                    held["study"] == campaign.key and held["slot"] in selected, "STUDY_RESERVATION"
+                )
+            return studien.selection(selected, held)
+        return selected
+
     pool = getattr(workers, "workers", workers)
     pending = journal.pending_recovery(revision) if isinstance(pool, BackgroundSlots) else set()
     # A cold receiver has lost the pool's in-memory approvals. Only the installed
@@ -154,14 +178,38 @@ def _apply_poll(journal, revision, host, workers, response):
             pending.remove(run.id)
             plan = journal.plan(run)
             require(five and plan, "SLOT_PLAN_REQUIRED")
-            allow_resume = plan["requested"] == requested_slots(journal, run)
+            allow_resume = plan["requested"] == choice(run)
             recovered = pool.recover_pending(journal, run, approval, allow_resume=allow_resume)
             if recovered:
                 result[run.id] = recovered
             if expired:
                 continue
         with replay_point("enqueue"):
-            new = journal.enqueue(run, requested=requested_slots(journal, run) if five else None)
+            if campaign:
+                require(five, "STUDY_SCHEDULE")
+                held = studien.reservation(journal, run)
+                if held and held["study"] != campaign.key:
+                    # An earlier, already journalled session cannot be reassigned to the child.
+                    continue
+                slots = requested_slots(journal, run)
+                if held is None:
+                    with journal.transaction() as db:
+                        known = db.execute("SELECT 1 FROM runs WHERE id=?", (run.id,)).fetchone()
+                    if not known:
+                        held = campaign.choose(ack, run, time.time_ns(), journal.deadline(run))
+                selected = studien.selection(slots, held)
+                if not selected:
+                    continue
+                new = journal.enqueue(run, requested=selected, study=held)
+                if new is None:
+                    independent = studien.selection(slots, None)
+                    if not independent:
+                        continue
+                    new = journal.enqueue(run, requested=independent)
+            else:
+                new = journal.enqueue(
+                    run, requested=requested_slots(journal, run) if five else None
+                )
         if workers is not None:
             result[run.id] = workers.schedule(journal, run, host)
         elif host is not None:
@@ -180,7 +228,7 @@ def _apply_poll(journal, revision, host, workers, response):
                 journal,
                 run,
                 approval,
-                allow_resume=plan["requested"] == requested_slots(journal, run),
+                allow_resume=plan["requested"] == choice(run),
             )
         except Exception as exc:
             result[rid] = dict(status="BLOCKED", reason=reason(exc))

@@ -12,6 +12,8 @@ from src.experiments.double_play_study_sources_v1 import raw
 ROLE = {
     "orders": "mandate",
     "programs": "mandate",
+    "drafts": "mandate",
+    "paper_trials": "mandate",
     "rules": "mandate",
     "guarantees": "issuer",
     "coverage": "assessor",
@@ -21,6 +23,7 @@ ROLE = {
     "witnesses": "reviewer",
     "reviews": "reviewer",
     "inbox": "producer",
+    "frames": "producer",
 }
 DOMAIN = "double_play_paper5_document.v1"
 

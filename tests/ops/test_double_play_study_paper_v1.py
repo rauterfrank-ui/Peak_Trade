@@ -515,9 +515,20 @@ with ExitStack() as stack:
     monkeypatch.setattr(host, "preflight", lambda: None)
     monkeypatch.setattr(host.subprocess, "run", probe)
     observer = Listener()
-    with observer.scheduled(root, timeout=5), (tmp_path / "lock").open("wb") as lock:
-        host.call_starter(5, ["start", "--run-root", root], lock)
-        assert host._paper_channels[root] is None
+    from scripts.ops.autonomy_control_v1 import studien
+
+    observer.head = digest("head")
+    observer.key = digest("program")
+    completions = []
+    bridge = SimpleNamespace(timeout=5, request=lambda *args: completions.append(args))
+
+    def start():
+        with (tmp_path / "lock").open("wb") as lock:
+            host.call_starter(5, ["start", "--run-root", root], lock)
+            assert host._paper_channels[root] is None
+
+    studien.dispatch((observer, bridge), root, start)
+    assert len(completions) == 1 and completions[0][2]["completed"] != cut
     assert root not in host._paper_channels
     assert trace == ["begin", ("OPEN", "decision", "-25")] + ([] if cut else ["after", "finish"])
     assert bool(observer.failure) == cut and observer.done != cut

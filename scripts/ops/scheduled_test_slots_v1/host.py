@@ -456,7 +456,16 @@ def _forecast(journal, run, slot, deadline, cfg):
 def _recovery_guard(journal, run, plan):
     from .__main__ import requested_slots
 
-    require(plan["requested"] == requested_slots(journal, run), "SLOT_PLAN_CHANGED")
+    from scripts.ops.autonomy_control_v1 import studien
+
+    selected = requested_slots(journal, run)
+    held = studien.reservation(journal, run)
+    campaign = studien.enrollment(journal, run.sha)
+    if held:
+        require(campaign is not None and held["study"] == campaign.key, "STUDY_SCOPE")
+    if campaign:
+        selected = studien.selection(selected, held)
+    require(plan["requested"] == selected, "SLOT_PLAN_CHANGED")
     for path in (
         journal.root.parent / "PAUSE",
         journal.root.parent.parent / "scheduled-learning-v1/PAUSE",
@@ -498,6 +507,9 @@ def drive(
 ):
     require(slot in SURFACES and (not resume or slot in (2, 5)), "SLOT_NOT_ALLOWED")
     require(not (resume and reconcile), "MUTUALLY_EXCLUSIVE_RECOVERY")
+    from scripts.ops.autonomy_control_v1 import studien
+
+    observer = None
     lane_lock = journal.root / f"slot-{slot}.lock"
     require_nonlive_write_paths_v1(lane_lock)
     with lane_lock.open("ab") as lock:
@@ -547,6 +559,10 @@ def drive(
                 )
                 journal.change(run, slot, "UNCERTAIN", "RECONCILED", reason=result)
                 return "RECONCILED"
+            if slot == 5 and plan:
+                # The scheduled research channel is single-use. A resumed Paper
+                # clock cannot reconstruct a missing independently witnessed prefix.
+                require(studien.reservation(journal, run) is None, "STUDY_RESUME_REVIEW")
             require(
                 host is not None and approval_digest(host, run, slot) == binding["local_approval"],
                 "PAPER_APPROVAL_CHANGED",
@@ -657,6 +673,8 @@ def drive(
                     preflight()
                 if run.manual:
                     before_start(journal, run, host)
+                if slot in (4, 5) and plan:
+                    observer = studien.prepared(journal, run, slot, cfg, root)
                 now = time.time()
                 require(run.created <= now < deadline, "TEST_START_WINDOW_ENDED")
             except SystemExit:
@@ -688,7 +706,7 @@ def drive(
                 ),
             )
         try:
-            call_starter(slot, command, lock)
+            studien.dispatch(observer, root, lambda: call_starter(slot, command, lock))
             result = read_completion(slot, root, cfg, run.sha, digest, now)
         except SystemExit:
             journal.change(run, slot, "STARTING", "UNCERTAIN", reason="SCHEDULER_HOLD")

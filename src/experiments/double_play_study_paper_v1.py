@@ -444,6 +444,11 @@ class PaperSession:
             and token["at_ns"] <= control.registration.time_ns() < ns(event["at"]),
             "LATE",
         )
+        observe = getattr(self.transport, "observe", None)
+        if observe is not None and kind == "EXIT":
+            observe(self.ack, event["decision"])
+            peer.check_time()
+            check(control.registration.time_ns() < ns(event["at"]), "LATE")
         return token
 
     def _advance(self):
