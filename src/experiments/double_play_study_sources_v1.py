@@ -254,6 +254,44 @@ def _originals(receiver, session, refs):
     if any(ref["capture"] != "0" for ref in refs):
         check(public.resolve(strict=True) == public, "PATH")
     h = sha256()
+    lanes = _readers(root, len(refs))
+    if lanes == 1:
+        for i in range(0, len(refs), _BATCH):
+            h.update(_read_hashes(root, session, profile, refs[i : i + _BATCH]))
+        return h
+    from concurrent.futures import ThreadPoolExecutor
+
+    def read(group):
+        return _read_hashes(root, session, profile, group)
+
+    # Keep one bounded wave in flight. map yields capture order even when
+    # later folders finish first. Every descriptor closes before returning.
+    with ThreadPoolExecutor(max_workers=lanes) as pool:
+        for i in range(0, len(refs), lanes * _BATCH):
+            wave = refs[i : i + lanes * _BATCH]
+            width = (len(wave) + lanes - 1) // lanes
+            groups = (wave[j : j + width] for j in range(0, len(wave), width))
+            for hashes in pool.map(read, groups):
+                h.update(hashes)
+    return h
+
+
+_BATCH = 2048
+
+
+def _readers(root, count):
+    if count < 256:
+        return 1
+    from src.experiments import double_play_study_store_v1 as store
+
+    capacity = store.capacity(root)
+    if capacity["status"] != "OK" or capacity["load_per_cpu"] is None:
+        return 1
+    return min(3, max(1, (os.cpu_count() or 1) - 1))
+
+
+def _read_hashes(root, session, profile, refs):
+    hashes = bytearray()
     for ref in refs:
         check(ref["session"] == session and ref["profile"] == profile, "PIN")
         _, folder = _paths(root, session, ref["capture"])
@@ -261,10 +299,10 @@ def _originals(receiver, session, refs):
         try:
             check(_file_hash(fd, "receipts").hex() == ref["receipts"], "PIN")
             for name in ROUTES:
-                h.update(_file_hash(fd, name))
+                hashes.extend(_file_hash(fd, name))
         finally:
             os.close(fd)
-    return h
+    return hashes
 
 
 def _prefix(events, refs, ctx, rule, receiver):

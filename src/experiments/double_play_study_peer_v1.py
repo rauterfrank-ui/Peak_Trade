@@ -154,7 +154,7 @@ def process(root, *, directory, trusted, expected, kind, sign_reviewer):
         now = control.registration.time_ns()
         task = control._next(p, panel["body"]["plan"], state, now)
         check(task and task["due"] and state["at_ns"] <= now, "TIME")
-        review.rule(p, directory, now)
+        limits = review.rule(p, directory, now)
         if kind == "RECEIVE":
             group, key = "events", expected
             check(task["step"] not in ("REVIEW", "REGISTER"), "STEP")
@@ -184,7 +184,7 @@ def process(root, *, directory, trusted, expected, kind, sign_reviewer):
                     events,
                     item["archive"],
                     state["context"],
-                    review.rule(p, directory, now),
+                    limits,
                     directory,
                     now,
                     parent=expected,
@@ -193,9 +193,7 @@ def process(root, *, directory, trusted, expected, kind, sign_reviewer):
                 digest=digest(body), reviewer=p["reviewer"], at_ns=control.registration.time_ns()
             )
         else:
-            value = review.evaluate(
-                root, expected=expected, trusted_program=trusted, directory=directory
-            )
+            value = review._evaluate_snapshot(db, p, state, panel, expected, trusted, directory)
         packet = directory.wrap(group, key, value, sign_reviewer)
         finished = control.registration.time_ns()
         check(

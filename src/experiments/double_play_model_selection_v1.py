@@ -1,7 +1,6 @@
 """Fixed cohort evaluated on witnessed paired Paper paths. No execution or promotion."""
 
 from fractions import Fraction as Q
-import json
 from src.experiments import double_play_criteria_v1 as criteria
 from src.experiments import double_play_training_evidence_v1 as training
 from src.experiments.double_play_comparison_lock_v1 import digest, sealed
@@ -114,10 +113,10 @@ def score(p, ctx):
 
 
 def history(db, key):
-    # The store owner has checked the complete journal hash chain at resume.
+    from src.experiments import double_play_study_store_v1 as store
+
     rows = []
-    for (raw,) in db.execute("SELECT payload FROM study_v1 WHERE study=? ORDER BY seq", (key,)):
-        item = json.loads(raw)["record"]
+    for item in store.checkpoint_records(db, key):
         if "peer" in item and "record" in item:
             rows.append(item["record"]["comparison"])
     return rows

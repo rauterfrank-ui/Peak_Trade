@@ -445,7 +445,7 @@ def _transition(db, key, program, plan, state, source, authority, feed, now, loo
         else:
             state.update(step="DONE" if action == "REQUIRE_INDEPENDENT_ADJUDICATION" else "STOP")
         return dict(peer=peer, record=record)
-    message = feed(deepcopy(dict(task, head=state["head"], study=key)), deepcopy(ctx))
+    message = feed(deepcopy(dict(task, head=state["head"], study=key)), ctx)
     if message is None:
         return None
     event = review.event(program, authority, message, key, state["head"], now)
@@ -658,15 +658,15 @@ def tick(root, expected, *, program, trusted, authority, feed, source=None):
             if "learning" in p:
                 if "predecessor" in p["learning"]:
                     prior = p["learning"]["predecessor"]
-                    old = read(authority.get("programs", prior["study"]), prior["study"])
+                    predecessor = read(authority.get("programs", prior["study"]), prior["study"])
                     require(
                         trust
-                        and prior == successor(db, old, prior["head"], trust)
+                        and prior == successor(db, predecessor, prior["head"], trust)
                         and prior["status"] == "RESEARCH_PROPOSAL"
                         and prior["known_ns"] < p["request"]["issued_ns"]
-                        and old["source"] == p["source"]
-                        and old["request"]["risk_policy"] == p["request"]["risk_policy"]
-                        and old["request"]["regimes"] == p["request"]["regimes"]
+                        and predecessor["source"] == p["source"]
+                        and predecessor["request"]["risk_policy"] == p["request"]["risk_policy"]
+                        and predecessor["request"]["regimes"] == p["request"]["regimes"]
                         and prior["models"] == p["learning"]["models"]["sha256"],
                         "PREDECESSOR",
                     )
@@ -716,7 +716,13 @@ def tick(root, expected, *, program, trusted, authority, feed, source=None):
             attempt = {}
 
             def receive(task, context):
-                message = feed(task, context)
+                # The verified inbox reads only the task head. Preserve full
+                # defensive copies for every custom receiver.
+                inbox = (
+                    getattr(feed, "__self__", None) is authority
+                    and getattr(feed, "__func__", None) is VerifiedDirectory.feed
+                )
+                message = feed(task, None if inbox else deepcopy(context))
                 if message is not None:
                     attempt["message"] = digest(message)
                 return message
@@ -749,10 +755,19 @@ def tick(root, expected, *, program, trusted, authority, feed, source=None):
                 )
                 record = dict(failed=state["step"], reason=reason, rejected=attempt)
                 _finish(state, "INVALID_" + reason)
-            panel = loop._panel_read(db, trusted)
+            if state["panel"] != panel["sha256"]:
+                panel = loop._panel_read(db, trusted)
         if trust is not None and state["step"] != "STOP":
             record = dict(record, contract_provenance=authority.provenance)
-        state = store.append(db, trusted, state, record, now, previous=old)
+        state = store.append(
+            db,
+            trusted,
+            state,
+            record,
+            now,
+            previous=old,
+            close_block=bool(old and old["step"] == "REVIEW" and "peer" in record),
+        )
         return _view(p, state, panel, now)
 
 
