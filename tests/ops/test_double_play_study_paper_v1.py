@@ -573,3 +573,421 @@ def test_signed_series_across_channel(tmp_path, monkeypatch, proof):
 
         monkeypatch.setattr(paper, "PaperSession", Proxy)
         complete(SignedSeries(tmp_path, monkeypatch), monkeypatch, proof)
+
+
+@pytest.mark.parametrize("stage", ["notify", "wrap", "get"])
+def test_blocked_transport_quarantines_late_work(stage, tmp_path):
+    from threading import Event, current_thread
+    from time import monotonic
+
+    release = Event()
+    worker = []
+    calls = []
+
+    def act(name):
+        calls.append(name)
+        if name == stage:
+            worker.append(current_thread())
+            release.wait(2)
+        return {}
+
+    directory = SimpleNamespace(
+        inbox=tmp_path.resolve(), wrap=lambda *args: act("wrap"), get=lambda *args, **kw: act("get")
+    )
+    channel = peer.Exchange(directory, None, lambda *args: act("notify"), 1.5)
+    key = digest("head")
+    start = monotonic()
+    try:
+        with pytest.raises(ValueError, match="PEER_TIMEOUT"), peer.budget(start + 0.08):
+            channel.submit(dict(body=dict(parent=key)))
+        assert monotonic() - start < 1 and worker and worker[0].is_alive()
+        with pytest.raises(ValueError, match="PEER_TIMEOUT"):
+            channel.review(key)
+    finally:
+        release.set()
+        for thread in worker:
+            thread.join(2)
+    assert not worker[0].is_alive()
+    assert calls == ["wrap", "notify", "get"][: ["wrap", "notify", "get"].index(stage) + 1]
+    assert (tmp_path / (key + ".json")).exists() == (stage != "wrap")
+    with pytest.raises(ValueError, match="PEER_TIMEOUT"):
+        channel.review(key)
+
+
+def test_transport_uses_earliest_deadline_and_preserves_errors():
+    from time import monotonic
+
+    def notify(*args):
+        raise RuntimeError("reviewer stopped")
+
+    channel = peer.Exchange(None, None, notify, 1)
+    with pytest.raises(ValueError, match="PEER_TIMEOUT"), peer.budget(monotonic() - 1):
+        channel.review("late")
+    with pytest.raises(RuntimeError, match="reviewer stopped"):
+        channel.review("timely")
+
+
+def test_signed_prefix_matches_full_replay_and_detects_drift(tmp_path, monkeypatch, proof):
+    from copy import deepcopy
+
+    s = SignedSeries(tmp_path, monkeypatch)
+    run, data, _ = s.sample(monkeypatch, proof)
+    ctx = s.adapter.ack["context"]
+    sources = paper.sources
+    refs = ctx["archive"]
+    events = ctx["prefix"]
+    parent = ctx["witnesses"][-1]["head"]
+
+    def extension(rows=events, archive=refs, head=parent, rule=s.rule):
+        return sources.guard(rows, archive, ctx, rule, s.d, 484 * NS, parent=head, attest=True)
+
+    full = extension(head=None)
+    assert full == s.d.get("witnesses", s.head)["originals"]
+    seen = []
+    original = sources.capture
+
+    def count(receiver, ref):
+        seen.append(ref)
+        return original(receiver, ref)
+
+    monkeypatch.setattr(sources, "capture", count)
+    assert extension() == full
+    assert seen == refs[-1:]
+    # A previous settlement must survive the incremental path.
+    following = [*events, deepcopy(data["tape"]["body"]["events"][-1])]
+    following[-1]["kind"] = "HOLD"
+    assert extension(following, data["archive"], s.head) == extension(
+        following, data["archive"], None
+    )
+    seen.clear()
+    sources.guard(
+        data["tape"]["body"]["events"], data["archive"], ctx, s.rule, s.d, 484 * NS, parent=s.head
+    )
+    assert seen == data["archive"]
+    for change in (
+        dict(rows=[events[1], events[0], events[2]]),
+        dict(archive=refs[::-1]),
+        dict(head=s.head),
+        dict(rule=dict(s.rule, max_exits=999)),
+    ):
+        with pytest.raises(ValueError, match="ORIGINAL_PREFIX"):
+            extension(**change)
+    old = refs[0]
+    folder = s.d.receiver / old["session"] / "public" / old["capture"]
+    for name in ("receipts", *sources.ROUTES):
+        path = folder / (name + ".json")
+        before = path.read_bytes()
+        path.write_bytes(before + b" ")
+        with pytest.raises(ValueError, match="ORIGINAL_(PIN|RECEIPT)"):
+            extension()
+        path.write_bytes(before)
+    assert extension() == full
+    path = folder / "book.json"
+    backup = folder / "same.json"
+    path.rename(backup)
+    path.symlink_to(backup)
+    with pytest.raises(OSError):
+        extension()
+
+
+def test_timeout_after_signed_response_durably_stops_series(tmp_path, monkeypatch, proof):
+    from threading import Event, current_thread
+
+    s = SignedSeries(tmp_path, monkeypatch)
+    release = Event()
+    waiting = []
+
+    def signed_then_stuck(kind, head):
+        s.notify(kind, head)
+        if kind == "VERIFY" and getattr(s, "adapter", None) is not None:
+            waiting.append(current_thread())
+            release.wait(5)
+
+    s.exchange.notify = signed_then_stuck
+    market = s.market
+
+    def before_first_point(ref):
+        market(ref)
+        s.exchange.timeout = 0.5
+
+    monkeypatch.setattr(s, "market", before_first_point)
+    try:
+        with pytest.raises(AssertionError, match="ValueError"):
+            s.sample(monkeypatch, proof)
+        assert waiting and waiting[0].is_alive()
+        assert s.adapter.pending is None
+        assert s.d.get("witnesses", s.adapter.head)["originals"]
+        stopped = study.c.current(s.root, program=sealed(s.p), trusted=s.key)
+        assert stopped["step"] == "STOP" and stopped["action"] == "INVALID_PAPER_OBSERVATION_FAILED"
+    finally:
+        release.set()
+        for thread in waiting:
+            thread.join(2)
+    assert study.c.current(s.root, program=sealed(s.p), trusted=s.key) == stopped
+
+
+def test_incremental_journal_reopens_and_rejects_changed_history(tmp_path, monkeypatch, proof):
+    s = SignedSeries(tmp_path, monkeypatch)
+    s.sample(monkeypatch, proof)
+    key = s.key
+    store = peer.store
+    with store.reader(s.root) as db:
+        state = store.latest(db, key)
+        assert state["context"] == s.adapter.ack["context"]
+        last = state["sequence"]
+        for n in (last - 1, last):
+            message, head = store.last_message(db, key, n)
+            assert message["body"] == s.d.get("inbox", head)["body"]
+            data = message["body"]["data"]
+            assert (
+                "append" in data
+                and "ref" in data
+                and "prefix" not in data
+                and "archive" not in data
+            )
+        (raw,) = db.execute("SELECT payload FROM study_v1 WHERE seq=?", (last - 1,)).fetchone()
+        delta = json.loads(raw)
+        assert delta["delta"]["count"] == 2
+        assert not set(delta["state"]["context"]).intersection(("prefix", "archive", "witnesses"))
+    with pytest.raises(RuntimeError):
+        with store.locked(s.root) as db:
+            db.execute("DELETE FROM study_v1 WHERE seq=?", (last,))
+            raise RuntimeError("interruption")
+    with store.reader(s.root) as db:
+        assert store.latest(db, key) == state
+    with store.locked(s.root) as db:
+        db.execute("UPDATE study_v1 SET payload=? WHERE seq=?", (raw + b" ", last - 1))
+    with store.reader(s.root) as db, pytest.raises(ValueError, match="STUDY_CHAIN"):
+        store.latest(db, key)
+
+
+def test_extension_rejects_ambiguous_full_and_incremental_data():
+    with pytest.raises(ValueError, match="EXTENSION"):
+        peer.review.extend(dict(kind="POINT", append={}, ref={}, prefix=[]), {})
+
+
+@pytest.mark.parametrize(
+    "free_gib,pressure,result",
+    [
+        (21, "NORMAL", "OK"),
+        (20, "NORMAL", "WARN"),
+        (10, "NORMAL", "STOP"),
+        (50, "WARN", "WARN"),
+        (50, "CRITICAL", "STOP"),
+        (50, "UNKNOWN", "WARN"),
+    ],
+)
+def test_local_capacity_boundaries(tmp_path, monkeypatch, free_gib, pressure, result):
+    store = peer.store
+    gib = 1024**3
+    monkeypatch.setattr(store, "_load", lambda: [0.2, 0.1, 0.1])
+    monkeypatch.setattr(store, "_memory_pressure", lambda: pressure)
+    monkeypatch.setattr(
+        store.os,
+        "statvfs",
+        lambda path: SimpleNamespace(f_blocks=460, f_frsize=gib, f_bavail=free_gib),
+    )
+    info = store.capacity(tmp_path)
+    assert info["status"] == result and info["reserve_bytes"] == 10 * gib
+    if result == "STOP":
+        with pytest.raises(ValueError, match="STUDY_CAPACITY_STOP"):
+            peer.publish(tmp_path.resolve(), digest("test"), {})
+        assert not list(tmp_path.iterdir())
+    else:
+        store.require_capacity(tmp_path)
+    if free_gib == 21:
+        assert store.capacity(tmp_path, planned=11 * gib)["status"] == "STOP"
+
+
+def test_pressure_mid_study_keeps_abort_and_cold_read_available(tmp_path, monkeypatch, proof):
+    s = SignedSeries(tmp_path, monkeypatch)
+    s.sample(monkeypatch, proof)
+    monkeypatch.setattr(peer.store, "_memory_pressure", lambda: "CRITICAL")
+    with pytest.raises(ValueError, match="STUDY_CAPACITY_STOP"):
+        s.tick()
+    assert study.c.current(s.root, program=sealed(s.p), trusted=s.key)["head"] == s.head
+    study.c.abort(s.root, s.key, s.head, "PAPER_OBSERVATION_FAILED")
+    check = study.c.current(s.root, program=sealed(s.p), trusted=s.key)
+    assert check["step"] == "STOP" and check["action"] == "INVALID_PAPER_OBSERVATION_FAILED"
+
+
+def _archive_fixture(tmp_path, monkeypatch):
+    store = peer.store
+    monkeypatch.setattr(store, "_load", lambda: [0.3, 0.2, 0.1])
+    monkeypatch.setattr(store, "_memory_pressure", lambda: "NORMAL")
+    root = tmp_path.resolve()
+    key = digest("private test journal")
+    state = dict(step="REVIEW", context={})
+    with store.locked(root) as db:
+        for i in range(4):
+            state = store.append(db, key, dict(state), dict(position=i, detail="abc" * 2048), i + 1)
+        rows = list(store.journal_rows(db, key))
+    return store, root, key, state, rows
+
+
+def _close(db, key, state):
+    return peer.store.append(
+        db,
+        key,
+        dict(state, step="REGISTER"),
+        dict(peer="test", record=dict(comparison="frozen")),
+        5,
+        previous=state,
+        close_block=True,
+    )
+
+
+def test_archive_exact_replay_after_rollback_and_cold_read(tmp_path, monkeypatch):
+    store, root, key, state, original = _archive_fixture(tmp_path, monkeypatch)
+    with pytest.raises(RuntimeError, match="cut"), store.locked(root) as db:
+        _close(db, key, state)
+        assert db.execute("SELECT COUNT(*) FROM study_v1").fetchone() == (1,)
+        raise RuntimeError("cut")
+    with store.locked(root) as db:
+        assert list(store.journal_rows(db, key)) == original
+        closed = _close(db, key, state)
+    with store.reader(root) as db:
+        assert store.latest(db, key) == closed
+        recovered = list(store.journal_rows(db, key))
+        assert recovered[:-1] == original and recovered[-1][2] == closed["head"]
+        assert store.last_message(db, key, 2) == (
+            json.loads(original[1][1])["record"],
+            original[0][2],
+        )
+        assert store.last_message(db, key, 5)[1] == state["head"]
+        assert study.c.selection.history(db, key) == ["frozen"]
+        assert db.execute("SELECT sum(length(payload)) FROM study_v1").fetchone()[0] < sum(
+            len(x[1]) for x in original
+        )
+    with store.locked(root) as db:
+        (packet,) = db.execute("SELECT payload FROM study_v1").fetchone()
+        b = bytearray(packet)
+        b[store._HEADER.size + 3] ^= 1
+        db.execute("UPDATE study_v1 SET payload=?", (b,))
+    with store.reader(root) as db, pytest.raises(ValueError, match="STUDY_CHAIN"):
+        store.latest(db, key)
+
+
+@pytest.mark.parametrize("reason", ["busy", "memory", "large"])
+def test_archival_fallback_retains_old_rows_and_next_checkpoint(tmp_path, monkeypatch, reason):
+    store, root, key, state, original = _archive_fixture(tmp_path, monkeypatch)
+    with monkeypatch.context() as m, store.locked(root) as db:
+        if reason == "busy":
+            m.setattr(store, "_load", lambda: [1.2, 1.1, 0.7])
+            assert store.capacity(root)["cpu_busy"]
+        elif reason == "memory":
+            m.setattr(store, "_memory_pressure", lambda: "WARN")
+        else:
+            m.setattr(store, "_MAX_BLOCK", 128)
+        first = _close(db, key, state)
+        assert db.execute("SELECT COUNT(*) FROM study_v1").fetchone() == (5,)
+    with store.locked(root) as db:
+        assert store.latest(db, key) == first
+        second = store.append(db, key, dict(first, step="REVIEW"), {"test": True}, 6)
+        second = _close(db, key, second)
+    with store.reader(root) as db:
+        assert store.latest(db, key) == second
+        assert list(store.journal_rows(db, key))[:4] == original
+        assert db.execute("SELECT COUNT(*) FROM study_v1").fetchone() == (6,)
+        assert study.c.selection.history(db, key) == ["frozen", "frozen"]
+
+
+def test_bad_archive_and_no_room_preserve_previous_commit(tmp_path, monkeypatch):
+    store, root, key, state, original = _archive_fixture(tmp_path, monkeypatch)
+    with (
+        monkeypatch.context() as m,
+        pytest.raises(ValueError, match="STUDY_ARCHIVE"),
+        store.locked(root) as db,
+    ):
+        m.setattr(store.zlib, "compress", lambda *a, **kw: b"broken")
+        _close(db, key, state)
+    with (
+        monkeypatch.context() as m,
+        pytest.raises(ValueError, match="STUDY_CAPACITY_STOP"),
+        store.locked(root) as db,
+    ):
+        m.setattr(
+            store.os,
+            "statvfs",
+            lambda p: SimpleNamespace(
+                f_blocks=460 * 1024**3, f_bavail=10 * 1024**3 + 4096, f_frsize=1
+            ),
+        )
+        _close(db, key, state)
+    with store.reader(root) as db:
+        assert list(store.journal_rows(db, key)) == original
+        assert store.latest(db, key) == state
+
+
+def test_capacity_trend_is_bounded_and_distinguishes_volume(tmp_path, monkeypatch):
+    store = peer.store
+    monkeypatch.setattr(store, "_SAMPLE_LIMIT", 4)
+    t = [NS]
+    monkeypatch.setattr(store, "time", SimpleNamespace(time_ns=lambda: t[0]))
+    snapshot = dict(total_bytes=500 * 1024**3, free_bytes=100 * 1024**3, reserve_bytes=10 * 1024**3)
+    with store.locked(tmp_path.resolve()) as db:
+        assert store.forecast(db) is None
+        store._sample(db, snapshot)
+        store._sample(db, snapshot)
+        assert store.forecast(db)["samples"] == 1
+        assert store.forecast(db)["days_to_reserve"] is None
+        for _ in range(8):
+            t[0] += 120 * NS
+            snapshot["free_bytes"] -= 1024**3
+            store._sample(db, snapshot)
+        f = store.forecast(db)
+        assert f["samples"] == 4 and f["seconds"] == 360
+        assert f["warn_day"] and f["days_to_reserve"] == pytest.approx(82 / 720)
+        assert f["volume_bytes_per_day"] == 720 * 1024**3
+        assert f["journal_bytes_per_day"] == 0
+        assert db.execute("SELECT count(*) FROM capacity_v1").fetchone() == (4,)
+        for _ in range(4):
+            t[0] += 120 * NS
+            store._sample(db, snapshot)
+        assert store.forecast(db)["days_to_reserve"] is None
+
+
+def test_ordered_parallel_originals_keep_full_proof_and_reject_damage(tmp_path, monkeypatch):
+    sources = paper.sources
+    root = tmp_path.resolve()
+    session = "scheduled-123-s5"
+    session_dir = root / session
+    session_dir.mkdir()
+    (session_dir / "paper-profile.json").write_bytes(b"{}")
+    refs = []
+    expected = sha256()
+    for i in range(10):
+        capture = f"{i + 1:032x}"
+        folder = session_dir / "public" / capture
+        folder.mkdir(parents=True)
+        for name in ("receipts", *sources.ROUTES):
+            data = json.dumps([i, name]).encode()
+            (folder / (name + ".json")).write_bytes(data)
+            if name != "receipts":
+                expected.update(sha256(data).digest())
+        refs.append(sources.reference(root, session, capture))
+    assert sources._originals(root, session, refs).digest() == expected.digest()
+    monkeypatch.setattr(sources, "_BATCH", 2)
+    monkeypatch.setattr(sources, "_readers", lambda *_: 3)
+    assert sources._originals(root, session, refs).digest() == expected.digest()
+    assert sources._originals(root, session, refs[::-1]).digest() != expected.digest()
+    path = session_dir / "public" / refs[7]["capture"] / "book.json"
+    path.write_bytes(b"[]")
+    assert sources._originals(root, session, refs).digest() != expected.digest()
+    path.with_name("receipts.json").write_bytes(b"[]")
+    with pytest.raises(ValueError, match="ORIGINAL_PIN"):
+        sources._originals(root, session, refs)
+
+
+def test_archive_readers_back_off_under_pressure(tmp_path, monkeypatch):
+    sources = paper.sources
+    monkeypatch.setattr(sources.os, "cpu_count", lambda: 8)
+    snap = dict(status="OK", load_per_cpu=[0.1] * 3)
+    monkeypatch.setattr(peer.store, "capacity", lambda _: snap)
+    assert sources._readers(tmp_path, 63) == 1
+    assert sources._readers(tmp_path, 4018) == 3
+    for status in ("WARN", "STOP"):
+        snap.update(status=status)
+        assert sources._readers(tmp_path, 4018) == 1
+    snap.update(status="OK", load_per_cpu=None)
+    assert sources._readers(tmp_path, 4018) == 1

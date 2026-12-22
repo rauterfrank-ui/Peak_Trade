@@ -146,6 +146,8 @@ class Series:
         self.owner("rules", digest(self.rule), sealed(self.rule))
         self.source = prior.reg.Trial([0], c.registration.REOPEN).source
         self.p = dict(
+            # Short synthetic deadline/transport study, never a candidate for promotion.
+            purpose="DIAGNOSTIC",
             request=r,
             development=run.state,
             rule=digest(self.rule),
@@ -357,6 +359,20 @@ def test_full_panel(tmp_path, monkeypatch, proof):
             )
             assert c.current(series.root, program=series.args["program"], trusted=series.key) == ack
     assert series.tick() == ack
+    research = ack["research"]["body"]
+    assert research["disposition"] == "DIAGNOSTIC_ONLY"
+    assert research["outcomes"]["accounted"] == research["outcomes"]["observed"] == 31
+    assert (
+        len(
+            [
+                r
+                for r in research["causes"]
+                if r["source"] == "ECONOMICS" and r["impossible_even_at_best"]
+            ]
+        )
+        == 6
+    )
+    assert not research["productive_apply_authorized"]
 
 
 def started(tmp_path, monkeypatch, proof):

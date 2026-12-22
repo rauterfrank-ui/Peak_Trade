@@ -870,3 +870,38 @@ def study_prepare_learning(program, *, base, store, scope, previous=None):
         "COHORT",
     )
     return cohort
+
+
+def _study_report(root, *, expected, trusted_program, directory):
+    from src.experiments import double_play_study_control_v1 as control
+    from src.experiments.double_play_study_trust_v1 import VerifiedDirectory
+
+    _require(isinstance(directory, VerifiedDirectory), "TRUST")
+    p = read(directory.get("programs", trusted_program), trusted_program)
+    with control.store.reader(root) as db:
+        report, at = control.research_readback(db, p, expected, directory.identity)
+    return p, report, at
+
+
+def study_research(root, *, expected, trusted_program, directory):
+    """Recover the diagnosis and the next unsigned experiment from a closed study."""
+    return _study_report(
+        root, expected=expected, trusted_program=trusted_program, directory=directory
+    )[1]
+
+
+def study_prepare_followup(draft, *, previous, base, store, scope):
+    """Prepare a fresh unsigned program from independently supplied future windows."""
+    from src.experiments import double_play_research_v1 as research
+
+    _require(set(previous) == {"root", "expected", "trusted_program", "directory"}, "PREDECESSOR")
+    old, report, at = _study_report(**previous)
+    _require(at < draft["request"]["issued_ns"], "PREDECESSOR")
+    new = research.reformulate(old, report, draft)
+    if "learning" in old:
+        replicate = report["body"]["disposition"] == "REPLICATE"
+        new["learning"] = study_prepare_learning(
+            new, base=base, store=store, scope=scope, previous=previous if replicate else None
+        )
+    new["research_parent"] = research.parent(old, previous["expected"], report)
+    return new

@@ -1,6 +1,10 @@
 """One-shot Paper research mailbox. Review signing belongs to the separate worker."""
 
 import os
+from contextlib import contextmanager
+from contextvars import ContextVar, copy_context
+from math import isfinite
+from threading import Event, Lock, Thread, TIMEOUT_MAX
 from pathlib import Path
 import tempfile
 from time import monotonic, sleep
@@ -18,6 +22,27 @@ def check(ok, reason):
         raise ValueError("PEER_" + reason)
 
 
+_stop = ContextVar("paper5_request_stop", default=None)
+
+
+def check_time():
+    stop = _stop.get()
+    check(stop is None or monotonic() < stop, "TIMEOUT")
+
+
+@contextmanager
+def budget(stop):
+    """Nested delivery, witness and readback share the earliest monotonic cutoff."""
+    parent = _stop.get()
+    token = _stop.set(min(parent, stop) if parent is not None else stop)
+    try:
+        check_time()
+        yield
+        check_time()
+    finally:
+        _stop.reset(token)
+
+
 def publish(folder, key, packet):
     """Atomic no-replace delivery. Retry only with identical contents."""
     check(pin(key), "ADDRESS")
@@ -26,6 +51,8 @@ def publish(folder, key, packet):
     require_nonlive_write_paths_v1(path)
     check(folder.is_dir() and folder.resolve() == folder, "PATH")
     data = encode(packet)
+    store.require_capacity(folder, planned=len(data))
+    check_time()
     with tempfile.NamedTemporaryFile(dir=folder, delete=False) as file:
         tmp = Path(file.name)
         try:
@@ -33,6 +60,7 @@ def publish(folder, key, packet):
             file.flush()
             os.fsync(file.fileno())
             try:
+                check_time()
                 os.link(tmp, path)
             except FileExistsError:
                 pass
@@ -53,23 +81,62 @@ class Exchange:
         self.directory = directory
         self.sign = sign_producer
         self.notify = notify
-        check(0 < timeout < float("inf"), "TIMEOUT")
+        check(isfinite(timeout) and 0 < timeout <= TIMEOUT_MAX, "TIMEOUT")
         self.timeout = timeout
+        self._active = Lock()
+        self._expired = Event()
 
-    def _request(self, kind, head, group, key):
-        stop = monotonic() + self.timeout
-        self.notify(kind, head)
-        while monotonic() < stop:
-            if self.directory.get(group, key, optional=True) is not None:
-                return
-            sleep(min(0.01, max(0, stop - monotonic())))
-        raise ValueError("PEER_TIMEOUT")
+    def _request(self, kind, head, group, key, *, message=None):
+        # A foreign callback, signer, filesystem or readback may block. Do not
+        # join it on timeout. A timed-out channel can never start another worker.
+        check(self._active.acquire(blocking=False), "BUSY")
+        try:
+            check(not self._expired.is_set(), "TIMEOUT")
+            stop = monotonic() + self.timeout
+            if _stop.get() is not None:
+                stop = min(stop, _stop.get())
+            done = Event()
+            errors = []
+
+            def deliver():
+                try:
+                    with budget(stop):
+                        if message is not None:
+                            packet = self.directory.wrap("inbox", head, message, self.sign)
+                            check_time()
+                            publish(self.directory.inbox, head, packet)
+                        check_time()
+                        self.notify(kind, head)
+                        while True:
+                            check_time()
+                            if self.directory.get(group, key, optional=True) is not None:
+                                break
+                            sleep(min(0.01, max(0, stop - monotonic())))
+                except BaseException as exc:
+                    errors.append(exc)
+                finally:
+                    done.set()
+
+            if monotonic() < stop:
+                Thread(
+                    target=copy_context().run, args=(deliver,), daemon=True, name="paper5-receipt"
+                ).start()
+            # A single long timed wait can be coalesced well beyond its
+            # expiration. Sleep in shrinking intervals, with no spin phase.
+            while (remaining := stop - monotonic()) > 0:
+                if done.wait(remaining * 2 / 3 if remaining > 0.001 else remaining):
+                    break
+            if not done.is_set() or monotonic() >= stop:
+                self._expired.set()
+                raise ValueError("PEER_TIMEOUT")
+            if errors:
+                raise errors[0]
+        finally:
+            self._active.release()
 
     def submit(self, message):
         head = message["body"]["parent"]
-        packet = self.directory.wrap("inbox", head, message, self.sign)
-        publish(self.directory.inbox, head, packet)
-        self._request("RECEIVE", head, "events", head)
+        self._request("RECEIVE", head, "events", head, message=message)
 
     def review(self, head, report=None):
         self._request("VERIFY", head, "reviews" if report else "witnesses", report or head)
@@ -87,7 +154,7 @@ def process(root, *, directory, trusted, expected, kind, sign_reviewer):
         now = control.registration.time_ns()
         task = control._next(p, panel["body"]["plan"], state, now)
         check(task and task["due"] and state["at_ns"] <= now, "TIME")
-        review.rule(p, directory, now)
+        limits = review.rule(p, directory, now)
         if kind == "RECEIVE":
             group, key = "events", expected
             check(task["step"] not in ("REVIEW", "REGISTER"), "STEP")
@@ -111,23 +178,22 @@ def process(root, *, directory, trusted, expected, kind, sign_reviewer):
                 "INPUT",
             )
             if task["step"] == "PAPER_EVENT":
-                item = body["data"]
+                item = review.extend(body["data"], state["context"])
                 events = item["tape"]["body"]["events"] if item["kind"] == "END" else item["prefix"]
                 review.sources.guard(
                     events,
                     item["archive"],
                     state["context"],
-                    review.rule(p, directory, now),
+                    limits,
                     directory,
                     now,
+                    parent=expected,
                 )
             value = dict(
                 digest=digest(body), reviewer=p["reviewer"], at_ns=control.registration.time_ns()
             )
         else:
-            value = review.evaluate(
-                root, expected=expected, trusted_program=trusted, directory=directory
-            )
+            value = review._evaluate_snapshot(db, p, state, panel, expected, trusted, directory)
         packet = directory.wrap(group, key, value, sign_reviewer)
         finished = control.registration.time_ns()
         check(

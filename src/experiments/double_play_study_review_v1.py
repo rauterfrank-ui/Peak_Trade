@@ -109,6 +109,27 @@ def rule(p, authority, now):
     return locked
 
 
+def extend(data, ctx, *, committed=False):
+    """The signed parent fixes the entire history before this one new point."""
+    if "append" not in data:
+        return data
+    kind = data["kind"]
+    check(
+        kind in ("POINT", "CAPTURE")
+        and set(data)
+        == (
+            {"kind", "append", "ref", "parents"} if kind == "CAPTURE" else {"kind", "append", "ref"}
+        ),
+        "EXTENSION",
+    )
+    previous = ctx.get("prefix", [])
+    refs = ctx.get("archive", [])
+    if committed:
+        check(previous and refs, "PREFIX")
+        previous, refs = previous[:-1], refs[:-1]
+    return dict(data, prefix=[*previous, data["append"]], archive=[*refs, data["ref"]])
+
+
 def event(p, authority, message, key, parent, now):
     receipt = authority.get("events", parent)
     body = read(message, receipt["digest"])
@@ -232,129 +253,150 @@ def evaluate(root, *, expected, trusted_program, directory, source=None):
     from src.experiments import double_play_economic_loop_v1 as loop
     from src.experiments import double_play_study_store_v1 as store
 
-    if source is None:
-        from scripts.ops.prepare_double_play_preregistration_v1 import source
     p = read(directory.get("programs", trusted_program), trusted_program)
     with store.reader(root) as db:
         state, panel = control._resume(db, trusted_program, loop)
-        check(
-            state
-            and state["head"] == expected
-            and (state["step"] == "REVIEW" or "pending" in state),
-            "HEAD",
-        )
-        check(state["trust"] == getattr(directory, "identity", None), "TRUST")
-        ctx = state["context"]
-        plan = panel["body"]["plan"]
-        now = criteria.registration.time_ns()
-        task = control._next(p, plan, state, now)
-        check(task["due"] and state["at_ns"] <= now and digest(source()) == p["source"], "CLOCK")
-        limits = rule(p, directory, now)
-        sources.recheck(p, plan, limits, directory, now)
-        if "pending" in state:
-            check(state["step"] in ("SHADOW_OUTCOME", "PAPER_EVENT"), "STEP")
-            # Verify the original, externally pinned ingress that produced this
-            # committed head. An observer cannot witness an uncommitted write.
-            message, parent = store.last_message(db, trusted_program, state["sequence"])
-            data = event(p, directory, message, trusted_program, parent, now)
-            if state["step"] == "PAPER_EVENT":
-                check(
-                    ctx["prefix"] == data["prefix"] and ctx["archive"] == data["archive"], "PREFIX"
-                )
-                sources.guard(ctx["prefix"], ctx["archive"], ctx, limits, directory, now)
-                last = ctx["prefix"][-1]
-                if last["kind"] == "EXIT":
-                    if "learning" in p:
-                        check(
-                            ctx["predictions"][last["decision"]] == selection.capture(p, ctx, last),
-                            "PREDICTION",
-                        )
-                    captured = ctx["captures"][last["decision"]]["body"]
-                    check(
-                        captured["prefix"] == digest(ctx["prefix"])
-                        and captured["captured_ns"] <= state["at_ns"],
-                        "CAPTURE",
-                    )
-                deadline = criteria.effect.ns(last["at"])
-            else:
-                check(ctx["commit"]["body"]["prediction"] == data["prediction"], "PREDICTION")
-                deadline = criteria.effect.ns(data["observation"]["body"]["case"]["fill_cutoff"])
-            end = criteria.registration.time_ns()
-            check(
-                state["pending"] == deadline and now <= end < min(deadline, task["end_ns"]), "LATE"
-            )
-            return dict(head=expected, study=trusted_program, reviewer=p["reviewer"], at_ns=end)
-        for token in ctx["witnesses"]:
-            check(directory.get("witnesses", token["head"]) == token, "WITNESS")
-        tape = ctx["tape"]
-        sources.guard(tape["body"]["events"], ctx["archive"], ctx, limits, directory, now)
-        inputs = control._inputs(ctx, source, tape=tape)
-        _, result = criteria.effect.measure(**inputs)
-        check(result == ctx["report"], "REPLAY")
-        bookings = None
-        if state["trust"] is not None:
-            from src.experiments.double_play_study_paper_v1 import reconcile
+        return _evaluate_snapshot(db, p, state, panel, expected, trusted_program, directory, source)
 
-            bookings = reconcile(directory.receiver, ctx)
-        phase = directory.get("phases", expected)
-        check(
-            phase["head"] == expected
-            and phase["reviewer"] == p["reviewer"]
-            and phase["study"] == trusted_program
-            and phase["regime"] == ctx["regime"]
-            and phase["window"] == task["window"]
-            and phase["rule"] == p["rule"]
-            and stamp(phase["at_ns"])
-            and state["at_ns"] <= phase["at_ns"] <= now,
-            "PHASE",
-        )
-        costs = result["body"]["costs"]
-        r = plan["body"]["request"]
-        bounds = criteria.economics.support.derive(r, criteria._amount)
-        status = criteria.economics.support.check_tape(
-            r["economics"]["support_proof"], inputs, costs, bounds, criteria._amount
-        )
-        check(
-            status == "PASS"
-            and costs
-            and all(pin(phase[k]) for k in ("phase", "stationarity_basis", "dependence_basis")),
-            "EVIDENCE",
-        )
-        extra = {}
-        if "learning" in p:
-            extra["comparison"] = selection.score(p, ctx)
-        risk = phase["risk"]
-        if any(Q(v["net"]) < -Q(r["max_loss"]) for v in costs["arms"].values()):
-            risk = "FAIL"
-        end = criteria.registration.time_ns()
-        check(now <= end < task["end_ns"] and rule(p, directory, end) == limits, "LATE")
-        return dict(
-            study=trusted_program,
-            reviewer=p["reviewer"],
-            report=result["sha256"],
-            rule=p["rule"],
-            plan=plan["sha256"],
-            source=digest(ctx["archive"]),
-            shadow=ctx["shadow"]["sha256"],
-            regime=ctx["regime"],
-            risk_policy=r["risk_policy"],
-            at_ns=end,
-            accounts=costs,
-            risk=risk,
-            support=status,
-            costs="PASS",
-            phase_record=digest(phase),
-            bookings=bookings,
-            **extra,
-            head=expected,
-            **{
-                k: phase[k]
-                for k in (
-                    "phase",
-                    "dependence_basis",
-                    "stationarity_basis",
-                    "stationarity",
-                    "independent",
+
+def _evaluate_snapshot(db, p, state, panel, expected, trusted_program, directory, source=None):
+    """Use only the reviewer's already verified, read-only transaction."""
+    from src.experiments import double_play_study_control_v1 as control
+    from src.experiments import double_play_study_store_v1 as store
+
+    if source is None:
+        from scripts.ops.prepare_double_play_preregistration_v1 import source
+    check(
+        state and state["head"] == expected and (state["step"] == "REVIEW" or "pending" in state),
+        "HEAD",
+    )
+    check(state["trust"] == getattr(directory, "identity", None), "TRUST")
+    ctx = state["context"]
+    plan = panel["body"]["plan"]
+    now = criteria.registration.time_ns()
+    task = control._next(p, plan, state, now)
+    check(task["due"] and state["at_ns"] <= now and digest(source()) == p["source"], "CLOCK")
+    limits = rule(p, directory, now)
+    sources.recheck(p, plan, limits, directory, now)
+    if "pending" in state:
+        check(state["step"] in ("SHADOW_OUTCOME", "PAPER_EVENT"), "STEP")
+        # Verify the original, externally pinned ingress that produced this
+        # committed head. An observer cannot witness an uncommitted write.
+        message, parent = store.last_message(db, trusted_program, state["sequence"])
+        data = event(p, directory, message, trusted_program, parent, now)
+        if state["step"] == "PAPER_EVENT":
+            data = extend(data, ctx, committed=True)
+            check(ctx["prefix"] == data["prefix"] and ctx["archive"] == data["archive"], "PREFIX")
+            originals = sources.guard(
+                ctx["prefix"],
+                ctx["archive"],
+                ctx,
+                limits,
+                directory,
+                now,
+                parent=parent,
+                attest=True,
+            )
+            last = ctx["prefix"][-1]
+            if last["kind"] == "EXIT":
+                if "learning" in p:
+                    check(
+                        ctx["predictions"][last["decision"]] == selection.capture(p, ctx, last),
+                        "PREDICTION",
+                    )
+                captured = selection.receipt(ctx, last["decision"])
+                if last["decision"] in ctx.get("continuations", {}):
+                    check(
+                        captured["after"] == selection.closed_at(ctx)
+                        and captured["choices"] == dict(baseline="TURN", candidate="PAUSED"),
+                        "CONTINUATION",
+                    )
+                check(
+                    captured["prefix"] == digest(ctx["prefix"])
+                    and captured["captured_ns"] <= state["at_ns"],
+                    "CAPTURE",
                 )
-            },
-        )
+            deadline = criteria.effect.ns(last["at"])
+        else:
+            check(ctx["commit"]["body"]["prediction"] == data["prediction"], "PREDICTION")
+            deadline = criteria.effect.ns(data["observation"]["body"]["case"]["fill_cutoff"])
+        end = criteria.registration.time_ns()
+        check(state["pending"] == deadline and now <= end < min(deadline, task["end_ns"]), "LATE")
+        token = dict(head=expected, study=trusted_program, reviewer=p["reviewer"], at_ns=end)
+        if state["step"] == "PAPER_EVENT":
+            token["originals"] = originals
+        return token
+    for token in ctx["witnesses"]:
+        check(directory.get("witnesses", token["head"]) == token, "WITNESS")
+    tape = ctx["tape"]
+    sources.guard(tape["body"]["events"], ctx["archive"], ctx, limits, directory, now)
+    inputs = control._inputs(ctx, source, tape=tape)
+    _, result = criteria.effect.measure(**inputs)
+    check(result == ctx["report"], "REPLAY")
+    bookings = None
+    if state["trust"] is not None:
+        from src.experiments.double_play_study_paper_v1 import reconcile
+
+        bookings = reconcile(directory.receiver, ctx)
+    phase = directory.get("phases", expected)
+    check(
+        phase["head"] == expected
+        and phase["reviewer"] == p["reviewer"]
+        and phase["study"] == trusted_program
+        and phase["regime"] == ctx["regime"]
+        and phase["window"] == task["window"]
+        and phase["rule"] == p["rule"]
+        and stamp(phase["at_ns"])
+        and state["at_ns"] <= phase["at_ns"] <= now,
+        "PHASE",
+    )
+    costs = result["body"]["costs"]
+    r = plan["body"]["request"]
+    bounds = criteria.economics.support.derive(r, criteria._amount)
+    status = criteria.economics.support.check_tape(
+        r["economics"]["support_proof"], inputs, costs, bounds, criteria._amount
+    )
+    check(
+        status == "PASS"
+        and costs
+        and all(pin(phase[k]) for k in ("phase", "stationarity_basis", "dependence_basis")),
+        "EVIDENCE",
+    )
+    extra = {}
+    if "learning" in p:
+        extra["comparison"] = selection.score(p, ctx)
+    risk = phase["risk"]
+    if any(Q(v["net"]) < -Q(r["max_loss"]) for v in costs["arms"].values()):
+        risk = "FAIL"
+    end = criteria.registration.time_ns()
+    check(now <= end < task["end_ns"] and rule(p, directory, end) == limits, "LATE")
+    return dict(
+        study=trusted_program,
+        reviewer=p["reviewer"],
+        report=result["sha256"],
+        rule=p["rule"],
+        plan=plan["sha256"],
+        source=digest(ctx["archive"]),
+        shadow=ctx["shadow"]["sha256"],
+        regime=ctx["regime"],
+        risk_policy=r["risk_policy"],
+        at_ns=end,
+        accounts=costs,
+        risk=risk,
+        support=status,
+        costs="PASS",
+        phase_record=digest(phase),
+        bookings=bookings,
+        **extra,
+        head=expected,
+        **{
+            k: phase[k]
+            for k in (
+                "phase",
+                "dependence_basis",
+                "stationarity_basis",
+                "stationarity",
+                "independent",
+            )
+        },
+    )
