@@ -2,6 +2,8 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from contextlib import contextmanager, ExitStack
+from threading import Lock
 import fcntl
 import json
 import os
@@ -152,6 +154,24 @@ def selection(run, slot, sources):
     return cfg
 
 
+_paper_channels = {}
+_channel_lock = Lock()
+_PAPER_FD = "PEAK_TRADE_PAPER5_RECEIPT_FD"
+
+
+@contextmanager
+def observe_start(root, channel):
+    """One exact start, including when dispatch uses an executor thread."""
+    with _channel_lock:
+        require(root not in _paper_channels, "PAPER_OBSERVER_ALREADY_BOUND")
+        _paper_channels[root] = channel
+    try:
+        yield
+    finally:
+        with _channel_lock:
+            _paper_channels.pop(root, None)
+
+
 def call_starter(slot, args, lock):
     # A child still preparing or running keeps the lane locked if its parent exits.
     preflight()
@@ -161,16 +181,28 @@ def call_starter(slot, args, lock):
         for k, v in os.environ.items()
         if k not in ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN")
     }
-    proc = subprocess.run(
-        command,
-        cwd=REPO,
-        env=env,
-        pass_fds=(lock.fileno(),),
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        check=False,
-    )
+    env.pop(_PAPER_FD, None)
+    with ExitStack() as stack:
+        fds = (lock.fileno(),)
+        if slot == 5 and args[:2] == ["start", "--run-root"]:
+            with _channel_lock:
+                channel = _paper_channels.get(Path(args[2]))
+                if channel is not None:
+                    _paper_channels[Path(args[2])] = None
+            if channel is not None:
+                fd, timeout = stack.enter_context(channel())
+                env[_PAPER_FD] = f"{fd}:{timeout}"
+                fds += (fd,)
+        proc = subprocess.run(
+            command,
+            cwd=REPO,
+            env=env,
+            pass_fds=fds,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
     if proc.returncode:
         # Never copy authorization material, subprocess output or account data into the journal.
         raise RuntimeError(f"SLOT_{slot}_EXIT_{proc.returncode}")

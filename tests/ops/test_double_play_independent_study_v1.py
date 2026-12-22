@@ -41,6 +41,8 @@ def proof():
 
 
 class Run:
+    block = 0
+
     def __init__(self, patch, proof):
         self.clock = [0]
         self.proof = proof
@@ -128,10 +130,10 @@ class Run:
         depth="3",
         danger=True,
     ):
-        t = 0 if slot == 1 else 300
+        t = 0 if slot == 1 else 300 + 200 * self.block
         p, r = lock.setup(slot)
         r.update(
-            data=digest(slot),
+            data=digest(slot if slot == 1 else slot + 2 * self.block),
             cutoff_ns=(t + 6) * NS,
             completed_ns=(t + 7) * NS,
             registered_ns=(t + 8) * NS,
@@ -179,7 +181,7 @@ class Run:
             market=dict(
                 decision=decision,
                 instrument="TEST",
-                source=digest(["input", slot]),
+                source=digest(["input", slot if slot == 1 else slot + 2 * self.block]),
                 mark="98",
                 book=dict(
                     old="-1",
@@ -226,7 +228,7 @@ class Run:
                 data=r["data"],
                 target_ns=end,
                 training_allowed=False,
-                manifest=digest(["manifest", slot]),
+                manifest=digest(["manifest", slot if slot == 1 else slot + 2 * self.block]),
                 known_ns=end + NS,
                 completed_ns=end + 2 * NS,
                 status="ABORT" if abort else "PASS",
@@ -332,7 +334,9 @@ class Run:
             w = r["windows"]
             w["development"] = self.spec["windows"][str(slot - 3)]
             w["validation"].update(start_ns=296 * NS, end_ns=298 * NS)
-            w["independent"] = window(slot, 300 if slot == 4 else 400)
+            w["independent"] = window(
+                slot + 2 * self.block, (300 if slot == 4 else 400) + 200 * self.block
+            )
             r.update(
                 contract=self.contract,
                 development=self.results[slot - 3]["sha256"],
@@ -361,10 +365,10 @@ class Run:
             self.state,
             orders,
             lambda: trial.source,
-            terms(400),
+            terms(400 + 200 * self.block),
             trusted_state=self.state["sha256"],
             trusted_orders=pins(orders),
-            trusted_terms=digest(terms(400)),
+            trusted_terms=digest(terms(400 + 200 * self.block)),
         )
 
 

@@ -409,20 +409,30 @@ def _market_plan(base, data, key, stamp):
 
 def _market_roles(base, jobs, slot, *, register):
     """Keep each realized mark bar in one population, including model ancestors."""
-    from src.experiments.canonical_research_prepared_execution_v1 import publish_v1
     from src.learning.market_intelligence_forecast_calibration_offline_stack_v1.forecast_measurement_integration_v1 import (
         read_frozen_market_forecast_v1,
     )
     from src.learning.market_intelligence_forecast_calibration_offline_stack_v1.offline_recorded_market_replay_v1 import (
         recorded_market_target_from_frozen_v1,
     )
-    from datetime import timedelta
 
-    claims = {}
+    requests = []
     for index, locator in enumerate(jobs):
         frozen = read_frozen_market_forecast_v1(**locator)
         request = recorded_market_target_from_frozen_v1(frozen)["market_request"]
         role = "VALIDATION" if slot == 4 and index == len(jobs) - 1 else "DEVELOPMENT"
+        requests.append((request, role))
+    _bar_roles(base, requests, register=register)
+
+
+def _bar_roles(base, requests, *, register):
+    """Same hour identity for target windows and self-supervised context."""
+    from datetime import timedelta
+    from src.experiments.canonical_research_prepared_execution_v1 import publish_v1
+
+    claims = {}
+    for request, role in requests:
+        _require(role in ("DEVELOPMENT", "VALIDATION"), "MARKET_ROLE")
         identity = request["market_identity"]
         start = _utc(request["horizon_start_time_utc"])
         _require(

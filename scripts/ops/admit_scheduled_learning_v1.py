@@ -391,12 +391,44 @@ def _slot(run, slot, row, *, research=False):
     return results
 
 
+def _review_origin(work, run, sample):
+    from scripts.ops.autonomy_control_v1.steuerung import verified_origin
+    from src.experiments.canonical_research_prepared_execution_v1 import digest_v1
+
+    origin = sample["scope"]["git_sha"]
+    reader = verified_origin(BASE, run, origin)
+    if reader == origin == run.sha:
+        return True
+    packet = read_v1(review._regular(work.parent / "admitted.json"))
+    job = read_v1(review._regular(work / "jobs" / (sample["learning_digest"] + ".json")))
+    require(
+        job["code_sha"] == origin
+        and job["authority"] == "NONE"
+        and job["source"]["run"] == run.identity()
+        and job["source"]["admission"] == digest_v1(packet)
+        and job["core_observation"]["experiment_id"] == sample["experiment"],
+        "RESEARCH_ORIGIN_CHANGED",
+    )
+    if reader != origin:
+        resume = read_v1(review._regular(work / "resumptions" / (reader + ".json")))
+        require(
+            resume
+            == dict(experiment=origin, executor=reader, job=digest_v1(job), authority="NONE"),
+            "RESEARCH_RESUME_CHANGED",
+        )
+    return True
+
+
 def _original_review(run, slot, item, result):
     from scripts.ops.scheduled_test_slots_v1.shadow_evidence import shadow_evidence
     from scripts.ops import scheduled_shadow_forecast_v1 as forecasts
     from src.experiments import scheduled_shadow_original_v1 as audit
     from src.experiments.scheduled_learning_continuation_v1 import _sample
 
+    # A frozen dispatch still needs its original archive. Do not cache a
+    # finished study if identity or archive verification fails before settlement.
+    if item.get("forecast", {}).get("status") == "FROZEN":
+        result["original_review_pending"] = True
     require(not (STORE / "PAUSE").exists() and not (STORE / "PAUSE").is_symlink(), "PAUSED")
     root = _case_path(run, slot, item)
     session = BASE / "receiver" / run.session(slot)
@@ -411,12 +443,13 @@ def _original_review(run, slot, item, result):
             and bound.instrument.native_id == item["native"] == sample["scope"]["native"]
             and bound.instrument.canonical_id == item["instrument"] == sample["scope"]["instrument"]
             and sample["scope"]["slot"] == slot
-            and sample["scope"]["git_sha"] == consumer_revision(BASE, run)
+            and _review_origin(work, run, sample)
             and sample["learning_digest"] == result["learning_digest"]
             and result["mechanism"] == "MECHANISM_PASS",
             "ORIGINAL_PARENT",
         )
         evidence = shadow_evidence(session, slot, manifest_digest=item["manifest_digest"])
+        result.pop("original_review_pending", None)
         try:
             result["original_cycles"] = audit.audit(work, evidence, item, run)
         except Exception as exc:
@@ -460,7 +493,9 @@ def _shadow_reviews(run, slot, item, result):
                 "ORIGINAL_MARKET_JOB_NOT_FOUND",
                 "MODEL_ARTIFACT_NOT_FOUND",
             }
-            if unavailable and item.get("forecast", {}).get("status") == "FROZEN":
+            if (unavailable or result.get("original_review_pending")) and item.get(
+                "forecast", {}
+            ).get("status") == "FROZEN":
                 result["prospective"]["retry_pending"] = True
     # Independent optional paths. No change to a completed decision or to B.
     for name in ("safety", "market"):
@@ -476,7 +511,7 @@ def _shadow_reviews(run, slot, item, result):
                 require(
                     sample["learning_digest"] == result["learning_digest"]
                     and sample["scope"]["slot"] == slot
-                    and sample["scope"]["git_sha"] == consumer_revision(BASE, run)
+                    and _review_origin(work, run, sample)
                     and result["mechanism"] == "MECHANISM_PASS"
                     and read_v1(root / "admitted.json")["binding"]["run"] == run.identity(),
                     "REVIEW_PARENT",
@@ -953,8 +988,21 @@ def poll(revision, *, completed=None, research=False, progress=None, supervised=
         with replay_point("preflight"):
             _require_current_receiver(revision)
             ids = review.prepare(BASE, revision, APPROVAL)["available_run_ids"]
-            origins = control.continuations(revision) if tracked else {}
+            changed = set()
+            quarantined = set()
+            origins = (
+                control.continuations(revision, changed=changed, quarantined=quarantined)
+                if tracked
+                else {}
+            )
+            if changed or quarantined:
+                ids = [number for number in ids if str(number) not in changed | quarantined]
+                # An approved isolation remains visible even as the sole row.
+                require(ids or not changed, "CONTINUATION_CHANGED")
+                changed.update(quarantined)
         report = _consume_runs(revision, ids, completed, research, progress, origins)
+        for key in changed:
+            report["runs"][int(key)] = dict(status="BLOCKED", reason="CONTINUATION_CHANGED")
         if tracked:
             try:
                 control.record_poll(role, report)
@@ -963,7 +1011,7 @@ def poll(revision, *, completed=None, research=False, progress=None, supervised=
                 if completed is not None:
                     completed.difference_update(report["runs"])
                 raise
-        return report
+        return control.bind_publication(report) if tracked else report
 
 
 def _consume_runs(revision, ids, completed, research, progress, origins=None):

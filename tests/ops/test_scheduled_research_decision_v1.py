@@ -182,3 +182,98 @@ def test_rehashed_chain_cannot_create_a_new_shadow_plan(case, tmp_path, monkeypa
             tolerance=0.01,
         )
     assert not (work / "candidate-shadow").exists()
+
+
+def prospective(case, tmp_path, monkeypatch):
+    from src.experiments import scheduled_learning_continuation_v1 as continuation
+    from src.experiments import learning_research_chain_readback_v1 as receipt
+
+    chain, trial, _ = case
+    work = tmp_path.resolve() / "research"
+    shadow.publish_v1(
+        work.parent / "admitted.json",
+        dict(binding=dict(instrument="test-contract", native="TEST-USD-SWAP")),
+    )
+    shadow.publish_v1(work / "chain.json", chain)
+    shadow.publish_v1(
+        work / "market/source.json", dict(venue=dict(instId="TEST-USD-SWAP", uly="TEST-USD"))
+    )
+    shadow.publish_v1(work / "completion-clock.json", dict(end="2026-08-18T00:00:00Z"))
+    monkeypatch.setattr(
+        continuation, "_sample", lambda _: dict(learning_digest=chain["learning_digest"])
+    )
+    monkeypatch.setattr(receipt, "read_learning_research_chain_v1", lambda *_: chain)
+    monkeypatch.setattr(shadow, "_clock", lambda: "2026-08-19T00:00:00Z")
+    instruction = dict(
+        chain=shadow.digest_v1(chain),
+        experiment_id=trial["experiment_id"],
+        first_close="2026-08-20T00:01:00Z",
+        tolerance=0.01,
+    )
+    return work, chain, instruction
+
+
+def test_prospective_continuation(case, tmp_path, monkeypatch):
+    import json
+    from scripts.ops import scheduled_research_market_data_v1 as source
+
+    work, chain, i = prospective(case, tmp_path, monkeypatch)
+    event = dict(instruction=i, trusted=shadow.digest_v1(i))
+    assert shadow.advance(work, chain) is None
+    with pytest.raises(ValueError, match="NOT_REGISTERED"):
+        shadow.advance(work, chain, **event, minute={})
+    r = shadow.advance(work, chain, **event)
+    assert r == shadow.advance(work, chain) == shadow.advance(work, chain, **event)
+    assert r["status"] == "WAIT_FOR_ORIGINAL_MINUTES"
+    first = i["first_close"]
+    monkeypatch.setattr(shadow, "_clock", lambda: first)
+    start = str((shadow._utc(first) - shadow.MINUTE).value // 1000000)
+    responses = {}
+    for role, (endpoint, _) in source.SERIES.items():
+        native = "TEST-USD" if role == "index" else "TEST-USD-SWAP"
+        data = (
+            [dict(instId=native, fundingTime=start, fundingRate="0.0001")]
+            if role == "funding"
+            else [
+                [
+                    start,
+                    "100",
+                    "100",
+                    "100",
+                    "100",
+                    *(["1", "2", "3"] if role == "ohlcv" else []),
+                    "1",
+                ]
+            ]
+        )
+        responses[role] = dict(
+            instId=native, endpoint=endpoint, bar="1m", body=json.dumps(dict(code="0", data=data))
+        )
+    minute = dict(close=first, requested=first, received=first, responses=responses, plan=r["plan"])
+    assert shadow.advance(work, chain, **event, minute=minute) == r
+    assert shadow.advance(work, chain, **event, minute=minute) == r
+    assert len(list((work / "candidate-shadow/observations").glob("*.json"))) == 1
+    with pytest.raises(ValueError, match="MINUTE_BINDING"):
+        shadow.advance(work, chain, **event, minute=dict(minute, plan="a" * 64))
+
+
+@pytest.mark.parametrize("change", ["foreign", "changed", "late", "missing", "rejected"])
+def test_prospective_refuses_invented_or_stale_plan(case, tmp_path, monkeypatch, change):
+    work, chain, i = prospective(case, tmp_path, monkeypatch)
+    if change == "foreign":
+        i["chain"] = "a" * 64
+    if change == "late":
+        monkeypatch.setattr(shadow, "_clock", lambda: i["first_close"])
+    if change == "missing":
+        del i["tolerance"]
+    if change == "rejected":
+        chain["research_panel"]["trials"][0]["native_robustness"] = "BLOCKED"
+        i["chain"] = shadow.digest_v1(chain)
+        (work / "chain.json").unlink()
+        shadow.publish_v1(work / "chain.json", chain)
+    trusted = shadow.digest_v1(i)
+    if change == "changed":
+        i["tolerance"] = 1
+    with pytest.raises(ValueError, match="SHADOW_"):
+        shadow.advance(work, chain, instruction=i, trusted=trusted)
+    assert not (work / "candidate-shadow").exists()

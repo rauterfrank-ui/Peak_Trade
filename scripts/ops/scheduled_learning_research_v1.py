@@ -1,6 +1,7 @@
 """One bounded research chain per reverified scheduled observation, never live apply."""
 
 from contextlib import nullcontext
+from dataclasses import replace
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -203,7 +204,60 @@ def _profile(root, packet, bars, market, config, *, with_history=False):
     )
 
 
-def continue_admission(run, root, packet, handoff):
+def _experiment_identity_code(work, run, packet, executor):
+    """Pin before the first core write. Reconstruct older, unpinned origins from memory."""
+    from scripts.ops.admit_scheduled_learning_v1 import BASE
+    from scripts.ops.autonomy_control_v1.steuerung import verified_origin
+
+    evidence = packet["learning_evidence"]
+    admission = digest_v1(packet)
+    path = work / "jobs" / (evidence["content_hash"] + ".json")
+    pin = work / "experiment-origin.json"
+    require(pin.resolve() == pin and path.resolve() == path, "RESEARCH_RESUME_PATH")
+    stored = read_v1(review._regular(pin)) if pin.exists() else None
+    prior = read_v1(review._regular(path)) if path.exists() else None
+    memory = work / "core"
+    entries = list(memory.glob("*/canonical_experiment_memory_record_v1.json"))
+    require(len(entries) <= 1, "RESEARCH_ORIGIN_CHANGED")
+    origin = executor.git_sha
+    if entries:
+        entry = review._regular(entries[0])
+        eid = entry.parent.name
+        saved = core.CanonicalExperimentMemoryStoreV1(memory).get(eid)
+        origin = saved["experiment_identity"]["git_sha"]
+        dataset = read_v1(review._regular(memory / "observation.json"))
+        identity = core._identity(dataset, replace(executor, git_sha=origin))
+        require(
+            dataset["admission"] == admission
+            and core.sl02.derive_experiment_id_v1(identity["identity_digest"]) == eid,
+            "RESEARCH_ORIGIN_CHANGED",
+        )
+    elif stored is not None:
+        origin = stored["experiment"]
+    require(verified_origin(BASE, run, origin) == executor.git_sha, "RESEARCH_ORIGIN_CHANGED")
+    expected = dict(experiment=origin, admission=admission, run=run.identity(), authority="NONE")
+    require(stored is None or stored == expected, "RESEARCH_ORIGIN_CHANGED")
+    if prior is not None:
+        require(
+            entries
+            and prior["code_sha"] == origin
+            and prior["source"]["run"] == run.identity()
+            and prior["source"]["admission"] == admission
+            and prior["authority"] == "NONE",
+            "RESEARCH_ORIGIN_CHANGED",
+        )
+        core.read_core_observation(work, prior["core_observation"], evidence, admission)
+    if (memory / "intake.json").exists():
+        require(
+            entries and read_v1(review._regular(memory / "intake.json"))["experiment_id"] == eid,
+            "RESEARCH_ORIGIN_CHANGED",
+        )
+    if stored is None and prior is None:
+        publish_v1(pin, expected)
+    return replace(executor, git_sha=origin)
+
+
+def continue_admission(run, root, packet, handoff, *, shadow_event=None):
     from scripts.ops.admit_scheduled_learning_v1 import (
         BASE,
         STORE,
@@ -251,8 +305,9 @@ def continue_admission(run, root, packet, handoff):
         observation = core.shadow_observation(b, records, bundle, receipt)
     else:
         observation = core.paper_observation(b, handoff["measurement"], paper)
+    experiment = _experiment_identity_code(work, run, packet, initial_code)
     core_ref = core.record_core_observation(
-        work, packet, case, initial_code, *observation, now=scheduled.now
+        work, packet, case, experiment, *observation, now=scheduled.now
     )
     forward = continuation.forward_test(work, now=scheduled.now)
     metadata = _venue(BASE, run, b["native"])
@@ -278,6 +333,8 @@ def continue_admission(run, root, packet, handoff):
         initial_code,
         lambda: _require_current_receiver(consumer_revision(BASE, run)),
         scheduled_session=True,
+        shadow_event=shadow_event,
+        experiment=experiment,
     )
 
 
@@ -296,6 +353,8 @@ def _research(
     checkpoint,
     *,
     scheduled_session,
+    experiment=None,
+    shadow_event=None,
 ):
     """Same native worker and causal readback for current and isolated historical cases."""
     b = packet["binding"]
@@ -314,6 +373,8 @@ def _research(
     require(
         code == initial_code and code.working_tree_status == "CLEAN", "RESEARCH_REVISION_CHANGED"
     )
+    if experiment is None:
+        experiment = code
     source = dict(
         admission=digest_v1(packet),
         run=b["run"],
@@ -336,7 +397,7 @@ def _research(
         core_observation=core_ref,
         scheduled_spread=spread,
         input_digest=inputs,
-        code_sha=code.git_sha,
+        code_sha=experiment.git_sha,
         forward_test=forward,
         research_config=digest_v1(config),
         market_start=market_start,
@@ -346,7 +407,36 @@ def _research(
         gap_returns=[r["gap"] for r in history if r["gap"]],
         authority="NONE",
     )
+    if experiment != code:
+        require(
+            scheduled_session
+            and (
+                digest_v1(prior) == digest_v1(job)
+                if prior is not None
+                else read_v1(review._regular(work / "experiment-origin.json"))
+                == dict(
+                    experiment=experiment.git_sha,
+                    admission=digest_v1(packet),
+                    run=run.identity(),
+                    authority="NONE",
+                )
+            ),
+            "RESEARCH_RESUME_CHANGED",
+        )
     publish_v1(job_path, job)
+    if experiment != code:
+        # Keep the actual reader revision outside the original identity.
+        resume = work / "resumptions" / (code.git_sha + ".json")
+        require(resume.resolve() == resume, "RESEARCH_RESUME_PATH")
+        publish_v1(
+            resume,
+            dict(
+                job=digest_v1(job),
+                experiment=experiment.git_sha,
+                executor=code.git_sha,
+                authority="NONE",
+            ),
+        )
     completed = work / "completed" / (key + ".json")
     if not completed.exists():
         options = {}
@@ -366,7 +456,7 @@ def _research(
                 request=profile,
                 bars=bars,
                 cfg=config["engine"],
-                code=code,
+                code=experiment,
                 campaign_history=units,
                 **options,
             )
@@ -458,10 +548,14 @@ def _research(
 
     decision = research_decision(work, chain, timing)
     publish_v1(work / "chain.json", chain)
-    from src.experiments.scheduled_candidate_shadow_v1 import finish_if_due
+    from src.experiments.scheduled_candidate_shadow_v1 import advance
 
     if scheduled_session:
-        finish_if_due(work, chain)
+        followup = advance(work, chain, **(shadow_event or {}))
+        if followup is not None:
+            decision["candidate_shadow"] = followup
+    else:
+        require(shadow_event is None, "SHADOW_HISTORICAL")
     return dict(
         status="RESEARCH_VERIFIED",
         research_decision=decision,

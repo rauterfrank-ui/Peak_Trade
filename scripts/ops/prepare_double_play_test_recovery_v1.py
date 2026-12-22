@@ -47,6 +47,8 @@ I87_ECONOMICS = "5083137c3d13cf7c1d6a090db5ed20b4dc64a0e3d0bde04457611e4daa27c82
 I89_ECONOMICS = "f93f35f02d9d4204dd366f98da00bbbf6df0f410e2b66532ae884ed6159c8fef"
 I91_ECONOMICS = "3a14855186ec3e49eff2e7b2875045d2e0de8b0d78b200ff24bd994b86cc4913"
 I93_ECONOMICS = "e4a88b26f0d7ed9aae5268bcabe8ef5ec44f3e51fa111b54efe1310e00ae98f7"
+# 70be897cc wraps study_compute and study_readback in replay_point.
+RESUMABLE_ECONOMICS = "d215af604b35560525c5a449d725264a3c32695223ea6d4c26a589437cea9065"
 I87_FUNDING = {
     "src/ops/bounded_peaktrade_system_composition_v1/paper_funding_source_v1.py": {
         "historical": "22ec141789ec043515f2ae9b82e2aecff18ba0cdc0fe47f51bb9619d0e734f0b",
@@ -90,6 +92,7 @@ def _plan_sources():
             (forecast_loop.I62_ACCOUNTING, I89_ECONOMICS),
             (forecast_loop.I62_ACCOUNTING, I91_ECONOMICS),
             (forecast_loop.I62_ACCOUNTING, I93_ECONOMICS),
+            (forecast_loop.I62_ACCOUNTING, RESUMABLE_ECONOMICS),
         ),
         "PLAN_SOURCE",
     )
@@ -303,7 +306,7 @@ def prepare(root):
 
 
 def verify_reference(packet, replay):
-    """Bind the I25 portfolio, I33 reader and plan sources through I93 to their exact revisions."""
+    """Bind the I25 portfolio, I33 reader and plan sources including the resumable study to their exact revisions."""
     require(set(packet) == {"body", "sha256"}, "PACKET")
     anchor = packet["sha256"]
     body = read(packet, anchor)
@@ -329,7 +332,16 @@ def verify_reference(packet, replay):
             current = forecast_loop.paper_source(ROOT)
             require(
                 (current == forecast_loop.I87_PAPER)
-                == (economics in (I87_ECONOMICS, I89_ECONOMICS, I91_ECONOMICS, I93_ECONOMICS)),
+                == (
+                    economics
+                    in (
+                        I87_ECONOMICS,
+                        I89_ECONOMICS,
+                        I91_ECONOMICS,
+                        I93_ECONOMICS,
+                        RESUMABLE_ECONOMICS,
+                    )
+                ),
                 "PAPER_SOURCE",
             )
             if accounting == forecast_loop.I62_ACCOUNTING:
@@ -347,9 +359,16 @@ def verify_reference(packet, replay):
                 I89_ECONOMICS,
                 I91_ECONOMICS,
                 I93_ECONOMICS,
+                RESUMABLE_ECONOMICS,
             ):
                 inputs = dict(I70_DEV)
-                if economics in (I87_ECONOMICS, I89_ECONOMICS, I91_ECONOMICS, I93_ECONOMICS):
+                if economics in (
+                    I87_ECONOMICS,
+                    I89_ECONOMICS,
+                    I91_ECONOMICS,
+                    I93_ECONOMICS,
+                    RESUMABLE_ECONOMICS,
+                ):
                     inputs.update(I87_FUNDING)
                 for name, pair in inputs.items():
                     path = ROOT / name

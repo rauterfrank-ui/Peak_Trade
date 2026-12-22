@@ -1951,3 +1951,96 @@ def test_ddo_insertion_after_final_scan(tmp_path, monkeypatch, folder):
         changed = turn.watch_files(files, stack, turn.source_directories(files, tmp_path))
         monkeypatch.setattr(turn, "check_ddo_results", insert)
         assert changed()
+
+
+def test_witnessed_economic_effect_reaches_research_poll(tmp_path, monkeypatch):
+    s = _witnessed_series(tmp_path, monkeypatch)
+    _, run, poll, _, _, done = _paper_poll(s, tmp_path, monkeypatch)
+    row = poll()["double_play_study"]["turn_decision"]
+    feedback = row["economic_feedback"]
+    assert done == {run.id}
+    assert feedback["chosen"] == "CLOSE" and feedback["without_latest"] == "TURN"
+    assert D(feedback["candidate_minus_baseline"]) == -D(row["outcome"]["turn_minus_exit"]) < 0
+    assert feedback["latest_sample_effect"] == feedback["candidate_minus_baseline"]
+    assert feedback["next_step"] == "INVESTIGATE_NET_DETERIORATION"
+    assert not feedback["training_allowed"] and feedback["independent_improvement"] is None
+    saved = study.bridge._read(s.store / run.session(5) / study.COMPARISON)
+    assert (
+        saved.pop("economic_feedback") == feedback
+        and study.digest_v1(saved) == feedback["comparison"]
+    )
+    assert s.call(5)["economic_feedback"] == feedback
+
+
+@pytest.mark.parametrize(
+    "outcome,omitted,expected",
+    [
+        ("FUNDING_UNRESOLVED", "TURN", "REVIEW_MEASUREMENT"),
+        ("MEASURED", None, "REQUIRE_INDEPENDENT_REPLICATION"),
+        ("MEASURED", "CLOSE", "REQUIRE_INDEPENDENT_REPLICATION"),
+    ],
+)
+def test_economic_effect_does_not_invent_a_missing_arm(outcome, omitted, expected):
+    row = dict(
+        status="CONSUMED",
+        currency="USD",
+        comparison=dict(
+            full=dict(candidate="CLOSE", baseline="TURN"), without_latest=dict(candidate=omitted)
+        ),
+        outcome=dict(
+            status=outcome, turn_minus_exit="-2.5", known_at=120, crossed_protection_distance=False
+        ),
+    )
+    result = study._economic_feedback(dict(result=row))
+    assert result["next_step"] == expected
+    if outcome != "MEASURED":
+        assert result["candidate_minus_baseline"] is result["latest_sample_effect"] is None
+    else:
+        assert result["candidate_minus_baseline"] == "2.5"
+        assert (
+            result["latest_sample_effect"] is None
+            if omitted is None
+            else D(result["latest_sample_effect"]) == 0
+        )
+        row["outcome"]["crossed_protection_distance"] = True
+        assert study._economic_feedback(dict(result=row))["next_step"] == "REVIEW_PROTECTION_PATH"
+
+
+def test_replay_old_comparison_derives_without_backfill(tmp_path, monkeypatch):
+    s = _witnessed_series(tmp_path, monkeypatch)
+    with monkeypatch.context() as mp:
+        prepare = study._prepare_decision
+
+        def legacy(*args):
+            body, decision, *rest = prepare(*args)
+            body.pop("economic_feedback")
+            decision.pop("economic_feedback")
+            return body, decision, *rest
+
+        mp.setattr(study, "_prepare_decision", legacy)
+        s.call(5)
+    path = s.store / "scheduled-5-s5" / study.COMPARISON
+    before = path.read_bytes()
+    restored = s.call(5)["economic_feedback"]["diagnostic"]
+    assert path.read_bytes() == before
+    assert restored["changed"] and restored["development"] == "scheduled-2-s2"
+    assert D(restored["error_reduction"]) < 0
+    assert set(restored["sensitivity"]) == {"30", "60", "180"}
+    assert restored["sensitivity"]["180"]["candidate_minus_baseline"] is None
+    assert D(restored["sensitivity"]["60"]["candidate_minus_baseline"]) < 0
+
+
+def test_same_witness_opposite_payoff_does_not_change_frozen_model(tmp_path, monkeypatch):
+    s = _witnessed_series(tmp_path, monkeypatch)
+    model = s.store / "scheduled-2-s2" / study.turn.MODEL
+    before = model.read_bytes()
+    points = s.captures[5][0]
+    old = points[-1]
+    points[-1] = replace(
+        point(old.stamp, 115, episode=old.episode, old=-1, target=1), deadline=old.deadline
+    )
+    feedback = s.call(5)["economic_feedback"]
+    assert feedback["chosen"] == "CLOSE" and feedback["without_latest"] == "TURN"
+    assert D(feedback["latest_sample_effect"]) > 0
+    assert feedback["next_step"] == "REQUIRE_INDEPENDENT_REPLICATION"
+    assert feedback["diagnostic"]["sensitivity"] is None and model.read_bytes() == before
