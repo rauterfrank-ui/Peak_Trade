@@ -245,6 +245,41 @@ def test_market_uses_semantics_not_just_fresh_digests(poll):
         probe("book", lambda rows: rows[0].update(asks=[]))
 
 
+def test_rollover_requires_original_finalized_pair(poll, local):  # noqa: F811
+    from datetime import datetime, timedelta
+
+    x, old, packet, first, _ = poll
+    prev = sources.ranked.observe(x, old.name, first, None)
+    cid = "7" * 32
+    receipts, _, now = owner.snapshot(local, label=cid, age=0.2)
+    for name, row in receipts.items():
+        if name in {"book", "mark", "ticker", "index", "usdc-index", "open-interest", "funding"}:
+            row = owner.change(row, ts=str(int(row.payload["data"][0]["ts"]) + 60000))
+        later = datetime.fromisoformat(row.acquired_at_utc) + timedelta(seconds=60)
+        receipts[name] = replace(row, acquired_at_utc=later.isoformat())
+    bodies = {k: json.dumps(r.payload).encode() for k, r in receipts.items()}
+    save(x / "public" / cid, (receipts, bodies))
+    second = owner.bind_zkp_paper_market_v1(
+        receipts,
+        policy=local.policy,
+        observed_unix=now + 60,
+        slot=local.slot,
+        original_bodies=bodies,
+        previous_market=first,
+    )
+    with pytest.raises(ValueError, match="CANDLE_PARENT"):
+        sources.ranked.observe(x, cid, second, None)
+    ref = sources.ranked.observe(x, cid, second, prev)
+    assert sources.capture(x.parent, ref)["hashes"] == second.source_hashes
+    (old / "mark-candles.json").unlink()
+    for reader in (
+        lambda: sources.capture(x.parent, ref),
+        lambda: sources._originals(x.parent, x.name, [ref]),
+    ):
+        with pytest.raises((ValueError, FileNotFoundError)):
+            reader()
+
+
 def test_multiple_identical_gets_keep_distinct_origins(local, monkeypatch):  # noqa: F811
     x, _ = fixture.prepare(local, monkeypatch, False)
     refs = []
@@ -497,6 +532,11 @@ def test_signed_full_market_reconstruction(poll, monkeypatch):
     assert supplier("producer", head, dict(value=sealed(body))) == sealed(body)
     valid = originals.verify(program, directory, task, ctx, body, now)
     assert valid["bodies"] == m.source_hashes
+    extra = folder / "oversized.bin"
+    extra.write_bytes(bytes(program["originals"]["capture_bytes"] + 1))
+    with pytest.raises(ValueError, match="CAPTURE_BYTES"):
+        originals.verify(program, directory, task, ctx, body, now)
+    extra.unlink()
     for changes in (dict(block=1), dict(window={}), dict(slot=4)):
         with pytest.raises(ValueError):
             originals.verify(program, directory, dict(task, **changes), ctx, body, now)
@@ -524,6 +564,29 @@ def test_signed_full_market_reconstruction(poll, monkeypatch):
         originals.verify(program, directory, task, ctx, body, now)
     path.write_bytes(saved)
     assert originals.verify(program, directory, task, ctx, body, now) == valid
+
+
+@pytest.mark.parametrize("sidecar", ["slot5-retry.json", "funding-fallback.json"])
+def test_opening_control_record_is_not_a_partial_market(tmp_path, sidecar):
+    from src.ops.bounded_peaktrade_system_composition_v1.slot5_originals_v2 import retain_once
+
+    root = tmp_path.resolve() / "scheduled-706-s5-entry" / "scheduled-706-s5"
+    for prior_body in (True, False):
+        folder = root / ("opening-market-20261222T12345600000" + str(int(prior_body)) + "Z")
+        folder.mkdir(parents=True)
+        proof = folder / sidecar
+        proof.write_bytes(b'{"authority":"NONE"}')
+        if prior_body:
+            (folder / "funding.json").write_bytes(b"partial")
+            with pytest.raises(ValueError, match="INCOMPLETE"):
+                with retain_once(folder):
+                    pytest.fail("a control record cannot release a partial attempt")
+            assert (folder / "funding.json").read_bytes() == b"partial"
+        else:
+            with retain_once(folder):
+                pass
+            assert (folder / "receipts.json").is_file()
+        assert proof.read_bytes() == b'{"authority":"NONE"}'
 
 
 def test_process_death_cannot_complete_partial_capture(tmp_path):

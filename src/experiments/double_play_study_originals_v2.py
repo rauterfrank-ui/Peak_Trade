@@ -149,6 +149,8 @@ def verify(p, d, task, ctx, body, now):
             frame = data["model"]
             snap = sources.capture(d.receiver, ref)
             require_market(snap, ref, selected)
+            # Enforce the signed budget independently of the observer.
+            check_capacity(d.receiver / ref["session"], p)
             check(
                 len(ctx.get("prefix", [])) < limits(p)["events"]
                 and ref["session"] == row["session"]

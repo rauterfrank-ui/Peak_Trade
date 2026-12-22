@@ -75,9 +75,17 @@ def retain_once(folder):
         if existing:
             old = json.loads(manifest.read_bytes())
             _verify(manifest, canonical_bytes_v1(old))
-        elif any(folder.glob("*.json")):
-            # There is no committed identity for a partial set left by a dead writer.
-            raise ValueError("PAPER5_ORIGINAL_INCOMPLETE")
+        else:
+            # The opening owner records the retry or WS fallback *before*
+            # collection. Neither sidecar is an original response or an
+            # indication that the new attempt already acquired a market.
+            allowed = (
+                {"slot5-retry.json", "funding-fallback.json"}
+                if folder.name.startswith("opening-market-") and capture_folder(folder)
+                else set()
+            )
+            if any(p.name not in allowed for p in folder.glob("*.json")):
+                raise ValueError("PAPER5_ORIGINAL_INCOMPLETE")
         records = {}
         lock = Lock()
 

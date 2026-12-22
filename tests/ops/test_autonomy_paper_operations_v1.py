@@ -664,6 +664,9 @@ def test_registered_campaign_cold_reviewer_through_paper(tmp_path, monkeypatch, 
         plan.write_text(json.dumps(altered))
         with pytest.raises(ValueError, match="ORIGINAL"):
             series.campaign.snapshot()
+        plan.write_bytes(b'{"source_hashes":{},' + original.lstrip()[1:])
+        with pytest.raises(ValueError, match="DUPLICATE"):
+            series.campaign.snapshot()
         plan.write_bytes(original)
         token = next((series.d.owner / "witnesses").glob("*.json"))
         saved = token.read_bytes()

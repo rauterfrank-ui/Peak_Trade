@@ -1974,7 +1974,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "4aa6228e499e10dd29462510207f5d699c9e71e312784f5a3f35d93dd55db91f"
+      "sha256": "8a1fbe69427e97f358c59c95c8ef1d7222b87bd0d0ba6fb8de4cb1381c127943"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -4394,12 +4394,12 @@
     {
       "path": "src/experiments/double_play_study_originals_v2.py",
       "before_sha256": null,
-      "sha256": "6c1dae000fcfb4f0e8ee230c0fe0722a9f28c79746d66ebd0db45d89ffb57438"
+      "sha256": "670ce4cae03b23addb4367d0c1f33c81bec5465bc48923cc47e7ece262361d51"
     },
     {
       "path": "src/experiments/double_play_study_paper_v1.py",
       "before_sha256": null,
-      "sha256": "b05ebe653d9f585926f0b0024ab2236639f308d22bbe331aef25398465e2b178"
+      "sha256": "3cb167681e048f7680069eb04ec3fc16c50e2036fa1fafa877fb0e37ab563a7c"
     },
     {
       "path": "src/experiments/double_play_study_peer_v1.py",
@@ -5419,7 +5419,7 @@
     {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/slot5_originals_v2.py",
       "before_sha256": null,
-      "sha256": "4ba8989b51d99bf28312fb3ce2ab05bfa63dfb7ede1f37061d3a3efaea3dc7f1"
+      "sha256": "1916d98fd4880f998a75397aba89b58fb8939e45994fb981d90c833c2b9f7bd9"
     },
     {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/slot5_paper_capital_v1.py",
@@ -8829,7 +8829,7 @@
     {
       "path": "tests/ops/test_autonomy_paper_operations_v1.py",
       "before_sha256": null,
-      "sha256": "d21420e7821d83a355c6f96001a9b5076104694751285ce38838a31537aba282"
+      "sha256": "2b4395f46cdc6fb6b1533e6965861064fe3b10b1df686abdb893aa6b12a7cb9d"
     },
     {
       "path": "tests/ops/test_aws_export_smoke_contract.py",
@@ -9719,7 +9719,7 @@
     {
       "path": "tests/ops/test_double_play_study_originals_v2.py",
       "before_sha256": null,
-      "sha256": "2b0af3be5198e50c37ecae55527a5dd455a9d2322abc9b12a6a98f29bbd47016"
+      "sha256": "18de5464bc835a7fc667464c1fb608956d0696d5212cac8f8f6a806153d9012f"
     },
     {
       "path": "tests/ops/test_double_play_study_paper_v1.py",
