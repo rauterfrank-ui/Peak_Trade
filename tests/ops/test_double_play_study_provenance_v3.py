@@ -393,6 +393,41 @@ with reader(folder) as db:
     )
 
 
+def test_process_lost_after_measurement_publication(tmp_path):
+    root = Path(__file__).resolve().parents[2]
+    receiver = tmp_path.resolve() / "receiver"
+    receiver.mkdir()
+    directory, sign = authorities(receiver)
+    p = strict()
+    task = dict(block=0, slot=4, window=dict(data=digest("window")))
+    key = v.locator(p, task, "basis", None)
+    body = dict(known_ns=13, group=digest("group"))
+    packet = directory.wrap("measurements", key, dict(body, published_ns=14), sign("assessor"))
+    script = """
+import os,sys,json
+from pathlib import Path
+from src.experiments.double_play_study_peer_v1 import publish
+publish(Path(sys.argv[1]),sys.argv[2],json.load(sys.stdin))
+os._exit(37)
+"""
+    proc = subprocess.run(
+        [str(root / "scripts/pt"), "-B", "-c", script, directory.owner / "measurements", key],
+        cwd=root,
+        input=v.encode(packet),
+        timeout=45,
+    )
+    assert proc.returncode == 37
+
+    def unavailable(_):
+        pytest.fail("No signature may be repeated after a lost acknowledgement")
+
+    assert v.supply(directory, p, task, "basis", None, body, unavailable) == dict(
+        body, published_ns=14
+    )
+    with pytest.raises(ValueError, match="CONFLICT"):
+        v.supply(directory, p, task, "basis", None, dict(body, known_ns=12), unavailable)
+
+
 def mark(ts, val="101", symbol="TEST"):
     text = json.dumps(dict(code="0", data=[dict(instId=symbol, ts=str(ts // 10**6), markPx=val)]))
     return dict(
@@ -509,7 +544,9 @@ def capture_exit(root, cfg, sec, ref_mark="98"):
         cycle_id=src["cycle_id"],
         durable_ok=True,
         unpersisted_record_count=0,
-        record_ids=[r["record_id"] for r in records],
+        # The real host lists decision events only. Observation and input
+        # siblings refer to the decision by decision_event_ref in the ledger.
+        record_ids=[r["record_id"] for r in records if r["schema_name"] == "decision_event"],
     )
     cycle = dict(
         session_id=cfg["session_id"],
@@ -786,6 +823,8 @@ def test_shadow_commit_from_ranked_host_and_ddo(env, approved, monkeypatch):  # 
     source = dict(observation=observation, known_ns=(t + 21) * NS)
     v.supply(d, p, task, "decision", session, source, sign("assessor"))
     message = supply("shadow", ack["head"], query)
+    assert message is not None
+    assert message == originale.Archive(c)("shadow", ack["head"], query)
     data = message["body"]["data"]
     record = shadow.record(o, data["prediction"], s, data["observation"]["body"])
     assert record["body"]["decision"] == ref and record["body"]["target_ns"] == (t + 82) * NS
@@ -834,5 +873,16 @@ def test_shadow_commit_from_ranked_host_and_ddo(env, approved, monkeypatch):  # 
     with reader(repo) as db, pytest.raises(ValueError, match="DECISION"):
         originals.audit(db, p, d)
     target.write_bytes(initial)
+    ledger = evidence / "ddo_ledger_v0.jsonl"
+    saved_ledger = ledger.read_bytes()
+    rows = [json.loads(line) for line in saved_ledger.splitlines()]
+    obs = next(
+        r for r in rows if r["payload"]["schema_name"] == "double_play_entry_exit_observation"
+    )
+    obs["payload"]["decision_event_ref"] = "ddo.dec:" + "0" * 24
+    ledger.write_bytes(v.encode(obs) + b"\n" + saved_ledger)
+    with reader(repo) as db, pytest.raises(ValueError, match="FIRST_EXIT"):
+        originals.audit(db, p, d)
+    ledger.write_bytes(saved_ledger)
     with reader(repo) as db:
         assert originals.audit(db, p, d) == state["original_chain"]

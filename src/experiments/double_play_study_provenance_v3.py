@@ -381,6 +381,8 @@ def capture(evidence, ref, limit, session):
             continue
         check(
             cycle["session_id"] == session
+            and isinstance(binding["record_ids"], list)
+            and len(binding["record_ids"]) == len(set(binding["record_ids"]))
             and binding["durable_ok"] is True
             and binding["unpersisted_record_count"] == 0
             and cycle["canonical_market_context_typed_estimate_present"] is True,
@@ -401,7 +403,16 @@ def capture(evidence, ref, limit, session):
             and (row.get("producer_canonical_payload") or {}).get("decision_outcome") == "exit"
         ):
             check(row["decision_event_ref"] == ref, "FIRST_EXIT")
-        if key in binding["record_ids"] and (key == ref or row.get("decision_event_ref") == ref):
+        # A cycle lists the decision itself. Its observation and input
+        # records live in the ledger and point back to that decision.
+        if key == ref or (
+            row.get("decision_event_ref") == ref
+            and row["schema_name"]
+            in (
+                "double_play_entry_exit_observation",
+                "double_play_entry_exit_policy_input_evidence",
+            )
+        ):
             check(
                 key not in rows
                 and row["cycle_id"] == binding["cycle_id"]
