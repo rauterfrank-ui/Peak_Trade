@@ -296,14 +296,18 @@ def before_start(queue, run, upstream):
     )
     row = c.schedule[2 * tick["block"] + tick["slot"] - 4]
     from scripts.ops.autonomy_control_v1 import deckung
+    from scripts.ops.scheduled_test_slots_v1.__main__ import github
 
-    deckung.inspect(c, time.time_ns())
-    # Check after potentially blocking journal reads and checkpoint validation.
+    coverage = deckung.inspect(c, time.time_ns(), include_all=True)
     deadline = queue.deadline(run)
+    # The checkpoint and journal reads can block. Never transfer approval to a new head.
+    require(github("branches/main")["commit"]["sha"] == upstream, "STUDY_MAIN_CHANGED")
+    # The remote read can itself outlast a grant, checkpoint or start window.
     _unchanged(approved, until)
     now = time.time_ns()
     require(
-        tick["at_ns"] <= now <= row["start_by_ns"]
+        now < min(item["expires_ns"] for item in coverage.values())
+        and tick["at_ns"] <= now <= row["start_by_ns"]
         and row["first_ns"] <= tick["mark_ns"] <= row["last_ns"]
         and (tick["mark_ns"] - row["first_ns"]) % (RECEIVER_MAX_AGE_S * NS) == 0
         and now < deadline * NS

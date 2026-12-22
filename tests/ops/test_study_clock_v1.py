@@ -436,6 +436,109 @@ def test_withdrawal_during_last_checkpoint_read(local_series, monkeypatch):
     assert x.q.job(run, 4)["state"] == "QUEUED"
 
 
+@pytest.mark.parametrize(
+    "change,reason",
+    [
+        ("stable", None),
+        ("during_checkpoint", "STUDY_MAIN_CHANGED"),
+        ("from_original", "STUDY_MAIN_CHANGED"),
+        ("unreachable", "TimeoutExpired"),
+        ("withdraw", "STUDY_CLOCK_CHANGED"),
+        ("pause", "STUDY_CLOCK_CHANGED"),
+        ("grant_expiry", "STUDY_CLOCK_CHANGED"),
+        ("window_expiry", "STUDY_TICK_EXPIRED"),
+        ("checkpoint_expiry", "STUDY_TICK_EXPIRED"),
+    ],
+)
+def test_host_rechecks_main_after_checkpoint(
+    local_series,
+    enrolled,
+    monkeypatch,
+    change,
+    reason,  # noqa: F811
+):
+    """The host must keep the original preparation when final approval is uncertain."""
+    import subprocess
+    from scripts.ops.autonomy_control_v1 import deckung
+
+    x = local_series
+    run = issue(x)
+    if change != "from_original":
+        approval = grant(x, "b" * 40)
+    if change == "checkpoint_expiry":
+        s = enrolled[0]
+        ctl.dump(
+            x.cp,
+            s.d.wrap(
+                "checkpoints",
+                s.key,
+                dict(
+                    study=s.key, digest=s.latest, at_ns=295 * NS, expires_ns=(run.created + 1) * NS
+                ),
+                s.sign("assessor"),
+            ),
+        )
+
+    inspected = False
+    original = deckung.inspect
+
+    def inspect(*args, **kwargs):
+        nonlocal inspected
+        result = original(*args, **kwargs)
+        inspected = True
+        if change in ("during_checkpoint", "from_original"):
+            x.remote["sha"] = "c" * 40
+        return result
+
+    def github(path):
+        assert path == "branches/main"
+        if inspected:
+            if change == "unreachable":
+                raise subprocess.TimeoutExpired("gh", 30)
+            if change == "withdraw":
+                x.plan.pop("research_continuations")
+                ctl.dump(x.gate, x.plan)
+            if change == "pause":
+                ctl.dump(ctl.receiver / "PAUSE", {})
+            if change == "grant_expiry":
+                x.timer[0] = approval["expires"]
+            if change == "window_expiry":
+                x.timer[0] = x.c.schedule[0]["start_by_ns"] // NS + 1
+            if change == "checkpoint_expiry":
+                x.timer[0] = run.created + 1
+        return {"commit": dict(x.remote)}
+
+    # Only the local decision, transition and journal are under test. Never start a worker.
+    folder = x.q.root.parent / "fixture-sources"
+    folder.mkdir()
+    owner = host.Host(folder, folder, folder, "test", "simulation")
+    cfg = dict(session_id=run.session(4), native_instrument_id=x.c.p["request"]["instrument"])
+    calls = []
+    monkeypatch.setattr(deckung, "inspect", inspect)
+    monkeypatch.setattr(poll, "github", github)
+    monkeypatch.setattr(host, "preflight", lambda: None)
+    monkeypatch.setattr(host, "selection", lambda *a: cfg)
+    monkeypatch.setattr(host, "_forecast", lambda *a: {})
+    monkeypatch.setattr(host, "_observe_preflight", lambda *a: {})
+    monkeypatch.setattr(host, "prepare", lambda *a, **k: (["fixture"], "0" * 64))
+    monkeypatch.setattr(studien, "prepared", lambda *a, recheck: recheck())
+    monkeypatch.setattr(host, "call_starter", lambda slot, *a: calls.append(slot))
+    monkeypatch.setattr(host, "read_completion", lambda *a: "SIMULATED")
+    state = host.drive(x.q, run, 4, owner)
+    assert inspected
+    job = x.q.job(run, 4)
+    if reason is None:
+        assert calls == [4] and state == job["state"] == "RETURNED"
+    else:
+        assert calls == []
+        assert state == job["state"] == "PREPARING" and job["reason"] == reason
+        with x.q.transaction() as db:
+            assert not db.execute(
+                "SELECT 1 FROM events WHERE run=? AND state='STARTING'", (run.id,)
+            ).fetchone()
+        assert studien.reservation(x.q, run)["identity"] == run.identity()
+
+
 @pytest.mark.parametrize("returncode", [1, 128])
 def test_unproven_descent_never_blocks_gap(local_series, monkeypatch, returncode):
     import subprocess

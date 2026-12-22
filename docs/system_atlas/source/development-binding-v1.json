@@ -2469,7 +2469,7 @@
     {
       "path": "scripts/ops/autonomy_control_v1/README.md",
       "before_sha256": null,
-      "sha256": "f628a8bb1cb453f740c86d76b2569d4fb6279d25db5d57c883ae304de6a1e359"
+      "sha256": "2f702bf262fb9c740873f8536bb473477f4a2ff0b068babf2d007d464962e66d"
     },
     {
       "path": "scripts/ops/autonomy_control_v1/aufsicht.py",
@@ -2484,7 +2484,7 @@
     {
       "path": "scripts/ops/autonomy_control_v1/deckung.py",
       "before_sha256": null,
-      "sha256": "2d432506e0e9fc25daeff03878b1c567a68ccfc819c8fa2e8f8677add9577864"
+      "sha256": "c60e28ab31b309d5fc301ba3c62c2b90f4c789d70785b2dcc8635cf137fb9b7e"
     },
     {
       "path": "scripts/ops/autonomy_control_v1/folge.py",
@@ -2494,7 +2494,7 @@
     {
       "path": "scripts/ops/autonomy_control_v1/forschungszeit.py",
       "before_sha256": null,
-      "sha256": "d4434d4f654cd5a2ad9091467e190f0e088122f4ef006abf9d2aa5dce57398d6"
+      "sha256": "276a4b97a864c37579f6b1e6299b659f1e8da9b569dc68d64ce4dfa4b6687663"
     },
     {
       "path": "scripts/ops/autonomy_control_v1/lieferkontrolle.py",
@@ -10849,7 +10849,7 @@
     {
       "path": "tests/ops/test_study_clock_v1.py",
       "before_sha256": null,
-      "sha256": "6d16d93849a1f2be4f438c4409030cb460aca157612fd6c80b162fbed4ba0ac2"
+      "sha256": "62f36fe5b31ad1eebd5a365c5e4e5d1ecce36a4107af1383a91be0a0720d6729"
     },
     {
       "path": "tests/ops/test_system_atlas_impact_v1.py",
