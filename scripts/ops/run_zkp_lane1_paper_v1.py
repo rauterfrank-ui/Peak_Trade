@@ -855,6 +855,10 @@ def _drive_window(
                     time(),
                 )
             result_path = root / "initial-result.json" if folder is None else folder / "result.json"
+            if research is not None and result["status"] == "WAIT":
+                # A WAIT has no booking plan. Preserve its actual market inputs
+                # in the observed Paper 5 result before acknowledging HOLD or END.
+                result = dict(result, source_hashes=market.source_hashes)
             immutable_json_v1(result_path, result)
             if research is not None:
                 research.after(result_path)

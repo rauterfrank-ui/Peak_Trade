@@ -181,7 +181,7 @@ class SignedSeries(study.Series):
         self.frame = dict(e, parents=data.get("parents"))
         self.market(ref)
         decision = e["decision"]
-        result = dict(status="WAIT", decision_id=decision)
+        result = dict(status="WAIT", decision_id=decision, source_hashes=self.snap["hashes"])
         if e["kind"] != "HOLD":
             self.adapter.before(e["kind"], decision, e["target"])
             assert not self.adapter.failure, self.adapter.failure
@@ -269,7 +269,7 @@ def complete(s, monkeypatch, proof):
     ref = data["archive"][-1]
     s.market(ref)
     path = paper._path(s.d.receiver, ref)
-    study.put(path, dict(status="WAIT", decision_id="FINAL_HOLD"))
+    study.put(path, dict(status="WAIT", decision_id="FINAL_HOLD", source_hashes=s.snap["hashes"]))
     s.adapter.after(path)
     run.clock[0] = 484
     s.adapter.finish()
@@ -335,14 +335,17 @@ def test_real_driver_ordering(tmp_path, monkeypatch, capsys):
         def begin(self, *args):
             trace.append("BEGIN")
 
-        def market(self, *args):
-            pass
+        def market(self, capture, market):
+            self.hashes = dict(market.source_hashes)
 
         def before(self, kind, decision, target):
             trace.append((kind, decision))
 
         def after(self, path):
             result = json.loads(path.read_bytes())
+            if result["status"] == "WAIT":
+                assert "funding" in self.hashes and result["source_hashes"] == self.hashes
+                trace.append("WAIT")
             if result["status"] in ("FIRST_FILL_BOOKED", "NET_REVERSAL_BOOKED"):
                 trace.append((result["status"], result["decision_id"]))
 
@@ -353,6 +356,7 @@ def test_real_driver_ordering(tmp_path, monkeypatch, capsys):
         real.test_independent_slot5_booking_funding_resume_reversal(
             tmp_path, monkeypatch, capsys, 1, False, False, False
         )
+    assert "WAIT" in trace
     for k, booking in (("OPEN", "FIRST_FILL_BOOKED"), ("EXIT", "NET_REVERSAL_BOOKED")):
         i = next(i for i, v in enumerate(trace) if v[0] == booking)
         assert trace[i - 1] == (k, trace[i][1])
@@ -447,7 +451,11 @@ def test_account_evidence_changed_before_independent_read(tmp_path, monkeypatch,
             study.put(path, row)
     run.clock[0] = 481
     s.frame = data["tape"]["body"]["events"][-1]
-    s.market(data["archive"][-1])
+    ref = data["archive"][-1]
+    s.market(ref)
+    path = paper._path(s.d.receiver, ref)
+    study.put(path, dict(status="WAIT", decision_id="FINAL_HOLD", source_hashes=s.snap["hashes"]))
+    s.adapter.after(path)
     run.clock[0] = 484
     s.adapter.finish()
     assert s.adapter.failure

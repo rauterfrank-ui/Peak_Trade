@@ -28,6 +28,13 @@ def check(ok, code):
 def _check_choice(result, snapshot):
     """An observed packet is not proof of use. Compare the independent Paper result."""
     check(result.get("status") not in ("BLOCKED", "REVERSAL_BLOCKED"), "BLOCKED")
+    if result.get("status") == "WAIT":
+        hashes = result.get("source_hashes")
+        check(
+            isinstance(hashes, dict)
+            and all(hashes.get(k) == v for k, v in snapshot["hashes"].items()),
+            "WAIT_SOURCES",
+        )
     if snapshot["initial_digest"] is not None:
         from src.ops.bounded_peaktrade_system_composition_v1.slot5_paper_opening_v1 import RESULT
 
@@ -171,18 +178,15 @@ def reconcile(receiver, ctx):
     for e, ref, w in zip(events, refs, [*witnesses, None], strict=True):
         if e["funding"] is not None:
             receipts.append(_funding(receiver, ref, e["funding"], position, ctx["spec"]))
-        if e["kind"] == "END":
-            terminal = json.loads(sources.raw(_path(receiver, ref)))
-            _check_choice(terminal, sources.capture(receiver, ref))
-            check(terminal["status"] == "WAIT", "TERMINAL")
-            break
         if e["kind"] in ("OPEN", "EXIT"):
             receipts.append(_booking(receiver, ref, e, w, position))
             position = Q(e["target"])
         else:
             result = json.loads(sources.raw(_path(receiver, ref)))
             _check_choice(result, sources.capture(receiver, ref))
-            check(result["status"] == "WAIT" and result["decision_id"] == e["decision"], "HOLD")
+            check(result["status"] == "WAIT", "HOLD")
+            if e["kind"] != "END":
+                check(result["decision_id"] == e["decision"], "HOLD")
             receipts.append(digest(result))
     # Every actual posting in the observation interval must be represented.
     root = receiver / refs[0]["session"]

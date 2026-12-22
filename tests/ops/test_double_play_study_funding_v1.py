@@ -240,6 +240,37 @@ def test_opening_cannot_drop_or_substitute_the_proof(local, monkeypatch):  # noq
     read(root)
 
 
+@pytest.mark.parametrize("kind", ["HOLD", "END"])
+def test_wait_requires_a_positive_market_receipt_on_cold_read(tmp_path, kind):
+    from tests.ops import test_double_play_study_control_v1 as fixture
+
+    receiver = tmp_path.resolve()
+    session = "scheduled-123-s5"
+    refs = []
+    events = []
+    for at, event in [(415, "HOLD"), (416, "END")]:
+        ref = fixture.archive(SimpleNamespace(receiver=receiver), session, at)
+        snap = sources.capture(receiver, ref)
+        result = dict(status="WAIT", decision_id="WAITED", source_hashes=snap["hashes"])
+        fixture.put(paper._path(receiver, ref), result)
+        refs.append(ref)
+        events.append(dict(kind=event, decision="WAITED", funding=None, at=at))
+    ctx = dict(prefix=events, archive=refs, witnesses=[{}, {}])
+    first = paper.reconcile(receiver, ctx)
+    assert paper.reconcile(receiver, ctx) == first
+    path = paper._path(receiver, refs[0 if kind == "HOLD" else 1])
+    original = json.loads(path.read_bytes())
+    for hashes in (None, {}, dict(original["source_hashes"], funding="f" * 64)):
+        changed = dict(original)
+        if hashes is None:
+            del changed["source_hashes"]
+        else:
+            changed["source_hashes"] = hashes
+        fixture.put(path, changed)
+        with pytest.raises(ValueError, match="PAPER5_STUDY_WAIT_SOURCES"):
+            paper.reconcile(receiver, ctx)
+
+
 def test_blocked_or_incomplete_capture_is_never_an_original(tmp_path):
     from tests.ops import test_double_play_study_control_v1 as fixture
 
