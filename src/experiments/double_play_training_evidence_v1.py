@@ -30,6 +30,7 @@ def prepare(episodes, contract, spec, cutoff):
     )
     horizon = registration.protocol(registration.REOPEN)["change"]["outcome"]["primary_seconds"]
     streams = {}
+    examples = {}
     runs = set()
     groups = set()
     start = 0
@@ -71,6 +72,7 @@ def prepare(episodes, contract, spec, cutoff):
         for key, row in trace["rows"].items():
             if row["update"] is None:
                 excluded.append([name, key, row["reads"]["included"]["target"]["window_status"]])
+        by_decision = {v["decision"]: ns(v["observed"]) for v in packets}
         for side, head in trace["heads"].items():
             for sample in trace["versions"][head]["body"]["samples"]:
                 at = ns(sample["known"])
@@ -80,10 +82,21 @@ def prepare(episodes, contract, spec, cutoff):
                     side, online.initial("TURN_MINUS_CLOSE", digest([contract, horizon, side]))
                 )
                 feature = float(sample["features"]["spread_bps"])
+                examples.setdefault(side, []).append(
+                    (
+                        name,
+                        by_decision[sample["decision"]],
+                        at,
+                        feature,
+                        float(sample["net_fraction"]),
+                        digest(sample),
+                    )
+                )
                 streams[side] = online.learn(
                     stream, feature, float(sample["net_fraction"]), at, digest(sample)
                 )
     require(streams, "NO_LABEL")
+    streams = {side: online.tune_development(v, examples[side]) for side, v in streams.items()}
     return sealed(
         dict(
             versions=streams,
@@ -249,6 +262,7 @@ def _scheduled(items, contract, cutoff):
     )
 
     streams = {}
+    examples = {}
     groups = set()
     runs = set()
     previous = 0
@@ -341,6 +355,16 @@ def _scheduled(items, contract, cutoff):
                 state = streams.setdefault(
                     side, online.initial("TURN_MINUS_CLOSE", digest([contract, s, side]))
                 )
+                examples.setdefault(side, []).append(
+                    (
+                        name,
+                        ns(row["observed"]),
+                        ns(sample["known_at"]),
+                        float(row["features"]["spread_bps"]),
+                        float(sample["net_fraction"]),
+                        digest(sample),
+                    )
+                )
                 streams[side] = online.learn(
                     state,
                     float(row["features"]["spread_bps"]),
@@ -356,6 +380,7 @@ def _scheduled(items, contract, cutoff):
             if r["features"]["action"] == "TURN" and k not in used
         )
     require(streams, "NO_LABEL")
+    streams = {side: online.tune_development(v, examples[side]) for side, v in streams.items()}
     return sealed(
         dict(
             versions=streams,

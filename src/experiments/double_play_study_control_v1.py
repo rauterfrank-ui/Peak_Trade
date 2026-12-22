@@ -13,6 +13,7 @@ from src.experiments import double_play_study_review_v1 as review
 from src.experiments.double_play_comparison_lock_v1 import digest, sealed, read, stamp, pin
 
 from src.experiments import double_play_model_selection_v1 as selection
+from src.experiments import double_play_research_v1 as research
 
 VERSION = "double_play_study_control.v1"
 CLOSED = ("DONE", "STOP")
@@ -48,7 +49,7 @@ def calendar(windows, *, shadow_duration, gap, funding, end):
 
 def _setup(program, source, authority, now):
     require(
-        set(program) - {"learning"}
+        set(program) - {"learning", "purpose", "research_parent"}
         == {
             "request",
             "development",
@@ -314,6 +315,26 @@ def _event(ctx, stage, data, source, claim, plan, now):
         )
         ctx["parents"] = parents
         prefix = data["prefix"]
+        # After the candidate has closed, only the baseline is still
+        # active. Preserve the observed reversal and freeze its prediction
+        # without inventing another common exit in the native account.
+        closing = selection.closed_at(ctx)
+        if closing is not None:
+            decision = prefix[-1]["decision"]
+            require(
+                decision not in ctx["captures"] and decision not in ctx.get("continuations", {}),
+                "DUPLICATE_EXIT",
+            )
+            ctx.setdefault("continuations", {})[decision] = sealed(
+                dict(
+                    decision=decision,
+                    captured_ns=now,
+                    prefix=digest(prefix),
+                    after=closing,
+                    choices=dict(baseline="TURN", candidate="PAUSED"),
+                )
+            )
+            return stage
         receipt = effect.capture(
             **_inputs(ctx, source), prefix=prefix, trusted_prefix=digest(prefix)
         )
@@ -416,11 +437,13 @@ def _transition(db, key, program, plan, state, source, authority, feed, now, loo
             measurement=measurement,
         )
         saved = loop._panel_append(db, key, plan, previous["body"]["frozen_ns"], previous, result)
+        action = result["body"]["next_step"]
+        if program.get("purpose") == "DIAGNOSTIC" and action == "REQUIRE_INDEPENDENT_ADJUDICATION":
+            action = "DIAGNOSTIC_COMPLETE"
         if "learning" in program:
             # Keep each reviewed score once, inside its original audit record.
             # Only the fixed final look reads the cohort. No repeated prefix copies.
             models = program["learning"]["models"]
-            action = result["body"]["next_step"]
             if action == "REQUIRE_INDEPENDENT_ADJUDICATION":
                 rows = selection.history(db, key) + [record["comparison"]]
                 state["comparison"] = selection.select(
@@ -438,7 +461,6 @@ def _transition(db, key, program, plan, state, source, authority, feed, now, loo
                         productive_apply_authorized=False,
                     )
                 )
-        action = result["body"]["next_step"]
         state.update(panel=saved["sha256"], action=action)
         if action == "WAIT_FOR_REGISTERED_BLOCK":
             state.update(step="REGISTER", block=i + 1, context={}, registered_ns=now)
@@ -537,6 +559,7 @@ def _build():
         double_play_study_peer_v1,
         double_play_study_paper_v1,
         selection,
+        research,
         selection.training,
         selection.training.online,
         selection.training.attention,
@@ -568,7 +591,7 @@ def _view(program, state, panel, now):
         task=_next(program, panel["body"]["plan"], state, now),
         authenticated=state["trust"] is not None,
         witness_before_ns=state.get("pending") if state["step"] not in CLOSED else None,
-        **({"comparison": state["comparison"]} if "comparison" in state else {}),
+        **{k: state[k] for k in ("comparison", "preflight", "research") if k in state},
         context=state["context"],
         receipt=panel,
         step=state["step"],
@@ -591,6 +614,63 @@ def _resume(db, key, loop):
     return state, panel
 
 
+def _conclusion(db, program, panel, state, record=None):
+    rows = []
+    if "learning" in program:
+        rows = selection.history(db, digest(program))
+        if record and "peer" in record:
+            rows.append(record["record"]["comparison"])
+    return research.conclude(
+        program,
+        panel["body"]["plan"],
+        panel["body"]["result"],
+        rows,
+        state["action"],
+        state.get("comparison"),
+        state["trust"] is not None,
+    )
+
+
+def research_readback(db, program, expected, trust):
+    from src.experiments import double_play_economic_loop_v1 as loop
+
+    state, panel = _resume(db, digest(program), loop)
+    require(
+        trust
+        and state
+        and state["head"] == expected
+        and state["trust"] == trust
+        and state["step"] in CLOSED,
+        "RESEARCH_HEAD",
+    )
+    report = _conclusion(db, program, panel, state)
+    require(state.get("research") == report, "RESEARCH_READBACK")
+    return report, state["at_ns"]
+
+
+def _check_parent(db, program, authority, trust):
+    link = program["research_parent"]
+    old = read(authority.get("programs", link["study"]), link["study"])
+    report, at = research_readback(db, old, link["head"], trust)
+    require(
+        at < program["request"]["issued_ns"] and link == research.parent(old, link["head"], report),
+        "RESEARCH_PARENT",
+    )
+    draft = {k: v for k, v in program.items() if k not in ("learning", "research_parent")}
+    research.reformulate(old, report, draft)
+    require(
+        program.get("purpose", "ECONOMIC") == "ECONOMIC"
+        and (("learning" in program) == ("learning" in old))
+        and (
+            ("predecessor" in program.get("learning", {}))
+            == (report["body"]["disposition"] == "REPLICATE")
+        ),
+        "RESEARCH_FOLLOWUP",
+    )
+    if report["body"]["disposition"] == "REPLICATE":
+        require(program["learning"]["predecessor"]["study"] == link["study"], "RESEARCH_PARENT")
+
+
 def successor(db, program, expected, trust):
     """Verify once during registration, outside the prospective fill deadline."""
     from src.experiments import double_play_economic_loop_v1 as loop
@@ -606,12 +686,17 @@ def successor(db, program, expected, trust):
         and "learning" in program,
         "RESEARCH_HEAD",
     )
-    models = program["learning"]["models"]
-    result = selection.select(
-        panel["body"]["plan"], panel["body"]["result"], selection.history(db, key), models, True
+    # Includes deterministic reconstruction of the selection against the sealed panel.
+    report = _conclusion(db, program, panel, state)
+    require(state.get("research") == report, "RESEARCH_READBACK")
+    require(report["body"]["disposition"] == "REPLICATE", "RESEARCH_CLOSED")
+    require(
+        not db.execute(
+            "SELECT 1 FROM used_v1 WHERE kind='replication' AND value=?", (key,)
+        ).fetchone(),
+        "REPLICATION_USED",
     )
-    require(result == state["comparison"], "RESEARCH_READBACK")
-    return selection.proposal(key, expected, state["at_ns"], result)
+    return selection.proposal(key, expected, state["at_ns"], state["comparison"])
 
 
 def current(root, *, program, trusted):
@@ -654,7 +739,36 @@ def tick(root, expected, *, program, trusted, authority, feed, source=None):
         old = None
         if state is None:
             plan = _setup(p, source, authority, now)
+            preflight = research.preflight(plan, p)
+            if "research_parent" in p:
+                _check_parent(db, p, authority, trust)
+            if "predecessor" in p.get("learning", {}):
+                require(
+                    preflight["body"]["decision"] == "ELIGIBLE_FOR_REVIEW", "REPLICATION_DESIGN"
+                )
+            if preflight["body"]["decision"] == "REPLAN":
+                # No run, family or independent partition is spent on a rejected design.
+                result = criteria.advance(plan, trusted=plan["sha256"])
+                panel = loop._panel_append(db, trusted, plan, now, None, result)
+                state = dict(
+                    build=_build(),
+                    trust=trust,
+                    step="STOP",
+                    registered_ns=now,
+                    block=0,
+                    context={},
+                    panel=panel["sha256"],
+                    action="REPLAN",
+                    preflight=preflight,
+                )
+                state["research"] = _conclusion(db, p, panel, state)
+                state = store.append(
+                    db, trusted, state, dict(program=program, preflight=preflight), now
+                )
+                return _view(p, state, panel, now)
             store.claim(db, trusted, "family", p["family"])
+            if "research_parent" in p:
+                store.claim(db, trusted, "followup", p["research_parent"]["report"])
             if "learning" in p:
                 if "predecessor" in p["learning"]:
                     prior = p["learning"]["predecessor"]
@@ -667,9 +781,13 @@ def tick(root, expected, *, program, trusted, authority, feed, source=None):
                         and predecessor["source"] == p["source"]
                         and predecessor["request"]["risk_policy"] == p["request"]["risk_policy"]
                         and predecessor["request"]["regimes"] == p["request"]["regimes"]
+                        and research.policy_id(predecessor["request"])
+                        == research.policy_id(p["request"])
+                        and research.fresh(predecessor, p)
                         and prior["models"] == p["learning"]["models"]["sha256"],
                         "PREDECESSOR",
                     )
+                    store.claim(db, trusted, "replication", prior["study"])
                 cohort = p["learning"]["models"]["body"]
                 for run in cohort["runs"]:
                     store.reserve(db, "run", run, trusted)
@@ -696,6 +814,7 @@ def tick(root, expected, *, program, trusted, authority, feed, source=None):
                 build=_build(),
                 trust=trust,
                 step="REGISTER",
+                preflight=preflight,
                 registered_ns=now,
                 block=0,
                 context={},
@@ -713,6 +832,7 @@ def tick(root, expected, *, program, trusted, authority, feed, source=None):
             require(now >= state["at_ns"], "CLOCK")
             plan = panel["body"]["plan"]
             old = deepcopy(state)
+            state.pop("preflight", None)
             attempt = {}
 
             def receive(task, context):
@@ -759,6 +879,8 @@ def tick(root, expected, *, program, trusted, authority, feed, source=None):
                 panel = loop._panel_read(db, trusted)
         if trust is not None and state["step"] != "STOP":
             record = dict(record, contract_provenance=authority.provenance)
+        if state["step"] in CLOSED:
+            state["research"] = _conclusion(db, p, panel, state, record)
         state = store.append(
             db,
             trusted,
@@ -776,10 +898,13 @@ def abort(root, key, expected, reason):
     from src.experiments import double_play_economic_loop_v1 as loop
 
     with store.locked(root) as db:
-        state, _ = _resume(db, key, loop)
+        state, panel = _resume(db, key, loop)
         require(state and state["head"] == expected, "STALE")
         if state["step"] not in CLOSED:
             require(state["step"] in ("PAPER_EVENT", "REVIEW"), "ABORT_STAGE")
             record = dict(failed=state["step"], reason=reason)
             _finish(state, "INVALID_" + reason)
+            initial, _ = store.last_message(db, key, 1)
+            p = read(initial["program"], key)
+            state["research"] = _conclusion(db, p, panel, state, record)
             store.append(db, key, state, record, registration.time_ns())

@@ -53,8 +53,10 @@ def initial(kind, scope):
     )
 
 
-def _step(values, gradient):
-    scale = SPEC["rate"] / max(1.0, scalar(hypot(*gradient)) / SPEC["gradient_limit"])
+def _step(values, gradient, rate=None):
+    scale = (SPEC["rate"] if rate is None else rate) / max(
+        1.0, scalar(hypot(*gradient)) / SPEC["gradient_limit"]
+    )
     return [scalar(a - scale * g) for a, g in zip(values, gradient, strict=True)]
 
 
@@ -93,9 +95,9 @@ def gradient(net, x, y):
     return [x * d for d in local] + local + [error * a for a in h] + [error]
 
 
-def _network(net, x, y):
-    n = SPEC["hidden"]
-    a = _step(net["w"] + net["b"] + net["v"] + [net["c"]], gradient(net, x, y))
+def _network(net, x, y, rate=None):
+    n = len(net["w"])
+    a = _step(net["w"] + net["b"] + net["v"] + [net["c"]], gradient(net, x, y), rate)
     return dict(w=a[:n], b=a[n : 2 * n], v=a[2 * n : 3 * n], c=a[-1])
 
 
@@ -140,6 +142,105 @@ def learn(version, feature, target, known_ns, receipt):
             linear=_step(s["linear"], [error, error * x]),
             ols=_moments(s["ols"], x, y, 1.0),
             adaptive=_moments(s["adaptive"], x, y, SPEC["forget"]),
-            network=_network(s["network"], x, y),
+            network=_network(s["network"], x, y, s.get("tuning", {}).get("rate")),
         )
     )
+
+
+def tune_development(version, rows):
+    """Select only the feed-forward component. One row per admitted Slot 2 label.
+
+    Separate whole sessions for fitting, search and confirmation. No study
+    outcome can reach this function from either cohort builder. Pooling
+    across directions, online retuning of a witnessed model and partial
+    episode splits are excluded.
+    """
+    s = read(version, version["sha256"])
+    check(s["kind"] == "TURN_MINUS_CLOSE" and len(rows) == s["count"] and rows, "TUNING")
+    groups = []
+    last = 0
+    boundary = 0
+    replay = initial(s["kind"], s["scope"])
+    sources = set()
+    for run, observed, known, feature, target, receipt in rows:
+        check(
+            stamp(observed)
+            and observed < known
+            and known > last
+            and pin(receipt)
+            and receipt not in sources,
+            "TUNING_ORDER",
+        )
+        if not groups or groups[-1] != run:
+            check(run not in groups and observed > last, "TUNING_SPLIT")
+            boundary = last
+            groups.append(run)
+        check(observed > boundary, "TUNING_SPLIT")
+        sources.add(receipt)
+        replay = learn(replay, feature, target, known, receipt)
+        last = known
+    check(replay == version, "TUNING_HEAD")
+    if len(groups) < 3:
+        return version
+    # Fixed grid. Score realized, normalized TURN vs CLOSE, then absolute
+    # forecasting error. Exact ties retain the unmodified incumbent.
+    default = (SPEC["rate"], SPEC["hidden"], 0)
+    grid = [
+        (rate, width, window)
+        for rate in (default[0], default[0] / 2)
+        for width in (default[1], 4)
+        for window in (0, 1)
+    ]
+
+    def fit(config, sessions):
+        rate, width, window = config
+        use = set(sessions[-window:] if window else sessions)
+        net = initial(s["kind"], s["scope"])["body"]["network"]
+        for field in ("w", "b", "v"):
+            first = (len(net[field]) - width) // 2
+            net[field] = net[field][first : first + width]
+        for run, _, _, feature, target, _ in rows:
+            if run in use:
+                x = tanh(scalar(feature) / SPEC["feature_scale"][s["kind"]])
+                net = _network(net, x, scalar(target) / SPEC["target_scale"], rate)
+        return net
+
+    def score(config, split):
+        net = fit(config, groups[:split])
+        gain = error = 0.0
+        count = 0
+        for run, _, _, feature, target, _ in rows:
+            if run == groups[split]:
+                x = tanh(scalar(feature) / SPEC["feature_scale"][s["kind"]])
+                prediction = scalar(_forward(net, x)[0] * SPEC["target_scale"])
+                gain += target if prediction > 0 else 0
+                error += abs(target - prediction)
+                count += 1
+        return (scalar(gain / count), -scalar(error / count))
+
+    scores = [score(c, -2) for c in grid]
+    best = max(range(len(grid)), key=scores.__getitem__)
+    confirm, control = score(grid[best], -1), score(default, -1)
+    accept = best != 0 and confirm > control and confirm[0] >= control[0]
+    chosen = grid[best] if accept else default
+    net = fit(chosen, groups) if accept else s["network"]
+    tuning = dict(
+        rate=chosen[0],
+        hidden=chosen[1],
+        sessions=chosen[2] or len(groups),
+        source=digest(rows),
+        parent=version["sha256"],
+        selection=groups[-2],
+        confirmation=groups[-1],
+        search=[
+            dict(config=list(c), gain=g, mae=-e) for c, (g, e) in zip(grid, scores, strict=True)
+        ],
+        candidate=best,
+        confirmed_gain=confirm[0],
+        control_gain=control[0],
+        confirmed_mae=-confirm[1],
+        control_mae=-control[1],
+        status="REFIT" if accept else "RETAIN",
+        authority="NONE",
+    )
+    return sealed(dict(s, network=net, tuning=tuning))

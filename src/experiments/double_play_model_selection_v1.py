@@ -9,13 +9,28 @@ from src.experiments.double_play_online_learning_v1 import METHODS
 require = training.require
 
 
+def closed_at(ctx):
+    endings = [
+        v["body"]["decision"]
+        for v in ctx["captures"].values()
+        if v["body"]["choices"]["candidate"] == "CLOSE"
+    ]
+    require(len(endings) <= 1, "CLOSE_PATH")
+    return endings[0] if endings else None
+
+
+def receipt(ctx, key):
+    packet = ctx["captures"].get(key) or ctx["continuations"][key]
+    return packet["body"]
+
+
 def capture(p, ctx, event):
-    receipt = ctx["captures"][event["decision"]]["body"]
+    frozen = receipt(ctx, event["decision"])
     cohort = p["learning"]
     # On a cold review only the witnessed prefix up to this EXIT is admissible.
     prefix = ctx["tape"]["body"]["events"] if "tape" in ctx else ctx.get("prefix")
     prediction = training.forecast(
-        cohort["models"], event, ctx["regime"], receipt["captured_ns"], prefix=prefix
+        cohort["models"], event, ctx["regime"], frozen["captured_ns"], prefix=prefix
     )
     prior = cohort.get("predecessor")
     if prior:
@@ -56,58 +71,107 @@ def proposal(study, head, at, result):
     )
 
 
+def _follow(actions):
+    """Each method must describe ONE continuously matched account."""
+    path = []
+    for action in actions:
+        if path and path[-1] in ("CLOSE", "PAUSED"):
+            path.append("PAUSED")
+        elif action in ("TURN", "CLOSE"):
+            path.append(action)
+        else:
+            return None
+    return path
+
+
 def score(p, ctx):
-    """Only transport an observed strategy payoff when its entire path matches.
-    Multiple exits can diverge after the first choice. Never splice those paths.
-    """
+    """Reconstruct every witnessed exit. Outcomes never cross account paths."""
     report = ctx["report"]
     r = report["body"]
-    events = [e for e in ctx["tape"]["body"]["events"] if e["kind"] == "EXIT"]
+    tape = ctx["tape"]["body"]["events"]
+    events = [e for e in tape if e["kind"] == "EXIT"]
     row = dict(
         report=report["sha256"],
         session=r["session"],
         regime=ctx["regime"],
         models=p["learning"]["models"]["sha256"],
     )
-    if len(events) != 1:
-        return dict(row, status="UNMATCHED_PATH")
-    event = events[0]
-    key = event["decision"]
-    forecasts = capture(p, ctx, event)
-    require(forecasts == ctx["predictions"][key], "PREDICTION")
-    primary = r["primary"]
-    choices = ctx["captures"][key]["body"]["choices"]
+    keys = [e["decision"] for e in events]
+    require(
+        len(keys) == len(set(keys))
+        and set(keys) == set(ctx["captures"]) | set(ctx.get("continuations", {})),
+        "EXIT_CHAIN",
+    )
+    coverage = r.get("execution_coverage") or {}
+    path = {arm: [] for arm in ("candidate", "baseline")}
+    forecasts = []
+    missing = []
+    for e in events:
+        k = e["decision"]
+        capture_row = receipt(ctx, k)
+        f = capture(p, ctx, e)
+        require(f == ctx["predictions"][k], "PREDICTION")
+        forecasts.append(f)
+        if f["status"] != "FROZEN":
+            missing.append(dict(decision=k, side=f.get("side"), reason=f["status"]))
+        for arm in path:
+            path[arm].append(capture_row["choices"][arm])
+    row.update(
+        exit_count=len(events),
+        common=coverage.get("reached", 0),
+        filled=coverage.get("filled", 0),
+        changed=coverage.get("changed", False),
+        paths=path,
+        missing=missing,
+        decisions=keys,
+        sides=[f["side"] for f in forecasts],
+        forecast=digest(forecasts[0] if len(events) == 1 else forecasts),
+    )
+    primary = r.get("primary")
     if (
-        forecasts["status"] != "FROZEN"
+        not events
         or not primary
         or primary["status"] != "MEASURED"
-        or primary["decision"] != key
-        or choices["candidate"] != "CLOSE"
-        or choices["baseline"] != "TURN"
-        or not r["costs"]
-        or r["execution_coverage"] != dict(reached=1, filled=1, changed=True)
+        or not r.get("costs")
+        or not row["changed"]
+        or row["filled"] != row["common"]
+        or not row["common"]
     ):
         return dict(row, status="UNMEASURED")
+    require(primary["decision"] in keys, "PRIMARY")
+    i = keys.index(primary["decision"])
+    require(
+        path["baseline"] == ["TURN"] * len(events)
+        and path["candidate"] == ["TURN"] * i + ["CLOSE"] + ["PAUSED"] * (len(events) - i - 1)
+        and row["common"] == i + 1,
+        "PATH_COMPARISON",
+    )
     arms = r["costs"]["arms"]
     values = {"TURN": arms["baseline"]["net"], "CLOSE": arms["candidate"]["net"]}
     actual = Q(primary["turn_minus_close"])
     observations = {}
     for name in p["learning"]["models"]["body"]["methods"]:
-        action = forecasts["choices"][name]
-        quoted = Q(forecasts["expected_net_quote"][name])
+        actions = _follow([f.get("choices", {}).get(name) for f in forecasts])
+        match = next((k for k, v in path.items() if v == actions), None)
+        if match is None:
+            observations[name] = dict(path=actions, choice=None, terminal_net=None)
+            continue
+        action = "TURN" if match == "baseline" else "CLOSE"
+        quoted = Q(forecasts[i]["expected_net_quote"][name])
         observations[name] = dict(
             choice=action,
+            path=actions,
             absolute_error=str(abs(quoted - actual)),
             primary_net_vs_close=str(actual if action == "TURN" else 0),
             terminal_net=values[action],
         )
+    complete = all(item["terminal_net"] is not None for item in observations.values())
     return dict(
         row,
-        status="PAIRED",
+        status="PAIRED" if complete else "UNMATCHED_PATH",
         observations=observations,
         accounts=values,
-        selected=forecasts.get("selected"),
-        forecast=digest(forecasts),
+        selected=forecasts[i].get("selected"),
         primary=primary["turn_minus_close"],
     )
 
@@ -150,18 +214,24 @@ def _contest(xs, ys, alpha, design, floor):
     )
 
 
+def comparison_alpha(request, count):
+    """One shared family correction for prospective planning and the final look."""
+    design = request["design"]
+    return Q(design["alpha"]) / (
+        design["budget"]
+        * design["variants"]
+        * len(request["regimes"])
+        * count
+        * (count + 3 * len(criteria.economics.AXES))
+    )
+
+
 def _rank(regime, rows, methods, request, candidates):
     test = methods["uncertainty_method"]
     design = request["design"]
     # One additional pre-reserved family share. Each method faces all others,
     # always TURN, and simultaneous stress/tail bounds for both economic axes.
-    alpha = Q(design["alpha"]) / (
-        design["budget"]
-        * design["variants"]
-        * len(request["regimes"])
-        * len(candidates)
-        * (len(candidates) + 3 * len(criteria.economics.AXES))
-    )
+    alpha = comparison_alpha(request, len(candidates))
     policy = dict(test["economics"], alpha=str(alpha))
     extra = Q(methods["cost_stress"]["extra"])
     floor = Q(request["floor"])

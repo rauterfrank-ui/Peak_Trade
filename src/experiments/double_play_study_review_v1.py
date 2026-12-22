@@ -304,7 +304,13 @@ def _evaluate_snapshot(db, p, state, panel, expected, trusted_program, directory
                         ctx["predictions"][last["decision"]] == selection.capture(p, ctx, last),
                         "PREDICTION",
                     )
-                captured = ctx["captures"][last["decision"]]["body"]
+                captured = selection.receipt(ctx, last["decision"])
+                if last["decision"] in ctx.get("continuations", {}):
+                    check(
+                        captured["after"] == selection.closed_at(ctx)
+                        and captured["choices"] == dict(baseline="TURN", candidate="PAUSED"),
+                        "CONTINUATION",
+                    )
                 check(
                     captured["prefix"] == digest(ctx["prefix"])
                     and captured["captured_ns"] <= state["at_ns"],
