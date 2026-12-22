@@ -602,12 +602,18 @@ class _PaperReceiptChannel:
         self.send("begin", str(root), revision, instrument)
 
     def market(self, capture, market):
+        # The opening choice is pinned by paper-profile.json. A later choice
+        # must reach the observer before the result or fill is written.
+        extra = []
+        if capture != "0" and getattr(market, "funding_selection", None) is not None:
+            extra.append(dict(observed_unix=market.observed_unix, **market.funding_evidence()))
         self.send(
             "market",
             capture,
             market.native_contract.to_dict(),
             market.source_hashes,
             str(market.mark),
+            *extra,
         )
 
     def before(self, kind, decision, target):

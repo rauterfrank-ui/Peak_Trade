@@ -25,6 +25,33 @@ def check(ok, code):
         raise ValueError("PAPER5_STUDY_" + code)
 
 
+def _check_choice(result, snapshot):
+    """An observed packet is not proof of use. Compare the independent Paper result."""
+    check(result.get("status") not in ("BLOCKED", "REVERSAL_BLOCKED"), "BLOCKED")
+    if snapshot["initial_digest"] is not None:
+        from src.ops.bounded_peaktrade_system_composition_v1.slot5_paper_opening_v1 import RESULT
+
+        check(
+            result.get(RESULT) == snapshot["initial_digest"]
+            and "source_hashes" in result
+            and "observed_unix" in result,
+            "FUNDING_OPENING",
+        )
+    check(
+        (
+            snapshot["funding_observed"] is None
+            or "observed_unix" not in result
+            or result["observed_unix"] == snapshot["funding_observed"]
+        )
+        and result.get("funding_selection") == snapshot["funding_selection"]
+        and (
+            "source_hashes" not in result
+            or result["source_hashes"].get("funding") == snapshot["hashes"]["funding"]
+        ),
+        "FUNDING_SELECTION",
+    )
+
+
 def _path(receiver, ref):
     root = receiver / ref["session"]
     return (
@@ -68,6 +95,7 @@ def _booking(receiver, ref, e, witness, old):
             "POSITION",
         )
     snapshot = sources.capture(receiver, ref)
+    _check_choice(result, snapshot)
     check(
         actual["fill"] == fill
         and actual["accounting_output_digest"] == result["accounting_output_digest"]
@@ -144,12 +172,16 @@ def reconcile(receiver, ctx):
         if e["funding"] is not None:
             receipts.append(_funding(receiver, ref, e["funding"], position, ctx["spec"]))
         if e["kind"] == "END":
+            terminal = json.loads(sources.raw(_path(receiver, ref)))
+            _check_choice(terminal, sources.capture(receiver, ref))
+            check(terminal["status"] == "WAIT", "TERMINAL")
             break
         if e["kind"] in ("OPEN", "EXIT"):
             receipts.append(_booking(receiver, ref, e, w, position))
             position = Q(e["target"])
         else:
             result = json.loads(sources.raw(_path(receiver, ref)))
+            _check_choice(result, sources.capture(receiver, ref))
             check(result["status"] == "WAIT" and result["decision_id"] == e["decision"], "HOLD")
             receipts.append(digest(result))
     # Every actual posting in the observation interval must be represented.
@@ -341,13 +373,15 @@ class PaperSession:
                         check(path == str(root), "ROOT")
                         self.begin(root, revision, instrument)
                     elif method == "market":
-                        capture, spec, hashes, mark = args
+                        capture, spec, hashes, mark, *choice = args
+                        check(len(choice) <= 1, "FUNDING_CHANNEL")
                         self.market(
                             capture,
                             SimpleNamespace(
                                 native_contract=sources.metadata(spec),
                                 source_hashes=hashes,
                                 mark=mark,
+                                study_funding=choice[0] if choice else None,
                             ),
                         )
                     elif method == "before":
@@ -389,7 +423,10 @@ class PaperSession:
         if control.registration.time_ns() >= ns(self.end):
             self._finish()
             return
-        ref = sources.reference(self.directory.receiver, self.session, capture)
+        choice = getattr(market, "study_funding", None)
+        if capture != "0" and getattr(market, "funding_selection", None) is not None:
+            choice = dict(observed_unix=market.observed_unix, **market.funding_evidence())
+        ref = sources.reference(self.directory.receiver, self.session, capture, funding=choice)
         snap = sources.capture(self.directory.receiver, ref)
         check(
             snap["spec"] == market.native_contract.to_dict()
@@ -519,6 +556,7 @@ class PaperSession:
         ref, _ = self.last
         check(path == _path(self.directory.receiver, ref), "PATH")
         result = json.loads(sources.raw(path))
+        _check_choice(result, self.last[1])
         if self.pending:
             e, w = self.pending
             old = Q() if e["kind"] == "OPEN" else Q(result["current_contracts"])
