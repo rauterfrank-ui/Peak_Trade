@@ -414,3 +414,95 @@ def test_original_session_and_paper_only_gate(local_series):
     ctl.dump(x.gate, x.plan)
     with pytest.raises(ValueError, match="STUDY_CLOCK_RELEASE"):
         poll.dispatch_source(x.q, run, x.rev)
+
+
+def test_withdrawal_during_last_checkpoint_read(local_series, monkeypatch):
+    from scripts.ops.autonomy_control_v1 import deckung
+
+    x = local_series
+    run = issue(x)
+    grant(x, "b" * 40)
+    original = deckung.inspect
+
+    def withdraw(*a, **k):
+        result = original(*a, **k)
+        x.plan.pop("research_continuations")
+        ctl.dump(x.gate, x.plan)
+        return result
+
+    monkeypatch.setattr(deckung, "inspect", withdraw)
+    with pytest.raises(ValueError, match="STUDY_CLOCK_CHANGED"):
+        poll.dispatch_source(x.q, run, x.rev)
+    assert x.q.job(run, 4)["state"] == "QUEUED"
+
+
+@pytest.mark.parametrize("returncode", [1, 128])
+def test_unproven_descent_never_blocks_gap(local_series, monkeypatch, returncode):
+    import subprocess
+
+    x = local_series
+    ressourcen.admit(x.c)
+    grant(x, "b" * 40)
+
+    def rejected(*args, **kwargs):
+        assert args == ("git", "merge-base", "--is-ancestor", x.rev, x.remote["sha"])
+        raise subprocess.CalledProcessError(returncode, args)
+
+    monkeypatch.setattr(ctl, "command", rejected)
+    pool = object.__new__(poll.BackgroundSlots)
+    before = x.c.snapshot()
+    for at in (x.timer[0], before["task"]["end_ns"] // NS):
+        x.timer[0] = at
+        with pytest.raises(ValueError, match="MAIN_REVISION_MISMATCH"):
+            poll.poll(x.q, x.rev, workers=pool)
+        if at * NS < before["task"]["end_ns"]:
+            assert x.c.snapshot()["head"] == x.head
+            assert ressourcen.inspect(x.c, check_released=True) == "RESERVED"
+    closed = x.c.snapshot()
+    assert closed["step"] == "STOP" and closed["diagnosis"]["parent"] == x.head
+    studien.require_drained(x.q, x.rev)
+
+
+def test_daily_and_local_delivery_are_disjoint_at_consumers(local_series, monkeypatch):
+    from datetime import datetime, timezone
+    from scripts.ops import prepare_scheduled_learning_v1 as learning
+
+    x = local_series
+    item = dict(
+        id=33,
+        run_attempt=1,
+        created_at=datetime.fromtimestamp(x.timer[0], timezone.utc).isoformat(),
+        repository=dict(full_name=j.PROJECT),
+        head_repository=dict(full_name=j.PROJECT),
+        path=j.WORKFLOW,
+        workflow_id=j.WORKFLOW_ID,
+        event="schedule",
+        head_branch="main",
+        status="completed",
+        conclusion="success",
+        head_sha=x.rev,
+        display_title=j.FIVE_SLOT_TITLE,
+    )
+    remote = poll.github
+    monkeypatch.setattr(poll, "github", lambda p: item if p == "actions/runs/33" else remote(p))
+    daily = j.Run.from_github(item, x.rev)
+    for _ in range(2):
+        result = poll._apply_poll(x.q, x.rev, None, None, dict(workflow_runs=[item]))
+        (number,) = set(result) - {daily.id}
+        current = poll.checked_run(number, x.rev)
+        assert current.research
+        assert x.q.plan(current)["requested"] == [4]
+        assert x.q.plan(daily)["requested"] == [1, 2]
+        assert studien.reservation(x.q, daily) is None
+        assert studien.reservation(x.q, current)["study"] == x.c.key
+        report = learning.prepare(
+            x.q.root.parent, x.rev, host.LocalApproval("fixture", "offline"), current
+        )
+        assert report["authority"] == "NONE" and not report["admitted"]
+        assert {k for k, row in report["slots"].items() if row["status"] != "NOT_REQUESTED"} == {
+            "4"
+        }
+    _, records, _ = audit.snapshot(x.q, x.timer[0] + 0.1)
+    assert set(records) == {daily.id, current.id}
+    with pytest.raises(ValueError, match="SCHEDULED_TEST_SOURCE_REJECTED"):
+        j.Run.from_github(dict(item, id=current.id), x.rev)

@@ -4,6 +4,7 @@ import json
 import re
 import plistlib
 from pathlib import Path
+import subprocess
 import sys
 import time
 
@@ -168,6 +169,24 @@ def issue(queue, c, ack, upstream):
     return run if new else None
 
 
+def _descent(revision, upstream, root):
+    # A missing object or unrelated history denies continuation. The receiver
+    # must still be able to record an expired window on its original revision.
+    try:
+        ctl.command("git", "merge-base", "--is-ancestor", revision, upstream, cwd=root)
+    except subprocess.SubprocessError as exc:
+        raise ValueError("STUDY_CONTINUATION_DENIED") from exc
+
+
+def _unchanged(plan, until):
+    require(
+        not ctl.paused()
+        and plan == json.loads(ctl.private(ctl.directory / "enabled.json"))
+        and time.time() < until,
+        "STUDY_CLOCK_CHANGED",
+    )
+
+
 def authorize(queue, c, upstream):
     """The owner can allow an existing study on a specific, reviewed descendant.
     No approval of the new code or of another generation is implied.
@@ -218,7 +237,7 @@ def authorize(queue, c, upstream):
         )
         # Local objects only. No fetching, checkout update or implicit trust
         # of a rewritten branch. Missing ancestry is a hard hold.
-        ctl.command("git", "merge-base", "--is-ancestor", rev, upstream, cwd=host.REPO)
+        _descent(rev, upstream, host.REPO)
         ack = c.snapshot()
         require(
             ack
@@ -226,12 +245,9 @@ def authorize(queue, c, upstream):
             and ressourcen.inspect(c, check_released=True) == "RESERVED",
             "STUDY_CONTINUATION",
         )
-    require(
-        not ctl.paused()
-        and plan == json.loads(ctl.private(ctl.directory / "enabled.json"))
-        and time.time() < (plan["expires"] if upstream == rev else grant["expires"]),
-        "STUDY_CLOCK_CHANGED",
-    )
+    until = plan["expires"] if upstream == rev else grant["expires"]
+    _unchanged(plan, until)
+    return plan, until
 
 
 def continuing(queue, rev, upstream):
@@ -261,7 +277,7 @@ def before_start(queue, run, upstream):
     """Repeat the revision check after capture and immediately before dispatch."""
     c = studien.enrollment(queue, run.sha)
     require(enabled(c), "STUDY_CLOCK_SCOPE")
-    authorize(queue, c, upstream)
+    approved, until = authorize(queue, c, upstream)
     with manual._reader(queue) as db:
         plan = plan_for(db, run)
         require(plan, "STUDY_TICK_PLAN")
@@ -282,12 +298,15 @@ def before_start(queue, run, upstream):
     from scripts.ops.autonomy_control_v1 import deckung
 
     deckung.inspect(c, time.time_ns())
+    # Check after potentially blocking journal reads and checkpoint validation.
+    deadline = queue.deadline(run)
+    _unchanged(approved, until)
     now = time.time_ns()
     require(
         tick["at_ns"] <= now <= row["start_by_ns"]
         and row["first_ns"] <= tick["mark_ns"] <= row["last_ns"]
         and (tick["mark_ns"] - row["first_ns"]) % (RECEIVER_MAX_AGE_S * NS) == 0
-        and now < queue.deadline(run) * NS
+        and now < deadline * NS
         and not ctl.paused(),
         "STUDY_TICK_EXPIRED",
     )
