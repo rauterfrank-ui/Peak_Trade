@@ -21,6 +21,7 @@ from .journal import (
     MANUAL_BASE,
     MANUAL_LIMIT,
     PROJECT,
+    RECEIVER_MAX_AGE_S,
     SURFACES,
     Journal,
     Run,
@@ -92,7 +93,7 @@ def _owner(db):
     require(
         len(rows) == 1
         and rows[0]["root"] == str(BASE / "receiver")
-        and rows[0]["max_age"] == 3600
+        and rows[0]["max_age"] == RECEIVER_MAX_AGE_S
         and DURATION == 7200
         and set(SURFACES) == {1, 2, 4, 5},
         "MANUAL_RECEIVER",

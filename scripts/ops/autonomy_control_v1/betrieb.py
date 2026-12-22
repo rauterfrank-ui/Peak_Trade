@@ -9,7 +9,7 @@ import sqlite3
 import time
 
 from scripts.ops.autonomy_control_v1 import steuerung as ctl
-from scripts.ops.scheduled_test_slots_v1.journal import require
+from scripts.ops.scheduled_test_slots_v1.journal import RECEIVER_MAX_AGE_S, require
 from src.experiments.double_play_comparison_lock_v1 import stamp
 from src.ops.nonlive_write_paths_v1 import require_nonlive_write_paths_v1
 
@@ -61,7 +61,11 @@ def validate(c):
     require(file.is_file() and file.resolve() == file, "STUDY_HOST")
     with closing(sqlite3.connect(file.as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
         host = db.execute("SELECT root,max_age FROM host").fetchall()
-    require(host == [(str(c.directory.receiver), ops["max_age_s"])], "STUDY_HOST_AGE")
+    require(
+        ops["max_age_s"] == RECEIVER_MAX_AGE_S
+        and host == [(str(c.directory.receiver), RECEIVER_MAX_AGE_S)],
+        "STUDY_HOST_AGE",
+    )
     return ressourcen.proposal(c)[2]
 
 

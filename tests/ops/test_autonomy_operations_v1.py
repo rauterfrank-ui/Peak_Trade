@@ -147,10 +147,60 @@ def test_shared_budget_across_reopen_and_pressure(tmp_path, monkeypatch):
     assert ressourcen.inspect(c, commit=True) == ressourcen.inspect(copy(c), commit=True) == "OK"
     assert ressourcen.inspect(other, commit=True) == "STORAGE_STOP"
     assert costs == [1600, 1600, 3200]
+    ledger = tmp_path / "budget" / "allocations.json"
+    saved = ledger.read_bytes()
+    for stale in (None, b"{}", None):
+        if stale is None:
+            ledger.unlink()
+        else:
+            ledger.write_bytes(stale)
+        assert ressourcen.inspect(other) == "LEDGER_REPAIR"
+        assert (ledger.read_bytes() if ledger.exists() else None) == stale
+        assert ressourcen.inspect(other, commit=True) == "STORAGE_STOP"
+        assert ledger.read_bytes() == saved
+    state = ledger.parent / "reservations-v1" / "committed.json"
+    trusted = state.read_bytes()
+    state.write_bytes(trusted.replace(c.key.encode(), other.key.encode()))
+    with pytest.raises(ValueError, match="STUDY_LEDGER_INTEGRITY"):
+        ressourcen.admit(other)
+    assert ledger.read_bytes() == saved
+    state.write_bytes(trusted)
+    state.rename(state.parent / "saved")
+    with pytest.raises(FileNotFoundError):
+        ressourcen.admit(other)
+    (state.parent / "saved").rename(state)
+    backup = state.parent.with_name("unavailable")
+    state.parent.rename(backup)
+    with pytest.raises(ValueError, match="STUDY_LEDGER_UNBOUND"):
+        ressourcen.admit(other)
+    backup.rename(state.parent)
+    assert ledger.read_bytes() == saved
+    ledger.write_bytes(saved.replace(c.key.encode(), other.key.encode()))
+    with pytest.raises(ValueError, match="STUDY_LEDGER_CONFLICT"):
+        ressourcen.admit(other)
+    ledger.write_bytes(saved)
     with pytest.raises(ValueError, match="STUDY_ACTIVE"):
         ressourcen.inspect(c, commit=True, release=True)
     c.snapshot = lambda: dict(step="STOP")
+
+    def interrupted(*args):
+        raise OSError("interrupted")
+
+    with monkeypatch.context() as m:
+        m.setattr(ressourcen, "_mirror", interrupted)
+        with pytest.raises(OSError, match="interrupted"):
+            ressourcen.inspect(c, commit=True, release=True)
+    assert (
+        ledger.read_bytes() == saved
+        and ressourcen.inspect(c, check_released=True) == "LEDGER_REPAIR"
+    )
     assert ressourcen.inspect(c, commit=True, release=True) == "RELEASED"
+    assert json.loads(ledger.read_bytes()) == {}
+    with monkeypatch.context() as m:
+        m.setattr(ressourcen, "_mirror", interrupted)
+        with pytest.raises(OSError, match="interrupted"):
+            ressourcen.admit(other)
+    assert ressourcen.inspect(c, commit=True) == "STORAGE_STOP"
     assert ressourcen.inspect(other, commit=True) == "OK"
     monkeypatch.setattr(
         ressourcen.store,
@@ -159,7 +209,6 @@ def test_shared_budget_across_reopen_and_pressure(tmp_path, monkeypatch):
     )
     with pytest.raises(ValueError, match="HOST_BUSY"):
         ressourcen.admit(other)
-    ledger = tmp_path / "budget" / "allocations.json"
     assert set(json.loads(ledger.read_bytes())) == {other.key}
     ledger.write_text("invalid")
     with pytest.raises(ValueError):
@@ -363,12 +412,13 @@ def test_diagnostic_redaction_and_action():
     assert diagnosis(ValueError("private message"), "END")["code"] == "OBSERVATION_ERROR"
 
 
-def test_release_binding_and_local_stop(tmp_path, monkeypatch, bound):
+@pytest.fixture
+def enrolled(tmp_path, monkeypatch, bound):
     """Cold entry through the installed receiver contract, entirely in scratch space."""
     import sqlite3
     from contextlib import closing
     from pathlib import Path
-    from scripts.ops.autonomy_control_v1 import studien, termine, betrieb, steuerung as ctl
+    from scripts.ops.autonomy_control_v1 import termine, steuerung as ctl
     from scripts.ops.scheduled_test_slots_v1 import journal
 
     s, c, run = bound
@@ -401,7 +451,7 @@ def test_release_binding_and_local_stop(tmp_path, monkeypatch, bound):
         root=str(s.root),
         checkpoints=str(cp),
         operations=dict(
-            max_age_s=60,
+            max_age_s=3600,
             checkpoint_age_s=400,
             renew_before_s=10,
             delivery_s=1,
@@ -426,7 +476,7 @@ def test_release_binding_and_local_stop(tmp_path, monkeypatch, bound):
     package.mkdir()
     for name in ctl.names:
         ctl.save(package / name, b"isolated fixture")
-    ctl.dump(package / "active-slots.json", dict(revision=rev, slots=[4, 5]))
+    ctl.dump(package / "active-slots.json", dict(revision=rev, slots=[1, 2, 4, 5]))
     for name, path in ctl.files().items():
         ctl.save(path, ctl.private(package / name))
     binding = dict(path=str(manifest), digest=ctl.sha(manifest.read_bytes()))
@@ -443,8 +493,16 @@ def test_release_binding_and_local_stop(tmp_path, monkeypatch, bound):
     q = journal.Journal(s.d.receiver)
     with closing(sqlite3.connect(q.db)) as db:
         db.executescript(journal.SCHEMA)
-        db.execute("INSERT INTO host VALUES(?,?,?)", (str(q.root), 285, 60))
+        db.execute("INSERT INTO host VALUES(?,?,?)", (str(q.root), 285, 3600))
         db.commit()
+    return s, run, rev, q, cfg, cp, budget, manifest
+
+
+def test_release_binding_and_local_stop(monkeypatch, enrolled):
+    from scripts.ops.autonomy_control_v1 import studien, betrieb, steuerung as ctl
+
+    s, run, rev, q, cfg, cp, budget, manifest = enrolled
+    ns = 10**9
     with monkeypatch.context() as local:
         from src.experiments import double_play_study_store_v1 as store
 
@@ -477,6 +535,199 @@ def test_release_binding_and_local_stop(tmp_path, monkeypatch, bound):
         ctl.dump(manifest, dict(cfg, measurement_from_ns=2))
         with pytest.raises(ValueError, match="STUDY_MANIFEST"):
             studien.enrollment(q, rev)
+
+
+def test_study_host_age_matches_delivery_contract(enrolled, monkeypatch):
+    from scripts.ops import verify_scheduled_transition_i49_v1 as audit
+    from scripts.ops.autonomy_control_v1 import studien, steuerung as ctl
+    from scripts.ops.scheduled_test_slots_v1 import manual
+
+    _, clock, rev, q, cfg, _, budget, manifest = enrolled
+    clock.clock[0] = 311
+    monkeypatch.setattr(manual, "BASE", ctl.receiver)
+    gate = ctl.directory / "enabled.json"
+    plan = json.loads(ctl.private(gate))
+    for host_age, requested in ((60, 60), (60, 3600), (3600, 60), (3601, 3601), (3600, 3600)):
+        with q.transaction() as db:
+            db.execute("UPDATE host SET max_age=?", (host_age,))
+        cfg["operations"]["max_age_s"] = requested
+        ctl.dump(manifest, cfg)
+        plan["releases"][rev]["study"]["digest"] = ctl.sha(ctl.private(manifest))
+        ctl.dump(gate, plan)
+        if host_age == requested == 3600:
+            assert studien.enrollment(q, rev).snapshot()["step"] == "SHADOW_BIND"
+        else:
+            with pytest.raises(ValueError, match="STUDY_HOST_AGE"):
+                studien.enrollment(q, rev)
+        if host_age == 3600:
+            assert audit.snapshot(q, 311)[2] == []
+        else:
+            with pytest.raises(ValueError, match="MANUAL_RECEIVER"):
+                audit.snapshot(q, 311)
+        assert not (budget / "allocations.json").exists()
+
+
+def test_missing_checkpoint_keeps_independent_lanes_only(enrolled, monkeypatch):
+    from datetime import datetime, timezone
+    from pathlib import Path
+    from scripts.ops.autonomy_control_v1 import studien, steuerung as ctl
+    from scripts.ops.scheduled_test_slots_v1 import __main__ as poll, journal as j
+    from src.experiments import double_play_study_store_v1 as store
+
+    s, clock, rev, q, cfg, cp, _, manifest = enrolled
+    monkeypatch.setenv("PEAK_TRADE_PAPER_ONLY", "1")
+    monkeypatch.setattr(ctl.time, "time_ns", lambda: clock.clock[0] * 10**9)
+    monkeypatch.setattr(studien, "DURATION", 69)
+    monkeypatch.setattr(store, "_load", lambda: [0, 0, 0])
+    clock.clock[0] = 314
+
+    def feed(rid, workers=None):
+        data = dict(
+            id=rid,
+            repository=dict(full_name=j.PROJECT),
+            head_repository=dict(full_name=j.PROJECT),
+            event="schedule",
+            head_branch="main",
+            head_sha=rev,
+            status="completed",
+            conclusion="success",
+            path=j.WORKFLOW,
+            workflow_id=j.WORKFLOW_ID,
+            run_attempt=1,
+            display_title=j.FIVE_SLOT_TITLE,
+            created_at=datetime.fromtimestamp(313, timezone.utc).isoformat(),
+        )
+        monkeypatch.setattr(poll, "github", lambda _: data)
+        return poll._apply_poll(q, rev, None, workers, {"workflow_runs": [data]})
+
+    file = cp / (s.key + ".json")
+    saved = file.read_bytes()
+    file.unlink()
+    assert feed(101) == {101: "ENQUEUED"}
+    assert feed(101) == {101: "EXISTING"}
+    missed = j.Run(101, rev, 313, 1)
+    assert q.plan(missed)["requested"] == [1, 2]
+    assert len(list((Path(cfg["requests"]) / "renewal").iterdir())) == 1
+    ctl.dump(
+        file,
+        s.d.wrap(
+            "checkpoints",
+            s.key,
+            dict(study=s.key, digest=s.latest, at_ns=295 * 10**9, expires_ns=314 * 10**9),
+            s.sign("assessor"),
+        ),
+    )
+    assert feed(102) == {102: "ENQUEUED"}
+    assert q.plan(j.Run(102, rev, 313, 1))["requested"] == [1, 2]
+    ctl.save(file, saved)
+    assert feed(101) == {101: "EXISTING"} and not studien.reservation(q, missed)
+    assert feed(103) == {103: "ENQUEUED"}
+    held = j.Run(103, rev, 313, 1)
+    assert q.plan(held)["requested"] == [1, 2, 4]
+    file.unlink()
+    # A redelivery of the mixed plan may schedule only 1 and 2. Capture submissions
+    # without creating threads or driving a single starter.
+    pool = object.__new__(poll.BackgroundSlots)
+    pool.active = {}
+    submits = []
+    monkeypatch.setattr(pool, "submit", lambda *a: submits.append(a))
+    inputs = SimpleNamespace(
+        workers=pool, schedule=lambda journal, run, unused: pool.schedule(journal, run, None)
+    )
+    feed(103, workers=inputs)
+    assert [a[4] for a in submits] == [1, 2]
+    assert q.plan(held)["requested"] == [1, 2, 4]
+    ctl.save(file, saved)
+    submits.clear()
+    pool.active.clear()
+    feed(103, workers=inputs)
+    assert 4 in [a[4] for a in submits]
+    file.unlink()
+    assert studien.enrollment(q, rev).snapshot()["head"] == s.head
+    gate = ctl.directory / "enabled.json"
+    approval = ctl.private(gate)
+    gate.unlink()
+    with pytest.raises(ValueError, match="APPROVAL_WITHDRAWN"):
+        feed(104)
+    ctl.save(gate, approval)
+    with pytest.raises(ValueError, match="NO_CURRENT_APPROVAL"):
+        poll._apply_poll(q, "e" * 40, None, None, {"workflow_runs": []})
+    with monkeypatch.context() as late:
+        checked = poll.checked_run
+
+        def pause_during_source_check(*args, **kwargs):
+            ctl.dump(ctl.receiver / "PAUSE", {})
+            return checked(*args, **kwargs)
+
+        late.setattr(poll, "checked_run", pause_during_source_check)
+        with pytest.raises(ValueError, match="STUDY_RELEASE"):
+            feed(104)
+    (ctl.receiver / "PAUSE").unlink()
+    ctl.dump(ctl.receiver / "PAUSE", {})
+    with pytest.raises(ValueError, match="STUDY_RELEASE"):
+        feed(104)
+    (ctl.receiver / "PAUSE").unlink()
+    ctl.dump(file, {})
+    with pytest.raises((KeyError, ValueError)):
+        feed(104)
+    file.unlink()
+    ctl.dump(manifest, dict(cfg, measurement_from_ns=2))
+    with pytest.raises(ValueError, match="STUDY_MANIFEST"):
+        feed(104)
+    with q.transaction() as db:
+        assert db.execute("SELECT COUNT(*) FROM runs WHERE id=104").fetchone()[0] == 0
+    clock.clock[0] = q.deadline(missed)
+    q.sweep()
+    assert [q.job(missed, k)["state"] for k in (1, 2)] == ["EXPIRED", "EXPIRED"]
+
+
+def test_retired_revision_only_closes_expired_study(enrolled, monkeypatch):
+    from scripts.ops.autonomy_control_v1 import studien, steuerung as ctl, ressourcen
+    from scripts.ops.scheduled_test_slots_v1 import __main__ as poll
+    from src.experiments import double_play_study_store_v1 as store
+    from contextlib import nullcontext
+
+    s, run, rev, q, cfg, cp, budget, _ = enrolled
+    monkeypatch.setattr(store, "_load", lambda: [0, 0, 0])
+    monkeypatch.setattr(ctl, "work_section", lambda *a, **kw: nullcontext())
+    monkeypatch.setattr(poll.manual, "BASE", q.root.parent)
+    monkeypatch.setattr(poll, "clean_revision", lambda _: None)
+    pool = object.__new__(poll.BackgroundSlots)
+    c = studien.enrollment(q, rev)
+    ressourcen.admit(c)
+    manager = ctl.Launch()
+    manager.release = {"study": {}}
+    for other in ("1" * 40, "2" * 40):
+        assert rev != other
+        monkeypatch.setattr(poll, "github", lambda _, target=other: dict(commit=dict(sha=target)))
+        with pytest.raises(ValueError, match="MAIN_REVISION_MISMATCH"):
+            poll.poll(q, rev, workers=pool)
+        with pytest.raises(ValueError, match="STUDY_REVISION_PENDING"):
+            manager.check_study(rev)
+        assert c.snapshot()["head"] == s.head
+    (cp / (s.key + ".json")).unlink()
+    run.clock[0] = c.snapshot()["task"]["end_ns"] // 10**9
+    with monkeypatch.context() as fail:
+
+        def interrupted(*a, **kw):
+            raise OSError("after final journal commit")
+
+        fail.setattr(ressourcen, "inspect", interrupted)
+        with pytest.raises(OSError, match="after final"):
+            poll.poll(q, rev, workers=pool)
+    stopped = c.snapshot()
+    assert stopped["action"] == "MISSED_SHADOW_BIND" and stopped["step"] == "STOP"
+    assert stopped["diagnosis"]["coverage"] == "ORIGINAL_MISSING"
+    assert stopped["diagnosis"]["parent"] == s.head
+    with pytest.raises(ValueError, match="STUDY_BUDGET_PENDING"):
+        manager.check_study(rev)
+    for _ in range(2):
+        with pytest.raises(ValueError, match="MAIN_REVISION_MISMATCH"):
+            poll.poll(q, rev, workers=pool)
+        manager.check_study(rev)
+        assert (
+            c.snapshot() == stopped and json.loads((budget / "allocations.json").read_bytes()) == {}
+        )
 
 
 def test_same_host_ledger_contention(tmp_path, monkeypatch):

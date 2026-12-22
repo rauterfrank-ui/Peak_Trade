@@ -7,6 +7,18 @@ from src.experiments.double_play_comparison_lock_v1 import digest, pin, stamp
 NS = 10**9
 
 
+class MissingCheckpoint(FileNotFoundError):
+    """Only the external checkpoint file is absent."""
+
+
+class ExpiredCheckpoint(ValueError):
+    """The assessor's verified checkpoint no longer covers the current time."""
+
+
+class CoverageHold(Exception):
+    """The polling receiver may continue independent lanes after requesting renewal."""
+
+
 def checkpoint(directory, key, packet, ops, now):
     value = directory.unwrap("checkpoints", key, packet)
     require(
@@ -14,10 +26,12 @@ def checkpoint(directory, key, packet, ops, now):
         and pin(value["digest"])
         and stamp(value["at_ns"])
         and stamp(value["expires_ns"])
-        and value["at_ns"] <= now < value["expires_ns"]
-        and now - value["at_ns"] < ops["checkpoint_age_s"] * NS,
+        and value["at_ns"] <= now
+        and value["at_ns"] < value["expires_ns"],
         "STUDY_CHECKPOINT_STALE",
     )
+    if now >= min(value["expires_ns"], value["at_ns"] + ops["checkpoint_age_s"] * NS):
+        raise ExpiredCheckpoint("STUDY_CHECKPOINT_STALE")
     return value["digest"]
 
 
@@ -54,13 +68,13 @@ def inspect(c, now):
     }
 
 
-def refresh(c, now):
+def refresh(c, now, *, polling=False):
     from scripts.ops.autonomy_control_v1.pruefung import Bridge
 
     bridge = Bridge(c)
     try:
         notices = inspect(c, now)
-    except (ValueError, TypeError, KeyError, OSError):
+    except (ValueError, TypeError, KeyError, OSError) as exc:
         # Even an expired or unavailable proof must remain observable without granting a grace period.
         body = dict(
             study=c.key,
@@ -70,6 +84,8 @@ def refresh(c, now):
             authority="NONE",
         )
         bridge.request("renewal", digest(body), body)
+        if polling and isinstance(exc, (MissingCheckpoint, ExpiredCheckpoint)):
+            raise CoverageHold from exc
         raise
     for value in notices.values():
         bridge.request("renewal", digest(value), value)

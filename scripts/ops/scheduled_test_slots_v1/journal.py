@@ -14,6 +14,7 @@ from src.ops.nonlive_write_paths_v1 import require_nonlive_write_paths_v1
 REPO = Path(__file__).resolve().parents[3]
 SURFACES = {1: "SHADOW", 2: "PAPER_EXCHANGE", 4: "SHADOW", 5: "PAPER_EXCHANGE"}
 DURATION = 7200
+RECEIVER_MAX_AGE_S = 3600
 PROJECT = "rauterfrank-ui/Peak_Trade"
 WORKFLOW = ".github/workflows/scheduled-offline-research.yml"
 WORKFLOW_ID = 434233593

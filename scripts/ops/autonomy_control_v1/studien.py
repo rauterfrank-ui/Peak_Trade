@@ -56,6 +56,42 @@ def enrollment(journal, revision):
     return campaign
 
 
+def require_drained(journal, revision):
+    """The controller may inspect the old release. Only its receiver can retire work."""
+    c = enrollment(journal, revision)
+    require(c is not None, "STUDY_RELEASE")
+    ack = c.snapshot()
+    require(ack is None or ack["step"] in study.CLOSED, "STUDY_REVISION_PENDING")
+    require(ressourcen.inspect(c, check_released=True) == "RELEASED", "STUDY_BUDGET_PENDING")
+
+
+def retire_expired(journal, revision):
+    """Never register a program, start a successor or accept measurements on a stale revision."""
+    if journal.root != ctl.receiver / "receiver" or not os.path.lexists(
+        ctl.directory / "enabled.json"
+    ):
+        return
+    c = enrollment(journal, revision)
+    if c is None:
+        return
+    ack = c.snapshot()
+    if ack is None:
+        return
+    if ack["step"] not in study.CLOSED:
+        if study.registration.time_ns() < ack["task"]["end_ns"]:
+            return
+        ctl.idle()
+        require(not ctl.paused(), "LOCAL_PAUSE")
+        study.expire_revision(c.root, c.key, ack["head"], c.directory)
+        closed = c.snapshot()
+        require(
+            closed["step"] == "STOP" and closed["diagnosis"]["parent"] == ack["head"],
+            "STUDY_RETIRE_READBACK",
+        )
+    ctl.idle()
+    require(ressourcen.inspect(c, commit=True, release=True) == "RELEASED", "STUDY_BUDGET_BUSY")
+
+
 def fresh_measurements(program, cutoff):
     """Admission boundary for a new prospective series. Historical training remains labelled."""
     request = program["request"]
@@ -97,7 +133,18 @@ class Campaign:
             path = Path(cfg["checkpoints"]) / (key + ".json")
             from src.experiments.double_play_study_sources_v1 import raw
 
-            return json.loads(raw(path))
+            try:
+                return json.loads(raw(path))
+            except FileNotFoundError as exc:
+                if (
+                    os.path.lexists(path)
+                    or not path.parent.is_dir()
+                    or path.parent.resolve() != path.parent
+                ):
+                    raise
+                from scripts.ops.autonomy_control_v1.deckung import MissingCheckpoint
+
+                raise MissingCheckpoint("STUDY_CHECKPOINT_MISSING") from exc
 
         self.checkpoint_packet = checkpoint
 
@@ -176,7 +223,7 @@ class Campaign:
             self.root, expected=expected, trusted_program=self.key, directory=self.directory
         )
 
-    def progress(self, *, session=None, recovery=False):
+    def progress(self, *, session=None, recovery=False, polling=False):
         """Read the real clock and durable input queue. Never replay a Paper event here."""
         ack = self.snapshot()
         if recovery and (not ack or ack["step"] in study.CLOSED or ack["step"] == "REGISTER"):
@@ -189,7 +236,7 @@ class Campaign:
         ):
             from scripts.ops.autonomy_control_v1 import deckung
 
-            deckung.refresh(self, study.registration.time_ns())
+            deckung.refresh(self, study.registration.time_ns(), polling=polling)
         if ack is None:
             ressourcen.admit(self)
             ack = self.advance(None)
@@ -288,7 +335,7 @@ class Campaign:
             if "operations" in self.cfg:
                 from scripts.ops.autonomy_control_v1 import deckung
 
-                deckung.refresh(self, study.registration.time_ns())
+                deckung.refresh(self, study.registration.time_ns(), polling=polling)
             ressourcen.admit(self)
             return self.advance(None)
         return ack

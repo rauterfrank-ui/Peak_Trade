@@ -822,7 +822,15 @@ class Launch:
 
         previous = json.loads(private(receiver / "receiver/active-slots.json"))["revision"]
         check(previous == state["revision"], "DRAIN_REVISION")
+        self.check_study(previous)
         return transfer(previous, records)
+
+    def check_study(self, previous):
+        if "study" in getattr(self, "release", {}):
+            from scripts.ops.autonomy_control_v1.studien import require_drained
+            from scripts.ops.scheduled_test_slots_v1.journal import Journal
+
+            require_drained(Journal(receiver / "receiver"), previous)
 
     def listing(self):
         return {
@@ -1734,6 +1742,8 @@ def control_cycle(manager, *, busy):
         check(not paused(), "PAUSED")
         manager.stop()
         idle()
+        if isinstance(manager, Launch):
+            manager.check_study(previous)
         for k, p in files().items():
             check(private(p) == current[k] and not paused(), "EXTERNAL_EDIT")
             save(p, target[k])

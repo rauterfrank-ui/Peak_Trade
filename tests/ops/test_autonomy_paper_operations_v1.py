@@ -226,7 +226,7 @@ def test_registered_campaign_cold_reviewer_through_paper(tmp_path, monkeypatch, 
                         budget=str(budget),
                         delivery_s=1,
                         preparation_s=1,
-                        max_age_s=60,
+                        max_age_s=3600,
                         checkpoint_age_s=400,
                         renew_before_s=10,
                         bytes_per_block=dict.fromkeys(
@@ -267,7 +267,7 @@ def test_registered_campaign_cold_reviewer_through_paper(tmp_path, monkeypatch, 
             q = journal.Journal(self.d.receiver)
             with sqlite3.connect(q.db) as db:
                 db.executescript(journal.SCHEMA)
-                db.execute("INSERT INTO host VALUES(?,?,?)", (str(q.root), 285, 60))
+                db.execute("INSERT INTO host VALUES(?,?,?)", (str(q.root), 285, 3600))
             ctl.dump(
                 q.root / "active-slots.json",
                 dict(revision=self.rule["revision"], slots=[1, 2, 4, 5]),

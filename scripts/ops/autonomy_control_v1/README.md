@@ -43,6 +43,10 @@ Alle Pfade müssen in der jeweiligen Rolle verfügbar sein. Schreibrechte für P
 
 ## Unterbrechungen und Nachweise
 
+Bei einem Wechsel von `main` hält die Steuerung das bisherige Paket fest, solange eine Studie offen oder ihre Reservierung ungeklärt ist. Sie prüft den Vorgänger vor dem Anhalten und nochmals vor dem Ersetzen der Dateien. Nach Ablauf des offenen Fensters darf der bisherige Empfänger bei freigegebenem, ruhendem Betrieb die Lücke unter der ursprünglichen Studienkennung verbuchen. Das Journal enthält den Revisionswechsel und gegebenenfalls den gleichzeitig festgestellten Belegfehler. Erst der zurückgelesene Abschluss erlaubt die Speicherfreigabe. Bei einer Unterbrechung kann der Empfänger die Freigabe wiederholen.
+
+Fehlt die externe Prüfdatei einer gebundenen Studie oder ist ihr gültig signierter Stand abgelaufen, fordert der Empfänger eine Erneuerung an. Nach erneuter Prüfung der gemeinsamen Freigabe dürfen die ausgewählten Slots 1 und 2 weiterarbeiten. Eine neue Messung für 4 oder 5 bleibt gesperrt. Die Rückkehr des Belegs erweitert keinen bereits gespeicherten Terminplan. Pause, unklare Identität, beschädigte Prüfdatei oder ungültige Paketbindung sperren die Annahme weiterhin.
+
 Die beiden externen Schleifen schreiben nach der Bearbeitung einen signierten Zustandsbeleg unter `requests/producer_health.json` und `requests/reviewer_health.json`. Es gibt pro Rolle eine Datei. Die Aktualisierung erfolgt beim Studienwechsel und sonst nach jeweils 60 Sekunden. Die Aufsicht meldet eine falsche Rolle, Revision, Studienkennung, Signatur oder Zeit sowie fehlende Belege und ein Alter über 180 Sekunden. Die Zeitwerte folgen dem Takt der lokalen Steuerung. Eine aktuelle Meldung bestätigt allein einen Schleifendurchlauf. Für jede Messung bleiben der eigene Originalbeleg und die fristgerechte Gegenprüfung erforderlich.
 
 Der Empfänger prüft nach dem Warten die Freigabe und das Zeitfenster erneut. Solange die Ausführung oder ihr Kind die Sperre von Slot 5 hält, überlässt die periodische Abfrage ihr den Abschluss. Nach Freigabe der Sperre darf sie einen ausgebliebenen Prüfauftrag aus dem dauerhaften Stand wiederholen. Sie startet keine zweite Ausführung. Ein verlorener Folgebeleg muss zum signierten Kind, dem kompletten gespeicherten Freigabeantrag und exakt demselben Vorgänger passen.
@@ -68,7 +72,7 @@ Der reguläre Empfänger prüft bei gebundener Studie das zusätzliche Objekt `o
 | Feld in `operations` | Einheit und Wirkung |
 |---|---|
 | `delivery_s`, `preparation_s` | Positive ganze Sekunden für das Eintreffen des Termins und die Vorbereitung. Die Summe muss kleiner als die zulässige Altersgrenze sein. |
-| `max_age_s` | Positive ganze Sekunden entsprechend der bestehenden Hostkonfiguration im Empfängerjournal. |
+| `max_age_s` | Für den regulären Studienempfänger genau 3.600 Sekunden. Manifest, Empfängerjournal und Lieferkontrolle müssen übereinstimmen. |
 | `checkpoint_age_s` | Maximal zulässiges Alter des unabhängigen Statusbelegs in ganzen Sekunden. |
 | `renew_before_s` | Positiver Vorlauf für die Anforderung einer Erneuerung, kleiner als das zulässige Belegalter. |
 | `budget` | Getrenntes privates Verzeichnis auf dem Rechner. Alle teilnehmenden Studien müssen dasselbe Verzeichnis verwenden. |
@@ -78,7 +82,9 @@ Der reguläre Empfänger prüft bei gebundener Studie das zusätzliche Objekt `o
 
 Der [Kalender](termine.py) ordnet jedem Fenster den ersten und letzten passenden Solltermin um 16.23 Uhr UTC zu. Er prüft die volle Slotdauer, die zeitliche Trennung und den Zahlungstermin auch unter Berücksichtigung der vorgesehenen Verzögerungen. Für 31 reguläre Paare müssen mindestens 62 Tageslieferungen möglich sein. Die tatsächliche Laufkennung, der Branchstand und die ursprüngliche Startfrist werden beim Empfang erneut geprüft. Bei einem Verbindungsfehler der Terminabfrage kann der Empfänger offene lokale Belege einsammeln. Er erstellt dabei weder eine neue Registrierung noch einen neuen Ausführungsauftrag.
 
-Die [Ressourcenprüfung](ressourcen.py) bündelt den geplanten Platz je Dateisystem und reserviert ihn in `allocations.json` unter exklusiver Sperre. Geplante Zuwächse gleichzeitig angemeldeter Studien werden addiert. Die Prüfung bleibt konservativ und behält die ganze Schätzung bis zum bestätigten Studienende bei. Nach einer Unterbrechung wird die gleiche Buchung erneut verwendet. Eine verwaiste Reservierung ohne gesicherten Abschluss bleibt zur Klärung bestehen. Der Rechner erzwingt dadurch keine Speicherquote gegenüber anderen Programmen. Die bisherigen Schreibkontrollen, die verlustfreie Archivierung abgeschlossener Blöcke und die Vorsorge für Abbruchbelege gelten zusätzlich. Es findet keine automatische Löschung von Originalmessungen statt.
+Die [Ressourcenprüfung](ressourcen.py) addiert die geplanten Zuwächse aller teilnehmenden Studien je Dateisystem. Unter exklusiver Sperre schreibt und prüft sie zuerst den vollständigen Buchungsstand in `reservations-v1/committed.json`, danach die Ansicht `allocations.json`. Fehlt die Ansicht oder zeigt sie einen erkennbaren Vorzustand, meldet die Leseprüfung `LEDGER_REPAIR`. Die nächste schreibende Prüfung stellt sie vor der Zulassung wieder her. Ein widersprüchlicher Bestand, ein beschädigter Hauptbeleg oder ein Altbestand mit alleiniger `allocations.json` erfordert einen Abgleich mit den Studienjournalen. Ein gemeinsam verlorenes oder zurückgesetztes Budgetverzeichnis lässt sich aus sich selbst nicht rekonstruieren.
+
+Die ganze Schätzung bleibt bis zum bestätigten Studienende gebunden. Eine verwaiste Reservierung bleibt zur Klärung bestehen. Andere Programme können weiter Platz verbrauchen. Die Schreibkontrollen, die verlustfreie Archivierung abgeschlossener Blöcke und die Vorsorge für Abbruchbelege gelten zusätzlich. Es findet keine automatische Löschung von Originalmessungen statt.
 
 ### Externe Datenlieferung und Prüfstelle
 

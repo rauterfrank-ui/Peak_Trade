@@ -893,6 +893,45 @@ def tick(root, expected, *, program, trusted, authority, feed, source=None):
         return _view(p, state, panel, now)
 
 
+def expire_revision(root, key, expected, directory):
+    """Close only an expired task of the original build. Never consume a late message."""
+    from src.experiments import double_play_economic_loop_v1 as loop
+    from src.experiments.double_play_study_trust_v1 import VerifiedDirectory
+    from src.experiments.double_play_study_paper_v1 import diagnosis
+
+    require(isinstance(directory, VerifiedDirectory), "AUTHENTICATION")
+    store.require_capacity(root)
+    with store.locked(root) as db:
+        state, panel = _resume(db, key, loop)
+        require(state and state["head"] == expected and state["step"] not in CLOSED, "STALE")
+        require(state["trust"] == directory.identity, "TRUST_CHANGED")
+        store.audit_others(db, key)
+        initial, _ = store.last_message(db, key, 1)
+        p = read(initial["program"], key)
+        now = registration.time_ns()
+        task = _next(p, panel["body"]["plan"], state, now)
+        require(now >= max(state["at_ns"], task["end_ns"]), "NOT_EXPIRED")
+        cause = dict(
+            code="MAIN_REVISION_MISMATCH",
+            component="SCHEDULE",
+            phase=state["step"],
+            parent=expected,
+            at_ns=now,
+            end_ns=task["end_ns"],
+            remedy="REVIEW_ORIGINAL_WINDOW",
+            authority="NONE",
+        )
+        try:
+            review.rule(p, directory, now)
+        except (ValueError, TypeError, LookupError, OSError) as exc:
+            cause["coverage"] = diagnosis(exc, state["step"])["code"]
+        record = dict(failed=state["step"], reason=cause["code"], diagnosis=cause)
+        state["diagnosis"] = cause
+        _finish(state, "MISSED_" + state["step"])
+        state["research"] = _conclusion(db, p, panel, state, record)
+        store.append(db, key, state, record, now)
+
+
 def abort(root, key, expected, reason, *, diagnosis=None):
     """Persist an observation gap without changing the Paper host or its position."""
     from src.experiments import double_play_economic_loop_v1 as loop

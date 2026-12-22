@@ -3,6 +3,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from contextlib import contextmanager, ExitStack
+from contextvars import ContextVar
 from threading import Lock
 import fcntl
 import json
@@ -754,10 +755,25 @@ def _watched(action, journal, run, slot, local):
     return outcome
 
 
+_independent = ContextVar("independent_lanes_only", default=False)
+
+
+@contextmanager
+def scheduling_scope(independent_only):
+    """Keep the deployed synchronous input provider's three-argument interface."""
+    token = _independent.set(_independent.get() or independent_only)
+    try:
+        yield
+    finally:
+        _independent.reset(token)
+
+
 def dispatch(journal, run, host):
     with ThreadPoolExecutor(max_workers=len(SURFACES)) as pool:
         workers = {
-            slot: pool.submit(_watched, drive, journal, run, slot, host) for slot in SURFACES
+            slot: pool.submit(_watched, drive, journal, run, slot, host)
+            for slot in SURFACES
+            if not _independent.get() or slot in (1, 2)
         }
         return {slot: _result(future) for slot, future in workers.items()}
 
@@ -807,7 +823,7 @@ class BackgroundSlots(ThreadPoolExecutor):
         self.active = {}
         self.approvals = {}
 
-    def recover_pending(self, journal, run, approval, *, allow_resume):
+    def recover_pending(self, journal, run, approval, *, allow_resume, independent_only=False):
         bound = (approval or self.approvals.get(run.id)) if allow_resume else None
         states = {}
         for slot in SURFACES:
@@ -822,7 +838,9 @@ class BackgroundSlots(ThreadPoolExecutor):
                     continue
                 states[slot] = _result(previous)
                 del self.active[slot]
-            self.active[slot] = self.submit(_watched, recover, journal, run, slot, bound)
+            # Read back existing outcomes, but never resume a held study.
+            permission = None if independent_only and slot not in (1, 2) else bound
+            self.active[slot] = self.submit(_watched, recover, journal, run, slot, permission)
             states.setdefault(slot, "RECOVERY_PENDING")
         return states
 
@@ -831,6 +849,8 @@ class BackgroundSlots(ThreadPoolExecutor):
         if host is not None and not run.manual:
             self.approvals[run.id] = LocalApproval(host.operator, host.approval)
         for slot in SURFACES:
+            if _independent.get() and slot not in (1, 2):
+                continue
             previous = self.active.get(slot)
             if previous is not None:
                 if not previous.done():

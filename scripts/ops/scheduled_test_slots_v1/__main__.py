@@ -16,6 +16,7 @@ from .host import (
     drive,
     reason,
     BackgroundSlots,
+    scheduling_scope,
     preflight,
 )
 from .journal import (
@@ -121,6 +122,9 @@ def poll(journal, revision, host=None, workers=None):
                 if str(exc) == "MAIN_REVISION_MISMATCH":
                     with replay_point("sweep"):
                         journal.sweep()
+                    from scripts.ops.autonomy_control_v1 import studien
+
+                    studien.retire_expired(journal, revision)
                 raise
             return _apply_poll(journal, revision, host, workers, response)
     return _apply_poll(journal, revision, host, workers, _deliveries(revision))
@@ -139,12 +143,28 @@ def _apply_poll(journal, revision, host, workers, response):
     with replay_point("sweep"):
         activated = journal.sweep()
     result = {}
-    from scripts.ops.autonomy_control_v1 import studien
+    from scripts.ops.autonomy_control_v1 import deckung, studien
 
     campaign = studien.enrollment(journal, revision)
-    ack = campaign.progress() if campaign else None
+    independent_only = False
+    try:
+        ack = campaign.progress(polling=True) if campaign else None
+    except deckung.CoverageHold:
+        # Keep the original plan for previously bound runs. The study can
+        # neither claim a new lane nor start or resume an old measurement.
+        ack = None
+        independent_only = True
+
+    def recheck():
+        if independent_only:
+            current = studien.enrollment(journal, revision)
+            require(
+                current is not None and current.cfg == campaign.cfg and current.key == campaign.key,
+                "STUDY_RELEASE",
+            )
 
     def choice(run):
+        recheck()
         selected = requested_slots(journal, run)
         if campaign:
             held = studien.reservation(journal, run)
@@ -189,20 +209,23 @@ def _apply_poll(journal, revision, host, workers, response):
             plan = journal.plan(run)
             require(five and plan, "SLOT_PLAN_REQUIRED")
             allow_resume = plan["requested"] == choice(run)
-            recovered = pool.recover_pending(journal, run, approval, allow_resume=allow_resume)
+            recovered = pool.recover_pending(
+                journal, run, approval, allow_resume=allow_resume, independent_only=independent_only
+            )
             if recovered:
                 result[run.id] = recovered
             if expired:
                 continue
         with replay_point("enqueue"):
             if campaign:
+                recheck()
                 require(five, "STUDY_SCHEDULE")
                 held = studien.reservation(journal, run)
                 if held and held["study"] != campaign.key:
                     # An earlier, already journalled session cannot be reassigned to the child.
                     continue
                 slots = requested_slots(journal, run)
-                if held is None:
+                if held is None and not independent_only:
                     with journal.transaction() as db:
                         known = db.execute("SELECT 1 FROM runs WHERE id=?", (run.id,)).fetchone()
                     if not known:
@@ -220,12 +243,13 @@ def _apply_poll(journal, revision, host, workers, response):
                 new = journal.enqueue(
                     run, requested=requested_slots(journal, run) if five else None
                 )
-        if workers is not None:
-            result[run.id] = workers.schedule(journal, run, host)
-        elif host is not None:
-            result[run.id] = dispatch(journal, run, host)
-        else:
-            result[run.id] = "ENQUEUED" if new else "EXISTING"
+        with scheduling_scope(independent_only):
+            if workers is not None:
+                result[run.id] = workers.schedule(journal, run, host)
+            elif host is not None:
+                result[run.id] = dispatch(journal, run, host)
+            else:
+                result[run.id] = "ENQUEUED" if new else "EXISTING"
         if five and isinstance(result[run.id], dict):
             result[run.id][3] = journal.plan(run)["state"]
     # The first page may no longer contain an interrupted run. Only recover
@@ -239,6 +263,7 @@ def _apply_poll(journal, revision, host, workers, response):
                 run,
                 approval,
                 allow_resume=plan["requested"] == choice(run),
+                independent_only=independent_only,
             )
         except Exception as exc:
             result[rid] = dict(status="BLOCKED", reason=reason(exc))
@@ -246,7 +271,9 @@ def _apply_poll(journal, revision, host, workers, response):
     # main and the exact source after N5 publication just as for scheduled jobs.
     if workers is not None and host is None and journal.root == manual.BASE / "receiver":
         for run in manual.pending(journal, revision):
-            result[run.id] = workers.schedule(journal, run, None)
+            recheck()
+            with scheduling_scope(independent_only):
+                result[run.id] = workers.schedule(journal, run, None)
     return result
 
 
