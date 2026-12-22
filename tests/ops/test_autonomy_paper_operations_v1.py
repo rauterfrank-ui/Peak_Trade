@@ -182,6 +182,23 @@ def test_registered_campaign_cold_reviewer_through_paper(tmp_path, monkeypatch, 
 
     class Sample(fixture.SignedSeries):
         def enroll(self):
+            if automatic in ("archive", "clock"):
+                from src.experiments import double_play_study_originals_v2 as originals
+
+                self.p["originals"] = dict(
+                    schema=originals.VERSION,
+                    market=originals.market.VERSION,
+                    events=4,
+                    captures=5,
+                    capture_bytes=131072,
+                    packet_bytes=65536,
+                )
+                # The miniature TEST archive has no venue identity. Only its role transport
+                # is exercised here. Real ranked inputs have dedicated cross-owner tests.
+                monkeypatch.setattr(
+                    originals, "assignment", lambda cfg, s, *a: fixture.digest([cfg, s])
+                )
+                monkeypatch.setattr(originals, "require_market", lambda snap, ref, selection: None)
             super().enroll()
             cp = tmp_path / "checkpoint"
             cp.mkdir()
@@ -339,6 +356,7 @@ def test_registered_campaign_cold_reviewer_through_paper(tmp_path, monkeypatch, 
                             data,
                             fixture.study.c.registration.time_ns(),
                             self.sign("producer"),
+                            assignment=value["config"] if kind == "selection" else None,
                         )
                         return independent(kind, head, value)
                     if kind == "producer":
@@ -390,6 +408,8 @@ def test_registered_campaign_cold_reviewer_through_paper(tmp_path, monkeypatch, 
                 jobs.append(pool.submit(review))
 
         def market(self, ref):
+            if automatic in ("archive", "clock"):
+                (self.d.receiver / (ref["session"] + "-inputs")).mkdir(exist_ok=True)
             self.last_ref = ref
             return super().market(ref)
 
@@ -532,6 +552,58 @@ def test_registered_campaign_cold_reviewer_through_paper(tmp_path, monkeypatch, 
             return self.ack
 
     series = Sample(tmp_path, monkeypatch)
+    tested_copy = []
+    if automatic == "clock":
+        # Interrupt the first receipt after the independent copy is durable.
+        # Fail only the retrying reader's view of the supplier, leaving both
+        # real workers and the producer's directory undisturbed.
+        from copy import copy
+
+        process = fixture.peer.process
+        publish = fixture.peer.publish
+
+        def interrupted(root, **options):
+            if options["kind"] == "RECEIVE" and not tested_copy:
+                d = options["directory"]
+                key = options["expected"]
+                target = d.owner / "events" / (key + ".json")
+
+                def lost(folder, name, packet):
+                    if folder == target.parent and name == key:
+                        raise InterruptedError("lost delivery")
+                    return publish(folder, name, packet)
+
+                with monkeypatch.context() as transient:
+                    transient.setattr(fixture.peer, "publish", lost)
+                    with pytest.raises(InterruptedError, match="lost delivery"):
+                        process(root, **options)
+                missing = copy(d)
+
+                def unavailable(group, *args, **kwargs):
+                    if group == "originals":
+                        raise FileNotFoundError("missing supplier")
+                    return d.get(group, *args, **kwargs)
+
+                missing.get = unavailable
+                for delivered in (False, True):
+                    if delivered:
+                        # Simulate the already published target in the retrying reader only.
+                        packet = next((d.owner / "reviewer-copies").glob("*.json"))
+                        value = d.unwrap("events", key, json.loads(packet.read_bytes()))
+
+                        def with_target(group, *args, **kwargs):
+                            if group == "events":
+                                return value
+                            return unavailable(group, *args, **kwargs)
+
+                        missing.get = with_target
+                    with pytest.raises(FileNotFoundError, match="missing supplier"):
+                        process(root, **dict(options, directory=missing))
+                    assert not target.exists()
+                    tested_copy.append(delivered)
+            return process(root, **options)
+
+        monkeypatch.setattr(fixture.peer, "process", interrupted)
     with ThreadPoolExecutor(max_workers=3) as pool:
         try:
             with ExitStack() as stack:
@@ -553,6 +625,7 @@ def test_registered_campaign_cold_reviewer_through_paper(tmp_path, monkeypatch, 
         producer.write_bytes((tmp_path / "mail" / "reviewer_health.json").read_bytes())
         assert series.bridge.alerts(latest) == {"STUDY_PRODUCER_UNVERIFIED"}
     if automatic == "clock":
+        assert tested_copy == [False, True]
         assert series.deliveries[4].id != series.deliveries[5].id
         assert series.deliveries[4].created < series.deliveries[5].created
     assert series.steps[:6] == [
@@ -564,6 +637,44 @@ def test_registered_campaign_cold_reviewer_through_paper(tmp_path, monkeypatch, 
         "PAPER_EVENT",
     ]
     assert series.adapter.done and series.campaign.snapshot()["head"] == series.adapter.head
+    if automatic in ("archive", "clock"):
+        # A cold reader must verify every supplier original, even after delivery.
+        packets = list((series.d.owner / "originals").glob("*.json"))
+        assert len(packets) == 8
+        for path in packets:
+            saved = path.read_bytes()
+            path.unlink()
+            with pytest.raises((ValueError, FileNotFoundError)):
+                series.campaign.snapshot()
+            path.write_bytes(saved)
+        assert series.campaign.snapshot()["head"] == series.adapter.head
+        if automatic == "clock":
+            _cold_archive_check(series, packets[0])
+        rows = {path: path.read_bytes() for path in packets}
+        for path in packets:
+            path.unlink()
+        with pytest.raises(FileNotFoundError):
+            series.campaign.snapshot()
+        for path, data in rows.items():
+            path.write_bytes(data)
+        (plan,) = series.d.receiver.glob("*/opening-plan.json")
+        original = plan.read_bytes()
+        altered = json.loads(original)
+        altered["source_hashes"].pop("mark")
+        plan.write_text(json.dumps(altered))
+        with pytest.raises(ValueError, match="ORIGINAL"):
+            series.campaign.snapshot()
+        plan.write_bytes(b'{"source_hashes":{},' + original.lstrip()[1:])
+        with pytest.raises(ValueError, match="DUPLICATE"):
+            series.campaign.snapshot()
+        plan.write_bytes(original)
+        token = next((series.d.owner / "witnesses").glob("*.json"))
+        saved = token.read_bytes()
+        token.unlink()
+        with pytest.raises(FileNotFoundError):
+            series.campaign.snapshot()
+        token.write_bytes(saved)
+        assert series.campaign.snapshot()["head"] == series.adapter.head
     ctl.dump(tmp_path / "checkpoint" / (series.key + ".json"), dict(digest="0" * 64))
     if automatic in ("archive", "clock"):
         with pytest.raises(ValueError, match="SIGNATURE_UNPROVEN"):
@@ -579,6 +690,57 @@ def test_registered_campaign_cold_reviewer_through_paper(tmp_path, monkeypatch, 
         )
     with pytest.raises(ValueError, match="REVOCATION"):
         fixture.study.c.review.rule(series.p, series.d, fixture.study.c.registration.time_ns())
+
+
+def _cold_archive_check(series, packet):
+    """Cold process, no inherited Python objects, only public fixture keys and paths."""
+    from pathlib import Path
+    import subprocess
+
+    repo = Path(__file__).resolve().parents[2]
+    script = """
+import sys,json,time
+from pathlib import Path
+from src.experiments import double_play_study_originals_v2 as originals
+from src.experiments import double_play_study_control_v1 as study
+from src.experiments.double_play_study_trust_v1 import VerifiedDirectory
+from src.experiments.double_play_comparison_lock_v1 import digest
+# Only the synthetic TEST selection has no native N5 equivalent.
+originals.assignment=lambda cfg,s,*a:digest([cfg,s])
+root,owner,receiver,inbox,keys,key,head,missing=sys.argv[1:]
+directory=VerifiedDirectory(Path(owner),Path(receiver),Path(inbox),keys=json.loads(keys),checkpoint=lambda k:None)
+start=time.monotonic()
+try:
+    state=study.current(Path(root),program=directory.get("programs",key),trusted=key,directory=directory)
+except FileNotFoundError as e:
+    assert missing and e.filename==missing
+else:
+    assert not missing and state["head"]==head
+print("cold seconds",time.monotonic()-start)
+"""
+    d = series.d
+    args = [
+        str(repo / "scripts/pt"),
+        "-B",
+        "-c",
+        script,
+        str(series.campaign.root),
+        str(d.owner),
+        str(d.receiver),
+        str(d.inbox),
+        json.dumps(d.keys),
+        series.key,
+        series.adapter.head,
+    ]
+    saved = packet.read_bytes()
+    for missing in ("", str(packet), ""):
+        if missing:
+            packet.unlink()
+        try:
+            subprocess.run([*args, missing], check=True, cwd=repo, timeout=45)
+        finally:
+            if missing:
+                packet.write_bytes(saved)
 
 
 def test_feedback_distribution_consumption_and_no_validation_fit(

@@ -9,6 +9,7 @@ from src.experiments import double_play_independent_study_v1 as study
 from src.experiments import double_play_preregistration_v1 as registration
 from src.experiments import double_play_study_store_v1 as store
 from src.experiments import double_play_study_sources_v1 as sources
+from src.experiments import double_play_study_originals_v2 as originals
 from src.experiments import double_play_study_review_v1 as review
 from src.experiments.double_play_comparison_lock_v1 import digest, sealed, read, stamp, pin
 
@@ -48,8 +49,11 @@ def calendar(windows, *, shadow_duration, gap, funding, end):
 
 
 def _setup(program, source, authority, now):
+    if "originals" in program:
+        originals.limits(program)
+        require(hasattr(authority, "identity"), "ORIGINAL_TRUST")
     require(
-        set(program) - {"learning", "purpose", "research_parent"}
+        set(program) - {"learning", "purpose", "research_parent", "originals"}
         == {
             "request",
             "development",
@@ -396,6 +400,8 @@ def _transition(db, key, program, plan, state, source, authority, feed, now, loo
         if token is None:
             require(now < state["pending"], "WITNESS_MISSED")
             return None
+        if "originals" in program:
+            require(token["chain"] == state["original_chain"], "ORIGINAL_CHAIN")
         require(
             token["head"] == state["head"]
             and token["reviewer"] == program["reviewer"]
@@ -418,6 +424,8 @@ def _transition(db, key, program, plan, state, source, authority, feed, now, loo
         if decision is None:
             return None
         peer, record = decision
+        if "originals" in program:
+            require(record["chain"] == state["original_chain"], "ORIGINAL_CHAIN")
         store.claim(db, key, "phase", record["phase"])
         previous = loop._panel_read(db, key)
         require(previous["sha256"] == state["panel"], "PANEL_HEAD")
@@ -471,6 +479,13 @@ def _transition(db, key, program, plan, state, source, authority, feed, now, loo
     if message is None:
         return None
     event = review.event(program, authority, message, key, state["head"], now)
+    if "originals" in program:
+        origin = originals.verify(program, authority, task, ctx, message["body"], now)
+        require(authority.get("events", state["head"])["origin"] == origin, "ORIGINAL_RECEIPT")
+        if step.endswith("_BIND"):
+            ctx["original_selection"] = origin["selection"]
+        state["original_chain"] = digest([state["original_chain"], state["head"], origin])
+        message = dict(message, origin=origin)
     if step == "SHADOW_COMMIT":
         store.claim(db, key, "event", event["observation"]["body"]["market"]["source"])
     if step == "SHADOW_OUTCOME":
@@ -554,7 +569,15 @@ def _build():
         double_play_study_paper_v1,
     )
 
+    from scripts.ops.autonomy_control_v1 import originale
+
     modules = (
+        originals,
+        originale,
+        sources.ranked,
+        sources.ranked.archive,
+        sources.ranked.market,
+        sources.ranked.ranked,
         double_play_study_trust_v1,
         double_play_study_peer_v1,
         double_play_study_paper_v1,
@@ -651,6 +674,9 @@ def research_readback(db, program, expected, trust):
 def _check_parent(db, program, authority, trust):
     link = program["research_parent"]
     old = read(authority.get("programs", link["study"]), link["study"])
+    if "originals" in old:
+        originals.limits(program)
+    originals.audit(db, old, authority)
     report, at = research_readback(db, old, link["head"], trust)
     require(
         at < program["request"]["issued_ns"] and link == research.parent(old, link["head"], report),
@@ -699,7 +725,7 @@ def successor(db, program, expected, trust):
     return selection.proposal(key, expected, state["at_ns"], state["comparison"])
 
 
-def current(root, *, program, trusted):
+def current(root, *, program, trusted, directory=None):
     """Read the last committed checkpoint after reconnect, including a lost response."""
     from src.experiments import double_play_economic_loop_v1 as loop
 
@@ -707,6 +733,9 @@ def current(root, *, program, trusted):
     with store.locked(root) as db:
         state, panel = _resume(db, trusted, loop)
         require(state is not None, "EMPTY")
+        if "originals" in p:
+            require(directory and directory.identity == state["trust"], "TRUST")
+            originals.audit(db, p, directory)
         return _view(p, state, panel, registration.time_ns())
 
 
@@ -736,6 +765,8 @@ def tick(root, expected, *, program, trusted, authority, feed, source=None):
         trust = getattr(authority, "identity", None)
         require(not state or state["trust"] == trust, "TRUST_CHANGED")
         store.audit_others(db, trusted)
+        if "originals" in p and state:
+            originals.audit(db, p, authority)
         old = None
         if state is None:
             plan = _setup(p, source, authority, now)
@@ -773,6 +804,9 @@ def tick(root, expected, *, program, trusted, authority, feed, source=None):
                 if "predecessor" in p["learning"]:
                     prior = p["learning"]["predecessor"]
                     predecessor = read(authority.get("programs", prior["study"]), prior["study"])
+                    if "originals" in predecessor:
+                        originals.limits(p)
+                    originals.audit(db, predecessor, authority)
                     require(
                         trust
                         and prior == successor(db, predecessor, prior["head"], trust)
@@ -877,6 +911,8 @@ def tick(root, expected, *, program, trusted, authority, feed, source=None):
                 _finish(state, "INVALID_" + reason)
             if state["panel"] != panel["sha256"]:
                 panel = loop._panel_read(db, trusted)
+        if "originals" in p and not old:
+            state["original_chain"] = digest([originals.VERSION, trusted, trust])
         if trust is not None and state["step"] != "STOP":
             record = dict(record, contract_provenance=authority.provenance)
         if state["step"] in CLOSED:

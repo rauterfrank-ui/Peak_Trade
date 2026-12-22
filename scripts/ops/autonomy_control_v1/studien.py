@@ -52,6 +52,7 @@ def enrollment(journal, revision):
 
     require(isinstance(cfg.get("operations"), dict), "STUDY_OPERATIONS")
     campaign = Campaign(cfg, journal.root)
+    study.originals.limits(campaign.p)
     betrieb.validate(campaign)
     return campaign
 
@@ -199,6 +200,8 @@ class Campaign:
     def load(self):
         self.signed = self.directory.get("programs", self.key)
         self.p = read(self.signed, self.key)
+        if "originals" in self.p:
+            study.originals.limits(self.p)
         if "measurement_from_ns" in self.cfg:
             fresh_measurements(self.p, self.cfg["measurement_from_ns"])
         if "operations" in self.cfg:
@@ -216,6 +219,7 @@ class Campaign:
             if state is None:
                 return None
             require(state["trust"] == self.directory.identity, "STUDY_TRUST")
+            study.originals.audit(db, self.p, self.directory)
             return study._view(self.p, state, panel, study.registration.time_ns())
 
     def advance(self, expected):

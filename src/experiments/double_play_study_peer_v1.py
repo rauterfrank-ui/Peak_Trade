@@ -234,7 +234,32 @@ def process(root, *, directory, trusted, expected, kind, sign_reviewer, retain=F
         else:
             check("pending" in state, "PENDING")
             group, key = "witnesses", expected
+        origin = None
+        if "originals" in p:
+            control.originals.audit(db, p, directory)
+            if kind == "RECEIVE":
+                entry = directory.feed(dict(head=expected), None)
+                origin = control.originals.verify(
+                    p, directory, task, state["context"], read(entry, entry["sha256"]), now
+                )
+
+        def verify_copy(value):
+            if "originals" not in p or kind != "VERIFY":
+                return
+            check(value["chain"] == state["original_chain"], "ORIGINAL_CHANGED")
+            if group == "reviews":
+                from src.experiments.double_play_study_paper_v1 import reconcile
+
+                check(
+                    value["bookings"] == reconcile(directory.receiver, state["context"]),
+                    "BOOKINGS_CHANGED",
+                )
+
         prior = directory.get(group, key, optional=True)
+        if prior is not None and origin is not None:
+            check(prior["origin"] == origin, "ORIGINAL_CHANGED")
+        if prior is not None:
+            verify_copy(prior)
         if retain:
             # Keep the identical signed bytes across a lost delivery or a cold reviewer.
             copies = directory.owner / "reviewer-copies"
@@ -246,6 +271,9 @@ def process(root, *, directory, trusted, expected, kind, sign_reviewer, retain=F
             if os.path.lexists(copy):
                 packet = json.loads(raw(copy))
                 saved = directory.unwrap(group, key, packet)
+                if origin is not None:
+                    check(saved["origin"] == origin, "ORIGINAL_CHANGED")
+                verify_copy(saved)
                 if prior is not None:
                     check(saved == prior, "RECEIPT_CHANGED")
                 else:
@@ -294,6 +322,9 @@ def process(root, *, directory, trusted, expected, kind, sign_reviewer, retain=F
             )
         else:
             value = review._evaluate_snapshot(db, p, state, panel, expected, trusted, directory)
+        if origin is not None:
+            check(value["digest"] == origin["entry"], "INPUT_CHANGED")
+            value["origin"] = origin
         packet = directory.wrap(group, key, value, sign_reviewer)
         _delivery_window(p, directory, now, task, group, state)
         if retain:

@@ -616,6 +616,9 @@ class _PaperReceiptChannel:
             *extra,
         )
 
+    def archive_error(self):
+        self.send("archive_error")
+
     def before(self, kind, decision, target):
         self.send("before", kind, decision, target)
 
@@ -737,10 +740,21 @@ def _drive_window(
     start_ns = None
     acquired_ns = perf_counter_ns()
     poll_started = monotonic() if market is not None else None
+    prior_observation = None
     while active():
         if market is not None:
             if research is not None:
-                research.market("0" if folder is None else folder.name, market)
+                cid = "0" if folder is None else folder.name
+                try:
+                    if root.name.startswith("scheduled-") and root.name.endswith("-s5"):
+                        from src.experiments.double_play_study_market_v2 import observe
+
+                        prior_observation = observe(root, cid, market, prior_observation)
+                except (OSError, ValueError, TypeError, KeyError, AttributeError, ArithmeticError):
+                    # An archive failure terminates research only. Never retry a fill.
+                    research.archive_error()
+                else:
+                    research.market(cid, market)
             episode = occupied.episode.identity.episode_id if occupied else None
             binding = {}
             if folder is None and initial_funding is not None:

@@ -11,7 +11,7 @@ from src.ops.bounded_peaktrade_system_composition_v1.paper_market_liquidity_v1 i
 from src.ops.productive_futures_accounting_runtime_binding_v1.accounting_engine_v1 import (
     accounting_decimal_context_v1,
 )
-import json
+from src.experiments.double_play_study_market_v2 import decode
 
 from src.experiments import double_play_economic_loop_v1 as loop
 from src.experiments import double_play_study_control_v1 as control
@@ -31,8 +31,7 @@ def _check_choice(result, snapshot):
     if result.get("status") == "WAIT":
         hashes = result.get("source_hashes")
         check(
-            isinstance(hashes, dict)
-            and all(hashes.get(k) == v for k, v in snapshot["hashes"].items()),
+            hashes == snapshot["hashes"],
             "WAIT_SOURCES",
         )
     if snapshot["initial_digest"] is not None:
@@ -57,6 +56,8 @@ def _check_choice(result, snapshot):
         ),
         "FUNDING_SELECTION",
     )
+    if "source_hashes" in result:
+        check(result["source_hashes"] == snapshot["hashes"], "RESULT_SOURCES")
 
 
 def _path(receiver, ref):
@@ -70,7 +71,7 @@ def _path(receiver, ref):
 
 @accounting_decimal_context_v1()
 def _booking(receiver, ref, e, witness, old):
-    result = json.loads(sources.raw(_path(receiver, ref)))
+    result = decode(sources.raw(_path(receiver, ref)))
     fill = result["fill"]
     target = Q(e["target"])
     delta = target - old
@@ -90,12 +91,12 @@ def _booking(receiver, ref, e, witness, old):
     )
     root = receiver / ref["session"]
     if opened:
-        actual = json.loads(sources.raw(root / "opening-fill.json"))
-        plan = json.loads(sources.raw(root / "opening-plan.json"))
+        actual = decode(sources.raw(root / "opening-fill.json"))
+        plan = decode(sources.raw(root / "opening-plan.json"))
     else:
         prev = result["previous_episode_id"]
         check(prev and "/" not in prev and prev not in (".", ".."), "EPISODE")
-        actual = json.loads(sources.raw(root / "reversals" / (prev + ".json")))
+        actual = decode(sources.raw(root / "reversals" / (prev + ".json")))
         plan = actual["plan"]
         check(
             Q(result["current_contracts"]) == old and Q(result["target_contracts"]) == target,
@@ -108,10 +109,17 @@ def _booking(receiver, ref, e, witness, old):
         and actual["accounting_output_digest"] == result["accounting_output_digest"]
         and plan["decision_id"] == e["decision"]
         and fill["instrument_id"] == snapshot["spec"]["symbol"]
-        and all(plan["source_hashes"][k] == v for k, v in snapshot["hashes"].items()),
+        and plan["source_hashes"] == snapshot["hashes"],
         "ORIGINAL",
     )
     spec = sources.metadata(snapshot["spec"])
+    if "quantities" in snapshot:
+        bounds = snapshot["quantities"]
+        check(
+            Q(bounds["minimum"]) <= abs(delta) <= Q(bounds["maximum"])
+            and abs(delta) % Q(bounds["lot"]) == 0,
+            "QUANTITY",
+        )
     book = PaperBookV1.from_okx_v1(e["book"], tick=spec.tick_size, lot=spec.min_qty)
     average, turnover = book.execution_v1(fill["side"], D(fill["quantity"]))
     notional = turnover * spec.contract_size
@@ -132,7 +140,7 @@ def _booking(receiver, ref, e, witness, old):
 def _funding(receiver, ref, payment, position, spec):
     event = payment["event"]
     ms = ns(event) // 10**6
-    row = json.loads(sources.raw(receiver / ref["session"] / "funding" / (str(ms) + ".json")))
+    row = decode(sources.raw(receiver / ref["session"] / "funding" / (str(ms) + ".json")))
     terms = row["terms"]
     currency = spec["quote_currency"]
     snapshot = sources.capture(receiver, ref)
@@ -182,7 +190,7 @@ def reconcile(receiver, ctx):
             receipts.append(_booking(receiver, ref, e, w, position))
             position = Q(e["target"])
         else:
-            result = json.loads(sources.raw(_path(receiver, ref)))
+            result = decode(sources.raw(_path(receiver, ref)))
             _check_choice(result, sources.capture(receiver, ref))
             check(result["status"] == "WAIT", "HOLD")
             if e["kind"] != "END":
@@ -195,7 +203,7 @@ def reconcile(receiver, ctx):
         ("reversals", "fill", sum(e["kind"] == "EXIT" for e in events)),
         ("funding", "terms", sum(e["funding"] is not None for e in events)),
     ):
-        postings = [json.loads(sources.raw(p))[key] for p in (root / directory).glob("*.json")]
+        postings = [decode(sources.raw(p))[key] for p in (root / directory).glob("*.json")]
         check(sum(ns(v["event_time_unix"]) <= end for v in postings) == count, "POSTINGS")
     return digest(receipts)
 
@@ -327,6 +335,9 @@ class PaperSession:
     def begin(self, root, revision, instrument):
         self._try(self._begin, root, revision, instrument)
 
+    def archive_error(self):
+        self._try(check, False, "ORIGINAL_PUBLICATION")
+
     def observe(self):
         """Attach only around an independently admitted, regular slot-5 invocation."""
         from scripts.ops.run_zkp_lane1_paper_v1 import observe_paper5
@@ -369,7 +380,7 @@ class PaperSession:
                 line = f.readline(65537)
                 check(line and len(line) <= 65536 and line.endswith(b"\n"), "DISCONNECTED")
                 with peer.budget(monotonic() + timeout):
-                    method, *args = json.loads(line)
+                    method, *args = decode(line)
                     check(first == (method == "begin"), "SEQUENCE")
                     first = False
                     if method == "begin":
@@ -388,6 +399,8 @@ class PaperSession:
                                 study_funding=choice[0] if choice else None,
                             ),
                         )
+                    elif method == "archive_error":
+                        raise ValueError("ORIGINAL_PUBLICATION")
                     elif method == "before":
                         self.before(*args)
                     elif method == "after":
@@ -407,7 +420,9 @@ class PaperSession:
         self.session = root.name
         self.program = self.directory.get("programs", self.key)
         self.p = read(self.program, self.key)
-        self.ack = control.current(self.root, program=self.program, trusted=self.key)
+        self.ack = control.current(
+            self.root, program=self.program, trusted=self.key, directory=self.directory
+        )
         check(
             root == self.directory.receiver / root.name
             and self.ack["head"] == self.head
@@ -434,10 +449,13 @@ class PaperSession:
         snap = sources.capture(self.directory.receiver, ref)
         check(
             snap["spec"] == market.native_contract.to_dict()
-            and all(market.source_hashes[k] == v for k, v in snap["hashes"].items())
+            and market.source_hashes == snap["hashes"]
             and Q(market.mark) == Q(snap["raw"]["mark"][0]["markPx"]),
             "CAPTURE",
         )
+        if "originals" in getattr(self, "p", {}):
+            control.originals.require_market(snap, ref, self.ack["context"]["original_selection"])
+            control.originals.check_capacity(self.directory.receiver / self.session, self.p)
         self.last = (ref, snap)
 
     def before(self, kind, decision, target):
@@ -559,7 +577,7 @@ class PaperSession:
     def _after(self, path):
         ref, _ = self.last
         check(path == _path(self.directory.receiver, ref), "PATH")
-        result = json.loads(sources.raw(path))
+        result = decode(sources.raw(path))
         _check_choice(result, self.last[1])
         if self.pending:
             e, w = self.pending

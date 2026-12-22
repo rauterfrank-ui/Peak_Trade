@@ -277,6 +277,7 @@ def _evaluate_snapshot(db, p, state, panel, expected, trusted_program, directory
     task = control._next(p, plan, state, now)
     check(task["due"] and state["at_ns"] <= now and digest(source()) == p["source"], "CLOCK")
     limits = rule(p, directory, now)
+    control.originals.audit(db, p, directory)
     sources.recheck(p, plan, limits, directory, now)
     if "pending" in state:
         check(state["step"] in ("SHADOW_OUTCOME", "PAPER_EVENT"), "STEP")
@@ -323,6 +324,8 @@ def _evaluate_snapshot(db, p, state, panel, expected, trusted_program, directory
         end = criteria.registration.time_ns()
         check(state["pending"] == deadline and now <= end < min(deadline, task["end_ns"]), "LATE")
         token = dict(head=expected, study=trusted_program, reviewer=p["reviewer"], at_ns=end)
+        if "originals" in p:
+            token["chain"] = state["original_chain"]
         if state["step"] == "PAPER_EVENT":
             token["originals"] = originals
         return token
@@ -363,6 +366,8 @@ def _evaluate_snapshot(db, p, state, panel, expected, trusted_program, directory
         "EVIDENCE",
     )
     extra = {}
+    if "originals" in p:
+        extra["chain"] = state["original_chain"]
     if "learning" in p:
         extra["comparison"] = selection.score(p, ctx)
     risk = phase["risk"]

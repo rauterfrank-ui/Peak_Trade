@@ -30,6 +30,8 @@ def prepare(case, patch, websocket):
 
     def packets(*args, **kwargs):
         receipts, policy, now = observations(*args, **kwargs)
+        # The study additionally requires the last trade reported by the ticker.
+        receipts = dict(receipts, ticker=owner.change(receipts["ticker"], last="0.03411"))
         return (
             {k: replace(v, data_safety_source_kind="real") for k, v in receipts.items()},
             policy,
@@ -81,7 +83,7 @@ def test_study_reads_exact_opening_funding(local, monkeypatch, websocket):  # no
     )
     paper.PaperSession._market(observer, "0", market)
     assert observer.last == (ref, snap)
-    expected = b"".join(bytes.fromhex(snap["hashes"][key]) for key in sources.ROUTES)
+    expected = b"".join(bytes.fromhex(snap["hashes"][key]) for key in sources.routes(ref))
     assert sources._originals(root.parent, root.name, [ref]).digest() == sha256(expected).digest()
     (chosen / "funding.json").write_bytes(body + b" ")
     with pytest.raises(ValueError, match="ORIGINAL_"):
@@ -140,7 +142,7 @@ def test_selected_poll_round_trip(local, monkeypatch):  # noqa: F811
     raw = sources._originals(root.parent, root.name, [ref])
     assert (
         raw.digest()
-        == sha256(b"".join(bytes.fromhex(snap["hashes"][k]) for k in sources.ROUTES)).digest()
+        == sha256(b"".join(bytes.fromhex(snap["hashes"][k]) for k in sources.routes(ref))).digest()
     )
     paper._check_choice(dict(source_hashes=hashes, **market.funding_evidence()), snap)
     with pytest.raises(ValueError, match="FUNDING_SELECTION"):

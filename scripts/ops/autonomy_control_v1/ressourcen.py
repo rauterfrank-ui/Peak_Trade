@@ -37,11 +37,26 @@ def proposal(c):
         and all(type(v) is int and v > 0 for v in per.values()),
         "STUDY_ESTIMATE",
     )
+    extra = {}
+    if "originals" in c.p:
+        from src.experiments.double_play_study_originals_v2 import limits
+
+        bounds = limits(c.p)
+        # Existing per-block estimates include the base journal and normal mail.
+        # Reserve the full additional input inventory, one staging area and
+        # origin links in the journal and both copies of each reviewer receipt.
+        n = bounds["events"] + 4
+        size = bounds["packet_bytes"]
+        extra = dict(
+            receiver=(bounds["captures"] + 1) * bounds["capture_bytes"],
+            owner=(n + 1) * size + 2 * n * 4096,
+            root=2 * n * 4096,
+        )
     amounts = {}
     volumes = {}
     for name, p in paths.items():
         key = str(p.stat().st_dev)
-        amounts[key] = amounts.get(key, 0) + per[name] * count
+        amounts[key] = amounts.get(key, 0) + (per[name] + extra.get(name, 0)) * count
         volumes[key] = p
     claim = dict(bytes=amounts, binding=digest([c.cfg, str(c.directory.receiver)]))
     return paths["budget"], volumes, claim
