@@ -56,6 +56,9 @@ class Comparison:
             "TRIAL_REPLICATION",
         )
         research.fresh(old, active)
+        holds = research.evidence.holds(body)
+        require("NO_MODEL_WINNER" not in holds, "TRIAL_NO_MODEL_WINNER")
+        require("UNPAIRED_DIRECTIONS" not in holds, "TRIAL_EXPOSURE")
         exposure = {
             (x["regime"], x["side"]) for x in body["outcomes"]["paired_exposures"] if x["count"] > 0
         }

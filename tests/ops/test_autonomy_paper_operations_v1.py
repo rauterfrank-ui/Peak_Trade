@@ -793,7 +793,22 @@ def test_standardized_t_and_gaussian_thresholds():
             )
 
 
-@pytest.mark.parametrize("offers", [False, True])
+@pytest.mark.parametrize(
+    "offers",
+    [
+        False,
+        True,
+        "spare",
+        "late",
+        "restart",
+        "boundary",
+        "fixed",
+        "wrong",
+        "premature",
+        "lost",
+        "lost_sql",
+    ],
+)
 def test_followup_from_closed_research_to_second_decision(tmp_path, monkeypatch, offers):
     from tests.ops import test_double_play_research_v1 as fixture
     from scripts.ops.autonomy_control_v1 import studien, folge
@@ -840,7 +855,7 @@ def test_followup_from_closed_research_to_second_decision(tmp_path, monkeypatch,
     assert aufsicht.study_state(reopen(), 0) == {"STUDY_CAPACITY_HOLD"}
     report = fixture.loop.study_research(**fixture.address(s))
     n = report["body"]["agenda"]["body"]["allocation"]["total"]
-    cfg["max_blocks"] = n
+    cfg["max_blocks"] = n + int(offers in ("spare", "restart"))
     assert aufsicht.study_state(reopen(), 0) == {"STUDY_AWAITING_SUCCESSOR"}
     for _ in range(2):
         assert reopen().progress()["followup"] == "WAIT_ORIGINAL_WINDOWS"
@@ -848,7 +863,7 @@ def test_followup_from_closed_research_to_second_decision(tmp_path, monkeypatch,
     (path,) = list((req / "followup").iterdir())
     demand = json.loads(path.read_bytes())["value"]
     assert demand["requirements"]["total"] == n
-    draft = fixture.future(s.p, n)
+    draft = fixture.future(s.p, cfg["max_blocks"])
     end = draft["request"]["expiry_ns"]
     terms = s.d.get("guarantees", s.rule["guarantee"])["terms"]["body"]
     replacement = sealed(dict(terms, coverage=dict(terms["coverage"], through_ns=end)))
@@ -862,7 +877,12 @@ def test_followup_from_closed_research_to_second_decision(tmp_path, monkeypatch,
         ref,
         dict(s.coverage, terms=ref, limits=replacement["body"]["coverage"], through_ns=end),
     )
-    if offers:
+    s.clock[0] = 7000  # The signed proposal is now issued.
+    if offers in ("spare", "fixed"):
+        s.clock[0] = 7300
+    if offers == "premature":
+        s.clock[0] = 6999
+    if offers and offers != "fixed":
         pairs = [
             dict(block=b, window=w)
             for b, w in zip(draft["calendar"], draft["request"]["windows"], strict=True)
@@ -871,26 +891,124 @@ def test_followup_from_closed_research_to_second_decision(tmp_path, monkeypatch,
         s.issue(
             "offers",
             path.stem,
-            dict(demand=digest(demand), template=template, pairs=list(reversed(pairs))),
+            dict(
+                demand=digest("wrong table" if offers == "wrong" else demand),
+                template=template,
+                pairs=list(reversed(pairs)),
+            ),
         )
     else:
         s.issue("drafts", path.stem, dict(demand=digest(demand), draft=draft))
+    if offers == "wrong":
+        with pytest.raises(ValueError, match="STUDY_DEMAND"):
+            reopen().progress()
+        return
+    if offers in ("premature", "fixed"):
+        assert reopen().progress()["followup"] == (
+            "WAIT_ISSUANCE" if offers == "premature" else "WAIT_ORIGINAL_WINDOWS"
+        )
+        assert not list((req / "approval").iterdir()) and not list((req / "next").iterdir())
+        return
     assert reopen().progress()["followup"] == "WAIT_MANDATE"
     assert aufsicht.study_state(reopen(), 0) == {"STUDY_WAIT_MANDATE"}
     (packet,) = list((req / "approval").iterdir())
     child = json.loads(packet.read_bytes())["value"]
     key = digest(child)
+    if offers == "spare":
+        assert child["calendar"] == draft["calendar"][1:] and len(child["calendar"]) == n
+        assert reopen().progress()["followup"] == "WAIT_MANDATE"
+        return
     s.issue("programs", key, sealed(child))
     s.issue("orders", key, dict(s.order, study=key, reviewer=child["reviewer"], through_ns=end))
     status = dict(s.status, terms=ref, study=key, expires_ns=end)
     s.issue("status", key, status)
     ctl.dump(cp / (key + ".json"), dict(digest=digest(status)))
-    s.clock[0] = 7000
+    limit = child["calendar"][0]["shadow"]["start_ns"] - child["request"]["embargo_ns"]
+    if offers in ("late", "boundary"):
+        monkeypatch.setattr(
+            fixture.control.registration, "time_ns", lambda: limit - int(offers == "boundary")
+        )
+    if offers == "late":
+        assert reopen().progress()["followup"] == "WAIT_WITHDRAWAL"
+        assert not list((req / "next").iterdir())
+        assert aufsicht.study_state(reopen(), limit) == {"STUDY_WAIT_WITHDRAWAL"}
+        return
     # Lose the process immediately after publishing the successor link.
     prior_campaign = reopen()
+    if offers == "lost_sql":
+        original = folge.Bridge.request
+
+        def interrupted(self, kind, key, value):
+            address = original(self, kind, key, value)
+            if kind == "next":
+                raise OSError("after publication")
+            return address
+
+        with monkeypatch.context() as cut:
+            cut.setattr(folge.Bridge, "request", interrupted)
+            with pytest.raises(OSError, match="after publication"):
+                prior_campaign.progress()
+        (link,) = list((req / "next").iterdir())
+        saved = link.read_bytes()
+        assert reopen().key == s.key
+        assert reopen().progress()["step"] == "REGISTER"
+        assert reopen().key == key and link.read_bytes() == saved
+        return
     assert folge.follow(prior_campaign, prior_campaign.snapshot()) == ("AUTHORIZED_CHILD", key)
     (link,) = list((req / "next").iterdir())
     saved = link.read_bytes()
+    if offers == "boundary":
+        assert reopen().progress()["step"] == "REGISTER"
+        return
+    if offers == "lost":
+        link.unlink()
+        with pytest.raises(ValueError, match="STUDY_LINK_MISSING"):
+            reopen()
+        return
+    if offers == "restart":
+        s.clock[0] = 7300
+        assert reopen().progress()["followup"] == "WAIT_WITHDRAWAL"
+        revocation = dict(
+            study=s.key,
+            head=s.head,
+            report=report["sha256"],
+            child=key,
+            order=digest(s.d.get("orders", key)),
+            round=None,
+            decision="REVOKE_UNREGISTERED",
+            authority="NONE",
+        )
+        s.issue("withdrawals", key, dict(revocation, child=digest("other")))
+        with pytest.raises(ValueError, match="STUDY_WITHDRAWAL"):
+            reopen().progress()
+        s.issue("withdrawals", key, revocation)
+        assert reopen().progress()["followup"] == "WAIT_ORIGINAL_WINDOWS"
+        assert reopen().progress()["followup"] == "WAIT_ORIGINAL_WINDOWS"
+        (new,) = [f for f in (req / "followup").iterdir() if f != path]
+        renewed = json.loads(new.read_bytes())["value"]
+        assert renewed["round"] and link.read_bytes() == saved
+        s.issue("offers", new.stem, dict(demand=digest(renewed), template=template, pairs=pairs))
+        assert reopen().progress()["followup"] == "WAIT_MANDATE"
+        (proposal,) = [f for f in (req / "approval").iterdir() if f != packet]
+        fresh = json.loads(proposal.read_bytes())["value"]
+        assert fresh["calendar"] == draft["calendar"][1:]
+        alternate = digest(fresh)
+        s.issue("programs", alternate, sealed(fresh))
+        s.issue(
+            "orders",
+            alternate,
+            dict(s.order, study=alternate, reviewer=fresh["reviewer"], through_ns=end),
+        )
+        updated = dict(status, study=alternate)
+        s.issue("status", alternate, updated)
+        ctl.dump(cp / (alternate + ".json"), dict(digest=digest(updated)))
+        assert reopen().progress()["step"] == "REGISTER"
+        assert reopen().key == alternate and link.read_bytes() == saved
+        with fixture.control.store.reader(s.root) as db:
+            assert db.execute("SELECT study FROM used_v1 WHERE kind='followup'").fetchall() == [
+                (alternate,)
+            ]
+        return
     bad = json.loads(saved)
     bad["value"]["head"] = digest("different predecessor")
     ctl.dump(link, bad)
@@ -912,7 +1030,8 @@ def test_followup_from_closed_research_to_second_decision(tmp_path, monkeypatch,
         ).fetchall() == [(key,)]
 
 
-def test_replicated_paper_reader_withdrawal_and_paired_path(tmp_path, monkeypatch):
+@pytest.mark.parametrize("shape", ["complete", "partial", "short"])
+def test_replicated_paper_reader_withdrawal_and_paired_path(tmp_path, monkeypatch, shape):
     from tests.ops import test_double_play_research_v1 as fixture
     from tests.ops.test_double_play_study_paper_v1 import SignedSeries
     from scripts.ops.autonomy_control_v1 import papiermodell, pruefung
@@ -926,6 +1045,11 @@ def test_replicated_paper_reader_withdrawal_and_paired_path(tmp_path, monkeypatc
         family=digest("original"), source=digest("source"), calendar=[dict(shadow=window(4, 300))]
     )
     old["request"] = dict(old["request"], windows=[window(5, 400)])
+    if shape == "partial":
+        for row in rows:
+            if row["regime"] == "late":
+                for method in row["observations"].values():
+                    method.update(choice="TURN", terminal_net=row["accounts"]["TURN"])
     result = research.selection.select(plan, panel, rows, models, True)
     prior = research.selection.proposal(digest(old), digest("head"), 1, result)
     old["learning"]["predecessor"] = prior
@@ -965,14 +1089,16 @@ def test_replicated_paper_reader_withdrawal_and_paired_path(tmp_path, monkeypatc
     grant()
     with monkeypatch.context() as refusal:
         refusal.setattr(papiermodell.loop, "_study_report", lambda *a, **kw: (old, report, 1))
-        with pytest.raises(ValueError, match="TRIAL_EXPOSURE"):
+        with pytest.raises(
+            ValueError, match="TRIAL_NO_MODEL_WINNER" if shape == "partial" else "TRIAL_EXPOSURE"
+        ):
             bridge.exchange()
     assert report["body"]["outcomes"]["missing_exposures"] == [
         dict(regime=r, side="SHORT") for r in ("early", "late")
     ]
     seen = set()
     for row in rows:
-        if row["regime"] in seen:
+        if shape == "short" or row["regime"] in seen:
             row["sides"] = ["SHORT"]
         seen.add(row["regime"])
     result = research.selection.select(plan, panel, rows, models, True)
@@ -1006,6 +1132,31 @@ def test_replicated_paper_reader_withdrawal_and_paired_path(tmp_path, monkeypatc
             )
     trial["head"] = state["head"]
     grant()
+    if shape != "complete":
+        from scripts.ops.autonomy_control_v1 import folge
+
+        (tmp_path / "followup").mkdir()
+        ack = dict(head=state["head"], task=None, research=report)
+        closed = SimpleNamespace(
+            directory=c.directory,
+            key=key,
+            root=c.root,
+            cfg=dict(cfg, followups=True, max_blocks=10000),
+            p=old,
+            snapshot=lambda: ack,
+        )
+        hold = "NO_MODEL_WINNER" if shape == "partial" else "UNPAIRED_DIRECTIONS"
+        for _ in range(2):
+            assert folge.follow(closed, ack) == (hold, None)
+        assert aufsicht.study_state(closed, 0) == {"STUDY_" + hold}
+        (packet,) = list((tmp_path / "followup").iterdir())
+        demand = json.loads(packet.read_bytes())["value"]
+        assert demand["holds"] == [hold] and demand["authority"] == "NONE"
+        with pytest.raises(
+            ValueError, match="TRIAL_NO_MODEL_WINNER" if shape == "partial" else "TRIAL_EXPOSURE"
+        ):
+            bridge.exchange()
+        return
     exchange = bridge.exchange()
     assert report["body"]["outcomes"]["adverse"]["below_control"] == 120
 

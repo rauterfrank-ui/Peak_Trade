@@ -146,7 +146,13 @@ def issue(queue, c, ack, upstream):
     first = row["first_ns"]
     period = ops["max_age_s"] * NS
     mark = first + ((now - first) // period) * period
-    if not (first <= mark <= row["last_ns"] and now <= mark + ops["delivery_s"] * NS):
+    from scripts.ops.autonomy_control_v1 import lieferungen
+
+    if mark < first:
+        return None
+    if mark > row["last_ns"] or now > mark + ops["delivery_s"] * NS:
+        if prior is None:
+            lieferungen.refused(queue, c, task, min(mark, row["last_ns"]), now, "DELIVERY_ELAPSED")
         return None
     tick = dict(
         study=c.key,
@@ -162,10 +168,18 @@ def issue(queue, c, ack, upstream):
         delivery_s=ops["delivery_s"],
     )
     run = Run(_number(tick), tick["revision"], now // NS, 1)
-    held = c.choose(ack, run, now, queue.deadline(run))
+    held = c.choose(
+        ack,
+        run,
+        now,
+        queue.deadline(run),
+        reject=lambda reason: lieferungen.refused(queue, c, task, mark, now, reason),
+    )
     if not held:
         return None
     new = queue.enqueue(run, requested=[held["slot"]], study=held, tick=tick)
+    if new is None:
+        lieferungen.refused(queue, c, task, mark, now, "RESERVATION_DENIED")
     return run if new else None
 
 

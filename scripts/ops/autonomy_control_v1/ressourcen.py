@@ -37,7 +37,8 @@ def proposal(c):
         and all(type(v) is int and v > 0 for v in per.values()),
         "STUDY_ESTIMATE",
     )
-    extra = {}
+    # Two slot receipts, refusal records, immutable handoff and successor journal.
+    extra = dict(receiver=32768, requests=32768, root=16384)
     if "originals" in c.p:
         from src.experiments.double_play_study_originals_v2 import limits
 
@@ -47,11 +48,9 @@ def proposal(c):
         # origin links in the journal and both copies of each reviewer receipt.
         n = bounds["events"] + 4
         size = bounds["packet_bytes"]
-        extra = dict(
-            receiver=(bounds["captures"] + 1) * bounds["capture_bytes"],
-            owner=(n + 1) * size + 2 * n * 4096,
-            root=2 * n * 4096,
-        )
+        extra["receiver"] += (bounds["captures"] + 1) * bounds["capture_bytes"]
+        extra["owner"] = (n + 1) * size + 2 * n * 4096
+        extra["root"] += 2 * n * 4096
         if "shadow_bytes" in bounds:
             # Six external notices and staging, one host preparation per slot.
             extra["receiver"] += bounds["shadow_bytes"] + 2 * size

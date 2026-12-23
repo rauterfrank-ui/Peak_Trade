@@ -272,7 +272,24 @@ def _apply_poll(journal, revision, host, workers, response, *, continuation=None
                     with journal.transaction() as db:
                         known = db.execute("SELECT 1 FROM runs WHERE id=?", (run.id,)).fetchone()
                     if not known:
-                        held = campaign.choose(ack, run, time.time_ns(), journal.deadline(run))
+                        from scripts.ops.autonomy_control_v1 import lieferungen
+
+                        observed = time.time_ns()
+                        held = campaign.choose(
+                            ack,
+                            run,
+                            observed,
+                            journal.deadline(run),
+                            reject=lambda reason: lieferungen.refused(
+                                journal,
+                                campaign,
+                                ack["task"],
+                                run.created * 10**9,
+                                observed,
+                                reason,
+                                run.id,
+                            ),
+                        )
                 selected = studien.selection(slots, held)
                 if not selected:
                     continue

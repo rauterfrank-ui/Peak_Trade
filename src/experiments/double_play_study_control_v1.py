@@ -15,6 +15,7 @@ from src.experiments.double_play_comparison_lock_v1 import digest, sealed, read,
 
 from src.experiments import double_play_model_selection_v1 as selection
 from src.experiments import double_play_research_v1 as research
+from src.experiments import double_play_study_successor_v1 as succession
 
 VERSION = "double_play_study_control.v1"
 CLOSED = ("DONE", "STOP")
@@ -118,7 +119,7 @@ def _setup(program, source, authority, now):
             w["start_ns"] + r["economics"]["duration_ns"] <= effect.ns(block["end"]), "DURATION"
         )
         require(
-            cutoff + r["embargo_ns"] < shadow["start_ns"]
+            research.evidence.before_start(cutoff, r["embargo_ns"], shadow["start_ns"])
             and shadow["end_ns"] + r["embargo_ns"] < w["start_ns"]
             and w["start_ns"] < effect.ns(block["end"]) < w["end_ns"]
             and w["start_ns"] < effect.ns(block["funding_due"]) < effect.ns(block["end"]),
@@ -383,7 +384,9 @@ def _next(program, plan, state, now):
 
 
 def _finish(state, reason):
-    state.pop("pending", None)
+    state["interruption"] = dict(step=state["step"], block=state["block"])
+    if state.pop("pending", None) is not None:
+        state["interruption"]["receipt"] = "WITNESS_OUTSTANDING"
     state.update(step="STOP", action=reason)
 
 
@@ -394,7 +397,21 @@ def _transition(db, key, program, plan, state, source, authority, feed, now, loo
     i = task["block"]
     if now >= task["end_ns"]:
         _finish(state, "MISSED_" + step)
-        return {}
+        # Observe availability, never accept or replay a late delivery.
+        if step == "REVIEW":
+            try:
+                phase = authority.get("phases", state["head"], optional=True)
+                decision = authority.get("reviews", ctx["report"]["sha256"], optional=True)
+                state["interruption"]["receipt"] = (
+                    "PHASE_MISSING"
+                    if phase is None
+                    else "REVIEW_MISSING"
+                    if decision is None
+                    else "REVIEW_AFTER_CUTOFF"
+                )
+            except (TypeError, KeyError, OSError, ValueError):
+                state["interruption"]["receipt"] = "REVIEW_UNVERIFIED"
+        return dict(failed=step, reason=state["action"])
     if now < task["start_ns"]:
         return None
     if "pending" in state:
@@ -571,7 +588,15 @@ def _build():
         double_play_study_paper_v1,
     )
 
-    from scripts.ops.autonomy_control_v1 import originale
+    from scripts.ops.autonomy_control_v1 import (
+        originale,
+        lieferungen,
+        folge,
+        termine,
+        forschungszeit,
+        studien,
+        papiermodell,
+    )
     from scripts.ops.scheduled_test_slots_v1 import shadow_evidence
     from src.learning.deterministic_decision_outcome_v0 import current_decision_consumer_v1
     from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1 import (
@@ -586,6 +611,12 @@ def _build():
         current_decision_consumer_v1,
         bundle_verifier_v1,
         originale,
+        lieferungen,
+        folge,
+        termine,
+        forschungszeit,
+        studien,
+        papiermodell,
         sources.ranked,
         sources.ranked.archive,
         sources.ranked.market,
@@ -595,6 +626,8 @@ def _build():
         double_play_study_paper_v1,
         selection,
         research,
+        research.evidence,
+        succession,
         selection.training,
         selection.training.online,
         selection.training.attention,
@@ -663,6 +696,7 @@ def _conclusion(db, program, panel, state, record=None):
         state["action"],
         state.get("comparison"),
         state["trust"] is not None,
+        interruption=state.get("interruption"),
     )
 
 
@@ -784,6 +818,7 @@ def tick(root, expected, *, program, trusted, authority, feed, source=None):
             preflight = research.preflight(plan, p)
             if "research_parent" in p:
                 _check_parent(db, p, authority, trust)
+                succession.register(db, p, authority, registration.time_ns())
             if "predecessor" in p.get("learning", {}):
                 require(
                     preflight["body"]["decision"] == "ELIGIBLE_FOR_REVIEW", "REPLICATION_DESIGN"
@@ -936,6 +971,15 @@ def tick(root, expected, *, program, trusted, authority, feed, source=None):
             previous=old,
             close_block=bool(old and old["step"] == "REVIEW" and "peer" in record),
         )
+        if old is None:
+            require(
+                research.evidence.before_start(
+                    registration.time_ns(),
+                    p["request"]["embargo_ns"],
+                    p["calendar"][0]["shadow"]["start_ns"],
+                ),
+                "LATE",
+            )
         return _view(p, state, panel, now)
 
 

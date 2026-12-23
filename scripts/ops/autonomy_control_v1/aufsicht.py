@@ -99,8 +99,9 @@ def study_state(campaign, now_ns):
             return {"STUDY_" + ack["action"]}
         body = report["body"]
         status = body["disposition"]
-        if status == "REPLICATED" and body["outcomes"]["missing_exposures"]:
-            return {"STUDY_UNPAIRED_DIRECTIONS"}
+        holds = study.research.evidence.holds(body)
+        if holds:
+            return {"STUDY_" + code for code in holds}
         if status in ("REPLICATED", "WITHDRAW_PROPOSAL") or not campaign.cfg.get("followups"):
             return {"STUDY_" + status}
         needed = demand(report)["requirements"]["total"]

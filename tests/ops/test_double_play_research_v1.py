@@ -304,7 +304,9 @@ def selection_fixture():
                 )
             )
         )
-    panel = sealed(dict(original["body"], plan=plan["sha256"], observations=items))
+    panel = sealed(
+        dict(original["body"], plan=plan["sha256"], observations=items, blocks=len(items))
+    )
     return program, plan, panel, rows, models
 
 
