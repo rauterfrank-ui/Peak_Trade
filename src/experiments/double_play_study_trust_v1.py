@@ -15,6 +15,7 @@ ROLE = {
     "programs": "mandate",
     "drafts": "mandate",
     "offers": "mandate",
+    "withdrawals": "mandate",
     "paper_trials": "mandate",
     "rules": "mandate",
     "guarantees": "issuer",

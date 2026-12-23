@@ -91,10 +91,11 @@ def check_run(c, task, run, now, deadline):
     )
 
 
-def select(offer, needed, ops, *, timeout=None):
+def select(offer, needed, ops, *, timeout=None, now_ns=None, parent_end_ns=0, parent_ids=()):
     """Choose disjoint signed pairs by earliest finish. Never synthesize observations."""
     from copy import deepcopy
-    from src.experiments.double_play_comparison_lock_v1 import pin
+    from src.experiments.double_play_study_coverage_v1 import before_start as effect_before
+    from src.experiments.double_play_comparison_lock_v1 import pin, digest
 
     template = deepcopy(offer["template"])
     r = template["request"]
@@ -105,9 +106,14 @@ def select(offer, needed, ops, *, timeout=None):
         and not template.get("calendar"),
         "STUDY_OFFER",
     )
-    pairs = sorted(offer["pairs"], key=lambda p: p["window"]["end_ns"])
-    prior = r["issued_ns"]
-    ids = set()
+    pairs = sorted(
+        offer["pairs"],
+        key=lambda p: (p["window"]["end_ns"], p["block"]["shadow"]["start_ns"], digest(p)),
+    )
+    now = r["issued_ns"] if now_ns is None else now_ns
+    require(type(now) is int and now >= r["issued_ns"], "STUDY_OFFER_TIME")
+    prior = max(now, parent_end_ns)
+    ids = set(parent_ids)
     template["calendar"] = []
     r["windows"] = []
     for pair in pairs:
@@ -119,7 +125,16 @@ def select(offer, needed, ops, *, timeout=None):
             "STUDY_OFFER_REUSE",
         )
         ids.update(tags)
-        if shadow["start_ns"] <= prior + r["embargo_ns"]:
+        require(
+            all(type(v[k]) is int and v[k] > 0 for v in (w, shadow) for k in ("start_ns", "end_ns"))
+            and shadow["start_ns"] < shadow["end_ns"]
+            and shadow["end_ns"] + r["embargo_ns"] < w["start_ns"] < w["end_ns"] < r["expiry_ns"],
+            "STUDY_ORDER",
+        )
+    for pair in pairs:
+        block, w = pair["block"], pair["window"]
+        shadow = block["shadow"]
+        if not effect_before(prior, r["embargo_ns"], shadow["start_ns"]):
             continue
         only = dict(template, calendar=[block], request=dict(r, windows=[w]))
         try:

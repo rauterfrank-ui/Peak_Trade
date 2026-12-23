@@ -330,7 +330,9 @@ def test_version_and_registration_bounds(tmp_path, monkeypatch):
     )
     amounts = ressourcen.proposal(c)[2]["bytes"]
     assert len(amounts) == 1
-    assert sum(amounts.values()) == 2 * (700 + 6 * 524288 + 9 * 65536 + 4 * 8 * 4096)
+    assert sum(amounts.values()) == 2 * (
+        700 + 6 * 524288 + 9 * 65536 + 4 * 8 * 4096 + 2 * 32768 + 16384
+    )
     task = dict(block=1, step="SHADOW_BIND", slot=4, window={"data": "abc"}, start_ns=1, end_ns=2)
     from pathlib import Path
 

@@ -9,6 +9,7 @@ from decimal import Decimal, localcontext
 from fractions import Fraction as Q
 from functools import lru_cache
 
+from src.experiments import double_play_study_coverage_v1 as evidence
 from src.experiments import double_play_criteria_v1 as criteria
 from src.experiments import double_play_model_selection_v1 as selection
 from src.experiments.double_play_comparison_lock_v1 import digest, read, sealed
@@ -232,7 +233,7 @@ def preflight(plan, program):
     )
 
 
-def _outcomes(plan, result, rows, models):
+def _outcomes(plan, result, rows, models, *, primary=None):
     """Report all scheduled opportunities, including absences. Never impute P&L."""
     p = plan["body"]
     native = read(result, result["sha256"])
@@ -297,7 +298,10 @@ def _outcomes(plan, result, rows, models):
             )
             side = row["sides"][common - 1]
             _check(side in ("SHORT", "LONG"), "PRIMARY_SIDE")
-            paired[(phase, side)] += 1
+            if primary is not None:
+                primary[i] = side
+            if i < native["blocks"]:
+                paired[(phase, side)] += 1
         identities.append(row["forecast"])
         for name, value in row.get("observations", {}).items():
             if value["terminal_net"] is not None:
@@ -358,7 +362,7 @@ def _outcomes(plan, result, rows, models):
             dict(regime=r, side=s)
             for r in sorted(p["request"]["regimes"])
             for s in ("LONG", "SHORT")
-            if not paired[(r, s)]
+            if models and not paired[(r, s)]
         ],
         coverage=dict(totals),
         by_regime=dict(phases),
@@ -403,7 +407,7 @@ def _causes(design, result, outcomes, action, allocation):
                             )
                         )
     for phase in design["regimes"]:
-        n = outcomes["by_regime"].get(phase, 0)
+        n = outcomes["credited_by_regime"][phase]
         minimum = allocation["blocks"][phase]
         if minimum is not None and n < minimum:
             reasons.append(
@@ -493,6 +497,7 @@ def _experiments(program, assessment, causes, outcome, disposition, winners):
             "new_plan_vs_minimum",
             allocation=assessment["allocation"],
             observed=outcome["by_regime"],
+            credited=outcome["credited_by_regime"],
         )
     if codes & {
         "PROBABILITY",
@@ -554,13 +559,20 @@ def policy_id(r):
     )
 
 
-def conclude(program, plan, result, rows, action, comparison, authenticated):
+def conclude(program, plan, result, rows, action, comparison, authenticated, *, interruption=None):
     """Terminal readback only. No peeking at partial successes during a trial."""
     assessment = preflight(plan, program)
     check = assessment["body"]
     models = program.get("learning", {}).get("models")
     _check(result["body"]["plan"] == plan["sha256"], "WRONG_PLAN")
-    outcomes = _outcomes(plan, result, rows, models)
+    primary = {}
+    outcomes = _outcomes(plan, result, rows, models, primary=primary)
+    ledger = evidence.ledger(
+        program, plan, result["body"], rows, primary, check["allocation"], action, interruption
+    )
+    outcomes["credited_by_regime"] = {
+        r: v["credited"] for r, v in ledger["body"]["by_regime"].items()
+    }
     causes = _causes(check["design"], result, outcomes, action, check["allocation"])
     prior = program.get("learning", {}).get("predecessor")
     disposition = "REPLAN"
@@ -603,7 +615,8 @@ def conclude(program, plan, result, rows, action, comparison, authenticated):
     agenda = _experiments(program, check, causes, outcomes, disposition, winners)
     return sealed(
         dict(
-            schema=VERSION,
+            schema="double_play_research.v2",
+            coverage=ledger,
             study=digest(program),
             plan=plan["sha256"],
             result=result["sha256"],

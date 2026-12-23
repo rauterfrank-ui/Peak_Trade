@@ -91,6 +91,9 @@ def retire_expired(journal, revision):
         require(not ctl.paused(), "LOCAL_PAUSE")
         study.expire_revision(c.root, c.key, ack["head"], c.directory)
         closed = c.snapshot()
+        from scripts.ops.autonomy_control_v1 import lieferungen
+
+        lieferungen.close(c, closed)
         require(
             closed["step"] == "STOP" and closed["diagnosis"]["parent"] == ack["head"],
             "STUDY_RETIRE_READBACK",
@@ -354,6 +357,9 @@ class Campaign:
         if ack["step"] in study.CLOSED and session is None and "operations" in self.cfg:
             if active_paper(self.directory.receiver):
                 return ack
+            from scripts.ops.autonomy_control_v1 import lieferungen
+
+            ack = dict(ack, deliveries=lieferungen.close(self, ack))
             require(
                 ressourcen.inspect(self, commit=True, release=True) == "RELEASED",
                 "STUDY_BUDGET_BUSY",
@@ -368,6 +374,8 @@ class Campaign:
                 if status in (
                     "WAIT_ORIGINAL_WINDOWS",
                     "WAIT_MANDATE",
+                    "WAIT_WITHDRAWAL",
+                    "WAIT_ISSUANCE",
                     "WAIT_COVERAGE",
                     "WAIT_RESOURCES",
                 ):
@@ -388,7 +396,11 @@ class Campaign:
             return self.advance(None)
         return ack
 
-    def choose(self, ack, run, now, deadline):
+    def choose(self, ack, run, now, deadline, *, reject=None):
+        def refused(reason):
+            if reject is not None:
+                reject(reason)
+
         task = ack["task"]
         if not task or not task["due"] or task["step"] not in ("SHADOW_BIND", "PAPER_BIND"):
             return None
@@ -408,19 +420,22 @@ class Campaign:
         )
         require(w == task["window"], "STUDY_WINDOW")
         if not (w["start_ns"] <= run.created * NS <= now < min(deadline * NS, w["end_ns"])):
-            return None
+            return refused("OUTSIDE_WINDOW")
         if (
             now + DURATION * NS + finish_reserve(self.p, slot, self.cfg.get("timeout"))
             > w["end_ns"]
         ):
-            return None
+            return refused("FINISH_RESERVE")
         if study.originals.provenance.active(self.p):
             try:
                 basis = study.originals.provenance.fetch(self.directory, self.p, task, "basis")
             except FileNotFoundError:
-                return None
+                return refused("BASIS_MISSING")
+            except (ValueError, TypeError, KeyError, OSError):
+                refused("BASIS_INVALID")
+                raise
             if basis["published_ns"] >= (now if run.research else run.created * NS):
-                return None
+                return refused("BASIS_LATE")
         if slot == 5:
             item = self.p["calendar"][block]
             due = study.effect.ns(item["funding_due"])
@@ -432,18 +447,17 @@ class Campaign:
                     self.p, item, w, DURATION * NS, timeout=self.cfg.get("timeout")
                 )
                 if not earliest <= now <= registered < deadline * NS:
-                    return None
+                    return refused("REGISTRATION_WINDOW")
             require(now < due < end < w["end_ns"], "STUDY_FUNDING")
             if end > now + DURATION * NS:
-                return None
+                return refused("END_UNREACHABLE")
         if "operations" in self.cfg:
             from scripts.ops.autonomy_control_v1.termine import check_run
 
-            if (
-                not check_run(self, task, run, now, deadline)
-                or ressourcen.inspect(self, commit=True) != "OK"
-            ):
-                return None
+            if not check_run(self, task, run, now, deadline):
+                return refused("DELIVERY_MARGIN")
+            if ressourcen.inspect(self, commit=True) != "OK":
+                return refused("RESOURCES")
         return dict(
             study=self.key,
             block=block,
