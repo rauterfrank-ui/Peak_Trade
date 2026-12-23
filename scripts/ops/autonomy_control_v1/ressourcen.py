@@ -63,6 +63,14 @@ def proposal(c):
             if quelle.enabled(c):
                 # Signed partner facts, including the two basis sets, plus staging.
                 extra["owner"] += 20 * size
+                if "qualification" in ops:
+                    from . import eignung
+
+                    # A stream limit is not the total storage footprint.
+                    samples = eignung.policy(c.cfg)["archives"].values()
+                    extra["receiver"] += max(
+                        0, max(s["bytes"] for s in samples) - bounds["shadow_bytes"]
+                    )
                 # Up to three statuses per input, both health records and staging.
                 extra["requests"] += (7 * 3 + 2 + 1) * size
         if "timing" in bounds:

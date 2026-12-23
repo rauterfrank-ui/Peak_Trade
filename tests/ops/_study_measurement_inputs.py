@@ -80,7 +80,7 @@ class MeasurementInputs:
         from time import monotonic
 
         ack = self.c.snapshot()
-        session = None if kind == "basis" else self.runs[0].session(4)
+        session = None if kind == "basis" else self.runs[-1].session(4)
         group, key = (
             ("phases", ack["head"])
             if kind == "phase"
@@ -221,8 +221,10 @@ class MeasurementInputs:
                     proofs = [
                         p
                         for p in (self.d.owner / "witnesses").glob("*.json")
-                        if m.market.decode(p.read_bytes())["body"]["value"].get("stage")
+                        if (proof := m.market.decode(p.read_bytes())["body"]["value"]).get("stage")
                         == "durable"
+                        and proof["session"] == session
+                        and proof["study"] == digest(self.p)
                     ]
                     assert len(proofs) == 1
                     self.inputs["witness"] = proofs[0]

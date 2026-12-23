@@ -183,7 +183,7 @@ def ranked_shadow(q, run, *, return_host=False):
             return perp(base + "-USDT-SWAP", base=base, **kw)
 
         patch.setattr(schedule.fixtures, "_perp", instruments)
-        folder = q.root.parent / "shadow-rank"
+        folder = q.root.parent / f"shadow-rank-{run.id}"
         folder.mkdir()
         ranks = schedule.approved.__wrapped__(SimpleNamespace(folder=folder))
     return ranks if return_host else host.selection(run, 4, ranks.sources(q))
@@ -338,7 +338,7 @@ def exercise(d, q, root, run, cfg, profile, monkeypatch, local, market, x, folde
     )
     assert len(schedule_rows) == 62
     assert schedule_rows[1]["selection_by_ns" if d.via_host else "start_by_ns"] == T5 * NS
-    sim.clock[0] = 300
+    sim.clock[0] = max(300, sim.clock[0] + 1)
     assert d.tick()["step"] == "SHADOW_BIND"
 
     mail = root / "mail"
@@ -602,6 +602,12 @@ def exercise(d, q, root, run, cfg, profile, monkeypatch, local, market, x, folde
     job5 = journal.Run(124, run.sha, T5 - 2, 1)
     bind(job5, 5, profile["ranked_config"])
     if d.via_host:
+
+        def new_shadow(job):
+            campaign.p, campaign.key = d.p, d.key
+            bind(job, 4, None)
+
+        d.new_shadow = new_shadow
         d.finish_host()
         return
     assert d.ack["context"]["selection"]["body"]["session"] == x.name

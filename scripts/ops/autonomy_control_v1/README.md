@@ -276,3 +276,79 @@ Der [technische Weg C](../../../docs/ops/runbooks/SLOT3_TESTNET_DIAGNOSTICS_V1.m
 hat einen eigenen Zeitplan. Seine [Prüffragen für A](../../../docs/ops/runbooks/SCHEDULED_LEARNING_RESEARCH_V1.md)
 sind von der [getrennten Aufnahme zulässiger Testarchive](../../../docs/ops/specs/OPERATING_MODE_LEARNING_BOUNDARIES_V1.md)
 zu unterscheiden. Dieser Einrichtungsweg erteilt keine Testnet-Freigabe.
+
+### Last und Eignung neuer Studien mit Messvertrag v2
+
+Vor der Auftragsvergabe übergibt die unabhängige Laststelle je einen signierten
+Satz für `cold` und `concurrent` an [rollen.receive_load](rollen.py). Die Funktion
+liest den abgeschlossenen Shadow-Belegordner mit den drei Journalen direkt auf
+der obersten Ebene. Sie prüft Inhalt, Dateigrößen und Änderungen während des Lesens.
+`archive` ist der Digest von [inventory](eignung.py), `bytes` die Summe aller
+Dateigrößen. Die größte Datei muss in `shadow_bytes` passen, der gesamte
+Messbestand mindestens diesen Umfang haben. Der Speicherplan reserviert den höheren
+Gesamtbedarf je Block. Für den vergebenden Host gilt `environment(receiver)`.
+Das ist ein Vergleich von Systemmerkmalen, Empfängerpfad und Volume.
+Die unabhängige Bestätigung der tatsächlichen Maschine, Last und Messmethode bleibt
+Aufgabe der Laststelle.
+
+Beide Läufe brauchen einen gemeinsamen Start von Dispatch-Ende, Erfassung und
+Shadow sowie die volle planmäßige Sitzungsdauer. Der zweite Leser muss alle
+Messpunkte von der Auswahl bis zur Nachprüfung abdecken. Der Lieferant verwendet
+`supply_load` mit beiden Adressen. Die Prüfstelle verwendet `qualify_load` mit der
+signierten Quelle. Beide signieren getrennt. Bei Aufnahme und vor der Anforderung
+eines neuen Mandats prüft der Empfänger die Originale erneut.
+
+Das freigegebene Manifest enthält unter `operations.qualification` den
+Umgebungsdigest `environment` und unter `archives` die beiden Inventare mit den
+Schlüsseln `cold` und `concurrent`. Hinzu kommen positive ganzzahlige Minima
+`minimum_windows` und `minimum_decisions` sowie drei Mindestanteile in Millionsteln
+von 1 bis 1.000.000. Es gibt keine betrieblichen Standardwerte.
+
+| Feld | Zähler | Nenner |
+| --- | --- | --- |
+| `reached_ppm` | Shadow bis mindestens zum Startversuch gelangt | alle geplanten Blöcke |
+| `delivery_ppm` | vollständiger bestätigter Shadow-Satz einschließlich Schutz | verbrauchte und bestätigte Entscheidungen |
+| `yield_ppm` | vollständiger bestätigter Shadow-Satz | alle geplanten Blöcke |
+
+Die Auswertung nennt zusätzlich den Anteil der Entscheidungen unter den erreichten
+Fenstern. Fehlt der Nenner, bleibt der Anteil leer. Die Auswertung zählt keine
+unbeobachteten Exits und ersetzt keine Prüfung des Paper-Ergebnisses. Die Rohzahlen
+entscheiden ohne Rundung. Bei zu kleiner Stichprobe lautet das Ergebnis
+`INSUFFICIENT`, bei verfehlten Mindestanteilen `FAIL`. Beides sperrt den
+Folgeauftrag mit `SUITABILITY_HOLD`. Auch `PASS` lässt `external_acceptance`
+ungeprüft und erteilt keine Rechte.
+
+### Unabhängige Rollen anbinden
+
+Ein externer Betreiber kann [rollen.run](rollen.py) je Prozess mit eigener
+Widerrufsprüfung und eigenem Signier- oder Partnerdienst verwenden. Der
+Moduleinstieg `scripts.ops.autonomy_control_v1.rollen` erwartet `--revision`,
+`--study`, `--role` und `--channel-fd` für einen bereits verbundenen lokalen
+Unix-Stream. Dieser Einstieg öffnet keinen Listener, installiert keine Dienste
+und verwaltet keine privaten Schlüssel. Er verlangt das passende Paper-Paket mit
+Studienuhr, einen gültigen Plan, den gebundenen Studienstand und die Freigabe
+der jeweiligen Rolle. Jede neue Studie benötigt die passende Rollenzuordnung.
+
+Der Betreiber verbindet je genau einen Prozess für `producer`, `reviewer`,
+`supplier` oder `assessor` mit dessen Signierer. Die übrigen sechs Prozesse
+`design`, `forecast`, `guard`, `safety`, `finality` und `classification`
+liefern die 19 Teilbelege eines vollständigen Blocks. Die siebte Partnerrolle
+`benchmark` arbeitet vor dem Auftrag. Getrennte Konten, Schreibrechte und
+Methodenfreigaben sind außerhalb des Moduls einzurichten und nachzuweisen.
+
+Auf dem Stream stehen vier Byte Länge in Netzwerkreihenfolge und kanonisches
+JSON. Die Anfrage `study.role.request.v1` enthält `revision`, `study`, `role`,
+`action`, `value`, `nonce` und `authority=NONE`. Die Antwort enthält `request`
+mit dem Digest dieser Anfrage und `value`. Für `PERMIT` zählt ausschließlich
+der boolesche Wert wahr. `SIGN` liefert den signierten Umschlag. Bei `FACT`
+liefert die Gegenstelle den signierten Teilbeleg zur angefragten Adresse oder
+`null`, solange kein Original vorliegt. Die Grenzen je Austausch betragen fünf
+Sekunden und 16 MiB. Kürzere Studienfristen und kleinere Paketgrenzen bleiben
+maßgeblich. Eine wiederholte Veröffentlichung muss bytegleich sein.
+
+Der [Verbundtest](../../../tests/ops/test_prospective_study_v1.py) prüft
+eine künstliche Elternstudie, den Entzug aller sieben Lieferbestätigungen
+einzeln, die Wiederaufnahme, einen neuen Kalender, Mandat und Deckung,
+die einmalige Registrierung sowie die erste Entscheidung und den Zeugen
+des Nachfolgers. Seine Mindestwerte, Zeitreihen und Wirtschaftlichkeitsregeln
+gelten ausschließlich im Test.

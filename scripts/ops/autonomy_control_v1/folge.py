@@ -136,7 +136,11 @@ def follow(campaign, ack):
 
         request["deliveries"] = lieferungen.close(campaign, dict(ack, research=report))
         if "timing" in campaign.p.get("originals", {}):
-            lieferungen.reconcile(campaign, dict(ack, research=report), request["deliveries"])
+            checked = lieferungen.reconcile(
+                campaign, dict(ack, research=report), request["deliveries"]
+            )
+            if "suitability" in checked["body"]:
+                request["suitability"] = checked["body"]["suitability"]
     holds = research.evidence.holds(report["body"])
     if holds:
         Bridge(campaign).request(
@@ -147,6 +151,11 @@ def follow(campaign, ack):
         return holds[0], None
     if decision in ("REPLICATED", "WITHDRAW_PROPOSAL"):
         return decision, None
+    if "suitability" in request and request["suitability"]["result"] != "PASS":
+        Bridge(campaign).request(
+            "followup", request["report"], dict(request, hold="SUITABILITY_HOLD")
+        )
+        return "SUITABILITY_HOLD", None
     if "diagnosis" in ack:
         request["diagnosis"] = ack["diagnosis"]
     bridge = Bridge(campaign)
@@ -228,9 +237,13 @@ def follow(campaign, ack):
         from scripts.ops.autonomy_control_v1.termine import calendar
 
         calendar(draft, campaign.cfg["operations"], timeout=campaign.cfg.get("timeout"))
+        from . import eignung, quelle
+
         if "measurement" in campaign.p.get("originals", {}):
             study.originals.successor(campaign.p, draft)
-        if "timing" in campaign.p.get("originals", {}):
+        if quelle.enabled(campaign):
+            eignung.assess_load(campaign.directory, campaign.cfg, draft)
+        elif "timing" in campaign.p.get("originals", {}):
             study.originals.timing.assessment(
                 campaign.directory,
                 draft,
@@ -434,6 +447,7 @@ def waiting(c, ack):
             require(
                 body["status"]
                 in (
+                    "SUITABILITY_HOLD",
                     "WAIT_MANDATE",
                     "WAIT_ORIGINAL_WINDOWS",
                     "WAIT_COVERAGE",

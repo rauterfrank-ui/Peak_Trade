@@ -229,9 +229,16 @@ def prospect(c, *, create=False):
     from scripts.ops.autonomy_control_v1 import ressourcen
 
     require(digest(c.p) == c.key, "STUDY_PROTOCOL_PROGRAM")
-    bounds = assessment(c.directory, c.p, c.cfg["revision"], transport_ns(c.cfg["timeout"]))
+    from . import eignung, quelle
+
+    qualification = {}
+    if quelle.enabled(c) and (create or "qualification" in c.cfg["operations"]):
+        bounds, qualification["qualification"] = eignung.assess_load(c.directory, c.cfg, c.p)
+    else:
+        bounds = assessment(c.directory, c.p, c.cfg["revision"], transport_ns(c.cfg["timeout"]))
     record = sealed(
         dict(
+            **qualification,
             schema="study.protocol.v1",
             study=c.key,
             manifest=digest(c.cfg),
@@ -306,6 +313,12 @@ def reconcile(c, ack, deliveries=None):
             reviewed.append(i)
         else:
             gaps.append(dict(block=i, status=window["status"], reason=window.get("reason")))
+    if evidence and "qualification" in c.cfg["operations"]:
+        from . import eignung
+
+        evidence["suitability"] = eignung.evaluate(
+            eignung.policy(c.cfg), evidence["supplier_receipts"], slots
+        )
     return sealed(
         dict(
             schema="study.acceptance.v2" if evidence else "study.acceptance.v1",

@@ -78,6 +78,9 @@ def serve(role):
 
     for line in sys.stdin:
         data = json.loads(line)
+        if data.get("rejoin"):
+            print(json.dumps(dict(answer="IDLE")), flush=True)
+            continue
         c = campaign(data)
         bridge = pruefung.Bridge(c)
         if "timing" in c.p.get("originals", {}):
@@ -113,7 +116,7 @@ def serve(role):
                 pruefung.serve(c, sign, Stop())
             else:
                 pruefung.serve_producer(c, None, sign, Stop())
-            return
+            continue
         try:
             if role == "reviewer":
                 if data.get("single_audit"):

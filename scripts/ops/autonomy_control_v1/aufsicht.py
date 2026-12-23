@@ -104,12 +104,15 @@ def study_state(campaign, now_ns):
             return {"STUDY_" + code for code in holds}
         if status in ("REPLICATED", "WITHDRAW_PROPOSAL") or not campaign.cfg.get("followups"):
             return {"STUDY_" + status}
+        from scripts.ops.autonomy_control_v1.folge import waiting
+
+        reason = waiting(campaign, ack)
+        if reason == "SUITABILITY_HOLD":
+            return {"STUDY_SUITABILITY_HOLD"}
         needed = demand(report)["requirements"]["total"]
         if needed is None or needed > campaign.cfg["max_blocks"]:
             return {"STUDY_CAPACITY_HOLD"}
-        from scripts.ops.autonomy_control_v1.folge import waiting
-
-        return {"STUDY_" + waiting(campaign, ack)}
+        return {"STUDY_" + reason}
     if now_ns >= ack["task"]["end_ns"]:
         return issues | {"STUDY_MISSED_" + ack["step"]}
     try:

@@ -64,6 +64,10 @@ def enrollment(journal, revision):
 
         adapter = data["receiver_host.py"]
         require(study_wait_adapter(adapter, require) == adapter, "STUDY_RECEIVER_VERSION")
+    from . import eignung, quelle
+
+    if quelle.enabled(campaign) and campaign.snapshot() is None:
+        eignung.assess_load(campaign.directory, cfg, campaign.p)
     betrieb.validate(campaign)
     return campaign
 
@@ -257,6 +261,10 @@ class Campaign:
         ):
             # Also check a lost journal after enrollment and freshly signed successors.
             require(study.originals.frames.active(self.p), "STUDY_PAPER_MODEL_REQUIRED")
+            from . import eignung, quelle
+
+            if quelle.enabled(self):
+                eignung.policy(self.cfg)
             self.require_timing()
         return loop.study_step(
             self.root, expected=expected, trusted_program=self.key, directory=self.directory
@@ -394,6 +402,7 @@ class Campaign:
             status, child = follow(self, ack)
             if child is None:
                 if status in (
+                    "SUITABILITY_HOLD",
                     "WAIT_ORIGINAL_WINDOWS",
                     "WAIT_MANDATE",
                     "WAIT_WITHDRAWAL",

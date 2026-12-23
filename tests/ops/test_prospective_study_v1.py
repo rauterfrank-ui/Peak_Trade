@@ -103,6 +103,8 @@ class Prospective(MeasurementInputs, frame.Regular):
             renew_before_s=10,
             budget=str(root / "budget"),
         )
+        if hasattr(self, "qualification"):
+            ops["qualification"] = self.qualification
         self.cfg.update(
             operations=ops,
             root=str(c.root),
@@ -174,7 +176,9 @@ class Prospective(MeasurementInputs, frame.Regular):
         ctl.dump(
             ctl.directory / "enabled.json",
             dict(
-                scope="LOCAL_SCHEDULED_TEST_SERVICES_V1", expires=d.T5 + 9000, releases={rev: item}
+                scope="LOCAL_SCHEDULED_TEST_SERVICES_V1",
+                expires=d.T5 + (600000 if self.cfg.get("followups") else 9000),
+                releases={rev: item},
             ),
         )
         mp.setattr(local.clock, "time_ns", lambda: round(local.clock.time() * NS), raising=False)
@@ -193,6 +197,16 @@ class Prospective(MeasurementInputs, frame.Regular):
         if step == "SHADOW_OUTCOME":
             witness = self.review()
             assert witness["at_ns"] < self.ack["witness_before_ns"]
+            if "research_parent" in self.p:
+                record = self.ack["context"]["commit"]["body"]["record"]["body"]
+                self.decision = dict(
+                    study=witness["study"],
+                    parent=self.p["research_parent"]["study"],
+                    target=record["target_ns"],
+                    session=self.ack["context"]["selection"]["body"]["session"],
+                )
+                self.child_witness = witness
+                assert witness["head"] == self.head and record["decision"]
 
     def start_slot(self, slot, shadow):
         q, advance = self.queue, self.advance_clock
@@ -205,7 +219,7 @@ class Prospective(MeasurementInputs, frame.Regular):
             assert queue is q and run.research and not held
             held.append(run)
 
-        if slot == 4:
+        if slot == 4 and not self.runs:
             # A provisioned CI runner can run tests but is not a study host.
             # Exercise the rejection with its real prefix before modelling the
             # offline host. Local checkouts use their actual venv for both slots.
@@ -315,7 +329,12 @@ class Prospective(MeasurementInputs, frame.Regular):
                 assert q.job(run, slot)["state"] == "STARTING"
                 self.bridges.append(slot)
                 if slot == 4:
-                    shadow(run, self.config)
+                    try:
+                        shadow(run, self.config)
+                    except Exception:
+                        import traceback
+
+                        pytest.fail(traceback.format_exc())
                 else:
                     try:
                         self.observe_frame(
@@ -449,6 +468,10 @@ class Prospective(MeasurementInputs, frame.Regular):
         print("Independent source withdrawal checked", sorted(self.inputs))
         if quelle.enabled(again):
             assert packet["body"]["schema"] == "study.acceptance.v2"
+            result = packet["body"]["suitability"]
+            assert result["result"] == ("PASS" if self.cfg.get("followups") else "FAIL")
+            assert result["planned"] == 31 and result["decisions"] == result["delivered"] == 1
+            assert result["yield_ppm"] == 32258 and result["delivery_ppm"] == 1000000
             receipts = packet["body"]["supplier_receipts"]
             assert len(receipts) == 31 and not any(receipts[1:])
             assert [item["kind"] for item in receipts[0]] == [
@@ -498,6 +521,15 @@ class Prospective(MeasurementInputs, frame.Regular):
             assert "supplier_receipts" not in packet["body"]
 
         assert packet["body"]["demand"] == digest(folge.demand(proof["research"]))
+        if self.cfg.get("followups"):
+            _follow_to_witness(self, proof)
+            return
+        if quelle.enabled(self.c):
+            folder = Path(self.cfg["requests"]) / "followup"
+            folder.mkdir(mode=0o700, exist_ok=True)
+            assert folge.follow(again, proof) == ("SUITABILITY_HOLD", None)
+            (held,) = folder.glob("*.json")
+            assert json.loads(held.read_bytes())["value"]["suitability"] == result
         address = proof["deliveries"]["address"]
         path = Path(self.cfg["requests"]) / (address + ".json")
         backup = path.read_bytes()
@@ -978,17 +1010,168 @@ def test_prospective_pair_through_host_with_busy_producer(
     assert started == ["serve('producer')"]
 
 
-def test_prospective_pair_through_host_independent_supplier(tmp_path, monkeypatch, poll, local):
+def _follow_to_witness(s, proof):
+    """Continue the same signed v2 campaign with new data, not a second parent fixture."""
+    from copy import deepcopy
+    from scripts.ops.autonomy_control_v1 import folge
+
+    # Return the two existing key holders from continuous Paper work to stepped Shadow input.
+    assert s.review(rejoin=True) == s.produce(rejoin=True) == "IDLE"
+    req = Path(s.cfg["requests"])
+
+    def reopen():
+        return studien.Campaign(s.cfg, s.queue.root)
+
+    assert proof["followup"] == "WAIT_ORIGINAL_WINDOWS"
+    (original,) = (req / "followup").glob("*.json")
+    raw = original.read_bytes()
+    demand = json.loads(raw)["value"]
+    parent, report = s.key, proof["research"]
+    n = demand["requirements"]["total"]
+    assert demand["report"] == report["sha256"] and demand["study"] == parent
+    assert demand["suitability"] == proof["acceptance"]["body"]["suitability"]
+    assert 0 < n <= s.cfg["max_blocks"]
+    assert reopen().progress()["followup"] == "WAIT_ORIGINAL_WINDOWS"
+    # No extra demand on restart, even if a single receipt has gone missing.
+    for p in req.glob("*.json"):
+        if json.loads(p.read_bytes()).get("body", {}).get("status") != "OBSERVED":
+            continue
+        offline = p.rename(p.with_suffix(".offline"))
+        try:
+            with pytest.raises(ValueError, match="STUDY_DELIVERY_UNVERIFIED"):
+                reopen().progress()
+        finally:
+            offline.rename(p)
+    assert original.read_bytes() == raw and list((req / "followup").glob("*.json")) == [original]
+    assert not list((req / "next").iterdir())
+    # All dates and partition ids are fresh. No override of the research allocation.
+    base = d.T5 + 32 * 16000
+    now = d.T5 + 8401
+    s.advance_clock(now)
+    draft = deepcopy(s.p)
+    draft.pop("purpose")
+    draft["family"] = digest(["new", parent])
+    r = draft["request"]
+    r["issued_ns"] = now * NS
+    end = r["expiry_ns"] = (base + n * 16000) * NS
+    w = d.fixture.window
+    r["windows"] = []
+    draft["calendar"] = []
+    for i in range(n):
+        t = base + 16000 * i
+        r["windows"].append(dict(w(1001 + 2 * i, t), start_ns=(t - 4) * NS, end_ns=(t + 7440) * NS))
+        shadow = dict(w(1000 + 2 * i, t), start_ns=(t - 7601) * NS, end_ns=(t - 200) * NS)
+        draft["calendar"].append(dict(shadow=shadow, funding_due=t + 1135, end=t + d.PAPER_SECONDS))
+    terms = s.d.get("guarantees", s.rule["guarantee"])["terms"]["body"]
+    replacement = d.sealed(dict(terms, coverage=dict(terms["coverage"], through_ns=end)))
+    ref = replacement["sha256"]
+    rule = d.sealed(dict(s.rule, through_ns=end, guarantee=ref))
+    draft["rule"] = rule["sha256"]
+    s.issue("rules", draft["rule"], rule)
+    s.issue("guarantees", ref, dict(status="VALID", terms=replacement))
+    s.issue("drafts", original.stem, dict(demand=digest(demand), draft=draft))
+    assert reopen().progress()["followup"] == "WAIT_MANDATE"
+    (packet,) = (req / "approval").iterdir()
+    child = json.loads(packet.read_bytes())["value"]
+    key = digest(child)
+    assert key != parent and child["research_parent"] == folge.research.parent(
+        s.p, proof["head"], report
+    )
+    assert child["originals"]["measurement"] == s.p["originals"]["measurement"]
+    s.issue("programs", key, d.sealed(child))
+    s.issue(
+        "orders",
+        key,
+        dict(s.order, study=key, reviewer=child["reviewer"], issued_ns=now * NS, through_ns=end),
+    )
+    status = dict(s.status, terms=ref, study=key, known_ns=now * NS, expires_ns=end)
+    s.issue("status", key, status)
+    assert reopen().progress()["followup"] == "WAIT_COVERAGE"
+    s.issue(
+        "coverage",
+        ref,
+        dict(s.coverage, terms=ref, limits=replacement["body"]["coverage"], through_ns=end),
+    )
+    cp = Path(s.cfg["checkpoints"])
+
+    def renew(k, st, at, until):
+        row = dict(study=k, digest=digest(st), at_ns=at * NS, expires_ns=until)
+        ctl.dump(cp / (k + ".json"), s.d.wrap("checkpoints", k, row, s.sign("assessor")))
+
+    renew(key, status, now, end)
+    assert reopen().progress()["step"] == "REGISTER"
+    s.advance_clock(now + 1)
+    assert reopen().progress()["step"] == "SHADOW_BIND"
+    s.c = reopen()
+    assert s.c.key == key
+    with d.ctl.store.reader(s.root) as db:
+        assert db.execute(
+            "SELECT study FROM used_v1 WHERE kind='followup' AND value=?", (report["sha256"],)
+        ).fetchall() == [(key,)]
+    s.p, s.key, s.latest = child, key, digest(status)
+    s.ack = s.c.snapshot()
+    s.head = s.ack["head"]
+    start = base - 7600
+    s.advance_clock(start - 10)
+    renew(key, status, start - 10, end)
+    job = d.journal.Run(125, s.cfg["revision"], start, 1)
+    s.shadow_ranks = d.ranked_shadow(s.queue, job, return_host=True)
+    s.mp.setattr(d, "T4", start)
+    # A new exit must have a distinct producer input, even for the same instrument.
+    from tests.trading.master_v2 import test_double_play_entry_exit_policy_v0 as inputs
+
+    with s.mp.context() as patch:
+        patch.setattr(inputs, "_EPOCH", 45)
+        patch.setattr(inputs, "_CONTEXT_REF", "trading-context-epoch-45")
+        s.new_shadow(job)
+    assert s.bridges == [4, 5, 4]
+    assert s.decision["study"] == key
+    assert s.decision["parent"] == parent and s.decision["target"] == (start + 82) * NS
+    assert s.decision["session"] == s.runs[-1].session(4) != s.runs[0].session(4)
+    reader = reopen()
+    assert reader.snapshot()["head"] == s.head
+    assert reader.directory.get("witnesses", s.child_witness["head"]) == s.child_witness
+    print("v2 successor", parent, key, n, s.child_witness["head"])
+    assert original.read_bytes() == raw
+
+
+@pytest.mark.parametrize("successor", [False, True])
+def test_prospective_pair_through_host_independent_supplier(
+    tmp_path, monkeypatch, poll, local, successor
+):
     from nacl.signing import SigningKey
-    from scripts.ops.autonomy_control_v1 import quelle, betrieb
+    from scripts.ops.autonomy_control_v1 import quelle, betrieb, rollen
     from src.ops.filegate_recovery_authority_v1 import _signed
     from src.experiments.double_play_comparison_lock_v1 import encode
 
     m = messung.m
 
     class Original(Prospective):
+        def start(self, run):
+            self.test_clock = run.clock
+            super().start(run)
+
+        def install(self, c, q, *args):
+            if successor:
+                for name in ("capacity", "next", "followup", "approval"):
+                    (Path(c.cfg["requests"]) / name).mkdir(mode=0o700)
+                store = q.root.parent / "child-learning"
+                store.mkdir(mode=0o700)
+                self.cfg.update(
+                    followups=True, learning_store=str(store), scope=None, max_blocks=512
+                )
+            return super().install(c, q, *args)
+
         def configure_originals(self, spec):
             frame.Regular.configure_originals(self, spec)
+            self.test_clock[0] = 30000
+            self.p["request"]["issued_ns"] = self.order["issued_ns"] = 30000 * NS
+            if successor:
+                # A separate synthetic economic design, fixed before registration.
+                for name in ("candidate", "delta"):
+                    self.p["request"]["economics"][name].update(
+                        gain="1000", contribution_limit="500", probability_limit=".1"
+                    )
             self.origin_key = SigningKey.generate()
             self.partners = {k: SigningKey.generate() for k in m.supplier.PARTNERS}
             o = self.p["originals"]
@@ -1005,14 +1188,43 @@ def test_prospective_pair_through_host_independent_supplier(tmp_path, monkeypatc
             o["measurement"] = config
             refs = {}
             rev = self.profile["repository_sha"]
+            from scripts.ops.autonomy_control_v1 import eignung
+
+            self.qualification = dict(
+                environment=eignung.environment(self.d.receiver),
+                archives={},
+                minimum_windows=1,
+                minimum_decisions=1,
+                reached_ppm=30000,
+                delivery_ppm=1000000,
+                yield_ppm=30000 if successor else 1000000,
+            )
             for i, (mode, times) in enumerate(observations().items(), 1):
+                # Generated times, archive fingerprints and sample limits, never measurements.
+                archive = self.d.receiver.parent / ("archive-" + mode)
+                archive.mkdir()
+                for ledger, size in zip(eignung.LEDGERS, (5000000, 4000000, 1000000)):
+                    with (archive / ledger).open("wb") as stream:
+                        stream.write(mode.encode())
+                        stream.truncate(size)
+                files = eignung.inventory(archive)
+                self.qualification["archives"][mode] = files
+                dispatch = times["dispatch"]["started"]
+                times["shadow_commit"] = {
+                    k: v + dispatch - 1 for k, v in times["shadow_commit"].items()
+                }
+                times["shadow_finish"] = {
+                    k: v + dispatch - 1 + d.journal.DURATION * NS
+                    for k, v in times["shadow_finish"].items()
+                }
+                base = i * 10000 * NS
                 run = digest(mode)
                 events = [
                     dict(
                         run=run,
                         phase=k,
                         boundary=b,
-                        at_ns=t + i * NS + (NS if k == "shadow_finish" else 0),
+                        at_ns=t + base,
                     )
                     for k, points in times.items()
                     for b, t in points.items()
@@ -1024,10 +1236,10 @@ def test_prospective_pair_through_host_independent_supplier(tmp_path, monkeypatc
                     mode=mode,
                     id=run,
                     events=events,
-                    archive=digest(["archive", i]),
-                    environment=digest("host"),
-                    process_ns=i * NS,
-                    known_ns=(i + 2) * NS,
+                    archive=digest(files),
+                    environment=self.qualification["environment"],
+                    process_ns=base,
+                    known_ns=base + 7210 * NS,
                     bytes=o["shadow_bytes"],
                     clock="UTC_NS",
                     authority="NONE",
@@ -1037,30 +1249,92 @@ def test_prospective_pair_through_host_independent_supplier(tmp_path, monkeypatc
                     row.update(prior_reads=0, cold_reader=True)
                 else:
                     row.update(
-                        parallel=dict(start_ns=i * NS, end_ns=(i + 2) * NS, id=digest("parallel"))
+                        parallel=dict(start_ns=base, end_ns=base + 7210 * NS, id=digest("parallel"))
                     )
-                refs[mode] = digest(row)
-                quelle.peer.publish(
-                    self.d.owner / "measurements",
-                    refs[mode],
-                    _signed(row, self.partners["benchmark"]),
+                params = dict(
+                    revision=rev,
+                    timeout=15,
+                    shadow_bytes=o["shadow_bytes"],
+                    packet_bytes=o["packet_bytes"],
                 )
-            params = dict(
-                revision=rev,
-                timeout=15,
-                shadow_bytes=o["shadow_bytes"],
-                packet_bytes=o["packet_bytes"],
-            )
-            source = quelle.benchmark(self.d, config, refs, sign=self.external, **params)
-            key = messung.qualify(
-                self.d,
-                public=config["source_key"],
-                source=source,
-                spec=config,
-                sign=self.sign("assessor"),
-                **params,
-            )
+                refs[mode], checked = rollen.receive_load(
+                    self.d, config, _signed(row, self.partners["benchmark"]), archive, **params
+                )
+                assert checked == files
+            source = rollen.supply_load(self.d, config, refs, self.external, **params)
+            key = rollen.qualify_load(self.d, config, source, self.sign("assessor"), **params)
             o.update(timing=contract(key), finish_ns=20 * NS)
+
+        def submit(self, role, scope, packet):
+            (request,) = (
+                r for r in rollen.requests(self.c, role, self.c.snapshot()) if r["scope"] == scope
+            )
+
+            def permit(name, key, revision):
+                return (name, key, revision) == (role, self.key, self.cfg["revision"])
+
+            if not getattr(self, "tested_partner", False):
+                self.tested_partner = True
+                target = self.d.owner / "measurements" / (digest(scope) + ".json")
+                with pytest.raises(ValueError, match="STUDY_PARTNER_STALE"):
+                    rollen.deliver(
+                        self.c, role, dict(request, head=digest("stale")), packet, permit
+                    )
+                replies = iter([True, False])
+                with pytest.raises(ValueError, match="STUDY_PARTNER_PAUSED"):
+                    rollen.deliver(self.c, role, request, packet, lambda *_: next(replies))
+                with pytest.raises(ValueError):
+                    rollen.deliver(
+                        self.c,
+                        role,
+                        request,
+                        _signed(packet["body"], self.partners["benchmark"]),
+                        permit,
+                    )
+                with pytest.raises(ValueError, match="STUDY_PARTNER_FACT"):
+                    rollen.deliver(
+                        self.c,
+                        role,
+                        request,
+                        _signed(
+                            dict(packet["body"], known_ns=m.registration.time_ns() + 1),
+                            self.partners[role],
+                        ),
+                        permit,
+                    )
+                assert not target.exists()
+
+                class Done:
+                    def is_set(self):
+                        return target.exists()
+
+                    def wait(self, _):
+                        assert target.exists()
+
+                def answer(r):
+                    assert r == request
+                    return packet
+
+                assert (
+                    rollen.run(
+                        self.cfg["revision"],
+                        self.key,
+                        role,
+                        permitted=permit,
+                        exchange=answer,
+                        stop=Done(),
+                    )
+                    == "STOPPED"
+                )
+                assert target.exists()
+            if scope["component"] == "finality":
+                body = packet["body"]
+                wrong = dict(body, value=dict(body["value"], method_id=digest("unapproved")))
+                with pytest.raises(ValueError, match="STUDY_PARTNER_METHOD"):
+                    rollen.deliver(
+                        self.c, role, request, _signed(wrong, self.partners[role]), permit
+                    )
+            assert rollen.deliver(self.c, role, request, packet, permit) == digest(scope)
 
         def put_external(self, kind, session, data):
             ack = self.c.snapshot()
@@ -1070,9 +1344,11 @@ def test_prospective_pair_through_host_independent_supplier(tmp_path, monkeypatc
             def emit(name, role, value):
                 scope = m.supplier.scope(self.d, self.p, address, name)
                 body = dict(scope, value=value, known_ns=now)
-                quelle.peer.publish(
-                    self.d.owner / "measurements", digest(scope), _signed(body, self.partners[role])
-                )
+                packet = _signed(body, self.partners[role])
+                if kind == "protection":
+                    self.safety = (role, scope, packet)
+                else:
+                    self.submit(role, scope, packet)
 
             if kind == "basis":
                 for k, v in data.items():
@@ -1109,6 +1385,7 @@ def test_prospective_pair_through_host_independent_supplier(tmp_path, monkeypatc
 
         def turn(self, kind):
             if kind == "protection":
+                self.submit(*self.safety)
                 self.deliver(kind, self.pending_safety)
             super().turn(kind)
 
@@ -1175,9 +1452,8 @@ def test_prospective_pair_through_host_independent_supplier(tmp_path, monkeypatc
             ]:
                 scope = m.supplier.scope(self.d, self.p, address, name)
                 body = dict(scope, value=record, known_ns=m.registration.time_ns())
-                quelle.peer.publish(
-                    self.d.owner / "measurements", digest(scope), _signed(body, self.partners[role])
-                )
+                packet = _signed(body, self.partners[role])
+                self.submit(role, scope, packet)
             self.deliver(kind, address)
             self.turn(kind)
 
@@ -1188,7 +1464,7 @@ def test_prospective_pair_through_host_independent_supplier(tmp_path, monkeypatc
             )
             assert not path.exists()
             now = m.registration.time_ns()
-            if kind == "basis" and self.c.snapshot()["task"]["slot"] == 4:
+            if kind == "basis" and self.c.snapshot()["task"]["slot"] == 4 and not self.runs:
                 assert quelle.alerts(self.c, now) == {
                     "STUDY_SUPPLIER_UNVERIFIED",
                     "STUDY_ASSESSOR_UNVERIFIED",
@@ -1212,10 +1488,24 @@ def test_prospective_pair_through_host_independent_supplier(tmp_path, monkeypatc
             def permitted(role, key, rev):
                 return (role, key, rev) == ("supplier", self.key, self.cfg["revision"])
 
-            assert (
-                betrieb.supervise_role(self.c, "supplier", self.external, permitted, Stop())
-                == "STOPPED"
-            )
+            if kind == "basis" and not self.runs:
+                # The isolated release pins this checkout and the real host adapter.
+                assert (
+                    rollen.run(
+                        self.cfg["revision"],
+                        self.key,
+                        "supplier",
+                        permitted=permitted,
+                        exchange=self.external,
+                        stop=Stop(),
+                    )
+                    == "STOPPED"
+                )
+            else:
+                assert (
+                    betrieb.supervise_role(self.c, "supplier", self.external, permitted, Stop())
+                    == "STOPPED"
+                )
             first = path.read_bytes()
             assert m.market.decode(first)["body"]["proofs"]
             report = target.read_bytes()
