@@ -1,10 +1,11 @@
 """Concurrent Paper 5 publication and capacity accounting on disposable real files."""
 
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import os
 from pathlib import Path
 from threading import Event
+from unittest.mock import patch
 
 import pytest
 
@@ -457,3 +458,374 @@ def test_busy_reviewer_defers_without_signing_and_rediscovers_head(tree, monkeyp
     with pytest.raises(ValueError, match="CAPTURE_BYTES"):
         bridge.review_once(signed.append)
     assert signed == heads[1:]
+
+
+@pytest.fixture
+def producer_case(tree, monkeypatch):
+    from types import SimpleNamespace
+    from scripts.ops.autonomy_control_v1 import pruefung
+    from src.experiments.double_play_comparison_lock_v1 import digest, encode
+
+    root, inputs, _ = tree
+    owner = root.parent / "owner"
+    requests = root.parent / "requests"
+    for folder in (
+        owner / "frames",
+        requests / "signatures",
+        requests / "frame",
+        requests / "producer",
+    ):
+        folder.mkdir(parents=True)
+    state = SimpleNamespace(
+        head=digest("head"), now=0.0, busy=True, calls=[], scans=[], signed=[], controls=[]
+    )
+    directory = SimpleNamespace(
+        owner=owner,
+        inbox=owner / "inbox",
+        identity=digest("identity"),
+        get=lambda *a: dict(request=state.value, model="model"),
+    )
+    c = SimpleNamespace(
+        root=root,
+        key=digest("study"),
+        directory=directory,
+        p=policy(schema=originals.frames.VERSION),
+        cfg=dict(revision="a" * 40, timeout=10, requests=str(requests)),
+    )
+    bridge = pruefung.Bridge(c)
+    monkeypatch.setattr(pruefung.Bridge, "head", lambda self: state.head)
+    monkeypatch.setattr(
+        pruefung,
+        "time",
+        SimpleNamespace(monotonic=lambda: state.now, time_ns=pruefung.time.time_ns),
+    )
+
+    def request(kind, answered=True):
+        state.value = dict(head=state.head, study=c.key, ref="reference")
+        address = digest([c.key, kind, state.head])
+        state.file = requests / kind / (address + ".json")
+        state.file.write_bytes(
+            encode(
+                dict(
+                    study=c.key,
+                    kind=kind,
+                    key=state.head,
+                    trust=directory.identity,
+                    value=state.value,
+                )
+            )
+        )
+        state.reply = (
+            owner / "frames" / (digest(state.value) + ".json")
+            if kind == "frame"
+            else requests / "signatures" / (address + ".json")
+        )
+        if answered:
+            state.reply.write_bytes(b"{}")
+
+    @contextmanager
+    def changing(folder):
+        if Path(folder) == inputs and state.busy:
+            state.scans.append(folder)
+            (inputs / str(len(state.scans))).touch()
+        with os.scandir(folder) as entries:
+            yield entries
+
+    def snapshot():
+        state.calls.append(state.head)
+        originals.check_capacity(root, policy())
+        return dict(head=state.head, task={}, context={})
+
+    c.snapshot = snapshot
+    state.c, state.bridge, state.request = c, bridge, request
+    monkeypatch.setattr(originals, "os", Files(scandir=changing))
+    monkeypatch.setattr(
+        originals, "row_for", lambda *a: dict(data=dict(ref="reference", model="model"))
+    )
+    monkeypatch.setattr(originals.frames, "compare", lambda *a: state.controls.append(state.head))
+    return state
+
+
+@pytest.mark.parametrize("kind", ["frame", "producer"])
+def test_producer_reopens_answer_after_concurrent_publication(producer_case, kind):
+    s = producer_case
+    s.request(kind)
+    assert s.bridge.supply_once(None, s.signed.append) == "WAIT_CAPACITY"
+    assert len(s.scans) == 4 and not s.controls and not s.signed
+    s.busy = False
+    s.now += 0.1
+    assert s.bridge.supply_once(None, s.signed.append) == "WAIT"
+    assert s.calls == [s.head, s.head] and s.controls == [s.head]
+    assert not s.signed and s.reply.read_bytes() == b"{}"
+
+
+@pytest.mark.parametrize("kind", ["frame", "producer"])
+def test_producer_supervisor_survives_busy_readback(producer_case, monkeypatch, kind):
+    from scripts.ops.autonomy_control_v1 import pruefung, betrieb
+
+    s = producer_case
+    s.request(kind)
+    monkeypatch.setattr(pruefung.Bridge, "pulse", lambda *args: None)
+
+    class Stop:
+        def is_set(self):
+            return bool(s.controls) or s.now > 1
+
+        def wait(self, delay):
+            s.busy = False
+            s.now += delay
+            return self.is_set()
+
+    monkeypatch.setattr(peer, "mailbox_wait", lambda *a, fallback: nullcontext(fallback))
+    assert (
+        betrieb.supervise_role(s.c, "producer", s.signed.append, lambda *a: True, Stop())
+        == "STOPPED"
+    )
+    assert len(s.scans) == 4 and s.controls == [s.head] and s.calls == [s.head, s.head]
+    assert not s.signed and not (s.c.directory.owner / "role-producer/attempts.json").exists()
+
+
+def test_producer_exhaustion_cannot_spin_or_restart_on_same_head(producer_case):
+    from src.experiments.double_play_comparison_lock_v1 import digest
+
+    s = producer_case
+    s.request("frame")
+    for failure in range(8):
+        result = s.bridge.supply_once(None, s.signed.append)
+        assert result == ("CAPACITY_EXHAUSTED" if failure == 7 else "WAIT_CAPACITY")
+        if failure < 7:
+            s.now += 0.02 * (2**failure) - 0.0001
+            for _ in range(10):
+                assert s.bridge.supply_once(None, s.signed.append) == "WAIT_CAPACITY"
+            s.now += 0.0002
+        assert len(s.scans) == 4 * (failure + 1)
+    assert len(s.calls) == 8
+    s.busy = False
+    s.file.touch()
+    for _ in range(100):
+        s.now += 0.1
+        assert s.bridge.supply_once(None, s.signed.append) == "CAPACITY_EXHAUSTED"
+    assert not s.signed and not s.controls and len(s.calls) == 8
+    s.head = digest("next")
+    s.request("frame")
+    assert s.bridge.supply_once(None, s.signed.append) == "WAIT"
+    assert s.controls == [s.head] and len(s.calls) == 9
+
+
+def test_producer_overdue_mailbox_cannot_gain_another_window(producer_case):
+    s = producer_case
+    s.request("producer")
+    os.utime(s.file, (1, 1))
+    assert s.bridge.supply_once(None, s.signed.append) == "CAPACITY_EXHAUSTED"
+    s.file.touch()
+    s.now = 0.1
+    assert s.bridge.supply_once(None, s.signed.append) == "CAPACITY_EXHAUSTED"
+    assert len(s.calls) == 1 and not s.signed
+
+
+@pytest.mark.parametrize("stage", ["before", "source", "signature", "success"])
+def test_producer_recovers_fresh_request_only_in_budget(producer_case, monkeypatch, stage):
+    from scripts.ops.autonomy_control_v1 import pruefung
+
+    s = producer_case
+    s.request("frame", answered=False)
+
+    def source(kind, head, body):
+        assert head == s.head and kind == "frame" and body == s.value
+        s.c.snapshot()
+        if stage == "source":
+            s.now = 10
+        return dict(kind="END")
+
+    def wrap(group, key, answer, sign):
+        sign(answer)
+        if stage == "signature":
+            s.now = 10
+        return answer
+
+    s.c.directory.wrap = wrap
+    monkeypatch.setattr(pruefung.study.review, "rule", lambda *a: None)
+    assert s.bridge.supply_once(source, s.signed.append) == "WAIT_CAPACITY"
+    assert not s.signed and not s.reply.exists()
+    s.busy = False
+    s.now = 10 if stage == "before" else 0.1
+    result = s.bridge.supply_once(source, s.signed.append)
+    assert len(s.calls) == (1 if stage == "before" else 2)
+    assert len(s.signed) == int(stage in ("signature", "success"))
+    assert s.reply.exists() == (stage == "success")
+    assert result == ("PUBLISHED" if stage == "success" else "CAPACITY_EXHAUSTED")
+
+
+@pytest.mark.parametrize(
+    "reason",
+    ["STUDY_ORIGINAL_STORAGE_UNSTABLE", "CAPTURE_BYTES", "STORAGE_PUBLICATION", "TRUST_REVOCATION"],
+)
+def test_only_typed_instability_can_defer_producer(producer_case, reason):
+    s = producer_case
+    s.request("frame", answered=False)
+
+    def fail(*args):
+        raise ValueError(reason)
+
+    with pytest.raises(ValueError, match=reason):
+        s.bridge.supply_once(fail, s.signed.append)
+    assert not s.reply.exists() and not s.signed
+
+
+def test_producer_busy_does_not_mask_oversized_capture_or_peer_deadline(producer_case, tree):
+    s = producer_case
+    s.request("frame")
+    assert s.bridge.supply_once(None, s.signed.append) == "WAIT_CAPACITY"
+    s.now = 0.1
+    s.busy = False
+    (tree[1] / "overflow").write_bytes(bytes(524289))
+    with pytest.raises(ValueError, match="CAPTURE_BYTES"):
+        s.bridge.supply_once(None, s.signed.append)
+    with pytest.raises(ValueError, match="PEER_TIMEOUT"), peer.budget(peer.monotonic() + 1):
+        with patch.object(peer, "monotonic", return_value=float("inf")):
+            s.bridge.supply_once(None, s.signed.append)
+    assert not s.signed and not s.controls
+
+
+def test_producer_revocation_stops_during_backoff(producer_case):
+    from scripts.ops.autonomy_control_v1 import betrieb
+
+    s = producer_case
+    s.request("producer")
+    waits = []
+
+    class Stop:
+        def is_set(self):
+            return len(waits) > 2
+
+        def wait(self, delay):
+            waits.append(delay)
+            return False
+
+    assert (
+        betrieb.supervise_role(s.c, "producer", s.signed.append, lambda *a: not waits, Stop())
+        == "STOPPED"
+    )
+    assert waits == [0.02] and s.calls == [s.head] and not s.signed
+
+
+def _busy_producer():
+    """Only the producer child sees the forced busy scan. Use the real role and journal."""
+    from scripts.ops.autonomy_control_v1 import pruefung
+
+    supply = pruefung.Bridge.supply_once
+    scan = originals._capacity_pass
+    passes = []
+    deferred = []
+    resumed = []
+
+    def busy(*args):
+        if len(passes) < 4:
+            passes.append(1)
+            return False
+        return scan(*args)
+
+    def attempt(bridge, source, sign):
+        with patch.object(originals, "_capacity_pass", busy):
+            result = supply(bridge, source, sign)
+        if result == "WAIT_CAPACITY":
+            deferred.append(bridge)
+        elif result == "PUBLISHED" and deferred:
+            resumed.append(bridge)
+        return result
+
+    with patch.object(pruefung.Bridge, "supply_once", attempt):
+        workers.serve("producer")
+    assert len(passes) == 4 and deferred and resumed and deferred[0] is resumed[0]
+
+
+def test_producer_exhaustion_survives_missing_cursor(producer_case):
+    s = producer_case
+    s.request("frame")
+    original = s.head
+    assert s.bridge.supply_once(None, None) == "WAIT_CAPACITY"
+    for _ in range(100):
+        s.now += 1
+        s.head = None
+        assert s.bridge.supply_once(None, None) == (
+            "WAIT_CAPACITY" if s.now < 10 else "CAPACITY_EXHAUSTED"
+        )
+        s.head = original
+        if s.now >= 10:
+            assert s.bridge.supply_once(None, None) == "CAPACITY_EXHAUSTED"
+    assert len(s.scans) == 4
+
+
+def test_producer_followup_discovery_also_obeys_budget(producer_case, monkeypatch):
+    s = producer_case
+    s.c.cfg["followups"] = True
+    monkeypatch.setattr(s.bridge, "_journal_head", lambda: s.head)
+
+    def discovery():
+        s.c.snapshot()
+        return s.head
+
+    monkeypatch.setattr(s.bridge, "head", discovery)
+    assert s.bridge.supply_once(None, None) == "WAIT_CAPACITY"
+    for _ in range(100):
+        assert s.bridge.supply_once(None, None) == "WAIT_CAPACITY"
+    assert len(s.calls) == 1
+    s.now = 0.1
+    s.busy = False
+    assert s.bridge.supply_once(None, None) == "WAIT"
+    assert len(s.calls) == 2
+
+
+def test_success_does_not_reset_producer_failure_count_or_stop_healthy_reads(producer_case):
+    s = producer_case
+    s.request("frame")
+    for failure in range(8):
+        s.file.touch()
+        s.busy = True
+        status = s.bridge.supply_once(None, None)
+        assert status == ("CAPACITY_EXHAUSTED" if failure == 7 else "WAIT_CAPACITY")
+        s.now += 2
+        s.busy = False
+        if failure < 7:
+            assert s.bridge.supply_once(None, None) == "WAIT"
+            s.now += 11
+            assert s.bridge.supply_once(None, None) == "WAIT"
+    assert s.bridge.supply_once(None, None) == "CAPACITY_EXHAUSTED"
+    assert len(s.scans) == 32 and len(s.controls) == 14
+
+
+def test_exhausted_supervisor_waits_for_progress_without_rescanning(producer_case, monkeypatch):
+    from scripts.ops.autonomy_control_v1 import betrieb, pruefung
+    from src.experiments.double_play_comparison_lock_v1 import digest
+
+    s = producer_case
+    s.request("producer")
+    waits, pulses = [], []
+    original = s.head
+
+    class Stop:
+        def is_set(self):
+            return bool(pulses) or len(waits) > 1000
+
+        def wait(self, delay):
+            assert delay > 0
+            waits.append(delay)
+            s.now += delay
+            if len(waits) == 1000:
+                assert len(s.scans) == 32 and s.calls == [original] * 8
+                s.busy = False
+                s.head = digest("progress")
+                s.request("frame")
+            return False
+
+    def unexpected_wakeup(*args):
+        pytest.fail("mailbox activity must not shorten storage backoff")
+
+    monkeypatch.setattr(peer, "mailbox_wait", lambda *a, **kw: nullcontext(unexpected_wakeup))
+    monkeypatch.setattr(pruefung.Bridge, "pulse", lambda *args: pulses.append(s.head))
+    assert (
+        betrieb.supervise_role(s.c, "producer", s.signed.append, lambda *a: True, Stop())
+        == "STOPPED"
+    )
+    assert original != s.head and s.controls == pulses == [s.head] and len(waits) == 1000
+    assert not s.signed and not (s.c.directory.owner / "role-producer/attempts.json").exists()

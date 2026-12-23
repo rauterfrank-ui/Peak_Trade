@@ -2469,7 +2469,7 @@
     {
       "path": "scripts/ops/autonomy_control_v1/README.md",
       "before_sha256": null,
-      "sha256": "9d026face67a8c4d711c1b6906e5fd478c7d9382dbb88dd5b2b3c9de0edbc131"
+      "sha256": "07c5ac3aec1a36007a75e746422993dad65f70977b4b1cd6f43e4b6b16777602"
     },
     {
       "path": "scripts/ops/autonomy_control_v1/aufsicht.py",
@@ -2534,7 +2534,7 @@
     {
       "path": "scripts/ops/autonomy_control_v1/pruefung.py",
       "before_sha256": null,
-      "sha256": "3bfb9f0f83b2c36e9cd7fe2ca88131f585892bf49c35cb23aa849a072587b0ea"
+      "sha256": "f3f4ffe3ed5f52dbf8181fe83d95e56fd519499348f4fd64c36b9fba44a05599"
     },
     {
       "path": "scripts/ops/autonomy_control_v1/ressourcen.py",
@@ -10499,7 +10499,7 @@
     {
       "path": "tests/ops/test_prospective_study_v1.py",
       "before_sha256": null,
-      "sha256": "698ed95a0b2ceb3b8c823c938e78b69840d187ef5e17f396665cf9a27d5a76cf"
+      "sha256": "6d0ddc182bd7c0d306efed0d9ee97c4c785445d7decfdd6dbc8b4972061aa01a"
     },
     {
       "path": "tests/ops/test_ranked_shadow_entry_selection_v1.py",
@@ -10949,7 +10949,7 @@
     {
       "path": "tests/ops/test_study_capacity_concurrency_v1.py",
       "before_sha256": null,
-      "sha256": "7622895ade241dba1c1020a4dc643beb2180413cddeebc193ec1f43d61ce0f46"
+      "sha256": "842f254bdb7d62fa3882dd09d25f01c855ddef2c6ee8f822a447aa90fc1a77af"
     },
     {
       "path": "tests/ops/test_study_clock_v1.py",

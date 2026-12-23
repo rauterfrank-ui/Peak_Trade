@@ -831,3 +831,22 @@ def test_review_defers_only_a_moved_original_request(tmp_path, monkeypatch, kind
             kind=kind,
             sign_reviewer=reject,
         )
+
+
+def test_prospective_pair_through_host_with_busy_producer(tmp_path, monkeypatch, poll, local):
+    workers = d.workers
+    command = workers.command
+    started = []
+
+    def inject(entry):
+        args = command(entry)
+        if entry == "serve('producer')":
+            started.append(entry)
+            args[-1] = (
+                "from tests.ops.test_study_capacity_concurrency_v1 import _busy_producer; _busy_producer()"
+            )
+        return args
+
+    monkeypatch.setattr(workers, "command", inject)
+    d.run_delivery(tmp_path, monkeypatch, poll, local, "regular", Prospective)
+    assert started == ["serve('producer')"]

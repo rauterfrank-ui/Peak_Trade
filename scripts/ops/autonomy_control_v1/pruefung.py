@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 import time
+from dataclasses import dataclass
 
 from src.experiments import double_play_study_peer_v1 as peer
 from src.experiments import double_play_study_control_v1 as study
@@ -11,9 +12,38 @@ from src.experiments.double_play_study_sources_v1 import raw
 from src.experiments.double_play_comparison_lock_v1 import digest, pin
 
 
+class _RetryExpired(Exception):
+    """Stop only this producer turn, never a peer or a different head."""
+
+
+@dataclass
+class _ProducerRetry:
+    study: str
+    head: str | None
+    deadline: float
+    resume: float = 0
+    failures: int = 0
+
+    def defer(self):
+        # Even repeated wakeups, missing originals or a successful readback
+        # must not reset the budget for an unchanged journal head.
+        self.failures += 1
+        self.resume = time.monotonic() + 0.02 * 2 ** (self.failures - 1)
+        if self.failures >= 8 or self.resume >= self.deadline:
+            self.deadline = float("-inf")
+            return "CAPACITY_EXHAUSTED"
+        return "WAIT_CAPACITY"
+
+    def check(self):
+        peer.check_time()
+        if time.monotonic() >= self.deadline:
+            raise _RetryExpired
+
+
 class Bridge:
     def __init__(self, campaign):
         self.c = campaign
+        self._retry = None
         self.timeout = campaign.cfg["timeout"]
         self.folder = Path(campaign.cfg["requests"])
         peer.check(
@@ -256,6 +286,9 @@ class Bridge:
             from scripts.ops.autonomy_control_v1.folge import restore
 
             restore(self.c)
+        return self._journal_head()
+
+    def _journal_head(self):
         file = self.c.root / "study-v1.sqlite"
         if not file.exists() or file.stat().st_size == 0:
             return None
@@ -272,17 +305,74 @@ class Bridge:
         """External producer. source must independently recover the requested original.
         A Paper signature is returned only on exact agreement with that original.
         """
+        started = time.monotonic()
+        head = None
+        self._requested_ns = None
+        try:
+            # Follow-up discovery itself may audit the previous campaign.
+            # While it is blocked, only inspect the stored cursor for progress.
+            if self._retry and self.c.cfg.get("followups"):
+                if status := self._paused(self._journal_head()):
+                    return status
+            head = self.head()
+            if status := self._paused(head):
+                return status
+            if not head:
+                return "IDLE"
+            status = self._supply(head, source, sign_producer)
+            if self._retry:
+                self._retry.check()
+                if status in ("PUBLISHED", "WAIT") and self._requested_ns is not None:
+                    # A completed read must not disable later work on this head.
+                    # Retain the failure count even after successful recovery.
+                    self._retry.deadline = float("inf")
+            return status
+        except study.originals.CapacityUnstable:
+            peer.check_time()
+            if head is None:
+                head = self._journal_head()
+            if not self._retry or self._retry.study != self.c.key:
+                self._retry = _ProducerRetry(self.c.key, head, started + self.timeout)
+            self._retry.deadline = min(self._retry.deadline, started + self.timeout)
+            # Never grant a fresh transport window for an old mailbox item.
+            if self._requested_ns is not None:
+                age = (time.time_ns() - self._requested_ns) / 10**9
+                cutoff = time.monotonic() + self.timeout - age if age >= 0 else float("-inf")
+                self._retry.deadline = min(self._retry.deadline, cutoff)
+            return self._retry.defer()
+        except _RetryExpired:
+            return "CAPACITY_EXHAUSTED"
+
+    def _paused(self, head):
+        retry = self._retry
+        if retry is None:
+            return None
+        if retry.study == self.c.key and head is None and retry.head is not None:
+            retry.check()
+            return "WAIT_CAPACITY"
+        if retry.study != self.c.key or retry.head != head:
+            self._retry = None
+            return None
+        retry.check()
+        if time.monotonic() < retry.resume:
+            return "WAIT_CAPACITY"
+        return None
+
+    def _check_retry(self):
+        if self._retry:
+            self._retry.check()
+
+    def _supply(self, head, source, sign_producer):
         from src.experiments.double_play_comparison_lock_v1 import read
 
-        head = self.head()
-        if not head:
-            return "IDLE"
         d = self.c.directory
         verified_frame = None
         for kind in ("producer", "frame", "selection", "shadow"):
             address = digest([self.c.key, kind, head])
             file = self.folder / kind / (address + ".json")
-            if not file.exists():
+            try:
+                self._requested_ns = file.stat().st_mtime_ns
+            except FileNotFoundError:
                 continue
             request = json.loads(raw(file))
             value = request["value"]
@@ -334,9 +424,12 @@ class Bridge:
                 if kind in ("selection", "shadow"):
                     ticket = digest([self.c.key, "RECEIVE", head])
                     if not (self.folder / "RECEIVE" / (ticket + ".json")).exists():
+                        self._check_retry()
                         self.notify("RECEIVE", head)
                 continue
+            self._check_retry()
             independent = source(kind, head, value)
+            self._check_retry()
             if independent is None:
                 return "WAIT_ORIGINAL"
             peer.check(self.head() == head, "HEAD")
@@ -363,6 +456,7 @@ class Bridge:
                     )
                 answer = independent
             study.review.rule(self.c.p, d, study.registration.time_ns())
+            self._check_retry()
             packet = d.wrap(group, key, answer, sign_producer)
             study.review.rule(self.c.p, d, study.registration.time_ns())
             peer.check(self.head() == head, "HEAD")
@@ -376,6 +470,7 @@ class Bridge:
                     or study.registration.time_ns() < study.effect.ns(independent["at"]),
                     "FRAME_LATE",
                 )
+            self._check_retry()
             peer.publish(target, name, packet)
             if kind in ("selection", "shadow"):
                 self.notify("RECEIVE", head)
@@ -482,11 +577,23 @@ def serve_producer(campaign, source, sign_producer, stop, *, interval=0.02):
     if source is None:
         from scripts.ops.autonomy_control_v1.originale import Archive
 
-        source = Archive(campaign, sign_producer)
+        def sign_original(body):
+            bridge._check_retry()
+            signature = sign_producer(body)
+            bridge._check_retry()
+            return signature
+
+        source = Archive(campaign, sign_original)
     folders = [bridge.folder / kind for kind in ("producer", "frame", "selection", "shadow")]
     with peer.mailbox_wait(*folders, fallback=stop.wait) as wait:
         while not stop.is_set():
-            bridge.supply_once(source, sign_producer)
+            status = bridge.supply_once(source, sign_producer)
+            if status in ("WAIT_CAPACITY", "CAPACITY_EXHAUSTED"):
+                # A mailbox notification is not evidence that storage settled.
+                # Never spin, sign a health pulse or restart for this condition.
+                if not stop.is_set():
+                    stop.wait(interval)
+                continue
             bridge.pulse("producer", sign_producer)
             if not stop.is_set():
                 wait(interval)
