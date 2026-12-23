@@ -651,3 +651,47 @@ def test_last_instant_before_commit_and_starter(monkeypatch, point):
     monkeypatch.setattr(ctl, "paused", lambda: True)
     with pytest.raises(ValueError, match="STUDY_START_EXPIRED"):
         d.journal.check_study_start(run, 5, permit)
+
+
+@pytest.mark.parametrize("kind", ["RECEIVE", "VERIFY"])
+@pytest.mark.parametrize("version", [2, 3])
+def test_review_defers_only_a_moved_original_request(tmp_path, monkeypatch, kind, version):
+    from tests.ops import test_autonomy_operations_v1 as operations
+
+    if version == 2:
+        # Bind the original V2 archive before the program is signed.
+        series = operations.fixture.SignedSeries
+        enroll = series.enroll
+
+        def older(self):
+            spec = self.p["originals"]
+            spec["schema"] = d.originals.VERSION
+            spec.pop("shadow_bytes")
+            spec.pop("finish_ns")
+            return enroll(self)
+
+        monkeypatch.setattr(series, "enroll", older)
+    _, c, _ = operations._bound(tmp_path, monkeypatch, archive=True)
+    bridge = pruefung.Bridge(c)
+    current = bridge.head()
+    old = digest(["earlier", current])
+    bridge.notify(kind, old)
+
+    def reject(*args):
+        pytest.fail("stale request reached reviewer")
+
+    with monkeypatch.context() as change:
+        change.setattr(bridge, "head", lambda: old)
+        assert bridge.review_once(reject) == "WAIT"
+    assert bridge.head() == current
+    assert bridge.review_once(reject) == "WAIT"
+    assert c.directory.get("events", old, optional=True) is None
+    with pytest.raises(ValueError, match="PEER_HEAD"):
+        pruefung.peer.process(
+            c.root,
+            directory=c.directory,
+            trusted=c.key,
+            expected=old,
+            kind=kind,
+            sign_reviewer=reject,
+        )

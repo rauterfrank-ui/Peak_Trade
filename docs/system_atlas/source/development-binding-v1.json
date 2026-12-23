@@ -2529,7 +2529,7 @@
     {
       "path": "scripts/ops/autonomy_control_v1/pruefung.py",
       "before_sha256": null,
-      "sha256": "5d3b15f8c012a6aa574a281b2a7118d9ebebe90d6025ad5db2c3949595347762"
+      "sha256": "6ffd0197b5a6ae0231d5b13429863d9bafe52f6233204071165f33ae1e33c7d7"
     },
     {
       "path": "scripts/ops/autonomy_control_v1/ressourcen.py",
@@ -10484,7 +10484,7 @@
     {
       "path": "tests/ops/test_prospective_study_v1.py",
       "before_sha256": null,
-      "sha256": "6ae77400e57cf069a0379420226d5e89a0545c9c2ccd2044d94089a4e0e9f6ae"
+      "sha256": "ad62676f09e0ebc0b6c6baa2f77092c2db6cdaf644c3ffd75084959f6860d134"
     },
     {
       "path": "tests/ops/test_ranked_shadow_entry_selection_v1.py",

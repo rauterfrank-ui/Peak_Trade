@@ -417,7 +417,9 @@ class Bridge:
             response = peer.process(
                 self.c.root,
                 retain=True,
-                defer_moved=study.originals.frames.active(self.c.p),
+                # Every original reader can race a newer durable head. Do no work
+                # for the stale request and rediscover the head on the next turn.
+                defer_moved="originals" in self.c.p,
                 directory=self.c.directory,
                 trusted=self.c.key,
                 expected=head,
