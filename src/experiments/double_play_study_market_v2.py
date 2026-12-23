@@ -111,7 +111,9 @@ def _prior(receiver, session, ref, observed):
     )
 
 
-def replay(receiver, folder, ref, p, records, used, proof, known, times, data, hashes):
+def replay(
+    receiver, folder, ref, p, records, used, proof, known, times, data, hashes, *, assignments=None
+):
     from . import double_play_study_sources_v1 as sources
 
     raw = sources.raw
@@ -142,7 +144,15 @@ def replay(receiver, folder, ref, p, records, used, proof, known, times, data, h
         else (proof["observed_unix"] if proof else known / 10**9)
     )
     require(ns(observed) >= known and (not proof or observed == proof["observed_unix"]), "CLOCK")
-    slot = _assignment(p, observed, ref["capture"] == "0")
+    # A single final pass has one N5 authority per pinned profile. The opening
+    # additionally checks time-specific admission and is never shared.
+    if assignments is None or ref["capture"] == "0":
+        slot = _assignment(p, observed, ref["capture"] == "0")
+    else:
+        identity = (session, ref["profile"])
+        if identity not in assignments:
+            assignments[identity] = _assignment(p, observed, False)
+        slot = assignments[identity]
     queries = market.zkp_public_queries_v1(policy.adv_days, slot=slot)
     require(queries.keys() == records.keys(), "INCOMPLETE")
     receipts, bodies = {}, {}

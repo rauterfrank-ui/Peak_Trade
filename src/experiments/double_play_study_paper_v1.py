@@ -72,6 +72,7 @@ def _path(receiver, ref):
 @accounting_decimal_context_v1()
 def _booking(receiver, ref, e, witness, old):
     result = decode(sources.raw(_path(receiver, ref)))
+    check(result.get("status") != "WAIT", "FILL_UNCONFIRMED")
     fill = result["fill"]
     target = Q(e["target"])
     delta = target - old
@@ -137,13 +138,132 @@ def _booking(receiver, ref, e, witness, old):
     return digest([result, actual, plan])
 
 
+def settlement_file(root, event):
+    return root / ("study-settlement-" + str(ns(event) // 10**6) + ".json")
+
+
+def _separate(receiver, ref):
+    return _path(receiver, ref).with_name("funding-result.json")
+
+
+def _handoff(receiver, ref, snapshot):
+    # The ranked writer can book funding and then decide again on this
+    # very poll. The second decision owns result.json, even for an EXIT.
+    path = _separate(receiver, ref)
+    if path.exists() or path.is_symlink():
+        result = decode(sources.raw(path))
+        _check_choice(result, snapshot)
+        record_settlement(receiver, ref, result, separate=True)
+        return result
+    return None
+
+
+def record_settlement(receiver, ref, result, *, separate=False):
+    """Keep the original booking poll even when a later WAIT uses another GET."""
+    from .double_play_study_peer_v1 import publish_bytes
+    from .double_play_comparison_lock_v1 import encode
+
+    root = receiver / ref["session"]
+    terms = result["terms"]
+    event = terms["event_time_unix"]
+    row = decode(sources.raw(root / "funding" / (str(ns(event) // 10**6) + ".json")))
+    check(
+        result["lane_id"] == "LANE_5"
+        and all(result[k] == v for k, v in row.items())
+        and result["status"] == "FUNDING_BOOKED",
+        "FUNDING_RESULT",
+    )
+    # A worker may have caught up more than one payment in a single poll.
+    # This generation has a single settlement per study point. Never truncate.
+    for path in (root / "funding").glob("*.json"):
+        prior = decode(sources.raw(path))["terms"]
+        check(
+            prior["observed_unix"] != terms["observed_unix"] or prior["event_time_unix"] == event,
+            "MULTIPLE_SETTLEMENTS",
+        )
+    packet = dict(ref=ref, result=digest(result), booking=digest(row))
+    if separate:
+        packet["separate"] = True
+    publish_bytes(settlement_file(root, event), encode(packet))
+    return packet
+
+
+def settlement(receiver, ref, payment, *, required):
+    """Check the separate funding receipt before using it as a source."""
+    return _settled(receiver, ref, payment, required=required)[0]
+
+
+def _settled(receiver, ref, payment, *, required):
+    root = receiver / ref["session"]
+    file = settlement_file(root, payment["event"])
+    if not required and not file.exists() and not file.is_symlink():
+        return None, None
+    data = decode(sources.raw(file))
+    original = data["ref"]
+    check(
+        original["session"] == ref["session"]
+        and sources.reference(
+            receiver, ref["session"], original["capture"], funding=original.get("funding")
+        )
+        == original,
+        "FUNDING_SOURCE",
+    )
+    snapshot = sources.capture(receiver, original)
+    split = _separate(receiver, original)
+    separate = split.exists() or split.is_symlink()
+    check(data.get("separate", False) is separate, "FUNDING_SOURCE")
+    result = decode(sources.raw(split if separate else _path(receiver, original)))
+    _check_choice(result, snapshot)
+    terms = result["terms"]
+    ms = ns(payment["event"]) // 10**6
+    raw = snapshot["raw"]
+    rates = [r for r in raw["funding-history"] if int(r["fundingTime"]) == ms]
+    marks = [c for c in raw["mark-candles"] if int(c[0]) == ms - 60000]
+    check(
+        len(rates) == len(marks) == 1
+        and marks[0][-1] == "1"
+        and int(raw["funding"][0]["prevFundingTime"]) == ms
+        and int(raw["funding"][0]["fundingTime"]) * 10**6 == ns(payment["next"])
+        and Q(rates[0]["realizedRate"]) == Q(payment["realized_rate"])
+        and Q(marks[0][4]) == Q(payment["preceding_mark"])
+        and all(snapshot["times"][k] >= ms * 10**6 for k in ("funding-history", "mark-candles")),
+        "FUNDING_ORIGINAL",
+    )
+    booked = decode(sources.raw(root / "funding" / (str(ns(payment["event"]) // 10**6) + ".json")))
+    check(
+        result["status"] == "FUNDING_BOOKED"
+        and result["lane_id"] == "LANE_5"
+        and all(result[k] == v for k, v in booked.items())
+        and data
+        == dict(
+            ref=original,
+            result=digest(result),
+            booking=digest(booked),
+            **({"separate": True} if separate else {}),
+        )
+        and snapshot["known_ns"] <= ns(terms["observed_unix"]) <= ns(payment["known"])
+        and terms["event_time_unix"] == payment["event"]
+        and ("observed" not in snapshot or snapshot["observed"] == terms["observed_unix"]),
+        "FUNDING_SOURCE",
+    )
+    return data, snapshot
+
+
 def _funding(receiver, ref, payment, position, spec):
+    return _payment(receiver, ref, payment, position, spec, required="booking" in payment)[0]
+
+
+def _payment(receiver, ref, payment, position, spec, *, required):
     event = payment["event"]
     ms = ns(event) // 10**6
     row = decode(sources.raw(receiver / ref["session"] / "funding" / (str(ms) + ".json")))
     terms = row["terms"]
     currency = spec["quote_currency"]
-    snapshot = sources.capture(receiver, ref)
+    origin, snapshot = _settled(receiver, ref, payment, required=required)
+    if "booking" in payment:
+        check(payment["booking"] == digest(origin), "FUNDING_SOURCE")
+    if origin is None:
+        snapshot = sources.capture(receiver, ref)
     amount = (
         -position
         * Q(spec["contract_size"])
@@ -172,10 +292,10 @@ def _funding(receiver, ref, payment, position, spec):
         ),
         "FUNDING",
     )
-    return digest(row)
+    return digest(row), origin
 
 
-def reconcile(receiver, ctx):
+def reconcile(receiver, ctx, *, program=None):
     """Match both original booking files and result files independently of I40."""
     events = ctx["prefix"]
     refs = ctx["archive"]
@@ -183,6 +303,10 @@ def reconcile(receiver, ctx):
     check(len(witnesses) == len(events) - 1 and events[-1]["kind"] == "END", "COVERAGE")
     position = Q()
     receipts = []
+    # Final source guards still fully reparse each market. For WAIT receipts
+    # independently rehash the inputs before reusing a matching interpretation.
+    frames = control.originals.frames
+    reader = frames.Replay() if frames.active(program or {}) else sources
     for e, ref, w in zip(events, refs, [*witnesses, None], strict=True):
         if e["funding"] is not None:
             receipts.append(_funding(receiver, ref, e["funding"], position, ctx["spec"]))
@@ -191,7 +315,7 @@ def reconcile(receiver, ctx):
             position = Q(e["target"])
         else:
             result = decode(sources.raw(_path(receiver, ref)))
-            _check_choice(result, sources.capture(receiver, ref))
+            _check_choice(result, reader.capture(receiver, ref))
             check(result["status"] == "WAIT", "HOLD")
             if e["kind"] != "END":
                 check(result["decision_id"] == e["decision"], "HOLD")
@@ -243,6 +367,9 @@ def point(snapshot, ref, kind, decision, target, model, due):
         book={side: [v[:2] for v in book[side]] for side in ("bids", "asks")},
         funding=payment,
     )
+    if "booking" in model:
+        check(payment is not None and pin(model["booking"]), "FUNDING")
+        payment["booking"] = model["booking"]
     if kind == "EXIT":
         e["forecast"] = model["forecast"]
     return e
@@ -317,6 +444,17 @@ class PaperSession:
             elif phase not in ("BEGIN", "MARKET", "AFTER", "FINISH", "RECEIVE"):
                 phase = "OBSERVATION"
             self.diagnosis = diagnosis(exc, self._phase or phase)
+            if (
+                str(exc) == "REVIEW_EVIDENCE"
+                and self.ack
+                and any(
+                    e["kind"] == "EXIT"
+                    and e.get("forecast") is None
+                    and e["decision"] not in self.ack["context"].get("continuations", {})
+                    for e in self.ack.get("context", {}).get("prefix", [])
+                )
+            ):
+                self.diagnosis = diagnosis(ValueError("PAPER5_STUDY_NO_FORECAST"), "EXIT")
             # Keep the existing observer protocol. The structured diagnosis carries the cause.
             self.failure = type(exc).__name__
             # A rejected study has no fallback to a later market packet.
@@ -434,6 +572,26 @@ class PaperSession:
         )
         self.fresh_ns = self.directory.get("rules", self.p["rule"])["body"]["fresh_ns"]
         self.end = self.ack["context"]["native"]["body"]["test_terms"]["end"]
+        if control.originals.frames.active(self.p):
+            from scripts.ops.scheduled_test_slots_v1.journal import DURATION
+
+            # Setup after selection may consume the planned margin. Check the
+            # actual writer window before allowing the first research event.
+            window = decode(
+                control.originals.provenance.bounded(
+                    root / "window.json", self.p["originals"]["packet_bytes"]
+                )
+            )
+            reserve = control.originals.frames.finish_reserve(self.p, 5, self.transport.timeout)
+            check(
+                window["duration_seconds"] == DURATION
+                and ns(window["started_at"]) + DURATION * 10**9 + reserve
+                <= self.ack["task"]["end_ns"],
+                "FINISH_RESERVE",
+            )
+            control.originals.frames.load(
+                self.directory, self.p, self.ack["task"], self.ack["context"]
+            )
 
     def market(self, capture, market):
         self._try(self._market, capture, market)
@@ -473,7 +631,43 @@ class PaperSession:
         for e in previous:
             if e["funding"]:
                 due = e["funding"]["next"]
-        model = self.model(kind, decision, target, deepcopy(ref), deepcopy(ctx))
+        frames = control.originals.frames
+        frame_stop = None
+        if frames.active(getattr(self, "p", {})):
+            if kind == "EXIT":
+                _handoff(self.directory.receiver, ref, snap)
+            frames.observe(self, kind, decision, target, ref)
+            deadline = self.ack["task"]["end_ns"]
+            if kind != "END":
+                oldest = min(int(snap["raw"][k][0]["ts"]) for k in ("book", "mark")) * 10**6
+                deadline = min(
+                    deadline,
+                    ns(self.end),
+                    oldest + self.fresh_ns,
+                    ns(snap["observed"]) + frames.policy(self.p)["delay_ms"] * 10**6,
+                    int(snap["raw"]["funding"][0]["fundingTime"]) * 10**6,
+                )
+            stop = monotonic() + (deadline - control.registration.time_ns()) / 10**9
+            if isinstance(self.transport, peer.Exchange):
+                stop = min(stop, started + self.transport.timeout)
+            frame_stop = stop
+            with peer.budget(stop):
+                expected = frames.derive(
+                    self.directory,
+                    self.p,
+                    self.ack["task"],
+                    ctx,
+                    self.head,
+                    control.registration.time_ns(),
+                )
+                model = peer.within_budget(
+                    self.model, kind, decision, target, deepcopy(ref), deepcopy(ctx)
+                )
+                check(
+                    digest(expected["data"]) == digest(dict(ref=ref, model=model)), "FRAME_REPLAY"
+                )
+        else:
+            model = self.model(kind, decision, target, deepcopy(ref), deepcopy(ctx))
         event = point(snap, ref, kind, decision, target, model, due)
         if kind == "END":
             check(
@@ -523,6 +717,8 @@ class PaperSession:
         stop = now + (end_ns - control.registration.time_ns()) / 1e9
         if isinstance(self.transport, peer.Exchange):
             stop = min(stop, started + self.transport.timeout)
+        if frame_stop is not None:
+            stop = min(stop, frame_stop)
         with peer.budget(stop):
             token = self._deliver(message, prefix, event)
         if kind == "END":
@@ -579,15 +775,31 @@ class PaperSession:
         check(path == _path(self.directory.receiver, ref), "PATH")
         result = decode(sources.raw(path))
         _check_choice(result, self.last[1])
+        separate = _handoff(self.directory.receiver, ref, self.last[1])
         if self.pending:
             e, w = self.pending
             old = Q() if e["kind"] == "OPEN" else Q(result["current_contracts"])
             _booking(self.directory.receiver, ref, e, w, old)
             self.pending = None
+        elif result["status"] == "FUNDING_BOOKED":
+            if separate is None:
+                record_settlement(self.directory.receiver, ref, result)
+            else:
+                check(separate == result, "FUNDING_RESULT")
         elif result["status"] == "WAIT":
+            if control.originals.frames.active(getattr(self, "p", {})) and not self.ack[
+                "context"
+            ].get("prefix"):
+                # A pre-entry WAIT is documented by the regular writer. There
+                # is no position to carry in either comparison account yet.
+                return
             # Keep the last fresh non-fill quote for the prescribed terminal
             # valuation. It must not be used twice as a HOLD and as an END.
             if ns(self.end) - self.last[1]["known_ns"] <= self.fresh_ns:
+                if control.originals.frames.active(getattr(self, "p", {})):
+                    control.originals.frames.reserve(
+                        self.directory.receiver / self.session, ref, result
+                    )
                 return
             self._emit("HOLD", result["decision_id"], None)
         elif result["status"] in (
@@ -606,4 +818,7 @@ class PaperSession:
             self.last and not self.pending and control.registration.time_ns() >= ns(self.end),
             "EARLY",
         )
+        if control.originals.frames.active(getattr(self, "p", {})):
+            check(self.ack["context"].get("prefix"), "NO_OPEN")
+            check(self.ack["context"].get("captures"), "NO_CAPTURE")
         self._emit("END", "END", None)

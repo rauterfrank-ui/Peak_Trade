@@ -81,9 +81,40 @@ def serve(role):
         c = campaign(data)
         bridge = pruefung.Bridge(c)
         assert c.directory.keys[role] == bytes(key.verify_key).hex()
+        if "clock_file" in data:
+            # Switch these same isolated key holders to the regular loops.
+            # Only the artificial UTC clock crosses this boundary. EOF stops both.
+            clock = Path(data["clock_file"])
+
+            def time_ns():
+                return int(clock.read_text())
+
+            for mod in (ctl.study, ctl.study.lock, ctl.study.shadow, ctl.registration):
+                mod.time_ns = time_ns
+
+            class Stop:
+                def wait(self, seconds):
+                    return bool(select.select([sys.stdin], [], [], seconds)[0])
+
+                def is_set(self):
+                    return self.wait(0)
+
+            print(json.dumps(dict(answer="READY")), flush=True)
+            if role == "reviewer":
+                pruefung.serve(c, sign, Stop())
+            else:
+                pruefung.serve_producer(c, None, sign, Stop())
+            return
         try:
             if role == "reviewer":
-                answer = bridge.review_once(sign)
+                if data.get("single_audit"):
+                    from unittest.mock import patch
+
+                    with patch.object(ctl.originals, "audit", wraps=ctl.originals.audit) as audit:
+                        answer = bridge.review_once(sign)
+                    assert audit.call_count == 1, audit.call_count
+                else:
+                    answer = bridge.review_once(sign)
             else:
                 assert role == "producer"
                 archive = originale.Archive(c, sign)
@@ -160,29 +191,32 @@ def worker(d, role):
 def interrupt_step():
     data = json.load(sys.stdin)
     c = campaign(data)
+    if data["expected_step"] == "REGISTER":
+        ctl.store._load = lambda: [0.1] * 3
+        ctl.store._memory_pressure = lambda: "NORMAL"
     if data["before_commit"]:
         write = ctl.store.append
 
         def stop(*args, **kwargs):
             result = write(*args, **kwargs)
-            assert result["step"] == "SHADOW_OUTCOME"
+            assert result["step"] == data["expected_step"]
             os._exit(37)
 
         ctl.store.append = stop
     result = loop.study_step(
         c.root, expected=data["head"], trusted_program=c.key, directory=c.directory
     )
-    assert result["step"] == "SHADOW_OUTCOME"
+    assert result["step"] == data["expected_step"]
     os._exit(38)
 
 
-def crash_commit(d):
+def crash_commit(d, expected_step="SHADOW_OUTCOME"):
     parent = d.head
     for before, code in [(True, 37), (False, 38)]:
         result = subprocess.run(
             command("interrupt_step()"),
             cwd=ROOT,
-            input=json.dumps(dict(request(d), before_commit=before)),
+            input=json.dumps(dict(request(d), before_commit=before, expected_step=expected_step)),
             text=True,
             timeout=45,
         )
@@ -196,7 +230,8 @@ def crash_commit(d):
     assert ack["sequence"] == d.ack["sequence"] + 1
     d.head = ack["head"]
     d.ack = ack
-    d.exchange.review(d.head)
+    if expected_step == "SHADOW_OUTCOME":
+        d.exchange.review(d.head)
 
 
 def interrupt_publication():
@@ -228,7 +263,10 @@ def interrupt_publication():
 
     peer._exclusive_rename = lambda: (publish, flags)
     os.fsync = fsync
-    peer.publish(Path(folder), key, packet)
+    if key is None:
+        peer.publish_bytes(Path(folder), json.dumps(packet).encode())
+    else:
+        peer.publish(Path(folder), key, packet)
     raise AssertionError("Boundary not reached")
 
 

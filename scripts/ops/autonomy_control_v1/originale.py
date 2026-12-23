@@ -48,6 +48,25 @@ def publish(c, head, kind, session, data, known_ns, signer, *, assignment=None):
             }.get(step),
             "STUDY_ORIGINAL_STAGE",
         )
+    if kind == "frame" and originals.frames.active(c.p):
+        # The public writer has no alternate path around independent reconstruction.
+        actual = originals.frames.derive(
+            c.directory, c.p, ack["task"], ack["context"], head, known_ns
+        )
+        require(
+            encode(data) == encode(actual["data"]) and session == actual["session"],
+            "STUDY_FRAME_CONTENT",
+        )
+        value["proof"] = actual["proof"]
+        require(c.snapshot()["head"] == head, "STUDY_ORIGINAL_HEAD")
+        value["known_ns"] = study.registration.time_ns()
+        require(
+            value["known_ns"] < ack["task"]["end_ns"]
+            and (
+                data["model"]["kind"] == "END" or value["known_ns"] < paper.ns(data["model"]["at"])
+            ),
+            "STUDY_FRAME_LATE",
+        )
     if kind == "selection":
         require(assignment is not None, "STUDY_ORIGINAL_ASSIGNMENT")
         value["assignment"] = assignment
@@ -63,6 +82,11 @@ def publish(c, head, kind, session, data, known_ns, signer, *, assignment=None):
 
 
 def _store(c, key, value, signer):
+    if value["kind"] == "frame" and originals.frames.active(c.p):
+        data = value["data"]
+        originals.frames.require_before_fill(
+            c.directory.receiver, data["ref"], data["model"]["kind"]
+        )
     packet = c.directory.wrap("originals", key, value, signer)
     require(
         len(encode(packet)) <= originals.limits(c.p)["packet_bytes"], "STUDY_ORIGINAL_PACKET_BYTES"
@@ -80,6 +104,56 @@ class Archive:
         original = "frame" if kind == "producer" else kind
         row = originals.row_for(c.directory, c.key, head, original, c.p, optional=True)
         produced = None
+        if row is None and self.signer and original == "frame" and originals.frames.active(c.p):
+            require(kind == "frame", "STUDY_FRAME_FIRST")
+            ack = c.snapshot()
+            require(
+                ack and ack["head"] == head and ack["task"] and ack["task"]["due"],
+                "STUDY_ORIGINAL_HEAD",
+            )
+            task = ack["task"]
+            ctx = ack["context"]
+            try:
+                src = originals.frames.derive(
+                    c.directory, c.p, task, ctx, head, study.registration.time_ns()
+                )
+            except FileNotFoundError:
+                return None
+            model = src["data"]["model"]
+            require(
+                request
+                == dict(
+                    study=c.key,
+                    head=head,
+                    ref=src["data"]["ref"],
+                    selection=ctx["selection"]["sha256"],
+                    kind=model["kind"],
+                    decision=model["decision"],
+                    target=model["target"],
+                ),
+                "STUDY_ORIGINAL_DECISION",
+            )
+            from scripts.ops.autonomy_control_v1.pruefung import Bridge
+
+            require(Bridge(c).head() == head, "STUDY_ORIGINAL_HEAD")
+            now = study.registration.time_ns()
+            study.review.rule(c.p, c.directory, now)
+            require(
+                now < task["end_ns"] and (model["kind"] == "END" or now < paper.ns(model["at"])),
+                "STUDY_FRAME_LATE",
+            )
+            produced = dict(
+                src,
+                study=c.key,
+                head=head,
+                kind="frame",
+                revision=c.cfg["revision"],
+                known_ns=now,
+                scope=originals.scope(c.p, task, c.directory.identity),
+            )
+            _store(c, address(c.key, head, original), produced, self.signer)
+            row = originals.row_for(c.directory, c.key, head, original, c.p)
+            require(encode(row) == encode(produced), "STUDY_ORIGINAL_READBACK")
         if row is None and self.signer and original != "frame" and provenance.active(c.p):
             # Missing upstream documents can wait. Never turn a missing file
             # from an already accepted original into a fresh publication.
@@ -138,7 +212,8 @@ class Archive:
             require(encode(produced) == encode(row), "STUDY_ORIGINAL_READBACK")
         if row is None:
             return None
-        ack = c.snapshot()
+        if produced is None or original != "frame":
+            ack = c.snapshot()
         require(
             ack and ack["head"] == head and ack["task"] and ack["task"]["due"],
             "STUDY_ORIGINAL_HEAD",
@@ -206,6 +281,13 @@ class Archive:
                 )
                 snapshot = sources.capture(c.directory.receiver, ref)
                 originals.require_market(snapshot, ref, ctx["original_selection"])
+                if originals.frames.active(c.p):
+                    originals.frames.compare(c.directory, c.p, task, ctx, row, snapshot=snapshot)
+                    require(
+                        frame["kind"] == "END"
+                        or study.registration.time_ns() < paper.ns(frame["at"]),
+                        "STUDY_FRAME_LATE",
+                    )
                 require(
                     frame["source"] == digest([ref, snapshot["hashes"]])
                     and snapshot["known_ns"] <= study.effect.ns(frame["known"]) <= known,

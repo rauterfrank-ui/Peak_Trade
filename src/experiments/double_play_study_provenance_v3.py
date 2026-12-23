@@ -3,6 +3,8 @@
 from contextlib import closing
 from decimal import Decimal
 from hashlib import sha256
+from functools import lru_cache
+import stat
 import json
 import sqlite3
 
@@ -14,6 +16,7 @@ from src.experiments import double_play_study_sources_v1 as sources
 from src.experiments.double_play_comparison_lock_v1 import digest, encode, read, sealed, stamp, pin
 
 VERSION = "study.originals.v3"
+PAPER_VERSION = "study.originals.v4"
 NS = 10**9
 KINDS = ("basis", "decision", "start", "target", "protection")
 
@@ -24,7 +27,10 @@ def check(ok, code):
 
 
 def active(p):
-    return isinstance(p.get("originals"), dict) and p["originals"].get("schema") == VERSION
+    return isinstance(p.get("originals"), dict) and p["originals"].get("schema") in (
+        VERSION,
+        PAPER_VERSION,
+    )
 
 
 def locator(p, task, kind, session):
@@ -592,7 +598,41 @@ def selected_decision(result, rec, revision, manifest):
     )
 
 
-def finish(evidence, revision, record, first, last, safety, known, limit):
+def _inventory(evidence, limit):
+    """Include unlisted files too. Never use mtime, inode or the manifest as a shortcut."""
+    entries = []
+    size = 0
+    for item in evidence.rglob("*"):
+        info = item.lstat()
+        name = item.relative_to(evidence).as_posix()
+        if stat.S_ISDIR(info.st_mode):
+            entries.append((name, None))
+            continue
+        check(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, "PATH")
+        size += info.st_size
+        check(size <= limit, "SIZE")
+        body = bounded(item, info.st_size)
+        check(len(body) == info.st_size, "SIZE")
+        entries.append((name, sha256(body).hexdigest()))
+    return digest(sorted(entries))
+
+
+@lru_cache(maxsize=32)
+def _verified_bundle(evidence, revision, record_bytes, manifest, inventory, limit):
+    """Only reuse a successful, process-local verification of the same closed tree."""
+    from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.bundle_verifier_v1 import (
+        verify_wallclock_evidence_bundle_v1,
+    )
+
+    rec = market.decode(record_bytes)
+    result = verify_wallclock_evidence_bundle_v1(
+        evidence_root=evidence, select_shadow_decision_ref=rec["decision"]
+    )
+    selected_decision(result, rec, revision, manifest)
+    check(_inventory(evidence, limit) == inventory, "MANIFEST_CHANGED")
+
+
+def finish(evidence, revision, record, first, last, safety, known, limit, *, replay=False):
     from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.bundle_verifier_v1 import (
         verify_wallclock_evidence_bundle_v1,
     )
@@ -611,17 +651,22 @@ def finish(evidence, revision, record, first, last, safety, known, limit):
     )
     path = evidence / "evidence_manifest.sha256"
     raw = bounded(path, limit)
-    size = 0
-    for item in evidence.rglob("*"):
-        check(not item.is_symlink(), "PATH")
-        if item.is_file():
-            size += item.stat().st_size
-        check(size <= limit, "SIZE")
     manifest = sha256(raw).hexdigest()
-    result = verify_wallclock_evidence_bundle_v1(
-        evidence_root=evidence, select_shadow_decision_ref=rec["decision"]
-    )
-    selected_decision(result, rec, revision, manifest)
+    if replay and len(encode(rec)) <= 256 * 1024:
+        _verified_bundle(
+            evidence, revision, encode(rec), manifest, _inventory(evidence, limit), limit
+        )
+    else:
+        size = 0
+        for item in evidence.rglob("*"):
+            check(not item.is_symlink(), "PATH")
+            if item.is_file():
+                size += item.stat().st_size
+            check(size <= limit, "SIZE")
+        result = verify_wallclock_evidence_bundle_v1(
+            evidence_root=evidence, select_shadow_decision_ref=rec["decision"]
+        )
+        selected_decision(result, rec, revision, manifest)
     check(bounded(path, limit) == raw, "MANIFEST_CHANGED")
     return dict(
         outcome=sealed(
@@ -709,7 +754,7 @@ def registered(ctx, task, basis):
     return native
 
 
-def derive(d, p, task, ctx, revision, known):
+def derive(d, p, task, ctx, revision, known, *, replay=None):
     """Same reconstruction on the producer, reviewer, controller and during cold audit."""
     from src.experiments import double_play_study_originals_v2 as originals
     from scripts.ops.scheduled_test_slots_v1.shadow_evidence import shadow_evidence
@@ -719,7 +764,8 @@ def derive(d, p, task, ctx, revision, known):
     session = cfg["session_id"]
     slot = task["slot"]
     native = registered(ctx, task, basis)
-    assignment = originals.assignment(cfg, session, slot, revision, selected)
+    verify_assignment = (replay or originals).assignment
+    assignment = verify_assignment(cfg, session, slot, revision, selected)
     anchors = [basis, cfg, created, selected, assignment]
     step = task["step"]
     check(
@@ -730,6 +776,10 @@ def derive(d, p, task, ctx, revision, known):
     )
     if step.endswith("_BIND"):
         if slot == 5:
+            if p["originals"]["schema"] == PAPER_VERSION:
+                from . import double_play_study_frame_v4 as frames
+
+                frames.mandate(p, basis)
             start = registered_start_ns(p, p["calendar"][task["block"]])
             if known < start:
                 raise FileNotFoundError("Waiting for the registered start")
@@ -778,7 +828,7 @@ def derive(d, p, task, ctx, revision, known):
                 if k not in ("shadow_entry_admission", "slot4_position_binding")
             }
             == cfg
-            and originals.assignment(profile, session, 4, revision, start) == assignment
+            and verify_assignment(profile, session, 4, revision, start) == assignment
             and profile["slot4_position_binding"]["session_id"] == session,
             "START",
         )
@@ -811,7 +861,13 @@ def derive(d, p, task, ctx, revision, known):
                 "PUBLICATION",
             )
             data = finish(
-                evidence, revision, ctx["commit"]["body"]["record"], *packets, known, limit
+                evidence,
+                revision,
+                ctx["commit"]["body"]["record"],
+                *packets,
+                known,
+                limit,
+                replay=p["originals"]["schema"] == PAPER_VERSION,
             )
             anchors.extend(packets)
     return dict(
@@ -822,8 +878,8 @@ def derive(d, p, task, ctx, revision, known):
     )
 
 
-def compare(d, p, task, ctx, row):
-    expected = derive(d, p, task, ctx, row["revision"], row["known_ns"])
+def compare(d, p, task, ctx, row, *, replay=None):
+    expected = derive(d, p, task, ctx, row["revision"], row["known_ns"], replay=replay)
     compare_original(expected, row)
 
 

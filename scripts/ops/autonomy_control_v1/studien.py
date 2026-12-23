@@ -8,6 +8,7 @@ from pathlib import Path
 import time
 
 from scripts.ops.autonomy_control_v1 import steuerung as ctl, ressourcen
+from src.experiments.double_play_study_frame_v4 import finish_reserve
 from scripts.ops.scheduled_test_slots_v1.journal import DURATION, require, encode
 from src.experiments import double_play_study_control_v1 as study
 from src.experiments import double_play_economic_loop_v1 as loop
@@ -54,6 +55,10 @@ def enrollment(journal, revision):
     campaign = Campaign(cfg, journal.root)
     study.originals.limits(campaign.p)
     require(study.originals.provenance.active(campaign.p), "STUDY_PROVENANCE_REQUIRED")
+    # Only an already committed legacy campaign may use the old release.
+    # Transport replays without a release remain available to their readers.
+    if not study.originals.frames.active(campaign.p):
+        require(campaign.snapshot() is not None, "STUDY_PAPER_MODEL_REQUIRED")
     betrieb.validate(campaign)
     return campaign
 
@@ -199,12 +204,17 @@ class Campaign:
             restore(self)
 
     def load(self):
-        pinned = hasattr(self, "p") and study.originals.provenance.active(self.p)
+        previous = getattr(self, "p", {})
+        pinned = study.originals.provenance.active(previous)
         self.signed = self.directory.get("programs", self.key)
         self.p = read(self.signed, self.key)
         require(
             not pinned or study.originals.provenance.active(self.p), "STUDY_PROVENANCE_DOWNGRADE"
         )
+        if pinned and "operations" in self.cfg and digest(previous) != self.key:
+            require(study.originals.frames.active(self.p), "STUDY_PAPER_MODEL_REQUIRED")
+        if study.originals.frames.active(previous):
+            study.originals.successor(previous, self.p)
         if "originals" in self.p:
             study.originals.limits(self.p)
         if "measurement_from_ns" in self.cfg:
@@ -212,7 +222,9 @@ class Campaign:
         if "operations" in self.cfg:
             from scripts.ops.autonomy_control_v1.termine import calendar
 
-            self.schedule = calendar(self.p, self.cfg["operations"])
+            self.schedule = calendar(
+                self.p, self.cfg["operations"], timeout=self.cfg.get("timeout")
+            )
         rule = self.directory.get("rules", self.p["rule"])
         require(read(rule, self.p["rule"])["revision"] == self.cfg["revision"], "STUDY_REVISION")
 
@@ -228,9 +240,23 @@ class Campaign:
             return study._view(self.p, state, panel, study.registration.time_ns())
 
     def advance(self, expected):
+        if (
+            expected is None
+            and "operations" in self.cfg
+            and study.originals.provenance.active(self.p)
+        ):
+            # Also check a lost journal after enrollment and freshly signed successors.
+            require(study.originals.frames.active(self.p), "STUDY_PAPER_MODEL_REQUIRED")
         return loop.study_step(
             self.root, expected=expected, trusted_program=self.key, directory=self.directory
         )
+
+    def admit_new(self):
+        if "operations" in self.cfg and study.originals.frames.active(self.p):
+            study.originals.limits(self.p)
+            rule = study.review.rule(self.p, self.directory, study.registration.time_ns())
+            study.originals.frames.validate(self.p, rule)
+        ressourcen.admit(self)
 
     def progress(self, *, session=None, recovery=False, polling=False, continuation=False):
         """Read the real clock and durable input queue. Never replay a Paper event here."""
@@ -249,7 +275,7 @@ class Campaign:
 
             deckung.refresh(self, study.registration.time_ns(), polling=polling)
         if ack is None:
-            ressourcen.admit(self)
+            self.admit_new()
             ack = self.advance(None)
         for _ in range(8):
             if recovery and ack["step"] in ("REGISTER", "SHADOW_BIND", "PAPER_BIND"):
@@ -358,7 +384,7 @@ class Campaign:
                 from scripts.ops.autonomy_control_v1 import deckung
 
                 deckung.refresh(self, study.registration.time_ns(), polling=polling)
-            ressourcen.admit(self)
+            self.admit_new()
             return self.advance(None)
         return ack
 
@@ -383,7 +409,10 @@ class Campaign:
         require(w == task["window"], "STUDY_WINDOW")
         if not (w["start_ns"] <= run.created * NS <= now < min(deadline * NS, w["end_ns"])):
             return None
-        if now + DURATION * NS + self.p.get("originals", {}).get("finish_ns", 0) > w["end_ns"]:
+        if (
+            now + DURATION * NS + finish_reserve(self.p, slot, self.cfg.get("timeout"))
+            > w["end_ns"]
+        ):
             return None
         if study.originals.provenance.active(self.p):
             try:
@@ -399,7 +428,9 @@ class Campaign:
             if study.originals.provenance.active(self.p):
                 from scripts.ops.autonomy_control_v1.termine import paper_bounds
 
-                earliest, registered = paper_bounds(self.p, item, w, DURATION * NS)
+                earliest, registered = paper_bounds(
+                    self.p, item, w, DURATION * NS, timeout=self.cfg.get("timeout")
+                )
                 if not earliest <= now <= registered < deadline * NS:
                     return None
             require(now < due < end < w["end_ns"], "STUDY_FUNDING")
@@ -601,7 +632,7 @@ def prepared(journal, run, slot, cfg, root, *, recheck=None):
     wait = campaign.cfg.get("selection_wait", bridge.timeout)
     require(type(wait) in (float, int) and 0 <= wait <= bridge.timeout, "STUDY_WAIT_BUDGET")
     stop = time.monotonic() + wait
-    reserve_ns = campaign.p.get("originals", {}).get("finish_ns", 0)
+    reserve_ns = finish_reserve(campaign.p, slot, bridge.timeout)
     deadline = min(journal.deadline(run) * NS, held["end_ns"] - DURATION * NS - reserve_ns + 1)
     if slot == 5:
         deadline = min(deadline, study.effect.ns(block["funding_due"]))
@@ -639,6 +670,12 @@ def prepared(journal, run, slot, cfg, root, *, recheck=None):
         return None
     from src.experiments.double_play_study_paper_v1 import PaperSession
 
+    if study.originals.frames.active(campaign.p):
+        # The worker acquires the first book before it calls PaperSession.begin.
+        study.originals.frames.load(
+            campaign.directory, campaign.p, ack["task"], ack["context"], create=True
+        )
+        require(study.registration.time_ns() < deadline, "STUDY_WAIT_EXPIRED")
     return PaperSession(
         campaign.root,
         ack["head"],

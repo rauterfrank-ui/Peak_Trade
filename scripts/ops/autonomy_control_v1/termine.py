@@ -3,6 +3,7 @@
 from scripts.ops.scheduled_test_slots_v1.journal import DURATION, require
 from src.experiments import double_play_study_provenance_v3 as provenance
 from src.experiments.double_play_study_control_v1 import effect
+from src.experiments.double_play_study_frame_v4 import finish_reserve
 
 NS = 10**9
 DAY = 86400 * NS
@@ -15,13 +16,13 @@ def local(ops):
     return source == "study_clock_v1"
 
 
-def paper_bounds(program, block, window, duration):
+def paper_bounds(program, block, window, duration, *, timeout=None):
     """Inclusive time range in ns for Paper preparation and original selection."""
     start, stop = window["start_ns"], window["end_ns"]
     due, end = effect.ns(block["funding_due"]), effect.ns(block["end"])
     require(start < due < end < stop, "STUDY_FUNDING")
     lower = max(start, end - duration)
-    upper = min(stop - duration - program.get("originals", {}).get("finish_ns", 0), due - 1)
+    upper = min(stop - duration - finish_reserve(program, 5, timeout), due - 1)
     if provenance.active(program):
         # A V3 selection may be prepared early, but dispatch must wait for binding.
         registered = provenance.registered_start_ns(program, block)
@@ -30,7 +31,7 @@ def paper_bounds(program, block, window, duration):
     return lower, upper
 
 
-def calendar(program, ops):
+def calendar(program, ops, *, timeout=None):
     """First feasible signal per window, allowing late delivery and preparation."""
     delay, prep = ops["delivery_s"], ops["preparation_s"]
     require(
@@ -51,7 +52,7 @@ def calendar(program, ops):
             start, stop = window["start_ns"], window["end_ns"]
             require(earliest + gap < start < stop < r["expiry_ns"], "STUDY_ORDER")
             if slot == 5:
-                lower, upper = paper_bounds(program, b, w, DURATION * NS)
+                lower, upper = paper_bounds(program, b, w, DURATION * NS, timeout=timeout)
                 if provenance.active(program):
                     # The host deadline is exclusive, including while awaiting binding.
                     lower = max(lower, upper - ops["max_age_s"] * NS + 1)
@@ -90,7 +91,7 @@ def check_run(c, task, run, now, deadline):
     )
 
 
-def select(offer, needed, ops):
+def select(offer, needed, ops, *, timeout=None):
     """Choose disjoint signed pairs by earliest finish. Never synthesize observations."""
     from copy import deepcopy
     from src.experiments.double_play_comparison_lock_v1 import pin
@@ -123,11 +124,11 @@ def select(offer, needed, ops):
         only = dict(template, calendar=[block], request=dict(r, windows=[w]))
         try:
             if ops:
-                calendar(only, ops)
+                calendar(only, ops, timeout=timeout)
             else:
                 from scripts.ops.autonomy_control_v1.folge import feasible
 
-                feasible(only)
+                feasible(only, timeout=timeout)
         except ValueError as exc:
             if str(exc) not in ("STUDY_NO_DELIVERY", "STUDY_WINDOW_SHORT", "STUDY_FUNDING"):
                 raise

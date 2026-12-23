@@ -219,6 +219,7 @@ class Bridge:
         if not head:
             return "IDLE"
         d = self.c.directory
+        verified_frame = None
         for kind in ("producer", "frame", "selection", "shadow"):
             address = digest([self.c.key, kind, head])
             file = self.folder / kind / (address + ".json")
@@ -243,6 +244,22 @@ class Bridge:
                 if "originals" in self.c.p:
                     original = "frame" if kind == "producer" else kind
                     row = study.originals.row_for(d, self.c.key, head, original, self.c.p)
+                    if kind in ("frame", "producer") and study.originals.frames.active(self.c.p):
+                        # Both response files bind the very same signed frame.
+                        # Reopen both. Only share the check in this single poll.
+                        if verified_frame is None:
+                            ack = self.c.snapshot()
+                            if ack["head"] != head:
+                                # This response is already on disk. A concurrent consumer can
+                                # advance while we reopen it. Never replay it at the new head.
+                                peer.check(pin(ack["head"]) and ack["head"] == self.head(), "HEAD")
+                                return "WAIT"
+                            study.originals.frames.compare(
+                                d, self.c.p, ack["task"], ack["context"], row
+                            )
+                            verified_frame = digest(row)
+                        else:
+                            peer.check(verified_frame == digest(row), "FRAME_ORIGINAL")
                     if kind == "frame":
                         peer.check(
                             d.get(group, key) == dict(request=value, model=row["data"]["model"])
@@ -290,6 +307,16 @@ class Bridge:
             packet = d.wrap(group, key, answer, sign_producer)
             study.review.rule(self.c.p, d, study.registration.time_ns())
             peer.check(self.head() == head, "HEAD")
+            if kind == "frame" and study.originals.frames.active(self.c.p):
+                peer.check(
+                    len(study.originals.encode(packet)) <= self.c.p["originals"]["packet_bytes"],
+                    "FRAME_SIZE",
+                )
+                peer.check(
+                    independent["kind"] == "END"
+                    or study.registration.time_ns() < study.effect.ns(independent["at"]),
+                    "FRAME_LATE",
+                )
             peer.publish(target, name, packet)
             if kind in ("selection", "shadow"):
                 self.notify("RECEIVE", head)
@@ -328,9 +355,10 @@ class Bridge:
                 peer.check(current == self._receipt, "RECEIPT_CHANGED")
                 return current
         try:
-            group, target, receipt = peer.process(
+            response = peer.process(
                 self.c.root,
                 retain=True,
+                defer_moved=study.originals.frames.active(self.c.p),
                 directory=self.c.directory,
                 trusted=self.c.key,
                 expected=head,
@@ -344,6 +372,9 @@ class Bridge:
             ) == self.c.directory.owner / "phases" / (head + ".json"):
                 return "WAIT_PHASE"
             raise
+        if response is None:
+            return "WAIT"
+        group, target, receipt = response
         self._previous, self._receipt, self._target = key, receipt, (group, target)
         return receipt
 

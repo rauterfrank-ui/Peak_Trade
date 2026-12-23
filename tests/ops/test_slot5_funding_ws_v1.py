@@ -83,14 +83,21 @@ def matching_contract_grid(monkeypatch):
 
 
 @historical_slot_scenario()
-def run_session(case, monkeypatch, *, interruption=False, primary=False):
+def run_session(case, monkeypatch, *, interruption=False, primary=False, continuation=None):
     """Only the old fill and crash-recovery comparisons use replay economics."""
     _exercise_session(
-        case, monkeypatch, interruption=interruption, primary=primary, historical=True
+        case,
+        monkeypatch,
+        interruption=interruption,
+        primary=primary,
+        historical=True,
+        continuation=continuation,
     )
 
 
-def _exercise_session(case, monkeypatch, *, interruption=False, primary=False, historical=False):
+def _exercise_session(
+    case, monkeypatch, *, interruption=False, primary=False, historical=False, continuation=None
+):
     from src.ops.bounded_peaktrade_system_composition_v1 import zkp_paper_entry_v1 as writer
 
     root = case.root
@@ -128,6 +135,11 @@ def _exercise_session(case, monkeypatch, *, interruption=False, primary=False, h
 
     def wait(seconds):
         elapsed[0] += seconds
+        if continuation is not None:
+            if continuation.done:
+                elapsed[0] = 7200
+                case.clock.now = continuation.end
+            return
         # A current rejection ends this test after its persisted decision.
         # The historical comparisons must still reach a real simulated fill.
         rejected = not historical and any(
@@ -142,6 +154,9 @@ def _exercise_session(case, monkeypatch, *, interruption=False, primary=False, h
         return case.run.sha
 
     monkeypatch.setattr(paper, "subprocess", SimpleNamespace(check_output=revision))
+    if continuation is not None:
+        assert historical
+        monkeypatch.setattr(paper, "_occupied_market_reader", lambda *a, **kw: continuation)
     monkeypatch.setattr(paper, "_capture", capture)
     monkeypatch.setattr(paper, "time", case.clock.time)
     monkeypatch.setattr(paper, "monotonic", lambda: elapsed[0])

@@ -4,6 +4,7 @@ No enrollment, key generation, policy issuance or access to a production credent
 
 import json
 from hashlib import sha256
+from functools import lru_cache
 from src.ops.filegate_recovery_authority_v1 import _verify
 from src.experiments.double_play_comparison_lock_v1 import digest, read, pin, stamp
 from src.experiments.double_play_study_review_v1 import Directory
@@ -39,6 +40,14 @@ def check(ok, code):
         raise ValueError("STUDY_TRUST_" + code)
 
 
+@lru_cache(maxsize=256)
+def _verified_archive(data, public_key):
+    """Reuse only signature verification of byte-identical archival envelopes."""
+    from .double_play_study_market_v2 import decode
+
+    _verify(decode(data), public_key)
+
+
 class VerifiedDirectory(Directory):
     """External anchors must come from the research owner, never from the study inbox.
     checkpoint(study) reads the independently retained latest status digest.
@@ -60,7 +69,9 @@ class VerifiedDirectory(Directory):
 
     def unwrap(self, group, key, packet):
         check(digest(self.keys) == self.identity and group in ROLE and pin(key), "ADDRESS")
-        signed = _verify(packet, self.keys[ROLE[group]])
+        return self._value(group, key, _verify(packet, self.keys[ROLE[group]]))
+
+    def _value(self, group, key, signed):
         check(
             set(signed) == {"domain", "group", "key", "value", "trust"}
             and signed["domain"] == DOMAIN
@@ -94,6 +105,15 @@ class VerifiedDirectory(Directory):
         packet = decode(data)
         if group in ("originals", "measurements"):
             check(data == encode(packet), "ORIGINAL_ENCODING")
+        if (
+            group in ("originals", "measurements", "frames", "events", "witnesses")
+            and len(data) <= 32768
+        ):
+            # Reopen, parse and check the address and trust scope on every read.
+            # No grant, status, mutable decoded object or failed check is cached.
+            check(digest(self.keys) == self.identity, "ADDRESS")
+            _verified_archive(data, self.keys[ROLE[group]])
+            return self._value(group, key, packet["body"])
         return self.unwrap(group, key, packet)
 
     def feed(self, task, context):

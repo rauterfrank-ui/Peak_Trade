@@ -21,7 +21,7 @@ def put(file, data):
     return sha256(file.read_bytes()).hexdigest()
 
 
-def archive(a, session, at, offset=0, event=None, *, profile=None):
+def archive(a, session, at, offset=0, event=None, *, profile=None, limits=("10", "50")):
     cid = digest([session, at])[:32]
     root = a.receiver / session
     folder = root / "public" / cid
@@ -55,7 +55,7 @@ def archive(a, session, at, offset=0, event=None, *, profile=None):
                 state="live",
                 lotSz="1",
                 minSz="1",
-                maxMktSz="50",
+                maxMktSz=limits[1],
                 ctVal=spec["contract_size"],
                 ctMult="1",
                 tickSz=spec["tick_size"],
@@ -68,7 +68,7 @@ def archive(a, session, at, offset=0, event=None, *, profile=None):
                 mmr=spec["maintenance_margin_rate"],
                 imr=spec["initial_margin_rate"],
                 maxLever=spec["max_leverage"],
-                maxSz="10",
+                maxSz=limits[0],
             )
         ],
         mark=[dict(instId=symbol, ts=at * 1000, markPx=mark)],

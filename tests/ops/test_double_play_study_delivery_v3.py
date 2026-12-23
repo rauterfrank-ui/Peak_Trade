@@ -190,6 +190,11 @@ def ranked_shadow(q, run):
 
 
 class Delivery(signed.SignedSeries):
+    regular_writer = False
+
+    def configure_originals(self, spec):
+        pass
+
     def enroll(self):
         # Synthetic accepted inputs at the study boundary. No historical run
         # or external operator credentials are used to create this program.
@@ -218,10 +223,12 @@ class Delivery(signed.SignedSeries):
         b["completed"]["2"]["result"] = self.prior["sha256"]
         self.p.update(development=sealed(b), source=digest(self.source), **source.strict())
         self.p["originals"].update(events=6, captures=10)
+        self.configure_originals(spec)
         self.p["archive"] = signed.study.archive(
             self.a,
             "scheduled-102-s2",
             297,
+            limits=("100000", "400000") if self.regular_writer else ("10", "50"),
             profile=dict(
                 contract=spec,
                 authority="NONE",
@@ -278,6 +285,10 @@ class Delivery(signed.SignedSeries):
     "case", ["complete", "pressure", "training", "cutoff", "late", "late_book"]
 )
 def test_delivery(tmp_path, monkeypatch, poll, local, case):
+    run_delivery(tmp_path, monkeypatch, poll, local, case, Delivery)
+
+
+def run_delivery(tmp_path, monkeypatch, poll, local, case, scenario):
     x, folder, _, market, _ = poll
     profile = owner.read(x / "paper-profile.json")
     assert x.resolve().is_relative_to(tmp_path.resolve())
@@ -290,7 +301,7 @@ def test_delivery(tmp_path, monkeypatch, poll, local, case):
     assert cfg["native_instrument_id"] == profile["contract"]["symbol"]
     root = tmp_path.resolve() / "study"
     root.mkdir()
-    d = Delivery(root, monkeypatch)
+    d = scenario(root, monkeypatch)
     with (
         workers.worker(d, "reviewer") as (reviewer, d.review),
         workers.worker(d, "producer") as (producer, d.produce),
@@ -320,7 +331,7 @@ def exercise(d, q, root, run, cfg, profile, monkeypatch, local, market, x, folde
     d.prior = sim.results[2]
     d.start(sim)
     schedule_rows = termine.calendar(
-        d.p, dict(signal="study_clock_v1", max_age_s=3600, delivery_s=1, preparation_s=1)
+        d.p, dict(signal="study_clock_v1", max_age_s=3600, delivery_s=1, preparation_s=1), timeout=2
     )
     assert len(schedule_rows) == 62 and schedule_rows[1]["start_by_ns"] == T5 * NS
     sim.clock[0] = 300
@@ -438,6 +449,16 @@ def exercise(d, q, root, run, cfg, profile, monkeypatch, local, market, x, folde
             basis = v.precommit(order, d.dev, d.model, (t + 82) * NS, group)
         else:
             basis = dict(group=group, regime="early", order=order, known_ns=(t - 5) * NS)
+            if originals.frames.active(d.p):
+                basis["protection"] = originals.frames.authorization(
+                    d.p,
+                    order,
+                    basis["regime"],
+                    actions=dict(
+                        baseline=["OPEN", "TURN", "HOLD"],
+                        candidate=["OPEN", "TURN", "CLOSE", "HOLD"],
+                    ),
+                )
         saved = v.supply(d.d, d.p, task, "basis", None, basis, d.sign("assessor"))
         clock(t + 1)
         ack = campaign.snapshot()
@@ -460,7 +481,10 @@ def exercise(d, q, root, run, cfg, profile, monkeypatch, local, market, x, folde
         missing()
         withheld.rename(file)
         advance("SHADOW_COMMIT" if slot == 4 else "PAPER_EVENT")
-        q.change(job, slot, "PREPARING", "STARTING", binding=dict(config=config, dispatch_at=t + 2))
+        binding = dict(config=config, dispatch_at=t + 2)
+        if slot == 5 and d.regular_writer:
+            binding.update(scope=host.SCOPE, profile_digest=owner.ws.canonical_digest_v1(config))
+        q.change(job, slot, "PREPARING", "STARTING", binding=binding)
 
     bind(run, 4, cfg)
     session = run.session(4)
@@ -544,9 +568,18 @@ def exercise(d, q, root, run, cfg, profile, monkeypatch, local, market, x, folde
     job5 = journal.Run(124, run.sha, T5 - 2, 1)
     bind(job5, 5, profile["ranked_config"])
     assert d.ack["context"]["selection"]["body"]["session"] == x.name
-    for name in (x.name, x.name + "-inputs"):
-        (old / name).rename(q.root / name)
-    (x / "window.json").write_bytes(v.encode(dict(started_at=T5, duration_seconds=7200)))
+    if d.regular_writer:
+        # Only the prepared assignment. No market, clock, booking or result from setup.
+        entry = x.name + "-entry"
+        (old / entry).rename(q.root / entry)
+        assert not x.exists() and not (q.root / (x.name + "-inputs")).exists()
+    else:
+        for name in (x.name, x.name + "-inputs"):
+            (old / name).rename(q.root / name)
+        (x / "window.json").write_bytes(v.encode(dict(started_at=T5, duration_seconds=7200)))
+    if originals.frames.active(d.p):
+        d.observe_frame(local, x, folder, market, monkeypatch, bridge, writer)
+        return
     ctx = d.ack["context"]
     selection = ctx["selection"]
     order = v.fetch(d.d, d.p, d.ack["task"], "basis")["order"]
@@ -813,17 +846,18 @@ def rollover(d, q, session):
             file.write_bytes(original)
 
 
-def cold_block(d, x, folder, writer):
+def cold_block(d, x, folder, writer, *, extra=0):
     with ctl.store.reader(d.root) as db:
         state = ctl.store.latest(db, d.key)
         rows = list(ctl.store.journal_rows(db, d.key))
-        assert len(rows) == state["sequence"] == 13
+        count = 14 if originals.frames.active(d.p) and d.case == "compact" else 13
+        assert len(rows) == state["sequence"] == count + extra
         stored = db.execute("SELECT COUNT(*) FROM study_v1 WHERE study=?", (d.key,)).fetchone()[0]
         assert stored == (13 if d.case == "pressure" else 1)
         chain = state["original_chain"]
         assert originals.audit(db, d.p, d.d) == chain
     source.cold(d.root, d.d, d.p, chain)
-    if d.case == "pressure":
+    if d.case == "pressure" or originals.frames.active(d.p):
         return
     witness = sorted((d.d.owner / "witnesses").glob("*.json"))
     assert len(witness) == 6

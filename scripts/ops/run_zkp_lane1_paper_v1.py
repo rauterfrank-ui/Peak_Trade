@@ -730,6 +730,14 @@ def _drive_window(
     if research is not None:
 
         def before_paper_fill(kind, decision, target):
+            if prior_observation is not None:
+                try:
+                    from src.experiments.double_play_study_frame_v4 import intent
+
+                    intent(root, prior_observation, kind, decision, str(target))
+                except (OSError, ValueError, TypeError, KeyError, ArithmeticError):
+                    research.archive_error()
+                    return
             research.before(kind, decision, str(target))
 
         fill_clock.before_paper_fill = before_paper_fill

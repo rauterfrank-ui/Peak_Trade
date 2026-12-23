@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from decimal import Decimal as D
 from fractions import Fraction as Q
 from hashlib import sha256
+import errno
 import json
 import os
 import stat
@@ -49,9 +50,24 @@ def metadata(spec):
 
 
 def raw(path):
-    if path.resolve(strict=True) != path or not path.is_file() or path.stat().st_nlink != 1:
-        raise ValueError("ORIGINAL_PATH")
-    return path.read_bytes()
+    """Read the very descriptor checked. Never reuse a previous path or stat result."""
+    check(path.is_absolute() and ".." not in path.parts and path.anchor == os.sep, "PATH")
+    no_links = getattr(os, "O_NOFOLLOW_ANY", 0)
+    if not no_links:
+        check(path.resolve(strict=True) == path, "PATH")
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | (no_links or os.O_NOFOLLOW))
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise ValueError("ORIGINAL_PATH") from exc
+        raise
+    try:
+        info = os.fstat(fd)
+        check(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, "PATH")
+        with os.fdopen(fd, "rb", closefd=False) as stream:
+            return stream.read()
+    finally:
+        os.close(fd)
 
 
 def _utc(text):
@@ -281,6 +297,10 @@ def _get(folder, name, meta, ref, symbol, data):
 
 
 def capture(receiver, ref):
+    return _capture(receiver, ref, {})
+
+
+def _capture(receiver, ref, assignments):
     session, cid = ref["session"], ref["capture"]
     profile, folder = _paths(receiver, session, cid)
     check(not os.path.lexists(folder / "blocked.json"), "BLOCKED")
@@ -379,7 +399,18 @@ def capture(receiver, ref):
     if full:
         try:
             extra = ranked.replay(
-                receiver, folder, ref, p, m, used, funding_proof, known, times, data, hashes
+                receiver,
+                folder,
+                ref,
+                p,
+                m,
+                used,
+                funding_proof,
+                known,
+                times,
+                data,
+                hashes,
+                assignments=assignments,
             )
             first = min(first, min(times.values()))
             known = max(known, max(times.values()), ns(extra["observed"]))
@@ -659,12 +690,18 @@ def guard(events, refs, ctx, rule, authority, now, *, parent=None, attest=False)
                 settled[ns(payment["event"])] = Q(payment["realized_rate"])
                 due = payment["next"]
         offset = len(events) - 1
+    assignments = {}
     for e, ref in zip(events[offset:], refs[offset:], strict=True):
         check(
             ref["session"] == ctx["selection"]["body"]["session"] and ns(e["known"]) <= now,
             "SESSION",
         )
-        snap = capture(authority.receiver, ref)
+        # Final validation still parses every receipt and rebuilds every market.
+        snap = (
+            _capture(authority.receiver, ref, assignments)
+            if ref.get("schema") == ranked.VERSION and events[-1]["kind"] == "END"
+            else capture(authority.receiver, ref)
+        )
         for name in routes(ref):
             h.update(bytes.fromhex(snap["hashes"][name]))
         validate(snap, rule, ctx["native"]["body"]["spec"]["contract"], ns(e["known"]))
