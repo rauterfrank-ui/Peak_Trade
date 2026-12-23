@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from decimal import Decimal as D
 from fractions import Fraction as Q
 from hashlib import sha256
+import errno
 import json
 import os
 import stat
@@ -49,9 +50,24 @@ def metadata(spec):
 
 
 def raw(path):
-    if path.resolve(strict=True) != path or not path.is_file() or path.stat().st_nlink != 1:
-        raise ValueError("ORIGINAL_PATH")
-    return path.read_bytes()
+    """Read the very descriptor checked. Never reuse a previous path or stat result."""
+    check(path.is_absolute() and ".." not in path.parts and path.anchor == os.sep, "PATH")
+    no_links = getattr(os, "O_NOFOLLOW_ANY", 0)
+    if not no_links:
+        check(path.resolve(strict=True) == path, "PATH")
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | (no_links or os.O_NOFOLLOW))
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise ValueError("ORIGINAL_PATH") from exc
+        raise
+    try:
+        info = os.fstat(fd)
+        check(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, "PATH")
+        with os.fdopen(fd, "rb", closefd=False) as stream:
+            return stream.read()
+    finally:
+        os.close(fd)
 
 
 def _utc(text):

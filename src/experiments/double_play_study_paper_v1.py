@@ -573,6 +573,22 @@ class PaperSession:
         self.fresh_ns = self.directory.get("rules", self.p["rule"])["body"]["fresh_ns"]
         self.end = self.ack["context"]["native"]["body"]["test_terms"]["end"]
         if control.originals.frames.active(self.p):
+            from scripts.ops.scheduled_test_slots_v1.journal import DURATION
+
+            # Setup after selection may consume the planned margin. Check the
+            # actual writer window before allowing the first research event.
+            window = decode(
+                control.originals.provenance.bounded(
+                    root / "window.json", self.p["originals"]["packet_bytes"]
+                )
+            )
+            reserve = control.originals.frames.finish_reserve(self.p, 5, self.transport.timeout)
+            check(
+                window["duration_seconds"] == DURATION
+                and ns(window["started_at"]) + DURATION * 10**9 + reserve
+                <= self.ack["task"]["end_ns"],
+                "FINISH_RESERVE",
+            )
             control.originals.frames.load(
                 self.directory, self.p, self.ack["task"], self.ack["context"]
             )

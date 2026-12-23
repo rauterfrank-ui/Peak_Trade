@@ -30,7 +30,7 @@ def demand(report):
     )
 
 
-def feasible(draft):
+def feasible(draft, *, timeout=None):
     from scripts.ops.autonomy_control_v1.termine import paper_bounds
     from src.experiments import double_play_study_provenance_v3 as provenance
 
@@ -44,7 +44,7 @@ def feasible(draft):
             ),
             "STUDY_WINDOW_SHORT",
         )
-        lower, upper = paper_bounds(draft, item, w, duration)
+        lower, upper = paper_bounds(draft, item, w, duration, timeout=timeout)
         require(lower <= upper, "STUDY_FUNDING")
 
 
@@ -89,7 +89,9 @@ def follow(campaign, ack):
         from scripts.ops.autonomy_control_v1.termine import select
 
         require(offer["demand"] == digest(request), "STUDY_DEMAND")
-        draft = select(offer, needed, campaign.cfg.get("operations"))
+        draft = select(
+            offer, needed, campaign.cfg.get("operations"), timeout=campaign.cfg.get("timeout")
+        )
         if draft is None:
             return "WAIT_ORIGINAL_WINDOWS", None
     else:
@@ -101,11 +103,11 @@ def follow(campaign, ack):
         "STUDY_CAPACITY",
     )
     # New windows must actually accommodate the regular 2h slots. Never resize a signed window.
-    feasible(draft)
+    feasible(draft, timeout=campaign.cfg.get("timeout"))
     if "operations" in campaign.cfg:
         from scripts.ops.autonomy_control_v1.termine import calendar
 
-        calendar(draft, campaign.cfg["operations"])
+        calendar(draft, campaign.cfg["operations"], timeout=campaign.cfg.get("timeout"))
     data = loop.study_prepare_followup(
         draft,
         previous=previous,
@@ -206,7 +208,7 @@ def restore(campaign):
             and campaign.directory.get("orders", child)["study"] == child,
             "STUDY_APPROVAL",
         )
-        feasible(issued["value"])
+        feasible(issued["value"], timeout=campaign.cfg.get("timeout"))
         campaign.key = child
         campaign.load()
         require(

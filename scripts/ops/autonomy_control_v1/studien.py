@@ -8,6 +8,7 @@ from pathlib import Path
 import time
 
 from scripts.ops.autonomy_control_v1 import steuerung as ctl, ressourcen
+from src.experiments.double_play_study_frame_v4 import finish_reserve
 from scripts.ops.scheduled_test_slots_v1.journal import DURATION, require, encode
 from src.experiments import double_play_study_control_v1 as study
 from src.experiments import double_play_economic_loop_v1 as loop
@@ -221,7 +222,9 @@ class Campaign:
         if "operations" in self.cfg:
             from scripts.ops.autonomy_control_v1.termine import calendar
 
-            self.schedule = calendar(self.p, self.cfg["operations"])
+            self.schedule = calendar(
+                self.p, self.cfg["operations"], timeout=self.cfg.get("timeout")
+            )
         rule = self.directory.get("rules", self.p["rule"])
         require(read(rule, self.p["rule"])["revision"] == self.cfg["revision"], "STUDY_REVISION")
 
@@ -406,7 +409,10 @@ class Campaign:
         require(w == task["window"], "STUDY_WINDOW")
         if not (w["start_ns"] <= run.created * NS <= now < min(deadline * NS, w["end_ns"])):
             return None
-        if now + DURATION * NS + self.p.get("originals", {}).get("finish_ns", 0) > w["end_ns"]:
+        if (
+            now + DURATION * NS + finish_reserve(self.p, slot, self.cfg.get("timeout"))
+            > w["end_ns"]
+        ):
             return None
         if study.originals.provenance.active(self.p):
             try:
@@ -422,7 +428,9 @@ class Campaign:
             if study.originals.provenance.active(self.p):
                 from scripts.ops.autonomy_control_v1.termine import paper_bounds
 
-                earliest, registered = paper_bounds(self.p, item, w, DURATION * NS)
+                earliest, registered = paper_bounds(
+                    self.p, item, w, DURATION * NS, timeout=self.cfg.get("timeout")
+                )
                 if not earliest <= now <= registered < deadline * NS:
                     return None
             require(now < due < end < w["end_ns"], "STUDY_FUNDING")
@@ -624,7 +632,7 @@ def prepared(journal, run, slot, cfg, root, *, recheck=None):
     wait = campaign.cfg.get("selection_wait", bridge.timeout)
     require(type(wait) in (float, int) and 0 <= wait <= bridge.timeout, "STUDY_WAIT_BUDGET")
     stop = time.monotonic() + wait
-    reserve_ns = campaign.p.get("originals", {}).get("finish_ns", 0)
+    reserve_ns = finish_reserve(campaign.p, slot, bridge.timeout)
     deadline = min(journal.deadline(run) * NS, held["end_ns"] - DURATION * NS - reserve_ns + 1)
     if slot == 5:
         deadline = min(deadline, study.effect.ns(block["funding_due"]))

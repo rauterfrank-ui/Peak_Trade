@@ -331,7 +331,7 @@ def exercise(d, q, root, run, cfg, profile, monkeypatch, local, market, x, folde
     d.prior = sim.results[2]
     d.start(sim)
     schedule_rows = termine.calendar(
-        d.p, dict(signal="study_clock_v1", max_age_s=3600, delivery_s=1, preparation_s=1)
+        d.p, dict(signal="study_clock_v1", max_age_s=3600, delivery_s=1, preparation_s=1), timeout=2
     )
     assert len(schedule_rows) == 62 and schedule_rows[1]["start_by_ns"] == T5 * NS
     sim.clock[0] = 300

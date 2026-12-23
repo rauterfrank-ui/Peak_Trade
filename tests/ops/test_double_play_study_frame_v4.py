@@ -146,6 +146,10 @@ class Autonomous(delivery.Delivery):
                     )
                 if self.case not in ("regular", "funding_exit"):
                     self.review(single_audit=self.case == "compact")
+                if self.case == "late_end" and kind == "VERIFY" and obs.ack["step"] == "REVIEW":
+                    # The receipt is already signed. Exactly at the cutoff it
+                    # must not turn into a successful journal transition.
+                    now[0] = obs.ack["task"]["end_ns"]
                 if self.case == "compact" and kind == "VERIFY":
                     closing = obs.ack["step"] == "REVIEW"
                     if closing or len(obs.ack["context"]["prefix"]) == 1:
@@ -196,7 +200,23 @@ class Autonomous(delivery.Delivery):
                 obs.head, obs.ack = self.head, self.ack
 
             obs._advance = recover
+        if self.case == "late_start":
+            # The plan was valid. A delayed starter leaves only the signed
+            # second, less than the actual two-second exchange budget.
+            obs.transport.timeout = 2
+            start = delivery.T5 + 239
+            now[0] = start * delivery.NS
+            (x / "window.json").write_bytes(
+                delivery.v.encode(dict(started_at=start, duration_seconds=7200))
+            )
         obs.begin(x, self.cfg["revision"], self.symbol)
+        if self.case == "late_start":
+            assert obs.failure and not obs.done and not messages
+            with ctl.store.reader(self.root) as db:
+                state = ctl.store.latest(db, self.key)
+                assert state["step"] == "STOP"
+                assert state["diagnosis"]["code"] == "PAPER5_STUDY_FINISH_RESERVE"
+            return
         assert not obs.failure, obs.diagnosis
         ref = delivery.originals.market.observe(x, folder.name, market, None)
         due = market.funding_time_unix
@@ -306,12 +326,26 @@ class Autonomous(delivery.Delivery):
             if kind == "END":
                 assert old == obs.head
                 now[0] = (end + 1) * delivery.NS
+                if self.case == "late_end":
+                    now[0] = obs.ack["task"]["end_ns"] - 2 * delivery.NS
                 with monkeypatch.context() as idle:
                     idle.setattr(
                         ctl.store, "_load", lambda: [2.0 if self.case == "pressure" else 0.1] * 3
                     )
                     idle.setattr(ctl.store, "_memory_pressure", lambda: "NORMAL")
                     obs.finish()
+                if self.case == "late_end":
+                    assert obs.failure and not obs.done
+                    assert (
+                        obs.diagnosis["code"] == "PEER_TIMEOUT" and obs.diagnosis["phase"] == "END"
+                    )
+                    with ctl.store.reader(self.root) as db:
+                        state = ctl.store.latest(db, self.key)
+                        assert state["step"] == "STOP"
+                        assert state["diagnosis"] == dict(obs.diagnosis, parent=obs.head)
+                        obs.finish()
+                        assert ctl.store.latest(db, self.key)["head"] == state["head"]
+                    return
             assert not obs.failure and obs.head != old, obs.diagnosis
             self.head, self.ack = obs.head, obs.ack
         assert obs.done and obs.ack["step"] == "REGISTER"
@@ -367,7 +401,29 @@ class Autonomous(delivery.Delivery):
             )
             assert len(losses) == 7
             with ctl.store.reader(self.root) as db:
-                original = delivery.originals.audit(db, self.p, self.d)
+                from unittest.mock import patch
+
+                # Seven frames share one sealed program. A new audit must reopen it.
+                with patch.object(frames, "policy", wraps=frames.policy) as policy:
+                    original = delivery.originals.audit(db, self.p, self.d)
+                    assert policy.call_count == 1
+                    assert delivery.originals.audit(db, self.p, self.d) == original
+                    assert policy.call_count == 2
+
+                rows = ctl.store.journal_rows
+
+                def changed(db, key):
+                    yield from rows(db, key)
+                    self.p["originals"]["finish_ns"] += 1
+
+                with monkeypatch.context() as delta:
+                    delta.setattr(ctl.store, "journal_rows", changed)
+                    delta.setitem(
+                        self.p["originals"], "finish_ns", self.p["originals"]["finish_ns"]
+                    )
+                    with pytest.raises(ValueError, match="STUDY_ORIGINAL_PROGRAM"):
+                        delivery.originals.audit(db, self.p, self.d)
+                assert delivery.originals.audit(db, self.p, self.d) == original
                 # Even a warm, identical manifest is insufficient if one
                 # underlying ledger changed without a size or mtime change.
                 import os
@@ -514,7 +570,8 @@ def next_reversal(x, ref, point, snap):
 
 
 @pytest.mark.parametrize(
-    "storage", ["compact", "pressure", "missing_history", "dense", "interrupted"]
+    "storage",
+    ["compact", "pressure", "missing_history", "dense", "interrupted", "late_end", "late_start"],
 )
 def test_autonomous_paper_delivery(tmp_path, monkeypatch, poll, local, storage):
     delivery.run_delivery(tmp_path, monkeypatch, poll, local, storage, Autonomous)
@@ -1147,3 +1204,138 @@ def test_warm_signature_binds_complete_envelope_and_role(tmp_path, group):
     d.keys[role] = d.keys["mandate"]
     with pytest.raises(ValueError, match="ADDRESS"):
         d.get(group, key)
+
+
+def finish_plan():
+    ns = delivery.NS
+
+    def window(start):
+        return dict(
+            start_ns=start * ns,
+            end_ns=(start + 8100) * ns,
+            data=delivery.digest(start),
+            groups=[delivery.digest([start])],
+        )
+
+    # Registered start at 12,898. The regular 7,200 s job leaves precisely 2 s.
+    block = dict(shadow=window(20), funding_due=13000, end=18500)
+    program = dict(
+        originals=dict(schema=delivery.originals.frames.VERSION, finish_ns=ns),
+        request=dict(
+            issued_ns=ns,
+            expiry_ns=30000 * ns,
+            embargo_ns=ns,
+            windows=[window(12000)],
+            economics=dict(duration_ns=5602 * ns),
+            design=dict(capacity=1),
+        ),
+        calendar=[block],
+    )
+    ops = dict(signal="study_clock_v1", delivery_s=120, preparation_s=60, max_age_s=3600)
+    return program, ops
+
+
+@pytest.mark.parametrize("planner", ["calendar", "followup", "offer", "offer_without_clock"])
+def test_finish_reserve_exact_boundary(planner):
+    from scripts.ops.autonomy_control_v1 import folge, termine
+
+    p, ops = finish_plan()
+
+    def admit(timeout):
+        if planner == "calendar":
+            return (
+                termine.calendar(p, ops, timeout=timeout)[1]["start_by_ns"] == 12898 * delivery.NS
+            )
+        if planner == "followup":
+            folge.feasible(p, timeout=timeout)
+            return True
+        template = deepcopy(p)
+        offer = dict(
+            template=template,
+            pairs=[
+                dict(block=template["calendar"].pop(), window=template["request"]["windows"].pop())
+            ],
+        )
+        return termine.select(offer, 1, ops if planner == "offer" else None, timeout=timeout) == p
+
+    for signed, timeout, expected in [
+        (10**9, 2, True),
+        (10**9, 2.0000000001, False),
+        (2 * 10**9, 1, True),
+        (2 * 10**9 + 1, 1, False),
+    ]:
+        p["originals"]["finish_ns"] = signed
+        initial = deepcopy(p)
+        if expected or planner.startswith("offer"):
+            assert admit(timeout) is expected
+        else:
+            with pytest.raises(ValueError, match="STUDY_FUNDING"):
+                admit(timeout)
+        assert p == initial
+
+
+@pytest.mark.parametrize("bad", [None, True, 0, -1, float("inf"), float("nan"), "2"])
+def test_finish_reserve_rejects_missing_or_invalid_transport(bad):
+    from scripts.ops.autonomy_control_v1 import termine
+
+    p, _ = finish_plan()
+    with pytest.raises(ValueError, match="STUDY_FINISH_BUDGET"):
+        termine.finish_reserve(p, 5, bad)
+    assert termine.finish_reserve(p, 4, bad) == delivery.NS
+    p["originals"]["schema"] = delivery.originals.provenance.VERSION
+    assert termine.finish_reserve(p, 5, bad) == delivery.NS
+
+
+def test_finish_reserve_checked_again_at_selection(monkeypatch):
+    from scripts.ops.autonomy_control_v1 import studien
+
+    p, _ = finish_plan()
+    w = p["request"]["windows"][0]
+    run = SimpleNamespace(
+        created=12897, sha="revision", manual=False, research=True, identity=lambda: "job"
+    )
+    c = SimpleNamespace(p=p, cfg=dict(revision=run.sha, timeout=2), directory=None, key="study")
+    task = dict(step="PAPER_BIND", due=True, slot=5, block=0, window=w)
+    monkeypatch.setattr(delivery.originals.provenance, "fetch", lambda *args: dict(published_ns=1))
+
+    def choose():
+        return studien.Campaign.choose(c, dict(task=task), run, 12898 * delivery.NS, 13000)
+
+    assert choose()["end_ns"] == w["end_ns"]
+    w["end_ns"] -= 1
+    assert choose() is None
+    c.cfg["timeout"] = 1
+    assert choose()["slot"] == 5
+    p["originals"]["finish_ns"] = 2 * delivery.NS
+    assert choose() is None
+
+
+@pytest.mark.parametrize("fallback", [True, False])
+def test_original_reader_reopens_each_file_and_rejects_links(tmp_path, monkeypatch, fallback):
+    import os
+
+    if fallback:
+        monkeypatch.delattr(os, "O_NOFOLLOW_ANY", raising=False)
+    root = tmp_path.resolve()
+    folder = root / "folder"
+    folder.mkdir()
+    original = folder / "book"
+    original.write_bytes(b"abc")
+    assert sources.raw(original) == b"abc"
+    original.write_bytes(b"xyz")
+    assert sources.raw(original) == b"xyz"
+    leaf = root / "leaf"
+    leaf.symlink_to(original)
+    parent = root / "parent"
+    parent.symlink_to(folder, target_is_directory=True)
+    for path in (leaf, parent / "book", folder, folder / ".." / "folder" / "book"):
+        with pytest.raises(ValueError, match="ORIGINAL_PATH"):
+            sources.raw(path)
+    with pytest.raises(FileNotFoundError):
+        sources.raw(folder / "absent")
+    other = root / "second"
+    other.hardlink_to(original)
+    with pytest.raises(ValueError, match="ORIGINAL_PATH"):
+        sources.raw(original)
+    other.unlink()
+    assert sources.raw(original) == b"xyz"

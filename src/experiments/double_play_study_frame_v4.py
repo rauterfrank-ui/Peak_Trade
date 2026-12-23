@@ -5,6 +5,8 @@ from fractions import Fraction as Q
 from hashlib import sha256
 from functools import lru_cache
 from pathlib import Path
+from math import ceil
+from threading import TIMEOUT_MAX
 
 from . import double_play_comparison_lock_v1 as lock
 from . import double_play_preregistration_v1 as registration
@@ -27,6 +29,23 @@ def check(ok, reason):
 
 def active(p):
     return isinstance(p.get("originals"), dict) and p["originals"].get("schema") == VERSION
+
+
+def finish_reserve(program, slot, timeout):
+    """Leave room for the entire V4 END exchange without extending either deadline."""
+    policy = program.get("originals", {})
+    reserve = policy.get("finish_ns", 0)
+    if slot == 5 and active(program):
+        check(
+            type(reserve) is int
+            and reserve > 0
+            and type(timeout) in (int, float)
+            and 0 < timeout <= TIMEOUT_MAX,
+            "FINISH_BUDGET",
+        )
+        # The configuration is in decimal seconds. Never round a fractional ns down.
+        return max(reserve, ceil(Q(str(timeout)) * NS))
+    return reserve
 
 
 def _unix(t):
@@ -139,6 +158,7 @@ def validate(p, rule):
         and b["currency"] == p["request"]["currency"],
         "MODEL",
     )
+    return b
 
 
 def authorization(p, order, regime, *, actions):
@@ -496,12 +516,22 @@ def _ordinary(receiver, reference, policy, bodies):
 class Replay:
     """One audit only. Reopen current N5 authority, policy and original bytes on every pass."""
 
-    def __init__(self):
+    def __init__(self, program=None, directory=None):
+        self.program = program
+        self.key = digest(program) if program is not None else None
         self.sessions = {}
         self.assignments = {}
         self.loads = {}
         self.bases = {}
         self.rules = {}
+        # The model belongs to the sealed program, not to an individual frame.
+        self.model = (
+            validate(program, self.rule(directory, program)) if program is not None else None
+        )
+
+    def study(self, p):
+        check(p is self.program and self.key is not None, "PROGRAM")
+        return self.key
 
     def rule(self, d, p):
         key = p["rule"]
@@ -510,7 +540,7 @@ class Replay:
         return self.rules[key]
 
     def basis(self, d, p, task):
-        key = provenance.locator(p, task, "basis", None)
+        key = (self.study(p), task["block"], task["slot"], digest(task["window"]))
         if key not in self.bases:
             self.bases[key] = provenance.fetch(d, p, task, "basis")
         return self.bases[key]
@@ -571,11 +601,11 @@ def derive(d, p, task, ctx, head, now, *, snapshot=None, replay=None):
     from . import double_play_study_paper_v1 as paper
     from . import double_play_model_selection_v1 as selection
 
-    key = digest(p)
+    key = digest(p) if replay is None else replay.study(p)
     check(active(p) and task["slot"] == 5 and task["step"] == "PAPER_EVENT", "STAGE")
     basis = provenance.fetch(d, p, task, "basis") if replay is None else replay.basis(d, p, task)
     auth = mandate(p, basis)
-    b = policy(p)
+    b = policy(p) if replay is None else replay.model
     rule = read(d.get("rules", p["rule"]), p["rule"]) if replay is None else replay.rule(d, p)
     limit = p["originals"]["packet_bytes"]
     session = ctx["selection"]["body"]["session"]
