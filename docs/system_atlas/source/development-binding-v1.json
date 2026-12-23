@@ -10499,7 +10499,7 @@
     {
       "path": "tests/ops/test_prospective_study_v1.py",
       "before_sha256": null,
-      "sha256": "31fa56e0911bc099f055d3ec429dfe0e252b4b72316759d603df40a8b88afc06"
+      "sha256": "620558b315a47e74746b49d20e2863f02e5e8a15119ca29273009d7d79d3d8ce"
     },
     {
       "path": "tests/ops/test_ranked_shadow_entry_selection_v1.py",
@@ -10949,7 +10949,7 @@
     {
       "path": "tests/ops/test_study_capacity_concurrency_v1.py",
       "before_sha256": null,
-      "sha256": "5eaafd7e46c1ca2c0aa583c5d5617dc80effb8172a7b07522935e6f485a3e8dd"
+      "sha256": "87b8afdc2836097cd9cb1be23418256133453bf886345f7b9f50fb1095aeb808"
     },
     {
       "path": "tests/ops/test_study_clock_v1.py",

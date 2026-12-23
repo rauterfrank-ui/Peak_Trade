@@ -230,7 +230,7 @@ def test_worker_uses_isolated_n1_reservation(study_workers, n1_path_reservation,
     assert "N1_LIVE_PATH_RESERVATION_MISSING" not in result.stderr
 
 
-@pytest.mark.usefixtures("matching_contract_grid")
+@pytest.mark.usefixtures("n1_path_reservation", "matching_contract_grid")
 def test_reviewer_continues_to_register(tmp_path, monkeypatch, poll, local, study_workers):  # noqa: F811
     overrides, injected = study_workers
     overrides["serve('reviewer')"] = (

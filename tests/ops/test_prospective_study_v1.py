@@ -1,6 +1,8 @@
 """Prospective study contract. Isolated stores, artificial clocks, no external session."""
 
 import json
+import os
+import sys
 from pathlib import Path
 import plistlib
 from types import SimpleNamespace
@@ -203,6 +205,21 @@ class Prospective(MeasurementInputs, frame.Regular):
             assert queue is q and run.research and not held
             held.append(run)
 
+        if slot == 4:
+            # A provisioned CI runner can run tests but is not a study host.
+            # Exercise the rejection with its real prefix before modelling the
+            # offline host. Local checkouts use their actual venv for both slots.
+            expected = host.REPO / ".venv"
+            local_runtime = Path(sys.prefix) == expected
+            with self.mp.context() as wrong:
+                if local_runtime:
+                    wrong.setattr(clock, "sys", SimpleNamespace(prefix=str(q.root)))
+                with pytest.raises(ValueError, match="STUDY_CLOCK_RUNTIME"):
+                    clock.authorize(q, self.c, revision)
+            if not local_runtime:
+                assert os.environ.get("GITHUB_ACTIONS") == "true"
+                assert Path(os.environ["pythonLocation"]).resolve() == Path(sys.prefix).resolve()
+                self.mp.setattr(clock, "sys", SimpleNamespace(prefix=str(expected)))
         empfang.turn(q, revision, SimpleNamespace(schedule=enqueue), self.c, self.c.snapshot())
         (run,) = held
         self.runs.append(run)
