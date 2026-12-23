@@ -190,6 +190,8 @@ def ranked_shadow(q, run):
 
 
 class Delivery(signed.SignedSeries):
+    regular_writer = False
+
     def configure_originals(self, spec):
         pass
 
@@ -226,6 +228,7 @@ class Delivery(signed.SignedSeries):
             self.a,
             "scheduled-102-s2",
             297,
+            limits=("100000", "400000") if self.regular_writer else ("10", "50"),
             profile=dict(
                 contract=spec,
                 authority="NONE",
@@ -478,7 +481,10 @@ def exercise(d, q, root, run, cfg, profile, monkeypatch, local, market, x, folde
         missing()
         withheld.rename(file)
         advance("SHADOW_COMMIT" if slot == 4 else "PAPER_EVENT")
-        q.change(job, slot, "PREPARING", "STARTING", binding=dict(config=config, dispatch_at=t + 2))
+        binding = dict(config=config, dispatch_at=t + 2)
+        if slot == 5 and d.regular_writer:
+            binding.update(scope=host.SCOPE, profile_digest=owner.ws.canonical_digest_v1(config))
+        q.change(job, slot, "PREPARING", "STARTING", binding=binding)
 
     bind(run, 4, cfg)
     session = run.session(4)
@@ -562,9 +568,15 @@ def exercise(d, q, root, run, cfg, profile, monkeypatch, local, market, x, folde
     job5 = journal.Run(124, run.sha, T5 - 2, 1)
     bind(job5, 5, profile["ranked_config"])
     assert d.ack["context"]["selection"]["body"]["session"] == x.name
-    for name in (x.name, x.name + "-inputs"):
-        (old / name).rename(q.root / name)
-    (x / "window.json").write_bytes(v.encode(dict(started_at=T5, duration_seconds=7200)))
+    if d.regular_writer:
+        # Only the prepared assignment. No market, clock, booking or result from setup.
+        entry = x.name + "-entry"
+        (old / entry).rename(q.root / entry)
+        assert not x.exists() and not (q.root / (x.name + "-inputs")).exists()
+    else:
+        for name in (x.name, x.name + "-inputs"):
+            (old / name).rename(q.root / name)
+        (x / "window.json").write_bytes(v.encode(dict(started_at=T5, duration_seconds=7200)))
     if originals.frames.active(d.p):
         d.observe_frame(local, x, folder, market, monkeypatch, bridge, writer)
         return
@@ -834,12 +846,12 @@ def rollover(d, q, session):
             file.write_bytes(original)
 
 
-def cold_block(d, x, folder, writer):
+def cold_block(d, x, folder, writer, *, extra=0):
     with ctl.store.reader(d.root) as db:
         state = ctl.store.latest(db, d.key)
         rows = list(ctl.store.journal_rows(db, d.key))
         count = 14 if originals.frames.active(d.p) and d.case == "compact" else 13
-        assert len(rows) == state["sequence"] == count
+        assert len(rows) == state["sequence"] == count + extra
         stored = db.execute("SELECT COUNT(*) FROM study_v1 WHERE study=?", (d.key,)).fetchone()[0]
         assert stored == (13 if d.case == "pressure" else 1)
         chain = state["original_chain"]

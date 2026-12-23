@@ -142,9 +142,25 @@ def settlement_file(root, event):
     return root / ("study-settlement-" + str(ns(event) // 10**6) + ".json")
 
 
-def record_settlement(receiver, ref, result):
+def _separate(receiver, ref):
+    return _path(receiver, ref).with_name("funding-result.json")
+
+
+def _handoff(receiver, ref, snapshot):
+    # The ranked writer can book funding and then decide again on this
+    # very poll. The second decision owns result.json, even for an EXIT.
+    path = _separate(receiver, ref)
+    if path.exists() or path.is_symlink():
+        result = decode(sources.raw(path))
+        _check_choice(result, snapshot)
+        record_settlement(receiver, ref, result, separate=True)
+        return result
+    return None
+
+
+def record_settlement(receiver, ref, result, *, separate=False):
     """Keep the original booking poll even when a later WAIT uses another GET."""
-    from .double_play_study_market_v2 import archive
+    from .double_play_study_peer_v1 import publish_bytes
     from .double_play_comparison_lock_v1 import encode
 
     root = receiver / ref["session"]
@@ -166,16 +182,22 @@ def record_settlement(receiver, ref, result):
             "MULTIPLE_SETTLEMENTS",
         )
     packet = dict(ref=ref, result=digest(result), booking=digest(row))
-    archive.publish_once(settlement_file(root, event), encode(packet))
+    if separate:
+        packet["separate"] = True
+    publish_bytes(settlement_file(root, event), encode(packet))
     return packet
 
 
 def settlement(receiver, ref, payment, *, required):
     """Check the separate funding receipt before using it as a source."""
+    return _settled(receiver, ref, payment, required=required)[0]
+
+
+def _settled(receiver, ref, payment, *, required):
     root = receiver / ref["session"]
     file = settlement_file(root, payment["event"])
     if not required and not file.exists() and not file.is_symlink():
-        return None
+        return None, None
     data = decode(sources.raw(file))
     original = data["ref"]
     check(
@@ -187,7 +209,10 @@ def settlement(receiver, ref, payment, *, required):
         "FUNDING_SOURCE",
     )
     snapshot = sources.capture(receiver, original)
-    result = decode(sources.raw(_path(receiver, original)))
+    split = _separate(receiver, original)
+    separate = split.exists() or split.is_symlink()
+    check(data.get("separate", False) is separate, "FUNDING_SOURCE")
+    result = decode(sources.raw(split if separate else _path(receiver, original)))
     _check_choice(result, snapshot)
     terms = result["terms"]
     ms = ns(payment["event"]) // 10**6
@@ -209,25 +234,36 @@ def settlement(receiver, ref, payment, *, required):
         result["status"] == "FUNDING_BOOKED"
         and result["lane_id"] == "LANE_5"
         and all(result[k] == v for k, v in booked.items())
-        and data == dict(ref=original, result=digest(result), booking=digest(booked))
+        and data
+        == dict(
+            ref=original,
+            result=digest(result),
+            booking=digest(booked),
+            **({"separate": True} if separate else {}),
+        )
         and snapshot["known_ns"] <= ns(terms["observed_unix"]) <= ns(payment["known"])
         and terms["event_time_unix"] == payment["event"]
         and ("observed" not in snapshot or snapshot["observed"] == terms["observed_unix"]),
         "FUNDING_SOURCE",
     )
-    return data
+    return data, snapshot
 
 
 def _funding(receiver, ref, payment, position, spec):
+    return _payment(receiver, ref, payment, position, spec, required="booking" in payment)[0]
+
+
+def _payment(receiver, ref, payment, position, spec, *, required):
     event = payment["event"]
     ms = ns(event) // 10**6
     row = decode(sources.raw(receiver / ref["session"] / "funding" / (str(ms) + ".json")))
     terms = row["terms"]
     currency = spec["quote_currency"]
-    origin = settlement(receiver, ref, payment, required="booking" in payment)
+    origin, snapshot = _settled(receiver, ref, payment, required=required)
     if "booking" in payment:
         check(payment["booking"] == digest(origin), "FUNDING_SOURCE")
-    snapshot = sources.capture(receiver, origin["ref"] if origin else ref)
+    if origin is None:
+        snapshot = sources.capture(receiver, ref)
     amount = (
         -position
         * Q(spec["contract_size"])
@@ -256,10 +292,10 @@ def _funding(receiver, ref, payment, position, spec):
         ),
         "FUNDING",
     )
-    return digest(row)
+    return digest(row), origin
 
 
-def reconcile(receiver, ctx):
+def reconcile(receiver, ctx, *, program=None):
     """Match both original booking files and result files independently of I40."""
     events = ctx["prefix"]
     refs = ctx["archive"]
@@ -267,6 +303,10 @@ def reconcile(receiver, ctx):
     check(len(witnesses) == len(events) - 1 and events[-1]["kind"] == "END", "COVERAGE")
     position = Q()
     receipts = []
+    # Final source guards still fully reparse each market. For WAIT receipts
+    # independently rehash the inputs before reusing a matching interpretation.
+    frames = control.originals.frames
+    reader = frames.Replay() if frames.active(program or {}) else sources
     for e, ref, w in zip(events, refs, [*witnesses, None], strict=True):
         if e["funding"] is not None:
             receipts.append(_funding(receiver, ref, e["funding"], position, ctx["spec"]))
@@ -275,7 +315,7 @@ def reconcile(receiver, ctx):
             position = Q(e["target"])
         else:
             result = decode(sources.raw(_path(receiver, ref)))
-            _check_choice(result, sources.capture(receiver, ref))
+            _check_choice(result, reader.capture(receiver, ref))
             check(result["status"] == "WAIT", "HOLD")
             if e["kind"] != "END":
                 check(result["decision_id"] == e["decision"], "HOLD")
@@ -578,6 +618,8 @@ class PaperSession:
         frames = control.originals.frames
         frame_stop = None
         if frames.active(getattr(self, "p", {})):
+            if kind == "EXIT":
+                _handoff(self.directory.receiver, ref, snap)
             frames.observe(self, kind, decision, target, ref)
             deadline = self.ack["task"]["end_ns"]
             if kind != "END":
@@ -717,13 +759,17 @@ class PaperSession:
         check(path == _path(self.directory.receiver, ref), "PATH")
         result = decode(sources.raw(path))
         _check_choice(result, self.last[1])
+        separate = _handoff(self.directory.receiver, ref, self.last[1])
         if self.pending:
             e, w = self.pending
             old = Q() if e["kind"] == "OPEN" else Q(result["current_contracts"])
             _booking(self.directory.receiver, ref, e, w, old)
             self.pending = None
         elif result["status"] == "FUNDING_BOOKED":
-            record_settlement(self.directory.receiver, ref, result)
+            if separate is None:
+                record_settlement(self.directory.receiver, ref, result)
+            else:
+                check(separate == result, "FUNDING_RESULT")
         elif result["status"] == "WAIT":
             if control.originals.frames.active(getattr(self, "p", {})) and not self.ack[
                 "context"
@@ -758,4 +804,5 @@ class PaperSession:
         )
         if control.originals.frames.active(getattr(self, "p", {})):
             check(self.ack["context"].get("prefix"), "NO_OPEN")
+            check(self.ack["context"].get("captures"), "NO_CAPTURE")
         self._emit("END", "END", None)

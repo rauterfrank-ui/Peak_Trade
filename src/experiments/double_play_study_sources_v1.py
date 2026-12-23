@@ -281,6 +281,10 @@ def _get(folder, name, meta, ref, symbol, data):
 
 
 def capture(receiver, ref):
+    return _capture(receiver, ref, {})
+
+
+def _capture(receiver, ref, assignments):
     session, cid = ref["session"], ref["capture"]
     profile, folder = _paths(receiver, session, cid)
     check(not os.path.lexists(folder / "blocked.json"), "BLOCKED")
@@ -379,7 +383,18 @@ def capture(receiver, ref):
     if full:
         try:
             extra = ranked.replay(
-                receiver, folder, ref, p, m, used, funding_proof, known, times, data, hashes
+                receiver,
+                folder,
+                ref,
+                p,
+                m,
+                used,
+                funding_proof,
+                known,
+                times,
+                data,
+                hashes,
+                assignments=assignments,
             )
             first = min(first, min(times.values()))
             known = max(known, max(times.values()), ns(extra["observed"]))
@@ -659,12 +674,18 @@ def guard(events, refs, ctx, rule, authority, now, *, parent=None, attest=False)
                 settled[ns(payment["event"])] = Q(payment["realized_rate"])
                 due = payment["next"]
         offset = len(events) - 1
+    assignments = {}
     for e, ref in zip(events[offset:], refs[offset:], strict=True):
         check(
             ref["session"] == ctx["selection"]["body"]["session"] and ns(e["known"]) <= now,
             "SESSION",
         )
-        snap = capture(authority.receiver, ref)
+        # Final validation still parses every receipt and rebuilds every market.
+        snap = (
+            _capture(authority.receiver, ref, assignments)
+            if ref.get("schema") == ranked.VERSION and events[-1]["kind"] == "END"
+            else capture(authority.receiver, ref)
+        )
         for name in routes(ref):
             h.update(bytes.fromhex(snap["hashes"][name]))
         validate(snap, rule, ctx["native"]["body"]["spec"]["contract"], ns(e["known"]))

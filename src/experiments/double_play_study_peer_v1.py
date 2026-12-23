@@ -133,11 +133,14 @@ def _exclusive_rename():
 def publish(folder, key, packet):
     """Atomic no-replace delivery. Retry only with identical contents."""
     check(pin(key), "ADDRESS")
-    folder = Path(folder)
-    path = folder / (key + ".json")
+    publish_bytes(Path(folder) / (key + ".json"), encode(packet))
+
+
+def publish_bytes(path, data):
+    """Single-link publication for immutable research files, including Paper sidecars."""
+    folder = path.parent
     require_nonlive_write_paths_v1(path)
     check(folder.is_dir() and folder.resolve() == folder, "PATH")
-    data = encode(packet)
     store.require_capacity(folder, planned=len(data))
     check_time()
     rename, flag = _exclusive_rename()
@@ -238,7 +241,9 @@ class Exchange:
         self._request("VERIFY", head, "reviews" if report else "witnesses", report or head)
 
 
-def process(root, *, directory, trusted, expected, kind, sign_reviewer, retain=False):
+def process(
+    root, *, directory, trusted, expected, kind, sign_reviewer, retain=False, defer_moved=False
+):
     """Invoke in the reviewer environment. Never accepts evidence from the notification."""
     from src.experiments.double_play_study_trust_v1 import VerifiedDirectory
 
@@ -246,7 +251,12 @@ def process(root, *, directory, trusted, expected, kind, sign_reviewer, retain=F
     p = read(directory.get("programs", trusted), trusted)
     with store.reader(root) as db:
         state, panel = control._resume(db, trusted, loop)
-        check(state and expected == state["head"] and state["trust"] == directory.identity, "HEAD")
+        check(state and state["trust"] == directory.identity, "HEAD")
+        # A long-lived reviewer can observe a different committed head between
+        # mailbox selection and this read transaction. Do no work on a stale request.
+        if defer_moved and expected != state["head"]:
+            return None
+        check(expected == state["head"], "HEAD")
         now = control.registration.time_ns()
         task = control._next(p, panel["body"]["plan"], state, now)
         check(task and task["due"] and state["at_ns"] <= now, "TIME")
@@ -276,7 +286,7 @@ def process(root, *, directory, trusted, expected, kind, sign_reviewer, retain=F
                 from src.experiments.double_play_study_paper_v1 import reconcile
 
                 check(
-                    value["bookings"] == reconcile(directory.receiver, state["context"]),
+                    value["bookings"] == reconcile(directory.receiver, state["context"], program=p),
                     "BOOKINGS_CHANGED",
                 )
 

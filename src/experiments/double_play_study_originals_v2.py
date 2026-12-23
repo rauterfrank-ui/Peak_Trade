@@ -1,6 +1,8 @@
 """Versioned research original chain, independent of the producer's request directory."""
 
 from hashlib import sha256
+import os
+import stat
 from pathlib import Path
 
 from src.experiments.double_play_comparison_lock_v1 import digest, encode, read, stamp, pin
@@ -143,7 +145,7 @@ def verify(p, d, task, ctx, body, now):
     return _verify(p, d, task, ctx, body, now, {})
 
 
-def _verify(p, d, task, ctx, body, now, starts):
+def _verify(p, d, task, ctx, body, now, starts, *, replay=None, source=None):
     from src.experiments import double_play_study_paper_v1 as paper
     from scripts.ops.autonomy_control_v1.originale import reconstruct
 
@@ -157,7 +159,8 @@ def _verify(p, d, task, ctx, body, now, starts):
     kind = (
         "selection" if step.endswith("_BIND") else ("frame" if step == "PAPER_EVENT" else "shadow")
     )
-    row = row_for(d, key, head, kind, p)
+    row = row_for(d, key, head, kind, p) if source is None else source
+    check(row["kind"] == kind, "SOURCE_KIND")
     rule = read(d.get("rules", p["rule"]), p["rule"])
     known = row["known_ns"]
     sent = body["known_ns"]
@@ -209,10 +212,10 @@ def _verify(p, d, task, ctx, body, now, starts):
             if provenance.active(p):
                 extra["start"] = start
             frame = data["model"]
-            snap = sources.capture(d.receiver, ref)
+            snap = (replay or sources).capture(d.receiver, ref)
             require_market(snap, ref, selected)
             if frames.active(p):
-                extra["frame"] = frames.compare(d, p, task, ctx, row, snapshot=snap)
+                extra["frame"] = frames.compare(d, p, task, ctx, row, snapshot=snap, replay=replay)
                 model = data["model"]
                 request = dict(
                     study=key,
@@ -268,6 +271,7 @@ def audit(db, p, d):
     histories = {}
     witnessed = set()
     starts = {}
+    replay = frames.Replay() if frames.active(p) else None
     if frames.active(p):
         frames.validate(p, read(d.get("rules", p["rule"]), p["rule"]))
     for _, raw, head in store.journal_rows(db, key):
@@ -284,7 +288,7 @@ def audit(db, p, d):
                 closed is not None
                 and d.get("reviews", verdict["report"]) == verdict
                 and verdict["chain"] == chain
-                and verdict["bookings"] == reconcile(d.receiver, closed),
+                and verdict["bookings"] == reconcile(d.receiver, closed, program=p),
                 "CLOSED",
             )
             closed = None
@@ -306,7 +310,17 @@ def audit(db, p, d):
                     task
                     and task["due"]
                     and task["step"] == "PAPER_EVENT"
-                    and _verify(p, d, task, previous["context"], body, body["known_ns"], starts)
+                    and _verify(
+                        p,
+                        d,
+                        task,
+                        previous["context"],
+                        body,
+                        body["known_ns"],
+                        starts,
+                        replay=replay,
+                        source=src,
+                    )
                     == proof,
                     "COLD_FRAME",
                 )
@@ -322,7 +336,7 @@ def audit(db, p, d):
                     and encode(src["data"]) == encode(body["data"]),
                     "COLD_SCOPE",
                 )
-                provenance.compare(d, p, task, previous["context"], src)
+                provenance.compare(d, p, task, previous["context"], src, replay=replay)
             receipt = d.get("events", parent)
             check(
                 proof["address"] == address(key, parent, proof["kind"])
@@ -334,8 +348,9 @@ def audit(db, p, d):
             )
             if proof["kind"] == "selection":
                 sel = src["data"]["selection"]["body"]
+                verify_assignment = replay.assignment if replay else assignment
                 check(
-                    assignment(
+                    verify_assignment(
                         src["assignment"],
                         src["session"],
                         sel["slot"],
@@ -410,17 +425,22 @@ def check_capacity(folder, selection):
     policy = limits(selection)
     paths = [root.with_name(root.name + "-inputs")]
     public = root / "public"
-    if public.exists():
-        check(public.resolve(strict=True) == public, "STORAGE")
+    if os.path.lexists(public):
+        check(public.is_dir() and public.resolve(strict=True) == public, "STORAGE")
         paths.extend(public.iterdir())
     check(len(paths) <= policy["captures"], "CAPTURES")
     for path in paths:
         check(path.is_dir() and path.resolve(strict=True) == path, "STORAGE")
         total = 0
-        for f in path.rglob("*"):
-            check(not f.is_symlink(), "STORAGE")
-            if f.is_file():
-                stat = f.stat()
-                total += max(stat.st_blocks * 512, stat.st_size)
-        check(total <= policy["capture_bytes"], "CAPTURE_BYTES")
+        pending = [path]
+        while pending:
+            with os.scandir(pending.pop()) as entries:
+                for entry in entries:
+                    info = entry.stat(follow_symlinks=False)
+                    if stat.S_ISDIR(info.st_mode):
+                        pending.append(entry.path)
+                    else:
+                        check(stat.S_ISREG(info.st_mode), "STORAGE")
+                        total += max(info.st_blocks * 512, info.st_size)
+                        check(total <= policy["capture_bytes"], "CAPTURE_BYTES")
     store.require_capacity(root, planned=policy["capture_bytes"])

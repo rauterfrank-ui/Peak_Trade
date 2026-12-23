@@ -245,7 +245,11 @@ class Bridge:
                     row = study.originals.row_for(d, self.c.key, head, original, self.c.p)
                     if kind in ("frame", "producer") and study.originals.frames.active(self.c.p):
                         ack = self.c.snapshot()
-                        peer.check(ack["head"] == head, "HEAD")
+                        if ack["head"] != head:
+                            # This response is already on disk. A concurrent consumer can
+                            # advance while we reopen it. Never replay it at the new head.
+                            peer.check(pin(ack["head"]) and ack["head"] == self.head(), "HEAD")
+                            return "WAIT"
                         study.originals.frames.compare(
                             d, self.c.p, ack["task"], ack["context"], row
                         )
@@ -344,9 +348,10 @@ class Bridge:
                 peer.check(current == self._receipt, "RECEIPT_CHANGED")
                 return current
         try:
-            group, target, receipt = peer.process(
+            response = peer.process(
                 self.c.root,
                 retain=True,
+                defer_moved=study.originals.frames.active(self.c.p),
                 directory=self.c.directory,
                 trusted=self.c.key,
                 expected=head,
@@ -360,6 +365,9 @@ class Bridge:
             ) == self.c.directory.owner / "phases" / (head + ".json"):
                 return "WAIT_PHASE"
             raise
+        if response is None:
+            return "WAIT"
+        group, target, receipt = response
         self._previous, self._receipt, self._target = key, receipt, (group, target)
         return receipt
 

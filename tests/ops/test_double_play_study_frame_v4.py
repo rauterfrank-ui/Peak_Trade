@@ -92,6 +92,8 @@ class Autonomous(delivery.Delivery):
         self.p["originals"].update(
             schema=frames.VERSION, paper=packet, packet_bytes=256000, captures=14, events=7
         )
+        if self.case == "dense":
+            self.p["originals"].update(events=16, captures=23)
 
     def observe_frame(self, local, x, folder, market, monkeypatch, bridge, writer):
         frames = delivery.originals.frames
@@ -114,7 +116,10 @@ class Autonomous(delivery.Delivery):
             messages.append(kind)
             self.head = head
             if kind in ("frame", "producer"):
-                assert self.produce() == "PUBLISHED"
+                if self.case not in ("regular", "funding_exit"):
+                    assert self.produce() == "PUBLISHED"
+                if self.case == "timeout" and kind == "frame":
+                    now[0] += 2 * delivery.NS
                 if kind == "frame" and value["kind"] == "EXIT" and value["decision"] == "EXIT":
                     self.check_frame(obs, head, x, losses)
 
@@ -139,8 +144,9 @@ class Autonomous(delivery.Delivery):
                             risk="PASS",
                         ),
                     )
-                self.review()
-            if kind == "VERIFY":
+                if self.case not in ("regular", "funding_exit"):
+                    self.review()
+            if kind == "VERIFY" and not self.regular_writer:
                 latency.append(round(perf_counter() - start, 3))
             return address
 
@@ -150,6 +156,27 @@ class Autonomous(delivery.Delivery):
         )
         frames.load(self.d, self.p, self.ack["task"], self.ack["context"], create=True)
         self.check_model()
+        if self.regular_writer:
+            return self.exercise_writer(local, x, monkeypatch, obs, messages, now)
+        if self.case == "interrupted":
+            advance = obs._advance
+
+            def recover():
+                before = obs.ack
+                count = len(before["context"].get("prefix", []))
+                if before["step"] == "REVIEW":
+                    expected = "REGISTER"
+                elif count == 5:
+                    expected = "REVIEW"
+                elif count in (0, 1):
+                    expected = "PAPER_EVENT"
+                else:
+                    return advance()
+                self.head, self.ack = obs.head, before
+                delivery.workers.crash_commit(self, expected)
+                obs.head, obs.ack = self.head, self.ack
+
+            obs._advance = recover
         obs.begin(x, self.cfg["revision"], self.symbol)
         assert not obs.failure, obs.diagnosis
         ref = delivery.originals.market.observe(x, folder.name, market, None)
@@ -164,6 +191,12 @@ class Autonomous(delivery.Delivery):
             (2370, "HOLD", None),
             (3599, "END", None),
         ]
+        if self.case == "dense":
+            seq[3:3] = [(40 + 2 * i, "HOLD", None) for i in range(10)]
+            for name in ("incomplete", "blocked"):
+                failed = x / "public" / delivery.digest(name)[:32]
+                failed.mkdir()
+                (failed / (name + ".json")).write_bytes(b"{}")
         if self.case == "compact":
             seq.insert(-1, (2401, "EXIT", "1"))
         for step, kind, target in seq:
@@ -267,8 +300,45 @@ class Autonomous(delivery.Delivery):
             [v for v in seq if v[1] != "FUNDING"]
         )
         print("V4", self.case, "elapsed seconds to witness (includes fault probes)", latency)
-        delivery.cold_block(self, x, folder, writer)
+        delivery.cold_block(self, x, folder, writer, extra=10 if self.case == "dense" else 0)
+        if self.case == "dense":
+            budget = self.p["originals"]
+            assert len(latency) == budget["events"]
+            count = 1 + len(list((x / "public").iterdir()))
+            assert count <= budget["captures"]
+            for i in range(count, budget["captures"]):
+                (x / "public" / delivery.digest(["partial", i])[:32]).mkdir()
+            delivery.originals.check_capacity(x, self.p)
+            (x / "public" / delivery.digest("over-limit")[:32]).mkdir()
+            with pytest.raises(ValueError, match="CAPTURES"):
+                delivery.originals.check_capacity(x, self.p)
         if self.case == "compact":
+            # Force the exact race between selecting an already answered
+            # request and reopening the committed state. Never sign it again.
+            first = next((self.d.owner / "frames").glob("*.json"))
+            old = self.d.get("frames", first.stem)["request"]["head"]
+            peer = delivery.signed.peer
+
+            def reject(*args):
+                pytest.fail("stale request reached a signer or source")
+
+            with monkeypatch.context() as patch:
+                heads = iter((old, self.head))
+                patch.setattr(bridge, "head", lambda: next(heads))
+                assert bridge.supply_once(reject, reject) == "WAIT"
+                patch.setattr(bridge, "head", lambda: old)
+                with pytest.raises(ValueError, match="PEER_HEAD"):
+                    bridge.supply_once(reject, reject)
+                assert bridge.review_once(reject) == "WAIT"
+                with pytest.raises(ValueError, match="PEER_HEAD"):
+                    peer.process(
+                        self.root,
+                        directory=self.d,
+                        trusted=self.key,
+                        expected=old,
+                        kind="RECEIVE",
+                        sign_reviewer=reject,
+                    )
             losses.extend(
                 [
                     frames._load_path(x, self.key),
@@ -279,6 +349,19 @@ class Autonomous(delivery.Delivery):
             assert len(losses) == 7
             with ctl.store.reader(self.root) as db:
                 original = delivery.originals.audit(db, self.p, self.d)
+                # Even a warm, identical manifest is insufficient if one
+                # underlying ledger changed without a size or mtime change.
+                import os
+
+                ledger = writer.evidence_root / "bridge_cycle_ledger.jsonl"
+                data = ledger.read_bytes()
+                info = ledger.stat()
+                ledger.write_bytes(b"!" + data[1:])
+                os.utime(ledger, ns=(info.st_atime_ns, info.st_mtime_ns))
+                with pytest.raises(ValueError):
+                    delivery.originals.audit(db, self.p, self.d)
+                ledger.write_bytes(data)
+                assert delivery.originals.audit(db, self.p, self.d) == original
                 for file in losses:
                     saved = file.read_bytes()
                     file.unlink()
@@ -411,7 +494,9 @@ def next_reversal(x, ref, point, snap):
     put(paper._path(x.parent, ref), result)
 
 
-@pytest.mark.parametrize("storage", ["compact", "pressure", "missing_history"])
+@pytest.mark.parametrize(
+    "storage", ["compact", "pressure", "missing_history", "dense", "interrupted"]
+)
 def test_autonomous_paper_delivery(tmp_path, monkeypatch, poll, local, storage):
     delivery.run_delivery(tmp_path, monkeypatch, poll, local, storage, Autonomous)
 
@@ -657,3 +742,389 @@ def test_protection_requires_the_whole_signed_action_matrix():
     for field in ("order", "regime", "rule", "risk", "paper", "authority"):
         with pytest.raises(ValueError, match="PROTECTION_SOURCE"):
             frames.mandate(p, dict(basis, protection=dict(auth, **{field: "other"})))
+
+
+class Regular(Autonomous):
+    regular_writer = True
+
+    def configure_originals(self, spec):
+        super().configure_originals(spec)
+        self.rule["quantity"] = "71"
+
+    def exercise_writer(self, local, x, monkeypatch, obs, messages, now):
+        from contextlib import nullcontext
+        from dataclasses import replace
+        from decimal import Decimal
+        from shutil import copytree
+        from uuid import UUID
+
+        owner = delivery.owner
+        ctl = delivery.ctl
+        scenario = self.case
+        running = scenario in ("regular", "funding_exit")
+
+        class Market:
+            # One selected poll before the first payment, two settlements
+            # followed by decisions on the same poll, and one final WAIT.
+            end = delivery.T5 + 7200
+            done = False
+
+            def __init__(self):
+                self.steps = iter([5, 37, 570, 2370, 3599])
+
+            def __call__(self, *, label, output, previous_market):
+                step = next(self.steps)
+                self.done = step == 3599
+                receipts, policy, t = owner.markets._observations(
+                    step,
+                    price=Decimal(
+                        ".03470"
+                        if scenario == "no_exit" or (scenario == "funding_exit" and step < 570)
+                        else ".03410"
+                    ),
+                    depth=1000,
+                    slot=local.slot,
+                    funding_cut=owner.markets.C1 + (4800 if step >= 2370 else 1200),
+                    settled_rate="0.0001" if step >= 570 else None,
+                )
+                local.clock.now = t
+                bodies = {}
+                with owner.retain_public_paper_sources_v1(output) as retain:
+                    for key, r in receipts.items():
+                        receipts[key] = replace(r, pretrade_decision_id=label + ":" + key)
+                        bodies[key] = json.dumps(r.payload).encode()
+                        retain(key, receipts[key], bodies[key])
+                return owner.bind_zkp_paper_market_v1(
+                    receipts,
+                    policy=policy,
+                    slot=local.slot,
+                    observed_unix=t,
+                    original_bodies=bodies,
+                    previous_market=previous_market,
+                )
+
+        clock = self.root.parent / "paper-clock"
+
+        def advance(at):
+            now[0] = at
+            tmp = clock.with_suffix(".tmp")
+            tmp.write_text(str(at))
+            tmp.replace(clock)
+
+        class Watch:
+            def begin(w, root, revision, symbol):
+                obs.begin(root, revision, symbol)
+                assert not obs.failure, obs.diagnosis
+
+            def archive_error(w):
+                pytest.fail("archive")
+
+            def market(w, cid, market):
+                advance(paper.ns(market.observed_unix))
+                obs.market(cid, market)
+                if scenario not in ("revoked", "timeout"):
+                    assert not obs.failure, obs.diagnosis
+
+            def before(w, kind, decision, target):
+                assert kind in ("OPEN", "EXIT")
+                if kind == "OPEN":
+                    assert not (x / "opening-fill.json").exists()
+                    if scenario == "revoked":
+                        status = dict(self.status, state="REVOKED", known_ns=now[0])
+                        self.issue("status", self.key, status)
+                        self.latest = delivery.digest(status)
+                else:
+                    assert not list((x / "reversals").glob("*.json"))
+                obs.before(kind, decision, target)
+                if scenario in ("revoked", "timeout"):
+                    assert obs.failure and not obs.pending
+                else:
+                    assert not obs.failure, obs.diagnosis
+                    point, witness = obs.pending
+                    assert witness["head"] == obs.head and point["decision"] == decision
+                    assert point["target"] == target
+
+            def after(w, path):
+                obs.after(path)
+                if scenario not in ("revoked", "timeout"):
+                    assert not obs.failure, obs.diagnosis
+
+            def finish(w):
+                advance(paper.ns(local.clock.time()))
+                obs.finish()
+
+        def run(watch):
+            sockets = []
+
+            def offline():
+                s = owner.Socket(owner.frame(local.slot, round(local.clock.time() * 1000) - 1000))
+                sockets.append(s)
+                return s
+
+            local.clock.now = delivery.T5
+            ids = iter(UUID(int=i) for i in range(1, 9))
+            market = Market()
+            with monkeypatch.context() as patch:
+                patch.setattr(owner.ws, "_connect", offline)
+                patch.setattr(owner.paper, "uuid4", lambda: next(ids))
+                # Replay the same external UUID sequence for scope seals, which
+                # also enter the decision, plan, reversal and accounting IDs.
+                from src.ops.p5_productive_layered_core_authority_seam_v1 import seam_v1
+
+                seals = iter(UUID(int=i) for i in range(100, 160))
+                patch.setattr(seam_v1, "uuid", SimpleNamespace(uuid4=lambda: next(seals)))
+                with owner.paper.observe_paper5(watch) if watch else nullcontext():
+                    owner.run_session(local, patch, continuation=market)
+            assert len(sockets) == 1 and sockets[0].done.is_set() and market.done
+            folders = sorted((x / "public").iterdir())
+            results = [
+                owner.read(x / "initial-result.json"),
+                *(owner.read(f / "result.json") for f in folders),
+            ]
+            assert len(results) == 8
+            for row in results:
+                assert row.get("orders_sent", 0) == row.get("permits_created", 0) == 0
+            fills = [r for r in results if "fill" in r]
+            assert len(fills) == (1 if scenario == "no_exit" else 2)
+            assert all(
+                r["orders_sent"] == r["permits_created"] == 0 and r["authority"] == "NONE"
+                for r in fills
+            )
+            payments = [owner.read(f) for f in sorted((x / "funding").glob("*.json"))]
+            assert len(payments) == 2
+            inputs = [x.with_name(x.name + "-inputs"), *folders]
+            funding = [owner.read(f) for f in sorted(x.glob("public/*/funding-result.json"))]
+            assert len(funding) == 2
+            return (
+                [
+                    [(f / (name + ".json")).read_bytes() for name in sources.FULL_ROUTES]
+                    for f in inputs
+                ],
+                [r["status"] for r in results],
+                fills,
+                payments,
+                funding,
+            )
+
+        # Only the disposable scheduler fixture is duplicated. Keep the same
+        # absolute paths for both runs because the original receipts pin them.
+        receiver = x.parent
+        saved = receiver.rename(receiver.with_name("prepared"))
+        copytree(saved, receiver)
+        control = run(None)
+        assert not list(x.rglob("pre-fill.json")) and not messages
+        receiver.rename(receiver.with_name("control"))
+        saved.rename(receiver)
+        if running:
+            advance(now[0])
+            assert self.produce(clock_file=str(clock)) == "READY"
+            assert self.review(clock_file=str(clock)) == "READY"
+        observed = run(Watch())
+        assert observed == control
+        print("Writer", scenario, observed[1], len(observed[2]), len(observed[3]), obs.diagnosis)
+        if not running:
+            assert obs.failure and not obs.done
+            if scenario == "no_exit":
+                assert obs.diagnosis["code"] == "PAPER5_STUDY_NO_CAPTURE"
+            else:
+                assert len(messages) <= 1
+                assert obs.diagnosis["code"] == (
+                    "PEER_TIMEOUT" if scenario == "timeout" else "STUDY_TRUST_REVOCATION"
+                )
+            with ctl.store.reader(self.root) as db:
+                state = ctl.store.latest(db, self.key)
+                assert state["step"] == "STOP" and state["diagnosis"] == dict(
+                    obs.diagnosis, parent=obs.head
+                )
+            return
+        assert obs.done and not obs.failure, obs.diagnosis
+        if scenario == "funding_exit":
+            # The first post-reversal book in this sparse replay is too late.
+            assert obs.ack["step"] == "STOP" and obs.ack["action"] == "STOP_NO_PAIRED_CHANGE"
+            assert obs.ack["context"]["report"]["body"]["primary"]["status"] == "LATE"
+        else:
+            assert obs.ack["step"] == "REGISTER"
+        assert messages == ["frame", "producer", "RECEIVE", "VERIFY"] * 6
+        with ctl.store.reader(self.root) as db:
+            chain = ctl.store.latest(db, self.key)["original_chain"]
+            assert delivery.originals.audit(db, self.p, self.d) == chain
+            splits = sorted(x.glob("public/*/funding-result.json"))
+            assert len(splits) == 2
+            for index, split in enumerate(splits):
+                expected = (
+                    "NET_REVERSAL_BOOKED" if scenario == "funding_exit" and index == 0 else "WAIT"
+                )
+                assert owner.read(split.with_name("result.json"))["status"] == expected
+                raw = split.read_bytes()
+                split.unlink()
+                with pytest.raises(ValueError, match="FUNDING_SOURCE"):
+                    delivery.originals.audit(db, self.p, self.d)
+                assert not split.exists()
+                split.write_bytes(delivery.v.encode(dict(json.loads(raw), lane_id="LANE_2")))
+                with pytest.raises(ValueError, match="FUNDING_SOURCE"):
+                    delivery.originals.audit(db, self.p, self.d)
+                split.write_bytes(raw)
+            assert delivery.originals.audit(db, self.p, self.d) == chain
+        delivery.source.cold(self.root, self.d, self.p, chain)
+
+
+@pytest.mark.parametrize("scenario", ["regular", "funding_exit", "timeout", "revoked", "no_exit"])
+def test_regular_writer_pair(tmp_path, monkeypatch, poll, local, scenario):
+    delivery.run_delivery(tmp_path, monkeypatch, poll, local, scenario, Regular)
+
+
+def sidecars(root):
+    frames = delivery.originals.frames
+    key = delivery.digest("study")
+    ref = dict(session=root.name, capture="a" * 32)
+    return {
+        "load": frames._load_path(root, key),
+        "event": frames._event_path(root, key, delivery.digest("parent")),
+        "intent": frames._intent_path(root.parent, ref),
+        "settlement": paper.settlement_file(root, 10),
+        "terminal": paper._path(root.parent, ref).with_name("terminal-wait.json"),
+    }
+
+
+@pytest.mark.parametrize("kind", ["load", "event", "intent", "settlement", "terminal"])
+@pytest.mark.parametrize(
+    "phase,visible",
+    [
+        ("before_file", False),
+        ("after_file", False),
+        ("before_rename", False),
+        ("after_rename", True),
+        ("before_dir", True),
+        ("after_dir", True),
+    ],
+)
+def test_paper_publication_process_loss(tmp_path, phase, visible, kind):
+    import subprocess
+
+    workers = delivery.workers
+    peer = delivery.signed.peer
+    path = sidecars(tmp_path.resolve() / "scheduled-124-s5")[kind]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    packet = dict(kind=kind, authority="NONE")
+    body = json.dumps(packet).encode()
+    result = subprocess.run(
+        workers.command("interrupt_publication()"),
+        cwd=workers.ROOT,
+        input=json.dumps([str(path), None, packet, phase]).encode(),
+        timeout=45,
+    )
+    assert result.returncode == 39 and path.exists() == visible
+    if visible:
+        assert sources.raw(path) == body and path.stat().st_nlink == 1
+    peer.publish_bytes(path, body)
+    peer.publish_bytes(path, body)
+    with pytest.raises(ValueError, match="CONFLICT"):
+        peer.publish_bytes(path, body + b" ")
+    assert sources.raw(path) == body and path.stat().st_nlink == 1
+
+
+def test_paper_no_publication_below_storage_reserve(tmp_path, monkeypatch):
+    peer = delivery.signed.peer
+    gib = 1024**3
+    with monkeypatch.context() as patch:
+        for path in sidecars(tmp_path.resolve() / "scheduled-124-s5").values():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            usage = SimpleNamespace(f_blocks=20 * gib, f_bavail=gib + 4, f_frsize=1)
+            patch.setattr(peer.store.os, "statvfs", lambda _: usage)
+            with pytest.raises(ValueError, match="CAPACITY_STOP"):
+                peer.publish_bytes(path, b"size")
+            assert not path.exists()
+            usage.f_bavail += 1
+            peer.publish_bytes(path, b"size")
+            assert sources.raw(path) == b"size"
+
+
+def test_warm_originals_never_mask_changes(poll, monkeypatch):
+    import os
+    from dataclasses import replace
+
+    x, folder, _, market, _ = poll
+    frames = delivery.originals.frames
+    ref = delivery.originals.market.observe(x, folder.name, market, None)
+    expected = sources.capture(x.parent, ref)
+
+    def reopen():
+        return frames.Replay().capture(x.parent, ref)
+
+    reopened = reopen()
+    assert reopened == expected
+    reopened["raw"]["book"].clear()
+    hits = frames._ordinary.cache_info().hits
+    assert reopen() == expected and frames._ordinary.cache_info().hits == hits + 1
+    for path in [
+        folder / (k + ".json") for k in (*sources.FULL_ROUTES, "observation", "receipts")
+    ] + [x / "paper-profile.json"]:
+        data = path.read_bytes()
+        times = path.stat()
+        path.write_bytes(b"!" + data[1:])
+        os.utime(path, ns=(times.st_atime_ns, times.st_mtime_ns))
+        with pytest.raises(ValueError):
+            reopen()
+        path.write_bytes(data)
+        alias = path.with_suffix(".alias")
+        alias.hardlink_to(path)
+        with pytest.raises(ValueError):
+            reopen()
+        alias.unlink()
+    for blocker in ("blocked.json", "incomplete.json", "stale-get"):
+        path = folder / blocker
+        path.touch()
+        with pytest.raises(ValueError):
+            reopen()
+        path.unlink()
+    with monkeypatch.context() as patch:
+        load = frames.market.load_paper_liquidity_policy_v1
+        patch.setattr(
+            frames.market,
+            "load_paper_liquidity_policy_v1",
+            lambda root: replace(load(root), adv_days=999),
+        )
+        with pytest.raises(ValueError, match="POLICY"):
+            reopen()
+    with monkeypatch.context() as patch:
+
+        def withdrawn(*args):
+            raise ValueError("ORIGINAL_N5")
+
+        patch.setattr(frames.market, "_assignment", withdrawn)
+        with pytest.raises(ValueError, match="N5"):
+            reopen()
+    assert reopen() == expected
+
+
+@pytest.mark.parametrize("group", ["measurements", "frames", "witnesses", "events", "originals"])
+def test_warm_signature_binds_complete_envelope_and_role(tmp_path, group):
+    receiver = tmp_path.resolve() / "receiver"
+    receiver.mkdir()
+    d, sign = delivery.source.authorities(receiver)
+    trust = delivery.source.trust
+    key = delivery.digest("sample")
+    path = d.owner / group / (key + ".json")
+    path.parent.mkdir(exist_ok=True)
+    role = trust.ROLE[group]
+    packet = d.wrap(group, key, {"quantity": "2"}, sign(role))
+    raw = delivery.v.encode(packet)
+    path.write_bytes(raw)
+    d.get(group, key)["quantity"] = "3"
+    hits = trust._verified_archive.cache_info().hits
+    assert d.get(group, key) == {"quantity": "2"}
+    assert trust._verified_archive.cache_info().hits == hits + 1
+    with pytest.raises(ValueError, match="PACKET_BYTES"):
+        d.get(group, key, max_bytes=len(raw) - 1)
+    for changed in (
+        dict(packet, signature="0" * 128),
+        dict(packet, body=dict(packet["body"], value={"quantity": "3"})),
+        sign(role)(dict(packet["body"], key=delivery.digest("other"))),
+    ):
+        path.write_bytes(delivery.v.encode(changed))
+        with pytest.raises(ValueError):
+            d.get(group, key)
+    path.write_bytes(raw)
+    d.keys[role] = d.keys["mandate"]
+    with pytest.raises(ValueError, match="ADDRESS"):
+        d.get(group, key)

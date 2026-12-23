@@ -3,6 +3,8 @@
 from decimal import Context, Decimal as D, localcontext
 from fractions import Fraction as Q
 from hashlib import sha256
+from functools import lru_cache
+from pathlib import Path
 
 from . import double_play_comparison_lock_v1 as lock
 from . import double_play_preregistration_v1 as registration
@@ -176,6 +178,12 @@ def mandate(p, basis):
     return auth
 
 
+def _publish(path, data):
+    from .double_play_study_peer_v1 import publish_bytes
+
+    publish_bytes(path, data)
+
+
 def _load_path(root, study):
     check(pin(study), "STUDY")
     return root.parent / ("study-load-" + digest([study, root.name]) + ".json")
@@ -207,7 +215,7 @@ def load(d, p, task, ctx, *, create=False):
             basis=digest(basis),
         )
         check(len(encode(packet)) <= p["originals"]["packet_bytes"], "LOAD_SIZE")
-        market.archive.publish_once(file, encode(packet))
+        _publish(file, encode(packet))
     return _loaded(root, p, selection, basis, registration.time_ns())
 
 
@@ -303,7 +311,7 @@ def intent(root, ref, kind, decision, target):
     )
     require_before_fill(root.parent, ref, kind)
     packet = dict(ref=ref, kind=kind, decision=decision, target=target, authority="NONE")
-    market.archive.publish_once(_intent_path(root.parent, ref), encode(packet))
+    _publish(_intent_path(root.parent, ref), encode(packet))
 
 
 def _event_path(root, key, head):
@@ -318,12 +326,16 @@ def reserve(root, ref, result):
     check(result["status"] == "WAIT", "TERMINAL")
     path = paper._path(root.parent, ref).with_name("terminal-wait.json")
     data = dict(ref=ref, result=digest(result), at_ns=registration.time_ns())
-    market.archive.publish_once(path, encode(data))
+    _publish(path, encode(data))
 
 
 def observe(session, kind, decision, target, ref):
     """Persist the cursor independently of the producer mailbox, before requesting a frame."""
     require_before_fill(session.directory.receiver, ref, kind)
+    check(
+        len(session.ack["context"].get("prefix", [])) < session.p["originals"]["events"],
+        "EVENT_SEQUENCE",
+    )
     root = session.directory.receiver / session.session
     path = _event_path(root, session.key, session.head)
     claim = dict(
@@ -341,7 +353,7 @@ def observe(session, kind, decision, target, ref):
     else:
         raw = encode(dict(claim=claim, seen_ns=registration.time_ns()))
         check(len(raw) <= session.p["originals"]["packet_bytes"], "EVENT_SIZE")
-        market.archive.publish_once(path, raw)
+        _publish(path, raw)
     return claim
 
 
@@ -464,7 +476,89 @@ def _decision(root, ref, claim, seen, end, limit, observed):
     return digest(result)
 
 
-def derive(d, p, task, ctx, head, now, *, snapshot=None):
+@lru_cache(maxsize=64)
+def _ordinary(receiver, reference, policy, bodies):
+    """Pure interpretation cache for simple polls only. No mutable snapshot escapes."""
+    ref = market.decode(reference)
+    snap = sources.capture(receiver, ref)
+    slot = snap.pop("slot")
+    check(
+        market.load_paper_liquidity_policy_v1(Path(__file__).resolve().parents[2]) == policy,
+        "POLICY",
+    )
+    check(snap["hashes"] == dict(zip(sources.FULL_ROUTES, bodies, strict=True)), "ORIGINALS")
+    encoded = encode(snap)
+    # Large captures remain admissible under their registered limit but
+    # cannot occupy an unbounded share of resident replay memory.
+    return (slot, encoded) if len(encoded) <= 512 * 1024 else None
+
+
+class Replay:
+    """One audit only. Reopen current N5 authority, policy and original bytes on every pass."""
+
+    def __init__(self):
+        self.sessions = {}
+        self.assignments = {}
+        self.loads = {}
+        self.bases = {}
+
+    def basis(self, d, p, task):
+        key = provenance.locator(p, task, "basis", None)
+        if key not in self.bases:
+            self.bases[key] = provenance.fetch(d, p, task, "basis")
+        return self.bases[key]
+
+    def loaded(self, root, p, selection, basis, observed):
+        # The selection, load and basis are shared by all events of this
+        # session. Timing and the historical book are specific to each event.
+        key = (root, digest(selection), digest(basis))
+        if key not in self.loads:
+            self.loads[key] = _loaded(root, p, selection, basis, observed)
+        receipt = self.loads[key]
+        check(receipt["body"]["loaded_ns"] <= observed, "LOAD")
+        return receipt
+
+    def assignment(self, config, session, slot, revision, selected):
+        from .double_play_study_originals_v2 import assignment
+
+        key = encode([config, session, slot, revision, selected])
+        if key not in self.assignments:
+            self.assignments[key] = assignment(config, session, slot, revision, selected)
+        return self.assignments[key]
+
+    def capture(self, receiver, ref):
+        session, cid = ref["session"], ref["capture"]
+        if (
+            cid == "0"
+            or "funding" in ref
+            or "rejected" in ref
+            or ref.get("schema") != market.VERSION
+            or not ref.get("observation")
+        ):
+            return sources.capture(receiver, ref)
+        profile, folder = sources._paths(receiver, session, cid)
+        saved = sources.raw(folder / "observation.json")
+        check(sha256(saved).hexdigest() == ref["observation"], "OBSERVATION")
+        if market.decode(saved)["previous"] is not None:
+            return sources.capture(receiver, ref)
+        if profile not in self.sessions:
+            config = sources.raw(profile)
+            slot = market._assignment(market.decode(config), None, False)
+            policy = market.load_paper_liquidity_policy_v1(Path(__file__).resolve().parents[2])
+            self.sessions[profile] = sha256(config).hexdigest(), slot, policy
+        pin_profile, slot, policy = self.sessions[profile]
+        hashes = sources._read_hashes(receiver, session, pin_profile, [ref])
+        bodies = tuple(hashes[i : i + 32].hex() for i in range(0, len(hashes), 32))
+        reference = encode(ref)
+        prior = _ordinary(receiver, reference, policy, bodies) if len(reference) <= 4096 else None
+        if prior is None:
+            return sources.capture(receiver, ref)
+        original, snapshot = prior
+        check(slot == original, "N5")
+        return dict(market.decode(snapshot), slot=slot)
+
+
+def derive(d, p, task, ctx, head, now, *, snapshot=None, replay=None):
     """No proposal or mailbox field supplies a decision, guard, amount or timestamp."""
     from . import double_play_study_originals_v2 as originals
     from . import double_play_study_paper_v1 as paper
@@ -472,7 +566,7 @@ def derive(d, p, task, ctx, head, now, *, snapshot=None):
 
     key = digest(p)
     check(active(p) and task["slot"] == 5 and task["step"] == "PAPER_EVENT", "STAGE")
-    basis = provenance.fetch(d, p, task, "basis")
+    basis = provenance.fetch(d, p, task, "basis") if replay is None else replay.basis(d, p, task)
     auth = mandate(p, basis)
     b = policy(p)
     rule = read(d.get("rules", p["rule"]), p["rule"])
@@ -525,7 +619,8 @@ def derive(d, p, task, ctx, head, now, *, snapshot=None):
         "EVENT_SEQUENCE",
     )
     action = _decision(root, ref, claim, seen, end, limit, observed)
-    loaded = _loaded(root, p, ctx["selection"], basis, observed)
+    load_receipt = _loaded if replay is None else replay.loaded
+    loaded = load_receipt(root, p, ctx["selection"], basis, observed)
     check(loaded["body"]["loaded_ns"] < int(snap["raw"]["book"][0]["ts"]) * 10**6, "LATE_LOAD")
     if kind in ("HOLD", "END"):
         paper._check_choice(market.decode(sources.raw(paper._path(d.receiver, ref))), snap)
@@ -582,9 +677,8 @@ def derive(d, p, task, ctx, head, now, *, snapshot=None):
             and 0 < Q(pay["preceding_mark"]) <= Q(rule["max_mark"]),
             "PROTECTION_FUNDING",
         )
-        origin = paper.settlement(d.receiver, ref, pay, required=True)
+        _, origin = paper._payment(d.receiver, ref, pay, Q(old), snap["spec"], required=True)
         model["booking"] = digest(origin)
-        paper._funding(d.receiver, ref, dict(pay, booking=model["booking"]), Q(old), snap["spec"])
         due = pay["next"]
     check(ns(at) < ns(due), "FUNDING_DEADLINE")
     paused = selection.closed_at(ctx) is not None
@@ -612,7 +706,9 @@ def derive(d, p, task, ctx, head, now, *, snapshot=None):
     return dict(data=dict(ref=ref, model=model), proof=proof, session=session)
 
 
-def compare(d, p, task, ctx, row, *, snapshot=None):
-    expected = derive(d, p, task, ctx, row["head"], row["known_ns"], snapshot=snapshot)
+def compare(d, p, task, ctx, row, *, snapshot=None, replay=None):
+    expected = derive(
+        d, p, task, ctx, row["head"], row["known_ns"], snapshot=snapshot, replay=replay
+    )
     check(all(encode(row[k]) == encode(v) for k, v in expected.items()), "FRAME_REPLAY")
     return expected["proof"]

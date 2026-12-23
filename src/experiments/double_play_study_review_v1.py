@@ -156,7 +156,7 @@ def adjudicate(p, plan, ctx, native, authority, now, head):
     if hasattr(authority, "identity"):
         from src.experiments.double_play_study_paper_v1 import reconcile
 
-        check(facts["bookings"] == reconcile(authority.receiver, ctx), "BOOKINGS")
+        check(facts["bookings"] == reconcile(authority.receiver, ctx, program=p), "BOOKINGS")
     phase = authority.get("phases", head)
     check(
         facts["head"] == head
@@ -340,7 +340,7 @@ def _evaluate_snapshot(db, p, state, panel, expected, trusted_program, directory
     if state["trust"] is not None:
         from src.experiments.double_play_study_paper_v1 import reconcile
 
-        bookings = reconcile(directory.receiver, ctx)
+        bookings = reconcile(directory.receiver, ctx, program=p)
     phase = directory.get("phases", expected)
     check(
         phase["head"] == expected

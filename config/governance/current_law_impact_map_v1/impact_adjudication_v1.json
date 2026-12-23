@@ -2946,5 +2946,6 @@
   "increment_reason_study_originals_v2": "Versioned signed study originals, exact ranked Paper source replay and first-write retention, cold verification and admission budgets. No change to trading permissions, activation, strategies or model apply.",
   "increment_reason_study_originals_v3": "Signed prospective Shadow and ranked selection provenance, timestamp integrity and cold readback. No change to trading permissions, activation, strategies or model apply.",
   "increment_reason_study_delivery_v3": "Align registered Paper start with delivery, funding and finish bounds. Exercise signed study delivery, process recovery and cold verification offline. No change to trading authority or activation.",
-  "increment_reason_study_originals_v4": "Pre-registered, isolated Paper 5 estimates, independent original delivery, pre-fill readback, settlement source matching and cold replay. No new trading permissions, activation, strategies or productive apply."
+  "increment_reason_study_originals_v4": "Pre-registered, isolated Paper 5 estimates, independent original delivery, pre-fill readback, settlement source matching and cold replay. No new trading permissions, activation, strategies or productive apply.",
+  "increment_reason_study_replay_v4": "Bound repeated interpretation to reopened originals. Verify split funding receipts and measured Paper replay including concurrent workers, deadlines and single-link publication. No activation or new trading permissions."
 }
