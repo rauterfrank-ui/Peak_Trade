@@ -596,8 +596,15 @@ def _build():
         forschungszeit,
         studien,
         papiermodell,
+        empfang,
+        pruefung,
     )
-    from scripts.ops.scheduled_test_slots_v1 import shadow_evidence
+    from scripts.ops.scheduled_test_slots_v1 import (
+        shadow_evidence,
+        host,
+        journal,
+        __main__ as receiver,
+    )
     from src.learning.deterministic_decision_outcome_v0 import current_decision_consumer_v1
     from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1 import (
         bundle_verifier_v1,
@@ -607,6 +614,12 @@ def _build():
         originals,
         originals.provenance,
         originals.frames,
+        originals.timing,
+        host,
+        journal,
+        receiver,
+        empfang,
+        pruefung,
         shadow_evidence,
         current_decision_consumer_v1,
         bundle_verifier_v1,

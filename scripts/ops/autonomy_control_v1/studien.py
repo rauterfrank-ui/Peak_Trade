@@ -59,6 +59,11 @@ def enrollment(journal, revision):
     # Transport replays without a release remain available to their readers.
     if not study.originals.frames.active(campaign.p):
         require(campaign.snapshot() is not None, "STUDY_PAPER_MODEL_REQUIRED")
+    if "timing" in campaign.p["originals"]:
+        from scripts.ops.autonomy_control_v1.paket import study_wait_adapter
+
+        adapter = data["receiver_host.py"]
+        require(study_wait_adapter(adapter, require) == adapter, "STUDY_RECEIVER_VERSION")
     betrieb.validate(campaign)
     return campaign
 
@@ -93,7 +98,9 @@ def retire_expired(journal, revision):
         closed = c.snapshot()
         from scripts.ops.autonomy_control_v1 import lieferungen
 
-        lieferungen.close(c, closed)
+        deliveries = lieferungen.close(c, closed)
+        if "timing" in c.p.get("originals", {}):
+            lieferungen.reconcile(c, closed, deliveries)
         require(
             closed["step"] == "STOP" and closed["diagnosis"]["parent"] == ack["head"],
             "STUDY_RETIRE_READBACK",
@@ -250,12 +257,22 @@ class Campaign:
         ):
             # Also check a lost journal after enrollment and freshly signed successors.
             require(study.originals.frames.active(self.p), "STUDY_PAPER_MODEL_REQUIRED")
+            self.require_timing()
         return loop.study_step(
             self.root, expected=expected, trusted_program=self.key, directory=self.directory
         )
 
+    def require_timing(self, *, create=False):
+        from scripts.ops.autonomy_control_v1.termine import local
+
+        if local(self.cfg["operations"]):
+            from scripts.ops.autonomy_control_v1 import lieferungen
+
+            lieferungen.prospect(self, create=create)
+
     def admit_new(self):
         if "operations" in self.cfg and study.originals.frames.active(self.p):
+            self.require_timing(create=True)
             study.originals.limits(self.p)
             rule = study.review.rule(self.p, self.directory, study.registration.time_ns())
             study.originals.frames.validate(self.p, rule)
@@ -360,6 +377,8 @@ class Campaign:
             from scripts.ops.autonomy_control_v1 import lieferungen
 
             ack = dict(ack, deliveries=lieferungen.close(self, ack))
+            if "timing" in self.p.get("originals", {}):
+                ack = dict(ack, acceptance=lieferungen.reconcile(self, ack, ack["deliveries"]))
             require(
                 ressourcen.inspect(self, commit=True, release=True) == "RELEASED",
                 "STUDY_BUDGET_BUSY",
@@ -434,6 +453,16 @@ class Campaign:
             except (ValueError, TypeError, KeyError, OSError):
                 refused("BASIS_INVALID")
                 raise
+            if "timing" in self.p["originals"]:
+                self.require_timing()
+                if slot == 4:
+                    last = study.originals.timing.shadow_limit(self.p, basis)
+                    row = self.schedule[2 * block]
+                    if (
+                        now + self.cfg["operations"]["preparation_s"] * NS + row["dispatch_ns"]
+                        > last
+                    ):
+                        return refused("SHADOW_WITNESS_MARGIN")
             if basis["published_ns"] >= (now if run.research else run.created * NS):
                 return refused("BASIS_LATE")
         if slot == 5:
@@ -631,12 +660,23 @@ def prepared(journal, run, slot, cfg, root, *, recheck=None):
             <= now + DURATION * NS,
             "STUDY_FUNDING",
         )
+    timing = study.originals.timing.contract(campaign.p)
+    registered = 0
+    if timing and slot == 5:
+        registered = study.originals.provenance.registered_start_ns(campaign.p, block)
     if before["step"].endswith("_BIND"):
         if study.originals.provenance.active(campaign.p):
             v = study.originals.provenance
             basis = v.fetch(campaign.directory, campaign.p, before["task"], "basis")
             v.remember(
-                journal, run, before["task"], cfg, campaign.key, basis, study.registration.time_ns()
+                journal,
+                run,
+                before["task"],
+                cfg,
+                campaign.key,
+                basis,
+                study.registration.time_ns(),
+                select_by=registered or None,
             )
         bridge.request(
             "selection",
@@ -645,13 +685,29 @@ def prepared(journal, run, slot, cfg, root, *, recheck=None):
         )
     wait = campaign.cfg.get("selection_wait", bridge.timeout)
     require(type(wait) in (float, int) and 0 <= wait <= bridge.timeout, "STUDY_WAIT_BUDGET")
-    stop = time.monotonic() + wait
+    # A planned wait before S is not transport time. Both clocks are bounded.
+    begin = study.registration.time_ns()
+    stop = time.monotonic() + wait + max(0, registered - begin) / NS
     reserve_ns = finish_reserve(campaign.p, slot, bridge.timeout)
     deadline = min(journal.deadline(run) * NS, held["end_ns"] - DURATION * NS - reserve_ns + 1)
     if slot == 5:
         deadline = min(deadline, study.effect.ns(block["funding_due"]))
+    if timing:
+        row = campaign.schedule[2 * held["block"] + slot - 4]
+        deadline = min(deadline, row["start_by_ns"] + 1)
+        if slot == 4:
+            basis = study.originals.provenance.fetch(
+                campaign.directory, campaign.p, before["task"], "basis"
+            )
+            deadline = min(deadline, study.originals.timing.shadow_limit(campaign.p, basis) + 1)
     ack = before
     while before["step"].endswith("_BIND"):
+        current_ns = study.registration.time_ns()
+        if current_ns < registered:
+            remaining = stop - time.monotonic()
+            require(begin <= current_ns < deadline and remaining > 0, "STUDY_WAIT_EXPIRED")
+            time.sleep(min(0.1, remaining, (registered - current_ns) / NS))
+            continue
         require(study.registration.time_ns() < deadline, "STUDY_WAIT_EXPIRED")
         ack = campaign.progress(session=run.session(slot))
         if ack["head"] != before["head"] or not ack["step"].endswith("_BIND"):

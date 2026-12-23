@@ -21,6 +21,11 @@ pytestmark = pytest.mark.usefixtures("n1_path_reservation")
 
 @pytest.fixture
 def queued_job(env, approved, monkeypatch):
+    env.j.enqueue(env.run)
+    return preparation_inputs(env, approved, monkeypatch)
+
+
+def preparation_inputs(env, approved, monkeypatch):
     clock = env.clock
     monkeypatch.setattr(markets, "C1", NOW // 60 * 60)
     clock.now = markets.C1 + 62.2
@@ -30,7 +35,6 @@ def queued_job(env, approved, monkeypatch):
     monkeypatch.setattr(solo, "inspect_code_provenance_v1", lambda _: env.clean)
     monkeypatch.setenv("PT_SLOT5_FUNDING_EXCLUSIVE_RECEIVER", str(env.j.root))
     j, run = env.j, env.run
-    j.enqueue(run)
     roots = approved.sources(j)
     cfg = host.selection(run, 5, roots)
     _, slot = host.read_ranked_paper_slot_v1(cfg)

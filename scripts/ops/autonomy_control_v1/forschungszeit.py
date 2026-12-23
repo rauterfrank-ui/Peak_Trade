@@ -137,6 +137,16 @@ def issue(queue, c, ack, upstream):
             "SHADOW_COMMIT",
             "PAPER_EVENT",
         ):
+            # The worker owns transitions under the lane lock. Never reassign
+            # an expired preparation or keep launching input capture for it.
+            if "timing" in c.schedule[task["block"] * 2 + task["slot"] - 4]:
+                with manual._reader(queue) as db:
+                    old = verify(db, prior, [task["slot"]])
+                if now > old["timing"]["latest_ns"]:
+                    from scripts.ops.scheduled_test_slots_v1.host import expire_preparation
+
+                    expire_preparation(queue, prior, task["slot"])
+                    return None
             return prior
         return None
     if task["step"] not in ("SHADOW_BIND", "PAPER_BIND"):
@@ -167,6 +177,26 @@ def issue(queue, c, ack, upstream):
         at_ns=now,
         delivery_s=ops["delivery_s"],
     )
+    if "timing" in row:
+        from src.experiments.double_play_study_frame_v4 import transport_ns
+
+        latest = min(row["start_by_ns"], (now // NS + ops["max_age_s"]) * NS - 1)
+        if task["slot"] == 4:
+            try:
+                basis = studien.study.originals.provenance.fetch(c.directory, c.p, task, "basis")
+                latest = min(latest, studien.study.originals.timing.shadow_limit(c.p, basis))
+            except FileNotFoundError:
+                lieferungen.refused(queue, c, task, mark, now, "BASIS_MISSING")
+                return None
+            except (OSError, ValueError, TypeError, KeyError):
+                lieferungen.refused(queue, c, task, mark, now, "BASIS_INVALID")
+                raise
+        tick["timing"] = dict(
+            schema=row["timing"],
+            latest_ns=latest,
+            transport_ns=transport_ns(c.cfg["timeout"]),
+            selection_by_ns=row.get("selection_by_ns"),
+        )
     run = Run(_number(tick), tick["revision"], now // NS, 1)
     held = c.choose(
         ack,
@@ -314,13 +344,29 @@ def before_start(queue, run, upstream):
 
     coverage = deckung.inspect(c, time.time_ns(), include_all=True)
     deadline = queue.deadline(run)
+    timed = "timing" in row
+    if timed:
+        c.require_timing()
+        require(
+            tick.get("timing", {}).get("schema") == row["timing"]
+            and tick["timing"]["selection_by_ns"] == row.get("selection_by_ns"),
+            "STUDY_TICK_CHANGED",
+        )
     # The checkpoint and journal reads can block. Never transfer approval to a new head.
     require(github("branches/main")["commit"]["sha"] == upstream, "STUDY_MAIN_CHANGED")
     # The remote read can itself outlast a grant, checkpoint or start window.
     _unchanged(approved, until)
     now = time.time_ns()
+    latest = min(
+        row["start_by_ns"],
+        deadline * NS - 1,
+        until * NS - 1,
+        min(item["expires_ns"] for item in coverage.values()) - 1,
+    )
+    if timed:
+        latest = min(latest, tick["timing"]["latest_ns"])
     require(
-        now < min(item["expires_ns"] for item in coverage.values())
+        now <= latest
         and tick["at_ns"] <= now <= row["start_by_ns"]
         and row["first_ns"] <= tick["mark_ns"] <= row["last_ns"]
         and (tick["mark_ns"] - row["first_ns"]) % (RECEIVER_MAX_AGE_S * NS) == 0
@@ -328,4 +374,27 @@ def before_start(queue, run, upstream):
         and not ctl.paused(),
         "STUDY_TICK_EXPIRED",
     )
+    if timed and ack["step"] in ("SHADOW_COMMIT", "PAPER_EVENT"):
+        from src.experiments.double_play_comparison_lock_v1 import sealed
+
+        selected = ack["context"]["selection"]
+        require(
+            selected["body"]["session"] == run.session(tick["slot"])
+            and selected["body"]["start_ns"] <= now,
+            "STUDY_TICK_TASK",
+        )
+        return sealed(
+            dict(
+                schema=row["timing"],
+                tick=digest(tick),
+                study=c.key,
+                head=ack["head"],
+                session=run.session(tick["slot"]),
+                selection=selected["sha256"],
+                checked_ns=now,
+                latest_ns=latest,
+                upstream=upstream,
+                authority="NONE",
+            )
+        )
     return True

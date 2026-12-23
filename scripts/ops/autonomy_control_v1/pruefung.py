@@ -105,11 +105,70 @@ class Bridge:
                 is None
             ):
                 issues.add("STUDY_REVIEW_OVERDUE")
-        if (
-            any(overdue(k) for k in ("selection", "shadow", "frame", "producer"))
-            and d.get("inbox", head, optional=True) is None
-        ):
-            issues.add("STUDY_ORIGINAL_OVERDUE")
+        for kind in ("selection", "shadow", "frame", "producer"):
+            if not overdue(kind):
+                continue
+            address = digest([self.c.key, kind, head])
+            try:
+                request = json.loads(raw(self.folder / kind / (address + ".json")))
+                value = request["value"]
+                peer.check(
+                    request
+                    == dict(study=self.c.key, kind=kind, key=head, trust=d.identity, value=value),
+                    "REQUEST",
+                )
+                inbox = d.get("inbox", head, optional=True)
+                if kind in ("selection", "shadow"):
+                    if inbox is None:
+                        issues.add("STUDY_ORIGINAL_OVERDUE")
+                    elif d.get("events", head, optional=True) is not None:
+                        issues.add("STUDY_ORIGINAL_NOT_CONSUMED")
+                elif kind == "frame":
+                    reply = d.get("frames", digest(value), optional=True)
+                    if reply is None:
+                        issues.add("STUDY_FRAME_MISSING")
+                        continue
+                    peer.check(
+                        value["study"] == self.c.key
+                        and value["head"] == head
+                        and reply["request"] == value,
+                        "FRAME",
+                    )
+                    if "originals" in self.c.p:
+                        row = study.originals.row_for(d, self.c.key, head, "frame", self.c.p)
+                        peer.check(
+                            row["data"] == dict(ref=value["ref"], model=reply["model"]),
+                            "FRAME_ORIGINAL",
+                        )
+                    if (
+                        inbox is None
+                        and not (
+                            self.folder
+                            / "producer"
+                            / (digest([self.c.key, "producer", head]) + ".json")
+                        ).exists()
+                    ):
+                        issues.add("STUDY_FRAME_NOT_CONSUMED")
+                else:
+                    path = self.folder / "signatures" / (address + ".json")
+                    if not path.exists():
+                        issues.add("STUDY_SIGNATURE_MISSING")
+                        continue
+                    signed = json.loads(raw(path))
+                    result = d.unwrap("inbox", head, signed)
+                    peer.check(
+                        signed["body"] == value
+                        and result == value["value"]
+                        and result["body"]["study"] == self.c.key
+                        and result["body"]["parent"] == head,
+                        "SIGNATURE",
+                    )
+                    if inbox is None:
+                        issues.add("STUDY_SIGNATURE_NOT_CONSUMED")
+                    else:
+                        peer.check(result == inbox, "INBOX")
+            except (OSError, ValueError, TypeError, LookupError):
+                issues.add("STUDY_" + kind.upper() + "_UNVERIFIED")
         return issues
 
     def request(self, kind, key, value):
@@ -358,7 +417,9 @@ class Bridge:
             response = peer.process(
                 self.c.root,
                 retain=True,
-                defer_moved=study.originals.frames.active(self.c.p),
+                # Every original reader can race a newer durable head. Do no work
+                # for the stale request and rediscover the head on the next turn.
+                defer_moved="originals" in self.c.p,
                 directory=self.c.directory,
                 trusted=self.c.key,
                 expected=head,

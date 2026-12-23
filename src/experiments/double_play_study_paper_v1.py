@@ -589,6 +589,18 @@ class PaperSession:
                 <= self.ack["task"]["end_ns"],
                 "FINISH_RESERVE",
             )
+            if "timing" in self.p["originals"]:
+                provenance = control.originals.provenance
+                task = self.ack["task"]
+                basis = provenance.fetch(self.directory, self.p, task, "basis")
+                _, _, _, job = provenance.host(self.directory, self.p, task, revision, basis)
+                proof = job["study_start"]["body"]
+                check(
+                    proof["selection"] == self.ack["context"]["selection"]["sha256"]
+                    and proof["head"] == self.head
+                    and ns(job["dispatch_at"]) <= ns(window["started_at"]) <= proof["latest_ns"],
+                    "START_RECEIPT",
+                )
             control.originals.frames.load(
                 self.directory, self.p, self.ack["task"], self.ack["context"]
             )

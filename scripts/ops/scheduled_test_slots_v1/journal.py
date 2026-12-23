@@ -540,6 +540,34 @@ class Journal:
             if new == old and job["reason"] == reason:
                 return
             now = time.time()
+            if run.research and new == "STARTING":
+                from scripts.ops.autonomy_control_v1.forschungszeit import verify
+
+                tick = verify(db, run, [slot])
+                if "timing" in tick:
+                    from src.experiments.double_play_comparison_lock_v1 import digest, pin, stamp
+
+                    permit = binding.get("study_start") if isinstance(binding, dict) else None
+                    body = permit.get("body") if isinstance(permit, dict) else None
+                    bounds = tick["timing"]
+                    require(
+                        old == "PREPARING"
+                        and isinstance(body, dict)
+                        and permit.get("sha256") == digest(body)
+                        and body.get("tick") == digest(tick)
+                        and body.get("schema") == bounds["schema"]
+                        and body.get("study") == tick["study"]
+                        and pin(body.get("head"))
+                        and pin(body.get("selection"))
+                        and stamp(body.get("checked_ns"))
+                        and stamp(body.get("latest_ns"))
+                        and max(tick["at_ns"], bounds["selection_by_ns"] or 0)
+                        <= body["checked_ns"]
+                        <= body["latest_ns"]
+                        <= bounds["latest_ns"],
+                        "STUDY_START_RECEIPT",
+                    )
+                    check_study_start(run, slot, permit)
             db.execute(
                 """UPDATE jobs SET state=?,reason=?,updated=?,binding=coalesce(?,binding)
                           WHERE run=? AND slot=?""",
@@ -617,3 +645,19 @@ class Journal:
                             next_check=recovery_check(job["slot"], job["state"], cause),
                         )
             return sorted(jobs, key=lambda job: (job["run"], job["slot"]))
+
+
+def check_study_start(run, slot, permit):
+    from src.experiments.double_play_comparison_lock_v1 import read
+    from scripts.ops.autonomy_control_v1 import steuerung
+
+    value = read(permit, permit["sha256"])
+    require(
+        run.research
+        and slot in (4, 5)
+        and value["authority"] == "NONE"
+        and value["session"] == run.session(slot)
+        and not steuerung.paused()
+        and value["checked_ns"] <= time.time_ns() <= value["latest_ns"],
+        "STUDY_START_EXPIRED",
+    )
