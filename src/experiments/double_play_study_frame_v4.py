@@ -501,6 +501,13 @@ class Replay:
         self.assignments = {}
         self.loads = {}
         self.bases = {}
+        self.rules = {}
+
+    def rule(self, d, p):
+        key = p["rule"]
+        if key not in self.rules:
+            self.rules[key] = read(d.get("rules", key), key)
+        return self.rules[key]
 
     def basis(self, d, p, task):
         key = provenance.locator(p, task, "basis", None)
@@ -569,7 +576,7 @@ def derive(d, p, task, ctx, head, now, *, snapshot=None, replay=None):
     basis = provenance.fetch(d, p, task, "basis") if replay is None else replay.basis(d, p, task)
     auth = mandate(p, basis)
     b = policy(p)
-    rule = read(d.get("rules", p["rule"]), p["rule"])
+    rule = read(d.get("rules", p["rule"]), p["rule"]) if replay is None else replay.rule(d, p)
     limit = p["originals"]["packet_bytes"]
     session = ctx["selection"]["body"]["session"]
     root = d.receiver / session

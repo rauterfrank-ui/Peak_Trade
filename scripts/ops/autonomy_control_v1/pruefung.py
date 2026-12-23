@@ -219,6 +219,7 @@ class Bridge:
         if not head:
             return "IDLE"
         d = self.c.directory
+        verified_frame = None
         for kind in ("producer", "frame", "selection", "shadow"):
             address = digest([self.c.key, kind, head])
             file = self.folder / kind / (address + ".json")
@@ -244,15 +245,21 @@ class Bridge:
                     original = "frame" if kind == "producer" else kind
                     row = study.originals.row_for(d, self.c.key, head, original, self.c.p)
                     if kind in ("frame", "producer") and study.originals.frames.active(self.c.p):
-                        ack = self.c.snapshot()
-                        if ack["head"] != head:
-                            # This response is already on disk. A concurrent consumer can
-                            # advance while we reopen it. Never replay it at the new head.
-                            peer.check(pin(ack["head"]) and ack["head"] == self.head(), "HEAD")
-                            return "WAIT"
-                        study.originals.frames.compare(
-                            d, self.c.p, ack["task"], ack["context"], row
-                        )
+                        # Both response files bind the very same signed frame.
+                        # Reopen both. Only share the check in this single poll.
+                        if verified_frame is None:
+                            ack = self.c.snapshot()
+                            if ack["head"] != head:
+                                # This response is already on disk. A concurrent consumer can
+                                # advance while we reopen it. Never replay it at the new head.
+                                peer.check(pin(ack["head"]) and ack["head"] == self.head(), "HEAD")
+                                return "WAIT"
+                            study.originals.frames.compare(
+                                d, self.c.p, ack["task"], ack["context"], row
+                            )
+                            verified_frame = digest(row)
+                        else:
+                            peer.check(verified_frame == digest(row), "FRAME_ORIGINAL")
                     if kind == "frame":
                         peer.check(
                             d.get(group, key) == dict(request=value, model=row["data"]["model"])

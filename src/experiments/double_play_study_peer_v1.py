@@ -270,17 +270,19 @@ def process(
             check("pending" in state, "PENDING")
             group, key = "witnesses", expected
         origin = None
-        if "originals" in p:
+        if "originals" in p and kind == "RECEIVE":
             control.originals.audit(db, p, directory)
-            if kind == "RECEIVE":
-                entry = directory.feed(dict(head=expected), None)
-                origin = control.originals.verify(
-                    p, directory, task, state["context"], read(entry, entry["sha256"]), now
-                )
+            entry = directory.feed(dict(head=expected), None)
+            origin = control.originals.verify(
+                p, directory, task, state["context"], read(entry, entry["sha256"]), now
+            )
 
         def verify_copy(value):
             if "originals" not in p or kind != "VERIFY":
                 return
+            # A fresh VERIFY always goes through review._evaluate_snapshot, which
+            # audits this transaction itself. Recovered receipts take this path.
+            control.originals.audit(db, p, directory)
             check(value["chain"] == state["original_chain"], "ORIGINAL_CHANGED")
             if group == "reviews":
                 from src.experiments.double_play_study_paper_v1 import reconcile
@@ -308,10 +310,10 @@ def process(
                 saved = directory.unwrap(group, key, packet)
                 if origin is not None:
                     check(saved["origin"] == origin, "ORIGINAL_CHANGED")
-                verify_copy(saved)
                 if prior is not None:
                     check(saved == prior, "RECEIPT_CHANGED")
                 else:
+                    verify_copy(saved)
                     if kind == "RECEIVE":
                         message = directory.feed(dict(head=expected), None)
                         check(

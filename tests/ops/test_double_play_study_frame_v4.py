@@ -145,7 +145,26 @@ class Autonomous(delivery.Delivery):
                         ),
                     )
                 if self.case not in ("regular", "funding_exit"):
-                    self.review()
+                    self.review(single_audit=self.case == "compact")
+                if self.case == "compact" and kind == "VERIFY":
+                    closing = obs.ack["step"] == "REVIEW"
+                    if closing or len(obs.ack["context"]["prefix"]) == 1:
+                        group = "reviews" if closing else "witnesses"
+                        key = obs.ack["context"]["report"]["sha256"] if closing else head
+                        path = self.d.owner / group / (key + ".json")
+                        signed = path.read_bytes()
+                        assert self.review(single_audit=True) == self.d.get(group, key)
+                        path.unlink()
+                        # A retained copy cannot excuse loss of a source.
+                        book = folder / "book.json"
+                        original = book.read_bytes()
+                        book.write_bytes(original + b" ")
+                        with pytest.raises(ValueError):
+                            self.review()
+                        assert not path.exists()
+                        book.write_bytes(original)
+                        self.review(single_audit=True)
+                        assert path.read_bytes() == signed
             if kind == "VERIFY" and not self.regular_writer:
                 latency.append(round(perf_counter() - start, 3))
             return address

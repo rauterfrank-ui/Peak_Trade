@@ -107,7 +107,14 @@ def serve(role):
             return
         try:
             if role == "reviewer":
-                answer = bridge.review_once(sign)
+                if data.get("single_audit"):
+                    from unittest.mock import patch
+
+                    with patch.object(ctl.originals, "audit", wraps=ctl.originals.audit) as audit:
+                        answer = bridge.review_once(sign)
+                    assert audit.call_count == 1, audit.call_count
+                else:
+                    answer = bridge.review_once(sign)
             else:
                 assert role == "producer"
                 archive = originale.Archive(c, sign)

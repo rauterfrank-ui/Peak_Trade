@@ -1974,7 +1974,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "085d514039c4266d98d82767f96acbba76afdc5794d2f400402a76a3975645db"
+      "sha256": "141b5a08fc39a62c074c33f1e373fc664b06dc92f9c16a6fd807113a1788c78f"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2519,7 +2519,7 @@
     {
       "path": "scripts/ops/autonomy_control_v1/pruefung.py",
       "before_sha256": null,
-      "sha256": "a2e6bbff9dc12cc2a8b67e169ecf330bdf2ee1b2bb6537f2bd26eaf9d6729cee"
+      "sha256": "13083b8f81d1794bf69e4614e431b872a3d44d8f4147cfacb95dd5fb5f3b3c30"
     },
     {
       "path": "scripts/ops/autonomy_control_v1/ressourcen.py",
@@ -4389,7 +4389,7 @@
     {
       "path": "src/experiments/double_play_study_frame_v4.py",
       "before_sha256": null,
-      "sha256": "f3cc98934e0739a24694b167e266aee7944d1900744566cdf1e53641c170c313"
+      "sha256": "595752c8f733ad1c11764067785fb72a5d44d9074624b51e07273a09e6f3d041"
     },
     {
       "path": "src/experiments/double_play_study_market_v2.py",
@@ -4399,7 +4399,7 @@
     {
       "path": "src/experiments/double_play_study_originals_v2.py",
       "before_sha256": null,
-      "sha256": "32abdf2097f05e3592e6d04114a7e681198c8451b7b91f8d364f5453fdcac84e"
+      "sha256": "86778f68d2cf98e6cbde666f1ae0fb0157f4f3f6da45e7b7acc56c6005a40c26"
     },
     {
       "path": "src/experiments/double_play_study_paper_v1.py",
@@ -4409,7 +4409,7 @@
     {
       "path": "src/experiments/double_play_study_peer_v1.py",
       "before_sha256": null,
-      "sha256": "746d12f0645ba3e938ba80c088fdb2eb758b368dea4143fe9dd4fd873312f1b8"
+      "sha256": "1a72da1248176dad5f857bc0bf9e67c0783093994cf09a0f6d93d92099219ef0"
     },
     {
       "path": "src/experiments/double_play_study_provenance_v3.py",
@@ -8764,7 +8764,7 @@
     {
       "path": "tests/ops/_study_delivery_workers_v3.py",
       "before_sha256": null,
-      "sha256": "72eb6ee24a3810e005b64855274c47c3d005996af18e0d23292da5f4de14373a"
+      "sha256": "de72ae5c1734b6d2209b7db03c13c08d3ec871c874b457f5cfcc1cd3e5a450e9"
     },
     {
       "path": "tests/ops/_unattended_n1_worker_v1.py",
@@ -9729,7 +9729,7 @@
     {
       "path": "tests/ops/test_double_play_study_frame_v4.py",
       "before_sha256": null,
-      "sha256": "7e08a401800d74ed1af755fc8810ed01e36591ee3daefa99f72b5036527ae596"
+      "sha256": "5f4ec2c3f8221ffdb52eeb426aaae9e32b2ed528d1e284d4227297dc43935cdf"
     },
     {
       "path": "tests/ops/test_double_play_study_funding_v1.py",

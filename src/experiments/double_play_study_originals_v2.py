@@ -161,7 +161,7 @@ def _verify(p, d, task, ctx, body, now, starts, *, replay=None, source=None):
     )
     row = row_for(d, key, head, kind, p) if source is None else source
     check(row["kind"] == kind, "SOURCE_KIND")
-    rule = read(d.get("rules", p["rule"]), p["rule"])
+    rule = read(d.get("rules", p["rule"]), p["rule"]) if replay is None else replay.rule(d, p)
     known = row["known_ns"]
     sent = body["known_ns"]
     check(
@@ -272,8 +272,8 @@ def audit(db, p, d):
     witnessed = set()
     starts = {}
     replay = frames.Replay() if frames.active(p) else None
-    if frames.active(p):
-        frames.validate(p, read(d.get("rules", p["rule"]), p["rule"]))
+    if replay is not None:
+        frames.validate(p, replay.rule(d, p))
     for _, raw, head in store.journal_rows(db, key):
         from src.experiments.double_play_study_peer_v1 import check_time
 
@@ -416,6 +416,9 @@ def audit(db, p, d):
         previous = row["state"]
     for session, (refs, expected) in histories.items():
         check(sources._originals(d.receiver, session, refs).digest() == expected.digest(), "BYTES")
+    if replay is not None:
+        # A long prefix must not hide a changed or missing rule at return.
+        check(read(d.get("rules", p["rule"]), p["rule"]) == replay.rule(d, p), "RULE")
     return chain
 
 
