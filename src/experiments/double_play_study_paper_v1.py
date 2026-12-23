@@ -424,6 +424,7 @@ class PaperSession:
         self.key = trusted
         self.model = model
         self.transport = transport
+        self._timings = []
         self.failure = None
         self.diagnosis = None
         self.done = False
@@ -436,6 +437,7 @@ class PaperSession:
             return
         try:
             self._phase = None
+            self._timings = []
             operation(*args)
         except Exception as exc:
             phase = getattr(operation, "__name__", "").strip("_").upper()
@@ -444,6 +446,9 @@ class PaperSession:
             elif phase not in ("BEGIN", "MARKET", "AFTER", "FINISH", "RECEIVE"):
                 phase = "OBSERVATION"
             self.diagnosis = diagnosis(exc, self._phase or phase)
+            if self._timings and self.diagnosis["code"] == "PEER_TIMEOUT":
+                self._checkpoint("TIMEOUT")
+                self.diagnosis["timing"] = self._timings
             if (
                 str(exc) == "REVIEW_EVIDENCE"
                 and self.ack
@@ -631,9 +636,20 @@ class PaperSession:
     def before(self, kind, decision, target):
         self._try(self._emit, kind, decision, target)
 
+    def _checkpoint(self, stage):
+        if getattr(self, "p", {}).get("originals", {}).get("measurement"):
+            self._timings.append(
+                dict(
+                    stage=stage,
+                    elapsed_ns=int((monotonic() - self._started) * 10**9),
+                    remaining_ns=int((self._cutoff - monotonic()) * 10**9),
+                )
+            )
+
     def _emit(self, kind, decision, target):
         from src.experiments import double_play_study_peer_v1 as peer
 
+        self._timings = []
         self._phase = kind if kind in ("OPEN", "HOLD", "EXIT", "END") else "OBSERVATION"
         started = monotonic()
         ref, snap = self.last
@@ -662,6 +678,8 @@ class PaperSession:
             stop = monotonic() + (deadline - control.registration.time_ns()) / 10**9
             if isinstance(self.transport, peer.Exchange):
                 stop = min(stop, started + self.transport.timeout)
+            self._started, self._cutoff = started, stop
+            self._checkpoint("REPLAY")
             frame_stop = stop
             with peer.budget(stop):
                 expected = frames.derive(
@@ -672,6 +690,7 @@ class PaperSession:
                     self.head,
                     control.registration.time_ns(),
                 )
+                self._checkpoint("MODEL")
                 model = peer.within_budget(
                     self.model, kind, decision, target, deepcopy(ref), deepcopy(ctx)
                 )
@@ -731,6 +750,8 @@ class PaperSession:
             stop = min(stop, started + self.transport.timeout)
         if frame_stop is not None:
             stop = min(stop, frame_stop)
+        self._cutoff = stop
+        self._checkpoint("SUBMIT")
         with peer.budget(stop):
             token = self._deliver(message, prefix, event)
         if kind == "END":
@@ -743,9 +764,11 @@ class PaperSession:
 
         kind = event["kind"]
         self.transport.submit(message)
+        self._checkpoint("READBACK")
         check(self.directory.feed(dict(head=self.head), None) == message, "DELIVERY")
         peer.check_time()
         self._advance()
+        self._checkpoint("REVIEW")
         check(self.ack["context"]["prefix"] == prefix, "READBACK")
         if kind == "END":
             check(self.ack["step"] == "REVIEW", "MEASUREMENT")

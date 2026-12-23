@@ -158,6 +158,9 @@ def adjudicate(p, plan, ctx, native, authority, now, head):
 
         check(facts["bookings"] == reconcile(authority.receiver, ctx, program=p), "BOOKINGS")
     phase = authority.get("phases", head)
+    from .double_play_study_measurement_v1 import verify_phase
+
+    verify_phase(authority, p, head, phase)
     check(
         facts["head"] == head
         and digest(phase) == facts["phase_record"]
@@ -322,7 +325,17 @@ def _evaluate_snapshot(db, p, state, panel, expected, trusted_program, directory
             check(ctx["commit"]["body"]["prediction"] == data["prediction"], "PREDICTION")
             deadline = criteria.effect.ns(data["observation"]["body"]["case"]["fill_cutoff"])
         end = criteria.registration.time_ns()
-        check(state["pending"] == deadline and now <= end < min(deadline, task["end_ns"]), "LATE")
+        margin = (
+            p.get("originals", {}).get("measurement", {}).get("uncertainty_ns", 0)
+            if state["step"] == "SHADOW_OUTCOME"
+            else 0
+        )
+        check(
+            state["pending"] == deadline
+            and now <= end
+            and end + margin < min(deadline, task["end_ns"]),
+            "LATE",
+        )
         token = dict(head=expected, study=trusted_program, reviewer=p["reviewer"], at_ns=end)
         if "originals" in p:
             token["chain"] = state["original_chain"]
@@ -342,6 +355,9 @@ def _evaluate_snapshot(db, p, state, panel, expected, trusted_program, directory
 
         bookings = reconcile(directory.receiver, ctx, program=p)
     phase = directory.get("phases", expected)
+    from .double_play_study_measurement_v1 import verify_phase
+
+    verify_phase(directory, p, expected, phase)
     check(
         phase["head"] == expected
         and phase["reviewer"] == p["reviewer"]

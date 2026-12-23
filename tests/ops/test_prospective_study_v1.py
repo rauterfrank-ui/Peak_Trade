@@ -17,6 +17,8 @@ from scripts.ops.autonomy_control_v1 import (
     termine,
 )
 from scripts.ops.scheduled_test_slots_v1 import host, manual
+from tests.ops._study_measurement_inputs import MeasurementInputs
+from scripts.ops.autonomy_control_v1 import messung
 from src.experiments import double_play_study_timing_v1 as timing
 from src.experiments.double_play_comparison_lock_v1 import digest
 from tests.ops import test_double_play_study_frame_v4 as frame
@@ -62,18 +64,20 @@ def contract(evidence):
     )
 
 
-class Prospective(frame.Regular):
+class Prospective(MeasurementInputs, frame.Regular):
     via_host = True
 
     def configure_originals(self, spec):
         super().configure_originals(spec)
-        key = timing.publish(
+        _, source = self.load_trace()
+        key = messung.qualify(
             self.d,
             revision=self.profile["repository_sha"],
             timeout=15,
             shadow_bytes=self.p["originals"]["shadow_bytes"],
-            samples=observations(),
-            source=digest("Synthetic load only"),
+            packet_bytes=self.p["originals"]["packet_bytes"],
+            public=self.p["originals"]["measurement"]["source_key"],
+            source=source,
             sign=self.sign("assessor"),
         )
         self.p["originals"].update(timing=contract(key), finish_ns=20 * NS)
@@ -383,6 +387,26 @@ class Prospective(frame.Regular):
             timeout=60,
         )
         assert reopened.splitlines()[-1] == packet["sha256"]
+        for name in (
+            "basis",
+            "decision",
+            "protection",
+            "start",
+            "target",
+            "witness",
+            "mark",
+            "phase",
+        ):
+            source = self.inputs[name]
+            hidden = source.with_suffix(".offline")
+            source.rename(hidden)
+            try:
+                with pytest.raises(FileNotFoundError):
+                    again.snapshot()
+            finally:
+                hidden.rename(source)
+        assert again.progress()["acceptance"] == packet
+        print("Independent source withdrawal checked", sorted(self.inputs))
         from scripts.ops.autonomy_control_v1 import lieferungen, folge
 
         assert packet["body"]["demand"] == digest(folge.demand(proof["research"]))

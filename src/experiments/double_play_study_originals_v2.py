@@ -31,6 +31,11 @@ def limits(p):
     if isinstance(policy, dict) and "timing" in policy:
         timing.contract(p)
         paper.add("timing")
+    if isinstance(policy, dict) and "measurement" in policy:
+        from . import double_play_study_measurement_v1 as measurement
+
+        measurement.policy(p)
+        paper.add("measurement")
     extra = {"shadow_bytes", "finish_ns"} if provenance.active(p) else set()
     check(
         isinstance(policy, dict)
@@ -62,6 +67,9 @@ def limits(p):
 def successor(old, new):
     if "originals" in old:
         limits(new)
+        check(
+            "measurement" not in old["originals"] or "measurement" in new["originals"], "DOWNGRADE"
+        )
         check("timing" not in old["originals"] or "timing" in new["originals"], "DOWNGRADE")
         check(not frames.active(old) or frames.active(new), "DOWNGRADE")
         check(not provenance.active(old) or provenance.active(new), "DOWNGRADE")
@@ -298,6 +306,12 @@ def audit(db, p, d):
             from src.experiments.double_play_study_paper_v1 import reconcile
 
             verdict = record["record"]
+            if "measurement" in budget:
+                from . import double_play_study_measurement_v1 as measurement
+
+                phase = d.get("phases", verdict["head"])
+                check(digest(phase) == verdict["phase_record"], "PHASE")
+                measurement.verify_phase(d, p, verdict["head"], phase)
             check(
                 closed is not None
                 and d.get("reviews", verdict["report"]) == verdict

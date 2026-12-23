@@ -398,6 +398,16 @@ def _transition(db, key, program, plan, state, source, authority, feed, now, loo
     if now >= task["end_ns"]:
         _finish(state, "MISSED_" + step)
         # Observe availability, never accept or replay a late delivery.
+        if (
+            step == "SHADOW_OUTCOME"
+            and "measurement" in program.get("originals", {})
+            and "receipt" not in state["interruption"]
+        ):
+            from . import double_play_study_measurement_v1 as measurement
+
+            state["interruption"]["receipt"] = measurement.missing(
+                authority, program, task, ctx, now
+            )
         if step == "REVIEW":
             try:
                 phase = authority.get("phases", state["head"], optional=True)
@@ -427,7 +437,13 @@ def _transition(db, key, program, plan, state, source, authority, feed, now, loo
             and token["study"] == key
             and stamp(token["at_ns"])
             and state["at_ns"] <= token["at_ns"] <= now
-            and token["at_ns"] < state["pending"],
+            and token["at_ns"]
+            + (
+                program["originals"]["measurement"]["uncertainty_ns"]
+                if step == "SHADOW_OUTCOME" and "measurement" in program.get("originals", {})
+                else 0
+            )
+            < state["pending"],
             "WITNESS",
         )
         state.pop("pending")
@@ -596,6 +612,7 @@ def _build():
         forschungszeit,
         studien,
         papiermodell,
+        messung,
         empfang,
         pruefung,
     )
@@ -615,6 +632,8 @@ def _build():
         originals.provenance,
         originals.frames,
         originals.timing,
+        messung,
+        messung.m,
         host,
         journal,
         receiver,

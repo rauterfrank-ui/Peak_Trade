@@ -129,25 +129,28 @@ class Autonomous(delivery.Delivery):
                 if kind == "VERIFY" and obs.ack["step"] == "REVIEW":
                     if self.case == "compact":
                         assert self.review() == "WAIT_PHASE"
-                    self.issue(
-                        "phases",
-                        head,
-                        dict(
-                            head=head,
-                            study=self.key,
-                            reviewer=self.p["reviewer"],
-                            rule=self.p["rule"],
-                            regime="early",
-                            window=obs.ack["task"]["window"],
-                            at_ns=now[0],
-                            phase=delivery.digest("market"),
-                            dependence_basis=delivery.digest("groups"),
-                            stationarity_basis=delivery.digest("test"),
-                            stationarity="PASS",
-                            independent="PASS",
-                            risk="PASS",
-                        ),
-                    )
+                    if self.via_host:
+                        self.measure_phase(head)
+                    else:
+                        self.issue(
+                            "phases",
+                            head,
+                            dict(
+                                head=head,
+                                study=self.key,
+                                reviewer=self.p["reviewer"],
+                                rule=self.p["rule"],
+                                regime="early",
+                                window=obs.ack["task"]["window"],
+                                at_ns=now[0],
+                                phase=delivery.digest("market"),
+                                dependence_basis=delivery.digest("groups"),
+                                stationarity_basis=delivery.digest("test"),
+                                stationarity="PASS",
+                                independent="PASS",
+                                risk="PASS",
+                            ),
+                        )
                 if self.case not in ("regular", "funding_exit"):
                     self.review(single_audit=self.case == "compact")
                 if self.case == "late_end" and kind == "VERIFY" and obs.ack["step"] == "REVIEW":
@@ -518,6 +521,7 @@ class Autonomous(delivery.Delivery):
         legacy = deepcopy(p)
         legacy["originals"].pop("paper")
         legacy["originals"].pop("timing", None)
+        legacy["originals"].pop("measurement", None)
         legacy["originals"]["schema"] = delivery.v.VERSION
         ctl.originals.successor(legacy, p)
         with pytest.raises(ValueError, match="DOWNGRADE"):

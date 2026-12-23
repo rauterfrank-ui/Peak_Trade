@@ -268,6 +268,9 @@ class Campaign:
         if local(self.cfg["operations"]):
             from scripts.ops.autonomy_control_v1 import lieferungen
 
+            from src.experiments.double_play_study_measurement_v1 import policy
+
+            policy(self.p)
             lieferungen.prospect(self, create=create)
 
     def admit_new(self):
