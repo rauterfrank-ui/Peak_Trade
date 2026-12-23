@@ -165,21 +165,29 @@ def _collect(db, c, table):
     return list(slots.values())
 
 
+def _binding(c, ack, report, table):
+    from . import quelle
+
+    receipts = quelle.receipts(c, ack["head"], table["windows"])
+    scope = dict(
+        schema=VERSION if receipts is None else "study_deliveries.v2",
+        study=c.key,
+        head=ack["head"],
+        report=report["sha256"],
+        coverage=report["body"]["coverage"]["sha256"],
+        revision=c.cfg["revision"],
+        authority="NONE",
+    )
+    return scope, {} if receipts is None else {"supplier_receipts": receipts}
+
+
 def close(c, ack):
     """Freeze once at the receiver. A lost publication is replayed from the same bytes."""
     report = ack["research"]
     body = read(report, report["sha256"])
     require(ack["task"] is None and body["study"] == c.key == digest(c.p), "STUDY_DELIVERY_SCOPE")
     table = read(body["coverage"], body["coverage"]["sha256"])
-    scope = dict(
-        schema=VERSION,
-        study=c.key,
-        head=ack["head"],
-        report=report["sha256"],
-        coverage=body["coverage"]["sha256"],
-        revision=c.cfg["revision"],
-        authority="NONE",
-    )
+    scope, evidence = _binding(c, ack, report, table)
     address = digest(scope)
     folder = Path(c.cfg["requests"])
     queue = Journal(c.directory.receiver)
@@ -201,12 +209,12 @@ def close(c, ack):
                     ),
                     "STUDY_PROTOCOL_UNRESOLVED",
                 )
-            packet = sealed(dict(scope, slots=slots))
+            packet = sealed(dict(scope, slots=slots, **evidence))
             db.execute("INSERT INTO study_deliveries_v1 VALUES(?,?)", (c.key, encode(packet)))
         else:
             packet = json.loads(saved[0])
         value = read(packet, packet["sha256"])
-        require(value == dict(scope, slots=value["slots"]), "STUDY_DELIVERY_READBACK")
+        require(value == dict(scope, slots=value["slots"], **evidence), "STUDY_DELIVERY_READBACK")
     target = folder / (address + ".json")
     if not target.exists():
         peer.publish(folder, address, packet)
@@ -260,6 +268,7 @@ def reconcile(c, ack, deliveries=None):
     require(report == ack["research"] and ack["task"] is None, "STUDY_PROTOCOL_HEAD")
     demand = folge.demand(report)
     table = demand["coverage"]
+    scope, evidence = _binding(c, ack, report, table)
     queue = Journal(c.directory.receiver)
     with manual._reader(queue) as db:
         saved = db.execute(
@@ -267,16 +276,7 @@ def reconcile(c, ack, deliveries=None):
         ).fetchone()
         require(saved, "STUDY_PROTOCOL_LEDGER")
         slots = _collect(db, c, table)
-        scope = dict(
-            schema=VERSION,
-            study=c.key,
-            head=ack["head"],
-            report=report["sha256"],
-            coverage=demand["coverage_digest"],
-            revision=c.cfg["revision"],
-            authority="NONE",
-        )
-        packet = sealed(dict(scope, slots=slots))
+        packet = sealed(dict(scope, slots=slots, **evidence))
         expected = dict(address=digest(scope), sha256=packet["sha256"])
         require(
             json.loads(saved[0]) == packet and (deliveries is None or deliveries == expected),
@@ -308,7 +308,8 @@ def reconcile(c, ack, deliveries=None):
             gaps.append(dict(block=i, status=window["status"], reason=window.get("reason")))
     return sealed(
         dict(
-            schema="study.acceptance.v1",
+            schema="study.acceptance.v2" if evidence else "study.acceptance.v1",
+            **evidence,
             study=c.key,
             head=ack["head"],
             protocol=protocol,

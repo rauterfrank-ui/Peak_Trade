@@ -273,6 +273,53 @@ def stage(folder, revision, expected, controller, destination):
     return plan
 
 
+def verify_inactive(folder, revision, expected, controller, destination):
+    """Cold read of the staged Paper set. Never load a plist or grant a release."""
+
+    def stopped():
+        return (
+            all(
+                (p / "PAUSE").is_file() and not (p / "PAUSE").is_symlink()
+                for p in (ctl.receiver, ctl.learning)
+            )
+            and not os.path.lexists(ctl.directory / "enabled.json")
+            and not os.path.lexists(ctl.receiver / "receiver/active-slots.json")
+        )
+
+    require(stopped(), "SETUP_ACTIVE")
+    require(
+        destination.resolve(strict=True) == destination
+        and destination.is_dir()
+        and destination.stat().st_uid == os.getuid()
+        and destination.stat().st_mode & 0o077 == 0
+        and not any(
+            destination.is_relative_to(p) for p in (ctl.store, ctl.agents, controller, folder)
+        ),
+        "SETUP_DESTINATION",
+    )
+    plan = setup_plan(folder, revision, expected, controller)
+    names = {Path(row["path"]).name for row in plan["files"]} | {"setup.json"}
+    require(
+        plan["stopped"]
+        and ctl.labels[3] not in plan["roles"]
+        and len(names) == len(plan["files"]) + 1
+        and names == {p.name for p in destination.iterdir()}
+        and all((destination / name).lstat().st_nlink == 1 for name in names)
+        and ctl.private(destination / "setup.json")
+        == json.dumps(plan, sort_keys=True, indent=2).encode(),
+        "SETUP_CHANGED",
+    )
+    for row in plan["files"]:
+        path = destination / Path(row["path"]).name
+        require(ctl.sha(ctl.private(path)) == row["expected"], "SETUP_READBACK")
+    require(
+        ctl.slot_binding(ctl.private(destination / "active-slots.json"), revision) == [1, 2, 4, 5],
+        "PAPER_PLAN",
+    )
+    require(stopped() and ctl.head() == revision, "SETUP_STALE")
+    return plan
+
+
 if __name__ == "__main__":
     import argparse
 
@@ -281,7 +328,15 @@ if __name__ == "__main__":
     parser.add_argument("revision")
     parser.add_argument("expected")
     parser.add_argument("controller", type=Path)
-    parser.add_argument("--stage", type=Path)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--stage", type=Path)
+    mode.add_argument("--verify-inactive", type=Path)
     args = parser.parse_args()
     inputs = (args.folder, args.revision, args.expected, args.controller)
-    print(json.dumps(stage(*inputs, args.stage) if args.stage else setup_plan(*inputs), indent=2))
+    if args.verify_inactive:
+        result = verify_inactive(*inputs, args.verify_inactive)
+    elif args.stage:
+        result = stage(*inputs, args.stage)
+    else:
+        result = setup_plan(*inputs)
+    print(json.dumps(result, indent=2))

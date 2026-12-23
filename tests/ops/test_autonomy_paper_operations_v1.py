@@ -7,17 +7,22 @@ from scripts.ops.autonomy_control_v1 import steuerung as ctl, aufsicht
 from scripts.ops.scheduled_test_slots_v1 import __main__ as receiver, journal
 
 
+# The runner must enforce the real write boundary against a private offline account.
+pytestmark = pytest.mark.usefixtures("n1_path_reservation")
+
+
 def test_paper_only_restart_and_no_missing_plan_fallback(tmp_path, monkeypatch):
     rev = "d" * 40
     root = tmp_path / "receiver"
     root.mkdir()
     monkeypatch.setattr(receiver.manual, "BASE", tmp_path)
     (tmp_path / "autonomy-v1").mkdir()
-    (tmp_path / "autonomy-v1/enabled.json").touch()
 
     def choose():
         return receiver.requested_slots(SimpleNamespace(root=root), SimpleNamespace(sha=rev))
 
+    assert choose() == [1, 2, 3, 4, 5]
+    (tmp_path / "autonomy-v1/enabled.json").touch()
     with pytest.raises(ValueError, match="PLAN_MISSING"):
         choose()
     chosen = [1, 2, 4, 5]
@@ -28,6 +33,11 @@ def test_paper_only_restart_and_no_missing_plan_fallback(tmp_path, monkeypatch):
     item = dict(path=str(tmp_path), paper_only=True)
     data = {"active-slots.json": (root / "active-slots.json").read_bytes()}
     mgr = ctl.Launch()
+    regular = {"active-slots.json": json.dumps(dict(revision=rev, slots=[1, 2, 3, 4, 5]))}
+    mgr.configure(dict(path=str(tmp_path)), regular, rev)
+    assert ctl.labels[3] in mgr.active
+    with pytest.raises(ValueError, match="PAPER_PLAN"):
+        mgr.configure(item, regular, rev)
     mgr.configure(item, data, rev)
     calls = []
     monkeypatch.setattr(ctl, "command", lambda *a: calls.append(str(a)))
@@ -167,7 +177,16 @@ def test_calendar_genuine_identifiers_restart_replacement_and_no_reuse(tmp_path,
 
 
 @pytest.mark.parametrize("automatic", [False, True, "archive", "clock"])
-def test_registered_campaign_cold_reviewer_through_paper(tmp_path, monkeypatch, automatic):
+def test_registered_campaign_cold_reviewer_through_paper(
+    tmp_path, monkeypatch, automatic, n1_path_reservation
+):
+    import os
+    import sys
+
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        monkeypatch.setenv("PT_RUNTIME_MODE", "provisioned")
+        monkeypatch.setenv("PT_PROVISIONED_PYTHON", sys.executable)
+
     from concurrent.futures import ThreadPoolExecutor
     from contextlib import ExitStack
     from threading import Event
@@ -551,6 +570,25 @@ def test_registered_campaign_cold_reviewer_through_paper(tmp_path, monkeypatch, 
             self.steps.append(self.ack["step"])
             return self.ack
 
+    # Series.sample rebuilds every earlier prefix. An independent reviewer can
+    # reopen it at any time. Never truncate even an identical published GET.
+    original_put = fixture.study.put
+    reread = set()
+
+    def publish_capture(path, value):
+        if path.name != "paper-profile.json" and path.parent.parent.name != "public":
+            return original_put(path, value)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        data = json.dumps(value).encode()
+        before = path.stat() if path.exists() else None
+        fixture.peer.publish_bytes(path, data)
+        if before is not None:
+            after = path.stat()
+            assert (after.st_ino, after.st_mtime_ns) == (before.st_ino, before.st_mtime_ns)
+            reread.add(path.name)
+        return fixture.study.sha256(path.read_bytes()).hexdigest()
+
+    monkeypatch.setattr(fixture.study, "put", publish_capture)
     series = Sample(tmp_path, monkeypatch)
     tested_copy = []
     if automatic == "clock":
@@ -608,6 +646,7 @@ def test_registered_campaign_cold_reviewer_through_paper(tmp_path, monkeypatch, 
         try:
             with ExitStack() as stack:
                 fixture.complete(series, monkeypatch, proof)
+                assert {"paper-profile.json", "receipts.json", "mark.json"} <= reread
         finally:
             stop.set()
             for job in jobs:
@@ -649,7 +688,7 @@ def test_registered_campaign_cold_reviewer_through_paper(tmp_path, monkeypatch, 
             path.write_bytes(saved)
         assert series.campaign.snapshot()["head"] == series.adapter.head
         if automatic == "clock":
-            _cold_archive_check(series, packets[0])
+            _cold_archive_check(series, packets[0], n1_path_reservation)
         rows = {path: path.read_bytes() for path in packets}
         for path in packets:
             path.unlink()
@@ -692,7 +731,7 @@ def test_registered_campaign_cold_reviewer_through_paper(tmp_path, monkeypatch, 
         fixture.study.c.review.rule(series.p, series.d, fixture.study.c.registration.time_ns())
 
 
-def _cold_archive_check(series, packet):
+def _cold_archive_check(series, packet, reservation):
     """Cold process, no inherited Python objects, only public fixture keys and paths."""
     from pathlib import Path
     import subprocess
@@ -707,7 +746,16 @@ from src.experiments.double_play_study_trust_v1 import VerifiedDirectory
 from src.experiments.double_play_comparison_lock_v1 import digest
 # Only the synthetic TEST selection has no native N5 equivalent.
 originals.assignment=lambda cfg,s,*a:digest([cfg,s])
-root,owner,receiver,inbox,keys,key,head,missing=sys.argv[1:]
+from src.ops import nonlive_write_paths_v1 as boundary
+root,owner,receiver,inbox,keys,key,head,reservation,missing=sys.argv[1:]
+live = Path(reservation)
+boundary._account_home = lambda: live.parent
+try:
+    boundary.require_nonlive_write_paths_v1(live / "host")
+except ValueError as exc:
+    assert str(exc).startswith("N1_LIVE_WRITE_PATH_OVERLAP:"), exc
+else:
+    raise AssertionError("offline reservation missing in cold reader")
 directory=VerifiedDirectory(Path(owner),Path(receiver),Path(inbox),keys=json.loads(keys),checkpoint=lambda k:None)
 start=time.monotonic()
 try:
@@ -731,6 +779,7 @@ print("cold seconds",time.monotonic()-start)
         json.dumps(d.keys),
         series.key,
         series.adapter.head,
+        str(reservation.resolve()),
     ]
     saved = packet.read_bytes()
     for missing in ("", str(packet), ""):

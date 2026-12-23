@@ -8,6 +8,10 @@ from scripts.ops.autonomy_control_v1 import pruefung
 from tests.ops import test_double_play_study_paper_v1 as fixture
 
 
+# The runner must enforce the real write boundary against a private offline account.
+pytestmark = pytest.mark.usefixtures("n1_path_reservation")
+
+
 @pytest.fixture
 def bound(tmp_path, monkeypatch):
     return _bound(tmp_path, monkeypatch, archive=False)
@@ -393,6 +397,35 @@ def test_paper_setup_is_inert_and_tamper_evident(tmp_path, monkeypatch):
     assert not (dest / "enabled.json").exists()
     with pytest.raises(ValueError, match="SETUP_DESTINATION"):
         betrieb.stage(folder, rev, ctl.fingerprint(items), ctl_dir, dest)
+    monkeypatch.setattr(ctl, "learning", tmp_path / "learn")
+    monkeypatch.setattr(ctl, "directory", ctl.receiver / "autonomy-v1")
+    monkeypatch.setattr(ctl, "head", lambda: rev)
+    for p in (ctl.receiver, ctl.learning):
+        p.mkdir()
+        (p / "PAUSE").touch()
+    args = (folder, rev, ctl.fingerprint(items), ctl_dir, dest)
+    assert betrieb.verify_inactive(*args) == plan
+    for target in (ctl.directory / "enabled.json", ctl.receiver / "receiver/active-slots.json"):
+        target.parent.mkdir()
+        target.touch()
+        with pytest.raises(ValueError, match="SETUP_ACTIVE"):
+            betrieb.verify_inactive(*args)
+        target.unlink()
+    (ctl.learning / "PAUSE").unlink()
+    with pytest.raises(ValueError, match="SETUP_ACTIVE"):
+        betrieb.verify_inactive(*args)
+    (ctl.learning / "PAUSE").touch()
+    monkeypatch.setattr(ctl, "head", lambda: "e" * 40)
+    with pytest.raises(ValueError, match="SETUP_STALE"):
+        betrieb.verify_inactive(*args)
+    monkeypatch.setattr(ctl, "head", lambda: rev)
+    (dest / "unplanned").touch()
+    with pytest.raises(ValueError, match="SETUP_CHANGED"):
+        betrieb.verify_inactive(*args)
+    (dest / "unplanned").unlink()
+    ctl.save(dest / "receiver_host.py", b"changed")
+    with pytest.raises(ValueError, match="SETUP_READBACK"):
+        betrieb.verify_inactive(*args)
     ctl.save(folder / "receiver_host.py", b"changed")
     with pytest.raises(ValueError, match="RELEASE_DIGEST"):
         betrieb.stage(folder, rev, ctl.fingerprint(items), ctl_dir, tmp_path / "other")

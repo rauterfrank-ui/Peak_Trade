@@ -389,6 +389,27 @@ class Prospective(MeasurementInputs, frame.Regular):
         # The next predeclared registration is missed. All scheduled windows,
         # the reviewed first block and the loss must survive an independent reopen.
         self.advance_clock(d.T5 + 8400)
+        from scripts.ops.autonomy_control_v1 import quelle, folge, lieferungen
+
+        if quelle.enabled(self.c):
+            folder = Path(self.cfg["requests"])
+            files = sorted(
+                p
+                for p in folder.glob("*.json")
+                if json.loads(p.read_bytes()).get("body", {}).get("status") == "OBSERVED"
+            )
+            assert len(files) == 7
+            saved = [p.read_bytes() for p in files]
+            for p in files:
+                p.unlink()
+            with pytest.raises(ValueError, match="STUDY_DELIVERY_UNVERIFIED"):
+                self.c.progress()
+            closed = self.c.snapshot()
+            with pytest.raises(ValueError, match="STUDY_DELIVERY_UNVERIFIED"):
+                folge.follow(self.c, closed)
+            assert not list((folder / "followup").glob("*.json"))
+            for path, data in zip(files, saved, strict=True):
+                path.write_bytes(data)
         proof = self.c.progress()
         assert proof["step"] == "STOP" and proof["action"] == "MISSED_REGISTER"
         packet = proof["acceptance"]
@@ -426,7 +447,55 @@ class Prospective(MeasurementInputs, frame.Regular):
                 hidden.rename(source)
         assert again.progress()["acceptance"] == packet
         print("Independent source withdrawal checked", sorted(self.inputs))
-        from scripts.ops.autonomy_control_v1 import lieferungen, folge
+        if quelle.enabled(again):
+            assert packet["body"]["schema"] == "study.acceptance.v2"
+            receipts = packet["body"]["supplier_receipts"]
+            assert len(receipts) == 31 and not any(receipts[1:])
+            assert [item["kind"] for item in receipts[0]] == [
+                "basis",
+                "decision",
+                "start",
+                "target",
+                "protection",
+                "basis",
+                "phase",
+            ]
+            assert {item["receipt"] for item in receipts[0]} == {
+                digest(json.loads(raw)["body"]) for raw in saved
+            }
+            for path in files:
+                path.unlink()
+            with pytest.raises(ValueError, match="STUDY_DELIVERY_UNVERIFIED"):
+                lieferungen.reconcile(again, proof, proof["deliveries"])
+            failed = subprocess.run(
+                d.workers.command("reopen_acceptance()"),
+                input=json.dumps(payload),
+                text=True,
+                capture_output=True,
+                timeout=60,
+            )
+            assert failed.returncode != 0 and "STUDY_DELIVERY_UNVERIFIED" in failed.stderr
+            for path, data in zip(files, saved[1:] + saved[:1], strict=True):
+                path.write_bytes(data)
+            with pytest.raises(ValueError, match="STUDY_DELIVERY_UNVERIFIED"):
+                again.progress()
+            for path, data in zip(files, saved, strict=True):
+                path.write_bytes(data)
+            body = json.loads(saved[0])["body"]
+            for change in (
+                dict(head=digest("wrong-head")),
+                dict(source=digest("wrong-source")),
+                dict(limit_ns=body["limit_ns"] + 1),
+                dict(at_ns=body["limit_ns"]),
+            ):
+                files[0].write_bytes(quelle.encode(self.external(dict(body, **change))))
+                with pytest.raises(ValueError, match="STUDY_DELIVERY_UNVERIFIED"):
+                    quelle.receipts(again, proof["head"], [dict(status="REVIEWED")])
+            files[0].write_bytes(saved[0])
+            assert again.progress()["acceptance"] == packet
+        else:
+            assert packet["body"]["schema"] == "study.acceptance.v1"
+            assert "supplier_receipts" not in packet["body"]
 
         assert packet["body"]["demand"] == digest(folge.demand(proof["research"]))
         address = proof["deliveries"]["address"]
