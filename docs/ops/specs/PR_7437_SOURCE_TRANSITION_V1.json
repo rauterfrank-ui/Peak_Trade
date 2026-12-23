@@ -1,20 +1,12 @@
 {
   "schema": "peaktrade.exact_source_transition.v1",
-  "pull_request": 7776,
-  "candidate_source_commit": "355e0627a1f9478fb793a3463355993edd732e0f",
+  "pull_request": 7778,
+  "candidate_source_commit": "028abf9c19963a97c4dda0ac2211e9f827da3228",
   "runtime_authorization_effect": "NONE",
-  "operating_delta_sha256": "b258434b1165dd178bffc6c790eb079b35c1176a693590268d487c10e796d346",
+  "operating_delta_sha256": "501e338dc30ee6ebed7faef7f1d356f21139e72dbfc9b9a20d00e766a548c3c5",
   "operating_paths": [
     "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
-    "scripts/ops/scheduled_test_slots_v1/__main__.py",
-    "scripts/ops/scheduled_test_slots_v1/host.py",
-    "scripts/ops/scheduled_test_slots_v1/journal.py",
-    "src/experiments/double_play_study_control_v1.py",
-    "src/experiments/double_play_study_frame_v4.py",
-    "src/experiments/double_play_study_originals_v2.py",
-    "src/experiments/double_play_study_paper_v1.py",
-    "src/experiments/double_play_study_provenance_v3.py",
-    "src/experiments/double_play_study_timing_v1.py"
+    "src/experiments/double_play_study_originals_v2.py"
   ],
   "n1_delta_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "n1_paths": []
