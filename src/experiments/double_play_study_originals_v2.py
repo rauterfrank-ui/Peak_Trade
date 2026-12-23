@@ -13,6 +13,7 @@ from src.experiments import double_play_study_provenance_v3 as provenance
 from src.ops import ranked_slot_run_source_v1 as ranked
 
 from . import double_play_study_frame_v4 as frames
+from . import double_play_study_timing_v1 as timing
 
 VERSION = "study.originals.v2"
 
@@ -25,6 +26,9 @@ def check(ok, code):
 def limits(p):
     policy = p.get("originals")
     paper = {"paper"} if frames.active(p) else set()
+    if isinstance(policy, dict) and "timing" in policy:
+        timing.contract(p)
+        paper.add("timing")
     extra = {"shadow_bytes", "finish_ns"} if provenance.active(p) else set()
     check(
         isinstance(policy, dict)
@@ -56,6 +60,7 @@ def limits(p):
 def successor(old, new):
     if "originals" in old:
         limits(new)
+        check("timing" not in old["originals"] or "timing" in new["originals"], "DOWNGRADE")
         check(not frames.active(old) or frames.active(new), "DOWNGRADE")
         check(not provenance.active(old) or provenance.active(new), "DOWNGRADE")
 

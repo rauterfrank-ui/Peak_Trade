@@ -1,0 +1,613 @@
+"""Prospective study contract. Isolated stores, artificial clocks, no external session."""
+
+import json
+from pathlib import Path
+import plistlib
+from types import SimpleNamespace
+import pytest
+
+from scripts.ops.autonomy_control_v1 import (
+    deckung,
+    empfang,
+    forschungszeit as clock,
+    pruefung,
+    ressourcen,
+    steuerung as ctl,
+    studien,
+    termine,
+)
+from scripts.ops.scheduled_test_slots_v1 import host, manual
+from src.experiments import double_play_study_timing_v1 as timing
+from src.experiments.double_play_comparison_lock_v1 import digest
+from tests.ops import test_double_play_study_frame_v4 as frame
+from tests.ops import test_double_play_study_delivery_v3 as d
+from tests.ops import test_slot5_paper_preparation_v1 as setup
+from tests.ops.test_double_play_study_delivery_v3 import (  # noqa: F401
+    approved,
+    env,
+    job,
+    local,
+    matching_contract_grid,
+    policy,
+    poll,
+    queued_job,
+)
+
+pytestmark = pytest.mark.usefixtures("n1_path_reservation", "matching_contract_grid")
+NS = d.NS
+
+
+def observations():
+    def trace(n):
+        rows = {
+            key: dict(zip(labels, range(1, 1 + n * len(labels), n), strict=True))
+            for key, labels in timing.PHASES.items()
+        }
+        rows["capture"] = {"started": rows["dispatch"]["started"], "observed": 1 + 4 * n}
+        return rows
+
+    return dict(cold=trace(10000000), concurrent=trace(20000000))
+
+
+def contract(evidence):
+    return dict(
+        schema=timing.VERSION,
+        guard_ns=NS // 10,
+        dispatch=2 * NS,
+        capture=NS,
+        first_capture_ns=10 * NS,
+        shadow_finish=15 * NS,
+        shadow_commit=5 * NS,
+        evidence=evidence,
+    )
+
+
+class Prospective(frame.Regular):
+    via_host = True
+
+    def configure_originals(self, spec):
+        super().configure_originals(spec)
+        key = timing.publish(
+            self.d,
+            revision=self.profile["repository_sha"],
+            timeout=15,
+            shadow_bytes=self.p["originals"]["shadow_bytes"],
+            samples=observations(),
+            source=digest("Synthetic load only"),
+            sign=self.sign("assessor"),
+        )
+        self.p["originals"].update(timing=contract(key), finish_ns=20 * NS)
+
+    def install(self, c, q, mp, local, advance):
+        self.queue, self.mp, self.local, self.advance_clock = q, mp, local, advance
+        self.runs = []
+        self.bridges = []
+        self.cfg["timeout"] = 15
+        root = q.root.parent
+        for name in ("checkpoints", "budget"):
+            (root / name).mkdir(mode=0o700)
+        ops = dict(
+            signal="study_clock_v1",
+            max_age_s=3600,
+            delivery_s=1,
+            preparation_s=1,
+            checkpoint_age_s=20000,
+            renew_before_s=10,
+            budget=str(root / "budget"),
+        )
+        self.cfg.update(
+            operations=ops,
+            root=str(c.root),
+            owner=str(c.directory.owner),
+            inbox=str(c.directory.inbox),
+            checkpoints=str(root / "checkpoints"),
+            authority="NONE",
+            measurement_from_ns=1,
+            keys=self.d.keys,
+            program=c.key,
+        )
+        ops["bytes_per_block"] = dict.fromkeys(ressourcen.folders(c), 65536)
+        mp.setattr(ressourcen.store, "_load", lambda: [0, 0, 0])
+        mp.setattr(ressourcen.store, "_memory_pressure", lambda: "NORMAL")
+        for attr, path in dict(
+            receiver=root,
+            learning=root / "unused",
+            directory=root / "gate",
+            agents=root / "adapters",
+        ).items():
+            mp.setattr(ctl, attr, path)
+        mp.setattr(manual, "BASE", root)
+        mp.setenv("PEAK_TRADE_PAPER_ONLY", "1")
+        rev = c.cfg["revision"]
+        (Path(c.cfg["requests"]) / "renewal").mkdir()
+        packet = self.d.wrap(
+            "checkpoints",
+            c.key,
+            dict(
+                study=c.key,
+                digest=self.latest,
+                at_ns=(d.T4 - 8) * NS,
+                expires_ns=(d.T5 + 8500) * NS,
+            ),
+            self.sign("assessor"),
+        )
+        ctl.dump(Path(c.cfg["checkpoints"]) / (c.key + ".json"), packet)
+        config = root / "local.json"
+        ctl.dump(config, c.cfg)
+        folder = root / "isolated"
+        for f0 in (ctl.directory, ctl.agents, folder):
+            f0.mkdir(mode=0o700)
+        for name in ctl.names:
+            ctl.save(folder / name, b"non executable test fixture")
+        ctl.save(
+            folder / "receiver_host.py",
+            b"return receiver.poll(journal, REV, workers=inputs)\n            receiver.study_wait(journal, REV, inputs)\n",
+        )
+        ctl.dump(folder / "active-slots.json", dict(revision=rev, slots=[1, 2, 4, 5]))
+        adapter = plistlib.dumps(
+            dict(
+                WorkingDirectory=str(host.REPO),
+                ProgramArguments=[str(host.REPO / "scripts/pt"), "-B"],
+                EnvironmentVariables=dict(PEAK_TRADE_PAPER_ONLY="1"),
+            )
+        )
+        ctl.save(folder / (ctl.labels[0] + ".plist"), adapter)
+        for name, path in ctl.files().items():
+            assert path.resolve().is_relative_to(root)
+            ctl.save(path, ctl.private(folder / name))
+        binding = dict(path=str(config), digest=ctl.sha(config.read_bytes()))
+        item = dict(
+            path=str(folder),
+            digest=ctl.fingerprint(ctl.payload(folder)),
+            paper_only=True,
+            study=binding,
+            study_clock="study_clock_v1",
+        )
+        ctl.dump(
+            ctl.directory / "enabled.json",
+            dict(
+                scope="LOCAL_SCHEDULED_TEST_SERVICES_V1", expires=d.T5 + 9000, releases={rev: item}
+            ),
+        )
+        mp.setattr(local.clock, "time_ns", lambda: round(local.clock.time() * NS), raising=False)
+        for mod in (ctl, clock, empfang):
+            mp.setattr(mod, "time", local.clock)
+        advance(d.T4 - 6)
+        self.c = studien.enrollment(q, rev)
+        assert self.c.cfg == self.cfg
+        self.c.admit_new()
+        assert not deckung.inspect(self.c, (d.T4 - 6) * NS)
+
+    def progress(self, step):
+        self.ack = self.c.progress(recovery=True, polling=True)
+        self.head = self.ack["head"]
+        assert self.ack["step"] == step, self.ack["action"]
+        if step == "SHADOW_OUTCOME":
+            witness = self.review()
+            assert witness["at_ns"] < self.ack["witness_before_ns"]
+
+    def start_slot(self, slot, shadow):
+        q, advance = self.queue, self.advance_clock
+        advance(d.T4 if slot == 4 else d.T5 - 4)
+        revision = self.cfg["revision"]
+        assert empfang.delay(self.c, self.c.snapshot(), self.local.clock.time_ns()) == 0
+        held = []
+
+        def enqueue(queue, run, unused):
+            assert queue is q and run.research and not held
+            held.append(run)
+
+        empfang.turn(q, revision, SimpleNamespace(schedule=enqueue), self.c, self.c.snapshot())
+        (run,) = held
+        self.runs.append(run)
+        assert q.plan(run)["requested"] == [slot]
+        assert clock.issue(q, self.c, self.c.snapshot(), revision) == run
+        assert d.journal.DURATION == 7200
+        with self.mp.context() as patch:
+            if slot == 4:
+                ranks = self.shadow_ranks
+                patch.setattr(host, "_forecast", lambda *a: dict(status="UNAVAILABLE"))
+                patch.setattr(host, "_observe_preflight", lambda *a: {"offline": True})
+            else:
+                folder = q.root.parent / "paper-rank"
+                folder.mkdir()
+                ranks = d.schedule.approved.__wrapped__(SimpleNamespace(folder=folder))
+                environment = SimpleNamespace(
+                    j=q,
+                    run=run,
+                    clock=self.local.clock,
+                    clean=SimpleNamespace(git_sha=run.sha, working_tree_status="CLEAN"),
+                )
+                self.local = setup.preparation_inputs(environment, ranks, patch)
+                self.local.mode = "fresh"
+                patch.setattr(d.owner.ws, "RECEIVER", q.root)
+            self.config = host.selection(run, slot, ranks.sources(q))
+            saved = pruefung.Bridge.request
+
+            def answer(bridge, kind, head, value):
+                address = saved(bridge, kind, head, value)
+                if kind == "selection":
+                    if slot == 5:
+                        advance(d.T5 - 1)
+                        assert self.produce() == "WAIT_ORIGINAL"
+                        advance(d.T5)
+                    assert self.produce() == "PUBLISHED"
+                    assert isinstance(self.review(), dict)
+                    if slot == 5:
+                        advance(d.T5 + 1)
+                return address
+
+            patch.setattr(pruefung.Bridge, "request", answer)
+            if slot == 5:
+                from scripts.ops.scheduled_test_slots_v1 import __main__ as poller
+
+                original_source = poller.dispatch_source
+
+                def boundary(queue, job, rev):
+                    approval = original_source(queue, job, rev)
+                    assert approval["body"]["latest_ns"] == (d.T5 + 9) * NS
+                    for delta in (1, NS, 9 * NS, 9 * NS + 1):
+                        instant = d.T5 * NS + delta
+                        with patch.context() as probe:
+                            probe.setattr(
+                                clock,
+                                "time",
+                                SimpleNamespace(time_ns=lambda: instant, time=lambda: instant / NS),
+                            )
+                            if delta > 9 * NS:
+                                with pytest.raises(ValueError, match="TICK_EXPIRED"):
+                                    original_source(queue, job, rev)
+                            else:
+                                assert (
+                                    original_source(queue, job, rev)["body"]["checked_ns"]
+                                    == instant
+                                )
+                    return approval
+
+                patch.setattr(poller, "dispatch_source", boundary)
+            original = studien.dispatch
+
+            def dispatch(observer, root, start):
+                if slot == 5:
+                    self.observer, self.bridge = observer
+                return original(observer, root, start)
+
+            patch.setattr(studien, "dispatch", dispatch)
+
+            def starter(lane, cmd, lock):
+                assert slot == lane
+                if cmd[0] == "prepare":
+                    assert slot == 5 and self.local.prepare() == 0
+                    advance(d.T5 - 2)
+                    return
+                self.ack = self.c.snapshot()
+                self.head = self.ack["head"]
+                assert q.job(run, slot)["state"] == "STARTING"
+                self.bridges.append(slot)
+                if slot == 4:
+                    shadow(run, self.config)
+                else:
+                    try:
+                        self.observe_frame(
+                            self.local, self.local.root, None, None, patch, self.bridge, None
+                        )
+                    except Exception as exc:
+                        pytest.fail(f"Paper writer failed: {exc!r}")
+
+            patch.setattr(host, "call_starter", starter)
+            advance(d.T4 + 1 if slot == 4 else d.T5 - 2)
+            result = host.drive(q, run, slot, ranks)
+            assert result == "RETURNED", (result, q.job(run, slot)["reason"])
+            job = q.job(run, slot)
+            binding = json.loads(job["binding"])
+            receipt = binding["study_start"]["body"]
+            assert receipt["session"] == run.session(slot)
+            if slot == 5:
+                assert receipt["checked_ns"] == (d.T5 + 1) * NS
+            assert host.drive(q, run, slot, ranks) == "RETURNED"
+            print("Host", slot, job["reason"], receipt["checked_ns"], receipt["latest_ns"])
+
+    def finish_host(self):
+        assert self.bridges == [4, 5]
+        for folder in ("receiver", "control"):
+            state = d.owner.read(
+                self.queue.root.parent / folder / self.runs[1].session(5) / "slot5-ddo/status.json"
+            )
+            assert state["status"] == "DDO_VERIFIED" and state["packets"] > 0, state
+            print("DDO", folder, state["status"], state["packets"])
+        assert self.observer.done and self.observer.ack["step"] == "REGISTER"
+        assert self.c.snapshot()["head"] == self.observer.head
+        with self.queue.transaction() as db:
+            assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+            assert db.execute("SELECT COUNT(*) FROM research_ticks_v1").fetchone()[0] == 2
+            for slot, run in zip((4, 5), self.runs, strict=True):
+                tick = clock.verify(db, run, [slot])
+                assert tick["timing"]["schema"] == timing.VERSION
+        # The next predeclared registration is missed. All scheduled windows,
+        # the reviewed first block and the loss must survive an independent reopen.
+        self.advance_clock(d.T5 + 8400)
+        proof = self.c.progress()
+        assert proof["step"] == "STOP" and proof["action"] == "MISSED_REGISTER"
+        packet = proof["acceptance"]
+        assert packet["body"]["reviewed"] == [0] and len(packet["body"]["gaps"]) == 30
+        assert packet["body"]["gaps"][0]["reason"] == "MISSED_REGISTER"
+        again = studien.Campaign(self.cfg, self.queue.root)
+        assert again.progress()["acceptance"] == packet
+        import subprocess
+
+        payload = dict(d.workers.request(self), deliveries=proof["deliveries"])
+        reopened = subprocess.check_output(
+            d.workers.command("reopen_acceptance()"),
+            input=json.dumps(payload),
+            text=True,
+            timeout=60,
+        )
+        assert reopened.splitlines()[-1] == packet["sha256"]
+        from scripts.ops.autonomy_control_v1 import lieferungen, folge
+
+        assert packet["body"]["demand"] == digest(folge.demand(proof["research"]))
+        address = proof["deliveries"]["address"]
+        path = Path(self.cfg["requests"]) / (address + ".json")
+        backup = path.read_bytes()
+        path.write_bytes(b"{}")
+        with pytest.raises(ValueError, match="STUDY_PROTOCOL_COPY"):
+            lieferungen.reconcile(again, proof, proof["deliveries"])
+        path.write_bytes(backup)
+        with self.queue.transaction() as db:
+            db.execute(
+                "UPDATE jobs SET reason='TAMPERED' WHERE run=? AND slot=5", (self.runs[1].id,)
+            )
+        with pytest.raises(ValueError, match="STUDY_PROTOCOL_LEDGER"):
+            lieferungen.reconcile(again, proof, proof["deliveries"])
+        print("Closed pair", packet["body"]["disposition"], len(packet["body"]["gaps"]))
+
+
+@pytest.fixture(autouse=True)
+def bind_revision(request, monkeypatch):
+    if request.node.name.startswith("test_prospective_pair_through_host"):
+        import subprocess
+        from tests.ops import test_checked_lane_selection_publication_v1 as publication
+
+        # The real DDO recorder independently reads HEAD. Build the synthetic
+        # ranking for this same revision instead of the archive fixture's SHA.
+        revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+        monkeypatch.setattr(d.schedule, "REV", revision)
+        monkeypatch.setattr(d.schedule.fixtures, "REPO_SHA", revision)
+        monkeypatch.setattr(publication, "REPO_SHA", revision)
+
+
+def test_prospective_pair_through_host(tmp_path, monkeypatch, poll, local):
+    d.run_delivery(tmp_path, monkeypatch, poll, local, "regular", Prospective)
+
+
+def timed_plan():
+    p, ops = frame.finish_plan()
+    p["originals"].update(timing=contract(digest("assessment")), finish_ns=15 * NS)
+    p["request"]["windows"][0]["end_ns"] += 15 * NS
+    return p, ops
+
+
+@pytest.mark.parametrize("delta", [-2 * NS, -1, 0, 1, 7 * NS, 70 * NS])
+def test_one_limit_for_new_and_followup_calendars(delta):
+    from scripts.ops.autonomy_control_v1 import folge
+
+    p, ops = timed_plan()
+    r = p["request"]
+    w = r["windows"][0]
+    b = p["calendar"][0]
+    w["end_ns"] += delta
+    offer = dict(
+        template=dict(p, calendar=[], request=dict(r, windows=[])), pairs=[dict(block=b, window=w)]
+    )
+    for config in (ops, None):
+        assert termine.select(offer, 1, config, timeout=2) == (p if delta >= 0 else None)
+    if delta < 0:
+        with pytest.raises(ValueError, match="TIMING_WINDOW"):
+            termine.calendar(p, ops, timeout=2)
+        with pytest.raises(ValueError, match="TIMING_WINDOW"):
+            folge.feasible(p, timeout=2)
+        return
+    row = termine.calendar(p, ops, timeout=2)[1]
+    assert row["selection_by_ns"] == 12898 * NS
+    assert row["start_by_ns"] == 12898 * NS + min(9 * NS, 2 * NS + delta)
+    assert row["prepare_by_ns"] == 12838 * NS
+
+
+@pytest.mark.parametrize(
+    "field,bad",
+    [
+        ("guard_ns", 0),
+        ("dispatch", False),
+        ("capture", -1),
+        ("first_capture_ns", 3 * NS - 1),
+        ("first_capture_ns", 102 * NS),
+        ("schema", "future"),
+        ("shadow_commit", 0),
+        ("shadow_finish", 15 * NS + 1),
+        ("evidence", ""),
+        ("unknown", 1),
+    ],
+)
+def test_bad_budgets_are_not_grace_periods(field, bad):
+    p, ops = timed_plan()
+    p["originals"]["timing"][field] = bad
+    with pytest.raises(ValueError, match="TIMING_"):
+        termine.calendar(p, ops, timeout=2)
+
+
+def test_no_legacy_retiming_or_daily_clock_upgrade():
+    p, ops = timed_plan()
+    daily = dict(ops, signal="github")
+    with pytest.raises(ValueError, match="TIMING_SIGNAL"):
+        termine.calendar(p, daily, timeout=2)
+    p["originals"].pop("timing")
+    old = termine.calendar(p, ops, timeout=2)[1]
+    assert "timing" not in old and old["start_by_ns"] == 12898 * NS
+    with pytest.raises(ValueError, match="TIMING_REQUIRED"):
+        timing.assessment(None, p, "a" * 40, NS)
+
+
+@pytest.mark.parametrize(
+    "failure", ["lost", "late", "reversed", "incomplete", "clock", "cold", "missing"]
+)
+def test_shadow_budget_covers_complete_measured_chain(failure):
+    trials = observations()
+    assert timing.spans(trials)["shadow_finish"] == 80000000
+    row = trials["concurrent"]["shadow_finish"]
+    if failure == "lost":
+        del row["received"]
+    if failure == "incomplete":
+        row["reviewed"] = None
+    if failure == "reversed":
+        row["received"] = 1
+    if failure == "clock":
+        trials["cold"]["capture"]["started"] = 2
+    if failure == "cold":
+        del trials["cold"]
+    if failure == "missing":
+        del trials["concurrent"]["shadow_commit"]
+    if failure == "late":
+        row["reviewed"] = 15 * NS + 1
+    data = dict(
+        schema=timing.VERSION,
+        revision="r",
+        trust="test",
+        timeout_ns=NS,
+        shadow_bytes=123,
+        samples=trials,
+        source=digest("source"),
+        known_ns=20 * NS,
+        authority="NONE",
+    )
+    directory = SimpleNamespace(identity="test", get=lambda *args, **kwargs: data)
+    p, ops = timed_plan()
+    p["request"]["issued_ns"] = 21 * NS
+    p["originals"].update(shadow_bytes=123, timing=contract(digest(data)), packet_bytes=100000)
+    with pytest.raises(ValueError, match="TIMING_"):
+        timing.assessment(directory, p, "r", NS)
+
+
+def test_wake_for_mark_and_before_strict_witness_cutoff():
+    p, ops = timed_plan()
+    c = SimpleNamespace(
+        cfg=dict(operations=ops),
+        schedule=termine.calendar(p, ops, timeout=2),
+        directory=SimpleNamespace(get=lambda *a, **kw: None),
+    )
+    ack = dict(
+        step="PAPER_BIND", task=dict(slot=5, block=0, end_ns=p["request"]["windows"][0]["end_ns"])
+    )
+    first = c.schedule[1]["first_ns"]
+    assert empfang.delay(c, ack, first - 22 * NS) == 22
+    assert empfang.delay(c, ack, first - 1) == 1 / NS
+    assert empfang.delay(c, ack, first + 120 * NS) == 0
+    assert empfang.delay(c, ack, first + 120 * NS + 1) == 60
+    ack.update(step="SHADOW_COMMIT", head=digest(0))
+    ack["task"]["slot"] = 4
+    assert empfang.delay(c, ack, first) < 1
+    ack.update(step="SHADOW_OUTCOME", witness_before_ns=first + NS)
+    assert empfang.delay(c, ack, first) < 1
+
+
+def test_new_adapter_only_replaces_exact_idle_wait():
+    from scripts.ops.autonomy_control_v1.paket import study_wait_adapter
+
+    run = b"return receiver.poll(journal, REV, workers=inputs)\n"
+    pause = b"            time.sleep(60)\n"
+    result = study_wait_adapter(run + pause, ctl.check)
+    assert study_wait_adapter(result, ctl.check) == result
+    assert result == run + b"            receiver.study_wait(journal, REV, inputs)\n"
+    for wrong in (pause, run, run + pause * 2, result + pause):
+        with pytest.raises(ValueError, match="PAPER_ADAPTER_WAIT"):
+            study_wait_adapter(wrong, ctl.check)
+
+
+def test_idle_loop_wakes_for_mark_and_mail(monkeypatch, tmp_path):
+    from contextlib import nullcontext
+
+    p, ops = timed_plan()
+    c = SimpleNamespace(
+        cfg=dict(operations=ops),
+        p=p,
+        schedule=termine.calendar(p, ops, timeout=2),
+        directory=SimpleNamespace(inbox=tmp_path, owner=tmp_path),
+    )
+    row = c.schedule[0]
+    now = [0.0]
+    start = row["first_ns"] - 4 * NS
+
+    def sleep(seconds):
+        assert seconds > 0
+        now[0] = round((now[0] + seconds) * NS) / NS
+
+    monkeypatch.setattr(
+        empfang,
+        "time",
+        SimpleNamespace(
+            sleep=sleep, monotonic=lambda: now[0], time_ns=lambda: start + round(now[0] * NS)
+        ),
+    )
+    monkeypatch.setattr(studien, "enrollment", lambda *a: c)
+    monkeypatch.setattr(manual, "BASE", tmp_path)
+    monkeypatch.setattr(ctl, "work_section", lambda *a, **kw: nullcontext())
+
+    def message(seconds):
+        sleep(min(0.01, seconds))
+
+    monkeypatch.setattr(empfang, "mailbox_wait", lambda *a: nullcontext(message))
+    steps = iter(["SHADOW_BIND", "SHADOW_COMMIT", "PAPER_EVENT"])
+    state = [next(steps)]
+    c.snapshot = lambda: dict(step=state[0], task=dict(block=0, slot=4, end_ns=start + 8000 * NS))
+    calls = []
+
+    def record(*args):
+        calls.append((state[0], now[0]))
+        state[0] = next(steps)
+
+    monkeypatch.setattr(empfang, "turn", record)
+    with host.BackgroundSlots() as pool:
+        empfang.wait(SimpleNamespace(root=tmp_path / "receiver"), "rev", pool)
+    assert calls[0] == ("SHADOW_BIND", 4)
+    assert calls[1][0] == "SHADOW_COMMIT" and 4 < calls[1][1] < 4.1
+    assert now == [60]
+
+
+@pytest.mark.parametrize("state", ["QUEUED", "PREPARING", "STARTING", "UNCERTAIN", "RETURNED"])
+def test_elapsed_work_never_relaunches_a_starter(tmp_path, state):
+    import fcntl
+
+    run = d.journal.Run(d.journal.RESEARCH_BASE + 1, "a" * 40, 100, 1)
+    events = []
+    queue = SimpleNamespace(
+        root=tmp_path,
+        job=lambda *a: {"state": state},
+        change=lambda *a, **kw: events.append((a, kw)),
+    )
+    with (tmp_path / "slot-5.lock").open("ab") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        host.expire_preparation(queue, run, 5)
+        assert not events
+    host.expire_preparation(queue, run, 5)
+    assert events == (
+        [((run, 5, state, "EXPIRED"), dict(reason="STUDY_START_EXPIRED"))]
+        if state in ("QUEUED", "PREPARING")
+        else []
+    )
+
+
+@pytest.mark.parametrize("point", [-1, 0, 1])
+def test_last_instant_before_commit_and_starter(monkeypatch, point):
+    run = d.journal.Run(d.journal.RESEARCH_BASE + 1, "a" * 40, 100, 1)
+    monkeypatch.setattr(ctl, "paused", lambda: False)
+    monkeypatch.setattr(d.journal, "time", SimpleNamespace(time_ns=lambda: 101 * NS + point))
+    permit = d.sealed(
+        dict(session=run.session(5), checked_ns=100 * NS, latest_ns=101 * NS, authority="NONE")
+    )
+    if point == 1:
+        with pytest.raises(ValueError, match="STUDY_START_EXPIRED"):
+            d.journal.check_study_start(run, 5, permit)
+    else:
+        d.journal.check_study_start(run, 5, permit)
+    monkeypatch.setattr(ctl, "paused", lambda: True)
+    with pytest.raises(ValueError, match="STUDY_START_EXPIRED"):
+        d.journal.check_study_start(run, 5, permit)

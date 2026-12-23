@@ -5,6 +5,8 @@ from src.experiments import double_play_study_provenance_v3 as provenance
 from src.experiments.double_play_study_control_v1 import effect
 from src.experiments.double_play_study_frame_v4 import finish_reserve
 
+from src.experiments import double_play_study_timing_v1 as timing
+
 NS = 10**9
 DAY = 86400 * NS
 UTC = (16 * 3600 + 23 * 60) * NS
@@ -22,11 +24,13 @@ def paper_bounds(program, block, window, duration, *, timeout=None):
     due, end = effect.ns(block["funding_due"]), effect.ns(block["end"])
     require(start < due < end < stop, "STUDY_FUNDING")
     lower = max(start, end - duration)
-    upper = min(stop - duration - finish_reserve(program, 5, timeout), due - 1)
+    reserve = finish_reserve(program, 5, timeout)
+    upper = min(stop - duration - reserve, due - 1)
     if provenance.active(program):
         # A V3 selection may be prepared early, but dispatch must wait for binding.
         registered = provenance.registered_start_ns(program, block)
         require(lower <= registered <= upper, "STUDY_FUNDING")
+        timing.paper_limit(program, block, window, duration, reserve, registered)
         upper = registered
     return lower, upper
 
@@ -42,6 +46,8 @@ def calendar(program, ops, *, timeout=None):
     # The independent receiver polls the real clock. Each future window
     # supplies an anchor, never evidence of delivery or of an observation.
     continuous = local(ops)
+    budget = timing.contract(program)
+    require(not budget or continuous, "STUDY_TIMING_SIGNAL")
     period = ops["max_age_s"] * NS if continuous else DAY
     r = program["request"]
     earliest = r["issued_ns"]
@@ -51,14 +57,32 @@ def calendar(program, ops, *, timeout=None):
         for slot, window in ((4, b["shadow"]), (5, w)):
             start, stop = window["start_ns"], window["end_ns"]
             require(earliest + gap < start < stop < r["expiry_ns"], "STUDY_ORDER")
+            extra = {}
             if slot == 5:
                 lower, upper = paper_bounds(program, b, w, DURATION * NS, timeout=timeout)
                 if provenance.active(program):
                     # The host deadline is exclusive, including while awaiting binding.
-                    lower = max(lower, upper - ops["max_age_s"] * NS + 1)
+                    margin = budget["dispatch"] if budget else 0
+                    lower = max(lower, upper + margin - ops["max_age_s"] * NS + 1)
+                    if budget:
+                        extra["selection_by_ns"] = upper
+                        extra["timing"] = timing.VERSION
+                        extra["dispatch_ns"] = margin
+                        limit = timing.paper_limit(
+                            program,
+                            b,
+                            w,
+                            DURATION * NS,
+                            finish_reserve(program, slot, timeout),
+                            upper,
+                        )
             else:
                 lower = start
-                upper = stop - DURATION * NS - program.get("originals", {}).get("finish_ns", 0)
+                upper = stop - DURATION * NS - finish_reserve(program, slot, timeout)
+                if budget:
+                    extra.update(timing=timing.VERSION, dispatch_ns=budget["dispatch"])
+                    limit = upper
+                    upper -= budget["dispatch"]
             mark = UTC + ((lower - UTC + DAY - 1) // DAY) * DAY
             if continuous:
                 mark = ((lower + NS - 1) // NS) * NS
@@ -71,7 +95,8 @@ def calendar(program, ops, *, timeout=None):
                     first_ns=mark,
                     last_ns=mark + ((latest - mark) // period) * period,
                     prepare_by_ns=upper - prep * NS,
-                    start_by_ns=upper,
+                    start_by_ns=limit if budget else upper,
+                    **extra,
                 )
             )
             earliest = stop
@@ -84,7 +109,13 @@ def check_run(c, task, run, now, deadline):
     row = c.schedule[task["block"] * 2 + task["slot"] - 4]
     require(deadline == run.created + ops["max_age_s"], "STUDY_HOST_AGE")
     require(local(ops) == run.research, "STUDY_SIGNAL_SOURCE")
-    # Original admission, including deadline and funding, is still checked by the host.
+    # The registered selection and the later start both have to fit the same run.
+    if "timing" in row:
+        if (
+            max(now + ops["preparation_s"] * NS, row.get("selection_by_ns", 0)) + row["dispatch_ns"]
+            >= deadline * NS
+        ):
+            return False
     return (
         row["first_ns"] <= run.created * NS <= now <= row["prepare_by_ns"]
         and now + ops["preparation_s"] * NS < deadline * NS
@@ -145,7 +176,13 @@ def select(offer, needed, ops, *, timeout=None, now_ns=None, parent_end_ns=0, pa
 
                 feasible(only, timeout=timeout)
         except ValueError as exc:
-            if str(exc) not in ("STUDY_NO_DELIVERY", "STUDY_WINDOW_SHORT", "STUDY_FUNDING"):
+            if str(exc) not in (
+                "STUDY_NO_DELIVERY",
+                "STUDY_WINDOW_SHORT",
+                "STUDY_FUNDING",
+                "STUDY_TIMING_WINDOW",
+                "STUDY_TIMING_FUNDING",
+            ):
                 raise
             continue
         template["calendar"].append(block)

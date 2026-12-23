@@ -18,6 +18,18 @@ def paper_adapter(source, check):
     return source.replace(old, new)
 
 
+def study_wait_adapter(source, check):
+    """Change only the known idle wait of a newly built Paper receiver."""
+    before = b"            time.sleep(60)\n"
+    after = b"            receiver.study_wait(journal, REV, inputs)\n"
+    check(
+        source.count(before) + source.count(after) == 1
+        and source.count(b"receiver.poll(journal, REV, workers=inputs)") == 1,
+        "PAPER_ADAPTER_WAIT",
+    )
+    return source.replace(before, after)
+
+
 def build(source, target, root, module, *, paper_only=False):
     data = module["payload"](source)
     sha = module["sha"]
@@ -38,7 +50,9 @@ def build(source, target, root, module, *, paper_only=False):
     if paper_only:
         from scripts.ops.scheduled_test_slots_v1.journal import assignments
 
-        data["receiver_host.py"] = paper_adapter(data["receiver_host.py"], check)
+        data["receiver_host.py"] = study_wait_adapter(
+            paper_adapter(data["receiver_host.py"], check), check
+        )
         data["active-slots.json"] = json.dumps(
             dict(revision=revision, assignments=assignments([1, 2, 4, 5])), sort_keys=True
         ).encode()

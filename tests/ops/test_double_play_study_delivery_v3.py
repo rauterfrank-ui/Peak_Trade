@@ -170,7 +170,7 @@ T4 = T5 - 7600
 PAPER_SECONDS = 7196
 
 
-def ranked_shadow(q, run):
+def ranked_shadow(q, run, *, return_host=False):
     # Independent earlier N5 epoch. Rotate the universe order before ranking.
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(schedule, "NOW", run.created)
@@ -186,10 +186,11 @@ def ranked_shadow(q, run):
         folder = q.root.parent / "shadow-rank"
         folder.mkdir()
         ranks = schedule.approved.__wrapped__(SimpleNamespace(folder=folder))
-    return host.selection(run, 4, ranks.sources(q))
+    return ranks if return_host else host.selection(run, 4, ranks.sources(q))
 
 
 class Delivery(signed.SignedSeries):
+    via_host = False
     regular_writer = False
 
     def configure_originals(self, spec):
@@ -293,11 +294,12 @@ def run_delivery(tmp_path, monkeypatch, poll, local, case, scenario):
     profile = owner.read(x / "paper-profile.json")
     assert x.resolve().is_relative_to(tmp_path.resolve())
     old = x.parent.rename(tmp_path.resolve() / "fixture")
-    q = journal.Journal(x.parent)
+    q = journal.Journal(tmp_path.resolve() / "receiver" if scenario.via_host else x.parent)
     local.clock.now = T4 - 30
     q.initialize(3600)
     run = journal.Run(123, schedule.REV, T4, 1)
-    cfg = ranked_shadow(q, run)
+    ranks = ranked_shadow(q, run, return_host=True)
+    cfg = host.selection(run, 4, ranks.sources(q))
     assert cfg["native_instrument_id"] == profile["contract"]["symbol"]
     root = tmp_path.resolve() / "study"
     root.mkdir()
@@ -315,6 +317,7 @@ def run_delivery(tmp_path, monkeypatch, poll, local, case, scenario):
             checkpoint=lambda _: d.latest,
         )
         d.a.receiver = q.root
+        d.shadow_ranks = ranks
         d.case = case
         exercise(d, q, root, run, cfg, profile, monkeypatch, local, market, x, folder, old)
 
@@ -333,7 +336,8 @@ def exercise(d, q, root, run, cfg, profile, monkeypatch, local, market, x, folde
     schedule_rows = termine.calendar(
         d.p, dict(signal="study_clock_v1", max_age_s=3600, delivery_s=1, preparation_s=1), timeout=2
     )
-    assert len(schedule_rows) == 62 and schedule_rows[1]["start_by_ns"] == T5 * NS
+    assert len(schedule_rows) == 62
+    assert schedule_rows[1]["selection_by_ns" if d.via_host else "start_by_ns"] == T5 * NS
     sim.clock[0] = 300
     assert d.tick()["step"] == "SHADOW_BIND"
 
@@ -372,6 +376,9 @@ def exercise(d, q, root, run, cfg, profile, monkeypatch, local, market, x, folde
     def clock(t):
         local.clock.now = sim.clock[0] = t
 
+    if d.via_host:
+        d.install(campaign, q, monkeypatch, local, clock)
+
     def missing():
         head = d.head
         assert d.produce() == "WAIT_ORIGINAL"
@@ -391,7 +398,17 @@ def exercise(d, q, root, run, cfg, profile, monkeypatch, local, market, x, folde
             published.unlink()
             assert d.review() == receipt and published.read_bytes() == raw
         assert receipt == d.review()
-        if step == "SHADOW_OUTCOME" and d.case == "complete":
+        if step == "SHADOW_OUTCOME" and d.case in ("receiver_boundary", "receiver_sleep"):
+            campaign.advance = lambda expected: studien.Campaign.advance(campaign, expected)
+            clock(T4 + (22 if d.case == "receiver_boundary" else 60))
+            stopped = studien.Campaign.progress(campaign, recovery=True, polling=True)
+            assert stopped["step"] == "STOP" and stopped["action"] == "INVALID_SHADOW_SIGNAL_WINDOW"
+            assert campaign.snapshot()["head"] == stopped["head"]
+            assert d.d.get("witnesses", stopped["head"], optional=True) is None
+            return
+        if d.via_host:
+            d.progress(step)
+        elif step == "SHADOW_OUTCOME" and d.case == "complete":
             workers.crash_commit(d)
             assert d.ack["step"] == step
         elif step == "SHADOW_OUTCOME" and d.case in ("cutoff", "late"):
@@ -460,6 +477,8 @@ def exercise(d, q, root, run, cfg, profile, monkeypatch, local, market, x, folde
                     ),
                 )
         saved = v.supply(d.d, d.p, task, "basis", None, basis, d.sign("assessor"))
+        if d.via_host:
+            return d.start_slot(slot, shadow)
         clock(t + 1)
         ack = campaign.snapshot()
         held = studien.Campaign.choose(campaign, ack, job, (t + 1) * NS, t + 3600)
@@ -486,87 +505,99 @@ def exercise(d, q, root, run, cfg, profile, monkeypatch, local, market, x, folde
             binding.update(scope=host.SCOPE, profile_digest=owner.ws.canonical_digest_v1(config))
         q.change(job, slot, "PREPARING", "STARTING", binding=binding)
 
-    bind(run, 4, cfg)
-    session = run.session(4)
-    t = T4
-    writer = session_bundle(q, cfg, t + 3)
+    def shadow(bound, config):
+        session = bound.session(4)
+        t = T4
+        writer = session_bundle(q, config, t + 3)
 
-    def wait_shadow():
-        bridge.request("shadow", d.head, dict(task=d.ack["task"], head=d.head, session=session))
-        missing()
+        def wait_shadow():
+            bridge.request("shadow", d.head, dict(task=d.ack["task"], head=d.head, session=session))
+            missing()
 
-    clock(t + 4)
-    wait_shadow()
-    ref, origin = capture(writer, cfg, t + 20)
-    clock(t + 21)
+        clock(t + 4)
+        wait_shadow()
+        ref, origin = capture(writer, config, t + 20)
+        clock(t + 21)
 
-    def supply(kind, value):
-        return v.supply(d.d, d.p, d.ack["task"], kind, session, value, d.sign("assessor"))
+        def supply(kind, value):
+            return v.supply(d.d, d.p, d.ack["task"], kind, session, value, d.sign("assessor"))
 
-    obs = source.exit_observation(session, d.symbol, ref, origin, t, "USDT")
-    guard = dict(
-        active=True,
-        answer="STOP",
-        key=digest([v.fetch(d.d, d.p, d.ack["task"], "basis")["order"]["sha256"], session, ref]),
-        source="guard",
-        known=(t + 19) * NS,
-        expires=(t + 21) * NS,
-    )
-    obs = sealed(
-        dict(
-            obs["body"],
-            response=guard,
-            forecast=dict(
-                obs["body"]["forecast"], training_known_at=5 if d.case == "training" else 4
+        obs = source.exit_observation(session, d.symbol, ref, origin, t, "USDT")
+        guard = dict(
+            active=True,
+            answer="STOP",
+            key=digest(
+                [v.fetch(d.d, d.p, d.ack["task"], "basis")["order"]["sha256"], session, ref]
+            ),
+            source="guard",
+            known=(t + 19) * NS,
+            expires=(t + 21) * NS,
+        )
+        obs = sealed(
+            dict(
+                obs["body"],
+                response=guard,
+                forecast=dict(
+                    obs["body"]["forecast"], training_known_at=5 if d.case == "training" else 4
+                ),
+            )
+        )
+        supply("decision", dict(observation=obs, known_ns=(t + 21) * NS))
+        if d.case == "complete":
+            rollover(d, q, session)
+        if d.case == "training":
+            advance("STOP")
+            assert d.ack["action"] == "INVALID_I12_TRAINING"
+            return
+        supply(
+            "protection",
+            dict(
+                known_ns=(t + 20) * NS,
+                decision=ref,
+                reference=dict(
+                    key=guard["key"],
+                    known=(t + 20) * NS,
+                    expires=(t + 21) * NS,
+                    source="independent",
+                    independent=True,
+                    danger=True,
+                ),
             ),
         )
-    )
-    supply("decision", dict(observation=obs, known_ns=(t + 21) * NS))
-    if d.case == "complete":
-        rollover(d, q, session)
-    if d.case == "training":
-        advance("STOP")
-        assert d.ack["action"] == "INVALID_I12_TRAINING"
-        return
-    supply(
-        "protection",
-        dict(
-            known_ns=(t + 20) * NS,
-            decision=ref,
-            reference=dict(
-                key=guard["key"],
-                known=(t + 20) * NS,
-                expires=(t + 21) * NS,
-                source="independent",
-                independent=True,
-                danger=True,
-            ),
-        ),
-    )
-    advance("SHADOW_OUTCOME")
-    if d.case in ("cutoff", "late"):
-        return
-    assert d.ack["witness_before_ns"] == (t + 22) * NS
-    wait_shadow()
-    clock(t + 23)
-    supply("start", source.mark((t + 22) * NS, "100", d.symbol))
-    clock(t + 83)
-    supply("target", source.mark((t + 82) * NS, "99", d.symbol))
-    clock(t + 7204)
-    missing()
-    count = fill_window(writer, session, t)
-    close(writer, ref, count)
-    if d.case in ("complete", "pressure"):
-        clock(t + 7392)
+        advance("SHADOW_OUTCOME")
+        if d.case in ("cutoff", "late", "receiver_boundary", "receiver_sleep"):
+            return
+        assert d.ack["witness_before_ns"] == (t + 22) * NS
+        wait_shadow()
+        clock(t + 23)
+        supply("start", source.mark((t + 22) * NS, "100", d.symbol))
+        clock(t + 83)
+        supply("target", source.mark((t + 82) * NS, "99", d.symbol))
+        clock(t + 7204)
         missing()
-        assert not v.finished(q.root / session, 10**7, (t + 7393) * NS - 1)
-        assert v.finished(q.root / session, 10**7, (t + 7393) * NS)
-    clock(t + 7398)
-    advance("PAPER_BIND")
-    result = d.ack["context"]["shadow"]["body"]
-    assert result["status"] == "MEASURED" and result["authority"] == "NONE"
+        count = fill_window(writer, session, t)
+        close(writer, ref, count)
+        if d.case in ("complete", "pressure"):
+            clock(t + 7392)
+            missing()
+            assert not v.finished(q.root / session, 10**7, (t + 7393) * NS - 1)
+            assert v.finished(q.root / session, 10**7, (t + 7393) * NS)
+        clock(t + 7398)
+        advance("PAPER_BIND")
+        result = d.ack["context"]["shadow"]["body"]
+        assert result["status"] == "MEASURED" and result["authority"] == "NONE"
+        return writer
+
+    bind(run, 4, cfg)
+    if not d.via_host:
+        writer = shadow(run, cfg)
+        if writer is None:
+            return
     job5 = journal.Run(124, run.sha, T5 - 2, 1)
     bind(job5, 5, profile["ranked_config"])
+    if d.via_host:
+        d.finish_host()
+        return
     assert d.ack["context"]["selection"]["body"]["session"] == x.name
     if d.regular_writer:
         # Only the prepared assignment. No market, clock, booking or result from setup.

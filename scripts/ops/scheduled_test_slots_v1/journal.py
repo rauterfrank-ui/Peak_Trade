@@ -540,6 +540,18 @@ class Journal:
             if new == old and job["reason"] == reason:
                 return
             now = time.time()
+            if run.research and new == "STARTING" and binding:
+                from scripts.ops.autonomy_control_v1.forschungszeit import verify
+
+                tick = verify(db, run, [slot])
+                if "timing" in tick:
+                    from src.experiments.double_play_comparison_lock_v1 import digest
+
+                    permit = binding.get("study_start")
+                    require(
+                        permit and permit["body"]["tick"] == digest(tick), "STUDY_START_RECEIPT"
+                    )
+                    check_study_start(run, slot, permit)
             db.execute(
                 """UPDATE jobs SET state=?,reason=?,updated=?,binding=coalesce(?,binding)
                           WHERE run=? AND slot=?""",
@@ -617,3 +629,19 @@ class Journal:
                             next_check=recovery_check(job["slot"], job["state"], cause),
                         )
             return sorted(jobs, key=lambda job: (job["run"], job["slot"]))
+
+
+def check_study_start(run, slot, permit):
+    from src.experiments.double_play_comparison_lock_v1 import read
+    from scripts.ops.autonomy_control_v1 import steuerung
+
+    value = read(permit, permit["sha256"])
+    require(
+        run.research
+        and slot in (4, 5)
+        and value["authority"] == "NONE"
+        and value["session"] == run.session(slot)
+        and not steuerung.paused()
+        and value["checked_ns"] <= time.time_ns() <= value["latest_ns"],
+        "STUDY_START_EXPIRED",
+    )

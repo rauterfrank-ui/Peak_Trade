@@ -31,20 +31,18 @@ def active(p):
     return isinstance(p.get("originals"), dict) and p["originals"].get("schema") == VERSION
 
 
+def transport_ns(timeout):
+    check(type(timeout) in (int, float) and 0 < timeout <= TIMEOUT_MAX, "FINISH_BUDGET")
+    return ceil(Q(str(timeout)) * NS)
+
+
 def finish_reserve(program, slot, timeout):
     """Leave room for the entire V4 END exchange without extending either deadline."""
     policy = program.get("originals", {})
     reserve = policy.get("finish_ns", 0)
-    if slot == 5 and active(program):
-        check(
-            type(reserve) is int
-            and reserve > 0
-            and type(timeout) in (int, float)
-            and 0 < timeout <= TIMEOUT_MAX,
-            "FINISH_BUDGET",
-        )
-        # The configuration is in decimal seconds. Never round a fractional ns down.
-        return max(reserve, ceil(Q(str(timeout)) * NS))
+    if active(program) and (slot == 5 or "timing" in policy):
+        check(stamp(reserve), "FINISH_BUDGET")
+        return max(reserve, transport_ns(timeout))
     return reserve
 
 
@@ -655,6 +653,19 @@ def derive(d, p, task, ctx, head, now, *, snapshot=None, replay=None):
         and (not prefix or ns(prefix[-1]["at"]) <= observed),
         "EVENT_SEQUENCE",
     )
+    if kind == "OPEN" and "timing" in p["originals"]:
+        from . import double_play_study_timing_v1 as timing
+
+        start = provenance.registered_start_ns(p, p["calendar"][task["block"]])
+        first = start + timing.contract(p)["first_capture_ns"]
+        check(
+            start <= observed <= first
+            and all(
+                start <= int(snap["raw"][key][0]["ts"]) * 10**6 <= observed
+                for key in ("book", "mark")
+            ),
+            "FIRST_CAPTURE",
+        )
     action = _decision(root, ref, claim, seen, end, limit, observed)
     load_receipt = _loaded if replay is None else replay.loaded
     loaded = load_receipt(root, p, ctx["selection"], basis, observed)

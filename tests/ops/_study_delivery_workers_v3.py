@@ -80,6 +80,8 @@ def serve(role):
         data = json.loads(line)
         c = campaign(data)
         bridge = pruefung.Bridge(c)
+        if "timing" in c.p.get("originals", {}):
+            bridge.pulse(role, sign)
         assert c.directory.keys[role] == bytes(key.verify_key).hex()
         if "clock_file" in data:
             # Switch these same isolated key holders to the regular loops.
@@ -100,7 +102,14 @@ def serve(role):
                     return self.wait(0)
 
             print(json.dumps(dict(answer="READY")), flush=True)
-            if role == "reviewer":
+            if "timing" in c.p.get("originals", {}):
+                from scripts.ops.autonomy_control_v1 import betrieb
+
+                def permitted(*scope):
+                    return scope == (role, c.key, c.cfg["revision"])
+
+                assert betrieb.supervise_role(c, role, sign, permitted, Stop()) == "STOPPED"
+            elif role == "reviewer":
                 pruefung.serve(c, sign, Stop())
             else:
                 pruefung.serve_producer(c, None, sign, Stop())
@@ -314,3 +323,17 @@ def crash_preparation(q, job, task, cfg, key, basis, now):
             "SELECT selected FROM study_preparation_v3 WHERE run=?", (job.id,)
         ).fetchall()
         assert [row[0] for row in rows] == [now]
+
+
+def reopen_acceptance():
+    """A new interpreter only receives public role keys, paths and simulated time."""
+    from scripts.ops.autonomy_control_v1 import studien, lieferungen
+    from scripts.ops.scheduled_test_slots_v1 import manual
+
+    data = json.load(sys.stdin)
+    manual.BASE = Path(data["receiver"]).parent
+    c = campaign(data)
+    fresh = studien.Campaign(c.cfg, c.directory.receiver)
+    ack = fresh.snapshot()
+    proof = lieferungen.reconcile(fresh, ack, data["deliveries"])
+    print(proof["sha256"])

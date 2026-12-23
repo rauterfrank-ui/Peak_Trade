@@ -497,6 +497,21 @@ def _preparation_paths(root, slot, recovering):
     require(not any(p.exists() or p.is_symlink() for p in paths), "SESSION_ALREADY_PRESENT")
 
 
+def expire_preparation(journal, run, slot):
+    """Only retire pre-dispatch work. An active worker or unknown effect owns its lane."""
+    require(run.research and slot in (4, 5), "STUDY_SCOPE")
+    lane = journal.root / f"slot-{slot}.lock"
+    require_nonlive_write_paths_v1(lane)
+    with lane.open("ab") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        state = journal.job(run, slot)["state"]
+        if state in ("QUEUED", "PREPARING"):
+            journal.change(run, slot, state, "EXPIRED", reason="STUDY_START_EXPIRED")
+
+
 def drive(
     journal: Journal,
     run: Run,
@@ -690,7 +705,11 @@ def drive(
                 if run.research:
                     from .__main__ import dispatch_source
 
-                    require(dispatch_source(journal, run, run.sha), "STUDY_CLOCK_RELEASE")
+                    approval = dispatch_source(journal, run, run.sha)
+                    require(approval, "STUDY_CLOCK_RELEASE")
+                    if isinstance(approval, dict):
+                        recheck_after_selection()
+                        extra["study_start"] = approval
                 now = time.time()
                 require(run.created <= now < deadline, "TEST_START_WINDOW_ENDED")
             except SystemExit:
@@ -722,7 +741,15 @@ def drive(
                 ),
             )
         try:
-            studien.dispatch(observer, root, lambda: call_starter(slot, command, lock))
+
+            def start():
+                if run.research and "study_start" in extra:
+                    from .journal import check_study_start
+
+                    check_study_start(run, slot, extra["study_start"])
+                return call_starter(slot, command, lock)
+
+            studien.dispatch(observer, root, start)
             result = read_completion(slot, root, cfg, run.sha, digest, now)
         except SystemExit:
             journal.change(run, slot, "STARTING", "UNCERTAIN", reason="SCHEDULER_HOLD")

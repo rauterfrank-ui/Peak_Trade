@@ -98,7 +98,7 @@ class Autonomous(delivery.Delivery):
     def observe_frame(self, local, x, folder, market, monkeypatch, bridge, writer):
         frames = delivery.originals.frames
         ctl = delivery.ctl
-        now = [delivery.T5 * delivery.NS]
+        now = [(delivery.T5 + int(self.via_host)) * delivery.NS]
         for mod in (ctl.study, ctl.study.lock, ctl.study.shadow, ctl.registration):
             monkeypatch.setattr(mod, "time_ns", lambda: now[0])
         # Match the injected wall clock used by independent worker processes.
@@ -118,6 +118,8 @@ class Autonomous(delivery.Delivery):
             if kind in ("frame", "producer"):
                 if self.case not in ("regular", "funding_exit"):
                     assert self.produce() == "PUBLISHED"
+                    if self.case == "compact":
+                        self.check_answer(bridge, kind, head, value, address)
                 if self.case == "timeout" and kind == "frame":
                     now[0] += 2 * delivery.NS
                 if kind == "frame" and value["kind"] == "EXIT" and value["decision"] == "EXIT":
@@ -125,6 +127,8 @@ class Autonomous(delivery.Delivery):
 
             else:
                 if kind == "VERIFY" and obs.ack["step"] == "REVIEW":
+                    if self.case == "compact":
+                        assert self.review() == "WAIT_PHASE"
                     self.issue(
                         "phases",
                         head,
@@ -174,8 +178,12 @@ class Autonomous(delivery.Delivery):
             return address
 
         bridge.request = deliver
-        obs = paper.PaperSession(
-            self.root, self.head, self.key, self.d, bridge.frame, bridge.exchange()
+        obs = (
+            self.observer
+            if self.via_host
+            else paper.PaperSession(
+                self.root, self.head, self.key, self.d, bridge.frame, bridge.exchange()
+            )
         )
         frames.load(self.d, self.p, self.ack["task"], self.ack["context"], create=True)
         self.check_model()
@@ -446,6 +454,26 @@ class Autonomous(delivery.Delivery):
                     file.write_bytes(saved)
                 assert delivery.originals.audit(db, self.p, self.d) == original
 
+    def check_answer(self, bridge, kind, head, value, address):
+        ack = bridge.c.snapshot()
+        assert ack["head"] == head
+        assert self.d.get("inbox", head, optional=True) is None
+        file = bridge.folder / kind / (address + ".json")
+        deadline = file.stat().st_mtime_ns + int(bridge.timeout * delivery.NS)
+        if kind == "frame":
+            folder, key, tag = self.d.owner / "frames", delivery.digest(value), "FRAME"
+        else:
+            folder, key, tag = bridge.folder / "signatures", address, "SIGNATURE"
+        reply = folder / (key + ".json")
+        assert reply.is_file()
+        assert not bridge.overdue(ack, deadline)
+        assert bridge.overdue(ack, deadline + 1) == {"STUDY_" + tag + "_NOT_CONSUMED"}
+        saved = reply.rename(reply.with_suffix(".offline"))
+        assert "STUDY_" + tag + "_MISSING" in bridge.overdue(ack, deadline + 1)
+        reply.write_bytes(b"{}")
+        assert "STUDY_" + kind.upper() + "_UNVERIFIED" in bridge.overdue(ack, deadline + 1)
+        saved.replace(reply)
+
     def check_model(self):
         frames = delivery.originals.frames
         ctl = delivery.ctl
@@ -489,6 +517,7 @@ class Autonomous(delivery.Delivery):
                 frames.prepare(copy, batch["episodes"], b["spec"], batch["prior"], delay_ms=1500)
         legacy = deepcopy(p)
         legacy["originals"].pop("paper")
+        legacy["originals"].pop("timing", None)
         legacy["originals"]["schema"] = delivery.v.VERSION
         ctl.originals.successor(legacy, p)
         with pytest.raises(ValueError, match="DOWNGRADE"):
@@ -571,7 +600,17 @@ def next_reversal(x, ref, point, snap):
 
 @pytest.mark.parametrize(
     "storage",
-    ["compact", "pressure", "missing_history", "dense", "interrupted", "late_end", "late_start"],
+    [
+        "compact",
+        "pressure",
+        "missing_history",
+        "dense",
+        "interrupted",
+        "late_end",
+        "late_start",
+        "receiver_boundary",
+        "receiver_sleep",
+    ],
 )
 def test_autonomous_paper_delivery(tmp_path, monkeypatch, poll, local, storage):
     delivery.run_delivery(tmp_path, monkeypatch, poll, local, storage, Autonomous)
@@ -937,7 +976,7 @@ class Regular(Autonomous):
                 sockets.append(s)
                 return s
 
-            local.clock.now = delivery.T5
+            local.clock.now = delivery.T5 + int(self.via_host)
             ids = iter(UUID(int=i) for i in range(1, 9))
             market = Market()
             with monkeypatch.context() as patch:

@@ -55,6 +55,9 @@ def proposal(c):
             # Six external notices and staging, one host preparation per slot.
             extra["receiver"] += bounds["shadow_bytes"] + 2 * size
             extra["owner"] += 8 * size
+        if "timing" in bounds:
+            extra["owner"] += size
+            extra["requests"] += size
         if "paper" in bounds:
             # Separate load, decision cursors, settlement receipts and staging.
             extra["receiver"] += (2 * n + 2) * size

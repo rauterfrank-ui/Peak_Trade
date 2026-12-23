@@ -45,7 +45,11 @@ def feasible(draft, *, timeout=None):
     from src.experiments import double_play_study_provenance_v3 as provenance
 
     duration = DURATION * 10**9
-    reserve = draft["originals"]["finish_ns"] if provenance.active(draft) else 0
+    from src.experiments import double_play_study_timing_v1 as timing
+    from src.experiments.double_play_study_frame_v4 import finish_reserve
+
+    budget = timing.contract(draft)
+    reserve = finish_reserve(draft, 4, timeout) if provenance.active(draft) else 0
     for item, w in zip(draft["calendar"], draft["request"]["windows"], strict=True):
         require(
             all(
@@ -54,6 +58,12 @@ def feasible(draft, *, timeout=None):
             ),
             "STUDY_WINDOW_SHORT",
         )
+        if budget:
+            shadow = item["shadow"]
+            require(
+                shadow["end_ns"] - shadow["start_ns"] >= duration + reserve + budget["dispatch"],
+                "STUDY_WINDOW_SHORT",
+            )
         lower, upper = paper_bounds(draft, item, w, duration, timeout=timeout)
         require(lower <= upper, "STUDY_FUNDING")
 
@@ -125,6 +135,8 @@ def follow(campaign, ack):
         from scripts.ops.autonomy_control_v1 import lieferungen
 
         request["deliveries"] = lieferungen.close(campaign, dict(ack, research=report))
+        if "timing" in campaign.p.get("originals", {}):
+            lieferungen.reconcile(campaign, dict(ack, research=report), request["deliveries"])
     holds = research.evidence.holds(report["body"])
     if holds:
         Bridge(campaign).request(
@@ -216,6 +228,13 @@ def follow(campaign, ack):
         from scripts.ops.autonomy_control_v1.termine import calendar
 
         calendar(draft, campaign.cfg["operations"], timeout=campaign.cfg.get("timeout"))
+        if "timing" in campaign.p.get("originals", {}):
+            study.originals.timing.assessment(
+                campaign.directory,
+                draft,
+                campaign.cfg["revision"],
+                study.originals.frames.transport_ns(campaign.cfg["timeout"]),
+            )
     data = loop.study_prepare_followup(
         draft,
         previous=previous,
@@ -329,6 +348,10 @@ def restore(campaign):
             ),
             "STUDY_PARENT",
         )
+        if "timing" in campaign.p.get("originals", {}):
+            from scripts.ops.autonomy_control_v1 import lieferungen
+
+            lieferungen.reconcile(campaign, prior)
         parent = research.parent(campaign.p, prior["head"], report)
         child = packet["child"]
         require(

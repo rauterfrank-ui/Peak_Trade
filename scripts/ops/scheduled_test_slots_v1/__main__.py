@@ -120,6 +120,20 @@ def poll(journal, revision, host=None, workers=None):
             revision,
             safe=lambda: all(f.done() for f in pool.active.values()),
         ):
+            # Do not enter a blocking workflow scan in the middle of a short
+            # local delivery or witness deadline. The local turn has its own gates.
+            if os.environ.get("PEAK_TRADE_PAPER_ONLY") == "1":
+                from scripts.ops.autonomy_control_v1 import empfang, studien
+
+                current = studien.enrollment(journal, revision)
+                if current is not None and "timing" in current.p.get("originals", {}):
+                    ack = current.snapshot()
+                    if empfang.urgent(current, ack, time.time_ns()):
+                        if not ack["step"].endswith("_BIND") or not empfang.delay(
+                            current, ack, time.time_ns()
+                        ):
+                            empfang.turn(journal, revision, workers, current, ack)
+                        return {}
             try:
                 with replay_point("preflight"):
                     response = _deliveries(revision)
@@ -358,6 +372,12 @@ def _apply_poll(journal, revision, host, workers, response, *, continuation=None
     return result
 
 
+def study_wait(journal, revision, workers):
+    from scripts.ops.autonomy_control_v1.empfang import wait
+
+    wait(journal, revision, workers)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, required=True)
@@ -454,7 +474,7 @@ def main(argv=None):
                     print(json.dumps(poll(journal, revision, host, workers)), flush=True)
             except Exception as exc:
                 print(json.dumps({"poll_error": reason(exc)}), flush=True)
-            time.sleep(60)
+            study_wait(journal, revision, workers)
 
 
 if __name__ == "__main__":

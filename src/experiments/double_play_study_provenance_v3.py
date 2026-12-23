@@ -209,7 +209,7 @@ def point(basis, native, created):
     return pred
 
 
-def remember(journal, run, task, config, study, basis, now):
+def remember(journal, run, task, config, study, basis, now, *, select_by=None):
     """One durable host receipt per actual reservation. Never retime a retry."""
     slot = task["slot"]
     with journal.transaction() as db:
@@ -230,6 +230,7 @@ def remember(journal, run, task, config, study, basis, now):
         if row:
             check(tuple(row) == expected, "RETRY")
         else:
+            check(select_by is None or now <= select_by, "SELECTION_EXPIRED")
             db.execute(
                 "INSERT INTO study_preparation_v3 VALUES(?,?,?,?,?,?,?)",
                 (run.id, *expected[:3], now, *expected[3:]),
@@ -280,7 +281,49 @@ def host(d, p, task, revision, basis):
         check(plan and slot in plan["requested"], "PLAN")
         created = run.created * NS
         if run.research:
-            created = forschungszeit.verify(db, run, plan["requested"])["at_ns"]
+            tick = forschungszeit.verify(db, run, plan["requested"])
+            created = tick["at_ns"]
+        if "timing" in p["originals"]:
+            from . import double_play_study_timing_v1 as timing
+
+            check(run.research and "timing" in tick, "TIME_BINDING")
+            bounds = tick["timing"]
+            timing.assessment(d, p, revision, bounds["transport_ns"])
+            policy = p["originals"]
+            reserve = max(policy["finish_ns"], bounds["transport_ns"])
+            duration = journal.DURATION * NS
+            if slot == 5:
+                block = p["calendar"][task["block"]]
+                start = registered_start_ns(p, block)
+                latest = timing.paper_limit(p, block, task["window"], duration, reserve, start)
+            else:
+                start = None
+                latest = min(task["end_ns"] - duration - reserve, timing.shadow_limit(p, basis))
+            latest = min(latest, (run.created + journal.RECEIVER_MAX_AGE_S) * NS - 1)
+            check(
+                bounds["schema"] == timing.VERSION
+                and bounds["selection_by_ns"] == start
+                and bounds["latest_ns"] == latest,
+                "TIME_BOUND",
+            )
+            if not task["step"].endswith("_BIND"):
+                permit = job["study_start"]
+                proof = read(permit, permit["sha256"])
+                check(
+                    proof["study"] == digest(p)
+                    and proof["schema"] == timing.VERSION
+                    and proof["tick"] == digest(tick)
+                    and proof["session"] == row["session"]
+                    and proof["authority"] == "NONE"
+                    and pin(proof["head"])
+                    and pin(proof["selection"])
+                    and (start or row["selected"])
+                    <= proof["checked_ns"]
+                    <= signal.ns(job["dispatch_at"])
+                    <= proof["latest_ns"]
+                    <= latest,
+                    "START_RECEIPT",
+                )
         check(
             stamp(created)
             and stamp(row["selected"])
@@ -832,6 +875,14 @@ def derive(d, p, task, ctx, revision, known, *, replay=None):
             and profile["slot4_position_binding"]["session_id"] == session,
             "START",
         )
+        if "timing" in p["originals"]:
+            permit = job["study_start"]
+            check(
+                start <= permit["body"]["latest_ns"]
+                and permit["body"]["selection"] == ctx["selection"]["sha256"],
+                "SHADOW_START",
+            )
+            anchors.append(permit)
         anchors.extend([profile, started, job["dispatch_at"], manifest])
         if step == "SHADOW_COMMIT":
             source = fetch(d, p, task, "decision", session)
@@ -909,4 +960,8 @@ def paper_start(d, p, task, row, assignment):
         == assignment,
         "PAPER_START",
     )
+    if "timing" in p["originals"]:
+        permit = job["study_start"]
+        check(started <= permit["body"]["latest_ns"], "PAPER_START")
+        return digest([window, profile, job["dispatch_at"], permit])
     return digest([window, profile, job["dispatch_at"]])

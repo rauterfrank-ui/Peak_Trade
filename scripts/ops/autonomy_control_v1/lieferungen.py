@@ -191,7 +191,17 @@ def close(c, ack):
             "SELECT packet FROM study_deliveries_v1 WHERE study=?", (c.key,)
         ).fetchone()
         if not saved:
-            packet = sealed(dict(scope, slots=_collect(db, c, table)))
+            slots = _collect(db, c, table)
+            if "timing" in c.p.get("originals", {}):
+                require(
+                    all(
+                        attempt["state"] not in ("STARTING", "UNCERTAIN", "PREPARING", "QUEUED")
+                        for entry in slots
+                        for attempt in entry["attempts"]
+                    ),
+                    "STUDY_PROTOCOL_UNRESOLVED",
+                )
+            packet = sealed(dict(scope, slots=slots))
             db.execute("INSERT INTO study_deliveries_v1 VALUES(?,?)", (c.key, encode(packet)))
         else:
             packet = json.loads(saved[0])
@@ -202,3 +212,117 @@ def close(c, ack):
         peer.publish(folder, address, packet)
     require(json.loads(raw(target)) == packet, "STUDY_DELIVERY_READBACK")
     return dict(address=address, sha256=packet["sha256"])
+
+
+def prospect(c, *, create=False):
+    """Immutable experiment record. No release, authority or synthetic coverage."""
+    from src.experiments.double_play_study_frame_v4 import transport_ns
+    from src.experiments.double_play_study_timing_v1 import assessment
+    from scripts.ops.autonomy_control_v1 import ressourcen
+
+    require(digest(c.p) == c.key, "STUDY_PROTOCOL_PROGRAM")
+    bounds = assessment(c.directory, c.p, c.cfg["revision"], transport_ns(c.cfg["timeout"]))
+    record = sealed(
+        dict(
+            schema="study.protocol.v1",
+            study=c.key,
+            manifest=digest(c.cfg),
+            trust=c.directory.identity,
+            revision=c.cfg["revision"],
+            role_keys=c.directory.keys,
+            calendar=c.schedule,
+            observed_ns=bounds,
+            limits=c.p["originals"]["timing"],
+            budget=digest(ressourcen.proposal(c)[2]),
+            rule=c.p["rule"],
+            source=c.p["source"],
+            authority="NONE",
+        )
+    )
+    folder = Path(c.cfg["requests"])
+    address = digest(["study.protocol.v1", c.key])
+    if create:
+        peer.publish(folder, address, record)
+    require(json.loads(raw(folder / (address + ".json"))) == record, "STUDY_PROTOCOL_CHANGED")
+    return record["sha256"]
+
+
+def reconcile(c, ack, deliveries=None):
+    """Rebuild the slot ledger and follow-up inputs from independently opened stores."""
+    from scripts.ops.autonomy_control_v1 import folge
+    from scripts.ops.scheduled_test_slots_v1 import manual
+    from src.experiments.double_play_economic_loop_v1 import study_research
+
+    protocol = prospect(c)
+    report = study_research(
+        root=c.root, expected=ack["head"], trusted_program=c.key, directory=c.directory
+    )
+    require(report == ack["research"] and ack["task"] is None, "STUDY_PROTOCOL_HEAD")
+    demand = folge.demand(report)
+    table = demand["coverage"]
+    queue = Journal(c.directory.receiver)
+    with manual._reader(queue) as db:
+        saved = db.execute(
+            "SELECT packet FROM study_deliveries_v1 WHERE study=?", (c.key,)
+        ).fetchone()
+        require(saved, "STUDY_PROTOCOL_LEDGER")
+        slots = _collect(db, c, table)
+        scope = dict(
+            schema=VERSION,
+            study=c.key,
+            head=ack["head"],
+            report=report["sha256"],
+            coverage=demand["coverage_digest"],
+            revision=c.cfg["revision"],
+            authority="NONE",
+        )
+        packet = sealed(dict(scope, slots=slots))
+        expected = dict(address=digest(scope), sha256=packet["sha256"])
+        require(
+            json.loads(saved[0]) == packet and (deliveries is None or deliveries == expected),
+            "STUDY_PROTOCOL_LEDGER",
+        )
+    deliveries = expected
+    folder = Path(c.cfg["requests"])
+    require(
+        json.loads(raw(folder / (deliveries["address"] + ".json"))) == packet, "STUDY_PROTOCOL_COPY"
+    )
+    reviewed = []
+    gaps = []
+    for i, window in enumerate(table["windows"]):
+        pair = slots[2 * i : 2 * i + 2]
+        if window["status"] == "REVIEWED":
+            require(
+                all(
+                    item["delivery"] == "RECORDED"
+                    and item["attempts"][-1]["state"] in ("RETURNED", "RECONCILED")
+                    for item in pair
+                ),
+                "STUDY_PROTOCOL_PAIR",
+            )
+            require(
+                pair[1]["attempts"][-1]["session"] == window["session"], "STUDY_PROTOCOL_SESSION"
+            )
+            reviewed.append(i)
+        else:
+            gaps.append(dict(block=i, status=window["status"], reason=window.get("reason")))
+    return sealed(
+        dict(
+            schema="study.acceptance.v1",
+            study=c.key,
+            head=ack["head"],
+            protocol=protocol,
+            deliveries=deliveries,
+            demand=digest(demand),
+            reviewed=reviewed,
+            gaps=gaps,
+            coverage=demand["coverage_digest"],
+            holds=demand["holds"],
+            requirements=demand["requirements"],
+            adverse=demand["adverse"],
+            unobserved=demand["unobserved"],
+            disposition=report["body"]["disposition"],
+            external_acceptance="UNVERIFIED",
+            authority="NONE",
+        )
+    )
