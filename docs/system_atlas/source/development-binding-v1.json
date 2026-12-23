@@ -2474,7 +2474,12 @@
     {
       "path": "scripts/ops/autonomy_control_v1/README.md",
       "before_sha256": null,
-      "sha256": "c0427ad35db454d4fac5f6a1a2dd564f3f22a7a8a6c39edc99d9145c0973bf2d"
+      "sha256": "47eea9e73e9b17df5a38c08242fcbaf21cb0174e4bc07ba415a5148421fa2e5a"
+    },
+    {
+      "path": "scripts/ops/autonomy_control_v1/abnahme.py",
+      "before_sha256": null,
+      "sha256": "ef95cc7c2d29c47f766324e1375a16c0c18352b51946a448ccfe98cf5c70cbd9"
     },
     {
       "path": "scripts/ops/autonomy_control_v1/aufsicht.py",
@@ -2484,7 +2489,7 @@
     {
       "path": "scripts/ops/autonomy_control_v1/betrieb.py",
       "before_sha256": null,
-      "sha256": "f310740ec25728f55227d49cdb3d5b4d9bd69e78e2827a69a60c3868c1c64c29"
+      "sha256": "07ad8600ff87b7359cce6706e41cc25f77cb4f607254dda19676a4d857d86727"
     },
     {
       "path": "scripts/ops/autonomy_control_v1/deckung.py",
@@ -2494,7 +2499,7 @@
     {
       "path": "scripts/ops/autonomy_control_v1/eignung.py",
       "before_sha256": null,
-      "sha256": "503e1372be30b49e1d4036b9b70e247d71cf47b56395d6e1c09268b3c3ff060b"
+      "sha256": "9bb1236375639fe2174d87aa767c07587b3c900a42a45fdaf5012a787e6ac4f7"
     },
     {
       "path": "scripts/ops/autonomy_control_v1/empfang.py",
@@ -2504,12 +2509,17 @@
     {
       "path": "scripts/ops/autonomy_control_v1/folge.py",
       "before_sha256": null,
-      "sha256": "3ebc6b96a194a57207b45f53346a6856f0ba52cdb4e295955107ffc73d882a42"
+      "sha256": "cfa235a63069ca0d793033101408882d207b3ea0fff2866ba7084b4cc97a19ed"
     },
     {
       "path": "scripts/ops/autonomy_control_v1/forschungszeit.py",
       "before_sha256": null,
       "sha256": "0c48274ffc672831364c9274fdbc9d7370053e1e94c1571c1e26280a3e969c0a"
+    },
+    {
+      "path": "scripts/ops/autonomy_control_v1/gegenstelle.py",
+      "before_sha256": null,
+      "sha256": "b9b4d31857ecf6ba1ef8df651c502b5bcd75c9d769a1ce4e2745aa899be94b48"
     },
     {
       "path": "scripts/ops/autonomy_control_v1/lieferkontrolle.py",
@@ -2519,12 +2529,12 @@
     {
       "path": "scripts/ops/autonomy_control_v1/lieferungen.py",
       "before_sha256": null,
-      "sha256": "6091f947698c53e0054a6ef31de99df9a4402d0b1691d322a335b586c7e9d1e6"
+      "sha256": "b53e11da51397eaf94b7c6dd7ada899ea01c18684958ae839a49a6421f031514"
     },
     {
       "path": "scripts/ops/autonomy_control_v1/messung.py",
       "before_sha256": null,
-      "sha256": "c00a97110f3177bd25921ae09280f798d0a3d3812ed2dd0eef78bf18f46e3b0a"
+      "sha256": "79cd252828dd11fac0ef3f662aeae7c4893c552e168043e5e6a8b448b3552eff"
     },
     {
       "path": "scripts/ops/autonomy_control_v1/originale.py",
@@ -2554,12 +2564,12 @@
     {
       "path": "scripts/ops/autonomy_control_v1/ressourcen.py",
       "before_sha256": null,
-      "sha256": "74fc915c11e3aa058f0ca2e8bf7c4a26d28a305a721a732458221bfa3afb02f8"
+      "sha256": "9ebf595a7d468ebe43f40193aa5fc0a52820a8395e36b2367132b20016737da6"
     },
     {
       "path": "scripts/ops/autonomy_control_v1/rollen.py",
       "before_sha256": null,
-      "sha256": "e1b042d997dcdb41f85c3a8449fd912a56c4d6a16fecd3e80737f93a900ced18"
+      "sha256": "5f861f1e1dedf989237d2964fefe1d4d0f91710467d566adde78edfa8fa0c8f4"
     },
     {
       "path": "scripts/ops/autonomy_control_v1/steuerung.py",
@@ -10524,7 +10534,7 @@
     {
       "path": "tests/ops/test_prospective_study_v1.py",
       "before_sha256": null,
-      "sha256": "aaacba31ab910e2a64ad02f90a5c4abb3f6b38c4fe90abb0b9cecc6bc6267ee1"
+      "sha256": "ad0f82f4c076d1d3bf38e7808bcca6b4e7b4ae7bb627f602fa55c6473444fe96"
     },
     {
       "path": "tests/ops/test_ranked_shadow_entry_selection_v1.py",
@@ -10994,7 +11004,7 @@
     {
       "path": "tests/ops/test_study_qualification_v2.py",
       "before_sha256": null,
-      "sha256": "6d59ce2863a124bd0072159d5d99a60cf99cb41ec4f0d53858b6cb85a4c74464"
+      "sha256": "dc1a5fa7b62b578fde7587355bc8f5336a98ab3c499898f6199291bf7eeb453e"
     },
     {
       "path": "tests/ops/test_system_atlas_impact_v1.py",

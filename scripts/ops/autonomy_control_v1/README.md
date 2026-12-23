@@ -279,44 +279,123 @@ zu unterscheiden. Dieser Einrichtungsweg erteilt keine Testnet-Freigabe.
 
 ### Last und Eignung neuer Studien mit Messvertrag v2
 
-Vor der Auftragsvergabe übergibt die unabhängige Laststelle je einen signierten
-Satz für `cold` und `concurrent` an [rollen.receive_load](rollen.py). Die Funktion
-liest den abgeschlossenen Shadow-Belegordner mit den drei Journalen direkt auf
-der obersten Ebene. Sie prüft Inhalt, Dateigrößen und Änderungen während des Lesens.
-`archive` ist der Digest von [inventory](eignung.py), `bytes` die Summe aller
-Dateigrößen. Die größte Datei muss in `shadow_bytes` passen, der gesamte
-Messbestand mindestens diesen Umfang haben. Der Speicherplan reserviert den höheren
-Gesamtbedarf je Block. Für den vergebenden Host gilt `environment(receiver)`.
-Das ist ein Vergleich von Systemmerkmalen, Empfängerpfad und Volume.
-Die unabhängige Bestätigung der tatsächlichen Maschine, Last und Messmethode bleibt
-Aufgabe der Laststelle.
+Der [Messplan](abnahme.py) wird als `study.plan.v1` im unveränderlichen
+Studienprotokoll gespeichert. Er bindet Programm, Revision, Instrument, Währung,
+Phasen, Methoden, Zeitfenster, Mindestzahlen und Quoten, Volumes und Sollzeiten.
+Vor der Vergabe liefern zwei getrennte Versuche die Messwerte für
+`operations.qualification`. Der Empfänger berechnet die Einteilung vor der
+Registrierung und beim erneuten Öffnen wieder aus den Quellen. Das gilt auch
+für ein Kind. Neue Verträge auf einer neuen Revision vorbereiten. Einen
+unterzeichneten Altauftrag niemals um Felder ergänzen.
 
-Beide Läufe brauchen einen gemeinsamen Start von Dispatch-Ende, Erfassung und
-Shadow sowie die volle planmäßige Sitzungsdauer. Der zweite Leser muss alle
-Messpunkte von der Auswahl bis zur Nachprüfung abdecken. Der Lieferant verwendet
-`supply_load` mit beiden Adressen. Die Prüfstelle verwendet `qualify_load` mit der
-signierten Quelle. Beide signieren getrennt. Bei Aufnahme und vor der Anforderung
-eines neuen Mandats prüft der Empfänger die Originale erneut.
+#### Größen und Zeit
 
-Das freigegebene Manifest enthält unter `operations.qualification` den
-Umgebungsdigest `environment` und unter `archives` die beiden Inventare mit den
-Schlüsseln `cold` und `concurrent`. Hinzu kommen positive ganzzahlige Minima
-`minimum_windows` und `minimum_decisions` sowie drei Mindestanteile in Millionsteln
-von 1 bis 1.000.000. Es gibt keine betrieblichen Standardwerte.
+Die Laststelle erhebt `cold` und `concurrent` auf dem vorgesehenen Zielhost.
+[receive_load](rollen.py) prüft das signierte Protokoll `study.load.events.v1`
+mit den zusätzlich gebundenen Feldern `minimum_bytes`, `shadow_bytes` und
+`session_extra_bytes`. Als Eingabe dient die Wurzel des abgeschlossenen
+Messbestands mit `evidence` und den tatsächlich mitgelesenen öffentlichen
+Quellen in `swap-public-facts` und `instrument-card-stream`. Nur diese
+Teilbäume zählen. Der vollständige Umfang von `evidence` einschließlich
+aller Nebendateien muss zwischen der Untergrenze und `shadow_bytes` liegen.
+Dieser Wert ist auch die Obergrenze bei Abschluss und Wiederöffnung.
 
-| Feld | Zähler | Nenner |
-| --- | --- | --- |
-| `reached_ppm` | Shadow bis mindestens zum Startversuch gelangt | alle geplanten Blöcke |
-| `delivery_ppm` | vollständiger bestätigter Shadow-Satz einschließlich Schutz | verbrauchte und bestätigte Entscheidungen |
-| `yield_ppm` | vollständiger bestätigter Shadow-Satz | alle geplanten Blöcke |
+`archive` bindet das Ergebnis von [inventory](eignung.py) mit `workload=True`.
+`evidence_bytes` zählt den Belegordner, `bytes` die gesamte gemessene Last.
+Der unveränderte Zeitvertrag verlangt weiterhin mindestens `shadow_bytes`
+Gesamtlast. Die Differenz muss in die Zusatzreserve passen. Keine Fülldateien,
+logischen Doppelzählungen oder nachträglich ergänzten Proben verwenden.
+Die unabhängige Laststelle belegt die fachliche Herkunft und tatsächliche
+Nutzung der öffentlichen Dateien. Die technische Prüfung allein kann dies
+aus den Dateinamen nicht herleiten. Eine Überlast im Belegordner sperrt
+die Aufnahme unabhängig von der Zusatzreserve.
 
-Die Auswertung nennt zusätzlich den Anteil der Entscheidungen unter den erreichten
-Fenstern. Fehlt der Nenner, bleibt der Anteil leer. Die Auswertung zählt keine
-unbeobachteten Exits und ersetzt keine Prüfung des Paper-Ergebnisses. Die Rohzahlen
-entscheiden ohne Rundung. Bei zu kleiner Stichprobe lautet das Ergebnis
-`INSUFFICIENT`, bei verfehlten Mindestanteilen `FAIL`. Beides sperrt den
-Folgeauftrag mit `SUITABILITY_HOLD`. Auch `PASS` lässt `external_acceptance`
-ungeprüft und erteilt keine Rechte.
+Jeder Versuch umfasst 7.200 Sekunden Shadow. Die Messintervalle einschließlich
+Auswahl und Nachprüfung müssen selbst unter doppelter Zeitunsicherheit getrennt
+sein. Beim zweiten Versuch muss der zusätzliche Leser alle Phasen abdecken.
+Die Laststelle belegt Prozessstart, tatsächlichen Kaltzustand, Identität der
+Maschine und Konkurrenz selbständig. Der Umgebungsdigest bindet Systemmerkmale,
+Empfängerpfad und Volume. Lieferant und Prüfer verwenden getrennt `supply_load`
+und `qualify_load`. Je Phase das Maximum plus Reserve einplanen. Fristen bei
+verspätetem ersten Exit und vollständiger Suche ohne Exit separat prüfen.
+
+Unter `operations.qualification` sind die beiden Inventare in `archives`, der
+Umgebungsdigest `environment` sowie folgende positive Ganzzahlen erforderlich.
+
+| Feld | Bedeutung |
+| --- | --- |
+| `minimum_bytes` | Kleinster zulässiger vollständiger Lastbestand je Versuch |
+| `session_extra_bytes` | Zusätzlich reservierte Sitzungsdateien außerhalb des Belegordners pro Block |
+| `horizon_seconds` | Festgelegter Horizont der Shadow-Prognose |
+| `minimum_windows` | Mindestzahl geplanter Blöcke |
+| `minimum_decisions` | Mindestzahl bestätigter Entscheidungen |
+| `minimum_pairs` | Mindestzahl vollständiger, geprüfter Shadow- und Paper-Paare |
+| `reached_ppm` | Shadow-Startversuche geteilt durch geplante Blöcke |
+| `delivery_ppm` | Vollständige Shadow-Sätze geteilt durch nachgewiesene erste Exits einschließlich solcher ohne Bestätigung |
+| `yield_ppm` | Vollständige Shadow-Sätze geteilt durch geplante Blöcke |
+
+Die Anteile sind Millionstel bis einschließlich 1.000.000. Der Vergleich benutzt
+ganze Zähler vor der Rundung. Fehlt der Nenner, bleibt die Quote unbestimmt.
+Vor dem Start bindet der Lieferant den ersten und letzten Messpunkt über das
+exakte Ziel und den Horizont. Beide Punkte müssen im Millisekundenraster liegen.
+Die Prüfung erfolgt bei der Vorbereitung und an der Betriebsgrenze.
+
+#### Bilanz und Folgeauftrag
+
+[Lieferabgleich](lieferungen.py) verbindet pro geplantem Block den ersten
+typisierten Exit im Slot-4-Archiv, den bestätigten Entscheidungseintrag,
+alle fünf Shadow-Eingänge einschließlich Schutz, beide Slot-Rückgaben und
+die sieben Eingänge bis zum Review. Der bisherige bedingte Anteil steht in
+`confirmed_delivery_ppm`. `pair_yield_ppm` misst den Anteil vollständiger Paare.
+Der Nenner enthält auch verfallene und nie erreichte Fenster. Ein belegter
+Exit ohne Bestätigung belastet die Quote. Unbekannte Originale oder zu wenige
+bestätigte Entscheidungen führen zu `INSUFFICIENT`. Andere verfehlte Grenzen
+führen zu `FAIL`. Beides sperrt die Folgeanforderung mit `SUITABILITY_HOLD`.
+
+Die Bilanz `study.balance.v1` folgt dem Prüfkopf in den Folgeauftrag.
+`turn_targets` zählt je Phase höchstens eine angerechnete primäre Abweichung
+je geprüftem Block. Wie beim [Modellvergleich](../../../src/experiments/double_play_training_evidence_v1.py)
+bezeichnet LONG beziehungsweise SHORT die Zielrichtung des Drehens. Die
+bisherige Position und spätere Wechsel erhalten keinen zusätzlichen Kredit.
+Ohne Modellbindung bleibt die Modellmessung `NOT_APPLICABLE`. Die getrennte
+Paper-Bilanz nennt trotzdem fehlende Richtungen. Nachplanung muss Lücken
+erhalten. PASS allein erteilt keine Rechte. Die externe Abnahme bleibt offen.
+
+#### Inaktiver Vorschlag für eine erste Abnahmereihe
+
+Die folgenden Entwurfswerte sind von der zuständigen Stelle vor einer Messung
+zu beurteilen. Sie sind keine eingebauten Betriebswerte und aktivieren keinen
+Dienst. Ausgangspunkt sind 24 vorab festgelegte Paare mit je zwei Stunden
+Shadow und zwei Stunden Paper, zusätzlich zwei Lastversuche à zwei Stunden.
+Das ergibt mindestens 100 Stunden aufsummierte Arbeitszeit vor Reserven,
+Sperrzeiten, Wartezeiten und Folgestudie. Den konkreten Kalender erst aus den
+verfügbaren zulässigen Fenstern und tatsächlichen Zeitmessungen bilden.
+
+| Planwert | Vorschlag |
+| --- | --- |
+| Horizont | 60 Sekunden, exakte Marken und unabhängige Finalität |
+| Mindestzahlen | 24 geplante Fenster, 8 bestätigte Entscheidungen und 6 geprüfte Paare |
+| Mindestanteile | 900.000 Erreichbarkeit, 950.000 Belieferung und 250.000 Gesamtausbeute |
+| Lastuntergrenze | 200.000.000 Byte in jedem Lastversuch |
+| Obergrenze | 268.435.456 Byte für das gesamte Shadow-Belegverzeichnis |
+| Zusatzreserve | 134.217.728 Byte je Sitzung außerhalb des Belegordners |
+
+Die Untergrenze deckt den größten untersuchten Bestand von 197.815.252 Byte
+ab. Der höchste gemessene Zusatzbedarf war 85.403.422 Byte. Den tatsächlichen
+Bedarf einschließlich Paketen, Aufnahmen, Journalen, Kopien und Reserve je
+Volume über [proposal und inspect](ressourcen.py) nachrechnen. Die
+Mindestzahlen dienen der praktischen Lieferprobe. Sie erlauben keine Aussage
+über einen wirtschaftlichen Vorteil oder eine langfristige Zuverlässigkeit.
+Bei acht Anlässen verlangt die Lieferquote acht vollständige Shadow-Sätze.
+Ein Mangel an Exits bleibt sichtbar. Keine rückwirkende Lockerung.
+
+Vor Aufnahme die Regel für die Instrumentwahl, Phasen und beide Richtungen,
+Quellmethoden, zulässige Zeitunsicherheit, Fristen, Speicher und Kapazität für
+die echte Folgeanforderung festlegen. Jede Störung gesondert bewerten.
+Wiederaufnahme nach Abbruch, Entzug, konkurrierendem Leser, vollem Volume,
+Uhr- und Revisionswechsel sowie Verlust einer Quittung getrennt prüfen.
+Abschließend den unveränderten Elternkopf, neuen Auftrag und die erste
+Folgeentscheidung mit rechtzeitigem Zeugen unabhängig zurücklesen.
 
 ### Unabhängige Rollen anbinden
 
@@ -352,3 +431,26 @@ einzeln, die Wiederaufnahme, einen neuen Kalender, Mandat und Deckung,
 die einmalige Registrierung sowie die erste Entscheidung und den Zeugen
 des Nachfolgers. Seine Mindestwerte, Zeitreihen und Wirtschaftlichkeitsregeln
 gelten ausschließlich im Test.
+
+
+#### Betrieb der Gegenstelle
+
+[gegenstelle.binding](gegenstelle.py) bildet aus der bereits geprüften Kampagne
+einen Vorschlag für genau eine Rolle. Der externe Betreiber übergibt an
+`serve` die verbundene Gegenseite des lokalen Streams, ein eigenes privates
+Verzeichnis und diese Bindung. `permitted` muss jede Bindung gegen die
+aktuelle unabhängige Freigabe und den Widerruf prüfen. `resolve` prüft die
+konkrete Anfrage eigenständig gegen seine Originale und liefert den passenden
+signierten Umschlag oder bei noch fehlendem Fakt keinen Wert. Niemals bloß
+den angefragten Inhalt signieren. Die Gegenstelle prüft die Zuordnung vor
+und nach dem Austausch. Sie enthält keine Schlüssel und startet keinen Host.
+
+Pro Rolle und Dienst ein eigenes privates Verzeichnis auf dauerhaftem
+Speicher verwenden. Nur eine Verbindung hält die Verzeichnissperre.
+Der persistierte Digest erlaubt nach einem Abbruch die identische Bindung
+bei erneut gültiger Freigabe. Bei Erneuerung, Kind- oder Revisionswechsel
+den alten Prozess beenden und den Digest der letzten Bindung als `previous`
+übergeben. Die neue Studie braucht eine eigene gültige Freigabe. Ein
+veralteter Prozess kann seine alte Bindung danach nicht zurückschreiben.
+Die Freigabe und die zugrunde liegenden Mandate, Kontrollpunkte und
+Deckungsnachweise bleiben bei ihren unabhängigen Ausstellern.

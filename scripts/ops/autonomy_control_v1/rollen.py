@@ -114,7 +114,7 @@ def receive_load(
         "STUDY_LOAD_SIZE",
     )
     value = _verify(packet, partners(directory, spec)["benchmark"])
-    measured = eignung.inventory(Path(archive))
+    measured = eignung.inventory(Path(archive), workload=True)
     require(
         spec["schema"] == VERSION
         and value["schema"] == "study.load.events.v1"
@@ -126,7 +126,14 @@ def receive_load(
         and pin(value["id"])
         and value["environment"] == eignung.environment(directory.receiver)
         and value["archive"] == digest(measured)
-        and measured["largest"] <= shadow_bytes <= measured["bytes"] == value["bytes"]
+        and value["shadow_bytes"] == shadow_bytes
+        and stamp(value["minimum_bytes"])
+        and stamp(value["session_extra_bytes"])
+        and value["minimum_bytes"]
+        <= measured["evidence_bytes"]
+        <= shadow_bytes
+        <= measured["bytes"]
+        == value["bytes"]
         and stamp(value["known_ns"])
         and value["known_ns"] <= quelle.m.registration.time_ns(),
         "STUDY_LOAD_INTAKE",
@@ -154,7 +161,11 @@ def receive_load(
         dict(value, trace=trace),
         eignung.environment(directory.receiver),
         measured,
-        dict(shadow_bytes=shadow_bytes),
+        dict(
+            shadow_bytes=shadow_bytes,
+            minimum_bytes=value["minimum_bytes"],
+            session_extra_bytes=value["session_extra_bytes"],
+        ),
     )
     key = digest(value)
     _publish(directory, key, packet, packet_bytes)

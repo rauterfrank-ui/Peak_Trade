@@ -30,7 +30,11 @@ def test_inventory(tmp_path):
 def test_operational_load_rejects(case):
     host = digest("receiver")
     files = dict(
-        content=digest("files"), largest=4, bytes=12, ledgers=dict.fromkeys(eignung.LEDGERS, 4)
+        content=digest("files"),
+        largest=4,
+        bytes=12,
+        evidence_bytes=12,
+        ledgers=dict.fromkeys(eignung.LEDGERS, 4),
     )
     end = 10 + eignung.DURATION * 10**9
     trace = dict(
@@ -44,10 +48,11 @@ def test_operational_load_rejects(case):
         environment=host,
         archive=digest(files),
         bytes=12,
+        minimum_bytes=10,
         trace={k: dict(points=v) for k, v in trace.items()},
         parallel=dict(start_ns=1, end_ns=end + 1),
     )
-    limits = dict(shadow_bytes=4)
+    limits = dict(shadow_bytes=12, minimum_bytes=10, session_extra_bytes=1)
 
     def verify():
         eignung.check_run("concurrent", row, host, files, limits)
@@ -71,7 +76,7 @@ def test_operational_load_rejects(case):
         files["ledgers"].pop(eignung.LEDGERS[0])
         row["archive"] = digest(files)
     else:
-        limits["shadow_bytes"] = 13
+        limits["minimum_bytes"] = row["minimum_bytes"] = 13
     with pytest.raises(ValueError, match="STUDY_"):
         verify()
 
@@ -81,6 +86,10 @@ def test_precommitted_thresholds(bad):
     plan = dict(
         environment=digest(0),
         archives=dict.fromkeys(eignung.MODES, {}),
+        minimum_bytes=1,
+        horizon_seconds=60,
+        session_extra_bytes=1,
+        minimum_pairs=1,
         minimum_windows=2,
         minimum_decisions=1,
         reached_ppm=1000000,
@@ -174,3 +183,268 @@ def test_local_role_channel(action):
         finally:
             t.join(timeout=5)
         assert not t.is_alive()
+
+
+def test_closed_budget_for_unequal_archives(tmp_path):
+    from src.experiments import double_play_study_provenance_v3 as origin
+
+    for size in (99, 100, 101):
+        folder = tmp_path.resolve() / str(size)
+        folder.mkdir()
+        for name in eignung.LEDGERS:
+            (folder / name).write_bytes(b"t" * 30)
+        (folder / "extra").write_bytes(b"s" * (size - 90))
+        inventory = eignung.inventory(folder)
+        assert inventory["bytes"] == size and inventory["largest"] == 30
+        if size > 100:
+            with pytest.raises(ValueError, match="SIZE"):
+                origin._inventory(folder, 100)
+        else:
+            assert origin._inventory(folder, 100)
+
+
+@pytest.mark.parametrize(
+    "second,status", [("EXIT", "FAIL"), ("UNKNOWN", "INSUFFICIENT"), ("NO_EXIT", "PASS")]
+)
+def test_unconfirmed_denominator(second, status):
+    from scripts.ops.autonomy_control_v1 import abnahme
+
+    policy = dict(
+        minimum_windows=2,
+        minimum_decisions=1,
+        minimum_pairs=1,
+        reached_ppm=1000000,
+        yield_ppm=500000,
+        delivery_ppm=1000000,
+    )
+    rows = [
+        dict(
+            block=i,
+            opportunity=dict(status=result),
+            confirmed=not i,
+            reviewed=not i,
+            credited=not i,
+            primary=None,
+        )
+        for i, result in enumerate(("EXIT", second))
+    ]
+    ledger = abnahme.summarize(rows, ["early"])
+    slots = [dict(attempts=[dict(state="RETURNED")])] * 4
+    outcome = eignung.evaluate(policy, [[{}] * 7, []], slots, balance=ledger)
+    assert outcome["result"] == status
+    assert outcome["confirmed_delivery_ppm"] == 1000000
+    assert outcome["delivery_ppm"] == (500000 if second == "EXIT" else 1000000)
+    rows[0]["reviewed"] = False
+    assert (
+        eignung.evaluate(policy, [[{}] * 5, []], slots, balance=abnahme.summarize(rows, ["early"]))[
+            "result"
+        ]
+        != "PASS"
+    )
+
+
+def test_incomplete_original_stays_unknown(tmp_path):
+    from scripts.ops.autonomy_control_v1 import abnahme
+
+    session = "scheduled-123-s4"
+    a = dict(
+        session=session, state="RETURNED", reason="SHADOW_BUNDLE_VERIFIED", expired_unused=False
+    )
+    slot = dict(attempts=[a])
+    base = tmp_path.resolve()
+    evidence = base / session / "sources" / "shadow" / session / "evidence"
+    evidence.mkdir(parents=True)
+
+    def status():
+        return abnahme.opportunity(base, slot, 5000)["status"]
+
+    assert status() == "UNKNOWN"
+    for file in eignung.LEDGERS:
+        (evidence / file).write_bytes(b'{"payload":{}}\n')
+    assert status() == "NO_EXIT"
+    a["reason"] = "SHADOW4_ABORT_VERIFIED"
+    assert status() == "UNKNOWN"
+    a["reason"] = "SHADOW_BUNDLE_VERIFIED"
+    (evidence / eignung.LEDGERS[0]).write_bytes(b'{"payload":{}}\n{')
+    assert status() == "UNKNOWN"
+
+
+@pytest.mark.parametrize("side,sign", [("LONG", "2"), ("SHORT", "-2")])
+def test_primary_join_is_not_a_reversal_count(side, sign):
+    from scripts.ops.autonomy_control_v1 import abnahme
+    from src.experiments.double_play_comparison_lock_v1 import sealed
+
+    events = [
+        dict(kind="EXIT", decision=str(i), target=value)
+        for i, value in enumerate(("2", sign, "-2"))
+    ]
+    report = sealed(
+        dict(
+            primary=dict(status="MEASURED", decision="1"),
+            execution_coverage=dict(changed=True, filled=2, reached=2),
+        )
+    )
+    ctx = dict(report=report, regime="late", tape=sealed(dict(events=events)))
+    window = dict(report=report["sha256"], regime="late", side=side)
+    event = abnahme.primary(ctx, window)
+    assert event["side"] == side and event["index"] == 1
+    row = dict(
+        block=0,
+        primary=event,
+        regime="late",
+        opportunity=dict(status="EXIT"),
+        confirmed=True,
+        reviewed=True,
+        credited=True,
+    )
+    result = abnahme.summarize([row], ["early", "late"])
+    assert len(result["missing"]) == 3
+    assert sum(c["blocks"] for c in result["turn_targets"]) == 1
+    row["credited"] = False
+    assert len(abnahme.summarize([row], ["early", "late"])["missing"]) == 4
+    with pytest.raises(ValueError, match="JOIN"):
+        abnahme.primary(ctx, dict(window, regime="early"))
+
+
+@pytest.mark.parametrize(
+    "role,group",
+    [("producer", "inbox"), ("reviewer", "reviews"), ("assessor", "phases"), ("supplier", None)],
+)
+def test_peer_restart_renewal_and_child(tmp_path, role, group):
+    from concurrent.futures import ThreadPoolExecutor
+    from nacl.signing import SigningKey
+    from src.ops.filegate_recovery_authority_v1 import _signed
+    from scripts.ops.autonomy_control_v1 import gegenstelle as peer
+
+    key = SigningKey.generate()
+    home = tmp_path.resolve() / role
+    home.mkdir(mode=0o700)
+    rev = "a" * 40
+    binding = dict(
+        study=digest("p"),
+        revision=rev,
+        role=role,
+        trust=digest("trust"),
+        public=bytes(key.verify_key).hex(),
+        previous=None,
+        expires_ns=100,
+        authority="NONE",
+    )
+    tick = [1]
+
+    def exercise(b, case):
+        body = dict(trust=b["trust"], group=group, key=digest("key"), domain=peer.DOMAIN, value={})
+        if role == "supplier":
+            body = dict(
+                trust=b["trust"], schema="study.delivery.v2", study=b["study"], authority="NONE"
+            )
+
+        def respond(scope, action, value):
+            assert scope == b and action == "SIGN" and value == body
+            if case == "expire":
+                tick[0] = b["expires_ns"]
+            return _signed(value, key)
+
+        def run(remote):
+            with remote:
+                return peer.serve(
+                    remote,
+                    home,
+                    b,
+                    permitted=lambda scope: scope == b,
+                    resolve=respond,
+                    clock=lambda: tick[0],
+                )
+
+        local, remote = socket.socketpair()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            result = pool.submit(run, remote)
+            with local:
+                permit, exchange = rollen.channel(local, rev, b["study"], role)
+                if case == "stale":
+                    with pytest.raises(ValueError, match="STALE"):
+                        result.result(timeout=3)
+                    return
+                assert permit(role, b["study"], rev)
+                if case == "expire":
+                    with pytest.raises((ValueError, OSError)):
+                        exchange(body)
+                    with pytest.raises(ValueError, match="PAUSED"):
+                        result.result(timeout=3)
+                    return
+                assert exchange(body) == _signed(body, key)
+            assert result.result(timeout=3) == "STOPPED"
+
+    exercise(binding, "normal")
+    exercise(binding, "restart")
+    exercise(binding, "expire")
+    renewed = dict(binding, previous=digest(binding), expires_ns=200)
+    exercise(renewed, "renew")
+    child = dict(renewed, study=digest("c"), previous=digest(renewed))
+    exercise(child, "child")
+    exercise(renewed, "stale")
+    exercise(binding, "stale")
+
+
+def test_separate_benchmark_and_evidence_limits(tmp_path):
+    root = tmp_path.resolve()
+    evidence = root / "evidence"
+    evidence.mkdir()
+    raw = root / "swap-public-facts"
+    raw.mkdir()
+    for name in eignung.LEDGERS:
+        (evidence / name).write_bytes(b"a" * 4)
+    (raw / "mark.json").write_bytes(b"b" * 4)
+    (root / "irrelevant").write_bytes(b"z" * 100)
+    files = eignung.inventory(root, workload=True)
+    assert files["bytes"] == 16 and files["evidence_bytes"] == 12
+    assert files["evidence_bytes"] == eignung.inventory(evidence)["bytes"]
+    (raw / "mark.json").write_bytes(b"c" * 4)
+    assert eignung.inventory(root, workload=True)["content"] != files["content"]
+    (evidence / "extra").write_bytes(b"z" * 3)
+    assert eignung.inventory(root, workload=True)["evidence_bytes"] == 15
+    (raw / "link").symlink_to(evidence)
+    with pytest.raises(ValueError, match="ARCHIVE_PATH"):
+        eignung.inventory(root, workload=True)
+
+
+@pytest.mark.parametrize("change", ["late", "misaligned", "early", "different", "valid"])
+def test_fixed_measurement_cutoffs(change):
+    from types import SimpleNamespace
+    from scripts.ops.autonomy_control_v1 import abnahme
+
+    q = dict(
+        environment=digest(0),
+        archives=dict.fromkeys(eignung.MODES, {}),
+        minimum_bytes=1,
+        session_extra_bytes=1,
+        minimum_pairs=1,
+        minimum_windows=1,
+        minimum_decisions=1,
+        horizon_seconds=60,
+        reached_ppm=1,
+        delivery_ppm=1,
+        yield_ppm=1,
+    )
+    ns = 10**9
+    c = SimpleNamespace(
+        cfg=dict(operations=dict(qualification=q)),
+        p=dict(
+            originals=dict(timing=dict(shadow_commit=2 * ns), measurement=dict(uncertainty_ns=100))
+        ),
+    )
+    at = {"late": 100 * ns, "early": 63 * ns, "misaligned": 70 * ns + 1}.get(change, 70 * ns)
+    record = dict(
+        order=dict(
+            body=dict(
+                pair=dict(compatibility=dict(horizon_seconds=61 if change == "different" else 60))
+            )
+        ),
+        prediction=dict(body=dict(target_ns=at)),
+    )
+    task = dict(start_ns=ns, end_ns=100 * ns)
+    if change == "valid":
+        assert abnahme.basis(c, task, record) == (10 * ns, 70 * ns)
+    else:
+        with pytest.raises(ValueError, match="TICKS"):
+            abnahme.basis(c, task, record)
