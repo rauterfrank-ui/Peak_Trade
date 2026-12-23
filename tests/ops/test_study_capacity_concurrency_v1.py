@@ -3,6 +3,8 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
 import os
+import subprocess
+import sys
 from pathlib import Path
 from threading import Event
 from unittest.mock import patch
@@ -186,21 +188,54 @@ def _review_during_publication():
     assert len(calls) > 1
 
 
-@pytest.mark.usefixtures("n1_path_reservation", "matching_contract_grid")
-def test_reviewer_continues_to_register(tmp_path, monkeypatch, poll, local):  # noqa: F811
+@pytest.fixture
+def study_workers(n1_path_reservation, monkeypatch):
+    """Use the same isolated N1 account and canonical launcher across process boundaries."""
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        monkeypatch.setenv("PT_RUNTIME_MODE", "provisioned")
+        monkeypatch.setenv("PT_PROVISIONED_PYTHON", sys.executable)
+
     command = workers.command
-    injected = []
+    home = str(n1_path_reservation.parent.resolve())
+    overrides = {}
+    started = []
 
     def start(entry):
         args = command(entry)
-        if entry == "serve('reviewer')":
-            injected.append(entry)
-            args[-1] = (
-                f"from {__name__} import _review_during_publication; _review_during_publication()"
-            )
+        if entry in overrides:
+            started.append(entry)
+        args[-1] = (
+            "from pathlib import Path; from src.ops import nonlive_write_paths_v1 as boundary; "
+            f"boundary._account_home = lambda: Path({home!r}); " + overrides.get(entry, args[-1])
+        )
         return args
 
     monkeypatch.setattr(workers, "command", start)
+    return overrides, started
+
+
+def test_worker_uses_isolated_n1_reservation(study_workers, n1_path_reservation, tmp_path):
+    overrides, started = study_workers
+    overrides["reservation"] = (
+        "import sys; print(sys.executable, flush=True); "
+        f"boundary.require_nonlive_write_paths_v1(Path({str(tmp_path.resolve() / 'paper')!r})); "
+        f"boundary.require_nonlive_write_paths_v1(Path({str(n1_path_reservation.resolve() / 'host')!r}))"
+    )
+    result = subprocess.run(
+        workers.command("reservation"), capture_output=True, text=True, timeout=30
+    )
+    assert started == ["reservation"] and result.returncode != 0
+    assert Path(result.stdout.strip()).samefile(sys.executable)
+    assert "N1_LIVE_WRITE_PATH_OVERLAP:" in result.stderr
+    assert "N1_LIVE_PATH_RESERVATION_MISSING" not in result.stderr
+
+
+@pytest.mark.usefixtures("matching_contract_grid")
+def test_reviewer_continues_to_register(tmp_path, monkeypatch, poll, local, study_workers):  # noqa: F811
+    overrides, injected = study_workers
+    overrides["serve('reviewer')"] = (
+        f"from {__name__} import _review_during_publication; _review_during_publication()"
+    )
     frame.delivery.run_delivery(tmp_path, monkeypatch, poll, local, "compact", frame.Autonomous)
     assert injected == ["serve('reviewer')"]
 
@@ -461,7 +496,7 @@ def test_busy_reviewer_defers_without_signing_and_rediscovers_head(tree, monkeyp
 
 
 @pytest.fixture
-def producer_case(tree, monkeypatch):
+def producer_case(tree, monkeypatch, n1_path_reservation):
     from types import SimpleNamespace
     from scripts.ops.autonomy_control_v1 import pruefung
     from src.experiments.double_play_comparison_lock_v1 import digest, encode

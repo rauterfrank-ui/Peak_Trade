@@ -35,7 +35,9 @@ from tests.ops.test_double_play_study_delivery_v3 import (  # noqa: F401
     queued_job,
 )
 
-pytestmark = pytest.mark.usefixtures("n1_path_reservation", "matching_contract_grid")
+from tests.ops.test_study_capacity_concurrency_v1 import study_workers  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("study_workers", "matching_contract_grid")
 NS = d.NS
 
 
@@ -833,20 +835,16 @@ def test_review_defers_only_a_moved_original_request(tmp_path, monkeypatch, kind
         )
 
 
-def test_prospective_pair_through_host_with_busy_producer(tmp_path, monkeypatch, poll, local):
-    workers = d.workers
-    command = workers.command
-    started = []
-
-    def inject(entry):
-        args = command(entry)
-        if entry == "serve('producer')":
-            started.append(entry)
-            args[-1] = (
-                "from tests.ops.test_study_capacity_concurrency_v1 import _busy_producer; _busy_producer()"
-            )
-        return args
-
-    monkeypatch.setattr(workers, "command", inject)
+def test_prospective_pair_through_host_with_busy_producer(
+    tmp_path,
+    monkeypatch,
+    poll,
+    local,
+    study_workers,  # noqa: F811
+):
+    overrides, started = study_workers
+    overrides["serve('producer')"] = (
+        "from tests.ops.test_study_capacity_concurrency_v1 import _busy_producer; _busy_producer()"
+    )
     d.run_delivery(tmp_path, monkeypatch, poll, local, "regular", Prospective)
     assert started == ["serve('producer')"]
