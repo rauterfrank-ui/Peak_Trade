@@ -85,7 +85,8 @@ def supervise_role(c, role, sign, permitted, stop, *, interval=0.02):
     from scripts.ops.autonomy_control_v1 import pruefung
 
     require(
-        role in ("producer", "reviewer") and callable(permitted) and callable(sign), "STUDY_ROLE"
+        role in ("producer", "reviewer", "assessor") and callable(permitted) and callable(sign),
+        "STUDY_ROLE",
     )
     home = c.directory.owner / ("role-" + role)
     require_nonlive_write_paths_v1(home)
@@ -139,7 +140,11 @@ def supervise_role(c, role, sign, permitted, stop, *, interval=0.02):
             if len(attempts) >= 3:
                 return "RESTART_LIMIT"
             try:
-                if role == "producer":
+                if role == "assessor":
+                    from scripts.ops.autonomy_control_v1 import messung
+
+                    messung.serve(c, guarded, Guard(), interval)
+                elif role == "producer":
                     pruefung.serve_producer(c, None, guarded, Guard(), interval=interval)
                 else:
                     pruefung.serve(c, guarded, Guard(), interval=interval)

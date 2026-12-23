@@ -228,6 +228,8 @@ def follow(campaign, ack):
         from scripts.ops.autonomy_control_v1.termine import calendar
 
         calendar(draft, campaign.cfg["operations"], timeout=campaign.cfg.get("timeout"))
+        if "measurement" in campaign.p.get("originals", {}):
+            study.originals.successor(campaign.p, draft)
         if "timing" in campaign.p.get("originals", {}):
             study.originals.timing.assessment(
                 campaign.directory,

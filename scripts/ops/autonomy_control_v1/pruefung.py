@@ -389,6 +389,21 @@ class Bridge:
         head = self.head()
         if head is None:
             return "IDLE"
+        if (
+            "measurement" in self.c.p.get("originals", {})
+            and getattr(self, "_idle_mark", None) != head
+        ):
+            from scripts.ops.autonomy_control_v1 import messung
+
+            # Discovery is read-only. Only a pending Shadow start warrants a full
+            # evidence audit. Never cache authorization or a positive receipt.
+            with study.store.reader(self.c.root) as db:
+                current = study.store.latest(db, self.c.key)
+            if current and current["head"] == head:
+                if current["step"] == "SHADOW_OUTCOME":
+                    messung.confirm(self.c, sign_reviewer)
+                else:
+                    self._idle_mark = head
         for kind in ("RECEIVE", "VERIFY"):
             key = digest([self.c.key, kind, head])
             path = self.folder / kind / (key + ".json")
@@ -450,6 +465,8 @@ def serve(campaign, sign_reviewer, stop, *, interval=0.02):
     peer.check(0 < interval <= 1, "INTERVAL")
     bridge = Bridge(campaign)
     folders = [bridge.folder / kind for kind in ("RECEIVE", "VERIFY")]
+    if "measurement" in campaign.p.get("originals", {}):
+        folders.append(campaign.directory.owner / "measurements")
     with peer.mailbox_wait(*folders, fallback=stop.wait) as wait:
         while not stop.is_set():
             bridge.review_once(sign_reviewer)

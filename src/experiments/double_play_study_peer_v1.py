@@ -374,14 +374,20 @@ def process(
 
 def _delivery_window(p, directory, now, task, group, state):
     finished = control.registration.time_ns()
+    margin = (
+        p.get("originals", {}).get("measurement", {}).get("uncertainty_ns", 0)
+        if task.get("step") == "SHADOW_OUTCOME"
+        else 0
+    )
     check(
-        now <= finished < task["end_ns"] and (group != "witnesses" or finished < state["pending"]),
+        now <= finished < task["end_ns"]
+        and (group != "witnesses" or finished + margin < state["pending"]),
         "LATE",
     )
     review.rule(p, directory, finished)
     rechecked = control.registration.time_ns()
     check(
         finished <= rechecked < task["end_ns"]
-        and (group != "witnesses" or rechecked < state["pending"]),
+        and (group != "witnesses" or rechecked + margin < state["pending"]),
         "LATE",
     )

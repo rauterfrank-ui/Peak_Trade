@@ -84,6 +84,10 @@ def assessment(directory, program, revision, timeout_ns):
         "EVIDENCE",
     )
     observed = spans(packet["samples"])
+    if "measurement" in program["originals"]:
+        from .double_play_study_measurement_v1 import load_evidence
+
+        load_evidence(directory, program, packet)
     require(
         all(
             max(row.values()) <= packet["known_ns"]
@@ -120,7 +124,8 @@ def shadow_limit(program, basis):
     prediction = read(basis["prediction"], basis["prediction"]["sha256"])
     order = read(basis["order"], basis["order"]["sha256"])
     horizon = order["pair"]["compatibility"]["horizon_seconds"]
-    return prediction["target_ns"] - horizon * NS - t["shadow_commit"] - 1
+    margin = program["originals"].get("measurement", {}).get("uncertainty_ns", 0)
+    return prediction["target_ns"] - horizon * NS - t["shadow_commit"] - margin - 1
 
 
 def publish(directory, *, revision, timeout, shadow_bytes, samples, source, sign):

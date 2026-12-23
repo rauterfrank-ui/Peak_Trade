@@ -462,6 +462,9 @@ def exercise(d, q, root, run, cfg, profile, monkeypatch, local, market, x, folde
             )
         order = fixture.lock.issue(pair, r)
         group = w["groups"][0]
+        if d.via_host:
+            d.measure_basis(slot, order, group, t)
+            return d.start_slot(slot, shadow)
         if slot == 4:
             basis = v.precommit(order, d.dev, d.model, (t + 82) * NS, group)
         else:
@@ -477,8 +480,6 @@ def exercise(d, q, root, run, cfg, profile, monkeypatch, local, market, x, folde
                     ),
                 )
         saved = v.supply(d.d, d.p, task, "basis", None, basis, d.sign("assessor"))
-        if d.via_host:
-            return d.start_slot(slot, shadow)
         clock(t + 1)
         ack = campaign.snapshot()
         held = studien.Campaign.choose(campaign, ack, job, (t + 1) * NS, t + 3600)
@@ -520,6 +521,8 @@ def exercise(d, q, root, run, cfg, profile, monkeypatch, local, market, x, folde
         clock(t + 21)
 
         def supply(kind, value):
+            if d.via_host:
+                return d.measure_input(kind, session, value)
             return v.supply(d.d, d.p, d.ack["task"], kind, session, value, d.sign("assessor"))
 
         obs = source.exit_observation(session, d.symbol, ref, origin, t, "USDT")
@@ -570,12 +573,15 @@ def exercise(d, q, root, run, cfg, profile, monkeypatch, local, market, x, folde
         assert d.ack["witness_before_ns"] == (t + 22) * NS
         wait_shadow()
         clock(t + 23)
-        supply("start", source.mark((t + 22) * NS, "100", d.symbol))
-        clock(t + 83)
-        supply("target", source.mark((t + 82) * NS, "99", d.symbol))
+        if d.via_host:
+            d.measure_marks(writer, t, session, config)
+        else:
+            supply("start", source.mark((t + 22) * NS, "100", d.symbol))
+            clock(t + 83)
+            supply("target", source.mark((t + 82) * NS, "99", d.symbol))
         clock(t + 7204)
         missing()
-        count = fill_window(writer, session, t)
+        count = fill_window(writer, session, t, measured=d.via_host)
         close(writer, ref, count)
         if d.case in ("complete", "pressure"):
             clock(t + 7392)
@@ -913,7 +919,7 @@ def cold_block(d, x, folder, writer, *, extra=0):
     source.cold(d.root, d.d, d.p, chain)
 
 
-def fill_window(writer, session, t):
+def fill_window(writer, session, t, *, measured=False):
     """Logical time only. Add a verified 190 s interruption to the 7,200 s window."""
     root = writer.evidence_root
     writer.append_event(
@@ -930,9 +936,9 @@ def fill_window(writer, session, t):
     cycle = root / "bridge_cycle_ledger.jsonl"
     market = root / "market_data_sequence.jsonl"
     # One observation every five seconds after the selected exit. No second exit.
-    count = 1
+    count = 14 if measured else 1
     with cycle.open("ab") as c, market.open("ab") as m:
-        for delta in range(25, 7203, 5):
+        for delta in range(90 if measured else 25, 7203, 5):
             count += 1
             at = t + delta + (190 if delta >= 3603 else 0)
             c.write(

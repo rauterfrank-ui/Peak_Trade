@@ -53,6 +53,8 @@ def supply(directory, p, task, kind, session, value, signer):
         and "published_ns" not in value,
         "CLOCK",
     )
+    from . import double_play_study_measurement_v1 as measurement
+
     key = locator(p, task, kind, session)
     previous = directory.get(
         "measurements", key, optional=True, max_bytes=p["originals"]["packet_bytes"]
@@ -74,9 +76,23 @@ def supply(directory, p, task, kind, session, value, signer):
             if kind == "start":
                 check(now < t, "LATE_START")
                 t -= basis["order"]["body"]["pair"]["compatibility"]["horizon_seconds"] * NS
-            price(value, p["request"]["instrument"], t)
+            if measurement.active(p):
+                measurement.same_mark(directory, p, task, session, kind, value)
+            else:
+                price(value, p["request"]["instrument"], t)
+    if measurement.active(p) and kind not in ("start", "target"):
+        measurement.verify_origin(directory, p, task, session, kind, value)
     packet = directory.wrap("measurements", key, value, signer)
     check(len(encode(packet)) <= p["originals"]["packet_bytes"], "SIZE")
+    if measurement.active(p):
+        current = registration.time_ns()
+        check(now <= current < task["end_ns"], "CLOCK")
+        if kind == "start":
+            check(
+                current + measurement.policy(p)["uncertainty_ns"]
+                < basis["prediction"]["body"]["target_ns"],
+                "LATE_START",
+            )
     peer.publish(directory.owner / "measurements", key, packet)
     return fetch(directory, p, task, kind, session)
 
@@ -586,7 +602,7 @@ def decision(evidence, cfg, obs, start, known, limit):
     return digest([proof, depth_original(evidence, quote, m, limit)])
 
 
-def price(record, instrument, at):
+def price(record, instrument, at, *, instrument_type=None):
     """Only final public mark observations. No resampling, nearest tick or alternate price."""
     raw = record["response"].encode("utf-8")
     payload = market.decode(raw)
@@ -596,7 +612,12 @@ def price(record, instrument, at):
         and record["http_status"] == 200
         and record["auth_header_sent"] is False
         and record["historical_reuse"] is False
-        and record["query"] == {"instId": instrument}
+        and record["query"]
+        == (
+            {"instId": instrument}
+            if instrument_type is None
+            else {"instId": instrument, "instType": instrument_type}
+        )
         and record["final"] is True
         and record["body_sha256"] == sha256(raw).hexdigest()
         and payload["code"] == "0"
@@ -608,6 +629,10 @@ def price(record, instrument, at):
     check(
         stamp(at)
         and value["instId"] == instrument
+        and (
+            instrument_type is None
+            or (instrument_type in ("FUTURES", "SWAP") and value.get("instType") == instrument_type)
+        )
         and isinstance(value["ts"], str)
         and str(at // 10**6) == value["ts"]
         and at % 10**6 == 0
@@ -675,15 +700,27 @@ def _verified_bundle(evidence, revision, record_bytes, manifest, inventory, limi
     check(_inventory(evidence, limit) == inventory, "MANIFEST_CHANGED")
 
 
-def finish(evidence, revision, record, first, last, safety, known, limit, *, replay=False):
+def finish(
+    evidence,
+    revision,
+    record,
+    first,
+    last,
+    safety,
+    known,
+    limit,
+    *,
+    replay=False,
+    instrument_type=None,
+):
     from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.bundle_verifier_v1 import (
         verify_wallclock_evidence_bundle_v1,
     )
 
     rec = read(record, record["sha256"])
     instrument = rec["identity"]["compatibility"]["instrument"]
-    start = price(first, instrument, rec["cutoff_ns"])
-    end = price(last, instrument, rec["target_ns"])
+    start = price(first, instrument, rec["cutoff_ns"], instrument_type=instrument_type)
+    end = price(last, instrument, rec["target_ns"], instrument_type=instrument_type)
     check(
         first["known_ns"] < rec["target_ns"]
         and last["known_ns"] <= known
@@ -803,6 +840,10 @@ def derive(d, p, task, ctx, revision, known, *, replay=None):
     from scripts.ops.scheduled_test_slots_v1.shadow_evidence import shadow_evidence
 
     basis = fetch(d, p, task, "basis")
+    from . import double_play_study_measurement_v1 as measurement
+
+    if measurement.active(p):
+        measurement.verify_origin(d, p, task, None, "basis", basis)
     cfg, created, selected, job = host(d, p, task, revision, basis)
     session = cfg["session_id"]
     slot = task["slot"]
@@ -886,6 +927,8 @@ def derive(d, p, task, ctx, revision, known, *, replay=None):
         anchors.extend([profile, started, job["dispatch_at"], manifest])
         if step == "SHADOW_COMMIT":
             source = fetch(d, p, task, "decision", session)
+            if measurement.active(p):
+                measurement.verify_origin(d, p, task, session, "decision", source)
             original = read(source["observation"], source["observation"]["sha256"])
             check(set(original) == {"case", "forecast", "market", "response"}, "OBSERVATION")
             loaded = load_arms(d, p, task, ctx)
@@ -911,6 +954,13 @@ def derive(d, p, task, ctx, revision, known, *, replay=None):
                 and all(row["published_ns"] <= known for row in packets),
                 "PUBLICATION",
             )
+            instrument_type = None
+            if measurement.active(p):
+                for kind, packet in zip(("start", "target"), packets[:2], strict=True):
+                    measurement.same_mark(d, p, task, session, kind, packet)
+                measurement.verify_origin(d, p, task, session, "protection", packets[2])
+                anchors.append(measurement.receipt(d, p, task, ctx, packets[0], known))
+                instrument_type = packets[0]["query"]["instType"]
             data = finish(
                 evidence,
                 revision,
@@ -919,6 +969,7 @@ def derive(d, p, task, ctx, revision, known, *, replay=None):
                 known,
                 limit,
                 replay=p["originals"]["schema"] == PAPER_VERSION,
+                instrument_type=instrument_type,
             )
             anchors.extend(packets)
     return dict(
