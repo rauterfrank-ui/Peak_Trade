@@ -570,6 +570,25 @@ def test_registered_campaign_cold_reviewer_through_paper(
             self.steps.append(self.ack["step"])
             return self.ack
 
+    # Series.sample rebuilds every earlier prefix. An independent reviewer can
+    # reopen it at any time. Never truncate even an identical published GET.
+    original_put = fixture.study.put
+    reread = set()
+
+    def publish_capture(path, value):
+        if path.name != "paper-profile.json" and path.parent.parent.name != "public":
+            return original_put(path, value)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        data = json.dumps(value).encode()
+        before = path.stat() if path.exists() else None
+        fixture.peer.publish_bytes(path, data)
+        if before is not None:
+            after = path.stat()
+            assert (after.st_ino, after.st_mtime_ns) == (before.st_ino, before.st_mtime_ns)
+            reread.add(path.name)
+        return fixture.study.sha256(path.read_bytes()).hexdigest()
+
+    monkeypatch.setattr(fixture.study, "put", publish_capture)
     series = Sample(tmp_path, monkeypatch)
     tested_copy = []
     if automatic == "clock":
@@ -627,6 +646,7 @@ def test_registered_campaign_cold_reviewer_through_paper(
         try:
             with ExitStack() as stack:
                 fixture.complete(series, monkeypatch, proof)
+                assert {"paper-profile.json", "receipts.json", "mark.json"} <= reread
         finally:
             stop.set()
             for job in jobs:
