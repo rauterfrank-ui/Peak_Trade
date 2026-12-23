@@ -77,6 +77,18 @@ def ready(c):
     from src.experiments import double_play_study_control_v1 as study
 
     require(not pruefung.Bridge(c).alerts(study.registration.time_ns()), "STUDY_PEER_UNAVAILABLE")
+    from . import quelle
+
+    if quelle.enabled(c):
+        ack = c.snapshot()
+        require(ack and ack["step"] in ("SHADOW_COMMIT", "PAPER_EVENT"), "STUDY_BASIS_UNAVAILABLE")
+        task = ack["task"]
+        basis = quelle.m.origin.fetch(c.directory, c.p, task, "basis")
+        quelle.m.verify_origin(c.directory, c.p, task, None, "basis", basis)
+        require(
+            basis["published_ns"] + quelle.m.policy(c.p)["uncertainty_ns"] < task["start_ns"],
+            "STUDY_BASIS_UNAVAILABLE",
+        )
     ressourcen.admit(c)
 
 
@@ -85,7 +97,9 @@ def supervise_role(c, role, sign, permitted, stop, *, interval=0.02):
     from scripts.ops.autonomy_control_v1 import pruefung
 
     require(
-        role in ("producer", "reviewer", "assessor") and callable(permitted) and callable(sign),
+        role in ("producer", "reviewer", "assessor", "supplier")
+        and callable(permitted)
+        and callable(sign),
         "STUDY_ROLE",
     )
     home = c.directory.owner / ("role-" + role)
@@ -109,10 +123,22 @@ def supervise_role(c, role, sign, permitted, stop, *, interval=0.02):
         gate()
         from src.experiments.double_play_study_trust_v1 import ROLE
 
-        require(
-            ROLE[body["group"]] == role and body["trust"] == c.directory.identity,
-            "STUDY_ROLE_SCOPE",
-        )
+        if role == "supplier":
+            from . import quelle
+
+            require(
+                quelle.enabled(c)
+                and body["schema"]
+                in (quelle.m.supplier.VERSION, "study.role.v2", "study.delivery.v2")
+                and body["authority"] == "NONE"
+                and body["trust"] == c.directory.identity,
+                "STUDY_SOURCE_SCOPE",
+            )
+        else:
+            require(
+                ROLE[body["group"]] == role and body["trust"] == c.directory.identity,
+                "STUDY_ROLE_SCOPE",
+            )
         value = sign(body)
         gate()
         return value
@@ -140,7 +166,11 @@ def supervise_role(c, role, sign, permitted, stop, *, interval=0.02):
             if len(attempts) >= 3:
                 return "RESTART_LIMIT"
             try:
-                if role == "assessor":
+                if role == "supplier":
+                    from . import quelle
+
+                    quelle.serve(c, guarded, Guard(), interval)
+                elif role == "assessor":
                     from scripts.ops.autonomy_control_v1 import messung
 
                     messung.serve(c, guarded, Guard(), interval)

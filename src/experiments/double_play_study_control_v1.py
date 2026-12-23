@@ -625,6 +625,7 @@ def _build():
 
     from scripts.ops.autonomy_control_v1 import (
         originale,
+        quelle,
         lieferungen,
         folge,
         termine,
@@ -653,6 +654,7 @@ def _build():
         originals.timing,
         messung,
         messung.m,
+        messung.m.supplier,
         host,
         journal,
         receiver,
@@ -662,6 +664,7 @@ def _build():
         current_decision_consumer_v1,
         bundle_verifier_v1,
         originale,
+        quelle,
         lieferungen,
         folge,
         termine,

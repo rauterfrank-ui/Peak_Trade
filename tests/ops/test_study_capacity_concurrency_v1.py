@@ -864,3 +864,40 @@ def test_exhausted_supervisor_waits_for_progress_without_rescanning(producer_cas
     )
     assert original != s.head and s.controls == pulses == [s.head] and len(waits) == 1000
     assert not s.signed and not (s.c.directory.owner / "role-producer/attempts.json").exists()
+
+
+def test_retry_budget_reopened_between_every_attempt(producer_case):
+    from scripts.ops.autonomy_control_v1 import pruefung
+    from src.experiments.double_play_comparison_lock_v1 import digest
+
+    s = producer_case
+    s.request("frame")
+    original = s.file.read_bytes()
+    for i in range(24):
+        bridge = pruefung.Bridge(s.c)
+        status = bridge.supply_once(None, s.signed.append)
+        assert status == ("WAIT_CAPACITY" if i < 7 else "CAPACITY_EXHAUSTED")
+        s.now += 0.02 * (2 ** min(i, 7)) + 0.001
+    assert len(s.calls) == 8 and len(s.scans) == 32 and not s.signed
+    assert s.file.read_bytes() == original
+    s.head = digest("new")
+    s.request("frame")
+    s.busy = False
+    assert pruefung.Bridge(s.c).supply_once(None, None) == "WAIT"
+
+
+@pytest.mark.parametrize("change", ["wall", "mono", "boot"])
+def test_retry_reopen_clock_discontinuity(producer_case, monkeypatch, change):
+    from scripts.ops.autonomy_control_v1 import steuerung, pruefung
+
+    s = producer_case
+    s.request("frame")
+    s.now = 1
+    assert s.bridge.supply_once(None, None) == "WAIT_CAPACITY"
+    s.now = 0 if change == "mono" else 2
+    if change == "wall":
+        monkeypatch.setattr(pruefung.time, "time_ns", lambda: 1)
+    if change == "boot":
+        monkeypatch.setattr(steuerung, "boot_session", lambda: "different")
+    assert pruefung.Bridge(s.c).supply_once(None, None) == "CAPACITY_EXHAUSTED"
+    assert len(s.calls) == 1

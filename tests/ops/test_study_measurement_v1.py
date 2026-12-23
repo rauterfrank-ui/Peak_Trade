@@ -408,4 +408,89 @@ def test_expiry_observes_witness_without_accepting_late_delivery(scenario, chang
     assert result == dict(failed="SHADOW_OUTCOME", reason="MISSED_SHADOW_OUTCOME")
     assert state["step"] == "STOP" and state["context"] == context
     assert "pending" not in state
-    assert state["interruption"] == dict(block=0, step="SHADOW_OUTCOME", receipt=expected)
+    gap = state["interruption"].copy()
+    if expected == "START_MISSING":
+        assert gap.pop("diagnosis")["cause"] == "SOURCE_MISSING"
+    assert gap == dict(block=0, step="SHADOW_OUTCOME", receipt=expected)
+
+
+@pytest.mark.parametrize("cause", ["UNKNOWN", "SOURCE_LATE", "RECEIPT_MISSING", "SOURCE_MISSING"])
+def test_delivery_gap_is_not_an_inferred_cause(scenario, monkeypatch, cause):
+    x = scenario
+    if cause != "SOURCE_MISSING":
+        x.now = 10000 if cause == "SOURCE_LATE" else 100
+        m.publish_input(x.d, x.p, x.task, "start", "session", {}, x.external)
+    if cause == "RECEIPT_MISSING":
+        monkeypatch.setattr(origin, "fetch", lambda *a: x.first)
+    monkeypatch.setattr(m, "quote", lambda *a: {})
+    proof = m.gap(x.d, x.p, x.task, x.ctx, 20000)
+    assert proof["diagnosis"]["cause"] == cause
+    assert proof["diagnosis"]["checked_ns"] == 20000
+    assert "decision_blocker" not in proof
+
+
+@pytest.mark.parametrize(
+    "mode", ["future", "foreign", "denied", "revision", "moved", "expired", "rollback"]
+)
+def test_live_read_failure_never_licenses_a_signature(scenario, monkeypatch, mode):
+    x = scenario
+    x.task.update(step="SHADOW_BIND", due=False, start_ns=10000)
+    ack = dict(step="SHADOW_BIND", task=x.task, head=digest("head"), context={})
+    c = SimpleNamespace(
+        directory=x.d, p=x.p, key=digest(x.p), cfg=dict(revision="a" * 40), snapshot=lambda: ack
+    )
+    key = m.address(x.p, x.task, "basis", None)
+    body = dict(
+        schema=m.VERSION, authority="NONE", data={}, address=key, known_ns=101, trust=x.d.identity
+    )
+    packet = x.sign("assessor")(body) if mode == "foreign" else x.external(body)
+    peer.publish(x.d.owner / "measurements", key, packet)
+
+    def rule(*args):
+        if mode == "denied" and x.now > 100:
+            raise ValueError("REVOKED")
+        return dict(revision="b" * 40 if mode == "revision" and x.now > 100 else "a" * 40)
+
+    monkeypatch.setattr(messung.study.review, "rule", rule)
+    read = m.upstream
+
+    def during(*args):
+        result = read(*args)
+        if mode == "moved":
+            ack["head"] = digest("other")
+        x.now = {"future": 100, "expired": 20000, "rollback": 99}.get(mode, 101)
+        return result
+
+    monkeypatch.setattr(m, "upstream", during)
+    calls = []
+    with pytest.raises(ValueError):
+        messung.once(c, calls.append)
+    assert not calls
+
+
+@pytest.mark.parametrize("stage", ["before", "after"])
+@pytest.mark.parametrize("kind", m.INPUTS)
+def test_interrupted_source_publication_is_idempotent(scenario, monkeypatch, kind, stage):
+    x = scenario
+    session = None if kind == "basis" else "session"
+    key = m.address(x.p, x.task, kind, session)
+    path = x.d.owner / "measurements" / (key + ".json")
+    original = peer.publish
+
+    def interrupted(*args):
+        if stage == "after":
+            original(*args)
+        raise OSError("simulated source failure")
+
+    with monkeypatch.context() as cut:
+        cut.setattr(peer, "publish", interrupted)
+        with pytest.raises(OSError):
+            m.publish_input(x.d, x.p, x.task, kind, session, {"event": 1}, x.external)
+    assert path.exists() == (stage == "after")
+    previous = path.read_bytes() if path.exists() else None
+    x.now += 1
+    assert m.publish_input(x.d, x.p, x.task, kind, session, {"event": 1}, x.external) == key
+    if previous:
+        assert path.read_bytes() == previous
+    with pytest.raises(ValueError, match="CONFLICT"):
+        m.publish_input(x.d, x.p, x.task, kind, session, {"event": 2}, x.external)

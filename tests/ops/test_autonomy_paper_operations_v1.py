@@ -824,6 +824,10 @@ def test_followup_from_closed_research_to_second_decision(tmp_path, monkeypatch,
     monkeypatch.setattr(folge, "DURATION", 69)
 
     class Plain(fixture.Prevent):
+        def start(self, run):
+            self.scenario = run
+            super().start(run)
+
         def enroll(self):
             self.p.pop("purpose")
             fixture.at.signed.SignedSeries.enroll(self)
@@ -870,6 +874,8 @@ def test_followup_from_closed_research_to_second_decision(tmp_path, monkeypatch,
     demand = json.loads(path.read_bytes())["value"]
     assert demand["requirements"]["total"] == n
     draft = fixture.future(s.p, cfg["max_blocks"])
+    if offers is True:
+        draft["calendar"][0]["shadow"] = fixture.at.signed.study.prior.window(72, 7100)
     end = draft["request"]["expiry_ns"]
     terms = s.d.get("guarantees", s.rule["guarantee"])["terms"]["body"]
     replacement = sealed(dict(terms, coverage=dict(terms["coverage"], through_ns=end)))
@@ -1100,6 +1106,37 @@ def test_followup_from_closed_research_to_second_decision(tmp_path, monkeypatch,
         assert db.execute(
             "SELECT study FROM used_v1 WHERE kind='followup' AND value=?", (report["sha256"],)
         ).fetchall() == [(key,)]
+    if offers is True:
+        # Keep the actual successor journal, its new mandate, reviewer and status.
+        bound = reopen().snapshot()
+        assert key != s.key and child["research_parent"] == fixture.research.parent(
+            s.p, s.head, report
+        )
+        s.p, s.key, s.latest, s.head = child, key, digest(status), bound["head"]
+        s.tick = fixture.at.signed.SignedSeries.tick.__get__(s)
+        run = s.scenario
+        run.block = 34
+        run.series[4] = "172"
+        run.state = bound["context"]["native"]
+        run.orders = bound["context"]["orders"]
+        run.source = s.source
+        send = s.send
+
+        def observe(data, step):
+            result = send(data, step)
+            if step == "SHADOW_OUTCOME":
+                raise fixture.Halt()
+            return result
+
+        s.send = observe
+        with pytest.raises(fixture.Halt):
+            run.shadow(4)
+        later = reopen().snapshot()
+        assert later["head"] == s.head and later["step"] == "SHADOW_OUTCOME"
+        decision = later["context"]["commit"]["body"]["record"]["body"]
+        assert decision["decision"] == "exit-4" and decision["target_ns"] == 7182 * 10**9
+        assert later["context"]["selection"]["body"]["session"] == "scheduled-172-s4"
+        assert s.d.get("witnesses", s.head)["study"] == key
 
 
 @pytest.mark.parametrize("shape", ["complete", "partial", "short"])

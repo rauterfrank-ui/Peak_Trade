@@ -81,7 +81,9 @@ class Bridge:
         self._pulse = (self.c.key, role, now)
 
     def alerts(self, now_ns):
-        result = set()
+        from . import quelle
+
+        result = quelle.alerts(self.c, now_ns)
         for role in ("producer", "reviewer"):
             group = role + "_health"
             try:
@@ -119,7 +121,9 @@ class Bridge:
             return age < 0 or age > self.timeout * 10**9
 
         d = self.c.directory
-        issues = set()
+        from . import quelle
+
+        issues = quelle.progress(self.c, ack, now)
         if overdue("RECEIVE") and d.get("events", head, optional=True) is None:
             issues.add("STUDY_RECEIPT_MISSING")
         if overdue("VERIFY"):
@@ -302,6 +306,98 @@ class Bridge:
         return row[0] if row else None
 
     def supply_once(self, source, sign_producer):
+        """One writer for discovery, readback and the retry budget, even across instances."""
+        import fcntl
+        import os
+        from scripts.ops.autonomy_control_v1 import steuerung as ctl
+        from src.ops.nonlive_write_paths_v1 import require_nonlive_write_paths_v1
+
+        home = self.c.directory.owner / "producer-retry"
+        require_nonlive_write_paths_v1(home)
+        home.mkdir(mode=0o700, exist_ok=True)
+        peer.check(
+            home.resolve() == home
+            and home.stat().st_uid == os.getuid()
+            and home.stat().st_mode & 0o077 == 0,
+            "RETRY_HOME",
+        )
+        fd = os.open(home, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            path = home / (digest(self.c.key) + ".json")
+            before = None
+            if os.path.lexists(path):
+                before = json.loads(ctl.private(path))
+                self._restore_retry(before, ctl)
+            elif self._retry and self._retry.study == self.c.key:
+                raise ValueError("PEER_RETRY_MISSING")
+            status = self._attempt(source, sign_producer)
+            retry = self._retry
+            if retry:
+                path = home / (digest(retry.study) + ".json")
+                if not hasattr(self, "_boot"):
+                    self._boot = ctl.boot_session()
+                now, wall = time.monotonic(), time.time_ns()
+                if status == "CAPACITY_EXHAUSTED":
+                    retry.deadline = float("-inf")
+                expiry = retry.deadline
+                record = dict(
+                    schema="producer.retry.v1",
+                    study=retry.study,
+                    head=retry.head,
+                    boot=self._boot,
+                    failures=retry.failures,
+                    resume=retry.resume,
+                    deadline=None if expiry == float("inf") else max(0, expiry),
+                    wall=wall,
+                    mono=now,
+                )
+                if before is None or any(
+                    before[k] != v for k, v in record.items() if k not in ("wall", "mono")
+                ):
+                    ctl.dump(path, record)
+                    peer.check(json.loads(ctl.private(path)) == record, "RETRY_READBACK")
+            return status
+        finally:
+            os.close(fd)
+
+    def _restore_retry(self, row, ctl):
+        import math
+
+        if not hasattr(self, "_boot"):
+            self._boot = ctl.boot_session()
+        end = row["deadline"]
+        peer.check(
+            row["schema"] == "producer.retry.v1"
+            and row["study"] == self.c.key
+            and (row["head"] is None or pin(row["head"]))
+            and type(row["failures"]) is int
+            and 1 <= row["failures"] <= 8
+            and type(row["wall"]) is int
+            and row["wall"] > 0
+            and all(
+                type(v) in (float, int) and math.isfinite(v) and v >= 0
+                for v in (row["mono"], row["resume"], 0 if end is None else end)
+            ),
+            "RETRY_STATE",
+        )
+        now, wall = time.monotonic(), time.time_ns()
+        deadline = float("inf") if end is None else end
+        if (
+            row["failures"] >= 8
+            or row["boot"] != self._boot
+            or now < row["mono"]
+            or wall < row["wall"]
+        ):
+            deadline = 0
+        elif end:
+            # Sleep or a wall-clock jump can shorten but never extend this window.
+            deadline = min(end, now + (end - row["mono"]) - (wall - row["wall"]) / 10**9)
+        self._retry = _ProducerRetry(
+            self.c.key, row["head"], deadline, row["resume"], row["failures"]
+        )
+
+    def _attempt(self, source, sign_producer):
         """External producer. source must independently recover the requested original.
         A Paper signature is returned only on exact agreement with that original.
         """

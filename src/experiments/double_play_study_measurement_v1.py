@@ -10,6 +10,8 @@ from . import double_play_preregistration_v1 as registration
 from . import double_play_study_provenance_v3 as origin
 from . import double_play_study_market_v2 as market
 
+from . import double_play_study_supplier_v1 as supplier
+
 VERSION = "study.measurement.v1"
 FUNDING_BLOCKER = str(FundingOutsideWindow())
 INPUTS = ("basis", "decision", "protection", "start", "target", "phase")
@@ -27,10 +29,19 @@ def active(p):
 def policy(p):
     o = p["originals"]
     v = o.get("measurement")
+    extra = set()
+    if isinstance(v, dict) and v.get("schema") == supplier.VERSION:
+        extra = {"methods", "partners"}
+        require(
+            set(v["methods"]) == {"phase", "stationarity_basis", "dependence_basis", "finality"}
+            and all(pin(k) for k in v["methods"].values())
+            and set(v["partners"]) == supplier.PARTNERS,
+            "PARTNERS",
+        )
     require(
         isinstance(v, dict)
-        and set(v) == {"schema", "source_key", "uncertainty_ns"}
-        and v["schema"] == VERSION
+        and set(v) == {"schema", "source_key", "uncertainty_ns", *extra}
+        and v["schema"] in (VERSION, supplier.VERSION)
         and pin(v["source_key"])
         and stamp(v["uncertainty_ns"])
         and o["schema"] == origin.PAPER_VERSION
@@ -59,21 +70,38 @@ def upstream(d, p, key):
     return _verify(envelope, public)
 
 
+class LaterSource(ValueError):
+    """Only live readers may rediscover an authenticated concurrent publication."""
+
+    def __init__(self, known):
+        super().__init__("STUDY_MEASUREMENT_SOURCE")
+        self.known = known
+
+
+class NoExactTick(FileNotFoundError):
+    """The available complete sequence prefix contains no exact mark."""
+
+
 def document(d, p, task, kind, session, now):
     key = address(p, task, kind, session)
-    policy(p)
+    version = policy(p)["schema"]
     body = upstream(d, p, key)
+    extra = {"proofs"} if version == supplier.VERSION else set()
     require(
-        set(body) == {"schema", "address", "trust", "known_ns", "data", "authority"}
-        and body["schema"] == VERSION
+        set(body) == {"schema", "address", "trust", "known_ns", "data", "authority", *extra}
+        and body["schema"] == version
         and body["authority"] == "NONE"
         and body["address"] == key
         and body["trust"] == d.identity
         and stamp(body["known_ns"])
-        and body["known_ns"] <= now
         and isinstance(body["data"], dict),
         "SOURCE",
     )
+    if body["known_ns"] > now:
+        raise LaterSource(body["known_ns"])
+    if extra:
+        data, proofs = supplier.reconstruct(d, p, task, kind, session, key, body["known_ns"])
+        require(body["proofs"] == proofs and encode(data) == encode(body["data"]), "PROOFS")
     return body
 
 
@@ -92,7 +120,23 @@ def load_evidence(d, p, packet):
         and set(log["runs"]) == {"cold", "concurrent"},
         "LOAD",
     )
-    policy(p)
+    spec = policy(p)
+    verify_load(d, spec, p["originals"]["packet_bytes"], log, packet)
+
+
+def verify_load(d, spec, size, log, packet):
+    if spec["schema"] == supplier.VERSION:
+        runs, samples = supplier.load_runs(
+            d,
+            spec,
+            log["refs"],
+            packet["revision"],
+            packet["timeout_ns"],
+            packet["shadow_bytes"],
+            size,
+            packet["known_ns"],
+        )
+        require(log["runs"] == runs and log["samples"] == samples, "LOAD_ORIGINALS")
     trials = packet["samples"]
     require(log["samples"] == trials, "SAMPLES")
     cold, parallel = log["runs"]["cold"], log["runs"]["concurrent"]
@@ -189,7 +233,7 @@ def quote(d, p, task, session, kind, when):
         if origin.signal.ns(row["event_ts_unix"]) == at:
             break
     else:
-        raise FileNotFoundError("Waiting for exact mark")
+        raise NoExactTick("Waiting for exact mark")
     info = row["swap_public_facts"]
     blocker = info["decision_blocker"]
     relative = Path(info["relative_receipt"])
@@ -274,18 +318,51 @@ def missing(d, p, task, ctx, now):
 def gap(d, p, task, ctx, now):
     """Diagnose missing delivery without publishing or accepting a late mark."""
     reason = missing(d, p, task, ctx, now)
-    if reason in ("START_MISSING", "TARGET_MISSING"):
-        session = ctx["selection"]["body"]["session"]
-        kind = "start" if reason == "START_MISSING" else "target"
+    result = dict(receipt=reason)
+    if reason not in ("START_MISSING", "TARGET_MISSING", "START_RECEIPT_MISSING"):
+        return result
+    session = ctx["selection"]["body"]["session"]
+    kind = "target" if reason == "TARGET_MISSING" else "start"
+    address_key = address(p, task, kind, session)
+    proof = dict(
+        schema="study.gap.v2", kind=kind, address=address_key, checked_ns=now, cause="UNKNOWN"
+    )
+    try:
         try:
-            quote(d, p, task, session, kind, now)
-        except FundingOutsideWindow as exc:
-            return dict(receipt=reason, decision_blocker=str(exc))
+            src = document(d, p, task, kind, session, now)
+        except NoExactTick:
+            raise
         except FileNotFoundError:
-            pass
-        except (OSError, ValueError, TypeError, LookupError, ArithmeticError):
-            return dict(receipt="OUTCOME_UNVERIFIED")
-    return dict(receipt=reason)
+            if reason == "START_RECEIPT_MISSING":
+                proof["cause"] = "RECEIPT_MISSING"
+            elif not (d.owner / "measurements" / (address_key + ".json")).exists():
+                proof["cause"] = "SOURCE_MISSING"
+                if policy(p)["schema"] == supplier.VERSION:
+                    # Only a successfully read sequence can substantiate this diagnosis.
+                    supplier.reconstruct(d, p, task, kind, session, address_key, now)
+        else:
+            proof.update(source=digest(src), known_ns=src["known_ns"])
+            if reason == "START_RECEIPT_MISSING":
+                proof["cause"] = "RECEIPT_MISSING"
+            else:
+                quote(d, p, task, session, kind, now)
+                limit = (
+                    ctx["commit"]["body"]["record"]["body"]["target_ns"]
+                    if kind == "start"
+                    else task["end_ns"]
+                )
+                if src["known_ns"] + policy(p)["uncertainty_ns"] >= limit:
+                    proof["cause"] = "SOURCE_LATE"
+    except FundingOutsideWindow as exc:
+        result["decision_blocker"] = proof["cause"] = str(exc)
+    except NoExactTick:
+        proof["cause"] = "NO_EXACT_TICK_IN_SEQUENCE"
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError, TypeError, LookupError, ArithmeticError):
+        result["receipt"] = "OUTCOME_UNVERIFIED"
+    result["diagnosis"] = proof
+    return result
 
 
 def same_mark(d, p, task, session, kind, record):
@@ -363,8 +440,17 @@ def publish_input(d, p, task, kind, session, data, sign):
         )
         return key
     body = dict(
-        schema=VERSION, address=key, trust=d.identity, known_ns=now, data=data, authority="NONE"
+        schema=policy(p)["schema"],
+        address=key,
+        trust=d.identity,
+        known_ns=now,
+        data=data,
+        authority="NONE",
     )
+    if body["schema"] == supplier.VERSION:
+        expected, proofs = supplier.reconstruct(d, p, task, kind, session, key, now)
+        require(encode(data) == encode(expected), "PROOFS")
+        body["proofs"] = proofs
     packet = sign(body)
     require(
         _verify(packet, policy(p)["source_key"]) == body

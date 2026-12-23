@@ -70,6 +70,10 @@ def successor(old, new):
         check(
             "measurement" not in old["originals"] or "measurement" in new["originals"], "DOWNGRADE"
         )
+        from . import double_play_study_supplier_v1 as supplier
+
+        if old["originals"].get("measurement", {}).get("schema") == supplier.VERSION:
+            check(new["originals"]["measurement"]["schema"] == supplier.VERSION, "DOWNGRADE")
         check("timing" not in old["originals"] or "timing" in new["originals"], "DOWNGRADE")
         check(not frames.active(old) or frames.active(new), "DOWNGRADE")
         check(not provenance.active(old) or provenance.active(new), "DOWNGRADE")
