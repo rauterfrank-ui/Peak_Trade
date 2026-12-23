@@ -5,8 +5,8 @@
 | Geprüfter Bezug | Git-Objekt |
 |---|---|
 | Basis | `ef86099f5e40a00a037c5576a8625a62d5465371` |
-| Quellcommit | `bad3b43e1035c867600d11ee9e8cb7f7ebbe6de9` |
-| Dateibaum des Quellcommits | `f33f4d2af2d8a25d9646eee9dcef9732187f8c26` |
+| Quellcommit | `b7bb955b5ff9ca1b6ec15d10e6ae1eeeada77f4c` |
+| Dateibaum des Quellcommits | `40b71c4fd9ea521abefcf7b867be426ffeb1ca4b` |
 
 ## Fehler und Gegenprobe
 
@@ -14,7 +14,7 @@ Beim erneuten Lesen einer bereits gespeicherten Antwort konnten vier instabile
 Zähldurchgänge eine unbehandelte Ausnahme `CapacityUnstable` auslösen. Im
 beobachteten Abbruch fehlte danach die Modellantwort auf HOLD. Mit dem alten
 Produzentencode reproduzierten vier neue Tests die Ausnahme bei Modellrahmen
-und Signatur. Auf dem angegebenen Quellcommit bestanden diese vier Fälle.
+und Signatur. Auf beiden lokal geprüften Quellständen bestanden diese vier Fälle.
 
 Die Aufsicht hält bei instabilem Bestand inne. Sie prüft die Originale nach
 wachsendem Abstand erneut. Pro Studien- und Journalstand in derselben Instanz
@@ -22,7 +22,22 @@ gilt eine Grenze von acht instabilen Prüfungen. Frühere Fristen greifen zuerst
 Der Zähler überdauert keinen externen Prozessneustart. Bei Erschöpfung bleibt
 der Stand gesperrt, bis das Journal oder die Studie fortschreitet.
 
-## Lokale Ergebnisse
+## Anpassung der Testumgebung
+
+Im ersten GitHub-Lauf mit Python 3.10 und 3.11 scheiterten je 14 von 107
+Tests. Neun Tests erwarteten beim Start von Unterprozessen eine lokale
+Python-Umgebung. Fünf Tests benötigten eine isolierte N1-Pfadreservierung.
+Der zweite Commit bindet die Testprozesse an das temporäre N1-Testkonto
+und verwendet auf GitHub den bereitgestellten Interpreter über den
+Projektstarter. Auf dem oben genannten Stand bestanden lokal alle 108
+Fälle der beiden betroffenen Dateien. Ein zusätzlicher Test bestätigt,
+dass der Unterprozess den reservierten Pfad weiterhin ablehnt.
+
+## Lokale Ergebnisse des ersten Quellstands
+
+Die folgenden Messungen gehören zu `bad3b43e1035c867600d11ee9e8cb7f7ebbe6de9`.
+Die Planungslogik, der Produzent und die Betriebsgrenzen sind im zweiten
+Commit unverändert.
 
 - 3.529 Tests aus 81 Dateien bestanden ohne Auslassungen. 21 davon kamen mit
   der Korrektur hinzu. Die fünf bekannten Warnungen der Testsuche blieben gleich.
@@ -52,8 +67,8 @@ Datei- und Zeitmessungen sind Einzelbeobachtungen.
 |---|---|
 | `scripts/ops/autonomy_control_v1/README.md` | `07c5ac3aec1a36007a75e746422993dad65f70977b4b1cd6f43e4b6b16777602` |
 | `scripts/ops/autonomy_control_v1/pruefung.py` | `f3f4ffe3ed5f52dbf8181fe83d95e56fd519499348f4fd64c36b9fba44a05599` |
-| `tests/ops/test_prospective_study_v1.py` | `6d0ddc182bd7c0d306efed0d9ee97c4c785445d7decfdd6dbc8b4972061aa01a` |
-| `tests/ops/test_study_capacity_concurrency_v1.py` | `842f254bdb7d62fa3882dd09d25f01c855ddef2c6ee8f822a447aa90fc1a77af` |
+| `tests/ops/test_prospective_study_v1.py` | `31fa56e0911bc099f055d3ec429dfe0e252b4b72316759d603df40a8b88afc06` |
+| `tests/ops/test_study_capacity_concurrency_v1.py` | `5eaafd7e46c1ca2c0aa583c5d5617dc80effb8172a7b07522935e6f485a3e8dd` |
 
 Die geschützten Differenzen für Betriebsgrenzen und N1 sind leer.
 Der bestehende Übergangsbeleg bleibt unverändert. Dieser Prüfbeleg

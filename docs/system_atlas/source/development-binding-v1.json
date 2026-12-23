@@ -679,7 +679,7 @@
     {
       "path": "docs/ops/evidence/D37_PRODUCER_RECOVERY_PR_7785.md",
       "before_sha256": null,
-      "sha256": "057d72b64c65b4e98f77ff5656f611e838797bf1a1ce2029c90fac50e106a657"
+      "sha256": "4d50dce7bbb77ce64bd5f5b8647e7fd58f1d84a9f490284334884cda06efd324"
     },
     {
       "path": "docs/ops/evidence/HARDENING_V2_FULL_SCOPE_SAFETY_CONTRACT_RECONCILIATION_2026-11-19.json",
