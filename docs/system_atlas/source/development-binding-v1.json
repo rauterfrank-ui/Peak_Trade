@@ -8899,7 +8899,7 @@
     {
       "path": "tests/ops/test_autonomy_paper_operations_v1.py",
       "before_sha256": null,
-      "sha256": "2f3ecde0dc68e04a36cfa601b712e94ea91829ea6c149a7a0718ec951ba964c9"
+      "sha256": "88be61ce25c6e1cbe2f947b2ddb3d72e3cbb0152c300daaf0a62e10cd2adb1e4"
     },
     {
       "path": "tests/ops/test_aws_export_smoke_contract.py",

@@ -177,7 +177,9 @@ def test_calendar_genuine_identifiers_restart_replacement_and_no_reuse(tmp_path,
 
 
 @pytest.mark.parametrize("automatic", [False, True, "archive", "clock"])
-def test_registered_campaign_cold_reviewer_through_paper(tmp_path, monkeypatch, automatic):
+def test_registered_campaign_cold_reviewer_through_paper(
+    tmp_path, monkeypatch, automatic, n1_path_reservation
+):
     import os
     import sys
 
@@ -666,7 +668,7 @@ def test_registered_campaign_cold_reviewer_through_paper(tmp_path, monkeypatch, 
             path.write_bytes(saved)
         assert series.campaign.snapshot()["head"] == series.adapter.head
         if automatic == "clock":
-            _cold_archive_check(series, packets[0])
+            _cold_archive_check(series, packets[0], n1_path_reservation)
         rows = {path: path.read_bytes() for path in packets}
         for path in packets:
             path.unlink()
@@ -709,7 +711,7 @@ def test_registered_campaign_cold_reviewer_through_paper(tmp_path, monkeypatch, 
         fixture.study.c.review.rule(series.p, series.d, fixture.study.c.registration.time_ns())
 
 
-def _cold_archive_check(series, packet):
+def _cold_archive_check(series, packet, reservation):
     """Cold process, no inherited Python objects, only public fixture keys and paths."""
     from pathlib import Path
     import subprocess
@@ -724,7 +726,16 @@ from src.experiments.double_play_study_trust_v1 import VerifiedDirectory
 from src.experiments.double_play_comparison_lock_v1 import digest
 # Only the synthetic TEST selection has no native N5 equivalent.
 originals.assignment=lambda cfg,s,*a:digest([cfg,s])
-root,owner,receiver,inbox,keys,key,head,missing=sys.argv[1:]
+from src.ops import nonlive_write_paths_v1 as boundary
+root,owner,receiver,inbox,keys,key,head,reservation,missing=sys.argv[1:]
+live = Path(reservation)
+boundary._account_home = lambda: live.parent
+try:
+    boundary.require_nonlive_write_paths_v1(live / "host")
+except ValueError as exc:
+    assert str(exc).startswith("N1_LIVE_WRITE_PATH_OVERLAP:"), exc
+else:
+    raise AssertionError("offline reservation missing in cold reader")
 directory=VerifiedDirectory(Path(owner),Path(receiver),Path(inbox),keys=json.loads(keys),checkpoint=lambda k:None)
 start=time.monotonic()
 try:
@@ -748,6 +759,7 @@ print("cold seconds",time.monotonic()-start)
         json.dumps(d.keys),
         series.key,
         series.adapter.head,
+        str(reservation.resolve()),
     ]
     saved = packet.read_bytes()
     for missing in ("", str(packet), ""):
