@@ -540,16 +540,32 @@ class Journal:
             if new == old and job["reason"] == reason:
                 return
             now = time.time()
-            if run.research and new == "STARTING" and binding:
+            if run.research and new == "STARTING":
                 from scripts.ops.autonomy_control_v1.forschungszeit import verify
 
                 tick = verify(db, run, [slot])
                 if "timing" in tick:
-                    from src.experiments.double_play_comparison_lock_v1 import digest
+                    from src.experiments.double_play_comparison_lock_v1 import digest, pin, stamp
 
-                    permit = binding.get("study_start")
+                    permit = binding.get("study_start") if isinstance(binding, dict) else None
+                    body = permit.get("body") if isinstance(permit, dict) else None
+                    bounds = tick["timing"]
                     require(
-                        permit and permit["body"]["tick"] == digest(tick), "STUDY_START_RECEIPT"
+                        old == "PREPARING"
+                        and isinstance(body, dict)
+                        and permit.get("sha256") == digest(body)
+                        and body.get("tick") == digest(tick)
+                        and body.get("schema") == bounds["schema"]
+                        and body.get("study") == tick["study"]
+                        and pin(body.get("head"))
+                        and pin(body.get("selection"))
+                        and stamp(body.get("checked_ns"))
+                        and stamp(body.get("latest_ns"))
+                        and max(tick["at_ns"], bounds["selection_by_ns"] or 0)
+                        <= body["checked_ns"]
+                        <= body["latest_ns"]
+                        <= bounds["latest_ns"],
+                        "STUDY_START_RECEIPT",
                     )
                     check_study_start(run, slot, permit)
             db.execute(

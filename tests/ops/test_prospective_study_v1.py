@@ -244,6 +244,13 @@ class Prospective(frame.Regular):
                 original_source = poller.dispatch_source
 
                 def boundary(queue, job, rev):
+                    with patch.context() as probe:
+                        replies = iter((rev, "d" * 40))
+                        probe.setattr(
+                            poller, "github", lambda _: {"commit": {"sha": next(replies)}}
+                        )
+                        with pytest.raises(ValueError, match="STUDY_MAIN_CHANGED"):
+                            original_source(queue, job, rev)
                     approval = original_source(queue, job, rev)
                     assert approval["body"]["latest_ns"] == (d.T5 + 9) * NS
                     for delta in (1, NS, 9 * NS, 9 * NS + 1):
@@ -294,6 +301,39 @@ class Prospective(frame.Regular):
                     except Exception as exc:
                         pytest.fail(f"Paper writer failed: {exc!r}")
 
+            change = q.change
+
+            def guard(job, lane, old, new, **options):
+                if old == "PREPARING" and new == "STARTING":
+                    assert job == run and lane == slot
+                    good = options["binding"]
+                    receipt = good["study_start"]
+                    body = receipt["body"]
+                    for bad in (
+                        None,
+                        {},
+                        {"config": good["config"]},
+                        dict(good, study_start=receipt | {"sha256": "a" * 64}),
+                        *(
+                            dict(good, study_start=d.sealed(body | mutation))
+                            for mutation in (
+                                dict(latest_ns=body["latest_ns"] + 1),
+                                dict(checked_ns=body["latest_ns"] + 1),
+                                dict(checked_ns=1),
+                                dict(study="0" * 64),
+                                dict(tick="0" * 64),
+                                dict(selection=None),
+                                dict(head=None),
+                                dict(schema="legacy"),
+                            )
+                        ),
+                    ):
+                        with pytest.raises(ValueError, match="STUDY_START_RECEIPT"):
+                            change(job, lane, old, new, binding=bad)
+                        assert q.job(job, lane)["state"] == "PREPARING"
+                return change(job, lane, old, new, **options)
+
+            patch.setattr(q, "change", guard)
             patch.setattr(host, "call_starter", starter)
             advance(d.T4 + 1 if slot == 4 else d.T5 - 2)
             result = host.drive(q, run, slot, ranks)

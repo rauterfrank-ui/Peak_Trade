@@ -1974,7 +1974,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "f7e85dda8cb5c46520e6133b9a53775dd84c6451d5409a4751308043bed24f3d"
+      "sha256": "6716f56786435d239c9784d37b38ca450913cfd047990d1e087b433bc5647bf6"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -3489,7 +3489,7 @@
     {
       "path": "scripts/ops/scheduled_test_slots_v1/journal.py",
       "before_sha256": null,
-      "sha256": "fbb243e70e23bbb9f80c50e7b237007df5cd6cacd8791667169da316bb029e79"
+      "sha256": "0cd37dc94c0f17c5a34797230a5b1b7f74a2d47cad41f3100323f4a5680dc5dc"
     },
     {
       "path": "scripts/ops/scheduled_test_slots_v1/manual.py",
@@ -10484,7 +10484,7 @@
     {
       "path": "tests/ops/test_prospective_study_v1.py",
       "before_sha256": null,
-      "sha256": "296619c466d33aad78d22e2c65d7152e33746a7ece47bbaf72ca351d96e1dec2"
+      "sha256": "6ae77400e57cf069a0379420226d5e89a0545c9c2ccd2044d94089a4e0e9f6ae"
     },
     {
       "path": "tests/ops/test_ranked_shadow_entry_selection_v1.py",
