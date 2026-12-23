@@ -426,6 +426,11 @@ class Bridge:
                 kind=kind,
                 sign_reviewer=sign_reviewer,
             )
+        except study.originals.CapacityUnstable:
+            # No receipt from an unstable view. Rediscover the head on the next
+            # mailbox turn, with the original delivery window still in force.
+            peer.check_time()
+            return "WAIT"
         except FileNotFoundError as exc:
             # Final review requires the independently issued phase classification.
             if kind == "VERIFY" and Path(

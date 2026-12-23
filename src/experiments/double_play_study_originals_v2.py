@@ -2,8 +2,10 @@
 
 from hashlib import sha256
 import os
+import re
 import stat
 from pathlib import Path
+from time import monotonic
 
 from src.experiments.double_play_comparison_lock_v1 import digest, encode, read, stamp, pin
 from src.experiments import double_play_study_market_v2 as market
@@ -435,28 +437,135 @@ def audit(db, p, d):
     return chain
 
 
-def check_capacity(folder, selection):
-    """Count complete and partial attempts against the approved per-block budget."""
-    root = Path(folder)
-    policy = limits(selection)
+_CAPACITY_PASSES = 4
+_CAPACITY_RETRY_SECONDS = 0.1
+
+
+class CapacityUnstable(ValueError):
+    """No stable count for this turn. Never authorizes a receipt or a write."""
+
+    def __init__(self):
+        super().__init__("STUDY_ORIGINAL_STORAGE_UNSTABLE")
+
+
+def _folder_stamp(path):
+    info = os.stat(path, follow_symlinks=False)
+    check(stat.S_ISDIR(info.st_mode), "STORAGE")
+    return info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns
+
+
+def _public_stamp(public):
+    try:
+        return _folder_stamp(public)
+    except FileNotFoundError:
+        return None
+
+
+def _entry_stat(entry, device, publications, *, refresh=False):
+    """Only a later, singly linked JSON file in this directory can settle a publication."""
+    try:
+        # DirEntry.stat caches its first answer. Read the path again for the final check.
+        if refresh:
+            info = os.stat(entry.path, follow_symlinks=False)
+        else:
+            info = entry.stat(follow_symlinks=False)
+    except FileNotFoundError:
+        # publish_once links then unlinks a NamedTemporaryFile. durable_bytes_v1
+        # renames a mkstemp file. Both must reappear as the same inode on recount.
+        linked_temp = entry.name.startswith("tmp") and "." not in entry.name
+        if not linked_temp and not re.fullmatch(r"\.publish-[a-z0-9_]{8}", entry.name):
+            raise
+        publications.add((os.path.dirname(entry.path), device, entry.inode()))
+        return None
+    if stat.S_ISDIR(info.st_mode):
+        return info
+    check(stat.S_ISREG(info.st_mode), "STORAGE")
+    if info.st_nlink == 2:
+        publications.add((os.path.dirname(entry.path), info.st_dev, info.st_ino))
+        return None
+    check(info.st_nlink == 1, "STORAGE")
+    return info
+
+
+def _capacity_pass(root, policy, publications, check_time):
+    """Discard the entire count on a publication. Never discount staging bytes."""
     paths = [root.with_name(root.name + "-inputs")]
     public = root / "public"
-    if os.path.lexists(public):
-        check(public.is_dir() and public.resolve(strict=True) == public, "STORAGE")
-        paths.extend(public.iterdir())
-    check(len(paths) <= policy["captures"], "CAPTURES")
+    stamps = {}
+    before = _public_stamp(public)
+    if before is not None:
+        check(public.resolve(strict=True) == public, "STORAGE")
+        for path in public.iterdir():
+            paths.append(path)
+            check(len(paths) <= policy["captures"], "CAPTURES")
+    measured = []
+    missing = publications.copy()
     for path in paths:
-        check(path.is_dir() and path.resolve(strict=True) == path, "STORAGE")
+        check_time()
+        check(path.resolve(strict=True) == path, "STORAGE")
         total = 0
         pending = [path]
         while pending:
-            with os.scandir(pending.pop()) as entries:
+            folder = pending.pop()
+            stamps[folder] = _folder_stamp(folder)
+            device = stamps[folder][0]
+            with os.scandir(folder) as entries:
                 for entry in entries:
-                    info = entry.stat(follow_symlinks=False)
+                    check_time()
+                    info = _entry_stat(entry, device, publications)
+                    if info is None:
+                        return False
                     if stat.S_ISDIR(info.st_mode):
                         pending.append(entry.path)
-                    else:
-                        check(stat.S_ISREG(info.st_mode), "STORAGE")
-                        total += max(info.st_blocks * 512, info.st_size)
-                        check(total <= policy["capture_bytes"], "CAPTURE_BYTES")
-    store.require_capacity(root, planned=policy["capture_bytes"])
+                        continue
+                    if missing and entry.name.endswith(".json"):
+                        missing.discard((os.fspath(folder), info.st_dev, info.st_ino))
+                    total += max(info.st_blocks * 512, info.st_size)
+                    check(total <= policy["capture_bytes"], "CAPTURE_BYTES")
+                    measured.append((entry, info))
+    # A partial write can grow without changing the enclosing directory.
+    for entry, old in measured:
+        check_time()
+        current = _entry_stat(entry, old.st_dev, publications, refresh=True)
+        if (
+            current is None
+            or current.st_dev != old.st_dev
+            or current.st_ino != old.st_ino
+            or current.st_size != old.st_size
+            or current.st_blocks != old.st_blocks
+        ):
+            return False
+    # Include additions to already visited captures, nested directories and
+    # the first public capture created while scanning the opening inputs.
+    if any(_folder_stamp(folder) != stamp for folder, stamp in stamps.items()):
+        return False
+    if _public_stamp(public) != before:
+        return False
+    check(not missing, "STORAGE_PUBLICATION")
+    return True
+
+
+def check_capacity(folder, selection):
+    """Count complete and partial attempts against the approved per-block budget."""
+    from src.experiments.double_play_study_peer_v1 import check_time
+
+    root = Path(folder)
+    policy = limits(selection)
+    publications = set()
+    retry_stop = None
+
+    def cutoff():
+        check_time()
+        if retry_stop is not None and monotonic() >= retry_stop:
+            raise CapacityUnstable()
+
+    for _ in range(_CAPACITY_PASSES):
+        cutoff()
+        if _capacity_pass(root, policy, publications, cutoff):
+            cutoff()
+            store.require_capacity(root, planned=policy["capture_bytes"])
+            cutoff()
+            return
+        if retry_stop is None:
+            retry_stop = monotonic() + _CAPACITY_RETRY_SECONDS
+    raise CapacityUnstable()

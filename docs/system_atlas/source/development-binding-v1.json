@@ -1974,7 +1974,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "6716f56786435d239c9784d37b38ca450913cfd047990d1e087b433bc5647bf6"
+      "sha256": "8a1527c6ef97c553aea7e3e592343ff4e80074d8c559d33fabd8fa83164f6ef6"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2469,7 +2469,7 @@
     {
       "path": "scripts/ops/autonomy_control_v1/README.md",
       "before_sha256": null,
-      "sha256": "cb1eea50d0a43601927530cbd9cf83da498fa23bd6ba1794661186853dbcf0b6"
+      "sha256": "55999a759faf928321ce9937afcf67edab91484c8a4a0632b02734d476c0eced"
     },
     {
       "path": "scripts/ops/autonomy_control_v1/aufsicht.py",
@@ -2529,7 +2529,7 @@
     {
       "path": "scripts/ops/autonomy_control_v1/pruefung.py",
       "before_sha256": null,
-      "sha256": "6ffd0197b5a6ae0231d5b13429863d9bafe52f6233204071165f33ae1e33c7d7"
+      "sha256": "52f5ff6ca0d6cfc0294fd9cbdb41d26b7198ea06fc1a23b76d289576b2a49351"
     },
     {
       "path": "scripts/ops/autonomy_control_v1/ressourcen.py",
@@ -4414,7 +4414,7 @@
     {
       "path": "src/experiments/double_play_study_originals_v2.py",
       "before_sha256": null,
-      "sha256": "8d8ae68d36a2011bd439ec326365275b98345bffb6e25e5ee7a80970da401481"
+      "sha256": "5b3f0d2c3ecbff33bb29f8b8b4cd6622db69798c9bcf281012af66e1bb3f62c5"
     },
     {
       "path": "src/experiments/double_play_study_paper_v1.py",
@@ -10930,6 +10930,11 @@
       "path": "tests/ops/test_step29m_macd_v1_real_economic_evaluation_registry_contract_v1.py",
       "before_sha256": "4bed06e7ec62a89db98febcad982d54266207da7c08711cbaf68a65013e91a1d",
       "sha256": "12fd9ea67f3782ef4fa6c6f5ae3312bda0ba2d1b17ff340984f5e0e343defa7c"
+    },
+    {
+      "path": "tests/ops/test_study_capacity_concurrency_v1.py",
+      "before_sha256": null,
+      "sha256": "7622895ade241dba1c1020a4dc643beb2180413cddeebc193ec1f43d61ce0f46"
     },
     {
       "path": "tests/ops/test_study_clock_v1.py",
