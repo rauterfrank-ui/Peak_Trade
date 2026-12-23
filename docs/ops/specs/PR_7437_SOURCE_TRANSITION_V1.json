@@ -1,19 +1,13 @@
 {
   "schema": "peaktrade.exact_source_transition.v1",
-  "pull_request": 7781,
-  "candidate_source_commit": "b19090dc2203dfdbe82531c265c35831a9e2e3aa",
+  "pull_request": 7783,
+  "candidate_source_commit": "735e7b448edf036dd5a52fbe0f96ed6abbea510f",
   "runtime_authorization_effect": "NONE",
-  "operating_delta_sha256": "d5c72321f12bf90aefb1654432ff99b469b5a9727b85d94b0189b0f59f62db8b",
+  "operating_delta_sha256": "ad96e1c303a8f75cc2b75ce02bf28c538c3bfa4e9f1d4aa8d54d9d6b0bbb97be",
   "operating_paths": [
     "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
     "src/experiments/double_play_study_control_v1.py",
-    "src/experiments/double_play_study_measurement_v1.py",
-    "src/experiments/double_play_study_originals_v2.py",
-    "src/experiments/double_play_study_paper_v1.py",
-    "src/experiments/double_play_study_peer_v1.py",
-    "src/experiments/double_play_study_provenance_v3.py",
-    "src/experiments/double_play_study_review_v1.py",
-    "src/experiments/double_play_study_timing_v1.py"
+    "src/experiments/double_play_study_measurement_v1.py"
   ],
   "n1_delta_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "n1_paths": []
