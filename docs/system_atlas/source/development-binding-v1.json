@@ -8859,7 +8859,7 @@
     {
       "path": "tests/ops/test_autonomy_paper_operations_v1.py",
       "before_sha256": null,
-      "sha256": "4897010b3bbfd3d2d6be4057f87e7c9a0d166d7ddb2f6e8f5d929d62bb038188"
+      "sha256": "418f82bb45cb935910218e17faa22e28f19f75ac2088137bff4443890cd8c0c5"
     },
     {
       "path": "tests/ops/test_aws_export_smoke_contract.py",
@@ -10924,7 +10924,7 @@
     {
       "path": "tests/ops/test_study_coverage_v1.py",
       "before_sha256": null,
-      "sha256": "34dceb2e1e1956abcfbe7093ed4de43d9007f5866ac25ee99c1f7f2ed301ba8f"
+      "sha256": "cf48450fcaf690fc80b3adac2f2831a48004a3ad37a03d69f56008047dea0d5f"
     },
     {
       "path": "tests/ops/test_system_atlas_impact_v1.py",

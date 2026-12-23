@@ -807,6 +807,12 @@ def test_standardized_t_and_gaussian_thresholds():
         "premature",
         "lost",
         "lost_sql",
+        "ambiguous",
+        "after_prepare",
+        "after_approval",
+        "after_append",
+        "lost_history",
+        "spent",
     ],
 )
 def test_followup_from_closed_research_to_second_decision(tmp_path, monkeypatch, offers):
@@ -899,6 +905,24 @@ def test_followup_from_closed_research_to_second_decision(tmp_path, monkeypatch,
         )
     else:
         s.issue("drafts", path.stem, dict(demand=digest(demand), draft=draft))
+    if offers == "ambiguous":
+        s.issue("drafts", path.stem, dict(demand=digest(demand), draft=draft))
+        with pytest.raises(ValueError, match="STUDY_AMBIGUOUS_DRAFT"):
+            reopen().progress()
+        assert not list((req / "approval").iterdir()) and not list((req / "next").iterdir())
+        return
+    if offers == "after_prepare":
+        prepare = folge.loop.study_prepare_followup
+
+        def delayed(*args, **kwargs):
+            result = prepare(*args, **kwargs)
+            s.clock[0] = 7300
+            return result
+
+        monkeypatch.setattr(folge.loop, "study_prepare_followup", delayed)
+        assert reopen().progress()["followup"] == "WAIT_ORIGINAL_WINDOWS"
+        assert not list((req / "approval").iterdir()) and not list((req / "next").iterdir())
+        return
     if offers == "wrong":
         with pytest.raises(ValueError, match="STUDY_DEMAND"):
             reopen().progress()
@@ -924,6 +948,19 @@ def test_followup_from_closed_research_to_second_decision(tmp_path, monkeypatch,
     s.issue("status", key, status)
     ctl.dump(cp / (key + ".json"), dict(digest=digest(status)))
     limit = child["calendar"][0]["shadow"]["start_ns"] - child["request"]["embargo_ns"]
+    if offers == "after_approval":
+        send = folge.Bridge.request
+
+        def slow(self, kind, key, value):
+            result = send(self, kind, key, value)
+            if kind == "approval":
+                s.clock[0] = 7300
+            return result
+
+        monkeypatch.setattr(folge.Bridge, "request", slow)
+        assert reopen().progress()["followup"] == "WAIT_WITHDRAWAL"
+        assert not list((req / "next").iterdir())
+        return
     if offers in ("late", "boundary"):
         monkeypatch.setattr(
             fixture.control.registration, "time_ns", lambda: limit - int(offers == "boundary")
@@ -957,6 +994,31 @@ def test_followup_from_closed_research_to_second_decision(tmp_path, monkeypatch,
     assert folge.follow(prior_campaign, prior_campaign.snapshot()) == ("AUTHORIZED_CHILD", key)
     (link,) = list((req / "next").iterdir())
     saved = link.read_bytes()
+    if offers == "after_append":
+        store = fixture.control.store
+        append = store.append
+
+        def delayed_append(db, who, *args, **kwargs):
+            result = append(db, who, *args, **kwargs)
+            if who == key:
+                s.clock[0] = 7300
+            return result
+
+        monkeypatch.setattr(store, "append", delayed_append)
+        with pytest.raises(ValueError, match="STUDY_LATE"):
+            reopen().progress()
+        with store.reader(s.root) as db:
+            assert not db.execute("SELECT 1 FROM study_v1 WHERE study=?", (key,)).fetchall()
+            assert not db.execute("SELECT 1 FROM used_v1 WHERE kind='followup'").fetchall()
+            assert folge.succession.pending(db, s.key)[1]["event"] == "LINKED"
+        assert reopen().progress()["followup"] == "WAIT_WITHDRAWAL"
+        return
+    if offers == "lost_history":
+        with fixture.control.store.locked(s.root) as db:
+            db.execute("DELETE FROM study_successions_v1 WHERE study=?", (s.key,))
+        with pytest.raises(ValueError, match="STUDY_SUCCESSION"):
+            reopen()
+        return
     if offers == "boundary":
         assert reopen().progress()["step"] == "REGISTER"
         return
@@ -965,7 +1027,7 @@ def test_followup_from_closed_research_to_second_decision(tmp_path, monkeypatch,
         with pytest.raises(ValueError, match="STUDY_LINK_MISSING"):
             reopen()
         return
-    if offers == "restart":
+    if offers in ("restart", "spent"):
         s.clock[0] = 7300
         assert reopen().progress()["followup"] == "WAIT_WITHDRAWAL"
         revocation = dict(
@@ -982,6 +1044,16 @@ def test_followup_from_closed_research_to_second_decision(tmp_path, monkeypatch,
         with pytest.raises(ValueError, match="STUDY_WITHDRAWAL"):
             reopen().progress()
         s.issue("withdrawals", key, revocation)
+        if offers == "spent":
+            with fixture.control.store.locked(s.root) as db:
+                db.execute(
+                    "INSERT INTO used_v1(kind,value,study) VALUES('followup',?,?)",
+                    (report["sha256"], key),
+                )
+            with pytest.raises(ValueError, match="STUDY_SUCCESSION"):
+                reopen().progress()
+            assert link.read_bytes() == saved and len(list((req / "followup").iterdir())) == 1
+            return
         assert reopen().progress()["followup"] == "WAIT_ORIGINAL_WINDOWS"
         assert reopen().progress()["followup"] == "WAIT_ORIGINAL_WINDOWS"
         (new,) = [f for f in (req / "followup").iterdir() if f != path]

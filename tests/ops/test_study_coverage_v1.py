@@ -148,7 +148,16 @@ def test_partial_winner_is_not_a_direction_problem():
 
 
 @pytest.mark.parametrize(
-    "slot,mode", [(4, "unused"), (4, "prepared"), (4, "missing"), (5, "unused"), (5, "miss")]
+    "slot,mode",
+    [
+        (4, "unused"),
+        (4, "prepared"),
+        (4, "missing"),
+        (4, "late"),
+        (4, "denied"),
+        (5, "unused"),
+        (5, "miss"),
+    ],
 )
 def test_receiver_evidence_survives_restart(tmp_path, monkeypatch, slot, mode):
     from tests.ops.test_double_play_study_paper_v1 import SignedSeries
@@ -203,6 +212,10 @@ def test_receiver_evidence_survives_restart(tmp_path, monkeypatch, slot, mode):
         window=window,
         end_ns=window["end_ns"],
     )
+    if mode == "late":
+        now[0] = first
+    if mode == "denied":
+        mp.setattr(journal.Journal, "enqueue", lambda *args, **kwargs: None)
     if mode != "missing":
         prov.supply(signed.d, p, task, "basis", None, dict(known_ns=ns), signed.sign("assessor"))
 
@@ -220,9 +233,16 @@ def test_receiver_evidence_survives_restart(tmp_path, monkeypatch, slot, mode):
             )
             return db.execute("select count(*) from runs").fetchone()[0]
 
-    if mode in ("miss", "missing"):
+    refusal = {
+        "miss": "DELIVERY_ELAPSED",
+        "missing": "BASIS_MISSING",
+        "late": "BASIS_LATE",
+        "denied": "RESERVATION_DENIED",
+    }
+    if mode in refusal:
         offset = 121 if mode == "miss" else 0
-        assert tick(first + offset) is None and tick(first + offset + 1) is None
+        assert tick(first + offset) is None
+        assert tick(first + offset + int(mode != "late")) is None
         assert size() == 0
     else:
         a = tick(first)
@@ -264,10 +284,9 @@ def test_receiver_evidence_survives_restart(tmp_path, monkeypatch, slot, mode):
     packet = json.loads((box / (result["address"] + ".json")).read_bytes())
     assert result["sha256"] == digest(packet["body"])
     entry = packet["body"]["slots"][slot - 4]
-    if mode in ("miss", "missing"):
-        assert [x["reason"] for x in entry["refusals"]] == [
-            "DELIVERY_ELAPSED" if mode == "miss" else "BASIS_MISSING"
-        ]
+    if mode in refusal:
+        assert [x["reason"] for x in entry["refusals"]] == [refusal[mode]]
+        assert entry["delivery"] == "REFUSED" and not entry["attempts"]
     else:
         assert len(entry["attempts"]) == size()
         assert entry["attempts"][0]["expired_unused"] == (mode != "prepared")
@@ -397,3 +416,23 @@ def test_native_loss_accounting_preserves_the_original(delta, change, flags, exp
     assert out["account_totals"]["net"] == str(delta)
     assert out["account_totals"]["funding"] == "-2"
     assert out["account_totals"]["fees"] == "1"
+
+
+@pytest.mark.parametrize("record", ["PHASE_MISSING", "REVIEW_MISSING", "REVIEW_AFTER_CUTOFF"])
+def test_missed_review_records_only_availability(tmp_path, monkeypatch, record):
+    from tests.ops import test_double_play_study_control_v1 as study
+
+    series = study.Series(tmp_path)
+    run, data, inputs = series.sample(monkeypatch, study.proof.__wrapped__())
+    series.review(data, inputs)
+    if record == "PHASE_MISSING":
+        (series.a.owner / "phases" / (series.head + ".json")).unlink()
+    if record == "REVIEW_MISSING":
+        (series.a.owner / "reviews" / (series.facts["report"] + ".json")).unlink()
+    run.clock[0] = 494
+    closed = series.tick()
+    assert closed["action"] == "MISSED_REVIEW"
+    w = closed["research"]["body"]["coverage"]["body"]["windows"]
+    assert w[0]["receipt"] == record and w[0]["status"] == "INTERRUPTED"
+    assert all(row["status"] == "NOT_REACHED" for row in w[1:])
+    assert closed["research"]["body"]["coverage"]["body"]["by_regime"]["early"]["credited"] == 0
