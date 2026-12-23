@@ -58,6 +58,13 @@ def proposal(c):
         if "measurement" in bounds:
             # Seven upstream inputs, phase, two witnesses, load log and staging.
             extra["owner"] += 13 * size
+            from . import quelle
+
+            if quelle.enabled(c):
+                # Signed partner facts, including the two basis sets, plus staging.
+                extra["owner"] += 20 * size
+                # Up to three statuses per input, both health records and staging.
+                extra["requests"] += (7 * 3 + 2 + 1) * size
         if "timing" in bounds:
             extra["owner"] += size
             extra["requests"] += size

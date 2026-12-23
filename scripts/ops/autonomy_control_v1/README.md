@@ -245,3 +245,34 @@ Der gesondert eingerichtete Lieferprozess verwendet [supervise_role](betrieb.py)
 Bei einer neuen diagnostizierten Unterbrechung erhält die Fensterbilanz das Format `double_play_study_coverage.v2`. Sie trägt Ursache, Prüfzeitpunkt und Eingangsbezug bis in den Folgeauftrag. Ein fehlender exakter Tick gilt nur für die gelesene Sequenz. Die Diagnose begründet keine nachträgliche Messung. Frühere Bilanzen bleiben unverändert. Laufende Studien bleiben an ihren ursprünglichen Programmstand gebunden.
 
 [Verbundtest](../../../tests/ops/test_prospective_study_v1.py) und [Wiederholungsprüfung](../../../tests/ops/test_study_capacity_concurrency_v1.py) verwenden isolierte Testdaten. Die Schnittstellen installieren keine Dienste und erteilen keine Betriebsrechte.
+
+### Lieferbelege beim Abschluss
+
+Für `study.measurement.v2` rekonstruiert der [Lieferant](quelle.py) die verbrauchten
+Eingänge anhand des vollständigen Journals, auch nach der Verdichtung. Ein geprüftes
+Fenster benötigt die Basis von Shadow, Entscheidung, Start, Ziel, Schutz, die Basis
+von Paper und die Phase. Bei einem Abbruch zählt nur der tatsächlich verbrauchte
+Anfang dieser Folge. Die [Lieferbilanz](lieferungen.py) bindet die Adressen und
+Digests der signierten Bestätigungen in `study_deliveries.v2` und `study.acceptance.v2`.
+Ältere Messverträge behalten das bisherige Format.
+
+Bei fehlender oder falscher Bestätigung bleiben Abschluss und neue Folgeanforderung
+gesperrt. Der Forschungsbericht behält die gemessenen Verluste und fehlenden Fenster.
+Nach Wiederherstellung muss der Empfänger dieselbe Bilanz aus Journal und Originalen
+wiederlesen. Vor der Verknüpfung eines Nachfolgers erfolgt der Abgleich erneut.
+Die fachliche Abnahme durch Dritte und die Betriebsfreigabe bleiben getrennt.
+
+### Inaktive Einrichtung und Slot 3
+
+Mit `--verify-inactive` und dem vorhandenen Staging-Verzeichnis prüft [betrieb](betrieb.py)
+den Dateisatz erneut gegen Paket, Zielzustand, beide Pausen und den aktuellen Hauptstand.
+Das setzt eine Erstvorbereitung ohne aktivierten Releaseplan oder installierte Slotdatei
+voraus. Der Befehl lädt keine Dienste. Die Prozessliste ist gesondert zu prüfen.
+
+Der [reguläre Terminplan](../../../docs/ops/runbooks/SCHEDULED_TEST_SLOTS_V1.md)
+kennt alle fünf Slots. Die Studienkonfiguration wählt 1, 2, 4 und 5. Die Forschungsuhr
+bedient davon nur 4 und 5. Die Vorlage für Slot 3 bleibt im vollständigen Paket.
+Der [technische Weg C](../../../docs/ops/runbooks/SLOT3_TESTNET_DIAGNOSTICS_V1.md)
+hat einen eigenen Zeitplan. Seine [Prüffragen für A](../../../docs/ops/runbooks/SCHEDULED_LEARNING_RESEARCH_V1.md)
+sind von der [getrennten Aufnahme zulässiger Testarchive](../../../docs/ops/specs/OPERATING_MODE_LEARNING_BOUNDARIES_V1.md)
+zu unterscheiden. Dieser Einrichtungsweg erteilt keine Testnet-Freigabe.

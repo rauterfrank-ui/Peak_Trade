@@ -293,6 +293,11 @@ def follow(campaign, ack):
             return "WAIT_COVERAGE", None
         if ressourcen.inspect(pending) != "OK":
             return "WAIT_RESOURCES", None
+        # A mandate and resource checks may have taken time since the opening read.
+        from . import quelle
+
+        if quelle.enabled(campaign):
+            lieferungen.reconcile(campaign, dict(ack, research=report), request["deliveries"])
     with study.store.locked(campaign.root) as db:
         succession.require_unused(db, common, child)
         now = study.registration.time_ns()

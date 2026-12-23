@@ -159,7 +159,9 @@ def record(c, ack, kind, session, limit, status, source, sign):
         require(_verify(packet, m.policy(c.p)["source_key"]) == body, "STUDY_SOURCE_KEY")
         peer.publish(folder, target, packet)
     raw = m.origin.bounded(path, c.p["originals"]["packet_bytes"])
-    row = _verify(m.market.decode(raw), m.policy(c.p)["source_key"])
+    envelope = m.market.decode(raw)
+    require(encode(envelope) == raw, "STUDY_DELIVERY_ENCODING")
+    row = _verify(envelope, m.policy(c.p)["source_key"])
     require(
         row == dict(scope, at_ns=row["at_ns"])
         and stamp(row["at_ns"])
@@ -188,6 +190,64 @@ def observed(c, ack, kind, session, now):
     )
     if row["at_ns"] > now:
         raise m.LaterSource(row["at_ns"])
+    return row
+
+
+def receipts(c, head, windows):
+    """Rebuild only consumed supplier inputs from the authenticated journal, including archives."""
+    if not enabled(c):
+        return None
+    require(digest(c.p) == c.key, "STUDY_SOURCE_PROGRAM")
+    plan = {"body": {"request": c.p["request"]}}
+    rows = [[] for _ in windows]
+    previous = parent = None
+    with study.store.reader(c.root) as db:
+        for _, raw, current in study.store.journal_rows(db, c.key):
+            entry = m.market.decode(raw)
+            record, state = entry["record"], entry["state"]
+            if (
+                previous
+                and ("body" in record or "peer" in record)
+                and previous["step"]
+                in ("SHADOW_BIND", "SHADOW_COMMIT", "SHADOW_OUTCOME", "PAPER_BIND", "REVIEW")
+            ):
+                at = state["at_ns"]
+                task = study._next(c.p, plan, previous, at)
+                require(task["due"], "STUDY_DELIVERY_STEP")
+                ack = dict(previous, head=parent, task=task)
+                for kind, session, _ in points(ack):
+                    try:
+                        row = observed(c, ack, kind, session, at)
+                    except (OSError, ValueError, LookupError, TypeError, ArithmeticError) as exc:
+                        raise ValueError("STUDY_DELIVERY_UNVERIFIED") from exc
+                    require(previous["at_ns"] <= row["at_ns"] <= at, "STUDY_DELIVERY_TIME")
+                    rows[task["block"]].append(
+                        dict(
+                            slot=task["slot"],
+                            kind=kind,
+                            address=row["address"],
+                            receipt=digest(row),
+                        )
+                    )
+            previous, parent = state, current
+    require(parent == head and previous and previous["step"] in study.CLOSED, "STUDY_DELIVERY_HEAD")
+    expected = [
+        (4, "basis"),
+        (4, "decision"),
+        (4, "start"),
+        (4, "target"),
+        (4, "protection"),
+        (5, "basis"),
+        (None, "phase"),
+    ]
+    for window, items in zip(windows, rows, strict=True):
+        actual = [(item["slot"], item["kind"]) for item in items]
+        require(
+            actual == expected[: len(actual)]
+            and (actual == expected) == (window["status"] == "REVIEWED"),
+            "STUDY_DELIVERY_INCOMPLETE",
+        )
+    return rows
 
 
 def once(c, sign):

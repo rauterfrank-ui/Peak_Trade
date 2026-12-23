@@ -13,11 +13,12 @@ def test_paper_only_restart_and_no_missing_plan_fallback(tmp_path, monkeypatch):
     root.mkdir()
     monkeypatch.setattr(receiver.manual, "BASE", tmp_path)
     (tmp_path / "autonomy-v1").mkdir()
-    (tmp_path / "autonomy-v1/enabled.json").touch()
 
     def choose():
         return receiver.requested_slots(SimpleNamespace(root=root), SimpleNamespace(sha=rev))
 
+    assert choose() == [1, 2, 3, 4, 5]
+    (tmp_path / "autonomy-v1/enabled.json").touch()
     with pytest.raises(ValueError, match="PLAN_MISSING"):
         choose()
     chosen = [1, 2, 4, 5]
@@ -28,6 +29,11 @@ def test_paper_only_restart_and_no_missing_plan_fallback(tmp_path, monkeypatch):
     item = dict(path=str(tmp_path), paper_only=True)
     data = {"active-slots.json": (root / "active-slots.json").read_bytes()}
     mgr = ctl.Launch()
+    regular = {"active-slots.json": json.dumps(dict(revision=rev, slots=[1, 2, 3, 4, 5]))}
+    mgr.configure(dict(path=str(tmp_path)), regular, rev)
+    assert ctl.labels[3] in mgr.active
+    with pytest.raises(ValueError, match="PAPER_PLAN"):
+        mgr.configure(item, regular, rev)
     mgr.configure(item, data, rev)
     calls = []
     monkeypatch.setattr(ctl, "command", lambda *a: calls.append(str(a)))
