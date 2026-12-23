@@ -141,6 +141,7 @@ def follow(campaign, ack):
             )
             if "suitability" in checked["body"]:
                 request["suitability"] = checked["body"]["suitability"]
+                request["balance"] = checked["body"]["balance"]
     holds = research.evidence.holds(report["body"])
     if holds:
         Bridge(campaign).request(

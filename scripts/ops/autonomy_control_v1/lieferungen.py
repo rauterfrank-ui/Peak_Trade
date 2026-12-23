@@ -181,6 +181,15 @@ def _binding(c, ack, report, table):
     return scope, {} if receipts is None else {"supplier_receipts": receipts}
 
 
+def _balance(c, scope, evidence, table, slots):
+    if evidence and "qualification" in c.cfg["operations"]:
+        from . import abnahme
+
+        evidence["balance"] = abnahme.balance(
+            c, scope["head"], table["windows"], evidence["supplier_receipts"], slots
+        )
+
+
 def close(c, ack):
     """Freeze once at the receiver. A lost publication is replayed from the same bytes."""
     report = ack["research"]
@@ -209,10 +218,15 @@ def close(c, ack):
                     ),
                     "STUDY_PROTOCOL_UNRESOLVED",
                 )
+            _balance(c, scope, evidence, table, slots)
             packet = sealed(dict(scope, slots=slots, **evidence))
             db.execute("INSERT INTO study_deliveries_v1 VALUES(?,?)", (c.key, encode(packet)))
         else:
             packet = json.loads(saved[0])
+            if evidence and "qualification" in c.cfg["operations"]:
+                slots = _collect(db, c, table)
+                require(packet["body"]["slots"] == slots, "STUDY_DELIVERY_READBACK")
+                _balance(c, scope, evidence, table, slots)
         value = read(packet, packet["sha256"])
         require(value == dict(scope, slots=value["slots"], **evidence), "STUDY_DELIVERY_READBACK")
     target = folder / (address + ".json")
@@ -234,6 +248,9 @@ def prospect(c, *, create=False):
     qualification = {}
     if quelle.enabled(c) and (create or "qualification" in c.cfg["operations"]):
         bounds, qualification["qualification"] = eignung.assess_load(c.directory, c.cfg, c.p)
+        from . import abnahme
+
+        qualification["measurement_plan"] = abnahme.plan(c, bounds)
     else:
         bounds = assessment(c.directory, c.p, c.cfg["revision"], transport_ns(c.cfg["timeout"]))
     record = sealed(
@@ -283,6 +300,7 @@ def reconcile(c, ack, deliveries=None):
         ).fetchone()
         require(saved, "STUDY_PROTOCOL_LEDGER")
         slots = _collect(db, c, table)
+        _balance(c, scope, evidence, table, slots)
         packet = sealed(dict(scope, slots=slots, **evidence))
         expected = dict(address=digest(scope), sha256=packet["sha256"])
         require(
@@ -317,7 +335,7 @@ def reconcile(c, ack, deliveries=None):
         from . import eignung
 
         evidence["suitability"] = eignung.evaluate(
-            eignung.policy(c.cfg), evidence["supplier_receipts"], slots
+            eignung.policy(c.cfg), evidence["supplier_receipts"], slots, balance=evidence["balance"]
         )
     return sealed(
         dict(

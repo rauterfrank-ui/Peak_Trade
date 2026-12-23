@@ -1030,6 +1030,15 @@ def _follow_to_witness(s, proof):
     n = demand["requirements"]["total"]
     assert demand["report"] == report["sha256"] and demand["study"] == parent
     assert demand["suitability"] == proof["acceptance"]["body"]["suitability"]
+    balance = demand["balance"]
+    assert balance == proof["acceptance"]["body"]["balance"]
+    assert balance["missing"] == [dict(regime="early", side="LONG", blocks=0)]
+    assert balance["turn_targets"][1] == dict(regime="early", side="SHORT", blocks=1)
+    assert balance["pairs"] == balance["opportunities"] == balance["credited"] == 1
+    assert balance["unknown"] == 0 and not balance["unconfirmed"]
+    assert balance["windows"][1]["opportunity"]["status"] == "EXPIRED_UNSTARTED"
+    assert all(r["opportunity"]["status"] == "NOT_REACHED" for r in balance["windows"][2:])
+    assert len(balance["windows"]) == 31 and balance["windows"][0]["primary"]["index"] == 0
     assert 0 < n <= s.cfg["max_blocks"]
     assert reopen().progress()["followup"] == "WAIT_ORIGINAL_WINDOWS"
     # No extra demand on restart, even if a single receipt has gone missing.
@@ -1126,6 +1135,8 @@ def _follow_to_witness(s, proof):
         s.new_shadow(job)
     assert s.bridges == [4, 5, 4]
     assert s.decision["study"] == key
+    assert s.bindings["design"]["study"] == key and s.bindings["design"]["previous"]
+    assert s.bindings["classification"]["study"] == parent
     assert s.decision["parent"] == parent and s.decision["target"] == (start + 82) * NS
     assert s.decision["session"] == s.runs[-1].session(4) != s.runs[0].session(4)
     reader = reopen()
@@ -1193,6 +1204,10 @@ def test_prospective_pair_through_host_independent_supplier(
             self.qualification = dict(
                 environment=eignung.environment(self.d.receiver),
                 archives={},
+                minimum_bytes=9000000,
+                horizon_seconds=60,
+                session_extra_bytes=1000000,
+                minimum_pairs=1,
                 minimum_windows=1,
                 minimum_decisions=1,
                 reached_ppm=30000,
@@ -1203,11 +1218,16 @@ def test_prospective_pair_through_host_independent_supplier(
                 # Generated times, archive fingerprints and sample limits, never measurements.
                 archive = self.d.receiver.parent / ("archive-" + mode)
                 archive.mkdir()
-                for ledger, size in zip(eignung.LEDGERS, (5000000, 4000000, 1000000)):
-                    with (archive / ledger).open("wb") as stream:
+                evidence = archive / "evidence"
+                evidence.mkdir()
+                inputs = archive / "swap-public-facts"
+                inputs.mkdir()
+                (inputs / "mark.json").write_bytes(encode(dict(mode=mode)))
+                for ledger, size in zip(eignung.LEDGERS, (5000000, 4000000, 1000000 - i + 1)):
+                    with (evidence / ledger).open("wb") as stream:
                         stream.write(mode.encode())
                         stream.truncate(size)
-                files = eignung.inventory(archive)
+                files = eignung.inventory(archive, workload=True)
                 self.qualification["archives"][mode] = files
                 dispatch = times["dispatch"]["started"]
                 times["shadow_commit"] = {
@@ -1231,6 +1251,9 @@ def test_prospective_pair_through_host_independent_supplier(
                 ]
                 row = dict(
                     schema="study.load.events.v1",
+                    session_extra_bytes=self.qualification["session_extra_bytes"],
+                    shadow_bytes=o["shadow_bytes"],
+                    minimum_bytes=self.qualification["minimum_bytes"],
                     revision=rev,
                     timeout_ns=15 * NS,
                     mode=mode,
@@ -1240,7 +1263,7 @@ def test_prospective_pair_through_host_independent_supplier(
                     environment=self.qualification["environment"],
                     process_ns=base,
                     known_ns=base + 7210 * NS,
-                    bytes=o["shadow_bytes"],
+                    bytes=files["bytes"],
                     clock="UTC_NS",
                     authority="NONE",
                     trust=self.d.identity,
@@ -1257,6 +1280,19 @@ def test_prospective_pair_through_host_independent_supplier(
                     shadow_bytes=o["shadow_bytes"],
                     packet_bytes=o["packet_bytes"],
                 )
+                if i == 1:
+                    (evidence / "extra").write_bytes(b"x")
+                    over = eignung.inventory(archive, workload=True)
+                    oversized = dict(row, archive=digest(over), bytes=over["bytes"])
+                    with pytest.raises(ValueError, match="STUDY_LOAD_INTAKE"):
+                        rollen.receive_load(
+                            self.d,
+                            config,
+                            _signed(oversized, self.partners["benchmark"]),
+                            archive,
+                            **params,
+                        )
+                    (evidence / "extra").unlink()
                 refs[mode], checked = rollen.receive_load(
                     self.d, config, _signed(row, self.partners["benchmark"]), archive, **params
                 )
@@ -1334,7 +1370,47 @@ def test_prospective_pair_through_host_independent_supplier(
                     rollen.deliver(
                         self.c, role, request, _signed(wrong, self.partners[role]), permit
                     )
-            assert rollen.deliver(self.c, role, request, packet, permit) == digest(scope)
+            from scripts.ops.autonomy_control_v1 import gegenstelle
+            from concurrent.futures import ThreadPoolExecutor
+            import socket
+
+            private = tmp_path.resolve() / ("peer-" + role)
+            private.mkdir(mode=0o700, exist_ok=True)
+            if not hasattr(self, "bindings"):
+                self.bindings = {}
+            old = self.bindings.get(role)
+            if not old or old["study"] != self.key:
+                current = gegenstelle.binding(
+                    self.c,
+                    role,
+                    self.p["request"]["expiry_ns"],
+                    previous=digest(old) if old else None,
+                )
+                self.bindings[role] = current
+            active = self.bindings[role]
+
+            def provide(b, action, query):
+                assert b == active and action == "FACT" and query == request
+                return packet
+
+            local, remote = socket.socketpair()
+            with remote, ThreadPoolExecutor(max_workers=1) as pool:
+                worker = pool.submit(
+                    gegenstelle.serve,
+                    remote,
+                    private,
+                    active,
+                    permitted=lambda b: b == active and b["study"] == self.key,
+                    resolve=provide,
+                    clock=m.registration.time_ns,
+                )
+                with local:
+                    granted, exchange = rollen.channel(local, self.cfg["revision"], self.key, role)
+                    assert granted(role, self.key, self.cfg["revision"])
+                    actual = exchange(request)
+                    assert actual == packet
+                    assert rollen.deliver(self.c, role, request, actual, granted) == digest(scope)
+                assert worker.result() == "STOPPED"
 
         def put_external(self, kind, session, data):
             ack = self.c.snapshot()

@@ -67,6 +67,10 @@ def prepare(c, ack, kind, session, now):
                 protection=auth,
             )
             study.originals.frames.mandate(p, row)
+        if task["slot"] == 4 and "qualification" in c.cfg.get("operations", {}):
+            from . import abnahme
+
+            abnahme.basis(c, task, row)
         v.registered(ack["context"], task, row)
     elif kind == "decision":
         row = dict(observation=sealed(data), known_ns=now)

@@ -85,6 +85,10 @@ def ready(c):
         task = ack["task"]
         basis = quelle.m.origin.fetch(c.directory, c.p, task, "basis")
         quelle.m.verify_origin(c.directory, c.p, task, None, "basis", basis)
+        if task["slot"] == 4 and "qualification" in c.cfg["operations"]:
+            from . import abnahme
+
+            abnahme.basis(c, task, basis)
         require(
             basis["published_ns"] + quelle.m.policy(c.p)["uncertainty_ns"] < task["start_ns"],
             "STUDY_BASIS_UNAVAILABLE",
