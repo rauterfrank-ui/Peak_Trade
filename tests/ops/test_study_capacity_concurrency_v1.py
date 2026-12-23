@@ -297,3 +297,60 @@ def test_change_after_stat_before_return_stops(tree, monkeypatch, kind):
     error = ValueError if kind == "grow" else FileNotFoundError
     with pytest.raises(error, match="CAPTURE_BYTES" if kind == "grow" else "receipts.json"):
         originals.check_capacity(root, policy())
+
+
+@pytest.mark.parametrize("kind", ["VERIFY", "RECEIVE"])
+def test_busy_reviewer_defers_without_signing_and_rediscovers_head(tree, monkeypatch, kind):
+    from types import SimpleNamespace
+    from scripts.ops.autonomy_control_v1 import pruefung
+    from src.experiments.double_play_comparison_lock_v1 import digest, encode
+
+    root, inputs, _ = tree
+    requests = root.parent / "requests"
+    (requests / kind).mkdir(parents=True)
+    campaign = SimpleNamespace(
+        cfg=dict(timeout=1, requests=str(requests)),
+        key=digest("study"),
+        directory=SimpleNamespace(identity=digest("identity")),
+        p=policy(),
+    )
+    heads = [digest("old"), digest("new")]
+    for head in heads:
+        request = dict(
+            study=campaign.key,
+            kind=kind,
+            key=head,
+            trust=campaign.directory.identity,
+            value=dict(head=head),
+        )
+        address = digest([campaign.key, kind, head])
+        (requests / kind / (address + ".json")).write_bytes(encode(request))
+    bridge = pruefung.Bridge(campaign)
+    campaign.root = root
+    turns, signed, scans = [], [], []
+
+    @contextmanager
+    def publishing_many(folder):
+        if Path(folder) == inputs and len(turns) == 1:
+            scans.append(folder)
+            (inputs / str(len(scans))).touch()
+        with os.scandir(folder) as entries:
+            yield entries
+
+    def process(study_root, *, expected, sign_reviewer, **kwargs):
+        turns.append(expected)
+        originals.check_capacity(root, campaign.p)
+        sign_reviewer(expected)
+        return "events", expected, dict(head=expected)
+
+    monkeypatch.setattr(bridge, "head", lambda: heads[min(len(turns), 1)])
+    monkeypatch.setattr(peer, "process", process)
+    monkeypatch.setattr(originals, "os", Files(scandir=publishing_many))
+    assert bridge.review_once(signed.append) == "WAIT"
+    assert len(scans) == 4 and not signed
+    assert bridge.review_once(signed.append) == dict(head=heads[1])
+    assert turns == heads and signed == heads[1:]
+    (inputs / "oversized").write_bytes(bytes(524289))
+    with pytest.raises(ValueError, match="CAPTURE_BYTES"):
+        bridge.review_once(signed.append)
+    assert signed == heads[1:]

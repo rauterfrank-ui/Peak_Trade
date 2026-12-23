@@ -4812,7 +4812,7 @@
         "src/experiments/double_play_study_coverage_v1.py": "30a68f562c4ea0fb6b55b0e91f53c734b810909c1ff80e664e78da8b41047478",
         "src/experiments/double_play_study_frame_v4.py": "a710ac7f84b12eebc089606f710e189f96cd1180e428f00aff733abdffe7d5ff",
         "src/experiments/double_play_study_market_v2.py": "32fe50c40b0d96157f777969283a00eafedb09532fc9c90f052cbe200e076e21",
-        "src/experiments/double_play_study_originals_v2.py": "77eb422d885ddd546e93dad657cb4220861b2c99b247816123fde6bc6ffd8da2",
+        "src/experiments/double_play_study_originals_v2.py": "d2cda9487119f65f52be86ce47ef100fbd94d91ea6186204f0fb1247c2255889",
         "src/experiments/double_play_study_paper_v1.py": "f5f1d8d8f8599ea6760be811be02f19bb66dee1d135a7aacda532b3e2a4f30d2",
         "src/experiments/double_play_study_peer_v1.py": "1a72da1248176dad5f857bc0bf9e67c0783093994cf09a0f6d93d92099219ef0",
         "src/experiments/double_play_study_provenance_v3.py": "c6184477ec30681d3ba42e11079130d23539211b20ea40d2715920c06bcee10d",

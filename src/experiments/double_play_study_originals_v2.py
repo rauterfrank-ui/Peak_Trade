@@ -440,6 +440,13 @@ _CAPACITY_PASSES = 4
 _CAPACITY_RETRY_SECONDS = 0.1
 
 
+class CapacityUnstable(ValueError):
+    """No stable count for this turn. Never authorizes a receipt or a write."""
+
+    def __init__(self):
+        super().__init__("STUDY_ORIGINAL_STORAGE_UNSTABLE")
+
+
 def _folder_stamp(path):
     info = os.stat(path, follow_symlinks=False)
     check(stat.S_ISDIR(info.st_mode), "STORAGE")
@@ -546,7 +553,8 @@ def check_capacity(folder, selection):
 
     def cutoff():
         check_time()
-        check(retry_stop is None or monotonic() < retry_stop, "STORAGE_UNSTABLE")
+        if retry_stop is not None and monotonic() >= retry_stop:
+            raise CapacityUnstable()
 
     for _ in range(_CAPACITY_PASSES):
         cutoff()
@@ -557,4 +565,4 @@ def check_capacity(folder, selection):
             return
         if retry_stop is None:
             retry_stop = monotonic() + _CAPACITY_RETRY_SECONDS
-    raise ValueError("STUDY_ORIGINAL_STORAGE_UNSTABLE")
+    raise CapacityUnstable()
