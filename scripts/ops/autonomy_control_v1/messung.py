@@ -133,7 +133,7 @@ def once(c, sign):
                 continue
             try:
                 value = prepare(c, ack, kind, session, now)
-            except FileNotFoundError:
+            except (FileNotFoundError, m.FundingOutsideWindow):
                 continue
             v.supply(d, p, task, kind, session, value, guarded)
             return kind

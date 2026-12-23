@@ -1974,7 +1974,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "271338a9243329e7e0c8ed61609a23742b7cc575e0abfb9545faa64feeb7951d"
+      "sha256": "7800b7ace0a13e8c898746cceb908562061b42e8a1c19f790b993aafbbe1012a"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2469,7 +2469,7 @@
     {
       "path": "scripts/ops/autonomy_control_v1/README.md",
       "before_sha256": null,
-      "sha256": "6d8036918883969070b6826e6c93df8de8c33c0f278f5a19ca3b256e7f68822a"
+      "sha256": "9d026face67a8c4d711c1b6906e5fd478c7d9382dbb88dd5b2b3c9de0edbc131"
     },
     {
       "path": "scripts/ops/autonomy_control_v1/aufsicht.py",
@@ -2514,7 +2514,7 @@
     {
       "path": "scripts/ops/autonomy_control_v1/messung.py",
       "before_sha256": null,
-      "sha256": "830e337c2fedebe421cc39f528575e935400afc6d6078719beab79c736b310e4"
+      "sha256": "af74c7207916863c2c20f0e8d3e770236e8a6a86c43e07cbe06e15f018018513"
     },
     {
       "path": "scripts/ops/autonomy_control_v1/originale.py",
@@ -4399,7 +4399,7 @@
     {
       "path": "src/experiments/double_play_study_control_v1.py",
       "before_sha256": null,
-      "sha256": "b69e564d23a6d767cf2b2a2935414790d57325183c60ef9afacbd5c49ee890e9"
+      "sha256": "6c9e2eff562ab039f8f790396fdd724d137deb4504d0e2908afde3085cbf8b7a"
     },
     {
       "path": "src/experiments/double_play_study_coverage_v1.py",
@@ -4419,7 +4419,7 @@
     {
       "path": "src/experiments/double_play_study_measurement_v1.py",
       "before_sha256": null,
-      "sha256": "87982396a1fa720e5e3d56158c7fd8e2f7bffb1602b4132c78081bde6bcef549"
+      "sha256": "d745b9f4176dc6cfb775297f3d289d470e6b1e3a8fbc378fea63c5d20e8d4077"
     },
     {
       "path": "src/experiments/double_play_study_originals_v2.py",
@@ -10499,7 +10499,7 @@
     {
       "path": "tests/ops/test_prospective_study_v1.py",
       "before_sha256": null,
-      "sha256": "6a1be0d482dc58bb94d77c01f7608951284a10fda913cd500b34857e3eb61c93"
+      "sha256": "698ed95a0b2ceb3b8c823c938e78b69840d187ef5e17f396665cf9a27d5a76cf"
     },
     {
       "path": "tests/ops/test_ranked_shadow_entry_selection_v1.py",
@@ -10964,7 +10964,7 @@
     {
       "path": "tests/ops/test_study_measurement_v1.py",
       "before_sha256": null,
-      "sha256": "0e339188212c3254bcb5eeaae2eb547b254bec8909085f9c7ad2465968fe5d9f"
+      "sha256": "92a163ef6bb38b3d358297a3dcea83b1505a489fc689e5ee967c35a7208e2f6f"
     },
     {
       "path": "tests/ops/test_system_atlas_impact_v1.py",

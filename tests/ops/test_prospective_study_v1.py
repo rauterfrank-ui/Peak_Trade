@@ -444,6 +444,118 @@ def test_prospective_pair_through_host(tmp_path, monkeypatch, poll, local):
     d.run_delivery(tmp_path, monkeypatch, poll, local, "regular", Prospective)
 
 
+@pytest.mark.parametrize("endpoint", ["start", "target"])
+@pytest.mark.parametrize("case", ["funding", "off-grid", "revision"])
+def test_prospective_pair_through_host_gap(tmp_path, monkeypatch, poll, local, endpoint, case):
+    """Stop the synthetic host at the mark. Keep real file, signer and journal boundaries."""
+    from time import monotonic
+    from unittest.mock import patch
+    from scripts.ops.autonomy_control_v1 import betrieb
+    from scripts.ops.scheduled_test_slots_v1.shadow_evidence import shadow_evidence
+    from src.experiments.double_play_comparison_lock_v1 import encode
+
+    class AtMark(BaseException):
+        # The host catches ordinary worker errors. Only this fixture pause may escape.
+        pass
+
+    class Paused(Prospective):
+        def turn(self, kind):
+            if kind == endpoint:
+                raise AtMark(self)
+            return super().turn(kind)
+
+    with pytest.raises(AtMark) as paused:
+        d.run_delivery(tmp_path, monkeypatch, poll, local, "regular", Paused)
+    (fixture,) = paused.value.args
+    c = fixture.c
+    ack = c.snapshot()
+    session = ack["context"]["selection"]["body"]["session"]
+    witness = c.directory.get("witnesses", ack["head"])
+    assert (
+        witness["at_ns"] + c.p["originals"]["measurement"]["uncertainty_ns"]
+        < ack["witness_before_ns"]
+    )
+    key = messung.v.locator(c.p, ack["task"], endpoint, session)
+    path = shadow_evidence(c.directory.receiver / session, 4) / "market_data_sequence.jsonl"
+    assert path.resolve().is_relative_to(tmp_path.resolve())
+    lines = path.read_bytes().splitlines(keepends=True)
+    row = messung.m.market.decode(lines.pop())
+    assert row["sequence"] == (2 if endpoint == "start" else 14)
+
+    def write(**changes):
+        path.write_bytes(b"".join(lines) + encode(dict(row, **changes)) + b"\n")
+
+    def forbidden(_):
+        pytest.fail("No measurement may be signed for this mark")
+
+    block = "I17_SWAP_FUNDING_OUTSIDE_WINDOW"
+    facts = dict(row["swap_public_facts"], decision_blocker=block)
+    funding = case != "off-grid"
+    if funding:
+        write(swap_public_facts=dict(facts, decision_blocker="UNKNOWN"))
+        with pytest.raises(ValueError, match="STUDY_MEASUREMENT_SEQUENCE"):
+            messung.once(c, forbidden)
+        write(swap_public_facts=facts, mark_price_field="last")
+        with pytest.raises(ValueError, match="STUDY_MEASUREMENT_SEQUENCE"):
+            messung.once(c, forbidden)
+        write(swap_public_facts=dict(facts, source_sha256={"mark": "d" * 64}))
+        with pytest.raises(ValueError, match="STUDY_MEASUREMENT_RECEIPT"):
+            messung.once(c, forbidden)
+        write(swap_public_facts=facts, mark_px=17)
+        with pytest.raises(ValueError, match="STUDY_MEASUREMENT_PRICE"):
+            messung.once(c, forbidden)
+        write(swap_public_facts=facts)
+    else:
+        write(event_ts_unix=row["event_ts_unix"] + 0.001)
+
+    for _ in range(2):
+        with patch.object(messung, "once", wraps=messung.once) as turns:
+            until = monotonic() + 15
+            stop = SimpleNamespace(
+                is_set=lambda: turns.call_count >= 2 or monotonic() >= until, wait=lambda _: False
+            )
+            assert (
+                betrieb.supervise_role(c, "assessor", forbidden, lambda *_: True, stop) == "STOPPED"
+            )
+            assert turns.call_count == 2
+        assert messung.once(c, forbidden) == "WAIT"
+        assert c.directory.get("measurements", key, optional=True) is None
+        assert c.advance(ack["head"])["head"] == ack["head"]
+
+    deadline = ack["task"]["end_ns"]
+    assert deadline % NS == 0
+    fixture.advance_clock(deadline // NS)
+    if case == "revision":
+        messung.study.expire_revision(c.root, c.key, ack["head"], c.directory)
+        closed = c.snapshot()
+        assert closed["diagnosis"]["code"] == "MAIN_REVISION_MISMATCH"
+        assert closed["diagnosis"]["parent"] == ack["head"]
+    else:
+        closed = c.progress(recovery=True, polling=True)
+    assert (closed["step"], closed["action"]) == ("STOP", "MISSED_SHADOW_OUTCOME")
+    again = studien.Campaign(c.cfg, fixture.queue.root)
+    assert again.progress(recovery=True)["head"] == closed["head"]
+    assert again.directory.get("witnesses", ack["head"]) == witness
+    assert again.directory.get("measurements", key, optional=True) is None
+    with messung.study.store.reader(again.root) as db:
+        state = messung.study.store.latest(db, again.key)
+        assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    expected = endpoint.upper() + "_MISSING"
+    assert state["interruption"]["receipt"] == expected
+    assert state["interruption"].get("decision_blocker") == (block if funding else None)
+    windows = state["research"]["body"]["coverage"]["body"]["windows"]
+    assert len(windows) == len(c.p["calendar"]) == 31
+    assert windows[0]["status"] == "INTERRUPTED" and windows[0]["receipt"] == expected
+    assert all(w["status"] == "NOT_REACHED" for w in windows[1:])
+    assert closed["authority"] == "NONE" and not closed["productive_apply_authorized"]
+    # Even an exact and usable row arriving after closure earns no retroactive credit.
+    write()
+    assert messung.once(again, forbidden) == "IDLE"
+    assert again.progress(recovery=True)["research"] == state["research"]
+    assert again.directory.get("measurements", key, optional=True) is None
+    print("GAP_VERIFIED", endpoint, case, expected, len(windows))
+
+
 def timed_plan():
     p, ops = frame.finish_plan()
     p["originals"].update(timing=contract(digest("assessment")), finish_ns=15 * NS)

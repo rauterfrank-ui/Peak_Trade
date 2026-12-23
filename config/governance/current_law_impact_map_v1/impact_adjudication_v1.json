@@ -2964,5 +2964,6 @@
   "increment_reason_study_coverage_v1": "Reconcile prospective delivery, count native accepted Paper blocks, pin fresh follow-ups and preserve vetoes, losses and original authority. No trading permissions or activation.",
   "increment_reason_study_timing_v1": "Bind prospective Paper and Shadow timing to signed measurements, verify delivery and actual starts, and reconcile closed study records. No activation or trading authority.",
   "increment_reason_study_capacity_v1": "Recount Paper originals after concurrent publication, enforce bounded retries and verify reviewer continuity. No change to authority or study budgets.",
-  "increment_reason_study_measurement_v1": "Verify typed original marks, timely independent receipt, measured provenance and phase inputs. Supervised research assessor only. No operational authority."
+  "increment_reason_study_measurement_v1": "Verify typed original marks, timely independent receipt, measured provenance and phase inputs. Supervised research assessor only. No operational authority.",
+  "increment_reason_study_mark_gaps_v1": "Keep the assessor running on verified SWAP funding vetoes. Distinguish missing measurements from missing or invalid decision witnesses on expiry. No change to funding, timing, credit or trading authority."
 }

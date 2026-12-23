@@ -390,24 +390,59 @@ def _finish(state, reason):
     state.update(step="STOP", action=reason)
 
 
+def _witness_in_time(token, key, program, state, now):
+    if "originals" in program:
+        require(token["chain"] == state["original_chain"], "ORIGINAL_CHAIN")
+    require(
+        token["head"] == state["head"]
+        and token["reviewer"] == program["reviewer"]
+        and token["study"] == key
+        and stamp(token["at_ns"])
+        and state["at_ns"] <= token["at_ns"] <= now,
+        "WITNESS",
+    )
+    margin = (
+        program["originals"]["measurement"]["uncertainty_ns"]
+        if state["step"] == "SHADOW_OUTCOME" and "measurement" in program.get("originals", {})
+        else 0
+    )
+    return token["at_ns"] + margin < state["pending"]
+
+
+def _shadow_gap(authority, key, program, state, task, now):
+    from . import double_play_study_measurement_v1 as measurement
+
+    # Without an outcome the previous turn committed no state change. Pending
+    # alone says nothing about whether the reviewer supplied a valid witness.
+    if "pending" in state:
+        try:
+            token = authority.get("witnesses", state["head"])
+            if not _witness_in_time(token, key, program, state, now):
+                return dict(receipt="WITNESS_LATE")
+        except FileNotFoundError:
+            return dict(receipt="WITNESS_OUTSTANDING")
+        except (TypeError, KeyError, OSError, ValueError):
+            return dict(receipt="WITNESS_UNVERIFIED")
+    return measurement.gap(authority, program, task, state["context"], now)
+
+
+def _expire(authority, key, program, state, task, now):
+    # Observe availability, never accept or replay a late delivery.
+    step = state["step"]
+    gap = {}
+    if step == "SHADOW_OUTCOME" and "measurement" in program.get("originals", {}):
+        gap = _shadow_gap(authority, key, program, state, task, now)
+    _finish(state, "MISSED_" + step)
+    state["interruption"].update(gap)
+
+
 def _transition(db, key, program, plan, state, source, authority, feed, now, loop):
     task = _next(program, plan, state, now)
     ctx = state["context"]
     step = task["step"]
     i = task["block"]
     if now >= task["end_ns"]:
-        _finish(state, "MISSED_" + step)
-        # Observe availability, never accept or replay a late delivery.
-        if (
-            step == "SHADOW_OUTCOME"
-            and "measurement" in program.get("originals", {})
-            and "receipt" not in state["interruption"]
-        ):
-            from . import double_play_study_measurement_v1 as measurement
-
-            state["interruption"]["receipt"] = measurement.missing(
-                authority, program, task, ctx, now
-            )
+        _expire(authority, key, program, state, task, now)
         if step == "REVIEW":
             try:
                 phase = authority.get("phases", state["head"], optional=True)
@@ -429,23 +464,7 @@ def _transition(db, key, program, plan, state, source, authority, feed, now, loo
         if token is None:
             require(now < state["pending"], "WITNESS_MISSED")
             return None
-        if "originals" in program:
-            require(token["chain"] == state["original_chain"], "ORIGINAL_CHAIN")
-        require(
-            token["head"] == state["head"]
-            and token["reviewer"] == program["reviewer"]
-            and token["study"] == key
-            and stamp(token["at_ns"])
-            and state["at_ns"] <= token["at_ns"] <= now
-            and token["at_ns"]
-            + (
-                program["originals"]["measurement"]["uncertainty_ns"]
-                if step == "SHADOW_OUTCOME" and "measurement" in program.get("originals", {})
-                else 0
-            )
-            < state["pending"],
-            "WITNESS",
-        )
+        require(_witness_in_time(token, key, program, state, now), "WITNESS")
         state.pop("pending")
         ctx.setdefault("witnesses", []).append(token)
     if step == "REGISTER":
@@ -1049,7 +1068,7 @@ def expire_revision(root, key, expected, directory):
             cause["coverage"] = diagnosis(exc, state["step"])["code"]
         record = dict(failed=state["step"], reason=cause["code"], diagnosis=cause)
         state["diagnosis"] = cause
-        _finish(state, "MISSED_" + state["step"])
+        _expire(directory, key, p, state, task, now)
         state["research"] = _conclusion(db, p, panel, state, record)
         store.append(db, key, state, record, now)
 
