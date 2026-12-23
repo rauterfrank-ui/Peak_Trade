@@ -158,19 +158,28 @@ def test_shared_budget_across_reopen_and_pressure(tmp_path, monkeypatch):
     other.key = digest("second")
     costs = []
 
+    # The two-block series reserves the delivery receipts, mailbox and
+    # registration journal on this same device, once per block.
+    receipts = 2 * (32768 + 32768 + 16384)
+    limit = 3000
+
     def capacity(folder, *, planned):
         costs.append(planned)
         return dict(
-            status="STOP" if planned > 3000 else "OK",
+            status="STOP" if planned > limit else "OK",
             memory_pressure="NORMAL",
             load_per_cpu=[0, 0],
             cpu_busy=False,
         )
 
     monkeypatch.setattr(ressourcen.store, "capacity", capacity)
+    assert ressourcen.inspect(c, commit=True) == "STORAGE_STOP"
+    assert costs == [1600 + receipts] and not (tmp_path / "budget" / "allocations.json").exists()
+    costs.clear()
+    limit += receipts
     assert ressourcen.inspect(c, commit=True) == ressourcen.inspect(copy(c), commit=True) == "OK"
     assert ressourcen.inspect(other, commit=True) == "STORAGE_STOP"
-    assert costs == [1600, 1600, 3200]
+    assert costs == [1600 + receipts, 1600 + receipts, 3200 + 2 * receipts]
     ledger = tmp_path / "budget" / "allocations.json"
     saved = ledger.read_bytes()
     for stale in (None, b"{}", None):
