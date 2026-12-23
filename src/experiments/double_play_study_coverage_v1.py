@@ -29,6 +29,7 @@ def ledger(program, plan, native, rows, primary, allocation, action, interruptio
     models = program.get("learning", {}).get("models")
     phases = sorted(r["regimes"])
     observed, admitted, paired, eligible = Counter(), Counter(), Counter(), Counter()
+    schema = VERSION
     windows = []
     calendar = program.get("calendar", [])
     for i, window in enumerate(r["windows"]):
@@ -55,6 +56,14 @@ def ledger(program, plan, native, rows, primary, allocation, action, interruptio
                 block.update(
                     status=status, reason=action, step=stage, receipt=interruption.get("receipt")
                 )
+                if "diagnosis" in interruption:
+                    diagnosis = interruption["diagnosis"]
+                    require(diagnosis["schema"] == "study.gap.v2")
+                    schema = "double_play_study_coverage.v2"
+                    block["diagnosis"] = diagnosis
+                    if "decision_blocker" in interruption:
+                        require(interruption["decision_blocker"] == diagnosis["cause"])
+                        block["decision_blocker"] = interruption["decision_blocker"]
             else:
                 block.update(
                     status="NOT_REACHED" if n or interruption else "UNKNOWN", reason=action
@@ -113,7 +122,7 @@ def ledger(program, plan, native, rows, primary, allocation, action, interruptio
     require(sum(admitted.values()) == credited and sum(eligible.values()) <= credited)
     return sealed(
         dict(
-            schema=VERSION,
+            schema=schema,
             study=digest(program),
             plan=plan["sha256"],
             models=models["sha256"] if models else None,

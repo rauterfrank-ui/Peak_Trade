@@ -8,7 +8,7 @@ from src.experiments.double_play_comparison_lock_v1 import digest, sealed
 from scripts.ops.scheduled_test_slots_v1.journal import require
 
 
-def qualify(d, *, revision, timeout, shadow_bytes, packet_bytes, public, source, sign):
+def qualify(d, *, revision, timeout, shadow_bytes, packet_bytes, public, source, sign, spec=None):
     """Import the benchmark before mandate issuance from an independently signed log."""
     from src.experiments import double_play_study_timing_v1 as timing
     from src.experiments.double_play_study_frame_v4 import transport_ns
@@ -23,6 +23,16 @@ def qualify(d, *, revision, timeout, shadow_bytes, packet_bytes, public, source,
         and log["shadow_bytes"] == shadow_bytes,
         "STUDY_LOAD_SCOPE",
     )
+    if spec is not None or "refs" in log:
+        require(
+            spec
+            and spec["schema"] == m.supplier.VERSION
+            and spec["source_key"] == public
+            and log["authority"] == "NONE"
+            and log["schema"] == m.VERSION,
+            "STUDY_LOAD_ORIGINALS",
+        )
+        m.verify_load(d, spec, packet_bytes, log, dict(log, known_ns=m.registration.time_ns()))
     return timing.publish(
         d,
         revision=revision,
@@ -69,6 +79,8 @@ def prepare(c, ack, kind, session, now):
 
 def once(c, sign):
     """A missing source remains pending until the original window expires."""
+    from . import quelle
+
     p, d = c.p, c.directory
     m.policy(p)
     require(digest(p) == c.key, "STUDY_PROGRAM")
@@ -85,11 +97,19 @@ def once(c, sign):
     if step not in ("SHADOW_BIND", "PAPER_BIND", "SHADOW_COMMIT", "SHADOW_OUTCOME", "REVIEW"):
         return "IDLE"
 
+    limit = task["end_ns"]
+    last = now
+
     def check():
+        nonlocal last
         t = study.registration.time_ns()
         require(
-            now <= t < task["end_ns"] and c.snapshot()["head"] == head, "STUDY_MEASUREMENT_STALE"
+            last <= t
+            and t + m.policy(p)["uncertainty_ns"] < limit
+            and c.snapshot()["head"] == head,
+            "STUDY_MEASUREMENT_STALE",
         )
+        last = t
         rule = study.review.rule(p, d, t)
         require(rule["revision"] == c.cfg["revision"], "STUDY_REVISION")
 
@@ -106,6 +126,7 @@ def once(c, sign):
             if phase is not None:
                 m.verify_phase(d, p, head, phase)
                 return "WAIT"
+            quelle.observed(c, ack, "phase", head, now)
             phase = m.phase_value(d, p, head, task["window"], ctx["regime"], now)
             packet = d.wrap("phases", head, phase, guarded)
             peer.publish(d.owner / "phases", head, packet)
@@ -132,11 +153,26 @@ def once(c, sign):
             ):
                 continue
             try:
+                quelle.observed(c, ack, kind, session, now)
                 value = prepare(c, ack, kind, session, now)
             except (FileNotFoundError, m.FundingOutsideWindow):
                 continue
+            if kind == "start":
+                limit = min(limit, ctx["commit"]["body"]["record"]["body"]["target_ns"])
+            elif kind == "decision":
+                limit = min(limit, v.signal.ns(value["observation"]["body"]["case"]["fill_cutoff"]))
+            elif kind == "basis":
+                limit = min(limit, task["start_ns"])
             v.supply(d, p, task, kind, session, value, guarded)
             return kind
+        return "WAIT"
+    except m.LaterSource as exc:
+        # Never move a historical cutoff or retry an unverified envelope.
+        end = study.registration.time_ns()
+        if not now < exc.known <= end:
+            raise
+        last = end
+        check()
         return "WAIT"
     except FileNotFoundError:
         return "WAIT"
@@ -180,10 +216,18 @@ def confirm(c, sign):
 def serve(c, sign, stop, interval):
     from scripts.ops.autonomy_control_v1.pruefung import Bridge
 
+    from . import quelle
+
     bridge = Bridge(c)
+    last = None
     with peer.mailbox_wait(c.directory.owner / "measurements", fallback=stop.wait) as wait:
         while not stop.is_set():
             head = bridge.head()
+            if quelle.enabled(c):
+                now = study.registration.time_ns()
+                if last is None or last[0] != c.key or now - last[1] >= 60 * 10**9:
+                    quelle.pulse(c, "assessor", sign)
+                    last = (c.key, now)
             if head:
                 with study.store.reader(c.root) as db:
                     state = study.store.latest(db, c.key)

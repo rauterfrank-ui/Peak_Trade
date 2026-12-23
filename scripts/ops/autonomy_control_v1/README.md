@@ -226,3 +226,22 @@ Beim Ablauf des Shadow-Fensters prüft die Steuerung das Entscheidungszeugnis ei
 Bei konfigurierten Folgestudien bestimmt [die Folgeplanung](folge.py) den Bedarf aus dem abgeschlossenen Bericht. Sie berücksichtigt Sperrgründe, die vorgesehenen Experimente, offene Beobachtungen und die geforderte Anzahl. Sie wählt aus signierten Angeboten passende neue Fenster und registriert einen eigenständig autorisierten Nachfolger. Ohne gültiges Angebot, Deckung, Kapazität oder Auftrag bleibt der zugehörige Wartezustand erhalten. Diese Funktionen stellen keine externen Garantien aus. Es werden keine Dienste installiert oder aktiviert.
 
 [Regression der Messrolle](../../../tests/ops/test_study_measurement_v1.py) und [Verbundprüfung](../../../tests/ops/test_prospective_study_v1.py) verwenden ausschließlich künstliche Eingänge und getrennte Testschlüssel.
+
+### Originalversorgung für neu beauftragte Studien
+
+Der neue Vertrag `study.measurement.v2` ist eine ausdrückliche Wahl im Auftrag. Für eine solche Studie sind sieben öffentliche Partneridentitäten unter `partners` und vier vorab festgelegte Verfahrenskennungen unter `methods` erforderlich. Die Partner sind vom Lieferanten und den fünf Studienrollen getrennt. Das alte Format bleibt an seine bisherigen Belege gebunden. Ein Nachfolger darf die neue Bindung nicht abstreifen.
+
+| Schritt | Eingang und Prüfung |
+| --- | --- |
+| Vor dem Auftrag | Zwei unabhängig signierte Ereignisprotokolle unter ihrem Inhaltsdigest. [benchmark](quelle.py) rekonstruiert die Zeiten von Kaltstart und Parallelbetrieb. [qualify](messung.py) prüft mit demselben Messvertrag in einer anderen Rolle. Die Studienaufnahme öffnet die Originale erneut. Die Last des tatsächlichen Betriebs ist gesondert nachzuweisen. |
+| Partner | Die Funktion `scope` im [Originalleser](../../../src/experiments/double_play_study_supplier_v1.py) bestimmt die Adresse je Teilbeleg. Das signierte Objekt enthält zusätzlich `known_ns` und `value`. Der Dateiname in `measurements` entspricht dem Digest des Geltungsbereichs mit der Endung `.json`. |
+| Basis | Der Designverantwortliche liefert Auftrag und Gruppe. Shadow benötigt Entwicklung, Modell und vorab festgelegtes Ziel. Paper benötigt Regime und zugelassene Aktionen. |
+| Entscheidung und Schutz | Erster typisierter Exit mit den zugehörigen DDO-, Markt- und Buchoriginalen. Die Vergleichsbedingungen, Prognose, Schutzantwort und unabhängige Referenz haben getrennte Herkunft. |
+| Preis | Genau der Start und das Ziel aus dem gebundenen Horizont. Eine unabhängige Aussage zur Finalität muss die Methode, die GET-Antwort und den Empfang belegen. Das Zeitfeld allein reicht dafür nicht. |
+| Abschluss | Die externe Klassifikation legt die Beobachtungen zu Phase, Stationarität und Abhängigkeit vor. Die verwendeten Verfahren müssen zum Auftrag passen. Die fachliche Eignung der Verfahren bleibt beim jeweiligen Verantwortlichen. |
+
+Der gesondert eingerichtete Lieferprozess verwendet [supervise_role](betrieb.py) mit der Rolle `supplier`, eigenem Signierer und örtlicher Widerrufsprüfung. Die Messrolle verwendet `assessor`. Ein Wartebeleg belegt keine Originaladresse. Nach einem unterbrochenen Eingang prüft der Lieferant das Original erneut. Erst der getrennte signierte Lesebeleg innerhalb der ursprünglichen Frist erlaubt die Verarbeitung. Schlägt die Rücklesung fehl, bleibt der Punkt gesperrt. Die Aufsicht unterscheidet Rollenstatus, fehlenden Eingang, ausstehende Messung und unbestätigten Start. Die Wiederholungsgrenze bei instabilem Speicher bleibt je Studie und Journalstand über den Prozesswechsel erhalten.
+
+Bei einer neuen diagnostizierten Unterbrechung erhält die Fensterbilanz das Format `double_play_study_coverage.v2`. Sie trägt Ursache, Prüfzeitpunkt und Eingangsbezug bis in den Folgeauftrag. Ein fehlender exakter Tick gilt nur für die gelesene Sequenz. Die Diagnose begründet keine nachträgliche Messung. Frühere Bilanzen bleiben unverändert. Laufende Studien bleiben an ihren ursprünglichen Programmstand gebunden.
+
+[Verbundtest](../../../tests/ops/test_prospective_study_v1.py) und [Wiederholungsprüfung](../../../tests/ops/test_study_capacity_concurrency_v1.py) verwenden isolierte Testdaten. Die Schnittstellen installieren keine Dienste und erteilen keine Betriebsrechte.

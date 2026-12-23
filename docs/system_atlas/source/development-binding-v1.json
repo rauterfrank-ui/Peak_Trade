@@ -1979,7 +1979,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "7800b7ace0a13e8c898746cceb908562061b42e8a1c19f790b993aafbbe1012a"
+      "sha256": "b74eb3b581c99752911bb99128fe70d1fc1c2292f7afcd96706c5fef1a32e3ad"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2474,7 +2474,7 @@
     {
       "path": "scripts/ops/autonomy_control_v1/README.md",
       "before_sha256": null,
-      "sha256": "07c5ac3aec1a36007a75e746422993dad65f70977b4b1cd6f43e4b6b16777602"
+      "sha256": "4fc72698d6ffa4fe018bed8fb8d9770e165d82963f095c0500bee22dc4440baf"
     },
     {
       "path": "scripts/ops/autonomy_control_v1/aufsicht.py",
@@ -2484,7 +2484,7 @@
     {
       "path": "scripts/ops/autonomy_control_v1/betrieb.py",
       "before_sha256": null,
-      "sha256": "23bb17e54d6b39934c58edd85935beb0bcb74794ba0282e256e0d0434dfd3d92"
+      "sha256": "08059e32a77272b72967e5d23f5e878345602bfee5646b56b9145552c1002e57"
     },
     {
       "path": "scripts/ops/autonomy_control_v1/deckung.py",
@@ -2519,7 +2519,7 @@
     {
       "path": "scripts/ops/autonomy_control_v1/messung.py",
       "before_sha256": null,
-      "sha256": "af74c7207916863c2c20f0e8d3e770236e8a6a86c43e07cbe06e15f018018513"
+      "sha256": "c00a97110f3177bd25921ae09280f798d0a3d3812ed2dd0eef78bf18f46e3b0a"
     },
     {
       "path": "scripts/ops/autonomy_control_v1/originale.py",
@@ -2539,7 +2539,12 @@
     {
       "path": "scripts/ops/autonomy_control_v1/pruefung.py",
       "before_sha256": null,
-      "sha256": "f3f4ffe3ed5f52dbf8181fe83d95e56fd519499348f4fd64c36b9fba44a05599"
+      "sha256": "5095b68b49c9d5143839d86b23cde80a4f33c6d6b9eb9a8b6fb238c9bf50cd6b"
+    },
+    {
+      "path": "scripts/ops/autonomy_control_v1/quelle.py",
+      "before_sha256": null,
+      "sha256": "8f6088231c1ead8d823978cbebdfaef48bbe8db7ee247b1d1165e76cb0f098d8"
     },
     {
       "path": "scripts/ops/autonomy_control_v1/ressourcen.py",
@@ -4404,12 +4409,12 @@
     {
       "path": "src/experiments/double_play_study_control_v1.py",
       "before_sha256": null,
-      "sha256": "6c9e2eff562ab039f8f790396fdd724d137deb4504d0e2908afde3085cbf8b7a"
+      "sha256": "e1d8821bdc5bcd56f3b2e6ba121a0a15d341a4dc9549fca354d4bff41339b130"
     },
     {
       "path": "src/experiments/double_play_study_coverage_v1.py",
       "before_sha256": null,
-      "sha256": "30a68f562c4ea0fb6b55b0e91f53c734b810909c1ff80e664e78da8b41047478"
+      "sha256": "7cd73e64a80f50c53bb8d998a831efbb1dbae77c39ff809f6f3012c52e01472b"
     },
     {
       "path": "src/experiments/double_play_study_frame_v4.py",
@@ -4424,12 +4429,12 @@
     {
       "path": "src/experiments/double_play_study_measurement_v1.py",
       "before_sha256": null,
-      "sha256": "d745b9f4176dc6cfb775297f3d289d470e6b1e3a8fbc378fea63c5d20e8d4077"
+      "sha256": "c15ff40905fc7d282e1376dfbf3b1daffb26415440bb57f51e0f9601b55de471"
     },
     {
       "path": "src/experiments/double_play_study_originals_v2.py",
       "before_sha256": null,
-      "sha256": "3f84d673bb663df26bda53b4c486fe33766d264013a624dc74fd3d72a9b2eed7"
+      "sha256": "5fac5059ea254e6c642aa78a7cad79badedb3dd3a32652ea5fe6e2c28001b6aa"
     },
     {
       "path": "src/experiments/double_play_study_paper_v1.py",
@@ -4465,6 +4470,11 @@
       "path": "src/experiments/double_play_study_successor_v1.py",
       "before_sha256": null,
       "sha256": "73fb4bd310a2d9e39ffecea908a188b42781592a2bfa4a54c5d8c5094e3bb7e1"
+    },
+    {
+      "path": "src/experiments/double_play_study_supplier_v1.py",
+      "before_sha256": null,
+      "sha256": "a7fabaf4a19c8ac222668d86329562fd60383c5baf3d07ba683464d6a7a19562"
     },
     {
       "path": "src/experiments/double_play_study_timing_v1.py",
@@ -8889,7 +8899,7 @@
     {
       "path": "tests/ops/test_autonomy_paper_operations_v1.py",
       "before_sha256": null,
-      "sha256": "418f82bb45cb935910218e17faa22e28f19f75ac2088137bff4443890cd8c0c5"
+      "sha256": "986693efdec8b97158eabbacfd55e01ec4cfdc357cc706137aaf148d46d94309"
     },
     {
       "path": "tests/ops/test_aws_export_smoke_contract.py",
@@ -10504,7 +10514,7 @@
     {
       "path": "tests/ops/test_prospective_study_v1.py",
       "before_sha256": null,
-      "sha256": "620558b315a47e74746b49d20e2863f02e5e8a15119ca29273009d7d79d3d8ce"
+      "sha256": "3813831efded1a0c4fbb1610b661df289bda097c8cdd64170d41f7bf0abecc00"
     },
     {
       "path": "tests/ops/test_ranked_shadow_entry_selection_v1.py",
@@ -10954,7 +10964,7 @@
     {
       "path": "tests/ops/test_study_capacity_concurrency_v1.py",
       "before_sha256": null,
-      "sha256": "87b8afdc2836097cd9cb1be23418256133453bf886345f7b9f50fb1095aeb808"
+      "sha256": "46b93665de4d52f9574f05bd8fb7bc7635dfdac5f95fe4964d464db6947f1fd7"
     },
     {
       "path": "tests/ops/test_study_clock_v1.py",
@@ -10969,7 +10979,7 @@
     {
       "path": "tests/ops/test_study_measurement_v1.py",
       "before_sha256": null,
-      "sha256": "92a163ef6bb38b3d358297a3dcea83b1505a489fc689e5ee967c35a7208e2f6f"
+      "sha256": "ba659befee8d9f3b073612eb9d8baec86e788839f1650290d6887324f493f5c8"
     },
     {
       "path": "tests/ops/test_system_atlas_impact_v1.py",

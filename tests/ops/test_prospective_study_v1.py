@@ -478,6 +478,20 @@ def test_prospective_pair_through_host_gap(tmp_path, monkeypatch, poll, local, e
         pass
 
     class Paused(Prospective):
+        def install(self, c, q, mp, local, advance):
+            if case == "funding":
+                for name in ("capacity", "followup", "next", "approval"):
+                    (Path(c.cfg["requests"]) / name).mkdir(mode=0o700, exist_ok=True)
+                root = q.root.parent / "isolated-learning"
+                root.mkdir(mode=0o700)
+                self.cfg.update(
+                    followups=True,
+                    learning_store=str(root),
+                    scope=None,
+                    max_blocks=31 if endpoint == "start" else 100000,
+                )
+            super().install(c, q, mp, local, advance)
+
         def turn(self, kind):
             if kind == endpoint:
                 raise AtMark(self)
@@ -572,6 +586,34 @@ def test_prospective_pair_through_host_gap(tmp_path, monkeypatch, poll, local, e
     assert messung.once(again, forbidden) == "IDLE"
     assert again.progress(recovery=True)["research"] == state["research"]
     assert again.directory.get("measurements", key, optional=True) is None
+    assert windows[0]["diagnosis"] == state["interruption"]["diagnosis"]
+    assert windows[0].get("decision_blocker") == state["interruption"].get("decision_blocker")
+    assert windows[0]["diagnosis"]["cause"] == (block if funding else "NO_EXACT_TICK_IN_SEQUENCE")
+    if case == "funding":
+        from scripts.ops.autonomy_control_v1 import folge
+
+        assert fixture.queue.job(fixture.runs[0], 4)["state"] == "STARTING"
+        with pytest.raises(ValueError, match="STUDY_PROTOCOL_UNRESOLVED"):
+            again.progress()
+        fixture.queue.change(
+            fixture.runs[0], 4, "STARTING", "RETURNED", reason="SIMULATED_TERMINAL_RETURN"
+        )
+        channel, status = (
+            ("capacity", "CAPACITY_HOLD")
+            if endpoint == "start"
+            else ("followup", "WAIT_ORIGINAL_WINDOWS")
+        )
+        assert again.progress(polling=True)["followup"] == status
+        (file,) = (Path(c.cfg["requests"]) / channel).glob("*.json")
+        raw = file.read_bytes()
+        packet = json.loads(raw)["value"]
+        assert packet["report"] == state["research"]["sha256"]
+        assert packet["coverage"] == folge.demand(state["research"])["coverage"]
+        assert packet["coverage"]["windows"][0]["decision_blocker"] == block
+        assert (
+            studien.Campaign(c.cfg, fixture.queue.root).progress(polling=True)["followup"] == status
+        )
+        assert list(file.parent.glob("*.json")) == [file] and file.read_bytes() == raw
     print("GAP_VERIFIED", endpoint, case, expected, len(windows))
 
 
@@ -865,3 +907,320 @@ def test_prospective_pair_through_host_with_busy_producer(
     )
     d.run_delivery(tmp_path, monkeypatch, poll, local, "regular", Prospective)
     assert started == ["serve('producer')"]
+
+
+def test_prospective_pair_through_host_independent_supplier(tmp_path, monkeypatch, poll, local):
+    from nacl.signing import SigningKey
+    from scripts.ops.autonomy_control_v1 import quelle, betrieb
+    from src.ops.filegate_recovery_authority_v1 import _signed
+    from src.experiments.double_play_comparison_lock_v1 import encode
+
+    m = messung.m
+
+    class Original(Prospective):
+        def configure_originals(self, spec):
+            frame.Regular.configure_originals(self, spec)
+            self.origin_key = SigningKey.generate()
+            self.partners = {k: SigningKey.generate() for k in m.supplier.PARTNERS}
+            o = self.p["originals"]
+            config = dict(
+                schema=m.supplier.VERSION,
+                uncertainty_ns=1000,
+                source_key=bytes(self.origin_key.verify_key).hex(),
+                partners={k: bytes(v.verify_key).hex() for k, v in self.partners.items()},
+                methods={
+                    k: digest(["synthetic", k])
+                    for k in ("phase", "stationarity_basis", "dependence_basis", "finality")
+                },
+            )
+            o["measurement"] = config
+            refs = {}
+            rev = self.profile["repository_sha"]
+            for i, (mode, times) in enumerate(observations().items(), 1):
+                run = digest(mode)
+                events = [
+                    dict(
+                        run=run,
+                        phase=k,
+                        boundary=b,
+                        at_ns=t + i * NS + (NS if k == "shadow_finish" else 0),
+                    )
+                    for k, points in times.items()
+                    for b, t in points.items()
+                ]
+                row = dict(
+                    schema="study.load.events.v1",
+                    revision=rev,
+                    timeout_ns=15 * NS,
+                    mode=mode,
+                    id=run,
+                    events=events,
+                    archive=digest(["archive", i]),
+                    environment=digest("host"),
+                    process_ns=i * NS,
+                    known_ns=(i + 2) * NS,
+                    bytes=o["shadow_bytes"],
+                    clock="UTC_NS",
+                    authority="NONE",
+                    trust=self.d.identity,
+                )
+                if i == 1:
+                    row.update(prior_reads=0, cold_reader=True)
+                else:
+                    row.update(
+                        parallel=dict(start_ns=i * NS, end_ns=(i + 2) * NS, id=digest("parallel"))
+                    )
+                refs[mode] = digest(row)
+                quelle.peer.publish(
+                    self.d.owner / "measurements",
+                    refs[mode],
+                    _signed(row, self.partners["benchmark"]),
+                )
+            params = dict(
+                revision=rev,
+                timeout=15,
+                shadow_bytes=o["shadow_bytes"],
+                packet_bytes=o["packet_bytes"],
+            )
+            source = quelle.benchmark(self.d, config, refs, sign=self.external, **params)
+            key = messung.qualify(
+                self.d,
+                public=config["source_key"],
+                source=source,
+                spec=config,
+                sign=self.sign("assessor"),
+                **params,
+            )
+            o.update(timing=contract(key), finish_ns=20 * NS)
+
+        def put_external(self, kind, session, data):
+            ack = self.c.snapshot()
+            address = m.address(self.p, ack["task"], kind, session)
+            now = m.registration.time_ns()
+
+            def emit(name, role, value):
+                scope = m.supplier.scope(self.d, self.p, address, name)
+                body = dict(scope, value=value, known_ns=now)
+                quelle.peer.publish(
+                    self.d.owner / "measurements", digest(scope), _signed(body, self.partners[role])
+                )
+
+            if kind == "basis":
+                for k, v in data.items():
+                    emit(k, "design", v)
+            elif kind == "phase":
+                fields = {"phase", "stationarity_basis", "dependence_basis"}
+                for k in fields:
+                    emit(k, "classification", data[k])
+                emit(
+                    "classification",
+                    "classification",
+                    {k: v for k, v in data.items() if k not in fields},
+                )
+            elif kind == "decision":
+                raise AssertionError("decision must come from host")
+            elif kind == "protection":
+                emit("reference", "safety", data["reference"])
+            else:
+                meta = dict(data)
+                meta.pop("sequence")
+                emit(
+                    "finality",
+                    "finality",
+                    dict(
+                        meta,
+                        method_id=digest(["synthetic", "finality"]),
+                        event_ns=data["valid_until_ns"] - 2 * NS,
+                    ),
+                )
+            if kind == "protection":
+                self.pending_safety = address
+            else:
+                self.deliver(kind, address)
+
+        def turn(self, kind):
+            if kind == "protection":
+                self.deliver(kind, self.pending_safety)
+            super().turn(kind)
+
+        def measure_input(self, kind, session, value):
+            if kind != "decision":
+                return super().measure_input(kind, session, value)
+            task = self.c.snapshot()["task"]
+            address = m.address(self.p, task, kind, session)
+            # Independent test partners provide terms and forecasts, never the observation.
+            t = d.T4
+            from scripts.ops.scheduled_test_slots_v1.shadow_evidence import shadow_evidence
+
+            root = shadow_evidence(self.d.receiver / session, 4)
+            ref, _ = m.supplier.first_exit(root, self.p["originals"]["shadow_bytes"], session)
+            packet = dict(
+                session=session,
+                decision=ref,
+                instrument=self.symbol,
+                currency="USDT",
+                observed=t + 20,
+                funding_deadline=t + 100,
+            )
+            basis = m.origin.fetch(self.d, self.p, task, "basis")
+            for name, role, record in [
+                (
+                    "comparison",
+                    "design",
+                    dict(
+                        currency="USDT",
+                        decision=ref,
+                        funding_deadline=t + 100,
+                        fill_cutoff=t + 22,
+                        status="COMMON_EXIT",
+                        divergence=None,
+                        old="-1",
+                        target="1",
+                    ),
+                ),
+                (
+                    "forecast",
+                    "forecast",
+                    dict(
+                        packet=m.origin.lock.owner.digest(packet),
+                        currency="USDT",
+                        training_known_at=4,
+                        frozen_at=t + 20,
+                        expected_net_quote="-0.4",
+                        horizon_seconds=60,
+                        candidate=digest("candidate"),
+                    ),
+                ),
+                (
+                    "response",
+                    "guard",
+                    dict(
+                        active=True,
+                        answer="STOP",
+                        key=digest([basis["order"]["sha256"], session, ref]),
+                        source="guard",
+                        known=(t + 19) * NS,
+                        expires=(t + 21) * NS,
+                    ),
+                ),
+            ]:
+                scope = m.supplier.scope(self.d, self.p, address, name)
+                body = dict(scope, value=record, known_ns=m.registration.time_ns())
+                quelle.peer.publish(
+                    self.d.owner / "measurements", digest(scope), _signed(body, self.partners[role])
+                )
+            self.deliver(kind, address)
+            self.turn(kind)
+
+        def deliver(self, kind, address):
+            path = self.d.owner / "measurements" / (address + ".json")
+            target = Path(self.cfg["requests"]) / (
+                digest(["study.delivery.v2", address, "OBSERVED"]) + ".json"
+            )
+            assert not path.exists()
+            now = m.registration.time_ns()
+            if kind == "basis" and self.c.snapshot()["task"]["slot"] == 4:
+                assert quelle.alerts(self.c, now) == {
+                    "STUDY_SUPPLIER_UNVERIFIED",
+                    "STUDY_ASSESSOR_UNVERIFIED",
+                }
+                assert quelle.progress(self.c, self.c.snapshot(), now) == {
+                    "STUDY_SOURCE_MISSING_BASIS"
+                }
+            from time import monotonic
+
+            end = monotonic() + 15
+
+            class Stop:
+                def is_set(self):
+                    assert monotonic() < end, kind
+                    return target.exists()
+
+                def wait(self, delay):
+                    assert target.exists(), kind
+                    return True
+
+            def permitted(role, key, rev):
+                return (role, key, rev) == ("supplier", self.key, self.cfg["revision"])
+
+            assert (
+                betrieb.supervise_role(self.c, "supplier", self.external, permitted, Stop())
+                == "STOPPED"
+            )
+            first = path.read_bytes()
+            assert m.market.decode(first)["body"]["proofs"]
+            report = target.read_bytes()
+            assert "STUDY_ASSESSMENT_PENDING_" + kind.upper() in quelle.progress(
+                self.c, self.c.snapshot(), now
+            )
+            target.unlink()
+
+            def forbidden(_):
+                pytest.fail("A lost supplier receipt is not a measurement")
+
+            assert messung.once(self.c, forbidden) == "WAIT"
+            assert quelle.once(self.c, self.external) in m.INPUTS
+            assert path.read_bytes() == first and target.read_bytes() == report
+            assert encode(m.market.decode(first)) == first
+            if not hasattr(self, "inputs"):
+                self.inputs = {}
+            self.inputs[kind] = path
+
+    d.run_delivery(tmp_path, monkeypatch, poll, local, "regular", Original)
+
+
+def test_prospective_pair_through_host_arrivals(tmp_path, monkeypatch, poll, local):
+    """Publish exactly inside the first source read. The running assessor must rediscover it."""
+    from unittest.mock import patch
+
+    m = messung.m
+    arrivals = []
+
+    class Racing(Prospective):
+        def put_external(self, kind, session, data):
+            self.pending = (kind, session, data)
+
+        def turn(self, kind):
+            ack = self.c.snapshot()
+            item, session, data = self.pending
+            assert item == kind
+            key = m.address(self.p, ack["task"], kind, session)
+            read = m.upstream
+            now = m.registration.time_ns()
+            clock = [now - 1]
+            turns = []
+
+            def inject(directory, program, address):
+                if address == key and clock[0] < now:
+                    clock[0] = now
+                    super(Racing, self).put_external(kind, session, data)
+                    arrivals.append((kind, ack["task"]["slot"]))
+                return read(directory, program, address)
+
+            original = messung.once
+
+            def measured(c, sign):
+                value = original(c, sign)
+                turns.append(value)
+                return value
+
+            with (
+                patch.object(m.registration, "time_ns", lambda: clock[0]),
+                patch.object(m, "upstream", inject),
+                patch.object(messung, "once", measured),
+            ):
+                super().turn(kind)
+            assert turns == ["WAIT", kind]
+            with pytest.raises(m.LaterSource):
+                m.document(self.d, self.p, ack["task"], kind, session, now - 1)
+
+    d.run_delivery(tmp_path, monkeypatch, poll, local, "regular", Racing)
+    assert arrivals == [
+        ("basis", 4),
+        ("decision", 4),
+        ("protection", 4),
+        ("start", 4),
+        ("target", 4),
+        ("basis", 5),
+        ("phase", None),
+    ]
