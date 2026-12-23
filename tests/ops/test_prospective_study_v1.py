@@ -1,6 +1,8 @@
 """Prospective study contract. Isolated stores, artificial clocks, no external session."""
 
 import json
+import os
+import sys
 from pathlib import Path
 import plistlib
 from types import SimpleNamespace
@@ -35,7 +37,9 @@ from tests.ops.test_double_play_study_delivery_v3 import (  # noqa: F401
     queued_job,
 )
 
-pytestmark = pytest.mark.usefixtures("n1_path_reservation", "matching_contract_grid")
+from tests.ops.test_study_capacity_concurrency_v1 import study_workers  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("study_workers", "matching_contract_grid")
 NS = d.NS
 
 
@@ -201,6 +205,21 @@ class Prospective(MeasurementInputs, frame.Regular):
             assert queue is q and run.research and not held
             held.append(run)
 
+        if slot == 4:
+            # A provisioned CI runner can run tests but is not a study host.
+            # Exercise the rejection with its real prefix before modelling the
+            # offline host. Local checkouts use their actual venv for both slots.
+            expected = host.REPO / ".venv"
+            local_runtime = Path(sys.prefix) == expected
+            with self.mp.context() as wrong:
+                if local_runtime:
+                    wrong.setattr(clock, "sys", SimpleNamespace(prefix=str(q.root)))
+                with pytest.raises(ValueError, match="STUDY_CLOCK_RUNTIME"):
+                    clock.authorize(q, self.c, revision)
+            if not local_runtime:
+                assert os.environ.get("GITHUB_ACTIONS") == "true"
+                assert Path(os.environ["pythonLocation"]).resolve() == Path(sys.prefix).resolve()
+                self.mp.setattr(clock, "sys", SimpleNamespace(prefix=str(expected)))
         empfang.turn(q, revision, SimpleNamespace(schedule=enqueue), self.c, self.c.snapshot())
         (run,) = held
         self.runs.append(run)
@@ -831,3 +850,18 @@ def test_review_defers_only_a_moved_original_request(tmp_path, monkeypatch, kind
             kind=kind,
             sign_reviewer=reject,
         )
+
+
+def test_prospective_pair_through_host_with_busy_producer(
+    tmp_path,
+    monkeypatch,
+    poll,
+    local,
+    study_workers,  # noqa: F811
+):
+    overrides, started = study_workers
+    overrides["serve('producer')"] = (
+        "from tests.ops.test_study_capacity_concurrency_v1 import _busy_producer; _busy_producer()"
+    )
+    d.run_delivery(tmp_path, monkeypatch, poll, local, "regular", Prospective)
+    assert started == ["serve('producer')"]
