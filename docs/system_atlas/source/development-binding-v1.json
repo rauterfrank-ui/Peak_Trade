@@ -1974,7 +1974,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "ce9f9a848406717d123d1d0f4d1fbf90ed9e51a50c580d382a94d22e3f2f4265"
+      "sha256": "8a1527c6ef97c553aea7e3e592343ff4e80074d8c559d33fabd8fa83164f6ef6"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -4414,7 +4414,7 @@
     {
       "path": "src/experiments/double_play_study_originals_v2.py",
       "before_sha256": null,
-      "sha256": "d2cda9487119f65f52be86ce47ef100fbd94d91ea6186204f0fb1247c2255889"
+      "sha256": "5b3f0d2c3ecbff33bb29f8b8b4cd6622db69798c9bcf281012af66e1bb3f62c5"
     },
     {
       "path": "src/experiments/double_play_study_paper_v1.py",
@@ -10934,7 +10934,7 @@
     {
       "path": "tests/ops/test_study_capacity_concurrency_v1.py",
       "before_sha256": null,
-      "sha256": "d72fe2d69efd97955501e03f22a0c363c14da34a22812bbebfc492f54e096570"
+      "sha256": "7622895ade241dba1c1020a4dc643beb2180413cddeebc193ec1f43d61ce0f46"
     },
     {
       "path": "tests/ops/test_study_clock_v1.py",

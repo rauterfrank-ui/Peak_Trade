@@ -11,6 +11,9 @@ import pytest
 from src.experiments import double_play_study_originals_v2 as originals
 from src.experiments import double_play_study_peer_v1 as peer
 from src.ops.bounded_peaktrade_system_composition_v1 import slot5_originals_v2 as writer
+from src.ops.full_core_live_path_composition_root_v1.natural_enter_cross_session_outcome_closure_v1 import (
+    retention_v1 as retention,
+)
 from tests.ops import _study_delivery_workers_v3 as workers
 from tests.ops import test_double_play_study_frame_v4 as frame
 from tests.ops.test_double_play_study_originals_v2 import (
@@ -44,20 +47,27 @@ def tree(tmp_path):
 
 
 @contextmanager
-def publishing(target, data, *, linked=False):
-    """Stop the real writer at link. Resume after scandir has seen its temporary name."""
+def publishing(target, data, *, linked=False, replace_at=None, after_replace=None):
+    """Pause the real writer until scandir sees the staging entry."""
+    assert replace_at in (None, "initial", "refresh") and not (linked and replace_at)
     ready, resume = Event(), Event()
     scans = []
     temporary = []
 
-    def link(src, dst):
+    def publish(src, dst):
         assert dst == target
-        temporary.append(src)
+        temporary.append(Path(src))
+        before = temporary[0].stat()
         if linked:
             os.link(src, dst)
         ready.set()
         assert resume.wait(8)
-        if not linked:
+        if replace_at:
+            os.replace(src, dst)
+            assert os.path.samestat(before, target.stat())
+            if after_replace:
+                after_replace()
+        elif not linked:
             os.link(src, dst)
 
     @contextmanager
@@ -67,11 +77,12 @@ def publishing(target, data, *, linked=False):
 
             def rows():
                 for entry in entries:
-                    if Path(entry.path) == temporary[0] and not linked:
-                        resume.set()
-                        future.result(timeout=8)
-                        assert not temporary[0].exists()
+                    moving = Path(entry.path) == temporary[0] and not linked
+                    if moving and replace_at != "refresh":
+                        finish()
                     yield entry
+                    if moving and replace_at == "refresh":
+                        finish()
 
             try:
                 yield rows()
@@ -81,9 +92,19 @@ def publishing(target, data, *, linked=False):
                     future.result(timeout=8)
 
     with pytest.MonkeyPatch.context() as patch, ThreadPoolExecutor(max_workers=1) as pool:
-        patch.setattr(writer, "os", Files(link=link))
+
+        def finish():
+            resume.set()
+            future.result(timeout=8)
+            assert not temporary[0].exists()
+
         patch.setattr(originals, "os", Files(scandir=scan))
-        future = pool.submit(writer.publish_once, target, data)
+        if replace_at:
+            patch.setattr(retention, "os", Files(replace=publish))
+            future = pool.submit(retention.durable_bytes_v1, target, data)
+        else:
+            patch.setattr(writer, "os", Files(link=publish))
+            future = pool.submit(writer.publish_once, target, data)
         try:
             assert ready.wait(8)
             yield scans
@@ -98,6 +119,39 @@ def test_publication_recounts_every_capture(tree, linked):
     root, inputs, capture = tree
     with publishing(capture / "receipts.json", b"[]", linked=linked) as scans:
         originals.check_capacity(root, policy())
+        assert scans.count(inputs) == scans.count(capture) == 2
+
+
+@pytest.mark.parametrize("stage", ["initial", "refresh"])
+@pytest.mark.parametrize("name", ["result.json", "funding-result.json"])
+def test_replace_recounts_before_reserving(tree, monkeypatch, stage, name):
+    root, inputs, capture = tree
+    target = capture / name
+    reservations = []
+
+    def reserve(directory, *, planned):
+        assert target.read_bytes() == b"{}"
+        reservations.append((directory, planned, scans.count(inputs), scans.count(capture)))
+
+    monkeypatch.setattr(originals.store, "require_capacity", reserve)
+    with publishing(target, b"{}", replace_at=stage) as scans:
+        originals.check_capacity(root, policy())
+    assert reservations == [(root, policy()["originals"]["capture_bytes"], 2, 2)]
+
+
+@pytest.mark.parametrize("stage", ["initial", "refresh"])
+def test_replace_cannot_hide_overflow_on_retry(tree, monkeypatch, stage):
+    root, inputs, capture = tree
+
+    def add_result():
+        (capture / "result.json").write_bytes(bytes(524289))
+
+    monkeypatch.setattr(originals.store, "require_capacity", lambda *a, **k: pytest.fail("reserve"))
+    with publishing(
+        capture / "funding-result.json", b"{}", replace_at=stage, after_replace=add_result
+    ) as scans:
+        with pytest.raises(ValueError, match="STUDY_ORIGINAL_CAPTURE_BYTES"):
+            originals.check_capacity(root, policy())
         assert scans.count(inputs) == scans.count(capture) == 2
 
 
@@ -120,6 +174,9 @@ def _review_during_publication():
         partial = root / "public" / ("f" * 32)
         partial.mkdir()
         with publishing(partial / "receipts.json", b"[]") as scans:
+            check(root, program)
+            assert scans.count(partial) == 2
+        with publishing(partial / "funding-result.json", b"{}", replace_at="refresh") as scans:
             check(root, program)
             assert scans.count(partial) == 2
 
@@ -147,7 +204,18 @@ def test_reviewer_continues_to_register(tmp_path, monkeypatch, poll, local):  # 
     assert injected == ["serve('reviewer')"]
 
 
-@pytest.mark.parametrize("name", ["receipts.json", "tmp.json", "tmppending"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "receipts.json",
+        "tmp.json",
+        "tmppending",
+        ".publish-a0_bcdef",
+        ".publish-a0_bcdef.json",
+        "result.json",
+        "funding-result.json",
+    ],
+)
 def test_disappearance_without_publication_stops(tree, monkeypatch, name):
     root, _, capture = tree
     path = capture / name
@@ -171,6 +239,41 @@ def test_disappearance_without_publication_stops(tree, monkeypatch, name):
     error = FileNotFoundError if name.endswith(".json") else ValueError
     with pytest.raises(error, match="STORAGE_PUBLICATION" if error is ValueError else name):
         originals.check_capacity(root, policy())
+
+
+@pytest.mark.parametrize(
+    "name, destination, error",
+    [
+        (".publish-a0_bcdef", "other_folder", ValueError),
+        (".publish-a0_bcdef", "non_json", ValueError),
+        (".publish-short", "same_folder", FileNotFoundError),
+        (".publish-a0_bcdef.json", "same_folder", FileNotFoundError),
+        (".publish-a0_bcde!", "same_folder", FileNotFoundError),
+    ],
+)
+def test_only_writer_staging_to_local_json_can_settle(tree, monkeypatch, name, destination, error):
+    root, inputs, capture = tree
+    path = capture / name
+    path.write_bytes(b"{}")
+    folder = inputs if destination == "other_folder" else capture
+    target = folder / ("partial" if destination == "non_json" else "result.json")
+
+    @contextmanager
+    def scan(directory):
+        with os.scandir(directory) as entries:
+
+            def rows():
+                for entry in entries:
+                    if Path(entry.path) == path:
+                        os.replace(path, target)
+                    yield entry
+
+            yield rows()
+
+    monkeypatch.setattr(originals, "os", Files(scandir=scan))
+    with pytest.raises(error, match="STORAGE_PUBLICATION" if error is ValueError else name):
+        originals.check_capacity(root, policy())
+    assert target.exists()
 
 
 @pytest.mark.parametrize("kind", ["file_link", "dir_link", "hardlink", "fifo"])

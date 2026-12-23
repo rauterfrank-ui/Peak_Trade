@@ -2,6 +2,7 @@
 
 from hashlib import sha256
 import os
+import re
 import stat
 from pathlib import Path
 from time import monotonic
@@ -469,8 +470,10 @@ def _entry_stat(entry, device, publications, *, refresh=False):
         else:
             info = entry.stat(follow_symlinks=False)
     except FileNotFoundError:
-        # slot5_originals_v2.publish_once links a NamedTemporaryFile before unlinking it.
-        if not entry.name.startswith("tmp") or "." in entry.name:
+        # publish_once links then unlinks a NamedTemporaryFile. durable_bytes_v1
+        # renames a mkstemp file. Both must reappear as the same inode on recount.
+        linked_temp = entry.name.startswith("tmp") and "." not in entry.name
+        if not linked_temp and not re.fullmatch(r"\.publish-[a-z0-9_]{8}", entry.name):
             raise
         publications.add((os.path.dirname(entry.path), device, entry.inode()))
         return None
