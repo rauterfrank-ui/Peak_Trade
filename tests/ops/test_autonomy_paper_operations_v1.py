@@ -7,6 +7,10 @@ from scripts.ops.autonomy_control_v1 import steuerung as ctl, aufsicht
 from scripts.ops.scheduled_test_slots_v1 import __main__ as receiver, journal
 
 
+# The runner must enforce the real write boundary against a private offline account.
+pytestmark = pytest.mark.usefixtures("n1_path_reservation")
+
+
 def test_paper_only_restart_and_no_missing_plan_fallback(tmp_path, monkeypatch):
     rev = "d" * 40
     root = tmp_path / "receiver"
@@ -174,6 +178,13 @@ def test_calendar_genuine_identifiers_restart_replacement_and_no_reuse(tmp_path,
 
 @pytest.mark.parametrize("automatic", [False, True, "archive", "clock"])
 def test_registered_campaign_cold_reviewer_through_paper(tmp_path, monkeypatch, automatic):
+    import os
+    import sys
+
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        monkeypatch.setenv("PT_RUNTIME_MODE", "provisioned")
+        monkeypatch.setenv("PT_PROVISIONED_PYTHON", sys.executable)
+
     from concurrent.futures import ThreadPoolExecutor
     from contextlib import ExitStack
     from threading import Event

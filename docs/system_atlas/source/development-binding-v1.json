@@ -8894,12 +8894,12 @@
     {
       "path": "tests/ops/test_autonomy_operations_v1.py",
       "before_sha256": null,
-      "sha256": "99c07a21804471eff90befc9f6653acdd0faabb50ee93238f5438778a668510b"
+      "sha256": "651de9e1846a8fb9c1d2c87dc8ff797e6a61a17193eedaf2ae7555c1f5ac9e5f"
     },
     {
       "path": "tests/ops/test_autonomy_paper_operations_v1.py",
       "before_sha256": null,
-      "sha256": "99cd8441360fecda967434a931f045fec0ab33554cbe37124c1151ad520702b9"
+      "sha256": "2f3ecde0dc68e04a36cfa601b712e94ea91829ea6c149a7a0718ec951ba964c9"
     },
     {
       "path": "tests/ops/test_aws_export_smoke_contract.py",

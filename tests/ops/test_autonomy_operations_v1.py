@@ -8,6 +8,10 @@ from scripts.ops.autonomy_control_v1 import pruefung
 from tests.ops import test_double_play_study_paper_v1 as fixture
 
 
+# The runner must enforce the real write boundary against a private offline account.
+pytestmark = pytest.mark.usefixtures("n1_path_reservation")
+
+
 @pytest.fixture
 def bound(tmp_path, monkeypatch):
     return _bound(tmp_path, monkeypatch, archive=False)
