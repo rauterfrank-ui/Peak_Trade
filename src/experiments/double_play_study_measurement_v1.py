@@ -4,12 +4,14 @@ from hashlib import sha256
 from pathlib import Path
 
 from src.ops.filegate_recovery_authority_v1 import _verify
+from src.ops.shadow_slot4_funding_v1 import FundingOutsideWindow
 from .double_play_comparison_lock_v1 import digest, encode, pin, stamp
 from . import double_play_preregistration_v1 as registration
 from . import double_play_study_provenance_v3 as origin
 from . import double_play_study_market_v2 as market
 
 VERSION = "study.measurement.v1"
+FUNDING_BLOCKER = str(FundingOutsideWindow())
 INPUTS = ("basis", "decision", "protection", "start", "target", "phase")
 
 
@@ -189,13 +191,14 @@ def quote(d, p, task, session, kind, when):
     else:
         raise FileNotFoundError("Waiting for exact mark")
     info = row["swap_public_facts"]
+    blocker = info["decision_blocker"]
     relative = Path(info["relative_receipt"])
     require(
         not relative.is_absolute()
         and ".." not in relative.parts
         and relative.name == "receipts.json"
         and relative.parts[:2] == ("swap-public-facts", session)
-        and info["decision_blocker"] is None
+        and (blocker is None or (typ == "SWAP" and blocker == FUNDING_BLOCKER))
         and row["mark_price_endpoint"] == path
         and row["mark_price_field"] == "markPx"
         and row["venue_instrument_id"] == native
@@ -243,6 +246,10 @@ def quote(d, p, task, session, kind, when):
     )
     price = origin.price(result, native, at, instrument_type=typ)
     require(origin.signal.number(price) == origin.Decimal(str(row["mark_px"])), "PRICE")
+    # A legitimate business veto is not a usable price. Validate the entire
+    # source first so the veto cannot hide a corrupt or contradictory mark.
+    if blocker is not None:
+        raise FundingOutsideWindow()
     return result
 
 
@@ -262,6 +269,23 @@ def missing(d, p, task, ctx, now):
         return "OUTCOME_UNCONFIRMED"
     except (OSError, ValueError, TypeError, KeyError):
         return "OUTCOME_UNVERIFIED"
+
+
+def gap(d, p, task, ctx, now):
+    """Diagnose missing delivery without publishing or accepting a late mark."""
+    reason = missing(d, p, task, ctx, now)
+    if reason in ("START_MISSING", "TARGET_MISSING"):
+        session = ctx["selection"]["body"]["session"]
+        kind = "start" if reason == "START_MISSING" else "target"
+        try:
+            quote(d, p, task, session, kind, now)
+        except FundingOutsideWindow as exc:
+            return dict(receipt=reason, decision_blocker=str(exc))
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError, TypeError, LookupError, ArithmeticError):
+            return dict(receipt="OUTCOME_UNVERIFIED")
+    return dict(receipt=reason)
 
 
 def same_mark(d, p, task, session, kind, record):

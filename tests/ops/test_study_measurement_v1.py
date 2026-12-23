@@ -351,3 +351,61 @@ def test_external_protection_from_future(scenario):
             "protection",
             dict(payload, upstream=digest(src), known_ns=x.now),
         )
+
+
+@pytest.mark.parametrize(
+    "change, expected",
+    [
+        ("absent", "WITNESS_OUTSTANDING"),
+        ("timely", "START_MISSING"),
+        ("boundary", "WITNESS_LATE"),
+        ("late", "WITNESS_LATE"),
+        ("before", "WITNESS_UNVERIFIED"),
+        ("future", "WITNESS_UNVERIFIED"),
+        ("clock", "WITNESS_UNVERIFIED"),
+        ("head", "WITNESS_UNVERIFIED"),
+        ("reviewer", "WITNESS_UNVERIFIED"),
+        ("study", "WITNESS_UNVERIFIED"),
+        ("chain", "WITNESS_UNVERIFIED"),
+        ("corrupt", "WITNESS_UNVERIFIED"),
+        ("no_pending", "START_MISSING"),
+        ("legacy", "WITNESS_OUTSTANDING"),
+    ],
+)
+def test_expiry_observes_witness_without_accepting_late_delivery(scenario, change, expected):
+    x = scenario
+    if change == "legacy":
+        del x.p["originals"]["measurement"]
+    x.p["calendar"] = [dict(shadow=x.task["window"])]
+    plan = sealed(dict(request=x.p["request"]))
+    key, head, chain = map(digest, ("study", "head", "chain"))
+    state = dict(
+        head=head,
+        step="SHADOW_OUTCOME",
+        block=0,
+        context=x.ctx,
+        at_ns=5,
+        original_chain=chain,
+        pending=5000,
+    )
+    if change == "no_pending":
+        del state["pending"]
+    if change not in ("absent", "no_pending"):
+        token = dict(head=head, reviewer=x.p["reviewer"], study=key, chain=chain, at_ns=3999)
+        if change in ("head", "reviewer", "study", "chain"):
+            token[change] = digest("other")
+        token["at_ns"] = dict(boundary=4000, late=4001, before=4, future=20001, clock=True).get(
+            change, 3999
+        )
+        packet = x.d.wrap("witnesses", head, token, x.sign("reviewer"))
+        if change == "corrupt":
+            packet["body"]["value"]["at_ns"] = 3998
+        peer.publish(x.d.owner / "witnesses", head, packet)
+    context = deepcopy(x.ctx)
+    result = messung.study._transition(
+        None, key, x.p, plan, state, None, x.d, None, x.task["end_ns"], None
+    )
+    assert result == dict(failed="SHADOW_OUTCOME", reason="MISSED_SHADOW_OUTCOME")
+    assert state["step"] == "STOP" and state["context"] == context
+    assert "pending" not in state
+    assert state["interruption"] == dict(block=0, step="SHADOW_OUTCOME", receipt=expected)
