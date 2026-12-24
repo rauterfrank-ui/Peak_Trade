@@ -206,6 +206,8 @@ def setup_plan(folder, revision, expected, controller):
     item = dict(paper_only=True, path=str(folder))
     if b"entwicklungsbetrieb.poll(" in data["receiver_host.py"]:
         item["development"] = None
+    elif b"erhebung.poll(" in data["receiver_host.py"]:
+        item["collection"] = None
     else:
         require(
             {4, 5}.issubset(ctl.slot_binding(data["active-slots.json"], revision)), "STUDY_SLOTS"
@@ -326,7 +328,9 @@ def verify_inactive(folder, revision, expected, controller, destination):
     require(
         ctl.slot_binding(ctl.private(destination / "active-slots.json"), revision)
         == (
-            [1, 2]
+            [2]
+            if b"erhebung.poll(" in ctl.private(destination / "receiver_host.py")
+            else [1, 2]
             if b"entwicklungsbetrieb.poll(" in ctl.private(destination / "receiver_host.py")
             else [1, 2, 4, 5]
         ),

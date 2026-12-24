@@ -30,7 +30,7 @@ def study_wait_adapter(source, check):
     return source.replace(before, after)
 
 
-def build(source, target, root, module, *, paper_only=False, development=False):
+def build(source, target, root, module, *, paper_only=False, development=False, collection=False):
     data = module["payload"](source)
     sha = module["sha"]
     check = module["check"]
@@ -48,13 +48,14 @@ def build(source, target, root, module, *, paper_only=False, development=False):
         check(data[key].count(old.encode()) == 1, "REVISION_COUNT")
         data[key] = data[key].replace(old.encode(), revision.encode())
     check(not development or paper_only, "DEVELOPMENT_PAPER_ONLY")
+    check(not collection or (paper_only and not development), "COLLECTION_SCOPE")
     if paper_only:
         from scripts.ops.scheduled_test_slots_v1.journal import assignments
 
         data["receiver_host.py"] = study_wait_adapter(
             paper_adapter(data["receiver_host.py"], check), check
         )
-        if development:
+        if development or collection:
             data["receiver_host.py"] = (
                 data["receiver_host.py"]
                 .replace(
@@ -63,10 +64,18 @@ def build(source, target, root, module, *, paper_only=False, development=False):
                 )
                 .replace(b"receiver.study_wait(journal, REV, inputs)", b"time.sleep(60)")
             )
+            if collection:
+                data["receiver_host.py"] = data["receiver_host.py"].replace(
+                    b"entwicklungsbetrieb", b"erhebung"
+                )
+                check(data["receiver_host.py"].count(b"erhebung.poll(") == 1, "COLLECTION_ADAPTER")
             compile(data["receiver_host.py"], "receiver_host.py", "exec")
         data["active-slots.json"] = json.dumps(
             dict(
-                revision=revision, assignments=assignments([1, 2] if development else [1, 2, 4, 5])
+                revision=revision,
+                assignments=assignments(
+                    [2] if collection else [1, 2] if development else [1, 2, 4, 5]
+                ),
             ),
             sort_keys=True,
         ).encode()
@@ -99,6 +108,10 @@ def build(source, target, root, module, *, paper_only=False, development=False):
         if label == module["labels"][0]:
             args[5] = sha(data["receiver_host.py"])
             env = spec.setdefault("EnvironmentVariables", {})
+            if collection:
+                env["PEAK_TRADE_COLLECTION_ONLY"] = "1"
+            else:
+                env.pop("PEAK_TRADE_COLLECTION_ONLY", None)
             if development:
                 env["PEAK_TRADE_DEVELOPMENT_ONLY"] = "1"
             else:
@@ -140,6 +153,7 @@ if __name__ == "__main__":
 
     parser = argparse.ArgumentParser()
     parser.add_argument("paths", type=Path, nargs=3)
+    parser.add_argument("--collection-only", action="store_true")
     parser.add_argument("--development-only", action="store_true")
     parser.add_argument("--paper-only", action="store_true")
     args = parser.parse_args()
@@ -151,7 +165,8 @@ if __name__ == "__main__":
                 target,
                 root,
                 runpy.run_path(str(Path(__file__).with_name("steuerung.py"))),
-                paper_only=args.paper_only or args.development_only,
+                paper_only=args.paper_only or args.development_only or args.collection_only,
+                collection=args.collection_only,
                 development=args.development_only,
             ),
             indent=2,
