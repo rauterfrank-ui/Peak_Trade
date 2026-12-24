@@ -10,7 +10,7 @@ from .entwicklungsakte import check
 def validate(plan, cfg):
     """The generation in both the register proof and mandate commits the split before collection."""
     check(
-        set(plan)
+        set(plan) - {"planning"}
         == {
             "revision",
             "instance",
@@ -163,9 +163,12 @@ def rebuild(assignment, spec):
 
 def verify(payload, spec):
     assignment = payload["basis"]["approval"]
-    cfg = assignment["collection"]
+    return _verify_split(payload, spec, rebuild(assignment, spec))
+
+
+def _verify_split(payload, spec, result):
+    cfg = payload["basis"]["approval"]["collection"]
     plan = cfg["plan"]
-    result = rebuild(assignment, spec)
     check(
         result["sessions"] == [b["session"] for b in payload["originals"]]
         and result["reference"]
@@ -186,11 +189,16 @@ def verify(payload, spec):
 def comparison(payload, program, rule):
     """Return a proposal only. The independent study owner still has to admit and score it."""
     spec = payload["request"]["body"]
+    return _comparison(payload, program, rule, verify(payload, spec))
+
+
+def _comparison(payload, program, rule, result):
+    spec = payload["request"]["body"]
     plan = payload["basis"]["approval"]["collection"]["plan"]
-    result = verify(payload, spec)
     check(
         "learning" not in program
         and digest(rule) == program["rule"]
+        and ("planning" not in plan or plan["planning"]["rule"] == program["rule"])
         and encode(program["development"]["body"]["spec"]) == encode(spec)
         and program["train"] == payload["train"]
         and program["validation"] == payload["validation"]

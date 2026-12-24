@@ -35,18 +35,53 @@ def setup(tmp_path, monkeypatch, request):
     output = base / "out"
     output.mkdir(mode=0o700)
     pair = sessions.pair("TEST")
+    meta = dict(neural.pair.CONTRACT.to_dict(), symbol=pair["native"], quote_currency="USDT")
+    terms = dict(
+        instrument=meta["symbol"],
+        currency=meta["quote_currency"],
+        spec=digest(meta),
+        taker=neural.pair.COSTS["taker"],
+    )
+    criteria = dict(
+        contract=digest(terms),
+        instrument=terms["instrument"],
+        currency=terms["currency"],
+        risk_policy=digest("risk"),
+        regimes=["early"],
+        floor="0",
+        coverage="1",
+        stress_floor="0",
+        max_loss="1",
+        embargo_ns=NS,
+        design=dict(variants=2),
+        economics=dict(duration_ns=NS, min_span_ns=NS, candidate="1", delta="1"),
+    )
+    rule = dict(contract=digest(terms), revision=REV, fresh_ns=2 * NS)
+    sources = dict(metadata=meta, contract=terms, request=criteria, rule=rule)
     policy = dict(
         revision=REV,
         instance=digest("instance"),
         instrument=pair,
-        metadata=digest("spec"),
-        contract=digest("contract"),
-        policy=digest("policy"),
-        network_end_ns=9000 * NS,
-        train_start_ns=9100 * NS,
+        metadata=digest(meta),
+        contract=digest(terms),
+        policy=plan.research.policy_id(criteria),
+        planning=dict(
+            network_both=3,
+            network_loss=0,
+            network_skip=0,
+            reference_loss=0,
+            reference_skip=0,
+            delay_ns=300 * NS,
+            stable_until_ns=500000 * NS,
+            rule=digest(rule),
+        ),
+        network_end_ns=250000 * NS,
+        train_start_ns=260000 * NS,
         embargo_ns=NS,
         authority="NONE",
     )
+    if hasattr(request, "configure"):
+        request.configure(policy, sources)
     generation = digest(policy)
     active = lab.save("live-test", dict(status="ACTIVE", generation=generation))
     register = dict(
@@ -55,7 +90,7 @@ def setup(tmp_path, monkeypatch, request):
         purpose=purpose,
         revision=REV,
         start_ns=NS,
-        expires_ns=20000 * NS,
+        expires_ns=(500000 if purpose == "COLLECT" else 20000) * NS,
         active=active,
     )
     trusted = digest(register)
@@ -88,6 +123,7 @@ def setup(tmp_path, monkeypatch, request):
         permission=permission,
         action="enroll",
         checks=checks,
+        sources=sources,
     )
     body = dict(
         revision=REV,
@@ -96,7 +132,7 @@ def setup(tmp_path, monkeypatch, request):
         instruments=[pair],
         authority="NONE",
         start_ns=200 * NS,
-        end_ns=19000 * NS,
+        end_ns=450000 * NS,
         reserve_ns=NS,
         max_sessions=5,
         previous=None,
@@ -193,7 +229,7 @@ def test_failed_handoff(setup, fault):
     if fault == "late":
         s.lab.now[0] = 200
     if fault == "time":
-        s.lab.now[0] = 20001
+        s.lab.now[0] = 500001
     with pytest.raises((ValueError, FileNotFoundError)):
         s.collect()
     assert not (s.output / "Pruefeingang.json").exists()

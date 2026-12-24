@@ -667,3 +667,55 @@ am Journalkopf. Verschiedene Aufträge werden nicht zusammengelegt.
 
 Die [Offline-Tests](../../../tests/ops/test_offline_collection_chain_v1.py)
 verwenden synthetische Sitzungen und kurzlebige Testidentitäten.
+
+## D1 bis D4 · Vom Plan zur unabhängigen Wiederholung
+
+1. Für einen **neuen Vergleichsauftrag** im Kurier den Plan um `planning`
+   ergänzen. Unter `sources` stehen die vollständigen Körper `metadata`,
+   `contract`, `request` und `rule`. Die [Machbarkeitsprüfung](machbarkeit.py)
+   bindet diese an Plan, Revision und Instrument. `rule` in `planning` ist
+   der Digest der Regel. `stable_until_ns` bezeichnet das angenommene Ende
+   der unveränderten Revision. `delay_ns` ist der angesetzte Verzug.
+   `network_both` zählt angenommene Sitzungen mit beiden Richtungen (0 bis 3).
+   `network_loss` und `reference_loss` bezeichnen belastete Ausfälle,
+   `network_skip` und `reference_skip` übersprungene Termine. Der
+   Tageskalender kommt aus dem gebundenen Workflow. Vor der ersten
+   Auftragszeichnung müssen beide Fenster einschließlich Laufzeit,
+   Sperrabstand, Endreserve und kumulativem Restbudget reichen. Auch frühere
+   Termine im Zwischenraum können das Limit verbrauchen. Die Ausgabe trennt die reine
+   Sammelkapazität `collection_capacity` von `comparison_possible`. N5-Auswahl, Zustellung, messbare Richtungen
+   und unveränderte Revision sind später separat nachzuweisen.
+2. Die [Signierstelle](signierstelle.py) erhält je Nachricht Rolle,
+   Registerdigest, Pfad und Dateidigest der lokalen Entscheidung sowie einen
+   privaten Ablageordner. Die geerbten Unix-Streams `--courier` und
+   `--signer` sind getrennt. Für jede Folgezustellung die nächste lokale
+   Entscheidung bereitstellen. Mit `--next PATH DIGEST` weitere vorab
+   geprüfte Entscheidungen für denselben Stream in Reihenfolge anfügen.
+   Die Signierfunktion bekommt nur den zu
+   zeichnenden Körper im Kurierprotokoll. Kein Schlüssel gehört in die Akte.
+   Die Entscheidung bindet `role`, `register`, `approve`, `expires_ns`,
+   `authority` NONE und eigene Dateiverweise auf `status` und `materials`.
+   Die Stelle beschafft ihre Unterlagen unabhängig. In `files` stehen die
+   ursprünglichen Pfadnamen als Kennungen und die Originalbytes in Base64.
+   Belege, Zeichnungen, Journal und Vorentscheidungen richten sich nach dem
+   Schritt. Die Beispiele in den [Tests](../../../tests/ops/test_offline_delivery_v1.py)
+   zeigen den Aufbau. Antworten und Ablehnungen bleiben über Neustarts
+   gebunden. Ein beobachteter Entzug sperrt die Generation in dieser Ablage.
+3. Der Kurier schreibt vor dem Prüfeingang das [Prüfarchiv](pruefarchiv.py)
+   `Erhebung.json`. Dateidigest, inneren Archivdigest, Revision und
+   Registerdigest getrennt sichern. Für `comparison` den Eintrag `archive`
+   mit `file` (Dateiverweis), `anchor` (innerer Digest) und `register`
+   mitgeben. Die Ausgabe enthält zusätzlich Bestand, Lernübergabe, Entwurf,
+   Regel und Vergleich. Den neuen inneren Digest ebenfalls separat sichern.
+   Für die Kaltprüfung erwartet das Modul in dieser Reihenfolge Dateipfad,
+   inneren Digest, ursprünglichen Archivdigest, Revision, Registerdigest und
+   einen vorhandenen privaten Zielordner außerhalb des Betriebs. Nur eine
+   geprüfte Archivkopie wird geschrieben. Eingebettete Adressen werden
+   nicht wiederhergestellt. Die historische Prüfung erneuert keine Freigabe.
+   Archive enthalten private Belege und gehören außerhalb von Git.
+4. Der synthetische Test führt vom gezeichneten Auftrag über fünf simulierte
+   Sitzungen und die getrennte Modellberechnung bis zum Studienentwurf.
+   Eine offene Rückgabe stoppt, Gleichstand führt zur Neuplanung. Nur ein
+   Vorschlag erreicht den zweiten Kalender mit neuen Daten und Gruppen.
+   Die Beobachtungen für die Auswahl sind kontrollierte Testwerte. Das
+   Ergebnis belegt weder reale Erträge noch Studienzulassung oder Anwendung.

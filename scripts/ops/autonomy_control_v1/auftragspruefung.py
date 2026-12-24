@@ -31,6 +31,10 @@ def load(ref):
 
 def roles(ref, revision, purpose, *, generation=None, withdrawn=None):
     """The operator pins this register separately. Removing its active receipt withdraws it."""
+    return _check_roles(ref, revision, purpose, generation, withdrawn, load, time_ns())
+
+
+def _check_roles(ref, revision, purpose, generation, withdrawn, load, at):
     doc = load(ref)
     r = doc["register"]
     keys = r["keys"]
@@ -46,7 +50,7 @@ def roles(ref, revision, purpose, *, generation=None, withdrawn=None):
         and len({v.strip().casefold() for v in r["custodians"].values()}) == 3
         and stamp(r["start_ns"])
         and stamp(r["expires_ns"])
-        and r["start_ns"] <= time_ns() < r["expires_ns"],
+        and r["start_ns"] <= at < r["expires_ns"],
         "ROLES",
     )
     try:
@@ -320,7 +324,24 @@ def main():
             and encode(program["originals"]["paper"]) == encode(export["originals"]["paper"]),
             "EXPORT",
         )
-        result = trainingsplan.comparison(p, program, load(seed["rule"]))
+        rule = load(seed["rule"])
+        result = trainingsplan.comparison(p, program, rule)
+        if "planning" in p["basis"]["approval"]["collection"]["plan"]:
+            from . import pruefarchiv, erhebung
+
+            source = seed["archive"]
+            report = erhebung.report(rev, p["request"]["body"]["trained_ns"])
+            result = pruefarchiv.extend(
+                load(source["file"]),
+                source["anchor"],
+                rev,
+                source["register"],
+                report,
+                p,
+                program,
+                rule,
+                result,
+            )
         check(
             approved(seed["release"], rev, [1, 2], registry=ctl.directory, observe=False).audit()
             == audit,

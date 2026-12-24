@@ -405,6 +405,11 @@ def preflight(path, candidate):
     """Check predecessor, revocation and remaining capacity without accepting an order."""
     cfg = candidate.cfg
     state = balance(path, cfg["revision"])
+    return account(state, candidate)
+
+
+def account(state, candidate):
+    cfg = candidate.cfg
     check(cfg["generation"] not in state["revoked"], "WITHDRAWN")
     check(state["head"] == candidate.key or cfg["previous"] == state["head"], "PREDECESSOR")
     remaining = cfg["max_sessions"] - state["spent"]
