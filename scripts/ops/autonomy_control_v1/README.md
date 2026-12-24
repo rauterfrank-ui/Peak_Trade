@@ -514,3 +514,90 @@ Die Liste `outstanding` im Inventar benennt die noch separat zu belegenden Schri
 Jede Stufe ist eine eigene Prüfung. Vor einer tatsächlichen Freigabe müssen die
 zuständigen Stellen auch den Erprobungsnachweis, den Rechtestand und die Gültigkeit
 des Messauftrags zusammen beurteilen. Kein Aufruf installiert oder startet einen Dienst.
+
+## B1 · Neuronale Entscheidung im isolierten Paper-Vergleich
+
+[Rehearsal](../offline_neural_paper_v1.py) ist eine Offline-Schnittstelle. Sie
+verwendet die bestehende [Vergleichsprüfung](papiermodell.py) und braucht einen
+separat bestätigten Plan pro Sitzung. Sie hat keinen Anschluss an den Host oder
+eine Orderausgabe. Der bisherige V4-Versuch bleibt unverändert. Ein neu
+angepasstes Netz allein ist kein Sieger.
+
+1. Das freigegebene Programm muss zwei getrennte Datengrundlagen enthalten.
+   Die V4-Referenz kommt aus dem Entwicklungsexport. Für den Methodenvergleich
+   werden zusätzliche zulässige Slot-2-Originale außerhalb der reservierten
+   Fenster einschließlich Sperrfrist benötigt. Beide Bestände erneut aufbauen.
+   Zeitüberschneidungen, doppelte Läufe, abweichende Profile oder fehlende
+   Zielrichtungen beenden die Prüfung. Zu prüfen sind 60 Sekunden, Richtung
+   der Zielposition und Drehen abzüglich Schließen in Quotierungswährung.
+2. Der Betreiber übergibt eine private, beständige Prüfablage, die vorhandene
+   Prüfbrücke und einen versiegelten Plan mit unabhängig bestätigtem Digest.
+   Der Plan enthält scope OFFLINE_NEURAL_PAPER_V1, authority NONE, trial,
+   basis mit Marktphase, Auftrag und Schutzvorgaben, rule, quantities,
+   parents mit order, selection, load, shadow und prior, terms, previous
+   und minimum_delta. Für das erste Ergebnis bleibt previous leer. Die
+   Mindestdifferenz wird vorab in der Quotierungswährung vereinbart. Es gibt
+   keinen automatischen Grenzwert. Der Prüfauftrag muss genau das eingesetzte
+   Modell für diese Marktphase nach unabhängiger Replikation benennen.
+3. Vor jedem simulierten Fill erhält freeze nur den bis zum EXIT bekannten
+   Ausschnitt und dessen unabhängig festgelegte Kennung. Der Leser bindet
+   Eingangsmerkmal, Seite, Modellversion, Gewichte, Prognose, Schutzprüfung
+   und die gewählte Aktion. Nach einer Schließung bleibt der betreffende
+   Kandidat für den weiteren Verlauf flach. Keine nachgeholte Erstentscheidung.
+4. settle prüft die unabhängig gebundene vollständige Aufzeichnung gegen alle
+   früheren Ausschnitte. Derselbe Paper-Rechner führt für V4 und Netz jeweils
+   ein vollständiges Kandidatenkonto gegen die TURN-Kontrolle. Gebühren,
+   Finanzierung und Endbewertung bleiben in der Abrechnung. Fehlende Fills,
+   abgelehnte Handlungen und Lücken ergeben keine positive Abnahme.
+5. Die nächste getrennte Sitzung übernimmt die Kennung des Ergebnisses unter
+   previous. Bei Unterschreitung der vereinbarten Nettodifferenz liest sie
+   wieder V4. Sonst bleibt die bisherige Auswahl. Pro Versuch, Phase und
+   Vorgänger wird eine Nachfolge in derselben Ablage gebunden. Die Messung
+   fließt in die nächste Auswahl ein. Unabhängige Ergebnisse bleiben vom
+   Gewichtstraining ausgeschlossen. Eine erneute Modellwahl benötigt eine
+   neue, unabhängig bestätigte Grundlage.
+
+Die [Offline-Beispiele](../../../tests/ops/test_offline_neural_paper_v1.py)
+verwenden kontrollierte Marktpfade, Uhrzeiten und externe Berichtsdaten.
+Sie belegen keine Verbesserung an echten Märkten.
+
+## B2 · Lieferung und Kontrolle für Erhebung und Entwicklung
+
+[Exchange](rollenakte.py) verarbeitet jeweils einen Schritt. Der Aufrufer
+stellt drei getrennte private Postfächer, das außerhalb der Mappe bestätigte
+Register und eine aktuelle Prüfung der Berechtigung bereit. Jede Stelle
+kontrolliert ihre eigene Prüfung und Signatur. Der lokale Transport kann
+abgeglichene Kopien verwenden. Getrennte Ordner allein belegen keine
+unabhängige Verwahrung.
+
+- Registrierung mit registration. Pro Stelle sechs echte Einzelbelege
+  übergeben. mandate, producer und reviewer bestätigen ihren eigenen Teil.
+  Danach zeichnet die Kontrollstelle das gesamte Register gegen.
+- Der externe Dienst verarbeitet mit respond die Adresse einer Anfrage aus
+  seinem eigenen Postfach. approve prüft Aufgabe und Originale unabhängig.
+  Nur eine ausdrückliche Zustimmung ruft sign mit dem genauen Inhalt auf.
+  Die Antwort ist ein signierter Umschlag. Der Transport prüft die Signatur
+  und liest dieselben Bytes zurück. Bei fehlender Antwort bleibt der Schritt
+  offen. Nach einem Abbruch die gleiche Aufgabe erneut zustellen.
+- Für COLLECT liefert collection nach Prüfung von Instrument, Zeitraum und
+  Grenze den von Mandatsstelle und Kontrolle gezeichneten Auftrag. Der
+  Empfänger prüft Vorgänger, Verbrauch und Entzug über sein bestehendes Journal.
+- Für DEVELOP ein eigenes Register verwenden. step bekommt den jeweils
+  neu geprüften Aktenzugang und gegebenenfalls den unveränderten nächsten
+  Befehl. Die Mandatsstelle liefert OPEN, ORDER1, ORDER2 und EXPORT, der
+  Lieferant SIGNAL, SHADOW und PAPER. Beide SELECT-Einträge bleiben allein
+  dem Host vorbehalten. Die Kontrollstelle bestätigt jeden der neun Stände.
+  Nach Abschluss rekonstruiert der Leser den Export aus den bestätigten Kopien.
+- Ein beobachteter fehlender oder ungültiger Statusbeleg sperrt die zugehörige
+  Generation im beständigen Entwicklungsregister. Der Nachrichtendienst
+  blockiert auch die betreffende Statuskennung in seiner Prüfablage. Die
+  Wiederherstellung alter Dateien hebt die Sperre nicht auf. Bei endgültigem
+  Entzug eine neue Generation mit frischen Nachweisen bestätigen. Ein Ausfall
+  der externen Erreichbarkeit vor einer Statusprüfung ist kein beobachteter
+  Entzug. Die reine Dateiprüfung erteilt keine Freigabe und schreibt keinen
+  Empfängerstatus.
+
+Die [Rollenprüfungen](../../../tests/ops/test_rollenakte_v1.py) verwenden nur
+temporäre Identitäten. Die zwei Adapter installieren keine Dienste und
+erzeugen keine realen Signaturbefugnisse. Ein Betriebsplan bleibt gesondert
+zu genehmigen.

@@ -26,11 +26,12 @@ def manifest(release, revision, slots):
     return series
 
 
-def approved(release, revision, slots):
-    from . import auftragspruefung as orders
-
+def approved(release, revision, slots, *, registry=None, observe=True):
     series = manifest(release, revision, slots)
-    register = orders.roles(release["development"]["roles"], revision, "DEVELOP")
+    from .rollenakte import admitted
+
+    ref = release["development"]["roles"]
+    register = admitted(ref, revision, series.keys, registry=registry, observe=observe)
     check(
         series.cfg["keys"] == register["keys"]
         and series.cfg["expires_ns"] <= register["expires_ns"]
@@ -53,7 +54,9 @@ def current(rev):
     release = ctl.permitted(ctl.host_plan(rev), rev)
     data = ctl.deployed()
     check(b"entwicklungsbetrieb.poll(" in data["receiver_host.py"], "ADAPTER")
-    return approved(release, rev, ctl.slot_binding(data["active-slots.json"], rev))
+    return approved(
+        release, rev, ctl.slot_binding(data["active-slots.json"], rev), registry=ctl.directory
+    )
 
 
 def gate(series):
@@ -275,7 +278,7 @@ def main():
         series.advance(event, gate=lambda: gate(series))
     if args.operation == "confirm":
         gate(series)
-        series.confirm(json.loads(ctl.private(args.file)))
+        series.confirm(json.loads(ctl.private(args.file)), gate=lambda: gate(series))
     rows, head, confirmed = series.snapshot()
     print(
         json.dumps(

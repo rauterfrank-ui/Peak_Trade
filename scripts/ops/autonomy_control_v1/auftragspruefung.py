@@ -286,12 +286,16 @@ def main():
     else:
         from .entwicklungsbetrieb import approved
 
-        series = approved(seed["release"], rev, [1, 2])
+        series = approved(seed["release"], rev, [1, 2], registry=ctl.directory, observe=False)
         check(series.snapshot() == ({}, series.key, True), "STARTED")
         result = dict(
             series=series.key, audit=verify_command(series, load(seed["event"])), authority="NONE"
         )
-        check(approved(seed["release"], rev, [1, 2]).key == series.key, "CHANGED")
+        check(
+            approved(seed["release"], rev, [1, 2], registry=ctl.directory, observe=False).key
+            == series.key,
+            "CHANGED",
+        )
     check(load(ref) == seed, "CHANGED")
     print(encode(result).decode())
 

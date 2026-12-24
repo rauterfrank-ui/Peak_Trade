@@ -60,7 +60,7 @@ def enrollment(journal, revision):
         )
         from .entwicklungsbetrieb import approved
 
-        return approved(release, revision, selected)
+        return approved(release, revision, selected, registry=ctl.directory)
     if "study" not in release:
         return None
     require({4, 5}.issubset(selected), "STUDY_SLOTS")
