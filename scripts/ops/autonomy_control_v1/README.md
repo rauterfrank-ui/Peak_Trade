@@ -6,7 +6,7 @@ Bei einer Inbetriebnahme bleiben der bestehende Betriebsvertrag, die lokalen Fre
 
 ## Paket und Steuerung
 
-* Die Option `--paper-only` des Paketbauers verankert die Auswahl 1, 2, 4 und 5 im Paket und die Pflicht zur erneuten Freigabeprüfung in der Umgebung des Empfängers. Der Paketbau verlangt einen sauberen, zugelassenen Hauptstand und ein geprüftes Vorgängerpaket. Er liefert einen Paketfingerabdruck und den Fingerabdruck der zu ersetzenden Dateien. Das Paket enthält weiterhin die Vorlagen für alle Rollen.
+* Die Option `--paper-only` des Paketbauers verankert die Auswahl 1, 2, 4 und 5 im Paket und die Pflicht zur erneuten Freigabeprüfung in der Umgebung des Empfängers. Der Paketbau verlangt einen sauberen, zugelassenen Hauptstand und ein geprüftes Vorgängerpaket. Er liefert einen Paketfingerabdruck und den Fingerabdruck der zu ersetzenden Dateien. Der Testnet-Eintrag ist in neuen Paper-Paketen ein deaktivierter Platzhalter ohne Zeitplan.
 * Das Release im bestehenden lokalen Plan bindet `path`, `digest` und `from` an Paketpfad, Fingerabdruck und Vorgänger. Für diese Betriebsart muss `paper_only` wahr sein. Das neue und ein bereits laufendes bisheriges Paket müssen beim Wechsel überprüfbar sein. Bei unvollständiger Altinstallation ist zuerst eine separat freigegebene Einrichtung nötig. Die betriebliche Kontrolle lädt keine administrativ entladenen Dienste als Reparatur.
 * Die Funktion `aufsicht.templates` liefert zwei Plist-Vorlagen für einen getrennten, stabilen Checkout. Steuerung und Aufsicht sind eigenständige Minutentakte. Die Lieferkontrolle bleibt ein Intervallauftrag. Zwischen zwei Prüfungen darf ihre PID fehlen. Ein Lauf über 255 Sekunden oder ein Resultat älter als 555 Sekunden verhindert eine gesunde Bewertung. Die unabhängige Aufsicht meldet nach 180 Sekunden ohne richtigen Controllerstand oder bei anderer Bootkennung eine Störung.
 * Meldungen werden mit fortlaufender Nummer in `notifications.json` vorgemerkt. Der lokale Empfänger bestätigt den Inhalt in `operator-inbox` durch Wiederlesen. Ein verlorener Empfangsbeleg führt zur Wiederholung derselben Meldung. Die Fremdzustellung ist eine eigene Betriebseinrichtung.
@@ -174,7 +174,7 @@ Nach einem Abschluss ist entweder ein vollständig signierter Entwurf in `drafts
 
 ### Ersteinrichtung und Diagnose
 
-Der Einstieg `./scripts/pt -B -m scripts.ops.autonomy_control_v1.betrieb` erwartet Paketpfad, Revision, Paketdigest und den stabilen Steuerungscheckout. Er vergleicht den gebundenen Stand und die Zielpfade. Mit `--stage` kann er einen getrennten, inaktiven Dateisatz einschließlich beider Aufsichtsvorlagen erzeugen und zurücklesen. Im vollständigen Paketsatz ist die Testnet-Vorlage enthalten. Die aktive Paper-Rollenliste schließt Testnet aus. Eine pauschale Installation aller Vorlagen ist unzulässig. Das Werkzeug schreibt keine Betriebsfreigabe, installiert keine Dienste und verändert keine Pause.
+Der Einstieg `./scripts/pt -B -m scripts.ops.autonomy_control_v1.betrieb` erwartet Paketpfad, Revision, Paketdigest und den stabilen Steuerungscheckout. Er vergleicht den gebundenen Stand und die Zielpfade. Mit `--stage` kann er einen getrennten, inaktiven Dateisatz einschließlich beider Aufsichtsvorlagen erzeugen und zurücklesen. Der Dateisatz enthält den deaktivierten Testnet-Platzhalter. Die aktive Paper-Rollenliste schließt Testnet aus. Eine pauschale Installation aller Vorlagen ist unzulässig. Das Werkzeug schreibt keine Betriebsfreigabe, installiert keine Dienste und verändert keine Pause.
 
 Der allgemeine Abbruchstatus des Paper-Beobachters bleibt erhalten. Das zusätzliche Feld `diagnosis` sichert den eingegrenzten Fehlercode, die betroffene Phase und Komponente, den Vorgängerkopf, die Zeit und die vorgesehene Gegenprüfung. Es wird in der Folgediagnose berücksichtigt. Ein abgebrochener Versuch bleibt eine Lücke, ein auswertbarer Verlust bleibt ein wirtschaftliches Ergebnis.
 
@@ -271,7 +271,7 @@ voraus. Der Befehl lädt keine Dienste. Die Prozessliste ist gesondert zu prüfe
 
 Der [reguläre Terminplan](../../../docs/ops/runbooks/SCHEDULED_TEST_SLOTS_V1.md)
 kennt alle fünf Slots. Die Studienkonfiguration wählt 1, 2, 4 und 5. Die Forschungsuhr
-bedient davon nur 4 und 5. Die Vorlage für Slot 3 bleibt im vollständigen Paket.
+bedient davon nur 4 und 5. Der Eintrag für Slot 3 ist deaktiviert und enthält keinen Testnet-Aufruf.
 Der [technische Weg C](../../../docs/ops/runbooks/SLOT3_TESTNET_DIAGNOSTICS_V1.md)
 hat einen eigenen Zeitplan. Seine [Prüffragen für A](../../../docs/ops/runbooks/SCHEDULED_LEARNING_RESEARCH_V1.md)
 sind von der [getrennten Aufnahme zulässiger Testarchive](../../../docs/ops/specs/OPERATING_MODE_LEARNING_BOUNDARIES_V1.md)
@@ -454,3 +454,63 @@ den alten Prozess beenden und den Digest der letzten Bindung als `previous`
 veralteter Prozess kann seine alte Bindung danach nicht zurückschreiben.
 Die Freigabe und die zugrunde liegenden Mandate, Kontrollpunkte und
 Deckungsnachweise bleiben bei ihren unabhängigen Ausstellern.
+
+### Praktische Abnahme vorbereiten
+
+[vorbereitung](vorbereitung.py) vergleicht vor und nach jedem Schritt den aktuellen
+Hauptstand, den eigenen sauberen Checkout, das Paper-Paket, die getrennte Steuerung,
+das unveränderte Staging und die Pausen. Geladene Aufträge, eine installierte Slotdatei
+oder eine Aktivierung sperren diese Erstvorbereitung. Alte Pakete können als Vorgänger
+geprüft werden. Für ein neues Paper-Staging muss der Slot-3-Eintrag exakt dem
+deaktivierten Platzhalter entsprechen. Bei einem Versionswechsel alles neu binden.
+
+```sh
+./scripts/pt -B -m scripts.ops.autonomy_control_v1.vorbereitung inventory "$PACKAGE" "$REV" "$DIGEST" "$CONTROL" "$STAGE"
+```
+
+Der Befehl gibt ein versiegeltes JSON auf der Standardausgabe aus. Ein Sperrgrund in
+`reasons` ergibt Exitcode 2. Ungültige Eingaben brechen die Prüfung ab.
+Ein erfolgreicher Aufruf vergibt keine Rechte und schreibt keine Reservierung.
+Die Liste `outstanding` im Inventar benennt die noch separat zu belegenden Schritte.
+
+* **inventory** liest die regulären Entwicklungsberichte für Slot 1 und 2.
+  Eine gemeinsame Laufnummer reicht für die Paarung nicht aus.
+* **draft** verlangt außerdem `--request` und `--sha256` für die private JSON-Datei
+  und den SHA-256 ihrer Bytes. Sie enthält `revision`, `package` (Digest), `owner`,
+  `inbox`, die öffentlichen `keys`, `roster`, `limits`, `draft`, `thresholds` und
+  `max_blocks`. Als Entwurf dient das anfängliche V4-Programm vor Signatur ohne
+  die späteren Felder `originals.timing` und `originals.finish_ns`.
+  [messauftrag](messauftrag.py) prüft Freeze, Kontrakt, Modell, getrennte Zeitfenster,
+  Training für LONG und SHORT und die wirtschaftliche Vorprüfung des Entwurfs.
+  Mindestwerte für Fenster, Entscheidungen, Paare und die drei Quoten in Millionsteln
+  entsprechen den sechs Werten aus [eignung](eignung.py).
+  `limits` bindet `minimum_bytes`, `shadow_bytes`, `session_extra_bytes`, `packet_bytes`,
+  `timeout` in Sekunden sowie `guard_ns` und `from_ns` in Nanosekunden.
+* **review** prüft zusätzlich unter `--evidence` die Antworten zu den 13 ausgegebenen
+  Rollenaufträgen. [rollenplan](rollenplan.py) erwartet pro Rolle die fünf Digestverweise
+  `operator`, `principal`, `service`, `revocation`, `home` in `roster`.
+  Unter `roles` liegt je Rolle ein Ordner mit signierter `receipt.json` sowie je
+  Prüfschritt gleichnamige Dateien mit den Endungen `.json` und `.evidence`.
+  Die Signatur bindet die Ereignisse und über deren SHA-256 die Originaldateien.
+  Die tatsächlichen Rechte und den Inhalt der Belege muss eine unabhängige Stelle prüfen.
+* **trial** verwendet nur die fünf gemeinsamen Argumente und zusätzlich
+  `--manifest` und `--manifest-sha256` einer separat genehmigten, abgeschlossenen
+  Erprobung. Das Journal und die Lieferbelege werden neu gelesen. Eine bestätigte
+  Shadow-Lieferung am primären Horizont zählt hier ausschließlich für die Erprobung.
+  Die Eignung des ganzen Versuchs und die externe Abnahme bleiben eigene Aussagen.
+* **loads** liest zu den Entwurfsargumenten unter `--evidence` die Datei
+  `refs.json` mit beiden signierten Messreferenzen sowie die getrennten Originalarchive
+  `cold` und `concurrent`. Der unabhängige Benchmark verwendet [lastprobe](lastprobe.py)
+  mit den tatsächlichen Ereigniszeiten und den bestehenden signierten Eingangskanal.
+  Beide Versuche dauern je 7.200 Sekunden zuzüglich Vor- und Nachlauf. Nur nach
+  eigener Genehmigung messen. Die Prüfung erzeugt weder Messungen noch Signaturen.
+* **final** verbindet Entwurf, Rollenbelege und Archive mit dem zusätzlich per
+  Manifest und Dateidigest gebundenen, signierten Erstprogramm. Die Lastreferenzen
+  stammen dabei direkt aus dessen Messung. Die Platzprognose berücksichtigt vorhandene
+  Reservierungen und einen möglichen Folgeauftrag bei gleichen Kosten pro Block.
+  Vor einem Folgeauftrag ist die konkrete Prüfung erneut nötig. Nur bei leerer
+  Sperrliste werden zehn Vorschläge für Rollenbindungen ausgegeben.
+
+Jede Stufe ist eine eigene Prüfung. Vor einer tatsächlichen Freigabe müssen die
+zuständigen Stellen auch den Erprobungsnachweis, den Rechtestand und die Gültigkeit
+des Messauftrags zusammen beurteilen. Kein Aufruf installiert oder startet einen Dienst.

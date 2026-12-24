@@ -187,6 +187,8 @@ class Prospective(MeasurementInputs, frame.Regular):
         advance(d.T4 - 6)
         self.c = studien.enrollment(q, rev)
         assert self.c.cfg == self.cfg
+        if hasattr(self, "partners") and self.cfg.get("followups"):
+            _rehearse(self, self.c)
         self.c.admit_new()
         assert not deckung.inspect(self.c, (d.T4 - 6) * NS)
 
@@ -436,6 +438,13 @@ class Prospective(MeasurementInputs, frame.Regular):
         assert packet["body"]["gaps"][0]["reason"] == "MISSED_REGISTER"
         again = studien.Campaign(self.cfg, self.queue.root)
         assert again.progress()["acceptance"] == packet
+        if hasattr(self, "partners"):
+            from scripts.ops.autonomy_control_v1 import messauftrag
+
+            probe = messauftrag.trial(again)
+            assert probe["acceptance"] == packet["sha256"]
+            assert not probe["reasons"] and probe["evidence"][0]["block"] == 0
+            assert probe["external_acceptance"] == "UNVERIFIED"
         import subprocess
 
         payload = dict(d.workers.request(self), deliveries=proof["deliveries"])
@@ -1659,3 +1668,73 @@ def test_prospective_pair_through_host_arrivals(tmp_path, monkeypatch, poll, loc
         ("basis", 5),
         ("phase", None),
     ]
+
+
+def _rehearse(s, c):
+    """Replay the pre-mandate handoff before the fixture admits or reserves a study."""
+    from scripts.ops.autonomy_control_v1 import vorbereitung as v, rollenplan, messauftrag
+    from src.ops.filegate_recovery_authority_v1 import _signed
+    from src.experiments.double_play_comparison_lock_v1 import encode
+    from unittest.mock import patch
+
+    root = c.directory.receiver.parent
+    unused = root / "unregistered"
+    unused.mkdir(mode=0o700)
+    c = studien.Campaign(dict(c.cfg, root=str(unused)), c.directory.receiver)
+    q = s.qualification
+    o = c.p["originals"]
+    roster = {
+        r: {k: digest([r, k]) for k in ("operator", "principal", "service", "home", "revocation")}
+        for r in rollenplan.NAMES
+    }
+    limits = dict(
+        minimum_bytes=q["minimum_bytes"],
+        shadow_bytes=o["shadow_bytes"],
+        session_extra_bytes=q["session_extra_bytes"],
+        guard_ns=o["timing"]["guard_ns"],
+        from_ns=1,
+        timeout=15,
+        packet_bytes=o["packet_bytes"],
+    )
+    request = dict(
+        revision=c.cfg["revision"],
+        package=digest("inactive"),
+        owner=c.cfg["owner"],
+        inbox=c.cfg["inbox"],
+        keys=c.cfg["keys"],
+        max_blocks=c.cfg["max_blocks"],
+        roster=roster,
+        draft=v.frozen(c.p),
+        limits=limits,
+        thresholds={
+            k: q[k]
+            for k in (
+                "minimum_windows",
+                "minimum_pairs",
+                "minimum_decisions",
+                "reached_ppm",
+                "delivery_ppm",
+                "yield_ppm",
+            )
+        },
+    )
+    now = messung.m.registration.time_ns()
+    with patch.object(messauftrag, "source", lambda: s.source):
+        prepared, _ = v.prepare(request, c.directory.receiver, 1)
+        assert prepared["reasons"] == ["SIDE_HISTORY"]
+        assert prepared["development"]["needs"]["total"] == 123
+        for mode in ("cold", "concurrent"):
+            (root / ("archive-" + mode)).rename(root / mode)
+        try:
+            result = v.audit(request, c, prepared, root, now)
+            assert result["reasons"] == ["SIDE_HISTORY"] and "bindings" not in result
+            assert result["child_lower_bound"] == 123 and result["min_reached"] == 1
+            assert len(prepared["roles"]) == 13 and result["loads"]["archives"] == q["archives"]
+            assert not (c.root / "study-v1.sqlite").exists()
+            assert not (Path(c.cfg["operations"]["budget"]) / "allocations.json").exists()
+            with pytest.raises(ValueError, match="PLAN_CHANGED"):
+                v.audit(dict(request, max_blocks=100), c, prepared, root, now)
+            assert len(rollenplan.peers(c, now + NS)) == 10
+        finally:
+            for mode in ("cold", "concurrent"):
+                (root / mode).rename(root / ("archive-" + mode))

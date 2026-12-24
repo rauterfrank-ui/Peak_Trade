@@ -153,6 +153,13 @@ def agent_role(label, args, revision, folder):
         )
 
 
+def disabled_demo():
+    """Keep the seven-file comparison complete without shipping an executable demo job."""
+    return plistlib.dumps(
+        dict(Label=labels[3], Disabled=True, RunAtLoad=False, ProgramArguments=["/usr/bin/false"])
+    )
+
+
 def validate(folder, revision, expected):
     data = payload(folder)
     check(fingerprint(data) == expected, "RELEASE_DIGEST")
@@ -165,6 +172,16 @@ def validate(folder, revision, expected):
         "CHECKOUT",
     )
     for l in labels:
+        if l == labels[3] and data[l + ".plist"] == disabled_demo():
+            check(
+                3 not in slot_binding(data["active-slots.json"], revision)
+                and plistlib.loads(data[labels[0] + ".plist"])["EnvironmentVariables"].get(
+                    "PEAK_TRADE_PAPER_ONLY"
+                )
+                == "1",
+                "PAPER_SCOPE",
+            )
+            continue
         a = plistlib.loads(data[l + ".plist"])
         args = a["ProgramArguments"]
         check(

@@ -73,6 +73,11 @@ def build(source, target, root, module, *, paper_only=False):
     data["testnet-v2.json"] = json.dumps(template, sort_keys=True, indent=2).encode()
     for label in module["labels"]:
         key = label + ".plist"
+        if label == module["labels"][3]:
+            if paper_only:
+                data[key] = module["disabled_demo"]()
+                continue
+            check(data[key] != module["disabled_demo"](), "PAPER_ONLY_PREDECESSOR")
         spec = plistlib.loads(data[key])
         args = spec["ProgramArguments"]
         spec["WorkingDirectory"] = str(root)
