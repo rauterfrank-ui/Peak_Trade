@@ -29,7 +29,7 @@ def load(ref):
     return body
 
 
-def roles(ref, revision, purpose):
+def roles(ref, revision, purpose, *, generation=None, withdrawn=None):
     """The operator pins this register separately. Removing its active receipt withdraws it."""
     doc = load(ref)
     r = doc["register"]
@@ -49,13 +49,19 @@ def roles(ref, revision, purpose):
         and r["start_ns"] <= time_ns() < r["expires_ns"],
         "ROLES",
     )
-    active = load(r["active"])
-    check(
-        set(active) == {"status", "generation"}
-        and active["status"] == "ACTIVE"
-        and pin(active["generation"]),
-        "WITHDRAWN",
-    )
+    try:
+        active = load(r["active"])
+        check(
+            set(active) == {"status", "generation"}
+            and active["status"] == "ACTIVE"
+            and pin(active["generation"])
+            and (generation is None or generation == active["generation"]),
+            "WITHDRAWN",
+        )
+    except (OSError, ValueError, TypeError, KeyError):
+        if withdrawn is not None:
+            withdrawn()
+        raise
     evidence = set()
     for name, key in keys.items():
         b = _verify(doc["proofs"][name], key)
@@ -85,7 +91,13 @@ def roles(ref, revision, purpose):
         == dict(register=digest(r), proofs=digest(doc["proofs"])),
         "COUNTERSIGN",
     )
-    check(load(r["active"]) == active and load(ref) == doc, "WITHDRAWN")
+    try:
+        check(load(r["active"]) == active, "WITHDRAWN")
+    except (OSError, ValueError, TypeError, KeyError):
+        if withdrawn is not None:
+            withdrawn()
+        raise
+    check(load(ref) == doc, "WITHDRAWN")
     return r
 
 

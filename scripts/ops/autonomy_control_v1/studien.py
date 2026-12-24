@@ -53,7 +53,7 @@ def enrollment(journal, revision):
         from . import erhebung
 
         require(mandatory, "COLLECTION_HOST")
-        return erhebung.manifest(release, revision, selected)
+        return erhebung.authorized(plan, revision, selected, journal)
     if development:
         require(
             os.environ.get("PEAK_TRADE_DEVELOPMENT_ONLY") == "1" and mandatory, "DEVELOPMENT_HOST"
@@ -607,10 +607,9 @@ def reserve(db, run, record, selected):
         binding TEXT NOT NULL, UNIQUE(study,block,slot))""")
     if record.get("signal") == "collection_v1":
         require(record["block"] == run.id and run.attempt == 1, "COLLECTION_RUN")
-        count = db.execute(
-            "SELECT COUNT(*) FROM study_slots_v1 WHERE study=?", (record["study"],)
-        ).fetchone()[0]
-        if count >= record["limit"]:
+        from . import erhebungsjournal as ledger
+
+        if not ledger.reserve(db, run, record):
             return False
     params = (record["study"], record["block"], record["slot"])
     existing = db.execute(
