@@ -77,6 +77,14 @@ def test_scoped_delivery(runtime_case, monkeypatch, tmp_path, interrupt):
     )
     assert before == hashes(root) and sealed == hashes(home)
     data = archive.read(staged)
+    from scripts.ops.offline_learning_returns_v1 import technical_observation
+
+    observation = technical_observation(data, REV, trusted=review.digest(data))
+    assert observation["technical_questions"] == row["technical_questions"]
+    assert observation["source"] == row["source"]
+    assert all(observation["technical_references"].values())
+    with pytest.raises(ValueError, match="C_SNAPSHOT"):
+        technical_observation(data, REV, trusted="0" * 64)
     data["gaps"] = ["INCOMPLETE"]
     assert review._audit(data, REV)["status"] == "OPEN_EVIDENCE"
     data["gaps"] = []
