@@ -2489,7 +2489,7 @@
     {
       "path": "scripts/ops/autonomy_control_v1/betrieb.py",
       "before_sha256": null,
-      "sha256": "9e4e8e90b7244da32ac0d4894a31063bfa0cd1ad36ced10bdeb04c5a38c43401"
+      "sha256": "5e50353f866cdf4bee560aebafc1b0a80dbd0decd0a9afac3a6f8e35e491b3ad"
     },
     {
       "path": "scripts/ops/autonomy_control_v1/deckung.py",
@@ -2505,6 +2505,21 @@
       "path": "scripts/ops/autonomy_control_v1/empfang.py",
       "before_sha256": null,
       "sha256": "cdebf1ccb77e27438c83e9dd557516c3b42b0b405142dc587c65f6f4a252ad2c"
+    },
+    {
+      "path": "scripts/ops/autonomy_control_v1/entwicklung.py",
+      "before_sha256": null,
+      "sha256": "7c19c3f45566e350b665d71642cd142573418334c14901e414327866687e76d9"
+    },
+    {
+      "path": "scripts/ops/autonomy_control_v1/entwicklungsakte.py",
+      "before_sha256": null,
+      "sha256": "36a15a7044eacac2107a65e9f183d5da8d5f383d772899301675ec60878a598c"
+    },
+    {
+      "path": "scripts/ops/autonomy_control_v1/entwicklungsbetrieb.py",
+      "before_sha256": null,
+      "sha256": "9f9348f6f2feb9168e53df76920a899bd278cc6d165de456a65754542294e261"
     },
     {
       "path": "scripts/ops/autonomy_control_v1/folge.py",
@@ -2554,7 +2569,7 @@
     {
       "path": "scripts/ops/autonomy_control_v1/paket.py",
       "before_sha256": null,
-      "sha256": "8244e8e5a54d30d06a1f3b32bd2fd4159926fabebeb5ea0c2d834f01cbcfd7d9"
+      "sha256": "6f2d3296f4eba12a7eb987b11587dd6f61744beaa9bcd55eae8f576c055c4cd7"
     },
     {
       "path": "scripts/ops/autonomy_control_v1/papiermodell.py",
@@ -2589,12 +2604,12 @@
     {
       "path": "scripts/ops/autonomy_control_v1/steuerung.py",
       "before_sha256": null,
-      "sha256": "f4f13a469275560596ff7ad3342281ec6c910a2c6dbc354eda22aeb2b82f18ab"
+      "sha256": "3f443b9d5eb1425a9bea3233bbf08979db161b3156d08a0af3377b654092a927"
     },
     {
       "path": "scripts/ops/autonomy_control_v1/studien.py",
       "before_sha256": null,
-      "sha256": "154afcc1b0e6426826a8a591d8e4dbba2118c085df05644999d90a5c7139413f"
+      "sha256": "938dfa4090cc8f0b74bc4f84000961004db69b3a9e7b0b0cde61a6f23f87066f"
     },
     {
       "path": "scripts/ops/autonomy_control_v1/termine.py",
@@ -9507,6 +9522,11 @@
       "sha256": "eb918c19631ccd6d38c2e82ae895d12dcd358618b454bc472ea6b9c0df23b511"
     },
     {
+      "path": "tests/ops/test_development_series_v1.py",
+      "before_sha256": null,
+      "sha256": "3a3bdb9518c281b8a31a3e28e52be3573c1931ae8cc32896253800682328de30"
+    },
+    {
       "path": "tests/ops/test_direct_double_play_reversal_v1.py",
       "before_sha256": null,
       "sha256": "71d798b49d7d22b4f7a0a179827c12ede8e0672b1f460f275d0867ac51be5c11"
@@ -9644,7 +9664,7 @@
     {
       "path": "tests/ops/test_double_play_independent_study_v1.py",
       "before_sha256": null,
-      "sha256": "418ff5aab28d8a7f4651e94cb6ea827a26f7d0603f843bdbb575f672a331dfc7"
+      "sha256": "16a106a662a070bebcba6fe96f88c8574d262f489893d101fa33bbdbd0689300"
     },
     {
       "path": "tests/ops/test_double_play_individual_economics_v1.py",
@@ -9709,7 +9729,7 @@
     {
       "path": "tests/ops/test_double_play_paper_pair_v1.py",
       "before_sha256": null,
-      "sha256": "d4409c5cd7ea0e85417eaef24ac95f222a1fc11db9d49a3f40f72f6364e8c425"
+      "sha256": "2db06a278d1522205b6d35bedae403fbc31ea298bf8b54067b9b4fc1ab5d8894"
     },
     {
       "path": "tests/ops/test_double_play_path_efficiency_v1.py",

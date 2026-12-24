@@ -809,6 +809,13 @@ class Launch:
         if labels[0] + ".plist" in data:
             env = plistlib.loads(data[labels[0] + ".plist"]).get("EnvironmentVariables", {})
             check(env.get("PEAK_TRADE_PAPER_ONLY") == ("1" if paper else None), "PAPER_SCOPE")
+            dev = b"entwicklungsbetrieb.poll(" in data.get("receiver_host.py", b"")
+            check(
+                env.get("PEAK_TRADE_DEVELOPMENT_ONLY") == ("1" if dev else None)
+                and dev == ("development" in item)
+                and (not dev or (paper and slots == [1, 2] and "study" not in item)),
+                "DEVELOPMENT_SCOPE",
+            )
         self.active = labels[:3] + labels[4:] if paper else labels
         self.monitor = Path(item["path"])
         self.release = item

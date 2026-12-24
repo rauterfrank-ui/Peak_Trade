@@ -30,7 +30,7 @@ def study_wait_adapter(source, check):
     return source.replace(before, after)
 
 
-def build(source, target, root, module, *, paper_only=False):
+def build(source, target, root, module, *, paper_only=False, development=False):
     data = module["payload"](source)
     sha = module["sha"]
     check = module["check"]
@@ -47,14 +47,28 @@ def build(source, target, root, module, *, paper_only=False):
     for key in ("active-slots.json", "testnet-v2.json", "receiver_host.py", "lieferkontrolle.py"):
         check(data[key].count(old.encode()) == 1, "REVISION_COUNT")
         data[key] = data[key].replace(old.encode(), revision.encode())
+    check(not development or paper_only, "DEVELOPMENT_PAPER_ONLY")
     if paper_only:
         from scripts.ops.scheduled_test_slots_v1.journal import assignments
 
         data["receiver_host.py"] = study_wait_adapter(
             paper_adapter(data["receiver_host.py"], check), check
         )
+        if development:
+            data["receiver_host.py"] = (
+                data["receiver_host.py"]
+                .replace(
+                    b"return receiver.poll(journal, REV, workers=inputs)",
+                    b"from scripts.ops.autonomy_control_v1 import entwicklungsbetrieb\n    return entwicklungsbetrieb.poll(journal, REV, inputs)",
+                )
+                .replace(b"receiver.study_wait(journal, REV, inputs)", b"time.sleep(60)")
+            )
+            compile(data["receiver_host.py"], "receiver_host.py", "exec")
         data["active-slots.json"] = json.dumps(
-            dict(revision=revision, assignments=assignments([1, 2, 4, 5])), sort_keys=True
+            dict(
+                revision=revision, assignments=assignments([1, 2] if development else [1, 2, 4, 5])
+            ),
+            sort_keys=True,
         ).encode()
     # Ship the monitor from the same checkout as the verified release.
     monitor = root / "scripts/ops/autonomy_control_v1/lieferkontrolle.py"
@@ -85,6 +99,10 @@ def build(source, target, root, module, *, paper_only=False):
         if label == module["labels"][0]:
             args[5] = sha(data["receiver_host.py"])
             env = spec.setdefault("EnvironmentVariables", {})
+            if development:
+                env["PEAK_TRADE_DEVELOPMENT_ONLY"] = "1"
+            else:
+                env.pop("PEAK_TRADE_DEVELOPMENT_ONLY", None)
             if paper_only:
                 env["PEAK_TRADE_PAPER_ONLY"] = "1"
             else:
@@ -122,6 +140,7 @@ if __name__ == "__main__":
 
     parser = argparse.ArgumentParser()
     parser.add_argument("paths", type=Path, nargs=3)
+    parser.add_argument("--development-only", action="store_true")
     parser.add_argument("--paper-only", action="store_true")
     args = parser.parse_args()
     source, target, root = args.paths
@@ -132,7 +151,8 @@ if __name__ == "__main__":
                 target,
                 root,
                 runpy.run_path(str(Path(__file__).with_name("steuerung.py"))),
-                paper_only=args.paper_only,
+                paper_only=args.paper_only or args.development_only,
+                development=args.development_only,
             ),
             indent=2,
         )

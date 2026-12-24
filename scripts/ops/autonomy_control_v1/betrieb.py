@@ -203,8 +203,14 @@ def setup_plan(folder, revision, expected, controller):
     data = ctl.validate(folder, revision, expected)
     require(data[ctl.labels[3] + ".plist"] == ctl.disabled_demo(), "STUDY_DEMO_TEMPLATE")
     mgr = ctl.Launch()
-    mgr.configure(dict(paper_only=True, path=str(folder)), data, revision)
-    require({4, 5}.issubset(ctl.slot_binding(data["active-slots.json"], revision)), "STUDY_SLOTS")
+    item = dict(paper_only=True, path=str(folder))
+    if b"entwicklungsbetrieb.poll(" in data["receiver_host.py"]:
+        item["development"] = None
+    else:
+        require(
+            {4, 5}.issubset(ctl.slot_binding(data["active-slots.json"], revision)), "STUDY_SLOTS"
+        )
+    mgr.configure(item, data, revision)
     require(
         ctl.command("git", "rev-parse", "HEAD", cwd=controller) == revision
         and not ctl.command("git", "status", "--porcelain", cwd=controller),
@@ -318,7 +324,12 @@ def verify_inactive(folder, revision, expected, controller, destination):
         path = destination / Path(row["path"]).name
         require(ctl.sha(ctl.private(path)) == row["expected"], "SETUP_READBACK")
     require(
-        ctl.slot_binding(ctl.private(destination / "active-slots.json"), revision) == [1, 2, 4, 5],
+        ctl.slot_binding(ctl.private(destination / "active-slots.json"), revision)
+        == (
+            [1, 2]
+            if b"entwicklungsbetrieb.poll(" in ctl.private(destination / "receiver_host.py")
+            else [1, 2, 4, 5]
+        ),
         "PAPER_PLAN",
     )
     require(stopped() and ctl.head() == revision, "SETUP_STALE")
