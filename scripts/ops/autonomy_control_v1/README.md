@@ -601,3 +601,69 @@ Die [Rollenprüfungen](../../../tests/ops/test_rollenakte_v1.py) verwenden nur
 temporäre Identitäten. Die zwei Adapter installieren keine Dienste und
 erzeugen keine realen Signaturbefugnisse. Ein Betriebsplan bleibt gesondert
 zu genehmigen.
+
+## C1 · Getrennte Freigaben offline zustellen
+
+Der [Rollendienst](rollendienst.py) bearbeitet je Aufruf genau eine Aktion.
+Er installiert und startet keine Dienste. Für eine Probe ausschließlich private,
+getrennte Prüfablagen außerhalb der Betriebsverzeichnisse verwenden. Die
+Eingabedatei, ihre SHA-256-Prüfsumme und der separat bestätigte Registerdigest
+sind die drei Positionsargumente. Die Optionen `--mandate`, `--producer` und
+`--reviewer` bezeichnen drei vererbte lokale Unix-Stream-Deskriptoren ab 3.
+
+1. Je Zweck ein eigenes Register mit Schlüsselinhabern, öffentlichen Schlüsseln,
+   Gültigkeit und Statusbeleg vorab bestätigen. Die Eingabe nennt `register`,
+   die drei Postfächer in `folders`, den privaten Ausgabeordner `output` und
+   eine Datei-Referenz `permission` auf Registerdigest, scope OFFLINE_REVIEW
+   und authority NONE. Referenzen enthalten absoluten Pfad und Dateidigest.
+2. Bei `action=enroll` für jede Rolle alle sechs Nachweise unter `checks`
+   übergeben. Jeder Nachweis verweist über `protocol` auf das Original mit
+   Rolle, Prüfung, Schlüssel, Revision, Zweck, Generation, Beobachtungszeit
+   `observed_ns`, Quelle und Ergebnis. Die drei Stellen zeichnen ihre Nachweise.
+   Die Kontrolle prüft alle 18 Protokolle und zeichnet das Register gegen.
+3. Bei `action=collect` die Referenz `roles` auf Rollen.json, den Auftrag
+   `body` und den unten beschriebenen `plan` vor Beginn vorlegen. Mandat und
+   Kontrolle erhalten denselben Journalstand. Auftrag.json und Pruefeingang.json
+   bleiben Prüfunterlagen. Es wird kein Termin reserviert.
+4. Bei `action=advance` die separate DEVELOP-Freigabe `release` und gegebenenfalls
+   den nächsten Befehl `command` übergeben. Pro Schritt folgt eine eigene
+   Bestätigung. Bei SELECT auf den zuständigen Host warten. Die Prüfablage
+   für denselben Vorgang über Neustarts beibehalten.
+
+Jede externe Stelle ruft für eine Zustellung `serve_one` mit eigener
+Referenzberechnung, Entscheidung und Signierfunktion auf. Den Sollwert aus
+eigenen, unabhängig bestätigten Unterlagen berechnen. Die Nachricht selbst
+ist keine Vertrauensquelle. Pro Nachricht gelten 16 MiB und zehn Sekunden
+für den Empfang. Fehlende Antwort, Ablehnung, geänderte Belege und Entzug
+stoppen den Vorgang. Eine identische Wiederholung verwendet geprüfte Antworten
+erneut. Die Prüfung von Form und Bindung ersetzt weder eine reale Rollenübernahme
+noch die fachliche Kontrolle der protokollierten Ergebnisse.
+
+## C2 · Erhebungsbilanz und getrennte Trainingsfenster
+
+Vor COLLECT den [Trainingsplan](trainingsplan.py) festlegen. Sein kanonischer
+Digest ist die Generation im Statusbeleg und im Auftrag. Er bindet Revision,
+eindeutige Instanz, ein Instrumentenpaar, Digests von Metadaten, Vertrag und
+Vergleichspolitik, Netzende, V4-Beginn und Sperrabstand in Nanosekunden sowie
+authority NONE. Der kumulative Verbrauch umfasst auch frühere Aufträge.
+Für das Training zählt der letzte abgeschlossene, nicht widerrufene Auftrag
+am Journalkopf. Verschiedene Aufträge werden nicht zusammengelegt.
+
+- [Erhebung](erhebung.py) liest mit Revision das Journal. Mit `--cutoff-ns`
+  prüft sie zusätzlich die Originale. PENDING bleibt offen. Nur eine explizit
+  leere Bindung mit erfolgreicher Rekonstruktion ergibt NO_TURN. Beschädigte
+  Rückgaben sperren die Trainingsausgabe und ergeben Exitcode 2 in der Diagnose.
+- Für `prepare` in der [Auftragsprüfung](auftragspruefung.py) zusätzlich
+  `collection_plan` und `collection_order` übergeben. Der Leser verteilt ganze
+  Sitzungen nach dem vorab gebundenen Zeitplan. Für das Netz müssen mindestens
+  drei Sitzungen je Richtung messbar sein, für V4 mindestens zwei weitere
+  Sitzungen mit zusammen beiden Richtungen. Überlappungen mit der Sperrzeit
+  und fehlende Messwerte werden bilanziert. Offene Rückgaben sperren OPEN.
+  Bestand und Modelle werden bei OPEN erneut berechnet.
+- Nach den neun bestätigten Aktenständen prüft `comparison` die Freigabe
+  `release` sowie Referenzen auf `program` ohne learning und den Regelkörper
+  `rule`. Das Ergebnis liefert den getrennten Lernbestand für die unabhängige
+  Prüfung. Studienzulassung, Replikation, Auswahl und Anwendung bleiben offen.
+
+Die [Offline-Tests](../../../tests/ops/test_offline_collection_chain_v1.py)
+verwenden synthetische Sitzungen und kurzlebige Testidentitäten.
