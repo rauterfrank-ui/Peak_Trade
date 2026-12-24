@@ -310,19 +310,37 @@ def before_start(root):
         raise
 
 
-def training(inventory, revision, cutoff):
+def training(inventory, revision, cutoff, *, exclusions=None, snapshot=None):
     from . import trainingsoriginale as originals
 
     check(stamp(cutoff) and cutoff <= time_ns(), "CUTOFF")
+    files = {}
     for group in inventory["groups"]:
         profiles = {}
         for name in group["sessions"]:
-            model = originals.turn.bridge._read(ctl.learning / name / originals.turn.turn.MODEL)
+            check(re.fullmatch(r"scheduled-[1-9][0-9]*-s2", name), "SESSION")
+            path = ctl.learning / name / originals.turn.turn.MODEL
+            try:
+                model = originals.turn.bridge._read(path)
+            except (FileNotFoundError, ValueError):
+                if os.path.lexists(path):
+                    raise
+                detail, inputs = originals.no_model(name, revision, group, cutoff)
+                for source, identity in inputs.items():
+                    check(files.setdefault(source, identity) == identity, "TRAINING_CHANGED")
+                if exclusions is None:
+                    check(detail["status"] == "NO_TURN", "PENDING")
+                else:
+                    exclusions[name] = detail
+                continue
             meta = model["contract"]["contract"]
             check(meta["symbol"] == group["native"], "PROFILE")
             profiles.setdefault(digest(meta), (meta, []))[1].append(name)
         for profile, (meta, names) in profiles.items():
-            batches, reports = originals.collect(names, revision, group["canonical"], meta, cutoff)
+            opts = {} if exclusions is None and snapshot is None else dict(snapshot=files)
+            batches, reports = originals.collect(
+                names, revision, group["canonical"], meta, cutoff, **opts
+            )
             yield dict(
                 revision=revision,
                 canonical=group["canonical"],
@@ -335,6 +353,58 @@ def training(inventory, revision, cutoff):
                 authority="NONE",
             )
 
+    if files:
+        originals.turn.bridge.check_snapshot(files, "TRAINING_CHANGED")
+        if snapshot is not None:
+            for path, identity in files.items():
+                check(snapshot.setdefault(path, identity) == identity, "TRAINING_CHANGED")
+
+
+def report(revision, cutoff, *, diagnose=False):
+    from . import trainingsoriginale as originals
+
+    check(stamp(cutoff) and cutoff <= time_ns(), "CUTOFF")
+    path = ctl.receiver / "receiver" / "jobs.sqlite"
+    roster = ledger.balance(path, revision)
+    excluded = {}
+    profiles = {}
+    snapshot = {}
+    blocked = {}
+    for group in roster["groups"]:
+        for name in group["sessions"]:
+            single = dict(groups=[dict(group, sessions=[name])])
+            try:
+                items = list(
+                    training(single, revision, cutoff, exclusions=excluded, snapshot=snapshot)
+                )
+            except (ValueError, OSError, TypeError, KeyError, IndexError, ArithmeticError) as err:
+                if not diagnose:
+                    raise
+                blocked[name] = (
+                    str(err) if re.fullmatch("[A-Z0-9_]+", str(err)) else type(err).__name__
+                )
+                continue
+            for item in items:
+                index = (item["canonical"], item["native"], item["profile"])
+                if index in profiles:
+                    profiles[index]["batches"].extend(item["batches"])
+                    profiles[index]["reports"].update(item["reports"])
+                else:
+                    profiles[index] = item
+    if snapshot:
+        originals.turn.bridge.check_snapshot(snapshot, "TRAINING_CHANGED")
+    groups = [] if blocked else list(profiles.values())
+    check(roster == ledger.balance(path, revision), "INVENTORY_CHANGED")
+    return dict(
+        **roster,
+        training=groups,
+        blocked=blocked,
+        exclusions=excluded,
+        revision=revision,
+        cutoff_ns=cutoff,
+        authority="NONE",
+    )
+
 
 if __name__ == "__main__":
     import argparse
@@ -345,12 +415,11 @@ if __name__ == "__main__":
     parser.add_argument("revision")
     parser.add_argument("--cutoff-ns", type=int)
     args = parser.parse_args()
-    roster = ledger.inventory(ctl.receiver / "receiver" / "jobs.sqlite", args.revision)
-    if args.cutoff_ns is not None:
-        groups = list(training(roster, args.revision, args.cutoff_ns))
-        check(
-            roster == ledger.inventory(ctl.receiver / "receiver" / "jobs.sqlite", args.revision),
-            "INVENTORY_CHANGED",
-        )
-        roster["training"] = groups
+    roster = (
+        ledger.balance(ctl.receiver / "receiver" / "jobs.sqlite", args.revision)
+        if args.cutoff_ns is None
+        else report(args.revision, args.cutoff_ns, diagnose=True)
+    )
     print(json.dumps(roster, sort_keys=True, allow_nan=False))
+    if roster.get("blocked"):
+        raise SystemExit(2)

@@ -207,7 +207,7 @@ def compare_receipt(batch, rows):
             )
 
 
-def collect(sessions, revision, canonical, meta, cutoff):
+def collect(sessions, revision, canonical, meta, cutoff, *, snapshot=None):
     """Replay the actual admission chain and pin all sessions across the entire read."""
     files = {}
     batches = []
@@ -227,7 +227,7 @@ def collect(sessions, revision, canonical, meta, cutoff):
             and model["contract"]["contract"] == meta,
             "PROFILE",
         )
-        snapshot = turn.model_snapshot(ctl.receiver, store, model, cutoff // NS)
+        model_files = turn.model_snapshot(ctl.receiver, store, model, cutoff // NS)
         with turn.bridge.original_inputs(reason) as inputs:
             plan = turn.bridge._read(store / name / turn.NAME)
             b = plan["batch"]
@@ -264,6 +264,8 @@ def collect(sessions, revision, canonical, meta, cutoff):
                 )
             )
             reports[name] = dict(
+                created=run.created,
+                completed=b.get("completed"),
                 group=group,
                 counts=counts,
                 study=model["study"],
@@ -271,8 +273,66 @@ def collect(sessions, revision, canonical, meta, cutoff):
                 projection=b["projection"],
             )
             batches.append(dict(batch, group=group))
-        for source in (snapshot, inputs):
+        for source in (model_files, inputs):
             for path, identity in source.items():
                 check(files.setdefault(path, identity) == identity, reason)
     turn.bridge.check_snapshot(files, reason)
+    if snapshot is not None:
+        for path, identity in files.items():
+            check(snapshot.setdefault(path, identity) == identity, reason)
     return batches, reports
+
+
+def no_model(name, revision, instrument, cutoff):
+    """An empty result needs the writer's explicit null decision and a replay of the source."""
+    store = ctl.learning
+    root = store / name
+    plan_path = root / turn.NAME
+    binding = turn._binding_path(store, name)
+    model = root / turn.turn.MODEL
+    paths = (plan_path, binding, model)
+    check(all(p.resolve() == p for p in paths) and not model.exists(), "MODEL_PATH")
+    if not any(p.exists() for p in paths):
+        return dict(status="PENDING", samples=0), dict.fromkeys(paths)
+    check(plan_path.is_file() and binding.is_file(), "INCOMPLETE_PUBLICATION")
+    files = turn.bridge.file_snapshot([plan_path, binding])
+    files[model] = None
+    plan = turn.bridge._read(plan_path)
+    b = plan["batch"]
+    origin = turn.Run(int(name.split("-")[1]), revision, b["created"], b["attempt"])
+    check(
+        origin.session(2) == name == b["session"]
+        and not origin.manual
+        and not origin.research
+        and origin.attempt == 1
+        and str(origin.id) not in (*study.EXCLUDED, "49845966406")
+        and b["scope"]["implementation"] == revision
+        and b["slot"] == 2
+        and b["instrument"] == instrument["canonical"]
+        and b["native"] == instrument["native"]
+        and plan["frozen_at"] * NS < cutoff,
+        "EMPTY_SCOPE",
+    )
+    expected = turn._binding(plan, None, None)
+    turn._require_packet(binding, expected, "TURN_MODEL_MISSING")
+    for path, body in ((plan_path, plan), (binding, expected)):
+        turn.turn.require_publication(path, body, cutoff, "TURN_PLAN_CLOCK")
+    receipt = {}
+    turn.bridge.verify_receipt(store, origin, 2, b["admission"], completion=receipt)
+    files.update(receipt["economics"])
+    with turn.bridge.original_inputs("TRAINING_CHANGED") as originals:
+        source = turn._batch(ctl.receiver, store, origin, 2)
+        check(next(turn._turns(source), None) is None, "TURN_MODEL_MISSING")
+        turn._require_packet(
+            plan_path, turn._record(source, plan["frozen_at"], None), "EMPTY_REPLAY"
+        )
+    for path, identity in originals.items():
+        check(files.setdefault(path, identity) == identity, "TRAINING_CHANGED")
+    turn.bridge.check_snapshot(files, "TRAINING_CHANGED")
+    return dict(
+        status="NO_TURN",
+        samples=0,
+        study=expected["study"],
+        admission=b["admission"],
+        created=origin.created,
+    ), files

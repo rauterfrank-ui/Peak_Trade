@@ -331,3 +331,91 @@ def inventory(path, revision):
                 for k, v in sorted(groups.items())
             ],
         )
+
+
+def balance(path, revision):
+    """Read the whole account, including skipped and unfinished deliveries, without initialization."""
+    path = Path(path)
+    roster = inventory(path, revision)
+    rows = {}
+    orders = {}
+    revoked = []
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+        db.execute("BEGIN")
+        if exists(db, "collection_orders_v2"):
+            check(head(db) == roster["head"] and spent(db) == roster["spent"], "ACCOUNT_CHANGED")
+            orders = {
+                k: json.loads(v)
+                for k, v in db.execute("SELECT mandate,body FROM collection_orders_v2 ORDER BY id")
+            }
+            revoked = [
+                r[0]
+                for r in db.execute(
+                    "SELECT generation FROM collection_revoked_v2 ORDER BY generation"
+                )
+            ]
+            for n, identity, key, pair, selection in db.execute(
+                "SELECT * FROM collection_skip_v2 ORDER BY run"
+            ):
+                cfg = orders[key]
+                run = Run(n, cfg["revision"], json.loads(identity)[-1], 1)
+                check(
+                    run.identity() == identity
+                    and json.loads(pair) not in cfg["instruments"]
+                    and pin(selection),
+                    "SKIP",
+                )
+                rows[run.session(2)] = dict(
+                    order=key,
+                    state="SKIPPED",
+                    instrument=json.loads(pair),
+                    created=run.created,
+                    selection=selection,
+                )
+            for n, h, state in reservations(db):
+                key = h["study"]
+                cfg = orders[key]
+                run = Run(n, h["revision"], json.loads(h["identity"])[-1], 1)
+                name = run.session(2)
+                check(
+                    name not in rows
+                    and run.identity() == h["identity"]
+                    and not run.manual
+                    and not run.research
+                    and cfg["revision"] == run.sha
+                    and h["instrument"] in cfg["instruments"]
+                    and cfg["max_sessions"] == h["limit"]
+                    and pin(h["selection"]),
+                    "ACCOUNT",
+                )
+                rows[name] = dict(
+                    order=key,
+                    state=state,
+                    instrument=h["instrument"],
+                    created=run.created,
+                    selection=h["selection"],
+                )
+        else:
+            check(not roster["spent"] and roster["head"] is None, "HISTORY")
+    check(inventory(path, revision) == roster, "INVENTORY_CHANGED")
+    return dict(**roster, orders=orders, revoked=revoked, rows=rows)
+
+
+def preflight(path, candidate):
+    """Check predecessor, revocation and remaining capacity without accepting an order."""
+    cfg = candidate.cfg
+    state = balance(path, cfg["revision"])
+    check(cfg["generation"] not in state["revoked"], "WITHDRAWN")
+    check(state["head"] == candidate.key or cfg["previous"] == state["head"], "PREDECESSOR")
+    remaining = cfg["max_sessions"] - state["spent"]
+    check(remaining > 0, "EXHAUSTED")
+    check(
+        not any(
+            r["state"] in ("QUEUED", "PREPARING", "STARTING", "UNCERTAIN")
+            for r in state["rows"].values()
+        ),
+        "OUTSTANDING",
+    )
+    return dict(
+        collection=candidate.key, journal=digest(state), remaining=remaining, authority="NONE"
+    )

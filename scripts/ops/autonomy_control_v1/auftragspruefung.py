@@ -85,6 +85,8 @@ def roles(ref, revision, purpose, *, generation=None, withdrawn=None):
                 and proof["digest"] not in evidence,
                 "EVIDENCE",
             )
+            if "protocol" in record:
+                load(record["protocol"])
             evidence.add(proof["digest"])
     check(
         _verify(doc["review"], keys["reviewer"])
@@ -193,12 +195,35 @@ def verify_open(cfg, p, register):
         spec["trained_ns"],
     )
     check(encode(batches) == encode(p["originals"]), "ORIGINALS")
+    if "collection" in basis["approval"]:
+        from . import trainingsplan
+
+        trainingsplan.verify(p, spec)
     result = dev.begin(cfg, p)
     return dict(training=result["training"], runs=result["runs"], sessions=report)
 
 
 def prepare(seed, revision):
     register = roles(seed["roles"], revision, "DEVELOP")
+    if "collection_plan" in seed:
+        from . import trainingsplan, erhebung
+
+        plan = seed["collection_plan"]
+        check("collection" not in seed["approval"] and plan["revision"] == revision, "PLAN")
+        inventory = erhebung.report(revision, seed["trained_ns"])
+        split = trainingsplan.split(
+            inventory, plan, seed["collection_order"], assignment(seed, revision)["contract"]
+        )
+        check(seed.get("sessions", split["sessions"]) == split["sessions"], "COLLECTION_SPLIT")
+        receipt = dict(
+            plan=plan,
+            order=split["order"],
+            inventory=split["inventory"],
+            models=split["learning"]["models"]["sha256"],
+        )
+        seed = dict(
+            seed, sessions=split["sessions"], approval=dict(seed["approval"], collection=receipt)
+        )
     spec = assignment(seed, revision)
     batches, report = originals.collect(
         seed["sessions"], revision, seed["canonical"], seed["metadata"], spec["trained_ns"]
@@ -264,7 +289,9 @@ def verify_command(series, event):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=["prepare", "verify", "collect", "export"])
+    parser.add_argument(
+        "operation", choices=["prepare", "verify", "collect", "export", "comparison"]
+    )
     parser.add_argument("path", type=Path)
     parser.add_argument("digest")
     args = parser.parse_args()
@@ -274,6 +301,31 @@ def main():
     seed = load(ref)
     if args.operation == "prepare":
         result = prepare(seed, rev)
+    elif args.operation == "comparison":
+        from . import trainingsplan
+        from .entwicklungsbetrieb import approved
+
+        series = approved(seed["release"], rev, [1, 2], registry=ctl.directory, observe=False)
+        audit = series.audit()
+        rows, head, confirmed = series.snapshot()
+        check(head == audit["head"] and confirmed, "CHAIN")
+        p = rows["OPEN"]["event"]["body"]["payload"]
+        program = load(seed["program"])
+        export = audit["program"]
+        check(
+            all(
+                encode(program[k]) == encode(export[k])
+                for k in ("development", "train", "validation", "rule")
+            )
+            and encode(program["originals"]["paper"]) == encode(export["originals"]["paper"]),
+            "EXPORT",
+        )
+        result = trainingsplan.comparison(p, program, load(seed["rule"]))
+        check(
+            approved(seed["release"], rev, [1, 2], registry=ctl.directory, observe=False).audit()
+            == audit,
+            "CHANGED",
+        )
     elif args.operation == "export":
         batches, report = originals.collect(
             seed["sessions"], rev, seed["canonical"], seed["metadata"], seed["trained_ns"]
