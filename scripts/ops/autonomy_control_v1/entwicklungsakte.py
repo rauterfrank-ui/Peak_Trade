@@ -196,7 +196,7 @@ class Series:
         check(encode(result) == encode(rows["EXPORT"]["result"]), "REPLAY")
         return dict(head=prior, series=self.key, **result)
 
-    def confirm(self, copy):
+    def confirm(self, copy, *, gate=None):
         with self.locked():
             rows, head, confirmed = self.snapshot()
             ack = _verify(copy, self.keys["reviewer"])
@@ -213,6 +213,8 @@ class Series:
             check(
                 encode(ack["record"]) == ctl.private(self.root / f"{i:02d}-{FLOW[i]}.json"), "COPY"
             )
+            if gate is not None:
+                gate()
             if not confirmed:
                 write(self.control, f"{i:02d}-{FLOW[i]}.json", copy)
             return self.snapshot()[1]

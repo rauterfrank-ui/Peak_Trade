@@ -44,22 +44,7 @@ def instruments(items):
         check(len({i[field] for i in items}) == len(items), "DUPLICATE_INSTRUMENT")
 
 
-def manifest(release, revision, slots, *, journal=None):
-    check(
-        release.get("paper_only") is True
-        and not {"study", "development"}.intersection(release)
-        and slots == [2],
-        "COLLECTION_SCOPE",
-    )
-    ref = release["collection"]
-    roles = orders.load(ref["roles"])["register"]
-    doc = orders.load(ref["order"])
-    cfg = _verify(doc["mandate"], roles["keys"]["mandate"])
-    check(
-        _verify(doc["review"], roles["keys"]["reviewer"])
-        == dict(collection=digest(doc["mandate"]), roles=digest(roles)),
-        "COUNTERSIGN",
-    )
+def validate_order(cfg, roles, revision):
     check(
         set(cfg)
         == {
@@ -89,6 +74,25 @@ def manifest(release, revision, slots, *, journal=None):
         "COLLECTION_ORDER",
     )
     instruments(cfg["instruments"])
+
+
+def manifest(release, revision, slots, *, journal=None):
+    check(
+        release.get("paper_only") is True
+        and not {"study", "development"}.intersection(release)
+        and slots == [2],
+        "COLLECTION_SCOPE",
+    )
+    ref = release["collection"]
+    roles = orders.load(ref["roles"])["register"]
+    doc = orders.load(ref["order"])
+    cfg = _verify(doc["mandate"], roles["keys"]["mandate"])
+    check(
+        _verify(doc["review"], roles["keys"]["reviewer"])
+        == dict(collection=digest(doc["mandate"]), roles=digest(roles)),
+        "COUNTERSIGN",
+    )
+    validate_order(cfg, roles, revision)
     generation = cfg["generation"]
 
     def withdrawn():

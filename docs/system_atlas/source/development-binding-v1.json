@@ -2474,7 +2474,7 @@
     {
       "path": "scripts/ops/autonomy_control_v1/README.md",
       "before_sha256": null,
-      "sha256": "0122733501a015b24faf03390b3e1c818b01ae3374f82ea600215343ee815b43"
+      "sha256": "9c9625d52b648ba3222778c53b5631b0cd58d6e1f0560e0f5997f448a4b00834"
     },
     {
       "path": "scripts/ops/autonomy_control_v1/abnahme.py",
@@ -2489,7 +2489,7 @@
     {
       "path": "scripts/ops/autonomy_control_v1/auftragspruefung.py",
       "before_sha256": null,
-      "sha256": "a1ade7d0684f57e1b929cad5dd393965b8e4704d33f4e6498a3a2c8303e142cb"
+      "sha256": "fca00cf09a7f800ee5aa577d2695fbc88af0a3ed09871c21aad8fab3af1c7a7b"
     },
     {
       "path": "scripts/ops/autonomy_control_v1/betrieb.py",
@@ -2519,17 +2519,17 @@
     {
       "path": "scripts/ops/autonomy_control_v1/entwicklungsakte.py",
       "before_sha256": null,
-      "sha256": "36a15a7044eacac2107a65e9f183d5da8d5f383d772899301675ec60878a598c"
+      "sha256": "6d5a0f63e085a5df157f43f0aa3c3b252da001c152acecb2ad8b54fd3ee968b0"
     },
     {
       "path": "scripts/ops/autonomy_control_v1/entwicklungsbetrieb.py",
       "before_sha256": null,
-      "sha256": "eb02ee5a8908cd57eb17436400e641fab57078cc886a899e8d9890a94871e891"
+      "sha256": "424b693ce539b7d067703c6ff67b69f001c5a10c3a3ab470ad4bb51c02e4a777"
     },
     {
       "path": "scripts/ops/autonomy_control_v1/erhebung.py",
       "before_sha256": null,
-      "sha256": "5c484cb782eaf31af342e56f3e0c850e6fddce49b244baf87bd64446955d6868"
+      "sha256": "34f0b517fc6d9216670cd6250de45c494118679464f00bf4acf4728a01a573ca"
     },
     {
       "path": "scripts/ops/autonomy_control_v1/erhebungsjournal.py",
@@ -2612,6 +2612,11 @@
       "sha256": "5f861f1e1dedf989237d2964fefe1d4d0f91710467d566adde78edfa8fa0c8f4"
     },
     {
+      "path": "scripts/ops/autonomy_control_v1/rollenakte.py",
+      "before_sha256": null,
+      "sha256": "d41d73a2a08e9bdfc8c8aa0608ff5cf69faca7f00a61ae7611aedfdd657a6c67"
+    },
+    {
       "path": "scripts/ops/autonomy_control_v1/rollenplan.py",
       "before_sha256": null,
       "sha256": "58f172f3f3712542c73558786bbf864886efab13c2f085f7a6c1c3f187ddc6ad"
@@ -2624,7 +2629,7 @@
     {
       "path": "scripts/ops/autonomy_control_v1/studien.py",
       "before_sha256": null,
-      "sha256": "af3f356c904811ac6a6d144ee2ac24489d998e2f9ab2bc435a0f4089ac9c44d6"
+      "sha256": "4de3d5c4ca4229a7c53b4d12ae69b369af8705ebc97aa2d62437692ac17927eb"
     },
     {
       "path": "scripts/ops/autonomy_control_v1/termine.py",
@@ -2895,6 +2900,11 @@
       "path": "scripts/ops/offline_meta_return_v1.py",
       "before_sha256": null,
       "sha256": "7ddfc1c73133ada46483da5ea712b73f4264e5b00d53acee4b2bbfe26c372c29"
+    },
+    {
+      "path": "scripts/ops/offline_neural_paper_v1.py",
+      "before_sha256": null,
+      "sha256": "40ed38228b43a16be68f85ec2b7e077311af7ca7f737cddbbc72ae5372342b15"
     },
     {
       "path": "scripts/ops/offline_trial_cycle_v1.py",
@@ -10392,6 +10402,11 @@
       "sha256": "d4c108697ab9a82892c8ec7ee2d8b42489c2731161cecda1f67d29c750cd2d15"
     },
     {
+      "path": "tests/ops/test_offline_neural_paper_v1.py",
+      "before_sha256": null,
+      "sha256": "817c93fc58c03d7e2e69adc0d3117c26cb1ef9e8c0c4ff30d11519aaac415b70"
+    },
+    {
       "path": "tests/ops/test_offline_public_feed_account_reconciliation_v1.py",
       "before_sha256": null,
       "sha256": "ec93f42c40131f9d83196bef5e93fcf740b425da2c8191b384d71ed013a68886"
@@ -10720,6 +10735,11 @@
       "path": "tests/ops/test_review_slot3_scope_for_learning_v1.py",
       "before_sha256": null,
       "sha256": "fe1701d9d30bf7dcd862883fd3004b7c6ecd8f7ea541421514ffd87ec6411512"
+    },
+    {
+      "path": "tests/ops/test_rollenakte_v1.py",
+      "before_sha256": null,
+      "sha256": "7ede81f3d49d0fa28150decce07ff29a52f438ea18e3f97faefa190d2218c03f"
     },
     {
       "path": "tests/ops/test_rotation_plan_state_v1.py",
