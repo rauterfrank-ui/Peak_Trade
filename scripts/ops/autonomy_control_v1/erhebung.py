@@ -45,6 +45,10 @@ def instruments(items):
 
 
 def validate_order(cfg, roles, revision):
+    _check_order(cfg, roles, revision, time_ns())
+
+
+def _check_order(cfg, roles, revision, at):
     check(
         set(cfg)
         == {
@@ -70,7 +74,7 @@ def validate_order(cfg, roles, revision):
         and stamp(cfg["start_ns"])
         and stamp(cfg["end_ns"])
         and roles["start_ns"] <= cfg["start_ns"] < cfg["end_ns"] - DURATION * NS - cfg["reserve_ns"]
-        and time_ns() < cfg["end_ns"] <= roles["expires_ns"],
+        and at < cfg["end_ns"] <= roles["expires_ns"],
         "COLLECTION_ORDER",
     )
     instruments(cfg["instruments"])

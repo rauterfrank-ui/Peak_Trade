@@ -10,9 +10,9 @@ from types import SimpleNamespace
 
 from src.experiments.double_play_comparison_lock_v1 import digest, encode, pin, stamp
 from src.ops.filegate_recovery_authority_v1 import _verify
-from . import rollenakte as record, auftragspruefung as orders, erhebung, trainingsplan
+from . import rollenakte as record, auftragspruefung as orders, erhebung
 from .entwicklungsakte import check, private
-from . import steuerung as ctl
+from . import steuerung as ctl, machbarkeit
 
 LIMIT = 16 * 1024 * 1024
 
@@ -99,14 +99,18 @@ def channel(stream):
 
 def evidence(refs, roles, generation):
     """Require the actual protocol under each signed reference, including its observed result."""
+    return _evidence(refs, roles, generation, orders.load, record.time_ns())
+
+
+def _evidence(refs, roles, generation, load, at):
     seen = set()
     materials = {}
     for role, checks in refs.items():
         check(set(checks) == set(orders.CHECKS), "CHECKS")
         materials[role] = {}
         for name, ref in checks.items():
-            entry = orders.load(ref)
-            protocol = orders.load(entry["protocol"])
+            entry = load(ref)
+            protocol = load(entry["protocol"])
             check(
                 entry["role"] == role
                 and entry["check"] == name
@@ -120,7 +124,7 @@ def evidence(refs, roles, generation):
                     for k in ("role", "check", "key", "generation", "revision", "purpose")
                 )
                 and stamp(protocol["observed_ns"])
-                and protocol["observed_ns"] <= record.time_ns()
+                and protocol["observed_ns"] <= at
                 and isinstance(protocol["source"], str)
                 and protocol["source"].strip()
                 and isinstance(protocol["result"], str)
@@ -189,14 +193,26 @@ class Courier(record.Exchange):
         self.material = material
         return self.registration(checks)
 
-    def collect(self, roles, body, plan):
+    def collect(self, roles, body, plan, sources):
         candidate = SimpleNamespace(cfg=body, key=digest(body))
         self.account = erhebung.ledger.preflight(
             ctl.receiver / "receiver" / "jobs.sqlite", candidate
         )
 
+        self.journal = erhebung.ledger.balance(
+            ctl.receiver / "receiver" / "jobs.sqlite", body["revision"]
+        )
+        check(self.account == erhebung.ledger.account(self.journal, candidate), "STALE")
+        self.fit = machbarkeit.require_fit(
+            plan, body, self.account, self.roster["revision"], sources
+        )
+
         def material(task):
-            trainingsplan.validate(plan, body)
+            check(
+                machbarkeit.require_fit(plan, body, self.account, self.roster["revision"], sources)
+                == self.fit,
+                "STALE",
+            )
             check(
                 orders.roles(roles, self.roster["revision"], "COLLECT", generation=self.gate())
                 == self.roster,
@@ -218,6 +234,8 @@ class Courier(record.Exchange):
                 roles=doc,
                 originals=originals,
                 account=account,
+                planning=self.fit,
+                sources=sources,
                 plan=plan,
                 order=body,
                 mandate=mandate,
@@ -285,7 +303,9 @@ def process(seed, revision, trusted, peers):
         )
         return ref
     if action == "collect":
-        order = courier.collect(seed["roles"], seed["body"], seed["plan"])
+        from . import pruefarchiv
+
+        order = courier.collect(seed["roles"], seed["body"], seed["plan"], seed["sources"])
         release = dict(
             paper_only=True, collection=dict(roles=seed["roles"], order=put("Auftrag.json", order))
         )
@@ -293,7 +313,30 @@ def process(seed, revision, trusted, peers):
         result = erhebung.ledger.preflight(ctl.receiver / "receiver" / "jobs.sqlite", candidate)
         check(result == courier.account and record.time_ns() < candidate.cfg["start_ns"], "STALE")
         courier.gate()
-        return dict(**result, input=put("Pruefeingang.json", release))
+        prior = output / "Erhebung.json"
+        archive = pruefarchiv.freeze(
+            release,
+            seed["plan"],
+            seed["sources"],
+            courier.journal,
+            trusted,
+            revision,
+            previous=record.records.packet(prior) if prior.exists() else None,
+        )
+        receipt = put("Erhebung.json", archive)
+        check(
+            pruefarchiv.reopen(orders.load(receipt), archive["sha256"], revision, trusted)["order"]
+            == candidate.key,
+            "ARCHIVE",
+        )
+        check(
+            erhebung.ledger.preflight(ctl.receiver / "receiver" / "jobs.sqlite", candidate)
+            == result
+            and record.time_ns() < candidate.cfg["start_ns"],
+            "STALE",
+        )
+        courier.gate()
+        return dict(**result, input=put("Pruefeingang.json", release), archive=receipt)
     check(action == "advance" and register["purpose"] == "DEVELOP", "ACTION")
 
     def current():
