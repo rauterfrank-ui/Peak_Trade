@@ -18,6 +18,25 @@ from tests.learning import test_offline_recorded_market_replay_v1 as recorded
 from tests.learning.test_offline_killswitch_learning_v1 import _case
 
 
+def _next_review(root, work, kind, expected):
+    from scripts.ops import offline_learning_returns_v1 as follow
+
+    receipt = cycle.read_v1(work / f"core/{kind}-effect.json")
+    sample = receipt["sample"]
+    at = feedback._utc(sample["created_at"]).value + 1
+    request = dict(
+        scope=sample["scope"],
+        cutoff_ns=at + 1,
+        previous=None,
+        meta={},
+        observations=[dict(kind="shadow", effect=receipt, known_ns=at)],
+    )
+    pointer = follow.advance(root, request, trusted=follow.digest(request))
+    (task,) = follow.reopen(root, pointer)["questions"].values()
+    assert task["recipient"] == expected and task["training_allowed"] is False
+    return task["action"]
+
+
 def _trial(root, mp, day, slot, *, config="c", created=None):
     decision = datetime(2026, 10, day, 11, 30, tzinfo=timezone.utc)
     run = Run(day, "1" * 40, created or int(decision.timestamp()) - 30, 1)
@@ -134,6 +153,7 @@ def test_safety_next_review_consumes_prior_export(
     assert not effect["timing_comparable"] and not effect["same_classification"]
     assert effect["contract_before"] != effect["contract_now"]
     assert not effect["can_mutate_safety"] and effect["original_correctness"] == "UNKNOWN"
+    assert _next_review(root, second, "safety", "PROTECTION_REVIEW") == "RECHECK_" + after
     (first / "core/safety-review.json").unlink()
     with pytest.raises(ValueError, match="FOLLOW_SAFETY_MISSING"):
         feedback.review(second, "safety", later.created)
@@ -238,6 +258,13 @@ def test_forecast_weight_effect_on_same_context_and_independent_follow_up(tmp_pa
     assert effect["mean_delta"] != 0 and effect["baseline_fresh"]
     assert effect["candidate"] == forecast["provider"]["computed_payload"]
     assert effect["baseline"]["mean_return"] == plan["measurement"]["mean_return"]
+    assert _next_review(root, second, "market", "SELF_LEARNING") == (
+        "REPLICATE_FORECAST"
+        if effect["absolute_error_reduction"] > 0
+        else "REVIEW_FORECAST_DETERIORATION"
+        if effect["absolute_error_reduction"] < 0
+        else "REVIEW_NO_GAIN"
+    )
     assert effect["absolute_error_reduction"] == pytest.approx(
         abs(math.log(108 / 100) - effect["baseline"]["mean_return"])
         - abs(result["measurement"]["error"])

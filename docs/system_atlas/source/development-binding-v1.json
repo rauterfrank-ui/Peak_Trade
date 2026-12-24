@@ -999,7 +999,7 @@
     {
       "path": "docs/ops/runbooks/SCHEDULED_LEARNING_RESEARCH_V1.md",
       "before_sha256": null,
-      "sha256": "286a39185720992968145a7482da360318d71a0d3b00c8d08f0bf32d699eeea8"
+      "sha256": "8012275c0a51c4b1136a44e40720e9efcfaad80bcc2b59cce15b25997c913ac7"
     },
     {
       "path": "docs/ops/runbooks/SCHEDULED_TEST_SLOTS_V1.md",
@@ -2880,6 +2880,21 @@
       "path": "scripts/ops/observe_paper_scope_returns_v1.py",
       "before_sha256": null,
       "sha256": "faf13098fb28a602755b52ada1aff14e7e3d981fbb20d649966eea9eab091474"
+    },
+    {
+      "path": "scripts/ops/offline_candidate_shadow_v1.py",
+      "before_sha256": null,
+      "sha256": "278eaa780bee67891b82fbc8b8c94c62cc647088d39abe64b097a3ec5fac97e3"
+    },
+    {
+      "path": "scripts/ops/offline_learning_returns_v1.py",
+      "before_sha256": null,
+      "sha256": "63a92c5ec73583af9df11b8657f5cd1da50bdd0a9aba03aa6dd831361a065084"
+    },
+    {
+      "path": "scripts/ops/offline_meta_return_v1.py",
+      "before_sha256": null,
+      "sha256": "7ddfc1c73133ada46483da5ea712b73f4264e5b00d53acee4b2bbfe26c372c29"
     },
     {
       "path": "scripts/ops/online_readiness_daemon_v1.sh",
@@ -10352,6 +10367,11 @@
       "sha256": "2f2e8161669607b07f68ba15d5afd8b411e4df9699010afc435a837c8021149c"
     },
     {
+      "path": "tests/ops/test_offline_learning_returns_v1.py",
+      "before_sha256": null,
+      "sha256": "48114cb18365bbd2c85f0d12e40d493892967bf4186a68bdddc122f206c5c4ee"
+    },
+    {
       "path": "tests/ops/test_offline_net_reversal_v2.py",
       "before_sha256": null,
       "sha256": "d4c108697ab9a82892c8ec7ee2d8b42489c2731161cecda1f67d29c750cd2d15"
@@ -10674,7 +10694,7 @@
     {
       "path": "tests/ops/test_review_slot3_scope_for_learning_v1.py",
       "before_sha256": null,
-      "sha256": "130c16e7745d788ebe9397c6f66efdf2a810069dd982e20203101e1d42383bc6"
+      "sha256": "fe1701d9d30bf7dcd862883fd3004b7c6ecd8f7ea541421514ffd87ec6411512"
     },
     {
       "path": "tests/ops/test_rotation_plan_state_v1.py",
@@ -10779,7 +10799,7 @@
     {
       "path": "tests/ops/test_scheduled_shadow_feedback_v1.py",
       "before_sha256": null,
-      "sha256": "b526ddf9a1a5e233ea5026963ec22a7d6adb6740372eb98c5f1a02733a4b6607"
+      "sha256": "bdeb57937df660bb7355f1607b790edf7a80a2cf0186c92285e99245c02638aa"
     },
     {
       "path": "tests/ops/test_scheduled_shadow_model_choice_v1.py",
