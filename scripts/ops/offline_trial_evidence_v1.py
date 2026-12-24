@@ -1,0 +1,252 @@
+"""SL04 observations for fixed, predeclared minute MA trials, linear base quantities.
+
+Stress is incremental on the measured path, with no resizing or inference of booked
+funding. The sign test concerns disjoint blocks of marked exposure, not account PnL.
+"""
+
+import math
+from collections import Counter
+
+import pandas as pd
+
+from src.experiments import canonical_robustness_suite_v1 as suite
+from src.experiments import scheduled_research_evaluation_v1 as panel
+from src.experiments.scheduled_core_learning_v1 import _require, _utc
+
+
+def _positions(run, bars):
+    index = panel._returns(run).index
+    close = bars.close.loc[index]
+    gross = pd.Series(0.0, index=index)
+    size = gross.copy()
+    delay = gross.copy()
+    intervals = run["closed_trade_intervals"]
+    _require([r["quantity"] for r in intervals] == list(run["closed_trade_quantities"]), "SIZE")
+    last = -1
+    for row in intervals:
+        a, b = (index.get_loc(_utc(row[k])) for k in ("entry_time", "exit_time"))
+        q = row["quantity"]
+        _require(last <= a <= b and math.isfinite(q) and q > 0, "TRADE")
+        last = b
+        size.iloc[a:b] = q
+        for i in (a, b):
+            gross.iloc[i] += q * close.iloc[i]
+            # One-minute adverse move. At the terminal liquidation use the
+            # observed range as an envelope, never a price from a later split.
+            move = (
+                abs(close.iloc[i + 1] - close.iloc[i])
+                if i + 1 < len(index)
+                else (bars.high.loc[index[i]] - bars.low.loc[index[i]])
+            )
+            delay.iloc[i] += q * move
+    return gross, size, delay
+
+
+def _sign_test(run, bars, block, cost):
+    gross, size, _ = _positions(run, bars)
+    mark = bars.mark_price.loc[size.index]
+    changes = size.shift(1, fill_value=0) * mark.diff().fillna(0) - gross * cost
+    # Fixed disjoint blocks. Discard only an incomplete trailing block and ties.
+    sample = [
+        math.fsum(changes.iloc[i : i + block]) for i in range(0, len(size) - block + 1, block)
+    ]
+    n = sum(x != 0 for x in sample)
+    wins = sum(x > 0 for x in sample)
+    return sum(math.comb(n, k) for k in range(wins, n + 1)) / (2**n)
+
+
+def _quality(fields, expected, limit):
+    missing = fields.reindex(expected).isna().any(axis=1)
+    movement = (
+        fields[["close", "mark_price", "index_price"]]
+        .pct_change(fill_method=None)
+        .abs()
+        .max(axis=1)
+    )
+    invalid = (
+        (fields.low > fields[["open", "close"]].min(axis=1))
+        | (fields.high < fields[["open", "close"]].max(axis=1))
+        | (movement > limit)
+    )
+    return int(missing.sum()), int(invalid.sum()), float(movement.max())
+
+
+def _challenge(fields, limit):
+    """Both detectors must also report an injected fault on disposable copies."""
+    pos = len(fields) // 2
+    tick = fields.copy()
+    tick.iloc[pos, tick.columns.get_loc("high")] = 0.0
+    missing, bad, move = _quality(fields, fields.index, limit)
+    _require(
+        _quality(fields.drop(fields.index[pos]), fields.index, limit)[0] == 1
+        and _quality(tick, fields.index, limit)[1] > 0,
+        "INJECTION",
+    )
+    return dict(missing_fraction=missing / len(fields)), dict(
+        bad_tick_count=bad, max_abs_return=move
+    )
+
+
+def observations(measured, grid, bars, cfg, policy):
+    runs, metrics = panel._splits(measured)
+    full = runs["full"]
+    r = panel._returns(full)
+    _require(
+        bars.index.equals(r.index)
+        and bars.index.equals(pd.date_range(bars.index[0], periods=len(bars), freq="min"))
+        and all(x is True for x in bars.is_final.tolist()),
+        "MINUTE_GRID",
+    )
+    _require(
+        set(policy)
+        == {
+            "block_minutes",
+            "alpha",
+            "risk_multiplier",
+            "depth_fraction",
+            "max_move",
+            "funding_minutes",
+            "funding_shock",
+            "impact_bps",
+        }
+        and all(type(x) in (float, int) and math.isfinite(x) and x > 0 for x in policy.values())
+        and type(policy["block_minutes"]) is type(policy["funding_minutes"]) is int
+        and policy["risk_multiplier"] > 1
+        and policy["depth_fraction"] <= 1
+        and policy["alpha"] < 1,
+        "POLICY",
+    )
+    fields = bars[
+        ["open", "high", "low", "close", "mark_price", "index_price", "volume", "funding_rate"]
+    ]
+    _require(
+        all(math.isfinite(x) for x in fields.to_numpy().flat)
+        and (fields.drop(columns="funding_rate") > 0).all().all(),
+        "MARKET_INPUT",
+    )
+    close = bars.close
+    change = close.pct_change(fill_method=None).fillna(0)
+    missing, bad = _challenge(fields, policy["max_move"])
+    regimes = Counter("up" if x > 0 else "other" for x in change.shift(1, fill_value=0))
+    points = []
+    for receipt in grid:
+        _require(
+            all(
+                measured[k] == receipt[k]
+                for k in ("instrument_id", "strategy_id", "strategy_version")
+            )
+            and measured["source_hashes"]["dataset_sha256"]
+            == receipt["source_hashes"]["dataset_sha256"]
+            and measured["parameters"]["slow_window"] == receipt["parameters"]["slow_window"],
+            "GRID",
+        )
+        other, _ = panel._splits(receipt)
+        points.append(
+            dict(
+                fast_window=receipt["parameters"]["fast_window"],
+                sharpe=other["full"]["statistics"]["sharpe"]["value"],
+            )
+        )
+    _require(len({p["fast_window"] for p in points}) == len(points) >= 2, "FAMILY")
+    (center,) = (p for p in points if p["fast_window"] == measured["parameters"]["fast_window"])
+    score = center["sharpe"]
+    _require(score == full["statistics"]["sharpe"]["value"], "CENTER")
+    values = r.tolist()
+    equity = pd.Series([v["value"] for v in full["equity"][1:]], index=r.index)
+    cash = full["equity"][0]["value"]
+    cost = cfg["backtest"]["economic_research_execution_cost"]
+    fee, slip, spread = (
+        cost[k] / 10000 for k in ("fee_bps", "slippage_bps", "conservative_half_spread_bps")
+    )
+    _require(min(fee, slip, spread) > 0 and cash == cfg["backtest"]["initial_cash"], "COST")
+    gross, size, delay = _positions(full, bars)
+    # Absolute adverse funding on UTC interval boundaries, quantities held
+    # immediately before settlement. Volume is in base units.
+    settlement = (bars.index.as_unit("ns").asi8 // pd.Timedelta(minutes=1).value) % policy[
+        "funding_minutes"
+    ] == 0
+    funding = (
+        size.shift(1, fill_value=0)
+        * bars.mark_price
+        * (bars.funding_rate.abs() + policy["funding_shock"])
+        * settlement
+    )
+    _require(gross.sum() > 0 and funding.sum() > 0 and delay.sum() > 0, "UNEXERCISED_STRESS")
+    participation = gross / (bars.volume * close * policy["depth_fraction"])
+    impact = gross * participation.pow(0.5) * policy["impact_bps"] / 10000
+
+    def stressed(debit):
+        path = equity - debit.cumsum()
+        _require((path > 0).all() and all(math.isfinite(v) for v in path), "STRESS_EQUITY")
+        returns = path / path.shift(1, fill_value=cash) - 1
+        std = returns.std(ddof=1)
+        return dict(sharpe=float(returns.mean() / std) if std else 0.0)
+
+    base = dict(sharpe=score)
+    costs = dict(
+        baseline=base,
+        fee=stressed(gross * fee),
+        slippage=stressed(gross * slip),
+        funding=stressed(funding),
+    )
+    dims = {
+        k: full["statistics"][k]["value"]
+        for k in ("sharpe", "sortino", "profit_factor")
+        if full["statistics"][k]["status"] == "COMPUTED"
+    }
+    train, test = metrics["train"], metrics["holdout"]
+    dims.update(
+        max_dd=suite._max_dd(values),
+        sample_size=len(values),
+        turnover=float(gross.sum() / cash),
+        fee_drag=float(gross.sum() * fee / cash),
+        slippage_sensitivity=score - costs["slippage"]["sharpe"],
+        funding_sensitivity=score - costs["funding"]["sharpe"],
+        tail_risk=max(0.0, -float(r.nsmallest(math.ceil(0.05 * len(r))).mean())),
+        exposure=float((size * bars.mark_price / equity).mean()),
+        parameter_stability=max(abs(score - p["sharpe"]) for p in points),
+        oos_stability=abs(train["sharpe"] - test["sharpe"]),
+        regime_concentration=max(regimes.values()) / len(r),
+    )
+    separated = dict(
+        train_sharpe=train["sharpe"],
+        test_sharpe=test["sharpe"],
+        sample_size=min(train["sample_size"], test["sample_size"]),
+    )
+    windows = [
+        dict(
+            train_sharpe=metrics[a]["sharpe"],
+            test_sharpe=metrics[b]["sharpe"],
+            sample_size=metrics[b]["sample_size"],
+            selected_before=runs[a]["period_end"],
+            test_start=runs[b]["period_start"],
+        )
+        for a, b in (("train", "validation"), ("validation", "holdout"))
+    ]
+    risk = r * policy["risk_multiplier"]
+    _require((risk > -1).all(), "RISK_STRESS")
+    return dict(
+        returns=values,
+        metrics=dims,
+        split_metrics=metrics,
+        walk_forward_windows=windows,
+        purged_split=dict(separated, purge_bars=0, disjoint_runs=True),
+        embargo=dict(separated, embargo_bars=metrics["validation"]["sample_size"]),
+        parameter_sensitivity=dict(center=center, points=points),
+        cost_stress=costs,
+        latency_stress=dict(baseline=base, stressed=stressed(delay)),
+        spread_stress=dict(baseline=base, stressed=stressed(gross * spread)),
+        liquidity_stress=dict(baseline=base, stressed=stressed(impact)),
+        risk_stress=dict(
+            baseline=dict(max_dd=dims["max_dd"]), stressed=dict(max_dd=suite._max_dd(risk.tolist()))
+        ),
+        regime_stress=dict(regimes={name: dict(sample_size=n) for name, n in regimes.items()}),
+        missing_data_stress=missing,
+        bad_tick_stress=bad,
+        multiple_testing=dict(
+            family_size=len(grid),
+            alpha=policy["alpha"],
+            correction="BONFERRONI",
+            p_value=_sign_test(runs["holdout"], bars, policy["block_minutes"], fee + slip + spread),
+        ),
+    )
