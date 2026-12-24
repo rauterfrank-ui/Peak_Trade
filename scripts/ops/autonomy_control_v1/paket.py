@@ -68,7 +68,16 @@ def build(source, target, root, module, *, paper_only=False, development=False, 
                 data["receiver_host.py"] = data["receiver_host.py"].replace(
                     b"entwicklungsbetrieb", b"erhebung"
                 )
-                check(data["receiver_host.py"].count(b"erhebung.poll(") == 1, "COLLECTION_ADAPTER")
+                data["receiver_host.py"] = data["receiver_host.py"].replace(
+                    b"class ScheduledInputs:",
+                    b"class ScheduledInputs:\n    preview = staticmethod(prepare_inputs)",
+                )
+                check(
+                    data["receiver_host.py"].count(b"erhebung.poll(") == 1
+                    and data["receiver_host.py"].count(b"preview = staticmethod(prepare_inputs)")
+                    == 1,
+                    "COLLECTION_ADAPTER",
+                )
             compile(data["receiver_host.py"], "receiver_host.py", "exec")
         data["active-slots.json"] = json.dumps(
             dict(

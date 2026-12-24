@@ -8,16 +8,43 @@ from types import SimpleNamespace
 
 from scripts.ops.scheduled_test_slots_v1 import __main__ as receiver, host
 from scripts.ops.scheduled_test_slots_v1.journal import Run, Journal, DURATION
-from src.experiments.double_play_comparison_lock_v1 import digest, stamp
+from src.experiments.double_play_comparison_lock_v1 import digest, stamp, pin
 from src.ops.filegate_recovery_authority_v1 import _verify
 from . import steuerung as ctl, studien, auftragspruefung as orders
 from .entwicklungsakte import check
+from . import erhebungsjournal as ledger
+from src.ops.ranked_slot_run_source_v1 import _global_paper_slot
 from .entwicklung import NS, study
 
 FLAG = "PEAK_TRADE_COLLECTION_ONLY"
 
 
-def manifest(release, revision, slots):
+def instruments(items):
+    check(type(items) is list and items, "INSTRUMENTS")
+    for item in items:
+        check(
+            isinstance(item, dict)
+            and set(item) == {"canonical", "native"}
+            and all(type(s) is str and s and s.strip() == s for s in item.values()),
+            "INSTRUMENT",
+        )
+        slot = _global_paper_slot({"lane": "LANE_2"}, item["canonical"], item["native"])
+        base, quote = slot.base_currency, slot.quote_currency
+        suffix = "SWAP" if slot.instrument_type == "SWAP" else r"[0-9]{6}"
+        family = f"{base}-{quote}"
+        if quote == "USD" and slot.instrument_type == "FUTURES" and "_UM_XPERP-" in slot.native_id:
+            family += "_UM_XPERP"
+        check(
+            quote in ("USD", "USDT")
+            and slot.settlement_currency == quote
+            and re.fullmatch(re.escape(family) + "-" + suffix, slot.native_id),
+            "CONTRACT_IDENTITY",
+        )
+    for field in ("canonical", "native"):
+        check(len({i[field] for i in items}) == len(items), "DUPLICATE_INSTRUMENT")
+
+
+def manifest(release, revision, slots, *, journal=None):
     check(
         release.get("paper_only") is True
         and not {"study", "development"}.intersection(release)
@@ -25,7 +52,7 @@ def manifest(release, revision, slots):
         "COLLECTION_SCOPE",
     )
     ref = release["collection"]
-    roles = orders.roles(ref["roles"], revision, "COLLECT")
+    roles = orders.load(ref["roles"])["register"]
     doc = orders.load(ref["order"])
     cfg = _verify(doc["mandate"], roles["keys"]["mandate"])
     check(
@@ -38,8 +65,10 @@ def manifest(release, revision, slots):
         == {
             "revision",
             "identity",
-            "canonical",
-            "native",
+            "instruments",
+            "generation",
+            "previous",
+            "reserve_ns",
             "start_ns",
             "end_ns",
             "max_sessions",
@@ -48,16 +77,36 @@ def manifest(release, revision, slots):
         and cfg["authority"] == "NONE"
         and cfg["identity"] == digest(roles)
         and cfg["revision"] == revision
-        and all(type(cfg[k]) is str and cfg[k].strip() for k in ("native", "canonical"))
+        and pin(cfg["generation"])
+        and (cfg["previous"] is None or pin(cfg["previous"]))
+        and stamp(cfg["reserve_ns"])
         and type(cfg["max_sessions"]) is int
         and cfg["max_sessions"] > 0
         and stamp(cfg["start_ns"])
         and stamp(cfg["end_ns"])
-        and roles["start_ns"] <= cfg["start_ns"] < cfg["end_ns"] - DURATION * NS
+        and roles["start_ns"] <= cfg["start_ns"] < cfg["end_ns"] - DURATION * NS - cfg["reserve_ns"]
         and time_ns() < cfg["end_ns"] <= roles["expires_ns"],
         "COLLECTION_ORDER",
     )
+    instruments(cfg["instruments"])
+    generation = cfg["generation"]
+
+    def withdrawn():
+        if journal is not None:
+            ledger.withdraw(journal, generation)
+
+    check(
+        orders.roles(ref["roles"], revision, "COLLECT", generation=generation, withdrawn=withdrawn)
+        == roles,
+        "ROLES_CHANGED",
+    )
     return SimpleNamespace(key=digest(cfg), cfg=cfg)
+
+
+def authorized(plan, revision, slots, journal):
+    c = manifest(ctl.permitted(plan, revision), revision, slots, journal=journal)
+    check(plan["expires"] * NS >= c.cfg["end_ns"], "PLAN_TOO_SHORT")
+    return c
 
 
 def current(rev):
@@ -69,13 +118,20 @@ def current(rev):
         "COLLECTION_HOST",
     )
     host.clean_revision(rev)
-    release = ctl.permitted(ctl.host_plan(rev), rev)
+    plan = ctl.host_plan(rev)
     data = ctl.deployed()
     check(b"erhebung.poll(" in data["receiver_host.py"], "ADAPTER")
-    return manifest(release, rev, ctl.slot_binding(data["active-slots.json"], rev))
+    journal = Journal(ctl.receiver / "receiver")
+    c = authorized(plan, rev, ctl.slot_binding(data["active-slots.json"], rev), journal)
+    ledger.accept(journal, c)
+    return c
 
 
-def reservation(c, run):
+def instrument(cfg):
+    return dict(native=cfg["native_instrument_id"], canonical=cfg["canonical_instrument_id"])
+
+
+def reservation(c, run, cfg):
     return dict(
         study=c.key,
         block=run.id,
@@ -84,6 +140,8 @@ def reservation(c, run):
         identity=run.identity(),
         revision=run.sha,
         limit=c.cfg["max_sessions"],
+        instrument=instrument(cfg),
+        selection=digest(cfg),
     )
 
 
@@ -96,8 +154,34 @@ def eligible(c, run, deadline):
         and run.sha == c.cfg["revision"]
         and str(run.id) not in (*study.EXCLUDED, "49845966406")
         and c.cfg["start_ns"] <= run.created * NS <= now < deadline * NS
-        and now + DURATION * NS < c.cfg["end_ns"]
+        and now + DURATION * NS + c.cfg["reserve_ns"] < c.cfg["end_ns"]
     )
+
+
+def preview(journal, run, inputs):
+    check(
+        receiver.checked_run(run.id, run.sha, five=True) == run
+        and receiver.requested_slots(journal, run) == [2],
+        "SOURCE",
+    )
+    cfg = host.selection(run, 2, inputs.preview(journal, run).sources(journal))
+    check(
+        cfg["session_id"] == run.session(2)
+        and cfg["lane"] == "LANE_2"
+        and cfg["surface"] == "PAPER_EXCHANGE"
+        and cfg["authority"] == "NONE"
+        and cfg["n5_source"]["repository_sha"] == run.sha,
+        "N5",
+    )
+    return cfg
+
+
+def close_preparation(journal, run, state):
+    with ledger.lane(journal):
+        if state == "PREPARING":
+            journal.unfinished_preparation(run, 2)
+        check(not os.path.lexists(journal.root / run.session(2)), "SESSION_PRESENT")
+        journal.change(run, 2, state, "EXPIRED", reason="COLLECTION_WINDOW_ENDED")
 
 
 def poll(journal, revision, inputs):
@@ -108,8 +192,40 @@ def poll(journal, revision, inputs):
         revision,
         safe=lambda: all(f.done() for f in inputs.workers.active.values()),
     ):
-        c = current(revision)
+        worker = inputs.workers.active.get(2)
+        if worker and not worker.done():
+            return {}
         activated = journal.sweep()
+        pending = ledger.outstanding(journal)
+        for run, held, state in pending:
+            if state == "PREPARING" and time_ns() >= journal.deadline(run) * NS:
+                close_preparation(journal, run, state)
+            elif state in ("STARTING", "UNCERTAIN"):
+                if ledger.retire(journal, run):
+                    continue
+                if (
+                    run.sha == revision
+                    and (journal.root / run.session(2) / "closeout.json").is_file()
+                ):
+                    host.drive(journal, run, 2, None, reconcile=True)
+                return {}
+        c = current(revision)
+        for run, held, state in ledger.outstanding(journal):
+            if state not in ("QUEUED", "PREPARING"):
+                return {}
+            if held["study"] != c.key or not eligible(c, run, journal.deadline(run)):
+                close_preparation(journal, run, state)
+                continue
+            cfg = preview(journal, run, inputs)
+            check(
+                held == reservation(c, run, cfg) and journal.plan(run)["requested"] == [2],
+                "CHANGED",
+            )
+            check(
+                current(revision).key == c.key and eligible(c, run, journal.deadline(run)),
+                "CHANGED",
+            )
+            return {run.id: inputs.schedule(journal, run, None)}
         for item in reversed(receiver._deliveries(revision)["workflow_runs"]):
             if (
                 item["head_sha"] != revision
@@ -123,18 +239,19 @@ def poll(journal, revision, inputs):
                 or studien.reservation(journal, run)
             ):
                 continue
-            check(
-                receiver.checked_run(run.id, revision, five=True) == run
-                and receiver.requested_slots(journal, run) == [2],
-                "SOURCE",
-            )
+            with journal.transaction() as db:
+                if not ledger.available(db, c.key, run.id):
+                    continue
+            cfg = preview(journal, run, inputs)
             check(
                 current(revision).key == c.key and eligible(c, run, journal.deadline(run)),
                 "CHANGED",
             )
-            if journal.enqueue(run, requested=[2], study=reservation(c, run)) is None:
-                return {}
-            return {run.id: inputs.schedule(journal, run, None)}
+            if instrument(cfg) not in c.cfg["instruments"]:
+                ledger.skip(journal, run, c, instrument(cfg), digest(cfg))
+                continue
+            if journal.enqueue(run, requested=[2], study=reservation(c, run, cfg)):
+                return {run.id: inputs.schedule(journal, run, None)}
         return {}
 
 
@@ -142,37 +259,94 @@ def before_start(root):
     match = re.fullmatch(r"scheduled-([1-9][0-9]*)-s2", root.name)
     check(match and root.parent == ctl.receiver / "receiver" and root.resolve() == root, "SESSION")
     journal = Journal(root.parent)
-    rev = json.loads(ctl.private(root.parent / "active-slots.json"))["revision"]
-    run = receiver.checked_run(int(match[1]), rev, five=True)
+    candidates = [
+        r
+        for r, _, state in ledger.outstanding(journal)
+        if r.id == int(match[1]) and state == "STARTING"
+    ]
+    check(len(candidates) == 1, "STARTING")
+    run = candidates[0]
     job = journal.job(run, 2)
-    cfg = json.loads(job["binding"])["config"]
-    c = current(rev)
-    check(
-        job["state"] == "STARTING"
-        and studien.reservation(journal, run) == reservation(c, run)
-        and journal.plan(run)["requested"] == [2]
-        and cfg["lane"] == "LANE_2"
-        and cfg["session_id"] == root.name == run.session(2)
-        and cfg["native_instrument_id"] == c.cfg["native"]
-        and cfg["canonical_instrument_id"] == c.cfg["canonical"]
-        and eligible(c, run, journal.deadline(run))
-        and not ctl.paused(),
-        "COLLECTION_BINDING",
-    )
-    # Exactly one dispatch, including after a crash between this commit and start().
-    with journal.transaction() as db:
-        check(studien.reservation_in(db, run) == reservation(c, run), "RESERVATION")
-        db.execute(
-            "CREATE TABLE IF NOT EXISTS collection_dispatch_v1(run INTEGER PRIMARY KEY,study TEXT NOT NULL)"
-        )
+    try:
+        rev = json.loads(ctl.private(root.parent / "active-slots.json"))["revision"]
+        check(run.sha == rev and receiver.checked_run(run.id, rev, five=True) == run, "SOURCE")
+        cfg = json.loads(job["binding"])["config"]
+        c = current(rev)
+        held = reservation(c, run, cfg)
         check(
-            db.execute(
-                "INSERT OR IGNORE INTO collection_dispatch_v1 VALUES(?,?)", (run.id, c.key)
-            ).rowcount
-            == 1,
-            "ALREADY_STARTED",
+            journal.plan(run)["requested"] == [2]
+            and cfg["lane"] == "LANE_2"
+            and cfg["session_id"] == root.name
+            and instrument(cfg) in c.cfg["instruments"]
+            and studien.reservation(journal, run) == held,
+            "COLLECTION_BINDING",
         )
-    check(
-        current(rev).key == c.key and eligible(c, run, journal.deadline(run)) and not ctl.paused(),
-        "WITHDRAWN",
+        deadline = journal.deadline(run)
+        check(current(rev).key == c.key, "CHANGED")
+        with journal.transaction() as db:
+            check(
+                ledger.valid(db, c.key) == c.cfg
+                and studien.reservation_in(db, run) == held
+                and journal._verify(db, run)[2] == job
+                and not db.execute(
+                    "SELECT 1 FROM collection_refusal_v2 WHERE run=?", (run.id,)
+                ).fetchone(),
+                "RESERVATION",
+            )
+            check(eligible(c, run, deadline) and not ctl.paused(), "WITHDRAWN")
+            check(
+                db.execute(
+                    "INSERT OR IGNORE INTO collection_dispatch_v1 VALUES(?,?)", (run.id, c.key)
+                ).rowcount
+                == 1,
+                "ALREADY_STARTED",
+            )
+    except Exception as exc:
+        ledger.refusal(journal, run, host.reason(exc))
+        raise
+
+
+def training(inventory, revision, cutoff):
+    from . import trainingsoriginale as originals
+
+    check(stamp(cutoff) and cutoff <= time_ns(), "CUTOFF")
+    for group in inventory["groups"]:
+        profiles = {}
+        for name in group["sessions"]:
+            model = originals.turn.bridge._read(ctl.learning / name / originals.turn.turn.MODEL)
+            meta = model["contract"]["contract"]
+            check(meta["symbol"] == group["native"], "PROFILE")
+            profiles.setdefault(digest(meta), (meta, []))[1].append(name)
+        for profile, (meta, names) in profiles.items():
+            batches, reports = originals.collect(names, revision, group["canonical"], meta, cutoff)
+            yield dict(
+                revision=revision,
+                canonical=group["canonical"],
+                native=group["native"],
+                profile=profile,
+                metadata=meta,
+                cutoff_ns=cutoff,
+                batches=batches,
+                reports=reports,
+                authority="NONE",
+            )
+
+
+if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser(
+        description="Read-only collection inventory and verified originals"
     )
+    parser.add_argument("revision")
+    parser.add_argument("--cutoff-ns", type=int)
+    args = parser.parse_args()
+    roster = ledger.inventory(ctl.receiver / "receiver" / "jobs.sqlite", args.revision)
+    if args.cutoff_ns is not None:
+        groups = list(training(roster, args.revision, args.cutoff_ns))
+        check(
+            roster == ledger.inventory(ctl.receiver / "receiver" / "jobs.sqlite", args.revision),
+            "INVENTORY_CHANGED",
+        )
+        roster["training"] = groups
+    print(json.dumps(roster, sort_keys=True, allow_nan=False))

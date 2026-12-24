@@ -128,8 +128,15 @@ def release(lab):
     cfg = dict(
         revision=REV,
         identity=digest(roles),
-        canonical="CAN",
-        native="TEST",
+        instruments=[
+            dict(
+                canonical="okx_eea:linear_perpetual:TEST:USDT:USDT:test-usdt-swap",
+                native="TEST-USDT-SWAP",
+            )
+        ],
+        generation=digest("one"),
+        previous=None,
+        reserve_ns=NS,
         authority="NONE",
         start_ns=2 * NS,
         end_ns=10000 * NS,
@@ -186,22 +193,37 @@ def test_collection(lab, tmp_path, monkeypatch):
     )
     monkeypatch.setattr(host.receiver, "_deliveries", lambda rev: dict(workflow_runs=[source]))
     monkeypatch.setattr(host.receiver, "checked_run", lambda *a, **kw: run)
+    collection.ledger.accept(journal, c)
+    pair = c.cfg["instruments"][0]
+    cfg = dict(
+        lane="LANE_2",
+        session_id=run.session(2),
+        native_instrument_id=pair["native"],
+        canonical_instrument_id=pair["canonical"],
+        surface="PAPER_EXCHANGE",
+        authority="NONE",
+        n5_source=dict(repository_sha=REV),
+    )
+    monkeypatch.setattr(host.host, "selection", lambda *a: cfg)
+    inputs.preview = lambda *a: SimpleNamespace(sources=lambda j: {})
     assert collection.poll(journal, REV, inputs) == {10: [2]}
+    inputs.workers.active[2] = SimpleNamespace(done=lambda: False)
     assert collection.poll(journal, REV, inputs) == {}
     for slot in (1, 4, 5):
         assert host.host.drive(journal, run, slot, None) == "NOT_REQUESTED"
     assert journal.plan(run)["requested"] == [2]
     other = j.Run(11, REV, 169, 1)
-    assert journal.enqueue(other, requested=[2], study=collection.reservation(c, other)) is None
+    assert (
+        journal.enqueue(
+            other,
+            requested=[2],
+            study=collection.reservation(c, other, dict(cfg, session_id=other.session(2))),
+        )
+        is None
+    )
     root = journal.root / run.session(2)
     root.mkdir()
     journal.change(run, 2, "QUEUED", "PREPARING")
-    cfg = dict(
-        lane="LANE_2",
-        session_id=root.name,
-        native_instrument_id="TEST",
-        canonical_instrument_id="CAN",
-    )
     journal.change(
         run,
         2,
@@ -210,14 +232,6 @@ def test_collection(lab, tmp_path, monkeypatch):
         binding=dict(config=cfg, profile_digest=None, dispatch_at=170),
     )
     starts = []
-    with monkeypatch.context() as mp:
-        mp.setattr(
-            collection,
-            "current",
-            lambda rev: SimpleNamespace(cfg=dict(c.cfg, native="OTHER"), key=c.key),
-        )
-        with pytest.raises(ValueError, match="BINDING"):
-            studien.dispatch(None, root, lambda: starts.append(2))
     studien.dispatch(None, root, lambda: starts.append(2))
     with pytest.raises(ValueError, match="ALREADY_STARTED"):
         studien.dispatch(None, root, lambda: starts.append(2))

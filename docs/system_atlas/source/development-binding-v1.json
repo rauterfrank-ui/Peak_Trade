@@ -2489,7 +2489,7 @@
     {
       "path": "scripts/ops/autonomy_control_v1/auftragspruefung.py",
       "before_sha256": null,
-      "sha256": "212b4eb7852aa8a1a99a72ecb6b02579fcfba708281ed5cb4c44ef87d5be5266"
+      "sha256": "a1ade7d0684f57e1b929cad5dd393965b8e4704d33f4e6498a3a2c8303e142cb"
     },
     {
       "path": "scripts/ops/autonomy_control_v1/betrieb.py",
@@ -2529,7 +2529,12 @@
     {
       "path": "scripts/ops/autonomy_control_v1/erhebung.py",
       "before_sha256": null,
-      "sha256": "ba80b3fc17c9670e26c42f403ae06f2b662ed83efc2695849b6edbe73ab0a38f"
+      "sha256": "5c484cb782eaf31af342e56f3e0c850e6fddce49b244baf87bd64446955d6868"
+    },
+    {
+      "path": "scripts/ops/autonomy_control_v1/erhebungsjournal.py",
+      "before_sha256": null,
+      "sha256": "d531206a174a783cde095357e78656aa0885210f80a805b5f93c4d91a1bb086d"
     },
     {
       "path": "scripts/ops/autonomy_control_v1/folge.py",
@@ -2579,7 +2584,7 @@
     {
       "path": "scripts/ops/autonomy_control_v1/paket.py",
       "before_sha256": null,
-      "sha256": "42fc96becab3ebe75b4ab431f0299b2bc461e163e9bd1f3b78c38402de521c1e"
+      "sha256": "fb30c1c8163863380a7b4a41b73b8d3abec43284510a3ad4fa5a8f9d0a273aa6"
     },
     {
       "path": "scripts/ops/autonomy_control_v1/papiermodell.py",
@@ -2619,7 +2624,7 @@
     {
       "path": "scripts/ops/autonomy_control_v1/studien.py",
       "before_sha256": null,
-      "sha256": "c2b4b7c2de33e6a78ae639b658bbeba902b1ce02a62a7a23730a1066a5c3f628"
+      "sha256": "af3f356c904811ac6a6d144ee2ac24489d998e2f9ab2bc435a0f4089ac9c44d6"
     },
     {
       "path": "scripts/ops/autonomy_control_v1/termine.py",
@@ -9212,6 +9217,11 @@
       "sha256": "330d9e81802b3477a065bac19ecb8ab3d416f60d4ab4e5715811d33e15e54ae4"
     },
     {
+      "path": "tests/ops/test_collection_series_v2.py",
+      "before_sha256": null,
+      "sha256": "4f1ce1eed6a7a53281e5eeabfdf40792bf4b9a8cb0c8d1b5542c556fd895a424"
+    },
+    {
       "path": "tests/ops/test_current_core_entry_attempt_v1.py",
       "before_sha256": null,
       "sha256": "5ca0bb7a17709ba5ca3b369a42e08b67bda96099a1bbd5c0786b02db69bb2582"
@@ -9539,7 +9549,7 @@
     {
       "path": "tests/ops/test_development_intake_v1.py",
       "before_sha256": null,
-      "sha256": "0a1d3942c801a2c621c9246c75b37186da4a0232eece97c5a4406e7a3976f195"
+      "sha256": "12050d0916c822c7f8d7ed2943aa72b7bf9694bfcb65cbeb5b395f7d29a37f86"
     },
     {
       "path": "tests/ops/test_development_series_v1.py",
