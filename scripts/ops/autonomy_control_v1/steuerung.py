@@ -809,6 +809,16 @@ class Launch:
         if labels[0] + ".plist" in data:
             env = plistlib.loads(data[labels[0] + ".plist"]).get("EnvironmentVariables", {})
             check(env.get("PEAK_TRADE_PAPER_ONLY") == ("1" if paper else None), "PAPER_SCOPE")
+            collection = b"erhebung.poll(" in data.get("receiver_host.py", b"")
+            check(
+                env.get("PEAK_TRADE_COLLECTION_ONLY") == ("1" if collection else None)
+                and collection == ("collection" in item)
+                and (
+                    not collection
+                    or (paper and slots == [2] and not {"study", "development"}.intersection(item))
+                ),
+                "COLLECTION_SCOPE",
+            )
             dev = b"entwicklungsbetrieb.poll(" in data.get("receiver_host.py", b"")
             check(
                 env.get("PEAK_TRADE_DEVELOPMENT_ONLY") == ("1" if dev else None)

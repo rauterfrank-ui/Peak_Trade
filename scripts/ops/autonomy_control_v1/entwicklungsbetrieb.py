@@ -26,12 +26,34 @@ def manifest(release, revision, slots):
     return series
 
 
+def approved(release, revision, slots):
+    from . import auftragspruefung as orders
+
+    series = manifest(release, revision, slots)
+    register = orders.roles(release["development"]["roles"], revision, "DEVELOP")
+    check(
+        series.cfg["keys"] == register["keys"]
+        and series.cfg["expires_ns"] <= register["expires_ns"]
+        and "collection" not in release,
+        "ROLES",
+    )
+    series.register = register
+    rows, _, _ = series.snapshot()
+    if rows:
+        payload = rows["OPEN"]["event"]["body"]["payload"]
+        check(
+            series.cfg["identity"] == digest(dict(roles=digest(register), payload=digest(payload))),
+            "IDENTITY",
+        )
+    return series
+
+
 def current(rev):
     host.clean_revision(rev)
     release = ctl.permitted(ctl.host_plan(rev), rev)
     data = ctl.deployed()
     check(b"entwicklungsbetrieb.poll(" in data["receiver_host.py"], "ADAPTER")
-    return manifest(release, rev, ctl.slot_binding(data["active-slots.json"], rev))
+    return approved(release, rev, ctl.slot_binding(data["active-slots.json"], rev))
 
 
 def gate(series):
@@ -245,7 +267,12 @@ def main():
         return
     series = current(args.revision)
     if args.operation == "advance":
-        series.advance(json.loads(ctl.private(args.file)), gate=lambda: gate(series))
+        from . import auftragspruefung as orders
+
+        event = json.loads(ctl.private(args.file), object_pairs_hook=orders.unique)
+        if event["body"]["action"] == "OPEN" and not series.snapshot()[0]:
+            orders.verify_command(series, event)
+        series.advance(event, gate=lambda: gate(series))
     if args.operation == "confirm":
         gate(series)
         series.confirm(json.loads(ctl.private(args.file)))

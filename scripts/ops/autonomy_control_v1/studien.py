@@ -43,13 +43,24 @@ def enrollment(journal, revision):
     require(3 not in selected, "PAPER_PLAN")
     development = b"entwicklungsbetrieb.poll(" in data.get("receiver_host.py", b"")
     require(development == ("development" in release), "DEVELOPMENT_SCOPE")
+    collection = b"erhebung.poll(" in data.get("receiver_host.py", b"")
+    require(
+        collection == ("collection" in release)
+        and collection == (os.environ.get("PEAK_TRADE_COLLECTION_ONLY") == "1"),
+        "COLLECTION_SCOPE",
+    )
+    if collection:
+        from . import erhebung
+
+        require(mandatory, "COLLECTION_HOST")
+        return erhebung.manifest(release, revision, selected)
     if development:
         require(
             os.environ.get("PEAK_TRADE_DEVELOPMENT_ONLY") == "1" and mandatory, "DEVELOPMENT_HOST"
         )
-        from .entwicklungsbetrieb import manifest
+        from .entwicklungsbetrieb import approved
 
-        return manifest(release, revision, selected)
+        return approved(release, revision, selected)
     if "study" not in release:
         return None
     require({4, 5}.issubset(selected), "STUDY_SLOTS")
@@ -521,6 +532,9 @@ class Campaign:
 
 
 def selection(slots, held):
+    if held and held.get("signal") == "collection_v1":
+        require(held["slot"] == 2 and slots == [2], "COLLECTION_SCOPE")
+        return [2]
     if held and held.get("signal") == "development_v1":
         require(held["slot"] in (1, 2) and slots in ([1, 2], [held["slot"]]), "DEVELOPMENT_SCOPE")
         return [held["slot"]]
@@ -573,13 +587,17 @@ def replacement(db, prior, run, record):
     return True
 
 
+def _scope(record):
+    return {"collection_v1": (2,), "development_v1": (1, 2)}.get(record.get("signal"), (4, 5))
+
+
 def reserve(db, run, record, selected):
     """Called under the journal transaction, before fan-out. A second delivery cannot spend the same window."""
     require(
         record["identity"] == run.identity()
         and selected == selection(selected, record)
         and record["revision"] == run.sha
-        and record["slot"] in ((1, 2) if record.get("signal") == "development_v1" else (4, 5))
+        and record["slot"] in _scope(record)
         and not run.manual
         and run.research == (record.get("signal") == "study_clock_v1"),
         "STUDY_IDENTITY",
@@ -587,6 +605,13 @@ def reserve(db, run, record, selected):
     db.execute("""CREATE TABLE IF NOT EXISTS study_slots_v1(
         run INTEGER PRIMARY KEY,study TEXT NOT NULL,block INTEGER NOT NULL,slot INTEGER NOT NULL,
         binding TEXT NOT NULL, UNIQUE(study,block,slot))""")
+    if record.get("signal") == "collection_v1":
+        require(record["block"] == run.id and run.attempt == 1, "COLLECTION_RUN")
+        count = db.execute(
+            "SELECT COUNT(*) FROM study_slots_v1 WHERE study=?", (record["study"],)
+        ).fetchone()[0]
+        if count >= record["limit"]:
+            return False
     params = (record["study"], record["block"], record["slot"])
     existing = db.execute(
         "SELECT run,binding FROM study_slots_v1 WHERE study=? AND block=? AND slot=?", params
@@ -637,7 +662,7 @@ def reservation_in(db, run):
         tuple(row[:3]) == (value["study"], value["block"], value["slot"])
         and value["identity"] == run.identity()
         and value["revision"] == run.sha
-        and value["slot"] in ((1, 2) if value.get("signal") == "development_v1" else (4, 5)),
+        and value["slot"] in _scope(value),
         "STUDY_RESERVATION",
     )
     return value
@@ -784,6 +809,14 @@ def prepared(journal, run, slot, cfg, root, *, recheck=None):
 
 def dispatch(observer, root, start):
     """Consume one channel. Never rerun the starter to repair an absent research receipt."""
+    if os.environ.get("PEAK_TRADE_COLLECTION_ONLY") == "1":
+        from . import erhebung
+
+        require(
+            not observer and os.environ.get("PEAK_TRADE_DEVELOPMENT_ONLY") is None,
+            "COLLECTION_SCOPE",
+        )
+        erhebung.before_start(root)
     if os.environ.get("PEAK_TRADE_DEVELOPMENT_ONLY") == "1":
         from .entwicklungsbetrieb import before_start
 
