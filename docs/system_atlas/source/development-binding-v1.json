@@ -999,7 +999,7 @@
     {
       "path": "docs/ops/runbooks/SCHEDULED_LEARNING_RESEARCH_V1.md",
       "before_sha256": null,
-      "sha256": "8012275c0a51c4b1136a44e40720e9efcfaad80bcc2b59cce15b25997c913ac7"
+      "sha256": "54984b786d53b05e6f80d33e26935a1db68e56ce185054fc12f4992557e9eb09"
     },
     {
       "path": "docs/ops/runbooks/SCHEDULED_TEST_SLOTS_V1.md",
@@ -2895,6 +2895,21 @@
       "path": "scripts/ops/offline_meta_return_v1.py",
       "before_sha256": null,
       "sha256": "7ddfc1c73133ada46483da5ea712b73f4264e5b00d53acee4b2bbfe26c372c29"
+    },
+    {
+      "path": "scripts/ops/offline_trial_cycle_v1.py",
+      "before_sha256": null,
+      "sha256": "02096edd085be250a14724af8ea59c88854f56492ab441841ddd798705ece860"
+    },
+    {
+      "path": "scripts/ops/offline_trial_evidence_v1.py",
+      "before_sha256": null,
+      "sha256": "72803a36a45536ad52c475cd56a160f4c49de6fb1077134f6f83c011bd769848"
+    },
+    {
+      "path": "scripts/ops/offline_trial_feedback_v1.py",
+      "before_sha256": null,
+      "sha256": "782afffa342dc922a3c9b8ece7396774285255667e325b278b9d4a80ad518315"
     },
     {
       "path": "scripts/ops/online_readiness_daemon_v1.sh",
@@ -10390,6 +10405,16 @@
       "path": "tests/ops/test_offline_public_feed_restart_v1.py",
       "before_sha256": null,
       "sha256": "e965a5d6788347aeee96c96bfce0a7b2c6340fa702b39dda3c9a9fb03cb8657f"
+    },
+    {
+      "path": "tests/ops/test_offline_trial_cycle_v1.py",
+      "before_sha256": null,
+      "sha256": "5aa66eea004847aac5b94dd2ede7b5874edc424df780e1f3bdf65da90fca451e"
+    },
+    {
+      "path": "tests/ops/test_offline_trial_feedback_v1.py",
+      "before_sha256": null,
+      "sha256": "86b5a0b95902802f7aa7cd01e5838549b9dae1218a690370892d4421801abd31"
     },
     {
       "path": "tests/ops/test_okx_native_instrument_and_mark_price_runtime_binding_fail_closed_v1.py",
