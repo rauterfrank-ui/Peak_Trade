@@ -41,6 +41,15 @@ def enrollment(journal, revision):
     )
     selected = ctl.slot_binding(data["active-slots.json"], revision)
     require(3 not in selected, "PAPER_PLAN")
+    development = b"entwicklungsbetrieb.poll(" in data.get("receiver_host.py", b"")
+    require(development == ("development" in release), "DEVELOPMENT_SCOPE")
+    if development:
+        require(
+            os.environ.get("PEAK_TRADE_DEVELOPMENT_ONLY") == "1" and mandatory, "DEVELOPMENT_HOST"
+        )
+        from .entwicklungsbetrieb import manifest
+
+        return manifest(release, revision, selected)
     if "study" not in release:
         return None
     require({4, 5}.issubset(selected), "STUDY_SLOTS")
@@ -512,6 +521,9 @@ class Campaign:
 
 
 def selection(slots, held):
+    if held and held.get("signal") == "development_v1":
+        require(held["slot"] in (1, 2) and slots in ([1, 2], [held["slot"]]), "DEVELOPMENT_SCOPE")
+        return [held["slot"]]
     if held and held.get("signal") == "study_clock_v1":
         require(3 not in slots and held["slot"] in slots and held["slot"] in (4, 5), "STUDY_SCOPE")
         return [held["slot"]]
@@ -567,7 +579,7 @@ def reserve(db, run, record, selected):
         record["identity"] == run.identity()
         and selected == selection(selected, record)
         and record["revision"] == run.sha
-        and record["slot"] in (4, 5)
+        and record["slot"] in ((1, 2) if record.get("signal") == "development_v1" else (4, 5))
         and not run.manual
         and run.research == (record.get("signal") == "study_clock_v1"),
         "STUDY_IDENTITY",
@@ -581,6 +593,8 @@ def reserve(db, run, record, selected):
     ).fetchone()
     if existing is not None:
         if existing[0] != run.id:
+            if record.get("signal") == "development_v1":
+                return False
             return replacement(db, existing, run, record)
         require(existing[1] == encode(record), "STUDY_RESERVATION_CHANGED")
         return True
@@ -623,7 +637,7 @@ def reservation_in(db, run):
         tuple(row[:3]) == (value["study"], value["block"], value["slot"])
         and value["identity"] == run.identity()
         and value["revision"] == run.sha
-        and value["slot"] in (4, 5),
+        and value["slot"] in ((1, 2) if value.get("signal") == "development_v1" else (4, 5)),
         "STUDY_RESERVATION",
     )
     return value
@@ -770,6 +784,11 @@ def prepared(journal, run, slot, cfg, root, *, recheck=None):
 
 def dispatch(observer, root, start):
     """Consume one channel. Never rerun the starter to repair an absent research receipt."""
+    if os.environ.get("PEAK_TRADE_DEVELOPMENT_ONLY") == "1":
+        from .entwicklungsbetrieb import before_start
+
+        require(not observer, "DEVELOPMENT_SCOPE")
+        before_start(root)
     if not observer:
         return start()
     session, bridge = observer

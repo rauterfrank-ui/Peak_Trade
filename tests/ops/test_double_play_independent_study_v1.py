@@ -42,6 +42,8 @@ def proof():
 
 class Run:
     block = 0
+    first = 0
+    second = 200
 
     def __init__(self, patch, proof):
         self.clock = [0]
@@ -56,7 +58,7 @@ class Run:
         self.contract = dict(
             trial.r["contract"], profile=digest(paper.PROFILE), selector=digest("normal")
         )
-        self.clock[0] = 6
+        self.clock[0] = self.first + 6
         setup = lock.setup
         selection = lock.selection
 
@@ -85,12 +87,12 @@ class Run:
         self.spec = dict(
             pair=bound(1)[0],
             model=digest("model"),
-            trained_ns=4 * NS,
+            trained_ns=(self.first + 4) * NS,
             approval=digest("isolated"),
             contract=self.contract,
-            windows={"1": window(1, 0), "2": window(2, 200)},
-            terms=terms(200),
-            registered_ns=5 * NS,
+            windows={"1": window(1, self.first), "2": window(2, self.second)},
+            terms=terms(self.second),
+            registered_ns=(self.first + 5) * NS,
         )
         self.start()
 
@@ -130,7 +132,7 @@ class Run:
         depth="3",
         danger=True,
     ):
-        t = 0 if slot == 1 else 300 + 200 * self.block
+        t = self.first if slot == 1 else 300 + 200 * self.block
         p, r = lock.setup(slot)
         r.update(
             data=digest(slot if slot == 1 else slot + 2 * self.block),
@@ -286,7 +288,11 @@ class Run:
 
     def account(self, slot=2, *, trained=4, gap=False, prior=None, net="-1"):
         inputs, _ = paper.build(
-            (self.clock, self.results[slot - 1]), slot, prior or self.results.get(2), net=net
+            (self.clock, self.results[slot - 1]),
+            slot,
+            prior or self.results.get(2),
+            net=net,
+            start=self.second,
         )
         tape = inputs["tape"]["body"]
         o = inputs["order"]
