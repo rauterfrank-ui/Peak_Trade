@@ -448,3 +448,147 @@ def test_fixed_measurement_cutoffs(change):
     else:
         with pytest.raises(ValueError, match="TICKS"):
             abnahme.basis(c, task, record)
+
+
+def test_inert_demo_and_power():
+    import plistlib
+    from scripts.ops.autonomy_control_v1 import messauftrag as ma, steuerung, rollenplan
+
+    assert plistlib.loads(steuerung.disabled_demo()) == {
+        "Label": steuerung.labels[3],
+        "ProgramArguments": ["/usr/bin/false"],
+        "Disabled": True,
+        "RunAtLoad": False,
+    }
+    assert ma.horizon() == 60
+    design = dict(alpha=".05", alternative=".8", power=".8", variants=1, budget=1, capacity=512)
+    grid = ma.power(design, 1, [24, 28, 29, 30, 31])
+    assert [r["blocks"] for r in grid["results"] if r["power_sufficient"]] == [28, 31]
+    assert not ma.power(design, 3, [31])["results"][0]["power_sufficient"]
+    assert grid["authority"] == "NONE"
+    with pytest.raises(ValueError):
+        ma.power(design, 2, [513])
+    duties = rollenplan.responsibilities()
+    assert len(duties) == 13 and sum(len(r["parts"]) for r in duties.values()) == 19
+    assert sum(r["process"] for r in duties.values()) == 10
+
+
+def test_inventory_is_not_a_development_pair(tmp_path):
+    from scripts.ops.autonomy_control_v1 import messauftrag
+    from src.experiments.double_play_comparison_lock_v1 import sealed
+
+    tmp_path = tmp_path.resolve()
+    for slot in (1, 2):
+        session = f"scheduled-19-s{slot}"
+        folder = tmp_path / session
+        folder.mkdir()
+        f = folder / "economics-study-v1.json"
+        batch = dict(slot=slot, session=session, native="X", instrument="X", revision="a" * 40)
+        f.write_bytes(encode(sealed(dict(action="HOLD", batch=batch))))
+    rows = messauftrag.inventory(tmp_path)
+    assert [r["action"] for r in rows] == ["HOLD", "HOLD"]
+    f.write_bytes(f.read_bytes().replace(b"HOLD", b"PAIRED"))
+    with pytest.raises(ValueError):
+        messauftrag.inventory(tmp_path)
+
+
+@pytest.mark.parametrize("role", sorted(rollen.ROLES | {"benchmark", "mandate", "issuer"}))
+def test_independent_rehearsal(tmp_path, role):
+    from nacl.signing import SigningKey
+    from src.ops.filegate_recovery_authority_v1 import _signed
+    from scripts.ops.autonomy_control_v1 import rollenplan as rp, vorbereitung as v, steuerung
+    from tests.ops.test_double_play_study_provenance_v3 import authorities
+
+    root = tmp_path.resolve()
+    (root / "receiver").mkdir()
+    directory, sign = authorities(root / "receiver")
+    keys = {r: SigningKey.generate() for r in rp.NAMES - directory.keys.keys()}
+    public = {r: bytes(k.verify_key).hex() for r, k in keys.items()}
+    spec = dict(
+        schema=rollen.VERSION,
+        source_key=public.pop("supplier"),
+        uncertainty_ns=1,
+        partners=public,
+        methods={
+            k: digest(k) for k in ("finality", "phase", "dependence_basis", "stationarity_basis")
+        },
+    )
+    roster = {
+        r: {k: digest([r, k]) for k in ("operator", "principal", "service", "home", "revocation")}
+        for r in rp.NAMES
+    }
+    scope = digest(["synthetic", role])
+    req = rp.requests(directory, spec, scope, roster)
+    bad = dict(roster, producer=dict(roster["producer"], principal=roster["reviewer"]["principal"]))
+    with pytest.raises(ValueError, match="SEPARATION"):
+        rp.requests(directory, spec, scope, bad)
+    with pytest.raises(ValueError):
+        rp.assignments(directory, dict(spec, source_key=directory.keys["issuer"]))
+    for r, challenge in req.items():
+        folder = root / "roles" / r
+        folder.mkdir(parents=True)
+        checks = {}
+        for i, name in enumerate(rp.CHECKS, 1):
+            evidence = encode([r, name])
+            (folder / (name + ".evidence")).write_bytes(evidence)
+            event = dict(
+                request=digest(challenge),
+                check=name,
+                at_ns=i,
+                result="PASS",
+                source=steuerung.sha(evidence),
+            )
+            checks[name] = digest(event)
+            (folder / (name + ".json")).write_bytes(encode(event))
+        body = dict(
+            request=digest(challenge), checks=checks, authority="NONE", at_ns=10, expires_ns=30
+        )
+        packet = _signed(body, keys[r]) if r in keys else sign(r)(body)
+        (folder / "receipt.json").write_bytes(encode(packet))
+    prepared = dict(roles=req, plan={}, reasons=[])
+    request = dict(limits=dict(from_ns=20))
+    assert len(v.review(request, prepared, root / "roles", 12)["roles"]) == 13
+    with pytest.raises(ValueError):
+        v.review(request, prepared, root / "roles", 20)
+    with pytest.raises(ValueError):
+        rp.verify(req, root / "roles", 30)
+    with pytest.raises(ValueError):
+        rp.verify(rp.requests(directory, spec, digest("another"), roster), root / "roles", 12)
+    path = root / "roles" / role / "withdraw.evidence"
+    original = path.read_bytes()
+    path.write_bytes(b"changed")
+    with pytest.raises(ValueError, match="SOURCE"):
+        rp.verify(req, root / "roles", 12)
+    path.write_bytes(original)
+    (path.parent / "receipt.json").unlink()
+    with pytest.raises(FileNotFoundError):
+        rp.verify(req, root / "roles", 12)
+
+
+def test_forecast_does_not_reserve(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from scripts.ops.autonomy_control_v1 import ressourcen
+
+    root = tmp_path.resolve()
+    root.chmod(0o700)
+    c = SimpleNamespace(key=digest("plan"), p={"request": {"windows": [1, 2]}})
+    claim = dict(binding=digest("scope"), bytes={"1": 100, "2": 50})
+    monkeypatch.setattr(ressourcen, "proposal", lambda _: (root, {"1": root, "2": root}, claim))
+    amounts = []
+
+    def capacity(folder, *, planned):
+        amounts.append(planned)
+        return dict(
+            status="STOP" if planned > 200 else "OK",
+            memory_pressure="NORMAL",
+            load_per_cpu=0,
+            cpu_busy=False,
+        )
+
+    monkeypatch.setattr(ressourcen.store, "capacity", capacity)
+    assert ressourcen.inspect(c) == "OK"
+    assert ressourcen.inspect(c, projected_blocks=3) == "STORAGE_STOP"
+    assert amounts == [100, 50, 250, 125]
+    with pytest.raises(ValueError, match="PROJECTION_ONLY"):
+        ressourcen.inspect(c, commit=True, projected_blocks=3)
+    assert not list(root.iterdir())

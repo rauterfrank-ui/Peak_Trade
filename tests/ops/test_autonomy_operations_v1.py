@@ -380,6 +380,7 @@ def test_paper_setup_is_inert_and_tamper_evident(tmp_path, monkeypatch):
     items[ctl.labels[0] + ".plist"] = plistlib.dumps(
         dict(EnvironmentVariables=dict(PEAK_TRADE_PAPER_ONLY="1"))
     )
+    items[ctl.labels[3] + ".plist"] = ctl.disabled_demo()
     for name, value in items.items():
         ctl.save(folder / name, value)
 
@@ -389,6 +390,10 @@ def test_paper_setup_is_inert_and_tamper_evident(tmp_path, monkeypatch):
 
     monkeypatch.setattr(ctl, "command", command)
     monkeypatch.setattr(ctl, "validate", lambda *a: items)
+    with monkeypatch.context() as legacy:
+        legacy.setitem(items, ctl.labels[3] + ".plist", plistlib.dumps(dict(RunAtLoad=True)))
+        with pytest.raises(ValueError, match="STUDY_DEMO_TEMPLATE"):
+            betrieb.setup_plan(folder, rev, ctl.fingerprint(items), ctl_dir)
     dest = tmp_path / "inert"
     plan = betrieb.stage(folder, rev, ctl.fingerprint(items), ctl_dir, dest)
     assert plan["stopped"] and ctl.labels[3] not in plan["roles"] and len(plan["roles"]) == 6

@@ -158,9 +158,24 @@ def _save(root, path, rows, before):
     _mirror(path, rows)
 
 
-def inspect(c, *, commit=False, release=False, check_released=False):
+def inspect(c, *, commit=False, release=False, check_released=False, projected_blocks=0):
     """Reserve projected space before registration. Unknown work stays charged after crashes."""
+    require(
+        type(projected_blocks) is int
+        and projected_blocks >= 0
+        and (not projected_blocks or not (commit or release or check_released)),
+        "STUDY_PROJECTION_ONLY",
+    )
     root, volumes, claim = proposal(c)
+    # Forecast an additional study at the same per-block cost. Never store this amount.
+    extra = (
+        {
+            dev: amount // len(c.p["request"]["windows"]) * projected_blocks
+            for dev, amount in claim["bytes"].items()
+        }
+        if projected_blocks
+        else {}
+    )
     require(
         pin(c.key) and root.stat().st_uid == os.getuid() and not root.stat().st_mode & 0o077,
         "STUDY_BUDGET",
@@ -201,7 +216,10 @@ def inspect(c, *, commit=False, release=False, check_released=False):
         else:
             rows[c.key] = claim
             signals = [
-                store.capacity(folder, planned=sum(v["bytes"].get(k, 0) for v in rows.values()))
+                store.capacity(
+                    folder,
+                    planned=extra.get(k, 0) + sum(v["bytes"].get(k, 0) for v in rows.values()),
+                )
                 for k, folder in volumes.items()
             ]
             if any(s["status"] == "STOP" for s in signals):

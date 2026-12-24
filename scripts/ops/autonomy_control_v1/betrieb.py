@@ -201,6 +201,7 @@ def setup_plan(folder, revision, expected, controller):
     from scripts.ops.autonomy_control_v1 import aufsicht
 
     data = ctl.validate(folder, revision, expected)
+    require(data[ctl.labels[3] + ".plist"] == ctl.disabled_demo(), "STUDY_DEMO_TEMPLATE")
     mgr = ctl.Launch()
     mgr.configure(dict(paper_only=True, path=str(folder)), data, revision)
     require({4, 5}.issubset(ctl.slot_binding(data["active-slots.json"], revision)), "STUDY_SLOTS")
