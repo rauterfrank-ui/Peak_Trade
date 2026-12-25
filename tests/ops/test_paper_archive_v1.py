@@ -156,7 +156,17 @@ def capture(trust, facts, keys, index, monkeypatch):
     )
 
 
-def build(tmp_path, monkeypatch, *, lag=3, revision=None, market=None, side="BUY"):
+def build(
+    tmp_path,
+    monkeypatch,
+    *,
+    lag=3,
+    revision=None,
+    market=None,
+    side="BUY",
+    completed=None,
+    on_preview=None,
+):
     keys = {}
     template = generation(tmp_path, signers=keys, short=False)
     template.pop("signatures")
@@ -232,6 +242,10 @@ def build(tmp_path, monkeypatch, *, lag=3, revision=None, market=None, side="BUY
             body[k] = str(p)
         trust = dict(body, signatures=sign(keys, body))
         pin = calendar.stage(Path(trust["preview"]), trust, trust["package"], anchors=trust["keys"])
+        if on_preview and i:
+            on_preview(refs, Path(trust["preview"]), pin, trust, keys)
+        if i == completed:
+            break
         now = start + 3
         with journal.transaction() as db:
             manual._request(db, journal, key, rev, True)
