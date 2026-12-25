@@ -2944,7 +2944,7 @@
     {
       "path": "scripts/ops/offline_paper_cycle_v1.py",
       "before_sha256": null,
-      "sha256": "0e2059ca34f19bba6f75ebaaf4ef08b9fcd6e4c8f500f726425071d564d047e4"
+      "sha256": "71321caabb1f2d4bda51a064abda5fa417742276b208e3e73370a8c894b2b213"
     },
     {
       "path": "scripts/ops/offline_rejection_diagnosis_v1.py",
@@ -10489,7 +10489,7 @@
     {
       "path": "tests/ops/test_offline_paper_cycle_v1.py",
       "before_sha256": null,
-      "sha256": "cb67e36e30bc8457a4e8655379ed732e00416bb4925aafea3fc0ae5d357d4d1d"
+      "sha256": "a89476563fc20c836a08ccf367f06cf7ba7213ff9e185d9f2da5b196b823e5d2"
     },
     {
       "path": "tests/ops/test_offline_public_feed_account_reconciliation_v1.py",
@@ -10505,6 +10505,11 @@
       "path": "tests/ops/test_offline_public_feed_restart_v1.py",
       "before_sha256": null,
       "sha256": "e965a5d6788347aeee96c96bfce0a7b2c6340fa702b39dda3c9a9fb03cb8657f"
+    },
+    {
+      "path": "tests/ops/test_offline_ranked_cycle_v1.py",
+      "before_sha256": null,
+      "sha256": "59892db54a471398283647fc2010b1c7d57c38d9ff82210c3558cfd2e6da00a4"
     },
     {
       "path": "tests/ops/test_offline_trial_cycle_v1.py",

@@ -220,3 +220,53 @@ def test_crash_and_retry(tmp_path, cut):
     assert len(events[-1]["account"]["fill_order"]) == 4
     assert len(result["feedback"]["transitions"]) == 4
     assert len(list(tmp_path.glob("*/result.json"))) == 1
+
+
+def test_time_limited_model_and_opposite_signal(tmp_path):
+    k, dev, series, _ = case(tmp_path, 5, 1)
+    tape = series(112)
+    for window in (
+        dict(valid_from=tape[-1].booked),
+        dict(valid_until=tape[2].booked),
+        dict(revoked_at=tape[2].reviewed),
+    ):
+        report, events = cycle(tmp_path, k, dev, tape, **window)
+        assert not events[-1]["account"]["fill_order"]
+        assert report["started_at"] == tape[0].booked
+    from tests.ops.test_offline_flat_paper_v1 import holdout
+
+    _, events = cycle(tmp_path, k, dev, holdout(direction=-1))
+    assert not events[-1]["account"]["fill_order"]
+
+
+@pytest.mark.parametrize("fault", ["account", "cursor", "quantity", "parent", "g17"])
+def test_precommit_conflict_never_books(tmp_path, monkeypatch, fault):
+    from dataclasses import replace
+
+    k, dev, series, _ = case(tmp_path, 5, 1)
+    verify = e._Entry.verify
+
+    def conflict(self, session, cycle, fill, evidence, clock):
+        if fault == "cursor":
+            monkeypatch.setattr(
+                e.occupied,
+                "load_current_productive_sidestate_confirmation_cursor_v1",
+                lambda path: {},
+            )
+        elif fault == "account":
+            self.proof[1].budget["original_snapshot"]["accounting"]["initial_equity"] = "0"
+        elif fault == "quantity":
+            fill = replace(fill, quantity=fill.quantity + 1)
+        elif fault == "parent":
+            evidence["decision_id"] = "other"
+        else:
+            evidence["source_hashes"] = {}
+        return verify(self, session, cycle, fill, evidence, clock)
+
+    monkeypatch.setattr(e._Entry, "verify", conflict)
+    with pytest.raises(ValueError, match="OFFLINE_FLAT_(PREFLIGHT|CURSOR|G17)"):
+        cycle(tmp_path, k, dev, series(112))
+    assert not any(tmp_path.rglob("opening-plan.json"))
+    assert not any(tmp_path.rglob("opening-fill.json"))
+    assert not any(tmp_path.rglob("episodes"))
+    assert e.reviews._offline.get() is None

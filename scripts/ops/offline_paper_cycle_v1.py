@@ -94,6 +94,13 @@ class Portfolio(paper.Arm):
         require(self.episode <= len(self.selections), "FRESH_SELECTION_REQUIRED")
         cfg = self.selections[self.episode - 1]
         require(
+            all(
+                cfg["paper_account_opening"]["digest"] != old["paper_account_opening"]["digest"]
+                for old in self.selections[: self.episode - 1]
+            ),
+            "FRESH_ACCOUNT_REQUIRED",
+        )
+        require(
             cfg["session_id"] == self.name
             and cfg["authority"] == "NONE"
             and cfg["surface"] == "PAPER_EXCHANGE"
@@ -136,7 +143,9 @@ class _RecordedDecisions:
 
         self.capture = dict(decision=cycle.replay.evidence.decision_id)
         try:
-            raw = self.handoff._freeze(host, market, cycle, self.observer, self.handoff._context())
+            raw = self.handoff._freeze(
+                host, market, cycle, self.observer.capture, self.handoff._context()
+            )
             self.capture["ddo"] = self.handoff._store(raw)
             row = json.loads(raw)
             if self.turn and row["batch"]["switched"]:
@@ -154,7 +163,15 @@ class _RecordedDecisions:
                 self.capture["comparison"] = owner.choice(
                     model, owner.packet(row, market), version=self.turn[1]
                 )
-        except (OSError, ValueError, TypeError, KeyError, ArithmeticError, RuntimeError) as error:
+        except (
+            OSError,
+            ValueError,
+            TypeError,
+            LookupError,
+            AttributeError,
+            ArithmeticError,
+            RuntimeError,
+        ) as error:
             self.capture["unavailable"] = type(error).__name__
 
 
@@ -323,9 +340,14 @@ class _Entry:
             and not self.proof,
             "SCOPE",
         )
+        if self.model is None:
+            return None
+        if sample.reviewed + self.model["plan"]["minutes"] * 60 >= card.market.trade_deadline:
+            review["paper_comparison"] = {"blocked": ["HORIZON_CROSSES_FUNDING_OR_EXPIRY"]}
+            return None
         observed = {}
         reviews._compare(inp, card, review, "PAPER", observed)
-        if self.model is None or observed.get("observed_side") != self.model["plan"]["side"]:
+        if observed.get("observed_side") != self.model["plan"]["side"]:
             return None
         limit = self.limit
         session.measured_cap = None
@@ -418,7 +440,15 @@ class _Entry:
         frame = read_current_core_entry_assessment_frame_v1(cycle.outgoing_cursor)
         decision = cycle.decision_outcome
         require(
-            estimate == replace(fill, fill_id=estimate.fill_id)
+            cycle.replay.evidence.input_digest == bound.input_digest
+            and replay.owner.derive_decision_id(
+                replay_id=bound.original.replay_id,
+                instrument_id=bound.original.instrument_id,
+                trading_epoch=bound.original.trading_epoch,
+                input_digest=bound.input_digest,
+            )
+            == evidence["decision_id"]
+            and estimate == replace(fill, fill_id=estimate.fill_id)
             and frame["entry"]["decision_outcome"]
             == frame["parent"]["decision_outcome"]
             == decision
@@ -562,6 +592,9 @@ def run(
     assignments=(),
     assignment_key=None,
     turn_key=None,
+    valid_from=None,
+    valid_until=None,
+    revoked_at=None,
 ):
     """Offline only. Version is an independent pin or None for observation.
 
@@ -591,6 +624,16 @@ def run(
     for sample in samples:
         sample.verify(plan, previous)
         previous = sample
+    from math import isfinite
+
+    require(
+        all(
+            v is None or type(v) in (float, int) and isfinite(v) and v > 0
+            for v in (valid_from, valid_until, revoked_at)
+        )
+        and (valid_from is None or valid_until is None or valid_from < valid_until),
+        "VALIDITY",
+    )
     model = None
     if version is not None:
         candidates = models(root, plan_key, development)
@@ -610,6 +653,10 @@ def run(
     )
     settings = dict(
         assignment_key=assignment_key,
+        requested_version=version,
+        valid_from=valid_from,
+        valid_until=valid_until,
+        revoked_at=revoked_at,
         turn_key=turn_key,
         plan=plan_key,
         development=development,
@@ -657,8 +704,18 @@ def run(
                         "RECONCILED_CAPITAL",
                     )
             if host is None:
+                available = (valid_from is None or sample.reviewed >= valid_from) and all(
+                    t is None or sample.booked < t for t in (valid_until, revoked_at)
+                )
                 before = paper.Account.from_durable_dict(arm.session.accounting.to_durable_dict())
-                result = _enter(arm.session, arm.cards, sample, model, D(plan["limit"]), deferred)
+                result = _enter(
+                    arm.session,
+                    arm.cards,
+                    sample,
+                    model if available else None,
+                    D(plan["limit"]),
+                    deferred,
+                )
                 comparison = result.get("entry_review", {}).get("paper_comparison", {})
                 if "prediction" in comparison:
                     from types import SimpleNamespace
