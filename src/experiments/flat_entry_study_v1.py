@@ -199,8 +199,7 @@ def bind(inp, prediction, model, card, review, *, quantity, session, at):
     check(
         inp.venue_flat
         and inp.position_state == PositionState.FLAT_RECONCILED
-        and inp.existing_position_side == ExistingPositionSide.NONE
-        and inp.offline_flat_evidence is None,
+        and inp.existing_position_side == ExistingPositionSide.NONE,
         "POSITION",
     )
     check(
@@ -265,12 +264,9 @@ def bind(inp, prediction, model, card, review, *, quantity, session, at):
         costs=dict(report["cost_inputs"], expected_gross_edge=prediction["gross"]),
     )
     raw = json.dumps(body, sort_keys=True, allow_nan=False)
-    return replace(
-        inp,
-        input_digest=sha256(raw.encode()).hexdigest(),
-        offline_flat_evidence=raw,
-        regime_bull_bear_switch_evidence_path=None,
-    )
+    from src.experiments.flat_entry_replay_v1 import Bound
+
+    return Bound(inp, sha256(raw.encode()).hexdigest(), raw)
 
 
 def settle(prediction, anchor, later_card, later_review):
@@ -338,36 +334,9 @@ def settle(prediction, anchor, later_card, later_review):
 
 
 def replay(inp, prediction, model, card, review, **binding):
-    """Call the identical numeric preview and final pure consumer, never the trading host."""
-    from src.ops.full_core_live_path_composition_root_v1.current_productive_numeric_entry_admission_v1 import (
-        _prepare_current_productive_numeric_entry_v1,
-    )
-    from trading.master_v2.integrated_offline_trading_logic_replay_v1 import (
-        run_integrated_offline_trading_logic_replay_v1 as run,
-    )
-    from src.learning.deterministic_decision_outcome_v0.capture_v0 import (
-        DdoCaptureBindingV0,
-        bind_capture_session_v0,
-        reset_capture_session_v0,
-    )
+    from src.experiments.flat_entry_replay_v1 import evaluate
 
-    detached = bind(inp, prediction, model, card, review, **binding)
-    candidate, preview, reasons = _prepare_current_productive_numeric_entry_v1(
-        detached, replay_runner=run
-    )
-    check(not reasons and candidate.input_digest == detached.input_digest, "NUMERIC_OR_GATE")
-    token = bind_capture_session_v0(DdoCaptureBindingV0(enabled=False))
-    try:
-        final = run(candidate)
-    finally:
-        reset_capture_session_v0(token)
-    check(
-        preview is not None
-        and final.evidence.semantic_digest == preview.evidence.semantic_digest
-        and not final.evidence.execution_eligible,
-        "PREVIEW",
-    )
-    return final
+    return evaluate(bind(inp, prediction, model, card, review, **binding))
 
 
 def compare_turn(versions, ctx, event):

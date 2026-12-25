@@ -75,7 +75,7 @@ def test_card_to_two_replays(tmp_path, monkeypatch):
         with pytest.raises(ValueError, match="QUANTITY"):
             study.bind(*args, **dict(binding, quantity=D(1)))
         bound = study.bind(*args, **binding)
-        assert bound.trading_gate == inp.trading_gate
+        assert bound.original.trading_gate == inp.trading_gate
         for gate in (inp.trading_gate.EXIT_ONLY, inp.trading_gate.BLOCKED):
             restricted = study.replay(replace(inp, trading_gate=gate), *args[1:], **binding)
             assert restricted.evidence.decision_outcome not in ("enter_long", "enter_short")
@@ -96,8 +96,8 @@ def test_card_to_two_replays(tmp_path, monkeypatch):
         assert not final.evidence.execution_eligible
         from trading.master_v2.integrated_offline_trading_logic_replay_v1 import (
             _survival_input_for_assessment,
-            resolve_offline_flat_inputs_v1,
         )
+        from src.experiments.flat_entry_replay_v1 import resolve as resolve_offline_flat_inputs_v1
 
         for group, key in [
             ("costs", "expected_gross_edge"),
@@ -113,7 +113,7 @@ def test_card_to_two_replays(tmp_path, monkeypatch):
             with pytest.raises(ValueError, match="EVIDENCE_CHANGED"):
                 resolve_offline_flat_inputs_v1(
                     replace(bound, offline_flat_evidence=json.dumps(data)),
-                    _survival_input_for_assessment(bound, final.intermediate.bull_assessment),
+                    _survival_input_for_assessment(inp, final.intermediate.bull_assessment),
                 )
     assert versions == [("ENTER", "pass"), ("WAIT", "fail")]
     assert session.accounting.position is None

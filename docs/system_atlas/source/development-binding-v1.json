@@ -1979,7 +1979,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "fb9b07fe7ada7594af159b60cafe4cf7af5987699dde7400b287baaa8a9caf6f"
+      "sha256": "34509dfeeb23aeee5676b0391905f8ece29c4ce1b3431d60e670fbd9f738c948"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -4702,9 +4702,14 @@
       "sha256": "d3aa4d033502196b4dd9d58216deaa237cc0bb2e9baf3fda01fff021046b937f"
     },
     {
+      "path": "src/experiments/flat_entry_replay_v1.py",
+      "before_sha256": null,
+      "sha256": "c8ac09ffac520525787fd8fec3f789f2d88fd103ea0e63809d381b64aee827c8"
+    },
+    {
       "path": "src/experiments/flat_entry_study_v1.py",
       "before_sha256": null,
-      "sha256": "578e9ce5c7dae2f5fb25b67a296c5df74503c781f9769b8497547290994186f1"
+      "sha256": "efda2fee05114e2d437c7fcb731b2e1ab3b9adc40d27945711cbd44798b2a582"
     },
     {
       "path": "src/experiments/high_vol_research_followup_v1.py",
@@ -6334,7 +6339,7 @@
     {
       "path": "src/ops/full_core_live_path_composition_root_v1/current_productive_numeric_entry_admission_v1.py",
       "before_sha256": null,
-      "sha256": "8e23b6957ee73a0e02c7ed6e913dd9108135397f5ac25d07e5011d6f6bdf2801"
+      "sha256": "b26ab42a58ef0da411b8745498daf585045ea1b61c91aef3bd7e09b892cc2ad7"
     },
     {
       "path": "src/ops/full_core_live_path_composition_root_v1/current_productive_one_shot_fresh_envelope_permit_mint_durable_consume_and_post_join_v1.py",
@@ -7800,11 +7805,6 @@
       "path": "src/trading/master_v2/deterministic_scope_event_generator_v1.py",
       "before_sha256": "ac4ef2dacee28101b5c5f324836390c34b8e7d4a6682e44f61933f131fb09c2f",
       "sha256": "9ad4fc09e61e38375c635042c5f8e0fc238e257ee8eb945714553f359b20e81c"
-    },
-    {
-      "path": "src/trading/master_v2/integrated_offline_trading_logic_replay_v1.py",
-      "before_sha256": "cccf8b939970f63a46db19e88e2a91c087ba76f22cde2fa3e85684f143147254",
-      "sha256": "c26fe9eb52d36040e1db5dcc1143c5c4ee0650d75797a8d6a8171615f2d7f120"
     },
     {
       "path": "src/trading/master_v2/integrated_vs_scenario_replay_full_system_parity_harness_v0.py",
@@ -10064,7 +10064,7 @@
     {
       "path": "tests/ops/test_flat_entry_study_v1.py",
       "before_sha256": null,
-      "sha256": "1704affeb44aa2c6b89419dc52ea753cee39c72091ad969601af71aba8dbd378"
+      "sha256": "6456e50c726b364810dfa4ec032a5d548b4899e160be7ffd4be87cfa02e0dacc"
     },
     {
       "path": "tests/ops/test_full_core_current_productive_29p_cap24_bound_instrument_provenance_handoff_v1.py",

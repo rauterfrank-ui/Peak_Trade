@@ -355,7 +355,6 @@ class IntegratedOfflineReplayInputV1:
     registry_snapshot_digest: str = ""
     # P5.1 capability: optional immutable layered-core seal for CZ-4 delegated replay.
     layered_core_authority_seal: Optional[LayeredCoreAuthoritySealV1] = None
-    offline_flat_evidence: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -1338,40 +1337,6 @@ def _survival_input_for_assessment(
     )
 
 
-def resolve_offline_flat_inputs_v1(
-    inp: IntegratedOfflineReplayInputV1,
-    scenario: SurvivalAssessmentInputV1,
-) -> SurvivalAssessmentInputV1:
-    """Optional evidence for a detached research replay. Preserve all policy and veto fields."""
-    assessment = scenario.directional_assessment
-    raw = inp.offline_flat_evidence
-    if raw is not None:
-        from dataclasses import asdict
-
-        facts = json.loads(raw)
-        if not (
-            hashlib.sha256(raw.encode()).hexdigest() == inp.input_digest
-            and facts["target"] == "FLAT_VS_WAIT_SIMPLE_GROSS_FRACTION_V1"
-            and _valid_sha256_hex(facts["source"])
-            and facts["replay"] == inp.replay_id
-            and facts["epoch"] == inp.trading_epoch == assessment.trading_epoch
-            and facts["instrument"] == inp.instrument_id == assessment.instrument_id
-            and facts["context"] == inp.canonical_market_context.input_digest
-            and facts["decision"] == inp.canonical_market_context.decision_time
-            and facts["policy"] == asdict(inp.policies.survival)
-            and inp.venue_flat
-            and inp.existing_position_side == ExistingPositionSide.NONE
-            and inp.position_state == PositionState.FLAT_RECONCILED
-            and facts["side"]
-            == ("BUY" if assessment.side == DirectionalAssessmentSide.LONG else "SELL")
-        ):
-            raise ValueError("OFFLINE_FLAT_EVIDENCE_CHANGED")
-        costs = SurvivalCostInputsV1(**facts["costs"])
-        metrics = SurvivalMetricInputsV1(**facts["metrics"])
-        return replace(scenario, cost_inputs=costs, metric_inputs=metrics)
-    return scenario
-
-
 def _suitability_input_for_assessment(
     inp: IntegratedOfflineReplayInputV1,
     assessment: DirectionalAssessmentV1,
@@ -1440,12 +1405,9 @@ def run_integrated_offline_trading_logic_replay_v1(
         scope_initialization_policy_uses_instrument_relative_magnitude_v1,
     )
 
-    if (
-        not scope_initialization_policy_uses_instrument_relative_magnitude_v1(
-            inp.policies.scope_initialization
-        )
-        or inp.policies.scope_event_generator.legacy_distance_limits
-    ):
+    if not scope_initialization_policy_uses_instrument_relative_magnitude_v1(
+        inp.policies.scope_initialization
+    ) or inp.policies.scope_event_generator.legacy_distance_limits:
         fail_reasons.append("fixed_scope_policy_retired")
 
     if inp.strategy_identity_enforcement == STRATEGY_IDENTITY_ENFORCEMENT_REGISTRY_DERIVED:
@@ -1726,11 +1688,7 @@ def run_integrated_offline_trading_logic_replay_v1(
                 snapshot=current_scope,
                 bound_context=bound_context,
             )
-        except (
-            CanonicalVolatilityBindingError,
-            CanonicalVolatilityQuarantineError,
-            ValueError,
-        ) as exc:
+        except (CanonicalVolatilityBindingError, CanonicalVolatilityQuarantineError, ValueError) as exc:
             reasons = (f"dynamic_scope_volatility_fail_closed:{type(exc).__name__}",)
             evidence = _blocked_evidence(inp, fail_reasons=reasons)
             return _annotated_replay_result(
@@ -1758,9 +1716,7 @@ def run_integrated_offline_trading_logic_replay_v1(
         ):
             reasons = ("legacy_chop_scope_requires_explicit_policy_migration",)
             return _annotated_replay_result(
-                inp,
-                replay_pass=False,
-                fail_reasons=reasons,
+                inp, replay_pass=False, fail_reasons=reasons,
                 evidence=_blocked_evidence(inp, fail_reasons=reasons),
             )
         runtime_scope_pre = update_dynamic_boundaries(
@@ -1891,9 +1847,7 @@ def run_integrated_offline_trading_logic_replay_v1(
             confirmation_progress=selected_c3.confirmation_progress_after,
         )
         selected_survival = evaluate_survival_assessment_v1(
-            resolve_offline_flat_inputs_v1(
-                inp, _survival_input_for_assessment(inp, selected_c3.assessment)
-            ),
+            _survival_input_for_assessment(inp, selected_c3.assessment),
             inp.policies.survival,
         )
         selected_suitability = evaluate_suitability_binding_v1(
