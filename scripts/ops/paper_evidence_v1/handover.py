@@ -1,0 +1,286 @@
+"""One generation, cold inspection and shutdown. Does not launch or unpause anything."""
+
+from datetime import datetime
+import json
+import os
+from pathlib import Path
+from time import time
+from scripts.ops.offline_flat_originals_v1 import checked, digest, retain, workspace
+from scripts.ops.offline_paper_study_v1 import check_installation
+from scripts.ops.scheduled_test_slots_v1 import manual
+from . import calendar, maintenance as m
+from .maintenance import ctl, require, ins
+
+
+def journal():
+    base = manual.BASE / "receiver"
+    path = base / "jobs.sqlite"
+    require(base == ctl.receiver / "receiver" and not any(base.glob("jobs.sqlite-*")), "JOURNAL")
+    pin = ctl.sha(m._file(path))
+    with manual._reader(manual.Journal(base)) as db:
+        m._integrity(db)
+        m.incident.read_terminal(db, base)
+        manual._owner(db)
+    ctl.idle()
+    require(pin == ctl.sha(m._file(path)) and not any(base.glob("jobs.sqlite-*")), "CHANGED")
+    return pin
+
+
+def acceptance(directory, confirmation, controller, journal_pin):
+    """Cold readback in the target checkout, before making a preview."""
+    workspace(directory)
+    m.stopped()
+    manifest = checked(directory / "complete.json", confirmation)
+    previous = ins._read(directory / "backup")
+    new = ins._read(directory / "candidate")
+    rev = manifest["plan"]["revision"]
+    require(
+        manifest == json.loads(m._file(directory / "manifest.json"))
+        and ctl.fingerprint(previous) == manifest["before"] == m.BEFORE
+        and ctl.fingerprint(new) == manifest["after"]
+        and ins.snapshot(controller) == new
+        and len(new) == 9
+        and ctl.slot_binding(new["active-slots.json"], rev) == [1, 2, 4, 5]
+        and journal() == journal_pin,
+        "INSTALLATION",
+    )
+    receiver = ctl.sha(new["receiver_host.py"])
+    check_installation(ctl.receiver / "receiver_host.py", Path.cwd(), rev, receiver)
+    m.stopped()
+    return dict(
+        revision=rev,
+        receiver_sha256=receiver,
+        transaction=confirmation,
+        journal=journal_pin,
+        installed=manifest["after"],
+        package=manifest["plan"]["package"],
+        predecessor=ctl.fingerprint({k: previous[k] for k in ctl.files()}),
+        authority="NONE",
+    )
+
+
+def markers(trust):
+    def raw(obj):
+        return json.dumps(obj, sort_keys=True, indent=2).encode()
+
+    evidence = raw(trust)
+    gate = dict(
+        scope="LOCAL_SCHEDULED_TEST_SERVICES_V1",
+        expires=trust["shutdown"],
+        releases={trust["revision"]: calendar.item(trust, evidence)},
+    )
+    return {"enabled.json": raw(gate), "paper-evidence.json": evidence}
+
+
+def preflight(preview, pin, anchors, *, directory, confirmation, controller, journal_pin):
+    """Read-only. Require operator-pinned preview and independent role keys."""
+    workspace(preview)
+    packet = checked(preview / "preview.json", pin)
+    trust = packet["trust"]
+    batch = calendar.verify(trust)
+    release = packet["release"]
+    require(
+        Path(trust["preview"]) == preview
+        and trust["keys"] == anchors
+        and packet["authority"] == "NONE"
+        and Path(trust["checkout"]) == Path.cwd()
+        and release == calendar.item(trust, markers(trust)["paper-evidence.json"])
+        and batch["key"] == trust["calendar"]["development"][0]
+        and not any(Path(trust["series"]).iterdir())
+        and not os.path.lexists(ctl.directory / "transaction.json"),
+        "SCOPE",
+    )
+    accepted = acceptance(directory, confirmation, controller, journal_pin)
+    rev = trust["revision"]
+    data = ctl.validate(Path(release["path"]), rev, release["digest"])
+    manager = ctl.Launch()
+    manager.configure(release, data, rev)
+    require(
+        accepted["revision"] == rev
+        and accepted["receiver_sha256"] == trust["receiver_sha256"]
+        and release["from"] == accepted["predecessor"]
+        and release["digest"] == accepted["package"]
+        and time() < batch["opens"]
+        and ctl.labels[3] not in manager.active
+        and ctl.deployed() == {k: data[k] for k in ctl.files()}
+        and ctl.head() == rev,
+        "PACKAGE",
+    )
+    with manual._reader(manual.Journal(manual.BASE / "receiver")) as db:
+        manual._check_idle(db, manual._owner(db), batch["opens"])
+        require(
+            not db.execute(
+                "SELECT 1 FROM manual_requests_v1 WHERE request_key=? OR run=?",
+                (batch["key"], batch["run"]),
+            ).fetchone(),
+            "REUSED",
+        )
+    return dict(preview=pin, accepted=accepted, guard=timers(trust), authority="NONE")
+
+
+def timers(trust):
+    return dict(
+        series=digest(trust),
+        stop=trust["shutdown"],
+        review=trust["review_at"],
+        automatic_followup=False,
+        authority="NONE",
+    )
+
+
+def guard(trust, heartbeat, now):
+    """The independent timer must carry the operator's reviewed preview and role pins."""
+    packet = checked(Path(trust["preview"]) / "preview.json", heartbeat["preview"])
+    require(packet["trust"] == trust and heartbeat["anchors"] == trust["keys"], "ANCHORS")
+    require(
+        heartbeat["state"] == "ARMED"
+        and heartbeat["timers"] == timers(trust)
+        and 0 <= now - heartbeat["at"] < 90
+        and trust["batch"]["opens"] <= now < trust["batch"]["expires"],
+        "GUARD",
+    )
+
+
+def admission(trust, heartbeat, *, anchors, preview_pin):
+    """Final checks for an operator. Never enqueue a job."""
+    from .scope import enrolled
+
+    batch = calendar.verify(trust)
+    rev = trust["revision"]
+    packet = checked(Path(trust["preview"]) / "preview.json", preview_pin)
+    require(
+        packet["trust"] == trust
+        and trust["keys"] == anchors
+        and heartbeat["preview"] == preview_pin
+        and ctl.head() == rev
+        and ctl.host_plan(rev) == json.loads(markers(trust)["enabled.json"])
+        and enrolled(rev) == trust
+        and trust["calendar"]["development"][0] == batch["key"],
+        "SCOPE",
+    )
+    status = json.loads(m._file(ctl.receiver / "status.json"))
+    now = time()
+    guard(trust, heartbeat, now)
+    require(
+        status["state"] == "POLL_OK"
+        and status["revision"] == rev
+        and status["runs"] == {}
+        and 0 <= now - datetime.fromisoformat(status["utc"]).timestamp() <= 180,
+        "POLL",
+    )
+    with manual._reader(manual.Journal(manual.BASE / "receiver")) as db:
+        manual._check_idle(db, manual._owner(db), now)
+        require(
+            not db.execute(
+                "SELECT 1 FROM manual_requests_v1 WHERE request_key=? OR run=?",
+                (batch["key"], batch["run"]),
+            ).fetchone(),
+            "REUSED",
+        )
+    return dict(key=batch["key"], revision=rev, run=batch["run"], authority="NONE")
+
+
+def archive(trust, *, confirmation):
+    """After both pauses and service shutdown. Resume even between the two removals."""
+    require(digest(trust) == confirmation, "CONFIRM")
+    batch = trust["batch"]
+    root = Path(trust["series"])
+    workspace(root)
+    m.quiescent()
+    retain(root / "batch.json", batch)
+    from . import series
+
+    series.stop(root, batch)
+    expected = markers(trust)
+    destination = root / "shutdown"
+    destination.mkdir(mode=0o700, exist_ok=True)
+    workspace(destination)
+    saved = {}
+    for name, value in expected.items():
+        src = ctl.directory / name
+        dst = destination / name
+        if os.path.lexists(src):
+            require(m._file(src) == value, "FOREIGN")
+            if not os.path.lexists(dst):
+                from tempfile import NamedTemporaryFile
+
+                with NamedTemporaryFile(dir=destination) as f:
+                    f.write(value)
+                    f.flush()
+                    os.fsync(f.fileno())
+                    os.link(f.name, dst)
+                ins._sync(destination)
+        if os.path.lexists(dst):
+            require(m._file(dst) == value, "ARCHIVE")
+            saved[name] = ctl.sha(value)
+    for name in expected:
+        src = ctl.directory / name
+        if os.path.lexists(src):
+            m.quiescent()
+            require(
+                name in saved and m._file(src) == m._file(destination / name) == expected[name],
+                "RACE",
+            )
+            src.unlink()
+            ins._sync(ctl.directory)
+    m.stopped()
+    inventory = calendar.close(root, batch)
+    return retain(
+        root / "shutdown.json",
+        dict(
+            inventory=inventory,
+            markers=saved,
+            series=confirmation,
+            authority="NONE",
+            automatic_followup=False,
+        ),
+    )
+
+
+def deadline(trust, *, confirmation, now, stop, review, aborted=False):
+    """Single-shot callbacks for an independent supervisor. Shutdown precedes any audit."""
+    require(digest(trust) == confirmation, "CONFIRM")
+    root = Path(trust["series"])
+    workspace(root)
+    if not os.path.lexists(root / "shutdown.json"):
+        if not aborted and now < trust["shutdown"]:
+            return "WAIT"
+        stop()
+        archive(trust, confirmation=confirmation)
+    m.stopped()
+    from scripts.ops.offline_flat_originals_v1 import study
+
+    require(study.read_v1(root / "shutdown.json")["series"] == confirmation, "SHUTDOWN")
+    if now < trust["review_at"]:
+        return "STOPPED"
+    try:
+        (root / "review-started").mkdir(mode=0o700)
+    except FileExistsError:
+        return "MANUAL_REVIEW"
+    review()
+    return "REVIEW_CALLED"
+
+
+def verify_dispatch(db, run, row, facts):
+    """Reconnect each claimed STARTING row to the terminal job and its original events."""
+    events = db.execute(
+        "SELECT state,reason,at FROM events WHERE run=? AND slot=? ORDER BY rowid",
+        (run.id, row["slot"]),
+    ).fetchall()
+    require(
+        len(events) >= 2
+        and events[-2]["state"] == "STARTING"
+        and tuple(events[-1]) == (row["state"], row["reason"], row["updated"])
+        and row["state"] == "RETURNED",
+        "TERMINAL",
+    )
+    start = events[-2]
+    original = dict(row, state="STARTING", reason=start["reason"], updated=start["at"])
+    require(
+        facts["job"] == ctl.sha(manual.encode(original).encode())
+        and facts["source"] == ctl.sha(run.identity().encode())
+        and run.created <= facts["dispatch"] <= start["at"] <= row["updated"]
+        and row["seconds"] == facts["seconds"] == 7200
+        and row["surface"] == facts["surface"],
+        "DISPATCH",
+    )

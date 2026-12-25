@@ -173,3 +173,34 @@ def evaluate(root, plan_key, training, holdout):
             for arm in study.ARMS
         }
     return audit.assess(root, plan_key, lineage["development"], releases, results, certificates)
+
+
+def observation(root, release, certificate, account_root, entry):
+    """One certified development session. No model fit or enrollment."""
+    from .registration import reconstruct
+
+    o = release.order
+    binding = reconstruct(entry)
+    require(o["arm"] == "wait" and o["development"] is None and entry["plan"] == o["plan"], "PHASE")
+    feed = packets(root, release, certificate, binding.slot, binding.policy, account_root)
+    stream, samples, link = study.collect_one(root, o["plan"], o["session"], release, feed)
+    export = checked(stream.directory / "export.json", digest(link))
+    decision = checked(stream.directory / "decision.json", link["decision"])
+    require(
+        decision["action"] == "OBSERVE"
+        and decision["point"] == samples[0].evidence()
+        and export["source"] == study.tape_key(o["session"], samples)
+        and export["seal"] == stream.seal
+        and export["order"] == digest(o),
+        "ATTRIBUTION",
+    )
+    row = export["row"]
+    return dict(
+        status="MEASURED" if row else "UNMEASURED",
+        export=digest(export),
+        decision=link["decision"],
+        source=link["source"],
+        row=row,
+        trained=False,
+        authority="NONE",
+    )

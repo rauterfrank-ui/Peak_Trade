@@ -8,7 +8,7 @@ from time import time
 from scripts.ops.autonomy_control_v1 import steuerung as ctl
 from scripts.ops.scheduled_test_slots_v1.journal import require
 from scripts.ops.offline_flat_originals_v1 import digest, workspace
-from . import series
+from . import series, registration
 
 
 def enrolled(revision):
@@ -31,10 +31,19 @@ def enrolled(revision):
         and release["evidence_sha256"] == ctl.sha(raw),
         "INACTIVE",
     )
-    from .calendar import verify
+    from .calendar import verify, item
+    from .handover import markers
 
     trust = json.loads(raw)
     verify(trust)
+    require(
+        plan == json.loads(markers(trust)["enabled.json"])
+        and raw == markers(trust)["paper-evidence.json"]
+        and release == item(trust, raw)
+        and set(plan["releases"]) == {revision}
+        and plan["expires"] == trust["shutdown"],
+        "GENERATION",
+    )
     batch = trust["batch"]
     require(
         batch["revision"] == trust["revision"] == revision
@@ -47,6 +56,9 @@ def enrolled(revision):
     location = Path(trust["series"])
     workspace(location)
     require(not os.path.lexists(location / "closed.json"), "REVIEW_REQUIRED")
+    from .handover import guard
+
+    guard(trust, json.loads(ctl.private(location / "paper-guard.json")), time())
     return trust
 
 
@@ -78,16 +90,23 @@ def before_child(queue, run, slot):
         require_study(queue, run, trust)
     if trust:
         facts = series.journal(run.id, run.sha, slot)
-        series.claim(Path(trust["series"]), trust["batch"], facts, time())
         if slot in (2, 5):
             read_order(trust, facts)
+        series.claim(Path(trust["series"]), trust["batch"], facts, time())
 
 
 def read_order(trust, facts, *, cold=False):
     from scripts.ops.offline_paper_study_v1 import Release
     from scripts.ops.offline_flat_originals_v1 import checked
 
-    directory = Path(trust["archives"][str(facts["slot"])])
+    from scripts.ops.scheduled_test_slots_v1 import host, manual
+
+    path = host.profile_path(manual.BASE / "receiver" / facts["session"])
+    require(path.resolve() == path and path.stat().st_nlink == 1, "PROFILE")
+    cfg = json.loads(path.read_bytes())
+    require(digest(cfg) == facts["config"] and digest([cfg]) == facts["assignments"], "PROFILE")
+    entry = registration.selected(trust, facts["slot"], cfg)
+    directory = Path(entry["archive"])
     workspace(directory)
     folder = directory / "requests" / facts["session"]
     grant = json.loads(ctl.private(folder / "release.json"))
@@ -95,7 +114,7 @@ def read_order(trust, facts, *, cold=False):
     require(
         o["source"] == "PUBLIC"
         and o["batch"] == trust["batch"]
-        and o["plan"] == trust["plans"][str(facts["slot"])]
+        and o["plan"] == entry["plan"]
         and o["lane"] == f"LANE_{facts['slot']}"
         and not os.path.lexists(Path(trust["series"]) / (digest(o) + ".revoked"))
         and o["run"] == facts["run"]
@@ -106,6 +125,20 @@ def read_order(trust, facts, *, cold=False):
         "ORDER",
     )
     rev = trust["revision"]
+    request = checked(folder / "request.json", o["request"])
+    require(
+        trust["batch"]["opens"] <= request["requested"] <= o["issued"]
+        and request
+        == dict(
+            requested=request["requested"],
+            facts={k: v for k, v in facts.items() if k not in ("dispatch", "job")},
+            plan=entry["plan"],
+            journal=series.anchor(facts),
+            batch=trust["batch"],
+            authority="NONE",
+        ),
+        "REQUEST",
+    )
     release = Release(
         trust["keys"],
         o,
@@ -116,9 +149,23 @@ def read_order(trust, facts, *, cold=False):
         receiver=ctl.receiver / "receiver_host.py",
         checkout=Path(trust["checkout"]),
     )
-    release.verify(checked(directory / "plan.json", o["plan"]), facts["session"])
+    plan = checked(directory / "plan.json", o["plan"])
+    release.verify(plan, facts["session"])
+    from .host import load_model
+
+    load_model(directory, o["plan"], plan, release)
+    require(
+        o["duration"] < 7200
+        and o["issued"] + o["duration"] < o["expires"] <= trust["batch"]["expires"]
+        and (
+            o["session"] not in plan["development"]
+            or o["duration"] >= 60 * plan["target"]["minutes"]
+        ),
+        "WINDOW",
+    )
     if not cold:
-        require(release.current(time()), "EXPIRED")
+        now = time()
+        require(release.current(now) and now + o["duration"] < o["expires"], "EXPIRED")
     return directory, release
 
 
@@ -187,12 +234,20 @@ def prepare_order(queue, run, slot, cfg, profile, deadline):
         config=digest(config),
         assignments=digest([config]),
     )
-    directory = Path(trust["archives"][str(slot)])
+    entry = registration.selected(trust, slot, config)
+    directory = Path(entry["archive"])
     workspace(directory)
     directory = directory / "requests" / facts["session"]
     retain(
         directory / "request.json",
-        dict(facts=facts, journal=series.anchor(facts), batch=trust["batch"], authority="NONE"),
+        dict(
+            requested=time(),
+            facts=facts,
+            plan=entry["plan"],
+            journal=series.anchor(facts),
+            batch=trust["batch"],
+            authority="NONE",
+        ),
     )
     stop = min(deadline, trust["batch"]["expires"])
     hard = monotonic() + max(0, stop - time())
