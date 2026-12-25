@@ -3071,5 +3071,6 @@
   "increment_reason_paper_windows_v1": "Signed timing margins for one four-slot calendar and bounded observation coverage through host, certification, replay and cold review. Offline tests only. No activation.",
   "increment_reason_paper_supervisor_v1": "Offline independent Paper scheduling with a process-bound heartbeat, inactive readback and explicit handoff. No service activation or dispatch.",
   "increment_reason_paper_service_v1": "Paper deadline launchd template, six-service stop and stop-only resumption after a hard process loss. Isolated doubles only, no installation or activation.",
-  "increment_reason_paper_launchd_probe_v1": "Opt-in macOS process recovery checks under a temporary launchd label. Only disposable fixtures, no operating service changes."
+  "increment_reason_paper_launchd_probe_v1": "Opt-in macOS process recovery checks under a temporary launchd label. Only disposable fixtures, no operating service changes.",
+  "increment_reason_paper_login_recovery_v1": "Offline Paper recovery after dual metadata loss, a second pre-review witness and explicit cold provisioning of a stop-only GUI login definition. Tests use disposable agents only. No installation, runtime grant or trading activation."
 }

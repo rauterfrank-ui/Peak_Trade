@@ -24,7 +24,7 @@ from tests.ops import test_paper_service_v1 as sandbox
 svc, ctl, timer = sandbox.svc, sandbox.ctl, sandbox.timer
 require = svc.require
 MODULE = "tests.ops.paper_launchd_probe_v1"
-CASES = ("clean", "claim", "heartbeat", "bootout", "review")
+CASES = ("clean", "claim", "heartbeat", "bootout", "review", "login")
 PARENT = Path("/private/tmp")
 
 
@@ -103,18 +103,24 @@ def _wait(base, condition, timeout=45, *, cleanup=False):
 
 
 @contextmanager
-def _managed(p):
+def _managed(p, *, login=False):
     base = p.base
     label = _identity(base)
     target = ctl.domain + "/" + label
     path = base / "supervisor/service.plist"
     require(p.root == path.parent and path.parent.resolve() == path.parent, "TEST_ROOT")
+    expected = svc._config(Path.cwd(), p.root, p.schedule, p.gen)
+    args = [str(Path.cwd() / "scripts/pt"), "-B", "-m", MODULE, str(p.root), p.schedule, p.gen]
+    if login:
+        path = base / "agents" / (label + ".plist")
+        require(path.resolve() == path and ctl.agents == path.parent, "TEST_AGENTS")
+        expected = svc._login_spec(expected)
+        args.append("--resume-only")
     job = plistlib.loads(svc._file(path))
     require(
-        job == svc._config(Path.cwd(), p.root, p.schedule, p.gen)
+        job == expected
         and job["Label"] == label
-        and job["ProgramArguments"]
-        == [str(Path.cwd() / "scripts/pt"), "-B", "-m", MODULE, str(p.root), p.schedule, p.gen]
+        and job["ProgramArguments"] == args
         and job["KeepAlive"] == dict(SuccessfulExit=False)
         and _print(base) is None,
         "TEST_JOB",
@@ -187,7 +193,7 @@ def _worker(root, pin, generation):
 
             def before_lease(*args):
                 interrupt("claim")
-                require(index == 1, "SECOND_LEASE")
+                require(index == 1 and case != "login", "SECOND_LEASE")
                 return lease(*args)
 
             mp.setattr(timer, "_lease", before_lease)
@@ -245,7 +251,7 @@ def _archive(p, case):
 
 
 def _verify(p, case, beat):
-    expected = {"clean": 1, "claim": 2, "heartbeat": 2, "bootout": 3, "review": 3}[case]
+    expected = {"clean": 1, "claim": 2, "heartbeat": 2, "bootout": 3, "review": 3, "login": 1}[case]
     require(not (p.base / "error").exists(), "WORKER_ERROR")
     entries = [json.loads(path.read_bytes()) for path in sorted(p.base.glob("start-*.json"))]
     require(
@@ -272,7 +278,7 @@ def _verify(p, case, beat):
     svc.m.stopped()
     svc._idle()
     _archive(p, case)
-    if case == "claim":
+    if case in ("claim", "login"):
         require(
             not (p.root / "owner.json").exists() and not (p.folder / "paper-guard.json").exists(),
             "REARM",
@@ -301,7 +307,22 @@ def probe(case):
         (base / "case").write_text(case)
         ctl.save(p.root / "service.plist", svc.template(p.root, p.schedule))
         p.spec = plistlib.loads((p.root / "service.plist").read_bytes())
-        with _managed(p):
+        if case == "login":
+            # Exercise the exact login argv, loader and recovery in an existing
+            # GUI domain. Never install a persistent job or simulate a logout.
+            path, raw = svc.login_agent(p.root, p.schedule)
+            require(
+                path == base / "agents" / (_identity(base) + ".plist") and path.resolve() == path,
+                "TEST_AGENTS",
+            )
+            require(
+                svc.provision_login(p.root, p.schedule, confirmation=p.gen) == path
+                and svc._file(path) == raw,
+                "PROVISION",
+            )
+            sandbox.claim(p)
+            (base / "due").touch()
+        with _managed(p, login=case == "login"):
             beat = None
             if case == "claim":
                 _wait(base, lambda: (base / "interrupt").exists())
@@ -311,7 +332,7 @@ def probe(case):
                     "CLAIM",
                 )
                 _kill(p, 1)
-            else:
+            elif case != "login":
                 _wait(base, lambda: (p.folder / "paper-guard.json").is_file())
                 beat = timer.read_heartbeat(p.trust)
                 mp.setattr(timer, "time", lambda: 3)
@@ -345,7 +366,7 @@ def probe(case):
 if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "--run":
         probe(sys.argv[2])
-    elif len(sys.argv) == 4:
-        _worker(Path(sys.argv[1]), *sys.argv[2:])
+    elif len(sys.argv) == 4 or (len(sys.argv) == 5 and sys.argv[4] == "--resume-only"):
+        _worker(Path(sys.argv[1]), *sys.argv[2:4])
     else:
         raise SystemExit("Pass --run and an explicit probe case")

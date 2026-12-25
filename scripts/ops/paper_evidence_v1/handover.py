@@ -306,10 +306,19 @@ def deadline(trust, *, confirmation, now, stop, review, aborted=False):
     m.stopped()
     if now < trust["review_at"]:
         return "STOPPED"
+    # Keep a second pre-call witness outside the series. A missing result
+    # never proves that an interrupted review had no effect.
+    supervisor = Path(trust["supervisor"])
+    workspace(supervisor)
+    intent = supervisor / "review-intent.json"
+    if os.path.lexists(intent):
+        return "MANUAL_REVIEW"
     try:
         (root / "review-started").mkdir(mode=0o700)
     except FileExistsError:
         return "MANUAL_REVIEW"
+    ins._sync(root)
+    retain(intent, dict(generation=confirmation, authority="NONE"))
     review()
     return "REVIEW_CALLED"
 

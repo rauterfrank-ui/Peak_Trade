@@ -38,6 +38,7 @@ class Launch:
         self.change = {}
         self.actions = []
         self.pid = os.getpid()
+        self.login = False
 
     def __call__(self, program, action, target=None, **kw):
         assert program == "launchctl"
@@ -56,6 +57,8 @@ class Launch:
         if action == "print":
             if label == svc.LABEL:
                 path = self.base / "supervisor/service.plist"
+                if self.login:
+                    path = self.base / "agents" / (label + ".plist")
                 pid = self.pid
             else:
                 assert (self.base / label).is_file()
@@ -182,6 +185,195 @@ def claim(p):
 
 def recover(p):
     return svc.run(p.root, p.schedule, p.gen, Event())
+
+
+def login(p):
+    path, raw = svc.login_agent(p.root, p.schedule)
+    assert path == p.base / "agents" / (svc.LABEL + ".plist") and not path.exists()
+    assert plistlib.loads(raw) == dict(
+        p.spec, ProgramArguments=[*p.spec["ProgramArguments"], "--resume-only"]
+    )
+    ctl.save(path, raw)
+    p.launch.login = True
+    return path
+
+
+def resume(p):
+    return svc.run(p.root, p.schedule, p.gen, Event(), resume_only=True)
+
+
+@pytest.mark.parametrize(
+    "fault", ["none", "collision", "symlink", "generation", "used", "active", "path"]
+)
+def test_login_provisioning_is_explicit_and_exclusive(job, monkeypatch, fault):
+    p = job
+    target, raw = svc.login_agent(p.root, p.schedule)
+    assert target.parent == p.base / "agents" and not target.exists()
+    if fault == "collision":
+        ctl.save(target, b"other")
+    if fault == "symlink":
+        target.symlink_to(p.base / "absent")
+    if fault == "path":
+        alias = p.base / "alias"
+        alias.symlink_to(ctl.agents, target_is_directory=True)
+        monkeypatch.setattr(ctl, "agents", alias)
+    if fault == "used":
+        ctl.save(p.root / "ready.json", b"earlier")
+    if fault == "active":
+        activate_double(p)
+
+    def provision():
+        return svc.provision_login(
+            p.root, p.schedule, confirmation="0" * 64 if fault == "generation" else p.gen
+        )
+
+    if fault == "none":
+        assert provision() == target
+        assert svc._file(target) == raw
+        before = target.stat()
+        with pytest.raises(FileExistsError):
+            provision()
+        assert target.stat() == before and not p.launch.actions
+    else:
+        with pytest.raises((ValueError, FileExistsError)):
+            provision()
+        if fault == "collision":
+            assert svc._file(target) == b"other"
+        elif fault == "symlink":
+            assert target.is_symlink() and not target.exists()
+        else:
+            assert not target.exists()
+    assert not p.launch.actions and not (p.root / "service-claim.json").exists()
+
+
+@pytest.mark.parametrize("restart", [recover, resume])
+@pytest.mark.parametrize("loss", ["absent", "cut", "wrong_type"])
+def test_loss_of_both_records_stops_without_new_claim(job, monkeypatch, restart, loss):
+    p = job
+    claim(p)
+    if restart == resume:
+        login(p)
+    for name in ("service-claim.json", "owner.json"):
+        path = p.root / name
+        if loss == "absent":
+            path.unlink(missing_ok=True)
+        else:
+            ctl.save(path, b"{" if loss == "cut" else b"null")
+    for name in ("ready.json", "handoff.json"):
+        ctl.save(p.root / name, b"prior")
+    monkeypatch.setattr(timer, "_lease", pytest.fail)
+    monkeypatch.setattr(svc, "_review", pytest.fail)
+    assert restart(p) == "MANUAL_REVIEW"
+    svc.m.quiescent()
+    assert len(p.launch.actions) == 12
+    assert svc.study.read_v1(p.root / "recovery-blocked.json") == dict(
+        svc._claim(p.schedule, p.gen), status="MANUAL_REVIEW"
+    )
+    for name, value in h.markers(p.trust).items():
+        assert (ctl.directory / name).read_bytes() == value
+    assert not (p.root / "service-result.json").exists()
+    assert not (p.folder / "review-started").exists()
+    assert restart(p) == "MANUAL_REVIEW"
+
+
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_review_intent_survives_loss_of_result_and_directory(job, monkeypatch, interrupted):
+    p = job
+    claim(p)
+    calls = []
+
+    def review(record):
+        state = svc.study.read_v1(p.root / "review-intent.json")
+        assert state == dict(generation=p.gen, authority="NONE")
+        calls.append(record)
+        if interrupted:
+            raise RuntimeError("INTERRUPTED")
+
+    monkeypatch.setattr(svc, "_review", review)
+    if interrupted:
+        with pytest.raises(RuntimeError, match="INTERRUPTED"):
+            recover(p)
+    else:
+        assert recover(p) == "REVIEW_CALLED"
+        (p.root / "service-result.json").unlink()
+    (p.folder / "review-started").rmdir()
+    login(p)
+    count = len(p.launch.actions)
+    assert resume(p) == resume(p) == "MANUAL_REVIEW"
+    assert len(calls) == 1 and len(p.launch.actions) == count
+    finished(p)
+
+
+def test_sync_failure_prevents_review(job, monkeypatch):
+    p = job
+    claim(p)
+    sync = h.ins._sync
+
+    def fail(folder):
+        if folder == p.folder and (folder / "review-started").is_dir():
+            raise OSError("SYNC")
+        sync(folder)
+
+    monkeypatch.setattr(h.ins, "_sync", fail)
+    monkeypatch.setattr(svc, "_review", pytest.fail)
+    with pytest.raises(OSError, match="SYNC"):
+        recover(p)
+    assert recover(p) == "MANUAL_REVIEW"
+    finished(p)
+
+
+@pytest.mark.parametrize("stage", ["unused", "current", "partial", "pending", "terminal"])
+def test_login_is_stop_only(job, monkeypatch, stage):
+    p = job
+    calls = []
+    monkeypatch.setattr(timer, "_lease", pytest.fail)
+    monkeypatch.setattr(svc, "_review", lambda record: calls.append(record))
+    if stage != "unused":
+        claim(p)
+    if stage == "partial":
+        (ctl.directory / "paper-evidence.json").unlink()
+    if stage == "terminal":
+        assert recover(p) == "REVIEW_CALLED"
+    if stage == "pending":
+        svc._pause()
+        svc._halt()
+        h.archive(p.trust, confirmation=p.gen)
+    login(p)
+    count = len(p.launch.actions)
+    if stage == "unused":
+        assert resume(p) == "MANUAL_REVIEW"
+        assert not (p.root / "service-claim.json").exists()
+        assert not calls
+    else:
+        assert resume(p) == resume(p) == "REVIEW_CALLED"
+        assert len(calls) == 1
+    assert len(p.launch.actions) == count + (12 if stage in ("current", "partial") else 0)
+    assert not (p.root / "owner.json").exists()
+    svc.m.stopped()
+
+
+@pytest.mark.parametrize("fault", ["source", "pid", "bytes", "foreign", "other", "mode", "args"])
+def test_login_rejects_wrong_binding_before_stop(job, fault):
+    p = job
+    claim(p)
+    path = login(p)
+    if fault == "source":
+        p.launch.login = False
+    if fault == "pid":
+        p.launch.pid += 1
+    if fault == "bytes":
+        ctl.save(path, (p.root / "service.plist").read_bytes())
+    if fault == "foreign":
+        other = dict(p.trust, revision="e" * 40)
+        assert h.digest(other) != p.gen
+        ctl.dump(ctl.directory / "paper-evidence.json", other)
+    if fault == "other":
+        ctl.save(ctl.directory / "enabled.json", b"other")
+    if fault == "mode":
+        path.chmod(0o644)
+    with pytest.raises(ValueError):
+        (recover if fault == "args" else resume)(p)
+    assert not p.launch.actions and not (ctl.receiver / "PAUSE").exists()
 
 
 def finished(p):

@@ -3039,7 +3039,7 @@
     {
       "path": "scripts/ops/paper_evidence_v1/handover.py",
       "before_sha256": null,
-      "sha256": "13929f74647914726195d4ee6bf3e1384694a859ba76182b26a8a35326082a73"
+      "sha256": "e6d813603f4f8fa04b98cfdfbd03eb5e83cc4d91e78eef3babb3d31f3e50b640"
     },
     {
       "path": "scripts/ops/paper_evidence_v1/host.py",
@@ -3089,7 +3089,7 @@
     {
       "path": "scripts/ops/paper_evidence_v1/service.py",
       "before_sha256": null,
-      "sha256": "b6e8ceca7406601a163b34a609e3b47098f758937c5b40f1064f7b5d796e8b94"
+      "sha256": "6948ccc6c0a4e9a0322574723aa9c34b4c46d1ef8e7be63aa271318d679ae02c"
     },
     {
       "path": "scripts/ops/paper_evidence_v1/supervisor.py",
@@ -9124,7 +9124,7 @@
     {
       "path": "tests/ops/paper_launchd_probe_v1.py",
       "before_sha256": null,
-      "sha256": "04f75bbf9958ad61d3fd9c901fcf3e228a34673ce79eedc8bd9c51450e0416ad"
+      "sha256": "6b7714312e0a9ae103f56aefab662080349ccd70e83ba533101cfafbc39d5dae"
     },
     {
       "path": "tests/ops/slot1_capital_checks.py",
@@ -10754,7 +10754,7 @@
     {
       "path": "tests/ops/test_paper_service_v1.py",
       "before_sha256": null,
-      "sha256": "d837910d6335d5c63c6dcaac068a19fc870ce8e8bd82fef3d6af4c98231f5f18"
+      "sha256": "6dea541680a59eb56fd283b02233eccb09a4b42d50e75885f9db88cd65799ca0"
     },
     {
       "path": "tests/ops/test_paper_shadow_mark_clock_offline_v1.py",
