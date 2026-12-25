@@ -1,16 +1,18 @@
 {
   "schema": "peaktrade.exact_source_transition.v1",
-  "pull_request": 7787,
-  "candidate_source_commit": "ea385337a9996de113f0b48d26ddcbfeb37066b7",
+  "pull_request": 7801,
+  "candidate_source_commit": "2e3301657719bd79b0e01ead528ea1b79c444b38",
   "runtime_authorization_effect": "NONE",
-  "operating_delta_sha256": "691030292ccadb9501cce8c26d1704bb6ef6d4fb03884bab4c30ca61bcd5d173",
+  "operating_delta_sha256": "e75d33dc8e9924319d1f092bb9163c9339dcb71c3a092c570a34aecfe1889bc5",
   "operating_paths": [
     "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
-    "src/experiments/double_play_study_control_v1.py",
-    "src/experiments/double_play_study_coverage_v1.py",
-    "src/experiments/double_play_study_measurement_v1.py",
-    "src/experiments/double_play_study_originals_v2.py",
-    "src/experiments/double_play_study_supplier_v1.py"
+    "scripts/ops/admit_scheduled_learning_v1.py",
+    "scripts/ops/scheduled_learning_research_v1.py",
+    "src/experiments/flat_entry_replay_v1.py",
+    "src/experiments/flat_entry_study_v1.py",
+    "src/experiments/research_public_spread_return_v1.py",
+    "src/experiments/scheduled_spread_gap_v1.py",
+    "src/ops/slot_entry_review_v1.py"
   ],
   "n1_delta_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "n1_paths": []
