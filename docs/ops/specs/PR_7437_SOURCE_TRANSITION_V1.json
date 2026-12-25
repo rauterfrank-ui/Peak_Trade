@@ -1,20 +1,12 @@
 {
   "schema": "peaktrade.exact_source_transition.v1",
-  "pull_request": 7804,
-  "candidate_source_commit": "30a79d47c323866275fe511b068cc7f94fffe15a",
+  "pull_request": 7806,
+  "candidate_source_commit": "b0d0584cc993126bd1a1c911f23b048e38af4feb",
   "runtime_authorization_effect": "NONE",
-  "operating_delta_sha256": "1afc08306c51b13d3326cf379a1a67344aec1f6bbd0a570eb7447d8fbfb25034",
+  "operating_delta_sha256": "dfcdf11c286e9e9abd67d049367a981902a208a9f991574ffcc023db4ccd6403",
   "operating_paths": [
     "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
-    "scripts/ops/admit_scheduled_learning_v1.py",
-    "scripts/ops/run_zkp_lane1_paper_v1.py",
-    "src/ops/bounded_peaktrade_system_composition_v1/paper_episode_outcome_v1.py",
-    "src/ops/bounded_peaktrade_system_composition_v1/xperp_paper_episode_outcome_v1.py",
-    "src/ops/bounded_peaktrade_system_composition_v1/zkp_paper_continuation_v1.py",
-    "src/ops/bounded_peaktrade_system_composition_v1/zkp_paper_entry_v1.py",
-    "src/ops/full_core_live_path_composition_root_v1/current_productive_numeric_entry_admission_v1.py",
-    "src/ops/slot_entry_review_v1.py",
-    "src/trading/master_v2/integrated_offline_trading_logic_replay_v1.py"
+    "scripts/ops/run_zkp_lane1_paper_v1.py"
   ],
   "n1_delta_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "n1_paths": []
