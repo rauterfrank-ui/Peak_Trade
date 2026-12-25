@@ -30,6 +30,7 @@ def journal():
 def acceptance(directory, confirmation, controller, journal_pin):
     """Cold readback in the target checkout, before making a preview."""
     workspace(directory)
+    m.require_no_rollback(directory)
     m.stopped()
     manifest = checked(directory / "complete.json", confirmation)
     previous = ins._read(directory / "backup")
@@ -48,6 +49,7 @@ def acceptance(directory, confirmation, controller, journal_pin):
     receiver = ctl.sha(new["receiver_host.py"])
     check_installation(ctl.receiver / "receiver_host.py", Path.cwd(), rev, receiver)
     m.stopped()
+    m.require_no_rollback(directory)
     return dict(
         revision=rev,
         receiver_sha256=receiver,

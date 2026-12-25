@@ -10,7 +10,7 @@ import sqlite3
 
 from . import installation as ins, incident
 from .installation import ctl, aufsicht, require, betrieb
-from scripts.ops.offline_flat_originals_v1 import workspace, digest, retain
+from scripts.ops.offline_flat_originals_v1 import workspace, digest, retain, checked
 from scripts.ops.scheduled_test_slots_v1 import host, manual
 
 BEFORE = "15bcfcefe1bdcf04b9cec2cfe79996ecffc612e3004e8aa59b37c743f8072178"
@@ -44,13 +44,20 @@ def quiescent():
 @contextmanager
 def locked(*paths):
     with ExitStack() as stack:
+        held = []
         for path in (ctl.directory / "controller.lock", ctl.directory / "host-budget.lock", *paths):
             _file(path)
             handle = stack.enter_context(path.open("rb"))
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
             require(os.path.samestat(path.stat(), os.fstat(handle.fileno())), "LOCK")
+            held.append((path, handle))
+
+        def verify_locks():
+            for path, handle in held:
+                require(os.path.samestat(path.lstat(), os.fstat(handle.fileno())), "LOCK")
+
         stopped()
-        yield
+        yield verify_locks
         stopped()
 
 
@@ -181,7 +188,7 @@ def _paths(controller):
     return paths
 
 
-def _exchange(paths, old, new, guard, *, rollback=False):
+def _exchange(paths, old, new, guard, *, rollback=False, committed=False):
     require(paths.keys() == old.keys() == new.keys() and len(set(paths.values())) == 9, "PATHS")
 
     def check():
@@ -190,6 +197,13 @@ def _exchange(paths, old, new, guard, *, rollback=False):
 
     current = check()
     require(all(v == old[k] or (rollback and v == new[k]) for k, v in current.items()), "FOREIGN")
+    if committed:
+        # A partial reversal must be a prefix of our deterministic write order.
+        pending = False
+        for k in sorted(paths):
+            if old[k] != new[k]:
+                require(not pending or current[k] == new[k], "ROLLBACK_ORDER")
+                pending = current[k] == new[k]
     target = old if rollback else new
     for name in sorted(paths):
         require(check() == current, "RACE")
@@ -207,6 +221,7 @@ def _idle():
 def restore(directory, confirmation):
     workspace(directory)
     with locked():
+        require_no_rollback(directory)
         manifest = json.loads(_file(directory / "manifest.json"))
         require(digest(manifest) == confirmation and manifest["before"] == BEFORE, "CONFIRM")
         old, new = (ins._read(directory / p) for p in ("backup", "candidate"))
@@ -220,6 +235,119 @@ def restore(directory, confirmation):
         )
         _exchange(_paths(Path.cwd()), old, new, _idle, rollback=True)
         return retain(directory / "restored.json", manifest)
+
+
+def require_no_rollback(directory):
+    for name in ("rollback-started.json", "rolled-back.json"):
+        require(not os.path.lexists(directory / name), "ROLLBACK")
+
+
+def _rollback_guard(journal_pin):
+    from .service import LABEL
+
+    _idle()
+    db = ctl.receiver / "receiver/jobs.sqlite"
+    require(
+        not any(db.parent.glob("jobs.sqlite-*")) and ctl.sha(_file(db)) == journal_pin,
+        "JOURNAL_CHANGED",
+    )
+    require(
+        not os.path.lexists(ctl.agents / (LABEL + ".plist"))
+        and LABEL not in ctl.command("launchctl", "list"),
+        "TIMER",
+    )
+
+
+def _rollback_inputs(directory, *, transaction, controller, previous_controller, journal_pin):
+    workspace(directory)
+    workspace(directory / "backup")
+    workspace(directory / "candidate")
+    _rollback_guard(journal_pin)
+    require(not os.path.lexists(directory / "restored.json"), "RESTORED")
+    manifest = json.loads(_file(directory / "manifest.json"))
+    _file(directory / "complete.json")
+    require(checked(directory / "complete.json", transaction) == manifest, "COMMIT")
+    plan = manifest["plan"]
+    paths = _paths(controller)
+    old, new = (
+        {p.name: _file(p) for p in (directory / name).iterdir()} for name in ("backup", "candidate")
+    )
+    require(
+        manifest["authority"] == plan["authority"] == "NONE"
+        and plan["stopped"] is True
+        and len(paths) == len(plan["files"]) == 9
+        and old.keys() == new.keys() == paths.keys()
+        and ctl.fingerprint(old) == manifest["before"] == BEFORE
+        and ctl.fingerprint(new) == manifest["after"] != BEFORE
+        and new[ctl.labels[3] + ".plist"] == ctl.disabled_demo()
+        and ctl.slot_binding(new["active-slots.json"], plan["revision"]) == [1, 2, 4, 5],
+        "ROLLBACK_MANIFEST",
+    )
+    for root, data in ((controller, new), (previous_controller, old)):
+        for label, raw in aufsicht.templates(root):
+            require(data[label + ".plist"] == raw, "CONTROLLER")
+    expected = {str(path): (ctl.sha(old[k]), ctl.sha(new[k])) for k, path in paths.items()}
+    require(
+        len(expected) == 9
+        and {r["path"]: (r["current"], r["expected"]) for r in plan["files"]} == expected,
+        "ROLLBACK_PATHS",
+    )
+    request = dict(
+        operation="ROLLBACK_COMMITTED",
+        directory=str(directory),
+        transaction=transaction,
+        journal=journal_pin,
+        source=manifest["after"],
+        target=BEFORE,
+        authority="NONE",
+    )
+    return request, paths, old, new
+
+
+def rollback_plan(directory, **options):
+    """Read-only proposal. The installation pin alone cannot authorize a reversal."""
+    with locked():
+        request, _, _, new = _rollback_inputs(directory, **options)
+        require_no_rollback(directory)
+        require(ins.snapshot(options["controller"]) == new, "SOURCE")
+        return request
+
+
+def rollback_committed(directory, *, confirmation, **options):
+    """Reverse only the confirmed nine-file transaction. Never unpause or restart."""
+    with locked() as verify_locks:
+        request, paths, old, new = _rollback_inputs(directory, **options)
+        verify_locks()
+        require(digest(request) == confirmation, "ROLLBACK_CONFIRM")
+        started = directory / "rollback-started.json"
+        done = directory / "rolled-back.json"
+        if os.path.lexists(done):
+            # A replay can only read back the old installation, never rewrite it.
+            _file(started)
+            _file(done)
+            require(
+                checked(started, confirmation) == checked(done, confirmation) == request
+                and ins.snapshot(options["previous_controller"]) == old,
+                "ROLLBACK_READBACK",
+            )
+            return confirmation
+        if not os.path.lexists(started):
+            require(ins.snapshot(options["controller"]) == new, "SOURCE")
+            retain(started, request)
+
+        def guard():
+            _file(started)
+            require(
+                checked(started, confirmation) == request and not os.path.lexists(done),
+                "ROLLBACK_STATE",
+            )
+            require(_rollback_inputs(directory, **options)[0] == request, "ROLLBACK_DRIFT")
+            verify_locks()
+
+        _exchange(paths, old, new, guard, rollback=True, committed=True)
+        require(ins.snapshot(options["previous_controller"]) == old, "ROLLBACK_READBACK")
+        guard()
+        return retain(done, request)
 
 
 def install(directory, *, confirmation, **options):

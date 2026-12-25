@@ -3039,7 +3039,7 @@
     {
       "path": "scripts/ops/paper_evidence_v1/handover.py",
       "before_sha256": null,
-      "sha256": "e6d813603f4f8fa04b98cfdfbd03eb5e83cc4d91e78eef3babb3d31f3e50b640"
+      "sha256": "cd8bad94831f268ab3c16dfe27bb96894e343da7a57a97a5de6a15ec84b438e8"
     },
     {
       "path": "scripts/ops/paper_evidence_v1/host.py",
@@ -3059,7 +3059,7 @@
     {
       "path": "scripts/ops/paper_evidence_v1/maintenance.py",
       "before_sha256": null,
-      "sha256": "8aa85d3c2304aba75a7d6ddf20d04fe33748a8850038b87b49807079b9f80512"
+      "sha256": "0860c55cdc19d3c371c9b31585399d244f8c75728eefc4d80db4503a1ab3b2e4"
     },
     {
       "path": "scripts/ops/paper_evidence_v1/measurement.py",
@@ -10750,6 +10750,11 @@
       "path": "tests/ops/test_paper_replay_reversal_v1.py",
       "before_sha256": null,
       "sha256": "deed142bbb23ede382d0cc04a91fdb0a23f04eb1a3ccad4328687f2904dcf3c5"
+    },
+    {
+      "path": "tests/ops/test_paper_rollback_v1.py",
+      "before_sha256": null,
+      "sha256": "c191548e1f657a7b9bce79bdfb65f4f3d86985b6953b5b4ce5e0efca0177cce8"
     },
     {
       "path": "tests/ops/test_paper_service_v1.py",
