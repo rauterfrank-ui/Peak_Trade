@@ -71,6 +71,11 @@ def _transition(db, root, confirmation):
     require(
         db.in_transaction and db.execute("pragma database_list").fetchall()[0][2] == "", "COPY_ONLY"
     )
+    return _verified_transition(db, root, confirmation)
+
+
+def _verified_transition(db, root, confirmation):
+    require(db.in_transaction, "TRANSACTION")
     run = manual._read(db, RUN, REV)
     row = Journal._verify(db, run)[5]
     events = [
@@ -150,17 +155,21 @@ def rehearse():
             and db.execute("pragma integrity_check").fetchone()[0] == "ok",
             "REHEARSAL",
         )
-        from scripts.ops import verify_scheduled_transition_i49_v1 as audit
-        from types import SimpleNamespace
-
-        run = manual._read(db, RUN, REV)
-        job = Journal._verify(db, run)[5]
-        job["events"] = [
-            dict(e)
-            for e in db.execute(
-                "SELECT state,reason,at FROM events WHERE run=? AND slot=5 ORDER BY rowid", (RUN,)
-            )
-        ]
-        deadline = db.execute("select deadline from runs where id=?", (RUN,)).fetchone()[0]
-        audit._terminal(SimpleNamespace(root=base), run, 5, job, deadline)
+        read_terminal(db, base)
         return dict(proof=pin, state=clock.FINAL, training=False, authority="NONE", copy_only=True)
+
+
+def read_terminal(db, base):
+    from scripts.ops import verify_scheduled_transition_i49_v1 as audit
+    from types import SimpleNamespace
+
+    run = manual._read(db, RUN, REV)
+    job = Journal._verify(db, run)[5]
+    job["events"] = [
+        dict(e)
+        for e in db.execute(
+            "SELECT state,reason,at FROM events WHERE run=? AND slot=5 ORDER BY rowid", (RUN,)
+        )
+    ]
+    deadline = db.execute("select deadline from runs where id=?", (RUN,)).fetchone()[0]
+    audit._terminal(SimpleNamespace(root=base), run, 5, job, deadline)

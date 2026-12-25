@@ -156,7 +156,17 @@ class Release:
             check_installation(self.receiver, self.checkout, self.revision, o["receiver_sha256"])
         if name in plan["development"]:
             require(
-                o["issued"] <= plan["target"]["registered"] and o["development"] is None,
+                (
+                    o["issued"] <= plan["target"]["registered"]
+                    or (
+                        o["source"] == "PUBLIC"
+                        and "batch" in o
+                        and o["batch"]["opens"] <= o["issued"] < plan["target"]["holdout"]
+                        and name == f"scheduled-{o['batch']['run']}-s{o['lane'][-1]}"
+                        and o["batch"]["revision"] == o["revision"]
+                    )
+                )
+                and o["development"] is None,
                 "DEVELOP_ORDER",
             )
         else:
@@ -246,6 +256,11 @@ class Stream:
         self.order = release.verify(plan, name)
         self.identity = digest(self.order)
         self.directory = root / "capture" / self.identity
+        self.window = None
+        if packets != () and "batch" in self.order:
+            from scripts.ops.paper_evidence_v1.replay import window
+
+            self.window = window(self.directory, release)
         self.packets = iter(packets)
         self.samples = []
         self.end = None
@@ -330,11 +345,30 @@ class Stream:
             rejection=packet.rejection,
             bodies=bodies,
         )
+        if s is not None and s.market.funding_selection:
+            row["funding_receipt"] = plain(s.market.funding_selection.current.receipt)
         self.head = retain(self.directory / f"{self.count}.packet", row)
         self.count += 1
         if s is not None:
             self.samples.append(s)
             return s
+
+    def covered(self, processed, start, hard):
+        if self.window:
+            require(
+                self.window["end"] == completion(self.order, self.head, self.count, self.end)
+                and self.window["points"] == digest([s.evidence() for s in processed]),
+                "SIGNED_WINDOW",
+            )
+            return True
+        return coverage(
+            [s.booked for s in processed],
+            start,
+            self.order["duration"],
+            min(hard, self.first + 7200),
+            self.end,
+            self.order["gap"],
+        )
 
     def finish(self, processed, start, duration, hard):
         require(
@@ -344,7 +378,6 @@ class Stream:
             and duration == self.order["duration"],
             "TRUNCATED",
         )
-        times = [s.booked for s in processed]
         return dict(
             order=self.identity,
             seal=self.seal,
@@ -352,9 +385,7 @@ class Stream:
             count=self.count,
             tape=tape_key(self.name, processed),
             end=self.end,
-            covered=coverage(
-                times, start, duration, min(hard, self.first + 7200), self.end, self.order["gap"]
-            ),
+            covered=self.covered(processed, start, hard),
         )
 
 
@@ -380,15 +411,7 @@ def collect_one(root, plan_key, name, release, packets, *, prior=None):
             )
         samples.append(sample)
     require(
-        samples
-        and coverage(
-            [s.booked for s in samples],
-            samples[0].booked,
-            stream.order["duration"],
-            stream.first + 7200,
-            stream.end,
-            stream.order["gap"],
-        ),
+        samples and stream.covered(samples, samples[0].booked, stream.first + 7200),
         "DEVELOP_COVERAGE",
     )
     require(
@@ -696,6 +719,14 @@ def audit_capture(root, release, plan, c, events):
     _signed(release.keys, end["signatures"], ("producer", "reviewer"), body)
     points, first = _points(path, body)
     require(points == [r["point"] for r in events], "CAPTURE")
+    if "batch" in o:
+        from scripts.ops.paper_evidence_v1.replay import window
+
+        clock = window(path, release)
+        require(
+            c["covered"] and clock["end"] == body and clock["points"] == digest(points), "CLOCK"
+        )
+        return first
     times = [p["booked"] for p in points]
     start = next(
         (

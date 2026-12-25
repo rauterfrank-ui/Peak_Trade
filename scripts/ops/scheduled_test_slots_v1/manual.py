@@ -45,7 +45,10 @@ def _approval():
 def _receipt(key, revision, created):
     require(
         type(key) is str
-        and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{7,63}", key)
+        and (
+            re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{7,63}", key)
+            or re.fullmatch(r"study:[a-zA-Z0-9._-]{16,56}", key)
+        )
         and type(created) is int
         and created > 0
         and re.fullmatch("[0-9a-f]{40}", revision),
@@ -70,6 +73,10 @@ def _receipt(key, revision, created):
     )
     # Stay below 2**53 so the numeric job key survives JSON through all clients.
     rid = MANUAL_BASE + int(sha256(receipt.encode()).hexdigest()[:13], 16)
+    if key.startswith("study:"):
+        from scripts.ops.paper_evidence_v1.calendar import reserved
+
+        rid = reserved(key, revision)
     return Run(rid, revision, created, 1), receipt
 
 
@@ -146,6 +153,9 @@ def _unpaused():
 
 def before_start(journal, run, provider):
     _unpaused()
+    from scripts.ops.paper_evidence_v1.scope import check_run, require_study
+
+    require_study(journal, run, check_run(journal.root, run))
     require(
         journal.root == BASE / "receiver"
         and checked(run.id, run.sha) == run
@@ -205,6 +215,11 @@ def _request(db, journal, key, revision, start):
             )
     now = int(time.time())
     run, raw = _receipt(key, revision, now)
+    from scripts.ops.paper_evidence_v1.scope import check_run
+
+    trust = check_run(journal.root, run)
+    if trust or key.startswith("study:"):
+        require(trust and trust["batch"]["key"] == key, "STUDY_REQUIRED")
     _check_idle(db, owner, now)
     if not start:
         return dict(

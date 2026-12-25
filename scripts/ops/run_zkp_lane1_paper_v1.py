@@ -947,6 +947,9 @@ def _drive_window(
                 study.freeze()
             except Exception:
                 study.failed = True
+            if occupied is None:
+                # A completed observation must never fall back to an unmeasured opening.
+                break
             study = None
         if market is not None:
             if research is not None:
