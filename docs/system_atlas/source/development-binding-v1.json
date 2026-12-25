@@ -3039,7 +3039,7 @@
     {
       "path": "scripts/ops/paper_evidence_v1/handover.py",
       "before_sha256": null,
-      "sha256": "4dad0e713a14fcb8b195439437b5c5c7221add69b762570eba161c225da8aa57"
+      "sha256": "13929f74647914726195d4ee6bf3e1384694a859ba76182b26a8a35326082a73"
     },
     {
       "path": "scripts/ops/paper_evidence_v1/host.py",
@@ -3087,9 +3087,14 @@
       "sha256": "d6d9ecb6e2d99981579c1e7669dc6a4ca5fd2fa5099bd2836fe432bbd974d2a8"
     },
     {
+      "path": "scripts/ops/paper_evidence_v1/service.py",
+      "before_sha256": null,
+      "sha256": "b6e8ceca7406601a163b34a609e3b47098f758937c5b40f1064f7b5d796e8b94"
+    },
+    {
       "path": "scripts/ops/paper_evidence_v1/supervisor.py",
       "before_sha256": null,
-      "sha256": "1acb08d96f05de3e116d752e3190e15c4b07b480227ad37b278159d2955db78d"
+      "sha256": "fd1ede5affb74f747ccb11aa1cde49d10179338d638936d3848e919da28aa72f"
     },
     {
       "path": "scripts/ops/paper_funding_session_v1.py",
@@ -10699,7 +10704,7 @@
     {
       "path": "tests/ops/test_paper_delivery_v1.py",
       "before_sha256": null,
-      "sha256": "ab17488742171047698ded8dce4ee028b2b9fd83c0820ff26de4c2f64c398570"
+      "sha256": "8741b3003e8a82d48a6c64f915a467d279a9e85caf7353077c1b95c3cc9638ab"
     },
     {
       "path": "tests/ops/test_paper_evidence_ranked_v1.py",
@@ -10737,6 +10742,11 @@
       "sha256": "deed142bbb23ede382d0cc04a91fdb0a23f04eb1a3ccad4328687f2904dcf3c5"
     },
     {
+      "path": "tests/ops/test_paper_service_v1.py",
+      "before_sha256": null,
+      "sha256": "ed79ec2cc84ffe5d62a31fd5b37839cec335e5f17e94380f26c3fcd368ef9de3"
+    },
+    {
       "path": "tests/ops/test_paper_shadow_mark_clock_offline_v1.py",
       "before_sha256": null,
       "sha256": "4ebfd9f4d53ca3fc56bbd4aa02a4520a2ca66e58bb942294724dd0aab8389f58"
@@ -10749,7 +10759,7 @@
     {
       "path": "tests/ops/test_paper_supervisor_v1.py",
       "before_sha256": null,
-      "sha256": "10042c1efa9958cc6edd812ce1c425013ccafa1c3ee97b8c78924ff65a3bf05a"
+      "sha256": "a925e6119379fb4405692a93ada440c2322bb916cabd38bb5d9e0b4a7a741718"
     },
     {
       "path": "tests/ops/test_peak_trade_post_6149_max_size_normalization_adjudication_v1.py",
