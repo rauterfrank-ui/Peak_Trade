@@ -382,6 +382,9 @@ class ZkpPaperContinuationV1:
     def _funding_path(self):
         return self.root / "funding" / f"{int(self.funding_time * 1000)}.json"
 
+    def _opening_history(self):
+        return ()
+
     def _restore(self, *, resume_slot2=False):
         opening = _read(self.root / "opening-fill.json")
         plan = _read(self.root / "opening-plan.json")
@@ -395,7 +398,7 @@ class ZkpPaperContinuationV1:
             opening["status"] != "FIRST_FILL_BOOKED"
             or opening["episode_id"] != self.episode.identity.episode_id
             or opening["opening_plan_digest"] != canonical_digest_v1(plan)
-            or source["fills"] != [opening["fill"]]
+            or source["fills"] != [*(f.to_dict() for f in self._opening_history()), opening["fill"]]
             or plan["fill"] != opening["fill"]
             or self.accounting.contract.to_dict() != self.profile["contract"]
             or self.accounting.initial_equity
@@ -405,7 +408,7 @@ class ZkpPaperContinuationV1:
             != opening["accounting_output_digest"]
         ):
             raise ValueError("ZKP_PAPER_ORIGINAL_OPENING_REQUIRED")
-        self.fills = (fill,)
+        self.fills = (*self._opening_history(), fill)
         self.funding_time = plan["costs"][
             "contract_expiry_unix" if self.slot.delivery_future else "next_funding_unix"
         ]
@@ -894,7 +897,7 @@ class ZkpPaperContinuationV1:
             writer.observe(self, market, cycle)
         return cycle
 
-    def _reverse(self, scope, raw, market, clock, *, review=None):
+    def _validated_switch(self, scope, raw):
         require_current_cursor_continuity_v1(
             episode=self.episode, incoming=raw, store_root=self.cursor_root
         )
@@ -916,6 +919,10 @@ class ZkpPaperContinuationV1:
             or mark["counter_move"] < snapshot["scope"]["d_t"]
         ):
             raise ValueError("ZKP_PAPER_ORIGINAL_L10_SWITCH_REQUIRED")
+        return cursor, mark, parent, snapshot, old_side
+
+    def _reverse(self, scope, raw, market, clock, *, review=None):
+        cursor, mark, parent, snapshot, old_side = self._validated_switch(scope, raw)
         prepared = PaperReversalPlannerV1(
             self.accounting, self.budget, self.bound, self.funding_time
         ).prepare(

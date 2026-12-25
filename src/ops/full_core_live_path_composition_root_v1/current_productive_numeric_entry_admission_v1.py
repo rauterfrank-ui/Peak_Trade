@@ -1,4 +1,4 @@
-"""Negative host admission before financial/DDO handoff; frozen replay stays exact."""
+"""Negative host admission before financial/DDO handoff; scenario-only entries remain blocked."""
 
 from dataclasses import replace
 import hashlib
@@ -125,6 +125,11 @@ def restrict_slot_scenario_entry_v1(inp):
     }
     from src.ops.slot_entry_review_v1 import consume_slot_entry_review_v1
 
+    from src.ops.slot_entry_review_v1 import measured_paper_input_v1
+
+    measured = measured_paper_input_v1(inp)
+    if measured is not None:
+        return measured, ()
     receipt = consume_slot_entry_review_v1(inp)
     if receipt is not None:
         binding["entry_economics_sha256"] = receipt["sha256"]
@@ -166,6 +171,8 @@ def _prepare_current_productive_numeric_entry_v1(inp, *, replay_runner):
         _survival_input_for_assessment,
     )
 
+    from src.ops.slot_entry_review_v1 import measured_survival_input_v1
+
     blocked = []
     for side in ("bull", "bear"):
         assessment = getattr(preview.intermediate, side + "_assessment")
@@ -174,7 +181,7 @@ def _prepare_current_productive_numeric_entry_v1(inp, *, replay_runner):
         # This frozen builder is pure. Same input/assessment gives the actual
         # cost/metric fields; there is no proxy or duplicated economic formula.
         admission = admit_survival_numeric_inputs_v1(
-            _survival_input_for_assessment(inp, assessment), inp.policies.survival
+            measured_survival_input_v1(inp, _survival_input_for_assessment(inp, assessment)), policy
         )
         blocked.extend(admission.reason_codes)
     reasons = tuple(dict.fromkeys(blocked))

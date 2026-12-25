@@ -141,6 +141,11 @@ def closing(sample, position, source):
 
 
 class Arm:
+    entry_type = ZkpPaperEntryV1
+
+    def entry_options(self, market):
+        return {}
+
     def __init__(self, root, name, plan, first, model):
         self.base = root
         self.name = name
@@ -163,13 +168,14 @@ class Arm:
     def start(self, m):
         self.episode += 1
         (self.base / str(self.episode)).mkdir(parents=True)
-        self.session = ZkpPaperEntryV1(
+        self.session = self.entry_type(
             root=self.base / str(self.episode) / self.name,
             repo=REPO,
             revision=self.plan["revision"],
             initial_market=m,
             slot=m.slot,
             duration=7200,
+            **self.entry_options(m),
         )
         if self.account is not None:
             require(
@@ -185,6 +191,7 @@ class Arm:
             source_mode="PAPER",
             session_id=self.name,
             budget_source=stream.paper_budget_source_v1(lambda: self.session),
+            ranking_bound=self.session.bound if self.session.ranked_assignment else None,
         )
 
     def step(self, sample, source):

@@ -371,3 +371,67 @@ def read_paper_episode_outcome_v1(
         "simulated_net_pnl": str(net),
     }
     return {**body, "outcome_digest": digest_v1(body)}
+
+
+def recorded_paper_feedback_v1(events, outcomes):
+    """Offline only. Preserve FLAT attribution separately from realized account deltas."""
+    from .xperp_paper_episode_outcome_v1 import replay_recorded_paper_accounts_v1
+
+    replay_recorded_paper_accounts_v1(events)
+    by_source = {item["source"]: item for item in outcomes if "source" in item}
+    observations = []
+    transitions = []
+    fees = funding = realized = Decimal(0)
+    for event in events:
+        point = event["point"]
+        result = event["result"]
+        account = event["account"]
+        comparison = result.get("entry_review", {}).get("paper_comparison", {})
+        if "prediction" in comparison:
+            prediction = comparison["prediction"]
+            source = digest_v1(prediction)
+            measured = by_source.get(source)
+            if measured and measured["known"] <= point["reviewed"]:
+                raise ValueError("PAPER_PREMATURE_OUTCOME")
+            observations.append(
+                dict(
+                    source=source,
+                    at=point["reviewed"],
+                    model=prediction["model"],
+                    forecast=prediction["choice"],
+                    status=result["status"],
+                    decision=result.get("decision_id"),
+                    fill=result.get("fill", {}).get("fill_id"),
+                    measurement=measured,
+                )
+            )
+        new_fees, new_funding, new_realized = (
+            Decimal(account[k]) for k in ("cumulative_fees", "funding_pnl", "realized_pnl")
+        )
+        if result["status"] in (
+            "FIRST_FILL_BOOKED",
+            "PARTIAL",
+            "CLOSED",
+            "NET_REVERSAL_BOOKED",
+            "FUNDING_BOOKED",
+        ):
+            transitions.append(
+                dict(
+                    status=result["status"],
+                    decision=result.get("decision_id"),
+                    at=point["booked"],
+                    episode=result.get("episode_id"),
+                    fees=str(new_fees - fees),
+                    funding=str(new_funding - funding),
+                    realized=str(new_realized - realized),
+                )
+            )
+        fees, funding, realized = new_fees, new_funding, new_realized
+    return dict(
+        observations=observations,
+        transitions=transitions,
+        realized_after_fees_and_funding=str(realized + funding - fees),
+        open_position=events[-1]["account"]["position"] is not None,
+        authority="NONE",
+        training_target=False,
+    )

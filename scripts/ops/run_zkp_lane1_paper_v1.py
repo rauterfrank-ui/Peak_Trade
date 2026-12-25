@@ -661,6 +661,22 @@ def _drive(root, *args, **kwargs):
     return result
 
 
+def _entry_arguments(occupied, session, cards, current_card, require_card, fill_clock):
+    review = None
+    opening_kwargs = {}
+    if occupied is None:
+        if require_card:
+            opening_kwargs["paper_card"] = (cards, current_card["version"])
+        else:
+            review = review_entry_cards_v1(
+                {session.slot.lane_id: cards.entry_card_v1()}, now=fill_clock()
+            )[session.slot.lane_id]
+            review["card_version"] = current_card["version"]
+            opening_kwargs["prechecked_card"] = review
+            opening_kwargs["prechecked_source"] = cards.entry_card_v1()
+    return review, opening_kwargs
+
+
 def _drive_window(
     root,
     market,
@@ -792,18 +808,9 @@ def _drive_window(
                     raise ValueError("PAPER_FUNDING_EXPIRED_AT_CARD")
                 current_card = cards.update_v1(market, now=card_clock)
                 card_times = (card_start, perf_counter_ns()) if card_start is not None else None
-                review = None
-                opening_kwargs = {}
-                if occupied is None:
-                    if require_card:
-                        opening_kwargs["paper_card"] = (cards, current_card["version"])
-                    else:
-                        review = review_entry_cards_v1(
-                            {session.slot.lane_id: cards.entry_card_v1()}, now=fill_clock()
-                        )[session.slot.lane_id]
-                        review["card_version"] = current_card["version"]
-                        opening_kwargs["prechecked_card"] = review
-                        opening_kwargs["prechecked_source"] = cards.entry_card_v1()
+                review, opening_kwargs = _entry_arguments(
+                    occupied, session, cards, current_card, require_card, fill_clock
+                )
                 if review is not None and not any(
                     side["eligible"] for side in review["sides"].values()
                 ):

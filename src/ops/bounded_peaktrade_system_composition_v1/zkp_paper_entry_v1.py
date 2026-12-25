@@ -510,7 +510,7 @@ class ZkpPaperEntryV1:
 
             if handoff.PIN in ranked_config.get("paper_account_opening", {}):
                 self.slot2_initial_funding = handoff.initial_proof(
-                    root, ranked_config, initial_market
+                    self._initial_evidence_root(), ranked_config, initial_market
                 )
                 profile[handoff.PROOF] = self.slot2_initial_funding
         self.slot5_initial_funding = None
@@ -527,7 +527,7 @@ class ZkpPaperEntryV1:
 
             if opening5.PIN in ranked_config.get("paper_account_opening", {}):
                 self.slot5_initial_funding = opening5.initial_proof(
-                    root, ranked_config, initial_market
+                    self._initial_evidence_root(), ranked_config, initial_market
                 )
                 profile[PROOF] = self.slot5_initial_funding
             elif PIN in ranked_config.get("paper_account_opening", {}):
@@ -553,6 +553,9 @@ class ZkpPaperEntryV1:
                 and profile_path.read_bytes() != canonical_bytes_v1(profile)
             ):
                 raise ValueError("SLOT5_FUNDING_PROFILE_READBACK")
+
+    def _initial_evidence_root(self):
+        return self.root
 
     def _require_current_global_assignment(self):
         if self.ranked_assignment is None or not self.ranked_assignment.global_assignment:
@@ -723,6 +726,9 @@ class ZkpPaperEntryV1:
             evidence.update(result)
             if fill is not None:
                 evidence["fill"] = fill.to_dict()
+                from src.ops.slot_entry_review_v1 import verify_measured_opening_v1
+
+                verify_measured_opening_v1(self, cycle, fill, evidence, clock)
             immutable_json_v1(decision_path, evidence)
             if fill is None:
                 return evidence
@@ -998,6 +1004,11 @@ class ZkpPaperEntryV1:
                 opening["cycle_id"], producer, opening, fill, recovery_cursor=raw_cursor
             )
 
+    def _opening_episode(self, args, fill, sources):
+        return create_position_episode_from_simulated_accounting_v1(
+            **args, session=self.accounting, fills=(fill,), source_archive_root=sources
+        )
+
     def _book_opening(self, cycle_id, producer, opening, fill, *, recovery_cursor=None):
         applied = self.accounting.apply_fill(fill)
         position = self.accounting.position
@@ -1045,9 +1056,7 @@ class ZkpPaperEntryV1:
             ):
                 raise ValueError("SLOT2_PAPER_OPENING_CURSOR_MISMATCH")
         if episode is None:
-            episode = create_position_episode_from_simulated_accounting_v1(
-                **args, session=self.accounting, fills=(fill,), source_archive_root=sources
-            )
+            episode = self._opening_episode(args, fill, sources)
         publication = publish_confirmed_first_entry_c1_v2(
             episode=episode,
             cursor_root=self.cursor_root,

@@ -180,6 +180,24 @@ def _shadow(run, slot, row, session, root):
 
 
 @accounting_decimal_context_v1()
+def read_offline_paper_comparison_v1(folder, result_key, *, tape, plan, development, version):
+    """Cold research read. No scheduler queue, permit, or training intake."""
+    from scripts.ops.offline_paper_cycle_v1 import read_cycle, checked, digest
+
+    report, events = read_cycle(folder, result_key)
+    session = checked(folder / "session.json", report["session"])
+    require(
+        session["authority"] == report["authority"] == "NONE"
+        and session["plan"] == plan
+        and session["development"] == development
+        and session["model"] == version
+        and session["tape"] == tape
+        and digest([session["session"], [row["point"] for row in events]]) == tape,
+        "PAPER_COMPARISON_INCOMPLETE_OR_CHANGED",
+    )
+    return report["feedback"]
+
+
 def _paper(run, slot, row, item, session, root):
     lane = f"LANE_{slot}"
     m = review.read_paper_episode_outcome_v1(

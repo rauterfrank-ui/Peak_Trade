@@ -55,6 +55,11 @@ FULL_SCOPE_GENERATOR = "src/trading/master_v2/deterministic_scope_event_generato
 FULL_SCOPE_GENERATOR_SHA256 = "9ad4fc09e61e38375c635042c5f8e0fc238e257ee8eb945714553f359b20e81c"
 
 
+PAPER_REPLAY = "src/trading/master_v2/integrated_offline_trading_logic_replay_v1.py"
+FROZEN_REPLAY_SHA256 = "cccf8b939970f63a46db19e88e2a91c087ba76f22cde2fa3e85684f143147254"
+PAPER_REPLAY_SHA256 = "16428288516bcff6395cd542a9cf33770080f543d3d224d83e82efaef5fb131c"
+
+
 def _git(root: Path, *args: str) -> bytes:
     return subprocess.check_output(["git", *args], cwd=root)
 
@@ -90,6 +95,13 @@ def frozen_exceptions(root: Path) -> list[str]:
         current = path.read_bytes()
         if current == original:
             exceptions.append(rel)
+        elif (
+            rel == PAPER_REPLAY
+            and row["sha256"] == FROZEN_REPLAY_SHA256
+            and hashlib.sha256(current).hexdigest() == PAPER_REPLAY_SHA256
+        ):
+            # The measured version must also pass formatting, like Full Scope.
+            continue
         elif rel != FULL_SCOPE_GENERATOR or hashlib.sha256(current).hexdigest() != (
             FULL_SCOPE_GENERATOR_SHA256
         ):

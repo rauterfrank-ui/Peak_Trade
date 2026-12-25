@@ -280,7 +280,42 @@ class _Archive:
             raise ValueError("XPERP_PAPER_CLOSEOUT_CHAIN_MISMATCH")
         return closed
 
-    def decision(self, raw, fill, *, decision_id, cycle_id, expected_outcome):
+    def _turnover(self, plan, fill):
+        """Use the archived depth when the writer priced an actual book."""
+        from .paper_market_liquidity_v1 import PaperBookV1
+
+        proof = plan.get("opening_book_v1")
+        keys = [key for key in ("slot2_book", "slot5_book") if key in plan]
+        if proof is None and not keys:
+            return fill.quantity * self.contract_size * fill.fill_price
+        if proof is not None:
+            if (
+                keys
+                or Decimal(proof["contract_size"]) != self.contract_size
+                or Decimal(proof["tick_size"]) != Decimal(self.profile["contract"]["tick_size"])
+            ):
+                raise ValueError("PAPER_BOOK_CONTRACT")
+            body = proof["body"]
+            lot = Decimal(proof["lot_size"])
+        else:
+            if keys != ["slot5_book" if self.slot.lane_id == "LANE_5" else "slot2_book"]:
+                raise ValueError("PAPER_BOOK_SLOT")
+            body = plan[keys[0]]["sources"]["book"]["body"]
+            lot = Decimal(self.profile["contract"]["min_qty"])
+        if sha256(body.encode()).hexdigest() != plan["source_hashes"]["book"]:
+            raise ValueError("PAPER_BOOK_SOURCE")
+        data = json.loads(body)
+        if str(data["code"]) != "0" or len(data["data"]) != 1 or lot <= 0:
+            raise ValueError("PAPER_BOOK_INVALID")
+        book = PaperBookV1.from_okx_v1(
+            data["data"][0], tick=Decimal(self.profile["contract"]["tick_size"]), lot=lot
+        )
+        execution = book.execution_v1(fill.side, fill.quantity)
+        if not execution or execution[0] != fill.fill_price:
+            raise ValueError("PAPER_BOOK_EXECUTION")
+        return execution[1] * self.contract_size
+
+    def decision(self, raw, fill, *, plan, decision_id, cycle_id, expected_outcome):
         cursor = parse_current_productive_sidestate_confirmation_cursor_v1(raw)
         frame = read_current_core_entry_assessment_frame_v1(cursor)
         parent = frame["parent"]
@@ -294,7 +329,7 @@ class _Archive:
             or frame["entry"]["decision_outcome"] != expected_outcome
             or fill.instrument_id != self.slot.native_id
             or fill.reduce_only is not False
-            or fill.notional != fill.quantity * self.contract_size * fill.fill_price
+            or fill.notional != self._turnover(plan, fill)
             or fill.fee != fill.notional * self.fee_rate
             or stamp.utcoffset() is None
             or not self.window["started_at"] <= stamp.timestamp() <= fill.event_time_unix
@@ -342,6 +377,7 @@ class _Archive:
         evidence = self.decision(
             raw,
             fill,
+            plan=plan,
             decision_id=plan["decision_id"],
             cycle_id=plan["cycle_id"],
             expected_outcome="exit",
@@ -442,6 +478,7 @@ def read_xperp_paper_episode_outcome_v1(
         opened = archive.decision(
             plan["decision_cursor"],
             opening,
+            plan=plan,
             decision_id=plan["decision_id"],
             cycle_id=plan["cycle_id"],
             expected_outcome="enter_" + identity.position_side,
@@ -557,3 +594,78 @@ def read_xperp_paper_episode_outcome_v1(
         "simulated_net_pnl": str(realized + funding - fees),
     }
     return {**body, "outcome_digest": digest_v1(body)}
+
+
+def replay_recorded_paper_accounts_v1(events):
+    """Cold economic replay of a pinned local cycle, including open tails."""
+    from .zkp_paper_continuation_v1 import _fill, ProductiveFuturesAccountingSessionV1 as Account
+
+    account = None
+    for event in events:
+        checkpoint = event["account"]
+        original = Account.from_durable_dict(checkpoint)
+        if account is None:
+            account = Account(contract=original.contract, initial_equity=original.initial_equity)
+        record = event["result"]
+        status = record["status"]
+        if status == "FUNDING_BOOKED":
+            entries = sorted(
+                checkpoint["funding_events"].items(), key=lambda x: x[1]["funding_sequence"]
+            )
+            for key, terms in entries[len(account.funding_events) :]:
+                account.apply_funding_observation_v1(
+                    event_id=key,
+                    amount=terms["amount"],
+                    currency=terms["currency"],
+                    instrument_id=terms["instrument_id"],
+                    event_time_unix=terms["event_time_unix"],
+                )
+            if not entries or entries[-1][0] != record["event_id"]:
+                raise ValueError("PAPER_FUNDING_READBACK")
+        if status in ("FIRST_FILL_BOOKED", "NET_REVERSAL_BOOKED", "PARTIAL", "CLOSED"):
+            fill = _fill(record["fill"])
+            before = account.position
+            if (
+                fill.reduce_only != (status in ("PARTIAL", "CLOSED"))
+                or fill.fill_id in account.fill_order
+                or (before is None) != (status == "FIRST_FILL_BOOKED")
+                or fill.event_time_unix != event["point"]["booked"]
+                or fill.instrument_id != event["point"]["native"]
+            ):
+                raise ValueError("PAPER_EVENT_BINDING")
+            applied = (
+                account.apply_simulated_net_reversal_v1(
+                    fill,
+                    current_contracts=Decimal(record["current_contracts"]),
+                    target_contracts=Decimal(record["target_contracts"]),
+                )
+                if status == "NET_REVERSAL_BOOKED"
+                else account.apply_fill(fill)
+            )
+            after = account.position
+            if (
+                applied.accounting_output_digest != record["accounting_output_digest"]
+                or (after is None) != (status == "CLOSED")
+                or status == "PARTIAL"
+                and (before.side != after.side or before.qty <= after.qty)
+                or status == "NET_REVERSAL_BOOKED"
+                and before.side == after.side
+            ):
+                raise ValueError("PAPER_ACCOUNT_TRANSITION")
+        if (
+            account.portfolio_state() != original.portfolio_state()
+            or account.risk_state() != original.risk_state()
+            or account.fill_order != original.fill_order
+            or account.contract != original.contract
+            or account.funding_events != original.funding_events
+            or account.initial_equity != original.initial_equity
+            or any(
+                (v.fill_input_digest, v.accounting_output_digest)
+                != (
+                    original.applied_fill_results[k].fill_input_digest,
+                    original.applied_fill_results[k].accounting_output_digest,
+                )
+                for k, v in account.applied_fill_results.items()
+            )
+        ):
+            raise ValueError("PAPER_ACCOUNT_READBACK")
