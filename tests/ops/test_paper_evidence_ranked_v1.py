@@ -37,6 +37,11 @@ from tests.ops.test_checked_lane_selection_publication_v1 import (
 )
 @pytest.mark.usefixtures("n1_path_reservation")
 def test_ranked_cycle(tmp_path, monkeypatch, lane, direction, near_cut):
+    root, revision, cfg, tape = ranked_inputs(tmp_path, monkeypatch, lane, direction, near_cut)
+    exercise_host(tmp_path, root, revision, cfg, tape, direction, near_cut)
+
+
+def ranked_inputs(tmp_path, monkeypatch, lane, direction, near_cut, name="ake-session"):
     solo = slot5_paper_v1 if lane == 5 else slot2_paper_v1
 
     def forbid_network(*args):
@@ -85,9 +90,9 @@ def test_ranked_cycle(tmp_path, monkeypatch, lane, direction, near_cut):
         )
     finally:
         writer.release()
-    sessions = tmp_path / "paper"
-    sessions.mkdir()
-    root = sessions / "ake-session"
+    sessions = tmp_path / ("receiver" if name.startswith("scheduled-") else "paper")
+    sessions.mkdir(exist_ok=True)
+    root = sessions / name
     monkeypatch.setattr(markets, "C1", int(originals.OBSERVED_UNIX // 60) * 60)
     now = markets.C1 + 62.2
     step = 0
@@ -181,6 +186,14 @@ def test_ranked_cycle(tmp_path, monkeypatch, lane, direction, near_cut):
             if mod.PIN in cfg["paper_account_opening"]:
                 m = mod._replay(root, cfg, slot, policy, m.observed_unix)[0]
         tape.append(o.Sample(m, m.observed_unix + 0.05, m.observed_unix + 0.06))
+    return root, revision, cfg, tape
+
+
+def exercise_host(tmp_path, root, revision, cfg, tape, direction, near_cut):
+    from scripts.ops import offline_flat_originals_v1 as o
+    from src.ops.ranked_slot_run_source_v1 import read_ranked_paper_slot_v1
+
+    slot = tape[0].market.slot
     r = tmp_path / "research"
     r.mkdir(mode=0o700)
 

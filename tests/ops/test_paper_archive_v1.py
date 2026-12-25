@@ -102,7 +102,9 @@ def capture(trust, facts, keys, index, monkeypatch):
         validate=lambda *_: None,
     )
     wall = batch["opens"]
-    prices = [v.market.mark for v in samples(lane, index)]
+    prices = [
+        v.market.mark for v in samples(lane, index, 1 if plan["target"]["side"] == "BUY" else -1)
+    ]
     with monkeypatch.context() as patch:
         patch.setattr(host, "time", lambda: wall)
         patch.setattr(time, "monotonic", lambda: wall)
@@ -154,21 +156,27 @@ def capture(trust, facts, keys, index, monkeypatch):
     )
 
 
-def build(tmp_path, monkeypatch, *, lag=3):
+def build(tmp_path, monkeypatch, *, lag=3, revision=None, market=None, side="BUY"):
     keys = {}
     template = generation(tmp_path, signers=keys, short=False)
     template.pop("signatures")
     template["checkout"] = str(tmp_path / "checkout")
+    if revision:
+        template["revision"] = template["batch"]["revision"] = revision
     rev = template["revision"]
     phases = calendar.calendar(rev, **template["calendar"])
     for lane, names in phases.items():
         folder = tmp_path / f"archive-{lane}"
         folder.mkdir(mode=0o700)
-        m = samples(int(lane), 0)[0].market
+        m = (
+            market
+            if market and market.slot.lane_id == f"LANE_{lane}"
+            else samples(int(lane), 0)[0].market
+        )
         plan = s.originals.register(
             m,
             revision=rev,
-            side="BUY",
+            side=side,
             minutes=1,
             registered=START - 10,
             holdout=START + 37000,
@@ -194,14 +202,15 @@ def build(tmp_path, monkeypatch, *, lag=3):
     monkeypatch.setattr(manual.host, "read_completion", lambda *a: "DONE")
     monkeypatch.setattr(shadow_evidence, "shadow_evidence", lambda *a: None)
     monkeypatch.setattr(calendar, "shadow_window", lambda _, f, **kw: dict(end=f["dispatch"] + 10))
-    monkeypatch.setattr(
-        ranked,
-        "read_ranked_paper_slot_v1",
-        lambda cfg: (
-            None,
-            registration.reconstruct(template["candidates"][cfg["lane"][-1]][0]).slot,
-        ),
-    )
+    real_selection = ranked.read_ranked_paper_slot_v1
+
+    def selection(cfg):
+        if "paper_entry_admission" in cfg:
+            return real_selection(cfg)
+        candidate = template["candidates"][cfg["lane"][-1]][0]
+        return None, registration.reconstruct(candidate).slot
+
+    monkeypatch.setattr(ranked, "read_ranked_paper_slot_v1", selection)
     now = START - 1
     monkeypatch.setattr(time, "time", lambda: now)
     journal = manual.Journal(ctl.receiver / "receiver")

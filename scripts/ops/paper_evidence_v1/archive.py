@@ -94,21 +94,19 @@ def _read(ref, anchors, lane, plan_key, index, prior):
     return trust, archive, samples, link, stream.end
 
 
-@study.accounting_decimal_context_v1()
-def develop(output, lane, plan_key, sessions, *, anchors, signatures):
-    """Revalidate all four slots for each series, then fit one isolated Flat model pair."""
+def _validate(output, lane, plan_key, sessions, anchors, signatures):
     workspace(output)
     require(
         type(lane) is int and lane in (2, 5) and type(sessions) is list and len(sessions) >= 3,
         "DESIGN",
     )
-    sessions, anchors, signatures = deepcopy((sessions, anchors, signatures))
     body = request(output, lane, plan_key, sessions)
     study._signed(anchors, signatures, ("mandate", "reviewer"), body)
     history, tapes, sources = [], {}, {}
     roots = {manual.BASE, scope.ctl.learning, scope.ctl.directory}
     revoked = []
     prior = None
+    latest_review = 0
     with originals.verify_existing():
         for index, ref in enumerate(sessions):
             trust, archive, samples, link, prior = _read(ref, anchors, lane, plan_key, index, prior)
@@ -123,6 +121,7 @@ def develop(output, lane, plan_key, sessions, *, anchors, signatures):
                 Path(e["archive"]) for group in trust["candidates"].values() for e in group
             )
             history.append(link)
+            latest_review = max(latest_review, trust["review_at"])
             revoked.append(Path(trust["series"]) / (link["order"] + ".revoked"))
             tapes[name] = samples
             sources[name] = link["source"]
@@ -135,11 +134,36 @@ def develop(output, lane, plan_key, sessions, *, anchors, signatures):
         "OVERLAP",
     )
 
-    def check_stopped():
-        maintenance.stopped()
-        require(not any(os.path.lexists(p) for p in revoked), "REVOKED")
+    _check_stopped(revoked)
+    return plan, history, tapes, sources, revoked, latest_review
 
-    check_stopped()
+
+def _check_stopped(revoked):
+    maintenance.stopped()
+    require(not any(os.path.lexists(p) for p in revoked), "REVOKED")
+
+
+def _result(body, history, key, before, after):
+    require(after["rows"] == [link["row"] for link in history], "ROWS")
+    return dict(
+        request=body,
+        history=history,
+        development=key,
+        versions=[before["version"], after["version"]],
+        estimates=[m["versions"][-1] for m in (before, after)],
+        authority="NONE",
+        automatic_followup=False,
+    )
+
+
+@study.accounting_decimal_context_v1()
+def develop(output, lane, plan_key, sessions, *, anchors, signatures):
+    """Revalidate all four slots for each series, then fit one isolated Flat model pair."""
+    sessions, anchors, signatures = deepcopy((sessions, anchors, signatures))
+    plan, history, tapes, sources, revoked, _ = _validate(
+        output, lane, plan_key, sessions, anchors, signatures
+    )
+    body = request(output, lane, plan_key, sessions)
     target = output / "result.json"
     approval = dict(body=body, signatures=signatures)
     if os.path.lexists(target):
@@ -151,17 +175,35 @@ def develop(output, lane, plan_key, sessions, *, anchors, signatures):
     retain(output / "plan.json", plan)
     key = originals.develop(output, plan_key, tapes, anchors=sources)
     before, after = originals.models(output, plan_key, key)
-    require(after["rows"] == [link["row"] for link in history], "ROWS")
-    check_stopped()
-    return retain(
-        target,
-        dict(
-            request=body,
-            history=history,
-            development=key,
-            versions=[before["version"], after["version"]],
-            estimates=[m["versions"][-1] for m in (before, after)],
-            authority="NONE",
-            automatic_followup=False,
-        ),
+    result = _result(body, history, key, before, after)
+    _check_stopped(revoked)
+    return retain(target, result)
+
+
+@study.accounting_decimal_context_v1()
+def read_pair(output, pin, *, anchors):
+    """Cold, read-only revalidation of the original sessions and persisted pair."""
+    workspace(output)
+    result = checked(output / "result.json", pin)
+    body = result["request"]
+    lane, key, sessions = body["lane"], body["plan"], body["sessions"]
+    require(body == request(output, lane, key, sessions), "REQUEST")
+    approval = originals.study.read_v1(output / "request.json")
+    require(digest(approval["body"]) == digest(body), "APPROVAL")
+    plan, history, tapes, sources, revoked, latest = _validate(
+        output, lane, key, sessions, anchors, approval["signatures"]
     )
+    with originals.verify_existing():
+        for name, samples in tapes.items():
+            originals.observe(output, key, name, samples, trusted=sources[name])
+    development = result["development"]
+    manifest = checked(output / "development.json", development)
+    before, after = originals.models(output, key, development)
+    require(
+        manifest["originals"] == sources
+        and before["plan"] == after["plan"] == plan["target"]
+        and digest(_result(body, history, development, before, after)) == pin,
+        "PAIR",
+    )
+    _check_stopped(revoked)
+    return plan, before, after, latest, revoked
