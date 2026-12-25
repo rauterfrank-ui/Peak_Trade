@@ -275,3 +275,28 @@ def test_old_manual_run_stays_excluded(tmp_path, monkeypatch):
     )
     with pytest.raises(ValueError, match="EMPTY_SCOPE"):
         training.no_model(name, run.sha, {}, 0)
+
+
+@pytest.mark.parametrize("missing", ["start", "seed", "forecast"])
+def test_missing_history_blocks_cold_read(tmp_path, missing):
+    key, grant, feed = register(tmp_path, 2)
+    folder = tmp_path / "feedback"
+    orders = {name: grant(name, arm="wait") for name in "01ABC"}
+    parent = None
+    for i, name in enumerate("01AB"):
+        g = orders[name]
+        before = parent
+        parent = feedback.advance(tmp_path, key, name, g, feed(g, samples(2, i)), parent=before)
+    if missing == "forecast":
+        (folder / "B.forecast").unlink()
+        with pytest.raises(ValueError, match="FORECAST_MISSING"):
+            feedback.advance(tmp_path, key, "B", g, feed(g, samples(2, 3)), parent=before)
+        assert not (folder / "B.forecast").exists()
+    elif missing == "start":
+        (tmp_path / "0.start").unlink()
+    else:
+        version = originals.study.read_v1(folder / "1.step")["model"]
+        (folder / (version + ".model")).unlink()
+    with pytest.raises(FileNotFoundError):
+        feedback.advance(tmp_path, key, "C", orders["C"], [], parent=parent)
+    assert not (folder / "C.forecast").exists()

@@ -1,6 +1,7 @@
 """One generation, cold inspection and shutdown. Does not launch or unpause anything."""
 
 from datetime import datetime
+from math import isfinite
 import json
 import os
 from pathlib import Path
@@ -245,9 +246,11 @@ class GenerationStop:
         self.block_starts = block_starts
         self.halt = halt
         self.verify = verify
+        self.requested = False
         self.confirmed = False
 
     def __call__(self):
+        self.requested = True
         if self.confirmed:
             try:
                 require(self.verify(self.confirmation) is True, "STOP_UNCONFIRMED")
@@ -257,9 +260,9 @@ class GenerationStop:
                 self.confirmed = False
         # A failed pause writer must not suppress the independent shutdown attempt.
         try:
-            self.block_starts(self.confirmation)
+            require(self.block_starts(self.confirmation) is not False, "START_BLOCK_FAILED")
         finally:
-            self.halt(self.confirmation)
+            require(self.halt(self.confirmation) is not False, "HALT_FAILED")
         require(self.verify(self.confirmation) is True, "STOP_UNCONFIRMED")
         m.quiescent()
         self.confirmed = True
@@ -268,11 +271,12 @@ class GenerationStop:
 def deadline(trust, *, confirmation, now, stop, review, aborted=False):
     """Stop or reassert quiescence on every due tick, before any archive access."""
     require(digest(trust) == confirmation, "CONFIRM")
-    if not aborted and now < trust["shutdown"]:
+    require(type(stop) is GenerationStop and stop.confirmation == confirmation, "GENERATION")
+    valid_clock = (type(now) is int or (type(now) is float and isfinite(now))) and now > 0
+    if valid_clock and not aborted and not stop.requested and now < trust["shutdown"]:
         return "WAIT"
-    if isinstance(stop, GenerationStop):
-        require(stop.confirmation == confirmation, "GENERATION")
     stop()
+    require(valid_clock, "CLOCK")
     m.quiescent()
     root = Path(trust["series"])
     workspace(root)

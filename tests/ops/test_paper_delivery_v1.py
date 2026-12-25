@@ -649,3 +649,76 @@ def test_unconfirmed_children_block_archive(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="STOP_UNCONFIRMED"):
         h.deadline(trust, confirmation=s.digest(trust), now=203, stop=stop, review=pytest.fail)
     assert not (tmp_path / "series" / "shutdown.json").exists()
+
+
+def test_unbound_stop_cannot_authorize_review(tmp_path, monkeypatch):
+    from scripts.ops.paper_evidence_v1 import handover as h
+
+    trust = generation(tmp_path)
+    monkeypatch.setattr(m.ctl, "directory", tmp_path)
+    monkeypatch.setattr(m, "quiescent", lambda: None)
+    with pytest.raises(ValueError, match="GENERATION"):
+        h.deadline(
+            trust, confirmation=s.digest(trust), now=203, stop=lambda: False, review=pytest.fail
+        )
+    assert not (tmp_path / "series" / "shutdown.json").exists()
+
+
+@pytest.mark.parametrize("now", [float("nan"), float("inf"), -1, True, None])
+def test_bad_clock_stops_without_review(tmp_path, monkeypatch, now):
+    from scripts.ops.paper_evidence_v1 import handover as h
+
+    trust = generation(tmp_path)
+    monkeypatch.setattr(m.ctl, "directory", tmp_path)
+    monkeypatch.setattr(m, "quiescent", lambda: None)
+    calls = []
+    stop = h.GenerationStop(
+        s.digest(trust),
+        block_starts=lambda pin: calls.append("block"),
+        halt=lambda pin: calls.append("stop"),
+        verify=lambda pin: True,
+    )
+    with pytest.raises(ValueError, match="CLOCK"):
+        h.deadline(trust, confirmation=s.digest(trust), now=now, stop=stop, review=pytest.fail)
+    assert calls == ["block", "stop"]
+    assert not (tmp_path / "series" / "shutdown.json").exists()
+
+
+@pytest.mark.parametrize("failure", ["block", "halt"])
+def test_failed_abort_retries_even_before_deadline(tmp_path, monkeypatch, failure):
+    from scripts.ops.paper_evidence_v1 import handover as h
+
+    trust = generation(tmp_path)
+    monkeypatch.setattr(m.ctl, "directory", tmp_path)
+    monkeypatch.setattr(m, "quiescent", lambda: None)
+    calls = []
+
+    def step(name):
+        def run(pin):
+            calls.append(name)
+            return name != failure or calls.count(name) > 1
+
+        return run
+
+    stop = h.GenerationStop(
+        s.digest(trust),
+        block_starts=step("block"),
+        halt=step("halt"),
+        verify=step("verify"),
+    )
+
+    def tick(aborted):
+        return h.deadline(
+            trust,
+            confirmation=s.digest(trust),
+            now=190,
+            stop=stop,
+            review=pytest.fail,
+            aborted=aborted,
+        )
+
+    with pytest.raises(ValueError, match="START_BLOCK_FAILED|HALT_FAILED"):
+        tick(True)
+    assert not (tmp_path / "series" / "shutdown.json").exists()
+    assert tick(False) == "STOPPED"
+    assert calls == ["block", "halt", "block", "halt", "verify"]

@@ -3,6 +3,7 @@
 from decimal import Decimal
 from pathlib import Path
 import re
+import os
 from tempfile import TemporaryDirectory
 
 from scripts.ops import offline_flat_paper_v1 as paper, offline_paper_study_v1 as study
@@ -23,6 +24,7 @@ def _prefix(root, plan, index, parent, release):
         require(
             step["plan"] == digest(plan)
             and step["population"] == ["FIXTURE", release.order["lane"], digest(release.keys)]
+            and study.is_digest_v1(link["order"])
             and link["session"] == name
             and link["row"] is not None,
             "HISTORY",
@@ -31,8 +33,23 @@ def _prefix(root, plan, index, parent, release):
         order = flat.read_v1(capture / "order.json")["order"]
         end = checked(capture / "end.json", link["seal"])["body"]
         receipt = checked(root / (name + ".observation"), step["observation"])
+        first = receipt["points"][0]
+        checked(
+            root / (name + ".start"),
+            digest(
+                dict(
+                    plan=step["plan"], session=name, action="OBSERVE", point=first, authority="NONE"
+                )
+            ),
+        )
         require(
-            order["plan"] == step["plan"]
+            order["plan"] == step["plan"] == receipt["plan"]
+            and order["source"] == "FIXTURE"
+            and order["lane"] == release.order["lane"]
+            and order["arm"] == "wait"
+            and receipt["session"] == name
+            and receipt["status"] == "MEASURED"
+            and receipt["source"] == link["source"]
             and order["session"] == name
             and end["at"] == step["end"]
             and receipt["row"] == link["row"]
@@ -43,7 +60,9 @@ def _prefix(root, plan, index, parent, release):
         require(
             forecast["parent"] == step["parent"]
             and forecast["decision"] == link["decision"]
-            and forecast["session"] == name,
+            and forecast["session"] == name
+            and forecast["plan"] == step["plan"]
+            and forecast["reviewed"] == first["reviewed"],
             "FORECAST",
         )
         parent = step["parent"]
@@ -53,13 +72,14 @@ def _prefix(root, plan, index, parent, release):
     study._check_development(root, {"history": [s["link"] for s in chain]}, release.keys)
     rows = [s["link"]["row"] for s in chain]
     models = []
-    for size in range(max(2, index - 1), index + 1):
+    for size in range(2, index + 1):
         version = chain[size - 1]["model"]
         require(study.is_digest_v1(version), "MODEL")
         model = flat.load(folder / (version + ".model"), version)
         require(model["plan"] == plan["target"] and model["rows"] == rows[:size], "MODEL")
         models.append(model)
-    return rows, models, chain[-1]["end"] if chain else plan["target"]["registered"]
+    # All committed generations must still exist. Only the last two are compared.
+    return rows, models[-2:], chain[-1]["end"] if chain else plan["target"]["registered"]
 
 
 def _forecast(plan, name, first, models):
@@ -154,6 +174,21 @@ def advance(root, plan_key, name, release, packets, *, parent):
     rows, models, prior = _prefix(root, plan, index, parent, release)
     forecast_path = folder / (name + ".forecast")
 
+    # A recorded outcome cannot be used to backfill a missing prospective forecast.
+    if not os.path.lexists(forecast_path):
+        capture = root / "capture" / digest(order)
+        require(
+            not any(
+                os.path.lexists(p)
+                for p in (
+                    capture / "end.json",
+                    capture / "export.json",
+                    root / (name + ".observation"),
+                    folder / (name + ".step"),
+                )
+            ),
+            "FORECAST_MISSING",
+        )
     forecast_pin = None
 
     def freeze(first, decision):
@@ -192,6 +227,7 @@ def advance(root, plan_key, name, release, packets, *, parent):
     stream, _, link = study.collect_one(
         root, plan_key, name, release, packets, prior=prior, on_decision=freeze
     )
+    study._check_development(root, {"history": [link]}, release.keys)
     forecast = checked(forecast_path, forecast_pin)
     receipt = flat.read_v1(root / (name + ".observation"))
     require(
