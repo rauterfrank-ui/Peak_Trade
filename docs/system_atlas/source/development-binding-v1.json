@@ -9122,6 +9122,11 @@
       "sha256": "1d67ecac93a627191695d7b33b930b1df881b941e7a8ac1783cd552d0eb02105"
     },
     {
+      "path": "tests/ops/paper_launchd_probe_v1.py",
+      "before_sha256": null,
+      "sha256": "9c8ab77e3a7f7fb97025b83db090bf382576c6b1a9bcda769e6fce8cf53ce868"
+    },
+    {
       "path": "tests/ops/slot1_capital_checks.py",
       "before_sha256": null,
       "sha256": "49728ca3517a4cd4337b6ac3bcc5434b6ba499362c422ff1d640810ea5a68aca"
@@ -10722,6 +10727,11 @@
       "sha256": "13f408fef3ee8ea550167837c4c2ef3919d1b12c42e6dae60817754183708259"
     },
     {
+      "path": "tests/ops/test_paper_launchd_probe_v1.py",
+      "before_sha256": null,
+      "sha256": "87ae6357bf17d7d776befee36051886f3306d061f315f606354920dc3d9d440b"
+    },
+    {
       "path": "tests/ops/test_paper_market_supply_v1.py",
       "before_sha256": null,
       "sha256": "c386b18724e595f6cc899bcaafca305294cf96eeb2ad1d4092b3725f98cbe802"
@@ -10744,7 +10754,7 @@
     {
       "path": "tests/ops/test_paper_service_v1.py",
       "before_sha256": null,
-      "sha256": "ed79ec2cc84ffe5d62a31fd5b37839cec335e5f17e94380f26c3fcd368ef9de3"
+      "sha256": "d837910d6335d5c63c6dcaac068a19fc870ce8e8bd82fef3d6af4c98231f5f18"
     },
     {
       "path": "tests/ops/test_paper_shadow_mark_clock_offline_v1.py",

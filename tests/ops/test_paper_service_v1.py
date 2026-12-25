@@ -86,6 +86,10 @@ class Launch:
 
 @pytest.fixture
 def job(tmp_path, monkeypatch):
+    return make_job(tmp_path, monkeypatch)
+
+
+def make_job(tmp_path, monkeypatch):
     base = tmp_path.resolve()
     wire(monkeypatch, base)
     for folder in (ctl.receiver, ctl.learning, ctl.directory, ctl.agents):
