@@ -31,7 +31,10 @@ def enrolled(revision):
         and release["evidence_sha256"] == ctl.sha(raw),
         "INACTIVE",
     )
+    from .calendar import verify
+
     trust = json.loads(raw)
+    verify(trust)
     batch = trust["batch"]
     require(
         batch["revision"] == trust["revision"] == revision
@@ -56,8 +59,23 @@ def check_run(root, run):
     return trust
 
 
+def require_study(queue, run, trust):
+    from scripts.ops.scheduled_test_slots_v1 import manual
+
+    with manual._reader(queue) as db:
+        row = db.execute(
+            "select request_key from manual_requests_v1 where run=?", (run.id,)
+        ).fetchone()
+        require(
+            row and (not row[0].startswith("study:") or trust and trust["batch"]["key"] == row[0]),
+            "STUDY_REQUIRED",
+        )
+
+
 def before_child(queue, run, slot):
     trust = check_run(queue.root, run)
+    if run.manual and queue.root == ctl.receiver / "receiver":
+        require_study(queue, run, trust)
     if trust:
         facts = series.journal(run.id, run.sha, slot)
         series.claim(Path(trust["series"]), trust["batch"], facts, time())
@@ -65,17 +83,21 @@ def before_child(queue, run, slot):
             read_order(trust, facts)
 
 
-def read_order(trust, facts):
+def read_order(trust, facts, *, cold=False):
     from scripts.ops.offline_paper_study_v1 import Release
     from scripts.ops.offline_flat_originals_v1 import checked
 
     directory = Path(trust["archives"][str(facts["slot"])])
     workspace(directory)
-    grant = json.loads(ctl.private(directory / "release.json"))
+    folder = directory / "requests" / facts["session"]
+    grant = json.loads(ctl.private(folder / "release.json"))
     o = grant["order"]
     require(
         o["source"] == "PUBLIC"
         and o["batch"] == trust["batch"]
+        and o["plan"] == trust["plans"][str(facts["slot"])]
+        and o["lane"] == f"LANE_{facts['slot']}"
+        and not os.path.lexists(Path(trust["series"]) / (digest(o) + ".revoked"))
         and o["run"] == facts["run"]
         and o["session"] == facts["session"]
         and o["assignments"] == facts["assignments"]
@@ -95,7 +117,8 @@ def read_order(trust, facts):
         checkout=Path(trust["checkout"]),
     )
     release.verify(checked(directory / "plan.json", o["plan"]), facts["session"])
-    require(release.current(time()), "EXPIRED")
+    if not cold:
+        require(release.current(time()), "EXPIRED")
     return directory, release
 
 
@@ -105,6 +128,13 @@ def child(root, revision, lane):
         yield
         return
     trust = enrolled(revision)
+    if trust is None and root.name.startswith("scheduled-"):
+        from scripts.ops.scheduled_test_slots_v1 import manual
+        from scripts.ops.scheduled_test_slots_v1.journal import MANUAL_BASE, Journal
+
+        rid = int(root.name.split("-")[1])
+        if rid >= MANUAL_BASE:
+            require_study(Journal(root.parent), manual.checked(rid, revision), trust)
     if trust is None:
         yield
         return
@@ -159,6 +189,7 @@ def prepare_order(queue, run, slot, cfg, profile, deadline):
     )
     directory = Path(trust["archives"][str(slot)])
     workspace(directory)
+    directory = directory / "requests" / facts["session"]
     retain(
         directory / "request.json",
         dict(facts=facts, journal=series.anchor(facts), batch=trust["batch"], authority="NONE"),

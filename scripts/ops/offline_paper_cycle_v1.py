@@ -702,7 +702,8 @@ def run(
         hard = samples[0].market.observed_unix + 7200
         processed = []
         for i, sample in enumerate(packets):
-            if sample.booked >= hard or start is not None and sample.booked > start + duration:
+            cutoff = stream.window["start"] if stream is not None and stream.window else start
+            if sample.booked >= hard or cutoff is not None and sample.booked > cutoff + duration:
                 break
             processed.append(sample)
             market = sample.market

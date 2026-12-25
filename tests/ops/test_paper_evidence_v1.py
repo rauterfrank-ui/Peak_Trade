@@ -213,7 +213,9 @@ def test_cold_host_certificate(tmp_path, monkeypatch):
     def sign(body, roles=("producer", "reviewer")):
         return {r: _signed(dict(body, role=r), keys[r]) for r in roles}
 
-    order = dict(grant.order, keys=s.digest(public), arm="wait", duration=63)
+    order = dict(
+        grant.order, keys=s.digest(public), arm="wait", duration=63, batch={"fixture": True}
+    )
     grant = replace(
         grant, order=order, keys=public, signatures=sign(order, ("mandate", "reviewer"))
     )
@@ -270,6 +272,17 @@ def test_cold_host_certificate(tmp_path, monkeypatch):
     kwargs = dict(signatures=sign(body), end_signatures=sign(body["completion"]), account_root=root)
     pin = audit.certify(tmp_path, grant, request, **kwargs)
     report = s.checked(stream.directory / "host.json", pin)
+    from scripts.ops.paper_evidence_v1 import replay
+
+    window = replay.window(stream.directory, grant)
+    assert window["request"] == request and window["points"] == report["points"]
+    restored = s.End(end.at, kwargs["end_signatures"])
+    replayed, points, export = s.collect_one(tmp_path, k, "0", grant, [first, second, restored])
+    assert (
+        export["session"] == "0"
+        and replayed.window == window
+        and points == [first.sample, second.sample]
+    )
     assert report["host_fills"] == 0 and report["authority"] == "NONE"
     with pytest.raises(ValueError):
         audit.certify(

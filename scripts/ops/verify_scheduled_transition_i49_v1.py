@@ -80,6 +80,36 @@ def _running(label, root, args):
     return int(pid[1])
 
 
+def requested_paper(rev):
+    from scripts.ops.autonomy_control_v1 import steuerung as ctl
+
+    return (
+        ctl.slot_binding(ctl.private(manual.BASE / "receiver/active-slots.json"), rev.decode())
+        == [1, 2, 4, 5]
+        and ctl.deployed()[ctl.labels[3] + ".plist"] == ctl.disabled_demo()
+    )
+
+
+def receiver_identity(raw, rev):
+    from scripts.ops.autonomy_control_v1.paket import paper_adapter, study_wait_adapter
+
+    j.require(raw.count(rev) == 1, "ADAPTER_CHANGED")
+    if _sha(raw.replace(rev, b"<REV>")) == ADAPTER:
+        return "ORIGINAL"
+    prior = raw.replace(
+        b"receiver.dispatch_source(journal, run, REV)",
+        b'receiver.github("branches/main")["commit"]["sha"] == REV',
+    ).replace(
+        b"            receiver.study_wait(journal, REV, inputs)\n", b"            time.sleep(60)\n"
+    )
+    j.require(
+        _sha(prior.replace(rev, b"<REV>")) == ADAPTER
+        and study_wait_adapter(paper_adapter(prior, j.require), j.require) == raw,
+        "ADAPTER_CHANGED",
+    )
+    return "PAPER"
+
+
 def _agent(role, label, root):
     j.require(re.fullmatch(r"[a-zA-Z0-9_.-]+", label), "LABEL")
     path = Path.home() / "Library/LaunchAgents" / (label + ".plist")
@@ -96,7 +126,13 @@ def _agent(role, label, root):
         raw = learning.review._regular(script).read_bytes()
         (rev,) = re.findall(rb'^REV = "([a-f0-9]{40})"$', raw, re.M)
         j.require(
-            _sha(raw.replace(rev, b"<REV>")) == ADAPTER
+            (
+                receiver_identity(raw, rev) == "ORIGINAL"
+                or (
+                    config.get("EnvironmentVariables", {}).get("PEAK_TRADE_PAPER_ONLY") == "1"
+                    and requested_paper(rev)
+                )
+            )
             and raw.count(rev) == 1
             and args[2] == "-c"
             and _sha(args[3].encode()) == GUARD
