@@ -3024,7 +3024,7 @@
     {
       "path": "scripts/ops/paper_evidence_v1/calendar.py",
       "before_sha256": null,
-      "sha256": "bb9950fec3c43319ecc9ca9a5bf505db1cbbcb45dc87099ea1860461fdcc4063"
+      "sha256": "eee7edb34b231f119efa38740bab199bb9aa14cd0eb5105a4f0bbfb732df9bcb"
     },
     {
       "path": "scripts/ops/paper_evidence_v1/entry.py",
@@ -3039,7 +3039,7 @@
     {
       "path": "scripts/ops/paper_evidence_v1/handover.py",
       "before_sha256": null,
-      "sha256": "c25c9a5b66baba4e4d095ab1ca85319b2560604fb723eb0e4620ac075dfeeaf1"
+      "sha256": "4dad0e713a14fcb8b195439437b5c5c7221add69b762570eba161c225da8aa57"
     },
     {
       "path": "scripts/ops/paper_evidence_v1/host.py",
@@ -3069,7 +3069,7 @@
     {
       "path": "scripts/ops/paper_evidence_v1/registration.py",
       "before_sha256": null,
-      "sha256": "a63f6eeeed737b54be89780b1ce5dd7c5d071436aeafbbe5f873194e47dee66f"
+      "sha256": "fc1050fa1178eb5fb1cb60e8e7bc83d6feb410a0d766b148e5a59b059295cf24"
     },
     {
       "path": "scripts/ops/paper_evidence_v1/replay.py",
@@ -3079,12 +3079,17 @@
     {
       "path": "scripts/ops/paper_evidence_v1/scope.py",
       "before_sha256": null,
-      "sha256": "db5c751a4cd67c597008ebe0f9065a3ae81036ad75cca7aaaf889b27c951b4a7"
+      "sha256": "812b48230f1f373ae5869f05b5b87662d575ec2815442555220d54c6ba613330"
     },
     {
       "path": "scripts/ops/paper_evidence_v1/series.py",
       "before_sha256": null,
       "sha256": "d6d9ecb6e2d99981579c1e7669dc6a4ca5fd2fa5099bd2836fe432bbd974d2a8"
+    },
+    {
+      "path": "scripts/ops/paper_evidence_v1/supervisor.py",
+      "before_sha256": null,
+      "sha256": "1acb08d96f05de3e116d752e3190e15c4b07b480227ad37b278159d2955db78d"
     },
     {
       "path": "scripts/ops/paper_funding_session_v1.py",
@@ -10694,7 +10699,7 @@
     {
       "path": "tests/ops/test_paper_delivery_v1.py",
       "before_sha256": null,
-      "sha256": "c093d6462c34e16842e44a4153490bd39df617f0a0683bf2589305b73570efad"
+      "sha256": "ab17488742171047698ded8dce4ee028b2b9fd83c0820ff26de4c2f64c398570"
     },
     {
       "path": "tests/ops/test_paper_evidence_ranked_v1.py",
@@ -10740,6 +10745,11 @@
       "path": "tests/ops/test_paper_start_clock_v1.py",
       "before_sha256": null,
       "sha256": "e711d8419f4bb27760740571e1147279ddbf4b491deacbf48236de410bc9295a"
+    },
+    {
+      "path": "tests/ops/test_paper_supervisor_v1.py",
+      "before_sha256": null,
+      "sha256": "10042c1efa9958cc6edd812ce1c425013ccafa1c3ee97b8c78924ff65a3bf05a"
     },
     {
       "path": "tests/ops/test_peak_trade_post_6149_max_size_normalization_adjudication_v1.py",

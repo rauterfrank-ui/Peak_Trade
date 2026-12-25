@@ -129,7 +129,7 @@ def timers(trust):
     )
 
 
-def guard(trust, heartbeat, now):
+def _armed(trust, heartbeat, now):
     """The independent timer must carry the operator's reviewed preview and role pins."""
     packet = checked(Path(trust["preview"]) / "preview.json", heartbeat["preview"])
     require(packet["trust"] == trust and heartbeat["anchors"] == trust["keys"], "ANCHORS")
@@ -138,9 +138,32 @@ def guard(trust, heartbeat, now):
         and heartbeat["timers"] == timers(trust)
         and all(type(v) in (int, float) and isfinite(v) and v > 0 for v in (now, heartbeat["at"]))
         and 0 <= now - heartbeat["at"] < 90
-        and trust["batch"]["opens"] <= now < trust["batch"]["expires"],
+        and now < trust["batch"]["expires"],
         "GUARD",
     )
+
+    from .supervisor import verify_pulse
+
+    verify_pulse(trust, heartbeat)
+
+
+def guard(trust, heartbeat, now):
+    _armed(trust, heartbeat, now)
+    require(now >= trust["batch"]["opens"], "GUARD")
+
+
+def poll_ready(rev, now):
+    status = json.loads(m._file(ctl.receiver / "status.json"))
+    stamp = datetime.fromisoformat(status["utc"])
+    require(
+        status["state"] == "POLL_OK"
+        and status["revision"] == rev
+        and status["runs"] == {}
+        and stamp.tzinfo is not None
+        and 0 <= now - stamp.timestamp() <= 180,
+        "POLL",
+    )
+    return stamp.timestamp()
 
 
 def admission(trust, heartbeat, *, anchors, preview_pin):
@@ -160,18 +183,11 @@ def admission(trust, heartbeat, *, anchors, preview_pin):
         and trust["calendar"]["development"][0] == batch["key"],
         "SCOPE",
     )
-    status = json.loads(m._file(ctl.receiver / "status.json"))
     now = time()
     guard(trust, heartbeat, now)
     # manual._request timestamps the receiver deadline in whole Unix seconds.
     calendar.require_series_window(trust, int(now))
-    require(
-        status["state"] == "POLL_OK"
-        and status["revision"] == rev
-        and status["runs"] == {}
-        and 0 <= now - datetime.fromisoformat(status["utc"]).timestamp() <= 180,
-        "POLL",
-    )
+    poll_ready(rev, now)
     with manual._reader(manual.Journal(manual.BASE / "receiver")) as db:
         manual._check_idle(db, manual._owner(db), now)
         require(

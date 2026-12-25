@@ -265,7 +265,7 @@ def review(trust, certificates, *, anchors, preview_pin):
     from scripts.ops.scheduled_test_slots_v1.shadow_evidence import shadow_evidence
 
     maintenance.stopped()
-    from . import handover, replay
+    from . import handover, replay, supervisor
 
     batch = verify(trust)
     require(
@@ -295,6 +295,7 @@ def review(trust, certificates, *, anchors, preview_pin):
     with manual._reader(manual.Journal(manual.BASE / "receiver")) as db:
         run = manual._read(db, batch["run"], batch["revision"])
         require_series_window(trust, run.created)
+        handoff = supervisor.audit_handoff(trust, run, preview_pin)
         jobs = manual.Journal._verify(db, run)
         for label, pin in inventory["claims"].items():
             slot = int(label)
@@ -362,6 +363,7 @@ def review(trust, certificates, *, anchors, preview_pin):
         dict(
             inventory=digest(inventory),
             slots=report,
+            handoff=handoff,
             authority="NONE",
             automatic_followup=False,
             status="LEARNING_REVIEW_REQUIRED",

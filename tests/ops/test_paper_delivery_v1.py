@@ -76,7 +76,7 @@ def generation(tmp_path, edit=lambda body: None, *, signers=None, short=True):
         slots=[1, 2, 4, 5],
         authority="NONE",
     )
-    for d in ("preview", "series"):
+    for d in ("preview", "series", "supervisor"):
         (tmp_path / d).mkdir(mode=0o700)
     body = dict(
         shadow={k: dict(duration=10, gap=2) for k in ("1", "4")},
@@ -85,6 +85,7 @@ def generation(tmp_path, edit=lambda body: None, *, signers=None, short=True):
         batch=batch,
         candidates=candidates,
         series=str(tmp_path / "series"),
+        supervisor=str(tmp_path / "supervisor"),
         calendar=schedule(),
         shutdown=201 if short else 11060,
         review_at=202 if short else 11061,
@@ -237,14 +238,46 @@ def test_independent_stop(tmp_path, monkeypatch, count):
         assert m._file(tmp_path / "series" / "shutdown" / k) == markers[k]
 
 
-def test_guard(tmp_path):
+@pytest.fixture
+def timer_owner(tmp_path, monkeypatch):
+    from contextlib import ExitStack
+    from scripts.ops.paper_evidence_v1 import supervisor as timer, handover as h
+
+    with ExitStack() as stack:
+
+        def issue(trust, pin):
+            root = tmp_path / "supervisor"
+            accepted = dict(
+                revision=trust["revision"],
+                receiver_sha256=trust["receiver_sha256"],
+                transaction="c" * 64,
+                journal="d" * 64,
+            )
+            check = dict(preview=pin, accepted=accepted, guard=h.timers(trust), authority="NONE")
+            monkeypatch.setattr(h, "preflight", lambda *a, **kw: check)
+            schedule = timer.register(
+                tmp_path / "preview",
+                pin,
+                trust["keys"],
+                directory=tmp_path,
+                confirmation=accepted["transaction"],
+                controller=tmp_path,
+                journal_pin=accepted["journal"],
+            )
+            monkeypatch.setattr(h, "acceptance", lambda *a: accepted)
+            record = timer._schedule(root, schedule)
+            owner, key = stack.enter_context(timer._lease(root, schedule))
+            return lambda at: timer._publish(record, owner, key, at)
+
+        yield issue
+
+
+def test_guard(tmp_path, timer_owner):
     from scripts.ops.paper_evidence_v1 import handover as h
 
     trust = generation(tmp_path, short=False)
     pin = c.stage(tmp_path / "preview", trust, trust["package"], anchors=trust["keys"])
-    heartbeat = dict(
-        at=5, state="ARMED", timers=h.timers(trust), preview=pin, anchors=trust["keys"]
-    )
+    heartbeat = timer_owner(trust, pin)(5)
     h.guard(trust, heartbeat, 94)
     for now in (4, 95, 11000, float("nan")):
         with pytest.raises(ValueError):
@@ -424,7 +457,7 @@ def test_shadow_audit(tmp_path):
 
 
 @pytest.mark.parametrize("lane", [2, 5])
-def test_signed_handoff(tmp_path, monkeypatch, lane):
+def test_signed_handoff(tmp_path, monkeypatch, lane, timer_owner):
     """Temporary receiver, fake N5 reader and checkout, real journal and signatures."""
     from scripts.ops.paper_evidence_v1 import registration as reg, handover as h
     from src.ops import ranked_slot_run_source_v1 as ranked
@@ -446,15 +479,21 @@ def test_signed_handoff(tmp_path, monkeypatch, lane):
     monkeypatch.setattr(manual, "BASE", ctl.receiver)
     monkeypatch.setattr(s, "check_installation", lambda *a: None)
     ctl.save(ctl.receiver / "receiver_host.py", b"receiver")
+    from scripts.ops.paper_evidence_v1 import supervisor as timer
+
+    monkeypatch.setattr(timer, "time", lambda: now)
+    now = 3
+    pulse = timer_owner(trust, pin)
+    first = pulse(now)
+    timer.ready(trust, anchors=trust["keys"], preview_pin=pin, schedule_pin=first["schedule"])
+    assert not (ctl.directory / "enabled.json").exists()
+    now = 6
     for k, v in h.markers(trust).items():
         ctl.save(ctl.directory / k, v)
-    guard = tmp_path / "series/paper-guard.json"
+    (tmp_path / "series" / "paper-guard.json").unlink()
     with pytest.raises(FileNotFoundError):
         scope.enrolled(rev)
-    heartbeat = dict(
-        at=5, state="ARMED", timers=h.timers(trust), preview=pin, anchors=trust["keys"]
-    )
-    ctl.dump(guard, heartbeat)
+    pulse(5)
     j = manual.Journal(ctl.receiver / "receiver")
     j.initialize(3600)
     # The same calendar was valid at opening. A fresh heartbeat cannot extend it.
@@ -475,7 +514,7 @@ def test_signed_handoff(tmp_path, monkeypatch, lane):
     with j.transaction() as db:
         db.execute(manual.SCHEMA)
     now = 186
-    ctl.dump(guard, dict(heartbeat, at=now))
+    heartbeat = pulse(now)
     with pytest.raises(ValueError, match="SERIES_WINDOW"):
         h.admission(trust, dict(heartbeat, at=now), anchors=trust["keys"], preview_pin=pin)
     for start in (False, True):
@@ -484,15 +523,32 @@ def test_signed_handoff(tmp_path, monkeypatch, lane):
     with manual._reader(j) as db:
         assert db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 0
     now = 185.75
-    ctl.dump(guard, dict(heartbeat, at=now))
+    heartbeat = pulse(now)
     assert (
         h.admission(trust, dict(heartbeat, at=now), anchors=trust["keys"], preview_pin=pin)["key"]
         == batch["key"]
     )
+    with pytest.raises(FileNotFoundError), j.transaction() as db:
+        manual._request(db, j, batch["key"], rev, True)
+    with pytest.raises(ValueError, match="SCHEDULE"):
+        timer.handoff(trust, anchors=trust["keys"], preview_pin=pin, schedule_pin="0" * 64)
+    delivered = timer.handoff(
+        trust, anchors=trust["keys"], preview_pin=pin, schedule_pin=heartbeat["schedule"]
+    )
+    assert delivered["authority"] == "NONE"
+    with manual._reader(j) as db:
+        assert db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 0
     with j.transaction() as db:
         receipt = manual._request(db, j, batch["key"], rev, True)
     assert receipt["run_id"] == batch["run"]
     run = manual.checked(batch["run"], rev)
+    from dataclasses import replace
+
+    assert timer.audit_handoff(trust, run, pin) == delivered["receipt"]
+    with pytest.raises(ValueError, match="PREVIEW"):
+        timer.audit_handoff(trust, run, "a" * 64)
+    with pytest.raises(ValueError, match="HANDOFF"):
+        timer.audit_handoff(trust, replace(run, created=276), pin)
     name = run.session(lane)
     entry = trust["candidates"][str(lane)][0]
     cfg = dict(
