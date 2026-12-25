@@ -35,17 +35,36 @@ def test_reserved_run_has_actual_clock():
         c.calendar(rev, **repeated)
 
 
-def test_staged_schedule(tmp_path):
+def generation(tmp_path, edit=lambda body: None, *, signers=None):
+    from tests.ops.test_offline_paper_cycle_v1 import fixture, D, XperpPaperSlotV1
+    from scripts.ops.paper_evidence_v1 import registration
+
     rev = "a" * 40
     names = c.calendar(rev, **schedule())
-    plans = {}
-    archives = {}
+    candidates = {}
     for lane, phases in names.items():
-        root = tmp_path / lane
-        root.mkdir(mode=0o700)
-        archives[lane] = str(root)
-        plans[lane] = s.retain(root / "plan.json", dict(phases, revision=rev, authority="NONE"))
+        path = tmp_path / lane
+        path.mkdir(mode=0o700)
+        slot = XperpPaperSlotV1("LANE_2", "SOL", "310919") if lane == "2" else fixture.UP_PAPER_SLOT
+        obs = fixture._market(0, slot=slot, price=D(".2"), direction=1, depth=100)
+        plan = s.originals.register(
+            obs,
+            revision=rev,
+            side="BUY",
+            minutes=1,
+            registered=1,
+            holdout=500,
+            max_lag=3,
+            limit=D(100),
+            minimum_delta=D(0),
+            max_drawdown=D(1),
+            uncertainty=D(2),
+            **phases,
+        )
+        candidates[lane] = [registration.candidate(path, s.retain(path / "plan.json", plan), obs)]
     roles = {r: SigningKey.generate() for r in s.ROLES}
+    if signers is not None:
+        signers.update(roles)
     keys = {r: bytes(k.verify_key).hex() for r, k in roles.items()}
     key = schedule()["development"][0]
     batch = dict(
@@ -53,37 +72,172 @@ def test_staged_schedule(tmp_path):
         revision=rev,
         run=c.reserved(key, rev),
         opens=4,
-        expires=20,
+        expires=200,
         slots=[1, 2, 4, 5],
         authority="NONE",
     )
+    for d in ("preview", "series"):
+        (tmp_path / d).mkdir(mode=0o700)
     body = dict(
         shadow={k: dict(duration=10, gap=2) for k in ("1", "4")},
         revision=rev,
         keys=keys,
         batch=batch,
-        plans=plans,
-        archives=archives,
-        series=str(tmp_path),
+        candidates=candidates,
+        series=str(tmp_path / "series"),
         calendar=schedule(),
-        shutdown=21,
-        review_at=22,
+        shutdown=201,
+        review_at=202,
         automatic_followup=False,
+        package=dict(
+            path=str(tmp_path / "package"), digest="d" * 64, paper_only=True, **{"from": "f" * 64}
+        ),
+        checkout=str(tmp_path),
+        preview=str(tmp_path / "preview"),
+        receiver_sha256=m.ctl.sha(b"receiver"),
     )
-    signed = dict(
+    edit(body)
+    return dict(
         body, signatures={r: _signed(dict(body, role=r), roles[r]) for r in ("mandate", "reviewer")}
     )
-    pin = c.stage(tmp_path, signed, dict(paper_only=True), anchors=keys)
-    assert s.checked(tmp_path / "review.json", pin)["authority"] == "NONE"
+
+
+def test_staged_schedule(tmp_path):
+    signed = generation(tmp_path)
+    root = tmp_path / "preview"
+    keys = signed["keys"]
+    pin = c.stage(root, signed, signed["package"], anchors=keys)
+    packet = s.checked(root / "preview.json", pin)
+    assert packet["authority"] == "NONE"
+    assert set(packet["release"]) == {"path", "from", "digest", "paper_only", "evidence_sha256"}
+    for change in (dict(review_at=203), dict(signatures={}), dict(automatic_followup=True)):
+        with pytest.raises(ValueError):
+            c.verify(dict(signed, **change))
     with pytest.raises(ValueError):
-        c.verify(dict(signed, review_at=23))
+        c.stage(root, signed, signed["package"], anchors={})
     with pytest.raises(ValueError):
-        c.stage(tmp_path, signed, dict(paper_only=True), anchors={})
-    with pytest.raises(ValueError):
-        c.verify(dict(signed, signatures={}))
-    with pytest.raises(ValueError):
-        c.verify(dict(signed, automatic_followup=True))
+        c.stage(tmp_path / "series", signed, signed["package"], anchors=keys)
     assert not (tmp_path / "enabled.json").exists()
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "market",
+        "limit",
+        "target",
+        "policy",
+        "contract",
+        "overlap",
+        "phase",
+        "lane",
+        "extra",
+        "missing",
+    ],
+)
+def test_signed_invalid_design(tmp_path, field):
+    def edit(body):
+        entry = body["candidates"]["2"][0]
+        if field == "contract":
+            entry["contract"]["tick_size"] = "0"
+        elif field == "lane":
+            entry["slot"]["lane_id"] = "LANE_5"
+        elif field == "overlap":
+            body["series"] = entry["archive"]
+        elif field == "phase":
+            body["batch"]["expires"] = 502
+            body.update(shutdown=503, review_at=504)
+        elif field == "extra":
+            body["package"]["study"] = True
+        elif field == "missing":
+            del body["package"]["from"]
+        else:
+            plan = s.checked(tmp_path / "2/plan.json", entry["plan"])
+            if field == "policy":
+                plan["market"] = "0" * 64
+            else:
+                del plan[field]
+            folder = tmp_path / "broken"
+            folder.mkdir(mode=0o700)
+            entry.update(archive=str(folder), plan=s.retain(folder / "plan.json", plan))
+
+    trust = generation(tmp_path, edit)
+    with pytest.raises(ValueError):
+        c.stage(tmp_path / "preview", trust, trust["package"], anchors=trust["keys"])
+
+
+@pytest.mark.parametrize("lane", [2, 5])
+def test_selection_and_claim(tmp_path, monkeypatch, lane):
+    from scripts.ops.paper_evidence_v1 import registration as reg
+    from src.ops import ranked_slot_run_source_v1 as ranked
+    from types import SimpleNamespace
+
+    trust = generation(tmp_path)
+    entry = trust["candidates"][str(lane)][0]
+    monkeypatch.setattr(ranked, "read_ranked_paper_slot_v1", lambda cfg: (None, cfg))
+    assert reg.selected(trust, lane, reg.reconstruct(entry).slot) == entry
+    with pytest.raises(ValueError, match="UNREGISTERED"):
+        reg.selected(trust, lane, None)
+    monkeypatch.setattr(scope, "check_run", lambda *_: trust)
+    monkeypatch.setattr(series, "journal", lambda *_: {})
+
+    def missing(*args):
+        raise ValueError("DENIED")
+
+    monkeypatch.setattr(scope, "read_order", missing)
+    with pytest.raises(ValueError, match="DENIED"):
+        scope.before_child(
+            SimpleNamespace(root=tmp_path), SimpleNamespace(id=1, sha="a", manual=False), lane
+        )
+    assert not any((tmp_path / "series").iterdir())
+
+
+@pytest.mark.parametrize("count", [0, 1, 2])
+def test_independent_stop(tmp_path, monkeypatch, count):
+    from scripts.ops.paper_evidence_v1 import handover as h
+
+    trust = generation(tmp_path)
+    monkeypatch.setattr(m.ctl, "directory", tmp_path)
+    monkeypatch.setattr(m, "quiescent", lambda: None)
+    markers = h.markers(trust)
+    for k in list(markers)[:count]:
+        m.ctl.save(tmp_path / k, markers[k])
+    calls = []
+
+    def tick(t, aborted=False):
+        return h.deadline(
+            trust,
+            confirmation=s.digest(trust),
+            now=t,
+            aborted=aborted,
+            stop=lambda: calls.append("stop"),
+            review=lambda: calls.append("review"),
+        )
+
+    assert tick(190) == "WAIT"
+    assert tick(201 if count == 2 else 190, count < 2) == "STOPPED"
+    assert tick(202) == "REVIEW_CALLED"
+    assert tick(203) == "MANUAL_REVIEW"
+    assert calls == ["stop", "review"]
+    for k in list(markers)[:count]:
+        assert not (tmp_path / k).exists()
+        assert m._file(tmp_path / "series" / "shutdown" / k) == markers[k]
+
+
+def test_guard(tmp_path):
+    from scripts.ops.paper_evidence_v1 import handover as h
+
+    trust = generation(tmp_path)
+    pin = c.stage(tmp_path / "preview", trust, trust["package"], anchors=trust["keys"])
+    heartbeat = dict(
+        at=5, state="ARMED", timers=h.timers(trust), preview=pin, anchors=trust["keys"]
+    )
+    h.guard(trust, heartbeat, 94)
+    for now in (4, 95, 201):
+        with pytest.raises(ValueError):
+            h.guard(trust, heartbeat, now)
+    with pytest.raises(ValueError):
+        h.guard(trust, dict(heartbeat, state="WAIT"), 6)
 
 
 @pytest.mark.parametrize("cut", range(10))
@@ -249,3 +403,160 @@ def test_shadow_audit(tmp_path):
     assert c.shadow_window(tmp_path, facts, 10, 3)["count"] == 3
     with pytest.raises(ValueError, match="GAP"):
         c.shadow_window(tmp_path, facts, 10, 2)
+
+
+@pytest.mark.parametrize("lane", [2, 5])
+def test_signed_handoff(tmp_path, monkeypatch, lane):
+    """Temporary receiver, fake N5 reader and checkout, real journal and signatures."""
+    from scripts.ops.paper_evidence_v1 import registration as reg, handover as h
+    from src.ops import ranked_slot_run_source_v1 as ranked
+    import time
+
+    keys = {}
+    trust = generation(tmp_path, signers=keys)
+    rev = trust["revision"]
+    batch = trust["batch"]
+    pin = c.stage(tmp_path / "preview", trust, trust["package"], anchors=trust["keys"])
+    now = 6
+    for module in (time, scope, series):
+        monkeypatch.setattr(module, "time", lambda: now)
+    ctl = m.ctl
+    for label in ("receiver", "directory", "learning"):
+        folder = tmp_path / label
+        folder.mkdir(mode=0o700)
+        monkeypatch.setattr(ctl, label, folder)
+    monkeypatch.setattr(manual, "BASE", ctl.receiver)
+    monkeypatch.setattr(s, "check_installation", lambda *a: None)
+    ctl.save(ctl.receiver / "receiver_host.py", b"receiver")
+    for k, v in h.markers(trust).items():
+        ctl.save(ctl.directory / k, v)
+    guard = tmp_path / "series/paper-guard.json"
+    with pytest.raises(FileNotFoundError):
+        scope.enrolled(rev)
+    heartbeat = dict(
+        at=5, state="ARMED", timers=h.timers(trust), preview=pin, anchors=trust["keys"]
+    )
+    ctl.dump(guard, heartbeat)
+    j = manual.Journal(ctl.receiver / "receiver")
+    j.initialize(3600)
+    with j.transaction() as db:
+        receipt = manual._request(db, j, batch["key"], rev, True)
+    assert receipt["run_id"] == batch["run"]
+    run = manual.checked(batch["run"], rev)
+    name = run.session(lane)
+    entry = trust["candidates"][str(lane)][0]
+    cfg = dict(
+        session_id=name, lane=f"LANE_{lane}", authority="NONE", n5_source=dict(repository_sha=rev)
+    )
+    monkeypatch.setattr(
+        ranked, "read_ranked_paper_slot_v1", lambda config: (None, reg.reconstruct(entry).slot)
+    )
+    path = manual.host.profile_path(j.root / name)
+    path.parent.mkdir(parents=True)
+    ctl.dump(path, cfg)
+    profile = manual.host.verify_profile(path, cfg)
+    j.change(run, lane, "QUEUED", "PREPARING")
+    folder = tmp_path / str(lane) / "requests" / name
+
+    def approve(_):
+        request = s.originals.study.read_v1(folder / "request.json")
+        facts = request["facts"]
+        o = dict(
+            schema="offline_paper_collection.v1",
+            source="PUBLIC",
+            batch=batch,
+            run=run.id,
+            keys=s.digest(trust["keys"]),
+            lane=cfg["lane"],
+            session=name,
+            plan=entry["plan"],
+            assignments=facts["assignments"],
+            receiver_sha256=trust["receiver_sha256"],
+            journal=request["journal"],
+            request=s.digest(request),
+            authority="NONE",
+            revision=rev,
+            duration=70,
+            gap=5,
+            issued=now,
+            expires=190,
+            arm="wait",
+            development=None,
+        )
+        ctl.dump(
+            folder / "release.json",
+            dict(
+                order=o,
+                signatures={k: _signed(dict(o, role=k), keys[k]) for k in ("mandate", "reviewer")},
+            ),
+        )
+
+    monkeypatch.setattr(time, "sleep", approve)
+    scope.prepare_order(j, run, lane, cfg, profile, 150)
+    j.change(
+        run,
+        lane,
+        "PREPARING",
+        "STARTING",
+        binding=dict(config=cfg, profile_digest=profile, dispatch_at=now),
+    )
+    grant = json.loads(ctl.private(folder / "release.json"))
+    ctl.dump(folder / "release.json", dict(grant, signatures={}))
+    with pytest.raises(ValueError, match="ROLES"):
+        scope.before_child(j, run, lane)
+    claim = tmp_path / "series" / f"slot-{lane}" / "source.json"
+    assert not claim.exists()
+    ctl.dump(folder / "release.json", grant)
+    scope.before_child(j, run, lane)
+    facts = s.originals.study.read_v1(claim)
+    assert scope.read_order(trust, facts, cold=True)[1].order == grant["order"]
+    (tmp_path / "series" / (s.digest(grant["order"]) + ".revoked")).touch()
+    with pytest.raises(ValueError, match="ORDER"):
+        scope.read_order(trust, facts)
+    j.change(run, lane, "STARTING", "RETURNED", reason="DONE")
+    with manual._reader(j) as db:
+        row = j._verify(db, run)[lane]
+        h.verify_dispatch(db, run, row, facts)
+        with pytest.raises(ValueError, match="DISPATCH"):
+            h.verify_dispatch(db, run, row, dict(facts, job="0" * 64))
+
+
+@pytest.mark.parametrize("lane", [2, 5])
+def test_first_learning_link(tmp_path, monkeypatch, lane):
+    from dataclasses import replace
+    from scripts.ops.paper_evidence_v1 import registration
+
+    k, _, _, _, _, _, training = setup(tmp_path, lane)
+    grant, packets = training["0"]
+    packets = list(packets)
+    entry = registration.candidate(tmp_path, k, packets[0].sample.market)
+    # The fixture order has no arm. Supply an explicit wait order with matching signatures.
+    roles = {r: SigningKey.generate() for r in s.ROLES}
+    keys = {r: bytes(sk.verify_key).hex() for r, sk in roles.items()}
+
+    def sign(o, rs):
+        return {r: _signed(dict(o, role=r), roles[r]) for r in rs}
+
+    order = dict(grant.order, arm="wait", keys=s.digest(keys))
+    grant = replace(grant, order=order, keys=keys, signatures=sign(order, ("mandate", "reviewer")))
+    head = s.digest(order)
+    for packet in packets[:-1]:
+        head = s.digest(
+            dict(
+                previous=head,
+                sequence=packet.sequence,
+                received=packet.received,
+                point=packet.sample.evidence(),
+                rejection=None,
+                bodies=s._raw(packet.sample, "FIXTURE"),
+            )
+        )
+    end = packets[-1].at
+    packets[-1] = s.End(
+        end, sign(s.completion(order, head, len(packets) - 1, end), ("producer", "reviewer"))
+    )
+    monkeypatch.setattr(replay, "packets", lambda *a: iter(packets))
+    link = replay.observation(tmp_path, grant, "fixture", tmp_path, entry)
+    assert link["status"] == "MEASURED" and not link["trained"]
+    assert link["row"]["known"] >= link["row"]["end"] and link["row"]["source"] == link["source"]
+    assert replay.observation(tmp_path, grant, "fixture", tmp_path, entry) == link

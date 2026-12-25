@@ -25,6 +25,10 @@ def _file(p):
 def stopped():
     for name in ("enabled.json", "paper-evidence.json"):
         require(not os.path.lexists(ctl.directory / name), "ACTIVE")
+    quiescent()
+
+
+def quiescent():
     for p in (ctl.receiver, ctl.learning):
         require(_file(p / "PAUSE"), "PAUSE")
     listing = ctl.command("launchctl", "list")
