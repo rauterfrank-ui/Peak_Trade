@@ -57,8 +57,11 @@ def enrolled(revision):
     workspace(location)
     require(not os.path.lexists(location / "closed.json"), "REVIEW_REQUIRED")
     from .handover import guard
+    from .supervisor import read_heartbeat, require_ready
 
-    guard(trust, json.loads(ctl.private(location / "paper-guard.json")), time())
+    heartbeat = read_heartbeat(trust)
+    guard(trust, heartbeat, time())
+    require_ready(trust, heartbeat)
     return trust
 
 
@@ -71,6 +74,9 @@ def check_run(root, run):
 
         require(run.manual and run.id == trust["batch"]["run"], "ONE_SERIES")
         require_series_window(trust, run.created)
+        from .supervisor import require_handoff
+
+        require_handoff(trust, run)
     return trust
 
 

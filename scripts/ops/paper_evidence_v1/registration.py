@@ -46,7 +46,8 @@ def reconstruct(entry):
 
 
 def verify(trust, expected):
-    roots = [Path(trust[k]) for k in ("preview", "series")]
+    require(isinstance(trust.get("supervisor"), str), "SUPERVISOR")
+    roots = [Path(trust[k]) for k in ("preview", "series", "supervisor")]
     batch = trust["batch"]
     require(set(trust["candidates"]) == set(expected), "LANES")
     for lane, names in expected.items():
