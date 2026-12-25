@@ -2369,7 +2369,7 @@
     {
       "path": "scripts/ci/check_learning_owner_coverage.py",
       "before_sha256": null,
-      "sha256": "7743d3beb00ed42d86203bc77d4f0d717c393f22e4eff7de2c953f1e511035cc"
+      "sha256": "6e25d8a264bcc77a97ca589e8f1fe2bb5e1e150465be86936cbb4db6157d98e6"
     },
     {
       "path": "scripts/ci/check_ruff_frozen_format_v1.py",
