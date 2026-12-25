@@ -12,7 +12,7 @@ import time
 from scripts.ops import offline_flat_originals_v1 as originals, offline_paper_study_v1 as study
 from scripts.ops.offline_flat_originals_v1 import checked, digest, require, workspace
 from scripts.ops.scheduled_test_slots_v1 import manual
-from . import archive, calendar, handover, maintenance
+from . import archive, calendar, handover, maintenance, registration
 
 
 def _preview(folder, pin, anchors, index):
@@ -198,6 +198,48 @@ def verify(refs, preview, pin, *, anchors, prior, at, signatures):
     )
 
 
+def _selections(trust, decision, sources):
+    """Inspect one coherent publication without choosing, reserving or replacing a slot."""
+    # Only the reserved id and revision feed the existing selector. No journal entry.
+    batch = trust["batch"]
+    projected = manual.Run(batch["run"], trust["revision"], batch["opens"], 1)
+    result = {}
+    for lane in (2, 5):
+        expected = decision["observations"][str(lane)]
+        session = expected["next_session"]
+        require(projected.session(lane) == session, "SELECTION_SESSION")
+        config = manual.host.selection(projected, lane, sources)
+        assignment, entry = registration.prospective(trust, lane, config, time.time())
+        require(
+            entry["plan"] == expected["plan"] and entry["archive"] == expected["archive"],
+            "SELECTION_PLAN",
+        )
+        assignment.require_current_v1(trust["batch"]["opens"])
+        result[str(lane)] = dict(
+            session=session,
+            plan=entry["plan"],
+            config=digest(config),
+            assignment=assignment.reference(),
+            selected_at=assignment.selection.selected_at_wall_time,
+            valid_until=assignment.selection.valid_until,
+        )
+    left, right = (result[k]["assignment"] for k in ("2", "5"))
+    require(
+        all(
+            left[k] == right[k]
+            for k in (
+                "transition_id",
+                "universe_snapshot_id",
+                "ranking_snapshot_id",
+                "ranking_digest",
+            )
+        )
+        and left["canonical_instrument_id"] != right["canonical_instrument_id"],
+        "SELECTION_PUBLICATION",
+    )
+    return result
+
+
 @study.accounting_decimal_context_v1()
 def _handover(
     preview,
@@ -206,6 +248,7 @@ def _handover(
     review,
     issued,
     endorsement,
+    sources,
     *,
     directory,
     confirmation,
@@ -260,6 +303,7 @@ def _handover(
         )
         if endorsement is not None:
             study._signed(anchors, endorsement, ("mandate", "reviewer"), body)
+        selection = _selections(trust, decision, sources) if sources is not None else None
         # Re-read after the potentially slow package and main checks.
         require(
             handover.acceptance(directory, confirmation, controller, journal_pin) == accepted
@@ -267,13 +311,15 @@ def _handover(
             and _preview(preview, pin, anchors, len(refs)) == trust,
             "HANDOVER_CHANGED",
         )
+        if selection is not None:
+            require(_selections(trust, decision, sources) == selection, "SELECTION_CHANGED")
         _unused(trust)
         maintenance._rollback_guard(journal_pin)
         guard()
         revoked.append(Path(trust["preview"]) / (digest(body) + ".revoked"))
         archive._check_stopped(revoked)
     require(issued <= time.time() < trust["batch"]["opens"], "HANDOVER_WINDOW")
-    return body
+    return body, selection
 
 
 def handover_request(preview, pin, *, anchors, review, issued, **installation):
@@ -282,18 +328,57 @@ def handover_request(preview, pin, *, anchors, review, issued, **installation):
     review carries refs, prior, at and signatures from the planning step.
     The attested issue time must be inside the paused review window.
     """
-    return _handover(preview, pin, anchors, review, issued, None, **installation)
+    body, _ = _handover(preview, pin, anchors, review, issued, None, None, **installation)
+    return body
 
 
 def verify_handover(preview, pin, *, anchors, review, issued, endorsement, **installation):
     """Return an inert review receipt. It is not a schedule or a service handoff."""
     require(type(endorsement) is dict, "HANDOVER_SIGNATURES")
-    body = _handover(preview, pin, anchors, review, issued, endorsement, **installation)
+    body, _ = _handover(preview, pin, anchors, review, issued, endorsement, None, **installation)
     return dict(
         status="PAUSED_HANDOVER_REVIEWED",
         handover=digest(body),
         assessment=body["assessment"],
         preview=pin,
+        authority="NONE",
+        automatic_followup=False,
+    )
+
+
+def verify_selection(
+    preview, pin, *, anchors, review, issued, endorsement, sources, **installation
+):
+    """Compare the paused, endorsed plans to current N5 originals for both Paper slots.
+
+    The observation is separate from the signatures on the handover. The receiver
+    must still read N5 again at dispatch. No profile, request or permission is issued.
+    """
+    require(type(endorsement) is dict, "HANDOVER_SIGNATURES")
+    sources = deepcopy(sources)
+    receiver = manual.BASE / "receiver"
+    require(
+        type(sources) is dict
+        and set(sources) == {"topology_root", "ranking_root", "universe_root"}
+        and all(
+            isinstance(p, Path)
+            and p.resolve() == p
+            and p.is_dir()
+            and not p.is_relative_to(receiver)
+            and not receiver.is_relative_to(p)
+            for p in sources.values()
+        ),
+        "SELECTION_SOURCES",
+    )
+    body, selection = _handover(
+        preview, pin, anchors, review, issued, endorsement, sources, **installation
+    )
+    return dict(
+        status="PAUSED_SELECTION_MATCHED",
+        handover=digest(body),
+        assessment=body["assessment"],
+        preview=pin,
+        slots=selection,
         authority="NONE",
         automatic_followup=False,
     )

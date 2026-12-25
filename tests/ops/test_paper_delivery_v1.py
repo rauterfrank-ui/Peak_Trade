@@ -460,7 +460,8 @@ def test_shadow_audit(tmp_path):
 
 
 @pytest.mark.parametrize("lane", [2, 5])
-def test_signed_handoff(tmp_path, monkeypatch, lane, timer_owner):
+@pytest.mark.parametrize("mode", ["original", "replacement", "drive", "rotate", "grid"])
+def test_signed_handoff(tmp_path, monkeypatch, lane, timer_owner, mode):
     """Temporary receiver, fake N5 reader and checkout, real journal and signatures."""
     from scripts.ops.paper_evidence_v1 import registration as reg, handover as h
     from src.ops import ranked_slot_run_source_v1 as ranked
@@ -556,20 +557,58 @@ def test_signed_handoff(tmp_path, monkeypatch, lane, timer_owner):
     name = run.session(lane)
     entry = trust["candidates"][str(lane)][0]
     cfg = dict(
-        session_id=name, lane=f"LANE_{lane}", authority="NONE", n5_source=dict(repository_sha=rev)
+        session_id=name,
+        lane=f"LANE_{lane}",
+        authority="NONE",
+        n5_source=dict(repository_sha=rev, ranking_root=str(tmp_path / "ranking")),
+    )
+    from types import SimpleNamespace
+
+    from src.ops.productive_futures_ranking_producer_v1 import persistence_v1
+
+    stamp = datetime.fromtimestamp(now, timezone.utc).isoformat()
+    snapshot = SimpleNamespace(
+        ranking_snapshot_id="test", integrity_digest="d" * 64, produced_at_wall_time=stamp
     )
     monkeypatch.setattr(
-        ranked, "read_ranked_paper_slot_v1", lambda config: (None, reg.reconstruct(entry).slot)
+        persistence_v1,
+        "load_and_validate_ranking_snapshot_v1",
+        lambda *a, **kw: SimpleNamespace(ok=True, snapshot=snapshot),
+    )
+    binding = reg.reconstruct(entry)
+    assignment = SimpleNamespace(
+        selection=SimpleNamespace(
+            ranking_snapshot_id="test",
+            ranking_integrity_digest="d" * 64,
+            selected_at_wall_time=stamp,
+        ),
+        global_assignment=True,
+        require_current_v1=lambda t: None,
+        instrument=SimpleNamespace(
+            producer_observed_at=stamp,
+            tick_size="2" if mode == "grid" else binding.native_contract.tick_size,
+            lot_size=binding.native_contract.min_qty,
+        ),
+    )
+    monkeypatch.setattr(
+        ranked, "read_ranked_paper_slot_v1", lambda config: (assignment, binding.slot)
     )
     path = manual.host.profile_path(j.root / name)
-    path.parent.mkdir(parents=True)
-    ctl.dump(path, cfg)
-    profile = manual.host.verify_profile(path, cfg)
-    j.change(run, lane, "QUEUED", "PREPARING")
+
+    def prepare(*args):
+        path.parent.mkdir(parents=True)
+        ctl.dump(path, cfg)
+        return [], manual.host.verify_profile(path, cfg)
+
     folder = tmp_path / str(lane) / "requests" / name
 
     def approve(_):
         request = s.originals.study.read_v1(folder / "request.json")
+        if mode == "replacement":
+            # Even a new pair of valid signatures must not replace the original request.
+            request = dict(request, requested=now - 0.25)
+            (folder / "request.json").unlink()
+            s.retain(folder / "request.json", request)
         facts = request["facts"]
         o = dict(
             schema="offline_paper_collection.v1",
@@ -602,7 +641,56 @@ def test_signed_handoff(tmp_path, monkeypatch, lane, timer_owner):
         )
 
     monkeypatch.setattr(time, "sleep", approve)
-    scope.prepare_order(j, run, lane, cfg, profile, 350)
+    if mode in ("drive", "rotate", "grid"):
+        host = manual.host
+        local = manual._approval()
+        provider = host.Host(
+            tmp_path / "preview",
+            tmp_path / "series",
+            tmp_path / "supervisor",
+            local.operator,
+            local.approval,
+        )
+        monkeypatch.setattr(host, "preflight", lambda: None)
+        monkeypatch.setattr(host, "clean_revision", lambda *_: None)
+        monkeypatch.setattr(host, "prepare", prepare)
+
+        def selected(*args):
+            if mode == "rotate" and (folder / "release.json").exists():
+                return dict(cfg, native_instrument_id="changed")
+            return cfg
+
+        monkeypatch.setattr(host, "selection", selected)
+        called = []
+        monkeypatch.setattr(host, "call_starter", lambda *args: called.append(args[0]))
+        monkeypatch.setattr(host, "read_completion", lambda *args: "DONE")
+        result = host.drive(j, run, lane, provider)
+        row = j.job(run, lane)
+        if mode == "grid":
+            assert result == "BLOCKED" and row["reason"] == "SELECTION_GRID"
+            assert not called and not folder.exists()
+        elif mode == "rotate":
+            assert result == "BLOCKED" and row["reason"] == "N5_CHANGED_DURING_RELEASE"
+            assert not called
+        else:
+            assert result == "RETURNED", row["reason"]
+            grant = json.loads(ctl.private(folder / "release.json"))
+            claimed = s.originals.study.read_v1(
+                tmp_path / "series" / f"slot-{lane}" / "source.json"
+            )
+            assert claimed["paper_order"] == s.digest(grant["order"])
+            assert claimed["session"] == row["session"]
+            assert called == [lane]
+        return
+
+    _, profile = prepare()
+    j.change(run, lane, "QUEUED", "PREPARING")
+    if mode == "replacement":
+        with pytest.raises(ValueError, match="REQUEST_CHANGED"):
+            scope.prepare_order(j, run, lane, cfg, profile, 350)
+        assert j.job(run, lane)["state"] == "PREPARING"
+        return
+    order_pin = scope.prepare_order(j, run, lane, cfg, profile, 350)
     j.change(
         run,
         lane,
@@ -611,6 +699,21 @@ def test_signed_handoff(tmp_path, monkeypatch, lane, timer_owner):
         binding=dict(config=cfg, profile_digest=profile, dispatch_at=now),
     )
     grant = json.loads(ctl.private(folder / "release.json"))
+    assert order_pin == s.digest(grant["order"])
+    replacement = dict(grant["order"], duration=71)
+    ctl.dump(
+        folder / "release.json",
+        dict(
+            order=replacement,
+            signatures={
+                k: _signed(dict(replacement, role=k), keys[k]) for k in ("mandate", "reviewer")
+            },
+        ),
+    )
+    with pytest.raises(ValueError, match="ORDER_CHANGED"):
+        scope.before_child(j, run, lane)
+    with pytest.raises(ValueError, match="ORDER_CHANGED"):
+        scope.read_order(trust, series.journal(run.id, rev, lane), cold=True)
     for changes in (dict(expires=now + 85), dict(duration=62)):
         order = dict(grant["order"], **changes)
         ctl.dump(
@@ -630,9 +733,22 @@ def test_signed_handoff(tmp_path, monkeypatch, lane, timer_owner):
     claim = tmp_path / "series" / f"slot-{lane}" / "source.json"
     assert not claim.exists()
     ctl.dump(folder / "release.json", grant)
+    receipt = tmp_path / "series" / f"paper-order-{lane}.json"
+    receipt.rename(receipt.with_suffix(".held"))
+    with pytest.raises(FileNotFoundError):
+        scope.before_child(j, run, lane)
+    assert not claim.exists()
+    receipt.with_suffix(".held").rename(receipt)
     scope.before_child(j, run, lane)
     facts = s.originals.study.read_v1(claim)
     assert scope.read_order(trust, facts, cold=True)[1].order == grant["order"]
+    with pytest.raises(ValueError, match="ORDER_CHANGED"):
+        scope.read_order(trust, {k: v for k, v in facts.items() if k != "paper_order"}, cold=True)
+    from scripts.ops.paper_evidence_v1 import host as capture
+
+    directory, release = scope.read_order(trust, facts)
+    monkeypatch.setattr(capture, "time", lambda: now)
+    assert capture.Capture(directory, release, trust, lambda _: False).facts == facts
     with pytest.raises(ValueError, match="DISPATCH_WINDOW"):
         scope.read_order(trust, dict(facts, dispatch=215), cold=True)
     (tmp_path / "series" / (s.digest(grant["order"]) + ".revoked")).touch()
@@ -642,6 +758,7 @@ def test_signed_handoff(tmp_path, monkeypatch, lane, timer_owner):
     with manual._reader(j) as db:
         row = j._verify(db, run)[lane]
         h.verify_dispatch(db, run, row, facts)
+        assert facts["paper_order"] == order_pin
         with pytest.raises(ValueError, match="DISPATCH"):
             h.verify_dispatch(db, run, row, dict(facts, job="0" * 64))
 

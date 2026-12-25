@@ -74,6 +74,7 @@ class Capture:
         )
         release.verify(self.plan, self.name)
         self.facts = series.journal(o["run"], o["revision"], int(o["lane"][-1]))
+        self.facts["paper_order"] = self.key
         require(
             series.anchor(self.facts) == o["journal"]
             and self.facts["session"] == self.name

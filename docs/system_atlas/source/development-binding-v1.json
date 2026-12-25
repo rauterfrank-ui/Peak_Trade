@@ -3054,7 +3054,7 @@
     {
       "path": "scripts/ops/paper_evidence_v1/host.py",
       "before_sha256": null,
-      "sha256": "e0b80832cf72c11aad83a3751f369755b54104d807a4d65e9accdbe5fd0eb64b"
+      "sha256": "e28fa338ce7732312349d0a48f321ce42277f5be96040e6c1720d90362b70601"
     },
     {
       "path": "scripts/ops/paper_evidence_v1/incident.py",
@@ -3079,12 +3079,12 @@
     {
       "path": "scripts/ops/paper_evidence_v1/progression.py",
       "before_sha256": null,
-      "sha256": "14690ea5544bfffef10472e848c85d0659feb327fb04661b54163c7131cf8d26"
+      "sha256": "08f586792dde44d21a677d0c2d1d8b7d15e1a21f30dabd9ac9d30445f6ca5d9a"
     },
     {
       "path": "scripts/ops/paper_evidence_v1/registration.py",
       "before_sha256": null,
-      "sha256": "fc1050fa1178eb5fb1cb60e8e7bc83d6feb410a0d766b148e5a59b059295cf24"
+      "sha256": "a08589f318141631f980050528121b0301ebd6588a323d8571b260839b8a62c4"
     },
     {
       "path": "scripts/ops/paper_evidence_v1/replay.py",
@@ -3094,7 +3094,7 @@
     {
       "path": "scripts/ops/paper_evidence_v1/scope.py",
       "before_sha256": null,
-      "sha256": "812b48230f1f373ae5869f05b5b87662d575ec2815442555220d54c6ba613330"
+      "sha256": "fdc9422124374ea47ca55182f46e038697dd10f21b0a6f7251b26f570ef1b98f"
     },
     {
       "path": "scripts/ops/paper_evidence_v1/series.py",
@@ -10734,7 +10734,7 @@
     {
       "path": "tests/ops/test_paper_delivery_v1.py",
       "before_sha256": null,
-      "sha256": "8741b3003e8a82d48a6c64f915a467d279a9e85caf7353077c1b95c3cc9638ab"
+      "sha256": "6f4d408df78432c15e33ae921cf04df5e7034b5b94a51d46040456ef371b0251"
     },
     {
       "path": "tests/ops/test_paper_evidence_ranked_v1.py",
@@ -10755,6 +10755,11 @@
       "path": "tests/ops/test_paper_followup_handover_v1.py",
       "before_sha256": null,
       "sha256": "890b628e87e1d57359c6675ac15bb88daf6ea31f8beeca9d522fee93cb227fa9"
+    },
+    {
+      "path": "tests/ops/test_paper_followup_selection_v1.py",
+      "before_sha256": null,
+      "sha256": "24bb2e9b01844c909af5716c08220eddbb4e78a9bad6b643722b6ab03ab09d37"
     },
     {
       "path": "tests/ops/test_paper_launchd_probe_v1.py",
