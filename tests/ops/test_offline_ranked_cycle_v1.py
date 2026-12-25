@@ -104,7 +104,7 @@ def test_ranked_cycle(tmp_path, monkeypatch, lane, direction, near_cut):
             direction=direction,
             funding_cut=funding_cut,
             depth=1000 if step >= 6 else 100,
-            price=Decimal(".0335") + Decimal(".00144") * direction if step >= 6 else None,
+            price=Decimal(".0335") + Decimal(".00144") * direction if step in (6, 7) else None,
         )
         # Deliberately separate account-opening FX, current FX, contract mark and spot index.
         for key, price in (("usdc-index", "0.99" if preparing else "1.01"), ("index", "0.03331")):
@@ -233,6 +233,50 @@ def test_ranked_cycle(tmp_path, monkeypatch, lane, direction, near_cut):
     if near_cut:
         return
     assert events[-1]["result"]["status"] == "NET_REVERSAL_BOOKED"
+    if lane == 5:
+        from src.ops.bounded_peaktrade_system_composition_v1 import (
+            scheduled_turn_observer_v1 as owner,
+        )
+
+        profile = json.loads(next(r.rglob("paper-profile.json")).read_bytes())
+        estimate = dict(
+            full=dict(status="ESTIMATE", expected_quote="-0.01"),
+            without_latest=dict(status="ESTIMATE", expected_quote="0.01"),
+        )
+        local = dict(
+            schema="scheduled_turn_net.v1",
+            session="scheduled-123-s2",
+            contract=owner.contract(profile),
+            created=markets.C1 - 120,
+            frozen_at=markets.C1 - 60,
+            arms=dict(LONG=estimate, SHORT=estimate),
+            authority="NONE",
+            productive_apply_authorized=False,
+        )
+        model = o.retain(r / "turn.model", local)
+        compared = e.run(
+            r,
+            k,
+            dev,
+            root.name,
+            tape,
+            trusted=o.tape_key(root.name, tape),
+            version=o.models(r, k, dev)[0]["version"],
+            assignments=[cfg],
+            assignment_key=o.digest([cfg]),
+            turn_key=model,
+        )
+        path = next(
+            f.parent for f in r.glob("*/result.json") if o.digest(o.study.read_v1(f)) == compared
+        )
+        _, again = e.read_cycle(path, compared)
+        switch = again[-1]["result"]
+        audit = switch["recorded_decision"]["comparison"]
+        assert audit["model"] == model and audit["packet"]["decision"] == switch["decision_id"]
+        assert audit["choices"]["full"]["candidate"] == "CLOSE"
+        assert audit["choices"]["without_latest"]["candidate"] == "TURN"
+        assert switch["status"] == "NET_REVERSAL_BOOKED"
+        assert not audit["productive_apply_authorized"]
     # Same approved observations and actual switch. Exit-only policy splits the reduction.
     m = capture(policy, label=root.name + ":6", output=root.with_name("later-6"), slot=slot)
     tape.append(o.Sample(m, m.observed_unix + 0.05, m.observed_unix + 0.06))
@@ -253,3 +297,30 @@ def test_ranked_cycle(tmp_path, monkeypatch, lane, direction, near_cut):
     tape.append(o.Sample(m, m.observed_unix + 0.05, m.observed_unix + 0.06))
     with pytest.raises(ValueError, match="FRESH_SELECTION_REQUIRED"):
         e.run(r, k, dev, root.name, tape, trusted=o.tape_key(root.name, tape), **kwargs)
+    # Prepare a fresh N5 binding in a disjoint archive after the confirmed close.
+    sessions = tmp_path / "next"
+    sessions.mkdir()
+    root = sessions / root.name
+    fresh = json.loads(prepare(root).read_bytes())
+    tape.pop()
+    for i in range(4):
+        m = capture(
+            policy,
+            label=root.name + ":" + str(i),
+            output=root.with_name(root.name + "-inputs" if i == 0 else f"later-{i}"),
+            slot=slot,
+        )
+        if i == 0:
+            mod = two if lane == 2 else five
+            if mod.PIN in fresh["paper_account_opening"]:
+                m = mod._replay(root, fresh, slot, policy, m.observed_unix)[0]
+        tape.append(o.Sample(m, m.observed_unix + 0.05, m.observed_unix + 0.06))
+    kwargs.update(assignments=[cfg, fresh], assignment_key=o.digest([cfg, fresh]))
+    pin = e.run(r, k, dev, root.name, tape, trusted=o.tape_key(root.name, tape), **kwargs)
+    directory = next(
+        f.parent for f in r.glob("*/result.json") if o.digest(o.study.read_v1(f)) == pin
+    )
+    report, renewed = e.read_cycle(directory, pin)
+    assert renewed[7]["account"]["portfolio_state"] == renewed[6]["account"]["portfolio_state"]
+    assert renewed[-1]["account"]["fill_order"][:3] == renewed[6]["account"]["fill_order"]
+    assert len(renewed[-1]["account"]["fill_order"]) == 4, [x["result"]["status"] for x in renewed]

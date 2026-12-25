@@ -270,3 +270,16 @@ def test_precommit_conflict_never_books(tmp_path, monkeypatch, fault):
     assert not any(tmp_path.rglob("opening-fill.json"))
     assert not any(tmp_path.rglob("episodes"))
     assert e.reviews._offline.get() is None
+
+
+def test_maintenance_contract_drift_is_not_booked(tmp_path):
+    from dataclasses import replace
+
+    k, dev, series, _ = case(tmp_path, 2, 1)
+    tape = series(112)
+    m = tape[2].market
+    with pytest.raises(ValueError):
+        invalid = replace(m.native_contract, maintenance_margin_rate=D("-0.01"))
+        tape[2] = replace(tape[2], market=replace(m, native_contract=invalid))
+        cycle(tmp_path, k, dev, tape)
+    assert not list(tmp_path.rglob("opening-plan.json"))

@@ -699,9 +699,34 @@ def run(
                 arm.start(market)
                 arm.session.previous = prior
                 if selections:
+                    from src.ops.bounded_peaktrade_system_composition_v1.paper_account_opening_v1 import (
+                        read_paper_opening_receipt_v1,
+                    )
+
+                    # The renewed allocation pins the original denomination. Only
+                    # the closed account owns accrued PnL, fees and available funds.
+                    fresh = read_paper_opening_receipt_v1(arm.session.ranked_config)
                     require(
-                        arm.session.initial_equity == prior.accounting.portfolio_state().equity,
+                        prior.fills[-1].event_time_unix
+                        < fresh["observed_at_unix"]
+                        <= market.observed_unix
+                        and arm.session.initial_equity == prior.accounting.initial_equity
+                        and prior.accounting.position is None
+                        and prior.accounting.portfolio_state().equity > 0
+                        and prior.accounting.fill_order == [fill.fill_id for fill in prior.fills],
                         "RECONCILED_CAPITAL",
+                    )
+                    arm.session.accounting = arm.account = paper.Account.from_durable_dict(
+                        prior.accounting.to_durable_dict()
+                    )
+                    retain(
+                        arm.session.root / "opening-balance.json",
+                        dict(
+                            previous=prior.episode.identity.episode_id,
+                            checkpoint=arm.account.to_durable_dict(),
+                            allocation=digest(fresh),
+                            authority="NONE",
+                        ),
                     )
             if host is None:
                 available = (valid_from is None or sample.reviewed >= valid_from) and all(
