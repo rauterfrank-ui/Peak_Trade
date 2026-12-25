@@ -1979,7 +1979,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "34509dfeeb23aeee5676b0391905f8ece29c4ce1b3431d60e670fbd9f738c948"
+      "sha256": "420763a3f2b7e9316f5c20934ab6ea79d1e0e5fdc9a889945a8138dccdc572a7"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2374,7 +2374,7 @@
     {
       "path": "scripts/ci/check_ruff_frozen_format_v1.py",
       "before_sha256": null,
-      "sha256": "b6422dd084a82f6f5cf8c709d7751298d7302b306c1dbe920b3c51af596fc179"
+      "sha256": "029314a13bf3e28315dfb7efd4dd545e34247189320561905d912d8d53ae6b89"
     },
     {
       "path": "scripts/ci/live_pilot_scorecard.py",
@@ -2464,7 +2464,7 @@
     {
       "path": "scripts/ops/admit_scheduled_learning_v1.py",
       "before_sha256": null,
-      "sha256": "e6a1c41c6ad61770d4d7f601b0e926946be1cfd72c80c68db203a99556bde426"
+      "sha256": "4404b1cfa4341cbfe19fc340bb4b53c987cfbbecdb0d50a13aeebf89699d5367"
     },
     {
       "path": "scripts/ops/admit_slot_economics_v1.py",
@@ -2924,7 +2924,7 @@
     {
       "path": "scripts/ops/offline_flat_paper_v1.py",
       "before_sha256": null,
-      "sha256": "0d2517f777b3d022fbdf1acf05333f2fb451776b857a16fc23bc91573225728b"
+      "sha256": "775bfb66ba362dbbf3d667d100443845de77e4bc6298bf4b53b8fb911b976ec0"
     },
     {
       "path": "scripts/ops/offline_learning_returns_v1.py",
@@ -2940,6 +2940,11 @@
       "path": "scripts/ops/offline_neural_paper_v1.py",
       "before_sha256": null,
       "sha256": "40ed38228b43a16be68f85ec2b7e077311af7ca7f737cddbbc72ae5372342b15"
+    },
+    {
+      "path": "scripts/ops/offline_paper_cycle_v1.py",
+      "before_sha256": null,
+      "sha256": "0e2059ca34f19bba6f75ebaaf4ef08b9fcd6e4c8f500f726425071d564d047e4"
     },
     {
       "path": "scripts/ops/offline_rejection_diagnosis_v1.py",
@@ -3589,7 +3594,7 @@
     {
       "path": "scripts/ops/run_zkp_lane1_paper_v1.py",
       "before_sha256": null,
-      "sha256": "0d73585b4680822b7fb2d01f5410742618d10ccaccfd40f6b0741b02d961ab6e"
+      "sha256": "a6300e630aa90b061d279630f7f0c8de7bdb43e8cf89bf4e6680452039dff9dd"
     },
     {
       "path": "scripts/ops/scheduled_double_play_source_v1.py",
@@ -5574,7 +5579,7 @@
     {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/paper_episode_outcome_v1.py",
       "before_sha256": null,
-      "sha256": "62827d37c2c9d452c03cc89e925fb52c8877b5d7fd6ce8e2f4003d42d2986447"
+      "sha256": "7c62a759094c2af589b225874359547690d4361f4e2decf3569272ac37a8bddd"
     },
     {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/paper_funding_source_v1.py",
@@ -5674,17 +5679,17 @@
     {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/xperp_paper_episode_outcome_v1.py",
       "before_sha256": null,
-      "sha256": "1c11d511d2c9c08868a1837b5781f082604afe453c7c1799fbb67c5e6df3026b"
+      "sha256": "19f2221d6056c3069f820c7d96e2cf8bc7b3588c85fc735f589a0be970ab1ad8"
     },
     {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/zkp_paper_continuation_v1.py",
       "before_sha256": null,
-      "sha256": "59745f68a53fd05e532586c881d63f8cfa02bf259b59c9677c25449ec75c2493"
+      "sha256": "9cc5d1b1fd525f71007f7ed23734dc4b3b7320425e5664004b8b28a6b316a792"
     },
     {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/zkp_paper_entry_v1.py",
       "before_sha256": null,
-      "sha256": "4805dd33d3aa25f0fdabf474b82d735a336d0dd9c6e6b18b36368111d658a9a1"
+      "sha256": "d8c1757e8d40d32201e59b10e74fb86156f31d887ffe46bd8697c6f63e634291"
     },
     {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/zkp_paper_market_v1.py",
@@ -6349,7 +6354,7 @@
     {
       "path": "src/ops/full_core_live_path_composition_root_v1/current_productive_numeric_entry_admission_v1.py",
       "before_sha256": null,
-      "sha256": "b26ab42a58ef0da411b8745498daf585045ea1b61c91aef3bd7e09b892cc2ad7"
+      "sha256": "b549c4b7001d10d50a1f871a8ef80421ddd87c28c9019fd3d4ba478aab01d8f9"
     },
     {
       "path": "src/ops/full_core_live_path_composition_root_v1/current_productive_one_shot_fresh_envelope_permit_mint_durable_consume_and_post_join_v1.py",
@@ -7614,7 +7619,7 @@
     {
       "path": "src/ops/slot_entry_review_v1.py",
       "before_sha256": null,
-      "sha256": "6168d3de381a933c75697d6511526adcf8c582eed02813c0beb395cdd1f2cd23"
+      "sha256": "d0d4f7cb70313686bcc842db020cea6212b77593fff5848f56758a6f65bd7e31"
     },
     {
       "path": "src/ops/soph_shadow_capital_risk_binding_v1.py",
@@ -7815,6 +7820,11 @@
       "path": "src/trading/master_v2/deterministic_scope_event_generator_v1.py",
       "before_sha256": "ac4ef2dacee28101b5c5f324836390c34b8e7d4a6682e44f61933f131fb09c2f",
       "sha256": "9ad4fc09e61e38375c635042c5f8e0fc238e257ee8eb945714553f359b20e81c"
+    },
+    {
+      "path": "src/trading/master_v2/integrated_offline_trading_logic_replay_v1.py",
+      "before_sha256": "cccf8b939970f63a46db19e88e2a91c087ba76f22cde2fa3e85684f143147254",
+      "sha256": "16428288516bcff6395cd542a9cf33770080f543d3d224d83e82efaef5fb131c"
     },
     {
       "path": "src/trading/master_v2/integrated_vs_scenario_replay_full_system_parity_harness_v0.py",
@@ -8944,7 +8954,7 @@
     {
       "path": "tests/ops/_historical_slot_survival_v1.py",
       "before_sha256": null,
-      "sha256": "fc59e4479b2676ef4743ab9ce0a4cdcb9de324b1756d302d9c10b045cff2c210"
+      "sha256": "4a96ea30ef433e775b4a4e5d37ebee0c48c1904fca5134dbd332709edd30de4c"
     },
     {
       "path": "tests/ops/_host_private_rest_fixture_v1.py",
@@ -10475,6 +10485,11 @@
       "path": "tests/ops/test_offline_neural_paper_v1.py",
       "before_sha256": null,
       "sha256": "817c93fc58c03d7e2e69adc0d3117c26cb1ef9e8c0c4ff30d11519aaac415b70"
+    },
+    {
+      "path": "tests/ops/test_offline_paper_cycle_v1.py",
+      "before_sha256": null,
+      "sha256": "cb67e36e30bc8457a4e8655379ed732e00416bb4925aafea3fc0ae5d357d4d1d"
     },
     {
       "path": "tests/ops/test_offline_public_feed_account_reconciliation_v1.py",

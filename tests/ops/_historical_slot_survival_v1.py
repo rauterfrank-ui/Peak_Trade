@@ -14,8 +14,11 @@ def historical_slot_scenario():
     )
     from trading.master_v2 import integrated_offline_trading_logic_replay_v1 as replay
 
+    from src.ops.slot_entry_review_v1 import _offline
+
+    assert _offline.get() is None
     assert hashlib.sha256(Path(replay.__file__).read_bytes()).hexdigest() == (
-        "cccf8b939970f63a46db19e88e2a91c087ba76f22cde2fa3e85684f143147254"
+        "16428288516bcff6395cd542a9cf33770080f543d3d224d83e82efaef5fb131c"
     )
     current_check = admission.restrict_slot_scenario_entry_v1
 

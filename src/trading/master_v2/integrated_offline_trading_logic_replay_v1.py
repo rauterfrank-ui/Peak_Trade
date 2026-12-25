@@ -1405,9 +1405,12 @@ def run_integrated_offline_trading_logic_replay_v1(
         scope_initialization_policy_uses_instrument_relative_magnitude_v1,
     )
 
-    if not scope_initialization_policy_uses_instrument_relative_magnitude_v1(
-        inp.policies.scope_initialization
-    ) or inp.policies.scope_event_generator.legacy_distance_limits:
+    if (
+        not scope_initialization_policy_uses_instrument_relative_magnitude_v1(
+            inp.policies.scope_initialization
+        )
+        or inp.policies.scope_event_generator.legacy_distance_limits
+    ):
         fail_reasons.append("fixed_scope_policy_retired")
 
     if inp.strategy_identity_enforcement == STRATEGY_IDENTITY_ENFORCEMENT_REGISTRY_DERIVED:
@@ -1688,7 +1691,11 @@ def run_integrated_offline_trading_logic_replay_v1(
                 snapshot=current_scope,
                 bound_context=bound_context,
             )
-        except (CanonicalVolatilityBindingError, CanonicalVolatilityQuarantineError, ValueError) as exc:
+        except (
+            CanonicalVolatilityBindingError,
+            CanonicalVolatilityQuarantineError,
+            ValueError,
+        ) as exc:
             reasons = (f"dynamic_scope_volatility_fail_closed:{type(exc).__name__}",)
             evidence = _blocked_evidence(inp, fail_reasons=reasons)
             return _annotated_replay_result(
@@ -1716,7 +1723,9 @@ def run_integrated_offline_trading_logic_replay_v1(
         ):
             reasons = ("legacy_chop_scope_requires_explicit_policy_migration",)
             return _annotated_replay_result(
-                inp, replay_pass=False, fail_reasons=reasons,
+                inp,
+                replay_pass=False,
+                fail_reasons=reasons,
                 evidence=_blocked_evidence(inp, fail_reasons=reasons),
             )
         runtime_scope_pre = update_dynamic_boundaries(
@@ -1846,8 +1855,12 @@ def run_integrated_offline_trading_logic_replay_v1(
             selected_side=selected_side,
             confirmation_progress=selected_c3.confirmation_progress_after,
         )
+        from src.ops.slot_entry_review_v1 import measured_survival_input_v1
+
         selected_survival = evaluate_survival_assessment_v1(
-            _survival_input_for_assessment(inp, selected_c3.assessment),
+            measured_survival_input_v1(
+                inp, _survival_input_for_assessment(inp, selected_c3.assessment)
+            ),
             inp.policies.survival,
         )
         selected_suitability = evaluate_suitability_binding_v1(

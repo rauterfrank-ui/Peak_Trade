@@ -141,3 +141,35 @@ def collect_offline_candidates_v1():
         yield candidates
     finally:
         _study.reset(token)
+
+
+_offline = ContextVar("isolated_measured_paper", default=None)
+
+
+def measured_paper_input_v1(inp):
+    run = _offline.get()
+    candidate = _candidate.get()
+    if run is None or candidate is None or candidate[2] != "PAPER":
+        return None
+    card, review, _ = candidate
+    from scripts.ops.offline_paper_cycle_v1 import _Entry, Opening
+
+    if type(run) is not _Entry or type(run.session) is not Opening:
+        raise ValueError("OFFLINE_PAPER_SESSION_REQUIRED")
+    binding = run.prepare(inp, card, review)
+    if binding is not None:
+        _candidate.set(None)
+    return binding
+
+
+def verify_measured_opening_v1(session, cycle, fill, evidence, clock):
+    run = _offline.get()
+    if run is not None:
+        run.verify(session, cycle, fill, evidence, clock)
+
+
+def measured_survival_input_v1(inp, scenario):
+    run = _offline.get()
+    if run is None:
+        return scenario
+    return run.survival(inp, scenario)
