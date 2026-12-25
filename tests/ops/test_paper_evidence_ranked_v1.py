@@ -41,7 +41,9 @@ def test_ranked_cycle(tmp_path, monkeypatch, lane, direction, near_cut):
     exercise_host(tmp_path, root, revision, cfg, tape, direction, near_cut)
 
 
-def ranked_inputs(tmp_path, monkeypatch, lane, direction, near_cut, name="ake-session"):
+def ranked_inputs(
+    tmp_path, monkeypatch, lane, direction, near_cut, name="ake-session", *, count=6, thin_at=None
+):
     solo = slot5_paper_v1 if lane == 5 else slot2_paper_v1
 
     def forbid_network(*args):
@@ -104,13 +106,14 @@ def ranked_inputs(tmp_path, monkeypatch, lane, direction, near_cut, name="ake-se
         preparing = "-opening-" in label
         if not preparing:
             step += 1
+        move = Decimal(".00144") if step < 34 or lane == 2 else Decimal("-.00144")
         receipts, _, now = markets._observations(
-            step,
+            34.25 if thin_at == 34 and step == 35 else step,
             slot=slot,
             direction=direction,
             funding_cut=funding_cut,
-            depth=1000 if step >= 6 else 100,
-            price=Decimal(".0335") + Decimal(".00144") * direction if step in (6, 7) else None,
+            depth=1 if step == thin_at else 1000 if step >= 6 else 100,
+            price=Decimal(".0335") + move * direction if step >= 6 else None,
         )
         # Deliberately separate account-opening FX, current FX, contract mark and spot index.
         for key, price in (("usdc-index", "0.99" if preparing else "1.01"), ("index", "0.03331")):
@@ -174,7 +177,7 @@ def ranked_inputs(tmp_path, monkeypatch, lane, direction, near_cut, name="ake-se
     _, slot = read_ranked_paper_slot_v1(cfg)
     policy = markets.load_paper_liquidity_policy_v1(paper.REPO)
     tape = []
-    for i in range(6):
+    for i in range(count):
         m = capture(
             policy,
             label=root.name + ":" + str(i),
