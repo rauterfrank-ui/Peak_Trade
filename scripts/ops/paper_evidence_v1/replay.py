@@ -178,13 +178,18 @@ def observation(root, release, certificate, account_root, entry):
         and export["order"] == digest(o),
         "ATTRIBUTION",
     )
-    row = export["row"]
+    plan = checked(root / "plan.json", o["plan"])
+    receipt, timing = study.originals.observation_from_points(
+        plan, o["session"], [s.evidence() for s in samples]
+    )
+    require(digest(receipt["row"]) == digest(export["row"]), "ATTRIBUTION")
     return dict(
-        status="MEASURED" if row else "UNMEASURED",
+        status=receipt["status"],
+        timing=timing,
         export=digest(export),
         decision=link["decision"],
         source=link["source"],
-        row=row,
+        row=receipt["row"],
         trained=False,
         authority="NONE",
     )

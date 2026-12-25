@@ -300,6 +300,16 @@ def build(
         assert set(slots) == {"1", "2", "4", "5"} and all(
             row["terminal"] == "DONE" for row in slots.values()
         )
+        for label in ("2", "5"):
+            learning = slots[label]["learning"]
+            timing = learning["timing"]
+            assert timing["start"] < slots[label]["start"]
+            assert timing["due"] == timing["start"] + 60
+            if learning["status"] == "MEASURED":
+                assert timing["reason"] is None
+                assert timing["observation"]["index"] == 1
+                assert timing["observation"]["known"] == learning["row"]["known"]
+                assert timing["observation"]["lag_seconds"] == 2
         for label in ("1", "4"):
             row = slots[label]
             assert row["first_received"] == row["start"] + 2 and row["last_received"] == row["end"]
@@ -450,6 +460,7 @@ def test_late_measurement_cannot_seed_development(tmp_path, monkeypatch):
     for lane in (2, 5):
         learning = review["slots"][str(lane)]["learning"]
         assert learning["status"] == "UNMEASURED" and learning["row"] is None
+        assert learning["timing"]["observation"] is None and learning["timing"]["reason"] == "LATE"
         args = (output, lane, template["candidates"][str(lane)][0]["plan"], refs)
         with pytest.raises(ValueError, match="MEASUREMENT"):
             archive.develop(

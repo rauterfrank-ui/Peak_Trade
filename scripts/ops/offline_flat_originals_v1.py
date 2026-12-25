@@ -190,68 +190,152 @@ def tape_key(name, samples):
     return digest([name, [s.evidence() for s in samples]])
 
 
+def _at_target(event, book, reviewed, due, max_lag):
+    return min(event, book) >= due and reviewed <= due + max_lag
+
+
 def followup(sample, start, target):
-    goal = start + 60 * target["minutes"]
     m = sample.market
-    return (
-        min(m.market_event_unix, m.book_event_unix) >= goal
-        and sample.reviewed <= goal + target["max_lag"]
+    return _at_target(
+        m.market_event_unix,
+        m.book_event_unix,
+        sample.reviewed,
+        start + 60 * target["minutes"],
+        target["max_lag"],
     )
+
+
+def _verify_points(target, points):
+    first = points[0]
+    previous = None
+    for point in points:
+        require(
+            point["lane"] == first["lane"]
+            and point["lane"] in ("LANE_2", "LANE_5")
+            and point["instrument"] == target["instrument"]
+            and point["native"] == target["native"],
+            "MARKET",
+        )
+        require(
+            all(
+                type(point[k]) in (int, float) and isfinite(point[k])
+                for k in ("event", "book", "received", "reviewed", "booked", "deadline")
+            )
+            and max(point["event"], point["book"])
+            <= point["received"]
+            <= point["reviewed"]
+            <= point["booked"]
+            < point["deadline"]
+            and (
+                previous is None
+                or (previous["booked"] < point["received"] and previous["event"] < point["event"])
+            ),
+            "TIME",
+        )
+        previous = point
+
+
+def observation_from_points(plan, name, points):
+    """Derive one observation and its timing from the ordered, anchored points."""
+    target = plan["target"]
+    require(name in plan["development"] and points, "ORIGINAL")
+    _verify_points(target, points)
+    first = points[0]
+    start = first["reviewed"]
+    due = start + 60 * target["minutes"]
+    latest = due + target["max_lag"]
+    deadline = first["deadline"]
+    require(
+        target["registered"] < first["event"] and points[-1]["booked"] < target["holdout"], "SPLIT"
+    )
+    source = digest([name, points])
+    timing = dict(
+        start=start,
+        due=due,
+        latest=latest,
+        deadline=deadline,
+        decision_point=digest(first),
+        observation=None,
+        reason=None,
+    )
+    row = None
+    # All rows, including those after the outcome, have already been checked.
+    for index, point in enumerate(points):
+        if not index:
+            continue
+        if point["reviewed"] >= deadline:
+            timing["reason"] = "TRADE_DEADLINE"
+            break
+        if point["reviewed"] > latest:
+            timing["reason"] = "LATE"
+            break
+        if not _at_target(point["event"], point["book"], point["reviewed"], due, target["max_lag"]):
+            continue
+        timing["observation"] = dict(
+            index=index,
+            point=digest(point),
+            event=point["event"],
+            book=point["book"],
+            known=point["reviewed"],
+            lag_seconds=point["reviewed"] - due,
+        )
+        row = dict(
+            session=name,
+            plan=digest(target),
+            start=start,
+            end=due,
+            known=point["reviewed"],
+            source=source,
+            first=float(first["mark"]),
+            last=float(point["mark"]),
+        )
+        break
+    else:
+        timing["reason"] = "TRADE_DEADLINE" if due >= deadline else "NO_MATURE_POINT"
+    receipt = dict(
+        plan=digest(plan),
+        session=name,
+        source=source,
+        action="OBSERVE",
+        authority="NONE",
+        points=points,
+        status="MEASURED" if row else "UNMEASURED",
+        row=row,
+    )
+    return receipt, timing
 
 
 def observe(root, plan_key, name, samples, *, trusted):
     """One registered observation per training session, including failures. No fill needed."""
     workspace(root)
     plan = checked(root / "plan.json", plan_key)
-    target = plan["target"]
     require(
         name in plan["development"] and samples and tape_key(name, samples) == trusted, "ORIGINAL"
     )
     first = samples[0]
-    start = first.reviewed
+    target = plan["target"]
     require(
         target["registered"] < first.market.market_event_unix
         and samples[-1].booked < target["holdout"],
         "SPLIT",
     )
-    first.verify(plan)
-    retain(
-        root / (name + ".start"),
-        dict(
-            plan=plan_key, session=name, action="OBSERVE", point=first.evidence(), authority="NONE"
-        ),
-    )
     previous = None
-    measured = None
     for sample in samples:
         sample.verify(plan, previous)
-        if measured is None and followup(sample, start, target):
-            measured = sample
+        if previous is None:
+            retain(
+                root / (name + ".start"),
+                dict(
+                    plan=plan_key,
+                    session=name,
+                    action="OBSERVE",
+                    point=first.evidence(),
+                    authority="NONE",
+                ),
+            )
         previous = sample
-    receipt = dict(
-        plan=plan_key,
-        session=name,
-        source=trusted,
-        action="OBSERVE",
-        authority="NONE",
-        points=[s.evidence() for s in samples],
-        status="UNMEASURED",
-        row=None,
-    )
-    if measured and measured.reviewed < first.market.trade_deadline:
-        receipt.update(
-            status="MEASURED",
-            row=dict(
-                session=name,
-                plan=digest(target),
-                start=start,
-                end=start + 60 * target["minutes"],
-                known=measured.reviewed,
-                source=trusted,
-                first=float(first.market.mark),
-                last=float(measured.market.mark),
-            ),
-        )
+    receipt, _ = observation_from_points(plan, name, [sample.evidence() for sample in samples])
+    require(receipt["source"] == trusted, "ORIGINAL")
     retain(root / (name + ".observation"), receipt)
     return receipt
 
@@ -289,19 +373,25 @@ def models(root, plan_key, development):
     a, b = [study.load(root / (v + ".model"), v) for v in manifest["versions"]]
     require(a["rows"] == b["rows"][:-1] and b["versions"][-1]["parent"] == a["version"], "PARENT")
     rows = []
-    for name in checked(root / "plan.json", plan_key)["development"]:
+    plan = checked(root / "plan.json", plan_key)
+    latest = plan["target"]["registered"]
+    for name in plan["development"]:
         receipt = study.read_v1(root / (name + ".observation"))
-        start = study.read_v1(root / (name + ".start"))
-        require(
-            start["plan"] == receipt["plan"] == plan_key
-            and start["session"] == receipt["session"] == name
-            and start["point"] == receipt["points"][0]
-            and manifest["originals"][name]
-            == digest([name, receipt["points"]])
-            == receipt["source"],
-            "SOURCE",
+        points = receipt["points"]
+        expected, _ = observation_from_points(plan, name, points)
+        require(manifest["originals"][name] == expected["source"], "SOURCE")
+        require(digest(receipt) == digest(expected), "ATTRIBUTION")
+        checked(
+            root / (name + ".start"),
+            digest(
+                dict(
+                    plan=plan_key, session=name, action="OBSERVE", point=points[0], authority="NONE"
+                )
+            ),
         )
-        if receipt["row"] is not None:
-            rows.append(receipt["row"])
-    require(rows == b["rows"], "MODEL")
+        require(points[0]["event"] > latest, "OVERLAP")
+        latest = points[-1]["booked"]
+        if expected["row"] is not None:
+            rows.append(expected["row"])
+    require(a["plan"] == b["plan"] == plan["target"] and digest(rows) == digest(b["rows"]), "MODEL")
     return a, b
