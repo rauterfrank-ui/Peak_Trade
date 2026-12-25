@@ -1,6 +1,7 @@
 """Observe the first fresh public quote after registration and return it to research Meta."""
 
 import argparse
+from contextvars import ContextVar
 import http.client
 import json
 import math
@@ -30,9 +31,12 @@ def _now():
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
+_remaining = ContextVar("quote_timeout", default=10.0)
+
+
 def _fetch_quote(native="ETH-USDT-SWAP", kind="SWAP"):
     target = urlsplit(quote.ticker_url(native, kind))
-    connection = http.client.HTTPSConnection(target.hostname, timeout=10)
+    connection = http.client.HTTPSConnection(target.hostname, timeout=min(10.0, _remaining.get()))
     try:
         connection.request("GET", target.path + "?" + target.query)
         response = connection.getresponse()

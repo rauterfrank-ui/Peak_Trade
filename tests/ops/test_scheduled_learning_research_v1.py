@@ -422,3 +422,34 @@ def test_btc_admission_cannot_be_reused():
             check(selected, admission_mode=mode)
     finally:
         scope.reset(token)
+
+
+def test_research_releases_admission_during_worker(case, monkeypatch):
+    from src.ops.full_core_live_path_composition_root_v1.natural_enter_cross_session_outcome_closure_v1.retention_v1 import (
+        OutcomeRetentionError,
+    )
+
+    row, root = prepare(2, monkeypatch)
+    seen = []
+
+    def inspect(*args):
+        with intake.exclusive_v1(root / ".lock"):
+            seen.append(True)
+        with pytest.raises(OutcomeRetentionError, match="WRITER_BUSY"):
+            with intake.exclusive_v1(root / ".research.lock"):
+                pytest.fail("second worker")
+        raise ValueError("INTERRUPTED")
+
+    monkeypatch.setattr(research, "_dataset", inspect)
+    result = intake._slot(inputs.RUN, 2, row, research=True)
+    assert seen and result[0]["status"] == "BLOCKED"
+    assert not intake._finished("2", result, research=True)
+    assert not (root / "research/chain.json").exists()
+    packet = research.read_v1(root / "admitted.json")
+    pins = research._source_pins(root, 2)
+    (root / "first-observed.json").write_text("different")
+    with pytest.raises(ValueError, match="ADMISSION_CHANGED"):
+        research._publish_checked(
+            root / "research", packet, root / "research/chain.json", {}, True, pins
+        )
+    assert not (root / "research/chain.json").exists()

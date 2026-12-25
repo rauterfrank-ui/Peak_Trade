@@ -257,7 +257,7 @@ def _experiment_identity_code(work, run, packet, executor):
     return replace(executor, git_sha=origin)
 
 
-def continue_admission(run, root, packet, handoff, *, shadow_event=None):
+def continue_admission(run, root, packet, handoff, *, lease=None, shadow_event=None):
     from scripts.ops.admit_scheduled_learning_v1 import (
         BASE,
         STORE,
@@ -267,7 +267,7 @@ def continue_admission(run, root, packet, handoff, *, shadow_event=None):
     )
 
     case = gate._scheduled_case.get()
-    require(case is not None, "RESEARCH_ORIGINAL_HANDOFF_REQUIRED")
+    require(case is not None and lease is not None, "RESEARCH_ORIGINAL_HANDOFF_REQUIRED")
 
     b = packet["binding"]
     evidence = packet["learning_evidence"]
@@ -309,6 +309,10 @@ def continue_admission(run, root, packet, handoff, *, shadow_event=None):
     core_ref = core.record_core_observation(
         work, packet, case, experiment, *observation, now=scheduled.now
     )
+    # All original handoff writes and source reads are now complete.
+    # Retain the research lease across worker execution and checkpoint readback.
+    pins = _source_pins(root, b["slot"])
+    lease.close()
     forward = continuation.forward_test(work, now=scheduled.now)
     metadata = _venue(BASE, run, b["native"])
     from src.experiments.scheduled_spread_gap_v1 import contract_v1
@@ -333,9 +337,38 @@ def continue_admission(run, root, packet, handoff, *, shadow_event=None):
         initial_code,
         lambda: _require_current_receiver(consumer_revision(BASE, run)),
         scheduled_session=True,
+        pins=pins,
+        original_shadow=receipt if b["slot"] in (1, 4) else None,
         shadow_event=shadow_event,
         experiment=experiment,
     )
+
+
+def _source_pins(root, slot):
+    names = ["first-observed.json", "admitted.json"]
+    if slot in (1, 4):
+        names.extend(["binding.json", "window.json", "outcome.json"])
+    return {name: sha256(review._regular(root / name).read_bytes()).hexdigest() for name in names}
+
+
+def _publish_checked(work, packet, path, value, scheduled_session, pins):
+    from scripts.ops.admit_scheduled_learning_v1 import exclusive_v1
+
+    def write():
+        publish_v1(path, value)
+        require(read_v1(path) == value, "RESEARCH_PUBLICATION_CHANGED")
+
+    if not scheduled_session:
+        write()
+        return
+    root = work.parent
+    with exclusive_v1(root / ".lock"):
+        require(
+            _source_pins(root, packet["binding"]["slot"]) == pins
+            and read_v1(review._regular(root / "admitted.json")) == packet,
+            "RESEARCH_ADMISSION_CHANGED",
+        )
+        write()
 
 
 def _research(
@@ -353,6 +386,8 @@ def _research(
     checkpoint,
     *,
     scheduled_session,
+    pins=None,
+    original_shadow=None,
     experiment=None,
     shadow_event=None,
 ):
@@ -423,7 +458,7 @@ def _research(
             ),
             "RESEARCH_RESUME_CHANGED",
         )
-    publish_v1(job_path, job)
+    _publish_checked(work, packet, job_path, job, scheduled_session, pins)
     if experiment != code:
         # Keep the actual reader revision outside the original identity.
         resume = work / "resumptions" / (code.git_sha + ".json")
@@ -444,8 +479,10 @@ def _research(
         fn = cycle.run_offline_paper_ddo_research_cycle_v1
         if b["slot"] in (1, 4):
             fn = cycle.run_offline_shadow_ddo_research_cycle_v1
-            options["shadow_measurement"] = _read_shadow_outcome_receipt(
-                review._regular(root / "outcome.json")
+            options["shadow_measurement"] = (
+                original_shadow
+                if scheduled_session
+                else _read_shadow_outcome_receipt(review._regular(root / "outcome.json"))
             )
         token = cycle._scheduled_research.set((handoff, profile, spread))
         try:
@@ -500,7 +537,7 @@ def _research(
         with replay_point("chain_readback"):
             checked = read_learning_research_chain_v1(work, key, completed=record)
             panel_failures(work, checked["research_panel"], verify=False)
-        publish_v1(completed, record)
+        _publish_checked(work, packet, completed, record, scheduled_session, pins)
     timing = read_v1(completed)
     require(
         pd.Timestamp(profile.follow_up_times.measurement)
@@ -522,9 +559,11 @@ def _research(
         "RESEARCH_RETURN_CHANGED",
     )
     if b["slot"] in (1, 4):
-        measurement = _read_shadow_outcome_receipt(review._regular(root / "outcome.json"))[
-            "market_observation"
-        ]["measurement"]
+        measurement = (
+            original_shadow
+            if scheduled_session
+            else _read_shadow_outcome_receipt(review._regular(root / "outcome.json"))
+        )["market_observation"]["measurement"]
         require(
             bound["shadow_outcome_receipt_digest"] == b["source_digest"]
             and bound["shadow_log_return"]
@@ -547,7 +586,7 @@ def _research(
     from src.experiments.scheduled_research_decision_v1 import research_decision
 
     decision = research_decision(work, chain, timing)
-    publish_v1(work / "chain.json", chain)
+    _publish_checked(work, packet, work / "chain.json", chain, scheduled_session, pins)
     from src.experiments.scheduled_candidate_shadow_v1 import advance
 
     if scheduled_session:
