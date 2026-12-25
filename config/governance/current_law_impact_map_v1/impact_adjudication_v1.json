@@ -3080,5 +3080,6 @@
   "increment_reason_paper_login_recovery_v1": "Offline Paper recovery after dual metadata loss, a second pre-review witness and explicit cold provisioning of a stop-only GUI login definition. Tests use disposable agents only. No installation, runtime grant or trading activation.",
   "increment_reason_paper_rollback_v1": "Separate confirmation and interruption-safe reversal of a committed nine-file Paper installation. Isolated rehearsals only. No actual maintenance, service activation or trading authority.",
   "increment_reason_paper_archive_v1": "Separate signed offline Flat development for one Paper lane after mandatory readback of all registered four-slot reviews. Isolated output only. No scheduler, host lineage, operating or trading authority.",
-  "increment_reason_paper_comparison_v1": "Revalidate completed Paper archives and compare both stored Flat versions with waiting on the same separately attested ranked entry tape. Offline only. No enrollment, host activation, trading authority or apply."
+  "increment_reason_paper_comparison_v1": "Revalidate completed Paper archives and compare both stored Flat versions with waiting on the same separately attested ranked entry tape. Offline only. No enrollment, host activation, trading authority or apply.",
+  "increment_reason_paper_pair_outcome_v1": "Revalidate the original ranked Paper comparison and measure both forecasts against the first eligible signed follow-up book. Evaluation only. No training, enrollment, activation, trading authority or apply."
 }

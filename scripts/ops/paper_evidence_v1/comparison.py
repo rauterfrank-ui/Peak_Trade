@@ -1,8 +1,8 @@
 """One detached Paper entry comparison. No enrollment, order transport or training.
 
 The availability time is attested by the external signers in replay time.
-Tape evidence is bound separately, after observation. This is a decision
-comparison only, without any conclusion about realized returns.
+The decision and its subsequent opportunity measurement have separate
+signed inputs. Neither is a realized account return.
 """
 
 from copy import deepcopy
@@ -12,7 +12,17 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from scripts.ops import offline_paper_cycle_v1 as cycle, offline_paper_study_v1 as study
-from scripts.ops.offline_flat_originals_v1 import Sample, digest, require, tape_key, workspace
+from scripts.ops.offline_flat_originals_v1 import (
+    Sample,
+    digest,
+    followup,
+    require,
+    tape_key,
+    workspace,
+)
+from src.experiments.flat_entry_study_v1 import settle
+from src.ops.instrument_card_stream_v1 import paper_budget_source_v1
+from src.ops.master_v2_card_precheck_v1 import EntryCardV1, review_entry_cards_v1
 from src.ops.ranked_slot_run_source_v1 import (
     read_ranked_paper_slot_v1,
     read_paper_entry_admission_v1,
@@ -32,10 +42,14 @@ def availability(result, session, available, expires):
 
 
 def evidence(note, profile, samples):
+    return _inputs(note, digest(profile), samples)
+
+
+def _inputs(note, profile_key, samples):
     return dict(
         schema="paper.pair_inputs.v1",
         availability=digest(note),
-        profile=digest(profile),
+        profile=profile_key,
         tape=tape_key(note["session"], samples),
         current_funding=[
             study.plain(s.market.funding_selection.current.receipt)
@@ -112,6 +126,13 @@ def _check_capture(name, sample, previous_poll):
 @study.accounting_decimal_context_v1()
 def compare(output, note, profile, samples, *, anchors, signatures, evidence_signatures):
     """Stop the three isolated accounts at the first action difference, block or fill."""
+    decision, _, _, _ = _replay(
+        output, note, profile, samples, anchors, signatures, evidence_signatures
+    )
+    return decision
+
+
+def _replay(output, note, profile, samples, anchors, signatures, evidence_signatures):
     note, profile, anchors = deepcopy((note, profile, anchors))
     samples = tuple(samples)
     require(samples and all(type(s) is Sample for s in samples), "SAMPLES")
@@ -208,7 +229,7 @@ def compare(output, note, profile, samples, *, anchors, signatures, evidence_sig
     contrast = study._contrast(runs["before"], runs["after"])
     archive._check_stopped(revoked)
     require(inputs == evidence(note, profile, samples), "CHANGED")
-    return dict(
+    decision = dict(
         availability=note,
         inputs=inputs,
         index=i,
@@ -229,3 +250,164 @@ def compare(output, note, profile, samples, *, anchors, signatures, evidence_sig
         authority="NONE",
         automatic_followup=False,
     )
+    return decision, plan, revoked, arms["wait"].session
+
+
+def followup_evidence(decision, later):
+    """The producer and reviewer attest the exact decision and ordered continuation."""
+    return dict(
+        schema="paper.pair_followup.v1",
+        decision=digest(decision),
+        continuation=_inputs(decision["availability"], decision["inputs"]["profile"], later),
+        authority="NONE",
+    )
+
+
+def _decision_key(original):
+    # The per-attempt replay receipt belongs to one isolated execution.
+    # Its original value stays signed. Compare all other fields across runs.
+    decision = deepcopy(original)
+    effect = decision["contrast"]["first_action_change"]
+    if effect:
+        require(
+            digest(effect.pop("attempts"))
+            == digest(
+                [decision["arms"][key]["comparison"]["attempts"] for key in ("before", "after")]
+            ),
+            "ATTEMPTS",
+        )
+    for arm in decision["arms"].values():
+        for attempt in (arm["comparison"] or {}).get("attempts", []):
+            require(study.is_digest_v1(attempt.pop("replay")), "REPLAY")
+    return digest(decision)
+
+
+def _opportunity(prediction, card, review):
+    try:
+        return settle(prediction, digest(prediction), card, review)
+    except ValueError as exc:
+        if str(exc) != "FLAT_STUDY_UNMEASURED":
+            raise
+        return None
+
+
+def _first_point(decision, plan, samples, later):
+    # Check the whole continuation, including rows after the selected point.
+    first = None
+    previous = samples[-1]
+    for i, sample in enumerate(samples + later):
+        require(_check_capture(decision["availability"]["session"], sample, i - 1) == i, "POLL_GAP")
+        if i < len(samples):
+            continue
+        sample.verify(plan, previous)
+        previous = sample
+        if first is None and followup(sample, decision["reviewed"], plan["target"]):
+            first = (i, sample)
+    return first
+
+
+def _scores(control, point, predictions):
+    market = point.market
+    # Both hypothetical exits use the untouched flat control, never the filled account.
+    require(not control.accounting.fill_order and control.accounting.position is None, "CONTROL")
+    budget = paper_budget_source_v1(lambda: control)(market=market, now=point.reviewed)
+    card = EntryCardV1(control.bound, market, budget)
+    lane = market.slot.lane_id
+    review = review_entry_cards_v1({lane: card}, now=point.reviewed)[lane]
+    return {key: _opportunity(p, card, review) for key, p in predictions.items()}
+
+
+@study.accounting_decimal_context_v1()
+def measure(
+    output,
+    note,
+    profile,
+    samples,
+    later,
+    *,
+    original,
+    anchors,
+    signatures,
+    evidence_signatures,
+    followup_signatures,
+):
+    """Rebuild the signed comparison first. Only the first mature book can settle it."""
+    samples, later = tuple(samples), tuple(later)
+    anchors, original = deepcopy((anchors, original))
+    require(all(type(s) is Sample for s in later), "SAMPLES")
+    proof = followup_evidence(original, later)
+    study._signed(anchors, followup_signatures, ("producer", "reviewer"), proof)
+    decision, plan, revoked, control = _replay(
+        output, note, profile, samples, anchors, signatures, evidence_signatures
+    )
+    case = _decision_key(decision)
+    require(_decision_key(original) == case, "DECISION")
+    note = decision["availability"]
+    target = plan["target"]
+    start = decision["reviewed"]
+    due = start + 60 * target["minutes"]
+    require(samples[-1].booked < due, "DECISION_PREFIX")
+    require(
+        not later
+        or later[-1].booked < min(note["expires"], samples[0].market.observed_unix + 7200),
+        "WINDOW",
+    )
+    predictions = {}
+    for key in ("before", "after"):
+        prediction = (decision["arms"][key]["comparison"] or {}).get("prediction")
+        require(
+            prediction
+            and prediction["plan"] == target
+            and prediction["card"]["body"]["decision_unix"] == start,
+            "PAIR_FORECAST",
+        )
+        predictions[key] = prediction
+    deadline = samples[decision["index"]].market.trade_deadline
+    first = _first_point(decision, plan, samples, later)
+    result = dict(
+        schema="paper.pair_outcome.v1",
+        case=case,
+        inputs=proof,
+        session=note["session"],
+        partition="comparison" if note["session"] in plan["comparison"] else "replication",
+        point=decision["point"],
+        start=start,
+        due=due,
+        target=target,
+        sources={
+            key: dict(model=p["model"], prediction=digest(p), choice=p["choice"])
+            for key, p in predictions.items()
+        },
+        status="UNMEASURED",
+        reason="LATE"
+        if (later or samples)[-1].reviewed > due + target["max_lag"]
+        else "NO_MATURE_POINT",
+        observation=None,
+        scores=None,
+        authority="NONE",
+        automatic_followup=False,
+        training_target=False,
+    )
+    if first:
+        index, point = first
+        result["observation"] = dict(
+            index=index, point=digest(point.evidence()), known=point.reviewed
+        )
+        if any(
+            s.market.trade_deadline != deadline or s.booked >= deadline
+            for s in (samples + later)[decision["index"] : index + 1]
+        ):
+            result["reason"] = "FUNDING_OR_EXPIRY_UNRESOLVED"
+        else:
+            scores = _scores(control, point, predictions)
+            if all(scores.values()):
+                result.update(status="MEASURED", reason=None, scores=scores)
+            else:
+                result["reason"] = "UNMEASURED_OPPORTUNITY"
+    require(
+        proof == followup_evidence(original, later)
+        and decision["inputs"] == evidence(note, profile, samples),
+        "CHANGED",
+    )
+    archive._check_stopped(revoked)
+    return result

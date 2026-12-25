@@ -3034,7 +3034,7 @@
     {
       "path": "scripts/ops/paper_evidence_v1/comparison.py",
       "before_sha256": null,
-      "sha256": "1148933f58a68766c725cfd04a0ff2ca773c4a6fd092175cc1ee1457bbfa5f43"
+      "sha256": "b4b7c603b3e7aa9c808b3bb3b12ba3809a31fb4fb67d2dad35f513b01a785e2a"
     },
     {
       "path": "scripts/ops/paper_evidence_v1/entry.py",
@@ -10724,7 +10724,7 @@
     {
       "path": "tests/ops/test_paper_comparison_v1.py",
       "before_sha256": null,
-      "sha256": "6fbc7d369383d56ae72d1f5014a7469335643e8ab249d4d4076bf10a94ce006b"
+      "sha256": "c1baa4492f21832ab9ad1efbceee8c29f4ade85a272f005c7d382a61693059b1"
     },
     {
       "path": "tests/ops/test_paper_delivery_v1.py",
@@ -10734,7 +10734,7 @@
     {
       "path": "tests/ops/test_paper_evidence_ranked_v1.py",
       "before_sha256": null,
-      "sha256": "10c9d5e94c1d4853cb7f57c7a39d813295e3af21dd3418a5d4d861cba0b3b9f7"
+      "sha256": "cfb54510e2d379e0a5f989d3501ee62572a00b2ecc9ad37b56e2862e83aebf33"
     },
     {
       "path": "tests/ops/test_paper_evidence_v1.py",

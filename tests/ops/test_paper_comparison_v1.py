@@ -1,5 +1,8 @@
 """Generated archives followed by a separate, ranked Paper decision. No network."""
 
+from copy import deepcopy
+from dataclasses import replace
+
 import pytest
 from scripts.ops import slot2_paper_preparation_v1, slot5_paper_preparation_v1
 from scripts.ops.paper_evidence_v1 import archive, calendar, comparison
@@ -8,10 +11,10 @@ from tests.ops import test_paper_evidence_ranked_v1 as ranked
 from tests.ops.test_paper_delivery_v1 import schedule
 
 
-def scenario(tmp_path, monkeypatch, lane, near=False, direction=1):
+def scenario(tmp_path, monkeypatch, lane, near=False, direction=1, phase="comparison", **options):
     revision = ranked.slot2_paper_v1.inspect_code_provenance_v1(ranked.paper.REPO).git_sha
-    name = calendar.calendar(revision, **schedule())[str(lane)]["comparison"][0]
-    key = schedule()["comparison"][0]
+    name = calendar.calendar(revision, **schedule())[str(lane)][phase][0]
+    key = schedule()[phase][0]
     with monkeypatch.context() as patch:
         patch.setattr(a.manual, "BASE", tmp_path)
         patch.setattr(a.scope, "check_run", lambda *_: dict(batch=dict(key=key)))
@@ -38,7 +41,7 @@ def scenario(tmp_path, monkeypatch, lane, near=False, direction=1):
 
         patch.setattr(module, method, bind)
         _, rev, profile, tape = ranked.ranked_inputs(
-            tmp_path, monkeypatch, lane, direction, near, name
+            tmp_path, monkeypatch, lane, direction, near, name, **options
         )
     assert rev == revision
     monkeypatch.setattr(a, "START", a.fixture.C1 - 86400)
@@ -222,3 +225,127 @@ def test_revoked_and_changed_budget(tmp_path, monkeypatch):
     (tmp_path / "development" / "series-0" / (pair["history"][0]["order"] + ".revoked")).touch()
     with pytest.raises(ValueError, match="ORDER"):
         compare(*args)
+
+
+def measurement(args):
+    output, note, profile, tape, anchors, keys = args
+    prefix, later = tape[:6], tape[6:]
+    decision = compare(output, note, profile, prefix, anchors, keys)
+
+    def run(rows, *, signed=None, original=decision, signed_decision=None):
+        roles = ("producer", "reviewer")
+        return comparison.measure(
+            output,
+            note,
+            profile,
+            prefix,
+            rows,
+            original=original,
+            anchors=anchors,
+            signatures=a.sign(keys, note),
+            evidence_signatures=a.sign(keys, comparison.evidence(note, profile, prefix), roles),
+            followup_signatures=a.sign(
+                keys,
+                comparison.followup_evidence(
+                    signed_decision or original, rows if signed is None else signed
+                ),
+                roles,
+            ),
+        )
+
+    return decision, later, run
+
+
+@pytest.mark.parametrize("lane,direction", [(2, 1), (5, -1), (2, -1), (5, 1)])
+def test_outcome(tmp_path, monkeypatch, lane, direction):
+    phase = "comparison" if lane == 2 else "replication"
+    args = scenario(tmp_path, monkeypatch, lane, direction=direction, count=36, phase=phase)
+    output = args[0]
+    snapshot = {p: p.read_bytes() for p in output.iterdir()}
+    decision, later, run = measurement(args)
+    pin = a.digest(decision)
+    result = run(later)
+    assert a.digest(decision) == result["inputs"]["decision"] == pin
+    assert result["inputs"]["continuation"]["profile"] == decision["inputs"]["profile"]
+    assert result["status"] == "MEASURED" and result["reason"] is None
+    assert result["authority"] == "NONE" and not result["automatic_followup"]
+    assert result["partition"] == phase and not result["training_target"]
+    assert result["start"] == decision["reviewed"] and result["due"] == decision["reviewed"] + 60
+    assert args[3][32].market.market_event_unix < result["due"] == args[3][32].reviewed
+    point = args[3][33]
+    assert result["observation"] == dict(
+        index=33, point=a.digest(point.evidence()), known=point.reviewed
+    )
+    for i, key in enumerate(("before", "after")):
+        prediction = decision["arms"][key]["comparison"]["prediction"]
+        score = result["scores"][key]
+        row = score["measurement"]
+        assert row["source"] == result["sources"][key]["prediction"] == a.digest(prediction)
+        assert score["model"] == result["sources"][key]["model"] == decision["versions"][i]
+        assert score["training_target"] is False and score["authority"] == "NONE"
+        assert row["start"] == result["start"] and row["target"] == result["due"]
+        assert row["known_at"] == point.reviewed and row["cycle"] == result["session"]
+        assert row["exit_side"] == ("SELL" if direction == 1 else "BUY")
+        assert row["quote"] == "USDT"
+        assert a.D(row["cost_quote"]) > 0
+        assert a.D(row["net_quote"]) == a.D(row["gross_quote"]) - a.D(row["cost_quote"])
+        assert (a.D(row["net_quote"]) > 0) == (lane == 2)
+        assert score["incremental_quote"] == (float(row["net_quote"]) if i == 0 else 0)
+    assert snapshot == {p: p.read_bytes() for p in output.iterdir()}
+
+
+def test_missing_late_and_gaps(tmp_path, monkeypatch):
+    _, later, run = measurement(scenario(tmp_path, monkeypatch, 2, count=36))
+    for rows, reason in (
+        ([], "NO_MATURE_POINT"),
+        (later[:27], "NO_MATURE_POINT"),
+        (
+            later[:27]
+            + [
+                replace(
+                    later[27], reviewed=later[27].reviewed + 1.01, booked=later[27].booked + 1.01
+                )
+            ],
+            "LATE",
+        ),
+    ):
+        result = run(rows)
+        assert result["status"] == "UNMEASURED" and result["reason"] == reason
+        assert result["scores"] is result["observation"] is None
+    with pytest.raises(ValueError, match="POLL_GAP"):
+        run(later[:27] + later[28:])
+    with pytest.raises(ValueError, match="SIGNATURE_SCOPE"):
+        run(later[:-1], signed=later)
+
+
+def test_first_book_has_no_depth(tmp_path, monkeypatch):
+    _, later, run = measurement(scenario(tmp_path, monkeypatch, 5, count=35, thin_at=34))
+    result = run(later)
+    assert result["status"] == "UNMEASURED" and result["scores"] is None
+    assert result["observation"]["index"] == 33
+    assert result["reason"] == "UNMEASURED_OPPORTUNITY"
+    assert comparison.followup(later[-1], result["start"], result["target"])
+    assert later[-1].market.book.execution_v1("SELL", a.D(71)) is not None
+
+
+def test_wrong_decision_and_revocation(tmp_path, monkeypatch):
+    args = scenario(tmp_path, monkeypatch, 2, count=34)
+    decision, later, run = measurement(args)
+    original = deepcopy(decision)
+    original["arms"]["after"]["comparison"]["attempts"][0]["replay"] = "0" * 64
+    with pytest.raises(ValueError, match="SIGNATURE_SCOPE"):
+        run(later, original=original, signed_decision=decision)
+    original = deepcopy(decision)
+    original["arms"]["after"]["comparison"]["prediction"]["model"] = decision["versions"][0]
+    with pytest.raises(ValueError, match="DECISION"):
+        run(later, original=original)
+    settle = comparison.settle
+
+    def revoked(*values):
+        score = settle(*values)
+        (args[0] / (a.digest(args[1]) + ".revoked")).touch()
+        return score
+
+    monkeypatch.setattr(comparison, "settle", revoked)
+    with pytest.raises(ValueError, match="REVOKED"):
+        run(later)
