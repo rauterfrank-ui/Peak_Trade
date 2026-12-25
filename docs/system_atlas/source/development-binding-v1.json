@@ -2919,7 +2919,7 @@
     {
       "path": "scripts/ops/offline_flat_originals_v1.py",
       "before_sha256": null,
-      "sha256": "19280f484dad0de336ec1a9e70d2729116e2bf5aea455348b49afde27ef05649"
+      "sha256": "fa04a10d7449c82b022c7a5cdde6966dbcc40523f9e932bb4627d7ea77ed0c50"
     },
     {
       "path": "scripts/ops/offline_flat_paper_v1.py",
@@ -3015,6 +3015,11 @@
       "path": "scripts/ops/paper_evidence_v1/__init__.py",
       "before_sha256": null,
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "scripts/ops/paper_evidence_v1/archive.py",
+      "before_sha256": null,
+      "sha256": "12adcfc31442fcdacdb6e0c96ad728e007395272451bd1dd94ca09fe37ca5394"
     },
     {
       "path": "scripts/ops/paper_evidence_v1/audit.py",
@@ -10695,6 +10700,11 @@
       "path": "tests/ops/test_p5_binding_context_development_delta_v1.py",
       "before_sha256": null,
       "sha256": "829f3d6db782eb2f22e6f450a62d71e4d312a9b2cd81486dc2dc0ba7d5e70c09"
+    },
+    {
+      "path": "tests/ops/test_paper_archive_v1.py",
+      "before_sha256": null,
+      "sha256": "fb445776d28db5d5bfdcfccf9c775562fa27e540ec379499764daec184bdca7d"
     },
     {
       "path": "tests/ops/test_paper_clock_feedback_v1.py",

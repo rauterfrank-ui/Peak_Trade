@@ -1,5 +1,7 @@
 """Prospective FLAT observations for local comparisons. No scheduled intake or runtime grants."""
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from decimal import Decimal
 from math import isfinite
@@ -153,9 +155,26 @@ def workspace(root):
     require_nonlive_write_paths_v1(root)
 
 
+_verify_existing = ContextVar("offline_flat_verify_existing", default=False)
+
+
+@contextmanager
+def verify_existing():
+    """Replay retain calls as mandatory readbacks. Never repair missing evidence."""
+    token = _verify_existing.set(True)
+    try:
+        yield
+    finally:
+        _verify_existing.reset(token)
+
+
 def retain(path, value):
     if path.name == "plan.json":
         workspace(path.parent)
+    if _verify_existing.get():
+        pin = digest(value)
+        checked(path, pin)
+        return pin
     study.publish_v1(path, value)
     require(study.read_v1(path) == value, "READBACK")
     return digest(value)
