@@ -27,6 +27,7 @@ from scripts.ops.scheduled_test_slots_v1 import manual, shadow_evidence
 from src.ops import ranked_slot_run_source_v1 as ranked
 from src.ops.filegate_recovery_authority_v1 import _signed
 from tests.ops.test_paper_delivery_v1 import generation
+from tests.ops.test_paper_measurement_window_v1 import write_shadow
 from tests.ops.test_paper_feedback_v1 import D, fixture, samples
 
 START = fixture.C1
@@ -156,7 +157,17 @@ def capture(trust, facts, keys, index, monkeypatch):
     )
 
 
-def build(tmp_path, monkeypatch, *, lag=3, revision=None, market=None, side="BUY"):
+def build(
+    tmp_path,
+    monkeypatch,
+    *,
+    lag=3,
+    revision=None,
+    market=None,
+    side="BUY",
+    completed=None,
+    on_preview=None,
+):
     keys = {}
     template = generation(tmp_path, signers=keys, short=False)
     template.pop("signatures")
@@ -200,8 +211,7 @@ def build(tmp_path, monkeypatch, *, lag=3, revision=None, market=None, side="BUY
     monkeypatch.setattr(scope, "check_run", lambda *a: trust)
     monkeypatch.setattr(supervisor, "audit_handoff", lambda *a: "synthetic")
     monkeypatch.setattr(manual.host, "read_completion", lambda *a: "DONE")
-    monkeypatch.setattr(shadow_evidence, "shadow_evidence", lambda *a: None)
-    monkeypatch.setattr(calendar, "shadow_window", lambda _, f, **kw: dict(end=f["dispatch"] + 10))
+    monkeypatch.setattr(shadow_evidence, "shadow_evidence", lambda path, slot: path / "shadow")
     real_selection = ranked.read_ranked_paper_slot_v1
 
     def selection(cfg):
@@ -232,6 +242,10 @@ def build(tmp_path, monkeypatch, *, lag=3, revision=None, market=None, side="BUY
             body[k] = str(p)
         trust = dict(body, signatures=sign(keys, body))
         pin = calendar.stage(Path(trust["preview"]), trust, trust["package"], anchors=trust["keys"])
+        if on_preview and i:
+            on_preview(refs, Path(trust["preview"]), pin, trust, keys)
+        if i == completed:
+            break
         now = start + 3
         with journal.transaction() as db:
             manual._request(db, journal, key, rev, True)
@@ -261,6 +275,9 @@ def build(tmp_path, monkeypatch, *, lag=3, revision=None, market=None, side="BUY
             series.claim(root, batch, facts, now)
             if slot in (2, 5):
                 certs[str(slot)] = capture(trust, facts, keys, i, monkeypatch)
+            else:
+                (path / "shadow").mkdir()
+                write_shadow(path / "shadow", facts)
             now += 1
             journal.change(run, slot, "STARTING", "RETURNED", reason="DONE")
         now = trust["review_at"]
@@ -279,6 +296,24 @@ def build(tmp_path, monkeypatch, *, lag=3, revision=None, market=None, side="BUY
             ),
         )
         review = calendar.review(trust, certs, anchors=trust["keys"], preview_pin=pin)
+        slots = checked(root / "review.json", review)["slots"]
+        assert set(slots) == {"1", "2", "4", "5"} and all(
+            row["terminal"] == "DONE" for row in slots.values()
+        )
+        for label in ("2", "5"):
+            learning = slots[label]["learning"]
+            timing = learning["timing"]
+            assert timing["start"] < slots[label]["start"]
+            assert timing["due"] == timing["start"] + 60
+            if learning["status"] == "MEASURED":
+                assert timing["reason"] is None
+                assert timing["observation"]["index"] == 1
+                assert timing["observation"]["known"] == learning["row"]["known"]
+                assert timing["observation"]["lag_seconds"] == 2
+        for label in ("1", "4"):
+            row = slots[label]
+            assert row["first_received"] == row["start"] + 2 and row["last_received"] == row["end"]
+            assert row["max_gap"] == 2 and row["after_window"] == 1
         refs.append(dict(preview=trust["preview"], pin=pin, review=review))
     return template, keys, refs
 
@@ -425,6 +460,7 @@ def test_late_measurement_cannot_seed_development(tmp_path, monkeypatch):
     for lane in (2, 5):
         learning = review["slots"][str(lane)]["learning"]
         assert learning["status"] == "UNMEASURED" and learning["row"] is None
+        assert learning["timing"]["observation"] is None and learning["timing"]["reason"] == "LATE"
         args = (output, lane, template["candidates"][str(lane)][0]["plan"], refs)
         with pytest.raises(ValueError, match="MEASUREMENT"):
             archive.develop(

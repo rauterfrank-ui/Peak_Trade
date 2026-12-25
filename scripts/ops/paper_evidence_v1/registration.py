@@ -1,5 +1,6 @@
 """Rebuild signed prospective studies. Never choose or substitute an instrument."""
 
+from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
@@ -101,9 +102,58 @@ def verify(trust, expected):
 
 
 def selected(trust, lane, config):
+    return _resolve(trust, lane, config)[1]
+
+
+def _resolve(trust, lane, config):
+    """Return both the original N5 assignment and its unique registered plan."""
     from src.ops.ranked_slot_run_source_v1 import read_ranked_paper_slot_v1
 
-    _, slot = read_ranked_paper_slot_v1(config)
+    assignment, slot = read_ranked_paper_slot_v1(config)
     matches = [e for e in trust["candidates"][str(lane)] if reconstruct(e).slot == slot]
     require(len(matches) == 1 and slot.lane_id == f"LANE_{lane}", "UNREGISTERED_SELECTION")
-    return matches[0]
+    return assignment, matches[0]
+
+
+def _observed(value):
+    instant = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    require(instant.utcoffset() is not None, "SELECTION_CLOCK")
+    return instant.timestamp()
+
+
+def prospective(trust, lane, config, at):
+    """Match the published slot and the accounting grid before issuing a request."""
+    from src.ops.productive_futures_ranking_producer_v1.persistence_v1 import (
+        load_and_validate_ranking_snapshot_v1,
+    )
+
+    assignment, entry = _resolve(trust, lane, config)
+    require(assignment.global_assignment, "SELECTION_SCOPE")
+    instrument = assignment.instrument
+    assignment.require_current_v1(at)
+    selection = assignment.selection
+    ranking = load_and_validate_ranking_snapshot_v1(
+        Path(config["n5_source"]["ranking_root"]), expected_repository_sha=trust["revision"]
+    )
+    require(
+        ranking.ok
+        and ranking.snapshot.ranking_snapshot_id == selection.ranking_snapshot_id
+        and ranking.snapshot.integrity_digest == selection.ranking_integrity_digest,
+        "SELECTION_RANKING",
+    )
+    # Event validity can begin before the producer observed or selected the instrument.
+    require(
+        _observed(instrument.producer_observed_at)
+        <= _observed(ranking.snapshot.produced_at_wall_time)
+        <= _observed(selection.selected_at_wall_time)
+        <= at,
+        "SELECTION_CLOCK",
+    )
+    contract = reconstruct(entry).native_contract
+    # The accounting owner's min_qty denotes the lot, not the venue order minimum.
+    require(
+        Decimal(instrument.tick_size) == contract.tick_size
+        and Decimal(instrument.lot_size) == contract.min_qty,
+        "SELECTION_GRID",
+    )
+    return assignment, entry

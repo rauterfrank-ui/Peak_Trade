@@ -93,6 +93,22 @@ def preflight(preview, pin, anchors, *, directory, confirmation, controller, jou
         and not os.path.lexists(ctl.directory / "transaction.json"),
         "SCOPE",
     )
+    accepted = _installed(trust, release, directory, confirmation, controller, journal_pin)
+    with manual._reader(manual.Journal(manual.BASE / "receiver")) as db:
+        manual._check_idle(db, manual._owner(db), batch["opens"])
+        require(
+            not db.execute(
+                "SELECT 1 FROM manual_requests_v1 WHERE request_key=? OR run=?",
+                (batch["key"], batch["run"]),
+            ).fetchone(),
+            "REUSED",
+        )
+    return dict(preview=pin, accepted=accepted, guard=timers(trust), authority="NONE")
+
+
+def _installed(trust, release, directory, confirmation, controller, journal_pin):
+    """Common read-only installation check. Neither selection nor service admission."""
+    batch = trust["batch"]
     accepted = acceptance(directory, confirmation, controller, journal_pin)
     rev = trust["revision"]
     data = ctl.validate(Path(release["path"]), rev, release["digest"])
@@ -109,16 +125,8 @@ def preflight(preview, pin, anchors, *, directory, confirmation, controller, jou
         and ctl.head() == rev,
         "PACKAGE",
     )
-    with manual._reader(manual.Journal(manual.BASE / "receiver")) as db:
-        manual._check_idle(db, manual._owner(db), batch["opens"])
-        require(
-            not db.execute(
-                "SELECT 1 FROM manual_requests_v1 WHERE request_key=? OR run=?",
-                (batch["key"], batch["run"]),
-            ).fetchone(),
-            "REUSED",
-        )
-    return dict(preview=pin, accepted=accepted, guard=timers(trust), authority="NONE")
+    require(time() < batch["opens"], "PACKAGE")
+    return accepted
 
 
 def timers(trust):

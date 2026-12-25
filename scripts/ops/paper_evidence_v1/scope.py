@@ -100,8 +100,21 @@ def before_child(queue, run, slot):
     if trust:
         facts = series.journal(run.id, run.sha, slot)
         if slot in (2, 5):
-            read_order(trust, facts)
+            _, release = read_order(trust, facts)
+            facts["paper_order"] = digest(release.order)
         series.claim(Path(trust["series"]), trust["batch"], facts, time())
+
+
+def _approval(trust, facts, order):
+    path = Path(trust["series"]) / f"paper-order-{facts['slot']}.json"
+    workspace(path.parent)
+    return path, dict(
+        request=order["request"],
+        order=digest(order),
+        journal=series.anchor(facts),
+        session=facts["session"],
+        authority="NONE",
+    )
 
 
 def read_order(trust, facts, *, cold=False):
@@ -140,7 +153,7 @@ def read_order(trust, facts, *, cold=False):
         and request
         == dict(
             requested=request["requested"],
-            facts={k: v for k, v in facts.items() if k not in ("dispatch", "job")},
+            facts={k: v for k, v in facts.items() if k not in ("dispatch", "job", "paper_order")},
             plan=entry["plan"],
             journal=series.anchor(facts),
             batch=trust["batch"],
@@ -179,6 +192,15 @@ def read_order(trust, facts, *, cold=False):
     else:
         now = time()
         require(release.current(now) and now + needed < o["expires"], "EXPIRED")
+    if "dispatch" in facts:
+        from scripts.ops.offline_flat_originals_v1 import study
+
+        path, expected = _approval(trust, facts, o)
+        # A legacy archive without either record is readable only for cold review.
+        if not cold or "paper_order" in facts or os.path.lexists(path):
+            require(study.read_v1(path) == expected, "ORDER_CHANGED")
+            if cold or "paper_order" in facts:
+                require(facts.get("paper_order") == expected["order"], "ORDER_CHANGED")
     return directory, release
 
 
@@ -247,11 +269,18 @@ def prepare_order(queue, run, slot, cfg, profile, deadline):
         config=digest(config),
         assignments=digest([config]),
     )
-    entry = registration.selected(trust, slot, config)
+    require(
+        config["session_id"] == facts["session"]
+        and config["lane"] == f"LANE_{slot}"
+        and config["n5_source"]["repository_sha"] == run.sha == trust["revision"]
+        and run.id == trust["batch"]["run"],
+        "REQUEST_SCOPE",
+    )
+    _, entry = registration.prospective(trust, slot, config, time())
     directory = Path(entry["archive"])
     workspace(directory)
     directory = directory / "requests" / facts["session"]
-    retain(
+    request_pin = retain(
         directory / "request.json",
         dict(
             requested=time(),
@@ -275,7 +304,11 @@ def prepare_order(queue, run, slot, cfg, profile, deadline):
         "RELEASE_TIMEOUT",
     )
     _, release = read_order(trust, facts)
+    require(release.order["request"] == request_pin, "REQUEST_CHANGED")
     require(
         release.order["issued"] >= run.created and host.verify_profile(path, cfg) == profile,
         "STALE",
     )
+    approval, record = _approval(trust, facts, release.order)
+    retain(approval, record)
+    return record["order"]

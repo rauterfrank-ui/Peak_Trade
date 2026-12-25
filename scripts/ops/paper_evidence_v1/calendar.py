@@ -4,7 +4,7 @@ from pathlib import Path
 import os
 import re
 from hashlib import sha256
-from scripts.ops.scheduled_test_slots_v1.journal import MANUAL_BASE, encode, require
+from scripts.ops.scheduled_test_slots_v1.journal import DURATION, MANUAL_BASE, encode, require
 from scripts.ops.offline_flat_originals_v1 import digest, checked, workspace, retain
 
 
@@ -206,33 +206,66 @@ def shadow_window(folder, facts, duration, gap):
     start_raw = (folder / "measurement-start.json").read_bytes()
     start = json.loads(start_raw)
     end = json.loads((folder / "measurement-end.json").read_bytes())
+    manifest = json.loads((folder / "session_manifest.json").read_bytes())
+    timing = json.loads((folder / "planned_actual_timestamps.json").read_bytes())
     t = start["started_at"]
+    opened = timing["started_wall"]
+    expires = timing["expires_at"]
+
+    def finite(*values):
+        return all(type(x) in (float, int) and isfinite(x) for x in values)
+
     require(
-        start["session"] == facts["session"]
-        and start["lane"] == f"LANE_{facts['slot']}"
+        facts["slot"] in (1, 4)
+        and manifest["session_id"] == start["session"] == facts["session"]
+        and manifest["lane_id"] == start["lane"] == f"LANE_{facts['slot']}"
+        and manifest["venue_instrument_id"] == start["instrument"]
+        and manifest["canonical_instrument_id"]
         and start["revision"] == facts["revision"]
         and start["authority"] == end["authority"] == "NONE"
         and end["start"] == sha256(start_raw).hexdigest()
         and end["status"] == "DATA_AUDIT_REQUIRED"
-        and 0 < gap <= duration < 7200
-        and facts["dispatch"] <= t
-        and duration <= end["elapsed"] <= min(end["hard_end"], end["ended_at"]) - t,
+        and finite(
+            gap,
+            duration,
+            t,
+            start["mono"],
+            facts["dispatch"],
+            opened,
+            timing["earliest_start"],
+            expires,
+            end["hard_end"],
+            end["ended_at"],
+            end["elapsed"],
+        )
+        and 0 < gap <= duration < DURATION
+        and timing["planned_duration_seconds"] == facts["seconds"] == DURATION
+        and max(facts["dispatch"], timing["earliest_start"]) <= opened <= t
+        and end["hard_end"] <= opened + DURATION
+        and duration <= end["elapsed"] <= min(end["hard_end"], end["ended_at"], expires) - t,
         "CLOCK",
     )
-    last = None
+    ledger = sha256()
+    first = last = None
+    after = 0
     largest = 0
     previous = t
     count = 0
     with (folder / "market_data_sequence.jsonl").open("rb") as stream:
         for i, raw in enumerate(stream):
+            ledger.update(raw)
             row = json.loads(raw)
             stamp = row["receive_ts_unix"]
             require(
                 raw.endswith(b"\n")
                 and row["venue_instrument_id"] == start["instrument"]
-                and isfinite(stamp)
+                and row["canonical_instrument_id"] == manifest["canonical_instrument_id"]
+                and type(row["sequence"]) is int
+                and row["sequence"] == i + 1
+                and finite(stamp, row["mid_price"], row["event_ts_unix"])
                 and 0 < row["mid_price"]
-                and isfinite(row["mid_price"]),
+                and row["event_ts_unix"] > 0
+                and opened <= stamp <= end["ended_at"],
                 "MARKET",
             )
             require(last is None or stamp >= last, "CLOCK")
@@ -241,9 +274,13 @@ def shadow_window(folder, facts, duration, gap):
                 require(sha256(raw).hexdigest() == start["source"] and stamp <= t, "FIRST")
             elif stamp <= t + duration:
                 require(0 <= stamp - previous <= gap, "GAP")
+                if first is None:
+                    first = stamp
                 largest = max(largest, stamp - previous)
                 previous = stamp
                 count += 1
+            else:
+                after += 1
     require(count and 0 <= t + duration - previous <= gap, "INCOMPLETE")
     return dict(
         start=t,
@@ -251,6 +288,11 @@ def shadow_window(folder, facts, duration, gap):
         elapsed=end["elapsed"],
         duration=duration,
         count=count,
+        first_received=first,
+        last_received=previous,
+        after_window=after,
+        market_sha256=ledger.hexdigest(),
+        hard_end=min(end["hard_end"], expires),
         instrument=start["instrument"],
         max_gap=max(largest, t + duration - previous),
         authority="NONE",
@@ -320,6 +362,7 @@ def review(trust, certificates, *, anchors, preview_pin):
                 report[label] = shadow_window(
                     shadow_evidence(path, slot), facts, **trust["shadow"][label]
                 )
+                report[label]["terminal"] = status
                 require(report[label]["end"] <= batch["expires"], "EXPIRED")
             else:
                 folder, release = scope.read_order(trust, facts, cold=True)

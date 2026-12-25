@@ -74,6 +74,7 @@ class Capture:
         )
         release.verify(self.plan, self.name)
         self.facts = series.journal(o["run"], o["revision"], int(o["lane"][-1]))
+        self.facts["paper_order"] = self.key
         require(
             series.anchor(self.facts) == o["journal"]
             and self.facts["session"] == self.name
@@ -199,11 +200,7 @@ class Capture:
         self.readbacks.append(pin)
         self.sequences.append(n)
         self.pending = None
-        if self.start is None and (
-            self.model is None
-            or result["status"] in ("FIRST_FILL_BOOKED", "EVALUATED", "ENTRY_DECIDED")
-            and result.get("entry_review")
-        ):
+        if self.start is None and series.starts_measurement(result, observing=self.model is None):
             from time import monotonic
 
             self.start = dict(wall=time(), mono=monotonic(), result=pin)

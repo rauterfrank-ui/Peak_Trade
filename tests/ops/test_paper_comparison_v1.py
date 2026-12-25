@@ -109,8 +109,35 @@ def test_decision(tmp_path, monkeypatch, lane, direction):
     assert arms["wait"]["comparison"] is None
     assert result["common_input"]["budget_digest"]
     pair = a.checked(output / "result.json", note["result"])
+    models = a.s.originals.models(output, pair["request"]["plan"], pair["development"])
+    change = result["model_change"]
+    assert change["session"] == pair["history"][-1]["session"]
+    assert change["receipt"] == a.digest(pair["history"][-1]["row"])
+    assert change["known"] < note["available"] < first["reviewed"]
+    assert change["before_count"] == 2 and change["after_count"] == 3
+    assert change["gross_changed"] and change["gross_delta"] < 0
     for i, arm in enumerate(("before", "after")):
         prediction = arms[arm]["comparison"]["prediction"]
+        used = result["trace"][-1]["predictions"][arm]
+        assert used["prediction"] == a.digest(prediction)
+        assert used["quote"] == prediction["card"]["body"]["inputs"]["quote"]
+        assert used["cost_quote"] == prediction["card"]["body"]["total_cost_quote"]
+        assert used["gross"] == change[arm + "_gross"]
+        assert used["standard_error"] == pair["estimates"][i]["standard_error"]
+        for field, value in (
+            ("choice", "NEITHER"),
+            ("expected_net_quote", 0.0),
+            ("standard_error", None),
+            ("gross", 0.0),
+            ("control_net_quote", False),
+        ):
+            with pytest.raises(ValueError, match="CONSUMER"):
+                comparison._verify_prediction(
+                    dict(prediction, **{field: value}),
+                    models[i],
+                    note["session"],
+                    tape[result["index"]],
+                )
         assert prediction["model"] == pair["versions"][i]
         assert prediction["gross"] == pair["estimates"][i]["gross"]
         assert prediction["session"] == profile["session_id"]

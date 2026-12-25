@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 from scripts.ops import offline_flat_paper_v1 as paper, offline_paper_study_v1 as study
 from scripts.ops.offline_flat_originals_v1 import checked, digest, require, retain, workspace
 from src.experiments import flat_entry_study_v1 as flat
+from src.ops.exit_policy_producer_binding_v1.models_v1 import canonical_digest_v1
 from src.experiments.slot_entry_economics_v1 import compare_entry_card_v1
 from trading.master_v2.survival_numeric_admission_v1 import compute_net_expected_edge
 
@@ -17,6 +18,7 @@ def _prefix(root, plan, index, parent, release):
     """Cold read from an independently pinned predecessor, never from 'latest'."""
     folder = root / "feedback"
     chain = []
+    forecasts = []
     for name in reversed(plan["development"][:index]):
         require(study.is_digest_v1(parent), "PARENT")
         step = checked(folder / (name + ".step"), parent)
@@ -62,24 +64,82 @@ def _prefix(root, plan, index, parent, release):
             and forecast["decision"] == link["decision"]
             and forecast["session"] == name
             and forecast["plan"] == step["plan"]
-            and forecast["reviewed"] == first["reviewed"],
+            and forecast["reviewed"] == first["reviewed"]
+            and forecast["action"] == "OBSERVE"
+            and forecast["authority"] == "NONE",
             "FORECAST",
         )
         parent = step["parent"]
         chain.append(step)
+        forecasts.append((first, forecast))
     require(parent is None, "PARENT")
     chain.reverse()
     study._check_development(root, {"history": [s["link"] for s in chain]}, release.keys)
     rows = [s["link"]["row"] for s in chain]
     models = []
-    for size in range(2, index + 1):
-        version = chain[size - 1]["model"]
+    prior = plan["target"]["registered"]
+    for size, (first, forecast) in enumerate(reversed(forecasts), 1):
+        step = chain[size - 1]
+        require(forecast["prior_end"] == prior < first["event"], "FORECAST")
+        check_forecast(plan, first, models[-2:], forecast["predictions"])
+        prior = step["end"]
+        version = step["model"]
+        if size == 1:
+            require(version is None, "MODEL")
+            continue
         require(study.is_digest_v1(version), "MODEL")
         model = flat.load(folder / (version + ".model"), version)
-        require(model["plan"] == plan["target"] and model["rows"] == rows[:size], "MODEL")
+        study.originals.verify_estimates(plan["target"], rows[:size], model)
         models.append(model)
     # All committed generations must still exist. Only the last two are compared.
     return rows, models[-2:], chain[-1]["end"] if chain else plan["target"]["registered"]
+
+
+def check_forecast(plan, first, models, predictions):
+    """Only versions available before this observation may explain its forecast."""
+    require(type(predictions) is list and len(predictions) == len(models), "FORECAST")
+    if not models:
+        return
+    target = plan["target"]
+    card = predictions[0]["card"]
+    report = card["body"]
+    inputs = report["inputs"]
+    require(
+        card["sha256"] == canonical_digest_v1(report)
+        and inputs["mode"] == "PAPER"
+        and inputs["sources"] == first["sources"]
+        and inputs["mark"] == first["mark"]
+        and inputs["deadline"] == first["deadline"]
+        and report["review"]["lane_id"] == first["lane"]
+        and report["review"]["instrument_id"] == first["instrument"]
+        and report["review"]["venue_native_id"] == first["native"]
+        and report["event"] == first["event"]
+        and report["book_event"] == first["book"]
+        and report["decision_unix"] == first["reviewed"]
+        and report["side"] == target["side"]
+        and report["horizon_minutes"] == target["minutes"],
+        "FORECAST_CARD",
+    )
+    for model, prediction in zip(models, predictions, strict=True):
+        estimate = model["versions"][-1]
+        net = compute_net_expected_edge(
+            expected_gross_edge=estimate["gross"],
+            expected_roundtrip_cost=report["roundtrip_fraction"],
+        )
+        require(
+            net is not None
+            and estimate["known"] < first["event"]
+            and study.is_digest_v1(prediction["card_version"])
+            and prediction["card_version"] == predictions[0]["card_version"]
+            and prediction["card"] == card
+            and prediction["model"] == model["version"]
+            and type(prediction["gross"]) is float
+            and prediction["gross"] == estimate["gross"]
+            and type(prediction["net_fraction"]) is float
+            and prediction["net_fraction"] == net
+            and prediction["above_cost"] is (net > 0),
+            "FORECAST_VALUE",
+        )
 
 
 def _forecast(plan, name, first, models):
@@ -209,6 +269,8 @@ def advance(root, plan_key, name, release, packets, *, parent):
             prior < first.market.market_event_unix and first.booked < plan["target"]["holdout"],
             "SPLIT",
         )
+        predictions = _forecast(plan, name, first, models)
+        check_forecast(plan, first.evidence(), models, predictions)
         forecast_pin = retain(
             forecast_path,
             dict(
@@ -219,7 +281,7 @@ def advance(root, plan_key, name, release, packets, *, parent):
                 prior_end=prior,
                 reviewed=first.reviewed,
                 action="OBSERVE",
-                predictions=_forecast(plan, name, first, models),
+                predictions=predictions,
                 authority="NONE",
             ),
         )
@@ -241,10 +303,9 @@ def advance(root, plan_key, name, release, packets, *, parent):
     version = None
     if len(rows) >= 2:
         model = flat.fit(plan["target"], rows)
-        version = model["version"]
         if models:
             require(model["versions"][-1]["parent"] == models[-1]["version"], "PARENT")
-        flat.save(folder / (version + ".model"), model)
+        version = study.originals.save_estimate(folder, plan["target"], rows, model)
     return retain(
         folder / (name + ".step"),
         dict(

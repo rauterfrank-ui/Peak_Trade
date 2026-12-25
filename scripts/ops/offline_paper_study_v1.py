@@ -461,10 +461,27 @@ def _check_development(root, proof, keys):
         _signed(keys, end["signatures"], ("producer", "reviewer"), end["body"])
         require(end["body"]["order"] == item["order"], "TRAINING_SOURCE")
         points, _ = _points(path, end["body"])
+        o = order["order"]
+        name = o["session"]
+        require(item["session"] == name and points[0]["lane"] == o["lane"], "TRAINING_SOURCE")
+        plan = checked(root / "plan.json", o["plan"])
+        receipt, _ = originals.observation_from_points(plan, name, points)
         require(
-            digest([item["session"], points]) == item["source"] and decision["point"] == points[0],
+            item["source"] == receipt["source"]
+            and digest(decision)
+            == digest(
+                dict(
+                    order=item["order"],
+                    session=name,
+                    point=points[0],
+                    action="OBSERVE",
+                    authority="NONE",
+                )
+            )
+            and digest(item["row"]) == digest(receipt["row"]),
             "TRAINING_SOURCE",
         )
+        checked(root / (name + ".observation"), digest(receipt))
 
 
 def develop(root, plan_key, batches):

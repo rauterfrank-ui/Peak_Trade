@@ -125,6 +125,14 @@ def coverage(start, mono, end, end_mono, times, *, hard, duration, gap, allow_ta
     return dict(elapsed=elapsed, covered=covered, authority="NONE")
 
 
+def starts_measurement(result, *, observing):
+    """Observation starts on the first readback. A model needs an entry review."""
+    return observing or (
+        result["status"] in ("FIRST_FILL_BOOKED", "EVALUATED", "ENTRY_DECIDED")
+        and bool(result.get("entry_review"))
+    )
+
+
 def paper_coverage(order, window, first, start, end, end_mono, bookings):
     """One clock contract for the host, independent audit and signed replay."""
     from math import isfinite
@@ -134,7 +142,20 @@ def paper_coverage(order, window, first, start, end, end_mono, bookings):
         and all(a < b for a, b in zip(bookings, bookings[1:])),
         "BOOKINGS",
     )
-    hard = min(window["started_at"] + window["duration_seconds"], first + 7200, order["expires"])
+    from scripts.ops.scheduled_test_slots_v1.journal import DURATION
+
+    opened, limit = window["started_at"], window["duration_seconds"]
+    require(
+        all(
+            type(t) in (float, int) and isfinite(t)
+            for t in (opened, limit, first, order["expires"], start["wall"])
+        )
+        and 0 < limit <= DURATION
+        and bookings
+        and opened <= first <= bookings[0] <= start["wall"],
+        "WINDOW",
+    )
+    hard = min(opened + limit, first + DURATION, order["expires"])
     return coverage(
         start["wall"],
         start["mono"],

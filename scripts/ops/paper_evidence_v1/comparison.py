@@ -7,6 +7,7 @@ signed inputs. Neither is a realized account return.
 
 from copy import deepcopy
 from decimal import Decimal
+from math import isfinite
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -22,6 +23,7 @@ from scripts.ops.offline_flat_originals_v1 import (
 )
 from src.experiments.flat_entry_study_v1 import settle
 from src.ops.instrument_card_stream_v1 import paper_budget_source_v1
+from src.ops.exit_policy_producer_binding_v1.models_v1 import canonical_digest_v1
 from src.ops.master_v2_card_precheck_v1 import EntryCardV1, review_entry_cards_v1
 from src.ops.ranked_slot_run_source_v1 import (
     read_ranked_paper_slot_v1,
@@ -61,6 +63,60 @@ def _inputs(note, profile_key, samples):
     )
 
 
+def _model_change(before, after):
+    """Report the last contribution separately from any downstream decision."""
+    old, new = before["versions"][-1], after["versions"][-1]
+    require(new["parent"] == before["version"] and new["count"] == old["count"] + 1, "PARENT")
+    return dict(
+        session=after["rows"][-1]["session"],
+        receipt=new["receipt"],
+        known=new["known"],
+        before_count=old["count"],
+        after_count=new["count"],
+        before_gross=old["gross"],
+        after_gross=new["gross"],
+        gross_delta=new["gross"] - old["gross"],
+        gross_changed=new["gross"] != old["gross"],
+    )
+
+
+def _verify_prediction(prediction, model, name, sample):
+    """Check the estimate and the consumer's quote-valued cost comparison."""
+    require(model is not None, "CONSUMER")
+    estimate = model["versions"][-1]
+    card = prediction["card"]
+    report = card["body"]
+    require(
+        prediction["model"] == model["version"]
+        and prediction["plan"] == model["plan"]
+        and type(prediction["gross"]) is float
+        and prediction["gross"] == estimate["gross"]
+        and type(prediction["standard_error"]) is float
+        and prediction["standard_error"] == estimate["standard_error"]
+        and prediction["session"] == name
+        and prediction["authority"] == "NONE"
+        and card["sha256"] == canonical_digest_v1(report)
+        and report["inputs"]["mode"] == "PAPER"
+        and report["inputs"]["sources"] == sample.market.source_hashes
+        and report["side"] == model["plan"]["side"]
+        and report["horizon_minutes"] == model["plan"]["minutes"]
+        and report["decision_unix"] == sample.reviewed
+        and report["book_event"] == sample.market.book_event_unix
+        and report["event"] == sample.market.market_event_unix,
+        "CONSUMER",
+    )
+    net = estimate["gross"] * float(report["notional_quote"]) - float(report["total_cost_quote"])
+    require(
+        isfinite(net)
+        and type(prediction["expected_net_quote"]) is float
+        and prediction["expected_net_quote"] == net
+        and type(prediction["control_net_quote"]) is int
+        and prediction["control_net_quote"] == 0
+        and prediction["choice"] == ("ENTER" if net > 0 else "WAIT"),
+        "CONSUMER_NET",
+    )
+
+
 def _step(arm, sample, model):
     row = cycle._enter(arm.session, arm.cards, sample, model, Decimal(arm.plan["limit"]), True)
     require(row.get("orders_sent", 0) == row.get("permits_created", 0) == 0, "SIDE_EFFECT")
@@ -70,15 +126,8 @@ def _step(arm, sample, model):
         account=arm.session.accounting.to_durable_dict(),
     )
     prediction = study._prediction(event)
-    if prediction:
-        require(
-            model is not None
-            and prediction["model"] == model["version"]
-            and prediction["gross"] == model["versions"][-1]["gross"]
-            and prediction["session"] == arm.name
-            and prediction["card"]["body"]["inputs"]["mode"] == "PAPER",
-            "CONSUMER",
-        )
+    if prediction is not None:
+        _verify_prediction(prediction, model, arm.name, sample)
     if row.get("fill"):
         require(
             prediction
@@ -211,7 +260,18 @@ def _replay(output, note, profile, samples, anchors, signatures, evidence_signat
                     common_input=digest(shared) if shared else None,
                     actions={key: study._action(rows[-1]) for key, rows in runs.items()},
                     predictions={
-                        key: {k: p[k] for k in ("model", "gross", "expected_net_quote", "choice")}
+                        key: dict(
+                            model=p["model"],
+                            gross=p["gross"],
+                            standard_error=p["standard_error"],
+                            expected_net_quote=p["expected_net_quote"],
+                            choice=p["choice"],
+                            cost_quote=p["card"]["body"]["total_cost_quote"],
+                            notional_quote=p["card"]["body"]["notional_quote"],
+                            quote=plan["quote"],
+                            control_net_quote=p["control_net_quote"],
+                            prediction=digest(p),
+                        )
                         for key, rows in runs.items()
                         if (p := study._prediction(rows[-1]))
                     },
@@ -238,6 +298,7 @@ def _replay(output, note, profile, samples, anchors, signatures, evidence_signat
         point=digest(sample.evidence()),
         reviewed=sample.reviewed,
         versions=[before["version"], after["version"]],
+        model_change=_model_change(before, after),
         contrast=contrast,
         arms={
             key: dict(

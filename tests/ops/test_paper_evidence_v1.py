@@ -196,8 +196,18 @@ def test_revoked_scope():
         capture.check()
 
 
-@pytest.mark.parametrize("lane,tail", [(2, False), (2, True), (5, True)])
-def test_cold_host_certificate(tmp_path, monkeypatch, lane, tail):
+@pytest.mark.parametrize(
+    "lane,tail,shift",
+    [
+        (2, False, None),
+        (2, True, None),
+        (5, True, None),
+        (2, True, "pin"),
+        (5, True, "pin"),
+        (5, True, "wall"),
+    ],
+)
+def test_cold_host_certificate(tmp_path, monkeypatch, lane, tail, shift):
     from nacl.signing import SigningKey
     from src.ops.filegate_recovery_authority_v1 import _signed
     from scripts.ops.paper_evidence_v1 import audit
@@ -303,6 +313,45 @@ def test_cold_host_certificate(tmp_path, monkeypatch, lane, tail):
     body = s.checked(stream.directory / "closure-request.json", request)
     assert body["audit"]["covered"]
     kwargs = dict(signatures=sign(body), end_signatures=sign(body["completion"]), account_root=root)
+    if shift:
+        from scripts.ops.paper_evidence_v1 import replay
+
+        # A later anchor with fresh signatures and enough apparent coverage.
+        start = dict(
+            wall=second.sample.booked, mono=132.0, result=body["results"][int(shift == "pin")]
+        )
+        completion = dict(body["completion"], at=start["wall"] + 64)
+        coverage = series.paper_coverage(
+            order,
+            body["window"],
+            first.received,
+            start,
+            completion["at"],
+            196.0,
+            [r.booked for r in samples],
+        )
+        assert coverage["covered"]
+        body = dict(body, start=start, completion=completion, end_mono=196.0, audit=coverage)
+        for name in ("write-start.json", "closure-request.json"):
+            (stream.directory / name).unlink()
+        retain(stream.directory / "write-start.json", start)
+        request = retain(stream.directory / "closure-request.json", body)
+        signatures = dict(signatures=sign(body), end_signatures=sign(completion))
+        with pytest.raises(ValueError, match="START_RESULT"):
+            audit.certify(tmp_path, grant, request, account_root=root, **signatures)
+        assert not (stream.directory / "host.json").exists()
+        retain(
+            stream.directory / "host.json",
+            dict(
+                order=s.digest(order),
+                request=request,
+                points=s.digest([r.evidence() for r in samples]),
+                **signatures,
+            ),
+        )
+        with pytest.raises(ValueError, match="START_RESULT"):
+            replay.window(stream.directory, grant)
+        return
     pin = audit.certify(tmp_path, grant, request, **kwargs)
     report = s.checked(stream.directory / "host.json", pin)
     from scripts.ops.paper_evidence_v1 import replay
