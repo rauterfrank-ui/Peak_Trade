@@ -2917,6 +2917,16 @@
       "sha256": "278eaa780bee67891b82fbc8b8c94c62cc647088d39abe64b097a3ec5fac97e3"
     },
     {
+      "path": "scripts/ops/offline_flat_originals_v1.py",
+      "before_sha256": null,
+      "sha256": "19280f484dad0de336ec1a9e70d2729116e2bf5aea455348b49afde27ef05649"
+    },
+    {
+      "path": "scripts/ops/offline_flat_paper_v1.py",
+      "before_sha256": null,
+      "sha256": "0d2517f777b3d022fbdf1acf05333f2fb451776b857a16fc23bc91573225728b"
+    },
+    {
       "path": "scripts/ops/offline_learning_returns_v1.py",
       "before_sha256": null,
       "sha256": "63a92c5ec73583af9df11b8657f5cd1da50bdd0a9aba03aa6dd831361a065084"
@@ -10440,6 +10450,11 @@
       "path": "tests/ops/test_offline_first_entry_start_v2.py",
       "before_sha256": null,
       "sha256": "862aca6285b1128d479bfbab25b45dab650850a7e59738f41031ceff45c1507f"
+    },
+    {
+      "path": "tests/ops/test_offline_flat_paper_v1.py",
+      "before_sha256": null,
+      "sha256": "9f9e8751949c7efbe7a6723676839a0813375570a48a196a9adb1d06055e1a50"
     },
     {
       "path": "tests/ops/test_offline_instrument_candidate_cards_v1.py",
