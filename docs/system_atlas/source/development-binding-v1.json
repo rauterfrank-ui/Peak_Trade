@@ -1979,7 +1979,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "420763a3f2b7e9316f5c20934ab6ea79d1e0e5fdc9a889945a8138dccdc572a7"
+      "sha256": "4eb9a0cffd7c388e18e45dbd2c06db79d0670d9b606939d52d254ab3809042c9"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2944,7 +2944,12 @@
     {
       "path": "scripts/ops/offline_paper_cycle_v1.py",
       "before_sha256": null,
-      "sha256": "3f2fc47b845b11286233713d08ec2de1b982faa1a0dc31caebfaefdabefea822"
+      "sha256": "09bebad5cb9a573489e698d00505e38ca401ade7ea091583906b07a3c28b9ff7"
+    },
+    {
+      "path": "scripts/ops/offline_paper_study_v1.py",
+      "before_sha256": null,
+      "sha256": "81f8ccf152dee99fd995f36c3867785c87bc8d272e8c2de2c3887f264a87ac75"
     },
     {
       "path": "scripts/ops/offline_rejection_diagnosis_v1.py",
@@ -3594,7 +3599,7 @@
     {
       "path": "scripts/ops/run_zkp_lane1_paper_v1.py",
       "before_sha256": null,
-      "sha256": "a6300e630aa90b061d279630f7f0c8de7bdb43e8cf89bf4e6680452039dff9dd"
+      "sha256": "2f961eb3acf7aa8efcd1b060ff548219e8ba523ec15c677ef2563cc699504068"
     },
     {
       "path": "scripts/ops/scheduled_double_play_source_v1.py",
@@ -10490,6 +10495,11 @@
       "path": "tests/ops/test_offline_paper_cycle_v1.py",
       "before_sha256": null,
       "sha256": "c973fd35b1c96bd3587467c2737bd13d9952c5b39de441f937b35f6ea6f77e52"
+    },
+    {
+      "path": "tests/ops/test_offline_paper_study_v1.py",
+      "before_sha256": null,
+      "sha256": "fef3868927f36322c78450c9ddc578177e8cc37be9d28d89caf666ccd6698d47"
     },
     {
       "path": "tests/ops/test_offline_public_feed_account_reconciliation_v1.py",

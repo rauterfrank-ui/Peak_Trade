@@ -2370,7 +2370,7 @@
         "scripts/ops/run_offline_ddo_learning_follow_up_v1.py": "296b2df3639a62ec4c5c03aa575afa817fd553362e96eb1ac40eaa395a49509a",
         "scripts/ops/run_recurrent_offline_research_v1.py": "96918ca6e4781bded86aa4fd20d8e88c4370668aebaefa78273c0f9add8b6ea2",
         "scripts/ops/run_scheduled_offline_research_v1.py": "b0958f02374be89d76a94cfbd55a3c8b1c5a20a6ee22dff14f94814adb7ed424",
-        "scripts/ops/run_zkp_lane1_paper_v1.py": "a6300e630aa90b061d279630f7f0c8de7bdb43e8cf89bf4e6680452039dff9dd",
+        "scripts/ops/run_zkp_lane1_paper_v1.py": "2f961eb3acf7aa8efcd1b060ff548219e8ba523ec15c677ef2563cc699504068",
         "scripts/ops/scheduled_research_market_data_v1.py": "fa0259bb71aa54c082ae3bf830fe8a53b8164690a65e07a233abe4a3c2ab39a8",
         "scripts/ops/scheduled_test_slots_v1/slot2_window.py": "6d208b0c36f785c4cbeba038d418cf7773f75d9d0c242b808327b7729889467b",
         "scripts/ops/scheduled_test_slots_v1/slot5_window.py": "efec9edeefb3725f0eb580bdac1abda18fd1663c8c3f286d7702a9f780e5f9a6",
