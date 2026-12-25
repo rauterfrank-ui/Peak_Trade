@@ -2949,7 +2949,7 @@
     {
       "path": "scripts/ops/offline_paper_study_v1.py",
       "before_sha256": null,
-      "sha256": "81f8ccf152dee99fd995f36c3867785c87bc8d272e8c2de2c3887f264a87ac75"
+      "sha256": "06e32f79c1e4b0fed771a66484a6d589aebefa09258d656209729ba2977a073d"
     },
     {
       "path": "scripts/ops/offline_rejection_diagnosis_v1.py",
@@ -10499,7 +10499,7 @@
     {
       "path": "tests/ops/test_offline_paper_study_v1.py",
       "before_sha256": null,
-      "sha256": "fef3868927f36322c78450c9ddc578177e8cc37be9d28d89caf666ccd6698d47"
+      "sha256": "b1c3b03895103cc7273dd68524d8eb7cd38646b813791a6b1fbb57b82b974832"
     },
     {
       "path": "tests/ops/test_offline_public_feed_account_reconciliation_v1.py",

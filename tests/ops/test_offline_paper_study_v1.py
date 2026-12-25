@@ -238,16 +238,23 @@ def test_rejected_then_missing_end_and_recovery(tmp_path):
     assert ref == run(feed(g, rows))
 
 
-def test_closed_cycle_and_rejected_packet(tmp_path):
-    k, dev, series, record, grant, feed, batches = setup(tmp_path)
+@pytest.mark.parametrize(
+    "lane,lots,mark,net",
+    [
+        (2, 40, ".03407", "-0.0739417000"),
+        (5, 6, ".20675", "-0.0346135000000000000000000040"),
+    ],
+)
+def test_closed_cycle_and_rejected_packet(tmp_path, lane, lots, mark, net):
+    k, dev, series, record, grant, feed, batches = setup(tmp_path, lane)
     lineage = s.develop(tmp_path, k, batches)
-    g = grant("a", s.digest(lineage), duration=67, gap=60, close_lots=40)
-    rows = series(112) + [record(i, D(".03407"), 200) for i in [116, 117, 145]]
+    g = grant("a", s.digest(lineage), duration=67, gap=60, close_lots=lots)
+    rows = series(112) + [record(i, D(mark), 200) for i in [116, 117, 145]]
     ref = drive_paper_study_v1(
         tmp_path, k, dev, "a", feed(g, rows), release=g, assignments=[], arm="before"
     )
     events, c, stats = s._read_arm(tmp_path, ref, "before", g.order, lineage["versions"][0])
-    assert c["covered"] and stats["net"] is not None and stats["statuses"]["CLOSED"] == 1
+    assert c["covered"] and D(stats["net"]) == D(net) and stats["statuses"]["CLOSED"] == 1
     assert len(events[-1]["account"]["fill_order"]) == 3
     other = grant("b", s.digest(lineage))
     stream = s.Stream(

@@ -12,6 +12,7 @@ from scripts.ops import offline_flat_originals_v1 as originals
 from scripts.ops.offline_flat_originals_v1 import checked, digest, require, retain, tape_key
 from src.ops.filegate_recovery_authority_v1 import _verify, is_digest_v1
 from src.ops.instrument_card_stream_v1 import plain
+from scripts.ops.offline_flat_paper_v1 import accounting_decimal_context_v1
 
 ROLES = ("mandate", "producer", "reviewer")
 ARMS = ("wait", "before", "after")
@@ -526,6 +527,7 @@ def drive(root, plan_key, development, name, packets, *, release, assignments, a
     return dict(result=key, folder=stream.folder.name, order=stream.identity, arm=arm)
 
 
+@accounting_decimal_context_v1()
 def _account(events):
     from scripts.ops.offline_flat_paper_v1 import Account
 
@@ -536,7 +538,10 @@ def _account(events):
         equity = account.portfolio_state().equity
         peak = max(account.initial_equity if peak is None else peak, equity)
         drawdown = max(drawdown, peak - equity)
-    return equity - account.initial_equity, drawdown
+    # Subtracting initial capital from rounded portfolio equity loses small
+    # settlement fractions. Reconcile booked components at owner precision.
+    net = account.realized_pnl + account.funding_pnl - account.cumulative_fees
+    return net, drawdown
 
 
 def _action(row):
@@ -717,6 +722,7 @@ def _points(path, body):
     return points[::-1], packet["received"]
 
 
+@accounting_decimal_context_v1()
 def compare(root, plan_key, development, releases, results):
     """Compare actual E4 accounts. Reference and replication are separate calendars."""
     originals.workspace(root)
