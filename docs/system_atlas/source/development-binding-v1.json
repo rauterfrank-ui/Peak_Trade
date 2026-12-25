@@ -2054,7 +2054,7 @@
     {
       "path": "docs/ops/specs/PR_7437_SOURCE_TRANSITION_V1.json",
       "before_sha256": null,
-      "sha256": "4d461613eac6b6517e84b5120cf0401b82d72f469a26d88758470cd9a615d31d"
+      "sha256": "cd197ddc421f50a08b4f4924130a02b618d36842010c66ddf27e33ac8ff213b2"
     },
     {
       "path": "docs/ops/specs/REALITY_GAP_I23_V1.md",
