@@ -9124,7 +9124,7 @@
     {
       "path": "tests/ops/paper_launchd_probe_v1.py",
       "before_sha256": null,
-      "sha256": "7bc01416b78afbd34b1b504904b510e677ff4a5abc6bf0e2fa40350b6dc6d91f"
+      "sha256": "04f75bbf9958ad61d3fd9c901fcf3e228a34673ce79eedc8bd9c51450e0416ad"
     },
     {
       "path": "tests/ops/slot1_capital_checks.py",

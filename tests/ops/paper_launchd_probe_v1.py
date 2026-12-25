@@ -170,9 +170,11 @@ def _worker(root, pin, generation):
             mp.setattr(
                 timer,
                 "time",
-                lambda: 3
-                if index == 1 and not (base / "due").exists()
-                else record["trust"]["review_at"],
+                lambda: (
+                    3
+                    if index == 1 and not (base / "due").exists()
+                    else record["trust"]["review_at"]
+                ),
             )
 
             def interrupt(point):
