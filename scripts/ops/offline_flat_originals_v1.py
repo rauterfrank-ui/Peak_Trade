@@ -340,6 +340,59 @@ def observe(root, plan_key, name, samples, *, trusted):
     return receipt
 
 
+def verify_estimates(target, rows, model):
+    """Check the persisted Flat series without calling the fitting routine."""
+    from fractions import Fraction
+    from math import sqrt
+    from statistics import stdev
+
+    require(target["side"] in ("BUY", "SELL") and len(rows) >= 2, "ESTIMATE")
+    parent = digest(target)
+    total = Fraction()
+    values = []
+    steps = []
+    sessions = set()
+    for count, row in enumerate(rows, 1):
+        require(row["session"] not in sessions and row["plan"] == digest(target), "ESTIMATE")
+        sessions.add(row["session"])
+        first, last = row["first"], row["last"]
+        require(
+            all(type(x) in (float, int) and isfinite(x) and x > 0 for x in (first, last)),
+            "ESTIMATE",
+        )
+        change = (last - first) if target["side"] == "BUY" else (first - last)
+        value = change / first
+        require(isfinite(value), "ESTIMATE")
+        values.append(value)
+        # Match the owner's binary price returns. Sum them exactly, then
+        # round the sum once before dividing by the observation count.
+        total += Fraction.from_float(value)
+        step = dict(
+            parent=parent,
+            receipt=digest(row),
+            known=row["known"],
+            count=count,
+            gross=float(total) / count,
+            standard_error=stdev(values) / sqrt(count) if count > 1 else None,
+        )
+        steps.append(step)
+        parent = digest(step)
+    expected = dict(
+        plan=target, rows=rows, versions=steps, version=parent, sessions=sorted(sessions)
+    )
+    require(digest(model) == digest(expected), "ESTIMATE")
+
+
+def save_estimate(root, target, rows, model):
+    """Require the same independently checked model on disk before publishing its pin."""
+    verify_estimates(target, rows, model)
+    version = model["version"]
+    expected = digest(model)
+    stored = study.save(root / (version + ".model"), model)
+    require(digest(stored) == expected, "ESTIMATE_READBACK")
+    return version
+
+
 def develop(root, plan_key, sessions, *, anchors):
     """Reconstruct every admitted point from original receipts, even on a cold read."""
     workspace(root)
@@ -358,8 +411,7 @@ def develop(root, plan_key, sessions, *, anchors):
     versions = []
     for size in (len(rows) - 1, len(rows)):
         model = study.fit(plan["target"], rows[:size])
-        study.save(root / (model["version"] + ".model"), model)
-        versions.append(model["version"])
+        versions.append(save_estimate(root, plan["target"], rows[:size], model))
     return retain(
         root / "development.json",
         dict(plan=plan_key, originals=anchors, versions=versions, authority="NONE"),
@@ -394,4 +446,6 @@ def models(root, plan_key, development):
         if expected["row"] is not None:
             rows.append(expected["row"])
     require(a["plan"] == b["plan"] == plan["target"] and digest(rows) == digest(b["rows"]), "MODEL")
+    verify_estimates(plan["target"], rows[:-1], a)
+    verify_estimates(plan["target"], rows, b)
     return a, b

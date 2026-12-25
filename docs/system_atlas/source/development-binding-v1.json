@@ -2919,7 +2919,7 @@
     {
       "path": "scripts/ops/offline_flat_originals_v1.py",
       "before_sha256": null,
-      "sha256": "81e088865da35e804275841e815a3f32061b6c6756f7340dbe73c60b52adda2d"
+      "sha256": "f2fc82ea34959f713cf8f73563ff638f57f1394f18ad028a46619e36c157c607"
     },
     {
       "path": "scripts/ops/offline_flat_paper_v1.py",
@@ -3034,7 +3034,7 @@
     {
       "path": "scripts/ops/paper_evidence_v1/comparison.py",
       "before_sha256": null,
-      "sha256": "b4b7c603b3e7aa9c808b3bb3b12ba3809a31fb4fb67d2dad35f513b01a785e2a"
+      "sha256": "98e525f619c70e3df8d68a46e57e00aa02ebb8fcc867e387393c3938c25062d4"
     },
     {
       "path": "scripts/ops/paper_evidence_v1/entry.py",
@@ -3044,7 +3044,7 @@
     {
       "path": "scripts/ops/paper_evidence_v1/feedback.py",
       "before_sha256": null,
-      "sha256": "288eb44905fd7dd7c30b7822fc010e6d08266b9673f623eb483079934ceba59c"
+      "sha256": "325ef55b6a5b92a138ecb5da1e64d5a577ff1dc8f4a4f0ce2f82ae8cd55f6a23"
     },
     {
       "path": "scripts/ops/paper_evidence_v1/handover.py",
@@ -10729,12 +10729,17 @@
     {
       "path": "tests/ops/test_paper_comparison_v1.py",
       "before_sha256": null,
-      "sha256": "c1baa4492f21832ab9ad1efbceee8c29f4ade85a272f005c7d382a61693059b1"
+      "sha256": "1eec5cdb818595cffec48904b80330df7e1f8c7dbd9ce820b6ad310ecb29604a"
     },
     {
       "path": "tests/ops/test_paper_delivery_v1.py",
       "before_sha256": null,
       "sha256": "8508d009735ddf1000fddd34f4808691eae3376b508b7ca65362e4c5feee9f62"
+    },
+    {
+      "path": "tests/ops/test_paper_estimates_v1.py",
+      "before_sha256": null,
+      "sha256": "1f55646db2105fb2aecd962aa0467ff6f7287a46c516aeb439bdb12820c5201a"
     },
     {
       "path": "tests/ops/test_paper_evidence_ranked_v1.py",
