@@ -3089,7 +3089,7 @@
     {
       "path": "scripts/ops/paper_evidence_v1/service.py",
       "before_sha256": null,
-      "sha256": "6948ccc6c0a4e9a0322574723aa9c34b4c46d1ef8e7be63aa271318d679ae02c"
+      "sha256": "3d3f253cba3cafdc9b235c880cebc7f8b53f1bbac8e77592e99b5665104283f3"
     },
     {
       "path": "scripts/ops/paper_evidence_v1/supervisor.py",
@@ -10754,7 +10754,7 @@
     {
       "path": "tests/ops/test_paper_service_v1.py",
       "before_sha256": null,
-      "sha256": "6dea541680a59eb56fd283b02233eccb09a4b42d50e75885f9db88cd65799ca0"
+      "sha256": "7e8f156b38a9460ca2d49742049cac0792ba23343b2dda5bbc3fac297c800026"
     },
     {
       "path": "tests/ops/test_paper_shadow_mark_clock_offline_v1.py",

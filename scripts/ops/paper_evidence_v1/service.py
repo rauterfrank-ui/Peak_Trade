@@ -276,19 +276,17 @@ def run(root, pin, generation, abort, *, resume_only=False):
     result = root / "service-result.json"
     blocked = root / "recovery-blocked.json"
     identified = _identified(root, pin, claim)
-    current = False
-    if resume_only or not identified or os.path.lexists(blocked):
-        current = _current(root, pin, generation)
-    if not current and os.path.lexists(blocked):
+    quarantined = os.path.lexists(blocked)
+    guarded = resume_only or not identified or quarantined
+    current = guarded and _current(root, pin, generation)
+    recovery = identified or current or quarantined
+    if resume_only and not recovery:
         return "MANUAL_REVIEW"
-    if resume_only and not current and not identified:
-        return "MANUAL_REVIEW"
-    recovery = identified or current
 
     def bound(key, action):
         require(key == generation, "GENERATION")
-        if resume_only and action in (_pause, _halt):
-            # With no current markers the login job may only verify idle
+        if guarded and recovery and action in (_pause, _halt):
+            # With no current markers a stale job may only verify idle
             # controls and finish an interrupted archive or review.
             if not current or not _current(root, pin, generation):
                 m.stopped()
@@ -312,14 +310,20 @@ def run(root, pin, generation, abort, *, resume_only=False):
     if recovery:
         # A known process restart stops even when the schedule is unreadable.
         stop()
-        if not identified or os.path.lexists(blocked):
+        if not identified or quarantined:
             # The active markers justify a stop, never a reconstructed claim.
             retain(blocked, dict(claim, status="MANUAL_REVIEW"))
-            return "MANUAL_REVIEW"
-        checked(path, digest(claim))
+        else:
+            checked(path, digest(claim))
     record = timer._schedule(root, pin)
     trust = record["trust"]
     require(digest(trust) == generation and Path(trust["checkout"]) == Path.cwd(), "GENERATION")
+    if recovery and (not identified or quarantined):
+        # Seal and archive only the pinned generation. A crash between marker
+        # removals must resume this same branch without entering the review.
+        h.archive(trust, confirmation=generation)
+        m.stopped()
+        return "MANUAL_REVIEW"
     if recovery and os.path.lexists(result):
         # Even a terminal record cannot replace the actual stop and readback.
         m.stopped()

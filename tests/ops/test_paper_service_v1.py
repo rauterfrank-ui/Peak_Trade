@@ -264,16 +264,40 @@ def test_loss_of_both_records_stops_without_new_claim(job, monkeypatch, restart,
     monkeypatch.setattr(timer, "_lease", pytest.fail)
     monkeypatch.setattr(svc, "_review", pytest.fail)
     assert restart(p) == "MANUAL_REVIEW"
-    svc.m.quiescent()
+    finished(p)
     assert len(p.launch.actions) == 12
     assert svc.study.read_v1(p.root / "recovery-blocked.json") == dict(
         svc._claim(p.schedule, p.gen), status="MANUAL_REVIEW"
     )
-    for name, value in h.markers(p.trust).items():
-        assert (ctl.directory / name).read_bytes() == value
     assert not (p.root / "service-result.json").exists()
     assert not (p.folder / "review-started").exists()
     assert restart(p) == "MANUAL_REVIEW"
+    assert len(p.launch.actions) == 12
+
+
+@pytest.mark.parametrize("cut", [1, 2])
+def test_interrupted_quarantine_resumes_archive_only(job, monkeypatch, cut):
+    p = job
+    activate_double(p)
+    login(p)
+    sync = h.ins._sync
+    seen = []
+
+    def interrupt(folder):
+        sync(folder)
+        if folder == ctl.directory:
+            seen.append(folder)
+            if len(seen) == cut:
+                raise OSError("INTERRUPTED")
+
+    monkeypatch.setattr(svc, "_review", pytest.fail)
+    monkeypatch.setattr(h.ins, "_sync", interrupt)
+    with pytest.raises(OSError, match="INTERRUPTED"):
+        resume(p)
+    svc.m.quiescent()
+    assert not (p.folder / "shutdown.json").exists()
+    assert resume(p) == "MANUAL_REVIEW"
+    finished(p)
 
 
 @pytest.mark.parametrize("interrupted", [False, True])
