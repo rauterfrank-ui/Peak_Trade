@@ -30,6 +30,7 @@ def journal():
 def acceptance(directory, confirmation, controller, journal_pin):
     """Cold readback in the target checkout, before making a preview."""
     workspace(directory)
+    m.require_no_rollback(directory)
     m.stopped()
     manifest = checked(directory / "complete.json", confirmation)
     previous = ins._read(directory / "backup")
@@ -48,6 +49,7 @@ def acceptance(directory, confirmation, controller, journal_pin):
     receiver = ctl.sha(new["receiver_host.py"])
     check_installation(ctl.receiver / "receiver_host.py", Path.cwd(), rev, receiver)
     m.stopped()
+    m.require_no_rollback(directory)
     return dict(
         revision=rev,
         receiver_sha256=receiver,
@@ -306,10 +308,19 @@ def deadline(trust, *, confirmation, now, stop, review, aborted=False):
     m.stopped()
     if now < trust["review_at"]:
         return "STOPPED"
+    # Keep a second pre-call witness outside the series. A missing result
+    # never proves that an interrupted review had no effect.
+    supervisor = Path(trust["supervisor"])
+    workspace(supervisor)
+    intent = supervisor / "review-intent.json"
+    if os.path.lexists(intent):
+        return "MANUAL_REVIEW"
     try:
         (root / "review-started").mkdir(mode=0o700)
     except FileExistsError:
         return "MANUAL_REVIEW"
+    ins._sync(root)
+    retain(intent, dict(generation=confirmation, authority="NONE"))
     review()
     return "REVIEW_CALLED"
 

@@ -3039,7 +3039,7 @@
     {
       "path": "scripts/ops/paper_evidence_v1/handover.py",
       "before_sha256": null,
-      "sha256": "13929f74647914726195d4ee6bf3e1384694a859ba76182b26a8a35326082a73"
+      "sha256": "cd8bad94831f268ab3c16dfe27bb96894e343da7a57a97a5de6a15ec84b438e8"
     },
     {
       "path": "scripts/ops/paper_evidence_v1/host.py",
@@ -3059,7 +3059,7 @@
     {
       "path": "scripts/ops/paper_evidence_v1/maintenance.py",
       "before_sha256": null,
-      "sha256": "8aa85d3c2304aba75a7d6ddf20d04fe33748a8850038b87b49807079b9f80512"
+      "sha256": "0860c55cdc19d3c371c9b31585399d244f8c75728eefc4d80db4503a1ab3b2e4"
     },
     {
       "path": "scripts/ops/paper_evidence_v1/measurement.py",
@@ -3089,7 +3089,7 @@
     {
       "path": "scripts/ops/paper_evidence_v1/service.py",
       "before_sha256": null,
-      "sha256": "b6e8ceca7406601a163b34a609e3b47098f758937c5b40f1064f7b5d796e8b94"
+      "sha256": "3d3f253cba3cafdc9b235c880cebc7f8b53f1bbac8e77592e99b5665104283f3"
     },
     {
       "path": "scripts/ops/paper_evidence_v1/supervisor.py",
@@ -9124,7 +9124,7 @@
     {
       "path": "tests/ops/paper_launchd_probe_v1.py",
       "before_sha256": null,
-      "sha256": "04f75bbf9958ad61d3fd9c901fcf3e228a34673ce79eedc8bd9c51450e0416ad"
+      "sha256": "6b7714312e0a9ae103f56aefab662080349ccd70e83ba533101cfafbc39d5dae"
     },
     {
       "path": "tests/ops/slot1_capital_checks.py",
@@ -10752,9 +10752,14 @@
       "sha256": "deed142bbb23ede382d0cc04a91fdb0a23f04eb1a3ccad4328687f2904dcf3c5"
     },
     {
+      "path": "tests/ops/test_paper_rollback_v1.py",
+      "before_sha256": null,
+      "sha256": "c191548e1f657a7b9bce79bdfb65f4f3d86985b6953b5b4ce5e0efca0177cce8"
+    },
+    {
       "path": "tests/ops/test_paper_service_v1.py",
       "before_sha256": null,
-      "sha256": "d837910d6335d5c63c6dcaac068a19fc870ce8e8bd82fef3d6af4c98231f5f18"
+      "sha256": "7e8f156b38a9460ca2d49742049cac0792ba23343b2dda5bbc3fac297c800026"
     },
     {
       "path": "tests/ops/test_paper_shadow_mark_clock_offline_v1.py",
