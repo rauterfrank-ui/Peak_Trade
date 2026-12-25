@@ -86,6 +86,27 @@ def scope(market):
     )
 
 
+def check_design(
+    revision, development, comparison, replication, minimum_delta, max_drawdown, uncertainty, limit
+):
+    """Apply the same calendar and economic constraints on registration and cold reads."""
+    names = [*development, *comparison, *replication]
+    require(
+        re.fullmatch("[0-9a-f]{40}", revision)
+        and len(development) >= 3
+        and min(len(comparison), len(replication)) >= 2
+        and len(set(names)) == len(names)
+        and all(re.fullmatch("[A-Za-z0-9_-]{1,80}", name) for name in names)
+        and all(
+            type(v) is Decimal and v.is_finite() and v >= 0
+            for v in (minimum_delta, max_drawdown, uncertainty, limit)
+        )
+        and limit > 0
+        and uncertainty > 0,
+        "DESIGN",
+    )
+
+
 def register(
     market,
     *,
@@ -113,20 +134,15 @@ def register(
         holdout,
         max_lag,
     )
-    names = [*development, *comparison, *replication]
-    require(
-        re.fullmatch("[0-9a-f]{40}", revision)
-        and len(development) >= 3
-        and min(len(comparison), len(replication)) >= 2
-        and len(set(names)) == len(names)
-        and all(re.fullmatch("[A-Za-z0-9_-]{1,80}", name) for name in names)
-        and all(
-            type(v) is Decimal and v.is_finite() and v >= 0
-            for v in (minimum_delta, max_drawdown, uncertainty, limit)
-        )
-        and limit > 0
-        and uncertainty > 0,
-        "DESIGN",
+    check_design(
+        revision,
+        development,
+        comparison,
+        replication,
+        minimum_delta,
+        max_drawdown,
+        uncertainty,
+        limit,
     )
     return dict(
         schema="offline_flat_calendar.v1",

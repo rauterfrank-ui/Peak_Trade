@@ -2919,12 +2919,12 @@
     {
       "path": "scripts/ops/offline_flat_originals_v1.py",
       "before_sha256": null,
-      "sha256": "f2fc82ea34959f713cf8f73563ff638f57f1394f18ad028a46619e36c157c607"
+      "sha256": "5c2f2a694456e0f4f99d27b3f34b565abb88711c9c47ba6d6356dea989c93067"
     },
     {
       "path": "scripts/ops/offline_flat_paper_v1.py",
       "before_sha256": null,
-      "sha256": "775bfb66ba362dbbf3d667d100443845de77e4bc6298bf4b53b8fb911b976ec0"
+      "sha256": "8af912c336f5bab14c5edf3fc7423f4cfc4b970cd93403caf8431cf65018718d"
     },
     {
       "path": "scripts/ops/offline_learning_returns_v1.py",
@@ -2949,7 +2949,7 @@
     {
       "path": "scripts/ops/offline_paper_study_v1.py",
       "before_sha256": null,
-      "sha256": "033165e2620a0333cd612012eb2f23fb4d389bf93d8961c372b17605021742b9"
+      "sha256": "c20d38cab38af56cdfa596b516136d89383711bfd1d64401b9eb126dead14ab6"
     },
     {
       "path": "scripts/ops/offline_rejection_diagnosis_v1.py",
@@ -3024,7 +3024,7 @@
     {
       "path": "scripts/ops/paper_evidence_v1/audit.py",
       "before_sha256": null,
-      "sha256": "502a5e53fc814af878f9f3cabf39c8da14711d2e708946731cc459ec6bff0ac9"
+      "sha256": "795c32ef41c66dffa04a24d61f61a9740e84aa726815ebccfb9b10911353022f"
     },
     {
       "path": "scripts/ops/paper_evidence_v1/calendar.py",
@@ -3054,7 +3054,7 @@
     {
       "path": "scripts/ops/paper_evidence_v1/host.py",
       "before_sha256": null,
-      "sha256": "9534f9b51139515ae7a786043341b78180f00400ed9992e589806c51ac99f60b"
+      "sha256": "c90b4c7260c4e9da4d8cc157c7003d1db2ba02acbada13c661a1c30169b54eae"
     },
     {
       "path": "scripts/ops/paper_evidence_v1/incident.py",
@@ -10800,6 +10800,11 @@
       "path": "tests/ops/test_paper_replay_reversal_v1.py",
       "before_sha256": null,
       "sha256": "deed142bbb23ede382d0cc04a91fdb0a23f04eb1a3ccad4328687f2904dcf3c5"
+    },
+    {
+      "path": "tests/ops/test_paper_replication_v1.py",
+      "before_sha256": null,
+      "sha256": "5f2a14959eb104610a6ed8ae42ba7b233b1adabf10632f7c787a819bd5d8aee2"
     },
     {
       "path": "tests/ops/test_paper_rollback_v1.py",

@@ -1,11 +1,11 @@
 """Isolated Paper comparison. Replay from the original prefix, never resume a mutable host."""
 
 from dataclasses import replace
-from decimal import Decimal as D
+from decimal import Decimal as D, localcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from statistics import mean, stdev
+from fractions import Fraction
 
 from scripts.ops.offline_flat_originals_v1 import (
     checked,
@@ -424,6 +424,42 @@ def replay(root, plan_key, development, name, samples, *, trusted):
     )
 
 
+def paired_delta(after, reference):
+    """Align the two booked quote amounts before subtracting, including a carry digit."""
+    a, b = D(after), D(reference)
+    require(a.is_finite() and b.is_finite(), "AMOUNT")
+    with localcontext() as ctx:
+        ctx.prec = (
+            max(a.adjusted(), b.adjusted()) - min(a.as_tuple().exponent, b.as_tuple().exponent) + 2
+        )
+        return a - b
+
+
+def paired_margin(values, plan):
+    """Compare mean minus uncertainty times standard error strictly to the minimum."""
+    n = len(values)
+    factor, minimum = D(plan["uncertainty"]), D(plan["minimum_delta"])
+    require(
+        n >= 2 and factor.is_finite() and factor > 0 and minimum.is_finite() and minimum >= 0,
+        "DESIGN",
+    )
+    exact = [Fraction(x) for x in values]
+    average = sum(exact) / n
+    variance_of_mean = sum((x - average) ** 2 for x in exact) / (n * (n - 1))
+    # Compare before rounding either square root. Squaring preserves the strict
+    # ordering only after ruling out zero and negative headroom.
+    headroom = average - Fraction(minimum)
+    passed = headroom > 0 and headroom**2 > Fraction(factor) ** 2 * variance_of_mean
+    with localcontext() as ctx:
+        ctx.prec *= 2
+        center = D(average.numerator) / D(average.denominator)
+        error = (D(variance_of_mean.numerator) / D(variance_of_mean.denominator)).sqrt()
+        lower = center - factor * error
+    return dict(
+        mean=str(+center), standard_error=str(+error), lower=str(+lower), above_minimum=passed
+    )
+
+
 @accounting_decimal_context_v1()
 def evaluate(root, plan_key, development, results):
     models(root, plan_key, development)
@@ -483,21 +519,14 @@ def evaluate(root, plan_key, development, results):
             if D(arms["after"]["drawdown"]) > D(plan["max_drawdown"]):
                 reasons.append(name + ":DRAWDOWN")
             for k, values in deltas.items():
-                values.append(D(arms["after"]["net"]) - D(arms[k]["net"]))
+                values.append(paired_delta(arms["after"]["net"], arms[k]["net"]))
         stats = {}
         for k, values in deltas.items():
             if len(values) < 2:
                 reasons.append(k + ":COVERAGE")
                 continue
-            error = stdev(values) / D(len(values)).sqrt()
-            lower = mean(values) - D(plan["uncertainty"]) * error
-            stats[k] = dict(
-                count=len(values),
-                mean=str(mean(values)),
-                standard_error=str(error),
-                lower=str(lower),
-            )
-            if lower <= D(plan["minimum_delta"]):
+            stats[k] = dict(count=len(values), **paired_margin(values, plan))
+            if not stats[k]["above_minimum"]:
                 reasons.append(k + ":MARGIN")
         phases[phase] = dict(stats=stats, reasons=reasons)
     return dict(
