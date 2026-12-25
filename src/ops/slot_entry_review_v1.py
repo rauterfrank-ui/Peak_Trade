@@ -106,6 +106,9 @@ def consume_slot_entry_review_v1(inp):
     )
     try:
         reasons = _compare(inp, card, review, mode, body)
+        candidates = _study.get()
+        if candidates is not None and body["observed_side"] is not None:
+            candidates.append((inp, card, review.copy()))
     except (
         ValueError,
         KeyError,
@@ -124,3 +127,17 @@ def consume_slot_entry_review_v1(inp):
     receipt = dict(body=body, sha256=canonical_digest_v1(body))
     review["entry_economics"] = receipt
     return receipt
+
+
+_study = ContextVar("detached_entry_candidates", default=None)
+
+
+@contextmanager
+def collect_offline_candidates_v1():
+    """Opt-in for a local research replay. Never mutate the host decision or its receipt."""
+    candidates = []
+    token = _study.set(candidates)
+    try:
+        yield candidates
+    finally:
+        _study.reset(token)

@@ -34,11 +34,21 @@ def contract_v1(instrument, native, kind):
 def _observe(plan):
     deadline = quote.utc(plan["registered"]) + timedelta(minutes=1)
     for _ in range(60):
-        if quote.utc(public._now()) >= deadline:
+        remaining = (deadline - quote.utc(public._now())).total_seconds()
+        if remaining <= 0:
             break
         contract = plan["scheduled_contract"]
-        raw = public._fetch_quote(contract["native"], contract["kind"])
+        token = public._remaining.set(remaining)
+        try:
+            raw = public._fetch_quote(contract["native"], contract["kind"])
+        except (TimeoutError, ConnectionResetError):
+            time.sleep(min(1, max(0, (deadline - quote.utc(public._now())).total_seconds())))
+            continue
+        finally:
+            public._remaining.reset(token)
         proof = dict(plan=plan, response_utf8=raw, received=public._now())
+        if quote.utc(proof["received"]) >= deadline:
+            break
         try:
             quote.observed_bps(proof)
         except ValueError as exc:
@@ -99,7 +109,19 @@ def return_v1(workspace, archive, contract, decision, *, verify=False):
     if plan != dict(fields, registered=plan["registered"]):
         raise ValueError("SCHEDULED_QUOTE_PLAN_CHANGED")
     if not verify and not observation.exists() and not receipt.exists():
-        publish_v1(observation, _observe(plan))
+        missing = workspace.safe_path_v1("spread-expired.json")
+        gap_record = dict(plan_digest=digest_v1(plan), phase="OBSERVATION", status="EXPIRED")
+        if missing.exists():
+            if read_v1(missing) != gap_record:
+                raise ValueError("SCHEDULED_QUOTE_GAP_CHANGED")
+            raise ValueError("SCHEDULED_QUOTE_EXPIRED")
+        try:
+            proof = _observe(plan)
+        except ValueError as exc:
+            if str(exc) == "SCHEDULED_QUOTE_EXPIRED":
+                publish_v1(missing, gap_record)
+            raise
+        publish_v1(observation, proof)
     proof = read_v1(observation)
     if proof["plan"] != plan:
         raise ValueError("SCHEDULED_QUOTE_PROOF_CHANGED")

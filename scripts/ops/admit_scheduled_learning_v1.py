@@ -219,7 +219,11 @@ def _paper(run, slot, row, item, session, root):
 
 
 @accounting_decimal_context_v1()
-def _consume(run, slot, row, item, root, prepared, *, research=False):
+def _consume(run, slot, row, item, root, prepared, *, research=False, lease=None):
+    if research and lease is None:
+        with ExitStack() as owner:
+            owner.enter_context(exclusive_v1(root / ".lock"))
+            return _consume(run, slot, row, item, root, prepared, research=True, lease=owner)
     outcome, digest, source, handoff = prepared
     p = outcome["outcome_evidence_provenance"]
     ref = item["opening_decision"] if slot in (2, 5) else row["decision_ref"]
@@ -312,7 +316,8 @@ def _consume(run, slot, row, item, root, prepared, *, research=False):
         token = gate._scheduled_case.set(case)
         selected = _scheduled_research_binding.set((p["instrument_id"], evidence["content_hash"]))
         try:
-            return continue_admission(run, root, packet, result)
+            with exclusive_v1(root / ".research.lock"):
+                return continue_admission(run, root, packet, result, lease=lease)
         finally:
             _scheduled_research_binding.reset(selected)
             gate._scheduled_case.reset(token)
@@ -359,7 +364,8 @@ def _slot(run, slot, row, *, research=False):
             root = _case_path(run, slot, item)
             profile = session / "LANE_1/slot.json" if slot == 1 else session / "slot-gebunden.json"
             scope = ranked_shadow_observation_scope_v1(profile) if slot in (1, 4) else nullcontext()
-            with exclusive_v1(root / ".lock"), scope as bound:
+            with ExitStack() as lease, scope as bound:
+                lease.enter_context(exclusive_v1(root / ".lock"))
                 if slot in (1, 4):
                     require(
                         bound
@@ -385,7 +391,9 @@ def _slot(run, slot, row, *, research=False):
                     prepared = _shadow(run, slot, row, session, root)
                 else:
                     prepared = _paper(run, slot, row, item, session, root)
-                results.append(_consume(run, slot, row, item, root, prepared, research=research))
+                results.append(
+                    _consume(run, slot, row, item, root, prepared, research=research, lease=lease)
+                )
         except Exception as exc:
             results.append(dict(status="BLOCKED", reason=host.reason(exc)))
     return results
@@ -433,7 +441,10 @@ def _original_review(run, slot, item, result):
     root = _case_path(run, slot, item)
     session = BASE / "receiver" / run.session(slot)
     profile = session / "LANE_1/slot.json" if slot == 1 else session / "slot-gebunden.json"
-    with exclusive_v1(root / ".lock"), ranked_shadow_observation_scope_v1(profile) as bound:
+    with (
+        exclusive_v1(root / ".research.lock"),
+        ranked_shadow_observation_scope_v1(profile) as bound,
+    ):
         work = root / "research"
         sample = _sample(work)
         require(
@@ -505,7 +516,7 @@ def _shadow_reviews(run, slot, item, result):
 
             require(not (STORE / "PAUSE").exists() and not (STORE / "PAUSE").is_symlink(), "PAUSED")
             root = _case_path(run, slot, item)
-            with exclusive_v1(root / ".lock"):
+            with exclusive_v1(root / ".research.lock"):
                 work = root / "research"
                 sample = _sample(work)
                 require(

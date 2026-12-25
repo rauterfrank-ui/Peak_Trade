@@ -1979,7 +1979,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "b74eb3b581c99752911bb99128fe70d1fc1c2292f7afcd96706c5fef1a32e3ad"
+      "sha256": "34509dfeeb23aeee5676b0391905f8ece29c4ce1b3431d60e670fbd9f738c948"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2464,7 +2464,7 @@
     {
       "path": "scripts/ops/admit_scheduled_learning_v1.py",
       "before_sha256": null,
-      "sha256": "b4471eefb880ebf694db014b0adabc98388a1136421ebbe73891e0cb542267ec"
+      "sha256": "e6a1c41c6ad61770d4d7f601b0e926946be1cfd72c80c68db203a99556bde426"
     },
     {
       "path": "scripts/ops/admit_slot_economics_v1.py",
@@ -2930,6 +2930,11 @@
       "path": "scripts/ops/offline_neural_paper_v1.py",
       "before_sha256": null,
       "sha256": "40ed38228b43a16be68f85ec2b7e077311af7ca7f737cddbbc72ae5372342b15"
+    },
+    {
+      "path": "scripts/ops/offline_rejection_diagnosis_v1.py",
+      "before_sha256": null,
+      "sha256": "ff3f01ffb1612d69bbf53e4c65646e7f992536af41ce96c26b7361d3faabfd8d"
     },
     {
       "path": "scripts/ops/offline_trial_cycle_v1.py",
@@ -3599,7 +3604,7 @@
     {
       "path": "scripts/ops/scheduled_learning_research_v1.py",
       "before_sha256": null,
-      "sha256": "f1107cea55f8ddf4b09da4528d6f3947ab7f9122fb7322451746e6805d9716e8"
+      "sha256": "0911a70aa9e96855c6c9c4a866affefea0e49265d47b461b072bacae916f2b31"
     },
     {
       "path": "scripts/ops/scheduled_market_feedback_v1.py",
@@ -4697,6 +4702,16 @@
       "sha256": "d3aa4d033502196b4dd9d58216deaa237cc0bb2e9baf3fda01fff021046b937f"
     },
     {
+      "path": "src/experiments/flat_entry_replay_v1.py",
+      "before_sha256": null,
+      "sha256": "c8ac09ffac520525787fd8fec3f789f2d88fd103ea0e63809d381b64aee827c8"
+    },
+    {
+      "path": "src/experiments/flat_entry_study_v1.py",
+      "before_sha256": null,
+      "sha256": "efda2fee05114e2d437c7fcb731b2e1ab3b9adc40d27945711cbd44798b2a582"
+    },
+    {
       "path": "src/experiments/high_vol_research_followup_v1.py",
       "before_sha256": null,
       "sha256": "260e734ec24dd5cdd44c8015eef200792a2898d5e708a32b7b76e1064019adce"
@@ -4749,7 +4764,7 @@
     {
       "path": "src/experiments/research_public_spread_return_v1.py",
       "before_sha256": null,
-      "sha256": "0f21c94ed2d2f69bba1cfc5d2d026c632959a90010e61a6743699b4d8afe8ef7"
+      "sha256": "492a259c30a23b1123ee1123326bde3496c48c6e4be494f091f36f0197a2e572"
     },
     {
       "path": "src/experiments/research_quote_evidence_v1.py",
@@ -4819,7 +4834,7 @@
     {
       "path": "src/experiments/scheduled_spread_gap_v1.py",
       "before_sha256": null,
-      "sha256": "24411243ba25d128a7393ad32c0bf00efd44a5d688ef0671ce8a779df9ef4eed"
+      "sha256": "25072d4a43af1ab20b3d4dc4e3864680fb4f4ae00fb0ed92e8af57951f279e02"
     },
     {
       "path": "src/experiments/slot_entry_economics_v1.py",
@@ -7589,7 +7604,7 @@
     {
       "path": "src/ops/slot_entry_review_v1.py",
       "before_sha256": null,
-      "sha256": "61e77efb03ef7c1b4a0ec7d7aa309d398c7a2ff6185c8ad6d933ae8ab0b3a2e2"
+      "sha256": "6168d3de381a933c75697d6511526adcf8c582eed02813c0beb395cdd1f2cd23"
     },
     {
       "path": "src/ops/soph_shadow_capital_risk_binding_v1.py",
@@ -10047,6 +10062,11 @@
       "sha256": "b6a49b2ecf6e80d6b4431bbebe87bc9db4a0c9831682f3070b3493e885f6bda7"
     },
     {
+      "path": "tests/ops/test_flat_entry_study_v1.py",
+      "before_sha256": null,
+      "sha256": "6456e50c726b364810dfa4ec032a5d548b4899e160be7ffd4be87cfa02e0dacc"
+    },
+    {
       "path": "tests/ops/test_full_core_current_productive_29p_cap24_bound_instrument_provenance_handoff_v1.py",
       "before_sha256": "ddb1e8dc9293c651213f9a55508035237b9b096cff797c3e509391e7bebee341",
       "sha256": "ecdfd0ff8a9b48bc086418f7423039e842035c74426bcacd388680e75766ea08"
@@ -10839,7 +10859,7 @@
     {
       "path": "tests/ops/test_scheduled_learning_research_v1.py",
       "before_sha256": null,
-      "sha256": "4a31559989232146f2fab7c6c239ae6023740f8a3bf19672f01a7fa8ec4ee373"
+      "sha256": "c0ea8a2b08c280eae304f1c03349264a64bcced2f300b904e98f32012e8ac0f5"
     },
     {
       "path": "tests/ops/test_scheduled_offline_research_v1.py",
@@ -10894,7 +10914,7 @@
     {
       "path": "tests/ops/test_scheduled_spread_gap_v1.py",
       "before_sha256": null,
-      "sha256": "ce9616b38de61026bc82aa6d00aa1a396c58d525742643d60d77024580d4cf9f"
+      "sha256": "2a2f5201f4e3fa2c2b0d1e333da492f6480017cabac21c4560b332d0c52122b6"
     },
     {
       "path": "tests/ops/test_scheduled_test_slots_v1.py",
