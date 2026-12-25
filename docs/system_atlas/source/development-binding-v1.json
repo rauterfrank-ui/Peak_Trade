@@ -2972,6 +2972,11 @@
       "sha256": "782afffa342dc922a3c9b8ece7396774285255667e325b278b9d4a80ad518315"
     },
     {
+      "path": "scripts/ops/offline_trial_meta_b_v1.py",
+      "before_sha256": null,
+      "sha256": "3476b6132d9a6cc13f7aae7df1c84d78da1efc055771bfd28cb45deb46560470"
+    },
+    {
       "path": "scripts/ops/online_readiness_daemon_v1.sh",
       "before_sha256": "6b98a01f3c095fdec7a593f1d6371f2bf8651e7429bad1e25c6898751690d267",
       "sha256": "01987a6c3addcdee57c53ca0bdd5b362faf764e7a671807faf0454580fbd4f8e"
@@ -10634,7 +10639,7 @@
     {
       "path": "tests/ops/test_offline_trial_cycle_v1.py",
       "before_sha256": null,
-      "sha256": "5aa66eea004847aac5b94dd2ede7b5874edc424df780e1f3bdf65da90fca451e"
+      "sha256": "a461f99077b452086c182ea30235541aa1de6242526e20f49a4034a82a517ba2"
     },
     {
       "path": "tests/ops/test_offline_trial_feedback_v1.py",
