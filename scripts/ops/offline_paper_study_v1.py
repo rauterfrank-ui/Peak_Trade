@@ -389,7 +389,7 @@ class Stream:
         )
 
 
-def collect_one(root, plan_key, name, release, packets, *, prior=None):
+def collect_one(root, plan_key, name, release, packets, *, prior=None, on_decision=None):
     """Single development session. Stop before training or requesting another run."""
     originals.workspace(root)
     plan = checked(root / "plan.json", plan_key)
@@ -399,7 +399,7 @@ def collect_one(root, plan_key, name, release, packets, *, prior=None):
     samples = []
     for sample in stream:
         if not samples:
-            retain(
+            decision = retain(
                 stream.directory / "decision.json",
                 dict(
                     order=stream.identity,
@@ -409,6 +409,8 @@ def collect_one(root, plan_key, name, release, packets, *, prior=None):
                     authority="NONE",
                 ),
             )
+            if on_decision is not None:
+                on_decision(sample, decision)
         samples.append(sample)
     require(
         samples and stream.covered(samples, samples[0].booked, stream.first + 7200),

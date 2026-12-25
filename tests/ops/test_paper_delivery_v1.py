@@ -204,13 +204,20 @@ def test_independent_stop(tmp_path, monkeypatch, count):
         m.ctl.save(tmp_path / k, markers[k])
     calls = []
 
+    stopper = h.GenerationStop(
+        s.digest(trust),
+        block_starts=lambda pin: calls.append("block"),
+        halt=lambda pin: calls.append("stop"),
+        verify=lambda pin: calls.append("verify") is None,
+    )
+
     def tick(t, aborted=False):
         return h.deadline(
             trust,
             confirmation=s.digest(trust),
             now=t,
             aborted=aborted,
-            stop=lambda: calls.append("stop"),
+            stop=stopper,
             review=lambda: calls.append("review"),
         )
 
@@ -218,7 +225,7 @@ def test_independent_stop(tmp_path, monkeypatch, count):
     assert tick(201 if count == 2 else 190, count < 2) == "STOPPED"
     assert tick(202) == "REVIEW_CALLED"
     assert tick(203) == "MANUAL_REVIEW"
-    assert calls == ["stop", "review"]
+    assert calls == ["block", "stop", "verify", "verify", "review", "verify"]
     for k in list(markers)[:count]:
         assert not (tmp_path / k).exists()
         assert m._file(tmp_path / "series" / "shutdown" / k) == markers[k]
@@ -560,3 +567,85 @@ def test_first_learning_link(tmp_path, monkeypatch, lane):
     assert link["status"] == "MEASURED" and not link["trained"]
     assert link["row"]["known"] >= link["row"]["end"] and link["row"]["source"] == link["source"]
     assert replay.observation(tmp_path, grant, "fixture", tmp_path, entry) == link
+
+
+@pytest.mark.parametrize("fault", ["missing", "empty", "wrong", "pause", "children", "review"])
+def test_shutdown_before_evidence(tmp_path, monkeypatch, fault):
+    from scripts.ops.paper_evidence_v1 import handover as h
+
+    trust = generation(tmp_path)
+    root = tmp_path / "series"
+    monkeypatch.setattr(m.ctl, "directory", tmp_path)
+    monkeypatch.setattr(m, "quiescent", lambda: None)
+    if fault == "missing":
+        root.rmdir()
+    elif fault == "empty":
+        (root / "shutdown.json").write_bytes(b"")
+    elif fault == "wrong":
+        s.retain(root / "shutdown.json", dict(series=s.digest(trust)))
+    calls = []
+
+    def action(name):
+        def step(pin):
+            assert pin == s.digest(trust)
+            calls.append(name)
+            if fault == name:
+                raise RuntimeError(name)
+            return True
+
+        return step
+
+    stop = h.GenerationStop(
+        s.digest(trust),
+        block_starts=action("pause"),
+        halt=action("stop"),
+        verify=action("children"),
+    )
+
+    def tick():
+        return h.deadline(
+            trust,
+            confirmation=s.digest(trust),
+            now=203,
+            stop=stop,
+            review=lambda: action("review")(s.digest(trust)),
+        )
+
+    with pytest.raises((FileNotFoundError, ValueError, RuntimeError)):
+        tick()
+    assert calls[:2] == ["pause", "stop"]
+    if fault == "review":
+        assert tick() == "MANUAL_REVIEW"
+        assert calls.count("review") == 1
+    else:
+        assert "review" not in calls
+    if fault in ("pause", "children"):
+        assert not (root / "shutdown.json").exists()
+
+
+def test_stale_stop_does_not_target_another_generation(tmp_path):
+    from scripts.ops.paper_evidence_v1 import handover as h
+
+    trust = generation(tmp_path)
+    stop = h.GenerationStop(
+        "0" * 64, block_starts=pytest.fail, halt=pytest.fail, verify=pytest.fail
+    )
+    with pytest.raises(ValueError, match="GENERATION"):
+        h.deadline(trust, confirmation=s.digest(trust), now=203, stop=stop, review=pytest.fail)
+
+
+def test_unconfirmed_children_block_archive(tmp_path, monkeypatch):
+    from scripts.ops.paper_evidence_v1 import handover as h
+
+    trust = generation(tmp_path)
+    monkeypatch.setattr(m.ctl, "directory", tmp_path)
+    monkeypatch.setattr(m, "quiescent", lambda: None)
+    stop = h.GenerationStop(
+        s.digest(trust),
+        block_starts=lambda pin: None,
+        halt=lambda pin: None,
+        verify=lambda pin: False,
+    )
+    with pytest.raises(ValueError, match="STOP_UNCONFIRMED"):
+        h.deadline(trust, confirmation=s.digest(trust), now=203, stop=stop, review=pytest.fail)
+    assert not (tmp_path / "series" / "shutdown.json").exists()

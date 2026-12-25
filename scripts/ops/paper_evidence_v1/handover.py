@@ -237,20 +237,49 @@ def archive(trust, *, confirmation):
     )
 
 
+class GenerationStop:
+    """One external supervisor's callbacks. A restarted supervisor reasserts the stop."""
+
+    def __init__(self, confirmation, *, block_starts, halt, verify):
+        self.confirmation = confirmation
+        self.block_starts = block_starts
+        self.halt = halt
+        self.verify = verify
+        self.confirmed = False
+
+    def __call__(self):
+        if self.confirmed:
+            try:
+                require(self.verify(self.confirmation) is True, "STOP_UNCONFIRMED")
+                m.quiescent()
+                return
+            except Exception:
+                self.confirmed = False
+        # A failed pause writer must not suppress the independent shutdown attempt.
+        try:
+            self.block_starts(self.confirmation)
+        finally:
+            self.halt(self.confirmation)
+        require(self.verify(self.confirmation) is True, "STOP_UNCONFIRMED")
+        m.quiescent()
+        self.confirmed = True
+
+
 def deadline(trust, *, confirmation, now, stop, review, aborted=False):
-    """Single-shot callbacks for an independent supervisor. Shutdown precedes any audit."""
+    """Stop or reassert quiescence on every due tick, before any archive access."""
     require(digest(trust) == confirmation, "CONFIRM")
+    if not aborted and now < trust["shutdown"]:
+        return "WAIT"
+    if isinstance(stop, GenerationStop):
+        require(stop.confirmation == confirmation, "GENERATION")
+    stop()
+    m.quiescent()
     root = Path(trust["series"])
     workspace(root)
-    if not os.path.lexists(root / "shutdown.json"):
-        if not aborted and now < trust["shutdown"]:
-            return "WAIT"
-        stop()
-        archive(trust, confirmation=confirmation)
+    # Rebuild and compare the immutable receipt even on retry. Its existence alone
+    # never proves the services stopped or the marker archive is complete.
+    archive(trust, confirmation=confirmation)
     m.stopped()
-    from scripts.ops.offline_flat_originals_v1 import study
-
-    require(study.read_v1(root / "shutdown.json")["series"] == confirmation, "SHUTDOWN")
     if now < trust["review_at"]:
         return "STOPPED"
     try:

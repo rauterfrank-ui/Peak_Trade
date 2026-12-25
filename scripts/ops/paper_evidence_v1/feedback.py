@@ -1,0 +1,226 @@
+"""One signed FIXTURE session at a time. No host, scheduling, admission or apply."""
+
+from decimal import Decimal
+from pathlib import Path
+import re
+from tempfile import TemporaryDirectory
+
+from scripts.ops import offline_flat_paper_v1 as paper, offline_paper_study_v1 as study
+from scripts.ops.offline_flat_originals_v1 import checked, digest, require, retain, workspace
+from src.experiments import flat_entry_study_v1 as flat
+from src.experiments.slot_entry_economics_v1 import compare_entry_card_v1
+from trading.master_v2.survival_numeric_admission_v1 import compute_net_expected_edge
+
+
+def _prefix(root, plan, index, parent, release):
+    """Cold read from an independently pinned predecessor, never from 'latest'."""
+    folder = root / "feedback"
+    chain = []
+    for name in reversed(plan["development"][:index]):
+        require(study.is_digest_v1(parent), "PARENT")
+        step = checked(folder / (name + ".step"), parent)
+        link = step["link"]
+        require(
+            step["plan"] == digest(plan)
+            and step["population"] == ["FIXTURE", release.order["lane"], digest(release.keys)]
+            and link["session"] == name
+            and link["row"] is not None,
+            "HISTORY",
+        )
+        capture = root / "capture" / link["order"]
+        order = flat.read_v1(capture / "order.json")["order"]
+        end = checked(capture / "end.json", link["seal"])["body"]
+        receipt = checked(root / (name + ".observation"), step["observation"])
+        require(
+            order["plan"] == step["plan"]
+            and order["session"] == name
+            and end["at"] == step["end"]
+            and receipt["row"] == link["row"]
+            and digest([name, receipt["points"]]) == link["source"],
+            "SOURCE",
+        )
+        forecast = checked(folder / (name + ".forecast"), step["forecast"])
+        require(
+            forecast["parent"] == step["parent"]
+            and forecast["decision"] == link["decision"]
+            and forecast["session"] == name,
+            "FORECAST",
+        )
+        parent = step["parent"]
+        chain.append(step)
+    require(parent is None, "PARENT")
+    chain.reverse()
+    study._check_development(root, {"history": [s["link"] for s in chain]}, release.keys)
+    rows = [s["link"]["row"] for s in chain]
+    models = []
+    for size in range(max(2, index - 1), index + 1):
+        version = chain[size - 1]["model"]
+        require(study.is_digest_v1(version), "MODEL")
+        model = flat.load(folder / (version + ".model"), version)
+        require(model["plan"] == plan["target"] and model["rows"] == rows[:size], "MODEL")
+        models.append(model)
+    return rows, models, chain[-1]["end"] if chain else plan["target"]["registered"]
+
+
+def _forecast(plan, name, first, models):
+    if not models:
+        return []
+    # Both estimates consume the same original book, budget, terms and quantity.
+    with TemporaryDirectory() as temp:
+        arm = paper.Arm(Path(temp).resolve(), name, plan, first.market, None)
+        market = paper.decision_market(first, None)
+        version = arm.cards.update_v1(market, now=first.reviewed)
+        card = arm.cards.entry_card_v1()
+        lane = market.slot.lane_id
+        review = paper.review_entry_cards_v1({lane: card}, now=first.reviewed)[lane]
+        target = plan["target"]
+        require(
+            first.reviewed + 60 * target["minutes"] < market.trade_deadline
+            and first.booked < version["valid_until_unix"],
+            "HORIZON",
+        )
+        capacity = review["sides"][target["side"]]
+        qty = min(Decimal(plan["limit"]), Decimal(capacity["capacity_contracts"]))
+        require(
+            capacity["capacity_admitted"] and qty >= Decimal(capacity["minimum_contracts"]),
+            "CAPACITY",
+        )
+        card_result = compare_entry_card_v1(
+            card,
+            now=first.reviewed,
+            side=target["side"],
+            quantity_contracts=qty,
+            horizon_minutes=target["minutes"],
+        )
+        report = card_result["body"]
+        require(
+            report["inputs"]["mode"] == "PAPER"
+            and report["decision_unix"] == first.reviewed
+            and "COSTS_EXCEED_AVAILABLE_CAPITAL" not in report["reasons"]
+            and all(review.get(k) == v for k, v in report["review"].items()),
+            "CARD",
+        )
+        predictions = []
+        for model in models:
+            estimate = model["versions"][-1]
+            require(
+                name not in model["sessions"]
+                and estimate["known"] < first.market.market_event_unix,
+                "FUTURE",
+            )
+            net = compute_net_expected_edge(
+                expected_gross_edge=estimate["gross"],
+                expected_roundtrip_cost=report["roundtrip_fraction"],
+            )
+            require(net is not None, "NET")
+            predictions.append(
+                dict(
+                    model=model["version"],
+                    gross=estimate["gross"],
+                    net_fraction=net,
+                    above_cost=net > 0,
+                    card=card_result,
+                    card_version=version["version"],
+                )
+            )
+        return predictions
+
+
+@study.accounting_decimal_context_v1()
+def advance(root, plan_key, name, release, packets, *, parent):
+    """Predict before requesting a second packet. Return the immutable next step pin.
+
+    Logical replay time only. The first two measured sessions seed the estimator.
+    A missing label cannot advance the chain or be substituted with zero.
+    """
+    workspace(root)
+    plan = checked(root / "plan.json", plan_key)
+    require(name in plan["development"], "DEVELOP_ONLY")
+    require(all(re.fullmatch(r"[A-Za-z0-9_-]{1,80}", n) for n in plan["development"]), "SESSION")
+    order = release.verify(plan, name)
+    require(
+        order["source"] == "FIXTURE"
+        and order["assignments"] == digest([])
+        and order.get("arm") == "wait"
+        and order.get("model") is None
+        and order["lineage"] is None
+        and "batch" not in order,
+        "FEEDBACK_SCOPE",
+    )
+    folder = root / "feedback"
+    folder.mkdir(mode=0o700, exist_ok=True)
+    workspace(folder)
+    index = plan["development"].index(name)
+    rows, models, prior = _prefix(root, plan, index, parent, release)
+    forecast_path = folder / (name + ".forecast")
+
+    forecast_pin = None
+
+    def freeze(first, decision):
+        nonlocal forecast_pin
+        target = plan["target"]
+        registered = study.originals.register(
+            first.market,
+            revision=order["revision"],
+            **{k: target[k] for k in ("side", "minutes", "registered", "holdout", "max_lag")},
+            **{k: plan[k] for k in ("development", "comparison", "replication")},
+            **{
+                k: Decimal(plan[k])
+                for k in ("limit", "minimum_delta", "max_drawdown", "uncertainty")
+            },
+        )
+        require(digest(registered) == plan_key, "DESIGN")
+        require(
+            prior < first.market.market_event_unix and first.booked < plan["target"]["holdout"],
+            "SPLIT",
+        )
+        forecast_pin = retain(
+            forecast_path,
+            dict(
+                plan=plan_key,
+                parent=parent,
+                decision=decision,
+                session=name,
+                prior_end=prior,
+                reviewed=first.reviewed,
+                action="OBSERVE",
+                predictions=_forecast(plan, name, first, models),
+                authority="NONE",
+            ),
+        )
+
+    stream, _, link = study.collect_one(
+        root, plan_key, name, release, packets, prior=prior, on_decision=freeze
+    )
+    forecast = checked(forecast_path, forecast_pin)
+    receipt = flat.read_v1(root / (name + ".observation"))
+    require(
+        forecast["decision"] == link["decision"]
+        and receipt["row"] == link["row"]
+        and receipt["source"] == link["source"],
+        "ATTRIBUTION",
+    )
+    require(link["row"] is not None, "UNMEASURED")
+    rows.append(link["row"])
+    version = None
+    if len(rows) >= 2:
+        model = flat.fit(plan["target"], rows)
+        version = model["version"]
+        if models:
+            require(model["versions"][-1]["parent"] == models[-1]["version"], "PARENT")
+        flat.save(folder / (version + ".model"), model)
+    return retain(
+        folder / (name + ".step"),
+        dict(
+            plan=plan_key,
+            parent=parent,
+            population=[order["source"], order["lane"], order["keys"]],
+            link=link,
+            end=stream.end,
+            observation=digest(receipt),
+            forecast=digest(forecast),
+            model=version,
+            authority="NONE",
+            automatic_followup=False,
+        ),
+    )

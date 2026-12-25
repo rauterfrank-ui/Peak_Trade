@@ -8,6 +8,21 @@ from tests.ops.test_offline_paper_cycle_v1 import case, D, fixture, originals, p
 
 def setup(root, lane=2):
     k, dev, series, record = case(root, lane, 1)
+    release, feed = signed_sources(root, k, lane, dev)
+    base = D(".0335") if lane == 2 else D(".2")
+    training = {}
+    for i, price in enumerate(
+        [".0009", ".0008", "-.0034"] if lane == 2 else [".006", ".004", "-.02"]
+    ):
+        g = release(str(i))
+        training[str(i)] = (
+            g,
+            feed(g, [record(i * 35, base), record(i * 35 + 31, base + D(price))]),
+        )
+    return k, dev, series, record, release, feed, training
+
+
+def signed_sources(root, k, lane, dev=None):
     plan = originals.checked(root / "plan.json", k)
     signers = {role: SigningKey.generate() for role in s.ROLES}
     keys = {r: bytes(sk.verify_key).hex() for r, sk in signers.items()}
@@ -58,17 +73,7 @@ def setup(root, lane=2):
         body = s.completion(grant.order, head, len(rows) + int(bad), end)
         yield s.End(end, sign(body, "producer", "reviewer"))
 
-    base = D(".0335") if lane == 2 else D(".2")
-    training = {}
-    for i, price in enumerate(
-        [".0009", ".0008", "-.0034"] if lane == 2 else [".006", ".004", "-.02"]
-    ):
-        g = release(str(i))
-        training[str(i)] = (
-            g,
-            feed(g, [record(i * 35, base), record(i * 35 + 31, base + D(price))]),
-        )
-    return k, dev, series, record, release, feed, training
+    return release, feed
 
 
 @pytest.mark.parametrize("lane", [2, 5])
