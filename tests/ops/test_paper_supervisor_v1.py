@@ -354,6 +354,9 @@ def test_dead_supervisor_never_rearms(prepared, monkeypatch):
 
 
 def test_paused_readback(prepared, monkeypatch):
+    from scripts.ops.paper_evidence_v1 import service
+
+    monkeypatch.setattr(service, "confirm", lambda *a, **kw: None)
     p = prepared
     opts = dict(anchors=p.trust["keys"], preview_pin=p.pin, schedule_pin=p.schedule)
     monkeypatch.setattr(timer, "time", lambda: 3)

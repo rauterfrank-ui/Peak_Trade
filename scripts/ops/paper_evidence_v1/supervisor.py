@@ -192,6 +192,11 @@ def ready(trust, *, anchors, preview_pin, schedule_pin):
     )
     heartbeat = read_heartbeat(trust)
     now = time()
+    from . import service
+
+    h._armed(trust, heartbeat, now)
+    service.confirm(trust, heartbeat, active=False)
+    now = time()
     h._armed(trust, heartbeat, now)
     require(heartbeat["schedule"] == schedule_pin and now < trust["batch"]["opens"], "ARM_TIME")
     return retain(
@@ -222,7 +227,10 @@ def handoff(trust, *, anchors, preview_pin, schedule_pin):
     """Record operator handoff only after arming and POLL_OK. Never queue work."""
     heartbeat = read_heartbeat(trust)
     require(heartbeat["schedule"] == schedule_pin, "SCHEDULE")
+    from . import service
+
     request = h.admission(trust, heartbeat, anchors=anchors, preview_pin=preview_pin)
+    receiver = service.confirm(trust, heartbeat, active=True)
     now = time()
     h.guard(trust, heartbeat, now)
     h.calendar.require_series_window(trust, int(now))
@@ -232,7 +240,7 @@ def handoff(trust, *, anchors, preview_pin, schedule_pin):
         schedule=schedule_pin,
         at=now,
         pulse=heartbeat,
-        poll=h.poll_ready(trust["revision"], now),
+        poll=h.poll_ready(trust["revision"], now, receiver=receiver),
         authority="NONE",
     )
     root = Path(trust["supervisor"])

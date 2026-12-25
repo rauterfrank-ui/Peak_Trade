@@ -243,6 +243,9 @@ def timer_owner(tmp_path, monkeypatch):
     from contextlib import ExitStack
     from scripts.ops.paper_evidence_v1 import supervisor as timer, handover as h
 
+    from scripts.ops.paper_evidence_v1 import service
+
+    monkeypatch.setattr(service, "confirm", lambda *a, **kw: 17)
     with ExitStack() as stack:
 
         def issue(trust, pin):
@@ -508,6 +511,7 @@ def test_signed_handoff(tmp_path, monkeypatch, lane, timer_owner):
             state="POLL_OK",
             revision=rev,
             runs={},
+            pid=17,
             utc=datetime.fromtimestamp(180, timezone.utc).isoformat(),
         ),
     )

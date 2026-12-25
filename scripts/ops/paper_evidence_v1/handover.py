@@ -152,13 +152,14 @@ def guard(trust, heartbeat, now):
     require(now >= trust["batch"]["opens"], "GUARD")
 
 
-def poll_ready(rev, now):
+def poll_ready(rev, now, *, receiver=None):
     status = json.loads(m._file(ctl.receiver / "status.json"))
     stamp = datetime.fromisoformat(status["utc"])
     require(
         status["state"] == "POLL_OK"
         and status["revision"] == rev
         and status["runs"] == {}
+        and (receiver is None or (type(status.get("pid")) is int and status["pid"] == receiver))
         and stamp.tzinfo is not None
         and 0 <= now - stamp.timestamp() <= 180,
         "POLL",
