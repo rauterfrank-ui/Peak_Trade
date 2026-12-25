@@ -467,7 +467,9 @@ def _run(
             else {}
         ),
     )
-    with exclusive_v1(root / ".paper-driver.lock"):
+    from scripts.ops.paper_evidence_v1.scope import child
+
+    with exclusive_v1(root / ".paper-driver.lock"), child(root, revision, market.slot.lane_id):
         if card_assignment is not None:
             immutable_json_v1(root / "card-assignment.json", card_assignment.to_dict())
         immutable_json_v1(
@@ -743,11 +745,18 @@ def _measurement_start(root, revision, session, market, path, result):
         raise ValueError("PAPER_MEASUREMENT_READBACK")
 
     review = result["entry_review"]
+    sources = result.get("source_hashes")
+    files = {}
+    if result["status"] == "FIRST_FILL_BOOKED":
+        from scripts.ops.paper_evidence_v1.measurement import opening
+
+        plan, files = opening(root, result, session.slot.lane_id, market.slot.native_id)
+        sources = plan["source_hashes"]
     if (
         review.get("lane_id") != session.slot.lane_id
         or review.get("venue_native_id") != market.slot.native_id
         or not market.source_hashes
-        or result.get("source_hashes") != market.source_hashes
+        or sources != market.source_hashes
     ):
         return
     snapshot = dict(
@@ -756,6 +765,7 @@ def _measurement_start(root, revision, session, market, path, result):
         lane=session.slot.lane_id,
         instrument=market.slot.native_id,
         sources=market.source_hashes,
+        opening_files=files,
         decision=sha256(path.read_bytes()).hexdigest(),
         result=str(path.relative_to(root)),
         account=session.accounting.to_durable_dict(),
@@ -795,6 +805,14 @@ def read_paper_measurement_v1(root, revision):
         or start["monotonic_ns"] <= 0
     ):
         raise ValueError("PAPER_MEASUREMENT_BINDING")
+    if snapshot.get("opening_files"):
+        from scripts.ops.paper_evidence_v1.measurement import opening
+
+        plan, files = opening(
+            root, json.loads(decision.read_bytes()), snapshot["lane"], snapshot["instrument"]
+        )
+        if files != snapshot["opening_files"] or plan["source_hashes"] != snapshot["sources"]:
+            raise ValueError("PAPER_MEASUREMENT_BINDING")
     return start
 
 
@@ -846,6 +864,13 @@ def _drive_window(
 
     if watches_slot2(occupied):
         observers.enter_context(Slot2PaperDdoWriter(occupied))
+    from scripts.ops.paper_evidence_v1.host import current, opening_step, decision_market
+
+    study = current()
+    if study is not None and (
+        opening is None or root != study.host_root or revision != study.release.revision
+    ):
+        raise ValueError("PAPER_STUDY_SCOPE")
     watch = False
     folder = None
     session = occupied or opening
@@ -912,6 +937,17 @@ def _drive_window(
     poll_started = monotonic() if market is not None else None
     prior_observation = None
     while active():
+        if (
+            study is not None
+            and not study.failed
+            and study.start
+            and time() >= study.start["wall"] + study.release.order["duration"]
+        ):
+            try:
+                study.freeze()
+            except Exception:
+                study.failed = True
+            study = None
         if market is not None:
             if research is not None:
                 cid = "0" if folder is None else folder.name
@@ -942,6 +978,8 @@ def _drive_window(
 
                 binding[FIVE_RESULT] = canonical_digest_v1(initial_five)
             try:
+                sample = None
+                card_market = market
                 card_start = (
                     perf_counter_ns() if os.environ.get("PEAK_TRADE_NONLIVE_TIMING_DIR") else None
                 )
@@ -952,7 +990,20 @@ def _drive_window(
                     and card_clock > market.funding_deadline
                 ):
                     raise ValueError("PAPER_FUNDING_EXPIRED_AT_CARD")
-                current_card = cards.update_v1(market, now=card_clock)
+                if study is not None and not study.failed:
+                    try:
+                        from datetime import datetime, timezone
+
+                        cut = datetime.fromtimestamp(fill_clock(), timezone.utc).timestamp()
+                        sample = study.before(opening, market, cut)
+                        if occupied is None:
+                            card_market = decision_market(sample, cards.market)
+                            card_clock = cut
+                    except Exception:
+                        study.failed = True
+                        if occupied is None:
+                            raise ValueError("PAPER_STUDY_INPUT")
+                current_card = cards.update_v1(card_market, now=card_clock)
                 card_times = (card_start, perf_counter_ns()) if card_start is not None else None
                 review, opening_kwargs = _entry_arguments(
                     occupied, session, cards, current_card, require_card, fill_clock
@@ -984,9 +1035,21 @@ def _drive_window(
                             else None,
                         ),
                     ):
-                        result = _paper_step(
-                            occupied or opening, market, fill_clock, opening_kwargs
-                        )
+                        if occupied is None and study is not None:
+                            if sample is None or study.failed:
+                                raise ValueError("PAPER_STUDY_STOPPED")
+                            result = opening_step(
+                                opening,
+                                card_market,
+                                fill_clock,
+                                opening_kwargs,
+                                current_card,
+                                sample,
+                            )
+                        else:
+                            result = _paper_step(
+                                occupied or opening, market, fill_clock, opening_kwargs
+                            )
                         if (
                             occupied is not None
                             and result["status"] == "FUNDING_BOOKED"
@@ -1035,6 +1098,24 @@ def _drive_window(
                 # in the observed Paper 5 result before acknowledging HOLD or END.
                 result = dict(result, source_hashes=market.source_hashes)
             immutable_json_v1(result_path, result)
+            if study is not None and not study.failed:
+                try:
+                    if sample is not None:
+                        study.after(
+                            market,
+                            sample.reviewed,
+                            result_path,
+                            result,
+                            (occupied or opening).accounting.to_durable_dict(),
+                        )
+                    else:
+                        study.rejected(
+                            result_path.parent,
+                            result.get("reason", result["status"]),
+                            market.observed_unix,
+                        )
+                except Exception:
+                    study.failed = True
             if research is not None:
                 research.after(result_path)
             if binding and result_path.read_bytes() != canonical_bytes_v1(result):
@@ -1100,6 +1181,11 @@ def _drive_window(
             if isinstance(exc, FundingAdmissionError):
                 blocked["funding_comparison"] = exc.comparison
             immutable_json_v1(folder / "blocked.json", blocked)
+            if study is not None and not study.failed:
+                try:
+                    study.rejected(folder, blocked["reason"], blocked["observed_unix"])
+                except Exception:
+                    study.failed = True
             if timed:
                 episode = occupied.episode.identity.episode_id if occupied else None
                 record(

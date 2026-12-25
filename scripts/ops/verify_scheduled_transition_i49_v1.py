@@ -271,6 +271,14 @@ def _rejection(root, run, slot, job, original, binding, deadline):
             root, run, binding, learning.APPROVAL, original["updated"], slot
         )
         expected = "ABORT_MANIFEST_SHA256=" + digest
+    elif job["state"] == clock.FINAL and run.manual:
+        from scripts.ops.paper_evidence_v1 import incident
+
+        j.require(
+            slot == 5 and job["updated"] > max(deadline, original["updated"] + j.DURATION),
+            "MANUAL_CLOCK",
+        )
+        expected = incident.verify(root, run, original, binding)
     elif job["state"] == clock.FINAL:
         j.require(
             run.id == clock.INCIDENT

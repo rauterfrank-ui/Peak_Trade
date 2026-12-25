@@ -155,7 +155,11 @@ def measured_paper_input_v1(inp):
     from scripts.ops.offline_paper_cycle_v1 import _Entry, Opening
 
     if type(run) is not _Entry or type(run.session) is not Opening:
-        raise ValueError("OFFLINE_PAPER_SESSION_REQUIRED")
+        from scripts.ops.paper_evidence_v1.entry import HostEntry
+
+        if type(run) is not HostEntry:
+            raise ValueError("OFFLINE_PAPER_SESSION_REQUIRED")
+        run.validate()
     binding = run.prepare(inp, card, review)
     if binding is not None:
         _candidate.set(None)

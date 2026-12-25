@@ -753,6 +753,12 @@ class ZkpPaperEntryV1:
         side = {"enter_long": "LONG", "enter_short": "SHORT"}[cycle.decision_outcome]
         fill_side = "BUY" if side == "LONG" else "SELL"
         check = market_checks[fill_side]
+        cap = getattr(self, "measured_cap", None)
+        if cap is not None and check["risk_admitted"]:
+            check = dict(
+                check,
+                quantity_cap_contracts=str(min(cap, Decimal(check["quantity_cap_contracts"]))),
+            )
         if not check["risk_admitted"]:
             return {"status": "BLOCKED", "reason_codes": check["reason_codes"]}
         distance, reasons = resolve_current_productive_live_29p_adverse_exit_distance_v1(replay)

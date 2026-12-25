@@ -1979,7 +1979,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "4eb9a0cffd7c388e18e45dbd2c06db79d0670d9b606939d52d254ab3809042c9"
+      "sha256": "944c5e646a7e103e37f8ab650ee3efe6a6b34ff3a90eefc62b7c326a80d6ab27"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2944,12 +2944,12 @@
     {
       "path": "scripts/ops/offline_paper_cycle_v1.py",
       "before_sha256": null,
-      "sha256": "09bebad5cb9a573489e698d00505e38ca401ade7ea091583906b07a3c28b9ff7"
+      "sha256": "6da5cc424b4cee4d310476e1f7a86e41acdebe327ddfe7efd5125665b16dd38b"
     },
     {
       "path": "scripts/ops/offline_paper_study_v1.py",
       "before_sha256": null,
-      "sha256": "06e32f79c1e4b0fed771a66484a6d589aebefa09258d656209729ba2977a073d"
+      "sha256": "b60076e445b42b18095af971fdd3f62cf94c0cbd3cd15fc162341bcccd1adc19"
     },
     {
       "path": "scripts/ops/offline_rejection_diagnosis_v1.py",
@@ -3010,6 +3010,51 @@
       "path": "scripts/ops/paper_episode_learning_handoff_v1.py",
       "before_sha256": null,
       "sha256": "87d2f9a7f6eb7e6057757bbfc59d1708e7fce283a851389b88be54c359655827"
+    },
+    {
+      "path": "scripts/ops/paper_evidence_v1/__init__.py",
+      "before_sha256": null,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "scripts/ops/paper_evidence_v1/audit.py",
+      "before_sha256": null,
+      "sha256": "3202368436b80fca3cd2bb1cb521084b26ec22d60a7ef0857287390d94c175bd"
+    },
+    {
+      "path": "scripts/ops/paper_evidence_v1/entry.py",
+      "before_sha256": null,
+      "sha256": "37f44defff55f87d75f4058b3ad4b182e3b897ef594e060f66ee49d4eae13be4"
+    },
+    {
+      "path": "scripts/ops/paper_evidence_v1/host.py",
+      "before_sha256": null,
+      "sha256": "a2fe7d1141cb6e005d2021624911c370a7731cbee0fbed1c691080f342053a27"
+    },
+    {
+      "path": "scripts/ops/paper_evidence_v1/incident.py",
+      "before_sha256": null,
+      "sha256": "372da6e620c8bbc3a8b2dac1a3ca2f76318d2f1e5f96bd368d091751265103a0"
+    },
+    {
+      "path": "scripts/ops/paper_evidence_v1/installation.py",
+      "before_sha256": null,
+      "sha256": "db0fd86241b5d731548bff1dec21b4e41015bfcf9900a149456f1bd1b3745b3a"
+    },
+    {
+      "path": "scripts/ops/paper_evidence_v1/measurement.py",
+      "before_sha256": null,
+      "sha256": "75bace10accdf857add1b7c4b139b3d025c5cf93d3b015a67ed66dc63ddd935c"
+    },
+    {
+      "path": "scripts/ops/paper_evidence_v1/scope.py",
+      "before_sha256": null,
+      "sha256": "d5cc81849dbec6f3e6d4c86dcce67ef38d325ecc94e87487481ef3dd249b7d5e"
+    },
+    {
+      "path": "scripts/ops/paper_evidence_v1/series.py",
+      "before_sha256": null,
+      "sha256": "5bfebaa0b4cbc8b9ccb2764038289637f4ee658f95e68839731038f7d85447bf"
     },
     {
       "path": "scripts/ops/paper_funding_session_v1.py",
@@ -3599,7 +3644,7 @@
     {
       "path": "scripts/ops/run_zkp_lane1_paper_v1.py",
       "before_sha256": null,
-      "sha256": "2f961eb3acf7aa8efcd1b060ff548219e8ba523ec15c677ef2563cc699504068"
+      "sha256": "74bbb286e8d2c6d67fd62cff810e218523664c6b8dcc12f565c667b5d8871713"
     },
     {
       "path": "scripts/ops/scheduled_double_play_source_v1.py",
@@ -3664,12 +3709,12 @@
     {
       "path": "scripts/ops/scheduled_test_slots_v1/host.py",
       "before_sha256": null,
-      "sha256": "e5ea03f3b3cf229ba5214465aae7b7852914539657916f623bf480c29420ccdd"
+      "sha256": "c3698f4e46afe19bf0706971081a398593c04e440d23a14d8666a3684aa1522a"
     },
     {
       "path": "scripts/ops/scheduled_test_slots_v1/journal.py",
       "before_sha256": null,
-      "sha256": "0cd37dc94c0f17c5a34797230a5b1b7f74a2d47cad41f3100323f4a5680dc5dc"
+      "sha256": "83c51dbf5cd21f4b72f63bc9e4da326ad1a22fcd6762679aa26bc3dc8ca2843e"
     },
     {
       "path": "scripts/ops/scheduled_test_slots_v1/manual.py",
@@ -3954,7 +3999,7 @@
     {
       "path": "scripts/ops/verify_scheduled_transition_i49_v1.py",
       "before_sha256": null,
-      "sha256": "6ec5cf164d26d777e7d70bc54c32d56a7de154a287d68ff4e693d6b383a14cde"
+      "sha256": "792b1e736c5561148ce3ee9cc2ec4c724b90161e65f97269e41ebb28f6903f1e"
     },
     {
       "path": "scripts/ops/verify_shadow_feedback_i30_v1.py",
@@ -5694,7 +5739,7 @@
     {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/zkp_paper_entry_v1.py",
       "before_sha256": null,
-      "sha256": "d8c1757e8d40d32201e59b10e74fb86156f31d887ffe46bd8697c6f63e634291"
+      "sha256": "d1858ceba3876d7651944474678262786c995dd176200adafa834085825da04a"
     },
     {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/zkp_paper_market_v1.py",
@@ -6702,6 +6747,11 @@
       "sha256": "85f44f2958221ac9367e186d4d437c6b01d168bec5aadcc494cd326b0992609a"
     },
     {
+      "path": "src/ops/integrated_paper_shadow_observation_wallclock_session_execution_v1/measurement_v1.py",
+      "before_sha256": null,
+      "sha256": "d7fe89b9766420f87027b691698a26c4bc58e82d64d69607d936a756e324975c"
+    },
+    {
       "path": "src/ops/integrated_paper_shadow_observation_wallclock_session_execution_v1/network_boundary_guard_v1.py",
       "before_sha256": "95f06565060312e8a2c178b7ca729291acd342ce1e53cb58557dcb34d4705ee4",
       "sha256": "5f3599b01ed25d5cf6523150ffc345fcab86ab926e7426e1f311ff96aabe24cf"
@@ -6714,7 +6764,7 @@
     {
       "path": "src/ops/integrated_paper_shadow_observation_wallclock_session_execution_v1/session_runtime_v1.py",
       "before_sha256": "7594d921bb5b54ff628713d602a06c91c6406fd409f119718ab131c88335e7a6",
-      "sha256": "dbf6d3c03ca972ef28acc7044e2d49af2a8b5ea3dbaae6a602849dd6fffbfbc9"
+      "sha256": "9b8f24fd2e6188fb8e506f19a891147f04c14c89669c9102d529678f96d8d8d2"
     },
     {
       "path": "src/ops/integrated_paper_shadow_observation_wallclock_session_execution_v1/wallclock_evidence_v1.py",
@@ -7624,7 +7674,7 @@
     {
       "path": "src/ops/slot_entry_review_v1.py",
       "before_sha256": null,
-      "sha256": "d0d4f7cb70313686bcc842db020cea6212b77593fff5848f56758a6f65bd7e31"
+      "sha256": "6d83bbeed13fc74442b9b81ec8acde8dad85e6a3f3efd1f0743fcf205008c016"
     },
     {
       "path": "src/ops/soph_shadow_capital_risk_binding_v1.py",
@@ -10610,6 +10660,16 @@
       "path": "tests/ops/test_paper_clock_prestart_v1.py",
       "before_sha256": null,
       "sha256": "919217fd1d2a8fbc25669c48daff7233214b997b8205e91737790484d1ba4c68"
+    },
+    {
+      "path": "tests/ops/test_paper_evidence_ranked_v1.py",
+      "before_sha256": null,
+      "sha256": "bb5106322e16fbf0d7b9d8625c85ae635c0edccf78b726c325d0c2276896e028"
+    },
+    {
+      "path": "tests/ops/test_paper_evidence_v1.py",
+      "before_sha256": null,
+      "sha256": "777382fdacf82e32c8da9c345948d0c7c3983bdeab6a10149093b7de5a4ef84e"
     },
     {
       "path": "tests/ops/test_paper_market_supply_v1.py",
