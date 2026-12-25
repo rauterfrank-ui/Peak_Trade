@@ -19,6 +19,7 @@ def window(folder, release):
     study._signed(release.keys, cert["end_signatures"], roles, end)
     require(
         body["order"] == cert["order"] == digest(o)
+        and body["authority"] == "NONE"
         and end == study.completion(o, end["head"], end["count"], end["at"])
         and release.current(end["at"]),
         "ORDER",
@@ -26,13 +27,8 @@ def window(folder, release):
     start = body["start"]
     checked(folder / "write-start.json", digest(start))
     points, first = study._points(folder, end)
-    require(
-        len(points) == len(body["results"])
-        and start["result"] in body["results"]
-        and points[body["results"].index(start["result"])]["booked"] <= start["wall"]
-        and digest(points) == cert["points"],
-        "RESULTS",
-    )
+    require(digest(points) == cert["points"], "RESULTS")
+    audit.read_results(folder, o, body, points)
     actual = series.paper_coverage(
         o, body["window"], first, start, end["at"], body["end_mono"], [p["booked"] for p in points]
     )

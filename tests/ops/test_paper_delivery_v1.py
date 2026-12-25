@@ -419,11 +419,36 @@ def test_decode_original(tmp_path, lane, monkeypatch):
 
 
 def test_shadow_audit(tmp_path):
-    facts = dict(session="scheduled-7-s1", revision="a", slot=1, dispatch=88)
+    facts = dict(session="scheduled-7-s1", revision="a", slot=1, dispatch=88, seconds=7200)
+    (tmp_path / "session_manifest.json").write_text(
+        json.dumps(
+            dict(
+                session_id=facts["session"],
+                lane_id="LANE_1",
+                canonical_instrument_id="c",
+                venue_instrument_id="i",
+            )
+        )
+    )
+    (tmp_path / "planned_actual_timestamps.json").write_text(
+        json.dumps(
+            dict(started_wall=90, planned_duration_seconds=7200, earliest_start=80, expires_at=7290)
+        )
+    )
+    stamps = [99, 103, 106, 109, 113]
 
     def row(t):
         return (
-            json.dumps(dict(receive_ts_unix=t, venue_instrument_id="i", mid_price=1)).encode()
+            json.dumps(
+                dict(
+                    sequence=stamps.index(t) + 1,
+                    receive_ts_unix=t,
+                    event_ts_unix=t,
+                    canonical_instrument_id="c",
+                    venue_instrument_id="i",
+                    mid_price=1,
+                )
+            ).encode()
             + b"\n"
         )
 
@@ -434,6 +459,7 @@ def test_shadow_audit(tmp_path):
             instrument="i",
             revision="a",
             started_at=100,
+            mono=50,
             source=sha256(row(99)).hexdigest(),
             authority="NONE",
         )
@@ -451,9 +477,7 @@ def test_shadow_audit(tmp_path):
             )
         )
     )
-    (tmp_path / "market_data_sequence.jsonl").write_bytes(
-        b"".join(row(i) for i in [99, 103, 106, 109, 113])
-    )
+    (tmp_path / "market_data_sequence.jsonl").write_bytes(b"".join(row(i) for i in stamps))
     assert c.shadow_window(tmp_path, facts, 10, 3)["count"] == 3
     with pytest.raises(ValueError, match="GAP"):
         c.shadow_window(tmp_path, facts, 10, 2)

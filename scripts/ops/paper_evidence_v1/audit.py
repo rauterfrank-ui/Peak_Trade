@@ -4,7 +4,50 @@ from scripts.ops import offline_paper_study_v1 as study
 from scripts.ops.offline_flat_originals_v1 import checked, digest, require, retain, workspace
 from scripts.ops.offline_flat_paper_v1 import Account, accounting_decimal_context_v1
 from .measurement import opening
-from .series import paper_coverage
+from .series import paper_coverage, starts_measurement
+
+
+def read_results(folder, order, body, points):
+    """Bind the start marker to the first qualifying readback, even on replay."""
+    sequences = body["sequences"]
+    require(len(points) == len(body["results"]), "COUNT")
+    require(
+        len(points) == len(sequences)
+        and all(type(n) is int and 0 <= n < body["completion"]["count"] for n in sequences)
+        and sorted(set(sequences)) == sequences,
+        "SEQUENCE",
+    )
+    observing = order["arm"] == "wait" and order["development"] is None
+    key = previous = digest(order)
+    events = []
+    anchor = None
+    for i, point in enumerate(points):
+        pin = body["results"][i]
+        seq = body["sequences"][i]
+        event = checked(folder / f"{seq}.result", pin)
+        packet = checked(folder / f"{seq}.packet", event["packet"])
+        original = checked(folder / f"{seq}.input", event["input"])
+        require(
+            event["previous"] == previous
+            and packet["point"] == point
+            and packet["bodies"] == original["bodies"]
+            and original["order"] == key
+            and original["market"] == {k: v for k, v in point.items() if k != "booked"},
+            "INPUT",
+        )
+        previous = pin
+        if anchor is None and starts_measurement(event["result"], observing=observing):
+            anchor = i
+        events.append(dict(point=point, **event))
+    start = body["start"]
+    require(
+        anchor is not None
+        and body["results"][anchor] == start["result"]
+        and points[anchor]["booked"] <= start["wall"]
+        and (anchor + 1 == len(points) or start["wall"] <= points[anchor + 1]["received"]),
+        "START_RESULT",
+    )
+    return events
 
 
 @accounting_decimal_context_v1()
@@ -33,31 +76,11 @@ def certify(root, release, request, *, signatures, end_signatures, account_root)
     points, first = study._points(folder, end)
     start = body["start"]
     checked(folder / "write-start.json", digest(start))
-    require(len(points) == len(body["results"]) and start["result"] in body["results"], "COUNT")
-    require(
-        len(points) == len(body["sequences"])
-        and sorted(set(body["sequences"])) == body["sequences"],
-        "SEQUENCE",
-    )
-    previous = key
-    events = []
+    events = read_results(folder, o, body, points)
     seen = set()
     consumed = False
-    for i, point in enumerate(points):
-        pin = body["results"][i]
-        seq = body["sequences"][i]
-        event = checked(folder / f"{seq}.result", pin)
-        packet = checked(folder / f"{seq}.packet", event["packet"])
-        original = checked(folder / f"{seq}.input", event["input"])
-        require(
-            event["previous"] == previous
-            and packet["point"] == point
-            and packet["bodies"] == original["bodies"]
-            and original["order"] == key
-            and original["market"] == {k: v for k, v in point.items() if k != "booked"},
-            "INPUT",
-        )
-        previous = pin
+    for event in events:
+        point = event["point"]
         result = event["result"]
         require(
             result.get("orders_sent", 0) == result.get("permits_created", 0) == 0, "SIDE_EFFECT"
@@ -79,13 +102,11 @@ def certify(root, release, request, *, signatures, end_signatures, account_root)
                     "CONSUMER",
                 )
                 consumed = True
-        events.append(dict(point=point, **event))
     import json
 
     window = body["window"]
     require(
-        window == json.loads((account_root / "window.json").read_bytes())
-        and start["wall"] >= points[body["results"].index(start["result"])]["booked"],
+        window == json.loads((account_root / "window.json").read_bytes()),
         "WINDOW",
     )
     audit = paper_coverage(

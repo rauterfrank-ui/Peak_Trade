@@ -27,6 +27,7 @@ from scripts.ops.scheduled_test_slots_v1 import manual, shadow_evidence
 from src.ops import ranked_slot_run_source_v1 as ranked
 from src.ops.filegate_recovery_authority_v1 import _signed
 from tests.ops.test_paper_delivery_v1 import generation
+from tests.ops.test_paper_measurement_window_v1 import write_shadow
 from tests.ops.test_paper_feedback_v1 import D, fixture, samples
 
 START = fixture.C1
@@ -210,8 +211,7 @@ def build(
     monkeypatch.setattr(scope, "check_run", lambda *a: trust)
     monkeypatch.setattr(supervisor, "audit_handoff", lambda *a: "synthetic")
     monkeypatch.setattr(manual.host, "read_completion", lambda *a: "DONE")
-    monkeypatch.setattr(shadow_evidence, "shadow_evidence", lambda *a: None)
-    monkeypatch.setattr(calendar, "shadow_window", lambda _, f, **kw: dict(end=f["dispatch"] + 10))
+    monkeypatch.setattr(shadow_evidence, "shadow_evidence", lambda path, slot: path / "shadow")
     real_selection = ranked.read_ranked_paper_slot_v1
 
     def selection(cfg):
@@ -275,6 +275,9 @@ def build(
             series.claim(root, batch, facts, now)
             if slot in (2, 5):
                 certs[str(slot)] = capture(trust, facts, keys, i, monkeypatch)
+            else:
+                (path / "shadow").mkdir()
+                write_shadow(path / "shadow", facts)
             now += 1
             journal.change(run, slot, "STARTING", "RETURNED", reason="DONE")
         now = trust["review_at"]
@@ -293,6 +296,14 @@ def build(
             ),
         )
         review = calendar.review(trust, certs, anchors=trust["keys"], preview_pin=pin)
+        slots = checked(root / "review.json", review)["slots"]
+        assert set(slots) == {"1", "2", "4", "5"} and all(
+            row["terminal"] == "DONE" for row in slots.values()
+        )
+        for label in ("1", "4"):
+            row = slots[label]
+            assert row["first_received"] == row["start"] + 2 and row["last_received"] == row["end"]
+            assert row["max_gap"] == 2 and row["after_window"] == 1
         refs.append(dict(preview=trust["preview"], pin=pin, review=review))
     return template, keys, refs
 
