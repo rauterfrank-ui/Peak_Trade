@@ -499,17 +499,18 @@ def _enter(session, cards, sample, model, limit, deferred):
         cards.defer_entry_v1(review)
         return dict(status="WAITING_FOR_LIQUID_MARKET", entry_review=review)
     entry = _Entry(session, sample, model, limit, version)
-    require(reviews._offline.get() is None, "NESTED")
-    token = reviews._offline.set(entry)
-    try:
-        with cards.observe_v1():
-            result = session.step_v1(
-                market, clock=lambda: sample.booked if entry.proof else sample.reviewed, **kwargs
-            )
-        cards.complete_v1(result)
-        return result
-    finally:
-        reviews._offline.reset(token)
+    from scripts.ops.run_zkp_lane1_paper_v1 import _paper_step
+
+    with cards.observe_v1():
+        result = _paper_step(
+            session,
+            market,
+            lambda: sample.booked if entry.proof else sample.reviewed,
+            kwargs,
+            measurement=entry,
+        )
+    cards.complete_v1(result)
+    return result
 
 
 def _inventory(folder):
@@ -595,6 +596,7 @@ def run(
     valid_from=None,
     valid_until=None,
     revoked_at=None,
+    stream=None,
 ):
     """Offline only. Version is an independent pin or None for observation.
 
@@ -607,13 +609,26 @@ def run(
 
     workspace(root)
     plan = checked(root / "plan.json", plan_key)
-    samples = tuple(samples)
+    if stream is None:
+        samples = tuple(samples)
+        packets = samples
+    else:
+        from scripts.ops.offline_paper_study_v1 import Stream
+        from itertools import chain
+
+        require(
+            type(stream) is Stream and samples is stream and trusted == stream.identity, "STREAM"
+        )
+        iterator = iter(samples)
+        first = next(iterator, None)
+        samples = () if first is None else (first,)
+        packets = chain(samples, iterator)
     require(
         not os.environ.get("PEAK_TRADE_UP_PAPER_CONFIRMATION_DIR")
         and name in plan["comparison"] + plan["replication"]
         and samples
         and samples[0].market.market_event_unix > plan["target"]["holdout"]
-        and tape_key(name, samples) == trusted
+        and (stream is not None or tape_key(name, samples) == trusted)
         and type(duration) is int
         and 0 < duration <= 7200
         and type(deferred) is bool
@@ -668,15 +683,26 @@ def run(
         duration=duration,
         authority="NONE",
     )
+    if stream is not None:
+        settings["stream"] = stream.identity
     folder = root / digest(settings)
     require(folder.resolve() == folder, "ROOT")
     session = retain(folder / "session.json", settings)
     with occupied.exclusive_v1(folder / ".replay.lock"):
         path = folder / "result.json"
+        if stream is not None:
+            stream.folder = folder
         if path.exists():
             key = digest(paper.study.read_v1(path))
             result, _ = read_cycle(folder, key)
             require(result["session"] == session, "SESSION")
+            if stream is not None:
+                rows = list(packets)
+                require(
+                    result["completion"]
+                    == stream.finish(rows, result["started_at"], duration, result["hard_end"]),
+                    "RETRY",
+                )
             return key
         work = Path(mkdtemp(dir=folder, prefix="attempt-"))
         arm = Portfolio(work, name, plan, samples[0].market, model, selections=selections)
@@ -689,9 +715,11 @@ def run(
         pins = []
         start = start_pin = None
         hard = samples[0].market.observed_unix + 7200
-        for i, sample in enumerate(samples):
+        processed = []
+        for i, sample in enumerate(packets):
             if sample.booked >= hard or start is not None and sample.booked > start + duration:
                 break
+            processed.append(sample)
             market = sample.market
             point = sample.evidence()
             retain(work / f"{i}.market", point)
@@ -803,8 +831,16 @@ def run(
                 prior, host, arm.session = host, None, None
             if result["status"] == "BLOCKED":
                 break
-        require(pins and tape_key(name, samples) == trusted, "SOURCE")
-        elapsed = 0 if start is None else samples[len(pins) - 1].booked - start
+        require(pins and (stream is not None or tape_key(name, samples) == trusted), "SOURCE")
+        elapsed = 0 if start is None else processed[-1].booked - start
+        extra = {}
+        if stream is not None:
+            if processed[-1] is stream.samples[-1] and stream.end is None:
+                require(next(packets, None) is None, "TRUNCATED")
+            completion = stream.finish(processed, start, duration, hard)
+            extra = dict(completion=completion)
+            if completion["covered"]:
+                elapsed = duration
         from src.ops.bounded_peaktrade_system_composition_v1.paper_episode_outcome_v1 import (
             recorded_paper_feedback_v1,
         )
@@ -815,6 +851,7 @@ def run(
         key = retain(
             path,
             dict(
+                **extra,
                 session=session,
                 feedback=feedback,
                 generation=work.name,
@@ -824,7 +861,7 @@ def run(
                 started_at=start,
                 elapsed=elapsed,
                 hard_end=hard,
-                covered=elapsed >= duration,
+                covered=elapsed >= duration if stream is None else completion["covered"],
                 outcomes=arm.outcomes,
                 pending=[digest(p) for p, _, _ in arm.pending],
                 authority="NONE",

@@ -652,12 +652,25 @@ def _paper_receiver(observers):
         return None
 
 
-def _drive(root, *args, **kwargs):
+def _drive(root, market, opening, occupied, policy, deadline, revision, *args, **kwargs):
     # Both admission paths still hold the original Paper driver lock here.
     with ExitStack() as observers:
-        result = _drive_window(root, *args, **kwargs, observers=observers)
+        result = _drive_window(
+            root,
+            market,
+            opening,
+            occupied,
+            policy,
+            deadline,
+            revision,
+            *args,
+            **kwargs,
+            observers=observers,
+        )
     immutable_json_v1(root / "closeout.json", result)
     seal_xperp_paper_archive_v1(root, result)
+    if (root / "measurement-start.json").exists():
+        _measurement_end(root, revision)
     return result
 
 
@@ -675,6 +688,139 @@ def _entry_arguments(occupied, session, cards, current_card, require_card, fill_
             opening_kwargs["prechecked_card"] = review
             opening_kwargs["prechecked_source"] = cards.entry_card_v1()
     return review, opening_kwargs
+
+
+def _paper_step(session, market, clock, kwargs, *, measurement=None):
+    """The same locked Paper step. Only the isolated study can supply a measured input."""
+    if measurement is None:
+        return session.step_v1(market, clock=clock, **kwargs)
+    from scripts.ops.offline_paper_cycle_v1 import Opening, _Entry, reviews
+
+    if (
+        type(session) is not Opening
+        or type(measurement) is not _Entry
+        or measurement.session is not session
+        or reviews._offline.get() is not None
+    ):
+        raise ValueError("PAPER_MEASUREMENT_SCOPE")
+    token = reviews._offline.set(measurement)
+    try:
+        return session.step_v1(market, clock=clock, **kwargs)
+    finally:
+        reviews._offline.reset(token)
+
+
+def drive_paper_study_v1(root, plan_key, development, name, packets, *, release, assignments, arm):
+    """Offline input only. No CLI, scheduler, venue or operating account."""
+    from scripts.ops.offline_paper_study_v1 import drive
+
+    return drive(
+        root,
+        plan_key,
+        development,
+        name,
+        packets,
+        release=release,
+        assignments=assignments,
+        arm=arm,
+    )
+
+
+def _measurement_start(root, revision, session, market, path, result):
+    # The safety window belongs to the scheduler. Never move or extend it.
+    if (
+        session.slot.lane_id not in ("LANE_2", "LANE_5")
+        or result.get("status") not in ("EVALUATED", "ENTRY_DECIDED", "FIRST_FILL_BOOKED")
+        or not result.get("entry_review")
+    ):
+        return
+    marker = root / "measurement-start.json"
+    if marker.is_symlink():
+        raise ValueError("PAPER_MEASUREMENT_PATH")
+    if marker.exists():
+        return
+    if path.read_bytes() != canonical_bytes_v1(result):
+        raise ValueError("PAPER_MEASUREMENT_READBACK")
+
+    review = result["entry_review"]
+    if (
+        review.get("lane_id") != session.slot.lane_id
+        or review.get("venue_native_id") != market.slot.native_id
+        or not market.source_hashes
+        or result.get("source_hashes") != market.source_hashes
+    ):
+        return
+    snapshot = dict(
+        revision=revision,
+        session=root.name,
+        lane=session.slot.lane_id,
+        instrument=market.slot.native_id,
+        sources=market.source_hashes,
+        decision=sha256(path.read_bytes()).hexdigest(),
+        result=str(path.relative_to(root)),
+        account=session.accounting.to_durable_dict(),
+    )
+    evidence = root / "measurement-origin.json"
+    immutable_json_v1(evidence, snapshot)
+    if evidence.read_bytes() != canonical_bytes_v1(snapshot):
+        raise ValueError("PAPER_MEASUREMENT_ORIGIN")
+    immutable_json_v1(
+        marker,
+        dict(
+            origin=sha256(evidence.read_bytes()).hexdigest(),
+            started_at=time(),
+            monotonic_ns=perf_counter_ns(),
+            authority="NONE",
+        ),
+    )
+
+
+def read_paper_measurement_v1(root, revision):
+    marker = root / "measurement-start.json"
+    evidence = root / "measurement-origin.json"
+    if marker.is_symlink() or evidence.is_symlink():
+        raise ValueError("PAPER_MEASUREMENT_PATH")
+    start = json.loads(marker.read_bytes())
+    raw = evidence.read_bytes()
+    snapshot = json.loads(raw)
+    decision = root / snapshot["result"]
+    if (
+        start["origin"] != sha256(raw).hexdigest()
+        or snapshot["revision"] != revision
+        or snapshot["session"] != root.name
+        or decision.resolve() != decision
+        or not decision.is_relative_to(root)
+        or sha256(decision.read_bytes()).hexdigest() != snapshot["decision"]
+        or not isfinite(start["started_at"])
+        or start["monotonic_ns"] <= 0
+    ):
+        raise ValueError("PAPER_MEASUREMENT_BINDING")
+    return start
+
+
+def _measurement_end(root, revision):
+    marker = root / "measurement-start.json"
+    if not marker.exists():
+        return
+    start = read_paper_measurement_v1(root, revision)
+    window = json.loads((root / "window.json").read_bytes())
+    end = time()
+    hard = window["started_at"] + window["duration_seconds"]
+    # Never award pre-roll or overrun. A separate data audit determines coverage.
+    elapsed = min(
+        min(end, hard) - start["started_at"], (perf_counter_ns() - start["monotonic_ns"]) / 1e9
+    )
+    immutable_json_v1(
+        root / "measurement-end.json",
+        dict(
+            start=sha256(marker.read_bytes()).hexdigest(),
+            ended_at=end,
+            hard_end=hard,
+            elapsed=max(0, elapsed),
+            status="CLOCK_INVALID" if elapsed < 0 else "DATA_AUDIT_REQUIRED",
+            authority="NONE",
+        ),
+    )
 
 
 def _drive_window(
@@ -838,8 +984,8 @@ def _drive_window(
                             else None,
                         ),
                     ):
-                        result = (occupied or opening).step_v1(
-                            market, clock=fill_clock, **opening_kwargs
+                        result = _paper_step(
+                            occupied or opening, market, fill_clock, opening_kwargs
                         )
                         if (
                             occupied is not None
@@ -897,6 +1043,8 @@ def _drive_window(
                     if initial_five is not None
                     else "SLOT2_INITIAL_RESULT_READBACK"
                 )
+            if occupied is None and opening is not None:
+                _measurement_start(root, revision, opening, market, result_path, result)
             if result["status"] == "FIRST_FILL_BOOKED":
                 occupied = ZkpPaperContinuationV1(
                     root=root, repo=REPO, revision=revision, slot=opening.slot
