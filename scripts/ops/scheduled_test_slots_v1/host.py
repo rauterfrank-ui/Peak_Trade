@@ -688,6 +688,10 @@ def drive(
                     _recovery_guard(journal, run, plan)
                     preflight()
                 if run.manual:
+                    from scripts.ops.paper_evidence_v1.scope import prepare_order
+
+                    prepare_order(journal, run, slot, cfg, digest, deadline)
+                    require(selection(run, slot, sources) == cfg, "N5_CHANGED_DURING_RELEASE")
                     before_start(journal, run, host)
                 if slot in (4, 5) and plan:
 
@@ -743,6 +747,9 @@ def drive(
         try:
 
             def start():
+                from scripts.ops.paper_evidence_v1.scope import before_child
+
+                before_child(journal, run, slot)
                 if run.research and "study_start" in extra:
                     from .journal import check_study_start
 

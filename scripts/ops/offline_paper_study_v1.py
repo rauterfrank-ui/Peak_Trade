@@ -254,77 +254,87 @@ class Stream:
         self.first = None
         retain(self.directory / "order.json", dict(order=self.order, signatures=release.signatures))
 
+        self.last = 0
+
     def __iter__(self):
-        previous = None
-        last = 0
         for packet in self.packets:
-            if type(packet) is End:
-                require(
-                    self.first is not None
-                    and self.release.current(packet.at)
-                    and last <= packet.at <= self.first + 7200
-                    and not any(True for _ in self.packets),
-                    "END",
-                )
-                body = completion(self.order, self.head, self.count, packet.at)
-                _signed(self.release.keys, packet.signatures, ("producer", "reviewer"), body)
-                self.end = packet.at
-                self.seal = retain(
-                    self.directory / "end.json", dict(body=body, signatures=packet.signatures)
-                )
+            sample = self.accept(packet)
+            if self.end is not None:
                 return
-            require(
-                type(packet) is Packet
-                and type(packet.sequence) is int
-                and packet.sequence == self.count
-                and self.release.current(packet.received)
-                and packet.received > last,
-                "SEQUENCE",
-            )
-            self.first = self.first or packet.received
-            require(packet.received < self.first + 7200, "HARD_END")
-            s = packet.sample
-            if s is None:
-                require(
-                    isinstance(packet.rejection, str)
-                    and packet.rejection.strip()
-                    and all(type(b) is bytes for b in packet.rejected_bodies),
-                    "REJECTION",
-                )
-                evidence = None
-                bodies = [b.hex() for b in packet.rejected_bodies]
-                last = packet.received
-            else:
-                require(
-                    type(s) is originals.Sample
-                    and not packet.rejected_bodies
-                    and packet.rejection is None
-                    and packet.received == s.market.observed_unix
-                    and s.market.slot.lane_id == self.order["lane"]
-                    and s.market.market_event_unix > self.order["issued"]
-                    and self.release.current(s.booked)
-                    and s.booked < self.first + 7200,
-                    "PACKET",
-                )
-                s.verify(self.plan, previous)
-                bodies = _raw(s, self.order["source"])
-                evidence = s.evidence()
-                previous = s
-                last = s.booked
-            row = dict(
-                previous=self.head,
-                sequence=self.count,
-                received=packet.received,
-                point=evidence,
-                rejection=packet.rejection,
-                bodies=bodies,
-            )
-            self.head = retain(self.directory / f"{self.count}.packet", row)
-            self.count += 1
-            if s is not None:
-                self.samples.append(s)
-                yield s
+            if sample is not None:
+                yield sample
         raise ValueError("PAPER_END_MISSING")
+
+    def accept(self, packet):
+        """Push one real packet through the identical signed stream contract."""
+        require(self.end is None, "SEALED")
+        previous = self.samples[-1] if self.samples else None
+        last = self.last
+        if type(packet) is End:
+            require(
+                self.first is not None
+                and self.release.current(packet.at)
+                and last <= packet.at <= self.first + 7200
+                and not any(True for _ in self.packets),
+                "END",
+            )
+            body = completion(self.order, self.head, self.count, packet.at)
+            _signed(self.release.keys, packet.signatures, ("producer", "reviewer"), body)
+            self.end = packet.at
+            self.seal = retain(
+                self.directory / "end.json", dict(body=body, signatures=packet.signatures)
+            )
+            return
+        require(
+            type(packet) is Packet
+            and type(packet.sequence) is int
+            and packet.sequence == self.count
+            and self.release.current(packet.received)
+            and packet.received > last,
+            "SEQUENCE",
+        )
+        self.first = self.first or packet.received
+        require(packet.received < self.first + 7200, "HARD_END")
+        s = packet.sample
+        if s is None:
+            require(
+                isinstance(packet.rejection, str)
+                and packet.rejection.strip()
+                and all(type(b) is bytes for b in packet.rejected_bodies),
+                "REJECTION",
+            )
+            evidence = None
+            bodies = [b.hex() for b in packet.rejected_bodies]
+            self.last = packet.received
+        else:
+            require(
+                type(s) is originals.Sample
+                and not packet.rejected_bodies
+                and packet.rejection is None
+                and packet.received == s.market.observed_unix
+                and s.market.slot.lane_id == self.order["lane"]
+                and s.market.market_event_unix > self.order["issued"]
+                and self.release.current(s.booked)
+                and s.booked < self.first + 7200,
+                "PACKET",
+            )
+            s.verify(self.plan, previous)
+            bodies = _raw(s, self.order["source"])
+            evidence = s.evidence()
+            self.last = s.booked
+        row = dict(
+            previous=self.head,
+            sequence=self.count,
+            received=packet.received,
+            point=evidence,
+            rejection=packet.rejection,
+            bodies=bodies,
+        )
+        self.head = retain(self.directory / f"{self.count}.packet", row)
+        self.count += 1
+        if s is not None:
+            self.samples.append(s)
+            return s
 
     def finish(self, processed, start, duration, hard):
         require(

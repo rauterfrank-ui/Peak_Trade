@@ -1152,6 +1152,7 @@ class WallclockSessionRuntimeV1:
         last_tick: ObservationMarketTickV1 | None = None
         last_market_event = None
         ranked_event_prices = set()
+        measured_start = None
         scheduled = re.fullmatch(r"scheduled-([1-9][0-9]*)-s([14])", session_id)
         recovery_clock = bool(
             scheduled
@@ -1583,6 +1584,10 @@ class WallclockSessionRuntimeV1:
                             "mapping_digest": normalized.mapping_digest,
                         },
                     )
+                    if scheduled and ranked_slot is not None and measured_start is None:
+                        from .measurement_v1 import begin
+
+                        measured_start = begin(self, session_id, ranked_slot, tick, normalized)
                     if self._o7_live_ohlcv_bridge is not None:
                         bridge_out = self._o7_live_ohlcv_bridge.ingest_normalized_event(
                             normalized,
@@ -2002,6 +2007,13 @@ class WallclockSessionRuntimeV1:
         except WallclockStateMachineError as exc:
             self._abort("INVARIANT_VIOLATION", str(exc))
 
+        if measured_start is not None:
+            from .measurement_v1 import finish
+
+            try:
+                finish(self, measured_start, duration)
+            except WallclockEvidenceError as exc:
+                self._abort("EVIDENCE_SINK_FAILURE", str(exc))
         # Shutdown finalize
         if self.state == WallclockSessionState.RUNNING:
             try:

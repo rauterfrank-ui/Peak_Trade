@@ -39,21 +39,6 @@ class Opening(paper.ZkpPaperEntryV1):
         source = Path(self.ranked_config["paper_account_opening"]["path"])
         return source.parents[2] / self.root.name
 
-    def _prepare_fill(self, cycle, market, market_checks, clock):
-        if self.measured_cap is not None:
-            market_checks = {
-                side: dict(
-                    check,
-                    quantity_cap_contracts=str(
-                        min(self.measured_cap, D(check["quantity_cap_contracts"]))
-                    ),
-                )
-                if check["risk_admitted"]
-                else check
-                for side, check in market_checks.items()
-            }
-        return super()._prepare_fill(cycle, market, market_checks, clock)
-
     def _opening_episode(self, args, fill, sources):
         if self.previous is None:
             return super()._opening_episode(args, fill, sources)

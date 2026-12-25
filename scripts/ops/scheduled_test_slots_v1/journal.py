@@ -498,6 +498,9 @@ class Journal:
         """One transaction covers the source and all four jobs."""
         existing = db.execute("SELECT source FROM runs WHERE id=?", (run.id,)).fetchone()
         if existing is None:
+            from scripts.ops.paper_evidence_v1.scope import check_run
+
+            check_run(self.root, run)
             require(time.time() < deadline, "STALE_TEST_RUN")
             db.execute(
                 "INSERT INTO runs VALUES(?,?,?,?)",
