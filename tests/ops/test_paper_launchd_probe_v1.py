@@ -80,3 +80,19 @@ def test_cleanup_after_driver_failure(isolated, monkeypatch):
     with pytest.raises(RuntimeError, match="driver"), probe._managed(p):
         raise RuntimeError("driver")
     assert calls == [("bootstrap", (probe.ctl.domain, str(path))), ("bootout", (target,))]
+
+
+@pytest.mark.parametrize("case", ["claim", "heartbeat"])
+def test_marker_set_matches_crash_phase(isolated, case):
+    p = isolated
+    if case == "heartbeat":
+        probe.sandbox.activate_double(p)
+        probe.svc._pause()
+        probe.svc._halt()
+    probe.sandbox.h.archive(p.trust, confirmation=p.gen)
+    probe._archive(p, case)
+    with pytest.raises(ValueError, match="MARKER_SET"):
+        probe._archive(p, "heartbeat" if case == "claim" else "claim")
+    probe.ctl.save(p.folder / "shutdown/unexpected", b"unexpected")
+    with pytest.raises(ValueError, match="MARKER_SET"):
+        probe._archive(p, case)

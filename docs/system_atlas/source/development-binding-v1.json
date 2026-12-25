@@ -9124,7 +9124,7 @@
     {
       "path": "tests/ops/paper_launchd_probe_v1.py",
       "before_sha256": null,
-      "sha256": "9c8ab77e3a7f7fb97025b83db090bf382576c6b1a9bcda769e6fce8cf53ce868"
+      "sha256": "7bc01416b78afbd34b1b504904b510e677ff4a5abc6bf0e2fa40350b6dc6d91f"
     },
     {
       "path": "tests/ops/slot1_capital_checks.py",
@@ -10729,7 +10729,7 @@
     {
       "path": "tests/ops/test_paper_launchd_probe_v1.py",
       "before_sha256": null,
-      "sha256": "87ae6357bf17d7d776befee36051886f3306d061f315f606354920dc3d9d440b"
+      "sha256": "37786cd0d5f18de3239414f3b51f610df7d7601965e121043847ad07c8af4acc"
     },
     {
       "path": "tests/ops/test_paper_market_supply_v1.py",

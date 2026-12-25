@@ -227,6 +227,21 @@ def _kill(p, index):
     _control("kill", "SIGKILL", target).check_returncode()
 
 
+def _archive(p, case):
+    # Before the first lease no activation markers can have been staged.
+    markers = {} if case == "claim" else sandbox.h.markers(p.trust)
+    directory = p.folder / "shutdown"
+    receipt = svc.study.read_v1(p.folder / "shutdown.json")
+    require(
+        receipt["series"] == p.gen
+        and receipt["markers"] == {k: ctl.sha(v) for k, v in markers.items()}
+        and {path.name for path in directory.iterdir()} == set(markers),
+        "MARKER_SET",
+    )
+    for name, value in markers.items():
+        require(svc._file(directory / name) == value, "MARKER")
+
+
 def _verify(p, case, beat):
     expected = {"clean": 1, "claim": 2, "heartbeat": 2, "bootout": 3, "review": 3}[case]
     require(not (p.base / "error").exists(), "WORKER_ERROR")
@@ -254,9 +269,7 @@ def _verify(p, case, beat):
     )
     svc.m.stopped()
     svc._idle()
-    require((p.folder / "shutdown.json").is_file(), "SHUTDOWN")
-    for name, value in sandbox.h.markers(p.trust).items():
-        require(svc._file(p.folder / "shutdown" / name) == value, "MARKER")
+    _archive(p, case)
     if case == "claim":
         require(
             not (p.root / "owner.json").exists() and not (p.folder / "paper-guard.json").exists(),
