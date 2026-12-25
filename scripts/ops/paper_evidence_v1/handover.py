@@ -1,6 +1,7 @@
 """One generation, cold inspection and shutdown. Does not launch or unpause anything."""
 
 from datetime import datetime
+from math import isfinite
 import json
 import os
 from pathlib import Path
@@ -237,20 +238,52 @@ def archive(trust, *, confirmation):
     )
 
 
+class GenerationStop:
+    """One external supervisor's callbacks. A restarted supervisor reasserts the stop."""
+
+    def __init__(self, confirmation, *, block_starts, halt, verify):
+        self.confirmation = confirmation
+        self.block_starts = block_starts
+        self.halt = halt
+        self.verify = verify
+        self.requested = False
+        self.confirmed = False
+
+    def __call__(self):
+        self.requested = True
+        if self.confirmed:
+            try:
+                require(self.verify(self.confirmation) is True, "STOP_UNCONFIRMED")
+                m.quiescent()
+                return
+            except Exception:
+                self.confirmed = False
+        # A failed pause writer must not suppress the independent shutdown attempt.
+        try:
+            require(self.block_starts(self.confirmation) is not False, "START_BLOCK_FAILED")
+        finally:
+            require(self.halt(self.confirmation) is not False, "HALT_FAILED")
+        require(self.verify(self.confirmation) is True, "STOP_UNCONFIRMED")
+        m.quiescent()
+        self.confirmed = True
+
+
 def deadline(trust, *, confirmation, now, stop, review, aborted=False):
-    """Single-shot callbacks for an independent supervisor. Shutdown precedes any audit."""
+    """Stop or reassert quiescence on every due tick, before any archive access."""
     require(digest(trust) == confirmation, "CONFIRM")
+    require(type(stop) is GenerationStop and stop.confirmation == confirmation, "GENERATION")
+    valid_clock = (type(now) is int or (type(now) is float and isfinite(now))) and now > 0
+    if valid_clock and not aborted and not stop.requested and now < trust["shutdown"]:
+        return "WAIT"
+    stop()
+    require(valid_clock, "CLOCK")
+    m.quiescent()
     root = Path(trust["series"])
     workspace(root)
-    if not os.path.lexists(root / "shutdown.json"):
-        if not aborted and now < trust["shutdown"]:
-            return "WAIT"
-        stop()
-        archive(trust, confirmation=confirmation)
+    # Rebuild and compare the immutable receipt even on retry. Its existence alone
+    # never proves the services stopped or the marker archive is complete.
+    archive(trust, confirmation=confirmation)
     m.stopped()
-    from scripts.ops.offline_flat_originals_v1 import study
-
-    require(study.read_v1(root / "shutdown.json")["series"] == confirmation, "SHUTDOWN")
     if now < trust["review_at"]:
         return "STOPPED"
     try:

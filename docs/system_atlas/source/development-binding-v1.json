@@ -2949,7 +2949,7 @@
     {
       "path": "scripts/ops/offline_paper_study_v1.py",
       "before_sha256": null,
-      "sha256": "e982a812095a939672d7ac26065714749fa197383fe92c40c37a2f067206504d"
+      "sha256": "6a5adac09122362711fd30bbebd811fc7fd9e5a7bc8fa5531ee814391de8d00e"
     },
     {
       "path": "scripts/ops/offline_rejection_diagnosis_v1.py",
@@ -3032,9 +3032,14 @@
       "sha256": "37f44defff55f87d75f4058b3ad4b182e3b897ef594e060f66ee49d4eae13be4"
     },
     {
+      "path": "scripts/ops/paper_evidence_v1/feedback.py",
+      "before_sha256": null,
+      "sha256": "288eb44905fd7dd7c30b7822fc010e6d08266b9673f623eb483079934ceba59c"
+    },
+    {
       "path": "scripts/ops/paper_evidence_v1/handover.py",
       "before_sha256": null,
-      "sha256": "2ed7e428a58d91df08a33332a6327dc78b14451975bdfbca34f4584de1d07a23"
+      "sha256": "853f7fa8caf43ebb695ef5c3c7f42ce1e19d36ac0ed2cbff22341fdd06fb9426"
     },
     {
       "path": "scripts/ops/paper_evidence_v1/host.py",
@@ -10574,7 +10579,7 @@
     {
       "path": "tests/ops/test_offline_paper_study_v1.py",
       "before_sha256": null,
-      "sha256": "b1c3b03895103cc7273dd68524d8eb7cd38646b813791a6b1fbb57b82b974832"
+      "sha256": "ec9716fe30d58408a64f9ff6b62cc4fbc88b38b2c5055fe1d900c75623a8bdbf"
     },
     {
       "path": "tests/ops/test_offline_public_feed_account_reconciliation_v1.py",
@@ -10689,7 +10694,7 @@
     {
       "path": "tests/ops/test_paper_delivery_v1.py",
       "before_sha256": null,
-      "sha256": "2f8864261f63beccda52d94028c058b34004ee8895f04950d33b014c02a6fc52"
+      "sha256": "876b608f7b9924b30a2430541e62a4dcec6a744967bfb02c71446043efb93153"
     },
     {
       "path": "tests/ops/test_paper_evidence_ranked_v1.py",
@@ -10700,6 +10705,11 @@
       "path": "tests/ops/test_paper_evidence_v1.py",
       "before_sha256": null,
       "sha256": "c5bf825b6f80de02b27a1f272f6e190002eae770843686a87fb5eaaecfde6e2c"
+    },
+    {
+      "path": "tests/ops/test_paper_feedback_v1.py",
+      "before_sha256": null,
+      "sha256": "13f408fef3ee8ea550167837c4c2ef3919d1b12c42e6dae60817754183708259"
     },
     {
       "path": "tests/ops/test_paper_market_supply_v1.py",
