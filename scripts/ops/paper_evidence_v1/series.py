@@ -90,7 +90,12 @@ def claim(root, batch, facts, now):
     return retain(root / f"slot-{slot}" / "source.json", facts)
 
 
-def coverage(start, mono, end, end_mono, times, *, hard, duration, gap):
+def window_points(start, duration, times):
+    """Inclusive measurement window. Keep raw packets separate from gap credit."""
+    return [t for t in times if start <= t <= start + duration]
+
+
+def coverage(start, mono, end, end_mono, times, *, hard, duration, gap, allow_tail=True):
     import math
 
     require(
@@ -103,14 +108,45 @@ def coverage(start, mono, end, end_mono, times, *, hard, duration, gap):
     )
     elapsed = max(0, min(end, hard) - start)
     elapsed = max(0, min(elapsed, end_mono - mono))
-    points = [start, *times, start + duration]
+    # A final observation can finish after the loop's deadline check. Validate
+    # the whole sequence through closure before taking the measurement slice.
+    measured = window_points(start, duration, times)
+    points = [start, *measured, start + duration]
     covered = bool(
-        times
+        measured
+        and (allow_tail or len(measured) == len(times))
+        and start <= times[0]
+        and times[-1] <= end
+        and all(a <= b for a, b in zip(times, times[1:]))
         and elapsed >= duration
         and end <= hard
         and all(0 <= b - a <= gap for a, b in zip(points, points[1:]))
     )
     return dict(elapsed=elapsed, covered=covered, authority="NONE")
+
+
+def paper_coverage(order, window, first, start, end, end_mono, bookings):
+    """One clock contract for the host, independent audit and signed replay."""
+    from math import isfinite
+
+    require(
+        all(type(t) in (float, int) and isfinite(t) for t in bookings)
+        and all(a < b for a, b in zip(bookings, bookings[1:])),
+        "BOOKINGS",
+    )
+    hard = min(window["started_at"] + window["duration_seconds"], first + 7200, order["expires"])
+    return coverage(
+        start["wall"],
+        start["mono"],
+        end,
+        end_mono,
+        [t for t in bookings if t >= start["wall"]],
+        hard=hard,
+        duration=order["duration"],
+        gap=order["gap"],
+        # A late trade or holdout event must never be scored by extending the study.
+        allow_tail=order["arm"] == "wait" and order["development"] is None,
+    )
 
 
 def stop(root, batch):

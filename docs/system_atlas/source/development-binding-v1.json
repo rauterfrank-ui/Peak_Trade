@@ -3019,12 +3019,12 @@
     {
       "path": "scripts/ops/paper_evidence_v1/audit.py",
       "before_sha256": null,
-      "sha256": "3202368436b80fca3cd2bb1cb521084b26ec22d60a7ef0857287390d94c175bd"
+      "sha256": "de0e00608f06fa23fc7456e8da55f782839cfd6c5e090cab10782c139c34a0aa"
     },
     {
       "path": "scripts/ops/paper_evidence_v1/calendar.py",
       "before_sha256": null,
-      "sha256": "5cc6390aa62ecfa9f20b6c1688308d1148e127840bc7a0f78d51a1345affe403"
+      "sha256": "bb9950fec3c43319ecc9ca9a5bf505db1cbbcb45dc87099ea1860461fdcc4063"
     },
     {
       "path": "scripts/ops/paper_evidence_v1/entry.py",
@@ -3039,12 +3039,12 @@
     {
       "path": "scripts/ops/paper_evidence_v1/handover.py",
       "before_sha256": null,
-      "sha256": "853f7fa8caf43ebb695ef5c3c7f42ce1e19d36ac0ed2cbff22341fdd06fb9426"
+      "sha256": "c25c9a5b66baba4e4d095ab1ca85319b2560604fb723eb0e4620ac075dfeeaf1"
     },
     {
       "path": "scripts/ops/paper_evidence_v1/host.py",
       "before_sha256": null,
-      "sha256": "a2fe7d1141cb6e005d2021624911c370a7731cbee0fbed1c691080f342053a27"
+      "sha256": "e0b80832cf72c11aad83a3751f369755b54104d807a4d65e9accdbe5fd0eb64b"
     },
     {
       "path": "scripts/ops/paper_evidence_v1/incident.py",
@@ -3069,22 +3069,22 @@
     {
       "path": "scripts/ops/paper_evidence_v1/registration.py",
       "before_sha256": null,
-      "sha256": "488d9d63ff15a57b5a1339ca0d181189b4317fb3a1b206d2893286577d383e88"
+      "sha256": "a63f6eeeed737b54be89780b1ce5dd7c5d071436aeafbbe5f873194e47dee66f"
     },
     {
       "path": "scripts/ops/paper_evidence_v1/replay.py",
       "before_sha256": null,
-      "sha256": "c913cba1b344a64db738038c41f6854280b1f96b825d503e02d933196135af81"
+      "sha256": "9e5835847e1d004af6712d3b460060a8fb55d629688cb73a849a85604663df12"
     },
     {
       "path": "scripts/ops/paper_evidence_v1/scope.py",
       "before_sha256": null,
-      "sha256": "5002163552a0861e14b859d76d6985dfc058b94ec04558e55d5f43ed09e5ed3b"
+      "sha256": "db5c751a4cd67c597008ebe0f9065a3ae81036ad75cca7aaaf889b27c951b4a7"
     },
     {
       "path": "scripts/ops/paper_evidence_v1/series.py",
       "before_sha256": null,
-      "sha256": "5bfebaa0b4cbc8b9ccb2764038289637f4ee658f95e68839731038f7d85447bf"
+      "sha256": "d6d9ecb6e2d99981579c1e7669dc6a4ca5fd2fa5099bd2836fe432bbd974d2a8"
     },
     {
       "path": "scripts/ops/paper_funding_session_v1.py",
@@ -10694,7 +10694,7 @@
     {
       "path": "tests/ops/test_paper_delivery_v1.py",
       "before_sha256": null,
-      "sha256": "876b608f7b9924b30a2430541e62a4dcec6a744967bfb02c71446043efb93153"
+      "sha256": "c093d6462c34e16842e44a4153490bd39df617f0a0683bf2589305b73570efad"
     },
     {
       "path": "tests/ops/test_paper_evidence_ranked_v1.py",
@@ -10704,7 +10704,7 @@
     {
       "path": "tests/ops/test_paper_evidence_v1.py",
       "before_sha256": null,
-      "sha256": "c5bf825b6f80de02b27a1f272f6e190002eae770843686a87fb5eaaecfde6e2c"
+      "sha256": "2c2f3c270af7949e402d2caf9ac809919fb342e51d79be85e503f32e07350858"
     },
     {
       "path": "tests/ops/test_paper_feedback_v1.py",

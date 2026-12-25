@@ -3061,5 +3061,6 @@
   "increment_reason_paper_evidence_v1": "Inert upgrade checks, one manual rejection, signed Paper measurement and Shadow readback. No service activation.",
   "increment_reason_paper_delivery_v1": "Cold maintenance and rollback, preregistered manual Paper series, signed replay and coverage. No activation.",
   "increment_reason_paper_handover_v1": "Cold acceptance, prospective N5 study binding, stop and first observation. No activation.",
-  "increment_reason_paper_feedback_v1": "Offline signed fixture development on Paper 2 and 5, cold cost comparison and generation-bound stop callbacks before archive access. No activation."
+  "increment_reason_paper_feedback_v1": "Offline signed fixture development on Paper 2 and 5, cold cost comparison and generation-bound stop callbacks before archive access. No activation.",
+  "increment_reason_paper_windows_v1": "Signed timing margins for one four-slot calendar and bounded observation coverage through host, certification, replay and cold review. Offline tests only. No activation."
 }

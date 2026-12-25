@@ -80,8 +80,38 @@ def verify(trust):
         ),
         "TIME",
     )
+    require_series_window(trust, batch["opens"])
     registration.verify(trust, expected)
     return batch
+
+
+def require_series_window(trust, requested):
+    """Check a verified calendar at opening and again at the actual request time.
+
+    All margins are whole seconds from the signed calendar. The receiver may
+    dispatch up to its admission deadline. The four slots run concurrently.
+    """
+    from scripts.ops.scheduled_test_slots_v1.journal import DURATION, RECEIVER_MAX_AGE_S
+    from math import isfinite
+
+    batch = trust["batch"]
+    timing = trust.get("timing")
+    require(
+        type(timing) is dict
+        and set(timing) == {"startup", "closeout", "stop_reserve"}
+        and all(type(v) is int and v > 0 for v in timing.values())
+        and type(requested) in (float, int)
+        and isfinite(requested)
+        and batch["opens"] <= requested,
+        "TIMING",
+    )
+    latest_finish = requested + RECEIVER_MAX_AGE_S + timing["startup"] + DURATION
+    require(
+        all(v["duration"] + timing["startup"] < DURATION for v in trust["shadow"].values())
+        and latest_finish + timing["closeout"] <= batch["expires"]
+        and batch["expires"] + timing["stop_reserve"] <= trust["shutdown"],
+        "SERIES_WINDOW",
+    )
 
 
 def item(trust, raw):
@@ -147,6 +177,24 @@ def close(root, batch):
             automatic_followup=False,
             authority="NONE",
         ),
+    )
+
+
+def paper_window(start, duration, booked):
+    """Report exactly the interval tested by the signed Paper coverage check."""
+    from .series import window_points
+
+    measured = window_points(start, duration, booked)
+    require(measured, "INCOMPLETE")
+    times = [start, *measured, start + duration]
+    return dict(
+        start=start,
+        end=times[-1],
+        count=len(measured),
+        first_booked=measured[0],
+        last_booked=measured[-1],
+        after_window=sum(t > times[-1] for t in booked),
+        max_gap=max(b - a for a, b in zip(times, times[1:])),
     )
 
 
@@ -246,6 +294,7 @@ def review(trust, certificates, *, anchors, preview_pin):
     report = {}
     with manual._reader(manual.Journal(manual.BASE / "receiver")) as db:
         run = manual._read(db, batch["run"], batch["revision"])
+        require_series_window(trust, run.created)
         jobs = manual.Journal._verify(db, run)
         for label, pin in inventory["claims"].items():
             slot = int(label)
@@ -291,22 +340,14 @@ def review(trust, certificates, *, anchors, preview_pin):
                 body = checked(location / "closure-request.json", cert["request"])
                 start = body["start"]["wall"]
                 points, _ = audit.study._points(location, body["completion"])
-                times = [
-                    start,
-                    *[x["booked"] for x in points if x["booked"] >= start],
-                    start + o["duration"],
-                ]
                 entry = next(e for e in trust["candidates"][label] if e["plan"] == o["plan"])
                 learning = None
                 if batch["key"] in trust["calendar"]["development"]:
                     require(cert["host_fills"] == 0 and not cert["open_position"], "OBSERVATION")
                     learning = replay.observation(folder, release, certificates[label], path, entry)
                 report[label] = dict(
-                    start=start,
-                    end=times[-1],
+                    **paper_window(start, o["duration"], [x["booked"] for x in points]),
                     elapsed=body["audit"]["elapsed"],
-                    count=len(times) - 2,
-                    max_gap=max(b - a for a, b in zip(times, times[1:])),
                     plan=o["plan"],
                     learning=learning,
                     certificate=certificates[label],

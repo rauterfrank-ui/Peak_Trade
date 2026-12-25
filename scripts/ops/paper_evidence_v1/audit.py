@@ -4,7 +4,7 @@ from scripts.ops import offline_paper_study_v1 as study
 from scripts.ops.offline_flat_originals_v1 import checked, digest, require, retain, workspace
 from scripts.ops.offline_flat_paper_v1 import Account, accounting_decimal_context_v1
 from .measurement import opening
-from .series import coverage
+from .series import paper_coverage
 
 
 @accounting_decimal_context_v1()
@@ -88,16 +88,8 @@ def certify(root, release, request, *, signatures, end_signatures, account_root)
         and start["wall"] >= points[body["results"].index(start["result"])]["booked"],
         "WINDOW",
     )
-    hard = min(window["started_at"] + window["duration_seconds"], first + 7200, o["expires"])
-    audit = coverage(
-        start["wall"],
-        start["mono"],
-        end["at"],
-        body["end_mono"],
-        [p["booked"] for p in points if p["booked"] >= start["wall"]],
-        hard=hard,
-        duration=o["duration"],
-        gap=o["gap"],
+    audit = paper_coverage(
+        o, window, first, start, end["at"], body["end_mono"], [p["booked"] for p in points]
     )
     require(audit == body["audit"] and audit["covered"] and end["at"] <= first + 7200, "INCOMPLETE")
     net, drawdown = study._account(events)

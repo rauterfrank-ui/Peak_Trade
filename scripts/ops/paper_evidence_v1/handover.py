@@ -136,6 +136,7 @@ def guard(trust, heartbeat, now):
     require(
         heartbeat["state"] == "ARMED"
         and heartbeat["timers"] == timers(trust)
+        and all(type(v) in (int, float) and isfinite(v) and v > 0 for v in (now, heartbeat["at"]))
         and 0 <= now - heartbeat["at"] < 90
         and trust["batch"]["opens"] <= now < trust["batch"]["expires"],
         "GUARD",
@@ -162,6 +163,8 @@ def admission(trust, heartbeat, *, anchors, preview_pin):
     status = json.loads(m._file(ctl.receiver / "status.json"))
     now = time()
     guard(trust, heartbeat, now)
+    # manual._request timestamps the receiver deadline in whole Unix seconds.
+    calendar.require_series_window(trust, int(now))
     require(
         status["state"] == "POLL_OK"
         and status["revision"] == rev

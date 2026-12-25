@@ -5,7 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from scripts.ops import offline_flat_originals_v1 as originals
 from scripts.ops.offline_flat_paper_v1 import REPO
-from scripts.ops.scheduled_test_slots_v1.journal import require
+from scripts.ops.scheduled_test_slots_v1.journal import DURATION, require
 from src.ops.bounded_peaktrade_system_composition_v1 import zkp_paper_market_v1 as market
 from src.ops.productive_futures_accounting_runtime_binding_v1.models_v1 import ContractMetadataV1
 
@@ -80,7 +80,11 @@ def verify(trust, expected):
                 and (
                     (
                         batch["expires"] <= target["holdout"]
-                        and target["minutes"] * 60 < min(7200, batch["expires"] - batch["opens"])
+                        and trust["timing"]["startup"]
+                        + target["minutes"] * 60
+                        + target["max_lag"]
+                        + trust["timing"]["closeout"]
+                        < DURATION
                     )
                     if batch["key"] in trust["calendar"]["development"]
                     else batch["opens"] >= target["holdout"]

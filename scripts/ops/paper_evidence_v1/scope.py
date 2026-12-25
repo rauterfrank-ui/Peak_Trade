@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 from time import time
 from scripts.ops.autonomy_control_v1 import steuerung as ctl
-from scripts.ops.scheduled_test_slots_v1.journal import require
+from scripts.ops.scheduled_test_slots_v1.journal import DURATION, require
 from scripts.ops.offline_flat_originals_v1 import digest, workspace
 from . import series, registration
 
@@ -67,7 +67,10 @@ def check_run(root, run):
         return None
     trust = enrolled(run.sha)
     if trust:
+        from .calendar import require_series_window
+
         require(run.manual and run.id == trust["batch"]["run"], "ONE_SERIES")
+        require_series_window(trust, run.created)
     return trust
 
 
@@ -154,18 +157,22 @@ def read_order(trust, facts, *, cold=False):
     from .host import load_model
 
     load_model(directory, o["plan"], plan, release)
+    timing = trust["timing"]
+    needed = timing["startup"] + o["duration"] + timing["closeout"]
     require(
-        o["duration"] < 7200
-        and o["issued"] + o["duration"] < o["expires"] <= trust["batch"]["expires"]
+        needed < DURATION
+        and o["issued"] + needed < o["expires"] <= trust["batch"]["expires"]
         and (
             o["session"] not in plan["development"]
-            or o["duration"] >= 60 * plan["target"]["minutes"]
+            or o["duration"] >= 60 * plan["target"]["minutes"] + plan["target"]["max_lag"]
         ),
         "WINDOW",
     )
-    if not cold:
+    if cold:
+        require(o["issued"] <= facts["dispatch"] < o["expires"] - needed, "DISPATCH_WINDOW")
+    else:
         now = time()
-        require(release.current(now) and now + o["duration"] < o["expires"], "EXPIRED")
+        require(release.current(now) and now + needed < o["expires"], "EXPIRED")
     return directory, release
 
 
