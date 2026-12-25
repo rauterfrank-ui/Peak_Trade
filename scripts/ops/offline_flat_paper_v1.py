@@ -156,6 +156,9 @@ class Arm:
         self.start(first)
         self.initial = self.peak = self.account.initial_equity
         self.drawdown = D(0)
+        self.max_margin = D(0)
+        self.losses = self.longest_loss_run = 0
+        self.last_flat = self.initial
 
     def start(self, m):
         self.episode += 1
@@ -189,6 +192,13 @@ class Arm:
             return dict(status=self.issue), None
         m = sample.market
         if self.position:
+            self.account.mark_to_market(m.mark)
+            if (
+                self.account.portfolio_state().equity
+                <= self.account.risk_state().maintenance_margin_required
+            ):
+                self.issue = "MARGIN_EXHAUSTED"
+                return dict(status=self.issue), None
             p = self.position["prediction"]
             start = self.position["fill"]["event_time_unix"]
             deadline = p["card"]["body"]["inputs"]["deadline"]
@@ -311,6 +321,14 @@ class Arm:
             "CURSOR",
         )
         equity = self.account.portfolio_state().equity
+        risk = self.account.risk_state()
+        self.max_margin = max(self.max_margin, risk.initial_margin_required)
+        if self.position and equity < risk.initial_margin_required:
+            self.issue = "MARGIN_SHORTFALL"
+        if row["status"] == "CLOSE":
+            self.losses = self.losses + 1 if equity < self.last_flat else 0
+            self.longest_loss_run = max(self.longest_loss_run, self.losses)
+            self.last_flat = equity
         self.peak = max(self.peak, equity)
         self.drawdown = max(self.drawdown, self.peak - equity)
         return state
@@ -324,6 +342,9 @@ class Arm:
             initial=str(self.initial),
             net=None if problem else str(state.equity - self.initial),
             drawdown=str(self.drawdown),
+            peak_initial_margin=str(self.max_margin),
+            longest_loss_run=self.longest_loss_run,
+            measured=sum(o["opportunity"] is not None for o in self.outcomes),
             problem=problem,
             portfolio=state.to_dict(),
         )
@@ -419,14 +440,30 @@ def evaluate(root, plan_key, development, results):
             )
             end = r["end"]
             head = r["head"]
+            points = []
+            require(r["count"] > 0, "EMPTY")
             for i in reversed(range(r["count"])):
                 state = checked(folder / f"{i}.account", head)
                 decision = checked(folder / f"{i}.decision", state["decision"])
+                points.append(decision["sample"])
+                if i == r["count"] - 1:
+                    for arm in ARMS:
+                        account = Account.from_durable_dict(state["states"][arm])
+                        require(
+                            account.portfolio_state().to_dict() == r["arms"][arm]["portfolio"],
+                            "BALANCE",
+                        )
                 for arm, row in decision["arms"].items():
                     if "owner" in row:
                         checked(folder / f"{i}.{arm}.owner", row["owner"])
                 head = decision["parent"]
             require(checked(folder / "session.json", head)["tape"] == r["tape"], "TAPE")
+            require(
+                digest([name, points[::-1]]) == r["tape"]
+                and points[0]["booked"] == r["end"]
+                and points[-1]["event"] == r["start"],
+                "SOURCE",
+            )
             arms = r["arms"]
             if any(
                 a["problem"]
@@ -459,6 +496,7 @@ def evaluate(root, plan_key, development, results):
     return dict(
         plan=plan_key,
         development=development,
+        quote=plan["quote"],
         results=results,
         phases=phases,
         proposal_only=all(not p["reasons"] for p in phases.values()),
@@ -530,3 +568,26 @@ def turn_report(trial, tape, *, trusted, decisions):
         next_method=body["next_method"],
         authority="NONE",
     )
+
+
+def compare(root, plan_key, sessions, *, anchors):
+    """Run the entire offline calendar with independent, caller-pinned original tapes."""
+    from scripts.ops.offline_flat_originals_v1 import develop
+
+    workspace(root)
+    plan = checked(root / "plan.json", plan_key)
+    train = plan["development"]
+    holdout = plan["comparison"] + plan["replication"]
+    require(set(sessions) == set(anchors) == set(train + holdout), "INVENTORY")
+    development = develop(
+        root, plan_key, {k: sessions[k] for k in train}, anchors={k: anchors[k] for k in train}
+    )
+    results = {}
+    end = plan["target"]["holdout"]
+    for name in holdout:
+        samples = sessions[name]
+        require(samples and samples[0].market.market_event_unix > end, "PARTITION")
+        results[name] = replay(root, plan_key, development, name, samples, trusted=anchors[name])
+        end = samples[-1].booked
+    report = evaluate(root, plan_key, development, results)
+    return retain(root / "comparison.json", report)

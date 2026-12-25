@@ -71,11 +71,11 @@ def test_loop(tmp_path, direction):
 
 def test_calendar_and_readback(tmp_path):
     key, training, anchors = setup(tmp_path)
-    dev = originals.develop(tmp_path, key, training, anchors=anchors)
-    results = {}
-    for i, name in enumerate("abcd"):
-        results[name] = run(tmp_path, key, dev, name, holdout(112 + i * 40))
-    verdict = paper.evaluate(tmp_path, key, dev, results)
+    sessions = dict(training, **{name: holdout(112 + i * 40) for i, name in enumerate("abcd")})
+    anchors = {k: originals.tape_key(k, v) for k, v in sessions.items()}
+    stamp = paper.compare(tmp_path, key, sessions, anchors=anchors)
+    verdict = originals.checked(tmp_path / "comparison.json", stamp)
+    dev, results = verdict["development"], verdict["results"]
     assert not verdict["proposal_only"]
     for phase in verdict["phases"].values():
         assert phase["reasons"] == ["wait:MARGIN"]
@@ -169,3 +169,68 @@ def test_separate_turn_review(tmp_path, monkeypatch):
     assert report["accounts"]["network"]["actions"][1] == "CLOSE"
     assert report["accounts"][neural.frame.METHOD]["actions"][1] == "TURN"
     assert D(report["delta"]) < 0 and report["next_method"] == neural.frame.METHOD
+
+
+def test_late_is_not_zero(tmp_path):
+    key, training, anchors = setup(tmp_path)
+    dev = originals.develop(tmp_path, key, training, anchors=anchors)
+    tape = holdout()[:-1] + [sample(146, price=D(".2068"))]
+    result = run(tmp_path, key, dev, "a", tape)
+    arm = originals.checked(tmp_path / "a" / "result.json", result)["arms"]["before"]
+    assert arm["problem"] == "LATE" and arm["net"] is None
+    assert arm["opportunities"][0]["opportunity"] is None
+
+
+def test_tampered_training_or_tape_stops(tmp_path):
+    key, training, anchors = setup(tmp_path)
+    dev = originals.develop(tmp_path, key, training, anchors=anchors)
+    with pytest.raises(ValueError, match="HOLDOUT"):
+        paper.replay(tmp_path, key, dev, "a", holdout(), trusted=anchors["train0"])
+    (tmp_path / "train1.observation").write_text("{}")
+    with pytest.raises(ValueError):
+        run(tmp_path, key, dev, "a", holdout())
+
+
+def test_overlapping_training(tmp_path):
+    key, training, anchors = setup(tmp_path)
+    training["train1"] = training["train0"]
+    anchors["train1"] = originals.tape_key("train1", training["train1"])
+    with pytest.raises(ValueError, match="OVERLAP"):
+        originals.develop(tmp_path, key, training, anchors=anchors)
+
+
+def test_separate_threshold_and_fee_accounting(tmp_path):
+    key, training, anchors = setup(tmp_path)
+    dev = originals.develop(tmp_path, key, training, anchors=anchors)
+    tape = holdout()
+    result = run(tmp_path, key, dev, "a", tape)
+    book = originals.checked(tmp_path / "a" / "result.json", result)["arms"]["before"]
+    assert book["measured"] == 1 and book["longest_loss_run"] == 1
+    assert D(book["peak_initial_margin"]) > 0
+    before, after = [
+        originals.study.read_v1(tmp_path / "a" / f"{i}.decision")["arms"]["before"]["fill"]
+        for i in [2, 4]
+    ]
+    # Sum executed book levels directly. VWAP may be a recurring decimal.
+    turnover = tape[-1].market.book.execution_v1("SELL", D(before["quantity"]))[1]
+    assert D(after["notional"]) == turnover * tape[0].market.native_contract.contract_size
+    assert D(book["net"]) == D(after["notional"]) - D(before["notional"]) - D(before["fee"]) - D(
+        after["fee"]
+    )
+
+
+def test_synthetic_improvement_only_proposes(tmp_path):
+    key, training, _ = setup(tmp_path)
+    for i, close in enumerate([".198", ".198", ".22"]):
+        training[f"train{i}"][-1] = sample(36 * i + 31, price=D(close))
+    for i, name in enumerate("abcd"):
+        offset = 112 + i * 40
+        training[name] = holdout(offset)[:-1] + [
+            sample(offset + 33, price=D(".2088") + i * D(".0001"))
+        ]
+    anchors = {k: originals.tape_key(k, v) for k, v in training.items()}
+    key = paper.compare(tmp_path, key, training, anchors=anchors)
+    verdict = originals.checked(tmp_path / "comparison.json", key)
+    assert verdict["authority"] == "NONE"
+    assert verdict["proposal_only"] and verdict["quote"] == "USD"
+    assert all(D(p["stats"]["wait"]["lower"]) > 0 for p in verdict["phases"].values())

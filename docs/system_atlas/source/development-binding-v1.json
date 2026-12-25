@@ -2924,7 +2924,7 @@
     {
       "path": "scripts/ops/offline_flat_paper_v1.py",
       "before_sha256": null,
-      "sha256": "53cc4f447127f6376781ed1b3460a21a016fbb43aeebb22308217cd9659c5d3a"
+      "sha256": "0d2517f777b3d022fbdf1acf05333f2fb451776b857a16fc23bc91573225728b"
     },
     {
       "path": "scripts/ops/offline_learning_returns_v1.py",
@@ -10454,7 +10454,7 @@
     {
       "path": "tests/ops/test_offline_flat_paper_v1.py",
       "before_sha256": null,
-      "sha256": "3c731586ffa0d8dc809ef4cc44bf7f6bc336fc66e6c6fd6bc5452cd49316f82e"
+      "sha256": "9f9e8751949c7efbe7a6723676839a0813375570a48a196a9adb1d06055e1a50"
     },
     {
       "path": "tests/ops/test_offline_instrument_candidate_cards_v1.py",
