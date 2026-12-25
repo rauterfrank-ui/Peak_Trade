@@ -253,20 +253,10 @@ class Capture:
         completion = study.completion(stream.order, stream.head, stream.count, at)
         o = self.release.order
         window = json.loads((self.host_root / "window.json").read_bytes())
-        hard = min(
-            window["started_at"] + window["duration_seconds"], stream.first + 7200, o["expires"]
-        )
         start = self.start
         end_mono = monotonic()
-        audit = series.coverage(
-            start["wall"],
-            start["mono"],
-            at,
-            end_mono,
-            [s.booked for s in stream.samples if s.booked >= start["wall"]],
-            hard=hard,
-            duration=o["duration"],
-            gap=o["gap"],
+        audit = series.paper_coverage(
+            o, window, stream.first, start, at, end_mono, [s.booked for s in stream.samples]
         )
         body = dict(
             order=self.key,

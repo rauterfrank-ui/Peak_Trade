@@ -33,20 +33,8 @@ def window(folder, release):
         and digest(points) == cert["points"],
         "RESULTS",
     )
-    hard = min(
-        body["window"]["started_at"] + body["window"]["duration_seconds"],
-        first + 7200,
-        o["expires"],
-    )
-    actual = series.coverage(
-        start["wall"],
-        start["mono"],
-        end["at"],
-        body["end_mono"],
-        [p["booked"] for p in points if p["booked"] >= start["wall"]],
-        hard=hard,
-        duration=o["duration"],
-        gap=o["gap"],
+    actual = series.paper_coverage(
+        o, body["window"], first, start, end["at"], body["end_mono"], [p["booked"] for p in points]
     )
     require(actual == body["audit"] and actual["covered"], "INCOMPLETE")
     return dict(start=start["wall"], end=end, points=digest(points), request=cert["request"])

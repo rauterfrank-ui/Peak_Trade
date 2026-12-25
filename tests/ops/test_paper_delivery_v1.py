@@ -35,7 +35,7 @@ def test_reserved_run_has_actual_clock():
         c.calendar(rev, **repeated)
 
 
-def generation(tmp_path, edit=lambda body: None, *, signers=None):
+def generation(tmp_path, edit=lambda body: None, *, signers=None, short=True):
     from tests.ops.test_offline_paper_cycle_v1 import fixture, D, XperpPaperSlotV1
     from scripts.ops.paper_evidence_v1 import registration
 
@@ -53,7 +53,7 @@ def generation(tmp_path, edit=lambda body: None, *, signers=None):
             side="BUY",
             minutes=1,
             registered=1,
-            holdout=500,
+            holdout=500 if short else 12000,
             max_lag=3,
             limit=D(100),
             minimum_delta=D(0),
@@ -72,7 +72,7 @@ def generation(tmp_path, edit=lambda body: None, *, signers=None):
         revision=rev,
         run=c.reserved(key, rev),
         opens=4,
-        expires=200,
+        expires=200 if short else 11000,
         slots=[1, 2, 4, 5],
         authority="NONE",
     )
@@ -86,8 +86,9 @@ def generation(tmp_path, edit=lambda body: None, *, signers=None):
         candidates=candidates,
         series=str(tmp_path / "series"),
         calendar=schedule(),
-        shutdown=201,
-        review_at=202,
+        shutdown=201 if short else 11060,
+        review_at=202 if short else 11061,
+        timing=dict(startup=10, closeout=5, stop_reserve=60),
         automatic_followup=False,
         package=dict(
             path=str(tmp_path / "package"), digest="d" * 64, paper_only=True, **{"from": "f" * 64}
@@ -103,14 +104,16 @@ def generation(tmp_path, edit=lambda body: None, *, signers=None):
 
 
 def test_staged_schedule(tmp_path):
-    signed = generation(tmp_path)
+    signed = generation(tmp_path, short=False)
     root = tmp_path / "preview"
     keys = signed["keys"]
     pin = c.stage(root, signed, signed["package"], anchors=keys)
     packet = s.checked(root / "preview.json", pin)
     assert packet["authority"] == "NONE"
     assert set(packet["release"]) == {"path", "from", "digest", "paper_only", "evidence_sha256"}
-    for change in (dict(review_at=203), dict(signatures={}), dict(automatic_followup=True)):
+    with pytest.raises(ValueError, match="SIGNATURE_SCOPE"):
+        c.verify(dict(signed, timing=dict(signed["timing"], startup=1)))
+    for change in (dict(review_at=11062), dict(signatures={}), dict(automatic_followup=True)):
         with pytest.raises(ValueError):
             c.verify(dict(signed, **change))
     with pytest.raises(ValueError):
@@ -130,6 +133,7 @@ def test_staged_schedule(tmp_path):
         "contract",
         "overlap",
         "phase",
+        "horizon",
         "lane",
         "extra",
         "missing",
@@ -145,15 +149,17 @@ def test_signed_invalid_design(tmp_path, field):
         elif field == "overlap":
             body["series"] = entry["archive"]
         elif field == "phase":
-            body["batch"]["expires"] = 502
-            body.update(shutdown=503, review_at=504)
+            body["batch"]["expires"] = 12002
+            body.update(shutdown=12062, review_at=12063)
         elif field == "extra":
             body["package"]["study"] = True
         elif field == "missing":
             del body["package"]["from"]
         else:
             plan = s.checked(tmp_path / "2/plan.json", entry["plan"])
-            if field == "policy":
+            if field == "horizon":
+                plan["target"].update(minutes=119, max_lag=59)
+            elif field == "policy":
                 plan["market"] = "0" * 64
             else:
                 del plan[field]
@@ -161,7 +167,7 @@ def test_signed_invalid_design(tmp_path, field):
             folder.mkdir(mode=0o700)
             entry.update(archive=str(folder), plan=s.retain(folder / "plan.json", plan))
 
-    trust = generation(tmp_path, edit)
+    trust = generation(tmp_path, edit, short=False)
     with pytest.raises(ValueError):
         c.stage(tmp_path / "preview", trust, trust["package"], anchors=trust["keys"])
 
@@ -234,17 +240,22 @@ def test_independent_stop(tmp_path, monkeypatch, count):
 def test_guard(tmp_path):
     from scripts.ops.paper_evidence_v1 import handover as h
 
-    trust = generation(tmp_path)
+    trust = generation(tmp_path, short=False)
     pin = c.stage(tmp_path / "preview", trust, trust["package"], anchors=trust["keys"])
     heartbeat = dict(
         at=5, state="ARMED", timers=h.timers(trust), preview=pin, anchors=trust["keys"]
     )
     h.guard(trust, heartbeat, 94)
-    for now in (4, 95, 201):
+    for now in (4, 95, 11000, float("nan")):
         with pytest.raises(ValueError):
             h.guard(trust, heartbeat, now)
     with pytest.raises(ValueError):
         h.guard(trust, dict(heartbeat, state="WAIT"), 6)
+    with pytest.raises(ValueError, match="GUARD"):
+        h.guard(trust, dict(heartbeat, at=11000), 11000)
+    for stamp in (True, float("nan"), 0, 7):
+        with pytest.raises(ValueError, match="GUARD"):
+            h.guard(trust, dict(heartbeat, at=stamp), 6)
 
 
 @pytest.mark.parametrize("cut", range(10))
@@ -420,7 +431,7 @@ def test_signed_handoff(tmp_path, monkeypatch, lane):
     import time
 
     keys = {}
-    trust = generation(tmp_path, signers=keys)
+    trust = generation(tmp_path, signers=keys, short=False)
     rev = trust["revision"]
     batch = trust["batch"]
     pin = c.stage(tmp_path / "preview", trust, trust["package"], anchors=trust["keys"])
@@ -446,6 +457,38 @@ def test_signed_handoff(tmp_path, monkeypatch, lane):
     ctl.dump(guard, heartbeat)
     j = manual.Journal(ctl.receiver / "receiver")
     j.initialize(3600)
+    # The same calendar was valid at opening. A fresh heartbeat cannot extend it.
+    from datetime import datetime, timezone
+
+    monkeypatch.setattr(h, "time", lambda: now)
+    monkeypatch.setattr(ctl, "head", lambda: rev)
+    monkeypatch.setattr(ctl, "host_plan", lambda rev: json.loads(h.markers(trust)["enabled.json"]))
+    ctl.dump(
+        ctl.receiver / "status.json",
+        dict(
+            state="POLL_OK",
+            revision=rev,
+            runs={},
+            utc=datetime.fromtimestamp(180, timezone.utc).isoformat(),
+        ),
+    )
+    with j.transaction() as db:
+        db.execute(manual.SCHEMA)
+    now = 186
+    ctl.dump(guard, dict(heartbeat, at=now))
+    with pytest.raises(ValueError, match="SERIES_WINDOW"):
+        h.admission(trust, dict(heartbeat, at=now), anchors=trust["keys"], preview_pin=pin)
+    for start in (False, True):
+        with pytest.raises(ValueError, match="SERIES_WINDOW"), j.transaction() as db:
+            manual._request(db, j, batch["key"], rev, start)
+    with manual._reader(j) as db:
+        assert db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 0
+    now = 185.75
+    ctl.dump(guard, dict(heartbeat, at=now))
+    assert (
+        h.admission(trust, dict(heartbeat, at=now), anchors=trust["keys"], preview_pin=pin)["key"]
+        == batch["key"]
+    )
     with j.transaction() as db:
         receipt = manual._request(db, j, batch["key"], rev, True)
     assert receipt["run_id"] == batch["run"]
@@ -486,7 +529,7 @@ def test_signed_handoff(tmp_path, monkeypatch, lane):
             duration=70,
             gap=5,
             issued=now,
-            expires=190,
+            expires=300,
             arm="wait",
             development=None,
         )
@@ -499,7 +542,7 @@ def test_signed_handoff(tmp_path, monkeypatch, lane):
         )
 
     monkeypatch.setattr(time, "sleep", approve)
-    scope.prepare_order(j, run, lane, cfg, profile, 150)
+    scope.prepare_order(j, run, lane, cfg, profile, 350)
     j.change(
         run,
         lane,
@@ -508,6 +551,19 @@ def test_signed_handoff(tmp_path, monkeypatch, lane):
         binding=dict(config=cfg, profile_digest=profile, dispatch_at=now),
     )
     grant = json.loads(ctl.private(folder / "release.json"))
+    for changes in (dict(expires=now + 85), dict(duration=62)):
+        order = dict(grant["order"], **changes)
+        ctl.dump(
+            folder / "release.json",
+            dict(
+                order=order,
+                signatures={
+                    k: _signed(dict(order, role=k), keys[k]) for k in ("mandate", "reviewer")
+                },
+            ),
+        )
+        with pytest.raises(ValueError, match="WINDOW"):
+            scope.before_child(j, run, lane)
     ctl.dump(folder / "release.json", dict(grant, signatures={}))
     with pytest.raises(ValueError, match="ROLES"):
         scope.before_child(j, run, lane)
@@ -517,6 +573,8 @@ def test_signed_handoff(tmp_path, monkeypatch, lane):
     scope.before_child(j, run, lane)
     facts = s.originals.study.read_v1(claim)
     assert scope.read_order(trust, facts, cold=True)[1].order == grant["order"]
+    with pytest.raises(ValueError, match="DISPATCH_WINDOW"):
+        scope.read_order(trust, dict(facts, dispatch=215), cold=True)
     (tmp_path / "series" / (s.digest(grant["order"]) + ".revoked")).touch()
     with pytest.raises(ValueError, match="ORDER"):
         scope.read_order(trust, facts)
@@ -722,3 +780,88 @@ def test_failed_abort_retries_even_before_deadline(tmp_path, monkeypatch, failur
     assert not (tmp_path / "series" / "shutdown.json").exists()
     assert tick(False) == "STOPPED"
     assert calls == ["block", "halt", "block", "halt", "verify"]
+
+
+def test_too_short_even_with_valid_signatures(tmp_path):
+    trust = generation(tmp_path)
+    assert trust["batch"]["expires"] - trust["batch"]["opens"] == 196
+    with pytest.raises(ValueError, match="SERIES_WINDOW"):
+        c.verify(trust)
+    with pytest.raises(ValueError, match="SERIES_WINDOW"):
+        c.stage(tmp_path / "preview", trust, trust["package"], anchors=trust["keys"])
+    assert not list((tmp_path / "preview").iterdir())
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("startup", True),
+        ("closeout", 0),
+        ("stop_reserve", -1),
+        ("stop_reserve", 61),
+        ("startup", 192),
+        ("closeout", 187),
+        ("shadow", 7190),
+        ("missing", None),
+    ],
+)
+def test_signed_timing_bounds(tmp_path, field, value):
+    def edit(trust):
+        if field == "shadow":
+            trust["shadow"]["4"]["duration"] = value
+        elif field == "missing":
+            del trust["timing"]
+        else:
+            trust["timing"][field] = value
+
+    trust = generation(tmp_path, edit, short=False)
+    with pytest.raises(ValueError, match="TIMING|SERIES_WINDOW"):
+        c.stage(tmp_path / "preview", trust, trust["package"], anchors=trust["keys"])
+
+
+@pytest.mark.parametrize(
+    "times,ok",
+    [
+        ([103, 106, 109], True),
+        ([103, 106, 109, 110], True),
+        ([103, 106, 109, 110.01], True),
+        ([103, 106, 109, 111], True),
+        ([103, 106, 109, 111.01], False),
+        ([103, 106, 110.01], False),
+        ([103, 107, 109, 110.01], False),
+        ([110.01], False),
+        ([103, 106, 109, 110.02, 110.01], False),
+        ([99, 103, 106, 109], False),
+    ],
+)
+def test_signed_window_boundaries(times, ok):
+    result = series.coverage(100, 50, 111, 61, times, hard=115, duration=10, gap=3)
+    assert result["covered"] is ok
+
+
+def test_overrun_never_extends_authority():
+    def covered(times, *, end=111, mono=61, hard=115, arm="wait", dev=None):
+        return series.paper_coverage(
+            dict(duration=10, gap=3, expires=115, arm=arm, development=dev),
+            dict(started_at=90, duration_seconds=hard - 90),
+            99,
+            dict(wall=100, mono=50),
+            end,
+            mono,
+            times,
+        )["covered"]
+
+    times = [99, 103, 106, 109, 110.01]
+    assert covered(times)
+    assert c.paper_window(100, 10, times) == dict(
+        start=100, end=110, count=3, first_booked=103, last_booked=109, after_window=1, max_gap=3
+    )
+    assert not covered(times, hard=110.5)
+    assert not covered(times, mono=59.99)
+    assert not covered(times, end=109.99)
+    assert not covered(times, arm="before")
+    assert not covered(times, dev="holdout")
+    assert not covered([99, 103, 106, 110.01])
+    for stamp in (False, float("nan"), float("inf"), 99):
+        with pytest.raises(ValueError, match="BOOKINGS"):
+            covered([*times, stamp])

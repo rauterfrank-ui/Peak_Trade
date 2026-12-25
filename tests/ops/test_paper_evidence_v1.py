@@ -196,7 +196,8 @@ def test_revoked_scope():
         capture.check()
 
 
-def test_cold_host_certificate(tmp_path, monkeypatch):
+@pytest.mark.parametrize("lane,tail", [(2, False), (2, True), (5, True)])
+def test_cold_host_certificate(tmp_path, monkeypatch, lane, tail):
     from nacl.signing import SigningKey
     from src.ops.filegate_recovery_authority_v1 import _signed
     from scripts.ops.paper_evidence_v1 import audit
@@ -204,7 +205,10 @@ def test_cold_host_certificate(tmp_path, monkeypatch):
     from scripts.ops.offline_flat_originals_v1 import retain
     import time
 
-    k, _, _, _, _, _, batches = setup(tmp_path)
+    source = tmp_path / "source"
+    source.mkdir(mode=0o700)
+    k, _, _, record, _, feed, batches = setup(source, lane)
+    retain(tmp_path / "plan.json", s.checked(source / "plan.json", k))
     plan = s.checked(tmp_path / "plan.json", k)
     grant, packets = batches["0"]
     keys = {r: SigningKey.generate() for r in s.ROLES}
@@ -220,6 +224,10 @@ def test_cold_host_certificate(tmp_path, monkeypatch):
         grant, order=order, keys=public, signatures=sign(order, ("mandate", "reviewer"))
     )
     first, second, end = packets
+    samples = [first.sample, second.sample]
+    if tail:
+        samples.append(record(32, second.sample.market.mark))
+    *tape, end = feed(grant, samples)
     stream = s.Stream(tmp_path, plan, "0", (), grant)
     capture = host.Capture.__new__(host.Capture)
     root = tmp_path / "0"
@@ -246,7 +254,7 @@ def test_cold_host_certificate(tmp_path, monkeypatch):
     m = 100.0
     with monkeypatch.context() as patch:
         patch.setattr(time, "monotonic", lambda: m)
-        for packet in [first, second]:
+        for packet in tape:
             sample = packet.sample
             patch.setattr(host, "time", lambda sample=sample: sample.booked)
             path = root / f"{packet.sequence}.json"
@@ -266,7 +274,32 @@ def test_cold_host_certificate(tmp_path, monkeypatch):
             )
             m += 32
         patch.setattr(host, "time", lambda: end.at)
-        request = capture.freeze()
+        if tail:
+            # Exercise the actual loop exit after an in-flight packet crosses
+            # the cut. No transport is installed and no extra poll is allowed.
+            from contextlib import ExitStack
+
+            patch.setattr(host, "current", lambda: capture)
+            patch.setattr(driver, "time", lambda: end.at)
+            patch.setattr(driver, "monotonic", lambda: m)
+            patch.setattr(driver, "_paper_receiver", lambda observers: None)
+            with ExitStack() as observers:
+                result = driver._drive_window(
+                    root,
+                    None,
+                    arm.session,
+                    None,
+                    None,
+                    m + 10,
+                    grant.revision,
+                    lambda *a, **kw: pytest.fail("poll after deadline"),
+                    observers=observers,
+                )
+            assert result["status"] == "WINDOW_ENDED_BEFORE_FIRST_FILL"
+            assert capture.frozen and not capture.failed
+            request = s.digest(s.originals.study.read_v1(stream.directory / "closure-request.json"))
+        else:
+            request = capture.freeze()
     body = s.checked(stream.directory / "closure-request.json", request)
     assert body["audit"]["covered"]
     kwargs = dict(signatures=sign(body), end_signatures=sign(body["completion"]), account_root=root)
@@ -277,12 +310,18 @@ def test_cold_host_certificate(tmp_path, monkeypatch):
     window = replay.window(stream.directory, grant)
     assert window["request"] == request and window["points"] == report["points"]
     restored = s.End(end.at, kwargs["end_signatures"])
-    replayed, points, export = s.collect_one(tmp_path, k, "0", grant, [first, second, restored])
-    assert (
-        export["session"] == "0"
-        and replayed.window == window
-        and points == [first.sample, second.sample]
-    )
+    replayed, points, export = s.collect_one(tmp_path, k, "0", grant, [*tape, restored])
+    start = body["start"]["wall"]
+    assert body["completion"]["count"] == len(tape)
+    assert series.window_points(start, 63, [p.booked for p in points]) == [
+        first.sample.booked,
+        second.sample.booked,
+    ]
+    assert export["row"]["known"] == second.sample.reviewed
+    if tail:
+        assert points[-1].booked > start + 63
+        assert (stream.directory / "2.packet").exists()
+    assert export["session"] == "0" and replayed.window == window and points == samples
     assert report["host_fills"] == 0 and report["authority"] == "NONE"
     with pytest.raises(ValueError):
         audit.certify(
