@@ -167,7 +167,7 @@ def _assess(refs, preview, pin, anchors, prior, at, signatures):
     _unused(target)
     archive._check_stopped(revoked)
     require(at <= time.time() < target["batch"]["opens"], "WINDOW")
-    return body
+    return body, revoked
 
 
 @study.accounting_decimal_context_v1()
@@ -179,7 +179,8 @@ def propose(refs, preview, pin, *, anchors, prior, at):
     attest the review time. It is not an independent time-stamping service.
     """
     with originals.verify_existing():
-        return _assess(refs, preview, pin, anchors, prior, at, None)
+        body, _ = _assess(refs, preview, pin, anchors, prior, at, None)
+    return body
 
 
 @study.accounting_decimal_context_v1()
@@ -187,11 +188,112 @@ def verify(refs, preview, pin, *, anchors, prior, at, signatures):
     """Reconstruct every signed predecessor and return only a planning receipt."""
     require(type(signatures) is dict, "SIGNATURES")
     with originals.verify_existing():
-        body = _assess(refs, preview, pin, anchors, prior, at, signatures)
+        body, _ = _assess(refs, preview, pin, anchors, prior, at, signatures)
     return dict(
         assessment=digest(body),
         preview=pin,
         status="REVIEWED_FOR_PLANNING",
+        authority="NONE",
+        automatic_followup=False,
+    )
+
+
+@study.accounting_decimal_context_v1()
+def _handover(
+    preview,
+    pin,
+    anchors,
+    review,
+    issued,
+    endorsement,
+    *,
+    directory,
+    confirmation,
+    controller,
+    journal_pin,
+):
+    """Check a planning decision and the paused installation under the maintenance locks."""
+    anchors, review, endorsement = deepcopy((anchors, review, endorsement))
+    require(
+        type(review) is dict
+        and set(review) == {"refs", "prior", "at", "signatures"}
+        and type(review["refs"]) is list
+        and review["refs"]
+        and type(review["signatures"]) is dict
+        and study._time(review["at"])
+        and study._time(issued)
+        and review["at"] <= issued <= time.time(),
+        "HANDOVER_REVIEW",
+    )
+    refs = review["refs"]
+    ctl = maintenance.ctl
+    with maintenance.locked() as guard, originals.verify_existing():
+        trust = _preview(preview, pin, anchors, len(refs))
+        require(
+            Path(trust["checkout"]) == Path.cwd()
+            and not os.path.lexists(ctl.directory / "transaction.json")
+            and issued < trust["batch"]["opens"],
+            "HANDOVER_SCOPE",
+        )
+        maintenance._rollback_guard(journal_pin)
+        release = checked(preview / "preview.json", pin)["release"]
+        accepted = handover._installed(
+            trust, release, directory, confirmation, controller, journal_pin
+        )
+        # Check the series after the remote revision lookup, not against a cached receipt.
+        decision, revoked = _assess(preview=preview, pin=pin, anchors=anchors, **review)
+        body = dict(
+            schema="paper.paused_followup_handover.v1",
+            issued=issued,
+            assessment=digest(decision),
+            review=digest(review),
+            preview=pin,
+            batch=trust["batch"],
+            guard=handover.timers(trust),
+            directory=str(directory),
+            controller=str(controller),
+            accepted=accepted,
+            action="OBSERVE",
+            arm="wait",
+            authority="NONE",
+            automatic_followup=False,
+        )
+        if endorsement is not None:
+            study._signed(anchors, endorsement, ("mandate", "reviewer"), body)
+        # Re-read after the potentially slow package and main checks.
+        require(
+            handover.acceptance(directory, confirmation, controller, journal_pin) == accepted
+            and not os.path.lexists(ctl.directory / "transaction.json")
+            and _preview(preview, pin, anchors, len(refs)) == trust,
+            "HANDOVER_CHANGED",
+        )
+        _unused(trust)
+        maintenance._rollback_guard(journal_pin)
+        guard()
+        revoked.append(Path(trust["preview"]) / (digest(body) + ".revoked"))
+        archive._check_stopped(revoked)
+    require(issued <= time.time() < trust["batch"]["opens"], "HANDOVER_WINDOW")
+    return body
+
+
+def handover_request(preview, pin, *, anchors, review, issued, **installation):
+    """Unsigned request for separate review of this exact paused installation.
+
+    review carries refs, prior, at and signatures from the planning step.
+    The attested issue time must be inside the paused review window.
+    """
+    return _handover(preview, pin, anchors, review, issued, None, **installation)
+
+
+def verify_handover(preview, pin, *, anchors, review, issued, endorsement, **installation):
+    """Return an inert review receipt. It is not a schedule or a service handoff."""
+    require(type(endorsement) is dict, "HANDOVER_SIGNATURES")
+    body = _handover(preview, pin, anchors, review, issued, endorsement, **installation)
+    return dict(
+        status="PAUSED_HANDOVER_REVIEWED",
+        handover=digest(body),
+        assessment=body["assessment"],
+        preview=pin,
         authority="NONE",
         automatic_followup=False,
     )

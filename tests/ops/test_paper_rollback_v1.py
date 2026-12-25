@@ -12,7 +12,7 @@ from tests.ops import test_paper_service_v1 as sandbox
 ctl, m, h = sandbox.ctl, sandbox.svc.m, sandbox.h
 
 
-def prepare(base, mp):
+def prepare(base, mp, *, paper_only=False):
     with mp.context() as setup:
         p = sandbox.make_job(base, setup)
     # Keep the actual handover checks, only rewire the private test controls.
@@ -32,6 +32,8 @@ def prepare(base, mp):
     for label in (*ctl.labels[:3], ctl.labels[4]):
         name = label + ".plist"
         job = plistlib.loads(new[name])
+        if paper_only and label == ctl.labels[0]:
+            job["EnvironmentVariables"] = {"PEAK_TRADE_PAPER_ONLY": "1"}
         new[name] = plistlib.dumps(dict(job, WorkingDirectory=str(controller)))
     for label, raw in m.aufsicht.templates(controller):
         new[label + ".plist"] = raw

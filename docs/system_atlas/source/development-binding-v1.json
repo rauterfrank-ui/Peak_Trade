@@ -3049,7 +3049,7 @@
     {
       "path": "scripts/ops/paper_evidence_v1/handover.py",
       "before_sha256": null,
-      "sha256": "cd8bad94831f268ab3c16dfe27bb96894e343da7a57a97a5de6a15ec84b438e8"
+      "sha256": "650f36ca983abb3cfbc6a3ac381e45a7781fc9ff32a10e54078b097eea035df5"
     },
     {
       "path": "scripts/ops/paper_evidence_v1/host.py",
@@ -3079,7 +3079,7 @@
     {
       "path": "scripts/ops/paper_evidence_v1/progression.py",
       "before_sha256": null,
-      "sha256": "efdeccb48dc1405a77fc8bce9718b62382d10185423d5687122987b6a57a1314"
+      "sha256": "14690ea5544bfffef10472e848c85d0659feb327fb04661b54163c7131cf8d26"
     },
     {
       "path": "scripts/ops/paper_evidence_v1/registration.py",
@@ -10752,6 +10752,11 @@
       "sha256": "13f408fef3ee8ea550167837c4c2ef3919d1b12c42e6dae60817754183708259"
     },
     {
+      "path": "tests/ops/test_paper_followup_handover_v1.py",
+      "before_sha256": null,
+      "sha256": "890b628e87e1d57359c6675ac15bb88daf6ea31f8beeca9d522fee93cb227fa9"
+    },
+    {
       "path": "tests/ops/test_paper_launchd_probe_v1.py",
       "before_sha256": null,
       "sha256": "37786cd0d5f18de3239414f3b51f610df7d7601965e121043847ad07c8af4acc"
@@ -10784,7 +10789,7 @@
     {
       "path": "tests/ops/test_paper_rollback_v1.py",
       "before_sha256": null,
-      "sha256": "c191548e1f657a7b9bce79bdfb65f4f3d86985b6953b5b4ce5e0efca0177cce8"
+      "sha256": "b527ebda8b3f8dac3ad4088c25e6b82b5884bfbbea7eaea2345788e7c203d7b9"
     },
     {
       "path": "tests/ops/test_paper_service_v1.py",
