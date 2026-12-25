@@ -164,6 +164,7 @@ def _prepare_current_productive_numeric_entry_v1(inp, *, replay_runner):
         return inp, preview, ()
     from trading.master_v2.integrated_offline_trading_logic_replay_v1 import (
         _survival_input_for_assessment,
+        resolve_offline_flat_inputs_v1,
     )
 
     blocked = []
@@ -174,7 +175,8 @@ def _prepare_current_productive_numeric_entry_v1(inp, *, replay_runner):
         # This frozen builder is pure. Same input/assessment gives the actual
         # cost/metric fields; there is no proxy or duplicated economic formula.
         admission = admit_survival_numeric_inputs_v1(
-            _survival_input_for_assessment(inp, assessment), inp.policies.survival
+            resolve_offline_flat_inputs_v1(inp, _survival_input_for_assessment(inp, assessment)),
+            inp.policies.survival,
         )
         blocked.extend(admission.reason_codes)
     reasons = tuple(dict.fromkeys(blocked))

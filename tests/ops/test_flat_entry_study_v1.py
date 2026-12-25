@@ -96,6 +96,7 @@ def test_card_to_two_replays(tmp_path, monkeypatch):
         assert not final.evidence.execution_eligible
         from trading.master_v2.integrated_offline_trading_logic_replay_v1 import (
             _survival_input_for_assessment,
+            resolve_offline_flat_inputs_v1,
         )
 
         for group, key in [
@@ -110,9 +111,9 @@ def test_card_to_two_replays(tmp_path, monkeypatch):
             data = json.loads(bound.offline_flat_evidence)
             del data[group][key]
             with pytest.raises(ValueError, match="EVIDENCE_CHANGED"):
-                _survival_input_for_assessment(
+                resolve_offline_flat_inputs_v1(
                     replace(bound, offline_flat_evidence=json.dumps(data)),
-                    final.intermediate.bull_assessment,
+                    _survival_input_for_assessment(bound, final.intermediate.bull_assessment),
                 )
     assert versions == [("ENTER", "pass"), ("WAIT", "fail")]
     assert session.accounting.position is None

@@ -1309,6 +1309,41 @@ def _survival_input_for_assessment(
     inp: IntegratedOfflineReplayInputV1,
     assessment: DirectionalAssessmentV1,
 ) -> SurvivalAssessmentInputV1:
+    return SurvivalAssessmentInputV1(
+        instrument_id=inp.instrument_id,
+        trading_epoch=inp.trading_epoch,
+        side=assessment.side,
+        directional_assessment=assessment,
+        cost_inputs=SurvivalCostInputsV1(
+            entry_fee=0.0005,
+            expected_entry_slippage=0.0002,
+            exit_fee=0.0005,
+            expected_exit_slippage=0.0002,
+            expected_funding_cost=0.0001,
+            expected_gross_edge=0.02,
+            funding_cost_required=True,
+        ),
+        metric_inputs=SurvivalMetricInputsV1(
+            data_completeness_complete=True,
+            volatility_survival_ratio=0.8,
+            sequence_survival_ratio=0.8,
+            drawdown_survival_ratio=0.8,
+            liquidation_buffer_ratio=0.2,
+        ),
+        last_evaluated_trading_epoch=inp.last_evaluated_trading_epoch,
+        input_complete=True,
+        explicit_hard_fail_reasons=(),
+        explicit_blocked_reasons=(),
+        policy_version=inp.policies.survival.policy_version,
+    )
+
+
+def resolve_offline_flat_inputs_v1(
+    inp: IntegratedOfflineReplayInputV1,
+    scenario: SurvivalAssessmentInputV1,
+) -> SurvivalAssessmentInputV1:
+    """Optional evidence for a detached research replay. Preserve all policy and veto fields."""
+    assessment = scenario.directional_assessment
     raw = inp.offline_flat_evidence
     if raw is not None:
         from dataclasses import asdict
@@ -1333,36 +1368,8 @@ def _survival_input_for_assessment(
             raise ValueError("OFFLINE_FLAT_EVIDENCE_CHANGED")
         costs = SurvivalCostInputsV1(**facts["costs"])
         metrics = SurvivalMetricInputsV1(**facts["metrics"])
-    else:
-        costs = SurvivalCostInputsV1(
-            entry_fee=0.0005,
-            expected_entry_slippage=0.0002,
-            exit_fee=0.0005,
-            expected_exit_slippage=0.0002,
-            expected_funding_cost=0.0001,
-            expected_gross_edge=0.02,
-            funding_cost_required=True,
-        )
-        metrics = SurvivalMetricInputsV1(
-            data_completeness_complete=True,
-            volatility_survival_ratio=0.8,
-            sequence_survival_ratio=0.8,
-            drawdown_survival_ratio=0.8,
-            liquidation_buffer_ratio=0.2,
-        )
-    return SurvivalAssessmentInputV1(
-        instrument_id=inp.instrument_id,
-        trading_epoch=inp.trading_epoch,
-        side=assessment.side,
-        directional_assessment=assessment,
-        cost_inputs=costs,
-        metric_inputs=metrics,
-        last_evaluated_trading_epoch=inp.last_evaluated_trading_epoch,
-        input_complete=True,
-        explicit_hard_fail_reasons=(),
-        explicit_blocked_reasons=(),
-        policy_version=inp.policies.survival.policy_version,
-    )
+        return replace(scenario, cost_inputs=costs, metric_inputs=metrics)
+    return scenario
 
 
 def _suitability_input_for_assessment(
@@ -1884,7 +1891,9 @@ def run_integrated_offline_trading_logic_replay_v1(
             confirmation_progress=selected_c3.confirmation_progress_after,
         )
         selected_survival = evaluate_survival_assessment_v1(
-            _survival_input_for_assessment(inp, selected_c3.assessment),
+            resolve_offline_flat_inputs_v1(
+                inp, _survival_input_for_assessment(inp, selected_c3.assessment)
+            ),
             inp.policies.survival,
         )
         selected_suitability = evaluate_suitability_binding_v1(
