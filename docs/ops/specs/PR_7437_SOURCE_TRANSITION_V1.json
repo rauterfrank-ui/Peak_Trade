@@ -1,14 +1,37 @@
 {
   "schema": "peaktrade.exact_source_transition.v1",
-  "pull_request": 7810,
-  "candidate_source_commit": "00a9fca18a9568d83aa371ffa86fae2195347e32",
+  "pull_request": 7827,
+  "candidate_source_commit": "3a502c5369e28754cedab18657785b096dc0e9e0",
   "runtime_authorization_effect": "NONE",
-  "operating_delta_sha256": "21b17e36bac88c0eb3c7f5114d865423a0d9702ce825399924719c54da0ded6e",
+  "operating_delta_sha256": "c9dc0805e149e1cd8de2fa75c40164eae174b35846ed21d1cdd8e0e23c192c55",
   "operating_paths": [
+    "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
     "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
-    "scripts/ops/run_zkp_lane1_paper_v1.py",
-    "scripts/ops/scheduled_test_slots_v1/manual.py"
+    "docs/system_atlas/policy_projection.py",
+    "scripts/ops/prepare_ranked_paper_entry_v1.py",
+    "scripts/ops/run_btc_demo_bounded_host_v1.py",
+    "scripts/ops/run_i17_shadow_learning_companion_v1.py",
+    "scripts/ops/slot2_funding_ws_v1.py",
+    "scripts/ops/slot2_paper_preparation_v1.py",
+    "scripts/ops/slot5_funding_ws_v1.py",
+    "scripts/ops/slot5_paper_preparation_v1.py",
+    "src/ops/btc_demo_entry_card_v1.py",
+    "src/ops/btc_demo_runtime_v1.py",
+    "src/ops/opening_funding_ws_v1.py",
+    "src/ops/ranked_swap_shadow_observation_v1.py",
+    "src/ops/shadow_slot1_funding_ws_v1.py",
+    "src/ops/shadow_slot4_funding_ws_v1.py",
+    "src/ops/slot3_demo_card_market_v1.py",
+    "src/ops/slot3_demo_mark_stream_v1.py"
   ],
-  "n1_delta_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-  "n1_paths": []
+  "n1_delta_sha256": "7ef38af8e897743f83b4796a97cc07fd4e5bc19e64068afa8587e85da6481cb5",
+  "n1_paths": [
+    "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
+    "docs/system_atlas/policy_projection.py",
+    "scripts/ops/run_btc_demo_bounded_host_v1.py",
+    "src/ops/btc_demo_entry_card_v1.py",
+    "src/ops/btc_demo_runtime_v1.py",
+    "src/ops/slot3_demo_card_market_v1.py",
+    "src/ops/slot3_demo_mark_stream_v1.py"
+  ]
 }
