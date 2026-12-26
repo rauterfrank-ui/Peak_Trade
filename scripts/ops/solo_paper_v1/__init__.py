@@ -1,4 +1,4 @@
-"""Read-only, single-owner decisions over offline Paper evidence. No dispatch."""
+"""Single-owner rehearsal over isolated Paper evidence. No dispatch."""
 
 from . import mandate, producer, reviewer
 

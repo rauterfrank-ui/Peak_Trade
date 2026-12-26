@@ -168,3 +168,71 @@ Wiederholte Prüfungen derselben Originale sind möglich. Eine einmalige
 operative Verwendung, die Anfrageausstellung nach N5 und die Veröffentlichung
 des Host-Zertifikats bleiben gesonderte Integrationsschritte. Die in
 Etappe 1 beschriebenen Grenzen der Schlüsselverwaltung bleiben bestehen.
+
+## Etappe 3 · Einmalige Ausstellung nach N5 im isolierten Versuch
+
+Der [Aussteller](../../../scripts/ops/solo_paper_v1/issuance.py) übernimmt die
+konkrete Paper-Anfrage des [Empfängers](../../../scripts/ops/paper_evidence_v1/scope.py).
+Er stellt je Slot 2 und 5 höchstens einen Beobachtungsauftrag für den ersten
+Entwicklungstermin aus. Jeder Slot hat einen eigenen Verbrauchsbeleg. Kein
+Auftrag erlaubt einen Kauf, Verkauf, Folgestart oder Zugriff auf Testnet.
+
+### Übergabe und Isolation
+
+Der Aufrufer übergibt an `issue_once` den Fall aus Etappe 2 mit der direkt
+beim Schreiben von `request.json` erhaltenen Prüfsumme, eine unabhängige
+Zustandsabfrage und die beiden Signierfunktionen. Der ursprüngliche Wert muss
+außerhalb der nachträglich lesbaren Anfrage übernommen werden. Die
+[Integrationstests](../../../tests/ops/test_solo_issuance_v1.py) greifen
+diesen Wert am Schreiber ab und rufen den Aussteller im Wartefenster auf.
+Im installierten Empfänger ist kein solcher Aufruf hinterlegt.
+
+Für diese Probe müssen das bestätigte Rollenregister und der signierte
+Kalender dieselben drei öffentlichen Schlüssel enthalten. Der Kalender
+bindet als Empfänger die Prüfsumme einer inerten Beschreibung des privaten
+Testpfads aus `rehearsal_receiver`. Dieser Beschreibung fehlt die vom
+[Installationsprüfer](../../../scripts/ops/offline_paper_study_v1.py)
+verlangte Programmrevision. Nur im simulierten Empfang wird diese Prüfung
+ersetzt. Eine gesonderte Gegenprobe prüft die Ablehnung am Originalprüfer.
+Das Feld `PUBLIC` bezeichnet hier das Eingabeformat der künstlichen Testdaten.
+
+### Entscheidung und Wiederaufnahme
+
+1. Der Aussteller prüft die Originale, die aktuelle N5-Bindung und das
+   Zeitfenster. Im isolierten Journal müssen Lauf, Studienkennung, Sitzung
+   und Frist passen. Der Slot muss vor der Anfrage in `PREPARING` stehen
+   und noch ohne Startbindung sein. Beide Pausen des Testbestands,
+   ein geschlossener Termin oder ein vorhandener Übergabebeleg sperren die
+   Ausstellung.
+2. Im Serienordner wird das Verzeichnis je Slot exklusiv angelegt und
+   sein Eintrag synchronisiert. Schon das Verzeichnis sperrt weitere
+   Versuche. Darin bindet `intent.json` die Anfrage an Sitzung und Register.
+   Mandat und Prüfung bewerten die Anfrage wie in Etappe 2. Die beiden
+   Antworten werden in `decisions.json` festgehalten.
+3. Aus den Originalen entsteht der genaue Auftrag mit `wait` und
+   `authority=NONE`. Mandat und Prüfung signieren ihn getrennt. Nach jeder
+   Signatur werden Zustand, Auswahl, ursprüngliche Anfrage und Auftrag
+   erneut geprüft. `publication.json` bindet die Prüfsummen beider
+   Entscheidungen und der vorgesehenen Ausgabedatei. Erst danach erscheint
+   `release.json` über den [Schreiber ohne Überschreiben](../../../scripts/ops/autonomy_control_v1/entwicklungsakte.py).
+   Der vorhandene Empfänger prüft selbst und speichert den Auftragswert.
+4. Bei unklarer Rückmeldung prüft `inspect_issue` die gespeicherten
+   Originale, beide Signaturpaare und die tatsächlich erschienene Datei
+   ohne Schreib- und Signierzugriff. Dabei gelten Registergültigkeit und
+   Widerruf weiter. Das Ergebnis belegt die historische Ausstellung.
+   Aktuelle Startberechtigung, Annahme durch den Empfänger und erfolgreicher
+   Abschluss benötigen eigene Belege. Ein fehlender oder widersprüchlicher
+   Beleg bleibt ein Klärfall. Kein Löschen der Sperre oder erneutes Signieren.
+
+Die Einmaligkeit setzt den Erhalt des Serienordners voraus. Dateisystem,
+Journal und Widerruf bilden keine gemeinsame Transaktion. Eine Änderung
+nach der letzten Prüfung ist am Empfänger erneut zu bewerten. Der Versuch
+ersetzt weder einen dauerhaft geschützten Speicher noch eine unabhängige
+Wächterprüfung. Die Tests simulieren Zeit, Programme, Vorabzustimmung und
+Betriebszustand. Die automatische Veröffentlichung der Abschlusszertifikate
+und die Anbindung an einen Betrieb bleiben gesonderte Schritte.
+
+Für die Auftragsunterschriften verwendet die Probe flüchtige Schlüssel
+der vorhandenen Python-Bibliothek PyNaCl. Der ältere macOS-Test prüft
+Schlüsselbesitz und Rollenentscheidungen. Die dauerhafte Schlüsselablage
+und die Signatur vollständiger Aufträge durch macOS-Dienste sind offen.

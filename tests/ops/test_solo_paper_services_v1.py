@@ -20,43 +20,52 @@ from tests.ops import test_paper_followup_selection_v1 as ranked
 pytestmark = pytest.mark.usefixtures("n1_path_reservation")
 
 
-@pytest.fixture
-def archive(tmp_path, monkeypatch):
+def block_network(mp):
     def offline(*args, **kw):
         pytest.fail("network")
 
     for method in ("connect", "connect_ex"):
-        monkeypatch.setattr(socket.socket, method, offline)
+        mp.setattr(socket.socket, method, offline)
+
+
+def publish_inputs(tmp_path, mp):
+    sources = ranked.publish(tmp_path / "sources", mp)
+    for path in sources.values():
+        assert path.resolve().is_relative_to(tmp_path.resolve())
+        path.chmod(0o700)
+    start = int(ranked.clock) + 60
+    mp.setattr(a, "START", start)
+    slots = {}
+    market = a.registration.market
+    for lane, symbol, kind in [
+        (2, "SOL", market.RankedPaperSlotV1),
+        (5, "AKE", market.IndependentSlot5PaperV1),
+    ]:
+        slots[lane] = kind(
+            f"LANE_{lane}",
+            symbol + "-USDT-SWAP",
+            f"okx_eea:linear_perpetual:{symbol}:USDT:USDT:{symbol.lower()}-usdt-swap",
+            symbol,
+            "USDT",
+            "SWAP",
+        )
+    samples = a.samples
+
+    def inputs(lane, index, *args):
+        return [
+            replace(x, market=a.fixture._market(0, slot=slots[lane], price=x.market.mark))
+            for x in samples(lane, index, *args)
+        ]
+
+    mp.setattr(a, "samples", inputs)
+    return sources, start
+
+
+@pytest.fixture
+def archive(tmp_path, monkeypatch):
+    block_network(monkeypatch)
     with monkeypatch.context() as mp:
-        sources = ranked.publish(tmp_path / "sources", mp)
-        for path in sources.values():
-            assert path.resolve().is_relative_to(tmp_path.resolve())
-            path.chmod(0o700)
-        start = int(ranked.clock) + 60
-        mp.setattr(a, "START", start)
-        slots = {}
-        market = a.registration.market
-        for lane, symbol, kind in [
-            (2, "SOL", market.RankedPaperSlotV1),
-            (5, "AKE", market.IndependentSlot5PaperV1),
-        ]:
-            slots[lane] = kind(
-                f"LANE_{lane}",
-                symbol + "-USDT-SWAP",
-                f"okx_eea:linear_perpetual:{symbol}:USDT:USDT:{symbol.lower()}-usdt-swap",
-                symbol,
-                "USDT",
-                "SWAP",
-            )
-        samples = a.samples
-
-        def inputs(lane, index, *args):
-            return [
-                replace(x, market=a.fixture._market(0, slot=slots[lane], price=x.market.mark))
-                for x in samples(lane, index, *args)
-            ]
-
-        mp.setattr(a, "samples", inputs)
+        sources, start = publish_inputs(tmp_path, mp)
         _, _, refs = a.build(tmp_path, mp, completed=1, revision=ranked.revision, sources=sources)
         ref = refs[0]
         preview = Path(ref["preview"])

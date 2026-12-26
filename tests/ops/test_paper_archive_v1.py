@@ -43,7 +43,6 @@ def capture(trust, facts, keys, index, monkeypatch, *, pair=None):
     name = facts["session"]
     entry = trust["candidates"][str(lane)][0]
     root = Path(entry["archive"])
-    plan = checked(root / "plan.json", entry["plan"])
     folder = root / "requests" / name
     batch = trust["batch"]
     request = retain(
@@ -82,7 +81,15 @@ def capture(trust, facts, keys, index, monkeypatch, *, pair=None):
     if pair is not None:
         order["observation_pair"] = pair
     ctl.dump(folder / "release.json", dict(order=order, signatures=sign(keys, order)))
-    _, release = scope.read_order(trust, facts, cold=True)
+    return capture_issued(trust, facts, keys, index, monkeypatch)
+
+
+def capture_issued(trust, facts, keys, index, monkeypatch):
+    lane, name, batch = facts["slot"], facts["session"], trust["batch"]
+    entry = trust["candidates"][str(lane)][0]
+    root, release = scope.read_order(trust, facts, cold=True)
+    order = release.order
+    plan = checked(root / "plan.json", entry["plan"])
     stream = s.Stream(root, plan, name, (), release)
     account = manual.BASE / "receiver" / name
     cap = host.Capture.__new__(host.Capture)

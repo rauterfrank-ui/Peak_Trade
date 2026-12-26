@@ -153,12 +153,38 @@ def request(case, now):
     return trust, entry, source, study, assignment
 
 
+def order_for(case, trust, entry, req, issued):
+    """The same exact observation order at issuance and capture replay."""
+    batch = trust["batch"]
+    return dict(
+        schema="offline_paper_collection.v1",
+        authority="NONE",
+        source="PUBLIC",
+        revision=trust["revision"],
+        batch=batch,
+        run=batch["run"],
+        keys=digest(trust["keys"]),
+        receiver_sha256=trust["receiver_sha256"],
+        plan=entry["plan"],
+        lane=f"LANE_{case.slot}",
+        request=case.request_pin,
+        journal=req["journal"],
+        assignments=req["facts"]["assignments"],
+        session=req["facts"]["session"],
+        issued=issued,
+        expires=batch["expires"],
+        arm="wait",
+        development=None,
+        duration=case.duration,
+        gap=case.gap,
+    )
+
+
 def proposal(case, now):
     return proposed(case, now, *request(case, now))
 
 
 def proposed(case, now, trust, entry, source, study, assignment):
-    assignment.require_current_v1(now)
     timing = trust["timing"]
     require(
         now < case.run.created + RECEIVER_MAX_AGE_S
@@ -166,6 +192,7 @@ def proposed(case, now, trust, entry, source, study, assignment):
         < trust["batch"]["expires"],
         "EXPIRED",
     )
+    assignment.require_current_v1(now)
     return dict(
         deadline=min(
             case.run.created + RECEIVER_MAX_AGE_S,

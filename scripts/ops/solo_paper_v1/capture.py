@@ -9,7 +9,7 @@ from scripts.ops.offline_flat_paper_v1 import Account
 from scripts.ops.paper_evidence_v1 import series
 from scripts.ops.scheduled_test_slots_v1.journal import DURATION
 
-from .common import proposed, read, request, require, verify
+from .common import order_for, proposed, read, request, require, verify
 
 
 def originals(case, capture, approvals, now):
@@ -21,30 +21,8 @@ def originals(case, capture, approvals, now):
     source = root / "requests" / name / "release.json"
     grant = read(source)
     o = grant["order"]
-    batch = trust["batch"]
     issued = o["issued"]
-    expected = dict(
-        schema="offline_paper_collection.v1",
-        authority="NONE",
-        source="PUBLIC",
-        revision=trust["revision"],
-        batch=batch,
-        run=batch["run"],
-        keys=digest(trust["keys"]),
-        receiver_sha256=trust["receiver_sha256"],
-        plan=entry["plan"],
-        lane=f"LANE_{case.slot}",
-        request=case.request_pin,
-        journal=req["journal"],
-        assignments=facts["assignments"],
-        session=name,
-        issued=issued,
-        expires=batch["expires"],
-        arm="wait",
-        development=None,
-        duration=case.duration,
-        gap=case.gap,
-    )
+    expected = order_for(case, trust, entry, req, issued)
     require(
         digest(o) == capture.order == digest(expected)
         and type(issued) in (float, int)
