@@ -372,7 +372,7 @@ def _watch(record, owner, key, abort):
         done.set()
 
 
-def serve(root, pin, *, stop, review, abort):
+def serve(root, pin, *, stop, review, abort, exclude=None):
     """Blocking external entry point. Restart after any claim is stop-only."""
     record = _schedule(root, pin)
     trust = record["trust"]
@@ -406,7 +406,13 @@ def serve(root, pin, *, stop, review, abort):
         while True:
             now = time()
             state = h.deadline(
-                trust, confirmation=generation, now=now, stop=stop, review=review, aborted=True
+                trust,
+                confirmation=generation,
+                now=now,
+                stop=stop,
+                review=review,
+                aborted=True,
+                exclude=exclude,
             )
             if state != "STOPPED":
                 return state

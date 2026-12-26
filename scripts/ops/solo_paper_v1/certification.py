@@ -15,7 +15,7 @@ from scripts.ops.paper_evidence_v1 import audit, handover, scope, series
 from scripts.ops.scheduled_test_slots_v1 import host
 from scripts.ops.scheduled_test_slots_v1.journal import RECEIVER_MAX_AGE_S
 
-from . import assess_capture, issuance, reviewer
+from . import assess_capture, issuance, reviewer, settlement
 from .capture import originals
 from .common import read, require
 
@@ -220,7 +220,15 @@ def certify_once(case, capture, *, snapshot, producer_sign, reviewer_sign):
             (candidate.body, signatures),
             (candidate.body["completion"], end_signatures),
         ):
-            proof = deepcopy(sign(dict(deepcopy(subject), role=role)))
+            try:
+                proof = deepcopy(sign(dict(deepcopy(subject), role=role)))
+            except (ChildProcessError, BrokenPipeError, TimeoutError):
+                if role != "reviewer":
+                    raise
+                # One fresh transport call within the same claim. No new decision,
+                # order or deadline. Revalidate before asking the reviewer again.
+                recheck()
+                proof = deepcopy(sign(dict(deepcopy(subject), role=role)))
             _signed(case.roster["keys"], {role: proof}, (role,), subject)
             pair[role] = proof
             recheck()
@@ -229,8 +237,10 @@ def certify_once(case, capture, *, snapshot, producer_sign, reviewer_sign):
     write(candidate.claim, "publication.json", publication)
     recheck()
     require(read(candidate.claim / "publication.json") == publication, "PUBLICATION")
-    require(current().now < candidate.deadline, "EXPIRED")
-    retain(target, report)
+    with settlement.publication_lock(candidate.claim.parent) as excluded:
+        require(not os.path.lexists(excluded), "EXCLUDED")
+        require(current().now < candidate.deadline, "EXPIRED")
+        retain(target, report)
     require(inspect_certificate(case, capture, snapshot=current) == publication, "READBACK")
     return publication
 

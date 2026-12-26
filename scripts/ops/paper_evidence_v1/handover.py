@@ -316,7 +316,7 @@ class GenerationStop:
         self.confirmed = True
 
 
-def deadline(trust, *, confirmation, now, stop, review, aborted=False):
+def deadline(trust, *, confirmation, now, stop, review, aborted=False, exclude=None):
     """Stop or reassert quiescence on every due tick, before any archive access."""
     require(digest(trust) == confirmation, "CONFIRM")
     require(type(stop) is GenerationStop and stop.confirmation == confirmation, "GENERATION")
@@ -341,6 +341,8 @@ def deadline(trust, *, confirmation, now, stop, review, aborted=False):
     intent = supervisor / "review-intent.json"
     if os.path.lexists(intent):
         return "MANUAL_REVIEW"
+    if not os.path.lexists(root / "review-started") and exclude is not None and exclude():
+        return "EXCLUDED_INCOMPLETE"
     try:
         (root / "review-started").mkdir(mode=0o700)
     except FileExistsError:

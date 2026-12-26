@@ -304,3 +304,101 @@ Sie benötigen einen unveränderten Speicher. Die Dateischritte und der
 Widerruf sind keine gemeinsame Transaktion. Eine spätere Änderung muss
 der jeweilige Verbraucher erneut prüfen. Keine Trainingsfreigabe, kein
 Folgetermin und keine Änderung an Testnet oder Live.
+
+## Etappe 5 · Vom Termin bis zur abgeschalteten Vier-Slot-Auswertung
+
+Der [isolierte Gesamttest](../../../tests/ops/test_solo_rehearsal_v1.py)
+verbindet die vier vorherigen Etappen mit dem bestehenden
+[Dienst](../../../scripts/ops/paper_evidence_v1/service.py), dem
+[Wächter](../../../scripts/ops/paper_evidence_v1/supervisor.py) und der
+[Abschaltung](../../../scripts/ops/paper_evidence_v1/handover.py).
+Der Dienst kann eine fehlende Bescheinigung im isolierten Einpersonenversuch
+abschließend behandeln. Die Installation bleibt unverändert. Die Änderung
+erteilt keine Betriebsfreigabe.
+
+### Versuchsaufbau
+
+- Der [Dienstsimulator](../../../tests/ops/test_paper_service_v1.py)
+  verarbeitet die Dienstbefehle in einem privaten temporären Ordner.
+  Die Zustände der sechs Dienste, die Pausen und die beiden Startmarker
+  liegen nur dort. Slot 3 bleibt deaktiviert. Die Testdaten enthalten
+  keine persönlichen Schlüssel oder Börsenzugänge.
+- Der Test übernimmt vorab registrierte Pläne und veröffentlicht künstliche
+  N5-Daten. Er prüft Schlüsselbesitz, signierten Heartbeat, gehaltene
+  Dateisperre, Bereitschaft und die Übergabe nach `POLL_OK`. Nur im
+  Testjournal spielt der Test die einmalige Anforderung nach. Der
+  installierte manuelle Start erhält keine Automatik.
+- Die Uhr liefert reproduzierbare Zeitpunkte an den laufenden Wächter.
+  Im vollständigen Versuch erzeugt und prüft der vorhandene Schreiber
+  alle 734 Heartbeats des Testplans im Abstand von 15 simulierten
+  Sekunden. Die Fehlerfälle überspringen ruhige Abschnitte. Der
+  Zeitraffer trifft keine Aussage über reale Antwortzeiten.
+- Shadow 1 und 4 liefern Messfenster. Paper 2 und 5 durchlaufen die
+  Ausstellung, die aufgezeichnete Beobachtung, den Abschluss und die
+  Gegenzeichnung. Für den zweiten Abschluss und den Wächter stehen
+  getrennte Ausführungsstränge bereit. Der Wächter wartet beim Stopp
+  auf keine Unterschrift.
+- Vor der ersten Deaktivierung müssen beide Pausen bestehen. Der Test
+  prüft alle sechs Deaktivierungen und alle sechs Entladungen, die
+  tatsächliche Rückmeldung des Simulators, das Journal und die
+  unveränderte Archivierung der Startmarker. Erst danach erreicht die
+  Uhr den Auswertungstermin.
+
+### Ergebnisse, die der Test verlangt
+
+| Fall | Geprüfte Wirkung |
+|---|---|
+| Vollständig | Ein Vier-Slot-Bericht mit der ursprünglichen Übergabe und den zwei unabhängig nachgelesenen Zertifikatswerten. Beide Beobachtungen sind gemessen. Keine Ausführung, kein Training, kein automatischer Folgestart. |
+| Abschlussanfrage von Slot 5 fehlt | Der Aussteller fordert keine Signatur an. Die Abschaltung gelingt. Es entsteht kein vollständiger Bericht. |
+| Prüfdienst fällt nach dem Stopp aus | Eine rechtzeitige Ersatzantwort zum selben Gegenstand ermöglicht die vollständige Auswertung ohne Neustart der Messung. |
+| Prüfdienst fällt erneut aus | Der Aussteller gibt den Fehler zurück. Der unabhängige Dienst schließt die unvollständige Serie zum Auswertungstermin selbst aus. |
+| Unterbrechung nach dem Ausschluss | Der wieder aufgerufene Dienst prüft den Ausschluss und ergänzt die fehlende Dienstmeldung. |
+| Prüfdienst wartet und die Wanduhr steht | Die monotone Frist stoppt die Dienste. Eine nach dem Auswertungstermin eintreffende Antwort kann das Zertifikat nicht nachreichen. |
+| Ungeklärter Slot 5 | Beide Pausen und alle Dienststopps greifen. Das offene Journal verhindert die Bestätigung des Stillstands und die Archivierung. Der Eintrag bleibt ungeklärt. |
+| Heartbeat bleibt aus | Bei 89 Sekunden gibt es noch keinen Stopp. Bei 90 Sekunden stoppt der Wächter vorzeitig. Der frühere Heartbeat verliert seinen Eigentumsnachweis. |
+
+### Automatischer Abschluss ohne Bedienereingriff
+
+Die [Ausstellung](../../../scripts/ops/solo_paper_v1/certification.py)
+erlaubt nach den zwei gespeicherten Rollenentscheidungen genau eine
+weitere Anfrage je ausgefallener Gegenzeichnung. Das gilt bei gemeldetem
+Prozessverlust, gebrochener Verbindung oder Zeitüberschreitung
+(`ChildProcessError`, `BrokenPipeError`, `TimeoutError`). Der Aufrufer
+muss den Fehler melden und beim nächsten Aufruf wieder einen Prüfer
+bereitstellen können. Der Aussteller rekonstruiert vorher den Gegenstand
+und prüft Originale, Entscheidungen, Widerruf und Frist. Eine fachliche
+Ablehnung, ein Fehler des Produzenten oder eine ungültige Unterschrift
+löst keine Wiederholung aus. Der einmalige Anspruch aus Etappe 4 bleibt
+verbraucht. Es gibt keine zweite Messung und keine Fristverlängerung.
+
+Die [Abschlussprüfung](../../../scripts/ops/solo_paper_v1/settlement.py)
+greift ausschließlich beim vorab gebundenen Offline-Empfänger des ersten
+Entwicklungstermins. Der Wächter wartet weder auf einen Prozessfehler
+noch auf den Ersatzversuch. Nach bestätigter Abschaltung und ab dem
+Auswertungstermin prüft der Dienst Vorschau, Inventar, archivierte
+Startmarker, ursprüngliche Übergabe, Rückkehr aller vier Aufträge und
+beide Paper-Auftragsbindungen. Das geschieht vor der Auswertungsabsicht.
+
+Fehlt eine Bescheinigung im vorhandenen Archiv, sichert der Dienst
+`excluded.json` mit Generation, Inventar, Übergabe, vorhandenen Prüfwerten
+und fehlenden Slots. Er meldet `EXCLUDED_INCOMPLETE` und bindet die
+Prüfsumme des Ausschlusses an das Dienstergebnis. Die Serie ist damit
+abgeschlossen. Weder Bedienerbestätigung noch Nachsignatur sind erforderlich.
+Sie liefert keinen Lernbeleg, keine Trainingsfreigabe und keinen Folgestart.
+Die Abschlussprüfung bescheinigt dabei nur die Unvollständigkeit. Sie
+prüft keine wirtschaftliche Qualität der übrigen Messungen.
+
+Veröffentlichung und Ausschluss verwenden dieselbe kurze Dateisperre.
+Bei belegter Sperre scheitert der Zugriff sofort. Die reguläre Auswertung
+lehnt einen Ausschluss ab. Bei einem Wiederaufruf nach gesicherter
+Dienstmeldung muss der Ausschluss unverändert lesbar sein. Ein nachträglich
+eingesetztes Zertifikat oder ein verlorener Beleg führt zum Fehler.
+Ein offener Journalzustand, eine fremde Generation oder eine bereits
+begonnene Auswertung mit unbekannter Wirkung dürfen durch diese Regel
+nicht abgeschlossen werden. Die bisherigen Sperren bleiben dafür bestehen.
+
+Die Probe ersetzt Installation, Systemdienstverwaltung, externe
+Freigabedaten, reale Marktzeit und Teile der Host-Abschlussprüfung.
+Sie prüft die fachliche Verarbeitung der Testdaten und die Reihenfolge
+der Übergänge. Dauerhafte Schlüsselbereitstellung, getrennte Schreibrechte,
+echte Systemneustarts und ein unbeaufsichtigter Dauerbetrieb bleiben offen.

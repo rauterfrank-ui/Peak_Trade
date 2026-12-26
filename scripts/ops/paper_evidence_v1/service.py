@@ -328,6 +328,18 @@ def run(root, pin, generation, abort, *, resume_only=False):
         # Even a terminal record cannot replace the actual stop and readback.
         m.stopped()
         saved = study.read_v1(result)
+        if saved["status"] == "EXCLUDED_INCOMPLETE":
+            from scripts.ops.solo_paper_v1 import settlement
+            from scripts.ops.offline_flat_originals_v1 import verify_existing
+
+            with verify_existing():
+                exclusion = settlement.exclude(record)
+            require(
+                exclusion
+                and saved == dict(claim, status="EXCLUDED_INCOMPLETE", exclusion=exclusion),
+                "SERVICE_RESULT",
+            )
+            return saved["status"]
         require(
             saved["status"] in ("REVIEW_CALLED", "MANUAL_REVIEW")
             and saved == dict(claim, status=saved["status"])
@@ -357,9 +369,24 @@ def run(root, pin, generation, abort, *, resume_only=False):
             ),
             "SERVICE_USED",
         )
-    state = timer.serve(root, pin, stop=stop, review=lambda: _review(record), abort=abort)
-    require(stop.confirmed and state in ("REVIEW_CALLED", "MANUAL_REVIEW"), "SERVICE_RESULT")
-    retain(result, dict(claim, status=state))
+    exclusion = None
+
+    def exclude():
+        from scripts.ops.solo_paper_v1 import settlement
+
+        nonlocal exclusion
+        exclusion = settlement.exclude(record)
+        return exclusion is not None
+
+    state = timer.serve(
+        root, pin, stop=stop, review=lambda: _review(record), abort=abort, exclude=exclude
+    )
+    expected = ("EXCLUDED_INCOMPLETE",) if exclusion else ("REVIEW_CALLED", "MANUAL_REVIEW")
+    require(stop.confirmed and state in expected, "SERVICE_RESULT")
+    receipt = dict(claim, status=state)
+    if exclusion:
+        receipt["exclusion"] = exclusion
+    retain(result, receipt)
     return state
 
 
