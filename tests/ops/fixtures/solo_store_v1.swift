@@ -42,8 +42,8 @@ let path = root.appendingPathComponent("fixture.keychain").path
 check(SecKeychainSetUserInteractionAllowed(false))
 var ref: SecKeychain?
 if op == "new" && role == "controller" {
-    let password = Data(input().utf8)
-    check(password.withUnsafeBytes {
+    let unlockBytes = Data(input().utf8)
+    check(unlockBytes.withUnsafeBytes {
         SecKeychainCreate(path, UInt32($0.count), $0.baseAddress!, false, nil, &ref)
     })
 } else {
@@ -58,8 +58,8 @@ guard let chain = ref else { exit(2) }
 switch op {
 case "new": break
 case "unlock":
-    let password = Data(input().utf8)
-    check(password.withUnsafeBytes {
+    let unlockBytes = Data(input().utf8)
+    check(unlockBytes.withUnsafeBytes {
         SecKeychainUnlock(chain, UInt32($0.count), $0.baseAddress!, true)
     })
 case "lock": check(SecKeychainLock(chain))

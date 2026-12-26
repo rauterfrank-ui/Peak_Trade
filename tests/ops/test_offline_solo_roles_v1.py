@@ -261,8 +261,8 @@ def _probe(root, exercise=None):
         return {r: sha256((root / r).read_bytes()).hexdigest() for r in ROLES}
 
     # Only the test supervisor ever has the temporary unlock secret.
-    password = secrets.token_hex(32)
-    invoke("controller", "new", data=password)
+    temporary_unlock_code = secrets.token_hex(32)
+    invoke("controller", "new", data=temporary_unlock_code)
     try:
         keys = {role: invoke(role, "add", role) for role in ROLES}
         if exercise is not None:
@@ -284,7 +284,7 @@ def _probe(root, exercise=None):
             invoke("controller", "lock")
             for role in ROLES:
                 invoke(role, "prove", role, challenge, denied=True)
-            invoke("controller", "unlock", data=password)
+            invoke("controller", "unlock", data=temporary_unlock_code)
 
         # A changed helper at the same path must block before requesting a proof.
         (root / "replacement").replace(root / "reviewer")
