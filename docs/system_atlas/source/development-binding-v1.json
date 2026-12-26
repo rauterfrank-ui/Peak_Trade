@@ -2977,6 +2977,11 @@
       "sha256": "3476b6132d9a6cc13f7aae7df1c84d78da1efc055771bfd28cb45deb46560470"
     },
     {
+      "path": "scripts/ops/offline_trial_meta_c_v1.py",
+      "before_sha256": null,
+      "sha256": "317c85c8c51c35382d0b29d941fdf9017367a9d27aa4acfa167d19d980df2b8b"
+    },
+    {
       "path": "scripts/ops/online_readiness_daemon_v1.sh",
       "before_sha256": "6b98a01f3c095fdec7a593f1d6371f2bf8651e7429bad1e25c6898751690d267",
       "sha256": "01987a6c3addcdee57c53ca0bdd5b362faf764e7a671807faf0454580fbd4f8e"
@@ -10645,6 +10650,11 @@
       "path": "tests/ops/test_offline_trial_feedback_v1.py",
       "before_sha256": null,
       "sha256": "86b5a0b95902802f7aa7cd01e5838549b9dae1218a690370892d4421801abd31"
+    },
+    {
+      "path": "tests/ops/test_offline_trial_meta_c_v1.py",
+      "before_sha256": null,
+      "sha256": "edee5ffd4e68b6ddfe81ec87aa1ecd815d77e700cd3ba96b789a365a04b48236"
     },
     {
       "path": "tests/ops/test_okx_native_instrument_and_mark_price_runtime_binding_fail_closed_v1.py",
