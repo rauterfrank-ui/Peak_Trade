@@ -1,5 +1,6 @@
 """One bounded ranked Paper verdict and one independent next read. Never install a model."""
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 import os
 from pathlib import Path
@@ -265,9 +266,54 @@ def _probe(design, name, tape, model):
     raise ValueError("SOLO_NO_READER")
 
 
+def _proposal(design, models, sessions):
+    phases = {
+        phase: study._phase(design, phase, sessions) for phase in ("comparison", "replication")
+    }
+    changed = models[0]["versions"][-1]["gross"] != models[1]["versions"][-1]["gross"]
+    return dict(
+        phases=phases,
+        sessions=sessions,
+        quote=design["quote"],
+        changed=changed,
+        proposal_only=changed and all(not p["reasons"] for p in phases.values()),
+        authority="NONE",
+    )
+
+
+def _fallback(order, binding):
+    return dict(
+        outcome="ROLLBACK",
+        selected=order["previous"],
+        binding=binding,
+        skipped=list(adoption.PAIRS),
+        authority="NONE",
+        training_target=False,
+    )
+
+
 @study.accounting_decimal_context_v1()
 def run(case, reviews, receive):
     """Assess one entire predeclared history, then obtain only the required fresh inputs."""
+    with _assessment(case, reviews, receive) as result:
+        return result.pin
+
+
+@dataclass(frozen=True)
+class _Result:
+    pin: str
+    target: Path
+    design: dict
+    lane: int
+    model: dict
+    at: float
+    guard: Callable
+    pins: dict
+    revoked: list
+
+
+@contextmanager
+def _assessment(case, reviews, receive):
     require(
         type(case) is Effect
         and type(reviews) is tuple
@@ -342,6 +388,8 @@ def run(case, reviews, receive):
             )
             require(prior < originals[name]["availability"]["expires"], "EXPIRED")
         target = base / ("effect-" + digest([case.result, lane]))
+        if os.path.lexists(target / "rounds"):
+            require((target / "result.json").is_file(), "EFFECT_GAP")
         target.mkdir(mode=0o700, exist_ok=True)
         workspace(target)
         parent = active
@@ -407,22 +455,7 @@ def run(case, reviews, receive):
                 history[name] == comparison.followup_evidence(original, record.tape.later),
                 "INPUT_CHANGED",
             )
-        phases = {
-            phase: study._phase(design, phase, sessions) for phase in ("comparison", "replication")
-        }
-        changed = models[0]["versions"][-1]["gross"] != after["versions"][-1]["gross"]
-        proposal = seal(
-            "proposal",
-            dict(
-                phases=phases,
-                sessions=sessions,
-                quote=design["quote"],
-                changed=changed,
-                proposal_only=changed and all(not p["reasons"] for p in phases.values()),
-                authority="NONE",
-            ),
-            "producer",
-        )
+        proposal = seal("proposal", _proposal(design, models, sessions), "producer")
 
         def fresh(label):
             name = trial_names[label]
@@ -467,14 +500,7 @@ def run(case, reviews, receive):
                     break
             verdict = adoption.verdict_for(design, order, binding, trials)
         else:
-            verdict = dict(
-                outcome="ROLLBACK",
-                selected=order["previous"],
-                binding=parent,
-                skipped=list(adoption.PAIRS),
-                authority="NONE",
-                training_target=False,
-            )
+            verdict = _fallback(order, parent)
         require(not (existing - visited).intersection(("mandate", *adoption.PAIRS)), "EFFECT_GAP")
         choice = seal("choice", verdict, "mandate")
         selection = parent
@@ -494,7 +520,8 @@ def run(case, reviews, receive):
             ),
             "producer",
         )
-        return parent
+        yield _Result(parent, target, design, lane, model, stamp, guard, pins, revoked)
+        guard()
 
 
 def collect(first, *, next_case, entry, followup):

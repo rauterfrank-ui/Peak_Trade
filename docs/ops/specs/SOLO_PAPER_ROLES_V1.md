@@ -793,3 +793,70 @@ statistisch unabhängige Marktstichprobe, ein wirtschaftlicher Vorteil
 und der laufende Dienstbetrieb bleiben offen. Die Auswahl gilt für
 diese isolierte Probe. Es gibt keinen Wechsel des Betriebsmodells,
 keine Planung weiterer Dienste und keine Testnet- oder Live-Freigabe.
+
+## Etappe 12 · Automatische Fortsetzung über mehrere Lernrunden
+
+Die [Rundensteuerung](../../../scripts/ops/solo_paper_v1/rounds.py) schließt
+die Auswertung von Etappe 11 unter derselben Sperre ab oder prüft sie
+erneut. `run` übergibt die Prüfsumme dieses Abschlusses an das
+Rollenprogramm. Ein eigener Serienauftrag bindet die vollständige,
+streng aufsteigende Folge der Trainingsstichtage. Die Bestätigung
+erfolgt vor dem ersten neuen Eingang. Der Auftrag bleibt innerhalb der
+Gültigkeitsdauer des Ausgangsauftrags. Beide Rollenstände müssen aktiv
+bleiben. Es gibt keine automatische Verlängerung.
+
+Die Sitzungsschlüssel ergeben sich aus dem Serienplan, der Rundennummer
+und der Aufgabe. Die Anzahl der Vergleichs- und Replikationssitzungen,
+die Kostengrundlage, Richtung, Instrument, Slot, Messhorizont und
+wirtschaftlichen Grenzen kommen aus der ursprünglichen Studie.
+Für jede neue Sitzung müssen Quelle und Ranglistenauswahl passen.
+Die Quelle liefert den ersten Abschnitt über `entry` und erhält erst
+nach der bestätigten Entscheidung über `followup` die Anfrage für spätere
+Beobachtungen.
+
+### Ablauf pro Runde
+
+1. Der Prognoseleser verarbeitet die bisher ausgewählte Version in einer
+   neuen Entwicklungssitzung. Der Prognosepunkt bildet den Beginn der
+   Messung. Die erste zulässige spätere Beobachtung liefert genau einen
+   Beitrag. Lücken in der Abfolge, ein Wechsel der Handelsfrist vor
+   der Messung oder ein fehlender Zielpunkt verhindern ein Update.
+2. Der Stichtag gehört zur Modellkennung. Für den Vergleich bindet die
+   Steuerung ausschließlich die ausgewählten früheren Entwicklungszeilen
+   an den neuen Stichtag. Sie prüft für jeden Schätzschritt die Anzahl,
+   Kenntniszeit, Bruttoschätzung und den Standardfehler auf Gleichheit.
+   Diese Referenz hat eine neue Kennung. Der Kandidat muss von ihr
+   abstammen und genau eine weitere Beobachtung enthalten. Die
+   ursprüngliche Version bleibt für den Rückwechsel erhalten.
+3. Der vorhandene Entscheidungsleser vergleicht Referenz, Kandidat und
+   Warten auf frischen Daten nach dem Stichtag. Die Auswertung nutzt
+   dieselbe Vorschlagsregel und dieselben gesondert bestätigten,
+   begrenzten Tests wie Etappe 11. Die spätere Kursmessung und die
+   gebuchten Kontowerte bleiben getrennt.
+4. Eine neue Prognose bestätigt die ausgewählte Version. Diese Version
+   bestimmt den Ausgangspunkt der nächsten Runde. Bei einem negativen
+   Urteil bleiben der verworfene Kandidat und seine Begründung erhalten.
+   Seine zusätzliche Zeile gelangt ebenso wenig ins nächste Training
+   wie Vergleichs-, Replikations- oder Testdaten.
+5. Nach der letzten vorgesehenen Runde endet die Folge mit einem
+   bestätigten Gesamtbeleg. Kein Schritt verändert die Betriebsmodelle,
+   einen Dienst, eine Handelssitzung oder die Testnet-Freigabe.
+
+### Bestätigte Schritte und Wiederaufnahme
+
+Im privaten Unterordner `rounds` des Ausgangsergebnisses bindet jeder
+bestätigte Schritt die laufende Nummer, den Vorgänger, den Rollenstand,
+die Zeit und die Nutzdaten. Der Aufrufer kann nach einem Prozessabbruch
+denselben Auftrag erneut zuführen. Die Eingabequelle muss die
+ursprünglichen Daten unter denselben Sitzungsschlüsseln erneut liefern.
+Bereits bestätigte Schritte und gespeicherte Modelle werden geprüft.
+Ein noch unbestätigter Schritt kann erneut angefordert werden. Eine
+Lücke vor einem späteren Beleg, eine abweichende Eingabe, ein Widerruf
+oder eine abgelaufene Bestätigung verhindern die Fortsetzung.
+
+Die [Proben](../../../tests/ops/test_solo_rounds_v1.py) verwenden
+synthetische Kursfolgen und lokale Testschlüssel. Die Steuerung
+verarbeitet eine begrenzte Serie innerhalb eines Prozesses. Das
+erneute Starten nach einem Prozessabbruch bleibt Aufgabe des Aufrufers.
+Der dauerhafte Betrieb und eine wirtschaftliche Verbesserung unter
+realen Marktbedingungen bleiben gesondert nachzuweisen.

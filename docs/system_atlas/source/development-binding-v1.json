@@ -2134,7 +2134,7 @@
     {
       "path": "docs/ops/specs/SOLO_PAPER_ROLES_V1.md",
       "before_sha256": null,
-      "sha256": "ce7c514b03382bdb40858fa3b08a9628aa2a45a3ae3080a8798a1bbe9d7c7266"
+      "sha256": "bc9720a07a3d3ebf20560e4fcbdff18481932f9c3a79c85825f6e0e22a0ca9c2"
     },
     {
       "path": "docs/ops/specs/SOPH_SHADOW_CAPITAL_RISK_OFFLINE_V1.md",
@@ -4024,7 +4024,7 @@
     {
       "path": "scripts/ops/solo_paper_v1/effect.py",
       "before_sha256": null,
-      "sha256": "e30fdd92f2a459100a3768dda6b7de3ca32b2586772ca80da39de2c4597b0cc1"
+      "sha256": "8bd6cdf41ee29852bc7adac57732f7d29e24aaee38106ff67cf8cebb5325d574"
     },
     {
       "path": "scripts/ops/solo_paper_v1/followup.py",
@@ -4050,6 +4050,11 @@
       "path": "scripts/ops/solo_paper_v1/reviewer.py",
       "before_sha256": null,
       "sha256": "48d4686175ec221a656b75c2ee226d77e8bc0d60c3ab819bdefe9f2fdce9317b"
+    },
+    {
+      "path": "scripts/ops/solo_paper_v1/rounds.py",
+      "before_sha256": null,
+      "sha256": "3adfd22285565bad12ee5b9c7b7369ed0f9d4cb745c0ef330968778277f4c86c"
     },
     {
       "path": "scripts/ops/solo_paper_v1/settlement.py",
@@ -11575,6 +11580,11 @@
       "path": "tests/ops/test_solo_rehearsal_v1.py",
       "before_sha256": null,
       "sha256": "8e5be0d3357da865fc021ce5da1feb95805af7c618014fc4864c227efd947c4f"
+    },
+    {
+      "path": "tests/ops/test_solo_rounds_v1.py",
+      "before_sha256": null,
+      "sha256": "5c72647604a5c311de4991d9454af5f8643d3d7851ce2c3e10eb40ff8279c917"
     },
     {
       "path": "tests/ops/test_solo_training_v1.py",
