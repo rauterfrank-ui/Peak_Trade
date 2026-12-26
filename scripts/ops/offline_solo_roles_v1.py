@@ -74,14 +74,20 @@ def _check(record, pin, state):
     return state.now
 
 
-def rehearse(record, *, snapshot, respond):
-    """Probe possession once. The caller supplies independent pins and measured binaries."""
+def validated(record):
+    """Return a detached, schema-checked roster and its public fingerprint."""
     record = deepcopy(record)
     fields = ("owner", "revision", "plan", "keys", "programs", "starts", "expires")
     _require(type(record) is dict and set(fields) <= record.keys(), "SCHEMA")
     expected = roster(**{k: record[k] for k in fields})
     pin = fingerprint(expected)
     _require(set(record) == set(expected) and fingerprint(record) == pin, "SCHEMA")
+    return record, pin
+
+
+def rehearse(record, *, snapshot, respond):
+    """Probe possession once. The caller supplies independent pins and measured binaries."""
+    record, pin = validated(record)
     start = end = _check(record, pin, snapshot())
     body = dict(
         schema="solo.possession.v1",

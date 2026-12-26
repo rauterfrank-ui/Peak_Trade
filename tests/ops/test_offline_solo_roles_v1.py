@@ -220,7 +220,7 @@ def test_private_macos_store():
         assert _preferences() == before
 
 
-def _probe(root):
+def _probe(root, exercise=None):
     source = Path(__file__).parent / "fixtures" / "solo_store_v1.swift"
     for role in (*ROLES, "controller", "replacement"):
         subprocess.run(
@@ -265,6 +265,8 @@ def _probe(root):
     invoke("controller", "new", data=password)
     try:
         keys = {role: invoke(role, "add", role) for role in ROLES}
+        if exercise is not None:
+            exercise(keys, programs, invoke)
         record = make_record(keys, programs())
         state = current(record)
 

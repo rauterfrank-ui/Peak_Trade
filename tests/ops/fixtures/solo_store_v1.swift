@@ -79,7 +79,7 @@ case "add":
                                       UInt32($0.count), $0.baseAddress!, nil)
     })
     print(hex(key.publicKey.rawRepresentation))
-case "prove":
+case "prove", "decision":
     let profile = input()
     let challenge = input()
     var length: UInt32 = 0
@@ -92,8 +92,17 @@ case "prove":
     guard target == role, length == 32 else { exit(3) }
     let key = try Curve25519.Signing.PrivateKey(
         rawRepresentation: Data(bytes: bytes, count: Int(length)))
-    let body = ["authority": "NONE", "schema": "solo.possession.v1",
+    let body: [String: Any]
+    if op == "prove" {
+        body = ["authority": "NONE", "schema": "solo.possession.v1",
                 "challenge": challenge, "profile": profile, "role": role]
+    } else {
+        guard let stage = readLine(), let text = readLine(), let at = Int(text), at > 0,
+              (stage == "REQUEST" && role != "producer")
+              || (stage == "CAPTURE" && role != "mandate") else { exit(2) }
+        body = ["authority": "NONE", "schema": "solo.decision.v1",
+                "subject": challenge, "profile": profile, "role": role, "stage": stage, "at": at]
+    }
     let message = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
     print(hex(try key.signature(for: message)))
 default: exit(2)

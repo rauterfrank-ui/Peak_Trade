@@ -171,6 +171,7 @@ def build(
     completed=None,
     on_preview=None,
     forecasts=None,
+    sources=None,
 ):
     keys = {}
     template = generation(tmp_path, signers=keys, short=False)
@@ -224,7 +225,8 @@ def build(
         candidate = template["candidates"][cfg["lane"][-1]][0]
         return None, registration.reconstruct(candidate).slot
 
-    monkeypatch.setattr(ranked, "read_ranked_paper_slot_v1", selection)
+    if sources is None:
+        monkeypatch.setattr(ranked, "read_ranked_paper_slot_v1", selection)
     now = START - 1
     monkeypatch.setattr(time, "time", lambda: now)
     journal = manual.Journal(ctl.receiver / "receiver")
@@ -250,7 +252,7 @@ def build(
             on_preview(refs, Path(trust["preview"]), pin, trust, keys)
         if i == completed:
             break
-        now = start + 3
+        now = start + (3 if sources is None else 1)
         with journal.transaction() as db:
             manual._request(db, journal, key, rev, True)
         run = manual.checked(batch["run"], rev)
@@ -267,6 +269,8 @@ def build(
                 authority="NONE",
                 n5_source=dict(repository_sha=rev),
             )
+            if sources is not None and slot in (2, 5):
+                cfg = manual.host.selection(run, slot, sources)
             profile = manual.host.profile_path(path)
             profile.parent.mkdir(parents=True)
             ctl.dump(profile, cfg)

@@ -91,3 +91,80 @@ Originale, verlässliche externe Zeit, unbeaufsichtigte Entsperrung nach
 Anmeldung oder Wiederaufnahme nach Rechner- und Stromausfall. Vor der
 Dienstanbindung sind diese Grenzen und die sichere Schlüsselbereitstellung
 gesondert zu prüfen. Bei fehlender Bestätigung bleibt die Anlage pausiert.
+
+## Etappe 2 · Drei Rollendienste im Offline-Verfahren
+
+Die [beiden Aufrufe](../../../scripts/ops/solo_paper_v1/__init__.py) arbeiten
+auf einem isolierten Prüfbestand. Sie brauchen keine Börsenverbindung und
+schreiben keine Aufträge, Zertifikate oder Startmarker. Die Dienste sind
+aufrufbare Funktionen. Die getrennten Signierprogramme im macOS-Test werden
+für jeden Vorgang neu gestartet. Es gibt keine laufenden Hintergrunddienste.
+
+### Was von außen vorliegen muss
+
+Der [Fall](../../../scripts/ops/solo_paper_v1/common.py) bindet das öffentliche
+Register aus Etappe 1 an die Prüfsumme der Kalendervorschau, Messdauer und
+maximale Lücke in Sekunden. Zeit und Programmstände kommen aus einer separat
+übergebenen Zustandsabfrage. Der Aufrufer liefert den ursprünglichen Lauf,
+den Empfängerordner im Prüfbestand und den vorab gesicherten Anfragewert.
+Bei Abschluss kommen die Prüfsummen von Auftrag und Abschlussanfrage hinzu.
+Die Testdaten sind künstlich. Die Angaben zum Betriebszustand und die
+Bestätigung durch den Betreiber sind im Test nachgebildet.
+
+Der vorhandene Kalender und der archivierte Paper-Auftrag behalten ihre
+ursprünglichen Signaturen. Die Bindung an die Vorschau schützt die
+Zuordnung dieser Archivschlüssel. Die neuen Schlüssel bestätigen nur das
+Ergebnis der nachstehenden Prüfung. Eine Einzelbestätigung enthält Rolle,
+Prüfphase, Registerwert, Zeitpunkt, Prüfsumme des Gegenstands und
+`authority=NONE` im Format `solo.decision.v1`.
+
+### Ablauf je Paper-Slot
+
+1. **Anfrage** · `assess_request` lässt [Mandatsdienst](../../../scripts/ops/solo_paper_v1/mandate.py)
+   und [Prüfdienst](../../../scripts/ops/solo_paper_v1/reviewer.py) die
+   signierte Vorschau und die konkrete Anfrage jeweils erneut lesen. Beide
+   rekonstruieren die Anfrage mit dem gemeinsamen Fachvertrag aus Lauf,
+   Profil, veröffentlichter N5-Auswahl, Plan und Journalbezug. Die frühere
+   Auswahl muss zum Anfragezeitpunkt und beim Entscheid gültig sein.
+   Die Anfrage darf nur zum ersten Entwicklungstermin für Slot 2 oder 5
+   gehören. Ein fremdes Instrument wird abgelehnt. Es gibt keine Ersatzwahl.
+2. **Abschluss** · `assess_capture` setzt beide Anfragebestätigungen
+   und einen getrennt bereitgestellten, signierten Archivauftrag voraus.
+   Der [Produzent](../../../scripts/ops/solo_paper_v1/producer.py) liest die
+   Paketkette vom Ende zum Anfang und prüft die gespeicherten Ergebnisse.
+   Die Abschlussbestätigung bindet die komplette Abschlussanfrage, das
+   Sequenzende, die Messpunkte und beide vorherigen Bestätigungen.
+3. **Gegenprüfung** · Der Prüfdienst geht vorwärts vom Auftrag aus.
+   Er rekonstruiert die Marktbeobachtungen mit dem bestehenden
+   [Replay](../../../scripts/ops/paper_evidence_v1/replay.py) aus den
+   ursprünglichen Antwortbytes. Er prüft die Eingaben, die zeitliche
+   Reihenfolge, die größte Messlücke und beide Uhren. Zusätzlich gilt der
+   [gemeinsame Abschlussvertrag](../../../scripts/ops/solo_paper_v1/capture.py).
+   Er verlangt unter anderem den ersten gespeicherten Ergebnisbeleg, das
+   ursprüngliche Zeitfenster und ein zum Instrument passendes, unbelastetes
+   Paper-Konto. Die Prüfung benötigt kein bereits fertiges Host-Zertifikat.
+4. **Rücklesen** · `reviewer.readback` prüft die Originale und beide
+   Unterschriftenpaare erneut ohne Signierzugriff. Erst dann liefert
+   `assess_capture` die Belege und den Bericht zurück. Der Bericht
+   bestätigt einen einzelnen geprüften Paper-Fall. Er erteilt keine
+   Freigabe und schließt die Gesamtserie nicht ab.
+
+### Gültigkeit und Grenzen
+
+Vor und nach der Signatur werden die Originale erneut ausgewertet. Zeit,
+Widerruf, Programmwechsel und Gültigkeit werden auch bei der Rückgabe
+geprüft. Scheitert ein Schritt, bleibt das Ergebnis unbestätigt. Eine
+einzelne Signatur genügt nie. Bei Verlust einer Quelle gibt es keine
+automatische Reparatur. Die [Tests](../../../tests/ops/test_solo_paper_services_v1.py)
+umfassen unter anderem einen nachträglich veränderten Markpreis mit
+konsistenter Belegkette und gültiger Produzentensignatur.
+
+Dieser erste Prüfpfad akzeptiert vollständige Beobachtungen mit
+`EVALUATED`, ohne abgewiesene Pakete, Positionen oder Fills. Der
+Auftragsablauf entspricht dem Ende des reservierten Fensters. Die
+Abschlussprüfung muss vor dem festgelegten Auswertungstermin fertig sein.
+Die Signierer bestätigen lokale Zeiten ohne externen Zeitstempel.
+Wiederholte Prüfungen derselben Originale sind möglich. Eine einmalige
+operative Verwendung, die Anfrageausstellung nach N5 und die Veröffentlichung
+des Host-Zertifikats bleiben gesonderte Integrationsschritte. Die in
+Etappe 1 beschriebenen Grenzen der Schlüsselverwaltung bleiben bestehen.
