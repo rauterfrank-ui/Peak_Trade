@@ -49,6 +49,17 @@ class Feed:
 @pytest.mark.parametrize("lane", [1, 4])
 @pytest.mark.usefixtures("n1_path_reservation")
 def test_ws_session_to_typed_readback(tmp_path, monkeypatch, kind, quote, settle, lane):
+    _check_ws_session(tmp_path, monkeypatch, kind, quote, settle, lane, funding_ws=False)
+
+
+@pytest.mark.parametrize("kind,quote,settle", [("XPERP", "USD", "USDC"), ("SWAP", "USDT", "USDT")])
+@pytest.mark.parametrize("lane", [1, 4])
+@pytest.mark.usefixtures("n1_path_reservation")
+def test_ws_session_with_funding(tmp_path, monkeypatch, kind, quote, settle, lane):
+    _check_ws_session(tmp_path, monkeypatch, kind, quote, settle, lane, funding_ws=True)
+
+
+def _check_ws_session(tmp_path, monkeypatch, kind, quote, settle, lane, *, funding_ws):
     from src.ops import shadow_slot4_ws_v1 as four
 
     owner = ws if lane == 1 else four
@@ -78,6 +89,40 @@ def test_ws_session_to_typed_readback(tmp_path, monkeypatch, kind, quote, settle
             return original(url, *args, **kwargs)
 
         transport.fetcher = fetch
+        if funding_ws:
+            from src.ops import independent_funding_ws_v1 as active
+            from src.ops import opening_funding_ws_v1 as funding
+            from tests.ops.test_scheduled_funding_source_v1 import install
+
+            def pair(assignment, output, transport, *, worker_ready=False):
+                if worker_ready or transport is not kw["transport"]:
+                    return None
+                config = json.loads(bound.path.read_bytes())
+                identity = funding.scope(config, slot.instrument_type)
+                clock = kw["clock_wall"]
+                now = int(clock() * 1000)
+                install(
+                    monkeypatch,
+                    dict(
+                        instId=identity["native"],
+                        instType=identity["kind"],
+                        ts=str(now),
+                        fundingTime=str(now + 3600000),
+                        prevFundingTime=str(now - 3600000),
+                        nextFundingTime=str(now + 7200000),
+                        fundingRate="0.001",
+                        minFundingRate="-0.01",
+                        maxFundingRate="0.01",
+                        method="current_period",
+                    ),
+                )
+                result, reason = funding.snapshot(
+                    identity, bound.session + ":" + output.name, clock
+                )
+                assert reason is None
+                return result
+
+            monkeypatch.setattr(active, "shadow_pair", pair)
 
         def deliver(self, window):
             # Reuse the deterministic exchange fixture's prices, never its transport.
@@ -163,6 +208,33 @@ def test_ws_session_to_typed_readback(tmp_path, monkeypatch, kind, quote, settle
     with pytest.raises(ValueError):
         owner.verify_tick(root, tick, {**manifest, f"slot{5 - lane}_ws_generation": "foreign"})
     path = root.parent / tick["swap_public_facts"]["relative_receipt"]
+    if funding_ws:
+        from hashlib import sha256
+
+        original = path.read_bytes()
+        assert json.loads(original)["funding"]["source"] == "WEBSOCKET"
+        for key in (
+            "session",
+            "lane",
+            "revision",
+            "transition",
+            "selection",
+            "native",
+            "canonical",
+        ):
+            receipts = json.loads(original)
+            receipts["funding"]["proof"]["scope"][key] = "foreign"
+            raw = json.dumps(receipts).encode()
+            path.write_bytes(raw)
+            tampered = dict(
+                tick,
+                swap_public_facts=dict(
+                    tick["swap_public_facts"], ws_receipts_sha256=sha256(raw).hexdigest()
+                ),
+            )
+            with pytest.raises(ValueError):
+                owner.verify_tick(root, tampered, manifest)
+        path.write_bytes(original)
     with pytest.raises(ValueError):
         owner.verify_tick(
             root,

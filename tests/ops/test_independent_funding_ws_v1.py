@@ -90,8 +90,9 @@ def test_shadow_worker_continuous_capture(tmp_path, monkeypatch, lane):
             assert (
                 proof["source"] == "WEBSOCKET" and proof["proof"]["scope"]["session"] == b.session
             )
-        clock[0] += 16
-        assert feed.take(feed.identity, "expired") is None
+        # A frame may still be valid now and expire before the next mark.
+        clock[0] += 14.8
+        assert feed.take(feed.identity, "near_expiry") is None
         fallback = helper.capture(b, evidence, venue)
         assert "funding" in calls and fallback.funding_rate != 0.002
         with pytest.raises(ValueError):
@@ -271,3 +272,74 @@ def test_scheduled_namespace_cannot_use_independent_profile(tmp_path, monkeypatc
         active.Subscription(dict(surface="TESTNET", authority="NONE", lane="LANE_2"))
     with pytest.raises(ValueError):
         active.Subscription(dict(surface="LIVE", authority="NONE", lane="LANE_3"))
+
+
+@pytest.mark.parametrize("lane", ["1", "4"])
+@pytest.mark.parametrize("replacement", ["same", "new", "older", "conflict", "expired"])
+def test_shadow_renews_from_wire_only(monkeypatch, lane, replacement):
+    from websocket import WebSocketTimeoutException
+
+    cfg = dict(fixture.identity(lane, one.NATIVE), session_id="renew")
+    identity = stream.scope(cfg, "SWAP")
+    age = [0]
+
+    def now():
+        return one.NOW + age[0]
+
+    start = one.row(ts=one.ms(-175 if replacement == "expired" else 0))
+    next_row = dict(start)
+    if replacement == "new":
+        next_row.update(ts=one.ms(7), fundingRate="0.002")
+    elif replacement == "older":
+        next_row.update(ts=one.ms(-1))
+    elif replacement == "conflict":
+        next_row.update(fundingRate="0.002")
+
+    class Quiet(Wire):
+        def recv(self):
+            try:
+                return fixture.Socket.recv(self)
+            except StopIteration:
+                age[0] += 8
+                raise WebSocketTimeoutException from None
+
+    feed = active.Subscription(identity, now)
+    before, after = Quiet(start), Quiet(next_row)
+    monkeypatch.setattr(active, "monotonic", lambda: age[0])
+    assert feed._receive(before)
+    first, body = feed.current
+    assert first.received == one.NOW
+    feed.previous = before
+    if replacement in ("conflict", "older", "expired"):
+        with pytest.raises(ValueError):
+            feed._receive(after)
+        assert feed.current[1] == body
+        assert feed.current[0].received == first.received
+        age[0] = 16
+        assert feed.take(identity, "expired") is None
+        return
+    assert feed._receive(after)
+    second, data = feed.take(identity, "second")
+    assert before.closed and second.generation != first.generation
+    assert second.received == one.NOW + 8
+    assert (body == data) == (replacement == "same")
+    assert second.payload["data"][0]["ts"] == next_row["ts"]
+    age[0] = 18
+    assert feed.take(identity, "exact") is not None
+    age[0] += 0.001
+    assert feed.take(identity, "near_expiry") is None
+
+
+def test_shadow_does_not_repeat_same_timestamp_inside_generation(monkeypatch):
+    cfg = dict(fixture.identity("4", one.NATIVE), session_id="duplicates")
+    identity = stream.scope(cfg, "SWAP")
+    feed = active.Subscription(identity, lambda: one.NOW)
+
+    class Duplicate(Wire):
+        def send(self, message):
+            super().send(message)
+            ack, frame = self.responses
+            self.responses = iter((ack, frame, frame))
+
+    with pytest.raises(ValueError, match="INDEPENDENT_FUNDING_SCOPE"):
+        feed._receive(Duplicate(one.row()))

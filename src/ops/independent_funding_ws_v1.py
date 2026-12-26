@@ -100,6 +100,7 @@ class Subscription:
         self.lock = Lock()
         self.current = None
         self.socket = None
+        self.previous = None
         self.high = 0
         self.thread = None
 
@@ -131,12 +132,15 @@ class Subscription:
             sock = None
             try:
                 connect = open_demo_public_socket_v1 if self.demo else stream.public._connect
-                sock = connect()
-                with self.lock:
-                    if self.stop.is_set():
+                while not self.stop.is_set():
+                    sock = connect()
+                    with self.lock:
+                        self.previous, self.socket = self.socket, sock
+                        if self.stop.is_set():
+                            return
+                    if not self._receive(sock):
                         return
-                    self.socket = sock
-                self._receive(sock)
+                    delay = 1
             except (
                 OSError,
                 ValueError,
@@ -153,9 +157,11 @@ class Subscription:
                 with self.lock:
                     self.socket = self.current = None
                 self.ready.set()
-                if sock is not None:
-                    with suppress(Exception):
-                        sock.close(timeout=0.25)
+                for opened in (self.previous, sock):
+                    if opened is not None:
+                        with suppress(Exception):
+                            opened.close(timeout=0.25)
+                self.previous = None
             if self.stop.wait(delay):
                 break
             delay = min(30, delay * 2)
@@ -190,8 +196,13 @@ class Subscription:
         stream.public._ack(data, stream.CHANNEL, native)
         last = last_event = monotonic()
         ping = False
+        first = True
         while not self.stop.is_set():
-            if monotonic() - last_event > 120:
+            # A quiet channel can outlast the 15 s receipt limit. Renew in the
+            # background before the next five-second market window loses cover.
+            if not self.demo and not first and monotonic() - last_event >= 8:
+                return True
+            if monotonic() - last_event > (4 if first and not self.demo else 120):
                 raise TimeoutError("FUNDING_STREAM_IDLE")
             try:
                 raw = sock.recv()
@@ -229,12 +240,33 @@ class Subscription:
             last_event = monotonic()
             stamp = int(payload["data"][0]["ts"])
             with self.lock:
-                require(stamp > self.high)
+                # Equal venue time is only a reconfirmation on a new, acknowledged
+                # socket. Never re-date cached bytes or accept a conflicting quote.
+                require(
+                    stamp > self.high
+                    or (
+                        not self.demo
+                        and first
+                        and self.previous is not None
+                        and self.current is not None
+                        and stamp == self.high
+                        and push.generation != self.current[0].generation
+                        and push.ack_at >= self.current[0].received
+                        and body == self.current[1]
+                    )
+                )
                 if self.stop.is_set():
                     return
                 self.high = stamp
                 self.current = push, body
             self.ready.set()
+            if first and not self.demo:
+                sock.settimeout(1)
+                if self.previous is not None:
+                    with suppress(Exception):
+                        self.previous.close(timeout=0.25)
+                    self.previous = None
+            first = False
 
     def take(self, identity, label):
         require(identity == self.identity)
@@ -243,7 +275,7 @@ class Subscription:
                 return None
             push, body = self.current
             now = self.clock()
-            if now > push.deadline or (self.demo and not push.covers_quote_window(now)):
+            if not push.covers_quote_window(now):
                 return None
             push = replace(push, pretrade_decision_id=label + push.request_suffix)
             push.validate(identity, label, body, now)
@@ -303,4 +335,8 @@ def shadow_pair(slot, output, transport, *, worker_ready=False):
         feed.start()
         feed.ready.wait(3)
         bound.check_generation()
+    # Worker readiness primes the subscription only. Select the current
+    # generation at the funding query, after any preceding network requests.
+    if worker_ready:
+        return None
     return feed.take(feed.identity, bound.session + ":" + output.name)
