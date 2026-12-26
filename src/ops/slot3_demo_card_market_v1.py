@@ -122,10 +122,38 @@ def original_v1(source):
     return payload
 
 
+def checked_funding_frame(body, now):
+    from src.ops.independent_funding_ws_v1 import DemoPush, verify_demo
+
+    source = body["sources"]["funding"]
+    raw = bytes.fromhex(source["original_hex"])
+    push = DemoPush(payload=json.loads(raw), **source["demo_ws"])
+    identity = dict(
+        lane="LANE_3",
+        surface="TESTNET",
+        authority="NONE",
+        kind="FUTURES",
+        session=body["session_id"],
+        native=body["venue_native_id"],
+        canonical=body["instrument_id"],
+        registration=body["registration_digest"],
+    )
+    if (source["endpoint"], source["sha256"], source["received"]) != (
+        push.endpoint,
+        push.body_sha256,
+        push.acquired_at_utc,
+    ):
+        raise ValueError("BTC_CARD_DEMO_FUNDING_RECEIPT")
+    verify_demo(push, raw, identity, body["cycle_id"], now)
+    return push.payload
+
+
 def card_measurements_v1(body, bound):
     sources = body["sources"]
     payloads = {
-        label: original_v1(source)
+        label: checked_funding_frame(body, body["observed_unix"])
+        if label == "funding" and "demo_ws" in source
+        else original_v1(source)
         for label, source in sources.items()
         if label not in SOURCE_ALIASES
     }

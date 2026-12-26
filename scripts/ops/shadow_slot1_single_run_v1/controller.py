@@ -384,7 +384,9 @@ class Slot1Control:
                 with (
                     market_scope(bound, self.evidence),
                     slot1_ws_scope(bound, websocket),
-                    funding_scope(bound, self.evidence, attempt, funding_websocket),
+                    funding_scope(
+                        bound, self.evidence, attempt, funding_websocket, continuous=True
+                    ),
                 ):
                     result = observer.run_productive_wallclock_session_v1(
                         prereg=prereg,
@@ -440,7 +442,7 @@ def main(argv=None):
     launch.add_argument(
         "--funding-websocket",
         action="store_true",
-        help="Einmalige öffentliche Funding-Vergleichsprobe nur für Shadow Slot 1",
+        help="Öffentliches WebSocket-Funding für den Einzelstart und die laufende Shadow-Sitzung",
     )
     launch.add_argument("--operator", required=True)
     launch.add_argument("--freigabe-identitaet", required=True)

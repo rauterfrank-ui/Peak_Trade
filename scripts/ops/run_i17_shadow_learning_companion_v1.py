@@ -673,7 +673,9 @@ def _dispatch(args, argv, parser):
 
                 bound = ranked_shadow_scope_v1()
                 market = market_scope(bound, args.evidence_root)
-                funding = funding_scope(bound, args.evidence_root, args.slot4_funding_websocket)
+                funding = funding_scope(
+                    bound, args.evidence_root, args.slot4_funding_websocket, continuous=True
+                )
             with (
                 research,
                 market,

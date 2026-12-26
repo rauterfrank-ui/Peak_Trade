@@ -1,10 +1,17 @@
-"""Eröffnungsbeobachtung des Paper-Accounts und Cap24 für eine bereits gebundene Lane."""
+"""Eröffnungsbeobachtung des Paper-Accounts und Cap24 für eine bereits gebundene Lane.
+
+Bei einem Einzelstart von Slot 2 oder 5 kann der Aufrufer ausschließlich für
+den prepare-Prozess PT_INDEPENDENT_PAPER_FUNDING_WS_SESSION auf den Namen
+des Laufordners setzen. Start und Wiederaufnahme lesen das gebundene Profil.
+Lieferkontrakte ohne periodisches Funding behalten ihren eigenen Nachweis.
+"""
 
 import argparse
 from datetime import datetime, timezone
 from decimal import Decimal
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 from time import time
 from scripts.ops.run_zkp_lane1_paper_v1 import (
@@ -149,6 +156,19 @@ def bind_paper_entry(cfg, origin, slot, *, target, state, binding_state):
     lane, session = cfg["lane"], cfg["session_id"]
     admission = read_paper_entry_admission_v1(cfg, origin)
     admission.require_current_v1(time())
+    # Bind an explicit request to exactly one standalone prepare. Start and
+    # resume use only the immutable profile, never a process-wide preference.
+    requested = os.environ.get("PT_INDEPENDENT_PAPER_FUNDING_WS_SESSION")
+    if requested is not None:
+        from src.ops.opening_funding_ws_v1 import independent_paper
+
+        require(
+            requested == session and binding_state == state and origin.global_assignment,
+            "INDEPENDENT_FUNDING_SESSION_REQUIRED",
+        )
+        if not slot.delivery_future:
+            cfg = dict(cfg, independent_funding_websocket=True)
+            independent_paper(target, cfg)
     preparation = None
     if (
         lane == "LANE_2"
@@ -207,6 +227,11 @@ def bind_paper_entry(cfg, origin, slot, *, target, state, binding_state):
             from scripts.ops.run_zkp_lane1_paper_v1 import _verify_renewed_paper_cap24
 
             existing = read(binding_state / "slot-gebunden.json")
+            require(
+                existing.get("independent_funding_websocket")
+                is cfg.get("independent_funding_websocket"),
+                "FUNDING_MODE_CHANGED",
+            )
             require(all(existing.get(k) == v for k, v in cfg.items()), "BINDING_GENERATION_CHANGED")
             if lane == "LANE_2" or "independent_slot5_session" in cfg:
                 read_paper_opening_receipt_v1(existing)

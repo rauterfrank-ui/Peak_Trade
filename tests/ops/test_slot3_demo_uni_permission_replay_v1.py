@@ -114,6 +114,28 @@ def test_uni_owner_release_on_sqlite_backup(tmp_path):
             with closing(sqlite3.connect(clone / "reservations.sqlite3")) as db:
                 return db.execute("SELECT MAX(seq) FROM states").fetchone()[0]
 
+        # After reconciliation the archive already includes the terminal release.
+        # Prove idempotence, then replay from its verified parent on the copy only.
+        original = demo.BtcDemoBudgetOwnerV3(**kwargs)
+        try:
+            done = released_permission_result_v1(original)
+            terminal = original._store.read_revision_v1(original._store.sequence)
+        finally:
+            original.close()
+        if done is not None:
+            assert done == dict(status="PERMISSION_REJECTED_HOLD_RELEASED", reservation_id=rid)
+            assert replay() == done and revision() == terminal["sequence"]
+            with closing(sqlite3.connect(clone / "reservations.sqlite3")) as db, db:
+                assert db.execute(
+                    "SELECT digest FROM states WHERE seq = ?", (terminal["sequence"] - 1,)
+                ).fetchone() == (terminal["previous"],)
+                assert (
+                    db.execute(
+                        "DELETE FROM states WHERE seq = ? AND digest = ?",
+                        (terminal["sequence"], terminal["digest"]),
+                    ).rowcount
+                    == 1
+                )
         before = revision()
         with pytest.raises(ValueError, match="50123_RELEASE_UNPROVEN"):
             replay()  # Recorded GETs are stale against today's clock.

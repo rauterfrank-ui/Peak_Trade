@@ -146,9 +146,18 @@ def main(argv=None):
         action="store_true",
         help="Print a Slot 3 v2 configuration and its offline preparation receipt.",
     )
+    parser.add_argument(
+        "--funding-websocket",
+        action="store_true",
+        help="Use only the public Demo funding channel for independent X-Perps, with Demo REST fallback.",
+    )
     parser.add_argument("--operator-start", type=Path)
     args = parser.parse_args(argv)
     config = json.loads(args.config.read_bytes())
+    if args.funding_websocket and (
+        not args.run or config["session_id"].lower().startswith("slot3-demo-scheduled-")
+    ):
+        parser.error("--funding-websocket requires an independent Demo run")
     if not args.run:
         if args.operator_start is not None:
             parser.error("--operator-start requires the explicit --run action")
@@ -171,6 +180,8 @@ def main(argv=None):
         start.validate_v1(config=config, now_unix=time.time())
     with macos_demo_signer_v1(config) as handle:
         runtime = BtcDemoRuntimeV1(config=config, signing_handle=handle)
+        if args.funding_websocket:
+            runtime.funding_websocket = True
         try:
             result = run_btc_demo_bounded_host_v1(runtime=runtime, operator_start=start)
             print(json.dumps(result, sort_keys=True))

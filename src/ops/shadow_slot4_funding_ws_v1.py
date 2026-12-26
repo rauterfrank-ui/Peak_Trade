@@ -1,6 +1,7 @@
-"""One passive funding-rate sample for one prepared Shadow 4 session.
+"""Public Shadow 4 funding for a bound session.
 
-Never a price source, authorization, retry trigger, settlement or learning input.
+The passive probe records a comparison. The independent starter explicitly
+requests continuous funding for observations. Neither mode grants authority.
 """
 
 from contextlib import contextmanager, suppress
@@ -260,7 +261,11 @@ class FundingProbe:
 def first_funding(bound, output, transport):
     """Only on the first authorized, ready worker. No contact while booting or replaying."""
     probe = _ACTIVE.get()
-    if probe is None or probe.primed or not bound.session.startswith("scheduled-"):
+    if probe is None:
+        from src.ops.independent_funding_ws_v1 import shadow_pair
+
+        return shadow_pair(bound.assignment, output, transport, worker_ready=True)
+    if probe.primed or not bound.session.startswith("scheduled-"):
         return None
     from src.ops import opening_funding_ws_v1 as stream
 
@@ -308,7 +313,7 @@ def observe_capture(slot, market, transport, receipt):
 
 
 @contextmanager
-def funding_scope(bound, evidence, enabled):
+def funding_scope(bound, evidence, enabled, *, continuous=False):
     i = bound.assignment.instrument
     if not enabled or "funding" not in swap_queries_v1(
         i.venue_native_inst_id,
@@ -318,6 +323,12 @@ def funding_scope(bound, evidence, enabled):
         yield None
         return
     _require(_ACTIVE.get() is None and ranked_shadow_scope_v1() is bound)
+    if continuous and not bound.session.lower().startswith("scheduled-"):
+        from src.ops.independent_funding_ws_v1 import shadow
+
+        with shadow(bound) as feed:
+            yield feed
+        return
     probe = FundingProbe(bound, evidence)
     token = _ACTIVE.set(probe)
     try:

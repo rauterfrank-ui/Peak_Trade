@@ -232,19 +232,33 @@ def _collect_public_facts(assignment, output, clock, transport, window, *, fundi
         if stream is not None and name in CHANNELS:
             continue
         first = getattr(window, "initial_funding", None) if name == "funding" else None
+        if name == "funding" and window is not None and not first:
+            from src.ops.independent_funding_ws_v1 import shadow_pair
+
+            first = shadow_pair(assignment, output, transport)
         if first:
             from src.ops.opening_funding_ws_v1 import FundingPush
             from src.ops.ranked_shadow_ws_v1 import Push
 
             item, body = first
             if (
-                not isinstance(item, FundingPush)
-                or assignment.lane_id != "LANE_4"
+                type(item) is not FundingPush
+                or assignment.lane_id not in ("LANE_1", "LANE_4")
+                or item.scope["lane"] != assignment.lane_id
+                or item.scope["surface"] != "SHADOW"
+                or item.scope["authority"] != "NONE"
+                or item.scope["kind"] != i.instrument_type
+                or item.scope["session"] != output.parent.name
                 or item.scope["native"] != n
                 or item.scope["canonical"] != i.canonical_instrument_id
-                or item.scope["session"] != assignment.prepared_slot4_session
+                or item.scope["session"]
+                != (
+                    assignment.prepared_slot4_session
+                    if assignment.lane_id == "LANE_4"
+                    else assignment.independent_shadow_session
+                )
             ):
-                raise ValueError("SHADOW4_WS_SCOPE")
+                raise ValueError("SHADOW_FUNDING_WS_SCOPE")
             item.validate(item.scope, output.parent.name + ":" + output.name, body, clock())
             acquired[name] = item.received
             payloads[name] = item.payload

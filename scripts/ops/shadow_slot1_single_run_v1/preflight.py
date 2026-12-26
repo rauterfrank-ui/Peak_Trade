@@ -196,7 +196,7 @@ def preflight(config, slot, output, clock, *, funding_websocket=False):
         if "funding" in remaining:
             first = {"funding": remaining.pop("funding")}
             push = None
-            if funding_websocket and session.startswith("scheduled-"):
+            if funding_websocket:
 
                 def guard():
                     slot.require_current_v1(clock())

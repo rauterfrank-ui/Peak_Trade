@@ -199,7 +199,21 @@ class Slot3DemoMarkStreamV1:
         ):
             raise ValueError("SLOT3_PUSH_RETAINED_CONTEXT_MISMATCH")
         obs = BtcDemoMarketObservationV1(**packet["observation"])
-        rows = {k: FreshPretradeGetTransportResultV1(**v) for k, v in packet["rows"].items()}
+        rows = {}
+        for k, v in packet["rows"].items():
+            if k == "funding" and v.get("schema") == "slot3.demo.funding.ws.v1":
+                from src.ops.independent_funding_ws_v1 import DemoPush, demo_identity, verify_demo
+
+                rows[k] = DemoPush(**v)
+                verify_demo(
+                    rows[k],
+                    bytes.fromhex(packet["originals"][k]),
+                    demo_identity(self.registration),
+                    obs.cycle_id,
+                    obs.observed_unix,
+                )
+            else:
+                rows[k] = FreshPretradeGetTransportResultV1(**v)
         history = CanonicalVolatilityRuntimeMarkHistoryHostV1.from_persistence_dict_v1(
             packet["history"]
         )
@@ -532,6 +546,10 @@ def bind_quote_v1(quote, context, *, now):
             acquired_at_utc=rows[name].acquired_at_utc,
             now_utc=datetime.fromtimestamp(now, timezone.utc).isoformat(),
         )
+    from src.ops.independent_funding_ws_v1 import DemoPush
+
+    if isinstance(rows.get("funding"), DemoPush) and now > rows["funding"].deadline:
+        raise ValueError("SLOT3_PUSH_FUNDING_EXPIRED")
     minute = int(quote.mark.event // 60) * 60000
     for name, flag in (("candles", 8), ("g17", 5)):
         closed = [int(row[0]) for row in rows[name].payload["data"] if row[flag] == "1"]

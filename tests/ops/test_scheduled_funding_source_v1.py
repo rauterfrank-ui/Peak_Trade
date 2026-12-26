@@ -52,11 +52,12 @@ def install(monkeypatch, row):
     return sock
 
 
-def assert_paper(c, monkeypatch, helpers, mode):
+def assert_paper(c, monkeypatch, helpers, mode, *, independent=False):
     ws = helpers.ws
     number = c.slot.lane_id[-1]
     opening = two if number == "2" else five
-    monkeypatch.setattr(stream, "RECEIVER", c.root.parent)
+    if not independent:
+        monkeypatch.setattr(stream, "RECEIVER", c.root.parent)
     monkeypatch.delenv(f"PT_SLOT{number}_FUNDING_EXCLUSIVE_RECEIVER", raising=False)
     obs, _, _ = markets._observations(0, slot=c.slot, funding_cut=markets.C1 + 1200)
     row = dict(obs["funding"].payload["data"][0], fundingRate="-0.0007")
@@ -66,7 +67,23 @@ def assert_paper(c, monkeypatch, helpers, mode):
     c.mode = "fresh"
     assert c.prepare() == 0
     assert sock.closed and len(c.attempts) == 1
-    helpers.configure(c)
+    if independent:
+        c.config = helpers.read(c.profile)
+        c.packet = Path(c.config["paper_account_opening"]["market_dir"])
+        c.policy = markets.load_paper_liquidity_policy_v1(markets.REPO)
+        assert c.config["independent_funding_websocket"] is True
+        assert c.root.parent != stream.RECEIVER
+        with pytest.raises(ValueError):
+            ws.FundingHints(c.root, dict(c.config, authority="OTHER"), c.slot, "run")
+        with pytest.raises(ValueError):
+            ws.FundingHints(
+                c.root,
+                dict(c.config, n5_source=dict(c.config["n5_source"], transition_id="foreign")),
+                c.slot,
+                "resume",
+            )
+    else:
+        helpers.configure(c)
     meta = helpers.read(c.packet / "receipts.json")["funding"]
     if mode == "stale":
         assert meta["method"] == "GET" and c.attempts[0][0] == "funding"
@@ -101,6 +118,9 @@ def assert_paper(c, monkeypatch, helpers, mode):
         outcome = helpers.host.read_completion(
             int(number), c.root, c.cfg, c.run.sha, ws.canonical_digest_v1(c.config), c.run.created
         )
+        if independent:
+            assert outcome == "WINDOW_ENDED_OCCUPIED"
+            return
         assert helpers.review._paper(c.root, c.cfg, c.run, int(number), outcome) == dict(
             status="OPEN_POSITION_ONLY", episodes=[]
         )

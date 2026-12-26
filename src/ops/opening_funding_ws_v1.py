@@ -1,4 +1,4 @@
-"""Public funding for the four scheduled non-live slots.
+"""Public funding for scheduled and independently bound Shadow and Paper sessions.
 
 The one-shot preflight and the independent Paper session sockets have
 different lifetimes. Both retain their original frame and acknowledgement.
@@ -41,15 +41,83 @@ def _require(ok):
         raise ValueError("OPENING_FUNDING_WS_INVALID")
 
 
+def independent_session(session):
+    """Keep the receiver and demo namespaces reserved, including case aliases."""
+    return bool(
+        isinstance(session, str)
+        and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", session)
+        and not session.lower().startswith(("scheduled-", "slot3-demo-"))
+    )
+
+
+def independent_paper(root, config):
+    if "independent_funding_websocket" not in config:
+        return False
+    _require(
+        config["independent_funding_websocket"] is True
+        and root.is_absolute()
+        and root.resolve() == root
+        and not root.is_relative_to(RECEIVER)
+        and independent_session(root.name)
+        and config["session_id"] == root.name
+        and config["surface"] == "PAPER_EXCHANGE"
+        and config["authority"] == "NONE"
+        and config["lane"] in ("LANE_2", "LANE_5")
+        and (
+            config.get("independent_slot5_session") == root.name
+            if config["lane"] == "LANE_5"
+            else "independent_slot5_session" not in config
+        )
+    )
+    return True
+
+
+def independent_profile(root, config, slot, phase):
+    """Check the original immutable entry profile on start, resume and reconnect."""
+    from src.ops.ranked_slot_run_source_v1 import _global_paper_slot
+
+    profile = root.with_name(root.name + "-entry") / root.name / "slot-gebunden.json"
+    _require(
+        independent_paper(root, config)
+        and phase in ("run", "resume")
+        and slot.lane_id == config["lane"]
+        and not slot.delivery_future
+        and slot.instrument_type in ("SWAP", "FUTURES")
+        and _global_paper_slot(
+            config, config["canonical_instrument_id"], config["native_instrument_id"]
+        )
+        == slot
+        and profile.resolve(strict=True) == profile
+        and profile.stat().st_nlink == 1
+        and json.loads(profile.read_bytes()) == config
+        and f"slot{slot.lane_id[-1]}_prepared_funding_v1" in config["paper_account_opening"]
+    )
+    scope(config, slot.instrument_type)
+
+
 def scope(config, kind):
     lane = config["lane"]
     session = config["session_id"]
     source = config["n5_source"]
+    independent = independent_session(session)
+    if independent:
+        _require(
+            (lane in ("LANE_1", "LANE_4") or config.get("independent_funding_websocket") is True)
+            and re.fullmatch("[a-f0-9]{40}", source["repository_sha"])
+            and re.fullmatch("[a-f0-9]{64}", source["selection_digest"])
+            and source["transition_id"]
+        )
     _require(
         lane in _SURFACES
         and config["surface"] == _SURFACES[lane]
         and config["authority"] == "NONE"
-        and re.fullmatch(r"scheduled-[1-9][0-9]*-s" + lane[-1], session)
+        and (
+            independent
+            or (
+                re.fullmatch(r"scheduled-[1-9][0-9]*-s" + lane[-1], session)
+                and "independent_funding_websocket" not in config
+            )
+        )
         and kind in ("FUTURES", "SWAP")
     )
     return dict(
@@ -61,6 +129,7 @@ def scope(config, kind):
         kind=kind,
         revision=source["repository_sha"],
         selection=source["selection_digest"],
+        **({"independent": True} if independent else {}),
         transition=source["transition_id"],
         authority="NONE",
     )
@@ -72,6 +141,9 @@ def _utc(stamp):
 
 @dataclass(frozen=True)
 class FundingPush:
+    wire_schema = SCHEMA
+    wire_endpoint = public.EEA_PUBLIC_WS_BASE
+    request_suffix = ":funding"
     schema: str
     endpoint: str
     scope: dict
@@ -104,10 +176,10 @@ class FundingPush:
 
     def validate(self, expected, label, body, now):
         _require(
-            self.schema == SCHEMA
-            and self.endpoint == public.EEA_PUBLIC_WS_BASE
+            self.schema == self.wire_schema
+            and self.endpoint == self.wire_endpoint
             and self.scope == expected
-            and self.pretrade_decision_id == label + ":funding"
+            and self.pretrade_decision_id == label + self.request_suffix
             and re.fullmatch(r"[a-f0-9]{32}", self.generation)
             and all(
                 type(t) in (float, int) and isfinite(t)
@@ -284,7 +356,18 @@ def check_paper(push, slot, session):
         and identity["session"] == session
         and identity["surface"] == "PAPER_EXCHANGE"
         and identity["authority"] == "NONE"
-        and re.fullmatch(r"scheduled-[1-9][0-9]*-s" + slot.lane_id[-1], session)
+        and (
+            (
+                identity.get("independent") is True
+                and independent_session(session)
+                and re.fullmatch("[a-f0-9]{40}", identity["revision"])
+                and re.fullmatch("[a-f0-9]{64}", identity["selection"])
+            )
+            or (
+                "independent" not in identity
+                and re.fullmatch(r"scheduled-[1-9][0-9]*-s" + slot.lane_id[-1], session)
+            )
+        )
     )
     return identity
 
@@ -292,7 +375,14 @@ def check_paper(push, slot, session):
 def active_paper(reader, label, clock, verify):
     """Use only the current socket generation, with the original receive and knowledge clocks."""
     h = reader.hints
-    if h.root.parent != RECEIVER:
+    standalone = h.scope.get("independent") is True
+    if standalone:
+        _require(
+            h.scope["run_id"] is None
+            and independent_session(h.root.name)
+            and not h.root.is_relative_to(RECEIVER)
+        )
+    elif h.root.parent != RECEIVER:
         return None
     session, poll = label.rsplit(":", 1)
     _require(
@@ -328,6 +418,8 @@ def active_paper(reader, label, clock, verify):
         )
     }
     identity["selection"] = h.scope["selection_digest"]
+    if standalone:
+        identity["independent"] = True
     raw = event["raw"].encode("utf-8")
     received = event["received_ns"] / 1e9
     push = FundingPush(

@@ -63,6 +63,11 @@ def _decode(raw):
 
 def _scope(root, config, slot, phase):
     """No discovery, new selection, or implicit permission via a session name."""
+    from src.ops.opening_funding_ws_v1 import independent_paper, independent_profile
+
+    if independent_paper(root, config):
+        independent_profile(root, config, slot, phase)
+        return dict(_identity(root, config, slot, phase, None), independent=True)
     run_id = slot2_run_id(root.name)
     source = config["n5_source"]
     require(
@@ -115,6 +120,11 @@ def _scope(root, config, slot, phase):
         ),
         "SLOT2_WS_PROFILE",
     )
+    return _identity(root, config, slot, phase, run_id)
+
+
+def _identity(root, config, slot, phase, run_id):
+    source = config["n5_source"]
     return dict(
         schema="paper2.funding_hint.v1",
         authority="NONE",
@@ -425,7 +435,11 @@ class FundingHints:
 
 @contextmanager
 def observe(root, config, slot, phase):
-    if root.parent != RECEIVER or slot2_run_id(root.name) is None:
+    from src.ops.opening_funding_ws_v1 import independent_paper
+
+    if not independent_paper(root, config) and (
+        root.parent != RECEIVER or slot2_run_id(root.name) is None
+    ):
         yield None
         return
     hints = FundingHints(root, config, slot, phase)

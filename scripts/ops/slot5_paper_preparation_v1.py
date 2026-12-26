@@ -194,10 +194,12 @@ class Slot5Opening:
                 decision_digest = save_retry(output, retry, label)
                 self.guard(extra=True)
             extra = {}
-            if (
-                attempt == 1
-                and self.target.parent == stream.RECEIVER
-                and self.target.name.startswith("scheduled-")
+            if attempt == 1 and (
+                stream.independent_paper(self.target, self.config)
+                or (
+                    self.target.parent == stream.RECEIVER
+                    and self.target.name.startswith("scheduled-")
+                )
             ):
                 push = stream.before_open(
                     self.config, self.slot.instrument_type, label, output, self.clock, self.guard
