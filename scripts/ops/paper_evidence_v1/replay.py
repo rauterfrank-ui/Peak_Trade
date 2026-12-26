@@ -183,7 +183,15 @@ def observation(root, release, certificate, account_root, entry):
         plan, o["session"], [s.evidence() for s in samples]
     )
     require(digest(receipt["row"]) == digest(export["row"]), "ATTRIBUTION")
+    extra = {}
+    if "observation_pair" in o:
+        from .walkforward import verify_input
+
+        extra["forecast"] = verify_input(
+            root, plan, release, samples[0], stream.directory, certificate
+        )
     return dict(
+        **extra,
         status=receipt["status"],
         timing=timing,
         export=digest(export),

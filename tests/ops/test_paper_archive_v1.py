@@ -38,7 +38,7 @@ def sign(keys, value, roles=("mandate", "reviewer")):
     return {k: _signed(dict(value, role=k), keys[k]) for k in roles}
 
 
-def capture(trust, facts, keys, index, monkeypatch):
+def capture(trust, facts, keys, index, monkeypatch, *, pair=None):
     lane = facts["slot"]
     name = facts["session"]
     entry = trust["candidates"][str(lane)][0]
@@ -79,12 +79,15 @@ def capture(trust, facts, keys, index, monkeypatch):
         duration=63,
         gap=63,
     )
+    if pair is not None:
+        order["observation_pair"] = pair
     ctl.dump(folder / "release.json", dict(order=order, signatures=sign(keys, order)))
     _, release = scope.read_order(trust, facts, cold=True)
     stream = s.Stream(root, plan, name, (), release)
     account = manual.BASE / "receiver" / name
     cap = host.Capture.__new__(host.Capture)
     cap.__dict__.update(
+        root=root,
         plan=plan,
         stream=stream,
         host_root=account,
@@ -138,7 +141,7 @@ def capture(trust, facts, keys, index, monkeypatch):
                 arm = Arm(root / "simulation" / name, name, plan, market, None)
                 ctl.dump(account / "window.json", dict(started_at=now, duration_seconds=7200))
             wall = now + 0.06
-            cap.before(None, market, now + 0.05)
+            cap.before(arm.session, market, now + 0.05)
             result = dict(status="EVALUATED")
             path = account / f"{n}.json"
             ctl.dump(path, result)
@@ -167,6 +170,7 @@ def build(
     side="BUY",
     completed=None,
     on_preview=None,
+    forecasts=None,
 ):
     keys = {}
     template = generation(tmp_path, signers=keys, short=False)
@@ -190,7 +194,7 @@ def build(
             side=side,
             minutes=1,
             registered=START - 10,
-            holdout=START + 37000,
+            holdout=START + 12000 * len(names["development"]) + 1000,
             max_lag=lag,
             limit=D(100),
             minimum_delta=D(0),
@@ -274,7 +278,8 @@ def build(
             facts = series.journal(run.id, rev, slot)
             series.claim(root, batch, facts, now)
             if slot in (2, 5):
-                certs[str(slot)] = capture(trust, facts, keys, i, monkeypatch)
+                pair = forecasts.get((i, str(slot))) if forecasts else None
+                certs[str(slot)] = capture(trust, facts, keys, i, monkeypatch, pair=pair)
             else:
                 (path / "shadow").mkdir()
                 write_shadow(path / "shadow", facts)

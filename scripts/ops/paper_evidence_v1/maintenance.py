@@ -159,26 +159,71 @@ def candidate(package, revision, expected, controller, previous_controller, stag
         "HOST",
     )
     from scripts.ops.offline_paper_study_v1 import check_installation
-    from scripts.ops.verify_scheduled_transition_i49_v1 import receiver_identity
 
     receiver = stage / "receiver_host.py"
-    require(receiver_identity(_file(receiver), revision.encode()) == "PAPER", "ADAPTER")
     check_installation(receiver, host_root, revision, ctl.sha(_file(package / "receiver_host.py")))
     old = ins.snapshot(previous_controller)
     files = {p.name: _file(p) for p in stage.iterdir() if p.name != "setup.json"}
+    monitor = ctl.labels[-1] + ".plist"
+    require(files[monitor] == _file(package / monitor), "MONITOR")
+    manifest = projection(old, files, revision, expected, controller)
+    require(manifest["plan"] == plan, "MANIFEST")
+    return manifest, old, files
+
+
+def projection(old, new, revision, package, controller):
+    """Independently reconstruct the paused four-slot manifest from both file sets."""
+    from scripts.ops.verify_scheduled_transition_i49_v1 import receiver_identity
+
+    paths = _paths(controller)
+    templates = dict(aufsicht.templates(controller))
     require(
-        ctl.fingerprint(old) == BEFORE
-        and files.keys() == old.keys()
-        and len(plan["files"]) == 9
-        and ctl.slot_binding(files["active-slots.json"], revision) == [1, 2, 4, 5]
-        and all(ctl.sha(files[Path(r["path"]).name]) == r["expected"] for r in plan["files"]),
-        "MANIFEST",
+        len(paths) == len(set(paths.values())) == 9
+        and paths.keys() == old.keys() == new.keys()
+        and ctl.fingerprint(old) == BEFORE
+        and sum(old[k] != new[k] for k in paths) == 8
+        and old[ctl.labels[3] + ".plist"] == new[ctl.labels[3] + ".plist"] == ctl.disabled_demo()
+        and all(new[label + ".plist"] == raw for label, raw in templates.items())
+        and ctl.slot_binding(new["active-slots.json"], revision) == [1, 2, 4, 5],
+        "PROJECTION",
     )
-    return (
-        dict(plan=plan, before=BEFORE, after=ctl.fingerprint(files), authority="NONE"),
-        old,
-        files,
+    receiver = plistlib.loads(new[ctl.labels[0] + ".plist"])
+    require(
+        receiver["WorkingDirectory"] == str(Path.cwd()) and controller != Path.cwd(),
+        "HOST",
     )
+    monitor = plistlib.loads(new[ctl.labels[-1] + ".plist"])
+    folder = Path(monitor["ProgramArguments"][2]).parent
+    require(
+        monitor["ProgramArguments"][2:] == [str(folder / "lieferkontrolle.py")]
+        and receiver_identity(new["receiver_host.py"], revision.encode()) == "PAPER",
+        "ADAPTER",
+    )
+    payload = ctl.payload(folder)
+    require(
+        ctl.fingerprint(payload) == package and all(payload[k] == new[k] for k in ctl.files()),
+        "PACKAGE",
+    )
+    manager = ctl.Launch()
+    manager.configure(dict(paper_only=True, path=str(folder)), new, revision)
+    rows = [
+        dict(
+            path=str(path),
+            current=ctl.sha(old[name]),
+            expected=ctl.sha(new[name]),
+            action="MATCH" if old[name] == new[name] else "DIFFERENT",
+        )
+        for name, path in paths.items()
+    ]
+    plan = dict(
+        revision=revision,
+        package=package,
+        files=rows,
+        roles=[*manager.active, *templates],
+        stopped=True,
+        authority="NONE",
+    )
+    return dict(plan=plan, before=BEFORE, after=ctl.fingerprint(new), authority="NONE")
 
 
 def _paths(controller):

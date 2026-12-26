@@ -118,7 +118,7 @@ def _approval(trust, facts, order):
 
 
 def read_order(trust, facts, *, cold=False):
-    from scripts.ops.offline_paper_study_v1 import Release
+    from scripts.ops.offline_paper_study_v1 import Release, is_digest_v1
     from scripts.ops.offline_flat_originals_v1 import checked
 
     from scripts.ops.scheduled_test_slots_v1 import host, manual
@@ -173,6 +173,24 @@ def read_order(trust, facts, *, cold=False):
     )
     plan = checked(directory / "plan.json", o["plan"])
     release.verify(plan, facts["session"])
+    if "observation_pair" in o:
+        require(
+            len(plan["development"]) == 5
+            and facts["session"] in plan["development"][3:]
+            and is_digest_v1(o["observation_pair"]),
+            "FORECAST_PHASE",
+        )
+    if not cold and len(plan["development"]) == 5 and facts["session"] in plan["development"][3:]:
+        from . import supervisor
+
+        record = supervisor._schedule(
+            Path(trust["supervisor"]), supervisor.read_heartbeat(trust)["schedule"]
+        )
+        require(
+            record["trust"] == trust
+            and o.get("observation_pair") == record["continuation"]["pairs"][str(facts["slot"])],
+            "FORECAST_CHANGED",
+        )
     from .host import load_model
 
     load_model(directory, o["plan"], plan, release)
@@ -276,6 +294,12 @@ def prepare_order(queue, run, slot, cfg, profile, deadline):
         and run.id == trust["batch"]["run"],
         "REQUEST_SCOPE",
     )
+    if trust["batch"]["key"] != trust["calendar"]["development"][0]:
+        from . import continuation, supervisor
+
+        continuation.dispatch(
+            trust, supervisor.read_heartbeat(trust)["schedule"], lane=slot, config=cfg
+        )
     _, entry = registration.prospective(trust, slot, config, time())
     directory = Path(entry["archive"])
     workspace(directory)

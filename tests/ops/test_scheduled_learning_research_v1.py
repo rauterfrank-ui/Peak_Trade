@@ -453,3 +453,40 @@ def test_research_releases_admission_during_worker(case, monkeypatch):
             root / "research", packet, root / "research/chain.json", {}, True, pins
         )
     assert not (root / "research/chain.json").exists()
+
+
+@pytest.mark.parametrize("slot", [1, 4])
+def test_shadow_retry_during_concurrent_admission(case, monkeypatch, slot):
+    """Simulated timeout while another admission rereads the same original."""
+    from concurrent.futures import ThreadPoolExecutor
+    from src.experiments import research_public_spread_return_v1 as public
+    from src.ops.full_core_live_path_composition_root_v1.natural_enter_cross_session_outcome_closure_v1.retention_v1 import (
+        OutcomeRetentionError,
+    )
+
+    row, root = prepare(slot, monkeypatch)
+    original = (root / "admitted.json").read_bytes()
+    quote = public._fetch_quote
+    calls = []
+
+    def retry(native, kind):
+        assert row["native"] == native
+        calls.append(public._remaining.get())
+        if len(calls) == 1:
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                result = pool.submit(intake._slot, inputs.RUN, slot, row).result(timeout=10)
+            assert result[0]["status"] == "ADMITTED_OFFLINE_ONLY", result
+            assert (root / "admitted.json").read_bytes() == original
+            with pytest.raises(OutcomeRetentionError, match="RETENTION_WRITER_BUSY"):
+                with intake.exclusive_v1(root / ".research.lock"):
+                    pytest.fail("overlapping research")
+            raise TimeoutError
+        return quote(native, kind)
+
+    monkeypatch.setattr(public, "_fetch_quote", retry)
+    (out,) = intake._slot(inputs.RUN, slot, row, research=True)
+    assert out["status"] == "RESEARCH_VERIFIED", out
+    assert len(calls) == 2 and 0 < calls[1] < calls[0] <= 60
+    assert out["research_decision"]["action"] == "HOLD"
+    assert out["research_decision"]["productive_apply_authorized"] is False
+    assert (root / "admitted.json").read_bytes() == original

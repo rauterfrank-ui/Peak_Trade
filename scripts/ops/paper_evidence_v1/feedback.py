@@ -1,4 +1,4 @@
-"""One signed FIXTURE session at a time. No host, scheduling, admission or apply."""
+"""Observation forecasts and a separate FIXTURE-only advancement path. No apply."""
 
 from decimal import Decimal
 from pathlib import Path
@@ -142,15 +142,29 @@ def check_forecast(plan, first, models, predictions):
         )
 
 
-def _forecast(plan, name, first, models):
+def _forecast(plan, name, first, models, *, session=None):
     if not models:
         return []
     # Both estimates consume the same original book, budget, terms and quantity.
     with TemporaryDirectory() as temp:
-        arm = paper.Arm(Path(temp).resolve(), name, plan, first.market, None)
+        if session is None:
+            cards = paper.Arm(Path(temp).resolve(), name, plan, first.market, None).cards
+        else:
+            require(
+                session.slot == first.market.slot and session.root.name == name, "FORECAST_SESSION"
+            )
+            cards = paper.stream.InstrumentCardStreamV1(
+                root=Path(temp).resolve(),
+                bound=session.bound,
+                lane_id=session.slot.lane_id,
+                source_mode="PAPER",
+                session_id=name,
+                budget_source=paper.stream.paper_budget_source_v1(lambda: session),
+                ranking_bound=session.bound if session.ranked_assignment else None,
+            )
         market = paper.decision_market(first, None)
-        version = arm.cards.update_v1(market, now=first.reviewed)
-        card = arm.cards.entry_card_v1()
+        version = cards.update_v1(market, now=first.reviewed)
+        card = cards.entry_card_v1()
         lane = market.slot.lane_id
         review = paper.review_entry_cards_v1({lane: card}, now=first.reviewed)[lane]
         target = plan["target"]
