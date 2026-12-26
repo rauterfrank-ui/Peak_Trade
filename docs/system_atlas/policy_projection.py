@@ -2138,6 +2138,14 @@ INDEPENDENT_ENTRY_CLOCK_DELTAS = {
 }
 
 
+SLOT3_DEMO_NOMINATION_DELTAS = {
+    "src/ops/slot3_demo_minimum_lot_v1.py": (
+        "56492be7ad96a5c1695dac1d30944334cc78cfc894be0494abe3a159c15bd844",
+        "db22e71e57d22747f421eae12b05c85793da7b97b519988e33094bc3ed643da3",
+    ),
+}
+
+
 def _nonlive_path_isolation_successor(root, parent, *, full_inventory=False):
     # A single successor file requires the whole exact bundle below. The new
     # stream supersedes the port notice, whose test already moved on with the
@@ -2381,6 +2389,14 @@ def _nonlive_path_isolation_successor(root, parent, *, full_inventory=False):
             for path, (before, _) in INDEPENDENT_ENTRY_CLOCK_DELTAS.items():
                 parent.setdefault(path, before)
         parent = _exact_double_play_successor(parent, INDEPENDENT_ENTRY_CLOCK_DELTAS)
+    if any(
+        (root / path).is_file() and hashlib.sha256((root / path).read_bytes()).hexdigest() == after
+        for path, (_, after) in SLOT3_DEMO_NOMINATION_DELTAS.items()
+    ):
+        if full_inventory:
+            for path, (before, _) in SLOT3_DEMO_NOMINATION_DELTAS.items():
+                parent.setdefault(path, before)
+        parent = _exact_double_play_successor(parent, SLOT3_DEMO_NOMINATION_DELTAS)
     return parent
 
 
