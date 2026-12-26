@@ -159,6 +159,13 @@ def test_demo_funding_original_through_market_and_card(runtime_case, monkeypatch
     ):
         with pytest.raises(ValueError):
             checked_funding_frame(dict(body, **change), venue.clock)
+    # Age this same, still transport-valid Demo frame past the entry-card margin.
+    venue.clock += 5.1
+    refreshed, (next_rows, next_raw) = runtime._market_v1(retain_card_sources=True)
+    assert not isinstance(next_rows["funding"], active.DemoPush)
+    assert next_rows["funding"].endpoint.startswith("/api/v5/public/funding-rate?")
+    assert next_raw["funding"] != raw["funding"]
+    assert refreshed.cycle_id != obs.cycle_id
     source["endpoint"] = stream.public.EEA_PUBLIC_WS_BASE
     with pytest.raises(ValueError):
         checked_funding_frame(body, venue.clock)

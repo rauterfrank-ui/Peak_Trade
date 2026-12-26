@@ -42,6 +42,8 @@ def _finite(xs: Sequence[float]) -> bool:
 @observe_after_producer_v0(seam_id="feature.regime")
 def compute_feature_regime_from_mid_prices_v1(
     mid_prices: Sequence[float],
+    *,
+    _btc_trial: tuple | None = None,
 ) -> FeatureRegimeSnapshotV1:
     """Derive feature sets + regime_id from ordered mid prices (oldest→newest)."""
     prices = [float(x) for x in mid_prices]
@@ -94,7 +96,13 @@ def compute_feature_regime_from_mid_prices_v1(
         vol = abs(roc)
 
     # Regime classification (deterministic, fail-closed known set).
-    if abs(roc) >= 0.004 and strength >= 0.08:
+    scale = 1.0
+    if _btc_trial is not None:
+        from src.ops.slot3_btc_trial_v1 import SCALE, validate_entry
+
+        validate_entry(*_btc_trial)
+        scale = SCALE
+    if abs(roc) >= 0.004 * scale and strength >= 0.08 * scale:
         regime_id = "trending"
     elif range_ratio >= 0.01 and abs(roc) < 0.002:
         regime_id = "ranging"

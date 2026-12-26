@@ -62,8 +62,10 @@ class BtcDemoHostStartV1:
         from src.ops.btc_demo_runtime_v1 import configured_demo_bound_v1
         from src.ops.slot3_demo_ranked_binding_v1 import KIND
 
+        from src.ops.slot3_btc_trial_v1 import ACTION, validate_start
+
         if (
-            self.action not in ("START_BOUNDED_SLOT3_TESTNET", ENTRY_PROBE_ACTION)
+            self.action not in ("START_BOUNDED_SLOT3_TESTNET", ENTRY_PROBE_ACTION, ACTION)
             or self.session_id != config["session_id"]
             or self.prepared_config_digest != digest(config)
             or (self.lane_id, self.execution_environment) != ("LANE_3", "TESTNET")
@@ -77,7 +79,8 @@ class BtcDemoHostStartV1:
         ):
             raise ValueError("BTC_DEMO_BOUNDED_START_SCOPE_MISMATCH")
         pin = config.get("fixed_pin", {})
-        probe = self.action == ENTRY_PROBE_ACTION
+        validate_start(self, config)
+        probe = self.action in (ENTRY_PROBE_ACTION, ACTION)
         if existing_registration is not None and existing_registration.single_signal_probe != probe:
             raise ValueError("BTC_DEMO_BOUNDED_ORIGINAL_START_REQUIRED")
         if probe:
