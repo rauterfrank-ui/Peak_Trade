@@ -683,3 +683,27 @@ def test_review_connects_both_host_certificates(job, monkeypatch):
 
     monkeypatch.setattr(calendar, "review", review)
     assert svc._review(timer._schedule(p.root, p.schedule)) == "checked"
+
+
+def test_non_solo_report_keeps_one_shot_review_guard(job, monkeypatch):
+    """The same CLI must never acknowledge a report from another receiver type."""
+    import runpy
+
+    p = job
+    claim(p)
+    (p.folder / "review-started").mkdir(mode=0o700)
+    svc.retain(p.root / "review-intent.json", dict(generation=p.gen, authority="NONE"))
+    report = p.folder / "review.json"
+    pin = svc.retain(report, dict(authority="NONE"))
+    monkeypatch.setattr(timer, "_lease", pytest.fail)
+    monkeypatch.setattr(timer, "_watch", pytest.fail)
+    monkeypatch.setattr(signal, "signal", lambda *args: None)
+    monkeypatch.setattr(sys, "argv", p.spec["ProgramArguments"][3:])
+    # Load a fresh entry point with the already isolated control module.
+    monkeypatch.delitem(sys.modules, svc.__name__)
+    runpy.run_module(svc.__name__, run_name="__main__")
+    finished(p)
+    assert svc.study.read_v1(p.root / "service-result.json") == dict(
+        svc._claim(p.schedule, p.gen), status="MANUAL_REVIEW"
+    )
+    svc.checked(report, pin)

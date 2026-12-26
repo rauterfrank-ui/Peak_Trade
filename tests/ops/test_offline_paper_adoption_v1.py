@@ -270,3 +270,40 @@ def test_missing_next_decision_preserves_loss_without_claiming_readback(tmp_path
     measurement = originals.study.read_v1(folder / "measurement.json")
     assert measurement["outcome"] == "ROLLBACK" and measurement["selected"] == order["previous"]
     assert all(D(x) < 0 for x in measurement["phase"]["deltas"]["wait"])
+
+
+def test_blocked_opening_disqualifies_trial(tmp_path):
+    key, training, anchors = setup(tmp_path, limit="2")
+    dev = originals.develop(tmp_path, key, training, anchors=anchors)
+    plan = originals.checked(tmp_path / "plan.json", key)
+    versions = originals.models(tmp_path, key, dev)
+    name = adoption.PAIRS[0]
+    rows = holdout()
+    result = adoption._session(
+        tmp_path,
+        dict(plan=key, development=dev),
+        plan,
+        versions,
+        name,
+        rows,
+        originals.tape_key(name, rows),
+        None,
+    )
+    assert "BLOCKED" in result["arms"]["before"]["problems"]
+    assert adoption.stop_trial(plan, result["arms"])
+
+
+def test_completed_pre_journal_choice_remains_audit_only(tmp_path, study):
+    source, pin, order, _, inputs = study
+    root = shutil.copytree(source, tmp_path / "copy")
+    folder = root / "adoption.v1"
+    folder.mkdir(mode=0o700)
+    tapes = fresh()
+    args = inputs(tapes)
+    bound = {key: args[key] for key in ("approval", "confirmation", "now", "revoked_at")}
+    bound.update(order=order, receipt=adoption.receipt(order, tapes))
+    key = adoption._measure(root, folder, bound, tapes, None)
+    before = inventory(root)
+    assert adoption.run(root, pin, **args) == key
+    assert inventory(root) == before
+    assert not (root / adoption.recovery.JOURNAL).exists()

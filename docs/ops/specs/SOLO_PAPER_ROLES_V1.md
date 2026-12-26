@@ -402,3 +402,527 @@ Freigabedaten, reale Marktzeit und Teile der Host-Abschlussprüfung.
 Sie prüft die fachliche Verarbeitung der Testdaten und die Reihenfolge
 der Übergänge. Dauerhafte Schlüsselbereitstellung, getrennte Schreibrechte,
 echte Systemneustarts und ein unbeaufsichtigter Dauerbetrieb bleiben offen.
+
+## Etappe 6 · Dienstmeldung nach einem Abbruch wiederherstellen
+
+Ein Prozess kann nach der Veröffentlichung des vollständigen
+Vier-Slot-Berichts und vor der dauerhaften Dienstmeldung ausfallen.
+Beim nächsten Aufruf des [Zeitdienstes](../../../scripts/ops/paper_evidence_v1/service.py)
+darf die [Abschlussprüfung](../../../scripts/ops/solo_paper_v1/settlement.py)
+genau diese Meldung ergänzen. Das gilt auch beim Einstieg zur
+Wiederaufnahme nach der Anmeldung. Die Regel bleibt auf den signierten
+Offline-Empfänger und den ersten Entwicklungstermin begrenzt.
+
+### Prüfung und einziger Schreibvorgang
+
+1. Zunächst greifen die bisherigen Abschaltregeln. Der Wiederanlauf
+   benötigt die bestätigte Pause, entladene Dienste und ein Journal
+   ohne offene Aufträge. Ein gesperrter Wiederanlauf bleibt gesperrt.
+2. Die Abschlussprüfung übernimmt die vorhandenen Sperren für Steuerung,
+   Host, Termin und Belege. Ein belegter Termin lässt keinen zweiten
+   Prüfer gleichzeitig zu. Die Zuordnung zum Termin, der ursprüngliche
+   Dienstanspruch, die Übergabe, das Verzeichnis `review-started` und
+   die zur Generation gehörende `review-intent.json` müssen bestehen.
+3. Der [Kalender](../../../scripts/ops/paper_evidence_v1/calendar.py)
+   prüft die ursprüngliche Vorschau, die Abschaltung, vier Rückgaben,
+   zwei Shadow-Fenster und beide Paper-Messungen. Im
+   [Nur-Lese-Modus](../../../scripts/ops/offline_flat_originals_v1.py)
+   müssen alle vom Kalender und seinen Verbrauchern erwarteten Belege
+   bereits vorliegen. Die Prüfung berechnet das Ergebnis erneut und
+   vergleicht es mit `review.json`. Sie schreibt keinen Ersatzbericht.
+4. Danach prüft der Dienst die Zuordnung zu den vier Aufträgen, den
+   Widerruf beider Paper-Aufträge, die beiden Bescheinigungen, die
+   Übergabe, die Sperren und den Stillstand erneut. Erst dann darf er
+   die fehlende `service-result.json` mit `REVIEW_CALLED`, Termin,
+   Generation, Prüfsumme des Berichts und `authority=NONE` veröffentlichen.
+   Dieselbe Meldung entsteht beim regulären erfolgreichen Abschluss.
+5. Die nächste Wiederaufnahme prüft die gespeicherte Erfolgsmeldung
+   erneut gegen die Originale. Meldungen aus Etappe 5 ohne zusätzliche
+   Berichtsprüfsumme bleiben nach vollständiger Prüfung unverändert lesbar.
+   Ein vorhandenes Ergebnis wird weder ersetzt noch hochgestuft.
+
+| Fall | Wirkung |
+|---|---|
+| Dienstmeldung fehlt, vollständiger Bericht stimmt | Die Meldung wird automatisch ergänzt. |
+| Abbruch vor oder nach dem Schreiben der Meldung | Der nächste Aufruf ergänzt die Meldung oder prüft die vorhandene Meldung. |
+| Auswertungsabsicht vorhanden, Bericht fehlt | Keine Neuerstellung. Die Sperre wegen unbekannter Wirkung bleibt bestehen. |
+| Ausschluss, abweichender Bericht, Widerruf oder fehlende Originale | Kein erfolgreicher Abschluss durch die Wiederaufnahme. |
+| Ungeklärter Auftrag, verlorene Zuordnung oder anderer Empfänger | Die bisherigen Regeln gelten weiter. |
+
+Die [Fehlerproben](../../../tests/ops/test_solo_rehearsal_v1.py)
+unterbrechen die Übergabe vor und nach dem Schreiben und vergleichen
+die Dateien einschließlich ihrer Identität und Änderungszeit. Die
+Dateisperren koordinieren die beteiligten Programme. Sie garantieren
+keine gemeinsame Transaktion über alle Dateien und das Journal.
+Ein erfolgreicher Wiederaufruf bestätigt die frühere Auswertung.
+Er startet weder einen neuen Termin noch Training, Testnet oder Live.
+Die Probe installiert keinen Dienst und belegt keinen Rechnerneustart.
+
+## Etappe 7 · Eine unterbrochene Auswertung automatisch abschließen
+
+Für neue isolierte Einpersonenversuche am ersten Entwicklungstermin
+gilt eine eng begrenzte Ergänzung zur Regel aus Etappe 6. Fehlt der
+Bericht, darf der Dienst die begonnene Auswertung fortsetzen, wenn ihr
+Prüfplan und die Originale noch nachweisbar sind. Für Altbestände ohne
+Prüfplan gilt bei bereits gesetzter Prüfabsicht die bisherige Sperre.
+
+### Vor dem ersten Auswertungsschritt
+
+Nach der bestätigten Abschaltung prüft der Dienst weiterhin zuerst,
+ob ein Ausschluss wegen fehlender Bescheinigungen erforderlich ist.
+Sind beide vorhanden, bindet er in `review-plan.json` den Termin, die
+Generation, das abgeschlossene Inventar, die Übergabe und die Prüfsummen
+beider Bescheinigungen. Der Plan liegt vor der Startmarke und der
+Prüfabsicht vor. Der Dienst darf einen Abbruch zwischen diesen Schritten
+nur fortsetzen, solange weder Entwurf noch Auswertungsergebnisse vorliegen.
+
+### Berechnung und Wiederaufnahme
+
+Der [Zeitdienst](../../../scripts/ops/paper_evidence_v1/service.py) nutzt
+bei einem Neustart und beim Wiederaufruf nach der Anmeldung dieselbe
+[Abschlussprüfung](../../../scripts/ops/solo_paper_v1/settlement.py).
+Vor einer Fortsetzung müssen der Stillstand, das freie Journal, die
+Zuordnung zur ursprünglichen Übergabe und die Sperren bestätigt sein.
+Der Neustart erwirbt die Terminsperre selbst. Im regulären Aufruf hält
+sie bereits der Wächter.
+
+1. Der [Kalender](../../../scripts/ops/paper_evidence_v1/calendar.py)
+   berechnet beide Shadow-Fenster und die beiden Paper-Beobachtungen.
+   Die [Vorschau](../../../scripts/ops/offline_flat_originals_v1.py)
+   sammelt ausschließlich die neun vorgesehenen Ergebnisse im Speicher.
+   Alle übrigen Schreibaufrufe müssen bereits vorhandene Belege bestätigen.
+   Eine verschachtelte Nur-Lese-Prüfung liest weiterhin von der Platte.
+2. Der Dienst bindet die Prüfsumme des erwarteten Berichts an den Plan
+   in `review-draft.json`. Je Paper-Slot folgen der signierte Abschluss
+   aus der vorhandenen Bescheinigung, der Beobachtungsbeginn, die
+   abgeleitete Beobachtung und ihr Export. Slot 2 kommt vor Slot 5.
+   Bereits gespeicherte Teile müssen lückenlos ab dem ersten Ergebnis
+   vorliegen und mit der erneuten Berechnung übereinstimmen.
+3. Der Kalender liest alle acht Ergebnisse samt Originalen erneut von
+   der Platte und berechnet den Bericht zum Vergleich. Nur dessen Inhalt
+   bleibt dabei im Speicher. Nach der erneuten Prüfung von Stillstand,
+   Sperren, Widerrufen, Startmarke und Auftragsbindung veröffentlicht
+   der Dienst `review.json` und bestätigt die Veröffentlichung in
+   `review-published.json`. Die Dienstmeldung folgt gemäß Etappe 6.
+
+Ein gespeicherter Bericht führt direkt zur Prüfung aus Etappe 6.
+Bei belegter Veröffentlichung und verlorenem Bericht bleibt die Sperre
+bestehen. Ein fehlendes Original, eine fremde Generation, ein Ausschluss
+oder ein Widerspruch verhindert die Erfolgsmeldung. Der Dienst erweitert
+weder das Messfenster noch fordert er Signaturen oder Marktdaten an.
+Es entstehen keine neuen Aufträge, Trainingsläufe oder Betriebsrechte.
+
+Die [Ausfallproben](../../../tests/ops/test_solo_rehearsal_v1.py) decken
+wiederholte Abbrüche, die Wiederaufnahme bei der Anmeldung, verlorene
+Originale, widersprüchliche Ergebnisse und Altbestände ab. Sie setzen
+einen erneuten Dienstaufruf voraus. Die getrennten Dateischreibvorgänge
+bilden keine gemeinsame Transaktion. Ein Prozessabbruch ersetzt weder
+eine Abmeldung noch einen Systemneustart oder einen Stromausfall.
+
+## Etappe 8 · Automatisch zum nächsten pausierten Entwicklungstermin
+
+Die [Fortsetzung](../../../scripts/ops/solo_paper_v1/followup.py) verbindet
+die Auswertung von Etappe 7 mit der bestehenden Registrierung des zweiten
+Entwicklungstermins. Die Einpersonenprobe endet hier mit einem geprüften
+Zeitplan. Sie startet keine Dienste, setzt keine Aufträge ab und hebt
+keine Pause auf. Die Einzelprobe aus Etappe 1 und der reguläre
+Kommandozeilenaufruf erhalten dadurch keine neuen Rechte.
+
+### Vorbereitung und Zuständigkeit
+
+Vor dem Versuch bindet ein eigenes Rollenregister den ersten Zeitplan,
+die Prüfsumme der signierten nächsten Vorschau und die drei Quellpfade
+für Instrumentuniversum, Rangfolge und Slotzuweisung. Ein Aufrufer muss
+den aktuellen Registerwert, die Revision, die Programmprüfsummen und
+die Uhr unabhängig bereitstellen. Mandatsdienst und Prüfdienst erhalten
+je einen getrennten Signaturaufruf. Das bisherige Register für eine
+einzelne Beobachtung passt nicht für diesen Übergang.
+
+Der [Zeitdienst](../../../scripts/ops/paper_evidence_v1/service.py) kann
+diese Eingaben für die isolierte Probe erhalten. Erst nach der dauerhaften
+Erfolgsmeldung prüft die Fortsetzung den Bericht und die Originale erneut.
+Das gilt auch bei Wiederaufnahme. Eine unvollständige Serie, eine alte
+Meldung ohne Berichtsprüfsumme oder ein ungeklärter Fall genügt nicht.
+
+### Übergabe und Wiederaufnahme
+
+1. Die [Folgeprüfung](../../../scripts/ops/paper_evidence_v1/progression.py)
+   rekonstruiert beide gemessenen Paper-Beobachtungen und die bisherige
+   Vier-Slot-Serie. Beide Studienpläne, Archive, Schlüssel, Revision und
+   Kalender müssen zum vorgesehenen Nachfolger passen. Der nächste
+   Termin muss noch in der Zukunft liegen.
+2. Die beiden Rollen bestätigen die Bewertung. Solange der alte Wächter
+   geladen oder sein Anmeldeagent vorhanden ist, meldet der Zeitdienst
+   `FOLLOWUP_PENDING`. Der unabhängig aufrufbare Koordinator
+   `coordinate` wartet auf die Abschlussmeldung und den freien
+   Dienstplatz. Er prüft höchstens alle 30 Sekunden und endet bei
+   Abbruch oder Erreichen der nächsten Öffnungszeit. Er entfernt weder
+   einen Dienst noch einen Anmeldeagenten.
+3. Die Rollen bestätigen die geprüfte, pausierte Installation und
+   anschließend die konkrete Registrierung jeweils separat.
+   Die [Registrierung](../../../scripts/ops/paper_evidence_v1/continuation.py)
+   verlangt die gültige gemeinsame N5-Veröffentlichung für Slot 2 und 5.
+   Unmittelbar vor dem Speichern prüft sie zusätzlich die fortbestehende
+   Bindung an Betreiber, Vorgänger und Unterschriften unter den
+   Wartungssperren.
+4. Eine exklusive Sperre auf der Dienstmeldung koordiniert konkurrierende
+   Versuche. Im bisherigen Terminordner bleiben die Absicht und die drei
+   vollständig bestätigten Entscheidungen erhalten. Beim nächsten Aufruf
+   werden vorhandene Unterschriften erneut geprüft. Bei Abbruch innerhalb
+   eines noch ungespeicherten Paars können beide Rollen für denselben
+   Gegenstand erneut angefragt werden.
+5. Der [Wächter](../../../scripts/ops/paper_evidence_v1/supervisor.py)
+   liest den neuen Zeitplan und prüft die Vorgeschichte, die aktuelle
+   Auswahl, das Journal und die unbenutzten Sitzungen erneut. Erst dann
+   bindet `next-result.json` die Absicht an die Prüfsumme des Zeitplans.
+   Ein vorhandener Zeitplan wird nur gelesen. Eine Lücke in der Kette
+   oder der Verlust eines bereits bestätigten Zeitplans sperrt die Folge.
+
+Die [Integrationsproben](../../../tests/ops/test_solo_followup_v1.py)
+verwenden ein privates Journal, synthetische Marktdaten und lokal
+veröffentlichte N5-Testdaten. Systemdienste, Installation, historische
+Vorfallprüfung, Zeit und Teile des Hostabschlusses sind simuliert.
+Die Bereitstellung des Koordinators als dauerhaft laufender Dienst und
+die automatische Ablösung des bisherigen Wächters bleiben offen.
+`FOLLOWUP_REGISTERED` bestätigt nur den pausierten Folgetermin. Die
+nächste Messung, Training, Testnet und Live sind damit nicht freigegeben.
+
+## Etappe 9 · Automatische Trainingsaufnahme und Modellaktualisierung
+
+Der [Kalender](../../../scripts/ops/paper_evidence_v1/calendar.py) kann
+bei der Vier-Slot-Auswertung einen separat gebundenen
+[Trainingsauftrag](../../../scripts/ops/solo_paper_v1/training.py) erhalten.
+Er speichert zuerst den unveränderten Bericht. Nur mit diesem Zusatzauftrag
+ruft er anschließend die Trainingsaufnahme auf. Der Bericht behält
+`trained=false` und bleibt bei einem Abbruch des Trainings verfügbar.
+Ein reiner Prüflauf und eine Vorschau dürfen kein Training auslösen.
+
+### Vorbereitung und Grenzen
+
+Der aufrufende Offline-Koordinator übergibt die bisherige Folge aus signierten
+Vorschauen und geprüften Berichten, die Prüfsumme der aktuellen Vorschau und
+gegebenenfalls die nächste signierte Vorschau samt früheren
+Übergangsentscheidungen. Die Bindung des Betreibers umfasst diese Angaben.
+Die aktuelle Messung kommt aus dem gerade geprüften Bericht. Der Koordinator
+stellt den aktuellen Rollenstatus und die getrennten Programme für Mandat und
+Prüfung bereit. Diese Programme bleiben unter derselben Verwaltung.
+
+Erlaubt sind ausschließlich isolierte Entwicklungsreihen mit dem
+Probenempfänger. Die Sperren für Steuerung, Hostbudget und aktuellen Bericht
+verhindern konkurrierende Versuche. Jede Aufnahme prüft den pausierten
+Zustand, Kalender, Reihenfolge, Studienpläne, Schlüssel, Revision, Zeitfenster,
+Ausschlüsse und die zugehörigen Originale erneut. Die Shadow-Slots 1 und 4
+gehören zur Prüfung. Nur die beiden gemessenen Paper-Reihen 2 und 5 mit
+`PUBLIC`, `wait` und ohne Einstieg liefern Trainingszeilen. Verspätete oder
+fehlende Messungen sperren die Aufnahme. Vergleich und Replikation bleiben
+außerhalb der Trainingsmenge.
+
+| Abgeschlossene Entwicklungstermine | Ergebnis des Zusatzauftrags |
+|---|---|
+| Einer oder zwei | Noch keine Aufnahme. Die bisherige Terminplanung bleibt zuständig. |
+| Drei oder vier von fünf | Die Rollen bestätigen die Übergangsentscheidung und das Training separat. Die [Vorschau](../../../scripts/ops/paper_evidence_v1/walkforward.py) schreibt für jeden Slot das bisherige und das aktualisierte Modell vor Öffnung des nächsten Termins. |
+| Drei von drei oder fünf von fünf | Das [Archiv](../../../scripts/ops/paper_evidence_v1/archive.py) prüft beide Reihen vor der ersten Unterschrift. Die Rollen bestätigen die abschließende Entwicklung für jeden Slot getrennt. Es entsteht kein weiterer Termin. |
+
+Das Modell berechnet den laufenden Mittelwert der richtungsbezogenen
+Brutopreisänderungen. Je Aktualisierung kommt genau die letzte Messung
+hinzu. Auch bei unverändertem Mittelwert zählt die neue Beobachtung.
+Die Prüfsumme bindet die Vorgängerversion. In der Fünferserie muss die
+jeweils verwendete Prognose an die konkrete Vorgeschichte gebunden sein.
+Die abschließende Entwicklung muss das zuletzt verwendete Modell aus den
+ersten vier Beobachtungen wiederherstellen.
+
+### Abschluss und Wiederaufnahme
+
+Im privaten Ordner mit dem Präfix `training-` und der Prüfsumme der
+aktuellen Vorschau stehen Absicht und vollständige Unterschriftenpaare.
+`advance` kann nach einem Prozessabbruch mit demselben Auftrag und Bericht
+erneut aufgerufen werden. Ein unvollständig bestätigtes Paar kann erneut
+angefragt werden. Ein einzelnes fertiges Modellergebnis genügt nicht.
+Erst nach erneutem Lesen beider Paare bindet `result.json` beide Prüfsummen
+an die Absicht. `FORECAST_READY` enthält die Übergangsbewertung für die
+bestehende Folgeterminprüfung. `DEVELOPMENT_READY` bestätigt die beiden
+abschließenden Vergleiche. Bei vorhandenem Abschluss wird ein verlorenes
+Modell nicht nachtrainiert. Zeitfenster und Widerrufe gelten auch beim
+erneuten Aufruf.
+
+Die [Proben](../../../tests/ops/test_solo_training_v1.py) verwenden
+synthetische Marktdaten, ein privates Journal, Testschlüssel und simulierte
+Systemdienste. Die automatische Bereitstellung der nächsten Aufträge und
+der Rollenprogramme im Dauerbetrieb bleibt offen. Der Trainingsauftrag
+startet weder Dienst noch Messung. Die Modelle dienen ausschließlich der
+Beobachtung. Es gibt keine Übernahme in die Einstiegsentscheidung, keine
+Testnet-Freigabe und keinen Live-Betrieb.
+
+## Etappe 10 · Aktualisierte Modelle im Paper-Entscheidungsprozess
+
+Die [Entscheidungssteuerung](../../../scripts/ops/solo_paper_v1/decision.py)
+übernimmt einen abgeschlossenen Trainingslauf für genau eine vorgesehene
+Vergleichs- oder Replikationssitzung. Sie betreibt drei getrennte lokale
+Testkonten für das bisherige Modell, das aktualisierte Modell und Warten.
+Die daraus entstehende Entscheidung gilt nur für diese isolierte Studie.
+
+### Übergabe aus Etappe 9
+
+1. `after_review` übernimmt den gebundenen Trainingsauftrag und die
+   Referenz des letzten Vier-Slot-Berichts. Die Trainingsaufnahme muss
+   beide Reihen abschließen. Ein Zwischenergebnis für eine weitere
+   Entwicklungsbeobachtung ist ausgeschlossen.
+2. Das externe Rollenprogramm erhält die Prüfsumme des Abschlusses.
+   Es stellt den vorab vorgesehenen Folgeauftrag mit eigener
+   Betreiberbindung bereit. Betreiber, Revision, Programme und öffentliche
+   Schlüssel müssen übereinstimmen. Der neue Auftrag bindet Trainingsprofil,
+   letzte Vorschau, Abschluss und reservierte Sitzung. Die Rollenprogramme
+   können diesen Schritt ohne Bedienhandlung ausführen.
+3. `run` kann auch mit einem bereits erteilten Folgeauftrag beginnen.
+   `prepare` prüft die Unterschriften, die beiden Archive und die
+   gespeicherten Modelle anhand der Originale. Nur ein Plan darf die Sitzung
+   enthalten. Über die Sitzung bestimmt das Programm den Paper-Slot.
+   Der Aufrufer wählt keine Modelldatei.
+4. Mandat und Prüfung bestätigen die Verfügbarkeit des Paars und binden
+   die bestätigte Zeit an den aktuellen Auftrag. Erst dann fragt das
+   Programm die Eingabequelle nach dem konkreten Auswahlprofil und
+   den geordneten Messpunkten. Die Zeitwerte gehören zur bestätigten
+   Testzeit. Sie sind kein unabhängiger Zeitstempel.
+
+### Verwendung und Rücklesen
+
+`consume` liest die Zuordnung erneut ein. Die Mark- und Buchereignisse
+müssen nach der bestätigten Verfügbarkeit und nach der Grenze zwischen
+Training und Vergleich liegen. Der letzte übergebene Messpunkt muss bereits
+vorliegen. Die Rangfolge, die tatsächliche Zuweisung zum Slot, das Instrument,
+die Sitzung und die Reihenfolge der Messpunkte werden vor der Bestätigung
+durch Produzent und Prüfung und beim [Entscheidungsleser](../../../scripts/ops/paper_evidence_v1/comparison.py)
+geprüft.
+
+Der Leser verarbeitet dieselben Eingaben in den drei lokalen Konten. Er
+prüft die verwendeten Schätzwerte, die Kosten und das gemeinsame Budget.
+Eine geänderte Prognose und eine abweichende simulierte Handlung werden
+getrennt erfasst. Eine Sperre kann auch mit einem neuen Modell bestehen
+bleiben. Produzent und Prüfung bestätigen das ursprüngliche Ergebnis.
+Die spätere Messung kann die gespeicherte Entscheidung und ihre
+Eingangsbestätigungen mit einer gesondert bestätigten Folge verbinden.
+
+Im privaten Sitzungsordner mit dem Präfix `decision-` bleiben die drei
+Nachweise in dieser Reihenfolge erhalten.
+
+| Datei | Inhalt |
+|---|---|
+| `availability.json` | Bindung an Auftrag, Trainingsabschluss, Modellpaar und Zeitfenster |
+| `inputs.json` | Bestätigung des konkreten Auswahlprofils und der Messfolge |
+| `decision.json` | Bestätigtes Original mit Modellversionen, Entscheidungsschritten und Kontovergleich |
+
+Ein Wiederaufruf benötigt dieselben Eingaben aus der Quelle. Er verwendet
+vollständige Bestätigungen erneut und kann ein noch unbestätigtes Paar
+erneut anfragen. Die isolierte Neuberechnung darf individuelle
+Versuchsbelege erzeugen. Der bestehende Leser prüft die Gleichheit der
+fachlichen Entscheidung und die Unterschriften binden das unveränderte
+Original. Fehlende Vorgänger, Widerruf, Fristablauf oder abweichende
+Daten stoppen die Übergabe. Es gibt keinen Rückgriff auf ein beliebiges
+anderes Modell.
+
+Die [Integrationsproben](../../../tests/ops/test_solo_decision_v1.py)
+verwenden synthetische Eingaben, lokale Testschlüssel und ein privates
+Journal. Sie prüfen beide Paper-Slots und die anschließende Messung.
+Ein einzelner Vergleich belegt weder einen Vorteil noch die dauerhafte
+Übernahme. Die vollständige Vergleichs- und Replikationsreihe, die
+Bewertung einer Beibehaltung oder Rückkehr und eine etwaige spätere
+Anwendung bleiben eigene Schritte. Kein Dienststart, keine Änderung der
+Einstiegsregeln im Betrieb, keine Testnet- oder Live-Freigabe.
+
+## Etappe 11 · Lernwirkung und Modellwahl im isolierten Paper-Test
+
+Die [Auswertung](../../../scripts/ops/solo_paper_v1/effect.py) verarbeitet
+mit `after_decisions` jeweils einen genehmigten Studienplan. Sie liest
+dessen vollständigen Vergleichs- und Replikationskalender aus dem
+Trainingsarchiv. Für jede Sitzung holt sie den zugehörigen Auftrag ein,
+bestätigt die Verfügbarkeit und übergibt die Ranglistenauswahl und den
+ersten Datenabschnitt an Etappe 10. Erst nach der bestätigten Entscheidung
+fragt sie die späteren Beobachtungen ab. Das Rollenprogramm bindet alle
+Entscheidungsbelege in Kalenderreihenfolge an den Auswertungsauftrag.
+Die Eingabequelle gibt weder eine Modelldatei noch ein Urteil vor.
+
+### Welche Entscheidung zählt
+
+Die Auswertung prüft die ursprünglichen Belege beider Paper-Slots und
+berechnet jede Entscheidung mit denselben Eingaben erneut. Die spätere
+Kursmessung bleibt eine eigene Beobachtung. Für den Kontovergleich
+verfolgt sie je Variante ausschließlich den ersten tatsächlich im
+Testkonto gebuchten Einstieg bis zum Ausstieg oder einer Störung.
+Maßgeblich sind realisiertes Ergebnis plus gebuchtes Funding abzüglich
+Gebühren sowie der maximale Rückgang des Kontowerts. Ein ungeklärter
+Funding-Wechsel, eine offene Position oder eine fehlende Messung kann
+keinen Vorteil begründen. Warten bleibt ein eigenes Konto ohne Einstieg.
+
+Vergleich und Replikation müssen jeweils die vorab festgelegte
+Verlustgrenze einhalten. In beiden Reihen muss die untere Marge nach
+Unsicherheitsabzug sowohl gegenüber der Vorgängerversion als auch
+gegenüber Warten strikt über der Mindestdifferenz liegen. Dafür
+verwendet die Auswertung die [bestehende Phasenprüfung](../../../scripts/ops/offline_paper_study_v1.py).
+Nur eine geänderte Bruttoschätzung mit zwei bestandenen Reihen ergibt
+einen Vorschlag. Das Rollenprogramm für das Mandat und das Prüfprogramm
+müssen den begrenzten Test gesondert bestätigen.
+
+| Befund | Folge im Test |
+|---|---|
+| Kein tragfähiger Vorschlag | Vorgänger wählen und beide Testsitzungen auslassen |
+| Bestätigtes Mandat | Zwei neue paarweise Tests auf zeitlich getrennten Daten vorsehen |
+| Unvollständige Messung, Blockade oder Überschreitung der Verlustgrenze | Test vorzeitig beenden und zum Vorgänger zurückkehren |
+| Beide Tests abgeschlossen | Nach der [bestehenden Regel](../../../scripts/ops/offline_paper_adoption_v1.py) nur bei bestandenem Paarvergleich die neue Version beibehalten |
+| Fehlender oder widersprüchlicher Beleg, Widerruf oder Fristablauf | Verarbeitung sperren, keine Ersatzfreigabe erzeugen |
+
+### Übergabe und Wiederaufnahme
+
+Die bestätigte Wahl bleibt zusammen mit den Messergebnissen erhalten.
+Eine weitere reservierte Sitzung lädt ausschließlich die ausgewählte
+Version aus dem Archiv und prüft die erste neue Prognose. Das Ergebnis
+bindet Modell, Schätzung und Entscheidung an die Wahl. Es hat keine
+Betriebsrechte und liefert kein Trainingsziel.
+
+`run` kann die Auswertung mit demselben Auftrag, den ursprünglichen
+Sitzungen und derselben Datenquelle innerhalb der Gültigkeitsfrist
+wiederaufnehmen. Jeder bestätigte Schritt bindet seinen Vorgänger.
+Vorhandene Schritte werden nachgerechnet. Eine Lücke vor einem späteren
+Schritt darf nicht ergänzt werden. Die Quelle muss bereits bestätigte
+Daten erneut liefern können. Eine noch unbestätigte Anfrage kann sich
+wiederholen. Der Aufrufer stellt den Neustart und die Rollenprogramme.
+
+Die [Integrationsproben](../../../tests/ops/test_solo_effect_v1.py)
+verwenden synthetische Marktfolgen und lokale Testschlüssel. Zeitlich
+getrennte Sitzungen mit gleichem Kursmuster belegen den Ablauf. Eine
+statistisch unabhängige Marktstichprobe, ein wirtschaftlicher Vorteil
+und der laufende Dienstbetrieb bleiben offen. Die Auswahl gilt für
+diese isolierte Probe. Es gibt keinen Wechsel des Betriebsmodells,
+keine Planung weiterer Dienste und keine Testnet- oder Live-Freigabe.
+
+## Etappe 12 · Automatische Fortsetzung über mehrere Lernrunden
+
+Die [Rundensteuerung](../../../scripts/ops/solo_paper_v1/rounds.py) schließt
+die Auswertung von Etappe 11 unter derselben Sperre ab oder prüft sie
+erneut. `run` übergibt die Prüfsumme dieses Abschlusses an das
+Rollenprogramm. Ein eigener Serienauftrag bindet die vollständige,
+streng aufsteigende Folge der Trainingsstichtage. Die Bestätigung
+erfolgt vor dem ersten neuen Eingang. Der Auftrag bleibt innerhalb der
+Gültigkeitsdauer des Ausgangsauftrags. Beide Rollenstände müssen aktiv
+bleiben. Es gibt keine automatische Verlängerung.
+
+Die Sitzungsschlüssel ergeben sich aus dem Serienplan, der Rundennummer
+und der Aufgabe. Die Anzahl der Vergleichs- und Replikationssitzungen,
+die Kostengrundlage, Richtung, Instrument, Slot, Messhorizont und
+wirtschaftlichen Grenzen kommen aus der ursprünglichen Studie.
+Für jede neue Sitzung müssen Quelle und Ranglistenauswahl passen.
+Die Quelle liefert den ersten Abschnitt über `entry` und erhält erst
+nach der bestätigten Entscheidung über `followup` die Anfrage für spätere
+Beobachtungen.
+
+### Ablauf pro Runde
+
+1. Der Prognoseleser verarbeitet die bisher ausgewählte Version in einer
+   neuen Entwicklungssitzung. Der Prognosepunkt bildet den Beginn der
+   Messung. Die erste zulässige spätere Beobachtung liefert genau einen
+   Beitrag. Lücken in der Abfolge, ein Wechsel der Handelsfrist vor
+   der Messung oder ein fehlender Zielpunkt verhindern ein Update.
+2. Der Stichtag gehört zur Modellkennung. Für den Vergleich bindet die
+   Steuerung ausschließlich die ausgewählten früheren Entwicklungszeilen
+   an den neuen Stichtag. Sie prüft für jeden Schätzschritt die Anzahl,
+   Kenntniszeit, Bruttoschätzung und den Standardfehler auf Gleichheit.
+   Diese Referenz hat eine neue Kennung. Der Kandidat muss von ihr
+   abstammen und genau eine weitere Beobachtung enthalten. Die
+   ursprüngliche Version bleibt für den Rückwechsel erhalten.
+3. Der vorhandene Entscheidungsleser vergleicht Referenz, Kandidat und
+   Warten auf frischen Daten nach dem Stichtag. Die Auswertung nutzt
+   dieselbe Vorschlagsregel und dieselben gesondert bestätigten,
+   begrenzten Tests wie Etappe 11. Die spätere Kursmessung und die
+   gebuchten Kontowerte bleiben getrennt.
+4. Eine neue Prognose bestätigt die ausgewählte Version. Diese Version
+   bestimmt den Ausgangspunkt der nächsten Runde. Bei einem negativen
+   Urteil bleiben der verworfene Kandidat und seine Begründung erhalten.
+   Seine zusätzliche Zeile gelangt ebenso wenig ins nächste Training
+   wie Vergleichs-, Replikations- oder Testdaten.
+5. Nach der letzten vorgesehenen Runde endet die Folge mit einem
+   bestätigten Gesamtbeleg. Kein Schritt verändert die Betriebsmodelle,
+   einen Dienst, eine Handelssitzung oder die Testnet-Freigabe.
+
+### Bestätigte Schritte und Wiederaufnahme
+
+Im privaten Unterordner `rounds` des Ausgangsergebnisses bindet jeder
+bestätigte Schritt die laufende Nummer, den Vorgänger, den Rollenstand,
+die Zeit und die Nutzdaten. Der Aufrufer kann nach einem Prozessabbruch
+denselben Auftrag erneut zuführen. Die Eingabequelle muss die
+ursprünglichen Daten unter denselben Sitzungsschlüsseln erneut liefern.
+Bereits bestätigte Schritte und gespeicherte Modelle werden geprüft.
+Ein noch unbestätigter Schritt kann erneut angefordert werden. Eine
+Lücke vor einem späteren Beleg, eine abweichende Eingabe, ein Widerruf
+oder eine abgelaufene Bestätigung verhindern die Fortsetzung.
+
+Die [Proben](../../../tests/ops/test_solo_rounds_v1.py) verwenden
+synthetische Kursfolgen und lokale Testschlüssel. Die Steuerung
+verarbeitet eine begrenzte Serie innerhalb eines Prozesses. Das
+erneute Starten nach einem Prozessabbruch bleibt Aufgabe des Aufrufers.
+Der dauerhafte Betrieb und eine wirtschaftliche Verbesserung unter
+realen Marktbedingungen bleiben gesondert nachzuweisen.
+
+## Etappe 13 · Fortsetzung mit archivierten öffentlichen Marktdaten
+
+Die [Archivprobe](../../../scripts/ops/solo_paper_v1/market_rounds.py)
+verarbeitet einen zusammenhängenden Ausschnitt einer aufgezeichneten
+Paper-Sitzung aus Slot 2 oder 5. Sie braucht weder einen Börsenzugang
+noch einen Dienst. Ihre Ergebnisse bleiben in einem eigenen privaten
+Forschungsordner außerhalb des Repositorys und des Betriebszustands.
+
+### Eingaben und Zeitfolge
+
+1. Der Aufrufer legt mit `plan` den ersten Ereigniszeitpunkt in
+   Millisekunden, die Richtung und mindestens zwei Runden fest. Vor
+   `run` hält er den Prüfwert des Plans getrennt fest. Der Plan bindet
+   Profil, Sitzung und die geordneten Entscheidungseinträge im gewählten
+   Zeitraum. Die Archivprobe ist rückblickend. Ihr Zeitraster belegt
+   keine Registrierung vor der ursprünglichen Aufzeichnung.
+2. Der [Archivleser](../../../scripts/ops/compare_slot_entry_economics_v1.py)
+   rekonstruiert jede Marktkarte aus den Originalbytes. Die Probe prüft
+   zusätzlich die damalige Entscheidung, die erneute Kartenbewertung,
+   die Zuordnung aller Quellen zum selben Abruf und die Kennzeichnung
+   als öffentliche Echtdaten. Die Startprüfung des jeweiligen Slots
+   rekonstruiert den Funding-Beleg. Die erste Karte darf den zusätzlich
+   gespeicherten Prüfwert nur tragen, wenn das Startresultat und der
+   nachgerechnete Wert exakt dazu passen. Der frühere eigenständige
+   Slot-5-Pilot behält seine ursprüngliche Kennung.
+   Bei Funding über WebSocket muss die
+   Zuordnung zur ursprünglichen Auswahl stimmen. Die lokalen Belege
+   sind keine unabhängige Bestätigung der Börse.
+3. Die Probe nutzt feste Fenster von 90 Sekunden. Markpreis und Buch
+   müssen beide nach Fensterbeginn liegen. Die erste solche Bewertung
+   muss in den ersten 15 Sekunden vorliegen. Die erste gemeinsame
+   Beobachtung ab einer Minute nach der Bewertung zählt, höchstens
+   15 Sekunden später. Lücken über 15 Sekunden, ein Wechsel der
+   Handelsfrist oder fehlende Zielwerte stoppen die Probe. Diese
+   Zahlen und die Begrenzung auf einen Kontrakt gelten allein für
+   diesen technischen Versuch. Seine Uhr bleibt bei der Bewertung
+   stehen. Es gibt keine Ausführung oder Buchung.
+4. Zwei Entwicklungsfenster liefern das Ausgangsmodell. Danach folgen
+   pro Runde ein Entwicklungsfenster und ein eigenes Vergleichsfenster.
+   Die Prognose wird jeweils vor Verarbeitung der späteren Beobachtungen
+   gespeichert. Die [Modellfortschreibung aus Etappe 12](../../../scripts/ops/solo_paper_v1/rounds.py)
+   ergänzt genau eine Entwicklungszeile. Der
+   [Prognoseleser](../../../src/experiments/flat_entry_study_v1.py)
+   bewertet die neu gebundene Referenz und den Kandidaten auf derselben
+   Karte einschließlich Kosten und der Alternative Warten. Die spätere
+   Messung beschreibt eine hypothetische Gelegenheit. Sie wird im
+   Vergleichsfenster nie zur Trainingszeile.
+5. Die nächste Runde liest den gespeicherten Forschungskandidaten.
+   Bei erneuter Übergabe desselben Plans prüft der Aufrufer durch
+   Wiederholung alle vorhandenen Schritte und Modelle. Ein fehlender
+   Vorgänger vor weiteren Belegen blockiert die Fortsetzung.
+   Die [Tests](../../../tests/ops/test_solo_market_rounds_v1.py)
+   verwenden künstliche Daten für die Rechenfolge und prüfen gesondert,
+   dass diese als öffentliche Originalquellen abgewiesen werden.
+
+### Aussagegrenze
+
+Im Feld `session` der internen Forschungszeile steht die vollständige
+ursprüngliche Zykluskennung einschließlich Sitzung. Alle Fenster
+gehören zu **einer** Sitzung. Sie liefern keine zusätzlichen unabhängigen
+Sitzungen für den signierten Studienplan. Die Forschungsfolge prüft die
+numerische Lernwirkung auch bei gleichbleibender Entscheidung. Sie
+verleiht keine Modellfreigabe. Die verbindliche Auswahl mit getrennten
+Vergleichen, Replikationen und bestätigtem Test verbleibt bei Etappen
+11 und 12. Die Probe ändert weder Betrieb noch Testnet oder Live.

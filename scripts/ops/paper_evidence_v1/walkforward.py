@@ -145,7 +145,7 @@ def _read(root, plan, name, anchors, pin, *, review=None):
 
 
 @study.accounting_decimal_context_v1()
-def prepare(preview, pin, *, anchors, review, signatures):
+def prepare(preview, pin, *, anchors, review, signatures, before_publish=None):
     """Freeze both pairs from reviewed PUBLIC originals before the next opening.
 
     Require a separate training signature over the reviewed transition. No scheduling or activation.
@@ -171,6 +171,8 @@ def prepare(preview, pin, *, anchors, review, signatures):
         root = Path(obs["archive"])
         plan = checked(root / "plan.json", obs["plan"])
         folder = _folder(root)
+        if before_publish is not None:
+            before_publish()
         folder.mkdir(mode=0o700, exist_ok=True)
         workspace(folder)
         rows, latest, parent = _history(plan, lane, review["refs"], anchors)
@@ -214,6 +216,8 @@ def prepare(preview, pin, *, anchors, review, signatures):
         archive._check_stopped(revoked)
         _valid(folder, digest(body), body)
         require(decision["at"] <= ready <= time.time() < trust["batch"]["opens"], "AVAILABILITY")
+        if before_publish is not None:
+            before_publish()
         pins[lane] = retain(path, body)
     require(schedule(trust, pin, review, decision["observations"]) == pins, "FORECAST_CHANGED")
     progression._unused(trust)

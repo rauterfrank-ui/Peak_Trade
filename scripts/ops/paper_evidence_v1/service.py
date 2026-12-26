@@ -261,7 +261,17 @@ def _identified(root, pin, claim):
             return False
 
 
-def run(root, pin, generation, abort, *, resume_only=False):
+def run(root, pin, generation, abort, *, resume_only=False, followup=None):
+    """An isolated caller can supply a separately bound offline successor."""
+    state = _run(root, pin, generation, abort, resume_only=resume_only)
+    if followup is not None and state == "REVIEW_CALLED":
+        from scripts.ops.solo_paper_v1.followup import advance
+
+        return advance(root, pin, generation, followup)
+    return state
+
+
+def _run(root, pin, generation, abort, *, resume_only):
     """Entry of the managed job. Only the matching live launchd PID may act."""
     spec = _config(Path.cwd(), root, pin, generation)
     source = root / "service.plist"
@@ -325,11 +335,14 @@ def run(root, pin, generation, abort, *, resume_only=False):
         m.stopped()
         return "MANUAL_REVIEW"
     if recovery and os.path.lexists(result):
+        from scripts.ops.solo_paper_v1 import settlement
+
         # Even a terminal record cannot replace the actual stop and readback.
         m.stopped()
         saved = study.read_v1(result)
+        if saved["status"] == "REVIEW_CALLED" and settlement.rehearsal(trust):
+            return settlement.acknowledge(record, claim, existing=saved)
         if saved["status"] == "EXCLUDED_INCOMPLETE":
-            from scripts.ops.solo_paper_v1 import settlement
             from scripts.ops.offline_flat_originals_v1 import verify_existing
 
             with verify_existing():
@@ -353,6 +366,21 @@ def run(root, pin, generation, abort, *, resume_only=False):
             "SERVICE_RESULT",
         )
         return saved["status"]
+    if recovery:
+        from scripts.ops.solo_paper_v1 import settlement
+
+        if settlement.rehearsal(trust):
+            if os.path.lexists(Path(trust["series"]) / "review.json"):
+                return settlement.acknowledge(record, claim)
+            if os.path.lexists(root / "review-published.json"):
+                # A known publication has disappeared. Never replace it.
+                retain(result, dict(claim, status="MANUAL_REVIEW"))
+                return "MANUAL_REVIEW"
+            if os.path.lexists(root / "review-plan.json") or os.path.lexists(
+                root / "review-draft.json"
+            ):
+                settlement.finish(record, claim, restart=True)
+                return settlement.acknowledge(record, claim)
     if not recovery:
         require(
             _file(root / "service.plist") == plistlib.dumps(spec)
@@ -370,6 +398,15 @@ def run(root, pin, generation, abort, *, resume_only=False):
             "SERVICE_USED",
         )
     exclusion = None
+    receipt = dict(claim)
+
+    def review():
+        from scripts.ops.solo_paper_v1 import settlement
+
+        if settlement.rehearsal(trust):
+            receipt["review"] = settlement.finish(record, claim, restart=False)
+        else:
+            _review(record)
 
     def exclude():
         from scripts.ops.solo_paper_v1 import settlement
@@ -378,12 +415,10 @@ def run(root, pin, generation, abort, *, resume_only=False):
         exclusion = settlement.exclude(record)
         return exclusion is not None
 
-    state = timer.serve(
-        root, pin, stop=stop, review=lambda: _review(record), abort=abort, exclude=exclude
-    )
+    state = timer.serve(root, pin, stop=stop, review=review, abort=abort, exclude=exclude)
     expected = ("EXCLUDED_INCOMPLETE",) if exclusion else ("REVIEW_CALLED", "MANUAL_REVIEW")
     require(stop.confirmed and state in expected, "SERVICE_RESULT")
-    receipt = dict(claim, status=state)
+    receipt["status"] = state
     if exclusion:
         receipt["exclusion"] = exclusion
     retain(result, receipt)

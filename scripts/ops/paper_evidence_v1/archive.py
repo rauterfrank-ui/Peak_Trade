@@ -102,6 +102,11 @@ def _validate(output, lane, plan_key, sessions, anchors, signatures):
     )
     body = request(output, lane, plan_key, sessions)
     study._signed(anchors, signatures, ("mandate", "reviewer"), body)
+    return _inputs(output, lane, plan_key, sessions, anchors)
+
+
+def _inputs(output, lane, plan_key, sessions, anchors):
+    """Replay the originals before requesting signatures as well as after approval."""
     history, tapes, sources = [], {}, {}
     roots = {manual.BASE, scope.ctl.learning, scope.ctl.directory}
     revoked = []
@@ -157,7 +162,7 @@ def _result(body, history, key, before, after):
 
 
 @study.accounting_decimal_context_v1()
-def develop(output, lane, plan_key, sessions, *, anchors, signatures):
+def develop(output, lane, plan_key, sessions, *, anchors, signatures, before_publish=None):
     """Revalidate all four slots for each series, then fit one isolated Flat model pair."""
     sessions, anchors, signatures = deepcopy((sessions, anchors, signatures))
     plan, history, tapes, sources, revoked, _ = _validate(
@@ -171,12 +176,16 @@ def develop(output, lane, plan_key, sessions, *, anchors, signatures):
         require(previous["request"] == body, "CONFLICT")
         checked(output / "request.json", digest(approval))
         originals.models(output, plan_key, previous["development"])
+    if before_publish is not None:
+        before_publish()
     retain(output / "request.json", approval)
     retain(output / "plan.json", plan)
     key = originals.develop(output, plan_key, tapes, anchors=sources)
     before, after = originals.models(output, plan_key, key)
     result = _result(body, history, key, before, after)
     _check_stopped(revoked)
+    if before_publish is not None:
+        before_publish()
     return retain(target, result)
 
 

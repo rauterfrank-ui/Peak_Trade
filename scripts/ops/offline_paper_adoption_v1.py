@@ -253,17 +253,32 @@ def _measure(root, folder, bound, tapes, journal):
         sessions[name] = _session(
             folder, order, plan, versions, name, tapes[name], packet["tapes"][name], journal
         )
-        arms = sessions[name]["arms"]
-        if (
-            any(a["problems"] for a in arms.values())
-            or not all(arms[k]["forecasts"] for k in ("before", "after"))
-            or D(arms["after"]["drawdown"]) > D(plan["max_drawdown"])
-        ):
+        if stop_trial(plan, sessions[name]["arms"]):
             break
+    verdict = verdict_for(plan, order, binding, sessions)
+    pin = publish(folder / "measurement.json", verdict)
+    choice = checked(folder / "measurement.json", pin)["selected"]
+    model = originals.study.load(root / (choice + ".model"), choice)
+    reader = _probe(plan, model, tapes[PROBE])
+    require(digest(receipt(order, tapes)) == digest(packet), "TAPES")
+    return publish(folder / "result.json", dict(measurement=pin, reader=reader, authority="NONE"))
+
+
+def stop_trial(plan, arms):
+    return (
+        any(a["problems"] for a in arms.values())
+        or not all(arms[k]["forecasts"] for k in ("before", "after"))
+        or D(arms["after"]["drawdown"]) > D(plan["max_drawdown"])
+    )
+
+
+def verdict_for(plan, order, binding, sessions):
+    """Same paired thresholds and previous-version fallback for isolated Paper trials."""
+    require(list(sessions) == list(PAIRS[: len(sessions)]) and sessions, "TRIAL_ORDER")
     phase = study._phase(dict(plan, trial=list(sessions)), "trial", sessions)
     keep = len(sessions) == len(PAIRS) and not phase["reasons"]
     selected = order["candidate"] if keep else order["previous"]
-    verdict = dict(
+    return dict(
         binding=binding,
         skipped=[k for k in PAIRS if k not in sessions],
         sessions=sessions,
@@ -274,12 +289,6 @@ def _measure(root, folder, bound, tapes, journal):
         authority="NONE",
         training_target=False,
     )
-    pin = publish(folder / "measurement.json", verdict)
-    choice = checked(folder / "measurement.json", pin)["selected"]
-    model = originals.study.load(root / (choice + ".model"), choice)
-    reader = _probe(plan, model, tapes[PROBE])
-    require(digest(receipt(order, tapes)) == digest(packet), "TAPES")
-    return publish(folder / "result.json", dict(measurement=pin, reader=reader, authority="NONE"))
 
 
 def read(root, key, comparison, **inputs):
