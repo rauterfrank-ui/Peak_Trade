@@ -1924,7 +1924,7 @@
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "e3ee17f44c444968049a78b4f70e39449e1b9eb08e807eda6a45f17b61d830ae"
+      "sha256": "fd66993defe912ae52e5e58d8af6784cc4050a15421a2a912fec095974a3c5cb"
     },
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.md",
@@ -1979,7 +1979,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "e045be2840af8c23b7855024bb68c3435b860cbf801a1a81177326d379ea7adf"
+      "sha256": "ce6fcee37a8f7acf6bca67af13b41d2a3ede518e008632b586b5ffcef4d72927"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2274,7 +2274,7 @@
     {
       "path": "docs/system_atlas/policy_projection.py",
       "before_sha256": "b5ff5f54be5d0318df986e8569f233f8b09149822fe9c4e1f2fdaa922f2163ac",
-      "sha256": "0e118e0cdca2c8b5b315d18a72771a5a2b36c074506aeeac578bb4722c4141f2"
+      "sha256": "a5113bab160ba43cdcd61b03c3ba0c0be3e2d7d8c33600df83fd36475b293e44"
     },
     {
       "path": "docs/system_atlas/source/current-files.jsonl.gz",
@@ -2699,7 +2699,7 @@
     {
       "path": "scripts/ops/capture_five_slot_entry_market_v1.py",
       "before_sha256": null,
-      "sha256": "304216aeac77d4f590316ac6377e217b072209c5cb17b94c73c569ae0924abe6"
+      "sha256": "a80647bddae4c6003ad45349b320ea234a5dfbd6aecf011626ef13be685d2a83"
     },
     {
       "path": "scripts/ops/capture_offline_learning_mark_window_v1.py",
@@ -3960,6 +3960,11 @@
       "path": "scripts/ops/slot3_demo_kill_switch_v1.py",
       "before_sha256": null,
       "sha256": "57a47b1c087c828a5fddad6f643c50b007e9ba426be38d114c77097632b0810f"
+    },
+    {
+      "path": "scripts/ops/slot3_demo_market_capture_v1.py",
+      "before_sha256": null,
+      "sha256": "bb374fa5d802d19e245a3f5bc6667dbd4e38e9320f7323506d27738ed15ec9d9"
     },
     {
       "path": "scripts/ops/slot4_capital_history_v1.py",
@@ -7814,7 +7819,7 @@
     {
       "path": "src/ops/slot3_demo_minimum_lot_v1.py",
       "before_sha256": null,
-      "sha256": "56492be7ad96a5c1695dac1d30944334cc78cfc894be0494abe3a159c15bd844"
+      "sha256": "db22e71e57d22747f421eae12b05c85793da7b97b519988e33094bc3ed643da3"
     },
     {
       "path": "src/ops/slot3_demo_observation_v1.py",
@@ -11520,6 +11525,11 @@
       "path": "tests/ops/test_slot3_demo_mark_stream_v1.py",
       "before_sha256": null,
       "sha256": "6c844454237b49ad4b9631610b92ec737749ac1d0b7274ad9467791eeb29043b"
+    },
+    {
+      "path": "tests/ops/test_slot3_demo_nomination_quality_v1.py",
+      "before_sha256": null,
+      "sha256": "ceedf1aa4bcc09e415ae48c8b6830cc26e91b031e65b0e6e09c085b6eb8f8cc8"
     },
     {
       "path": "tests/ops/test_slot3_demo_permission_rejection_v1.py",

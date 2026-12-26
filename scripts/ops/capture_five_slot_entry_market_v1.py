@@ -36,7 +36,19 @@ from src.experiments.canonical_experiment_identity_v1 import inspect_code_proven
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--output-dir", required=True, type=Path)
 parser.add_argument("--expected-repository-sha", required=True)
+parser.add_argument(
+    "--slot3-demo", action="store_true", help="Separate public OKX Demo ranking for Slot 3 only."
+)
 args = parser.parse_args()
+inventory = UrllibEeaPublicUniverseGetTransportV1
+public_get = _default_public_get
+source = "PUBLIC_OKX_EEA_FUTURES_AND_SWAP"
+if args.slot3_demo:
+    from scripts.ops.slot3_demo_market_capture_v1 import DEMO_SOURCE, DemoInventory, demo_public_get
+
+    inventory = DemoInventory
+    public_get = demo_public_get
+    source = DEMO_SOURCE
 repo = Path(__file__).resolve().parents[2]
 code = inspect_code_provenance_v1(repo)
 revision = code.git_sha
@@ -59,10 +71,10 @@ rate_locks = {route: Lock() for route in (MARK_ENDPOINT_PATH, TICKER_ENDPOINT_PA
 next_allowed = dict.fromkeys(rate_locks, 0.0)
 
 
-def audit(event, args):
+def audit(event, request_args):
     if event != "urllib.Request":
         return
-    url, body, headers, method = args
+    url, body, headers, method = request_args
     parsed = urlsplit(url)
     if (parsed.scheme, parsed.netloc, method, body) != (
         "https",
@@ -73,6 +85,9 @@ def audit(event, args):
         raise AssertionError("PUBLIC_MARKET_GETS_ONLY")
     if any(name.lower().startswith(("authorization", "cookie", "ok-access")) for name in headers):
         raise AssertionError("NO_CREDENTIALS_IN_PUBLIC_MARKET_RUN")
+    demo_headers = [v for k, v in headers.items() if k.lower() == "x-simulated-trading"]
+    if demo_headers != (["1"] if args.slot3_demo else []):
+        raise AssertionError("PUBLIC_CAPTURE_ENVIRONMENT_MISMATCH")
     with lock:
         stats[parsed.path] += 1
 
@@ -96,11 +111,13 @@ with gzip.open(
 
     def receipt(row):
         with lock:
+            if args.slot3_demo:
+                row["source"] = source
             archive.write(
                 json.dumps(row, separators=(",", ":"), ensure_ascii=True, allow_nan=False) + "\n"
             )
 
-    class UniverseTransport(UrllibEeaPublicUniverseGetTransportV1):
+    class UniverseTransport(inventory):
         def get(self, *, path, query):
             started = utc()
             result = super().get(path=path, query=query)
@@ -134,7 +151,11 @@ with gzip.open(
             producer_observed_at_unix=observed,
             source_event_time=acquisition.source_event_time,
             source_kind=acquisition.source_kind,
-            session_id=f"broad-selection-public-{round_no}",
+            session_id=(
+                f"slot3-demo-public-{round_no}"
+                if args.slot3_demo
+                else f"broad-selection-public-{round_no}"
+            ),
         )
         assert production["ok"], production.get("failure_codes")
         accepted = load_cap21_eligible_instruments_v1(production["snapshot"])
@@ -152,7 +173,7 @@ with gzip.open(
                 next_allowed[route] = time.monotonic() + 0.14
             start = utc()
             try:
-                status, body, headers = _default_public_get(url, timeout, limit)
+                status, body, headers = public_get(url, timeout, limit)
             except (OSError, ValueError) as exc:
                 receipt(
                     {
@@ -226,7 +247,7 @@ write(
         "revision": revision,
         "started_at_utc": started,
         "completed_at_utc": utc(),
-        "source": "PUBLIC_OKX_EEA_FUTURES_AND_SWAP",
+        "source": source,
         "initial_cap21_eligible": len(initially),
         "final_cap21_eligible": len(final_ids),
         "final_cap21_round": index,

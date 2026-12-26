@@ -1,6 +1,7 @@
 """Indicative two-sided minimum-lot check for the Slot 3 Demo nomination."""
 
-from decimal import Decimal, ROUND_CEILING
+from decimal import Decimal, InvalidOperation, ROUND_CEILING
+from time import time
 
 
 def _positive(value):
@@ -21,6 +22,94 @@ def _price_for_lot(levels, quantity):
         if not remaining:
             return total / quantity
     return None
+
+
+def _active_history(candles, now):
+    from src.ops.full_core_live_path_composition_root_v1.current_productive_candidate_input_gate_v1 import (
+        REQUIRED_CANDIDATE_FINALIZED_CLOSES,
+        finalized_candidate_candle_history_rejection_codes_v1,
+    )
+
+    if finalized_candidate_candle_history_rejection_codes_v1({"data": candles}):
+        return None
+    if any(not isinstance(r, list) or len(r) != 9 or r[-1] not in ("0", "1") for r in candles):
+        return None
+    final = sorted((r for r in candles if r[-1] == "1"), key=lambda r: int(r[0]))
+    window = final[-REQUIRED_CANDIDATE_FINALIZED_CLOSES:]
+    if any(not isinstance(r[0], str) or not r[0].isascii() or not r[0].isdecimal() for r in final):
+        return None
+    if int(window[-1][0]) != (int(now // 60) - 1) * 60000:
+        return None
+    # Reject dormant series without imposing a momentum threshold or an entry side.
+    traded = 0
+    closes = set()
+    for candle in window:
+        contracts, base, quote = (Decimal(v) for v in candle[5:8])
+        if (
+            not all(v.is_finite() and v >= 0 for v in (contracts, base, quote))
+            or (contracts == 0) != (quote == 0)
+            or (not contracts and base)
+        ):
+            return None
+        if contracts:
+            traded += 1
+        closes.add(_positive(candle[4]))
+    if not traded or len(closes) == 1:
+        return None
+    return dict(
+        final_minutes=len(window),
+        traded_minutes=traded,
+        distinct_closes=len(closes),
+        last_closed_open_ms=int(window[-1][0]),
+    )
+
+
+def _quality(terms, row, mark_row, book, candles, adv, mark_received, book_received, now):
+    from src.ops.bounded_peaktrade_system_composition_v1.paper_market_liquidity_v1 import (
+        PaperBookV1,
+        PaperLiquiditySnapshotV1,
+        _fresh,
+    )
+    from src.ops.peak_trade_public_market_data_runtime_v1.freshness_v1 import (
+        classify_live_best_bid_ask_freshness_v1,
+        classify_live_mark_price_freshness_v1,
+    )
+    from src.ops.slot3_demo_card_market_v1 import _demo_quote_adv, card_policy_v1
+    from src.ops.portfolio_capital_reservation_budget_v1.durable_store_v1 import digest
+
+    activity = _active_history(candles, now)
+    if not activity:
+        return None
+    _fresh(mark_row, mark_received, now, classify_live_mark_price_freshness_v1)
+    _fresh(book, book_received, now, classify_live_best_bid_ask_freshness_v1)
+    tick = _positive(terms["tick_size"])
+    lot = _positive(terms["lot_size"])
+    policy = card_policy_v1()
+    snapshot = PaperLiquiditySnapshotV1(
+        minimum_contracts=_positive(terms["minimum_contracts"]),
+        maximum_contracts=_positive(row["maxMktSz"]),
+        lot_size=lot,
+        tick_size=tick,
+        contract_size=_positive(terms["contract_value"]),
+        mark=_positive(mark_row["markPx"]),
+        book=PaperBookV1.from_okx_v1(book, tick=tick, lot=lot),
+        book_event_unix=int(book["ts"]) / 1000,
+        adv_quote=_demo_quote_adv({"data": adv}, now=now, days=policy.adv_days),
+        policy=policy,
+        source_hashes={"book": digest(book), "adv": digest(adv)},
+    )
+    sides = {s: snapshot.assess_opening_liquidity_v1(side=s) for s in ("BUY", "SELL")}
+    if not all(check["risk_admitted"] for check in sides.values()):
+        return None
+    return dict(
+        **activity,
+        native=terms["native_id"],
+        spread_bps=sides["BUY"]["spread_bps"],
+        spread_limit_bps=sides["BUY"]["spread_limit_bps"],
+        observed_unix=now,
+        input_digest=digest([book, mark_row, candles, adv]),
+        authority="NONE",
+    )
 
 
 def inspect_minimum_lot_v1(*, terms, row, get, policy):
@@ -50,7 +139,12 @@ def inspect_minimum_lot_v1(*, terms, row, get, policy):
         or Decimal(row["maxMktSz"]) < quantity
     ):
         return None
+    from src.ops.slot3_demo_card_market_v1 import adv_query_v1, card_book_query_v1, card_policy_v1
+
+    adv = fetch(*adv_query_v1(native, card_policy_v1()))
+    candles = fetch("/api/v5/market/candles", dict(instId=native, bar="1m", limit="105"))
     mark_row = one("/api/v5/public/mark-price", dict(instId=native, instType=row["instType"]))
+    mark_received = time()
     if not mark_row:
         return None
     mark = _positive(mark_row["markPx"])
@@ -59,10 +153,19 @@ def inspect_minimum_lot_v1(*, terms, row, get, policy):
     if base * mark > limit:
         return None
     # OKX keys this response by the requested instrument; book rows may omit instId.
-    books = fetch("/api/v5/market/books", dict(instId=native, sz="20"))
+    books = fetch(*card_book_query_v1(native))
+    book_received = time()
     if len(books) != 1 or books[0].get("instId", native) != native:
         return None
     book = books[0]
+    try:
+        quality = _quality(
+            terms, row, mark_row, book, candles, adv, mark_received, book_received, time()
+        )
+    except (ValueError, KeyError, TypeError, IndexError, InvalidOperation, OverflowError):
+        return None
+    if quality is None:
+        return None
     bid, ask = (_price_for_lot(book[k], quantity) for k in ("bids", "asks"))
     if bid is None or ask is None or bid > ask:
         return None
@@ -96,5 +199,8 @@ def inspect_minimum_lot_v1(*, terms, row, get, policy):
     if max(long_cost, short_cost) > limit:
         return None
     return dict(
-        quantity=str(quantity), long_usdc=str(long_cost), short_upper_bound_usdc=str(short_cost)
+        selection_quality=quality,
+        quantity=str(quantity),
+        long_usdc=str(long_cost),
+        short_upper_bound_usdc=str(short_cost),
     )
