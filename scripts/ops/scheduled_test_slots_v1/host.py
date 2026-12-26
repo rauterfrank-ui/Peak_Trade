@@ -362,6 +362,14 @@ def read_completion(slot, root, cfg, revision, profile_digest, dispatch_at):
         result.verified and not result.incomplete and result.verdict == "PASS",
         "SHADOW_READBACK_FAILED",
     )
+    from src.ops.independent_shadow_clock_v1 import scope
+
+    if scope(session):
+        from .shadow_evidence import independent_measurement
+
+        measurement = independent_measurement(evidence, session, slot)
+        if measurement is not None:
+            return measurement["status"]
     return "SHADOW_BUNDLE_VERIFIED"
 
 

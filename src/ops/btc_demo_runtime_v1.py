@@ -334,7 +334,10 @@ class BtcDemoRuntimeV1:
             )
         else:
             now = datetime.fromtimestamp(self.clock(), timezone.utc).isoformat()
+            from src.ops.btc_demo_session_control_v1 import ENTRY_PROBE_ACTION
+
             registration = BoundedDemoSessionRegistrationV1(
+                single_signal_probe=operator_start.action == ENTRY_PROBE_ACTION,
                 native_id=self.bound.venue_native_id,
                 session_id=self.config["session_id"],
                 account_identity=self.config["account_identity"],
@@ -667,6 +670,13 @@ class BtcDemoRuntimeV1:
                 from src.ops.slot3_demo_observation_v1 import record_entry_booking_v1
 
                 record_entry_booking_v1(self, proof, rid)
+                if (
+                    self.registration.single_signal_probe
+                    and self.registration.first_booking_utc is None
+                ):
+                    from src.ops.slot3_entry_probe_v1 import bind_first_booking
+
+                    bind_first_booking(self, proof, rid)
             from src.ops.btc_demo_entry_c1_source_v1 import read_original_entry_g17_for_c1_v1
 
             episode = recovery.bind_current_authenticated_entry_episode_v1(
@@ -786,6 +796,28 @@ class BtcDemoRuntimeV1:
                 core_blocker=None if entry.cycle is None else entry.cycle.input_blocker,
                 core_fail_reasons=[] if entry.cycle is None else list(entry.cycle.fail_reasons),
             )
+        # A decision is not reusable across a PT1M rollover. Reserve only if
+        # the full public Mark lifetime fits into its own finalized minute.
+        from src.ops.slot3_demo_ranked_binding_v1 import RankedDemoBoundV1
+
+        if isinstance(self.bound, RankedDemoBoundV1):
+            if self.registration.single_signal_probe:
+                side = {"enter_long": "BUY", "enter_short": "SELL"}[entry.cycle.decision_outcome]
+                if card.current["entry_review"]["sides"][side]["eligible"] is not True:
+                    return dict(
+                        status="WAITING_FOR_VALID_ENTRY",
+                        core_status="DEFERRED",
+                        core_blocker="SLOT3_ENTRY_LIQUIDITY",
+                        core_fail_reasons=["SLOT3_ENTRY_LIQUIDITY"],
+                    )
+            reason = _entry_clock_blocker(card.current["mark_event_unix"], self.clock())
+            if reason:
+                return dict(
+                    status="WAITING_FOR_VALID_ENTRY",
+                    core_status="DEFERRED",
+                    core_blocker=reason,
+                    core_fail_reasons=[reason],
+                )
         result, _ = self.first.reserve_testnet_entry_v1(
             entry=entry,
             reads=self.reads,
@@ -812,13 +844,20 @@ class BtcDemoRuntimeV1:
             )
         retain_original_entry_g17_for_c1_v1(self, rid)
         with closing(self._inventory_source_v1(parallel_pending_reads=True)) as inventory:
-            collect_host_account_observation_v1(
-                private_rest_fetch=inventory,
-                instrument_ids_by_native_id={self.bound.venue_native_id: self.bound.instrument_id},
-                session_id=self.config["session_id"],
-                clock=self.clock,
-                expected_account=self.config["account_identity"],
+            from src.ops.okx_eea_private_account_state_runtime_v1.rest_baseline_v1 import (
+                parallel_account_recovery_gets_v1,
             )
+
+            with parallel_account_recovery_gets_v1():
+                collect_host_account_observation_v1(
+                    private_rest_fetch=inventory,
+                    instrument_ids_by_native_id={
+                        self.bound.venue_native_id: self.bound.instrument_id
+                    },
+                    session_id=self.config["session_id"],
+                    clock=self.clock,
+                    expected_account=self.config["account_identity"],
+                )
             pending = capture_current_post_pending_v1(
                 envelope=envelope, source=inventory, execution_environment="TESTNET"
             )
@@ -1367,3 +1406,15 @@ class BtcDemoRuntimeV1:
             self.first.budget.owner.close()
         if self.inventory is not None:
             self.inventory.close()
+
+
+def _entry_clock_blocker(event, now):
+    from src.ops.peak_trade_public_market_data_runtime_v1.constants_v1 import (
+        PUBLIC_V1_MARK_PRICE_MAX_AGE_SECONDS,
+    )
+
+    if not 0 <= now - event < PUBLIC_V1_MARK_PRICE_MAX_AGE_SECONDS:
+        return "SLOT3_ENTRY_MARK_CLOCK"
+    if event // 60 != (event + PUBLIC_V1_MARK_PRICE_MAX_AGE_SECONDS) // 60:
+        return "SLOT3_ENTRY_MINUTE_ROLLOVER"
+    return None

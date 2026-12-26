@@ -554,3 +554,44 @@ def test_session_runtime_no_evidence_on_venue_mismatch(tmp_path: Path) -> None:
     assert result.consumed is False
     assert not evidence.exists()
     assert runtime.state.value == "INVALID"
+
+
+def test_exclusive_artifact_across_evidence_directories(tmp_path):
+    from src.ops.canonical_durable_authorization_lifecycle_and_revocation_v1.lifecycle_lock_v1 import (
+        AuthorizationLifecycleLockV1,
+    )
+
+    path, token, _ = _write_bound_v2(tmp_path)
+    original = path.read_bytes()
+    marker = path.with_name(f".{path.name}.consume.lock")
+    first = AuthorizationLifecycleLockV1(
+        lock_path=marker, authorization_id=json.loads(original)["authorization_id"], owner="first"
+    )
+
+    def attempt(root):
+        root.mkdir()
+        writer = WallclockEvidenceWriterV1(evidence_root=root)
+        writer.ensure_append_files()
+        return consume_authorization_for_wallclock_start_via_v2_gatekeeper_v1(
+            prereg=_prereg(),
+            go=_go(),
+            confirm_token=token,
+            evidence_writer=writer,
+            artifact_path=path,
+            now_unix=NOW,
+            expected_repository_sha=SHA,
+            expected_venue=AUTHORIZED_VENUE,
+            expected_network_scope=AUTHORIZED_NETWORK_SCOPE,
+            fingerprint_ledger_path=root / "fp.ledger",
+        )
+
+    first.acquire()
+    try:
+        result = attempt(tmp_path / "second")
+        assert not result.ok and "AUTHORIZATION_LIFECYCLE_LOCK_HELD" in result.blockers
+        first.assert_held()
+        assert path.read_bytes() == original
+    finally:
+        first.release()
+    assert attempt(tmp_path / "third").ok
+    assert not marker.exists() and not attempt(tmp_path / "fourth").ok

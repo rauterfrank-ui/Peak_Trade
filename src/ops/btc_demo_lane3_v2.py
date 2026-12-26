@@ -241,6 +241,29 @@ def demo_pretrade_queries_v1(bound=None):
     }
 
 
+def _entry_reads(reads, queries, bound):
+    """Authenticate the account first. Collect independent reads in bounded batches."""
+    from concurrent.futures import ThreadPoolExecutor
+    from src.ops.slot3_demo_ranked_binding_v1 import RankedDemoBoundV1
+
+    def get(key):
+        path, query = queries[key]
+        return key, reads.read_original_v1(path, **query)
+
+    if not isinstance(bound, RankedDemoBoundV1):
+        for key in queries:
+            yield get(key)
+        return
+    yield get("account")
+    # Settlement uses the balance timestamp. Instruments must already be
+    # available then. Each batch retains the original acquisition clocks.
+    final = ("balance", "positions", "pending", "book")
+    first = [k for k in queries if k not in ("account", *final)]
+    with ThreadPoolExecutor(max_workers=5, thread_name_prefix="btc-demo-entry-get") as pool:
+        for keys in (first, final):
+            yield from sorted(pool.map(get, keys), key=lambda item: item[1][1])
+
+
 def read_btc_demo_pretrade_sources_v1(
     *, reads, expected_uid, decision_epoch, cycle_id, clock, original_response_sink=None, bound=None
 ):
@@ -272,8 +295,9 @@ def read_btc_demo_pretrade_sources_v1(
     context = canonical(dict(decision_epoch=decision_epoch, cycle_id=cycle_id))
     sources = {}
     previous = started
-    for key, (path, query) in demo_pretrade_queries_v1(bound).items():
-        payload, acquired, body = reads.read_original_v1(path, **query)
+    queries = demo_pretrade_queries_v1(bound)
+    for key, (payload, acquired, body) in _entry_reads(reads, queries, bound):
+        path, query = queries[key]
         if acquired.timestamp() < previous:
             raise ValueError("BTC_DEMO_PRETRADE_RECEIPT_CLOCK_REVERSED")
         previous = acquired.timestamp()

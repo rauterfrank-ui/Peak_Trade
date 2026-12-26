@@ -1917,63 +1917,66 @@ def run_hardened_bridge_cycle_v2(
                 last_evaluated_trading_epoch=state.last_evaluated_trading_epoch,
             ),
         )
-    slot_reasons = ()
-    if ranked_inputs is not None or (
-        instrument_card_market is not None and forced_actionable is None
-    ):
-        from src.ops.full_core_live_path_composition_root_v1.current_productive_numeric_entry_admission_v1 import (
-            restrict_slot_scenario_entry_v1,
-        )
+    from scripts.ops.independent_shadow_model_v1 import measured
 
-        from src.ops.slot_entry_review_v1 import slot_entry_review_v1
+    with measured(ranked_card if ranked_inputs is not None else None, ranked_review):
+        slot_reasons = ()
+        if ranked_inputs is not None or (
+            instrument_card_market is not None and forced_actionable is None
+        ):
+            from src.ops.full_core_live_path_composition_root_v1.current_productive_numeric_entry_admission_v1 import (
+                restrict_slot_scenario_entry_v1,
+            )
 
-        with slot_entry_review_v1() as bind_review:
-            if ranked_inputs is not None:
-                bind_review(ranked_card, ranked_review, "RANKED_SHADOW")
-            elif card_review is not None:
-                from src.ops.master_v2_card_precheck_v1 import EntryCardV1
+            from src.ops.slot_entry_review_v1 import slot_entry_review_v1
 
-                bind_review(
-                    EntryCardV1(
-                        instrument_card_bound, instrument_card_market, instrument_card_budget
-                    ),
-                    card_review,
-                    "SHADOW",
-                )
-            replay_input, slot_reasons = restrict_slot_scenario_entry_v1(replay_input)
-        effective_trading_gate = replay_input.trading_gate
-    if instrument_card_market is not None:
-        from src.ops.instrument_card_input_observation_v1 import record_instrument_card_input_v1
+            with slot_entry_review_v1() as bind_review:
+                if ranked_inputs is not None:
+                    bind_review(ranked_card, ranked_review, "RANKED_SHADOW")
+                elif card_review is not None:
+                    from src.ops.master_v2_card_precheck_v1 import EntryCardV1
 
-        record_instrument_card_input_v1(replay_input)
-    if ranked_inputs is not None:
-        try:
-            if ranked_review["card_version"] != ranked_card.body["version"]:
-                raise ValueError("SHADOW_ENTRY_CARD_REVIEW_MISMATCH")
-            ranked_card.validate_market_v1(lane, ranked_entry.clock())
-        except (ValueError, KeyError, TypeError, ArithmeticError, IndexError) as exc:
-            _defer_flat_card_entry(state, ranked_review, swap_acceptance, str(exc))
-        state.cycle_index = cycle_index
-    ddo_capture = None
-    if ddo_capture_binding is not None and ddo_repository_sha is not None:
-        # The full-core package also imports the wallclock entrypoint during startup.
-        from src.ops.full_core_live_path_composition_root_v1.current_productive_master_v2_ddo_learning_capture_join_v1 import (
-            run_integrated_offline_replay_with_productive_ddo_capture_v1,
-        )
+                    bind_review(
+                        EntryCardV1(
+                            instrument_card_bound, instrument_card_market, instrument_card_budget
+                        ),
+                        card_review,
+                        "SHADOW",
+                    )
+                replay_input, slot_reasons = restrict_slot_scenario_entry_v1(replay_input)
+            effective_trading_gate = replay_input.trading_gate
+        if instrument_card_market is not None:
+            from src.ops.instrument_card_input_observation_v1 import record_instrument_card_input_v1
 
-        replay, ddo_capture = run_integrated_offline_replay_with_productive_ddo_capture_v1(
-            replay_input,
-            ddo_capture_binding=ddo_capture_binding,
-            repository_sha=ddo_repository_sha,
-            session_id=session_id,
-            cycle_index=state.cycle_index,
-            event_ts_unix=event_ts_unix,
-            observation_acceptance_result=geometry_acceptance,
-            features=features,
-            confirmation_binding=None,
-        )
-    else:
-        replay = run_integrated_offline_trading_logic_replay_v1(replay_input)
+            record_instrument_card_input_v1(replay_input)
+        if ranked_inputs is not None:
+            try:
+                if ranked_review["card_version"] != ranked_card.body["version"]:
+                    raise ValueError("SHADOW_ENTRY_CARD_REVIEW_MISMATCH")
+                ranked_card.validate_market_v1(lane, ranked_entry.clock())
+            except (ValueError, KeyError, TypeError, ArithmeticError, IndexError) as exc:
+                _defer_flat_card_entry(state, ranked_review, swap_acceptance, str(exc))
+            state.cycle_index = cycle_index
+        ddo_capture = None
+        if ddo_capture_binding is not None and ddo_repository_sha is not None:
+            # The full-core package also imports the wallclock entrypoint during startup.
+            from src.ops.full_core_live_path_composition_root_v1.current_productive_master_v2_ddo_learning_capture_join_v1 import (
+                run_integrated_offline_replay_with_productive_ddo_capture_v1,
+            )
+
+            replay, ddo_capture = run_integrated_offline_replay_with_productive_ddo_capture_v1(
+                replay_input,
+                ddo_capture_binding=ddo_capture_binding,
+                repository_sha=ddo_repository_sha,
+                session_id=session_id,
+                cycle_index=state.cycle_index,
+                event_ts_unix=event_ts_unix,
+                observation_acceptance_result=geometry_acceptance,
+                features=features,
+                confirmation_binding=None,
+            )
+        else:
+            replay = run_integrated_offline_trading_logic_replay_v1(replay_input)
     shadow_proof = {}
     if shadow_reference is not None and replay.replay_execution_safety is not None:
         shadow_proof["shadow_guard_v1"] = dict(

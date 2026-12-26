@@ -13,6 +13,8 @@ from uuid import uuid4
 from src.ops.btc_demo_session_control_v1 import (
     CLOSE_CONFIRMATION_TIMEOUT_SECONDS,
     SLOT3_TESTNET_DURATION_SECONDS,
+    ENTRY_PROBE_ACTION,
+    SEARCH_SECONDS,
 )
 from src.ops.nonlive_write_paths_v1 import require_nonlive_write_paths_v1
 from src.ops.portfolio_capital_reservation_budget_v1.durable_store_v1 import digest
@@ -61,7 +63,7 @@ class BtcDemoHostStartV1:
         from src.ops.slot3_demo_ranked_binding_v1 import KIND
 
         if (
-            self.action != "START_BOUNDED_SLOT3_TESTNET"
+            self.action not in ("START_BOUNDED_SLOT3_TESTNET", ENTRY_PROBE_ACTION)
             or self.session_id != config["session_id"]
             or self.prepared_config_digest != digest(config)
             or (self.lane_id, self.execution_environment) != ("LANE_3", "TESTNET")
@@ -75,6 +77,26 @@ class BtcDemoHostStartV1:
         ):
             raise ValueError("BTC_DEMO_BOUNDED_START_SCOPE_MISMATCH")
         pin = config.get("fixed_pin", {})
+        probe = self.action == ENTRY_PROBE_ACTION
+        if existing_registration is not None and existing_registration.single_signal_probe != probe:
+            raise ValueError("BTC_DEMO_BOUNDED_ORIGINAL_START_REQUIRED")
+        if probe:
+            start = (
+                now_unix
+                if existing_registration is None
+                else utc_v1(existing_registration.started_at_utc).timestamp()
+            )
+            if (
+                config["schema"] != SLOT3_EVENT_CONFIG
+                or pin.get("kind") != KIND
+                or self.session_id.lower().startswith("slot3-demo-scheduled-")
+                or start
+                + SEARCH_SECONDS
+                + self.duration_seconds
+                + CLOSE_CONFIRMATION_TIMEOUT_SECONDS
+                >= int(pin["receipt"]["contract"]["expiry"]) / 1000
+            ):
+                raise ValueError("SLOT3_PROBE_SCOPE")
         expected_native = (
             configured_demo_bound_v1(config).venue_native_id if pin.get("kind") == KIND else _NATIVE
         )
@@ -319,6 +341,16 @@ def _run_bound_v1(runtime, operator_start, config, clock, sleep):
                     "WAITING_FOR_ORIGINAL_INPUT_OR_RECONCILIATION",
                     detail=type(exc).__name__ + ":" + str(exc),
                 )
+            if registration.single_signal_probe and registration != runtime.registration:
+                updated = runtime.registration
+                if (
+                    registration.first_booking_utc is not None
+                    or not updated.first_booking_utc
+                    or updated.digest_v1() != registration.digest_v1()
+                ):
+                    raise ValueError("SLOT3_PROBE_CLOCK")
+                registration = updated
+                deadline = datetime.fromisoformat(registration.deadline_utc).timestamp()
             now = clock()
             if not math.isfinite(now) or now < started:
                 raise ValueError("BTC_DEMO_BOUNDED_HOST_CLOCK_REVERSED")

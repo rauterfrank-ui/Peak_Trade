@@ -140,6 +140,9 @@ def publish(folder, root, code, clock):
 
 
 def _publish(root, capture, config, seed, revision, clock):
+    from src.ops.independent_shadow_clock_v1 import planned
+
+    duration = planned(config["session_id"])
     number = capture["final_cap21_round"]
     full = root / f"cap21-{number}"
     acquisition = read(root / f"universe-acquisition-{number}.json")
@@ -259,7 +262,7 @@ def _publish(root, capture, config, seed, revision, clock):
             writer=writer,
             repository_sha=revision,
             producer_observed_at_unix=published,
-            selection_validity_seconds=selection_horizon(ranked.event_time, published),
+            selection_validity_seconds=selection_horizon(ranked.event_time, published, duration),
         )
         require(set(publication.selections) == {"LANE_1"}, "SLOT1_ONLY")
     finally:
@@ -286,7 +289,7 @@ def _publish(root, capture, config, seed, revision, clock):
         root / "zulassungspruefung.json",
         dict(
             scope="PREPARED_NONLIVE_TEST_COHORT",
-            observation_seconds=OBSERVATION_SECONDS,
+            observation_seconds=duration,
             instrument_valid_until=assigned.selection.valid_until,
             repository_sha=revision,
             cap21_root=str(universe_root),

@@ -245,13 +245,13 @@ def followup(sample, start, target):
     )
 
 
-def _verify_points(target, points):
+def _verify_points(target, points, *, shadow=False):
     first = points[0]
     previous = None
     for point in points:
         require(
             point["lane"] == first["lane"]
-            and point["lane"] in ("LANE_2", "LANE_5")
+            and point["lane"] in (("LANE_1", "LANE_4") if shadow else ("LANE_2", "LANE_5"))
             and point["instrument"] == target["instrument"]
             and point["native"] == target["native"],
             "MARKET",
@@ -275,11 +275,11 @@ def _verify_points(target, points):
         previous = point
 
 
-def observation_from_points(plan, name, points):
+def observation_from_points(plan, name, points, *, shadow=False):
     """Derive one observation and its timing from the ordered, anchored points."""
     target = plan["target"]
     require(name in plan["development"] and points, "ORIGINAL")
-    _verify_points(target, points)
+    _verify_points(target, points, shadow=shadow)
     first = points[0]
     start = first["reviewed"]
     due = start + 60 * target["minutes"]

@@ -112,7 +112,7 @@ def test_dense_synthetic_millisecond_replay():
 
 
 @pytest.mark.parametrize(
-    "interrupt", ["continuous", "partial_after_timeout", "plan_bound", "queued"]
+    "interrupt", ["single_signal", "continuous", "partial_after_timeout", "plan_bound", "queued"]
 )
 def test_terminal_session(runtime_case, interrupt, monkeypatch):
     host.test_two_flips_from_queued_demo_marks_and_terminal_readback(
@@ -159,7 +159,15 @@ def test_terminal_session(runtime_case, interrupt, monkeypatch):
             )
         else:
             assert reaction["receipt_to_booking_ms"] is None
-    if interrupt == "continuous":
+    if interrupt == "single_signal":
+        from src.ops.slot3_testnet_diagnostics_v1.sources import utc
+
+        assert data["entry_policy"] == "SINGLE_SIGNAL_TESTNET"
+        assert data["first_booking_source"]
+        assert utc(data["deadline_utc"]) - utc(data["measurement_started_at_utc"]) == 7200
+        assert utc(data["started_at_utc"]) < utc(data["measurement_started_at_utc"])
+        assert hashes(root) == before
+    elif interrupt == "continuous":
         assert stats["continuous_clock_reversals"] == 2
     elif interrupt == "queued":
         assert reactions[0]["receipt_to_l10_ms"] is None

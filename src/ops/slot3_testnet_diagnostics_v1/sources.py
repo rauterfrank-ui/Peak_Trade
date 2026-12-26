@@ -119,6 +119,7 @@ class Session:
             self.revisions = {}
             previous = ""
             seq = 0
+            probe = None
             windows = []
             clock_digest = None
             for index, parent, checksum, raw in db.execute(
@@ -134,6 +135,42 @@ class Session:
                 )
                 control = state.get("bounded_demo_session_control") or {}
                 record = control.get("registration", {})
+                if probe is not None or record.get("single_signal_probe"):
+                    current = BoundedDemoSessionRegistrationV1(**record)
+                    require(
+                        current.single_signal_probe
+                        and current.digest_v1() == control["registration_digest"],
+                        "PROBE_REGISTRATION",
+                    )
+                    if probe is None:
+                        require(
+                            current.first_booking_utc is None and control["phase"] == "RUNNING",
+                            "PROBE_INITIAL",
+                        )
+                    elif current != probe:
+                        require(
+                            current.digest_v1() == probe.digest_v1()
+                            and probe.first_booking_utc is None
+                            and current.first_booking_utc is not None
+                            and control["phase"] == "RUNNING",
+                            "PROBE_CLOCK_HISTORY",
+                        )
+                        linked = one(
+                            [
+                                link
+                                for link in state["execution_links"].values()
+                                if (link.get("reconciliation") or {}).get("snapshot_digest")
+                                == current.first_booking_source
+                            ],
+                            "PROBE_CLOCK_LINK",
+                        )
+                        require(
+                            linked["reconciliation"]["matched"] is True
+                            and linked["reconciliation"]["decision"]["outcome"]
+                            == "CONFIRMED_FILLED",
+                            "PROBE_CLOCK_FILL",
+                        )
+                    probe = current
                 if windows or record.get("interruptions"):
                     current = BoundedDemoSessionRegistrationV1(**record)
                     if len(current.interruptions) != len(windows):

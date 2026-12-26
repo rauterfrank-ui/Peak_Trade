@@ -171,6 +171,15 @@ def collect(root: Path, revision: str):
         deadline_utc=s.reg.deadline_utc,
         initial_usdc="25",
         duration_seconds=s.reg.duration_seconds,
+        **(
+            dict(
+                entry_policy="SINGLE_SIGNAL_TESTNET",
+                measurement_started_at_utc=s.reg.first_booking_utc,
+                first_booking_source=s.reg.first_booking_source,
+            )
+            if s.reg.single_signal_probe
+            else {}
+        ),
         terminal=s.progress["status"],
         market=timeline,
         execution=ledger,

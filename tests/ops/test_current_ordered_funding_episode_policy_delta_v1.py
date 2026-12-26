@@ -144,12 +144,39 @@ def test_startup_topology_reconciliation_budget_and_reviewed_rotation_owner(path
             ROOT, policies(), double_play=POLICY["_uses_double_play_policy_bundle"](ROOT)
         )
         assert hashlib.sha256((ROOT / path).read_bytes()).hexdigest() == rotation[path][1]
-    elif path == RECONCILIATION_STARTUP:
-        # PR #7307 added original-host authenticated net-reversal booking recovery.
-        # Pin that exact successor; an ordinary rebound hash is not approval.
-        assert (ROOT / path).read_bytes() == git_bytes(NET_REVERSAL_BOOKING_SUCCESSOR, path)
     else:
-        assert (ROOT / path).read_bytes() == git_bytes(BASE, path)
+        expected = git_bytes(BASE, path)
+        # Exact source and integration pairs. Check every predecessor against
+        # its historical bytes, then compare the checkout with the last merge.
+        successors = []
+        if path == POLICY["FIXED_RANK_PERSISTENCE"]:
+            successors = [
+                (
+                    "0827c711946440103e309f6b0b191cf4d374754f",
+                    "589d9ef3d63d6a06ea262d413008771d259ccf32",
+                ),  # 7396
+                (
+                    "5a1acfc6e32034c9a60e5d683c8714b816a4740f",
+                    "0c984524f3e63e7dcbcc9373235a03628aac94ae",
+                ),  # 7401
+            ]
+        elif path in (
+            RECONCILIATION_STARTUP,
+            "src/ops/portfolio_capital_reservation_budget_v1/recovery_v1.py",
+        ):
+            if path == RECONCILIATION_STARTUP:
+                expected = git_bytes(NET_REVERSAL_BOOKING_SUCCESSOR, path)
+            successors = [
+                (
+                    "38e0aedf3966692e5ae34d6a9d2367383e321e40",
+                    "a79a1c4f27de7300891769836bd6ceba3f35f044",
+                )
+            ]  # 7415
+        for source, merge in successors:
+            assert git_bytes(merge + "^1", path) == expected
+            assert git_bytes(source, path) == git_bytes(merge, path) != expected
+            expected = git_bytes(merge, path)
+        assert (ROOT / path).read_bytes() == expected
 
 
 def test_frozen_inventory_and_tags_remain_original():

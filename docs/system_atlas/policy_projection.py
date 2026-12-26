@@ -2102,10 +2102,50 @@ INDEPENDENT_OCCUPANCY_DELTAS = {
 }
 
 
+INDEPENDENT_ENTRY_CLOCK_DELTAS = {
+    "src/ops/btc_demo_bounded_host_v1.py": (
+        "1b38d62a16f93cd3f0cbd934f47a2ab6e02c6df0138c93c35a2d55058fe7cba9",
+        "a6c6315c6670f810f815bb3cf042947a5905d4c2e0af2b4a9c005dff941b1f1c",
+    ),
+    "src/ops/btc_demo_lane3_v2.py": (
+        "a22571270791aed57239d7461403c86f2b743676aa3bb5b8b289a16b9001d772",
+        "e491f4ac5b4dbb7fdec074a31da362fb779ffc9cd04de6b43bebf3101e3ad7a9",
+    ),
+    "src/ops/btc_demo_runtime_v1.py": (
+        "8958de0fc81d870de039b98a7c0c4e1048e20c1cd21cf02a0c62adbe4f2a0958",
+        "45e41a1a7deec0f00b29e153721ae073c0bb62019d08fb2c4ebf580045772d68",
+    ),
+    "src/ops/btc_demo_session_control_v1.py": (
+        "c513864b6fa1d6fec57182b0536dddfdb191862da205db7e873fd5924c49eeff",
+        "f034572b67d0126cd92472bb86e280d7b9cf1bde4733e581c906724908eaceaa",
+    ),
+    "src/ops/first_entry_mark_clock_v2.py": (
+        "ecad9a82ecbf43b6b70f56e235cfcf0a50ce69fdfaf14539d7c2f5569aae1b90",
+        "a7dcf3f602e01eff7ad9b6363276d7704266174bc598c38faae5ca6889ab6704",
+    ),
+    "src/ops/full_core_live_path_composition_root_v1/current_productive_master_v2_runtime_cycle_v1.py": (
+        "d6387018ebcfd661064a0fd3ff48441b378dff4ab7dc107e4db4ab2a74b800f8",
+        "d29eb6bf97cba861b16c55814e26f8bd5158fa2b5c87607d1dd4a1e2a0ef243a",
+    ),
+    "src/ops/slot3_entry_probe_v1.py": (
+        None,
+        "65f4d7367f15fffee479872ad14dd56b2498dcfc4da0f0dc6926b5a00223bfc5",
+    ),
+    "tests/ops/test_slot3_demo_mark_stream_v1.py": (
+        "58dfc24b5b657de233397d8ab981dc14917054fad699b342fcd46809e4c7430b",
+        "6c844454237b49ad4b9631610b92ec737749ac1d0b7274ad9467791eeb29043b",
+    ),
+}
+
+
 def _nonlive_path_isolation_successor(root, parent, *, full_inventory=False):
     # A single successor file requires the whole exact bundle below. The new
     # stream supersedes the port notice, whose test already moved on with the
     # two-hour window. Neither intermediate hash remains in this checkout.
+    entry_clock = any(
+        (root / path).is_file() and hashlib.sha256((root / path).read_bytes()).hexdigest() == after
+        for path, (_, after) in INDEPENDENT_ENTRY_CLOCK_DELTAS.items()
+    )
     slot3_diagnostics = any(
         (root / path).is_file() and hashlib.sha256((root / path).read_bytes()).hexdigest() == after
         for path, (_, after) in SLOT3_TESTNET_DIAGNOSTIC_DELTAS.items()
@@ -2237,7 +2277,7 @@ def _nonlive_path_isolation_successor(root, parent, *, full_inventory=False):
             for path, (before, _) in SLOT3_TESTNET_CARD_LIQUIDITY_DELTAS.items():
                 parent.setdefault(path, before)
         parent = _exact_double_play_successor(parent, SLOT3_TESTNET_CARD_LIQUIDITY_DELTAS)
-        if any(
+        if entry_clock or any(
             (root / path).is_file()
             and hashlib.sha256((root / path).read_bytes()).hexdigest() == after
             for path, (_, after) in SLOT3_TESTNET_SIDESTATE_DELTAS.items()
@@ -2336,6 +2376,11 @@ def _nonlive_path_isolation_successor(root, parent, *, full_inventory=False):
             for path, (before, _) in INDEPENDENT_OCCUPANCY_DELTAS.items():
                 parent.setdefault(path, before)
         parent = _exact_double_play_successor(parent, INDEPENDENT_OCCUPANCY_DELTAS)
+    if entry_clock:
+        if full_inventory:
+            for path, (before, _) in INDEPENDENT_ENTRY_CLOCK_DELTAS.items():
+                parent.setdefault(path, before)
+        parent = _exact_double_play_successor(parent, INDEPENDENT_ENTRY_CLOCK_DELTAS)
     return parent
 
 

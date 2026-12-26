@@ -71,10 +71,14 @@ def validate_mandatory_top_level_safety_flags_v1(raw: Mapping[str, Any]) -> list
     return blockers
 
 
-def validate_mandatory_session_duration_v1(duration: object) -> int:
+def validate_mandatory_session_duration_v1(duration: object, *, session=None) -> int:
     if type(duration) is not int:
         raise MandatoryBindingError("SESSION_DURATION_TYPE")
-    if duration not in ALLOWED_SESSION_DURATION_SECONDS:
+    from src.ops.independent_shadow_clock_v1 import MAXIMUM, scope
+
+    if duration not in ALLOWED_SESSION_DURATION_SECONDS and not (
+        duration == MAXIMUM and scope(session)
+    ):
         raise MandatoryBindingError("SESSION_DURATION_REJECTED")
     return duration
 

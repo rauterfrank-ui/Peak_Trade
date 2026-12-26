@@ -10,7 +10,8 @@ from pathlib import Path
 import re
 from tempfile import TemporaryDirectory
 from .preflight import prepare_test
-from .selection import OBSERVATION_SECONDS, seed_record, seed_reference
+from .selection import seed_record, seed_reference
+from src.ops.independent_shadow_clock_v1 import planned
 from src.ops.exit_policy_producer_binding_v1.models_v1 import canonical_digest_v1
 from time import sleep, time
 from types import SimpleNamespace
@@ -360,8 +361,8 @@ class Slot1Control:
                 bound.check_generation()
                 admission = read_shadow_entry_admission_v1(runner.read(profile), bound.assignment)
                 admission.require_current_v1(time())
-                admission.require_current_v1(time() + OBSERVATION_SECONDS)
-                slot = dict(producer=producer, duration_seconds=OBSERVATION_SECONDS)
+                admission.require_current_v1(time() + planned(self.session))
+                slot = dict(producer=producer, duration_seconds=planned(self.session))
                 authorized = RankedStartCompanion(self.base, operator, approval).authorize_shadow(
                     dict(repository_sha=code.git_sha), slot, cfg, profile, attempt
                 )
@@ -372,13 +373,13 @@ class Slot1Control:
                 )
                 runner.require(
                     prereg.session_id == self.session
-                    and prereg.planned_duration_seconds == OBSERVATION_SECONDS
+                    and prereg.planned_duration_seconds == planned(self.session)
                     and Path(prereg.evidence_root) == self.evidence
                     and not prereg.fixture_non_authoritative
                     and not self.evidence.exists(),
                     "SLOT1_AUTHORIZATION_SCOPE_CHANGED",
                 )
-                admission.require_current_v1(time() + OBSERVATION_SECONDS)
+                admission.require_current_v1(time() + planned(self.session))
                 if self.stop_path.exists():
                     return dict(status="VOR_START_GESTOPPT")
                 environment = dict(

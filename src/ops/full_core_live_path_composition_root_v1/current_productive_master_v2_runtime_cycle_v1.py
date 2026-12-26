@@ -1168,16 +1168,29 @@ def run_current_productive_master_v2_runtime_cycle_v1(
     policies = _default_policies()
     policy_versions = _policy_versions()
     if slot3_demo_card_entry:
-        if not (checking_new_candidate and simulated_entry_sizing and not occupied_scope_mark):
+        from src.ops.slot3_demo_ranked_binding_v1 import RankedDemoBoundV1
+
+        if not (
+            checking_new_candidate
+            and simulated_entry_sizing
+            and not occupied_scope_mark
+            and not paper_card_entry
+            and cycle_id.endswith(":LANE_3")
+            and isinstance(bound_instrument, RankedDemoBoundV1)
+        ):
             raise ValueError("SLOT3_DEMO_CARD_ENTRY_REQUIRES_FLAT_DEMO")
         policies = replace(
             policies,
+            directional=replace(policies.directional, confirmation_epochs=1),
             entry_exit=replace(
                 policies.entry_exit, policy_version=SLOT3_DEMO_FLAT_ENTRY_POLICY_VERSION
             ),
         )
         policy_versions["entry_exit"] = policies.entry_exit.policy_version
         input_material["entry_exit_policy"] = policies.entry_exit.policy_version
+        input_material["demo_directional_confirmation_epochs"] = (
+            policies.directional.confirmation_epochs
+        )
     input_digest = hashlib.sha256(str(sorted(input_material.items())).encode("utf-8")).hexdigest()
     replay_input = build_integrated_offline_replay_input_v1(
         replay_id=replay_id,
