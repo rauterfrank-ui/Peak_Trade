@@ -101,3 +101,42 @@ class ShadowClock:
             status=status,
             authority="NONE",
         )
+
+
+def record_skip_v1(writer, clock, tick, reason, review=None):
+    """Seal rejected observations separately, without creating a decision or a fill."""
+    if type(tick.sequence) is not int or tick.sequence < 0 or not reason:
+        raise ValueError("SHADOW_DEFERRED_INVALID")
+    review = review or {}
+    writer.write_immutable_json(
+        f"shadow-skip-{tick.sequence}.json",
+        dict(
+            session=clock.session,
+            lane=clock.lane,
+            authority="NONE",
+            sequence=tick.sequence,
+            mark_event=tick.event_ts_unix,
+            received=tick.receive_ts_unix,
+            stage=reason,
+            reasons=list(review.get("reasons") or [reason]),
+            card=review.get("card_version"),
+            side=review.get("opening_order_side"),
+            measurement=review.get("shadow_measurement"),
+        ),
+    )
+
+
+def capture_delay(clock, now):
+    """Pace a new flat Slot 1 capture around the UTC candle rollover.
+
+    Never sleep with a quote in hand. Recheck stop, heartbeat and both clocks
+    before acquisition. Finality and event times remain mandatory afterwards.
+    """
+    if clock is None or clock.lane != "LANE_1" or clock.booking is not None:
+        return 0.0
+    phase = now % 60
+    # A REST round trip can straddle the close. At rollover the two
+    # finalized feeds are published asynchronously.
+    if phase >= 59 or phase < 3:
+        return max(0.0, min(0.25, clock.deadline - now, (3 - phase) % 60))
+    return 0.0

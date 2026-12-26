@@ -12,7 +12,7 @@ pytestmark = pytest.mark.usefixtures("n1_path_reservation")
 
 @pytest.mark.parametrize("lane", [1, 4])
 @pytest.mark.parametrize("short", [False, True])
-@pytest.mark.parametrize("trained", [True, False])
+@pytest.mark.parametrize("trained", [True, False, "history", "thin"])
 def test_shadow_fill(tmp_path, monkeypatch, lane, short, trained):
     items = []
 
@@ -43,7 +43,7 @@ def test_shadow_fill(tmp_path, monkeypatch, lane, short, trained):
         train(w, -1 if short else 1)
         return w
 
-    if trained:
+    if trained is True:
         monkeypatch.setattr(model, "Windows", seeded)
 
     class Trending(ranked.RecordedQuotes):
@@ -52,6 +52,10 @@ def test_shadow_fill(tmp_path, monkeypatch, lane, short, trained):
             if "candles" in path:
                 for j, bar in enumerate(result.payload["data"]):
                     level = str(D("2") + (1 if short else -1) * (j // 3) * self.tick)
+                    if trained in ("history", "thin"):
+                        # Monotone finalized candles with a wide vs. narrow gross edge.
+                        stride = 1 if trained == "history" else 3
+                        level = str(D("2") + (1 if short else -1) * self.tick * (j // stride))
                     bar[1:5] = [level] * 4
                 result.body = json.dumps(result.payload).encode()
             return result
@@ -67,12 +71,27 @@ def test_shadow_fill(tmp_path, monkeypatch, lane, short, trained):
         price=D("2"),
         move=D("0.01"),
     )
+    if trained == "thin":
+        assert cycles and not state.fill_ledger
+        assert any(
+            c["instrument_card_entry_review"]["shadow_measurement"]
+            .get("prediction", {})
+            .get("choice")
+            == "WAIT"
+            for c in cycles
+        )
+        return
     if not trained:
         assert not state.fill_ledger and cycles
         return
     assert state.fill_ledger, [c["reason_codes"] for c in cycles][-3:]
     c = next(c for c in cycles if c.get("fill"))
     purchase = c["ranked_shadow_first_purchase"]
+    if trained == "history":
+        trace = purchase["measured_shadow"]
+        assert trace["basis"] == "HISTORICAL" and trace["windows"] == 0 and trace["consumed"]
+        assert len(trace["direction"]["path"]) == 7
+        assert trace["history_cutoff"] < c["ranked_card_inputs"]["mark_event_unix"]
     assert c["fill"]["side"] == ("SELL" if short else "BUY")
     assert purchase["confirmation"]["progress"]["distinct_confirmation_observation_count"] >= 2
     from src.ops.independent_shadow_clock_v1 import ShadowClock

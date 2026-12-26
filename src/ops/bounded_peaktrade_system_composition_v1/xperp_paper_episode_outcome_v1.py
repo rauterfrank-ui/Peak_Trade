@@ -56,6 +56,7 @@ from src.ops.portfolio_capital_reservation_budget_v1.slot_economic_source_v1 imp
 from src.ops.productive_futures_accounting_runtime_binding_v1.accounting_engine_v1 import (
     AccountingEngineError,
     ProductiveFuturesAccountingSessionV1,
+    accounting_decimal_context_v1,
 )
 
 CLOSEOUT = "closeout.json"
@@ -193,6 +194,16 @@ class _Archive:
             or duration != profile["duration_seconds"]
         ):
             raise ValueError("XPERP_PAPER_WINDOW_MISMATCH")
+        from src.ops import independent_paper_clock_v1 as booking
+
+        self.hard_end = start + duration
+        if booking.KEY in self.window or booking.KEY in closeout:
+            booking.check(
+                ranked_config is not None and self.window[booking.KEY] == closeout[booking.KEY]
+            )
+            self.hard_end = booking.limit(
+                self.window, root.name, profile["repository_sha"], binding["lane_id"], self.opening
+            )
 
     def read(self, path):
         file = self.root / path
@@ -333,8 +344,7 @@ class _Archive:
             or fill.fee != fill.notional * self.fee_rate
             or stamp.utcoffset() is None
             or not self.window["started_at"] <= stamp.timestamp() <= fill.event_time_unix
-            or not fill.event_time_unix
-            < self.window["started_at"] + self.window["duration_seconds"]
+            or not fill.event_time_unix < self.hard_end
             or not cycle_id.startswith(self.root.name + ":")
             or not cycle_id.endswith(":" + self.slot.lane_id)
         ):
@@ -447,6 +457,7 @@ def closed_xperp_paper_episode_ids_v1(root: Path) -> tuple[str, ...]:
     return tuple(_Archive(root).closed())
 
 
+@accounting_decimal_context_v1()
 def read_xperp_paper_episode_outcome_v1(
     root, episode_id, *, expected_lane_id=None, include_decision_evidence=False
 ):

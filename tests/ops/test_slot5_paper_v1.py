@@ -1,7 +1,7 @@
 import json
 import socket
 from dataclasses import replace
-from decimal import Decimal
+from decimal import Decimal, Inexact, localcontext
 from hashlib import sha256
 
 import pytest
@@ -13,6 +13,9 @@ from scripts.ops import run_zkp_lane1_paper_v1 as paper
 from scripts.ops import slot5_paper_v1 as solo
 from src.ops.bounded_peaktrade_system_composition_v1.paper_market_liquidity_v1 import (
     retain_public_paper_sources_v1,
+)
+from src.ops.bounded_peaktrade_system_composition_v1.xperp_paper_episode_outcome_v1 import (
+    read_xperp_paper_episode_outcome_v1,
 )
 from src.ops.bounded_peaktrade_system_composition_v1.zkp_paper_market_v1 import (
     bind_zkp_paper_market_v1,
@@ -474,6 +477,19 @@ def _verify_slot5_booking(root, direction):
         json.loads(path.read_bytes()) for path in (root / "slot5-ddo/receipts").glob("*.json")
     ]
     assert sum(r["decision"] == plan["decision_id"] for r in receipts) == 1
+    _verify_archive_decimal_context(root, last["previous_episode_id"])
+
+
+def _verify_archive_decimal_context(root, episode_id):
+    expected = read_xperp_paper_episode_outcome_v1(root, episode_id)
+    for precision in (34, 64, 9):
+        with localcontext() as caller:
+            caller.prec = precision
+            caller.traps[Inexact] = precision == 9
+            caller.clear_flags()
+            assert read_xperp_paper_episode_outcome_v1(root, episode_id) == expected
+            assert caller.prec == precision
+            assert not any(caller.flags.values())
 
 
 def test_slot5_funding_receipts_bound_to_original_lane_session_and_clock():

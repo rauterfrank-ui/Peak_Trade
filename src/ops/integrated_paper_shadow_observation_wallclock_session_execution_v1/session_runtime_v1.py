@@ -1149,7 +1149,12 @@ class WallclockSessionRuntimeV1:
                 return self._finalize_result(
                     session_id=session_id, incomplete=True, ranked_slot=ranked_slot
                 )
-        from src.ops.independent_shadow_clock_v1 import ShadowClock, MAXIMUM, requested
+        from src.ops.independent_shadow_clock_v1 import (
+            ShadowClock,
+            MAXIMUM,
+            requested,
+            capture_delay,
+        )
 
         fill_clock = None
         if go.planned_duration_seconds == MAXIMUM or requested(session_id):
@@ -1174,6 +1179,13 @@ class WallclockSessionRuntimeV1:
                 session_id, ranked_slot.lane_id, self.started_wall, self.started_mono
             )
             ranked_entry.session_ends_at = fill_clock.deadline
+
+        def record_skip(tick, reason, review=None):
+            if fill_clock is not None:
+                from src.ops.independent_shadow_clock_v1 import record_skip_v1
+
+                record_skip_v1(self.writer, fill_clock, tick, reason, review)
+
         last_tick: ObservationMarketTickV1 | None = None
         last_market_event = None
         ranked_event_prices = set()
@@ -1294,6 +1306,12 @@ class WallclockSessionRuntimeV1:
                 if heartbeat.due(mono_ts=now_mono):
                     heartbeat.beat(mono_ts=now_mono, wall_ts=now_wall)
                     self.writer.append_event("heartbeat.jsonl", heartbeat.events[-1])
+
+                if interrupted is None and recovery_deadline is None:
+                    delay = capture_delay(fill_clock, self.clock_wall()) if fill_clock else 0
+                    if delay:
+                        self.sleep(delay)
+                        continue
 
                 try:
                     if self.venue_mapping is None:
@@ -1692,6 +1710,7 @@ class WallclockSessionRuntimeV1:
                                     "event_ts_unix": recovery_anchor,
                                 },
                             )
+                            record_skip(tick, "GAP_RECOVERY_ANCHOR")
                             pace(poll_started)
                             continue
                     if recovery_anchor is not None:
@@ -1702,16 +1721,19 @@ class WallclockSessionRuntimeV1:
                             self._transition(WallclockSessionState.TIMED_OUT)
                             break
                         if tick.event_ts_unix <= recovery_anchor or not fresh_mark:
+                            record_skip(tick, "RECOVERY_MARK_PENDING")
                             pace(poll_started)
                             continue
                     if ranked_slot is not None:
                         if last_market_event is not None and tick.event_ts_unix < last_market_event:
+                            record_skip(tick, "OLDER_MARK")
                             pace(poll_started)
                             continue
                         last_market_event = tick.event_ts_unix
                     if swap_market is not None and swap_market.decision_blocker:
                         # The mark is already visible and archived. This poll supplies no
                         # admitted funding input to the strategy or the virtual portfolio.
+                        record_skip(tick, swap_market.decision_blocker)
                         pace(poll_started)
                         continue
                     if ranked_slot is not None:
@@ -1722,6 +1744,7 @@ class WallclockSessionRuntimeV1:
                             or tick.event_ts_unix == last_tick.event_ts_unix
                             and price in ranked_event_prices
                         ):
+                            record_skip(tick, "REPEATED_MARK")
                             pace(poll_started)
                             continue
                     ticks = [tick]  # latest tick only for MD policy / bridge cycle
@@ -1753,6 +1776,7 @@ class WallclockSessionRuntimeV1:
                             self.post_reconnect_continuation_count += 1
                         if interrupted is not None:
                             if not fresh_mark:
+                                record_skip(tick, "INTERRUPTION_MARK_PENDING")
                                 pace(poll_started)
                                 continue
                             resumed = self.clock_mono()
@@ -1970,6 +1994,14 @@ class WallclockSessionRuntimeV1:
                                     if ranked_slot is not None and ranked_slot.lane_id == "LANE_4"
                                     else cycle,
                                 )
+                        if outcome_bridge.bridge_cycle is None:
+                            record_skip(
+                                tick,
+                                "DEFERRED_CARD"
+                                if "deferred_card" in outcome_bridge.labels
+                                else "NO_BRIDGE_CYCLE",
+                                outcome_bridge.labels.get("deferred_card"),
+                            )
                         outcome_ok = outcome_bridge.ok
                         md_blockers = outcome_bridge.md_blockers
                     else:

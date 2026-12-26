@@ -167,7 +167,7 @@ Nach einem Prozessabbruch auf demselben laufenden Rechner prüft der Schreiber d
 
 [Eigenständige Kette und Offline-Prüfung](shadow/slot-4/v1/Slot-4-Referenz.md) für das in der Sitzung vorbereitete Ranking-Instrument.
 
-### Eigenständiges Paper-Modell für Slot 2 und 5
+## Paper · Einzelmodell für Slot 2 und 5
 
 Für eine einzelne vorbereitete Paper-Sitzung kann der jeweilige Starter beim Start die Umgebungsvariable `PT_INDEPENDENT_PAPER_MODEL_SESSION` mit dem exakten Sitzungsnamen erhalten. Die Freigabe gilt nur für diesen Aufruf mit dem unveränderten Paper-Profil. Beide Slots verwenden getrennte Konten und Modellverzeichnisse. Eine gemeinsame Terminsteuerung ist dafür nicht erforderlich. Der Modus gilt weder für die geplanten Sitzungen noch für Testnet oder Live.
 
@@ -175,14 +175,39 @@ Das Modell misst die gerichtete Rendite gegenüber Warten in nicht überlappende
 
 Die virtuelle Ausführung setzt weiterhin die normale Richtungsentscheidung, die Prüfung von Kosten, Kapital, Liquidität, Risiko und die Übereinstimmung von Vorschau und Buchung voraus. Es gibt keine garantierte Ausführung. Die Fenster stammen aus derselben Sitzung und sind keine unabhängigen Handelsversuche. Ein positiver Schätzwert belegt weder die Modellgüte noch einen Gewinn. Der Ablauf erzeugt keine Handelsfreigabe.
 
-### Getrennte Messzeit für die Einzelstarts von Slot 1, 3 und 4
+Die Prüfung unterscheidet zwischen der Mindestmenge und der vorläufigen Höchstmenge. Übersteigt der Orderbuchwert der Höchstmenge das Budget, prüft das Modell kleinere Mengen in gültigen Losgrößen. Die Einzelprüfung umfasst die Liquidität und die Kosten. Ohne zulässige Menge bleibt das virtuelle Konto unverändert. Die eigentliche Größenentscheidung und alle Freigaben gelten weiter.
 
-Jeder Starter braucht eine eigene gültige Auswahl, Sitzung, Freigabe und Belegablage. Ein Start wartet auf keine andere Sitzung. Die Suche endet spätestens nach 3.600 Sekunden. Erst die erste bestätigte Buchung eröffnet das Messfenster von 7.200 Sekunden. Ein Signal, ein Plan oder eine abgesendete Order genügt nicht. Weitere Buchungen verschieben das Ende nicht. Ohne Einstieg entsteht keine zweistündige Handelsmessung. Eine offene oder unklare Demoorder bleibt dem bestehenden Abgleich und Abschluss unterstellt.
+Bricht eine Modellvorschau vor der Buchung ab, prüft der jeweilige Prozess unter den lokalen Sperren den genauen Versuch, den letzten bestätigten Zustand und die Buchungsbelege. Nur bei eindeutig leerem Konto ohne Einstiegsentscheidung, Plan oder Buchung kann er denselben bestätigten Zustand wiederherstellen und mit der nächsten Beobachtung fortfahren. Der Nachweis liegt im Sitzungsordner unter `independent-recovery`. Ein fremder oder unklarer Zustand bleibt gesperrt. Die Wiederaufnahme bezieht sich auf einen abgefangenen Bewertungsfehler im laufenden Prozess.
+
+Im ersten Funding-Beleg bleibt `observed_unix` der Erfassungszeitpunkt. `review_observed_unix` hält die spätere erneute Prüfung fest. Die gespeicherte Entscheidung behält ihre eigene Uhrzeit.
+
+### Paper · Einstieg und Messzeit
+
+Der [Slot-2-Starter](../../../scripts/ops/slot2_paper_v1.py) prüft den Zeitpunkt der ersten Funding-Erfassung getrennt vom Zeitpunkt der erneuten Prüfung. Der [Slot-5-Starter](../../../scripts/ops/slot5_paper_v1.py) erhält eine eigene Rangliste. Bei der unabhängigen Vorauswahl prüft die [Paper-5-Auswahl](../../../scripts/ops/independent_test_selection_v1.py) die Richtung der jüngsten fünf abgeschlossenen Minuten gegen die vorherigen drei getrennten Fünfminutenfenster. Sie berücksichtigt die Geld-Brief-Spanne und den Paper-Gebührensatz auf beiden Seiten. Die aktuelle Karte prüft die ausführbare Menge und die Kosten erneut. Das Ergebnis der Vorauswahl steht in `paper-cost-check.json`.
+
+Für die jeweilige Paper-Modellsitzung bindet der Einzelstarter `PT_INDEPENDENT_PAPER_CLOCK_SESSION` genau an diese Sitzung. Die Auswahl muss bis zum spätesten Ende gelten. [Die Uhr](../../../src/ops/independent_paper_clock_v1.py) begrenzt die Suche auf 3.600 Sekunden. Erst die bestätigte Erstbuchung eröffnet die 7.200 Sekunden ab dem Zeitstempel des simulierten Fills. Der [Treiber](../../../scripts/ops/run_zkp_lane1_paper_v1.py) prüft Entscheidung, Plan und Buchung beim Wiederlesen. Ein Wechsel setzt die Uhr nicht zurück. Ohne Erstbuchung entsteht keine Messzeit. Ohne die Sitzungsoption gilt weiterhin das bisherige Zeitfenster. Die Abschlussprüfung ersetzt keine Prüfung der Datenabdeckung.
+
+## Testnet · Einzelstart von Slot 3
+
+Slot 3 darf nur mit dem eigenen Startauftrag `START_SLOT3_DEMO_SINGLE_SIGNAL_FROM_FILL` im eigenständigen, gerankten OKX-Testnet die erste Richtung ohne zweite Bestätigung und ohne zeitliche Zurückstellung durch die Karteikarte verwenden. Marktquellen, Menge, Deckung, Buch, Frische, Bestandsabgleich, Ausstieg und spätere Wechsel bleiben verbindlich. Der Test misst die Ausführung unter einer anderen Einstiegsregel. Er belegt keine Güte der normalen Einstiegsregel.
+
+Der [Demo-Host](../../../src/ops/btc_demo_runtime_v1.py) prüft den ursprünglichen Auftrag und den Demobestand. Eine offene oder unklare Demoorder bleibt dem bestehenden Abgleich und Abschluss unterstellt. Auf eine Übermittlung folgt der Abgleich mit der Demo-Börse. Erst der bestätigte Demo-Fill belegt die Ausführung. Am Ende unterscheidet der Host einen bestätigten Abschluss von einer Sitzung ohne Einstieg. Die [Testnet-Diagnose](../runbooks/SLOT3_TESTNET_DIAGNOSTICS_V1.md) liest die ursprünglichen Belege getrennt. Das Zeitfenster dieser Einzelvariante umfasst höchstens 3.600 Sekunden Suche und 7.200 Sekunden ab bestätigtem Einstieg.
+
+## Shadow · Einzelstarts von Slot 1 und 4
+
+Jeder Starter braucht eine eigene gültige Auswahl, Sitzung, Freigabe und Belegablage. Ein Start wartet auf keine andere Sitzung. Die Suche endet spätestens nach 3.600 Sekunden. Erst die erste bestätigte Buchung eröffnet das Messfenster von 7.200 Sekunden. Ein Signal oder ein Buchungsplan genügt nicht. Weitere Buchungen verschieben das Ende nicht. Ohne Einstieg entsteht keine zweistündige Handelsmessung.
 
 * Slot 1 verwendet die eigenständige Shadow-Auswahl und das eigene virtuelle Konto. Für die Messung muss `PT_INDEPENDENT_SHADOW_MODEL_SESSION` beim Vorbereiten und Ausführen exakt der Sitzung entsprechen. Die Ausgabe und der Verbrauch der Freigabe prüfen die Obergrenze von 10.800 Sekunden.
-* Slot 2 bleibt beim eigenen Paper-Modell, der Richtungsbestätigung, Karteikarte und der bisherigen Laufzeit.
-* Slot 3 darf nur mit dem eigenen Startauftrag `START_SLOT3_DEMO_SINGLE_SIGNAL_FROM_FILL` im eigenständigen, gerankten OKX-Testnet die erste Richtung ohne zweite Bestätigung und ohne zeitliche Zurückstellung durch die Karteikarte verwenden. Marktquellen, Menge, Deckung, Buch, Frische, Bestandsabgleich, Ausstieg und spätere Wechsel bleiben verbindlich. Der Test misst die Ausführung unter einer anderen Einstiegsregel. Er belegt keine Güte der normalen Einstiegsregel.
 * Slot 4 verwendet seinen eigenen vorbereiteten Shadow-Vertrag, sein eigenes Konto und die exakte Sitzungsbindung wie Slot 1. Für diesen Modus gilt die Laufzeitobergrenze von 10.800 Sekunden ohne Nachfolgestart.
-* Slot 5 bleibt beim separaten Paper-Modell mit eigener Instrumentbindung und denselben bisherigen Einstiegsbedingungen wie Slot 2.
 
 Bei Slot 1 und 4 stammen die Schätzwerte aus getrennten Fünfminutenfenstern wie beim Paper-Modell. Die Simulation verlangt volle Deckung einschließlich Stressbewegung und Kosten. Das ist keine Aussage über eine Marginstufe der Börse. Zwei unterschiedliche Beobachtungen derselben Richtung, eine gültige Karteikarte und die reguläre Freigabe zum virtuellen Einstieg bleiben erforderlich. Die Shadow-Belege enthalten die erste Buchung und den Messstatus. Ein Lauf ohne Ausführung liefert keinen Gewinnnachweis. Die Optionen starten keinen Dienst und erteilen keine Live-Freigabe.
+
+### Historischer Start und Kostenprüfung für die unabhängigen Shadow-Sitzungen
+
+Vor der ersten Cap23-Veröffentlichung ruft die Einzelvorbereitung für Slot 1 oder 4 `publish_membership` aus [der Kostenprüfung](../../../scripts/ops/independent_shadow_selection_v1.py) mit dem geprüften Cap22-Snapshot und dessen öffentlicher Marktaufnahme auf. Sie überspringt belegte Kontrakte und berücksichtigt die Vorschläge für wartende Slots. Die Reihenfolge der zugelassenen Kandidaten bleibt erhalten. Der Betrag der mittleren gerichteten Rendite über drei abgeschlossene Fünfminutenfenster muss nach geschätzten Gebühren und dem größeren Wert aus Geld-Brief-Spanne und beidseitiger Mindestslippage die bestehende Nettoanforderung erfüllen. Der Beleg liegt in `shadow-cost-check.json`. Ohne geeigneten Kandidaten endet diese Vorbereitung. Die spätere Größenprüfung verwendet das aktuelle Orderbuch.
+
+Im [Einzelmodell](../../../scripts/ops/independent_shadow_history_v1.py) bilden fünf abgeschlossene Minutenintervalle plus der aktuelle Markpreis den Preisverlauf für die Richtungsbestätigung. Die letzte Markbewegung bestimmt weiterhin die Seite. Für das Startmodell werden ausschließlich ältere, abgeschlossene Minutenkerzen derselben Karte verwendet. Die gemeinsame Kenntniszeit ist die erste Prüfung dieser Karte. Erst ein neuerer Markpreis und ein neueres Buch erlauben die Verwendung. Nach drei eigenen Messfenstern übernimmt das Sitzungsmodell mit seiner eigenen Zeitgrenze. Ein alter Prognosewert darf eine noch nicht erreichte Zeitgrenze nicht überbrücken.
+
+Zurückgestellte Karten und übersprungene Marktereignisse erhalten pro Marktsequenz einen eigenen Beleg im Sitzungsordner. Die Datei enthält Stufe, Grund, Ereigniszeit und vorhandene Kartenreferenzen. Sie zählt weder als Entscheidung noch als Buchung.
+
+Bei Slot 1 muss die Richtung der jüngsten fünf abgeschlossenen Minuten zur vorherigen Schätzung passen. Vor der ersten Buchung wird ein neuer Abruf unmittelbar am Minutenwechsel kurz zurückgestellt. Der Prozess prüft währenddessen Stoppsignal, Sperre, Frist und Herzschlag. Auf die nächste Aufnahme werden alle Frische- und Finalitätsprüfungen angewendet. Die Vorprüfung liefert keine Richtungsbestätigung für die Buchung.

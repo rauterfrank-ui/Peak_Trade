@@ -329,6 +329,38 @@ def read_completion(slot, root, cfg, revision, profile_digest, dispatch_at):
             in ("WINDOW_ENDED_OCCUPIED", "WINDOW_ENDED_BEFORE_FIRST_FILL", "BLOCKED"),
             "PAPER_CLOSEOUT_MISMATCH",
         )
+        from src.ops import independent_paper_clock_v1 as booking
+
+        if booking.KEY in window or booking.KEY in close:
+            from scripts.ops.run_zkp_lane1_paper_v1 import _booking_end
+            from hashlib import sha256
+
+            def optional(name):
+                path = root / name
+                if not os.path.lexists(path):
+                    return None
+                booking.check(path.resolve(strict=True) == path and path.stat().st_nlink == 1)
+                return json.loads(path.read_bytes())
+
+            start = optional("measurement-start.json")
+            end = optional("measurement-end.json")
+            if end is not None:
+                booking.check(
+                    end["start"]
+                    == sha256((root / "measurement-start.json").read_bytes()).hexdigest()
+                )
+            booking.check(window[booking.KEY] == close[booking.KEY])
+            hard = booking.check_end(
+                window,
+                root.name,
+                revision,
+                cfg["lane"],
+                close,
+                start,
+                end,
+                optional("opening-fill.json"),
+            )
+            booking.check(_booking_end(root, revision, cfg["lane"], window) == hard <= time.time())
         return close["status"]
     from src.ops.integrated_paper_shadow_observation_wallclock_session_execution_v1.bundle_verifier_v1 import (
         verify_wallclock_evidence_bundle_v1,

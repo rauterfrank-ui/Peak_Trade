@@ -148,7 +148,21 @@ def forecast(model, session, card, review, *, limit, now, valid_until):
         "INSTRUMENT",
     )
     capacity = review["sides"][side]
-    check(capacity["capacity_admitted"] and type(limit) is D and limit.is_finite(), "CAPACITY")
+    check(type(limit) is D and limit.is_finite(), "CAPACITY")
+    reduced = not capacity["capacity_admitted"]
+    if reduced:
+        # A rejected upper bound is not an admission for any smaller lot.
+        # compare_entry_card_v1 must independently verify this exact quantity.
+        from src.ops.opening_funding_ws_v1 import independent_session
+
+        check(
+            independent_session(session)
+            and review.get("lane_id") in ("LANE_2", "LANE_5")
+            and capacity.get("eligible") is True
+            and capacity.get("capacity_reasons") == ["CARD_ORDER_NOTIONAL_EXCEEDS_AVAILABLE_BUDGET"]
+            and limit < D(capacity["capacity_contracts"]),
+            "CAPACITY",
+        )
     qty = min(limit, D(capacity["capacity_contracts"]))
     check(qty >= D(capacity["minimum_contracts"]), "QUANTITY")
     card_result = compare_entry_card_v1(
@@ -156,6 +170,7 @@ def forecast(model, session, card, review, *, limit, now, valid_until):
     )
     report = card_result["body"]
     x = report["inputs"]
+    check(not reduced or x["mode"] == "PAPER", "CAPACITY")
     check(all(review.get(k) == v for k, v in report["review"].items()), "REVIEW")
     check(
         x["mode"] in ("PAPER", "RANKED_SHADOW")
