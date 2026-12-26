@@ -1,4 +1,4 @@
-"""One independently signed timer for Paper development session two or three.
+"""One independently signed timer per Paper development follow-up.
 
 Planning and paused handover receipts cannot register a timer. Only the exact
 schedule (including both N5 publications) may be countersigned. No enqueue,
@@ -46,7 +46,16 @@ def _build(
 ):
     require(type(endorsement) is dict, "HANDOVER_SIGNATURES")
     require(
-        type(review) is dict and type(review.get("refs")) is list and len(review["refs"]) in (1, 2),
+        type(review) is dict
+        and type(review.get("refs")) is list
+        and (
+            len(review["refs"]) in (1, 2)
+            or (
+                len(review["refs"]) in (3, 4)
+                and len(checked(preview / "preview.json", pin)["trust"]["calendar"]["development"])
+                == 5
+            )
+        ),
         "FOLLOWUP_PHASE",
     )
     sources = progression._sources(sources)
@@ -66,6 +75,13 @@ def _build(
         registered=registered,
     )
     trust = progression._preview(preview, pin, anchors, len(review["refs"]))
+    extra = {}
+    if len(review["refs"]) >= 3:
+        from .walkforward import schedule
+
+        extra["pairs"] = schedule(trust, pin, review, observations)
+        for label, pair in extra["pairs"].items():
+            revoked.append(Path(observations[label]["archive"]) / "forecasts" / (pair + ".revoked"))
     return dict(
         trust=trust,
         directory=str(directory),
@@ -74,6 +90,7 @@ def _build(
             preview=pin, accepted=body["accepted"], guard=body["guard"], authority="NONE"
         ),
         continuation=dict(
+            **extra,
             review=review,
             issued=issued,
             endorsement=endorsement,
@@ -125,7 +142,16 @@ def verify_record(record):
     follow = record["continuation"]
     index = len(follow["review"]["refs"])
     require(
-        index in (1, 2)
+        (
+            (index in (1, 2) and "pairs" not in follow)
+            or (
+                index in (3, 4)
+                and len(trust["calendar"]["development"]) == 5
+                and type(follow.get("pairs")) is dict
+                and set(follow["pairs"]) == {"2", "5"}
+                and all(study.is_digest_v1(k) for k in follow["pairs"].values())
+            )
+        )
         and trust["batch"]["key"] == trust["calendar"]["development"][index]
         and trust["batch"]["slots"] == [1, 2, 4, 5]
         and set(follow["slots"]) == {"2", "5"},
@@ -192,6 +218,16 @@ def current(record):
             require(
                 handover.calendar.close(series, previous["batch"]) == report["inventory"], "HISTORY"
             )
+    if "pairs" in follow:
+        from .walkforward import schedule
+
+        require(
+            schedule(
+                trust, record["preflight"]["preview"], follow["review"], follow["observations"]
+            )
+            == follow["pairs"],
+            "FORECAST_CHANGED",
+        )
     sources = progression._sources({k: Path(v) for k, v in follow["sources"].items()})
     selection = progression._selections(trust, follow, sources)
     require(digest(selection) == digest(follow["slots"]), "SELECTION_CHANGED")

@@ -144,6 +144,13 @@ class Capture:
             and market.observed_unix > self.stream.last,
             "EVENT",
         )
+        extra = {}
+        if "observation_pair" in self.release.order and not self.stream.samples:
+            from .walkforward import consume
+
+            require(self.model is None and session is not None, "OBSERVATION_ONLY")
+            extra["predictions"] = consume(self.root, self.plan, self.release, sample, session)
+            self.check()
         self.pending = retain(
             self.stream.directory / f"{self.stream.count}.input",
             dict(
@@ -151,6 +158,7 @@ class Capture:
                 market={k: v for k, v in sample.evidence().items() if k != "booked"},
                 bodies=study._raw(sample, "PUBLIC"),
                 model=self.model_digest,
+                **extra,
             ),
         )
         return sample
