@@ -2146,6 +2146,46 @@ SLOT3_DEMO_NOMINATION_DELTAS = {
 }
 
 
+SLOT3_BTC_TRIAL_DELTAS = {
+    "src/ops/btc_demo_bounded_host_v1.py": (
+        "a6c6315c6670f810f815bb3cf042947a5905d4c2e0af2b4a9c005dff941b1f1c",
+        "692eec3910b8e983c6c7301e9925fda2c6a2e066f731ec9977935226a9a5b04c",
+    ),
+    "src/ops/btc_demo_runtime_v1.py": (
+        "45e41a1a7deec0f00b29e153721ae073c0bb62019d08fb2c4ebf580045772d68",
+        "9343fc4e5d974313a4f0363dcf3b37d80684319fcb807250c43efc1298c59706",
+    ),
+    "src/ops/feature_regime_pipeline_v1.py": (
+        "a5707367af51e6dd67e321acead2ab2d3968a737e3f5e1ca7e6ac5ae28eb109a",
+        "898cb72c0db50abd3dc8cfe250d01d666d8ab18cf9325f0989309d7acf245cc1",
+    ),
+    "src/ops/first_entry_mark_clock_v2.py": (
+        "a7dcf3f602e01eff7ad9b6363276d7704266174bc598c38faae5ca6889ab6704",
+        "6ebcb8521260a79cc7391a7d21e350bcd42cc570d8a9ea71fe7a71c70fe43b7f",
+    ),
+    "src/ops/full_core_live_path_composition_root_v1/current_productive_master_v2_runtime_cycle_v1.py": (
+        "d29eb6bf97cba861b16c55814e26f8bd5158fa2b5c87607d1dd4a1e2a0ef243a",
+        "0a88e78e83dc456cadb832e90d3bc22a7e2639261055bcebe265a0a88fc676a4",
+    ),
+    "src/ops/slot3_btc_trial_v1.py": (
+        None,
+        "9251cff0d71ff3a5c75a56db8ca009bbcbe681f705b334d665d627d226a6a51e",
+    ),
+    "src/ops/slot3_testnet_diagnostics_v1/report.py": (
+        "da2ca8882de806532bb4a6e3e8a5d264c53df4d82e0491bff057d3e4cbdbbe27",
+        "8a4589c1fc8c26affad1fd1c863e2effe141388a97330749f7e2b56f49c83236",
+    ),
+    "tests/ops/test_independent_funding_ws_v1.py": (
+        "f6ccf51fd9f5ec5be8a95fe4373989481d288341b8859fee0cd5b6c65776a16d",
+        "ea58e848694f6c6bd4b5c55bf9b0c3e3fcf897e9542b6e1c2a7caa415ae36031",
+    ),
+    "tests/ops/test_slot3_btc_trial_v1.py": (
+        None,
+        "c98552fc91c2ed916b13e6303a07b2bca5552ffb18b877e2668180367bc6c0d8",
+    ),
+}
+
+
 def _nonlive_path_isolation_successor(root, parent, *, full_inventory=False):
     # A single successor file requires the whole exact bundle below. The new
     # stream supersedes the port notice, whose test already moved on with the
@@ -2397,6 +2437,14 @@ def _nonlive_path_isolation_successor(root, parent, *, full_inventory=False):
             for path, (before, _) in SLOT3_DEMO_NOMINATION_DELTAS.items():
                 parent.setdefault(path, before)
         parent = _exact_double_play_successor(parent, SLOT3_DEMO_NOMINATION_DELTAS)
+    if any(
+        (root / path).is_file() and hashlib.sha256((root / path).read_bytes()).hexdigest() == after
+        for path, (_, after) in SLOT3_BTC_TRIAL_DELTAS.items()
+    ):
+        if full_inventory:
+            for path, (before, _) in SLOT3_BTC_TRIAL_DELTAS.items():
+                parent.setdefault(path, before)
+        parent = _exact_double_play_successor(parent, SLOT3_BTC_TRIAL_DELTAS)
     return parent
 
 

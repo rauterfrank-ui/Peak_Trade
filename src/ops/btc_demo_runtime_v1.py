@@ -103,6 +103,30 @@ from src.ops.portfolio_capital_reservation_budget_v1.test_phase_limits_v1 import
 from src.ops.single_selected_future_runtime_binding_v1.models_v1 import BoundInstrumentV1
 
 
+def _entry_funding_fresh(push, now):
+    from src.ops.full_core_live_path_composition_root_v1.constants_v1 import (
+        NUMERIC_EQUITY_TTL_SECONDS,
+    )
+
+    # Leave one second for card assembly. The card still enforces the actual TTL.
+    return 0 <= now - push.received < NUMERIC_EQUITY_TTL_SECONDS - 1
+
+
+def _align_entry_histories(rows, queries, read):
+    """Retry only the lagging original inside this acquisition. Never edit candles."""
+    mark = int(rows["mark"].payload["data"][0]["ts"])
+    expected = mark // 60000 * 60000 - 60000
+    ends = {}
+    for key in ("candles", "g17"):
+        ends[key] = max(
+            (int(row[0]) for row in rows[key].payload["data"] if row and row[-1] == "1"),
+            default=None,
+        )
+    if set(ends.values()) == {expected, expected - 60000}:
+        lagging = min(ends, key=ends.get)
+        _, rows[lagging] = read((lagging, queries[lagging]))
+
+
 def _demo_ticker_fields_v1(payload, *, native_id):
     bid, ask, volume, index = extract_ticker_fields_v1(payload, native_id=native_id)
     if volume is None:
@@ -291,6 +315,9 @@ class BtcDemoRuntimeV1:
         if not recover:
             operator_start.validate_v1(config=self.config, now_unix=self.clock())
             self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+            from src.ops.slot3_btc_trial_v1 import claim
+
+            claim(self.root, operator_start)
             lane = self.root / "testnet-state/LANE_3"
             lane.mkdir(mode=0o700, parents=True, exist_ok=True)
             immutable_json_v1(
@@ -335,9 +362,10 @@ class BtcDemoRuntimeV1:
         else:
             now = datetime.fromtimestamp(self.clock(), timezone.utc).isoformat()
             from src.ops.btc_demo_session_control_v1 import ENTRY_PROBE_ACTION
+            from src.ops.slot3_btc_trial_v1 import ACTION
 
             registration = BoundedDemoSessionRegistrationV1(
-                single_signal_probe=operator_start.action == ENTRY_PROBE_ACTION,
+                single_signal_probe=operator_start.action in (ENTRY_PROBE_ACTION, ACTION),
                 native_id=self.bound.venue_native_id,
                 session_id=self.config["session_id"],
                 account_identity=self.config["account_identity"],
@@ -453,8 +481,10 @@ class BtcDemoRuntimeV1:
                 self._funding_feed.start()
                 self._funding_feed.ready.wait(3)
             pushed = self._funding_feed.take(identity, acquisition)
+            if pushed and retain_card_sources and not _entry_funding_fresh(pushed[0], self.clock()):
+                pushed = None
             if pushed:
-                queries.pop("funding")
+                funding_query = queries.pop("funding")
 
         def read(item):
             name, (path, query) = item
@@ -480,6 +510,11 @@ class BtcDemoRuntimeV1:
 
         with ThreadPoolExecutor(max_workers=7, thread_name_prefix="btc-demo-market") as worker:
             rows = dict(worker.map(read, queries.items()))
+        if retain_card_sources:
+            _align_entry_histories(rows, queries, read)
+            if pushed and not _entry_funding_fresh(pushed[0], self.clock()):
+                _, rows["funding"] = read(("funding", funding_query))
+                pushed = None
         now = self.clock()
         if pushed:
             rows["funding"], originals["funding"] = pushed

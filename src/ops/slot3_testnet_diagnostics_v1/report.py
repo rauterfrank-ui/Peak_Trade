@@ -156,6 +156,8 @@ def collect(root: Path, revision: str):
             <= end + CLOSE_CONFIRMATION_TIMEOUT_SECONDS,
             "CLOSE_CLOCK",
         )
+    from src.ops.slot3_btc_trial_v1 import PROFILE, is_trial
+
     return dict(
         branch=BRANCH,
         version=VERSION,
@@ -173,7 +175,7 @@ def collect(root: Path, revision: str):
         duration_seconds=s.reg.duration_seconds,
         **(
             dict(
-                entry_policy="SINGLE_SIGNAL_TESTNET",
+                entry_policy=PROFILE if is_trial(s.reg.session_id) else "SINGLE_SIGNAL_TESTNET",
                 measurement_started_at_utc=s.reg.first_booking_utc,
                 first_booking_source=s.reg.first_booking_source,
             )

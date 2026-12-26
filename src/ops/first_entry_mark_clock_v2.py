@@ -204,7 +204,10 @@ def run_first_entry_mark_cycle_v2(
             raise ValueError("FIRST_ENTRY_BTC_DEMO_DECISION_LEDGER_SCOPE")
         capture_scope = session_ddo_writer_scope_v1(
             DdoCaptureBindingV0(
-                enabled=True, ledger_path=ledger_path, precise_host_decision_time=True
+                enabled=True,
+                ledger_path=ledger_path,
+                precise_host_decision_time=True,
+                reuse_validated_append_index=True,
             )
         )
     lane_root.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -389,6 +392,7 @@ def run_first_entry_mark_cycle_v2(
         cycle = run_current_productive_master_v2_runtime_cycle_v1(
             simulated_entry_sizing=True,
             slot3_demo_card_entry=probe,
+            slot3_probe_context=(review_testnet_card, budget_binding) if probe else None,
             paper_card_entry=review_paper_card is not None or paper_card_prechecked,
             bound_instrument=bound,
             cycle_id=lane_cycle_id,

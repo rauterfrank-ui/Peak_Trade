@@ -657,6 +657,7 @@ def run_current_productive_master_v2_runtime_cycle_v1(
     occupied_scope_mark: bool = False,
     simulated_entry_sizing: bool = False,
     slot3_demo_card_entry: bool = False,
+    slot3_probe_context: tuple | None = None,
     paper_card_entry: bool = False,
 ) -> CurrentProductiveMasterV2CycleResultV1:
     # Candidate admission only. Never turn an occupied-position cycle into a
@@ -830,7 +831,29 @@ def run_current_productive_master_v2_runtime_cycle_v1(
             provenance="MASTER_V2_PRICE_PATH_INSUFFICIENT",
             cursor_restore_status=restore.disposition.value,
         )
-    features = compute_feature_regime_from_mid_prices_v1(closes)
+    from src.ops import slot3_btc_trial_v1 as trial
+
+    trial_session = trial.trial_bound(bound_instrument)
+    trial_entry = trial_session and checking_new_candidate
+    if trial_entry:
+        if not (
+            slot3_demo_card_entry
+            and simulated_entry_sizing
+            and not paper_card_entry
+            and not occupied_scope_mark
+        ):
+            raise ValueError("SLOT3_BTC_TRIAL_FLAT_DEMO_ONLY")
+        features = compute_feature_regime_from_mid_prices_v1(
+            closes,
+            _btc_trial=(
+                bound_instrument,
+                cycle_id,
+                ddo_durable_evidence_ledger_path,
+                slot3_probe_context,
+            ),
+        )
+    else:
+        features = compute_feature_regime_from_mid_prices_v1(closes)
     warmup_status = (
         WarmupStatus.WARMUP_COMPLETE if features.warmup_complete else WarmupStatus.WARMUP_REQUIRED
     )
@@ -1186,6 +1209,10 @@ def run_current_productive_master_v2_runtime_cycle_v1(
                 policies.entry_exit, policy_version=SLOT3_DEMO_FLAT_ENTRY_POLICY_VERSION
             ),
         )
+        if trial_entry:
+            policies = replace(policies, directional=trial.direction(policies.directional))
+            input_material["btc_demo_trial"] = (trial.PROFILE, trial.SCALE)
+            policy_versions["slot3_entry_profile"] = trial.PROFILE
         policy_versions["entry_exit"] = policies.entry_exit.policy_version
         input_material["entry_exit_policy"] = policies.entry_exit.policy_version
         input_material["demo_directional_confirmation_epochs"] = (
@@ -1409,7 +1436,11 @@ def run_current_productive_master_v2_runtime_cycle_v1(
             features=features,
             confirmation_binding=cap61_binding,
         )
-        if ddo_summary is not None and ddo_summary.get("ok") is True:
+        if trial_session:
+            ddo_export_handoff = dict(
+                ok=False, status="TECHNICAL_DEMO_ONLY", pending_outcome_created=False
+            )
+        elif ddo_summary is not None and ddo_summary.get("ok") is True:
             export_result = run_productive_ddo_capture_to_offline_export_handoff_v1(
                 ProductiveDdoCaptureToOfflineExportHandoffRequestV1(
                     ddo_capture_binding=ddo_binding,
