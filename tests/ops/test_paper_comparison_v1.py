@@ -35,10 +35,10 @@ def scenario(tmp_path, monkeypatch, lane, near=False, direction=1, phase="compar
     return output, note, profile, tape, anchors, keys
 
 
-def ranked_entry(tmp_path, monkeypatch, lane, near, direction, phase, **options):
+def ranked_entry(tmp_path, monkeypatch, lane, near, direction, phase, *, index=0, **options):
     revision = ranked.slot2_paper_v1.inspect_code_provenance_v1(ranked.paper.REPO).git_sha
-    name = calendar.calendar(revision, **schedule())[str(lane)][phase][0]
-    key = schedule()[phase][0]
+    name = calendar.calendar(revision, **schedule())[str(lane)][phase][index]
+    key = schedule()[phase][index]
     with monkeypatch.context() as patch:
         patch.setattr(a.manual, "BASE", tmp_path)
         patch.setattr(a.scope, "check_run", lambda *_: dict(batch=dict(key=key)))

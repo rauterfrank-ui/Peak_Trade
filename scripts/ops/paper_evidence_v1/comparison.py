@@ -195,6 +195,10 @@ def validate_entry(plan, after, latest, note, profile, samples):
         and samples[-1].booked < min(end, samples[0].market.observed_unix + 7200),
         "WINDOW",
     )
+    _validate_ranked(plan, name, profile, samples)
+
+
+def _validate_ranked(plan, name, profile, samples):
     require(
         profile["session_id"] == name
         and profile["lane"] == samples[0].market.slot.lane_id
@@ -237,6 +241,13 @@ def _replay(output, note, profile, samples, anchors, signatures, evidence_signat
     validate_entry(plan, after, latest, note, profile, samples)
     revoked.append(output / (digest(note) + ".revoked"))
     archive._check_stopped(revoked)
+    decision, arms, _ = _simulate(plan, note, profile, samples, inputs, before, after, revoked)
+    return decision, plan, revoked, arms["wait"].session
+
+
+def _simulate(plan, note, profile, samples, inputs, before, after, revoked):
+    """Run the same ranked entry and expose its isolated accounts for bounded follow-through."""
+    name = note["session"]
     models = dict(before=before, after=after, wait=None)
     runs = {key: [] for key in models}
     trace = []
@@ -317,7 +328,7 @@ def _replay(output, note, profile, samples, anchors, signatures, evidence_signat
         authority="NONE",
         automatic_followup=False,
     )
-    return decision, plan, revoked, arms["wait"].session
+    return decision, arms, runs
 
 
 def followup_evidence(decision, later):
@@ -407,6 +418,10 @@ def measure(
     decision, plan, revoked, control = _replay(
         output, note, profile, samples, anchors, signatures, evidence_signatures
     )
+    return _settle(original, decision, plan, profile, samples, later, proof, revoked, control)
+
+
+def _settle(original, decision, plan, profile, samples, later, proof, revoked, control):
     case = _decision_key(decision)
     require(_decision_key(original) == case, "DECISION")
     note = decision["availability"]

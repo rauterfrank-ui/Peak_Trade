@@ -728,3 +728,68 @@ Ein einzelner Vergleich belegt weder einen Vorteil noch die dauerhafte
 Bewertung einer Beibehaltung oder Rückkehr und eine etwaige spätere
 Anwendung bleiben eigene Schritte. Kein Dienststart, keine Änderung der
 Einstiegsregeln im Betrieb, keine Testnet- oder Live-Freigabe.
+
+## Etappe 11 · Lernwirkung und Modellwahl im isolierten Paper-Test
+
+Die [Auswertung](../../../scripts/ops/solo_paper_v1/effect.py) verarbeitet
+mit `after_decisions` jeweils einen genehmigten Studienplan. Sie liest
+dessen vollständigen Vergleichs- und Replikationskalender aus dem
+Trainingsarchiv. Für jede Sitzung holt sie den zugehörigen Auftrag ein,
+bestätigt die Verfügbarkeit und übergibt die Ranglistenauswahl und den
+ersten Datenabschnitt an Etappe 10. Erst nach der bestätigten Entscheidung
+fragt sie die späteren Beobachtungen ab. Das Rollenprogramm bindet alle
+Entscheidungsbelege in Kalenderreihenfolge an den Auswertungsauftrag.
+Die Eingabequelle gibt weder eine Modelldatei noch ein Urteil vor.
+
+### Welche Entscheidung zählt
+
+Die Auswertung prüft die ursprünglichen Belege beider Paper-Slots und
+berechnet jede Entscheidung mit denselben Eingaben erneut. Die spätere
+Kursmessung bleibt eine eigene Beobachtung. Für den Kontovergleich
+verfolgt sie je Variante ausschließlich den ersten tatsächlich im
+Testkonto gebuchten Einstieg bis zum Ausstieg oder einer Störung.
+Maßgeblich sind realisiertes Ergebnis plus gebuchtes Funding abzüglich
+Gebühren sowie der maximale Rückgang des Kontowerts. Ein ungeklärter
+Funding-Wechsel, eine offene Position oder eine fehlende Messung kann
+keinen Vorteil begründen. Warten bleibt ein eigenes Konto ohne Einstieg.
+
+Vergleich und Replikation müssen jeweils die vorab festgelegte
+Verlustgrenze einhalten. In beiden Reihen muss die untere Marge nach
+Unsicherheitsabzug sowohl gegenüber der Vorgängerversion als auch
+gegenüber Warten strikt über der Mindestdifferenz liegen. Dafür
+verwendet die Auswertung die [bestehende Phasenprüfung](../../../scripts/ops/offline_paper_study_v1.py).
+Nur eine geänderte Bruttoschätzung mit zwei bestandenen Reihen ergibt
+einen Vorschlag. Das Rollenprogramm für das Mandat und das Prüfprogramm
+müssen den begrenzten Test gesondert bestätigen.
+
+| Befund | Folge im Test |
+|---|---|
+| Kein tragfähiger Vorschlag | Vorgänger wählen und beide Testsitzungen auslassen |
+| Bestätigtes Mandat | Zwei neue paarweise Tests auf zeitlich getrennten Daten vorsehen |
+| Unvollständige Messung, Blockade oder Überschreitung der Verlustgrenze | Test vorzeitig beenden und zum Vorgänger zurückkehren |
+| Beide Tests abgeschlossen | Nach der [bestehenden Regel](../../../scripts/ops/offline_paper_adoption_v1.py) nur bei bestandenem Paarvergleich die neue Version beibehalten |
+| Fehlender oder widersprüchlicher Beleg, Widerruf oder Fristablauf | Verarbeitung sperren, keine Ersatzfreigabe erzeugen |
+
+### Übergabe und Wiederaufnahme
+
+Die bestätigte Wahl bleibt zusammen mit den Messergebnissen erhalten.
+Eine weitere reservierte Sitzung lädt ausschließlich die ausgewählte
+Version aus dem Archiv und prüft die erste neue Prognose. Das Ergebnis
+bindet Modell, Schätzung und Entscheidung an die Wahl. Es hat keine
+Betriebsrechte und liefert kein Trainingsziel.
+
+`run` kann die Auswertung mit demselben Auftrag, den ursprünglichen
+Sitzungen und derselben Datenquelle innerhalb der Gültigkeitsfrist
+wiederaufnehmen. Jeder bestätigte Schritt bindet seinen Vorgänger.
+Vorhandene Schritte werden nachgerechnet. Eine Lücke vor einem späteren
+Schritt darf nicht ergänzt werden. Die Quelle muss bereits bestätigte
+Daten erneut liefern können. Eine noch unbestätigte Anfrage kann sich
+wiederholen. Der Aufrufer stellt den Neustart und die Rollenprogramme.
+
+Die [Integrationsproben](../../../tests/ops/test_solo_effect_v1.py)
+verwenden synthetische Marktfolgen und lokale Testschlüssel. Zeitlich
+getrennte Sitzungen mit gleichem Kursmuster belegen den Ablauf. Eine
+statistisch unabhängige Marktstichprobe, ein wirtschaftlicher Vorteil
+und der laufende Dienstbetrieb bleiben offen. Die Auswahl gilt für
+diese isolierte Probe. Es gibt keinen Wechsel des Betriebsmodells,
+keine Planung weiterer Dienste und keine Testnet- oder Live-Freigabe.
