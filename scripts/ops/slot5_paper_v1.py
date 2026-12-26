@@ -3,7 +3,6 @@
 import argparse
 from pathlib import Path
 
-from scripts.ops.independent_slot_selection_v1 import available_config
 from scripts.ops import prepare_ranked_paper_entry_v1 as entry
 from scripts.ops import run_zkp_lane1_paper_v1 as paper
 from src.experiments.canonical_experiment_identity_v1 import inspect_code_provenance_v1
@@ -80,7 +79,6 @@ def main(argv=None):
             **roots,
             revision=inspect_code_provenance_v1(paper.REPO).git_sha,
         )
-        cfg = available_config(cfg)
         assignment, slot = read_ranked_paper_slot_v1(cfg)
         cfg["paper_entry_admission"] = dict(
             occupancy=assignment.reference(),

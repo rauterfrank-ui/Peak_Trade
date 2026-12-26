@@ -167,6 +167,55 @@ def test_demo_conflict_before_signer(tmp_path, monkeypatch):
     signer.assert_not_called()
 
 
+def test_five_independent_processes_restart_one_at_a_time(n1_path_reservation):
+    from contextlib import ExitStack
+    import selectors
+    import subprocess
+
+    code = """
+import sys
+from pathlib import Path
+from src.ops import nonlive_write_paths_v1 as boundary
+from src.ops.independent_slot_occupancy_v1 import occupy
+boundary._account_home = lambda: Path(sys.argv[1])
+with occupy(int(sys.argv[2]), sys.argv[3]):
+    print("READY", flush=True)
+    sys.stdin.readline()
+"""
+    contracts = {n: f"TEST{n}-USDT-SWAP" for n in range(1, 6)}
+    with ExitStack() as cleanup:
+
+        def start(n):
+            args = [str(n1_path_reservation.parent), str(n), contracts[n]]
+            proc = subprocess.Popen(
+                [str(host.REPO / "scripts/pt"), "-B", "-c", code, *args],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                text=True,
+            )
+            cleanup.callback(proc.communicate, timeout=10)
+            with selectors.DefaultSelector() as ready:
+                ready.register(proc.stdout, selectors.EVENT_READ)
+                assert ready.select(15) and proc.stdout.readline().strip() == "READY"
+            return proc
+
+        workers = {n: start(n) for n in contracts}
+        assert active_contracts() == contracts
+        for n in contracts:
+            stopped = workers.pop(n)
+            stopped.stdin.write("\n")
+            stopped.stdin.flush()
+            assert stopped.wait(timeout=10) == 0
+            assert active_contracts() == {i: contracts[i] for i in workers}
+            with pytest.raises(ValueError, match="INSTRUMENT_ALREADY_RUNNING"):
+                with occupy(n, contracts[next(iter(workers))]):
+                    pytest.fail()
+            workers[n] = start(n)
+            assert all(p.poll() is None for p in workers.values())
+            assert active_contracts() == contracts
+    assert not active_contracts()
+
+
 def test_other_process_owns_contract_until_crash(n1_path_reservation):
     import subprocess
     import selectors
@@ -312,7 +361,7 @@ def test_paper_binds_replacement_before_opening_account(env, approved, monkeypat
 
     cli = two if lane == 2 else five
     monkeypatch.setattr(cli, "inspect_code_provenance_v1", lambda _: env.clean)
-    monkeypatch.setattr(selection, "time", env.clock)
+    monkeypatch.setattr(cli.entry, "time", env.clock.time)
     roots = approved.sources(env.j)
     cfg = host.selection(env.run, lane, roots)
     target = env.folder / f"paper-{lane}"
@@ -320,11 +369,17 @@ def test_paper_binds_replacement_before_opening_account(env, approved, monkeypat
     for key, path in roots.items():
         args += ["--" + key.replace("_", "-"), str(path)]
     bind = Mock(return_value=target)
-    monkeypatch.setattr(cli.entry, "bind_paper_entry", bind)
+    monkeypatch.setattr(cli.entry, "_bind_verified_paper_entry", bind)
+    # No scheduler, other process or aggregate launch required.
+    assert not active_contracts()
+    assert cli.main(args) == 0
+    assert bind.call_args.args[0]["native_instrument_id"] == cfg["native_instrument_id"]
+    bind.reset_mock()
     with occupy(1, cfg["native_instrument_id"]):
         expected = host.selection(env.run, lane, roots)
         assert cli.main(args) == 0
-        bound, assignment, slot = bind.call_args.args
+        bound, assignment, slot, admission = bind.call_args.args
+        assert admission.reference() == assignment.reference()
         assert bound["native_instrument_id"] == expected["native_instrument_id"] == slot.native_id
         assert bound["native_instrument_id"] != cfg["native_instrument_id"]
         assert bound["paper_entry_admission"]["occupancy"] == assignment.reference()

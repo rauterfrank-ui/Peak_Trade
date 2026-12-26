@@ -1979,7 +1979,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "513f4099ee6019d531fcceaa7a61afa910147b8af5d6f7f232a2d4c8a3ec99ef"
+      "sha256": "20d146878580a394fc09b15ba90e36279c779e7a637cb4d3ff1e90e799c920fd"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -3429,7 +3429,7 @@
     {
       "path": "scripts/ops/prepare_ranked_paper_entry_v1.py",
       "before_sha256": null,
-      "sha256": "24a90bcd27a63f251c212c16bd96f70dbd91ac39a58a5f1eeb64a13d37f6c0c0"
+      "sha256": "3c4ac285592d2878f22f7a783d0d67647427f17a056407f855b5a0c1868f5e40"
     },
     {
       "path": "scripts/ops/prepare_ranked_shadow_entry_v1.py",
@@ -3944,7 +3944,7 @@
     {
       "path": "scripts/ops/slot2_paper_v1.py",
       "before_sha256": null,
-      "sha256": "0126a0a6c5117a67099a04caccbf28f2214e606b197158c4313bbd91a771201c"
+      "sha256": "383f440b48e3f5db4469282f6e9e7fe44d4720167e3acfbf358096f91d23c0ad"
     },
     {
       "path": "scripts/ops/slot3_demo_kill_switch_v1.py",
@@ -3979,7 +3979,7 @@
     {
       "path": "scripts/ops/slot5_paper_v1.py",
       "before_sha256": null,
-      "sha256": "2537423edaf05a88c9f7409fb83887d02e6f416004cc1ca6d05b17dc65655072"
+      "sha256": "832b0e3477fa6cee7ea08d44341b868f267ca7d9e2f0e7756ffe16ebc572a9d9"
     },
     {
       "path": "scripts/ops/slot_economics_comparison_v1.py",
@@ -10514,7 +10514,7 @@
     {
       "path": "tests/ops/test_independent_slot_occupancy_v1.py",
       "before_sha256": null,
-      "sha256": "20f43c67316a47e405ef368e8e605b57eb99cfb0f69f53ce9f6062c420c0ce8d"
+      "sha256": "55103591feb79cd25e07a1a68b31cc44bb4fa113328a438506b87b7dda04f336"
     },
     {
       "path": "tests/ops/test_individual_slot_sources_v1.py",
