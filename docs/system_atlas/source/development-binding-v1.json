@@ -2924,7 +2924,7 @@
     {
       "path": "scripts/ops/offline_flat_paper_v1.py",
       "before_sha256": null,
-      "sha256": "3bf133a70b859f61e53a46c3a4fdad9b3e4543729f6af71372e3d4222b5c328b"
+      "sha256": "d96ca5d78ddccabc5a1bd8ef0c1efff23266f276fe8aa060ee8271dc0c54b1e2"
     },
     {
       "path": "scripts/ops/offline_learning_returns_v1.py",
@@ -2944,12 +2944,17 @@
     {
       "path": "scripts/ops/offline_paper_adoption_v1.py",
       "before_sha256": null,
-      "sha256": "7624bd4375294c81c0fc84a64cef0161262c33d384f52a0c51d5178fad2331ec"
+      "sha256": "84eb827d8fd748b95d49f71b7c598754ffb8998ee83bfbe81640ac1f2a0e3178"
     },
     {
       "path": "scripts/ops/offline_paper_cycle_v1.py",
       "before_sha256": null,
       "sha256": "223f87ffde377235e9830fec78965d6e63027d08cc51d66a391546030040a2ab"
+    },
+    {
+      "path": "scripts/ops/offline_paper_recovery_v1.py",
+      "before_sha256": null,
+      "sha256": "401d471f70637c50d9f6af42fe981d5488e08d58edfadee94577282bc0ff8ef5"
     },
     {
       "path": "scripts/ops/offline_paper_study_v1.py",
@@ -10204,7 +10209,7 @@
     {
       "path": "tests/ops/test_five_slot_recovery_i43_v1.py",
       "before_sha256": null,
-      "sha256": "1636871206cb00288349d23eaf6f3f3e8cab5cc8c5a9e85ca14e466c8f281314"
+      "sha256": "9bc06821cfb561cd9ed7fb642e3944e0ac1b4384a78d23a52d85bfa0335a96b8"
     },
     {
       "path": "tests/ops/test_five_slot_schedule_i42_v1.py",
@@ -10619,12 +10624,17 @@
     {
       "path": "tests/ops/test_offline_paper_adoption_v1.py",
       "before_sha256": null,
-      "sha256": "d4b5e7dcd3bebb83cfd46375763b9437b427052020a948b2af086104fa9c57ce"
+      "sha256": "60f6419267d6e92d4e8017d1f4ddfb459705d51c17761e8491e259e21400124d"
     },
     {
       "path": "tests/ops/test_offline_paper_cycle_v1.py",
       "before_sha256": null,
       "sha256": "c973fd35b1c96bd3587467c2737bd13d9952c5b39de441f937b35f6ea6f77e52"
+    },
+    {
+      "path": "tests/ops/test_offline_paper_recovery_v1.py",
+      "before_sha256": null,
+      "sha256": "8b8c92bab035916656b5571f084e5b6cd5d447b79e73f9fade86da3443ba10a9"
     },
     {
       "path": "tests/ops/test_offline_paper_study_v1.py",

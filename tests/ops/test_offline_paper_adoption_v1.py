@@ -116,7 +116,11 @@ def test_selected_model_is_actually_consumed(tmp_path, study, case):
             if case == "uncertain":
                 assert D(phase["stats"][k]["mean"]) > 0 > D(phase["stats"][k]["lower"])
     assert inventory(source) == original
-    assert {k: v for k, v in inventory(root).items() if k.parts[0] != "adoption.v1"} == original
+    journal = adoption.recovery.JOURNAL
+    assert (root / journal / "generation.json").is_file()
+    assert {
+        k: v for k, v in inventory(root).items() if k.parts[0] not in ("adoption.v1", journal)
+    } == original
     if case == "loss":
         state = inventory(root)
         assert adoption.read(root, key, pin, **args) == (verdict, reader)

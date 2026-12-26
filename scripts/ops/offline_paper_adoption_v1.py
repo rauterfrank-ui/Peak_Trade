@@ -5,13 +5,13 @@ status. A signed request scopes two new paired sessions and a single read-only
 decision. A separate receipt binds the completed tapes. No model is published.
 """
 
-from contextlib import nullcontext
 from decimal import Decimal as D
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from scripts.ops import offline_flat_originals_v1 as originals
 from scripts.ops import offline_flat_paper_v1 as paper
+from scripts.ops import offline_paper_recovery_v1 as recovery
 from scripts.ops import offline_paper_study_v1 as study
 from scripts.ops.offline_flat_originals_v1 import checked, digest, require, retain, tape_key
 
@@ -116,9 +116,17 @@ def _admit(order, plan, tapes, now, revoked_at):
         prior = previous.booked
 
 
-def _session(folder, order, plan, versions, name, tape, pin):
+def _session(folder, order, plan, versions, name, tape, pin, journal):
     key = paper._replay_arms(
-        folder, order["plan"], order["development"], name, tape, pin, plan, versions
+        folder,
+        order["plan"],
+        order["development"],
+        name,
+        tape,
+        pin,
+        plan,
+        versions,
+        journal=journal,
     )
     result = checked(folder / name / "result.json", key)
     blocked = set()
@@ -205,33 +213,45 @@ def run(
             )
     folder = root / "adoption.v1"
     require(folder.resolve() == folder, "ROOT")
-    completed = (folder / "result.json").exists()
-    if not folder.exists():
-        folder.mkdir(mode=0o700)
-    originals.workspace(folder)
-    with originals.verify_existing() if completed else nullcontext():
-        return _measure(
-            root, folder, order, plan, tapes, packet, approval, confirmation, now, revoked_at
-        )
-
-
-def _measure(root, folder, order, plan, tapes, packet, approval, confirmation, now, revoked_at):
-    binding = retain(
-        folder / "bound.json",
-        dict(
+    with recovery.exclusive(root):
+        bound = dict(
             order=order,
             approval=approval,
             receipt=packet,
             confirmation=confirmation,
             now=now,
             revoked_at=revoked_at,
-        ),
-    )
+        )
+        # V1 completions from before the journal are audit-only. An interrupted
+        # legacy trial cannot prove its committed prefix.
+        log = root / recovery.JOURNAL
+        if not log.exists() and (folder / "result.json").exists():
+            originals.workspace(folder)
+            with originals.verify_existing():
+                return _measure(root, folder, bound, tapes, None)
+        bound["journal"] = recovery.JOURNAL
+        require(log.resolve() == log, "ROOT")
+        if (log / "generation.json").is_file():
+            previous = originals.study.read_v1(log / "generation.json")
+            require(study._time(previous["now"]) and previous["now"] <= now, "CLOCK")
+            bound["now"] = previous["now"]
+            _admit(order, plan, tapes, bound["now"], revoked_at)
+        journal = recovery.Journal(folder, bound)
+        result = _measure(root, folder, bound, tapes, journal)
+        journal.finish()
+        return result
+
+
+def _measure(root, folder, bound, tapes, journal):
+    publish = journal.publish if journal else retain
+    order, packet = bound["order"], bound["receipt"]
+    plan = checked(root / "plan.json", order["plan"])
+    binding = publish(folder / "bound.json", bound)
     versions = originals.models(root, order["plan"], order["development"])
     sessions = {}
     for name in PAIRS:
         sessions[name] = _session(
-            folder, order, plan, versions, name, tapes[name], packet["tapes"][name]
+            folder, order, plan, versions, name, tapes[name], packet["tapes"][name], journal
         )
         arms = sessions[name]["arms"]
         if (
@@ -254,12 +274,12 @@ def _measure(root, folder, order, plan, tapes, packet, approval, confirmation, n
         authority="NONE",
         training_target=False,
     )
-    pin = retain(folder / "measurement.json", verdict)
+    pin = publish(folder / "measurement.json", verdict)
     choice = checked(folder / "measurement.json", pin)["selected"]
     model = originals.study.load(root / (choice + ".model"), choice)
     reader = _probe(plan, model, tapes[PROBE])
     require(digest(receipt(order, tapes)) == digest(packet), "TAPES")
-    return retain(folder / "result.json", dict(measurement=pin, reader=reader, authority="NONE"))
+    return publish(folder / "result.json", dict(measurement=pin, reader=reader, authority="NONE"))
 
 
 def read(root, key, comparison, **inputs):

@@ -376,14 +376,17 @@ def replay(root, plan_key, development, name, samples, *, trusted):
 
 
 @accounting_decimal_context_v1()
-def _replay_arms(root, plan_key, development, name, samples, trusted, plan, versions):
+def _replay_arms(
+    root, plan_key, development, name, samples, trusted, plan, versions, *, journal=None
+):
     """Shared accounting for an already admitted calendar and its exact model pair."""
+    publish = journal.publish if journal else retain
     workspace(root)
     require(samples and tape_key(name, samples) == trusted, "HOLDOUT")
     address = root / name
     require(address.resolve() == address and address.parent == root, "ROOT")
     previous = None
-    parent = retain(
+    parent = publish(
         address / "session.json",
         dict(plan=plan_key, development=development, session=name, tape=trusted, authority="NONE"),
     )
@@ -401,21 +404,21 @@ def _replay_arms(root, plan_key, development, name, samples, trusted, plan, vers
                 arm.measure(sample)
             proposals = {k: a.step(sample, source) for k, a in arms.items()}
             proposals = {
-                k: project(address / f"{i}.{k}.owner", row, fill)
+                k: project(address / f"{i}.{k}.owner", row, fill, journal=journal)
                 for k, (row, fill) in proposals.items()
             }
             rows = {
                 k: dict(**row, fill=fill.to_dict() if fill else None)
                 for k, (row, fill) in proposals.items()
             }
-            decision = retain(
+            decision = publish(
                 address / f"{i}.decision", dict(parent=parent, sample=sample.evidence(), arms=rows)
             )
             states = {k: a.apply(*proposals[k], m, source) for k, a in arms.items()}
-            parent = retain(address / f"{i}.account", dict(decision=decision, states=states))
+            parent = publish(address / f"{i}.account", dict(decision=decision, states=states))
             previous = sample
         reports = {k: a.report() for k, a in arms.items()}
-    return retain(
+    return publish(
         address / "result.json",
         dict(
             plan=plan_key,
@@ -548,7 +551,7 @@ def evaluate(root, plan_key, development, results):
     )
 
 
-def project(path, row, fill):
+def project(path, row, fill, *, journal=None):
     """Retain the first owner's output verbatim. Compare economic content across fresh replay seals."""
     if "attempts" not in row:
         return row, fill
@@ -566,10 +569,15 @@ def project(path, row, fill):
         )
 
     actual = dict(row=row, fill=fill.to_dict() if fill else None)
-    if not path.exists():
-        retain(path, actual)
-    first = study.read_v1(path)
+    if journal:
+        first = journal.owner(path, actual)
+    else:
+        if not path.exists():
+            retain(path, actual)
+        first = study.read_v1(path)
     require(terms(first) == terms(actual), "REPLAY_DRIFT")
+    if journal:
+        journal.publish(path, first)
     if fill:
         fill = replace(fill, fill_id=first["fill"]["fill_id"])
     return dict(first["row"], owner=digest(first)), fill
