@@ -112,7 +112,7 @@ def request(preview, pin, **options):
 
 
 @study.accounting_decimal_context_v1()
-def register(preview, pin, *, signatures, **options):
+def register(preview, pin, *, signatures, before_publish=None, **options):
     """Publish only schedule.json, once, while both maintenance locks are held."""
     options, signatures = deepcopy((options, signatures))
     require(type(signatures) is dict, "REGISTRATION_SIGNATURES")
@@ -122,6 +122,8 @@ def register(preview, pin, *, signatures, **options):
         trust = record["trust"]
         root = Path(trust["supervisor"])
         record["registration"] = signatures
+        if before_publish is not None:
+            before_publish()
         progression._unused(trust)
         maintenance._rollback_guard(options["journal_pin"])
         guard()

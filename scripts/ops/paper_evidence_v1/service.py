@@ -261,7 +261,17 @@ def _identified(root, pin, claim):
             return False
 
 
-def run(root, pin, generation, abort, *, resume_only=False):
+def run(root, pin, generation, abort, *, resume_only=False, followup=None):
+    """An isolated caller can supply a separately bound offline successor."""
+    state = _run(root, pin, generation, abort, resume_only=resume_only)
+    if followup is not None and state == "REVIEW_CALLED":
+        from scripts.ops.solo_paper_v1.followup import advance
+
+        return advance(root, pin, generation, followup)
+    return state
+
+
+def _run(root, pin, generation, abort, *, resume_only):
     """Entry of the managed job. Only the matching live launchd PID may act."""
     spec = _config(Path.cwd(), root, pin, generation)
     source = root / "service.plist"

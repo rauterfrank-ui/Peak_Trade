@@ -518,3 +518,71 @@ Originale, widersprüchliche Ergebnisse und Altbestände ab. Sie setzen
 einen erneuten Dienstaufruf voraus. Die getrennten Dateischreibvorgänge
 bilden keine gemeinsame Transaktion. Ein Prozessabbruch ersetzt weder
 eine Abmeldung noch einen Systemneustart oder einen Stromausfall.
+
+## Etappe 8 · Automatisch zum nächsten pausierten Entwicklungstermin
+
+Die [Fortsetzung](../../../scripts/ops/solo_paper_v1/followup.py) verbindet
+die Auswertung von Etappe 7 mit der bestehenden Registrierung des zweiten
+Entwicklungstermins. Die Einpersonenprobe endet hier mit einem geprüften
+Zeitplan. Sie startet keine Dienste, setzt keine Aufträge ab und hebt
+keine Pause auf. Die Einzelprobe aus Etappe 1 und der reguläre
+Kommandozeilenaufruf erhalten dadurch keine neuen Rechte.
+
+### Vorbereitung und Zuständigkeit
+
+Vor dem Versuch bindet ein eigenes Rollenregister den ersten Zeitplan,
+die Prüfsumme der signierten nächsten Vorschau und die drei Quellpfade
+für Instrumentuniversum, Rangfolge und Slotzuweisung. Ein Aufrufer muss
+den aktuellen Registerwert, die Revision, die Programmprüfsummen und
+die Uhr unabhängig bereitstellen. Mandatsdienst und Prüfdienst erhalten
+je einen getrennten Signaturaufruf. Das bisherige Register für eine
+einzelne Beobachtung passt nicht für diesen Übergang.
+
+Der [Zeitdienst](../../../scripts/ops/paper_evidence_v1/service.py) kann
+diese Eingaben für die isolierte Probe erhalten. Erst nach der dauerhaften
+Erfolgsmeldung prüft die Fortsetzung den Bericht und die Originale erneut.
+Das gilt auch bei Wiederaufnahme. Eine unvollständige Serie, eine alte
+Meldung ohne Berichtsprüfsumme oder ein ungeklärter Fall genügt nicht.
+
+### Übergabe und Wiederaufnahme
+
+1. Die [Folgeprüfung](../../../scripts/ops/paper_evidence_v1/progression.py)
+   rekonstruiert beide gemessenen Paper-Beobachtungen und die bisherige
+   Vier-Slot-Serie. Beide Studienpläne, Archive, Schlüssel, Revision und
+   Kalender müssen zum vorgesehenen Nachfolger passen. Der nächste
+   Termin muss noch in der Zukunft liegen.
+2. Die beiden Rollen bestätigen die Bewertung. Solange der alte Wächter
+   geladen oder sein Anmeldeagent vorhanden ist, meldet der Zeitdienst
+   `FOLLOWUP_PENDING`. Der unabhängig aufrufbare Koordinator
+   `coordinate` wartet auf die Abschlussmeldung und den freien
+   Dienstplatz. Er prüft höchstens alle 30 Sekunden und endet bei
+   Abbruch oder Erreichen der nächsten Öffnungszeit. Er entfernt weder
+   einen Dienst noch einen Anmeldeagenten.
+3. Die Rollen bestätigen die geprüfte, pausierte Installation und
+   anschließend die konkrete Registrierung jeweils separat.
+   Die [Registrierung](../../../scripts/ops/paper_evidence_v1/continuation.py)
+   verlangt die gültige gemeinsame N5-Veröffentlichung für Slot 2 und 5.
+   Unmittelbar vor dem Speichern prüft sie zusätzlich die fortbestehende
+   Bindung an Betreiber, Vorgänger und Unterschriften unter den
+   Wartungssperren.
+4. Eine exklusive Sperre auf der Dienstmeldung koordiniert konkurrierende
+   Versuche. Im bisherigen Terminordner bleiben die Absicht und die drei
+   vollständig bestätigten Entscheidungen erhalten. Beim nächsten Aufruf
+   werden vorhandene Unterschriften erneut geprüft. Bei Abbruch innerhalb
+   eines noch ungespeicherten Paars können beide Rollen für denselben
+   Gegenstand erneut angefragt werden.
+5. Der [Wächter](../../../scripts/ops/paper_evidence_v1/supervisor.py)
+   liest den neuen Zeitplan und prüft die Vorgeschichte, die aktuelle
+   Auswahl, das Journal und die unbenutzten Sitzungen erneut. Erst dann
+   bindet `next-result.json` die Absicht an die Prüfsumme des Zeitplans.
+   Ein vorhandener Zeitplan wird nur gelesen. Eine Lücke in der Kette
+   oder der Verlust eines bereits bestätigten Zeitplans sperrt die Folge.
+
+Die [Integrationsproben](../../../tests/ops/test_solo_followup_v1.py)
+verwenden ein privates Journal, synthetische Marktdaten und lokal
+veröffentlichte N5-Testdaten. Systemdienste, Installation, historische
+Vorfallprüfung, Zeit und Teile des Hostabschlusses sind simuliert.
+Die Bereitstellung des Koordinators als dauerhaft laufender Dienst und
+die automatische Ablösung des bisherigen Wächters bleiben offen.
+`FOLLOWUP_REGISTERED` bestätigt nur den pausierten Folgetermin. Die
+nächste Messung, Training, Testnet und Live sind damit nicht freigegeben.
