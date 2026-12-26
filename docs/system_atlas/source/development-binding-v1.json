@@ -2134,7 +2134,7 @@
     {
       "path": "docs/ops/specs/SOLO_PAPER_ROLES_V1.md",
       "before_sha256": null,
-      "sha256": "9a1b5701c8a2ae06c36a684ce09e1eb692c81374602aa6962737e8debd9ef02f"
+      "sha256": "b841fdd9fe54bff07459fcb2f4b945e87c6d2bdb0913d4e545c391ae292c704b"
     },
     {
       "path": "docs/ops/specs/SOPH_SHADOW_CAPITAL_RISK_OFFLINE_V1.md",
@@ -3054,7 +3054,7 @@
     {
       "path": "scripts/ops/paper_evidence_v1/archive.py",
       "before_sha256": null,
-      "sha256": "8a7dd18e1ec2119bb1a29dc83247f7848d4222cb68eda9259322a157ad0aab29"
+      "sha256": "93020900f0128b0a83b7d3f6641849a212e7d7782ecb935a9dd760c6031e8577"
     },
     {
       "path": "scripts/ops/paper_evidence_v1/audit.py",
@@ -3064,7 +3064,7 @@
     {
       "path": "scripts/ops/paper_evidence_v1/calendar.py",
       "before_sha256": null,
-      "sha256": "2898042b9d011eeb75a71b1df2eab965447edf5eb4ac3e7c64d84b7bd5e4b2ad"
+      "sha256": "264e12985410e4768bccfed8ffc03ae5769204aaf08e61683ca0485cf20e9b87"
     },
     {
       "path": "scripts/ops/paper_evidence_v1/comparison.py",
@@ -3154,7 +3154,7 @@
     {
       "path": "scripts/ops/paper_evidence_v1/walkforward.py",
       "before_sha256": null,
-      "sha256": "611a79db4a2dc10e79fd2f7281ff128c12bf43cff3f75393cb77e270d69f8731"
+      "sha256": "cb3fffc8d63e79754bde981a990cd95e83bd6245c673247d6af6031063c507c6"
     },
     {
       "path": "scripts/ops/paper_funding_session_v1.py",
@@ -4045,6 +4045,11 @@
       "path": "scripts/ops/solo_paper_v1/settlement.py",
       "before_sha256": null,
       "sha256": "431a83d17a2c5a29f7c191c2dd1fcc08a077cf5d1fe0568724eba9322107c0bb"
+    },
+    {
+      "path": "scripts/ops/solo_paper_v1/training.py",
+      "before_sha256": null,
+      "sha256": "ce03512d37cf253a8953db82ca75186ea4ac3bb386861a64b4b7ccf7fe574c4a"
     },
     {
       "path": "scripts/ops/up_paper_measurement_v1.py",
@@ -11550,6 +11555,11 @@
       "path": "tests/ops/test_solo_rehearsal_v1.py",
       "before_sha256": null,
       "sha256": "8e5be0d3357da865fc021ce5da1feb95805af7c618014fc4864c227efd947c4f"
+    },
+    {
+      "path": "tests/ops/test_solo_training_v1.py",
+      "before_sha256": null,
+      "sha256": "3b09a0cc0d5b5f643c85a0edbba2944a929448b37950c308cd2703c7c009b34c"
     },
     {
       "path": "tests/ops/test_soph_shadow_capital_risk_binding_v1.py",

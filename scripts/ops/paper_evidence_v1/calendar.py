@@ -332,7 +332,7 @@ def closed_inventory(trust, *, anchors, preview_pin):
     return inventory
 
 
-def review(trust, certificates, *, anchors, preview_pin):
+def review(trust, certificates, *, anchors, preview_pin, training=None):
     """One cold four-slot report. Missing or partial runs remain closed."""
     from . import maintenance, audit, scope, handover, replay, supervisor
     from scripts.ops.scheduled_test_slots_v1 import host, manual
@@ -411,7 +411,7 @@ def review(trust, certificates, *, anchors, preview_pin):
                     final_receipt=sha256((path / "closeout.json").read_bytes()).hexdigest(),
                 )
     maintenance.stopped()
-    return retain(
+    pin = retain(
         root / "review.json",
         dict(
             inventory=digest(inventory),
@@ -422,3 +422,8 @@ def review(trust, certificates, *, anchors, preview_pin):
             status="LEARNING_REVIEW_REQUIRED",
         ),
     )
+    if training is not None:
+        from scripts.ops.solo_paper_v1.training import advance
+
+        advance(training, dict(preview=trust["preview"], pin=preview_pin, review=pin))
+    return pin

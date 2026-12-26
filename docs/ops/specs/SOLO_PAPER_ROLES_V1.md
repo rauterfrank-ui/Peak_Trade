@@ -586,3 +586,69 @@ Die Bereitstellung des Koordinators als dauerhaft laufender Dienst und
 die automatische Ablösung des bisherigen Wächters bleiben offen.
 `FOLLOWUP_REGISTERED` bestätigt nur den pausierten Folgetermin. Die
 nächste Messung, Training, Testnet und Live sind damit nicht freigegeben.
+
+## Etappe 9 · Automatische Trainingsaufnahme und Modellaktualisierung
+
+Der [Kalender](../../../scripts/ops/paper_evidence_v1/calendar.py) kann
+bei der Vier-Slot-Auswertung einen separat gebundenen
+[Trainingsauftrag](../../../scripts/ops/solo_paper_v1/training.py) erhalten.
+Er speichert zuerst den unveränderten Bericht. Nur mit diesem Zusatzauftrag
+ruft er anschließend die Trainingsaufnahme auf. Der Bericht behält
+`trained=false` und bleibt bei einem Abbruch des Trainings verfügbar.
+Ein reiner Prüflauf und eine Vorschau dürfen kein Training auslösen.
+
+### Vorbereitung und Grenzen
+
+Der aufrufende Offline-Koordinator übergibt die bisherige Folge aus signierten
+Vorschauen und geprüften Berichten, die Prüfsumme der aktuellen Vorschau und
+gegebenenfalls die nächste signierte Vorschau samt früheren
+Übergangsentscheidungen. Die Bindung des Betreibers umfasst diese Angaben.
+Die aktuelle Messung kommt aus dem gerade geprüften Bericht. Der Koordinator
+stellt den aktuellen Rollenstatus und die getrennten Programme für Mandat und
+Prüfung bereit. Diese Programme bleiben unter derselben Verwaltung.
+
+Erlaubt sind ausschließlich isolierte Entwicklungsreihen mit dem
+Probenempfänger. Die Sperren für Steuerung, Hostbudget und aktuellen Bericht
+verhindern konkurrierende Versuche. Jede Aufnahme prüft den pausierten
+Zustand, Kalender, Reihenfolge, Studienpläne, Schlüssel, Revision, Zeitfenster,
+Ausschlüsse und die zugehörigen Originale erneut. Die Shadow-Slots 1 und 4
+gehören zur Prüfung. Nur die beiden gemessenen Paper-Reihen 2 und 5 mit
+`PUBLIC`, `wait` und ohne Einstieg liefern Trainingszeilen. Verspätete oder
+fehlende Messungen sperren die Aufnahme. Vergleich und Replikation bleiben
+außerhalb der Trainingsmenge.
+
+| Abgeschlossene Entwicklungstermine | Ergebnis des Zusatzauftrags |
+|---|---|
+| Einer oder zwei | Noch keine Aufnahme. Die bisherige Terminplanung bleibt zuständig. |
+| Drei oder vier von fünf | Die Rollen bestätigen die Übergangsentscheidung und das Training separat. Die [Vorschau](../../../scripts/ops/paper_evidence_v1/walkforward.py) schreibt für jeden Slot das bisherige und das aktualisierte Modell vor Öffnung des nächsten Termins. |
+| Drei von drei oder fünf von fünf | Das [Archiv](../../../scripts/ops/paper_evidence_v1/archive.py) prüft beide Reihen vor der ersten Unterschrift. Die Rollen bestätigen die abschließende Entwicklung für jeden Slot getrennt. Es entsteht kein weiterer Termin. |
+
+Das Modell berechnet den laufenden Mittelwert der richtungsbezogenen
+Brutopreisänderungen. Je Aktualisierung kommt genau die letzte Messung
+hinzu. Auch bei unverändertem Mittelwert zählt die neue Beobachtung.
+Die Prüfsumme bindet die Vorgängerversion. In der Fünferserie muss die
+jeweils verwendete Prognose an die konkrete Vorgeschichte gebunden sein.
+Die abschließende Entwicklung muss das zuletzt verwendete Modell aus den
+ersten vier Beobachtungen wiederherstellen.
+
+### Abschluss und Wiederaufnahme
+
+Im privaten Ordner mit dem Präfix `training-` und der Prüfsumme der
+aktuellen Vorschau stehen Absicht und vollständige Unterschriftenpaare.
+`advance` kann nach einem Prozessabbruch mit demselben Auftrag und Bericht
+erneut aufgerufen werden. Ein unvollständig bestätigtes Paar kann erneut
+angefragt werden. Ein einzelnes fertiges Modellergebnis genügt nicht.
+Erst nach erneutem Lesen beider Paare bindet `result.json` beide Prüfsummen
+an die Absicht. `FORECAST_READY` enthält die Übergangsbewertung für die
+bestehende Folgeterminprüfung. `DEVELOPMENT_READY` bestätigt die beiden
+abschließenden Vergleiche. Bei vorhandenem Abschluss wird ein verlorenes
+Modell nicht nachtrainiert. Zeitfenster und Widerrufe gelten auch beim
+erneuten Aufruf.
+
+Die [Proben](../../../tests/ops/test_solo_training_v1.py) verwenden
+synthetische Marktdaten, ein privates Journal, Testschlüssel und simulierte
+Systemdienste. Die automatische Bereitstellung der nächsten Aufträge und
+der Rollenprogramme im Dauerbetrieb bleibt offen. Der Trainingsauftrag
+startet weder Dienst noch Messung. Die Modelle dienen ausschließlich der
+Beobachtung. Es gibt keine Übernahme in die Einstiegsentscheidung, keine
+Testnet-Freigabe und keinen Live-Betrieb.
