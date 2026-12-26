@@ -85,6 +85,20 @@ def capture(trust, facts, keys, index, monkeypatch, *, pair=None):
 
 
 def capture_issued(trust, facts, keys, index, monkeypatch):
+    root, release, pin, account = freeze_issued(trust, facts, index, monkeypatch)
+    body = checked(root / "capture" / digest(release.order) / "closure-request.json", pin)
+    roles = ("producer", "reviewer")
+    return audit.certify(
+        root,
+        release,
+        pin,
+        signatures=sign(keys, body, roles),
+        end_signatures=sign(keys, body["completion"], roles),
+        account_root=account,
+    )
+
+
+def freeze_issued(trust, facts, index, monkeypatch):
     lane, name, batch = facts["slot"], facts["session"], trust["batch"]
     entry = trust["candidates"][str(lane)][0]
     root, release = scope.read_order(trust, facts, cold=True)
@@ -155,16 +169,7 @@ def capture_issued(trust, facts, keys, index, monkeypatch):
             cap.after(market, now + 0.05, path, result, arm.account.to_durable_dict())
         wall += 2
         pin = cap.freeze()
-    body = checked(stream.directory / "closure-request.json", pin)
-    roles = ("producer", "reviewer")
-    return audit.certify(
-        root,
-        release,
-        pin,
-        signatures=sign(keys, body, roles),
-        end_signatures=sign(keys, body["completion"], roles),
-        account_root=account,
-    )
+    return root, release, pin, account
 
 
 def build(

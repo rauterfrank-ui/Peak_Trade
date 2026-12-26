@@ -58,6 +58,15 @@ def certify(root, release, request, *, signatures, end_signatures, account_root)
     folder = root / "capture" / key
     plan = checked(root / "plan.json", o["plan"])
     release.verify(plan, o["session"])
+    report = _host_report(folder, release, request, signatures, end_signatures, account_root)
+    return retain(folder / "host.json", report)
+
+
+@accounting_decimal_context_v1()
+def _host_report(folder, release, request, signatures, end_signatures, account_root):
+    """Pure evidence calculation after the caller has verified its receiver and order."""
+    o = release.order
+    key = digest(o)
     body = checked(folder / "closure-request.json", request)
     roles = ("producer", "reviewer")
     study._signed(release.keys, signatures, roles, body)
@@ -114,7 +123,7 @@ def certify(root, release, request, *, signatures, end_signatures, account_root)
     )
     require(audit == body["audit"] and audit["covered"] and end["at"] <= first + 7200, "INCOMPLETE")
     net, drawdown = study._account(events)
-    report = dict(
+    return dict(
         order=key,
         request=request,
         signatures=signatures,
@@ -129,7 +138,6 @@ def certify(root, release, request, *, signatures, end_signatures, account_root)
         status="LEARNING_REVIEW_REQUIRED",
         authority="NONE",
     )
-    return retain(folder / "host.json", report)
 
 
 def assess(root, plan_key, development, releases, results, certificates):

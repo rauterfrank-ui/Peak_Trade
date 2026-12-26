@@ -236,3 +236,71 @@ Für die Auftragsunterschriften verwendet die Probe flüchtige Schlüssel
 der vorhandenen Python-Bibliothek PyNaCl. Der ältere macOS-Test prüft
 Schlüsselbesitz und Rollenentscheidungen. Die dauerhafte Schlüsselablage
 und die Signatur vollständiger Aufträge durch macOS-Dienste sind offen.
+
+## Etappe 4 · Abschlussbescheinigung vor der Auswertung
+
+Die [Bescheinigung](../../../scripts/ops/solo_paper_v1/certification.py)
+verbindet die geprüfte Ausstellung aus Etappe 3 mit der Gegenprüfung aus
+Etappe 2. Die Eingaben sind der ursprüngliche Fall, die Auftragsprüfsumme
+und der Rückgabewert von [Capture.freeze](../../../scripts/ops/paper_evidence_v1/host.py).
+Die Ablaufsteuerung muss diesen Wert bei der Übergabe festhalten. Die
+Bescheinigung eines einzelnen Paper-Slots startet keine Auswertung.
+
+### Voraussetzungen
+
+- Der Empfänger ist die signierte Testbeschreibung aus Etappe 3. Die
+  Ausstellung, die Annahme durch den Empfänger und der gespeicherte
+  Startbeleg müssen zu derselben Anfrage und demselben Auftrag gehören.
+- Das isolierte Journal belegt den Lauf, den ursprünglichen Start und
+  die Rückkehr. Die Prüfung verwendet die [bestehende Zuordnung der
+  Ereignisse](../../../scripts/ops/paper_evidence_v1/handover.py).
+  Bei ungeklärtem Ausgang, verändertem Profil oder einem Abschluss vor
+  dem Sequenzende bleibt der Slot unbestätigt.
+- Zulässig ist die erste vollständige Beobachtung ohne Ausführung,
+  Position oder Permit. Der gespeicherte Abschluss und das Journal müssen
+  beide `WINDOW_ENDED_BEFORE_FIRST_FILL` belegen. Auftragswiderruf,
+  Registerentzug oder das Erreichen von `review_at` sperren die Abnahme.
+
+### Ausstellung und Rücklesen
+
+1. `certify_once` beansprucht einen eigenen Versuch je Termin und Slot.
+   Die Datei `intent.json` bindet das Register, die Ausstellung, den
+   Abschluss und die Rückkehrbelege. Der Versuch bleibt auch nach einem
+   Prozessabbruch verbraucht.
+2. Produzent und Prüfdienst prüfen die gespeicherten Ergebnisse und die
+   ursprünglichen Antwortbytes. Erst nach beiden Rollenentscheidungen
+   und dem erneuten Lesen signiert jede Rolle die Abschlussanfrage und
+   das Sequenzende getrennt. Nach jeder dieser Unterschriften werden
+   Auftrag, Journal, Messung und Entscheidungen erneut geprüft.
+3. Der [gemeinsame Bericht](../../../scripts/ops/paper_evidence_v1/audit.py)
+   berechnet die Host-Bescheinigung. Der reguläre Einstieg `audit.certify`
+   behält seine Prüfung der Installation. Der isolierte Einstieg verlangt
+   stattdessen den vorab bestätigten Testempfänger. Er speichert die
+   erwarteten Prüfsummen in `publication.json` und veröffentlicht
+   `host.json` zuletzt im vorhandenen Archivformat.
+4. `inspect_certificate` rekonstruiert den Bericht ohne Signierzugriff.
+   Eine unterbrochene Veröffentlichung wird weder ergänzt noch ersetzt.
+   `inspect_pair` verlangt beide Paper-Slots desselben Laufs. Nach dem
+   zweiten Rücklesen prüft die Funktion beide Auftragsbindungen und
+   Bescheinigungen nochmals. Erst dann liefert sie die beiden Prüfwerte.
+5. Die [bestehende Auswertung](../../../scripts/ops/paper_evidence_v1/service.py)
+   ermittelt die Prüfwerte aus den Archiven selbst. Am Auswertungstermin
+   prüft der [Kalender](../../../scripts/ops/paper_evidence_v1/calendar.py)
+   die Zertifikate, die Abschaltung, die Journalereignisse und die beiden
+   Shadow-Fenster. Die unabhängige Abschaltung bleibt von der Ausstellung
+   getrennt. Ein Teilergebnis darf sie nicht verzögern.
+
+### Reichweite der Probe
+
+Der [Integrationstest](../../../tests/ops/test_solo_certification_v1.py)
+verwendet temporäre Schlüssel, künstliche Marktdaten und eine simulierte
+Zeitachse. Er prüft die Übergabe bis zu zwei gemessenen Beobachtungen
+im Vier-Slot-Bericht. Installation, Wächterübergabe, Stillstand und
+Teile der Host-Abschlussprüfung sind simuliert. Die Probe belegt weder
+einen zweistündigen Betrieb noch eine organisatorisch unabhängige Prüfung.
+Die Unterschriften betreffen die Messung und das Sequenzende. Die
+Journalzuordnung und der Veröffentlichungsbeleg sind lokale Nachweise.
+Sie benötigen einen unveränderten Speicher. Die Dateischritte und der
+Widerruf sind keine gemeinsame Transaktion. Eine spätere Änderung muss
+der jeweilige Verbraucher erneut prüfen. Keine Trainingsfreigabe, kein
+Folgetermin und keine Änderung an Testnet oder Live.

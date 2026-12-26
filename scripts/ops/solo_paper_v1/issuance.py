@@ -139,9 +139,7 @@ def inspect_issue(case, *, snapshot):
     return dict(order=digest(order), approvals=approvals, authority="NONE")
 
 
-def issue_once(case, *, snapshot, mandate_sign, reviewer_sign):
-    """The caller supplies the receiver's original request pin. Never retry a claimed slot."""
-    case = deepcopy(case)
+def _clock(case, snapshot):
     record, pin = roles.validated(case.roster)
     clock = 0
 
@@ -153,6 +151,25 @@ def issue_once(case, *, snapshot, mandate_sign, reviewer_sign):
         clock = now
         return state
 
+    return current
+
+
+def _claim(claim, intent):
+    # Exclusive even if an earlier process died before the first signature.
+    claim.mkdir(mode=0o700)
+    fd = os.open(claim.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    write(claim, "intent.json", intent)
+
+
+def issue_once(case, *, snapshot, mandate_sign, reviewer_sign):
+    """The caller supplies the receiver's original request pin. Never retry a claimed slot."""
+    case = deepcopy(case)
+    current = _clock(case, snapshot)
+
     def ready():
         inputs = request(case, current().now)
         paths = _paths(case, inputs)
@@ -161,14 +178,7 @@ def issue_once(case, *, snapshot, mandate_sign, reviewer_sign):
         return inputs, paths
 
     _, (claim, folder) = ready()
-    # Exclusive even if an earlier process died before the first signature.
-    claim.mkdir(mode=0o700)
-    fd = os.open(claim.parent, os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-    write(claim, "intent.json", _intent(case))
+    _claim(claim, _intent(case))
     approvals = assess_request(
         case, snapshot=current, mandate_sign=mandate_sign, reviewer_sign=reviewer_sign
     )
@@ -190,7 +200,7 @@ def issue_once(case, *, snapshot, mandate_sign, reviewer_sign):
     signatures = {}
     for role, sign in zip(PAIR, (mandate_sign, reviewer_sign), strict=True):
         proof = deepcopy(sign(dict(deepcopy(order), role=role)))
-        _signed(record["keys"], {role: proof}, (role,), order)
+        _signed(case.roster["keys"], {role: proof}, (role,), order)
         signatures[role] = proof
         require(digest(reconstruct()) == digest(order), "CHANGED")
     grant = dict(order=order, signatures=signatures)
