@@ -372,6 +372,14 @@ def replay(root, plan_key, development, name, samples, *, trusted):
     )
     versions = models(root, plan_key, development)
     require(all(v["plan"] == plan["target"] for v in versions), "PLAN")
+    return _replay_arms(root, plan_key, development, name, samples, trusted, plan, versions)
+
+
+@accounting_decimal_context_v1()
+def _replay_arms(root, plan_key, development, name, samples, trusted, plan, versions):
+    """Shared accounting for an already admitted calendar and its exact model pair."""
+    workspace(root)
+    require(samples and tape_key(name, samples) == trusted, "HOLDOUT")
     address = root / name
     require(address.resolve() == address and address.parent == root, "ROOT")
     previous = None

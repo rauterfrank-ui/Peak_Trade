@@ -2924,7 +2924,7 @@
     {
       "path": "scripts/ops/offline_flat_paper_v1.py",
       "before_sha256": null,
-      "sha256": "8af912c336f5bab14c5edf3fc7423f4cfc4b970cd93403caf8431cf65018718d"
+      "sha256": "3bf133a70b859f61e53a46c3a4fdad9b3e4543729f6af71372e3d4222b5c328b"
     },
     {
       "path": "scripts/ops/offline_learning_returns_v1.py",
@@ -2940,6 +2940,11 @@
       "path": "scripts/ops/offline_neural_paper_v1.py",
       "before_sha256": null,
       "sha256": "40ed38228b43a16be68f85ec2b7e077311af7ca7f737cddbbc72ae5372342b15"
+    },
+    {
+      "path": "scripts/ops/offline_paper_adoption_v1.py",
+      "before_sha256": null,
+      "sha256": "7624bd4375294c81c0fc84a64cef0161262c33d384f52a0c51d5178fad2331ec"
     },
     {
       "path": "scripts/ops/offline_paper_cycle_v1.py",
@@ -10610,6 +10615,11 @@
       "path": "tests/ops/test_offline_neural_paper_v1.py",
       "before_sha256": null,
       "sha256": "817c93fc58c03d7e2e69adc0d3117c26cb1ef9e8c0c4ff30d11519aaac415b70"
+    },
+    {
+      "path": "tests/ops/test_offline_paper_adoption_v1.py",
+      "before_sha256": null,
+      "sha256": "d4b5e7dcd3bebb83cfd46375763b9437b427052020a948b2af086104fa9c57ce"
     },
     {
       "path": "tests/ops/test_offline_paper_cycle_v1.py",
