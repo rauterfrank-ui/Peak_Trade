@@ -867,6 +867,14 @@ def _drive_window(
     from scripts.ops.paper_evidence_v1.host import current, opening_step, decision_market
 
     study = current()
+    independent = None
+    requested = os.environ.get("PT_INDEPENDENT_PAPER_MODEL_SESSION")
+    if requested is not None and occupied is None:
+        from scripts.ops.independent_paper_model_v1 import IndependentModel
+
+        if study is not None or opening is None:
+            raise ValueError("PAPER_MODEL_SCOPE")
+        independent = IndependentModel(opening, requested, time())
     if study is not None and (
         opening is None or root != study.host_root or revision != study.release.revision
     ):
@@ -1006,6 +1014,14 @@ def _drive_window(
                         study.failed = True
                         if occupied is None:
                             raise ValueError("PAPER_STUDY_INPUT")
+                if independent is not None and occupied is None:
+                    from datetime import datetime, timezone
+                    from scripts.ops.offline_flat_originals_v1 import Sample
+
+                    card_clock = datetime.fromtimestamp(fill_clock(), timezone.utc).timestamp()
+                    card_market = decision_market(
+                        Sample(market, card_clock, card_clock), cards.market
+                    )
                 current_card = cards.update_v1(card_market, now=card_clock)
                 card_times = (card_start, perf_counter_ns()) if card_start is not None else None
                 review, opening_kwargs = _entry_arguments(
@@ -1048,6 +1064,10 @@ def _drive_window(
                                 opening_kwargs,
                                 current_card,
                                 sample,
+                            )
+                        elif independent is not None and occupied is None:
+                            result = independent.step(
+                                market, card_market, fill_clock, opening_kwargs, current_card
                             )
                         else:
                             result = _paper_step(
@@ -1613,6 +1633,11 @@ def main(argv=None, *, slot2_only=False, standalone_lane=None):
             ).strip()
             if standalone_lane and ranked_config["n5_source"]["repository_sha"] != revision:
                 raise ValueError(f"{scope}_PAPER_PREPARATION_REVISION_CHANGED")
+            requested = os.environ.get("PT_INDEPENDENT_PAPER_MODEL_SESSION")
+            if requested is not None:
+                from scripts.ops.independent_paper_model_v1 import check_request
+
+                check_request(args.run_root, ranked_config, standalone_lane, requested)
             if standalone_lane:
                 from src.ops.independent_slot_occupancy_v1 import occupy
 

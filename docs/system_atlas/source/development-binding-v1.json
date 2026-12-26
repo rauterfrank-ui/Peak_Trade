@@ -1979,7 +1979,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "20d146878580a394fc09b15ba90e36279c779e7a637cb4d3ff1e90e799c920fd"
+      "sha256": "a22533bb1c03536b53aa80a9254938ba5f9adedcbaeedd31d35d160e7cfcc540"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2209,7 +2209,7 @@
     {
       "path": "docs/ops/testbetrieb/README.md",
       "before_sha256": null,
-      "sha256": "515e6b036d0917fb3191aaf0b1fec7a0a64209a79c65f03e68268aa5161c94e4"
+      "sha256": "bfedb2c7407f68e5edd2c74c0ceaf6386a8dafd49dac4f3d73ac93e03e7a7adc"
     },
     {
       "path": "docs/ops/testbetrieb/shadow/slot-1/v1/Slot-1-Abnahme.json",
@@ -2850,6 +2850,11 @@
       "path": "scripts/ops/independent_learning_window_v1.py",
       "before_sha256": null,
       "sha256": "95d0257c6ea6ba62b9d31e11f07e3d2e8f9c7d8ee286db6d4ea7d62be73bf879"
+    },
+    {
+      "path": "scripts/ops/independent_paper_model_v1.py",
+      "before_sha256": null,
+      "sha256": "1c32021b667757d7fd84b84f3cbf6dafa846fcb4eae9e50fe91c605ca2c977ad"
     },
     {
       "path": "scripts/ops/independent_slot_selection_v1.py",
@@ -3749,7 +3754,7 @@
     {
       "path": "scripts/ops/run_zkp_lane1_paper_v1.py",
       "before_sha256": null,
-      "sha256": "550df1132bcf54b47676fcba7bba336e832b5a1be0e31e79076b4eb3a83cae2d"
+      "sha256": "47391fdbf0ca3b9284d3c45777b6048e7f828dd4a378e86f020b0b751ef5283f"
     },
     {
       "path": "scripts/ops/scheduled_double_play_source_v1.py",
@@ -7864,7 +7869,7 @@
     {
       "path": "src/ops/slot_entry_review_v1.py",
       "before_sha256": null,
-      "sha256": "6d83bbeed13fc74442b9b81ec8acde8dad85e6a3f3efd1f0743fcf205008c016"
+      "sha256": "ddfc23106e73ba0856729233eee293b59906c67e568ae0be208a78d55a3bdf0c"
     },
     {
       "path": "src/ops/soph_shadow_capital_risk_binding_v1.py",
@@ -10510,6 +10515,11 @@
       "path": "tests/ops/test_independent_learning_economics_v1.py",
       "before_sha256": null,
       "sha256": "75bfa6d742bfb843a14c8a65f2c085b17efa63cfab420e2dbf04c19aadf8aea9"
+    },
+    {
+      "path": "tests/ops/test_independent_paper_model_v1.py",
+      "before_sha256": null,
+      "sha256": "51c3a69caa77d1e224ae52a14a472f68315fe3f2e7f044d786d686276a48336d"
     },
     {
       "path": "tests/ops/test_independent_slot_occupancy_v1.py",

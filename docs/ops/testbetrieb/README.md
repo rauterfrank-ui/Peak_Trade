@@ -166,3 +166,11 @@ Nach einem Prozessabbruch auf demselben laufenden Rechner prüft der Schreiber d
 ## Shadow-Test auf Slot 4
 
 [Eigenständige Kette und Offline-Prüfung](shadow/slot-4/v1/Slot-4-Referenz.md) für das in der Sitzung vorbereitete Ranking-Instrument.
+
+### Eigenständiges Paper-Modell für Slot 2 und 5
+
+Für eine einzelne vorbereitete Paper-Sitzung kann der jeweilige Starter beim Start die Umgebungsvariable `PT_INDEPENDENT_PAPER_MODEL_SESSION` mit dem exakten Sitzungsnamen erhalten. Die Freigabe gilt nur für diesen Aufruf mit dem unveränderten Paper-Profil. Beide Slots verwenden getrennte Konten und Modellverzeichnisse. Eine gemeinsame Terminsteuerung ist dafür nicht erforderlich. Der Modus gilt weder für die geplanten Sitzungen noch für Testnet oder Live.
+
+Das Modell misst die gerichtete Rendite gegenüber Warten in nicht überlappenden Fünfminutenfenstern. Mark und Buch müssen das Ziel erreicht haben. Nach acht Sekunden Verspätung oder am Funding- oder Fälligkeitstermin verfällt die Messung. Nach mindestens drei abgeschlossenen Fenstern werden die Mittelwerte beider Richtungen und ihre Standardfehler gespeichert. Erst ein späterer Mark mit späterem Buch darf die Prognose verwenden. Bei einer Wiederaufnahme aus flacher Position mit derselben Option beginnt eine neue Messreihe.
+
+Die virtuelle Ausführung setzt weiterhin die normale Richtungsentscheidung, die Prüfung von Kosten, Kapital, Liquidität, Risiko und die Übereinstimmung von Vorschau und Buchung voraus. Es gibt keine garantierte Ausführung. Die Fenster stammen aus derselben Sitzung und sind keine unabhängigen Handelsversuche. Ein positiver Schätzwert belegt weder die Modellgüte noch einen Gewinn. Der Ablauf erzeugt keine Handelsfreigabe.
