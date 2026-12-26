@@ -2078,6 +2078,14 @@ INDEPENDENT_FUNDING_DELTAS = {
 }
 
 
+SHADOW_FUNDING_REFRESH_DELTAS = {
+    "src/ops/independent_funding_ws_v1.py": (
+        "584739fe125918c94486e75b1d53dd3dc7e2f6ad6a755ae397060b05de015400",
+        "59b70140015a9ba61bb6386b63ec27873d59e593912028e87323eaaef3bf71fa",
+    ),
+}
+
+
 def _nonlive_path_isolation_successor(root, parent, *, full_inventory=False):
     # A single successor file requires the whole exact bundle below. The new
     # stream supersedes the port notice, whose test already moved on with the
@@ -2299,6 +2307,11 @@ def _nonlive_path_isolation_successor(root, parent, *, full_inventory=False):
             for path, (before, _) in INDEPENDENT_FUNDING_DELTAS.items():
                 parent.setdefault(path, before)
         parent = _exact_double_play_successor(parent, INDEPENDENT_FUNDING_DELTAS)
+    if any(
+        (root / path).is_file() and hashlib.sha256((root / path).read_bytes()).hexdigest() == after
+        for path, (_, after) in SHADOW_FUNDING_REFRESH_DELTAS.items()
+    ):
+        parent = _exact_double_play_successor(parent, SHADOW_FUNDING_REFRESH_DELTAS)
     return parent
 
 

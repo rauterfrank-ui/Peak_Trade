@@ -1924,7 +1924,7 @@
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "fe9f46192d795b77551804829a6ba09d9ffaa833ce2342fe01797f15171f10f8"
+      "sha256": "ad84ac5ebc1bf59a2905d883ec2d288a84b1b7ebdfaa9b600ccf4dabee8f7747"
     },
     {
       "path": "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.md",
@@ -1979,7 +1979,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "cf806d70677b9d783dab74ccce1d96a24c6896e74b023d62661fc9bd0cfa0b52"
+      "sha256": "8ff3700e2282181f12575b97040d703cc1251b2d34d5fc35a0b690ed3c0e87b9"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2274,7 +2274,7 @@
     {
       "path": "docs/system_atlas/policy_projection.py",
       "before_sha256": "b5ff5f54be5d0318df986e8569f233f8b09149822fe9c4e1f2fdaa922f2163ac",
-      "sha256": "53fd4b4931520fff9ba4f72bb680bf3c7743b19aeffe535f0302653c16f8e28c"
+      "sha256": "313b7eacb2ad7351971ceefa791e98c546708a625857e4e766e75c606c9b369b"
     },
     {
       "path": "docs/system_atlas/source/current-files.jsonl.gz",
@@ -6869,7 +6869,7 @@
     {
       "path": "src/ops/independent_funding_ws_v1.py",
       "before_sha256": null,
-      "sha256": "584739fe125918c94486e75b1d53dd3dc7e2f6ad6a755ae397060b05de015400"
+      "sha256": "59b70140015a9ba61bb6386b63ec27873d59e593912028e87323eaaef3bf71fa"
     },
     {
       "path": "src/ops/instrument_card_budget_assessment_v1.py",
@@ -7539,7 +7539,7 @@
     {
       "path": "src/ops/ranked_shadow_first_purchase_v1.py",
       "before_sha256": null,
-      "sha256": "bf8f7be855b7c2d5dd7bacfe3801bf3c459784538758284548ba4f04c309e73f"
+      "sha256": "02145d8d29a6b16ab5e8914aa06a60da391f29f9f5ec0f86ae8ca370adabd84e"
     },
     {
       "path": "src/ops/ranked_shadow_slot4_nomination_v1.py",
@@ -7569,7 +7569,7 @@
     {
       "path": "src/ops/ranked_shadow_ws_v1.py",
       "before_sha256": null,
-      "sha256": "8fb508c7dd336526f6ce31632394db132912a6a58078e91075d8e7a8810ab181"
+      "sha256": "c6adb2061c2d7cf2fe9bf8de667c41dd2ea3e9304709619a48139a225c0107ec"
     },
     {
       "path": "src/ops/ranked_slot_run_source_v1.py",
@@ -10494,7 +10494,7 @@
     {
       "path": "tests/ops/test_independent_funding_ws_v1.py",
       "before_sha256": null,
-      "sha256": "5d580a644637aa8fde4f5e9369329f537bcb08650ceb6d131fbd868e5a0beb99"
+      "sha256": "f6ccf51fd9f5ec5be8a95fe4373989481d288341b8859fee0cd5b6c65776a16d"
     },
     {
       "path": "tests/ops/test_independent_learning_economics_v1.py",
@@ -11354,7 +11354,7 @@
     {
       "path": "tests/ops/test_shadow_slot1_ws_v1.py",
       "before_sha256": null,
-      "sha256": "078cb89ef3baf66c3c180d037b5e97ddeb64fd8f3c38a4685d582fb643383870"
+      "sha256": "3a64e5d382117a720eddcc70495f7de55a0d4737839d5d7a00713700e0f63f92"
     },
     {
       "path": "tests/ops/test_shadow_slot4_funding_v1.py",

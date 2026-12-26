@@ -748,17 +748,29 @@ def _verified_ranked_swap_sources(evidence_root, slot, session, tick):
     if hashes.keys() != expected.keys() or receipts.keys() != expected.keys():
         raise ValueError("SHADOW_FIRST_HIT_SOURCE_CHANGED")
     ws = "ws_receipts_sha256" in tick["swap_public_facts"]
-    if ws:
-        from src.ops.ranked_shadow_ws_v1 import CHANNELS, verify_tick
+    funding = receipts.get("funding", {})
+    push = "source" in funding or "proof" in funding
+    if ws or push:
+        from src.ops.ranked_shadow_ws_v1 import CHANNELS, verify_funding_push, verify_tick
 
         manifest = json.loads(
             _read_ranked_source(evidence_root, Path(evidence_root.name) / "session_manifest.json")
         )
         if manifest["session_id"] != session or manifest["n5_assignment"] != slot.reference():
             raise ValueError("SHADOW_FIRST_HIT_SOURCE_CHANGED")
-        verify_tick(evidence_root, tick, manifest)
+        if ws:
+            verify_tick(evidence_root, tick, manifest)
+        elif push:
+            verify_funding_push(
+                evidence_root,
+                tick,
+                manifest,
+                funding,
+                _read_ranked_source(evidence_root, relative.with_name("funding.json")),
+                instrument.instrument_type,
+            )
     for label, digest in hashes.items():
-        if ws and label in CHANNELS:
+        if (ws and label in CHANNELS) or (label == "funding" and push):
             continue
         path, query = expected[label]
         if (

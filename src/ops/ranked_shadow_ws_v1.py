@@ -460,6 +460,55 @@ def verify_push(receipt, raw, channel, native, session, *, lane):
     return row
 
 
+def verify_funding_push(root, tick, session, receipt, raw, kind):
+    """Reconstruct the original subscription scope from the recorded assignment."""
+    from pathlib import Path
+    from src.ops.opening_funding_ws_v1 import FundingPush, scope
+
+    facts = tick["swap_public_facts"]
+    relative = Path(facts["relative_receipt"])
+    sid = session["session_id"]
+    ref = session["n5_assignment"]
+    native = session["venue_instrument_id"]
+    canonical = session["canonical_instrument_id"]
+    _require(
+        set(receipt) == {"source", "path", "proof", "received_at_unix", "sha256"}
+        and receipt["source"] == "WEBSOCKET"
+        and receipt["path"] == "funding-rate"
+        and receipt["sha256"] == facts["source_sha256"]["funding"] == sha256(raw).hexdigest()
+        and relative.parent.parent == Path("swap-public-facts") / sid
+        and relative.name == "receipts.json"
+        and session["lane_id"] == ref["lane_id"]
+        and native == ref["venue_native_id"] == tick["venue_instrument_id"]
+        and canonical == ref["canonical_instrument_id"] == tick["canonical_instrument_id"]
+        and (kind == "SWAP" or (kind == "FUTURES" and "_UM_XPERP-" in native))
+    )
+    expected = scope(
+        dict(
+            lane=ref["lane_id"],
+            session_id=sid,
+            surface="SHADOW",
+            authority="NONE",
+            native_instrument_id=native,
+            canonical_instrument_id=canonical,
+            n5_source=dict(
+                repository_sha=(root / "repo_sha.txt").read_text().strip(),
+                selection_digest=ref["selection_digest"],
+                transition_id=ref["transition_id"],
+            ),
+        ),
+        kind,
+    )
+    push = FundingPush(payload=_decode(raw.decode("utf-8")), **receipt["proof"])
+    _require(push.received == receipt["received_at_unix"])
+    # A rejected tick can still carry valid original evidence. Its rejection
+    # stays recorded. Never use today's wall clock when checking an archive.
+    observed = push.known
+    if facts.get("decision_blocker") != "I17_SWAP_FUNDING_OUTSIDE_WINDOW":
+        observed = max(observed, tick["receive_ts_unix"])
+    push.validate(expected, sid + ":" + relative.parent.name, raw, observed)
+
+
 def verify_tick(root, tick, session):
     from pathlib import Path
     from src.ops.ranked_shadow_first_purchase_v1 import _read_ranked_source
@@ -508,6 +557,9 @@ def verify_tick(root, tick, session):
     )
     for name in expected.keys() - CHANNELS.keys():
         r = receipts[name]
+        if name == "funding" and ("source" in r or "proof" in r):
+            verify_funding_push(root, tick, session, r, read("funding.json"), kind)
+            continue
         _require(
             (r["path"], r["query"]) == expected[name]
             and r["sha256"]
