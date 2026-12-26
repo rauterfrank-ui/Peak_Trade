@@ -27,27 +27,40 @@ def journal():
     return pin
 
 
-def acceptance(directory, confirmation, controller, journal_pin):
-    """Cold readback in the target checkout, before making a preview."""
+def _readback(directory, confirmation, controller, journal_pin):
     workspace(directory)
     m.require_no_rollback(directory)
     m.stopped()
     manifest = checked(directory / "complete.json", confirmation)
-    previous = ins._read(directory / "backup")
-    new = ins._read(directory / "candidate")
-    rev = manifest["plan"]["revision"]
+    plan = manifest["plan"]
+
+    def files(name):
+        folder = directory / name
+        workspace(folder)
+        return {p.name: m._file(p) for p in folder.iterdir()}
+
+    previous, new = files("backup"), files("candidate")
     require(
         manifest == json.loads(m._file(directory / "manifest.json"))
-        and ctl.fingerprint(previous) == manifest["before"] == m.BEFORE
+        # Bind the monitor path before reading the referenced package.
         and ctl.fingerprint(new) == manifest["after"]
-        and ins.snapshot(controller) == new
-        and len(new) == 9
-        and ctl.slot_binding(new["active-slots.json"], rev) == [1, 2, 4, 5]
-        and journal() == journal_pin,
+        and manifest == m.projection(previous, new, plan["revision"], plan["package"], controller)
+        and journal() == journal_pin
+        and ins.snapshot(controller) == new,
         "INSTALLATION",
     )
+    return manifest, previous, new
+
+
+def acceptance(directory, confirmation, controller, journal_pin):
+    """Cold readback in the target checkout, before making a preview."""
+    args = directory, confirmation, controller, journal_pin
+    manifest, previous, new = _readback(*args)
+    rev = manifest["plan"]["revision"]
     receiver = ctl.sha(new["receiver_host.py"])
     check_installation(ctl.receiver / "receiver_host.py", Path.cwd(), rev, receiver)
+    # The checkout inspection can take time. Re-read all inputs before reporting.
+    require(_readback(*args) == (manifest, previous, new), "INSTALLATION_CHANGED")
     m.stopped()
     m.require_no_rollback(directory)
     return dict(

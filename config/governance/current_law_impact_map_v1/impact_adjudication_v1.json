@@ -3116,5 +3116,6 @@
   "increment_reason_paper_recovery_v1": "Reconcile isolated Paper publications and acknowledgements across process interruption. No operating authority.",
   "increment_reason_paper_generations_v1": "Reconstruct signed Paper fixtures and trace frozen models to subsequent reads and paired decisions. No operating authority.",
   "increment_reason_paper_followup_registration_v1": "Bind separately countersigned Paper follow-up schedules to reviewed observations, installation, journal and N5 selections. No dispatch or activation.",
-  "increment_reason_paper_walkforward_v1": "Freeze signed development-only estimates before the next Paper observation, consume both on one input and verify the host receipt. No entry authority. Test Shadow admission under contention."
+  "increment_reason_paper_walkforward_v1": "Freeze signed development-only estimates before the next Paper observation, consume both on one input and verify the host receipt. No entry authority. Test Shadow admission under contention.",
+  "increment_reason_paper_projection_v1": "Reconstruct the paused Paper installation manifest from the package and nine files, and recheck cold acceptance after checkout inspection. No service activation."
 }

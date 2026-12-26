@@ -12,7 +12,7 @@ from tests.ops import test_paper_service_v1 as sandbox
 ctl, m, h = sandbox.ctl, sandbox.svc.m, sandbox.h
 
 
-def prepare(base, mp, *, paper_only=False):
+def prepare(base, mp, *, study=None):
     with mp.context() as setup:
         p = sandbox.make_job(base, setup)
     # Keep the actual handover checks, only rewire the private test controls.
@@ -32,7 +32,7 @@ def prepare(base, mp, *, paper_only=False):
     for label in (*ctl.labels[:3], ctl.labels[4]):
         name = label + ".plist"
         job = plistlib.loads(new[name])
-        if paper_only and label == ctl.labels[0]:
+        if study is not None and label == ctl.labels[0]:
             job["EnvironmentVariables"] = {"PEAK_TRADE_PAPER_ONLY": "1"}
         new[name] = plistlib.dumps(dict(job, WorkingDirectory=str(controller)))
     for label, raw in m.aufsicht.templates(controller):
@@ -44,6 +44,39 @@ def prepare(base, mp, *, paper_only=False):
         for k, path in paths.items()
     ]
     plan = dict(files=rows, revision=revision, stopped=True, authority="NONE", package="c" * 64)
+    if study is not None:
+        # The study fixture later switches to its own journal and receiver root.
+        # Bind the actual target paths before generating the signed schedule.
+        from scripts.ops import verify_scheduled_transition_i49_v1 as audit
+
+        package = study / "package"
+        for label in (*ctl.labels[:3], ctl.labels[4]):
+            name = label + ".plist"
+            spec = plistlib.loads(new[name])
+            spec["WorkingDirectory"] = str(study / "checkout")
+            if label == ctl.labels[4]:
+                spec["ProgramArguments"][2] = str(package / "lieferkontrolle.py")
+            new[name] = plistlib.dumps(spec)
+        payload = {k: new[k] for k in ctl.files()}
+        payload.update({"lieferkontrolle.py": b"monitor", "testnet-v2.json": b"{}"})
+        m.ins._copy(package, payload)
+        mp.setattr(
+            audit,
+            "receiver_identity",
+            lambda raw, rev: "PAPER" if raw == b"next receiver" else None,
+        )
+        with mp.context() as target:
+            target.setattr(ctl, "receiver", study / "receiver")
+            for row, (name, path) in zip(rows, m._paths(controller).items(), strict=True):
+                row.update(
+                    path=str(path),
+                    expected=ctl.sha(new[name]),
+                    action="MATCH" if old[name] == new[name] else "DIFFERENT",
+                )
+        plan.update(
+            package=ctl.fingerprint(payload),
+            roles=[*ctl.labels[:3], ctl.labels[4], *dict(m.aufsicht.templates(controller))],
+        )
     manifest = dict(before=m.BEFORE, after=ctl.fingerprint(new), authority="NONE", plan=plan)
     transaction = m.digest(manifest)
     with mp.context() as patch:
@@ -70,7 +103,7 @@ def prepare(base, mp, *, paper_only=False):
         transaction=transaction,
         journal_pin=ctl.sha(db.read_bytes()),
     )
-    request = m.rollback_plan(directory, **options)
+    request = m.rollback_plan(directory, **options) if study is None else None
     return NS(
         base=p.base,
         launch=ctl.command,
@@ -81,7 +114,8 @@ def prepare(base, mp, *, paper_only=False):
         db=db,
         options=options,
         request=request,
-        confirmation=m.digest(request),
+        confirmation=m.digest(request) if request else None,
+        package=plan["package"],
     )
 
 

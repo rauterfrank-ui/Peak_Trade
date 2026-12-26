@@ -13,15 +13,15 @@ m, h, ctl = a.maintenance, a.handover, a.ctl
 def setup_case(tmp_path, monkeypatch, count=1):
     installation = tmp_path / "installation"
     installation.mkdir(mode=0o700)
-    job = rollback.prepare(installation, monkeypatch, paper_only=True)
     source = tmp_path / "study"
     source.mkdir(mode=0o700)
+    job = rollback.prepare(installation, monkeypatch, study=source)
     original = a.generation
     stopped = m.stopped
 
     def generation(*args, **kwargs):
         template = original(*args, **kwargs)
-        template["package"].update(digest="c" * 64)
+        template["package"].update(digest=job.package)
         template["package"]["from"] = ctl.fingerprint({k: job.old[k] for k in ctl.files()})
         template["receiver_sha256"] = ctl.sha(job.new["receiver_host.py"])
         return template
@@ -196,3 +196,91 @@ def test_changes_during_remote_check(tmp_path, monkeypatch, change, code):
     ):
         p.verify_handover(*args, **case.options, endorsement=a.sign(case.keys, body))
     assert calls == [True] and not case.job.launch.actions
+
+
+def cold(case):
+    opts = case.options
+    return h.acceptance(
+        case.job.directory, opts["confirmation"], opts["controller"], opts["journal_pin"]
+    )
+
+
+def test_projection_and_reversal_agree(tmp_path, monkeypatch):
+    case = setup_case(tmp_path, monkeypatch)
+    job = case.job
+    prior = chain.snapshot(tmp_path)
+    accepted = cold(case)
+    assert accepted["installed"] == ctl.fingerprint(job.new)
+    assert accepted["package"] == job.package
+    assert accepted["authority"] == "NONE"
+    plan = m.rollback_plan(
+        job.directory, **dict(job.options, journal_pin=case.options["journal_pin"])
+    )
+    assert plan["source"] == accepted["installed"]
+    assert plan["target"] == ctl.fingerprint(job.old)
+    assert plan["transaction"] == accepted["transaction"]
+    assert prior == chain.snapshot(tmp_path) and not job.launch.actions
+
+
+@pytest.mark.parametrize(
+    "change", ["installed", "package", "journal", "backup", "rollback", "manifest", "candidate"]
+)
+def test_changed_during_cold_inspection(tmp_path, monkeypatch, change):
+    case = setup_case(tmp_path, monkeypatch)
+    job = case.job
+    called = []
+
+    def drift(*args):
+        called.append(True)
+        if change == "journal":
+            monkeypatch.setattr(h, "journal", lambda: "0" * 64)
+            return
+        if change == "rollback":
+            (job.directory / "rollback-started.json").touch()
+            return
+        if change == "installed":
+            path = ctl.files()["active-slots.json"]
+        elif change == "package":
+            path = case.root / "package/lieferkontrolle.py"
+        elif change == "manifest":
+            path = job.directory / "manifest.json"
+        else:
+            path = job.directory / change / "receiver_host.py"
+        assert path.is_relative_to(tmp_path) and path.is_file()
+        ctl.save(path, b"{}")
+
+    monkeypatch.setattr(h, "check_installation", drift)
+    with pytest.raises(ValueError):
+        cold(case)
+    assert called == [True] and not job.launch.actions
+
+
+def test_reject_inconsistent_but_pinned_plan(tmp_path, monkeypatch):
+    case = setup_case(tmp_path, monkeypatch)
+    job = case.job
+    d = job.directory
+    original = m.checked(d / "complete.json", case.options["confirmation"])
+    for change in (
+        dict(stopped=False),
+        dict(authority="APPLY"),
+        dict(roles=[ctl.labels[3]]),
+        dict(files=original["plan"]["files"][:-1] + [original["plan"]["files"][0]]),
+    ):
+        altered = dict(original, plan=dict(original["plan"], **change))
+        (d / "complete.json").unlink()
+        case.options["confirmation"] = m.retain(d / "complete.json", altered)
+        ctl.dump(d / "manifest.json", altered)
+        before = chain.snapshot(tmp_path)
+        with pytest.raises(ValueError, match="INSTALLATION"):
+            cold(case)
+        assert before == chain.snapshot(tmp_path) and not job.launch.actions
+
+
+def test_changed_monitor_rejected_before_package_read(tmp_path, monkeypatch):
+    case = setup_case(tmp_path, monkeypatch)
+    monitor = case.job.directory / "candidate" / (ctl.labels[-1] + ".plist")
+    ctl.save(monitor, monitor.read_bytes() + b" ")
+    monkeypatch.setattr(ctl, "payload", lambda folder: pytest.fail("unverified package path"))
+    with pytest.raises(ValueError, match="INSTALLATION"):
+        cold(case)
+    assert not case.job.launch.actions
