@@ -860,3 +860,69 @@ verarbeitet eine begrenzte Serie innerhalb eines Prozesses. Das
 erneute Starten nach einem Prozessabbruch bleibt Aufgabe des Aufrufers.
 Der dauerhafte Betrieb und eine wirtschaftliche Verbesserung unter
 realen Marktbedingungen bleiben gesondert nachzuweisen.
+
+## Etappe 13 · Fortsetzung mit archivierten öffentlichen Marktdaten
+
+Die [Archivprobe](../../../scripts/ops/solo_paper_v1/market_rounds.py)
+verarbeitet einen zusammenhängenden Ausschnitt einer aufgezeichneten
+Paper-Sitzung aus Slot 2 oder 5. Sie braucht weder einen Börsenzugang
+noch einen Dienst. Ihre Ergebnisse bleiben in einem eigenen privaten
+Forschungsordner außerhalb des Repositorys und des Betriebszustands.
+
+### Eingaben und Zeitfolge
+
+1. Der Aufrufer legt mit `plan` den ersten Ereigniszeitpunkt in
+   Millisekunden, die Richtung und mindestens zwei Runden fest. Vor
+   `run` hält er den Prüfwert des Plans getrennt fest. Der Plan bindet
+   Profil, Sitzung und die geordneten Entscheidungseinträge im gewählten
+   Zeitraum. Die Archivprobe ist rückblickend. Ihr Zeitraster belegt
+   keine Registrierung vor der ursprünglichen Aufzeichnung.
+2. Der [Archivleser](../../../scripts/ops/compare_slot_entry_economics_v1.py)
+   rekonstruiert jede Marktkarte aus den Originalbytes. Die Probe prüft
+   zusätzlich die damalige Entscheidung, die erneute Kartenbewertung,
+   die Zuordnung aller Quellen zum selben Abruf und die Kennzeichnung
+   als öffentliche Echtdaten. Die Startprüfung des jeweiligen Slots
+   rekonstruiert den Funding-Beleg. Die erste Karte darf den zusätzlich
+   gespeicherten Prüfwert nur tragen, wenn das Startresultat und der
+   nachgerechnete Wert exakt dazu passen. Der frühere eigenständige
+   Slot-5-Pilot behält seine ursprüngliche Kennung.
+   Bei Funding über WebSocket muss die
+   Zuordnung zur ursprünglichen Auswahl stimmen. Die lokalen Belege
+   sind keine unabhängige Bestätigung der Börse.
+3. Die Probe nutzt feste Fenster von 90 Sekunden. Markpreis und Buch
+   müssen beide nach Fensterbeginn liegen. Die erste solche Bewertung
+   muss in den ersten 15 Sekunden vorliegen. Die erste gemeinsame
+   Beobachtung ab einer Minute nach der Bewertung zählt, höchstens
+   15 Sekunden später. Lücken über 15 Sekunden, ein Wechsel der
+   Handelsfrist oder fehlende Zielwerte stoppen die Probe. Diese
+   Zahlen und die Begrenzung auf einen Kontrakt gelten allein für
+   diesen technischen Versuch. Seine Uhr bleibt bei der Bewertung
+   stehen. Es gibt keine Ausführung oder Buchung.
+4. Zwei Entwicklungsfenster liefern das Ausgangsmodell. Danach folgen
+   pro Runde ein Entwicklungsfenster und ein eigenes Vergleichsfenster.
+   Die Prognose wird jeweils vor Verarbeitung der späteren Beobachtungen
+   gespeichert. Die [Modellfortschreibung aus Etappe 12](../../../scripts/ops/solo_paper_v1/rounds.py)
+   ergänzt genau eine Entwicklungszeile. Der
+   [Prognoseleser](../../../src/experiments/flat_entry_study_v1.py)
+   bewertet die neu gebundene Referenz und den Kandidaten auf derselben
+   Karte einschließlich Kosten und der Alternative Warten. Die spätere
+   Messung beschreibt eine hypothetische Gelegenheit. Sie wird im
+   Vergleichsfenster nie zur Trainingszeile.
+5. Die nächste Runde liest den gespeicherten Forschungskandidaten.
+   Bei erneuter Übergabe desselben Plans prüft der Aufrufer durch
+   Wiederholung alle vorhandenen Schritte und Modelle. Ein fehlender
+   Vorgänger vor weiteren Belegen blockiert die Fortsetzung.
+   Die [Tests](../../../tests/ops/test_solo_market_rounds_v1.py)
+   verwenden künstliche Daten für die Rechenfolge und prüfen gesondert,
+   dass diese als öffentliche Originalquellen abgewiesen werden.
+
+### Aussagegrenze
+
+Im Feld `session` der internen Forschungszeile steht die vollständige
+ursprüngliche Zykluskennung einschließlich Sitzung. Alle Fenster
+gehören zu **einer** Sitzung. Sie liefern keine zusätzlichen unabhängigen
+Sitzungen für den signierten Studienplan. Die Forschungsfolge prüft die
+numerische Lernwirkung auch bei gleichbleibender Entscheidung. Sie
+verleiht keine Modellfreigabe. Die verbindliche Auswahl mit getrennten
+Vergleichen, Replikationen und bestätigtem Test verbleibt bei Etappen
+11 und 12. Die Probe ändert weder Betrieb noch Testnet oder Live.

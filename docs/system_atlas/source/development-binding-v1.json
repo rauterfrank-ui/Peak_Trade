@@ -2134,7 +2134,7 @@
     {
       "path": "docs/ops/specs/SOLO_PAPER_ROLES_V1.md",
       "before_sha256": null,
-      "sha256": "bc9720a07a3d3ebf20560e4fcbdff18481932f9c3a79c85825f6e0e22a0ca9c2"
+      "sha256": "c6047950c0a91497e5de10fddd22b2f28f8a33779b189ced367f91dd5d14c3d8"
     },
     {
       "path": "docs/ops/specs/SOPH_SHADOW_CAPITAL_RISK_OFFLINE_V1.md",
@@ -4040,6 +4040,11 @@
       "path": "scripts/ops/solo_paper_v1/mandate.py",
       "before_sha256": null,
       "sha256": "d44dae9ed78db8c755ae703d7d5b2cdc8ab92dc8c379c92906c80dec60f8356e"
+    },
+    {
+      "path": "scripts/ops/solo_paper_v1/market_rounds.py",
+      "before_sha256": null,
+      "sha256": "f9e1376c530110c94798b765a5e0ef5f3229cddacb2127fd77f42701964807d1"
     },
     {
       "path": "scripts/ops/solo_paper_v1/producer.py",
@@ -11570,6 +11575,11 @@
       "path": "tests/ops/test_solo_issuance_v1.py",
       "before_sha256": null,
       "sha256": "5e2cfedffcfb7590b5b9b989f92ce8fef1171f732d4d01749b83cf6cad2fdccb"
+    },
+    {
+      "path": "tests/ops/test_solo_market_rounds_v1.py",
+      "before_sha256": null,
+      "sha256": "d33f0494752a5de75b662141741c81c9bbf069a444784a97c22133a1653bf9b8"
     },
     {
       "path": "tests/ops/test_solo_paper_services_v1.py",
