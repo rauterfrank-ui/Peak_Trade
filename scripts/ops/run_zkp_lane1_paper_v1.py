@@ -17,6 +17,7 @@ from pathlib import Path
 import subprocess
 import sys
 from time import monotonic, perf_counter_ns, sleep, time
+from src.ops import independent_paper_clock_v1 as booking
 from uuid import uuid4
 
 REPO = Path(__file__).resolve().parents[2]
@@ -472,9 +473,22 @@ def _run(
     with exclusive_v1(root / ".paper-driver.lock"), child(root, revision, market.slot.lane_id):
         if card_assignment is not None:
             immutable_json_v1(root / "card-assignment.json", card_assignment.to_dict())
-        immutable_json_v1(
-            root / "window.json", {"started_at": started_at, "duration_seconds": duration}
-        )
+        window = dict(started_at=started_at, duration_seconds=duration)
+        requested = os.environ.get("PT_INDEPENDENT_PAPER_CLOCK_SESSION")
+        if requested is not None:
+            from scripts.ops.independent_paper_model_v1 import check_request
+
+            lane = market.slot.lane_id
+            booking.check(
+                requested == os.environ.get("PT_INDEPENDENT_PAPER_MODEL_SESSION")
+                and duration == booking.MEASURE
+                and session.entry_admission is not None
+            )
+            check_request(root, ranked_config, lane, requested)
+            session.entry_admission.require_current_v1(started_at + booking.MAXIMUM)
+            window[booking.KEY] = booking.binding(root.name, revision, lane)
+            deadline -= booking.MEASURE - booking.SEARCH
+        immutable_json_v1(root / "window.json", window)
         return _drive(
             root,
             market,
@@ -486,6 +500,7 @@ def _run(
             capture,
             card_assignment,
             occupied_capture,
+            booking_window=window if booking.KEY in window else None,
         )
 
 
@@ -728,7 +743,9 @@ def drive_paper_study_v1(root, plan_key, development, name, packets, *, release,
     )
 
 
-def _measurement_start(root, revision, session, market, path, result):
+def _measurement_start(root, revision, session, market, path, result, *, from_fill=False):
+    if from_fill and result.get("status") != "FIRST_FILL_BOOKED":
+        return
     # The safety window belongs to the scheduler. Never move or extend it.
     if (
         session.slot.lane_id not in ("LANE_2", "LANE_5")
@@ -778,7 +795,7 @@ def _measurement_start(root, revision, session, market, path, result):
         marker,
         dict(
             origin=sha256(evidence.read_bytes()).hexdigest(),
-            started_at=time(),
+            started_at=result["fill"]["event_time_unix"] if from_fill else time(),
             monotonic_ns=perf_counter_ns(),
             authority="NONE",
         ),
@@ -816,6 +833,22 @@ def read_paper_measurement_v1(root, revision):
     return start
 
 
+def _booking_end(root, revision, lane, window):
+    # Revalidate the same immutable opening, never the latest reversal.
+    if not os.path.lexists(root / "opening-fill.json"):
+        booking.check(not os.path.lexists(root / "measurement-start.json"))
+        return booking.limit(window, root.name, revision, lane)
+    start = read_paper_measurement_v1(root, revision)
+    origin = json.loads((root / "measurement-origin.json").read_bytes())
+    receipt = json.loads((root / "opening-fill.json").read_bytes())
+    booking.check(
+        origin["lane"] == lane
+        and origin["opening_files"]
+        and start["started_at"] == receipt["fill"]["event_time_unix"]
+    )
+    return booking.limit(window, root.name, revision, lane, receipt)
+
+
 def _measurement_end(root, revision):
     marker = root / "measurement-start.json"
     if not marker.exists():
@@ -824,6 +857,8 @@ def _measurement_end(root, revision):
     window = json.loads((root / "window.json").read_bytes())
     end = time()
     hard = window["started_at"] + window["duration_seconds"]
+    if booking.KEY in window:
+        hard = _booking_end(root, revision, window[booking.KEY]["lane"], window)
     # Never award pre-roll or overrun. A separate data audit determines coverage.
     elapsed = min(
         min(end, hard) - start["started_at"], (perf_counter_ns() - start["monotonic_ns"]) / 1e9
@@ -854,6 +889,7 @@ def _drive_window(
     occupied_capture=None,
     *,
     observers,
+    booking_window=None,
 ):
     from src.ops.bounded_peaktrade_system_composition_v1.slot2_paper_ddo_v1 import (
         Slot2PaperDdoWriter,
@@ -898,8 +934,18 @@ def _drive_window(
         ranking_bound=card_assignment,
     )
 
+    wall_end = None
+    if booking_window is not None:
+        booking.check(occupied is not None or independent is not None)
+        wall_end = _booking_end(root, revision, session.slot.lane_id, booking_window)
+        booking.check((occupied is not None) == (root / "opening-fill.json").is_file())
+
     def active():
-        return monotonic() < deadline and not (root / "STOP").exists()
+        return (
+            monotonic() < deadline
+            and not (root / "STOP").exists()
+            and (wall_end is None or booking_window["started_at"] <= time() < wall_end)
+        )
 
     initial_funding = getattr(opening, "slot2_initial_funding", None)
     initial_five = getattr(opening, "slot5_initial_funding", None)
@@ -1102,6 +1148,11 @@ def _drive_window(
             except (ValueError, TypeError, KeyError, DecimalException) as exc:
                 cards.unavailable_v1(exc, now=time())
                 result = {"status": "BLOCKED", "reason": str(exc), **binding}
+            else:
+                if binding and independent is not None and occupied is None:
+                    from scripts.ops.independent_paper_model_v1 import initial_evidence
+
+                    result = initial_evidence(result, market, card_market)
             if timed:
                 record(
                     root,
@@ -1148,7 +1199,21 @@ def _drive_window(
                     else "SLOT2_INITIAL_RESULT_READBACK"
                 )
             if occupied is None and opening is not None:
-                _measurement_start(root, revision, opening, market, result_path, result)
+                _measurement_start(
+                    root,
+                    revision,
+                    opening,
+                    market,
+                    result_path,
+                    result,
+                    from_fill=booking_window is not None,
+                )
+                if booking_window is not None and result["status"] == "FIRST_FILL_BOOKED":
+                    wall_end = _booking_end(root, revision, session.slot.lane_id, booking_window)
+                    deadline = min(
+                        deadline + booking.MEASURE,
+                        monotonic() + min(booking.MEASURE, wall_end - time()),
+                    )
             if result["status"] == "FIRST_FILL_BOOKED":
                 occupied = ZkpPaperContinuationV1(
                     root=root, repo=REPO, revision=revision, slot=opening.slot
@@ -1242,6 +1307,9 @@ def _drive_window(
         "permits_created": 0,
         "authority": "NONE",
     }
+    if booking_window is not None:
+        booking.check(time() >= wall_end and not (root / "STOP").exists())
+        result[booking.KEY] = booking_window[booking.KEY]
     cards.unavailable_v1("ORIGINAL_PAPER_WINDOW_ENDED", now=time())
     return result
 
@@ -1421,6 +1489,13 @@ def _resume(
         from scripts.ops.scheduled_test_slots_v1.journal import paper_end
 
         end = paper_end(root, started, duration, revision)
+        if booking.KEY in window:
+            booking.check(
+                os.environ.get("PT_INDEPENDENT_PAPER_CLOCK_SESSION") == root.name
+                and os.environ.get("PT_INDEPENDENT_PAPER_MODEL_SESSION") == root.name
+            )
+            end = _booking_end(root, revision, slot.lane_id, window)
+            booking.check(now < end)
         deadline = monotonic() + max(0, end - now)
         opening = occupied = None
         if not (root / "opening-fill.json").exists() and _requires_entry_card(
@@ -1461,6 +1536,7 @@ def _resume(
             capture,
             original_assignment,
             occupied_capture,
+            booking_window=window if booking.KEY in window else None,
         )
 
 

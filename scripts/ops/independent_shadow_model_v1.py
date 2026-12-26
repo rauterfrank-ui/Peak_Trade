@@ -10,6 +10,7 @@ import os
 from uuid import uuid4
 
 from scripts.ops.independent_paper_model_v1 import Windows, MINUTES, digest
+from scripts.ops.independent_shadow_history_v1 import prepare as history_input, fit_prior
 from src.experiments import flat_entry_replay_v1 as replay
 from src.experiments import flat_entry_study_v1 as study
 from src.experiments.slot_entry_economics_v1 import compare_entry_card_v1
@@ -99,9 +100,11 @@ def observe(card, review, requested):
     review["shadow_measurement"] = dict(
         plan=windows.key, windows=len(windows.completed), bundle=windows.ready, authority="NONE"
     )
+    models = history_input(windows, card, review)
     if now + MINUTES * 60 >= deadline:
+        review["shadow_measurement"]["blocker"] = "HORIZON_CROSSES_FUNDING_OR_EXPIRY"
         return None
-    return windows.load(m)
+    return models
 
 
 def forecast(card, review, model, qty, *, preview=None):
@@ -110,7 +113,12 @@ def forecast(card, review, model, qty, *, preview=None):
     side = plan["side"]
     now = review["observed_unix"]
     require(
-        model == study.fit(plan, model["rows"])
+        (
+            model == fit_prior(plan, model["marks"])
+            and plan["history"] == review["shadow_measurement"]["history"]
+            if "history" in plan
+            else model == study.fit(plan, model["rows"])
+        )
         and plan["minutes"] == MINUTES
         and plan["instrument"] == card.state.instrument_id
         and plan["native"] == card.market.native_id
@@ -276,12 +284,13 @@ def measured(card, review):
         return
     require(reviews._offline.get() is None)
     models = observe(card, review, requested)
+    direction = review["shadow_measurement"]["direction"]
     if not models:
-        yield
+        yield direction
         return
     entry = ShadowEntry(card, review, models)
     token = reviews._offline.set(entry)
     try:
-        yield
+        yield direction
     finally:
         reviews._offline.reset(token)

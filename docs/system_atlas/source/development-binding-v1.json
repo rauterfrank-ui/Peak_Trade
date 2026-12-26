@@ -1979,7 +1979,7 @@
     {
       "path": "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
       "before_sha256": null,
-      "sha256": "8bd9240407021bca0f2140e59afae5b358a6058c201e1c6a8e3f49dc2b92139c"
+      "sha256": "04c6dfca24a8fe52970e3ce68e1d59743423e6ec092fd05d320cdf79c2b738c1"
     },
     {
       "path": "docs/ops/specs/OPTIMIZATION_META_M8_DETERMINISTIC_MULTI_CYCLE_OFFLINE_REPLAY_NORMATIVE_V1.md",
@@ -2209,7 +2209,7 @@
     {
       "path": "docs/ops/testbetrieb/README.md",
       "before_sha256": null,
-      "sha256": "1d601c7a811e8da7b1b52f8ba70b92e481366a447c5e45d936c0c89dfb7753a6"
+      "sha256": "2e3be4f494cac21ced296ce007490147a537e94ca5443f4da39a8f1a44d07e9a"
     },
     {
       "path": "docs/ops/testbetrieb/shadow/slot-1/v1/Slot-1-Abnahme.json",
@@ -2854,12 +2854,22 @@
     {
       "path": "scripts/ops/independent_paper_model_v1.py",
       "before_sha256": null,
-      "sha256": "b46c21ad0592631795c8c7b54965688c9cda213cf1324bdab8b36dfe0300f756"
+      "sha256": "1d40e717fe4a4b279996d922ad66eb92b323c1548a8e9efc05d9621e3ddbfb9b"
+    },
+    {
+      "path": "scripts/ops/independent_shadow_history_v1.py",
+      "before_sha256": null,
+      "sha256": "44dfacc908dbfa6380c1e5d9cb45f5302c3d9dda48ec998d5ea3c5f4d0263e7c"
     },
     {
       "path": "scripts/ops/independent_shadow_model_v1.py",
       "before_sha256": null,
-      "sha256": "a0a4f5ffd5eea557c96b9890c3c66317566eb581a385a0f691405ffd810f516f"
+      "sha256": "79c265a17adb69a930c436c642b4d27b01ed1b579b6cf042a0263b8f6078b04b"
+    },
+    {
+      "path": "scripts/ops/independent_shadow_selection_v1.py",
+      "before_sha256": null,
+      "sha256": "0f7bfd86df8405144fe01f043c235f363aa419c986721e3356767651d9e7e098"
     },
     {
       "path": "scripts/ops/independent_slot_selection_v1.py",
@@ -2867,9 +2877,14 @@
       "sha256": "a7478b0549b9dbcbb14df17d02f8fae3e58143860f5f58baa026608df08f5df2"
     },
     {
+      "path": "scripts/ops/independent_test_selection_v1.py",
+      "before_sha256": null,
+      "sha256": "18d5a77b00173e9b978bac1b0ff1def6b9167cb786de1af2a59f08920ab71f5e"
+    },
+    {
       "path": "scripts/ops/individual_slot_sources_v1.py",
       "before_sha256": null,
-      "sha256": "d89de7a72ab382e19a5f3774798be4c3add9ed47917cc93aee4e7dd3bc7ec007"
+      "sha256": "07c92859691a2e81aae884b7e21c0ef6f7df459bb0e232efc5bacf57fcc1e1a5"
     },
     {
       "path": "scripts/ops/inspect_btc_demo_account_v1.py",
@@ -2969,7 +2984,7 @@
     {
       "path": "scripts/ops/offline_paper_cycle_v1.py",
       "before_sha256": null,
-      "sha256": "223f87ffde377235e9830fec78965d6e63027d08cc51d66a391546030040a2ab"
+      "sha256": "1e9df2c681f0e72f54fd60efe4cc0c8be02c141cb024718fd90163d749ff2e71"
     },
     {
       "path": "scripts/ops/offline_paper_generations_v1.py",
@@ -3759,7 +3774,7 @@
     {
       "path": "scripts/ops/run_zkp_lane1_paper_v1.py",
       "before_sha256": null,
-      "sha256": "47391fdbf0ca3b9284d3c45777b6048e7f828dd4a378e86f020b0b751ef5283f"
+      "sha256": "ffd4c33fce5b04f7f68d976b8ba12701c3b29c84741996fb423ebc0930c08b6f"
     },
     {
       "path": "scripts/ops/scheduled_double_play_source_v1.py",
@@ -3824,7 +3839,7 @@
     {
       "path": "scripts/ops/scheduled_test_slots_v1/host.py",
       "before_sha256": null,
-      "sha256": "13776266925c5b69bfebe0125a00dd5da78a687d08eb5bc57e6226d0decb34db"
+      "sha256": "c9361a7ed11f3b0871e36d61181f41e9adeb7a928b132f537ad2de09aa982603"
     },
     {
       "path": "scripts/ops/scheduled_test_slots_v1/journal.py",
@@ -4969,7 +4984,7 @@
     {
       "path": "src/experiments/flat_entry_study_v1.py",
       "before_sha256": null,
-      "sha256": "efda2fee05114e2d437c7fcb731b2e1ab3b9adc40d27945711cbd44798b2a582"
+      "sha256": "b4cca1c5b94886f736ab823986972624cb0a6ca16323ca537511c3666486e8fb"
     },
     {
       "path": "src/experiments/high_vol_research_followup_v1.py",
@@ -5924,7 +5939,7 @@
     {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/xperp_paper_episode_outcome_v1.py",
       "before_sha256": null,
-      "sha256": "19f2221d6056c3069f820c7d96e2cf8bc7b3588c85fc735f589a0be970ab1ad8"
+      "sha256": "319d4861a4094a5453f5856d767f2cb1d4e09b8f35ea09a42a9e2c69befbad02"
     },
     {
       "path": "src/ops/bounded_peaktrade_system_composition_v1/zkp_paper_continuation_v1.py",
@@ -6902,9 +6917,14 @@
       "sha256": "59b70140015a9ba61bb6386b63ec27873d59e593912028e87323eaaef3bf71fa"
     },
     {
+      "path": "src/ops/independent_paper_clock_v1.py",
+      "before_sha256": null,
+      "sha256": "25d2a53b4f89c1345bd0d00ca7bc300ed36d7efb2129ca18cf765ae0a8910c2d"
+    },
+    {
       "path": "src/ops/independent_shadow_clock_v1.py",
       "before_sha256": null,
-      "sha256": "872aae5769e6958b01c3e9d410a6648fef2eea36bb0a2c782585485b454fdd45"
+      "sha256": "3d07aee95430668d8f00ca3e912841f2f4c7f929b88d83be214dccace0fd99bb"
     },
     {
       "path": "src/ops/independent_slot_occupancy_v1.py",
@@ -6984,7 +7004,7 @@
     {
       "path": "src/ops/integrated_paper_shadow_observation_wallclock_session_execution_v1/session_runtime_v1.py",
       "before_sha256": "7594d921bb5b54ff628713d602a06c91c6406fd409f119718ab131c88335e7a6",
-      "sha256": "328102b775c78e545147d670eecea654091e7d442394ca7814e67eec53cbc8fa"
+      "sha256": "f44f1ebfca08f590697ed64fcc7dc79e87d0a0e30a59095bdb00fc87122d8eca"
     },
     {
       "path": "src/ops/integrated_paper_shadow_observation_wallclock_session_execution_v1/wallclock_evidence_v1.py",
@@ -7984,7 +8004,7 @@
     {
       "path": "src/ops/wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_hardening_v2/hardening_cycle_bridge_v2.py",
       "before_sha256": "74190c75dab9f57067d336d2fb6f9e4a6391b6a351f67b75da2d55bf5dd2a96d",
-      "sha256": "e068d24c6820d5782226068c4be4cd522a0ce38219048475d486e37504517a41"
+      "sha256": "c3f53a109731fa3aeeec22e75de32bcd3ca506688640fdc05d88b821d5962153"
     },
     {
       "path": "src/ops/wallclock_full_canonical_decision_to_simulated_economics_runtime_bridge_hardening_v2/idempotent_portfolio_v2.py",
@@ -10552,6 +10572,11 @@
       "sha256": "a33946e18ad98e9307db6cc26ecc5a7a08e2409d672b4f79baacd4675bbc9a2d"
     },
     {
+      "path": "tests/ops/test_independent_booking_clock_v1.py",
+      "before_sha256": null,
+      "sha256": "c325105c2c682c69f716c3764d9db81572b708cfb019dc01a3f4b6719466b6af"
+    },
+    {
       "path": "tests/ops/test_independent_funding_ws_v1.py",
       "before_sha256": null,
       "sha256": "ea58e848694f6c6bd4b5c55bf9b0c3e3fcf897e9542b6e1c2a7caa415ae36031"
@@ -10567,9 +10592,19 @@
       "sha256": "51c3a69caa77d1e224ae52a14a472f68315fe3f2e7f044d786d686276a48336d"
     },
     {
+      "path": "tests/ops/test_independent_paper_recovery_v1.py",
+      "before_sha256": null,
+      "sha256": "d6b8324943a106b1f77c319a1a4fc787684e426bebccd010972f2e8801a5d8e3"
+    },
+    {
+      "path": "tests/ops/test_independent_shadow_history_v1.py",
+      "before_sha256": null,
+      "sha256": "fb26925409713af5247eda2a8044210d5d4e55f989b78a50e1c1cadd3fd5352c"
+    },
+    {
       "path": "tests/ops/test_independent_shadow_model_v1.py",
       "before_sha256": null,
-      "sha256": "1a3e745ac75ee83b0fb10965d541a21c71f36d5c9556018e49f63c92fc562399"
+      "sha256": "0d04ec402082769810475ccf37a72eddae4a8cf998c9d46dab7c19d560d2ae46"
     },
     {
       "path": "tests/ops/test_independent_slot_occupancy_v1.py",
@@ -10579,7 +10614,7 @@
     {
       "path": "tests/ops/test_individual_slot_sources_v1.py",
       "before_sha256": null,
-      "sha256": "68a117c980432d7f0f097109864b1b65fb63852585e1ae3d2ace8d4734064aca"
+      "sha256": "1fc4e140fb1b36e6ef5cae33a749bbf7c0534b89e56d041ab722bf410e71bf16"
     },
     {
       "path": "tests/ops/test_inspect_btc_demo_account_v1.py",
@@ -11599,7 +11634,7 @@
     {
       "path": "tests/ops/test_slot5_paper_v1.py",
       "before_sha256": null,
-      "sha256": "127b5c5493cd3d5f3140324bcce20dd12b07e644899dc208cfe6942b0051a5a3"
+      "sha256": "5db8440221ceea2d2b0b839892a78fa606c10f84b5fd535082b5e9d44a51a194"
     },
     {
       "path": "tests/ops/test_slot_economics_capital_contract_v1.py",

@@ -16,6 +16,9 @@ from src.ops.bounded_peaktrade_system_composition_v1.xperp_paper_episode_outcome
     read_xperp_paper_episode_outcome_v1,
 )
 from src.ops.exit_policy_producer_binding_v1.models_v1 import canonical_digest_v1
+from src.ops.productive_futures_accounting_runtime_binding_v1.accounting_engine_v1 import (
+    accounting_decimal_context_v1,
+)
 
 
 def require(ok, reason):
@@ -58,6 +61,7 @@ def paper_opening(root, *, manifest, confirmation):
     return _paper_evidence(root, manifest, confirmation)
 
 
+@accounting_decimal_context_v1()
 def _paper_evidence(root, manifest, confirmation):
     """Unregistered archive observations are diagnostics and have no development role."""
     ar = _Archive(root)

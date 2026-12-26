@@ -1,6 +1,6 @@
 """I05. Inputs are reconstructed before the comparison consumer sees them."""
 
-from decimal import Decimal as D
+from decimal import Decimal as D, localcontext
 from hashlib import sha256
 import json
 
@@ -437,6 +437,13 @@ def test_paper_first_cross_ends_one_flat_episode_and_requires_exact_ack(tmp_path
     row = verify(ack)
     assert row["identity"]["side"] == "SELL" and row["position_episode"] == "ep"
     assert row["closed_ns"] == 160000000000 and row["confirmed_ns"] == row["closed_ns"] + 1
+    with monkeypatch.context() as patch, localcontext() as caller:
+        caller.prec = 9
+        patch.setitem(first, "event_time_unix", 100.000000001)
+        assert verify(ack)["open_ns"] == 100000000001
+        patch.setitem(first, "event_time_unix", 100.0000000001)
+        with pytest.raises(ValueError, match="PRECISION"):
+            verify(ack)
     with pytest.raises(ValueError, match="MANIFEST"):
         source.paper_opening(root, manifest="f" * 64, confirmation=digest(ack))
     with pytest.raises(ValueError, match="CONFIRMATION"):

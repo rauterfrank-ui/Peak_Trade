@@ -335,7 +335,7 @@ class _Entry:
         if observed.get("observed_side") != self.model["plan"]["side"]:
             return None
         limit = self.limit
-        session.measured_cap = None
+        session.measured_cap = getattr(self, "rechecked_limit", None)
         for attempt in range(2):
             try:
                 row, fill = paper.opening(

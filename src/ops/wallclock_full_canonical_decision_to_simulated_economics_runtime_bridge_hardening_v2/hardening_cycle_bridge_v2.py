@@ -1919,7 +1919,21 @@ def run_hardened_bridge_cycle_v2(
         )
     from scripts.ops.independent_shadow_model_v1 import measured
 
-    with measured(ranked_card if ranked_inputs is not None else None, ranked_review):
+    with measured(
+        ranked_card if ranked_inputs is not None else None, ranked_review
+    ) as direction_window:
+        if direction_window is not None:
+            replay_input = replace(
+                replay_input,
+                price_path=direction_window["path"],
+                input_digest=hashlib.sha256(
+                    json.dumps(
+                        [replay_input.input_digest, direction_window],
+                        sort_keys=True,
+                        allow_nan=False,
+                    ).encode()
+                ).hexdigest(),
+            )
         slot_reasons = ()
         if ranked_inputs is not None or (
             instrument_card_market is not None and forced_actionable is None
