@@ -190,10 +190,15 @@ def admission(trust, heartbeat, *, anchors, preview_pin):
         and heartbeat["preview"] == preview_pin
         and ctl.head() == rev
         and ctl.host_plan(rev) == json.loads(markers(trust)["enabled.json"])
-        and enrolled(rev) == trust
-        and trust["calendar"]["development"][0] == batch["key"],
+        and enrolled(rev) == trust,
         "SCOPE",
     )
+    if trust["calendar"]["development"][0] != batch["key"]:
+        from . import continuation, supervisor
+
+        record = supervisor._schedule(Path(trust["supervisor"]), heartbeat["schedule"])
+        require(record["trust"] == trust and record["preflight"]["preview"] == preview_pin, "SCOPE")
+        continuation.current(record)
     now = time()
     guard(trust, heartbeat, now)
     # manual._request timestamps the receiver deadline in whole Unix seconds.

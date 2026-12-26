@@ -17,6 +17,7 @@ from nacl.signing import SigningKey
 
 from scripts.ops.offline_flat_originals_v1 import checked, digest, retain, study, workspace
 from src.ops.filegate_recovery_authority_v1 import _signed, _verify
+from . import continuation
 from . import handover as h
 from .maintenance import ctl, require, _file
 
@@ -61,10 +62,14 @@ def _schedule(root, pin):
         and check["accepted"]["receiver_sha256"] == trust["receiver_sha256"],
         "SCHEDULE",
     )
+    continuation.verify_record(record)
     return record
 
 
 def _recheck(record):
+    if "continuation" in record:
+        continuation.recheck(record)
+        return
     trust = record["trust"]
     check = record["preflight"]
     accepted = check["accepted"]
@@ -196,6 +201,8 @@ def ready(trust, *, anchors, preview_pin, schedule_pin):
 
     h._armed(trust, heartbeat, now)
     service.confirm(trust, heartbeat, active=False)
+    if "continuation" in record:
+        continuation.current(record)
     now = time()
     h._armed(trust, heartbeat, now)
     require(heartbeat["schedule"] == schedule_pin and now < trust["batch"]["opens"], "ARM_TIME")
@@ -231,6 +238,8 @@ def handoff(trust, *, anchors, preview_pin, schedule_pin):
 
     request = h.admission(trust, heartbeat, anchors=anchors, preview_pin=preview_pin)
     receiver = service.confirm(trust, heartbeat, active=True)
+    if trust["batch"]["key"] != trust["calendar"]["development"][0]:
+        continuation.current(_schedule(Path(trust["supervisor"]), schedule_pin))
     now = time()
     h.guard(trust, heartbeat, now)
     h.calendar.require_series_window(trust, int(now))
@@ -253,6 +262,8 @@ def require_handoff(trust, run):
     heartbeat = read_heartbeat(trust)
     h.guard(trust, heartbeat, time())
     packet = _receipt(trust, run)
+    if trust["batch"]["key"] != trust["calendar"]["development"][0]:
+        continuation.dispatch(trust, heartbeat["schedule"])
     require(
         packet["at"] <= time()
         and packet["owner"] == heartbeat["owner"]

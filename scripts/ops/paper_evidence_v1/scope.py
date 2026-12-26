@@ -276,6 +276,12 @@ def prepare_order(queue, run, slot, cfg, profile, deadline):
         and run.id == trust["batch"]["run"],
         "REQUEST_SCOPE",
     )
+    if trust["batch"]["key"] != trust["calendar"]["development"][0]:
+        from . import continuation, supervisor
+
+        continuation.dispatch(
+            trust, supervisor.read_heartbeat(trust)["schedule"], lane=slot, config=cfg
+        )
     _, entry = registration.prospective(trust, slot, config, time())
     directory = Path(entry["archive"])
     workspace(directory)

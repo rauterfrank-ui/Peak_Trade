@@ -3062,6 +3062,11 @@
       "sha256": "98e525f619c70e3df8d68a46e57e00aa02ebb8fcc867e387393c3938c25062d4"
     },
     {
+      "path": "scripts/ops/paper_evidence_v1/continuation.py",
+      "before_sha256": null,
+      "sha256": "04b9b2ff56ea3a27e6ac602d48b2d78c7f90e6fac521f55b4f6dc8fa4d3754b5"
+    },
+    {
       "path": "scripts/ops/paper_evidence_v1/entry.py",
       "before_sha256": null,
       "sha256": "37f44defff55f87d75f4058b3ad4b182e3b897ef594e060f66ee49d4eae13be4"
@@ -3074,7 +3079,7 @@
     {
       "path": "scripts/ops/paper_evidence_v1/handover.py",
       "before_sha256": null,
-      "sha256": "650f36ca983abb3cfbc6a3ac381e45a7781fc9ff32a10e54078b097eea035df5"
+      "sha256": "593710b23f002426e79a96110a9c0996d0debc14817534c7ac7dcb38de2bcb2f"
     },
     {
       "path": "scripts/ops/paper_evidence_v1/host.py",
@@ -3104,7 +3109,7 @@
     {
       "path": "scripts/ops/paper_evidence_v1/progression.py",
       "before_sha256": null,
-      "sha256": "08f586792dde44d21a677d0c2d1d8b7d15e1a21f30dabd9ac9d30445f6ca5d9a"
+      "sha256": "f4a1a9d82f9c662c3e3dbd91583efa6d483326070c2764c13cb3636bd6aae523"
     },
     {
       "path": "scripts/ops/paper_evidence_v1/registration.py",
@@ -3119,7 +3124,7 @@
     {
       "path": "scripts/ops/paper_evidence_v1/scope.py",
       "before_sha256": null,
-      "sha256": "fdc9422124374ea47ca55182f46e038697dd10f21b0a6f7251b26f570ef1b98f"
+      "sha256": "dce1189ebe583817e79c9c117922b75fe01912163f29093508b85294ce5272b4"
     },
     {
       "path": "scripts/ops/paper_evidence_v1/series.py",
@@ -3134,7 +3139,7 @@
     {
       "path": "scripts/ops/paper_evidence_v1/supervisor.py",
       "before_sha256": null,
-      "sha256": "fd1ede5affb74f747ccb11aa1cde49d10179338d638936d3848e919da28aa72f"
+      "sha256": "d5e45d31299a194a103346e16b288678ca80ae12761f010a1c761e5900236ea4"
     },
     {
       "path": "scripts/ops/paper_funding_session_v1.py",
@@ -10770,6 +10775,11 @@
       "path": "tests/ops/test_paper_comparison_v1.py",
       "before_sha256": null,
       "sha256": "1eec5cdb818595cffec48904b80330df7e1f8c7dbd9ce820b6ad310ecb29604a"
+    },
+    {
+      "path": "tests/ops/test_paper_continuation_v1.py",
+      "before_sha256": null,
+      "sha256": "c10344d716d36c6619eccf11ab9b02925e47f0628775140227bc7e2e51d1ceec"
     },
     {
       "path": "tests/ops/test_paper_delivery_v1.py",

@@ -34,11 +34,25 @@ def _preview(folder, pin, anchors, index):
 
 
 def _unused(trust):
-    batch = trust["batch"]
     require(
         all(not any(Path(trust[k]).iterdir()) for k in ("series", "supervisor")),
         "OCCUPIED",
     )
+    _unused_sessions(trust)
+
+
+def _available(trust, registered):
+    if registered is None:
+        return _unused(trust)
+    root = Path(trust["supervisor"])
+    require(not any(Path(trust["series"]).iterdir()), "OCCUPIED")
+    require({p.name for p in root.iterdir()} <= {"schedule.json", "service.plist"}, "OCCUPIED")
+    checked(root / "schedule.json", registered)
+    _unused_sessions(trust)
+
+
+def _unused_sessions(trust):
+    batch = trust["batch"]
     receiver = manual.BASE / "receiver"
     for slot in batch["slots"]:
         name = f"scheduled-{batch['run']}-s{slot}"
@@ -59,7 +73,8 @@ def _unused(trust):
         require(
             not db.execute("SELECT 1 FROM runs WHERE id=?", (batch["run"],)).fetchone()
             and not db.execute(
-                "SELECT 1 FROM manual_requests_v1 WHERE request_key=?", (batch["key"],)
+                "SELECT 1 FROM manual_requests_v1 WHERE request_key=? OR run=?",
+                (batch["key"], batch["run"]),
             ).fetchone(),
             "REUSED",
         )
@@ -105,7 +120,7 @@ def _observations(ref, current, successor, index, anchors, revoked, parent):
     return observations
 
 
-def _assess(refs, preview, pin, anchors, prior, at, signatures):
+def _assess(refs, preview, pin, anchors, prior, at, signatures, *, registered=None):
     refs, anchors, prior, signatures = deepcopy((refs, anchors, prior, signatures))
     require(
         type(refs) is list
@@ -118,7 +133,7 @@ def _assess(refs, preview, pin, anchors, prior, at, signatures):
     maintenance.stopped()
     target = _preview(preview, pin, anchors, len(refs))
     require(study._time(at) and at <= time.time() < target["batch"]["opens"], "WINDOW")
-    _unused(target)
+    _available(target, registered)
     current = _preview(Path(refs[0]["preview"]), refs[0]["pin"], anchors, 0)
     parent = None
     revoked = []
@@ -164,7 +179,7 @@ def _assess(refs, preview, pin, anchors, prior, at, signatures):
         previous = checked(Path(ref["preview"]) / "preview.json", ref["pin"])["trust"]
         checked(Path(previous["series"]) / "review.json", ref["review"])
     require(_preview(preview, pin, anchors, len(refs)) == target, "CHANGED")
-    _unused(target)
+    _available(target, registered)
     archive._check_stopped(revoked)
     require(at <= time.time() < target["batch"]["opens"], "WINDOW")
     return body, revoked
@@ -241,7 +256,14 @@ def _selections(trust, decision, sources):
 
 
 @study.accounting_decimal_context_v1()
-def _handover(
+def _handover(*args, **kwargs):
+    with maintenance.locked() as guard:
+        body, selection, _, _ = _checked_handover(guard, *args, registered=None, **kwargs)
+    return body, selection
+
+
+def _checked_handover(
+    guard,
     preview,
     pin,
     anchors,
@@ -254,6 +276,7 @@ def _handover(
     confirmation,
     controller,
     journal_pin,
+    registered=None,
 ):
     """Check a planning decision and the paused installation under the maintenance locks."""
     anchors, review, endorsement = deepcopy((anchors, review, endorsement))
@@ -270,7 +293,7 @@ def _handover(
     )
     refs = review["refs"]
     ctl = maintenance.ctl
-    with maintenance.locked() as guard, originals.verify_existing():
+    with originals.verify_existing():
         trust = _preview(preview, pin, anchors, len(refs))
         require(
             Path(trust["checkout"]) == Path.cwd()
@@ -278,13 +301,19 @@ def _handover(
             and issued < trust["batch"]["opens"],
             "HANDOVER_SCOPE",
         )
-        maintenance._rollback_guard(journal_pin)
+        if registered is None:
+            maintenance._rollback_guard(journal_pin)
+        else:
+            # This timer may itself be loaded. Recheck its exact schedule and journal.
+            require(handover.journal() == journal_pin, "JOURNAL_CHANGED")
         release = checked(preview / "preview.json", pin)["release"]
         accepted = handover._installed(
             trust, release, directory, confirmation, controller, journal_pin
         )
         # Check the series after the remote revision lookup, not against a cached receipt.
-        decision, revoked = _assess(preview=preview, pin=pin, anchors=anchors, **review)
+        decision, revoked = _assess(
+            preview=preview, pin=pin, anchors=anchors, registered=registered, **review
+        )
         body = dict(
             schema="paper.paused_followup_handover.v1",
             issued=issued,
@@ -313,13 +342,17 @@ def _handover(
         )
         if selection is not None:
             require(_selections(trust, decision, sources) == selection, "SELECTION_CHANGED")
-        _unused(trust)
-        maintenance._rollback_guard(journal_pin)
+        _available(trust, registered)
+        if registered is None:
+            maintenance._rollback_guard(journal_pin)
+        else:
+            # This timer may itself be loaded. Recheck its exact schedule and journal.
+            require(handover.journal() == journal_pin, "JOURNAL_CHANGED")
         guard()
         revoked.append(Path(trust["preview"]) / (digest(body) + ".revoked"))
         archive._check_stopped(revoked)
     require(issued <= time.time() < trust["batch"]["opens"], "HANDOVER_WINDOW")
-    return body, selection
+    return body, selection, revoked, decision["observations"]
 
 
 def handover_request(preview, pin, *, anchors, review, issued, **installation):
@@ -355,6 +388,22 @@ def verify_selection(
     must still read N5 again at dispatch. No profile, request or permission is issued.
     """
     require(type(endorsement) is dict, "HANDOVER_SIGNATURES")
+    sources = _sources(sources)
+    body, selection = _handover(
+        preview, pin, anchors, review, issued, endorsement, sources, **installation
+    )
+    return dict(
+        status="PAUSED_SELECTION_MATCHED",
+        handover=digest(body),
+        assessment=body["assessment"],
+        preview=pin,
+        slots=selection,
+        authority="NONE",
+        automatic_followup=False,
+    )
+
+
+def _sources(sources):
     sources = deepcopy(sources)
     receiver = manual.BASE / "receiver"
     require(
@@ -370,15 +419,4 @@ def verify_selection(
         ),
         "SELECTION_SOURCES",
     )
-    body, selection = _handover(
-        preview, pin, anchors, review, issued, endorsement, sources, **installation
-    )
-    return dict(
-        status="PAUSED_SELECTION_MATCHED",
-        handover=digest(body),
-        assessment=body["assessment"],
-        preview=pin,
-        slots=selection,
-        authority="NONE",
-        automatic_followup=False,
-    )
+    return sources
