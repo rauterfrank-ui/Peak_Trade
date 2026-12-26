@@ -402,3 +402,58 @@ Freigabedaten, reale Marktzeit und Teile der Host-Abschlussprüfung.
 Sie prüft die fachliche Verarbeitung der Testdaten und die Reihenfolge
 der Übergänge. Dauerhafte Schlüsselbereitstellung, getrennte Schreibrechte,
 echte Systemneustarts und ein unbeaufsichtigter Dauerbetrieb bleiben offen.
+
+## Etappe 6 · Dienstmeldung nach einem Abbruch wiederherstellen
+
+Ein Prozess kann nach der Veröffentlichung des vollständigen
+Vier-Slot-Berichts und vor der dauerhaften Dienstmeldung ausfallen.
+Beim nächsten Aufruf des [Zeitdienstes](../../../scripts/ops/paper_evidence_v1/service.py)
+darf die [Abschlussprüfung](../../../scripts/ops/solo_paper_v1/settlement.py)
+genau diese Meldung ergänzen. Das gilt auch beim Einstieg zur
+Wiederaufnahme nach der Anmeldung. Die Regel bleibt auf den signierten
+Offline-Empfänger und den ersten Entwicklungstermin begrenzt.
+
+### Prüfung und einziger Schreibvorgang
+
+1. Zunächst greifen die bisherigen Abschaltregeln. Der Wiederanlauf
+   benötigt die bestätigte Pause, entladene Dienste und ein Journal
+   ohne offene Aufträge. Ein gesperrter Wiederanlauf bleibt gesperrt.
+2. Die Abschlussprüfung übernimmt die vorhandenen Sperren für Steuerung,
+   Host, Termin und Belege. Ein belegter Termin lässt keinen zweiten
+   Prüfer gleichzeitig zu. Die Zuordnung zum Termin, der ursprüngliche
+   Dienstanspruch, die Übergabe, das Verzeichnis `review-started` und
+   die zur Generation gehörende `review-intent.json` müssen bestehen.
+3. Der [Kalender](../../../scripts/ops/paper_evidence_v1/calendar.py)
+   prüft die ursprüngliche Vorschau, die Abschaltung, vier Rückgaben,
+   zwei Shadow-Fenster und beide Paper-Messungen. Im
+   [Nur-Lese-Modus](../../../scripts/ops/offline_flat_originals_v1.py)
+   müssen alle vom Kalender und seinen Verbrauchern erwarteten Belege
+   bereits vorliegen. Die Prüfung berechnet das Ergebnis erneut und
+   vergleicht es mit `review.json`. Sie schreibt keinen Ersatzbericht.
+4. Danach prüft der Dienst die Zuordnung zu den vier Aufträgen, den
+   Widerruf beider Paper-Aufträge, die beiden Bescheinigungen, die
+   Übergabe, die Sperren und den Stillstand erneut. Erst dann darf er
+   die fehlende `service-result.json` mit `REVIEW_CALLED`, Termin,
+   Generation, Prüfsumme des Berichts und `authority=NONE` veröffentlichen.
+   Dieselbe Meldung entsteht beim regulären erfolgreichen Abschluss.
+5. Die nächste Wiederaufnahme prüft die gespeicherte Erfolgsmeldung
+   erneut gegen die Originale. Meldungen aus Etappe 5 ohne zusätzliche
+   Berichtsprüfsumme bleiben nach vollständiger Prüfung unverändert lesbar.
+   Ein vorhandenes Ergebnis wird weder ersetzt noch hochgestuft.
+
+| Fall | Wirkung |
+|---|---|
+| Dienstmeldung fehlt, vollständiger Bericht stimmt | Die Meldung wird automatisch ergänzt. |
+| Abbruch vor oder nach dem Schreiben der Meldung | Der nächste Aufruf ergänzt die Meldung oder prüft die vorhandene Meldung. |
+| Auswertungsabsicht vorhanden, Bericht fehlt | Keine Neuerstellung. Die Sperre wegen unbekannter Wirkung bleibt bestehen. |
+| Ausschluss, abweichender Bericht, Widerruf oder fehlende Originale | Kein erfolgreicher Abschluss durch die Wiederaufnahme. |
+| Ungeklärter Auftrag, verlorene Zuordnung oder anderer Empfänger | Die bisherigen Regeln gelten weiter. |
+
+Die [Fehlerproben](../../../tests/ops/test_solo_rehearsal_v1.py)
+unterbrechen die Übergabe vor und nach dem Schreiben und vergleichen
+die Dateien einschließlich ihrer Identität und Änderungszeit. Die
+Dateisperren koordinieren die beteiligten Programme. Sie garantieren
+keine gemeinsame Transaktion über alle Dateien und das Journal.
+Ein erfolgreicher Wiederaufruf bestätigt die frühere Auswertung.
+Er startet weder einen neuen Termin noch Training, Testnet oder Live.
+Die Probe installiert keinen Dienst und belegt keinen Rechnerneustart.

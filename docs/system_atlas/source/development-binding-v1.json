@@ -2134,7 +2134,7 @@
     {
       "path": "docs/ops/specs/SOLO_PAPER_ROLES_V1.md",
       "before_sha256": null,
-      "sha256": "9653ab7a4964c5723d0d79105b668f1c2d7511d852414d17ec20687c0f075b24"
+      "sha256": "d9bee085d584c9b6470f13df057eaaa670ee87051205e23fa426f4f9e65f88d4"
     },
     {
       "path": "docs/ops/specs/SOPH_SHADOW_CAPITAL_RISK_OFFLINE_V1.md",
@@ -3144,7 +3144,7 @@
     {
       "path": "scripts/ops/paper_evidence_v1/service.py",
       "before_sha256": null,
-      "sha256": "bec233a6894ceff67ecad61a2c0325620fda89aefa20681bfcd493596f0079ab"
+      "sha256": "1cc740186c5e6536a3c72be4bc297ebe2e537b626c77c798cc89b8b24c0681ab"
     },
     {
       "path": "scripts/ops/paper_evidence_v1/supervisor.py",
@@ -4039,7 +4039,7 @@
     {
       "path": "scripts/ops/solo_paper_v1/settlement.py",
       "before_sha256": null,
-      "sha256": "af196f75c78f9e6361453168d29b9bf6892453589f3f3cb85fe22b01acdacb03"
+      "sha256": "39e9a28bbbd0156de5bb32b6576baa770ec38eb6a535fbfa98c1e0710d3d625c"
     },
     {
       "path": "scripts/ops/up_paper_measurement_v1.py",
@@ -10939,7 +10939,7 @@
     {
       "path": "tests/ops/test_paper_service_v1.py",
       "before_sha256": null,
-      "sha256": "e692b5561e6b9c4ba0c99b67eb1a7b226562ac7bc392457ce6432288ead17aee"
+      "sha256": "7024da6c1de62101f0f8f1ea1293c73a019bbe0a45b11829f6128a17e4970fef"
     },
     {
       "path": "tests/ops/test_paper_shadow_mark_clock_offline_v1.py",
@@ -11539,7 +11539,7 @@
     {
       "path": "tests/ops/test_solo_rehearsal_v1.py",
       "before_sha256": null,
-      "sha256": "86cd7c1c7339b064f3daba962fa810e8efdb9c1de246551c6284958e4900f655"
+      "sha256": "2d54a5ea1a134fb5e576621a3f11af4936de82fa4a08a4ca719c9dc381a3e1df"
     },
     {
       "path": "tests/ops/test_soph_shadow_capital_risk_binding_v1.py",

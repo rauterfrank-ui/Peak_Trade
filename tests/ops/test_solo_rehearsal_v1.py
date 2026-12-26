@@ -549,3 +549,201 @@ def test_no_unsafe_signer_retry(fault, rehearsal):
         with pytest.raises(ValueError, match="OPEN_OR_UNCERTAIN"):
             task.result(timeout=15)
         assert_halted(x)
+
+
+@pytest.fixture
+def lost_receipt(rehearsal, monkeypatch):
+    """Interrupt the real service only after the complete review is durable."""
+    x = rehearsal
+    p = x.p
+    x.result = p.root / "service-result.json"
+    x.report = p.folder / "review.json"
+    x.intent = p.root / "review-intent.json"
+    save = service.retain
+
+    def interrupt(path, value):
+        if path == x.result:
+            x.expected = value
+            assert value == dict(
+                service._claim(p.schedule, p.gen),
+                status="REVIEW_CALLED",
+                review=digest(study.read_v1(x.report)),
+            )
+            raise InterruptedError("AFTER_REPORT")
+        return save(path, value)
+
+    with supervising(x) as (_, task, _release):
+        handoff(x, task)
+        slots.shadow(x, 1)
+        left = slots.freeze(x, 2)
+        slots.shadow(x, 4)
+        x.right = slots.freeze(x, 5)
+        run_until(x, task, x.start + 130, every_pulse=False)
+        for observation in (left, x.right):
+            certify(x, observation)
+        x.clock.send(x.trust["shutdown"])
+        x.clock.expect("stopped", task)
+        assert_stopped(x)
+        with monkeypatch.context() as mp:
+            mp.setattr(service, "retain", interrupt)
+            x.clock.send(x.trust["review_at"])
+            with pytest.raises(InterruptedError, match="AFTER_REPORT"):
+                task.result(timeout=30)
+
+    assert not x.result.exists() and x.intent.exists()
+    monkeypatch.setattr(service, "_review", pytest.fail)
+    monkeypatch.setattr(supervisor, "_lease", pytest.fail)
+    monkeypatch.setattr(supervisor, "_watch", pytest.fail)
+    return x
+
+
+@pytest.mark.parametrize("restart", [jobs.recover, jobs.resume])
+def test_restore_only_service_receipt(lost_receipt, restart, monkeypatch):
+    x = lost_receipt
+    if restart == jobs.resume:
+        jobs.login(x.p)
+    monkeypatch.setattr(handover, "archive", pytest.fail)
+    before = inputs.snapshot_files(x.root)
+    assert restart(x.p) == "REVIEW_CALLED"
+    assert study.read_v1(x.result) == x.expected
+    after = inputs.snapshot_files(x.root)
+    assert restart(x.p) == "REVIEW_CALLED"
+    assert inputs.snapshot_files(x.root) == after
+    after.pop(x.result.relative_to(x.root))
+    assert before == after
+    service.m.stopped()
+
+
+def test_receipt_recovery_interrupted_twice(lost_receipt, monkeypatch):
+    x = lost_receipt
+    before = inputs.snapshot_files(x.root)
+    save = settlement.retain
+    for published in (False, True):
+
+        def interrupt(path, value):
+            assert path == x.result and value == x.expected
+            if published:
+                save(path, value)
+            raise InterruptedError("RECEIPT")
+
+        with monkeypatch.context() as mp:
+            mp.setattr(settlement, "retain", interrupt)
+            with pytest.raises(InterruptedError, match="RECEIPT"):
+                jobs.recover(x.p)
+        if not published:
+            assert before == inputs.snapshot_files(x.root)
+    after = inputs.snapshot_files(x.root)
+    assert jobs.recover(x.p) == "REVIEW_CALLED"
+    assert after == inputs.snapshot_files(x.root)
+
+
+def test_missing_report_never_reconstructed(lost_receipt):
+    x = lost_receipt
+    x.report.unlink()
+    assert jobs.recover(x.p) == "MANUAL_REVIEW"
+    assert not x.report.exists()
+    assert study.read_v1(x.result)["status"] == "MANUAL_REVIEW"
+
+
+def test_recheck_existing_and_legacy_receipts(lost_receipt):
+    x = lost_receipt
+    legacy = dict(service._claim(x.p.schedule, x.p.gen), status="REVIEW_CALLED")
+    service.retain(x.result, legacy)
+    before = inputs.snapshot_files(x.root)
+    assert jobs.recover(x.p) == "REVIEW_CALLED"
+    assert inputs.snapshot_files(x.root) == before
+    slots.rewrite(x.result, dict(legacy, review="b" * 64))
+    with pytest.raises(ValueError, match="SOLO_ACK_RESULT"):
+        jobs.recover(x.p)
+    slots.rewrite(x.result, x.expected)
+    x.report.unlink()
+    with pytest.raises(FileNotFoundError):
+        jobs.recover(x.p)
+    assert not x.report.exists()
+
+
+@pytest.mark.parametrize(
+    "fault,reason",
+    [
+        ("foreign_intent", "ANCHOR"),
+        ("handoff", "SOLO_ACK_HANDOFF"),
+        ("altered_report", "ANCHOR"),
+        ("excluded", "SOLO_ACK_BLOCKED"),
+        ("missing_start", "review-started"),
+        ("lost_shutdown", "shutdown.json"),
+        ("lost_host", "host.json"),
+        ("lost_export", "export.json"),
+        ("lost_inventory", "inventory.json"),
+        ("changed_at_return", "SOLO_ACK_BLOCKED"),
+        ("concurrent_result", "SOLO_ACK_RACE"),
+        ("revoked_during_replay", "ORDER"),
+        ("missing_intent", "review-intent.json"),
+    ],
+)
+def test_no_unproven_acknowledgement(lost_receipt, monkeypatch, fault, reason):
+    x = lost_receipt
+    p = x.p
+    excluded = p.folder / "excluded.json"
+    if fault == "foreign_intent":
+        slots.rewrite(x.intent, dict(generation="c" * 64, authority="NONE"))
+    elif fault == "handoff":
+        slots.rewrite(x.report, dict(study.read_v1(x.report), handoff="a" * 64))
+    elif fault == "altered_report":
+        body = study.read_v1(x.report)
+        body["slots"]["5"]["measured_fills"] = 1
+        slots.rewrite(x.report, body)
+    elif fault == "excluded":
+        service.retain(excluded, dict(authority="NONE"))
+    elif fault == "missing_start":
+        (p.folder / "review-started").rmdir()
+    elif fault == "missing_intent":
+        x.intent.unlink()
+    elif fault == "lost_shutdown":
+        (p.folder / "shutdown.json").unlink()
+    elif fault == "lost_host":
+        x.right.target.unlink()
+    elif fault == "lost_export":
+        (x.right.archive / "export.json").unlink()
+    elif fault == "lost_inventory":
+        (p.folder / "inventory.json").unlink()
+    else:
+        replay = calendar.review
+        if fault == "revoked_during_replay":
+            target = p.folder / (
+                study.read_v1(p.folder / "paper-order-2.json")["order"] + ".revoked"
+            )
+        else:
+            target = excluded if fault == "changed_at_return" else x.result
+
+        def change(*args, **kwargs):
+            pin = replay(*args, **kwargs)
+            study.publish_v1(target, dict(authority="NONE"))
+            return pin
+
+        monkeypatch.setattr(calendar, "review", change)
+    before = inputs.snapshot_files(x.root)
+    with pytest.raises((ValueError, FileNotFoundError), match=reason):
+        jobs.recover(p)
+    after = inputs.snapshot_files(x.root)
+    if fault in ("changed_at_return", "concurrent_result", "revoked_during_replay"):
+        assert study.read_v1(target) == dict(authority="NONE")
+        after.pop(target.relative_to(x.root))
+    assert before == after
+    service.m.stopped()
+
+
+def test_receipt_requires_same_generation_and_exclusive_timer(lost_receipt):
+    import fcntl
+
+    x = lost_receipt
+    p = x.p
+    record = supervisor._schedule(p.root, p.schedule)
+    before = inputs.snapshot_files(x.root)
+    with pytest.raises(ValueError, match="SOLO_ACK_SCOPE"):
+        settlement.acknowledge(record, service._claim(p.schedule, "c" * 64))
+    with (p.root / "schedule.json").open("rb") as held:
+        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with pytest.raises(BlockingIOError):
+            jobs.recover(p)
+    assert inputs.snapshot_files(x.root) == before
+    assert jobs.recover(p) == "REVIEW_CALLED"

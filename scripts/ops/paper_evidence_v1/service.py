@@ -325,11 +325,14 @@ def run(root, pin, generation, abort, *, resume_only=False):
         m.stopped()
         return "MANUAL_REVIEW"
     if recovery and os.path.lexists(result):
+        from scripts.ops.solo_paper_v1 import settlement
+
         # Even a terminal record cannot replace the actual stop and readback.
         m.stopped()
         saved = study.read_v1(result)
+        if saved["status"] == "REVIEW_CALLED" and settlement.rehearsal(trust):
+            return settlement.acknowledge(record, claim, existing=saved)
         if saved["status"] == "EXCLUDED_INCOMPLETE":
-            from scripts.ops.solo_paper_v1 import settlement
             from scripts.ops.offline_flat_originals_v1 import verify_existing
 
             with verify_existing():
@@ -353,6 +356,12 @@ def run(root, pin, generation, abort, *, resume_only=False):
             "SERVICE_RESULT",
         )
         return saved["status"]
+    if recovery and os.path.lexists(Path(trust["series"]) / "review.json"):
+        from scripts.ops.solo_paper_v1 import settlement
+
+        # Bypass the normal archive writer and the one-shot review callback.
+        if settlement.rehearsal(trust):
+            return settlement.acknowledge(record, claim)
     if not recovery:
         require(
             _file(root / "service.plist") == plistlib.dumps(spec)
@@ -370,6 +379,14 @@ def run(root, pin, generation, abort, *, resume_only=False):
             "SERVICE_USED",
         )
     exclusion = None
+    receipt = dict(claim)
+
+    def review():
+        from scripts.ops.solo_paper_v1 import settlement
+
+        report = _review(record)
+        if settlement.rehearsal(trust):
+            receipt["review"] = report
 
     def exclude():
         from scripts.ops.solo_paper_v1 import settlement
@@ -378,12 +395,10 @@ def run(root, pin, generation, abort, *, resume_only=False):
         exclusion = settlement.exclude(record)
         return exclusion is not None
 
-    state = timer.serve(
-        root, pin, stop=stop, review=lambda: _review(record), abort=abort, exclude=exclude
-    )
+    state = timer.serve(root, pin, stop=stop, review=review, abort=abort, exclude=exclude)
     expected = ("EXCLUDED_INCOMPLETE",) if exclusion else ("REVIEW_CALLED", "MANUAL_REVIEW")
     require(stop.confirmed and state in expected, "SERVICE_RESULT")
-    receipt = dict(claim, status=state)
+    receipt["status"] = state
     if exclusion:
         receipt["exclusion"] = exclusion
     retain(result, receipt)

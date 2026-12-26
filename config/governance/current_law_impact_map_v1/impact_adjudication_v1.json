@@ -3135,5 +3135,6 @@
   "increment_reason_paper_followup_registration_v1": "Bind separately countersigned Paper follow-up schedules to reviewed observations, installation, journal and N5 selections. No dispatch or activation.",
   "increment_reason_paper_walkforward_v1": "Freeze signed development-only estimates before the next Paper observation, consume both on one input and verify the host receipt. No entry authority. Test Shadow admission under contention.",
   "increment_reason_paper_projection_v1": "Reconstruct the paused Paper installation manifest from the package and nine files, and recheck cold acceptance after checkout inspection. No service activation.",
-  "increment_reason_solo_paper_roles_v1": "Rehearse separate roles under one owner, one-time Paper grants, returned observations and independent shutdown. Retry a lost countersignature within the deadline and exclude an incomplete offline series before review. No installation, dispatch or runtime authority."
+  "increment_reason_solo_paper_roles_v1": "Rehearse separate roles under one owner, one-time Paper grants, returned observations and independent shutdown. Retry a lost countersignature within the deadline and exclude an incomplete offline series before review. No installation, dispatch or runtime authority.",
+  "increment_reason_solo_paper_receipt_v1": "Recover a missing first offline Paper review acknowledgement only after read-only verification of the published four-slot report, original handoff and stopped generation. No replacement report, service activation, training or follow-up."
 }
