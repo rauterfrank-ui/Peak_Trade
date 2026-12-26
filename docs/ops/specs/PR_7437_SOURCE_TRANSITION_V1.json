@@ -1,37 +1,21 @@
 {
   "schema": "peaktrade.exact_source_transition.v1",
-  "pull_request": 7827,
-  "candidate_source_commit": "3a502c5369e28754cedab18657785b096dc0e9e0",
+  "pull_request": 7829,
+  "candidate_source_commit": "0c4af7c2020f9a8c0b068e292eed80a539f21fc6",
   "runtime_authorization_effect": "NONE",
-  "operating_delta_sha256": "c9dc0805e149e1cd8de2fa75c40164eae174b35846ed21d1cdd8e0e23c192c55",
+  "operating_delta_sha256": "e2de60faea74abb49cdc6eacb994e4f4e98cd78cab85ae1144a61a0020b7e8b9",
   "operating_paths": [
     "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
     "docs/ops/specs/OPERATING_MODE_LEARNING_SEAL_V1.json",
     "docs/system_atlas/policy_projection.py",
-    "scripts/ops/prepare_ranked_paper_entry_v1.py",
-    "scripts/ops/run_btc_demo_bounded_host_v1.py",
-    "scripts/ops/run_i17_shadow_learning_companion_v1.py",
-    "scripts/ops/slot2_funding_ws_v1.py",
-    "scripts/ops/slot2_paper_preparation_v1.py",
-    "scripts/ops/slot5_funding_ws_v1.py",
-    "scripts/ops/slot5_paper_preparation_v1.py",
-    "src/ops/btc_demo_entry_card_v1.py",
-    "src/ops/btc_demo_runtime_v1.py",
-    "src/ops/opening_funding_ws_v1.py",
-    "src/ops/ranked_swap_shadow_observation_v1.py",
-    "src/ops/shadow_slot1_funding_ws_v1.py",
-    "src/ops/shadow_slot4_funding_ws_v1.py",
-    "src/ops/slot3_demo_card_market_v1.py",
-    "src/ops/slot3_demo_mark_stream_v1.py"
+    "src/ops/independent_funding_ws_v1.py",
+    "src/ops/ranked_shadow_first_purchase_v1.py",
+    "src/ops/ranked_shadow_ws_v1.py"
   ],
-  "n1_delta_sha256": "7ef38af8e897743f83b4796a97cc07fd4e5bc19e64068afa8587e85da6481cb5",
+  "n1_delta_sha256": "0c4ce8800e39b16fe6b3647b2ccea8941e43a8d7d867deb65d96c71681c270f9",
   "n1_paths": [
     "docs/ops/specs/N1_DOUBLE_PLAY_RUNTIME_SEAL_V1.json",
     "docs/system_atlas/policy_projection.py",
-    "scripts/ops/run_btc_demo_bounded_host_v1.py",
-    "src/ops/btc_demo_entry_card_v1.py",
-    "src/ops/btc_demo_runtime_v1.py",
-    "src/ops/slot3_demo_card_market_v1.py",
-    "src/ops/slot3_demo_mark_stream_v1.py"
+    "src/ops/independent_funding_ws_v1.py"
   ]
 }
